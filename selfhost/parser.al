@@ -2205,7 +2205,11 @@ fn gen_add_imm(rd: i64, rn: i64, imm12: i64) (r: i64)
         }
         mut r = x86_add_imm(x86_reg(rd), imm12)
     } else {
-        mut r = emit32(0x91000000 | ((imm12 & 4095) << 10) | ((rn & 31) << 5) | (rd & 31))
+        if imm12 < 4096 {
+            mut r = emit32(0x91000000 | ((imm12 & 4095) << 10) | ((rn & 31) << 5) | (rd & 31))
+        } else {
+            mut r = emit32(0x91400000 | (((imm12 >> 12) & 4095) << 10) | ((rn & 31) << 5) | (rd & 31))
+        }
     }
 }
 
@@ -2218,7 +2222,11 @@ fn gen_sub_imm(rd: i64, rn: i64, imm12: i64) (r: i64)
         }
         mut r = x86_sub_imm(x86_reg(rd), imm12)
     } else {
-        mut r = emit32(0xD1000000 | ((imm12 & 4095) << 10) | ((rn & 31) << 5) | (rd & 31))
+        if imm12 < 4096 {
+            mut r = emit32(0xD1000000 | ((imm12 & 4095) << 10) | ((rn & 31) << 5) | (rd & 31))
+        } else {
+            mut r = emit32(0xD1400000 | (((imm12 >> 12) & 4095) << 10) | ((rn & 31) << 5) | (rd & 31))
+        }
     }
 }
 
@@ -5212,40 +5220,40 @@ fn ast_field(nd: i64, field: i64) (r: i64)
 }
 
 // Function epilogue: restore frame and return.
-// 1. ADD SP, SP, #2048  (deallocate the 2048-byte stack frame).
+// 1. ADD SP, SP, #4096  (deallocate the 4096-byte stack frame).
 // 2. LDP X29, X30, [SP], #16  (restore FP and LR, post-index).
 // 3. RET.
 fn gen_epilogue() (r: i64)
 {
     if g_target_isa == 1 {
-        mut r = x86_add_imm(4, 2048)
+        mut r = x86_add_imm(4, 4096)
         mut r = x86_pop_reg(3)
         mut r = x86_pop_reg(5)
         mut r = x86_ret()
     } else {
-        mut r = gen_add_imm(31, 31, 2048)
+        mut r = gen_add_imm(31, 31, 4096)
         mut r = gen_ldp_post(29, 30, 31, 2)
         mut r = gen_ret()
     }
     mut r = 0
 }
 
-// Function prologue: set up a 2048-byte stack frame.
+// Function prologue: set up a 4096-byte stack frame.
 // 1. STP X29, X30, [SP, #-16]!  (save FP and LR, pre-index).
 // 2. MOV X29, SP  (set frame pointer).
-// 3. SUB SP, SP, #2048  (allocate 2048 bytes for locals/spills).
-// The 2048-byte frame accommodates up to 256 i64 locals.
+// 3. SUB SP, SP, #4096  (allocate 4096 bytes for locals/spills).
+// The 4096-byte frame accommodates up to 512 i64 locals.
 fn gen_prologue() (r: i64)
 {
     if g_target_isa == 1 {
         mut r = x86_push_reg(5)
         mut r = x86_push_reg(3)
         mut r = x86_mov_reg(5, 4)
-        mut r = x86_sub_imm(4, 2048)
+        mut r = x86_sub_imm(4, 4096)
     } else {
         mut r = gen_stp_pre(29, 30, 31, 65534)
         mut r = gen_add_imm(29, 31, 0)
-        mut r = gen_sub_imm(31, 31, 2048)
+        mut r = gen_sub_imm(31, 31, 4096)
     }
     mut r = 0
 }
