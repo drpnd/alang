@@ -2517,9 +2517,14 @@ fn gen_fmov_v_from_x(vd: i64, xn: i64) (r: i64)
         mut r = emit_byte(0x6E)
         mut r = emit_modrm(3, vd & 7, xn & 7)
     } else {
-        // STR Xn, [SP, #-16]! then LDR Dd, [SP], #16
-        mut r = emit32(0xF81F0FE0 | ((xn & 31) << 5))
-        mut r = emit32(0xF84107E0 | (vd & 31))
+        // Push Xn to stack, then load Dd from stack
+        if xn != 0 {
+            mut r = gen_mov(0, xn)
+        }
+        mut r = gen_push()
+        // LDR Dd, [SP], #16: V=1, size=11, opc=01, post-index
+        // = 0xFC4103E0 | (vd & 31)
+        mut r = emit32(0xFC4103E0 | (vd & 31))
         // Actually: STR Xn, [SP, #-16]! = 11111000 00 0 xn 11111 11101 00000
         // LDR Dd, [SP], #16 = 11111100 01 0 dd 11111 000001 00000
         // Wait, the encoding for STR pre-index and LDR post-index with SP...
@@ -4537,10 +4542,19 @@ fn gen_fadd_builtin() (r: i64)
 {
     mut r = gen_pop_x1()
     mut r = gen_pop_x0()
-    mut r = gen_fmov_v_from_x(0, 0)
-    mut r = gen_fmov_v_from_x(1, 1)
+    // Inline: X0 -> D0 via stack
+    mut r = gen_push()
+    mut r = emit32(0xFC4103E0)
+    // Inline: X1 -> D1 via stack
+    mut r = gen_mov(0, 1)
+    mut r = gen_push()
+    mut r = emit32(0xFC4103E1)
+    // D0 = D0 + D1
     mut r = gen_fadd(0, 0, 1)
-    mut r = gen_fmov_x_from_v(0, 0)
+    // Inline: D0 -> X0 via stack
+    mut r = gen_sub_imm(31, 31, 16)
+    mut r = emit32(0xFD0003E0)
+    mut r = gen_pop_x0()
     mut r = 0
 }
 
@@ -4549,10 +4563,15 @@ fn gen_fsub_builtin() (r: i64)
 {
     mut r = gen_pop_x1()
     mut r = gen_pop_x0()
-    mut r = gen_fmov_v_from_x(0, 0)
-    mut r = gen_fmov_v_from_x(1, 1)
+    mut r = gen_push()
+    mut r = emit32(0xFC4103E0)
+    mut r = gen_mov(0, 1)
+    mut r = gen_push()
+    mut r = emit32(0xFC4103E1)
     mut r = gen_fsub(0, 0, 1)
-    mut r = gen_fmov_x_from_v(0, 0)
+    mut r = gen_sub_imm(31, 31, 16)
+    mut r = emit32(0xFD0003E0)
+    mut r = gen_pop_x0()
     mut r = 0
 }
 
@@ -4561,10 +4580,15 @@ fn gen_fmul_builtin() (r: i64)
 {
     mut r = gen_pop_x1()
     mut r = gen_pop_x0()
-    mut r = gen_fmov_v_from_x(0, 0)
-    mut r = gen_fmov_v_from_x(1, 1)
+    mut r = gen_push()
+    mut r = emit32(0xFC4103E0)
+    mut r = gen_mov(0, 1)
+    mut r = gen_push()
+    mut r = emit32(0xFC4103E1)
     mut r = gen_fmul(0, 0, 1)
-    mut r = gen_fmov_x_from_v(0, 0)
+    mut r = gen_sub_imm(31, 31, 16)
+    mut r = emit32(0xFD0003E0)
+    mut r = gen_pop_x0()
     mut r = 0
 }
 
@@ -4573,18 +4597,23 @@ fn gen_fdiv_builtin() (r: i64)
 {
     mut r = gen_pop_x1()
     mut r = gen_pop_x0()
-    mut r = gen_fmov_v_from_x(0, 0)
-    mut r = gen_fmov_v_from_x(1, 1)
+    mut r = gen_push()
+    mut r = emit32(0xFC4103E0)
+    mut r = gen_mov(0, 1)
+    mut r = gen_push()
+    mut r = emit32(0xFC4103E1)
     mut r = gen_fdiv(0, 0, 1)
-    mut r = gen_fmov_x_from_v(0, 0)
+    mut r = gen_sub_imm(31, 31, 16)
+    mut r = emit32(0xFD0003E0)
+    mut r = gen_pop_x0()
     mut r = 0
 }
 
 // __f2i(x): convert double bits to i64
 fn gen_f2i_builtin() (r: i64)
 {
-    mut r = gen_pop_x0()
-    mut r = gen_fmov_v_from_x(0, 0)
+    // Pop arg directly into D0 (FP register)
+    mut r = emit32(0xFC4103E0)
     mut r = gen_fcvtzs(0, 0)
     mut r = 0
 }
@@ -4594,15 +4623,18 @@ fn gen_i2f_builtin() (r: i64)
 {
     mut r = gen_pop_x0()
     mut r = gen_scvtf(0, 0)
-    mut r = gen_fmov_x_from_v(0, 0)
+    // Inline: move D0 bits to X0 via stack
+    mut r = gen_sub_imm(31, 31, 16)
+    mut r = emit32(0xFD0003E0)
+    mut r = gen_pop_x0()
     mut r = 0
 }
 
 // __fprint(x): print double value to stdout (truncated to int for now)
 fn gen_fprint_builtin(arg_count: i64) (r: i64)
 {
-    mut r = gen_pop_x0()
-    mut r = gen_fmov_v_from_x(0, 0)
+    // Pop arg directly into D0, convert to int, print
+    mut r = emit32(0xFC4103E0)
     mut r = gen_fcvtzs(0, 0)
     mut r = gen_push()
     mut g_call_name = "println"
