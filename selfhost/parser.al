@@ -163,6 +163,10 @@ let g_graph_types: i64 = 0
 let g_graph_reduces: i64 = 0
 let PIPE_CODE: i64 = 31862
 let g_graph_fn_off: i64 = -1
+let g_graph_block_count: i64 = 0
+let g_graph_src_uris: i64 = 0
+let g_graph_sink_uris: i64 = 0
+let g_graph_block_starts: i64 = 0
 let g_is_coro: i64 = 0
 
 
@@ -1271,6 +1275,9 @@ fn parse_glob_decl() (r: i64)
 fn parse_graph() (r: i64)
 {
     let gname: i64 = 0
+    let src_uri: i64 = 0
+    let sink_uri: i64 = 0
+    __mem_store(g_graph_block_starts + g_graph_block_count * 8, g_graph_count)
     mut r = advance()
     if cur_type() == 1 { mut gname = cur_val() }
     if cur_type() == 1 { mut r = advance() }
@@ -1292,10 +1299,10 @@ fn parse_graph() (r: i64)
                         if cur_type() == 3 {
                             if b0 == 115 {
                                 if b1 == 111 {
-                                    mut g_pos = cur_val()
+                                    mut src_uri = cur_val()
                                 } else {
                                     if b1 == 105 {
-                                        mut g_size = cur_val()
+                                        mut sink_uri = cur_val()
                                     }
                                 }
                             }
@@ -1367,6 +1374,9 @@ fn parse_graph() (r: i64)
         }
     }
     if is_op(125) == 1 { mut r = advance() }
+    __mem_store(g_graph_src_uris + g_graph_block_count * 8, src_uri)
+    __mem_store(g_graph_sink_uris + g_graph_block_count * 8, sink_uri)
+    mut g_graph_block_count = g_graph_block_count + 1
     mut r = 0
 }
 
@@ -5858,6 +5868,58 @@ fn gen_graph_sink() (r: i64)
 
 fn gen_graph() (r: i64)
 {
+    let bi: i64 = 0
+    let block_start: i64 = 0
+    let block_end: i64 = 0
+    // Register main function
+    mut r = fn_add("main", g_code_pos)
+    // Prologue (once for all blocks)
+    mut r = gen_prologue()
+    mut r = gen_main_init()
+    mut r = gen_glob_init()
+    // Process each graph block sequentially
+    mut bi = 0
+    while bi < g_graph_block_count {
+        mut g_pos = __mem_load(g_graph_src_uris + bi * 8)
+        mut g_size = __mem_load(g_graph_sink_uris + bi * 8)
+        mut block_start = __mem_load(g_graph_block_starts + bi * 8)
+        if bi + 1 < g_graph_block_count {
+            mut block_end = __mem_load(g_graph_block_starts + (bi + 1) * 8)
+        } else {
+            mut block_end = g_graph_count
+        }
+        mut r = gen_graph_block(block_start, block_end)
+        mut bi = bi + 1
+    }
+    // Exit for --exec mode (once, after all blocks)
+    if g_exec_elf == 1 {
+        if g_target_isa == 1 {
+            mut r = x86_push_reg(0)
+            mut r = x86_pop_reg(7)
+            if g_target_os == 1 {
+                mut r = x86_mov_imm(0, 60)
+            } else {
+                mut r = x86_mov_imm(0, 1)
+            }
+            mut r = x86_syscall()
+        } else {
+            if g_target_os == 1 {
+                mut r = gen_movz(8, 93)
+                mut r = emit32(0xD4000001)
+            } else {
+                mut r = gen_movz(16, 1)
+                mut r = emit32(0xD4001001)
+            }
+        }
+    }
+    // Transform CALLs are patched by patch_calls() via the patch table
+    mut r = gen_epilogue()
+    mut r = 0
+}
+
+// Generate code for a single graph block (inline in main)
+fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
+{
     let loop_start: i64 = 0
     let cond_pos: i64 = 0
     let saved_break: i64 = 0
@@ -5875,20 +5937,17 @@ fn gen_graph() (r: i64)
     let coro_slot2: i64 = 0
     let tname2: i64 = 0
     let coro_val_slot: i64 = 0
-    // Register main function
-    mut r = fn_add("main", g_code_pos)
-    // Prologue
-    mut r = gen_prologue()
-    mut r = gen_main_init()
-    mut r = gen_glob_init()
     // Initialize file fd slots to 0 (lazy init sentinel)
     mut r = gen_movz(0, 0)
     mut r = gen_stur(0, 29, 0 - 96)
     mut r = gen_stur(0, 29, 0 - 112)
+    mut r = gen_stur(0, 29, 0 - 24)
+    mut r = gen_stur(0, 29, 0 - 32)
+    mut r = gen_stur(0, 29, 0 - 64)
     // Initialize reduce accumulator if any reduce transform exists
     mut has_reduce = 0
-    mut i = 0
-    while i < g_graph_count {
+    mut i = block_start
+    while i < block_end {
         if __mem_load(g_graph_types + i * 8) == 3 {
             mut has_reduce = 1
         }
@@ -5896,8 +5955,8 @@ fn gen_graph() (r: i64)
     }
     if has_reduce == 1 {
         let first_reduce: i64 = 0
-        mut i = 0
-        while i < g_graph_count {
+        mut i = block_start
+        while i < block_end {
             if __mem_load(g_graph_types + i * 8) == 3 {
                 mut first_reduce = __mem_load(g_graph_reduces + i * 8)
             }
@@ -5909,8 +5968,8 @@ fn gen_graph() (r: i64)
     // Initialize coro states for coro transforms
     let coro_slot: i64 = 0
     mut coro_slot = 160
-    mut i = 0
-    while i < g_graph_count {
+    mut i = block_start
+    while i < block_end {
         let tname: i64 = 0
         mut tname = __mem_load(g_graph_transforms + i * 8)
         if fn_is_coro(tname) == 1 {
@@ -5956,8 +6015,8 @@ fn gen_graph() (r: i64)
     // Apply transforms
     let coro_slot2: i64 = 0
     mut coro_slot2 = 160
-    mut i = 0
-    while i < g_graph_count {
+    mut i = block_start
+    while i < block_end {
         let ttype: i64 = 0
         let tname2: i64 = 0
         mut ttype = __mem_load(g_graph_types + i * 8)
@@ -6020,8 +6079,8 @@ fn gen_graph() (r: i64)
     if has_reduce == 0 {
         let has_coro: i64 = 0
         mut has_coro = 0
-        mut i = 0
-        while i < g_graph_count {
+        mut i = block_start
+        while i < block_end {
             if fn_is_coro(__mem_load(g_graph_transforms + i * 8)) == 1 {
                 mut has_coro = 1
             }
@@ -6051,29 +6110,6 @@ fn gen_graph() (r: i64)
     if cond_pos > 0 {
         mut r = patch_bcond(cond_pos, g_code_pos - cond_pos)
     }
-    // Exit for --exec mode
-    if g_exec_elf == 1 {
-        if g_target_isa == 1 {
-            mut r = x86_push_reg(0)
-            mut r = x86_pop_reg(7)
-            if g_target_os == 1 {
-                mut r = x86_mov_imm(0, 60)
-            } else {
-                mut r = x86_mov_imm(0, 1)
-            }
-            mut r = x86_syscall()
-        } else {
-            if g_target_os == 1 {
-                mut r = gen_movz(8, 93)
-                mut r = emit32(0xD4000001)
-            } else {
-                mut r = gen_movz(16, 1)
-                mut r = emit32(0xD4001001)
-            }
-        }
-    }
-    // Transform CALLs are patched by patch_calls() via the patch table
-    mut r = gen_epilogue()
     mut g_loop_start = saved_ls
     mut g_loop_end = saved_le
     mut g_break_pos = saved_break
@@ -6931,6 +6967,9 @@ fn init_parser1() (r: i64)
     mut g_graph_transforms = malloc(4096)
     mut g_graph_types = malloc(4096)
     mut g_graph_reduces = malloc(4096)
+    mut g_graph_src_uris = malloc(256)
+    mut g_graph_sink_uris = malloc(256)
+    mut g_graph_block_starts = malloc(256)
     mut r = 0
 }
 
