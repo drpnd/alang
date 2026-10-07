@@ -1528,6 +1528,9 @@ let g_var_name: i64 = 0
 let g_var_off: i64 = 0
 let g_var_count: i64 = 0
 let g_call_name: i64 = 0
+let g_stack_depth: i64 = 0
+let g_verify_errors: i64 = 0
+let g_func_start_depth: i64 = 0
 let g_str_const: i64 = 0
 let g_str_const_count: i64 = 0
 let g_adr_patch_pos: i64 = 0
@@ -2510,67 +2513,16 @@ fn gen_sdiv(rd: i64, rn: i64, rm: i64) (r: i64)
 fn gen_fmov_v_from_x(vd: i64, xn: i64) (r: i64)
 {
     if g_target_isa == 1 {
-        // movq xmm0, rax  (REX.W + 66 0F 6E)
         mut r = emit_byte(0x66)
         mut r = emit_rex(1, (vd & 8) >> 3, 0, (xn & 8) >> 3)
         mut r = emit_byte(0x0F)
         mut r = emit_byte(0x6E)
         mut r = emit_modrm(3, vd & 7, xn & 7)
     } else {
-        // Push Xn to stack, then load Dd from stack
-        if xn != 0 {
-            mut r = gen_mov(0, xn)
-        }
-        mut r = gen_push()
-        // LDR Dd, [SP], #16: V=1, size=11, opc=01, post-index
-        // = 0xFC4103E0 | (vd & 31)
-        mut r = emit32(0xFC4103E0 | (vd & 31))
-        // Actually: STR Xn, [SP, #-16]! = 11111000 00 0 xn 11111 11101 00000
-        // LDR Dd, [SP], #16 = 11111100 01 0 dd 11111 000001 00000
-        // Wait, the encoding for STR pre-index and LDR post-index with SP...
-        // STR Xt, [SP, #-16]! : 0xF81F0FE0 | (Xt << 5) -- but this uses Xn as base
-        // We need base=SP(31): STR Xt, [SP, #-16]! = 0xF81F0FE0 | ((xt & 31) << 5)
-        //   Hmm, that's not right either. Let me use the existing gen_push/gen_pop approach.
-        // gen_push pushes X0. We need to push Xn.
-        // For simplicity, if xn != 0, MOV X0, Xn first, then gen_push
-        // Actually, let me just emit the raw instructions:
-        // STR Xn, [SP, #-16]! : opcode = 0xF800FC00 | (xn << 5) -- no that's wrong too
-        // Let me use the correct encoding:
-        // STR Xt, [Xn, #imm]! (pre-index): 11111000 00 0 Xt imm9 11 Xn 11111
-        //   Wait, STR (pre-indexed): 11111000 00 0 Rt imm9 11 Rn 11111
-        //   For SP (Rn=31), imm9=-16 (0xFF0 in 9-bit signed = 0x1F0):
-        //   STR Xt, [SP, #-16]! = 0xF81F0FE0 | (Xt << 5)  -- hmm
-        //   Actually: 11111000 000 Xt 111110111 11 11111 00000
-        //   Let me compute: 0xF800FC00 | (Xt << 5) | (imm9 << 12) | (Rn << 5)
-        //   For pre-index: bits 26-30 = 11111000 00, bit 24=0, bit 23-21=0, bit 11-10=11
-        //   This is getting too complex. Let me use MOV+gen_push+gen_pop approach.
-        if xn != 0 {
-            mut r = gen_mov(0, xn)
-        }
-        mut r = gen_push()
-        // LDR Dd, [SP], #16: 11111100 01 0 Dd 111111 000101 11111
-        // = 0xFC417C00 | (Dd)  -- hmm
-        // LDR (post-index) Dt, [Xn], #imm:
-        // 11111100 01 0 Rt imm9 01 Rn 11111 (for post-index, bit 10=01)
-        // For SP (Rn=31), imm9=16: 
-        // 1111 1100 010 00000 000010000 01 11111 11111 -- no
-        // OK let me just use: STUR X0, [SP, #-16] (gen_push) then
-        // LDR D0, [SP, #-16] -- but that doesn't pop.
-        // Simplest: use existing push/pop but with FP register load
-        // STR X0, [SP, #-16]! (gen_push)
-        // LDR D0, [SP], #16
-        // LDR Dt, [Xn], #imm (post-index):
-        // size=11 (64-bit), V=1, opc=01, imm9, op2=01, Rn, Rt
-        // = 0b11111100_010_Rt_000010000_01_Rn_Rt -- no, this is wrong
-        // 
-        // Let me just compute it for D0, SP, #16:
-        // 1111 1100 010 00000 000010000 01 11111 00000
-        // = 0xFC4103E0 for D0
-        mut r = emit32(0xFC4103E0 | (vd & 31))
+        mut r = emit32(0x9E670000 | ((xn & 31) << 5) | (vd & 31))
     }
 }
 
-// Move Dn bits to Xd (via stack)
 fn gen_fmov_x_from_v(xd: i64, vn: i64) (r: i64)
 {
     if g_target_isa == 1 {
@@ -2581,15 +2533,7 @@ fn gen_fmov_x_from_v(xd: i64, vn: i64) (r: i64)
         mut r = emit_byte(0x7E)
         mut r = emit_modrm(3, vn & 7, xd & 7)
     } else {
-        // SUB SP, SP, #16
-        mut r = gen_sub_imm(31, 31, 16)
-        // STR Dn, [SP] = 0xFD0003E0 | (vn & 31)
-        mut r = emit32(0xFD0003E0 | (vn & 31))
-        // LDR X0, [SP], #16
-        mut r = gen_pop_x0()
-        if xd != 0 {
-            mut r = gen_mov(xd, 0)
-        }
+        mut r = emit32(0x9E660000 | ((vn & 31) << 5) | (xd & 31))
     }
 }
 
@@ -2597,14 +2541,13 @@ fn gen_fmov_x_from_v(xd: i64, vn: i64) (r: i64)
 fn gen_scvtf(dd: i64, xn: i64) (r: i64)
 {
     if g_target_isa == 1 {
-        // cvtsi2sd xmm0, rax (REX.W + F2 0F 2A)
         mut r = emit_byte(0xF2)
         mut r = emit_rex(1, (dd & 8) >> 3, 0, (xn & 8) >> 3)
         mut r = emit_byte(0x0F)
         mut r = emit_byte(0x2A)
         mut r = emit_modrm(3, dd & 7, xn & 7)
     } else {
-        mut r = emit32(0x9E640000 | ((xn & 31) << 5) | (dd & 31))
+        mut r = emit32(0x9E620000 | ((xn & 31) << 5) | (dd & 31))
     }
 }
 
@@ -2619,7 +2562,7 @@ fn gen_fcvtzs(xd: i64, dn: i64) (r: i64)
         mut r = emit_byte(0x2C)
         mut r = emit_modrm(3, xd & 7, dn & 7)
     } else {
-        mut r = emit32(0x9E600000 | ((dn & 31) << 5) | (xd & 31))
+        mut r = emit32(0x9E780000 | ((dn & 31) << 5) | (xd & 31))
     }
 }
 
@@ -4542,19 +4485,10 @@ fn gen_fadd_builtin() (r: i64)
 {
     mut r = gen_pop_x1()
     mut r = gen_pop_x0()
-    // Inline: X0 -> D0 via stack
-    mut r = gen_push()
-    mut r = emit32(0xFC4103E0)
-    // Inline: X1 -> D1 via stack
-    mut r = gen_mov(0, 1)
-    mut r = gen_push()
-    mut r = emit32(0xFC4103E1)
-    // D0 = D0 + D1
+    mut r = gen_fmov_v_from_x(0, 0)
+    mut r = gen_fmov_v_from_x(1, 1)
     mut r = gen_fadd(0, 0, 1)
-    // Inline: D0 -> X0 via stack
-    mut r = gen_sub_imm(31, 31, 16)
-    mut r = emit32(0xFD0003E0)
-    mut r = gen_pop_x0()
+    mut r = gen_fmov_x_from_v(0, 0)
     mut r = 0
 }
 
@@ -4563,15 +4497,10 @@ fn gen_fsub_builtin() (r: i64)
 {
     mut r = gen_pop_x1()
     mut r = gen_pop_x0()
-    mut r = gen_push()
-    mut r = emit32(0xFC4103E0)
-    mut r = gen_mov(0, 1)
-    mut r = gen_push()
-    mut r = emit32(0xFC4103E1)
+    mut r = gen_fmov_v_from_x(0, 0)
+    mut r = gen_fmov_v_from_x(1, 1)
     mut r = gen_fsub(0, 0, 1)
-    mut r = gen_sub_imm(31, 31, 16)
-    mut r = emit32(0xFD0003E0)
-    mut r = gen_pop_x0()
+    mut r = gen_fmov_x_from_v(0, 0)
     mut r = 0
 }
 
@@ -4580,15 +4509,10 @@ fn gen_fmul_builtin() (r: i64)
 {
     mut r = gen_pop_x1()
     mut r = gen_pop_x0()
-    mut r = gen_push()
-    mut r = emit32(0xFC4103E0)
-    mut r = gen_mov(0, 1)
-    mut r = gen_push()
-    mut r = emit32(0xFC4103E1)
+    mut r = gen_fmov_v_from_x(0, 0)
+    mut r = gen_fmov_v_from_x(1, 1)
     mut r = gen_fmul(0, 0, 1)
-    mut r = gen_sub_imm(31, 31, 16)
-    mut r = emit32(0xFD0003E0)
-    mut r = gen_pop_x0()
+    mut r = gen_fmov_x_from_v(0, 0)
     mut r = 0
 }
 
@@ -4597,23 +4521,18 @@ fn gen_fdiv_builtin() (r: i64)
 {
     mut r = gen_pop_x1()
     mut r = gen_pop_x0()
-    mut r = gen_push()
-    mut r = emit32(0xFC4103E0)
-    mut r = gen_mov(0, 1)
-    mut r = gen_push()
-    mut r = emit32(0xFC4103E1)
+    mut r = gen_fmov_v_from_x(0, 0)
+    mut r = gen_fmov_v_from_x(1, 1)
     mut r = gen_fdiv(0, 0, 1)
-    mut r = gen_sub_imm(31, 31, 16)
-    mut r = emit32(0xFD0003E0)
-    mut r = gen_pop_x0()
+    mut r = gen_fmov_x_from_v(0, 0)
     mut r = 0
 }
 
 // __f2i(x): convert double bits to i64
 fn gen_f2i_builtin() (r: i64)
 {
-    // Pop arg directly into D0 (FP register)
-    mut r = emit32(0xFC4103E0)
+    mut r = gen_pop_x0()
+    mut r = gen_fmov_v_from_x(0, 0)
     mut r = gen_fcvtzs(0, 0)
     mut r = 0
 }
@@ -4623,18 +4542,15 @@ fn gen_i2f_builtin() (r: i64)
 {
     mut r = gen_pop_x0()
     mut r = gen_scvtf(0, 0)
-    // Inline: move D0 bits to X0 via stack
-    mut r = gen_sub_imm(31, 31, 16)
-    mut r = emit32(0xFD0003E0)
-    mut r = gen_pop_x0()
+    mut r = gen_fmov_x_from_v(0, 0)
     mut r = 0
 }
 
 // __fprint(x): print double value to stdout (truncated to int for now)
 fn gen_fprint_builtin(arg_count: i64) (r: i64)
 {
-    // Pop arg directly into D0, convert to int, print
-    mut r = emit32(0xFC4103E0)
+    mut r = gen_pop_x0()
+    mut r = gen_fmov_v_from_x(0, 0)
     mut r = gen_fcvtzs(0, 0)
     mut r = gen_push()
     mut g_call_name = "println"
@@ -4679,13 +4595,14 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                         if __byte_load(g_call_name, 3) == 97 {
                             if __byte_load(g_call_name, 4) == 100 {
                                 mut r = gen_fadd_builtin()
-                                mut r = 0
                             } else {
-                                if __byte_load(g_call_name, 4) == 117 {
+                                if __byte_load(g_call_name, 3) == 115 {
                                     if __byte_load(g_call_name, 5) == 98 {
                                         mut r = gen_fsub_builtin()
                                         mut r = 0
-                                    } else {
+                                    }
+                                } else {
+                                    if __byte_load(g_call_name, 3) == 109 {
                                         if __byte_load(g_call_name, 5) == 108 {
                                             mut r = gen_fmul_builtin()
                                             mut r = 0
@@ -5062,6 +4979,7 @@ fn gen_pop_x0() (r: i64)
 // Pop to X2
 fn gen_pop_x2() (r: i64)
 {
+    mut g_stack_depth = g_stack_depth - 1
     if g_target_isa == 1 {
         mut r = x86_pop_reg(x86_reg(2))
     } else {
@@ -5072,6 +4990,7 @@ fn gen_pop_x2() (r: i64)
 // Pop to X3
 fn gen_pop_x3() (r: i64)
 {
+    mut g_stack_depth = g_stack_depth - 1
     if g_target_isa == 1 {
         mut r = x86_pop_reg(x86_reg(3))
     } else {
@@ -5082,6 +5001,7 @@ fn gen_pop_x3() (r: i64)
 // Pop to X4
 fn gen_pop_x4() (r: i64)
 {
+    mut g_stack_depth = g_stack_depth - 1
     if g_target_isa == 1 {
         mut r = x86_pop_reg(x86_reg(4))
     } else {
@@ -5092,6 +5012,7 @@ fn gen_pop_x4() (r: i64)
 // Pop to X5
 fn gen_pop_x5() (r: i64)
 {
+    mut g_stack_depth = g_stack_depth - 1
     if g_target_isa == 1 {
         mut r = x86_pop_reg(x86_reg(5))
     } else {
@@ -5799,6 +5720,7 @@ fn gen_func_body(name: i64, params: i64, rets: i64, body: i64, is_main: i64) (r:
         }
     }
     mut g_var_count = 0
+    mut g_stack_depth = 0
     mut r = gen_prologue()
     mut r = gen_params(params)
     mut r = gen_rets(rets)
@@ -6317,6 +6239,7 @@ fn gen_graph() (r: i64)
     mut r = gen_prologue()
     mut r = gen_main_init()
     mut r = gen_glob_init()
+    mut g_stack_depth = 0
     // Process each graph block sequentially
     mut bi = 0
     while bi < g_graph_block_count {
@@ -7495,6 +7418,51 @@ fn do_parse(arg1_ptr: i64) (r: i64)
     }
 }
 
+// Verify emitted code for common bugs
+fn verify_code() (r: i64)
+{
+    let i: i64 = 0
+    let word: i64 = 0
+    let last_word: i64 = 0
+    mut i = 0
+    while i < g_code_pos - 3 {
+        mut word = __byte_load(g_code, i)
+        mut word = word | (__byte_load(g_code, i + 1) << 8)
+        mut word = word | (__byte_load(g_code, i + 2) << 16)
+        mut word = word | (__byte_load(g_code, i + 3) << 24)
+        if word == 0 {
+            if last_word != 0 {
+                mut g_verify_errors = g_verify_errors + 1
+                puts("VERIFY: zero instruction at offset")
+                println(i)
+            }
+        }
+        if word == 0x94000000 {
+            mut g_verify_errors = g_verify_errors + 1
+            puts("VERIFY: BL to NULL at offset")
+            println(i)
+        }
+        if word == 0xD61F0000 {
+            mut g_verify_errors = g_verify_errors + 1
+            puts("VERIFY: BR XZR at offset")
+            println(i)
+        }
+        mut last_word = word
+        mut i = i + 4
+    }
+    if g_stack_depth != 0 {
+        mut g_verify_errors = g_verify_errors + 1
+        puts("VERIFY: stack depth imbalance=")
+        println(g_stack_depth)
+    }
+    if g_verify_errors > 0 {
+        puts("VERIFY: FAIL")
+    } else {
+        puts("VERIFY: OK")
+    }
+    mut r = 0
+}
+
 fn do_codegen(argv_ptr: i64) (r: i64)
 {
     let arg2_ptr: i64 = 0
@@ -7525,6 +7493,7 @@ fn do_codegen(argv_ptr: i64) (r: i64)
     }
     puts("GEN DONE")
     mut r = patch_calls()
+    mut r = verify_code()
 
     mut arg2_ptr = __mem_load(argv_ptr + 16)
     if g_exec_elf == 1 {
