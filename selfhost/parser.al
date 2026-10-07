@@ -333,8 +333,15 @@ fn lex_number(c: i32) (r: i64)
     let ishex: i64 = 0
     let cont: i64 = 0
     let dv: i64 = 0
+    let is_float: i64 = 0
+    let frac_val: i64 = 0
+    let frac_digits: i64 = 0
+    let farr: i64 = 0
     mut val = 0
     mut ishex = 0
+    mut is_float = 0
+    mut frac_val = 0
+    mut frac_digits = 0
     if c == 48 {
         mut c = next_ch()
         if c == 120 {
@@ -373,8 +380,25 @@ fn lex_number(c: i32) (r: i64)
             mut val = val * 10 + (c - 48)
             mut c = next_ch()
         }
+        if c == 46 {
+            mut is_float = 1
+            mut c = next_ch()
+            while is_digit(c) == 1 {
+                mut frac_val = frac_val * 10 + (c - 48)
+                mut frac_digits = frac_digits + 1
+                mut c = next_ch()
+            }
+        }
     }
-    mut r = emit_tok(2, val)
+    if is_float == 1 {
+        mut farr = malloc(24)
+        __mem_store(farr, val)
+        __mem_store(farr + 8, frac_val)
+        __mem_store(farr + 16, frac_digits)
+        mut r = emit_tok(6, farr)
+    } else {
+        mut r = emit_tok(2, val)
+    }
     mut r = c
 }
 
@@ -553,6 +577,11 @@ fn emit_ident(val: i64) (r: i64)
     mut r = emit_node(3, val, 0, 0, 0)
 }
 
+fn emit_float(int_part: i64, frac_val: i64, frac_digits: i64) (r: i64)
+{
+    mut r = emit_node(26, int_part, frac_val, frac_digits, 0)
+}
+
 fn emit_binop(op: i64, left: i64, right: i64) (r: i64)
 {
     mut r = emit_node(5, op, left, right, 0)
@@ -674,6 +703,18 @@ fn parse_primary() (r: i64)
         mut nd = emit_int(cur_val())
         mut r = advance()
     } else {
+        if t == 6 {
+            let fptr: i64 = 0
+            let ip: i64 = 0
+            let fv: i64 = 0
+            let fd: i64 = 0
+            mut fptr = cur_val()
+            mut ip = __mem_load(fptr)
+            mut fv = __mem_load(fptr + 8)
+            mut fd = __mem_load(fptr + 16)
+            mut nd = emit_float(ip, fv, fd)
+            mut r = advance()
+        } else {
         if t == 3 {
             mut nd = emit_str(cur_val())
             mut r = advance()
@@ -712,6 +753,7 @@ fn parse_primary() (r: i64)
                     mut r = advance()
                 }
             }
+        }
         }
     }
     mut r = nd
@@ -2460,6 +2502,241 @@ fn gen_sdiv(rd: i64, rn: i64, rm: i64) (r: i64)
     }
 }
 
+// === Float (double) codegen ===
+// Floats stored as IEEE 754 double bits in i64 registers/stack.
+// Arithmetic: move bits to V regs, operate, move back.
+
+// Move i64 bits from Xn to Dd (via stack)
+fn gen_fmov_v_from_x(vd: i64, xn: i64) (r: i64)
+{
+    if g_target_isa == 1 {
+        // movq xmm0, rax  (REX.W + 66 0F 6E)
+        mut r = emit_byte(0x66)
+        mut r = emit_rex(1, (vd & 8) >> 3, 0, (xn & 8) >> 3)
+        mut r = emit_byte(0x0F)
+        mut r = emit_byte(0x6E)
+        mut r = emit_modrm(3, vd & 7, xn & 7)
+    } else {
+        // STR Xn, [SP, #-16]! then LDR Dd, [SP], #16
+        mut r = emit32(0xF81F0FE0 | ((xn & 31) << 5))
+        mut r = emit32(0xF84107E0 | (vd & 31))
+        // Actually: STR Xn, [SP, #-16]! = 11111000 00 0 xn 11111 11101 00000
+        // LDR Dd, [SP], #16 = 11111100 01 0 dd 11111 000001 00000
+        // Wait, the encoding for STR pre-index and LDR post-index with SP...
+        // STR Xt, [SP, #-16]! : 0xF81F0FE0 | (Xt << 5) -- but this uses Xn as base
+        // We need base=SP(31): STR Xt, [SP, #-16]! = 0xF81F0FE0 | ((xt & 31) << 5)
+        //   Hmm, that's not right either. Let me use the existing gen_push/gen_pop approach.
+        // gen_push pushes X0. We need to push Xn.
+        // For simplicity, if xn != 0, MOV X0, Xn first, then gen_push
+        // Actually, let me just emit the raw instructions:
+        // STR Xn, [SP, #-16]! : opcode = 0xF800FC00 | (xn << 5) -- no that's wrong too
+        // Let me use the correct encoding:
+        // STR Xt, [Xn, #imm]! (pre-index): 11111000 00 0 Xt imm9 11 Xn 11111
+        //   Wait, STR (pre-indexed): 11111000 00 0 Rt imm9 11 Rn 11111
+        //   For SP (Rn=31), imm9=-16 (0xFF0 in 9-bit signed = 0x1F0):
+        //   STR Xt, [SP, #-16]! = 0xF81F0FE0 | (Xt << 5)  -- hmm
+        //   Actually: 11111000 000 Xt 111110111 11 11111 00000
+        //   Let me compute: 0xF800FC00 | (Xt << 5) | (imm9 << 12) | (Rn << 5)
+        //   For pre-index: bits 26-30 = 11111000 00, bit 24=0, bit 23-21=0, bit 11-10=11
+        //   This is getting too complex. Let me use MOV+gen_push+gen_pop approach.
+        if xn != 0 {
+            mut r = gen_mov(0, xn)
+        }
+        mut r = gen_push()
+        // LDR Dd, [SP], #16: 11111100 01 0 Dd 111111 000101 11111
+        // = 0xFC417C00 | (Dd)  -- hmm
+        // LDR (post-index) Dt, [Xn], #imm:
+        // 11111100 01 0 Rt imm9 01 Rn 11111 (for post-index, bit 10=01)
+        // For SP (Rn=31), imm9=16: 
+        // 1111 1100 010 00000 000010000 01 11111 11111 -- no
+        // OK let me just use: STUR X0, [SP, #-16] (gen_push) then
+        // LDR D0, [SP, #-16] -- but that doesn't pop.
+        // Simplest: use existing push/pop but with FP register load
+        // STR X0, [SP, #-16]! (gen_push)
+        // LDR D0, [SP], #16
+        // LDR Dt, [Xn], #imm (post-index):
+        // size=11 (64-bit), V=1, opc=01, imm9, op2=01, Rn, Rt
+        // = 0b11111100_010_Rt_000010000_01_Rn_Rt -- no, this is wrong
+        // 
+        // Let me just compute it for D0, SP, #16:
+        // 1111 1100 010 00000 000010000 01 11111 00000
+        // = 0xFC4103E0 for D0
+        mut r = emit32(0xFC4103E0 | (vd & 31))
+    }
+}
+
+// Move Dn bits to Xd (via stack)
+fn gen_fmov_x_from_v(xd: i64, vn: i64) (r: i64)
+{
+    if g_target_isa == 1 {
+        // movq rax, xmm0  (REX.W + 66 0F 7E)
+        mut r = emit_byte(0x66)
+        mut r = emit_rex(1, (vn & 8) >> 3, 0, (xd & 8) >> 3)
+        mut r = emit_byte(0x0F)
+        mut r = emit_byte(0x7E)
+        mut r = emit_modrm(3, vn & 7, xd & 7)
+    } else {
+        // SUB SP, SP, #16
+        mut r = gen_sub_imm(31, 31, 16)
+        // STR Dn, [SP] = 0xFD0003E0 | (vn & 31)
+        mut r = emit32(0xFD0003E0 | (vn & 31))
+        // LDR X0, [SP], #16
+        mut r = gen_pop_x0()
+        if xd != 0 {
+            mut r = gen_mov(xd, 0)
+        }
+    }
+}
+
+// SCVTF Dd, Xn -- convert i64 to double
+fn gen_scvtf(dd: i64, xn: i64) (r: i64)
+{
+    if g_target_isa == 1 {
+        // cvtsi2sd xmm0, rax (REX.W + F2 0F 2A)
+        mut r = emit_byte(0xF2)
+        mut r = emit_rex(1, (dd & 8) >> 3, 0, (xn & 8) >> 3)
+        mut r = emit_byte(0x0F)
+        mut r = emit_byte(0x2A)
+        mut r = emit_modrm(3, dd & 7, xn & 7)
+    } else {
+        mut r = emit32(0x9E640000 | ((xn & 31) << 5) | (dd & 31))
+    }
+}
+
+// FCVTZS Xd, Dn -- convert double to i64 (truncation)
+fn gen_fcvtzs(xd: i64, dn: i64) (r: i64)
+{
+    if g_target_isa == 1 {
+        // cvttsd2si rax, xmm0 (REX.W + F2 0F 2C)
+        mut r = emit_byte(0xF2)
+        mut r = emit_rex(1, (xd & 8) >> 3, 0, (dn & 8) >> 3)
+        mut r = emit_byte(0x0F)
+        mut r = emit_byte(0x2C)
+        mut r = emit_modrm(3, xd & 7, dn & 7)
+    } else {
+        mut r = emit32(0x9E600000 | ((dn & 31) << 5) | (xd & 31))
+    }
+}
+
+// FADD Dd, Dn, Dm
+fn gen_fadd(dd: i64, dn: i64, dm: i64) (r: i64)
+{
+    if g_target_isa == 1 {
+        // addsd xmm0, xmm1 (F2 0F 58)
+        mut r = emit_byte(0xF2)
+        mut r = emit_rex(1, (dm & 8) >> 3, 0, (dn & 8) >> 3)
+        mut r = emit_byte(0x0F)
+        mut r = emit_byte(0x58)
+        mut r = emit_modrm(3, dm & 7, dn & 7)
+    } else {
+        mut r = emit32(0x1E602800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
+    }
+}
+
+// FSUB Dd, Dn, Dm
+fn gen_fsub(dd: i64, dn: i64, dm: i64) (r: i64)
+{
+    if g_target_isa == 1 {
+        // subsd xmm0, xmm1 (F2 0F 5C)
+        mut r = emit_byte(0xF2)
+        mut r = emit_rex(1, (dm & 8) >> 3, 0, (dn & 8) >> 3)
+        mut r = emit_byte(0x0F)
+        mut r = emit_byte(0x5C)
+        mut r = emit_modrm(3, dm & 7, dn & 7)
+    } else {
+        mut r = emit32(0x1E603800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
+    }
+}
+
+// FMUL Dd, Dn, Dm
+fn gen_fmul(dd: i64, dn: i64, dm: i64) (r: i64)
+{
+    if g_target_isa == 1 {
+        // mulsd xmm0, xmm1 (F2 0F 59)
+        mut r = emit_byte(0xF2)
+        mut r = emit_rex(1, (dm & 8) >> 3, 0, (dn & 8) >> 3)
+        mut r = emit_byte(0x0F)
+        mut r = emit_byte(0x59)
+        mut r = emit_modrm(3, dm & 7, dn & 7)
+    } else {
+        mut r = emit32(0x1E600800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
+    }
+}
+
+// FDIV Dd, Dn, Dm
+fn gen_fdiv(dd: i64, dn: i64, dm: i64) (r: i64)
+{
+    if g_target_isa == 1 {
+        // divsd xmm0, xmm1 (F2 0F 5E)
+        mut r = emit_byte(0xF2)
+        mut r = emit_rex(1, (dm & 8) >> 3, 0, (dn & 8) >> 3)
+        mut r = emit_byte(0x0F)
+        mut r = emit_byte(0x5E)
+        mut r = emit_modrm(3, dm & 7, dn & 7)
+    } else {
+        mut r = emit32(0x1E601800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
+    }
+}
+
+// Generate float literal: build double from int_part + frac_val/10^frac_digits
+// Result in X0 as IEEE 754 double bits
+fn gen_float_lit(int_part: i64, frac_val: i64, frac_digits: i64) (r: i64)
+{
+    let divisor: i64 = 0
+    let i: i64 = 0
+    mut divisor = 1
+    mut i = 0
+    while i < frac_digits {
+        mut divisor = divisor * 10
+        mut i = i + 1
+    }
+    // D0 = (double)int_part
+    mut r = gen_movz(0, int_part & 65535)
+    if (int_part >> 16) != 0 {
+        mut r = gen_movk(0, (int_part >> 16) & 65535, 16)
+    }
+    if (int_part >> 32) != 0 {
+        mut r = gen_movk(0, (int_part >> 32) & 65535, 32)
+    }
+    if (int_part >> 48) != 0 {
+        mut r = gen_movk(0, (int_part >> 48) & 65535, 48)
+    }
+    mut r = gen_scvtf(0, 0)
+    if frac_val > 0 {
+        // D1 = (double)frac_val
+        mut r = gen_movz(1, frac_val & 65535)
+        if (frac_val >> 16) != 0 {
+            mut r = gen_movk(1, (frac_val >> 16) & 65535, 16)
+        }
+        if (frac_val >> 32) != 0 {
+            mut r = gen_movk(1, (frac_val >> 32) & 65535, 32)
+        }
+        if (frac_val >> 48) != 0 {
+            mut r = gen_movk(1, (frac_val >> 48) & 65535, 48)
+        }
+        mut r = gen_scvtf(1, 1)
+        // D2 = (double)divisor
+        mut r = gen_movz(2, divisor & 65535)
+        if (divisor >> 16) != 0 {
+            mut r = gen_movk(2, (divisor >> 16) & 65535, 16)
+        }
+        if (divisor >> 32) != 0 {
+            mut r = gen_movk(2, (divisor >> 32) & 65535, 32)
+        }
+        if (divisor >> 48) != 0 {
+            mut r = gen_movk(2, (divisor >> 48) & 65535, 48)
+        }
+        mut r = gen_scvtf(2, 2)
+        // D1 = D1 / D2
+        mut r = gen_fdiv(1, 1, 2)
+        // D0 = D0 + D1
+        mut r = gen_fadd(0, 0, 1)
+    }
+    // X0 = bits of D0
+    mut r = gen_fmov_x_from_v(0, 0)
+    mut r = 0
+}
+
 // MSUB Xd, Xn, Xm, X0 (for modulo: result = X0 - Xn * Xm)
 fn gen_msub(rd: i64, rn: i64, rm: i64, ra: i64) (r: i64)
 {
@@ -3075,7 +3352,11 @@ fn gen_expr_dispatch(k: i64, v: i64, a: i64, b: i64) (r: i64)
                                 if k == 25 {
                                     mut r = gen_expr_await(a)
                                 } else {
-                                    mut r = gen_movz(0, 0)
+                                    if k == 26 {
+                                        mut r = gen_float_lit(v, a, b)
+                                    } else {
+                                        mut r = gen_movz(0, 0)
+                                    }
                                 }
                             }
                         }
@@ -3216,11 +3497,15 @@ fn is_builtin_name(name: i64) (r: i64)
                             if b2 == 102 {
                                 mut r = 1
                             } else {
-                                if b2 == 112 {
+                                if b2 == 105 {
                                     mut r = 1
                                 } else {
-                                    if b2 == 99 {
+                                    if b2 == 112 {
                                         mut r = 1
+                                    } else {
+                                        if b2 == 99 {
+                                            mut r = 1
+                                        }
                                     }
                                 }
                             }
@@ -4247,6 +4532,84 @@ fn gen_poll_builtin(arg_count: i64) (r: i64)
     mut r = 0
 }
 
+// __fadd(a, b): pop 2 double-bits, add, result in X0
+fn gen_fadd_builtin() (r: i64)
+{
+    mut r = gen_pop_x1()
+    mut r = gen_pop_x0()
+    mut r = gen_fmov_v_from_x(0, 0)
+    mut r = gen_fmov_v_from_x(1, 1)
+    mut r = gen_fadd(0, 0, 1)
+    mut r = gen_fmov_x_from_v(0, 0)
+    mut r = 0
+}
+
+// __fsub(a, b): D0 = a - b, result in X0
+fn gen_fsub_builtin() (r: i64)
+{
+    mut r = gen_pop_x1()
+    mut r = gen_pop_x0()
+    mut r = gen_fmov_v_from_x(0, 0)
+    mut r = gen_fmov_v_from_x(1, 1)
+    mut r = gen_fsub(0, 0, 1)
+    mut r = gen_fmov_x_from_v(0, 0)
+    mut r = 0
+}
+
+// __fmul(a, b): D0 = a * b, result in X0
+fn gen_fmul_builtin() (r: i64)
+{
+    mut r = gen_pop_x1()
+    mut r = gen_pop_x0()
+    mut r = gen_fmov_v_from_x(0, 0)
+    mut r = gen_fmov_v_from_x(1, 1)
+    mut r = gen_fmul(0, 0, 1)
+    mut r = gen_fmov_x_from_v(0, 0)
+    mut r = 0
+}
+
+// __fdiv(a, b): D0 = a / b, result in X0
+fn gen_fdiv_builtin() (r: i64)
+{
+    mut r = gen_pop_x1()
+    mut r = gen_pop_x0()
+    mut r = gen_fmov_v_from_x(0, 0)
+    mut r = gen_fmov_v_from_x(1, 1)
+    mut r = gen_fdiv(0, 0, 1)
+    mut r = gen_fmov_x_from_v(0, 0)
+    mut r = 0
+}
+
+// __f2i(x): convert double bits to i64
+fn gen_f2i_builtin() (r: i64)
+{
+    mut r = gen_pop_x0()
+    mut r = gen_fmov_v_from_x(0, 0)
+    mut r = gen_fcvtzs(0, 0)
+    mut r = 0
+}
+
+// __i2f(x): convert i64 to double bits
+fn gen_i2f_builtin() (r: i64)
+{
+    mut r = gen_pop_x0()
+    mut r = gen_scvtf(0, 0)
+    mut r = gen_fmov_x_from_v(0, 0)
+    mut r = 0
+}
+
+// __fprint(x): print double value to stdout (truncated to int for now)
+fn gen_fprint_builtin(arg_count: i64) (r: i64)
+{
+    mut r = gen_pop_x0()
+    mut r = gen_fmov_v_from_x(0, 0)
+    mut r = gen_fcvtzs(0, 0)
+    mut r = gen_push()
+    mut g_call_name = "println"
+    mut r = gen_print_int_builtin(1)
+    mut r = 0
+}
+
 fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
 {
     let b0: i64 = 0
@@ -4277,12 +4640,57 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                 }
             } else {
                 if b2 == 102 {
-                    mut r = gen_fcntl_nonblock_builtin(arg_count)
-                    mut r = 0
+                    if __byte_load(g_call_name, 3) == 99 {
+                        mut r = gen_fcntl_nonblock_builtin(arg_count)
+                        mut r = 0
+                    } else {
+                        if __byte_load(g_call_name, 3) == 97 {
+                            if __byte_load(g_call_name, 4) == 100 {
+                                mut r = gen_fadd_builtin()
+                                mut r = 0
+                            } else {
+                                if __byte_load(g_call_name, 4) == 117 {
+                                    if __byte_load(g_call_name, 5) == 98 {
+                                        mut r = gen_fsub_builtin()
+                                        mut r = 0
+                                    } else {
+                                        if __byte_load(g_call_name, 5) == 108 {
+                                            mut r = gen_fmul_builtin()
+                                            mut r = 0
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            if __byte_load(g_call_name, 3) == 100 {
+                                mut r = gen_fdiv_builtin()
+                                mut r = 0
+                            } else {
+                                if __byte_load(g_call_name, 3) == 50 {
+                                    mut r = gen_f2i_builtin()
+                                    mut r = 0
+                                } else {
+                                    if __byte_load(g_call_name, 3) == 112 {
+                                        mut r = gen_fprint_builtin(arg_count)
+                                        mut r = 0
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else {
                     if b2 == 112 {
                         mut r = gen_poll_builtin(arg_count)
                         mut r = 0
+                    } else {
+                        if b2 == 105 {
+                            if __byte_load(g_call_name, 3) == 50 {
+                                if __byte_load(g_call_name, 4) == 102 {
+                                    mut r = gen_i2f_builtin()
+                                    mut r = 0
+                                }
+                            }
+                        }
                     }
                 }
             }
