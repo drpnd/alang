@@ -7496,8 +7496,8 @@ fn dfvm_fn_lookup(name: i64) (r: i64)
     let fns: i64 = 0
     let count: i64 = 0
     let i: i64 = 0
-    mut fns = __mem_load(g_dfvm + 16)
-    mut count = __mem_load(g_dfvm + 24)
+    mut fns = __mem_load(g_dfvm + 72)
+    mut count = __mem_load(g_dfvm + 80)
     mut r = 0 - 1
     mut i = 0
     while i < count {
@@ -7512,11 +7512,11 @@ fn dfvm_fn_add(name: i64) (r: i64)
 {
     let fns: i64 = 0
     let count: i64 = 0
-    mut fns = __mem_load(g_dfvm + 16)
-    mut count = __mem_load(g_dfvm + 24)
+    mut fns = __mem_load(g_dfvm + 72)
+    mut count = __mem_load(g_dfvm + 80)
     __mem_store(fns + count * 16, name)
     __mem_store(fns + count * 16 + 8, dfvm_pos())
-    __mem_store(g_dfvm + 24, count + 1)
+    __mem_store(g_dfvm + 80, count + 1)
     mut r = count
 }
 
@@ -7526,10 +7526,12 @@ fn dfvm_expr(nd: i64) (r: i64)
     let v: i64 = 0
     let a: i64 = 0
     let b: i64 = 0
-    mut k = ast_field(nd, g_ast_kind)
-    mut v = ast_field(nd, g_ast_val)
-    mut a = ast_field(nd, g_ast_a)
-    mut b = ast_field(nd, g_ast_b)
+    let snd: i64 = 0
+    mut snd = nd
+    mut k = ast_field(snd, g_ast_kind)
+    mut v = ast_field(snd, g_ast_val)
+    mut a = ast_field(snd, g_ast_a)
+    mut b = ast_field(snd, g_ast_b)
     if k == 1 {
         mut r = dfvm_byte(1)
         mut r = dfvm_i64(v)
@@ -7556,8 +7558,12 @@ fn dfvm_expr(nd: i64) (r: i64)
                 }
             } else {
                 if k == 5 {
-                    mut r = dfvm_expr(a)
-                    mut r = dfvm_expr(b)
+                    let sa: i64 = 0
+                    let sb: i64 = 0
+                    mut sa = a
+                    mut sb = b
+                    mut r = dfvm_expr(sa)
+                    mut r = dfvm_expr(sb)
                     mut r = dfvm_binop(v)
                 } else {
                     if k == 4 {
@@ -7662,20 +7668,31 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
     mut r = count
 }
 
+fn dfvm_fn_offset(idx: i64) (r: i64)
+{
+    let fns: i64 = 0
+    mut fns = __mem_load(g_dfvm + 72)
+    mut r = __mem_load(fns + idx * 16 + 8)
+}
+
 fn dfvm_call(name: i64, first_arg: i64) (r: i64)
 {
     let nargs: i64 = 0
-    mut nargs = dfvm_eval_args(first_arg)
     let fnidx: i64 = 0
-    mut fnidx = dfvm_fn_lookup(name)
+    let sname: i64 = 0
+    let sfa: i64 = 0
+    mut sname = name
+    mut sfa = first_arg
+    mut nargs = dfvm_eval_args(sfa)
+    mut fnidx = dfvm_fn_lookup(sname)
     if fnidx >= 0 {
         mut r = dfvm_byte(96)
-        mut r = dfvm_u32(fnidx)
+        mut r = dfvm_u32(dfvm_fn_offset(fnidx))
         mut r = dfvm_byte(nargs)
     } else {
         mut r = dfvm_byte(97)
-        if __byte_load(name, 0) == 112 {
-            if __byte_load(name, 5) == 108 {
+        if __byte_load(sname, 0) == 112 {
+            if __byte_load(sname, 5) == 108 {
                 mut r = dfvm_byte(1)
             } else {
                 mut r = dfvm_byte(2)
@@ -7691,20 +7708,22 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
 fn dfvm_stmt(nd: i64) (r: i64)
 {
     let k: i64 = 0
-    mut k = __mem_load(g_ast_kind + nd * 8)
+    let snd: i64 = 0
+    mut snd = nd
+    mut k = __mem_load(g_ast_kind + snd * 8)
     if k == 20 {
-        mut r = dfvm_stmt(__mem_load(g_ast_a + nd * 8))
+        mut r = dfvm_stmt(__mem_load(g_ast_a + snd * 8))
         let nxt: i64 = 0
-        mut nxt = __mem_load(g_ast_b + nd * 8)
+        mut nxt = __mem_load(g_ast_b + snd * 8)
         if nxt > 0 { mut r = dfvm_stmt(nxt) }
     } else {
-        if k == 7 {
-            mut r = dfvm_let_stmt(__mem_load(g_ast_val + nd * 8), __mem_load(g_ast_b + nd * 8))
+        if k == 10 {
+            mut r = dfvm_let_stmt(__mem_load(g_ast_val + snd * 8), __mem_load(g_ast_b + snd * 8))
         } else {
-            if k == 8 {
-                mut r = dfvm_expr(__mem_load(g_ast_b + nd * 8))
+            if k == 9 {
+                mut r = dfvm_expr(__mem_load(g_ast_b + snd * 8))
                 let a: i64 = 0
-                mut a = __mem_load(g_ast_a + nd * 8)
+                mut a = __mem_load(g_ast_a + snd * 8)
                 let off: i64 = 0
                 mut off = var_lookup(__mem_load(g_ast_val + a * 8))
                 if off >= 0 {
@@ -7720,36 +7739,36 @@ fn dfvm_stmt(nd: i64) (r: i64)
                 }
             } else {
                 if k == 4 {
-                    mut r = dfvm_call(__mem_load(g_ast_val + nd * 8), __mem_load(g_ast_a + nd * 8))
+                    mut r = dfvm_call(__mem_load(g_ast_val + snd * 8), __mem_load(g_ast_a + snd * 8))
                     mut r = dfvm_byte(68)
                 } else {
-                    if k == 10 {
+                    if k == 11 {
                         let brp: i64 = 0
-                        mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
+                        mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
                         mut brp = dfvm_emit_br(82)
                         let eb: i64 = 0
-                        mut eb = __mem_load(g_ast_b + nd * 8)
+                        mut eb = __mem_load(g_ast_b + snd * 8)
                         if eb > 0 { mut r = dfvm_stmt(eb) }
                         mut r = dfvm_patch_br(brp)
                     } else {
-                        if k == 11 {
+                        if k == 12 {
                             let ls: i64 = 0
                             mut ls = dfvm_pos()
-                            mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
+                            mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
                             let brp2: i64 = 0
                             mut brp2 = dfvm_emit_br(82)
-                            mut r = dfvm_stmt(__mem_load(g_ast_b + nd * 8))
+                            mut r = dfvm_stmt(__mem_load(g_ast_b + snd * 8))
                             mut r = dfvm_byte(80)
                             mut r = dfvm_u32(ls)
                             mut r = dfvm_patch_br(brp2)
                         } else {
-                            if k == 12 {
+                            if k == 14 {
                                 let ra: i64 = 0
-                                mut ra = __mem_load(g_ast_a + nd * 8)
+                                mut ra = __mem_load(g_ast_a + snd * 8)
                                 if ra > 0 { mut r = dfvm_expr(ra) } else { mut r = dfvm_byte(4) }
                                 mut r = dfvm_byte(84)
                             } else {
-                                if k == 19 { mut r = dfvm_func(nd) }
+                                if k == 19 { mut r = dfvm_func_body(snd) }
                             }
                         }
                     }
@@ -7763,66 +7782,26 @@ fn dfvm_stmt(nd: i64) (r: i64)
 fn dfvm_let_stmt(v: i64, b: i64) (r: i64)
 {
     let goff: i64 = 0
-    mut goff = glob_lookup(v)
+    let off: i64 = 0
+    let sv: i64 = 0
+    let sb: i64 = 0
+    mut sv = v
+    mut sb = b
+    mut goff = glob_lookup(sv)
     if goff >= 0 {
-        if b > 0 { mut r = dfvm_expr(b) } else { mut r = dfvm_byte(4) }
+        if sb > 0 { mut r = dfvm_expr(sb) } else { mut r = dfvm_byte(4) }
         mut r = dfvm_byte(67)
         mut r = dfvm_u16(goff)
     } else {
-        let off: i64 = 0
-        mut off = var_lookup(v)
+        mut off = var_lookup(sv)
         if off < 0 {
             mut off = g_var_count
-            mut r = var_add(v, off)
+            mut r = var_add(sv, off)
         }
-        if b > 0 { mut r = dfvm_expr(b) } else { mut r = dfvm_byte(4) }
+        if sb > 0 { mut r = dfvm_expr(sb) } else { mut r = dfvm_byte(4) }
         mut r = dfvm_byte(65)
         mut r = dfvm_u16(off)
     }
-    mut r = 0
-}
-
-fn dfvm_func(nd: i64) (r: i64)
-{
-    let name: i64 = 0
-    let params: i64 = 0
-    let rets: i64 = 0
-    let body: i64 = 0
-    mut name = __mem_load(g_ast_val + nd * 8)
-    mut params = __mem_load(g_ast_a + nd * 8)
-    mut rets = __mem_load(g_ast_b + nd * 8)
-    mut body = __mem_load(g_ast_c + nd * 8)
-    mut g_var_count = 0
-    mut r = dfvm_fn_add(name)
-    if params > 0 {
-        let p: i64 = 0
-        mut p = params
-        while p > 0 {
-            let pn: i64 = 0
-            mut pn = extract_name(p)
-            if pn > 0 {
-                mut r = var_add(pn, g_var_count)
-                mut g_var_count = g_var_count + 1
-            }
-            mut p = extract_next(p)
-        }
-    }
-    if rets > 0 {
-        let p2: i64 = 0
-        mut p2 = rets
-        while p2 > 0 {
-            let rn: i64 = 0
-            mut rn = extract_name(p2)
-            if rn > 0 {
-                mut r = var_add(rn, g_var_count)
-                mut g_var_count = g_var_count + 1
-            }
-            mut p2 = extract_next(p2)
-        }
-    }
-    mut r = dfvm_stmt(body)
-    mut r = dfvm_byte(4)
-    mut r = dfvm_byte(84)
     mut r = 0
 }
 
@@ -7842,13 +7821,82 @@ fn dfvm_all_funcs() (r: i64)
         mut curr = next
     }
     mut list = prev
+    // Pass 1: register all function names (with placeholder offset)
     while list > 0 {
         mut nd = __mem_load(g_ast_a + list * 8)
         if nd > 0 {
-            mut r = dfvm_func(nd)
+            let fname: i64 = 0
+            mut fname = __mem_load(g_ast_val + nd * 8)
+            mut r = dfvm_fn_add(fname)
         }
         mut list = __mem_load(g_ast_b + list * 8)
     }
+    // Reset list for pass 2
+    mut list = prev
+    // Pass 2: emit function bodies
+    while list > 0 {
+        mut nd = __mem_load(g_ast_a + list * 8)
+        if nd > 0 {
+            mut r = dfvm_func_body(nd)
+        }
+        mut list = __mem_load(g_ast_b + list * 8)
+    }
+    mut r = 0
+}
+
+fn dfvm_update_offset(name: i64) (r: i64)
+{
+    let fnidx: i64 = 0
+    let fns: i64 = 0
+    mut fnidx = dfvm_fn_lookup(name)
+    mut fns = __mem_load(g_dfvm + 72)
+    __mem_store(fns + fnidx * 16 + 8, dfvm_pos())
+    mut r = 0
+}
+
+fn dfvm_func_body(nd: i64) (r: i64)
+{
+    let body: i64 = 0
+    let name: i64 = 0
+    let snd: i64 = 0
+    let params: i64 = 0
+    let rets: i64 = 0
+    let lvc: i64 = 0
+    let p: i64 = 0
+    let pn: i64 = 0
+    let p2: i64 = 0
+    let rn: i64 = 0
+    mut snd = nd
+    mut name = __mem_load(g_ast_val + snd * 8)
+    mut params = __mem_load(g_ast_a + snd * 8)
+    mut rets = __mem_load(g_ast_b + snd * 8)
+    mut body = __mem_load(g_ast_c + snd * 8)
+    mut lvc = 0
+    mut r = dfvm_update_offset(name)
+    mut p = params
+    while p > 0 {
+        mut pn = extract_name(p)
+        if pn > 0 {
+            mut r = var_add(pn, lvc)
+            mut lvc = lvc + 1
+        }
+        mut p = extract_next(p)
+    }
+    mut p2 = rets
+    while p2 > 0 {
+        mut rn = extract_name(p2)
+        if rn > 0 {
+            mut r = var_add(rn, lvc)
+            mut lvc = lvc + 1
+        }
+        mut p2 = extract_next(p2)
+    }
+    mut g_var_count = lvc
+    if body > 0 {
+        mut r = dfvm_stmt(body)
+    }
+    mut r = dfvm_byte(4)
+    mut r = dfvm_byte(84)
     mut r = 0
 }
 
@@ -8084,35 +8132,64 @@ fn dfvm_op_logic(op: i64) (r: i64)
 }
 
 // Handle memory opcodes (64-68)
+// Inlined: does not call dfvm_ru16/dfvm_pop/dfvm_push to avoid param corruption
 fn dfvm_op_mem(op: i64) (r: i64)
 {
-    let v: i64 = 0
+    let bc: i64 = 0
+    let pc: i64 = 0
+    let sp: i64 = 0
+    let vv: i64 = 0
+    let rv: i64 = 0
     let stk: i64 = 0
     let loc: i64 = 0
     let glo: i64 = 0
+    mut bc = __mem_load(g_dfvm)
+    mut pc = __mem_load(g_dfvm + 8)
     mut stk = __mem_load(g_dfvm + 40)
     mut loc = __mem_load(g_dfvm + 48)
     mut glo = __mem_load(g_dfvm + 56)
     if op == 64 {
-        mut v = dfvm_ru16()
-        mut r = dfvm_push(__mem_load(loc + v * 8))
+        mut vv = __byte_load(bc, pc) | (__byte_load(bc, pc + 1) << 8)
+        mut pc = pc + 2
+        __mem_store(g_dfvm + 8, pc)
+        mut rv = __mem_load(loc + vv * 8)
+        mut sp = __mem_load(g_dfvm + 16)
+        __mem_store(stk + sp * 8, rv)
+        __mem_store(g_dfvm + 16, sp + 1)
     }
     if op == 65 {
-        mut v = dfvm_ru16()
-        mut r = dfvm_pop()
-        __mem_store(loc + v * 8, r)
+        mut vv = __byte_load(bc, pc) | (__byte_load(bc, pc + 1) << 8)
+        mut pc = pc + 2
+        __mem_store(g_dfvm + 8, pc)
+        mut sp = __mem_load(g_dfvm + 16)
+        mut sp = sp - 1
+        __mem_store(g_dfvm + 16, sp)
+        mut rv = __mem_load(stk + sp * 8)
+        __mem_store(loc + vv * 8, rv)
     }
     if op == 66 {
-        mut v = dfvm_ru16()
-        mut r = dfvm_push(__mem_load(glo + v * 8))
+        mut vv = __byte_load(bc, pc) | (__byte_load(bc, pc + 1) << 8)
+        mut pc = pc + 2
+        __mem_store(g_dfvm + 8, pc)
+        mut rv = __mem_load(glo + vv * 8)
+        mut sp = __mem_load(g_dfvm + 16)
+        __mem_store(stk + sp * 8, rv)
+        __mem_store(g_dfvm + 16, sp + 1)
     }
     if op == 67 {
-        mut v = dfvm_ru16()
-        mut r = dfvm_pop()
-        __mem_store(glo + v * 8, r)
+        mut vv = __byte_load(bc, pc) | (__byte_load(bc, pc + 1) << 8)
+        mut pc = pc + 2
+        __mem_store(g_dfvm + 8, pc)
+        mut sp = __mem_load(g_dfvm + 16)
+        mut sp = sp - 1
+        __mem_store(g_dfvm + 16, sp)
+        mut rv = __mem_load(stk + sp * 8)
+        __mem_store(glo + vv * 8, rv)
     }
     if op == 68 {
-        mut r = dfvm_pop()
+        mut sp = __mem_load(g_dfvm + 16)
+        mut sp = sp - 1
+        __mem_store(g_dfvm + 16, sp)
     }
     mut r = 0
 }
@@ -8290,11 +8367,11 @@ fn dfvm_run_file(path: i64) (r: i64)
 
 fn do_dfvm_codegen() (r: i64)
 {
-    mut g_dfvm = malloc(32)
+    mut g_dfvm = malloc(96)
     __mem_store(g_dfvm, malloc(1048576))
     __mem_store(g_dfvm + 8, 0)
-    __mem_store(g_dfvm + 16, malloc(8192))
-    __mem_store(g_dfvm + 24, 0)
+    __mem_store(g_dfvm + 72, malloc(8192))
+    __mem_store(g_dfvm + 80, 0)
     mut r = dfvm_all_funcs()
     puts("DFVM GEN DONE")
     mut r = 0
