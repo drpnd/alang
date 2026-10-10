@@ -7867,8 +7867,8 @@ fn write_dfvm(path: i64) (r: i64)
         let hdr: i64 = 0
         mut hdr = malloc(20)
         __mem_store(hdr, 0x4d564644)
-        __mem_store(hdr + 8, 20)
-        mut r = fwrite(hdr, 1, 20, fp)
+        __mem_store(hdr + 8, 24)
+        mut r = fwrite(hdr, 1, 24, fp)
         mut r = fwrite(code, 1, pos, fp)
         fclose(fp)
         puts("DFVM written")
@@ -7965,330 +7965,303 @@ fn dfvm_print_int(val: i64, nl: i64) (r: i64)
     mut r = 0
 }
 
-fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
+// VM state helpers (use g_dfvm as struct pointer)
+// +0=bc +8=pc +16=sp +24=csp +32=run +40=stk +48=loc +56=glo +64=cs
+
+fn dfvm_push(val: i64) (r: i64)
 {
-    let pc: i64 = 0
+    let stk: i64 = 0
     let sp: i64 = 0
-    let csp: i64 = 0
-    let op: i64 = 0
-    let a: i64 = 0
-    let b: i64 = 0
+    mut stk = __mem_load(g_dfvm + 40)
+    mut sp = __mem_load(g_dfvm + 16)
+    __mem_store(stk + sp * 8, val)
+    __mem_store(g_dfvm + 16, sp + 1)
+    mut r = 0
+}
+
+fn dfvm_pop() (r: i64)
+{
+    let stk: i64 = 0
+    let sp: i64 = 0
+    mut stk = __mem_load(g_dfvm + 40)
+    mut sp = __mem_load(g_dfvm + 16)
+    __mem_store(g_dfvm + 16, sp - 1)
+    mut r = __mem_load(stk + (sp - 1) * 8)
+}
+
+fn dfvm_ru16() (r: i64)
+{
+    let bc: i64 = 0
+    let pc: i64 = 0
+    mut bc = __mem_load(g_dfvm)
+    mut pc = __mem_load(g_dfvm + 8)
+    __mem_store(g_dfvm + 8, pc + 2)
+    mut r = __byte_load(bc, pc) | (__byte_load(bc, pc + 1) << 8)
+}
+
+fn dfvm_ru32() (r: i64)
+{
+    let bc: i64 = 0
+    let pc: i64 = 0
+    mut bc = __mem_load(g_dfvm)
+    mut pc = __mem_load(g_dfvm + 8)
+    __mem_store(g_dfvm + 8, pc + 4)
+    mut r = __byte_load(bc, pc)
+    mut r = r | (__byte_load(bc, pc + 1) << 8)
+    mut r = r | (__byte_load(bc, pc + 2) << 16)
+    mut r = r | (__byte_load(bc, pc + 3) << 24)
+}
+
+fn dfvm_ri64() (r: i64)
+{
+    let bc: i64 = 0
+    let pc: i64 = 0
     let v: i64 = 0
-    let run: i64 = 0
+    mut bc = __mem_load(g_dfvm)
+    mut pc = __mem_load(g_dfvm + 8)
+    __mem_store(g_dfvm + 8, pc + 8)
+    mut v = __byte_load(bc, pc)
+    mut v = v | (__byte_load(bc, pc + 1) << 8)
+    mut v = v | (__byte_load(bc, pc + 2) << 16)
+    mut v = v | (__byte_load(bc, pc + 3) << 24)
+    mut v = v | (__byte_load(bc, pc + 4) << 32)
+    mut v = v | (__byte_load(bc, pc + 5) << 40)
+    mut v = v | (__byte_load(bc, pc + 6) << 48)
+    mut v = v | (__byte_load(bc, pc + 7) << 56)
+    mut r = v
+}
+
+// Handle arithmetic opcodes (16-25)
+fn dfvm_op_arith(op: i64) (r: i64)
+{
+    let b: i64 = 0
+    let a: i64 = 0
+    mut b = dfvm_pop()
+    mut a = dfvm_pop()
+    if op == 16 { mut r = dfvm_push(a + b) }
+    if op == 17 { mut r = dfvm_push(a - b) }
+    if op == 18 { mut r = dfvm_push(a * b) }
+    if op == 19 { mut r = dfvm_push(a / b) }
+    if op == 20 { mut r = dfvm_push(a % b) }
+    if op == 25 { mut r = dfvm_push(0 - b) }
+    mut r = 0
+}
+
+// Handle comparison opcodes (32-37)
+fn dfvm_op_cmp(op: i64) (r: i64)
+{
+    let b: i64 = 0
+    let a: i64 = 0
+    mut b = dfvm_pop()
+    mut a = dfvm_pop()
+    if op == 32 { if a == b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    if op == 33 { if a != b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    if op == 34 { if a < b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    if op == 35 { if a <= b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    if op == 36 { if a > b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    if op == 37 { if a >= b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    mut r = 0
+}
+
+// Handle logic opcodes (48-53)
+fn dfvm_op_logic(op: i64) (r: i64)
+{
+    let b: i64 = 0
+    let a: i64 = 0
+    if op == 51 {
+        mut a = dfvm_pop()
+        if a == 0 { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) }
+    } else {
+        mut b = dfvm_pop()
+        mut a = dfvm_pop()
+        if op == 48 { mut r = dfvm_push(a & b) }
+        if op == 49 { mut r = dfvm_push(a | b) }
+        if op == 50 { mut r = dfvm_push(a ^ b) }
+        if op == 52 { mut r = dfvm_push(a << b) }
+        if op == 53 { mut r = dfvm_push(a >> b) }
+    }
+    mut r = 0
+}
+
+// Handle memory opcodes (64-68)
+fn dfvm_op_mem(op: i64) (r: i64)
+{
+    let v: i64 = 0
+    let stk: i64 = 0
+    let loc: i64 = 0
+    let glo: i64 = 0
+    mut stk = __mem_load(g_dfvm + 40)
+    mut loc = __mem_load(g_dfvm + 48)
+    mut glo = __mem_load(g_dfvm + 56)
+    if op == 64 {
+        mut v = dfvm_ru16()
+        mut r = dfvm_push(__mem_load(loc + v * 8))
+    }
+    if op == 65 {
+        mut v = dfvm_ru16()
+        mut r = dfvm_pop()
+        __mem_store(loc + v * 8, r)
+    }
+    if op == 66 {
+        mut v = dfvm_ru16()
+        mut r = dfvm_push(__mem_load(glo + v * 8))
+    }
+    if op == 67 {
+        mut v = dfvm_ru16()
+        mut r = dfvm_pop()
+        __mem_store(glo + v * 8, r)
+    }
+    if op == 68 {
+        mut r = dfvm_pop()
+    }
+    mut r = 0
+}
+
+// Handle branch opcodes (80-82)
+fn dfvm_op_branch(op: i64) (r: i64)
+{
+    let v: i64 = 0
+    let a: i64 = 0
+    if op == 80 {
+        mut v = dfvm_ru32()
+        __mem_store(g_dfvm + 8, v)
+    } else {
+        mut v = dfvm_ru32()
+        mut a = dfvm_pop()
+        if op == 81 {
+            if a != 0 { __mem_store(g_dfvm + 8, v) }
+        }
+        if op == 82 {
+            if a == 0 { __mem_store(g_dfvm + 8, v) }
+        }
+    }
+    mut r = 0
+}
+
+// Handle call opcodes (84, 96, 97)
+fn dfvm_op_call(op: i64) (r: i64)
+{
+    let bc: i64 = 0
+    let pc: i64 = 0
+    let stk: i64 = 0
+    let sp: i64 = 0
+    let cs: i64 = 0
+    let csp: i64 = 0
+    let loc: i64 = 0
+    let v: i64 = 0
     let fnoff: i64 = 0
     let na: i64 = 0
     let bid: i64 = 0
     let ai: i64 = 0
-
-    mut pc = 20
-    mut sp = 0
-    mut csp = 0
-    mut run = 1
-
-    while run == 1 {
-        mut op = __byte_load(bc, pc)
-        mut pc = pc + 1
-
-        // CONST_I64
-        if op == 1 {
-            mut v = dfvm_ri64(bc, pc)
-            mut pc = pc + 8
-            __mem_store(stk + sp * 8, v)
-            mut sp = sp + 1
-        }
-        // CONST_STR
-        if op == 3 {
-            mut v = dfvm_ru32(bc, pc)
-            mut pc = pc + 4
-            __mem_store(stk + sp * 8, v)
-            mut sp = sp + 1
-        }
-        // CONST_NULL
-        if op == 4 {
-            __mem_store(stk + sp * 8, 0)
-            mut sp = sp + 1
-        }
-        // ADD
-        if op == 16 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            __mem_store(stk + sp * 8, a + b)
-            mut sp = sp + 1
-        }
-        // SUB
-        if op == 17 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            __mem_store(stk + sp * 8, a - b)
-            mut sp = sp + 1
-        }
-        // MUL
-        if op == 18 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            __mem_store(stk + sp * 8, a * b)
-            mut sp = sp + 1
-        }
-        // DIV
-        if op == 19 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            __mem_store(stk + sp * 8, a / b)
-            mut sp = sp + 1
-        }
-        // REM
-        if op == 20 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            __mem_store(stk + sp * 8, a % b)
-            mut sp = sp + 1
-        }
-        // NEG
-        if op == 25 {
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            __mem_store(stk + sp * 8, 0 - a)
-            mut sp = sp + 1
-        }
-        // EQ
-        if op == 32 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            if a == b { __mem_store(stk + sp * 8, 1) } else { __mem_store(stk + sp * 8, 0) }
-            mut sp = sp + 1
-        }
-        // NE
-        if op == 33 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            if a != b { __mem_store(stk + sp * 8, 1) } else { __mem_store(stk + sp * 8, 0) }
-            mut sp = sp + 1
-        }
-        // LT
-        if op == 34 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            if a < b { __mem_store(stk + sp * 8, 1) } else { __mem_store(stk + sp * 8, 0) }
-            mut sp = sp + 1
-        }
-        // LE
-        if op == 35 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            if a <= b { __mem_store(stk + sp * 8, 1) } else { __mem_store(stk + sp * 8, 0) }
-            mut sp = sp + 1
-        }
-        // GT
-        if op == 36 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            if a > b { __mem_store(stk + sp * 8, 1) } else { __mem_store(stk + sp * 8, 0) }
-            mut sp = sp + 1
-        }
-        // GE
-        if op == 37 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            if a >= b { __mem_store(stk + sp * 8, 1) } else { __mem_store(stk + sp * 8, 0) }
-            mut sp = sp + 1
-        }
-        // AND
-        if op == 48 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            __mem_store(stk + sp * 8, a & b)
-            mut sp = sp + 1
-        }
-        // OR
-        if op == 49 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            __mem_store(stk + sp * 8, a | b)
-            mut sp = sp + 1
-        }
-        // XOR
-        if op == 50 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            __mem_store(stk + sp * 8, a ^ b)
-            mut sp = sp + 1
-        }
-        // NOT
-        if op == 51 {
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            if a == 0 { __mem_store(stk + sp * 8, 1) } else { __mem_store(stk + sp * 8, 0) }
-            mut sp = sp + 1
-        }
-        // SHL
-        if op == 52 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            __mem_store(stk + sp * 8, a << b)
-            mut sp = sp + 1
-        }
-        // SHR
-        if op == 53 {
-            mut sp = sp - 1
-            mut b = __mem_load(stk + sp * 8)
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            __mem_store(stk + sp * 8, a >> b)
-            mut sp = sp + 1
-        }
-        // LOAD_LOCAL
-        if op == 64 {
-            mut v = dfvm_ru16(bc, pc)
-            mut pc = pc + 2
-            __mem_store(stk + sp * 8, __mem_load(loc + v * 8))
-            mut sp = sp + 1
-        }
-        // STORE_LOCAL
-        if op == 65 {
-            mut v = dfvm_ru16(bc, pc)
-            mut pc = pc + 2
-            mut sp = sp - 1
-            __mem_store(loc + v * 8, __mem_load(stk + sp * 8))
-        }
-        // LOAD_GLOBAL
-        if op == 66 {
-            mut v = dfvm_ru16(bc, pc)
-            mut pc = pc + 2
-            __mem_store(stk + sp * 8, __mem_load(glo + v * 8))
-            mut sp = sp + 1
-        }
-        // STORE_GLOBAL
-        if op == 67 {
-            mut v = dfvm_ru16(bc, pc)
-            mut pc = pc + 2
-            mut sp = sp - 1
-            __mem_store(glo + v * 8, __mem_load(stk + sp * 8))
-        }
-        // POP
-        if op == 68 {
-            mut sp = sp - 1
-        }
-        // BR
-        if op == 80 {
-            mut v = dfvm_ru32(bc, pc)
-            mut pc = v
-        }
-        // BR_TRUE
-        if op == 81 {
-            mut v = dfvm_ru32(bc, pc)
-            mut pc = pc + 4
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            if a != 0 {
-                mut pc = v
-            }
-        }
-        // BR_FALSE
-        if op == 82 {
-            mut v = dfvm_ru32(bc, pc)
-            mut pc = pc + 4
-            mut sp = sp - 1
-            mut a = __mem_load(stk + sp * 8)
-            if a == 0 {
-                mut pc = v
-            }
-        }
+    mut bc = __mem_load(g_dfvm)
+    mut stk = __mem_load(g_dfvm + 40)
+    mut cs = __mem_load(g_dfvm + 64)
+    mut loc = __mem_load(g_dfvm + 48)
+    if op == 84 {
         // RET
-        if op == 84 {
-            mut sp = sp - 1
-            mut v = __mem_load(stk + sp * 8)
-            if csp > 0 {
-                mut csp = csp - 1
-                mut pc = __mem_load(cs + csp * 24)
-                mut sp = __mem_load(cs + csp * 24 + 8)
-                mut loc = __mem_load(cs + csp * 24 + 16)
-                __mem_store(stk + sp * 8, v)
-                mut sp = sp + 1
-            } else {
-                mut run = 0
-            }
+        mut v = dfvm_pop()
+        mut csp = __mem_load(g_dfvm + 24)
+        if csp > 0 {
+            mut csp = csp - 1
+            __mem_store(g_dfvm + 8, __mem_load(cs + csp * 24))
+            __mem_store(g_dfvm + 16, __mem_load(cs + csp * 24 + 8))
+            __mem_store(g_dfvm + 48, __mem_load(cs + csp * 24 + 16))
+            __mem_store(g_dfvm + 24, csp)
+            mut r = dfvm_push(v)
+        } else {
+            __mem_store(g_dfvm + 32, 0)
         }
+    }
+    if op == 96 {
         // CALL
-        if op == 96 {
-            mut fnoff = dfvm_ru32(bc, pc)
-            mut pc = pc + 4
-            mut na = __byte_load(bc, pc)
-            mut pc = pc + 1
-            __mem_store(cs + csp * 24, pc)
-            __mem_store(cs + csp * 24 + 8, sp - na)
-            __mem_store(cs + csp * 24 + 16, loc)
-            mut csp = csp + 1
-            mut loc = malloc(4096)
-            mut ai = 0
-            while ai < na {
-                __mem_store(loc + ai * 8, __mem_load(stk + (sp - na + ai) * 8))
-                mut ai = ai + 1
-            }
-            mut sp = sp - na
-            mut pc = fnoff
+        mut fnoff = dfvm_ru32()
+        mut na = __byte_load(bc, __mem_load(g_dfvm + 8))
+        __mem_store(g_dfvm + 8, __mem_load(g_dfvm + 8) + 1)
+        mut pc = __mem_load(g_dfvm + 8)
+        mut sp = __mem_load(g_dfvm + 16)
+        mut csp = __mem_load(g_dfvm + 24)
+        __mem_store(cs + csp * 24, pc)
+        __mem_store(cs + csp * 24 + 8, sp - na)
+        __mem_store(cs + csp * 24 + 16, loc)
+        __mem_store(g_dfvm + 24, csp + 1)
+        mut loc = malloc(4096)
+        __mem_store(g_dfvm + 48, loc)
+        mut ai = 0
+        while ai < na {
+            __mem_store(loc + ai * 8, __mem_load(stk + (sp - na + ai) * 8))
+            mut ai = ai + 1
         }
+        __mem_store(g_dfvm + 16, sp - na)
+        __mem_store(g_dfvm + 8, fnoff)
+    }
+    if op == 97 {
         // CALL_BUILTIN
-        if op == 97 {
-            mut bid = __byte_load(bc, pc)
-            mut pc = pc + 1
-            mut na = __byte_load(bc, pc)
-            mut pc = pc + 1
-            if bid == 1 {
-                // println
-                mut sp = sp - 1
-                mut v = __mem_load(stk + sp * 8)
-                mut r = dfvm_print_int(v, 1)
-                __mem_store(stk + sp * 8, 0)
-                mut sp = sp + 1
+        mut bid = __byte_load(bc, __mem_load(g_dfvm + 8))
+        __mem_store(g_dfvm + 8, __mem_load(g_dfvm + 8) + 1)
+        mut na = __byte_load(bc, __mem_load(g_dfvm + 8))
+        __mem_store(g_dfvm + 8, __mem_load(g_dfvm + 8) + 1)
+        if bid == 1 {
+            mut v = dfvm_pop()
+            mut r = dfvm_print_int(v, 1)
+            mut r = dfvm_push(0)
+        } else {
+            if bid == 2 {
+                mut v = dfvm_pop()
+                mut r = dfvm_print_int(v, 0)
+                mut r = dfvm_push(0)
             } else {
-                if bid == 2 {
-                    // print
-                    mut sp = sp - 1
-                    mut v = __mem_load(stk + sp * 8)
-                    mut r = dfvm_print_int(v, 0)
-                    __mem_store(stk + sp * 8, 0)
-                    mut sp = sp + 1
-                } else {
-                    mut sp = sp - na
-                    __mem_store(stk + sp * 8, 0)
-                    mut sp = sp + 1
-                }
+                __mem_store(g_dfvm + 16, __mem_load(g_dfvm + 16) - na)
+                mut r = dfvm_push(0)
             }
         }
-        // HALT
-        if op == 255 {
-            mut run = 0
+    }
+    mut r = 0
+}
+
+fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
+{
+    let op: i64 = 0
+    mut g_dfvm = malloc(72)
+    __mem_store(g_dfvm, bc)
+    __mem_store(g_dfvm + 8, 24)
+    __mem_store(g_dfvm + 16, 0)
+    __mem_store(g_dfvm + 24, 0)
+    __mem_store(g_dfvm + 32, 1)
+    __mem_store(g_dfvm + 40, stk)
+    __mem_store(g_dfvm + 48, loc)
+    __mem_store(g_dfvm + 56, glo)
+    __mem_store(g_dfvm + 64, cs)
+    while __mem_load(g_dfvm + 32) == 1 {
+        mut op = __byte_load(__mem_load(g_dfvm), __mem_load(g_dfvm + 8))
+        __mem_store(g_dfvm + 8, __mem_load(g_dfvm + 8) + 1)
+        if op == 1 {
+            mut r = dfvm_push(dfvm_ri64())
         }
+        if op == 3 {
+            mut r = dfvm_push(dfvm_ru32())
+        }
+        if op == 4 {
+            mut r = dfvm_push(0)
+        }
+        if op >= 16 {
+            if op <= 25 { mut r = dfvm_op_arith(op) }
+        }
+        if op >= 32 {
+            if op <= 37 { mut r = dfvm_op_cmp(op) }
+        }
+        if op >= 48 {
+            if op <= 53 { mut r = dfvm_op_logic(op) }
+        }
+        if op >= 64 {
+            if op <= 68 { mut r = dfvm_op_mem(op) }
+        }
+        if op >= 80 {
+            if op <= 82 { mut r = dfvm_op_branch(op) }
+        }
+        if op == 84 { mut r = dfvm_op_call(op) }
+        if op == 96 { mut r = dfvm_op_call(op) }
+        if op == 97 { mut r = dfvm_op_call(op) }
+        if op == 255 { __mem_store(g_dfvm + 32, 0) }
     }
     mut r = 0
 }
@@ -8309,17 +8282,6 @@ fn dfvm_run_file(path: i64) (r: i64)
         mut glo = malloc(65536)
         mut cs = malloc(65536)
         puts("DFVM RUN")
-        if bc == 0 {
-            puts("DFVM: bc is NULL!")
-        } else {
-            let first_byte: i64 = 0
-            mut first_byte = __byte_load(bc, 20)
-            if first_byte == 1 {
-                puts("DFVM: first opcode is CONST_I64")
-            } else {
-                puts("DFVM: first opcode unexpected")
-            }
-        }
         mut r = dfvm_run(bc, stk, loc, glo, cs)
         puts("DFVM DONE")
     }
