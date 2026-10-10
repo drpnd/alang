@@ -7422,6 +7422,8 @@ fn do_parse(arg1_ptr: i64) (r: i64)
 
 // === DFVM Bytecode Emitter ===
 
+fn dfvm_nop() (r: i64) { mut r = 0 }
+
 fn dfvm_byte(val: i64) (r: i64)
 {
     let code: i64 = 0
@@ -7429,6 +7431,7 @@ fn dfvm_byte(val: i64) (r: i64)
     mut code = __mem_load(g_dfvm)
     mut pos = __mem_load(g_dfvm + 8)
     __byte_store(code, pos, val & 255)
+    mut r = dfvm_nop()
     __mem_store(g_dfvm + 8, pos + 1)
     mut r = 0
 }
@@ -7905,6 +7908,9 @@ fn write_dfvm(path: i64) (r: i64)
     let fp: i64 = 0
     let code: i64 = 0
     let pos: i64 = 0
+    let i: i64 = 0
+    let b: i64 = 0
+    let buf: i64 = 0
     mut fp = fopen(path, "w")
     if fp == 0 {
         puts("fopen failed for dfvm")
@@ -7912,13 +7918,18 @@ fn write_dfvm(path: i64) (r: i64)
     } else {
         mut code = __mem_load(g_dfvm)
         mut pos = __mem_load(g_dfvm + 8)
-        let hdr: i64 = 0
-        mut hdr = malloc(20)
-        __mem_store(hdr, 0x4d564644)
-        __mem_store(hdr + 8, 24)
-        mut r = fwrite(hdr, 1, 24, fp)
-        mut r = fwrite(code, 1, pos, fp)
-        fclose(fp)
+        mut buf = __mem_load(g_dfvm + 72)
+        __mem_store(buf, 0x4d564644)
+        __mem_store(buf + 8, 24)
+        mut r = sys_write(fp, buf, 24)
+        mut i = 0
+        while i < pos {
+            mut b = __byte_load(code, i)
+            __byte_store(buf, 0, b)
+            mut r = sys_write(fp, buf, 1)
+            mut i = i + 1
+        }
+        mut r = sys_close(fp)
         puts("DFVM written")
     }
     mut r = 0
