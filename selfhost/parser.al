@@ -4595,33 +4595,34 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                         if __byte_load(g_call_name, 3) == 97 {
                             if __byte_load(g_call_name, 4) == 100 {
                                 mut r = gen_fadd_builtin()
-                            } else {
-                                if __byte_load(g_call_name, 3) == 115 {
-                                    if __byte_load(g_call_name, 5) == 98 {
-                                        mut r = gen_fsub_builtin()
-                                        mut r = 0
-                                    }
-                                } else {
-                                    if __byte_load(g_call_name, 3) == 109 {
-                                        if __byte_load(g_call_name, 5) == 108 {
-                                            mut r = gen_fmul_builtin()
-                                            mut r = 0
-                                        }
-                                    }
-                                }
+                                mut r = 0
                             }
                         } else {
-                            if __byte_load(g_call_name, 3) == 100 {
-                                mut r = gen_fdiv_builtin()
-                                mut r = 0
-                            } else {
-                                if __byte_load(g_call_name, 3) == 50 {
-                                    mut r = gen_f2i_builtin()
+                            if __byte_load(g_call_name, 3) == 115 {
+                                if __byte_load(g_call_name, 5) == 98 {
+                                    mut r = gen_fsub_builtin()
                                     mut r = 0
-                                } else {
-                                    if __byte_load(g_call_name, 3) == 112 {
-                                        mut r = gen_fprint_builtin(arg_count)
+                                }
+                            } else {
+                                if __byte_load(g_call_name, 3) == 109 {
+                                    if __byte_load(g_call_name, 5) == 108 {
+                                        mut r = gen_fmul_builtin()
                                         mut r = 0
+                                    }
+                                } else {
+                                    if __byte_load(g_call_name, 3) == 100 {
+                                        mut r = gen_fdiv_builtin()
+                                        mut r = 0
+                                    } else {
+                                        if __byte_load(g_call_name, 3) == 50 {
+                                            mut r = gen_f2i_builtin()
+                                            mut r = 0
+                                        } else {
+                                            if __byte_load(g_call_name, 3) == 112 {
+                                                mut r = gen_fprint_builtin(arg_count)
+                                                mut r = 0
+                                            }
+                                        }
                                     }
                                 }
                             }
