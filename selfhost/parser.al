@@ -8222,8 +8222,8 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
 {
     let op: i64 = 0
     mut g_dfvm = malloc(72)
-    __mem_store(g_dfvm, bc)
-    __mem_store(g_dfvm + 8, 24)
+    __mem_store(g_dfvm, bc + 24)
+    __mem_store(g_dfvm + 8, 0)
     __mem_store(g_dfvm + 16, 0)
     __mem_store(g_dfvm + 24, 0)
     __mem_store(g_dfvm + 32, 1)
