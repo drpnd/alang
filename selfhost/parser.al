@@ -7747,12 +7747,22 @@ fn dfvm_stmt(nd: i64) (r: i64)
                 } else {
                     if k == 11 {
                         let brp: i64 = 0
+                        let eb: i64 = 0
+                        let elb: i64 = 0
+                        let bendp: i64 = 0
                         mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
                         mut brp = dfvm_emit_br(82)
-                        let eb: i64 = 0
                         mut eb = __mem_load(g_ast_b + snd * 8)
                         if eb > 0 { mut r = dfvm_stmt(eb) }
-                        mut r = dfvm_patch_br(brp)
+                        mut elb = __mem_load(g_ast_c + snd * 8)
+                        if elb > 0 {
+                            mut bendp = dfvm_emit_br(80)
+                            mut r = dfvm_patch_br(brp)
+                            mut r = dfvm_stmt(elb)
+                            mut r = dfvm_patch_br(bendp)
+                        } else {
+                            mut r = dfvm_patch_br(brp)
+                        }
                     } else {
                         if k == 12 {
                             let ls: i64 = 0
