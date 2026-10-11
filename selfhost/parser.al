@@ -7824,6 +7824,11 @@ fn dfvm_all_funcs() (r: i64)
         mut curr = next
     }
     mut list = prev
+    // Reserve 5 bytes for BR to main (patched after all functions emitted)
+    let br_pos: i64 = 0
+    mut br_pos = dfvm_pos()
+    mut r = dfvm_byte(80)
+    mut r = dfvm_u32(0)
     // Pass 1: register all function names (with placeholder offset)
     while list > 0 {
         mut nd = __mem_load(g_ast_a + list * 8)
@@ -7844,6 +7849,14 @@ fn dfvm_all_funcs() (r: i64)
         }
         mut list = __mem_load(g_ast_b + list * 8)
     }
+    // Patch BR to jump to main
+    let main_off: i64 = 0
+    mut main_off = dfvm_fn_lookup("main")
+    if main_off >= 0 {
+        mut r = dfvm_fn_offset(main_off)
+        mut main_off = r
+    }
+    mut r = dfvm_patch_u32(br_pos + 1, main_off)
     mut r = 0
 }
 
@@ -7898,8 +7911,39 @@ fn dfvm_func_body(nd: i64) (r: i64)
     if body > 0 {
         mut r = dfvm_stmt(body)
     }
-    mut r = dfvm_byte(4)
+    mut r = dfvm_retval(rets)
     mut r = dfvm_byte(84)
+    mut r = 0
+}
+
+fn dfvm_retval(rets: i64) (r: i64)
+{
+    let p2: i64 = 0
+    let rn: i64 = 0
+    let roff: i64 = 0
+    mut p2 = rets
+    if p2 > 0 {
+        mut rn = extract_name(p2)
+        if rn > 0 {
+            mut roff = var_lookup(rn)
+            if roff >= 0 {
+                mut r = dfvm_byte(64)
+                mut r = dfvm_u16(roff)
+            } else {
+                mut r = dfvm_byte(4)
+            }
+        } else {
+            mut r = dfvm_byte(4)
+        }
+    } else {
+        mut roff = var_lookup("r")
+        if roff >= 0 {
+            mut r = dfvm_byte(64)
+            mut r = dfvm_u16(roff)
+        } else {
+            mut r = dfvm_byte(4)
+        }
+    }
     mut r = 0
 }
 
