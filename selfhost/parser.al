@@ -1532,6 +1532,10 @@ let g_stack_depth: i64 = 0
 let g_verify_errors: i64 = 0
 let g_func_start_depth: i64 = 0
 let g_dfvm: i64 = 0
+let g_dfvm_str_count: i64 = 0
+let g_dfvm_str_table: i64 = 0
+let g_dfvm_str_buf: i64 = 0
+let g_dfvm_str_buf_pos: i64 = 0
 let g_str_const: i64 = 0
 let g_str_const_count: i64 = 0
 let g_adr_patch_pos: i64 = 0
@@ -7424,6 +7428,51 @@ fn do_parse(arg1_ptr: i64) (r: i64)
 
 fn dfvm_nop() (r: i64) { mut r = 0 }
 
+fn dfvm_str_add(s: i64) (r: i64)
+{
+    let i: i64 = 0
+    let off: i64 = 0
+    let len: i64 = 0
+    let ss: i64 = 0
+    let stbl: i64 = 0
+    let sbuf: i64 = 0
+    let spos: i64 = 0
+    let scnt: i64 = 0
+    let ch: i64 = 0
+    mut ss = s
+    mut stbl = g_dfvm_str_table
+    mut sbuf = g_dfvm_str_buf
+    mut spos = g_dfvm_str_buf_pos
+    mut scnt = g_dfvm_str_count
+    mut i = 0
+    while i < scnt {
+        if __mem_load(stbl + i * 8) == ss {
+            mut r = __mem_load(stbl + i * 8 + 8)
+            mut i = scnt
+        }
+        mut i = i + 1
+    }
+    if r == 0 {
+        mut off = spos
+        __mem_store(stbl + scnt * 8, ss)
+        __mem_store(stbl + scnt * 8 + 8, off)
+        mut scnt = scnt + 1
+        mut len = 0
+        mut ch = __byte_load(ss, len)
+        while ch != 0 {
+            __byte_store(sbuf, spos, ch)
+            mut spos = spos + 1
+            mut len = len + 1
+            mut ch = __byte_load(ss, len)
+        }
+        __byte_store(sbuf, spos, 0)
+        mut spos = spos + 1
+        mut r = off
+    }
+    mut g_dfvm_str_buf_pos = spos
+    mut g_dfvm_str_count = scnt
+}
+
 fn dfvm_byte(val: i64) (r: i64)
 {
     let code: i64 = 0
@@ -7541,7 +7590,7 @@ fn dfvm_expr(nd: i64) (r: i64)
     } else {
         if k == 2 {
             mut r = dfvm_byte(3)
-            mut r = dfvm_u32(v)
+            mut r = dfvm_u32(dfvm_str_add(v))
         } else {
             if k == 3 {
                 let off: i64 = 0
@@ -7695,10 +7744,29 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
     } else {
         mut r = dfvm_byte(97)
         if __byte_load(sname, 0) == 112 {
-            if __byte_load(sname, 5) == 108 {
-                mut r = dfvm_byte(1)
+            let arg_kind: i64 = 0
+            let arg_nd: i64 = 0
+            mut arg_nd = sfa
+            mut arg_kind = 0
+            if arg_nd > 0 {
+                mut arg_kind = __mem_load(g_ast_kind + arg_nd * 8)
+                if arg_kind == 20 {
+                    mut arg_nd = __mem_load(g_ast_a + arg_nd * 8)
+                    mut arg_kind = __mem_load(g_ast_kind + arg_nd * 8)
+                }
+            }
+            if arg_kind == 2 {
+                if __byte_load(sname, 5) == 108 {
+                    mut r = dfvm_byte(4)
+                } else {
+                    mut r = dfvm_byte(5)
+                }
             } else {
-                mut r = dfvm_byte(2)
+                if __byte_load(sname, 5) == 108 {
+                    mut r = dfvm_byte(1)
+                } else {
+                    mut r = dfvm_byte(2)
+                }
             }
         } else {
             mut r = dfvm_byte(3)
@@ -7973,15 +8041,29 @@ fn write_dfvm(path: i64) (r: i64)
         mut code = __mem_load(g_dfvm)
         mut pos = __mem_load(g_dfvm + 8)
         mut buf = __mem_load(g_dfvm + 72)
-        __mem_store(buf, 0x4d564644)
-        __mem_store(buf + 8, 24)
-        mut r = sys_write(fp, buf, 24)
+        let str_off: i64 = 0
+        mut str_off = 24 + pos
+        let hbuf: i64 = 0
+        mut hbuf = __mem_load(g_dfvm + 72)
+        __mem_store(hbuf, 0x4d564644)
+        __mem_store(hbuf + 8, 24)
+        __mem_store(hbuf + 16, str_off)
+        mut r = sys_write(fp, hbuf, 24)
         mut i = 0
         while i < pos {
             mut b = __byte_load(code, i)
             __byte_store(buf, 0, b)
             mut r = sys_write(fp, buf, 1)
             mut i = i + 1
+        }
+        if g_dfvm_str_buf_pos > 0 {
+            mut i = 0
+            while i < g_dfvm_str_buf_pos {
+                mut b = __byte_load(g_dfvm_str_buf, i)
+                __byte_store(buf, 0, b)
+                mut r = sys_write(fp, buf, 1)
+                mut i = i + 1
+            }
         }
         mut r = sys_close(fp)
         puts("DFVM written")
@@ -8075,6 +8157,30 @@ fn dfvm_print_int(val: i64, nl: i64) (r: i64)
         mut len = 31 - pos
     }
     mut r = sys_write(1, buf + pos, len)
+    mut r = 0
+}
+
+fn dfvm_print_str(sptr: i64) (r: i64)
+{
+    let len: i64 = 0
+    mut len = 0
+    while __byte_load(sptr, len) != 0 {
+        mut len = len + 1
+    }
+    __byte_store(sptr, len, 10)
+    mut r = sys_write(1, sptr, len + 1)
+    __byte_store(sptr, len, 0)
+    mut r = 0
+}
+
+fn dfvm_print_str_noln(sptr: i64) (r: i64)
+{
+    let len: i64 = 0
+    mut len = 0
+    while __byte_load(sptr, len) != 0 {
+        mut len = len + 1
+    }
+    mut r = sys_write(1, sptr, len)
     mut r = 0
 }
 
@@ -8352,8 +8458,28 @@ fn dfvm_op_call(op: i64) (r: i64)
                 mut r = dfvm_print_int(v, 0)
                 mut r = dfvm_push(0)
             } else {
-                __mem_store(g_dfvm + 16, __mem_load(g_dfvm + 16) - na)
-                mut r = dfvm_push(0)
+                if bid == 4 {
+                    mut v = dfvm_pop()
+                    let sptr: i64 = 0
+                    mut sptr = __mem_load(g_dfvm + 72)
+                    if sptr > 0 {
+                        mut r = dfvm_print_str(sptr + v)
+                    }
+                    mut r = dfvm_push(0)
+                } else {
+                    if bid == 5 {
+                        mut v = dfvm_pop()
+                        let sptr2: i64 = 0
+                        mut sptr2 = __mem_load(g_dfvm + 72)
+                        if sptr2 > 0 {
+                            mut r = dfvm_print_str_noln(sptr2 + v)
+                        }
+                        mut r = dfvm_push(0)
+                    } else {
+                        __mem_store(g_dfvm + 16, __mem_load(g_dfvm + 16) - na)
+                        mut r = dfvm_push(0)
+                    }
+                }
             }
         }
     }
@@ -8363,7 +8489,9 @@ fn dfvm_op_call(op: i64) (r: i64)
 fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
 {
     let op: i64 = 0
-    mut g_dfvm = malloc(72)
+    mut g_dfvm = malloc(96)
+    let str_off: i64 = 0
+    mut str_off = __mem_load(bc + 16)
     __mem_store(g_dfvm, bc + 24)
     __mem_store(g_dfvm + 8, 0)
     __mem_store(g_dfvm + 16, 0)
@@ -8373,6 +8501,11 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
     __mem_store(g_dfvm + 48, loc)
     __mem_store(g_dfvm + 56, glo)
     __mem_store(g_dfvm + 64, cs)
+    if str_off > 24 {
+        __mem_store(g_dfvm + 72, bc + str_off)
+    } else {
+        __mem_store(g_dfvm + 72, 0)
+    }
     while __mem_load(g_dfvm + 32) == 1 {
         mut op = __byte_load(__mem_load(g_dfvm), __mem_load(g_dfvm + 8))
         __mem_store(g_dfvm + 8, __mem_load(g_dfvm + 8) + 1)
@@ -8437,6 +8570,10 @@ fn do_dfvm_codegen() (r: i64)
     __mem_store(g_dfvm + 8, 0)
     __mem_store(g_dfvm + 72, malloc(8192))
     __mem_store(g_dfvm + 80, 0)
+    mut g_dfvm_str_table = malloc(8192)
+    mut g_dfvm_str_buf = malloc(1048576)
+    mut g_dfvm_str_buf_pos = 0
+    mut g_dfvm_str_count = 0
     mut r = dfvm_all_funcs()
     puts("DFVM GEN DONE")
     mut r = 0

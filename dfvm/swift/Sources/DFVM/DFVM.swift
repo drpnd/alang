@@ -95,6 +95,9 @@ public final class DFVM {
     // Running flag
     private var running = false
 
+    // String table (loaded from .dfvm file)
+    private var strTable: [UInt8] = []
+
     // Output handler (customizable for iOS)
     public var outputHandler: ((String) -> Void)?
 
@@ -121,7 +124,19 @@ public final class DFVM {
         let hs = Int(headerSize < 24 ? 24 : headerSize)
 
         // Extract bytecode (past header)
-        bytecode = Array(data[hs..<data.count])
+        // Read string table offset from header (bytes 16-23)
+        var strOff: UInt64 = 0
+        data.withUnsafeBytes { ptr in
+            strOff = ptr.baseAddress!.advanced(by: 16).assumingMemoryBound(to: UInt64.self).pointee
+        }
+        let strOffInt = Int(strOff)
+        if strOffInt > hs && strOffInt < data.count {
+            bytecode = Array(data[hs..<strOffInt])
+            strTable = Array(data[strOffInt..<data.count])
+        } else {
+            bytecode = Array(data[hs..<data.count])
+            strTable = []
+        }
     }
 
     /// Load DFVM bytecode from a file
@@ -276,13 +291,33 @@ public final class DFVM {
                 pc += 1
 
                 switch bid {
-                case 1: // println
+                case 1: // println (integer)
                     let v = pop()
                     printInt(v, newline: true)
                     push(0)
-                case 2: // print
+                case 2: // print (integer)
                     let v = pop()
                     printInt(v, newline: false)
+                    push(0)
+                case 4: // println (string)
+                    let v = Int(pop())
+                    if v < strTable.count {
+                        var endIdx = v
+                        while endIdx < strTable.count && strTable[endIdx] != 0 { endIdx += 1 }
+                        let bytes = Array(strTable[v..<endIdx])
+                        let s = String(bytes: bytes, encoding: .utf8) ?? ""
+                        output(s + "\n")
+                    }
+                    push(0)
+                case 5: // print (string)
+                    let v = Int(pop())
+                    if v < strTable.count {
+                        var endIdx = v
+                        while endIdx < strTable.count && strTable[endIdx] != 0 { endIdx += 1 }
+                        let bytes = Array(strTable[v..<endIdx])
+                        let s = String(bytes: bytes, encoding: .utf8) ?? ""
+                        output(s)
+                    }
                     push(0)
                 default:
                     sp -= nargs
@@ -347,7 +382,11 @@ public final class DFVM {
     private func printInt(_ val: Int64, newline: Bool) {
         var s = String(val)
         if newline { s += "\n" }
+        output(s)
+    }
 
+    /// Output a string (via handler or stdout)
+    private func output(_ s: String) {
         if let handler = outputHandler {
             handler(s)
         } else {

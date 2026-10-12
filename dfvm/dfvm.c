@@ -48,6 +48,7 @@ typedef struct {
     int64_t *cs_pc;     /* call stack: return PC */
     int64_t *cs_sp;     /* call stack: return SP */
     int64_t **cs_loc;   /* call stack: return locals ptr */
+    uint8_t *str_table;  /* string table (after code section) */
 } dfvm_t;
 
 /* === Helpers === */
@@ -239,14 +240,30 @@ static void dfvm_run(dfvm_t *vm) {
             bid = vm->bc[vm->pc++];
             nargs = vm->bc[vm->pc++];
             if (bid == 1) {
-                /* println */
+                /* println (integer) */
                 v = pop(vm);
                 print_int(v, 1);
                 push(vm, 0);
             } else if (bid == 2) {
-                /* print */
+                /* print (integer) */
                 v = pop(vm);
                 print_int(v, 0);
+                push(vm, 0);
+            } else if (bid == 4) {
+                /* println (string) */
+                v = pop(vm);
+                if (vm->str_table) {
+                    char *s = (char *)(vm->str_table + v);
+                    fputs(s, stdout);
+                    fputc('\n', stdout);
+                }
+                push(vm, 0);
+            } else if (bid == 5) {
+                /* print (string) */
+                v = pop(vm);
+                if (vm->str_table) {
+                    fputs((char *)(vm->str_table + v), stdout);
+                }
                 push(vm, 0);
             } else {
                 /* Unknown builtin: drop args, push 0 */
@@ -300,10 +317,19 @@ int dfvm_run_file(const char *path) {
     memcpy(&header_size, data + 8, 8);
     if (header_size < 24) header_size = 24;
 
+    /* Parse string table offset from header (bytes 16-23) */
+    int64_t str_off;
+    memcpy(&str_off, data + 16, 8);
+
     /* Set up VM */
     dfvm_t vm;
     memset(&vm, 0, sizeof(vm));
     vm.bc = data + header_size;
+    if (str_off > header_size && str_off < fsize) {
+        vm.str_table = data + str_off;
+    } else {
+        vm.str_table = NULL;
+    }
     vm.pc = 0;
     vm.sp = 0;
     vm.csp = 0;
