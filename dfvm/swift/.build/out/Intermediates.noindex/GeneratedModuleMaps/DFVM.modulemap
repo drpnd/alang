@@ -1,4 +1,0 @@
-module DFVM {
-header "DFVM-Swift.h"
-export *
-}
