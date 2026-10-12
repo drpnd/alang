@@ -7838,9 +7838,19 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
                 }
                 mut r = dfvm_byte(nargs)
             } else {
-                mut r = dfvm_byte(97)
-                mut r = dfvm_byte(3)
-                mut r = dfvm_byte(nargs)
+                if __byte_load(sname, 2) == 105 {
+                    mut r = dfvm_byte(97)
+                    if __byte_load(sname, 3) == 50 {
+                        mut r = dfvm_byte(11)
+                    } else {
+                        mut r = dfvm_byte(3)
+                    }
+                    mut r = dfvm_byte(nargs)
+                } else {
+                    mut r = dfvm_byte(97)
+                    mut r = dfvm_byte(3)
+                    mut r = dfvm_byte(nargs)
+                }
             }
         } else {
         mut r = dfvm_byte(97)

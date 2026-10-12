@@ -265,6 +265,84 @@ static void dfvm_run(dfvm_t *vm) {
                     fputs((char *)(vm->str_table + v), stdout);
                 }
                 push(vm, 0);
+            } else if (bid == 6) {
+                /* FADD: pop 2 float-bits, add, push result */
+                int64_t b = pop(vm);
+                int64_t a = pop(vm);
+                double da, db, dr;
+                memcpy(&da, &a, 8);
+                memcpy(&db, &b, 8);
+                dr = da + db;
+                int64_t bits;
+                memcpy(&bits, &dr, 8);
+                push(vm, bits);
+            } else if (bid == 7) {
+                /* FSUB */
+                int64_t b = pop(vm);
+                int64_t a = pop(vm);
+                double da, db, dr;
+                memcpy(&da, &a, 8);
+                memcpy(&db, &b, 8);
+                dr = da - db;
+                int64_t bits;
+                memcpy(&bits, &dr, 8);
+                push(vm, bits);
+            } else if (bid == 8) {
+                /* FMUL */
+                int64_t b = pop(vm);
+                int64_t a = pop(vm);
+                double da, db, dr;
+                memcpy(&da, &a, 8);
+                memcpy(&db, &b, 8);
+                dr = da * db;
+                int64_t bits;
+                memcpy(&bits, &dr, 8);
+                push(vm, bits);
+            } else if (bid == 9) {
+                /* FDIV */
+                int64_t b = pop(vm);
+                int64_t a = pop(vm);
+                double da, db, dr;
+                memcpy(&da, &a, 8);
+                memcpy(&db, &b, 8);
+                dr = (db == 0.0) ? 0.0 : da / db;
+                int64_t bits;
+                memcpy(&bits, &dr, 8);
+                push(vm, bits);
+            } else if (bid == 10) {
+                /* F2I: convert float-bits to integer */
+                int64_t a = pop(vm);
+                double da;
+                memcpy(&da, &a, 8);
+                push(vm, (int64_t)da);
+            } else if (bid == 11) {
+                /* I2F: convert integer to float-bits */
+                int64_t a = pop(vm);
+                double da = (double)a;
+                int64_t bits;
+                memcpy(&bits, &da, 8);
+                push(vm, bits);
+            } else if (bid == 12) {
+                /* FPRINT: print float as integer (truncated) */
+                int64_t a = pop(vm);
+                double da;
+                memcpy(&da, &a, 8);
+                print_int((int64_t)da, 1);
+                push(vm, 0);
+            } else if (bid == 13) {
+                /* MAKE_FLOAT: construct float from int_part, frac_val, frac_digits */
+                int64_t fd = pop(vm);
+                int64_t fv = pop(vm);
+                int64_t ip = pop(vm);
+                double result = (double)ip;
+                if (fv > 0 && fd > 0) {
+                    double divisor = 1.0;
+                    for (int64_t i = 0; i < fd; i++) divisor *= 10.0;
+                    result += (double)fv / divisor;
+                }
+                int64_t bits;
+                memcpy(&bits, &result, 8);
+                push(vm, bits);
             } else {
                 /* Unknown builtin: drop args, push 0 */
                 vm->sp -= nargs;

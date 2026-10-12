@@ -319,6 +319,49 @@ public final class DFVM {
                         output(s)
                     }
                     push(0)
+                case 6: // FADD
+                    let b = pop(); let a = pop()
+                    let db = Double(bitPattern: UInt64(bitPattern: b))
+                    let da = Double(bitPattern: UInt64(bitPattern: a))
+                    push(Int64(bitPattern: (da + db).bitPattern))
+                case 7: // FSUB
+                    let b = pop(); let a = pop()
+                    let db = Double(bitPattern: UInt64(bitPattern: b))
+                    let da = Double(bitPattern: UInt64(bitPattern: a))
+                    push(Int64(bitPattern: (da - db).bitPattern))
+                case 8: // FMUL
+                    let b = pop(); let a = pop()
+                    let db = Double(bitPattern: UInt64(bitPattern: b))
+                    let da = Double(bitPattern: UInt64(bitPattern: a))
+                    push(Int64(bitPattern: (da * db).bitPattern))
+                case 9: // FDIV
+                    let b = pop(); let a = pop()
+                    let db = Double(bitPattern: UInt64(bitPattern: b))
+                    let da = Double(bitPattern: UInt64(bitPattern: a))
+                    let dr = db == 0.0 ? 0.0 : da / db
+                    push(Int64(bitPattern: dr.bitPattern))
+                case 10: // F2I
+                    let a = pop()
+                    let da = Double(bitPattern: UInt64(bitPattern: a))
+                    push(Int64(da))
+                case 11: // I2F
+                    let a = pop()
+                    let da = Double(a)
+                    push(Int64(bitPattern: da.bitPattern))
+                case 12: // FPRINT (print float truncated to int)
+                    let a = pop()
+                    let da = Double(bitPattern: UInt64(bitPattern: a))
+                    printInt(Int64(da), newline: true)
+                    push(0)
+                case 13: // MAKE_FLOAT
+                    let fd = pop(); let fv = pop(); let ip = pop()
+                    var result = Double(ip)
+                    if fv > 0 && fd > 0 {
+                        var divisor: Double = 1.0
+                        for _ in 0..<fd { divisor *= 10.0 }
+                        result += Double(fv) / divisor
+                    }
+                    push(Int64(bitPattern: result.bitPattern))
                 default:
                     sp -= nargs
                     push(0)
