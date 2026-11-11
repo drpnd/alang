@@ -7423,22 +7423,17 @@ fn do_parse(arg1_ptr: i64) (r: i64)
         mut r = 0
     }
 }
-
 // === DFVM Bytecode Emitter ===
-
 fn dfvm_nop() (r: i64) { mut r = 0 }
-
 // Float operation stubs for the alang DFVM interpreter.
 // These use simple integer approximations since alang cannot do
 // native floating-point operations. The C and Swift DFVM interpreters
 // implement these with native float types.
 // Floats are stored as IEEE 754 double bits in i64 values.
-
 fn dfvm_fadd(a: i64, b: i64) (r: i64) {
     // Approximate: treat as fixed-point (shift right 20, add, shift left)
     mut r = ((a >> 20) + (b >> 20)) << 20
 }
-
 fn dfvm_fsub(a: i64, b: i64) (r: i64) {
     mut r = ((a >> 20) - (b >> 20)) << 20
 }
@@ -7612,11 +7607,19 @@ fn dfvm_fn_add(name: i64) (r: i64)
 {
     let fns: i64 = 0
     let count: i64 = 0
-    mut fns = __mem_load(g_dfvm + 72)
-    mut count = __mem_load(g_dfvm + 80)
-    __mem_store(fns + count * 16, name)
-    __mem_store(fns + count * 16 + 8, dfvm_pos())
-    __mem_store(g_dfvm + 80, count + 1)
+    let sg: i64 = 0
+    let sn: i64 = 0
+    let sp: i64 = 0
+    let nc: i64 = 0
+    mut sg = g_dfvm
+    mut sn = name
+    mut fns = __mem_load(sg + 72)
+    mut count = __mem_load(sg + 80)
+    mut nc = count + 1
+    __mem_store(fns + count * 16, sn)
+    mut sp = dfvm_pos()
+    __mem_store(sg + 80, nc)
+    __mem_store(fns + count * 16 + 8, sp)
     mut r = count
 }
 
@@ -7998,7 +8001,7 @@ fn dfvm_let_stmt(v: i64, b: i64) (r: i64)
     mut r = 0
 }
 
-fn dfvm_all_funcs() (r: i64)
+fn dfvm_all_funcs(func_list: i64) (r: i64)
 {
     let list: i64 = 0
     let nd: i64 = 0
@@ -8006,7 +8009,7 @@ fn dfvm_all_funcs() (r: i64)
     let curr: i64 = 0
     let next: i64 = 0
     mut prev = 0
-    mut curr = g_func_list
+    mut curr = func_list
     while curr > 0 {
         mut next = __mem_load(g_ast_b + curr * 8)
         __mem_store(g_ast_b + curr * 8, prev)
@@ -8740,7 +8743,7 @@ fn dfvm_run_file(path: i64) (r: i64)
     mut r = 0
 }
 
-fn do_dfvm_codegen() (r: i64)
+fn do_dfvm_codegen(func_list: i64) (r: i64)
 {
     mut g_dfvm = malloc(96)
     __mem_store(g_dfvm, malloc(1048576))
@@ -8751,7 +8754,7 @@ fn do_dfvm_codegen() (r: i64)
     mut g_dfvm_str_buf = malloc(1048576)
     mut g_dfvm_str_buf_pos = 0
     mut g_dfvm_str_count = 0
-    mut r = dfvm_all_funcs()
+    mut r = dfvm_all_funcs(func_list)
     puts("DFVM GEN DONE")
     mut r = 0
 }
@@ -8806,7 +8809,7 @@ fn do_codegen(argv_ptr: i64) (r: i64)
     let arg2_ptr: i64 = 0
     mut r = init_codegen()
     if g_dfvm == 1 {
-        mut r = do_dfvm_codegen()
+        mut r = do_dfvm_codegen(g_func_list)
         let dfvm_path: i64 = 0
         mut dfvm_path = __mem_load(argv_ptr + 16)
         mut r = write_dfvm(dfvm_path)
