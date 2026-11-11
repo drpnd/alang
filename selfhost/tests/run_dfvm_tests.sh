@@ -154,7 +154,7 @@ dfvm_test "dfvm_println_int" \
     'fn main() { println(42) }' \
     "42"
 
-dfvm_test_known_fail "dfvm_println_neg" \
+dfvm_test "dfvm_println_neg" \
     'fn main() { println(-7) }' \
     "-7"
 
@@ -205,7 +205,7 @@ dfvm_test "dfvm_fn_with_args" \
 fn main() { let x = add(3, 4) println(x) }' \
     "7"
 
-dfvm_test_known_fail "dfvm_fn_nested" \
+dfvm_test "dfvm_fn_nested" \
     'fn inc(x) { mut r = x + 1 }
 fn add(a, b) { mut r = a + b }
 fn main() { let x = add(inc(5), inc(10)) println(x) }' \
@@ -253,7 +253,7 @@ dfvm_test "dfvm_string_empty" \
 
 echo ""
 echo "--- Global Variables ---"
-dfvm_test_known_fail "dfvm_global_read" \
+dfvm_test "dfvm_global_read" \
     'let g_val = 42
 fn main() { println(g_val) }' \
     "42"

@@ -8017,6 +8017,20 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
         mut curr = next
     }
     mut list = prev
+    // Emit global initialization code (runs before BR to main)
+    let gi: i64 = 0
+    mut gi = 0
+    while gi < g_glob_count {
+        let gval: i64 = 0
+        mut gval = __mem_load(g_glob_val + gi * 8)
+        if gval != 0 {
+            mut r = dfvm_byte(1)
+            mut r = dfvm_i64(gval)
+            mut r = dfvm_byte(67)
+            mut r = dfvm_u16(gi)
+        }
+        mut gi = gi + 1
+    }
     // Reserve 5 bytes for BR to main (patched after all functions emitted)
     let br_pos: i64 = 0
     mut br_pos = dfvm_pos()
@@ -8081,6 +8095,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut rets = __mem_load(g_ast_b + snd * 8)
     mut body = __mem_load(g_ast_c + snd * 8)
     mut lvc = 0
+    mut g_var_count = 0
     mut r = dfvm_update_offset(name)
     mut p = params
     while p > 0 {
@@ -8370,14 +8385,18 @@ fn dfvm_op_arith(op: i64) (r: i64)
 {
     let b: i64 = 0
     let a: i64 = 0
-    mut b = dfvm_pop()
-    mut a = dfvm_pop()
-    if op == 16 { mut r = dfvm_push(a + b) }
-    if op == 17 { mut r = dfvm_push(a - b) }
-    if op == 18 { mut r = dfvm_push(a * b) }
-    if op == 19 { mut r = dfvm_push(a / b) }
-    if op == 20 { mut r = dfvm_push(a % b) }
-    if op == 25 { mut r = dfvm_push(0 - b) }
+    if op == 25 {
+        mut b = dfvm_pop()
+        mut r = dfvm_push(0 - b)
+    } else {
+        mut b = dfvm_pop()
+        mut a = dfvm_pop()
+        if op == 16 { mut r = dfvm_push(a + b) }
+        if op == 17 { mut r = dfvm_push(a - b) }
+        if op == 18 { mut r = dfvm_push(a * b) }
+        if op == 19 { mut r = dfvm_push(a / b) }
+        if op == 20 { mut r = dfvm_push(a % b) }
+    }
     mut r = 0
 }
 
