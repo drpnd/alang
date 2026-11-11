@@ -8568,6 +8568,108 @@ fn dfvm_op_branch(op: i64) (r: i64)
 }
 
 // Handle call opcodes (84, 96, 97)
+fn dfvm_op_coro_builtin(bid: i64, na: i64) (r: i64)
+{
+    let fd: i64 = 0
+    let v: i64 = 0
+    let fnoff: i64 = 0
+    let ai: i64 = 0
+    let loc: i64 = 0
+    let ip: i64 = 0
+    let sptr: i64 = 0
+    let fno: i64 = 0
+    let ftp: i64 = 0
+    let fdn: i64 = 0
+    let fpp: i64 = 0
+    let nl2: i64 = 0
+    let mm: i64 = 0
+    let ii: i64 = 0
+    let fo: i64 = 0
+    if bid == 14 {
+        mut na = na - 1
+        mut fd = malloc(128)
+        mut ip = malloc(65536)
+        mut loc = malloc(4096)
+        __mem_store(fd + 44, __mem_load(g_dfvm + 40))
+        __mem_store(fd + 16, loc)
+        __mem_store(fd + 48, 0)
+        __mem_store(fd + 56, 0)
+        __mem_store(fd + 64, 0)
+        __mem_store(fd + 88, ip)
+        __mem_store(fd + 96, 0)
+        mut ai = na - 1
+        while ai >= 0 {
+            mut v = dfvm_pop()
+            __mem_store(loc + ai * 8, v)
+            mut ai = ai - 1
+        }
+        mut fnoff = dfvm_pop()
+        mut sptr = __mem_load(g_dfvm + 72)
+        if sptr > 0 {
+            mut fno = sptr + fnoff
+            mut ftp = __mem_load(g_dfvm + 80)
+            if ftp > 0 {
+                mut fdn = 0
+                mut fpp = ftp
+                while fdn == 0 {
+                    mut nl2 = __byte_load(fpp, 0)
+                    if nl2 == 0 { mut fdn = 1 }
+                    if nl2 > 0 {
+                        mut mm = 1
+                        mut ii = 0
+                        while ii < nl2 {
+                            if __byte_load(fno, ii) != __byte_load(fpp, 1 + ii) { mut mm = 0 }
+                            mut ii = ii + 1
+                        }
+                        if mm == 1 {
+                            mut fo = __byte_load(fpp, 1 + nl2)
+                            mut fo = fo | (__byte_load(fpp, 2 + nl2) << 8)
+                            mut fo = fo | (__byte_load(fpp, 3 + nl2) << 16)
+                            mut fo = fo | (__byte_load(fpp, 4 + nl2) << 24)
+                            mut fnoff = fo
+                            mut fdn = 1
+                        }
+                        mut fpp = fpp + 1 + nl2 + 4
+                    }
+                }
+            }
+        }
+        __mem_store(fd + 80, fnoff)
+        mut r = dfvm_push(fd)
+    } else {
+        if bid == 15 {
+            mut fd = dfvm_pop()
+            __mem_store(fd + 24, __mem_load(g_dfvm + 8))
+            __mem_store(fd + 32, __mem_load(g_dfvm + 16))
+            __mem_store(fd + 40, __mem_load(g_dfvm + 48))
+            __mem_store(fd + 44, __mem_load(g_dfvm + 40))
+            __mem_store(fd + 64, __mem_load(g_dfvm + 88))
+            __mem_store(g_dfvm + 88, fd)
+            if __mem_load(fd + 96) == 0 {
+                __mem_store(g_dfvm + 40, __mem_load(fd + 88))
+                __mem_store(g_dfvm + 16, 0)
+                __mem_store(g_dfvm + 48, __mem_load(fd + 16))
+                __mem_store(g_dfvm + 8, __mem_load(fd + 80))
+                __mem_store(fd + 96, 1)
+            } else {
+                __mem_store(g_dfvm + 40, __mem_load(fd + 88))
+                __mem_store(g_dfvm + 16, __mem_load(fd + 8))
+                __mem_store(g_dfvm + 48, __mem_load(fd + 16))
+                __mem_store(g_dfvm + 8, __mem_load(fd + 0))
+            }
+        } else {
+            if bid == 16 {
+                mut fd = dfvm_pop()
+                mut r = dfvm_push(__mem_load(fd + 56))
+            } else {
+                __mem_store(g_dfvm + 16, __mem_load(g_dfvm + 16) - na)
+                mut r = dfvm_push(0)
+            }
+        }
+    }
+    mut r = 0
+}
+
 fn dfvm_op_call(op: i64) (r: i64)
 {
     let bc: i64 = 0
@@ -8714,8 +8816,12 @@ fn dfvm_op_call(op: i64) (r: i64)
                                                         mut v = dfvm_make_float(ip, fv, fd)
                                                         mut r = dfvm_push(v)
                                                     } else {
-                                                        __mem_store(g_dfvm + 16, __mem_load(g_dfvm + 16) - na)
-                                                        mut r = dfvm_push(0)
+                                                        if bid >= 14 {
+                                                            mut r = dfvm_op_coro_builtin(bid, na)
+                                                        } else {
+                                                            __mem_store(g_dfvm + 16, __mem_load(g_dfvm + 16) - na)
+                                                            mut r = dfvm_push(0)
+                                                        }
                                                     }
                                                 }
                                             }
