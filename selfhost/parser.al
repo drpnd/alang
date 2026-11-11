@@ -7658,7 +7658,10 @@ fn dfvm_expr(nd: i64) (r: i64)
                         mut r = dfvm_byte(66)
                         mut r = dfvm_u16(goff)
                     } else {
-                        mut r = dfvm_byte(4)
+                        let soff: i64 = 0
+                        mut soff = dfvm_str_add(v)
+                        mut r = dfvm_byte(3)
+                        mut r = dfvm_u32(soff)
                     }
                 }
             } else {
@@ -7964,7 +7967,14 @@ fn dfvm_stmt(nd: i64) (r: i64)
                                 if ra > 0 { mut r = dfvm_expr(ra) } else { mut r = dfvm_byte(4) }
                                 mut r = dfvm_byte(84)
                             } else {
-                                if k == 19 { mut r = dfvm_func_body(snd) }
+                                if k == 23 {
+                            let ya: i64 = 0
+                            mut ya = __mem_load(g_ast_a + snd * 8)
+                            if ya > 0 { mut r = dfvm_expr(ya) } else { mut r = dfvm_byte(4) }
+                            mut r = dfvm_byte(144)
+                        } else {
+                            if k == 19 { mut r = dfvm_func_body(snd) }
+                        }
                             }
                         }
                     }
@@ -8163,6 +8173,14 @@ fn write_dfvm(path: i64) (r: i64)
     let i: i64 = 0
     let b: i64 = 0
     let buf: i64 = 0
+    let ai: i64 = 0
+    let nl: i64 = 0
+    let ft_count: i64 = 0
+    let ft_buf: i64 = 0
+    let fn_name: i64 = 0
+    let fn_off: i64 = 0
+    let ft_off: i64 = 0
+    let sg2: i64 = 0
     mut fp = fopen(path, "w")
     if fp == 0 {
         puts("fopen failed for dfvm")
@@ -8172,13 +8190,16 @@ fn write_dfvm(path: i64) (r: i64)
         mut pos = __mem_load(g_dfvm + 8)
         mut buf = __mem_load(g_dfvm + 72)
         let str_off: i64 = 0
-        mut str_off = 24 + pos
+        mut str_off = 32 + pos
         let hbuf: i64 = 0
-        mut hbuf = __mem_load(g_dfvm + 72)
+        mut hbuf = malloc(64)
         __mem_store(hbuf, 0x4d564644)
-        __mem_store(hbuf + 8, 24)
+        __mem_store(hbuf + 8, 32)
         __mem_store(hbuf + 16, str_off)
-        mut r = sys_write(fp, hbuf, 24)
+        mut sg2 = g_dfvm
+        mut ft_off = 32 + pos + g_dfvm_str_buf_pos
+        __mem_store(hbuf + 24, ft_off)
+        mut r = sys_write(fp, hbuf, 32)
         mut i = 0
         while i < pos {
             mut b = __byte_load(code, i)
@@ -8196,6 +8217,32 @@ fn write_dfvm(path: i64) (r: i64)
             }
         }
         mut r = sys_close(fp)
+        mut ft_count = __mem_load(sg2 + 80)
+        if ft_count > 0 {
+            mut ft_buf = __mem_load(sg2 + 72)
+            mut i = 0
+            while i < ft_count {
+                mut fn_name = __mem_load(ft_buf + i * 16)
+                mut fn_off = __mem_load(ft_buf + i * 16 + 8)
+                mut nl = 0
+                while __byte_load(fn_name, nl) != 0 { mut nl = nl + 1 }
+                __byte_store(buf, 0, nl)
+                mut r = sys_write(fp, buf, 1)
+                mut ai = 0
+                while ai < nl {
+                    mut b = __byte_load(fn_name, ai)
+                    __byte_store(buf, 0, b)
+                    mut r = sys_write(fp, buf, 1)
+                    mut ai = ai + 1
+                }
+                __byte_store(buf, 0, fn_off & 255)
+                __byte_store(buf, 1, (fn_off >> 8) & 255)
+                __byte_store(buf, 2, (fn_off >> 16) & 255)
+                __byte_store(buf, 3, (fn_off >> 24) & 255)
+                mut r = sys_write(fp, buf, 4)
+                mut i = i + 1
+            }
+        }
         puts("DFVM written")
     }
     mut r = 0
@@ -8691,7 +8738,7 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
     mut g_dfvm = malloc(96)
     let str_off: i64 = 0
     mut str_off = __mem_load(bc + 16)
-    __mem_store(g_dfvm, bc + 24)
+    __mem_store(g_dfvm, bc + 32)
     __mem_store(g_dfvm + 8, 0)
     __mem_store(g_dfvm + 16, 0)
     __mem_store(g_dfvm + 24, 0)
@@ -8700,7 +8747,7 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
     __mem_store(g_dfvm + 48, loc)
     __mem_store(g_dfvm + 56, glo)
     __mem_store(g_dfvm + 64, cs)
-    if str_off > 24 {
+    if str_off > 32 {
         __mem_store(g_dfvm + 72, bc + str_off)
     } else {
         __mem_store(g_dfvm + 72, 0)
