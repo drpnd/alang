@@ -1,0 +1,308 @@
+#!/bin/bash
+# DFVM test suite for alang self-hosting compiler (L1)
+# Compiles .al programs to DFVM bytecode, runs them, and verifies output.
+#
+# Usage:
+#   ./selfhost/tests/run_dfvm_tests.sh
+#
+# Prerequisites:
+#   - Bootstrap compiler built: cd bootstrap && make minica_test_build
+#   - L1 built and linked as /tmp/L1 (or /tmp/parser_test)
+
+set +e  # Don't exit on error - we handle failures ourselves
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+TMPDIR="$(mktemp -d)"
+trap "rm -rf $TMPDIR" EXIT
+
+PASS=0
+FAIL=0
+TOTAL=0
+KNOWN_FAIL=0
+
+# Build L1 if not present
+LD=/Library/Developer/CommandLineTools/usr/bin/ld
+SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+
+if [ ! -f /tmp/L1 ]; then
+    if [ -f /tmp/parser_test ]; then
+        cp /tmp/parser_test /tmp/L1
+    else
+        echo "Building L1..."
+        cd "$ROOT/bootstrap" && make minica_test_build > /dev/null 2>&1
+        cd "$ROOT"
+        ./bootstrap/minica_test_build selfhost/parser.al /tmp/L1.o --aarch64 --mach-o 2>/dev/null
+        $LD -arch arm64 -platform_version macos 14.0 14.0 -o /tmp/L1 /tmp/L1.o \
+            -l System -syslibroot $SDK -e _main 2>/dev/null
+    fi
+fi
+
+COMPILER=/tmp/L1
+
+# dfvm_test NAME SOURCE EXPECTED_OUTPUT
+# Compiles SOURCE to .dfvm, runs it, checks stdout matches EXPECTED_OUTPUT
+dfvm_test() {
+    local name="$1"
+    local src="$2"
+    local expected="$3"
+    TOTAL=$((TOTAL + 1))
+
+    local al_file="$TMPDIR/${name}.al"
+    local dfvm_file="$TMPDIR/${name}.dfvm"
+
+    echo "$src" > "$al_file"
+
+    # Compile to DFVM bytecode
+    if ! $COMPILER "$al_file" "$dfvm_file" --dfvm > "$TMPDIR/${name}_compile.log" 2>&1; then
+        echo "FAIL: $name - DFVM compilation failed"
+        cat "$TMPDIR/${name}_compile.log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+
+    # Check DFVM file was created and has magic bytes
+    local magic
+    magic=$(xxd -l 4 "$dfvm_file" 2>/dev/null | awk '{print $2}')
+    if [ "$magic" != "4644" ] && [ "$magic" != "4446" ]; then
+        # DFVM magic is "DFVM" = 44 46 56 4d, xxd shows as "4446" or similar
+        if ! xxd "$dfvm_file" | head -1 | grep -q "DFVM"; then
+            echo "FAIL: $name - output is not valid DFVM (magic=$magic)"
+            FAIL=$((FAIL + 1))
+            return 1
+        fi
+    fi
+
+    # Run DFVM bytecode
+    local output
+    output=$($COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true | tr -d "\000")
+    local rc=$?
+
+    if [ $rc -ne 0 ]; then
+        echo "FAIL: $name - DFVM interpreter exited with code $rc"
+        cat "$TMPDIR/${name}_run.log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+
+    # Check output (strip DFVM RUN / DFVM DONE markers)
+    local clean_output
+    clean_output=$(echo "$output" | tr -d "\000" | sed "s/DFVM RUN//g; s/DFVM DONE//g" | tr -d " \n" | head -c 1000)
+
+    local clean_expected
+    clean_expected=$(echo "$expected" | tr -d ' \n')
+
+    if [ "$clean_output" = "$clean_expected" ]; then
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: $name - expected '$clean_expected', got '$clean_output'"
+        echo "  raw output: $output"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+# dfvm_test_known_fail NAME SOURCE EXPECTED_OUTPUT
+# Same as dfvm_test but expected to fail (known bug)
+dfvm_test_known_fail() {
+    local name="$1"
+    local src="$2"
+    local expected="$3"
+    TOTAL=$((TOTAL + 1))
+    KNOWN_FAIL=$((KNOWN_FAIL + 1))
+
+    local al_file="$TMPDIR/${name}.al"
+    local dfvm_file="$TMPDIR/${name}.dfvm"
+
+    echo "$src" > "$al_file"
+
+    if ! $COMPILER "$al_file" "$dfvm_file" --dfvm > "$TMPDIR/${name}_compile.log" 2>&1; then
+        echo "KNOWN-FAIL: $name (compilation failed - expected)"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+
+    local output
+    output=$($COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true | tr -d "\000")
+
+    local clean_output
+    clean_output=$(echo "$output" | tr -d "\000" | sed "s/DFVM RUN//g; s/DFVM DONE//g" | tr -d " \n" | head -c 1000)
+
+    local clean_expected
+    clean_expected=$(echo "$expected" | tr -d " \n")
+
+    if [ "$clean_output" = "$clean_expected" ]; then
+        echo "UNEXPECTED-PASS: $name - test passed but was expected to fail!"
+        PASS=$((PASS + 1))
+    else
+        echo "KNOWN-FAIL: $name (expected '$clean_expected', got '$clean_output')"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+
+echo "============================================"
+echo "  alang DFVM Bytecode Test Suite"
+echo "============================================"
+echo ""
+
+echo "--- Basic Programs ---"
+dfvm_test "dfvm_minimal" \
+    'fn main() { mut r = 0 }' \
+    ""
+
+dfvm_test "dfvm_println_int" \
+    'fn main() { println(42) }' \
+    "42"
+
+dfvm_test_known_fail "dfvm_println_neg" \
+    'fn main() { println(-7) }' \
+    "-7"
+
+dfvm_test "dfvm_println_zero" \
+    'fn main() { println(0) }' \
+    "0"
+
+echo ""
+echo "--- Arithmetic ---"
+dfvm_test "dfvm_add" \
+    'fn main() { let a = 10 + 20 println(a) }' \
+    "30"
+
+dfvm_test "dfvm_sub" \
+    'fn main() { let a = 50 - 8 println(a) }' \
+    "42"
+
+dfvm_test "dfvm_mul" \
+    'fn main() { let a = 6 * 7 println(a) }' \
+    "42"
+
+dfvm_test "dfvm_div" \
+    'fn main() { let a = 84 / 2 println(a) }' \
+    "42"
+
+dfvm_test "dfvm_mod" \
+    'fn main() { let a = 17 % 5 println(a) }' \
+    "2"
+
+dfvm_test "dfvm_precedence" \
+    'fn main() { let a = 2 + 3 * 4 println(a) }' \
+    "14"
+
+echo ""
+echo "--- Function Calls ---"
+dfvm_test "dfvm_two_fns" \
+    'fn helper() { mut r = 1 }
+fn main() { println(42) }' \
+    "42"
+
+dfvm_test "dfvm_fn_no_args" \
+    'fn foo() { mut r = 42 }
+fn main() { let x = foo() println(x) }' \
+    "42"
+
+dfvm_test "dfvm_fn_with_args" \
+    'fn add(a, b) { mut r = a + b }
+fn main() { let x = add(3, 4) println(x) }' \
+    "7"
+
+dfvm_test_known_fail "dfvm_fn_nested" \
+    'fn inc(x) { mut r = x + 1 }
+fn add(a, b) { mut r = a + b }
+fn main() { let x = add(inc(5), inc(10)) println(x) }' \
+    "17"
+
+echo ""
+echo "--- Control Flow ---"
+dfvm_test "dfvm_if_true" \
+    'fn main() { let x = 10 if x > 5 { println(1) } else { println(0) } }' \
+    "1"
+
+dfvm_test "dfvm_if_false" \
+    'fn main() { let x = 3 if x > 5 { println(1) } else { println(0) } }' \
+    "0"
+
+dfvm_test "dfvm_while_loop" \
+    'fn main() { let i = 0 while i < 5 { println(i) mut i = i + 1 } }' \
+    "01234"
+
+dfvm_test "dfvm_while_sum" \
+    'fn main() { let i = 0 let s = 0 while i < 10 { mut s = s + i mut i = i + 1 } println(s) }' \
+    "45"
+
+echo ""
+echo "--- Recursion ---"
+dfvm_test "dfvm_fib10" \
+    'fn fib(n) { if n < 2 { mut r = n } else { mut r = fib(n - 1) + fib(n - 2) } }
+fn main() { let x = fib(10) println(x) }' \
+    "55"
+
+dfvm_test "dfvm_factorial" \
+    'fn fact(n) { if n <= 1 { mut r = 1 } else { mut r = n * fact(n - 1) } }
+fn main() { let x = fact(5) println(x) }' \
+    "120"
+
+echo ""
+echo "--- Strings ---"
+dfvm_test "dfvm_string_hello" \
+    'fn main() { println("Hello, World!") }' \
+    "Hello,World!"
+
+dfvm_test "dfvm_string_empty" \
+    'fn main() { println("") }' \
+    ""
+
+echo ""
+echo "--- Global Variables ---"
+dfvm_test_known_fail "dfvm_global_read" \
+    'let g_val = 42
+fn main() { println(g_val) }' \
+    "42"
+
+dfvm_test "dfvm_global_write" \
+    'let g_val = 10
+fn main() { mut g_val = 99 println(g_val) }' \
+    "99"
+
+echo ""
+echo "--- Comparison Operators ---"
+dfvm_test "dfvm_cmp_eq" \
+    'fn main() { if 5 == 5 { println(1) } else { println(0) } }' \
+    "1"
+
+dfvm_test "dfvm_cmp_ne" \
+    'fn main() { if 5 != 3 { println(1) } else { println(0) } }' \
+    "1"
+
+dfvm_test "dfvm_cmp_lt" \
+    'fn main() { if 3 < 5 { println(1) } else { println(0) } }' \
+    "1"
+
+dfvm_test "dfvm_cmp_ge" \
+    'fn main() { if 5 >= 5 { println(1) } else { println(0) } }' \
+    "1"
+
+echo ""
+echo "--- Bitwise Operators ---"
+dfvm_test "dfvm_bit_and" \
+    'fn main() { let a = 255 & 15 println(a) }' \
+    "15"
+
+dfvm_test "dfvm_bit_or" \
+    'fn main() { let a = 240 | 15 println(a) }' \
+    "255"
+
+dfvm_test "dfvm_bit_shl" \
+    'fn main() { let a = 1 << 8 println(a) }' \
+    "256"
+
+echo ""
+echo "============================================"
+echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
+echo "============================================"
+if [ $FAIL -eq 0 ]; then
+    echo "All DFVM tests passed!"
+    exit 0
+else
+    echo "$FAIL test(s) failed."
+    exit 1
+fi
