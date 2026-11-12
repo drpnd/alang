@@ -7859,9 +7859,23 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
                     }
                     mut r = dfvm_byte(g_dfvm, nargs)
                 } else {
-                    mut r = dfvm_byte(g_dfvm, 97)
-                    mut r = dfvm_byte(g_dfvm, 3)
-                    mut r = dfvm_byte(g_dfvm, nargs)
+                    if __byte_load(sname, 2) == 99 {
+                        mut r = dfvm_byte(g_dfvm, 97)
+                        if __byte_load(sname, 7) == 99 {
+                            mut r = dfvm_byte(g_dfvm, 14)
+                        } else {
+                            if __byte_load(sname, 7) == 114 {
+                                mut r = dfvm_byte(g_dfvm, 15)
+                            } else {
+                                mut r = dfvm_byte(g_dfvm, 16)
+                            }
+                        }
+                        mut r = dfvm_byte(g_dfvm, nargs)
+                    } else {
+                        mut r = dfvm_byte(g_dfvm, 97)
+                        mut r = dfvm_byte(g_dfvm, 3)
+                        mut r = dfvm_byte(g_dfvm, nargs)
+                    }
                 }
             }
         } else {
@@ -7979,7 +7993,14 @@ fn dfvm_stmt(nd: i64) (r: i64)
                             if ya > 0 { mut r = dfvm_expr(ya) } else { mut r = dfvm_byte(g_dfvm, 4) }
                             mut r = dfvm_byte(g_dfvm, 144)
                         } else {
+                            if k == 23 {
+                            let ya: i64 = 0
+                            mut ya = __mem_load(g_ast_a + snd * 8)
+                            if ya > 0 { mut r = dfvm_expr(ya) } else { mut r = dfvm_byte(g_dfvm, 4) }
+                            mut r = dfvm_byte(g_dfvm, 144)
+                        } else {
                             if k == 19 { mut r = dfvm_func_body(snd) }
+                        }
                         }
                             }
                         }
