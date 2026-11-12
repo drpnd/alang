@@ -8215,7 +8215,7 @@ fn write_dfvm(path: i64) (r: i64)
     } else {
         mut code = __mem_load(g_dfvm)
         mut pos = __mem_load(g_dfvm + 8)
-        mut buf = __mem_load(g_dfvm + 72)
+        mut buf = __alloca(64)
         let str_off: i64 = 0
         mut str_off = 32 + pos
         let hbuf: i64 = 0
