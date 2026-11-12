@@ -1268,25 +1268,16 @@ fn parse_fn() (r: i64)
     let rets: i64 = 0
     let body: i64 = 0
     let was_coro: i64 = 0
-    let kw_type: i64 = 0
-    let next_type: i64 = 0
-    let next_val: i64 = 0
     mut was_coro = g_is_coro
-    mut kw_type = __mem_load(g_tok_type + g_tok_idx * 8)
-    if kw_type == 5 {
-        let kw_val: i64 = 0
-        mut kw_val = __mem_load(g_tok_val + g_tok_idx * 8)
-        if kw_val == 16 {
-            mut g_is_coro = 1
-        } else {
-            mut g_is_coro = 0
-        }
-        mut g_tok_idx = g_tok_idx + 1
+    if is_kw(16) == 1 {
+        mut g_is_coro = 1
+    } else {
+        mut g_is_coro = 0
     }
-    mut next_type = __mem_load(g_tok_type + g_tok_idx * 8)
-    if next_type == 1 {
-        mut name = __mem_load(g_tok_val + g_tok_idx * 8)
-        mut g_tok_idx = g_tok_idx + 1
+    mut r = advance()
+    if cur_type() == 1 {
+        mut name = cur_val()
+        mut r = advance()
     }
     mut params = parse_params()
     if is_op(40) == 1 {
@@ -7527,15 +7518,13 @@ fn dfvm_str_add(s: i64) (r: i64)
 
 fn dfvm_byte(val: i64) (r: i64)
 {
-    let sg: i64 = 0
-    let sv: i64 = 0
-    let addr: i64 = 0
-    mut sv = val & 255
-    mut sg = g_dfvm
-    mut addr = __mem_load(sg) + __mem_load(sg + 8)
-    __byte_store(addr, 0, sv)
-    mut addr = __mem_load(sg + 8)
-    __mem_store(sg + 8, addr + 1)
+    let code: i64 = 0
+    let pos: i64 = 0
+    mut code = __mem_load(g_dfvm)
+    mut pos = __mem_load(g_dfvm + 8)
+    __byte_store(code, pos, val & 255)
+    mut r = dfvm_nop()
+    __mem_store(g_dfvm + 8, pos + 1)
     mut r = 0
 }
 
@@ -7602,10 +7591,8 @@ fn dfvm_fn_lookup(name: i64) (r: i64)
     let fns: i64 = 0
     let count: i64 = 0
     let i: i64 = 0
-    let sg: i64 = 0
-    mut sg = g_dfvm
-    mut fns = __mem_load(sg + 72)
-    mut count = __mem_load(sg + 80)
+    mut fns = __mem_load(g_dfvm + 72)
+    mut count = __mem_load(g_dfvm + 80)
     mut r = 0 - 1
     mut i = 0
     while i < count {
@@ -7671,17 +7658,10 @@ fn dfvm_expr(nd: i64) (r: i64)
                         mut r = dfvm_byte(66)
                         mut r = dfvm_u16(goff)
                     } else {
-                        let fidx: i64 = 0
-                        mut fidx = dfvm_fn_lookup(v)
-                        if fidx >= 0 {
-                            mut r = dfvm_byte(1)
-                            mut r = dfvm_i64(dfvm_fn_offset(fidx))
-                        } else {
-                            let soff: i64 = 0
-                            mut soff = dfvm_str_add(v)
-                            mut r = dfvm_byte(3)
-                            mut r = dfvm_u32(soff)
-                        }
+                        let soff: i64 = 0
+                        mut soff = dfvm_str_add(v)
+                        mut r = dfvm_byte(3)
+                        mut r = dfvm_u32(soff)
                     }
                 }
             } else {
@@ -7811,9 +7791,7 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
 fn dfvm_fn_offset(idx: i64) (r: i64)
 {
     let fns: i64 = 0
-    let sg: i64 = 0
-    mut sg = g_dfvm
-    mut fns = __mem_load(sg + 72)
+    mut fns = __mem_load(g_dfvm + 72)
     mut r = __mem_load(fns + idx * 16 + 8)
 }
 
@@ -7875,23 +7853,9 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
                     }
                     mut r = dfvm_byte(nargs)
                 } else {
-                    if __byte_load(sname, 2) == 99 {
-                        mut r = dfvm_byte(97)
-                        if __byte_load(sname, 7) == 99 {
-                            mut r = dfvm_byte(14)
-                        } else {
-                            if __byte_load(sname, 7) == 114 {
-                                mut r = dfvm_byte(15)
-                            } else {
-                                mut r = dfvm_byte(16)
-                            }
-                        }
-                        mut r = dfvm_byte(nargs)
-                    } else {
-                        mut r = dfvm_byte(97)
-                        mut r = dfvm_byte(3)
-                        mut r = dfvm_byte(nargs)
-                    }
+                    mut r = dfvm_byte(97)
+                    mut r = dfvm_byte(3)
+                    mut r = dfvm_byte(nargs)
                 }
             }
         } else {
@@ -8088,7 +8052,7 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
         if nd > 0 {
             let fname: i64 = 0
             mut fname = __mem_load(g_ast_val + nd * 8)
-                mut r = dfvm_fn_add(fname)
+            mut r = dfvm_fn_add(fname)
         }
         mut list = __mem_load(g_ast_b + list * 8)
     }
@@ -8224,7 +8188,7 @@ fn write_dfvm(path: i64) (r: i64)
     } else {
         mut code = __mem_load(g_dfvm)
         mut pos = __mem_load(g_dfvm + 8)
-        mut buf = malloc(64)
+        mut buf = __mem_load(g_dfvm + 72)
         let str_off: i64 = 0
         mut str_off = 32 + pos
         let hbuf: i64 = 0
@@ -8252,6 +8216,7 @@ fn write_dfvm(path: i64) (r: i64)
                 mut i = i + 1
             }
         }
+        mut r = sys_close(fp)
         mut ft_count = __mem_load(sg2 + 80)
         if ft_count > 0 {
             mut ft_buf = __mem_load(sg2 + 72)
@@ -8278,7 +8243,6 @@ fn write_dfvm(path: i64) (r: i64)
                 mut i = i + 1
             }
         }
-        mut r = sys_close(fp)
         puts("DFVM written")
     }
     mut r = 0
@@ -8612,14 +8576,21 @@ fn dfvm_op_coro_builtin(bid: i64, na: i64) (r: i64)
     let ai: i64 = 0
     let loc: i64 = 0
     let ip: i64 = 0
-    let sg: i64 = 0
+    let sptr: i64 = 0
+    let fno: i64 = 0
+    let ftp: i64 = 0
+    let fdn: i64 = 0
+    let fpp: i64 = 0
+    let nl2: i64 = 0
+    let mm: i64 = 0
+    let ii: i64 = 0
+    let fo: i64 = 0
     if bid == 14 {
-        mut sg = g_dfvm
         mut na = na - 1
         mut fd = malloc(128)
         mut ip = malloc(65536)
         mut loc = malloc(4096)
-        __mem_store(fd + 44, __mem_load(sg + 40))
+        __mem_store(fd + 44, __mem_load(g_dfvm + 40))
         __mem_store(fd + 16, loc)
         __mem_store(fd + 48, 0)
         __mem_store(fd + 56, 0)
@@ -8633,29 +8604,58 @@ fn dfvm_op_coro_builtin(bid: i64, na: i64) (r: i64)
             mut ai = ai - 1
         }
         mut fnoff = dfvm_pop()
+        mut sptr = __mem_load(g_dfvm + 72)
+        if sptr > 0 {
+            mut fno = sptr + fnoff
+            mut ftp = __mem_load(g_dfvm + 80)
+            if ftp > 0 {
+                mut fdn = 0
+                mut fpp = ftp
+                while fdn == 0 {
+                    mut nl2 = __byte_load(fpp, 0)
+                    if nl2 == 0 { mut fdn = 1 }
+                    if nl2 > 0 {
+                        mut mm = 1
+                        mut ii = 0
+                        while ii < nl2 {
+                            if __byte_load(fno, ii) != __byte_load(fpp, 1 + ii) { mut mm = 0 }
+                            mut ii = ii + 1
+                        }
+                        if mm == 1 {
+                            mut fo = __byte_load(fpp, 1 + nl2)
+                            mut fo = fo | (__byte_load(fpp, 2 + nl2) << 8)
+                            mut fo = fo | (__byte_load(fpp, 3 + nl2) << 16)
+                            mut fo = fo | (__byte_load(fpp, 4 + nl2) << 24)
+                            mut fnoff = fo
+                            mut fdn = 1
+                        }
+                        mut fpp = fpp + 1 + nl2 + 4
+                    }
+                }
+            }
+        }
         __mem_store(fd + 80, fnoff)
         mut r = dfvm_push(fd)
     } else {
         if bid == 15 {
-            mut sg = g_dfvm
             mut fd = dfvm_pop()
-            __mem_store(fd + 24, __mem_load(sg + 8))
-            __mem_store(fd + 32, __mem_load(sg + 16))
-            __mem_store(fd + 40, __mem_load(sg + 48))
-            __mem_store(fd + 44, __mem_load(sg + 40))
-            __mem_store(fd + 64, __mem_load(sg + 88))
-            __mem_store(sg + 88, fd)
+            __mem_store(fd + 24, __mem_load(g_dfvm + 8))
+            __mem_store(fd + 32, __mem_load(g_dfvm + 16))
+            __mem_store(fd + 40, __mem_load(g_dfvm + 48))
+            __mem_store(fd + 44, __mem_load(g_dfvm + 40))
+            __mem_store(fd + 64, __mem_load(g_dfvm + 88))
+            __mem_store(g_dfvm + 88, fd)
             if __mem_load(fd + 96) == 0 {
-                __mem_store(sg + 40, __mem_load(fd + 88))
-                __mem_store(sg + 16, 0)
-                __mem_store(sg + 48, __mem_load(fd + 16))
-                __mem_store(sg + 8, __mem_load(fd + 80))
+                __mem_store(g_dfvm + 40, __mem_load(fd + 88))
+                __mem_store(g_dfvm + 16, 0)
+                __mem_store(g_dfvm + 48, __mem_load(fd + 16))
+                __mem_store(g_dfvm + 8, __mem_load(fd + 80))
                 __mem_store(fd + 96, 1)
             } else {
-                __mem_store(sg + 40, __mem_load(fd + 88))
-                __mem_store(sg + 16, __mem_load(fd + 8))
-                __mem_store(sg + 48, __mem_load(fd + 16))
-                __mem_store(sg + 8, __mem_load(fd + 0))
+                __mem_store(g_dfvm + 40, __mem_load(fd + 88))
+                __mem_store(g_dfvm + 16, __mem_load(fd + 8))
+                __mem_store(g_dfvm + 48, __mem_load(fd + 16))
+                __mem_store(g_dfvm + 8, __mem_load(fd + 0))
             }
         } else {
             if bid == 16 {
@@ -8817,11 +8817,7 @@ fn dfvm_op_call(op: i64) (r: i64)
                                                         mut r = dfvm_push(v)
                                                     } else {
                                                         if bid >= 14 {
-                                                            let sbid: i64 = 0
-                                                            let sna: i64 = 0
-                                                            mut sbid = bid
-                                                            mut sna = na
-                                                            mut r = dfvm_op_coro_builtin(sbid, sna)
+                                                            mut r = dfvm_op_coro_builtin(bid, na)
                                                         } else {
                                                             __mem_store(g_dfvm + 16, __mem_load(g_dfvm + 16) - na)
                                                             mut r = dfvm_push(0)
@@ -8844,33 +8840,22 @@ fn dfvm_op_call(op: i64) (r: i64)
 
 fn dfvm_op_coro(op: i64) (r: i64)
 {
-    let sg: i64 = 0
-    let sp: i64 = 0
-    let stk: i64 = 0
     let fd: i64 = 0
     let v: i64 = 0
-    mut sg = g_dfvm
-    mut sp = __mem_load(sg + 16) - 1
-    mut stk = __mem_load(sg + 40)
-    mut v = __mem_load(stk + sp * 8)
-    __mem_store(sg + 16, sp)
-    mut fd = __mem_load(sg + 88)
+    mut fd = __mem_load(g_dfvm + 88)
+    mut v = dfvm_pop()
     if op == 145 {
         __mem_store(fd + 56, 1)
     }
-    __mem_store(fd + 0, __mem_load(sg + 8))
-    __mem_store(fd + 8, sp)
-    __mem_store(fd + 16, __mem_load(sg + 48))
-    __mem_store(sg + 8, __mem_load(fd + 24))
-    __mem_store(sg + 16, __mem_load(fd + 32))
-    __mem_store(sg + 48, __mem_load(fd + 40))
-    __mem_store(sg + 40, __mem_load(fd + 44))
-    __mem_store(sg + 88, __mem_load(fd + 64))
-    mut stk = __mem_load(sg + 40)
-    mut sp = __mem_load(sg + 16)
-    __mem_store(stk + sp * 8, v)
-    __mem_store(sg + 16, sp + 1)
-    mut r = 0
+    __mem_store(fd + 0, __mem_load(g_dfvm + 8))
+    __mem_store(fd + 8, __mem_load(g_dfvm + 16))
+    __mem_store(fd + 16, __mem_load(g_dfvm + 48))
+    __mem_store(g_dfvm + 8, __mem_load(fd + 24))
+    __mem_store(g_dfvm + 16, __mem_load(fd + 32))
+    __mem_store(g_dfvm + 48, __mem_load(fd + 40))
+    __mem_store(g_dfvm + 40, __mem_load(fd + 44))
+    __mem_store(g_dfvm + 88, __mem_load(fd + 64))
+    mut r = dfvm_push(v)
 }
 
 fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
@@ -8904,20 +8889,6 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
     while __mem_load(g_dfvm + 32) == 1 {
         mut op = __byte_load(__mem_load(g_dfvm), __mem_load(g_dfvm + 8))
         __mem_store(g_dfvm + 8, __mem_load(g_dfvm + 8) + 1)
-        if op == 0 {
-            let sg: i64 = 0
-            let bc: i64 = 0
-            let pc: i64 = 0
-            let tv: i64 = 0
-            mut sg = g_dfvm
-            mut bc = __mem_load(sg)
-            mut pc = __mem_load(sg + 8)
-            mut tv = __byte_load(bc, pc)
-            mut tv = tv | (__byte_load(bc, pc + 1) << 8)
-            mut tv = tv | (__byte_load(bc, pc + 2) << 16)
-            mut tv = tv | (__byte_load(bc, pc + 3) << 24)
-            __mem_store(sg + 8, tv)
-        }
         if op == 1 {
             mut r = dfvm_push(dfvm_ri64())
         }
