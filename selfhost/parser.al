@@ -8243,7 +8243,6 @@ fn write_dfvm(path: i64) (r: i64)
                 mut i = i + 1
             }
         }
-        mut r = sys_close(fp)
         mut ft_count = __mem_load(sg2 + 80)
         if ft_count > 0 {
             mut ft_buf = __mem_load(sg2 + 72)
@@ -8270,6 +8269,7 @@ fn write_dfvm(path: i64) (r: i64)
                 mut i = i + 1
             }
         }
+        mut r = sys_close(fp)
         puts("DFVM written")
     }
     mut r = 0
