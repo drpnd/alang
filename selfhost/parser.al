@@ -8908,6 +8908,23 @@ fn dfvm_op_call(op: i64) (r: i64)
     mut r = 0
 }
 
+fn dfvm_coro_save(sg: i64, fd: i64) (r: i64)
+{
+    let s: i64 = 0
+    let d: i64 = 0
+    mut s = sg
+    mut d = fd
+    __mem_store(d + 0, __mem_load(s + 8))
+    __mem_store(d + 8, __mem_load(s + 16))
+    __mem_store(d + 16, __mem_load(s + 48))
+    __mem_store(s + 8, __mem_load(d + 24))
+    __mem_store(s + 16, __mem_load(d + 32))
+    __mem_store(s + 48, __mem_load(d + 40))
+    __mem_store(s + 40, __mem_load(d + 44))
+    __mem_store(s + 88, __mem_load(d + 64))
+    mut r = 0
+}
+
 fn dfvm_op_coro(op: i64) (r: i64)
 {
     let fd: i64 = 0
@@ -8926,16 +8943,7 @@ fn dfvm_op_coro(op: i64) (r: i64)
     if op == 145 {
         __mem_store(fd + 56, 1)
     }
-    let sg3: i64 = 0
-    mut sg3 = g_dfvm
-    __mem_store(fd + 0, __mem_load(sg3 + 8))
-    __mem_store(fd + 8, __mem_load(sg3 + 16))
-    __mem_store(fd + 16, __mem_load(sg3 + 48))
-    __mem_store(sg3 + 8, __mem_load(fd + 24))
-    __mem_store(sg3 + 16, __mem_load(fd + 32))
-    __mem_store(sg3 + 48, __mem_load(fd + 40))
-    __mem_store(sg3 + 40, __mem_load(fd + 44))
-    __mem_store(sg3 + 88, __mem_load(fd + 64))
+    mut r = dfvm_coro_save(g_dfvm, fd)
     let sg4: i64 = 0
     mut sg4 = g_dfvm
     mut stk2 = __mem_load(sg4 + 40)
