@@ -8901,7 +8901,28 @@ fn dfvm_op_coro_builtin(bid: i64, na: i64) (r: i64)
     mut r = 0
 }
 
-fn dfvm_op_call(op: i64) (r: i64)
+fn dfvm_op_ret(sg: i64) (r: i64)
+{
+    let v: i64 = 0
+    let cs: i64 = 0
+    let csp: i64 = 0
+    mut cs = __mem_load(sg + 64)
+    mut v = dfvm_pop()
+    mut csp = __mem_load(sg + 24)
+    if csp > 0 {
+        mut csp = csp - 1
+        __mem_store(sg + 8, __mem_load(cs + csp * 24))
+        __mem_store(sg + 16, __mem_load(cs + csp * 24 + 8))
+        __mem_store(sg + 48, __mem_load(cs + csp * 24 + 16))
+        __mem_store(sg + 24, csp)
+        mut r = dfvm_push(v)
+    } else {
+        __mem_store(sg + 32, 0)
+    }
+    mut r = 0
+}
+
+fn dfvm_op_call_fn(sg: i64) (r: i64)
 {
     let bc: i64 = 0
     let pc: i64 = 0
@@ -8910,156 +8931,161 @@ fn dfvm_op_call(op: i64) (r: i64)
     let cs: i64 = 0
     let csp: i64 = 0
     let loc: i64 = 0
-    let v: i64 = 0
-    let a: i64 = 0
-    let b: i64 = 0
     let fnoff: i64 = 0
     let na: i64 = 0
-    let bid: i64 = 0
     let ai: i64 = 0
-    let fd: i64 = 0
-    let ip: i64 = 0
-    let fv: i64 = 0
-    let sg: i64 = 0
-    mut sg = g_dfvm
     mut bc = __mem_load(sg)
     mut stk = __mem_load(sg + 40)
     mut cs = __mem_load(sg + 64)
     mut loc = __mem_load(sg + 48)
-    if op == 84 {
-        // RET
-        mut v = dfvm_pop()
-        mut csp = __mem_load(sg + 24)
-        if csp > 0 {
-            mut csp = csp - 1
-            __mem_store(sg + 8, __mem_load(cs + csp * 24))
-            __mem_store(sg + 16, __mem_load(cs + csp * 24 + 8))
-            __mem_store(sg + 48, __mem_load(cs + csp * 24 + 16))
-            __mem_store(sg + 24, csp)
-            mut r = dfvm_push(v)
-        } else {
-            __mem_store(sg + 32, 0)
-        }
+    mut fnoff = dfvm_ru32()
+    mut na = __byte_load(bc, __mem_load(sg + 8))
+    __mem_store(sg + 8, __mem_load(sg + 8) + 1)
+    mut pc = __mem_load(sg + 8)
+    mut sp = __mem_load(sg + 16)
+    mut csp = __mem_load(sg + 24)
+    __mem_store(cs + csp * 24, pc)
+    __mem_store(cs + csp * 24 + 8, sp - na)
+    __mem_store(cs + csp * 24 + 16, loc)
+    __mem_store(sg + 24, csp + 1)
+    mut loc = malloc(4096)
+    __mem_store(sg + 48, loc)
+    mut ai = 0
+    while ai < na {
+        __mem_store(loc + ai * 8, __mem_load(stk + (sp - na + ai) * 8))
+        mut ai = ai + 1
     }
-    if op == 96 {
-        // CALL
-        mut fnoff = dfvm_ru32()
-        mut na = __byte_load(bc, __mem_load(sg + 8))
-        __mem_store(sg + 8, __mem_load(sg + 8) + 1)
-        mut pc = __mem_load(sg + 8)
-        mut sp = __mem_load(sg + 16)
-        mut csp = __mem_load(sg + 24)
-        __mem_store(cs + csp * 24, pc)
-        __mem_store(cs + csp * 24 + 8, sp - na)
-        __mem_store(cs + csp * 24 + 16, loc)
-        __mem_store(sg + 24, csp + 1)
-        mut loc = malloc(4096)
-        __mem_store(sg + 48, loc)
-        mut ai = 0
-        while ai < na {
-            __mem_store(loc + ai * 8, __mem_load(stk + (sp - na + ai) * 8))
-            mut ai = ai + 1
-        }
-        __mem_store(sg + 16, sp - na)
-        __mem_store(sg + 8, fnoff)
-    }
-    if op == 97 {
-        // CALL_BUILTIN
-        mut bid = __byte_load(bc, __mem_load(sg + 8))
-        __mem_store(sg + 8, __mem_load(sg + 8) + 1)
-        mut na = __byte_load(bc, __mem_load(sg + 8))
-        __mem_store(sg + 8, __mem_load(sg + 8) + 1)
-        if bid == 1 {
-            mut v = dfvm_pop()
-            mut r = dfvm_print_int(v, 1)
-            mut r = dfvm_push(0)
+    __mem_store(sg + 16, sp - na)
+    __mem_store(sg + 8, fnoff)
+    mut r = 0
+}
+
+fn dfvm_op_builtin_print(sg: i64, bid: i64) (r: i64)
+{
+    let v: i64 = 0
+    let sptr: i64 = 0
+    mut v = dfvm_pop()
+    if bid == 1 {
+        mut r = dfvm_print_int(v, 1)
+    } else {
+        if bid == 2 {
+            mut r = dfvm_print_int(v, 0)
         } else {
-            if bid == 2 {
-                mut v = dfvm_pop()
-                mut r = dfvm_print_int(v, 0)
-                mut r = dfvm_push(0)
+            if bid == 4 {
+                mut sptr = __mem_load(sg + 72)
+                if sptr > 0 { mut r = dfvm_print_str(sptr + v) }
             } else {
-                if bid == 4 {
-                    mut v = dfvm_pop()
-                    let sptr: i64 = 0
+                if bid == 5 {
                     mut sptr = __mem_load(sg + 72)
-                    if sptr > 0 {
-                        mut r = dfvm_print_str(sptr + v)
-                    }
-                    mut r = dfvm_push(0)
+                    if sptr > 0 { mut r = dfvm_print_str_noln(sptr + v) }
                 } else {
-                    if bid == 5 {
-                        mut v = dfvm_pop()
-                        let sptr2: i64 = 0
-                        mut sptr2 = __mem_load(sg + 72)
-                        if sptr2 > 0 {
-                            mut r = dfvm_print_str_noln(sptr2 + v)
-                        }
-                        mut r = dfvm_push(0)
+                    if bid == 12 {
+                        mut v = dfvm_f2i(v)
+                        mut r = dfvm_print_int(v, 1)
+                    }
+                }
+            }
+        }
+    }
+    mut r = dfvm_push(0)
+    mut r = 0
+}
+
+fn dfvm_op_builtin_float(sg: i64, bid: i64) (r: i64)
+{
+    let v: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let fd: i64 = 0
+    let fv: i64 = 0
+    let ip: i64 = 0
+    if bid == 6 {
+        mut b = dfvm_pop()
+        mut a = dfvm_pop()
+        mut v = dfvm_fadd(a, b)
+    } else {
+        if bid == 7 {
+            mut b = dfvm_pop()
+            mut a = dfvm_pop()
+            mut v = dfvm_fsub(a, b)
+        } else {
+            if bid == 8 {
+                mut b = dfvm_pop()
+                mut a = dfvm_pop()
+                mut v = dfvm_fmul(a, b)
+            } else {
+                if bid == 9 {
+                    mut b = dfvm_pop()
+                    mut a = dfvm_pop()
+                    mut v = dfvm_fdiv(a, b)
+                } else {
+                    if bid == 10 {
+                        mut a = dfvm_pop()
+                        mut v = dfvm_f2i(a)
                     } else {
-                        if bid == 6 {
-                            mut b = dfvm_pop()
+                        if bid == 11 {
                             mut a = dfvm_pop()
-                            mut v = dfvm_fadd(a, b)
-                            mut r = dfvm_push(v)
+                            mut v = dfvm_i2f(a)
                         } else {
-                            if bid == 7 {
-                                mut b = dfvm_pop()
-                                mut a = dfvm_pop()
-                                mut v = dfvm_fsub(a, b)
-                                mut r = dfvm_push(v)
-                            } else {
-                                if bid == 8 {
-                                    mut b = dfvm_pop()
-                                    mut a = dfvm_pop()
-                                    mut v = dfvm_fmul(a, b)
-                                    mut r = dfvm_push(v)
-                                } else {
-                                    if bid == 9 {
-                                        mut b = dfvm_pop()
-                                        mut a = dfvm_pop()
-                                        mut v = dfvm_fdiv(a, b)
-                                        mut r = dfvm_push(v)
-                                    } else {
-                                        if bid == 10 {
-                                            mut a = dfvm_pop()
-                                            mut v = dfvm_f2i(a)
-                                            mut r = dfvm_push(v)
-                                        } else {
-                                            if bid == 11 {
-                                                mut a = dfvm_pop()
-                                                mut v = dfvm_i2f(a)
-                                                mut r = dfvm_push(v)
-                                            } else {
-                                                if bid == 12 {
-                                                    mut a = dfvm_pop()
-                                                    mut v = dfvm_f2i(a)
-                                                    mut r = dfvm_print_int(v, 1)
-                                                    mut r = dfvm_push(0)
-                                                } else {
-                                                    if bid == 13 {
-                                                        mut fd = dfvm_pop()
-                                                        mut fv = dfvm_pop()
-                                                        mut ip = dfvm_pop()
-                                                        mut v = dfvm_make_float(ip, fv, fd)
-                                                        mut r = dfvm_push(v)
-                                                    } else {
-                                                        if bid >= 14 {
-                                                            mut r = dfvm_op_coro_builtin(bid, na)
-                                                        } else {
-                                                            __mem_store(sg + 16, __mem_load(sg + 16) - na)
-                                                            mut r = dfvm_push(0)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            if bid == 13 {
+                                mut fd = dfvm_pop()
+                                mut fv = dfvm_pop()
+                                mut ip = dfvm_pop()
+                                mut v = dfvm_make_float(ip, fv, fd)
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+    mut r = dfvm_push(v)
+    mut r = 0
+}
+
+fn dfvm_op_call_builtin(sg: i64) (r: i64)
+{
+    let bc: i64 = 0
+    let bid: i64 = 0
+    let na: i64 = 0
+    mut bc = __mem_load(sg)
+    mut bid = __byte_load(bc, __mem_load(sg + 8))
+    __mem_store(sg + 8, __mem_load(sg + 8) + 1)
+    mut na = __byte_load(bc, __mem_load(sg + 8))
+    __mem_store(sg + 8, __mem_load(sg + 8) + 1)
+    if bid <= 5 {
+        mut r = dfvm_op_builtin_print(sg, bid)
+    } else {
+        if bid == 12 {
+            mut r = dfvm_op_builtin_print(sg, bid)
+        } else {
+            if bid >= 6 {
+                if bid <= 13 {
+                    mut r = dfvm_op_builtin_float(sg, bid)
+                } else {
+                    mut r = dfvm_op_coro_builtin(bid, na)
+                }
+            } else {
+                __mem_store(sg + 16, __mem_load(sg + 16) - na)
+                mut r = dfvm_push(0)
+            }
+        }
+    }
+    mut r = 0
+}
+
+fn dfvm_op_call(op: i64) (r: i64)
+{
+    let sg: i64 = 0
+    mut sg = g_dfvm
+    if op == 84 {
+        mut r = dfvm_op_ret(sg)
+    } else {
+        if op == 96 {
+            mut r = dfvm_op_call_fn(sg)
+        } else {
+            if op == 97 {
+                mut r = dfvm_op_call_builtin(sg)
             }
         }
     }

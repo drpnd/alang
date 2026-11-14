@@ -317,11 +317,11 @@ dfvm_test "dfvm_coro_with_params" \
 fn main() { let s = __coro_create(counter, 5); let v1 = __coro_resume(s); println(v1); let v2 = __coro_resume(s); println(v2); let v3 = __coro_resume(s); println(v3) }' \
     "567"
 
-dfvm_test_known_fail "dfvm_coro_interleaved" \
+dfvm_test "dfvm_coro_interleaved" \
     'coro gen1() (r: i32) { yield 10; yield 20 }
 coro gen2() (r: i32) { yield 100; yield 200 }
 fn main() { let s1 = __coro_create(gen1); let s2 = __coro_create(gen2); let a = __coro_resume(s1); println(a); let b = __coro_resume(s2); println(b); let c = __coro_resume(s1); println(c); let d = __coro_resume(s2); println(d) }' \
-    "10100200200"
+    "1010020200"
 
 
 echo ""
