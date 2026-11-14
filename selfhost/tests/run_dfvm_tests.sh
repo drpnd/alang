@@ -296,6 +296,35 @@ dfvm_test "dfvm_bit_shl" \
     "256"
 
 echo ""
+echo "--- Coroutines ---"
+dfvm_test "dfvm_coro_create" \
+    'coro gen() (r: i32) { yield 42 }
+fn main() { let s = __coro_create(gen); println(999) }' \
+    "999"
+
+dfvm_test "dfvm_coro_single_yield" \
+    'coro gen() (r: i32) { yield 42 }
+fn main() { let s = __coro_create(gen); let v = __coro_resume(s); println(v) }' \
+    "42"
+
+dfvm_test "dfvm_coro_multi_yield" \
+    'coro doubler() (r: i32) { yield 100; yield 200; yield 300 }
+fn main() { let s = __coro_create(doubler); let v1 = __coro_resume(s); println(v1); let v2 = __coro_resume(s); println(v2); let v3 = __coro_resume(s); println(v3) }' \
+    "100200300"
+
+dfvm_test "dfvm_coro_with_params" \
+    'coro counter(n: i32) (r: i32) { yield n; yield n + 1; yield n + 2 }
+fn main() { let s = __coro_create(counter, 5); let v1 = __coro_resume(s); println(v1); let v2 = __coro_resume(s); println(v2); let v3 = __coro_resume(s); println(v3) }' \
+    "567"
+
+dfvm_test_known_fail "dfvm_coro_interleaved" \
+    'coro gen1() (r: i32) { yield 10; yield 20 }
+coro gen2() (r: i32) { yield 100; yield 200 }
+fn main() { let s1 = __coro_create(gen1); let s2 = __coro_create(gen2); let a = __coro_resume(s1); println(a); let b = __coro_resume(s2); println(b); let c = __coro_resume(s1); println(c); let d = __coro_resume(s2); println(d) }' \
+    "10100200200"
+
+
+echo ""
 echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
 echo "============================================"
