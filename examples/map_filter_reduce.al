@@ -31,3 +31,7 @@ fn add(a: i32, b: i32) (r: i32)
 
 // Pipeline 3: reduce — sum all values
 // source |> reduce(add, 0) |> sink("stdout")
+
+graph main {
+    source("file:/tmp/mfr_input.bin") |> map(double) |> sink("stdout")
+}
