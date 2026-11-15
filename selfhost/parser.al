@@ -4558,7 +4558,6 @@ fn gen_fprint_builtin(arg_count: i64) (r: i64)
     mut r = gen_fmov_v_from_x(0, 0)
     mut r = gen_fcvtzs(0, 0)
     mut r = gen_push()
-    mut g_call_name = "println"
     mut r = gen_print_int_builtin(1)
     mut r = 0
 }

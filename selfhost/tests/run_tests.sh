@@ -292,6 +292,84 @@ compile_only "fn_8args" \
 fn main() (r: i32) { mut r = s8(1, 2, 3, 4, 5, 6, 7, 8) }'
 
 echo ""
+# compile_and_run NAME SOURCE EXPECTED_OUTPUT
+# Compiles SOURCE, links, runs, and checks stdout matches EXPECTED_OUTPUT
+compile_and_run() {
+    local name="$1"
+    local src="$2"
+    local expected="$3"
+    TOTAL=$((TOTAL + 1))
+
+    local al_file="$TMPDIR/${name}.al"
+    local o_file="$TMPDIR/${name}.o"
+    local exe_file="$TMPDIR/${name}"
+
+    echo "$src" > "$al_file"
+
+    if ! $COMPILER "$al_file" "$o_file" --aarch64 --mach-o > "$TMPDIR/${name}.log" 2>&1; then
+        echo "FAIL: $name - compilation failed"
+        cat "$TMPDIR/${name}.log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+
+    if ! ld -arch arm64 -platform_version macos 14.0 14.0 -o "$exe_file" "$o_file"         -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk         -e _main 2>/dev/null; then
+        echo "FAIL: $name - linking failed"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+
+    local output
+    output=$("$exe_file" 2>/dev/null || true)
+    local clean_output
+    clean_output=$(echo "$output" | tr -d ' \n' | head -c 1000)
+    local clean_expected
+    clean_expected=$(echo "$expected" | tr -d ' \n')
+
+    if [ "$clean_output" = "$clean_expected" ]; then
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: $name - expected '$clean_expected', got '$clean_output'"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+echo "--- Native Float Operations ---"
+compile_and_run "float_add" \
+    'fn main() (r: i32) { let x: f64 = 3.14 let y: f64 = 2.86 let z = __fadd(x, y) let i = __f2i(z) println(i) mut r = 0 }' \
+    "6"
+
+compile_and_run "float_sub" \
+    'fn main() (r: i32) { let x: f64 = 10.0 let y: f64 = 3.0 let z = __fsub(x, y) let i = __f2i(z) println(i) mut r = 0 }' \
+    "7"
+
+compile_and_run "float_mul" \
+    'fn main() (r: i32) { let x: f64 = 1.0 let i: i32 = 0 mut i = 0 while i < 5 { mut x = __fmul(x, 2.0) mut i = i + 1 } let result = __f2i(x) println(result) mut r = 0 }' \
+    "32"
+
+compile_and_run "float_div" \
+    'fn main() (r: i32) { let x: f64 = 20.0 let y: f64 = 4.0 let z = __fdiv(x, y) let i = __f2i(z) println(i) mut r = 0 }' \
+    "5"
+
+compile_and_run "float_i2f_f2i" \
+    'fn main() (r: i32) { let x = __i2f(42) let y = __fadd(x, __i2f(8)) let i = __f2i(y) println(i) mut r = 0 }' \
+    "50"
+
+compile_and_run "float_fn_params" \
+    'fn add_f(a: f64, b: f64) (r: f64) { mut r = __fadd(a, b) }
+fn main() (r: i32) { let x = add_f(3.14, 2.86) let i = __f2i(x) println(i) mut r = 0 }' \
+    "6"
+
+compile_and_run "float_compare" \
+    'fn less_than(a: f64, b: f64) (r: i32) { let c = __fsub(a, b) let i = __f2i(c) if i < 0 { mut r = 1 } else { mut r = 0 } }
+fn main() (r: i32) { let x: f64 = 3.14 let y: f64 = 6.28 mut r = less_than(x, y) println(r) }' \
+    "1"
+
+compile_and_run "float_fprint" \
+    'fn main() (r: i32) { let x: f64 = 42.0 __fprint(x) mut r = 0 }' \
+    "42"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 
