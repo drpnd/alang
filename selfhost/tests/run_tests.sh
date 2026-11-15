@@ -393,6 +393,11 @@ fn compute(x: i32) (r: i32) { mut r = square(double(x)) }
 fn main() (r: i32) { println(compute(3)) mut r = 0 }' \
     "36"
 
+compile_and_run "use_as_import" \
+    'use "/tmp/alang_test_mod/util.al"
+fn main() (r: i32) { println(double(21)) println(square(7)) mut r = 0 }' \
+    "4249"
+
 echo "--- Visibility (pub keyword) ---"
 echo 'pub fn triple(x: i32) (r: i32) { mut r = x * 3 }' >> /tmp/alang_test_mod/util.al
 echo 'pub fn half(x: i32) (r: i32) { mut r = x / 2 }' >> /tmp/alang_test_mod/util.al

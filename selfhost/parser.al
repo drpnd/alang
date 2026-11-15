@@ -1475,100 +1475,123 @@ fn parse_import() (r: i64)
     }
 }
 
+fn parse_extern_decl() (r: i64)
+{
+    mut r = advance()
+    if is_kw(1) == 1 {
+        mut r = advance()
+        if cur_type() == 1 { mut r = advance() }
+        if is_op(40) == 1 {
+            mut r = advance()
+            while is_op(41) == 0 {
+                if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+            }
+            if is_op(41) == 1 { mut r = advance() }
+        }
+        if is_op(40) == 1 {
+            mut r = advance()
+            while is_op(41) == 0 {
+                if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+            }
+            if is_op(41) == 1 { mut r = advance() }
+        }
+    }
+    mut r = 0
+}
+
+fn parse_struct_decl() (r: i64)
+{
+    mut r = advance()
+    if cur_type() == 1 { mut r = advance() }
+    if is_op(123) == 1 { mut r = advance() }
+    while is_op(125) == 0 {
+        if cur_type() == 0 { mut r = 1 } else {
+            if cur_type() == 1 { mut r = advance() }
+            if is_op(58) == 1 { mut r = advance() }
+            if cur_type() == 1 { mut r = parse_type() }
+            if is_op(44) == 1 { mut r = advance() }
+        }
+    }
+    if is_op(125) == 1 { mut r = advance() }
+    mut r = 0
+}
+
+fn parse_enum_decl() (r: i64)
+{
+    let en_tag: i64 = 0
+    let en_name: i64 = 0
+    let en_has_arg: i64 = 0
+    mut en_tag = 0
+    mut r = advance()
+    if cur_type() == 1 { mut r = advance() }
+    if is_op(123) == 1 { mut r = advance() }
+    while is_op(125) == 0 {
+        if cur_type() == 0 { mut r = 1 } else {
+            if cur_type() == 1 {
+                mut en_name = cur_val()
+                mut r = advance()
+                mut en_has_arg = 0
+                if is_op(40) == 1 {
+                    mut en_has_arg = 1
+                    mut r = advance()
+                    while is_op(41) == 0 {
+                        if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+                    }
+                    if is_op(41) == 1 { mut r = advance() }
+                }
+                mut r = enum_add(en_name, en_tag, en_has_arg)
+                mut en_tag = en_tag + 1
+            }
+            if is_op(44) == 1 { mut r = advance() }
+        }
+    }
+    if is_op(125) == 1 { mut r = advance() }
+    mut r = 0
+}
+
 fn parse_program() (r: i64)
 {
+    let kw: i64 = 0
     while cur_type() != 0 {
         if is_kw(20) == 1 { mut r = advance() }
-        if is_kw(14) == 1 {
-            mut r = advance()
-            if is_kw(1) == 1 {
-                mut r = advance()
-                if cur_type() == 1 { mut r = advance() }
-                if is_op(40) == 1 {
-                    mut r = advance()
-                    while is_op(41) == 0 {
-                        if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-                    }
-                    if is_op(41) == 1 { mut r = advance() }
-                }
-                if is_op(40) == 1 {
-                    mut r = advance()
-                    while is_op(41) == 0 {
-                        if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-                    }
-                    if is_op(41) == 1 { mut r = advance() }
-                }
-            }
+        if is_kw(21) == 1 {
+            mut r = parse_import()
         } else {
-            if is_kw(1) == 1 {
-                mut r = parse_fn()
+            if is_kw(14) == 1 {
+                mut r = parse_extern_decl()
             } else {
-                if is_kw(16) == 1 {
+                if is_kw(1) == 1 {
                     mut r = parse_fn()
                 } else {
-                if is_kw(2) == 1 {
-                    mut r = parse_glob_decl()
-                } else {
-                    if is_kw(3) == 1 {
-                        mut r = parse_glob_decl()
+                    if is_kw(16) == 1 {
+                        mut r = parse_fn()
                     } else {
-                        if is_kw(12) == 1 {
-                            mut r = advance()
-                            if cur_type() == 1 { mut r = advance() }
-                            if is_op(123) == 1 { mut r = advance() }
-                            while is_op(125) == 0 {
-                                if cur_type() == 0 { mut r = 1 } else {
-                                    if cur_type() == 1 { mut r = advance() }
-                                    if is_op(58) == 1 { mut r = advance() }
-                                    if cur_type() == 1 { mut r = parse_type() }
-                                    if is_op(44) == 1 { mut r = advance() }
-                                }
-                            }
-                            if is_op(125) == 1 { mut r = advance() }
+                        if is_kw(2) == 1 {
+                            mut r = parse_glob_decl()
                         } else {
-                            if is_kw(13) == 1 {
-                                let en_tag: i64 = 0
-                                let en_name: i64 = 0
-                                let en_has_arg: i64 = 0
-                                mut en_tag = 0
-                                mut r = advance()
-                                if cur_type() == 1 { mut r = advance() }
-                                if is_op(123) == 1 { mut r = advance() }
-                                while is_op(125) == 0 {
-                                    if cur_type() == 0 { mut r = 1 } else {
-                                        if cur_type() == 1 {
-                                            mut en_name = cur_val()
-                                            mut r = advance()
-                                            mut en_has_arg = 0
-                                            if is_op(40) == 1 {
-                                                mut en_has_arg = 1
-                                                mut r = advance()
-                                                while is_op(41) == 0 {
-                                                    if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-                                                }
-                                                if is_op(41) == 1 { mut r = advance() }
-                                            }
-                                            mut r = enum_add(en_name, en_tag, en_has_arg)
-                                            mut en_tag = en_tag + 1
-                                        }
-                                        if is_op(44) == 1 { mut r = advance() }
-                                    }
-                                }
-                                if is_op(125) == 1 { mut r = advance() }
+                            if is_kw(3) == 1 {
+                                mut r = parse_glob_decl()
                             } else {
-                                if is_kw(15) == 1 {
-                                    mut r = parse_graph()
+                                if is_kw(12) == 1 {
+                                    mut r = parse_struct_decl()
                                 } else {
-                                    if is_kw(19) == 1 {
-                                        mut r = parse_import()
+                                    if is_kw(13) == 1 {
+                                        mut r = parse_enum_decl()
                                     } else {
-                                        mut r = advance()
+                                        if is_kw(15) == 1 {
+                                            mut r = parse_graph()
+                                        } else {
+                                            if is_kw(19) == 1 {
+                                                mut r = parse_import()
+                                            } else {
+                                                mut r = advance()
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
                 }
             }
         }
