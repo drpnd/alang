@@ -4643,6 +4643,91 @@ fn gen_fprint_builtin(arg_count: i64) (r: i64)
     mut r = 0
 }
 
+// __chan_create(capacity): allocate a bounded channel (ring buffer)
+// Returns pointer to channel struct in heap memory.
+// Layout: +0=cap, +8=head, +16=tail, +24=count, +32=data[cap]
+fn gen_chan_create_builtin(arg_count: i64) (r: i64)
+{
+    // Pop capacity into X0, save to X19 (callee-saved)
+    mut r = gen_pop_x0()
+    mut r = gen_mov(20, 0)
+    // mmap(0, 4096, PROT_RW, MAP_PRIVATE|MAP_ANON, -1, 0)
+    // Allocate a full page — enough for any reasonable channel
+    if g_target_isa == 1 {
+        mut r = x86_mov_imm(7, 0)
+        mut r = x86_mov_imm(6, 4096)
+        mut r = x86_mov_imm(2, 3)
+        mut r = x86_mov_imm(10, T_MAP_FLAGS)
+        mut r = x86_mov_imm(8, 0 - 1)
+        mut r = x86_mov_imm(9, 0)
+        mut r = x86_mov_imm(0, TSC_MMAP)
+        mut r = x86_syscall()
+    } else {
+        mut r = gen_movz(0, 0)
+        mut r = gen_movz(1, 4096)
+        mut r = gen_movz(2, 3)
+        mut r = gen_movz(3, T_MAP_FLAGS)
+        mut r = emit32(0x92800004)
+        mut r = gen_movz(5, 0)
+        if g_target_os == 0 {
+            mut r = gen_movz(16, TSC_MMAP)
+            mut r = emit32(0xD4001001)
+        } else {
+            mut r = gen_mov(8, 16)
+            mut r = emit32(0xD4000001)
+        }
+    }
+    // X0 = mapped address (chan pointer)
+    // Store capacity (X19) at chan+0
+    mut r = gen_stur(20, 0, 0)
+    // Init head=0, tail=0, count=0
+    mut r = gen_movz(1, 0)
+    mut r = gen_stur(1, 0, 8)
+    mut r = gen_stur(1, 0, 16)
+    mut r = gen_stur(1, 0, 24)
+    // X0 still holds chan pointer (return value)
+    mut r = 0
+}
+
+// __chan_send(chan, val): store val into channel buffer
+// Non-blocking: drops value if full. Returns 1 on success, 0 if full.
+fn gen_chan_send_builtin() (r: i64)
+{
+    // X0=chan, X1=val (popped in reverse order)
+    mut r = gen_pop_x1()
+    mut r = gen_pop_x0()
+    // X2 = count (chan+24), X3 = cap (chan+0)
+    mut r = gen_ldur(2, 0, 24)
+    mut r = gen_ldur(3, 0, 0)
+    mut r = gen_cmp(2, 3)
+    let full_pos: i64 = 0
+    mut full_pos = g_code_pos
+    mut r = gen_bcond(10, 0)
+    // Store val at chan+32
+    mut r = gen_stur(1, 0, 32)
+    // count = count + 1
+    mut r = gen_ldur(4, 0, 24)
+    mut r = gen_add_imm(4, 4, 1)
+    mut r = gen_stur(4, 0, 24)
+    // Return 1
+    mut r = gen_movz(0, 1)
+    let done_pos: i64 = 0
+    mut done_pos = g_code_pos
+    mut r = gen_b(0)
+    mut r = patch_bcond(full_pos, g_code_pos - full_pos)
+    mut r = gen_movz(0, 0)
+    mut r = patch_b(done_pos, g_code_pos - done_pos)
+    mut r = 0
+}
+
+// __chan_recv(chan): pop value from channel buffer
+fn gen_chan_recv_builtin() (r: i64)
+{
+    mut r = gen_pop_x0()
+    mut r = gen_ldur(0, 0, 32)
+    mut r = 0
+}
+
 fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
 {
     let b0: i64 = 0
@@ -4651,17 +4736,34 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
     mut b2 = __byte_load(g_call_name, 2)
     if b0 == 95 {
         if b2 == 99 {
-            if __byte_load(g_call_name, 7) == 99 {
-                mut r = gen_coro_create_builtin(arg_count)
-                mut r = 0
-            } else {
-                if __byte_load(g_call_name, 7) == 114 {
-                    mut r = gen_coro_resume_builtin(arg_count)
+            if __byte_load(g_call_name, 3) == 104 {
+                if __byte_load(g_call_name, 6) == 99 {
+                    mut r = gen_chan_create_builtin(arg_count)
                     mut r = 0
                 } else {
-                    if __byte_load(g_call_name, 7) == 100 {
-                        mut r = gen_coro_done_builtin(arg_count)
+                    if __byte_load(g_call_name, 6) == 115 {
+                        mut r = gen_chan_send_builtin()
                         mut r = 0
+                    } else {
+                        if __byte_load(g_call_name, 6) == 114 {
+                            mut r = gen_chan_recv_builtin()
+                            mut r = 0
+                        }
+                    }
+                }
+            } else {
+                if __byte_load(g_call_name, 7) == 99 {
+                    mut r = gen_coro_create_builtin(arg_count)
+                    mut r = 0
+                } else {
+                    if __byte_load(g_call_name, 7) == 114 {
+                        mut r = gen_coro_resume_builtin(arg_count)
+                        mut r = 0
+                    } else {
+                        if __byte_load(g_call_name, 7) == 100 {
+                            mut r = gen_coro_done_builtin(arg_count)
+                            mut r = 0
+                        }
                     }
                 }
             }
