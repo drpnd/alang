@@ -299,6 +299,8 @@ fn check_kw3(s: i64) (r: i64)
     if __str_eq(s, "yield") == 1 { mut r = 17 }
     if __str_eq(s, "await") == 1 { mut r = 18 }
     if __str_eq(s, "import") == 1 { mut r = 19 }
+    if __str_eq(s, "pub") == 1 { mut r = 20 }
+    if __str_eq(s, "use") == 1 { mut r = 21 }
 }
 
 fn check_keyword(s: i64) (r: i64)
@@ -1476,6 +1478,7 @@ fn parse_import() (r: i64)
 fn parse_program() (r: i64)
 {
     while cur_type() != 0 {
+        if is_kw(20) == 1 { mut r = advance() }
         if is_kw(14) == 1 {
             mut r = advance()
             if is_kw(1) == 1 {

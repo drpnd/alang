@@ -393,6 +393,20 @@ fn compute(x: i32) (r: i32) { mut r = square(double(x)) }
 fn main() (r: i32) { println(compute(3)) mut r = 0 }' \
     "36"
 
+echo "--- Visibility (pub keyword) ---"
+echo 'pub fn triple(x: i32) (r: i32) { mut r = x * 3 }' >> /tmp/alang_test_mod/util.al
+echo 'pub fn half(x: i32) (r: i32) { mut r = x / 2 }' >> /tmp/alang_test_mod/util.al
+
+compile_and_run "pub_fn" \
+    'import "/tmp/alang_test_mod/util.al"
+fn main() (r: i32) { println(triple(7)) mut r = 0 }' \
+    "21"
+
+compile_and_run "pub_fn_multi" \
+    'import "/tmp/alang_test_mod/util.al"
+fn main() (r: i32) { println(triple(7)) println(half(10)) mut r = 0 }' \
+    "215"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 
