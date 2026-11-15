@@ -370,6 +370,29 @@ compile_and_run "float_fprint" \
     'fn main() (r: i32) { let x: f64 = 42.0 __fprint(x) mut r = 0 }' \
     "42"
 
+echo "--- Module Imports ---"
+# Create test module in /tmp (fixed path for import resolution)
+mkdir -p /tmp/alang_test_mod
+echo 'fn double(x: i32) (r: i32) { mut r = x + x }' > /tmp/alang_test_mod/util.al
+echo 'fn square(x: i32) (r: i32) { mut r = x * x }' >> /tmp/alang_test_mod/util.al
+echo 'fn max_val(a: i32, b: i32) (r: i32) { if a > b { mut r = a } else { mut r = b } }' >> /tmp/alang_test_mod/util.al
+
+compile_and_run "import_basic" \
+    'import "/tmp/alang_test_mod/util.al"
+fn main() (r: i32) { println(double(21)) mut r = 0 }' \
+    "42"
+
+compile_and_run "import_multi_fn" \
+    'import "/tmp/alang_test_mod/util.al"
+fn main() (r: i32) { println(double(21)) println(square(7)) println(max_val(3, 8)) mut r = 0 }' \
+    "42498"
+
+compile_and_run "import_and_call" \
+    'import "/tmp/alang_test_mod/util.al"
+fn compute(x: i32) (r: i32) { mut r = square(double(x)) }
+fn main() (r: i32) { println(compute(3)) mut r = 0 }' \
+    "36"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 

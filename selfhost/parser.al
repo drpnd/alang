@@ -298,6 +298,7 @@ fn check_kw3(s: i64) (r: i64)
     if __str_eq(s, "coro") == 1 { mut r = 16 }
     if __str_eq(s, "yield") == 1 { mut r = 17 }
     if __str_eq(s, "await") == 1 { mut r = 18 }
+    if __str_eq(s, "import") == 1 { mut r = 19 }
 }
 
 fn check_keyword(s: i64) (r: i64)
@@ -1422,6 +1423,56 @@ fn parse_graph() (r: i64)
     mut r = 0
 }
 
+// Parse: import "filename"
+// Reads the file, lexes it, and parses its declarations into the current AST.
+// This is a textual inclusion mechanism (like C's #include).
+fn parse_import() (r: i64)
+{
+    let saved_src: i64 = 0
+    let saved_size: i64 = 0
+    let saved_pos: i64 = 0
+    let saved_tok_idx: i64 = 0
+    let saved_tok_count: i64 = 0
+    let imp_path: i64 = 0
+    let imp_fp: i64 = 0
+    let imp_src: i64 = 0
+    let imp_size: i64 = 0
+    mut r = advance()
+    if cur_type() == 3 {
+        mut imp_path = cur_val()
+        mut r = advance()
+        mut imp_fp = fopen(imp_path, "r")
+        if imp_fp == 0 {
+            puts("import: file not found")
+            mut r = 1
+        } else {
+            mut imp_src = malloc(1048576)
+            mut imp_size = fread(imp_src, 1, 1048575, imp_fp)
+            fclose(imp_fp)
+            mut saved_src = g_src
+            mut saved_size = g_size
+            mut saved_pos = g_pos
+            mut saved_tok_idx = g_tok_idx
+            let imp_tok_start: i64 = 0
+            mut imp_tok_start = g_tok_count
+            mut g_src = imp_src
+            mut g_size = imp_size
+            mut g_pos = 0
+            mut r = lex()
+            mut g_tok_idx = imp_tok_start
+            mut r = parse_program()
+            mut g_src = saved_src
+            mut g_size = saved_size
+            mut g_pos = saved_pos
+            mut g_tok_idx = saved_tok_idx
+            mut r = 0
+        }
+    } else {
+        puts("import: expected string")
+        mut r = 1
+    }
+}
+
 fn parse_program() (r: i64)
 {
     while cur_type() != 0 {
@@ -1505,7 +1556,11 @@ fn parse_program() (r: i64)
                                 if is_kw(15) == 1 {
                                     mut r = parse_graph()
                                 } else {
-                                    mut r = advance()
+                                    if is_kw(19) == 1 {
+                                        mut r = parse_import()
+                                    } else {
+                                        mut r = advance()
+                                    }
                                 }
                             }
                         }
