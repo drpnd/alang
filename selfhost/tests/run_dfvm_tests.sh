@@ -368,6 +368,23 @@ dfvm_test "dfvm_chan_wraparound" \
     'fn main() { let ch = __chan_create(2); let a = __chan_send(ch, 100); let b = __chan_send(ch, 200); let c = __chan_send(ch, 300); let v1 = __chan_recv(ch); let d = __chan_send(ch, 300); let v2 = __chan_recv(ch); let v3 = __chan_recv(ch); println(v1); println(v2); println(v3) }' \
     "100200300"
 
+
+echo "--- Stream Types ---"
+dfvm_test "dfvm_stream_coro" \
+    'coro gen() (r: stream<i32>) { yield 42 }
+fn main() { let s = __coro_create(gen); let v = __coro_resume(s); println(v) }' \
+    "42"
+
+dfvm_test "dfvm_stream_coro_multi" \
+    'coro gen() (r: stream<i32>) { yield 1; yield 2; yield 3 }
+fn main() { let s = __coro_create(gen); let v1 = __coro_resume(s); let v2 = __coro_resume(s); let v3 = __coro_resume(s); println(v1); println(v2); println(v3) }' \
+    "123"
+
+dfvm_test "dfvm_stream_coro_params" \
+    'coro counter(n: i32) (r: stream<i32>) { yield n; yield n + 1; yield n + 2 }
+fn main() { let s = __coro_create(counter, 10); let v1 = __coro_resume(s); let v2 = __coro_resume(s); let v3 = __coro_resume(s); println(v1); println(v2); println(v3) }' \
+    "101112"
+
 echo ""
 echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"

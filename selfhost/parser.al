@@ -169,6 +169,11 @@ let g_graph_sink_uris: i64 = 0
 let g_graph_block_starts: i64 = 0
 let g_is_coro: i64 = 0
 
+// Type table: maps type names to type IDs
+let g_type_name: i64 = 0
+let g_type_elem: i64 = 0
+let g_type_count: i64 = 0
+
 
 // Indent for printing
 let g_done: i64 = 0
@@ -684,6 +689,69 @@ fn emit_stmtlist(stmt: i64, next: i64) (r: i64)
     mut r = emit_node(20, 0, stmt, next, 0)
 }
 
+// Type table management
+fn type_init() (r: i64)
+{
+    let i: i64 = 0
+    mut g_type_name = malloc(8192)
+    mut g_type_elem = malloc(8192)
+    mut g_type_count = 0
+    mut r = 0
+}
+
+fn type_add(name: i64, elem_id: i64) (r: i64)
+{
+    let id: i64 = 0
+    mut id = g_type_count + 1
+    __mem_store(g_type_name + g_type_count * 8, name)
+    __mem_store(g_type_elem + g_type_count * 8, elem_id)
+    mut g_type_count = id
+    mut r = id
+}
+
+fn type_lookup(name: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    mut i = 0
+    while i < g_type_count {
+        if my_str_eq(__mem_load(g_type_name + i * 8), name) == 1 {
+            mut r = i + 1
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Parse a type, including stream<T>
+// Returns: a type name string pointer (for simple types)
+//          or a stream type name pointer (for stream<T>)
+// The stream type is registered in the type table.
+fn parse_type_ext() (r: i64)
+{
+    let t: i64 = 0
+    if cur_type() == 1 {
+        mut t = cur_val()
+        mut r = advance()
+        // Check for stream<T>
+        if is_op(60) == 1 {
+            // stream< ... >
+            mut r = advance()
+            let elem: i64 = 0
+            mut elem = parse_type_ext()
+            if is_op(62) == 1 { mut r = advance() }
+            // Register stream type: name=base type name, elem=element type
+            // Just return the base type name for now — the stream info
+            // is recorded but codegen treats it as the element type
+            let id: i64 = 0
+            mut id = type_add(t, 0)
+        } else {
+            mut r = t
+        }
+    }
+    mut r = t
+}
+
 fn emit_param(name: i64, ty: i64) (r: i64)
 {
     mut r = emit_node(21, name, ty, 0, 0)
@@ -984,7 +1052,7 @@ fn parse_params() (r: i64)
             mut pname = cur_val()
             mut r = advance()
             if is_op(58) == 1 { mut r = advance() }
-            mut pty = parse_type()
+            mut pty = parse_type_ext()
             let p: i64 = 0
             mut p = emit_param(pname, pty)
             let wrapper: i64 = 0
@@ -1048,7 +1116,7 @@ fn parse_let() (r: i64)
         mut r = advance()
     }
     if is_op(58) == 1 { mut r = advance() }
-    if cur_type() == 1 { mut ty = parse_type() }
+    if cur_type() == 1 { mut ty = parse_type_ext() }
     if is_op(61) == 1 {
         mut r = advance()
         mut init = parse_expr()
@@ -1302,7 +1370,7 @@ fn parse_glob_decl() (r: i64)
     }
     if is_op(58) == 1 {
         mut r = advance()
-        if cur_type() == 1 { mut r = parse_type() }
+        if cur_type() == 1 { mut r = parse_type_ext() }
     }
     if is_op(61) == 1 {
         mut r = advance()
@@ -1508,7 +1576,7 @@ fn parse_struct_decl() (r: i64)
         if cur_type() == 0 { mut r = 1 } else {
             if cur_type() == 1 { mut r = advance() }
             if is_op(58) == 1 { mut r = advance() }
-            if cur_type() == 1 { mut r = parse_type() }
+            if cur_type() == 1 { mut r = parse_type_ext() }
             if is_op(44) == 1 { mut r = advance() }
         }
     }
@@ -7642,6 +7710,7 @@ fn init_codegen() (r: i64)
     mut g_code_pos = 0
     mut g_var_count = 0
     mut g_fn_count = 0
+    mut r = type_init()
     mut g_patch_count = 0
     mut g_ext_count = 0
     mut g_str_const_count = 0
@@ -7660,6 +7729,7 @@ fn do_parse(arg1_ptr: i64) (r: i64)
         mut g_size = fread(g_src, 1, 1048575, fp)
         fclose(fp)
         mut r = init_parser()
+        mut r = type_init()
         mut r = lex()
         mut g_tok_idx = 0
         mut r = parse_program()

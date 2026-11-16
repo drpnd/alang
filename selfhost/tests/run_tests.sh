@@ -444,6 +444,21 @@ compile_and_run "coro_interleaved"     "coro gen1() (r: i32) { yield 10; yield 2
 coro gen2() (r: i32) { yield 100; yield 200 }
 fn main() (r: i32) { let s1 = __coro_create(gen1); let s2 = __coro_create(gen2); let a = __coro_resume(s1); println(a); let b = __coro_resume(s2); println(b); let c = __coro_resume(s1); println(c); let d = __coro_resume(s2); println(d); mut r = 0 }"     "1010020200"
 
+echo "--- Stream Types ---"
+compile_and_run "stream_coro_ret"     "coro gen() (r: stream<i32>) { yield 42 }
+fn main() (r: i32) { let s = __coro_create(gen); let v = __coro_resume(s); println(v); mut r = 0 }"     "42"
+
+compile_and_run "stream_coro_multi"     "coro gen() (r: stream<i32>) { yield 1; yield 2; yield 3 }
+fn main() (r: i32) { let s = __coro_create(gen); let v1 = __coro_resume(s); let v2 = __coro_resume(s); let v3 = __coro_resume(s); println(v1); println(v2); println(v3); mut r = 0 }"     "123"
+
+compile_and_run "stream_coro_params"     "coro counter(n: i32) (r: stream<i32>) { yield n; yield n + 1; yield n + 2 }
+fn main() (r: i32) { let s = __coro_create(counter, 10); let v1 = __coro_resume(s); let v2 = __coro_resume(s); let v3 = __coro_resume(s); println(v1); println(v2); println(v3); mut r = 0 }"     "101112"
+
+compile_and_run "stream_var_decl"     "fn main() (r: i32) { let x: stream<i32> = 0; let y: stream<i64> = 0; println(99); mut r = 0 }"     "99"
+
+compile_and_run "stream_coro_with_chan"     "coro producer(ch: i64) (r: stream<i32>) { let s = __chan_send(ch, 77); yield 1 }
+fn main() (r: i32) { let ch = __chan_create(8); let p = __coro_create(producer, ch); let d = __coro_resume(p); let v = __chan_recv(ch); println(v); mut r = 0 }"     "77"
+
 echo "--- Channel + Coroutine Integration ---"
 compile_and_run "chan_coro_send"     "coro producer(ch: i64) (r: i32) { let s = __chan_send(ch, 42); yield 1 }
 fn main() (r: i32) { let ch = __chan_create(8); let p = __coro_create(producer, ch); let d = __coro_resume(p); let v = __chan_recv(ch); println(v); mut r = 0 }"     "42"
