@@ -444,6 +444,20 @@ compile_and_run "coro_interleaved"     "coro gen1() (r: i32) { yield 10; yield 2
 coro gen2() (r: i32) { yield 100; yield 200 }
 fn main() (r: i32) { let s1 = __coro_create(gen1); let s2 = __coro_create(gen2); let a = __coro_resume(s1); println(a); let b = __coro_resume(s2); println(b); let c = __coro_resume(s1); println(c); let d = __coro_resume(s2); println(d); mut r = 0 }"     "1010020200"
 
+echo "--- Channel + Coroutine Integration ---"
+compile_and_run "chan_coro_send"     "coro producer(ch: i64) (r: i32) { let s = __chan_send(ch, 42); yield 1 }
+fn main() (r: i32) { let ch = __chan_create(8); let p = __coro_create(producer, ch); let d = __coro_resume(p); let v = __chan_recv(ch); println(v); mut r = 0 }"     "42"
+
+compile_and_run "chan_coro_recv"     "coro consumer(ch: i64) (r: i32) { let v = __chan_recv(ch); yield v }
+fn main() (r: i32) { let ch = __chan_create(8); let s = __chan_send(ch, 99); let c = __coro_create(consumer, ch); let v = __coro_resume(c); println(v); mut r = 0 }"     "99"
+
+compile_and_run "chan_coro_producer_consumer"     "coro producer(ch: i64) (r: i32) { let i = 0; while i < 3 { let s = __chan_send(ch, i * i); yield i; mut i = i + 1 }; yield 999 }
+coro consumer(ch: i64) (r: i32) { let i = 0; while i < 3 { let v = __chan_recv(ch); yield v; mut i = i + 1 }; yield 999 }
+fn main() (r: i32) { let ch = __chan_create(8); let p = __coro_create(producer, ch); let c = __coro_create(consumer, ch); let i = 0; while i < 3 { let d1 = __coro_resume(p); let v = __coro_resume(c); println(v); mut i = i + 1 }; mut r = 0 }"     "014"
+
+compile_and_run "chan_coro_multi_send"     "coro producer(ch: i64) (r: i32) { let s1 = __chan_send(ch, 10); let s2 = __chan_send(ch, 20); let s3 = __chan_send(ch, 30); yield 1 }
+fn main() (r: i32) { let ch = __chan_create(8); let p = __coro_create(producer, ch); let d = __coro_resume(p); let v1 = __chan_recv(ch); let v2 = __chan_recv(ch); let v3 = __chan_recv(ch); println(v1); println(v2); println(v3); mut r = 0 }"     "102030"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 
