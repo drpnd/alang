@@ -342,6 +342,32 @@ dfvm_test "dfvm_coro_done_immediate"     'coro gen() (r: i32) { yield 99 }
 fn main() { let s = __coro_create(gen); let d = __coro_done(s); println(d) }'     "0"
 
 
+
+echo "--- Channel Builtins ---"
+dfvm_test "dfvm_chan_create" \
+    'fn main() { let ch = __chan_create(4); println(ch > 0) }' \
+    "1"
+
+dfvm_test "dfvm_chan_send_recv" \
+    'fn main() { let ch = __chan_create(4); let s = __chan_send(ch, 42); let v = __chan_recv(ch); println(v) }' \
+    "42"
+
+dfvm_test "dfvm_chan_multi" \
+    'fn main() { let ch = __chan_create(8); let s1 = __chan_send(ch, 10); let s2 = __chan_send(ch, 20); let s3 = __chan_send(ch, 30); let v1 = __chan_recv(ch); let v2 = __chan_recv(ch); let v3 = __chan_recv(ch); println(v1); println(v2); println(v3) }' \
+    "102030"
+
+dfvm_test "dfvm_chan_full" \
+    'fn main() { let ch = __chan_create(2); let s1 = __chan_send(ch, 1); let s2 = __chan_send(ch, 2); let s3 = __chan_send(ch, 3); println(s1); println(s2); println(s3) }' \
+    "110"
+
+dfvm_test "dfvm_chan_empty" \
+    'fn main() { let ch = __chan_create(4); let v = __chan_recv(ch); println(v) }' \
+    "0"
+
+dfvm_test "dfvm_chan_wraparound" \
+    'fn main() { let ch = __chan_create(2); let a = __chan_send(ch, 100); let b = __chan_send(ch, 200); let c = __chan_send(ch, 300); let v1 = __chan_recv(ch); let d = __chan_send(ch, 300); let v2 = __chan_recv(ch); let v3 = __chan_recv(ch); println(v1); println(v2); println(v3) }' \
+    "100200300"
+
 echo ""
 echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
