@@ -412,6 +412,38 @@ compile_and_run "pub_fn_multi" \
 fn main() (r: i32) { println(triple(7)) println(half(10)) mut r = 0 }' \
     "215"
 
+echo "--- Channel Builtins ---"
+compile_and_run "chan_create"     "fn main() (r: i32) { let ch = __chan_create(4) println(ch > 0) mut r = 0 }"     "1"
+
+compile_and_run "chan_send_recv"     "fn main() (r: i32) { let ch = __chan_create(4) let s = __chan_send(ch, 42) let v = __chan_recv(ch) println(s) println(v) mut r = 0 }"     "142"
+
+compile_and_run "chan_multi_send_recv"     "fn main() (r: i32) { let ch = __chan_create(8) let s1 = __chan_send(ch, 10) let s2 = __chan_send(ch, 20) let s3 = __chan_send(ch, 30) let v1 = __chan_recv(ch) let v2 = __chan_recv(ch) let v3 = __chan_recv(ch) println(v1) println(v2) println(v3) mut r = 0 }"     "102030"
+
+compile_and_run "chan_full"     "fn main() (r: i32) { let ch = __chan_create(2) let s1 = __chan_send(ch, 1) let s2 = __chan_send(ch, 2) let s3 = __chan_send(ch, 3) println(s1) println(s2) println(s3) mut r = 0 }"     "110"
+
+compile_and_run "chan_empty"     "fn main() (r: i32) { let ch = __chan_create(4) let v = __chan_recv(ch) println(v) mut r = 0 }"     "0"
+
+compile_and_run "chan_wraparound"     "fn main() (r: i32) { let ch = __chan_create(2) let a = __chan_send(ch, 100) let b = __chan_send(ch, 200) let c = __chan_send(ch, 300) let v1 = __chan_recv(ch) let d = __chan_send(ch, 300) let v2 = __chan_recv(ch) let v3 = __chan_recv(ch) println(v1) println(v2) println(v3) mut r = 0 }"     "100200300"
+
+compile_and_run "chan_fifo_order"     "fn main() (r: i32) { let ch = __chan_create(4) let i = 0 while i < 4 { let s = __chan_send(ch, i * 10 + 5) mut i = i + 1 } let v0 = __chan_recv(ch) let v1 = __chan_recv(ch) let v2 = __chan_recv(ch) let v3 = __chan_recv(ch) println(v0) println(v1) println(v2) println(v3) mut r = 0 }"     "5152535"
+
+echo "--- Coroutines (Native) ---"
+compile_and_run "coro_single_yield"     "coro gen() (r: i32) { yield 42 }
+fn main() (r: i32) { let s = __coro_create(gen); let v = __coro_resume(s); println(v); mut r = 0 }"     "42"
+
+compile_and_run "coro_multi_yield"     "coro doubler() (r: i32) { yield 100; yield 200; yield 300 }
+fn main() (r: i32) { let s = __coro_create(doubler); let v1 = __coro_resume(s); println(v1); let v2 = __coro_resume(s); println(v2); let v3 = __coro_resume(s); println(v3); mut r = 0 }"     "100200300"
+
+compile_and_run "coro_with_params"     "coro counter(n: i32) (r: i32) { yield n; yield n + 1; yield n + 2 }
+fn main() (r: i32) { let s = __coro_create(counter, 5); let v1 = __coro_resume(s); println(v1); let v2 = __coro_resume(s); println(v2); let v3 = __coro_resume(s); println(v3); mut r = 0 }"     "567"
+
+compile_and_run "coro_done"     "coro gen() (r: i32) { yield 42 }
+fn main() (r: i32) { let s = __coro_create(gen); let v = __coro_resume(s); let v2 = __coro_resume(s); let d = __coro_done(s); println(d); mut r = 0 }"     "1"
+
+compile_and_run "coro_interleaved"     "coro gen1() (r: i32) { yield 10; yield 20 }
+coro gen2() (r: i32) { yield 100; yield 200 }
+fn main() (r: i32) { let s1 = __coro_create(gen1); let s2 = __coro_create(gen2); let a = __coro_resume(s1); println(a); let b = __coro_resume(s2); println(b); let c = __coro_resume(s1); println(c); let d = __coro_resume(s2); println(d); mut r = 0 }"     "1010020200"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 

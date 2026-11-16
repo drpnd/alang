@@ -4689,36 +4689,102 @@ fn gen_chan_create_builtin(arg_count: i64) (r: i64)
     mut r = 0
 }
 
-// __chan_send(chan, val): store val into channel buffer
-// Non-blocking: drops value if full. Returns 1 on success, 0 if full.
+// __chan_send(chan, val): store val into channel ring buffer
+// Non-blocking: returns 0 if full, 1 on success.
+// Layout: +0=cap, +8=head, +16=tail, +24=count, +32=data[cap]
 fn gen_chan_send_builtin() (r: i64)
 {
+    let full_pos: i64 = 0
+    let wrap_pos: i64 = 0
+    let skip_wrap_pos: i64 = 0
+    let done_pos: i64 = 0
     // X0=chan, X1=val (popped in reverse order)
     mut r = gen_pop_x1()
     mut r = gen_pop_x0()
-    // Store val at chan+32
-    mut r = gen_stur(1, 0, 32)
+    // Check if full: count >= capacity
+    mut r = gen_ldur(2, 0, 24)
+    mut r = gen_ldur(3, 0, 0)
+    mut r = gen_cmp(2, 3)
+    mut full_pos = g_code_pos
+    mut r = gen_bcond(10, 0)
+    // Store val at data[head]: addr = chan + 32 + head*8
+    mut r = gen_ldur(5, 0, 8)
+    mut r = gen_add(6, 5, 5)
+    mut r = gen_add(6, 6, 6)
+    mut r = gen_add(6, 6, 6)
+    mut r = gen_add(6, 0, 6)
+    mut r = gen_add_imm(6, 6, 32)
+    mut r = gen_str_reg(1, 6)
+    // head = (head + 1) % capacity
+    mut r = gen_add_imm(5, 5, 1)
+    mut r = gen_cmp(5, 3)
+    mut wrap_pos = g_code_pos
+    mut r = gen_bcond(10, 0)
+    mut skip_wrap_pos = g_code_pos
+    mut r = gen_b(0)
+    mut r = patch_bcond(wrap_pos, g_code_pos - wrap_pos)
+    mut r = gen_movz(5, 0)
+    mut r = patch_b(skip_wrap_pos, g_code_pos - skip_wrap_pos)
+    mut r = gen_stur(5, 0, 8)
     // count = count + 1
     mut r = gen_ldur(4, 0, 24)
     mut r = gen_add_imm(4, 4, 1)
     mut r = gen_stur(4, 0, 24)
     // Return 1
     mut r = gen_movz(0, 1)
+    mut done_pos = g_code_pos
+    mut r = gen_b(0)
+    mut r = patch_bcond(full_pos, g_code_pos - full_pos)
+    mut r = gen_movz(0, 0)
+    mut r = patch_b(done_pos, g_code_pos - done_pos)
     mut r = 0
 }
 
-// __chan_recv(chan): pop value from channel buffer
+// __chan_recv(chan): pop value from channel ring buffer
+// Returns 0 if empty, value on success.
 fn gen_chan_recv_builtin() (r: i64)
 {
+    let empty_pos: i64 = 0
+    let wrap_pos: i64 = 0
+    let skip_wrap_pos: i64 = 0
+    let done_pos: i64 = 0
     mut r = gen_pop_x0()
-    // Load val into X1 (preserve X0=chan for count update)
-    mut r = gen_ldur(1, 0, 32)
+    // Check if empty: count == 0
+    mut r = gen_ldur(2, 0, 24)
+    mut r = gen_cmp(2, 31)
+    mut empty_pos = g_code_pos
+    mut r = gen_bcond(0, 0)
+    // Load val from data[tail]: addr = chan + 32 + tail*8
+    mut r = gen_ldur(5, 0, 16)
+    mut r = gen_add(6, 5, 5)
+    mut r = gen_add(6, 6, 6)
+    mut r = gen_add(6, 6, 6)
+    mut r = gen_add(6, 0, 6)
+    mut r = gen_add_imm(6, 6, 32)
+    mut r = gen_ldr_reg(1, 6)
+    // tail = (tail + 1) % capacity
+    mut r = gen_ldur(3, 0, 0)
+    mut r = gen_add_imm(5, 5, 1)
+    mut r = gen_cmp(5, 3)
+    mut wrap_pos = g_code_pos
+    mut r = gen_bcond(10, 0)
+    mut skip_wrap_pos = g_code_pos
+    mut r = gen_b(0)
+    mut r = patch_bcond(wrap_pos, g_code_pos - wrap_pos)
+    mut r = gen_movz(5, 0)
+    mut r = patch_b(skip_wrap_pos, g_code_pos - skip_wrap_pos)
+    mut r = gen_stur(5, 0, 16)
     // count = count - 1
     mut r = gen_ldur(4, 0, 24)
-    mut r = gen_add_imm(4, 4, 0 - 1)
+    mut r = gen_sub_imm(4, 4, 1)
     mut r = gen_stur(4, 0, 24)
     // Return val in X0
     mut r = gen_mov(0, 1)
+    mut done_pos = g_code_pos
+    mut r = gen_b(0)
+    mut r = patch_bcond(empty_pos, g_code_pos - empty_pos)
+    mut r = gen_movz(0, 0)
+    mut r = patch_b(done_pos, g_code_pos - done_pos)
     mut r = 0
 }
 

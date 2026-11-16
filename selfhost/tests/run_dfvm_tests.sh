@@ -323,6 +323,24 @@ coro gen2() (r: i32) { yield 100; yield 200 }
 fn main() { let s1 = __coro_create(gen1); let s2 = __coro_create(gen2); let a = __coro_resume(s1); println(a); let b = __coro_resume(s2); println(b); let c = __coro_resume(s1); println(c); let d = __coro_resume(s2); println(d) }' \
     "1010020200"
 
+dfvm_test "dfvm_coro_done_not_done"     'coro gen() (r: i32) { yield 42 }
+fn main() { let s = __coro_create(gen); let v = __coro_resume(s); let d = __coro_done(s); println(d) }'     "0"
+
+dfvm_test "dfvm_coro_done_finished"     'coro gen() (r: i32) { yield 42 }
+fn main() { let s = __coro_create(gen); let v1 = __coro_resume(s); let v2 = __coro_resume(s); let d = __coro_done(s); println(d) }'     "1"
+
+dfvm_test "dfvm_coro_done_no_yield"     'coro gen() (r: i32) { yield 1; yield 2; yield 3 }
+fn main() { let s = __coro_create(gen); let d = __coro_done(s); println(d) }'     "0"
+
+dfvm_test "dfvm_coro_loop_yield"     'coro gen() (r: i32) { let i = 0; while i < 3 { yield i; mut i = i + 1 } }
+fn main() { let s = __coro_create(gen); let v1 = __coro_resume(s); println(v1); let v2 = __coro_resume(s); println(v2); let v3 = __coro_resume(s); println(v3) }'     "012"
+
+dfvm_test "dfvm_coro_param_arithmetic"     'coro adder(n: i32) (r: i32) { yield n + 10; yield n + 20; yield n + 30 }
+fn main() { let s = __coro_create(adder, 5); let v1 = __coro_resume(s); println(v1); let v2 = __coro_resume(s); println(v2); let v3 = __coro_resume(s); println(v3) }'     "152535"
+
+dfvm_test "dfvm_coro_done_immediate"     'coro gen() (r: i32) { yield 99 }
+fn main() { let s = __coro_create(gen); let d = __coro_done(s); println(d) }'     "0"
+
 
 echo ""
 echo "============================================"
