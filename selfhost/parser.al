@@ -2857,6 +2857,7 @@ fn gen_msub(rd: i64, rn: i64, rm: i64, ra: i64) (r: i64)
 // Push X0 to stack (STR X0, [SP, #-16]!)
 fn gen_push() (r: i64)
 {
+    mut g_stack_depth = g_stack_depth + 1
     if g_target_isa == 1 {
         mut r = x86_push_reg(0)
     } else {
@@ -2867,6 +2868,7 @@ fn gen_push() (r: i64)
 // Pop to X1 (LDR X1, [SP], #16)
 fn gen_pop_x1() (r: i64)
 {
+    mut g_stack_depth = g_stack_depth - 1
     if g_target_isa == 1 {
         mut r = x86_pop_reg(1)
     } else {
@@ -5665,6 +5667,7 @@ fn gen_call(name: i64, first_arg: i64) (r: i64)
 }
 fn gen_pop_x0() (r: i64)
 {
+    mut g_stack_depth = g_stack_depth - 1
     if g_target_isa == 1 {
         mut r = x86_pop_reg(0)
     } else {
@@ -5719,6 +5722,7 @@ fn gen_pop_x5() (r: i64)
 // Pop and discard (to XZR)
 fn gen_pop_discard() (r: i64)
 {
+    mut g_stack_depth = g_stack_depth - 1
     if g_target_isa == 1 {
         mut r = x86_add_imm(4, 8)
     } else {
@@ -6537,6 +6541,7 @@ fn gen_coro_body(name: i64, params: i64, rets: i64, body: i64) (r: i64)
 {
     mut r = fn_add_coro(name, g_code_pos)
     mut g_var_count = 0
+    mut g_stack_depth = 0
     mut r = gen_prologue()
     mut r = gen_mov(20, 0)
     mut r = gen_coro_params(params)
@@ -10383,6 +10388,7 @@ fn do_codegen(argv_ptr: i64) (r: i64)
     }
     puts("GEN DONE")
     mut r = patch_calls()
+    mut g_stack_depth = 0
     mut r = verify_code()
 
     mut arg2_ptr = __mem_load(argv_ptr + 16)
