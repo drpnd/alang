@@ -161,8 +161,12 @@ let g_graph_transforms: i64 = 0
 let g_graph_count: i64 = 0
 let g_graph_types: i64 = 0
 let g_graph_reduces: i64 = 0
+let g_graph_closures: i64 = 0
+let g_call_fn_name: i64 = 0
 let PIPE_CODE: i64 = 31862
 let g_graph_fn_off: i64 = -1
+let g_closure_counter: i64 = 0
+let g_closure_name_buf: i64 = 0
 let g_graph_block_count: i64 = 0
 let g_graph_src_uris: i64 = 0
 let g_graph_sink_uris: i64 = 0
@@ -1368,7 +1372,8 @@ fn parse_stmt() (r: i64)
                                         }
                                     }
                                 }
-                            }
+                        }
+                        }
                         }
                     }
                 }
@@ -1455,51 +1460,73 @@ fn parse_graph() (r: i64)
                     let arg_idx: i64 = 0
                     mut r = advance()
                     while is_op(41) == 0 {
-                        if cur_type() == 3 {
-                            if b0 == 115 {
-                                if b1 == 111 {
-                                    mut src_uri = cur_val()
-                                } else {
-                                    if b1 == 105 {
-                                        mut sink_uri = cur_val()
+                        let is_cl: i64 = 0
+                        mut is_cl = 0
+                        if is_op(124) == 1 {
+                            let cl_nd: i64 = 0
+                            mut cl_nd = parse_closure()
+                            __mem_store(g_graph_closures + g_graph_count * 8, cl_nd)
+                            mut is_cl = 1
+                            mut arg_idx = arg_idx + 100
+                        }
+                        if is_op(31870) == 1 {
+                            if is_cl == 0 {
+                                mut r = advance()
+                                let cl_nd2: i64 = 0
+                                mut cl_nd2 = emit_closure(0, 0, parse_expr())
+                                __mem_store(g_graph_closures + g_graph_count * 8, cl_nd2)
+                                mut is_cl = 1
+                                mut arg_idx = arg_idx + 100
+                            }
+                        }
+                        if is_cl == 0 {
+                            if cur_type() == 3 {
+                                if b0 == 115 {
+                                    if b1 == 111 {
+                                        mut src_uri = cur_val()
+                                    } else {
+                                        if b1 == 105 {
+                                            mut sink_uri = cur_val()
+                                        }
                                     }
                                 }
                             }
-                        } else {
                             if cur_type() == 1 {
                                 if b0 == 109 {
-                                    if b1 == 97 {
-                                        mut nname = cur_val()
-                                    }
+                                    if b1 == 97 { mut nname = cur_val() }
                                 } else {
                                     if b0 == 102 {
-                                        if b1 == 105 {
-                                            mut nname = cur_val()
-                                        }
+                                        if b1 == 105 { mut nname = cur_val() }
                                     } else {
                                         if b0 == 114 {
-                                            if b1 == 101 {
-                                                mut nname = cur_val()
-                                            }
+                                            if b1 == 101 { mut nname = cur_val() }
                                         }
                                     }
                                 }
-                            } else {
-                                if cur_type() == 2 {
-                                    if b0 == 114 {
-                                        if b1 == 101 {
-                                            __mem_store(g_graph_reduces + g_graph_count * 8, cur_val())
-                                        }
+                            }
+                            if cur_type() == 2 {
+                                if b0 == 114 {
+                                    if b1 == 101 {
+                                        __mem_store(g_graph_reduces + g_graph_count * 8, cur_val())
                                     }
                                 }
                             }
                         }
-                        mut arg_idx = arg_idx + 1
-                        if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+                        if arg_idx < 100 {
+                            mut arg_idx = arg_idx + 1
+                            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+                        } else {
+                            mut arg_idx = arg_idx - 100
+                        }
                     }
                     if is_op(41) == 1 { mut r = advance() }
                 }
                 if b0 != 115 {
+                    let has_closure: i64 = 0
+                    mut has_closure = __mem_load(g_graph_closures + g_graph_count * 8)
+                    if has_closure > 0 {
+                        __mem_store(g_graph_types + g_graph_count * 8, 4)
+                    } else {
                     __mem_store(g_graph_transforms + g_graph_count * 8, nname)
                     if b0 == 109 {
                         if b1 == 97 {
@@ -1525,6 +1552,7 @@ fn parse_graph() (r: i64)
                                 __mem_store(g_graph_types + g_graph_count * 8, 0)
                             }
                         }
+                    }
                     }
                     mut g_graph_count = g_graph_count + 1
                 }
@@ -7194,7 +7222,8 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
     while i < block_end {
         let tname: i64 = 0
         mut tname = __mem_load(g_graph_transforms + i * 8)
-        if fn_is_coro(tname) == 1 {
+        if __mem_load(g_graph_types + i * 8) != 4 {
+            if fn_is_coro(tname) == 1 {
             if fn_lookup(tname) >= 0 {
                 let adr_pos2: i64 = 0
                 mut adr_pos2 = g_code_pos
@@ -7211,10 +7240,31 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
                 mut r = gen_mov(21, 0)
             }
         }
+        }
         mut coro_slot = coro_slot + 8
         mut i = i + 1
     }
-    // Loop: infinite stream processing (break on source exhaustion)
+    // Initialize closure addresses for closure transforms
+        mut i = block_start
+    while i < block_end {
+        if __mem_load(g_graph_types + i * 8) == 4 {
+                        let cl_nd3: i64 = 0
+            mut cl_nd3 = __mem_load(g_graph_closures + i * 8)
+            if cl_nd3 > 0 {
+                let cl_k: i64 = 0
+                let cl_v: i64 = 0
+                let cl_a: i64 = 0
+                let cl_b: i64 = 0
+                mut cl_k = ast_field(cl_nd3, g_ast_kind)
+                mut cl_v = ast_field(cl_nd3, g_ast_val)
+                mut cl_a = ast_field(cl_nd3, g_ast_a)
+                mut cl_b = ast_field(cl_nd3, g_ast_b)
+                                mut r = gen_closure(cl_v, cl_a, cl_b)
+                            }
+        }
+        mut i = i + 1
+    }
+        // Loop: infinite stream processing (break on source exhaustion)
     mut loop_start = g_code_pos
     mut saved_ls = g_loop_start
     mut saved_le = g_loop_end
@@ -7223,7 +7273,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
     mut g_break_pos = 0
     // No condition at top - unconditional loop with break
     mut cond_pos = 0
-    // Body: val = source data
+        // Body: val = source data
     mut r = gen_graph_source()
     // Check if source returned <= 0 (connection closed / EOF)
     // If so, break out of the loop
@@ -7243,6 +7293,15 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         let tname2: i64 = 0
         mut ttype = __mem_load(g_graph_types + i * 8)
         mut tname2 = __mem_load(g_graph_transforms + i * 8)
+        if ttype == 4 {
+            // Closure transform: handled below
+            mut r = gen_push()
+            mut r = gen_pop_args(1)
+            mut r = gen_caller_save()
+            mut g_call_name = g_call_fn_name
+            mut r = gen_call_fn_builtin(1)
+            mut r = gen_call_finish()
+        } else {
         if fn_is_coro(tname2) == 1 {
             let coro_done_pos: i64 = 0
             mut r = gen_mov(0, 21)
@@ -7272,7 +7331,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
             mut r = gen_bcond(0, loop_start - g_code_pos)
             mut r = gen_ldur(0, 29, 0 - 144)
         } else {
-            if ttype == 3 {
+        if ttype == 3 {
                 // reduce(f, init): acc = f(val, acc)
                 mut r = gen_push()
                 mut r = gen_ldur(0, 29, 0 - 152)
@@ -7292,6 +7351,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
                 mut r = gen_extern_call()
                 mut r = gen_call_finish()
             }
+        }
         }
         }
         mut coro_slot2 = coro_slot2 + 8
@@ -8189,6 +8249,18 @@ fn init_parser1() (r: i64)
     mut g_graph_transforms = malloc(4096)
     mut g_graph_types = malloc(4096)
     mut g_graph_reduces = malloc(4096)
+    mut g_graph_closures = malloc(4096)
+    mut g_call_fn_name = malloc(16)
+    __byte_store(g_call_fn_name, 0, 95)
+    __byte_store(g_call_fn_name, 1, 95)
+    __byte_store(g_call_fn_name, 2, 99)
+    __byte_store(g_call_fn_name, 3, 97)
+    __byte_store(g_call_fn_name, 4, 108)
+    __byte_store(g_call_fn_name, 5, 108)
+    __byte_store(g_call_fn_name, 6, 95)
+    __byte_store(g_call_fn_name, 7, 102)
+    __byte_store(g_call_fn_name, 8, 110)
+    __byte_store(g_call_fn_name, 9, 0)
     mut g_graph_src_uris = malloc(256)
     mut g_graph_sink_uris = malloc(256)
     mut g_graph_block_starts = malloc(256)
@@ -8484,6 +8556,93 @@ fn dfvm_fn_add(sg: i64, name: i64) (r: i64)
     mut r = count
 }
 
+// Emit a closure in DFVM bytecode
+// Registers an anonymous function and pushes its index as a function pointer
+// Uses a skip branch to keep closure body separate from main code flow
+fn dfvm_closure(param_count: i64, params: i64, body: i64) (r: i64)
+{
+    let saved_vc: i64 = 0
+    let cname: i64 = 0
+    let p: i64 = 0
+    let pn: i64 = 0
+    let lvc: i64 = 0
+    let fnidx: i64 = 0
+    let br_pos: i64 = 0
+    let body_off: i64 = 0
+    mut saved_vc = g_var_count
+    // Emit BR to skip over closure body (will be patched later)
+    mut r = dfvm_byte(g_dfvm, 80)
+    mut r = dfvm_u32(g_dfvm, 0)
+    mut br_pos = dfvm_pos(g_dfvm) - 4
+    // Generate a unique string name for this closure: "__cl_N"
+    mut cname = g_closure_name_buf
+    __byte_store(cname, 0, 95)
+    __byte_store(cname, 1, 95)
+    __byte_store(cname, 2, 99)
+    __byte_store(cname, 3, 108)
+    __byte_store(cname, 4, 95)
+    let cn: i64 = 0
+    mut cn = g_closure_counter
+    __byte_store(cname, 5, 48 + (cn % 10))
+    __byte_store(cname, 6, 0)
+    mut g_closure_counter = g_closure_counter + 1
+    // Register the closure function at current position
+    mut r = dfvm_fn_add(g_dfvm, cname)
+    mut fnidx = r
+    mut body_off = dfvm_pos(g_dfvm)
+    // Save variable table entries (will be overwritten by closure params)
+    let vtbl_size: i64 = 0
+    let vbuf_name: i64 = 0
+    let vbuf_off: i64 = 0
+    let si: i64 = 0
+    mut vtbl_size = saved_vc
+    if vtbl_size > 0 {
+        mut vbuf_name = malloc(vtbl_size * 8)
+        mut vbuf_off = malloc(vtbl_size * 8)
+        mut si = 0
+        while si < vtbl_size {
+            __mem_store(vbuf_name + si * 8, __mem_load(g_var_name + si * 8))
+            __mem_store(vbuf_off + si * 8, __mem_load(g_var_off + si * 8))
+            mut si = si + 1
+        }
+    }
+    // Set up params as locals (starting from offset 0)
+    mut g_var_count = 0
+    mut lvc = 0
+    mut p = params
+    while p > 0 {
+        mut pn = extract_name(p)
+        if pn > 0 {
+            mut r = var_add(pn, lvc)
+            mut lvc = lvc + 1
+        }
+        mut p = extract_next(p)
+    }
+    mut g_var_count = lvc
+    // Emit closure body
+    if body > 0 {
+        mut r = dfvm_expr(body)
+    }
+    // RET
+    mut r = dfvm_byte(g_dfvm, 84)
+    // Patch skip branch to point here (after closure body)
+    mut r = dfvm_patch_u32(g_dfvm, br_pos, dfvm_pos(g_dfvm))
+    // Restore variable table
+    if vtbl_size > 0 {
+        mut si = 0
+        while si < vtbl_size {
+            __mem_store(g_var_name + si * 8, __mem_load(vbuf_name + si * 8))
+            __mem_store(g_var_off + si * 8, __mem_load(vbuf_off + si * 8))
+            mut si = si + 1
+        }
+    }
+    mut g_var_count = saved_vc
+    // Push function bytecode offset as the closure value
+    mut r = dfvm_byte(g_dfvm, 1)
+    mut r = dfvm_i64(g_dfvm, body_off)
+    mut r = 0
+}
+
 fn dfvm_expr(nd: i64) (r: i64)
 {
     let k: i64 = 0
@@ -8569,7 +8728,11 @@ fn dfvm_expr(nd: i64) (r: i64)
                                     mut r = dfvm_byte(g_dfvm, 13)
                                     mut r = dfvm_byte(g_dfvm, 3)
                                 } else {
-                                    mut r = dfvm_byte(g_dfvm, 4)
+                                    if k == 27 {
+                                        mut r = dfvm_closure(v, a, b)
+                                    } else {
+                                        mut r = dfvm_byte(g_dfvm, 4)
+                                    }
                                 }
                             }
                         }
@@ -8723,6 +8886,20 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
     mut sname = name
     mut sfa = first_arg
     mut nargs = dfvm_eval_args(sfa)
+    // Check for __call_fn before function lookup
+    let is_callfn: i64 = 0
+    mut is_callfn = 0
+    if __byte_load(sname, 0) == 95 {
+        if __byte_load(sname, 2) == 99 {
+            if __byte_load(sname, 3) == 97 {
+                mut is_callfn = 1
+            }
+        }
+    }
+    if is_callfn == 1 {
+        mut r = dfvm_byte(g_dfvm, 98)
+        mut r = dfvm_byte(g_dfvm, nargs)
+    } else {
     mut fnidx = dfvm_fn_lookup(g_dfvm, sname)
     if fnidx >= 0 {
         mut r = dfvm_byte(g_dfvm, 96)
@@ -8764,6 +8941,7 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
         mut r = dfvm_byte(g_dfvm, nargs)
     }
         }
+    }
     mut r = 0
 }
 
@@ -9823,6 +10001,50 @@ fn dfvm_op_call_fn(sg: i64) (r: i64)
     mut r = 0
 }
 
+fn dfvm_op_call_by_ptr(sg: i64) (r: i64)
+{
+    let bc: i64 = 0
+    let pc: i64 = 0
+    let stk: i64 = 0
+    let sp: i64 = 0
+    let cs: i64 = 0
+    let csp: i64 = 0
+    let loc: i64 = 0
+    let fnoff: i64 = 0
+    let na: i64 = 0
+    let ai: i64 = 0
+    let nargs: i64 = 0
+    mut bc = __mem_load(sg)
+    mut stk = __mem_load(sg + 40)
+    mut cs = __mem_load(sg + 64)
+    mut loc = __mem_load(sg + 48)
+    mut na = __byte_load(bc, __mem_load(sg + 8))
+    __mem_store(sg + 8, __mem_load(sg + 8) + 1)
+    mut sp = __mem_load(sg + 16)
+    // First arg on stack is function bytecode offset (at sp - na)
+    mut fnoff = __mem_load(stk + (sp - na) * 8)
+    // nargs = na - 1 (exclude function offset)
+    mut nargs = na - 1
+    mut pc = __mem_load(sg + 8)
+    mut csp = __mem_load(sg + 24)
+    // Save return state
+    __mem_store(cs + csp * 24, pc)
+    __mem_store(cs + csp * 24 + 8, sp - na)
+    __mem_store(cs + csp * 24 + 16, loc)
+    __mem_store(sg + 24, csp + 1)
+    mut loc = malloc(4096)
+    __mem_store(sg + 48, loc)
+    // Copy args (skip fn index, use args 1..na-1 as params 0..nargs-1)
+    mut ai = 0
+    while ai < nargs {
+        __mem_store(loc + ai * 8, __mem_load(stk + (sp - na + 1 + ai) * 8))
+        mut ai = ai + 1
+    }
+    __mem_store(sg + 16, sp - na)
+    __mem_store(sg + 8, fnoff)
+    mut r = 0
+}
+
 fn dfvm_op_builtin_print(sg: i64, bid: i64) (r: i64)
 {
     let v: i64 = 0
@@ -10341,6 +10563,10 @@ fn dfvm_op_call(op: i64) (r: i64)
         } else {
             if op == 97 {
                 mut r = dfvm_op_call_builtin(sg)
+            } else {
+                if op == 98 {
+                    mut r = dfvm_op_call_by_ptr(sg)
+                }
             }
         }
     }
@@ -10428,6 +10654,7 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
         if op == 84 { mut r = dfvm_op_call(op) }
         if op == 96 { mut r = dfvm_op_call(op) }
         if op == 97 { mut r = dfvm_op_call(op) }
+        if op == 98 { mut r = dfvm_op_call(op) }
         if op == 144 { mut r = dfvm_op_coro(op) }
         if op == 145 { mut r = dfvm_op_coro(op) }
         if op == 255 { __mem_store(g_dfvm + 32, 0) }
@@ -10468,6 +10695,7 @@ fn do_dfvm_codegen(func_list: i64) (r: i64)
     mut g_dfvm_str_buf = malloc(1048576)
     mut g_dfvm_str_buf_pos = 0
     mut g_dfvm_str_count = 0
+    mut g_closure_name_buf = malloc(32)
     mut r = dfvm_all_funcs(func_list)
     puts("DFVM GEN DONE")
     mut r = 0
@@ -10535,8 +10763,8 @@ fn do_codegen(argv_ptr: i64) (r: i64)
     }
     mut r = gen_all_funcs()
     if g_graph_count > 0 {
-        mut r = gen_graph()
-    }
+                mut r = gen_graph()
+            }
     // Patch _start CALL (at offset 8) to point to main
     if g_exec_elf == 1 {
         if g_target_isa == 1 {

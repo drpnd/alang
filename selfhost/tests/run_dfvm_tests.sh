@@ -388,6 +388,27 @@ fn main() { let s = __coro_create(counter, 10); let v1 = __coro_resume(s); let v
 echo ""
 echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
+echo "--- DFVM Closures ---"
+dfvm_test "dfvm_closure_1param" \
+    'fn main() (r: i32) { let f = |x| x * 2; let result = __call_fn(f, 21); println(result); mut r = 0 }' \
+    "42"
+
+dfvm_test "dfvm_closure_2param" \
+    'fn main() (r: i32) { let add = |x, y| x + y; let result = __call_fn(add, 15, 27); println(result); mut r = 0 }' \
+    "42"
+
+dfvm_test "dfvm_closure_3param" \
+    'fn main() (r: i32) { let f = |a, b, c| a * 100 + b * 10 + c; let result = __call_fn(f, 1, 2, 3); println(result); mut r = 0 }' \
+    "123"
+
+dfvm_test "dfvm_closure_multi" \
+    'fn main() (r: i32) { let double = |x| x * 2; let add = |x, y| x + y; let r1 = __call_fn(double, 21); println(r1); let r2 = __call_fn(add, 15, 27); println(r2); let r3 = __call_fn(double, 100); println(r3); mut r = 0 }' \
+    "4242200"
+
+dfvm_test "dfvm_closure_addr" \
+    'fn main() (r: i32) { let f = |x| x + 1; let addr = f; if addr > 0 { println(1) } else { println(0) }; mut r = 0 }' \
+    "1"
+
 echo "============================================"
 if [ $FAIL -eq 0 ]; then
     echo "All DFVM tests passed!"
