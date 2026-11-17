@@ -493,6 +493,19 @@ compile_and_run "chan_blocking_backpressure"     "coro producer(ch: i64) (r: str
 coro consumer(ch: i64) (r: stream<i32>) { let i = 0; while i < 5 { let v = __chan_recv_b(ch); println(v); yield 0; mut i = i + 1 }; yield 0 }
 fn main() (r: i32) { let ch = __chan_create(1); let q = __sched_create(); let p = __coro_create(producer, ch); let c = __coro_create(consumer, ch); __sched_spawn(q, p); __sched_spawn(q, c); __sched_run(q); mut r = 0 }"     "010203040"
 
+echo "--- Closures ---"
+compile_and_run "closure_basic"     'fn main() (r: i32) { let f = |x| x * 2; let result = __call_fn(f, 21); println(result); mut r = 0 }'     "42"
+
+compile_and_run "closure_multi_param"     'fn main() (r: i32) { let add = |x, y| x + y; let result = __call_fn(add, 15, 27); println(result); mut r = 0 }'     "42"
+
+compile_and_run "closure_no_param"     'fn main() (r: i32) { let f = || 42; let result = __call_fn(f); println(result); mut r = 0 }'     "42"
+
+compile_and_run "closure_three_params"     'fn main() (r: i32) { let f = |a, b, c| a * 100 + b * 10 + c; let result = __call_fn(f, 1, 2, 3); println(result); mut r = 0 }'     "123"
+
+compile_and_run "closure_multiple_calls"     'fn main() (r: i32) { let double = |x| x * 2; let r1 = __call_fn(double, 5); let r2 = __call_fn(double, 10); println(r1); println(r2); mut r = 0 }'     "1020"
+
+compile_and_run "closure_address_nonzero"     'fn main() (r: i32) { let f = |x| x + 1; let addr = f; if addr > 0 { println(1) } else { println(0) }; mut r = 0 }'     "1"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 

@@ -675,6 +675,11 @@ fn emit_case(pattern: i64, bind_var: i64, body: i64) (r: i64)
     mut r = emit_node(18, pattern, bind_var, body, 0)
 }
 
+fn emit_closure(param_count: i64, params: i64, body: i64) (r: i64)
+{
+    mut r = emit_node(27, param_count, params, body, 0)
+}
+
 fn emit_func(name: i64, params: i64, rets: i64, body: i64) (r: i64)
 {
     if g_is_coro == 1 {
@@ -762,6 +767,38 @@ fn emit_elseif(cond: i64, then_blk: i64, next_else: i64) (r: i64)
     mut r = emit_node(22, 0, cond, then_blk, next_else)
 }
 
+fn parse_closure() (r: i64)
+{
+    let pcount: i64 = 0
+    let pname: i64 = 0
+    let first_p: i64 = 0
+    let last_p: i64 = 0
+    let pwrap: i64 = 0
+    let cbody: i64 = 0
+    mut r = advance()
+    while is_op(124) == 0 {
+        if cur_type() == 1 {
+            mut pname = cur_val()
+            mut r = advance()
+            mut pwrap = emit_stmtlist(emit_param(pname, 0), 0)
+            if first_p == 0 {
+                mut first_p = pwrap
+            } else {
+                __mem_store(g_ast_b + last_p * 8, pwrap)
+            }
+            mut last_p = pwrap
+            mut pcount = pcount + 1
+        }
+        if is_op(44) == 1 { mut r = advance() }
+        if is_op(124) == 0 {
+            if cur_type() == 0 { mut r = 1 }
+        }
+    }
+    if is_op(124) == 1 { mut r = advance() }
+    mut cbody = parse_expr()
+    mut r = emit_closure(pcount, first_p, cbody)
+}
+
 fn parse_primary() (r: i64)
 {
     let t: i64 = 0
@@ -770,6 +807,13 @@ fn parse_primary() (r: i64)
     let first_arg: i64 = 0
     let next_arg: i64 = 0
     mut t = cur_type()
+    if is_op(124) == 1 {
+        mut nd = parse_closure()
+    } else {
+    if is_op(31870) == 1 {
+        mut r = advance()
+        mut nd = emit_closure(0, 0, parse_expr())
+    } else {
     if t == 2 {
         mut nd = emit_int(cur_val())
         mut r = advance()
@@ -826,6 +870,8 @@ fn parse_primary() (r: i64)
             }
         }
         }
+    }
+    }
     }
     mut r = nd
 }
@@ -3423,6 +3469,70 @@ fn gen_expr_unop(op: i64, a: i64) (r: i64)
     mut r = 0
 }
 
+// Generate code for a closure expression (kind 27)
+// v = param_count, a = params (stmtlist of param nodes), b = body expr
+// Creates an anonymous function and returns its address via ADR
+fn gen_closure(param_count: i64, params: i64, body: i64) (r: i64)
+{
+    let saved_var_count: i64 = 0
+    let p: i64 = 0
+    let pname: i64 = 0
+    let reg: i64 = 0
+    let foff: i64 = 0
+    let adr_pos: i64 = 0
+    let aoff: i64 = 0
+    let skip_pos: i64 = 0
+    let voff: i64 = 0
+    mut saved_var_count = g_var_count
+    // Skip over the function body
+    mut skip_pos = g_code_pos
+    mut r = gen_b(0)
+    // Generate anonymous function
+    mut foff = g_code_pos
+    mut r = gen_prologue()
+    // Params: X0=first arg, X1=second, etc.
+    // Register number starts at 0; variable offset starts at saved_var_count
+    mut p = params
+    mut reg = 0
+    mut voff = saved_var_count
+    while p > 0 {
+        mut pname = extract_name(p)
+        if pname > 0 {
+            mut r = var_add(pname, voff)
+            mut r = gen_stur(reg, 29, 0 - (voff + 1) * 8)
+            mut voff = voff + 1
+        }
+        mut p = extract_next(p)
+        mut reg = reg + 1
+    }
+    mut r = gen_expr(body)
+    mut r = gen_epilogue()
+    // Patch skip jump to here
+    mut r = patch_b(skip_pos, g_code_pos - skip_pos)
+    // ADR to get function address
+    mut adr_pos = g_code_pos
+    if g_target_isa == 1 {
+        mut r = emit_byte(0x48)
+        mut r = emit_byte(0x8D)
+        mut r = emit_byte(0x05)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut aoff = foff - (adr_pos + 7)
+        mut r = __byte_store(g_code, adr_pos + 3, aoff & 255)
+        mut r = __byte_store(g_code, adr_pos + 4, (aoff >> 8) & 255)
+        mut r = __byte_store(g_code, adr_pos + 5, (aoff >> 16) & 255)
+        mut r = __byte_store(g_code, adr_pos + 6, (aoff >> 24) & 255)
+    } else {
+        mut r = emit32(0x10000000)
+        mut aoff = foff - adr_pos
+        mut r = emit32_at(adr_pos, 0x10000000 | ((aoff & 3) << 29) | (((aoff >> 2) & 524287) << 5))
+    }
+    mut g_var_count = saved_var_count
+    mut r = 0
+}
+
 fn gen_expr_dispatch(k: i64, v: i64, a: i64, b: i64) (r: i64)
 {
     if k == 1 {
@@ -3461,7 +3571,11 @@ fn gen_expr_dispatch(k: i64, v: i64, a: i64, b: i64) (r: i64)
                                     if k == 26 {
                                         mut r = gen_float_lit(v, a, b)
                                     } else {
-                                        mut r = gen_movz(0, 0)
+                                        if k == 27 {
+                                            mut r = gen_closure(v, a, b)
+                                        } else {
+                                            mut r = gen_movz(0, 0)
+                                        }
                                     }
                                 }
                             }
@@ -5217,7 +5331,46 @@ fn gen_chan_recv_b_builtin() (r: i64)
     mut r = 0
 }
 
+
+// Call a function by pointer (for closures)
+// __call_fn(fptr, arg1, arg2, ...) calls fptr(arg1, arg2, ...)
+fn gen_call_fn_builtin(arg_count: i64) (r: i64)
+{
+    // Pop args: X0=fptr, X1=arg1, X2=arg2, ...
+    mut r = gen_pop_args(arg_count)
+    // Move fptr to temp register (17 = X16/R10)
+    mut r = gen_mov(17, 0)
+    // Shift args down by 1 position
+    if arg_count > 1 {
+        mut r = gen_mov(0, 1)
+    }
+    if arg_count > 2 {
+        mut r = gen_mov(1, 2)
+    }
+    if arg_count > 3 {
+        mut r = gen_mov(2, 3)
+    }
+    if arg_count > 4 {
+        mut r = gen_mov(3, 4)
+    }
+    if arg_count > 5 {
+        mut r = gen_mov(4, 5)
+    }
+    // Call function pointer via BLR/CALL reg
+    if g_target_isa == 1 {
+        // x86-64: CALL R10 = 41 FF D2
+        mut r = emit_byte(0x41)
+        mut r = emit_byte(0xFF)
+        mut r = emit_byte(0xD2)
+    } else {
+        // aarch64: BLR X17 = 0xD63F0220
+        mut r = emit32(0xD63F0220)
+    }
+    mut r = 0
+}
+
 fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
+
 {
     let b0: i64 = 0
     let b2: i64 = 0
@@ -5249,10 +5402,14 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                     }
                 }
             } else {
-                if __byte_load(g_call_name, 7) == 99 {
-                    mut r = gen_coro_create_builtin(arg_count)
+                if __byte_load(g_call_name, 3) == 97 {
+                    mut r = gen_call_fn_builtin(arg_count)
                     mut r = 0
                 } else {
+                    if __byte_load(g_call_name, 7) == 99 {
+                        mut r = gen_coro_create_builtin(arg_count)
+                        mut r = 0
+                    } else {
                     if __byte_load(g_call_name, 7) == 114 {
                         mut r = gen_coro_resume_builtin(arg_count)
                         mut r = 0
@@ -5262,6 +5419,7 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                             mut r = 0
                         }
                     }
+                }
                 }
             }
         } else {
