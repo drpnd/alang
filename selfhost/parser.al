@@ -7148,12 +7148,12 @@ fn gen_graph() (r: i64)
 // Generate code for a single graph block (inline in main)
 fn gen_graph_closure_call() (r: i64)
 {
+    mut r = gen_push()
     mut r = gen_ldur(0, 29, 0 - 160)
     mut r = gen_push()
-    mut r = gen_pop_args(1)
     mut r = gen_caller_save()
     mut g_call_name = g_call_fn_name
-    mut r = gen_call_fn_builtin(1)
+    mut r = gen_call_fn_builtin(2)
     mut r = gen_call_finish()
     mut r = 0
 }
