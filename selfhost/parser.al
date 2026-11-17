@@ -7146,6 +7146,18 @@ fn gen_graph() (r: i64)
 }
 
 // Generate code for a single graph block (inline in main)
+fn gen_graph_closure_call() (r: i64)
+{
+    mut r = gen_ldur(0, 29, 0 - 160)
+    mut r = gen_push()
+    mut r = gen_pop_args(1)
+    mut r = gen_caller_save()
+    mut g_call_name = g_call_fn_name
+    mut r = gen_call_fn_builtin(1)
+    mut r = gen_call_finish()
+    mut r = 0
+}
+
 fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
 {
     let loop_start: i64 = 0
@@ -7222,8 +7234,27 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         mut coro_slot = coro_slot + 8
         mut i = i + 1
     }
-    // Closure transforms are emitted inline in the transform loop
-        // Loop: infinite stream processing (break on source exhaustion)
+    // Emit closure functions once before the loop, store addresses in stack slots
+    let cl_nd5: i64 = 0
+    let cl_v3: i64 = 0
+    let cl_a3: i64 = 0
+    let cl_b3: i64 = 0
+    let cl_idx: i64 = 0
+    mut cl_idx = 0
+    mut i = block_start
+    while i < block_end {
+        if __mem_load(g_graph_types + i * 8) == 4 {
+            mut cl_nd5 = __mem_load(g_graph_closures + i * 8)
+            mut cl_v3 = ast_field(cl_nd5, g_ast_val)
+            mut cl_a3 = ast_field(cl_nd5, g_ast_a)
+            mut cl_b3 = ast_field(cl_nd5, g_ast_b)
+            mut r = gen_closure(cl_v3, cl_a3, cl_b3)
+            mut r = gen_stur(0, 29, 0 - 160)
+            mut cl_idx = cl_idx + 1
+        }
+        mut i = i + 1
+    }
+    // Loop: infinite stream processing (break on source exhaustion)
     mut loop_start = g_code_pos
     mut saved_ls = g_loop_start
     mut saved_le = g_loop_end
@@ -7253,21 +7284,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         mut ttype = __mem_load(g_graph_types + i * 8)
         mut tname2 = __mem_load(g_graph_transforms + i * 8)
         if ttype == 4 {
-            let cl_nd4: i64 = 0
-            let cl_v2: i64 = 0
-            let cl_a2: i64 = 0
-            let cl_b2: i64 = 0
-            mut cl_nd4 = __mem_load(g_graph_closures + i * 8)
-            mut cl_v2 = ast_field(cl_nd4, g_ast_val)
-            mut cl_a2 = ast_field(cl_nd4, g_ast_a)
-            mut cl_b2 = ast_field(cl_nd4, g_ast_b)
-            mut r = gen_closure(cl_v2, cl_a2, cl_b2)
-            mut r = gen_push()
-            mut r = gen_pop_args(1)
-            mut r = gen_caller_save()
-            mut g_call_name = g_call_fn_name
-            mut r = gen_call_fn_builtin(1)
-            mut r = gen_call_finish()
+            mut r = gen_graph_closure_call()
         } else {
         if fn_is_coro(tname2) == 1 {
             let coro_done_pos: i64 = 0
@@ -7330,8 +7347,10 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         mut has_coro = 0
         mut i = block_start
         while i < block_end {
-            if fn_is_coro(__mem_load(g_graph_transforms + i * 8)) == 1 {
-                mut has_coro = 1
+            if __mem_load(g_graph_types + i * 8) != 4 {
+                if fn_is_coro(__mem_load(g_graph_transforms + i * 8)) == 1 {
+                    mut has_coro = 1
+                }
             }
             mut i = i + 1
         }
