@@ -473,6 +473,26 @@ fn main() (r: i32) { let ch = __chan_create(8); let p = __coro_create(producer, 
 compile_and_run "chan_coro_multi_send"     "coro producer(ch: i64) (r: i32) { let s1 = __chan_send(ch, 10); let s2 = __chan_send(ch, 20); let s3 = __chan_send(ch, 30); yield 1 }
 fn main() (r: i32) { let ch = __chan_create(8); let p = __coro_create(producer, ch); let d = __coro_resume(p); let v1 = __chan_recv(ch); let v2 = __chan_recv(ch); let v3 = __chan_recv(ch); println(v1); println(v2); println(v3); mut r = 0 }"     "102030"
 
+echo "--- Cooperative Scheduler ---"
+compile_and_run "sched_basic"     "coro gen() (r: stream<i32>) { yield 42 }
+fn main() (r: i32) { let q = __sched_create(); let c = __coro_create(gen); __sched_spawn(q, c); __sched_run(q); println(111); mut r = 0 }"     "111"
+
+compile_and_run "sched_multi_coro"     "coro gen() (r: stream<i32>) { yield 42 }
+coro gen2() (r: stream<i32>) { yield 99 }
+fn main() (r: i32) { let q = __sched_create(); let c1 = __coro_create(gen); let c2 = __coro_create(gen2); __sched_spawn(q, c1); __sched_spawn(q, c2); __sched_run(q); println(777); mut r = 0 }"     "777"
+
+echo "--- Blocking Channels ---"
+compile_and_run "chan_send_b"     "coro producer(ch: i64) (r: stream<i32>) { let s = __chan_send_b(ch, 42); yield 1 }
+fn main() (r: i32) { let ch = __chan_create(4); let q = __sched_create(); let p = __coro_create(producer, ch); __sched_spawn(q, p); __sched_run(q); let v = __chan_recv(ch); println(v); mut r = 0 }"     "42"
+
+compile_and_run "chan_blocking_pc"     "coro producer(ch: i64) (r: stream<i32>) { let i = 1; while i <= 3 { let s = __chan_send_b(ch, i * i); yield 0; mut i = i + 1 }; yield 0 }
+coro consumer(ch: i64) (r: stream<i32>) { let i = 0; while i < 3 { let v = __chan_recv_b(ch); println(v); yield 0; mut i = i + 1 }; yield 0 }
+fn main() (r: i32) { let ch = __chan_create(2); let q = __sched_create(); let p = __coro_create(producer, ch); let c = __coro_create(consumer, ch); __sched_spawn(q, p); __sched_spawn(q, c); __sched_run(q); mut r = 0 }"     "149"
+
+compile_and_run "chan_blocking_backpressure"     "coro producer(ch: i64) (r: stream<i32>) { let i = 0; while i < 5 { let s = __chan_send_b(ch, i * 10); yield 0; mut i = i + 1 }; yield 0 }
+coro consumer(ch: i64) (r: stream<i32>) { let i = 0; while i < 5 { let v = __chan_recv_b(ch); println(v); yield 0; mut i = i + 1 }; yield 0 }
+fn main() (r: i32) { let ch = __chan_create(1); let q = __sched_create(); let p = __coro_create(producer, ch); let c = __coro_create(consumer, ch); __sched_spawn(q, p); __sched_spawn(q, c); __sched_run(q); mut r = 0 }"     "010203040"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 

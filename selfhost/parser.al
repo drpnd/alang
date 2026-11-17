@@ -3592,8 +3592,12 @@ fn is_builtin_name(name: i64) (r: i64)
                                 if __byte_load(name, 3) == 121 {
                                     mut r = check_bytes(name, 95, 95, 115, 121)
                                 } else {
-                                    if __byte_load(name, 3) == 111 {
+                                    if __byte_load(name, 3) == 99 {
                                         mut r = 1
+                                    } else {
+                                        if __byte_load(name, 3) == 111 {
+                                            mut r = 1
+                                        }
                                     }
                                 }
                             }
@@ -4858,6 +4862,359 @@ fn gen_chan_recv_builtin() (r: i64)
     mut r = 0
 }
 
+// === Scheduler Builtins ===
+// __sched_create(): mmap a page for scheduler queue
+// Layout: +0=count, +8=next_slot, +16=scan_idx, +24=coro_array[64]
+fn gen_sched_create_builtin() (r: i64)
+{
+    if g_target_isa == 1 {
+        mut r = x86_mov_imm(7, 0)
+        mut r = x86_mov_imm(6, 4096)
+        mut r = x86_mov_imm(2, 3)
+        mut r = x86_mov_imm(10, T_MAP_FLAGS)
+        mut r = x86_mov_imm(8, 0 - 1)
+        mut r = x86_mov_imm(9, 0)
+        mut r = x86_mov_imm(0, TSC_MMAP)
+        mut r = x86_syscall()
+    } else {
+        mut r = gen_movz(0, 0)
+        mut r = gen_movz(1, 4096)
+        mut r = gen_movz(2, 3)
+        mut r = gen_movz(3, T_MAP_FLAGS)
+        mut r = emit32(0x92800004)
+        mut r = gen_movz(5, 0)
+        if g_target_os == 0 {
+            mut r = gen_movz(16, TSC_MMAP)
+            mut r = emit32(0xD4001001)
+        } else {
+            mut r = gen_mov(8, 16)
+            mut r = emit32(0xD4000001)
+        }
+    }
+    mut r = gen_movz(1, 0)
+    mut r = gen_stur(1, 0, 0)
+    mut r = gen_stur(1, 0, 8)
+    mut r = gen_stur(1, 0, 16)
+    mut r = 0
+}
+
+// __sched_spawn(q, coro): add coro to scheduler queue
+fn gen_sched_spawn_builtin(arg_count: i64) (r: i64)
+{
+    mut r = gen_pop_x0()
+    mut r = gen_mov(21, 0)
+    mut r = gen_pop_x0()
+    mut r = gen_ldur(2, 0, 8)
+    mut r = gen_add(3, 2, 2)
+    mut r = gen_add(3, 3, 3)
+    mut r = gen_add(3, 3, 3)
+    mut r = gen_add(3, 0, 3)
+    mut r = gen_add_imm(3, 3, 24)
+    mut r = gen_str_reg(21, 3)
+    mut r = gen_add_imm(2, 2, 1)
+    mut r = gen_stur(2, 0, 8)
+    mut r = gen_ldur(4, 0, 0)
+    mut r = gen_add_imm(4, 4, 1)
+    mut r = gen_stur(4, 0, 0)
+    mut r = 0
+}
+
+// __sched_run(q): scan-based round-robin resume all coros until done
+fn gen_sched_run_builtin(arg_count: i64) (r: i64)
+{
+    let loop_start: i64 = 0
+    let all_done_pos: i64 = 0
+    let skip_pos: i64 = 0
+    let not_done_pos: i64 = 0
+    let wrap_pos: i64 = 0
+    let skip_wrap_pos: i64 = 0
+    let was_done_pos: i64 = 0
+    mut r = gen_pop_x0()
+    mut r = gen_stur(0, 29, 0 - 240)
+    mut loop_start = g_code_pos
+    mut r = gen_ldur(0, 29, 0 - 240)
+    mut r = gen_ldur(1, 0, 0)
+    mut r = gen_movz(2, 0)
+    mut r = gen_cmp(1, 2)
+    mut all_done_pos = g_code_pos
+    mut r = gen_bcond(0, 0)
+    mut r = gen_ldur(1, 0, 16)
+    mut r = gen_add(3, 1, 1)
+    mut r = gen_add(3, 3, 3)
+    mut r = gen_add(3, 3, 3)
+    mut r = gen_add(3, 0, 3)
+    mut r = gen_add_imm(3, 3, 24)
+    mut r = gen_ldr_reg(4, 3)
+    mut r = gen_movz(5, 0)
+    mut r = gen_cmp(4, 5)
+    mut skip_pos = g_code_pos
+    mut r = gen_bcond(0, 0)
+    mut r = gen_mov(0, 4)
+    mut r = gen_push()
+    mut r = gen_coro_resume_builtin(1)
+    mut r = gen_ldur(0, 29, 0 - 240)
+    mut r = gen_ldur(1, 0, 16)
+    mut r = gen_add(3, 1, 1)
+    mut r = gen_add(3, 3, 3)
+    mut r = gen_add(3, 3, 3)
+    mut r = gen_add(3, 0, 3)
+    mut r = gen_add_imm(3, 3, 24)
+    mut r = gen_ldr_reg(4, 3)
+    mut r = gen_mov(0, 4)
+    mut r = gen_push()
+    mut r = gen_coro_done_builtin(1)
+    mut r = gen_movz(1, 0)
+    mut r = gen_cmp(0, 1)
+    mut not_done_pos = g_code_pos
+    mut r = gen_bcond(0, 0)
+    mut r = gen_ldur(0, 29, 0 - 240)
+    mut r = gen_ldur(1, 0, 16)
+    mut r = gen_add(3, 1, 1)
+    mut r = gen_add(3, 3, 3)
+    mut r = gen_add(3, 3, 3)
+    mut r = gen_add(3, 0, 3)
+    mut r = gen_add_imm(3, 3, 24)
+    mut r = gen_movz(5, 0)
+    mut r = gen_str_reg(5, 3)
+    mut r = gen_ldur(4, 0, 0)
+    mut r = gen_sub_imm(4, 4, 1)
+    mut r = gen_stur(4, 0, 0)
+    mut was_done_pos = g_code_pos
+    mut r = gen_b(0)
+    mut r = patch_bcond(not_done_pos, g_code_pos - not_done_pos)
+    mut r = patch_b(was_done_pos, g_code_pos - was_done_pos)
+    mut r = gen_ldur(0, 29, 0 - 240)
+    mut r = gen_ldur(1, 0, 16)
+    mut r = gen_add_imm(1, 1, 1)
+    mut r = gen_movz(2, 64)
+    mut r = gen_cmp(1, 2)
+    mut wrap_pos = g_code_pos
+    mut r = gen_bcond(10, 0)
+    mut skip_wrap_pos = g_code_pos
+    mut r = gen_b(0)
+    mut r = patch_bcond(wrap_pos, g_code_pos - wrap_pos)
+    mut r = gen_movz(1, 0)
+    mut r = patch_b(skip_wrap_pos, g_code_pos - skip_wrap_pos)
+    mut r = gen_stur(1, 0, 16)
+    mut r = gen_b(loop_start - g_code_pos)
+    mut r = patch_bcond(skip_pos, g_code_pos - skip_pos)
+    mut r = gen_ldur(0, 29, 0 - 240)
+    mut r = gen_ldur(1, 0, 16)
+    mut r = gen_add_imm(1, 1, 1)
+    mut r = gen_movz(2, 64)
+    mut r = gen_cmp(1, 2)
+    let wrap2: i64 = 0
+    mut wrap2 = g_code_pos
+    mut r = gen_bcond(10, 0)
+    let skip2: i64 = 0
+    mut skip2 = g_code_pos
+    mut r = gen_b(0)
+    mut r = patch_bcond(wrap2, g_code_pos - wrap2)
+    mut r = gen_movz(1, 0)
+    mut r = patch_b(skip2, g_code_pos - skip2)
+    mut r = gen_stur(1, 0, 16)
+    mut r = gen_b(loop_start - g_code_pos)
+    mut r = patch_bcond(all_done_pos, g_code_pos - all_done_pos)
+    mut r = gen_movz(0, 0)
+    mut r = 0
+}
+
+// === Blocking Channel Builtins ===
+// __chan_send_b(chan, val): blocking send, yields if full
+// Yield code is INLINED (not extracted to a function) to avoid
+// compile-time function call clobbering.
+fn gen_chan_send_b_builtin() (r: i64)
+{
+    let loop_start: i64 = 0
+    let full_pos: i64 = 0
+    let wrap_pos: i64 = 0
+    let skip_wrap_pos: i64 = 0
+    let done_pos: i64 = 0
+    let yield_resume_pos: i64 = 0
+    let yield_off: i64 = 0
+    mut r = gen_pop_x1()
+    mut r = gen_pop_x0()
+    mut r = gen_stur(0, 29, 0 - 240)
+    mut r = gen_stur(1, 29, 0 - 248)
+    mut loop_start = g_code_pos
+    mut r = gen_ldur(0, 29, 0 - 240)
+    mut r = gen_ldur(1, 29, 0 - 248)
+    mut r = gen_ldur(2, 0, 24)
+    mut r = gen_ldur(3, 0, 0)
+    mut r = gen_cmp(2, 3)
+    mut full_pos = g_code_pos
+    mut r = gen_bcond(10, 0)
+    mut r = gen_ldur(5, 0, 8)
+    mut r = gen_add(6, 5, 5)
+    mut r = gen_add(6, 6, 6)
+    mut r = gen_add(6, 6, 6)
+    mut r = gen_add(6, 0, 6)
+    mut r = gen_add_imm(6, 6, 32)
+    mut r = gen_str_reg(1, 6)
+    mut r = gen_add_imm(5, 5, 1)
+    mut r = gen_cmp(5, 3)
+    mut wrap_pos = g_code_pos
+    mut r = gen_bcond(10, 0)
+    mut skip_wrap_pos = g_code_pos
+    mut r = gen_b(0)
+    mut r = patch_bcond(wrap_pos, g_code_pos - wrap_pos)
+    mut r = gen_movz(5, 0)
+    mut r = patch_b(skip_wrap_pos, g_code_pos - skip_wrap_pos)
+    mut r = gen_stur(5, 0, 8)
+    mut r = gen_ldur(4, 0, 24)
+    mut r = gen_add_imm(4, 4, 1)
+    mut r = gen_stur(4, 0, 24)
+    mut r = gen_movz(0, 1)
+    mut done_pos = g_code_pos
+    mut r = gen_b(0)
+    // Full: yield 0, then retry
+    mut r = patch_bcond(full_pos, g_code_pos - full_pos)
+    mut r = gen_movz(0, 0)
+    // === INLINED YIELD CODE (aarch64) ===
+    if g_target_isa == 1 {
+        mut r = x86_store_reg(x86_reg(0), x86_reg(20), 40)
+        mut r = x86_store_reg(x86_reg(29), x86_reg(20), 48)
+        mut r = x86_mov_reg(x86_reg(2), x86_reg(31))
+        mut r = x86_store_reg(x86_reg(2), x86_reg(20), 0)
+        mut yield_resume_pos = g_code_pos
+        mut r = emit_byte(0x48)
+        mut r = emit_byte(0x8D)
+        mut r = emit_byte(0x15)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = x86_store_reg(x86_reg(2), x86_reg(20), 8)
+        mut r = x86_load_reg(x86_reg(2), x86_reg(20), 16)
+        mut r = x86_mov_reg(x86_reg(31), x86_reg(2))
+        mut r = x86_load_reg(x86_reg(29), x86_reg(20), 56)
+        mut r = x86_load_reg(x86_reg(0), x86_reg(20), 40)
+        mut r = x86_load_reg(x86_reg(2), x86_reg(20), 24)
+        mut r = emit_byte(0xFF)
+        mut r = emit_byte(0xE2)
+        mut yield_off = g_code_pos - (yield_resume_pos + 7)
+        mut r = __byte_store(g_code, yield_resume_pos + 3, yield_off & 255)
+        mut r = __byte_store(g_code, yield_resume_pos + 4, (yield_off >> 8) & 255)
+        mut r = __byte_store(g_code, yield_resume_pos + 5, (yield_off >> 16) & 255)
+        mut r = __byte_store(g_code, yield_resume_pos + 6, (yield_off >> 24) & 255)
+    } else {
+        mut r = gen_stur(0, 20, 40)
+        mut r = gen_stur(29, 20, 48)
+        mut r = gen_mov_sp(2, 31)
+        mut r = gen_stur(2, 20, 0)
+        mut yield_resume_pos = g_code_pos
+        mut r = emit32(0x10000002)
+        mut r = gen_stur(2, 20, 8)
+        mut r = gen_ldur(2, 20, 16)
+        mut r = gen_mov_sp(31, 2)
+        mut r = gen_ldur(29, 20, 56)
+        mut r = gen_ldur(0, 20, 40)
+        mut r = gen_ldur(2, 20, 24)
+        mut r = emit32(0xD65F0040)
+        mut yield_off = g_code_pos - yield_resume_pos
+        mut r = emit32_at(yield_resume_pos, 0x10000002 | ((yield_off & 3) << 29) | (((yield_off >> 2) & 524287) << 5))
+    }
+    // After resume: loop back and retry
+    mut r = gen_b(loop_start - g_code_pos)
+    mut r = patch_b(done_pos, g_code_pos - done_pos)
+    mut r = 0
+}
+
+// __chan_recv_b(chan): blocking recv, yields if empty
+fn gen_chan_recv_b_builtin() (r: i64)
+{
+    let loop_start: i64 = 0
+    let empty_pos: i64 = 0
+    let wrap_pos: i64 = 0
+    let skip_wrap_pos: i64 = 0
+    let done_pos: i64 = 0
+    let yield_resume_pos: i64 = 0
+    let yield_off: i64 = 0
+    mut r = gen_pop_x0()
+    mut r = gen_stur(0, 29, 0 - 240)
+    mut loop_start = g_code_pos
+    mut r = gen_ldur(0, 29, 0 - 240)
+    mut r = gen_ldur(2, 0, 24)
+    mut r = gen_cmp(2, 31)
+    mut empty_pos = g_code_pos
+    mut r = gen_bcond(0, 0)
+    mut r = gen_ldur(5, 0, 16)
+    mut r = gen_add(6, 5, 5)
+    mut r = gen_add(6, 6, 6)
+    mut r = gen_add(6, 6, 6)
+    mut r = gen_add(6, 0, 6)
+    mut r = gen_add_imm(6, 6, 32)
+    mut r = gen_ldr_reg(1, 6)
+    mut r = gen_ldur(3, 0, 0)
+    mut r = gen_add_imm(5, 5, 1)
+    mut r = gen_cmp(5, 3)
+    mut wrap_pos = g_code_pos
+    mut r = gen_bcond(10, 0)
+    mut skip_wrap_pos = g_code_pos
+    mut r = gen_b(0)
+    mut r = patch_bcond(wrap_pos, g_code_pos - wrap_pos)
+    mut r = gen_movz(5, 0)
+    mut r = patch_b(skip_wrap_pos, g_code_pos - skip_wrap_pos)
+    mut r = gen_stur(5, 0, 16)
+    mut r = gen_ldur(4, 0, 24)
+    mut r = gen_sub_imm(4, 4, 1)
+    mut r = gen_stur(4, 0, 24)
+    mut r = gen_mov(0, 1)
+    mut done_pos = g_code_pos
+    mut r = gen_b(0)
+    // Empty: yield 0, then retry
+    mut r = patch_bcond(empty_pos, g_code_pos - empty_pos)
+    mut r = gen_movz(0, 0)
+    // === INLINED YIELD CODE ===
+    if g_target_isa == 1 {
+        mut r = x86_store_reg(x86_reg(0), x86_reg(20), 40)
+        mut r = x86_store_reg(x86_reg(29), x86_reg(20), 48)
+        mut r = x86_mov_reg(x86_reg(2), x86_reg(31))
+        mut r = x86_store_reg(x86_reg(2), x86_reg(20), 0)
+        mut yield_resume_pos = g_code_pos
+        mut r = emit_byte(0x48)
+        mut r = emit_byte(0x8D)
+        mut r = emit_byte(0x15)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = x86_store_reg(x86_reg(2), x86_reg(20), 8)
+        mut r = x86_load_reg(x86_reg(2), x86_reg(20), 16)
+        mut r = x86_mov_reg(x86_reg(31), x86_reg(2))
+        mut r = x86_load_reg(x86_reg(29), x86_reg(20), 56)
+        mut r = x86_load_reg(x86_reg(0), x86_reg(20), 40)
+        mut r = x86_load_reg(x86_reg(2), x86_reg(20), 24)
+        mut r = emit_byte(0xFF)
+        mut r = emit_byte(0xE2)
+        mut yield_off = g_code_pos - (yield_resume_pos + 7)
+        mut r = __byte_store(g_code, yield_resume_pos + 3, yield_off & 255)
+        mut r = __byte_store(g_code, yield_resume_pos + 4, (yield_off >> 8) & 255)
+        mut r = __byte_store(g_code, yield_resume_pos + 5, (yield_off >> 16) & 255)
+        mut r = __byte_store(g_code, yield_resume_pos + 6, (yield_off >> 24) & 255)
+    } else {
+        mut r = gen_stur(0, 20, 40)
+        mut r = gen_stur(29, 20, 48)
+        mut r = gen_mov_sp(2, 31)
+        mut r = gen_stur(2, 20, 0)
+        mut yield_resume_pos = g_code_pos
+        mut r = emit32(0x10000002)
+        mut r = gen_stur(2, 20, 8)
+        mut r = gen_ldur(2, 20, 16)
+        mut r = gen_mov_sp(31, 2)
+        mut r = gen_ldur(29, 20, 56)
+        mut r = gen_ldur(0, 20, 40)
+        mut r = gen_ldur(2, 20, 24)
+        mut r = emit32(0xD65F0040)
+        mut yield_off = g_code_pos - yield_resume_pos
+        mut r = emit32_at(yield_resume_pos, 0x10000002 | ((yield_off & 3) << 29) | (((yield_off >> 2) & 524287) << 5))
+    }
+    // After resume: loop back and retry
+    mut r = gen_b(loop_start - g_code_pos)
+    mut r = patch_b(done_pos, g_code_pos - done_pos)
+    mut r = 0
+}
+
 fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
 {
     let b0: i64 = 0
@@ -4872,11 +5229,19 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                     mut r = 0
                 } else {
                     if __byte_load(g_call_name, 7) == 115 {
-                        mut r = gen_chan_send_builtin()
+                        if __byte_load(g_call_name, 12) == 98 {
+                            mut r = gen_chan_send_b_builtin()
+                        } else {
+                            mut r = gen_chan_send_builtin()
+                        }
                         mut r = 0
                     } else {
                         if __byte_load(g_call_name, 7) == 114 {
-                            mut r = gen_chan_recv_builtin()
+                            if __byte_load(g_call_name, 12) == 98 {
+                                mut r = gen_chan_recv_b_builtin()
+                            } else {
+                                mut r = gen_chan_recv_builtin()
+                            }
                             mut r = 0
                         }
                     }
@@ -4899,9 +5264,22 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
             }
         } else {
             if b2 == 115 {
-                if __byte_load(g_call_name, 3) == 111 {
-                    mut r = gen_socket_builtin(g_call_name, arg_count)
+                if __byte_load(g_call_name, 3) == 99 {
+                    if __byte_load(g_call_name, 8) == 99 {
+                        mut r = gen_sched_create_builtin()
+                    } else {
+                        if __byte_load(g_call_name, 8) == 115 {
+                            mut r = gen_sched_spawn_builtin(arg_count)
+                        } else {
+                            mut r = gen_sched_run_builtin(arg_count)
+                        }
+                    }
                     mut r = 0
+                } else {
+                    if __byte_load(g_call_name, 3) == 111 {
+                        mut r = gen_socket_builtin(g_call_name, arg_count)
+                        mut r = 0
+                    }
                 }
             } else {
                 if b2 == 102 {
