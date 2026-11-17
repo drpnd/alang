@@ -7148,12 +7148,33 @@ fn gen_graph() (r: i64)
 // Generate code for a single graph block (inline in main)
 fn gen_graph_closure_call() (r: i64)
 {
-    mut r = gen_push()
+    // X0 = data value (from loop). Save it to a temp stack slot.
+    mut r = gen_stur(0, 29, 0 - 168)
+    // Load closure address
     mut r = gen_ldur(0, 29, 0 - 160)
+    // Push closure addr (will become X0 after pop_args)
     mut r = gen_push()
+    // Load data value back
+    mut r = gen_ldur(0, 29, 0 - 168)
+    // Push data value (will become X1 after pop_args)
+    mut r = gen_push()
+    // Pop: X1=data (top), X0=closure_addr (bottom)
+    mut r = gen_pop_args(2)
+    // Now X0=closure_addr, X1=data_value
     mut r = gen_caller_save()
-    mut g_call_name = g_call_fn_name
-    mut r = gen_call_fn_builtin(2)
+    mut r = gen_mov(17, 0)
+    mut r = gen_mov(0, 1)
+    // BLR X17
+    if g_target_isa == 1 {
+        mut r = emit_byte(0x41)
+        mut r = emit_byte(0xFF)
+        mut r = emit_byte(0xD2)
+    } else {
+        mut r = emit_byte(0x20)
+        mut r = emit_byte(0x02)
+        mut r = emit_byte(0x3F)
+        mut r = emit_byte(0xD6)
+    }
     mut r = gen_call_finish()
     mut r = 0
 }

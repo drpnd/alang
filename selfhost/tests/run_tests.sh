@@ -506,6 +506,22 @@ compile_and_run "closure_multiple_calls"     'fn main() (r: i32) { let double = 
 
 compile_and_run "closure_address_nonzero"     'fn main() (r: i32) { let f = |x| x + 1; let addr = f; if addr > 0 { println(1) } else { println(0) }; mut r = 0 }'     "1"
 
+echo "--- Graph Pipeline Closures ---"
+# Graph closure tests require input files
+echo -n -e "\x01\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00" > "$TMPDIR/graph_cl_input.bin"
+
+compile_and_run "graph_closure_identity" \
+    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x) |> sink("stdout") }' \
+    "123"
+
+compile_and_run "graph_closure_double" \
+    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> sink("stdout") }' \
+    "246"
+
+compile_and_run "graph_closure_add1" \
+    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x + 1) |> sink("stdout") }' \
+    "234"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 
