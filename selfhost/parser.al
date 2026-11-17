@@ -9968,38 +9968,45 @@ fn dfvm_sched_spawn_fn(sg: i64) (r: i64)
     __mem_store(q + 24 + slot * 8, c_ptr)
     __mem_store(q + 8, slot + 1)
     __mem_store(q + 0, __mem_load(q + 0) + 1)
+    mut stk = __mem_load(sg + 40)
+    mut sp = __mem_load(sg + 16)
+    __mem_store(stk + sp * 8, 0)
+    __mem_store(sg + 16, sp + 1)
     mut r = 0
 }
 
 fn dfvm_sched_run_fn(sg: i64) (r: i64)
 {
-    let stk: i64 = 0
-    let sp: i64 = 0
     let q: i64 = 0
     let count: i64 = 0
     let scan: i64 = 0
     let c_ptr: i64 = 0
-    let done: i64 = 0
-    mut stk = __mem_load(sg + 40)
-    mut sp = __mem_load(sg + 16) - 1
-    __mem_store(sg + 16, sp)
-    mut q = __mem_load(stk + sp * 8)
+    let done_val: i64 = 0
+    let stk2: i64 = 0
+    let sp2: i64 = 0
+    let fd: i64 = 0
+    mut sp2 = __mem_load(sg + 16) - 1
+    __mem_store(sg + 16, sp2)
+    mut stk2 = __mem_load(sg + 40)
+    mut q = __mem_load(stk2 + sp2 * 8)
     mut count = __mem_load(q + 0)
     while count > 0 {
         mut scan = __mem_load(q + 16)
         mut c_ptr = __mem_load(q + 24 + scan * 8)
         if c_ptr != 0 {
+            mut sg = g_dfvm
             mut r = dfvm_push_sg(sg, c_ptr)
-            mut r = dfvm_op_coro_builtin(15, 1)
+            mut r = dfvm_coro_resume_fn(sg)
             mut sg = g_dfvm
             mut c_ptr = __mem_load(q + 24 + scan * 8)
             mut r = dfvm_push_sg(sg, c_ptr)
-            mut r = dfvm_op_coro_builtin(16, 1)
+            mut r = dfvm_coro_done_fn(sg)
             mut sg = g_dfvm
-            mut done = __mem_load(sg + 16) - 1
-            __mem_store(sg + 16, done)
-            mut done = __mem_load(stk + done * 8)
-            if done == 1 {
+            mut stk2 = __mem_load(sg + 40)
+            mut sp2 = __mem_load(sg + 16) - 1
+            __mem_store(sg + 16, sp2)
+            mut done_val = __mem_load(stk2 + sp2 * 8)
+            if done_val == 1 {
                 __mem_store(q + 24 + scan * 8, 0)
                 mut count = count - 1
                 __mem_store(q + 0, count)
@@ -10010,6 +10017,7 @@ fn dfvm_sched_run_fn(sg: i64) (r: i64)
         __mem_store(q + 16, scan)
         mut count = __mem_load(q + 0)
     }
+    mut sg = g_dfvm
     mut r = dfvm_push_sg(sg, 0)
     mut r = 0
 }
