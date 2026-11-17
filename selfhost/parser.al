@@ -1380,7 +1380,6 @@ fn parse_stmt() (r: i64)
             }
         }
     }
-}
 
 fn parse_fn() (r: i64)
 {
@@ -1482,27 +1481,14 @@ fn parse_graph() (r: i64)
                         if is_cl == 0 {
                             if cur_type() == 3 {
                                 if b0 == 115 {
-                                    if b1 == 111 {
-                                        mut src_uri = cur_val()
-                                    } else {
-                                        if b1 == 105 {
-                                            mut sink_uri = cur_val()
-                                        }
-                                    }
+                                    if b1 == 111 { mut src_uri = cur_val() }
+                                    if b1 == 105 { mut sink_uri = cur_val() }
                                 }
                             }
                             if cur_type() == 1 {
-                                if b0 == 109 {
-                                    if b1 == 97 { mut nname = cur_val() }
-                                } else {
-                                    if b0 == 102 {
-                                        if b1 == 105 { mut nname = cur_val() }
-                                    } else {
-                                        if b0 == 114 {
-                                            if b1 == 101 { mut nname = cur_val() }
-                                        }
-                                    }
-                                }
+                                if b0 == 109 { if b1 == 97 { mut nname = cur_val() } }
+                                if b0 == 102 { if b1 == 105 { mut nname = cur_val() } }
+                                if b0 == 114 { if b1 == 101 { mut nname = cur_val() } }
                             }
                             if cur_type() == 2 {
                                 if b0 == 114 {
@@ -1526,33 +1512,25 @@ fn parse_graph() (r: i64)
                     mut has_closure = __mem_load(g_graph_closures + g_graph_count * 8)
                     if has_closure > 0 {
                         __mem_store(g_graph_types + g_graph_count * 8, 4)
-                    } else {
-                    __mem_store(g_graph_transforms + g_graph_count * 8, nname)
-                    if b0 == 109 {
-                        if b1 == 97 {
-                            __mem_store(g_graph_types + g_graph_count * 8, 1)
-                        } else {
-                            __mem_store(g_graph_types + g_graph_count * 8, 0)
+                    }
+                    if has_closure == 0 {
+                        __mem_store(g_graph_transforms + g_graph_count * 8, nname)
+                        __mem_store(g_graph_types + g_graph_count * 8, 0)
+                        if b0 == 109 {
+                            if b1 == 97 {
+                                __mem_store(g_graph_types + g_graph_count * 8, 1)
+                            }
                         }
-                    } else {
                         if b0 == 102 {
                             if b1 == 105 {
                                 __mem_store(g_graph_types + g_graph_count * 8, 2)
-                            } else {
-                                __mem_store(g_graph_types + g_graph_count * 8, 0)
-                            }
-                        } else {
-                            if b0 == 114 {
-                                if b1 == 101 {
-                                    __mem_store(g_graph_types + g_graph_count * 8, 3)
-                                } else {
-                                    __mem_store(g_graph_types + g_graph_count * 8, 0)
-                                }
-                            } else {
-                                __mem_store(g_graph_types + g_graph_count * 8, 0)
                             }
                         }
-                    }
+                        if b0 == 114 {
+                            if b1 == 101 {
+                                __mem_store(g_graph_types + g_graph_count * 8, 3)
+                            }
+                        }
                     }
                     mut g_graph_count = g_graph_count + 1
                 }
@@ -7244,26 +7222,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         mut coro_slot = coro_slot + 8
         mut i = i + 1
     }
-    // Initialize closure addresses for closure transforms
-        mut i = block_start
-    while i < block_end {
-        if __mem_load(g_graph_types + i * 8) == 4 {
-                        let cl_nd3: i64 = 0
-            mut cl_nd3 = __mem_load(g_graph_closures + i * 8)
-            if cl_nd3 > 0 {
-                let cl_k: i64 = 0
-                let cl_v: i64 = 0
-                let cl_a: i64 = 0
-                let cl_b: i64 = 0
-                mut cl_k = ast_field(cl_nd3, g_ast_kind)
-                mut cl_v = ast_field(cl_nd3, g_ast_val)
-                mut cl_a = ast_field(cl_nd3, g_ast_a)
-                mut cl_b = ast_field(cl_nd3, g_ast_b)
-                                mut r = gen_closure(cl_v, cl_a, cl_b)
-                            }
-        }
-        mut i = i + 1
-    }
+    // Closure transforms are emitted inline in the transform loop
         // Loop: infinite stream processing (break on source exhaustion)
     mut loop_start = g_code_pos
     mut saved_ls = g_loop_start
@@ -7294,7 +7253,15 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         mut ttype = __mem_load(g_graph_types + i * 8)
         mut tname2 = __mem_load(g_graph_transforms + i * 8)
         if ttype == 4 {
-            // Closure transform: handled below
+            let cl_nd4: i64 = 0
+            let cl_v2: i64 = 0
+            let cl_a2: i64 = 0
+            let cl_b2: i64 = 0
+            mut cl_nd4 = __mem_load(g_graph_closures + i * 8)
+            mut cl_v2 = ast_field(cl_nd4, g_ast_val)
+            mut cl_a2 = ast_field(cl_nd4, g_ast_a)
+            mut cl_b2 = ast_field(cl_nd4, g_ast_b)
+            mut r = gen_closure(cl_v2, cl_a2, cl_b2)
             mut r = gen_push()
             mut r = gen_pop_args(1)
             mut r = gen_caller_save()
