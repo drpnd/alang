@@ -161,12 +161,9 @@ let g_graph_transforms: i64 = 0
 let g_graph_count: i64 = 0
 let g_graph_types: i64 = 0
 let g_graph_reduces: i64 = 0
-let g_graph_closures: i64 = 0
-let g_call_fn_name: i64 = 0
+let g_cl_data: i64 = 0
 let PIPE_CODE: i64 = 31862
 let g_graph_fn_off: i64 = -1
-let g_closure_counter: i64 = 0
-let g_closure_name_buf: i64 = 0
 let g_graph_block_count: i64 = 0
 let g_graph_src_uris: i64 = 0
 let g_graph_sink_uris: i64 = 0
@@ -1464,7 +1461,7 @@ fn parse_graph() (r: i64)
                         if is_op(124) == 1 {
                             let cl_nd: i64 = 0
                             mut cl_nd = parse_closure()
-                            __mem_store(g_graph_closures + g_graph_count * 8, cl_nd)
+                            __mem_store(__mem_load(g_cl_data) + g_graph_count * 8, cl_nd)
                             mut is_cl = 1
                             mut arg_idx = arg_idx + 100
                         }
@@ -1473,7 +1470,7 @@ fn parse_graph() (r: i64)
                                 mut r = advance()
                                 let cl_nd2: i64 = 0
                                 mut cl_nd2 = emit_closure(0, 0, parse_expr())
-                                __mem_store(g_graph_closures + g_graph_count * 8, cl_nd2)
+                                __mem_store(__mem_load(g_cl_data) + g_graph_count * 8, cl_nd2)
                                 mut is_cl = 1
                                 mut arg_idx = arg_idx + 100
                             }
@@ -1509,7 +1506,7 @@ fn parse_graph() (r: i64)
                 }
                 if b0 != 115 {
                     let has_closure: i64 = 0
-                    mut has_closure = __mem_load(g_graph_closures + g_graph_count * 8)
+                    mut has_closure = __mem_load(__mem_load(g_cl_data) + g_graph_count * 8)
                     if has_closure > 0 {
                         __mem_store(g_graph_types + g_graph_count * 8, 4)
                     }
@@ -7265,7 +7262,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
     mut i = block_start
     while i < block_end {
         if __mem_load(g_graph_types + i * 8) == 4 {
-            mut cl_nd5 = __mem_load(g_graph_closures + i * 8)
+            mut cl_nd5 = __mem_load(__mem_load(g_cl_data) + i * 8)
             mut cl_v3 = ast_field(cl_nd5, g_ast_val)
             mut cl_a3 = ast_field(cl_nd5, g_ast_a)
             mut cl_b3 = ast_field(cl_nd5, g_ast_b)
@@ -8256,18 +8253,19 @@ fn init_parser1() (r: i64)
     mut g_graph_transforms = malloc(4096)
     mut g_graph_types = malloc(4096)
     mut g_graph_reduces = malloc(4096)
-    mut g_graph_closures = malloc(4096)
-    mut g_call_fn_name = malloc(16)
-    __byte_store(g_call_fn_name, 0, 95)
-    __byte_store(g_call_fn_name, 1, 95)
-    __byte_store(g_call_fn_name, 2, 99)
-    __byte_store(g_call_fn_name, 3, 97)
-    __byte_store(g_call_fn_name, 4, 108)
-    __byte_store(g_call_fn_name, 5, 108)
-    __byte_store(g_call_fn_name, 6, 95)
-    __byte_store(g_call_fn_name, 7, 102)
-    __byte_store(g_call_fn_name, 8, 110)
-    __byte_store(g_call_fn_name, 9, 0)
+    mut g_cl_data = malloc(32)
+    __mem_store(g_cl_data, malloc(4096))
+    __mem_store(g_cl_data + 8, malloc(16))
+    __byte_store(__mem_load(g_cl_data + 8), 0, 95)
+    __byte_store(__mem_load(g_cl_data + 8), 1, 95)
+    __byte_store(__mem_load(g_cl_data + 8), 2, 99)
+    __byte_store(__mem_load(g_cl_data + 8), 3, 97)
+    __byte_store(__mem_load(g_cl_data + 8), 4, 108)
+    __byte_store(__mem_load(g_cl_data + 8), 5, 108)
+    __byte_store(__mem_load(g_cl_data + 8), 6, 95)
+    __byte_store(__mem_load(g_cl_data + 8), 7, 102)
+    __byte_store(__mem_load(g_cl_data + 8), 8, 110)
+    __byte_store(__mem_load(g_cl_data + 8), 9, 0)
     mut g_graph_src_uris = malloc(256)
     mut g_graph_sink_uris = malloc(256)
     mut g_graph_block_starts = malloc(256)
@@ -8582,17 +8580,17 @@ fn dfvm_closure(param_count: i64, params: i64, body: i64) (r: i64)
     mut r = dfvm_u32(g_dfvm, 0)
     mut br_pos = dfvm_pos(g_dfvm) - 4
     // Generate a unique string name for this closure: "__cl_N"
-    mut cname = g_closure_name_buf
+    mut cname = __mem_load(g_cl_data + 24)
     __byte_store(cname, 0, 95)
     __byte_store(cname, 1, 95)
     __byte_store(cname, 2, 99)
     __byte_store(cname, 3, 108)
     __byte_store(cname, 4, 95)
     let cn: i64 = 0
-    mut cn = g_closure_counter
+    mut cn = __mem_load(g_cl_data + 16)
     __byte_store(cname, 5, 48 + (cn % 10))
     __byte_store(cname, 6, 0)
-    mut g_closure_counter = g_closure_counter + 1
+    __mem_store(g_cl_data + 16, __mem_load(g_cl_data + 16) + 1)
     // Register the closure function at current position
     mut r = dfvm_fn_add(g_dfvm, cname)
     mut fnidx = r
@@ -10702,7 +10700,7 @@ fn do_dfvm_codegen(func_list: i64) (r: i64)
     mut g_dfvm_str_buf = malloc(1048576)
     mut g_dfvm_str_buf_pos = 0
     mut g_dfvm_str_count = 0
-    mut g_closure_name_buf = malloc(32)
+    __mem_store(g_cl_data + 24, malloc(32))
     mut r = dfvm_all_funcs(func_list)
     puts("DFVM GEN DONE")
     mut r = 0
