@@ -8243,8 +8243,8 @@ fn write_str(fp: i64, s: i64) (r: i64)
 
 fn init_parser1() (r: i64)
 {
-    mut g_tok_type = malloc(524288)
-    mut g_tok_val = malloc(524288)
+    mut g_tok_type = malloc(2097152)
+    mut g_tok_val = malloc(2097152)
     mut g_ast_kind = malloc(1048576)
     mut g_ast_val = malloc(1048576)
     mut g_glob_name = malloc(4096)
@@ -8298,7 +8298,7 @@ fn init_parser() (r: i64)
 
 fn init_codegen1() (r: i64)
 {
-    mut g_code = malloc(2097152)
+    mut g_code = malloc(8388608)
     mut g_var_name = malloc(16384)
     mut g_var_off = malloc(16384)
     mut g_fn_name = malloc(16384)
