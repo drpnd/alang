@@ -7311,7 +7311,13 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         let tname2: i64 = 0
         mut ttype = __mem_load(g_graph_types + i * 8)
         mut tname2 = __mem_load(g_graph_transforms + i * 8)
-        if ttype >= 4 {
+        if ttype == 4 {
+            mut r = gen_graph_closure_call()
+        } else {
+        if ttype == 5 {
+            mut r = gen_graph_closure_call()
+        } else {
+        if ttype == 6 {
             mut r = gen_graph_closure_call()
         } else {
         if fn_is_coro(tname2) == 1 {
@@ -7363,6 +7369,8 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
                 mut r = gen_extern_call()
                 mut r = gen_call_finish()
             }
+        }
+        }
         }
         }
         }
