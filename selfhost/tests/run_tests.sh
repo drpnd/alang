@@ -575,6 +575,22 @@ compile_and_run "print_str_basic" \
     'fn main() { __print_str("Hi") }' \
     "Hi"
 
+compile_and_run "str_fmt_int_positive" \
+    'fn main() { __print_str(__str_fmt_int(42)) }' \
+    "42"
+
+compile_and_run "str_fmt_int_zero" \
+    'fn main() { __print_str(__str_fmt_int(0)) }' \
+    "0"
+
+compile_and_run "str_fmt_int_negative" \
+    'fn main() { __print_str(__str_fmt_int(-123)) }' \
+    "-123"
+
+compile_and_run "str_fmt_int_combined" \
+    'fn main() { __print_str(__str_cat("count=", __str_fmt_int(99))) }' \
+    "count=99"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 

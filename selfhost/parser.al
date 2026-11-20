@@ -4844,6 +4844,101 @@ fn gen_str_at_builtin() (r: i64)
     mut r = 0
 }
 
+// __str_fmt_int(n): convert integer to decimal string.
+// Pops n, mmap's a 32-byte buffer, converts n to decimal string,
+// null-terminates, returns pointer to the first digit.
+fn gen_str_fmt_int_builtin() (r: i64)
+{
+    mut g_stack_depth = g_stack_depth - 1
+    mut r = emit32(0xF84107E0)
+    // Save n to X19
+    mut r = gen_mov(19, 0)
+    // mmap a 32-byte buffer
+    mut r = gen_movz(1, 32)
+    mut r = gen_movz(0, 0)
+    mut r = gen_movz(2, 3)
+    mut r = gen_movz(3, T_MAP_FLAGS)
+    mut r = emit32(0x92800004)
+    mut r = gen_movz(5, 0)
+    if g_target_os == 0 {
+        mut r = gen_movz(16, TSC_MMAP)
+        mut r = emit32(0xD4001001)
+    } else {
+        mut r = gen_movz(8, 222)
+        mut r = emit32(0xD4000001)
+    }
+    // X0 = buffer ptr. Save to X20.
+    mut r = gen_mov(20, 0)
+    // X1 = write pos = buf + 30 (last digit position)
+    mut r = gen_add_imm(1, 0, 30)
+    // X2 = negative flag = 0
+    mut r = gen_movz(2, 0)
+    // Check if n == 0
+    mut r = gen_mov(0, 19)
+    mut r = gen_movz(3, 0)
+    mut r = gen_cmp(0, 3)
+    let fi_zero: i64 = 0
+    mut fi_zero = g_code_pos
+    mut r = gen_bcond(0, 0)
+    // Check if n < 0
+    mut r = gen_mov(0, 19)
+    mut r = gen_movz(3, 0)
+    mut r = gen_cmp(0, 3)
+    let fi_neg: i64 = 0
+    mut fi_neg = g_code_pos
+    mut r = gen_bcond(10, 0)
+    // Negate n: X0 = 0 - X0
+    mut r = emit32(0xCB0003E0)
+    mut r = gen_movz(2, 1)
+    let fi_pos: i64 = 0
+    mut fi_pos = g_code_pos
+    mut r = patch_bcond(fi_neg, g_code_pos - fi_neg)
+    // Digit loop: X0 = n, divide by 10
+    let fi_loop: i64 = 0
+    mut fi_loop = g_code_pos
+    mut r = gen_movz(3, 10)
+    mut r = emit32(0x9AC30804)
+    mut r = emit32(0x9B038085)
+    mut r = gen_add_imm(5, 5, 48)
+    mut r = gen_sub_imm(1, 1, 1)
+    mut r = gen_strb_reg(5, 1, 31)
+    mut r = gen_mov(0, 4)
+    mut r = gen_movz(3, 0)
+    mut r = gen_cmp(0, 3)
+    mut r = gen_bcond(1, fi_loop - g_code_pos)
+    // Check negative flag
+    mut r = gen_movz(3, 0)
+    mut r = gen_cmp(2, 3)
+    let fi_skip: i64 = 0
+    mut fi_skip = g_code_pos
+    mut r = gen_bcond(0, 0)
+    // Add minus sign
+    mut r = gen_sub_imm(1, 1, 1)
+    mut r = gen_movz(5, 45)
+    mut r = gen_strb_reg(5, 1, 31)
+    let fi_w: i64 = 0
+    mut fi_w = g_code_pos
+    mut r = patch_bcond(fi_skip, g_code_pos - fi_skip)
+    // Jump to done
+    let fi_dbr: i64 = 0
+    mut fi_dbr = g_code_pos
+    mut r = gen_b(0)
+    // Zero case: store '0' at buf+30
+    mut r = patch_bcond(fi_zero, g_code_pos - fi_zero)
+    mut r = gen_movz(5, 48)
+    mut r = gen_add_imm(1, 20, 30)
+    mut r = gen_strb_reg(5, 1, 31)
+    // Done: null-terminate at buf+31, return X1 (first digit)
+    let fi_done: i64 = 0
+    mut fi_done = g_code_pos
+    mut r = patch_b(fi_dbr, g_code_pos - fi_dbr)
+    mut r = gen_add_imm(0, 20, 31)
+    mut r = gen_movz(5, 0)
+    mut r = gen_strb_reg(5, 0, 31)
+    mut r = gen_mov(0, 1)
+    mut r = 0
+}
+
 // Generate code for __socket_* builtins.
 // Each socket builtin pushes the SC_* syscall number (and extra NULL args
 // for sendto/recvfrom on Linux/FreeBSD), then calls gen_syscall_builtin.
@@ -5678,6 +5773,33 @@ fn gen_call_fn_builtin(arg_count: i64) (r: i64)
     mut r = 0
 }
 
+// Dispatch __str_* builtins based on byte 6 of the function name.
+fn gen_str_dispatch() (r: i64)
+{
+    if __byte_load(g_call_name, 6) == 108 {
+        mut r = gen_str_len_builtin()
+    } else {
+        if __byte_load(g_call_name, 6) == 102 {
+            mut r = gen_str_fmt_int_builtin()
+        } else {
+            if __byte_load(g_call_name, 6) == 99 {
+                if __byte_load(g_call_name, 7) == 97 {
+                    mut r = gen_str_cat_builtin()
+                } else {
+                    mut r = gen_str_cmp_builtin()
+                }
+            } else {
+                if __byte_load(g_call_name, 6) == 97 {
+                    mut r = gen_str_at_builtin()
+                } else {
+                    mut r = gen_str_eq_inline()
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
 fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
 
 {
@@ -5839,23 +5961,7 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                 } else {
                     if b2 == 115 {
                         if __byte_load(g_call_name, 3) == 116 {
-                            if __byte_load(g_call_name, 6) == 108 {
-                                mut r = gen_str_len_builtin()
-                            } else {
-                                if __byte_load(g_call_name, 6) == 99 {
-                                    if __byte_load(g_call_name, 7) == 97 {
-                                        mut r = gen_str_cat_builtin()
-                                    } else {
-                                        mut r = gen_str_cmp_builtin()
-                                    }
-                                } else {
-                                    if __byte_load(g_call_name, 6) == 97 {
-                                        mut r = gen_str_at_builtin()
-                                    } else {
-                                        mut r = gen_str_eq_inline()
-                                    }
-                                }
-                            }
+                            mut r = gen_str_dispatch()
                         } else {
                             if __byte_load(g_call_name, 3) == 121 {
                                 mut r = gen_syscall_builtin(arg_count)
