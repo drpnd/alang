@@ -24,3 +24,7 @@ bootstrap/out_exe
 
 # IDE / editor
 .vscode/
+
+# CLI argument artifact files
+--*
+
