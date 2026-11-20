@@ -310,6 +310,7 @@ fn check_kw3(s: i64) (r: i64)
     if __str_eq(s, "import") == 1 { mut r = 19 }
     if __str_eq(s, "pub") == 1 { mut r = 20 }
     if __str_eq(s, "use") == 1 { mut r = 21 }
+    if __str_eq(s, "mod") == 1 { mut r = 22 }
 }
 
 fn check_keyword(s: i64) (r: i64)
@@ -1601,6 +1602,73 @@ fn parse_import() (r: i64)
     }
 }
 
+// mod name;  -> loads name.al from current directory, parses inline
+fn parse_mod() (r: i64)
+{
+    let mod_name: i64 = 0
+    let mod_path: i64 = 0
+    let mod_fp: i64 = 0
+    let mod_src: i64 = 0
+    let mod_size: i64 = 0
+    let saved_src: i64 = 0
+    let saved_size: i64 = 0
+    let saved_pos: i64 = 0
+    let saved_tok_idx: i64 = 0
+    let saved_tok_count: i64 = 0
+    let path_buf: i64 = 0
+    let i: i64 = 0
+    let c: i64 = 0
+    mut r = advance()
+    if cur_type() == 1 {
+        mut mod_name = cur_val()
+        mut r = advance()
+        // Build path: name + ".al"
+        mut path_buf = malloc(256)
+        mut i = 0
+        mut c = __byte_load(mod_name, i)
+        while c != 0 {
+            mut r = __byte_store(path_buf, i, c)
+            mut i = i + 1
+            mut c = __byte_load(mod_name, i)
+        }
+        mut r = __byte_store(path_buf, i, 46)
+        mut r = __byte_store(path_buf, i + 1, 97)
+        mut r = __byte_store(path_buf, i + 2, 108)
+        mut r = __byte_store(path_buf, i + 3, 0)
+        mut mod_fp = fopen(path_buf, "r")
+        if mod_fp == 0 {
+            puts("mod: file not found")
+            mut r = 1
+        } else {
+            mut mod_src = malloc(1048576)
+            mut mod_size = fread(mod_src, 1, 1048575, mod_fp)
+            fclose(mod_fp)
+            mut saved_src = g_src
+            mut saved_size = g_size
+            mut saved_pos = g_pos
+            mut saved_tok_idx = g_tok_idx
+            mut saved_tok_count = g_tok_count
+            mut g_src = mod_src
+            mut g_size = mod_size
+            mut g_pos = 0
+            mut r = lex()
+            mut g_tok_idx = saved_tok_count
+            mut r = parse_program()
+            mut g_src = saved_src
+            mut g_size = saved_size
+            mut g_pos = saved_pos
+            mut g_tok_idx = saved_tok_idx
+            mut r = 0
+        }
+    } else {
+        puts("mod: expected identifier")
+        mut r = 1
+    }
+    // Expect semicolon
+    if is_op(59) == 1 { mut r = advance() }
+    mut r = 0
+}
+
 fn parse_extern_decl() (r: i64)
 {
     mut r = advance()
@@ -1710,7 +1778,11 @@ fn parse_program() (r: i64)
                                             if is_kw(19) == 1 {
                                                 mut r = parse_import()
                                             } else {
-                                                mut r = advance()
+                                                if is_kw(22) == 1 {
+                                                    mut r = parse_mod()
+                                                } else {
+                                                    mut r = advance()
+                                                }
                                             }
                                         }
                                     }
@@ -1723,6 +1795,7 @@ fn parse_program() (r: i64)
         }
     }
 }
+// === Code Generator
 // === Code Generator: AST -> aarch64 machine code -> Mach-O ===
 // Stack machine approach: expressions evaluated into X0, temps on stack
 

@@ -591,6 +591,44 @@ compile_and_run "str_fmt_int_combined" \
     'fn main() { __print_str(__str_cat("count=", __str_fmt_int(99))) }' \
     "count=99"
 
+echo "--- Module System ---"
+
+# Create a helper module file
+cat > "$TMPDIR/mod_helper.al" << 'MODHELPER'
+fn mod_add(a: i64, b: i64) (r: i64) {
+    mut r = a + b
+}
+MODHELPER
+
+# Test mod declaration (compiler must run from the directory with the mod files)
+TOTAL=$((TOTAL + 1))
+cat > "$TMPDIR/mod_basic.al" << 'MODSRC'
+mod mod_helper;
+fn main() { let v = mod_add(3, 4); println(v) }
+MODSRC
+set +e
+SAVED_PWD="$(pwd)"
+cd "$TMPDIR"
+$COMPILER mod_basic.al mod_basic.o --aarch64 --mach-o > /dev/null 2>&1
+COMP_RC=$?
+cd "$SAVED_PWD"
+if [ $COMP_RC -eq 0 ]; then
+    if ld -arch arm64 -platform_version macos 14.0 14.0 -o "$TMPDIR/mod_basic" "$TMPDIR/mod_basic.o" -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -e _main 2>/dev/null; then
+        output=$("$TMPDIR/mod_basic" 2>&1)
+        if [ "$output" = "7" ]; then
+            echo "PASS: mod_basic"
+            PASS=$((PASS + 1))
+        else
+            echo "FAIL: mod_basic - got '$output'"
+        fi
+    else
+        echo "FAIL: mod_basic - linking failed"
+    fi
+else
+    echo "FAIL: mod_basic - compilation failed"
+fi
+set -e
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 
