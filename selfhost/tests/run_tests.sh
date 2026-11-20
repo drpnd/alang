@@ -530,6 +530,36 @@ compile_and_run "graph_closure_reduce" \
     'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> reduce(|x, acc| x + acc, 0) |> sink("stdout") }' \
     "6"
 
+echo "--- String Operations ---"
+
+compile_and_run "str_cat_basic" \
+    'fn main() { let s = __str_cat("Hello, ", "World!"); __print_str(s) }' \
+    "Hello, World!"
+
+compile_and_run "str_cmp_equal" \
+    'fn main() { let r = __str_cmp("abc", "abc"); println(r) }' \
+    "0"
+
+compile_and_run "str_cmp_less" \
+    'fn main() { let r = __str_cmp("abc", "abd"); println(r) }' \
+    "-1"
+
+compile_and_run "str_cmp_greater" \
+    'fn main() { let r = __str_cmp("abd", "abc"); println(r) }' \
+    "1"
+
+compile_and_run "str_at_basic" \
+    'fn main() { let c = __str_at("Hello", 1); println(c) }' \
+    "101"
+
+compile_and_run "str_len_basic" \
+    'fn main() { let n = __str_len("Hello"); println(n) }' \
+    "5"
+
+compile_and_run "print_str_basic" \
+    'fn main() { __print_str("Hi") }' \
+    "Hi"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 

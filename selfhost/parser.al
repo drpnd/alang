@@ -4547,6 +4547,190 @@ mut r = gen_b(loop_pos - g_code_pos)
     mut r = 0
 }
 
+// __print_str(s): write string pointed to by s to stdout.
+// Exactly replicates gen_print_builtin's aarch64 path (which works).
+fn gen_print_str_builtin() (r: i64)
+{
+    mut g_stack_depth = g_stack_depth - 1
+    if g_target_isa == 1 {
+        mut r = x86_pop_reg(0)
+        mut r = x86_mov_reg(6, 0)
+        mut r = x86_mov_imm(2, 0)
+        let ps_pos: i64 = 0
+        mut ps_pos = g_code_pos
+        mut r = x86_load8_reg(1, 6, 0)
+        mut r = x86_or_reg(1, 1)
+        let ps_skip: i64 = 0
+        mut ps_skip = g_code_pos
+        mut r = x86_jcc(4, 0)
+        mut r = x86_add_imm(6, 1)
+        mut r = x86_add_imm(2, 1)
+        mut r = gen_b(ps_pos - g_code_pos)
+        mut r = patch_bcond(ps_skip, g_code_pos - ps_skip)
+        mut r = x86_sub_reg(6, 2)
+        mut r = x86_mov_imm(0, TSC_WRITE)
+        mut r = x86_mov_imm(7, 1)
+        mut r = x86_syscall()
+    } else {
+        mut r = emit32(0xF84107E0)
+        mut r = gen_movz(1, 0)
+        let ps2_pos: i64 = 0
+        mut ps2_pos = g_code_pos
+        mut r = gen_ldrb_reg(2, 0, 1)
+        mut r = gen_cmp(2, 31)
+        let ps2_skip: i64 = 0
+        mut ps2_skip = g_code_pos
+        mut r = gen_bcond(0, 0)
+        mut r = gen_add_imm(1, 1, 1)
+        mut r = gen_b(ps2_pos - g_code_pos)
+        mut r = patch_bcond(ps2_skip, g_code_pos - ps2_skip)
+        mut r = gen_mov(3, 0)
+        mut r = gen_mov(4, 1)
+        mut r = gen_movz(0, 1)
+        mut r = gen_mov(1, 3)
+        mut r = gen_mov(2, 4)
+        mut r = gen_movz(16, TSC_WRITE)
+        if g_target_os == 0 {
+            mut r = emit32(0xD4001001)
+        } else {
+            mut r = gen_mov(8, 16)
+            mut r = emit32(0xD4000001)
+        }
+    }
+    mut r = 0
+}
+
+// __str_cat(s1, s2): concatenate two strings.
+// Allocates a 4096-byte buffer via mmap, copies s1 then s2, null-terminates.
+fn gen_str_cat_builtin() (r: i64)
+{
+    mut g_stack_depth = g_stack_depth - 1
+    mut r = emit32(0xF84107E1)
+    mut g_stack_depth = g_stack_depth - 1
+    mut r = emit32(0xF84107E0)
+    mut r = gen_caller_save()
+    mut r = gen_ldr(0, 31, 2)
+    mut r = gen_ldr(1, 31, 3)
+    // Save s1 to X19, s2 to X20
+    mut r = gen_mov(19, 0)
+    mut r = gen_mov(20, 1)
+    // mmap 4096 bytes
+    mut r = gen_movz(1, 4096)
+    mut r = gen_movz(0, 0)
+    mut r = gen_movz(2, 3)
+    mut r = gen_movz(3, T_MAP_FLAGS)
+    mut r = emit32(0x92800004)
+    mut r = gen_movz(5, 0)
+    if g_target_os == 0 {
+        mut r = gen_movz(16, TSC_MMAP)
+        mut r = emit32(0xD4001001)
+    } else {
+        mut r = gen_movz(8, 222)
+        mut r = emit32(0xD4000001)
+    }
+    // X0 = new buffer. Save to X21.
+    mut r = gen_mov(21, 0)
+    // Copy s1: X0=dst base, X1=offset, load from [X19 + X1], store to [X0 + X1]
+    mut r = gen_mov(0, 21)
+    mut r = gen_movz(1, 0)
+    let c1_pos: i64 = 0
+    mut c1_pos = g_code_pos
+    mut r = gen_ldrb_reg(2, 19, 1)
+    mut r = gen_movz(3, 0)
+    mut r = gen_cmp(2, 3)
+    let c1_done: i64 = 0
+    mut c1_done = g_code_pos
+    mut r = gen_bcond(0, 0)
+    mut r = gen_strb_reg(2, 0, 1)
+    mut r = gen_add_imm(1, 1, 1)
+    mut r = gen_b(c1_pos - g_code_pos)
+    mut r = patch_bcond(c1_done, g_code_pos - c1_done)
+    // Copy s2: X0=dst base (same), X1=offset (continuing), load from [X20 + X1-X1s1]
+    // Actually, need separate offset for s2. Use X1 as s2 offset from 0.
+    // But X1 currently = len(s1). Use X4 as s2 source offset.
+    mut r = gen_movz(4, 0)
+    let c2_pos: i64 = 0
+    mut c2_pos = g_code_pos
+    mut r = gen_ldrb_reg(2, 20, 4)
+    mut r = gen_movz(3, 0)
+    mut r = gen_cmp(2, 3)
+    let c2_done: i64 = 0
+    mut c2_done = g_code_pos
+    mut r = gen_bcond(0, 0)
+    mut r = gen_strb_reg(2, 0, 1)
+    mut r = gen_add_imm(1, 1, 1)
+    mut r = gen_add_imm(4, 4, 1)
+    mut r = gen_b(c2_pos - g_code_pos)
+    mut r = patch_bcond(c2_done, g_code_pos - c2_done)
+    // Null-terminate: X1 = total length, store 0 at [X0 + X1]
+    mut r = gen_movz(2, 0)
+    mut r = gen_strb_reg(2, 0, 1)
+    // Return new buffer
+    mut r = gen_mov(0, 21)
+    mut r = gen_save_retval()
+    mut r = gen_caller_restore()
+    mut r = gen_load_retval()
+    mut r = gen_add_sp()
+    mut r = 0
+}
+
+// __str_cmp(s1, s2): compare two strings. Returns 0=equal, 1=s1>s2, -1=s1<s2.
+fn gen_str_cmp_builtin() (r: i64)
+{
+    mut g_stack_depth = g_stack_depth - 1
+    mut r = emit32(0xF84107E1)
+    mut g_stack_depth = g_stack_depth - 1
+    mut r = emit32(0xF84107E0)
+    mut r = gen_caller_save()
+    mut r = gen_ldr(0, 31, 2)
+    mut r = gen_ldr(1, 31, 3)
+    mut r = gen_movz(4, 0)
+    let cmp_pos: i64 = 0
+    mut cmp_pos = g_code_pos
+    mut r = gen_ldrb_reg(3, 0, 4)
+    mut r = gen_ldrb_reg(5, 1, 4)
+    mut r = gen_cmp(3, 5)
+    let ne_pos: i64 = 0
+    mut ne_pos = g_code_pos
+    mut r = gen_bcond(1, 0)
+    mut r = gen_movz(6, 0)
+    mut r = gen_cmp(3, 6)
+    let eq_pos: i64 = 0
+    mut eq_pos = g_code_pos
+    mut r = gen_bcond(0, 0)
+    mut r = gen_add_imm(4, 4, 1)
+    mut r = gen_b(cmp_pos - g_code_pos)
+    mut r = patch_bcond(eq_pos, g_code_pos - eq_pos)
+    mut r = gen_movz(0, 0)
+    let done1: i64 = 0
+    mut done1 = g_code_pos
+    mut r = gen_b(0)
+    mut r = patch_bcond(ne_pos, g_code_pos - ne_pos)
+    mut r = gen_movz(0, 1)
+    let gt_pos: i64 = 0
+    mut gt_pos = g_code_pos
+    mut r = gen_bcond(10, 0)
+    mut r = emit32(0x92800000)
+    mut r = patch_bcond(gt_pos, g_code_pos - gt_pos)
+    mut r = patch_b(done1, g_code_pos - done1)
+    mut r = gen_save_retval()
+    mut r = gen_caller_restore()
+    mut r = gen_load_retval()
+    mut r = gen_add_sp()
+    mut r = 0
+}
+
+// __str_at(s, i): return byte value at index i in string s.
+fn gen_str_at_builtin() (r: i64)
+{
+    mut g_stack_depth = g_stack_depth - 1
+    mut r = emit32(0xF84107E1)
+    mut g_stack_depth = g_stack_depth - 1
+    mut r = emit32(0xF84107E0)
+    mut r = gen_ldrb_reg(0, 0, 1)
+    mut r = 0
+}
+
 // Generate code for __socket_* builtins.
 // Each socket builtin pushes the SC_* syscall number (and extra NULL args
 // for sendto/recvfrom on Linux/FreeBSD), then calls gen_syscall_builtin.
@@ -5497,7 +5681,11 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                     }
                 } else {
                     if b2 == 112 {
-                        mut r = gen_poll_builtin(arg_count)
+                        if __byte_load(g_call_name, 3) == 114 {
+                            mut r = gen_print_str_builtin()
+                        } else {
+                            mut r = gen_poll_builtin(arg_count)
+                        }
                         mut r = 0
                     } else {
                         if b2 == 105 {
@@ -5541,7 +5729,19 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                             if __byte_load(g_call_name, 6) == 108 {
                                 mut r = gen_str_len_builtin()
                             } else {
-                                mut r = gen_str_eq_inline()
+                                if __byte_load(g_call_name, 6) == 99 {
+                                    if __byte_load(g_call_name, 7) == 97 {
+                                        mut r = gen_str_cat_builtin()
+                                    } else {
+                                        mut r = gen_str_cmp_builtin()
+                                    }
+                                } else {
+                                    if __byte_load(g_call_name, 6) == 97 {
+                                        mut r = gen_str_at_builtin()
+                                    } else {
+                                        mut r = gen_str_eq_inline()
+                                    }
+                                }
                             }
                         } else {
                             if __byte_load(g_call_name, 3) == 121 {
