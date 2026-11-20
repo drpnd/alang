@@ -3599,19 +3599,132 @@ fn gen_expr_dispatch(k: i64, v: i64, a: i64, b: i64) (r: i64)
     }
 }
 
+// Yield the value currently in X0 (no expression evaluation)
+fn gen_yield_x0() (r: i64)
+{
+    if g_target_isa == 1 {
+        let yx_pos: i64 = 0
+        mut r = x86_store_reg(x86_reg(0), x86_reg(20), 40)
+        mut r = x86_store_reg(x86_reg(29), x86_reg(20), 48)
+        mut r = x86_mov_reg(x86_reg(2), x86_reg(31))
+        mut r = x86_store_reg(x86_reg(2), x86_reg(20), 0)
+        mut yx_pos = g_code_pos
+        mut r = emit_byte(0x48)
+        mut r = emit_byte(0x8D)
+        mut r = emit_byte(0x15)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = x86_store_reg(x86_reg(2), x86_reg(20), 8)
+        mut r = x86_load_reg(x86_reg(2), x86_reg(20), 16)
+        mut r = x86_mov_reg(x86_reg(31), x86_reg(2))
+        mut r = x86_load_reg(x86_reg(29), x86_reg(20), 56)
+        mut r = x86_load_reg(x86_reg(0), x86_reg(20), 40)
+        mut r = x86_load_reg(x86_reg(2), x86_reg(20), 24)
+        mut r = emit_byte(0xFF)
+        mut r = emit_byte(0xE2)
+        let yxoff: i64 = 0
+        mut yxoff = g_code_pos - (yx_pos + 7)
+        mut r = __byte_store(g_code, yx_pos + 3, yxoff & 255)
+        mut r = __byte_store(g_code, yx_pos + 4, (yxoff >> 8) & 255)
+        mut r = __byte_store(g_code, yx_pos + 5, (yxoff >> 16) & 255)
+        mut r = __byte_store(g_code, yx_pos + 6, (yxoff >> 24) & 255)
+        mut r = x86_load_reg(x86_reg(0), x86_reg(20), 40)
+    } else {
+        let yx2_pos: i64 = 0
+        mut r = gen_stur(0, 20, 40)
+        mut r = gen_stur(29, 20, 48)
+        mut r = gen_mov_sp(2, 31)
+        mut r = gen_stur(2, 20, 0)
+        mut yx2_pos = g_code_pos
+        mut r = emit32(0x10000002)
+        mut r = gen_stur(2, 20, 8)
+        mut r = gen_ldur(2, 20, 16)
+        mut r = gen_mov_sp(31, 2)
+        mut r = gen_ldur(29, 20, 56)
+        mut r = gen_ldur(0, 20, 40)
+        mut r = gen_ldur(2, 20, 24)
+        mut r = emit32(0xD65F0040)
+        let yx2off: i64 = 0
+        mut yx2off = g_code_pos - yx2_pos
+        mut r = emit32_at(yx2_pos, 0x10000002 | ((yx2off & 3) << 29) | (((yx2off >> 2) & 524287) << 5))
+        mut r = gen_ldur(0, 20, 40)
+    }
+    mut r = 0
+}
+
+// Await loop for use inside coroutines: resume inner coro, check done,
+// if not done yield value to caller, repeat until done.
+fn gen_await_loop_coro() (r: i64)
+{
+    if g_target_isa == 1 {
+        mut r = x86_store_reg(x86_reg(0), x86_reg(20), 64)
+        let al_pos: i64 = 0
+        mut al_pos = g_code_pos
+        mut r = x86_load_reg(x86_reg(0), x86_reg(20), 64)
+        mut r = gen_push()
+        mut r = x86_store_reg(x86_reg(20), x86_reg(29), 0 - 240)
+        mut r = gen_coro_resume_builtin(1)
+        mut r = x86_load_reg(x86_reg(20), x86_reg(29), 0 - 240)
+        mut r = x86_store_reg(x86_reg(0), x86_reg(20), 80)
+        mut r = x86_load_reg(x86_reg(0), x86_reg(20), 64)
+        mut r = gen_push()
+        mut r = gen_coro_done_builtin(1)
+        mut r = x86_mov_imm(1, 0)
+        mut r = x86_cmp_reg(0, 1)
+        let al_done: i64 = 0
+        mut al_done = g_code_pos
+        mut r = x86_jcc(5, 0)
+        mut r = x86_load_reg(x86_reg(0), x86_reg(20), 80)
+        mut r = gen_yield_x0()
+        mut r = gen_b(al_pos - g_code_pos)
+        mut r = patch_bcond(al_done, g_code_pos - al_done)
+        mut r = x86_load_reg(x86_reg(0), x86_reg(20), 80)
+    } else {
+        mut r = gen_stur(0, 20, 64)
+        let al2_pos: i64 = 0
+        mut al2_pos = g_code_pos
+        mut r = gen_ldur(0, 20, 64)
+        mut r = gen_push()
+        mut r = gen_stur(20, 29, 0 - 240)
+        mut r = gen_coro_resume_builtin(1)
+        mut r = gen_ldur(20, 29, 0 - 240)
+        mut r = gen_stur(0, 20, 80)
+        mut r = gen_ldur(0, 20, 64)
+        mut r = gen_push()
+        mut r = gen_coro_done_builtin(1)
+        mut r = gen_movz(1, 0)
+        mut r = gen_cmp(0, 1)
+        let al2_done: i64 = 0
+        mut al2_done = g_code_pos
+        mut r = gen_bcond(1, 0)
+        mut r = gen_ldur(0, 20, 80)
+        mut r = gen_yield_x0()
+        mut r = gen_b(al2_pos - g_code_pos)
+        mut r = patch_bcond(al2_done, g_code_pos - al2_done)
+        mut r = gen_ldur(0, 20, 80)
+    }
+    mut r = 0
+}
+
 fn gen_expr_await(a: i64) (r: i64)
 {
     mut r = gen_expr(a)
-    mut r = gen_push()
-    if g_target_isa == 1 {
-        mut r = gen_push()
-        mut r = x86_mov_reg(x86_reg(23), x86_reg(20))
-        mut r = gen_coro_resume_builtin(1)
-        mut r = x86_mov_reg(x86_reg(20), x86_reg(23))
+    if g_is_coro == 1 {
+        mut r = gen_await_loop_coro()
     } else {
-        mut r = gen_mov(23, 20)
-        mut r = gen_coro_resume_builtin(1)
-        mut r = gen_mov(20, 23)
+        mut r = gen_push()
+        if g_target_isa == 1 {
+            mut r = gen_push()
+            mut r = x86_mov_reg(x86_reg(23), x86_reg(20))
+            mut r = gen_coro_resume_builtin(1)
+            mut r = x86_mov_reg(x86_reg(20), x86_reg(23))
+        } else {
+            mut r = gen_mov(23, 20)
+            mut r = gen_coro_resume_builtin(1)
+            mut r = gen_mov(20, 23)
+        }
     }
     mut r = 0
 }
@@ -6880,8 +6993,11 @@ fn gen_func(nd: i64) (r: i64)
     mut rets = ast_field(nd, g_ast_b)
     mut body = ast_field(nd, g_ast_c)
     if kind == 24 {
+        mut g_is_coro = 1
         mut r = gen_coro_body(name, params, rets, body)
+        mut g_is_coro = 0
     } else {
+        mut g_is_coro = 0
         mut r = gen_func_body(name, params, rets, body, 0)
     }
     mut r = 0

@@ -473,6 +473,21 @@ fn main() (r: i32) { let ch = __chan_create(8); let p = __coro_create(producer, 
 compile_and_run "chan_coro_multi_send"     "coro producer(ch: i64) (r: i32) { let s1 = __chan_send(ch, 10); let s2 = __chan_send(ch, 20); let s3 = __chan_send(ch, 30); yield 1 }
 fn main() (r: i32) { let ch = __chan_create(8); let p = __coro_create(producer, ch); let d = __coro_resume(p); let v1 = __chan_recv(ch); let v2 = __chan_recv(ch); let v3 = __chan_recv(ch); println(v1); println(v2); println(v3); mut r = 0 }"     "102030"
 
+echo "--- Await Loop ---"
+
+compile_and_run "await_from_main"     "coro gen() (r: i64) { yield 42; mut r = 0 }
+fn main() { let s = __coro_create(gen); let v = await s; println(v) }"     "42"
+
+compile_and_run "await_coro_simple"     "coro producer() (r: i64) { yield 42; mut r = 0 }
+coro consumer() (r: i64) { let s = __coro_create(producer); let v = await s; yield v; mut r = 0 }
+fn main() { let s = __coro_create(consumer); let v = __coro_resume(s); println(v) }"     "42"
+
+compile_and_run "await_loop_multi"     "coro producer() (r: i64) { yield 10; yield 20; yield 30; mut r = 0 }
+coro consumer() (r: i64) { let s = __coro_create(producer); let v1 = await s; yield v1; let v2 = await s; yield v2; let v3 = await s; yield v3; mut r = 0 }
+fn main() { let s = __coro_create(consumer); let v1 = __coro_resume(s); println(v1); let v2 = __coro_resume(s); println(v2); let v3 = __coro_resume(s); println(v3) }"     "10
+20
+30"
+
 echo "--- Cooperative Scheduler ---"
 compile_and_run "sched_basic"     "coro gen() (r: stream<i32>) { yield 42 }
 fn main() (r: i32) { let q = __sched_create(); let c = __coro_create(gen); __sched_spawn(q, c); __sched_run(q); println(111); mut r = 0 }"     "111"
