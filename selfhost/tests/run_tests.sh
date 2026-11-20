@@ -522,6 +522,14 @@ compile_and_run "graph_closure_add1" \
     'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x + 1) |> sink("stdout") }' \
     "234"
 
+compile_and_run "graph_closure_filter" \
+    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> filter(|x| x > 1) |> sink("stdout") }' \
+    "23"
+
+compile_and_run "graph_closure_reduce" \
+    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> reduce(|x, acc| x + acc, 0) |> sink("stdout") }' \
+    "6"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 

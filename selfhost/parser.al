@@ -1512,6 +1512,12 @@ fn parse_graph() (r: i64)
                     mut has_closure = __mem_load(g_graph_closures + g_graph_count * 8)
                     if has_closure > 0 {
                         __mem_store(g_graph_types + g_graph_count * 8, 4)
+                        if b0 == 102 { if b1 == 105 {
+                            __mem_store(g_graph_types + g_graph_count * 8, 5)
+                        } }
+                        if b0 == 114 { if b1 == 101 {
+                            __mem_store(g_graph_types + g_graph_count * 8, 6)
+                        } }
                     }
                     if has_closure == 0 {
                         __mem_store(g_graph_transforms + g_graph_count * 8, nname)
@@ -7176,6 +7182,57 @@ fn gen_graph_closure_call() (r: i64)
     mut r = 0
 }
 
+fn graph_is_reduce(tt: i64) (r: i64)
+{
+    mut r = 0
+    if tt == 3 { mut r = 1 }
+    if tt == 6 { mut r = 1 }
+}
+
+fn gen_graph_reduce_closure_call() (r: i64)
+{
+    mut r = gen_stur(0, 29, 0 - 168)
+    mut r = gen_ldur(0, 29, 0 - 160)
+    mut r = gen_push()
+    mut r = gen_ldur(0, 29, 0 - 168)
+    mut r = gen_push()
+    mut r = gen_ldur(0, 29, 0 - 152)
+    mut r = gen_push()
+    mut r = gen_pop_args(3)
+    mut r = gen_caller_save()
+    mut r = gen_mov(17, 0)
+    mut r = gen_mov(0, 1)
+    mut r = gen_mov(1, 2)
+    if g_target_isa == 1 {
+        mut r = emit_byte(0x41)
+        mut r = emit_byte(0xFF)
+        mut r = emit_byte(0xD2)
+    } else {
+        mut r = emit32(0xD63F0220)
+    }
+    mut r = gen_call_finish()
+    mut r = 0
+}
+
+fn gen_graph_closure_dispatch(ttype: i64, loop_start: i64) (r: i64)
+{
+    if ttype == 4 {
+        mut r = gen_graph_closure_call()
+    }
+    if ttype == 5 {
+        mut r = gen_graph_closure_call()
+        mut r = gen_movz(1, 0)
+        mut r = gen_cmp(0, 1)
+        mut r = gen_bcond(0, loop_start - g_code_pos)
+        mut r = gen_ldur(0, 29, 0 - 168)
+    }
+    if ttype == 6 {
+        mut r = gen_graph_reduce_closure_call()
+        mut r = gen_stur(0, 29, 0 - 152)
+    }
+    mut r = 0
+}
+
 fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
 {
     let loop_start: i64 = 0
@@ -7206,7 +7263,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
     mut has_reduce = 0
     mut i = block_start
     while i < block_end {
-        if __mem_load(g_graph_types + i * 8) == 3 {
+        if graph_is_reduce(__mem_load(g_graph_types + i * 8)) == 1 {
             mut has_reduce = 1
         }
         mut i = i + 1
@@ -7215,7 +7272,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         let first_reduce: i64 = 0
         mut i = block_start
         while i < block_end {
-            if __mem_load(g_graph_types + i * 8) == 3 {
+            if graph_is_reduce(__mem_load(g_graph_types + i * 8)) == 1 {
                 mut first_reduce = __mem_load(g_graph_reduces + i * 8)
             }
             mut i = i + 1
@@ -7230,7 +7287,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
     while i < block_end {
         let tname: i64 = 0
         mut tname = __mem_load(g_graph_transforms + i * 8)
-        if __mem_load(g_graph_types + i * 8) != 4 {
+        if __mem_load(g_graph_types + i * 8) < 4 {
             if fn_is_coro(tname) == 1 {
             if fn_lookup(tname) >= 0 {
                 let adr_pos2: i64 = 0
@@ -7261,7 +7318,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
     mut cl_idx = 0
     mut i = block_start
     while i < block_end {
-        if __mem_load(g_graph_types + i * 8) == 4 {
+        if __mem_load(g_graph_types + i * 8) >= 4 {
             mut cl_nd5 = __mem_load(g_graph_closures + i * 8)
             mut cl_v3 = ast_field(cl_nd5, g_ast_val)
             mut cl_a3 = ast_field(cl_nd5, g_ast_a)
@@ -7301,8 +7358,8 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         let tname2: i64 = 0
         mut ttype = __mem_load(g_graph_types + i * 8)
         mut tname2 = __mem_load(g_graph_transforms + i * 8)
-        if ttype == 4 {
-            mut r = gen_graph_closure_call()
+        if ttype >= 4 {
+            mut r = gen_graph_closure_dispatch(ttype, loop_start)
         } else {
         if fn_is_coro(tname2) == 1 {
             let coro_done_pos: i64 = 0
@@ -7365,7 +7422,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         mut has_coro = 0
         mut i = block_start
         while i < block_end {
-            if __mem_load(g_graph_types + i * 8) != 4 {
+            if __mem_load(g_graph_types + i * 8) < 4 {
                 if fn_is_coro(__mem_load(g_graph_transforms + i * 8)) == 1 {
                     mut has_coro = 1
                 }
