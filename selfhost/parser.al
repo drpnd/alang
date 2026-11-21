@@ -143,6 +143,7 @@ fn puts(s: i64) (r: i32)
 let g_src: i64 = 0
 let g_size: i64 = 0
 let g_pos: i64 = 0
+let g_line: i64 = 1
 
 // Token storage (i64 per entry, two arrays)
 let g_tok_type: i64 = 0
@@ -245,7 +246,10 @@ fn next_ch() (r: i32)
 {
     mut r = 0
     mut g_pos = g_pos + 1
-    if g_pos < g_size { mut r = __byte_load(g_src, g_pos) }
+    if g_pos < g_size {
+        mut r = __byte_load(g_src, g_pos)
+        if r == 10 { mut g_line = g_line + 1 }
+    }
 }
 
 fn skip_ws(c: i32) (r: i32)
@@ -310,7 +314,6 @@ fn check_kw3(s: i64) (r: i64)
     if __str_eq(s, "import") == 1 { mut r = 19 }
     if __str_eq(s, "pub") == 1 { mut r = 20 }
     if __str_eq(s, "use") == 1 { mut r = 21 }
-    if __str_eq(s, "mod") == 1 { mut r = 22 }
 }
 
 fn check_keyword(s: i64) (r: i64)
@@ -1572,7 +1575,7 @@ fn parse_import() (r: i64)
         mut r = advance()
         mut imp_fp = fopen(imp_path, "r")
         if imp_fp == 0 {
-            puts("import: file not found")
+            mut r = parse_error("import: file not found")
             mut r = 1
         } else {
             mut imp_src = malloc(1048576)
@@ -1587,6 +1590,9 @@ fn parse_import() (r: i64)
             mut g_src = imp_src
             mut g_size = imp_size
             mut g_pos = 0
+            let saved_line: i64 = 0
+            mut saved_line = g_line
+            mut g_line = 1
             mut r = lex()
             mut g_tok_idx = imp_tok_start
             mut r = parse_program()
@@ -1594,79 +1600,13 @@ fn parse_import() (r: i64)
             mut g_size = saved_size
             mut g_pos = saved_pos
             mut g_tok_idx = saved_tok_idx
+            mut g_line = saved_line
             mut r = 0
         }
     } else {
-        puts("import: expected string")
+        mut r = parse_error("import: expected string")
         mut r = 1
     }
-}
-
-// mod name;  -> loads name.al from current directory, parses inline
-fn parse_mod() (r: i64)
-{
-    let mod_name: i64 = 0
-    let mod_path: i64 = 0
-    let mod_fp: i64 = 0
-    let mod_src: i64 = 0
-    let mod_size: i64 = 0
-    let saved_src: i64 = 0
-    let saved_size: i64 = 0
-    let saved_pos: i64 = 0
-    let saved_tok_idx: i64 = 0
-    let saved_tok_count: i64 = 0
-    let path_buf: i64 = 0
-    let i: i64 = 0
-    let c: i64 = 0
-    mut r = advance()
-    if cur_type() == 1 {
-        mut mod_name = cur_val()
-        mut r = advance()
-        // Build path: name + ".al"
-        mut path_buf = malloc(256)
-        mut i = 0
-        mut c = __byte_load(mod_name, i)
-        while c != 0 {
-            mut r = __byte_store(path_buf, i, c)
-            mut i = i + 1
-            mut c = __byte_load(mod_name, i)
-        }
-        mut r = __byte_store(path_buf, i, 46)
-        mut r = __byte_store(path_buf, i + 1, 97)
-        mut r = __byte_store(path_buf, i + 2, 108)
-        mut r = __byte_store(path_buf, i + 3, 0)
-        mut mod_fp = fopen(path_buf, "r")
-        if mod_fp == 0 {
-            puts("mod: file not found")
-            mut r = 1
-        } else {
-            mut mod_src = malloc(1048576)
-            mut mod_size = fread(mod_src, 1, 1048575, mod_fp)
-            fclose(mod_fp)
-            mut saved_src = g_src
-            mut saved_size = g_size
-            mut saved_pos = g_pos
-            mut saved_tok_idx = g_tok_idx
-            mut saved_tok_count = g_tok_count
-            mut g_src = mod_src
-            mut g_size = mod_size
-            mut g_pos = 0
-            mut r = lex()
-            mut g_tok_idx = saved_tok_count
-            mut r = parse_program()
-            mut g_src = saved_src
-            mut g_size = saved_size
-            mut g_pos = saved_pos
-            mut g_tok_idx = saved_tok_idx
-            mut r = 0
-        }
-    } else {
-        puts("mod: expected identifier")
-        mut r = 1
-    }
-    // Expect semicolon
-    if is_op(59) == 1 { mut r = advance() }
-    mut r = 0
 }
 
 fn parse_extern_decl() (r: i64)
@@ -1743,6 +1683,45 @@ fn parse_enum_decl() (r: i64)
     mut r = 0
 }
 
+// Print error message with line number
+fn parse_error(msg: i64) (r: i64)
+{
+    mut r = puts("Error:")
+    mut r = puts(msg)
+    mut r = print_line_num(g_line)
+    mut r = 0
+}
+
+// Print "line N\n" to stdout by converting N to decimal manually
+fn print_line_num(n: i64) (r: i64)
+{
+    let buf: i64 = 0
+    let pos: i64 = 0
+    let tmp: i64 = 0
+    mut buf = malloc(32)
+    mut pos = 30
+    if n == 0 {
+        mut r = __byte_store(buf, 30, 48)
+        mut pos = 29
+    } else {
+        mut tmp = n
+        while tmp > 0 {
+            let digit: i64 = 0
+            mut digit = tmp % 10
+            mut r = __byte_store(buf, pos, digit + 48)
+            mut pos = pos - 1
+            mut tmp = tmp / 10
+        }
+    }
+    mut r = __byte_store(buf, pos, 10)
+    let write_buf: i64 = 0
+    mut write_buf = buf + pos
+    let len: i64 = 0
+    mut len = 31 - pos
+    mut r = sys_write(1, write_buf, len)
+    mut r = 0
+}
+
 fn parse_program() (r: i64)
 {
     let kw: i64 = 0
@@ -1778,11 +1757,7 @@ fn parse_program() (r: i64)
                                             if is_kw(19) == 1 {
                                                 mut r = parse_import()
                                             } else {
-                                                if is_kw(22) == 1 {
-                                                    mut r = parse_mod()
-                                                } else {
-                                                    mut r = advance()
-                                                }
+                                                mut r = advance()
                                             }
                                         }
                                     }
@@ -1795,7 +1770,6 @@ fn parse_program() (r: i64)
         }
     }
 }
-// === Code Generator
 // === Code Generator: AST -> aarch64 machine code -> Mach-O ===
 // Stack machine approach: expressions evaluated into X0, temps on stack
 
