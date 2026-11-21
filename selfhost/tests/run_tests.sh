@@ -629,6 +629,22 @@ else
 fi
 set -e
 
+echo "--- Array Support ---"
+
+compile_and_run "array_basic" \
+    'fn main() { let arr = __malloc(80); mut arr[0] = 42; println(arr[0]) }' \
+    "42"
+
+compile_and_run "array_multi" \
+    'fn main() { let arr = __malloc(80); mut arr[0] = 10; mut arr[1] = 20; mut arr[2] = 30; println(arr[0]); println(arr[1]); println(arr[2]) }' \
+    "10
+20
+30"
+
+compile_and_run "array_index_expr" \
+    'fn main() { let arr = __malloc(80); mut arr[0] = 100; mut arr[1] = 200; let i = 1; println(arr[i]) }' \
+    "200"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 

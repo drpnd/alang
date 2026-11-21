@@ -1174,13 +1174,24 @@ fn parse_let() (r: i64)
     let name: i64 = 0
     let ty: i64 = 0
     let init: i64 = 0
+    let target: i64 = 0
+    let idx: i64 = 0
+    let is_index: i64 = 0
     mut r = advance()
     if is_kw(3) == 1 {
         mut r = advance()
     }
     if cur_type() == 1 {
         mut name = cur_val()
+        mut target = emit_ident(name)
         mut r = advance()
+    }
+    if is_op(91) == 1 {
+        mut is_index = 1
+        mut r = advance()
+        mut idx = parse_expr()
+        if is_op(93) == 1 { mut r = advance() }
+        mut target = emit_index(target, idx)
     }
     if is_op(58) == 1 { mut r = advance() }
     if cur_type() == 1 { mut ty = parse_type_ext() }
@@ -1188,7 +1199,11 @@ fn parse_let() (r: i64)
         mut r = advance()
         mut init = parse_expr()
     }
-    mut r = emit_let(name, ty, init)
+    if is_index == 1 {
+        mut r = emit_assign(target, init)
+    } else {
+        mut r = emit_let(name, ty, init)
+    }
 }
 
 fn parse_assign() (r: i64)
@@ -3465,15 +3480,59 @@ fn gen_assign_glob(name: i64) (r: i64)
     mut r = 0
 }
 
+// Array index load: arr[idx] -> load 8 bytes from [arr + idx*8]
+fn gen_expr_index(a: i64, b: i64) (r: i64)
+{
+    mut r = gen_expr(a)
+    mut r = gen_push()
+    mut r = gen_expr(b)
+    mut r = gen_add(0, 0, 0)
+    mut r = gen_add(0, 0, 0)
+    mut r = gen_add(0, 0, 0)
+    mut r = gen_pop_x1()
+    mut r = gen_add(0, 1, 0)
+    mut r = gen_ldr_reg(0, 0)
+}
+
+// Array index store: arr[idx] = val
+fn gen_expr_index_assign(a: i64, b: i64) (r: i64)
+{
+    let arr_nd: i64 = 0
+    let idx_nd: i64 = 0
+    mut arr_nd = __mem_load(g_ast_a + a * 8)
+    mut idx_nd = __mem_load(g_ast_b + a * 8)
+    mut r = gen_expr(arr_nd)
+    mut r = gen_push()
+    mut r = gen_expr(idx_nd)
+    mut r = gen_push()
+    mut r = gen_expr(b)
+    mut g_stack_depth = g_stack_depth - 1
+    mut r = emit32(0xF84107E1)
+    mut r = gen_add(1, 1, 1)
+    mut r = gen_add(1, 1, 1)
+    mut r = gen_add(1, 1, 1)
+    mut g_stack_depth = g_stack_depth - 1
+    mut r = emit32(0xF84107E2)
+    mut r = gen_add(1, 2, 1)
+    mut r = gen_str_reg(0, 1)
+}
+
+
 fn gen_expr_assign(a: i64, b: i64) (r: i64)
 {
     let off: i64 = 0
-    mut r = gen_expr(b)
-    mut off = var_lookup(__mem_load(g_ast_val + a * 8))
-    if off >= 0 {
-        mut r = gen_stur(0, 29, 0 - (off + 1) * 8)
+    let target_kind: i64 = 0
+    mut target_kind = __mem_load(g_ast_kind + a * 8)
+    if target_kind == 8 {
+        mut r = gen_expr_index_assign(a, b)
     } else {
-        mut r = gen_assign_glob(__mem_load(g_ast_val + a * 8))
+        mut r = gen_expr(b)
+        mut off = var_lookup(__mem_load(g_ast_val + a * 8))
+        if off >= 0 {
+            mut r = gen_stur(0, 29, 0 - (off + 1) * 8)
+        } else {
+            mut r = gen_assign_glob(__mem_load(g_ast_val + a * 8))
+        }
     }
     mut r = 0
 }
@@ -3799,7 +3858,11 @@ fn gen_expr(nd: i64) (r: i64)
     mut v = ast_field(nd, g_ast_val)
     mut a = ast_field(nd, g_ast_a)
     mut b = ast_field(nd, g_ast_b)
-    mut r = gen_expr_dispatch(k, v, a, b)
+    if k == 8 {
+        mut r = gen_expr_index(a, b)
+    } else {
+        mut r = gen_expr_dispatch(k, v, a, b)
+    }
     mut r = 0
 }
 // Generate function call
@@ -6412,15 +6475,21 @@ fn gen_let_stmt(v: i64, b: i64, c: i64) (r: i64)
 fn gen_assign_stmt(a: i64, b: i64) (r: i64)
 {
     let off: i64 = 0
-    mut r = gen_expr(b)
-    mut off = var_lookup(__mem_load(g_ast_val + a * 8))
-    if off >= 0 {
-        mut r = gen_stur(0, 29, 0 - (off + 1) * 8)
+    let target_kind: i64 = 0
+    mut target_kind = __mem_load(g_ast_kind + a * 8)
+    if target_kind == 8 {
+        mut r = gen_expr_index_assign(a, b)
     } else {
-        let goff: i64 = 0
-        mut goff = glob_lookup(__mem_load(g_ast_val + a * 8))
-        if goff >= 0 {
-            mut r = gen_glob_store(goff)
+        mut r = gen_expr(b)
+        mut off = var_lookup(__mem_load(g_ast_val + a * 8))
+        if off >= 0 {
+            mut r = gen_stur(0, 29, 0 - (off + 1) * 8)
+        } else {
+            let goff: i64 = 0
+            mut goff = glob_lookup(__mem_load(g_ast_val + a * 8))
+            if goff >= 0 {
+                mut r = gen_glob_store(goff)
+            }
         }
     }
     mut r = 0
