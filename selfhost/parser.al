@@ -150,6 +150,8 @@ let g_tok_type: i64 = 0
 let g_tok_val: i64 = 0
 let g_tok_count: i64 = 0
 let g_tok_idx: i64 = 0
+let g_tok_line: i64 = 0
+let g_tok_start_line: i64 = 1
 
 // String pool for identifiers/strings
 let g_str_pool: i64 = 0
@@ -276,6 +278,7 @@ fn emit_tok(t: i64, v: i64) (r: i64)
 {
     __mem_store(g_tok_type + g_tok_count * 8, t)
     __mem_store(g_tok_val + g_tok_count * 8, v)
+    __mem_store(g_tok_line + g_tok_count * 8, g_tok_start_line)
     mut g_tok_count = g_tok_count + 1
     mut r = 0
 }
@@ -471,6 +474,7 @@ fn lex() (r: i64)
     mut c = __byte_load(g_src, g_pos)
     mut c = skip_ws(c)
     while g_pos < g_size {
+        mut g_tok_start_line = g_line
         if is_alpha(c) == 1 {
             mut c = lex_ident(c)
         } else {
@@ -519,6 +523,7 @@ fn lex() (r: i64)
         }
         mut c = skip_ws(c)
     }
+    mut g_tok_start_line = g_line
     mut r = emit_tok(0, 0)
 }
 
@@ -532,6 +537,11 @@ fn cur_type() (r: i64)
 fn cur_val() (r: i64)
 {
     mut r = __mem_load(g_tok_val + g_tok_idx * 8)
+}
+
+fn cur_line() (r: i64)
+{
+    mut r = __mem_load(g_tok_line + g_tok_idx * 8)
 }
 
 fn advance() (r: i64)
@@ -1620,7 +1630,10 @@ fn parse_import() (r: i64)
             mut g_pos = 0
             let saved_line: i64 = 0
             mut saved_line = g_line
+            let saved_start_line: i64 = 0
+            mut saved_start_line = g_tok_start_line
             mut g_line = 1
+            mut g_tok_start_line = 1
             mut r = lex()
             mut g_tok_idx = imp_tok_start
             mut r = parse_program()
@@ -1629,6 +1642,7 @@ fn parse_import() (r: i64)
             mut g_pos = saved_pos
             mut g_tok_idx = saved_tok_idx
             mut g_line = saved_line
+            mut g_tok_start_line = saved_start_line
             mut r = 0
         }
     } else {
@@ -1716,7 +1730,7 @@ fn parse_error(msg: i64) (r: i64)
 {
     mut r = puts("Error:")
     mut r = puts(msg)
-    mut r = print_line_num(g_line)
+    mut r = print_line_num(cur_line())
     mut r = 0
 }
 
@@ -8853,6 +8867,7 @@ fn init_parser1() (r: i64)
 {
     mut g_tok_type = malloc(2097152)
     mut g_tok_val = malloc(2097152)
+    mut g_tok_line = malloc(2097152)
     mut g_ast_kind = malloc(1048576)
     mut g_ast_val = malloc(1048576)
     mut g_glob_name = malloc(4096)
