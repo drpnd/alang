@@ -1099,30 +1099,38 @@ fn parse_params() (r: i64)
     let pty: i64 = 0
     let first: i64 = 0
     let last: i64 = 0
+    let params_done: i64 = 0
     if is_op(40) == 1 { mut r = advance() }
-    while is_op(41) == 0 {
-        if cur_type() == 0 { mut r = 1 }
-        if cur_type() == 1 {
-            mut pname = cur_val()
-            mut r = advance()
-            if is_op(58) == 1 { mut r = advance() }
-            mut pty = parse_type_ext()
-            let p: i64 = 0
-            mut p = emit_param(pname, pty)
-            let wrapper: i64 = 0
-            mut wrapper = emit_stmtlist(p, 0)
-            if first == 0 {
-                mut first = wrapper
-            } else {
-                __mem_store(g_ast_b + last * 8, wrapper)
-            }
-            mut last = wrapper
+    while params_done == 0 {
+        if is_op(41) == 1 {
+            mut params_done = 1
         } else {
-            if is_op(44) == 1 {
-                mut r = advance()
+            if cur_type() == 0 {
+                mut params_done = 1
             } else {
-                if is_op(41) == 0 {
+                if cur_type() == 1 {
+                    mut pname = cur_val()
                     mut r = advance()
+                    if is_op(58) == 1 { mut r = advance() }
+                    mut pty = parse_type_ext()
+                    let p: i64 = 0
+                    mut p = emit_param(pname, pty)
+                    let wrapper: i64 = 0
+                    mut wrapper = emit_stmtlist(p, 0)
+                    if first == 0 {
+                        mut first = wrapper
+                    } else {
+                        __mem_store(g_ast_b + last * 8, wrapper)
+                    }
+                    mut last = wrapper
+                } else {
+                    if is_op(44) == 1 {
+                        mut r = advance()
+                    } else {
+                        if is_op(41) == 0 {
+                            mut r = advance()
+                        }
+                    }
                 }
             }
         }
@@ -1137,19 +1145,24 @@ fn parse_block() (r: i64)
     let last: i64 = 0
     let s: i64 = 0
     let wrapper: i64 = 0
+    let blk_done: i64 = 0
     if is_op(123) == 1 { mut r = advance() }
-    while is_op(125) == 0 {
-        if cur_type() == 0 {
-            mut r = 1
+    while blk_done == 0 {
+        if is_op(125) == 1 {
+            mut blk_done = 1
         } else {
-            mut s = parse_stmt()
-            mut wrapper = emit_stmtlist(s, 0)
-            if first == 0 {
-                mut first = wrapper
+            if cur_type() == 0 {
+                mut blk_done = 1
             } else {
-                __mem_store(g_ast_b + last * 8, wrapper)
+                mut s = parse_stmt()
+                mut wrapper = emit_stmtlist(s, 0)
+                if first == 0 {
+                    mut first = wrapper
+                } else {
+                    __mem_store(g_ast_b + last * 8, wrapper)
+                }
+                mut last = wrapper
             }
-            mut last = wrapper
         }
     }
     if is_op(125) == 1 { mut r = advance() }
