@@ -1,0 +1,27 @@
+[package]
+name = "dfvm"
+version = "0.1.0"
+edition = "2021"
+description = "Data Flow Virtual Machine — Rust interpreter for alang bytecode"
+license = "MIT"
+
+[lib]
+name = "dfvm"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dfvm"
+path = "src/main.rs"
+
+[features]
+default = []
+# Enable graph execution support
+graph = []
+# Enable coroutine support
+coroutine = []
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
