@@ -3787,6 +3787,84 @@ fn gen_yield_x0() (r: i64)
     mut r = 0
 }
 
+// __yield_to(port, val): yield val to a specific output port.
+// Pops val (X0, top) and port (X1, below), stores port at coro_state[112],
+// stores val at coro_state[40], then yields.
+fn gen_yield_to_builtin() (r: i64)
+{
+    mut g_stack_depth = g_stack_depth - 1
+    mut r = emit32(0xF84107E0)
+    mut g_stack_depth = g_stack_depth - 1
+    mut r = emit32(0xF84107E1)
+    if g_target_isa == 1 {
+        mut r = x86_store_reg(x86_reg(1), x86_reg(20), 112)
+        let yt_pos: i64 = 0
+        mut r = x86_store_reg(x86_reg(0), x86_reg(20), 40)
+        mut r = x86_store_reg(x86_reg(29), x86_reg(20), 48)
+        mut r = x86_mov_reg(x86_reg(2), x86_reg(31))
+        mut r = x86_store_reg(x86_reg(2), x86_reg(20), 0)
+        mut yt_pos = g_code_pos
+        mut r = emit_byte(0x48)
+        mut r = emit_byte(0x8D)
+        mut r = emit_byte(0x15)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = emit_byte(0)
+        mut r = x86_store_reg(x86_reg(2), x86_reg(20), 8)
+        mut r = x86_load_reg(x86_reg(2), x86_reg(20), 16)
+        mut r = x86_mov_reg(x86_reg(31), x86_reg(2))
+        mut r = x86_load_reg(x86_reg(29), x86_reg(20), 56)
+        mut r = x86_load_reg(x86_reg(0), x86_reg(20), 40)
+        mut r = x86_load_reg(x86_reg(2), x86_reg(20), 24)
+        mut r = emit_byte(0xFF)
+        mut r = emit_byte(0xE2)
+        let ytoff: i64 = 0
+        mut ytoff = g_code_pos - (yt_pos + 7)
+        mut r = __byte_store(g_code, yt_pos + 3, ytoff & 255)
+        mut r = __byte_store(g_code, yt_pos + 4, (ytoff >> 8) & 255)
+        mut r = __byte_store(g_code, yt_pos + 5, (ytoff >> 16) & 255)
+        mut r = __byte_store(g_code, yt_pos + 6, (ytoff >> 24) & 255)
+        mut r = x86_load_reg(x86_reg(0), x86_reg(20), 40)
+    } else {
+        mut r = gen_stur(1, 20, 112)
+        let yt2_pos: i64 = 0
+        mut r = gen_stur(0, 20, 40)
+        mut r = gen_stur(29, 20, 48)
+        mut r = gen_mov_sp(2, 31)
+        mut r = gen_stur(2, 20, 0)
+        mut yt2_pos = g_code_pos
+        mut r = emit32(0x10000002)
+        mut r = gen_stur(2, 20, 8)
+        mut r = gen_ldur(2, 20, 16)
+        mut r = gen_mov_sp(31, 2)
+        mut r = gen_ldur(29, 20, 56)
+        mut r = gen_ldur(0, 20, 40)
+        mut r = gen_ldur(2, 20, 24)
+        mut r = emit32(0xD65F0040)
+        let yt2off: i64 = 0
+        mut yt2off = g_code_pos - yt2_pos
+        mut r = emit32_at(yt2_pos, 0x10000002 | ((yt2off & 3) << 29) | (((yt2off >> 2) & 524287) << 5))
+        mut r = gen_ldur(0, 20, 40)
+    }
+    mut r = 0
+}
+
+// __coro_port(coro): get which port the last yield went to.
+// Pops coro state ptr, loads port from [coro+112]
+fn gen_coro_port_builtin() (r: i64)
+{
+    mut g_stack_depth = g_stack_depth - 1
+    if g_target_isa == 1 {
+        mut r = x86_pop_reg(0)
+        mut r = x86_load_reg(x86_reg(0), x86_reg(0), 112)
+    } else {
+        mut r = emit32(0xF84107E0)
+        mut r = gen_ldur(0, 0, 112)
+    }
+    mut r = 0
+}
+
 // Await loop for use inside coroutines: resume inner coro, check done,
 // if not done yield value to caller, repeat until done.
 fn gen_await_loop_coro() (r: i64)
@@ -3986,12 +4064,16 @@ fn is_builtin_name(name: i64) (r: i64)
                                 if b2 == 105 {
                                     mut r = 1
                                 } else {
+                                    if b2 == 121 {
+                                        mut r = 1
+                                    } else {
                                     if b2 == 112 {
                                         mut r = 1
                                     } else {
                                         if b2 == 99 {
                                             mut r = 1
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -6060,6 +6142,11 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                         if __byte_load(g_call_name, 7) == 100 {
                             mut r = gen_coro_done_builtin(arg_count)
                             mut r = 0
+                        } else {
+                            if __byte_load(g_call_name, 7) == 112 {
+                                mut r = gen_coro_port_builtin()
+                                mut r = 0
+                            }
                         }
                     }
                 }
@@ -6145,6 +6232,11 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                                     mut r = gen_i2f_builtin()
                                     mut r = 0
                                 }
+                            }
+                        } else {
+                            if b2 == 121 {
+                                mut r = gen_yield_to_builtin()
+                                mut r = 0
                             }
                         }
                     }

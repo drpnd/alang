@@ -488,6 +488,24 @@ fn main() { let s = __coro_create(consumer); let v1 = __coro_resume(s); println(
 20
 30"
 
+echo "--- Multi-Port Coroutines ---"
+
+compile_and_run "multiport_basic" \
+    'coro gen() (r: i64) { __yield_to(0, 42); mut r = 0 } fn main() { let s = __coro_create(gen); let v = __coro_resume(s); let p = __coro_port(s); println(v); println(p) }' \
+    "42
+0"
+
+compile_and_run "multiport_alternating" \
+    'coro gen() (r: i64) { __yield_to(0, 100); __yield_to(1, 200); __yield_to(0, 300); __yield_to(1, 400); mut r = 0 } fn main() { let s = __coro_create(gen); let v1 = __coro_resume(s); let p1 = __coro_port(s); let v2 = __coro_resume(s); let p2 = __coro_port(s); let v3 = __coro_resume(s); let p3 = __coro_port(s); let v4 = __coro_resume(s); let p4 = __coro_port(s); println(v1); println(p1); println(v2); println(p2); println(v3); println(p3); println(v4); println(p4) }' \
+    "100
+0
+200
+1
+300
+0
+400
+1"
+
 echo "--- Cooperative Scheduler ---"
 compile_and_run "sched_basic"     "coro gen() (r: stream<i32>) { yield 42 }
 fn main() (r: i32) { let q = __sched_create(); let c = __coro_create(gen); __sched_spawn(q, c); __sched_run(q); println(111); mut r = 0 }"     "111"
