@@ -9772,6 +9772,16 @@ fn dfvm_builtin_bid(sname: i64) (r: i64)
             if __byte_load(sname, 8) == 114 { mut r = 22 }
         }
         if __byte_load(sname, 3) == 111 { mut r = 3 }
+        if __byte_load(sname, 3) == 116 {
+            if __byte_load(sname, 6) == 102 { mut r = 25 }
+            if __byte_load(sname, 6) == 99 {
+                if __byte_load(sname, 7) == 97 { mut r = 26 }
+                if __byte_load(sname, 7) == 109 { mut r = 27 }
+            }
+            if __byte_load(sname, 6) == 108 { mut r = 28 }
+            if __byte_load(sname, 6) == 101 { mut r = 29 }
+            if __byte_load(sname, 6) == 97 { mut r = 30 }
+        }
     }
     } }
     if r == 0 - 1 { mut r = 3 }
@@ -11426,6 +11436,134 @@ fn dfvm_op_sched_builtin(bid: i64, na: i64) (r: i64)
     mut r = 0
 }
 
+fn dfvm_op_str_builtin(sg: i64, bid: i64) (r: i64)
+{
+    let str_table: i64 = 0
+    let s1: i64 = 0
+    let s2: i64 = 0
+    let p1: i64 = 0
+    let p2: i64 = 0
+    let buf: i64 = 0
+    let pos: i64 = 0
+    let neg: i64 = 0
+    let tmp: i64 = 0
+    let v: i64 = 0
+    let ch: i64 = 0
+    let c1: i64 = 0
+    let c2: i64 = 0
+    let i: i64 = 0
+    let result: i64 = 0
+    let done: i64 = 0
+    let len: i64 = 0
+    mut str_table = __mem_load(sg + 72)
+    if bid == 25 {
+        mut v = dfvm_pop()
+        mut buf = malloc(32)
+        mut pos = 30
+        mut neg = 0
+        __byte_store(buf, 31, 0)
+        if v == 0 {
+            __byte_store(buf, pos, 48)
+            mut pos = pos - 1
+        } else {
+            if v < 0 {
+                mut neg = 1
+                mut v = 0 - v
+            }
+            while v > 0 {
+                mut tmp = v % 10
+                __byte_store(buf, pos, tmp + 48)
+                mut pos = pos - 1
+                mut v = v / 10
+            }
+            if neg == 1 {
+                __byte_store(buf, pos, 45)
+                mut pos = pos - 1
+            }
+        }
+        mut r = dfvm_push(dfvm_str_add(buf + pos + 1))
+    }
+    if bid == 26 {
+        mut s2 = dfvm_pop()
+        mut s1 = dfvm_pop()
+        mut p1 = str_table + s1
+        mut p2 = str_table + s2
+        mut buf = malloc(8192)
+        mut pos = 0
+        mut ch = __byte_load(p1, 0)
+        while ch != 0 {
+            __byte_store(buf, pos, ch)
+            mut pos = pos + 1
+            mut ch = __byte_load(p1, pos)
+        }
+        mut i = 0
+        mut ch = __byte_load(p2, 0)
+        while ch != 0 {
+            __byte_store(buf, pos, ch)
+            mut pos = pos + 1
+            mut i = i + 1
+            mut ch = __byte_load(p2, i)
+        }
+        __byte_store(buf, pos, 0)
+        mut r = dfvm_push(dfvm_str_add(buf))
+    }
+    if bid == 27 {
+        mut s2 = dfvm_pop()
+        mut s1 = dfvm_pop()
+        mut p1 = str_table + s1
+        mut p2 = str_table + s2
+        mut result = 0
+        mut done = 0
+        mut i = 0
+        while done == 0 {
+            mut c1 = __byte_load(p1, i)
+            mut c2 = __byte_load(p2, i)
+            if c1 < c2 { mut result = 0 - 1; mut done = 1 }
+            if c1 > c2 { mut result = 1; mut done = 1 }
+            if c1 == c2 {
+                if c1 == 0 { mut done = 1 }
+            }
+            mut i = i + 1
+        }
+        mut r = dfvm_push(result)
+    }
+    if bid == 28 {
+        mut s1 = dfvm_pop()
+        mut p1 = str_table + s1
+        mut len = 0
+        mut ch = __byte_load(p1, len)
+        while ch != 0 {
+            mut len = len + 1
+            mut ch = __byte_load(p1, len)
+        }
+        mut r = dfvm_push(len)
+    }
+    if bid == 29 {
+        mut s2 = dfvm_pop()
+        mut s1 = dfvm_pop()
+        mut p1 = str_table + s1
+        mut p2 = str_table + s2
+        mut result = 1
+        mut done = 0
+        mut i = 0
+        while done == 0 {
+            mut c1 = __byte_load(p1, i)
+            mut c2 = __byte_load(p2, i)
+            if c1 != c2 { mut result = 0; mut done = 1 }
+            if c1 == 0 { mut done = 1 }
+            mut i = i + 1
+        }
+        mut r = dfvm_push(result)
+    }
+    if bid == 30 {
+        mut i = dfvm_pop()
+        mut s1 = dfvm_pop()
+        mut p1 = str_table + s1
+        mut r = dfvm_push(__byte_load(p1, i))
+    }
+    mut r = 0
+}
+
 fn dfvm_op_call_builtin(sg: i64) (r: i64)
 {
     let bc: i64 = 0
@@ -11450,6 +11588,7 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
                     if bid >= 17 {
                         if bid <= 19 { mut r = dfvm_op_chan_builtin(bid) }
                         if bid >= 20 { mut r = dfvm_op_sched_builtin(bid, na) }
+                        if bid >= 25 { mut r = dfvm_op_str_builtin(sg, bid) }
                     }
                 }
             } else {
@@ -11513,9 +11652,30 @@ fn dfvm_run_init(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
     __mem_store(g_dfvm + 56, glo)
     __mem_store(g_dfvm + 64, cs)
     if str_off > 32 {
-        __mem_store(g_dfvm + 72, bc + str_off)
+        let ft_off_2: i64 = 0
+        let str_size: i64 = 0
+        let new_buf: i64 = 0
+        let si: i64 = 0
+        mut ft_off_2 = __mem_load(bc + 24)
+        mut str_size = ft_off_2 - str_off
+        if str_size < 0 { mut str_size = 0 }
+        mut new_buf = malloc(1048576)
+        mut si = 0
+        while si < str_size {
+            __byte_store(new_buf, si, __byte_load(bc + str_off + si))
+            mut si = si + 1
+        }
+        __mem_store(g_dfvm + 72, new_buf)
+        mut g_dfvm_str_buf = new_buf
+        mut g_dfvm_str_buf_pos = str_size
+        mut g_dfvm_str_table = malloc(8192)
+        mut g_dfvm_str_count = 0
     } else {
         __mem_store(g_dfvm + 72, 0)
+        mut g_dfvm_str_buf = malloc(1048576)
+        mut g_dfvm_str_buf_pos = 0
+        mut g_dfvm_str_table = malloc(8192)
+        mut g_dfvm_str_count = 0
     }
     let ft_off: i64 = 0
     mut ft_off = __mem_load(bc + 24)

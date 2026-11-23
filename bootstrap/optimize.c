@@ -187,6 +187,37 @@ cmap_get(const_map_t *m, const char *id, int64_t *out)
     return 0;
 }
 
+/*
+ * Check if an operand has a constant value.
+ * Works for both immediate operands and register operands that are
+ * known constants (via the constant map).
+ * Returns 1 if constant, storing the value in *out.
+ */
+static int
+operand_const_value(ir_operand_t *op, const_map_t *cmap, int64_t *out)
+{
+    if (op->type == IR_OPERAND_IMM) {
+        switch (op->u.imm.type) {
+        case IR_IMM_I8:  case IR_IMM_S8:
+            *out = op->u.imm.u.s8;  return 1;
+        case IR_IMM_I16: case IR_IMM_S16:
+            *out = op->u.imm.u.s16; return 1;
+        case IR_IMM_I32: case IR_IMM_S32:
+            *out = op->u.imm.u.s32; return 1;
+        case IR_IMM_I64: case IR_IMM_S64:
+            *out = op->u.imm.u.s64; return 1;
+        case IR_IMM_BOOL:
+            *out = op->u.imm.u.bval ? 1 : 0; return 1;
+        default:
+            return 0;
+        }
+    }
+    if (op->type == IR_OPERAND_REG && op->u.reg.id) {
+        return cmap_get(cmap, op->u.reg.id, out);
+    }
+    return 0;
+}
+
 static int
 pass_const_fold_block(ir_block_t *blk)
 {
@@ -208,12 +239,10 @@ pass_const_fold_block(ir_block_t *blk)
         }
 
         /* Try to fold binary operations */
-        if (inst->result.n > 0 && inst->noperands >= 2 &&
-            inst->operands[0].type == IR_OPERAND_REG &&
-            inst->operands[1].type == IR_OPERAND_REG) {
+        if (inst->result.n > 0 && inst->noperands >= 2) {
             int64_t v0, v1;
-            int ok0 = cmap_get(&cmap, inst->operands[0].u.reg.id, &v0);
-            int ok1 = cmap_get(&cmap, inst->operands[1].u.reg.id, &v1);
+            int ok0 = operand_const_value(&inst->operands[0], &cmap, &v0);
+            int ok1 = operand_const_value(&inst->operands[1], &cmap, &v1);
 
             if (ok0 && ok1) {
                 int64_t result = 0;
@@ -256,10 +285,9 @@ pass_const_fold_block(ir_block_t *blk)
         }
 
         /* Try to fold unary operations */
-        if (inst->result.n > 0 && inst->noperands >= 1 &&
-            inst->operands[0].type == IR_OPERAND_REG) {
+        if (inst->result.n > 0 && inst->noperands >= 1) {
             int64_t v0;
-            int ok0 = cmap_get(&cmap, inst->operands[0].u.reg.id, &v0);
+            int ok0 = operand_const_value(&inst->operands[0], &cmap, &v0);
 
             if (ok0) {
                 int64_t result = 0;
@@ -282,6 +310,181 @@ pass_const_fold_block(ir_block_t *blk)
                         cmap_set(&cmap, inst->result.reg[0].id, result);
                     }
                 }
+            }
+        }
+
+        ent = ent->next;
+    }
+
+    cmap_free(&cmap);
+    return changed;
+}
+
+/*======================================================================
+ * Pass: Algebraic Simplification
+ *
+ * Simplify algebraic identities such as x+0, x*0, x*1, x-x, x&x, etc.
+ *======================================================================*/
+
+/*
+ * Replace a binary instruction with a MOV (copy source to result).
+ * The source operand is preserved; the result register becomes the
+ * MOV destination.  If the source is an immediate, a CONST is emitted
+ * instead.
+ */
+static void
+simplify_to_mov(ir_instr_t *inst, ir_operand_t *src)
+{
+    ir_reg_t dst_reg = inst->result.reg[0];
+    ir_operand_t src_copy = *src;
+
+    if (src_copy.type == IR_OPERAND_IMM) {
+        inst->opcode = IR_OPCODE_CONST;
+        inst->noperands = 1;
+        memset(inst->operands, 0, sizeof(inst->operands));
+        inst->operands[0] = src_copy;
+        return;
+    }
+
+    inst->opcode = IR_OPCODE_MOV;
+    inst->result.n = 0;
+    inst->noperands = 2;
+    memset(inst->operands, 0, sizeof(inst->operands));
+    inst->operands[0] = src_copy;
+    inst->operands[1].type = IR_OPERAND_REG;
+    inst->operands[1].u.reg = dst_reg;
+}
+
+/*
+ * Replace a binary instruction with a CONST holding a constant value.
+ */
+static void
+simplify_to_const(ir_instr_t *inst, int64_t value)
+{
+    inst->opcode = IR_OPCODE_CONST;
+    inst->noperands = 1;
+    memset(inst->operands, 0, sizeof(inst->operands));
+    inst->operands[0].type = IR_OPERAND_IMM;
+    ir_imm_init(&inst->operands[0].u.imm, IR_IMM_I64);
+    inst->operands[0].u.imm.u.s64 = value;
+}
+
+static int
+pass_algebraic_simp_block(ir_block_t *blk)
+{
+    const_map_t cmap;
+    cmap_init(&cmap);
+    int changed = 0;
+
+    ir_instr_ent_t *ent = blk->instrs;
+    while (ent) {
+        ir_instr_t *inst = &ent->inst;
+
+        /* Record constants in the cmap */
+        if (inst->opcode == IR_OPCODE_CONST && inst->result.n > 0) {
+            int ok;
+            int64_t val = instr_const_value(inst, &ok);
+            if (ok && inst->result.reg[0].id) {
+                cmap_set(&cmap, inst->result.reg[0].id, val);
+            }
+        }
+
+        /* Only simplify binary operations with a result */
+        if (inst->result.n > 0 && inst->noperands >= 2) {
+            int64_t v0, v1;
+            int ok0 = operand_const_value(&inst->operands[0], &cmap, &v0);
+            int ok1 = operand_const_value(&inst->operands[1], &cmap, &v1);
+
+            /* Check if both operands are the same register */
+            int same_reg = (inst->operands[0].type == IR_OPERAND_REG &&
+                            inst->operands[1].type == IR_OPERAND_REG &&
+                            inst->operands[0].u.reg.id &&
+                            inst->operands[1].u.reg.id &&
+                            strcmp(inst->operands[0].u.reg.id,
+                                   inst->operands[1].u.reg.id) == 0);
+
+            switch (inst->opcode) {
+            case IR_OPCODE_ADD:
+                /* x + 0 -> x,  0 + x -> x */
+                if (ok1 && v1 == 0) {
+                    simplify_to_mov(inst, &inst->operands[0]);
+                    changed = 1;
+                } else if (ok0 && v0 == 0) {
+                    simplify_to_mov(inst, &inst->operands[1]);
+                    changed = 1;
+                }
+                break;
+            case IR_OPCODE_SUB:
+                /* x - 0 -> x */
+                if (ok1 && v1 == 0) {
+                    simplify_to_mov(inst, &inst->operands[0]);
+                    changed = 1;
+                }
+                /* x - x -> 0 */
+                else if (same_reg) {
+                    simplify_to_const(inst, 0);
+                    changed = 1;
+                }
+                break;
+            case IR_OPCODE_MUL:
+                /* x * 0 -> 0,  0 * x -> 0 */
+                if ((ok1 && v1 == 0) || (ok0 && v0 == 0)) {
+                    simplify_to_const(inst, 0);
+                    changed = 1;
+                }
+                /* x * 1 -> x,  1 * x -> x */
+                else if (ok1 && v1 == 1) {
+                    simplify_to_mov(inst, &inst->operands[0]);
+                    changed = 1;
+                } else if (ok0 && v0 == 1) {
+                    simplify_to_mov(inst, &inst->operands[1]);
+                    changed = 1;
+                }
+                break;
+            case IR_OPCODE_AND:
+                /* x & 0 -> 0,  0 & x -> 0 */
+                if ((ok1 && v1 == 0) || (ok0 && v0 == 0)) {
+                    simplify_to_const(inst, 0);
+                    changed = 1;
+                }
+                /* x & x -> x */
+                else if (same_reg) {
+                    simplify_to_mov(inst, &inst->operands[0]);
+                    changed = 1;
+                }
+                break;
+            case IR_OPCODE_OR:
+                /* x | 0 -> x,  0 | x -> x */
+                if (ok1 && v1 == 0) {
+                    simplify_to_mov(inst, &inst->operands[0]);
+                    changed = 1;
+                } else if (ok0 && v0 == 0) {
+                    simplify_to_mov(inst, &inst->operands[1]);
+                    changed = 1;
+                }
+                /* x | x -> x */
+                else if (same_reg) {
+                    simplify_to_mov(inst, &inst->operands[0]);
+                    changed = 1;
+                }
+                break;
+            case IR_OPCODE_XOR:
+                /* x ^ 0 -> x,  0 ^ x -> x */
+                if (ok1 && v1 == 0) {
+                    simplify_to_mov(inst, &inst->operands[0]);
+                    changed = 1;
+                } else if (ok0 && v0 == 0) {
+                    simplify_to_mov(inst, &inst->operands[1]);
+                    changed = 1;
+                }
+                /* x ^ x -> 0 */
+                else if (same_reg) {
+                    simplify_to_const(inst, 0);
+                    changed = 1;
+                }
+                break;
+            default:
+                break;
             }
         }
 
@@ -654,11 +857,9 @@ pass_const_branch_func(ir_func_t *func)
         ir_instr_ent_t *ent = blk->instrs;
         while (ent) {
             ir_instr_t *inst = &ent->inst;
-            if (inst->opcode == IR_OPCODE_BR_COND && inst->noperands >= 3 &&
-                inst->operands[0].type == IR_OPERAND_REG &&
-                inst->operands[0].u.reg.id) {
+            if (inst->opcode == IR_OPCODE_BR_COND && inst->noperands >= 3) {
                 int64_t cond_val;
-                if (cmap_get(&cmap, inst->operands[0].u.reg.id, &cond_val)) {
+                if (operand_const_value(&inst->operands[0], &cmap, &cond_val)) {
                     /* Condition is constant: pick the right target */
                     const char *target_label;
                     if (cond_val != 0) {
@@ -1248,6 +1449,167 @@ pass_inline_func(ir_object_t *obj, ir_func_t *caller)
 }
 
 /*======================================================================
+ * Pass: Inter-block Constant Propagation
+ *
+ * Propagate constants across block boundaries.  When a block has a
+ * single predecessor, the constant map from the predecessor's exit
+ * is inherited.  Register operands that are known constants are
+ * replaced with immediate operands, enabling constant folding to
+ * work across blocks.
+ *======================================================================*/
+
+static int
+pass_const_prop_func(ir_func_t *func)
+{
+    int changed = 0;
+    if (func->nblocks == 0) return 0;
+
+    /* Step 1: Compute predecessor count and single predecessor index */
+    int *npred = calloc(func->nblocks, sizeof(int));
+    int *single_pred = malloc(func->nblocks * sizeof(int));
+    for (size_t i = 0; i < func->nblocks; i++) single_pred[i] = -1;
+
+    for (size_t i = 0; i < func->nblocks; i++) {
+        ir_block_t *blk = &func->blocks[i];
+        ir_instr_ent_t *ent = blk->instrs;
+        while (ent) {
+            ir_instr_t *inst = &ent->inst;
+            for (int j = 0; j < inst->noperands && j < IR_MAX_OPERANDS; j++) {
+                if (inst->operands[j].type == IR_OPERAND_LABEL &&
+                    inst->operands[j].u.label) {
+                    for (size_t k = 0; k < func->nblocks; k++) {
+                        if (func->blocks[k].label &&
+                            func->blocks[k].label->name &&
+                            strcmp(func->blocks[k].label->name,
+                                   inst->operands[j].u.label) == 0) {
+                            npred[k]++;
+                            single_pred[k] = (int)i;
+                            break;
+                        }
+                    }
+                }
+            }
+            ent = ent->next;
+        }
+    }
+
+    /* Step 2: Allocate a constant map for each block's exit state */
+    const_map_t *block_cmaps = calloc(func->nblocks, sizeof(const_map_t));
+    for (size_t i = 0; i < func->nblocks; i++) {
+        cmap_init(&block_cmaps[i]);
+    }
+
+    /* Step 3: Process blocks in order, propagating constants */
+    for (size_t bi = 0; bi < func->nblocks; bi++) {
+        const_map_t *cmap = &block_cmaps[bi];
+
+        /* If this block has a single predecessor that has already been
+         * processed, inherit its exit constant map. */
+        if (bi > 0 && npred[bi] == 1 && single_pred[bi] >= 0 &&
+            (size_t)single_pred[bi] < bi) {
+            const_map_t *pred_cmap = &block_cmaps[single_pred[bi]];
+            for (int j = 0; j < pred_cmap->count; j++) {
+                if (pred_cmap->entries[j].valid) {
+                    cmap_set(cmap, pred_cmap->entries[j].id,
+                             pred_cmap->entries[j].value);
+                }
+            }
+        }
+
+        /* Walk through this block's instructions */
+        ir_instr_ent_t *ent = func->blocks[bi].instrs;
+        while (ent) {
+            ir_instr_t *inst = &ent->inst;
+
+            /* Replace register operands with known constants.
+             * Skip MOV (handled by copy propagation / tracked below),
+             * CALL callee name (last operand), and struct-base
+             * instructions where the base refers to a structural
+             * pointer rather than a scalar value. */
+            if (inst->opcode != IR_OPCODE_MOV) {
+                int max_op = inst->noperands;
+                if (inst->opcode == IR_OPCODE_CALL)
+                    max_op = inst->noperands - 1;
+                if (inst->opcode == IR_OPCODE_GET_FIELD ||
+                    inst->opcode == IR_OPCODE_SET_FIELD ||
+                    inst->opcode == IR_OPCODE_EXTRACT_VARIANT)
+                    max_op = 0;
+
+                for (int i = 0; i < max_op && i < IR_MAX_OPERANDS; i++) {
+                    if (inst->operands[i].type == IR_OPERAND_REG &&
+                        inst->operands[i].u.reg.id) {
+                        int64_t val;
+                        if (cmap_get(cmap, inst->operands[i].u.reg.id,
+                                     &val)) {
+                            inst->operands[i].type = IR_OPERAND_IMM;
+                            ir_imm_init(&inst->operands[i].u.imm,
+                                        IR_IMM_I64);
+                            inst->operands[i].u.imm.u.s64 = val;
+                            changed = 1;
+                        }
+                    }
+                }
+            }
+
+            /* Record new constants */
+            if (inst->opcode == IR_OPCODE_CONST && inst->result.n > 0) {
+                int ok;
+                int64_t val = instr_const_value(inst, &ok);
+                if (ok && inst->result.reg[0].id) {
+                    cmap_set(cmap, inst->result.reg[0].id, val);
+                }
+            }
+
+            /* For MOV: propagate constant from source to destination,
+             * or invalidate destination if source is not a known
+             * constant. */
+            if (inst->opcode == IR_OPCODE_MOV && inst->noperands >= 2 &&
+                inst->operands[1].type == IR_OPERAND_REG &&
+                inst->operands[1].u.reg.id) {
+                int64_t val;
+                if (operand_const_value(&inst->operands[0], cmap, &val)) {
+                    cmap_set(cmap, inst->operands[1].u.reg.id, val);
+                } else {
+                    for (int j = 0; j < cmap->count; j++) {
+                        if (cmap->entries[j].id &&
+                            strcmp(cmap->entries[j].id,
+                                   inst->operands[1].u.reg.id) == 0) {
+                            cmap->entries[j].valid = 0;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            /* Invalidate result registers of non-CONST instructions */
+            if (inst->result.n > 0 && inst->result.reg[0].id &&
+                inst->opcode != IR_OPCODE_CONST) {
+                for (int j = 0; j < cmap->count; j++) {
+                    if (cmap->entries[j].id &&
+                        strcmp(cmap->entries[j].id,
+                               inst->result.reg[0].id) == 0) {
+                        cmap->entries[j].valid = 0;
+                        break;
+                    }
+                }
+            }
+
+            ent = ent->next;
+        }
+    }
+
+    /* Cleanup */
+    for (size_t i = 0; i < func->nblocks; i++) {
+        cmap_free(&block_cmaps[i]);
+    }
+    free(block_cmaps);
+    free(npred);
+    free(single_pred);
+
+    return changed;
+}
+
+/*======================================================================
  * Main optimizer entry point
  *======================================================================
  */
@@ -1281,8 +1643,10 @@ ir_optimize(ir_object_t *obj)
 
                 /* Run passes in order */
                 iter_changes += pass_const_fold_block(blk);
+                iter_changes += pass_algebraic_simp_block(blk);
                 iter_changes += pass_copy_prop_block(func, blk);
             }
+            iter_changes += pass_const_prop_func(func);
             iter_changes += pass_inline_func(obj, func);
             iter_changes += pass_const_branch_func(func);
             iter_changes += pass_unreachable_blocks_func(func);
