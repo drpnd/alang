@@ -30,10 +30,7 @@ fn main() {
         mut i = i + 1
     }
     if in_word == 1 { mut words = words + 1 }
-    __print_str(__str_cat("chars: ", __str_fmt_int(chars)))
-    println(0)
-    __print_str(__str_cat("words: ", __str_fmt_int(words)))
-    println(0)
-    __print_str(__str_cat("lines: ", __str_fmt_int(lines)))
-    println(0)
+    __print_str_ln(__str_cat("chars: ", __str_fmt_int(chars)))
+    __print_str_ln(__str_cat("words: ", __str_fmt_int(words)))
+    __print_str_ln(__str_cat("lines: ", __str_fmt_int(lines)))
 }

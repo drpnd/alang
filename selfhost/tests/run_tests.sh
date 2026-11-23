@@ -645,6 +645,11 @@ compile_and_run "array_index_expr" \
     'fn main() { let arr = __malloc(80); mut arr[0] = 100; mut arr[1] = 200; let i = 1; println(arr[i]) }' \
     "200"
 
+compile_and_run "print_str_ln" \
+    'fn main() { __print_str_ln("Hello"); __print_str_ln("World") }' \
+    "Hello
+World"
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 

@@ -12,15 +12,12 @@ fn main() {
     while i < 5 {
         let v = arr[i] * 2
         if v > 5 {
-            __print_str(__str_cat("keep: ", __str_fmt_int(v)))
-            println(0)
+            __print_str_ln(__str_cat("keep: ", __str_fmt_int(v)))
             mut sum = sum + v
         } else {
-            __print_str(__str_cat("drop: ", __str_fmt_int(v)))
-            println(0)
+            __print_str_ln(__str_cat("drop: ", __str_fmt_int(v)))
         }
         mut i = i + 1
     }
-    __print_str(__str_cat("sum: ", __str_fmt_int(sum)))
-    println(0)
+    __print_str_ln(__str_cat("sum: ", __str_fmt_int(sum)))
 }

@@ -4850,6 +4850,81 @@ fn gen_print_str_builtin() (r: i64)
     mut r = 0
 }
 
+// __print_str_ln(s): write string + newline to stdout
+fn gen_print_str_ln_builtin() (r: i64)
+{
+    mut g_stack_depth = g_stack_depth - 1
+    if g_target_isa == 1 {
+        mut r = x86_pop_reg(0)
+        mut r = x86_mov_reg(6, 0)
+        mut r = x86_mov_imm(2, 0)
+        let ps_ln_pos: i64 = 0
+        mut ps_ln_pos = g_code_pos
+        mut r = x86_load8_reg(1, 6, 0)
+        mut r = x86_or_reg(1, 1)
+        let ps_ln_skip: i64 = 0
+        mut ps_ln_skip = g_code_pos
+        mut r = x86_jcc(4, 0)
+        mut r = x86_add_imm(6, 1)
+        mut r = x86_add_imm(2, 1)
+        mut r = gen_b(ps_ln_pos - g_code_pos)
+        mut r = patch_bcond(ps_ln_skip, g_code_pos - ps_ln_skip)
+        mut r = x86_sub_reg(6, 2)
+        mut r = x86_mov_imm(0, TSC_WRITE)
+        mut r = x86_mov_imm(7, 1)
+        mut r = x86_syscall()
+        mut r = x86_sub_imm(4, 16)
+        mut r = x86_mov_imm(0, 10)
+        mut r = x86_store8_reg(0, 4, 0)
+        mut r = x86_mov_imm(0, TSC_WRITE)
+        mut r = x86_mov_imm(7, 1)
+        mut r = x86_mov_reg(6, 4)
+        mut r = x86_mov_imm(2, 1)
+        mut r = x86_syscall()
+        mut r = x86_add_imm(4, 16)
+    } else {
+        mut r = emit32(0xF84107E0)
+        mut r = gen_movz(1, 0)
+        let ps_ln2_pos: i64 = 0
+        mut ps_ln2_pos = g_code_pos
+        mut r = gen_ldrb_reg(2, 0, 1)
+        mut r = gen_cmp(2, 31)
+        let ps_ln2_skip: i64 = 0
+        mut ps_ln2_skip = g_code_pos
+        mut r = gen_bcond(0, 0)
+        mut r = gen_add_imm(1, 1, 1)
+        mut r = gen_b(ps_ln2_pos - g_code_pos)
+        mut r = patch_bcond(ps_ln2_skip, g_code_pos - ps_ln2_skip)
+        mut r = gen_mov(3, 0)
+        mut r = gen_mov(4, 1)
+        mut r = gen_movz(0, 1)
+        mut r = gen_mov(1, 3)
+        mut r = gen_mov(2, 4)
+        mut r = gen_movz(16, TSC_WRITE)
+        if g_target_os == 0 {
+            mut r = emit32(0xD4001001)
+        } else {
+            mut r = gen_mov(8, 16)
+            mut r = emit32(0xD4000001)
+        }
+        mut r = emit32(0xD10043FF)
+        mut r = gen_movz(0, 10)
+        mut r = gen_strb_reg(0, 31, 31)
+        mut r = gen_movz(0, 1)
+        mut r = emit32(0x910003E1)
+        mut r = gen_movz(2, 1)
+        mut r = gen_movz(16, TSC_WRITE)
+        if g_target_os == 0 {
+            mut r = emit32(0xD4001001)
+        } else {
+            mut r = gen_mov(8, 16)
+            mut r = emit32(0xD4000001)
+        }
+        mut r = emit32(0x910043FF)
+    }
+    mut r = 0
+}
+
 // __str_cat(s1, s2): concatenate two strings.
 // Allocates a 4096-byte buffer via mmap, copies s1 then s2, null-terminates.
 fn gen_str_cat_builtin() (r: i64)
@@ -6054,7 +6129,11 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                 } else {
                     if b2 == 112 {
                         if __byte_load(g_call_name, 3) == 114 {
-                            mut r = gen_print_str_builtin()
+                            if __byte_load(g_call_name, 11) == 108 {
+                                mut r = gen_print_str_ln_builtin()
+                            } else {
+                                mut r = gen_print_str_builtin()
+                            }
                         } else {
                             mut r = gen_poll_builtin(arg_count)
                         }

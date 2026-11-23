@@ -17,7 +17,7 @@ fn main() {
     let i = 0
     while i < 20 {
         let v = fib_iter(i)
-        println(v)
+        __print_str_ln(__str_cat(__str_fmt_int(i), __str_cat(": ", __str_fmt_int(v))))
         mut i = i + 1
     }
 }

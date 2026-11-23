@@ -15,6 +15,5 @@ fn main() {
         mut sum = sum + val
         mut i2 = i2 + 1
     }
-    __print_str(__str_cat("Sum of squares 0-9: ", __str_fmt_int(sum)))
-    println(sum)
+    __print_str_ln(__str_cat("Sum of squares 0-9: ", __str_fmt_int(sum)))
 }
