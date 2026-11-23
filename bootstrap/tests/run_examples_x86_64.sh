@@ -21,7 +21,7 @@ run_test() {
     exe="/tmp/test_x86_$$.exe"
     
     # Compile to DFIR + assemble + export (x86-64 Mach-O)
-    output=$("$BOOTDIR/minica_test_build" "$src" "$obj" --x86-64 --mach-o 2>&1)
+    output=$("$BOOTDIR/minica_test_build" "$src" "$obj" "$BOOTDIR/runtime_lib.o" --x86-64 --mach-o 2>&1)
     if [ $? -ne 0 ]; then
         echo "  [FAIL] $example -- compile error"
         FAIL=$((FAIL + 1))
@@ -29,13 +29,13 @@ run_test() {
     fi
     
     # Link (x86-64 Mach-O via universal ld)
-    ld -arch x86_64 -o "$exe" "$obj" -l System \
+    ld -arch x86_64 -o "$exe" "$obj" "$BOOTDIR/runtime_lib.o" -l System \
        -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk \
        -e _main 2>/dev/null
     if [ $? -ne 0 ]; then
         echo "  [FAIL] $example -- link error"
         FAIL=$((FAIL + 1))
-        rm -f "$obj"
+        rm -f "$obj" "$BOOTDIR/runtime_lib.o"
         return
     fi
     
@@ -48,7 +48,7 @@ run_test() {
         kill -9 $pid 2>/dev/null
         wait $pid 2>/dev/null
         FAIL=$((FAIL + 1))
-        rm -f "$obj" "$exe"
+        rm -f "$obj" "$BOOTDIR/runtime_lib.o" "$exe"
         return
     fi
     wait $pid
@@ -63,7 +63,7 @@ run_test() {
         FAIL=$((FAIL + 1))
     fi
     
-    rm -f "$obj" "$exe"
+    rm -f "$obj" "$BOOTDIR/runtime_lib.o" "$exe"
 }
 
 echo "=== x86-64 Example Tests ==="

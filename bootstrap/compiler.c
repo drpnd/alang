@@ -1787,6 +1787,76 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
+        /* Builtin: __print_str(s) — write string to stdout (no newline) */
+        if (call->callee && strcmp(call->callee, "__print_str") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            ir_reg_t s_val = _ssa(c, IR_REG_PTR);
+            if (call->exprs && call->exprs->head) {
+                s_val = _expr(c, call->exprs->head);
+            }
+            /* Call __rt_print_str(s) — non-variadic wrapper */
+            ops[0] = _op_reg(s_val);
+            ops[1] = _op_imm_str("__rt_print_str");
+            nargs = 2;
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
+            return result;
+        }
+
+        /* Builtin: __print_str_ln(s) — write string + newline to stdout */
+        if (call->callee && strcmp(call->callee, "__print_str_ln") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            ir_reg_t s_val = _ssa(c, IR_REG_PTR);
+            if (call->exprs && call->exprs->head) {
+                s_val = _expr(c, call->exprs->head);
+            }
+            /* Call __rt_print_str_ln(s) — non-variadic wrapper */
+            ops[0] = _op_reg(s_val);
+            ops[1] = _op_imm_str("__rt_print_str_ln");
+            nargs = 2;
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
+            return result;
+        }
+
+        /* Builtin: __str_fmt_int(n) — format integer as decimal string */
+        if (call->callee && strcmp(call->callee, "__str_fmt_int") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            ir_reg_t n_val = _ssa(c, IR_REG_I64);
+            if (call->exprs && call->exprs->head) {
+                n_val = _expr(c, call->exprs->head);
+            }
+            /* Call __rt_str_fmt_int(n) — non-variadic wrapper */
+            ops[0] = _op_reg(n_val);
+            ops[1] = _op_imm_str("__rt_str_fmt_int");
+            nargs = 2;
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
+            return result;
+        }
+
+        /* Builtin: __str_cat(s1, s2) — concatenate two strings */
+        if (call->callee && strcmp(call->callee, "__str_cat") == 0) {
+            ir_operand_t ops[3];
+            ir_reg_t s1_val = _ssa(c, IR_REG_PTR);
+            ir_reg_t s2_val = _ssa(c, IR_REG_PTR);
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                if (arg) { s1_val = _expr(c, arg); arg = arg->next; }
+                if (arg) { s2_val = _expr(c, arg); }
+            }
+            /* Call __rt_str_cat(s1, s2) — non-variadic wrapper */
+            ops[0] = _op_reg(s1_val);
+            ops[1] = _op_reg(s2_val);
+            ops[2] = _op_imm_str("__rt_str_cat");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 3, ops);
+            return result;
+        }
+
         /* Regular function call */
         /* Evaluate arguments and collect as operands.
          * Struct arguments are expanded into multiple field registers. */

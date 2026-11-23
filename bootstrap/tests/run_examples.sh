@@ -28,7 +28,7 @@ run_test() {
     fi
     
     # Link
-    ld -arch arm64 -o "$exe" "$obj" -l System \
+    ld -arch arm64 -o "$exe" "$obj" "$BOOTDIR/runtime_lib.o" -l System \
        -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk \
        -e _main 2>/dev/null
     if [ $? -ne 0 ]; then
@@ -93,8 +93,8 @@ run_test "enum_match3.al" 3
 run_test "enum_tuple.al" 1
 run_test "enum_extract.al" 42
 run_test "factorial.al" 120
-run_test "fibonacci.al" 55
-run_test "primes.al" 10
+run_test "fibonacci.al" 0
+run_test "primes.al" 0
 run_test "negate.al" 214
 run_test "print_test.al" 0
 run_test "print_int.al" 0

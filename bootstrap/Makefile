@@ -68,6 +68,7 @@ clean:
 	rm -f arch/x86-64/*.o arch/x86-64/*.d arch/aarch64/*.o arch/aarch64/*.d
 	rm -f ld/elf/*.o ld/elf/*.d ld/mach-o/*.o ld/mach-o/*.d
 	rm -f tests/*.o tests/*.d
+	rm -f runtime.o runtime.d
 
 .PHONY: all test clean
 
@@ -87,12 +88,13 @@ test_ir: minica_test_ir
 
 # DFIR compiler test
 compiler.o: compiler.c syntax.h ir.h
+runtime.o: runtime.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 tests/minica_test_dfir.o: tests/minica_test_dfir.c minica.h syntax.h ir.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-minica_test_dfir: tests/minica_test_dfir.o compiler.o optimize.o ir.o y.tab.o lex.yy.o syntax.o syntax_debug.o arch.o $(LD_OBJS) $(ARCH_OBJS)
+minica_test_dfir: tests/minica_test_dfir.o compiler.o runtime.o optimize.o ir.o y.tab.o lex.yy.o syntax.o syntax_debug.o arch.o $(LD_OBJS) $(ARCH_OBJS)
 	$(CC) $(CFLAGS) -o $@ $^
 
 # DFIR test target
@@ -104,7 +106,7 @@ test_dfir: minica_test_dfir
 tests/minica_test_build.o: tests/minica_test_build.c minica.h syntax.h ir.h arch.h
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-minica_test_build: tests/minica_test_build.o compiler.o optimize.o ir.o ir_debug.o y.tab.o lex.yy.o syntax.o syntax_debug.o arch.o arch/x86-64/x86-64.o arch/x86-64/instr.o arch/aarch64/aarch64.o ld/mach-o/mach-o.o ld/elf/elf.o
+minica_test_build: tests/minica_test_build.o compiler.o runtime.o optimize.o ir.o ir_debug.o y.tab.o lex.yy.o syntax.o syntax_debug.o arch.o arch/x86-64/x86-64.o arch/x86-64/instr.o arch/aarch64/aarch64.o ld/mach-o/mach-o.o ld/elf/elf.o
 	$(CC) $(CFLAGS) -o $@ $^
 
 test_build: minica_test_build

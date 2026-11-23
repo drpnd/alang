@@ -20,7 +20,7 @@ fn is_prime(n: i64) (r: i64) {
     }
 }
 
-fn main() {
+fn main() (r: i32) {
     let n = 50
     let primes = __malloc(n * 8)
     let count = 0
@@ -34,4 +34,5 @@ fn main() {
         mut i = i + 1
     }
     __print_str_ln(__str_cat("Found ", __str_cat(__str_fmt_int(count), " primes")))
+    mut r = 0
 }
