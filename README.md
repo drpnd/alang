@@ -1,8 +1,178 @@
-# Alang: A language
+# alang
 
-## Bootstrap program
+<div align="center">
 
-* minica: Mini alang in C
-  * Implement lowest level functions
+**A data flow programming language with self-hosting compiler**
 
-* DFVM: Data Flow Virtual Machine
+Functions · Coroutines · Graph Pipelines · No libc dependency
+
+</div>
+
+---
+
+## What is alang?
+
+alang is a data flow programming language that compiles to native machine
+code (aarch64, x86-64) via a custom IR called **DFIR** (Data Flow IR).
+It features:
+
+- **Functions** — typed parameters, multiple returns, recursion
+- **Coroutines** — stackful, with `yield`/`await` and multi-port support
+- **Data flow pipelines** — `source |> map |> filter |> reduce |> sink`
+- **Closures** — `|x| x * 2`, callable via `__call_fn`
+- **Channels** — buffered, ring-buffer based, with cooperative scheduler
+- **Enums & pattern matching** — algebraic data types with tuple variants
+- **Self-hosting compiler** — written in alang, bootstrapped from C
+- **DFVM** — portable bytecode VM with interpreters in C, Swift, WASM, Rust
+- **No libc dependency** — direct syscalls (macOS, Linux, FreeBSD)
+
+## Quick Start
+
+### Hello World
+
+```alang
+fn main() (r: i32) {
+    println("Hello, World!")
+    mut r = 0
+}
+```
+
+### Build the Bootstrap Compiler
+
+```bash
+git clone https://github.com/yourname/alang.git
+cd alang
+cd bootstrap && make
+```
+
+### Compile and Run
+
+```bash
+# Compile
+./bootstrap/minica_test_build examples/simple1.al out.o --aarch64 --mach-o
+
+# Link
+/Library/Developer/CommandLineTools/usr/bin/ld \
+    -arch arm64 -platform_version macos 14.0 14.0 \
+    -o program out.o bootstrap/runtime_lib.o \
+    -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk \
+    -e _main
+
+# Run
+./program
+```
+
+### Run the Test Suite
+
+```bash
+cd bootstrap
+make test           # unit tests
+make test_ir        # IR tests (22 tests)
+make test_dfir      # DFIR tests (3 tests)
+sh tests/run_examples.sh   # example tests (59 tests)
+```
+
+## Project Structure
+
+```
+alang/
+├── bootstrap/          # Bootstrap compiler (C)
+│   ├── compiler.c      # AST → DFIR compiler
+│   ├── optimize.c      # DFIR optimizer (const fold, DCE, inline, ...)
+│   ├── ir.c            # DFIR data structures
+│   ├── runtime.c       # Runtime helpers (string builtins)
+│   ├── arch/
+│   │   ├── aarch64/    # aarch64 backend
+│   │   └── x86-64/     # x86-64 backend
+│   ├── ld/
+│   │   ├── mach-o/     # Mach-O linker (macOS)
+│   │   └── elf/        # ELF linker (Linux)
+│   └── tests/          # Test suite
+├── selfhost/
+│   ├── parser.al       # Self-hosting compiler (~12,000 lines)
+│   └── tests/          # Self-hosting tests
+├── dfvm/
+│   ├── dfvm.c          # C interpreter
+│   ├── dfvm_wasm.c     # WebAssembly interpreter
+│   ├── swift/          # Swift interpreter (iOS)
+│   └── rust/           # Rust interpreter
+├── examples/           # 100+ example programs
+├── DFIR.md             # DFIR specification
+├── SYNTAX.md           # EBNF grammar
+└── docs/               # Additional documentation
+```
+
+## Architecture
+
+```
+.al source
+    │
+    ▼
+┌──────────────┐
+│ Bootstrap (C) │ ──► DFIR ──► aarch64/x86-64 ──► Mach-O/ELF
+└──────────────┘
+    │
+    ▼ (compiles parser.al)
+┌──────────────────┐
+│ Self-hosting (al) │ ──► DFIR ──► aarch64/x86-64 ──► Mach-O/ELF
+└──────────────────┘
+    │
+    ▼ (also supports)
+┌──────────┐
+│ DFVM BC  │ ──► C / Swift / WASM / Rust interpreter
+└──────────┘
+```
+
+## Self-Hosting
+
+alang's compiler is self-hosting: the compiler is written in alang itself.
+The bootstrap C compiler compiles the self-hosting compiler, which then
+compiles itself. The **fixed point** is verified when the compiler compiling
+itself twice produces byte-identical output:
+
+```bash
+# L1 = bootstrap compiles parser.al
+# L2 = L1 compiles parser.al
+# L3 = L2 compiles parser.al
+# Fixed point: L2.o == L3.o (byte-identical)
+```
+
+## Documentation
+
+- [Language Reference & Tutorial](docs/design/14-language-reference.md)
+- [DFIR Specification](DFIR.md)
+- [Syntax (EBNF)](SYNTAX.md)
+- [Implementation Status](docs/design/12-implementation-status.md)
+- [Design Documents](docs/design/)
+
+## Supported Platforms
+
+| Platform | Architecture | Status |
+|----------|-------------|--------|
+| macOS    | aarch64     | ✅ Full (native + self-hosting) |
+| macOS    | x86-64      | ✅ Full |
+| Linux    | aarch64     | ✅ Full (QEMU verified) |
+| Linux    | x86-64      | ✅ Full (QEMU verified + self-hosting) |
+| FreeBSD  | aarch64     | ✅ Syscall support |
+| FreeBSD  | x86-64      | ✅ Syscall support |
+| iOS      | aarch64     | ✅ Via DFVM (Swift interpreter) |
+| Browser  | WASM        | ✅ Via DFVM (WASM interpreter) |
+
+## Test Results
+
+| Suite | Count | Status |
+|-------|-------|--------|
+| Unit tests | 120/120 | ✅ |
+| DFVM tests | 51/51 | ✅ |
+| Example tests | 59/59 | ✅ |
+| IR tests | 22/22 | ✅ |
+| QEMU tests | 58/58 | ✅ |
+| **Total** | **310/310** | ✅ |
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).

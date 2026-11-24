@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to alang are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/), and this project adheres to
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- Language reference and tutorial (`docs/design/14-language-reference.md`)
+- Error handling: `?` operator for Result enum error propagation
+- DFVM string builtins: `__str_fmt_int`, `__str_cat`, `__str_cmp`, `__str_len`, `__str_eq`, `__str_at`
+- Optimizer: inter-block constant propagation pass
+- Optimizer: algebraic simplification pass (x+0, x*1, x-x, etc.)
+- Standard library: 16 utility functions (string, math, array, I/O)
+- Runtime helpers: non-variadic wrappers for string builtins
+- Community files: README, CONTRIBUTING, LICENSE, CHANGELOG
+
+### Fixed
+- fibonacci.al and primes.al link errors (missing string builtins)
+- Runtime string builtins now use non-variadic wrappers to avoid macOS ARM64 ABI issues
+
+### Changed
+- Enhanced constant folding to handle immediate operands
+- Enhanced constant branch elimination for immediate conditions
+- Updated test scripts to link runtime_lib.o
+
+## [0.1.0] - 2026-09
+
+### Added
+- Self-hosting compiler (`selfhost/parser.al`, ~12,000 lines)
+- Bootstrap C compiler with flex/bison parser
+- DFIR (Data Flow IR) with optimizer (DCE, const fold, inline, block merge)
+- aarch64 and x86-64 native code generation
+- Mach-O and ELF linkers
+- Coroutines: stackful, yield/await, multi-port
+- Data flow pipelines: graph syntax, map/filter/reduce
+- Closures: native, DFVM, and graph pipeline support
+- Channels: ring buffer, blocking, cooperative scheduler
+- Enums and pattern matching with tuple variants
+- Structs with field access
+- Float (f64) support
+- Array indexing and manipulation
+- Module system: import, use, pub, mod, package
+- Network socket builtins (TCP client/server)
+- DFVM bytecode VM with 4 interpreters (C, Swift, WASM, Rust)
+- 100+ example programs
+- 310 tests (all passing)
+- Self-hosting fixed point verified (aarch64 + x86-64)
+- Direct syscalls (no libc): macOS, Linux, FreeBSD
+- QEMU cross-architecture testing
+
+### Known Limitations
+- No garbage collection (malloc only, free is no-op)
+- No generic types (only `stream<T>` syntax)
+- No try/catch blocks (use `?` operator or manual checking)
+- No traits/interfaces
+- No debug info (DWARF)
+- DFVM string ops limited to print/println (now fixed in unreleased)
