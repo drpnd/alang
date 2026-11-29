@@ -1444,6 +1444,14 @@ fn parse_fn() (r: i64)
         mut name = cur_val()
         mut r = advance()
     }
+    // Skip generic type parameters <T> (type erasure: T becomes i64)
+    if is_op(60) == 1 {
+        mut r = advance()
+        while is_op(62) == 0 {
+            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+        }
+        if is_op(62) == 1 { mut r = advance() }
+    }
     mut params = parse_params()
     if is_op(40) == 1 {
         mut rets = parse_params()
@@ -1770,6 +1778,14 @@ fn parse_struct_decl() (r: i64)
 {
     mut r = advance()
     if cur_type() == 1 { mut r = advance() }
+    // Skip generic type parameters <T> (type erasure)
+    if is_op(60) == 1 {
+        mut r = advance()
+        while is_op(62) == 0 {
+            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+        }
+        if is_op(62) == 1 { mut r = advance() }
+    }
     if is_op(123) == 1 { mut r = advance() }
     while is_op(125) == 0 {
         if cur_type() == 0 { mut r = 1 } else {
