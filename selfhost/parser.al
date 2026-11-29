@@ -4141,6 +4141,9 @@ fn is_builtin_name(name: i64) (r: i64)
                         }
                     } else {
                         if b2 == 115 {
+                            if __byte_load(name, 3) == 108 {
+                                mut r = 0
+                            } else {
                             if __byte_load(name, 3) == 116 {
                                 mut r = check_bytes(name, 95, 95, 115, 116)
                             } else {
@@ -4156,6 +4159,7 @@ fn is_builtin_name(name: i64) (r: i64)
                                     }
                                 }
                             }
+                            }
                         } else {
                             if b2 == 102 {
                                 mut r = 1
@@ -4167,7 +4171,11 @@ fn is_builtin_name(name: i64) (r: i64)
                                         mut r = 1
                                     } else {
                                     if b2 == 112 {
-                                        mut r = 1
+                                        if __byte_load(name, 4) == 101 {
+                                            mut r = 0
+                                        } else {
+                                            mut r = 1
+                                        }
                                     } else {
                                         if b2 == 99 {
                                             mut r = 1

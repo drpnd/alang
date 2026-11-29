@@ -1776,7 +1776,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 ops[nargs] = _op_imm_i64(0);
             }
             nargs++;
-            ops[nargs] = _op_imm_str("__rt_region_create");
+            ops[nargs] = _op_imm_str("__region_create");
             nargs++;
             ir_reg_t result = _ssa(c, IR_REG_I64);
             _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
@@ -1796,7 +1796,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                     arg = arg->next;
                 }
             }
-            ops[nargs] = _op_imm_str("__rt_region_alloc");
+            ops[nargs] = _op_imm_str("__region_alloc");
             nargs++;
             ir_reg_t result = _ssa(c, IR_REG_PTR);
             _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
@@ -1814,7 +1814,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 ops[nargs] = _op_imm_i64(0);
             }
             nargs++;
-            ops[nargs] = _op_imm_str("__rt_region_reset");
+            ops[nargs] = _op_imm_str("__region_reset");
             nargs++;
             ir_reg_t result = _ssa(c, IR_REG_I64);
             _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
@@ -1832,7 +1832,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 ops[nargs] = _op_imm_i64(0);
             }
             nargs++;
-            ops[nargs] = _op_imm_str("__rt_region_destroy");
+            ops[nargs] = _op_imm_str("__region_destroy");
             nargs++;
             _emit(c, IR_OPCODE_CALL, NULL, nargs, ops);
             return _ssa(c, IR_REG_NONE);
@@ -1851,7 +1851,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                     arg = arg->next;
                 }
             }
-            ops[nargs] = _op_imm_str("__rt_slab_create");
+            ops[nargs] = _op_imm_str("__slab_create");
             nargs++;
             ir_reg_t result = _ssa(c, IR_REG_I64);
             _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
@@ -1869,7 +1869,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 ops[nargs] = _op_imm_i64(0);
             }
             nargs++;
-            ops[nargs] = _op_imm_str("__rt_slab_alloc");
+            ops[nargs] = _op_imm_str("__slab_alloc");
             nargs++;
             ir_reg_t result = _ssa(c, IR_REG_PTR);
             _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
@@ -1889,7 +1889,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                     arg = arg->next;
                 }
             }
-            ops[nargs] = _op_imm_str("__rt_slab_free");
+            ops[nargs] = _op_imm_str("__slab_free");
             nargs++;
             ir_reg_t result = _ssa(c, IR_REG_I64);
             _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
@@ -1907,7 +1907,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 ops[nargs] = _op_imm_i64(0);
             }
             nargs++;
-            ops[nargs] = _op_imm_str("__rt_slab_destroy");
+            ops[nargs] = _op_imm_str("__slab_destroy");
             nargs++;
             _emit(c, IR_OPCODE_CALL, NULL, nargs, ops);
             return _ssa(c, IR_REG_NONE);

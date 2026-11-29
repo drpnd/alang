@@ -36,6 +36,11 @@ long __rt_print_str_ln(const char *s) {
     return 0;
 }
 
+/* __prefetch(ptr): prefetch cache line at address */
+void __prefetch(long addr) {
+    __builtin_prefetch((void *)addr, 0, 3);  /* read, all cache levels */
+}
+
 /* ===== 4-Tier Memory Model ===== */
 
 /* --- Tier 2: Region (bump allocator with reset) --- */
@@ -46,7 +51,7 @@ typedef struct {
     char *end;
 } region_t;
 
-long __rt_region_create(long size) {
+long __region_create(long size) {
     /* Allocate via mmap */
     region_t *r = (region_t *)mmap(0, size + sizeof(region_t),
         0x02 /* PROT_WRITE */ | 0x01 /* PROT_READ */,
@@ -59,7 +64,7 @@ long __rt_region_create(long size) {
     return (long)r;
 }
 
-long __rt_region_alloc(long region, long size) {
+long __region_alloc(long region, long size) {
     region_t *r = (region_t *)region;
     if (!r) return 0;
     /* Align to 8 bytes */
@@ -70,14 +75,14 @@ long __rt_region_alloc(long region, long size) {
     return result;
 }
 
-long __rt_region_reset(long region) {
+long __region_reset(long region) {
     region_t *r = (region_t *)region;
     if (!r) return 0;
     r->current = r->start; /* O(1) reset */
     return 0;
 }
 
-long __rt_region_destroy(long region) {
+long __region_destroy(long region) {
     region_t *r = (region_t *)region;
     if (!r) return 0;
     long total = r->end - r->start + sizeof(region_t);
@@ -94,7 +99,7 @@ typedef struct {
     char *base;
 } slab_t;
 
-long __rt_slab_create(long size, long count, long align) {
+long __slab_create(long size, long count, long align) {
     /* Align size */
     long aligned_size = (size + align - 1) & ~(align - 1);
     long total = aligned_size * count;
@@ -119,7 +124,7 @@ long __rt_slab_create(long size, long count, long align) {
     return (long)s;
 }
 
-long __rt_slab_alloc(long pool) {
+long __slab_alloc(long pool) {
     slab_t *s = (slab_t *)pool;
     if (!s || s->free_head == -1) return 0; /* no free slots */
     long idx = s->free_head;
@@ -128,7 +133,7 @@ long __rt_slab_alloc(long pool) {
     return (long)slot;
 }
 
-long __rt_slab_free(long pool, long ptr) {
+long __slab_free(long pool, long ptr) {
     slab_t *s = (slab_t *)pool;
     if (!s || ptr == 0) return 0;
     long idx = (ptr - (long)s->base) / s->slot_size;
@@ -138,7 +143,7 @@ long __rt_slab_free(long pool, long ptr) {
     return 0;
 }
 
-long __rt_slab_destroy(long pool) {
+long __slab_destroy(long pool) {
     slab_t *s = (slab_t *)pool;
     if (!s) return 0;
     long total = s->slot_size * s->capacity + sizeof(slab_t);
