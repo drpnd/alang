@@ -1751,6 +1751,168 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
+
+        /* Builtin: __prefetch(ptr) — prefetch cache line at address */
+        if (call->callee && strcmp(call->callee, "__prefetch") == 0) {
+            ir_operand_t ops[1];
+            if (call->exprs && call->exprs->head) {
+                ir_reg_t v = _expr(c, call->exprs->head);
+                ops[0] = _op_reg(v);
+            } else {
+                ops[0] = _op_imm_i64(0);
+            }
+            _emit(c, IR_OPCODE_PREFETCH, NULL, 1, ops);
+            return _ssa(c, IR_REG_NONE);
+        }
+
+        /* Builtin: __region_create(size) — create bump allocator region */
+        if (call->callee && strcmp(call->callee, "__region_create") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs && call->exprs->head) {
+                ir_reg_t v = _expr(c, call->exprs->head);
+                ops[nargs] = _op_reg(v);
+            } else {
+                ops[nargs] = _op_imm_i64(0);
+            }
+            nargs++;
+            ops[nargs] = _op_imm_str("__rt_region_create");
+            nargs++;
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
+            return result;
+        }
+
+        /* Builtin: __region_alloc(region, size) — bump-allocate from region */
+        if (call->callee && strcmp(call->callee, "__region_alloc") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("__rt_region_alloc");
+            nargs++;
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
+            return result;
+        }
+
+        /* Builtin: __region_reset(region) — reset region (O(1) free all) */
+        if (call->callee && strcmp(call->callee, "__region_reset") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs && call->exprs->head) {
+                ir_reg_t v = _expr(c, call->exprs->head);
+                ops[nargs] = _op_reg(v);
+            } else {
+                ops[nargs] = _op_imm_i64(0);
+            }
+            nargs++;
+            ops[nargs] = _op_imm_str("__rt_region_reset");
+            nargs++;
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
+            return result;
+        }
+
+        /* Builtin: __region_destroy(region) — free region memory */
+        if (call->callee && strcmp(call->callee, "__region_destroy") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs && call->exprs->head) {
+                ir_reg_t v = _expr(c, call->exprs->head);
+                ops[nargs] = _op_reg(v);
+            } else {
+                ops[nargs] = _op_imm_i64(0);
+            }
+            nargs++;
+            ops[nargs] = _op_imm_str("__rt_region_destroy");
+            nargs++;
+            _emit(c, IR_OPCODE_CALL, NULL, nargs, ops);
+            return _ssa(c, IR_REG_NONE);
+        }
+
+        /* Builtin: __slab_create(size, count, align) — create fixed-size pool */
+        if (call->callee && strcmp(call->callee, "__slab_create") == 0) {
+            ir_operand_t ops[4];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 3) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("__rt_slab_create");
+            nargs++;
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
+            return result;
+        }
+
+        /* Builtin: __slab_alloc(pool) — allocate from pool (O(1)) */
+        if (call->callee && strcmp(call->callee, "__slab_alloc") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs && call->exprs->head) {
+                ir_reg_t v = _expr(c, call->exprs->head);
+                ops[nargs] = _op_reg(v);
+            } else {
+                ops[nargs] = _op_imm_i64(0);
+            }
+            nargs++;
+            ops[nargs] = _op_imm_str("__rt_slab_alloc");
+            nargs++;
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
+            return result;
+        }
+
+        /* Builtin: __slab_free(pool, ptr) — return to pool (O(1)) */
+        if (call->callee && strcmp(call->callee, "__slab_free") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("__rt_slab_free");
+            nargs++;
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
+            return result;
+        }
+
+        /* Builtin: __slab_destroy(pool) — free pool memory */
+        if (call->callee && strcmp(call->callee, "__slab_destroy") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs && call->exprs->head) {
+                ir_reg_t v = _expr(c, call->exprs->head);
+                ops[nargs] = _op_reg(v);
+            } else {
+                ops[nargs] = _op_imm_i64(0);
+            }
+            nargs++;
+            ops[nargs] = _op_imm_str("__rt_slab_destroy");
+            nargs++;
+            _emit(c, IR_OPCODE_CALL, NULL, nargs, ops);
+            return _ssa(c, IR_REG_NONE);
+        }
+
         /* Builtin: __str_len(s) — return length of null-terminated string */
         if (call->callee && strcmp(call->callee, "__str_len") == 0) {
             ir_operand_t ops[2];

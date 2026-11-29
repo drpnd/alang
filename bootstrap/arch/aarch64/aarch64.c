@@ -1652,6 +1652,25 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             break;
         }
 
+    case IR_OPCODE_PREFETCH: {
+        /* PRFM PLDL1KEEP, [Xn]
+         * Prefetch for load into L1 cache.
+         * Encoding: 11111001 10100000 011000 00 Rn Rt(=31)
+         * = 0xF9800800 | (Rn << 5)
+         * Operand 0 = address register
+         */
+        if (inst->noperands >= 1 && inst->operands[0].type == IR_OPERAND_REG) {
+            int src = ssa_to_reg(ssa_id(inst->operands[0].u.reg.id));
+            if (src < 0) {
+                /* Spilled: load into X8 first */
+                spill_load(ssa_id(inst->operands[0].u.reg.id), 8);
+                src = 8;
+            }
+            /* PRFM PLDL1KEEP, [Xsrc] */
+            emit32(&ctx->tb, 0xF9800800u | ((src & 31) << 5));
+        }
+        break;
+    }
     case IR_OPCODE_SYSCALL: {
         /* __syscall(n, a0, a1, a2, a3, a4, a5)
          * On macOS aarch64: x16 = syscall number, x0-x5 = args, svc #0x80

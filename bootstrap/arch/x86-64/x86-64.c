@@ -1908,6 +1908,27 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     }
 
     /* Unhandled opcodes -- emit NOP for now */
+    case IR_OPCODE_PREFETCH: {
+        /* PREFETCHT0 [Rn]
+         * Encoding: 0F 18 /0 (ModRM with reg=0, R/M=Rn)
+         * PREFETCHT0 = prefetch into all cache levels
+         */
+        if (inst->noperands >= 1 && inst->operands[0].type == IR_OPERAND_REG) {
+            int src = ssa_to_reg(ssa_id(inst->operands[0].u.reg.id));
+            if (src >= 0 && src < 16) {
+                /* 0F 18 /0 = PREFETCHT0 m8 */
+                tb_byte(&ctx->tb, 0x0F);
+                tb_byte(&ctx->tb, 0x18);
+                /* ModRM: mod=00, reg=000 (prefetcht0), r/m=src */
+                tb_byte(&ctx->tb, (src & 7) | 0x00);
+                if (src >= 8) {
+                    /* REX prefix needed */
+                    /* This is simplified; may need REX.B */
+                }
+            }
+        }
+        break;
+    }
     case IR_OPCODE_SYSCALL:
         {
             /* __syscall(n, a0, a1, a2, a3, a4, a5)

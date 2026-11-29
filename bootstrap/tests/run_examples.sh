@@ -119,3 +119,5 @@ run_test "float_compare.al" 1
 run_test "array_test.al" 60
 run_test "error_handling.al" 0
 run_test "try_operator.al" 0
+run_test "test_prefetch.al" 0
+run_test "test_memory.al" 0
