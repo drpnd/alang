@@ -319,6 +319,8 @@ fn check_kw3(s: i64) (r: i64)
     if __str_eq(s, "use") == 1 { mut r = 21 }
     if __str_eq(s, "mod") == 1 { mut r = 22 }
     if __str_eq(s, "package") == 1 { mut r = 23 }
+    if __str_eq(s, "route") == 1 { mut r = 24 }
+    if __str_eq(s, "extend") == 1 { mut r = 25 }
 }
 
 fn check_keyword(s: i64) (r: i64)
@@ -698,6 +700,17 @@ fn emit_case(pattern: i64, bind_var: i64, body: i64) (r: i64)
 fn emit_closure(param_count: i64, params: i64, body: i64) (r: i64)
 {
     mut r = emit_node(27, param_count, params, body, 0)
+}
+
+let g_route_name: i64 = 0
+let g_route_count: i64 = 0
+
+// Register a route name
+fn route_add(name: i64) (r: i64)
+{
+    mut g_route_name = name
+    mut g_route_count = g_route_count + 1
+    mut r = 0
 }
 
 fn emit_func(name: i64, params: i64, rets: i64, body: i64) (r: i64)
@@ -1868,6 +1881,86 @@ fn print_line_num(n: i64) (r: i64)
     let len: i64 = 0
     mut len = 31 - pos
     mut r = sys_write(1, write_buf, len)
+    mut r = 0
+}
+
+// Parse: route Name { pattern => handler, ... }
+// Route declarations are parsed but codegen generates a dispatch function
+fn parse_route_decl() (r: i64)
+{
+    let route_name: i64 = 0
+    mut r = advance()
+    if cur_type() == 1 {
+        mut route_name = cur_val()
+        mut r = advance()
+    }
+    if is_op(123) == 1 {
+        mut r = advance()
+        while is_op(125) == 0 {
+            if cur_type() == 0 { mut r = 1 } else {
+                // Parse: pattern => handler
+                // Pattern: identifier or _ or "expr if cond"
+                // Skip pattern (everything until =>)
+                while is_op(61) == 0 {
+                    if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+                }
+                if is_op(61) == 1 {
+                    mut r = advance()
+                    if is_op(62) == 1 {
+                        mut r = advance()
+                    }
+                    // Skip handler (identifier or call)
+                    if cur_type() == 1 { mut r = advance() }
+                    // Skip optional call args
+                    if is_op(40) == 1 {
+                        mut r = advance()
+                        while is_op(41) == 0 {
+                            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+                        }
+                        if is_op(41) == 1 { mut r = advance() }
+                    }
+                }
+                if is_op(44) == 1 { mut r = advance() }
+            }
+        }
+        if is_op(125) == 1 { mut r = advance() }
+    }
+    // Register route name for codegen
+    mut r = route_add(route_name)
+    mut r = 0
+}
+
+// Parse: extend Name { pattern => handler, ... }
+fn parse_route_extend() (r: i64)
+{
+    mut r = advance()
+    if cur_type() == 1 {
+        mut r = advance()
+    }
+    if is_op(123) == 1 {
+        mut r = advance()
+        while is_op(125) == 0 {
+            if cur_type() == 0 { mut r = 1 } else {
+                while is_op(61) == 0 {
+                    if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+                }
+                if is_op(61) == 1 {
+                    mut r = advance()
+                    if is_op(62) == 1 { mut r = advance() }
+                    if cur_type() == 1 { mut r = advance() }
+                    if is_op(40) == 1 {
+                        mut r = advance()
+                        while is_op(41) == 0 {
+                            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+                        }
+                        if is_op(41) == 1 { mut r = advance() }
+                    }
+                }
+                if is_op(44) == 1 { mut r = advance() }
+            }
+        }
+        if is_op(125) == 1 { mut r = advance() }
+    }
     mut r = 0
 }
 
