@@ -321,6 +321,10 @@ fn check_kw3(s: i64) (r: i64)
     if __str_eq(s, "package") == 1 { mut r = 23 }
     if __str_eq(s, "route") == 1 { mut r = 24 }
     if __str_eq(s, "extend") == 1 { mut r = 25 }
+    if __str_eq(s, "pipeline") == 1 { mut r = 26 }
+    if __str_eq(s, "stage") == 1 { mut r = 27 }
+    if __str_eq(s, "advance") == 1 { mut r = 28 }
+    if __str_eq(s, "emit") == 1 { mut r = 29 }
 }
 
 fn check_keyword(s: i64) (r: i64)
@@ -1957,6 +1961,46 @@ fn parse_route_extend() (r: i64)
                     }
                 }
                 if is_op(44) == 1 { mut r = advance() }
+            }
+        }
+        if is_op(125) == 1 { mut r = advance() }
+    }
+    mut r = 0
+}
+
+// Parse: pipeline stepping(N) { stage K: ... } or pipeline fifo { ... }
+fn parse_pipeline_decl() (r: i64)
+{
+    mut r = advance()
+    // Check for 'stepping' or 'fifo'
+    if cur_type() == 1 { mut r = advance() }
+    // stepping(N) - parse the count
+    if is_op(40) == 1 {
+        mut r = advance()
+        while is_op(41) == 0 {
+            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+        }
+        if is_op(41) == 1 { mut r = advance() }
+    }
+    // Parse body { ... }
+    if is_op(123) == 1 {
+        mut r = advance()
+        while is_op(125) == 0 {
+            if cur_type() == 0 { mut r = 1 } else {
+                // Skip 'region' keyword if present
+                if is_kw(0) == 1 { mut r = advance() }
+                if cur_type() == 1 { mut r = advance() }
+                // Parse block contents
+                if is_op(123) == 1 {
+                    mut r = advance()
+                    while is_op(125) == 0 {
+                        if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+                    }
+                    if is_op(125) == 1 { mut r = advance() }
+                }
+                if is_op(125) == 0 {
+                    if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+                }
             }
         }
         if is_op(125) == 1 { mut r = advance() }
