@@ -709,11 +709,28 @@ fn emit_closure(param_count: i64, params: i64, body: i64) (r: i64)
 let g_route_name: i64 = 0
 let g_route_count: i64 = 0
 
+// Route arm storage
+let g_route_arm_cond: i64 = 0
+let g_route_arm_handler: i64 = 0
+let g_route_arm_count: i64 = 0
+
 // Register a route name
 fn route_add(name: i64) (r: i64)
 {
     mut g_route_name = name
     mut g_route_count = g_route_count + 1
+    mut g_route_arm_cond = malloc(64 * 8)
+    mut g_route_arm_handler = malloc(64 * 8)
+    mut g_route_arm_count = 0
+    mut r = 0
+}
+
+// Store a route arm
+fn route_arm_add(cond_node: i64, handler_name: i64) (r: i64)
+{
+    __mem_store(g_route_arm_cond + g_route_arm_count * 8, cond_node)
+    __mem_store(g_route_arm_handler + g_route_arm_count * 8, handler_name)
+    mut g_route_arm_count = g_route_arm_count + 1
     mut r = 0
 }
 
@@ -1893,44 +1910,67 @@ fn print_line_num(n: i64) (r: i64)
 fn parse_route_decl() (r: i64)
 {
     let route_name: i64 = 0
+    let bind_var: i64 = 0
+    let cond_node: i64 = 0
+    let handler_name: i64 = 0
+    let is_default: i64 = 0
     mut r = advance()
     if cur_type() == 1 {
         mut route_name = cur_val()
         mut r = advance()
     }
-    if is_op(123) == 1 {
-        mut r = advance()
-        while is_op(125) == 0 {
-            if cur_type() == 0 { mut r = 1 } else {
-                // Parse: pattern => handler
-                // Pattern: identifier or _ or "expr if cond"
-                // Skip pattern (everything until =>)
-                while is_op(61) == 0 {
+    mut r = route_add(route_name)
+    if is_op(123) == 1 { mut r = advance() }
+    while is_op(125) == 0 {
+        if cur_type() == 0 {
+            mut r = 1
+        } else {
+            mut is_default = 0
+            mut cond_node = 0
+            mut bind_var = 0
+            if is_op(95) == 1 {
+                mut is_default = 1
+                mut r = advance()
+            } else {
+                if cur_type() == 1 {
+                    mut bind_var = cur_val()
+                    mut r = advance()
+                    if is_kw(4) == 1 {
+                        mut r = advance()
+                        mut cond_node = parse_expr()
+                    } else {
+                        mut cond_node = emit_ident(bind_var)
+                        mut bind_var = 0
+                    }
+                } else {
+                    mut cond_node = parse_expr()
+                }
+            }
+            if is_op(61) == 1 {
+                mut r = advance()
+                if is_op(62) == 1 { mut r = advance() }
+            }
+            mut handler_name = 0
+            if cur_type() == 1 {
+                mut handler_name = cur_val()
+                mut r = advance()
+            }
+            if is_op(40) == 1 {
+                mut r = advance()
+                while is_op(41) == 0 {
                     if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
                 }
-                if is_op(61) == 1 {
-                    mut r = advance()
-                    if is_op(62) == 1 {
-                        mut r = advance()
-                    }
-                    // Skip handler (identifier or call)
-                    if cur_type() == 1 { mut r = advance() }
-                    // Skip optional call args
-                    if is_op(40) == 1 {
-                        mut r = advance()
-                        while is_op(41) == 0 {
-                            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-                        }
-                        if is_op(41) == 1 { mut r = advance() }
-                    }
-                }
-                if is_op(44) == 1 { mut r = advance() }
+                if is_op(41) == 1 { mut r = advance() }
             }
+            if is_default == 1 {
+                mut r = route_arm_add(0, handler_name)
+            } else {
+                mut r = route_arm_add(cond_node, handler_name)
+            }
+            if is_op(44) == 1 { mut r = advance() }
         }
-        if is_op(125) == 1 { mut r = advance() }
     }
-    // Register route name for codegen
-    mut r = route_add(route_name)
+    if is_op(125) == 1 { mut r = advance() }
     mut r = 0
 }
 
