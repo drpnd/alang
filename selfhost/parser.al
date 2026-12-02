@@ -2089,7 +2089,19 @@ fn parse_program() (r: i64)
                                                     if is_kw(23) == 1 {
                                                         mut r = parse_package()
                                                     } else {
-                                                        mut r = advance()
+                                                        if is_kw(24) == 1 {
+                                                            mut r = parse_route_decl()
+                                                        } else {
+                                                            if is_kw(25) == 1 {
+                                                                mut r = parse_route_extend()
+                                                            } else {
+                                                                if is_kw(26) == 1 {
+                                                                    mut r = parse_pipeline_decl()
+                                                                } else {
+                                                                    mut r = advance()
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
