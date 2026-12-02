@@ -7629,57 +7629,62 @@ fn gen_route_dispatch_native() (r: i64)
             mut ca = ast_field(cond_node, g_ast_a)
             mut cb = ast_field(cond_node, g_ast_b)
             if ck == 5 {
-                if cv == 15677 {
-                    // Condition is: bind_var == literal
-                    // Load pkt from [x29, -8] (offset 0, known)
-                    mut r = gen_ldur(0, 29, 0 - 8)
-                    mut r = gen_push()
-                    // Evaluate right side (should be literal)
-                    mut bk = ast_field(cb, g_ast_kind)
-                    mut bv = ast_field(cb, g_ast_val)
-                    if bk == 1 {
-                        mut r = gen_movz(0, bv & 65535)
-                        if (bv >> 16) >= 1 {
-                            mut r = gen_movk(0, (bv >> 16) & 65535, 16)
-                        }
-                    } else {
-                        mut r = gen_movz(0, 0)
+                // Comparison binop: bind_var OP literal
+                mut r = gen_ldur(0, 29, 0 - 8)
+                mut r = gen_push()
+                mut bk = ast_field(cb, g_ast_kind)
+                mut bv = ast_field(cb, g_ast_val)
+                if bk == 1 {
+                    mut r = gen_movz(0, bv & 65535)
+                    if (bv >> 16) >= 1 {
+                        mut r = gen_movk(0, (bv >> 16) & 65535, 16)
                     }
-                    mut r = gen_pop_x1()
-                    mut r = gen_cmp(1, 0)
-                    mut r = gen_cmp_eq2()
-                    // If false (0), skip to next arm
-                    mut r = gen_movz(2, 0)
-                    mut r = gen_cmp(0, 2)
-                    mut skip_pos = g_code_pos
-                    mut r = gen_bcond(0, 0)
-                    // Call handler
-                    mut r = gen_ldur(0, 29, 0 - 8)
-                    mut r = gen_push()
-                    mut r = gen_pop_args(1)
-                    mut r = gen_caller_save()
-                    mut g_call_name = __mem_load(g_route_arm_handler + i * 8)
-                    mut r = gen_extern_call()
-                    mut r = gen_call_finish()
-                    __mem_store(done_patches + patch_count * 8, g_code_pos)
-                    mut patch_count = patch_count + 1
-                    mut r = gen_b(0)
-                    mut r = patch_bcond(skip_pos, g_code_pos - skip_pos)
                 } else {
-                    // Non-== binop: fall back to unconditional
-                    mut r = gen_ldur(0, 29, 0 - 8)
-                    mut r = gen_push()
-                    mut r = gen_pop_args(1)
-                    mut r = gen_caller_save()
-                    mut g_call_name = __mem_load(g_route_arm_handler + i * 8)
-                    mut r = gen_extern_call()
-                    mut r = gen_call_finish()
-                    __mem_store(done_patches + patch_count * 8, g_code_pos)
-                    mut patch_count = patch_count + 1
-                    mut r = gen_b(0)
+                    mut r = gen_movz(0, 0)
                 }
+                mut r = gen_pop_x1()
+                mut r = gen_cmp(1, 0)
+                if cv == 15677 {
+                    mut r = gen_cmp_eq2()
+                } else {
+                    if cv == 8645 {
+                        mut r = gen_cmp_ne()
+                    } else {
+                        if cv == 60 {
+                            mut r = gen_cmp_lt()
+                        } else {
+                            if cv == 62 {
+                                mut r = gen_cmp_gt()
+                            } else {
+                                if cv == 15485 {
+                                    mut r = gen_cmp_le()
+                                } else {
+                                    if cv == 15997 {
+                                        mut r = gen_cmp_ge()
+                                    } else {
+                                        mut r = gen_cmp_eq2()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                mut r = gen_movz(2, 0)
+                mut r = gen_cmp(0, 2)
+                mut skip_pos = g_code_pos
+                mut r = gen_bcond(0, 0)
+                mut r = gen_ldur(0, 29, 0 - 8)
+                mut r = gen_push()
+                mut r = gen_pop_args(1)
+                mut r = gen_caller_save()
+                mut g_call_name = __mem_load(g_route_arm_handler + i * 8)
+                mut r = gen_extern_call()
+                mut r = gen_call_finish()
+                __mem_store(done_patches + patch_count * 8, g_code_pos)
+                mut patch_count = patch_count + 1
+                mut r = gen_b(0)
+                mut r = patch_bcond(skip_pos, g_code_pos - skip_pos)
             } else {
-                // Non-binop condition: fall back to unconditional
                 mut r = gen_ldur(0, 29, 0 - 8)
                 mut r = gen_push()
                 mut r = gen_pop_args(1)
