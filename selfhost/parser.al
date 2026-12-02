@@ -2071,69 +2071,57 @@ fn parse_pipeline_decl() (r: i64)
 
 fn parse_program() (r: i64)
 {
-    let kw: i64 = 0
+    let handled: i64 = 0
     while cur_type() != 0 {
-        if is_kw(20) == 1 { mut r = advance() }
-        if is_kw(21) == 1 {
-            mut r = parse_import()
-        } else {
-            if is_kw(14) == 1 {
-                mut r = parse_extern_decl()
-            } else {
-                if is_kw(1) == 1 {
-                    mut r = parse_fn()
-                } else {
-                    if is_kw(16) == 1 {
-                        mut r = parse_fn()
-                    } else {
-                        if is_kw(2) == 1 {
-                            mut r = parse_glob_decl()
-                        } else {
-                            if is_kw(3) == 1 {
-                                mut r = parse_glob_decl()
-                            } else {
-                                if is_kw(12) == 1 {
-                                    mut r = parse_struct_decl()
-                                } else {
-                                    if is_kw(13) == 1 {
-                                        mut r = parse_enum_decl()
-                                    } else {
-                                        if is_kw(15) == 1 {
-                                            mut r = parse_graph()
-                                        } else {
-                                            if is_kw(19) == 1 {
-                                                mut r = parse_import()
-                                            } else {
-                                                if is_kw(22) == 1 {
-                                                    mut r = parse_mod()
-                                                } else {
-                                                    if is_kw(23) == 1 {
-                                                        mut r = parse_package()
-                                                    } else {
-                                                        if is_kw(24) == 1 {
-                                                            mut r = parse_route_decl()
-                                                        } else {
-                                                            if is_kw(25) == 1 {
-                                                                mut r = parse_route_extend()
-                                                            } else {
-                                                                if is_kw(26) == 1 {
-                                                                    mut r = parse_pipeline_decl()
-                                                                } else {
-                                                                    mut r = advance()
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        mut handled = 0
+        if is_kw(20) == 1 { mut r = advance() mut handled = 1 }
+        if handled == 0 {
+            if is_kw(21) == 1 { mut r = parse_import() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(14) == 1 { mut r = parse_extern_decl() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(1) == 1 { mut r = parse_fn() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(16) == 1 { mut r = parse_fn() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(2) == 1 { mut r = parse_glob_decl() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(3) == 1 { mut r = parse_glob_decl() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(12) == 1 { mut r = parse_struct_decl() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(13) == 1 { mut r = parse_enum_decl() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(15) == 1 { mut r = parse_graph() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(19) == 1 { mut r = parse_import() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(22) == 1 { mut r = parse_mod() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(23) == 1 { mut r = parse_package() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(24) == 1 { mut r = parse_route_decl() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(25) == 1 { mut r = parse_route_extend() mut handled = 1 }
+        }
+        if handled == 0 {
+            if is_kw(26) == 1 { mut r = parse_pipeline_decl() mut handled = 1 }
+        }
+        if handled == 0 {
+            mut r = advance()
         }
     }
 }
