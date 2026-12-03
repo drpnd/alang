@@ -1921,13 +1921,60 @@ fn print_line_num(n: i64) (r: i64)
 
 // Parse: route Name { pattern => handler, ... }
 // Route declarations are parsed but codegen generates a dispatch function
-fn parse_route_decl() (r: i64)
+fn parse_route_arm() (r: i64)
 {
-    let route_name: i64 = 0
     let bind_var: i64 = 0
     let cond_node: i64 = 0
     let handler_name: i64 = 0
     let is_default: i64 = 0
+    mut is_default = 0
+    mut cond_node = 0
+    mut bind_var = 0
+    if is_op(95) == 1 {
+        mut is_default = 1
+        mut r = advance()
+    } else {
+        if cur_type() == 1 {
+            mut bind_var = cur_val()
+            mut r = route_set_bind_var(bind_var)
+            mut r = advance()
+            if is_kw(4) == 1 {
+                mut r = advance()
+                mut cond_node = parse_expr()
+            } else {
+                mut cond_node = emit_ident(bind_var)
+            }
+        } else {
+            mut cond_node = parse_expr()
+        }
+    }
+    if is_op(15742) == 1 {
+        mut r = advance()
+    }
+    mut handler_name = 0
+    if cur_type() == 1 {
+        mut handler_name = cur_val()
+        mut r = advance()
+    }
+    if is_op(40) == 1 {
+        mut r = advance()
+        while is_op(41) == 0 {
+            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+        }
+        if is_op(41) == 1 { mut r = advance() }
+    }
+    if is_default == 1 {
+        mut r = route_arm_add(0, handler_name)
+    } else {
+        mut r = route_arm_add(cond_node, handler_name)
+    }
+    if is_op(44) == 1 { mut r = advance() }
+    mut r = 0
+}
+
+fn parse_route_decl() (r: i64)
+{
+    let route_name: i64 = 0
     mut r = advance()
     if cur_type() == 1 {
         mut route_name = cur_val()
@@ -1939,54 +1986,10 @@ fn parse_route_decl() (r: i64)
         if cur_type() == 0 {
             mut r = 1
         } else {
-            mut is_default = 0
-            mut cond_node = 0
-            mut bind_var = 0
-            if is_op(95) == 1 {
-                mut is_default = 1
-                mut r = advance()
-            } else {
-                if cur_type() == 1 {
-                    mut bind_var = cur_val()
-                    mut r = route_set_bind_var(bind_var)
-                    mut r = advance()
-                    if is_kw(4) == 1 {
-                        mut r = advance()
-                        mut cond_node = parse_expr()
-                    } else {
-                        mut cond_node = emit_ident(bind_var)
-                        mut bind_var = 0
-                    }
-                } else {
-                    mut cond_node = parse_expr()
-                }
-            }
-            if is_op(15742) == 1 {
-                mut r = advance()
-            }
-            mut handler_name = 0
-            if cur_type() == 1 {
-                mut handler_name = cur_val()
-                mut r = advance()
-            }
-            if is_op(40) == 1 {
-                mut r = advance()
-                while is_op(41) == 0 {
-                    if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-                }
-                if is_op(41) == 1 { mut r = advance() }
-            }
-            if is_default == 1 {
-                mut r = route_arm_add(0, handler_name)
-            } else {
-                mut r = route_arm_add(cond_node, handler_name)
-            }
-            if is_op(44) == 1 { mut r = advance() }
+            mut r = parse_route_arm()
         }
     }
     if is_op(125) == 1 { mut r = advance() }
-    // Save route data for codegen phase (deferred code generation)
-    // Save route state for codegen phase
     __mem_store(g_route_state + 32, g_route_name)
     __mem_store(g_route_state + 40, __mem_load(g_route_state + 0))
     __mem_store(g_route_state + 48, __mem_load(g_route_state + 8))
@@ -1995,7 +1998,6 @@ fn parse_route_decl() (r: i64)
     mut r = 0
 }
 
-// Parse: extend Name { pattern => handler, ... }
 fn parse_route_extend() (r: i64)
 {
     mut r = advance()
