@@ -708,45 +708,43 @@ fn emit_closure(param_count: i64, params: i64, body: i64) (r: i64)
 
 let g_route_name: i64 = 0
 let g_route_count: i64 = 0
+let g_route_state: i64 = 0
 
 // Route arm storage
-let g_route_arm_cond: i64 = 0
-let g_route_arm_handler: i64 = 0
-let g_route_bind_var: i64 = 0
-let g_route_arm_count: i64 = 0
 
 // Multi-route storage for codegen phase
-let g_route_names: i64 = 0
-let g_route_arm_conds: i64 = 0
-let g_route_arm_handlers: i64 = 0
-let g_route_bind_vars: i64 = 0
-let g_route_arm_counts: i64 = 0
-let g_route_saved_handlers: i64 = 0
-let g_route_cur_handler: i64 = 0
 
 // Register a route name
 fn route_add(name: i64) (r: i64)
 {
     mut g_route_name = name
     mut g_route_count = g_route_count + 1
-    mut g_route_arm_cond = malloc(64 * 8)
-    mut g_route_arm_handler = malloc(64 * 8)
-    mut g_route_arm_count = 0
+    mut g_route_state = malloc(16 * 8)
+    __mem_store(g_route_state + 0, malloc(64 * 8))
+    __mem_store(g_route_state + 8, malloc(64 * 8))
+    __mem_store(g_route_state + 16, 0)
+    __mem_store(g_route_state + 24, 0)
     mut r = 0
 }
 
 fn route_set_bind_var(name: i64) (r: i64)
 {
-    mut g_route_bind_var = name
+    __mem_store(g_route_state + 16, name)
     mut r = 0
 }
 
 // Store a route arm
 fn route_arm_add(cond_node: i64, handler_name: i64) (r: i64)
 {
-    __mem_store(g_route_arm_cond + g_route_arm_count * 8, cond_node)
-    __mem_store(g_route_arm_handler + g_route_arm_count * 8, handler_name)
-    mut g_route_arm_count = g_route_arm_count + 1
+    let arm_count: i64 = 0
+    let arm_cond: i64 = 0
+    let arm_handler: i64 = 0
+    mut arm_cond = __mem_load(g_route_state + 0)
+    mut arm_handler = __mem_load(g_route_state + 8)
+    mut arm_count = __mem_load(g_route_state + 24)
+    __mem_store(arm_cond + arm_count * 8, cond_node)
+    __mem_store(arm_handler + arm_count * 8, handler_name)
+    __mem_store(g_route_state + 24, arm_count + 1)
     mut r = 0
 }
 
@@ -1988,11 +1986,12 @@ fn parse_route_decl() (r: i64)
     }
     if is_op(125) == 1 { mut r = advance() }
     // Save route data for codegen phase (deferred code generation)
-    __mem_store(g_route_names + (g_route_count - 1) * 8, g_route_name)
-    __mem_store(g_route_arm_conds + (g_route_count - 1) * 8, g_route_arm_cond)
-    __mem_store(g_route_arm_handlers + (g_route_count - 1) * 8, g_route_arm_handler)
-    __mem_store(g_route_bind_vars + (g_route_count - 1) * 8, g_route_bind_var)
-    __mem_store(g_route_arm_counts + (g_route_count - 1) * 8, g_route_arm_count)
+    // Save route state for codegen phase
+    __mem_store(g_route_state + 32, g_route_name)
+    __mem_store(g_route_state + 40, __mem_load(g_route_state + 0))
+    __mem_store(g_route_state + 48, __mem_load(g_route_state + 8))
+    __mem_store(g_route_state + 56, __mem_load(g_route_state + 16))
+    __mem_store(g_route_state + 64, __mem_load(g_route_state + 24))
     mut r = 0
 }
 
@@ -7579,8 +7578,8 @@ fn gen_route_dispatch_native() (r: i64)
     mut g_var_count = 0
     mut g_stack_depth = 0
     mut r = gen_prologue()
-    if g_route_bind_var >= 1 {
-        mut r = var_add(g_route_bind_var, 0)
+    if __mem_load(g_route_state + 16) >= 1 {
+        mut r = var_add(__mem_load(g_route_state + 16), 0)
         mut r = gen_stur(0, 29, 0 - 8)
     }
     mut i = 0
@@ -7591,8 +7590,8 @@ fn gen_route_dispatch_native() (r: i64)
     let bk: i64 = 0
     let bv: i64 = 0
     let is_default_arm: i64 = 0
-    while i < g_route_arm_count {
-        mut cond_node = __mem_load(g_route_arm_cond + i * 8)
+    while i < __mem_load(g_route_state + 24) {
+        mut cond_node = __mem_load(__mem_load(g_route_state + 0) + i * 8)
         mut is_default_arm = 0
         if cond_node < 1 {
             mut is_default_arm = 1
@@ -7603,7 +7602,7 @@ fn gen_route_dispatch_native() (r: i64)
             mut r = gen_push()
             mut r = gen_pop_args(1)
             mut r = gen_caller_save()
-            mut g_call_name = __mem_load(g_route_arm_handler + i * 8)
+            mut g_call_name = __mem_load(__mem_load(g_route_state + 8) + i * 8)
             mut r = gen_extern_call()
             mut r = gen_call_finish()
             __mem_store(done_patches + patch_count * 8, g_code_pos)
@@ -7665,7 +7664,7 @@ fn gen_route_dispatch_native() (r: i64)
                 mut r = gen_push()
                 mut r = gen_pop_args(1)
                 mut r = gen_caller_save()
-                mut g_call_name = __mem_load(g_route_arm_handler + i * 8)
+                mut g_call_name = __mem_load(__mem_load(g_route_state + 8) + i * 8)
                 mut r = gen_extern_call()
                 mut r = gen_call_finish()
                 __mem_store(done_patches + patch_count * 8, g_code_pos)
@@ -7677,7 +7676,7 @@ fn gen_route_dispatch_native() (r: i64)
                 mut r = gen_push()
                 mut r = gen_pop_args(1)
                 mut r = gen_caller_save()
-                mut g_call_name = __mem_load(g_route_arm_handler + i * 8)
+                mut g_call_name = __mem_load(__mem_load(g_route_state + 8) + i * 8)
                 mut r = gen_extern_call()
                 mut r = gen_call_finish()
                 __mem_store(done_patches + patch_count * 8, g_code_pos)
@@ -8710,11 +8709,13 @@ fn gen_all_routes() (r: i64)
     let i: i64 = 0
     mut i = 0
     while i < g_route_count {
-        mut g_route_name = __mem_load(g_route_names + i * 8)
-        mut g_route_arm_cond = __mem_load(g_route_arm_conds + i * 8)
-        mut g_route_arm_handler = __mem_load(g_route_arm_handlers + i * 8)
-        mut g_route_bind_var = __mem_load(g_route_bind_vars + i * 8)
-        mut g_route_arm_count = __mem_load(g_route_arm_counts + i * 8)
+        let base: i64 = 0
+        mut base = i * 40
+        mut g_route_name = __mem_load(g_route_state + base + 32)
+        __mem_store(g_route_state + 0, __mem_load(g_route_state + base + 40))
+        __mem_store(g_route_state + 8, __mem_load(g_route_state + base + 48))
+        __mem_store(g_route_state + 16, __mem_load(g_route_state + base + 56))
+        __mem_store(g_route_state + 24, __mem_load(g_route_state + base + 64))
         mut r = gen_route_dispatch_native()
         mut i = i + 1
     }
@@ -9557,12 +9558,7 @@ fn init_parser1() (r: i64)
     mut g_graph_src_uris = malloc(256)
     mut g_graph_sink_uris = malloc(256)
     mut g_graph_block_starts = malloc(256)
-    mut g_route_names = malloc(1024)
-    mut g_route_arm_conds = malloc(1024)
-    mut g_route_arm_handlers = malloc(1024)
-    mut g_route_bind_vars = malloc(1024)
-    mut g_route_arm_counts = malloc(1024)
-    mut g_route_saved_handlers = malloc(1024)
+    mut g_route_state = malloc(1024)
     mut r = 0
 }
 
