@@ -147,3 +147,194 @@ fn println_int(n: i64) (r: i64) {
 fn println_concat(s1: i64, s2: i64) (r: i64) {
     mut r = __print_str_ln(__str_cat(s1, s2))
 }
+
+
+// === Extended Array Utilities ===
+
+// arr_min(arr, n): minimum element in array
+fn arr_min(arr: i64, n: i64) (r: i64) {
+    mut r = arr[0]
+    let i = 1
+    while i < n {
+        let v = arr[i]
+        if v < r { mut r = v }
+        mut i = i + 1
+    }
+}
+
+// arr_swap(arr, i, j): swap elements at indices i and j
+fn arr_swap(arr: i64, i: i64, j: i64) (r: i64) {
+    let tmp = arr[i]
+    mut arr[i] = arr[j]
+    mut arr[j] = tmp
+    mut r = 0
+}
+
+// arr_reverse(arr, n): reverse array in place
+fn arr_reverse(arr: i64, n: i64) (r: i64) {
+    let i = 0
+    let j = n - 1
+    while i < j {
+        let tmp = arr[i]
+        mut arr[i] = arr[j]
+        mut arr[j] = tmp
+        mut i = i + 1
+        mut j = j - 1
+    }
+    mut r = 0
+}
+
+// arr_contains(arr, n, val): check if val is in array
+fn arr_contains(arr: i64, n: i64, val: i64) (r: i64) {
+    mut r = 0
+    let i = 0
+    while i < n {
+        if arr[i] == val { mut r = 1 }
+        mut i = i + 1
+    }
+}
+
+// arr_index(arr, n, val): find index of val, -1 if not found
+fn arr_index(arr: i64, n: i64, val: i64) (r: i64) {
+    mut r = 0 - 1
+    let i = 0
+    while i < n {
+        if arr[i] == val { mut r = i }
+        mut i = i + 1
+    }
+}
+
+// bubble_sort(arr, n): sort array in ascending order
+fn bubble_sort(arr: i64, n: i64) (r: i64) {
+    let i = 0
+    while i < n - 1 {
+        let j = 0
+        while j < n - 1 - i {
+            if arr[j] > arr[j + 1] {
+                let tmp = arr[j]
+                mut arr[j] = arr[j + 1]
+                mut arr[j + 1] = tmp
+            }
+            mut j = j + 1
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// binary_search(arr, n, val): binary search, returns index or -1
+fn binary_search(arr: i64, n: i64, val: i64) (r: i64) {
+    let lo = 0
+    let hi = n - 1
+    mut r = 0 - 1
+    while lo <= hi {
+        let mid = (lo + hi) / 2
+        if arr[mid] == val {
+            mut r = mid
+            mut lo = hi + 1
+        } else {
+            if arr[mid] < val {
+                mut lo = mid + 1
+            } else {
+                mut hi = mid - 1
+            }
+        }
+    }
+}
+
+// === Extended String Utilities ===
+
+// str_contains(haystack, needle): check if needle is in haystack
+fn str_contains(haystack: i64, needle: i64) (r: i64) {
+    let hl = strlen(haystack)
+    let nl = strlen(needle)
+    mut r = 0
+    if nl == 0 { mut r = 1 } else {
+        if nl > hl { mut r = 0 } else {
+            let i = 0
+            let found = 0
+            while i <= hl - nl {
+                if found == 0 {
+                    let j = 0
+                    let match_ok = 1
+                    while j < nl {
+                        if __byte_load(haystack, i + j) != __byte_load(needle, j) {
+                            mut match_ok = 0
+                        }
+                        mut j = j + 1
+                    }
+                    if match_ok == 1 {
+                        mut found = 1
+                        mut r = 1
+                    }
+                }
+                mut i = i + 1
+            }
+        }
+    }
+}
+
+// str_starts_with(s, prefix): check if s starts with prefix
+fn str_starts_with(s: i64, prefix: i64) (r: i64) {
+    let sl = strlen(s)
+    let pl = strlen(prefix)
+    mut r = 1
+    if pl > sl { mut r = 0 } else {
+        let i = 0
+        while i < pl {
+            if __byte_load(s, i) != __byte_load(prefix, i) { mut r = 0 }
+            mut i = i + 1
+        }
+    }
+}
+
+// str_ends_with(s, suffix): check if s ends with suffix
+fn str_ends_with(s: i64, suffix: i64) (r: i64) {
+    let sl = strlen(s)
+    let fl = strlen(suffix)
+    mut r = 1
+    if fl > sl { mut r = 0 } else {
+        let i = 0
+        while i < fl {
+            if __byte_load(s, sl - fl + i) != __byte_load(suffix, i) { mut r = 0 }
+            mut i = i + 1
+        }
+    }
+}
+
+// === Math Utilities ===
+
+// clamp(val, lo, hi): clamp value to range [lo, hi]
+fn clamp(val: i64, lo: i64, hi: i64) (r: i64) {
+    if val < lo { mut r = lo } else {
+        if val > hi { mut r = hi } else { mut r = val }
+    }
+}
+
+// lerp(a, b, t): linear interpolation (integer)
+fn lerp(a: i64, b: i64, t: i64) (r: i64) {
+    mut r = a + (b - a) * t / 100
+}
+
+// factorial(n): n! (iterative)
+fn factorial(n: i64) (r: i64) {
+    mut r = 1
+    let i = 2
+    while i <= n {
+        mut r = r * i
+        mut i = i + 1
+    }
+}
+
+// isqrt(n): integer square root (Newton's method)
+fn isqrt(n: i64) (r: i64) {
+    if n < 2 { mut r = n } else {
+        let x = n
+        let y = (x + 1) / 2
+        while y < x {
+            mut x = y
+            mut y = (x + n / x) / 2
+        }
+        mut r = x
+    }
+}
