@@ -8477,27 +8477,27 @@ fn gen_route_dispatch_native() (r: i64)
             mut patch_count = patch_count + 1
             mut r = gen_b(0)
         } else {
-            __mem_store(g_route_state + 72, __mem_load(g_ast_kind + cond_node * 8))
-            __mem_store(g_route_state + 80, __mem_load(g_ast_val + cond_node * 8))
-            if __mem_load(g_route_state + 72) == 5 {
+            __mem_store(g_route_state + 500, __mem_load(g_ast_kind + cond_node * 8))
+            __mem_store(g_route_state + 508, __mem_load(g_ast_val + cond_node * 8))
+            if __mem_load(g_route_state + 500) == 5 {
                 mut r = gen_ldur(0, 29, 0 - 8)
                 mut r = gen_push()
-                __mem_store(g_route_state + 100, __mem_load(g_ast_b + cond_node * 8))
-                __mem_store(g_route_state + 88, __mem_load(g_ast_val + __mem_load(g_route_state + 100) * 8))
-                if __mem_load(g_ast_kind + __mem_load(g_route_state + 100) * 8) == 1 {
-                    mut r = gen_movz(0, __mem_load(g_route_state + 88) & 65535)
+                __mem_store(g_route_state + 532, __mem_load(g_ast_b + cond_node * 8))
+                __mem_store(g_route_state + 516, __mem_load(g_ast_val + __mem_load(g_route_state + 532) * 8))
+                if __mem_load(g_ast_kind + __mem_load(g_route_state + 532) * 8) == 1 {
+                    mut r = gen_movz(0, __mem_load(g_route_state + 516) & 65535)
                 }
                 mut r = gen_pop_x1()
                 mut r = gen_cmp(1, 0)
                 mut r = gen_cmp_eq2()
-                if __mem_load(g_route_state + 80) == 8645 { mut r = gen_cmp_ne() }
-                if __mem_load(g_route_state + 80) == 60 { mut r = gen_cmp_lt() }
-                if __mem_load(g_route_state + 80) == 62 { mut r = gen_cmp_gt() }
-                if __mem_load(g_route_state + 80) == 15485 { mut r = gen_cmp_le() }
-                if __mem_load(g_route_state + 80) == 15997 { mut r = gen_cmp_ge() }
+                if __mem_load(g_route_state + 508) == 8645 { mut r = gen_cmp_ne() }
+                if __mem_load(g_route_state + 508) == 60 { mut r = gen_cmp_lt() }
+                if __mem_load(g_route_state + 508) == 62 { mut r = gen_cmp_gt() }
+                if __mem_load(g_route_state + 508) == 15485 { mut r = gen_cmp_le() }
+                if __mem_load(g_route_state + 508) == 15997 { mut r = gen_cmp_ge() }
                 mut r = gen_movz(2, 0)
                 mut r = gen_cmp(0, 2)
-                __mem_store(g_route_state + 96, g_code_pos)
+                __mem_store(g_route_state + 524, g_code_pos)
                 mut r = gen_bcond(0, 0)
                 mut r = gen_ldur(0, 29, 0 - 8)
                 mut r = gen_push()
@@ -8509,7 +8509,7 @@ fn gen_route_dispatch_native() (r: i64)
                 __mem_store(done_patches + patch_count * 8, g_code_pos)
                 mut patch_count = patch_count + 1
                 mut r = gen_b(0)
-                mut r = patch_bcond(__mem_load(g_route_state + 96), g_code_pos - __mem_load(g_route_state + 96))
+                mut r = patch_bcond(__mem_load(g_route_state + 524), g_code_pos - __mem_load(g_route_state + 524))
             } else {
                 mut r = gen_ldur(0, 29, 0 - 8)
                 mut r = gen_push()
@@ -9379,7 +9379,6 @@ fn route_add(name: i64) (r: i64)
 {
     mut g_route_name = name
     mut g_route_count = g_route_count + 1
-    mut g_route_state = malloc(128)
     __mem_store(g_route_state + 0, malloc(512))
     __mem_store(g_route_state + 8, malloc(512))
     __mem_store(g_route_state + 24, 0)
