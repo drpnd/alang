@@ -1972,6 +1972,57 @@ fn parse_route_arm() (r: i64)
     mut r = 0
 }
 
+fn parse_route_arm() (r: i64)
+{
+    let bind_var: i64 = 0
+    let cond_node: i64 = 0
+    let handler_name: i64 = 0
+    let is_default: i64 = 0
+    mut is_default = 0
+    mut cond_node = 0
+    mut bind_var = 0
+    if is_op(95) == 1 {
+        mut is_default = 1
+        mut r = advance()
+    } else {
+        if cur_type() == 1 {
+            mut bind_var = cur_val()
+            mut r = route_set_bind_var(bind_var)
+            mut r = advance()
+            if is_kw(4) == 1 {
+                mut r = advance()
+                mut cond_node = parse_expr()
+            } else {
+                mut cond_node = emit_ident(bind_var)
+            }
+        } else {
+            mut cond_node = parse_expr()
+        }
+    }
+    if is_op(15742) == 1 {
+        mut r = advance()
+    }
+    mut handler_name = 0
+    if cur_type() == 1 {
+        mut handler_name = cur_val()
+        mut r = advance()
+    }
+    if is_op(40) == 1 {
+        mut r = advance()
+        while is_op(41) == 0 {
+            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
+        }
+        if is_op(41) == 1 { mut r = advance() }
+    }
+    if is_default == 1 {
+        mut r = route_arm_add(0, handler_name)
+    } else {
+        mut r = route_arm_add(cond_node, handler_name)
+    }
+    if is_op(44) == 1 { mut r = advance() }
+    mut r = 0
+}
+
 fn parse_route_decl() (r: i64)
 {
     let route_name: i64 = 0
@@ -7564,12 +7615,9 @@ fn gen_route_dispatch_native() (r: i64)
 {
     let i: i64 = 0
     let cond_node: i64 = 0
-    let handler_name: i64 = 0
-    let skip_pos: i64 = 0
     let done_patches: i64 = 0
     let patch_count: i64 = 0
     let ppos: i64 = 0
-    let off: i64 = 0
     let is_def: i64 = 0
     mut done_patches = malloc(64 * 8)
     mut patch_count = 0
@@ -7585,21 +7633,14 @@ fn gen_route_dispatch_native() (r: i64)
         mut r = gen_stur(0, 29, 0 - 8)
     }
     mut i = 0
-    let ck: i64 = 0
-    let cv: i64 = 0
-    let ca: i64 = 0
-    let cb: i64 = 0
-    let bk: i64 = 0
-    let bv: i64 = 0
-    let is_default_arm: i64 = 0
+
     while i < __mem_load(g_route_state + 24) {
         mut cond_node = __mem_load(__mem_load(g_route_state + 0) + i * 8)
-        mut is_default_arm = 0
+        mut is_def = 0
         if cond_node < 1 {
-            mut is_default_arm = 1
+            mut is_def = 1
         }
-        if is_default_arm == 1 {
-            // Default arm: call handler directly
+        if is_def == 1 {
             mut r = gen_ldur(0, 29, 0 - 8)
             mut r = gen_push()
             mut r = gen_pop_args(1)
@@ -7611,56 +7652,27 @@ fn gen_route_dispatch_native() (r: i64)
             mut patch_count = patch_count + 1
             mut r = gen_b(0)
         } else {
-            // Conditional arm: manually evaluate condition
-            // Check if condition is a binop (kind=5) with == (val=15677)
-            mut ck = ast_field(cond_node, g_ast_kind)
-            mut cv = ast_field(cond_node, g_ast_val)
-            mut ca = ast_field(cond_node, g_ast_a)
-            mut cb = ast_field(cond_node, g_ast_b)
-            if ck == 5 {
-                // Comparison binop: bind_var OP literal
+            // Check if condition is a binop
+            __mem_store(g_route_state + 72, ast_field(cond_node, g_ast_kind))
+            __mem_store(g_route_state + 80, ast_field(cond_node, g_ast_val))
+            if __mem_load(g_route_state + 72) == 5 {
                 mut r = gen_ldur(0, 29, 0 - 8)
                 mut r = gen_push()
-                mut bk = ast_field(cb, g_ast_kind)
-                mut bv = ast_field(cb, g_ast_val)
-                if bk == 1 {
-                    mut r = gen_movz(0, bv & 65535)
-                    if (bv >> 16) >= 1 {
-                        mut r = gen_movk(0, (bv >> 16) & 65535, 16)
-                    }
-                } else {
-                    mut r = gen_movz(0, 0)
+                __mem_store(g_route_state + 88, ast_field(ast_field(cond_node, g_ast_b), g_ast_val))
+                if ast_field(ast_field(cond_node, g_ast_b), g_ast_kind) == 1 {
+                    mut r = gen_movz(0, __mem_load(g_route_state + 88) & 65535)
                 }
                 mut r = gen_pop_x1()
                 mut r = gen_cmp(1, 0)
-                if cv == 15677 {
-                    mut r = gen_cmp_eq2()
-                } else {
-                    if cv == 8645 {
-                        mut r = gen_cmp_ne()
-                    } else {
-                        if cv == 60 {
-                            mut r = gen_cmp_lt()
-                        } else {
-                            if cv == 62 {
-                                mut r = gen_cmp_gt()
-                            } else {
-                                if cv == 15485 {
-                                    mut r = gen_cmp_le()
-                                } else {
-                                    if cv == 15997 {
-                                        mut r = gen_cmp_ge()
-                                    } else {
-                                        mut r = gen_cmp_eq2()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                mut r = gen_cmp_eq2()
+                if __mem_load(g_route_state + 80) == 8645 { mut r = gen_cmp_ne() }
+                if __mem_load(g_route_state + 80) == 60 { mut r = gen_cmp_lt() }
+                if __mem_load(g_route_state + 80) == 62 { mut r = gen_cmp_gt() }
+                if __mem_load(g_route_state + 80) == 15485 { mut r = gen_cmp_le() }
+                if __mem_load(g_route_state + 80) == 15997 { mut r = gen_cmp_ge() }
                 mut r = gen_movz(2, 0)
                 mut r = gen_cmp(0, 2)
-                mut skip_pos = g_code_pos
+                __mem_store(g_route_state + 96, g_code_pos)
                 mut r = gen_bcond(0, 0)
                 mut r = gen_ldur(0, 29, 0 - 8)
                 mut r = gen_push()
@@ -7672,7 +7684,7 @@ fn gen_route_dispatch_native() (r: i64)
                 __mem_store(done_patches + patch_count * 8, g_code_pos)
                 mut patch_count = patch_count + 1
                 mut r = gen_b(0)
-                mut r = patch_bcond(skip_pos, g_code_pos - skip_pos)
+                mut r = patch_bcond(__mem_load(g_route_state + 96), g_code_pos - __mem_load(g_route_state + 96))
             } else {
                 mut r = gen_ldur(0, 29, 0 - 8)
                 mut r = gen_push()
@@ -12218,8 +12230,8 @@ fn do_codegen(argv_ptr: i64) (r: i64)
             mut r = gen_x86_start()
         }
     }
-    mut r = gen_all_funcs()
-        mut r = gen_all_routes()
+    mut r = gen_all_routes()
+        mut r = gen_all_funcs()
     if g_graph_count > 0 {
                 mut r = gen_graph()
             }
