@@ -319,6 +319,11 @@ fn check_kw3(s: i64) (r: i64)
     if __str_eq(s, "use") == 1 { mut r = 21 }
     if __str_eq(s, "mod") == 1 { mut r = 22 }
     if __str_eq(s, "package") == 1 { mut r = 23 }
+}
+
+fn check_kw4(s: i64) (r: i64)
+{
+    mut r = 0
     if __str_eq(s, "route") == 1 { mut r = 24 }
     if __str_eq(s, "extend") == 1 { mut r = 25 }
     if __str_eq(s, "pipeline") == 1 { mut r = 26 }
@@ -332,6 +337,7 @@ fn check_keyword(s: i64) (r: i64)
     mut r = check_kw1(s)
     if r == 0 { mut r = check_kw2(s) }
     if r == 0 { mut r = check_kw3(s) }
+    if r == 0 { mut r = check_kw4(s) }
 }
 
 fn lex_ident(c: i32) (r: i64)
@@ -2041,11 +2047,13 @@ fn parse_route_decl() (r: i64)
         }
     }
     if is_op(125) == 1 { mut r = advance() }
-    __mem_store(g_route_state + 32, g_route_name)
-    __mem_store(g_route_state + 40, __mem_load(g_route_state + 0))
-    __mem_store(g_route_state + 48, __mem_load(g_route_state + 8))
-    __mem_store(g_route_state + 56, __mem_load(g_route_state + 16))
-    __mem_store(g_route_state + 64, __mem_load(g_route_state + 24))
+    let save_base: i64 = 0
+    mut save_base = (g_route_count - 1) * 40
+    __mem_store(g_route_state + save_base + 32, g_route_name)
+    __mem_store(g_route_state + save_base + 40, __mem_load(g_route_state + 0))
+    __mem_store(g_route_state + save_base + 48, __mem_load(g_route_state + 8))
+    __mem_store(g_route_state + save_base + 56, __mem_load(g_route_state + 16))
+    __mem_store(g_route_state + save_base + 64, __mem_load(g_route_state + 24))
     mut r = 0
 }
 
@@ -12230,8 +12238,8 @@ fn do_codegen(argv_ptr: i64) (r: i64)
             mut r = gen_x86_start()
         }
     }
-    mut r = gen_all_routes()
-        mut r = gen_all_funcs()
+    mut r = gen_all_funcs()
+        mut r = gen_all_routes()
     if g_graph_count > 0 {
                 mut r = gen_graph()
             }
