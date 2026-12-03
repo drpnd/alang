@@ -24,6 +24,9 @@ let SC_EXIT: i64 = 1
 let TSC_WRITE: i64 = 4
 let TSC_MMAP: i64 = 197
 let T_MAP_FLAGS: i64 = 4098
+let g_route_name: i64 = 0
+let g_route_count: i64 = 0
+let g_route_state: i64 = 0
 
 // O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_CREAT = 0x200
 
@@ -327,9 +330,6 @@ fn check_kw4(s: i64) (r: i64)
     if __str_eq(s, "route") == 1 { mut r = 24 }
     if __str_eq(s, "extend") == 1 { mut r = 25 }
     if __str_eq(s, "pipeline") == 1 { mut r = 26 }
-    if __str_eq(s, "stage") == 1 { mut r = 27 }
-    if __str_eq(s, "advance") == 1 { mut r = 28 }
-    if __str_eq(s, "emit") == 1 { mut r = 29 }
 }
 
 fn check_keyword(s: i64) (r: i64)
@@ -710,48 +710,6 @@ fn emit_case(pattern: i64, bind_var: i64, body: i64) (r: i64)
 fn emit_closure(param_count: i64, params: i64, body: i64) (r: i64)
 {
     mut r = emit_node(27, param_count, params, body, 0)
-}
-
-let g_route_name: i64 = 0
-let g_route_count: i64 = 0
-let g_route_state: i64 = 0
-
-// Route arm storage
-
-// Multi-route storage for codegen phase
-
-// Register a route name
-fn route_add(name: i64) (r: i64)
-{
-    mut g_route_name = name
-    mut g_route_count = g_route_count + 1
-    mut g_route_state = malloc(16 * 8)
-    __mem_store(g_route_state + 0, malloc(64 * 8))
-    __mem_store(g_route_state + 8, malloc(64 * 8))
-    __mem_store(g_route_state + 16, 0)
-    __mem_store(g_route_state + 24, 0)
-    mut r = 0
-}
-
-fn route_set_bind_var(name: i64) (r: i64)
-{
-    __mem_store(g_route_state + 16, name)
-    mut r = 0
-}
-
-// Store a route arm
-fn route_arm_add(cond_node: i64, handler_name: i64) (r: i64)
-{
-    let arm_count: i64 = 0
-    let arm_cond: i64 = 0
-    let arm_handler: i64 = 0
-    mut arm_cond = __mem_load(g_route_state + 0)
-    mut arm_handler = __mem_load(g_route_state + 8)
-    mut arm_count = __mem_load(g_route_state + 24)
-    __mem_store(arm_cond + arm_count * 8, cond_node)
-    __mem_store(arm_handler + arm_count * 8, handler_name)
-    __mem_store(g_route_state + 24, arm_count + 1)
-    mut r = 0
 }
 
 fn emit_func(name: i64, params: i64, rets: i64, body: i64) (r: i64)
@@ -1925,113 +1883,14 @@ fn print_line_num(n: i64) (r: i64)
     mut r = 0
 }
 
-// Parse: route Name { pattern => handler, ... }
-// Route declarations are parsed but codegen generates a dispatch function
-fn parse_route_arm() (r: i64)
-{
-    let bind_var: i64 = 0
-    let cond_node: i64 = 0
-    let handler_name: i64 = 0
-    let is_default: i64 = 0
-    mut is_default = 0
-    mut cond_node = 0
-    mut bind_var = 0
-    if is_op(95) == 1 {
-        mut is_default = 1
-        mut r = advance()
-    } else {
-        if cur_type() == 1 {
-            mut bind_var = cur_val()
-            mut r = route_set_bind_var(bind_var)
-            mut r = advance()
-            if is_kw(4) == 1 {
-                mut r = advance()
-                mut cond_node = parse_expr()
-            } else {
-                mut cond_node = emit_ident(bind_var)
-            }
-        } else {
-            mut cond_node = parse_expr()
-        }
-    }
-    if is_op(15742) == 1 {
-        mut r = advance()
-    }
-    mut handler_name = 0
-    if cur_type() == 1 {
-        mut handler_name = cur_val()
-        mut r = advance()
-    }
-    if is_op(40) == 1 {
-        mut r = advance()
-        while is_op(41) == 0 {
-            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-        }
-        if is_op(41) == 1 { mut r = advance() }
-    }
-    if is_default == 1 {
-        mut r = route_arm_add(0, handler_name)
-    } else {
-        mut r = route_arm_add(cond_node, handler_name)
-    }
-    if is_op(44) == 1 { mut r = advance() }
-    mut r = 0
-}
-
-fn parse_route_arm() (r: i64)
-{
-    let bind_var: i64 = 0
-    let cond_node: i64 = 0
-    let handler_name: i64 = 0
-    let is_default: i64 = 0
-    mut is_default = 0
-    mut cond_node = 0
-    mut bind_var = 0
-    if is_op(95) == 1 {
-        mut is_default = 1
-        mut r = advance()
-    } else {
-        if cur_type() == 1 {
-            mut bind_var = cur_val()
-            mut r = route_set_bind_var(bind_var)
-            mut r = advance()
-            if is_kw(4) == 1 {
-                mut r = advance()
-                mut cond_node = parse_expr()
-            } else {
-                mut cond_node = emit_ident(bind_var)
-            }
-        } else {
-            mut cond_node = parse_expr()
-        }
-    }
-    if is_op(15742) == 1 {
-        mut r = advance()
-    }
-    mut handler_name = 0
-    if cur_type() == 1 {
-        mut handler_name = cur_val()
-        mut r = advance()
-    }
-    if is_op(40) == 1 {
-        mut r = advance()
-        while is_op(41) == 0 {
-            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-        }
-        if is_op(41) == 1 { mut r = advance() }
-    }
-    if is_default == 1 {
-        mut r = route_arm_add(0, handler_name)
-    } else {
-        mut r = route_arm_add(cond_node, handler_name)
-    }
-    if is_op(44) == 1 { mut r = advance() }
-    mut r = 0
-}
-
 fn parse_route_decl() (r: i64)
 {
     let route_name: i64 = 0
+    let bind_var: i64 = 0
+    let cond_node: i64 = 0
+    let handler_name: i64 = 0
+    let is_default: i64 = 0
+    let save_base: i64 = 0
     mut r = advance()
     if cur_type() == 1 {
         mut route_name = cur_val()
@@ -2040,14 +1899,32 @@ fn parse_route_decl() (r: i64)
     mut r = route_add(route_name)
     if is_op(123) == 1 { mut r = advance() }
     while is_op(125) == 0 {
-        if cur_type() == 0 {
-            mut r = 1
-        } else {
-            mut r = parse_route_arm()
+        if cur_type() == 0 { mut r = 1 } else {
+            mut is_default = 0
+            mut cond_node = 0
+            mut bind_var = 0
+            if is_op(95) == 1 { mut is_default = 1 mut r = advance() }
+            if is_default == 0 {
+                if cur_type() == 1 {
+                    mut bind_var = cur_val()
+                    mut r = route_set_bind_var(bind_var)
+                    mut r = advance()
+                    if is_kw(4) == 1 { mut r = advance() mut cond_node = parse_expr() }
+                }
+            }
+            if is_op(15742) == 1 { mut r = advance() }
+            mut handler_name = 0
+            if cur_type() == 1 { mut handler_name = cur_val() mut r = advance() }
+            if is_op(40) == 1 {
+                mut r = advance()
+                while is_op(41) == 0 { if cur_type() == 0 { mut r = 1 } else { mut r = advance() } }
+                if is_op(41) == 1 { mut r = advance() }
+            }
+            if is_default == 1 { mut r = route_arm_add(0, handler_name) } else { mut r = route_arm_add(cond_node, handler_name) }
+            if is_op(44) == 1 { mut r = advance() }
         }
     }
     if is_op(125) == 1 { mut r = advance() }
-    let save_base: i64 = 0
     mut save_base = (g_route_count - 1) * 40
     __mem_store(g_route_state + save_base + 32, g_route_name)
     __mem_store(g_route_state + save_base + 40, __mem_load(g_route_state + 0))
@@ -2060,27 +1937,13 @@ fn parse_route_decl() (r: i64)
 fn parse_route_extend() (r: i64)
 {
     mut r = advance()
-    if cur_type() == 1 {
-        mut r = advance()
-    }
+    if cur_type() == 1 { mut r = advance() }
     if is_op(123) == 1 {
         mut r = advance()
         while is_op(125) == 0 {
             if cur_type() == 0 { mut r = 1 } else {
-                while is_op(61) == 0 {
-                    if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-                }
-                if is_op(15742) == 1 {
-                    mut r = advance()
-                    if cur_type() == 1 { mut r = advance() }
-                    if is_op(40) == 1 {
-                        mut r = advance()
-                        while is_op(41) == 0 {
-                            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-                        }
-                        if is_op(41) == 1 { mut r = advance() }
-                    }
-                }
+                while is_op(15742) == 0 { if cur_type() == 0 { mut r = 1 } else { mut r = advance() } }
+                if is_op(15742) == 1 { mut r = advance() if cur_type() == 1 { mut r = advance() } }
                 if is_op(44) == 1 { mut r = advance() }
             }
         }
@@ -2089,41 +1952,13 @@ fn parse_route_extend() (r: i64)
     mut r = 0
 }
 
-// Parse: pipeline stepping(N) { stage K: ... } or pipeline fifo { ... }
 fn parse_pipeline_decl() (r: i64)
 {
     mut r = advance()
-    // Check for 'stepping' or 'fifo'
     if cur_type() == 1 { mut r = advance() }
-    // stepping(N) - parse the count
-    if is_op(40) == 1 {
-        mut r = advance()
-        while is_op(41) == 0 {
-            if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-        }
-        if is_op(41) == 1 { mut r = advance() }
-    }
-    // Parse body { ... }
     if is_op(123) == 1 {
         mut r = advance()
-        while is_op(125) == 0 {
-            if cur_type() == 0 { mut r = 1 } else {
-                // Skip 'region' keyword if present
-                if is_kw(0) == 1 { mut r = advance() }
-                if cur_type() == 1 { mut r = advance() }
-                // Parse block contents
-                if is_op(123) == 1 {
-                    mut r = advance()
-                    while is_op(125) == 0 {
-                        if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-                    }
-                    if is_op(125) == 1 { mut r = advance() }
-                }
-                if is_op(125) == 0 {
-                    if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-                }
-            }
-        }
+        while is_op(125) == 0 { if cur_type() == 0 { mut r = 1 } else { mut r = advance() } }
         if is_op(125) == 1 { mut r = advance() }
     }
     mut r = 0
@@ -2135,54 +1970,22 @@ fn parse_program() (r: i64)
     while cur_type() != 0 {
         mut handled = 0
         if is_kw(20) == 1 { mut r = advance() mut handled = 1 }
-        if handled == 0 {
-            if is_kw(21) == 1 { mut r = parse_import() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(14) == 1 { mut r = parse_extern_decl() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(1) == 1 { mut r = parse_fn() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(16) == 1 { mut r = parse_fn() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(2) == 1 { mut r = parse_glob_decl() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(3) == 1 { mut r = parse_glob_decl() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(12) == 1 { mut r = parse_struct_decl() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(13) == 1 { mut r = parse_enum_decl() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(15) == 1 { mut r = parse_graph() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(19) == 1 { mut r = parse_import() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(22) == 1 { mut r = parse_mod() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(23) == 1 { mut r = parse_package() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(24) == 1 { mut r = parse_route_decl() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(25) == 1 { mut r = parse_route_extend() mut handled = 1 }
-        }
-        if handled == 0 {
-            if is_kw(26) == 1 { mut r = parse_pipeline_decl() mut handled = 1 }
-        }
-        if handled == 0 {
-            mut r = advance()
-        }
+        if handled == 0 { if is_kw(21) == 1 { mut r = parse_import() mut handled = 1 } }
+        if handled == 0 { if is_kw(14) == 1 { mut r = parse_extern_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(1) == 1 { mut r = parse_fn() mut handled = 1 } }
+        if handled == 0 { if is_kw(16) == 1 { mut r = parse_fn() mut handled = 1 } }
+        if handled == 0 { if is_kw(2) == 1 { mut r = parse_glob_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(3) == 1 { mut r = parse_glob_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(12) == 1 { mut r = parse_struct_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(13) == 1 { mut r = parse_enum_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(15) == 1 { mut r = parse_graph() mut handled = 1 } }
+        if handled == 0 { if is_kw(19) == 1 { mut r = parse_import() mut handled = 1 } }
+        if handled == 0 { if is_kw(22) == 1 { mut r = parse_mod() mut handled = 1 } }
+        if handled == 0 { if is_kw(23) == 1 { mut r = parse_package() mut handled = 1 } }
+        if handled == 0 { if is_kw(24) == 1 { mut r = parse_route_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(25) == 1 { mut r = parse_route_extend() mut handled = 1 } }
+        if handled == 0 { if is_kw(26) == 1 { mut r = parse_pipeline_decl() mut handled = 1 } }
+        if handled == 0 { mut r = advance() }
     }
 }
 // === Code Generator: AST -> aarch64 machine code -> Mach-O ===
@@ -3650,9 +3453,7 @@ fn patch_calls() (r: i64)
     while i < g_patch_count {
         mut ppos = __mem_load(g_patch_pos + i * 8)
         mut pname = __mem_load(g_patch_name + i * 8)
-        if pname > 0 {
-            mut r = patch_one(ppos, pname)
-        }
+        mut r = patch_one(ppos, pname)
         mut i = i + 1
     }
     mut r = 0
@@ -7613,110 +7414,6 @@ fn gen_epilogue() (r: i64)
 // 2. MOV X29, SP  (set frame pointer).
 // 3. SUB SP, SP, #4096  (allocate 4096 bytes for locals/spills).
 // The 4096-byte frame accommodates up to 512 i64 locals.
-// Generate route dispatch function as native code:
-// fn RouteName(bind_var: i64) (r: i64) {
-//   if <cond1> { return handler1(bind_var) }
-//   if <cond2> { return handler2(bind_var) }
-//   return default_handler(bind_var)
-// }
-fn gen_route_dispatch_native() (r: i64)
-{
-    let i: i64 = 0
-    let cond_node: i64 = 0
-    let done_patches: i64 = 0
-    let patch_count: i64 = 0
-    let ppos: i64 = 0
-    let is_def: i64 = 0
-    mut done_patches = malloc(64 * 8)
-    mut patch_count = 0
-    __mem_store(g_fn_name + g_fn_count * 8, g_route_name)
-    __mem_store(g_fn_off + g_fn_count * 8, g_code_pos)
-    __mem_store(g_fn_is_coro + g_fn_count * 8, 0)
-    mut g_fn_count = g_fn_count + 1
-    mut g_var_count = 0
-    mut g_stack_depth = 0
-    mut r = gen_prologue()
-    if __mem_load(g_route_state + 16) >= 1 {
-        mut r = var_add(__mem_load(g_route_state + 16), 0)
-        mut r = gen_stur(0, 29, 0 - 8)
-    }
-    mut i = 0
-
-    while i < __mem_load(g_route_state + 24) {
-        mut cond_node = __mem_load(__mem_load(g_route_state + 0) + i * 8)
-        mut is_def = 0
-        if cond_node < 1 {
-            mut is_def = 1
-        }
-        if is_def == 1 {
-            mut r = gen_ldur(0, 29, 0 - 8)
-            mut r = gen_push()
-            mut r = gen_pop_args(1)
-            mut r = gen_caller_save()
-            mut g_call_name = __mem_load(__mem_load(g_route_state + 8) + i * 8)
-            mut r = gen_extern_call()
-            mut r = gen_call_finish()
-            __mem_store(done_patches + patch_count * 8, g_code_pos)
-            mut patch_count = patch_count + 1
-            mut r = gen_b(0)
-        } else {
-            // Check if condition is a binop
-            __mem_store(g_route_state + 72, ast_field(cond_node, g_ast_kind))
-            __mem_store(g_route_state + 80, ast_field(cond_node, g_ast_val))
-            if __mem_load(g_route_state + 72) == 5 {
-                mut r = gen_ldur(0, 29, 0 - 8)
-                mut r = gen_push()
-                __mem_store(g_route_state + 88, ast_field(ast_field(cond_node, g_ast_b), g_ast_val))
-                if ast_field(ast_field(cond_node, g_ast_b), g_ast_kind) == 1 {
-                    mut r = gen_movz(0, __mem_load(g_route_state + 88) & 65535)
-                }
-                mut r = gen_pop_x1()
-                mut r = gen_cmp(1, 0)
-                mut r = gen_cmp_eq2()
-                if __mem_load(g_route_state + 80) == 8645 { mut r = gen_cmp_ne() }
-                if __mem_load(g_route_state + 80) == 60 { mut r = gen_cmp_lt() }
-                if __mem_load(g_route_state + 80) == 62 { mut r = gen_cmp_gt() }
-                if __mem_load(g_route_state + 80) == 15485 { mut r = gen_cmp_le() }
-                if __mem_load(g_route_state + 80) == 15997 { mut r = gen_cmp_ge() }
-                mut r = gen_movz(2, 0)
-                mut r = gen_cmp(0, 2)
-                __mem_store(g_route_state + 96, g_code_pos)
-                mut r = gen_bcond(0, 0)
-                mut r = gen_ldur(0, 29, 0 - 8)
-                mut r = gen_push()
-                mut r = gen_pop_args(1)
-                mut r = gen_caller_save()
-                mut g_call_name = __mem_load(__mem_load(g_route_state + 8) + i * 8)
-                mut r = gen_extern_call()
-                mut r = gen_call_finish()
-                __mem_store(done_patches + patch_count * 8, g_code_pos)
-                mut patch_count = patch_count + 1
-                mut r = gen_b(0)
-                mut r = patch_bcond(__mem_load(g_route_state + 96), g_code_pos - __mem_load(g_route_state + 96))
-            } else {
-                mut r = gen_ldur(0, 29, 0 - 8)
-                mut r = gen_push()
-                mut r = gen_pop_args(1)
-                mut r = gen_caller_save()
-                mut g_call_name = __mem_load(__mem_load(g_route_state + 8) + i * 8)
-                mut r = gen_extern_call()
-                mut r = gen_call_finish()
-                __mem_store(done_patches + patch_count * 8, g_code_pos)
-                mut patch_count = patch_count + 1
-                mut r = gen_b(0)
-            }
-        }
-        mut i = i + 1
-    }
-    mut i = 0
-    while i < patch_count {
-        mut ppos = __mem_load(done_patches + i * 8)
-        mut r = patch_b(ppos, g_code_pos - ppos)
-        mut i = i + 1
-    }
-    mut r = gen_epilogue()
-    mut r = 0
-}
 fn gen_prologue() (r: i64)
 {
     if g_target_isa == 1 {
@@ -8731,16 +8428,110 @@ fn gen_all_routes() (r: i64)
     let i: i64 = 0
     mut i = 0
     while i < g_route_count {
-        let base: i64 = 0
-        mut base = i * 40
-        mut g_route_name = __mem_load(g_route_state + base + 32)
-        __mem_store(g_route_state + 0, __mem_load(g_route_state + base + 40))
-        __mem_store(g_route_state + 8, __mem_load(g_route_state + base + 48))
-        __mem_store(g_route_state + 16, __mem_load(g_route_state + base + 56))
-        __mem_store(g_route_state + 24, __mem_load(g_route_state + base + 64))
+        let base2: i64 = 0
+        mut base2 = i * 40
+        mut g_route_name = __mem_load(g_route_state + base2 + 32)
+        __mem_store(g_route_state + 0, __mem_load(g_route_state + base2 + 40))
+        __mem_store(g_route_state + 8, __mem_load(g_route_state + base2 + 48))
+        __mem_store(g_route_state + 16, __mem_load(g_route_state + base2 + 56))
+        __mem_store(g_route_state + 24, __mem_load(g_route_state + base2 + 64))
         mut r = gen_route_dispatch_native()
         mut i = i + 1
     }
+    mut r = 0
+}
+
+fn gen_route_dispatch_native() (r: i64)
+{
+    let i: i64 = 0
+    let cond_node: i64 = 0
+    let done_patches: i64 = 0
+    let patch_count: i64 = 0
+    let ppos: i64 = 0
+    let is_def: i64 = 0
+    mut done_patches = malloc(512)
+    mut patch_count = 0
+    __mem_store(g_fn_name + g_fn_count * 8, g_route_name)
+    __mem_store(g_fn_off + g_fn_count * 8, g_code_pos)
+    __mem_store(g_fn_is_coro + g_fn_count * 8, 0)
+    mut g_fn_count = g_fn_count + 1
+    mut g_var_count = 0
+    mut g_stack_depth = 0
+    mut r = gen_prologue()
+    mut r = var_add(__mem_load(g_route_state + 16), 0)
+    mut r = gen_stur(0, 29, 0 - 8)
+    mut i = 0
+    while i < __mem_load(g_route_state + 24) {
+        mut cond_node = __mem_load(__mem_load(g_route_state + 0) + i * 8)
+        mut is_def = 0
+        if cond_node < 1 { mut is_def = 1 }
+        if is_def == 1 {
+            mut r = gen_ldur(0, 29, 0 - 8)
+            mut r = gen_push()
+            mut r = gen_pop_args(1)
+            mut r = gen_caller_save()
+            mut g_call_name = __mem_load(__mem_load(g_route_state + 8) + i * 8)
+            mut r = gen_extern_call()
+            mut r = gen_call_finish()
+            __mem_store(done_patches + patch_count * 8, g_code_pos)
+            mut patch_count = patch_count + 1
+            mut r = gen_b(0)
+        } else {
+            __mem_store(g_route_state + 72, __mem_load(g_ast_kind + cond_node * 8))
+            __mem_store(g_route_state + 80, __mem_load(g_ast_val + cond_node * 8))
+            if __mem_load(g_route_state + 72) == 5 {
+                mut r = gen_ldur(0, 29, 0 - 8)
+                mut r = gen_push()
+                __mem_store(g_route_state + 100, __mem_load(g_ast_b + cond_node * 8))
+                __mem_store(g_route_state + 88, __mem_load(g_ast_val + __mem_load(g_route_state + 100) * 8))
+                if __mem_load(g_ast_kind + __mem_load(g_route_state + 100) * 8) == 1 {
+                    mut r = gen_movz(0, __mem_load(g_route_state + 88) & 65535)
+                }
+                mut r = gen_pop_x1()
+                mut r = gen_cmp(1, 0)
+                mut r = gen_cmp_eq2()
+                if __mem_load(g_route_state + 80) == 8645 { mut r = gen_cmp_ne() }
+                if __mem_load(g_route_state + 80) == 60 { mut r = gen_cmp_lt() }
+                if __mem_load(g_route_state + 80) == 62 { mut r = gen_cmp_gt() }
+                if __mem_load(g_route_state + 80) == 15485 { mut r = gen_cmp_le() }
+                if __mem_load(g_route_state + 80) == 15997 { mut r = gen_cmp_ge() }
+                mut r = gen_movz(2, 0)
+                mut r = gen_cmp(0, 2)
+                __mem_store(g_route_state + 96, g_code_pos)
+                mut r = gen_bcond(0, 0)
+                mut r = gen_ldur(0, 29, 0 - 8)
+                mut r = gen_push()
+                mut r = gen_pop_args(1)
+                mut r = gen_caller_save()
+                mut g_call_name = __mem_load(__mem_load(g_route_state + 8) + i * 8)
+                mut r = gen_extern_call()
+                mut r = gen_call_finish()
+                __mem_store(done_patches + patch_count * 8, g_code_pos)
+                mut patch_count = patch_count + 1
+                mut r = gen_b(0)
+                mut r = patch_bcond(__mem_load(g_route_state + 96), g_code_pos - __mem_load(g_route_state + 96))
+            } else {
+                mut r = gen_ldur(0, 29, 0 - 8)
+                mut r = gen_push()
+                mut r = gen_pop_args(1)
+                mut r = gen_caller_save()
+                mut g_call_name = __mem_load(__mem_load(g_route_state + 8) + i * 8)
+                mut r = gen_extern_call()
+                mut r = gen_call_finish()
+                __mem_store(done_patches + patch_count * 8, g_code_pos)
+                mut patch_count = patch_count + 1
+                mut r = gen_b(0)
+            }
+        }
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < patch_count {
+        mut ppos = __mem_load(done_patches + i * 8)
+        mut r = patch_b(ppos, g_code_pos - ppos)
+        mut i = i + 1
+    }
+    mut r = gen_epilogue()
     mut r = 0
 }
 
@@ -9581,6 +9372,38 @@ fn init_parser1() (r: i64)
     mut g_graph_sink_uris = malloc(256)
     mut g_graph_block_starts = malloc(256)
     mut g_route_state = malloc(1024)
+    mut r = 0
+}
+
+fn route_add(name: i64) (r: i64)
+{
+    mut g_route_name = name
+    mut g_route_count = g_route_count + 1
+    mut g_route_state = malloc(128)
+    __mem_store(g_route_state + 0, malloc(512))
+    __mem_store(g_route_state + 8, malloc(512))
+    __mem_store(g_route_state + 24, 0)
+    mut r = 0
+}
+
+fn route_set_bind_var(name: i64) (r: i64)
+{
+    __mem_store(g_route_state + 16, name)
+    mut r = 0
+}
+
+fn route_arm_add(cond_node: i64, handler_name: i64) (r: i64)
+{
+    let ac: i64 = 0
+    let ah: i64 = 0
+    let cnt: i64 = 0
+    mut ac = __mem_load(g_route_state + 0)
+    mut ah = __mem_load(g_route_state + 8)
+    mut cnt = __mem_load(g_route_state + 24)
+    __mem_store(ac + cnt * 8, cond_node)
+    __mem_store(ah + cnt * 8, handler_name)
+    mut cnt = cnt + 1
+    __mem_store(g_route_state + 24, cnt)
     mut r = 0
 }
 
@@ -12239,7 +12062,7 @@ fn do_codegen(argv_ptr: i64) (r: i64)
         }
     }
     mut r = gen_all_funcs()
-        mut r = gen_all_routes()
+    mut r = gen_all_routes()
     if g_graph_count > 0 {
                 mut r = gen_graph()
             }
