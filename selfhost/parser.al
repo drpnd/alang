@@ -908,7 +908,46 @@ fn parse_primary() (r: i64)
                     if is_op(41) == 1 { mut r = advance() }
                     mut nd = emit_call(name, first_arg)
                 } else {
-                    mut nd = emit_ident(name)
+                    if is_op(123) == 1 {
+                        mut r = advance()
+                        let sl_first: i64 = 0
+                        let sl_last: i64 = 0
+                        while is_op(125) == 0 {
+                            if cur_type() == 0 {
+                                mut r = 1
+                            } else {
+                                if cur_type() == 1 {
+                                    let fname: i64 = 0
+                                    mut fname = cur_val()
+                                    mut r = advance()
+                                    if is_op(58) == 1 {
+                                        mut r = advance()
+                                    }
+                                    let fval: i64 = 0
+                                    mut fval = parse_expr()
+                                    let field_assign: i64 = 0
+                                    mut field_assign = emit_assign(emit_ident(fname), fval)
+                                    let wrapper: i64 = 0
+                                    mut wrapper = emit_stmtlist(field_assign, 0)
+                                    if sl_first == 0 {
+                                        mut sl_first = wrapper
+                                    } else {
+                                        __mem_store(g_ast_b + sl_last * 8, wrapper)
+                                    }
+                                    mut sl_last = wrapper
+                                }
+                            }
+                            if is_op(44) == 1 {
+                                mut r = advance()
+                            }
+                        }
+                        if is_op(125) == 1 {
+                            mut r = advance()
+                        }
+                        mut nd = sl_first
+                    } else {
+                        mut nd = emit_ident(name)
+                    }
                 }
             } else {
                 if is_op(40) == 1 {
