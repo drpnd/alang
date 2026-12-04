@@ -2,6 +2,25 @@
 // Common utility functions that can be imported via: import "stdlib.al"
 // or: mod stdlib;
 
+// === Memory allocation ===
+
+// __region_alloc(size): allocate memory via mmap (region-based allocation)
+// This is a no-op free allocator - the OS reclaims memory on process exit
+fn __region_alloc(size: i64) (r: i64) {
+    let map_flags: i64 = 0
+    mut map_flags = 4098
+    if SC_MMAP != 197 {
+        mut map_flags = 34
+    }
+    mut r = __syscall(SC_MMAP, 0, size, 3, map_flags, 0 - 1, 0)
+    if r < 0 {
+        mut r = __syscall(SC_MMAP, 0, size, 3, 34, 0 - 1, 0)
+    }
+    if r < 0 {
+        mut r = __syscall(SC_MMAP, 0, size, 3, 4098, 0 - 1, 0)
+    }
+}
+
 // === String utilities ===
 
 // strlen(s): returns length of null-terminated string
