@@ -10270,9 +10270,25 @@ fn check_stmt_types(nd: i64, fname: i64) (r: i64)
                 puts("TYPE WARN: null type in let")
             }
         }
+        let init: i64 = 0
+        mut init = __mem_load(g_ast_b + nd * 8)
+        if init == 0 {
+            let name: i64 = 0
+            mut name = __mem_load(g_ast_val + nd * 8)
+            if name > 0 {
+                puts("TYPE WARN: uninitialized variable")
+            }
+        }
     }
     if k == 14 {
         mut r = 1
+    }
+    if k == 12 {
+        let cond: i64 = 0
+        mut cond = __mem_load(g_ast_a + nd * 8)
+        if cond == 0 {
+            puts("TYPE WARN: while with empty condition")
+        }
     }
     mut r = 0
 }
