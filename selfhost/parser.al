@@ -10194,8 +10194,73 @@ fn do_parse(arg1_ptr: i64) (r: i64)
         mut g_tok_idx = 0
         mut r = parse_program()
         puts("PARSE DONE")
+        mut r = type_check_pass(g_func_list)
         mut r = 0
     }
+}
+
+fn type_check_pass(func_list: i64) (r: i64)
+{
+    let nd: i64 = 0
+    mut nd = func_list
+    mut r = 0
+    while nd > 0 {
+        let fn_node: i64 = 0
+        mut fn_node = __mem_load(g_ast_a + nd * 8)
+        if fn_node > 0 {
+            let fname: i64 = 0
+            mut fname = __mem_load(g_ast_val + fn_node * 8)
+            let params: i64 = 0
+            mut params = __mem_load(g_ast_a + fn_node * 8)
+            let rets: i64 = 0
+            mut rets = __mem_load(g_ast_b + fn_node * 8)
+            let body: i64 = 0
+            mut body = __mem_load(g_ast_c + fn_node * 8)
+            mut r = check_block_types(body, fname)
+        }
+        mut nd = __mem_load(g_ast_b + nd * 8)
+    }
+    mut r = 0
+}
+
+fn check_block_types(nd: i64, fname: i64) (r: i64)
+{
+    let s: i64 = 0
+    mut s = nd
+    while s > 0 {
+        let k: i64 = 0
+        mut k = __mem_load(g_ast_kind + s * 8)
+        if k == 20 {
+            let stmt: i64 = 0
+            mut stmt = __mem_load(g_ast_a + s * 8)
+            if stmt > 0 {
+                mut r = check_stmt_types(stmt, fname)
+            }
+            mut s = __mem_load(g_ast_b + s * 8)
+        } else {
+            mut r = check_stmt_types(s, fname)
+            mut s = 0
+        }
+    }
+    mut r = 0
+}
+
+fn check_stmt_types(nd: i64, fname: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut k = __mem_load(g_ast_kind + nd * 8)
+    if k == 10 {
+        let ty: i64 = 0
+        mut ty = __mem_load(g_ast_a + nd * 8)
+        if ty > 0 {
+            let b0: i64 = 0
+            mut b0 = __byte_load(ty, 0)
+            if b0 == 0 {
+                puts("TYPE WARN: null type in let")
+            }
+        }
+    }
+    mut r = 0
 }
 // === DFVM Bytecode Emitter ===
 fn dfvm_nop() (r: i64) { mut r = 0 }
