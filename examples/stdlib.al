@@ -37,6 +37,38 @@ fn malloc(size: i64) (r: i64) {
     }
 }
 
+// === Builtin aliases (without __ prefix) ===
+
+// byte_load(ptr, idx): load 1 byte from ptr+idx
+fn byte_load(ptr: i64, idx: i64) (r: i64) {
+    mut r = __byte_load(ptr, idx)
+}
+
+// byte_store(ptr, idx, val): store 1 byte val at ptr+idx
+fn byte_store(ptr: i64, idx: i64, val: i64) (r: i64) {
+    mut r = __byte_store(ptr, idx, val)
+}
+
+// mem_load(addr): load 8 bytes from addr
+fn mem_load(addr: i64) (r: i64) {
+    mut r = __mem_load(addr)
+}
+
+// mem_store(addr, val): store 8 bytes val at addr
+fn mem_store(addr: i64, val: i64) (r: i64) {
+    mut r = __mem_store(addr, val)
+}
+
+// str_eq(s1, s2): compare two null-terminated strings
+fn str_eq(s1: i64, s2: i64) (r: i64) {
+    mut r = __str_eq(s1, s2)
+}
+
+// str_len(s): compute string length
+fn str_len(s: i64) (r: i64) {
+    mut r = __str_len(s)
+}
+
 // === String utilities ===
 
 // strlen(s): returns length of null-terminated string

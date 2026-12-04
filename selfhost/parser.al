@@ -4918,23 +4918,158 @@ fn is_builtin_name(name: i64) (r: i64)
         }
     }
     if r == 0 {
-        if b0 == 98 {
-            if b1 == 121 {
-                if b2 == 116 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 98 {
+                    mut r = check_bytes(name, 95, 95, 98, 121)
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 114 {
                     if b3 == 101 {
-                        if __byte_load(name, 4) == 95 {
-                            mut r = 1
-                        }
+                        mut r = check_bytes(name, 95, 95, 114, 101)
                     }
                 }
             }
         }
-        if r == 0 {
-            if b0 == 109 {
-                if b1 == 101 {
-                    if b2 == 109 {
-                        if b3 == 95 {
-                            mut r = 1
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 109 {
+                    if b3 == 101 {
+                        mut r = check_bytes(name, 95, 95, 109, 101)
+                    }
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 109 {
+                    if b3 == 97 {
+                        mut r = check_bytes(name, 95, 95, 109, 97)
+                    }
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 97 {
+                    if b3 == 108 {
+                        mut r = check_bytes(name, 95, 95, 97, 108)
+                    }
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 115 {
+                    if b3 == 116 {
+                        mut r = check_bytes(name, 95, 95, 115, 116)
+                    }
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 115 {
+                    if b3 == 121 {
+                        mut r = check_bytes(name, 95, 95, 115, 121)
+                    }
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 115 {
+                    if b3 == 99 {
+                        mut r = 1
+                    }
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 115 {
+                    if b3 == 111 {
+                        mut r = 1
+                    }
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 102 {
+                    mut r = 1
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 105 {
+                    mut r = 1
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 121 {
+                    mut r = 1
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 112 {
+                    if __byte_load(name, 4) != 101 {
+                        mut r = 1
+                    }
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 95 {
+            if b1 == 95 {
+                if b2 == 99 {
+                    mut r = 1
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 112 {
+            if b1 == 114 {
+                if b2 == 105 {
+                    if b3 == 110 {
+                        if __byte_load(name, 4) == 116 {
+                            if __byte_load(name, 5) == 0 {
+                                mut r = 1
+                            }
                         }
                     }
                 }
@@ -4942,89 +5077,14 @@ fn is_builtin_name(name: i64) (r: i64)
         }
     }
     if r == 0 {
-    if __byte_load(name, 0) == 95 {
-        if __byte_load(name, 1) == 95 {
-            let b2: i64 = 0
-            mut b2 = __byte_load(name, 2)
-            if b2 == 98 {
-                mut r = check_bytes(name, 95, 95, 98, 121)
-            } else {
-                if b2 == 109 {
-                    if __byte_load(name, 3) == 101 {
-                        mut r = check_bytes(name, 95, 95, 109, 101)
-                    } else {
-                        if __byte_load(name, 3) == 97 {
-                            mut r = check_bytes(name, 95, 95, 109, 97)
-                        }
-                    }
-                } else {
-                    if b2 == 97 {
-                        if __byte_load(name, 3) == 108 {
-                            mut r = check_bytes(name, 95, 95, 97, 108)
-                        }
-                    } else {
-                        if b2 == 115 {
-                            if __byte_load(name, 3) == 108 {
-                                mut r = 0
-                            } else {
-                            if __byte_load(name, 3) == 116 {
-                                mut r = check_bytes(name, 95, 95, 115, 116)
-                            } else {
-                                if __byte_load(name, 3) == 121 {
-                                    mut r = check_bytes(name, 95, 95, 115, 121)
-                                } else {
-                                    if __byte_load(name, 3) == 99 {
-                                        mut r = 1
-                                    } else {
-                                        if __byte_load(name, 3) == 111 {
-                                            mut r = 1
-                                        }
-                                    }
-                                }
-                            }
-                            }
-                        } else {
-                            if b2 == 102 {
-                                mut r = 1
-                            } else {
-                                if b2 == 105 {
-                                    mut r = 1
-                                } else {
-                                    if b2 == 121 {
-                                        mut r = 1
-                                    } else {
-                                    if b2 == 112 {
-                                        if __byte_load(name, 4) == 101 {
-                                            mut r = 0
-                                        } else {
-                                            mut r = 1
-                                        }
-                                    } else {
-                                        if b2 == 99 {
-                                            mut r = 1
-                                        }
-                                    }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        if __byte_load(name, 0) == 112 {
-            if __byte_load(name, 1) == 114 {
-                if __byte_load(name, 2) == 105 {
-                    if __byte_load(name, 3) == 110 {
+        if b0 == 112 {
+            if b1 == 114 {
+                if b2 == 105 {
+                    if b3 == 110 {
                         if __byte_load(name, 4) == 116 {
-                            if __byte_load(name, 5) == 0 {
-                                mut r = 1
-                            } else {
-                                if __byte_load(name, 5) == 108 {
-                                    if __byte_load(name, 6) == 110 {
-                                        mut r = 1
-                                    }
+                            if __byte_load(name, 5) == 108 {
+                                if __byte_load(name, 6) == 110 {
+                                    mut r = 1
                                 }
                             }
                         }
@@ -5032,7 +5092,6 @@ fn is_builtin_name(name: i64) (r: i64)
                 }
             }
         }
-    }
     }
 }
 
