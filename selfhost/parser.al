@@ -4150,11 +4150,24 @@ fn gen_expr_assign(a: i64, b: i64) (r: i64)
         if target_kind == 7 {
             let fvoff: i64 = 0
             let foff_a: i64 = 0
+            let inner_kind: i64 = 0
+            let inner_nd: i64 = 0
+            let total_foff: i64 = 0
+            let base_nd2: i64 = 0
             mut r = gen_expr(b)
-            mut fvoff = var_lookup(__mem_load(g_ast_val + __mem_load(g_ast_a + a * 8) * 8))
             mut foff_a = sf_lookup_by_field(__mem_load(g_ast_val + a * 8))
+            mut inner_nd = __mem_load(g_ast_a + a * 8)
+            mut inner_kind = __mem_load(g_ast_kind + inner_nd * 8)
+            if inner_kind == 7 {
+                mut total_foff = field_total_off(inner_nd) + foff_a
+                mut base_nd2 = field_base_var(inner_nd)
+                mut fvoff = var_lookup(__mem_load(g_ast_val + base_nd2 * 8))
+            } else {
+                mut fvoff = var_lookup(__mem_load(g_ast_val + inner_nd * 8))
+                mut total_foff = foff_a
+            }
             if fvoff >= 0 {
-                mut r = gen_stur(0, 29, 0 - (fvoff + 1) * 8 - foff_a)
+                mut r = gen_stur(0, 29, 0 - (fvoff + 1) * 8 - total_foff)
             }
         } else {
             mut r = gen_expr(b)
@@ -4467,11 +4480,37 @@ fn gen_closure(param_count: i64, params: i64, body: i64) (r: i64)
     mut r = 0
 }
 
+fn field_total_off(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let inner: i64 = 0
+    let foff: i64 = 0
+    mut r = 0
+    mut k = __mem_load(g_ast_kind + nd * 8)
+    if k == 7 {
+        mut foff = sf_lookup_by_field(__mem_load(g_ast_val + nd * 8))
+        mut inner = __mem_load(g_ast_a + nd * 8)
+        mut r = field_total_off(inner) + foff
+    }
+}
+
+fn field_base_var(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut r = nd
+    mut k = __mem_load(g_ast_kind + nd * 8)
+    if k == 7 {
+        mut r = field_base_var(__mem_load(g_ast_a + nd * 8))
+    }
+}
+
 fn gen_expr_field(field_name: i64, obj_nd: i64) (r: i64)
 {
     let foff: i64 = 0
     let sn: i64 = 0
     let voff: i64 = 0
+    let total_off: i64 = 0
+    let base_nd: i64 = 0
     mut foff = sf_lookup_by_field(field_name)
     mut sn = __mem_load(g_ast_kind + obj_nd * 8)
     if sn == 3 {
@@ -4482,7 +4521,18 @@ fn gen_expr_field(field_name: i64, obj_nd: i64) (r: i64)
             mut r = gen_expr(obj_nd)
         }
     } else {
-        mut r = gen_expr(obj_nd)
+        if sn == 7 {
+            mut total_off = field_total_off(obj_nd) + foff
+            mut base_nd = field_base_var(obj_nd)
+            mut voff = var_lookup(__mem_load(g_ast_val + base_nd * 8))
+            if voff >= 0 {
+                mut r = gen_ldur(0, 29, 0 - (voff + 1) * 8 - total_off)
+            } else {
+                mut r = gen_expr(obj_nd)
+            }
+        } else {
+            mut r = gen_expr(obj_nd)
+        }
     }
     mut r = 0
 }
@@ -7591,11 +7641,24 @@ fn gen_assign_stmt(a: i64, b: i64) (r: i64)
         if target_kind == 7 {
             let fvoff: i64 = 0
             let foff_a: i64 = 0
+            let inner_kind: i64 = 0
+            let inner_nd: i64 = 0
+            let total_foff: i64 = 0
+            let base_nd2: i64 = 0
             mut r = gen_expr(b)
-            mut fvoff = var_lookup(__mem_load(g_ast_val + __mem_load(g_ast_a + a * 8) * 8))
             mut foff_a = sf_lookup_by_field(__mem_load(g_ast_val + a * 8))
+            mut inner_nd = __mem_load(g_ast_a + a * 8)
+            mut inner_kind = __mem_load(g_ast_kind + inner_nd * 8)
+            if inner_kind == 7 {
+                mut total_foff = field_total_off(inner_nd) + foff_a
+                mut base_nd2 = field_base_var(inner_nd)
+                mut fvoff = var_lookup(__mem_load(g_ast_val + base_nd2 * 8))
+            } else {
+                mut fvoff = var_lookup(__mem_load(g_ast_val + inner_nd * 8))
+                mut total_foff = foff_a
+            }
             if fvoff >= 0 {
-                mut r = gen_stur(0, 29, 0 - (fvoff + 1) * 8 - foff_a)
+                mut r = gen_stur(0, 29, 0 - (fvoff + 1) * 8 - total_foff)
             }
         } else {
             mut r = gen_expr(b)
