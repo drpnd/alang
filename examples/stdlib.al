@@ -1416,3 +1416,145 @@ fn is_space(c: i64) (r: i64) {
     if c == 10 { mut r = 1 }
     if c == 13 { mut r = 1 }
 }
+
+// === Sorting algorithms ===
+
+// insertion_sort(arr, n): sort array of n elements in-place (ascending)
+fn insertion_sort(arr: i64, n: i64) (r: i64) {
+    let i: i64 = 1
+    while i < n {
+        let key: i64 = 0
+        mut key = __mem_load(arr, i * 8)
+        let j: i64 = 0
+        mut j = i - 1
+        while j >= 0 {
+            if __mem_load(arr, j * 8) > key {
+                __mem_store(arr, (j + 1) * 8, __mem_load(arr, j * 8))
+                mut j = j - 1
+            } else {
+                mut j = 0 - 1
+            }
+        }
+        __mem_store(arr, (j + 1) * 8, key)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// selection_sort(arr, n): sort array of n elements in-place (ascending)
+fn selection_sort(arr: i64, n: i64) (r: i64) {
+    let i: i64 = 0
+    while i < n - 1 {
+        let min_idx: i64 = 0
+        mut min_idx = i
+        let j: i64 = 0
+        mut j = i + 1
+        while j < n {
+            if __mem_load(arr, j * 8) < __mem_load(arr, min_idx * 8) {
+                mut min_idx = j
+            }
+            mut j = j + 1
+        }
+        let tmp: i64 = 0
+        mut tmp = __mem_load(arr, i * 8)
+        __mem_store(arr, i * 8, __mem_load(arr, min_idx * 8))
+        __mem_store(arr, min_idx * 8, tmp)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// quicksort_partition(arr, lo, hi): partition helper for quicksort
+fn quicksort_partition(arr: i64, lo: i64, hi: i64) (r: i64) {
+    let pivot: i64 = 0
+    mut pivot = __mem_load(arr, hi * 8)
+    let i: i64 = 0
+    mut i = lo - 1
+    let j: i64 = 0
+    mut j = lo
+    while j < hi {
+        if __mem_load(arr, j * 8) <= pivot {
+            mut i = i + 1
+            let tmp: i64 = 0
+            mut tmp = __mem_load(arr, i * 8)
+            __mem_store(arr, i * 8, __mem_load(arr, j * 8))
+            __mem_store(arr, j * 8, tmp)
+        }
+        mut j = j + 1
+    }
+    let tmp2: i64 = 0
+    mut tmp2 = __mem_load(arr, (i + 1) * 8)
+    __mem_store(arr, (i + 1) * 8, __mem_load(arr, hi * 8))
+    __mem_store(arr, hi * 8, tmp2)
+    mut r = i + 1
+}
+
+// quicksort_helper(arr, lo, hi): recursive quicksort
+fn quicksort_helper(arr: i64, lo: i64, hi: i64) (r: i64) {
+    if lo < hi {
+        let p: i64 = 0
+        mut p = quicksort_partition(arr, lo, hi)
+        mut r = quicksort_helper(arr, lo, p - 1)
+        mut r = quicksort_helper(arr, p + 1, hi)
+    }
+    mut r = 0
+}
+
+// quicksort(arr, n): sort array of n elements using quicksort
+fn quicksort(arr: i64, n: i64) (r: i64) {
+    if n > 1 {
+        mut r = quicksort_helper(arr, 0, n - 1)
+    }
+    mut r = 0
+}
+
+// arr_sorted(arr, n): check if array is sorted (ascending)
+fn arr_sorted(arr: i64, n: i64) (r: i64) {
+    let i: i64 = 1
+    mut r = 1
+    while i < n {
+        if __mem_load(arr, (i - 1) * 8) > __mem_load(arr, i * 8) {
+            mut r = 0
+        }
+        mut i = i + 1
+    }
+}
+
+// arr_sum_range(arr, start, end): sum elements from start to end-1
+fn arr_sum_range(arr: i64, start: i64, end: i64) (r: i64) {
+    let s: i64 = 0
+    let i: i64 = 0
+    mut i = start
+    while i < end {
+        mut s = s + __mem_load(arr, i * 8)
+        mut i = i + 1
+    }
+    mut r = s
+}
+
+// arr_avg(arr, n): average of array elements
+fn arr_avg(arr: i64, n: i64) (r: i64) {
+    if n == 0 {
+        mut r = 0
+    } else {
+        mut r = arr_sum(arr, n) / n
+    }
+}
+
+// arr_median(arr, n): median of array (modifies array by sorting)
+fn arr_median(arr: i64, n: i64) (r: i64) {
+    mut r = quicksort(arr, n)
+    if n == 0 {
+        mut r = 0
+    } else {
+        if (n & 1) == 1 {
+            mut r = __mem_load(arr, (n / 2) * 8)
+        } else {
+            let a: i64 = 0
+            let b: i64 = 0
+            mut a = __mem_load(arr, (n / 2 - 1) * 8)
+            mut b = __mem_load(arr, (n / 2) * 8)
+            mut r = (a + b) / 2
+        }
+    }
+}
