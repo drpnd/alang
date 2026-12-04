@@ -4056,6 +4056,55 @@ fn gen_expr_assign(a: i64, b: i64) (r: i64)
     mut r = 0
 }
 
+fn try_const_fold(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let op: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let k1: i64 = 0
+    let k2: i64 = 0
+    let v1: i64 = 0
+    let v2: i64 = 0
+    let cval: i64 = 0
+    let folded: i64 = 0
+    mut r = nd
+    mut k = __mem_load(g_ast_kind + nd * 8)
+    if k == 5 {
+        mut op = __mem_load(g_ast_val + nd * 8)
+        mut a = __mem_load(g_ast_a + nd * 8)
+        mut b = __mem_load(g_ast_b + nd * 8)
+        mut k1 = __mem_load(g_ast_kind + a * 8)
+        mut k2 = __mem_load(g_ast_kind + b * 8)
+        if k1 == 1 {
+            if k2 == 1 {
+                mut v1 = __mem_load(g_ast_val + a * 8)
+                mut v2 = __mem_load(g_ast_val + b * 8)
+                if op == 43 {
+                    mut cval = v1 + v2
+                    mut folded = 1
+                } else {
+                    if op == 45 {
+                        mut cval = v1 - v2
+                        mut folded = 1
+                    } else {
+                        if op == 42 {
+                            mut cval = v1 * v2
+                            mut folded = 1
+                        }
+                    }
+                }
+                if folded == 1 {
+                    __mem_store(g_ast_kind + nd * 8, 1)
+                    __mem_store(g_ast_val + nd * 8, cval)
+                    __mem_store(g_ast_a + nd * 8, 0)
+                    __mem_store(g_ast_b + nd * 8, 0)
+                }
+            }
+        }
+    }
+}
+
 fn gen_expr_binop(t1: i64, t2: i64, op: i64) (r: i64)
 {
     let fis_float: i64 = 0
@@ -4531,6 +4580,7 @@ fn gen_expr(nd: i64) (r: i64)
     let v: i64 = 0
     let a: i64 = 0
     let b: i64 = 0
+    mut r = try_const_fold(nd)
     mut k = ast_field(nd, g_ast_kind)
     mut v = ast_field(nd, g_ast_val)
     mut a = ast_field(nd, g_ast_a)
