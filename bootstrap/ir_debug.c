@@ -45,6 +45,8 @@ opcode_name(ir_opcode_t opc)
     case IR_OPCODE_ALLOCA:          return "alloca";
     case IR_OPCODE_LOAD:            return "load";
     case IR_OPCODE_STORE:           return "store";
+    case IR_OPCODE_LOAD32: return "load32";
+    case IR_OPCODE_STORE32: return "store32";
     case IR_OPCODE_LOAD8:           return "load8";
     case IR_OPCODE_STORE8:          return "store8";
     case IR_OPCODE_MOV:             return "mov";

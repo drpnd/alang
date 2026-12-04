@@ -1255,6 +1255,40 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return _ssa(c, IR_REG_NONE);
         }
 
+        /* Builtin: __mem_load_f32(ptr) — load 4 bytes (f32) and widen to f64 */
+        if (call->callee && strcmp(call->callee, "__mem_load_f32") == 0) {
+            ir_reg_t result = _ssa(c, IR_REG_F64);
+            ir_operand_t ops[1];
+            if (call->exprs && call->exprs->head) {
+                ir_reg_t ptr = _expr(c, call->exprs->head);
+                ops[0] = _op_reg(ptr);
+            } else {
+                ops[0] = _op_imm_i32(0);
+            }
+            _emit(c, IR_OPCODE_LOAD32, &result, 1, ops);
+            return result;
+        }
+
+        /* Builtin: __mem_store_f32(ptr, val) — store f64 as f32 (4 bytes) */
+        if (call->callee && strcmp(call->callee, "__mem_store_f32") == 0) {
+            ir_operand_t ops[2];
+            if (call->exprs && call->exprs->head) {
+                ir_reg_t ptr = _expr(c, call->exprs->head);
+                ops[0] = _op_reg(ptr);
+                if (call->exprs->head->next) {
+                    ir_reg_t val = _expr(c, call->exprs->head->next);
+                    ops[1] = _op_reg(val);
+                } else {
+                    ops[1] = _op_imm_i32(0);
+                }
+            } else {
+                ops[0] = _op_imm_i32(0);
+                ops[1] = _op_imm_i32(0);
+            }
+            _emit(c, IR_OPCODE_STORE32, NULL, 2, ops);
+            return _ssa(c, IR_REG_NONE);
+        }
+
         /* Builtin: __fopen(path, mode) — open file via libc */
         if (call->callee && strcmp(call->callee, "__fopen") == 0) {
             ir_operand_t ops[3];

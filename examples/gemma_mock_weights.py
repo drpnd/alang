@@ -60,7 +60,7 @@ def main():
     current = data_start
     for name, nelem in tensors:
         offsets.append(current)
-        current += nelem * 8  # f64 = 8 bytes
+        current += nelem * 8  # f32 = 4 bytes
 
     # Write file
     with open(args.output, "wb") as f:
@@ -85,7 +85,7 @@ def main():
         for name, nelem in tensors:
             for _ in range(nelem):
                 val = random.gauss(0, 0.02)
-                f.write(struct.pack("<d", val))
+                f.write(struct.pack("<f", val))
 
     total = current
     print(f"Mock weight file: {args.output} ({total} bytes, {num_tensors} tensors)")

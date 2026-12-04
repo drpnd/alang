@@ -2,7 +2,7 @@
 """
 Convert Gemma-4 safetensors model to raw binary format for alang inference.
 
-Storage: uses f64 (8 bytes/value) instead of f64, so output is ~4x the
+Storage: uses f32 (4 bytes/value) instead of f64, so output is ~2x the
 original bf16 model size (not 4x). Tensors are streamed one at a time
 to avoid holding the entire model in memory.
 
@@ -14,7 +14,7 @@ Usage:
 Output file format:
   - Header: magic(8B), num_tensors(8B), 9 config values (9*8B) = 88 bytes
   - Offset table: num_tensors * 8 bytes
-  - Tensor data: raw f64 values
+  - Tensor data: raw f32 values
 """
 import sys
 import struct
@@ -109,7 +109,7 @@ def main():
     current = data_start
     for name, nelem, _, _ in tensor_list:
         offsets.append(current)
-        current += nelem * 8  # f64 = 8 bytes
+        current += nelem * 4  # f32 = 4 bytes
 
     total_size = current
     print(f"\nOutput size: {total_size / 1e9:.1f} GB (f32)", file=sys.stderr)
@@ -158,7 +158,7 @@ def main():
                 for idx, name, nelem, orig_key in entries:
                     # Load one tensor, convert to f32, write
                     tensor = f.get_tensor(orig_key)
-                    data = tensor.float().numpy().astype("<f8").tobytes()
+                    data = tensor.float().numpy().astype("<f4").tobytes()
                     out.seek(offsets[idx])
                     out.write(data)
                     written += 1

@@ -1046,6 +1046,16 @@ operand_float_imm(ir_operand_t *op, int *ok)
 }
 
 
+/* Load an integer immediate as a double into a register.
+ * Used when a float operation has an integer constant operand. */
+static int
+load_int_imm_as_double(asm_ctx_t *ctx, int64_t val, int scratch)
+{
+    double dval = (double)val;
+    emit_load_imm_double(&ctx->tb, scratch, dval);
+    return scratch;
+}
+
 static int
 is_float_cmp(ir_instr_t *inst)
 {
@@ -1182,8 +1192,18 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_ADD:
         if (is_float_op(inst)) {
-            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            if (inst->operands[0].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[0])) {
+                int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
+                src0 = load_int_imm_as_double(ctx, v, 28);
+            } else {
+                src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+            }
+            if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
+                int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
+                src1 = load_int_imm_as_double(ctx, v, 17);
+            } else {
+                src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            }
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fadd(&ctx->tb, 0, 0, 1);
@@ -1195,8 +1215,18 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_SUB:
         if (is_float_op(inst)) {
-            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            if (inst->operands[0].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[0])) {
+                int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
+                src0 = load_int_imm_as_double(ctx, v, 28);
+            } else {
+                src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+            }
+            if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
+                int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
+                src1 = load_int_imm_as_double(ctx, v, 17);
+            } else {
+                src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            }
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fsub(&ctx->tb, 0, 0, 1);
@@ -1208,8 +1238,18 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_MUL:
         if (is_float_op(inst)) {
-            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            if (inst->operands[0].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[0])) {
+                int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
+                src0 = load_int_imm_as_double(ctx, v, 28);
+            } else {
+                src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+            }
+            if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
+                int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
+                src1 = load_int_imm_as_double(ctx, v, 17);
+            } else {
+                src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            }
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fmul(&ctx->tb, 0, 0, 1);
@@ -1229,8 +1269,18 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_DIV:
         if (is_float_op(inst)) {
-            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            if (inst->operands[0].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[0])) {
+                int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
+                src0 = load_int_imm_as_double(ctx, v, 28);
+            } else {
+                src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+            }
+            if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
+                int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
+                src1 = load_int_imm_as_double(ctx, v, 17);
+            } else {
+                src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            }
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fdiv(&ctx->tb, 0, 0, 1);
@@ -1288,74 +1338,152 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         { int __rc = emit_eor_reg(&ctx->tb, dst, src0, src1, 1); if (rspill) spill_store(dst, rspill); return __rc; }
 
     case IR_OPCODE_CMP_EQ:
-        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         if (is_float_cmp(inst)) {
+            /* For float comparisons, load operands as doubles */
+            if (inst->operands[0].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[0])) {
+                int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
+                src0 = load_int_imm_as_double(ctx, v, 28);
+            } else {
+                src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+            }
+            if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
+                int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
+                src1 = load_int_imm_as_double(ctx, v, 17);
+            } else {
+                src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            }
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fcmp(&ctx->tb, 0, 1);
             { int __rc = emit_cset(&ctx->tb, dst, COND_EQ, 1); if (rspill) spill_store(dst, rspill); return __rc; }
         }
+        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         emit_cmp_reg(&ctx->tb, src0, src1, 1);
         { int __rc = emit_cset(&ctx->tb, dst, COND_EQ, 1); if (rspill) spill_store(dst, rspill); return __rc; }
 
     case IR_OPCODE_CMP_NE:
-        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         if (is_float_cmp(inst)) {
+            /* For float comparisons, load operands as doubles */
+            if (inst->operands[0].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[0])) {
+                int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
+                src0 = load_int_imm_as_double(ctx, v, 28);
+            } else {
+                src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+            }
+            if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
+                int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
+                src1 = load_int_imm_as_double(ctx, v, 17);
+            } else {
+                src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            }
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fcmp(&ctx->tb, 0, 1);
             { int __rc = emit_cset(&ctx->tb, dst, COND_NE, 1); if (rspill) spill_store(dst, rspill); return __rc; }
         }
+        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         emit_cmp_reg(&ctx->tb, src0, src1, 1);
         { int __rc = emit_cset(&ctx->tb, dst, COND_NE, 1); if (rspill) spill_store(dst, rspill); return __rc; }
 
     case IR_OPCODE_CMP_LT:
-        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         if (is_float_cmp(inst)) {
+            /* For float comparisons, load operands as doubles */
+            if (inst->operands[0].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[0])) {
+                int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
+                src0 = load_int_imm_as_double(ctx, v, 28);
+            } else {
+                src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+            }
+            if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
+                int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
+                src1 = load_int_imm_as_double(ctx, v, 17);
+            } else {
+                src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            }
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fcmp(&ctx->tb, 0, 1);
             { int __rc = emit_cset(&ctx->tb, dst, COND_LT, 1); if (rspill) spill_store(dst, rspill); return __rc; }
         }
+        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         emit_cmp_reg(&ctx->tb, src0, src1, 1);
         { int __rc = emit_cset(&ctx->tb, dst, COND_LT, 1); if (rspill) spill_store(dst, rspill); return __rc; }
 
     case IR_OPCODE_CMP_LE:
-        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         if (is_float_cmp(inst)) {
+            /* For float comparisons, load operands as doubles */
+            if (inst->operands[0].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[0])) {
+                int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
+                src0 = load_int_imm_as_double(ctx, v, 28);
+            } else {
+                src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+            }
+            if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
+                int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
+                src1 = load_int_imm_as_double(ctx, v, 17);
+            } else {
+                src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            }
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fcmp(&ctx->tb, 0, 1);
             { int __rc = emit_cset(&ctx->tb, dst, COND_LE, 1); if (rspill) spill_store(dst, rspill); return __rc; }
         }
+        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         emit_cmp_reg(&ctx->tb, src0, src1, 1);
         { int __rc = emit_cset(&ctx->tb, dst, COND_LE, 1); if (rspill) spill_store(dst, rspill); return __rc; }
 
     case IR_OPCODE_CMP_GT:
-        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         if (is_float_cmp(inst)) {
+            /* For float comparisons, load operands as doubles */
+            if (inst->operands[0].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[0])) {
+                int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
+                src0 = load_int_imm_as_double(ctx, v, 28);
+            } else {
+                src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+            }
+            if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
+                int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
+                src1 = load_int_imm_as_double(ctx, v, 17);
+            } else {
+                src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            }
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fcmp(&ctx->tb, 0, 1);
             { int __rc = emit_cset(&ctx->tb, dst, COND_GT, 1); if (rspill) spill_store(dst, rspill); return __rc; }
         }
+        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         emit_cmp_reg(&ctx->tb, src0, src1, 1);
         { int __rc = emit_cset(&ctx->tb, dst, COND_GT, 1); if (rspill) spill_store(dst, rspill); return __rc; }
 
     case IR_OPCODE_CMP_GE:
-        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         if (is_float_cmp(inst)) {
+            /* For float comparisons, load operands as doubles */
+            if (inst->operands[0].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[0])) {
+                int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
+                src0 = load_int_imm_as_double(ctx, v, 28);
+            } else {
+                src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+            }
+            if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
+                int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
+                src1 = load_int_imm_as_double(ctx, v, 17);
+            } else {
+                src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+            }
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fcmp(&ctx->tb, 0, 1);
             { int __rc = emit_cset(&ctx->tb, dst, COND_GE, 1); if (rspill) spill_store(dst, rspill); return __rc; }
         }
+        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 28);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         emit_cmp_reg(&ctx->tb, src0, src1, 1);
         { int __rc = emit_cset(&ctx->tb, dst, COND_GE, 1); if (rspill) spill_store(dst, rspill); return __rc; }
 
@@ -2104,6 +2232,70 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         uint32_t insn = (0xF9U << 24) | ((addr_reg & 31) << 5) | (val_reg & 31);
         { int __rc = emit32(&ctx->tb, insn); if (rspill) spill_store(dst, rspill); return __rc; }
+    }
+
+    case IR_OPCODE_LOAD32: {
+        /* Load 4 bytes as f32, convert to f64.
+         * LDR Wt, [Xn]      — load 4 bytes as 32-bit integer
+         * FMOV S8, Wt        — move int to FP reg (S register)
+         * FCVT D8, S8        — convert f32 → f64
+         * FMOV Xdst, D8      — move f64 to integer reg
+         *
+         * LDR Wt: 0xB9400000 | (Rn<<5) | Rt
+         * FMOV Sd, Wn: 0x1E270000 | (Wn<<5) | Sd
+         * FCVT Dd, Ss: 0x1E22C000 | (Ss<<5) | Dd
+         * FMOV Xd, Dn: 0x9E780000 | (Dn<<5) | Xd
+         */
+        int base_reg;
+        if (inst->operands[0].type == IR_OPERAND_IMM &&
+            inst->operands[0].u.imm.type == IR_IMM_STR) {
+            const char *str = inst->operands[0].u.imm.u.str ? inst->operands[0].u.imm.u.str : "";
+            int sid = add_string(ctx, str);
+            size_t off = ctx->tb.size;
+            uint32_t adr = (1U << 28) | (16 & 31);
+            emit32(&ctx->tb, adr);
+            str_patch_add(ctx, off, sid);
+            base_reg = 16;
+        } else {
+            base_reg = operand_reg(&inst->operands[0]);
+        }
+        /* LDR S8, [Xbase] — load 32-bit FP value directly into S register
+         * Encoding: 00 111 0 01 01 imm12 Rn Rt = 0xBD400000 | (Rn<<5) | Rt */
+        emit32(&ctx->tb, 0xBD400000U | ((base_reg & 31) << 5) | 8);
+        /* FCVT D8, S8 — widen f32 to f64 */
+        emit32(&ctx->tb, 0x1E22C000U | (8 << 5) | 8);
+        /* FMOV X[dst], D8 — move f64 bit pattern to integer register */
+        emit32(&ctx->tb, 0x9E660000U | (8 << 5) | (dst & 31));
+        if (rspill) spill_store(dst, rspill);
+        return 0;
+    }
+
+    case IR_OPCODE_STORE32: {
+        /* Store f64 as f32 (4 bytes).
+         * FMOV D8, X[val]  — move int reg to FP reg (f64)
+         * FCVT S8, D8      — narrow f64 → f32
+         * STR W8, [Xaddr]  — store 32-bit FP value as integer
+         *
+         * FMOV Dd, Xn: 0x9E670000 | (Xn<<5) | Dd
+         * FCVT Sd, Dn: 0x1E624000 | (Dn<<5) | Sd
+         * STR Wt, [Xn]: 0xB9000000 | (Xn<<5) | Wt
+         */
+        int addr_reg = operand_reg(&inst->operands[0]);
+        int val_reg;
+        if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
+            int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
+            val_reg = load_int_imm_as_double(ctx, v, 17);
+        } else {
+            val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+        }
+        /* FMOV D8, X[val] — move value to FP register */
+        emit32(&ctx->tb, 0x9E670000U | ((val_reg & 31) << 5) | 8);
+        /* FCVT S8, D8 — narrow f64 to f32 */
+        emit32(&ctx->tb, 0x1E624000U | (8 << 5) | 8);
+        /* STR S8, [Xaddr] — store 32-bit FP value
+         * Encoding: 00 111 0 01 00 imm12 Rn Rt = 0xBD000000 | (Rn<<5) | Rt */
+        emit32(&ctx->tb, 0xBD000000U | ((addr_reg & 31) << 5) | 8);
+        return 0;
     }
 
     case IR_OPCODE_LOAD8: {

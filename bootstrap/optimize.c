@@ -95,6 +95,7 @@ has_side_effects(ir_opcode_t opc)
 {
     switch (opc) {
     case IR_OPCODE_STORE:
+    case IR_OPCODE_STORE32:
     case IR_OPCODE_STORE8:
     case IR_OPCODE_SET_ELEM:
     case IR_OPCODE_MEMCPY:
@@ -578,6 +579,10 @@ pass_copy_prop_block(ir_func_t *func, ir_block_t *blk)
         if (inst->opcode == IR_OPCODE_GET_FIELD ||
             inst->opcode == IR_OPCODE_SET_FIELD ||
             inst->opcode == IR_OPCODE_EXTRACT_VARIANT) max_op = 0;
+        /* For STORE32: don't propagate constants into the value operand
+         * (operand 1) because STORE32 does f64→f32 conversion and the
+         * constant must remain float-typed. */
+        if (inst->opcode == IR_OPCODE_STORE32) max_op = 1; /* only propagate addr */
         for (int i = 0; i < max_op && i < IR_MAX_OPERANDS; i++) {
             if (inst->operands[i].type == IR_OPERAND_REG &&
                 inst->operands[i].u.reg.id) {

@@ -100,7 +100,7 @@ fn rmsnorm(x: i64, weight: i64, out: i64, n: i64) (r: i64) {
     mut i = 0
     while i < n {
         let val: f64 = 0.0
-        mut val = __mem_load(x + i * 8)
+        mut val = __mem_load_f32(x + i * 4)
         mut sum_sq = sum_sq + val * val
         mut i = i + 1
     }
@@ -121,10 +121,10 @@ fn rmsnorm(x: i64, weight: i64, out: i64, n: i64) (r: i64) {
     mut i = 0
     while i < n {
         let val: f64 = 0.0
-        mut val = __mem_load(x + i * 8)
+        mut val = __mem_load_f32(x + i * 4)
         let w: f64 = 0.0
-        mut w = __mem_load(weight + i * 8)
-        mut r = __mem_store(out + i * 8, val * guess * w)
+        mut w = __mem_load_f32(weight + i * 4)
+        mut r = __mem_store_f32(out + i * 4, val * guess * w)
         mut i = i + 1
     }
     mut r = 0
@@ -139,13 +139,13 @@ fn matvec(a: i64, x: i64, y: i64, m: i64, k: i64) (r: i64) {
         mut p = 0
         while p < k {
             let av: f64 = 0.0
-            mut av = __mem_load(a + (i * k + p) * 8)
+            mut av = __mem_load_f32(a + (i * k + p) * 4)
             let xv: f64 = 0.0
-            mut xv = __mem_load(x + p * 8)
+            mut xv = __mem_load_f32(x + p * 4)
             mut sum = sum + av * xv
             mut p = p + 1
         }
-        mut r = __mem_store(y + i * 8, sum)
+        mut r = __mem_store_f32(y + i * 4, sum)
         mut i = i + 1
     }
     mut r = 0
@@ -181,12 +181,12 @@ fn argmax(arr: i64, n: i64) (r: i64) {
     let best_idx: i64 = 0
     mut best_idx = 0
     let best_val: f64 = 0.0
-    mut best_val = __mem_load(arr)
+    mut best_val = __mem_load_f32(arr)
     let i: i64 = 1
     mut i = 1
     while i < n {
         let val: f64 = 0.0
-        mut val = __mem_load(arr + i * 8)
+        mut val = __mem_load_f32(arr + i * 4)
         if val > best_val {
             mut best_val = val
             mut best_idx = i
@@ -198,11 +198,11 @@ fn argmax(arr: i64, n: i64) (r: i64) {
 
 fn embedding_lookup(table: i64, token_id: i64, out: i64, hidden: i64) (r: i64) {
     let src: i64 = 0
-    mut src = table + token_id * hidden * 8
+    mut src = table + token_id * hidden * 4
     let i: i64 = 0
     mut i = 0
     while i < hidden {
-        mut r = __mem_store(out + i * 8, __mem_load(src + i * 8))
+        mut r = __mem_store_f32(out + i * 4, __mem_load_f32(src + i * 4))
         mut i = i + 1
     }
     mut r = 0
@@ -213,10 +213,10 @@ fn vec_add(y: i64, x: i64, n: i64) (r: i64) {
     mut i = 0
     while i < n {
         let yv: f64 = 0.0
-        mut yv = __mem_load(y + i * 8)
+        mut yv = __mem_load_f32(y + i * 4)
         let xv: f64 = 0.0
-        mut xv = __mem_load(x + i * 8)
-        mut r = __mem_store(y + i * 8, yv + xv)
+        mut xv = __mem_load_f32(x + i * 4)
+        mut r = __mem_store_f32(y + i * 4, yv + xv)
         mut i = i + 1
     }
     mut r = 0
@@ -227,7 +227,7 @@ fn logit_softcap(logits: i64, n: i64, cap: f64) (r: i64) {
     mut i = 0
     while i < n {
         let val: f64 = 0.0
-        mut val = __mem_load(logits + i * 8)
+        mut val = __mem_load_f32(logits + i * 4)
         let scaled: f64 = 0.0
         mut scaled = val / cap
         let capped: f64 = 0.0
@@ -246,7 +246,7 @@ fn logit_softcap(logits: i64, n: i64, cap: f64) (r: i64) {
                 mut capped = scaled - s3 / 3.0 + s5 / 5.0
             }
         }
-        mut r = __mem_store(logits + i * 8, capped * cap)
+        mut r = __mem_store_f32(logits + i * 4, capped * cap)
         mut i = i + 1
     }
     mut r = 0
@@ -254,12 +254,12 @@ fn logit_softcap(logits: i64, n: i64, cap: f64) (r: i64) {
 
 fn softmax(arr: i64, n: i64) (r: i64) {
     let max_val: f64 = 0.0
-    mut max_val = __mem_load(arr)
+    mut max_val = __mem_load_f32(arr)
     let i: i64 = 1
     mut i = 1
     while i < n {
         let val: f64 = 0.0
-        mut val = __mem_load(arr + i * 8)
+        mut val = __mem_load_f32(arr + i * 4)
         if val > max_val {
             mut max_val = val
         }
@@ -269,7 +269,7 @@ fn softmax(arr: i64, n: i64) (r: i64) {
     mut i = 0
     while i < n {
         let val: f64 = 0.0
-        mut val = __mem_load(arr + i * 8)
+        mut val = __mem_load_f32(arr + i * 4)
         let diff: f64 = 0.0
         mut diff = val - max_val
         let ex: f64 = 0.0
@@ -284,7 +284,7 @@ fn softmax(arr: i64, n: i64) (r: i64) {
             mut d4 = d3 * diff
             mut ex = 1.0 + diff + d2 / 2.0 + d3 / 6.0 + d4 / 24.0
         }
-        mut r = __mem_store(arr + i * 8, ex)
+        mut r = __mem_store_f32(arr + i * 4, ex)
         mut sum = sum + ex
         mut i = i + 1
     }
@@ -292,8 +292,8 @@ fn softmax(arr: i64, n: i64) (r: i64) {
         mut i = 0
         while i < n {
             let val: f64 = 0.0
-            mut val = __mem_load(arr + i * 8)
-            mut r = __mem_store(arr + i * 8, val / sum)
+            mut val = __mem_load_f32(arr + i * 4)
+            mut r = __mem_store_f32(arr + i * 4, val / sum)
             mut i = i + 1
         }
     }
@@ -331,11 +331,11 @@ fn apply_rope(x: i64, pos: i64, head_dim: i64, theta: f64) (r: i64) {
         let sin_val: f64 = 0.0
         mut sin_val = angle - a3 / 6.0 + a5 / 120.0
         let x0: f64 = 0.0
-        mut x0 = __mem_load(x + i * 8)
+        mut x0 = __mem_load_f32(x + i * 4)
         let x1: f64 = 0.0
-        mut x1 = __mem_load(x + (i + half) * 8)
-        mut r = __mem_store(x + i * 8, x0 * cos_val - x1 * sin_val)
-        mut r = __mem_store(x + (i + half) * 8, x0 * sin_val + x1 * cos_val)
+        mut x1 = __mem_load_f32(x + (i + half) * 4)
+        mut r = __mem_store_f32(x + i * 4, x0 * cos_val - x1 * sin_val)
+        mut r = __mem_store_f32(x + (i + half) * 4, x0 * sin_val + x1 * cos_val)
         mut i = i + 1
     }
     mut r = 0
@@ -418,31 +418,31 @@ fn attention_compute(q: i64, k_cache: i64, v_cache: i64, pos: i64, n_heads: i64,
         let kv_h: i64 = 0
         mut kv_h = h * n_kv_heads / n_heads
         let q_off: i64 = 0
-        mut q_off = q + h * head_dim * 8
+        mut q_off = q + h * head_dim * 4
         let scores: i64 = 0
-        mut scores = __malloc((pos + 1) * 8)
+        mut scores = __malloc((pos + 1) * 4)
         let p: i64 = 0
         mut p = 0
         while p <= pos {
             let k_off: i64 = 0
-            mut k_off = k_cache + (p * n_kv_heads + kv_h) * head_dim * 8
+            mut k_off = k_cache + (p * n_kv_heads + kv_h) * head_dim * 4
             let dot: f64 = 0.0
             let d: i64 = 0
             mut d = 0
             while d < head_dim {
                 let qv: f64 = 0.0
-                mut qv = __mem_load(q_off + d * 8)
+                mut qv = __mem_load_f32(q_off + d * 4)
                 let kv: f64 = 0.0
-                mut kv = __mem_load(k_off + d * 8)
+                mut kv = __mem_load_f32(k_off + d * 4)
                 mut dot = dot + qv * kv
                 mut d = d + 1
             }
-            mut r = __mem_store(scores + p * 8, dot * scale)
+            mut r = __mem_store_f32(scores + p * 4, dot * scale)
             mut p = p + 1
         }
         mut r = softmax(scores, pos + 1)
         let out_off: i64 = 0
-        mut out_off = attn_out + h * head_dim * 8
+        mut out_off = attn_out + h * head_dim * 4
         let d2: i64 = 0
         mut d2 = 0
         while d2 < head_dim {
@@ -450,15 +450,15 @@ fn attention_compute(q: i64, k_cache: i64, v_cache: i64, pos: i64, n_heads: i64,
             mut p = 0
             while p <= pos {
                 let v_off: i64 = 0
-                mut v_off = v_cache + (p * n_kv_heads + kv_h) * head_dim * 8
+                mut v_off = v_cache + (p * n_kv_heads + kv_h) * head_dim * 4
                 let sv: f64 = 0.0
-                mut sv = __mem_load(scores + p * 8)
+                mut sv = __mem_load_f32(scores + p * 4)
                 let vv: f64 = 0.0
-                mut vv = __mem_load(v_off + d2 * 8)
+                mut vv = __mem_load_f32(v_off + d2 * 4)
                 mut acc = acc + sv * vv
                 mut p = p + 1
             }
-            mut r = __mem_store(out_off + d2 * 8, acc)
+            mut r = __mem_store_f32(out_off + d2 * 4, acc)
             mut d2 = d2 + 1
         }
         mut h = h + 1
@@ -475,25 +475,25 @@ fn mlp_compute(x: i64, meta: i64, base: i64, normed: i64, hidden: i64, inter: i6
     let down_w: i64 = 0
     mut down_w = get_tensor(meta, base + 8)
     let gate_buf: i64 = 0
-    mut gate_buf = __malloc(inter * 8)
+    mut gate_buf = __malloc(inter * 4)
     let up_buf: i64 = 0
-    mut up_buf = __malloc(inter * 8)
+    mut up_buf = __malloc(inter * 4)
     mut r = matvec(gate_w, normed, gate_buf, inter, hidden)
     mut r = matvec(up_w, normed, up_buf, inter, hidden)
     let i2: i64 = 0
     mut i2 = 0
     while i2 < inter {
         let gv: f64 = 0.0
-        mut gv = __mem_load(gate_buf + i2 * 8)
+        mut gv = __mem_load_f32(gate_buf + i2 * 4)
         let uv: f64 = 0.0
-        mut uv = __mem_load(up_buf + i2 * 8)
+        mut uv = __mem_load_f32(up_buf + i2 * 4)
         let act: f64 = 0.0
         mut act = gelu(gv)
-        mut r = __mem_store(gate_buf + i2 * 8, act * uv)
+        mut r = __mem_store_f32(gate_buf + i2 * 4, act * uv)
         mut i2 = i2 + 1
     }
     let down_out: i64 = 0
-    mut down_out = __malloc(hidden * 8)
+    mut down_out = __malloc(hidden * 4)
     mut r = matvec(down_w, gate_buf, down_out, hidden, inter)
     mut r = vec_add(x, down_out, hidden)
     mut r = 0
