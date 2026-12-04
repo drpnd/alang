@@ -925,7 +925,7 @@ fn parse_primary() (r: i64)
                         }
                     }
                     if is_sl == 1 {
-                        mut r = advance()
+                                        mut r = advance()
                         let sl_first: i64 = 0
                         let sl_last: i64 = 0
                         while is_op(125) == 0 {
@@ -959,7 +959,9 @@ fn parse_primary() (r: i64)
                             } else {
                                 if cur_type() != 0 {
                                     if cur_type() != 1 {
-                                        mut r = advance()
+                                        if is_op(125) == 0 {
+                                            mut r = advance()
+                                        }
                                     }
                                 }
                             }
@@ -969,7 +971,7 @@ fn parse_primary() (r: i64)
                         }
                         mut nd = sl_first
                     } else {
-                        mut nd = emit_ident(name)
+                                        mut nd = emit_ident(name)
                     }
                 }
             } else {
@@ -7499,13 +7501,55 @@ fn gen_pop_discard() (r: i64)
 
 // === Statement code generator ===
 
+fn gen_struct_lit_fields(stmtlist: i64, var_off: i64) (r: i64)
+{
+    let s: i64 = 0
+    let stmt: i64 = 0
+    let fname: i64 = 0
+    let foff: i64 = 0
+    let fval: i64 = 0
+    let sk: i64 = 0
+    let ak: i64 = 0
+    mut s = stmtlist
+    while s > 0 {
+        mut sk = __mem_load(g_ast_kind + s * 8)
+        if sk == 20 {
+            mut stmt = __mem_load(g_ast_a + s * 8)
+        } else {
+            mut stmt = s
+        }
+        if stmt > 0 {
+            mut ak = __mem_load(g_ast_kind + stmt * 8)
+            if ak == 9 {
+                mut fname = __mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8)
+                mut foff = sf_lookup_by_field(fname)
+                mut fval = __mem_load(g_ast_b + stmt * 8)
+                if fval > 0 {
+                    mut r = gen_expr(fval)
+                } else {
+                    mut r = gen_movz(0, 0)
+                }
+                mut r = gen_stur(0, 29, 0 - (var_off + 1) * 8 - foff)
+            }
+        }
+        if sk == 20 {
+            mut s = __mem_load(g_ast_b + s * 8)
+        } else {
+            mut s = 0
+        }
+    }
+    mut r = 0
+}
+
 fn gen_let_stmt(v: i64, ty: i64, b: i64, c: i64) (r: i64)
 {
     let off: i64 = 0
     let goff: i64 = 0
     let fis_f64: i64 = 0
+    let bk: i64 = 0
     mut fis_f64 = is_f64_type(ty)
     mut goff = glob_lookup(v)
+    mut bk = __mem_load(g_ast_kind + b * 8)
     if goff >= 0 {
         if b > 0 {
             mut r = gen_expr(b)
@@ -7520,12 +7564,18 @@ fn gen_let_stmt(v: i64, ty: i64, b: i64, c: i64) (r: i64)
             mut r = var_add(v, off)
             mut r = var_type_add(v, fis_f64)
         }
+        if bk == 20 {
+            mut r = gen_movz(0, 0)
+            mut r = gen_stur(0, 29, 0 - (off + 1) * 8)
+            mut r = gen_struct_lit_fields(b, off)
+        } else {
         if b > 0 {
             mut r = gen_expr(b)
         } else {
             mut r = gen_movz(0, 0)
         }
         mut r = gen_stur(0, 29, 0 - (off + 1) * 8)
+        }
     }
     mut r = 0
 }
