@@ -6,6 +6,22 @@
 
 // __malloc(size): allocate memory via mmap (region-based allocation)
 // This is a no-op free allocator - the OS reclaims memory on process exit
+// str_hash(s): djb2 hash function for strings
+fn str_hash(s: i64) (r: i64) {
+    let h: i64 = 0
+    let c: i64 = 0
+    let i: i64 = 0
+    mut h = 5381
+    mut i = 0
+    mut c = __byte_load(s, 0)
+    while c != 0 {
+        mut h = h * 33 + c
+        mut i = i + 1
+        mut c = __byte_load(s + i, 0)
+    }
+    mut r = h
+}
+
 fn malloc(size: i64) (r: i64) {
     let map_flags: i64 = 0
     mut map_flags = 4098
@@ -1705,15 +1721,15 @@ fn lstr_contains(haystack: i64, needle: i64) (r: i64) {
         let i: i64 = 0
         mut r = 0
         while i <= hlen - nlen {
-            let match: i64 = 1
+            let is_match: i64 = 1
             let j: i64 = 0
             while j < nlen {
                 if __byte_load(hptr, i + j) != __byte_load(nptr, j) {
-                    mut match = 0
+                    mut is_match = 0
                 }
                 mut j = j + 1
             }
-            if match == 1 {
+            if is_match == 1 {
                 mut r = 1
             }
             mut i = i + 1
@@ -2120,7 +2136,7 @@ fn alpm_init() (r: i64) {
     if fd >= 0 {
         mut r = file_write(fd, manifest, 10)
         mut r = file_close(fd)
-        puts("alpm: created alang.toml")
+        println("alpm: created alang.toml")
     }
     mut r = 0
 }
@@ -2148,7 +2164,7 @@ fn alpm_add(dep_name: i64) (r: i64) {
         // Write dependency line
         mut r = file_write(fd, dep_name, strlen(dep_name))
         mut r = file_close(fd)
-        puts("alpm: added dependency")
+        println("alpm: added dependency")
     }
     mut r = 0
 }
@@ -2170,17 +2186,17 @@ fn alpm_build() (r: i64) {
     mut fd = file_open(main_name, 0)
     if fd >= 0 {
         mut r = file_close(fd)
-        puts("alpm: building main.al")
+        println("alpm: building main.al")
         // Would invoke compiler here
     } else {
-        puts("alpm: main.al not found")
+        println("alpm: main.al not found")
     }
     mut r = 0
 }
 
 // alpm_test(): run test suite
 fn alpm_test() (r: i64) {
-    puts("alpm: running tests")
+    println("alpm: running tests")
     // Would invoke test runner here
     mut r = 0
 }
@@ -2935,7 +2951,7 @@ fn result_unwrap_or(val: i64, default: i64) (r: i64) {
 
 fn assert_eq(actual: i64, expected: i64) (r: i64) {
     if actual != expected {
-        puts("ASSERT FAIL: values not equal")
+        println("ASSERT FAIL: values not equal")
         mut r = 1
     } else {
         mut r = 0
@@ -2944,7 +2960,7 @@ fn assert_eq(actual: i64, expected: i64) (r: i64) {
 
 fn assert_ne(actual: i64, expected: i64) (r: i64) {
     if actual == expected {
-        puts("ASSERT FAIL: values equal")
+        println("ASSERT FAIL: values equal")
         mut r = 1
     } else {
         mut r = 0
@@ -2953,7 +2969,7 @@ fn assert_ne(actual: i64, expected: i64) (r: i64) {
 
 fn assert_gt(a: i64, b: i64) (r: i64) {
     if a <= b {
-        puts("ASSERT FAIL: a <= b")
+        println("ASSERT FAIL: a <= b")
         mut r = 1
     } else {
         mut r = 0
@@ -2962,7 +2978,7 @@ fn assert_gt(a: i64, b: i64) (r: i64) {
 
 fn assert_lt(a: i64, b: i64) (r: i64) {
     if a >= b {
-        puts("ASSERT FAIL: a >= b")
+        println("ASSERT FAIL: a >= b")
         mut r = 1
     } else {
         mut r = 0
@@ -2971,7 +2987,7 @@ fn assert_lt(a: i64, b: i64) (r: i64) {
 
 fn assert_true(val: i64) (r: i64) {
     if val == 0 {
-        puts("ASSERT FAIL: expected true")
+        println("ASSERT FAIL: expected true")
         mut r = 1
     } else {
         mut r = 0
@@ -2980,7 +2996,7 @@ fn assert_true(val: i64) (r: i64) {
 
 fn assert_false(val: i64) (r: i64) {
     if val != 0 {
-        puts("ASSERT FAIL: expected false")
+        println("ASSERT FAIL: expected false")
         mut r = 1
     } else {
         mut r = 0
