@@ -913,7 +913,18 @@ fn parse_primary() (r: i64)
                     if is_op(41) == 1 { mut r = advance() }
                     mut nd = emit_call(name, first_arg)
                 } else {
+                    let is_sl: i64 = 0
+                    mut is_sl = 0
                     if is_op(123) == 1 {
+                        if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 1 {
+                            if __mem_load(g_tok_type + (g_tok_idx + 2) * 8) == 4 {
+                                if __mem_load(g_tok_val + (g_tok_idx + 2) * 8) == 58 {
+                                    mut is_sl = 1
+                                }
+                            }
+                        }
+                    }
+                    if is_sl == 1 {
                         mut r = advance()
                         let sl_first: i64 = 0
                         let sl_last: i64 = 0
