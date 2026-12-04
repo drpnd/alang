@@ -330,6 +330,7 @@ fn check_kw4(s: i64) (r: i64)
     if __str_eq(s, "route") == 1 { mut r = 24 }
     if __str_eq(s, "extend") == 1 { mut r = 25 }
     if __str_eq(s, "pipeline") == 1 { mut r = 26 }
+    if __str_eq(s, "in") == 1 { mut r = 27 }
 }
 
 fn check_keyword(s: i64) (r: i64)
@@ -414,12 +415,18 @@ fn lex_number(c: i32) (r: i64)
             mut c = next_ch()
         }
         if c == 46 {
-            mut is_float = 1
-            mut c = next_ch()
-            while is_digit(c) == 1 {
-                mut frac_val = frac_val * 10 + (c - 48)
-                mut frac_digits = frac_digits + 1
+            let nc: i64 = 0
+            mut nc = peek(0)
+            if nc == 46 {
+                mut c = 46
+            } else {
+                mut is_float = 1
                 mut c = next_ch()
+                while is_digit(c) == 1 {
+                    mut frac_val = frac_val * 10 + (c - 48)
+                    mut frac_digits = frac_digits + 1
+                    mut c = next_ch()
+                }
             }
         }
     }
@@ -1396,7 +1403,11 @@ fn parse_for() (r: i64)
         mut var_name = cur_val()
         mut r = advance()
     }
-    if cur_type() == 1 { mut r = advance() }
+    if is_kw(27) == 1 {
+        mut r = advance()
+    } else {
+        if cur_type() == 1 { mut r = advance() }
+    }
     mut start = parse_expr()
     if is_op(11822) == 1 {
         mut r = advance()
@@ -7319,7 +7330,10 @@ fn gen_stmt2(nd: i64, k: i64) (r: i64)
         if k == 12 {
             mut r = gen_while(nd)
         } else {
-            if k == 20 {
+            if k == 13 {
+                mut r = gen_for(nd)
+            } else {
+                if k == 20 {
                 mut r = gen_block(nd)
             } else {
                 if k == 15 {
@@ -7339,6 +7353,7 @@ fn gen_stmt2(nd: i64, k: i64) (r: i64)
                     }
                 }
             }
+                }
         }
     }
     }
@@ -7459,6 +7474,60 @@ fn gen_while_body(nd: i64, loop_start: i64) (r: i64)
 {
     mut r = gen_block(ast_field(nd, g_ast_b))
     mut r = gen_while_back(loop_start)
+    mut r = 0
+}
+
+fn gen_for(nd: i64) (r: i64)
+{
+    let loop_start: i64 = 0
+    let beq_pos: i64 = 0
+    let saved_break: i64 = 0
+    let var_name: i64 = 0
+    let start_val: i64 = 0
+    let end_val: i64 = 0
+    let body: i64 = 0
+    let saved_var_count: i64 = 0
+    let var_off: i64 = 0
+    mut var_name = ast_field(nd, g_ast_val)
+    mut start_val = ast_field(nd, g_ast_a)
+    mut end_val = ast_field(nd, g_ast_b)
+    mut body = ast_field(nd, g_ast_c)
+    mut saved_var_count = g_var_count
+    mut var_off = g_var_count
+    mut r = var_add(var_name, var_off)
+    mut r = gen_expr(start_val)
+    mut r = gen_stur(0, 29, 0 - (var_off + 1) * 8)
+    mut loop_start = g_code_pos
+    mut g_saved_loop_start = g_loop_start
+    mut g_saved_loop_end = g_loop_end
+    mut saved_break = g_break_pos
+    mut g_loop_start = loop_start
+    mut g_break_pos = 0
+    mut r = gen_ldur(0, 29, 0 - (var_off + 1) * 8)
+    mut r = gen_push()
+    if end_val > 0 {
+        mut r = gen_expr(end_val)
+    } else {
+        mut r = gen_movz(0, 0)
+    }
+    mut r = gen_pop_x1()
+    mut r = gen_cmp(1, 0)
+    mut beq_pos = g_code_pos
+    mut r = gen_bcond(10, 0)
+    mut r = gen_block(body)
+    mut r = gen_ldur(0, 29, 0 - (var_off + 1) * 8)
+    mut r = gen_add_imm(0, 0, 1)
+    mut r = gen_stur(0, 29, 0 - (var_off + 1) * 8)
+    mut r = gen_b(loop_start - g_code_pos)
+    mut g_loop_end = g_code_pos
+    if g_break_pos > 0 {
+        mut r = patch_b(g_break_pos, g_code_pos - g_break_pos)
+    }
+    mut r = gen_else_patch(beq_pos)
+    mut g_loop_start = g_saved_loop_start
+    mut g_loop_end = g_saved_loop_end
+    mut g_break_pos = saved_break
+    mut g_var_count = saved_var_count
     mut r = 0
 }
 
