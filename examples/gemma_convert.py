@@ -160,7 +160,7 @@ def main():
                 for idx, name, nelem, orig_key in entries:
                     # Load one tensor, convert to f32, write
                     tensor = f.get_tensor(orig_key)
-                    data = tensor.to(torch.bfloat16).numpy().view(np.int16).tobytes()  # raw bf16 bytes
+                    data = tensor.to(torch.bfloat16).contiguous().view(torch.int16).numpy().tobytes()  # raw bf16 bytes
                     out.seek(offsets[idx])
                     out.write(data)
                     written += 1

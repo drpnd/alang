@@ -80,10 +80,12 @@ def load_model(path):
             assert len(raw) == n_bytes, \
                 f"Short read for {name}: {len(raw)} vs {n_bytes}"
             
-            # bf16 → MLX: read as uint16, reshape, convert
-            arr = np.frombuffer(raw, dtype=np.uint16).reshape(shape)
-            # Create MLX array from uint16, then reinterpret as bfloat16
-            weights[name] = mx.array(arr, dtype=mx.bfloat16)
+            # bf16 → float32 → MLX bfloat16
+            # Read raw bf16 as uint16, shift left 16 to get float32 bit pattern
+            arr_u16 = np.frombuffer(raw, dtype=np.uint16).reshape(shape)
+            arr_u32 = arr_u16.astype(np.uint32) << 16
+            arr_f32 = arr_u32.view(np.float32)
+            weights[name] = mx.array(arr_f32, dtype=mx.bfloat16)
         
         print(f"Loaded {len(weights)} tensors", file=sys.stderr)
     
