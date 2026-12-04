@@ -1978,7 +1978,16 @@ fn parse_struct_decl() (r: i64)
                 mut foff = foff + 8
             }
             if is_op(58) == 1 { mut r = advance() }
-            if cur_type() == 1 { mut r = parse_type_ext() }
+            if cur_type() == 1 {
+                let ftype: i64 = 0
+                mut ftype = cur_val()
+                mut r = parse_type_ext()
+                let fsize: i64 = 0
+                mut fsize = struct_size_lookup(ftype)
+                if fsize > 0 {
+                    mut foff = foff + fsize - 8
+                }
+            }
             if is_op(44) == 1 { mut r = advance() }
         }
     }
@@ -3614,6 +3623,23 @@ fn sf_lookup_by_field(field_name: i64) (r: i64)
         }
         mut i = i + 1
     }
+}
+
+fn struct_size_lookup(struct_name: i64) (r: i64)
+{
+    let i: i64 = 0
+    let sh: i64 = 0
+    let count: i64 = 0
+    mut sh = str_hash(struct_name)
+    mut r = 0
+    mut i = 0
+    while i < g_sf_count {
+        if __mem_load(g_sf_struct + i * 8) == sh {
+            mut count = count + 1
+        }
+        mut i = i + 1
+    }
+    mut r = count * 8
 }
 
 fn glob_add(name: i64) (r: i64)
