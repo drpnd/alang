@@ -2268,3 +2268,120 @@ fn random_seed(seed: i64) (r: i64) {
     mut g_random_seed = seed
     mut r = 0
 }
+
+// === String formatting ===
+
+// sprintf_int(buf, n): format integer as string, returns length
+fn sprintf_int(buf: i64, n: i64) (r: i64) {
+    mut r = itoa(n, buf)
+}
+
+// sprintf_str(buf, s): copy string to buffer, returns length
+fn sprintf_str(buf: i64, s: i64) (r: i64) {
+    mut r = str_cpy(buf, s)
+    mut r = strlen(buf)
+}
+
+// println_str_int(s, n): print string followed by integer and newline
+fn println_str_int(s: i64, n: i64) (r: i64) {
+    let buf = __region_alloc(256)
+    mut r = str_cpy(buf, s)
+    let slen = strlen(buf)
+    let nbuf = __region_alloc(32)
+    let nlen = itoa(n, nbuf)
+    mut r = memcpy(buf + slen, nbuf, nlen)
+    __byte_store(buf, slen + nlen, 10)
+    mut r = __syscall(1, 1, buf, slen + nlen + 1)
+    mut r = 0
+}
+
+// println_int_str(n, s): print integer followed by string and newline
+fn println_int_str(n: i64, s: i64) (r: i64) {
+    let buf = __region_alloc(256)
+    let nlen = itoa(n, buf)
+    let slen = strlen(s)
+    mut r = memcpy(buf + nlen, s, slen)
+    __byte_store(buf, nlen + slen, 10)
+    mut r = __syscall(1, 1, buf, nlen + slen + 1)
+    mut r = 0
+}
+
+// println_str_str(s1, s2): print two strings followed by newline
+fn println_str_str(s1: i64, s2: i64) (r: i64) {
+    let buf = __region_alloc(512)
+    let len1 = strlen(s1)
+    let len2 = strlen(s2)
+    mut r = memcpy(buf, s1, len1)
+    mut r = memcpy(buf + len1, s2, len2)
+    __byte_store(buf, len1 + len2, 10)
+    mut r = __syscall(1, 1, buf, len1 + len2 + 1)
+    mut r = 0
+}
+
+// === Buffer utilities ===
+
+// buf_write_u8(buf, offset, val): write u8 to buffer at offset
+fn buf_write_u8(buf: i64, offset: i64, val: i64) (r: i64) {
+    __byte_store(buf, offset, val & 255)
+    mut r = offset + 1
+}
+
+// buf_write_u16_le(buf, offset, val): write u16 little-endian
+fn buf_write_u16_le(buf: i64, offset: i64, val: i64) (r: i64) {
+    __byte_store(buf, offset, val & 255)
+    __byte_store(buf, offset + 1, (val >> 8) & 255)
+    mut r = offset + 2
+}
+
+// buf_write_u32_le(buf, offset, val): write u32 little-endian
+fn buf_write_u32_le(buf: i64, offset: i64, val: i64) (r: i64) {
+    __byte_store(buf, offset, val & 255)
+    __byte_store(buf, offset + 1, (val >> 8) & 255)
+    __byte_store(buf, offset + 2, (val >> 16) & 255)
+    __byte_store(buf, offset + 3, (val >> 24) & 255)
+    mut r = offset + 4
+}
+
+// buf_write_u64_le(buf, offset, val): write u64 little-endian
+fn buf_write_u64_le(buf: i64, offset: i64, val: i64) (r: i64) {
+    __byte_store(buf, offset, val & 255)
+    __byte_store(buf, offset + 1, (val >> 8) & 255)
+    __byte_store(buf, offset + 2, (val >> 16) & 255)
+    __byte_store(buf, offset + 3, (val >> 24) & 255)
+    __byte_store(buf, offset + 4, (val >> 32) & 255)
+    __byte_store(buf, offset + 5, (val >> 40) & 255)
+    __byte_store(buf, offset + 6, (val >> 48) & 255)
+    __byte_store(buf, offset + 7, (val >> 56) & 255)
+    mut r = offset + 8
+}
+
+// buf_read_u8(buf, offset): read u8 from buffer
+fn buf_read_u8(buf: i64, offset: i64) (r: i64) {
+    mut r = __byte_load(buf, offset)
+}
+
+// buf_read_u16_le(buf, offset): read u16 little-endian
+fn buf_read_u16_le(buf: i64, offset: i64) (r: i64) {
+    mut r = __byte_load(buf, offset)
+    mut r = r | (__byte_load(buf, offset + 1) << 8)
+}
+
+// buf_read_u32_le(buf, offset): read u32 little-endian
+fn buf_read_u32_le(buf: i64, offset: i64) (r: i64) {
+    mut r = __byte_load(buf, offset)
+    mut r = r | (__byte_load(buf, offset + 1) << 8)
+    mut r = r | (__byte_load(buf, offset + 2) << 16)
+    mut r = r | (__byte_load(buf, offset + 3) << 24)
+}
+
+// buf_read_u64_le(buf, offset): read u64 little-endian
+fn buf_read_u64_le(buf: i64, offset: i64) (r: i64) {
+    mut r = __byte_load(buf, offset)
+    mut r = r | (__byte_load(buf, offset + 1) << 8)
+    mut r = r | (__byte_load(buf, offset + 2) << 16)
+    mut r = r | (__byte_load(buf, offset + 3) << 24)
+    mut r = r | (__byte_load(buf, offset + 4) << 32)
+    mut r = r | (__byte_load(buf, offset + 5) << 40)
+    mut r = r | (__byte_load(buf, offset + 6) << 48)
+    mut r = r | (__byte_load(buf, offset + 7) << 56)
+}
