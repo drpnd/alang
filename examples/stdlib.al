@@ -1558,3 +1558,146 @@ fn arr_median(arr: i64, n: i64) (r: i64) {
         }
     }
 }
+
+// === Length-prefixed strings (fat string: ptr + len) ===
+// Layout: [ptr:8, len:8] — 16 bytes
+
+// lstr_new(ptr): create a fat string from a null-terminated string
+fn lstr_new(ptr: i64) (r: i64) {
+    let s: i64 = 0
+    mut s = __region_alloc(16)
+    __mem_store(s, 0, ptr)
+    __mem_store(s, 8, strlen(ptr))
+    mut r = s
+}
+
+// lstr_from_parts(ptr, len): create a fat string from ptr and length
+fn lstr_from_parts(ptr: i64, len: i64) (r: i64) {
+    let s: i64 = 0
+    mut s = __region_alloc(16)
+    __mem_store(s, 0, ptr)
+    __mem_store(s, 8, len)
+    mut r = s
+}
+
+// lstr_ptr(s): get the data pointer
+fn lstr_ptr(s: i64) (r: i64) {
+    mut r = __mem_load(s, 0)
+}
+
+// lstr_len(s): get the string length
+fn lstr_len(s: i64) (r: i64) {
+    mut r = __mem_load(s, 8)
+}
+
+// lstr_get(s, i): get byte at index i
+fn lstr_get(s: i64, i: i64) (r: i64) {
+    let ptr: i64 = 0
+    mut ptr = __mem_load(s, 0)
+    mut r = __byte_load(ptr, i)
+}
+
+// lstr_set(s, i, c): set byte at index i
+fn lstr_set(s: i64, i: i64, c: i64) (r: i64) {
+    let ptr: i64 = 0
+    mut ptr = __mem_load(s, 0)
+    __byte_store(ptr, i, c)
+    mut r = 0
+}
+
+// lstr_eq(a, b): compare two fat strings
+fn lstr_eq(a: i64, b: i64) (r: i64) {
+    let alen: i64 = 0
+    let blen: i64 = 0
+    mut alen = __mem_load(a, 8)
+    mut blen = __mem_load(b, 8)
+    if alen != blen {
+        mut r = 0
+    } else {
+        let aptr: i64 = 0
+        let bptr: i64 = 0
+        mut aptr = __mem_load(a, 0)
+        mut bptr = __mem_load(b, 0)
+        mut r = 1
+        let i: i64 = 0
+        while i < alen {
+            if __byte_load(aptr, i) != __byte_load(bptr, i) {
+                mut r = 0
+            }
+            mut i = i + 1
+        }
+    }
+}
+
+// lstr_copy(src): copy a fat string
+fn lstr_copy(src: i64) (r: i64) {
+    let ptr: i64 = 0
+    let len: i64 = 0
+    mut ptr = __mem_load(src, 0)
+    mut len = __mem_load(src, 8)
+    let dst: i64 = 0
+    mut dst = __region_alloc(len + 1)
+    mut r = memcpy(dst, ptr, len)
+    __byte_store(dst, len, 0)
+    mut r = lstr_from_parts(dst, len)
+}
+
+// lstr_cat(a, b): concatenate two fat strings
+fn lstr_cat(a: i64, b: i64) (r: i64) {
+    let aptr: i64 = 0
+    let bptr: i64 = 0
+    let alen: i64 = 0
+    let blen: i64 = 0
+    mut aptr = __mem_load(a, 0)
+    mut alen = __mem_load(a, 8)
+    mut bptr = __mem_load(b, 0)
+    mut blen = __mem_load(b, 8)
+    let dst: i64 = 0
+    mut dst = __region_alloc(alen + blen + 1)
+    mut r = memcpy(dst, aptr, alen)
+    mut r = memcpy(dst + alen, bptr, blen)
+    __byte_store(dst, alen + blen, 0)
+    mut r = lstr_from_parts(dst, alen + blen)
+}
+
+// lstr_sub(src, start, len): create a substring fat string
+fn lstr_sub(src: i64, start: i64, len: i64) (r: i64) {
+    let ptr: i64 = 0
+    mut ptr = __mem_load(src, 0)
+    let dst: i64 = 0
+    mut dst = __region_alloc(len + 1)
+    mut r = str_sub(dst, ptr, start, len)
+    mut r = lstr_from_parts(dst, len)
+}
+
+// lstr_contains(haystack, needle): check if haystack contains needle
+fn lstr_contains(haystack: i64, needle: i64) (r: i64) {
+    let hptr: i64 = 0
+    let hlen: i64 = 0
+    let nptr: i64 = 0
+    let nlen: i64 = 0
+    mut hptr = __mem_load(haystack, 0)
+    mut hlen = __mem_load(haystack, 8)
+    mut nptr = __mem_load(needle, 0)
+    mut nlen = __mem_load(needle, 8)
+    if nlen > hlen {
+        mut r = 0
+    } else {
+        let i: i64 = 0
+        mut r = 0
+        while i <= hlen - nlen {
+            let match: i64 = 1
+            let j: i64 = 0
+            while j < nlen {
+                if __byte_load(hptr, i + j) != __byte_load(nptr, j) {
+                    mut match = 0
+                }
+                mut j = j + 1
+            }
+            if match == 1 {
+                mut r = 1
+            }
+            mut i = i + 1
+        }
+    }
+}
