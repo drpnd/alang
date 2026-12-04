@@ -1024,3 +1024,209 @@ fn tuple_set(t: i64, idx: i64, val: i64) (r: i64) {
     __mem_store(t, idx * 8, val)
     mut r = 0
 }
+
+// === Extended String utilities ===
+
+// str_len_null(s): length of null-terminated string (alias for strlen)
+fn str_len_null(s: i64) (r: i64) {
+    mut r = strlen(s)
+}
+
+// str_dup(src): duplicate string into new region memory
+fn str_dup(src: i64) (r: i64) {
+    let len: i64 = 0
+    mut len = strlen(src)
+    let dst: i64 = 0
+    mut dst = __region_alloc(len + 1)
+    mut r = memcpy(dst, src, len + 1)
+}
+
+// str_sub(dst, src, start, len): copy substring
+fn str_sub(dst: i64, src: i64, start: i64, len: i64) (r: i64) {
+    let i: i64 = 0
+    while i < len {
+        __byte_store(dst, i, __byte_load(src, start + i))
+        mut i = i + 1
+    }
+    __byte_store(dst, len, 0)
+    mut r = dst
+}
+
+// str_chr(s, c): find first occurrence of char c in s, returns index or -1
+fn str_chr(s: i64, c: i64) (r: i64) {
+    let i: i64 = 0
+    mut r = 0 - 1
+    let ch: i64 = 0
+    mut ch = __byte_load(s, 0)
+    while ch != 0 {
+        if ch == c {
+            mut r = i
+            let ch: i64 = 0
+        } else {
+            mut i = i + 1
+            let ch: i64 = __byte_load(s, i)
+        }
+    }
+}
+
+// str_rchr(s, c): find last occurrence of char c, returns index or -1
+fn str_rchr(s: i64, c: i64) (r: i64) {
+    let i: i64 = 0
+    let last: i64 = 0
+    mut last = 0 - 1
+    let ch: i64 = 0
+    mut ch = __byte_load(s, 0)
+    while ch != 0 {
+        if ch == c {
+            mut last = i
+        }
+        mut i = i + 1
+        let ch: i64 = __byte_load(s, i)
+    }
+    mut r = last
+}
+
+// str_to_int(s): parse decimal integer from string
+fn str_to_int(s: i64) (r: i64) {
+    let result: i64 = 0
+    let i: i64 = 0
+    let neg: i64 = 0
+    let c: i64 = 0
+    mut c = __byte_load(s, 0)
+    if c == 45 {
+        mut neg = 1
+        mut i = 1
+        mut c = __byte_load(s, 1)
+    }
+    while c >= 48 {
+        if c <= 57 {
+            mut result = result * 10 + (c - 48)
+            mut i = i + 1
+            let c: i64 = __byte_load(s, i)
+        } else {
+            mut c = 0
+        }
+    }
+    if neg == 1 {
+        mut result = 0 - result
+    }
+    mut r = result
+}
+
+// str_split(dst_arr, src, delim): split string by delimiter char
+// Returns number of segments. dst_arr is array of string pointers.
+fn str_split(dst_arr: i64, src: i64, delim: i64) (r: i64) {
+    let count: i64 = 0
+    let start: i64 = 0
+    let i: i64 = 0
+    let c: i64 = 0
+    mut c = __byte_load(src, 0)
+    while c != 0 {
+        if c == delim {
+            let len: i64 = 0
+            mut len = i - start
+            let seg: i64 = 0
+            mut seg = __region_alloc(len + 1)
+            mut r = str_sub(seg, src, start, len)
+            __mem_store(dst_arr, count * 8, seg)
+            mut count = count + 1
+            mut start = i + 1
+        }
+        mut i = i + 1
+        let c: i64 = __byte_load(src, i)
+    }
+    let len2: i64 = 0
+    mut len2 = i - start
+    let seg2: i64 = 0
+    mut seg2 = __region_alloc(len2 + 1)
+    mut r = str_sub(seg2, src, start, len2)
+    __mem_store(dst_arr, count * 8, seg2)
+    mut count = count + 1
+    mut r = count
+}
+
+// str_upper(s): convert string to uppercase in-place
+fn str_upper(s: i64) (r: i64) {
+    let i: i64 = 0
+    let c: i64 = 0
+    mut c = __byte_load(s, 0)
+    while c != 0 {
+        if c >= 97 {
+            if c <= 122 {
+                __byte_store(s, i, c - 32)
+            }
+        }
+        mut i = i + 1
+        let c: i64 = __byte_load(s, i)
+    }
+    mut r = s
+}
+
+// str_lower(s): convert string to lowercase in-place
+fn str_lower(s: i64) (r: i64) {
+    let i: i64 = 0
+    let c: i64 = 0
+    mut c = __byte_load(s, 0)
+    while c != 0 {
+        if c >= 65 {
+            if c <= 90 {
+                __byte_store(s, i, c + 32)
+            }
+        }
+        mut i = i + 1
+        let c: i64 = __byte_load(s, i)
+    }
+    mut r = s
+}
+
+// str_trim(s): trim leading and trailing whitespace in-place
+fn str_trim(s: i64) (r: i64) {
+    let start: i64 = 0
+    let len: i64 = 0
+    mut len = strlen(s)
+    let c: i64 = 0
+    mut c = __byte_load(s, start)
+    while c == 32 {
+        if c == 9 {
+            mut c = 32
+        }
+        if c == 10 {
+            mut c = 32
+        }
+        if c == 32 {
+            mut start = start + 1
+            let c: i64 = __byte_load(s, start)
+        }
+    }
+    let end: i64 = 0
+    mut end = len - 1
+    if end >= start {
+        let ec: i64 = 0
+        mut ec = __byte_load(s, end)
+        while end > start {
+            if ec == 32 {
+                mut end = end - 1
+                let ec: i64 = __byte_load(s, end)
+            } else {
+                if ec == 10 {
+                    mut end = end - 1
+                    let ec: i64 = __byte_load(s, end)
+                } else {
+                    if ec == 9 {
+                        mut end = end - 1
+                        let ec: i64 = __byte_load(s, end)
+                    } else {
+                        mut end = 0 - 1
+                    }
+                }
+            }
+        }
+    }
+    let newlen: i64 = 0
+    mut newlen = len - start
+    if newlen > 0 {
+        mut r = memcpy(s, s + start, newlen)
+    }
+    __byte_store(s, newlen, 0)
+    mut r = s
+}
