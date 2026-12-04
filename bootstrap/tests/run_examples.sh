@@ -133,3 +133,4 @@ run_test "test_struct_literal.al" 42
 run_test "benchmark.al" 55
 run_test "packet_parser.al" 61
 run_test "test_edge_cases.al" 48
+run_test "test_string_ops.al" 6
