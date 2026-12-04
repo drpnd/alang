@@ -85,7 +85,7 @@ typedef struct {
 
 typedef struct { int n; ir_reg_t reg[2]; } ir_result_t;
 
-#define IR_MAX_OPERANDS 8
+#define IR_MAX_OPERANDS 32
 
 typedef struct {
     ir_opcode_t opcode; ir_result_t result; int noperands;

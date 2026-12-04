@@ -239,7 +239,7 @@ static int emit_add_reg(textbuf_t *tb, int rd, int rn, int rm, int sf);
  *   [FP-80-RS-8...]  = spill slots (g_spill_off)
  * RS must be large enough for the deepest runtime stack:
  *   caller-save(160) + STR_EQ(64) = 224, round up to 256. */
-#define RUNTIME_SCRATCH 256
+#define RUNTIME_SCRATCH 512
 /* Maximum runtime stack depth below SP (for overlap checking):
  * caller-save(160) + STR_EQ(64) = 224 */
 #define MAX_RUNTIME_DEPTH 224
@@ -1622,6 +1622,60 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
 
+            /* Push stack arguments (args 8+) onto the stack.
+             * AAPCS64: stack args go at [SP, #0], [SP, #8], ... */
+            int n_stack_args = nargs > 8 ? nargs - 8 : 0;
+            if (n_stack_args > 0) {
+                int stack_arg_size = (n_stack_args * 8 + 15) & ~15;
+                /* SUB SP, SP, #stack_arg_size */
+                if (stack_arg_size <= 0xFFF) {
+                    emit32(&ctx->tb, (1U<<31)|(0x51U<<24)|((stack_arg_size&0xFFF)<<10)|(31U<<5)|31);
+                } else {
+                    emit_load_imm64(&ctx->tb, 17, stack_arg_size);
+                    emit32(&ctx->tb, (1U<<31)|(0xD1U<<24)|0x003FC000U|(31U<<5)|31);
+                    /* SUB SP, SP, X17 */
+                    emit32(&ctx->tb, (1U<<31)|(0xCBU<<24)|((17&31)<<16)|(31U<<5)|31);
+                }
+                /* Store args 8..nargs-1 at [SP, #(i-8)*8] */
+                for (int i = 8; i < nargs; i++) {
+                    ir_operand_t *arg = &inst->operands[i];
+                    int val_reg = 31;
+                    if (arg->type == IR_OPERAND_IMM && arg->u.imm.type == IR_IMM_STR) {
+                        const char *str = arg->u.imm.u.str ? arg->u.imm.u.str : "";
+                        int sid = add_string(ctx, str);
+                        size_t off = ctx->tb.size;
+                        emit32(&ctx->tb, (1U << 28) | 17);
+                        str_patch_add(ctx, off, sid);
+                        val_reg = 17;
+                    } else if (arg->type == IR_OPERAND_IMM) {
+                        int ok;
+                        int64_t val = operand_imm(arg, &ok);
+                        if (ok) {
+                            emit_load_imm64(&ctx->tb, 17, val);
+                            val_reg = 17;
+                        }
+                    } else if (arg->type == IR_OPERAND_REG) {
+                        int id = ssa_id(arg->u.reg.id);
+                        int src_reg = ssa_to_reg(id);
+                        if (src_reg < 0) {
+                            spill_load(id, 17);
+                            val_reg = 17;
+                        } else if (src_reg < 19) {
+                            /* Caller-saved: reload from saved stack slot */
+                            int off = 16 + src_reg * 8;
+                            uint32_t ldr = (0xF9U<<24)|(1U<<22)|(((off/8)&0xFFF)<<10)|(31U<<5)|17;
+                            emit32(&ctx->tb, ldr);
+                            val_reg = 17;
+                        } else {
+                            val_reg = src_reg;
+                        }
+                    }
+                    int off = (i - 8) * 8;
+                    uint32_t str_insn = (0xF9U<<24)|(((off/8)&0xFFF)<<10)|(31U<<5)|(val_reg&31);
+                    emit32(&ctx->tb, str_insn);
+                }
+            }
+
             /* Find or create symbol */
             int symidx = -1;
             if (callee) {
@@ -1642,6 +1696,18 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             emit_bl(&ctx->tb, 0);  /* placeholder, resolved by relocation */
             if (symidx >= 0) {
                 add_rel(ctx->code, ARCH_REL_BRANCH, relpos, symidx);
+            }
+
+            /* Pop stack arguments (args 8+) FIRST, before saving return value,
+             * so SP is at the correct position for all subsequent saves/loads. */
+            if (n_stack_args > 0) {
+                int stack_arg_size = (n_stack_args * 8 + 15) & ~15;
+                if (stack_arg_size <= 0xFFF) {
+                    emit32(&ctx->tb, (1U<<31)|(0x11U<<24)|((stack_arg_size&0xFFF)<<10)|(31U<<5)|31);
+                } else {
+                    emit_load_imm64(&ctx->tb, 17, stack_arg_size);
+                    emit32(&ctx->tb, (1U<<31)|(0x8BU<<24)|((17&31)<<16)|(31U<<5)|31);
+                }
             }
 
             /* Save return value to extra stack slot */
@@ -2328,6 +2394,18 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
 
         /* Emit prologue */
         emit_prologue(&ctx, func->nargs, max_ssa);
+
+        /* Load stack-passed arguments (args 8+) from [X29, #16 + (i-8)*8].
+         * After STP X29,X30,[SP,#-16]!, stack args are at X29+16. */
+        if (func->nargs > 8) {
+            for (int i = 8; i < func->nargs; i++) {
+                int off = 16 + (i - 8) * 8;
+                int target = i;  /* SSA i maps to register i */
+                /* LDR Xi, [X29, #off] */
+                uint32_t ldr = (0xF9U<<24)|(1U<<22)|(((off/8)&0xFFF)<<10)|(29U<<5)|(target&31);
+                emit32(&ctx.tb, ldr);
+            }
+        }
 
         /* Record debug line info: function start address */
         if (code->dbg_line.entries == NULL && code->dbg_line.n == 0) {
