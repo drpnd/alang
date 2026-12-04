@@ -1306,6 +1306,179 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
+        /* MLX bridge builtins: each calls an extern "C" function in mlx_bridge.cpp */
+
+        /* __mlx_matmul(a_ptr, b_ptr, m, k, n) -> ptr */
+        if (call->callee && strcmp(call->callee, "__mlx_matmul") == 0) {
+            ir_operand_t ops[6];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 5) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[5] = _op_imm_str("mlx_matmul");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 6, ops);
+            return result;
+        }
+
+        /* __mlx_rmsnorm(x_ptr, w_ptr, n, eps) -> ptr */
+        if (call->callee && strcmp(call->callee, "__mlx_rmsnorm") == 0) {
+            ir_operand_t ops[5];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 4) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[4] = _op_imm_str("mlx_rmsnorm");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 5, ops);
+            return result;
+        }
+
+        /* __mlx_gelu(x_ptr, n) -> ptr */
+        if (call->callee && strcmp(call->callee, "__mlx_gelu") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[2] = _op_imm_str("mlx_gelu");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 3, ops);
+            return result;
+        }
+
+        /* __mlx_softmax(x_ptr, n) -> ptr */
+        if (call->callee && strcmp(call->callee, "__mlx_softmax") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[2] = _op_imm_str("mlx_softmax");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 3, ops);
+            return result;
+        }
+
+        /* __mlx_add(a_ptr, b_ptr, n) -> ptr */
+        if (call->callee && strcmp(call->callee, "__mlx_add") == 0) {
+            ir_operand_t ops[4];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 3) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[3] = _op_imm_str("mlx_add");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 4, ops);
+            return result;
+        }
+
+        /* __mlx_mul(a_ptr, b_ptr, n) -> ptr */
+        if (call->callee && strcmp(call->callee, "__mlx_mul") == 0) {
+            ir_operand_t ops[4];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 3) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[3] = _op_imm_str("mlx_mul");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 4, ops);
+            return result;
+        }
+
+        /* __mlx_argmax(x_ptr, n) -> i64 */
+        if (call->callee && strcmp(call->callee, "__mlx_argmax") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[2] = _op_imm_str("mlx_argmax");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 3, ops);
+            return result;
+        }
+
+        /* __mlx_tanh(x_ptr, n) -> ptr */
+        if (call->callee && strcmp(call->callee, "__mlx_tanh") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[2] = _op_imm_str("mlx_tanh");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 3, ops);
+            return result;
+        }
+
+        /* __mlx_load_bf16(fd, offset, n_elem) -> ptr */
+        if (call->callee && strcmp(call->callee, "__mlx_load_bf16") == 0) {
+            ir_operand_t ops[4];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 3) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[3] = _op_imm_str("mlx_load_bf16");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 4, ops);
+            return result;
+        }
+
         /* Builtin: __fopen(path, mode) — open file via libc */
         if (call->callee && strcmp(call->callee, "__fopen") == 0) {
             ir_operand_t ops[3];
