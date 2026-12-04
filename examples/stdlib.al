@@ -1230,3 +1230,189 @@ fn str_trim(s: i64) (r: i64) {
     __byte_store(s, newlen, 0)
     mut r = s
 }
+
+// === Math utilities (extended) ===
+
+fn floor_div(a: i64, b: i64) (r: i64) {
+    let q: i64 = 0
+    mut q = a / b
+    let rem: i64 = 0
+    mut rem = a % b
+    if rem != 0 {
+        if (a < 0) != (b < 0) {
+            mut q = q - 1
+        }
+    }
+    mut r = q
+}
+
+fn round_div(a: i64, b: i64) (r: i64) {
+    let q: i64 = 0
+    mut q = a / b
+    let rem: i64 = 0
+    let abs_rem: i64 = 0
+    let abs_b: i64 = 0
+    mut rem = a % b
+    mut abs_rem = rem
+    if rem < 0 { mut abs_rem = 0 - rem }
+    mut abs_b = b
+    if b < 0 { mut abs_b = 0 - b }
+    let half: i64 = 0
+    mut half = abs_b / 2
+    if abs_rem >= half {
+        if (a < 0) == (b < 0) {
+            mut q = q + 1
+        } else {
+            mut q = q - 1
+        }
+    }
+    mut r = q
+}
+
+fn i64_max() (r: i64) {
+    mut r = 9223372036854775807
+}
+
+fn i64_min() (r: i64) {
+    mut r = 0 - 9223372036854775808
+}
+
+fn swap(a: i64, b: i64) (r: i64) {
+    // Returns packed (b << 32) | (a & 0xFFFFFFFF) for i32 pairs
+    // Use arr_swap for array-based swap
+    mut r = (b << 32) | (a & 4294967295)
+}
+
+fn constrain(val: i64, min_val: i64, max_val: i64) (r: i64) {
+    mut r = val
+    if val < min_val {
+        mut r = min_val
+    } else {
+        if val > max_val {
+            mut r = max_val
+        }
+    }
+}
+
+fn map_range(val: i64, in_min: i64, in_max: i64, out_min: i64, out_max: i64) (r: i64) {
+    let in_range: i64 = 0
+    let out_range: i64 = 0
+    mut in_range = in_max - in_min
+    mut out_range = out_max - out_min
+    mut r = out_min + (val - in_min) * out_range / in_range
+}
+
+// === Bit utilities (extended) ===
+
+fn bit_set(n: i64, pos: i64) (r: i64) {
+    mut r = n | (1 << pos)
+}
+
+fn bit_clear(n: i64, pos: i64) (r: i64) {
+    mut r = n & ~(1 << pos)
+}
+
+fn bit_toggle(n: i64, pos: i64) (r: i64) {
+    mut r = n ^ (1 << pos)
+}
+
+fn bit_get(n: i64, pos: i64) (r: i64) {
+    mut r = (n >> pos) & 1
+}
+
+fn bit_count_set(n: i64) (r: i64) {
+    // Alias for popcount
+    mut r = popcount(n)
+}
+
+fn leading_zeros(n: i64) (r: i64) {
+    let count: i64 = 0
+    let v: i64 = 0
+    mut v = n
+    mut r = 64
+    while v != 0 {
+        mut r = r - 1
+        mut v = v >> 1
+    }
+}
+
+fn trailing_zeros(n: i64) (r: i64) {
+    let count: i64 = 0
+    let v: i64 = 0
+    mut v = n
+    mut r = 0
+    if v == 0 {
+        mut r = 64
+    } else {
+        while (v & 1) == 0 {
+            mut r = r + 1
+            mut v = v >> 1
+        }
+    }
+}
+
+// === Conversion utilities ===
+
+fn bool_to_int(b: i64) (r: i64) {
+    mut r = 0
+    if b != 0 {
+        mut r = 1
+    }
+}
+
+fn int_to_bool(i: i64) (r: i64) {
+    mut r = 0
+    if i != 0 {
+        mut r = 1
+    }
+}
+
+fn ctoi(c: i64) (r: i64) {
+    // Char to integer (digit)
+    mut r = c - 48
+}
+
+fn itoc(i: i64) (r: i64) {
+    // Integer to char (single digit)
+    mut r = i + 48
+}
+
+fn is_digit(c: i64) (r: i64) {
+    mut r = 0
+    if c >= 48 {
+        if c <= 57 {
+            mut r = 1
+        }
+    }
+}
+
+fn is_alpha(c: i64) (r: i64) {
+    mut r = 0
+    if c >= 65 {
+        if c <= 90 {
+            mut r = 1
+        }
+    }
+    if c >= 97 {
+        if c <= 122 {
+            mut r = 1
+        }
+    }
+}
+
+fn is_alnum(c: i64) (r: i64) {
+    let d: i64 = 0
+    mut d = is_digit(c)
+    if d == 0 {
+        mut d = is_alpha(c)
+    }
+    mut r = d
+}
+
+fn is_space(c: i64) (r: i64) {
+    mut r = 0
+    if c == 32 { mut r = 1 }
+    if c == 9 { mut r = 1 }
+    if c == 10 { mut r = 1 }
+    if c == 13 { mut r = 1 }
+}
