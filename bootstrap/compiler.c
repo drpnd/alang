@@ -1479,6 +1479,40 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
+        /* __mlx_load_model(path_ptr) -> i64 (model handle) */
+        if (call->callee && strcmp(call->callee, "__mlx_load_model") == 0) {
+            ir_operand_t ops[2];
+            if (call->exprs && call->exprs->head) {
+                ir_reg_t v = _expr(c, call->exprs->head);
+                ops[0] = _op_reg(v);
+            } else {
+                ops[0] = _op_imm_i32(0);
+            }
+            ops[1] = _op_imm_str("mlx_load_model");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 2, ops);
+            return result;
+        }
+
+        /* __mlx_forward(token_id, pos) -> i64 (next token id) */
+        if (call->callee && strcmp(call->callee, "__mlx_forward") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[2] = _op_imm_str("mlx_forward");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 3, ops);
+            return result;
+        }
+
         /* Builtin: __fopen(path, mode) — open file via libc */
         if (call->callee && strcmp(call->callee, "__fopen") == 0) {
             ir_operand_t ops[3];
