@@ -121,6 +121,12 @@ typedef struct {
         struct { char *str; size_t offset; } *items;
     } strings;
 
+    /* Debug line info (DWARF .debug_line) */
+    struct {
+        int n;
+        struct { off_t addr; int line; } *entries;
+    } dbg_line;
+
 } arch_code_t;
 
 /*

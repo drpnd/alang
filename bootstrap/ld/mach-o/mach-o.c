@@ -636,3 +636,138 @@ mach_o_export(FILE *fp, arch_code_t *code)
  * vim600: sw=4 ts=4 fdm=marker
  * vim<600: sw=4 ts=4
  */
+
+/*
+ * Emit a minimal DWARF .debug_line section.
+ * This creates a line number program that maps code addresses to
+ * source line numbers, enabling source-level debugging with lldb/gdb.
+ *
+ * Format: DWARF v4 line number program
+ * - Unit header (total_length, version, prologue_length, min_inst_length, etc.)
+ * - File name table (source file name)
+ * - Line number program (address/line pairs)
+ */
+static int
+emit_debug_line(FILE *fp, arch_code_t *code, off_t text_offset, const char *filename)
+{
+    /* Build the line number program body */
+    /* For each debug_line entry, emit:
+     *   DW_LNS_advance_pc (opcode 2) with address delta
+     *   DW_LNS_advance_line (opcode 3) with line delta (LEB128 + signed)
+     *   DW_LNS_copy (opcode 4)
+     */
+    size_t body_size = 0;
+    int i;
+    off_t prev_addr = 0;
+    int prev_line = 1;
+
+    /* Calculate body size */
+    for (i = 0; i < code->dbg_line.n; i++) {
+        off_t addr_delta = code->dbg_line.entries[i].addr - prev_addr;
+        int line_delta = code->dbg_line.entries[i].line - prev_line;
+        body_size += 2; /* advance_pc opcode + ULEB128 (at least 1 byte) */
+        body_size += 2; /* advance_line opcode + SLEB128 (at least 1 byte) */
+        body_size += 1; /* copy opcode */
+        /* Account for multi-byte ULEB128/SLEB128 */
+        if (addr_delta > 127) body_size += 4;
+        if (line_delta > 63 || line_delta < -64) body_size += 4;
+        prev_addr = code->dbg_line.entries[i].addr;
+        prev_line = code->dbg_line.entries[i].line;
+    }
+    body_size += 1; /* DW_LNE_end_sequence (opcode 0 + ULEB128 length) */
+
+    /* Prologue */
+    size_t header_size = 4 + 2 + 4 + 1 + 1 + 1 + 1 + 1; /* standard fields */
+    /* File name directory index (ULEB128 0) + filename + null */
+    const char *fname = filename ? filename : "input.al";
+    size_t fname_len = strlen(fname) + 1;
+    header_size += 1 + fname_len + 1; /* dir index + filename + null terminator */
+    /* Include directories: empty (just null byte) */
+    header_size += 1;
+
+    size_t unit_length = 2 + 4 + header_size + body_size; /* version + fields */
+    size_t total_size = 4 + unit_length; /* initial length field */
+
+    /* Write unit header */
+    uint32_t init_length = (uint32_t)unit_length;
+    fwrite(&init_length, 4, 1, fp);
+    uint16_t version = 4;
+    fwrite(&version, 2, 1, fp);
+    uint32_t prologue_length = (uint32_t)(header_size - 4 - 2 - 4); /* remaining after this field */
+    fwrite(&prologue_length, 4, 1, fp);
+    uint8_t min_inst_length = 4;
+    fwrite(&min_inst_length, 1, 1, fp);
+    uint8_t max_ops_per_inst = 1;
+    fwrite(&max_ops_per_inst, 1, 1, fp);
+    uint8_t default_is_stmt = 1;
+    fwrite(&default_is_stmt, 1, 1, fp);
+    int8_t line_base = -5;
+    fwrite(&line_base, 1, 1, fp);
+    uint8_t line_range = 14;
+    fwrite(&line_range, 1, 1, fp);
+    uint8_t opcode_base = 13;
+    fwrite(&opcode_base, 1, 1, fp);
+    /* Standard opcode lengths (opcode_base - 1 entries) */
+    uint8_t std_opcode_lengths[] = {0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1};
+    fwrite(std_opcode_lengths, 1, opcode_base - 1, fp);
+
+    /* Include directories: just null (empty list) */
+    uint8_t null_byte = 0;
+    fwrite(&null_byte, 1, 1, fp);
+
+    /* File names: one entry */
+    fwrite(fname, 1, fname_len, fp); /* filename (null-terminated) */
+    uint8_t dir_index = 0;
+    fwrite(&dir_index, 1, 1, fp); /* directory index (ULEB128) */
+    fwrite(&null_byte, 1, 1, fp); /* modification time (ULEB128 0) */
+    fwrite(&null_byte, 1, 1, fp); /* file length (ULEB128 0) */
+
+    /* Line number program */
+    prev_addr = 0;
+    prev_line = 1;
+    for (i = 0; i < code->dbg_line.n; i++) {
+        off_t addr_delta = code->dbg_line.entries[i].addr - prev_addr;
+        int line_delta = code->dbg_line.entries[i].line - prev_line;
+
+        /* DW_LNS_advance_pc (opcode 2) + ULEB128 address delta */
+        uint8_t op_advance_pc = 2;
+        fwrite(&op_advance_pc, 1, 1, fp);
+        /* ULEB128 encode addr_delta */
+        do {
+            uint8_t byte = addr_delta & 0x7f;
+            addr_delta >>= 7;
+            if (addr_delta > 0) byte |= 0x80;
+            fwrite(&byte, 1, 1, fp);
+        } while (addr_delta > 0);
+
+        /* DW_LNS_advance_line (opcode 3) + SLEB128 line delta */
+        uint8_t op_advance_line = 3;
+        fwrite(&op_advance_line, 1, 1, fp);
+        /* SLEB128 encode line_delta */
+        int more = 1;
+        while (more) {
+            uint8_t byte = line_delta & 0x7f;
+            line_delta >>= 7;
+            if ((line_delta == 0 && !(byte & 0x40)) ||
+                (line_delta == -1 && (byte & 0x40))) {
+                more = 0;
+            } else {
+                byte |= 0x80;
+            }
+            fwrite(&byte, 1, 1, fp);
+        }
+
+        /* DW_LNS_copy (opcode 4) */
+        uint8_t op_copy = 4;
+        fwrite(&op_copy, 1, 1, fp);
+
+        prev_addr = code->dbg_line.entries[i].addr;
+        prev_line = code->dbg_line.entries[i].line;
+    }
+
+    /* DW_LNE_end_sequence: opcode 0 + ULEB128 length 1 + sub-opcode 1 */
+    uint8_t end_seq[] = {0, 1, 1};
+    fwrite(end_seq, 1, 3, fp);
+
+    return (int)total_size;
+}
