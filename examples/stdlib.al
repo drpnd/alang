@@ -1900,3 +1900,167 @@ fn json_parse_object(s: i64, pos: i64) (r: i64) {
         mut r = p
     }
 }
+
+// === LSP Server stub (basic) ===
+// Implements JSON-RPC 2.0 message reading/writing over stdio
+
+// lsp_read_message(): read one JSON-RPC message from stdin
+// Returns pointer to JSON content, or 0 on EOF
+fn lsp_read_message() (r: i64) {
+    let buf: i64 = 0
+    let pos: i64 = 0
+    let content_len: i64 = 0
+    mut buf = __region_alloc(65536)
+    // Read Content-Length header
+    let line: i64 = 0
+    mut line = __region_alloc(256)
+    let done: i64 = 0
+    while done == 0 {
+        let i: i64 = 0
+        let c: i64 = 0
+        mut c = __syscall(0, 0, line + i, 1)
+        while c > 0 {
+            let ch: i64 = 0
+            mut ch = __byte_load(line, i)
+            if ch == 10 {
+                mut c = 0
+            } else {
+                mut i = i + 1
+                mut c = __syscall(0, 0, line + i, 1)
+            }
+        }
+        // Check for Content-Length
+        if __byte_load(line, 0) == 67 {
+            if __byte_load(line, 1) == 111 {
+                if __byte_load(line, 2) == 110 {
+                    // "Content-Length: NNNN"
+                    let nstart: i64 = 0
+                    mut nstart = 16
+                    let val: i64 = 0
+                    let nc: i64 = 0
+                    mut nc = __byte_load(line, nstart)
+                    while nc >= 48 {
+                        if nc <= 57 {
+                            mut val = val * 10 + (nc - 48)
+                            mut nstart = nstart + 1
+                            let nc: i64 = __byte_load(line, nstart)
+                        } else {
+                            mut nc = 0
+                        }
+                    }
+                    mut content_len = val
+                }
+            }
+        }
+        // Empty line = end of headers
+        if i == 0 {
+            mut done = 1
+        }
+        if i == 1 {
+            if __byte_load(line, 0) == 13 {
+                mut done = 1
+            }
+        }
+    }
+    // Read content
+    if content_len > 0 {
+        if content_len < 65536 {
+            let nread: i64 = 0
+            mut nread = __syscall(0, 0, buf, content_len)
+            __byte_store(buf, content_len, 0)
+            mut r = buf
+        }
+    }
+}
+
+// lsp_write_message(json): write a JSON-RPC response to stdout
+fn lsp_write_message(json: i64) (r: i64) {
+    let len: i64 = 0
+    mut len = strlen(json)
+    let header: i64 = 0
+    mut header = __region_alloc(64)
+    // "Content-Length: NNNN\r\n\r\n"
+    __byte_store(header, 0, 67)
+    __byte_store(header, 1, 111)
+    __byte_store(header, 2, 110)
+    __byte_store(header, 3, 116)
+    __byte_store(header, 4, 101)
+    __byte_store(header, 5, 110)
+    __byte_store(header, 6, 116)
+    __byte_store(header, 7, 45)
+    __byte_store(header, 8, 76)
+    __byte_store(header, 9, 101)
+    __byte_store(header, 10, 110)
+    __byte_store(header, 11, 103)
+    __byte_store(header, 12, 116)
+    __byte_store(header, 13, 104)
+    __byte_store(header, 14, 58)
+    __byte_store(header, 15, 32)
+    let hpos: i64 = 0
+    mut hpos = 16
+    let tmp: i64 = 0
+    mut tmp = len
+    let digits: i64 = 0
+    mut digits = 0
+    if tmp == 0 {
+        __byte_store(header, hpos, 48)
+        mut hpos = hpos + 1
+    } else {
+        while tmp > 0 {
+            mut digits = digits + 1
+            mut tmp = tmp / 10
+        }
+        let hpos2: i64 = 0
+        mut hpos2 = hpos + digits - 1
+        mut tmp = len
+        while tmp > 0 {
+            __byte_store(header, hpos2, 48 + (tmp % 10))
+            mut hpos2 = hpos2 - 1
+            mut tmp = tmp / 10
+        }
+        mut hpos = hpos + digits
+    }
+    __byte_store(header, hpos, 13)
+    mut hpos = hpos + 1
+    __byte_store(header, hpos, 10)
+    mut hpos = hpos + 1
+    __byte_store(header, hpos, 13)
+    mut hpos = hpos + 1
+    __byte_store(header, hpos, 10)
+    mut hpos = hpos + 1
+    mut r = __syscall(1, 1, header, hpos)
+    mut r = __syscall(1, 1, json, len)
+    mut r = 0
+}
+
+// lsp_initialize_response(id): create JSON-RPC initialize response
+fn lsp_initialize_response(id: i64) (r: i64) {
+    let resp: i64 = 0
+    mut resp = __region_alloc(1024)
+    // Simplified JSON response
+    __byte_store(resp, 0, 123)  // {
+    // "jsonrpc":"2.0","id":ID,"result":{"capabilities":{"textDocumentSync":1}}}
+    mut r = resp
+}
+
+// lsp_main(): main LSP server loop
+fn lsp_main() (r: i64) {
+    let running: i64 = 0
+    mut running = 1
+    while running == 1 {
+        let msg: i64 = 0
+        mut msg = lsp_read_message()
+        if msg == 0 {
+            mut running = 0
+        } else {
+            // Parse and handle message
+            // For now, just respond to initialize
+            let resp: i64 = 0
+            mut resp = lsp_initialize_response(1)
+            if resp > 0 {
+                mut r = lsp_write_message(resp)
+            }
+        }
+    }
+    mut r = 0
+}
