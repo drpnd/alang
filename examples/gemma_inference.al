@@ -563,6 +563,9 @@ fn forward_layer(x: i64, c: i64, layer_idx: i64, pos: i64, kv_k: i64, kv_v: i64)
     mut q_dim = cfg_get(c, 6)
     let kv_dim: i64 = 0
     mut kv_dim = cfg_get(c, 7)
+    let inter: i64 = 0
+    mut inter = cfg_get(c, 8)
+
     let base: i64 = 0
     mut base = 3 + layer_idx * 9
 
@@ -694,6 +697,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
             mut q_dim = n_heads * head_dim
             let kv_dim: i64 = 0
             mut kv_dim = n_kv_heads * head_dim
+            mut r = cfg_set(c, 0, meta)
             mut r = cfg_set(c, 1, hidden)
             mut r = cfg_set(c, 2, n_layers)
             mut r = cfg_set(c, 3, n_heads)
@@ -744,13 +748,13 @@ fn main(argc: i32, argv: i64) (r: i32) {
                 let done: i64 = 0
                 mut done = 0
                 while done == 0 {
-                    let c: i64 = 0
-                    mut c = __byte_load(prompt, pi)
-                    if c == 0 {
+                    let ch: i64 = 0
+                    mut ch = __byte_load(prompt, pi)
+                    if ch == 0 {
                         mut done = 1
                     } else {
                         if n_tokens < 255 {
-                            mut r = __mem_store(tokens + n_tokens * 8, c)
+                            mut r = __mem_store(tokens + n_tokens * 8, ch)
                             mut n_tokens = n_tokens + 1
                         }
                         mut pi = pi + 1
