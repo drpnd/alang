@@ -2063,6 +2063,7 @@ let g_code_pos: i64 = 0
 // Variable table (name string offset -> stack offset from FP)
 let g_var_name: i64 = 0
 let g_var_off: i64 = 0
+let g_var_type: i64 = 0
 let g_var_count: i64 = 0
 let g_call_name: i64 = 0
 let g_stack_depth: i64 = 0
@@ -3295,6 +3296,85 @@ fn var_add(name: i64, offset: i64) (r: i64)
     mut r = var_store(h, offset)
 }
 
+fn var_type_add(name: i64, is_float: i64) (r: i64)
+{
+    let h: i64 = 0
+    let i: i64 = 0
+    mut h = str_hash(name)
+    mut i = 0
+    while i < g_var_count {
+        if __mem_load(g_var_name + i * 8) == h {
+            __mem_store(g_var_type + i * 8, is_float)
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+fn var_type_lookup(name: i64) (r: i64)
+{
+    let h: i64 = 0
+    let i: i64 = 0
+    mut h = str_hash(name)
+    mut i = 0
+    mut r = 0
+    while i < g_var_count {
+        if __mem_load(g_var_name + i * 8) == h {
+            mut r = __mem_load(g_var_type + i * 8)
+        }
+        mut i = i + 1
+    }
+}
+
+fn is_f64_type(ty: i64) (r: i64)
+{
+    mut r = 0
+    if ty > 0 {
+        if __byte_load(ty, 0) == 102 {
+            if __byte_load(ty, 1) == 54 {
+                if __byte_load(ty, 2) == 52 {
+                    if __byte_load(ty, 3) == 0 {
+                        mut r = 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn extract_type(p: i64) (r: i64)
+{
+    let pk: i64 = 0
+    let inner: i64 = 0
+    let result: i64 = 0
+    mut pk = __mem_load(g_ast_kind + p * 8)
+    if pk == 20 {
+        mut inner = __mem_load(g_ast_a + p * 8)
+        mut result = __mem_load(g_ast_a + inner * 8)
+    } else {
+        if pk == 21 {
+            mut result = __mem_load(g_ast_a + p * 8)
+        }
+    }
+    mut r = result
+}
+
+fn is_float_node(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let nm: i64 = 0
+    mut r = 0
+    mut k = __mem_load(g_ast_kind + nd * 8)
+    if k == 26 {
+        mut r = 1
+    } else {
+        if k == 3 {
+            mut nm = __mem_load(g_ast_val + nd * 8)
+            mut r = var_type_lookup(nm)
+        }
+    }
+}
+
 fn glob_add(name: i64) (r: i64)
 {
     __mem_store(g_glob_name + g_glob_count * 8, name)
@@ -3822,11 +3902,68 @@ fn gen_expr_assign(a: i64, b: i64) (r: i64)
 
 fn gen_expr_binop(t1: i64, t2: i64, op: i64) (r: i64)
 {
-    mut r = gen_expr(t1)
-    mut r = gen_push()
-    mut r = gen_expr(t2)
-    mut r = gen_pop_x1()
-    mut r = gen_binop(op)
+    let fis_float: i64 = 0
+    mut fis_float = is_float_node(t1)
+    if fis_float == 0 {
+        mut fis_float = is_float_node(t2)
+    }
+    if fis_float == 1 {
+        if op == 43 {
+            mut r = gen_expr(t1)
+            mut r = gen_push()
+            mut r = gen_expr(t2)
+            mut r = gen_pop_x1()
+            mut r = gen_fmov_v_from_x(0, 0)
+            mut r = gen_fmov_v_from_x(1, 1)
+            mut r = gen_fadd(0, 0, 1)
+            mut r = gen_fmov_x_from_v(0, 0)
+        } else {
+            if op == 45 {
+                mut r = gen_expr(t1)
+                mut r = gen_push()
+                mut r = gen_expr(t2)
+                mut r = gen_pop_x1()
+                mut r = gen_fmov_v_from_x(0, 0)
+                mut r = gen_fmov_v_from_x(1, 1)
+                mut r = gen_fsub(0, 0, 1)
+                mut r = gen_fmov_x_from_v(0, 0)
+            } else {
+                if op == 42 {
+                    mut r = gen_expr(t1)
+                    mut r = gen_push()
+                    mut r = gen_expr(t2)
+                    mut r = gen_pop_x1()
+                    mut r = gen_fmov_v_from_x(0, 0)
+                    mut r = gen_fmov_v_from_x(1, 1)
+                    mut r = gen_fmul(0, 0, 1)
+                    mut r = gen_fmov_x_from_v(0, 0)
+                } else {
+                    if op == 47 {
+                        mut r = gen_expr(t1)
+                        mut r = gen_push()
+                        mut r = gen_expr(t2)
+                        mut r = gen_pop_x1()
+                        mut r = gen_fmov_v_from_x(0, 0)
+                        mut r = gen_fmov_v_from_x(1, 1)
+                        mut r = gen_fdiv(0, 0, 1)
+                        mut r = gen_fmov_x_from_v(0, 0)
+                    } else {
+                        mut r = gen_expr(t1)
+                        mut r = gen_push()
+                        mut r = gen_expr(t2)
+                        mut r = gen_pop_x1()
+                        mut r = gen_binop(op)
+                    }
+                }
+            }
+        }
+    } else {
+        mut r = gen_expr(t1)
+        mut r = gen_push()
+        mut r = gen_expr(t2)
+        mut r = gen_pop_x1()
+        mut r = gen_binop(op)
+    }
     mut r = 0
 }
 
@@ -6919,10 +7056,12 @@ fn gen_pop_discard() (r: i64)
 
 // === Statement code generator ===
 
-fn gen_let_stmt(v: i64, b: i64, c: i64) (r: i64)
+fn gen_let_stmt(v: i64, ty: i64, b: i64, c: i64) (r: i64)
 {
     let off: i64 = 0
     let goff: i64 = 0
+    let fis_f64: i64 = 0
+    mut fis_f64 = is_f64_type(ty)
     mut goff = glob_lookup(v)
     if goff >= 0 {
         if b > 0 {
@@ -6936,6 +7075,7 @@ fn gen_let_stmt(v: i64, b: i64, c: i64) (r: i64)
         if off < 0 {
             mut off = g_var_count
             mut r = var_add(v, off)
+            mut r = var_type_add(v, fis_f64)
         }
         if b > 0 {
             mut r = gen_expr(b)
@@ -7210,7 +7350,7 @@ fn gen_stmt(nd: i64) (r: i64)
     let k: i64 = 0
     mut k = ast_field(nd, g_ast_kind)
     if k == 10 {
-        mut r = gen_let_stmt(ast_field(nd, g_ast_val), ast_field(nd, g_ast_b), ast_field(nd, g_ast_c))
+        mut r = gen_let_stmt(ast_field(nd, g_ast_val), ast_field(nd, g_ast_a), ast_field(nd, g_ast_b), ast_field(nd, g_ast_c))
     } else {
         if k == 9 {
             mut r = gen_assign_stmt(ast_field(nd, g_ast_a), ast_field(nd, g_ast_b))
@@ -7430,12 +7570,17 @@ fn gen_params(params: i64) (r: i64)
     let p: i64 = 0
     let reg: i64 = 0
     let pname: i64 = 0
+    let pty: i64 = 0
+    let pis_f64: i64 = 0
     mut reg = g_var_count
     mut p = params
     while p > 0 {
         mut pname = extract_name(p)
         if pname > 0 {
             mut r = var_add(pname, reg)
+            mut pty = extract_type(p)
+            mut pis_f64 = is_f64_type(pty)
+            mut r = var_type_add(pname, pis_f64)
             mut r = gen_stur(reg, 29, 0 - (reg + 1) * 8)
             mut reg = reg + 1
         }
@@ -9528,6 +9673,7 @@ fn init_codegen1() (r: i64)
     mut g_code = malloc(8388608)
     mut g_var_name = malloc(16384)
     mut g_var_off = malloc(16384)
+    mut g_var_type = malloc(16384)
     mut g_fn_name = malloc(16384)
     mut g_fn_off = malloc(16384)
     mut g_fn_is_coro = malloc(16384)
