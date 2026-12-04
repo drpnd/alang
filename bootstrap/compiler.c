@@ -1513,6 +1513,40 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
+        /* __mlx_tokenize(text_ptr, n_out_ptr) -> tokens_ptr (malloc'd array of i64) */
+        if (call->callee && strcmp(call->callee, "__mlx_tokenize") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[2] = _op_imm_str("mlx_tokenize");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 3, ops);
+            return result;
+        }
+
+        /* __mlx_detokenize(token_id) -> i64 (writes text to stdout, returns length) */
+        if (call->callee && strcmp(call->callee, "__mlx_detokenize") == 0) {
+            ir_operand_t ops[2];
+            if (call->exprs && call->exprs->head) {
+                ir_reg_t v = _expr(c, call->exprs->head);
+                ops[0] = _op_reg(v);
+            } else {
+                ops[0] = _op_imm_i32(0);
+            }
+            ops[1] = _op_imm_str("mlx_detokenize");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 2, ops);
+            return result;
+        }
+
         /* Builtin: __fopen(path, mode) — open file via libc */
         if (call->callee && strcmp(call->callee, "__fopen") == 0) {
             ir_operand_t ops[3];

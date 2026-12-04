@@ -1,27 +1,13 @@
 // Gemma-4-E2B Inference in alang with MLX GPU backend
 //
-// This alang program loads the Gemma-4-E2B model and generates text
-// using Apple MLX for GPU-accelerated computation.
-//
-// The alang code handles:
-//   - Command-line argument parsing
-//   - Model loading (calls mlx_load_model bridge function)
-//   - Tokenization (byte-level, with BOS token)
-//   - Generation loop (calls mlx_forward for each token)
-//   - Output printing
-//
-// The MLX bridge (mlx_bridge.cpp) handles:
-//   - Parsing safetensors format
-//   - Loading all weight tensors as MLX arrays (bf16)
-//   - The full 35-layer transformer forward pass on Metal GPU
-//   - KV cache management
-//   - All ML operations: matmul, rmsnorm, gelu, softmax, RoPE, attention
+// alang handles: argument parsing, generation loop, I/O
+// MLX bridge handles: model loading, forward pass (GPU), tokenization
 //
 // Usage:
-//   ./build.sh run --weights model.safetensors --prompt "Hello"
-//   Or directly: ./gemma4_e2b model.safetensors "Hello"
+//   ./mlx_bridge/build.sh run "Your prompt here"
+//   Or: /tmp/gemma4_e2b model.safetensors "Your prompt here"
 
-// === Syscall wrappers ===
+// === Syscalls ===
 fn sys_write(fd: i64, buf: i64, len: i64) (r: i64) {
     mut r = __syscall(4, fd, buf, len)
 }
@@ -64,40 +50,7 @@ fn print_int(n: i64) (r: i64) {
     mut r = sys_write(1, buf + i + 1, 30 - i)
 }
 
-fn print_char(c: i64) (r: i64) {
-    let buf: i64 = 0
-    mut buf = __malloc(2)
-    __byte_store(buf, 0, c)
-    __byte_store(buf, 1, 0)
-    mut r = sys_write(1, buf, 1)
-}
-
-// === Byte-level tokenizer ===
-// Tokenizes input text into byte-level tokens.
-// BOS token (2) is prepended.
-fn tokenize(text: i64, tokens: i64) (r: i64) {
-    let i: i64 = 0
-    mut i = 0
-    let n: i64 = 0
-    mut n = 0
-    let done: i64 = 0
-    mut done = 0
-    while done == 0 {
-        let c: i64 = 0
-        mut c = __byte_load(text, i)
-        if c == 0 {
-            mut done = 1
-        } else {
-            mut r = __mem_store(tokens + n * 8, c)
-            mut n = n + 1
-            mut i = i + 1
-        }
-    }
-    mut r = n
-}
-
 // === Main ===
-// Usage: gemma4_e2b <safetensors_path> [prompt]
 fn main(argc: i32, argv: i64) (r: i32) {
     mut r = print_line("Gemma-4-E2B Inference (alang + MLX GPU backend)")
 
@@ -105,7 +58,6 @@ fn main(argc: i32, argv: i64) (r: i32) {
         mut r = print_line("Usage: gemma4_e2b <model.safetensors> [prompt]")
         mut r = 1
     } else {
-        // Get model path from argv[1]
         let model_path: i64 = 0
         mut model_path = __mem_load(argv + 8)
 
@@ -118,25 +70,52 @@ fn main(argc: i32, argv: i64) (r: i32) {
             mut r = 1
         } else {
             mut r = print_line("OK (GPU)")
-            mut r = print_str("  Model handle: ")
-            mut r = print_int(model)
-            mut r = print_line("")
 
-            // Tokenize prompt
-            let bos: i64 = 2
-            let eos: i64 = 1
+            // Allocate token buffer
             let tokens: i64 = 0
             mut tokens = __malloc(256 * 8)
-            mut r = __mem_store(tokens, bos)
             let n_tokens: i64 = 0
+            mut n_tokens = 0
+
+            // Add BOS token (id=2)
+            mut r = __mem_store(tokens, 2)
             mut n_tokens = 1
 
+            // Tokenize prompt using Gemma tokenizer (via MLX bridge)
             if argc > 2 {
                 let prompt: i64 = 0
                 mut prompt = __mem_load(argv + 16)
-                let n_prompt: i64 = 0
-                mut n_prompt = tokenize(prompt, tokens + 8)
-                mut n_tokens = n_tokens + n_prompt
+                mut r = print_str("Tokenizing prompt... ")
+                // mlx_tokenize returns pointer to token IDs, writes count to n_out
+                let tok_ptr: i64 = 0
+                mut tok_ptr = __malloc(8)  // for n_out
+                let tok_result: i64 = 0
+                mut tok_result = __mlx_tokenize(prompt, tok_ptr)
+                let n_tok: i64 = 0
+                mut n_tok = __mem_load(tok_ptr)
+                mut r = print_int(n_tok)
+                mut r = print_line(" tokens")
+
+                // Copy tokens into our buffer (skip BOS if tokenizer already added it)
+                let ti: i64 = 0
+                mut ti = 0
+                while ti < n_tok {
+                    let tok: i64 = 0
+                    mut tok = __mem_load(tok_result + ti * 8)
+                    // Skip BOS (id=2) if it's the first token from tokenizer
+                    if ti == 0 {
+                        if tok == 2 {
+                            // Tokenizer already added BOS, skip it
+                        } else {
+                            mut r = __mem_store(tokens + n_tokens * 8, tok)
+                            mut n_tokens = n_tokens + 1
+                        }
+                    } else {
+                        mut r = __mem_store(tokens + n_tokens * 8, tok)
+                        mut n_tokens = n_tokens + 1
+                    }
+                    mut ti = ti + 1
+                }
             }
 
             mut r = print_str("Prompt tokens: ")
@@ -147,16 +126,16 @@ fn main(argc: i32, argv: i64) (r: i32) {
             // Process prompt tokens through the model
             let pos: i64 = 0
             mut pos = 0
-            let ti: i64 = 0
-            mut ti = 0
+            let pi: i64 = 0
+            mut pi = 0
             let cur_token: i64 = 0
-            mut cur_token = bos
-            while ti < n_tokens {
-                mut cur_token = __mem_load(tokens + ti * 8)
+            mut cur_token = 2
+            while pi < n_tokens {
+                mut cur_token = __mem_load(tokens + pi * 8)
                 let next_tok: i64 = 0
                 mut next_tok = __mlx_forward(cur_token, pos)
                 mut pos = pos + 1
-                mut ti = ti + 1
+                mut pi = pi + 1
             }
 
             // Generate tokens
@@ -168,28 +147,23 @@ fn main(argc: i32, argv: i64) (r: i32) {
             mut cur_token = __mlx_forward(__mem_load(tokens + (n_tokens - 1) * 8), pos)
             mut pos = pos + 1
             while gen < max_gen {
-                if cur_token == eos {
+                if cur_token == 1 {
+                    // EOS
                     mut gen = max_gen
                 } else {
-                    // Print token as character (byte-level)
-                    if cur_token < 256 {
-                        if cur_token >= 32 {
-                            mut r = print_char(cur_token)
-                        }
-                        if cur_token == 10 {
-                            mut gen = max_gen
-                        }
+                    // Decode token using Gemma tokenizer
+                    let text_len: i64 = 0
+                    mut text_len = __mlx_detokenize(cur_token)
+                    // Check for newline (end of response)
+                    if cur_token == 108 {
+                        mut gen = max_gen
                     } else {
-                        mut r = print_str("[T")
-                        mut r = print_int(cur_token)
-                        mut r = print_str("]")
+                        let nt: i64 = 0
+                        mut nt = __mlx_forward(cur_token, pos)
+                        mut cur_token = nt
+                        mut pos = pos + 1
+                        mut gen = gen + 1
                     }
-                    // Next token
-                    let nt: i64 = 0
-                    mut nt = __mlx_forward(cur_token, pos)
-                    mut cur_token = nt
-                    mut pos = pos + 1
-                    mut gen = gen + 1
                 }
             }
             mut r = print_line("")

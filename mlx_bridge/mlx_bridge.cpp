@@ -9,6 +9,7 @@
 #include <string>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 namespace mx = mlx::core;
 
@@ -342,6 +343,69 @@ int mlx_argmax(void* x, int n) { auto i=mx::argmax(from_bf16(x,{n})); i.eval(); 
 void* mlx_tanh(void* x, int n) { return to_bf16(mx::tanh(from_bf16(x,{n}))); }
 void* mlx_load_bf16(int fd, long offset, long n_elem) {
     void* buf=malloc(n_elem*2); lseek(fd,offset,SEEK_SET); read(fd,buf,n_elem*2); return buf;
+}
+
+// Tokenize text using Gemma tokenizer (via Python subprocess)
+// Returns: malloc'd array of token IDs (i64 each), writes count to *out_n
+long* mlx_tokenize(const char* text, int* out_n) {
+    // Write a Python script to a temp file, then run it
+    FILE* script = fopen("/tmp/_gemma_tok.py", "w");
+    if (!script) { *out_n = 0; return nullptr; }
+    fprintf(script, "from transformers import AutoTokenizer\n");
+    fprintf(script, "import json, sys\n");
+    fprintf(script, "tok = AutoTokenizer.from_pretrained('google/gemma-4-E2B')\n");
+    fprintf(script, "ids = tok.encode(sys.argv[1])\n");
+    fprintf(script, "print(json.dumps(ids))\n");
+    fclose(script);
+
+    // Build command: python3 /tmp/_gemma_tok.py "text"
+    char cmd[8192];
+    snprintf(cmd, sizeof(cmd), "python3 /tmp/_gemma_tok.py \"%s\" 2>/dev/null", text);
+
+    FILE* fp = popen(cmd, "r");
+    if (!fp) { *out_n = 0; return nullptr; }
+
+    char buf[65536];
+    if (!fgets(buf, sizeof(buf), fp)) { pclose(fp); *out_n = 0; return nullptr; }
+    pclose(fp);
+
+    // Parse JSON array: [2, 818, 5279, ...]
+    int n = 0;
+    long* tokens = (long*)malloc(256 * sizeof(long));
+    char* p = buf;
+    while (*p && *p != '[') p++;
+    if (*p == '[') p++;
+    while (*p && *p != ']') {
+        while (*p && (*p == ' ' || *p == ',' || *p == '\n' || *p == '\t')) p++;
+        if (*p == ']' || !*p) break;
+        long val = strtol(p, &p, 10);
+        if (n < 256) tokens[n] = val;
+        n++;
+    }
+    *out_n = n;
+    return tokens;
+}
+
+// Detokenize: decode a single token ID to text, write to stdout
+int mlx_detokenize(int token_id) {
+    char cmd[512];
+    snprintf(cmd, sizeof(cmd),
+        "python3 -c \"from transformers import AutoTokenizer; t=AutoTokenizer.from_pretrained('google/gemma-4-E2B'); import sys; sys.stdout.write(t.decode([%d]))\" 2>/dev/null",
+        token_id);
+
+    FILE* fp = popen(cmd, "r");
+    if (!fp) return 0;
+
+    char buf[4096];
+    int total = 0;
+    while (fgets(buf, sizeof(buf), fp)) {
+        int len = strlen(buf);
+        fwrite(buf, 1, len, stdout);
+        fflush(stdout);
+        total += len;
+    }
+    pclose(fp);
+    return total;
 }
 
 }
