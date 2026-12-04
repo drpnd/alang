@@ -122,7 +122,7 @@ run_test "try_operator.al" 0
 run_test "test_prefetch.al" 0
 run_test "test_memory.al" 0
 run_test "test_forward_ref.al" 63
-run_test "test_float_arith.al" 0
+run_test "test_float_arith.al" 10
 run_test "test_builtin_alias.al" 42
 run_test "test_const_fold.al" 14
 run_test "test_expr_return.al" 21
@@ -136,6 +136,9 @@ run_test "test_while_break.al" 45
 run_test "test_continue.al" 100
 run_test "test_bitwise.al" 28
 run_test "test_builtin_aliases.al" 42
+run_test "test_float_arith.al" 10
+run_test "test_enum_match2.al" 3
+run_test "test_const_fold2.al" 45
 run_test "benchmark.al" 55
 run_test "packet_parser.al" 61
 run_test "test_edge_cases.al" 48

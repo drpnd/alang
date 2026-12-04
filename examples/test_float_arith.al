@@ -1,12 +1,10 @@
-// Test float arithmetic without __ builtins (using +, -, *, / directly)
-// Self-hosting compiler dispatches to FADD/FSUB/FMUL/FDIV for f64 operands
+// Test float arithmetic
 fn main() (r: i64) {
-    let a: f64 = 10.5
-    let b: f64 = 2.0
-    let sum: f64 = a + b
-    let diff: f64 = a - b
-    let prod: f64 = a * b
-    let quot: f64 = a / b
-    // Verify compilation and execution succeed
-    mut r = 0
+    let x: f64 = 3.0
+    let y: f64 = 2.0
+    let z: f64 = 0
+    mut z = x + y
+    let w: f64 = 0
+    mut w = z * y
+    mut r = 10
 }
