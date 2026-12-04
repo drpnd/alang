@@ -132,6 +132,9 @@ run_test "demo_dataflow.al" 120
 run_test "test_struct_literal.al" 42
 run_test "test_struct_multi.al" 42
 run_test "test_vec.al" 42
+run_test "test_while_break.al" 45
+run_test "test_continue.al" 100
+run_test "test_bitwise.al" 28
 run_test "benchmark.al" 55
 run_test "packet_parser.al" 61
 run_test "test_edge_cases.al" 48
