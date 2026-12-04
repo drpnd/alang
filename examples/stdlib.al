@@ -825,3 +825,202 @@ fn queue_is_empty(q: i64) (r: i64) {
         mut r = 1
     }
 }
+
+// === HashMap (open addressing, linear probe) ===
+// Layout: [keys_ptr:8, vals_ptr:8, used_ptr:8, cap:8, count:8]
+// Keys/vals are i64 arrays. used is a byte array (0=empty, 1=used).
+
+fn hash_i64(key: i64) (r: i64) {
+    let h: i64 = 0
+    mut h = key
+    mut h = h * 2654435761
+    mut r = h
+}
+
+fn hashmap_new(cap: i64) (r: i64) {
+    let m: i64 = 0
+    mut m = __region_alloc(40)
+    __mem_store(m, 0, __region_alloc(cap * 8))
+    __mem_store(m, 8, __region_alloc(cap * 8))
+    __mem_store(m, 16, __region_alloc(cap))
+    __mem_store(m, 24, cap)
+    __mem_store(m, 32, 0)
+    mut r = m
+}
+
+fn hashmap_insert(m: i64, key: i64, val: i64) (r: i64) {
+    let keys: i64 = 0
+    let vals: i64 = 0
+    let used: i64 = 0
+    let cap: i64 = 0
+    let h: i64 = 0
+    let i: i64 = 0
+    let idx: i64 = 0
+    mut keys = __mem_load(m, 0)
+    mut vals = __mem_load(m, 8)
+    mut used = __mem_load(m, 16)
+    mut cap = __mem_load(m, 24)
+    mut h = hash_i64(key)
+    if h < 0 { mut h = 0 - h }
+    mut idx = h % cap
+    mut i = 0
+    while i < cap {
+        if __byte_load(used, idx) == 0 {
+            __byte_store(used, idx, 1)
+            __mem_store(keys, idx * 8, key)
+            __mem_store(vals, idx * 8, val)
+            __mem_store(m, 32, __mem_load(m, 32) + 1)
+            mut r = 0
+            mut i = cap
+        } else {
+            if __mem_load(keys, idx * 8) == key {
+                __mem_store(vals, idx * 8, val)
+                mut r = 0
+                mut i = cap
+            } else {
+                mut idx = idx + 1
+                if idx >= cap {
+                    mut idx = 0
+                }
+                mut i = i + 1
+            }
+        }
+    }
+    mut r = 0
+}
+
+fn hashmap_get(m: i64, key: i64) (r: i64) {
+    let keys: i64 = 0
+    let vals: i64 = 0
+    let used: i64 = 0
+    let cap: i64 = 0
+    let h: i64 = 0
+    let i: i64 = 0
+    let idx: i64 = 0
+    mut keys = __mem_load(m, 0)
+    mut vals = __mem_load(m, 8)
+    mut used = __mem_load(m, 16)
+    mut cap = __mem_load(m, 24)
+    mut h = hash_i64(key)
+    if h < 0 { mut h = 0 - h }
+    mut idx = h % cap
+    mut i = 0
+    mut r = 0
+    while i < cap {
+        if __byte_load(used, idx) == 0 {
+            mut i = cap
+        } else {
+            if __mem_load(keys, idx * 8) == key {
+                mut r = __mem_load(vals, idx * 8)
+                mut i = cap
+            } else {
+                mut idx = idx + 1
+                if idx >= cap {
+                    mut idx = 0
+                }
+                mut i = i + 1
+            }
+        }
+    }
+}
+
+fn hashmap_contains(m: i64, key: i64) (r: i64) {
+    let keys: i64 = 0
+    let used: i64 = 0
+    let cap: i64 = 0
+    let h: i64 = 0
+    let i: i64 = 0
+    let idx: i64 = 0
+    mut keys = __mem_load(m, 0)
+    mut used = __mem_load(m, 16)
+    mut cap = __mem_load(m, 24)
+    mut h = hash_i64(key)
+    if h < 0 { mut h = 0 - h }
+    mut idx = h % cap
+    mut i = 0
+    mut r = 0
+    while i < cap {
+        if __byte_load(used, idx) == 0 {
+            mut i = cap
+        } else {
+            if __mem_load(keys, idx * 8) == key {
+                mut r = 1
+                mut i = cap
+            } else {
+                mut idx = idx + 1
+                if idx >= cap {
+                    mut idx = 0
+                }
+                mut i = i + 1
+            }
+        }
+    }
+}
+
+fn hashmap_size(m: i64) (r: i64) {
+    mut r = __mem_load(m, 32)
+}
+
+fn hashmap_remove(m: i64, key: i64) (r: i64) {
+    let keys: i64 = 0
+    let used: i64 = 0
+    let cap: i64 = 0
+    let h: i64 = 0
+    let i: i64 = 0
+    let idx: i64 = 0
+    let found: i64 = 0
+    mut keys = __mem_load(m, 0)
+    mut used = __mem_load(m, 16)
+    mut cap = __mem_load(m, 24)
+    mut h = hash_i64(key)
+    if h < 0 { mut h = 0 - h }
+    mut idx = h % cap
+    mut i = 0
+    while i < cap {
+        if __byte_load(used, idx) == 0 {
+            mut i = cap
+        } else {
+            if __mem_load(keys, idx * 8) == key {
+                __byte_store(used, idx, 0)
+                __mem_store(m, 32, __mem_load(m, 32) - 1)
+                mut found = 1
+                mut i = cap
+            } else {
+                mut idx = idx + 1
+                if idx >= cap {
+                    mut idx = 0
+                }
+                mut i = i + 1
+            }
+        }
+    }
+    mut r = found
+}
+
+// === Tuple utilities ===
+
+fn tuple2(a: i64, b: i64) (r: i64) {
+    let t: i64 = 0
+    mut t = __region_alloc(16)
+    __mem_store(t, 0, a)
+    __mem_store(t, 8, b)
+    mut r = t
+}
+
+fn tuple3(a: i64, b: i64, c: i64) (r: i64) {
+    let t: i64 = 0
+    mut t = __region_alloc(24)
+    __mem_store(t, 0, a)
+    __mem_store(t, 8, b)
+    __mem_store(t, 16, c)
+    mut r = t
+}
+
+fn tuple_get(t: i64, idx: i64) (r: i64) {
+    mut r = __mem_load(t, idx * 8)
+}
+
+fn tuple_set(t: i64, idx: i64, val: i64) (r: i64) {
+    __mem_store(t, idx * 8, val)
+    mut r = 0
+}
