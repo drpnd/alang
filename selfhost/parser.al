@@ -752,7 +752,9 @@ fn type_add(name: i64, elem_id: i64) (r: i64)
 {
     let id: i64 = 0
     mut id = g_type_count + 1
-    __mem_store(g_type_name + g_type_count * 8, name)
+    let th: i64 = 0
+    mut th = str_hash(name)
+    __mem_store(g_type_name + g_type_count * 8, th)
     __mem_store(g_type_elem + g_type_count * 8, elem_id)
     mut g_type_count = id
     mut r = id
@@ -761,11 +763,14 @@ fn type_add(name: i64, elem_id: i64) (r: i64)
 fn type_lookup(name: i64) (r: i64)
 {
     let i: i64 = 0
+    let h: i64 = 0
+    mut h = str_hash(name)
     mut r = 0
     mut i = 0
     while i < g_type_count {
-        if my_str_eq(__mem_load(g_type_name + i * 8), name) == 1 {
+        if __mem_load(g_type_name + i * 8) == h {
             mut r = i + 1
+            mut i = g_type_count
         }
         mut i = i + 1
     }
@@ -915,6 +920,7 @@ fn parse_primary() (r: i64)
                         while is_op(125) == 0 {
                             if cur_type() == 0 {
                                 mut r = 1
+                                mut sl_first = 0 - 1
                             } else {
                                 if cur_type() == 1 {
                                     let fname: i64 = 0
@@ -939,6 +945,12 @@ fn parse_primary() (r: i64)
                             }
                             if is_op(44) == 1 {
                                 mut r = advance()
+                            } else {
+                                if cur_type() != 0 {
+                                    if cur_type() != 1 {
+                                        mut r = advance()
+                                    }
+                                }
                             }
                         }
                         if is_op(125) == 1 {
@@ -3361,13 +3373,14 @@ fn var_lookup(name: i64) (r: i64)
     let i: i64 = 0
     let h: i64 = 0
     mut h = str_hash(name)
-    mut i = 0
     mut r = -1
-    while i < g_var_count {
+    mut i = g_var_count - 1
+    while i >= 0 {
         if __mem_load(g_var_name + i * 8) == h {
             mut r = __mem_load(g_var_off + i * 8)
+            mut i = 0 - 1
         }
-        mut i = i + 1
+        mut i = i - 1
     }
 }
 
@@ -3391,12 +3404,13 @@ fn var_type_add(name: i64, is_float: i64) (r: i64)
     let h: i64 = 0
     let i: i64 = 0
     mut h = str_hash(name)
-    mut i = 0
-    while i < g_var_count {
+    mut i = g_var_count - 1
+    while i >= 0 {
         if __mem_load(g_var_name + i * 8) == h {
             __mem_store(g_var_type + i * 8, is_float)
+            mut i = 0 - 1
         }
-        mut i = i + 1
+        mut i = i - 1
     }
     mut r = 0
 }
@@ -3406,13 +3420,14 @@ fn var_type_lookup(name: i64) (r: i64)
     let h: i64 = 0
     let i: i64 = 0
     mut h = str_hash(name)
-    mut i = 0
     mut r = 0
-    while i < g_var_count {
+    mut i = g_var_count - 1
+    while i >= 0 {
         if __mem_load(g_var_name + i * 8) == h {
             mut r = __mem_load(g_var_type + i * 8)
+            mut i = 0 - 1
         }
-        mut i = i + 1
+        mut i = i - 1
     }
 }
 
@@ -3561,6 +3576,7 @@ fn sf_lookup(struct_name: i64, field_name: i64) (r: i64)
         if __mem_load(g_sf_struct + i * 8) == sh {
             if __mem_load(g_sf_field + i * 8) == fh {
                 mut r = __mem_load(g_sf_off + i * 8)
+                mut i = g_sf_count
             }
         }
         mut i = i + 1
@@ -3569,7 +3585,9 @@ fn sf_lookup(struct_name: i64, field_name: i64) (r: i64)
 
 fn glob_add(name: i64) (r: i64)
 {
-    __mem_store(g_glob_name + g_glob_count * 8, name)
+    let h: i64 = 0
+    mut h = str_hash(name)
+    __mem_store(g_glob_name + g_glob_count * 8, h)
     __mem_store(g_glob_off + g_glob_count * 8, g_glob_count)
     __mem_store(g_glob_val + g_glob_count * 8, 0)
     mut g_glob_count = g_glob_count + 1
@@ -3579,11 +3597,14 @@ fn glob_add(name: i64) (r: i64)
 fn glob_lookup(name: i64) (r: i64)
 {
     let i: i64 = 0
+    let h: i64 = 0
     mut r = -1
+    mut h = str_hash(name)
     mut i = 0
     while i < g_glob_count {
-        if my_str_eq(__mem_load(g_glob_name + i * 8), name) == 1 {
+        if __mem_load(g_glob_name + i * 8) == h {
             mut r = __mem_load(g_glob_off + i * 8)
+            mut i = g_glob_count
         }
         mut i = i + 1
     }
@@ -3639,7 +3660,9 @@ fn fn_store(h: i64, offset: i64) (r: i64)
 
 fn fn_add(name: i64, offset: i64) (r: i64)
 {
-    __mem_store(g_fn_name + g_fn_count * 8, name)
+    let h: i64 = 0
+    mut h = str_hash(name)
+    __mem_store(g_fn_name + g_fn_count * 8, h)
     __mem_store(g_fn_off + g_fn_count * 8, offset)
     __mem_store(g_fn_is_coro + g_fn_count * 8, 0)
     mut g_fn_count = g_fn_count + 1
@@ -3648,7 +3671,9 @@ fn fn_add(name: i64, offset: i64) (r: i64)
 
 fn fn_add_coro(name: i64, offset: i64) (r: i64)
 {
-    __mem_store(g_fn_name + g_fn_count * 8, name)
+    let h: i64 = 0
+    mut h = str_hash(name)
+    __mem_store(g_fn_name + g_fn_count * 8, h)
     __mem_store(g_fn_off + g_fn_count * 8, offset)
     __mem_store(g_fn_is_coro + g_fn_count * 8, 1)
     mut g_fn_count = g_fn_count + 1
@@ -3658,14 +3683,15 @@ fn fn_add_coro(name: i64, offset: i64) (r: i64)
 fn fn_lookup(name: i64) (r: i64)
 {
     let i: i64 = 0
-    let stored: i64 = 0
+    let h: i64 = 0
     let result: i64 = 0
     mut result = 0 - 1
+    mut h = str_hash(name)
     mut i = 0
     while i < g_fn_count {
-        mut stored = __mem_load(g_fn_name + i * 8)
-        if my_str_eq(stored, name) == 1 {
+        if __mem_load(g_fn_name + i * 8) == h {
             mut result = __mem_load(g_fn_off + i * 8)
+            mut i = g_fn_count
         }
         mut i = i + 1
     }
@@ -3675,14 +3701,15 @@ fn fn_lookup(name: i64) (r: i64)
 fn fn_is_coro(name: i64) (r: i64)
 {
     let i: i64 = 0
-    let stored: i64 = 0
+    let h: i64 = 0
     let result: i64 = 0
     mut result = 0
+    mut h = str_hash(name)
     mut i = 0
     while i < g_fn_count {
-        mut stored = __mem_load(g_fn_name + i * 8)
-        if my_str_eq(stored, name) == 1 {
+        if __mem_load(g_fn_name + i * 8) == h {
             mut result = __mem_load(g_fn_is_coro + i * 8)
+            mut i = g_fn_count
         }
         mut i = i + 1
     }
@@ -3692,7 +3719,9 @@ fn fn_is_coro(name: i64) (r: i64)
 
 fn enum_add(name: i64, tag: i64, has_arg: i64) (r: i64)
 {
-    __mem_store(g_enum_name + g_enum_count * 8, name)
+    let h: i64 = 0
+    mut h = str_hash(name)
+    __mem_store(g_enum_name + g_enum_count * 8, h)
     __mem_store(g_enum_tag + g_enum_count * 8, tag)
     __mem_store(g_enum_has_arg + g_enum_count * 8, has_arg)
     mut g_enum_count = g_enum_count + 1
@@ -3702,14 +3731,14 @@ fn enum_add(name: i64, tag: i64, has_arg: i64) (r: i64)
 fn enum_lookup(name: i64) (r: i64)
 {
     let i: i64 = 0
-    let found: i64 = 0
+    let h: i64 = 0
+    mut h = str_hash(name)
     mut i = 0
-    mut found = 0
     mut r = -1
     while i < g_enum_count {
-        if my_str_eq(__mem_load(g_enum_name + i * 8), name) == 1 {
-            mut found = 1
+        if __mem_load(g_enum_name + i * 8) == h {
             mut r = __mem_load(g_enum_tag + i * 8)
+            mut i = g_enum_count
         }
         mut i = i + 1
     }
@@ -3718,11 +3747,14 @@ fn enum_lookup(name: i64) (r: i64)
 fn enum_has_arg_lookup(name: i64) (r: i64)
 {
     let i: i64 = 0
+    let h: i64 = 0
+    mut h = str_hash(name)
     mut r = 0
     mut i = 0
     while i < g_enum_count {
-        if my_str_eq(__mem_load(g_enum_name + i * 8), name) == 1 {
+        if __mem_load(g_enum_name + i * 8) == h {
             mut r = __mem_load(g_enum_has_arg + i * 8)
+            mut i = g_enum_count
         }
         mut i = i + 1
     }
@@ -3760,6 +3792,7 @@ fn ext_find(name: i64) (r: i64)
     while i < g_ext_count {
         if my_str_eq(__mem_load(g_ext_name + i * 8), name) == 1 {
             mut r = i
+            mut i = g_ext_count
         }
         mut i = i + 1
     }
@@ -9194,7 +9227,9 @@ fn gen_route_dispatch_native() (r: i64)
     let is_def: i64 = 0
     mut done_patches = malloc(512)
     mut patch_count = 0
-    __mem_store(g_fn_name + g_fn_count * 8, g_route_name)
+    let rh: i64 = 0
+    mut rh = str_hash(g_route_name)
+    __mem_store(g_fn_name + g_fn_count * 8, rh)
     __mem_store(g_fn_off + g_fn_count * 8, g_code_pos)
     __mem_store(g_fn_is_coro + g_fn_count * 8, 0)
     mut g_fn_count = g_fn_count + 1
@@ -10514,6 +10549,7 @@ fn dfvm_fn_lookup(sg: i64, name: i64) (r: i64)
     while i < count {
         if my_str_eq(__mem_load(fns + i * 16), name) == 1 {
             mut r = i
+            mut i = count
         }
         mut i = i + 1
     }
