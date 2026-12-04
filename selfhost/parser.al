@@ -3567,8 +3567,12 @@ fn is_float_node(nd: i64) (r: i64)
 
 fn sf_add(struct_name: i64, field_name: i64, offset: i64) (r: i64)
 {
-    __mem_store(g_sf_struct + g_sf_count * 8, struct_name)
-    __mem_store(g_sf_field + g_sf_count * 8, field_name)
+    let sh: i64 = 0
+    let fh: i64 = 0
+    mut sh = str_hash(struct_name)
+    mut fh = str_hash(field_name)
+    __mem_store(g_sf_struct + g_sf_count * 8, sh)
+    __mem_store(g_sf_field + g_sf_count * 8, fh)
     __mem_store(g_sf_off + g_sf_count * 8, offset)
     mut g_sf_count = g_sf_count + 1
     mut r = 0
