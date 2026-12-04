@@ -2542,3 +2542,182 @@ fn hex_decode(hex: i64, out: i64, len: i64) (r: i64) {
     }
     mut r = len
 }
+
+// === String-keyed HashMap ===
+// Uses string hashing for keys, stores i64 values
+// Layout: [keys_ptr:8, vals_ptr:8, used_ptr:8, cap:8, count:8]
+
+fn strhashmap_new(cap: i64) (r: i64) {
+    let m: i64 = 0
+    mut m = __region_alloc(40)
+    __mem_store(m, 0, __region_alloc(cap * 8))
+    __mem_store(m, 8, __region_alloc(cap * 8))
+    __mem_store(m, 16, __region_alloc(cap))
+    __mem_store(m, 24, cap)
+    __mem_store(m, 32, 0)
+    mut r = m
+}
+
+fn strhashmap_insert(m: i64, key: i64, val: i64) (r: i64) {
+    let keys: i64 = 0
+    let vals: i64 = 0
+    let used: i64 = 0
+    let cap: i64 = 0
+    let h: i64 = 0
+    let i: i64 = 0
+    let idx: i64 = 0
+    mut keys = __mem_load(m, 0)
+    mut vals = __mem_load(m, 8)
+    mut used = __mem_load(m, 16)
+    mut cap = __mem_load(m, 24)
+    mut h = str_hash(key)
+    if h < 0 { mut h = 0 - h }
+    mut idx = h % cap
+    mut i = 0
+    while i < cap {
+        if __byte_load(used, idx) == 0 {
+            __byte_store(used, idx, 1)
+            __mem_store(keys, idx * 8, key)
+            __mem_store(vals, idx * 8, val)
+            __mem_store(m, 32, __mem_load(m, 32) + 1)
+            mut i = cap
+        } else {
+            if str_eq(__mem_load(keys, idx * 8), key) == 1 {
+                __mem_store(vals, idx * 8, val)
+                mut i = cap
+            } else {
+                mut idx = idx + 1
+                if idx >= cap { mut idx = 0 }
+                mut i = i + 1
+            }
+        }
+    }
+    mut r = 0
+}
+
+fn strhashmap_get(m: i64, key: i64) (r: i64) {
+    let keys: i64 = 0
+    let vals: i64 = 0
+    let used: i64 = 0
+    let cap: i64 = 0
+    let h: i64 = 0
+    let i: i64 = 0
+    let idx: i64 = 0
+    mut keys = __mem_load(m, 0)
+    mut vals = __mem_load(m, 8)
+    mut used = __mem_load(m, 16)
+    mut cap = __mem_load(m, 24)
+    mut h = str_hash(key)
+    if h < 0 { mut h = 0 - h }
+    mut idx = h % cap
+    mut i = 0
+    mut r = 0
+    while i < cap {
+        if __byte_load(used, idx) == 0 {
+            mut i = cap
+        } else {
+            if str_eq(__mem_load(keys, idx * 8), key) == 1 {
+                mut r = __mem_load(vals, idx * 8)
+                mut i = cap
+            } else {
+                mut idx = idx + 1
+                if idx >= cap { mut idx = 0 }
+                mut i = i + 1
+            }
+        }
+    }
+}
+
+fn strhashmap_contains(m: i64, key: i64) (r: i64) {
+    let keys: i64 = 0
+    let used: i64 = 0
+    let cap: i64 = 0
+    let h: i64 = 0
+    let i: i64 = 0
+    let idx: i64 = 0
+    mut keys = __mem_load(m, 0)
+    mut used = __mem_load(m, 16)
+    mut cap = __mem_load(m, 24)
+    mut h = str_hash(key)
+    if h < 0 { mut h = 0 - h }
+    mut idx = h % cap
+    mut i = 0
+    mut r = 0
+    while i < cap {
+        if __byte_load(used, idx) == 0 {
+            mut i = cap
+        } else {
+            if str_eq(__mem_load(keys, idx * 8), key) == 1 {
+                mut r = 1
+                mut i = cap
+            } else {
+                mut idx = idx + 1
+                if idx >= cap { mut idx = 0 }
+                mut i = i + 1
+            }
+        }
+    }
+}
+
+fn strhashmap_size(m: i64) (r: i64) {
+    mut r = __mem_load(m, 32)
+}
+
+// === Logger ===
+
+let g_log_level: i64 = 2  // 0=ERROR, 1=WARN, 2=INFO, 3=DEBUG
+
+fn log_set_level(level: i64) (r: i64) {
+    mut g_log_level = level
+    mut r = 0
+}
+
+fn log_error(msg: i64) (r: i64) {
+    let buf = __region_alloc(1024)
+    __byte_store(buf, 0, 91)   // [
+    __byte_store(buf, 1, 69)   // E
+    __byte_store(buf, 2, 82)   // R
+    __byte_store(buf, 3, 82)   // R
+    __byte_store(buf, 4, 93)   // ]
+    __byte_store(buf, 5, 32)   // space
+    let mlen = strlen(msg)
+    mut r = memcpy(buf + 6, msg, mlen)
+    __byte_store(buf, 6 + mlen, 10)
+    mut r = __syscall(1, 2, buf, 7 + mlen)
+    mut r = 0
+}
+
+fn log_info(msg: i64) (r: i64) {
+    if g_log_level >= 2 {
+        let buf = __region_alloc(1024)
+        __byte_store(buf, 0, 91)
+        __byte_store(buf, 1, 73)
+        __byte_store(buf, 2, 78)
+        __byte_store(buf, 3, 70)
+        __byte_store(buf, 4, 79)
+        __byte_store(buf, 5, 93)
+        __byte_store(buf, 6, 32)
+        let mlen = strlen(msg)
+        mut r = memcpy(buf + 7, msg, mlen)
+        __byte_store(buf, 7 + mlen, 10)
+        mut r = __syscall(1, 2, buf, 8 + mlen)
+    }
+    mut r = 0
+}
+
+fn log_debug(msg: i64) (r: i64) {
+    if g_log_level >= 3 {
+        let buf = __region_alloc(1024)
+        __byte_store(buf, 0, 91)
+        __byte_store(buf, 1, 68)
+        __byte_store(buf, 2, 66)
+        __byte_store(buf, 3, 71)
+        __byte_store(buf, 4, 93)
+        __byte_store(buf, 5, 32)
+        let mlen = strlen(msg)
+        mut r = memcpy(buf + 6, msg, mlen)
+        __byte_store(buf, 6 + mlen, 10)
+        mut r = __syscall(1, 2, buf, 7 + mlen)
+    }
+    mut r = 0
+}
