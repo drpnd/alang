@@ -2064,3 +2064,104 @@ fn lsp_main() (r: i64) {
     }
     mut r = 0
 }
+
+// === Package Manager stub (alpm) ===
+
+// alpm_init(): create a basic alang.toml manifest
+fn alpm_init() (r: i64) {
+    let manifest: i64 = 0
+    mut manifest = __region_alloc(256)
+    // Write basic alang.toml content
+    __byte_store(manifest, 0, 91)   // [
+    __byte_store(manifest, 1, 112)  // p
+    __byte_store(manifest, 2, 97)   // a
+    __byte_store(manifest, 3, 99)   // c
+    __byte_store(manifest, 4, 107)  // k
+    __byte_store(manifest, 5, 97)   // a
+    __byte_store(manifest, 6, 103)  // g
+    __byte_store(manifest, 7, 101)  // e
+    __byte_store(manifest, 8, 93)   // ]
+    __byte_store(manifest, 9, 10)   // \n
+    __byte_store(manifest, 10, 0)
+    let fd: i64 = 0
+    let name: i64 = 0
+    mut name = __region_alloc(16)
+    __byte_store(name, 0, 97)   // a
+    __byte_store(name, 1, 108)  // l
+    __byte_store(name, 2, 97)   // a
+    __byte_store(name, 3, 110)  // n
+    __byte_store(name, 4, 103)  // g
+    __byte_store(name, 5, 46)   // .
+    __byte_store(name, 6, 116)  // t
+    __byte_store(name, 7, 111)  // o
+    __byte_store(name, 8, 109)  // m
+    __byte_store(name, 9, 108)  // l
+    __byte_store(name, 10, 0)
+    mut fd = file_open(name, 1)
+    if fd >= 0 {
+        mut r = file_write(fd, manifest, 10)
+        mut r = file_close(fd)
+        puts("alpm: created alang.toml")
+    }
+    mut r = 0
+}
+
+// alpm_add(dep_name): add a dependency to manifest
+fn alpm_add(dep_name: i64) (r: i64) {
+    // Read existing alang.toml, append dependency
+    let name: i64 = 0
+    mut name = __region_alloc(16)
+    __byte_store(name, 0, 97)
+    __byte_store(name, 1, 108)
+    __byte_store(name, 2, 97)
+    __byte_store(name, 3, 110)
+    __byte_store(name, 4, 103)
+    __byte_store(name, 5, 46)
+    __byte_store(name, 6, 116)
+    __byte_store(name, 7, 111)
+    __byte_store(name, 8, 109)
+    __byte_store(name, 9, 108)
+    __byte_store(name, 10, 0)
+    let fd: i64 = 0
+    mut fd = file_open(name, 2)
+    if fd >= 0 {
+        mut r = file_lseek(fd, 0, 2)
+        // Write dependency line
+        mut r = file_write(fd, dep_name, strlen(dep_name))
+        mut r = file_close(fd)
+        puts("alpm: added dependency")
+    }
+    mut r = 0
+}
+
+// alpm_build(): compile all .al files in the package
+fn alpm_build() (r: i64) {
+    // Find and compile main.al
+    let main_name: i64 = 0
+    mut main_name = __region_alloc(16)
+    __byte_store(main_name, 0, 109)  // m
+    __byte_store(main_name, 1, 97)   // a
+    __byte_store(main_name, 2, 105)  // i
+    __byte_store(main_name, 3, 110)  // n
+    __byte_store(main_name, 4, 46)   // .
+    __byte_store(main_name, 5, 97)   // a
+    __byte_store(main_name, 6, 108)  // l
+    __byte_store(main_name, 7, 0)
+    let fd: i64 = 0
+    mut fd = file_open(main_name, 0)
+    if fd >= 0 {
+        mut r = file_close(fd)
+        puts("alpm: building main.al")
+        // Would invoke compiler here
+    } else {
+        puts("alpm: main.al not found")
+    }
+    mut r = 0
+}
+
+// alpm_test(): run test suite
+fn alpm_test() (r: i64) {
+    puts("alpm: running tests")
+    // Would invoke test runner here
+    mut r = 0
+}
