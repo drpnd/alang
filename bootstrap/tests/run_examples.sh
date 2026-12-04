@@ -136,3 +136,4 @@ run_test "test_edge_cases.al" 48
 run_test "test_string_ops.al" 6
 run_test "test_arith_ops.al" 86
 run_test "http_server.al" 19
+run_test "test_recursion.al" 126
