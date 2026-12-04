@@ -469,9 +469,14 @@ fn lex_op(c: i32) (r: i64)
         if c == 60 { if n == 61 { mut code = 15485 } }
         if c == 62 { if n == 61 { mut code = 15997 } }
         if c == 46 { if n == 46 { mut code = 11822 } }
+        if c == 43 { if n == 61 { mut code = 11069 } }
         if c == 45 {
             if n == 62 { mut code = 11582 }
+            if n == 61 { mut code = 11581 }
         }
+        if c == 42 { if n == 61 { mut code = 10813 } }
+        if c == 47 { if n == 61 { mut code = 12093 } }
+        if c == 37 { if n == 61 { mut code = 9533 } }
         if c == 124 { if n == 124 { mut code = 31870 } if n == 62 { mut code = 31862 } }
         if c == 38 { if n == 38 { mut code = 9798 } }
         if c == 62 { if n == 62 { mut code = 15854 } }
@@ -1223,6 +1228,36 @@ fn parse_let() (r: i64)
         mut r = advance()
         mut init = parse_expr()
     }
+    if is_op(11069) == 1 {
+        mut r = advance()
+        mut init = parse_expr()
+        mut init = emit_binop(43, target, init)
+        mut is_index = 1
+    }
+    if is_op(11581) == 1 {
+        mut r = advance()
+        mut init = parse_expr()
+        mut init = emit_binop(45, target, init)
+        mut is_index = 1
+    }
+    if is_op(10813) == 1 {
+        mut r = advance()
+        mut init = parse_expr()
+        mut init = emit_binop(42, target, init)
+        mut is_index = 1
+    }
+    if is_op(12093) == 1 {
+        mut r = advance()
+        mut init = parse_expr()
+        mut init = emit_binop(47, target, init)
+        mut is_index = 1
+    }
+    if is_op(9533) == 1 {
+        mut r = advance()
+        mut init = parse_expr()
+        mut init = emit_binop(37, target, init)
+        mut is_index = 1
+    }
     if is_index == 1 {
         mut r = emit_assign(target, init)
     } else {
@@ -1265,8 +1300,38 @@ fn parse_assign() (r: i64)
         }
     }
     if is_op(61) == 1 { mut r = advance() }
-    mut val = parse_expr()
-    mut r = emit_assign(target, val)
+    if is_op(11069) == 1 {
+        mut r = advance()
+        mut val = parse_expr()
+        mut r = emit_assign(target, emit_binop(43, target, val))
+    } else {
+        if is_op(11581) == 1 {
+            mut r = advance()
+            mut val = parse_expr()
+            mut r = emit_assign(target, emit_binop(45, target, val))
+        } else {
+            if is_op(10813) == 1 {
+                mut r = advance()
+                mut val = parse_expr()
+                mut r = emit_assign(target, emit_binop(42, target, val))
+            } else {
+                if is_op(12093) == 1 {
+                    mut r = advance()
+                    mut val = parse_expr()
+                    mut r = emit_assign(target, emit_binop(47, target, val))
+                } else {
+                    if is_op(9533) == 1 {
+                        mut r = advance()
+                        mut val = parse_expr()
+                        mut r = emit_assign(target, emit_binop(37, target, val))
+                    } else {
+                        mut val = parse_expr()
+                        mut r = emit_assign(target, val)
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn parse_if() (r: i64)
