@@ -4102,6 +4102,71 @@ fn try_const_fold(nd: i64) (r: i64)
                 }
             }
         }
+        if folded == 0 {
+            if k1 == 1 {
+                mut v1 = __mem_load(g_ast_val + a * 8)
+                if op == 43 {
+                    if v1 == 0 {
+                        __mem_store(g_ast_kind + nd * 8, k2)
+                        __mem_store(g_ast_val + nd * 8, __mem_load(g_ast_val + b * 8))
+                        __mem_store(g_ast_a + nd * 8, __mem_load(g_ast_a + b * 8))
+                        __mem_store(g_ast_b + nd * 8, __mem_load(g_ast_b + b * 8))
+                    }
+                } else {
+                    if op == 42 {
+                        if v1 == 0 {
+                            __mem_store(g_ast_kind + nd * 8, 1)
+                            __mem_store(g_ast_val + nd * 8, 0)
+                            __mem_store(g_ast_a + nd * 8, 0)
+                            __mem_store(g_ast_b + nd * 8, 0)
+                        } else {
+                            if v1 == 1 {
+                                __mem_store(g_ast_kind + nd * 8, k2)
+                                __mem_store(g_ast_val + nd * 8, __mem_load(g_ast_val + b * 8))
+                                __mem_store(g_ast_a + nd * 8, __mem_load(g_ast_a + b * 8))
+                                __mem_store(g_ast_b + nd * 8, __mem_load(g_ast_b + b * 8))
+                            }
+                        }
+                    }
+                }
+            }
+            if k2 == 1 {
+                mut v2 = __mem_load(g_ast_val + b * 8)
+                if op == 43 {
+                    if v2 == 0 {
+                        __mem_store(g_ast_kind + nd * 8, k1)
+                        __mem_store(g_ast_val + nd * 8, __mem_load(g_ast_val + a * 8))
+                        __mem_store(g_ast_a + nd * 8, __mem_load(g_ast_a + a * 8))
+                        __mem_store(g_ast_b + nd * 8, __mem_load(g_ast_b + a * 8))
+                    }
+                } else {
+                    if op == 45 {
+                        if v2 == 0 {
+                            __mem_store(g_ast_kind + nd * 8, k1)
+                            __mem_store(g_ast_val + nd * 8, __mem_load(g_ast_val + a * 8))
+                            __mem_store(g_ast_a + nd * 8, __mem_load(g_ast_a + a * 8))
+                            __mem_store(g_ast_b + nd * 8, __mem_load(g_ast_b + a * 8))
+                        }
+                    } else {
+                        if op == 42 {
+                            if v2 == 0 {
+                                __mem_store(g_ast_kind + nd * 8, 1)
+                                __mem_store(g_ast_val + nd * 8, 0)
+                                __mem_store(g_ast_a + nd * 8, 0)
+                                __mem_store(g_ast_b + nd * 8, 0)
+                            } else {
+                                if v2 == 1 {
+                                    __mem_store(g_ast_kind + nd * 8, k1)
+                                    __mem_store(g_ast_val + nd * 8, __mem_load(g_ast_val + a * 8))
+                                    __mem_store(g_ast_a + nd * 8, __mem_load(g_ast_a + a * 8))
+                                    __mem_store(g_ast_b + nd * 8, __mem_load(g_ast_b + a * 8))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
