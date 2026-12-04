@@ -471,7 +471,7 @@ fn memcmp(a: i64, b: i64, n: i64) (r: i64) {
 fn arr_copy(dst: i64, src: i64, n: i64) (r: i64) {
     let i = 0
     while i < n {
-        __mem_store(dst, i * 8, __mem_load(src, i * 8))
+        __mem_load(dst + i * 8 + __mem_load(src, i * 8))
         mut i = i + 1
     }
     mut r = dst
@@ -482,7 +482,7 @@ fn arr_count(arr: i64, n: i64, val: i64) (r: i64) {
     let i = 0
     let count = 0
     while i < n {
-        if __mem_load(arr, i * 8) == val {
+        if __mem_load(arr + i * 8) == val {
             mut count = count + 1
         }
         mut i = i + 1
@@ -494,9 +494,9 @@ fn arr_count(arr: i64, n: i64, val: i64) (r: i64) {
 fn arr_find_max_index(arr: i64, n: i64) (r: i64) {
     let i = 1
     let max_idx = 0
-    let max_val = __mem_load(arr, 0)
+    let max_val = __mem_load(arr + 0)
     while i < n {
-        let v = __mem_load(arr, i * 8)
+        let v = __mem_load(arr + i * 8)
         if v > max_val {
             mut max_val = v
             mut max_idx = i
@@ -610,15 +610,15 @@ fn file_size(fd: i64) (r: i64) {
 fn ll_new(val: i64) (r: i64) {
     let node: i64 = 0
     mut node = __malloc(16)
-    __mem_store(node, 0, val)
-    __mem_store(node, 8, 0)
+    __mem_load(node + 0 + val)
+    __mem_load(node + 8 + 0)
     mut r = node
 }
 
 fn ll_push(head: i64, val: i64) (r: i64) {
     let node: i64 = 0
     mut node = ll_new(val)
-    __mem_store(node, 8, head)
+    __mem_load(node + 8 + head)
     mut r = node
 }
 
@@ -628,7 +628,7 @@ fn ll_len(head: i64) (r: i64) {
     mut cur = head
     while cur != 0 {
         mut count = count + 1
-        mut cur = __mem_load(cur, 8)
+        mut cur = __mem_load(cur + 8)
     }
     mut r = count
 }
@@ -639,11 +639,11 @@ fn ll_get(head: i64, idx: i64) (r: i64) {
     mut cur = head
     while i < idx {
         if cur == 0 { mut r = 0 }
-        mut cur = __mem_load(cur, 8)
+        mut cur = __mem_load(cur + 8)
         mut i = i + 1
     }
     if cur != 0 {
-        mut r = __mem_load(cur, 0)
+        mut r = __mem_load(cur + 0)
     }
 }
 
@@ -653,43 +653,43 @@ fn ll_get(head: i64, idx: i64) (r: i64) {
 fn stack_new(cap: i64) (r: i64) {
     let s: i64 = 0
     mut s = __malloc(24)
-    __mem_store(s, 0, __malloc(cap * 8))
-    __mem_store(s, 8, 0)
-    __mem_store(s, 16, cap)
+    __mem_load(s + 0 + __malloc(cap * 8))
+    __mem_load(s + 8 + 0)
+    __mem_load(s + 16 + cap)
     mut r = s
 }
 
 fn stack_push(s: i64, val: i64) (r: i64) {
     let arr: i64 = 0
     let top: i64 = 0
-    mut arr = __mem_load(s, 0)
-    mut top = __mem_load(s, 8)
-    __mem_store(arr, top * 8, val)
-    __mem_store(s, 8, top + 1)
+    mut arr = __mem_load(s + 0)
+    mut top = __mem_load(s + 8)
+    __mem_load(arr + top * 8 + val)
+    __mem_load(s + 8 + top + 1)
     mut r = 0
 }
 
 fn stack_pop(s: i64) (r: i64) {
     let arr: i64 = 0
     let top: i64 = 0
-    mut arr = __mem_load(s, 0)
-    mut top = __mem_load(s, 8)
+    mut arr = __mem_load(s + 0)
+    mut top = __mem_load(s + 8)
     if top == 0 {
         mut r = 0
     } else {
         mut top = top - 1
-        __mem_store(s, 8, top)
-        mut r = __mem_load(arr, top * 8)
+        __mem_load(s + 8 + top)
+        mut r = __mem_load(arr + top * 8)
     }
 }
 
 fn stack_size(s: i64) (r: i64) {
-    mut r = __mem_load(s, 8)
+    mut r = __mem_load(s + 8)
 }
 
 fn stack_is_empty(s: i64) (r: i64) {
     mut r = 0
-    if __mem_load(s, 8) == 0 {
+    if __mem_load(s + 8) == 0 {
         mut r = 1
     }
 }
@@ -700,80 +700,80 @@ fn stack_is_empty(s: i64) (r: i64) {
 fn vec_new() (r: i64) {
     let v: i64 = 0
     mut v = __malloc(24)
-    __mem_store(v, 0, __malloc(64))
-    __mem_store(v, 8, 0)
-    __mem_store(v, 16, 8)
+    __mem_load(v + 0 + __malloc(64))
+    __mem_load(v + 8 + 0)
+    __mem_load(v + 16 + 8)
     mut r = v
 }
 
 fn vec_len(v: i64) (r: i64) {
-    mut r = __mem_load(v, 8)
+    mut r = __mem_load(v + 8)
 }
 
 fn vec_cap(v: i64) (r: i64) {
-    mut r = __mem_load(v, 16)
+    mut r = __mem_load(v + 16)
 }
 
 fn vec_push(v: i64, val: i64) (r: i64) {
     let data: i64 = 0
     let len: i64 = 0
     let cap: i64 = 0
-    mut data = __mem_load(v, 0)
-    mut len = __mem_load(v, 8)
-    mut cap = __mem_load(v, 16)
+    mut data = __mem_load(v + 0)
+    mut len = __mem_load(v + 8)
+    mut cap = __mem_load(v + 16)
     if len >= cap {
         mut cap = cap * 2
         let new_data: i64 = 0
         mut new_data = __malloc(cap * 8)
         let i: i64 = 0
         while i < len {
-            __mem_store(new_data, i * 8, __mem_load(data, i * 8))
+            __mem_load(new_data + i * 8 + __mem_load(data, i * 8))
             mut i = i + 1
         }
-        __mem_store(v, 0, new_data)
+        __mem_load(v + 0 + new_data)
         mut data = new_data
     }
-    __mem_store(data, len * 8, val)
-    __mem_store(v, 8, len + 1)
+    __mem_load(data + len * 8 + val)
+    __mem_load(v + 8 + len + 1)
     mut r = 0
 }
 
 fn vec_get(v: i64, idx: i64) (r: i64) {
     let data: i64 = 0
-    mut data = __mem_load(v, 0)
-    mut r = __mem_load(data, idx * 8)
+    mut data = __mem_load(v + 0)
+    mut r = __mem_load(data + idx * 8)
 }
 
 fn vec_set(v: i64, idx: i64, val: i64) (r: i64) {
     let data: i64 = 0
-    mut data = __mem_load(v, 0)
-    __mem_store(data, idx * 8, val)
+    mut data = __mem_load(v + 0)
+    __mem_load(data + idx * 8 + val)
     mut r = 0
 }
 
 fn vec_pop(v: i64) (r: i64) {
     let len: i64 = 0
-    mut len = __mem_load(v, 8)
+    mut len = __mem_load(v + 8)
     if len == 0 {
         mut r = 0
     } else {
         mut len = len - 1
-        __mem_store(v, 8, len)
+        __mem_load(v + 8 + len)
         let data: i64 = 0
-        mut data = __mem_load(v, 0)
-        mut r = __mem_load(data, len * 8)
+        mut data = __mem_load(v + 0)
+        mut r = __mem_load(data + len * 8)
     }
 }
 
 fn vec_is_empty(v: i64) (r: i64) {
     mut r = 0
-    if __mem_load(v, 8) == 0 {
+    if __mem_load(v + 8) == 0 {
         mut r = 1
     }
 }
 
 fn vec_clear(v: i64) (r: i64) {
-    __mem_store(v, 8, 0)
+    __mem_load(v + 8 + 0)
     mut r = 0
 }
 
@@ -783,11 +783,11 @@ fn vec_clear(v: i64) (r: i64) {
 fn queue_new(cap: i64) (r: i64) {
     let q: i64 = 0
     mut q = __malloc(40)
-    __mem_store(q, 0, __malloc(cap * 8))
-    __mem_store(q, 8, 0)
-    __mem_store(q, 16, 0)
-    __mem_store(q, 24, 0)
-    __mem_store(q, 32, cap)
+    __mem_load(q + 0 + __malloc(cap * 8))
+    __mem_load(q + 8 + 0)
+    __mem_load(q + 16 + 0)
+    __mem_load(q + 24 + 0)
+    __mem_load(q + 32 + cap)
     mut r = q
 }
 
@@ -796,18 +796,18 @@ fn queue_enqueue(q: i64, val: i64) (r: i64) {
     let tail: i64 = 0
     let count: i64 = 0
     let cap: i64 = 0
-    mut data = __mem_load(q, 0)
-    mut tail = __mem_load(q, 16)
-    mut count = __mem_load(q, 24)
-    mut cap = __mem_load(q, 32)
+    mut data = __mem_load(q + 0)
+    mut tail = __mem_load(q + 16)
+    mut count = __mem_load(q + 24)
+    mut cap = __mem_load(q + 32)
     if count < cap {
-        __mem_store(data, tail * 8, val)
+        __mem_load(data + tail * 8 + val)
         mut tail = tail + 1
         if tail >= cap {
             mut tail = 0
         }
-        __mem_store(q, 16, tail)
-        __mem_store(q, 24, count + 1)
+        __mem_load(q + 16 + tail)
+        __mem_load(q + 24 + count + 1)
     }
     mut r = 0
 }
@@ -817,30 +817,30 @@ fn queue_dequeue(q: i64) (r: i64) {
     let head: i64 = 0
     let count: i64 = 0
     let cap: i64 = 0
-    mut data = __mem_load(q, 0)
-    mut head = __mem_load(q, 8)
-    mut count = __mem_load(q, 24)
-    mut cap = __mem_load(q, 32)
+    mut data = __mem_load(q + 0)
+    mut head = __mem_load(q + 8)
+    mut count = __mem_load(q + 24)
+    mut cap = __mem_load(q + 32)
     if count == 0 {
         mut r = 0
     } else {
-        mut r = __mem_load(data, head * 8)
+        mut r = __mem_load(data + head * 8)
         mut head = head + 1
         if head >= cap {
             mut head = 0
         }
-        __mem_store(q, 8, head)
-        __mem_store(q, 24, count - 1)
+        __mem_load(q + 8 + head)
+        __mem_load(q + 24 + count - 1)
     }
 }
 
 fn queue_size(q: i64) (r: i64) {
-    mut r = __mem_load(q, 24)
+    mut r = __mem_load(q + 24)
 }
 
 fn queue_is_empty(q: i64) (r: i64) {
     mut r = 0
-    if __mem_load(q, 24) == 0 {
+    if __mem_load(q + 24) == 0 {
         mut r = 1
     }
 }
@@ -859,11 +859,11 @@ fn hash_i64(key: i64) (r: i64) {
 fn hashmap_new(cap: i64) (r: i64) {
     let m: i64 = 0
     mut m = __malloc(40)
-    __mem_store(m, 0, __malloc(cap * 8))
-    __mem_store(m, 8, __malloc(cap * 8))
-    __mem_store(m, 16, __malloc(cap))
-    __mem_store(m, 24, cap)
-    __mem_store(m, 32, 0)
+    __mem_load(m + 0 + __malloc(cap * 8))
+    __mem_load(m + 8 + __malloc(cap * 8))
+    __mem_load(m + 16 + __malloc(cap))
+    __mem_load(m + 24 + cap)
+    __mem_load(m + 32 + 0)
     mut r = m
 }
 
@@ -875,10 +875,10 @@ fn hashmap_insert(m: i64, key: i64, val: i64) (r: i64) {
     let h: i64 = 0
     let i: i64 = 0
     let idx: i64 = 0
-    mut keys = __mem_load(m, 0)
-    mut vals = __mem_load(m, 8)
-    mut used = __mem_load(m, 16)
-    mut cap = __mem_load(m, 24)
+    mut keys = __mem_load(m + 0)
+    mut vals = __mem_load(m + 8)
+    mut used = __mem_load(m + 16)
+    mut cap = __mem_load(m + 24)
     mut h = hash_i64(key)
     if h < 0 { mut h = 0 - h }
     mut idx = h % cap
@@ -886,14 +886,14 @@ fn hashmap_insert(m: i64, key: i64, val: i64) (r: i64) {
     while i < cap {
         if __byte_load(used, idx) == 0 {
             __byte_store(used, idx, 1)
-            __mem_store(keys, idx * 8, key)
-            __mem_store(vals, idx * 8, val)
-            __mem_store(m, 32, __mem_load(m, 32) + 1)
+            __mem_load(keys + idx * 8 + key)
+            __mem_load(vals + idx * 8 + val)
+            __mem_load(m + 32 + __mem_load(m, 32) + 1)
             mut r = 0
             mut i = cap
         } else {
-            if __mem_load(keys, idx * 8) == key {
-                __mem_store(vals, idx * 8, val)
+            if __mem_load(keys + idx * 8) == key {
+                __mem_load(vals + idx * 8 + val)
                 mut r = 0
                 mut i = cap
             } else {
@@ -916,10 +916,10 @@ fn hashmap_get(m: i64, key: i64) (r: i64) {
     let h: i64 = 0
     let i: i64 = 0
     let idx: i64 = 0
-    mut keys = __mem_load(m, 0)
-    mut vals = __mem_load(m, 8)
-    mut used = __mem_load(m, 16)
-    mut cap = __mem_load(m, 24)
+    mut keys = __mem_load(m + 0)
+    mut vals = __mem_load(m + 8)
+    mut used = __mem_load(m + 16)
+    mut cap = __mem_load(m + 24)
     mut h = hash_i64(key)
     if h < 0 { mut h = 0 - h }
     mut idx = h % cap
@@ -929,8 +929,8 @@ fn hashmap_get(m: i64, key: i64) (r: i64) {
         if __byte_load(used, idx) == 0 {
             mut i = cap
         } else {
-            if __mem_load(keys, idx * 8) == key {
-                mut r = __mem_load(vals, idx * 8)
+            if __mem_load(keys + idx * 8) == key {
+                mut r = __mem_load(vals + idx * 8)
                 mut i = cap
             } else {
                 mut idx = idx + 1
@@ -950,9 +950,9 @@ fn hashmap_contains(m: i64, key: i64) (r: i64) {
     let h: i64 = 0
     let i: i64 = 0
     let idx: i64 = 0
-    mut keys = __mem_load(m, 0)
-    mut used = __mem_load(m, 16)
-    mut cap = __mem_load(m, 24)
+    mut keys = __mem_load(m + 0)
+    mut used = __mem_load(m + 16)
+    mut cap = __mem_load(m + 24)
     mut h = hash_i64(key)
     if h < 0 { mut h = 0 - h }
     mut idx = h % cap
@@ -962,7 +962,7 @@ fn hashmap_contains(m: i64, key: i64) (r: i64) {
         if __byte_load(used, idx) == 0 {
             mut i = cap
         } else {
-            if __mem_load(keys, idx * 8) == key {
+            if __mem_load(keys + idx * 8) == key {
                 mut r = 1
                 mut i = cap
             } else {
@@ -977,7 +977,7 @@ fn hashmap_contains(m: i64, key: i64) (r: i64) {
 }
 
 fn hashmap_size(m: i64) (r: i64) {
-    mut r = __mem_load(m, 32)
+    mut r = __mem_load(m + 32)
 }
 
 fn hashmap_remove(m: i64, key: i64) (r: i64) {
@@ -988,9 +988,9 @@ fn hashmap_remove(m: i64, key: i64) (r: i64) {
     let i: i64 = 0
     let idx: i64 = 0
     let found: i64 = 0
-    mut keys = __mem_load(m, 0)
-    mut used = __mem_load(m, 16)
-    mut cap = __mem_load(m, 24)
+    mut keys = __mem_load(m + 0)
+    mut used = __mem_load(m + 16)
+    mut cap = __mem_load(m + 24)
     mut h = hash_i64(key)
     if h < 0 { mut h = 0 - h }
     mut idx = h % cap
@@ -999,9 +999,9 @@ fn hashmap_remove(m: i64, key: i64) (r: i64) {
         if __byte_load(used, idx) == 0 {
             mut i = cap
         } else {
-            if __mem_load(keys, idx * 8) == key {
+            if __mem_load(keys + idx * 8) == key {
                 __byte_store(used, idx, 0)
-                __mem_store(m, 32, __mem_load(m, 32) - 1)
+                __mem_load(m + 32 + __mem_load(m, 32) - 1)
                 mut found = 1
                 mut i = cap
             } else {
@@ -1021,26 +1021,26 @@ fn hashmap_remove(m: i64, key: i64) (r: i64) {
 fn tuple2(a: i64, b: i64) (r: i64) {
     let t: i64 = 0
     mut t = __malloc(16)
-    __mem_store(t, 0, a)
-    __mem_store(t, 8, b)
+    __mem_load(t + 0 + a)
+    __mem_load(t + 8 + b)
     mut r = t
 }
 
 fn tuple3(a: i64, b: i64, c: i64) (r: i64) {
     let t: i64 = 0
     mut t = __malloc(24)
-    __mem_store(t, 0, a)
-    __mem_store(t, 8, b)
-    __mem_store(t, 16, c)
+    __mem_load(t + 0 + a)
+    __mem_load(t + 8 + b)
+    __mem_load(t + 16 + c)
     mut r = t
 }
 
 fn tuple_get(t: i64, idx: i64) (r: i64) {
-    mut r = __mem_load(t, idx * 8)
+    mut r = __mem_load(t + idx * 8)
 }
 
 fn tuple_set(t: i64, idx: i64, val: i64) (r: i64) {
-    __mem_store(t, idx * 8, val)
+    __mem_load(t + idx * 8 + val)
     mut r = 0
 }
 
@@ -1147,7 +1147,7 @@ fn str_split(dst_arr: i64, src: i64, delim: i64) (r: i64) {
             let seg: i64 = 0
             mut seg = __malloc(len + 1)
             mut r = str_sub(seg, src, start, len)
-            __mem_store(dst_arr, count * 8, seg)
+            __mem_load(dst_arr + count * 8 + seg)
             mut count = count + 1
             mut start = i + 1
         }
@@ -1159,7 +1159,7 @@ fn str_split(dst_arr: i64, src: i64, delim: i64) (r: i64) {
     let seg2: i64 = 0
     mut seg2 = __malloc(len2 + 1)
     mut r = str_sub(seg2, src, start, len2)
-    __mem_store(dst_arr, count * 8, seg2)
+    __mem_load(dst_arr + count * 8 + seg2)
     mut count = count + 1
     mut r = count
 }
@@ -1443,18 +1443,18 @@ fn insertion_sort(arr: i64, n: i64) (r: i64) {
     let i: i64 = 1
     while i < n {
         let key: i64 = 0
-        mut key = __mem_load(arr, i * 8)
+        mut key = __mem_load(arr + i * 8)
         let j: i64 = 0
         mut j = i - 1
         while j >= 0 {
-            if __mem_load(arr, j * 8) > key {
-                __mem_store(arr, (j + 1) * 8, __mem_load(arr, j * 8))
+            if __mem_load(arr + j * 8) > key {
+                __mem_load(arr + (j + 1) * 8 + __mem_load(arr, j * 8))
                 mut j = j - 1
             } else {
                 mut j = 0 - 1
             }
         }
-        __mem_store(arr, (j + 1) * 8, key)
+        __mem_load(arr + (j + 1) * 8 + key)
         mut i = i + 1
     }
     mut r = 0
@@ -1469,15 +1469,15 @@ fn selection_sort(arr: i64, n: i64) (r: i64) {
         let j: i64 = 0
         mut j = i + 1
         while j < n {
-            if __mem_load(arr, j * 8) < __mem_load(arr, min_idx * 8) {
+            if __mem_load(arr + j * 8) < __mem_load(arr + min_idx * 8) {
                 mut min_idx = j
             }
             mut j = j + 1
         }
         let tmp: i64 = 0
-        mut tmp = __mem_load(arr, i * 8)
-        __mem_store(arr, i * 8, __mem_load(arr, min_idx * 8))
-        __mem_store(arr, min_idx * 8, tmp)
+        mut tmp = __mem_load(arr + i * 8)
+        __mem_load(arr + i * 8 + __mem_load(arr, min_idx * 8))
+        __mem_load(arr + min_idx * 8 + tmp)
         mut i = i + 1
     }
     mut r = 0
@@ -1486,25 +1486,25 @@ fn selection_sort(arr: i64, n: i64) (r: i64) {
 // quicksort_partition(arr, lo, hi): partition helper for quicksort
 fn quicksort_partition(arr: i64, lo: i64, hi: i64) (r: i64) {
     let pivot: i64 = 0
-    mut pivot = __mem_load(arr, hi * 8)
+    mut pivot = __mem_load(arr + hi * 8)
     let i: i64 = 0
     mut i = lo - 1
     let j: i64 = 0
     mut j = lo
     while j < hi {
-        if __mem_load(arr, j * 8) <= pivot {
+        if __mem_load(arr + j * 8) <= pivot {
             mut i = i + 1
             let tmp: i64 = 0
-            mut tmp = __mem_load(arr, i * 8)
-            __mem_store(arr, i * 8, __mem_load(arr, j * 8))
-            __mem_store(arr, j * 8, tmp)
+            mut tmp = __mem_load(arr + i * 8)
+            __mem_load(arr + i * 8 + __mem_load(arr, j * 8))
+            __mem_load(arr + j * 8 + tmp)
         }
         mut j = j + 1
     }
     let tmp2: i64 = 0
-    mut tmp2 = __mem_load(arr, (i + 1) * 8)
-    __mem_store(arr, (i + 1) * 8, __mem_load(arr, hi * 8))
-    __mem_store(arr, hi * 8, tmp2)
+    mut tmp2 = __mem_load(arr + (i + 1) * 8)
+    __mem_load(arr + (i + 1) * 8 + __mem_load(arr, hi * 8))
+    __mem_load(arr + hi * 8 + tmp2)
     mut r = i + 1
 }
 
@@ -1532,7 +1532,7 @@ fn arr_sorted(arr: i64, n: i64) (r: i64) {
     let i: i64 = 1
     mut r = 1
     while i < n {
-        if __mem_load(arr, (i - 1) * 8) > __mem_load(arr, i * 8) {
+        if __mem_load(arr + (i - 1) * 8) > __mem_load(arr + i * 8) {
             mut r = 0
         }
         mut i = i + 1
@@ -1545,7 +1545,7 @@ fn arr_sum_range(arr: i64, start: i64, end: i64) (r: i64) {
     let i: i64 = 0
     mut i = start
     while i < end {
-        mut s = s + __mem_load(arr, i * 8)
+        mut s = s + __mem_load(arr + i * 8)
         mut i = i + 1
     }
     mut r = s
@@ -1567,12 +1567,12 @@ fn arr_median(arr: i64, n: i64) (r: i64) {
         mut r = 0
     } else {
         if (n & 1) == 1 {
-            mut r = __mem_load(arr, (n / 2) * 8)
+            mut r = __mem_load(arr + (n / 2) * 8)
         } else {
             let a: i64 = 0
             let b: i64 = 0
-            mut a = __mem_load(arr, (n / 2 - 1) * 8)
-            mut b = __mem_load(arr, (n / 2) * 8)
+            mut a = __mem_load(arr + (n / 2 - 1) * 8)
+            mut b = __mem_load(arr + (n / 2) * 8)
             mut r = (a + b) / 2
         }
     }
@@ -1585,8 +1585,8 @@ fn arr_median(arr: i64, n: i64) (r: i64) {
 fn lstr_new(ptr: i64) (r: i64) {
     let s: i64 = 0
     mut s = __malloc(16)
-    __mem_store(s, 0, ptr)
-    __mem_store(s, 8, strlen(ptr))
+    __mem_load(s + 0 + ptr)
+    __mem_load(s + 8 + strlen(ptr))
     mut r = s
 }
 
@@ -1594,32 +1594,32 @@ fn lstr_new(ptr: i64) (r: i64) {
 fn lstr_from_parts(ptr: i64, len: i64) (r: i64) {
     let s: i64 = 0
     mut s = __malloc(16)
-    __mem_store(s, 0, ptr)
-    __mem_store(s, 8, len)
+    __mem_load(s + 0 + ptr)
+    __mem_load(s + 8 + len)
     mut r = s
 }
 
 // lstr_ptr(s): get the data pointer
 fn lstr_ptr(s: i64) (r: i64) {
-    mut r = __mem_load(s, 0)
+    mut r = __mem_load(s + 0)
 }
 
 // lstr_len(s): get the string length
 fn lstr_len(s: i64) (r: i64) {
-    mut r = __mem_load(s, 8)
+    mut r = __mem_load(s + 8)
 }
 
 // lstr_get(s, i): get byte at index i
 fn lstr_get(s: i64, i: i64) (r: i64) {
     let ptr: i64 = 0
-    mut ptr = __mem_load(s, 0)
+    mut ptr = __mem_load(s + 0)
     mut r = __byte_load(ptr, i)
 }
 
 // lstr_set(s, i, c): set byte at index i
 fn lstr_set(s: i64, i: i64, c: i64) (r: i64) {
     let ptr: i64 = 0
-    mut ptr = __mem_load(s, 0)
+    mut ptr = __mem_load(s + 0)
     __byte_store(ptr, i, c)
     mut r = 0
 }
@@ -1628,15 +1628,15 @@ fn lstr_set(s: i64, i: i64, c: i64) (r: i64) {
 fn lstr_eq(a: i64, b: i64) (r: i64) {
     let alen: i64 = 0
     let blen: i64 = 0
-    mut alen = __mem_load(a, 8)
-    mut blen = __mem_load(b, 8)
+    mut alen = __mem_load(a + 8)
+    mut blen = __mem_load(b + 8)
     if alen != blen {
         mut r = 0
     } else {
         let aptr: i64 = 0
         let bptr: i64 = 0
-        mut aptr = __mem_load(a, 0)
-        mut bptr = __mem_load(b, 0)
+        mut aptr = __mem_load(a + 0)
+        mut bptr = __mem_load(b + 0)
         mut r = 1
         let i: i64 = 0
         while i < alen {
@@ -1652,8 +1652,8 @@ fn lstr_eq(a: i64, b: i64) (r: i64) {
 fn lstr_copy(src: i64) (r: i64) {
     let ptr: i64 = 0
     let len: i64 = 0
-    mut ptr = __mem_load(src, 0)
-    mut len = __mem_load(src, 8)
+    mut ptr = __mem_load(src + 0)
+    mut len = __mem_load(src + 8)
     let dst: i64 = 0
     mut dst = __malloc(len + 1)
     mut r = memcpy(dst, ptr, len)
@@ -1667,10 +1667,10 @@ fn lstr_cat(a: i64, b: i64) (r: i64) {
     let bptr: i64 = 0
     let alen: i64 = 0
     let blen: i64 = 0
-    mut aptr = __mem_load(a, 0)
-    mut alen = __mem_load(a, 8)
-    mut bptr = __mem_load(b, 0)
-    mut blen = __mem_load(b, 8)
+    mut aptr = __mem_load(a + 0)
+    mut alen = __mem_load(a + 8)
+    mut bptr = __mem_load(b + 0)
+    mut blen = __mem_load(b + 8)
     let dst: i64 = 0
     mut dst = __malloc(alen + blen + 1)
     mut r = memcpy(dst, aptr, alen)
@@ -1682,7 +1682,7 @@ fn lstr_cat(a: i64, b: i64) (r: i64) {
 // lstr_sub(src, start, len): create a substring fat string
 fn lstr_sub(src: i64, start: i64, len: i64) (r: i64) {
     let ptr: i64 = 0
-    mut ptr = __mem_load(src, 0)
+    mut ptr = __mem_load(src + 0)
     let dst: i64 = 0
     mut dst = __malloc(len + 1)
     mut r = str_sub(dst, ptr, start, len)
@@ -1695,10 +1695,10 @@ fn lstr_contains(haystack: i64, needle: i64) (r: i64) {
     let hlen: i64 = 0
     let nptr: i64 = 0
     let nlen: i64 = 0
-    mut hptr = __mem_load(haystack, 0)
-    mut hlen = __mem_load(haystack, 8)
-    mut nptr = __mem_load(needle, 0)
-    mut nlen = __mem_load(needle, 8)
+    mut hptr = __mem_load(haystack + 0)
+    mut hlen = __mem_load(haystack + 8)
+    mut nptr = __mem_load(needle + 0)
+    mut nlen = __mem_load(needle + 8)
     if nlen > hlen {
         mut r = 0
     } else {
@@ -2191,15 +2191,15 @@ fn alpm_test() (r: i64) {
 fn time_now() (r: i64) {
     let ts = __malloc(16)
     mut r = __syscall(116, ts, 0)
-    mut r = __mem_load(ts, 0)
+    mut r = __mem_load(ts + 0)
 }
 
 // time_nano(): get current time in nanoseconds
 fn time_nano() (r: i64) {
     let ts = __malloc(16)
     mut r = __syscall(116, ts, 0)
-    let sec = __mem_load(ts, 0)
-    let nsec = __mem_load(ts, 8)
+    let sec = __mem_load(ts + 0)
+    let nsec = __mem_load(ts + 8)
     mut r = sec * 1000000000 + nsec
 }
 
@@ -2208,8 +2208,8 @@ fn sleep_ms(ms: i64) (r: i64) {
     let ts = __malloc(16)
     let sec = ms / 1000
     let nsec = (ms % 1000) * 1000000
-    __mem_store(ts, 0, sec)
-    __mem_store(ts, 8, nsec)
+    __mem_load(ts + 0 + sec)
+    __mem_load(ts + 8 + nsec)
     mut r = __syscall(204, ts, 0)
 }
 
@@ -2422,7 +2422,7 @@ fn crc32_init_table() (r: i64) {
             }
             mut j = j + 1
         }
-        __mem_store(table, i * 4, crc)
+        __mem_load(table + i * 4 + crc)
         mut i = i + 1
     }
     mut r = table
@@ -2436,7 +2436,7 @@ fn crc32(data: i64, len: i64) (r: i64) {
     while i < len {
         let byte = __byte_load(data, i)
         let idx = (crc ^ byte) & 255
-        let entry = __mem_load(table, idx * 4)
+        let entry = __mem_load(table + idx * 4)
         mut crc = (crc >> 8) ^ entry
         mut i = i + 1
     }
@@ -2569,11 +2569,11 @@ fn hex_decode(hex: i64, out: i64, len: i64) (r: i64) {
 fn strhashmap_new(cap: i64) (r: i64) {
     let m: i64 = 0
     mut m = __malloc(40)
-    __mem_store(m, 0, __malloc(cap * 8))
-    __mem_store(m, 8, __malloc(cap * 8))
-    __mem_store(m, 16, __malloc(cap))
-    __mem_store(m, 24, cap)
-    __mem_store(m, 32, 0)
+    __mem_load(m + 0 + __malloc(cap * 8))
+    __mem_load(m + 8 + __malloc(cap * 8))
+    __mem_load(m + 16 + __malloc(cap))
+    __mem_load(m + 24 + cap)
+    __mem_load(m + 32 + 0)
     mut r = m
 }
 
@@ -2585,10 +2585,10 @@ fn strhashmap_insert(m: i64, key: i64, val: i64) (r: i64) {
     let h: i64 = 0
     let i: i64 = 0
     let idx: i64 = 0
-    mut keys = __mem_load(m, 0)
-    mut vals = __mem_load(m, 8)
-    mut used = __mem_load(m, 16)
-    mut cap = __mem_load(m, 24)
+    mut keys = __mem_load(m + 0)
+    mut vals = __mem_load(m + 8)
+    mut used = __mem_load(m + 16)
+    mut cap = __mem_load(m + 24)
     mut h = str_hash(key)
     if h < 0 { mut h = 0 - h }
     mut idx = h % cap
@@ -2596,13 +2596,13 @@ fn strhashmap_insert(m: i64, key: i64, val: i64) (r: i64) {
     while i < cap {
         if __byte_load(used, idx) == 0 {
             __byte_store(used, idx, 1)
-            __mem_store(keys, idx * 8, key)
-            __mem_store(vals, idx * 8, val)
-            __mem_store(m, 32, __mem_load(m, 32) + 1)
+            __mem_load(keys + idx * 8 + key)
+            __mem_load(vals + idx * 8 + val)
+            __mem_load(m + 32 + __mem_load(m, 32) + 1)
             mut i = cap
         } else {
-            if str_eq(__mem_load(keys, idx * 8), key) == 1 {
-                __mem_store(vals, idx * 8, val)
+            if str_eq(__mem_load(keys + idx * 8), key) == 1 {
+                __mem_load(vals + idx * 8 + val)
                 mut i = cap
             } else {
                 mut idx = idx + 1
@@ -2622,10 +2622,10 @@ fn strhashmap_get(m: i64, key: i64) (r: i64) {
     let h: i64 = 0
     let i: i64 = 0
     let idx: i64 = 0
-    mut keys = __mem_load(m, 0)
-    mut vals = __mem_load(m, 8)
-    mut used = __mem_load(m, 16)
-    mut cap = __mem_load(m, 24)
+    mut keys = __mem_load(m + 0)
+    mut vals = __mem_load(m + 8)
+    mut used = __mem_load(m + 16)
+    mut cap = __mem_load(m + 24)
     mut h = str_hash(key)
     if h < 0 { mut h = 0 - h }
     mut idx = h % cap
@@ -2635,8 +2635,8 @@ fn strhashmap_get(m: i64, key: i64) (r: i64) {
         if __byte_load(used, idx) == 0 {
             mut i = cap
         } else {
-            if str_eq(__mem_load(keys, idx * 8), key) == 1 {
-                mut r = __mem_load(vals, idx * 8)
+            if str_eq(__mem_load(keys + idx * 8), key) == 1 {
+                mut r = __mem_load(vals + idx * 8)
                 mut i = cap
             } else {
                 mut idx = idx + 1
@@ -2654,9 +2654,9 @@ fn strhashmap_contains(m: i64, key: i64) (r: i64) {
     let h: i64 = 0
     let i: i64 = 0
     let idx: i64 = 0
-    mut keys = __mem_load(m, 0)
-    mut used = __mem_load(m, 16)
-    mut cap = __mem_load(m, 24)
+    mut keys = __mem_load(m + 0)
+    mut used = __mem_load(m + 16)
+    mut cap = __mem_load(m + 24)
     mut h = str_hash(key)
     if h < 0 { mut h = 0 - h }
     mut idx = h % cap
@@ -2666,7 +2666,7 @@ fn strhashmap_contains(m: i64, key: i64) (r: i64) {
         if __byte_load(used, idx) == 0 {
             mut i = cap
         } else {
-            if str_eq(__mem_load(keys, idx * 8), key) == 1 {
+            if str_eq(__mem_load(keys + idx * 8), key) == 1 {
                 mut r = 1
                 mut i = cap
             } else {
@@ -2679,7 +2679,7 @@ fn strhashmap_contains(m: i64, key: i64) (r: i64) {
 }
 
 fn strhashmap_size(m: i64) (r: i64) {
-    mut r = __mem_load(m, 32)
+    mut r = __mem_load(m + 32)
 }
 
 // === Logger ===
