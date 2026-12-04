@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Generate a mock Gemma weight file with small dimensions for testing.
-Uses f64 format (compatible with alang's __mem_load/__mem_store).
+Uses bf16 format (compatible with alang's __mem_load/__mem_store).
 
 Usage:
   python3 gemma_mock_weights.py --output /tmp/gemma_mock.bin
@@ -60,7 +60,7 @@ def main():
     current = data_start
     for name, nelem in tensors:
         offsets.append(current)
-        current += nelem * 8  # f32 = 4 bytes
+        current += nelem * 2  # bf16 = 2 bytes
 
     # Write file
     with open(args.output, "wb") as f:
@@ -81,11 +81,11 @@ def main():
         for off in offsets:
             f.write(struct.pack("<q", off))
 
-        # Tensor data (f64)
+        # Tensor data (bf16)
         for name, nelem in tensors:
             for _ in range(nelem):
                 val = random.gauss(0, 0.02)
-                f.write(struct.pack("<f", val))
+                f.write(struct.pack("<e", val))
 
     total = current
     print(f"Mock weight file: {args.output} ({total} bytes, {num_tensors} tensors)")

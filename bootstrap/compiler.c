@@ -1289,6 +1289,23 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return _ssa(c, IR_REG_NONE);
         }
 
+        /* Builtin: __mem_load_bf16(ptr) — load 2 bytes as bf16, convert to f64.
+         * BF16 has same exponent as f32 but only 7 mantissa bits.
+         * Conversion: load 16 bits, shift left 16 to get f32 bit pattern,
+         * then FCVT f32→f64. */
+        if (call->callee && strcmp(call->callee, "__mem_load_bf16") == 0) {
+            ir_reg_t result = _ssa(c, IR_REG_F64);
+            ir_operand_t ops[1];
+            if (call->exprs && call->exprs->head) {
+                ir_reg_t ptr = _expr(c, call->exprs->head);
+                ops[0] = _op_reg(ptr);
+            } else {
+                ops[0] = _op_imm_i32(0);
+            }
+            _emit(c, IR_OPCODE_LOAD16, &result, 1, ops);
+            return result;
+        }
+
         /* Builtin: __fopen(path, mode) — open file via libc */
         if (call->callee && strcmp(call->callee, "__fopen") == 0) {
             ir_operand_t ops[3];

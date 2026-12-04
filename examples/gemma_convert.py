@@ -2,8 +2,8 @@
 """
 Convert Gemma-4 safetensors model to raw binary format for alang inference.
 
-Storage: uses f32 (4 bytes/value) instead of f64, so output is ~2x the
-original bf16 model size (not 4x). Tensors are streamed one at a time
+Storage: uses bf16 (2 bytes/value) instead of f64, so output is same size as
+the original bf16 model (no conversion) (not 4x). Tensors are streamed one at a time
 to avoid holding the entire model in memory.
 
 Usage:
@@ -14,12 +14,14 @@ Usage:
 Output file format:
   - Header: magic(8B), num_tensors(8B), 9 config values (9*8B) = 88 bytes
   - Offset table: num_tensors * 8 bytes
-  - Tensor data: raw f32 values
+  - Tensor data: raw bf16 values
 """
 import sys
 import struct
 import argparse
 import os
+import numpy as np
+import torch
 
 def main():
     parser = argparse.ArgumentParser()
@@ -109,7 +111,7 @@ def main():
     current = data_start
     for name, nelem, _, _ in tensor_list:
         offsets.append(current)
-        current += nelem * 4  # f32 = 4 bytes
+        current += nelem * 2  # bf16 = 2 bytes
 
     total_size = current
     print(f"\nOutput size: {total_size / 1e9:.1f} GB (f32)", file=sys.stderr)
@@ -158,7 +160,7 @@ def main():
                 for idx, name, nelem, orig_key in entries:
                     # Load one tensor, convert to f32, write
                     tensor = f.get_tensor(orig_key)
-                    data = tensor.float().numpy().astype("<f4").tobytes()
+                    data = tensor.to(torch.bfloat16).numpy().view(np.int16).tobytes()  # raw bf16 bytes
                     out.seek(offsets[idx])
                     out.write(data)
                     written += 1

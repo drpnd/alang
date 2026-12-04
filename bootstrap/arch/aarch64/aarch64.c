@@ -2298,6 +2298,63 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         return 0;
     }
 
+    case IR_OPCODE_LOAD16: {
+        /* Load 2 bytes as bf16, convert to f64.
+         * LDRH W8, [Xbase]    — load 16 bits, zero-extended to 32
+         * LSL W8, W8, #16     — shift left 16 to get f32 bit pattern
+         * FMOV S8, W8         — move to FP register (now valid f32)
+         * FCVT D8, S8         — widen f32 → f64
+         * FMOV X[dst], D8     — move f64 bit pattern to integer register
+         *
+         * LDRH Wt, [Xn]: 0x79400000 | (Rn<<5) | Rt
+         * LSL Wd, Wn, #16: 0x53105000 | (Rn<<16) | Wd  (actually: LSL Wd,Wn,#imm)
+         *   = 0x53000000 | (imm<<16) | (Rn<<5) | Rd, for LSL: sf=0, opc=10
+         *   LSL Wd, Wn, #16 = 0x53105000 | (Rn<<5) | Rd? Let me use UBFM instead.
+         *   Actually: LSL Wd, Wn, #16 = 0x53000000 | (16<<16) | (Wn<<5) | Wd
+         *   Wait, the encoding for LSL (immediate) is:
+         *   0 1010010 10 immr imms Rn Rd for 32-bit LSL
+         *   LSL Wd, Wn, #16: immr=16, imms=15 (for LSL, imms = bits-1-immr... no)
+         *   Actually LSL is a special case of UBFM. For LSL Wd, Wn, #shift:
+         *   UBFM Wd, Wn, #(-shift MOD 32), #(31-shift)
+         *   For shift=16: UBFM Wd, Wn, #16, #15
+         *   Encoding: 0 10 100110 0 immr imms Rn Rd
+         *   = 0x53000000 | (immr<<16) | (imms<<10) | (Rn<<5) | Rd
+         *   immr=16, imms=15: 0x53000000 | (16<<16) | (15<<10) | (Rn<<5) | Rd
+         *   = 0x53107C00 | (Rn<<5) | Rd  -- but let me just use MOV + LSL
+         *
+         * Simpler approach: use FMOV to move 16-bit value to S register,
+         * but that won't work because FMOV expects a valid f32 bit pattern.
+         *
+         * Best approach: LDRH + LSL + FMOV S + FCVT D + FMOV X
+         */
+        int base_reg;
+        if (inst->operands[0].type == IR_OPERAND_IMM &&
+            inst->operands[0].u.imm.type == IR_IMM_STR) {
+            const char *str = inst->operands[0].u.imm.u.str ? inst->operands[0].u.imm.u.str : "";
+            int sid = add_string(ctx, str);
+            size_t off = ctx->tb.size;
+            uint32_t adr = (1U << 28) | (16 & 31);
+            emit32(&ctx->tb, adr);
+            str_patch_add(ctx, off, sid);
+            base_reg = 16;
+        } else {
+            base_reg = operand_reg(&inst->operands[0]);
+        }
+        /* LDRH W8, [Xbase] — load 16 bits, zero-extended */
+        emit32(&ctx->tb, 0x79400000U | ((base_reg & 31) << 5) | 8);
+        /* LSL W8, W8, #16 — shift left to form f32 bit pattern
+         * UBFM W8, W8, #16, #15 (equivalent to LSL W8, W8, #16) */
+        emit32(&ctx->tb, 0x53103D08U);
+        /* FMOV S8, W8 — move to FP register (now valid f32) */
+        emit32(&ctx->tb, 0x1E270000U | (8 << 5) | 8);
+        /* FCVT D8, S8 — widen f32 to f64 */
+        emit32(&ctx->tb, 0x1E22C000U | (8 << 5) | 8);
+        /* FMOV X[dst], D8 — move f64 bit pattern to integer register */
+        emit32(&ctx->tb, 0x9E660000U | (8 << 5) | (dst & 31));
+        if (rspill) spill_store(dst, rspill);
+        return 0;
+    }
+
     case IR_OPCODE_LOAD8: {
         /* LDRB Wt, [Xbase, Xidx] — load byte at base+idx
          * Encoding: 00111000 01 011010 1 Rm Rn Rt (register offset, size=00)
