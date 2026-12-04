@@ -123,6 +123,8 @@ typedef struct _fnb {
     /* List of state labels for the dispatch switch */
     char dispatch_labels[64][64];  /* state label names */
     int nstates;            /* number of states */
+    int ret_ssa_id;         /* SSA id of return variable (for bare return) */
+    int has_ret;            /* 1 if return variable exists */
 } fnb_t;
 
 /*
@@ -2527,7 +2529,18 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
             ops[0] = _op_reg(val);
             _emit(c, IR_OPCODE_RET, NULL, 1, ops);
         } else {
-            _emit(c, IR_OPCODE_RET, NULL, 0, NULL);
+            /* Bare return: load the return variable (if any) */
+            if (c->fn && c->fn->has_ret) {
+                ir_operand_t ops[1];
+                char buf[64];
+                snprintf(buf, sizeof(buf), "%%%d", c->fn->ret_ssa_id);
+                ir_reg_t reg;
+                ir_reg_init(&reg, IR_REG_I64, buf);
+                ops[0] = _op_reg(reg);
+                _emit(c, IR_OPCODE_RET, NULL, 1, ops);
+            } else {
+                _emit(c, IR_OPCODE_RET, NULL, 0, NULL);
+            }
         }
         break;
     }
@@ -2854,6 +2867,8 @@ _func(dfir_compiler_t *c, func_t *fn)
     }
 
     /* Bind return values */
+    fb->has_ret = 0;
+    fb->ret_ssa_id = 0;
     if (fn->rets) {
         arg_t *r = fn->rets->head;
         while (r) {
@@ -2866,6 +2881,14 @@ _func(dfir_compiler_t *c, func_t *fn)
                     tname = r->decl->type->id;
                 }
                 _scope_bind(s, r->decl->id, rtype, fb->ssa_counter - 1, tname);
+                /* Record first return variable for bare return statements */
+                if (!fb->has_ret) {
+                    cvar_t *rv = _scope_lookup(s, r->decl->id);
+                    if (rv) {
+                        fb->has_ret = 1;
+                        fb->ret_ssa_id = rv->ssa_id;
+                    }
+                }
             }
             r = r->next;
         }
