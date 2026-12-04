@@ -131,3 +131,4 @@ run_test "test_integration.al" 65
 run_test "demo_dataflow.al" 120
 run_test "test_struct_literal.al" 42
 run_test "benchmark.al" 55
+run_test "packet_parser.al" 61
