@@ -2385,3 +2385,160 @@ fn buf_read_u64_le(buf: i64, offset: i64) (r: i64) {
     mut r = r | (__byte_load(buf, offset + 6) << 48)
     mut r = r | (__byte_load(buf, offset + 7) << 56)
 }
+
+// === CRC32 checksum ===
+
+// crc32_table: pre-computed lookup table (generated at runtime)
+fn crc32_init_table() (r: i64) {
+    let table = __region_alloc(1024)
+    let i = 0
+    while i < 256 {
+        let crc = i
+        let j = 0
+        while j < 8 {
+            if (crc & 1) == 1 {
+                mut crc = (crc >> 1) ^ 3988292384
+            } else {
+                mut crc = crc >> 1
+            }
+            mut j = j + 1
+        }
+        __mem_store(table, i * 4, crc)
+        mut i = i + 1
+    }
+    mut r = table
+}
+
+// crc32(data, len): compute CRC32 of data
+fn crc32(data: i64, len: i64) (r: i64) {
+    let table = crc32_init_table()
+    let crc = 4294967295
+    let i = 0
+    while i < len {
+        let byte = __byte_load(data, i)
+        let idx = (crc ^ byte) & 255
+        let entry = __mem_load(table, idx * 4)
+        mut crc = (crc >> 8) ^ entry
+        mut i = i + 1
+    }
+    mut r = crc ^ 4294967295
+}
+
+// === Base64 encoding (minimal) ===
+
+// base64_encode_char(val): encode a 6-bit value to base64 char
+fn base64_encode_char(val: i64) (r: i64) {
+    if val < 26 {
+        mut r = val + 65
+    } else {
+        if val < 52 {
+            mut r = val + 71
+        } else {
+            if val < 62 {
+                mut r = val - 4
+            } else {
+                if val == 62 {
+                    mut r = 43
+                } else {
+                    mut r = 47
+                }
+            }
+        }
+    }
+}
+
+// base64_encode(data, len, out): encode data as base64
+fn base64_encode(data: i64, len: i64, out: i64) (r: i64) {
+    let opos = 0
+    let i = 0
+    while i < len {
+        let b0 = __byte_load(data, i)
+        let b1 = 0
+        let b2 = 0
+        if i + 1 < len {
+            mut b1 = __byte_load(data, i + 1)
+        }
+        if i + 2 < len {
+            mut b2 = __byte_load(data, i + 2)
+        }
+        let triple = (b0 << 16) | (b1 << 8) | b2
+        __byte_store(out, opos, base64_encode_char((triple >> 18) & 63))
+        __byte_store(out, opos + 1, base64_encode_char((triple >> 12) & 63))
+        if i + 1 < len {
+            __byte_store(out, opos + 2, base64_encode_char((triple >> 6) & 63))
+        } else {
+            __byte_store(out, opos + 2, 61)
+        }
+        if i + 2 < len {
+            __byte_store(out, opos + 3, base64_encode_char(triple & 63))
+        } else {
+            __byte_store(out, opos + 3, 61)
+        }
+        mut opos = opos + 4
+        mut i = i + 3
+    }
+    __byte_store(out, opos, 0)
+    mut r = opos
+}
+
+// === Hex encoding ===
+
+// hex_encode_byte(val): encode a byte as two hex chars
+fn hex_encode_byte(val: i64, out: i64) (r: i64) {
+    let hi = (val >> 4) & 15
+    let lo = val & 15
+    if hi < 10 {
+        __byte_store(out, 0, hi + 48)
+    } else {
+        __byte_store(out, 0, hi + 87)
+    }
+    if lo < 10 {
+        __byte_store(out, 1, lo + 48)
+    } else {
+        __byte_store(out, 1, lo + 87)
+    }
+    mut r = 0
+}
+
+// hex_encode(data, len, out): encode data as hex string
+fn hex_encode(data: i64, len: i64, out: i64) (r: i64) {
+    let i = 0
+    while i < len {
+        mut r = hex_encode_byte(__byte_load(data, i), out + i * 2)
+        mut i = i + 1
+    }
+    __byte_store(out, len * 2, 0)
+    mut r = len * 2
+}
+
+// hex_decode_char(c): decode a hex char to its value
+fn hex_decode_char(c: i64) (r: i64) {
+    if c >= 48 {
+        if c <= 57 {
+            mut r = c - 48
+        }
+    }
+    if c >= 97 {
+        if c <= 102 {
+            mut r = c - 87
+        }
+    }
+    if c >= 65 {
+        if c <= 70 {
+            mut r = c - 55
+        }
+    }
+    mut r = 0
+}
+
+// hex_decode(hex, out, len): decode hex string to bytes
+fn hex_decode(hex: i64, out: i64, len: i64) (r: i64) {
+    let i = 0
+    while i < len {
+        let hi = hex_decode_char(__byte_load(hex, i * 2))
+        let lo = hex_decode_char(__byte_load(hex, i * 2 + 1))
+        __byte_store(out, i, (hi << 4) | lo)
+        mut i = i + 1
+    }
+    mut r = len
+}
