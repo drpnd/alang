@@ -1701,3 +1701,202 @@ fn lstr_contains(haystack: i64, needle: i64) (r: i64) {
         }
     }
 }
+
+// === JSON parser (minimal) ===
+// Parses JSON values into a tagged union:
+// Tag 0=null, 1=bool, 2=int, 3=string(ptr), 4=array(ptr), 5=object(ptr)
+
+fn json_parse(s: i64, pos: i64) (r: i64) {
+    let p: i64 = 0
+    mut p = pos
+    mut r = json_skip_ws(s, p)
+    mut p = r
+    let c: i64 = 0
+    mut c = __byte_load(s, p)
+    if c == 123 {
+        mut r = json_parse_object(s, p)
+    } else {
+        if c == 91 {
+            mut r = json_parse_array(s, p)
+        } else {
+            if c == 34 {
+                mut r = json_parse_string(s, p)
+            } else {
+                if c == 116 {
+                    mut r = json_parse_true(s, p)
+                } else {
+                    if c == 102 {
+                        mut r = json_parse_false(s, p)
+                    } else {
+                        if c == 110 {
+                            mut r = json_parse_null(s, p)
+                        } else {
+                            mut r = json_parse_number(s, p)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn json_skip_ws(s: i64, pos: i64) (r: i64) {
+    let p: i64 = 0
+    mut p = pos
+    let c: i64 = 0
+    mut c = __byte_load(s, p)
+    while c == 32 {
+        mut p = p + 1
+        let c: i64 = __byte_load(s, p)
+    }
+    mut r = p
+}
+
+fn json_parse_null(s: i64, pos: i64) (r: i64) {
+    // Returns packed (tag=0, new_pos)
+    mut r = (pos + 4) << 8
+}
+
+fn json_parse_true(s: i64, pos: i64) (r: i64) {
+    // Returns packed (tag=1, val=1, new_pos)
+    mut r = ((pos + 4) << 16) | (1 << 8) | 1
+}
+
+fn json_parse_false(s: i64, pos: i64) (r: i64) {
+    // Returns packed (tag=1, val=0, new_pos)
+    mut r = ((pos + 5) << 16) | (0 << 8) | 1
+}
+
+fn json_parse_number(s: i64, pos: i64) (r: i64) {
+    let p: i64 = 0
+    let val: i64 = 0
+    let neg: i64 = 0
+    mut p = pos
+    mut c = __byte_load(s, p)
+    if c == 45 {
+        mut neg = 1
+        mut p = p + 1
+        let c: i64 = __byte_load(s, p)
+    }
+    while c >= 48 {
+        if c <= 57 {
+            mut val = val * 10 + (c - 48)
+            mut p = p + 1
+            let c: i64 = __byte_load(s, p)
+        } else {
+            mut c = 0
+        }
+    }
+    if neg == 1 {
+        mut val = 0 - val
+    }
+    // Returns packed (tag=2, val, new_pos) - simplified
+    mut r = val
+}
+
+fn json_parse_string(s: i64, pos: i64) (r: i64) {
+    let p: i64 = 0
+    mut p = pos + 1
+    let start: i64 = 0
+    mut start = p
+    let c: i64 = 0
+    mut c = __byte_load(s, p)
+    while c != 34 {
+        if c == 0 {
+            mut c = 34
+        } else {
+            mut p = p + 1
+            let c: i64 = __byte_load(s, p)
+        }
+    }
+    let len: i64 = 0
+    mut len = p - start
+    let dst: i64 = 0
+    mut dst = __region_alloc(len + 1)
+    let i: i64 = 0
+    while i < len {
+        __byte_store(dst, i, __byte_load(s, start + i))
+        mut i = i + 1
+    }
+    __byte_store(dst, len, 0)
+    mut r = dst
+}
+
+fn json_parse_array(s: i64, pos: i64) (r: i64) {
+    // Simplified: returns position after ]
+    let p: i64 = 0
+    mut p = pos + 1
+    mut r = json_skip_ws(s, p)
+    mut p = r
+    let c: i64 = 0
+    mut c = __byte_load(s, p)
+    if c == 93 {
+        mut r = p + 1
+    } else {
+        let done: i64 = 0
+        while done == 0 {
+            mut r = json_parse(s, p)
+            mut p = r
+            let c2: i64 = 0
+            mut c2 = __byte_load(s, p)
+            if c2 == 44 {
+                mut p = p + 1
+                mut r = json_skip_ws(s, p)
+                mut p = r
+            } else {
+                if c2 == 93 {
+                    mut p = p + 1
+                    mut done = 1
+                } else {
+                    mut done = 1
+                }
+            }
+        }
+        mut r = p
+    }
+}
+
+fn json_parse_object(s: i64, pos: i64) (r: i64) {
+    // Simplified: returns position after }
+    let p: i64 = 0
+    mut p = pos + 1
+    mut r = json_skip_ws(s, p)
+    mut p = r
+    let c: i64 = 0
+    mut c = __byte_load(s, p)
+    if c == 125 {
+        mut r = p + 1
+    } else {
+        let done: i64 = 0
+        while done == 0 {
+            mut r = json_parse_string(s, p)
+            mut p = r
+            mut r = json_skip_ws(s, p)
+            mut p = r
+            let c2: i64 = 0
+            mut c2 = __byte_load(s, p)
+            if c2 == 58 {
+                mut p = p + 1
+                mut r = json_parse(s, p)
+                mut p = r
+                let c3: i64 = 0
+                mut c3 = __byte_load(s, p)
+                if c3 == 44 {
+                    mut p = p + 1
+                    mut r = json_skip_ws(s, p)
+                    mut p = r
+                } else {
+                    if c3 == 125 {
+                        mut p = p + 1
+                        mut done = 1
+                    } else {
+                        mut done = 1
+                    }
+                }
+            } else {
+                mut done = 1
+            }
+        }
+        mut r = p
+    }
+}
