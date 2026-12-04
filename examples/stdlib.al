@@ -540,3 +540,137 @@ fn next_power_of_2(n: i64) (r: i64) {
         mut r = r * 2
     }
 }
+
+// === File I/O (via direct syscalls, no libc) ===
+
+// file_open(path, flags): open file, return fd
+// flags: 0=read-only, 1=write-only, 2=read-write
+fn file_open(path: i64, flags: i64) (r: i64) {
+    let fd: i64 = 0
+    let mode: i64 = 0
+    if flags == 1 {
+        mut mode = 420
+    }
+    mut fd = __syscall(2, path, flags, mode)
+    mut r = fd
+}
+
+// file_close(fd): close file descriptor
+fn file_close(fd: i64) (r: i64) {
+    mut r = __syscall(3, fd)
+}
+
+// file_read(fd, buf, count): read from fd into buf, return bytes read
+fn file_read(fd: i64, buf: i64, count: i64) (r: i64) {
+    mut r = __syscall(0, fd, buf, count)
+}
+
+// file_write(fd, buf, count): write from buf to fd, return bytes written
+fn file_write(fd: i64, buf: i64, count: i64) (r: i64) {
+    mut r = __syscall(1, fd, buf, count)
+}
+
+// file_lseek(fd, offset, whence): seek in file
+fn file_lseek(fd: i64, offset: i64, whence: i64) (r: i64) {
+    mut r = __syscall(8, fd, offset, whence)
+}
+
+// file_size(fd): get file size by seeking to end and back
+fn file_size(fd: i64) (r: i64) {
+    let saved: i64 = 0
+    mut saved = file_lseek(fd, 0, 1)
+    let sz: i64 = 0
+    mut sz = file_lseek(fd, 0, 2)
+    mut r = file_lseek(fd, saved, 0)
+    mut r = sz
+}
+
+// === Linked List (basic) ===
+
+// ll_node layout: [value:8, next:8]
+fn ll_new(val: i64) (r: i64) {
+    let node: i64 = 0
+    mut node = __region_alloc(16)
+    __mem_store(node, 0, val)
+    __mem_store(node, 8, 0)
+    mut r = node
+}
+
+fn ll_push(head: i64, val: i64) (r: i64) {
+    let node: i64 = 0
+    mut node = ll_new(val)
+    __mem_store(node, 8, head)
+    mut r = node
+}
+
+fn ll_len(head: i64) (r: i64) {
+    let count: i64 = 0
+    let cur: i64 = 0
+    mut cur = head
+    while cur != 0 {
+        mut count = count + 1
+        mut cur = __mem_load(cur, 8)
+    }
+    mut r = count
+}
+
+fn ll_get(head: i64, idx: i64) (r: i64) {
+    let cur: i64 = 0
+    let i: i64 = 0
+    mut cur = head
+    while i < idx {
+        if cur == 0 { mut r = 0 }
+        mut cur = __mem_load(cur, 8)
+        mut i = i + 1
+    }
+    if cur != 0 {
+        mut r = __mem_load(cur, 0)
+    }
+}
+
+// === Stack (array-based) ===
+
+// stack layout: [arr:8, top:8, cap:8]
+fn stack_new(cap: i64) (r: i64) {
+    let s: i64 = 0
+    mut s = __region_alloc(24)
+    __mem_store(s, 0, __region_alloc(cap * 8))
+    __mem_store(s, 8, 0)
+    __mem_store(s, 16, cap)
+    mut r = s
+}
+
+fn stack_push(s: i64, val: i64) (r: i64) {
+    let arr: i64 = 0
+    let top: i64 = 0
+    mut arr = __mem_load(s, 0)
+    mut top = __mem_load(s, 8)
+    __mem_store(arr, top * 8, val)
+    __mem_store(s, 8, top + 1)
+    mut r = 0
+}
+
+fn stack_pop(s: i64) (r: i64) {
+    let arr: i64 = 0
+    let top: i64 = 0
+    mut arr = __mem_load(s, 0)
+    mut top = __mem_load(s, 8)
+    if top == 0 {
+        mut r = 0
+    } else {
+        mut top = top - 1
+        __mem_store(s, 8, top)
+        mut r = __mem_load(arr, top * 8)
+    }
+}
+
+fn stack_size(s: i64) (r: i64) {
+    mut r = __mem_load(s, 8)
+}
+
+fn stack_is_empty(s: i64) (r: i64) {
+    mut r = 0
+    if __mem_load(s, 8) == 0 {
+        mut r = 1
+    }
+}
