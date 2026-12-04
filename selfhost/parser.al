@@ -7174,7 +7174,7 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                         }
                         mut r = 0
                     } else {
-                        if b2 == 105 {
+                    if b2 == 105 {
                             if __byte_load(g_call_name, 3) == 50 {
                                 if __byte_load(g_call_name, 4) == 102 {
                                     mut r = gen_i2f_builtin()

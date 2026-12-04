@@ -4,9 +4,9 @@
 
 // === Memory allocation ===
 
-// __region_alloc(size): allocate memory via mmap (region-based allocation)
+// __malloc(size): allocate memory via mmap (region-based allocation)
 // This is a no-op free allocator - the OS reclaims memory on process exit
-fn __region_alloc(size: i64) (r: i64) {
+fn malloc(size: i64) (r: i64) {
     let map_flags: i64 = 0
     mut map_flags = 4098
     if SC_MMAP != 197 {
@@ -609,7 +609,7 @@ fn file_size(fd: i64) (r: i64) {
 // ll_node layout: [value:8, next:8]
 fn ll_new(val: i64) (r: i64) {
     let node: i64 = 0
-    mut node = __region_alloc(16)
+    mut node = __malloc(16)
     __mem_store(node, 0, val)
     __mem_store(node, 8, 0)
     mut r = node
@@ -652,8 +652,8 @@ fn ll_get(head: i64, idx: i64) (r: i64) {
 // stack layout: [arr:8, top:8, cap:8]
 fn stack_new(cap: i64) (r: i64) {
     let s: i64 = 0
-    mut s = __region_alloc(24)
-    __mem_store(s, 0, __region_alloc(cap * 8))
+    mut s = __malloc(24)
+    __mem_store(s, 0, __malloc(cap * 8))
     __mem_store(s, 8, 0)
     __mem_store(s, 16, cap)
     mut r = s
@@ -699,8 +699,8 @@ fn stack_is_empty(s: i64) (r: i64) {
 
 fn vec_new() (r: i64) {
     let v: i64 = 0
-    mut v = __region_alloc(24)
-    __mem_store(v, 0, __region_alloc(64))
+    mut v = __malloc(24)
+    __mem_store(v, 0, __malloc(64))
     __mem_store(v, 8, 0)
     __mem_store(v, 16, 8)
     mut r = v
@@ -724,7 +724,7 @@ fn vec_push(v: i64, val: i64) (r: i64) {
     if len >= cap {
         mut cap = cap * 2
         let new_data: i64 = 0
-        mut new_data = __region_alloc(cap * 8)
+        mut new_data = __malloc(cap * 8)
         let i: i64 = 0
         while i < len {
             __mem_store(new_data, i * 8, __mem_load(data, i * 8))
@@ -782,8 +782,8 @@ fn vec_clear(v: i64) (r: i64) {
 
 fn queue_new(cap: i64) (r: i64) {
     let q: i64 = 0
-    mut q = __region_alloc(40)
-    __mem_store(q, 0, __region_alloc(cap * 8))
+    mut q = __malloc(40)
+    __mem_store(q, 0, __malloc(cap * 8))
     __mem_store(q, 8, 0)
     __mem_store(q, 16, 0)
     __mem_store(q, 24, 0)
@@ -858,10 +858,10 @@ fn hash_i64(key: i64) (r: i64) {
 
 fn hashmap_new(cap: i64) (r: i64) {
     let m: i64 = 0
-    mut m = __region_alloc(40)
-    __mem_store(m, 0, __region_alloc(cap * 8))
-    __mem_store(m, 8, __region_alloc(cap * 8))
-    __mem_store(m, 16, __region_alloc(cap))
+    mut m = __malloc(40)
+    __mem_store(m, 0, __malloc(cap * 8))
+    __mem_store(m, 8, __malloc(cap * 8))
+    __mem_store(m, 16, __malloc(cap))
     __mem_store(m, 24, cap)
     __mem_store(m, 32, 0)
     mut r = m
@@ -1020,7 +1020,7 @@ fn hashmap_remove(m: i64, key: i64) (r: i64) {
 
 fn tuple2(a: i64, b: i64) (r: i64) {
     let t: i64 = 0
-    mut t = __region_alloc(16)
+    mut t = __malloc(16)
     __mem_store(t, 0, a)
     __mem_store(t, 8, b)
     mut r = t
@@ -1028,7 +1028,7 @@ fn tuple2(a: i64, b: i64) (r: i64) {
 
 fn tuple3(a: i64, b: i64, c: i64) (r: i64) {
     let t: i64 = 0
-    mut t = __region_alloc(24)
+    mut t = __malloc(24)
     __mem_store(t, 0, a)
     __mem_store(t, 8, b)
     __mem_store(t, 16, c)
@@ -1056,7 +1056,7 @@ fn str_dup(src: i64) (r: i64) {
     let len: i64 = 0
     mut len = strlen(src)
     let dst: i64 = 0
-    mut dst = __region_alloc(len + 1)
+    mut dst = __malloc(len + 1)
     mut r = memcpy(dst, src, len + 1)
 }
 
@@ -1145,7 +1145,7 @@ fn str_split(dst_arr: i64, src: i64, delim: i64) (r: i64) {
             let len: i64 = 0
             mut len = i - start
             let seg: i64 = 0
-            mut seg = __region_alloc(len + 1)
+            mut seg = __malloc(len + 1)
             mut r = str_sub(seg, src, start, len)
             __mem_store(dst_arr, count * 8, seg)
             mut count = count + 1
@@ -1157,7 +1157,7 @@ fn str_split(dst_arr: i64, src: i64, delim: i64) (r: i64) {
     let len2: i64 = 0
     mut len2 = i - start
     let seg2: i64 = 0
-    mut seg2 = __region_alloc(len2 + 1)
+    mut seg2 = __malloc(len2 + 1)
     mut r = str_sub(seg2, src, start, len2)
     __mem_store(dst_arr, count * 8, seg2)
     mut count = count + 1
@@ -1584,7 +1584,7 @@ fn arr_median(arr: i64, n: i64) (r: i64) {
 // lstr_new(ptr): create a fat string from a null-terminated string
 fn lstr_new(ptr: i64) (r: i64) {
     let s: i64 = 0
-    mut s = __region_alloc(16)
+    mut s = __malloc(16)
     __mem_store(s, 0, ptr)
     __mem_store(s, 8, strlen(ptr))
     mut r = s
@@ -1593,7 +1593,7 @@ fn lstr_new(ptr: i64) (r: i64) {
 // lstr_from_parts(ptr, len): create a fat string from ptr and length
 fn lstr_from_parts(ptr: i64, len: i64) (r: i64) {
     let s: i64 = 0
-    mut s = __region_alloc(16)
+    mut s = __malloc(16)
     __mem_store(s, 0, ptr)
     __mem_store(s, 8, len)
     mut r = s
@@ -1655,7 +1655,7 @@ fn lstr_copy(src: i64) (r: i64) {
     mut ptr = __mem_load(src, 0)
     mut len = __mem_load(src, 8)
     let dst: i64 = 0
-    mut dst = __region_alloc(len + 1)
+    mut dst = __malloc(len + 1)
     mut r = memcpy(dst, ptr, len)
     __byte_store(dst, len, 0)
     mut r = lstr_from_parts(dst, len)
@@ -1672,7 +1672,7 @@ fn lstr_cat(a: i64, b: i64) (r: i64) {
     mut bptr = __mem_load(b, 0)
     mut blen = __mem_load(b, 8)
     let dst: i64 = 0
-    mut dst = __region_alloc(alen + blen + 1)
+    mut dst = __malloc(alen + blen + 1)
     mut r = memcpy(dst, aptr, alen)
     mut r = memcpy(dst + alen, bptr, blen)
     __byte_store(dst, alen + blen, 0)
@@ -1684,7 +1684,7 @@ fn lstr_sub(src: i64, start: i64, len: i64) (r: i64) {
     let ptr: i64 = 0
     mut ptr = __mem_load(src, 0)
     let dst: i64 = 0
-    mut dst = __region_alloc(len + 1)
+    mut dst = __malloc(len + 1)
     mut r = str_sub(dst, ptr, start, len)
     mut r = lstr_from_parts(dst, len)
 }
@@ -1831,7 +1831,7 @@ fn json_parse_string(s: i64, pos: i64) (r: i64) {
     let len: i64 = 0
     mut len = p - start
     let dst: i64 = 0
-    mut dst = __region_alloc(len + 1)
+    mut dst = __malloc(len + 1)
     let i: i64 = 0
     while i < len {
         __byte_store(dst, i, __byte_load(s, start + i))
@@ -1929,10 +1929,10 @@ fn lsp_read_message() (r: i64) {
     let buf: i64 = 0
     let pos: i64 = 0
     let content_len: i64 = 0
-    mut buf = __region_alloc(65536)
+    mut buf = __malloc(65536)
     // Read Content-Length header
     let line: i64 = 0
-    mut line = __region_alloc(256)
+    mut line = __malloc(256)
     let done: i64 = 0
     while done == 0 {
         let i: i64 = 0
@@ -1997,7 +1997,7 @@ fn lsp_write_message(json: i64) (r: i64) {
     let len: i64 = 0
     mut len = strlen(json)
     let header: i64 = 0
-    mut header = __region_alloc(64)
+    mut header = __malloc(64)
     // "Content-Length: NNNN\r\n\r\n"
     __byte_store(header, 0, 67)
     __byte_store(header, 1, 111)
@@ -2055,7 +2055,7 @@ fn lsp_write_message(json: i64) (r: i64) {
 // lsp_initialize_response(id): create JSON-RPC initialize response
 fn lsp_initialize_response(id: i64) (r: i64) {
     let resp: i64 = 0
-    mut resp = __region_alloc(1024)
+    mut resp = __malloc(1024)
     // Simplified JSON response
     __byte_store(resp, 0, 123)  // {
     // "jsonrpc":"2.0","id":ID,"result":{"capabilities":{"textDocumentSync":1}}}
@@ -2089,7 +2089,7 @@ fn lsp_main() (r: i64) {
 // alpm_init(): create a basic alang.toml manifest
 fn alpm_init() (r: i64) {
     let manifest: i64 = 0
-    mut manifest = __region_alloc(256)
+    mut manifest = __malloc(256)
     // Write basic alang.toml content
     __byte_store(manifest, 0, 91)   // [
     __byte_store(manifest, 1, 112)  // p
@@ -2104,7 +2104,7 @@ fn alpm_init() (r: i64) {
     __byte_store(manifest, 10, 0)
     let fd: i64 = 0
     let name: i64 = 0
-    mut name = __region_alloc(16)
+    mut name = __malloc(16)
     __byte_store(name, 0, 97)   // a
     __byte_store(name, 1, 108)  // l
     __byte_store(name, 2, 97)   // a
@@ -2129,7 +2129,7 @@ fn alpm_init() (r: i64) {
 fn alpm_add(dep_name: i64) (r: i64) {
     // Read existing alang.toml, append dependency
     let name: i64 = 0
-    mut name = __region_alloc(16)
+    mut name = __malloc(16)
     __byte_store(name, 0, 97)
     __byte_store(name, 1, 108)
     __byte_store(name, 2, 97)
@@ -2157,7 +2157,7 @@ fn alpm_add(dep_name: i64) (r: i64) {
 fn alpm_build() (r: i64) {
     // Find and compile main.al
     let main_name: i64 = 0
-    mut main_name = __region_alloc(16)
+    mut main_name = __malloc(16)
     __byte_store(main_name, 0, 109)  // m
     __byte_store(main_name, 1, 97)   // a
     __byte_store(main_name, 2, 105)  // i
@@ -2189,14 +2189,14 @@ fn alpm_test() (r: i64) {
 
 // time_now(): get current time in seconds (Unix epoch)
 fn time_now() (r: i64) {
-    let ts = __region_alloc(16)
+    let ts = __malloc(16)
     mut r = __syscall(116, ts, 0)
     mut r = __mem_load(ts, 0)
 }
 
 // time_nano(): get current time in nanoseconds
 fn time_nano() (r: i64) {
-    let ts = __region_alloc(16)
+    let ts = __malloc(16)
     mut r = __syscall(116, ts, 0)
     let sec = __mem_load(ts, 0)
     let nsec = __mem_load(ts, 8)
@@ -2205,7 +2205,7 @@ fn time_nano() (r: i64) {
 
 // sleep_ms(ms): sleep for milliseconds
 fn sleep_ms(ms: i64) (r: i64) {
-    let ts = __region_alloc(16)
+    let ts = __malloc(16)
     let sec = ms / 1000
     let nsec = (ms % 1000) * 1000000
     __mem_store(ts, 0, sec)
@@ -2237,7 +2237,7 @@ fn proc_fork() (r: i64) {
 
 // proc_wait(pid): wait for child process
 fn proc_wait(pid: i64) (r: i64) {
-    let status = __region_alloc(4)
+    let status = __malloc(4)
     mut r = __syscall(7, pid, status, 0)
 }
 
@@ -2303,10 +2303,10 @@ fn sprintf_str(buf: i64, s: i64) (r: i64) {
 
 // println_str_int(s, n): print string followed by integer and newline
 fn println_str_int(s: i64, n: i64) (r: i64) {
-    let buf = __region_alloc(256)
+    let buf = __malloc(256)
     mut r = str_cpy(buf, s)
     let slen = strlen(buf)
-    let nbuf = __region_alloc(32)
+    let nbuf = __malloc(32)
     let nlen = itoa(n, nbuf)
     mut r = memcpy(buf + slen, nbuf, nlen)
     __byte_store(buf, slen + nlen, 10)
@@ -2316,7 +2316,7 @@ fn println_str_int(s: i64, n: i64) (r: i64) {
 
 // println_int_str(n, s): print integer followed by string and newline
 fn println_int_str(n: i64, s: i64) (r: i64) {
-    let buf = __region_alloc(256)
+    let buf = __malloc(256)
     let nlen = itoa(n, buf)
     let slen = strlen(s)
     mut r = memcpy(buf + nlen, s, slen)
@@ -2327,7 +2327,7 @@ fn println_int_str(n: i64, s: i64) (r: i64) {
 
 // println_str_str(s1, s2): print two strings followed by newline
 fn println_str_str(s1: i64, s2: i64) (r: i64) {
-    let buf = __region_alloc(512)
+    let buf = __malloc(512)
     let len1 = strlen(s1)
     let len2 = strlen(s2)
     mut r = memcpy(buf, s1, len1)
@@ -2409,7 +2409,7 @@ fn buf_read_u64_le(buf: i64, offset: i64) (r: i64) {
 
 // crc32_table: pre-computed lookup table (generated at runtime)
 fn crc32_init_table() (r: i64) {
-    let table = __region_alloc(1024)
+    let table = __malloc(1024)
     let i = 0
     while i < 256 {
         let crc = i
@@ -2568,10 +2568,10 @@ fn hex_decode(hex: i64, out: i64, len: i64) (r: i64) {
 
 fn strhashmap_new(cap: i64) (r: i64) {
     let m: i64 = 0
-    mut m = __region_alloc(40)
-    __mem_store(m, 0, __region_alloc(cap * 8))
-    __mem_store(m, 8, __region_alloc(cap * 8))
-    __mem_store(m, 16, __region_alloc(cap))
+    mut m = __malloc(40)
+    __mem_store(m, 0, __malloc(cap * 8))
+    __mem_store(m, 8, __malloc(cap * 8))
+    __mem_store(m, 16, __malloc(cap))
     __mem_store(m, 24, cap)
     __mem_store(m, 32, 0)
     mut r = m
@@ -2692,7 +2692,7 @@ fn log_set_level(level: i64) (r: i64) {
 }
 
 fn log_error(msg: i64) (r: i64) {
-    let buf = __region_alloc(1024)
+    let buf = __malloc(1024)
     __byte_store(buf, 0, 91)   // [
     __byte_store(buf, 1, 69)   // E
     __byte_store(buf, 2, 82)   // R
@@ -2708,7 +2708,7 @@ fn log_error(msg: i64) (r: i64) {
 
 fn log_info(msg: i64) (r: i64) {
     if g_log_level >= 2 {
-        let buf = __region_alloc(1024)
+        let buf = __malloc(1024)
         __byte_store(buf, 0, 91)
         __byte_store(buf, 1, 73)
         __byte_store(buf, 2, 78)
@@ -2726,7 +2726,7 @@ fn log_info(msg: i64) (r: i64) {
 
 fn log_debug(msg: i64) (r: i64) {
     if g_log_level >= 3 {
-        let buf = __region_alloc(1024)
+        let buf = __malloc(1024)
         __byte_store(buf, 0, 91)
         __byte_store(buf, 1, 68)
         __byte_store(buf, 2, 66)
