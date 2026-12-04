@@ -779,6 +779,13 @@ fn type_lookup(name: i64) (r: i64)
 fn parse_type_ext() (r: i64)
 {
     let t: i64 = 0
+    // Check for *T (pointer type)
+    if is_op(42) == 1 {
+        mut r = advance()
+        let inner: i64 = 0
+        mut inner = parse_type_ext()
+        mut r = inner
+    } else {
     if cur_type() == 1 {
         mut t = cur_val()
         mut r = advance()
@@ -797,6 +804,7 @@ fn parse_type_ext() (r: i64)
         } else {
             mut r = t
         }
+    }
     }
     mut r = t
 }
