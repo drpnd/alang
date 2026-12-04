@@ -127,3 +127,4 @@ run_test "test_builtin_alias.al" 42
 run_test "test_const_fold.al" 14
 run_test "test_expr_return.al" 21
 run_test "demo_features.al" 90
+run_test "test_integration.al" 65
