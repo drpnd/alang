@@ -88,6 +88,9 @@ fn print_char(c: i64) (r: i64) {
     mut r = sys_write(1, buf, 1)
 }
 
+
+
+
 // === Core ML Operations ===
 
 fn rmsnorm(x: i64, weight: i64, out: i64, n: i64) (r: i64) {
@@ -354,7 +357,7 @@ fn load_model(path: i64) (r: i64) {
             mut r = 0 - 1
         } else {
             let nt: i64 = 0
-            mut nt = __mem_load(header + 4)
+            mut nt = __mem_load(header + 8)
             let off_table: i64 = 0
             mut off_table = __malloc(nt * 8)
             mut nread = sys_read(fd, off_table, nt * 8)
@@ -380,7 +383,7 @@ fn get_tensor(meta: i64, idx: i64) (r: i64) {
     let header: i64 = 0
     mut header = __mem_load(meta)
     let nt: i64 = 0
-    mut nt = __mem_load(header + 4)
+    mut nt = __mem_load(header + 8)
     let data_start: i64 = 0
     mut data_start = 88 + nt * 8
     let rel_off: i64 = 0
@@ -509,18 +512,19 @@ fn cfg_set(c: i64, idx: i64, val: i64) (r: i64) {
 }
 
 // Attention phase (reduced params using config struct)
+// Compute RMSNorm for a layer
+// Attention phase: RoPE + KV cache + attention
 fn attn_phase(q_buf: i64, k_buf: i64, v_buf: i64, kv_k: i64, kv_v: i64, pos: i64, c: i64) (r: i64) {
     let n_heads: i64 = 0
-    mut n_heads = cfg_get(c, 3)
+    mut n_heads = __mem_load(c + 24)
     let n_kv_heads: i64 = 0
-    mut n_kv_heads = cfg_get(c, 4)
+    mut n_kv_heads = __mem_load(c + 32)
     let head_dim: i64 = 0
-    mut head_dim = cfg_get(c, 5)
+    mut head_dim = __mem_load(c + 40)
     let q_dim: i64 = 0
-    mut q_dim = cfg_get(c, 6)
+    mut q_dim = __mem_load(c + 48)
     let kv_dim: i64 = 0
-    mut kv_dim = cfg_get(c, 7)
-
+    mut kv_dim = __mem_load(c + 56)
     let h: i64 = 0
     mut h = 0
     while h < n_heads {
@@ -547,105 +551,142 @@ fn attn_phase(q_buf: i64, k_buf: i64, v_buf: i64, kv_k: i64, kv_v: i64, pos: i64
     mut r = attn_out
 }
 
-// Forward layer (reduced to 7 params using config struct)
-fn forward_layer(x: i64, c: i64, layer_idx: i64, pos: i64, kv_k: i64, kv_v: i64) (r: i64) {
-    let meta: i64 = 0
-    mut meta = cfg_get(c, 0)
-    let hidden: i64 = 0
-    mut hidden = cfg_get(c, 1)
-    let n_heads: i64 = 0
-    mut n_heads = cfg_get(c, 3)
-    let n_kv_heads: i64 = 0
-    mut n_kv_heads = cfg_get(c, 4)
-    let head_dim: i64 = 0
-    mut head_dim = cfg_get(c, 5)
-    let q_dim: i64 = 0
-    mut q_dim = cfg_get(c, 6)
-    let kv_dim: i64 = 0
-    mut kv_dim = cfg_get(c, 7)
-    let inter: i64 = 0
-    mut inter = cfg_get(c, 8)
-
-    let base: i64 = 0
-    mut base = 3 + layer_idx * 9
-
+fn fl_rmsnorm(x: i64, c: i64, base_ptr: i64) (r: i64) {
     let ln1_w: i64 = 0
-    mut ln1_w = get_tensor(meta, base)
+    mut ln1_w = get_tensor(__mem_load(c), __mem_load(base_ptr))
+    let hidden: i64 = 0
+    mut hidden = __mem_load(c + 8)
     let normed: i64 = 0
     mut normed = __malloc(hidden * 8)
     mut r = rmsnorm(x, ln1_w, normed, hidden)
+    mut r = normed
+}
 
+// Q/K/V projections
+fn fl_qkv(normed: i64, c: i64, base_ptr: i64, q_buf: i64, k_buf: i64, v_buf: i64) (r: i64) {
+    let meta: i64 = 0
+    mut meta = __mem_load(c)
+    let hidden: i64 = 0
+    mut hidden = __mem_load(c + 8)
+    let q_dim: i64 = 0
+    mut q_dim = __mem_load(c + 48)
+    let kv_dim: i64 = 0
+    mut kv_dim = __mem_load(c + 56)
+    let base: i64 = 0
+    mut base = __mem_load(base_ptr)
+    // Q
     let q_w: i64 = 0
     mut q_w = get_tensor(meta, base + 1)
-    let q_buf: i64 = 0
-    mut q_buf = __malloc(q_dim * 8)
     mut r = matvec(q_w, normed, q_buf, q_dim, hidden)
-
+    // K
     let k_w: i64 = 0
     mut k_w = get_tensor(meta, base + 2)
-    let k_buf: i64 = 0
-    mut k_buf = __malloc(kv_dim * 8)
     mut r = matvec(k_w, normed, k_buf, kv_dim, hidden)
-
+    // V
     let v_w: i64 = 0
     mut v_w = get_tensor(meta, base + 3)
-    let v_buf: i64 = 0
-    mut v_buf = __malloc(kv_dim * 8)
     mut r = matvec(v_w, normed, v_buf, kv_dim, hidden)
+    mut r = 0
+}
 
-    let attn_out: i64 = 0
-    mut attn_out = attn_phase(q_buf, k_buf, v_buf, kv_k, kv_v, pos, c)
-
+// Output projection + residual
+fn fl_output(x: i64, attn_out: i64, c: i64, base_ptr: i64) (r: i64) {
+    let meta: i64 = 0
+    mut meta = __mem_load(c)
+    let hidden: i64 = 0
+    mut hidden = __mem_load(c + 8)
+    let q_dim: i64 = 0
+    mut q_dim = __mem_load(c + 48)
     let o_w: i64 = 0
-    mut o_w = get_tensor(meta, base + 4)
+    mut o_w = get_tensor(meta, __mem_load(base_ptr) + 4)
     let o_buf: i64 = 0
     mut o_buf = __malloc(hidden * 8)
     mut r = matvec(o_w, attn_out, o_buf, hidden, q_dim)
     mut r = vec_add(x, o_buf, hidden)
-
-    let ln2_w: i64 = 0
-    mut ln2_w = get_tensor(meta, base + 5)
-    mut r = rmsnorm(x, ln2_w, normed, hidden)
-    let inter: i64 = 0
-    mut inter = cfg_get(c, 8)
-    mut r = mlp_compute(x, meta, base, normed, hidden, inter)
     mut r = 0
 }
 
-// Full forward pass (reduced to 6 params using config struct)
-fn forward(c: i64, token: i64, pos: i64, kv_k_arr: i64, kv_v_arr: i64) (r: i64) {
+// Post-attention norm + MLP
+fn fl_post_mlp(x: i64, c: i64, base_ptr: i64, normed: i64) (r: i64) {
     let meta: i64 = 0
-    mut meta = cfg_get(c, 0)
+    mut meta = __mem_load(c)
     let hidden: i64 = 0
-    mut hidden = cfg_get(c, 1)
-    let n_layers: i64 = 0
-    mut n_layers = cfg_get(c, 2)
-    let vocab: i64 = 0
-    mut vocab = cfg_get(c, 9)
+    mut hidden = __mem_load(c + 8)
+    let inter: i64 = 0
+    mut inter = __mem_load(c + 64)
+    let ln2_w: i64 = 0
+    mut ln2_w = get_tensor(meta, __mem_load(base_ptr) + 5)
+    mut r = rmsnorm(x, ln2_w, normed, hidden)
+    mut r = mlp_compute(x, meta, __mem_load(base_ptr), normed, hidden, inter)
+    mut r = 0
+}
 
+// Forward layer - orchestrates sub-functions
+fn forward_layer(x: i64, c: i64, layer_idx: i64, pos: i64, kv_k: i64, kv_v: i64) (r: i64) {    let base_ptr: i64 = 0
+    mut base_ptr = __malloc(8)
+    mut r = __mem_store(base_ptr, 3 + layer_idx * 9)
+
+    let normed: i64 = 0    mut normed = fl_rmsnorm(x, c, base_ptr)
+
+    let q_dim: i64 = 0
+    mut q_dim = __mem_load(c + 48)
+    let kv_dim: i64 = 0
+    mut kv_dim = __mem_load(c + 56)
+    let q_buf: i64 = 0
+    mut q_buf = __malloc(q_dim * 8)
+    let k_buf: i64 = 0
+    mut k_buf = __malloc(kv_dim * 8)
+    let v_buf: i64 = 0
+    mut v_buf = __malloc(kv_dim * 8)    mut r = fl_qkv(normed, c, base_ptr, q_buf, k_buf, v_buf)
+
+    let attn_out: i64 = 0    mut attn_out = attn_phase(q_buf, k_buf, v_buf, kv_k, kv_v, pos, c)    mut r = fl_output(x, attn_out, c, base_ptr)    mut r = fl_post_mlp(x, c, base_ptr, normed)
+    mut r = 0
+}
+
+// Embedding lookup
+fn forward_embed(c: i64, token: i64) (r: i64) {
+    let meta: i64 = 0
+    mut meta = __mem_load(c)
+    let hidden: i64 = 0
+    mut hidden = __mem_load(c + 8)
     let embed_w: i64 = 0
     mut embed_w = get_tensor(meta, 0)
     let x: i64 = 0
     mut x = __malloc(hidden * 8)
     mut r = embedding_lookup(embed_w, token, x, hidden)
+    mut r = x
+}
 
+// Layer loop
+fn forward_layers(x: i64, c: i64, pos: i64, kv_k_arr: i64, kv_v_arr: i64) (r: i64) {
+    let n_layers: i64 = 0
+    mut n_layers = __mem_load(c + 16)
     let layer: i64 = 0
     mut layer = 0
     while layer < n_layers {
         let kv_dim: i64 = 0
-        mut kv_dim = cfg_get(c, 7)
+        mut kv_dim = __mem_load(c + 56)
         let kv_off: i64 = 0
         mut kv_off = layer * 1024 * kv_dim * 8
         mut r = forward_layer(x, c, layer, pos, kv_k_arr + kv_off, kv_v_arr + kv_off)
         mut layer = layer + 1
     }
+    mut r = 0
+}
 
+// Final norm + LM head + argmax
+fn forward_logits(c: i64, x: i64) (r: i64) {
+    let meta: i64 = 0
+    mut meta = __mem_load(c)
+    let hidden: i64 = 0
+    mut hidden = __mem_load(c + 8)
     let norm_w: i64 = 0
     mut norm_w = get_tensor(meta, 1)
     let normed: i64 = 0
     mut normed = __malloc(hidden * 8)
     mut r = rmsnorm(x, norm_w, normed, hidden)
-
+    let vocab: i64 = 0
+    mut vocab = __mem_load(c + 72)
     let lm_w: i64 = 0
     mut lm_w = get_tensor(meta, 2)
     let logits: i64 = 0
@@ -653,6 +694,10 @@ fn forward(c: i64, token: i64, pos: i64, kv_k_arr: i64, kv_v_arr: i64) (r: i64) 
     mut r = matvec(lm_w, normed, logits, vocab, hidden)
     mut r = logit_softcap(logits, vocab, 30.0)
     mut r = argmax(logits, vocab)
+}
+
+// Full forward pass
+fn forward(c: i64, token: i64, pos: i64, kv_k_arr: i64, kv_v_arr: i64) (r: i64) {    let x: i64 = 0    mut x = forward_embed(c, token)    mut r = forward_layers(x, c, pos, kv_k_arr, kv_v_arr)    mut r = forward_logits(c, x)
 }
 
 // === Main ===
