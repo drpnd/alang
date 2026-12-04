@@ -4520,12 +4520,44 @@ fn check_bytes(name: i64, b0: i64, b1: i64, b2: i64, b3: i64) (r: i64)
 
 fn is_builtin_name(name: i64) (r: i64)
 {
+    let b0: i64 = 0
+    let b1: i64 = 0
+    let b2: i64 = 0
+    let b3: i64 = 0
     mut r = 0
-    if __byte_load(name, 0) == 95 {
-        if __byte_load(name, 1) == 95 {
-            if __byte_load(name, 2) == 115 {
-                if __byte_load(name, 3) == 111 {
+    mut b0 = __byte_load(name, 0)
+    mut b1 = __byte_load(name, 1)
+    mut b2 = __byte_load(name, 2)
+    mut b3 = __byte_load(name, 3)
+    if b0 == 95 {
+        if b1 == 95 {
+            if b2 == 115 {
+                if b3 == 111 {
                     mut r = 1
+                }
+            }
+        }
+    }
+    if r == 0 {
+        if b0 == 98 {
+            if b1 == 121 {
+                if b2 == 116 {
+                    if b3 == 101 {
+                        if __byte_load(name, 4) == 95 {
+                            mut r = 1
+                        }
+                    }
+                }
+            }
+        }
+        if r == 0 {
+            if b0 == 109 {
+                if b1 == 101 {
+                    if b2 == 109 {
+                        if b3 == 95 {
+                            mut r = 1
+                        }
+                    }
                 }
             }
         }
@@ -6627,8 +6659,13 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
 {
     let b0: i64 = 0
     let b2: i64 = 0
+    let boff: i64 = 0
     mut b0 = __byte_load(g_call_name, 0)
-    mut b2 = __byte_load(g_call_name, 2)
+    mut boff = 0
+    if b0 != 95 {
+        mut boff = 0 - 2
+    }
+    mut b2 = __byte_load(g_call_name, boff + 2)
     if b0 == 95 {
         if b2 == 99 {
             if __byte_load(g_call_name, 3) == 104 {

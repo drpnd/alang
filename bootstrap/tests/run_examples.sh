@@ -123,3 +123,4 @@ run_test "test_prefetch.al" 0
 run_test "test_memory.al" 0
 run_test "test_forward_ref.al" 63
 run_test "test_float_arith.al" 0
+run_test "test_builtin_alias.al" 42
