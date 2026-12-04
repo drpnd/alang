@@ -674,3 +674,154 @@ fn stack_is_empty(s: i64) (r: i64) {
         mut r = 1
     }
 }
+
+// === Vec (dynamic array) ===
+// Layout: [data_ptr:8, len:8, cap:8]
+
+fn vec_new() (r: i64) {
+    let v: i64 = 0
+    mut v = __region_alloc(24)
+    __mem_store(v, 0, __region_alloc(64))
+    __mem_store(v, 8, 0)
+    __mem_store(v, 16, 8)
+    mut r = v
+}
+
+fn vec_len(v: i64) (r: i64) {
+    mut r = __mem_load(v, 8)
+}
+
+fn vec_cap(v: i64) (r: i64) {
+    mut r = __mem_load(v, 16)
+}
+
+fn vec_push(v: i64, val: i64) (r: i64) {
+    let data: i64 = 0
+    let len: i64 = 0
+    let cap: i64 = 0
+    mut data = __mem_load(v, 0)
+    mut len = __mem_load(v, 8)
+    mut cap = __mem_load(v, 16)
+    if len >= cap {
+        mut cap = cap * 2
+        let new_data: i64 = 0
+        mut new_data = __region_alloc(cap * 8)
+        let i: i64 = 0
+        while i < len {
+            __mem_store(new_data, i * 8, __mem_load(data, i * 8))
+            mut i = i + 1
+        }
+        __mem_store(v, 0, new_data)
+        mut data = new_data
+    }
+    __mem_store(data, len * 8, val)
+    __mem_store(v, 8, len + 1)
+    mut r = 0
+}
+
+fn vec_get(v: i64, idx: i64) (r: i64) {
+    let data: i64 = 0
+    mut data = __mem_load(v, 0)
+    mut r = __mem_load(data, idx * 8)
+}
+
+fn vec_set(v: i64, idx: i64, val: i64) (r: i64) {
+    let data: i64 = 0
+    mut data = __mem_load(v, 0)
+    __mem_store(data, idx * 8, val)
+    mut r = 0
+}
+
+fn vec_pop(v: i64) (r: i64) {
+    let len: i64 = 0
+    mut len = __mem_load(v, 8)
+    if len == 0 {
+        mut r = 0
+    } else {
+        mut len = len - 1
+        __mem_store(v, 8, len)
+        let data: i64 = 0
+        mut data = __mem_load(v, 0)
+        mut r = __mem_load(data, len * 8)
+    }
+}
+
+fn vec_is_empty(v: i64) (r: i64) {
+    mut r = 0
+    if __mem_load(v, 8) == 0 {
+        mut r = 1
+    }
+}
+
+fn vec_clear(v: i64) (r: i64) {
+    __mem_store(v, 8, 0)
+    mut r = 0
+}
+
+// === Queue (ring buffer) ===
+// Layout: [data_ptr:8, head:8, tail:8, count:8, cap:8]
+
+fn queue_new(cap: i64) (r: i64) {
+    let q: i64 = 0
+    mut q = __region_alloc(40)
+    __mem_store(q, 0, __region_alloc(cap * 8))
+    __mem_store(q, 8, 0)
+    __mem_store(q, 16, 0)
+    __mem_store(q, 24, 0)
+    __mem_store(q, 32, cap)
+    mut r = q
+}
+
+fn queue_enqueue(q: i64, val: i64) (r: i64) {
+    let data: i64 = 0
+    let tail: i64 = 0
+    let count: i64 = 0
+    let cap: i64 = 0
+    mut data = __mem_load(q, 0)
+    mut tail = __mem_load(q, 16)
+    mut count = __mem_load(q, 24)
+    mut cap = __mem_load(q, 32)
+    if count < cap {
+        __mem_store(data, tail * 8, val)
+        mut tail = tail + 1
+        if tail >= cap {
+            mut tail = 0
+        }
+        __mem_store(q, 16, tail)
+        __mem_store(q, 24, count + 1)
+    }
+    mut r = 0
+}
+
+fn queue_dequeue(q: i64) (r: i64) {
+    let data: i64 = 0
+    let head: i64 = 0
+    let count: i64 = 0
+    let cap: i64 = 0
+    mut data = __mem_load(q, 0)
+    mut head = __mem_load(q, 8)
+    mut count = __mem_load(q, 24)
+    mut cap = __mem_load(q, 32)
+    if count == 0 {
+        mut r = 0
+    } else {
+        mut r = __mem_load(data, head * 8)
+        mut head = head + 1
+        if head >= cap {
+            mut head = 0
+        }
+        __mem_store(q, 8, head)
+        __mem_store(q, 24, count - 1)
+    }
+}
+
+fn queue_size(q: i64) (r: i64) {
+    mut r = __mem_load(q, 24)
+}
+
+fn queue_is_empty(q: i64) (r: i64) {
+    mut r = 0
+    if __mem_load(q, 24) == 0 {
+        mut r = 1
+    }
+}
