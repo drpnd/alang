@@ -1950,9 +1950,9 @@ fn parse_enum_decl() (r: i64)
 // Print error message with line number
 fn parse_error(msg: i64) (r: i64)
 {
-    mut r = puts("Error:")
-    mut r = puts(msg)
+    mut r = puts("Parse error at line:")
     mut r = print_line_num(cur_line())
+    mut r = puts(msg)
     mut r = 0
 }
 
