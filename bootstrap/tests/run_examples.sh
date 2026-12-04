@@ -125,3 +125,4 @@ run_test "test_forward_ref.al" 63
 run_test "test_float_arith.al" 0
 run_test "test_builtin_alias.al" 42
 run_test "test_const_fold.al" 14
+run_test "test_expr_return.al" 21

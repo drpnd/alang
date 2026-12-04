@@ -8147,6 +8147,30 @@ fn gen_str_const_init() (r: i64)
     mut r = 0
 }
 
+fn find_last_stmt(nd: i64) (r: i64)
+{
+    let s: i64 = 0
+    let last: i64 = 0
+    mut s = nd
+    mut last = 0
+    while s > 0 {
+        let k: i64 = 0
+        mut k = __mem_load(g_ast_kind + s * 8)
+        if k == 20 {
+            let stmt: i64 = 0
+            mut stmt = __mem_load(g_ast_a + s * 8)
+            if stmt > 0 {
+                mut last = stmt
+            }
+            mut s = __mem_load(g_ast_b + s * 8)
+        } else {
+            mut last = s
+            mut s = 0
+        }
+    }
+    mut r = last
+}
+
 fn gen_func_body(name: i64, params: i64, rets: i64, body: i64, is_main: i64) (r: i64)
 {
     let is_main_fn: i64 = 0
@@ -8208,6 +8232,40 @@ fn gen_func_body(name: i64, params: i64, rets: i64, body: i64, is_main: i64) (r:
             }
         }
     mut r = gen_block(body)
+    if rets > 0 {
+        let last_stmt: i64 = 0
+        let last_kind: i64 = 0
+        let ret_name: i64 = 0
+        let ret_off: i64 = 0
+        mut ret_name = extract_name(rets)
+        mut ret_off = var_lookup(ret_name)
+        if ret_off >= 0 {
+            mut last_stmt = find_last_stmt(body)
+            if last_stmt > 0 {
+                mut last_kind = __mem_load(g_ast_kind + last_stmt * 8)
+                if last_kind != 14 {
+                    if last_kind != 10 {
+                        if last_kind != 9 {
+                            if last_kind != 12 {
+                                if last_kind != 11 {
+                                    if last_kind != 13 {
+                                        if last_kind != 17 {
+                                            if last_kind != 15 {
+                                                if last_kind != 16 {
+                                                    mut r = gen_expr(last_stmt)
+                                                    mut r = gen_stur(0, 29, 0 - (ret_off + 1) * 8)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     mut r = gen_retval(rets)
     if is_main_fn == 1 {
         if g_exec_elf == 1 {
