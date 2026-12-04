@@ -140,3 +140,4 @@ run_test "test_recursion.al" 126
 run_test "test_enum_match.al" 10
 run_test "test_control_flow.al" 73
 run_test "test_globals.al" 39
+run_test "test_shift_ops.al" 72
