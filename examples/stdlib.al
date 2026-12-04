@@ -338,3 +338,205 @@ fn isqrt(n: i64) (r: i64) {
         mut r = x
     }
 }
+
+// === Additional String utilities ===
+
+// str_cmp(s1, s2): returns -1, 0, or 1
+fn str_cmp(s1: i64, s2: i64) (r: i64) {
+    let i = 0
+    let c1 = __byte_load(s1, i)
+    let c2 = __byte_load(s2, i)
+    while c1 != 0 {
+        if c2 == 0 { mut r = 1 }
+        if c1 < c2 { mut r = 0 - 1 }
+        if c1 > c2 { mut r = 1 }
+        if c1 != c2 { mut c1 = 0 } else {
+            mut i = i + 1
+            let c1 = __byte_load(s1, i)
+            let c2 = __byte_load(s2, i)
+        }
+    }
+    if c2 != 0 { mut r = 0 - 1 }
+    mut r = 0
+}
+
+// str_cat(dst, src): concatenate src to dst (null-terminated)
+fn str_cat(dst: i64, src: i64) (r: i64) {
+    let dlen = strlen(dst)
+    let i = 0
+    let c = __byte_load(src, i)
+    while c != 0 {
+        __byte_store(dst, dlen + i, c)
+        mut i = i + 1
+        let c = __byte_load(src, i)
+    }
+    __byte_store(dst, dlen + i, 0)
+    mut r = dst
+}
+
+// itoa(n, buf): convert integer to string, returns length
+fn itoa(n: i64, buf: i64) (r: i64) {
+    let neg = 0
+    let val = n
+    let i = 0
+    if n < 0 {
+        mut neg = 1
+        mut val = 0 - n
+    }
+    if val == 0 {
+        __byte_store(buf, 0, 48)
+        __byte_store(buf, 1, 0)
+        mut r = 1
+    } else {
+        let tmp = val
+        while tmp > 0 {
+            mut i = i + 1
+            mut tmp = tmp / 10
+        }
+        let len = i
+        if neg == 1 {
+            __byte_store(buf, 0, 45)
+            mut len = len + 1
+        }
+        mut i = i + neg
+        while val > 0 {
+            mut i = i - 1
+            __byte_store(buf, i, 48 + (val % 10))
+            mut val = val / 10
+        }
+        __byte_store(buf, len, 0)
+        mut r = len
+    }
+}
+
+// === Memory utilities ===
+
+// memcpy(dst, src, n): copy n bytes from src to dst
+fn memcpy(dst: i64, src: i64, n: i64) (r: i64) {
+    let i = 0
+    while i < n {
+        __byte_store(dst, i, __byte_load(src, i))
+        mut i = i + 1
+    }
+    mut r = dst
+}
+
+// memset(ptr, val, n): set n bytes to val
+fn memset(ptr: i64, val: i64, n: i64) (r: i64) {
+    let i = 0
+    while i < n {
+        __byte_store(ptr, i, val)
+        mut i = i + 1
+    }
+    mut r = ptr
+}
+
+// memcmp(a, b, n): compare n bytes, returns 0 if equal
+fn memcmp(a: i64, b: i64, n: i64) (r: i64) {
+    let i = 0
+    mut r = 0
+    while i < n {
+        let ca = __byte_load(a, i)
+        let cb = __byte_load(b, i)
+        if ca < cb { mut r = 0 - 1 }
+        if ca > cb { mut r = 1 }
+        if ca != cb { mut i = n } else {
+            mut i = i + 1
+        }
+    }
+}
+
+// === Array utilities (extended) ===
+
+// arr_copy(dst, src, n): copy n elements (8 bytes each)
+fn arr_copy(dst: i64, src: i64, n: i64) (r: i64) {
+    let i = 0
+    while i < n {
+        __mem_store(dst, i * 8, __mem_load(src, i * 8))
+        mut i = i + 1
+    }
+    mut r = dst
+}
+
+// arr_count(arr, n, val): count occurrences of val in array
+fn arr_count(arr: i64, n: i64, val: i64) (r: i64) {
+    let i = 0
+    let count = 0
+    while i < n {
+        if __mem_load(arr, i * 8) == val {
+            mut count = count + 1
+        }
+        mut i = i + 1
+    }
+    mut r = count
+}
+
+// arr_find_max_index(arr, n): return index of max element
+fn arr_find_max_index(arr: i64, n: i64) (r: i64) {
+    let i = 1
+    let max_idx = 0
+    let max_val = __mem_load(arr, 0)
+    while i < n {
+        let v = __mem_load(arr, i * 8)
+        if v > max_val {
+            mut max_val = v
+            mut max_idx = i
+        }
+        mut i = i + 1
+    }
+    mut r = max_idx
+}
+
+// === Math utilities ===
+
+// log2(n): integer log base 2 (floor)
+fn log2(n: i64) (r: i64) {
+    mut r = 0
+    let val = n
+    while val > 1 {
+        mut r = r + 1
+        mut val = val / 2
+    }
+}
+
+// ceil_div(a, b): ceiling division
+fn ceil_div(a: i64, b: i64) (r: i64) {
+    mut r = (a + b - 1) / b
+}
+
+// gcd_extended(a, b): returns gcd, also computes x, y via pointers
+// gcd(a, b) where ax + by = gcd
+fn sign(n: i64) (r: i64) {
+    if n > 0 { mut r = 1 }
+    if n < 0 { mut r = 0 - 1 }
+    mut r = 0
+}
+
+// === Bit utilities ===
+
+fn popcount(n: i64) (r: i64) {
+    let v = n
+    let count = 0
+    while v != 0 {
+        mut count = count + (v & 1)
+        mut v = v >> 1
+    }
+    mut r = count
+}
+
+fn is_power_of_2(n: i64) (r: i64) {
+    mut r = 0
+    if n > 0 {
+        if (n & (n - 1)) == 0 {
+            mut r = 1
+        }
+    }
+}
+
+fn next_power_of_2(n: i64) (r: i64) {
+    let v = n
+    mut r = 1
+    while r < v {
+        mut r = r * 2
+    }
+}
