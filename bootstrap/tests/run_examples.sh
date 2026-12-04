@@ -138,3 +138,4 @@ run_test "test_arith_ops.al" 86
 run_test "http_server.al" 19
 run_test "test_recursion.al" 126
 run_test "test_enum_match.al" 10
+run_test "test_control_flow.al" 73
