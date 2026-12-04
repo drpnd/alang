@@ -2329,6 +2329,17 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
         /* Emit prologue */
         emit_prologue(&ctx, func->nargs, max_ssa);
 
+        /* Record debug line info: function start address */
+        if (code->dbg_line.entries == NULL && code->dbg_line.n == 0) {
+            code->dbg_line.cap = 16;
+            code->dbg_line.entries = malloc(sizeof(*code->dbg_line.entries) * code->dbg_line.cap);
+        }
+        if (code->dbg_line.n < code->dbg_line.cap) {
+            code->dbg_line.entries[code->dbg_line.n].addr = (off_t)func_start;
+            code->dbg_line.entries[code->dbg_line.n].line = 1;  /* Line 1 as placeholder */
+            code->dbg_line.n++;
+        }
+
         /* For main function: set up X19 (global base pointer) via mmap.
          * Must save X0 (argc) and X1 (argv) before mmap clobbers them. */
         if (func->name && strcmp(func->name, "main") == 0) {

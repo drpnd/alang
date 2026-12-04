@@ -124,6 +124,7 @@ typedef struct {
     /* Debug line info (DWARF .debug_line) */
     struct {
         int n;
+        int cap;
         struct { off_t addr; int line; } *entries;
     } dbg_line;
 
