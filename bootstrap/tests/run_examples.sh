@@ -143,3 +143,4 @@ run_test "test_globals.al" 39
 run_test "test_shift_ops.al" 72
 run_test "test_nested_loops.al" 36
 run_test "test_early_return.al" 3
+run_test "test_early_return2.al" 12
