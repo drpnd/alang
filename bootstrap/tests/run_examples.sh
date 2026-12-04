@@ -142,3 +142,4 @@ run_test "test_control_flow.al" 73
 run_test "test_globals.al" 39
 run_test "test_shift_ops.al" 72
 run_test "test_nested_loops.al" 36
+run_test "test_early_return.al" 3
