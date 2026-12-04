@@ -2721,3 +2721,152 @@ fn log_debug(msg: i64) (r: i64) {
     }
     mut r = 0
 }
+
+// === HTTP utilities ===
+
+// http_status_line(code, buf): write HTTP status line to buf
+fn http_status_line(code: i64, buf: i64) (r: i64) {
+    // "HTTP/1.1 XXX Reason\r\n"
+    __byte_store(buf, 0, 72)   // H
+    __byte_store(buf, 1, 84)   // T
+    __byte_store(buf, 2, 84)   // T
+    __byte_store(buf, 3, 80)   // P
+    __byte_store(buf, 4, 47)   // /
+    __byte_store(buf, 5, 49)   // 1
+    __byte_store(buf, 6, 46)   // .
+    __byte_store(buf, 7, 49)   // 1
+    __byte_store(buf, 8, 32)   // space
+    // Write 3-digit status code
+    __byte_store(buf, 9, 48 + (code / 100) % 10)
+    __byte_store(buf, 10, 48 + (code / 10) % 10)
+    __byte_store(buf, 11, 48 + code % 10)
+    __byte_store(buf, 12, 32)   // space
+    // Write reason phrase (simplified)
+    let rpos = 13
+    if code == 200 {
+        __byte_store(buf, rpos, 79)
+        __byte_store(buf, rpos + 1, 75)
+        mut rpos = rpos + 2
+    } else {
+        if code == 404 {
+            __byte_store(buf, rpos, 78)
+            __byte_store(buf, rpos + 1, 70)
+            mut rpos = rpos + 2
+        } else {
+            __byte_store(buf, rpos, 69)
+            mut rpos = rpos + 1
+        }
+    }
+    __byte_store(buf, rpos, 13)
+    __byte_store(buf, rpos + 1, 10)
+    mut r = rpos + 2
+}
+
+// http_header(name, value, buf): write "name: value\r\n" to buf
+fn http_header(name: i64, value: i64, buf: i64) (r: i64) {
+    let nlen = strlen(name)
+    let vlen = strlen(value)
+    let pos = 0
+    mut r = memcpy(buf, name, nlen)
+    mut pos = nlen
+    __byte_store(buf, pos, 58)   // :
+    __byte_store(buf, pos + 1, 32) // space
+    mut pos = pos + 2
+    mut r = memcpy(buf + pos, value, vlen)
+    mut pos = pos + vlen
+    __byte_store(buf, pos, 13)
+    __byte_store(buf, pos + 1, 10)
+    mut r = pos + 2
+}
+
+// http_response(code, content_type, body, body_len, buf): build complete HTTP response
+fn http_response(code: i64, content_type: i64, body: i64, body_len: i64, buf: i64) (r: i64) {
+    let pos = 0
+    mut pos = http_status_line(code, buf)
+    mut pos = pos + http_header(content_type, body, buf + pos)
+    __byte_store(buf, pos, 13)
+    __byte_store(buf, pos + 1, 10)
+    mut pos = pos + 2
+    mut r = memcpy(buf + pos, body, body_len)
+    mut r = pos + body_len
+}
+
+// === URL parser (minimal) ===
+
+// url_parse_scheme(url, buf): extract scheme (http, https, etc.)
+fn url_parse_scheme(url: i64, buf: i64) (r: i64) {
+    let i = 0
+    let c = __byte_load(url, 0)
+    while c != 58 {
+        if c == 0 {
+            mut c = 58
+        } else {
+            __byte_store(buf, i, c)
+            mut i = i + 1
+            let c = __byte_load(url, i)
+        }
+    }
+    __byte_store(buf, i, 0)
+    mut r = i + 3  // skip "://"
+}
+
+// url_parse_host(url, start, buf): extract hostname
+fn url_parse_host(url: i64, start: i64, buf: i64) (r: i64) {
+    let i = start
+    let c = __byte_load(url, i)
+    let pos = 0
+    while c != 47 {
+        if c == 58 {
+            mut c = 47
+        } else {
+            if c == 0 {
+                mut c = 47
+            } else {
+                __byte_store(buf, pos, c)
+                mut pos = pos + 1
+                mut i = i + 1
+                let c = __byte_load(url, i)
+            }
+        }
+    }
+    __byte_store(buf, pos, 0)
+    mut r = i
+}
+
+// url_parse_port(url, start): extract port number, returns (new_pos << 16) | port
+fn url_parse_port(url: i64, start: i64) (r: i64) {
+    let i = start
+    let c = __byte_load(url, i)
+    if c != 58 {
+        mut r = start << 16
+    } else {
+        mut i = i + 1
+        let port = 0
+        let c2 = __byte_load(url, i)
+        while c2 >= 48 {
+            if c2 <= 57 {
+                mut port = port * 10 + (c2 - 48)
+                mut i = i + 1
+                let c2 = __byte_load(url, i)
+            } else {
+                mut c2 = 0
+            }
+        }
+        mut r = (i << 16) | port
+    }
+}
+
+// url_parse_path(url, start, buf): extract path
+fn url_parse_path(url: i64, start: i64, buf: i64) (r: i64) {
+    let i = start
+    let c = __byte_load(url, i)
+    let pos = 0
+    while c != 0 {
+        __byte_store(buf, pos, c)
+        mut pos = pos + 1
+        mut i = i + 1
+        let c = __byte_load(url, i)
+    }
+    __byte_store(buf, pos, 0)
+    mut r = pos
+}
