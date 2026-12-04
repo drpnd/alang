@@ -1062,6 +1062,31 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 global_patch_add(ctx, off, si);
                 return 0;
             }
+            /* Check if this is a function reference (for forward references) */
+            {
+                ir_func_t *fref = ir_object_find_func(ctx->ir_obj, str);
+                if (fref) {
+                    int si = -1;
+                    for (int s = 0; s < ctx->code->sym.n; s++) {
+                        if (ctx->code->sym.syms[s].label &&
+                            strcmp(ctx->code->sym.syms[s].label, str) == 0) {
+                            si = s; break;
+                        }
+                    }
+                    if (si < 0) si = add_sym(ctx->code, ARCH_SYM_FUNC, str, 0, 0);
+                    /* LEA dst, [rip + 0] -- placeholder, resolved by relocation */
+                    uint8_t buf[3];
+                    int rex = REX | (REG_REX(dst) ? REX_R : 0);
+                    buf[0] = rex;
+                    buf[1] = 0x8D;  /* LEA */
+                    buf[2] = _modrm(0, REG_CODE(dst), 5);  /* RIP-relative */
+                    tb_emit(&ctx->tb, buf, 3);
+                    size_t off = ctx->tb.size;
+                    tb_u32(&ctx->tb, 0);  /* placeholder disp32 */
+                    global_patch_add(ctx, off, si);
+                    return 0;
+                }
+            }
             /* String constant: emit LEA with relocation */
             int sid = add_string(ctx, str);
             /* lea dst, [rip + 0] — placeholder, patched later */

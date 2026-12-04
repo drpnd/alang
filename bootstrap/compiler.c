@@ -186,6 +186,9 @@ typedef struct {
     /* Target platform for socket syscall number resolution */
     int target_os;          /* 0=macOS, 1=Linux, 2=FreeBSD */
     int target_isa;         /* 0=aarch64, 1=x86-64 */
+    /* Function/coroutine names collected during pre-scan for forward references */
+    char func_names[512][64];
+    int nfunc_names;
 } dfir_compiler_t;
 
 /*======================================================================
@@ -841,6 +844,15 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 load_ops[0] = _op_reg(addr);
                 _emit(c, IR_OPCODE_LOAD, &result, 1, load_ops);
                 return result;
+            }
+            /* Check if it's a function/coroutine name (forward reference) */
+            for (int fi = 0; fi < c->nfunc_names; fi++) {
+                if (strcmp(c->func_names[fi], e->u.id) == 0) {
+                    ir_reg_t addr = _ssa(c, IR_REG_PTR);
+                    ir_operand_t addr_op = _op_imm_str(e->u.id);
+                    _emit(c, IR_OPCODE_CONST, &addr, 1, &addr_op);
+                    return addr;
+                }
             }
             fprintf(stderr, "error: undefined variable '%s'\n", e->u.id);
             c->error = 1;
@@ -3592,6 +3604,30 @@ compile_to_dfir(st_t *st, int target_os, int target_isa)
     c.target_isa = target_isa;
 
     c.scope = _scope_new(NULL);
+
+    /* Pre-scan: collect all function/coroutine names for forward references */
+    {
+        outer_block_t *pob = st->block;
+        if (pob) {
+            outer_block_entry_t *pe = pob->head;
+            while (pe) {
+                if (pe->type == OUTER_BLOCK_FUNC && pe->u.fn && pe->u.fn->id) {
+                    if (c.nfunc_names < 512) {
+                        strncpy(c.func_names[c.nfunc_names], pe->u.fn->id, 63);
+                        c.func_names[c.nfunc_names][63] = '\0';
+                        c.nfunc_names++;
+                    }
+                } else if (pe->type == OUTER_BLOCK_COROUTINE && pe->u.cr && pe->u.cr->id) {
+                    if (c.nfunc_names < 512) {
+                        strncpy(c.func_names[c.nfunc_names], pe->u.cr->id, 63);
+                        c.func_names[c.nfunc_names][63] = '\0';
+                        c.nfunc_names++;
+                    }
+                }
+                pe = pe->next;
+            }
+        }
+    }
 
     /* Walk outer block */
     outer_block_t *ob = st->block;

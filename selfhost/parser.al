@@ -3537,8 +3537,16 @@ fn patch_fn_adr_calls() (r: i64)
         mut pname = __mem_load(g_fn_adr_patch_name + i * 8)
         mut foff = fn_lookup(pname)
         if foff >= 0 {
-            mut aoff = foff - ppos
-            mut r = emit32_at(ppos, 0x10000000 | ((aoff & 3) << 29) | (((aoff >> 2) & 524287) << 5))
+            if g_target_isa == 1 {
+                mut aoff = foff - (ppos + 7)
+                mut r = __byte_store(g_code, ppos + 3, aoff & 255)
+                mut r = __byte_store(g_code, ppos + 4, (aoff >> 8) & 255)
+                mut r = __byte_store(g_code, ppos + 5, (aoff >> 16) & 255)
+                mut r = __byte_store(g_code, ppos + 6, (aoff >> 24) & 255)
+            } else {
+                mut aoff = foff - ppos
+                mut r = emit32_at(ppos, 0x10000000 | ((aoff & 3) << 29) | (((aoff >> 2) & 524287) << 5))
+            }
         }
         mut i = i + 1
     }
@@ -3672,7 +3680,27 @@ fn gen_expr_glob(v: i64) (r: i64)
     if goff >= 0 {
         mut r = gen_glob_load(goff)
     } else {
-        mut r = gen_movz(0, 0)
+        if g_target_isa == 1 {
+            let fap_pos: i64 = 0
+            mut fap_pos = g_code_pos
+            mut r = emit_byte(0x48)
+            mut r = emit_byte(0x8D)
+            mut r = emit_byte(0x05)
+            mut r = emit_byte(0)
+            mut r = emit_byte(0)
+            mut r = emit_byte(0)
+            mut r = emit_byte(0)
+            __mem_store(g_fn_adr_patch_pos + g_fn_adr_patch_count * 8, fap_pos)
+            __mem_store(g_fn_adr_patch_name + g_fn_adr_patch_count * 8, v)
+            mut g_fn_adr_patch_count = g_fn_adr_patch_count + 1
+        } else {
+            let fap_pos: i64 = 0
+            mut fap_pos = g_code_pos
+            mut r = emit32(0x10000000)
+            __mem_store(g_fn_adr_patch_pos + g_fn_adr_patch_count * 8, fap_pos)
+            __mem_store(g_fn_adr_patch_name + g_fn_adr_patch_count * 8, v)
+            mut g_fn_adr_patch_count = g_fn_adr_patch_count + 1
+        }
     }
 }
 
@@ -12147,6 +12175,7 @@ fn do_codegen(argv_ptr: i64) (r: i64)
     }
     puts("GEN DONE")
     mut r = patch_calls()
+    mut r = patch_fn_adr_calls()
     mut g_stack_depth = 0
     mut r = verify_code()
 

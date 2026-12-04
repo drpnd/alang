@@ -110,6 +110,17 @@ int ir_object_add_global(ir_object_t *obj, const char *name,
     return 0;
 }
 
+ir_func_t *
+ir_object_find_func(ir_object_t *obj, const char *name) {
+    if (!obj || !name) return NULL;
+    ir_func_t *f = obj->funcs;
+    while (f) {
+        if (f->name && strcmp(f->name, name) == 0) return f;
+        f = f->next;
+    }
+    return NULL;
+}
+
 ir_global_t *
 ir_object_find_global(ir_object_t *obj, const char *name) {
     if (!obj || !name) return NULL;

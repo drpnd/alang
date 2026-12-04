@@ -1102,6 +1102,32 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 if (rspill) spill_store(dst, rspill);
                 return 0;
             }
+            /* Check if this is a function reference (for forward references) */
+            {
+                ir_func_t *fref = ir_object_find_func(ctx->ir_obj, str);
+                if (fref) {
+                    int si = -1;
+                    for (int s = 0; s < ctx->code->sym.n; s++) {
+                        if (ctx->code->sym.syms[s].label &&
+                            strcmp(ctx->code->sym.syms[s].label, str) == 0) {
+                            si = s; break;
+                        }
+                    }
+                    if (si < 0) si = add_sym(ctx->code, ARCH_SYM_FUNC, str, 0, 0);
+                    /* ADRP Xdst, #0 -- page address */
+                    size_t adrp_off = ctx->tb.size;
+                    uint32_t adrp = (1U << 31) | (1U << 28) | (dst & 31);
+                    emit32(&ctx->tb, adrp);
+                    add_rel(ctx->code, ARCH_REL_AARCH64_PAGE21, adrp_off, si);
+                    /* ADD Xdst, Xdst, #0 -- page offset */
+                    size_t add_off = ctx->tb.size;
+                    uint32_t add_inst = (1U << 31) | (0x11U << 24) | (0U << 10) | ((uint32_t)(dst & 31) << 5) | (dst & 31);
+                    emit32(&ctx->tb, add_inst);
+                    add_rel(ctx->code, ARCH_REL_AARCH64_PAGEOFF12, add_off, si);
+                    if (rspill) spill_store(dst, rspill);
+                    return 0;
+                }
+            }
             /* String constant: store in data section, emit ADR to reference it */
             int sid = add_string(ctx, str);
             /* ADR Xd, #0 — placeholder, will be patched with string offset */

@@ -169,6 +169,7 @@ int ir_object_add_graph(ir_object_t *obj, ir_graph_t *graph);
 int ir_object_add_global(ir_object_t *obj, const char *name,
                          ir_reg_type_t type, int64_t init_val);
 ir_global_t *ir_object_find_global(ir_object_t *obj, const char *name);
+ir_func_t *ir_object_find_func(ir_object_t *obj, const char *name);
 int ir_func_add_block(ir_func_t *func, ir_block_t *block);
 int ir_graph_add_node(ir_graph_t *graph, const char *name, const char *func_ref,
                       int nports, const char **port_names);

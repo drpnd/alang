@@ -121,3 +121,4 @@ run_test "error_handling.al" 0
 run_test "try_operator.al" 0
 run_test "test_prefetch.al" 0
 run_test "test_memory.al" 0
+run_test "test_forward_ref.al" 63
