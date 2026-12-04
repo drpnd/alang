@@ -1229,6 +1229,17 @@ fn parse_let() (r: i64)
         if is_op(93) == 1 { mut r = advance() }
         mut target = emit_index(target, idx)
     }
+    while is_op(46) == 1 {
+        mut is_index = 1
+        mut r = advance()
+        let fname2: i64 = 0
+        mut fname2 = 0
+        if cur_type() == 1 {
+            mut fname2 = cur_val()
+            mut r = advance()
+        }
+        mut target = emit_field(fname2, target)
+    }
     if is_op(58) == 1 { mut r = advance() }
     if cur_type() == 1 { mut ty = parse_type_ext() }
     if is_op(61) == 1 {
@@ -1864,8 +1875,14 @@ fn parse_extern_decl() (r: i64)
 
 fn parse_struct_decl() (r: i64)
 {
+    let sname: i64 = 0
+    let fname: i64 = 0
+    let foff: i64 = 0
     mut r = advance()
-    if cur_type() == 1 { mut r = advance() }
+    if cur_type() == 1 {
+        mut sname = cur_val()
+        mut r = advance()
+    }
     // Skip generic type parameters <T> (type erasure)
     if is_op(60) == 1 {
         mut r = advance()
@@ -1874,10 +1891,20 @@ fn parse_struct_decl() (r: i64)
         }
         if is_op(62) == 1 { mut r = advance() }
     }
+    mut foff = 0
     if is_op(123) == 1 { mut r = advance() }
     while is_op(125) == 0 {
         if cur_type() == 0 { mut r = 1 } else {
-            if cur_type() == 1 { mut r = advance() }
+            if cur_type() == 1 {
+                mut fname = cur_val()
+                mut r = advance()
+                if sname > 0 {
+                    if fname > 0 {
+                        mut r = sf_add(sname, fname, foff)
+                    }
+                }
+                mut foff = foff + 8
+            }
             if is_op(58) == 1 { mut r = advance() }
             if cur_type() == 1 { mut r = parse_type_ext() }
             if is_op(44) == 1 { mut r = advance() }
@@ -2076,6 +2103,11 @@ let g_var_name: i64 = 0
 let g_var_off: i64 = 0
 let g_var_type: i64 = 0
 let g_var_count: i64 = 0
+let g_sf_struct: i64 = 0
+let g_sf_field: i64 = 0
+let g_sf_off: i64 = 0
+let g_sf_count: i64 = 0
+let g_sf_cur_struct: i64 = 0
 let g_call_name: i64 = 0
 let g_stack_depth: i64 = 0
 let g_verify_errors: i64 = 0
@@ -3386,6 +3418,34 @@ fn is_float_node(nd: i64) (r: i64)
     }
 }
 
+fn sf_add(struct_name: i64, field_name: i64, offset: i64) (r: i64)
+{
+    __mem_store(g_sf_struct + g_sf_count * 8, struct_name)
+    __mem_store(g_sf_field + g_sf_count * 8, field_name)
+    __mem_store(g_sf_off + g_sf_count * 8, offset)
+    mut g_sf_count = g_sf_count + 1
+    mut r = 0
+}
+
+fn sf_lookup(struct_name: i64, field_name: i64) (r: i64)
+{
+    let i: i64 = 0
+    let sh: i64 = 0
+    let fh: i64 = 0
+    mut sh = str_hash(struct_name)
+    mut fh = str_hash(field_name)
+    mut i = 0
+    mut r = 0 - 1
+    while i < g_sf_count {
+        if __mem_load(g_sf_struct + i * 8) == sh {
+            if __mem_load(g_sf_field + i * 8) == fh {
+                mut r = __mem_load(g_sf_off + i * 8)
+            }
+        }
+        mut i = i + 1
+    }
+}
+
 fn glob_add(name: i64) (r: i64)
 {
     __mem_store(g_glob_name + g_glob_count * 8, name)
@@ -3900,12 +3960,23 @@ fn gen_expr_assign(a: i64, b: i64) (r: i64)
     if target_kind == 8 {
         mut r = gen_expr_index_assign(a, b)
     } else {
-        mut r = gen_expr(b)
-        mut off = var_lookup(__mem_load(g_ast_val + a * 8))
-        if off >= 0 {
-            mut r = gen_stur(0, 29, 0 - (off + 1) * 8)
+        if target_kind == 7 {
+            let fvoff: i64 = 0
+            let foff_a: i64 = 0
+            mut r = gen_expr(b)
+            mut fvoff = var_lookup(__mem_load(g_ast_val + __mem_load(g_ast_a + a * 8) * 8))
+            mut foff_a = 0
+            if fvoff >= 0 {
+                mut r = gen_stur(0, 29, 0 - (fvoff + 1) * 8 - foff_a)
+            }
         } else {
-            mut r = gen_assign_glob(__mem_load(g_ast_val + a * 8))
+            mut r = gen_expr(b)
+            mut off = var_lookup(__mem_load(g_ast_val + a * 8))
+            if off >= 0 {
+                mut r = gen_stur(0, 29, 0 - (off + 1) * 8)
+            } else {
+                mut r = gen_assign_glob(__mem_load(g_ast_val + a * 8))
+            }
         }
     }
     mut r = 0
@@ -4095,6 +4166,25 @@ fn gen_closure(param_count: i64, params: i64, body: i64) (r: i64)
     mut r = 0
 }
 
+fn gen_expr_field(field_name: i64, obj_nd: i64) (r: i64)
+{
+    let foff: i64 = 0
+    let sn: i64 = 0
+    let voff: i64 = 0
+    mut sn = __mem_load(g_ast_kind + obj_nd * 8)
+    if sn == 3 {
+        mut voff = var_lookup(__mem_load(g_ast_val + obj_nd * 8))
+        if voff >= 0 {
+            mut r = gen_ldur(0, 29, 0 - (voff + 1) * 8 - foff)
+        } else {
+            mut r = gen_expr(obj_nd)
+        }
+    } else {
+        mut r = gen_expr(obj_nd)
+    }
+    mut r = 0
+}
+
 fn gen_expr_dispatch(k: i64, v: i64, a: i64, b: i64) (r: i64)
 {
     if k == 1 {
@@ -4136,7 +4226,11 @@ fn gen_expr_dispatch(k: i64, v: i64, a: i64, b: i64) (r: i64)
                                         if k == 27 {
                                             mut r = gen_closure(v, a, b)
                                         } else {
-                                            mut r = gen_movz(0, 0)
+                                            if k == 7 {
+                                                mut r = gen_expr_field(v, a)
+                                            } else {
+                                                mut r = gen_movz(0, 0)
+                                            }
                                         }
                                     }
                                 }
@@ -7106,15 +7200,26 @@ fn gen_assign_stmt(a: i64, b: i64) (r: i64)
     if target_kind == 8 {
         mut r = gen_expr_index_assign(a, b)
     } else {
-        mut r = gen_expr(b)
-        mut off = var_lookup(__mem_load(g_ast_val + a * 8))
-        if off >= 0 {
-            mut r = gen_stur(0, 29, 0 - (off + 1) * 8)
+        if target_kind == 7 {
+            let fvoff: i64 = 0
+            let foff_a: i64 = 0
+            mut r = gen_expr(b)
+            mut fvoff = var_lookup(__mem_load(g_ast_val + __mem_load(g_ast_a + a * 8) * 8))
+            mut foff_a = 0
+            if fvoff >= 0 {
+                mut r = gen_stur(0, 29, 0 - (fvoff + 1) * 8 - foff_a)
+            }
         } else {
-            let goff: i64 = 0
-            mut goff = glob_lookup(__mem_load(g_ast_val + a * 8))
-            if goff >= 0 {
-                mut r = gen_glob_store(goff)
+            mut r = gen_expr(b)
+            mut off = var_lookup(__mem_load(g_ast_val + a * 8))
+            if off >= 0 {
+                mut r = gen_stur(0, 29, 0 - (off + 1) * 8)
+            } else {
+                let goff: i64 = 0
+                mut goff = glob_lookup(__mem_load(g_ast_val + a * 8))
+                if goff >= 0 {
+                    mut r = gen_glob_store(goff)
+                }
             }
         }
     }
@@ -9657,6 +9762,9 @@ fn init_parser1() (r: i64)
     mut g_tok_line = malloc(2097152)
     mut g_ast_kind = malloc(1048576)
     mut g_ast_val = malloc(1048576)
+    mut g_sf_struct = malloc(65536)
+    mut g_sf_field = malloc(65536)
+    mut g_sf_off = malloc(65536)
     mut g_glob_name = malloc(4096)
     mut g_glob_off = malloc(4096)
     mut g_glob_val = malloc(4096)
