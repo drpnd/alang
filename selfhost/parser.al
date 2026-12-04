@@ -3385,6 +3385,80 @@ fn is_f64_type(ty: i64) (r: i64)
     }
 }
 
+fn type_is_int(ty: i64) (r: i64)
+{
+    let b0: i64 = 0
+    let b1: i64 = 0
+    mut r = 0
+    if ty > 0 {
+        mut b0 = __byte_load(ty, 0)
+        mut b1 = __byte_load(ty, 1)
+        if b0 == 105 { mut r = 1 }
+        if b0 == 117 { mut r = 1 }
+        if b0 == 98 {
+            if b1 == 111 {
+                if __byte_load(ty, 2) == 111 {
+                    if __byte_load(ty, 3) == 108 {
+                        mut r = 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn type_width(ty: i64) (r: i64)
+{
+    let b0: i64 = 0
+    let b1: i64 = 0
+    let b2: i64 = 0
+    mut r = 8
+    if ty > 0 {
+        mut b0 = __byte_load(ty, 0)
+        mut b1 = __byte_load(ty, 1)
+        mut b2 = __byte_load(ty, 2)
+        if b0 == 98 {
+            if b1 == 111 {
+                if b2 == 111 {
+                    mut r = 1
+                }
+            }
+        }
+        if b0 == 117 {
+            if b1 == 56 { mut r = 1 }
+            if b1 == 49 {
+                if b2 == 54 { mut r = 2 }
+            }
+            if b1 == 51 {
+                if b2 == 50 { mut r = 4 }
+            }
+            if b1 == 54 {
+                if b2 == 52 { mut r = 8 }
+            }
+        }
+        if b0 == 105 {
+            if b1 == 56 { mut r = 1 }
+            if b1 == 49 {
+                if b2 == 54 { mut r = 2 }
+            }
+            if b1 == 51 {
+                if b2 == 50 { mut r = 4 }
+            }
+            if b1 == 54 {
+                if b2 == 52 { mut r = 8 }
+            }
+        }
+        if b0 == 102 {
+            if b1 == 54 {
+                if b2 == 52 { mut r = 8 }
+            }
+            if b1 == 51 {
+                if b2 == 50 { mut r = 4 }
+            }
+        }
+    }
+}
+
 fn extract_type(p: i64) (r: i64)
 {
     let pk: i64 = 0
