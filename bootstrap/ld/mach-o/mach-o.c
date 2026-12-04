@@ -248,6 +248,8 @@ struct nlist_64 {
 /*
  * General export function
  */
+static int emit_debug_line(FILE *fp, arch_code_t *code, off_t text_offset, const char *filename);
+
 static int
 _export(FILE *fp, arch_code_t *code)
 {
@@ -614,6 +616,13 @@ _export(FILE *fp, arch_code_t *code)
     nw = fwrite(strtab, 1, strtablen, fp);
     if ( nw != (ssize_t)strtablen ) {
         return -1;
+    }
+
+    /* Write DWARF .debug_line section if debug info is available */
+    if ( code->dbg_line.n > 0 ) {
+        off_t dbg_offset = symoff + code->sym.n * sizeof(struct nlist_64) + strtablen;
+        fseeko(fp, dbg_offset, SEEK_SET);
+        (void)emit_debug_line(fp, code, codepoint, "input.al");
     }
 
     return 0;
