@@ -2165,3 +2165,106 @@ fn alpm_test() (r: i64) {
     // Would invoke test runner here
     mut r = 0
 }
+
+// === Time and Date utilities ===
+
+// time_now(): get current time in seconds (Unix epoch)
+fn time_now() (r: i64) {
+    let ts = __region_alloc(16)
+    mut r = __syscall(116, ts, 0)
+    mut r = __mem_load(ts, 0)
+}
+
+// time_nano(): get current time in nanoseconds
+fn time_nano() (r: i64) {
+    let ts = __region_alloc(16)
+    mut r = __syscall(116, ts, 0)
+    let sec = __mem_load(ts, 0)
+    let nsec = __mem_load(ts, 8)
+    mut r = sec * 1000000000 + nsec
+}
+
+// sleep_ms(ms): sleep for milliseconds
+fn sleep_ms(ms: i64) (r: i64) {
+    let ts = __region_alloc(16)
+    let sec = ms / 1000
+    let nsec = (ms % 1000) * 1000000
+    __mem_store(ts, 0, sec)
+    __mem_store(ts, 8, nsec)
+    mut r = __syscall(204, ts, 0)
+}
+
+// === Process utilities ===
+
+// proc_exit(code): exit process immediately
+fn proc_exit(code: i64) (r: i64) {
+    mut r = __syscall(1, code)
+}
+
+// proc_getpid(): get current process ID
+fn proc_getpid() (r: i64) {
+    mut r = __syscall(20)
+}
+
+// proc_getppid(): get parent process ID
+fn proc_getppid() (r: i64) {
+    mut r = __syscall(39)
+}
+
+// proc_fork(): fork the process
+fn proc_fork() (r: i64) {
+    mut r = __syscall(2)
+}
+
+// proc_wait(pid): wait for child process
+fn proc_wait(pid: i64) (r: i64) {
+    let status = __region_alloc(4)
+    mut r = __syscall(7, pid, status, 0)
+}
+
+// proc_exec(path, argv): execute a program
+fn proc_exec(path: i64, argv: i64) (r: i64) {
+    mut r = __syscall(59, path, argv, 0)
+}
+
+// === Environment utilities ===
+
+// env_get(name): get environment variable (via getenv syscall)
+fn env_get(name: i64) (r: i64) {
+    // macOS: __syscall for getenv is not direct; use sysctl or read /proc
+    // Simplified: return 0 (not supported via syscall)
+    mut r = 0
+}
+
+// === Random number generation ===
+
+// random_seed: global seed for LCG
+let g_random_seed: i64 = 12345
+
+// random_next(): linear congruential generator (LCG)
+fn random_next() (r: i64) {
+    mut g_random_seed = g_random_seed * 6364136223846793005 + 1442695040888963407
+    mut r = g_random_seed
+}
+
+// random_range(min, max): random integer in [min, max)
+fn random_range(min_val: i64, max_val: i64) (r: i64) {
+    let val = random_next()
+    let range = max_val - min_val
+    if range <= 0 {
+        mut r = min_val
+    } else {
+        let v = val % range
+        if v < 0 {
+            mut r = min_val + (0 - v)
+        } else {
+            mut r = min_val + v
+        }
+    }
+}
+
+// random_seed(seed): set the random seed
+fn random_seed(seed: i64) (r: i64) {
+    mut g_random_seed = seed
+    mut r = 0
+}
