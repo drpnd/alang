@@ -2870,3 +2870,100 @@ fn url_parse_path(url: i64, start: i64, buf: i64) (r: i64) {
     __byte_store(buf, pos, 0)
     mut r = pos
 }
+
+// === Error handling utilities ===
+
+// Result type: 0 = success, negative = error code
+fn result_ok(val: i64) (r: i64) {
+    mut r = val
+}
+
+fn result_err(code: i64) (r: i64) {
+    mut r = 0 - code
+}
+
+fn result_is_ok(val: i64) (r: i64) {
+    mut r = 0
+    if val >= 0 {
+        mut r = 1
+    }
+}
+
+fn result_is_err(val: i64) (r: i64) {
+    mut r = 0
+    if val < 0 {
+        mut r = 1
+    }
+}
+
+fn result_unwrap(val: i64) (r: i64) {
+    if val < 0 {
+        mut r = 0
+    } else {
+        mut r = val
+    }
+}
+
+fn result_unwrap_or(val: i64, default: i64) (r: i64) {
+    if val < 0 {
+        mut r = default
+    } else {
+        mut r = val
+    }
+}
+
+// === Assertion utilities ===
+
+fn assert_eq(actual: i64, expected: i64) (r: i64) {
+    if actual != expected {
+        puts("ASSERT FAIL: values not equal")
+        mut r = 1
+    } else {
+        mut r = 0
+    }
+}
+
+fn assert_ne(actual: i64, expected: i64) (r: i64) {
+    if actual == expected {
+        puts("ASSERT FAIL: values equal")
+        mut r = 1
+    } else {
+        mut r = 0
+    }
+}
+
+fn assert_gt(a: i64, b: i64) (r: i64) {
+    if a <= b {
+        puts("ASSERT FAIL: a <= b")
+        mut r = 1
+    } else {
+        mut r = 0
+    }
+}
+
+fn assert_lt(a: i64, b: i64) (r: i64) {
+    if a >= b {
+        puts("ASSERT FAIL: a >= b")
+        mut r = 1
+    } else {
+        mut r = 0
+    }
+}
+
+fn assert_true(val: i64) (r: i64) {
+    if val == 0 {
+        puts("ASSERT FAIL: expected true")
+        mut r = 1
+    } else {
+        mut r = 0
+    }
+}
+
+fn assert_false(val: i64) (r: i64) {
+    if val != 0 {
+        puts("ASSERT FAIL: expected false")
+        mut r = 1
+    } else {
+        mut r = 0
+    }
+}
