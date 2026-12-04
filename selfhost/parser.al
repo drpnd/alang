@@ -3594,6 +3594,22 @@ fn sf_lookup(struct_name: i64, field_name: i64) (r: i64)
     }
 }
 
+fn sf_lookup_by_field(field_name: i64) (r: i64)
+{
+    let i: i64 = 0
+    let fh: i64 = 0
+    mut fh = str_hash(field_name)
+    mut r = 0
+    mut i = 0
+    while i < g_sf_count {
+        if __mem_load(g_sf_field + i * 8) == fh {
+            mut r = __mem_load(g_sf_off + i * 8)
+            mut i = g_sf_count
+        }
+        mut i = i + 1
+    }
+}
+
 fn glob_add(name: i64) (r: i64)
 {
     let h: i64 = 0
@@ -4130,7 +4146,7 @@ fn gen_expr_assign(a: i64, b: i64) (r: i64)
             let foff_a: i64 = 0
             mut r = gen_expr(b)
             mut fvoff = var_lookup(__mem_load(g_ast_val + __mem_load(g_ast_a + a * 8) * 8))
-            mut foff_a = 0
+            mut foff_a = sf_lookup_by_field(__mem_load(g_ast_val + a * 8))
             if fvoff >= 0 {
                 mut r = gen_stur(0, 29, 0 - (fvoff + 1) * 8 - foff_a)
             }
@@ -4450,6 +4466,7 @@ fn gen_expr_field(field_name: i64, obj_nd: i64) (r: i64)
     let foff: i64 = 0
     let sn: i64 = 0
     let voff: i64 = 0
+    mut foff = sf_lookup_by_field(field_name)
     mut sn = __mem_load(g_ast_kind + obj_nd * 8)
     if sn == 3 {
         mut voff = var_lookup(__mem_load(g_ast_val + obj_nd * 8))
@@ -7522,7 +7539,7 @@ fn gen_assign_stmt(a: i64, b: i64) (r: i64)
             let foff_a: i64 = 0
             mut r = gen_expr(b)
             mut fvoff = var_lookup(__mem_load(g_ast_val + __mem_load(g_ast_a + a * 8) * 8))
-            mut foff_a = 0
+            mut foff_a = sf_lookup_by_field(__mem_load(g_ast_val + a * 8))
             if fvoff >= 0 {
                 mut r = gen_stur(0, 29, 0 - (fvoff + 1) * 8 - foff_a)
             }
