@@ -10226,6 +10226,7 @@ fn type_check_pass(func_list: i64) (r: i64)
 fn check_block_types(nd: i64, fname: i64) (r: i64)
 {
     let s: i64 = 0
+    let after_return: i64 = 0
     mut s = nd
     while s > 0 {
         let k: i64 = 0
@@ -10234,10 +10235,20 @@ fn check_block_types(nd: i64, fname: i64) (r: i64)
             let stmt: i64 = 0
             mut stmt = __mem_load(g_ast_a + s * 8)
             if stmt > 0 {
+                if after_return == 1 {
+                    puts("TYPE WARN: unreachable code after return")
+                    mut after_return = 0
+                }
                 mut r = check_stmt_types(stmt, fname)
+                if r == 1 {
+                    mut after_return = 1
+                }
             }
             mut s = __mem_load(g_ast_b + s * 8)
         } else {
+            if after_return == 1 {
+                puts("TYPE WARN: unreachable code after return")
+            }
             mut r = check_stmt_types(s, fname)
             mut s = 0
         }
@@ -10259,6 +10270,9 @@ fn check_stmt_types(nd: i64, fname: i64) (r: i64)
                 puts("TYPE WARN: null type in let")
             }
         }
+    }
+    if k == 14 {
+        mut r = 1
     }
     mut r = 0
 }
