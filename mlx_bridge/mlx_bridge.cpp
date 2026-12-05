@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <dirent.h>
 #include <termios.h>
+#include <signal.h>
 
 namespace mx = mlx::core;
 
@@ -756,6 +757,23 @@ int mlx_detokenize(int token_id) {
 static struct termios g_saved_termios;
 static int g_termios_saved = 0;
 
+// Restore terminal to sane state (called on exit, crash, or signal)
+static void mlx_terminal_cleanup() {
+    if (g_termios_saved) {
+        tcsetattr(STDIN_FILENO, TCSANOW, &g_saved_termios);
+        g_termios_saved = 0;
+    }
+    // Also run 'stty sane' as a fallback to fix any other terminal issues
+    system("stty sane 2>/dev/null");
+}
+
+// Signal handler: restore terminal then re-raise the signal
+static void mlx_signal_handler(int sig) {
+    mlx_terminal_cleanup();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
 void mlx_disable_echo() {
     if (g_termios_saved) return;
     if (tcgetattr(STDIN_FILENO, &g_saved_termios) != 0) return;
@@ -763,6 +781,18 @@ void mlx_disable_echo() {
     struct termios modified = g_saved_termios;
     modified.c_lflag &= ~ECHO;
     tcsetattr(STDIN_FILENO, TCSANOW, &modified);
+    // Register cleanup handlers (only once)
+    static int handlers_registered = 0;
+    if (!handlers_registered) {
+        atexit(mlx_terminal_cleanup);
+        signal(SIGINT, mlx_signal_handler);
+        signal(SIGTERM, mlx_signal_handler);
+        signal(SIGHUP, mlx_signal_handler);
+        signal(SIGQUIT, mlx_signal_handler);
+        signal(SIGABRT, mlx_signal_handler);
+        signal(SIGSEGV, mlx_signal_handler);
+        handlers_registered = 1;
+    }
 }
 
 void mlx_restore_echo() {
