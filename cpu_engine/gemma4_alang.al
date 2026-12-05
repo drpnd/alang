@@ -95,15 +95,11 @@ fn compute_ple(x: i64, token_id: i64, h: i64, nl: i64, ple_d: i64, eps: i64) (r:
 }
 
 // === Single layer computation (split out to reduce function size) ===
-fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input: i64, ple_d: i64, eps: i64) (r: i64) {
+fn compute_attention(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, eps: i64) (r: i64) {
     let hd: i64 = 0
     mut hd = __cpu_get_layer_head_dim(li)
     let ltype: i64 = 0
     mut ltype = __cpu_get_layer_type(li)
-    let inter: i64 = 0
-    mut inter = __cpu_get_layer_inter_size(li)
-    let lscalar: i64 = 0
-    mut lscalar = __cpu_get_layer_scalar(li)
     let rope_theta: i64 = 0
     let p_rot: i64 = 0
     if ltype == 0 {
@@ -114,7 +110,6 @@ fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input
         mut p_rot = __cpu_float_p_rot_slide()
     }
 
-    // --- Attention ---
     let residual: i64 = 0
     mut residual = __cpu_copy_f32(x, h)
     let ln_ptr: i64 = 0
@@ -122,13 +117,11 @@ fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input
     let normed: i64 = 0
     mut normed = __cpu_rmsnorm_f32(x, ln_ptr, h, eps)
 
-    // Q = normed @ q_proj^T
     let q_w: i64 = 0
     mut q_w = __cpu_get_layer_w_ptr(li, 5)
     let q_buf: i64 = 0
     mut q_buf = __cpu_mm_t(normed, q_w, h, nh * hd)
 
-    // Q norm per head
     let q_norm_w: i64 = 0
     mut q_norm_w = __cpu_get_layer_w_ptr(li, 9)
     let qi: i64 = 0
@@ -146,7 +139,6 @@ fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input
     }
     __cpu_rope_f32(q_buf, nh, hd, pos, rope_theta, p_rot)
 
-    // K, V
     let k_w: i64 = 0
     mut k_w = __cpu_get_layer_w_ptr(li, 6)
     let k_buf: i64 = 0
@@ -156,7 +148,6 @@ fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input
     let v_buf: i64 = 0
     mut v_buf = __cpu_mm_t(normed, v_w, h, nkv * hd)
 
-    // K norm
     let k_norm_w: i64 = 0
     mut k_norm_w = __cpu_get_layer_w_ptr(li, 10)
     let ki: i64 = 0
@@ -206,8 +197,8 @@ fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input
         let pi: i64 = 0
         mut pi = 0
         while pi < kv_len {
-            let s: f64 = 0.0
-            mut s = 0.0
+            let s: i64 = 0
+            mut s = 0
             let di: i64 = 0
             mut di = 0
             while di < hd {
@@ -221,8 +212,8 @@ fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input
         let di: i64 = 0
         mut di = 0
         while di < hd {
-            let s: f64 = 0.0
-            mut s = 0.0
+            let s: i64 = 0
+            mut s = 0
             let pi: i64 = 0
             mut pi = 0
             while pi < kv_len {
@@ -246,9 +237,12 @@ fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input
     mut normed_o = __cpu_rmsnorm_f32(o_out, post_attn_ln, h, eps)
     let x_new: i64 = 0
     mut x_new = __cpu_add_f32(residual, normed_o, h)
-    mut x = x_new
+    mut r = x_new
+}
 
-    // --- MLP ---
+fn compute_mlp(x: i64, li: i64, h: i64, eps: i64) (r: i64) {
+    let inter: i64 = 0
+    mut inter = __cpu_get_layer_inter_size(li)
     let mlp_res: i64 = 0
     mut mlp_res = __cpu_copy_f32(x, h)
     let pre_ff_ln: i64 = 0
@@ -277,9 +271,10 @@ fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input
     mut normed_mlp = __cpu_rmsnorm_f32(mlp_out, post_ff_ln, h, eps)
     let x_mlp: i64 = 0
     mut x_mlp = __cpu_add_f32(mlp_res, normed_mlp, h)
-    mut x = x_mlp
+    mut r = x_mlp
+}
 
-    // --- PLE ---
+fn compute_ple_layer(x: i64, li: i64, h: i64, ple_input: i64, ple_d: i64, eps: i64) (r: i64) {
     let ple_res: i64 = 0
     mut ple_res = __cpu_copy_f32(x, h)
     let ple_in: i64 = 0
@@ -302,10 +297,20 @@ fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input
     mut normed_ple = __cpu_rmsnorm_f32(ple_proj_out, post_ple_ln, h, eps)
     let x_ple: i64 = 0
     mut x_ple = __cpu_add_f32(ple_res, normed_ple, h)
-    mut x = x_ple
-    __cpu_scale_arr(x, lscalar, h)
+    let lscalar: i64 = 0
+    mut lscalar = __cpu_get_layer_scalar(li)
+    __cpu_scale_arr(x_ple, lscalar, h)
+    mut r = x_ple
+}
 
-    mut r = x
+fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input: i64, ple_d: i64, eps: i64) (r: i64) {
+    let x_attn: i64 = 0
+    mut x_attn = compute_attention(x, li, pos, h, nh, nkv, eps)
+    let x_mlp: i64 = 0
+    mut x_mlp = compute_mlp(x_attn, li, h, eps)
+    let x_ple: i64 = 0
+    mut x_ple = compute_ple_layer(x_mlp, li, h, ple_input, ple_d, eps)
+    mut r = x_ple
 }
 
 // === Forward pass ===
