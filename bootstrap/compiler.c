@@ -221,6 +221,7 @@ static ir_operand_t _op_reg(ir_reg_t reg);
 static ir_operand_t _op_imm_i32(int32_t val);
 static ir_operand_t _op_imm_i64(int64_t val);
 static ir_operand_t _op_imm_f64(double val);
+static ir_operand_t _op_imm_f32(float val);
 static ir_operand_t _op_imm_bool(bool val);
 static ir_operand_t _op_imm_str(const char *str);
 static ir_operand_t _op_label(const char *label);
@@ -600,6 +601,17 @@ _op_imm_f64(double val)
 }
 
 static ir_operand_t
+_op_imm_f32(float val)
+{
+    ir_operand_t op;
+    memset(&op, 0, sizeof(op));
+    op.type = IR_OPERAND_IMM;
+    ir_imm_init(&op.u.imm, IR_IMM_F32);
+    op.u.imm.u.f32 = val;
+    return op;
+}
+
+static ir_operand_t
 _op_imm_bool(bool val)
 {
     ir_operand_t op;
@@ -696,6 +708,14 @@ _compile_literal(dfir_compiler_t *c, literal_t *lit)
         if (lit->u.n) val = strtod(lit->u.n, NULL);
         result = _ssa(c, IR_REG_F64);
         op = _op_imm_f64(val);
+        _emit(c, IR_OPCODE_CONST, &result, 1, &op);
+        break;
+    }
+    case LIT_F32: {
+        float val = 0.0f;
+        if (lit->u.n) val = strtof(lit->u.n, NULL);
+        result = _ssa(c, IR_REG_F32);
+        op = _op_imm_f32(val);
         _emit(c, IR_OPCODE_CONST, &result, 1, &op);
         break;
     }
@@ -1618,6 +1638,636 @@ _expr(dfir_compiler_t *c, expr_t *e)
             ir_reg_t result = _ssa(c, IR_REG_I64);
             _emit(c, IR_OPCODE_CALL, &result, 1, ops);
             return result;
+        }
+
+
+        /* === CPU builtins for alang forward pass === */
+
+        /* __cpu_get_hidden() -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_hidden") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_hidden");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_num_layers() -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_num_layers") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_num_layers");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_num_heads() -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_num_heads") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_num_heads");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_kv_heads() -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_kv_heads") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_kv_heads");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_vocab_size() -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_vocab_size") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_vocab_size");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_ple_dim() -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_ple_dim") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_ple_dim");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_rms_eps() -> f64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_rms_eps") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_rms_eps");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_logit_softcapping() -> f64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_logit_softcapping") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_logit_softcapping");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_embed_scale() -> f64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_embed_scale") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_embed_scale");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_ple_input_scale() -> f64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_ple_input_scale") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_ple_input_scale");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_ple_proj_scale() -> f64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_ple_proj_scale") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_ple_proj_scale");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_embed_ptr() -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_get_embed_ptr") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_embed_ptr");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_ple_embed_ptr() -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_get_ple_embed_ptr") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_ple_embed_ptr");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_ple_proj_ptr() -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_get_ple_proj_ptr") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_ple_proj_ptr");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_ple_norm_ptr() -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_get_ple_norm_ptr") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_ple_norm_ptr");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_norm_ptr() -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_get_norm_ptr") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_norm_ptr");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_lm_head_ptr() -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_get_lm_head_ptr") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("cpu_get_lm_head_ptr");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+        /* __cpu_get_layer_w_ptr(layer_idx, w_type) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_get_layer_w_ptr") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_get_layer_w_ptr");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_get_layer_scalar(layer_idx) -> f64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_layer_scalar") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 1) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_get_layer_scalar");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_get_layer_head_dim(layer_idx) -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_layer_head_dim") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 1) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_get_layer_head_dim");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_get_layer_type(layer_idx) -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_layer_type") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 1) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_get_layer_type");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_get_layer_inter_size(layer_idx) -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_layer_inter_size") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 1) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_get_layer_inter_size");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_get_layer_kv_shared(layer_idx) -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_layer_kv_shared") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 1) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_get_layer_kv_shared");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_get_layer_store_full_kv(layer_idx) -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_get_layer_store_full_kv") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 1) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_get_layer_store_full_kv");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_mm_t(a_ptr, b_ptr, k, n) -> ptr (matmul with transposed B) */
+        if (call->callee && strcmp(call->callee, "__cpu_mm_t") == 0) {
+            ir_operand_t ops[5];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 4) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_mm_t");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_rmsnorm_f32(x_ptr, w_ptr, n, eps) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_rmsnorm_f32") == 0) {
+            ir_operand_t ops[5];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 4) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_rmsnorm_f32");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_gelu_f32(x_ptr, n) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_gelu_f32") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_gelu_f32");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_softmax_f32(x_ptr, n) -> ptr (in-place, returns same ptr) */
+        if (call->callee && strcmp(call->callee, "__cpu_softmax_f32") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_softmax_f32");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_argmax_f32(x_ptr, n) -> i64 */
+        if (call->callee && strcmp(call->callee, "__cpu_argmax_f32") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_argmax_f32");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_rope_f32(q_ptr, nh, hd, pos, theta, partial) -> void */
+        if (call->callee && strcmp(call->callee, "__cpu_rope_f32") == 0) {
+            ir_operand_t ops[7];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 6) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_rope_f32");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_to_bf16(val_f64) -> f64 */
+        if (call->callee && strcmp(call->callee, "__cpu_to_bf16") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 1) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_to_bf16");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_scale_arr(x_ptr, scale_f64, n) -> void */
+        if (call->callee && strcmp(call->callee, "__cpu_scale_arr") == 0) {
+            ir_operand_t ops[4];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 3) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_scale_arr");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_mul_f32(a_ptr, b_ptr, n) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_mul_f32") == 0) {
+            ir_operand_t ops[4];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 3) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_mul_f32");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_add_f32(a_ptr, b_ptr, n) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_add_f32") == 0) {
+            ir_operand_t ops[4];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 3) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_add_f32");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_tanh_f32(x_ptr, n) -> ptr (in-place) */
+        if (call->callee && strcmp(call->callee, "__cpu_tanh_f32") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_tanh_f32");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_copy_f32(src_ptr, n) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_copy_f32") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_copy_f32");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_load_embedding(embed_ptr, token_id, h) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_load_embedding") == 0) {
+            ir_operand_t ops[4];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 3) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_load_embedding");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+
+
+        /* String helper builtins - return pointer to static C string */
+        /* __cpu_str_title() -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_str_title") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_title");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_loading") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_loading");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_ok") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_ok");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_prompt_tokens") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_prompt_tokens");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_output") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_output");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_done") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_done");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_you") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_you");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_gemma") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_gemma");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_quit") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_quit");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_exit") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_exit");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_clear") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_clear");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_bye") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_bye");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_chat") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_chat");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_banner1") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_banner1");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_banner2") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_banner2");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_tok_s") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_tok_s");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_sp") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_sp");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_bracket_open") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_bracket_open");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_bracket_close") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_bracket_close");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_nl") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_nl");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_str_space") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_str_space");
+            ir_reg_t r = _ssa(c, IR_REG_PTR); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+
+
+        /* Float constant helpers (return bit-cast i64) */
+        if (call->callee && strcmp(call->callee, "__cpu_float_rope_theta_full") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_float_rope_theta_full");
+            ir_reg_t r = _ssa(c, IR_REG_I64); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_float_rope_theta_slide") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_float_rope_theta_slide");
+            ir_reg_t r = _ssa(c, IR_REG_I64); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_float_p_rot_full") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_float_p_rot_full");
+            ir_reg_t r = _ssa(c, IR_REG_I64); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_float_p_rot_slide") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_float_p_rot_slide");
+            ir_reg_t r = _ssa(c, IR_REG_I64); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_inv_softcap") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 1) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_inv_softcap");
+            ir_reg_t r = _ssa(c, IR_REG_I64); _emit(c, IR_OPCODE_CALL, &r, nargs + 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_float_one") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_float_one");
+            ir_reg_t r = _ssa(c, IR_REG_I64); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
+        }
+        if (call->callee && strcmp(call->callee, "__cpu_float_zero") == 0) {
+            ir_operand_t ops[1]; ops[0] = _op_imm_str("cpu_float_zero");
+            ir_reg_t r = _ssa(c, IR_REG_I64); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
         }
 
         /* Builtin: __fopen(path, mode) — open file via libc */

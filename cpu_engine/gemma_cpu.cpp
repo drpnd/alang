@@ -424,9 +424,6 @@ void parse_config(Model* m, const char* resolved_path) {
     m->ple_proj_scale = powf((float)m->hidden_size, -0.5f);
     m->ple_input_scale = powf(2.0f, -0.5f);
 
-    fprintf(stderr, "Config: hidden=%d, layers=%d, heads=%d, kv_heads=%d, inter=%d, ple_dim=%d, kv_shared=%d, cycle=%d\n",
-        m->hidden_size, m->num_layers, m->num_heads, m->num_kv_heads,
-        m->intermediate_size, m->ple_dim, m->num_kv_shared, m->layers_per_cycle);
 
     free(cbuf);
 }
@@ -1067,5 +1064,272 @@ long mlx_read_line(char* buf, long maxlen) {
         }
     }
 }
+
+
+// ============================================================
+// Accessor functions for alang forward pass
+// ============================================================
+
+// Model config accessors
+int cpu_get_hidden() { return g_model ? g_model->hidden_size : 0; }
+int cpu_get_num_layers() { return g_model ? g_model->num_layers : 0; }
+int cpu_get_num_heads() { return g_model ? g_model->num_heads : 0; }
+int cpu_get_kv_heads() { return g_model ? g_model->num_kv_heads : 0; }
+int cpu_get_vocab_size() { return g_model ? g_model->vocab_size : 0; }
+int cpu_get_ple_dim() { return g_model ? g_model->ple_dim : 0; }
+int cpu_get_num_kv_shared() { return g_model ? g_model->num_kv_shared : 0; }
+int cpu_get_layers_per_cycle() { return g_model ? g_model->layers_per_cycle : 0; }
+long cpu_get_rms_eps() { float v = g_model ? g_model->rms_eps : 0.0f; long r; memcpy(&r, &v, 4); return r; }
+long cpu_get_logit_softcapping() { float v = g_model ? g_model->logit_softcapping : 0.0f; long r; memcpy(&r, &v, 4); return r; }
+long cpu_get_embed_scale() { float v = g_model ? g_model->embed_scale : 0.0f; long r; memcpy(&r, &v, 4); return r; }
+long cpu_get_ple_input_scale() { float v = g_model ? g_model->ple_input_scale : 0.0f; long r; memcpy(&r, &v, 4); return r; }
+long cpu_get_ple_proj_scale() { float v = g_model ? g_model->ple_proj_scale : 0.0f; long r; memcpy(&r, &v, 4); return r; }
+
+// Weight pointer accessors
+long cpu_get_embed_ptr() { return g_model ? (long)g_model->embed_tokens.data.data() : 0; }
+long cpu_get_ple_embed_ptr() { return g_model ? (long)g_model->embed_ple.data.data() : 0; }
+long cpu_get_ple_proj_ptr() { return g_model ? (long)g_model->ple_proj.data.data() : 0; }
+long cpu_get_ple_norm_ptr() { return g_model ? (long)g_model->ple_norm.data.data() : 0; }
+long cpu_get_norm_ptr() { return g_model ? (long)g_model->norm.data.data() : 0; }
+long cpu_get_lm_head_ptr() { return g_model ? (long)g_model->lm_head.data.data() : 0; }
+
+// Layer weight pointer accessor
+// w_type: 0=input_ln, 1=post_attn_ln, 2=pre_ff_ln, 3=post_ff_ln, 4=post_ple_ln,
+//         5=q_proj, 6=k_proj, 7=v_proj, 8=o_proj, 9=q_norm, 10=k_norm,
+//         11=gate, 12=up, 13=down, 14=ple_gate, 15=ple_proj_layer
+long cpu_get_layer_w_ptr(int layer_idx, int w_type) {
+    if (!g_model || layer_idx < 0 || layer_idx >= (int)g_model->layers.size()) return 0;
+    auto& lw = g_model->layers[layer_idx];
+    float* p = nullptr;
+    switch (w_type) {
+        case 0: p = lw.input_ln.data.data(); break;
+        case 1: p = lw.post_attn_ln.data.data(); break;
+        case 2: p = lw.pre_ff_ln.data.data(); break;
+        case 3: p = lw.post_ff_ln.data.data(); break;
+        case 4: p = lw.post_ple_ln.data.data(); break;
+        case 5: p = lw.q_proj.data.data(); break;
+        case 6: p = lw.k_proj.data.data(); break;
+        case 7: p = lw.v_proj.data.data(); break;
+        case 8: p = lw.o_proj.data.data(); break;
+        case 9: p = lw.q_norm.data.data(); break;
+        case 10: p = lw.k_norm.data.data(); break;
+        case 11: p = lw.gate.data.data(); break;
+        case 12: p = lw.up.data.data(); break;
+        case 13: p = lw.down.data.data(); break;
+        case 14: p = lw.ple_gate.data.data(); break;
+        case 15: p = lw.ple_proj_layer.data.data(); break;
+    }
+    return (long)p;
+}
+
+long cpu_get_layer_scalar(int layer_idx) {
+    if (!g_model || layer_idx < 0 || layer_idx >= (int)g_model->layers.size()) return 0;
+    float v = g_model->layers[layer_idx].layer_scalar;
+    long r; memcpy(&r, &v, 4); return r;
+}
+
+int cpu_get_layer_head_dim(int layer_idx) {
+    if (!g_model || layer_idx < 0 || layer_idx >= (int)g_model->layers.size()) return 0;
+    return g_model->layers[layer_idx].head_dim;
+}
+
+// Returns 0 for full_attention, 1 for sliding_attention
+int cpu_get_layer_type(int layer_idx) {
+    if (!g_model || layer_idx < 0 || layer_idx >= (int)g_model->layers.size()) return 0;
+    return (g_model->layers[layer_idx].layer_type == "full_attention") ? 0 : 1;
+}
+
+int cpu_get_layer_inter_size(int layer_idx) {
+    if (!g_model || layer_idx < 0 || layer_idx >= (int)g_model->layers.size()) return 0;
+    return g_model->layers[layer_idx].gate.rows();
+}
+
+int cpu_get_layer_kv_shared(int layer_idx) {
+    if (!g_model || layer_idx < 0 || layer_idx >= (int)g_model->layers.size()) return 0;
+    return g_model->layers[layer_idx].is_kv_shared ? 1 : 0;
+}
+
+int cpu_get_layer_store_full_kv(int layer_idx) {
+    if (!g_model || layer_idx < 0 || layer_idx >= (int)g_model->layers.size()) return 0;
+    return g_model->layers[layer_idx].store_full_kv ? 1 : 0;
+}
+
+// f32 math helpers (allocate and return pointer, matching mlx_* API)
+
+// matmul_transpose_b: C[1,n] = A[1,k] @ B^T[n,k]
+// Both A and B are f32 arrays. Returns newly allocated f32 output of size n.
+long cpu_mm_t(float* a, float* b, int k, int n) {
+    float* out = (float*)malloc(n * sizeof(float));
+    for (int j = 0; j < n; j++) {
+        float s = 0.0f;
+        for (int l = 0; l < k; l++) s += a[l] * b[j * k + l];
+        out[j] = s;
+    }
+    return (long)out;
+}
+
+// rmsnorm: out[n] = x * rsqrt(mean(x^2)+eps) * w. Returns newly allocated f32 output.
+long cpu_rmsnorm_f32(float* x, float* w, int n, long eps_i) {
+    float eps;
+    memcpy(&eps, &eps_i, 4);
+    float* out = (float*)malloc(n * sizeof(float));
+    float ms = 0.0f;
+    for (int i = 0; i < n; i++) ms += x[i] * x[i];
+    float scale = 1.0f / sqrtf(ms / n + eps);
+    for (int i = 0; i < n; i++) out[i] = x[i] * scale * w[i];
+    return (long)out;
+}
+
+// gelu: out[n] = gelu(x[n]). Returns newly allocated f32 output.
+long cpu_gelu_f32(float* x, int n) {
+    float* out = (float*)malloc(n * sizeof(float));
+    for (int i = 0; i < n; i++) {
+        float v = x[i];
+        float inner = 0.7978845808f * (v + 0.044715f * v * v * v);
+        out[i] = 0.5f * v * (1.0f + tanhf(inner));
+    }
+    return (long)out;
+}
+
+// softmax in-place. Returns the same pointer.
+long cpu_softmax_f32(float* x, int n) {
+    float mx = x[0];
+    for (int i = 1; i < n; i++) if (x[i] > mx) mx = x[i];
+    float s = 0.0f;
+    for (int i = 0; i < n; i++) { x[i] = expf(x[i] - mx); s += x[i]; }
+    for (int i = 0; i < n; i++) x[i] /= s;
+    return (long)x;
+}
+
+// argmax
+int cpu_argmax_f32(float* x, int n) {
+    int best = 0;
+    for (int i = 1; i < n; i++) if (x[i] > x[best]) best = i;
+    return best;
+}
+
+// RoPE (split-half)
+void cpu_rope_f32(float* q, int nh, int hd, int pos, long theta_i, long partial_i) {
+    float theta, partial;
+    memcpy(&theta, &theta_i, 4);
+    memcpy(&partial, &partial_i, 4);
+    int rot_dim = (int)(hd * partial);
+    if (rot_dim % 2) rot_dim--;
+    int half = rot_dim / 2;
+    if (!half) return;
+    for (int h = 0; h < nh; h++) {
+        float* qh = q + h * hd;
+        for (int i = 0; i < half; i++) {
+            float freq = 1.0f / powf(theta, (float)i / (float)half);
+            float angle = (float)pos * freq;
+            float c = cosf(angle), s = sinf(angle);
+            float q1 = qh[i], q2 = qh[half + i];
+            qh[i] = q1 * c - q2 * s;
+            qh[half + i] = q1 * s + q2 * c;
+        }
+    }
+}
+
+// Truncate f32 to bf16 precision (returns as f32)
+long cpu_to_bf16(long f_bits) {
+    float f;
+    memcpy(&f, &f_bits, 4);
+    uint32_t bits;
+    memcpy(&bits, &f, 4);
+    bits = bits & 0xFFFF0000;
+    memcpy(&f, &bits, 4);
+    long ret;
+    memcpy(&ret, &f, 4);
+    return ret;
+}
+
+// Scale array: x[i] *= s
+void cpu_scale_arr(float* x, long s_i, int n) {
+    float s;
+    memcpy(&s, &s_i, 4);
+    for (int i = 0; i < n; i++) x[i] *= s;
+}
+
+// Element-wise multiply: out[i] = a[i] * b[i]. Returns newly allocated.
+long cpu_mul_f32(float* a, float* b, int n) {
+    float* out = (float*)malloc(n * sizeof(float));
+    for (int i = 0; i < n; i++) out[i] = a[i] * b[i];
+    return (long)out;
+}
+
+// Element-wise add: out[i] = a[i] + b[i]. Returns newly allocated.
+long cpu_add_f32(float* a, float* b, int n) {
+    float* out = (float*)malloc(n * sizeof(float));
+    for (int i = 0; i < n; i++) out[i] = a[i] + b[i];
+    return (long)out;
+}
+
+// Tanh in-place
+long cpu_tanh_f32(float* x, int n) {
+    for (int i = 0; i < n; i++) x[i] = tanhf(x[i]);
+    return (long)x;
+}
+
+// Copy f32 array
+long cpu_copy_f32(float* src, int n) {
+    float* out = (float*)malloc(n * sizeof(float));
+    memcpy(out, src, n * sizeof(float));
+    return (long)out;
+}
+
+// Get f32 from weight array at index (for embedding lookup)
+float cpu_get_f32(float* arr, int idx) {
+    return arr[idx];
+}
+
+// Store f32 value to f32 array
+void cpu_set_f32(float* arr, int idx, float val) {
+    arr[idx] = val;
+}
+
+// Load embedding: copy h floats from embed_tokens[token_id * h]
+long cpu_load_embedding(float* embed_table, int token_id, int h) {
+    float* out = (float*)malloc(h * sizeof(float));
+    memcpy(out, &embed_table[token_id * h], h * sizeof(float));
+    return (long)out;
+}
+
+
+// String helpers for alang (avoids byte-by-byte string building)
+long cpu_str_title() { return (long)"Gemma-4-E2B Inference (alang CPU engine)\n"; }
+long cpu_str_loading() { return (long)"Loading model... "; }
+long cpu_str_ok() { return (long)"OK\n"; }
+long cpu_str_prompt_tokens() { return (long)"Prompt tokens: "; }
+long cpu_str_output() { return (long)"Output:\n"; }
+long cpu_str_done() { return (long)"Done.\n"; }
+long cpu_str_you() { return (long)"You> "; }
+long cpu_str_gemma() { return (long)"Gemma> "; }
+long cpu_str_quit() { return (long)"quit"; }
+long cpu_str_exit() { return (long)"exit"; }
+long cpu_str_clear() { return (long)"clear"; }
+long cpu_str_bye() { return (long)"Bye!\n"; }
+long cpu_str_chat() { return (long)"--chat"; }
+long cpu_str_banner1() { return (long)"\n=========="; }
+long cpu_str_banner2() { return (long)"  Gemma-4 Interactive Chat (alang CPU engine)"; }
+long cpu_str_tok_s() { return (long)" tok/s]"; }
+long cpu_str_sp() { return (long)" tok, "; }
+long cpu_str_bracket_open() { return (long)"["; }
+long cpu_str_bracket_close() { return (long)"]"; }
+long cpu_str_nl() { return (long)"\n"; }
+long cpu_str_space() { return (long)" "; }
+
+
+// Float constants as bit-cast long
+long cpu_float_rope_theta_full() { float v = 1000000.0f; long r; memcpy(&r, &v, 4); return r; }
+long cpu_float_rope_theta_slide() { float v = 10000.0f; long r; memcpy(&r, &v, 4); return r; }
+long cpu_float_p_rot_full() { float v = 0.25f; long r; memcpy(&r, &v, 4); return r; }
+long cpu_float_p_rot_slide() { float v = 1.0f; long r; memcpy(&r, &v, 4); return r; }
+long cpu_inv_softcap(long softcap_bits) {
+    float softcap; memcpy(&softcap, &softcap_bits, 4);
+    float inv = 1.0f / softcap;
+    long r; memcpy(&r, &inv, 4); return r;
+}
+long cpu_float_one() { float v = 1.0f; long r; memcpy(&r, &v, 4); return r; }
+long cpu_float_zero() { float v = 0.0f; long r; memcpy(&r, &v, 4); return r; }
 
 } // extern "C"

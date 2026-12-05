@@ -41,14 +41,7 @@ void yyerror(YYLTYPE *yylloc, yyscan_t scanner, const char *str);
 
 %}
 
-%code requires {
-#include "syntax.h"
-/* Type list for enum tuple variants */
-struct type_list_val {
-    type_t **types;
-    size_t count;
-};
-}
+
 
 %union {
     st_t *file;
@@ -81,7 +74,7 @@ struct type_list_val {
     stmt_list_t *stmts;
 }
 
-%token <numval>         TOK_LIT_FLOAT
+%token <numval>         TOK_LIT_FLOAT TOK_LIT_F32
 %token <numval>         TOK_LIT_HEXINT TOK_LIT_DECINT TOK_LIT_BININT
 %token <idval>          TOK_ID
 %token <strval>         TOK_LIT_STR
@@ -134,7 +127,7 @@ struct type_list_val {
 %type <args> args funcargs retvals retval_named_list
 %type <arg> arg retval_named
 %type <directive> directive struct_def enum_def type_alias
-%type <decl_list> decl_list field_list
+%type <decl_list> field_list
 %type <decl> field
 %type <enum_elem> enum_variant_list enum_variant
 %type <type> primitive_type type reference_type
@@ -184,7 +177,7 @@ struct type_list_val {
 
 %nonassoc ELSENOP RETNOP
 
-%define api.pure
+%pure_parser
 %locations
 
 %lex-param { void *scanner }
@@ -1223,6 +1216,10 @@ literal:        TOK_LIT_BININT
         |       TOK_LIT_FLOAT
                 {
                     $$ = literal_new_float(scanner, $1);
+                }
+        |       TOK_LIT_F32
+                {
+                    $$ = literal_new_f32(scanner, $1);
                 }
         |       TOK_LIT_STR
                 {

@@ -128,6 +128,25 @@ literal_new_float(void *scanner, const char *v)
     return lit;
 }
 
+literal_t *
+literal_new_f32(void *scanner, const char *v)
+{
+    literal_t *lit;
+
+    lit = _literal_new(scanner);
+    if ( lit == NULL ) {
+        return NULL;
+    }
+    lit->type = LIT_F32;
+    lit->u.n = strdup(v);
+    if ( NULL == lit->u.n ) {
+        free(lit);
+        return NULL;
+    }
+
+    return lit;
+}
+
 /*
  * literal_new_string -- allocate a string literal
  */

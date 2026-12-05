@@ -61,6 +61,7 @@ typedef enum {
     LIT_HEXINT,
     LIT_DECINT,
     LIT_FLOAT,
+    LIT_F32,
     LIT_STRING,
     LIT_BOOL,
     LIT_CHAR,
@@ -678,6 +679,8 @@ literal_t *
 literal_new_int(void *, const char *, int);
 literal_t *
 literal_new_float(void *, const char *);
+literal_t *
+literal_new_f32(void *, const char *);
 literal_t *literal_new_char(void *, const char *);
 literal_t *
 literal_new_string(void *, const char *);
@@ -829,6 +832,11 @@ syntax_print_ast(st_t *);
 }
 #endif
 
+/* Parser-specific type for enum tuple variants */
+struct type_list_val {
+    type_t **types;
+    size_t count;
+};
 #endif /* _SYNTAX_H */
 
 /*

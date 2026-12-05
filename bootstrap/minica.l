@@ -32,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "syntax.h"
 #include "y.tab.h"
 
 #define STRING_CHUNK 4096
@@ -323,6 +324,30 @@ _append_buffer_char(YYLTYPE *loc, yyscan_t scanner, char c)
     return TOK_LIT_DECINT;
 }
 
+    /* Floating point with f suffix (f32) */
+[0-9]+\.[0-9]+[fF] {
+    char *val;
+    val = strdup(yytext);
+    /* Strip the 'f' suffix */
+    val[strlen(val)-1] = 0;
+    if ( NULL == val ) {
+        return *yytext;
+    }
+    yylval->numval = val;
+    return TOK_LIT_F32;
+}
+    /* Integer with f suffix (f32) */
+[0-9]+[fF] {
+    char *val;
+    val = strdup(yytext);
+    /* Strip the 'f' suffix */
+    val[strlen(val)-1] = 0;
+    if ( NULL == val ) {
+        return *yytext;
+    }
+    yylval->numval = val;
+    return TOK_LIT_F32;
+}
     /* Floating point */
 [0-9]+\.[0-9]+ {
     char *val;
