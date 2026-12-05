@@ -111,3 +111,17 @@ minica_test_build: tests/minica_test_build.o compiler.o runtime.o optimize.o ir.
 
 test_build: minica_test_build
 	./minica_test_build ../examples/simple1.al out.o --aarch64 --mach-o
+
+# === Tools ===
+
+DFV_OBJS=compiler.o runtime.o optimize.o ir.o ir_debug.o y.tab.o lex.yy.o syntax.o syntax_debug.o arch.o $(LD_OBJS) $(ARCH_OBJS)
+
+tools/dfv: ../tools/dfv.c $(DFV_OBJS)
+	$(CC) -g -Wall -DBASEDIR="$(BASEDIR)" -o tools/dfv ../tools/dfv.c $(DFV_OBJS)
+
+tools/aldb: ../tools/aldb.c ../tools/dfv.c $(DFV_OBJS)
+	$(CC) -g -Wall -DBASEDIR="$(BASEDIR)" -DALDB_NO_MAIN -o tools/aldb ../tools/aldb.c ../tools/dfv.c $(DFV_OBJS)
+
+tools: tools/dfv tools/aldb
+
+.PHONY: tools
