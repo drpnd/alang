@@ -47,7 +47,7 @@ static mx::array gelu_op(const mx::array& x) {
     return mx::astype(0.5f * xf * (1.0f + mx::tanh(inner)), mx::bfloat16);
 }
 
-static mx::array t2(const mx::array& a) { return mx::astype(mx::transpose(a, std::vector<int>{1, 0}), mx::float32); }
+static mx::array t2(const mx::array& a) { return mx::transpose(a, std::vector<int>{1, 0}); }
 // Cast input to float32 and weight to float32 only during matmul (not cached)
 static mx::array matmul_f32(const mx::array& x, const mx::array& w) {
     return mx::matmul(mx::astype(x, mx::float32), mx::astype(w, mx::float32));
@@ -116,9 +116,9 @@ extern "C" {
 long mlx_load_model(const char* path) {
     // Set MLX GPU memory limits to prevent system crashes
     // M5 Max has 36GB unified memory; limit to 12GB for safety
-    mx::set_memory_limit(12ULL * 1024 * 1024 * 1024);  // 12 GB
+    mx::set_memory_limit(16ULL * 1024 * 1024 * 1024);  // 16 GB
     mx::set_cache_limit(2048ULL * 1024 * 1024);          // 2 GB cache (allows MLX to cache compiled ops)
-    fprintf(stderr, "MLX memory limit set to 12GB, cache to 512MB\n");
+    fprintf(stderr, "MLX memory limit set to 16GB, cache to 2GB\n");
 
     int fd = open(path, O_RDONLY);
     if (fd < 0) return -1;
@@ -235,7 +235,7 @@ long mlx_load_model(const char* path) {
     close(fd);
 
     // Pre-compute lm_head (tied embeddings divided by embed_scale)
-    m->lm_head = mx::astype(m->embed_tokens, mx::float32) * (1.0f / m->embed_scale);
+    m->lm_head = mx::astype(m->embed_tokens * (1.0f / m->embed_scale), mx::bfloat16);
     m->lm_head.eval();
 
     g_model = m;
@@ -257,7 +257,7 @@ int mlx_forward(int token_id, int pos) {
 
     // PLE
     auto ple_tok = mx::reshape(mx::slice(m->embed_ple, {token_id,0}, {token_id+1,nl*ple_d}), {nl,ple_d});
-    auto ple_ctx = mx::reshape(mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->ple_proj)) * m->ple_proj_scale, {nl,ple_d}); // keep float32
+    auto ple_ctx = mx::reshape(mx::matmul(mx::reshape(x, {1, h}), t2(m->ple_proj)) * m->ple_proj_scale, {nl,ple_d}); // keep float32
     ple_ctx = rmsnorm_op(ple_ctx, m->ple_norm, eps);
     auto ple_input = (ple_ctx + ple_tok) * m->ple_input_scale; // bfloat16 + bfloat16 = bf16, * float = f32 (matches Python)
 
@@ -273,7 +273,7 @@ int mlx_forward(int token_id, int pos) {
         auto normed = rmsnorm_op(x, m->ln1[i], eps);
 
         // Q (f32 matmul)
-        auto q = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->q_proj[i])), {nh, hd}); // keep float32
+        auto q = mx::reshape(mx::matmul(mx::reshape(normed, {1,-1}), t2(m->q_proj[i])), {nh, hd}); // keep float32
         q = rmsnorm_op(q, m->q_norm[i], eps);
         auto q_copy = q;
         apply_rope(q, q_copy, pos, hd, rope_theta, p_rot);
@@ -283,8 +283,8 @@ int mlx_forward(int token_id, int pos) {
             auto& pr = m->shared_kv[m->layer_types[i]];
             k_all = pr.k; v_all = pr.v;
         } else {
-            auto k = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->k_proj[i])), {nkv, hd}); // keep float32
-            auto v = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->v_proj[i])), {nkv, hd}); // keep float32
+            auto k = mx::reshape(mx::matmul(mx::reshape(normed, {1,-1}), t2(m->k_proj[i])), {nkv, hd}); // keep float32
+            auto v = mx::reshape(mx::matmul(mx::reshape(normed, {1,-1}), t2(m->v_proj[i])), {nkv, hd}); // keep float32
             k = rmsnorm_op(k, m->k_norm[i], eps);
             auto k_copy = k;
             apply_rope(k, k_copy, pos, hd, rope_theta, p_rot);
@@ -337,29 +337,29 @@ int mlx_forward(int token_id, int pos) {
         attn_out = mx::astype(mx::reshape(mx::transpose(attn_out, std::vector<int>{1,0,2}), {-1}), mx::bfloat16);
 
         // Output projection (f32)
-        auto o_out = mx::astype(mx::matmul(mx::astype(mx::reshape(attn_out, {1, -1}), mx::float32), t2(m->o_proj[i])), mx::bfloat16);
+        auto o_out = mx::astype(mx::matmul(mx::reshape(attn_out, {1, -1}), t2(m->o_proj[i])), mx::bfloat16);
         x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(o_out, m->post_attn_ln[i], eps), mx::float32), mx::bfloat16);
 
         // --- MLP (f32) ---
         residual = x;
         normed = rmsnorm_op(x, m->pre_ff_ln[i], eps);
-        auto g_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->gate[i])); // keep float32
-        auto u_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->up[i])); // keep float32
+        auto g_out = mx::matmul(mx::reshape(normed, {1, -1}), t2(m->gate[i])); // keep float32
+        auto u_out = mx::matmul(mx::reshape(normed, {1, -1}), t2(m->up[i])); // keep float32
         auto mlp = mx::astype(mx::matmul(gelu_op(g_out) * u_out, t2(m->down[i])), mx::bfloat16);
         x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(mlp, m->post_ff_ln[i], eps), mx::float32), mx::bfloat16);
 
         // --- PLE (f32) ---
         residual = x;
         auto ple_in = mx::reshape(mx::slice(ple_input, {i,0}, {i+1,ple_d}), {ple_d});
-        auto gp = gelu_op(mx::matmul(mx::astype(mx::reshape(x, {1, -1}), mx::float32), t2(m->ple_gate[i]))); // bfloat16
-        auto proj = mx::matmul(mx::astype(gp * ple_in, mx::float32), t2(m->ple_proj_layer[i])); // keep float32
+        auto gp = gelu_op(mx::matmul(mx::reshape(x, {1, -1}), t2(m->ple_gate[i]))); // bfloat16
+        auto proj = mx::matmul(gp * ple_in, t2(m->ple_proj_layer[i])); // keep float32
         x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(proj, m->post_ple_ln[i], eps), mx::float32), mx::bfloat16);
         x = mx::astype(mx::astype(x, mx::float32) * m->layer_scalar[i], mx::bfloat16);
     }
 
     // Final norm + LM head
     x = rmsnorm_op(x, m->norm, eps);
-    auto logits = mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->lm_head));
+    auto logits = mx::matmul(mx::reshape(x, {1, h}), t2(m->lm_head));
     logits = mx::tanh(logits / m->logit_softcapping) * m->logit_softcapping;
     auto idx = mx::argmax(logits);
     idx.eval();
@@ -483,7 +483,7 @@ void* mlx_get_top5(int token_id, int pos) {
     
     auto x = mx::reshape(mx::slice(m->embed_tokens, {token_id,0}, {token_id+1,h}), {h});
     auto ple_tok = mx::reshape(mx::slice(m->embed_ple, {token_id,0}, {token_id+1,nl*ple_d}), {nl,ple_d});
-    auto ple_ctx = mx::reshape(mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->ple_proj)) * m->ple_proj_scale, {nl,ple_d}); // keep float32
+    auto ple_ctx = mx::reshape(mx::matmul(mx::reshape(x, {1, h}), t2(m->ple_proj)) * m->ple_proj_scale, {nl,ple_d}); // keep float32
     ple_ctx = rmsnorm_op(ple_ctx, m->ple_norm, eps);
     auto ple_input = (ple_ctx + ple_tok) * m->ple_input_scale; // bfloat16 + bfloat16 = bf16, * float = f32 (matches Python)
 
@@ -496,7 +496,7 @@ void* mlx_get_top5(int token_id, int pos) {
 
         auto residual = x;
         auto normed = rmsnorm_op(x, m->ln1[i], eps);
-        auto q = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->q_proj[i])), {nh, hd}); // keep float32
+        auto q = mx::reshape(mx::matmul(mx::reshape(normed, {1,-1}), t2(m->q_proj[i])), {nh, hd}); // keep float32
         q = rmsnorm_op(q, m->q_norm[i], eps);
         auto q_copy = q;
         apply_rope(q, q_copy, pos, hd, rope_theta, p_rot);
@@ -506,8 +506,8 @@ void* mlx_get_top5(int token_id, int pos) {
             auto& pr = m->shared_kv[m->layer_types[i]];
             k_all = pr.k; v_all = pr.v;
         } else {
-            auto k = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->k_proj[i])), {nkv, hd}); // keep float32
-            auto v = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->v_proj[i])), {nkv, hd}); // keep float32
+            auto k = mx::reshape(mx::matmul(mx::reshape(normed, {1,-1}), t2(m->k_proj[i])), {nkv, hd}); // keep float32
+            auto v = mx::reshape(mx::matmul(mx::reshape(normed, {1,-1}), t2(m->v_proj[i])), {nkv, hd}); // keep float32
             k = rmsnorm_op(k, m->k_norm[i], eps);
             auto k_copy = k;
             apply_rope(k, k_copy, pos, hd, rope_theta, p_rot);
@@ -546,23 +546,23 @@ void* mlx_get_top5(int token_id, int pos) {
         auto attn_w = mx::softmax(scores, -1);
         auto attn_out = mx::matmul(attn_w, v_f);
         attn_out = mx::astype(mx::reshape(mx::transpose(attn_out, std::vector<int>{1,0,2}), {-1}), mx::bfloat16);
-        auto o_out = mx::astype(mx::matmul(mx::astype(mx::reshape(attn_out, {1, -1}), mx::float32), t2(m->o_proj[i])), mx::bfloat16);
+        auto o_out = mx::astype(mx::matmul(mx::reshape(attn_out, {1, -1}), t2(m->o_proj[i])), mx::bfloat16);
         x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(o_out, m->post_attn_ln[i], eps), mx::float32), mx::bfloat16);
         residual = x;
         normed = rmsnorm_op(x, m->pre_ff_ln[i], eps);
-        auto g_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->gate[i])); // keep float32
-        auto u_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->up[i])); // keep float32
+        auto g_out = mx::matmul(mx::reshape(normed, {1, -1}), t2(m->gate[i])); // keep float32
+        auto u_out = mx::matmul(mx::reshape(normed, {1, -1}), t2(m->up[i])); // keep float32
         auto mlp = mx::astype(mx::matmul(gelu_op(g_out) * u_out, t2(m->down[i])), mx::bfloat16);
         x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(mlp, m->post_ff_ln[i], eps), mx::float32), mx::bfloat16);
         residual = x;
         auto ple_in = mx::reshape(mx::slice(ple_input, {i,0}, {i+1,ple_d}), {ple_d});
-        auto gp = gelu_op(mx::matmul(mx::astype(mx::reshape(x, {1, -1}), mx::float32), t2(m->ple_gate[i]))); // bfloat16
-        auto proj = mx::matmul(mx::astype(gp * ple_in, mx::float32), t2(m->ple_proj_layer[i])); // keep float32
+        auto gp = gelu_op(mx::matmul(mx::reshape(x, {1, -1}), t2(m->ple_gate[i]))); // bfloat16
+        auto proj = mx::matmul(gp * ple_in, t2(m->ple_proj_layer[i])); // keep float32
         x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(proj, m->post_ple_ln[i], eps), mx::float32), mx::bfloat16);
         x = mx::astype(mx::astype(x, mx::float32) * m->layer_scalar[i], mx::bfloat16);
     }
     x = rmsnorm_op(x, m->norm, eps);
-    auto logits = mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->lm_head));
+    auto logits = mx::matmul(mx::reshape(x, {1, h}), t2(m->lm_head));
     logits = mx::tanh(logits / m->logit_softcapping) * m->logit_softcapping;
     
     // Get top-5
@@ -603,7 +603,7 @@ void* mlx_debug_x_after_layer0(int token_id, int pos) {
     float* np = (float*)normed_f32.data<float>();
     fprintf(stderr, "C++ normed: [0]=%f [1]=%f [2]=%f\n", np[0], np[1], np[2]);
     
-    auto q = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->q_proj[i])), {nh, hd}); // keep float32
+    auto q = mx::reshape(mx::matmul(mx::reshape(normed, {1,-1}), t2(m->q_proj[i])), {nh, hd}); // keep float32
     auto q_f32 = mx::astype(q, mx::float32);
     q_f32.eval();
     float* qp = (float*)q_f32.data<float>();
