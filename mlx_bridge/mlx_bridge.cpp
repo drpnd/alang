@@ -11,6 +11,7 @@
 #include <string>
 #include <fcntl.h>
 #include <stdio.h>
+#include <dirent.h>
 
 namespace mx = mlx::core;
 
@@ -116,13 +117,93 @@ extern "C" {
 
 long mlx_load_model(const char* path) {
     // Set MLX GPU memory limits to prevent system crashes
-    // M5 Max has 36GB unified memory; limit to 12GB for safety
     mx::set_memory_limit(16ULL * 1024 * 1024 * 1024);  // 16 GB
-    mx::set_cache_limit(2048ULL * 1024 * 1024);          // 2 GB cache (allows MLX to cache compiled ops)
+    mx::set_cache_limit(2048ULL * 1024 * 1024);          // 2 GB cache
     fprintf(stderr, "MLX memory limit set to 16GB, cache to 2GB\n");
 
+    // Try to open the path as-is first
     int fd = open(path, O_RDONLY);
-    if (fd < 0) return -1;
+
+    // If that fails, try to resolve as HuggingFace model ID or cache path
+    if (fd < 0) {
+        // Try common HuggingFace cache locations
+        const char* home = getenv("HOME");
+        if (home) {
+            // Try: ~/.cache/huggingface/hub/models--<org>--<model>/snapshots/*/model.safetensors
+            // Build the models-- prefix from the path (replace / with --)
+            char model_dir[512];
+            int mi = 0;
+            for (int i = 0; path[i] && mi < 500; i++) {
+                if (path[i] == '/') {
+                    model_dir[mi++] = '-';
+                    model_dir[mi++] = '-';
+                } else {
+                    model_dir[mi++] = path[i];
+                }
+            }
+            model_dir[mi] = '\0';
+
+            // Search in HF cache
+            char glob_path[1024];
+            snprintf(glob_path, sizeof(glob_path),
+                "%s/.cache/huggingface/hub/models--%s/snapshots",
+                home, model_dir);
+
+            DIR* dir = opendir(glob_path);
+            if (dir) {
+                struct dirent* entry;
+                while ((entry = readdir(dir)) != nullptr) {
+                    if (entry->d_name[0] == '.') continue;
+                    char full_path[1536];
+                    snprintf(full_path, sizeof(full_path), "%s/%s/model.safetensors",
+                        glob_path, entry->d_name);
+                    fd = open(full_path, O_RDONLY);
+                    if (fd >= 0) {
+                        fprintf(stderr, "Found model at: %s\n", full_path);
+                        // Copy to static buffer so it persists
+                        static char _resolved[1536];
+                        strncpy(_resolved, full_path, 1535);
+                        path = _resolved;
+                        break;
+                    }
+                }
+                closedir(dir);
+            }
+        }
+
+        // If still not found, try calling huggingface_hub via popen
+        if (fd < 0) {
+            fprintf(stderr, "Model not found at '%s', trying HuggingFace download...\n", path);
+            char cmd[1024];
+            snprintf(cmd, sizeof(cmd),
+                "python3 -c \"from huggingface_hub import hf_hub_download; print(hf_hub_download('%s', 'model.safetensors'))\" 2>/dev/null",
+                path);
+            FILE* fp = popen(cmd, "r");
+            if (fp) {
+                static char resolved_path[1536];
+                if (fgets(resolved_path, sizeof(resolved_path), fp)) {
+                    // Strip newline
+                    int len = strlen(resolved_path);
+                    while (len > 0 && (resolved_path[len-1] == '\n' || resolved_path[len-1] == '\r'))
+                        resolved_path[--len] = 0;
+                    fd = open(resolved_path, O_RDONLY);
+                    if (fd >= 0) {
+                        fprintf(stderr, "Found model at: %s\n", resolved_path);
+                        path = resolved_path;
+                    }
+                }
+                pclose(fp);
+            }
+        }
+
+        if (fd < 0) {
+            fprintf(stderr, "Error: Cannot find model.\n");
+            fprintf(stderr, "  Tried: %s\n", path);
+            fprintf(stderr, "  Tried: HuggingFace cache for '%s'\n", path);
+            fprintf(stderr, "  Pass the full path to model.safetensors\n");
+            return -1;
+        }
+    }
 
     uint64_t header_len = 0;
     read(fd, &header_len, 8);
