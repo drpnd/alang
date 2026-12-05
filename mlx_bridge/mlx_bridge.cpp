@@ -687,14 +687,68 @@ void* mlx_debug_x_after_layer0(int token_id, int pos) {
     return nullptr;
 }
 
+// Cached detokenizer: uses length-prefixed protocol over pipes
+static int g_detok_fd_in = -1;
+static int g_detok_fd_out = -1;
+
 int mlx_detokenize(int token_id) {
-    char cmd[512];
-    snprintf(cmd, sizeof(cmd), "python3 -c \"from transformers import AutoTokenizer; t=AutoTokenizer.from_pretrained('google/gemma-4-E2B'); import sys; sys.stdout.write(t.decode([%d]))\" 2>/dev/null", token_id);
-    FILE* fp = popen(cmd, "r");
-    if (!fp) return 0;
-    char buf[4096]; int total = 0;
-    while (fgets(buf, sizeof(buf), fp)) { int len = strlen(buf); fwrite(buf,1,len,stdout); fflush(stdout); total += len; }
-    pclose(fp); return total;
+    // Start detokenizer server if not running
+    if (g_detok_fd_in < 0) {
+        FILE* script = fopen("/tmp/_gemma_detok_srv.py", "w");
+        if (!script) return 0;
+        fprintf(script, "import sys, struct\n");
+        fprintf(script, "from transformers import AutoTokenizer\n");
+        fprintf(script, "tok = AutoTokenizer.from_pretrained('google/gemma-4-E2B')\n");
+        fprintf(script, "while True:\n");
+        fprintf(script, "    line = sys.stdin.readline()\n");
+        fprintf(script, "    if not line: break\n");
+        fprintf(script, "    tid = int(line.strip())\n");
+        fprintf(script, "    text = tok.decode([tid])\n");
+        fprintf(script, "    data = text.encode('utf-8')\n");
+        fprintf(script, "    sys.stdout.buffer.write(struct.pack('<I', len(data)))\n");
+        fprintf(script, "    sys.stdout.buffer.write(data)\n");
+        fprintf(script, "    sys.stdout.buffer.flush()\n");
+        fclose(script);
+
+        int pipe_in[2], pipe_out[2];
+        if (pipe(pipe_in) != 0 || pipe(pipe_out) != 0) return 0;
+        pid_t pid = fork();
+        if (pid == 0) {
+            dup2(pipe_in[0], 0);
+            dup2(pipe_out[1], 1);
+            close(pipe_in[0]); close(pipe_in[1]);
+            close(pipe_out[0]); close(pipe_out[1]);
+            execlp("python3", "python3", "/tmp/_gemma_detok_srv.py", nullptr);
+            _exit(1);
+        }
+        close(pipe_in[0]); close(pipe_out[1]);
+        g_detok_fd_in = pipe_in[1];
+        g_detok_fd_out = pipe_out[0];
+    }
+    // Send token ID
+    char cmd[32];
+    snprintf(cmd, sizeof(cmd), "%d\n", token_id);
+    write(g_detok_fd_in, cmd, strlen(cmd));
+    // Read 4-byte length prefix
+    unsigned int length = 0;
+    int n = read(g_detok_fd_out, &length, 4);
+    if (n != 4) return 0;
+    // Read exactly 'length' bytes of decoded text
+    char buf[4096];
+    unsigned int remaining = length;
+    unsigned int total = 0;
+    while (remaining > 0) {
+        int to_read = remaining < sizeof(buf) ? remaining : (int)sizeof(buf);
+        n = read(g_detok_fd_out, buf + total, to_read);
+        if (n <= 0) break;
+        total += n;
+        remaining -= n;
+    }
+    if (total > 0) {
+        fwrite(buf, 1, total, stdout);
+        fflush(stdout);
+    }
+    return (int)total;
 }
 
 }

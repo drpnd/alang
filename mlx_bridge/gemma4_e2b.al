@@ -184,29 +184,61 @@ fn run_chat(model_path: i64) (r: i64) {
                             let n_tok: i64 = 0
                             mut n_tok = __mem_load(tok_n_ptr)
                             if n_tok > 0 {
+                                // Feed chat format tokens: turn user
+
+                                // turn=105, user=2364, newline=108
+                                mut last_token = __mlx_forward(105, pos)
+                                mut pos = pos + 1
+                                mut last_token = __mlx_forward(2364, pos)
+                                mut pos = pos + 1
+                                mut last_token = __mlx_forward(108, pos)
+                                mut pos = pos + 1
+                                // Feed user tokens
                                 let ti: i64 = 0
                                 mut ti = 0
                                 while ti < n_tok {
                                     let tok: i64 = 0
                                     mut tok = __mem_load(tok_result + ti * 8)
-                                    mut last_token = __mlx_forward(tok, pos)
-                                    mut pos = pos + 1
+                                    if ti == 0 {
+                                        if tok == 2 {
+                                            // Skip BOS
+                                        } else {
+                                            mut last_token = __mlx_forward(tok, pos)
+                                            mut pos = pos + 1
+                                        }
+                                    } else {
+                                        mut last_token = __mlx_forward(tok, pos)
+                                        mut pos = pos + 1
+                                    }
                                     mut ti = ti + 1
                                 }
+                                // Feed end_turn, turn, model
+
+                                // end_turn=106, turn=105, model=4368, newline=108
+                                mut last_token = __mlx_forward(106, pos)
+                                mut pos = pos + 1
+                                mut last_token = __mlx_forward(108, pos)
+                                mut pos = pos + 1
+                                mut last_token = __mlx_forward(105, pos)
+                                mut pos = pos + 1
+                                mut last_token = __mlx_forward(4368, pos)
+                                mut pos = pos + 1
+                                mut last_token = __mlx_forward(108, pos)
+                                mut pos = pos + 1
                                 mut r = print_str("Gemma> ")
-                                let max_gen: i64 = 200
-                                mut max_gen = 200
+                                let max_gen: i64 = 50
+                                mut max_gen = 50
                                 let gen: i64 = 0
                                 mut gen = 0
                                 while gen < max_gen {
                                     if last_token == 1 {
                                         mut gen = max_gen
                                     } else {
-                                        let text_len: i64 = 0
-                                        mut text_len = __mlx_detokenize(last_token)
-                                        if last_token == 108 {
+                                        if last_token == 106 {
                                             mut gen = max_gen
                                         } else {
+                                            let text_len: i64 = 0
+                                            mut text_len = __mlx_detokenize(last_token)
                                             let nt: i64 = 0
                                             mut nt = __mlx_forward(last_token, pos)
                                             mut last_token = nt
@@ -329,8 +361,8 @@ fn main(argc: i32, argv: i64) (r: i32) {
                     mut pos = pos + 1
                     mut pi = pi + 1
                 }
-                let max_gen: i64 = 100
-                mut max_gen = 100
+                let max_gen: i64 = 50
+                mut max_gen = 50
                 let gen: i64 = 0
                 mut gen = 0
                 mut cur_token = __mlx_forward(__mem_load(tokens + (n_tokens - 1) * 8), pos)
@@ -341,15 +373,11 @@ fn main(argc: i32, argv: i64) (r: i32) {
                     } else {
                         let text_len: i64 = 0
                         mut text_len = __mlx_detokenize(cur_token)
-                        if cur_token == 108 {
-                            mut gen = max_gen
-                        } else {
-                            let nt: i64 = 0
-                            mut nt = __mlx_forward(cur_token, pos)
-                            mut cur_token = nt
-                            mut pos = pos + 1
-                            mut gen = gen + 1
-                        }
+                        let nt: i64 = 0
+                        mut nt = __mlx_forward(cur_token, pos)
+                        mut cur_token = nt
+                        mut pos = pos + 1
+                        mut gen = gen + 1
                     }
                 }
                 mut r = print_line("")
