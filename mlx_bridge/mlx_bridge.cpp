@@ -771,6 +771,28 @@ static void mlx_signal_handler(int sig) {
     raise(sig);
 }
 
+// Read a line from stdin with proper terminal handling.
+// Ensures ICANON and ECHO are enabled so backspace/line editing works.
+// Writes null-terminated string to buf, returns length (or -1 on EOF).
+long mlx_read_line(char* buf, long maxlen) {
+    // Ensure terminal is in sane state for input (ICANON + ECHO)
+    // This fixes backspace not working after generation
+    if (g_echo_disabled) {
+        system("stty echo sane 2>/dev/null");
+        g_echo_disabled = 0;
+    }
+    // Use fgets for proper line buffering with backspace support
+    if (fgets(buf, (int)maxlen, stdin) == nullptr) {
+        return -1;
+    }
+    // Strip trailing newline
+    int len = strlen(buf);
+    while (len > 0 && (buf[len-1] == '\n' || buf[len-1] == '\r')) {
+        buf[--len] = 0;
+    }
+    return len;
+}
+
 // Get current time in milliseconds (for performance measurement)
 long mlx_get_time_ms() {
     struct timespec ts;

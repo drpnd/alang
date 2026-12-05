@@ -62,77 +62,11 @@ fn write_byte(ch: i64) {
 // Read a line from stdin with line editing support.
 // Handles: Backspace (8), Ctrl-H (8), Delete (127), Enter (10)
 // Returns length, or -1 on EOF.
+// Read a line from stdin. Returns length, or -1 on EOF.
+// Uses the C++ bridge which ensures proper terminal state (ICANON + ECHO)
+// so backspace, arrow keys, and line editing work correctly.
 fn read_line(buf: i64, maxlen: i64) (len: i64) {
-    mut len = 0
-    let tmp: i64 = 0
-    mut tmp = __malloc(2)
-    let done: i64 = 0
-    mut done = 0
-    while done == 0 {
-        let n: i64 = 0
-        mut n = sys_read(0, tmp, 1)
-        if n <= 0 {
-            __byte_store(buf, len, 0)
-            if len == 0 {
-                mut len = -1
-            }
-            mut done = 1
-        } else {
-            let ch: i64 = 0
-            mut ch = __byte_load(tmp, 0)
-            if ch == 10 {
-                // Enter - newline
-                __byte_store(buf, len, 0)
-                mut done = 1
-            } else {
-                if ch == 8 {
-                    // Backspace (Ctrl-H)
-                    if len > 0 {
-                        mut len = len - 1
-                        __byte_store(buf, len, 0)
-                        // Erase character on terminal: BS SP BS
-                        write_byte(8)
-                        write_byte(32)
-                        write_byte(8)
-                    }
-                } else {
-                    if ch == 127 {
-                        // Delete key
-                        if len > 0 {
-                            mut len = len - 1
-                            __byte_store(buf, len, 0)
-                            write_byte(8)
-                            write_byte(32)
-                            write_byte(8)
-                        }
-                    } else {
-                        if ch == 3 {
-                            // Ctrl-C: treat as quit
-                            __byte_store(buf, 0, 113)
-                            __byte_store(buf, 1, 0)
-                            mut len = 4
-                            mut done = 1
-                        } else {
-                            if ch == 4 {
-                                // Ctrl-D: EOF
-                                __byte_store(buf, len, 0)
-                                if len == 0 {
-                                    mut len = -1
-                                }
-                                mut done = 1
-                            } else {
-                                if ch >= 32 {
-                                    // Printable character
-                                    __byte_store(buf, len, ch)
-                                    mut len = len + 1
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mut len = __mlx_read_line(buf, maxlen)
 }
 
 // Case-insensitive string compare. Returns 1 if equal.
