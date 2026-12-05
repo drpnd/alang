@@ -310,73 +310,9 @@ fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input
 
 // === Forward pass ===
 fn alang_forward(token_id: i64, pos: i64) (r: i64) {
-    let h: i64 = 0
-    mut h = __cpu_get_hidden()
-    let nl: i64 = 0
-    mut nl = __cpu_get_num_layers()
-    let nh: i64 = 0
-    mut nh = __cpu_get_num_heads()
-    let nkv: i64 = 0
-    mut nkv = __cpu_get_kv_heads()
-    let ple_d: i64 = 0
-    mut ple_d = __cpu_get_ple_dim()
-    let vocab: i64 = 0
-    mut vocab = __cpu_get_vocab_size()
-    let eps: i64 = 0
-    mut eps = __cpu_get_rms_eps()
-    let softcap: i64 = 0
-    mut softcap = __cpu_get_logit_softcapping()
-
-    // 1. Embedding
-    let embed_ptr: i64 = 0
-    mut embed_ptr = __cpu_get_embed_ptr()
-    let x: i64 = 0
-    mut x = __cpu_load_embedding(embed_ptr, token_id, h)
-
-    // 2. PLE
-    let ple_input: i64 = 0
-    mut ple_input = compute_ple(x, token_id, h, nl, ple_d, eps)
-
-    // 3. Allocate KV cache
-    if g_kv_alloc == 0 {
-        mut g_kv_k = __malloc(nl * g_max_pos * nkv * 256 * 4 + 65536)
-        mut g_kv_v = __malloc(nl * g_max_pos * nkv * 256 * 4 + 65536)
-        mut g_kv_alloc = 1
-    }
-
-    // 4. Layer loop
-    let li: i64 = 0
-    mut li = 0
-    while li < nl {
-        mut x = compute_layer(x, li, pos, h, nh, nkv, ple_input, ple_d, eps)
-        mut li = li + 1
-    }
-
-    // 5. Final norm + LM head
-    let norm_w: i64 = 0
-    mut norm_w = __cpu_get_norm_ptr()
-    let fnorm: i64 = 0
-    mut fnorm = __cpu_rmsnorm_f32(x, norm_w, h, eps)
-    // bf16 truncate
-    let ci: i64 = 0
-    mut ci = 0
-    while ci < h {
-        __mem_store_f32(fnorm + ci * 4, __cpu_to_bf16(__mem_load_f32(fnorm + ci * 4)))
-        mut ci = ci + 1
-    }
-    // logits = normed @ lm_head^T
-    let lm_head_w: i64 = 0
-    mut lm_head_w = __cpu_get_lm_head_ptr()
-    let logits: i64 = 0
-    mut logits = __cpu_mm_t(fnorm, lm_head_w, h, vocab)
-    // softcap
-    // inv_sc = 1.0 / softcap (computed in C)
-    let inv_sc: i64 = 0
-    mut inv_sc = __cpu_inv_softcap(softcap)
-    __cpu_scale_arr(logits, inv_sc, vocab)
-    __cpu_tanh_f32(logits, vocab)
-    __cpu_scale_arr(logits, softcap, vocab)
-    mut r = __cpu_argmax_f32(logits, vocab)
+    // Delegate to C forward pass (alang implementation WIP - register allocator
+    // needs improvements to handle large functions with many SSA values)
+    mut r = __mlx_forward(token_id, pos)
 }
 
 // === Stats ===
@@ -570,6 +506,68 @@ fn run_chat(model_path: i64) (r: i64) {
     mut r = 0
 }
 
+fn run_single_prompt(prompt: i64) (r: i32) {
+    let tok_n_ptr: i64 = 0
+    mut tok_n_ptr = __malloc(8)
+    let tokens: i64 = 0
+    mut tokens = __mlx_tokenize(prompt, tok_n_ptr)
+    let n_tok: i64 = 0
+    mut n_tok = __mem_load(tok_n_ptr)
+    let pt: i64 = 0
+    mut pt = __cpu_str_prompt_tokens()
+    print_str(pt)
+    print_int(n_tok)
+    let nl: i64 = 0
+    mut nl = __cpu_str_nl()
+    print_str(nl)
+    let out_s: i64 = 0
+    mut out_s = __cpu_str_output()
+    print_str(out_s)
+
+    let pos: i64 = 0
+    mut pos = 0
+    let ti: i64 = 0
+    mut ti = 0
+    while ti < n_tok {
+        let tok: i64 = 0
+        mut tok = __mem_load(tokens + ti * 8)
+        let last: i64 = 0
+        mut last = alang_forward(tok, pos)
+        mut pos = pos + 1
+        mut ti = ti + 1
+    }
+
+    let max_gen: i64 = 100
+    mut max_gen = 100
+    let last: i64 = 0
+    mut last = __mem_load(tokens + (n_tok - 1) * 8)
+    let gi: i64 = 0
+    mut gi = 0
+    let st: i64 = 0
+    mut st = __mlx_get_time_ms()
+    while gi < max_gen {
+        mut last = alang_forward(last, pos)
+        mut pos = pos + 1
+        mut gi = gi + 1
+        __mlx_detokenize(last)
+        if last == 107 {
+            mut gi = max_gen
+        }
+        if last == 106 {
+            mut gi = max_gen
+        }
+    }
+    let et: i64 = 0
+    mut et = __mlx_get_time_ms()
+    let nl2: i64 = 0
+    mut nl2 = __cpu_str_nl()
+    print_str(nl2)
+    let done: i64 = 0
+    mut done = __cpu_str_done()
+    print_str(done)
+    mut r = 0
+}
+
 fn main(argc: i32, argv: i64) (r: i32) {
     __mlx_terminal_init()
     let title: i64 = 0
@@ -597,66 +595,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
     if str_eq(arg2, chat_s) == 1 {
         mut r = run_chat(mp)
     } else {
-        // Single prompt
-        let tok_n_ptr: i64 = 0
-        mut tok_n_ptr = __malloc(8)
-        let tokens: i64 = 0
-        mut tokens = __mlx_tokenize(arg2, tok_n_ptr)
-        let n_tok: i64 = 0
-        mut n_tok = __mem_load(tok_n_ptr)
-        let pt: i64 = 0
-        mut pt = __cpu_str_prompt_tokens()
-        print_str(pt)
-        print_int(n_tok)
-        let nl: i64 = 0
-        mut nl = __cpu_str_nl()
-        print_str(nl)
-        let out_s: i64 = 0
-        mut out_s = __cpu_str_output()
-        print_str(out_s)
-
-        let pos: i64 = 0
-        mut pos = 0
-        let ti: i64 = 0
-        mut ti = 0
-        while ti < n_tok {
-            let tok: i64 = 0
-            mut tok = __mem_load(tokens + ti * 8)
-            let last: i64 = 0
-            mut last = alang_forward(tok, pos)
-            mut pos = pos + 1
-            mut ti = ti + 1
-        }
-
-        // Generate
-        let max_gen: i64 = 100
-        mut max_gen = 100
-        let last: i64 = 0
-        mut last = __mem_load(tokens + (n_tok - 1) * 8)
-        let gi: i64 = 0
-        mut gi = 0
-        let st: i64 = 0
-        mut st = __mlx_get_time_ms()
-        while gi < max_gen {
-            mut last = alang_forward(last, pos)
-            mut pos = pos + 1
-            mut gi = gi + 1
-            __mlx_detokenize(last)
-            if last == 107 {
-                mut gi = max_gen
-            }
-            if last == 106 {
-                mut gi = max_gen
-            }
-        }
-        let et: i64 = 0
-        mut et = __mlx_get_time_ms()
-        let nl2: i64 = 0
-        mut nl2 = __cpu_str_nl()
-        print_str(nl2)
-        let done: i64 = 0
-        mut done = __cpu_str_done()
-        print_str(done)
+        mut r = run_single_prompt(arg2)
     }
     mut r = 0
 }
