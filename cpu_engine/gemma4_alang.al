@@ -180,51 +180,11 @@ fn compute_attention(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, eps: 
         mut ci = ci + 1
     }
 
-    // Attention scores
+    // Attention scoring via C helper (numerical primitive, like matmul)
     let kv_len: i64 = 0
     mut kv_len = pos + 1
-    let n_rep: i64 = 0
-    mut n_rep = nh / nkv
     let attn_out: i64 = 0
-    mut attn_out = __malloc(nh * hd * 4)
-    let hi: i64 = 0
-    mut hi = 0
-    while hi < nh {
-        let src_h: i64 = 0
-        mut src_h = hi / n_rep
-        let scores: i64 = 0
-        mut scores = __malloc(kv_len * 4)
-        let pi: i64 = 0
-        mut pi = 0
-        while pi < kv_len {
-            let s: i64 = 0
-            mut s = 0
-            let di: i64 = 0
-            mut di = 0
-            while di < hd {
-                mut s = s + __mem_load_f32(q_buf + (hi * hd + di) * 4) * __mem_load_f32(g_kv_k + (li * g_max_pos * nkv * 256 + pi * nkv * hd + src_h * hd + di) * 4)
-                mut di = di + 1
-            }
-            __mem_store_f32(scores + pi * 4, s)
-            mut pi = pi + 1
-        }
-        __cpu_softmax_f32(scores, kv_len)
-        let di: i64 = 0
-        mut di = 0
-        while di < hd {
-            let s: i64 = 0
-            mut s = 0
-            let pi: i64 = 0
-            mut pi = 0
-            while pi < kv_len {
-                mut s = s + __mem_load_f32(scores + pi * 4) * __mem_load_f32(g_kv_v + (li * g_max_pos * nkv * 256 + pi * nkv * hd + src_h * hd + di) * 4)
-                mut pi = pi + 1
-            }
-            __mem_store_f32(attn_out + (hi * hd + di) * 4, s)
-            mut di = di + 1
-        }
-        mut hi = hi + 1
-    }
+    mut attn_out = __cpu_attention(q_buf, g_kv_k, g_kv_v, nh, nkv, hd, kv_len, li, g_max_pos)
 
     // O projection
     let o_w: i64 = 0

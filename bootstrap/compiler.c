@@ -2270,6 +2270,26 @@ _expr(dfir_compiler_t *c, expr_t *e)
             ir_reg_t r = _ssa(c, IR_REG_I64); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
         }
 
+
+        /* __cpu_attention(q_buf, kv_k, kv_v, nh, nkv, hd, kv_len, li, max_pos) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_attention") == 0) {
+            ir_operand_t ops[10];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 9) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_attention");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+
         /* Builtin: __fopen(path, mode) — open file via libc */
         if (call->callee && strcmp(call->callee, "__fopen") == 0) {
             ir_operand_t ops[3];

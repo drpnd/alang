@@ -1332,4 +1332,53 @@ long cpu_inv_softcap(long softcap_bits) {
 long cpu_float_one() { float v = 1.0f; long r; memcpy(&r, &v, 4); return r; }
 long cpu_float_zero() { float v = 0.0f; long r; memcpy(&r, &v, 4); return r; }
 
+
+// Attention scoring: computes Q @ K^T, softmax, then scores @ V
+// q_buf: [nh, hd], kv_k: [kv_len, nkv, hd], kv_v: [kv_len, nkv, hd]
+// kv_base: offset into g_kv_k/g_kv_v for this layer
+// Returns: attn_out [nh*hd] (malloc'd)
+long cpu_attention(long q_buf_ptr, long kv_k_ptr, long kv_v_ptr,
+                   int nh, int nkv, int hd, int kv_len, int li,
+                   long max_pos) {
+    float* q = (float*)q_buf_ptr;
+    float* k_cache = (float*)kv_k_ptr;
+    float* v_cache = (float*)kv_v_ptr;
+    int n_rep = nh / nkv;
+    
+    float* attn_out = (float*)malloc(nh * hd * sizeof(float));
+    
+    for (int hi = 0; hi < nh; hi++) {
+        int src_h = hi / n_rep;
+        
+        // Compute scores: Q[hi] . K[pos, src_h]
+        float* scores = (float*)malloc(kv_len * sizeof(float));
+        for (int p = 0; p < kv_len; p++) {
+            float s = 0.0f;
+            for (int d = 0; d < hd; d++) {
+                s += q[hi * hd + d] * k_cache[(li * max_pos * nkv * 256 + p * nkv * hd + src_h * hd + d)];
+            }
+            scores[p] = s;
+        }
+        
+        // Softmax
+        float mx = scores[0];
+        for (int p = 1; p < kv_len; p++) if (scores[p] > mx) mx = scores[p];
+        float sum = 0.0f;
+        for (int p = 0; p < kv_len; p++) { scores[p] = expf(scores[p] - mx); sum += scores[p]; }
+        for (int p = 0; p < kv_len; p++) scores[p] /= sum;
+        
+        // Weighted sum: attn_out[hi, d] = sum_p scores[p] * V[p, src_h, d]
+        for (int d = 0; d < hd; d++) {
+            float s = 0.0f;
+            for (int p = 0; p < kv_len; p++) {
+                s += scores[p] * v_cache[(li * max_pos * nkv * 256 + p * nkv * hd + src_h * hd + d)];
+            }
+            attn_out[hi * hd + d] = s;
+        }
+        free(scores);
+    }
+    
+    return (long)attn_out;
+}
+
 } // extern "C"
