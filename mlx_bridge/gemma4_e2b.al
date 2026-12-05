@@ -250,6 +250,9 @@ fn run_chat(model_path: i64) (r: i64) {
         mut input_len = read_line(input_buf, 4096)
 
         if input_len < 0 {
+            if input_len == -2 {
+                mut r = print_line("Interrupted")
+            }
             mut chatting = 0
         } else {
             if input_len == 0 {
