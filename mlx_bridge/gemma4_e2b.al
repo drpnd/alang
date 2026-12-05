@@ -25,32 +25,32 @@ fn sys_fcntl(fd: i64, cmd: i64, arg: i64) (r: i64) {
 // Disable terminal echo during model generation
 // Returns a pointer to saved termios (40 bytes) for later restore
 fn disable_echo() (saved: i64) {
-    mut saved = __malloc(40)
+    mut saved = __malloc(72)
     // TIOCGETA = 0x40287413 on macOS
-    __syscall(54, 0, 1076392979, saved)
+    __syscall(54, 0, 1078490131, saved)
     // Copy saved termios
     let modified: i64 = 0
-    mut modified = __malloc(40)
+    mut modified = __malloc(72)
     let k: i64 = 0
     mut k = 0
-    while k < 40 {
+    while k < 72 {
         __byte_store(modified, k, __byte_load(saved, k))
         mut k = k + 1
     }
     // Clear ECHO (0x8) and ICANON (0x100) bits in c_lflag at offset 12
     // c_lflag is a 4-byte int at offset 12
     let lflag: i64 = 0
-    mut lflag = __mem_load(modified + 12)
+    mut lflag = __mem_load(modified + 24)
     mut lflag = lflag & 0xFFFFFFFFFFFFFFF7  // clear ECHO bit (bit 3)
     __mem_store(modified + 12, lflag)
     // TIOCSETA = 0x80287414 on macOS
-    __syscall(54, 0, 2150134804, modified)
+    __syscall(54, 0, 2152231956, modified)
 }
 
 // Restore terminal echo
 fn restore_echo(saved: i64) {
     // TIOCSETA = 0x80287414 on macOS
-    __syscall(54, 0, 2150134804, saved)
+    __syscall(54, 0, 2152231956, saved)
 }
 
 // Flush any pending input on stdin (discard typed characters)
@@ -174,28 +174,47 @@ fn str_eq(a: i64, b: i64) (r: i64) {
 fn check_repeat(history: i64, gen: i64, n: i64) (r: i64) {
     mut r = 0
     if gen >= n * 2 {
-        // Check last n tokens against every previous window of size n
         let j: i64 = 0
         mut j = 0
         while j <= gen - n * 2 {
             let i: i64 = 0
             mut i = 0
-            let found: i64 = 1
-            mut found = 1
+            let ok: i64 = 1
+            mut ok = 1
             while i < n {
                 let a: i64 = 0
                 mut a = __mem_load(history + (j + i) * 8)
                 let b: i64 = 0
                 mut b = __mem_load(history + (gen - n + i) * 8)
                 if a != b {
-                    mut found = 0
+                    mut ok = 0
                 }
                 mut i = i + 1
             }
-            if found == 1 {
+            if ok == 1 {
                 mut r = 1
             }
             mut j = j + 1
+        }
+    }
+}
+
+// Check if the same token appears consecutively count times
+fn check_consecutive(history: i64, gen: i64, count: i64) (r: i64) {
+    mut r = 0
+    if gen >= count {
+        let last: i64 = 0
+        mut last = __mem_load(history + (gen - 1) * 8)
+        mut r = 1
+        let i: i64 = 2
+        mut i = 2
+        while i <= count {
+            let tok: i64 = 0
+            mut tok = __mem_load(history + (gen - i) * 8)
+            if tok != last {
+                mut r = 0
+            }
+            mut i = i + 1
         }
     }
 }
@@ -339,15 +358,22 @@ fn run_chat(model_path: i64) (r: i64) {
                                             // Decode and print token
                                             let text_len: i64 = 0
                                             mut text_len = __mlx_detokenize(last_token)
-                                            // Check for repetition: 3-gram at gen>=6, 5-gram at gen>=10
-                                            if gen >= 6 {
-                                                if check_repeat(hist, gen + 1, 3) == 1 {
+                                            // Check for repetition: consecutive(3), 2-gram, 3-gram
+                                            if gen >= 3 {
+                                                if check_consecutive(hist, gen + 1, 3) == 1 {
                                                     mut gen = max_gen
                                                 }
                                             }
                                             if gen < max_gen {
-                                                if gen >= 10 {
-                                                    if check_repeat(hist, gen + 1, 5) == 1 {
+                                                if gen >= 4 {
+                                                    if check_repeat(hist, gen + 1, 2) == 1 {
+                                                        mut gen = max_gen
+                                                    }
+                                                }
+                                            }
+                                            if gen < max_gen {
+                                                if gen >= 6 {
+                                                    if check_repeat(hist, gen + 1, 3) == 1 {
                                                         mut gen = max_gen
                                                     }
                                                 }
@@ -494,15 +520,22 @@ fn main(argc: i32, argv: i64) (r: i32) {
                         __mem_store(hist + gen * 8, cur_token)
                         let text_len: i64 = 0
                         mut text_len = __mlx_detokenize(cur_token)
-                        // Check for repetition: 3-gram at gen>=6, 5-gram at gen>=10
-                        if gen >= 6 {
-                            if check_repeat(hist, gen + 1, 3) == 1 {
+                        // Check for repetition: consecutive(3), 2-gram, 3-gram
+                        if gen >= 3 {
+                            if check_consecutive(hist, gen + 1, 3) == 1 {
                                 mut gen = max_gen
                             }
                         }
                         if gen < max_gen {
-                            if gen >= 10 {
-                                if check_repeat(hist, gen + 1, 5) == 1 {
+                            if gen >= 4 {
+                                if check_repeat(hist, gen + 1, 2) == 1 {
+                                    mut gen = max_gen
+                                }
+                            }
+                        }
+                        if gen < max_gen {
+                            if gen >= 6 {
+                                if check_repeat(hist, gen + 1, 3) == 1 {
                                     mut gen = max_gen
                                 }
                             }
