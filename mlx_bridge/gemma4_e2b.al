@@ -1,15 +1,15 @@
-// Gemma-4-E2B Inference in alang with MLX GPU backend
-//
-// alang handles: argument parsing, generation loop, I/O
-// MLX bridge handles: model loading, forward pass (GPU), tokenization
+// Gemma-4-E2B Interactive Chat in alang with MLX GPU backend
 //
 // Usage:
-//   ./mlx_bridge/build.sh run "Your prompt here"
-//   Or: /tmp/gemma4_e2b model.safetensors "Your prompt here"
+//   /tmp/gemma4_e2b model.safetensors --chat          (interactive)
+//   /tmp/gemma4_e2b model.safetensors "Your prompt"    (single)
 
 // === Syscalls ===
 fn sys_write(fd: i64, buf: i64, len: i64) (r: i64) {
     mut r = __syscall(4, fd, buf, len)
+}
+fn sys_read(fd: i64, buf: i64, len: i64) (r: i64) {
+    mut r = __syscall(3, fd, buf, len)
 }
 
 // === Print helpers ===
@@ -21,7 +21,6 @@ fn print_str(s: i64) (r: i64) {
     }
     mut r = sys_write(1, s, len)
 }
-
 fn print_line(s: i64) (r: i64) {
     mut r = print_str(s)
     let nl: i64 = 0
@@ -30,13 +29,11 @@ fn print_line(s: i64) (r: i64) {
     __byte_store(nl, 1, 0)
     mut r = sys_write(1, nl, 1)
 }
-
 fn print_int(n: i64) (r: i64) {
     let buf: i64 = 0
     mut buf = __malloc(32)
-    let i: i64 = 30
-    mut i = 30
     __byte_store(buf, 30, 10)
+    let i: i64 = 29
     mut i = 29
     if n == 0 {
         __byte_store(buf, 29, 48)
@@ -50,18 +47,196 @@ fn print_int(n: i64) (r: i64) {
     mut r = sys_write(1, buf + i + 1, 30 - i)
 }
 
+// Read a line from stdin. Returns length, or -1 on EOF.
+fn read_line(buf: i64, maxlen: i64) (len: i64) {
+    mut len = 0
+    let tmp: i64 = 0
+    mut tmp = __malloc(2)
+    let done: i64 = 0
+    mut done = 0
+    while done == 0 {
+        let n: i64 = 0
+        mut n = sys_read(0, tmp, 1)
+        if n <= 0 {
+            __byte_store(buf, len, 0)
+            if len == 0 {
+                mut len = -1
+            }
+            mut done = 1
+        } else {
+            let ch: i64 = 0
+            mut ch = __byte_load(tmp, 0)
+            if ch == 10 {
+                __byte_store(buf, len, 0)
+                mut done = 1
+            } else {
+                __byte_store(buf, len, ch)
+                mut len = len + 1
+            }
+        }
+    }
+}
+
+// Case-insensitive string compare. Returns 1 if equal.
+fn str_eq(a: i64, b: i64) (r: i64) {
+    let i: i64 = 0
+    mut i = 0
+    mut r = 1
+    while __byte_load(a, i) != 0 {
+        let ca: i64 = 0
+        mut ca = __byte_load(a, i)
+        let cb: i64 = 0
+        mut cb = __byte_load(b, i)
+        if ca >= 65 {
+            if ca <= 90 {
+                mut ca = ca + 32
+            }
+        }
+        if cb >= 65 {
+            if cb <= 90 {
+                mut cb = cb + 32
+            }
+        }
+        if ca != cb {
+            mut r = 0
+        }
+        mut i = i + 1
+    }
+    if __byte_load(b, i) != 0 {
+        mut r = 0
+    }
+}
+
+// === Chat mode ===
+fn run_chat(model_path: i64) (r: i64) {
+    mut r = print_line("")
+    mut r = print_line("==========================================================")
+    mut r = print_line("  Gemma-4-E2B Interactive Chat (alang + MLX GPU backend)")
+    mut r = print_line("  Type 'quit' or 'exit' to leave. 'clear' to reset.")
+    mut r = print_line("==========================================================")
+    mut r = print_line("")
+
+    let pos: i64 = 0
+    mut pos = 0
+    let last_token: i64 = 0
+    mut last_token = __mlx_forward(2, pos)
+    mut pos = 1
+
+    let input_buf: i64 = 0
+    mut input_buf = __malloc(4096)
+
+    let quit_str: i64 = 0
+    mut quit_str = __malloc(8)
+    __byte_store(quit_str, 0, 113)
+    __byte_store(quit_str, 1, 117)
+    __byte_store(quit_str, 2, 105)
+    __byte_store(quit_str, 3, 116)
+    __byte_store(quit_str, 4, 0)
+
+    let exit_str: i64 = 0
+    mut exit_str = __malloc(8)
+    __byte_store(exit_str, 0, 101)
+    __byte_store(exit_str, 1, 120)
+    __byte_store(exit_str, 2, 105)
+    __byte_store(exit_str, 3, 116)
+    __byte_store(exit_str, 4, 0)
+
+    let clear_str: i64 = 0
+    mut clear_str = __malloc(8)
+    __byte_store(clear_str, 0, 99)
+    __byte_store(clear_str, 1, 108)
+    __byte_store(clear_str, 2, 101)
+    __byte_store(clear_str, 3, 97)
+    __byte_store(clear_str, 4, 114)
+    __byte_store(clear_str, 5, 0)
+
+    let chatting: i64 = 1
+    mut chatting = 1
+    while chatting == 1 {
+        mut r = print_str("You> ")
+        let input_len: i64 = 0
+        mut input_len = read_line(input_buf, 4096)
+
+        if input_len < 0 {
+            mut chatting = 0
+        } else {
+            if input_len == 0 {
+                mut chatting = chatting
+            } else {
+                if str_eq(input_buf, quit_str) == 1 {
+                    mut chatting = 0
+                } else {
+                    if str_eq(input_buf, exit_str) == 1 {
+                        mut chatting = 0
+                    } else {
+                        if str_eq(input_buf, clear_str) == 1 {
+                            mut r = print_str("Resetting... ")
+                            mut r = __mlx_load_model(model_path)
+                            mut r = print_line("OK")
+                            mut pos = 0
+                            mut last_token = __mlx_forward(2, pos)
+                            mut pos = 1
+                        } else {
+                            let tok_n_ptr: i64 = 0
+                            mut tok_n_ptr = __malloc(8)
+                            let tok_result: i64 = 0
+                            mut tok_result = __mlx_tokenize(input_buf, tok_n_ptr)
+                            let n_tok: i64 = 0
+                            mut n_tok = __mem_load(tok_n_ptr)
+                            if n_tok > 0 {
+                                let ti: i64 = 0
+                                mut ti = 0
+                                while ti < n_tok {
+                                    let tok: i64 = 0
+                                    mut tok = __mem_load(tok_result + ti * 8)
+                                    mut last_token = __mlx_forward(tok, pos)
+                                    mut pos = pos + 1
+                                    mut ti = ti + 1
+                                }
+                                mut r = print_str("Gemma> ")
+                                let max_gen: i64 = 200
+                                mut max_gen = 200
+                                let gen: i64 = 0
+                                mut gen = 0
+                                while gen < max_gen {
+                                    if last_token == 1 {
+                                        mut gen = max_gen
+                                    } else {
+                                        let text_len: i64 = 0
+                                        mut text_len = __mlx_detokenize(last_token)
+                                        if last_token == 108 {
+                                            mut gen = max_gen
+                                        } else {
+                                            let nt: i64 = 0
+                                            mut nt = __mlx_forward(last_token, pos)
+                                            mut last_token = nt
+                                            mut pos = pos + 1
+                                            mut gen = gen + 1
+                                        }
+                                    }
+                                }
+                                mut r = print_line("")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    mut r = print_line("Bye!")
+}
+
 // === Main ===
 fn main(argc: i32, argv: i64) (r: i32) {
     mut r = print_line("Gemma-4-E2B Inference (alang + MLX GPU backend)")
 
     if argc < 2 {
-        mut r = print_line("Usage: gemma4_e2b <model.safetensors> [prompt]")
+        mut r = print_line("Usage: gemma4_e2b <model.safetensors> [--chat] [prompt]")
         mut r = 1
     } else {
         let model_path: i64 = 0
         mut model_path = __mem_load(argv + 8)
 
-        // Load model via MLX bridge
         mut r = print_str("Loading model... ")
         let model: i64 = 0
         mut model = __mlx_load_model(model_path)
@@ -71,104 +246,116 @@ fn main(argc: i32, argv: i64) (r: i32) {
         } else {
             mut r = print_line("OK (GPU)")
 
-            // Allocate token buffer
-            let tokens: i64 = 0
-            mut tokens = __malloc(256 * 8)
-            let n_tokens: i64 = 0
-            mut n_tokens = 0
-
-            // Add BOS token (id=2)
-            mut r = __mem_store(tokens, 2)
-            mut n_tokens = 1
-
-            // Tokenize prompt using Gemma tokenizer (via MLX bridge)
+            // Check for --chat flag
+            let chat_mode: i64 = 0
+            mut chat_mode = 0
             if argc > 2 {
-                let prompt: i64 = 0
-                mut prompt = __mem_load(argv + 16)
-                mut r = print_str("Tokenizing prompt... ")
-                // mlx_tokenize returns pointer to token IDs, writes count to n_out
-                let tok_ptr: i64 = 0
-                mut tok_ptr = __malloc(8)  // for n_out
-                let tok_result: i64 = 0
-                mut tok_result = __mlx_tokenize(prompt, tok_ptr)
-                let n_tok: i64 = 0
-                mut n_tok = __mem_load(tok_ptr)
-                mut r = print_int(n_tok)
-                mut r = print_line(" tokens")
+                let arg2: i64 = 0
+                mut arg2 = __mem_load(argv + 16)
+                let dash_chat: i64 = 0
+                mut dash_chat = __malloc(8)
+                __byte_store(dash_chat, 0, 45)
+                __byte_store(dash_chat, 1, 45)
+                __byte_store(dash_chat, 2, 99)
+                __byte_store(dash_chat, 3, 104)
+                __byte_store(dash_chat, 4, 97)
+                __byte_store(dash_chat, 5, 116)
+                __byte_store(dash_chat, 6, 0)
+                if str_eq(arg2, dash_chat) == 1 {
+                    mut chat_mode = 1
+                }
+            }
 
-                // Copy tokens into our buffer (skip BOS if tokenizer already added it)
-                let ti: i64 = 0
-                mut ti = 0
-                while ti < n_tok {
-                    let tok: i64 = 0
-                    mut tok = __mem_load(tok_result + ti * 8)
-                    // Skip BOS (id=2) if it's the first token from tokenizer
-                    if ti == 0 {
-                        if tok == 2 {
-                            // Tokenizer already added BOS, skip it
+            if chat_mode == 1 {
+                mut r = run_chat(model_path)
+                mut r = 0
+            } else {
+                // Single prompt mode
+                let prompt_ptr: i64 = 0
+                mut prompt_ptr = 0
+                if argc > 2 {
+                    mut prompt_ptr = __mem_load(argv + 16)
+                }
+                let tokens: i64 = 0
+                mut tokens = __malloc(256 * 8)
+                let n_tokens: i64 = 0
+                mut n_tokens = 0
+                mut r = __mem_store(tokens, 2)
+                mut n_tokens = 1
+                if argc > 2 {
+                    mut r = print_str("Tokenizing prompt... ")
+                    let tok_ptr: i64 = 0
+                    mut tok_ptr = __malloc(8)
+                    let tok_result: i64 = 0
+                    mut tok_result = __mlx_tokenize(prompt_ptr, tok_ptr)
+                    let n_tok: i64 = 0
+                    mut n_tok = __mem_load(tok_ptr)
+                    mut r = print_int(n_tok)
+                    mut r = print_line(" tokens")
+                    let ti: i64 = 0
+                    mut ti = 0
+                    while ti < n_tok {
+                        let tok: i64 = 0
+                        mut tok = __mem_load(tok_result + ti * 8)
+                        if ti == 0 {
+                            if tok == 2 {
+                                // Skip BOS
+                            } else {
+                                mut r = __mem_store(tokens + n_tokens * 8, tok)
+                                mut n_tokens = n_tokens + 1
+                            }
                         } else {
                             mut r = __mem_store(tokens + n_tokens * 8, tok)
                             mut n_tokens = n_tokens + 1
                         }
-                    } else {
-                        mut r = __mem_store(tokens + n_tokens * 8, tok)
-                        mut n_tokens = n_tokens + 1
+                        mut ti = ti + 1
                     }
-                    mut ti = ti + 1
                 }
-            }
+                mut r = print_str("Prompt tokens: ")
+                mut r = print_int(n_tokens)
+                mut r = print_line("")
+                mut r = print_line("Output:")
 
-            mut r = print_str("Prompt tokens: ")
-            mut r = print_int(n_tokens)
-            mut r = print_line("")
-            mut r = print_line("Output:")
-
-            // Process prompt tokens through the model
-            let pos: i64 = 0
-            mut pos = 0
-            let pi: i64 = 0
-            mut pi = 0
-            let cur_token: i64 = 0
-            mut cur_token = 2
-            while pi < n_tokens {
-                mut cur_token = __mem_load(tokens + pi * 8)
-                let next_tok: i64 = 0
-                mut next_tok = __mlx_forward(cur_token, pos)
+                let pos: i64 = 0
+                mut pos = 0
+                let pi: i64 = 0
+                mut pi = 0
+                let cur_token: i64 = 0
+                mut cur_token = 2
+                while pi < n_tokens {
+                    mut cur_token = __mem_load(tokens + pi * 8)
+                    let next_tok: i64 = 0
+                    mut next_tok = __mlx_forward(cur_token, pos)
+                    mut pos = pos + 1
+                    mut pi = pi + 1
+                }
+                let max_gen: i64 = 100
+                mut max_gen = 100
+                let gen: i64 = 0
+                mut gen = 0
+                mut cur_token = __mlx_forward(__mem_load(tokens + (n_tokens - 1) * 8), pos)
                 mut pos = pos + 1
-                mut pi = pi + 1
-            }
-
-            // Generate tokens
-            let max_gen: i64 = 0
-            mut max_gen = 100
-            let gen: i64 = 0
-            mut gen = 0
-            // First generated token
-            mut cur_token = __mlx_forward(__mem_load(tokens + (n_tokens - 1) * 8), pos)
-            mut pos = pos + 1
-            while gen < max_gen {
-                if cur_token == 1 {
-                    // EOS
-                    mut gen = max_gen
-                } else {
-                    // Decode token using Gemma tokenizer
-                    let text_len: i64 = 0
-                    mut text_len = __mlx_detokenize(cur_token)
-                    // Check for newline (end of response)
-                    if cur_token == 108 {
+                while gen < max_gen {
+                    if cur_token == 1 {
                         mut gen = max_gen
                     } else {
-                        let nt: i64 = 0
-                        mut nt = __mlx_forward(cur_token, pos)
-                        mut cur_token = nt
-                        mut pos = pos + 1
-                        mut gen = gen + 1
+                        let text_len: i64 = 0
+                        mut text_len = __mlx_detokenize(cur_token)
+                        if cur_token == 108 {
+                            mut gen = max_gen
+                        } else {
+                            let nt: i64 = 0
+                            mut nt = __mlx_forward(cur_token, pos)
+                            mut cur_token = nt
+                            mut pos = pos + 1
+                            mut gen = gen + 1
+                        }
                     }
                 }
+                mut r = print_line("")
+                mut r = print_line("Done.")
+                mut r = 0
             }
-            mut r = print_line("")
-            mut r = print_line("Done.")
-            mut r = 0
         }
     }
 }

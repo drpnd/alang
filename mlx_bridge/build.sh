@@ -1,6 +1,5 @@
 #!/bin/bash
 # Build and run Gemma-4-E2B inference with alang + MLX backend
-# Resource limits: 12GB GPU memory, 512MB cache, 5min CPU limit
 set -e
 
 ulimit -t 300  # 5 minute CPU time limit
@@ -25,10 +24,18 @@ clang++ -o /tmp/gemma4_e2b /tmp/gemma4_e2b.o /tmp/mlx_bridge.o \
     -isysroot "$SDKROOT" -e _main 2>&1 | grep -v warning || true
 
 echo "=== Build complete: /tmp/gemma4_e2b ==="
+echo ""
+echo "Usage:"
+echo "  Interactive chat:  /tmp/gemma4_e2b <model.safetensors> --chat"
+echo "  Single prompt:     /tmp/gemma4_e2b <model.safetensors> \"Your prompt\""
+echo ""
 
 if [ "$1" = "run" ]; then
     shift
     MODEL_PATH=$(python3 -c "from huggingface_hub import hf_hub_download; print(hf_hub_download('google/gemma-4-E2B', 'model.safetensors'))" 2>/dev/null)
-    echo "=== Running ==="
-    /tmp/gemma4_e2b "$MODEL_PATH" "$@"
+    if [ "$1" = "--chat" ]; then
+        /tmp/gemma4_e2b "$MODEL_PATH" --chat
+    else
+        /tmp/gemma4_e2b "$MODEL_PATH" "$@"
+    fi
 fi
