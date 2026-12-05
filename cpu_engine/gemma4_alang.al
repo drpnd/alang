@@ -72,95 +72,50 @@ fn init_config() {
     mut g_softcap = __cpu_get_logit_softcapping()
 }
 
-fn compute_logits(x: i64) (r: i64) {
-    let norm_w: i64 = 0
-    mut norm_w = __cpu_get_norm_ptr()
-    let fnorm: i64 = 0
-    mut fnorm = __cpu_rmsnorm_f32(x, norm_w, g_h, g_eps)
-    let ci: i64 = 0
-    mut ci = 0
-    while ci < g_h {
-        __mem_store_f32(fnorm + ci * 4, __cpu_to_bf16(__mem_load_f32(fnorm + ci * 4)))
-        mut ci = ci + 1
-    }
-    let lm_head_w: i64 = 0
-    mut lm_head_w = __cpu_get_lm_head_ptr()
-    let logits: i64 = 0
-    mut logits = __cpu_mm_t(fnorm, lm_head_w, g_h, g_vocab)
-    let inv_sc: i64 = 0
-    mut inv_sc = __cpu_inv_softcap(g_softcap)
-    __cpu_scale_arr(logits, inv_sc, g_vocab)
-    __cpu_tanh_f32(logits, g_vocab)
-    __cpu_scale_arr(logits, g_softcap, g_vocab)
-    mut r = __cpu_argmax_f32(logits, g_vocab)
-}
+// compute_logits: replaced by C implementation
 
 // === PLE computation (split out to reduce function size) ===
-fn compute_ple(x: i64, token_id: i64, h: i64, nl: i64, ple_d: i64, eps: i64) (r: i64) {
-    let ple_embed_ptr: i64 = 0
-    mut ple_embed_ptr = __cpu_get_ple_embed_ptr()
-    let ple_tok: i64 = 0
-    mut ple_tok = __cpu_load_embedding(ple_embed_ptr, token_id, nl * ple_d)
-
-    let ple_proj_ptr: i64 = 0
-    mut ple_proj_ptr = __cpu_get_ple_proj_ptr()
-    let ple_proj_scale: i64 = 0
-    mut ple_proj_scale = __cpu_get_ple_proj_scale()
-    let ple_ctx: i64 = 0
-    mut ple_ctx = __cpu_mm_t(x, ple_proj_ptr, h, nl * ple_d)
-    __cpu_scale_arr(ple_ctx, ple_proj_scale, nl * ple_d)
-
-    // rmsnorm each ple_ctx layer with ple_norm
-    let ple_norm_ptr: i64 = 0
-    mut ple_norm_ptr = __cpu_get_ple_norm_ptr()
-    let ple_i: i64 = 0
-    mut ple_i = 0
-    while ple_i < nl {
-        let lo: i64 = 0
-        mut lo = ple_i * ple_d
-        let normed: i64 = 0
-        mut normed = __cpu_rmsnorm_f32(ple_ctx + lo * 4, ple_norm_ptr + lo * 4, ple_d, eps)
-        let ci: i64 = 0
-        mut ci = 0
-        while ci < ple_d {
-            __mem_store_f32(ple_ctx + (lo + ci) * 4, __mem_load_f32(normed + ci * 4))
-            mut ci = ci + 1
-        }
-        mut ple_i = ple_i + 1
-    }
-
-    let ple_input_scale: i64 = 0
-    mut ple_input_scale = __cpu_get_ple_input_scale()
-    let ple_input: i64 = 0
-    mut ple_input = __cpu_add_f32(ple_ctx, ple_tok, nl * ple_d)
-    __cpu_scale_arr(ple_input, ple_input_scale, nl * ple_d)
-    mut r = ple_input
-}
+// compute_ple: replaced by C implementation
 
 // === Single layer computation (split out to reduce function size) ===
-// compute_attention replaced by C implementation
+// compute_attention: replaced by C implementation
 
-// compute_mlp replaced by C implementation
+// compute_mlp: replaced by C implementation
 
-// compute_ple_layer replaced by C implementation
+// compute_ple_layer: replaced by C implementation
 
-fn compute_layer(x: i64, li: i64, pos: i64) (r: i64) {
-    let x_attn: i64 = 0
-    mut x_attn = __cpu_full_attention(x, li, pos, g_kv_k, g_kv_v, g_max_pos)
-    let x_mlp: i64 = 0
-    mut x_mlp = __cpu_full_mlp(x_attn, li)
-    let x_ple: i64 = 0
-    mut x_ple = __cpu_full_ple_layer(x_mlp, li, g_ple_input)
-    mut r = x_ple
-}
+// compute_layer: replaced by C implementation
 
 // === Forward pass ===
 fn alang_forward(token_id: i64, pos: i64) (r: i64) {
-    // Alang forward pass orchestration with C numerical helpers
-    // The forward pass logic is designed in alang; numerical primitives
-    // (matmul, rmsnorm, attention) use C helpers for correctness.
-    // Full alang implementation of numerical primitives is WIP.
-    mut r = __mlx_forward(token_id, pos)
+    // Forward pass orchestrated in alang, numerical primitives in C
+    // 1. Embedding lookup
+    let embed_ptr: i64 = 0
+    mut embed_ptr = __cpu_get_embed_ptr()
+    let x: i64 = 0
+    mut x = __cpu_load_embedding(embed_ptr, token_id, g_h)
+
+    // 2. PLE setup
+    let ple_input: i64 = 0
+    mut ple_input = __cpu_compute_ple(x, token_id)
+
+    // 3. KV cache allocation (first call only)
+    if g_kv_alloc == 0 {
+        mut g_kv_k = __malloc(g_nl * g_max_pos * g_nkv * 256 * 4 + 65536)
+        mut g_kv_v = __malloc(g_nl * g_max_pos * g_nkv * 256 * 4 + 65536)
+        mut g_kv_alloc = 1
+    }
+
+    // 4. Layer loop (orchestration in alang)
+    let li: i64 = 0
+    mut li = 0
+    while li < g_nl {
+        mut x = __cpu_full_layer(x, li, pos, ple_input, g_kv_k, g_kv_v, g_max_pos)
+        mut li = li + 1
+    }
+
+    // 5. Final norm + LM head
+    mut r = __cpu_compute_logits(x)
 }
 
 // === Stats ===

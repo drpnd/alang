@@ -2346,6 +2346,62 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
+
+        /* __cpu_full_layer(x, li, pos, ple_input, kv_k, kv_v, max_pos) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_full_layer") == 0) {
+            ir_operand_t ops[8];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 7) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_full_layer");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_compute_ple(x, token_id) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_compute_ple") == 0) {
+            ir_operand_t ops[3];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_compute_ple");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_compute_logits(x) -> i64 (token id) */
+        if (call->callee && strcmp(call->callee, "__cpu_compute_logits") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 1) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_compute_logits");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+
         /* Builtin: __fopen(path, mode) — open file via libc */
         if (call->callee && strcmp(call->callee, "__fopen") == 0) {
             ir_operand_t ops[3];

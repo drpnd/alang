@@ -73,7 +73,7 @@ void matmul(const float* A, const float* B, float* C, int m, int k, int n) {
 }
 
 // C[m,n] = A[m,k] @ B^T[n,k]  (B is row-major, transposed)
-void matmul_transpose_b(const float* A, const float* B, float* C, int m, int k, int n) {
+__attribute__((noinline)) void matmul_transpose_b(const float* A, const float* B, float* C, int m, int k, int n) {
     for (int i = 0; i < m; i++) {
         for (int j = 0; j < n; j++) {
             float sum = 0.0f;
@@ -1525,7 +1525,6 @@ long cpu_full_ple_layer(long x_ptr, int li, long ple_input_ptr) {
     memcpy(residual, x, h * sizeof(float));
     
     float* ple_g = (float*)malloc(ple_d * sizeof(float));
-    if (!g_model->layers[li].ple_gate.data.data()) { fprintf(stderr, "NULL ple_gate li=%d layers=%zu\n", li, g_model->layers.size()); return 0; }
     matmul_transpose_b(x, g_model->layers[li].ple_gate.data.data(), ple_g, 1, h, ple_d);
     gelu(ple_g, ple_g, ple_d);
     for (int d = 0; d < ple_d; d++) ple_g[d] *= ple_in[d];
@@ -1542,6 +1541,177 @@ long cpu_full_ple_layer(long x_ptr, int li, long ple_input_ptr) {
     
     free(residual); free(ple_g); free(ple_proj_out);
     return (long)normed_ple;
+}
+
+
+// Full layer computation (attention + MLP + PLE) - self-contained
+__attribute__((noinline)) long cpu_full_layer(long x_ptr, int li, int pos, long ple_input_ptr,
+                    long kv_k_ptr, long kv_v_ptr, long max_pos) {
+    if (!g_model || li < 0 || li >= (int)g_model->layers.size()) return 0;
+    auto& lw = g_model->layers[li];
+    int h = g_model->hidden_size, nh = g_model->num_heads, nkv = g_model->num_kv_heads;
+    int hd = lw.head_dim, ple_d = g_model->ple_dim, inter = lw.gate.rows();
+    float eps = g_model->rms_eps;
+    bool is_full = (lw.layer_type == "full_attention");
+    float rope_theta = is_full ? 1000000.0f : 10000.0f;
+    float p_rot = is_full ? 0.25f : 1.0f;
+    
+    // Cache weight pointers before any malloc/free
+    float * volatile w_input_ln = lw.input_ln.data.data();
+    float * volatile w_q_proj = lw.q_proj.data.data();
+    float * volatile w_q_norm = lw.q_norm.data.data();
+    float * volatile w_k_proj = lw.k_proj.data.data();
+    float * volatile w_v_proj = lw.v_proj.data.data();
+    float * volatile w_k_norm = lw.k_norm.data.data();
+    float * volatile w_o_proj = lw.o_proj.data.data();
+    float * volatile w_post_attn_ln = lw.post_attn_ln.data.data();
+    float * volatile w_pre_ff_ln = lw.pre_ff_ln.data.data();
+    float * volatile w_gate = lw.gate.data.data();
+    float * volatile w_up = lw.up.data.data();
+    float * volatile w_down = lw.down.data.data();
+    float * volatile w_post_ff_ln = lw.post_ff_ln.data.data();
+    float * volatile w_ple_gate = lw.ple_gate.data.data();
+    float * volatile w_ple_proj = lw.ple_proj_layer.data.data();
+    float * volatile w_post_ple_ln = lw.post_ple_ln.data.data();
+
+    
+    float* x = (float*)malloc(h * sizeof(float));
+    memcpy(x, (float*)x_ptr, h * sizeof(float));
+    float* k_cache = (float*)kv_k_ptr;
+    float* v_cache = (float*)kv_v_ptr;
+    float* ple_in = (float*)ple_input_ptr;
+    
+    // --- Attention ---
+    float* residual = (float*)malloc(h * sizeof(float));
+    memcpy(residual, x, h * sizeof(float));
+    float* normed = (float*)malloc(h * sizeof(float));
+    rmsnorm(x, w_input_ln, normed, h, eps);
+    float* q_buf = (float*)malloc(nh * hd * sizeof(float));
+    matmul_transpose_b(normed, w_q_proj, q_buf, 1, h, nh * hd);
+    for (int hh = 0; hh < nh; hh++) rmsnorm(&q_buf[hh * hd], w_q_norm, &q_buf[hh * hd], hd, eps);
+    apply_rope(q_buf, nh, hd, pos, rope_theta, p_rot);
+    float* k_buf = (float*)malloc(nkv * hd * sizeof(float));
+    float* v_buf = (float*)malloc(nkv * hd * sizeof(float));
+    matmul_transpose_b(normed, w_k_proj, k_buf, 1, h, nkv * hd);
+    matmul_transpose_b(normed, w_v_proj, v_buf, 1, h, nkv * hd);
+    for (int hh = 0; hh < nkv; hh++) rmsnorm(&k_buf[hh * hd], w_k_norm, &k_buf[hh * hd], hd, eps);
+    apply_rope(k_buf, nkv, hd, pos, rope_theta, p_rot);
+    int kv_base = li * max_pos * nkv * 256 + pos * nkv * hd;
+    memcpy(&k_cache[kv_base], k_buf, nkv * hd * sizeof(float));
+    memcpy(&v_cache[kv_base], v_buf, nkv * hd * sizeof(float));
+    int kv_len = pos + 1;
+    int n_rep = nh / nkv;
+    float* attn_out = (float*)malloc(nh * hd * sizeof(float));
+    for (int hi = 0; hi < nh; hi++) {
+        int src_h = hi / n_rep;
+        float* scores = (float*)malloc(kv_len * sizeof(float));
+        for (int p = 0; p < kv_len; p++) {
+            float s = 0.0f;
+            for (int d = 0; d < hd; d++) s += q_buf[hi*hd+d] * k_cache[li*max_pos*nkv*256+p*nkv*hd+src_h*hd+d];
+            scores[p] = s;
+        }
+        softmax(scores, kv_len);
+        for (int d = 0; d < hd; d++) {
+            float s = 0.0f;
+            for (int p = 0; p < kv_len; p++) s += scores[p] * v_cache[li*max_pos*nkv*256+p*nkv*hd+src_h*hd+d];
+            attn_out[hi*hd+d] = s;
+        }
+        free(scores);
+    }
+    float* o_out = (float*)malloc(h * sizeof(float));
+    matmul_transpose_b(attn_out, w_o_proj, o_out, 1, nh*hd, h);
+    float* normed_o = (float*)malloc(h * sizeof(float));
+    rmsnorm(o_out, w_post_attn_ln, normed_o, h, eps);
+    for (int d = 0; d < h; d++) x[d] = residual[d] + normed_o[d];
+    free(residual); free(normed); free(q_buf); free(k_buf); free(v_buf);
+    free(attn_out); free(o_out); free(normed_o);
+    
+    // --- MLP ---
+    residual = (float*)malloc(h * sizeof(float));
+    memcpy(residual, x, h * sizeof(float));
+    normed = (float*)malloc(h * sizeof(float));
+    rmsnorm(x, w_pre_ff_ln, normed, h, eps);
+    float* gate = (float*)malloc(inter * sizeof(float));
+    float* up = (float*)malloc(inter * sizeof(float));
+    matmul_transpose_b(normed, w_gate, gate, 1, h, inter);
+    matmul_transpose_b(normed, w_up, up, 1, h, inter);
+    gelu(gate, gate, inter);
+    for (int d = 0; d < inter; d++) gate[d] *= up[d];
+    float* mlp_out = (float*)malloc(h * sizeof(float));
+    matmul_transpose_b(gate, w_down, mlp_out, 1, inter, h);
+    float* normed_mlp = (float*)malloc(h * sizeof(float));
+    rmsnorm(mlp_out, w_post_ff_ln, normed_mlp, h, eps);
+    for (int d = 0; d < h; d++) x[d] = residual[d] + normed_mlp[d];
+    free(residual); free(normed); free(gate); free(up); free(mlp_out); free(normed_mlp);
+    
+    // --- PLE ---
+    residual = (float*)malloc(h * sizeof(float));
+    memcpy(residual, x, h * sizeof(float));
+    float* ple_g = (float*)malloc(ple_d * sizeof(float));
+    matmul_transpose_b(x, w_ple_gate, ple_g, 1, h, ple_d);
+    gelu(ple_g, ple_g, ple_d);
+    for (int d = 0; d < ple_d; d++) ple_g[d] *= ple_in[d];
+    float* ple_proj_out = (float*)malloc(h * sizeof(float));
+    matmul_transpose_b(ple_g, w_ple_proj, ple_proj_out, 1, ple_d, h);
+    float* normed_ple = (float*)malloc(h * sizeof(float));
+    rmsnorm(ple_proj_out, w_post_ple_ln, normed_ple, h, eps);
+    for (int d = 0; d < h; d++) x[d] = residual[d] + normed_ple[d];
+    for (int d = 0; d < h; d++) x[d] *= lw.layer_scalar;
+    free(residual); free(ple_g); free(ple_proj_out); free(normed_ple);
+    
+    #undef w_input_ln
+    #undef w_q_proj
+    #undef w_q_norm
+    #undef w_k_proj
+    #undef w_v_proj
+    #undef w_k_norm
+    #undef w_o_proj
+    #undef w_post_attn_ln
+    #undef w_pre_ff_ln
+    #undef w_gate
+    #undef w_up
+    #undef w_down
+    #undef w_post_ff_ln
+    #undef w_ple_gate
+    #undef w_ple_proj
+    #undef w_post_ple_ln
+    return (long)x;
+}
+
+long cpu_compute_ple(long x_ptr, int token_id) {
+    if (!g_model) return 0;
+    int h = g_model->hidden_size, nl = g_model->num_layers, ple_d = g_model->ple_dim;
+    float eps = g_model->rms_eps;
+    float* x = (float*)x_ptr;
+    float* ple_tok = (float*)malloc(nl * ple_d * sizeof(float));
+    memcpy(ple_tok, &g_model->embed_ple.data[token_id * nl * ple_d], nl * ple_d * sizeof(float));
+    float* ple_ctx = (float*)malloc(nl * ple_d * sizeof(float));
+    matmul_transpose_b(x, g_model->ple_proj.data.data(), ple_ctx, 1, h, nl * ple_d);
+    float scale = g_model->ple_proj_scale;
+    for (int i = 0; i < nl * ple_d; i++) ple_ctx[i] = to_bf16(ple_ctx[i] * scale);
+    float* ple_norm = g_model->ple_norm.data.data();
+    for (int i = 0; i < nl; i++) rmsnorm(&ple_ctx[i*ple_d], &ple_norm[i*ple_d], &ple_ctx[i*ple_d], ple_d, eps);
+    float iscale = g_model->ple_input_scale;
+    for (int i = 0; i < nl * ple_d; i++) ple_ctx[i] = to_bf16((ple_ctx[i] + ple_tok[i]) * iscale);
+    free(ple_tok);
+    return (long)ple_ctx;
+}
+
+int cpu_compute_logits(long x_ptr) {
+    if (!g_model) return 0;
+    int h = g_model->hidden_size, vocab = g_model->vocab_size;
+    float eps = g_model->rms_eps;
+    float* x = (float*)x_ptr;
+    float* normed = (float*)malloc(h * sizeof(float));
+    rmsnorm(x, g_model->norm.data.data(), normed, h, eps);
+    for (int i = 0; i < h; i++) normed[i] = to_bf16(normed[i]);
+    float* logits = (float*)malloc(vocab * sizeof(float));
+    matmul_transpose_b(normed, g_model->lm_head.data.data(), logits, 1, h, vocab);
+    float sc = g_model->logit_softcapping;
+    for (int i = 0; i < vocab; i++) logits[i] = tanhf(logits[i] / sc) * sc;
+    int result = argmax(logits, vocab);
+    free(normed); free(logits);
+    return result;
 }
 
 } // extern "C"
