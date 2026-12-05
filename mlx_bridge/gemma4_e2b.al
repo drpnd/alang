@@ -272,6 +272,15 @@ fn run_chat(model_path: i64) (r: i64) {
                             mut last_token = __mlx_forward(2, pos)
                             mut pos = 1
                         } else {
+                            // E4B: reset KV cache for fresh context (no multi-turn)
+                            let mt2: i64 = 0
+                            mut mt2 = __mlx_get_model_type()
+                            if mt2 == 1 {
+                                __mlx_reset_context()
+                                mut pos = 0
+                                mut last_token = __mlx_forward(2, pos)
+                                mut pos = 1
+                            }
                             let tok_n_ptr: i64 = 0
                             mut tok_n_ptr = __malloc(8)
                             let tok_result: i64 = 0
@@ -343,6 +352,7 @@ fn run_chat(model_path: i64) (r: i64) {
 
                                 mut r = print_str("Gemma> ")
                                 disable_echo()
+
                                 let max_gen: i64 = 200
                                 mut max_gen = 200
                                 let gen: i64 = 0
@@ -360,6 +370,17 @@ fn run_chat(model_path: i64) (r: i64) {
                                         if last_token == 106 {
                                             mut gen = max_gen
                                         } else {
+                                            // E4B: stop on newline after gen>0, hard limit 15
+                                            if mt == 1 {
+                                                if gen > 0 {
+                                                    if last_token == 108 {
+                                                        mut gen = max_gen
+                                                    }
+                                                }
+                                                if gen >= 15 {
+                                                    mut gen = max_gen
+                                                }
+                                            }
                                             __mem_store(hist + gen * 8, last_token)
                                             let text_len: i64 = 0
                                             mut text_len = __mlx_detokenize(last_token)

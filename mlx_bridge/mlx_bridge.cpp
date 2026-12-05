@@ -1182,6 +1182,19 @@ long mlx_read_line(char* buf, long maxlen) {
     }
 }
 
+// Reset KV cache and shared KV state (for E4B fresh context per turn)
+void mlx_reset_context() {
+    auto* m = g_model;
+    if (!m) return;
+    // Zero out KV caches
+    for (int i = 0; i < (int)m->kv_k.size(); i++) {
+        m->kv_k[i] = mx::zeros(m->kv_k[i].shape(), mx::bfloat16);
+        m->kv_v[i] = mx::zeros(m->kv_v[i].shape(), mx::bfloat16);
+    }
+    // Clear shared KV
+    m->shared_kv.clear();
+}
+
 // Get model type: 0=E2B, 1=E4B, based on num_layers
 int mlx_get_model_type() {
     if (!g_model) return 0;
