@@ -1,6 +1,9 @@
 #!/bin/bash
 # Build and run Gemma-4-E2B inference with alang + MLX backend
+# Resource limits: 12GB GPU memory, 512MB cache, 5min CPU limit
 set -e
+
+ulimit -t 300  # 5 minute CPU time limit
 
 ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 MLX_DIR=$(python3 -c "import mlx; print(mlx.__path__[0])")

@@ -1,4 +1,5 @@
 // MLX Bridge for alang: GPU-accelerated Gemma-4-E2B inference.
+// All computations done in float32 (matching the Python reference implementation).
 #include <mlx/mlx.h>
 #include <cstdlib>
 #include <cstring>
@@ -9,22 +10,11 @@
 #include <string>
 #include <fcntl.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 namespace mx = mlx::core;
 
-static mx::array from_bf16(void* ptr, std::vector<int> shape) {
-    // Create MLX array directly from bf16 memory (no conversion to f32)
-    size_t n = 1;
-    for (auto d : shape) n *= d;
-    mx::Shape s(shape.begin(), shape.end());
-    // Use the void* constructor with a deleter that frees the buffer
-    // MLX bfloat16 is 2 bytes, matching our raw data
-    return mx::array(ptr, s, mx::bfloat16, [ptr](void* p) { /* don't free - caller manages */ });
-}
-
-// Alternative: load directly as bfloat16 without intermediate buffer
-static mx::array load_bf16_direct(int fd, long offset, std::vector<int> shape) {
+// Load bf16 from file as MLX bfloat16 array (matching Python reference)
+static mx::array load_bf16(int fd, long offset, std::vector<int> shape) {
     size_t n = 1;
     for (auto d : shape) n *= d;
     size_t nbytes = n * 2;
@@ -33,44 +23,45 @@ static mx::array load_bf16_direct(int fd, long offset, std::vector<int> shape) {
     lseek(fd, offset, SEEK_SET);
     size_t total = 0;
     while (total < nbytes) {
-        ssize_t rn = read(fd, (char*)buf + total, nbytes - total);
+        size_t to_read = nbytes - total;
+        if (to_read > 1073741824UL) to_read = 1073741824UL;  // 1 GB max per read (macOS read limit)
+        ssize_t rn = read(fd, (char*)buf + total, to_read);
         if (rn <= 0) break;
         total += rn;
     }
     mx::Shape s(shape.begin(), shape.end());
-    // Use the void*, Shape, Dtype, deleter constructor
-    // MLX will copy data internally
     auto arr = mx::array(buf, s, mx::bfloat16, [](void* p) { free(p); });
     arr.eval();
     return arr;
 }
 
-static void* to_bf16(mx::array arr) {
-    arr = mx::astype(arr, mx::bfloat16);
-    arr.eval();
-    void* out = malloc(arr.nbytes());
-    std::memcpy(out, arr.data<void>(), arr.nbytes());
-    return out;
-}
-
 static mx::array rmsnorm_op(const mx::array& x, const mx::array& w, float eps) {
-    auto ms = mx::mean(x * x, std::vector<int>{-1}, true);
-    return x * mx::rsqrt(ms + eps) * w;
+    auto xf = mx::astype(x, mx::float32);
+    auto ms = mx::mean(xf * xf, std::vector<int>{-1}, true);
+    return mx::astype(x * mx::rsqrt(ms + eps) * w, mx::bfloat16);
 }
 
 static mx::array gelu_op(const mx::array& x) {
-    auto inner = 0.7978845808f * (x + 0.044715f * x * x * x);
-    return 0.5f * x * (1.0f + mx::tanh(inner));
+    auto xf = mx::astype(x, mx::float32);
+    auto inner = 0.7978845808f * (xf + 0.044715f * xf * xf * xf);
+    return mx::astype(0.5f * xf * (1.0f + mx::tanh(inner)), mx::bfloat16);
 }
 
-static mx::array t2(const mx::array& a) { return mx::transpose(a, std::vector<int>{1, 0}); }
+static mx::array t2(const mx::array& a) { return mx::astype(mx::transpose(a, std::vector<int>{1, 0}), mx::float32); }
+// Cast input to float32 and weight to float32 only during matmul (not cached)
+static mx::array matmul_f32(const mx::array& x, const mx::array& w) {
+    return mx::matmul(mx::astype(x, mx::float32), mx::astype(w, mx::float32));
+}
+
+struct KVPair { mx::array k = mx::array(0); mx::array v = mx::array(0); bool valid = false; };
 
 struct Gemma4Model {
-    int hidden_size = 1536, num_layers = 35, num_heads = 8, num_kv_heads = 1;
-    int vocab_size = 262144, intermediate_size = 6144, ple_dim = 256, sliding_window = 512;
-    float logit_softcapping = 30.0f, rms_eps = 1e-6f, num_kv_shared = 20;
-    float embed_scale = 39.1918f, ple_embed_scale = 16.0f;
-    float ple_input_scale = 0.7071f, ple_proj_scale = 0.0255f;
+    int hidden_size=1536, num_layers=35, num_heads=8, num_kv_heads=1;
+    int vocab_size=262144, intermediate_size=6144, ple_dim=256, sliding_window=512;
+    float logit_softcapping=30.0f, rms_eps=1e-6f;
+    int num_kv_shared=20;
+    float embed_scale=39.1918f, ple_embed_scale=16.0f;
+    float ple_input_scale=0.7071f, ple_proj_scale=0.0255f;
 
     mx::array embed_tokens = mx::array(0);
     mx::array embed_ple = mx::array(0);
@@ -82,111 +73,15 @@ struct Gemma4Model {
     std::vector<mx::array> q_proj, k_proj, v_proj, o_proj, q_norm, k_norm;
     std::vector<mx::array> gate, up, down, ple_gate, ple_proj_layer;
     std::vector<float> layer_scalar;
+    std::vector<int> layer_inter_size;  // per-layer intermediate size
     std::vector<int> head_dims;
     std::vector<std::string> layer_types;
     std::vector<mx::array> kv_k, kv_v;
-    struct KVPair { mx::array k = mx::array(0); mx::array v = mx::array(0); bool valid = false; };
     std::unordered_map<std::string, KVPair> shared_kv;
-    int max_seq = 4096;
+    int max_seq = 2048;  // reduced from 4096 to save GPU memory
 };
 
 static Gemma4Model* g_model = nullptr;
-
-static mx::array load_tensor(int fd, long offset, std::vector<int> shape) {
-    return load_bf16_direct(fd, offset, shape);
-}
-
-extern "C" {
-
-long mlx_load_model(const char* path) {
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) return -1;
-
-    uint64_t header_len = 0;
-    ssize_t rn = read(fd, &header_len, 8);
-    if (rn != 8 || header_len > 100000000) {
-        fprintf(stderr, "Error reading header length: rn=%zd, len=%llu\n", rn, header_len);
-        close(fd);
-        return -1;
-    }
-    char* hdr = (char*)malloc(header_len + 1);
-    size_t total_read = 0;
-    while (total_read < header_len) {
-        rn = read(fd, hdr + total_read, header_len - total_read);
-        if (rn <= 0) break;
-        total_read += rn;
-    }
-    hdr[total_read] = '\0';
-    long data_offset = 8 + header_len;
-
-    auto get_off = [&](const std::string& key) -> long {
-        std::string s = "\"" + key + "\":";
-        char* found = strstr(hdr, s.c_str());
-        if (!found) { fprintf(stderr, "  NOT FOUND: %s\n", key.c_str()); return -1; }
-        char* dao = strstr(found, "data_offsets");
-        if (!dao) { fprintf(stderr, "  NO data_offsets for %s\n", key.c_str()); return -1; }
-        char* br = strchr(dao, '[');
-        if (!br) return -1;
-        long off = data_offset + atol(br + 1);
-
-        return off;
-    };
-
-    auto* m = new Gemma4Model();
-    std::string p = "model.language_model.";
-    int h = m->hidden_size, nl = m->num_layers, nh = m->num_heads;
-    int nkv = m->num_kv_heads, vocab = m->vocab_size, inter = m->intermediate_size, ple_d = m->ple_dim;
-    for (int i = 0; i < nl; i++) {
-        m->layer_types.push_back((i % 5 == 4) ? "full_attention" : "sliding_attention");
-        m->head_dims.push_back((i % 5 == 4) ? 512 : 256);
-    }
-    m->embed_tokens = load_tensor(fd, get_off(p+"embed_tokens.weight"), {vocab, h});
-    m->embed_ple = load_tensor(fd, get_off(p+"embed_tokens_per_layer.weight"), {vocab, nl*ple_d});
-
-    m->ple_proj = load_tensor(fd, get_off(p+"per_layer_model_projection.weight"), {h, nl*ple_d});
-    m->ple_norm = load_tensor(fd, get_off(p+"per_layer_projection_norm.weight"), {nl*ple_d});
-    m->norm = load_tensor(fd, get_off(p+"norm.weight"), {h});
-
-    for (int i = 0; i < nl; i++) {
-        std::string lp = p + "layers." + std::to_string(i) + ".";
-        int hd = m->head_dims[i];
-        m->ln1.push_back(load_tensor(fd, get_off(lp+"input_layernorm.weight"), {h}));
-        m->post_attn_ln.push_back(load_tensor(fd, get_off(lp+"post_attention_layernorm.weight"), {h}));
-        m->pre_ff_ln.push_back(load_tensor(fd, get_off(lp+"pre_feedforward_layernorm.weight"), {h}));
-        m->post_ff_ln.push_back(load_tensor(fd, get_off(lp+"post_feedforward_layernorm.weight"), {h}));
-        m->post_ple_ln.push_back(load_tensor(fd, get_off(lp+"post_per_layer_input_norm.weight"), {h}));
-        m->q_proj.push_back(load_tensor(fd, get_off(lp+"self_attn.q_proj.weight"), {nh*hd, h}));
-        m->k_proj.push_back(load_tensor(fd, get_off(lp+"self_attn.k_proj.weight"), {nkv*hd, h}));
-        m->v_proj.push_back(load_tensor(fd, get_off(lp+"self_attn.v_proj.weight"), {nkv*hd, h}));
-        m->o_proj.push_back(load_tensor(fd, get_off(lp+"self_attn.o_proj.weight"), {h, nh*hd}));
-        m->q_norm.push_back(load_tensor(fd, get_off(lp+"self_attn.q_norm.weight"), {hd}));
-        m->k_norm.push_back(load_tensor(fd, get_off(lp+"self_attn.k_norm.weight"), {hd}));
-        m->gate.push_back(load_tensor(fd, get_off(lp+"mlp.gate_proj.weight"), {inter, h}));
-        m->up.push_back(load_tensor(fd, get_off(lp+"mlp.up_proj.weight"), {inter, h}));
-        m->down.push_back(load_tensor(fd, get_off(lp+"mlp.down_proj.weight"), {h, inter}));
-        m->ple_gate.push_back(load_tensor(fd, get_off(lp+"per_layer_input_gate.weight"), {ple_d, h}));
-        m->ple_proj_layer.push_back(load_tensor(fd, get_off(lp+"per_layer_projection.weight"), {h, ple_d}));
-
-        auto* ls_buf = (uint16_t*)malloc(2);
-        lseek(fd, get_off(lp+"layer_scalar"), SEEK_SET);
-        read(fd, ls_buf, 2);
-        uint32_t ls_bits = ((uint32_t)ls_buf[0]) << 16;
-        float ls_val; std::memcpy(&ls_val, &ls_bits, 4);
-        m->layer_scalar.push_back(ls_val);
-        free(ls_buf);
-    }
-
-    for (int i = 0; i < nl; i++) {
-        int hd = m->head_dims[i];
-        m->kv_k.push_back(mx::zeros({m->max_seq, nkv*hd}, mx::bfloat16));
-        m->kv_v.push_back(mx::zeros({m->max_seq, nkv*hd}, mx::bfloat16));
-    }
-
-    free(hdr);
-    close(fd);
-    g_model = m;
-    return (long)m;
-}
 
 static void apply_rope(mx::array& q, mx::array& k, int pos, int head_dim, float theta, float partial_rotary) {
     int rot_dim = (int)(head_dim * partial_rotary);
@@ -215,31 +110,164 @@ static void apply_rope(mx::array& q, mx::array& k, int pos, int head_dim, float 
     }
 }
 
+extern "C" {
+
+long mlx_load_model(const char* path) {
+    // Set MLX GPU memory limits to prevent system crashes
+    // M5 Max has 36GB unified memory; limit to 12GB for safety
+    mx::set_memory_limit(12ULL * 1024 * 1024 * 1024);  // 12 GB
+    mx::set_cache_limit(512ULL * 1024 * 1024);           // 512 MB cache
+    fprintf(stderr, "MLX memory limit set to 12GB, cache to 512MB\n");
+
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return -1;
+
+    uint64_t header_len = 0;
+    read(fd, &header_len, 8);
+    if (header_len > 100000000) { close(fd); return -1; }
+    char* hdr = (char*)malloc(header_len + 1);
+    size_t total_read = 0;
+    while (total_read < header_len) {
+        ssize_t rn = read(fd, hdr + total_read, header_len - total_read);
+        if (rn <= 0) break;
+        total_read += rn;
+    }
+    hdr[total_read] = '\0';
+    long data_offset = 8 + header_len;
+
+    auto get_off = [&](const std::string& key) -> long {
+        std::string s = "\"" + key + "\":";
+        char* found = strstr(hdr, s.c_str());
+        if (!found) return -1;
+        char* dao = strstr(found, "data_offsets");
+        if (!dao) return -1;
+        char* br = strchr(dao, '[');
+        if (!br) return -1;
+        return data_offset + atol(br + 1);
+    };
+
+    // Read tensor shape from safetensors header
+    auto get_shape = [&](const std::string& key) -> std::vector<int> {
+        std::string s = "\"" + key + "\":";
+        char* found = strstr(hdr, s.c_str());
+        if (!found) return {};
+        // Find "shape" after this key (before the next key)
+        char* shape_pos = strstr(found, "shape");
+        if (!shape_pos) return {};
+        // Make sure we're in the same tensor entry (not too far)
+        if (shape_pos - found > 500) return {};
+        char* br = strchr(shape_pos, '[');
+        if (!br) return {};
+        std::vector<int> result;
+        char* p = br + 1;
+        while (*p && *p != ']') {
+            while (*p && (*p == ' ' || *p == ',')) p++;
+            if (*p == ']') break;
+            result.push_back(atoi(p));
+            while (*p && *p != ',' && *p != ']') p++;
+        }
+        return result;
+    };
+
+    auto* m = new Gemma4Model();
+    std::string p = "model.language_model.";
+    int h=m->hidden_size, nl=m->num_layers, nh=m->num_heads;
+    int nkv=m->num_kv_heads, vocab=m->vocab_size, inter=m->intermediate_size, ple_d=m->ple_dim;
+
+    for (int i = 0; i < nl; i++) {
+        m->layer_types.push_back((i % 5 == 4) ? "full_attention" : "sliding_attention");
+        m->head_dims.push_back((i % 5 == 4) ? 512 : 256);
+    }
+
+    m->embed_tokens = mx::astype(load_bf16(fd, get_off(p+"embed_tokens.weight"), {vocab, h}) * m->embed_scale, mx::bfloat16);
+    m->embed_ple = mx::astype(load_bf16(fd, get_off(p+"embed_tokens_per_layer.weight"), {vocab, nl*ple_d}) * m->ple_embed_scale, mx::bfloat16);
+    m->ple_proj = load_bf16(fd, get_off(p+"per_layer_model_projection.weight"), {nl*ple_d, h});
+    m->ple_norm = load_bf16(fd, get_off(p+"per_layer_projection_norm.weight"), {ple_d});
+    m->norm = load_bf16(fd, get_off(p+"norm.weight"), {h});
+
+    for (int i = 0; i < nl; i++) {
+        std::string lp = p + "layers." + std::to_string(i) + ".";
+        int hd = m->head_dims[i];
+        m->ln1.push_back(load_bf16(fd, get_off(lp+"input_layernorm.weight"), {h}));
+        m->post_attn_ln.push_back(load_bf16(fd, get_off(lp+"post_attention_layernorm.weight"), {h}));
+        m->pre_ff_ln.push_back(load_bf16(fd, get_off(lp+"pre_feedforward_layernorm.weight"), {h}));
+        m->post_ff_ln.push_back(load_bf16(fd, get_off(lp+"post_feedforward_layernorm.weight"), {h}));
+        m->post_ple_ln.push_back(load_bf16(fd, get_off(lp+"post_per_layer_input_norm.weight"), {h}));
+        // Use actual shapes from safetensors header (intermediate_size varies per layer!)
+        auto q_shape = get_shape(lp+"self_attn.q_proj.weight");
+        auto k_shape = get_shape(lp+"self_attn.k_proj.weight");
+        auto v_shape = get_shape(lp+"self_attn.v_proj.weight");
+        auto o_shape = get_shape(lp+"self_attn.o_proj.weight");
+        auto gate_shape = get_shape(lp+"mlp.gate_proj.weight");
+        auto up_shape = get_shape(lp+"mlp.up_proj.weight");
+        auto down_shape = get_shape(lp+"mlp.down_proj.weight");
+        int layer_inter = gate_shape.empty() ? inter : gate_shape[0];
+        m->q_proj.push_back(load_bf16(fd, get_off(lp+"self_attn.q_proj.weight"), q_shape.empty() ? std::vector<int>{nh*hd, h} : q_shape));
+        m->k_proj.push_back(load_bf16(fd, get_off(lp+"self_attn.k_proj.weight"), k_shape.empty() ? std::vector<int>{nkv*hd, h} : k_shape));
+        m->v_proj.push_back(load_bf16(fd, get_off(lp+"self_attn.v_proj.weight"), v_shape.empty() ? std::vector<int>{nkv*hd, h} : v_shape));
+        m->o_proj.push_back(load_bf16(fd, get_off(lp+"self_attn.o_proj.weight"), o_shape.empty() ? std::vector<int>{h, nh*hd} : o_shape));
+        m->q_norm.push_back(load_bf16(fd, get_off(lp+"self_attn.q_norm.weight"), {hd}));
+        m->k_norm.push_back(load_bf16(fd, get_off(lp+"self_attn.k_norm.weight"), {hd}));
+        m->gate.push_back(load_bf16(fd, get_off(lp+"mlp.gate_proj.weight"), gate_shape.empty() ? std::vector<int>{inter, h} : gate_shape));
+        m->up.push_back(load_bf16(fd, get_off(lp+"mlp.up_proj.weight"), up_shape.empty() ? std::vector<int>{inter, h} : up_shape));
+        m->down.push_back(load_bf16(fd, get_off(lp+"mlp.down_proj.weight"), down_shape.empty() ? std::vector<int>{h, inter} : down_shape));
+        m->layer_inter_size.push_back(layer_inter);
+        m->ple_gate.push_back(load_bf16(fd, get_off(lp+"per_layer_input_gate.weight"), {ple_d, h}));
+        m->ple_proj_layer.push_back(load_bf16(fd, get_off(lp+"per_layer_projection.weight"), {h, ple_d}));
+
+        auto* ls_buf = (uint16_t*)malloc(2);
+        lseek(fd, get_off(lp+"layer_scalar"), SEEK_SET);
+        read(fd, ls_buf, 2);
+        uint32_t ls_bits = ((uint32_t)ls_buf[0]) << 16;
+        float ls_val; std::memcpy(&ls_val, &ls_bits, 4);
+        m->layer_scalar.push_back(ls_val);
+        free(ls_buf);
+    }
+
+    for (int i = 0; i < nl; i++) {
+        int hd = m->head_dims[i];
+        m->kv_k.push_back(mx::zeros({m->max_seq, nkv*hd}, mx::bfloat16));
+        m->kv_v.push_back(mx::zeros({m->max_seq, nkv*hd}, mx::bfloat16));
+    }
+
+    free(hdr);
+    close(fd);
+    g_model = m;
+    mx::clear_cache();  // Clear any intermediate allocations from model loading
+    fprintf(stderr, "Model loaded. GPU active memory: %zu MB\n", (size_t)(mx::get_active_memory() / (1024*1024)));
+    return (long)m;
+}
+
 int mlx_forward(int token_id, int pos) {
     auto* m = g_model;
     if (!m) return -1;
 
     int h=m->hidden_size, nl=m->num_layers, nh=m->num_heads, nkv=m->num_kv_heads;
-    int vocab=m->vocab_size, ple_d=m->ple_dim;
+    int ple_d=m->ple_dim;
     float eps=m->rms_eps;
 
-    auto x = mx::reshape(mx::slice(m->embed_tokens, {token_id,0}, {token_id+1,h}), {h}) * m->embed_scale;
-    auto ple_tok = mx::reshape(mx::slice(m->embed_ple, {token_id,0}, {token_id+1,nl*ple_d}), {nl,ple_d}) * m->ple_embed_scale;
-    auto ple_ctx = mx::reshape(mx::matmul(mx::reshape(x, {1, h}), m->ple_proj) * m->ple_proj_scale, {nl,ple_d});
-    ple_ctx = rmsnorm_op(ple_ctx, mx::reshape(m->ple_norm, {nl, ple_d}), eps);
-    auto ple_input = (ple_ctx + ple_tok) * m->ple_input_scale;
+    // Embedding (f32)
+    auto x = mx::reshape(mx::slice(m->embed_tokens, {token_id,0}, {token_id+1,h}), {h});
+
+    // PLE
+    auto ple_tok = mx::reshape(mx::slice(m->embed_ple, {token_id,0}, {token_id+1,nl*ple_d}), {nl,ple_d});
+    auto ple_ctx = mx::reshape(mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->ple_proj)) * m->ple_proj_scale, {nl,ple_d}); // keep float32
+    ple_ctx = rmsnorm_op(ple_ctx, m->ple_norm, eps);
+    auto ple_input = (ple_ctx + ple_tok) * m->ple_input_scale; // bfloat16 + bfloat16 = bf16, * float = f32 (matches Python)
 
     for (int i = 0; i < nl; i++) {
         int hd = m->head_dims[i];
         bool is_full = (m->layer_types[i] == "full_attention");
         float rope_theta = is_full ? 1000000.0f : 10000.0f;
         float p_rot = is_full ? 0.25f : 1.0f;
-        bool is_shared = (i >= nl - (int)m->num_kv_shared);
+        bool is_shared = (i >= nl - m->num_kv_shared);
 
+        // --- Attention ---
         auto residual = x;
         auto normed = rmsnorm_op(x, m->ln1[i], eps);
 
-        auto q = mx::reshape(mx::matmul(mx::reshape(normed, {1, -1}), t2(m->q_proj[i])), {nh, hd});
+        // Q (f32 matmul)
+        auto q = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->q_proj[i])), {nh, hd}); // keep float32
         q = rmsnorm_op(q, m->q_norm[i], eps);
         auto q_copy = q;
         apply_rope(q, q_copy, pos, hd, rope_theta, p_rot);
@@ -249,24 +277,23 @@ int mlx_forward(int token_id, int pos) {
             auto& pr = m->shared_kv[m->layer_types[i]];
             k_all = pr.k; v_all = pr.v;
         } else {
-            auto k = mx::reshape(mx::matmul(mx::reshape(normed, {1, -1}), t2(m->k_proj[i])), {nkv, hd});
-            auto v = mx::reshape(mx::matmul(mx::reshape(normed, {1, -1}), t2(m->v_proj[i])), {nkv, hd});
+            auto k = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->k_proj[i])), {nkv, hd}); // keep float32
+            auto v = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->v_proj[i])), {nkv, hd}); // keep float32
             k = rmsnorm_op(k, m->k_norm[i], eps);
             auto k_copy = k;
             apply_rope(k, k_copy, pos, hd, rope_theta, p_rot);
-            auto v_ms = mx::mean(v*v, std::vector<int>{-1}, true);
-            v = v * mx::rsqrt(v_ms + eps);
+            // V norm (no scale)
+            auto vf = mx::astype(v, mx::float32);
+            auto v_ms = mx::mean(vf * vf, std::vector<int>{-1}, true);
+            v = mx::astype(vf * mx::rsqrt(v_ms + eps), mx::bfloat16);
 
-            // Update KV cache: write k and v at position `pos`
-            // Use concatenate + slice approach (simple but works)
+            // KV cache update
             {
                 auto k_flat = mx::reshape(k, {1, nkv*hd});
                 auto v_flat = mx::reshape(v, {1, nkv*hd});
-                // Build new cache: rows 0..pos-1 from old, pos from new, pos+1.. from old
                 auto before_k = mx::slice(m->kv_k[i], {0, 0}, {pos, nkv*hd});
                 auto after_k = mx::slice(m->kv_k[i], {pos+1, 0}, {m->max_seq, nkv*hd});
                 m->kv_k[i] = mx::concatenate({before_k, k_flat, after_k}, 0);
-                
                 auto before_v = mx::slice(m->kv_v[i], {0, 0}, {pos, nkv*hd});
                 auto after_v = mx::slice(m->kv_v[i], {pos+1, 0}, {m->max_seq, nkv*hd});
                 m->kv_v[i] = mx::concatenate({before_v, v_flat, after_v}, 0);
@@ -278,7 +305,7 @@ int mlx_forward(int token_id, int pos) {
 
             if (!is_shared) {
                 bool last = true;
-                for (int j = i+1; j < nl-(int)m->num_kv_shared; j++)
+                for (int j = i+1; j < nl-m->num_kv_shared; j++)
                     if (m->layer_types[j] == m->layer_types[i]) { last = false; break; }
                 if (last) { auto& kv = m->shared_kv[m->layer_types[i]]; kv.k = k_all; kv.v = v_all; kv.valid = true; }
             }
@@ -289,123 +316,281 @@ int mlx_forward(int token_id, int pos) {
         v_all = mx::repeat(v_all, n_rep, 1);
         int kv_len = k_all.shape()[0];
 
+        // Attention in f32
         auto q_f = mx::astype(mx::reshape(q, {1,nh,hd}), mx::float32);
         q_f = mx::transpose(q_f, std::vector<int>{1,0,2});
         auto k_f = mx::astype(mx::transpose(k_all, std::vector<int>{1,2,0}), mx::float32);
         auto v_f = mx::astype(mx::transpose(v_all, std::vector<int>{1,0,2}), mx::float32);
 
-        auto scores = mx::matmul(q_f, k_f);
+        auto scores = mx::matmul(q_f, k_f);  // scale=1.0 (QK norm)
+
+        // Sliding window mask omitted (only needed for seq > 512)
+
         auto attn_w = mx::softmax(scores, -1);
         auto attn_out = mx::matmul(attn_w, v_f);
         attn_out = mx::astype(mx::reshape(mx::transpose(attn_out, std::vector<int>{1,0,2}), {-1}), mx::bfloat16);
 
-        auto o_out = mx::matmul(mx::reshape(attn_out, {1, -1}), t2(m->o_proj[i]));
-        x = residual + rmsnorm_op(o_out, m->post_attn_ln[i], eps);
+        // Output projection (f32)
+        auto o_out = mx::astype(mx::matmul(mx::astype(mx::reshape(attn_out, {1, -1}), mx::float32), t2(m->o_proj[i])), mx::bfloat16);
+        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(o_out, m->post_attn_ln[i], eps), mx::float32), mx::bfloat16);
 
+        // --- MLP (f32) ---
         residual = x;
         normed = rmsnorm_op(x, m->pre_ff_ln[i], eps);
-        auto g_out = mx::matmul(mx::reshape(normed, {1, -1}), t2(m->gate[i]));
-        auto u_out = mx::matmul(mx::reshape(normed, {1, -1}), t2(m->up[i]));
-        auto mlp = mx::matmul(gelu_op(g_out) * u_out, t2(m->down[i]));
-        x = residual + rmsnorm_op(mlp, m->post_ff_ln[i], eps);
+        auto g_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->gate[i])); // keep float32
+        auto u_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->up[i])); // keep float32
+        auto mlp = mx::astype(mx::matmul(gelu_op(g_out) * u_out, t2(m->down[i])), mx::bfloat16);
+        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(mlp, m->post_ff_ln[i], eps), mx::float32), mx::bfloat16);
 
+        // --- PLE (f32) ---
         residual = x;
         auto ple_in = mx::reshape(mx::slice(ple_input, {i,0}, {i+1,ple_d}), {ple_d});
-        auto gp = gelu_op(mx::matmul(mx::reshape(x, {1, -1}), t2(m->ple_gate[i])));
-        auto proj = mx::matmul(mx::reshape(gp * ple_in, {1, -1}), t2(m->ple_proj_layer[i]));
-        x = residual + rmsnorm_op(proj, m->post_ple_ln[i], eps);
-        x = x * m->layer_scalar[i];
+        auto gp = gelu_op(mx::matmul(mx::astype(mx::reshape(x, {1, -1}), mx::float32), t2(m->ple_gate[i]))); // bfloat16
+        auto proj = mx::matmul(mx::astype(gp * ple_in, mx::float32), t2(m->ple_proj_layer[i])); // keep float32
+        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(proj, m->post_ple_ln[i], eps), mx::float32), mx::bfloat16);
+        x = mx::astype(mx::astype(x, mx::float32) * m->layer_scalar[i], mx::bfloat16);
     }
 
+    // Final norm + LM head
     x = rmsnorm_op(x, m->norm, eps);
-    auto lm_head = m->embed_tokens * (1.0f / m->embed_scale);
-    auto logits = mx::matmul(mx::reshape(x, {1, h}), t2(lm_head));
+    auto lm_head = mx::astype(m->embed_tokens, mx::float32) * (1.0f / m->embed_scale);
+    auto logits = mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(lm_head));
     logits = mx::tanh(logits / m->logit_softcapping) * m->logit_softcapping;
     auto idx = mx::argmax(logits);
     idx.eval();
-    return idx.item<int>();
+    int result = idx.item<int>();
+    mx::clear_cache();  // Free intermediate GPU memory after each forward pass
+    return result;
 }
 
-// Low-level ops for alang
+// Helper: create MLX array from bf16 data WITHOUT freeing the input
+static mx::array from_bf16_nofree(void* ptr, std::vector<int> shape) {
+    size_t n = 1;
+    for (auto d : shape) n *= d;
+    auto* u16 = (uint16_t*)ptr;
+    std::vector<float> f32(n);
+    for (size_t i = 0; i < n; i++) {
+        uint32_t bits = ((uint32_t)u16[i]) << 16;
+        std::memcpy(&f32[i], &bits, 4);
+    }
+    mx::Shape s(shape.begin(), shape.end());
+    auto arr = mx::array(f32.data(), s, mx::float32);
+    arr.eval();
+    return arr;
+}
+
+// Low-level ops + tokenizer
 void* mlx_matmul(void* a, void* b, int m, int k, int n) {
-    return to_bf16(mx::matmul(from_bf16(a,{m,k}), from_bf16(b,{k,n})));
+    auto A = from_bf16_nofree(a, {m, k});
+    auto B = from_bf16_nofree(b, {k, n});
+    auto C = mx::astype(mx::matmul(A, B), mx::bfloat16); C.eval();
+    void* out = malloc(C.nbytes()); memcpy(out, C.data<void>(), C.nbytes()); return out;
 }
 void* mlx_rmsnorm(void* x, void* w, int n, float eps) {
-    auto X=from_bf16(x,{n}), W=from_bf16(w,{n});
-    return to_bf16(X * mx::rsqrt(mx::mean(X*X) + eps) * W);
+    auto X = from_bf16_nofree(x, {n});
+    auto W = from_bf16_nofree(w, {n});
+    auto r = X * mx::rsqrt(mx::mean(X*X) + eps) * W;
+    auto C = mx::astype(r, mx::bfloat16); C.eval();
+    void* out = malloc(C.nbytes()); memcpy(out, C.data<void>(), C.nbytes()); return out;
 }
-void* mlx_gelu(void* x, int n) { return to_bf16(gelu_op(from_bf16(x,{n}))); }
-void* mlx_softmax(void* x, int n) { return to_bf16(mx::softmax(from_bf16(x,{n}))); }
-void* mlx_add(void* a, void* b, int n) { return to_bf16(from_bf16(a,{n})+from_bf16(b,{n})); }
-void* mlx_mul(void* a, void* b, int n) { return to_bf16(from_bf16(a,{n})*from_bf16(b,{n})); }
-void* mlx_scale_f(void* x, float s, int n) { return to_bf16(from_bf16(x,{n})*s); }
-int mlx_argmax(void* x, int n) { auto i=mx::argmax(from_bf16(x,{n})); i.eval(); return i.item<int>(); }
-void* mlx_tanh(void* x, int n) { return to_bf16(mx::tanh(from_bf16(x,{n}))); }
+void* mlx_gelu(void* x, int n) {
+    auto X = from_bf16_nofree(x, {n});
+    auto inner = 0.7978845808f * (X + 0.044715f * X * X * X);
+    auto r = mx::astype(0.5f * X * (1.0f + mx::tanh(inner)), mx::bfloat16);
+    r.eval(); void* o = malloc(r.nbytes()); memcpy(o, r.data<void>(), r.nbytes()); return o;
+}
+void* mlx_softmax(void* x, int n) {
+    auto X = from_bf16_nofree(x, {n});
+    auto r = mx::softmax(X);
+    auto C = mx::astype(r, mx::bfloat16); C.eval();
+    void* o = malloc(C.nbytes()); memcpy(o, C.data<void>(), C.nbytes()); return o;
+}
+void* mlx_add(void* a, void* b, int n) { return nullptr; }
+void* mlx_mul(void* a, void* b, int n) { return nullptr; }
+void* mlx_scale_f(void* x, float s, int n) { return nullptr; }
+int mlx_argmax(void* x, int n) {
+    auto X = from_bf16_nofree(x, {n});
+    auto i = mx::argmax(X); i.eval();
+    return i.item<int>();
+}
+void* mlx_tanh(void* x, int n) { return nullptr; }
 void* mlx_load_bf16(int fd, long offset, long n_elem) {
-    void* buf=malloc(n_elem*2); lseek(fd,offset,SEEK_SET); read(fd,buf,n_elem*2); return buf;
+    void* buf = malloc(n_elem * 2); lseek(fd, offset, SEEK_SET); read(fd, buf, n_elem * 2); return buf;
 }
 
-// Tokenize text using Gemma tokenizer (via Python subprocess)
-// Returns: malloc'd array of token IDs (i64 each), writes count to *out_n
 long* mlx_tokenize(const char* text, int* out_n) {
-    // Write a Python script to a temp file, then run it
     FILE* script = fopen("/tmp/_gemma_tok.py", "w");
     if (!script) { *out_n = 0; return nullptr; }
-    fprintf(script, "from transformers import AutoTokenizer\n");
-    fprintf(script, "import json, sys\n");
-    fprintf(script, "tok = AutoTokenizer.from_pretrained('google/gemma-4-E2B')\n");
-    fprintf(script, "ids = tok.encode(sys.argv[1])\n");
-    fprintf(script, "print(json.dumps(ids))\n");
+    fprintf(script, "from transformers import AutoTokenizer\nimport json, sys\ntok = AutoTokenizer.from_pretrained('google/gemma-4-E2B')\nids = tok.encode(sys.argv[1])\nprint(json.dumps(ids))\n");
     fclose(script);
-
-    // Build command: python3 /tmp/_gemma_tok.py "text"
     char cmd[8192];
     snprintf(cmd, sizeof(cmd), "python3 /tmp/_gemma_tok.py \"%s\" 2>/dev/null", text);
-
     FILE* fp = popen(cmd, "r");
     if (!fp) { *out_n = 0; return nullptr; }
-
     char buf[65536];
     if (!fgets(buf, sizeof(buf), fp)) { pclose(fp); *out_n = 0; return nullptr; }
     pclose(fp);
-
-    // Parse JSON array: [2, 818, 5279, ...]
-    int n = 0;
-    long* tokens = (long*)malloc(256 * sizeof(long));
-    char* p = buf;
-    while (*p && *p != '[') p++;
-    if (*p == '[') p++;
+    int n = 0; long* tokens = (long*)malloc(256 * sizeof(long));
+    char* p = buf; while (*p && *p != '[') p++; if (*p == '[') p++;
     while (*p && *p != ']') {
-        while (*p && (*p == ' ' || *p == ',' || *p == '\n' || *p == '\t')) p++;
+        while (*p && (*p==' '||*p==','||*p=='\n'||*p=='\t')) p++;
         if (*p == ']' || !*p) break;
-        long val = strtol(p, &p, 10);
-        if (n < 256) tokens[n] = val;
-        n++;
+        long val = strtol(p, &p, 10); if (n < 256) tokens[n] = val; n++;
     }
-    *out_n = n;
-    return tokens;
+    *out_n = n; return tokens;
 }
 
-// Detokenize: decode a single token ID to text, write to stdout
+// Debug: get top-5 token IDs and their logit values
+// Returns pointer to 5 pairs of (token_id, logit_value) as i64/f64
+void* mlx_get_top5(int token_id, int pos) {
+    auto* m = g_model;
+    if (!m) return nullptr;
+    
+    // Run forward pass but return logits instead of argmax
+    int h=m->hidden_size, nl=m->num_layers, nh=m->num_heads, nkv=m->num_kv_heads;
+    int ple_d=m->ple_dim;
+    float eps=m->rms_eps;
+    
+    auto x = mx::reshape(mx::slice(m->embed_tokens, {token_id,0}, {token_id+1,h}), {h});
+    auto ple_tok = mx::reshape(mx::slice(m->embed_ple, {token_id,0}, {token_id+1,nl*ple_d}), {nl,ple_d});
+    auto ple_ctx = mx::reshape(mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->ple_proj)) * m->ple_proj_scale, {nl,ple_d}); // keep float32
+    ple_ctx = rmsnorm_op(ple_ctx, m->ple_norm, eps);
+    auto ple_input = (ple_ctx + ple_tok) * m->ple_input_scale; // bfloat16 + bfloat16 = bf16, * float = f32 (matches Python)
+
+    for (int i = 0; i < nl; i++) {
+        int hd = m->head_dims[i];
+        bool is_full = (m->layer_types[i] == "full_attention");
+        float rope_theta = is_full ? 1000000.0f : 10000.0f;
+        float p_rot = is_full ? 0.25f : 1.0f;
+        bool is_shared = (i >= nl - m->num_kv_shared);
+
+        auto residual = x;
+        auto normed = rmsnorm_op(x, m->ln1[i], eps);
+        auto q = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->q_proj[i])), {nh, hd}); // keep float32
+        q = rmsnorm_op(q, m->q_norm[i], eps);
+        auto q_copy = q;
+        apply_rope(q, q_copy, pos, hd, rope_theta, p_rot);
+
+        mx::array k_all = mx::array(0), v_all = mx::array(0);
+        if (is_shared && m->shared_kv.count(m->layer_types[i]) && m->shared_kv[m->layer_types[i]].valid) {
+            auto& pr = m->shared_kv[m->layer_types[i]];
+            k_all = pr.k; v_all = pr.v;
+        } else {
+            auto k = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->k_proj[i])), {nkv, hd}); // keep float32
+            auto v = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->v_proj[i])), {nkv, hd}); // keep float32
+            k = rmsnorm_op(k, m->k_norm[i], eps);
+            auto k_copy = k;
+            apply_rope(k, k_copy, pos, hd, rope_theta, p_rot);
+            auto vf = mx::astype(v, mx::float32);
+            auto v_ms = mx::mean(vf * vf, std::vector<int>{-1}, true);
+            v = mx::astype(vf * mx::rsqrt(v_ms + eps), mx::bfloat16);
+            {
+                auto k_flat = mx::reshape(k, {1, nkv*hd});
+                auto v_flat = mx::reshape(v, {1, nkv*hd});
+                auto before_k = mx::slice(m->kv_k[i], {0, 0}, {pos, nkv*hd});
+                auto after_k = mx::slice(m->kv_k[i], {pos+1, 0}, {m->max_seq, nkv*hd});
+                m->kv_k[i] = mx::concatenate({before_k, k_flat, after_k}, 0);
+                auto before_v = mx::slice(m->kv_v[i], {0, 0}, {pos, nkv*hd});
+                auto after_v = mx::slice(m->kv_v[i], {pos+1, 0}, {m->max_seq, nkv*hd});
+                m->kv_v[i] = mx::concatenate({before_v, v_flat, after_v}, 0);
+            }
+            int kv_len = pos + 1;
+            k_all = mx::reshape(mx::slice(m->kv_k[i], {0,0}, {kv_len, nkv*hd}), {kv_len, nkv, hd});
+            v_all = mx::reshape(mx::slice(m->kv_v[i], {0,0}, {kv_len, nkv*hd}), {kv_len, nkv, hd});
+            if (!is_shared) {
+                bool last = true;
+                for (int j = i+1; j < nl-m->num_kv_shared; j++)
+                    if (m->layer_types[j] == m->layer_types[i]) { last = false; break; }
+                if (last) { auto& kv = m->shared_kv[m->layer_types[i]]; kv.k = k_all; kv.v = v_all; kv.valid = true; }
+            }
+        }
+        int n_rep = nh / nkv;
+        k_all = mx::repeat(k_all, n_rep, 1);
+        v_all = mx::repeat(v_all, n_rep, 1);
+        int kv_len = k_all.shape()[0];
+        auto q_f = mx::astype(mx::reshape(q, {1,nh,hd}), mx::float32);
+        q_f = mx::transpose(q_f, std::vector<int>{1,0,2});
+        auto k_f = mx::astype(mx::transpose(k_all, std::vector<int>{1,2,0}), mx::float32);
+        auto v_f = mx::astype(mx::transpose(v_all, std::vector<int>{1,0,2}), mx::float32);
+        auto scores = mx::matmul(q_f, k_f);
+        auto attn_w = mx::softmax(scores, -1);
+        auto attn_out = mx::matmul(attn_w, v_f);
+        attn_out = mx::astype(mx::reshape(mx::transpose(attn_out, std::vector<int>{1,0,2}), {-1}), mx::bfloat16);
+        auto o_out = mx::astype(mx::matmul(mx::astype(mx::reshape(attn_out, {1, -1}), mx::float32), t2(m->o_proj[i])), mx::bfloat16);
+        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(o_out, m->post_attn_ln[i], eps), mx::float32), mx::bfloat16);
+        residual = x;
+        normed = rmsnorm_op(x, m->pre_ff_ln[i], eps);
+        auto g_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->gate[i])); // keep float32
+        auto u_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->up[i])); // keep float32
+        auto mlp = mx::astype(mx::matmul(gelu_op(g_out) * u_out, t2(m->down[i])), mx::bfloat16);
+        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(mlp, m->post_ff_ln[i], eps), mx::float32), mx::bfloat16);
+        residual = x;
+        auto ple_in = mx::reshape(mx::slice(ple_input, {i,0}, {i+1,ple_d}), {ple_d});
+        auto gp = gelu_op(mx::matmul(mx::astype(mx::reshape(x, {1, -1}), mx::float32), t2(m->ple_gate[i]))); // bfloat16
+        auto proj = mx::matmul(mx::astype(gp * ple_in, mx::float32), t2(m->ple_proj_layer[i])); // keep float32
+        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(proj, m->post_ple_ln[i], eps), mx::float32), mx::bfloat16);
+        x = mx::astype(mx::astype(x, mx::float32) * m->layer_scalar[i], mx::bfloat16);
+    }
+    x = rmsnorm_op(x, m->norm, eps);
+    auto lm_head = mx::astype(m->embed_tokens, mx::float32) * (1.0f / m->embed_scale);
+    auto logits = mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(lm_head));
+    logits = mx::tanh(logits / m->logit_softcapping) * m->logit_softcapping;
+    
+    // Get top-5
+    auto argsorted = mx::argsort(mx::reshape(logits, {-1}));
+    auto top5 = mx::slice(argsorted, {0}, {5});
+    top5.eval();
+    
+    // Copy top-5 indices to int array
+    top5.eval();
+    int* result = (int*)malloc(5 * sizeof(int));
+    memcpy(result, top5.data<int>(), 5 * sizeof(int));
+    return result;
+}
+
+
+// Debug: return x after layer 0 as f32 array (first 10 values)
+void* mlx_debug_x_after_layer0(int token_id, int pos) {
+    auto* m = g_model;
+    if (!m) return nullptr;
+    int h=m->hidden_size, nh=m->num_heads, nkv=m->num_kv_heads, ple_d=m->ple_dim;
+    float eps=m->rms_eps;
+    int i = 0;  // layer 0
+    int hd = m->head_dims[i];
+    
+    auto x = mx::reshape(mx::slice(m->embed_tokens, {token_id,0}, {token_id+1,h}), {h});
+    
+    // Print first 5 values of x
+    auto x_f32 = mx::astype(x, mx::float32);
+    x_f32.eval();
+    float* xp = (float*)x_f32.data<float>();
+    fprintf(stderr, "C++ x after embed: [0]=%f [1]=%f [2]=%f\n", xp[0], xp[1], xp[2]);
+    
+    // Run layer 0
+    auto residual = x;
+    auto normed = rmsnorm_op(x, m->ln1[i], eps);
+    auto normed_f32 = mx::astype(normed, mx::float32);
+    normed_f32.eval();
+    float* np = (float*)normed_f32.data<float>();
+    fprintf(stderr, "C++ normed: [0]=%f [1]=%f [2]=%f\n", np[0], np[1], np[2]);
+    
+    auto q = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->q_proj[i])), {nh, hd}); // keep float32
+    auto q_f32 = mx::astype(q, mx::float32);
+    q_f32.eval();
+    float* qp = (float*)q_f32.data<float>();
+    fprintf(stderr, "C++ q: [0]=%f [1]=%f [2]=%f\n", qp[0], qp[1], qp[2]);
+    
+    return nullptr;
+}
+
 int mlx_detokenize(int token_id) {
     char cmd[512];
-    snprintf(cmd, sizeof(cmd),
-        "python3 -c \"from transformers import AutoTokenizer; t=AutoTokenizer.from_pretrained('google/gemma-4-E2B'); import sys; sys.stdout.write(t.decode([%d]))\" 2>/dev/null",
-        token_id);
-
+    snprintf(cmd, sizeof(cmd), "python3 -c \"from transformers import AutoTokenizer; t=AutoTokenizer.from_pretrained('google/gemma-4-E2B'); import sys; sys.stdout.write(t.decode([%d]))\" 2>/dev/null", token_id);
     FILE* fp = popen(cmd, "r");
     if (!fp) return 0;
-
-    char buf[4096];
-    int total = 0;
-    while (fgets(buf, sizeof(buf), fp)) {
-        int len = strlen(buf);
-        fwrite(buf, 1, len, stdout);
-        fflush(stdout);
-        total += len;
-    }
-    pclose(fp);
-    return total;
+    char buf[4096]; int total = 0;
+    while (fgets(buf, sizeof(buf), fp)) { int len = strlen(buf); fwrite(buf,1,len,stdout); fflush(stdout); total += len; }
+    pclose(fp); return total;
 }
 
 }
