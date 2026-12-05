@@ -236,7 +236,7 @@ static int emit_add_reg(textbuf_t *tb, int rd, int rn, int rm, int sf);
  * Layout from FP downward:
  *   [FP-8..FP-80]    = callee-saved X19-X28
  *   [FP-80..FP-80-RS] = runtime scratch (STR_EQ, caller-save, etc.)
- *   [FP-80-RS-8...]  = spill slots (g_spill_off)
+ *   [FP-80-RS-8...]  = spill slots (g_spill_off, below runtime scratch)
  * RS must be large enough for the deepest runtime stack:
  *   caller-save(160) + STR_EQ(64) = 224, round up to 256. */
 #define RUNTIME_SCRATCH 768
@@ -2831,7 +2831,7 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
         /* Spill slots go right below callee-saved area, ABOVE runtime scratch.
          * This prevents runtime SUB SP (STR_EQ, caller-save) from overwriting
          * spill slots. Layout: FP/LR(16) | callee-saved(80) | spill(n*8) | runtime(256+) */
-        g_spill_off = -(csz + 16 + 8);  /* first spill slot at X29-(96+8) */
+        g_spill_off = -(csz + 16 + RUNTIME_SCRATCH + 8);  /* spill below runtime scratch */
 
         /* Emit prologue */
         emit_prologue(&ctx, func->nargs, max_ssa);
