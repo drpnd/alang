@@ -1,6 +1,7 @@
 // MLX Bridge for alang: GPU-accelerated Gemma-4-E2B inference.
 // All computations done in float32 (matching the Python reference implementation).
 #include <mlx/mlx.h>
+#include <mlx/fast.h>
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
@@ -317,24 +318,17 @@ int mlx_forward(int token_id, int pos) {
             }
         }
 
-        int n_rep = nh / nkv;
-        k_all = mx::repeat(k_all, n_rep, 1);
-        v_all = mx::repeat(v_all, n_rep, 1);
         int kv_len = k_all.shape()[0];
+        int sw = is_full ? -1 : m->sliding_window;
 
-        // Attention in f32
-        auto q_f = mx::astype(mx::reshape(q, {1,nh,hd}), mx::float32);
-        q_f = mx::transpose(q_f, std::vector<int>{1,0,2});
-        auto k_f = mx::astype(mx::transpose(k_all, std::vector<int>{1,2,0}), mx::float32);
-        auto v_f = mx::astype(mx::transpose(v_all, std::vector<int>{1,0,2}), mx::float32);
-
-        auto scores = mx::matmul(q_f, k_f);  // scale=1.0 (QK norm)
-
-        // Sliding window mask omitted (only needed for seq > 512)
-
-        auto attn_w = mx::softmax(scores, -1);
-        auto attn_out = mx::matmul(attn_w, v_f);
-        attn_out = mx::astype(mx::reshape(mx::transpose(attn_out, std::vector<int>{1,0,2}), {-1}), mx::bfloat16);
+        // Use MLX fused SDPA kernel (fused Q@K^T -> softmax -> @V)
+        // Supports GQA natively (no repeat needed), sliding window, bfloat16
+        auto q_4d = mx::reshape(q, {1, nh, 1, hd});            // [B=1, Nq, Tq=1, D]
+        auto k_4d = mx::reshape(k_all, {1, nkv, kv_len, hd});  // [B=1, Nkv, Tkv, D]
+        auto v_4d = mx::reshape(v_all, {1, nkv, kv_len, hd});  // [B=1, Nkv, Tkv, D]
+        // scale=1.0 because we use QK normalization
+        auto attn_out = mx::fast::scaled_dot_product_attention(q_4d, k_4d, v_4d, 1.0f, sw);
+        attn_out = mx::astype(mx::reshape(attn_out, {-1}), mx::bfloat16);
 
         // Output projection (f32)
         auto o_out = mx::astype(mx::matmul(mx::reshape(attn_out, {1, -1}), t2(m->o_proj[i])), mx::bfloat16);
