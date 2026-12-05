@@ -12,6 +12,66 @@ fn sys_read(fd: i64, buf: i64, len: i64) (r: i64) {
     mut r = __syscall(3, fd, buf, len)
 }
 
+// ioctl syscall (macOS aarch64: syscall 54)
+fn sys_ioctl(fd: i64, cmd: i64, arg: i64) (r: i64) {
+    mut r = __syscall(54, fd, cmd, arg)
+}
+
+// fcntl syscall (macOS aarch64: syscall 92)
+fn sys_fcntl(fd: i64, cmd: i64, arg: i64) (r: i64) {
+    mut r = __syscall(92, fd, cmd, arg)
+}
+
+// Disable terminal echo during model generation
+// Returns a pointer to saved termios (40 bytes) for later restore
+fn disable_echo() (saved: i64) {
+    mut saved = __malloc(40)
+    // TIOCGETA = 0x40287413 on macOS
+    __syscall(54, 0, 1076392979, saved)
+    // Copy saved termios
+    let modified: i64 = 0
+    mut modified = __malloc(40)
+    let k: i64 = 0
+    mut k = 0
+    while k < 40 {
+        __byte_store(modified, k, __byte_load(saved, k))
+        mut k = k + 1
+    }
+    // Clear ECHO (0x8) and ICANON (0x100) bits in c_lflag at offset 12
+    // c_lflag is a 4-byte int at offset 12
+    let lflag: i64 = 0
+    mut lflag = __mem_load(modified + 12)
+    mut lflag = lflag & 0xFFFFFFFFFFFFFFF7  // clear ECHO bit (bit 3)
+    __mem_store(modified + 12, lflag)
+    // TIOCSETA = 0x80287414 on macOS
+    __syscall(54, 0, 2150134804, modified)
+}
+
+// Restore terminal echo
+fn restore_echo(saved: i64) {
+    // TIOCSETA = 0x80287414 on macOS
+    __syscall(54, 0, 2150134804, saved)
+}
+
+// Flush any pending input on stdin (discard typed characters)
+fn flush_input() {
+    // Get current stdin flags
+    let flags: i64 = 0
+    mut flags = sys_fcntl(0, 3, 0)  // F_GETFL=3
+    // Set non-blocking
+    sys_fcntl(0, 4, flags | 4)  // F_SETFL=4, O_NONBLOCK=0x4
+    // Read and discard all pending input
+    let tmp: i64 = 0
+    mut tmp = __malloc(256)
+    let n: i64 = 1
+    mut n = 1
+    while n > 0 {
+        mut n = sys_read(0, tmp, 256)
+    }
+    // Restore original flags
+    sys_fcntl(0, 4, flags)  // F_SETFL=4
+}
+
 // === Print helpers ===
 fn print_str(s: i64) (r: i64) {
     let len: i64 = 0
@@ -260,6 +320,8 @@ fn run_chat(model_path: i64) (r: i64) {
                                 mut pos = pos + 1
 
                                 mut r = print_str("Gemma> ")
+                                let saved_termios: i64 = 0
+                                mut saved_termios = disable_echo()
                                 let max_gen: i64 = 30
                                 mut max_gen = 30
                                 let gen: i64 = 0
@@ -300,6 +362,7 @@ fn run_chat(model_path: i64) (r: i64) {
                                         }
                                     }
                                 }
+                                restore_echo(saved_termios)
                                 mut r = print_line("")
                             }
                         }
