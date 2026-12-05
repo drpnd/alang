@@ -282,13 +282,22 @@ fn run_chat(model_path: i64) (r: i64) {
                                 // Detect model type: 0=E2B, 1=E4B
                                 let mt: i64 = 0
                                 mut mt = __mlx_get_model_type()
-                                // E2B uses Gemma chat template; E4B uses raw text
+                                // E2B uses Gemma chat template; E4B uses Q:/A: format
                                 if mt == 0 {
                                     mut last_token = __mlx_forward(105, pos)
                                     mut pos = pos + 1
                                     mut last_token = __mlx_forward(2364, pos)
                                     mut pos = pos + 1
                                     mut last_token = __mlx_forward(108, pos)
+                                    mut pos = pos + 1
+                                } else {
+                                    // E4B: feed newline A: after user questionQ: " prefix
+                                    // Q=3689, :=236761, space=236743
+                                    mut last_token = __mlx_forward(3689, pos)
+                                    mut pos = pos + 1
+                                    mut last_token = __mlx_forward(236761, pos)
+                                    mut pos = pos + 1
+                                    mut last_token = __mlx_forward(236743, pos)
                                     mut pos = pos + 1
                                 }
                                 // Feed user tokens (skip BOS)
@@ -320,6 +329,15 @@ fn run_chat(model_path: i64) (r: i64) {
                                     mut last_token = __mlx_forward(4368, pos)
                                     mut pos = pos + 1
                                     mut last_token = __mlx_forward(108, pos)
+                                    mut pos = pos + 1
+                                } else {
+                                    // E4B: feed newline A: after user question
+                                    // newline=108, A=236776, :=236761
+                                    mut last_token = __mlx_forward(108, pos)
+                                    mut pos = pos + 1
+                                    mut last_token = __mlx_forward(236776, pos)
+                                    mut pos = pos + 1
+                                    mut last_token = __mlx_forward(236761, pos)
                                     mut pos = pos + 1
                                 }
 
