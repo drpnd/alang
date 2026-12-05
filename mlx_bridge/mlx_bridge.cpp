@@ -68,6 +68,7 @@ struct Gemma4Model {
     mx::array ple_proj = mx::array(0);
     mx::array ple_norm = mx::array(0);
     mx::array norm = mx::array(0);
+    mx::array lm_head = mx::array(0);  // Pre-computed for speed
 
     std::vector<mx::array> ln1, post_attn_ln, pre_ff_ln, post_ff_ln, post_ple_ln;
     std::vector<mx::array> q_proj, k_proj, v_proj, o_proj, q_norm, k_norm;
@@ -116,7 +117,7 @@ long mlx_load_model(const char* path) {
     // Set MLX GPU memory limits to prevent system crashes
     // M5 Max has 36GB unified memory; limit to 12GB for safety
     mx::set_memory_limit(12ULL * 1024 * 1024 * 1024);  // 12 GB
-    mx::set_cache_limit(512ULL * 1024 * 1024);           // 512 MB cache
+    mx::set_cache_limit(2048ULL * 1024 * 1024);          // 2 GB cache (allows MLX to cache compiled ops)
     fprintf(stderr, "MLX memory limit set to 12GB, cache to 512MB\n");
 
     int fd = open(path, O_RDONLY);
@@ -232,6 +233,11 @@ long mlx_load_model(const char* path) {
 
     free(hdr);
     close(fd);
+
+    // Pre-compute lm_head (tied embeddings divided by embed_scale)
+    m->lm_head = mx::astype(m->embed_tokens, mx::float32) * (1.0f / m->embed_scale);
+    m->lm_head.eval();
+
     g_model = m;
     mx::clear_cache();  // Clear any intermediate allocations from model loading
     fprintf(stderr, "Model loaded. GPU active memory: %zu MB\n", (size_t)(mx::get_active_memory() / (1024*1024)));
@@ -353,14 +359,11 @@ int mlx_forward(int token_id, int pos) {
 
     // Final norm + LM head
     x = rmsnorm_op(x, m->norm, eps);
-    auto lm_head = mx::astype(m->embed_tokens, mx::float32) * (1.0f / m->embed_scale);
-    auto logits = mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(lm_head));
+    auto logits = mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->lm_head));
     logits = mx::tanh(logits / m->logit_softcapping) * m->logit_softcapping;
     auto idx = mx::argmax(logits);
     idx.eval();
-    int result = idx.item<int>();
-    mx::clear_cache();  // Free intermediate GPU memory after each forward pass
-    return result;
+    return idx.item<int>();
 }
 
 // Helper: create MLX array from bf16 data WITHOUT freeing the input
@@ -418,18 +421,45 @@ void* mlx_load_bf16(int fd, long offset, long n_elem) {
     void* buf = malloc(n_elem * 2); lseek(fd, offset, SEEK_SET); read(fd, buf, n_elem * 2); return buf;
 }
 
+// Cached tokenizer: keeps a Python process alive for fast repeated calls
+static int g_tok_fd_in = -1;
+static FILE* g_tok_fp = nullptr;
+
 long* mlx_tokenize(const char* text, int* out_n) {
-    FILE* script = fopen("/tmp/_gemma_tok.py", "w");
-    if (!script) { *out_n = 0; return nullptr; }
-    fprintf(script, "from transformers import AutoTokenizer\nimport json, sys\ntok = AutoTokenizer.from_pretrained('google/gemma-4-E2B')\nids = tok.encode(sys.argv[1])\nprint(json.dumps(ids))\n");
-    fclose(script);
-    char cmd[8192];
-    snprintf(cmd, sizeof(cmd), "python3 /tmp/_gemma_tok.py \"%s\" 2>/dev/null", text);
-    FILE* fp = popen(cmd, "r");
-    if (!fp) { *out_n = 0; return nullptr; }
+    // Start tokenizer server if not running
+    if (!g_tok_fp) {
+        FILE* script = fopen("/tmp/_gemma_tok_srv.py", "w");
+        if (!script) { *out_n = 0; return nullptr; }
+        fprintf(script, "import sys\nfrom transformers import AutoTokenizer\n");
+        fprintf(script, "tok = AutoTokenizer.from_pretrained('google/gemma-4-E2B')\n");
+        fprintf(script, "while True:\n");
+        fprintf(script, "    line = sys.stdin.readline()\n");
+        fprintf(script, "    if not line: break\n");
+        fprintf(script, "    ids = tok.encode(line.strip())\n");
+        fprintf(script, "    print(ids, flush=True)\n");
+        fclose(script);
+
+        int pipe_in[2], pipe_out[2];
+        if (pipe(pipe_in) != 0 || pipe(pipe_out) != 0) { *out_n = 0; return nullptr; }
+        pid_t pid = fork();
+        if (pid == 0) {
+            dup2(pipe_in[0], 0);
+            dup2(pipe_out[1], 1);
+            close(pipe_in[0]); close(pipe_in[1]);
+            close(pipe_out[0]); close(pipe_out[1]);
+            execlp("python3", "python3", "/tmp/_gemma_tok_srv.py", nullptr);
+            _exit(1);
+        }
+        close(pipe_in[0]); close(pipe_out[1]);
+        g_tok_fd_in = pipe_in[1];
+        g_tok_fp = fdopen(pipe_out[0], "r");
+    }
+    // Send text to tokenizer
+    write(g_tok_fd_in, text, strlen(text));
+    write(g_tok_fd_in, "\n", 1);
+    // Read response
     char buf[65536];
-    if (!fgets(buf, sizeof(buf), fp)) { pclose(fp); *out_n = 0; return nullptr; }
-    pclose(fp);
+    if (!fgets(buf, sizeof(buf), g_tok_fp)) { *out_n = 0; return nullptr; }
     int n = 0; long* tokens = (long*)malloc(256 * sizeof(long));
     char* p = buf; while (*p && *p != '[') p++; if (*p == '[') p++;
     while (*p && *p != ']') {
@@ -532,8 +562,7 @@ void* mlx_get_top5(int token_id, int pos) {
         x = mx::astype(mx::astype(x, mx::float32) * m->layer_scalar[i], mx::bfloat16);
     }
     x = rmsnorm_op(x, m->norm, eps);
-    auto lm_head = mx::astype(m->embed_tokens, mx::float32) * (1.0f / m->embed_scale);
-    auto logits = mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(lm_head));
+    auto logits = mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->lm_head));
     logits = mx::tanh(logits / m->logit_softcapping) * m->logit_softcapping;
     
     // Get top-5
