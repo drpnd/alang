@@ -753,37 +753,37 @@ int mlx_detokenize(int token_id) {
     return (int)total;
 }
 
-// Terminal echo control: disable user input echo during generation
-static struct termios g_saved_termios;
-static int g_termios_saved = 0;
+// Terminal echo control using stty (simple and reliable)
+static int g_echo_disabled = 0;
+static int g_cleanup_registered = 0;
 
-// Restore terminal to sane state (called on exit, crash, or signal)
 static void mlx_terminal_cleanup() {
-    if (g_termios_saved) {
-        tcsetattr(STDIN_FILENO, TCSANOW, &g_saved_termios);
-        g_termios_saved = 0;
+    if (g_echo_disabled) {
+        system("stty echo 2>/dev/null");
+        g_echo_disabled = 0;
     }
-    // Also run 'stty sane' as a fallback to fix any other terminal issues
     system("stty sane 2>/dev/null");
 }
 
-// Signal handler: restore terminal then re-raise the signal
 static void mlx_signal_handler(int sig) {
     mlx_terminal_cleanup();
     signal(sig, SIG_DFL);
     raise(sig);
 }
 
+// Called at program start to ensure clean terminal state
+void mlx_terminal_init() {
+    system("stty sane 2>/dev/null");
+}
+
 void mlx_disable_echo() {
-    if (g_termios_saved) return;
-    if (tcgetattr(STDIN_FILENO, &g_saved_termios) != 0) return;
-    g_termios_saved = 1;
-    struct termios modified = g_saved_termios;
-    modified.c_lflag &= ~ECHO;
-    tcsetattr(STDIN_FILENO, TCSANOW, &modified);
-    // Register cleanup handlers (only once)
-    static int handlers_registered = 0;
-    if (!handlers_registered) {
+    if (g_echo_disabled) return;
+    // Use stty -echo: disables echo while keeping canonical mode (line editing)
+    // This is simpler and more reliable than tcgetattr/tcsetattr
+    system("stty -echo 2>/dev/null");
+    g_echo_disabled = 1;
+    // Register cleanup handlers once
+    if (!g_cleanup_registered) {
         atexit(mlx_terminal_cleanup);
         signal(SIGINT, mlx_signal_handler);
         signal(SIGTERM, mlx_signal_handler);
@@ -791,14 +791,14 @@ void mlx_disable_echo() {
         signal(SIGQUIT, mlx_signal_handler);
         signal(SIGABRT, mlx_signal_handler);
         signal(SIGSEGV, mlx_signal_handler);
-        handlers_registered = 1;
+        g_cleanup_registered = 1;
     }
 }
 
 void mlx_restore_echo() {
-    if (!g_termios_saved) return;
-    tcsetattr(STDIN_FILENO, TCSANOW, &g_saved_termios);
-    g_termios_saved = 0;
+    if (!g_echo_disabled) return;
+    system("stty echo 2>/dev/null");
+    g_echo_disabled = 0;
 }
 
 }

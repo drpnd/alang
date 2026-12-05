@@ -221,6 +221,7 @@ fn check_consecutive(history: i64, gen: i64, count: i64) (r: i64) {
 
 // === Chat mode ===
 fn run_chat(model_path: i64) (r: i64) {
+    __mlx_terminal_init()
     mut r = print_line("")
     mut r = print_line("==========================================================")
     mut r = print_line("  Gemma-4-E2B Interactive Chat (alang + MLX GPU backend)")
