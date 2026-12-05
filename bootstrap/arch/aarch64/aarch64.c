@@ -239,7 +239,7 @@ static int emit_add_reg(textbuf_t *tb, int rd, int rn, int rm, int sf);
  *   [FP-80-RS-8...]  = spill slots (g_spill_off)
  * RS must be large enough for the deepest runtime stack:
  *   caller-save(160) + STR_EQ(64) = 224, round up to 256. */
-#define RUNTIME_SCRATCH 512
+#define RUNTIME_SCRATCH 768
 /* Maximum runtime stack depth below SP (for overlap checking):
  * caller-save(160) + STR_EQ(64) = 224 */
 #define MAX_RUNTIME_DEPTH 224
@@ -356,7 +356,7 @@ emit_caller_save(asm_ctx_t *ctx)
     /* Store variadic area marker at [FP, #-96] */
     for (int i = 0; i <= max_cs; i++) {
         /* Use FP-relative: [X29, #(-96 + 16 + i*8)] = [X29, #(-80 + i*8)] */
-        int off = -96 - i * 8;
+        int off = -192 - i * 8;
         if (off >= -256 && off <= 255) {
             /* STUR Xi, [X29, #off] */
             uint32_t str = (0xF8U << 24) | ((off & 0x1FF) << 12) | (29 << 5) | i;
@@ -379,7 +379,7 @@ emit_caller_restore(asm_ctx_t *ctx)
     int n_cs = max_cs + 1;
     if (n_cs % 2 != 0) n_cs++;
     for (int i = 0; i <= max_cs; i++) {
-        int off = -96 - i * 8;
+        int off = -192 - i * 8;
         if (off >= -256 && off <= 255) {
             uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | i;
             emit32(&ctx->tb, ldr);
@@ -1842,7 +1842,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             int save_size = 0;  /* No dynamic stack allocation needed */
             /* Save caller-saved regs at [FP, #(-96 - i*8)] (in runtime scratch) */
             for (int i = 0; i <= max_cs; i++) {
-                int off = -96 - i * 8;
+                int off = -192 - i * 8;
                 if (off >= -256 && off <= 255) {
                     uint32_t str = (0xF8U << 24) | ((off & 0x1FF) << 12) | (29 << 5) | i;
                     emit32(&ctx->tb, str);
@@ -1877,7 +1877,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                         spill_load(ssa_id(arg->u.reg.id), scratch_base + i);
                     } else if (src_reg < 19) {
                         /* Caller-saved (X0-X15): reload from FP-relative saved slot */
-                        int off = -96 - src_reg * 8;
+                        int off = -192 - src_reg * 8;
                         if (off >= -256 && off <= 255) {
                             uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | (scratch_base + i);
                             emit32(&ctx->tb, ldr);
@@ -2023,7 +2023,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
             /* Save return value FIRST: STR X0, [FP, #(-96 - (max_cs+1)*8)] */
             if (dst != 31) {
-                int ret_off = -96 - (max_cs + 1) * 8;
+                int ret_off = -192 - (max_cs + 1) * 8;
                 if (ret_off >= -256 && ret_off <= 255) {
                     uint32_t str = (0xF8U << 24) | ((ret_off & 0x1FF) << 12) | (29 << 5) | 0;
                     emit32(&ctx->tb, str);
@@ -2036,7 +2036,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
             /* Restore caller-saved registers from FP-relative slots */
             for (int i = 0; i <= max_cs; i++) {
-                int off = -96 - i * 8;
+                int off = -192 - i * 8;
                 if (off >= -256 && off <= 255) {
                     uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | i;
                     emit32(&ctx->tb, ldr);
@@ -2049,7 +2049,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
             /* Load return value into destination register */
             if (dst != 31) {
-                int ret_off = -96 - (max_cs + 1) * 8;
+                int ret_off = -192 - (max_cs + 1) * 8;
                 if (ret_off >= -256 && ret_off <= 255) {
                     uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((ret_off & 0x1FF) << 12) | (29 << 5) | dst;
                     emit32(&ctx->tb, ldr);
