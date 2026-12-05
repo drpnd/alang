@@ -46,6 +46,15 @@ struct Tensor {
     int cols() const { return shape.size() >= 2 ? shape[1] : shape[0]; }
 };
 
+// Truncate float32 to bfloat16 precision (matches MLX behavior)
+float to_bf16(float f) {
+    uint32_t bits;
+    memcpy(&bits, &f, 4);
+    bits = bits & 0xFFFF0000;
+    memcpy(&f, &bits, 4);
+    return f;
+}
+
 // ============================================================
 // CPU matrix operations
 // ============================================================
@@ -540,21 +549,21 @@ long mlx_load_model(const char* path) {
 
     // Load embeddings
     m->embed_tokens = load_tensor(st, p+"embed_tokens.weight", {m->vocab_size, h});
-    // Scale embeddings
-    for (auto& v : m->embed_tokens.data) v *= m->embed_scale;
+    // Scale embeddings and truncate to bf16 (matches MLX)
+    for (auto& v : m->embed_tokens.data) v = to_bf16(v * m->embed_scale);
 
     m->embed_ple = load_tensor(st, p+"embed_tokens_per_layer.weight", {m->vocab_size, nl*ple_d});
-    for (auto& v : m->embed_ple.data) v *= m->ple_embed_scale;
+    for (auto& v : m->embed_ple.data) v = to_bf16(v * m->ple_embed_scale);
 
     m->ple_proj = load_tensor(st, p+"per_layer_model_projection.weight", {nl*ple_d, h});
     m->ple_norm = load_tensor(st, p+"per_layer_projection_norm.weight", {ple_d});
     m->norm = load_tensor(st, p+"norm.weight", {h});
 
-    // Pre-compute lm_head (tied embeddings / embed_scale)
+    // Pre-compute lm_head (tied embeddings / embed_scale, truncated to bf16)
     m->lm_head.shape = {m->vocab_size, h};
     m->lm_head.data.resize(m->vocab_size * h);
     for (int i = 0; i < m->vocab_size * h; i++)
-        m->lm_head.data[i] = m->embed_tokens.data[i] / m->embed_scale;
+        m->lm_head.data[i] = to_bf16(m->embed_tokens.data[i] / m->embed_scale);
 
     // Load per-layer weights
     for (int i = 0; i < nl; i++) {
@@ -647,7 +656,7 @@ int mlx_forward(int token_id, int pos) {
     // ple_ctx = (x @ ple_proj^T) * scale -> [nl*ple_d] -> reshape [nl, ple_d]
     std::vector<float> ple_ctx(nl * ple_d);
     matmul_transpose_b(x.data(), m->ple_proj.data.data(), ple_ctx.data(), 1, h, nl * ple_d);
-    for (auto& v : ple_ctx) v *= m->ple_proj_scale;
+    for (auto& v : ple_ctx) v = to_bf16(v * m->ple_proj_scale);
 
     // rmsnorm ple_ctx with ple_norm
     for (int i = 0; i < nl; i++) {
@@ -657,7 +666,7 @@ int mlx_forward(int token_id, int pos) {
     // ple_input = (ple_ctx + ple_tok) * input_scale -> [nl, ple_d]
     std::vector<float> ple_input(nl * ple_d);
     for (int i = 0; i < nl * ple_d; i++)
-        ple_input[i] = (ple_ctx[i] + ple_tok[i]) * m->ple_input_scale;
+        ple_input[i] = to_bf16((ple_ctx[i] + ple_tok[i]) * m->ple_input_scale);
 
     // Workspace buffers
     std::vector<float> normed(h), q_buf, k_buf, v_buf, attn_out, o_out(h);
@@ -818,8 +827,9 @@ int mlx_forward(int token_id, int pos) {
     // Final norm + LM head
     rmsnorm(x.data(), m->norm.data.data(), normed.data(), h, eps);
 
+    // Truncate input to bf16 for lm_head (matches MLX bridge)
+    for (int i = 0; i < h; i++) normed[i] = to_bf16(normed[i]);
     // logits = normed @ lm_head^T -> [vocab]
-    // This is a huge matmul: [1, h] @ [vocab, h]^T -> [vocab]
     std::vector<float> logits(m->vocab_size);
     matmul_transpose_b(normed.data(), m->lm_head.data.data(), logits.data(), 1, h, m->vocab_size);
 
