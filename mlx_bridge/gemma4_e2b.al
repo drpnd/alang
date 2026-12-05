@@ -319,10 +319,12 @@ fn run_chat(model_path: i64) (r: i64) {
 
                                 mut r = print_str("Gemma> ")
                                 disable_echo()
-                                let max_gen: i64 = 100
-                                mut max_gen = 100
+                                let max_gen: i64 = 200
+                                mut max_gen = 200
                                 let gen: i64 = 0
                                 mut gen = 0
+                                let actual_gen: i64 = 0
+                                mut actual_gen = 0
                                 let start_time: i64 = 0
                                 let start_time: i64 = 0
                                 mut start_time = __mlx_get_time_ms()
@@ -337,22 +339,21 @@ fn run_chat(model_path: i64) (r: i64) {
                                             __mem_store(hist + gen * 8, last_token)
                                             let text_len: i64 = 0
                                             mut text_len = __mlx_detokenize(last_token)
-                                            // Repetition detection
                                             if gen >= 3 {
-                                                if check_consecutive(hist, gen + 1, 3) == 1 {
+                                                if check_consecutive(hist, gen + 1, 4) == 1 {
                                                     mut gen = max_gen
                                                 }
                                             }
                                             if gen < max_gen {
-                                                if gen >= 4 {
-                                                    if check_repeat(hist, gen + 1, 2) == 1 {
+                                                if gen >= 9 {
+                                                    if check_repeat(hist, gen + 1, 3) == 1 {
                                                         mut gen = max_gen
                                                     }
                                                 }
                                             }
                                             if gen < max_gen {
-                                                if gen >= 6 {
-                                                    if check_repeat(hist, gen + 1, 3) == 1 {
+                                                if gen >= 12 {
+                                                    if check_repeat(hist, gen + 1, 4) == 1 {
                                                         mut gen = max_gen
                                                     }
                                                 }
@@ -363,6 +364,7 @@ fn run_chat(model_path: i64) (r: i64) {
                                                 mut last_token = nt
                                                 mut pos = pos + 1
                                                 mut gen = gen + 1
+                                                mut actual_gen = actual_gen + 1
                                             }
                                         }
                                     }
@@ -376,7 +378,7 @@ fn run_chat(model_path: i64) (r: i64) {
                                 if elapsed_ms < 1 {
                                     mut elapsed_ms = 1
                                 }
-                                print_stats(gen, elapsed_ms)
+                                print_stats(actual_gen, elapsed_ms)
                                 mut r = print_line("")
                             }
                         }
@@ -493,10 +495,12 @@ fn main(argc: i32, argv: i64) (r: i32) {
 
                 let hist: i64 = 0
                 mut hist = __malloc(512 * 8)
-                let max_gen: i64 = 100
-                mut max_gen = 100
+                let max_gen: i64 = 200
+                mut max_gen = 200
                 let gen: i64 = 0
                 mut gen = 0
+                let actual_gen: i64 = 0
+                mut actual_gen = 0
                 let start_time: i64 = 0
                 let start_time: i64 = 0
                 mut start_time = __mlx_get_time_ms()
@@ -510,20 +514,20 @@ fn main(argc: i32, argv: i64) (r: i32) {
                         let text_len: i64 = 0
                         mut text_len = __mlx_detokenize(cur_token)
                         if gen >= 3 {
-                            if check_consecutive(hist, gen + 1, 3) == 1 {
+                            if check_consecutive(hist, gen + 1, 4) == 1 {
                                 mut gen = max_gen
                             }
                         }
                         if gen < max_gen {
-                            if gen >= 4 {
-                                if check_repeat(hist, gen + 1, 2) == 1 {
+                            if gen >= 9 {
+                                if check_repeat(hist, gen + 1, 3) == 1 {
                                     mut gen = max_gen
                                 }
                             }
                         }
                         if gen < max_gen {
-                            if gen >= 6 {
-                                if check_repeat(hist, gen + 1, 3) == 1 {
+                            if gen >= 12 {
+                                if check_repeat(hist, gen + 1, 4) == 1 {
                                     mut gen = max_gen
                                 }
                             }
@@ -534,6 +538,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
                             mut cur_token = nt
                             mut pos = pos + 1
                             mut gen = gen + 1
+                            mut actual_gen = actual_gen + 1
                         }
                     }
                 }
@@ -545,7 +550,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
                 if elapsed_ms < 1 {
                     mut elapsed_ms = 1
                 }
-                print_stats(gen, elapsed_ms)
+                print_stats(actual_gen, elapsed_ms)
                 mut r = print_line("")
                 mut r = print_line("Done.")
                 mut r = 0
