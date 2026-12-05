@@ -1,0 +1,1061 @@
+// Gemma-4 CPU-only inference engine — no Metal, no MLX, no external deps.
+// Pure C++ with standard library only.
+//
+// Build: clang++ -O2 -std=c++20 -shared -fPIC -o /tmp/gemma_cpu.so gemma_cpu.cpp
+//   or:  clang++ -O2 -std=c++20 -o /tmp/gemma_cpu gemma_cpu.cpp -e main
+//
+// Usage: /tmp/gemma_cpu google/gemma-4-E2B "The capital of France is"
+//        /tmp/gemma_cpu google/gemma-4-E2B --chat
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <vector>
+#include <string>
+#include <unordered_map>
+#include <fcntl.h>
+#include <unistd.h>
+#include <dirent.h>
+#include <termios.h>
+#include <signal.h>
+#include <chrono>
+#include <algorithm>
+
+// ============================================================
+// Simple tensor: just a float array with shape info
+// ============================================================
+struct Tensor {
+    std::vector<int> shape;
+    std::vector<float> data;  // always float32
+
+    Tensor() {}
+    Tensor(std::vector<int> s) : shape(s) {
+        size_t n = 1;
+        for (int d : s) { if (d > 0) n *= (size_t)d; }
+        data.resize(n, 0.0f);
+    }
+
+    size_t numel() const {
+        size_t n = 1;
+        for (int d : shape) { if (d > 0) n *= (size_t)d; }
+        return n;
+    }
+
+    int rows() const { return shape.size() >= 2 ? shape[0] : 1; }
+    int cols() const { return shape.size() >= 2 ? shape[1] : shape[0]; }
+};
+
+// ============================================================
+// CPU matrix operations
+// ============================================================
+
+// C[m,n] = A[m,k] @ B[k,n]  (A is row-major, B is row-major)
+void matmul(const float* A, const float* B, float* C, int m, int k, int n) {
+    for (int i = 0; i < m; i++) {
+        for (int j = 0; j < n; j++) {
+            float sum = 0.0f;
+            for (int l = 0; l < k; l++) {
+                sum += A[i * k + l] * B[l * n + j];
+            }
+            C[i * n + j] = sum;
+        }
+    }
+}
+
+// C[m,n] = A[m,k] @ B^T[n,k]  (B is row-major, transposed)
+void matmul_transpose_b(const float* A, const float* B, float* C, int m, int k, int n) {
+    for (int i = 0; i < m; i++) {
+        for (int j = 0; j < n; j++) {
+            float sum = 0.0f;
+            for (int l = 0; l < k; l++) {
+                sum += A[i * k + l] * B[j * k + l];
+            }
+            C[i * n + j] = sum;
+        }
+    }
+}
+
+// Transpose: B[n,m] = A[m,n]
+void transpose(const float* A, float* B, int m, int n) {
+    for (int i = 0; i < m; i++)
+        for (int j = 0; j < n; j++)
+            B[j * m + i] = A[i * n + j];
+}
+
+// RMSNorm: y = x * rsqrt(mean(x^2) + eps) * weight
+void rmsnorm(const float* x, const float* w, float* out, int n, float eps) {
+    float ms = 0.0f;
+    for (int i = 0; i < n; i++) ms += x[i] * x[i];
+    ms /= n;
+    float scale = 1.0f / sqrtf(ms + eps);
+    for (int i = 0; i < n; i++)
+        out[i] = x[i] * scale * w[i];
+}
+
+// GELU (tanh approximation)
+void gelu(const float* x, float* out, int n) {
+    for (int i = 0; i < n; i++) {
+        float v = x[i];
+        float inner = 0.7978845808f * (v + 0.044715f * v * v * v);
+        out[i] = 0.5f * v * (1.0f + tanhf(inner));
+    }
+}
+
+// Softmax along last dim
+void softmax(float* x, int n) {
+    float maxval = x[0];
+    for (int i = 1; i < n; i++) if (x[i] > maxval) maxval = x[i];
+    float sum = 0.0f;
+    for (int i = 0; i < n; i++) {
+        x[i] = expf(x[i] - maxval);
+        sum += x[i];
+    }
+    for (int i = 0; i < n; i++) x[i] /= sum;
+}
+
+// Argmax
+int argmax(const float* x, int n) {
+    int best = 0;
+    for (int i = 1; i < n; i++) if (x[i] > x[best]) best = i;
+    return best;
+}
+
+// bf16 to float32
+float bf16_to_f32(uint16_t b) {
+    uint32_t bits = ((uint32_t)b) << 16;
+    float f;
+    memcpy(&f, &bits, 4);
+    return f;
+}
+
+// ============================================================
+// RoPE (split-half, standard)
+// ============================================================
+void apply_rope(float* q, int nh, int hd, int pos, float theta, float partial_rotary) {
+    int rot_dim = (int)(hd * partial_rotary);
+    if (rot_dim % 2) rot_dim--;
+    int half = rot_dim / 2;
+    if (!half) return;
+
+    // Compute frequencies: inv_freq = theta^(-arange(0,half)/half)
+    std::vector<float> freqs(half);
+    for (int i = 0; i < half; i++)
+        freqs[i] = 1.0f / powf(theta, (float)(i) / (float)half);
+
+    // angles = pos * freqs
+    std::vector<float> angles(half);
+    for (int i = 0; i < half; i++)
+        angles[i] = (float)pos * freqs[i];
+
+    // Apply to each head
+    for (int h = 0; h < nh; h++) {
+        float* qh = q + h * hd;  // head h
+        // Split-half: q1 = qh[0:half], q2 = qh[half:rot_dim]
+        for (int i = 0; i < half; i++) {
+            float q1 = qh[i];
+            float q2 = qh[half + i];
+            float c = cosf(angles[i]);
+            float s = sinf(angles[i]);
+            qh[i] = q1 * c - q2 * s;
+            qh[half + i] = q1 * s + q2 * c;
+        }
+    }
+}
+
+// ============================================================
+// Model structure
+// ============================================================
+struct LayerWeights {
+    Tensor input_ln, post_attn_ln, pre_ff_ln, post_ff_ln, post_ple_ln;
+    Tensor q_proj, k_proj, v_proj, o_proj, q_norm, k_norm;
+    Tensor gate, up, down;
+    Tensor ple_gate, ple_proj_layer;
+    float layer_scalar;
+    int head_dim;
+    std::string layer_type;
+    bool is_kv_shared;
+    bool store_full_kv;
+};
+
+struct Model {
+    int hidden_size, num_layers, num_heads, num_kv_heads;
+    int vocab_size, intermediate_size, ple_dim, sliding_window;
+    float logit_softcapping, rms_eps;
+    int num_kv_shared, layers_per_cycle;
+    float embed_scale, ple_embed_scale, ple_input_scale, ple_proj_scale;
+
+    Tensor embed_tokens, embed_ple, ple_proj, ple_norm, norm;
+    Tensor lm_head;  // pre-computed
+
+    std::vector<LayerWeights> layers;
+    std::vector<std::vector<float>> kv_k, kv_v;  // KV cache: [layer][max_seq * nkv * hd]
+    std::unordered_map<std::string, std::pair<std::vector<float>, std::vector<float>>> shared_kv;
+    std::vector<std::pair<int,int>> shared_kv_shapes;  // (nkv*hd, kv_len) per layer type
+    int max_seq = 2048;
+};
+
+static Model* g_model = nullptr;
+static char g_model_id[256] = "google/gemma-4-E2B";
+
+// ============================================================
+// Safetensors loading
+// ============================================================
+struct SafetensorsFile {
+    int fd;
+    char* header;
+    long header_len;
+    long data_offset;
+};
+
+bool st_open(SafetensorsFile& st, const char* path) {
+    st.fd = open(path, O_RDONLY);
+    if (st.fd < 0) return false;
+
+    uint64_t hlen;
+    if (read(st.fd, &hlen, 8) != 8 || hlen > 100000000) { close(st.fd); return false; }
+    st.header = (char*)malloc(hlen + 1);
+    long total = 0;
+    while (total < (long)hlen) {
+        ssize_t n = read(st.fd, st.header + total, hlen - total);
+        if (n <= 0) break;
+        total += n;
+    }
+    st.header[total] = 0;
+    st.header_len = hlen;
+    st.data_offset = 8 + hlen;
+    return true;
+}
+
+long st_get_offset(SafetensorsFile& st, const std::string& key) {
+    std::string s = "\"" + key + "\":";
+    char* found = strstr(st.header, s.c_str());
+    if (!found) return -1;
+    char* dao = strstr(found, "data_offsets");
+    if (!dao) return -1;
+    char* br = strchr(dao, '[');
+    if (!br) return -1;
+    return st.data_offset + atol(br + 1);
+}
+
+std::vector<int> st_get_shape(SafetensorsFile& st, const std::string& key) {
+    std::string s = "\"" + key + "\":";
+    char* found = strstr(st.header, s.c_str());
+    if (!found) return {};
+    char* sp = strstr(found, "shape");
+    if (!sp || sp - found > 500) return {};
+    char* br = strchr(sp, '[');
+    if (!br) return {};
+    std::vector<int> result;
+    char* p = br + 1;
+    while (*p && *p != ']') {
+        while (*p && (*p == ' ' || *p == ',')) p++;
+        if (*p == ']') break;
+        result.push_back(atoi(p));
+        while (*p && *p != ',' && *p != ']') p++;
+    }
+    return result;
+}
+
+// Load a bf16 tensor from safetensors
+Tensor load_tensor(SafetensorsFile& st, const std::string& key, std::vector<int> expected_shape) {
+    auto shape = st_get_shape(st, key);
+    if (!shape.empty()) expected_shape = shape;
+    if (shape.empty() && expected_shape.empty()) {
+        fprintf(stderr, "Cannot find shape for %s\n", key.c_str());
+        return Tensor();
+    }
+
+    long offset = st_get_offset(st, key);
+    if (offset < 0) {
+        fprintf(stderr, "Cannot find offset for %s\n", key.c_str());
+        return Tensor();
+    }
+
+    Tensor t(expected_shape);
+    size_t n = t.numel();
+
+
+    // Read bf16 data and convert to float32
+    std::vector<uint16_t> buf(n);
+    lseek(st.fd, offset, SEEK_SET);
+    size_t total = 0;
+    size_t target = n * 2;
+    while (total < target) {
+        ssize_t r = read(st.fd, (char*)buf.data() + total, target - total);
+        if (r <= 0) break;
+        total += r;
+    }
+    for (size_t i = 0; i < n; i++) {
+        t.data[i] = bf16_to_f32(buf[i]);
+    }
+    return t;
+}
+
+// Load a scalar (layer_scalar)
+float load_scalar(SafetensorsFile& st, const std::string& key) {
+    long offset = st_get_offset(st, key);
+    if (offset < 0) return 1.0f;
+    uint16_t buf;
+    lseek(st.fd, offset, SEEK_SET);
+    read(st.fd, &buf, 2);
+    return bf16_to_f32(buf);
+}
+
+// ============================================================
+// Config parsing
+// ============================================================
+void parse_config(Model* m, const char* resolved_path) {
+    // Try to find config.json
+    std::string dir_path(resolved_path);
+    size_t slash = dir_path.find_last_of('/');
+    std::string dir = (slash != std::string::npos) ? dir_path.substr(0, slash) : ".";
+    std::string config_path = dir + "/config.json";
+
+    if (access(config_path.c_str(), R_OK) != 0) {
+        // Try downloading
+        std::string model_id = resolved_path;
+        size_t mp = dir_path.find("models--");
+        if (mp != std::string::npos) {
+            std::string rest = dir_path.substr(mp + 8);
+            std::string mid;
+            for (size_t i = 0; i < rest.size(); i++) {
+                if (rest[i] == '-' && i+1 < rest.size() && rest[i+1] == '-') {
+                    mid += '/'; i++;
+                } else if (rest[i] == '/') break;
+                else mid += rest[i];
+            }
+            if (!mid.empty()) strncpy(g_model_id, mid.c_str(), 255);
+        }
+        char cmd[1024];
+        snprintf(cmd, sizeof(cmd),
+            "python3 -c \"from huggingface_hub import hf_hub_download; print(hf_hub_download('%s', 'config.json'))\" 2>/dev/null",
+            g_model_id);
+        FILE* fp = popen(cmd, "r");
+        if (fp) {
+            char resolved[1024];
+            if (fgets(resolved, sizeof(resolved), fp)) {
+                int len = strlen(resolved);
+                while (len > 0 && (resolved[len-1] == '\n' || resolved[len-1] == '\r'))
+                    resolved[--len] = 0;
+                config_path = resolved;
+            }
+            pclose(fp);
+        }
+    }
+
+    FILE* cf = fopen(config_path.c_str(), "r");
+    if (!cf) {
+        fprintf(stderr, "Warning: config.json not found, using defaults\n");
+        m->embed_scale = sqrtf((float)m->hidden_size);
+        m->ple_proj_scale = powf((float)m->hidden_size, -0.5f);
+        return;
+    }
+
+    fseek(cf, 0, SEEK_END);
+    long csz = ftell(cf);
+    fseek(cf, 0, SEEK_SET);
+    char* cbuf = (char*)malloc(csz + 1);
+    fread(cbuf, 1, csz, cf);
+    cbuf[csz] = 0;
+    fclose(cf);
+
+    auto extract_str = [&](const char* key) -> char* {
+        std::string s = "\"" + std::string(key) + "\":";
+        return strstr(cbuf, s.c_str());
+    };
+
+    char* tc = strstr(cbuf, "\"text_config\"");
+    if (tc) {
+        long tc_len = std::min((long)3000, csz - (tc - cbuf));
+        char* tc_end = tc + tc_len;
+        auto find_val = [&](const char* key) -> long {
+            std::string s = "\"" + std::string(key) + "\":";
+            char* f = strstr(tc, s.c_str());
+            if (f && f < tc_end) return atol(f + s.size());
+            return -1;
+        };
+        auto find_float = [&](const char* key) -> float {
+            std::string s = "\"" + std::string(key) + "\":";
+            char* f = strstr(tc, s.c_str());
+            if (f && f < tc_end) return strtof(f + s.size(), nullptr);
+            return -1.0f;
+        };
+
+        long v;
+        if ((v = find_val("hidden_size")) > 0) m->hidden_size = v;
+        if ((v = find_val("num_hidden_layers")) > 0) m->num_layers = v;
+        if ((v = find_val("num_attention_heads")) > 0) m->num_heads = v;
+        if ((v = find_val("num_key_value_heads")) > 0) m->num_kv_heads = v;
+        if ((v = find_val("intermediate_size")) > 0) m->intermediate_size = v;
+        if ((v = find_val("hidden_size_per_layer_input")) > 0) m->ple_dim = v;
+        if ((v = find_val("sliding_window")) > 0) m->sliding_window = v;
+        if ((v = find_val("num_kv_shared_layers")) > 0) m->num_kv_shared = v;
+        if ((v = find_val("vocab_size")) > 0) m->vocab_size = v;
+        float f;
+        if ((f = find_float("final_logit_softcapping")) > 0) m->logit_softcapping = f;
+        if ((f = find_float("rms_norm_eps")) > 0) m->rms_eps = f;
+
+        // Detect layer pattern
+        char* lt = strstr(tc, "\"layer_types\"");
+        if (lt && lt < tc_end) {
+            int full_count = 0, total = 0;
+            char* p2 = lt;
+            while (*p2 && *p2 != ']' && p2 < tc_end) {
+                if (strncmp(p2, "full_attention", 14) == 0) { full_count++; total++; p2 += 14; }
+                else if (strncmp(p2, "sliding_attention", 17) == 0) { total++; p2 += 17; }
+                else p2++;
+            }
+            if (full_count > 0 && total > 0) m->layers_per_cycle = total / full_count;
+        }
+    }
+
+    m->embed_scale = sqrtf((float)m->hidden_size);
+    m->ple_embed_scale = sqrtf((float)m->ple_dim);
+    m->ple_proj_scale = powf((float)m->hidden_size, -0.5f);
+    m->ple_input_scale = powf(2.0f, -0.5f);
+
+    fprintf(stderr, "Config: hidden=%d, layers=%d, heads=%d, kv_heads=%d, inter=%d, ple_dim=%d, kv_shared=%d, cycle=%d\n",
+        m->hidden_size, m->num_layers, m->num_heads, m->num_kv_heads,
+        m->intermediate_size, m->ple_dim, m->num_kv_shared, m->layers_per_cycle);
+
+    free(cbuf);
+}
+
+// ============================================================
+// Model loading
+// ============================================================
+extern "C" {
+
+long mlx_load_model(const char* path) {
+    // Resolve model path (same logic as mlx_bridge)
+    char resolved_path[1536];
+    strncpy(resolved_path, path, sizeof(resolved_path) - 1);
+    resolved_path[sizeof(resolved_path)-1] = 0;
+
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        const char* home = getenv("HOME");
+        if (home) {
+            char model_dir[512];
+            int mi = 0;
+            for (int i = 0; path[i] && mi < 500; i++) {
+                if (path[i] == '/') { model_dir[mi++] = '-'; model_dir[mi++] = '-'; }
+                else model_dir[mi++] = path[i];
+            }
+            model_dir[mi] = 0;
+
+            char glob_path[1024];
+            snprintf(glob_path, sizeof(glob_path), "%s/.cache/huggingface/hub/models--%s/snapshots", home, model_dir);
+            DIR* dir = opendir(glob_path);
+            if (dir) {
+                struct dirent* entry;
+                while ((entry = readdir(dir)) != nullptr) {
+                    if (entry->d_name[0] == '.') continue;
+                    snprintf(resolved_path, sizeof(resolved_path), "%s/%s/model.safetensors", glob_path, entry->d_name);
+                    fd = open(resolved_path, O_RDONLY);
+                    if (fd >= 0) {
+                        fprintf(stderr, "Found model at: %s\n", resolved_path);
+                        // Detect model ID
+                        std::string dp(resolved_path);
+                        size_t mp = dp.find("models--");
+                        if (mp != std::string::npos) {
+                            std::string rest = dp.substr(mp + 8);
+                            std::string mid;
+                            for (size_t i = 0; i < rest.size(); i++) {
+                                if (rest[i] == '-' && i+1 < rest.size() && rest[i+1] == '-') { mid += '/'; i++; }
+                                else if (rest[i] == '/') break;
+                                else mid += rest[i];
+                            }
+                            if (!mid.empty()) strncpy(g_model_id, mid.c_str(), 255);
+                        }
+                        break;
+                    }
+                }
+                closedir(dir);
+            }
+        }
+        if (fd < 0) {
+            fprintf(stderr, "Trying HuggingFace download for '%s'...\n", path);
+            char cmd[1024];
+            snprintf(cmd, sizeof(cmd),
+                "python3 -c \"from huggingface_hub import hf_hub_download; print(hf_hub_download('%s', 'model.safetensors'))\" 2>/dev/null", path);
+            FILE* fp = popen(cmd, "r");
+            if (fp) {
+                if (fgets(resolved_path, sizeof(resolved_path), fp)) {
+                    int len = strlen(resolved_path);
+                    while (len > 0 && (resolved_path[len-1] == '\n' || resolved_path[len-1] == '\r'))
+                        resolved_path[--len] = 0;
+                    fd = open(resolved_path, O_RDONLY);
+                    if (fd >= 0) fprintf(stderr, "Found model at: %s\n", resolved_path);
+                }
+                pclose(fp);
+            }
+        }
+        if (fd < 0) { fprintf(stderr, "Error: Cannot find model.\n"); return -1; }
+    }
+    close(fd);
+
+    auto* m = new Model();
+    m->hidden_size = 1536; m->num_layers = 35; m->num_heads = 8; m->num_kv_heads = 1;
+    m->vocab_size = 262144; m->intermediate_size = 6144; m->ple_dim = 256; m->sliding_window = 512;
+    m->logit_softcapping = 30.0f; m->rms_eps = 1e-6f; m->num_kv_shared = 20; m->layers_per_cycle = 5;
+
+    parse_config(m, resolved_path);
+
+    int h = m->hidden_size, nl = m->num_layers, nh = m->num_heads;
+    int nkv = m->num_kv_heads, ple_d = m->ple_dim;
+
+    SafetensorsFile st;
+    if (!st_open(st, resolved_path)) { fprintf(stderr, "Failed to open safetensors\n"); return -1; }
+
+    std::string p = "model.language_model.";
+
+    // Set up layer types and head dims
+    for (int i = 0; i < nl; i++) {
+        LayerWeights lw;
+        bool is_full = (i % m->layers_per_cycle == m->layers_per_cycle - 1);
+        lw.layer_type = is_full ? "full_attention" : "sliding_attention";
+        lw.head_dim = is_full ? 512 : 256;
+        int first_kv_shared = nl - m->num_kv_shared;
+        lw.is_kv_shared = (i >= first_kv_shared && first_kv_shared > 0);
+        // Check if this is the last non-shared layer of its type
+        lw.store_full_kv = !lw.is_kv_shared;
+        if (lw.store_full_kv) {
+            for (int j = i+1; j < first_kv_shared; j++) {
+                // Need to check layer_types which we set up below...
+            }
+        }
+        m->layers.push_back(lw);
+    }
+    // Fix store_full_kv: last non-shared layer of each type stores KV
+    for (int i = 0; i < nl - m->num_kv_shared; i++) {
+        m->layers[i].store_full_kv = false;
+        bool is_last = true;
+        for (int j = i+1; j < nl - m->num_kv_shared; j++) {
+            if (m->layers[j].layer_type == m->layers[i].layer_type) { is_last = false; break; }
+        }
+        if (is_last) m->layers[i].store_full_kv = true;
+    }
+
+    // Load embeddings
+    m->embed_tokens = load_tensor(st, p+"embed_tokens.weight", {m->vocab_size, h});
+    // Scale embeddings
+    for (auto& v : m->embed_tokens.data) v *= m->embed_scale;
+
+    m->embed_ple = load_tensor(st, p+"embed_tokens_per_layer.weight", {m->vocab_size, nl*ple_d});
+    for (auto& v : m->embed_ple.data) v *= m->ple_embed_scale;
+
+    m->ple_proj = load_tensor(st, p+"per_layer_model_projection.weight", {nl*ple_d, h});
+    m->ple_norm = load_tensor(st, p+"per_layer_projection_norm.weight", {ple_d});
+    m->norm = load_tensor(st, p+"norm.weight", {h});
+
+    // Pre-compute lm_head (tied embeddings / embed_scale)
+    m->lm_head.shape = {m->vocab_size, h};
+    m->lm_head.data.resize(m->vocab_size * h);
+    for (int i = 0; i < m->vocab_size * h; i++)
+        m->lm_head.data[i] = m->embed_tokens.data[i] / m->embed_scale;
+
+    // Load per-layer weights
+    for (int i = 0; i < nl; i++) {
+        std::string lp = p + "layers." + std::to_string(i) + ".";
+        auto& lw = m->layers[i];
+        int hd = lw.head_dim;
+        int inter = m->intermediate_size;
+
+        lw.input_ln = load_tensor(st, lp+"input_layernorm.weight", {h});
+        lw.post_attn_ln = load_tensor(st, lp+"post_attention_layernorm.weight", {h});
+        lw.pre_ff_ln = load_tensor(st, lp+"pre_feedforward_layernorm.weight", {h});
+        lw.post_ff_ln = load_tensor(st, lp+"post_feedforward_layernorm.weight", {h});
+        lw.post_ple_ln = load_tensor(st, lp+"post_per_layer_input_norm.weight", {h});
+
+        // Use actual shapes from safetensors
+        auto q_shape = st_get_shape(st, lp+"self_attn.q_proj.weight");
+        auto k_shape = st_get_shape(st, lp+"self_attn.k_proj.weight");
+        auto v_shape = st_get_shape(st, lp+"self_attn.v_proj.weight");
+        auto o_shape = st_get_shape(st, lp+"self_attn.o_proj.weight");
+        auto gate_shape = st_get_shape(st, lp+"mlp.gate_proj.weight");
+        auto down_shape = st_get_shape(st, lp+"mlp.down_proj.weight");
+
+        lw.q_proj = load_tensor(st, lp+"self_attn.q_proj.weight", q_shape.empty() ? std::vector<int>{nh*hd, h} : q_shape);
+        if (!lw.is_kv_shared) {
+            lw.k_proj = load_tensor(st, lp+"self_attn.k_proj.weight", k_shape.empty() ? std::vector<int>{nkv*hd, h} : k_shape);
+            lw.v_proj = load_tensor(st, lp+"self_attn.v_proj.weight", v_shape.empty() ? std::vector<int>{nkv*hd, h} : v_shape);
+            lw.k_norm = load_tensor(st, lp+"self_attn.k_norm.weight", {hd});
+        }
+        lw.o_proj = load_tensor(st, lp+"self_attn.o_proj.weight", o_shape.empty() ? std::vector<int>{h, nh*hd} : o_shape);
+        lw.q_norm = load_tensor(st, lp+"self_attn.q_norm.weight", {hd});
+
+        lw.gate = load_tensor(st, lp+"mlp.gate_proj.weight", gate_shape.empty() ? std::vector<int>{inter, h} : gate_shape);
+        lw.up = load_tensor(st, lp+"mlp.up_proj.weight", gate_shape.empty() ? std::vector<int>{inter, h} : gate_shape);
+        lw.down = load_tensor(st, lp+"mlp.down_proj.weight", down_shape.empty() ? std::vector<int>{h, inter} : down_shape);
+
+        lw.ple_gate = load_tensor(st, lp+"per_layer_input_gate.weight", {ple_d, h});
+        lw.ple_proj_layer = load_tensor(st, lp+"per_layer_projection.weight", {h, ple_d});
+
+        lw.layer_scalar = load_scalar(st, lp+"layer_scalar");
+    }
+
+    // Initialize KV cache
+    for (int i = 0; i < nl; i++) {
+        int hd = m->layers[i].head_dim;
+        m->kv_k.push_back(std::vector<float>(m->max_seq * nkv * hd, 0.0f));
+        m->kv_v.push_back(std::vector<float>(m->max_seq * nkv * hd, 0.0f));
+    }
+
+    free(st.header);
+    close(st.fd);
+
+    g_model = m;
+    fprintf(stderr, "Model loaded (CPU engine). Vocab=%d, hidden=%d, layers=%d\n", m->vocab_size, h, nl);
+    return (long)m;
+}
+
+int mlx_get_model_type() {
+    if (!g_model) return 0;
+    return (g_model->num_layers >= 40) ? 1 : 0;
+}
+
+void mlx_reset_context() {
+    auto* m = g_model;
+    if (!m) return;
+    for (auto& kv : m->kv_k) std::fill(kv.begin(), kv.end(), 0.0f);
+    for (auto& kv : m->kv_v) std::fill(kv.begin(), kv.end(), 0.0f);
+    m->shared_kv.clear();
+}
+
+// ============================================================
+// Forward pass
+// ============================================================
+int mlx_forward(int token_id, int pos) {
+    auto* m = g_model;
+    if (!m) return -1;
+
+    int h = m->hidden_size, nl = m->num_layers, nh = m->num_heads;
+    int nkv = m->num_kv_heads, ple_d = m->ple_dim;
+    float eps = m->rms_eps;
+
+    // Embedding
+    std::vector<float> x(h);
+    memcpy(x.data(), &m->embed_tokens.data[token_id * h], h * sizeof(float));
+
+    // PLE
+    // ple_tok = embed_ple[token_id] -> [nl, ple_d]
+    std::vector<float> ple_tok(nl * ple_d);
+    memcpy(ple_tok.data(), &m->embed_ple.data[token_id * nl * ple_d], nl * ple_d * sizeof(float));
+
+    // ple_ctx = (x @ ple_proj^T) * scale -> [nl*ple_d] -> reshape [nl, ple_d]
+    std::vector<float> ple_ctx(nl * ple_d);
+    matmul_transpose_b(x.data(), m->ple_proj.data.data(), ple_ctx.data(), 1, h, nl * ple_d);
+    for (auto& v : ple_ctx) v *= m->ple_proj_scale;
+
+    // rmsnorm ple_ctx with ple_norm
+    for (int i = 0; i < nl; i++) {
+        rmsnorm(&ple_ctx[i * ple_d], m->ple_norm.data.data(), &ple_ctx[i * ple_d], ple_d, eps);
+    }
+
+    // ple_input = (ple_ctx + ple_tok) * input_scale -> [nl, ple_d]
+    std::vector<float> ple_input(nl * ple_d);
+    for (int i = 0; i < nl * ple_d; i++)
+        ple_input[i] = (ple_ctx[i] + ple_tok[i]) * m->ple_input_scale;
+
+    // Workspace buffers
+    std::vector<float> normed(h), q_buf, k_buf, v_buf, attn_out, o_out(h);
+    std::vector<float> mlp_gate, mlp_up, mlp_inter, mlp_out(h);
+    std::vector<float> ple_g(h), ple_proj_out(h);
+
+    for (int i = 0; i < nl; i++) {
+        auto& lw = m->layers[i];
+        int hd = lw.head_dim;
+        bool is_full = (lw.layer_type == "full_attention");
+        float rope_theta = is_full ? 1000000.0f : 10000.0f;
+        float p_rot = is_full ? 0.25f : 1.0f;
+
+        // --- Attention ---
+        std::vector<float> residual = x;
+
+        // normed = rmsnorm(x, input_ln)
+        rmsnorm(x.data(), lw.input_ln.data.data(), normed.data(), h, eps);
+
+        // Q = normed @ q_proj^T -> [nh*hd]
+        q_buf.resize(nh * hd);
+        matmul_transpose_b(normed.data(), lw.q_proj.data.data(), q_buf.data(), 1, h, nh * hd);
+        // Q norm
+        for (int hh = 0; hh < nh; hh++)
+            rmsnorm(&q_buf[hh * hd], lw.q_norm.data.data(), &q_buf[hh * hd], hd, eps);
+        // RoPE
+        apply_rope(q_buf.data(), nh, hd, pos, rope_theta, p_rot);
+
+        // K, V
+        std::vector<float> k_all, v_all;
+        int kv_len;
+
+        if (lw.is_kv_shared && m->shared_kv.count(lw.layer_type)) {
+            auto& skv = m->shared_kv[lw.layer_type];
+            k_all = skv.first;
+            v_all = skv.second;
+            kv_len = k_all.size() / (nkv * hd);
+        } else {
+            k_buf.resize(nkv * hd);
+            v_buf.resize(nkv * hd);
+            matmul_transpose_b(normed.data(), lw.k_proj.data.data(), k_buf.data(), 1, h, nkv * hd);
+            matmul_transpose_b(normed.data(), lw.v_proj.data.data(), v_buf.data(), 1, h, nkv * hd);
+
+            // K norm
+            for (int hh = 0; hh < nkv; hh++)
+                rmsnorm(&k_buf[hh * hd], lw.k_norm.data.data(), &k_buf[hh * hd], hd, eps);
+
+            // RoPE on K
+            apply_rope(k_buf.data(), nkv, hd, pos, rope_theta, p_rot);
+
+            // V norm (no scale)
+            for (int hh = 0; hh < nkv; hh++) {
+                float* vh = &v_buf[hh * hd];
+                float ms = 0.0f;
+                for (int d = 0; d < hd; d++) ms += vh[d] * vh[d];
+                ms /= hd;
+                float scale = 1.0f / sqrtf(ms + eps);
+                for (int d = 0; d < hd; d++) vh[d] *= scale;
+            }
+
+            // Store in KV cache
+            memcpy(&m->kv_k[i][pos * nkv * hd], k_buf.data(), nkv * hd * sizeof(float));
+            memcpy(&m->kv_v[i][pos * nkv * hd], v_buf.data(), nkv * hd * sizeof(float));
+
+            kv_len = pos + 1;
+            k_all.resize(kv_len * nkv * hd);
+            v_all.resize(kv_len * nkv * hd);
+            for (int p2 = 0; p2 < kv_len; p2++) {
+                memcpy(&k_all[p2 * nkv * hd], &m->kv_k[i][p2 * nkv * hd], nkv * hd * sizeof(float));
+                memcpy(&v_all[p2 * nkv * hd], &m->kv_v[i][p2 * nkv * hd], nkv * hd * sizeof(float));
+            }
+
+            if (lw.store_full_kv) {
+                m->shared_kv[lw.layer_type] = {k_all, v_all};
+            }
+        }
+
+        // GQA: repeat KV heads
+        int n_rep = nh / nkv;
+        std::vector<float> k_exp(kv_len * nh * hd);
+        std::vector<float> v_exp(kv_len * nh * hd);
+        for (int p2 = 0; p2 < kv_len; p2++) {
+            for (int hh = 0; hh < nh; hh++) {
+                int src_h = hh / n_rep;
+                memcpy(&k_exp[(p2 * nh + hh) * hd], &k_all[(p2 * nkv + src_h) * hd], hd * sizeof(float));
+                memcpy(&v_exp[(p2 * nh + hh) * hd], &v_all[(p2 * nkv + src_h) * hd], hd * sizeof(float));
+            }
+        }
+
+        // Attention: scores = Q @ K^T -> [nh, kv_len]
+        // Q is [nh, hd], K is [kv_len, nh, hd]
+        std::vector<float> scores(nh * kv_len);
+        for (int hh = 0; hh < nh; hh++) {
+            for (int p2 = 0; p2 < kv_len; p2++) {
+                float sum = 0.0f;
+                for (int d = 0; d < hd; d++)
+                    sum += q_buf[hh * hd + d] * k_exp[(p2 * nh + hh) * hd + d];
+                scores[hh * kv_len + p2] = sum;
+            }
+            softmax(&scores[hh * kv_len], kv_len);
+        }
+
+        // attn_out = scores @ V -> [nh, hd]
+        attn_out.resize(nh * hd);
+        for (int hh = 0; hh < nh; hh++) {
+            for (int d = 0; d < hd; d++) {
+                float sum = 0.0f;
+                for (int p2 = 0; p2 < kv_len; p2++)
+                    sum += scores[hh * kv_len + p2] * v_exp[(p2 * nh + hh) * hd + d];
+                attn_out[hh * hd + d] = sum;
+            }
+        }
+
+        // O projection
+        matmul_transpose_b(attn_out.data(), lw.o_proj.data.data(), o_out.data(), 1, nh * hd, h);
+        // post_attn_norm + residual
+        std::vector<float> normed_o(h);
+        rmsnorm(o_out.data(), lw.post_attn_ln.data.data(), normed_o.data(), h, eps);
+        for (int d = 0; d < h; d++) x[d] = residual[d] + normed_o[d];
+
+        // --- MLP ---
+        residual = x;
+        rmsnorm(x.data(), lw.pre_ff_ln.data.data(), normed.data(), h, eps);
+
+        int inter = lw.gate.rows();
+        mlp_gate.resize(inter);
+        mlp_up.resize(inter);
+        mlp_inter.resize(inter);
+        matmul_transpose_b(normed.data(), lw.gate.data.data(), mlp_gate.data(), 1, h, inter);
+        matmul_transpose_b(normed.data(), lw.up.data.data(), mlp_up.data(), 1, h, inter);
+        gelu(mlp_gate.data(), mlp_inter.data(), inter);
+        for (int d = 0; d < inter; d++) mlp_inter[d] *= mlp_up[d];
+        matmul_transpose_b(mlp_inter.data(), lw.down.data.data(), mlp_out.data(), 1, inter, h);
+
+        std::vector<float> normed_mlp(h);
+        rmsnorm(mlp_out.data(), lw.post_ff_ln.data.data(), normed_mlp.data(), h, eps);
+        for (int d = 0; d < h; d++) x[d] = residual[d] + normed_mlp[d];
+
+        // --- PLE ---
+        residual = x;
+        // ple_in = ple_input[i] -> [ple_d]
+        float* ple_in = &ple_input[i * ple_d];
+
+        // gate = gelu(x @ ple_gate^T) -> [ple_d]
+        matmul_transpose_b(x.data(), lw.ple_gate.data.data(), ple_g.data(), 1, h, ple_d);
+        gelu(ple_g.data(), ple_g.data(), ple_d);
+        for (int d = 0; d < ple_d; d++) ple_g[d] *= ple_in[d];
+
+        // proj = ple_g @ ple_proj_layer^T -> [h]
+        matmul_transpose_b(ple_g.data(), lw.ple_proj_layer.data.data(), ple_proj_out.data(), 1, ple_d, h);
+
+        std::vector<float> normed_ple(h);
+        rmsnorm(ple_proj_out.data(), lw.post_ple_ln.data.data(), normed_ple.data(), h, eps);
+        for (int d = 0; d < h; d++) x[d] = residual[d] + normed_ple[d];
+        for (int d = 0; d < h; d++) x[d] *= lw.layer_scalar;
+    }
+
+    // Final norm + LM head
+    rmsnorm(x.data(), m->norm.data.data(), normed.data(), h, eps);
+
+    // logits = normed @ lm_head^T -> [vocab]
+    // This is a huge matmul: [1, h] @ [vocab, h]^T -> [vocab]
+    std::vector<float> logits(m->vocab_size);
+    matmul_transpose_b(normed.data(), m->lm_head.data.data(), logits.data(), 1, h, m->vocab_size);
+
+    // Logit softcapping
+    for (auto& v : logits) v = tanhf(v / m->logit_softcapping) * m->logit_softcapping;
+
+    return argmax(logits.data(), m->vocab_size);
+}
+
+// ============================================================
+// Tokenizer (cached Python subprocess)
+// ============================================================
+static int g_tok_fd_in = -1;
+static FILE* g_tok_fp = nullptr;
+
+long* mlx_tokenize(const char* text, int* out_n) {
+    if (!g_tok_fp) {
+        FILE* script = fopen("/tmp/_gemma_tok_cpu.py", "w");
+        if (!script) { *out_n = 0; return nullptr; }
+        fprintf(script, "import sys\nfrom transformers import AutoTokenizer\n");
+        fprintf(script, "tok = AutoTokenizer.from_pretrained('%s')\n", g_model_id);
+        fprintf(script, "while True:\n");
+        fprintf(script, "    line = sys.stdin.readline()\n");
+        fprintf(script, "    if not line: break\n");
+        fprintf(script, "    ids = tok.encode(line.strip())\n");
+        fprintf(script, "    print(ids, flush=True)\n");
+        fclose(script);
+
+        int pipe_in[2], pipe_out[2];
+        if (pipe(pipe_in) != 0 || pipe(pipe_out) != 0) { *out_n = 0; return nullptr; }
+        pid_t pid = fork();
+        if (pid == 0) {
+            dup2(pipe_in[0], 0); dup2(pipe_out[1], 1);
+            close(pipe_in[0]); close(pipe_in[1]);
+            close(pipe_out[0]); close(pipe_out[1]);
+            execlp("python3", "python3", "/tmp/_gemma_tok_cpu.py", nullptr);
+            _exit(1);
+        }
+        close(pipe_in[0]); close(pipe_out[1]);
+        g_tok_fd_in = pipe_in[1];
+        g_tok_fp = fdopen(pipe_out[0], "r");
+    }
+    write(g_tok_fd_in, text, strlen(text));
+    write(g_tok_fd_in, "\n", 1);
+    char buf[65536];
+    if (!fgets(buf, sizeof(buf), g_tok_fp)) { *out_n = 0; return nullptr; }
+    int n = 0; long* tokens = (long*)malloc(256 * sizeof(long));
+    char* p = buf; while (*p && *p != '[') p++; if (*p == '[') p++;
+    while (*p && *p != ']') {
+        while (*p && (*p==' '||*p==','||*p=='\n'||*p=='\t')) p++;
+        if (*p == ']' || !*p) break;
+        long val = strtol(p, &p, 10); if (n < 256) tokens[n] = val; n++;
+    }
+    *out_n = n; return tokens;
+}
+
+// ============================================================
+// Detokenizer (cached Python subprocess, length-prefixed)
+// ============================================================
+static int g_detok_fd_in = -1;
+static int g_detok_fd_out = -1;
+
+int mlx_detokenize(int token_id) {
+    if (g_detok_fd_in < 0) {
+        FILE* script = fopen("/tmp/_gemma_detok_cpu.py", "w");
+        if (!script) return 0;
+        fprintf(script, "import sys, struct\nfrom transformers import AutoTokenizer\n");
+        fprintf(script, "tok = AutoTokenizer.from_pretrained('%s')\n", g_model_id);
+        fprintf(script, "while True:\n");
+        fprintf(script, "    line = sys.stdin.readline()\n");
+        fprintf(script, "    if not line: break\n");
+        fprintf(script, "    tid = int(line.strip())\n");
+        fprintf(script, "    text = tok.decode([tid])\n");
+        fprintf(script, "    data = text.encode('utf-8')\n");
+        fprintf(script, "    sys.stdout.buffer.write(struct.pack('<I', len(data)))\n");
+        fprintf(script, "    sys.stdout.buffer.write(data)\n");
+        fprintf(script, "    sys.stdout.buffer.flush()\n");
+        fclose(script);
+
+        int pipe_in[2], pipe_out[2];
+        if (pipe(pipe_in) != 0 || pipe(pipe_out) != 0) return 0;
+        pid_t pid = fork();
+        if (pid == 0) {
+            dup2(pipe_in[0], 0); dup2(pipe_out[1], 1);
+            close(pipe_in[0]); close(pipe_in[1]);
+            close(pipe_out[0]); close(pipe_out[1]);
+            execlp("python3", "python3", "/tmp/_gemma_detok_cpu.py", nullptr);
+            _exit(1);
+        }
+        close(pipe_in[0]); close(pipe_out[1]);
+        g_detok_fd_in = pipe_in[1];
+        g_detok_fd_out = pipe_out[0];
+    }
+    char cmd[32]; snprintf(cmd, sizeof(cmd), "%d\n", token_id);
+    write(g_detok_fd_in, cmd, strlen(cmd));
+    unsigned int length = 0;
+    int n = read(g_detok_fd_out, &length, 4);
+    if (n != 4) return 0;
+    char buf[4096]; unsigned int total = 0, remaining = length;
+    while (remaining > 0) {
+        int to_read = remaining < sizeof(buf) ? remaining : (int)sizeof(buf);
+        n = read(g_detok_fd_out, buf + total, to_read);
+        if (n <= 0) break;
+        total += n; remaining -= n;
+    }
+    if (total > 0) { fwrite(buf, 1, total, stdout); fflush(stdout); }
+    return (int)total;
+}
+
+// ============================================================
+// Terminal control
+// ============================================================
+static struct termios g_saved_termios;
+static int g_termios_saved = 0;
+static int g_echo_disabled = 0;
+static int g_cleanup_registered = 0;
+
+static void terminal_cleanup() {
+    if (g_echo_disabled) { system("stty echo 2>/dev/null"); g_echo_disabled = 0; }
+    system("stty sane 2>/dev/null");
+}
+
+static void signal_handler(int sig) {
+    terminal_cleanup();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void mlx_terminal_init() { system("stty sane 2>/dev/null"); }
+
+void mlx_disable_echo() {
+    if (g_echo_disabled) return;
+    system("stty -echo 2>/dev/null");
+    g_echo_disabled = 1;
+    if (!g_cleanup_registered) {
+        atexit(terminal_cleanup);
+        signal(SIGINT, signal_handler);
+        signal(SIGTERM, signal_handler);
+        signal(SIGHUP, signal_handler);
+        signal(SIGQUIT, signal_handler);
+        signal(SIGABRT, signal_handler);
+        signal(SIGSEGV, signal_handler);
+        g_cleanup_registered = 1;
+    }
+}
+
+void mlx_restore_echo() {
+    if (!g_echo_disabled) return;
+    system("stty echo 2>/dev/null");
+    g_echo_disabled = 0;
+}
+
+long mlx_get_time_ms() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+// Line editor with raw terminal mode
+long mlx_read_line(char* buf, long maxlen) {
+    struct termios saved;
+    if (tcgetattr(STDIN_FILENO, &saved) != 0) {
+        if (fgets(buf, (int)maxlen, stdin) == nullptr) return -1;
+        int len = strlen(buf);
+        while (len > 0 && (buf[len-1] == '\n' || buf[len-1] == '\r')) buf[--len] = 0;
+        return len;
+    }
+    struct termios raw = saved;
+    raw.c_lflag &= ~(ECHO | ICANON);
+    raw.c_cc[VMIN] = 1; raw.c_cc[VTIME] = 0;
+    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+
+    int len = 0, cursor = 0;
+    while (1) {
+        char ch;
+        ssize_t n = read(STDIN_FILENO, &ch, 1);
+        if (n <= 0) {
+            tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+            buf[len] = 0;
+            return len == 0 ? -1 : len;
+        }
+        if (ch == '\n' || ch == '\r') {
+            buf[len] = 0;
+            write(STDOUT_FILENO, "\n", 1);
+            tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+            return len;
+        }
+        if (ch == 4) { // Ctrl-D
+            if (len == 0) {
+                buf[0] = 0; write(STDOUT_FILENO, "\n", 1);
+                tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+                return -1;
+            }
+            continue;
+        }
+        if (ch == 3) { // Ctrl-C
+            buf[0] = 0; write(STDOUT_FILENO, "^C\n", 3);
+            tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+            return -2;
+        }
+        if (ch == 127 || ch == 8) { // Backspace
+            if (cursor > 0) {
+                for (int i = cursor-1; i < len-1; i++) buf[i] = buf[i+1];
+                len--; cursor--; buf[len] = 0;
+                write(STDOUT_FILENO, "\b", 1);
+                write(STDOUT_FILENO, buf + cursor, len - cursor);
+                write(STDOUT_FILENO, " ", 1);
+                int back = len - cursor + 1;
+                for (int i = 0; i < back; i++) write(STDOUT_FILENO, "\b", 1);
+            }
+            continue;
+        }
+        if (ch == 27) { // Escape sequence
+            char seq[2];
+            if (read(STDIN_FILENO, &seq[0], 1) <= 0) continue;
+            if (read(STDIN_FILENO, &seq[1], 1) <= 0) continue;
+            if (seq[0] == '[') {
+                if (seq[1] == 'D' && cursor > 0) { write(STDOUT_FILENO, "\b", 1); cursor--; }
+                else if (seq[1] == 'C' && cursor < len) { write(STDOUT_FILENO, buf + cursor, 1); cursor++; }
+            }
+            continue;
+        }
+        if (ch >= 32 && ch < 127 && len < maxlen - 1) {
+            if (cursor < len) {
+                for (int i = len; i > cursor; i--) buf[i] = buf[i-1];
+                buf[cursor] = ch; len++; buf[len] = 0;
+                write(STDOUT_FILENO, buf + cursor, len - cursor);
+                cursor++;
+                int back = len - cursor;
+                for (int i = 0; i < back; i++) write(STDOUT_FILENO, "\b", 1);
+            } else {
+                buf[cursor] = ch; len++; cursor++; buf[len] = 0;
+                write(STDOUT_FILENO, &ch, 1);
+            }
+        }
+    }
+}
+
+} // extern "C"
