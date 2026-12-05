@@ -279,13 +279,18 @@ fn run_chat(model_path: i64) (r: i64) {
                             let n_tok: i64 = 0
                             mut n_tok = __mem_load(tok_n_ptr)
                             if n_tok > 0 {
-                                // Feed chat format: turn(105) user(2364) newline(108)
-                                mut last_token = __mlx_forward(105, pos)
-                                mut pos = pos + 1
-                                mut last_token = __mlx_forward(2364, pos)
-                                mut pos = pos + 1
-                                mut last_token = __mlx_forward(108, pos)
-                                mut pos = pos + 1
+                                // Detect model type: 0=E2B, 1=E4B
+                                let mt: i64 = 0
+                                mut mt = __mlx_get_model_type()
+                                // E2B uses Gemma chat template; E4B uses raw text
+                                if mt == 0 {
+                                    mut last_token = __mlx_forward(105, pos)
+                                    mut pos = pos + 1
+                                    mut last_token = __mlx_forward(2364, pos)
+                                    mut pos = pos + 1
+                                    mut last_token = __mlx_forward(108, pos)
+                                    mut pos = pos + 1
+                                }
                                 // Feed user tokens (skip BOS)
                                 let ti: i64 = 0
                                 mut ti = 0
@@ -305,17 +310,18 @@ fn run_chat(model_path: i64) (r: i64) {
                                     }
                                     mut ti = ti + 1
                                 }
-                                // Feed end_turn(106) newline(108) turn(105) model(4368) newline(108)
-                                mut last_token = __mlx_forward(106, pos)
-                                mut pos = pos + 1
-                                mut last_token = __mlx_forward(108, pos)
-                                mut pos = pos + 1
-                                mut last_token = __mlx_forward(105, pos)
-                                mut pos = pos + 1
-                                mut last_token = __mlx_forward(4368, pos)
-                                mut pos = pos + 1
-                                mut last_token = __mlx_forward(108, pos)
-                                mut pos = pos + 1
+                                if mt == 0 {
+                                    mut last_token = __mlx_forward(106, pos)
+                                    mut pos = pos + 1
+                                    mut last_token = __mlx_forward(108, pos)
+                                    mut pos = pos + 1
+                                    mut last_token = __mlx_forward(105, pos)
+                                    mut pos = pos + 1
+                                    mut last_token = __mlx_forward(4368, pos)
+                                    mut pos = pos + 1
+                                    mut last_token = __mlx_forward(108, pos)
+                                    mut pos = pos + 1
+                                }
 
                                 mut r = print_str("Gemma> ")
                                 disable_echo()

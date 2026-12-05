@@ -1182,6 +1182,12 @@ long mlx_read_line(char* buf, long maxlen) {
     }
 }
 
+// Get model type: 0=E2B, 1=E4B, based on num_layers
+int mlx_get_model_type() {
+    if (!g_model) return 0;
+    return (g_model->num_layers >= 40) ? 1 : 0;
+}
+
 // Get current time in milliseconds (for performance measurement)
 long mlx_get_time_ms() {
     struct timespec ts;

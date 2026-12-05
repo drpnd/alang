@@ -1547,6 +1547,15 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
+        /* __mlx_get_model_type() -> i64 (0=E2B, 1=E4B) */
+        if (call->callee && strcmp(call->callee, "__mlx_get_model_type") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("mlx_get_model_type");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+
         /* __mlx_read_line(buf, maxlen) -> i64 (length, or -1 on EOF) */
         if (call->callee && strcmp(call->callee, "__mlx_read_line") == 0) {
             ir_operand_t ops[3];
