@@ -1547,6 +1547,24 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
+        /* __mlx_disable_echo() — disable terminal echo during generation */
+        if (call->callee && strcmp(call->callee, "__mlx_disable_echo") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("mlx_disable_echo");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+
+        /* __mlx_restore_echo() — restore terminal echo after generation */
+        if (call->callee && strcmp(call->callee, "__mlx_restore_echo") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("mlx_restore_echo");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+
         /* Builtin: __fopen(path, mode) — open file via libc */
         if (call->callee && strcmp(call->callee, "__fopen") == 0) {
             ir_operand_t ops[3];

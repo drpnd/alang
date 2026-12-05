@@ -339,8 +339,7 @@ fn run_chat(model_path: i64) (r: i64) {
                                 mut pos = pos + 1
 
                                 mut r = print_str("Gemma> ")
-                                let saved_termios: i64 = 0
-                                mut saved_termios = disable_echo()
+                                disable_echo()
                                 let max_gen: i64 = 30
                                 mut max_gen = 30
                                 let gen: i64 = 0
@@ -388,7 +387,7 @@ fn run_chat(model_path: i64) (r: i64) {
                                         }
                                     }
                                 }
-                                restore_echo(saved_termios)
+                                restore_echo()
                                 mut r = print_line("")
                             }
                         }

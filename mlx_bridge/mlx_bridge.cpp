@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <dirent.h>
+#include <termios.h>
 
 namespace mx = mlx::core;
 
@@ -749,6 +750,36 @@ int mlx_detokenize(int token_id) {
         fflush(stdout);
     }
     return (int)total;
+}
+
+// Terminal echo control: disable user input echo during generation
+static struct termios g_saved_termios;
+static int g_termios_saved = 0;
+
+void mlx_disable_echo() {
+    if (g_termios_saved) return;
+    // Save current terminal settings
+    if (tcgetattr(STDIN_FILENO, &g_saved_termios) != 0) return;
+    g_termios_saved = 1;
+    // Disable echo and canonical mode (so typed chars are not displayed)
+    struct termios raw = g_saved_termios;
+    raw.c_lflag &= ~(ECHO | ICANON);
+    raw.c_cc[VMIN] = 0;
+    raw.c_cc[VTIME] = 0;
+    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+}
+
+void mlx_restore_echo() {
+    if (!g_termios_saved) return;
+    // Restore original terminal settings
+    tcsetattr(STDIN_FILENO, TCSANOW, &g_saved_termios);
+    g_termios_saved = 0;
+    // Drain any input that was typed during generation
+    int flags = fcntl(STDIN_FILENO, F_GETFL, 0);
+    fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK);
+    char buf[256];
+    while (read(STDIN_FILENO, buf, sizeof(buf)) > 0) {}
+    fcntl(STDIN_FILENO, F_SETFL, flags);
 }
 
 }
