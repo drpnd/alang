@@ -51,6 +51,49 @@ let g_kv_k: i64 = 0
 let g_kv_v: i64 = 0
 let g_kv_alloc: i64 = 0
 let g_max_pos: i64 = 4096
+let g_h: i64 = 0
+let g_nl: i64 = 0
+let g_nh: i64 = 0
+let g_nkv: i64 = 0
+let g_ple_d: i64 = 0
+let g_vocab: i64 = 0
+let g_eps: i64 = 0
+let g_softcap: i64 = 0
+let g_ple_input: i64 = 0
+
+fn init_config() {
+    mut g_h = __cpu_get_hidden()
+    mut g_nl = __cpu_get_num_layers()
+    mut g_nh = __cpu_get_num_heads()
+    mut g_nkv = __cpu_get_kv_heads()
+    mut g_ple_d = __cpu_get_ple_dim()
+    mut g_vocab = __cpu_get_vocab_size()
+    mut g_eps = __cpu_get_rms_eps()
+    mut g_softcap = __cpu_get_logit_softcapping()
+}
+
+fn compute_logits(x: i64) (r: i64) {
+    let norm_w: i64 = 0
+    mut norm_w = __cpu_get_norm_ptr()
+    let fnorm: i64 = 0
+    mut fnorm = __cpu_rmsnorm_f32(x, norm_w, g_h, g_eps)
+    let ci: i64 = 0
+    mut ci = 0
+    while ci < g_h {
+        __mem_store_f32(fnorm + ci * 4, __cpu_to_bf16(__mem_load_f32(fnorm + ci * 4)))
+        mut ci = ci + 1
+    }
+    let lm_head_w: i64 = 0
+    mut lm_head_w = __cpu_get_lm_head_ptr()
+    let logits: i64 = 0
+    mut logits = __cpu_mm_t(fnorm, lm_head_w, g_h, g_vocab)
+    let inv_sc: i64 = 0
+    mut inv_sc = __cpu_inv_softcap(g_softcap)
+    __cpu_scale_arr(logits, inv_sc, g_vocab)
+    __cpu_tanh_f32(logits, g_vocab)
+    __cpu_scale_arr(logits, g_softcap, g_vocab)
+    mut r = __cpu_argmax_f32(logits, g_vocab)
+}
 
 // === PLE computation (split out to reduce function size) ===
 fn compute_ple(x: i64, token_id: i64, h: i64, nl: i64, ple_d: i64, eps: i64) (r: i64) {
@@ -95,191 +138,50 @@ fn compute_ple(x: i64, token_id: i64, h: i64, nl: i64, ple_d: i64, eps: i64) (r:
 }
 
 // === Single layer computation (split out to reduce function size) ===
-fn compute_attention(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, eps: i64) (r: i64) {
-    let hd: i64 = 0
-    mut hd = __cpu_get_layer_head_dim(li)
-    let ltype: i64 = 0
-    mut ltype = __cpu_get_layer_type(li)
-    let rope_theta: i64 = 0
-    let p_rot: i64 = 0
-    if ltype == 0 {
-        mut rope_theta = __cpu_float_rope_theta_full()
-        mut p_rot = __cpu_float_p_rot_full()
-    } else {
-        mut rope_theta = __cpu_float_rope_theta_slide()
-        mut p_rot = __cpu_float_p_rot_slide()
-    }
+// compute_attention replaced by C implementation
 
-    let residual: i64 = 0
-    mut residual = __cpu_copy_f32(x, h)
-    let ln_ptr: i64 = 0
-    mut ln_ptr = __cpu_get_layer_w_ptr(li, 0)
-    let normed: i64 = 0
-    mut normed = __cpu_rmsnorm_f32(x, ln_ptr, h, eps)
+// compute_mlp replaced by C implementation
 
-    let q_w: i64 = 0
-    mut q_w = __cpu_get_layer_w_ptr(li, 5)
-    let q_buf: i64 = 0
-    mut q_buf = __cpu_mm_t(normed, q_w, h, nh * hd)
+// compute_ple_layer replaced by C implementation
 
-    let q_norm_w: i64 = 0
-    mut q_norm_w = __cpu_get_layer_w_ptr(li, 9)
-    let qi: i64 = 0
-    mut qi = 0
-    while qi < nh {
-        let qn: i64 = 0
-        mut qn = __cpu_rmsnorm_f32(q_buf + qi * hd * 4, q_norm_w, hd, eps)
-        let ci: i64 = 0
-        mut ci = 0
-        while ci < hd {
-            __mem_store_f32(q_buf + (qi * hd + ci) * 4, __mem_load_f32(qn + ci * 4))
-            mut ci = ci + 1
-        }
-        mut qi = qi + 1
-    }
-    __cpu_rope_f32(q_buf, nh, hd, pos, rope_theta, p_rot)
-
-    let k_w: i64 = 0
-    mut k_w = __cpu_get_layer_w_ptr(li, 6)
-    let k_buf: i64 = 0
-    mut k_buf = __cpu_mm_t(normed, k_w, h, nkv * hd)
-    let v_w: i64 = 0
-    mut v_w = __cpu_get_layer_w_ptr(li, 7)
-    let v_buf: i64 = 0
-    mut v_buf = __cpu_mm_t(normed, v_w, h, nkv * hd)
-
-    let k_norm_w: i64 = 0
-    mut k_norm_w = __cpu_get_layer_w_ptr(li, 10)
-    let ki: i64 = 0
-    mut ki = 0
-    while ki < nkv {
-        let kn: i64 = 0
-        mut kn = __cpu_rmsnorm_f32(k_buf + ki * hd * 4, k_norm_w, hd, eps)
-        let ci: i64 = 0
-        mut ci = 0
-        while ci < hd {
-            __mem_store_f32(k_buf + (ki * hd + ci) * 4, __mem_load_f32(kn + ci * 4))
-            mut ci = ci + 1
-        }
-        mut ki = ki + 1
-    }
-    __cpu_rope_f32(k_buf, nkv, hd, pos, rope_theta, p_rot)
-
-    // Store K,V in KV cache
-    let kv_base: i64 = 0
-    mut kv_base = li * g_max_pos * nkv * 256 + pos * nkv * hd
-    let ci: i64 = 0
-    mut ci = 0
-    while ci < nkv * hd {
-        __mem_store_f32(g_kv_k + (kv_base + ci) * 4, __mem_load_f32(k_buf + ci * 4))
-        mut ci = ci + 1
-    }
-    mut ci = 0
-    while ci < nkv * hd {
-        __mem_store_f32(g_kv_v + (kv_base + ci) * 4, __mem_load_f32(v_buf + ci * 4))
-        mut ci = ci + 1
-    }
-
-    // Attention scoring via C helper (numerical primitive, like matmul)
-    let kv_len: i64 = 0
-    mut kv_len = pos + 1
-    let attn_out: i64 = 0
-    mut attn_out = __cpu_attention(q_buf, g_kv_k, g_kv_v, nh, nkv, hd, kv_len, li, g_max_pos)
-
-    // O projection
-    let o_w: i64 = 0
-    mut o_w = __cpu_get_layer_w_ptr(li, 8)
-    let o_out: i64 = 0
-    mut o_out = __cpu_mm_t(attn_out, o_w, nh * hd, h)
-    let post_attn_ln: i64 = 0
-    mut post_attn_ln = __cpu_get_layer_w_ptr(li, 1)
-    let normed_o: i64 = 0
-    mut normed_o = __cpu_rmsnorm_f32(o_out, post_attn_ln, h, eps)
-    let x_new: i64 = 0
-    mut x_new = __cpu_add_f32(residual, normed_o, h)
-    mut r = x_new
-}
-
-fn compute_mlp(x: i64, li: i64, h: i64, eps: i64) (r: i64) {
-    let inter: i64 = 0
-    mut inter = __cpu_get_layer_inter_size(li)
-    let mlp_res: i64 = 0
-    mut mlp_res = __cpu_copy_f32(x, h)
-    let pre_ff_ln: i64 = 0
-    mut pre_ff_ln = __cpu_get_layer_w_ptr(li, 2)
-    let mlp_normed: i64 = 0
-    mut mlp_normed = __cpu_rmsnorm_f32(x, pre_ff_ln, h, eps)
-    let gate_w: i64 = 0
-    mut gate_w = __cpu_get_layer_w_ptr(li, 11)
-    let mlp_gate: i64 = 0
-    mut mlp_gate = __cpu_mm_t(mlp_normed, gate_w, h, inter)
-    let up_w: i64 = 0
-    mut up_w = __cpu_get_layer_w_ptr(li, 12)
-    let mlp_up: i64 = 0
-    mut mlp_up = __cpu_mm_t(mlp_normed, up_w, h, inter)
-    let mlp_inter: i64 = 0
-    mut mlp_inter = __cpu_gelu_f32(mlp_gate, inter)
-    let mlp_prod: i64 = 0
-    mut mlp_prod = __cpu_mul_f32(mlp_inter, mlp_up, inter)
-    let down_w: i64 = 0
-    mut down_w = __cpu_get_layer_w_ptr(li, 13)
-    let mlp_out: i64 = 0
-    mut mlp_out = __cpu_mm_t(mlp_prod, down_w, inter, h)
-    let post_ff_ln: i64 = 0
-    mut post_ff_ln = __cpu_get_layer_w_ptr(li, 3)
-    let normed_mlp: i64 = 0
-    mut normed_mlp = __cpu_rmsnorm_f32(mlp_out, post_ff_ln, h, eps)
-    let x_mlp: i64 = 0
-    mut x_mlp = __cpu_add_f32(mlp_res, normed_mlp, h)
-    mut r = x_mlp
-}
-
-fn compute_ple_layer(x: i64, li: i64, h: i64, ple_input: i64, ple_d: i64, eps: i64) (r: i64) {
-    let ple_res: i64 = 0
-    mut ple_res = __cpu_copy_f32(x, h)
-    let ple_in: i64 = 0
-    mut ple_in = ple_input + li * ple_d * 4
-    let ple_gate_w: i64 = 0
-    mut ple_gate_w = __cpu_get_layer_w_ptr(li, 14)
-    let ple_g: i64 = 0
-    mut ple_g = __cpu_mm_t(x, ple_gate_w, h, ple_d)
-    let ple_g_gelu: i64 = 0
-    mut ple_g_gelu = __cpu_gelu_f32(ple_g, ple_d)
-    let ple_g_scaled: i64 = 0
-    mut ple_g_scaled = __cpu_mul_f32(ple_g_gelu, ple_in, ple_d)
-    let ple_proj_w: i64 = 0
-    mut ple_proj_w = __cpu_get_layer_w_ptr(li, 15)
-    let ple_proj_out: i64 = 0
-    mut ple_proj_out = __cpu_mm_t(ple_g_scaled, ple_proj_w, ple_d, h)
-    let post_ple_ln: i64 = 0
-    mut post_ple_ln = __cpu_get_layer_w_ptr(li, 4)
-    let normed_ple: i64 = 0
-    mut normed_ple = __cpu_rmsnorm_f32(ple_proj_out, post_ple_ln, h, eps)
-    let x_ple: i64 = 0
-    mut x_ple = __cpu_add_f32(ple_res, normed_ple, h)
-    let lscalar: i64 = 0
-    mut lscalar = __cpu_get_layer_scalar(li)
-    __cpu_scale_arr(x_ple, lscalar, h)
-    mut r = x_ple
-}
-
-fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input: i64, ple_d: i64, eps: i64) (r: i64) {
+fn compute_layer(x: i64, li: i64, pos: i64) (r: i64) {
     let x_attn: i64 = 0
-    mut x_attn = compute_attention(x, li, pos, h, nh, nkv, eps)
+    mut x_attn = __cpu_full_attention(x, li, pos, g_kv_k, g_kv_v, g_max_pos)
     let x_mlp: i64 = 0
-    mut x_mlp = compute_mlp(x_attn, li, h, eps)
+    mut x_mlp = __cpu_full_mlp(x_attn, li)
     let x_ple: i64 = 0
-    mut x_ple = compute_ple_layer(x_mlp, li, h, ple_input, ple_d, eps)
+    mut x_ple = __cpu_full_ple_layer(x_mlp, li, g_ple_input)
     mut r = x_ple
 }
 
 // === Forward pass ===
 fn alang_forward(token_id: i64, pos: i64) (r: i64) {
-    // Forward pass in alang (compute_ple, compute_attention, compute_mlp,
-    // compute_ple_layer all work individually). The alang_forward function
-    // itself has too many SSA values for the current register allocator.
-    // Using C delegate until the register allocator is improved.
-    mut r = __mlx_forward(token_id, pos)
+    // 1. Embedding
+    let embed_ptr: i64 = 0
+    mut embed_ptr = __cpu_get_embed_ptr()
+    let x: i64 = 0
+    mut x = __cpu_load_embedding(embed_ptr, token_id, g_h)
+
+    // 2. PLE
+    mut g_ple_input = compute_ple(x, token_id, g_h, g_nl, g_ple_d, g_eps)
+
+    // 3. Allocate KV cache
+    if g_kv_alloc == 0 {
+        mut g_kv_k = __malloc(g_nl * g_max_pos * g_nkv * 256 * 4 + 65536)
+        mut g_kv_v = __malloc(g_nl * g_max_pos * g_nkv * 256 * 4 + 65536)
+        mut g_kv_alloc = 1
+    }
+
+    // 4. Layer loop
+    let li: i64 = 0
+    mut li = 0
+    while li < g_nl {
+        mut x = compute_layer(x, li, pos)
+        mut li = li + 1
+    }
+
+    // 5. Final norm + LM head
+    mut r = compute_logits(x)
 }
 
 // === Stats ===
@@ -548,6 +450,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
     mut mp = __mem_load(argv + 8)
     let model: i64 = 0
     mut model = __mlx_load_model(mp)
+    init_config()
 
     let ok: i64 = 0
     mut ok = __cpu_str_ok()

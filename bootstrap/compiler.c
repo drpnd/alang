@@ -2290,6 +2290,62 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
+
+        /* __cpu_full_attention(x, li, pos, h, nh, nkv, hd, ltype, eps, kv_k, kv_v, max_pos) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_full_attention") == 0) {
+            ir_operand_t ops[13];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 6) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_full_attention");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_full_mlp(x, li, h, eps) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_full_mlp") == 0) {
+            ir_operand_t ops[5];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 2) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_full_mlp");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+        /* __cpu_full_ple_layer(x, li, h, ple_input, ple_d, eps) -> ptr */
+        if (call->callee && strcmp(call->callee, "__cpu_full_ple_layer") == 0) {
+            ir_operand_t ops[7];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 3) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("cpu_full_ple_layer");
+            ir_reg_t result = _ssa(c, IR_REG_PTR);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+
         /* Builtin: __fopen(path, mode) — open file via libc */
         if (call->callee && strcmp(call->callee, "__fopen") == 0) {
             ir_operand_t ops[3];
