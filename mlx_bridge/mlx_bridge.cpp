@@ -64,8 +64,9 @@ struct Gemma4Model {
     int vocab_size=262144, intermediate_size=6144, ple_dim=256, sliding_window=512;
     float logit_softcapping=30.0f, rms_eps=1e-6f;
     int num_kv_shared=20;
-    float embed_scale=39.1918f, ple_embed_scale=16.0f;
-    float ple_input_scale=0.7071f, ple_proj_scale=0.0255f;
+    float embed_scale, ple_embed_scale=16.0f;
+    float ple_input_scale=0.7071f, ple_proj_scale;
+    int layers_per_cycle=5;  // E2B: 4 sliding + 1 full = 5; E4B: 5 sliding + 1 full = 6
 
     mx::array embed_tokens = mx::array(0);
     mx::array embed_ple = mx::array(0);
@@ -87,6 +88,7 @@ struct Gemma4Model {
 };
 
 static Gemma4Model* g_model = nullptr;
+static char g_model_id[256] = "google/gemma-4-E2B";  // Default, overridden by config
 
 static void apply_rope(mx::array& q, mx::array& k, int pos, int head_dim, float theta, float partial_rotary) {
     int rot_dim = (int)(head_dim * partial_rotary);
@@ -119,9 +121,9 @@ extern "C" {
 
 long mlx_load_model(const char* path) {
     // Set MLX GPU memory limits to prevent system crashes
-    mx::set_memory_limit(16ULL * 1024 * 1024 * 1024);  // 16 GB
+    mx::set_memory_limit(24ULL * 1024 * 1024 * 1024);  // 16 GB
     mx::set_cache_limit(2048ULL * 1024 * 1024);          // 2 GB cache
-    fprintf(stderr, "MLX memory limit set to 16GB, cache to 2GB\n");
+    fprintf(stderr, "MLX memory limit set to 24GB, cache to 2GB\n");
 
     // Try to open the path as-is first
     int fd = open(path, O_RDONLY);
@@ -166,6 +168,28 @@ long mlx_load_model(const char* path) {
                         static char _resolved[1536];
                         strncpy(_resolved, full_path, 1535);
                         path = _resolved;
+                        // Detect model ID from cache path for tokenizer
+                        {
+                            std::string dp(full_path);
+                            size_t mp = dp.find("models--");
+                            if (mp != std::string::npos) {
+                                std::string rest = dp.substr(mp + 8);
+                                std::string mid;
+                                for (size_t i = 0; i < rest.size(); i++) {
+                                    if (rest[i] == '-' && i+1 < rest.size() && rest[i+1] == '-') {
+                                        mid += '/';
+                                        i++;
+                                    } else if (rest[i] == '/') {
+                                        break;
+                                    } else {
+                                        mid += rest[i];
+                                    }
+                                }
+                                if (!mid.empty()) {
+                                    strncpy(g_model_id, mid.c_str(), 255);
+                                }
+                            }
+                        }
                         break;
                     }
                 }
@@ -192,6 +216,26 @@ long mlx_load_model(const char* path) {
                     if (fd >= 0) {
                         fprintf(stderr, "Found model at: %s\n", resolved_path);
                         path = resolved_path;
+                        // Detect model ID from path
+                        {
+                            std::string dp(resolved_path);
+                            size_t mp = dp.find("models--");
+                            if (mp != std::string::npos) {
+                                std::string rest = dp.substr(mp + 8);
+                                std::string mid;
+                                for (size_t i = 0; i < rest.size(); i++) {
+                                    if (rest[i] == '-' && i+1 < rest.size() && rest[i+1] == '-') {
+                                        mid += '/';
+                                        i++;
+                                    } else if (rest[i] == '/') {
+                                        break;
+                                    } else {
+                                        mid += rest[i];
+                                    }
+                                }
+                                if (!mid.empty()) strncpy(g_model_id, mid.c_str(), 255);
+                            }
+                        }
                     }
                 }
                 pclose(fp);
@@ -256,12 +300,160 @@ long mlx_load_model(const char* path) {
 
     auto* m = new Gemma4Model();
     std::string p = "model.language_model.";
+
+    // Try to load config.json from the same directory as model.safetensors
+    // This determines the model architecture (E2B vs E4B etc.)
+    {
+        // Find the directory of the resolved path
+        std::string dir_path(path);
+        size_t last_slash = dir_path.find_last_of('/');
+        std::string dir = (last_slash != std::string::npos) ? dir_path.substr(0, last_slash) : ".";
+        std::string config_path = dir + "/config.json";
+
+        // Also try the snapshots directory parent for HF cache
+        if (access(config_path.c_str(), R_OK) != 0) {
+            // Try downloading config.json via huggingface_hub
+            std::string model_id = path;
+            // If path is a model ID like "google/gemma-4-E4B"
+            if (access(path, R_OK) != 0) {
+                // Extract model ID from HF cache path
+                // path = ~/.cache/huggingface/hub/models--google--gemma-4-E4B/snapshots/xxx/model.safetensors
+                size_t models_pos = dir_path.find("models--");
+                if (models_pos != std::string::npos) {
+                    std::string rest = dir_path.substr(models_pos + 8);
+                    // Replace -- with /
+                    for (size_t i = 0; i < rest.size(); i++) {
+                        if (rest[i] == '-' && i + 1 < rest.size() && rest[i+1] == '-') {
+                            model_id = rest.substr(0, i) + "/" + rest.substr(i + 2);
+                            // Find end (next /)
+                            size_t end = model_id.find('/');
+                            if (end != std::string::npos) model_id = model_id.substr(0, end);
+                            break;
+                        }
+                    }
+                }
+                // Try to download config.json
+                char cmd[1024];
+                snprintf(cmd, sizeof(cmd),
+                    "python3 -c \"from huggingface_hub import hf_hub_download; print(hf_hub_download('%s', 'config.json'))\" 2>/dev/null",
+                    model_id.c_str());
+                FILE* fp = popen(cmd, "r");
+                if (fp) {
+                    char resolved[1024];
+                    if (fgets(resolved, sizeof(resolved), fp)) {
+                        int len = strlen(resolved);
+                        while (len > 0 && (resolved[len-1] == '\n' || resolved[len-1] == '\r'))
+                            resolved[--len] = 0;
+                        config_path = resolved;
+                    }
+                    pclose(fp);
+                }
+            }
+        }
+
+        // Parse config.json to get model parameters
+        FILE* cf = fopen(config_path.c_str(), "r");
+        if (cf) {
+            // Read the entire file
+            fseek(cf, 0, SEEK_END);
+            long csz = ftell(cf);
+            fseek(cf, 0, SEEK_SET);
+            char* cbuf = (char*)malloc(csz + 1);
+            fread(cbuf, 1, csz, cf);
+            cbuf[csz] = 0;
+            fclose(cf);
+
+            // Simple JSON value extraction (no dependency on json library)
+            auto extract_int = [&](const char* key) -> int {
+                std::string s = "\"" + std::string(key) + "\":";
+                char* found = strstr(cbuf, s.c_str());
+                if (!found) return -1;
+                return atoi(found + s.size());
+            };
+            auto extract_float = [&](const char* key) -> float {
+                std::string s = "\"" + std::string(key) + "\":";
+                char* found = strstr(cbuf, s.c_str());
+                if (!found) return -1.0f;
+                return strtof(found + s.size(), nullptr);
+            };
+
+            // text_config values
+            char* tc = strstr(cbuf, "\"text_config\"");
+            if (tc) {
+                // Search within text_config section (next ~2000 chars)
+                int tc_len = std::min((long)2000, csz - (tc - cbuf));
+                char* tc_end = tc + tc_len;
+
+                auto find_in_tc = [&](const char* key) -> char* {
+                    std::string s = "\"" + std::string(key) + "\":";
+                    char* found = strstr(tc, s.c_str());
+                    if (found && found < tc_end) return found + s.size();
+                    return nullptr;
+                };
+
+                char* v;
+                if ((v = find_in_tc("hidden_size"))) m->hidden_size = atoi(v);
+                if ((v = find_in_tc("num_hidden_layers"))) m->num_layers = atoi(v);
+                if ((v = find_in_tc("num_attention_heads"))) m->num_heads = atoi(v);
+                if ((v = find_in_tc("num_key_value_heads"))) m->num_kv_heads = atoi(v);
+                if ((v = find_in_tc("intermediate_size"))) m->intermediate_size = atoi(v);
+                if ((v = find_in_tc("hidden_size_per_layer_input"))) m->ple_dim = atoi(v);
+                if ((v = find_in_tc("sliding_window"))) m->sliding_window = atoi(v);
+                if ((v = find_in_tc("final_logit_softcapping"))) m->logit_softcapping = strtof(v, nullptr);
+                if ((v = find_in_tc("rms_norm_eps"))) m->rms_eps = strtof(v, nullptr);
+                if ((v = find_in_tc("num_kv_shared_layers"))) m->num_kv_shared = atoi(v);
+                if ((v = find_in_tc("vocab_size"))) m->vocab_size = atoi(v);
+
+                // Determine layer pattern: count layer_types array
+                char* lt = strstr(tc, "\"layer_types\"");
+                if (lt && lt < tc_end) {
+                    // Count "full_attention" occurrences to determine cycle
+                    char* p2 = lt;
+                    int full_count = 0;
+                    int total = 0;
+                    while (p2 < tc_end && *p2 != ']') {
+                        if (strncmp(p2, "full_attention", 14) == 0) {
+                            full_count++;
+                            total++;
+                            p2 += 14;
+                        } else if (strncmp(p2, "sliding_attention", 17) == 0) {
+                            total++;
+                            p2 += 17;
+                        } else {
+                            p2++;
+                        }
+                    }
+                    if (full_count > 0 && total > 0) {
+                        m->layers_per_cycle = total / full_count;
+                    }
+                }
+            }
+
+            // Compute derived values
+            m->embed_scale = sqrtf((float)m->hidden_size);
+            m->ple_embed_scale = sqrtf((float)m->ple_dim);
+            m->ple_proj_scale = powf((float)m->hidden_size, -0.5f);
+            m->ple_input_scale = powf(2.0f, -0.5f);
+
+            fprintf(stderr, "Config: hidden=%d, layers=%d, heads=%d, kv_heads=%d, inter=%d, ple_dim=%d, kv_shared=%d, cycle=%d\n",
+                m->hidden_size, m->num_layers, m->num_heads, m->num_kv_heads,
+                m->intermediate_size, m->ple_dim, m->num_kv_shared, m->layers_per_cycle);
+
+            free(cbuf);
+        } else {
+            fprintf(stderr, "Warning: config.json not found, using E2B defaults\n");
+            m->embed_scale = sqrtf((float)m->hidden_size);
+            m->ple_proj_scale = powf((float)m->hidden_size, -0.5f);
+        }
+    }
+
     int h=m->hidden_size, nl=m->num_layers, nh=m->num_heads;
     int nkv=m->num_kv_heads, vocab=m->vocab_size, inter=m->intermediate_size, ple_d=m->ple_dim;
 
     for (int i = 0; i < nl; i++) {
-        m->layer_types.push_back((i % 5 == 4) ? "full_attention" : "sliding_attention");
-        m->head_dims.push_back((i % 5 == 4) ? 512 : 256);
+        bool is_full = (i % m->layers_per_cycle == m->layers_per_cycle - 1);
+        m->layer_types.push_back(is_full ? "full_attention" : "sliding_attention");
+        m->head_dims.push_back(is_full ? 512 : 256);
     }
 
     m->embed_tokens = mx::astype(load_bf16(fd, get_off(p+"embed_tokens.weight"), {vocab, h}) * m->embed_scale, mx::bfloat16);
@@ -508,7 +700,7 @@ long* mlx_tokenize(const char* text, int* out_n) {
         FILE* script = fopen("/tmp/_gemma_tok_srv.py", "w");
         if (!script) { *out_n = 0; return nullptr; }
         fprintf(script, "import sys\nfrom transformers import AutoTokenizer\n");
-        fprintf(script, "tok = AutoTokenizer.from_pretrained('google/gemma-4-E2B')\n");
+        fprintf(script, "tok = AutoTokenizer.from_pretrained('%s')\n", g_model_id);
         fprintf(script, "while True:\n");
         fprintf(script, "    line = sys.stdin.readline()\n");
         fprintf(script, "    if not line: break\n");
@@ -700,7 +892,7 @@ int mlx_detokenize(int token_id) {
         if (!script) return 0;
         fprintf(script, "import sys, struct\n");
         fprintf(script, "from transformers import AutoTokenizer\n");
-        fprintf(script, "tok = AutoTokenizer.from_pretrained('google/gemma-4-E2B')\n");
+        fprintf(script, "tok = AutoTokenizer.from_pretrained('%s')\n", g_model_id);
         fprintf(script, "while True:\n");
         fprintf(script, "    line = sys.stdin.readline()\n");
         fprintf(script, "    if not line: break\n");
