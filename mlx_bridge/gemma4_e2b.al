@@ -12,66 +12,6 @@ fn sys_read(fd: i64, buf: i64, len: i64) (r: i64) {
     mut r = __syscall(3, fd, buf, len)
 }
 
-// ioctl syscall (macOS aarch64: syscall 54)
-fn sys_ioctl(fd: i64, cmd: i64, arg: i64) (r: i64) {
-    mut r = __syscall(54, fd, cmd, arg)
-}
-
-// fcntl syscall (macOS aarch64: syscall 92)
-fn sys_fcntl(fd: i64, cmd: i64, arg: i64) (r: i64) {
-    mut r = __syscall(92, fd, cmd, arg)
-}
-
-// Disable terminal echo during model generation
-// Returns a pointer to saved termios (40 bytes) for later restore
-fn disable_echo() (saved: i64) {
-    mut saved = __malloc(72)
-    // TIOCGETA = 0x40287413 on macOS
-    __syscall(54, 0, 1078490131, saved)
-    // Copy saved termios
-    let modified: i64 = 0
-    mut modified = __malloc(72)
-    let k: i64 = 0
-    mut k = 0
-    while k < 72 {
-        __byte_store(modified, k, __byte_load(saved, k))
-        mut k = k + 1
-    }
-    // Clear ECHO (0x8) and ICANON (0x100) bits in c_lflag at offset 12
-    // c_lflag is a 4-byte int at offset 12
-    let lflag: i64 = 0
-    mut lflag = __mem_load(modified + 24)
-    mut lflag = lflag & 0xFFFFFFFFFFFFFFF7  // clear ECHO bit (bit 3)
-    __mem_store(modified + 12, lflag)
-    // TIOCSETA = 0x80287414 on macOS
-    __syscall(54, 0, 2152231956, modified)
-}
-
-// Restore terminal echo
-fn restore_echo(saved: i64) {
-    // TIOCSETA = 0x80287414 on macOS
-    __syscall(54, 0, 2152231956, saved)
-}
-
-// Flush any pending input on stdin (discard typed characters)
-fn flush_input() {
-    // Get current stdin flags
-    let flags: i64 = 0
-    mut flags = sys_fcntl(0, 3, 0)  // F_GETFL=3
-    // Set non-blocking
-    sys_fcntl(0, 4, flags | 4)  // F_SETFL=4, O_NONBLOCK=0x4
-    // Read and discard all pending input
-    let tmp: i64 = 0
-    mut tmp = __malloc(256)
-    let n: i64 = 1
-    mut n = 1
-    while n > 0 {
-        mut n = sys_read(0, tmp, 256)
-    }
-    // Restore original flags
-    sys_fcntl(0, 4, flags)  // F_SETFL=4
-}
-
 // === Print helpers ===
 fn print_str(s: i64) (r: i64) {
     let len: i64 = 0
@@ -92,22 +32,36 @@ fn print_line(s: i64) (r: i64) {
 fn print_int(n: i64) (r: i64) {
     let buf: i64 = 0
     mut buf = __malloc(32)
-    __byte_store(buf, 30, 10)
-    let i: i64 = 29
-    mut i = 29
+    let i: i64 = 30
+    mut i = 30
+    __byte_store(buf, 30, 0)
     if n == 0 {
         __byte_store(buf, 29, 48)
         mut i = 28
     }
     while n > 0 {
+        mut i = i - 1
         __byte_store(buf, i, 48 + n % 10)
         mut n = n / 10
-        mut i = i - 1
     }
-    mut r = sys_write(1, buf + i + 1, 30 - i)
+    if i == 30 {
+        mut i = 29
+    }
+    mut r = sys_write(1, buf + i, 30 - i)
 }
 
-// Read a line from stdin. Returns length, or -1 on EOF.
+// Write a single byte to stdout
+fn write_byte(ch: i64) {
+    let buf: i64 = 0
+    mut buf = __malloc(2)
+    __byte_store(buf, 0, ch)
+    __byte_store(buf, 1, 0)
+    sys_write(1, buf, 1)
+}
+
+// Read a line from stdin with line editing support.
+// Handles: Backspace (8), Ctrl-H (8), Delete (127), Enter (10)
+// Returns length, or -1 on EOF.
 fn read_line(buf: i64, maxlen: i64) (len: i64) {
     mut len = 0
     let tmp: i64 = 0
@@ -127,11 +81,55 @@ fn read_line(buf: i64, maxlen: i64) (len: i64) {
             let ch: i64 = 0
             mut ch = __byte_load(tmp, 0)
             if ch == 10 {
+                // Enter - newline
                 __byte_store(buf, len, 0)
                 mut done = 1
             } else {
-                __byte_store(buf, len, ch)
-                mut len = len + 1
+                if ch == 8 {
+                    // Backspace (Ctrl-H)
+                    if len > 0 {
+                        mut len = len - 1
+                        __byte_store(buf, len, 0)
+                        // Erase character on terminal: BS SP BS
+                        write_byte(8)
+                        write_byte(32)
+                        write_byte(8)
+                    }
+                } else {
+                    if ch == 127 {
+                        // Delete key
+                        if len > 0 {
+                            mut len = len - 1
+                            __byte_store(buf, len, 0)
+                            write_byte(8)
+                            write_byte(32)
+                            write_byte(8)
+                        }
+                    } else {
+                        if ch == 3 {
+                            // Ctrl-C: treat as quit
+                            __byte_store(buf, 0, 113)
+                            __byte_store(buf, 1, 0)
+                            mut len = 4
+                            mut done = 1
+                        } else {
+                            if ch == 4 {
+                                // Ctrl-D: EOF
+                                __byte_store(buf, len, 0)
+                                if len == 0 {
+                                    mut len = -1
+                                }
+                                mut done = 1
+                            } else {
+                                if ch >= 32 {
+                                    // Printable character
+                                    __byte_store(buf, len, ch)
+                                    mut len = len + 1
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -167,10 +165,7 @@ fn str_eq(a: i64, b: i64) (r: i64) {
     }
 }
 
-// Check n-gram repetition: if the last N tokens match the N tokens before them.
-// history: pointer to token buffer, gen: current count, n: n-gram size
-// Returns 1 if repetition detected.
-// Check if the last n tokens appear earlier in the history (not just immediately before)
+// Check if the last n tokens appear anywhere earlier in history
 fn check_repeat(history: i64, gen: i64, n: i64) (r: i64) {
     mut r = 0
     if gen >= n * 2 {
@@ -219,6 +214,52 @@ fn check_consecutive(history: i64, gen: i64, count: i64) (r: i64) {
     }
 }
 
+// Print stats: N tokens, X tok/s
+fn print_stats(gen: i64, elapsed_ms: i64) {
+    if gen == 0 {
+        return
+    }
+    // Print: " [N tokens, X tok/s]"
+    write_byte(32)
+    write_byte(91)
+    print_int(gen)
+    let sp_str: i64 = 0
+    mut sp_str = __malloc(16)
+    __byte_store(sp_str, 0, 32)
+    __byte_store(sp_str, 1, 116)
+    __byte_store(sp_str, 2, 111)
+    __byte_store(sp_str, 3, 107)
+    __byte_store(sp_str, 4, 115)
+    __byte_store(sp_str, 5, 44)
+    __byte_store(sp_str, 6, 32)
+    __byte_store(sp_str, 7, 0)
+    print_str(sp_str)
+    if elapsed_ms > 0 {
+        let tps: i64 = 0
+        mut tps = gen * 1000 / elapsed_ms
+        print_int(tps)
+        let tps_str: i64 = 0
+        mut tps_str = __malloc(16)
+        __byte_store(tps_str, 0, 32)
+        __byte_store(tps_str, 1, 116)
+        __byte_store(tps_str, 2, 111)
+        __byte_store(tps_str, 3, 107)
+        __byte_store(tps_str, 4, 47)
+        __byte_store(tps_str, 5, 115)
+        __byte_store(tps_str, 6, 93)
+        __byte_store(tps_str, 7, 0)
+        print_str(tps_str)
+    }
+}
+
+// Terminal echo control via C++ bridge
+fn disable_echo() {
+    __mlx_disable_echo()
+}
+fn restore_echo() {
+    __mlx_restore_echo()
+}
+
 // === Chat mode ===
 fn run_chat(model_path: i64) (r: i64) {
     __mlx_terminal_init()
@@ -238,7 +279,7 @@ fn run_chat(model_path: i64) (r: i64) {
     let input_buf: i64 = 0
     mut input_buf = __malloc(4096)
 
-    // Token history buffer for repetition detection (512 tokens)
+    // Token history buffer for repetition detection
     let hist: i64 = 0
     mut hist = __malloc(512 * 8)
 
@@ -341,10 +382,13 @@ fn run_chat(model_path: i64) (r: i64) {
 
                                 mut r = print_str("Gemma> ")
                                 disable_echo()
-                                let max_gen: i64 = 30
-                                mut max_gen = 30
+                                let max_gen: i64 = 100
+                                mut max_gen = 100
                                 let gen: i64 = 0
                                 mut gen = 0
+                                let start_time: i64 = 0
+                                let start_time: i64 = 0
+                                mut start_time = __mlx_get_time_ms()
 
                                 while gen < max_gen {
                                     if last_token == 1 {
@@ -353,12 +397,10 @@ fn run_chat(model_path: i64) (r: i64) {
                                         if last_token == 106 {
                                             mut gen = max_gen
                                         } else {
-                                            // Store in history for repetition detection
                                             __mem_store(hist + gen * 8, last_token)
-                                            // Decode and print token
                                             let text_len: i64 = 0
                                             mut text_len = __mlx_detokenize(last_token)
-                                            // Check for repetition: consecutive(3), 2-gram, 3-gram
+                                            // Repetition detection
                                             if gen >= 3 {
                                                 if check_consecutive(hist, gen + 1, 3) == 1 {
                                                     mut gen = max_gen
@@ -388,7 +430,16 @@ fn run_chat(model_path: i64) (r: i64) {
                                         }
                                     }
                                 }
+                                let end_time: i64 = 0
+                                let end_time: i64 = 0
+                                mut end_time = __mlx_get_time_ms()
                                 restore_echo()
+                                let elapsed_ms: i64 = 0
+                                mut elapsed_ms = end_time - start_time
+                                if elapsed_ms < 1 {
+                                    mut elapsed_ms = 1
+                                }
+                                print_stats(gen, elapsed_ms)
                                 mut r = print_line("")
                             }
                         }
@@ -503,24 +554,24 @@ fn main(argc: i32, argv: i64) (r: i32) {
                     mut pi = pi + 1
                 }
 
-                // History buffer for repetition detection
                 let hist: i64 = 0
                 mut hist = __malloc(512 * 8)
-                let max_gen: i64 = 30
-                mut max_gen = 30
+                let max_gen: i64 = 100
+                mut max_gen = 100
                 let gen: i64 = 0
                 mut gen = 0
+                let start_time: i64 = 0
+                let start_time: i64 = 0
+                mut start_time = __mlx_get_time_ms()
                 mut cur_token = __mlx_forward(__mem_load(tokens + (n_tokens - 1) * 8), pos)
                 mut pos = pos + 1
                 while gen < max_gen {
                     if cur_token == 1 {
                         mut gen = max_gen
                     } else {
-                        // Store in history for repetition detection
                         __mem_store(hist + gen * 8, cur_token)
                         let text_len: i64 = 0
                         mut text_len = __mlx_detokenize(cur_token)
-                        // Check for repetition: consecutive(3), 2-gram, 3-gram
                         if gen >= 3 {
                             if check_consecutive(hist, gen + 1, 3) == 1 {
                                 mut gen = max_gen
@@ -549,6 +600,15 @@ fn main(argc: i32, argv: i64) (r: i32) {
                         }
                     }
                 }
+                let end_time: i64 = 0
+                let end_time: i64 = 0
+                mut end_time = __mlx_get_time_ms()
+                let elapsed_ms: i64 = 0
+                mut elapsed_ms = end_time - start_time
+                if elapsed_ms < 1 {
+                    mut elapsed_ms = 1
+                }
+                print_stats(gen, elapsed_ms)
                 mut r = print_line("")
                 mut r = print_line("Done.")
                 mut r = 0

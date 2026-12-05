@@ -1547,6 +1547,15 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
+        /* __mlx_get_time_ms() -> i64 (current time in milliseconds) */
+        if (call->callee && strcmp(call->callee, "__mlx_get_time_ms") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("mlx_get_time_ms");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+
         /* __mlx_terminal_init() — restore terminal to sane state at startup */
         if (call->callee && strcmp(call->callee, "__mlx_terminal_init") == 0) {
             ir_operand_t ops[1];

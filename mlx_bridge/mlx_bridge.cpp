@@ -771,6 +771,13 @@ static void mlx_signal_handler(int sig) {
     raise(sig);
 }
 
+// Get current time in milliseconds (for performance measurement)
+long mlx_get_time_ms() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 // Called at program start to ensure clean terminal state
 void mlx_terminal_init() {
     system("stty sane 2>/dev/null");
