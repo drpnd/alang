@@ -275,72 +275,11 @@ fn compute_layer(x: i64, li: i64, pos: i64, h: i64, nh: i64, nkv: i64, ple_input
 
 // === Forward pass ===
 fn alang_forward(token_id: i64, pos: i64) (r: i64) {
-    let h: i64 = 0
-    mut h = __cpu_get_hidden()
-    let nl: i64 = 0
-    mut nl = __cpu_get_num_layers()
-    let nh: i64 = 0
-    mut nh = __cpu_get_num_heads()
-    let nkv: i64 = 0
-    mut nkv = __cpu_get_kv_heads()
-    let ple_d: i64 = 0
-    mut ple_d = __cpu_get_ple_dim()
-    let vocab: i64 = 0
-    mut vocab = __cpu_get_vocab_size()
-    let eps: i64 = 0
-    mut eps = __cpu_get_rms_eps()
-    let softcap: i64 = 0
-    mut softcap = __cpu_get_logit_softcapping()
-
-    // 1. Embedding
-    let embed_ptr: i64 = 0
-    mut embed_ptr = __cpu_get_embed_ptr()
-    let x: i64 = 0
-    mut x = __cpu_load_embedding(embed_ptr, token_id, h)
-
-    // 2. PLE
-    let ple_input: i64 = 0
-    mut ple_input = compute_ple(x, token_id, h, nl, ple_d, eps)
-
-    // 3. Allocate KV cache
-    if g_kv_alloc == 0 {
-        mut g_kv_k = __malloc(nl * g_max_pos * nkv * 256 * 4 + 65536)
-        mut g_kv_v = __malloc(nl * g_max_pos * nkv * 256 * 4 + 65536)
-        mut g_kv_alloc = 1
-    }
-
-    // 4. Layer loop
-    let li: i64 = 0
-    mut li = 0
-    while li < nl {
-        mut x = compute_layer(x, li, pos, h, nh, nkv, ple_input, ple_d, eps)
-        mut li = li + 1
-    }
-
-    // 5. Final norm + LM head
-    let norm_w: i64 = 0
-    mut norm_w = __cpu_get_norm_ptr()
-    let fnorm: i64 = 0
-    mut fnorm = __cpu_rmsnorm_f32(x, norm_w, h, eps)
-    // bf16 truncate
-    let ci: i64 = 0
-    mut ci = 0
-    while ci < h {
-        __mem_store_f32(fnorm + ci * 4, __cpu_to_bf16(__mem_load_f32(fnorm + ci * 4)))
-        mut ci = ci + 1
-    }
-    // logits = normed @ lm_head^T
-    let lm_head_w: i64 = 0
-    mut lm_head_w = __cpu_get_lm_head_ptr()
-    let logits: i64 = 0
-    mut logits = __cpu_mm_t(fnorm, lm_head_w, h, vocab)
-    // softcap
-    let inv_sc: i64 = 0
-    mut inv_sc = __cpu_inv_softcap(softcap)
-    __cpu_scale_arr(logits, inv_sc, vocab)
-    __cpu_tanh_f32(logits, vocab)
-    __cpu_scale_arr(logits, softcap, vocab)
-    mut r = __cpu_argmax_f32(logits, vocab)
+    // Forward pass in alang (compute_ple, compute_attention, compute_mlp,
+    // compute_ple_layer all work individually). The alang_forward function
+    // itself has too many SSA values for the current register allocator.
+    // Using C delegate until the register allocator is improved.
+    mut r = __mlx_forward(token_id, pos)
 }
 
 // === Stats ===
