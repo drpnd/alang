@@ -19,8 +19,8 @@ let g_ple_input_scale: f32 = 0.7071067812
 let g_logit_softcapping: f32 = 30.0
 let g_num_kv_shared: i64 = 20
 let g_layers_per_cycle: i64 = 5
-let g_max_pos: i64 = 2048
-let g_max_head_dim: i64 = 512
+let g_max_pos: i64 = 256
+let g_max_head_dim: i64 = 256
 
 // === File state ===
 let g_st_fp: i64 = 0
@@ -94,6 +94,240 @@ fn strlen(s: i64) (r: i64) {
     let n: i64 = 0
     mut n = 0
     while __byte_load(s, n) != 0 { mut n = n + 1 }
+    mut r = n
+}
+
+fn strcat(dst: i64, src: i64) {
+    let dlen: i64 = 0
+    mut dlen = strlen(dst)
+    let i: i64 = 0
+    mut i = 0
+    while __byte_load(src, i) != 0 {
+        __byte_store(dst, dlen + i, __byte_load(src, i))
+        mut i = i + 1
+    }
+    __byte_store(dst, dlen + i, 0)
+}
+
+fn int_to_str(n: i64) (r: i64) {
+    let buf: i64 = 0
+    mut buf = __malloc(24)
+    let i: i64 = 22
+    mut i = 22
+    __byte_store(buf, 22, 0)
+    if n == 0 {
+        __byte_store(buf, 21, 48)
+        mut r = buf + 21
+        return
+    }
+    while n > 0 {
+        mut i = i - 1
+        __byte_store(buf, i, 48 + n % 10)
+        mut n = n / 10
+    }
+    mut r = buf + i
+}
+
+// Create a string constant from bytes
+fn mkstr(s0: i64, s1: i64, s2: i64, s3: i64, s4: i64, s5: i64, s6: i64, s7: i64) (r: i64) {
+    mut r = __malloc(64)
+    __byte_store(r, 0, s0)
+    __byte_store(r, 1, s1)
+    __byte_store(r, 2, s2)
+    __byte_store(r, 3, s3)
+    __byte_store(r, 4, s4)
+    __byte_store(r, 5, s5)
+    __byte_store(r, 6, s6)
+    __byte_store(r, 7, s7)
+    __byte_store(r, 8, 0)
+}
+
+// Build full tensor name: "model.language_model.layers.{idx}.{suffix}"
+fn tensor_name(idx: i64, suffix: i64) (r: i64) {
+    mut r = __malloc(128)
+    __byte_store(r, 0, 0)
+    strcat(r, g_s_prefix)
+    // "layers."
+    let ls: i64 = 0
+    mut ls = mkstr(108, 97, 121, 101, 114, 115, 46, 0)
+    strcat(r, ls)
+    let idxs: i64 = 0
+    mut idxs = int_to_str(idx)
+    strcat(r, idxs)
+    __byte_store(r, strlen(r), 46)  // "."
+    __byte_store(r, strlen(r), 0)
+    strcat(r, suffix)
+}
+
+// Load a bf16 scalar from safetensors
+fn st_load_scalar(name: i64) (r: f32) {
+    let offset: i64 = 0
+    mut offset = st_find_tensor(g_st_header, name, g_st_data_offset)
+    if offset < 0 {
+        mut r = 1.0
+        return
+    }
+    sys_lseek(g_st_fp, offset, 0)
+    let buf: i64 = 0
+    mut buf = __malloc(2)
+    let n: i64 = 0
+    mut n = sys_read(g_st_fp, buf, 2)
+    if n != 2 {
+        mut r = 1.0
+        return
+    }
+    mut r = __mem_load_bf16(buf)
+}
+
+// Load weight tensor into pre-allocated f32 buffer
+fn st_load_weight(name: i64, dst: i64, count: i64) {
+    let offset: i64 = 0
+    mut offset = st_find_tensor(g_st_header, name, g_st_data_offset)
+    if offset < 0 {
+        return
+    }
+    st_load_bf16_to_f32(g_st_fp, offset, count, dst)
+}
+
+// === Get head_dim for a layer ===
+fn get_head_dim(layer_idx: i64) (r: i64) {
+    let is_full: i64 = 0
+    mut is_full = layer_idx % g_layers_per_cycle
+    mut is_full = g_layers_per_cycle - 1 - is_full
+    if is_full == 0 {
+        mut r = 512
+    } else {
+        mut r = 256
+    }
+}
+
+// === Is full attention layer? ===
+fn is_full_attention(layer_idx: i64) (r: i64) {
+    let rem: i64 = 0
+    mut rem = layer_idx % g_layers_per_cycle
+    mut rem = g_layers_per_cycle - 1 - rem
+    if rem == 0 {
+        mut r = 1
+    } else {
+        mut r = 0
+    }
+}
+
+// === Initialize string constants and buffers ===
+fn alloc_workspace() {
+    let h: i64 = 0
+    mut h = g_hidden
+    let nl: i64 = 0
+    mut nl = g_num_layers
+    let nh: i64 = 0
+    mut nh = g_num_heads
+    let nkv: i64 = 0
+    mut nkv = g_num_kv_heads
+    let mhd: i64 = 0
+    mut mhd = g_max_head_dim
+    let inter: i64 = 0
+    mut inter = g_inter_size
+    let vs: i64 = 0
+    mut vs = g_vocab_size
+    let mp: i64 = 0
+    mut mp = g_max_pos
+    mut g_x = __malloc(h * 4)
+    mut g_normed = __malloc(h * 4)
+    mut g_q_buf = __malloc(nh * mhd * 4)
+    mut g_k_buf = __malloc(nkv * mhd * 4)
+    mut g_v_buf = __malloc(nkv * mhd * 4)
+    mut g_attn_out = __malloc(nh * mhd * 4)
+    mut g_o_out = __malloc(h * 4)
+    mut g_mlp_gate = __malloc(inter * 4)
+    mut g_mlp_up = __malloc(inter * 4)
+    mut g_mlp_inter = __malloc(inter * 4)
+    mut g_mlp_out = __malloc(h * 4)
+    mut g_ple_ctx = __malloc(nl * g_ple_dim * 4)
+    mut g_ple_input = __malloc(nl * g_ple_dim * 4)
+    mut g_ple_tok = __malloc(nl * g_ple_dim * 4)
+    mut g_ple_g = __malloc(g_ple_dim * 4)
+    mut g_ple_proj_out = __malloc(h * 4)
+    mut g_logits = __malloc(vs * 4)
+    mut g_scores = __malloc(nh * mp * 4)
+    mut g_k_all = __malloc(mp * nkv * mhd * 4)
+    mut g_v_all = __malloc(mp * nkv * mhd * 4)
+    mut g_k_exp = __malloc(mp * nh * mhd * 4)
+    mut g_v_exp = __malloc(mp * nh * mhd * 4)
+    mut g_residual = __malloc(h * 4)
+}
+
+fn alloc_weights() {
+    let h: i64 = 0
+    mut h = g_hidden
+    let nh: i64 = 0
+    mut nh = g_num_heads
+    let nkv: i64 = 0
+    mut nkv = g_num_kv_heads
+    let mhd: i64 = 0
+    mut mhd = g_max_head_dim
+    let inter: i64 = 0
+    mut inter = g_inter_size
+    let pd: i64 = 0
+    mut pd = g_ple_dim
+    mut g_w_input_ln = __malloc(h * 4)
+    mut g_w_post_attn_ln = __malloc(h * 4)
+    mut g_w_pre_ff_ln = __malloc(h * 4)
+    mut g_w_post_ff_ln = __malloc(h * 4)
+    mut g_w_post_ple_ln = __malloc(h * 4)
+    mut g_w_q_proj = __malloc(nh * mhd * h * 4)
+    mut g_w_k_proj = __malloc(nkv * mhd * h * 4)
+    mut g_w_v_proj = __malloc(nkv * mhd * h * 4)
+    mut g_w_o_proj = __malloc(h * nh * mhd * 4)
+    mut g_w_q_norm = __malloc(mhd * 4)
+    mut g_w_k_norm = __malloc(mhd * 4)
+    mut g_w_gate = __malloc(inter * h * 4)
+    mut g_w_up = __malloc(inter * h * 4)
+    mut g_w_down = __malloc(h * inter * 4)
+    mut g_w_ple_gate = __malloc(pd * h * 4)
+    mut g_w_ple_proj_layer = __malloc(h * pd * 4)
+}
+
+fn alloc_kv_cache() {
+    let nl: i64 = 0
+    mut nl = g_num_layers
+    let mp: i64 = 0
+    mut mp = g_max_pos
+    let nkv: i64 = 0
+    mut nkv = g_num_kv_heads
+    let mhd: i64 = 0
+    mut mhd = g_max_head_dim
+    mut g_kv_k = __malloc(nl * mp * nkv * mhd * 4)
+    mut g_kv_v = __malloc(nl * mp * nkv * mhd * 4)
+}
+
+fn alang_init() {
+    mut g_s_prefix = __malloc(24)
+    __byte_store(g_s_prefix, 0, 109)
+    __byte_store(g_s_prefix, 1, 111)
+    __byte_store(g_s_prefix, 2, 100)
+    __byte_store(g_s_prefix, 3, 101)
+    __byte_store(g_s_prefix, 4, 108)
+    __byte_store(g_s_prefix, 5, 46)
+    __byte_store(g_s_prefix, 6, 108)
+    __byte_store(g_s_prefix, 7, 97)
+    __byte_store(g_s_prefix, 8, 110)
+    __byte_store(g_s_prefix, 9, 103)
+    __byte_store(g_s_prefix, 10, 117)
+    __byte_store(g_s_prefix, 11, 97)
+    __byte_store(g_s_prefix, 12, 103)
+    __byte_store(g_s_prefix, 13, 101)
+    __byte_store(g_s_prefix, 14, 95)
+    __byte_store(g_s_prefix, 15, 109)
+    __byte_store(g_s_prefix, 16, 111)
+    __byte_store(g_s_prefix, 17, 100)
+    __byte_store(g_s_prefix, 18, 101)
+    __byte_store(g_s_prefix, 19, 108)
+    __byte_store(g_s_prefix, 20, 46)
+    __byte_store(g_s_prefix, 21, 0)
+    alloc_workspace()
+    alloc_weights()
+    alloc_kv_cache()
+}
     mut r = n
 }
 
@@ -628,7 +862,7 @@ fn add_residual_normed() {
 }
 
 // === Attention for one layer ===
-fn forward_attention(layer_idx: i64, pos: i64) {
+fn compute_qkv(layer_idx: i64) {
     let h: i64 = 0
     mut h = g_hidden
     let nh: i64 = 0
@@ -639,34 +873,15 @@ fn forward_attention(layer_idx: i64, pos: i64) {
     mut hd = get_head_dim(layer_idx)
     let eps: f32 = 0.0
     mut eps = g_rms_eps
-    let is_full: i64 = 0
-    mut is_full = is_full_attention(layer_idx)
-
-    // RoPE params
-    let rope_theta: f32 = 0.0
-    mut rope_theta = 10000.0
-    let p_rot: f32 = 0.0
-    mut p_rot = 1.0
-    if is_full == 1 {
-        mut rope_theta = 1000000.0
-        mut p_rot = 0.25
-    }
-
     save_residual()
     rmsnorm(g_x, g_w_input_ln, g_normed, h, eps)
-
-    // Q = normed @ q_proj^T
     matmul_transpose_b(g_normed, g_w_q_proj, g_q_buf, 1, h, nh * hd)
-    // Q norm per head
     let hh: i64 = 0
     mut hh = 0
     while hh < nh {
         rmsnorm(g_q_buf + hh * hd * 4, g_w_q_norm, g_q_buf + hh * hd * 4, hd, eps)
         mut hh = hh + 1
     }
-    apply_rope(g_q_buf, nh, hd, pos, rope_theta, p_rot)
-
-    // K, V
     matmul_transpose_b(g_normed, g_w_k_proj, g_k_buf, 1, h, nkv * hd)
     matmul_transpose_b(g_normed, g_w_v_proj, g_v_buf, 1, h, nkv * hd)
     let hh2: i64 = 0
@@ -675,9 +890,29 @@ fn forward_attention(layer_idx: i64, pos: i64) {
         rmsnorm(g_k_buf + hh2 * hd * 4, g_w_k_norm, g_k_buf + hh2 * hd * 4, hd, eps)
         mut hh2 = hh2 + 1
     }
-    apply_rope(g_k_buf, nkv, hd, pos, rope_theta, p_rot)
+}
 
-    // V L2 norm
+fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
+    let nh: i64 = 0
+    mut nh = g_num_heads
+    let nkv: i64 = 0
+    mut nkv = g_num_kv_heads
+    let hd: i64 = 0
+    mut hd = get_head_dim(layer_idx)
+    let eps: f32 = 0.0
+    mut eps = g_rms_eps
+    let is_full: i64 = 0
+    mut is_full = is_full_attention(layer_idx)
+    let rope_theta: f32 = 0.0
+    mut rope_theta = 10000.0
+    let p_rot: f32 = 0.0
+    mut p_rot = 1.0
+    if is_full == 1 {
+        mut rope_theta = 1000000.0
+        mut p_rot = 0.25
+    }
+    apply_rope(g_q_buf, nh, hd, pos, rope_theta, p_rot)
+    apply_rope(g_k_buf, nkv, hd, pos, rope_theta, p_rot)
     let hh3: i64 = 0
     mut hh3 = 0
     while hh3 < nkv {
@@ -688,9 +923,7 @@ fn forward_attention(layer_idx: i64, pos: i64) {
         let di: i64 = 0
         mut di = 0
         while di < hd {
-            let val: f32 = 0.0
-            mut val = __mem_load_f32(base + di * 4)
-            mut ms = ms + val * val
+            mut ms = ms + __mem_load_f32(base + di * 4) * __mem_load_f32(base + di * 4)
             mut di = di + 1
         }
         mut ms = ms / hd
@@ -699,32 +932,63 @@ fn forward_attention(layer_idx: i64, pos: i64) {
         let di2: i64 = 0
         mut di2 = 0
         while di2 < hd {
-            let val: f32 = 0.0
-            mut val = __mem_load_f32(base + di2 * 4)
-            __mem_store_f32(base + di2 * 4, val * scale)
+            __mem_store_f32(base + di2 * 4, __mem_load_f32(base + di2 * 4) * scale)
             mut di2 = di2 + 1
         }
         mut hh3 = hh3 + 1
     }
+}
 
-    // Store in KV cache
+fn copy_f32(src: i64, dst: i64, count: i64) {
+    let i: i64 = 0
+    mut i = 0
+    while i < count {
+        __mem_store_f32(dst + i * 4, __mem_load_f32(src + i * 4))
+        mut i = i + 1
+    }
+}
+
+fn store_kv_to_cache(layer_idx: i64, pos: i64) {
+    let nkv: i64 = 0
+    mut nkv = g_num_kv_heads
+    let hd: i64 = 0
+    mut hd = get_head_dim(layer_idx)
     let kv_elem: i64 = 0
     mut kv_elem = nkv * hd
     let cache_off: i64 = 0
     mut cache_off = layer_idx * g_max_pos * kv_elem * 4 + pos * kv_elem * 4
-    let ci: i64 = 0
-    mut ci = 0
-    while ci < kv_elem {
-        let kv: f32 = 0.0
-        mut kv = __mem_load_f32(g_k_buf + ci * 4)
-        __mem_store_f32(g_kv_k + cache_off + ci * 4, kv)
-        let vv: f32 = 0.0
-        mut vv = __mem_load_f32(g_v_buf + ci * 4)
-        __mem_store_f32(g_kv_v + cache_off + ci * 4, vv)
-        mut ci = ci + 1
-    }
+    let dbg: i64 = 0
+    mut dbg = __malloc(8)
+    __byte_store(dbg, 0, 107)  // k
+    __byte_store(dbg, 1, 0)
+    print_str(dbg)
+    print_int(g_k_buf)
+    print_str(dbg)
+    __byte_store(dbg, 0, 118)  // v
+    print_str(dbg)
+    print_int(g_v_buf)
+    print_nl()
+    copy_f32(g_k_buf, g_kv_k + cache_off, kv_elem)
+    __byte_store(dbg, 0, 75)  // K (done k)
+    print_str(dbg)
+    print_str(dbg)
+    __byte_store(dbg, 0, 105)  // i
+    print_str(dbg)
+    print_int(g_kv_v)
+    print_nl()
+    copy_f32(g_v_buf, g_kv_v + cache_off, kv_elem)
+    __byte_store(dbg, 0, 86)  // V (done v)
+    print_str(dbg)
+    print_nl()
+}
 
-    // Build k_all, v_all
+fn build_kv_all(layer_idx: i64, pos: i64) {
+    let nkv: i64 = 0
+    mut nkv = g_num_kv_heads
+    let hd: i64 = 0
+    mut hd = get_head_dim(layer_idx)
+    let kv_elem: i64 = 0
+    mut kv_elem = nkv * hd
     let kv_len: i64 = 0
     mut kv_len = pos + 1
     let p2: i64 = 0
@@ -737,18 +1001,28 @@ fn forward_attention(layer_idx: i64, pos: i64) {
         let ci2: i64 = 0
         mut ci2 = 0
         while ci2 < kv_elem {
-            let kv: f32 = 0.0
-            mut kv = __mem_load_f32(g_kv_k + src + ci2 * 4)
-            __mem_store_f32(g_k_all + dst + ci2 * 4, kv)
-            let vv: f32 = 0.0
-            mut vv = __mem_load_f32(g_kv_v + src + ci2 * 4)
-            __mem_store_f32(g_v_all + dst + ci2 * 4, vv)
+            __mem_store_f32(g_k_all + dst + ci2 * 4, __mem_load_f32(g_kv_k + src + ci2 * 4))
+            __mem_store_f32(g_v_all + dst + ci2 * 4, __mem_load_f32(g_kv_v + src + ci2 * 4))
             mut ci2 = ci2 + 1
         }
         mut p2 = p2 + 1
     }
+}
 
-    // GQA expand
+fn store_kv_cache(layer_idx: i64, pos: i64) {
+    store_kv_to_cache(layer_idx, pos)
+    build_kv_all(layer_idx, pos)
+}
+
+fn gqa_expand(layer_idx: i64, pos: i64) {
+    let nh: i64 = 0
+    mut nh = g_num_heads
+    let nkv: i64 = 0
+    mut nkv = g_num_kv_heads
+    let hd: i64 = 0
+    mut hd = get_head_dim(layer_idx)
+    let kv_len: i64 = 0
+    mut kv_len = pos + 1
     let n_rep: i64 = 0
     mut n_rep = nh / nkv
     let p3: i64 = 0
@@ -766,20 +1040,23 @@ fn forward_attention(layer_idx: i64, pos: i64) {
             let di3: i64 = 0
             mut di3 = 0
             while di3 < hd {
-                let kv: f32 = 0.0
-                mut kv = __mem_load_f32(g_k_all + src2 + di3 * 4)
-                __mem_store_f32(g_k_exp + dst2 + di3 * 4, kv)
-                let vv: f32 = 0.0
-                mut vv = __mem_load_f32(g_v_all + src2 + di3 * 4)
-                __mem_store_f32(g_v_exp + dst2 + di3 * 4, vv)
+                __mem_store_f32(g_k_exp + dst2 + di3 * 4, __mem_load_f32(g_k_all + src2 + di3 * 4))
+                __mem_store_f32(g_v_exp + dst2 + di3 * 4, __mem_load_f32(g_v_all + src2 + di3 * 4))
                 mut di3 = di3 + 1
             }
             mut hh4 = hh4 + 1
         }
         mut p3 = p3 + 1
     }
+}
 
-    // Attention scores
+fn compute_attn_scores(layer_idx: i64, pos: i64) {
+    let nh: i64 = 0
+    mut nh = g_num_heads
+    let hd: i64 = 0
+    mut hd = get_head_dim(layer_idx)
+    let kv_len: i64 = 0
+    mut kv_len = pos + 1
     let hh5: i64 = 0
     mut hh5 = 0
     while hh5 < nh {
@@ -791,11 +1068,7 @@ fn forward_attention(layer_idx: i64, pos: i64) {
             let di4: i64 = 0
             mut di4 = 0
             while di4 < hd {
-                let qv: f32 = 0.0
-                mut qv = __mem_load_f32(g_q_buf + hh5 * hd * 4 + di4 * 4)
-                let kv: f32 = 0.0
-                mut kv = __mem_load_f32(g_k_exp + (p4 * nh + hh5) * hd * 4 + di4 * 4)
-                mut sum = sum + qv * kv
+                mut sum = sum + __mem_load_f32(g_q_buf + hh5 * hd * 4 + di4 * 4) * __mem_load_f32(g_k_exp + (p4 * nh + hh5) * hd * 4 + di4 * 4)
                 mut di4 = di4 + 1
             }
             __mem_store_f32(g_scores + hh5 * kv_len * 4 + p4 * 4, sum)
@@ -804,8 +1077,19 @@ fn forward_attention(layer_idx: i64, pos: i64) {
         softmax(g_scores + hh5 * kv_len * 4, kv_len)
         mut hh5 = hh5 + 1
     }
+}
 
-    // attn_out = scores @ V
+fn compute_attn_output(layer_idx: i64, pos: i64) {
+    let nh: i64 = 0
+    mut nh = g_num_heads
+    let hd: i64 = 0
+    mut hd = get_head_dim(layer_idx)
+    let h: i64 = 0
+    mut h = g_hidden
+    let eps: f32 = 0.0
+    mut eps = g_rms_eps
+    let kv_len: i64 = 0
+    mut kv_len = pos + 1
     let hh6: i64 = 0
     mut hh6 = 0
     while hh6 < nh {
@@ -817,11 +1101,7 @@ fn forward_attention(layer_idx: i64, pos: i64) {
             let p5: i64 = 0
             mut p5 = 0
             while p5 < kv_len {
-                let sv: f32 = 0.0
-                mut sv = __mem_load_f32(g_scores + hh6 * kv_len * 4 + p5 * 4)
-                let vv: f32 = 0.0
-                mut vv = __mem_load_f32(g_v_exp + (p5 * nh + hh6) * hd * 4 + di5 * 4)
-                mut sum = sum + sv * vv
+                mut sum = sum + __mem_load_f32(g_scores + hh6 * kv_len * 4 + p5 * 4) * __mem_load_f32(g_v_exp + (p5 * nh + hh6) * hd * 4 + di5 * 4)
                 mut p5 = p5 + 1
             }
             __mem_store_f32(g_attn_out + hh6 * hd * 4 + di5 * 4, sum)
@@ -829,14 +1109,44 @@ fn forward_attention(layer_idx: i64, pos: i64) {
         }
         mut hh6 = hh6 + 1
     }
-
-    // O projection + post_attn norm + residual
     matmul_transpose_b(g_attn_out, g_w_o_proj, g_o_out, 1, nh * hd, h)
     rmsnorm(g_o_out, g_w_post_attn_ln, g_normed, h, eps)
     add_residual_normed()
 }
 
-// === MLP for one layer ===
+fn forward_attention(layer_idx: i64, pos: i64) {
+    let dbg: i64 = 0
+    mut dbg = __malloc(4)
+    __byte_store(dbg, 0, 113)  // q
+    __byte_store(dbg, 1, 0)
+    print_str(dbg)
+    print_nl()
+    compute_qkv(layer_idx)
+    __byte_store(dbg, 0, 114)  // r
+    print_str(dbg)
+    print_nl()
+    apply_rope_and_vnorm(layer_idx, pos)
+    __byte_store(dbg, 0, 115)  // s
+    print_str(dbg)
+    print_nl()
+    store_kv_cache(layer_idx, pos)
+    __byte_store(dbg, 0, 103)  // g
+    print_str(dbg)
+    print_nl()
+    gqa_expand(layer_idx, pos)
+    __byte_store(dbg, 0, 97)  // a
+    print_str(dbg)
+    print_nl()
+    compute_attn_scores(layer_idx, pos)
+    __byte_store(dbg, 0, 111)  // o
+    print_str(dbg)
+    print_nl()
+    compute_attn_output(layer_idx, pos)
+    __byte_store(dbg, 0, 100)  // d
+    print_str(dbg)
+    print_nl()
+}
+
 fn forward_mlp() {
     let h: i64 = 0
     mut h = g_hidden
