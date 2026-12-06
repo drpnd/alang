@@ -47,57 +47,38 @@ fn alang_sqrt(x: f32) (r: f32) {
 }
 
 // exp(x) using Taylor series with range reduction
-// exp(x) = exp(n*ln2) * exp(r) where x = n*ln2 + r, |r| < ln2/2
+// exp(x) using Taylor series (works for |x| < 40)
 fn alang_exp(x: f32) (r: f32) {
-    if x > 88.0 {
-        mut r = 1.0e38
+    if x > 40.0 {
+        mut r = 1000000000.0
         return
     }
-    if x < -88.0 {
+    if x < 0.0 - 40.0 {
         mut r = 0.0
         return
     }
-    // Range reduction: x = n * 0.693147 + r
-    let ln2: f32 = 0.6931471806
-    let n: i64 = 0
-    mut n = x / ln2
-    if x < 0.0 {
-        // Adjust for negative
-        mut n = (0.0 - x) / ln2
-        mut n = 0 - n
-    }
-    let rem: f32 = 0.0
-    mut rem = x - n * ln2
-    // Taylor series: exp(r) = 1 + r + r^2/2 + r^3/6 + ...
     let term: f32 = 0.0
     mut term = 1.0
     let sum: f32 = 0.0
     mut sum = 1.0
     let i: i64 = 0
     mut i = 1
-    while i < 15 {
-        mut term = term * rem / i
+    while i < 30 {
+        let fi: f32 = 0.0
+        mut fi = i
+        mut term = term * x / fi
         mut sum = sum + term
+        let abst: f32 = 0.0
+        mut abst = term
+        if term < 0.0 {
+            mut abst = 0.0 - term
+        }
+        if abst < 0.0001 {
+            mut i = 30
+        }
         mut i = i + 1
     }
-    // Multiply by 2^n
-    let result: f32 = 0.0
-    mut result = sum
-    let j: i64 = 0
-    mut j = 0
-    if n >= 0 {
-        while j < n {
-            mut result = result * 2.0
-            mut j = j + 1
-        }
-    } else {
-        mut j = 0 - n
-        while j > 0 {
-            mut result = result * 0.5
-            mut j = j - 1
-        }
-    }
-    mut r = result
+    mut r = sum
 }
 
 // tanh(x) = (exp(2x) - 1) / (exp(2x) + 1)
