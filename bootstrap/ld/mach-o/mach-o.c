@@ -327,27 +327,15 @@ _export(FILE *fp, arch_code_t *code)
     for ( i = 0; i < code->rel.n; i++ ) {
         relocinfo[i].r_address = code->rel.rels[i].pos;
         if ( code->rel.rels[i].sym < 0 ) {
-            /* String literal reference: sym = -(sid+1) */
-            (void)0; int sid = -(code->rel.rels[i].sym + 1); (void)sid;
-            /* String is in data section at offset strings.items[sid].offset */
-            /* Use a section-relative relocation (not external) */
-            relocinfo[i].r_symbolnum = 2; /* section 2 = __data */
+            /* String literal reference: already patched at compile time
+             * (ADR instruction is resolved in aarch64_assemble). Skip
+             * relocation generation to avoid linker conflicts. */
+            relocinfo[i].r_address = 0;
+            relocinfo[i].r_symbolnum = 0;
             relocinfo[i].r_extern = 0;
-            relocinfo[i].r_pcrel = 1;
-            relocinfo[i].r_length = 2;
-            if ( code->cpu == ARCH_CPU_AARCH64 ) {
-                /* String literal: use ARM64_RELOC_PAGE21 for ADRP-like access */
-                relocinfo[i].r_type = ARM64_RELOC_PAGE21;
-                /* For ADR, use ARM64_RELOC_PAGEOFF12? No, for PC-relative we
-                   need a different approach. Let's use a section-relative
-                   unsigned relocation. */
-                /* ADRP-style: r_pcrel=1, r_type=PAGE21 */
-                /* But we use ADR not ADRP, so this is a workaround */
-            } else {
-                relocinfo[i].r_type = 1; /* X86_64_RELOC_SIGNED_1 */
-            }
-            /* The linker will compute: target = data_section_base + string_offset
-               and patch the instruction to be PC-relative. */
+            relocinfo[i].r_pcrel = 0;
+            relocinfo[i].r_length = 0;
+            relocinfo[i].r_type = 0; /* ARM64_RELOC_UNSIGNED (no-op) */
             continue;
         }
         relocinfo[i].r_symbolnum = code->rel.rels[i].sym;

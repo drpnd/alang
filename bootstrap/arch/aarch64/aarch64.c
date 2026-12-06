@@ -356,7 +356,7 @@ emit_caller_save(asm_ctx_t *ctx)
     /* Store variadic area marker at [FP, #-96] */
     for (int i = 0; i <= max_cs; i++) {
         /* Use FP-relative: [X29, #(-96 + 16 + i*8)] = [X29, #(-80 + i*8)] */
-        int off = -384 - i * 8;
+        int off = -1120 - i * 8;
         if (off >= -256 && off <= 255) {
             /* STUR Xi, [X29, #off] */
             uint32_t str = (0xF8U << 24) | ((off & 0x1FF) << 12) | (29 << 5) | i;
@@ -379,7 +379,7 @@ emit_caller_restore(asm_ctx_t *ctx)
     int n_cs = max_cs + 1;
     if (n_cs % 2 != 0) n_cs++;
     for (int i = 0; i <= max_cs; i++) {
-        int off = -384 - i * 8;
+        int off = -1120 - i * 8;
         if (off >= -256 && off <= 255) {
             uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | i;
             emit32(&ctx->tb, ldr);
@@ -410,7 +410,11 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
                   (max_ssa - AARCH64_MAX_REGS + 1) : 0;
     /* 80 (callee-saved) + 16 (FP/LR gap) + RUNTIME_SCRATCH + 8 (spill base)
      * + n_spill * 8 (spill slots) */
-    int alloc_size = 80 + 16 + RUNTIME_SCRATCH + 8 + n_spill * 8;
+    int alloc_size = 80 + 16 + RUNTIME_SCRATCH + 128 + 8 + n_spill * 8;
+    /* Ensure minimum frame size for caller-save area */
+    if (alloc_size < 80 + 16 + n_spill * 8 + RUNTIME_SCRATCH + 128 + 8 + 256 * 8) {
+        alloc_size = 80 + 16 + n_spill * 8 + RUNTIME_SCRATCH + 128 + 8 + 256 * 8;
+    }
     /* Round up to 16-byte alignment */
     alloc_size = (alloc_size + 15) & ~15;
     ctx->frame_size = alloc_size;
@@ -421,9 +425,12 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
                       ((alloc_size & 0xFFF) << 10) | (31U << 5) | 31;
         emit32(&ctx->tb, sub);
     } else {
-        /* Load alloc_size into X17 and subtract */
+        /* Load alloc_size into X17 and subtract from SP.
+         * Use SUB (extended register) which treats R31 as SP,
+         * unlike SUB (shifted register) which treats R31 as XZR. */
         emit_load_imm64(&ctx->tb, 17, alloc_size);
-        emit32(&ctx->tb, (1U << 31) | (0xCBU << 24) | ((17 & 31) << 16) | (31U << 5) | 31);
+        /* SUB SP, SP, X17, UXTX: 0xCB2163FF */
+        emit32(&ctx->tb, 0xCB3163FFU);
     }
     for (int j = 0; j < saved_count; j++) {
         int reg = 19 + j;
@@ -463,8 +470,9 @@ emit_epilogue(asm_ctx_t *ctx, int max_ssa)
     if (fs <= 0xFFF) {
         emit32(&ctx->tb, (1U << 31) | (0x51U << 24) | ((fs & 0xFFF) << 10) | (31U << 5) | 31);
     } else {
+        /* Use SUB (extended register) to treat R31 as SP */
         emit_load_imm64(&ctx->tb, 17, fs);
-        emit32(&ctx->tb, (1U << 31) | (0xCBU << 24) | ((17 & 31) << 16) | (31U << 5) | 31);
+        emit32(&ctx->tb, 0xCB3163FFU);  /* SUB SP, SP, X17, UXTX */
     }
     /* Restore callee-saved X19-X28 from [SP, #0..#72] */
     int saved_count = 10;
@@ -485,8 +493,9 @@ emit_epilogue(asm_ctx_t *ctx, int max_ssa)
                            ((add_val & 0xFFF) << 10) | (31U << 5) | 31;
             emit32(&ctx->tb, add);
         } else {
+            /* Use ADD (extended register) to treat R31 as SP */
             emit_load_imm64(&ctx->tb, 17, add_val);
-            emit32(&ctx->tb, (1U << 31) | (0x11U << 24) | ((17 & 31) << 16) | (31U << 5) | 31);
+            emit32(&ctx->tb, 0x8B3163FFU);  /* ADD SP, SP, X17, UXTX */
         }
 
     /* ldp x29, x30, [sp], #16 = 0xA8C17BFD */
@@ -1866,7 +1875,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             int save_size = 0;  /* No dynamic stack allocation needed */
             /* Save caller-saved regs at [FP, #(-96 - i*8)] (in runtime scratch) */
             for (int i = 0; i <= max_cs; i++) {
-                int off = -384 - i * 8;
+                int off = -1120 - i * 8;
                 if (off >= -256 && off <= 255) {
                     uint32_t str = (0xF8U << 24) | ((off & 0x1FF) << 12) | (29 << 5) | i;
                     emit32(&ctx->tb, str);
@@ -1901,7 +1910,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                         spill_load(ssa_id(arg->u.reg.id), scratch_base + i);
                     } else if (src_reg < 19) {
                         /* Caller-saved (X0-X15): reload from FP-relative saved slot */
-                        int off = -384 - src_reg * 8;
+                        int off = -1120 - src_reg * 8;
                         if (off >= -256 && off <= 255) {
                             uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | (scratch_base + i);
                             emit32(&ctx->tb, ldr);
@@ -2021,7 +2030,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                             val_reg = 17;
                         } else if (src_reg < 19) {
                             /* Caller-saved: reload from FP-relative saved slot */
-                            int off = -384 - src_reg * 8;
+                            int off = -1120 - src_reg * 8;
                             if (off >= -256 && off <= 255) {
                                 uint32_t ldr = (0xF8U<<24)|(1U<<22)|((off&0x1FF)<<12)|(29<<5)|17;
                                 emit32(&ctx->tb, ldr);
@@ -2078,7 +2087,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
             /* Save return value to extra stack slot */
             {
-                int str_eq_ret_off = -384 - (max_cs + 1) * 8;
+                int str_eq_ret_off = -1120 - (max_cs + 1) * 8;
                 if (str_eq_ret_off >= -256 && str_eq_ret_off <= 255) {
                     uint32_t str = (0xF8U << 24) | ((str_eq_ret_off & 0x1FF) << 12) | (29 << 5) | 0;
                     emit32(&ctx->tb, str);
@@ -2101,7 +2110,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
             /* Save return value FIRST: STR X0, [FP, #(-96 - (max_cs+1)*8)] */
             if (dst != 31) {
-                int ret_off = -384 - (max_cs + 1) * 8;
+                int ret_off = -1120 - (max_cs + 1) * 8;
                 if (ret_off >= -256 && ret_off <= 255) {
                     uint32_t str = (0xF8U << 24) | ((ret_off & 0x1FF) << 12) | (29 << 5) | 0;
                     emit32(&ctx->tb, str);
@@ -2114,7 +2123,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
             /* Restore caller-saved registers from FP-relative slots */
             for (int i = 0; i <= max_cs; i++) {
-                int off = -384 - i * 8;
+                int off = -1120 - i * 8;
                 if (off >= -256 && off <= 255) {
                     uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | i;
                     emit32(&ctx->tb, ldr);
@@ -2125,20 +2134,33 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     emit32(&ctx->tb, ldr);
                 }
             }
-            /* Load return value into destination register */
+            /* Load return value into X28 first (callee-saved, safe from
+             * caller-saved restore). If destination is spilled, store
+             * directly to spill slot to avoid overwriting live registers.
+             * If destination is in a register, move from X28. */
             if (dst != 31) {
-                int ret_off = -384 - (max_cs + 1) * 8;
+                int ret_off = -1120 - (max_cs + 1) * 8;
                 if (ret_off >= -256 && ret_off <= 255) {
-                    uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((ret_off & 0x1FF) << 12) | (29 << 5) | dst;
+                    /* LDR X28, [X29, #ret_off] */
+                    uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((ret_off & 0x1FF) << 12) | (29 << 5) | 28;
                     emit32(&ctx->tb, ldr);
                 } else {
                     emit_load_imm64(&ctx->tb, 16, ret_off);
                     emit_add_reg(&ctx->tb, 16, 29, 16, 1);
-                    uint32_t ldr = (0xF9U << 24) | (1U << 22) | (0 << 10) | (16 << 5) | dst;
+                    /* LDR X28, [X16] */
+                    uint32_t ldr = (0xF9U << 24) | (1U << 22) | (0 << 10) | (16 << 5) | 28;
                     emit32(&ctx->tb, ldr);
                 }
+                if (rspill) {
+                    /* Destination is spilled: store X28 to spill slot directly */
+                    spill_store(28, rspill);
+                } else {
+                    /* Destination is in a register: move X28 to dst */
+                    if (dst != 28) {
+                        emit_orr_reg(&ctx->tb, dst, 31, 28, 1);
+                    }
+                }
             }
-            if (rspill) spill_store(dst, rspill);
             break;
         }
 
@@ -2184,9 +2206,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                           ((save_size & 0xFFF) << 10) | (31U << 5) | 31;
             emit32(&ctx->tb, sub);
         }
-        /* Save caller-saved registers: STR xi, [FP, #-384-i*8] */
+        /* Save caller-saved registers: STR xi, [FP, #-1120-i*8] */
         for (int i = 0; i <= max_cs; i++) {
-            int off = -384 - i * 8;
+            int off = -1120 - i * 8;
             if (off >= -256 && off <= 255) {
                 uint32_t str = (0xF8U << 24) | ((off & 0x1FF) << 12) | (29 << 5) | i;
                 emit32(&ctx->tb, str);
@@ -2209,7 +2231,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             } else if (num->type == IR_OPERAND_REG) {
                 int src = ssa_to_reg(ssa_id(num->u.reg.id));
                 if (src >= 0 && src < 19) {
-                    int off = -384 - src * 8;
+                    int off = -1120 - src * 8;
                     if (off >= -256 && off <= 255) {
                         uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | 16;
                         emit32(&ctx->tb, ldr);
@@ -2247,7 +2269,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             } else if (arg->type == IR_OPERAND_REG) {
                 int src = ssa_to_reg(ssa_id(arg->u.reg.id));
                 if (src >= 0 && src < 19) {
-                    int off = -384 - src * 8;
+                    int off = -1120 - src * 8;
                     if (off >= -256 && off <= 255) {
                         uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | arg_regs[i-1];
                         emit32(&ctx->tb, ldr);
@@ -2270,7 +2292,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
         /* Save return value (X0) to FP-relative slot */
         {
-            int svc_ret_off = -384 - (max_cs + 1) * 8;
+            int svc_ret_off = -1120 - (max_cs + 1) * 8;
             if (svc_ret_off >= -256 && svc_ret_off <= 255) {
                 uint32_t str = (0xF8U << 24) | ((svc_ret_off & 0x1FF) << 12) | (29 << 5) | 0;
                 emit32(&ctx->tb, str);
@@ -2282,9 +2304,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
         }
 
-        /* Restore caller-saved registers: LDR xi, [FP, #-384-i*8] */
+        /* Restore caller-saved registers: LDR xi, [FP, #-1120-i*8] */
         for (int i = 0; i <= max_cs; i++) {
-            int off = -384 - i * 8;
+            int off = -1120 - i * 8;
             if (off >= -256 && off <= 255) {
                 uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | i;
                 emit32(&ctx->tb, ldr);
@@ -2299,7 +2321,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         /* Load return value from FP-relative slot */
         if (dst < 0) {
             /* Spilled: load into X16 and save to spill slot */
-            int ret_off = -384 - (max_cs + 1) * 8;
+            int ret_off = -1120 - (max_cs + 1) * 8;
             if (ret_off >= -256 && ret_off <= 255) {
                 uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((ret_off & 0x1FF) << 12) | (29 << 5) | 16;
                 emit32(&ctx->tb, ldr);
@@ -2310,7 +2332,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 emit32(&ctx->tb, ldr);
             }
         } else if (dst != 31) {
-            int ret_off = -384 - (max_cs + 1) * 8;
+            int ret_off = -1120 - (max_cs + 1) * 8;
             if (ret_off >= -256 && ret_off <= 255) {
                 uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((ret_off & 0x1FF) << 12) | (29 << 5) | dst;
                 emit32(&ctx->tb, ldr);
@@ -2482,20 +2504,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     }
                 }
                 if (si < 0) si = add_sym(ctx->code, ARCH_SYM_GLOBAL, str, 0, 8);
-                /* ADRP X16, #0 + ADD X16, X16, #0 + LDR Xd, [X16] */
+                /* ADRP X16, #0 + LDR Xd, [X16, #0] */
                 size_t adrp_off = ctx->tb.size;
                 uint32_t adrp = (1U << 31) | (1U << 28) | (16 & 31);
                 emit32(&ctx->tb, adrp);
                 add_rel(ctx->code, ARCH_REL_AARCH64_PAGE21, adrp_off, si);
-                /* ADD X16, X16, #0 (patched by PAGEOFF12) */
-                size_t add_off = ctx->tb.size;
-                uint32_t add_insn = (1U << 31) | (0x11U << 24) | (0 << 22) |
-                    ((0 & 0xFFF) << 10) | ((16 & 31) << 5) | (16 & 31);
-                emit32(&ctx->tb, add_insn);
-                add_rel(ctx->code, ARCH_REL_AARCH64_PAGEOFF12, add_off, si);
-                /* LDR Xd, [X16] */
+                size_t ldr_off = ctx->tb.size;
                 uint32_t ldr = (0xF9U << 24) | (1U << 22) | ((16 & 31) << 5) | (dst & 31);
                 emit32(&ctx->tb, ldr);
+                add_rel(ctx->code, ARCH_REL_AARCH64_PAGEOFF12, ldr_off, si);
                 if (rspill) spill_store(dst, rspill);
                 return 0;
             } else {
@@ -2532,22 +2549,16 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     }
                 }
                 if (si < 0) si = add_sym(ctx->code, ARCH_SYM_GLOBAL, str, 0, 8);
-                /* Load value first, then ADRP + ADD + STR */
+                /* ADRP X16, #0 + STR Xt, [X16, #0] */
                 int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
-                /* ADRP X16, #0 */
                 size_t adrp_off = ctx->tb.size;
                 uint32_t adrp = (1U << 31) | (1U << 28) | (16 & 31);
                 emit32(&ctx->tb, adrp);
                 add_rel(ctx->code, ARCH_REL_AARCH64_PAGE21, adrp_off, si);
-                /* ADD X16, X16, #0 (patched by PAGEOFF12) */
-                size_t add_off = ctx->tb.size;
-                uint32_t add_insn = (1U << 31) | (0x11U << 24) | (0 << 22) |
-                    ((0 & 0xFFF) << 10) | ((16 & 31) << 5) | (16 & 31);
-                emit32(&ctx->tb, add_insn);
-                add_rel(ctx->code, ARCH_REL_AARCH64_PAGEOFF12, add_off, si);
-                /* STR Xt, [X16] */
+                size_t str_off = ctx->tb.size;
                 uint32_t str_insn = (0xF9U << 24) | ((16 & 31) << 5) | (val_reg & 31);
                 emit32(&ctx->tb, str_insn);
+                add_rel(ctx->code, ARCH_REL_AARCH64_PAGEOFF12, str_off, si);
                 break;
             } else {
                 addr_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
@@ -2986,7 +2997,7 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
         /* Spill slots go right below callee-saved area, ABOVE runtime scratch.
          * This prevents runtime SUB SP (STR_EQ, caller-save) from overwriting
          * spill slots. Layout: FP/LR(16) | callee-saved(80) | spill(n*8) | runtime(256+) */
-        g_spill_off = -(csz + 16 + RUNTIME_SCRATCH + 8);  /* spill below runtime scratch */
+        g_spill_off = -(csz + 16 + 8);  /* spill right below callee-saved, above runtime scratch */
 
         /* Emit prologue */
         emit_prologue(&ctx, func->nargs, max_ssa);
