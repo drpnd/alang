@@ -273,6 +273,8 @@ fn alloc_kv_cache() {
                 let sz: i64 = nl * mp * nkv * mhd * 4
     mut g_kv_k = __malloc(sz)
     mut g_kv_v = __malloc(sz)
+    mut g_rope_cos = __malloc(512 * 4)
+    mut g_rope_sin = __malloc(512 * 4)
 }
 
 fn alang_init() {
