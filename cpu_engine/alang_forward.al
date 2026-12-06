@@ -298,23 +298,8 @@ fn alloc_kv_cache() {
     mut mhd = g_max_head_dim
     let sz: i64 = 0
     mut sz = nl * mp * nkv * mhd * 4
-    let dbg: i64 = 0
-    mut dbg = __malloc(8)
-    __byte_store(dbg, 0, 67)  // C
-    __byte_store(dbg, 1, 0)
-    print_str(dbg)
-    print_int(sz)
-    print_nl()
     mut g_kv_k = __malloc(sz)
-    __byte_store(dbg, 0, 75)  // K
-    print_str(dbg)
-    print_int(g_kv_k)
-    print_nl()
     mut g_kv_v = __malloc(sz)
-    __byte_store(dbg, 0, 86)  // V
-    print_str(dbg)
-    print_int(g_kv_v)
-    print_nl()
 }
 
 fn alang_init() {
@@ -420,14 +405,7 @@ fn load_embeddings() {
     let h: i64 = 0
     mut h = g_hidden
     mut g_embed_tokens = __malloc(h * 4)
-    let d2: i64 = 0
-    mut d2 = __malloc(4)
-    __byte_store(d2, 0, 83)
-    __byte_store(d2, 1, 0)
-    print_str(d2)
-    print_int(g_embed_offset)
-    print_nl()
-    mut g_lm_head = 1  // mark as initialized
+    mut g_lm_head = 1
 }
 
 fn load_ple_proj() {
@@ -437,13 +415,7 @@ fn load_ple_proj() {
     mut nl = g_num_layers
     let pd: i64 = 0
     mut pd = g_ple_dim
-    let dbg2: i64 = 0
-    mut dbg2 = __malloc(4)
-    __byte_store(dbg2, 0, 80)  // P
-    __byte_store(dbg2, 1, 0)
-    print_str(dbg2)
-    print_nl()
-    let name: i64 = 0
+let name: i64 = 0
     mut name = __malloc(64)
     // "model.language_model.per_layer_model_projection.weight"
     __mem_store(name + 0, 7020036962256187245)
@@ -761,29 +733,8 @@ fn store_kv_to_cache(layer_idx: i64, pos: i64) {
     mut kv_elem = nkv * hd
     let cache_off: i64 = 0
     mut cache_off = layer_idx * g_max_pos * kv_elem * 4 + pos * kv_elem * 4
-    let dbg: i64 = 0
-    mut dbg = __malloc(8)
-    __byte_store(dbg, 0, 107)  // k
-    __byte_store(dbg, 1, 0)
-    print_str(dbg)
-    print_int(g_k_buf)
-    print_str(dbg)
-    __byte_store(dbg, 0, 118)  // v
-    print_str(dbg)
-    print_int(g_v_buf)
-    print_nl()
     copy_f32(g_k_buf, g_kv_k + cache_off, kv_elem)
-    __byte_store(dbg, 0, 75)  // K (done k)
-    print_str(dbg)
-    print_str(dbg)
-    __byte_store(dbg, 0, 105)  // i
-    print_str(dbg)
-    print_int(g_kv_v)
-    print_nl()
     copy_f32(g_v_buf, g_kv_v + cache_off, kv_elem)
-    __byte_store(dbg, 0, 86)  // V (done v)
-    print_str(dbg)
-    print_nl()
 }
 
 fn build_kv_all(layer_idx: i64, pos: i64) {
@@ -919,36 +870,12 @@ fn compute_attn_output(layer_idx: i64, pos: i64) {
 }
 
 fn forward_attention(layer_idx: i64, pos: i64) {
-    let dbg: i64 = 0
-    mut dbg = __malloc(4)
-    __byte_store(dbg, 0, 113)  // q
-    __byte_store(dbg, 1, 0)
-    print_str(dbg)
-    print_nl()
     compute_qkv(layer_idx)
-    __byte_store(dbg, 0, 114)  // r
-    print_str(dbg)
-    print_nl()
     apply_rope_and_vnorm(layer_idx, pos)
-    __byte_store(dbg, 0, 115)  // s
-    print_str(dbg)
-    print_nl()
     store_kv_cache(layer_idx, pos)
-    __byte_store(dbg, 0, 103)  // g
-    print_str(dbg)
-    print_nl()
     gqa_expand(layer_idx, pos)
-    __byte_store(dbg, 0, 97)  // a
-    print_str(dbg)
-    print_nl()
     compute_attn_scores(layer_idx, pos)
-    __byte_store(dbg, 0, 111)  // o
-    print_str(dbg)
-    print_nl()
     compute_attn_output(layer_idx, pos)
-    __byte_store(dbg, 0, 100)  // d
-    print_str(dbg)
-    print_nl()
 }
 
 fn forward_mlp() {
@@ -1023,26 +950,12 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
     let vs: i64 = 0
     mut vs = g_vocab_size
 
-    // Debug markers
-    let dbg: i64 = 0
-    mut dbg = __malloc(4)
-    __byte_store(dbg, 0, 70)  // F
-    __byte_store(dbg, 1, 0)
-
     // Load embedding (on-demand row loading)
-    __byte_store(dbg, 0, 69)  // E
-    print_str(dbg)
-    print_nl()
     if g_embed_offset < 0 {
-        __byte_store(dbg, 0, 48)  // 0
-        print_str(dbg)
-        print_nl()
         mut r = 0
         return
     }
-    // Load single row: token_id * h bf16 values -> f32
     st_load_bf16_row(g_st_fp, g_embed_offset, token_id, h, g_x)
-    // Scale embedding
     let i: i64 = 0
     mut i = 0
     while i < h {
@@ -1051,51 +964,20 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
         __mem_store_f32(g_x + i * 4, val * g_embed_scale)
         mut i = i + 1
     }
-    __byte_store(dbg, 0, 69)  // E (done)
-    print_str(dbg)
-    print_nl()
 
-    // PLE
-    __byte_store(dbg, 0, 80)  // P
-    print_str(dbg)
-    print_nl()
     forward_ple(token_id)
-
-    // Layers
-    __byte_store(dbg, 0, 76)  // L
-    print_str(dbg)
-    print_int(0)
-    print_nl()
     let li: i64 = 0
     mut li = 0
     while li < nl {
         alang_load_layer_weights(li)
-        __byte_store(dbg, 0, 65)  // A (attention)
-        print_str(dbg)
-        print_int(li)
-        print_nl()
         forward_attention(li, pos)
-        __byte_store(dbg, 0, 77)  // M (mlp)
-        print_str(dbg)
-        print_int(li)
-        print_nl()
         forward_mlp()
-        __byte_store(dbg, 0, 80)  // P (ple layer)
-        print_str(dbg)
-        print_int(li)
-        print_nl()
         forward_ple_layer(li)
         mut li = li + 1
     }
 
     // Final norm + LM head
-    __byte_store(dbg, 0, 78)  // N
-    print_str(dbg)
-    print_nl()
     rmsnorm(g_x, g_norm, g_normed, h, g_rms_eps)
-    __byte_store(dbg, 0, 72)  // H (lm head)
-    print_str(dbg)
-    print_nl()
     // Compute logits via on-demand dot products with lm_head rows
     // lm_head shares weights with embed_tokens, load from file
     let vi: i64 = 0
@@ -1119,9 +1001,6 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
     }
 
     // Logit softcapping
-    __byte_store(dbg, 0, 83)  // S
-    print_str(dbg)
-    print_nl()
     let i2: i64 = 0
     mut i2 = 0
     while i2 < vs {
@@ -1131,9 +1010,6 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
         mut i2 = i2 + 1
     }
 
-    __byte_store(dbg, 0, 65)  // A (argmax)
-    print_str(dbg)
-    print_nl()
     mut r = argmax(g_logits, vs)
 }
 
