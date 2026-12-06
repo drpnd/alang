@@ -352,11 +352,6 @@ _export(FILE *fp, arch_code_t *code)
         }
         relocinfo[i].r_symbolnum = code->rel.rels[i].sym;
         relocinfo[i].r_extern = 1;
-        if (code->rel.rels[i].sym == 94) {
-            fprintf(stderr, "DBG rel sym=94 type=%d addr=%ld\n",
-                    code->rel.rels[i].type,
-                    (long)code->rel.rels[i].pos);
-        }
         switch ( code->rel.rels[i].type ) {
         case ARCH_REL_PC32:
             relocinfo[i].r_pcrel = 1;

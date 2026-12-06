@@ -902,9 +902,6 @@ add_rel(arch_code_t *code, arch_rel_type_t type, off_t pos, int sym)
     code->rel.rels[code->rel.n].type = type;
     code->rel.rels[code->rel.n].pos = pos;
     code->rel.rels[code->rel.n].sym = sym;
-    if (sym == 25) {
-        fprintf(stderr, "ADD_REL sym=25 type=%d pos=%ld\n", type, (long)pos);
-    }
     code->rel.n++;
     return 0;
 }
@@ -2485,7 +2482,6 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     }
                 }
                 if (si < 0) si = add_sym(ctx->code, ARCH_SYM_GLOBAL, str, 0, 8);
-                fprintf(stderr, "LOAD_GLOBAL: %s si=%d\n", str, si);
                 /* ADRP X16, #0 + ADD X16, X16, #0 + LDR Xd, [X16] */
                 size_t adrp_off = ctx->tb.size;
                 uint32_t adrp = (1U << 31) | (1U << 28) | (16 & 31);
@@ -2536,7 +2532,6 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     }
                 }
                 if (si < 0) si = add_sym(ctx->code, ARCH_SYM_GLOBAL, str, 0, 8);
-                fprintf(stderr, "STORE_GLOBAL: %s si=%d\n", str, si);
                 /* Load value first, then ADRP + ADD + STR */
                 int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
                 /* ADRP X16, #0 */

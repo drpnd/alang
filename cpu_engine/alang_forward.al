@@ -996,38 +996,8 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
     __byte_store(dbg, 0, 69)  // E
     print_str(dbg)
     print_nl()
-    // Debug: print pointers
-    __byte_store(dbg, 0, 101)  // e
-    print_str(dbg)
-    print_int(g_embed_tokens)
-    let sp: i64 = 0
-    mut sp = __malloc(2)
-    __byte_store(sp, 0, 32)
-    __byte_store(sp, 1, 0)
-    print_str(sp)
-    __byte_store(dbg, 0, 120)  // x
-    print_str(dbg)
-    if g_x == 0 {
-        __byte_store(dbg, 0, 48)  // 0
-        print_str(dbg)
-    } else {
-        print_int(g_x)
-    }
-    print_str(sp)
-    __byte_store(dbg, 0, 116)  // t
-    print_str(dbg)
-    print_int(token_id)
-    print_str(sp)
-    __byte_store(dbg, 0, 104)  // h
-    print_str(dbg)
-    print_int(h)
-    print_nl()
     let embed_base: i64 = 0
     mut embed_base = token_id * h * 4
-    __byte_store(dbg, 0, 98)  // b
-    print_str(dbg)
-    print_int(embed_base)
-    print_nl()
     let i: i64 = 0
     mut i = 0
     while i < h {
