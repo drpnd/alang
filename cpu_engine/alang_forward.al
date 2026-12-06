@@ -20,7 +20,7 @@ let g_logit_softcapping: f32 = 30.0
 let g_num_kv_shared: i64 = 20
 let g_layers_per_cycle: i64 = 5
 let g_max_pos: i64 = 256
-let g_max_head_dim: i64 = 256
+let g_max_head_dim: i64 = 512
 
 // === File state ===
 let g_st_fp: i64 = 0
@@ -191,13 +191,26 @@ fn st_load_weight(name: i64, dst: i64, count: i64) {
 
 // === Get head_dim for a layer ===
 fn get_head_dim(layer_idx: i64) (r: i64) {
-    // For testing: use 256 for all layers
-    mut r = 256
+    let is_full: i64 = 0
+    mut is_full = layer_idx % g_layers_per_cycle
+    mut is_full = g_layers_per_cycle - 1 - is_full
+    if is_full == 0 {
+        mut r = 512
+    } else {
+        mut r = 256
+    }
 }
 
 // === Is full attention layer? ===
 fn is_full_attention(layer_idx: i64) (r: i64) {
-    mut r = 0
+    let rem: i64 = 0
+    mut rem = layer_idx % g_layers_per_cycle
+    mut rem = g_layers_per_cycle - 1 - rem
+    if rem == 0 {
+        mut r = 1
+    } else {
+        mut r = 0
+    }
 }
 
 // === Initialize string constants and buffers ===
