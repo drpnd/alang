@@ -208,12 +208,19 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
 // dst: destination buffer (f32 array, count * 4 bytes)
 fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
     sys_lseek(fd, offset, 0)
-    // Read all bf16 data at once
     let buf: i64 = 0
     mut buf = __malloc(count * 2)
-    let n: i64 = 0
-    mut n = sys_read(fd, buf, count * 2)
-    // Convert bf16 to f32
+    sys_read(fd, buf, count * 2)
+    convert_bf16_to_f32(buf, dst, count)
+}
+
+// Load a row of bf16 tensor data on demand (for large tensors)
+// fp: file pointer
+// offset: byte offset of the tensor in the file
+// row_idx: which row to load
+// row_size: number of bf16 elements per row
+// dst: destination f32 buffer (row_size * 4 bytes)
+fn convert_bf16_to_f32(buf: i64, dst: i64, count: i64) {
     let i: i64 = 0
     mut i = 0
     while i < count {
@@ -224,28 +231,12 @@ fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
     }
 }
 
-// Load a row of bf16 tensor data on demand (for large tensors)
-// fp: file pointer
-// offset: byte offset of the tensor in the file
-// row_idx: which row to load
-// row_size: number of bf16 elements per row
-// dst: destination f32 buffer (row_size * 4 bytes)
 fn st_load_bf16_row(fd: i64, offset: i64, row_idx: i64, row_size: i64, dst: i64) {
-    let row_offset: i64 = 0
-    mut row_offset = offset + row_idx * row_size * 2
-    sys_lseek(fd, row_offset, 0)
+    let ro: i64 = 0
+    mut ro = offset + row_idx * row_size * 2
+    sys_lseek(fd, ro, 0)
     let buf: i64 = 0
     mut buf = __malloc(row_size * 2)
-    // Read all at once (row_size * 2 should fit in one read for typical sizes)
-    let n: i64 = 0
-    mut n = sys_read(fd, buf, row_size * 2)
-    // Convert bf16 to f32
-    let i: i64 = 0
-    mut i = 0
-    while i < row_size {
-        let val: f32 = 0.0
-        mut val = __mem_load_bf16(buf + i * 2)
-        __mem_store_f32(dst + i * 4, val)
-        mut i = i + 1
-    }
+    sys_read(fd, buf, row_size * 2)
+    convert_bf16_to_f32(buf, dst, row_size)
 }
