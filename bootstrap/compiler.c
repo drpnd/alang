@@ -3783,11 +3783,18 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
                     _emit(c, IR_OPCODE_CAST, &cast_result, 1, cops);
                     init_val = cast_result;
                 }
-                /* Bind variable directly to the init value's SSA id.
-                 * This avoids MOV, which is important for enum values
-                 * where data occupies consecutive registers. */
+                /* Create a new SSA register and emit MOV to copy the value.
+                 * This prevents the copy propagation bug where 'let X = Y'
+                 * followed by 'mut X = ...' would also modify Y.
+                 * The MOV creates a separate SSA register for X, so
+                 * modifications to X don't affect Y. */
+                ir_reg_t new_reg = _ssa(c, rtype);
+                ir_operand_t mov_ops[2];
+                mov_ops[0] = _op_reg(init_val);
+                mov_ops[1] = _op_reg(new_reg);
+                _emit(c, IR_OPCODE_MOV, NULL, 2, mov_ops);
                 _scope_bind(c->scope, d->id, rtype,
-                            atoi(init_val.id + 1), tname);
+                            atoi(new_reg.id + 1), tname);
             } else {
                 (void)_ssa(c, rtype);
                 _scope_bind(c->scope, d->id, rtype,
