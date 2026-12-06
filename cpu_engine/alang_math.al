@@ -20,20 +20,20 @@ fn alang_sqrt(x: f32) (r: f32) {
         return
     }
     // Initial guess: x/2
-                let g: f32 = x * 0.5
+    let g: f32 = x * 0.5
     if g < 0.0001 {
         mut g = 0.0001
     }
     // Newton iteration: g = (g + x/g) / 2
     let i: i64 = 0
     while i < 20 {
-                                let prev: f32 = g
-        mut g = (g + x / g) * 0.5
-        // Check convergence
-                                let diff: f32 = g - prev
+        // Compute new g before updating, to preserve old value
+        let new_g: f32 = (g + x / g) * 0.5
+        let diff: f32 = new_g - g
         if diff < 0.0 {
             mut diff = 0.0 - diff
         }
+        mut g = new_g
         if diff < 0.0001 {
             mut i = 20
         }
