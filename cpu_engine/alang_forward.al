@@ -183,27 +183,10 @@ fn st_load_scalar(name: i64) (r: f32) {
 fn st_load_weight(name: i64, dst: i64, count: i64) {
     let offset: i64 = 0
     mut offset = st_find_tensor(g_st_header, name, g_st_data_offset)
-    let dbg3: i64 = 0
-    mut dbg3 = __malloc(4)
-    __byte_store(dbg3, 0, 87)  // W
-    __byte_store(dbg3, 1, 0)
-    print_str(dbg3)
-    print_int(offset)
-    print_nl()
     if offset < 0 {
-        __byte_store(dbg3, 0, 45)  // -
-        print_str(dbg3)
-        print_nl()
         return
     }
-    __byte_store(dbg3, 0, 76)  // L
-    print_str(dbg3)
-    print_int(count)
-    print_nl()
     st_load_bf16_to_f32(g_st_fp, offset, count, dst)
-    __byte_store(dbg3, 0, 68)  // D
-    print_str(dbg3)
-    print_nl()
 }
 
 // === Get head_dim for a layer ===
@@ -488,6 +471,26 @@ fn alang_load_model(path: i64) {
     load_norm()
 }
 
+
+
+
+
+
+
+
+fn load_w(idx: i64, b0: i64, b1: i64, b2: i64, b3: i64, b4: i64, dst: i64, count: i64) {
+    let s: i64 = 0
+    mut s = __malloc(64)
+    __mem_store(s + 0, b0)
+    if b1 != 0 { __mem_store(s + 8, b1) }
+    if b2 != 0 { __mem_store(s + 16, b2) }
+    if b3 != 0 { __mem_store(s + 24, b3) }
+    if b4 != 0 { __mem_store(s + 32, b4) }
+    let n: i64 = 0
+    mut n = tensor_name(idx, s)
+    st_load_weight(n, dst, count)
+}
+
 fn alang_load_layer_weights(idx: i64) {
     let h: i64 = 0
     mut h = g_hidden
@@ -497,156 +500,36 @@ fn alang_load_layer_weights(idx: i64) {
     mut nkv = g_num_kv_heads
     let hd: i64 = 0
     mut hd = get_head_dim(idx)
-    let pd: i64 = 0
-    mut pd = g_ple_dim
     let inter: i64 = 0
     mut inter = g_inter_size
+    let pd: i64 = 0
+    mut pd = g_ple_dim
 
-    // Suffix strings
-    let s_input_ln: i64 = 0
-    mut s_input_ln = mkstr(105, 110, 112, 117, 116, 95, 108, 0) // "input_l"
-    strcat(s_input_ln, mkstr(97, 121, 101, 114, 110, 111, 114, 0)) // "ayernor"
-    strcat(s_input_ln, mkstr(109, 46, 119, 101, 105, 103, 104, 0)) // "m.weigh"
-    strcat(s_input_ln, mkstr(116, 0, 0, 0, 0, 0, 0, 0)) // "t"
+    // Norms
+    load_w(idx, 7020090872954908265, 3345455921126073721, 127991760381303, 0, 0, g_w_input_ln, h)
+    load_w(idx, 8391439068301586288, 7809081703673392741, 7886488417635498337, 32765890657613614, 0, g_w_post_attn_ln, h)
+    load_w(idx, 7234299866802123376, 6873744694215602022, 8245930880346448236, 8388068008349085293, 0, g_w_pre_ff_ln, h)
+    load_w(idx, 7306358530640146288, 7237954716786714212, 8029480965801864287, 7523097587057847666, 116, g_w_post_ff_ln, h)
+    load_w(idx, 8243118248249487216, 7592913276923636831, 8245930798993469550, 8388068008349085293, 0, g_w_post_ple_ln, h)
 
-    let s_post_attn: i64 = 0
-    mut s_post_attn = mkstr(112, 111, 115, 116, 95, 97, 0, 0) // "post_a"
-    strcat(s_post_attn, mkstr(116, 116, 101, 110, 116, 105, 111, 0)) // "ttentio"
-    strcat(s_post_attn, mkstr(110, 95, 108, 97, 121, 101, 114, 0)) // "n_layer"
-    strcat(s_post_attn, mkstr(110, 111, 114, 109, 46, 119, 101, 0)) // "norm.we"
-    strcat(s_post_attn, mkstr(105, 103, 104, 116, 0, 0, 0, 0)) // "ight"
+    // Attention
+    load_w(idx, 8391439068066243955, 7669474517398400622, 32765890657613614, 0, 0, g_w_q_proj, nh * hd * h)
+    load_w(idx, 8391439068066243955, 7669474517398007406, 32765890657613614, 0, 0, g_w_k_proj, nkv * hd * h)
+    load_w(idx, 8391439068066243955, 7669474517398728302, 32765890657613614, 0, 0, g_w_v_proj, nkv * hd * h)
+    load_w(idx, 8391439068066243955, 7669474517398269550, 32765890657613614, 0, 0, g_w_o_proj, h * nh * hd)
+    load_w(idx, 8391439068066243955, 7886488417317498478, 32765890657613614, 0, 0, g_w_q_norm, hd)
+    load_w(idx, 8391439068066243955, 7886488417317105262, 32765890657613614, 0, 0, g_w_k_norm, hd)
 
-    let s_pre_ff: i64 = 0
-    mut s_pre_ff = mkstr(112, 114, 101, 95, 102, 101, 101, 0) // "pre_fee"
-    strcat(s_pre_ff, mkstr(100, 102, 111, 114, 119, 97, 114, 0)) // "dforwar"
-    strcat(s_pre_ff, mkstr(100, 95, 108, 97, 121, 101, 114, 0)) // "d_layer"
-    strcat(s_pre_ff, mkstr(110, 111, 114, 109, 46, 119, 101, 0)) // "norm.we"
-    strcat(s_pre_ff, mkstr(105, 103, 104, 116, 0, 0, 0, 0)) // "ight"
+    // MLP
+    load_w(idx, 7310575190917803117, 7311363554730471519, 1952999273, 0, 0, g_w_gate, inter * h)
+    load_w(idx, 8097314303628045421, 7451598621015437170, 29800, 0, 0, g_w_up, inter * h)
+    load_w(idx, 7959953342467173485, 7311363554730471519, 1952999273, 0, 0, g_w_down, h * inter)
 
-    let s_post_ff: i64 = 0
-    mut s_post_ff = mkstr(112, 111, 115, 116, 95, 102, 101, 0) // "post_fe"
-    strcat(s_post_ff, mkstr(101, 100, 102, 111, 114, 119, 97, 0)) // "edforwa"
-    strcat(s_post_ff, mkstr(114, 100, 95, 108, 97, 121, 101, 0)) // "rd_laye"
-    strcat(s_post_ff, mkstr(114, 110, 111, 114, 109, 46, 119, 0)) // "rnorm.w"
-    strcat(s_post_ff, mkstr(101, 105, 103, 104, 116, 0, 0, 0)) // "eight"
-
-    let s_post_ple: i64 = 0
-    mut s_post_ple = mkstr(112, 111, 115, 116, 95, 112, 101, 0) // "post_pe"
-    strcat(s_post_ple, mkstr(114, 95, 108, 97, 121, 101, 114, 0)) // "r_layer"
-    strcat(s_post_ple, mkstr(95, 105, 110, 112, 117, 116, 95, 0)) // "_input_"
-    strcat(s_post_ple, mkstr(110, 111, 114, 109, 46, 119, 101, 0)) // "norm.we"
-    strcat(s_post_ple, mkstr(105, 103, 104, 116, 0, 0, 0, 0)) // "ight"
-
-    // Load norm weights
-    let n: i64 = 0
-    mut n = tensor_name(idx, s_input_ln)
-    st_load_weight(n, g_w_input_ln, h)
-    mut n = tensor_name(idx, s_post_attn)
-    st_load_weight(n, g_w_post_attn_ln, h)
-    mut n = tensor_name(idx, s_pre_ff)
-    st_load_weight(n, g_w_pre_ff_ln, h)
-    mut n = tensor_name(idx, s_post_ff)
-    st_load_weight(n, g_w_post_ff_ln, h)
-    mut n = tensor_name(idx, s_post_ple)
-    st_load_weight(n, g_w_post_ple_ln, h)
-
-    // Attention weights
-    let s_q: i64 = 0
-    mut s_q = mkstr(115, 101, 108, 102, 95, 97, 116, 0) // "self_at"
-    strcat(s_q, mkstr(116, 110, 46, 113, 95, 112, 114, 0)) // "tn.q_pr"
-    strcat(s_q, mkstr(111, 106, 46, 119, 101, 105, 103, 0)) // "oj.weig"
-    strcat(s_q, mkstr(104, 116, 0, 0, 0, 0, 0, 0)) // "ht"
-    mut n = tensor_name(idx, s_q)
-    st_load_weight(n, g_w_q_proj, nh * hd * h)
-
-    let s_k: i64 = 0
-    mut s_k = mkstr(115, 101, 108, 102, 95, 97, 116, 0) // "self_at"
-    strcat(s_k, mkstr(116, 110, 46, 107, 95, 112, 114, 0)) // "tn.k_pr"
-    strcat(s_k, mkstr(111, 106, 46, 119, 101, 105, 103, 0)) // "oj.weig"
-    strcat(s_k, mkstr(104, 116, 0, 0, 0, 0, 0, 0)) // "ht"
-    mut n = tensor_name(idx, s_k)
-    st_load_weight(n, g_w_k_proj, nkv * hd * h)
-
-    let s_v: i64 = 0
-    mut s_v = mkstr(115, 101, 108, 102, 95, 97, 116, 0) // "self_at"
-    strcat(s_v, mkstr(116, 110, 46, 118, 95, 112, 114, 0)) // "tn.v_pr"
-    strcat(s_v, mkstr(111, 106, 46, 119, 101, 105, 103, 0)) // "oj.weig"
-    strcat(s_v, mkstr(104, 116, 0, 0, 0, 0, 0, 0)) // "ht"
-    mut n = tensor_name(idx, s_v)
-    st_load_weight(n, g_w_v_proj, nkv * hd * h)
-
-    let s_o: i64 = 0
-    mut s_o = mkstr(115, 101, 108, 102, 95, 97, 116, 0) // "self_at"
-    strcat(s_o, mkstr(116, 110, 46, 111, 95, 112, 114, 0)) // "tn.o_pr"
-    strcat(s_o, mkstr(111, 106, 46, 119, 101, 105, 103, 0)) // "oj.weig"
-    strcat(s_o, mkstr(104, 116, 0, 0, 0, 0, 0, 0)) // "ht"
-    mut n = tensor_name(idx, s_o)
-    st_load_weight(n, g_w_o_proj, h * nh * hd)
-
-    let s_qn: i64 = 0
-    mut s_qn = mkstr(115, 101, 108, 102, 95, 97, 116, 0) // "self_at"
-    strcat(s_qn, mkstr(116, 110, 46, 113, 95, 110, 111, 0)) // "tn.q_no"
-    strcat(s_qn, mkstr(114, 109, 46, 119, 101, 105, 103, 0)) // "rm.weig"
-    strcat(s_qn, mkstr(104, 116, 0, 0, 0, 0, 0, 0)) // "ht"
-    mut n = tensor_name(idx, s_qn)
-    st_load_weight(n, g_w_q_norm, hd)
-
-    let s_kn: i64 = 0
-    mut s_kn = mkstr(115, 101, 108, 102, 95, 97, 116, 0) // "self_at"
-    strcat(s_kn, mkstr(116, 110, 46, 107, 95, 110, 111, 0)) // "tn.k_no"
-    strcat(s_kn, mkstr(114, 109, 46, 119, 101, 105, 103, 0)) // "rm.weig"
-    strcat(s_kn, mkstr(104, 116, 0, 0, 0, 0, 0, 0)) // "ht"
-    mut n = tensor_name(idx, s_kn)
-    st_load_weight(n, g_w_k_norm, hd)
-
-    // MLP weights
-    let s_gate: i64 = 0
-    mut s_gate = mkstr(109, 108, 112, 46, 103, 97, 116, 0) // "mlp.gat"
-    strcat(s_gate, mkstr(101, 95, 112, 114, 111, 106, 46, 0)) // "e_proj."
-    strcat(s_gate, mkstr(119, 101, 105, 103, 104, 116, 0, 0)) // "weight"
-    mut n = tensor_name(idx, s_gate)
-    st_load_weight(n, g_w_gate, inter * h)
-
-    let s_up: i64 = 0
-    mut s_up = mkstr(109, 108, 112, 46, 117, 112, 95, 0) // "mlp.up_"
-    strcat(s_up, mkstr(112, 114, 111, 106, 46, 119, 101, 0)) // "proj.we"
-    strcat(s_up, mkstr(105, 103, 104, 116, 0, 0, 0, 0)) // "ight"
-    mut n = tensor_name(idx, s_up)
-    st_load_weight(n, g_w_up, inter * h)
-
-    let s_down: i64 = 0
-    mut s_down = mkstr(109, 108, 112, 46, 100, 111, 119, 0) // "mlp.dow"
-    strcat(s_down, mkstr(110, 95, 112, 114, 111, 106, 46, 0)) // "n_proj."
-    strcat(s_down, mkstr(119, 101, 105, 103, 104, 116, 0, 0)) // "weight"
-    mut n = tensor_name(idx, s_down)
-    st_load_weight(n, g_w_down, h * inter)
-
-    // PLE weights
-    let s_pgate: i64 = 0
-    mut s_pgate = mkstr(112, 101, 114, 95, 108, 97, 121, 0) // "per_lay"
-    strcat(s_pgate, mkstr(101, 114, 95, 105, 110, 112, 117, 0)) // "er_inpu"
-    strcat(s_pgate, mkstr(116, 95, 103, 97, 116, 101, 46, 0)) // "t_gate."
-    strcat(s_pgate, mkstr(119, 101, 105, 103, 104, 116, 0, 0)) // "weight"
-    mut n = tensor_name(idx, s_pgate)
-    st_load_weight(n, g_w_ple_gate, pd * h)
-
-    let s_pproj: i64 = 0
-    mut s_pproj = mkstr(112, 101, 114, 95, 108, 97, 121, 0) // "per_lay"
-    strcat(s_pproj, mkstr(101, 114, 95, 112, 114, 111, 106, 0)) // "er_proj"
-    strcat(s_pproj, mkstr(101, 99, 116, 105, 111, 110, 46, 0)) // "ection."
-    strcat(s_pproj, mkstr(119, 101, 105, 103, 104, 116, 0, 0)) // "weight"
-    mut n = tensor_name(idx, s_pproj)
-    st_load_weight(n, g_w_ple_proj_layer, h * pd)
-
-    // Layer scalar
-    let s_ls: i64 = 0
-    mut s_ls = mkstr(108, 97, 121, 101, 114, 95, 115, 0) // "layer_s"
-    strcat(s_ls, mkstr(99, 97, 108, 97, 114, 0, 0, 0)) // "calar"
-    mut n = tensor_name(idx, s_ls)
-    mut g_layer_scalar = st_load_scalar(n)
+    // PLE
+    load_w(idx, 7311982588098405744, 6878251656650776434, 7594607387784536423, 7628903, 0, g_w_ple_gate, pd * h)
+    load_w(idx, 7311982588098405744, 7162247809296523122, 7594607387935205748, 7628903, 0, g_w_ple_proj_layer, h * pd)
 }
 
-// === PLE computation ===
 fn forward_ple(token_id: i64) {
     let h: i64 = 0
     mut h = g_hidden
