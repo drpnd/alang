@@ -296,8 +296,25 @@ fn alloc_kv_cache() {
     mut nkv = g_num_kv_heads
     let mhd: i64 = 0
     mut mhd = g_max_head_dim
-    mut g_kv_k = __malloc(nl * mp * nkv * mhd * 4)
-    mut g_kv_v = __malloc(nl * mp * nkv * mhd * 4)
+    let sz: i64 = 0
+    mut sz = nl * mp * nkv * mhd * 4
+    let dbg: i64 = 0
+    mut dbg = __malloc(8)
+    __byte_store(dbg, 0, 67)  // C
+    __byte_store(dbg, 1, 0)
+    print_str(dbg)
+    print_int(sz)
+    print_nl()
+    mut g_kv_k = __malloc(sz)
+    __byte_store(dbg, 0, 75)  // K
+    print_str(dbg)
+    print_int(g_kv_k)
+    print_nl()
+    mut g_kv_v = __malloc(sz)
+    __byte_store(dbg, 0, 86)  // V
+    print_str(dbg)
+    print_int(g_kv_v)
+    print_nl()
 }
 
 fn alang_init() {
@@ -328,224 +345,7 @@ fn alang_init() {
     alloc_weights()
     alloc_kv_cache()
 }
-    mut r = n
-}
 
-fn strcat(dst: i64, src: i64) {
-    let dlen: i64 = 0
-    mut dlen = strlen(dst)
-    let i: i64 = 0
-    mut i = 0
-    while __byte_load(src, i) != 0 {
-        __byte_store(dst, dlen + i, __byte_load(src, i))
-        mut i = i + 1
-    }
-    __byte_store(dst, dlen + i, 0)
-}
-
-fn int_to_str(n: i64) (r: i64) {
-    let buf: i64 = 0
-    mut buf = __malloc(24)
-    let i: i64 = 22
-    mut i = 22
-    __byte_store(buf, 22, 0)
-    if n == 0 {
-        __byte_store(buf, 21, 48)
-        mut r = buf + 21
-        return
-    }
-    while n > 0 {
-        mut i = i - 1
-        __byte_store(buf, i, 48 + n % 10)
-        mut n = n / 10
-    }
-    mut r = buf + i
-}
-
-// Create a string constant from bytes
-fn mkstr(s0: i64, s1: i64, s2: i64, s3: i64, s4: i64, s5: i64, s6: i64, s7: i64) (r: i64) {
-    mut r = __malloc(64)
-    __byte_store(r, 0, s0)
-    __byte_store(r, 1, s1)
-    __byte_store(r, 2, s2)
-    __byte_store(r, 3, s3)
-    __byte_store(r, 4, s4)
-    __byte_store(r, 5, s5)
-    __byte_store(r, 6, s6)
-    __byte_store(r, 7, s7)
-    __byte_store(r, 8, 0)
-}
-
-// Build full tensor name: "model.language_model.layers.{idx}.{suffix}"
-fn tensor_name(idx: i64, suffix: i64) (r: i64) {
-    mut r = __malloc(128)
-    __byte_store(r, 0, 0)
-    strcat(r, g_s_prefix)
-    // "layers."
-    let ls: i64 = 0
-    mut ls = mkstr(108, 97, 121, 101, 114, 115, 46, 0)
-    strcat(r, ls)
-    let idxs: i64 = 0
-    mut idxs = int_to_str(idx)
-    strcat(r, idxs)
-    __byte_store(r, strlen(r), 46)  // "."
-    __byte_store(r, strlen(r), 0)
-    strcat(r, suffix)
-}
-
-// Load a bf16 scalar from safetensors
-fn st_load_scalar(name: i64) (r: f32) {
-    let offset: i64 = 0
-    mut offset = st_find_tensor(g_st_header, name, g_st_data_offset)
-    if offset < 0 {
-        mut r = 1.0
-        return
-    }
-    sys_lseek(g_st_fp, offset, 0)
-    let buf: i64 = 0
-    mut buf = __malloc(2)
-    let n: i64 = 0
-    mut n = sys_read(g_st_fp, buf, 2)
-    if n != 2 {
-        mut r = 1.0
-        return
-    }
-    mut r = __mem_load_bf16(buf)
-}
-
-// Load weight tensor into pre-allocated f32 buffer
-fn st_load_weight(name: i64, dst: i64, count: i64) {
-    let offset: i64 = 0
-    mut offset = st_find_tensor(g_st_header, name, g_st_data_offset)
-    if offset < 0 {
-        return
-    }
-    st_load_bf16_to_f32(g_st_fp, offset, count, dst)
-}
-
-// === Get head_dim for a layer ===
-fn get_head_dim(layer_idx: i64) (r: i64) {
-    let is_full: i64 = 0
-    mut is_full = layer_idx % g_layers_per_cycle
-    mut is_full = g_layers_per_cycle - 1 - is_full
-    if is_full == 0 {
-        mut r = 512
-    } else {
-        mut r = 256
-    }
-}
-
-// === Is full attention layer? ===
-fn is_full_attention(layer_idx: i64) (r: i64) {
-    let rem: i64 = 0
-    mut rem = layer_idx % g_layers_per_cycle
-    mut rem = g_layers_per_cycle - 1 - rem
-    if rem == 0 {
-        mut r = 1
-    } else {
-        mut r = 0
-    }
-}
-
-// === Initialize string constants and buffers ===
-fn alang_init() {
-    // String constants
-    mut g_s_prefix = __malloc(24)
-    // "model.language_model."
-    __byte_store(g_s_prefix, 0, 109)
-    __byte_store(g_s_prefix, 1, 111)
-    __byte_store(g_s_prefix, 2, 100)
-    __byte_store(g_s_prefix, 3, 101)
-    __byte_store(g_s_prefix, 4, 108)
-    __byte_store(g_s_prefix, 5, 46)
-    __byte_store(g_s_prefix, 6, 108)
-    __byte_store(g_s_prefix, 7, 97)
-    __byte_store(g_s_prefix, 8, 110)
-    __byte_store(g_s_prefix, 9, 103)
-    __byte_store(g_s_prefix, 10, 117)
-    __byte_store(g_s_prefix, 11, 97)
-    __byte_store(g_s_prefix, 12, 103)
-    __byte_store(g_s_prefix, 13, 101)
-    __byte_store(g_s_prefix, 14, 95)
-    __byte_store(g_s_prefix, 15, 109)
-    __byte_store(g_s_prefix, 16, 111)
-    __byte_store(g_s_prefix, 17, 100)
-    __byte_store(g_s_prefix, 18, 101)
-    __byte_store(g_s_prefix, 19, 108)
-    __byte_store(g_s_prefix, 20, 46)
-    __byte_store(g_s_prefix, 21, 0)
-
-    let h: i64 = 0
-    mut h = g_hidden
-    let nl: i64 = 0
-    mut nl = g_num_layers
-    let nh: i64 = 0
-    mut nh = g_num_heads
-    let nkv: i64 = 0
-    mut nkv = g_num_kv_heads
-    let mhd: i64 = 0
-    mut mhd = g_max_head_dim
-    let pd: i64 = 0
-    mut pd = g_ple_dim
-    let inter: i64 = 0
-    mut inter = g_inter_size
-    let vs: i64 = 0
-    mut vs = g_vocab_size
-    let mp: i64 = 0
-    mut mp = g_max_pos
-
-    // Workspace buffers (use max_head_dim for Q/K/V)
-    mut g_x = __malloc(h * 4)
-    mut g_normed = __malloc(h * 4)
-    mut g_q_buf = __malloc(nh * mhd * 4)
-    mut g_k_buf = __malloc(nkv * mhd * 4)
-    mut g_v_buf = __malloc(nkv * mhd * 4)
-    mut g_attn_out = __malloc(nh * mhd * 4)
-    mut g_o_out = __malloc(h * 4)
-    mut g_mlp_gate = __malloc(inter * 4)
-    mut g_mlp_up = __malloc(inter * 4)
-    mut g_mlp_inter = __malloc(inter * 4)
-    mut g_mlp_out = __malloc(h * 4)
-    mut g_ple_ctx = __malloc(nl * pd * 4)
-    mut g_ple_input = __malloc(nl * pd * 4)
-    mut g_ple_tok = __malloc(nl * pd * 4)
-    mut g_ple_g = __malloc(pd * 4)
-    mut g_ple_proj_out = __malloc(h * 4)
-    mut g_logits = __malloc(vs * 4)
-    mut g_scores = __malloc(nh * mp * 4)
-    mut g_k_all = __malloc(mp * nkv * mhd * 4)
-    mut g_v_all = __malloc(mp * nkv * mhd * 4)
-    mut g_k_exp = __malloc(mp * nh * mhd * 4)
-    mut g_v_exp = __malloc(mp * nh * mhd * 4)
-    mut g_residual = __malloc(h * 4)
-
-    // Per-layer weight buffers (use max sizes)
-    mut g_w_input_ln = __malloc(h * 4)
-    mut g_w_post_attn_ln = __malloc(h * 4)
-    mut g_w_pre_ff_ln = __malloc(h * 4)
-    mut g_w_post_ff_ln = __malloc(h * 4)
-    mut g_w_post_ple_ln = __malloc(h * 4)
-    mut g_w_q_proj = __malloc(nh * mhd * h * 4)
-    mut g_w_k_proj = __malloc(nkv * mhd * h * 4)
-    mut g_w_v_proj = __malloc(nkv * mhd * h * 4)
-    mut g_w_o_proj = __malloc(h * nh * mhd * 4)
-    mut g_w_q_norm = __malloc(mhd * 4)
-    mut g_w_k_norm = __malloc(mhd * 4)
-    mut g_w_gate = __malloc(inter * h * 4)
-    mut g_w_up = __malloc(inter * h * 4)
-    mut g_w_down = __malloc(h * inter * 4)
-    mut g_w_ple_gate = __malloc(pd * h * 4)
-    mut g_w_ple_proj_layer = __malloc(h * pd * 4)
-
-    // KV cache
-    mut g_kv_k = __malloc(nl * mp * nkv * mhd * 4)
-    mut g_kv_v = __malloc(nl * mp * nkv * mhd * 4)
-
-    // Global weights (NOT loaded here — too large, loaded in alang_load_model)
-}
-
-// === Load global model weights ===
-// Helper: build "model.language_model." prefix string
 fn build_prefix() (r: i64) {
     mut r = __malloc(128)
     __byte_store(r, 0, 109)
@@ -923,7 +723,9 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
         let di: i64 = 0
         mut di = 0
         while di < hd {
-            mut ms = ms + __mem_load_f32(base + di * 4) * __mem_load_f32(base + di * 4)
+            let v1: f32 = 0.0
+            mut v1 = __mem_load_f32(base + di * 4)
+            mut ms = ms + v1 * v1
             mut di = di + 1
         }
         mut ms = ms / hd
@@ -932,7 +734,9 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
         let di2: i64 = 0
         mut di2 = 0
         while di2 < hd {
-            __mem_store_f32(base + di2 * 4, __mem_load_f32(base + di2 * 4) * scale)
+            let v2: f32 = 0.0
+            mut v2 = __mem_load_f32(base + di2 * 4)
+            __mem_store_f32(base + di2 * 4, v2 * scale)
             mut di2 = di2 + 1
         }
         mut hh3 = hh3 + 1
