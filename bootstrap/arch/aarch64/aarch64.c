@@ -246,13 +246,15 @@ static int emit_add_reg(textbuf_t *tb, int rd, int rn, int rm, int sf);
 
 /* SSA to register mapping. Skip X16/X17 (IP0/IP1), X18 (platform reg),
  * and X19 (reserved as global base pointer for self-hosting compiler).
- * %0-%15  → X0-X15
+ * %0-%7   → spilled to stack by prologue (parameters)
+ * %8-%15  → X8-X15
  * %16-%23 → X20-X27 (skip X16, X17, X18, X19) */
 #define AARCH64_MAX_REGS_NEW 24
 static int
 ssa_to_reg(int id)
 {
     if (id < 0) return 31;
+    if (id < 8) return -1;  /* parameters: always spilled */
     if (id < 16) return id;
     if (id < 24) return id + 4;  /* 16→X20, 17→X21, ... 23→X27 */
     return -1;  /* spilled */
@@ -261,7 +263,13 @@ ssa_to_reg(int id)
 static int
 spill_load(int id, int reg)
 {
-    int off = g_spill_off - (id - AARCH64_MAX_REGS) * 8;
+    int off;
+    if (id < 8) {
+        /* Function parameter: stored at dedicated area below spill */
+        off = -2048 - id * 8;
+    } else {
+        off = g_spill_off - (id - AARCH64_MAX_REGS) * 8;
+    }
     if (off >= -256 && off <= 255) {
         /* Small offset: single LDUR instruction */
         uint32_t insn = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | (reg & 31);
@@ -288,7 +296,12 @@ spill_load(int id, int reg)
 static void
 spill_store(int reg, int id)
 {
-    int off = g_spill_off - (id - AARCH64_MAX_REGS) * 8;
+    int off;
+    if (id < 8) {
+        off = -2048 - id * 8;
+    } else {
+        off = g_spill_off - (id - AARCH64_MAX_REGS) * 8;
+    }
     if (off >= -256 && off <= 255) {
         /* Small offset: single STUR instruction */
         uint32_t insn = (0xF8U << 24) | ((off & 0x1FF) << 12) | (29 << 5) | (reg & 31);
@@ -410,10 +423,10 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
                   (max_ssa - AARCH64_MAX_REGS + 1) : 0;
     /* 80 (callee-saved) + 16 (FP/LR gap) + RUNTIME_SCRATCH + 8 (spill base)
      * + n_spill * 8 (spill slots) */
-    /* Spill at -1280, need frame to cover 1280 + n_spill * 8 */
-    int alloc_size = 1280 + n_spill * 8;
-    if (alloc_size < 1280 + 256 * 8) {
-        alloc_size = 1280 + 256 * 8;
+    /* Frame must cover: spill area (-1280) + parameter area (-2048) */
+    int alloc_size = 2048 + 64 + n_spill * 8;
+    if (alloc_size < 2048 + 64 + 256 * 8) {
+        alloc_size = 2048 + 64 + 256 * 8;
     }
     /* Round up to 16-byte alignment */
     alloc_size = (alloc_size + 15) & ~15;
@@ -438,6 +451,23 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
         uint32_t str = (0xF9U << 24) | (((offset / 8) & 0xFFF) << 10) |
                       (31U << 5) | reg;
         emit32(&ctx->tb, str);
+    }
+
+    /* Save function parameters (X0-X7) to dedicated parameter spill area
+     * at [FP, -2048 - j*8] to prevent clobbering. */
+    for (int j = 0; j < nargs && j < 8; j++) {
+        int off = -2048 - j * 8;
+        if (off >= -256 && off <= 255) {
+            /* STUR Xi, [X29, #off] */
+            uint32_t str = (0xF8U << 24) | ((off & 0x1FF) << 12) | (29 << 5) | j;
+            emit32(&ctx->tb, str);
+        } else {
+            /* Use X16 as temp for large offsets */
+            emit_load_imm64(&ctx->tb, 16, off);
+            emit_add_reg(&ctx->tb, 16, 29, 16, 1);
+            uint32_t str = (0xF9U << 24) | (0 << 10) | ((16 & 31) << 5) | j;
+            emit32(&ctx->tb, str);
+        }
     }
 
     return 0;
@@ -1480,7 +1510,17 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         { int __rc = emit_lsr_reg(&ctx->tb, dst, src0, src1, 1); if (rspill) spill_store(dst, rspill); return __rc; }
 
     case IR_OPCODE_NEG:
-        /* neg dst, src0 = sub dst, xzr, src0 */
+        if (is_float_op(inst)) {
+            /* Float negation: FNEG Dd, Ds
+             * Encoding: 0001 1110 0 1 0000 1 0000 10 Rn Rd = 0x1E614000 | (Rn<<5) | Rd */
+            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
+            emit_fmov_dx(&ctx->tb, 0, src0);
+            emit32(&ctx->tb, 0x1E614000U | (0 << 5) | 0);
+            emit_fmov_xd(&ctx->tb, dst, 0);
+            if (rspill) spill_store(dst, rspill);
+            return 0;
+        }
+        /* Integer negation: sub dst, xzr, src0 */
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
         { int __rc = emit_sub_reg(&ctx->tb, dst, 31, src0, 1);  /* sub rd, xzr, src0 */; if (rspill) spill_store(dst, rspill); return __rc; }
 
@@ -2983,11 +3023,17 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
          * may eliminate SSA registers, reducing max_ssa below nargs.
          * Also ensure at least 7 (X0-X7) are saved for functions with
          * local variables used across calls. */
+        /* Parameters (SSA 0-7) are always spilled, so max_ssa
+         * must be at least 8 to allocate spill slots. */
         if (max_ssa < func->nargs - 1) {
             max_ssa = func->nargs - 1;
         }
         if (max_ssa < 15) {
             max_ssa = 15;
+        }
+        /* Ensure n_spill accounts for parameters */
+        if (func->nargs > 0 && func->nargs < 8) {
+            /* Parameters 0..nargs-1 are spilled */
         }
 
         /* Store max_ssa for RET epilogue */

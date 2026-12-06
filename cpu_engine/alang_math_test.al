@@ -14,21 +14,20 @@ fn print_int(n: i64) {
     let buf: i64 = __malloc(32)
     let i: i64 = 30
     __byte_store(buf, 30, 0)
-    if n == 0 {
-        __byte_store(buf, 29, 48)
-        mut i = 28
-    }
     let isneg: i64 = 0
     if n < 0 {
         mut isneg = 1
         mut n = 0 - n
+    }
+    if n == 0 {
+        __byte_store(buf, 29, 48)
+        mut i = 29
     }
     while n > 0 {
         mut i = i - 1
         __byte_store(buf, i, 48 + n % 10)
         mut n = n / 10
     }
-    if i == 30 { mut i = 29 }
     if isneg == 1 {
         mut i = i - 1
         __byte_store(buf, i, 45)
