@@ -206,43 +206,43 @@ fn rmsnorm(x_ptr: i64, w_ptr: i64, out_ptr: i64, n: i64, eps: f32) {
     let ms: f32 = 0.0
     let i: i64 = 0
     while i < n {
-                                let val: f32 = __mem_load_f32(x_ptr + i * 4)
-        mut ms = ms + val * val
+        let v1: f32 = __mem_load_f32(x_ptr + i * 4)
+        mut ms = ms + v1 * v1
         mut i = i + 1
     }
     mut ms = ms / n
-                let scale: f32 = 1.0 / alang_sqrt(ms + eps)
+    let scale: f32 = 1.0 / alang_sqrt(ms + eps)
     mut i = 0
     while i < n {
-                                let val: f32 = __mem_load_f32(x_ptr + i * 4)
-                                let w: f32 = __mem_load_f32(w_ptr + i * 4)
-        __mem_store_f32(out_ptr + i * 4, val * scale * w)
+        let v2: f32 = __mem_load_f32(x_ptr + i * 4)
+        let w: f32 = __mem_load_f32(w_ptr + i * 4)
+        __mem_store_f32(out_ptr + i * 4, v2 * scale * w)
         mut i = i + 1
     }
 }
 
 // Softmax in-place
 fn softmax(x_ptr: i64, n: i64) {
-                let maxval: f32 = __mem_load_f32(x_ptr)
+    let maxval: f32 = __mem_load_f32(x_ptr)
     let i: i64 = 1
     while i < n {
-                                let val: f32 = __mem_load_f32(x_ptr + i * 4)
-        if val > maxval { mut maxval = val }
+        let v1: f32 = __mem_load_f32(x_ptr + i * 4)
+        if v1 > maxval { mut maxval = v1 }
         mut i = i + 1
     }
     let sum: f32 = 0.0
     mut i = 0
     while i < n {
-                                let val: f32 = __mem_load_f32(x_ptr + i * 4)
-                                let ev: f32 = alang_exp(val - maxval)
+        let v2: f32 = __mem_load_f32(x_ptr + i * 4)
+        let ev: f32 = alang_exp(v2 - maxval)
         __mem_store_f32(x_ptr + i * 4, ev)
         mut sum = sum + ev
         mut i = i + 1
     }
     mut i = 0
     while i < n {
-                                let val: f32 = __mem_load_f32(x_ptr + i * 4)
-        __mem_store_f32(x_ptr + i * 4, val / sum)
+        let v3: f32 = __mem_load_f32(x_ptr + i * 4)
+        __mem_store_f32(x_ptr + i * 4, v3 / sum)
         mut i = i + 1
     }
 }
