@@ -128,6 +128,88 @@ fn str_eq(a: i64, b: i64) (r: i64) {
 }
 
 // === Chat ===
+// Build turn tokens in history buffer
+// Returns new gen count
+fn build_turn(hist: i64, gen: i64, tokens: i64, n_tok: i64, mtype: i64) (r: i64) {
+    if mtype == 0 {
+        __mem_store(hist + gen * 8, 105)
+        __mem_store(hist + (gen + 1) * 8, 2364)
+        __mem_store(hist + (gen + 2) * 8, 108)
+        let g: i64 = 0
+        mut g = gen + 3
+        let ti: i64 = 0
+        mut ti = 0
+        while ti < n_tok {
+            let tok: i64 = 0
+            mut tok = __mem_load(tokens + ti * 8)
+            if ti == 0 {
+                if tok != 2 {
+                    __mem_store(hist + g * 8, tok)
+                    mut g = g + 1
+                }
+            } else {
+                __mem_store(hist + g * 8, tok)
+                mut g = g + 1
+            }
+            mut ti = ti + 1
+        }
+        __mem_store(hist + g * 8, 106)
+        __mem_store(hist + (g + 1) * 8, 108)
+        __mem_store(hist + (g + 2) * 8, 105)
+        __mem_store(hist + (g + 3) * 8, 4368)
+        __mem_store(hist + (g + 4) * 8, 108)
+        mut r = g + 5
+    } else {
+        __mem_store(hist + gen * 8, 108)
+        __mem_store(hist + (gen + 1) * 8, 3689)
+        __mem_store(hist + (gen + 2) * 8, 236787)
+        __mem_store(hist + (gen + 3) * 8, 236743)
+        let g: i64 = 0
+        mut g = gen + 4
+        let ti: i64 = 0
+        mut ti = 0
+        while ti < n_tok {
+            __mem_store(hist + g * 8, __mem_load(tokens + ti * 8))
+            mut g = g + 1
+            mut ti = ti + 1
+        }
+        __mem_store(hist + g * 8, 107)
+        __mem_store(hist + (g + 1) * 8, 236776)
+        __mem_store(hist + (g + 2) * 8, 236787)
+        __mem_store(hist + (g + 3) * 8, 236743)
+        mut r = g + 4
+    }
+}
+
+// Generate response and print tokens
+// state_ptr points to [gen, pos] in memory
+fn generate(hist: i64, state_ptr: i64, max_tok: i64, first_tok: i64) (r: i64) {
+    let ng: i64 = 0
+    mut ng = 0
+    let gen: i64 = 0
+    mut gen = __mem_load(state_ptr)
+    let pos: i64 = 0
+    mut pos = __mem_load(state_ptr + 8)
+    let last_tok: i64 = 0
+    mut last_tok = first_tok
+    while ng < max_tok {
+        __mem_store(hist + gen * 8, last_tok)
+        mut gen = gen + 1
+        mut ng = ng + 1
+        __mlx_detokenize(last_tok)
+        if last_tok == 106 {
+            mut ng = max_tok
+        }
+        if ng < max_tok {
+            mut last_tok = alang_forward(last_tok, pos)
+            mut pos = pos + 1
+        }
+    }
+    __mem_store(state_ptr, gen)
+    __mem_store(state_ptr + 8, pos)
+    mut r = ng
+}
+
 fn run_chat(model_path: i64) (r: i64) {
     __mlx_terminal_init()
     let b1: i64 = 0
@@ -140,12 +222,14 @@ fn run_chat(model_path: i64) (r: i64) {
 
     let hist: i64 = 0
     mut hist = __malloc(8 * 4096)
-    let pos: i64 = 0
-    mut pos = 0
-    let gen: i64 = 0
-    mut gen = 0
-    let max_tok: i64 = 200
-    mut max_tok = 200
+    let state_ptr: i64 = 0
+    mut state_ptr = __malloc(16)
+    __mem_store(state_ptr, 0)
+    __mem_store(state_ptr + 8, 0)
+    // Forward BOS token at position 0
+    let bos: i64 = 0
+    mut bos = alang_forward(2, 0)
+    __mem_store(state_ptr + 8, 1)
     let inp: i64 = 0
     mut inp = __malloc(4096)
     let you: i64 = 0
@@ -156,12 +240,12 @@ fn run_chat(model_path: i64) (r: i64) {
     mut q_str = __cpu_str_quit()
     let e_str: i64 = 0
     mut e_str = __cpu_str_exit()
-    let c_str: i64 = 0
-    mut c_str = __cpu_str_clear()
-    let mtype: i64 = 0
-    mut mtype = __mlx_get_model_type()
     let bye: i64 = 0
     mut bye = __cpu_str_bye()
+    let mtype: i64 = 0
+    mut mtype = __mlx_get_model_type()
+    let nl: i64 = 0
+    mut nl = __cpu_str_nl()
 
     let running: i64 = 0
     mut running = 1
@@ -181,129 +265,48 @@ fn run_chat(model_path: i64) (r: i64) {
             print_str(bye)
             mut running = 0
         }
-        if running == 0 {
-        } else {
-        if str_eq(inp, c_str) == 1 {
-            __mlx_reset_context()
-            mut pos = 0
-            mut gen = 0
-        }
+        if running == 1 {
+            // Tokenize
+            let tok_n_ptr: i64 = 0
+            mut tok_n_ptr = __malloc(8)
+            let tokens: i64 = 0
+            mut tokens = __mlx_tokenize(inp, tok_n_ptr)
+            let n_tok: i64 = 0
+            mut n_tok = __mem_load(tok_n_ptr)
 
-        // Tokenize
-        let tok_n_ptr: i64 = 0
-        mut tok_n_ptr = __malloc(8)
-        let tokens: i64 = 0
-        mut tokens = __mlx_tokenize(inp, tok_n_ptr)
-        let n_tok: i64 = 0
-        mut n_tok = __mem_load(tok_n_ptr)
+            // Build turn tokens
+            let g0: i64 = 0
+            mut g0 = __mem_load(state_ptr)
+            mut g0 = build_turn(hist, g0, tokens, n_tok, mtype)
+            __mem_store(state_ptr, g0)
 
-        // Add turn tokens - E2B format: 105(user_turn) 2364(user) 108(newline)
-        // <user_tokens> 106(end_turn) 108(newline) 105(model_turn) 4368(model) 108(newline)
-        // E4B format: 108 Q A: <tokens> 107 A:
-        if mtype == 0 {
-            // User turn start
-            __mem_store(hist + gen * 8, 105)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 2364)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 108)
-            mut gen = gen + 1
-            // User tokens (skip BOS=2)
-            let ti: i64 = 0
-            mut ti = 0
-            while ti < n_tok {
+            // Process prompt tokens
+            let p0: i64 = 0
+            mut p0 = __mem_load(state_ptr + 8)
+            let g1: i64 = 0
+            mut g1 = __mem_load(state_ptr)
+            let pi: i64 = 0
+            mut pi = p0
+            let first_tok: i64 = 0
+            mut first_tok = 0
+            while pi < g1 {
                 let tok: i64 = 0
-                mut tok = __mem_load(tokens + ti * 8)
-                if ti == 0 {
-                    if tok != 2 {
-                        __mem_store(hist + gen * 8, tok)
-                        mut gen = gen + 1
-                    }
-                } else {
-                    __mem_store(hist + gen * 8, tok)
-                    mut gen = gen + 1
-                }
-                mut ti = ti + 1
+                mut tok = __mem_load(hist + pi * 8)
+                mut first_tok = alang_forward(tok, pi)
+                mut pi = pi + 1
             }
-            // End user turn, start model turn
-            __mem_store(hist + gen * 8, 106)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 108)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 105)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 4368)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 108)
-            mut gen = gen + 1
-        } else {
-            // E4B: Q: <tokens> A:
-            __mem_store(hist + gen * 8, 108)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 3689)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 236787)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 236743)
-            mut gen = gen + 1
-            let ti: i64 = 0
-            mut ti = 0
-            while ti < n_tok {
-                __mem_store(hist + gen * 8, __mem_load(tokens + ti * 8))
-                mut gen = gen + 1
-                mut ti = ti + 1
-            }
-            __mem_store(hist + gen * 8, 107)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 236776)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 236787)
-            mut gen = gen + 1
-            __mem_store(hist + gen * 8, 236743)
-            mut gen = gen + 1
-        }
+            __mem_store(state_ptr + 8, g1)
 
-        // Process prompt tokens (forward all including turn-end token)
-        let pi: i64 = 0
-        mut pi = pos
-        while pi < gen {
-            let tok: i64 = 0
-            mut tok = __mem_load(hist + pi * 8)
-            let lt: i64 = 0
-            mut lt = alang_forward(tok, pi)
-            mut pi = pi + 1
-        }
-        mut pos = gen
-
-        // Generate response
-        print_str(gem)
-        
-        let st: i64 = 0
-        mut st = __mlx_get_time_ms()
-        let ng: i64 = 0
-        mut ng = 0
-        let last_tok: i64 = 0
-        mut last_tok = __mem_load(hist + (gen - 1) * 8)
-        while ng < max_tok {
-            mut last_tok = alang_forward(last_tok, pos)
-            __mem_store(hist + gen * 8, last_tok)
-            mut gen = gen + 1
-            mut pos = pos + 1
-            mut ng = ng + 1
-            __mlx_detokenize(last_tok)
-            // Check end-of-turn (106 = end_turn for E2B)
-            if last_tok == 106 {
-                mut ng = max_tok
-            }
-        }
-        let et: i64 = 0
-        mut et = __mlx_get_time_ms()
-        
-        print_stats(ng, et - st)
-        let nl: i64 = 0
-        mut nl = __cpu_str_nl()
-        print_str(nl)
-        }
+            // Generate response
+            print_str(gem)
+            let st: i64 = 0
+            mut st = __mlx_get_time_ms()
+            let ng: i64 = 0
+            mut ng = generate(hist, state_ptr, 200, first_tok)
+            let et: i64 = 0
+            mut et = __mlx_get_time_ms()
+            print_stats(ng, et - st)
+            print_str(nl)
         }
     }
     mut r = 0
