@@ -19,7 +19,7 @@ fn sys_open(path: i64, flags: i64) (r: i64) {
     mut r = __syscall(5, path, flags, 0)
 }
 fn sys_read(fd: i64, buf: i64, count: i64) (r: i64) {
-    mut r = __syscall(4, fd, buf, count)
+    mut r = __syscall(3, fd, buf, count)
 }
 fn sys_lseek(fd: i64, offset: i64, whence: i64) (r: i64) {
     mut r = __syscall(199, fd, offset, whence)

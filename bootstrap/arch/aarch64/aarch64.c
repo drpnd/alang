@@ -346,7 +346,7 @@ static int emit_bl(textbuf_t *tb, int32_t offset);
 static void
 emit_caller_save(asm_ctx_t *ctx)
 {
-    int max_cs = ctx->max_ssa < 16 ? ctx->max_ssa : 16;
+    int max_cs = ctx->max_ssa < 15 ? ctx->max_ssa : 15;
     int n_cs = max_cs + 1;
     if (n_cs % 2 != 0) n_cs++;
     /* Save caller-saved registers using FP-relative addressing.
@@ -375,7 +375,7 @@ emit_caller_save(asm_ctx_t *ctx)
 static void
 emit_caller_restore(asm_ctx_t *ctx)
 {
-    int max_cs = ctx->max_ssa < 16 ? ctx->max_ssa : 16;
+    int max_cs = ctx->max_ssa < 15 ? ctx->max_ssa : 15;
     int n_cs = max_cs + 1;
     if (n_cs % 2 != 0) n_cs++;
     for (int i = 0; i <= max_cs; i++) {
@@ -1869,7 +1869,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
             /* Save caller-saved registers using FP-relative addressing.
              * This avoids overlapping with spill slots on the stack. */
-            int max_cs = ctx->max_ssa < 16 ? ctx->max_ssa : 16;
+            int max_cs = ctx->max_ssa < 15 ? ctx->max_ssa : 15;
             int n_cs = max_cs + 1;
             if (n_cs % 2 != 0) n_cs++;
             int save_size = 0;  /* No dynamic stack allocation needed */
@@ -2198,7 +2198,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         }
 
         /* Calculate save size (same as emit_caller_save) */
-        int max_cs = ctx->max_ssa < 16 ? ctx->max_ssa : 16;
+        int max_cs = ctx->max_ssa < 15 ? ctx->max_ssa : 15;
         int n_cs = max_cs + 1;
         if (n_cs % 2 != 0) n_cs++;
         int save_size = 0;
@@ -2612,15 +2612,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_STORE32: {
         /* Store f64 as f32 (4 bytes).
+         * IMPORTANT: Load value into FP register FIRST, then load address,
+         * to avoid X16 clobbering when both operands are spilled.
          * FMOV D8, X[val]  — move int reg to FP reg (f64)
          * FCVT S8, D8      — narrow f64 → f32
-         * STR W8, [Xaddr]  — store 32-bit FP value as integer
-         *
-         * FMOV Dd, Xn: 0x9E670000 | (Xn<<5) | Dd
-         * FCVT Sd, Dn: 0x1E624000 | (Dn<<5) | Sd
-         * STR Wt, [Xn]: 0xB9000000 | (Xn<<5) | Wt
+         * Then load addr (may use X16 for spill_load)
+         * STR S8, [Xaddr]  — store 32-bit FP value
          */
-        int addr_reg = operand_reg(&inst->operands[0]);
+        /* Load value first into D8 */
         int val_reg;
         if (inst->operands[1].type == IR_OPERAND_IMM && !is_float_imm(&inst->operands[1])) {
             int ok; int64_t v = operand_imm(&inst->operands[1], &ok);
@@ -2632,8 +2631,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         emit32(&ctx->tb, 0x9E670000U | ((val_reg & 31) << 5) | 8);
         /* FCVT S8, D8 — narrow f64 to f32 */
         emit32(&ctx->tb, 0x1E624000U | (8 << 5) | 8);
-        /* STR S8, [Xaddr] — store 32-bit FP value
-         * Encoding: 00 111 0 01 00 imm12 Rn Rt = 0xBD000000 | (Rn<<5) | Rt */
+        /* Now load address (may use X16 for spill_load, won't affect D8) */
+        int addr_reg = operand_reg(&inst->operands[0]);
+        /* STR S8, [Xaddr] */
         emit32(&ctx->tb, 0xBD000000U | ((addr_reg & 31) << 5) | 8);
         return 0;
     }
@@ -2680,13 +2680,13 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         } else {
             base_reg = operand_reg(&inst->operands[0]);
         }
-        /* LDRH W8, [Xbase] — load 16 bits, zero-extended */
-        emit32(&ctx->tb, 0x79400000U | ((base_reg & 31) << 5) | 8);
-        /* LSL W8, W8, #16 — shift left to form f32 bit pattern
-         * UBFM W8, W8, #16, #15 (equivalent to LSL W8, W8, #16) */
-        emit32(&ctx->tb, 0x53103D08U);
-        /* FMOV S8, W8 — move to FP register (now valid f32) */
-        emit32(&ctx->tb, 0x1E270000U | (8 << 5) | 8);
+        /* Use X9/W9 as scratch (not X8 which may hold an SSA value)
+         * LDRH W9, [Xbase] — load 16 bits, zero-extended */
+        emit32(&ctx->tb, 0x79400000U | ((base_reg & 31) << 5) | 9);
+        /* LSL W9, W9, #16 — shift left to form f32 bit pattern */
+        emit32(&ctx->tb, 0x53103D09U);
+        /* FMOV S8, W9 — move to FP register (now valid f32) */
+        emit32(&ctx->tb, 0x1E270000U | (9 << 5) | 8);
         /* FCVT D8, S8 — widen f32 to f64 */
         emit32(&ctx->tb, 0x1E22C000U | (8 << 5) | 8);
         /* FMOV X[dst], D8 — move f64 bit pattern to integer register */

@@ -30,6 +30,8 @@ let g_ple_offset: i64 = 0
 
 // === Pre-loaded weights ===
 let g_embed_tokens: i64 = 0
+let g_embed_offset: i64 = 0  // file offset of embed_tokens tensor
+let g_lm_head_offset: i64 = 0  // file offset of lm_head tensor
 let g_ple_proj: i64 = 0
 let g_ple_norm: i64 = 0
 let g_norm: i64 = 0
@@ -181,10 +183,27 @@ fn st_load_scalar(name: i64) (r: f32) {
 fn st_load_weight(name: i64, dst: i64, count: i64) {
     let offset: i64 = 0
     mut offset = st_find_tensor(g_st_header, name, g_st_data_offset)
+    let dbg3: i64 = 0
+    mut dbg3 = __malloc(4)
+    __byte_store(dbg3, 0, 87)  // W
+    __byte_store(dbg3, 1, 0)
+    print_str(dbg3)
+    print_int(offset)
+    print_nl()
     if offset < 0 {
+        __byte_store(dbg3, 0, 45)  // -
+        print_str(dbg3)
+        print_nl()
         return
     }
+    __byte_store(dbg3, 0, 76)  // L
+    print_str(dbg3)
+    print_int(count)
+    print_nl()
     st_load_bf16_to_f32(g_st_fp, offset, count, dst)
+    __byte_store(dbg3, 0, 68)  // D
+    print_str(dbg3)
+    print_nl()
 }
 
 // === Get head_dim for a layer ===
@@ -367,10 +386,7 @@ fn load_ple_offset() {
 }
 
 fn load_embeddings() {
-    let h: i64 = 0
-    mut h = g_hidden
-    let vs: i64 = 0
-    mut vs = g_vocab_size
+    // Find tensor offset for on-demand row loading
     let name: i64 = 0
     mut name = __malloc(64)
     // "model.language_model.embed_tokens.weight"
@@ -380,25 +396,21 @@ fn load_embeddings() {
     __mem_store(name + 24, 7954882443257799781)
     __mem_store(name + 32, 8388068008349085299)
     __mem_store(name + 40, 0)
-    let esize: i64 = 0
-    mut esize = vs * h * 4
-    mut g_embed_tokens = __malloc(esize)
+    mut g_embed_offset = st_find_tensor(g_st_header, name, g_st_data_offset)
+    // lm_head shares weights with embed_tokens in Gemma
+    mut g_lm_head_offset = g_embed_offset
+    // Allocate a single-row buffer for embedding loading
+    let h: i64 = 0
+    mut h = g_hidden
+    mut g_embed_tokens = __malloc(h * 4)
     let d2: i64 = 0
     mut d2 = __malloc(4)
     __byte_store(d2, 0, 83)
     __byte_store(d2, 1, 0)
     print_str(d2)
-    print_int(g_embed_tokens)
+    print_int(g_embed_offset)
     print_nl()
-    if g_embed_tokens == 0 {
-        return
-    }
-    st_load_weight(name, g_embed_tokens, vs * h)
-    __byte_store(d2, 0, 68)
-    print_str(d2)
-    print_int(g_embed_tokens)
-    print_nl()
-    mut g_lm_head = g_embed_tokens
+    mut g_lm_head = 1  // mark as initialized
 }
 
 fn load_ple_proj() {
@@ -408,6 +420,12 @@ fn load_ple_proj() {
     mut nl = g_num_layers
     let pd: i64 = 0
     mut pd = g_ple_dim
+    let dbg2: i64 = 0
+    mut dbg2 = __malloc(4)
+    __byte_store(dbg2, 0, 80)  // P
+    __byte_store(dbg2, 1, 0)
+    print_str(dbg2)
+    print_nl()
     let name: i64 = 0
     mut name = __malloc(64)
     // "model.language_model.per_layer_model_projection.weight"
@@ -1014,34 +1032,26 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
     __byte_store(dbg, 0, 70)  // F
     __byte_store(dbg, 1, 0)
 
-    // Load embedding
+    // Load embedding (on-demand row loading)
     __byte_store(dbg, 0, 69)  // E
     print_str(dbg)
     print_nl()
-    // Check g_embed_tokens
-    if g_embed_tokens == 0 {
+    if g_embed_offset < 0 {
         __byte_store(dbg, 0, 48)  // 0
         print_str(dbg)
         print_nl()
         mut r = 0
         return
     }
-    __byte_store(dbg, 0, 49)  // 1 (non-zero)
-    print_str(dbg)
-    print_nl()
-    let embed_base: i64 = 0
-    mut embed_base = token_id * h * 4
+    // Load single row: token_id * h bf16 values -> f32
+    st_load_bf16_row(g_st_fp, g_embed_offset, token_id, h, g_x)
+    // Scale embedding
     let i: i64 = 0
     mut i = 0
     while i < h {
         let val: f32 = 0.0
-        mut val = __mem_load_f32(g_embed_tokens + embed_base + i * 4)
-        __mem_store_f32(g_x + i * 4, val)
-        if i == 0 {
-            __byte_store(dbg, 0, 48)  // 0
-            print_str(dbg)
-            print_nl()
-        }
+        mut val = __mem_load_f32(g_x + i * 4)
+        __mem_store_f32(g_x + i * 4, val * g_embed_scale)
         mut i = i + 1
     }
     __byte_store(dbg, 0, 69)  // E (done)
@@ -1089,7 +1099,27 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
     __byte_store(dbg, 0, 72)  // H (lm head)
     print_str(dbg)
     print_nl()
-    matmul_transpose_b(g_normed, g_lm_head, g_logits, 1, h, vs)
+    // Compute logits via on-demand dot products with lm_head rows
+    // lm_head shares weights with embed_tokens, load from file
+    let vi: i64 = 0
+    mut vi = 0
+    let lm_row: i64 = 0
+    mut lm_row = __malloc(h * 4)
+    while vi < vs {
+        // Load row vi of lm_head from file
+        st_load_bf16_row(g_st_fp, g_lm_head_offset, vi, h, lm_row)
+        // Compute dot product: logit = sum(normed[i] * lm_row[i])
+        let dot: f32 = 0.0
+        mut dot = 0.0
+        let di: i64 = 0
+        mut di = 0
+        while di < h {
+            mut dot = dot + __mem_load_f32(g_normed + di * 4) * __mem_load_f32(lm_row + di * 4)
+            mut di = di + 1
+        }
+        __mem_store_f32(g_logits + vi * 4, dot)
+        mut vi = vi + 1
+    }
 
     // Logit softcapping
     __byte_store(dbg, 0, 83)  // S
