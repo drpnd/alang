@@ -203,27 +203,43 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
 fn st_load_bf16_to_f32(fp: i64, offset: i64, count: i64, dst: i64) {
     // Seek to the offset
     __fseek(fp, offset, 0)
-    // Read bf16 data (2 bytes each)
+    // Load in chunks to avoid huge memory allocation
+    let chunk_size: i64 = 65536
     let buf: i64 = 0
-    mut buf = __malloc(count * 2)
-    let total: i64 = 0
-    mut total = 0
-    while total < count * 2 {
-        let n: i64 = 0
-        mut n = __fread(buf + total, 1, count * 2 - total, fp)
-        if n <= 0 {
-            // Error
+    mut buf = __malloc(chunk_size * 2)
+    let loaded: i64 = 0
+    mut loaded = 0
+    while loaded < count {
+        let remaining: i64 = 0
+        mut remaining = count - loaded
+        let this_chunk: i64 = 0
+        mut this_chunk = chunk_size
+        if remaining < this_chunk {
+            mut this_chunk = remaining
         }
-        mut total = total + n
-    }
-    // Convert bf16 to f32
-    let i: i64 = 0
-    mut i = 0
-    while i < count {
-        let val: f32 = 0.0
-        mut val = __mem_load_bf16(buf + i * 2)
-        __mem_store_f32(dst + i * 4, val)
-        mut i = i + 1
+        // Read bf16 data for this chunk
+        let total: i64 = 0
+        mut total = 0
+        let target: i64 = 0
+        mut target = this_chunk * 2
+        while total < target {
+            let n: i64 = 0
+            mut n = __fread(buf + total, 1, target - total, fp)
+            if n <= 0 {
+                mut total = target
+            }
+            mut total = total + n
+        }
+        // Convert bf16 to f32
+        let i: i64 = 0
+        mut i = 0
+        while i < this_chunk {
+            let val: f32 = 0.0
+            mut val = __mem_load_bf16(buf + i * 2)
+            __mem_store_f32(dst + (loaded + i) * 4, val)
+            mut i = i + 1
+        }
+        mut loaded = loaded + this_chunk
     }
 }
 

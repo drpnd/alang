@@ -181,6 +181,20 @@ fn st_load_scalar(name: i64) (r: f32) {
 fn st_load_weight(name: i64, dst: i64, count: i64) {
     let offset: i64 = 0
     mut offset = st_find_tensor(g_st_header, name, g_st_data_offset)
+    // Debug: print tensor name and offset
+    let dbg: i64 = 0
+    mut dbg = __malloc(4)
+    __byte_store(dbg, 0, 87)  // W
+    __byte_store(dbg, 1, 0)
+    print_str(dbg)
+    print_str(name)
+    let sp: i64 = 0
+    mut sp = __malloc(2)
+    __byte_store(sp, 0, 61)  // =
+    __byte_store(sp, 1, 0)
+    print_str(sp)
+    print_int(offset)
+    print_nl()
     if offset < 0 {
         return
     }
@@ -309,6 +323,153 @@ fn alang_init() {
 }
 
 // === Load global model weights ===
+// Helper: build "model.language_model." prefix string
+fn build_prefix() (r: i64) {
+    mut r = __malloc(128)
+    __byte_store(r, 0, 109)
+    __byte_store(r, 1, 111)
+    __byte_store(r, 2, 100)
+    __byte_store(r, 3, 101)
+    __byte_store(r, 4, 108)
+    __byte_store(r, 5, 46)
+    __byte_store(r, 6, 108)
+    __byte_store(r, 7, 97)
+    __byte_store(r, 8, 110)
+    __byte_store(r, 9, 103)
+    __byte_store(r, 10, 117)
+    __byte_store(r, 11, 97)
+    __byte_store(r, 12, 103)
+    __byte_store(r, 13, 101)
+    __byte_store(r, 14, 95)
+    __byte_store(r, 15, 109)
+    __byte_store(r, 16, 111)
+    __byte_store(r, 17, 100)
+    __byte_store(r, 18, 101)
+    __byte_store(r, 19, 108)
+    __byte_store(r, 20, 46)
+    __byte_store(r, 21, 0)
+}
+
+// Helper: append string fragment to buffer
+fn append_str(buf: i64, s0: i64, s1: i64, s2: i64, s3: i64, s4: i64, s5: i64, s6: i64, s7: i64) {
+    let dlen: i64 = 0
+    mut dlen = strlen(buf)
+    if s0 != 0 { __byte_store(buf, dlen, s0) ; mut dlen = dlen + 1 }
+    if s1 != 0 { __byte_store(buf, dlen, s1) ; mut dlen = dlen + 1 }
+    if s2 != 0 { __byte_store(buf, dlen, s2) ; mut dlen = dlen + 1 }
+    if s3 != 0 { __byte_store(buf, dlen, s3) ; mut dlen = dlen + 1 }
+    if s4 != 0 { __byte_store(buf, dlen, s4) ; mut dlen = dlen + 1 }
+    if s5 != 0 { __byte_store(buf, dlen, s5) ; mut dlen = dlen + 1 }
+    if s6 != 0 { __byte_store(buf, dlen, s6) ; mut dlen = dlen + 1 }
+    if s7 != 0 { __byte_store(buf, dlen, s7) ; mut dlen = dlen + 1 }
+    __byte_store(buf, dlen, 0)
+}
+
+// Load PLE embedding offset
+fn load_ple_offset() {
+    let name: i64 = 0
+    mut name = build_prefix()
+    append_str(name, 101, 109, 98, 101, 100, 95, 116, 0)
+    append_str(name, 111, 107, 101, 110, 115, 95, 112, 0)
+    append_str(name, 101, 114, 95, 108, 97, 121, 101, 0)
+    append_str(name, 114, 46, 119, 101, 105, 103, 104, 0)
+    append_str(name, 116, 0, 0, 0, 0, 0, 0, 0)
+    mut g_ple_offset = st_find_tensor(g_st_header, name, g_st_data_offset)
+}
+
+// Load embed_tokens and compute lm_head
+fn load_embeddings() {
+    let h: i64 = 0
+    mut h = g_hidden
+    let vs: i64 = 0
+    mut vs = g_vocab_size
+    let name: i64 = 0
+    mut name = build_prefix()
+    append_str(name, 101, 109, 98, 101, 100, 95, 116, 0)
+    append_str(name, 111, 107, 101, 110, 115, 46, 119, 0)
+    append_str(name, 101, 105, 103, 104, 116, 0, 0, 0)
+    let esize: i64 = 0
+    mut esize = vs * h * 4
+    mut g_embed_tokens = __malloc(esize)
+    let dbg: i64 = 0
+    mut dbg = __malloc(4)
+    __byte_store(dbg, 0, 69)  // E
+    __byte_store(dbg, 1, 0)
+    print_str(dbg)
+    print_int(g_embed_tokens)
+    print_nl()
+    if g_embed_tokens == 0 {
+        return
+    }
+    st_load_weight(name, g_embed_tokens, vs * h)
+    // Scale embeddings
+    let i: i64 = 0
+    mut i = 0
+    while i < vs * h {
+        let val: f32 = 0.0
+        mut val = __mem_load_f32(g_embed_tokens + i * 4)
+        mut val = val * g_embed_scale
+        __mem_store_f32(g_embed_tokens + i * 4, val)
+        mut i = i + 1
+    }
+    // lm_head = embed_tokens / embed_scale
+    mut g_lm_head = __malloc(vs * h * 4)
+    mut i = 0
+    while i < vs * h {
+        let val: f32 = 0.0
+        mut val = __mem_load_f32(g_embed_tokens + i * 4)
+        mut val = val / g_embed_scale
+        __mem_store_f32(g_lm_head + i * 4, val)
+        mut i = i + 1
+    }
+}
+
+// Load ple_proj
+fn load_ple_proj() {
+    let h: i64 = 0
+    mut h = g_hidden
+    let nl: i64 = 0
+    mut nl = g_num_layers
+    let pd: i64 = 0
+    mut pd = g_ple_dim
+    let name: i64 = 0
+    mut name = build_prefix()
+    append_str(name, 112, 101, 114, 95, 108, 97, 121, 0)
+    append_str(name, 101, 114, 95, 109, 111, 100, 101, 0)
+    append_str(name, 108, 95, 112, 114, 111, 106, 101, 0)
+    append_str(name, 99, 116, 105, 111, 110, 46, 119, 0)
+    append_str(name, 101, 105, 103, 104, 116, 0, 0, 0)
+    mut g_ple_proj = __malloc(nl * pd * h * 4)
+    st_load_weight(name, g_ple_proj, nl * pd * h)
+}
+
+// Load ple_norm
+fn load_ple_norm() {
+    let pd: i64 = 0
+    mut pd = g_ple_dim
+    let name: i64 = 0
+    mut name = build_prefix()
+    append_str(name, 112, 101, 114, 95, 108, 97, 121, 0)
+    append_str(name, 101, 114, 95, 112, 114, 111, 106, 0)
+    append_str(name, 101, 99, 116, 105, 111, 110, 95, 0)
+    append_str(name, 110, 111, 114, 109, 46, 119, 101, 0)
+    append_str(name, 105, 103, 104, 116, 0, 0, 0)
+    mut g_ple_norm = __malloc(pd * 4)
+    st_load_weight(name, g_ple_norm, pd)
+}
+
+// Load final norm
+fn load_norm() {
+    let h: i64 = 0
+    mut h = g_hidden
+    let name: i64 = 0
+    mut name = build_prefix()
+    append_str(name, 110, 111, 114, 109, 46, 119, 101, 0)
+    append_str(name, 105, 103, 104, 116, 0, 0, 0)
+    mut g_norm = __malloc(h * 4)
+    st_load_weight(name, g_norm, h)
+}
+
 fn alang_load_model(path: i64) {
     let st_info: i64 = 0
     mut st_info = __malloc(16)
@@ -318,6 +479,39 @@ fn alang_load_model(path: i64) {
     }
     mut g_st_data_offset = __mem_load(st_info)
     mut g_st_fp = __mem_load(st_info + 8)
+    // Debug: st_open OK
+    let dp: i64 = 0
+    mut dp = __malloc(4)
+    __byte_store(dp, 0, 83)  // S
+    __byte_store(dp, 1, 0)
+    print_str(dp)
+    print_nl()
+    // Load weights using small helper functions
+    load_ple_offset()
+    // Debug: P
+    let dp: i64 = 0
+    mut dp = __malloc(4)
+    __byte_store(dp, 0, 80)
+    __byte_store(dp, 1, 0)
+    print_str(dp)
+    print_int(g_ple_offset)
+    print_nl()
+    load_embeddings()
+    __byte_store(dp, 0, 69)
+    print_str(dp)
+    print_nl()
+    load_ple_proj()
+    __byte_store(dp, 0, 82)
+    print_str(dp)
+    print_nl()
+    load_ple_norm()
+    __byte_store(dp, 0, 78)
+    print_str(dp)
+    print_nl()
+    load_norm()
+    __byte_store(dp, 0, 70)
+    print_str(dp)
+    print_nl()
 }
 
 fn alang_load_layer_weights(idx: i64) {
