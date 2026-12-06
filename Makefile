@@ -25,3 +25,22 @@ x86-mac-test: bootstrap
 
 .PHONY: all test clean bootstrap x86-mac-test
 
+
+# Pure alang tests
+ALANG_TEST_BUILD = bootstrap/minica_test_build
+
+test_alang: bootstrap
+	@echo "=== Math unit tests ==="
+	cat cpu_engine/alang_math.al cpu_engine/alang_math_test.al > /tmp/math_test_combined.al
+	./$(ALANG_TEST_BUILD) /tmp/math_test_combined.al /tmp/math_test.o --aarch64 --mach-o 2>&1 | tail -1
+	clang -O2 -o /tmp/math_test /tmp/math_test.o -isysroot "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" -lm
+	/tmp/math_test
+	@echo "=== Math tests done ==="
+
+test_pure_alang: bootstrap
+	@echo "=== Pure alang inference test ==="
+	bash cpu_engine/build_pure_alang.sh 2>&1 | tail -3
+	@echo "=== Build done ==="
+
+test_all: test test_alang
+	@echo "=== All tests passed ==="
