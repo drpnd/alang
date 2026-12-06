@@ -3097,8 +3097,12 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
     }
 
     /* Emit global variable data into data section */
+    fprintf(stderr, "GLOBAL_EMIT: nglobals=%zu data_size_before=%zu\n",
+            obj->nglobals, code->data.size);
     for (size_t i = 0; i < obj->nglobals; i++) {
         size_t gpos = code->data.size;
+        fprintf(stderr, "  global[%zu] name=%s gpos=%zu\n",
+                i, obj->globals[i].name, gpos);
         int64_t val = obj->globals[i].init_val;
         uint8_t *p = (uint8_t*)&val;
         for (int b = 0; b < 8; b++) {

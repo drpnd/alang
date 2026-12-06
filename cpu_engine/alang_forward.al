@@ -380,7 +380,20 @@ fn load_embeddings() {
     if g_embed_tokens == 0 {
         return
     }
+    // Debug: verify store
+    let dbg2: i64 = 0
+    mut dbg2 = __malloc(4)
+    __byte_store(dbg2, 0, 83)  // S
+    __byte_store(dbg2, 1, 0)
+    print_str(dbg2)
+    print_int(g_embed_tokens)
+    print_nl()
     st_load_weight(name, g_embed_tokens, vs * h)
+    // Debug: verify after load
+    __byte_store(dbg2, 0, 68)  // D
+    print_str(dbg2)
+    print_int(g_embed_tokens)
+    print_nl()
     // Skip scaling for now - use raw embeddings
     // lm_head = embed_tokens (tied weights, skip division for now)
     mut g_lm_head = g_embed_tokens
@@ -998,14 +1011,39 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
     print_nl()
     let embed_base: i64 = 0
     mut embed_base = token_id * h * 4
+    // Debug: print embed_tokens address
+    __byte_store(dbg, 0, 71)  // G
+    print_str(dbg)
+    print_int(g_embed_tokens)
+    let sp: i64 = 0
+    mut sp = __malloc(2)
+    __byte_store(sp, 0, 32)
+    __byte_store(sp, 1, 0)
+    print_str(sp)
+    __byte_store(dbg, 0, 66)  // B
+    print_str(dbg)
+    print_int(embed_base)
+    print_str(sp)
+    __byte_store(dbg, 0, 65)  // A
+    print_str(dbg)
+    print_int(g_embed_tokens + embed_base)
+    print_nl()
     let i: i64 = 0
     mut i = 0
     while i < h {
         let val: f32 = 0.0
         mut val = __mem_load_f32(g_embed_tokens + embed_base + i * 4)
         __mem_store_f32(g_x + i * 4, val)
+        if i == 0 {
+            __byte_store(dbg, 0, 48)  // 0
+            print_str(dbg)
+            print_nl()
+        }
         mut i = i + 1
     }
+    __byte_store(dbg, 0, 69)  // E (done)
+    print_str(dbg)
+    print_nl()
 
     // PLE
     __byte_store(dbg, 0, 80)  // P
