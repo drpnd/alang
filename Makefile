@@ -44,3 +44,18 @@ test_pure_alang: bootstrap
 
 test_all: test test_alang
 	@echo "=== All tests passed ==="
+
+# End-to-end test: build and run pure alang inference
+test_e2e: test_alang test_pure_alang
+	@echo "=== End-to-end test ==="
+	@if [ -z "$(MODEL_PATH)" ]; then \
+		echo "SKIP: Set MODEL_PATH to run e2e test (e.g. make test_e2e MODEL_PATH=/path/to/model.safetensors)"; \
+	else \
+		echo "Running inference with model: $(MODEL_PATH)"; \
+		timeout 120 /tmp/gemma_pure_alang "$(MODEL_PATH)" 2>&1; \
+		echo "=== E2E test done ==="; \
+	fi
+
+# Full test suite
+test_full: test test_alang test_pure_alang
+	@echo "=== Full test suite passed ==="
