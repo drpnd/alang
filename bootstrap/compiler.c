@@ -2563,6 +2563,44 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return _ssa(c, IR_REG_NONE);
         }
 
+        /* Builtin: __fseek(fp, offset, whence) — seek in file */
+        if (call->callee && strcmp(call->callee, "__fseek") == 0) {
+            ir_operand_t ops[4];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 3) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("fseek");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+
+        /* Builtin: __ftell(fp) — get file position */
+        if (call->callee && strcmp(call->callee, "__ftell") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 1) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("ftell");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+
         /* Builtin: __fread(buf, size, count, fp) — read from file */
         if (call->callee && strcmp(call->callee, "__fread") == 0) {
             ir_operand_t ops[5];

@@ -1709,6 +1709,22 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             if (src0 != 0) {
                 emit_orr_reg(&ctx->tb, 0, 31, src0, 1);
             }
+            /* If returning a float, also move X0 -> D0 for C ABI compatibility.
+             * Check the operand type (register type or float immediate). */
+            int ret_is_float = 0;
+            if (inst->operands[0].type == IR_OPERAND_REG) {
+                if (inst->operands[0].u.reg.type == IR_REG_F32 ||
+                    inst->operands[0].u.reg.type == IR_REG_F64) {
+                    ret_is_float = 1;
+                }
+            } else if (inst->operands[0].type == IR_OPERAND_IMM) {
+                if (is_float_imm(&inst->operands[0])) {
+                    ret_is_float = 1;
+                }
+            }
+            if (ret_is_float) {
+                emit_fmov_dx(&ctx->tb, 0, 0);  /* D0 = X0 */
+            }
         }
         /* emit_epilogue does "mov sp, x29" which restores SP past all
          * stack allocations, so no manual spill dealloc needed. */
@@ -1910,9 +1926,18 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     emit32(&ctx->tb, adr);
                     str_patch_add(ctx, off, sid);
                 } else if (arg->type == IR_OPERAND_IMM) {
-                    int ok;
-                    int64_t val = operand_imm(arg, &ok);
-                    if (ok) emit_load_imm64(&ctx->tb, arg_regs[i], val);
+                    if (is_float_imm(arg)) {
+                        /* Float constant: load raw IEEE 754 bits */
+                        int fok;
+                        double fval = operand_float_imm(arg, &fok);
+                        if (fok) {
+                            emit_load_imm_double(&ctx->tb, arg_regs[i], fval);
+                        }
+                    } else {
+                        int ok;
+                        int64_t val = operand_imm(arg, &ok);
+                        if (ok) emit_load_imm64(&ctx->tb, arg_regs[i], val);
+                    }
                 } else if (arg->type == IR_OPERAND_REG) {
                     int id = ssa_id(arg->u.reg.id);
                     int src_reg = ssa_to_reg(id);
@@ -1928,6 +1953,29 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                             emit_orr_reg(&ctx->tb, arg_regs[i], 31, src_reg, 1);
                         }
                     }
+                }
+            }
+
+            /* Move float arguments to D registers for C ABI compatibility.
+             * C library functions (sqrtf, expf, etc.) expect float args in D0-D7.
+             * User-defined alang functions read from X0-X7 (float bits stored as int).
+             * We move to both X and D registers to support both. */
+            for (int i = 0; i < nargs && i < 8; i++) {
+                ir_operand_t *arg = &inst->operands[i];
+                int arg_is_float = 0;
+                if (arg->type == IR_OPERAND_REG) {
+                    if (arg->u.reg.type == IR_REG_F32 || arg->u.reg.type == IR_REG_F64) {
+                        arg_is_float = 1;
+                    }
+                } else if (arg->type == IR_OPERAND_IMM) {
+                    if (is_float_imm(arg)) {
+                        arg_is_float = 1;
+                    }
+                }
+                if (arg_is_float) {
+                    /* FMOV Di, Xi: move float bits from X register to D register */
+                    /* 0x9E670000 | (Xn << 5) | Dd */
+                    emit32(&ctx->tb, 0x9E670000U | ((arg_regs[i] & 31) << 5) | (i & 31));
                 }
             }
 
@@ -2038,6 +2086,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     uint32_t str = (0xF9U << 24) | (0 << 10) | ((16 & 31) << 5) | 0;
                     emit32(&ctx->tb, str);
                 }
+            }
+
+            /* If this call returns a float, move D0 -> X0 first.
+             * C library functions return floats in D0/S0 (AArch64 ABI),
+             * but our backend stores float bits in X registers.
+             * User-defined alang functions already put float bits in X0. */
+            if (dst != 31 && is_float_op(inst)) {
+                /* FMOV X0, D0: 0x9E660000 | (0 << 5) | 0 */
+                emit32(&ctx->tb, 0x9E660000U);
             }
 
             /* Save return value FIRST: STR X0, [FP, #(-96 - (max_cs+1)*8)] */
