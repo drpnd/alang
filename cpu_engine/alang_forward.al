@@ -898,7 +898,6 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
         return
     }
     load_embedding(token_id)
-    mut g_dbg_embed = __mem_load(g_x)
     forward_ple(token_id)
     let li: i64 = 0
     while li < nl {
@@ -909,6 +908,7 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
         mut li = li + 1
     }
 
+    mut g_dbg_embed = __mem_load(g_x)
     // Final norm + LM head
     rmsnorm(g_x, g_norm, g_normed, h, g_rms_eps)
     compute_logits()
