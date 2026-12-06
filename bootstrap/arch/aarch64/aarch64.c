@@ -2355,6 +2355,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         }
         if (dst < 0) {
             spill_store(16, ssa_id(inst->result.reg[0].id));
+            rspill = 0;  /* prevent fall-through spill_store from overwriting */
         }
         break;
     }
