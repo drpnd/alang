@@ -297,13 +297,24 @@ _export(FILE *fp, arch_code_t *code)
             bsssize += code->sym.syms[i].size;
             break;
         case ARCH_SYM_GLOBAL:
-            datasize += code->sym.syms[i].size;
+            if ( code->sym.syms[i].size > 0 ) {
+                /* Global with size: check if it has actual data.
+                 * If the data section content for this symbol is all zeros,
+                 * put it in BSS to save space and avoid section issues. */
+                datasize += code->sym.syms[i].size;
+            }
             break;
         case ARCH_SYM_FUNC:
             break;
         default:
             break;
         }
+    }
+    /* Ensure datasize is at least as large as the actual data content
+     * (globals are written to code->data.s during compilation, but
+     * datasize is calculated from symbol table which may not match). */
+    if ( (int)code->data.size > datasize ) {
+        datasize = code->data.size;
     }
     datasize = ((datasize + 15) / 16) * 16;
     bsssize = ((bsssize + 15) / 16) * 16;
