@@ -103,6 +103,12 @@ fn main(argc: i32, argv: i64) (r: i32) {
 
     // Run forward pass
                 let tok: i64 = alang_forward(2, 0)
+    __byte_store(b, 0, 88)  // X
+    __byte_store(b, 1, 58)  // :
+    __byte_store(b, 2, 0)
+    print_str(b)
+    print_int(g_dbg_embed)
+    print_nl()
     __byte_store(b, 0, 84)  // T
     __byte_store(b, 1, 111) // o
     __byte_store(b, 2, 107) // k
