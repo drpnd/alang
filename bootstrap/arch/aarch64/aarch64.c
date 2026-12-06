@@ -225,6 +225,7 @@ static const int arg_regs[8] = {0, 1, 2, 3, 4, 5, 6, 7};
  */
 static textbuf_t *g_tb = NULL;
 static int g_spill_off = 0;  /* base offset from FP for spill slots */
+static int g_nparams = 0;  /* number of function parameters */
 static int emit_load_imm64(textbuf_t *tb, int rd, int64_t val);
 static int emit_sub_reg(textbuf_t *tb, int rd, int rn, int rm, int sf);
 static int emit_add_reg(textbuf_t *tb, int rd, int rn, int rm, int sf);
@@ -246,15 +247,15 @@ static int emit_add_reg(textbuf_t *tb, int rd, int rn, int rm, int sf);
 
 /* SSA to register mapping. Skip X16/X17 (IP0/IP1), X18 (platform reg),
  * and X19 (reserved as global base pointer for self-hosting compiler).
- * %0-%7   → spilled to stack by prologue (parameters)
- * %8-%15  → X8-X15
+ * %0-%15  → X0-X15
  * %16-%23 → X20-X27 (skip X16, X17, X18, X19) */
 #define AARCH64_MAX_REGS_NEW 24
 static int
 ssa_to_reg(int id)
 {
     if (id < 0) return 31;
-    if (id < 8) return -1;  /* parameters: always spilled */
+    /* Parameters (SSA 0..g_nparams-1) are spilled to parameter area */
+    if (id < g_nparams) return -1;
     if (id < 16) return id;
     if (id < 24) return id + 4;  /* 16→X20, 17→X21, ... 23→X27 */
     return -1;  /* spilled */
@@ -264,8 +265,8 @@ static int
 spill_load(int id, int reg)
 {
     int off;
-    if (id < 8) {
-        /* Function parameter: stored at dedicated area below spill */
+    if (id < g_nparams) {
+        /* Parameter spill area */
         off = -2048 - id * 8;
     } else {
         off = g_spill_off - (id - AARCH64_MAX_REGS) * 8;
@@ -297,7 +298,7 @@ static void
 spill_store(int reg, int id)
 {
     int off;
-    if (id < 8) {
+    if (id < g_nparams) {
         off = -2048 - id * 8;
     } else {
         off = g_spill_off - (id - AARCH64_MAX_REGS) * 8;
@@ -453,21 +454,14 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
         emit32(&ctx->tb, str);
     }
 
-    /* Save function parameters (X0-X7) to dedicated parameter spill area
+    /* Save function parameters (X0-X7) to parameter spill area
      * at [FP, -2048 - j*8] to prevent clobbering. */
     for (int j = 0; j < nargs && j < 8; j++) {
         int off = -2048 - j * 8;
-        if (off >= -256 && off <= 255) {
-            /* STUR Xi, [X29, #off] */
-            uint32_t str = (0xF8U << 24) | ((off & 0x1FF) << 12) | (29 << 5) | j;
-            emit32(&ctx->tb, str);
-        } else {
-            /* Use X16 as temp for large offsets */
-            emit_load_imm64(&ctx->tb, 16, off);
-            emit_add_reg(&ctx->tb, 16, 29, 16, 1);
-            uint32_t str = (0xF9U << 24) | (0 << 10) | ((16 & 31) << 5) | j;
-            emit32(&ctx->tb, str);
-        }
+        emit_load_imm64(&ctx->tb, 16, off);
+        emit_add_reg(&ctx->tb, 16, 29, 16, 1);
+        uint32_t str = (0xF9U << 24) | (0 << 10) | ((16 & 31) << 5) | j;
+        emit32(&ctx->tb, str);
     }
 
     return 0;
@@ -3038,6 +3032,7 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
 
         /* Store max_ssa for RET epilogue */
         ctx.max_ssa = max_ssa;
+        g_nparams = func->nargs;
 
         /* Compute spill area */
         int n_spill = (max_ssa >= AARCH64_MAX_REGS) ?
