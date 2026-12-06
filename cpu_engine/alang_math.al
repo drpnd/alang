@@ -279,28 +279,30 @@ fn argmax(x_ptr: i64, n: i64) (r: i64) {
 }
 
 // Apply RoPE (split-half)
+fn apply_rope_head(qh_base: i64, half: i64, pos: i64, theta: f32) {
+    let i: i64 = 0
+    while i < half {
+        let freq: f32 = 1.0 / alang_pow(theta, i / half)
+        let angle: f32 = pos * freq
+        let c: f32 = alang_cos(angle)
+        let s: f32 = alang_sin(angle)
+        let q1: f32 = __mem_load_f32(qh_base + i * 4)
+        let q2: f32 = __mem_load_f32(qh_base + (half + i) * 4)
+        __mem_store_f32(qh_base + i * 4, q1 * c - q2 * s)
+        __mem_store_f32(qh_base + (half + i) * 4, q1 * s + q2 * c)
+        mut i = i + 1
+    }
+}
+
 fn apply_rope(q_ptr: i64, nh: i64, hd: i64, pos: i64, theta: f32, partial_rotary: f32) {
     let rot_dim: i64 = hd * partial_rotary
     if rot_dim % 2 != 0 { mut rot_dim = rot_dim - 1 }
     let half: i64 = rot_dim / 2
     if half == 0 { return }
     let h: i64 = 0
-    mut h = 0
     while h < nh {
         let qh_base: i64 = q_ptr + h * hd * 4
-        let i: i64 = 0
-        mut i = 0
-        while i < half {
-                                                let freq: f32 = 1.0 / alang_pow(theta, i / half)
-                                                let angle: f32 = pos * freq
-                                                let c: f32 = alang_cos(angle)
-                                                let s: f32 = alang_sin(angle)
-                                                let q1: f32 = __mem_load_f32(qh_base + i * 4)
-                                                let q2: f32 = __mem_load_f32(qh_base + (half + i) * 4)
-            __mem_store_f32(qh_base + i * 4, q1 * c - q2 * s)
-            __mem_store_f32(qh_base + (half + i) * 4, q1 * s + q2 * c)
-            mut i = i + 1
-        }
+        apply_rope_head(qh_base, half, pos, theta)
         mut h = h + 1
     }
 }
