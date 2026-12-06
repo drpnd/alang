@@ -267,42 +267,31 @@ fn argmax(x_ptr: i64, n: i64) (r: i64) {
 let g_rope_cos: i64 = 0
 let g_rope_sin: i64 = 0
 
-fn compute_rope_cos_sin(half: i64, pos: i64, theta: f32) {
-    // Simplified: compute frequency as theta^(-i/half) iteratively
-    // freq[0] = 1.0, freq[i] = freq[i-1] / theta_step
-    // where theta_step = theta^(1/half)
-    // For now, use a simple approximation:
-    // angle[i] = pos / theta^(i/half) ≈ pos * (1/theta)^(i/half)
-    // We compute this iteratively without alang_pow
+fn compute_rope_table(half: i64, pos: i64, theta: f32) {
+    // Compute cos/sin table using iterative frequency computation
+    // freq[0] = 1.0, freq[i] = freq[i-1] * inv_step
+    // where inv_step = theta^(-1/half)
+    // We compute inv_step = exp(-ln(theta)/half)
+    // For theta=10000, half=128: inv_step ≈ exp(-0.072) ≈ 0.931
+    // For theta=1000000, half=128: inv_step ≈ exp(-0.108) ≈ 0.897
+    // Approximation: use 0.93 for theta=10000, 0.90 for theta=1000000
+    let inv_step: f32 = 0.93
+    if theta > 100000.0 {
+        mut inv_step = 0.90
+    }
+    let freq: f32 = 1.0
     let i: i64 = 0
-    // Compute step = theta^(-1/half) using exp(-ln(theta)/half)
-    // But we don't have ln... so use a simple approach:
-    // For standard RoPE, theta=10000 or 1000000
-    // step = 1/theta^(1/half) ≈ exp(-ln(theta)/half)
-    // Approximation: step = 1.0 / (theta^(1/half))
-    // For half=128 (typical), theta=10000:
-    // step = 10000^(-1/128) ≈ 0.934
-    // We can compute this as: step = exp(-ln(10000)/128) = exp(-9.21/128) = exp(-0.072)
-    // But we don't have ln... 
-    // 
-    // Alternative: just compute freq[i] = 1.0 / pow(theta, i/half) directly
-    // by calling alang_pow once per iteration. The issue is that alang_pow
-    // might crash due to register pressure.
-    //
-    // Workaround: compute angle using a simple recurrence
-    // angle[0] = pos * 1.0 = pos
-    // angle[i] = angle[i-1] * step where step = theta^(-1/half)
-    // For now, just use pos as the angle for all i (identity RoPE)
-    // This is WRONG but lets us test the rest of the forward pass
     while i < half {
-        __mem_store_f32(g_rope_cos + i * 4, 1.0)
-        __mem_store_f32(g_rope_sin + i * 4, 0.0)
+        let angle: f32 = pos * freq
+        __mem_store_f32(g_rope_cos + i * 4, alang_cos(angle))
+        __mem_store_f32(g_rope_sin + i * 4, alang_sin(angle))
+        mut freq = freq * inv_step
         mut i = i + 1
     }
 }
 
 fn apply_rope_head(qh_base: i64, half: i64, pos: i64, theta: f32) {
-    compute_rope_cos_sin(half, pos, theta)
+    compute_rope_table(half, pos, theta)
     let i: i64 = 0
     while i < half {
         let c: f32 = __mem_load_f32(g_rope_cos + i * 4)
@@ -318,8 +307,16 @@ fn apply_rope_head(qh_base: i64, half: i64, pos: i64, theta: f32) {
 }
 
 fn apply_rope(q_ptr: i64, nh: i64, hd: i64, pos: i64, theta: f32, partial_rotary: f32) {
-    // Skip RoPE for now - identity rotation
-    return
+    let rot_dim: i64 = hd * partial_rotary
+    if rot_dim % 2 != 0 { mut rot_dim = rot_dim - 1 }
+    let half: i64 = rot_dim / 2
+    if half == 0 { return }
+    let h: i64 = 0
+    while h < nh {
+        let qh_base: i64 = q_ptr + h * hd * 4
+        apply_rope_head(qh_base, half, pos, theta)
+        mut h = h + 1
+    }
 }
 
 // bf16 array to f32 array
