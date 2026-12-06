@@ -408,7 +408,9 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
     int saved_count = 10;
     int n_spill = (max_ssa >= AARCH64_MAX_REGS) ?
                   (max_ssa - AARCH64_MAX_REGS + 1) : 0;
-    int alloc_size = 80 + RUNTIME_SCRATCH + n_spill * 8;
+    /* 80 (callee-saved) + 16 (FP/LR gap) + RUNTIME_SCRATCH + 8 (spill base)
+     * + n_spill * 8 (spill slots) */
+    int alloc_size = 80 + 16 + RUNTIME_SCRATCH + 8 + n_spill * 8;
     /* Round up to 16-byte alignment */
     alloc_size = (alloc_size + 15) & ~15;
     ctx->frame_size = alloc_size;
