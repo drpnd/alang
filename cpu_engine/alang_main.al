@@ -114,10 +114,10 @@ fn main(argc: i32, argv: i64) (r: i32) {
     // Run forward pass
     let tok: i64 = 0
     mut tok = alang_forward(2, 0)
-    __byte_store(b, 0, 84)
-    __byte_store(b, 1, 111)
-    __byte_store(b, 2, 107)
-    __byte_store(b, 3, 58)
+    __byte_store(b, 0, 84)  // T
+    __byte_store(b, 1, 111) // o
+    __byte_store(b, 2, 107) // k
+    __byte_store(b, 3, 58)  // :
     __byte_store(b, 4, 0)
     print_str(b)
     print_int(tok)

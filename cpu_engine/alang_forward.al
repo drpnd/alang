@@ -84,6 +84,8 @@ let g_v_all: i64 = 0
 let g_k_exp: i64 = 0
 let g_v_exp: i64 = 0
 let g_residual: i64 = 0
+let g_dbg_embed: i64 = 0
+let g_dbg_hidden: i64 = 0
 
 // === String constants (initialized at startup) ===
 let g_s_prefix: i64 = 0   // "model.language_model."
@@ -510,7 +512,7 @@ fn alang_load_layer_weights(idx: i64) {
     mut inter = g_inter_size
     let pd: i64 = 0
     mut pd = g_ple_dim
-
+    load_layer_scalar(idx)
     // Norms
     load_w(idx, 7020090872954908265, 3345455921126073721, 127991760381303, 0, 0, g_w_input_ln, h)
     load_w(idx, 8391439068301586288, 7809081703673392741, 7886488417635498337, 32765890657613614, 0, g_w_post_attn_ln, h)
@@ -534,6 +536,16 @@ fn alang_load_layer_weights(idx: i64) {
     // PLE
     load_w(idx, 7311982588098405744, 6878251656650776434, 7594607387784536423, 7628903, 0, g_w_ple_gate, pd * h)
     load_w(idx, 7311982588098405744, 7162247809296523122, 7594607387935205748, 7628903, 0, g_w_ple_proj_layer, h * pd)
+}
+
+fn load_layer_scalar(idx: i64) {
+    let s: i64 = 0
+    mut s = __malloc(64)
+    __mem_store(s + 0, 7166176377009955180)
+    __mem_store(s + 8, 1918987361)
+    let sn: i64 = 0
+    mut sn = tensor_name(idx, s)
+    mut g_layer_scalar = st_load_scalar(sn)
 }
 
 fn forward_ple(token_id: i64) {
@@ -928,46 +940,96 @@ fn forward_ple_layer(layer_idx: i64) {
     }
     matmul_transpose_b(g_ple_g, g_w_ple_proj_layer, g_ple_proj_out, 1, pd, h)
     rmsnorm(g_ple_proj_out, g_w_post_ple_ln, g_normed, h, g_rms_eps)
-    add_residual_normed()
-
-    // Layer scalar
+    // Apply layer_scalar to normed PLE output before residual
     let d: i64 = 0
     mut d = 0
     while d < h {
         let val: f32 = 0.0
-        mut val = __mem_load_f32(g_x + d * 4)
-        __mem_store_f32(g_x + d * 4, val * g_layer_scalar)
+        mut val = __mem_load_f32(g_normed + d * 4)
+        __mem_store_f32(g_normed + d * 4, val * g_layer_scalar)
         mut d = d + 1
     }
+    add_residual_normed()
 }
 
 // === Main forward pass ===
-fn alang_forward(token_id: i64, pos: i64) (r: i64) {
+fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
+    let i: i64 = 0
+    while i < count {
+        let val: f32 = __mem_load_bf16(buf + i * 2)
+        __mem_store_f32(dst + i * 4, val * scale)
+        mut i = i + 1
+    }
+}
+
+fn load_embedding(token_id: i64) {
+    let h: i64 = g_hidden
+    let off: i64 = g_embed_offset + token_id * h * 2
+    sys_lseek(g_st_fp, off, 0)
+    let buf: i64 = __malloc(h * 2)
+    sys_read(g_st_fp, buf, h * 2)
+    convert_bf16_scaled(buf, g_x, h, g_embed_scale)
+}
+
+fn compute_logits() {
     let h: i64 = 0
     mut h = g_hidden
-    let nl: i64 = 0
-    mut nl = g_num_layers
     let vs: i64 = 0
     mut vs = g_vocab_size
+    let lm_row: i64 = 0
+    mut lm_row = __malloc(h * 4)
+    let vi: i64 = 0
+    mut vi = 0
+    while vi < vs {
+        st_load_bf16_row(g_st_fp, g_lm_head_offset, vi, h, lm_row)
+        let dot: f32 = 0.0
+        mut dot = 0.0
+        let di: i64 = 0
+        mut di = 0
+        while di < h {
+            let nval: f32 = 0.0
+            mut nval = __mem_load_f32(g_normed + di * 4)
+            let lval: f32 = 0.0
+            mut lval = __mem_load_f32(lm_row + di * 4)
+            mut dot = dot + nval * lval
+            mut di = di + 1
+        }
+        __mem_store_f32(g_logits + vi * 4, dot)
+        mut vi = vi + 1
+    }
+}
 
-    // Load embedding (on-demand row loading)
+fn apply_logit_softcapping() {
+    let vs: i64 = 0
+    mut vs = g_vocab_size
+    let i: i64 = 0
+    mut i = 0
+    while i < vs {
+        let val: f32 = 0.0
+        mut val = __mem_load_f32(g_logits + i * 4)
+        let scaled: f32 = 0.0
+        mut scaled = val / g_logit_softcapping
+        let tanhed: f32 = 0.0
+        mut tanhed = alang_tanh(scaled)
+        __mem_store_f32(g_logits + i * 4, tanhed * g_logit_softcapping)
+        mut i = i + 1
+    }
+}
+
+fn alang_forward(token_id: i64, pos: i64) (r: i64) {
+    let h: i64 = g_hidden
+    let nl: i64 = g_num_layers
+    let vs: i64 = g_vocab_size
+
+    // Load embedding
     if g_embed_offset < 0 {
         mut r = 0
         return
     }
-    st_load_bf16_row(g_st_fp, g_embed_offset, token_id, h, g_x)
-    let i: i64 = 0
-    mut i = 0
-    while i < h {
-        let val: f32 = 0.0
-        mut val = __mem_load_f32(g_x + i * 4)
-        __mem_store_f32(g_x + i * 4, val * g_embed_scale)
-        mut i = i + 1
-    }
+    load_embedding(token_id)
 
     forward_ple(token_id)
     let li: i64 = 0
-    mut li = 0
     while li < nl {
         alang_load_layer_weights(li)
         forward_attention(li, pos)
@@ -978,38 +1040,8 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
 
     // Final norm + LM head
     rmsnorm(g_x, g_norm, g_normed, h, g_rms_eps)
-    // Compute logits via on-demand dot products with lm_head rows
-    // lm_head shares weights with embed_tokens, load from file
-    let vi: i64 = 0
-    mut vi = 0
-    let lm_row: i64 = 0
-    mut lm_row = __malloc(h * 4)
-    while vi < vs {
-        // Load row vi of lm_head from file
-        st_load_bf16_row(g_st_fp, g_lm_head_offset, vi, h, lm_row)
-        // Compute dot product: logit = sum(normed[i] * lm_row[i])
-        let dot: f32 = 0.0
-        mut dot = 0.0
-        let di: i64 = 0
-        mut di = 0
-        while di < h {
-            mut dot = dot + __mem_load_f32(g_normed + di * 4) * __mem_load_f32(lm_row + di * 4)
-            mut di = di + 1
-        }
-        __mem_store_f32(g_logits + vi * 4, dot)
-        mut vi = vi + 1
-    }
-
-    // Logit softcapping
-    let i2: i64 = 0
-    mut i2 = 0
-    while i2 < vs {
-        let val: f32 = 0.0
-        mut val = __mem_load_f32(g_logits + i2 * 4)
-        __mem_store_f32(g_logits + i2 * 4, alang_tanh(val / g_logit_softcapping) * g_logit_softcapping)
-        mut i2 = i2 + 1
-    }
-
+    compute_logits()
+    apply_logit_softcapping()
     mut r = argmax(g_logits, vs)
 }
 
