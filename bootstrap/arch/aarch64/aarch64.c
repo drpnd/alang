@@ -2685,7 +2685,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
          * LDRH W9, [Xbase] — load 16 bits, zero-extended */
         emit32(&ctx->tb, 0x79400000U | ((base_reg & 31) << 5) | 9);
         /* LSL W9, W9, #16 — shift left to form f32 bit pattern */
-        emit32(&ctx->tb, 0x53103D09U);
+        emit32(&ctx->tb, 0x53103D29U);
         /* FMOV S8, W9 — move to FP register (now valid f32) */
         emit32(&ctx->tb, 0x1E270000U | (9 << 5) | 8);
         /* FCVT D8, S8 — widen f32 to f64 */
