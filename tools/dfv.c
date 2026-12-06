@@ -51,6 +51,20 @@ dot_escape(const char *s, char *out, size_t outsz)
     out[j] = '\0';
 }
 
+/* Sanitize a string for use as a DOT identifier */
+static void
+sanitize_id(const char *src, char *dst, size_t dstsz)
+{
+    size_t i;
+    for (i = 0; src && src[i] && i < dstsz - 1; i++) {
+        char ch = src[i];
+        if (ch == 36 || ch == 46 || ch == 45) ch = 95;
+        dst[i] = ch;
+    }
+    if (i == 0 && dstsz > 1) { dst[0] = 95; i = 1; }
+    dst[i] = 0;
+}
+
 /* Get opcode short name for DOT labels */
 static const char *
 opc_short(ir_opcode_t opc)
@@ -172,8 +186,9 @@ emit_func_dot(ir_func_t *func)
     for (size_t bi = 0; bi < func->nblocks; bi++) {
         ir_block_t *blk = &func->blocks[bi];
         const char *blk_label = blk->label ? blk->label->name : "?";
+        char blk_id[128]; sanitize_id(blk_label, blk_id, sizeof(blk_id));
         printf("    subgraph cluster_%s_%s {\n",
-               func->name ? func->name : "anon", blk_label);
+               func->name ? func->name : "anon", blk_id);
         printf("      label=\"$%s\";\n      style=filled;\n      color=lightgray;\n",
                blk_label);
 
@@ -186,7 +201,7 @@ emit_func_dot(ir_func_t *func)
 
             /* Generate unique node ID */
             snprintf(node_id, sizeof(node_id), "%s_%s_%d",
-                     func->name ? func->name : "anon", blk_label, ssa_counter);
+                     func->name ? func->name : "anon", blk_id, ssa_counter);
 
             /* Build label text */
             if (inst->result.n > 0 && inst->result.reg[0].id) {
@@ -256,12 +271,13 @@ emit_func_dot(ir_func_t *func)
     for (size_t bi = 0; bi < func->nblocks; bi++) {
         ir_block_t *blk = &func->blocks[bi];
         const char *blk_label = blk->label ? blk->label->name : "?";
+        char blk_id[128]; sanitize_id(blk_label, blk_id, sizeof(blk_id));
         ir_instr_ent_t *ent = blk->instrs;
         while (ent) {
             ir_instr_t *inst = &ent->inst;
             char src_node[128];
             snprintf(src_node, sizeof(src_node), "%s_%s_%d",
-                     func->name ? func->name : "anon", blk_label, ssa_counter);
+                     func->name ? func->name : "anon", blk_id, ssa_counter);
 
             /* For each operand that's a register, find its def */
             for (int i = 0; i < inst->noperands && i < 8; i++) {
@@ -275,6 +291,7 @@ emit_func_dot(ir_func_t *func)
                     for (size_t sbi = 0; sbi < func->nblocks && !found; sbi++) {
                         ir_block_t *sblk = &func->blocks[sbi];
                         const char *sblk_label = sblk->label ? sblk->label->name : "?";
+                        char sblk_id[128]; sanitize_id(sblk_label, sblk_id, sizeof(sblk_id));
                         ir_instr_ent_t *sent = sblk->instrs;
                         while (sent && !found) {
                             ir_instr_t *sinst = &sent->inst;
@@ -283,7 +300,7 @@ emit_func_dot(ir_func_t *func)
                                 char def_node[128];
                                 snprintf(def_node, sizeof(def_node), "%s_%s_%d",
                                          func->name ? func->name : "anon",
-                                         sblk_label, search_counter);
+                                         sblk_id, search_counter);
                                 printf("    \"%s\" -> \"%s\" [color=blue];\n",
                                        def_node, src_node);
                                 found = 1;

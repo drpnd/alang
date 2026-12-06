@@ -194,7 +194,8 @@ struct Model {
     int num_kv_shared, layers_per_cycle;
     float embed_scale, ple_embed_scale, ple_input_scale, ple_proj_scale;
 
-    Tensor embed_tokens, embed_ple, ple_proj, ple_norm, norm;
+    Tensor embed_tokens, ple_proj, ple_norm, norm;
+    int embed_ple_fd; long embed_ple_offset; int embed_ple_row_size;
     Tensor lm_head;  // pre-computed
 
     std::vector<LayerWeights> layers;
@@ -309,6 +310,32 @@ float load_scalar(SafetensorsFile& st, const std::string& key) {
     lseek(st.fd, offset, SEEK_SET);
     read(st.fd, &buf, 2);
     return bf16_to_f32(buf);
+}
+
+
+// Load a single row from a tensor (avoids loading entire huge tensors)
+std::vector<float> load_tensor_row(SafetensorsFile& st, const std::string& key, int row_idx, int row_size) {
+    long offset = st_get_offset(st, key);
+    if (offset < 0) {
+        fprintf(stderr, "Cannot find offset for %s\n", key.c_str());
+        return std::vector<float>(row_size, 0.0f);
+    }
+    // Seek to the row: offset + row_idx * row_size * 2 (bf16 = 2 bytes each)
+    long row_offset = offset + (long)row_idx * row_size * 2;
+    std::vector<uint16_t> buf(row_size);
+    lseek(st.fd, row_offset, SEEK_SET);
+    size_t total = 0;
+    size_t target = row_size * 2;
+    while (total < target) {
+        ssize_t r = read(st.fd, (char*)buf.data() + total, target - total);
+        if (r <= 0) break;
+        total += r;
+    }
+    std::vector<float> result(row_size);
+    for (int i = 0; i < row_size; i++) {
+        result[i] = bf16_to_f32(buf[i]);
+    }
+    return result;
 }
 
 // ============================================================
@@ -549,8 +576,13 @@ long mlx_load_model(const char* path) {
     // Scale embeddings and truncate to bf16 (matches MLX)
     for (auto& v : m->embed_tokens.data) v = to_bf16(v * m->embed_scale);
 
-    m->embed_ple = load_tensor(st, p+"embed_tokens_per_layer.weight", {m->vocab_size, nl*ple_d});
-    for (auto& v : m->embed_ple.data) v = to_bf16(v * m->ple_embed_scale);
+    // embed_ple is too large to load entirely (4.7GB). Load rows on demand.
+    // Store the safetensors file descriptor and offset for lazy loading.
+    m->embed_ple_fd = st.fd;  // Keep fd open
+    m->embed_ple_offset = st_get_offset(st, p+"embed_tokens_per_layer.weight");
+    m->embed_ple_row_size = nl * ple_d;
+    // Dup the fd so closing st doesn't close it
+    m->embed_ple_fd = dup(st.fd);
 
     m->ple_proj = load_tensor(st, p+"per_layer_model_projection.weight", {nl*ple_d, h});
     m->ple_norm = load_tensor(st, p+"per_layer_projection_norm.weight", {ple_d});
@@ -646,9 +678,18 @@ int mlx_forward(int token_id, int pos) {
     memcpy(x.data(), &m->embed_tokens.data[token_id * h], h * sizeof(float));
 
     // PLE
-    // ple_tok = embed_ple[token_id] -> [nl, ple_d]
+    // ple_tok = embed_ple[token_id] -> [nl, ple_d] (loaded on demand)
     std::vector<float> ple_tok(nl * ple_d);
-    memcpy(ple_tok.data(), &m->embed_ple.data[token_id * nl * ple_d], nl * ple_d * sizeof(float));
+    {
+        long row_offset = m->embed_ple_offset + (long)token_id * nl * ple_d * 2;
+        std::vector<uint16_t> buf(nl * ple_d);
+        lseek(m->embed_ple_fd, row_offset, SEEK_SET);
+        size_t total = 0, target = nl * ple_d * 2;
+        while (total < target) { ssize_t r = read(m->embed_ple_fd, (char*)buf.data() + total, target - total); if (r <= 0) break; total += r; }
+        for (int i = 0; i < nl * ple_d; i++) ple_tok[i] = bf16_to_f32(buf[i]);
+        float pes = m->ple_embed_scale;
+        for (auto& v : ple_tok) v = to_bf16(v * pes);
+    }
 
     // ple_ctx = (x @ ple_proj^T) * scale -> [nl*ple_d] -> reshape [nl, ple_d]
     std::vector<float> ple_ctx(nl * ple_d);
@@ -1087,7 +1128,7 @@ long cpu_get_ple_proj_scale() { float v = g_model ? g_model->ple_proj_scale : 0.
 
 // Weight pointer accessors
 long cpu_get_embed_ptr() { return g_model ? (long)g_model->embed_tokens.data.data() : 0; }
-long cpu_get_ple_embed_ptr() { return g_model ? (long)g_model->embed_ple.data.data() : 0; }
+long cpu_get_ple_embed_ptr() { return 0; }  // No longer in memory
 long cpu_get_ple_proj_ptr() { return g_model ? (long)g_model->ple_proj.data.data() : 0; }
 long cpu_get_ple_norm_ptr() { return g_model ? (long)g_model->ple_norm.data.data() : 0; }
 long cpu_get_norm_ptr() { return g_model ? (long)g_model->norm.data.data() : 0; }
@@ -1684,7 +1725,14 @@ long cpu_compute_ple(long x_ptr, int token_id) {
     float eps = g_model->rms_eps;
     float* x = (float*)x_ptr;
     float* ple_tok = (float*)malloc(nl * ple_d * sizeof(float));
-    memcpy(ple_tok, &g_model->embed_ple.data[token_id * nl * ple_d], nl * ple_d * sizeof(float));
+    { long row_offset = g_model->embed_ple_offset + (long)token_id * nl * ple_d * 2;
+    std::vector<uint16_t> buf(nl * ple_d);
+    lseek(g_model->embed_ple_fd, row_offset, SEEK_SET);
+    size_t total = 0, target = nl * ple_d * 2;
+    while (total < target) { ssize_t r = read(g_model->embed_ple_fd, (char*)buf.data() + total, target - total); if (r <= 0) break; total += r; }
+    for (int i = 0; i < nl * ple_d; i++) ple_tok[i] = bf16_to_f32(buf[i]);
+    float pes = g_model->ple_embed_scale;
+    for (int i = 0; i < nl * ple_d; i++) ple_tok[i] = to_bf16(ple_tok[i] * pes); }
     float* ple_ctx = (float*)malloc(nl * ple_d * sizeof(float));
     matmul_transpose_b(x, g_model->ple_proj.data.data(), ple_ctx, 1, h, nl * ple_d);
     float scale = g_model->ple_proj_scale;
