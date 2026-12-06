@@ -53,7 +53,6 @@ fn st_open(path: i64, out_data_offset: i64) (r: i64) {
     let header: i64 = 0
     mut header = __malloc(hlen + 1)
     let total: i64 = 0
-    mut total = 0
     while total < hlen {
         let n: i64 = 0
         mut n = sys_read(fd, header + total, hlen - total)
@@ -80,21 +79,17 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
     // Search for "key": in the header
     // Build search pattern: "key"
     let keylen: i64 = 0
-    mut keylen = 0
     while __byte_load(key, keylen) != 0 {
         mut keylen = keylen + 1
     }
     // Search for "key": pattern
     let hpos: i64 = 0
-    mut hpos = 0
     let found: i64 = 0
-    mut found = 0
     while __byte_load(header, hpos) != 0 {
         // Check for quote
         if __byte_load(header, hpos) == 34 {
             // Check if key matches
             let kpos: i64 = 0
-            mut kpos = 0
             let is_match: i64 = 0
             mut is_match = 1
             while kpos < keylen {
@@ -125,21 +120,17 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
     let dpos: i64 = 0
     mut dpos = found
     let dlit: i64 = 0
-    mut dlit = 0
     // Search for "data_offsets" (literal string)
     let search_start: i64 = 0
     mut search_start = found
     let dbase: i64 = 0
-    mut dbase = 0
     while __byte_load(header, search_start) != 0 {
         // Check for "data_offsets"
         let da: i64 = 0
         mut da = 1
         let dpat: i64 = 0
-        mut dpat = 0
         // Pattern: data_offsets
         let chars: i64 = 0
-        mut chars = 0
         // d=100,a=97,t=116,a=97,_=95,o=111,f=102,f=102,s=115,e=101,t=116,s=115
         // We'll just check character by character
         let c0: i64 = __byte_load(header, search_start)
@@ -173,7 +164,6 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
             let bpos: i64 = 0
             mut bpos = dbase + 12
             let bracket: i64 = 0
-            mut bracket = 0
             while __byte_load(header, bpos) != 0 {
                 if __byte_load(header, bpos) == 91 {
                     mut bracket = bpos + 1
@@ -181,7 +171,6 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
                 if bracket != 0 {
                     // Parse the first number (start offset)
                     let num: i64 = 0
-                    mut num = 0
                     let npos: i64 = 0
                     mut npos = bracket
                     while __byte_load(header, npos) >= 48 {
@@ -222,7 +211,6 @@ fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
 // dst: destination f32 buffer (row_size * 4 bytes)
 fn convert_bf16_to_f32(buf: i64, dst: i64, count: i64) {
     let i: i64 = 0
-    mut i = 0
     while i < count {
         let val: f32 = 0.0
         mut val = __mem_load_bf16(buf + i * 2)

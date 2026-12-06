@@ -26,7 +26,6 @@ fn alang_sqrt(x: f32) (r: f32) {
     }
     // Newton iteration: g = (g + x/g) / 2
     let i: i64 = 0
-    mut i = 0
     while i < 20 {
                                 let prev: f32 = g
         mut g = (g + x / g) * 0.5
@@ -133,7 +132,6 @@ fn alang_pow(base: f32, exp: f32) (r: f32) {
         // Integer exponent
                                 let result: f32 = 1.0
         let i: i64 = 0
-        mut i = 0
         while i < n {
             mut result = result * base
             mut i = i + 1
@@ -150,15 +148,11 @@ fn alang_pow(base: f32, exp: f32) (r: f32) {
 // matmul: C[m,n] = A[m,k] @ B[k,n]
 fn matmul(a_ptr: i64, b_ptr: i64, c_ptr: i64, m: i64, k: i64, n: i64) {
     let i: i64 = 0
-    mut i = 0
     while i < m {
         let j: i64 = 0
-        mut j = 0
         while j < n {
             let sum: f32 = 0.0
-            mut sum = 0.0
             let l: i64 = 0
-            mut l = 0
             while l < k {
                                                                 let a_val: f32 = __mem_load_f32(a_ptr + (i * k + l) * 4)
                                                                 let b_val: f32 = __mem_load_f32(b_ptr + (l * n + j) * 4)
@@ -175,15 +169,11 @@ fn matmul(a_ptr: i64, b_ptr: i64, c_ptr: i64, m: i64, k: i64, n: i64) {
 // matmul_transpose_b: C[m,n] = A[m,k] @ B^T[n,k]
 fn matmul_transpose_b(a_ptr: i64, b_ptr: i64, c_ptr: i64, m: i64, k: i64, n: i64) {
     let i: i64 = 0
-    mut i = 0
     while i < m {
         let j: i64 = 0
-        mut j = 0
         while j < n {
             let sum: f32 = 0.0
-            mut sum = 0.0
             let l: i64 = 0
-            mut l = 0
             while l < k {
                                                                 let a_val: f32 = __mem_load_f32(a_ptr + (i * k + l) * 4)
                                                                 let b_val: f32 = __mem_load_f32(b_ptr + (j * k + l) * 4)
@@ -200,9 +190,7 @@ fn matmul_transpose_b(a_ptr: i64, b_ptr: i64, c_ptr: i64, m: i64, k: i64, n: i64
 // RMSNorm: y = x * rsqrt(mean(x^2) + eps) * weight
 fn rmsnorm(x_ptr: i64, w_ptr: i64, out_ptr: i64, n: i64, eps: f32) {
     let ms: f32 = 0.0
-    mut ms = 0.0
     let i: i64 = 0
-    mut i = 0
     while i < n {
                                 let val: f32 = __mem_load_f32(x_ptr + i * 4)
         mut ms = ms + val * val
@@ -229,7 +217,6 @@ fn softmax(x_ptr: i64, n: i64) {
         mut i = i + 1
     }
     let sum: f32 = 0.0
-    mut sum = 0.0
     mut i = 0
     while i < n {
                                 let val: f32 = __mem_load_f32(x_ptr + i * 4)
@@ -249,7 +236,6 @@ fn softmax(x_ptr: i64, n: i64) {
 // GELU (tanh approximation)
 fn gelu(x_ptr: i64, out_ptr: i64, n: i64) {
     let i: i64 = 0
-    mut i = 0
     while i < n {
                                 let v: f32 = __mem_load_f32(x_ptr + i * 4)
                                 let v3: f32 = v * v * v
@@ -264,7 +250,6 @@ fn gelu(x_ptr: i64, out_ptr: i64, n: i64) {
 // Argmax
 fn argmax(x_ptr: i64, n: i64) (r: i64) {
     let best: i64 = 0
-    mut best = 0
                 let bestval: f32 = __mem_load_f32(x_ptr)
     let i: i64 = 1
     while i < n {
@@ -340,7 +325,6 @@ fn apply_rope(q_ptr: i64, nh: i64, hd: i64, pos: i64, theta: f32, partial_rotary
 // bf16 array to f32 array
 fn bf16_to_f32_array(src_ptr: i64, dst_ptr: i64, n: i64) {
     let i: i64 = 0
-    mut i = 0
     while i < n {
                                 let val: f32 = __mem_load_bf16(src_ptr + i * 2)
         __mem_store_f32(dst_ptr + i * 4, val)

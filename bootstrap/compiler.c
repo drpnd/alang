@@ -3773,6 +3773,16 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
         } else {
             if (d->init) {
                 ir_reg_t init_val = _expr(c, d->init);
+                /* If type conversion needed (int <-> float), emit CAST */
+                int src_is_float = (init_val.type == IR_REG_F32 || init_val.type == IR_REG_F64);
+                int dst_is_float = (rtype == IR_REG_F32 || rtype == IR_REG_F64);
+                if (src_is_float != dst_is_float) {
+                    ir_reg_t cast_result = _ssa(c, rtype);
+                    ir_operand_t cops[1];
+                    cops[0] = _op_reg(init_val);
+                    _emit(c, IR_OPCODE_CAST, &cast_result, 1, cops);
+                    init_val = cast_result;
+                }
                 /* Bind variable directly to the init value's SSA id.
                  * This avoids MOV, which is important for enum values
                  * where data occupies consecutive registers. */
@@ -4515,6 +4525,22 @@ _global(dfir_compiler_t *c, decl_t *glb)
                 case LIT_CHAR:
                     if (lit->u.n) init_val = atoi(lit->u.n);
                     break;
+                case LIT_FLOAT:
+                case LIT_F32: {
+                    /* Store the f64 bit pattern as init_val */
+                    double fval = 0.0;
+                    if (lit->u.n) {
+                        if (lit->type == LIT_F32)
+                            fval = (double)strtof(lit->u.n, NULL);
+                        else
+                            fval = strtod(lit->u.n, NULL);
+                    }
+                    /* Reinterpret f64 bits as int64 */
+                    union { double d; int64_t i; } u;
+                    u.d = fval;
+                    init_val = u.i;
+                    break;
+                }
                 default:
                     break;
                 }

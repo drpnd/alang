@@ -94,7 +94,6 @@ let g_s_dot: i64 = 0      // "."
 // === String helpers ===
 fn strlen(s: i64) (r: i64) {
     let n: i64 = 0
-    mut n = 0
     while __byte_load(s, n) != 0 { mut n = n + 1 }
     mut r = n
 }
@@ -102,7 +101,6 @@ fn strlen(s: i64) (r: i64) {
 fn strcat(dst: i64, src: i64) {
                 let dlen: i64 = strlen(dst)
     let i: i64 = 0
-    mut i = 0
     while __byte_load(src, i) != 0 {
         __byte_store(dst, dlen + i, __byte_load(src, i))
         mut i = i + 1
@@ -113,7 +111,6 @@ fn strcat(dst: i64, src: i64) {
 fn int_to_str(n: i64) (r: i64) {
                 let buf: i64 = __malloc(24)
     let i: i64 = 22
-    mut i = 22
     __byte_store(buf, 22, 0)
     if n == 0 {
         __byte_store(buf, 21, 48)
@@ -508,7 +505,6 @@ fn forward_ple(token_id: i64) {
     sys_lseek(g_st_fp, row_offset, 0)
                 let buf: i64 = __malloc(nl * pd * 2)
     let total: i64 = 0
-    mut total = 0
                 let target: i64 = nl * pd * 2
     while total < target {
                                 let n: i64 = sys_read(g_st_fp, buf + total, target - total)
@@ -516,7 +512,6 @@ fn forward_ple(token_id: i64) {
         mut total = total + n
     }
     let i: i64 = 0
-    mut i = 0
     while i < nl * pd {
                                 let val: f32 = __mem_load_bf16(buf + i * 2)
         mut val = val * g_ple_embed_scale
@@ -527,7 +522,6 @@ fn forward_ple(token_id: i64) {
     // ple_ctx = (x @ ple_proj^T) * scale
     matmul_transpose_b(g_x, g_ple_proj, g_ple_ctx, 1, h, nl * pd)
     let i2: i64 = 0
-    mut i2 = 0
     while i2 < nl * pd {
                                 let val: f32 = __mem_load_f32(g_ple_ctx + i2 * 4)
         mut val = val * g_ple_proj_scale
@@ -537,7 +531,6 @@ fn forward_ple(token_id: i64) {
 
     // rmsnorm ple_ctx per layer
     let li: i64 = 0
-    mut li = 0
     while li < nl {
         rmsnorm(g_ple_ctx + li * pd * 4, g_ple_norm, g_ple_ctx + li * pd * 4, pd, g_rms_eps)
         mut li = li + 1
@@ -545,7 +538,6 @@ fn forward_ple(token_id: i64) {
 
     // ple_input = (ple_ctx + ple_tok) * input_scale
     let i3: i64 = 0
-    mut i3 = 0
     while i3 < nl * pd {
                                 let ctx: f32 = __mem_load_f32(g_ple_ctx + i3 * 4)
                                 let tok: f32 = __mem_load_f32(g_ple_tok + i3 * 4)
@@ -558,7 +550,6 @@ fn forward_ple(token_id: i64) {
 fn save_residual() {
                 let h: i64 = g_hidden
     let d: i64 = 0
-    mut d = 0
     while d < h {
                                 let val: f32 = __mem_load_f32(g_x + d * 4)
         __mem_store_f32(g_residual + d * 4, val)
@@ -570,7 +561,6 @@ fn save_residual() {
 fn add_residual_normed() {
                 let h: i64 = g_hidden
     let d: i64 = 0
-    mut d = 0
     while d < h {
                                 let rv: f32 = __mem_load_f32(g_residual + d * 4)
                                 let nv: f32 = __mem_load_f32(g_normed + d * 4)
@@ -590,7 +580,6 @@ fn compute_qkv(layer_idx: i64) {
     rmsnorm(g_x, g_w_input_ln, g_normed, h, eps)
     matmul_transpose_b(g_normed, g_w_q_proj, g_q_buf, 1, h, nh * hd)
     let hh: i64 = 0
-    mut hh = 0
     while hh < nh {
         rmsnorm(g_q_buf + hh * hd * 4, g_w_q_norm, g_q_buf + hh * hd * 4, hd, eps)
         mut hh = hh + 1
@@ -598,7 +587,6 @@ fn compute_qkv(layer_idx: i64) {
     matmul_transpose_b(g_normed, g_w_k_proj, g_k_buf, 1, h, nkv * hd)
     matmul_transpose_b(g_normed, g_w_v_proj, g_v_buf, 1, h, nkv * hd)
     let hh2: i64 = 0
-    mut hh2 = 0
     while hh2 < nkv {
         rmsnorm(g_k_buf + hh2 * hd * 4, g_w_k_norm, g_k_buf + hh2 * hd * 4, hd, eps)
         mut hh2 = hh2 + 1
@@ -620,13 +608,10 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
     apply_rope(g_q_buf, nh, hd, pos, rope_theta, p_rot)
     apply_rope(g_k_buf, nkv, hd, pos, rope_theta, p_rot)
     let hh3: i64 = 0
-    mut hh3 = 0
     while hh3 < nkv {
                                 let base: i64 = g_v_buf + hh3 * hd * 4
         let ms: f32 = 0.0
-        mut ms = 0.0
         let di: i64 = 0
-        mut di = 0
         while di < hd {
                                                 let v1: f32 = __mem_load_f32(base + di * 4)
             mut ms = ms + v1 * v1
@@ -635,7 +620,6 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
         mut ms = ms / hd
                                 let scale: f32 = 1.0 / alang_sqrt(ms + eps)
         let di2: i64 = 0
-        mut di2 = 0
         while di2 < hd {
                                                 let v2: f32 = __mem_load_f32(base + di2 * 4)
             __mem_store_f32(base + di2 * 4, v2 * scale)
@@ -647,7 +631,6 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
 
 fn copy_f32(src: i64, dst: i64, count: i64) {
     let i: i64 = 0
-    mut i = 0
     while i < count {
         __mem_store_f32(dst + i * 4, __mem_load_f32(src + i * 4))
         mut i = i + 1
@@ -669,12 +652,10 @@ fn build_kv_all(layer_idx: i64, pos: i64) {
                 let kv_elem: i64 = nkv * hd
                 let kv_len: i64 = pos + 1
     let p2: i64 = 0
-    mut p2 = 0
     while p2 < kv_len {
                                 let src: i64 = layer_idx * g_max_pos * kv_elem * 4 + p2 * kv_elem * 4
                                 let dst: i64 = p2 * kv_elem * 4
         let ci2: i64 = 0
-        mut ci2 = 0
         while ci2 < kv_elem {
             __mem_store_f32(g_k_all + dst + ci2 * 4, __mem_load_f32(g_kv_k + src + ci2 * 4))
             __mem_store_f32(g_v_all + dst + ci2 * 4, __mem_load_f32(g_kv_v + src + ci2 * 4))
@@ -696,16 +677,13 @@ fn gqa_expand(layer_idx: i64, pos: i64) {
                 let kv_len: i64 = pos + 1
                 let n_rep: i64 = nh / nkv
     let p3: i64 = 0
-    mut p3 = 0
     while p3 < kv_len {
         let hh4: i64 = 0
-        mut hh4 = 0
         while hh4 < nh {
                                                 let src_h: i64 = hh4 / n_rep
                                                 let src2: i64 = (p3 * nkv + src_h) * hd * 4
                                                 let dst2: i64 = (p3 * nh + hh4) * hd * 4
             let di3: i64 = 0
-            mut di3 = 0
             while di3 < hd {
                 __mem_store_f32(g_k_exp + dst2 + di3 * 4, __mem_load_f32(g_k_all + src2 + di3 * 4))
                 __mem_store_f32(g_v_exp + dst2 + di3 * 4, __mem_load_f32(g_v_all + src2 + di3 * 4))
@@ -722,15 +700,11 @@ fn compute_attn_scores(layer_idx: i64, pos: i64) {
                 let hd: i64 = get_head_dim(layer_idx)
                 let kv_len: i64 = pos + 1
     let hh5: i64 = 0
-    mut hh5 = 0
     while hh5 < nh {
         let p4: i64 = 0
-        mut p4 = 0
         while p4 < kv_len {
             let sum: f32 = 0.0
-            mut sum = 0.0
             let di4: i64 = 0
-            mut di4 = 0
             while di4 < hd {
                 mut sum = sum + __mem_load_f32(g_q_buf + hh5 * hd * 4 + di4 * 4) * __mem_load_f32(g_k_exp + (p4 * nh + hh5) * hd * 4 + di4 * 4)
                 mut di4 = di4 + 1
@@ -750,15 +724,11 @@ fn compute_attn_output(layer_idx: i64, pos: i64) {
                 let eps: f32 = g_rms_eps
                 let kv_len: i64 = pos + 1
     let hh6: i64 = 0
-    mut hh6 = 0
     while hh6 < nh {
         let di5: i64 = 0
-        mut di5 = 0
         while di5 < hd {
             let sum: f32 = 0.0
-            mut sum = 0.0
             let p5: i64 = 0
-            mut p5 = 0
             while p5 < kv_len {
                 mut sum = sum + __mem_load_f32(g_scores + hh6 * kv_len * 4 + p5 * 4) * __mem_load_f32(g_v_exp + (p5 * nh + hh6) * hd * 4 + di5 * 4)
                 mut p5 = p5 + 1
@@ -792,7 +762,6 @@ fn forward_mlp() {
     matmul_transpose_b(g_normed, g_w_up, g_mlp_up, 1, h, inter)
     gelu(g_mlp_gate, g_mlp_inter, inter)
     let i: i64 = 0
-    mut i = 0
     while i < inter {
                                 let gv: f32 = __mem_load_f32(g_mlp_inter + i * 4)
                                 let uv: f32 = __mem_load_f32(g_mlp_up + i * 4)
@@ -814,7 +783,6 @@ fn forward_ple_layer(layer_idx: i64) {
     gelu(g_ple_g, g_ple_g, pd)
                 let ple_base: i64 = g_ple_input + layer_idx * pd * 4
     let i: i64 = 0
-    mut i = 0
     while i < pd {
                                 let gv: f32 = __mem_load_f32(g_ple_g + i * 4)
                                 let iv: f32 = __mem_load_f32(ple_base + i * 4)
@@ -825,7 +793,6 @@ fn forward_ple_layer(layer_idx: i64) {
     rmsnorm(g_ple_proj_out, g_w_post_ple_ln, g_normed, h, g_rms_eps)
     // Apply layer_scalar to normed PLE output before residual
     let d: i64 = 0
-    mut d = 0
     while d < h {
                                 let val: f32 = __mem_load_f32(g_normed + d * 4)
         __mem_store_f32(g_normed + d * 4, val * g_layer_scalar)
@@ -858,13 +825,10 @@ fn compute_logits() {
                 let vs: i64 = g_vocab_size
                 let lm_row: i64 = __malloc(h * 4)
     let vi: i64 = 0
-    mut vi = 0
     while vi < vs {
         st_load_bf16_row(g_st_fp, g_lm_head_offset, vi, h, lm_row)
         let dot: f32 = 0.0
-        mut dot = 0.0
         let di: i64 = 0
-        mut di = 0
         while di < h {
                                                 let nval: f32 = __mem_load_f32(g_normed + di * 4)
                                                 let lval: f32 = __mem_load_f32(lm_row + di * 4)
@@ -879,7 +843,6 @@ fn compute_logits() {
 fn apply_logit_softcapping() {
                 let vs: i64 = g_vocab_size
     let i: i64 = 0
-    mut i = 0
     while i < vs {
                                 let val: f32 = __mem_load_f32(g_logits + i * 4)
                                 let scaled: f32 = val / g_logit_softcapping
@@ -902,6 +865,7 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
     load_embedding(token_id)
     forward_ple(token_id)
     let li: i64 = 0
+    mut g_dbg_embed = __mem_load(g_x)
     while li < nl {
         alang_load_layer_weights(li)
         forward_attention(li, pos)
@@ -926,7 +890,6 @@ fn alang_reset_kv() {
                 let mp: i64 = g_max_pos
                 let total: i64 = nl * mp * nkv * mhd * 4
     let i: i64 = 0
-    mut i = 0
     while i < total {
         __mem_store_f32(g_kv_k + i * 4, 0.0)
         __mem_store_f32(g_kv_v + i * 4, 0.0)
