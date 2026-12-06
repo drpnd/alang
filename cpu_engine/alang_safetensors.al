@@ -14,16 +14,22 @@ let ST_MAX_HEADER: i64 = 0
 // Open a safetensors file and read the header
 // Returns a pointer to the header buffer (null-terminated), or 0 on failure
 // Also stores data_offset and file pointer via out_ptr
+// Direct OS syscalls (macOS aarch64: open=5, read=4, lseek=199, close=6)
+fn sys_open(path: i64, flags: i64) (r: i64) {
+    mut r = __syscall(5, path, flags, 0)
+}
+fn sys_read(fd: i64, buf: i64, count: i64) (r: i64) {
+    mut r = __syscall(4, fd, buf, count)
+}
+fn sys_lseek(fd: i64, offset: i64, whence: i64) (r: i64) {
+    mut r = __syscall(199, fd, offset, whence)
+}
+
 fn st_open(path: i64, out_data_offset: i64) (r: i64) {
-    // Construct "rb" string for binary mode
-    let rb_str: i64 = 0
-    mut rb_str = __malloc(3)
-    __byte_store(rb_str, 0, 114)  // 'r'
-    __byte_store(rb_str, 1, 98)   // 'b'
-    __byte_store(rb_str, 2, 0)
-    let fp: i64 = 0
-    mut fp = __fopen(path, rb_str)
-    if fp == 0 {
+    // Open file using syscall (O_RDONLY = 0)
+    let fd: i64 = 0
+    mut fd = sys_open(path, 0)
+    if fd < 0 {
         mut r = 0
         return
     }
@@ -31,7 +37,7 @@ fn st_open(path: i64, out_data_offset: i64) (r: i64) {
     let hlen_buf: i64 = 0
     mut hlen_buf = __malloc(8)
     let nread: i64 = 0
-    mut nread = __fread(hlen_buf, 1, 8, fp)
+    mut nread = sys_read(fd, hlen_buf, 8)
     if nread != 8 {
         mut r = 0
         return
@@ -50,7 +56,7 @@ fn st_open(path: i64, out_data_offset: i64) (r: i64) {
     mut total = 0
     while total < hlen {
         let n: i64 = 0
-        mut n = __fread(header + total, 1, hlen - total, fp)
+        mut n = sys_read(fd, header + total, hlen - total)
         if n <= 0 {
             // Error reading
         }
@@ -61,7 +67,7 @@ fn st_open(path: i64, out_data_offset: i64) (r: i64) {
     // Store data_offset
     __mem_store(out_data_offset, 8 + hlen)
     // Store file pointer in out_data_offset + 8
-    __mem_store(out_data_offset + 8, fp)
+    __mem_store(out_data_offset + 8, fd)
     mut r = header
 }
 
@@ -200,10 +206,8 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
 // offset: byte offset from st_find_tensor
 // count: number of bf16 elements to load
 // dst: destination buffer (f32 array, count * 4 bytes)
-fn st_load_bf16_to_f32(fp: i64, offset: i64, count: i64, dst: i64) {
-    // Seek to the offset
-    __fseek(fp, offset, 0)
-    // Load in chunks to avoid huge memory allocation
+fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
+    sys_lseek(fd, offset, 0)
     let chunk_size: i64 = 65536
     let buf: i64 = 0
     mut buf = __malloc(chunk_size * 2)
@@ -224,7 +228,7 @@ fn st_load_bf16_to_f32(fp: i64, offset: i64, count: i64, dst: i64) {
         mut target = this_chunk * 2
         while total < target {
             let n: i64 = 0
-            mut n = __fread(buf + total, 1, target - total, fp)
+            mut n = sys_read(fd, buf + total, target - total)
             if n <= 0 {
                 mut total = target
             }
@@ -240,6 +244,7 @@ fn st_load_bf16_to_f32(fp: i64, offset: i64, count: i64, dst: i64) {
             mut i = i + 1
         }
         mut loaded = loaded + this_chunk
+
     }
 }
 
@@ -249,17 +254,17 @@ fn st_load_bf16_to_f32(fp: i64, offset: i64, count: i64, dst: i64) {
 // row_idx: which row to load
 // row_size: number of bf16 elements per row
 // dst: destination f32 buffer (row_size * 4 bytes)
-fn st_load_bf16_row(fp: i64, offset: i64, row_idx: i64, row_size: i64, dst: i64) {
+fn st_load_bf16_row(fd: i64, offset: i64, row_idx: i64, row_size: i64, dst: i64) {
     let row_offset: i64 = 0
     mut row_offset = offset + row_idx * row_size * 2
-    __fseek(fp, row_offset, 0)
+    sys_lseek(fd, row_offset, 0)
     let buf: i64 = 0
     mut buf = __malloc(row_size * 2)
     let total: i64 = 0
     mut total = 0
     while total < row_size * 2 {
         let n: i64 = 0
-        mut n = __fread(buf + total, 1, row_size * 2 - total, fp)
+        mut n = sys_read(fd, buf + total, row_size * 2 - total)
         if n <= 0 {
             // Error
         }

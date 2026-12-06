@@ -165,11 +165,11 @@ fn st_load_scalar(name: i64) (r: f32) {
         mut r = 1.0
         return
     }
-    __fseek(g_st_fp, offset, 0)
+    sys_lseek(g_st_fp, offset, 0)
     let buf: i64 = 0
     mut buf = __malloc(2)
     let n: i64 = 0
-    mut n = __fread(buf, 1, 2, g_st_fp)
+    mut n = sys_read(g_st_fp, buf, 2)
     if n != 2 {
         mut r = 1.0
         return
@@ -181,20 +181,6 @@ fn st_load_scalar(name: i64) (r: f32) {
 fn st_load_weight(name: i64, dst: i64, count: i64) {
     let offset: i64 = 0
     mut offset = st_find_tensor(g_st_header, name, g_st_data_offset)
-    // Debug: print tensor name and offset
-    let dbg: i64 = 0
-    mut dbg = __malloc(4)
-    __byte_store(dbg, 0, 87)  // W
-    __byte_store(dbg, 1, 0)
-    print_str(dbg)
-    print_str(name)
-    let sp: i64 = 0
-    mut sp = __malloc(2)
-    __byte_store(sp, 0, 61)  // =
-    __byte_store(sp, 1, 0)
-    print_str(sp)
-    print_int(offset)
-    print_nl()
     if offset < 0 {
         return
     }
@@ -391,37 +377,13 @@ fn load_embeddings() {
     let esize: i64 = 0
     mut esize = vs * h * 4
     mut g_embed_tokens = __malloc(esize)
-    let dbg: i64 = 0
-    mut dbg = __malloc(4)
-    __byte_store(dbg, 0, 69)  // E
-    __byte_store(dbg, 1, 0)
-    print_str(dbg)
-    print_int(g_embed_tokens)
-    print_nl()
     if g_embed_tokens == 0 {
         return
     }
     st_load_weight(name, g_embed_tokens, vs * h)
-    // Scale embeddings
-    let i: i64 = 0
-    mut i = 0
-    while i < vs * h {
-        let val: f32 = 0.0
-        mut val = __mem_load_f32(g_embed_tokens + i * 4)
-        mut val = val * g_embed_scale
-        __mem_store_f32(g_embed_tokens + i * 4, val)
-        mut i = i + 1
-    }
-    // lm_head = embed_tokens / embed_scale
-    mut g_lm_head = __malloc(vs * h * 4)
-    mut i = 0
-    while i < vs * h {
-        let val: f32 = 0.0
-        mut val = __mem_load_f32(g_embed_tokens + i * 4)
-        mut val = val / g_embed_scale
-        __mem_store_f32(g_lm_head + i * 4, val)
-        mut i = i + 1
-    }
+    // Skip scaling for now - use raw embeddings
+    // lm_head = embed_tokens (tied weights, skip division for now)
+    mut g_lm_head = g_embed_tokens
 }
 
 // Load ple_proj
@@ -479,39 +441,11 @@ fn alang_load_model(path: i64) {
     }
     mut g_st_data_offset = __mem_load(st_info)
     mut g_st_fp = __mem_load(st_info + 8)
-    // Debug: st_open OK
-    let dp: i64 = 0
-    mut dp = __malloc(4)
-    __byte_store(dp, 0, 83)  // S
-    __byte_store(dp, 1, 0)
-    print_str(dp)
-    print_nl()
-    // Load weights using small helper functions
     load_ple_offset()
-    // Debug: P
-    let dp: i64 = 0
-    mut dp = __malloc(4)
-    __byte_store(dp, 0, 80)
-    __byte_store(dp, 1, 0)
-    print_str(dp)
-    print_int(g_ple_offset)
-    print_nl()
     load_embeddings()
-    __byte_store(dp, 0, 69)
-    print_str(dp)
-    print_nl()
     load_ple_proj()
-    __byte_store(dp, 0, 82)
-    print_str(dp)
-    print_nl()
     load_ple_norm()
-    __byte_store(dp, 0, 78)
-    print_str(dp)
-    print_nl()
     load_norm()
-    __byte_store(dp, 0, 70)
-    print_str(dp)
-    print_nl()
 }
 
 fn alang_load_layer_weights(idx: i64) {
@@ -684,7 +618,7 @@ fn forward_ple(token_id: i64) {
     // Load PLE token embedding on demand
     let row_offset: i64 = 0
     mut row_offset = g_ple_offset + token_id * nl * pd * 2
-    __fseek(g_st_fp, row_offset, 0)
+    sys_lseek(g_st_fp, row_offset, 0)
     let buf: i64 = 0
     mut buf = __malloc(nl * pd * 2)
     let total: i64 = 0
@@ -693,7 +627,7 @@ fn forward_ple(token_id: i64) {
     mut target = nl * pd * 2
     while total < target {
         let n: i64 = 0
-        mut n = __fread(buf + total, 1, target - total, g_st_fp)
+        mut n = sys_read(g_st_fp, buf + total, target - total)
         if n <= 0 { mut total = target }
         mut total = total + n
     }
