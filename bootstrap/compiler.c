@@ -1622,6 +1622,15 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
+        /* __mlx_terminal_restore() — restore terminal on exit */
+        if (call->callee && strcmp(call->callee, "__mlx_terminal_restore") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("mlx_terminal_restore");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+
         /* __mlx_disable_echo() — disable terminal echo during generation */
         if (call->callee && strcmp(call->callee, "__mlx_disable_echo") == 0) {
             ir_operand_t ops[1];
@@ -2399,6 +2408,16 @@ _expr(dfir_compiler_t *c, expr_t *e)
             ops[nargs] = _op_imm_str("cpu_compute_logits");
             ir_reg_t result = _ssa(c, IR_REG_I64);
             _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+            return result;
+        }
+
+
+        /* __mlx_run_chat() - run chat loop in C */
+        if (call->callee && strcmp(call->callee, "__mlx_run_chat") == 0) {
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_str("mlx_run_chat");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, 1, ops);
             return result;
         }
 

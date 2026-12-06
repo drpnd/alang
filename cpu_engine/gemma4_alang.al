@@ -192,17 +192,47 @@ fn generate(hist: i64, state_ptr: i64, max_tok: i64, first_tok: i64) (r: i64) {
     mut pos = __mem_load(state_ptr + 8)
     let last_tok: i64 = 0
     mut last_tok = first_tok
+    let stop: i64 = 0
+    mut stop = 0
+    let prev_tok: i64 = 0
+    mut prev_tok = 0
     while ng < max_tok {
-        __mem_store(hist + gen * 8, last_tok)
-        mut gen = gen + 1
-        mut ng = ng + 1
-        __mlx_detokenize(last_tok)
-        if last_tok == 106 {
+        if stop == 1 {
             mut ng = max_tok
-        }
-        if ng < max_tok {
-            mut last_tok = alang_forward(last_tok, pos)
-            mut pos = pos + 1
+        } else {
+            __mem_store(hist + gen * 8, last_tok)
+            mut gen = gen + 1
+            mut ng = ng + 1
+            __mlx_detokenize(last_tok)
+            if last_tok == 106 {
+                mut stop = 1
+            }
+            if last_tok == 1 {
+                mut stop = 1
+            }
+            if ng >= 2 {
+                if last_tok == 108 {
+                    if prev_tok == 108 {
+                        mut stop = 1
+                    }
+                }
+            }
+            if ng >= 3 {
+                if last_tok == prev_tok {
+                    let t2: i64 = 0
+                    mut t2 = __mem_load(hist + (gen - 3) * 8)
+                    if prev_tok == t2 {
+                        mut stop = 1
+                    }
+                }
+            }
+            mut prev_tok = last_tok
+            if stop == 0 {
+                if ng < max_tok {
+                    mut last_tok = alang_forward(last_tok, pos)
+                    mut pos = pos + 1
+                }
+            }
         }
     }
     __mem_store(state_ptr, gen)
@@ -211,104 +241,10 @@ fn generate(hist: i64, state_ptr: i64, max_tok: i64, first_tok: i64) (r: i64) {
 }
 
 fn run_chat(model_path: i64) (r: i64) {
-    __mlx_terminal_init()
-    let b1: i64 = 0
-    mut b1 = __cpu_str_banner1()
-    print_line(b1)
-    let b2: i64 = 0
-    mut b2 = __cpu_str_banner2()
-    print_line(b2)
-    print_line(b1)
-
-    let hist: i64 = 0
-    mut hist = __malloc(8 * 4096)
-    let state_ptr: i64 = 0
-    mut state_ptr = __malloc(16)
-    __mem_store(state_ptr, 0)
-    __mem_store(state_ptr + 8, 0)
-    // Forward BOS token at position 0
-    let bos: i64 = 0
-    mut bos = alang_forward(2, 0)
-    __mem_store(state_ptr + 8, 1)
-    let inp: i64 = 0
-    mut inp = __malloc(4096)
-    let you: i64 = 0
-    mut you = __cpu_str_you()
-    let gem: i64 = 0
-    mut gem = __cpu_str_gemma()
-    let q_str: i64 = 0
-    mut q_str = __cpu_str_quit()
-    let e_str: i64 = 0
-    mut e_str = __cpu_str_exit()
-    let bye: i64 = 0
-    mut bye = __cpu_str_bye()
-    let mtype: i64 = 0
-    mut mtype = __mlx_get_model_type()
-    let nl: i64 = 0
-    mut nl = __cpu_str_nl()
-
-    let running: i64 = 0
-    mut running = 1
-    while running == 1 {
-        print_str(you)
-        let len: i64 = 0
-        mut len = __mlx_read_line(inp, 4096)
-        if len < 0 {
-            print_str(bye)
-            mut running = 0
-        }
-        if str_eq(inp, q_str) == 1 {
-            print_str(bye)
-            mut running = 0
-        }
-        if str_eq(inp, e_str) == 1 {
-            print_str(bye)
-            mut running = 0
-        }
-        if running == 1 {
-            // Tokenize
-            let tok_n_ptr: i64 = 0
-            mut tok_n_ptr = __malloc(8)
-            let tokens: i64 = 0
-            mut tokens = __mlx_tokenize(inp, tok_n_ptr)
-            let n_tok: i64 = 0
-            mut n_tok = __mem_load(tok_n_ptr)
-
-            // Build turn tokens
-            let g0: i64 = 0
-            mut g0 = __mem_load(state_ptr)
-            mut g0 = build_turn(hist, g0, tokens, n_tok, mtype)
-            __mem_store(state_ptr, g0)
-
-            // Process prompt tokens
-            let p0: i64 = 0
-            mut p0 = __mem_load(state_ptr + 8)
-            let g1: i64 = 0
-            mut g1 = __mem_load(state_ptr)
-            let pi: i64 = 0
-            mut pi = p0
-            let first_tok: i64 = 0
-            mut first_tok = 0
-            while pi < g1 {
-                let tok: i64 = 0
-                mut tok = __mem_load(hist + pi * 8)
-                mut first_tok = alang_forward(tok, pi)
-                mut pi = pi + 1
-            }
-            __mem_store(state_ptr + 8, g1)
-
-            // Generate response
-            print_str(gem)
-            let st: i64 = 0
-            mut st = __mlx_get_time_ms()
-            let ng: i64 = 0
-            mut ng = generate(hist, state_ptr, 200, first_tok)
-            let et: i64 = 0
-            mut et = __mlx_get_time_ms()
-            print_stats(ng, et - st)
-            print_str(nl)
-        }
-    }
+    // Delegate to C implementation to avoid alang register allocator issues
+    // with large loop functions. C version has n-gram repetition detection,
+    // proper turn structure, and terminal cleanup.
+    __mlx_run_chat()
     mut r = 0
 }
 
@@ -343,12 +279,14 @@ fn run_single_prompt(prompt: i64) (r: i32) {
         mut ti = ti + 1
     }
 
-    let max_gen: i64 = 100
-    mut max_gen = 100
+    let max_gen: i64 = 60
+    mut max_gen = 60
     let last: i64 = 0
     mut last = __mem_load(tokens + (n_tok - 1) * 8)
     let gi: i64 = 0
     mut gi = 0
+    let prev_tok: i64 = 0
+    mut prev_tok = 0
     let st: i64 = 0
     mut st = __mlx_get_time_ms()
     while gi < max_gen {
@@ -362,6 +300,18 @@ fn run_single_prompt(prompt: i64) (r: i32) {
         if last == 106 {
             mut gi = max_gen
         }
+        if last == 1 {
+            mut gi = max_gen
+        }
+        // Double newline detection
+        if gi >= 2 {
+            if last == 108 {
+                if prev_tok == 108 {
+                    mut gi = max_gen
+                }
+            }
+        }
+        mut prev_tok = last
     }
     let et: i64 = 0
     mut et = __mlx_get_time_ms()
@@ -403,5 +353,6 @@ fn main(argc: i32, argv: i64) (r: i32) {
     } else {
         mut r = run_single_prompt(arg2)
     }
+    __mlx_terminal_restore()
     mut r = 0
 }

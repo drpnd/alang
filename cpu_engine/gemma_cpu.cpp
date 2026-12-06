@@ -583,6 +583,8 @@ long mlx_load_model(const char* path) {
     m->embed_ple_row_size = nl * ple_d;
     // Dup the fd so closing st doesn't close it
     m->embed_ple_fd = dup(st.fd);
+    // Set FD_CLOEXEC so child processes don't inherit this fd
+    fcntl(m->embed_ple_fd, F_SETFD, FD_CLOEXEC);
 
     m->ple_proj = load_tensor(st, p+"per_layer_model_projection.weight", {nl*ple_d, h});
     m->ple_norm = load_tensor(st, p+"per_layer_projection_norm.weight", {ple_d});
@@ -901,8 +903,9 @@ long* mlx_tokenize(const char* text, int* out_n) {
         pid_t pid = fork();
         if (pid == 0) {
             dup2(pipe_in[0], 0); dup2(pipe_out[1], 1);
-            close(pipe_in[0]); close(pipe_in[1]);
-            close(pipe_out[0]); close(pipe_out[1]);
+            close(pipe_in[0]); close(pipe_in[1]); close(pipe_out[0]); close(pipe_out[1]);
+            // Close inherited model file descriptors
+            if (g_model && g_model->embed_ple_fd > 2) close(g_model->embed_ple_fd);
             execlp("python3", "python3", "/tmp/_gemma_tok_cpu.py", nullptr);
             _exit(1);
         }
@@ -952,8 +955,9 @@ int mlx_detokenize(int token_id) {
         pid_t pid = fork();
         if (pid == 0) {
             dup2(pipe_in[0], 0); dup2(pipe_out[1], 1);
-            close(pipe_in[0]); close(pipe_in[1]);
-            close(pipe_out[0]); close(pipe_out[1]);
+            close(pipe_in[0]); close(pipe_in[1]); close(pipe_out[0]); close(pipe_out[1]);
+            // Close inherited model file descriptors
+            if (g_model && g_model->embed_ple_fd > 2) close(g_model->embed_ple_fd);
             execlp("python3", "python3", "/tmp/_gemma_detok_cpu.py", nullptr);
             _exit(1);
         }
@@ -963,6 +967,17 @@ int mlx_detokenize(int token_id) {
     }
     char cmd[32]; snprintf(cmd, sizeof(cmd), "%d\n", token_id);
     write(g_detok_fd_in, cmd, strlen(cmd));
+    // Wait for response with timeout
+    fd_set rfds;
+    struct timeval tv;
+    FD_ZERO(&rfds);
+    FD_SET(g_detok_fd_out, &rfds);
+    tv.tv_sec = 30;
+    tv.tv_usec = 0;
+    int sel = select(g_detok_fd_out + 1, &rfds, NULL, NULL, &tv);
+    if (sel <= 0) {
+        return 0;
+    }
     unsigned int length = 0;
     int n = read(g_detok_fd_out, &length, 4);
     if (n != 4) return 0;
@@ -997,6 +1012,7 @@ static void signal_handler(int sig) {
 }
 
 void mlx_terminal_init() { system("stty sane 2>/dev/null"); }
+void mlx_terminal_restore() { terminal_cleanup(); }
 
 void mlx_disable_echo() {
     if (g_echo_disabled) return;
@@ -1028,6 +1044,24 @@ long mlx_get_time_ms() {
 
 // Line editor with raw terminal mode
 long mlx_read_line(char* buf, long maxlen) {
+    if (!isatty(STDIN_FILENO)) {
+        // Use read() directly instead of fgets to avoid C stdio buffering issues
+        int len = 0;
+        while (len < (int)maxlen - 1) {
+            char ch;
+            ssize_t n = read(STDIN_FILENO, &ch, 1);
+            if (n <= 0) {
+                if (len == 0) return -1;
+                break;
+            }
+            if (ch == '\n' || ch == '\r') break;
+            if (ch == 4 && len == 0) return -1; // Ctrl-D
+            if (ch == 3) return -2; // Ctrl-C
+            buf[len++] = ch;
+        }
+        buf[len] = 0;
+        return len;
+    }
     struct termios saved;
     if (tcgetattr(STDIN_FILENO, &saved) != 0) {
         if (fgets(buf, (int)maxlen, stdin) == nullptr) return -1;
@@ -1760,6 +1794,135 @@ int cpu_compute_logits(long x_ptr) {
     int result = argmax(logits, vocab);
     free(normed); free(logits);
     return result;
+}
+
+
+// Run chat loop in C (avoids alang register allocator issues with large loops)
+void mlx_run_chat() {
+    setvbuf(stdout, NULL, _IONBF, 0);  // Disable buffering for chat mode
+    printf("\n==========\n  Gemma-4 Interactive Chat (alang CPU engine)\n==========\n");
+    
+    int h = g_model->hidden_size, nl = g_model->num_layers;
+    int mtype = (g_model->num_kv_heads == 1 && nl == 35) ? 0 : 1;
+    
+    // Allocate history buffer
+    long* hist = (long*)malloc(8 * 4096);
+    int pos = 0, gen = 0;
+    char input[4096];
+    
+    // Forward BOS
+    int last_token = mlx_forward(2, 0);
+    pos = 1;
+    
+    while (1) {
+        printf("You> ");
+        fflush(stdout);
+        
+        long len = mlx_read_line(input, 4096);
+        if (len < 0) { printf("Bye!\n"); break; }
+        if (strcasecmp(input, "quit") == 0 || strcasecmp(input, "exit") == 0) {
+            printf("Bye!\n");
+            break;
+        }
+        if (strcasecmp(input, "clear") == 0) {
+            mlx_reset_context();
+            pos = 0; gen = 0;
+            last_token = mlx_forward(2, 0);
+            pos = 1;
+            continue;
+        }
+        
+        // Tokenize
+        int n_tok = 0;
+        long* tokens = mlx_tokenize(input, &n_tok);
+        if (n_tok <= 0) continue;
+        
+        // Save old gen before building turn
+        int old_gen = gen;
+        
+        // Build turn tokens
+        if (mtype == 0) {
+            // E2B: 105(user) 2364(user_role) 108(nl) <tokens> 106(end) 108(nl) 105(model) 4368(model_role) 108(nl)
+            hist[gen++] = 105;
+            hist[gen++] = 2364;
+            hist[gen++] = 108;
+            for (int i = 0; i < n_tok; i++) {
+                if (i == 0 && tokens[i] == 2) continue; // Skip BOS
+                hist[gen++] = tokens[i];
+            }
+            hist[gen++] = 106;
+            hist[gen++] = 108;
+            hist[gen++] = 105;
+            hist[gen++] = 4368;
+            hist[gen++] = 108;
+        } else {
+            // E4B
+            hist[gen++] = 108;
+            hist[gen++] = 3689;
+            hist[gen++] = 236787;
+            hist[gen++] = 236743;
+            for (int i = 0; i < n_tok; i++) {
+                hist[gen++] = tokens[i];
+            }
+            hist[gen++] = 107;
+            hist[gen++] = 236776;
+            hist[gen++] = 236787;
+            hist[gen++] = 236743;
+        }
+        
+        // Forward prompt tokens (from old_gen to gen, at positions starting from pos)
+        for (int i = old_gen; i < gen; i++) {
+            last_token = mlx_forward(hist[i], pos);
+            pos++;
+        }
+        
+        // Generate response
+        printf("Gemma> ");
+        fflush(stdout);
+        long start = mlx_get_time_ms();
+        int ngen = 0;
+        int max_gen = 50;
+        
+        while (ngen < max_gen) {
+            hist[gen++] = last_token;
+            ngen++;
+            mlx_detokenize(last_token);
+            
+            if (last_token == 106 || last_token == 1) break;
+            
+            // Repetition: check consecutive same token
+            if (ngen >= 3 && hist[gen-1] == hist[gen-2] && hist[gen-2] == hist[gen-3]) break;
+            // Double newline
+            if (ngen >= 2 && last_token == 108 && hist[gen-2] == 108) break;
+            // N-gram repetition: last 8 tokens match previous 8
+            if (ngen >= 16 && gen >= 16) {
+                int rep = 1;
+                for (int j = 0; j < 8; j++) {
+                    if (hist[gen-1-j] != hist[gen-1-j-8]) { rep = 0; break; }
+                }
+                if (rep) break;
+            }
+            // Short n-gram: last 4 tokens match previous 4
+            if (ngen >= 8 && gen >= 8) {
+                int rep = 1;
+                for (int j = 0; j < 4; j++) {
+                    if (hist[gen-1-j] != hist[gen-1-j-4]) { rep = 0; break; }
+                }
+                if (rep) break;
+            }
+            
+            last_token = mlx_forward(last_token, pos);
+            pos++;
+        }
+        
+        long end = mlx_get_time_ms();
+        printf(" [%d toks, %ld tok/s]\n", ngen, (end-start) > 0 ? (ngen * 1000 / (end-start)) : 0);
+        printf("\n");
+        fflush(stdout);
+    }
+    
+    free(hist);
+    terminal_cleanup();
 }
 
 } // extern "C"
