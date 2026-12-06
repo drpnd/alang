@@ -231,7 +231,7 @@ emit_func_dot(ir_func_t *func)
                         if (op->u.imm.type == IR_IMM_STR && op->u.imm.u.str) {
                             dot_escape(op->u.imm.u.str, esc, sizeof(esc));
                             char tmp[300];
-                            snprintf(tmp, sizeof(tmp), "\"%s\"", esc);
+                            snprintf(tmp, sizeof(tmp), "\\\"%s\\\"", esc);
                             strncat(ops, tmp, sizeof(ops)-strlen(ops)-1);
                         } else if (op->u.imm.type == IR_IMM_I64 || op->u.imm.type == IR_IMM_S64) {
                             char tmp[32];
