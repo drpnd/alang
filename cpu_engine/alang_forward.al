@@ -865,7 +865,6 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
     load_embedding(token_id)
     forward_ple(token_id)
     let li: i64 = 0
-    mut g_dbg_embed = __mem_load(g_x)
     while li < nl {
         alang_load_layer_weights(li)
         forward_attention(li, pos)
