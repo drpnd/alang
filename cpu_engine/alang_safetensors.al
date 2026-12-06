@@ -15,16 +15,13 @@ let ST_MAX_HEADER: i64 = 0
 // Returns a pointer to the header buffer (null-terminated), or 0 on failure
 // Also stores data_offset and file pointer via out_ptr
 fn st_open(path: i64, out_data_offset: i64) (r: i64) {
-    // Open file
-    let fp: i64 = 0
-    mut fp = __fopen(path, 0)  // 0 = "r" mode... need string
-    // Actually, we need a string "rb" for binary mode
-    // Let's use the path directly and construct "rb" string
+    // Construct "rb" string for binary mode
     let rb_str: i64 = 0
     mut rb_str = __malloc(3)
     __byte_store(rb_str, 0, 114)  // 'r'
     __byte_store(rb_str, 1, 98)   // 'b'
     __byte_store(rb_str, 2, 0)
+    let fp: i64 = 0
     mut fp = __fopen(path, rb_str)
     if fp == 0 {
         mut r = 0

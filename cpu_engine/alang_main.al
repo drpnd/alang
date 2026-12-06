@@ -136,6 +136,49 @@ fn main(argc: i32, argv: i64) (r: i32) {
     alang_init()
 
     // Load model
+    let fail: i64 = 0
+    mut fail = __malloc(16)
+    __byte_store(fail, 0, 70)  // F
+    __byte_store(fail, 1, 97)  // a
+    __byte_store(fail, 2, 105) // i
+    __byte_store(fail, 3, 108) // l
+    __byte_store(fail, 4, 33)  // !
+    __byte_store(fail, 5, 0)
+
+    // Check if file exists by trying to open it
+    let rb_str: i64 = 0
+    mut rb_str = __malloc(3)
+    __byte_store(rb_str, 0, 114)  // r
+    __byte_store(rb_str, 1, 98)   // b
+    __byte_store(rb_str, 2, 0)
+    let test_fp: i64 = 0
+    mut test_fp = __fopen(model_path, rb_str)
+    if test_fp == 0 {
+        print_str(fail)
+        let s: i64 = 0
+        mut s = __malloc(16)
+        __byte_store(s, 0, 32)  // space
+        __byte_store(s, 1, 102) // f
+        __byte_store(s, 2, 112) // p
+        __byte_store(s, 3, 61)  // =
+        __byte_store(s, 4, 48)  // 0
+        __byte_store(s, 5, 0)
+        print_str(s)
+        print_nl()
+        mut r = 1
+        return
+    }
+
+    let ok_str: i64 = 0
+    mut ok_str = __malloc(16)
+    __byte_store(ok_str, 0, 102) // f
+    __byte_store(ok_str, 1, 112) // p
+    __byte_store(ok_str, 2, 61)  // =
+    __byte_store(ok_str, 3, 0)
+    print_str(ok_str)
+    print_int(test_fp)
+    print_nl()
+
     alang_load_model(model_path)
 
     let ok: i64 = 0

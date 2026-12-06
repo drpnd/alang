@@ -19,7 +19,7 @@ echo "=== Compiling (pure alang -> aarch64 Mach-O) ==="
 echo "=== Linking (only libc malloc/fopen/fread) ==="
 clang -O2 -o /tmp/gemma_pure_alang \
     /tmp/gemma_pure_alang.o \
-    -isysroot "$SDKROOT" -e _main -lm
+    -isysroot "$SDKROOT" -lm
 
 echo "=== Build complete: /tmp/gemma_pure_alang ==="
 echo ""

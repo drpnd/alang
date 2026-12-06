@@ -128,7 +128,7 @@ fn int_to_str(n: i64) (r: i64) {
 
 // Create a string constant from bytes
 fn mkstr(s0: i64, s1: i64, s2: i64, s3: i64, s4: i64, s5: i64, s6: i64, s7: i64) (r: i64) {
-    mut r = __malloc(16)
+    mut r = __malloc(64)
     __byte_store(r, 0, s0)
     __byte_store(r, 1, s1)
     __byte_store(r, 2, s2)
@@ -143,6 +143,7 @@ fn mkstr(s0: i64, s1: i64, s2: i64, s3: i64, s4: i64, s5: i64, s6: i64, s7: i64)
 // Build full tensor name: "model.language_model.layers.{idx}.{suffix}"
 fn tensor_name(idx: i64, suffix: i64) (r: i64) {
     mut r = __malloc(128)
+    __byte_store(r, 0, 0)
     strcat(r, g_s_prefix)
     // "layers."
     let ls: i64 = 0
@@ -322,12 +323,36 @@ fn alang_load_model(path: i64) {
     let st_info: i64 = 0
     mut st_info = __malloc(16)  // [data_offset, fp]
     mut g_st_header = st_open(path, st_info)
+    // Debug: print header pointer
+    let dbg: i64 = 0
+    mut dbg = __malloc(4)
+    __byte_store(dbg, 0, 72)  // H
+    __byte_store(dbg, 1, 58)  // :
+    __byte_store(dbg, 2, 0)
+    print_str(dbg)
+    print_int(g_st_header)
+    print_nl()
     mut g_st_data_offset = __mem_load(st_info)
     mut g_st_fp = __mem_load(st_info + 8)
+    // Debug: print data_offset and fp
+    __byte_store(dbg, 0, 68)  // D
+    print_str(dbg)
+    print_int(g_st_data_offset)
+    print_nl()
+    __byte_store(dbg, 0, 70)  // F
+    print_str(dbg)
+    print_int(g_st_fp)
+    print_nl()
+    // Debug: print g_s_prefix
+    __byte_store(dbg, 0, 80)  // P
+    print_str(dbg)
+    print_str(g_s_prefix)
+    print_nl()
 
     // Find PLE embedding offset
     let ple_name: i64 = 0
     mut ple_name = __malloc(64)
+    __byte_store(ple_name, 0, 0)
     strcat(ple_name, g_s_prefix)
     let ple_s: i64 = 0
     mut ple_s = mkstr(101, 109, 98, 101, 100, 95, 116, 0) // "embed_t"
@@ -349,6 +374,7 @@ fn alang_load_model(path: i64) {
     // Load embed_tokens
     let et_name: i64 = 0
     mut et_name = __malloc(64)
+    __byte_store(et_name, 0, 0)
     strcat(et_name, g_s_prefix)
     let et_s: i64 = 0
     mut et_s = mkstr(101, 109, 98, 101, 100, 95, 116, 0) // "embed_t"
@@ -388,6 +414,7 @@ fn alang_load_model(path: i64) {
     // Load ple_proj
     let pp_name: i64 = 0
     mut pp_name = __malloc(64)
+    __byte_store(pp_name, 0, 0)
     strcat(pp_name, g_s_prefix)
     let pp_s: i64 = 0
     mut pp_s = mkstr(112, 101, 114, 95, 108, 97, 121, 0) // "per_lay"
@@ -410,6 +437,7 @@ fn alang_load_model(path: i64) {
     // Load ple_norm
     let pn_name: i64 = 0
     mut pn_name = __malloc(64)
+    __byte_store(pn_name, 0, 0)
     strcat(pn_name, g_s_prefix)
     let pn_s: i64 = 0
     mut pn_s = mkstr(112, 101, 114, 95, 108, 97, 121, 0) // "per_lay"
@@ -432,6 +460,7 @@ fn alang_load_model(path: i64) {
     // Load norm
     let n_name: i64 = 0
     mut n_name = __malloc(64)
+    __byte_store(n_name, 0, 0)
     strcat(n_name, g_s_prefix)
     let n_s: i64 = 0
     mut n_s = mkstr(110, 111, 114, 109, 46, 119, 101, 0) // "norm.we"
