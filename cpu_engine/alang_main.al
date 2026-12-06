@@ -6,25 +6,20 @@ fn sys_write(fd: i64, buf: i64, len: i64) (r: i64) {
 }
 
 fn print_str(s: i64) {
-    let len: i64 = 0
-    mut len = 0
+                let len: i64 = 0
     while __byte_load(s, len) != 0 { mut len = len + 1 }
-    let w: i64 = 0
-    mut w = sys_write(1, s, len)
+                let w: i64 = sys_write(1, s, len)
 }
 
 fn print_int(n: i64) {
-    let buf: i64 = 0
-    mut buf = __malloc(32)
+                let buf: i64 = __malloc(32)
     __byte_store(buf, 30, 0)
-    let i: i64 = 0
-    mut i = 30
+                let i: i64 = 30
     if n == 0 {
         __byte_store(buf, 29, 48)
         mut i = 28
     }
-    let isneg: i64 = 0
-    mut isneg = 0
+                let isneg: i64 = 0
     if n < 0 {
         mut isneg = 1
         mut n = 0 - n
@@ -39,23 +34,19 @@ fn print_int(n: i64) {
         mut i = i - 1
         __byte_store(buf, i, 45)
     }
-    let w: i64 = 0
-    mut w = sys_write(1, buf + i, 30 - i)
+                let w: i64 = sys_write(1, buf + i, 30 - i)
 }
 
 fn print_nl() {
-    let nl: i64 = 0
-    mut nl = __malloc(2)
+                let nl: i64 = __malloc(2)
     __byte_store(nl, 0, 10)
     __byte_store(nl, 1, 0)
-    let w: i64 = 0
-    mut w = sys_write(1, nl, 1)
+                let w: i64 = sys_write(1, nl, 1)
 }
 
 fn main(argc: i32, argv: i64) (r: i32) {
     // Print banner
-    let b: i64 = 0
-    mut b = __malloc(32)
+                let b: i64 = __malloc(32)
     __byte_store(b, 0, 71)
     __byte_store(b, 1, 101)
     __byte_store(b, 2, 109)
@@ -73,8 +64,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
     }
 
     // Get model path
-    let mp: i64 = 0
-    mut mp = __mem_load(argv + 8)
+                let mp: i64 = __mem_load(argv + 8)
 
     // Loading message
     __byte_store(b, 0, 76)
@@ -112,8 +102,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
     print_nl()
 
     // Run forward pass
-    let tok: i64 = 0
-    mut tok = alang_forward(2, 0)
+                let tok: i64 = alang_forward(2, 0)
     __byte_store(b, 0, 84)  // T
     __byte_store(b, 1, 111) // o
     __byte_store(b, 2, 107) // k

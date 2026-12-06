@@ -217,22 +217,14 @@ fn is_full_attention(layer_idx: i64) (r: i64) {
 
 // === Initialize string constants and buffers ===
 fn alloc_workspace() {
-    let h: i64 = 0
-    mut h = g_hidden
-    let nl: i64 = 0
-    mut nl = g_num_layers
-    let nh: i64 = 0
-    mut nh = g_num_heads
-    let nkv: i64 = 0
-    mut nkv = g_num_kv_heads
-    let mhd: i64 = 0
-    mut mhd = g_max_head_dim
-    let inter: i64 = 0
-    mut inter = g_inter_size
-    let vs: i64 = 0
-    mut vs = g_vocab_size
-    let mp: i64 = 0
-    mut mp = g_max_pos
+                let h: i64 = g_hidden
+                let nl: i64 = g_num_layers
+                let nh: i64 = g_num_heads
+                let nkv: i64 = g_num_kv_heads
+                let mhd: i64 = g_max_head_dim
+                let inter: i64 = g_inter_size
+                let vs: i64 = g_vocab_size
+                let mp: i64 = g_max_pos
     mut g_x = __malloc(h * 4)
     mut g_normed = __malloc(h * 4)
     mut g_q_buf = __malloc(nh * mhd * 4)
@@ -259,18 +251,12 @@ fn alloc_workspace() {
 }
 
 fn alloc_weights() {
-    let h: i64 = 0
-    mut h = g_hidden
-    let nh: i64 = 0
-    mut nh = g_num_heads
-    let nkv: i64 = 0
-    mut nkv = g_num_kv_heads
-    let mhd: i64 = 0
-    mut mhd = g_max_head_dim
-    let inter: i64 = 0
-    mut inter = g_inter_size
-    let pd: i64 = 0
-    mut pd = g_ple_dim
+                let h: i64 = g_hidden
+                let nh: i64 = g_num_heads
+                let nkv: i64 = g_num_kv_heads
+                let mhd: i64 = g_max_head_dim
+                let inter: i64 = g_inter_size
+                let pd: i64 = g_ple_dim
     mut g_w_input_ln = __malloc(h * 4)
     mut g_w_post_attn_ln = __malloc(h * 4)
     mut g_w_pre_ff_ln = __malloc(h * 4)
@@ -290,14 +276,10 @@ fn alloc_weights() {
 }
 
 fn alloc_kv_cache() {
-    let nl: i64 = 0
-    mut nl = g_num_layers
-    let mp: i64 = 0
-    mut mp = g_max_pos
-    let nkv: i64 = 0
-    mut nkv = g_num_kv_heads
-    let mhd: i64 = 0
-    mut mhd = g_max_head_dim
+                let nl: i64 = g_num_layers
+                let mp: i64 = g_max_pos
+                let nkv: i64 = g_num_kv_heads
+                let mhd: i64 = g_max_head_dim
     let sz: i64 = 0
     mut sz = nl * mp * nkv * mhd * 4
     mut g_kv_k = __malloc(sz)
@@ -404,19 +386,15 @@ fn load_embeddings() {
     // lm_head shares weights with embed_tokens in Gemma
     mut g_lm_head_offset = g_embed_offset
     // Allocate a single-row buffer for embedding loading
-    let h: i64 = 0
-    mut h = g_hidden
+                let h: i64 = g_hidden
     mut g_embed_tokens = __malloc(h * 4)
     mut g_lm_head = 1
 }
 
 fn load_ple_proj() {
-    let h: i64 = 0
-    mut h = g_hidden
-    let nl: i64 = 0
-    mut nl = g_num_layers
-    let pd: i64 = 0
-    mut pd = g_ple_dim
+                let h: i64 = g_hidden
+                let nl: i64 = g_num_layers
+                let pd: i64 = g_ple_dim
 let name: i64 = 0
     mut name = __malloc(64)
     // "model.language_model.per_layer_model_projection.weight"
@@ -432,8 +410,7 @@ let name: i64 = 0
 }
 
 fn load_ple_norm() {
-    let pd: i64 = 0
-    mut pd = g_ple_dim
+                let pd: i64 = g_ple_dim
     let name: i64 = 0
     mut name = __malloc(64)
     // "model.language_model.per_layer_projection_norm.weight"
@@ -449,8 +426,7 @@ fn load_ple_norm() {
 }
 
 fn load_norm() {
-    let h: i64 = 0
-    mut h = g_hidden
+                let h: i64 = g_hidden
     let name: i64 = 0
     mut name = __malloc(64)
     // "model.language_model.norm.weight"
@@ -500,18 +476,13 @@ fn load_w(idx: i64, b0: i64, b1: i64, b2: i64, b3: i64, b4: i64, dst: i64, count
 }
 
 fn alang_load_layer_weights(idx: i64) {
-    let h: i64 = 0
-    mut h = g_hidden
-    let nh: i64 = 0
-    mut nh = g_num_heads
-    let nkv: i64 = 0
-    mut nkv = g_num_kv_heads
+                let h: i64 = g_hidden
+                let nh: i64 = g_num_heads
+                let nkv: i64 = g_num_kv_heads
     let hd: i64 = 0
     mut hd = get_head_dim(idx)
-    let inter: i64 = 0
-    mut inter = g_inter_size
-    let pd: i64 = 0
-    mut pd = g_ple_dim
+                let inter: i64 = g_inter_size
+                let pd: i64 = g_ple_dim
     load_layer_scalar(idx)
     // Norms
     load_w(idx, 7020090872954908265, 3345455921126073721, 127991760381303, 0, 0, g_w_input_ln, h)
@@ -549,16 +520,12 @@ fn load_layer_scalar(idx: i64) {
 }
 
 fn forward_ple(token_id: i64) {
-    let h: i64 = 0
-    mut h = g_hidden
-    let nl: i64 = 0
-    mut nl = g_num_layers
-    let pd: i64 = 0
-    mut pd = g_ple_dim
+                let h: i64 = g_hidden
+                let nl: i64 = g_num_layers
+                let pd: i64 = g_ple_dim
 
     // Load PLE token embedding on demand
-    let row_offset: i64 = 0
-    mut row_offset = g_ple_offset + token_id * nl * pd * 2
+                let row_offset: i64 = g_ple_offset + token_id * nl * pd * 2
     sys_lseek(g_st_fp, row_offset, 0)
     let buf: i64 = 0
     mut buf = __malloc(nl * pd * 2)
@@ -617,8 +584,7 @@ fn forward_ple(token_id: i64) {
 
 // === Copy residual ===
 fn save_residual() {
-    let h: i64 = 0
-    mut h = g_hidden
+                let h: i64 = g_hidden
     let d: i64 = 0
     mut d = 0
     while d < h {
@@ -631,8 +597,7 @@ fn save_residual() {
 
 // === Add residual + normed to x ===
 fn add_residual_normed() {
-    let h: i64 = 0
-    mut h = g_hidden
+                let h: i64 = g_hidden
     let d: i64 = 0
     mut d = 0
     while d < h {
@@ -647,12 +612,9 @@ fn add_residual_normed() {
 
 // === Attention for one layer ===
 fn compute_qkv(layer_idx: i64) {
-    let h: i64 = 0
-    mut h = g_hidden
-    let nh: i64 = 0
-    mut nh = g_num_heads
-    let nkv: i64 = 0
-    mut nkv = g_num_kv_heads
+                let h: i64 = g_hidden
+                let nh: i64 = g_num_heads
+                let nkv: i64 = g_num_kv_heads
     let hd: i64 = 0
     mut hd = get_head_dim(layer_idx)
     let eps: f32 = 0.0
@@ -677,10 +639,8 @@ fn compute_qkv(layer_idx: i64) {
 }
 
 fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
-    let nh: i64 = 0
-    mut nh = g_num_heads
-    let nkv: i64 = 0
-    mut nkv = g_num_kv_heads
+                let nh: i64 = g_num_heads
+                let nkv: i64 = g_num_kv_heads
     let hd: i64 = 0
     mut hd = get_head_dim(layer_idx)
     let eps: f32 = 0.0
@@ -700,8 +660,7 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
     let hh3: i64 = 0
     mut hh3 = 0
     while hh3 < nkv {
-        let base: i64 = 0
-        mut base = g_v_buf + hh3 * hd * 4
+                                let base: i64 = g_v_buf + hh3 * hd * 4
         let ms: f32 = 0.0
         mut ms = 0.0
         let di: i64 = 0
@@ -737,8 +696,7 @@ fn copy_f32(src: i64, dst: i64, count: i64) {
 }
 
 fn store_kv_to_cache(layer_idx: i64, pos: i64) {
-    let nkv: i64 = 0
-    mut nkv = g_num_kv_heads
+                let nkv: i64 = g_num_kv_heads
     let hd: i64 = 0
     mut hd = get_head_dim(layer_idx)
     let kv_elem: i64 = 0
@@ -750,8 +708,7 @@ fn store_kv_to_cache(layer_idx: i64, pos: i64) {
 }
 
 fn build_kv_all(layer_idx: i64, pos: i64) {
-    let nkv: i64 = 0
-    mut nkv = g_num_kv_heads
+                let nkv: i64 = g_num_kv_heads
     let hd: i64 = 0
     mut hd = get_head_dim(layer_idx)
     let kv_elem: i64 = 0
@@ -782,10 +739,8 @@ fn store_kv_cache(layer_idx: i64, pos: i64) {
 }
 
 fn gqa_expand(layer_idx: i64, pos: i64) {
-    let nh: i64 = 0
-    mut nh = g_num_heads
-    let nkv: i64 = 0
-    mut nkv = g_num_kv_heads
+                let nh: i64 = g_num_heads
+                let nkv: i64 = g_num_kv_heads
     let hd: i64 = 0
     mut hd = get_head_dim(layer_idx)
     let kv_len: i64 = 0
@@ -818,8 +773,7 @@ fn gqa_expand(layer_idx: i64, pos: i64) {
 }
 
 fn compute_attn_scores(layer_idx: i64, pos: i64) {
-    let nh: i64 = 0
-    mut nh = g_num_heads
+                let nh: i64 = g_num_heads
     let hd: i64 = 0
     mut hd = get_head_dim(layer_idx)
     let kv_len: i64 = 0
@@ -847,12 +801,10 @@ fn compute_attn_scores(layer_idx: i64, pos: i64) {
 }
 
 fn compute_attn_output(layer_idx: i64, pos: i64) {
-    let nh: i64 = 0
-    mut nh = g_num_heads
+                let nh: i64 = g_num_heads
     let hd: i64 = 0
     mut hd = get_head_dim(layer_idx)
-    let h: i64 = 0
-    mut h = g_hidden
+                let h: i64 = g_hidden
     let eps: f32 = 0.0
     mut eps = g_rms_eps
     let kv_len: i64 = 0
@@ -891,10 +843,8 @@ fn forward_attention(layer_idx: i64, pos: i64) {
 }
 
 fn forward_mlp() {
-    let h: i64 = 0
-    mut h = g_hidden
-    let inter: i64 = 0
-    mut inter = g_inter_size
+                let h: i64 = g_hidden
+                let inter: i64 = g_inter_size
 
     save_residual()
     rmsnorm(g_x, g_w_pre_ff_ln, g_normed, h, g_rms_eps)
@@ -918,16 +868,13 @@ fn forward_mlp() {
 
 // === PLE layer ===
 fn forward_ple_layer(layer_idx: i64) {
-    let h: i64 = 0
-    mut h = g_hidden
-    let pd: i64 = 0
-    mut pd = g_ple_dim
+                let h: i64 = g_hidden
+                let pd: i64 = g_ple_dim
 
     save_residual()
     matmul_transpose_b(g_x, g_w_ple_gate, g_ple_g, 1, h, pd)
     gelu(g_ple_g, g_ple_g, pd)
-    let ple_base: i64 = 0
-    mut ple_base = g_ple_input + layer_idx * pd * 4
+                let ple_base: i64 = g_ple_input + layer_idx * pd * 4
     let i: i64 = 0
     mut i = 0
     while i < pd {
@@ -972,10 +919,8 @@ fn load_embedding(token_id: i64) {
 }
 
 fn compute_logits() {
-    let h: i64 = 0
-    mut h = g_hidden
-    let vs: i64 = 0
-    mut vs = g_vocab_size
+                let h: i64 = g_hidden
+                let vs: i64 = g_vocab_size
     let lm_row: i64 = 0
     mut lm_row = __malloc(h * 4)
     let vi: i64 = 0
@@ -1000,8 +945,7 @@ fn compute_logits() {
 }
 
 fn apply_logit_softcapping() {
-    let vs: i64 = 0
-    mut vs = g_vocab_size
+                let vs: i64 = g_vocab_size
     let i: i64 = 0
     mut i = 0
     while i < vs {
@@ -1047,14 +991,10 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
 
 // === Reset KV cache ===
 fn alang_reset_kv() {
-    let nl: i64 = 0
-    mut nl = g_num_layers
-    let nkv: i64 = 0
-    mut nkv = g_num_kv_heads
-    let mhd: i64 = 0
-    mut mhd = g_max_head_dim
-    let mp: i64 = 0
-    mut mp = g_max_pos
+                let nl: i64 = g_num_layers
+                let nkv: i64 = g_num_kv_heads
+                let mhd: i64 = g_max_head_dim
+                let mp: i64 = g_max_pos
     let total: i64 = 0
     mut total = nl * mp * nkv * mhd * 4
     let i: i64 = 0
