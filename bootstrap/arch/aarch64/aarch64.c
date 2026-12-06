@@ -410,10 +410,10 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
                   (max_ssa - AARCH64_MAX_REGS + 1) : 0;
     /* 80 (callee-saved) + 16 (FP/LR gap) + RUNTIME_SCRATCH + 8 (spill base)
      * + n_spill * 8 (spill slots) */
-    int alloc_size = 80 + 16 + RUNTIME_SCRATCH + 128 + 8 + n_spill * 8;
-    /* Ensure minimum frame size for caller-save area */
-    if (alloc_size < 80 + 16 + n_spill * 8 + RUNTIME_SCRATCH + 128 + 8 + 256 * 8) {
-        alloc_size = 80 + 16 + n_spill * 8 + RUNTIME_SCRATCH + 128 + 8 + 256 * 8;
+    /* Spill at -1280, need frame to cover 1280 + n_spill * 8 */
+    int alloc_size = 1280 + n_spill * 8;
+    if (alloc_size < 1280 + 256 * 8) {
+        alloc_size = 1280 + 256 * 8;
     }
     /* Round up to 16-byte alignment */
     alloc_size = (alloc_size + 15) & ~15;
@@ -3001,7 +3001,7 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
         /* Spill slots go right below callee-saved area, ABOVE runtime scratch.
          * This prevents runtime SUB SP (STR_EQ, caller-save) from overwriting
          * spill slots. Layout: FP/LR(16) | callee-saved(80) | spill(n*8) | runtime(256+) */
-        g_spill_off = -(csz + 16 + 8);  /* spill right below callee-saved, above runtime scratch */
+        g_spill_off = -1280;  /* below caller-save area at -1120 */  /* spill right below callee-saved, above runtime scratch */
 
         /* Emit prologue */
         emit_prologue(&ctx, func->nargs, max_ssa);
