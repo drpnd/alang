@@ -354,48 +354,136 @@ fn append_str(buf: i64, s0: i64, s1: i64, s2: i64, s3: i64, s4: i64, s5: i64, s6
 // Load PLE embedding offset
 fn load_ple_offset() {
     let name: i64 = 0
-    mut name = build_prefix()
-    append_str(name, 101, 109, 98, 101, 100, 95, 116, 0)
-    append_str(name, 111, 107, 101, 110, 115, 95, 112, 0)
-    append_str(name, 101, 114, 95, 108, 97, 121, 101, 0)
-    append_str(name, 114, 46, 119, 101, 105, 103, 104, 0)
-    append_str(name, 116, 0, 0, 0, 0, 0, 0, 0)
+    mut name = __malloc(64)
+    // "model.language_model.embed_tokens_per_layer.weight"
+    __byte_store(name, 0, 109)
+    __byte_store(name, 1, 111)
+    __byte_store(name, 2, 100)
+    __byte_store(name, 3, 101)
+    __byte_store(name, 4, 108)
+    __byte_store(name, 5, 46)
+    __byte_store(name, 6, 108)
+    __byte_store(name, 7, 97)
+    __byte_store(name, 8, 110)
+    __byte_store(name, 9, 103)
+    __byte_store(name, 10, 117)
+    __byte_store(name, 11, 97)
+    __byte_store(name, 12, 103)
+    __byte_store(name, 13, 101)
+    __byte_store(name, 14, 95)
+    __byte_store(name, 15, 109)
+    __byte_store(name, 16, 111)
+    __byte_store(name, 17, 100)
+    __byte_store(name, 18, 101)
+    __byte_store(name, 19, 108)
+    __byte_store(name, 20, 46)
+    __byte_store(name, 21, 101)
+    __byte_store(name, 22, 109)
+    __byte_store(name, 23, 98)
+    __byte_store(name, 24, 101)
+    __byte_store(name, 25, 100)
+    __byte_store(name, 26, 95)
+    __byte_store(name, 27, 116)
+    __byte_store(name, 28, 111)
+    __byte_store(name, 29, 107)
+    __byte_store(name, 30, 101)
+    __byte_store(name, 31, 110)
+    __byte_store(name, 32, 115)
+    __byte_store(name, 33, 95)
+    __byte_store(name, 34, 112)
+    __byte_store(name, 35, 101)
+    __byte_store(name, 36, 114)
+    __byte_store(name, 37, 95)
+    __byte_store(name, 38, 108)
+    __byte_store(name, 39, 97)
+    __byte_store(name, 40, 121)
+    __byte_store(name, 41, 101)
+    __byte_store(name, 42, 114)
+    __byte_store(name, 43, 46)
+    __byte_store(name, 44, 119)
+    __byte_store(name, 45, 101)
+    __byte_store(name, 46, 105)
+    __byte_store(name, 47, 103)
+    __byte_store(name, 48, 104)
+    __byte_store(name, 49, 116)
+    __byte_store(name, 50, 0)
     mut g_ple_offset = st_find_tensor(g_st_header, name, g_st_data_offset)
 }
 
 // Load embed_tokens and compute lm_head
 fn load_embeddings() {
+    // Debug: mark entry
+    let dbg3: i64 = 0
+    mut dbg3 = __malloc(4)
+    __byte_store(dbg3, 0, 88)  // X
+    __byte_store(dbg3, 1, 0)
+    print_str(dbg3)
+    print_nl()
     let h: i64 = 0
     mut h = g_hidden
     let vs: i64 = 0
     mut vs = g_vocab_size
+    // Write tensor name directly: "model.language_model.embed_tokens.weight"
     let name: i64 = 0
-    mut name = build_prefix()
-    append_str(name, 101, 109, 98, 101, 100, 95, 116, 0)
-    append_str(name, 111, 107, 101, 110, 115, 46, 119, 0)
-    append_str(name, 101, 105, 103, 104, 116, 0, 0, 0)
+    mut name = __malloc(64)
+    // "model.language_model.embed_tokens.weight"
+    __byte_store(name, 0, 109)   // m
+    __byte_store(name, 1, 111)   // o
+    __byte_store(name, 2, 100)   // d
+    __byte_store(name, 3, 101)   // e
+    __byte_store(name, 4, 108)   // l
+    __byte_store(name, 5, 46)    // .
+    __byte_store(name, 6, 108)   // l
+    __byte_store(name, 7, 97)    // a
+    __byte_store(name, 8, 110)   // n
+    __byte_store(name, 9, 103)   // g
+    __byte_store(name, 10, 117)  // u
+    __byte_store(name, 11, 97)   // a
+    __byte_store(name, 12, 103)  // g
+    __byte_store(name, 13, 101)  // e
+    __byte_store(name, 14, 95)   // _
+    __byte_store(name, 15, 109)  // m
+    __byte_store(name, 16, 111)  // o
+    __byte_store(name, 17, 100)  // d
+    __byte_store(name, 18, 101)  // e
+    __byte_store(name, 19, 108)  // l
+    __byte_store(name, 20, 46)   // .
+    __byte_store(name, 21, 101)  // e
+    __byte_store(name, 22, 109)  // m
+    __byte_store(name, 23, 98)   // b
+    __byte_store(name, 24, 101)  // e
+    __byte_store(name, 25, 100)  // d
+    __byte_store(name, 26, 95)   // _
+    __byte_store(name, 27, 116)  // t
+    __byte_store(name, 28, 111)  // o
+    __byte_store(name, 29, 107)  // k
+    __byte_store(name, 30, 101)  // e
+    __byte_store(name, 31, 110)  // n
+    __byte_store(name, 32, 115)  // s
+    __byte_store(name, 33, 46)   // .
+    __byte_store(name, 34, 119)  // w
+    __byte_store(name, 35, 101)  // e
+    __byte_store(name, 36, 105)  // i
+    __byte_store(name, 37, 103)  // g
+    __byte_store(name, 38, 104)  // h
+    __byte_store(name, 39, 116)  // t
+    __byte_store(name, 40, 0)    // null terminator
     let esize: i64 = 0
     mut esize = vs * h * 4
     mut g_embed_tokens = __malloc(esize)
+    __byte_store(dbg3, 0, 77)  // M
+    print_str(dbg3)
+    print_int(g_embed_tokens)
+    print_nl()
     if g_embed_tokens == 0 {
         return
     }
-    // Debug: verify store
-    let dbg2: i64 = 0
-    mut dbg2 = __malloc(4)
-    __byte_store(dbg2, 0, 83)  // S
-    __byte_store(dbg2, 1, 0)
-    print_str(dbg2)
-    print_int(g_embed_tokens)
-    print_nl()
     st_load_weight(name, g_embed_tokens, vs * h)
-    // Debug: verify after load
-    __byte_store(dbg2, 0, 68)  // D
-    print_str(dbg2)
+    __byte_store(dbg3, 0, 68)  // D
+    print_str(dbg3)
     print_int(g_embed_tokens)
     print_nl()
-    // Skip scaling for now - use raw embeddings
-    // lm_head = embed_tokens (tied weights, skip division for now)
+    // Tied weights: lm_head = embed_tokens
     mut g_lm_head = g_embed_tokens
 }
 
@@ -408,12 +496,63 @@ fn load_ple_proj() {
     let pd: i64 = 0
     mut pd = g_ple_dim
     let name: i64 = 0
-    mut name = build_prefix()
-    append_str(name, 112, 101, 114, 95, 108, 97, 121, 0)
-    append_str(name, 101, 114, 95, 109, 111, 100, 101, 0)
-    append_str(name, 108, 95, 112, 114, 111, 106, 101, 0)
-    append_str(name, 99, 116, 105, 111, 110, 46, 119, 0)
-    append_str(name, 101, 105, 103, 104, 116, 0, 0, 0)
+    mut name = __malloc(64)
+    // "model.language_model.per_layer_model_projection.weight"
+    __byte_store(name, 0, 109)
+    __byte_store(name, 1, 111)
+    __byte_store(name, 2, 100)
+    __byte_store(name, 3, 101)
+    __byte_store(name, 4, 108)
+    __byte_store(name, 5, 46)
+    __byte_store(name, 6, 108)
+    __byte_store(name, 7, 97)
+    __byte_store(name, 8, 110)
+    __byte_store(name, 9, 103)
+    __byte_store(name, 10, 117)
+    __byte_store(name, 11, 97)
+    __byte_store(name, 12, 103)
+    __byte_store(name, 13, 101)
+    __byte_store(name, 14, 95)
+    __byte_store(name, 15, 109)
+    __byte_store(name, 16, 111)
+    __byte_store(name, 17, 100)
+    __byte_store(name, 18, 101)
+    __byte_store(name, 19, 108)
+    __byte_store(name, 20, 46)
+    __byte_store(name, 21, 112)
+    __byte_store(name, 22, 101)
+    __byte_store(name, 23, 114)
+    __byte_store(name, 24, 95)
+    __byte_store(name, 25, 108)
+    __byte_store(name, 26, 97)
+    __byte_store(name, 27, 121)
+    __byte_store(name, 28, 101)
+    __byte_store(name, 29, 114)
+    __byte_store(name, 30, 95)
+    __byte_store(name, 31, 109)
+    __byte_store(name, 32, 111)
+    __byte_store(name, 33, 100)
+    __byte_store(name, 34, 101)
+    __byte_store(name, 35, 108)
+    __byte_store(name, 36, 95)
+    __byte_store(name, 37, 112)
+    __byte_store(name, 38, 114)
+    __byte_store(name, 39, 111)
+    __byte_store(name, 40, 106)
+    __byte_store(name, 41, 101)
+    __byte_store(name, 42, 99)
+    __byte_store(name, 43, 116)
+    __byte_store(name, 44, 105)
+    __byte_store(name, 45, 111)
+    __byte_store(name, 46, 110)
+    __byte_store(name, 47, 46)
+    __byte_store(name, 48, 119)
+    __byte_store(name, 49, 101)
+    __byte_store(name, 50, 105)
+    __byte_store(name, 51, 103)
+    __byte_store(name, 52, 104)
+    __byte_store(name, 53, 116)
+    __byte_store(name, 54, 0)
     mut g_ple_proj = __malloc(nl * pd * h * 4)
     st_load_weight(name, g_ple_proj, nl * pd * h)
 }
@@ -423,12 +562,62 @@ fn load_ple_norm() {
     let pd: i64 = 0
     mut pd = g_ple_dim
     let name: i64 = 0
-    mut name = build_prefix()
-    append_str(name, 112, 101, 114, 95, 108, 97, 121, 0)
-    append_str(name, 101, 114, 95, 112, 114, 111, 106, 0)
-    append_str(name, 101, 99, 116, 105, 111, 110, 95, 0)
-    append_str(name, 110, 111, 114, 109, 46, 119, 101, 0)
-    append_str(name, 105, 103, 104, 116, 0, 0, 0)
+    mut name = __malloc(64)
+    // "model.language_model.per_layer_projection_norm.weight"
+    __byte_store(name, 0, 109)
+    __byte_store(name, 1, 111)
+    __byte_store(name, 2, 100)
+    __byte_store(name, 3, 101)
+    __byte_store(name, 4, 108)
+    __byte_store(name, 5, 46)
+    __byte_store(name, 6, 108)
+    __byte_store(name, 7, 97)
+    __byte_store(name, 8, 110)
+    __byte_store(name, 9, 103)
+    __byte_store(name, 10, 117)
+    __byte_store(name, 11, 97)
+    __byte_store(name, 12, 103)
+    __byte_store(name, 13, 101)
+    __byte_store(name, 14, 95)
+    __byte_store(name, 15, 109)
+    __byte_store(name, 16, 111)
+    __byte_store(name, 17, 100)
+    __byte_store(name, 18, 101)
+    __byte_store(name, 19, 108)
+    __byte_store(name, 20, 46)
+    __byte_store(name, 21, 112)
+    __byte_store(name, 22, 101)
+    __byte_store(name, 23, 114)
+    __byte_store(name, 24, 95)
+    __byte_store(name, 25, 108)
+    __byte_store(name, 26, 97)
+    __byte_store(name, 27, 121)
+    __byte_store(name, 28, 101)
+    __byte_store(name, 29, 114)
+    __byte_store(name, 30, 95)
+    __byte_store(name, 31, 112)
+    __byte_store(name, 32, 114)
+    __byte_store(name, 33, 111)
+    __byte_store(name, 34, 106)
+    __byte_store(name, 35, 101)
+    __byte_store(name, 36, 99)
+    __byte_store(name, 37, 116)
+    __byte_store(name, 38, 105)
+    __byte_store(name, 39, 111)
+    __byte_store(name, 40, 110)
+    __byte_store(name, 41, 95)
+    __byte_store(name, 42, 110)
+    __byte_store(name, 43, 111)
+    __byte_store(name, 44, 114)
+    __byte_store(name, 45, 109)
+    __byte_store(name, 46, 46)
+    __byte_store(name, 47, 119)
+    __byte_store(name, 48, 101)
+    __byte_store(name, 49, 105)
+    __byte_store(name, 50, 103)
+    __byte_store(name, 51, 104)
+    __byte_store(name, 52, 116)
+    __byte_store(name, 53, 0)
     mut g_ple_norm = __malloc(pd * 4)
     st_load_weight(name, g_ple_norm, pd)
 }
@@ -438,9 +627,41 @@ fn load_norm() {
     let h: i64 = 0
     mut h = g_hidden
     let name: i64 = 0
-    mut name = build_prefix()
-    append_str(name, 110, 111, 114, 109, 46, 119, 101, 0)
-    append_str(name, 105, 103, 104, 116, 0, 0, 0)
+    mut name = __malloc(64)
+    // "model.language_model.norm.weight"
+    __byte_store(name, 0, 109)
+    __byte_store(name, 1, 111)
+    __byte_store(name, 2, 100)
+    __byte_store(name, 3, 101)
+    __byte_store(name, 4, 108)
+    __byte_store(name, 5, 46)
+    __byte_store(name, 6, 108)
+    __byte_store(name, 7, 97)
+    __byte_store(name, 8, 110)
+    __byte_store(name, 9, 103)
+    __byte_store(name, 10, 117)
+    __byte_store(name, 11, 97)
+    __byte_store(name, 12, 103)
+    __byte_store(name, 13, 101)
+    __byte_store(name, 14, 95)
+    __byte_store(name, 15, 109)
+    __byte_store(name, 16, 111)
+    __byte_store(name, 17, 100)
+    __byte_store(name, 18, 101)
+    __byte_store(name, 19, 108)
+    __byte_store(name, 20, 46)
+    __byte_store(name, 21, 110)
+    __byte_store(name, 22, 111)
+    __byte_store(name, 23, 114)
+    __byte_store(name, 24, 109)
+    __byte_store(name, 25, 46)
+    __byte_store(name, 26, 119)
+    __byte_store(name, 27, 101)
+    __byte_store(name, 28, 105)
+    __byte_store(name, 29, 103)
+    __byte_store(name, 30, 104)
+    __byte_store(name, 31, 116)
+    __byte_store(name, 32, 0)
     mut g_norm = __malloc(h * 4)
     st_load_weight(name, g_norm, h)
 }

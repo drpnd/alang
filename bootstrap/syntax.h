@@ -73,7 +73,7 @@ typedef enum {
 typedef enum {
     BOOL_FALSE,
     BOOL_TRUE,
-} bool_t;
+} alang_bool_t;
 
 /*
  * Literals
@@ -84,7 +84,7 @@ struct _literal {
     union {
         char *n;
         char *s;
-        bool_t b;
+        alang_bool_t b;
     } u;
     pos_t pos;
     literal_t *next;
@@ -685,7 +685,7 @@ literal_t *literal_new_char(void *, const char *);
 literal_t *
 literal_new_string(void *, const char *);
 literal_t *
-literal_new_bool(void *, bool_t);
+literal_new_bool(void *, alang_bool_t);
 literal_set_t *
 literal_set_new(void);
 literal_set_t *

@@ -192,7 +192,7 @@ literal_new_char(void *scanner, const char *v)
  * literal_new_bool -- allocate a bool literal
  */
 literal_t *
-literal_new_bool(void *scanner, bool_t bool)
+literal_new_bool(void *scanner, alang_bool_t bool)
 {
     literal_t *lit;
 
