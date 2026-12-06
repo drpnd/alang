@@ -967,7 +967,8 @@ emit_fmov_dx(textbuf_t *tb, int dd, int xn)
 static int
 emit_fmov_xd(textbuf_t *tb, int xd, int dn)
 {
-    uint32_t insn = 0x9E780000U | ((dn & 31) << 5) | (xd & 31);
+    /* FMOV Xd, Dn: move 64-bit float register to integer register */
+    uint32_t insn = 0x9E660000U | ((dn & 31) << 5) | (xd & 31);
     return emit32(tb, insn);
 }
 
@@ -2780,7 +2781,34 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_MEMCPY:
     case IR_OPCODE_UREM:
-    case IR_OPCODE_CAST:
+    case IR_OPCODE_CAST: {
+        /* Type conversion: float->int, int->float */
+        int dst_is_float = is_float_op(inst);
+        int dst_is_f32 = is_f32_op(inst);
+        /* Check if source operand is a float register by checking
+         * if the instruction before it produced a float result.
+         * Simpler: use the operand immediate type, or check if
+         * dst is int and source comes from a float operation. */
+        /* For now: if dst is not float but we have a CAST, assume float->int.
+         * If dst is float, assume int->float. */
+        src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
+        if (!dst_is_float) {
+            /* Float -> Int: FMOV D0, Xn; FCVTZS Xd, D0 */
+            emit_fmov_dx(&ctx->tb, 0, src0);
+            emit32(&ctx->tb, 0x9E780000U | dst);
+        } else {
+            /* Int -> Float: SCVTF D0, Xn; FMOV Xd, D0 */
+            if (dst_is_f32) {
+                emit32(&ctx->tb, 0x1E220000U | (src0 << 5));
+                emit_fmov_ws(&ctx->tb, dst, 0);
+            } else {
+                emit32(&ctx->tb, 0x9E620000U | (src0 << 5));
+                emit_fmov_xd(&ctx->tb, dst, 0);
+            }
+        }
+        if (rspill) spill_store(dst, rspill);
+        return 0;
+    }
     case IR_OPCODE_RECV:
     case IR_OPCODE_SEND:
     case IR_OPCODE_YIELD:

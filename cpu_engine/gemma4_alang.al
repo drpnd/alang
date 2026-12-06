@@ -249,78 +249,8 @@ fn run_chat(model_path: i64) (r: i64) {
 }
 
 fn run_single_prompt(prompt: i64) (r: i32) {
-    let tok_n_ptr: i64 = 0
-    mut tok_n_ptr = __malloc(8)
-    let tokens: i64 = 0
-    mut tokens = __mlx_tokenize(prompt, tok_n_ptr)
-    let n_tok: i64 = 0
-    mut n_tok = __mem_load(tok_n_ptr)
-    let pt: i64 = 0
-    mut pt = __cpu_str_prompt_tokens()
-    print_str(pt)
-    print_int(n_tok)
-    let nl: i64 = 0
-    mut nl = __cpu_str_nl()
-    print_str(nl)
-    let out_s: i64 = 0
-    mut out_s = __cpu_str_output()
-    print_str(out_s)
-
-    let pos: i64 = 0
-    mut pos = 0
-    let ti: i64 = 0
-    mut ti = 0
-    while ti < n_tok {
-        let tok: i64 = 0
-        mut tok = __mem_load(tokens + ti * 8)
-        let last: i64 = 0
-        mut last = alang_forward(tok, pos)
-        mut pos = pos + 1
-        mut ti = ti + 1
-    }
-
-    let max_gen: i64 = 60
-    mut max_gen = 60
-    let last: i64 = 0
-    mut last = __mem_load(tokens + (n_tok - 1) * 8)
-    let gi: i64 = 0
-    mut gi = 0
-    let prev_tok: i64 = 0
-    mut prev_tok = 0
-    let st: i64 = 0
-    mut st = __mlx_get_time_ms()
-    while gi < max_gen {
-        mut last = alang_forward(last, pos)
-        mut pos = pos + 1
-        mut gi = gi + 1
-        __mlx_detokenize(last)
-        if last == 107 {
-            mut gi = max_gen
-        }
-        if last == 106 {
-            mut gi = max_gen
-        }
-        if last == 1 {
-            mut gi = max_gen
-        }
-        // Double newline detection
-        if gi >= 2 {
-            if last == 108 {
-                if prev_tok == 108 {
-                    mut gi = max_gen
-                }
-            }
-        }
-        mut prev_tok = last
-    }
-    let et: i64 = 0
-    mut et = __mlx_get_time_ms()
-    let nl2: i64 = 0
-    mut nl2 = __cpu_str_nl()
-    print_str(nl2)
-    let done: i64 = 0
-    mut done = __cpu_str_done()
-    print_str(done)
+    // Delegate to C implementation with n-gram repetition detection
+    __mlx_run_single_prompt(prompt)
     mut r = 0
 }
 

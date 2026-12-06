@@ -942,6 +942,21 @@ _expr(dfir_compiler_t *c, expr_t *e)
                  * rather than creating a new one. Copy propagation must
                  * handle MOV redefinitions correctly. */
                 ir_operand_t ops[2];
+                /* If converting between float and int (e.g. f32 -> i64), emit CAST.
+                 * Skip CAST for float<->float (f64->f32) since the backend
+                 * treats all floats as 64-bit in X registers. */
+                if (val.type != v->type) {
+                    int src_is_float = (val.type == IR_REG_F32 || val.type == IR_REG_F64);
+                    int dst_is_float = (v->type == IR_REG_F32 || v->type == IR_REG_F64);
+                    if (src_is_float != dst_is_float) {
+                        /* float <-> int conversion */
+                        ir_reg_t cast_result = _ssa(c, v->type);
+                        ir_operand_t cops[1];
+                        cops[0] = _op_reg(val);
+                        _emit(c, IR_OPCODE_CAST, &cast_result, 1, cops);
+                        val = cast_result;
+                    }
+                }
                 ops[0] = _op_reg(val);
                 ir_reg_t dst;
                 char buf[64];
@@ -1040,6 +1055,36 @@ _expr(dfir_compiler_t *c, expr_t *e)
             ir_reg_t rhs = _expr(c, op->e1);
             ir_opcode_t opc;
             ir_reg_type_t rtype;
+
+            /* Type promotion: if either operand is float, promote to f64.
+             * The backend stores all floats as 64-bit in X registers,
+             * so always use f64 to avoid f32/f64 format mismatches. */
+            if ((lhs.type == IR_REG_F32 || lhs.type == IR_REG_F64 ||
+                 rhs.type == IR_REG_F32 || rhs.type == IR_REG_F64) &&
+                (op->type == OP_ADD || op->type == OP_SUB ||
+                 op->type == OP_MUL || op->type == OP_DIV)) {
+                /* Always promote to f64 */
+                ir_reg_type_t promoted = IR_REG_F64;
+                /* Cast lhs if needed (int -> float) */
+                if (lhs.type != IR_REG_F32 && lhs.type != IR_REG_F64) {
+                    ir_reg_t cast = _ssa(c, promoted);
+                    ir_operand_t cops[1];
+                    cops[0] = _op_reg(lhs);
+                    _emit(c, IR_OPCODE_CAST, &cast, 1, cops);
+                    lhs = cast;
+                }
+                /* Cast rhs if needed (int -> float) */
+                if (rhs.type != IR_REG_F32 && rhs.type != IR_REG_F64) {
+                    ir_reg_t cast = _ssa(c, promoted);
+                    ir_operand_t cops[1];
+                    cops[0] = _op_reg(rhs);
+                    _emit(c, IR_OPCODE_CAST, &cast, 1, cops);
+                    rhs = cast;
+                }
+                /* Force result type to f64 */
+                lhs.type = IR_REG_F64;
+                rhs.type = IR_REG_F64;
+            }
 
             switch (op->type) {
             case OP_ADD:      opc = IR_OPCODE_ADD;     rtype = lhs.type; break;
@@ -1289,7 +1334,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
-        /* Builtin: __mem_store_f32(ptr, val) — store f64 as f32 (4 bytes) */
+        /* Builtin: __mem_store_f32(ptr, val) — store as f32 (4 bytes) */
         if (call->callee && strcmp(call->callee, "__mem_store_f32") == 0) {
             ir_operand_t ops[2];
             if (call->exprs && call->exprs->head) {
@@ -1297,13 +1342,21 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 ops[0] = _op_reg(ptr);
                 if (call->exprs->head->next) {
                     ir_reg_t val = _expr(c, call->exprs->head->next);
+                    /* If val is integer, convert to f64 first */
+                    if (val.type != IR_REG_F32 && val.type != IR_REG_F64) {
+                        ir_reg_t cast = _ssa(c, IR_REG_F64);
+                        ir_operand_t cops[1];
+                        cops[0] = _op_reg(val);
+                        _emit(c, IR_OPCODE_CAST, &cast, 1, cops);
+                        val = cast;
+                    }
                     ops[1] = _op_reg(val);
                 } else {
-                    ops[1] = _op_imm_i32(0);
+                    ops[1] = _op_imm_f32(0.0f);
                 }
             } else {
                 ops[0] = _op_imm_i32(0);
-                ops[1] = _op_imm_i32(0);
+                ops[1] = _op_imm_f32(0.0f);
             }
             _emit(c, IR_OPCODE_STORE32, NULL, 2, ops);
             return _ssa(c, IR_REG_NONE);
@@ -1629,6 +1682,41 @@ _expr(dfir_compiler_t *c, expr_t *e)
             ir_reg_t result = _ssa(c, IR_REG_I64);
             _emit(c, IR_OPCODE_CALL, &result, 1, ops);
             return result;
+        }
+
+        /* Math builtins: __sqrtf(x) -> f32, __expf(x) -> f32, etc.
+         * These call libm functions (linked with -lm). */
+        {
+            const char *math_fns[] = {
+                "__sqrtf", "sqrtf",
+                "__expf", "expf",
+                "__tanhf", "tanhf",
+                "__sinf", "sinf",
+                "__cosf", "cosf",
+                "__powf", "powf",
+                "__logf", "logf",
+                "__fabsf", "fabsf",
+                NULL, NULL
+            };
+            for (int mi = 0; math_fns[mi]; mi += 2) {
+                if (call->callee && strcmp(call->callee, math_fns[mi]) == 0) {
+                    ir_operand_t ops[2];
+                    int nargs = 0;
+                    if (call->exprs) {
+                        expr_t *arg = call->exprs->head;
+                        while (arg && nargs < 1) {
+                            ir_reg_t v = _expr(c, arg);
+                            ops[nargs] = _op_reg(v);
+                            nargs++;
+                            arg = arg->next;
+                        }
+                    }
+                    ops[nargs] = _op_imm_str(math_fns[mi+1]);
+                    ir_reg_t result = _ssa(c, IR_REG_F32);
+                    _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
+                    return result;
+                }
+            }
         }
 
         /* __mlx_disable_echo() — disable terminal echo during generation */
@@ -2418,6 +2506,25 @@ _expr(dfir_compiler_t *c, expr_t *e)
             ops[0] = _op_imm_str("mlx_run_chat");
             ir_reg_t result = _ssa(c, IR_REG_I64);
             _emit(c, IR_OPCODE_CALL, &result, 1, ops);
+            return result;
+        }
+
+        /* __mlx_run_single_prompt(prompt) - run single prompt in C */
+        if (call->callee && strcmp(call->callee, "__mlx_run_single_prompt") == 0) {
+            ir_operand_t ops[2];
+            int nargs = 0;
+            if (call->exprs) {
+                expr_t *arg = call->exprs->head;
+                while (arg && nargs < 1) {
+                    ir_reg_t v = _expr(c, arg);
+                    ops[nargs] = _op_reg(v);
+                    nargs++;
+                    arg = arg->next;
+                }
+            }
+            ops[nargs] = _op_imm_str("mlx_run_single_prompt");
+            ir_reg_t result = _ssa(c, IR_REG_I64);
+            _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
             return result;
         }
 

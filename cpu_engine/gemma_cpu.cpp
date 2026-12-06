@@ -1894,25 +1894,26 @@ void mlx_run_chat() {
             if (ngen >= 3 && hist[gen-1] == hist[gen-2] && hist[gen-2] == hist[gen-3]) break;
             // Double newline
             if (ngen >= 2 && last_token == 108 && hist[gen-2] == 108) break;
-            // N-gram repetition: last 8 tokens match previous 8
-            if (ngen >= 16 && gen >= 16) {
-                int rep = 1;
-                for (int j = 0; j < 8; j++) {
-                    if (hist[gen-1-j] != hist[gen-1-j-8]) { rep = 0; break; }
+            // Sliding window n-gram repetition: check if last N tokens (N=3..15)
+            // match any earlier window of the same size
+            {
+                int max_check = gen < 15 ? gen : 15;
+                for (int n = 3; n <= max_check; n++) {
+                    if (gen < n * 2) continue;
+                    int match = 1;
+                    for (int j = 0; j < n; j++) {
+                        if (hist[gen-1-j] != hist[gen-1-j-n]) { match = 0; break; }
+                    }
+                    if (match) goto chat_stop_gen;
                 }
-                if (rep) break;
-            }
-            // Short n-gram: last 4 tokens match previous 4
-            if (ngen >= 8 && gen >= 8) {
-                int rep = 1;
-                for (int j = 0; j < 4; j++) {
-                    if (hist[gen-1-j] != hist[gen-1-j-4]) { rep = 0; break; }
-                }
-                if (rep) break;
             }
             
             last_token = mlx_forward(last_token, pos);
             pos++;
+            continue;
+            
+        chat_stop_gen:
+            break;
         }
         
         long end = mlx_get_time_ms();
@@ -1920,6 +1921,81 @@ void mlx_run_chat() {
         printf("\n");
         fflush(stdout);
     }
+    
+    free(hist);
+    terminal_cleanup();
+}
+
+// Run single prompt in C (avoids alang register allocator issues, has n-gram repetition detection)
+void mlx_run_single_prompt(const char* prompt) {
+    if (!g_model) return;
+    
+    // Tokenize prompt
+    int n_tok = 0;
+    long* tokens = mlx_tokenize(prompt, &n_tok);
+    if (n_tok <= 0) { printf("No tokens\n"); return; }
+    
+    printf("Prompt tokens: %d\n", n_tok);
+    printf("Output:\n");
+    fflush(stdout);
+    
+    // Forward prompt tokens
+    int pos = 0;
+    int last_token = 0;
+    for (int i = 0; i < n_tok; i++) {
+        last_token = mlx_forward((int)tokens[i], pos);
+        pos++;
+    }
+    
+    // Generate response with n-gram repetition detection
+    long* hist = (long*)malloc(8 * 256);
+    int gen = 0;
+    int max_gen = 100;
+    int mtype = (g_model->num_kv_heads == 1 && g_model->num_layers == 35) ? 0 : 1;
+    
+    long start = mlx_get_time_ms();
+    
+    while (gen < max_gen) {
+        hist[gen++] = last_token;
+        fprintf(stderr, "TOK[%d]=%d\n", gen-1, last_token);
+        mlx_detokenize(last_token);
+        
+        // Stop on end-of-turn or EOS
+        if (last_token == 106 || last_token == 107 || last_token == 1) break;
+        
+        // Consecutive same token (3+)
+        if (gen >= 3 && hist[gen-1] == hist[gen-2] && hist[gen-2] == hist[gen-3]) break;
+        
+        // Double newline
+        if (gen >= 2 && last_token == 108 && hist[gen-2] == 108) break;
+        
+        // Sliding window n-gram repetition: check if last N tokens (N=3..15)
+        // match any earlier window of the same size
+        {
+            int max_check = gen < 15 ? gen : 15;
+            for (int n = 3; n <= max_check; n++) {
+                if (gen < n * 2) continue;
+                int match = 1;
+                for (int j = 0; j < n; j++) {
+                    if (hist[gen-1-j] != hist[gen-1-j-n]) { match = 0; break; }
+                }
+                if (match) { fprintf(stderr, "REP: gen=%d n=%d matched\n", gen, n); goto stop_gen; }
+            }
+        }
+        
+        last_token = mlx_forward(last_token, pos);
+        pos++;
+        continue;
+        
+    stop_gen:
+        break;
+    }
+    
+    long end = mlx_get_time_ms();
+    long elapsed = end - start;
+    printf("\n[%d toks, %ld tok/s]\n", gen, elapsed > 0 ? (gen * 1000 / elapsed) : 0);
+    printf("Done.\n");
+    fflush(stdout);
     
     free(hist);
     terminal_cleanup();
