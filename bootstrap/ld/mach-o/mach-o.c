@@ -336,15 +336,13 @@ _export(FILE *fp, arch_code_t *code)
             relocinfo[i].r_pcrel = 1;
             relocinfo[i].r_length = 2;
             if ( code->cpu == ARCH_CPU_AARCH64 ) {
-                relocinfo[i].r_type = 1; /* ARM64_RELOC_PAGE21... actually need ADRP */
+                /* String literal: use ARM64_RELOC_PAGE21 for ADRP-like access */
+                relocinfo[i].r_type = ARM64_RELOC_PAGE21;
                 /* For ADR, use ARM64_RELOC_PAGEOFF12? No, for PC-relative we
                    need a different approach. Let's use a section-relative
                    unsigned relocation. */
-                /* Actually for simple ADR with PC-relative offset, we can
-                   compute the offset directly since strings are in the same
-                   binary. Use r_extern=0 and section number. */
-                relocinfo[i].r_type = 3; /* ARM64_RELOC_PAGEOFF12 */
-                relocinfo[i].r_pcrel = 0;
+                /* ADRP-style: r_pcrel=1, r_type=PAGE21 */
+                /* But we use ADR not ADRP, so this is a workaround */
             } else {
                 relocinfo[i].r_type = 1; /* X86_64_RELOC_SIGNED_1 */
             }
@@ -354,6 +352,11 @@ _export(FILE *fp, arch_code_t *code)
         }
         relocinfo[i].r_symbolnum = code->rel.rels[i].sym;
         relocinfo[i].r_extern = 1;
+        if (code->rel.rels[i].sym == 94) {
+            fprintf(stderr, "DBG rel sym=94 type=%d addr=%ld\n",
+                    code->rel.rels[i].type,
+                    (long)code->rel.rels[i].pos);
+        }
         switch ( code->rel.rels[i].type ) {
         case ARCH_REL_PC32:
             relocinfo[i].r_pcrel = 1;

@@ -986,9 +986,48 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
     let vs: i64 = 0
     mut vs = g_vocab_size
 
+    // Debug markers
+    let dbg: i64 = 0
+    mut dbg = __malloc(4)
+    __byte_store(dbg, 0, 70)  // F
+    __byte_store(dbg, 1, 0)
+
     // Load embedding
+    __byte_store(dbg, 0, 69)  // E
+    print_str(dbg)
+    print_nl()
+    // Debug: print pointers
+    __byte_store(dbg, 0, 101)  // e
+    print_str(dbg)
+    print_int(g_embed_tokens)
+    let sp: i64 = 0
+    mut sp = __malloc(2)
+    __byte_store(sp, 0, 32)
+    __byte_store(sp, 1, 0)
+    print_str(sp)
+    __byte_store(dbg, 0, 120)  // x
+    print_str(dbg)
+    if g_x == 0 {
+        __byte_store(dbg, 0, 48)  // 0
+        print_str(dbg)
+    } else {
+        print_int(g_x)
+    }
+    print_str(sp)
+    __byte_store(dbg, 0, 116)  // t
+    print_str(dbg)
+    print_int(token_id)
+    print_str(sp)
+    __byte_store(dbg, 0, 104)  // h
+    print_str(dbg)
+    print_int(h)
+    print_nl()
     let embed_base: i64 = 0
     mut embed_base = token_id * h * 4
+    __byte_store(dbg, 0, 98)  // b
+    print_str(dbg)
+    print_int(embed_base)
+    print_nl()
     let i: i64 = 0
     mut i = 0
     while i < h {
@@ -999,24 +1038,52 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
     }
 
     // PLE
+    __byte_store(dbg, 0, 80)  // P
+    print_str(dbg)
+    print_nl()
     forward_ple(token_id)
 
     // Layers
+    __byte_store(dbg, 0, 76)  // L
+    print_str(dbg)
+    print_int(0)
+    print_nl()
     let li: i64 = 0
     mut li = 0
     while li < nl {
         alang_load_layer_weights(li)
+        __byte_store(dbg, 0, 65)  // A (attention)
+        print_str(dbg)
+        print_int(li)
+        print_nl()
         forward_attention(li, pos)
+        __byte_store(dbg, 0, 77)  // M (mlp)
+        print_str(dbg)
+        print_int(li)
+        print_nl()
         forward_mlp()
+        __byte_store(dbg, 0, 80)  // P (ple layer)
+        print_str(dbg)
+        print_int(li)
+        print_nl()
         forward_ple_layer(li)
         mut li = li + 1
     }
 
     // Final norm + LM head
+    __byte_store(dbg, 0, 78)  // N
+    print_str(dbg)
+    print_nl()
     rmsnorm(g_x, g_norm, g_normed, h, g_rms_eps)
+    __byte_store(dbg, 0, 72)  // H (lm head)
+    print_str(dbg)
+    print_nl()
     matmul_transpose_b(g_normed, g_lm_head, g_logits, 1, h, vs)
 
     // Logit softcapping
+    __byte_store(dbg, 0, 83)  // S
+    print_str(dbg)
+    print_nl()
     let i2: i64 = 0
     mut i2 = 0
     while i2 < vs {
@@ -1026,6 +1093,9 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
         mut i2 = i2 + 1
     }
 
+    __byte_store(dbg, 0, 65)  // A (argmax)
+    print_str(dbg)
+    print_nl()
     mut r = argmax(g_logits, vs)
 }
 
