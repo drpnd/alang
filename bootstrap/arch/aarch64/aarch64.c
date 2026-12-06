@@ -1076,7 +1076,7 @@ emit_fmov_s_imm(textbuf_t *tb, int sd, float val)
 static int
 emit_fadd(textbuf_t *tb, int dd, int dn, int dm)
 {
-    uint32_t insn = 0x1E652800U | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31);
+    uint32_t insn = 0x1E602800U | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31);
     return emit32(tb, insn);
 }
 
@@ -1084,7 +1084,7 @@ emit_fadd(textbuf_t *tb, int dd, int dn, int dm)
 static int
 emit_fsub(textbuf_t *tb, int dd, int dn, int dm)
 {
-    uint32_t insn = 0x1E653800U | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31);
+    uint32_t insn = 0x1E603800U | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31);
     return emit32(tb, insn);
 }
 
@@ -1692,17 +1692,22 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_RET:
         /* Move return value to X0 if needed */
-        if (inst->noperands > 0) {
-            if (inst->operands[0].type == IR_OPERAND_IMM) {
-                /* Load immediate into X0 */
+        if (inst->noperands > 0 && inst->operands[0].type == IR_OPERAND_IMM) {
+            if (is_float_imm(&inst->operands[0])) {
+                /* Float constant: load raw IEEE 754 bits directly into X0 */
+                int fok; double fval = operand_float_imm(&inst->operands[0], &fok);
+                union { double d; uint64_t u; } pun;
+                pun.d = fval;
+                emit_load_imm64(&ctx->tb, 0, (int64_t)pun.u);
+            } else {
                 int ok;
                 int64_t val = operand_imm(&inst->operands[0], &ok);
                 if (ok) emit_load_imm64(&ctx->tb, 0, val);
-            } else {
-                src0 = operand_reg(&inst->operands[0]);
-                if (src0 != 0) {
-                    emit_orr_reg(&ctx->tb, 0, 31, src0, 1);  /* mov x0, src0 */
-                }
+            }
+        } else if (inst->noperands > 0) {
+            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
+            if (src0 != 0) {
+                emit_orr_reg(&ctx->tb, 0, 31, src0, 1);
             }
         }
         /* emit_epilogue does "mov sp, x29" which restores SP past all
@@ -2782,29 +2787,23 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     case IR_OPCODE_MEMCPY:
     case IR_OPCODE_UREM:
     case IR_OPCODE_CAST: {
-        /* Type conversion: float->int, int->float */
+        /* Type conversion: float->int, int->float.
+         * All floats are stored as 64-bit IEEE 754 bits in X registers. */
         int dst_is_float = is_float_op(inst);
-        int dst_is_f32 = is_f32_op(inst);
-        /* Check if source operand is a float register by checking
-         * if the instruction before it produced a float result.
-         * Simpler: use the operand immediate type, or check if
-         * dst is int and source comes from a float operation. */
-        /* For now: if dst is not float but we have a CAST, assume float->int.
-         * If dst is float, assume int->float. */
+        int src_is_float_imm = (inst->operands[0].type == IR_OPERAND_IMM &&
+                                is_float_imm(&inst->operands[0]));
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
         if (!dst_is_float) {
-            /* Float -> Int: FMOV D0, Xn; FCVTZS Xd, D0 */
+            /* Float -> Int: FMOV D0, Xn; FCVTZS Xd, D0 (64-bit) */
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit32(&ctx->tb, 0x9E780000U | dst);
+        } else if (src_is_float_imm) {
+            /* Source is already float bits (from immediate), just copy */
+            emit_orr_reg(&ctx->tb, dst, 31, src0, 1);
         } else {
-            /* Int -> Float: SCVTF D0, Xn; FMOV Xd, D0 */
-            if (dst_is_f32) {
-                emit32(&ctx->tb, 0x1E220000U | (src0 << 5));
-                emit_fmov_ws(&ctx->tb, dst, 0);
-            } else {
-                emit32(&ctx->tb, 0x9E620000U | (src0 << 5));
-                emit_fmov_xd(&ctx->tb, dst, 0);
-            }
+            /* Int -> Float: SCVTF D0, Xn; FMOV Xd, D0 (64-bit) */
+            emit32(&ctx->tb, 0x9E620000U | (src0 << 5));
+            emit_fmov_xd(&ctx->tb, dst, 0);
         }
         if (rspill) spill_store(dst, rspill);
         return 0;

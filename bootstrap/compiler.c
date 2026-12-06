@@ -190,6 +190,7 @@ typedef struct {
     int target_isa;         /* 0=aarch64, 1=x86-64 */
     /* Function/coroutine names collected during pre-scan for forward references */
     char func_names[512][64];
+    int func_ret_is_float[512];  /* 1 if function returns float, 0 otherwise */
     int nfunc_names;
 } dfir_compiler_t;
 
@@ -3346,8 +3347,18 @@ _expr(dfir_compiler_t *c, expr_t *e)
         /* Add callee name as last operand */
         ops[nargs] = _op_imm_str(call->callee);
         nargs++;
-        /* Emit call instruction: result = call @callee %arg0 %arg1 ... */
-        ir_reg_t result = _ssa(c, IR_REG_I64);
+        /* Emit call instruction: result = call @callee %arg0 %arg1 ...
+         * Check if the function returns a float type */
+        ir_reg_type_t ret_type = IR_REG_I64;
+        for (int fi = 0; fi < c->nfunc_names; fi++) {
+            if (strcmp(c->func_names[fi], call->callee) == 0) {
+                if (c->func_ret_is_float[fi]) {
+                    ret_type = IR_REG_F64;
+                }
+                break;
+            }
+        }
+        ir_reg_t result = _ssa(c, ret_type);
         _emit(c, IR_OPCODE_CALL, &result, nargs, ops);
         return result;
     }
@@ -4911,12 +4922,24 @@ compile_to_dfir(st_t *st, int target_os, int target_isa)
                     if (c.nfunc_names < 512) {
                         strncpy(c.func_names[c.nfunc_names], pe->u.fn->id, 63);
                         c.func_names[c.nfunc_names][63] = '\0';
+                        /* Check if function returns a float type */
+                        c.func_ret_is_float[c.nfunc_names] = 0;
+                        if (pe->u.fn->rets && pe->u.fn->rets->head) {
+                            arg_t *ret = pe->u.fn->rets->head;
+                            if (ret->decl && ret->decl->type) {
+                                if (ret->decl->type->type == TYPE_PRIMITIVE_F32 ||
+                                    ret->decl->type->type == TYPE_PRIMITIVE_F64) {
+                                    c.func_ret_is_float[c.nfunc_names] = 1;
+                                }
+                            }
+                        }
                         c.nfunc_names++;
                     }
                 } else if (pe->type == OUTER_BLOCK_COROUTINE && pe->u.cr && pe->u.cr->id) {
                     if (c.nfunc_names < 512) {
                         strncpy(c.func_names[c.nfunc_names], pe->u.cr->id, 63);
                         c.func_names[c.nfunc_names][63] = '\0';
+                        c.func_ret_is_float[c.nfunc_names] = 0;
                         c.nfunc_names++;
                     }
                 }
