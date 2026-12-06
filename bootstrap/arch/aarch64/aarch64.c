@@ -2154,6 +2154,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 if (rspill) {
                     /* Destination is spilled: store X28 to spill slot directly */
                     spill_store(28, rspill);
+                    /* Clear rspill to prevent fall-through spill_store from
+                     * overwriting with X17 (dst default for spilled values) */
+                    rspill = 0;
                 } else {
                     /* Destination is in a register: move X28 to dst */
                     if (dst != 28) {
