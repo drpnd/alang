@@ -44,6 +44,28 @@ fn alang_sqrt(x: f32) (r: f32) {
 
 // exp(x) using Taylor series with range reduction
 // exp(x) using Taylor series (works for |x| < 40)
+fn alang_exp_pos(x: f32) (r: f32) {
+    // Compute exp(x) for x >= 0 using range reduction
+    // exp(x) = exp(x/2)^2, reduce to |x| < 0.5
+    let half: f32 = x * 0.5
+    let abst: f32 = half
+    if half < 0.0 {
+        mut abst = 0.0 - half
+    }
+    if abst < 0.5 {
+        // Direct polynomial for |x/2| < 0.5
+        let x2: f32 = half * half
+        let x3: f32 = x2 * half
+        let x4: f32 = x3 * half
+        let p: f32 = 1.0 + half + x2 * 0.5 + x3 * 0.166667 + x4 * 0.041667
+        mut r = p * p
+        return
+    }
+    // Recursive: exp(x) = exp(x/2)^2
+    let e: f32 = alang_exp_pos(half)
+    mut r = e * e
+}
+
 fn alang_exp(x: f32) (r: f32) {
     if x > 40.0 {
         mut r = 1000000000.0
@@ -53,23 +75,15 @@ fn alang_exp(x: f32) (r: f32) {
         mut r = 0.0
         return
     }
-                let term: f32 = 1.0
-                let sum: f32 = 1.0
-    let i: i64 = 1
-    while i < 30 {
-                                let fi: f32 = i
-        mut term = term * x / fi
-        mut sum = sum + term
-                                let abst: f32 = term
-        if term < 0.0 {
-            mut abst = 0.0 - term
-        }
-        if abst < 0.0001 {
-            mut i = 30
-        }
-        mut i = i + 1
+    // For negative x: exp(x) = 1/exp(-x)
+    if x < 0.0 {
+        let negx: f32 = 0.0 - x
+        let e: f32 = alang_exp_pos(negx)
+        mut r = 1.0 / e
+        return
     }
-    mut r = sum
+    // For positive x
+    mut r = alang_exp_pos(x)
 }
 
 // tanh(x) = (exp(2x) - 1) / (exp(2x) + 1)
