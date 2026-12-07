@@ -1,3 +1,9 @@
+// OS-selectable syscall numbers (defined here for global visibility)
+let g_sys_write: i64 = 4
+let g_sys_read: i64 = 3
+let g_sys_open: i64 = 5
+let g_sys_lseek: i64 = 199
+
 // ============================================================
 // alang_math.al — Pure alang math primitives for LLM inference
 // NO C/C++ dependencies, NO libm. Everything implemented in alang.

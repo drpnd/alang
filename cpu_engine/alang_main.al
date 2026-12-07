@@ -1,11 +1,6 @@
 // alang_main.al — Entry point for pure alang Gemma-4 inference
 // Multi-token generation loop
 
-let g_sys_write: i64 = 4
-let g_sys_read: i64 = 3
-let g_sys_open: i64 = 5
-let g_sys_lseek: i64 = 199
-
 fn sys_write(fd: i64, buf: i64, len: i64) (r: i64) {
     mut r = __syscall(g_sys_write, fd, buf, len)
 }

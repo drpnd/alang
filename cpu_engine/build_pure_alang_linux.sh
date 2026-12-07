@@ -10,7 +10,6 @@ cat cpu_engine/alang_math.al \
     > /tmp/gemma_pure_alang.al
 
 echo "=== Patching syscall numbers for Linux ==="
-# Linux aarch64 syscall numbers
 sed -i 's/let g_sys_write: i64 = 4/let g_sys_write: i64 = 64/' /tmp/gemma_pure_alang.al
 sed -i 's/let g_sys_read: i64 = 3/let g_sys_read: i64 = 63/' /tmp/gemma_pure_alang.al
 sed -i 's/let g_sys_open: i64 = 5/let g_sys_open: i64 = 56/' /tmp/gemma_pure_alang.al
