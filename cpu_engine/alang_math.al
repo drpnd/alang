@@ -228,23 +228,32 @@ fn matmul(a_ptr: i64, b_ptr: i64, c_ptr: i64, m: i64, k: i64, n: i64) {
 
 // matmul_transpose_b: C[m,n] = A[m,k] @ B^T[n,k]
 fn matmul_transpose_b(a_ptr: i64, b_ptr: i64, c_ptr: i64, m: i64, k: i64, n: i64) {
-    let i: i64 = 0
-    while i < m {
-        let j: i64 = 0
-        while j < n {
+    let i_ptr: i64 = __malloc(8)
+    __mem_store(i_ptr, 0)
+    while __mem_load(i_ptr) < m {
+        let i: i64 = __mem_load(i_ptr)
+        let j_ptr: i64 = __malloc(8)
+        __mem_store(j_ptr, 0)
+        while __mem_load(j_ptr) < n {
+            let j: i64 = __mem_load(j_ptr)
             let sum_off: i64 = (i * n + j) * 4
             __mem_store_f32(c_ptr + sum_off, 0.0)
-            let l: i64 = 0
-            while l < k {
+            let l_ptr: i64 = __malloc(8)
+            __mem_store(l_ptr, 0)
+            while __mem_load(l_ptr) < k {
+                let l: i64 = __mem_load(l_ptr)
                 let a_val: f32 = __mem_load_f32(a_ptr + (i * k + l) * 4)
                 let b_val: f32 = __mem_load_f32(b_ptr + (j * k + l) * 4)
                 let prev: f32 = __mem_load_f32(c_ptr + sum_off)
                 __mem_store_f32(c_ptr + sum_off, prev + a_val * b_val)
-                mut l = l + 1
+                let pl: i64 = __mem_load(l_ptr)
+                __mem_store(l_ptr, pl + 1)
             }
-            mut j = j + 1
+            let pj: i64 = __mem_load(j_ptr)
+            __mem_store(j_ptr, pj + 1)
         }
-        mut i = i + 1
+        let pi: i64 = __mem_load(i_ptr)
+        __mem_store(i_ptr, pi + 1)
     }
 }
 
@@ -351,22 +360,27 @@ fn compute_rope_table(half: i64, pos: i64, theta: f32) {
     let inv_step: f32 = alang_exp(0.0 - ln_theta / half)
     let freq_ptr: i64 = __malloc(8)
     __mem_store_f32(freq_ptr, 1.0)
-    let i: i64 = 0
-    while i < half {
+    let i_ptr: i64 = __malloc(8)
+    __mem_store(i_ptr, 0)
+    while __mem_load(i_ptr) < half {
+        let i: i64 = __mem_load(i_ptr)
         let freq: f32 = __mem_load_f32(freq_ptr)
         let angle: f32 = pos * freq
         __mem_store_f32(g_rope_cos + i * 4, alang_cos(angle))
         __mem_store_f32(g_rope_sin + i * 4, alang_sin(angle))
         let prev_freq: f32 = __mem_load_f32(freq_ptr)
         __mem_store_f32(freq_ptr, prev_freq * inv_step)
-        mut i = i + 1
+        let p: i64 = __mem_load(i_ptr)
+        __mem_store(i_ptr, p + 1)
     }
 }
 
 fn apply_rope_head(qh_base: i64, half: i64, pos: i64, theta: f32) {
     compute_rope_table(half, pos, theta)
-    let i: i64 = 0
-    while i < half {
+    let i_ptr: i64 = __malloc(8)
+    __mem_store(i_ptr, 0)
+    while __mem_load(i_ptr) < half {
+        let i: i64 = __mem_load(i_ptr)
         let c: f32 = __mem_load_f32(g_rope_cos + i * 4)
         let s: f32 = __mem_load_f32(g_rope_sin + i * 4)
         let off1: i64 = qh_base + i * 4
@@ -375,7 +389,8 @@ fn apply_rope_head(qh_base: i64, half: i64, pos: i64, theta: f32) {
         let q2: f32 = __mem_load_f32(off2)
         __mem_store_f32(off1, q1 * c - q2 * s)
         __mem_store_f32(off2, q1 * s + q2 * c)
-        mut i = i + 1
+        let p: i64 = __mem_load(i_ptr)
+        __mem_store(i_ptr, p + 1)
     }
 }
 
@@ -387,11 +402,14 @@ fn apply_rope(q_ptr: i64, nh: i64, hd: i64, pos: i64, theta: f32, partial_rotary
     }
     let half: i64 = rot_dim / 2
     if half == 0 { return }
-    let h: i64 = 0
-    while h < nh {
+    let h_ptr: i64 = __malloc(8)
+    __mem_store(h_ptr, 0)
+    while __mem_load(h_ptr) < nh {
+        let h: i64 = __mem_load(h_ptr)
         let qh_base: i64 = q_ptr + h * hd * 4
         apply_rope_head(qh_base, half, pos, theta)
-        mut h = h + 1
+        let p: i64 = __mem_load(h_ptr)
+        __mem_store(h_ptr, p + 1)
     }
 }
 
