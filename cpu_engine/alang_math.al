@@ -25,27 +25,28 @@ fn alang_sqrt(x: f32) (r: f32) {
         mut r = 0.0
         return
     }
-    // Initial guess: x/2
-    let g: f32 = x * 0.5
-    if g < 0.0001 {
-        mut g = 0.0001
+    let g_ptr: i64 = __malloc(8)
+    __mem_store_f32(g_ptr, x * 0.5)
+    let g_init: f32 = __mem_load_f32(g_ptr)
+    if g_init < 0.0001 {
+        __mem_store_f32(g_ptr, 0.0001)
     }
-    // Newton iteration: g = (g + x/g) / 2
     let i: i64 = 0
     while i < 20 {
-        // Compute new g before updating, to preserve old value
+        let g: f32 = __mem_load_f32(g_ptr)
         let new_g: f32 = (g + x / g) * 0.5
         let diff: f32 = new_g - g
         if diff < 0.0 {
-            mut diff = 0.0 - diff
+            let neg_diff: f32 = 0.0 - diff
+            mut diff = neg_diff
         }
-        mut g = new_g
+        __mem_store_f32(g_ptr, new_g)
         if diff < 0.0001 {
             mut i = 20
         }
         mut i = i + 1
     }
-    mut r = g
+    mut r = __mem_load_f32(g_ptr)
 }
 
 // exp(x) using Taylor series with range reduction
