@@ -1182,8 +1182,10 @@ is_float_op(ir_instr_t *inst)
 static int
 is_f32_op(ir_instr_t *inst)
 {
-    if (inst->result.n > 0 && inst->result.reg[0].type == IR_REG_F32)
-        return 1;
+    /* In alang, all floats (f32 and f64) are stored as 64-bit f64 bit
+     * patterns in X registers. Using 32-bit FP instructions (FMUL S, etc.)
+     * with FMOV Sw would only move 32 bits, corrupting the value.
+     * Always use f64 operations instead. */
     return 0;
 }
 

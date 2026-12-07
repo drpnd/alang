@@ -540,8 +540,7 @@ fn forward_ple(token_id: i64) {
     let i: i64 = 0
     while i < nl * pd {
                                 let val: f32 = __mem_load_bf16(buf + i * 2)
-        mut val = val * g_ple_embed_scale
-        __mem_store_f32(g_ple_tok + i * 4, val)
+        __mem_store_f32(g_ple_tok + i * 4, val * g_ple_embed_scale)
         mut i = i + 1
     }
 
