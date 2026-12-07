@@ -172,6 +172,7 @@ main(int argc, const char *const argv[])
         return 1;
     }
 
+    code.loader = loader;
     int ret = arch->assemble(ir, &code);
     if (ret < 0) {
         fprintf(stderr, "Assemble error\n");

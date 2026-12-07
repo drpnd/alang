@@ -91,6 +91,9 @@ typedef struct {
     /* CPU architecture */
     arch_cpu_t cpu;
 
+    /* Loader type (for OS-specific codegen) */
+    arch_loader_t loader;
+
     /* Text */
     struct {
         uint8_t *s;

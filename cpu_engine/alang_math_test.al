@@ -1,7 +1,9 @@
 // alang_math_test.al — Unit tests for pure alang math library
 
+let g_sys_write: i64 = 4
+
 fn sys_write(fd: i64, buf: i64, len: i64) (r: i64) {
-    mut r = __syscall(4, fd, buf, len)
+    mut r = __syscall(g_sys_write, fd, buf, len)
 }
 
 fn print_str(s: i64) {

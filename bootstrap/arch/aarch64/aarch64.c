@@ -226,6 +226,11 @@ static const int arg_regs[8] = {0, 1, 2, 3, 4, 5, 6, 7};
 static textbuf_t *g_tb = NULL;
 static int g_spill_off = 0;  /* base offset from FP for spill slots */
 static int g_nparams = 0;  /* number of function parameters */
+static int g_target_os = 0;  /* 0=macOS, 1=Linux */
+
+void aarch64_set_target_os(int os) {
+    g_target_os = os;
+}
 static int emit_load_imm64(textbuf_t *tb, int rd, int64_t val);
 static int emit_sub_reg(textbuf_t *tb, int rd, int rn, int rm, int sf);
 static int emit_add_reg(textbuf_t *tb, int rd, int rn, int rm, int sf);
@@ -2258,30 +2263,31 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
         }
 
-        /* Load syscall number into X16 */
+        /* Load syscall number into X16 (macOS) or X8 (Linux) */
+        int sys_reg = (g_target_os == 1) ? 8 : 16;
         if (nargs > 0) {
             ir_operand_t *num = &inst->operands[0];
             if (num->type == IR_OPERAND_IMM) {
                 int ok;
                 int64_t val = operand_imm(num, &ok);
-                if (ok) emit_load_imm64(&ctx->tb, 16, val);
+                if (ok) emit_load_imm64(&ctx->tb, sys_reg, val);
             } else if (num->type == IR_OPERAND_REG) {
                 int src = ssa_to_reg(ssa_id(num->u.reg.id));
                 if (src >= 0 && src < 19) {
                     int off = -1120 - src * 8;
                     if (off >= -256 && off <= 255) {
-                        uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | 16;
+                        uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | sys_reg;
                         emit32(&ctx->tb, ldr);
                     } else {
                         emit_load_imm64(&ctx->tb, 17, off);
                         emit_add_reg(&ctx->tb, 17, 29, 17, 1);
-                        uint32_t ldr = (0xF9U << 24) | (1U << 22) | (0 << 10) | ((17 & 31) << 5) | 16;
+                        uint32_t ldr = (0xF9U << 24) | (1U << 22) | (0 << 10) | ((17 & 31) << 5) | sys_reg;
                         emit32(&ctx->tb, ldr);
                     }
                 } else if (src < 0) {
-                    spill_load(ssa_id(num->u.reg.id), 16);
+                    spill_load(ssa_id(num->u.reg.id), sys_reg);
                 } else {
-                    if (src != 16) emit_orr_reg(&ctx->tb, 16, 31, src, 1);
+                    if (src != sys_reg) emit_orr_reg(&ctx->tb, sys_reg, 31, src, 1);
                 }
             }
         }
@@ -2324,8 +2330,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
         }
 
-        /* svc #0x80 (macOS) — 0xD4001001 */
-        emit32(&ctx->tb, 0xD4001001);
+        /* svc: macOS uses #0x80, Linux uses #0 */
+        if (g_target_os == 1) {
+            emit32(&ctx->tb, 0xD4000001);  /* svc #0 (Linux) */
+        } else {
+            emit32(&ctx->tb, 0xD4001001);  /* svc #0x80 (macOS) */
+        }
 
         /* Save return value (X0) to FP-relative slot */
         {
@@ -3033,6 +3043,7 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
         /* Store max_ssa for RET epilogue */
         ctx.max_ssa = max_ssa;
         g_nparams = func->nargs;
+        g_target_os = (code->loader == ARCH_LD_ELF) ? 1 : 0;
 
         /* Compute spill area */
         int n_spill = (max_ssa >= AARCH64_MAX_REGS) ?
@@ -3084,7 +3095,11 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
             emit32(&ctx.tb, 0x92800004);          /* MOV X4, #-1 (MOVN X4, #0) */
             emit_load_imm64(&ctx.tb, 5, 0);       /* X5 = 0 */
             emit_load_imm64(&ctx.tb, 16, 197);    /* X16 = SYS_mmap */
-            emit32(&ctx.tb, 0xD4001001);          /* SVC #0x80 */
+            if (g_target_os == 1) {
+            emit32(&ctx.tb, 0xD4000001);          /* SVC #0 (Linux) */
+        } else {
+            emit32(&ctx.tb, 0xD4001001);          /* SVC #0x80 (macOS) */
+        }
             /* MOV X19, X0 (global base pointer) */
             emit_orr_reg(&ctx.tb, 19, 31, 0, 1);
             /* Restore argv (X1) from [SP, #8], then argc (X0) from [SP], #16 */

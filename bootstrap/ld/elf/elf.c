@@ -374,6 +374,12 @@ enum {
     R_X86_64_GOTTPOFF = 22,
     R_X86_64_TPOFF32 = 23,
     R_X86_64_PC64 = 24,
+    /* AArch64 relocation types */
+    R_AARCH64_NONE = 0,
+    R_AARCH64_ABS64 = 257,
+    R_AARCH64_CALL26 = 283,
+    R_AARCH64_ADR_PREL_PG_HI21 = 275,
+    R_AARCH64_ADD_ABS_LO12_NC = 277,
     R_X86_64_GOTOFF64 = 25,
     R_X86_64_GOTPC32 = 26,
     R_X86_64_SIZE32 = 32,
@@ -647,12 +653,22 @@ _export(FILE *fp, arch_code_t *code)
         stroff += strlen(code->sym.syms[i].label) + 1;
     }
 
-    /* FIXME */
+    /* Calculate data+bss size */
+    size_t data_size = code->data.size;
+    size_t bss_size = 8;
+    for (int i = 0; i < code->sym.n; i++) {
+        if (code->sym.syms[i].type == ARCH_SYM_GLOBAL && code->sym.syms[i].size > 0) {
+            bss_size += code->sym.syms[i].size;
+        }
+    }
+    if (bss_size < data_size) bss_size = data_size;
+    shdr_data.sh_offset = sizeof(Elf64_Ehdr) + code->text.size;
+    shdr_data.sh_size = bss_size;
     shdr_bss.sh_offset = sizeof(Elf64_Ehdr) + code->text.size;
-    shdr_bss.sh_size = 8;
-    shdr_rela.sh_offset = sizeof(Elf64_Ehdr) + code->text.size + 8;
-    shdr_rela.sh_size = sizeof(Elf64_Rela) * 1;
-    shoff = sizeof(Elf64_Ehdr) + code->text.size + 8 + sizeof(Elf64_Rela) * 1;
+    shdr_bss.sh_size = bss_size;
+    shdr_rela.sh_offset = sizeof(Elf64_Ehdr) + code->text.size + bss_size;
+    shdr_rela.sh_size = sizeof(Elf64_Rela) * code->rel.n;
+    shoff = sizeof(Elf64_Ehdr) + code->text.size + bss_size + sizeof(Elf64_Rela) * code->rel.n;
     shdr_shstrtab.sh_offset = shoff + sizeof(Elf64_Shdr) * nsects;
     shdr_shstrtab.sh_size = shstrtablen;
     shdr_symtab.sh_offset = shdr_shstrtab.sh_offset + shstrtablen;
@@ -672,7 +688,12 @@ _export(FILE *fp, arch_code_t *code)
     hdr.e_ident[EI_ABIVERSION] = 0;
     hdr.e_ident[EI_PAD] = 0;
     hdr.e_type = ET_REL;
-    hdr.e_machine = EM_X86_64;
+    /* Machine type depends on the code's CPU */
+    if (code->cpu == ARCH_CPU_AARCH64) {
+        hdr.e_machine = EM_AARCH64;
+    } else {
+        hdr.e_machine = EM_X86_64;
+    }
     hdr.e_version = 1;
     hdr.e_entry = 0;
     hdr.e_phoff = 0;
@@ -697,16 +718,47 @@ _export(FILE *fp, arch_code_t *code)
         return -1;
     }
 
-    /* FIXME: Write the relocation */
-    uint8_t buf[8];
-    memset(buf, 0, 8);
-    nw = fwrite(buf, 1, 8, fp);
-    if ( nw != (ssize_t)8 ) {
-        return -1;
+    /* Write .data section (initialized globals) */
+    if (code->data.size > 0) {
+        nw = fwrite(code->data.s, 1, code->data.size, fp);
+        if (nw != (ssize_t)code->data.size) {
+            return -1;
+        }
     }
-    nw = fwrite(rela, sizeof(Elf64_Rela), 1, fp);
-    if ( nw != 1 ) {
-        return -1;
+    /* Write .bss data (zeros for uninitialized) */
+    size_t bss_remaining = bss_size;
+    if (code->data.size < bss_size) {
+        bss_remaining = bss_size - code->data.size;
+    } else {
+        bss_remaining = 0;
+    }
+    if (bss_remaining > 0) {
+        uint8_t *zeros = calloc(bss_remaining, 1);
+        nw = fwrite(zeros, 1, bss_remaining, fp);
+        free(zeros);
+        if (nw != (ssize_t)bss_remaining) {
+            return -1;
+        }
+    }
+    /* Write all relocation entries */
+    for (int i = 0; i < code->rel.n; i++) {
+        Elf64_Rela r;
+        r.r_offset = code->rel.rels[i].pos;
+        uint32_t r_type;
+        if (code->cpu == ARCH_CPU_AARCH64) {
+            switch (code->rel.rels[i].type) {
+            case ARCH_REL_BRANCH: r_type = R_AARCH64_CALL26; break;
+            case ARCH_REL_AARCH64_PAGE21: r_type = R_AARCH64_ADR_PREL_PG_HI21; break;
+            case ARCH_REL_AARCH64_PAGEOFF12: r_type = R_AARCH64_ADD_ABS_LO12_NC; break;
+            default: r_type = R_AARCH64_ABS64; break;
+            }
+        } else {
+            r_type = R_X86_64_PC32;
+        }
+        r.r_info = ((uint64_t)(code->rel.rels[i].sym + 4) << 32) | r_type;
+        r.r_addend = 0;
+        nw = fwrite(&r, sizeof(Elf64_Rela), 1, fp);
+        if (nw != 1) return -1;
     }
 
     /* Write the section headers */
