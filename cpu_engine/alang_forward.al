@@ -109,6 +109,7 @@ let g_k_exp: i64 = 0
 let g_v_exp: i64 = 0
 let g_residual: i64 = 0
 let g_dbg_embed: i64 = 0
+let g_dbg_ple_ctx: f32 = 0.0
 let g_bf16_buf: i64 = 0
 let g_dbg_hidden: i64 = 0
 
@@ -612,6 +613,7 @@ fn forward_ple(token_id: i64) {
 
     // ple_ctx = (x @ ple_proj^T) * scale
     matmul_transpose_b(g_x, g_ple_proj, g_ple_ctx, 1, h, nl * pd)
+    mut g_dbg_ple_ctx = __mem_load_f32(g_ple_ctx)
     let i2_ptr: i64 = __malloc(8)
     __mem_store(i2_ptr, 0)
     while __mem_load(i2_ptr) < nl * pd {

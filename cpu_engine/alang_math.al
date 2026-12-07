@@ -72,24 +72,41 @@ fn matmul(a_ptr: i64, b_ptr: i64, c_ptr: i64, m: i64, k: i64, n: i64) {
 
 // matmul_transpose_b: C[m,n] = A[m,k] @ B^T[n,k]
 fn matmul_transpose_b(a_ptr: i64, b_ptr: i64, c_ptr: i64, m: i64, k: i64, n: i64) {
+    let k_ptr: i64 = __malloc(8)
+    __mem_store(k_ptr, k)
+    let n_ptr: i64 = __malloc(8)
+    __mem_store(n_ptr, n)
+    let a_ptr_ptr: i64 = __malloc(8)
+    __mem_store(a_ptr_ptr, a_ptr)
+    let b_ptr_ptr: i64 = __malloc(8)
+    __mem_store(b_ptr_ptr, b_ptr)
+    let c_ptr_ptr: i64 = __malloc(8)
+    __mem_store(c_ptr_ptr, c_ptr)
     let i_ptr: i64 = __malloc(8)
     __mem_store(i_ptr, 0)
     while __mem_load(i_ptr) < m {
         let i: i64 = __mem_load(i_ptr)
+        let kk: i64 = __mem_load(k_ptr)
+        let nn: i64 = __mem_load(n_ptr)
+        let aa: i64 = __mem_load(a_ptr_ptr)
+        let bb: i64 = __mem_load(b_ptr_ptr)
+        let cc: i64 = __mem_load(c_ptr_ptr)
         let j_ptr: i64 = __malloc(8)
         __mem_store(j_ptr, 0)
-        while __mem_load(j_ptr) < n {
+        while __mem_load(j_ptr) < nn {
             let j: i64 = __mem_load(j_ptr)
-            let sum_off: i64 = (i * n + j) * 4
-            __mem_store_f32(c_ptr + sum_off, 0.0)
+            let sum_off: i64 = (i * nn + j) * 4
+            __mem_store_f32(cc + sum_off, 0.0)
             let l_ptr: i64 = __malloc(8)
             __mem_store(l_ptr, 0)
-            while __mem_load(l_ptr) < k {
+            while __mem_load(l_ptr) < kk {
                 let l: i64 = __mem_load(l_ptr)
-                let a_val: f32 = __mem_load_f32(a_ptr + (i * k + l) * 4)
-                let b_val: f32 = __mem_load_f32(b_ptr + (j * k + l) * 4)
-                let prev: f32 = __mem_load_f32(c_ptr + sum_off)
-                __mem_store_f32(c_ptr + sum_off, prev + a_val * b_val)
+                let a_off: i64 = (i * kk + l) * 4
+                let b_off: i64 = (j * kk + l) * 4
+                let a_val: f32 = __mem_load_f32(aa + a_off)
+                let b_val: f32 = __mem_load_f32(bb + b_off)
+                let prev: f32 = __mem_load_f32(cc + sum_off)
+                __mem_store_f32(cc + sum_off, prev + a_val * b_val)
                 let pl: i64 = __mem_load(l_ptr)
                 __mem_store(l_ptr, pl + 1)
             }
