@@ -633,14 +633,17 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
     apply_rope(g_k_buf, nkv, hd, pos, rope_theta, p_rot)
     let hh3: i64 = 0
     while hh3 < nkv {
-                                let base: i64 = g_v_buf + hh3 * hd * 4
-        let ms: f32 = 0.0
+        let base: i64 = g_v_buf + hh3 * hd * 4
+        let ms_ptr: i64 = __malloc(8)
+        __mem_store_f32(ms_ptr, 0.0)
         let di: i64 = 0
         while di < hd {
-                                                let v1: f32 = __mem_load_f32(base + di * 4)
-            mut ms = ms + v1 * v1
+            let v1: f32 = __mem_load_f32(base + di * 4)
+            let prev_ms: f32 = __mem_load_f32(ms_ptr)
+            __mem_store_f32(ms_ptr, prev_ms + v1 * v1)
             mut di = di + 1
         }
+        let ms: f32 = __mem_load_f32(ms_ptr)
         let ms_avg: f32 = ms / hd
         let scale: f32 = 1.0 / alang_sqrt(ms_avg + eps)
         let di2: i64 = 0
