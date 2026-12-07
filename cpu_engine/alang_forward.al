@@ -111,6 +111,7 @@ let g_residual: i64 = 0
 let g_dbg_embed: i64 = 0
 let g_dbg_ple_ctx: f32 = 0.0
 let g_bf16_buf: i64 = 0
+let g_bf16_scratch: i64 = 0
 let g_dbg_hidden: i64 = 0
 
 // === String constants (initialized at startup) ===
@@ -379,6 +380,7 @@ fn alang_init() {
     __byte_store(g_s_prefix, 20, 46)
     __byte_store(g_s_prefix, 21, 0)
     mut g_bf16_buf = __malloc(4)
+    mut g_bf16_scratch = __malloc(4)
     alloc_workspace()
     alloc_weights()
     alloc_kv_cache()
@@ -1013,11 +1015,10 @@ fn forward_ple_layer(layer_idx: i64) {
 // === Main forward pass ===
 // Truncate f32 to bf16 (zero lower 16 bits of f32 bit pattern)
 fn to_bf16_val(val: f32) (r: f32) {
-    let buf: i64 = __malloc(4)
-    __mem_store_f32(buf, val)
-    __byte_store(buf, 0, 0)
-    __byte_store(buf, 1, 0)
-    mut r = __mem_load_f32(buf)
+    __mem_store_f32(g_bf16_scratch, val)
+    __byte_store(g_bf16_scratch, 0, 0)
+    __byte_store(g_bf16_scratch, 1, 0)
+    mut r = __mem_load_f32(g_bf16_scratch)
 }
 
 fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
