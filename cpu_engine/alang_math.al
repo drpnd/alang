@@ -183,22 +183,16 @@ fn alang_pow(base: f32, exp: f32) (r: f32) {
         mut r = 0.0
         return
     }
-    // base^exp = exp(exp * ln(base))
-    // ln(base) using Newton's method or series
-    // For simplicity, use repeated multiplication for integer exp
     let n: i64 = exp
     if n == exp {
-        // Integer exponent
-                                let result: f32 = 1.0
+        let result: f32 = 1.0
         let i: i64 = 0
         while i < n {
-            let prev_r: f32 = __mem_load_f32(r_ptr)
-            __mem_store_f32(r_ptr, prev_r * base)
+            mut result = result * base
             mut i = i + 1
         }
         mut r = result
     } else {
-        // Fall back to 1.0 for non-integer (rare in our use case)
         mut r = 1.0
     }
 }
