@@ -212,15 +212,16 @@ fn matmul_transpose_b(a_ptr: i64, b_ptr: i64, c_ptr: i64, m: i64, k: i64, n: i64
     while i < m {
         let j: i64 = 0
         while j < n {
-            let sum: f32 = 0.0
+            let sum_off: i64 = (i * n + j) * 4
+            __mem_store_f32(c_ptr + sum_off, 0.0)
             let l: i64 = 0
             while l < k {
-                                                                let a_val: f32 = __mem_load_f32(a_ptr + (i * k + l) * 4)
-                                                                let b_val: f32 = __mem_load_f32(b_ptr + (j * k + l) * 4)
-                mut sum = sum + a_val * b_val
+                let a_val: f32 = __mem_load_f32(a_ptr + (i * k + l) * 4)
+                let b_val: f32 = __mem_load_f32(b_ptr + (j * k + l) * 4)
+                let prev: f32 = __mem_load_f32(c_ptr + sum_off)
+                __mem_store_f32(c_ptr + sum_off, prev + a_val * b_val)
                 mut l = l + 1
             }
-            __mem_store_f32(c_ptr + (i * n + j) * 4, sum)
             mut j = j + 1
         }
         mut i = i + 1

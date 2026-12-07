@@ -727,13 +727,16 @@ fn compute_attn_scores(layer_idx: i64, pos: i64) {
     while hh5 < nh {
         let p4: i64 = 0
         while p4 < kv_len {
-            let sum: f32 = 0.0
+            let score_off: i64 = hh5 * kv_len * 4 + p4 * 4
+            __mem_store_f32(g_scores + score_off, 0.0)
             let di4: i64 = 0
             while di4 < hd {
-                mut sum = sum + __mem_load_f32(g_q_buf + hh5 * hd * 4 + di4 * 4) * __mem_load_f32(g_k_exp + (p4 * nh + hh5) * hd * 4 + di4 * 4)
+                let q_val: f32 = __mem_load_f32(g_q_buf + hh5 * hd * 4 + di4 * 4)
+                let k_val: f32 = __mem_load_f32(g_k_exp + (p4 * nh + hh5) * hd * 4 + di4 * 4)
+                let prev_s: f32 = __mem_load_f32(g_scores + score_off)
+                __mem_store_f32(g_scores + score_off, prev_s + q_val * k_val)
                 mut di4 = di4 + 1
             }
-            __mem_store_f32(g_scores + hh5 * kv_len * 4 + p4 * 4, sum)
             mut p4 = p4 + 1
         }
         softmax(g_scores + hh5 * kv_len * 4, kv_len)
@@ -751,13 +754,16 @@ fn compute_attn_output(layer_idx: i64, pos: i64) {
     while hh6 < nh {
         let di5: i64 = 0
         while di5 < hd {
-            let sum: f32 = 0.0
+            let out_off: i64 = hh6 * hd * 4 + di5 * 4
+            __mem_store_f32(g_attn_out + out_off, 0.0)
             let p5: i64 = 0
             while p5 < kv_len {
-                mut sum = sum + __mem_load_f32(g_scores + hh6 * kv_len * 4 + p5 * 4) * __mem_load_f32(g_v_exp + (p5 * nh + hh6) * hd * 4 + di5 * 4)
+                let s_val: f32 = __mem_load_f32(g_scores + hh6 * kv_len * 4 + p5 * 4)
+                let v_val: f32 = __mem_load_f32(g_v_exp + (p5 * nh + hh6) * hd * 4 + di5 * 4)
+                let prev_o: f32 = __mem_load_f32(g_attn_out + out_off)
+                __mem_store_f32(g_attn_out + out_off, prev_o + s_val * v_val)
                 mut p5 = p5 + 1
             }
-            __mem_store_f32(g_attn_out + hh6 * hd * 4 + di5 * 4, sum)
             mut di5 = di5 + 1
         }
         mut hh6 = hh6 + 1
@@ -850,15 +856,15 @@ fn compute_logits() {
     let vi: i64 = 0
     while vi < vs {
         st_load_bf16_row(g_st_fp, g_lm_head_offset, vi, h, lm_row)
-        let dot: f32 = 0.0
+        __mem_store_f32(g_logits + vi * 4, 0.0)
         let di: i64 = 0
         while di < h {
-                                                let nval: f32 = __mem_load_f32(g_normed + di * 4)
-                                                let lval: f32 = __mem_load_f32(lm_row + di * 4)
-            mut dot = dot + nval * lval
+            let nval: f32 = __mem_load_f32(g_normed + di * 4)
+            let lval: f32 = __mem_load_f32(lm_row + di * 4)
+            let prev_l: f32 = __mem_load_f32(g_logits + vi * 4)
+            __mem_store_f32(g_logits + vi * 4, prev_l + nval * lval)
             mut di = di + 1
         }
-        __mem_store_f32(g_logits + vi * 4, dot)
         mut vi = vi + 1
     }
 }
