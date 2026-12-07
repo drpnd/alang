@@ -50,6 +50,27 @@ fn alang_sqrt(x: f32) (r: f32) {
 
 // exp(x) using Taylor series with range reduction
 // exp(x) using Taylor series (works for |x| < 40)
+fn alang_log(x: f32) (r: f32) {
+    if x <= 0.0 {
+        mut r = 0.0 - 1000.0
+        return
+    }
+    // For x in [0.5, 2.0], use Taylor series around 1.0
+    // log(x) = 2 * (t + t^3/3 + t^5/5 + ...) where t = (x-1)/(x+1)
+    let t: f32 = (x - 1.0) / (x + 1.0)
+    let t2: f32 = t * t
+    let sum: f32 = t
+    let term: f32 = t
+    let i: i64 = 3
+    while i < 50 {
+        let fi: f32 = i
+        mut term = term * t2
+        mut sum = sum + term / fi
+        mut i = i + 2
+    }
+    mut r = 2.0 * sum
+}
+
 fn alang_exp(x: f32) (r: f32) {
     if x > 40.0 {
         mut r = 1000000000.0
@@ -274,17 +295,9 @@ let g_rope_cos: i64 = 0
 let g_rope_sin: i64 = 0
 
 fn compute_rope_table(half: i64, pos: i64, theta: f32) {
-    // Compute cos/sin table using iterative frequency computation
-    // freq[0] = 1.0, freq[i] = freq[i-1] * inv_step
-    // where inv_step = theta^(-1/half)
-    // We compute inv_step = exp(-ln(theta)/half)
-    // For theta=10000, half=128: inv_step ≈ exp(-0.072) ≈ 0.931
-    // For theta=1000000, half=128: inv_step ≈ exp(-0.108) ≈ 0.897
-    // Approximation: use 0.93 for theta=10000, 0.90 for theta=1000000
-    let inv_step: f32 = 0.93
-    if theta > 100000.0 {
-        mut inv_step = 0.90
-    }
+    // Exact: inv_step = theta^(-1/half) = exp(-ln(theta)/half)
+    let ln_theta: f32 = alang_log(theta)
+    let inv_step: f32 = alang_exp(0.0 - ln_theta / half)
     let freq: f32 = 1.0
     let i: i64 = 0
     while i < half {
