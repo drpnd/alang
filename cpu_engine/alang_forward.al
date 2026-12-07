@@ -816,14 +816,13 @@ fn forward_ple_layer(layer_idx: i64) {
     }
     matmul_transpose_b(g_ple_g, g_w_ple_proj_layer, g_ple_proj_out, 1, pd, h)
     rmsnorm(g_ple_proj_out, g_w_post_ple_ln, g_normed, h, g_rms_eps)
-    // Apply layer_scalar to normed PLE output before residual
+    add_residual_normed()
     let d: i64 = 0
     while d < h {
-                                let val: f32 = __mem_load_f32(g_normed + d * 4)
-        __mem_store_f32(g_normed + d * 4, val * g_layer_scalar)
+        let xd: f32 = __mem_load_f32(g_x + d * 4)
+        __mem_store_f32(g_x + d * 4, xd * g_layer_scalar)
         mut d = d + 1
     }
-    add_residual_normed()
 }
 
 // === Main forward pass ===
