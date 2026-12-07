@@ -2715,6 +2715,20 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         return 0;
     }
 
+    case IR_OPCODE_STORE_BF16: {
+        /* Truncate f64 to bf16 and store 4 bytes.
+         * Load address FIRST, then do truncation using X16. */
+        int addr_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 17);
+        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 16);
+        emit32(&ctx->tb, 0x9E670000U | ((val_reg & 31) << 5) | 8);       /* FMOV D8, X[val] */
+        emit32(&ctx->tb, 0x1E624000U | (8 << 5) | 8);                    /* FCVT S8, D8 */
+        emit32(&ctx->tb, 0x1E260000U | (8 << 5) | 16);                   /* FMOV W16, S8 */
+        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (31 << 10) | (16 << 5) | 16); /* LSR W16, W16, #16 */
+        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (15 << 10) | (16 << 5) | 16); /* LSL W16, W16, #16 */
+        emit32(&ctx->tb, 0xB9000000U | ((addr_reg & 31) << 5) | 16);     /* STR W16, [Xaddr] */
+        return 0;
+    }
+
     case IR_OPCODE_TRUNC_BF16: {
         /* Truncate f64 to bf16: zero lower 16 bits of f32 representation.
          * Uses D8/S8 and dst register. X16 for operand load.

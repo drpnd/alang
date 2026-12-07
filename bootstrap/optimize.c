@@ -109,7 +109,8 @@ has_side_effects(ir_opcode_t opc)
     case IR_OPCODE_SEND:
     case IR_OPCODE_SUSPEND:
     case IR_OPCODE_SYSCALL:
-    case IR_OPCODE_TRUNC_BF16:
+    case IR_OPCODE_STORE_BF16:
+        case IR_OPCODE_TRUNC_BF16:
     case IR_OPCODE_TRUNC_F32:
         return 1;
     default:
@@ -588,7 +589,8 @@ pass_copy_prop_block(ir_func_t *func, ir_block_t *blk)
         /* For TRUNC_BF16/TRUNC_F32: don't propagate operands at all
          * to prevent the optimizer from replacing the input with a
          * different value. */
-        if (inst->opcode == IR_OPCODE_TRUNC_BF16 ||
+        if (inst->opcode == IR_OPCODE_STORE_BF16 ||
+            inst->opcode == IR_OPCODE_TRUNC_BF16 ||
             inst->opcode == IR_OPCODE_TRUNC_F32) max_op = 0;
         for (int i = 0; i < max_op && i < IR_MAX_OPERANDS; i++) {
             if (inst->operands[i].type == IR_OPERAND_REG &&
