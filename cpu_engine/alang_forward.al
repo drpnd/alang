@@ -623,12 +623,16 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
                 let hd: i64 = get_head_dim(layer_idx)
                 let eps: f32 = g_rms_eps
                 let is_full: i64 = is_full_attention(layer_idx)
-                let rope_theta: f32 = 10000.0
-                let p_rot: f32 = 1.0
+                let rt_ptr: i64 = __malloc(8)
+                let pr_ptr: i64 = __malloc(8)
+    __mem_store_f32(rt_ptr, 10000.0)
+    __mem_store_f32(pr_ptr, 1.0)
     if is_full == 1 {
-        mut rope_theta = 1000000.0
-        mut p_rot = 0.25
+        __mem_store_f32(rt_ptr, 1000000.0)
+        __mem_store_f32(pr_ptr, 0.25)
     }
+    let rope_theta: f32 = __mem_load_f32(rt_ptr)
+    let p_rot: f32 = __mem_load_f32(pr_ptr)
     apply_rope(g_q_buf, nh, hd, pos, rope_theta, p_rot)
     apply_rope(g_k_buf, nkv, hd, pos, rope_theta, p_rot)
     let hh3: i64 = 0

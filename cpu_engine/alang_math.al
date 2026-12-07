@@ -274,13 +274,18 @@ fn rmsnorm(x_ptr: i64, w_ptr: i64, out_ptr: i64, n: i64, eps: f32) {
 
 // Softmax in-place
 fn softmax(x_ptr: i64, n: i64) {
-    let maxval: f32 = __mem_load_f32(x_ptr)
+    let maxval_ptr: i64 = __malloc(8)
+    __mem_store_f32(maxval_ptr, __mem_load_f32(x_ptr))
     let i: i64 = 1
     while i < n {
         let v1: f32 = __mem_load_f32(x_ptr + i * 4)
-        if v1 > maxval { mut maxval = v1 }
+        let cur_max: f32 = __mem_load_f32(maxval_ptr)
+        if v1 > cur_max {
+            __mem_store_f32(maxval_ptr, v1)
+        }
         mut i = i + 1
     }
+    let maxval: f32 = __mem_load_f32(maxval_ptr)
     let sum_ptr: i64 = __malloc(8)
     __mem_store_f32(sum_ptr, 0.0)
     mut i = 0
@@ -317,18 +322,21 @@ fn gelu(x_ptr: i64, out_ptr: i64, n: i64) {
 
 // Argmax
 fn argmax(x_ptr: i64, n: i64) (r: i64) {
-    let best: i64 = 0
-                let bestval: f32 = __mem_load_f32(x_ptr)
+    let best_ptr: i64 = __malloc(8)
+    let bestval_ptr: i64 = __malloc(8)
+    __mem_store(best_ptr, 0)
+    __mem_store_f32(bestval_ptr, __mem_load_f32(x_ptr))
     let i: i64 = 1
     while i < n {
-                                let val: f32 = __mem_load_f32(x_ptr + i * 4)
-        if val > bestval {
-            mut bestval = val
-            mut best = i
+        let val: f32 = __mem_load_f32(x_ptr + i * 4)
+        let cur_best: f32 = __mem_load_f32(bestval_ptr)
+        if val > cur_best {
+            __mem_store_f32(bestval_ptr, val)
+            __mem_store(best_ptr, i)
         }
         mut i = i + 1
     }
-    mut r = best
+    mut r = __mem_load(best_ptr)
 }
 
 // Apply RoPE (split-half)
