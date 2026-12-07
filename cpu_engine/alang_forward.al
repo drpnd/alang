@@ -78,6 +78,7 @@ let g_w_down: i64 = 0
 let g_w_ple_gate: i64 = 0
 let g_w_ple_proj_layer: i64 = 0
 let g_layer_scalar: f32 = 0.0
+let g_cur_inter_size: i64 = 0
 
 // === KV Cache: [nl][max_pos][nkv * max_hd] ===
 let g_kv_k: i64 = 0
@@ -211,6 +212,15 @@ fn st_load_weight(name: i64, dst: i64, count: i64) {
 }
 
 // === Get head_dim for a layer ===
+fn get_inter_size(layer_idx: i64) (r: i64) {
+    let first_kv_shared: i64 = g_num_layers - g_num_kv_shared
+    if layer_idx >= first_kv_shared {
+        mut r = g_inter_size * 2
+    } else {
+        mut r = g_inter_size
+    }
+}
+
 fn get_head_dim(layer_idx: i64) (r: i64) {
                 let is_full: i64 = layer_idx % g_layers_per_cycle
     mut is_full = g_layers_per_cycle - 1 - is_full
@@ -249,9 +259,7 @@ fn alloc_workspace() {
     mut g_v_buf = __malloc(nkv * mhd * 4)
     mut g_attn_out = __malloc(nh * mhd * 4)
     mut g_o_out = __malloc(h * 4)
-    mut g_mlp_gate = __malloc(inter * 4)
-    mut g_mlp_up = __malloc(inter * 4)
-    mut g_mlp_inter = __malloc(inter * 4)
+    // MLP buffers allocated in alloc_weights with double size
     mut g_mlp_out = __malloc(h * 4)
     mut g_ple_ctx = __malloc(nl * g_ple_dim * 4)
     mut g_ple_input = __malloc(nl * g_ple_dim * 4)
@@ -285,9 +293,12 @@ fn alloc_weights() {
     mut g_w_o_proj = __malloc(h * nh * mhd * 4)
     mut g_w_q_norm = __malloc(mhd * 4)
     mut g_w_k_norm = __malloc(mhd * 4)
-    mut g_w_gate = __malloc(inter * h * 4)
-    mut g_w_up = __malloc(inter * h * 4)
-    mut g_w_down = __malloc(h * inter * 4)
+    mut g_w_gate = __malloc(inter * h * 4 * 2)
+    mut g_w_up = __malloc(inter * h * 4 * 2)
+    mut g_mlp_gate = __malloc(inter * 4 * 2)
+    mut g_mlp_up = __malloc(inter * 4 * 2)
+    mut g_mlp_inter = __malloc(inter * 4 * 2)
+    mut g_w_down = __malloc(h * inter * 4 * 2)
     mut g_w_ple_gate = __malloc(pd * h * 4)
     mut g_w_ple_proj_layer = __malloc(h * pd * 4)
 }
@@ -492,9 +503,10 @@ fn alang_load_layer_weights(idx: i64) {
                 let nh: i64 = g_num_heads
                 let nkv: i64 = g_num_kv_heads
                 let hd: i64 = get_head_dim(idx)
-                let inter: i64 = g_inter_size
+                let inter: i64 = get_inter_size(idx)
                 let pd: i64 = g_ple_dim
     load_layer_scalar(idx)
+    mut g_cur_inter_size = get_inter_size(idx)
     // Norms
     load_w(idx, 7020090872954908265, 3345455921126073721, 127991760381303, 0, 0, g_w_input_ln, h)
     load_w(idx, 8391439068301586288, 7809081703673392741, 7886488417635498337, 32765890657613614, 0, g_w_post_attn_ln, h)
@@ -803,7 +815,7 @@ fn forward_attention(layer_idx: i64, pos: i64) {
 
 fn forward_mlp() {
                 let h: i64 = g_hidden
-                let inter: i64 = g_inter_size
+                let inter: i64 = g_cur_inter_size
 
     save_residual()
     rmsnorm(g_x, g_w_pre_ff_ln, g_normed, h, g_rms_eps)
