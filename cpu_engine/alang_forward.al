@@ -1015,20 +1015,9 @@ fn forward_ple_layer(layer_idx: i64) {
 // === Main forward pass ===
 // Truncate f32 to bf16 (zero lower 16 bits of f32 bit pattern)
 fn to_bf16_val(val: f32) (r: f32) {
-    let tmp1: f32 = __trunc_bf16(val)
-    let tmp2: f32 = __trunc_bf16(tmp1)
-    let tmp3: f32 = __trunc_bf16(tmp2)
-    let tmp4: f32 = __trunc_bf16(tmp3)
-    let tmp5: f32 = __trunc_bf16(tmp4)
-    let tmp6: f32 = __trunc_bf16(tmp5)
-    let tmp7: f32 = __trunc_bf16(tmp6)
-    let tmp8: f32 = __trunc_bf16(tmp7)
-    let tmp9: f32 = __trunc_bf16(tmp8)
-    let tmp10: f32 = __trunc_bf16(tmp9)
-    let tmp11: f32 = __trunc_bf16(tmp10)
-    let tmp12: f32 = __trunc_bf16(tmp11)
-    let tmp13: f32 = __trunc_bf16(tmp12)
-    mut r = __trunc_bf16(tmp13)
+    let dummy: i64 = __malloc(1)
+    __byte_store(dummy, 0, 0)
+    mut r = __trunc_bf16(val)
 }
 
 fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {

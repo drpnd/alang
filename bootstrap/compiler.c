@@ -2111,6 +2111,15 @@ _expr(dfir_compiler_t *c, expr_t *e)
             _emit(c, IR_OPCODE_CALL, &result, nargs + 1, ops);
             return result;
         }
+        /* __trunc_f32(val_f64) -> f64 — convert f64 to f32 and back (simulate f32) */
+        if (call->callee && strcmp(call->callee, "__trunc_f32") == 0) {
+            ir_reg_t val = _expr(c, call->exprs->head);
+            ir_reg_t result = _ssa(c, IR_REG_F64);
+            ir_operand_t ops[1];
+            ops[0] = _op_reg(val);
+            _emit(c, IR_OPCODE_TRUNC_F32, &result, 1, ops);
+            return result;
+        }
         /* __trunc_bf16(val_f64) -> f64 — truncate to bf16 in registers */
         if (call->callee && strcmp(call->callee, "__trunc_bf16") == 0) {
             ir_reg_t val = _expr(c, call->exprs->head);

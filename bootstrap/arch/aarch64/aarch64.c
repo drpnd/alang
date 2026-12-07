@@ -2703,6 +2703,18 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         return 0;
     }
 
+    case IR_OPCODE_TRUNC_F32: {
+        /* Convert f64 to f32 and back to f64 (simulate f32 precision).
+         * FMOV D8, X[val]; FCVT S8, D8; FCVT D8, S8; FMOV X[dst], D8 */
+        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
+        emit32(&ctx->tb, 0x9E670000U | ((val_reg & 31) << 5) | 8);  /* FMOV D8, X[val] */
+        emit32(&ctx->tb, 0x1E624000U | (8 << 5) | 8);               /* FCVT S8, D8 (f64->f32) */
+        emit32(&ctx->tb, 0x1E22C000U | (8 << 5) | 8);               /* FCVT D8, S8 (f32->f64) */
+        emit32(&ctx->tb, 0x9E660000U | (8 << 5) | (dst & 31));      /* FMOV X[dst], D8 */
+        if (rspill) spill_store(dst, rspill);
+        return 0;
+    }
+
     case IR_OPCODE_TRUNC_BF16: {
         /* Truncate f64 to bf16: zero lower 16 bits of f32 representation.
          * Uses only D8/S8 (FP scratch) and dst register. X16 for operand load.
