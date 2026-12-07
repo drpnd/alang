@@ -678,10 +678,13 @@ fn compute_qkv(layer_idx: i64, pos: i64) {
     save_residual()
     rmsnorm(g_x, g_w_input_ln, g_normed, h, eps)
     matmul_transpose_b(g_normed, g_w_q_proj, g_q_buf, 1, h, nh * hd)
-    let hh: i64 = 0
-    while hh < nh {
+    let hh_ptr: i64 = __malloc(8)
+    __mem_store(hh_ptr, 0)
+    while __mem_load(hh_ptr) < nh {
+        let hh: i64 = __mem_load(hh_ptr)
         rmsnorm(g_q_buf + hh * hd * 4, g_w_q_norm, g_q_buf + hh * hd * 4, hd, eps)
-        mut hh = hh + 1
+        let p: i64 = __mem_load(hh_ptr)
+        __mem_store(hh_ptr, p + 1)
     }
     if is_kv_shared(layer_idx) == 0 {
         matmul_transpose_b(g_normed, g_w_k_proj, g_k_buf, 1, h, nkv * hd)
@@ -698,11 +701,14 @@ fn compute_qkv(layer_idx: i64, pos: i64) {
         let kv_elem: i64 = nkv * src_hd
         let cache_stride: i64 = nkv * g_max_head_dim * 4
         let cache_off: i64 = src_layer * g_max_pos * cache_stride + pos * cache_stride
-        let ci: i64 = 0
-        while ci < kv_elem {
+        let ci_ptr: i64 = __malloc(8)
+        __mem_store(ci_ptr, 0)
+        while __mem_load(ci_ptr) < kv_elem {
+            let ci: i64 = __mem_load(ci_ptr)
             __mem_store_f32(g_k_buf + ci * 4, __mem_load_f32(g_kv_k + cache_off + ci * 4))
             __mem_store_f32(g_v_buf + ci * 4, __mem_load_f32(g_kv_v + cache_off + ci * 4))
-            mut ci = ci + 1
+            let pc: i64 = __mem_load(ci_ptr)
+            __mem_store(ci_ptr, pc + 1)
         }
     }
 }
@@ -729,36 +735,48 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
     let p_rot: f32 = __mem_load_f32(pr_ptr)
     apply_rope(g_q_buf, nh, hd, pos, rope_theta, p_rot)
     apply_rope(g_k_buf, nkv, hd, pos, rope_theta, p_rot)
-    let hh3: i64 = 0
-    while hh3 < nkv {
+    let hh3_ptr: i64 = __malloc(8)
+    __mem_store(hh3_ptr, 0)
+    while __mem_load(hh3_ptr) < nkv {
+        let hh3: i64 = __mem_load(hh3_ptr)
         let base: i64 = g_v_buf + hh3 * hd * 4
         let ms_ptr: i64 = __malloc(8)
         __mem_store_f32(ms_ptr, 0.0)
-        let di: i64 = 0
-        while di < hd {
+        let di_ptr: i64 = __malloc(8)
+        __mem_store(di_ptr, 0)
+        while __mem_load(di_ptr) < hd {
+            let di: i64 = __mem_load(di_ptr)
             let v1: f32 = __mem_load_f32(base + di * 4)
             let prev_ms: f32 = __mem_load_f32(ms_ptr)
             __mem_store_f32(ms_ptr, prev_ms + v1 * v1)
-            mut di = di + 1
+            let pd: i64 = __mem_load(di_ptr)
+            __mem_store(di_ptr, pd + 1)
         }
         let ms: f32 = __mem_load_f32(ms_ptr)
         let ms_avg: f32 = ms / hd
         let scale: f32 = 1.0 / alang_sqrt(ms_avg + eps)
-        let di2: i64 = 0
-        while di2 < hd {
-                                                let v2: f32 = __mem_load_f32(base + di2 * 4)
+        let di2_ptr: i64 = __malloc(8)
+        __mem_store(di2_ptr, 0)
+        while __mem_load(di2_ptr) < hd {
+            let di2: i64 = __mem_load(di2_ptr)
+            let v2: f32 = __mem_load_f32(base + di2 * 4)
             __mem_store_f32(base + di2 * 4, v2 * scale)
-            mut di2 = di2 + 1
+            let pd2: i64 = __mem_load(di2_ptr)
+            __mem_store(di2_ptr, pd2 + 1)
         }
-        mut hh3 = hh3 + 1
+        let ph3: i64 = __mem_load(hh3_ptr)
+        __mem_store(hh3_ptr, ph3 + 1)
     }
 }
 
 fn copy_f32(src: i64, dst: i64, count: i64) {
-    let i: i64 = 0
-    while i < count {
+    let i_ptr: i64 = __malloc(8)
+    __mem_store(i_ptr, 0)
+    while __mem_load(i_ptr) < count {
+        let i: i64 = __mem_load(i_ptr)
         __mem_store_f32(dst + i * 4, __mem_load_f32(src + i * 4))
-        mut i = i + 1
+        let p: i64 = __mem_load(i_ptr)
+        __mem_store(i_ptr, p + 1)
     }
 }
 
@@ -802,22 +820,31 @@ fn gqa_expand(layer_idx: i64, pos: i64) {
                 let hd: i64 = get_head_dim(layer_idx)
                 let kv_len: i64 = pos + 1
                 let n_rep: i64 = nh / nkv
-    let p3: i64 = 0
-    while p3 < kv_len {
-        let hh4: i64 = 0
-        while hh4 < nh {
-                                                let src_h: i64 = hh4 / n_rep
-                                                let src2: i64 = (p3 * nkv + src_h) * hd * 4
-                                                let dst2: i64 = (p3 * nh + hh4) * hd * 4
-            let di3: i64 = 0
-            while di3 < hd {
+    let p3_ptr: i64 = __malloc(8)
+    __mem_store(p3_ptr, 0)
+    while __mem_load(p3_ptr) < kv_len {
+        let p3: i64 = __mem_load(p3_ptr)
+        let hh4_ptr: i64 = __malloc(8)
+        __mem_store(hh4_ptr, 0)
+        while __mem_load(hh4_ptr) < nh {
+            let hh4: i64 = __mem_load(hh4_ptr)
+            let src_h: i64 = hh4 / n_rep
+            let src2: i64 = (p3 * nkv + src_h) * hd * 4
+            let dst2: i64 = (p3 * nh + hh4) * hd * 4
+            let di3_ptr: i64 = __malloc(8)
+            __mem_store(di3_ptr, 0)
+            while __mem_load(di3_ptr) < hd {
+                let di3: i64 = __mem_load(di3_ptr)
                 __mem_store_f32(g_k_exp + dst2 + di3 * 4, __mem_load_f32(g_k_all + src2 + di3 * 4))
                 __mem_store_f32(g_v_exp + dst2 + di3 * 4, __mem_load_f32(g_v_all + src2 + di3 * 4))
-                mut di3 = di3 + 1
+                let pd3: i64 = __mem_load(di3_ptr)
+                __mem_store(di3_ptr, pd3 + 1)
             }
-            mut hh4 = hh4 + 1
+            let ph4: i64 = __mem_load(hh4_ptr)
+            __mem_store(hh4_ptr, ph4 + 1)
         }
-        mut p3 = p3 + 1
+        let pp3: i64 = __mem_load(p3_ptr)
+        __mem_store(p3_ptr, pp3 + 1)
     }
 }
 
@@ -825,24 +852,33 @@ fn compute_attn_scores(layer_idx: i64, pos: i64) {
                 let nh: i64 = g_num_heads
                 let hd: i64 = get_head_dim(layer_idx)
                 let kv_len: i64 = pos + 1
-    let hh5: i64 = 0
-    while hh5 < nh {
-        let p4: i64 = 0
-        while p4 < kv_len {
+    let hh5_ptr: i64 = __malloc(8)
+    __mem_store(hh5_ptr, 0)
+    while __mem_load(hh5_ptr) < nh {
+        let hh5: i64 = __mem_load(hh5_ptr)
+        let p4_ptr: i64 = __malloc(8)
+        __mem_store(p4_ptr, 0)
+        while __mem_load(p4_ptr) < kv_len {
+            let p4: i64 = __mem_load(p4_ptr)
             let score_off: i64 = hh5 * kv_len * 4 + p4 * 4
             __mem_store_f32(g_scores + score_off, 0.0)
-            let di4: i64 = 0
-            while di4 < hd {
+            let di4_ptr: i64 = __malloc(8)
+            __mem_store(di4_ptr, 0)
+            while __mem_load(di4_ptr) < hd {
+                let di4: i64 = __mem_load(di4_ptr)
                 let q_val: f32 = __mem_load_f32(g_q_buf + hh5 * hd * 4 + di4 * 4)
                 let k_val: f32 = __mem_load_f32(g_k_exp + (p4 * nh + hh5) * hd * 4 + di4 * 4)
                 let prev_s: f32 = __mem_load_f32(g_scores + score_off)
                 __mem_store_f32(g_scores + score_off, prev_s + q_val * k_val)
-                mut di4 = di4 + 1
+                let pd4: i64 = __mem_load(di4_ptr)
+                __mem_store(di4_ptr, pd4 + 1)
             }
-            mut p4 = p4 + 1
+            let pp4: i64 = __mem_load(p4_ptr)
+            __mem_store(p4_ptr, pp4 + 1)
         }
         softmax(g_scores + hh5 * kv_len * 4, kv_len)
-        mut hh5 = hh5 + 1
+        let ph5: i64 = __mem_load(hh5_ptr)
+        __mem_store(hh5_ptr, ph5 + 1)
     }
 }
 
@@ -852,23 +888,32 @@ fn compute_attn_output(layer_idx: i64, pos: i64) {
                 let h: i64 = g_hidden
                 let eps: f32 = g_rms_eps
                 let kv_len: i64 = pos + 1
-    let hh6: i64 = 0
-    while hh6 < nh {
-        let di5: i64 = 0
-        while di5 < hd {
+    let hh6_ptr: i64 = __malloc(8)
+    __mem_store(hh6_ptr, 0)
+    while __mem_load(hh6_ptr) < nh {
+        let hh6: i64 = __mem_load(hh6_ptr)
+        let di5_ptr: i64 = __malloc(8)
+        __mem_store(di5_ptr, 0)
+        while __mem_load(di5_ptr) < hd {
+            let di5: i64 = __mem_load(di5_ptr)
             let out_off: i64 = hh6 * hd * 4 + di5 * 4
             __mem_store_f32(g_attn_out + out_off, 0.0)
-            let p5: i64 = 0
-            while p5 < kv_len {
+            let p5_ptr: i64 = __malloc(8)
+            __mem_store(p5_ptr, 0)
+            while __mem_load(p5_ptr) < kv_len {
+                let p5: i64 = __mem_load(p5_ptr)
                 let s_val: f32 = __mem_load_f32(g_scores + hh6 * kv_len * 4 + p5 * 4)
                 let v_val: f32 = __mem_load_f32(g_v_exp + (p5 * nh + hh6) * hd * 4 + di5 * 4)
                 let prev_o: f32 = __mem_load_f32(g_attn_out + out_off)
                 __mem_store_f32(g_attn_out + out_off, prev_o + s_val * v_val)
-                mut p5 = p5 + 1
+                let pp5: i64 = __mem_load(p5_ptr)
+                __mem_store(p5_ptr, pp5 + 1)
             }
-            mut di5 = di5 + 1
+            let pd5: i64 = __mem_load(di5_ptr)
+            __mem_store(di5_ptr, pd5 + 1)
         }
-        mut hh6 = hh6 + 1
+        let ph6: i64 = __mem_load(hh6_ptr)
+        __mem_store(hh6_ptr, ph6 + 1)
     }
     matmul_transpose_b(g_attn_out, g_w_o_proj, g_o_out, 1, nh * hd, h)
     rmsnorm(g_o_out, g_w_post_attn_ln, g_normed, h, eps)
