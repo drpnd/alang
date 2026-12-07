@@ -212,6 +212,38 @@ fn st_load_weight(name: i64, dst: i64, count: i64) {
 }
 
 // === Get head_dim for a layer ===
+fn is_kv_shared(layer_idx: i64) (r: i64) {
+    let first_kv_shared: i64 = g_num_layers - g_num_kv_shared
+    if layer_idx >= first_kv_shared {
+        mut r = 1
+    } else {
+        mut r = 0
+    }
+}
+
+fn get_kv_source_layer(layer_idx: i64) (r: i64) {
+    // For KV-shared layers, return the last non-shared layer of the same type
+    // Sliding layers: last non-shared sliding = first_kv_shared - 1 (if sliding) or first_kv_shared - 2
+    // Full attention: last non-shared full = first_kv_shared - 1 (if full) or first_kv_shared - 6
+    let first_kv_shared: i64 = g_num_layers - g_num_kv_shared
+    let is_full: i64 = is_full_attention(layer_idx)
+    // Check if layer (first_kv_shared - 1) is the same type
+    let last_non_shared: i64 = first_kv_shared - 1
+    let last_is_full: i64 = is_full_attention(last_non_shared)
+    if is_full == last_is_full {
+        mut r = last_non_shared
+    } else {
+        // Need to find the last non-shared layer of the matching type
+        // For E2B: layers_per_cycle=5, full at indices 4,9,14,...
+        // Last non-shared full = 14, last non-shared sliding = 13
+        if is_full == 1 {
+            mut r = last_non_shared - 1  // Should be the previous full attention layer
+        } else {
+            mut r = last_non_shared  // The last non-shared is sliding
+        }
+    }
+}
+
 fn get_inter_size(layer_idx: i64) (r: i64) {
     let first_kv_shared: i64 = g_num_layers - g_num_kv_shared
     if layer_idx >= first_kv_shared {
@@ -516,11 +548,13 @@ fn alang_load_layer_weights(idx: i64) {
 
     // Attention
     load_w(idx, 8391439068066243955, 7669474517398400622, 32765890657613614, 0, 0, g_w_q_proj, nh * hd * h)
-    load_w(idx, 8391439068066243955, 7669474517398007406, 32765890657613614, 0, 0, g_w_k_proj, nkv * hd * h)
-    load_w(idx, 8391439068066243955, 7669474517398728302, 32765890657613614, 0, 0, g_w_v_proj, nkv * hd * h)
+    if is_kv_shared(idx) == 0 {
+        load_w(idx, 8391439068066243955, 7669474517398007406, 32765890657613614, 0, 0, g_w_k_proj, nkv * hd * h)
+        load_w(idx, 8391439068066243955, 7669474517398728302, 32765890657613614, 0, 0, g_w_v_proj, nkv * hd * h)
+        load_w(idx, 8391439068066243955, 7886488417317105262, 32765890657613614, 0, 0, g_w_k_norm, hd)
+    }
     load_w(idx, 8391439068066243955, 7669474517398269550, 32765890657613614, 0, 0, g_w_o_proj, h * nh * hd)
     load_w(idx, 8391439068066243955, 7886488417317498478, 32765890657613614, 0, 0, g_w_q_norm, hd)
-    load_w(idx, 8391439068066243955, 7886488417317105262, 32765890657613614, 0, 0, g_w_k_norm, hd)
 
     // MLP
     load_w(idx, 7310575190917803117, 7311363554730471519, 1952999273, 0, 0, g_w_gate, inter * h)
@@ -632,16 +666,34 @@ fn compute_qkv(layer_idx: i64) {
         rmsnorm(g_q_buf + hh * hd * 4, g_w_q_norm, g_q_buf + hh * hd * 4, hd, eps)
         mut hh = hh + 1
     }
-    matmul_transpose_b(g_normed, g_w_k_proj, g_k_buf, 1, h, nkv * hd)
-    matmul_transpose_b(g_normed, g_w_v_proj, g_v_buf, 1, h, nkv * hd)
-    let hh2: i64 = 0
-    while hh2 < nkv {
-        rmsnorm(g_k_buf + hh2 * hd * 4, g_w_k_norm, g_k_buf + hh2 * hd * 4, hd, eps)
-        mut hh2 = hh2 + 1
+    if is_kv_shared(layer_idx) == 0 {
+        matmul_transpose_b(g_normed, g_w_k_proj, g_k_buf, 1, h, nkv * hd)
+        matmul_transpose_b(g_normed, g_w_v_proj, g_v_buf, 1, h, nkv * hd)
+        let hh2: i64 = 0
+        while hh2 < nkv {
+            rmsnorm(g_k_buf + hh2 * hd * 4, g_w_k_norm, g_k_buf + hh2 * hd * 4, hd, eps)
+            mut hh2 = hh2 + 1
+        }
+    } else {
+        // KV-shared layer: copy K/V from source layer's cache
+        let src_layer: i64 = get_kv_source_layer(layer_idx)
+        let src_hd: i64 = get_head_dim(src_layer)
+        let kv_elem: i64 = nkv * src_hd
+        let cache_off: i64 = src_layer * g_max_pos * kv_elem * 4 + 0 * kv_elem * 4
+        let ci: i64 = 0
+        while ci < kv_elem {
+            __mem_store_f32(g_k_buf + ci * 4, __mem_load_f32(g_kv_k + cache_off + ci * 4))
+            __mem_store_f32(g_v_buf + ci * 4, __mem_load_f32(g_kv_v + cache_off + ci * 4))
+            mut ci = ci + 1
+        }
     }
 }
 
 fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
+    if is_kv_shared(layer_idx) == 1 {
+        // KV-shared: K/V already have RoPE and V-norm from source layer
+        return
+    }
                 let nh: i64 = g_num_heads
                 let nkv: i64 = g_num_kv_heads
                 let hd: i64 = get_head_dim(layer_idx)
