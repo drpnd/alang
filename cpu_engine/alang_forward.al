@@ -595,20 +595,26 @@ fn forward_ple(token_id: i64) {
             __mem_store(ple_total_ptr, prev3 + n)
         }
     }
-    let i: i64 = 0
-    while i < nl * pd {
-                                let val: f32 = __mem_load_bf16(buf + i * 2)
+    let ple_i_ptr: i64 = __malloc(8)
+    __mem_store(ple_i_ptr, 0)
+    while __mem_load(ple_i_ptr) < nl * pd {
+        let i: i64 = __mem_load(ple_i_ptr)
+        let val: f32 = __mem_load_bf16(buf + i * 2)
         __mem_store_f32(g_ple_tok + i * 4, val * g_ple_embed_scale)
-        mut i = i + 1
+        let pp: i64 = __mem_load(ple_i_ptr)
+        __mem_store(ple_i_ptr, pp + 1)
     }
 
     // ple_ctx = (x @ ple_proj^T) * scale
     matmul_transpose_b(g_x, g_ple_proj, g_ple_ctx, 1, h, nl * pd)
-    let i2: i64 = 0
-    while i2 < nl * pd {
-                                let val: f32 = __mem_load_f32(g_ple_ctx + i2 * 4)
+    let i2_ptr: i64 = __malloc(8)
+    __mem_store(i2_ptr, 0)
+    while __mem_load(i2_ptr) < nl * pd {
+        let i2: i64 = __mem_load(i2_ptr)
+        let val: f32 = __mem_load_f32(g_ple_ctx + i2 * 4)
         __mem_store_f32(g_ple_ctx + i2 * 4, val * g_ple_proj_scale)
-        mut i2 = i2 + 1
+        let p2: i64 = __mem_load(i2_ptr)
+        __mem_store(i2_ptr, p2 + 1)
     }
 
     // rmsnorm ple_ctx per layer
@@ -619,12 +625,15 @@ fn forward_ple(token_id: i64) {
     }
 
     // ple_input = (ple_ctx + ple_tok) * input_scale
-    let i3: i64 = 0
-    while i3 < nl * pd {
-                                let ctx: f32 = __mem_load_f32(g_ple_ctx + i3 * 4)
-                                let tok: f32 = __mem_load_f32(g_ple_tok + i3 * 4)
+    let i3_ptr: i64 = __malloc(8)
+    __mem_store(i3_ptr, 0)
+    while __mem_load(i3_ptr) < nl * pd {
+        let i3: i64 = __mem_load(i3_ptr)
+        let ctx: f32 = __mem_load_f32(g_ple_ctx + i3 * 4)
+        let tok: f32 = __mem_load_f32(g_ple_tok + i3 * 4)
         __mem_store_f32(g_ple_input + i3 * 4, (ctx + tok) * g_ple_input_scale)
-        mut i3 = i3 + 1
+        let p3: i64 = __mem_load(i3_ptr)
+        __mem_store(i3_ptr, p3 + 1)
     }
 }
 
@@ -658,7 +667,7 @@ fn add_residual_normed() {
 }
 
 // === Attention for one layer ===
-fn compute_qkv(layer_idx: i64) {
+fn compute_qkv(layer_idx: i64, pos: i64) {
                 let h: i64 = g_hidden
                 let nh: i64 = g_num_heads
                 let nkv: i64 = g_num_kv_heads
@@ -685,7 +694,8 @@ fn compute_qkv(layer_idx: i64) {
         let src_layer: i64 = get_kv_source_layer(layer_idx)
         let src_hd: i64 = get_head_dim(src_layer)
         let kv_elem: i64 = nkv * src_hd
-        let cache_off: i64 = src_layer * g_max_pos * kv_elem * 4 + 0 * kv_elem * 4
+        let cache_stride: i64 = nkv * g_max_head_dim * 4
+        let cache_off: i64 = src_layer * g_max_pos * cache_stride + pos * cache_stride
         let ci: i64 = 0
         while ci < kv_elem {
             __mem_store_f32(g_k_buf + ci * 4, __mem_load_f32(g_kv_k + cache_off + ci * 4))
@@ -754,7 +764,8 @@ fn store_kv_to_cache(layer_idx: i64, pos: i64) {
                 let nkv: i64 = g_num_kv_heads
                 let hd: i64 = get_head_dim(layer_idx)
                 let kv_elem: i64 = nkv * hd
-                let cache_off: i64 = layer_idx * g_max_pos * kv_elem * 4 + pos * kv_elem * 4
+                let cache_stride: i64 = nkv * g_max_head_dim * 4
+                let cache_off: i64 = layer_idx * g_max_pos * cache_stride + pos * cache_stride
     copy_f32(g_k_buf, g_kv_k + cache_off, kv_elem)
     copy_f32(g_v_buf, g_kv_v + cache_off, kv_elem)
 }
@@ -863,7 +874,7 @@ fn compute_attn_output(layer_idx: i64, pos: i64) {
 }
 
 fn forward_attention(layer_idx: i64, pos: i64) {
-    compute_qkv(layer_idx)
+    compute_qkv(layer_idx, pos)
     apply_rope_and_vnorm(layer_idx, pos)
     store_kv_cache(layer_idx, pos)
     gqa_expand(layer_idx, pos)
