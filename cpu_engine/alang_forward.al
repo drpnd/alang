@@ -641,8 +641,8 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
             mut ms = ms + v1 * v1
             mut di = di + 1
         }
-        mut ms = ms / hd
-                                let scale: f32 = 1.0 / alang_sqrt(ms + eps)
+        let ms_avg: f32 = ms / hd
+        let scale: f32 = 1.0 / alang_sqrt(ms_avg + eps)
         let di2: i64 = 0
         while di2 < hd {
                                                 let v2: f32 = __mem_load_f32(base + di2 * 4)

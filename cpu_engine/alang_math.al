@@ -236,8 +236,8 @@ fn rmsnorm(x_ptr: i64, w_ptr: i64, out_ptr: i64, n: i64, eps: f32) {
         mut ms = ms + v1 * v1
         mut i = i + 1
     }
-    mut ms = ms / n
-    let scale: f32 = 1.0 / alang_sqrt(ms + eps)
+    let ms_avg: f32 = ms / n
+    let scale: f32 = 1.0 / alang_sqrt(ms_avg + eps)
     mut i = 0
     while i < n {
         let v2: f32 = __mem_load_f32(x_ptr + i * 4)
