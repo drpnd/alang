@@ -579,6 +579,27 @@ fn load_layer_scalar(idx: i64) {
     mut g_layer_scalar = st_load_scalar(sn)
 }
 
+fn scale_ple_ctx(count: i64) {
+    let i_ptr: i64 = __malloc(8)
+    __mem_store(i_ptr, 0)
+    let h: i64 = g_hidden
+    while __mem_load(i_ptr) < count {
+        let i: i64 = __mem_load(i_ptr)
+        let val: f32 = __mem_load_f32(g_ple_ctx + i * 4)
+        let h_f: f32 = h
+        let scale: f32 = 1.0 / alang_sqrt(h_f)
+        let scaled: f32 = val * scale
+        let bbuf: i64 = __malloc(4)
+        __mem_store_f32(bbuf, scaled)
+        __byte_store(bbuf, 0, 0)
+        __byte_store(bbuf, 1, 0)
+        let truncated: f32 = __mem_load_f32(bbuf)
+        __mem_store_f32(g_ple_ctx + i * 4, truncated)
+        let p: i64 = __mem_load(i_ptr)
+        __mem_store(i_ptr, p + 1)
+    }
+}
+
 fn forward_ple(token_id: i64) {
                 let h: i64 = g_hidden
                 let nl: i64 = g_num_layers
@@ -614,16 +635,7 @@ fn forward_ple(token_id: i64) {
     // ple_ctx = (x @ ple_proj^T) * scale
     matmul_transpose_b(g_x, g_ple_proj, g_ple_ctx, 1, h, nl * pd)
     mut g_dbg_ple_ctx = __mem_load_f32(g_ple_ctx)
-    let i2_ptr: i64 = __malloc(8)
-    __mem_store(i2_ptr, 0)
-    while __mem_load(i2_ptr) < nl * pd {
-        let i2: i64 = __mem_load(i2_ptr)
-        let val: f32 = __mem_load_f32(g_ple_ctx + i2 * 4)
-        let scaled_ctx: f32 = val * g_ple_proj_scale
-        __mem_store_f32(g_ple_ctx + i2 * 4, to_bf16_val(scaled_ctx))
-        let p2: i64 = __mem_load(i2_ptr)
-        __mem_store(i2_ptr, p2 + 1)
-    }
+    scale_ple_ctx(nl * pd)
 
     // rmsnorm ple_ctx per layer
     let li_ptr: i64 = __malloc(8)
@@ -1022,6 +1034,8 @@ fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
     while __mem_load(i_ptr) < count {
         let i: i64 = __mem_load(i_ptr)
         let val: f32 = __mem_load_bf16(buf + i * 2)
+        let h_f: f32 = h
+        let scale: f32 = 1.0 / alang_sqrt(h_f)
         let scaled: f32 = val * scale
         __mem_store_f32(dst + i * 4, to_bf16_val(scaled))
         let p: i64 = __mem_load(i_ptr)
