@@ -58,17 +58,21 @@ fn st_open(path: i64, out_data_offset: i64) (r: i64) {
     // Allocate and read header
     let header: i64 = 0
     mut header = __malloc(hlen + 1)
-    let total: i64 = 0
-    while total < hlen {
-        let n: i64 = 0
-        mut n = sys_read(fd, header + total, hlen - total)
+    let total_ptr2: i64 = __malloc(8)
+    __mem_store(total_ptr2, 0)
+    while __mem_load(total_ptr2) < hlen {
+        let cur_total2: i64 = __mem_load(total_ptr2)
+        let n: i64 = sys_read(fd, header + cur_total2, hlen - cur_total2)
         if n <= 0 {
-            // Error reading
+            __mem_store(total_ptr2, hlen)
         }
-        mut total = total + n
+        else {
+            let prev2: i64 = __mem_load(total_ptr2)
+            __mem_store(total_ptr2, prev2 + n)
+        }
     }
     // Null-terminate
-    __byte_store(header, total, 0)
+    __byte_store(header, hlen, 0)
     // Store data_offset
     __mem_store(out_data_offset, 8 + hlen)
     // Store file pointer in out_data_offset + 8
@@ -203,14 +207,18 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
 // dst: destination buffer (f32 array, count * 4 bytes)
 fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
     sys_lseek(fd, offset, 0)
-    let buf: i64 = 0
-    mut buf = __malloc(count * 2)
-    let total: i64 = 0
+    let buf: i64 = __malloc(count * 2)
+    let total_ptr: i64 = __malloc(8)
+    __mem_store(total_ptr, 0)
     let target: i64 = count * 2
-    while total < target {
-        let n: i64 = sys_read(fd, buf + total, target - total)
-        if n <= 0 { mut total = target }
-        mut total = total + n
+    while __mem_load(total_ptr) < target {
+        let cur_total: i64 = __mem_load(total_ptr)
+        let n: i64 = sys_read(fd, buf + cur_total, target - cur_total)
+        if n <= 0 { __mem_store(total_ptr, target) }
+        else {
+            let prev: i64 = __mem_load(total_ptr)
+            __mem_store(total_ptr, prev + n)
+        }
     }
     convert_bf16_to_f32(buf, dst, count)
 }
@@ -237,12 +245,17 @@ fn st_load_bf16_row(fd: i64, offset: i64, row_idx: i64, row_size: i64, dst: i64)
     sys_lseek(fd, ro, 0)
     let buf: i64 = 0
     mut buf = __malloc(row_size * 2)
-    let total: i64 = 0
+    let row_total_ptr: i64 = __malloc(8)
+    __mem_store(row_total_ptr, 0)
     let target: i64 = row_size * 2
-    while total < target {
-        let n: i64 = sys_read(fd, buf + total, target - total)
-        if n <= 0 { mut total = target }
-        mut total = total + n
+    while __mem_load(row_total_ptr) < target {
+        let cur_total4: i64 = __mem_load(row_total_ptr)
+        let n: i64 = sys_read(fd, buf + cur_total4, target - cur_total4)
+        if n <= 0 { __mem_store(row_total_ptr, target) }
+        else {
+            let prev4: i64 = __mem_load(row_total_ptr)
+            __mem_store(row_total_ptr, prev4 + n)
+        }
     }
     convert_bf16_to_f32(buf, dst, row_size)
 }

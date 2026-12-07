@@ -530,12 +530,17 @@ fn forward_ple(token_id: i64) {
                 let row_offset: i64 = g_ple_offset + token_id * nl * pd * 2
     sys_lseek(g_st_fp, row_offset, 0)
                 let buf: i64 = __malloc(nl * pd * 2)
-    let total: i64 = 0
-                let target: i64 = nl * pd * 2
-    while total < target {
-                                let n: i64 = sys_read(g_st_fp, buf + total, target - total)
-        if n <= 0 { mut total = target }
-        mut total = total + n
+    let ple_total_ptr: i64 = __malloc(8)
+    __mem_store(ple_total_ptr, 0)
+    let ple_target: i64 = nl * pd * 2
+    while __mem_load(ple_total_ptr) < ple_target {
+        let cur_total3: i64 = __mem_load(ple_total_ptr)
+        let n: i64 = sys_read(g_st_fp, buf + cur_total3, ple_target - cur_total3)
+        if n <= 0 { __mem_store(ple_total_ptr, ple_target) }
+        else {
+            let prev3: i64 = __mem_load(ple_total_ptr)
+            __mem_store(ple_total_ptr, prev3 + n)
+        }
     }
     let i: i64 = 0
     while i < nl * pd {
