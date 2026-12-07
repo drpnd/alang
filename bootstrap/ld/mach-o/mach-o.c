@@ -363,6 +363,7 @@ _export(FILE *fp, arch_code_t *code)
             relocinfo[i].r_type = ARM64_RELOC_PAGE21;
             break;
         case ARCH_REL_AARCH64_PAGEOFF12:
+        case ARCH_REL_AARCH64_LDST64_OFF12:
             relocinfo[i].r_pcrel = 0;
             relocinfo[i].r_length = 2;
             relocinfo[i].r_type = ARM64_RELOC_PAGEOFF12;

@@ -380,6 +380,7 @@ enum {
     R_AARCH64_CALL26 = 283,
     R_AARCH64_ADR_PREL_PG_HI21 = 275,
     R_AARCH64_ADD_ABS_LO12_NC = 277,
+    R_AARCH64_LDST64_ABS_LO12_NC = 286,
     R_X86_64_GOTOFF64 = 25,
     R_X86_64_GOTPC32 = 26,
     R_X86_64_SIZE32 = 32,
@@ -754,6 +755,7 @@ _export(FILE *fp, arch_code_t *code)
             case ARCH_REL_BRANCH: r_type = R_AARCH64_CALL26; break;
             case ARCH_REL_AARCH64_PAGE21: r_type = R_AARCH64_ADR_PREL_PG_HI21; break;
             case ARCH_REL_AARCH64_PAGEOFF12: r_type = R_AARCH64_ADD_ABS_LO12_NC; break;
+            case ARCH_REL_AARCH64_LDST64_OFF12: r_type = R_AARCH64_LDST64_ABS_LO12_NC; break;
             default: r_type = R_AARCH64_ABS64; break;
             }
         } else {

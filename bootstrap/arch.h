@@ -53,6 +53,7 @@ typedef enum {
     ARCH_REL_BRANCH,
     ARCH_REL_AARCH64_PAGE21,
     ARCH_REL_AARCH64_PAGEOFF12,
+    ARCH_REL_AARCH64_LDST64_OFF12,
 } arch_rel_type_t;
 
 /*

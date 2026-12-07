@@ -2560,7 +2560,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 size_t ldr_off = ctx->tb.size;
                 uint32_t ldr = (0xF9U << 24) | (1U << 22) | ((16 & 31) << 5) | (dst & 31);
                 emit32(&ctx->tb, ldr);
-                add_rel(ctx->code, ARCH_REL_AARCH64_PAGEOFF12, ldr_off, si);
+                add_rel(ctx->code, ARCH_REL_AARCH64_LDST64_OFF12, ldr_off, si);
                 if (rspill) spill_store(dst, rspill);
                 return 0;
             } else {
@@ -2606,7 +2606,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 size_t str_off = ctx->tb.size;
                 uint32_t str_insn = (0xF9U << 24) | ((16 & 31) << 5) | (val_reg & 31);
                 emit32(&ctx->tb, str_insn);
-                add_rel(ctx->code, ARCH_REL_AARCH64_PAGEOFF12, str_off, si);
+                add_rel(ctx->code, ARCH_REL_AARCH64_LDST64_OFF12, str_off, si);
                 break;
             } else {
                 addr_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
