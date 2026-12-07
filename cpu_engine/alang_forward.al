@@ -630,24 +630,30 @@ fn forward_ple(token_id: i64) {
 
 // === Copy residual ===
 fn save_residual() {
-                let h: i64 = g_hidden
-    let d: i64 = 0
-    while d < h {
-                                let val: f32 = __mem_load_f32(g_x + d * 4)
+    let h: i64 = g_hidden
+    let d_ptr: i64 = __malloc(8)
+    __mem_store(d_ptr, 0)
+    while __mem_load(d_ptr) < h {
+        let d: i64 = __mem_load(d_ptr)
+        let val: f32 = __mem_load_f32(g_x + d * 4)
         __mem_store_f32(g_residual + d * 4, val)
-        mut d = d + 1
+        let p: i64 = __mem_load(d_ptr)
+        __mem_store(d_ptr, p + 1)
     }
 }
 
 // === Add residual + normed to x ===
 fn add_residual_normed() {
-                let h: i64 = g_hidden
-    let d: i64 = 0
-    while d < h {
-                                let rv: f32 = __mem_load_f32(g_residual + d * 4)
-                                let nv: f32 = __mem_load_f32(g_normed + d * 4)
+    let h: i64 = g_hidden
+    let d_ptr: i64 = __malloc(8)
+    __mem_store(d_ptr, 0)
+    while __mem_load(d_ptr) < h {
+        let d: i64 = __mem_load(d_ptr)
+        let rv: f32 = __mem_load_f32(g_residual + d * 4)
+        let nv: f32 = __mem_load_f32(g_normed + d * 4)
         __mem_store_f32(g_x + d * 4, rv + nv)
-        mut d = d + 1
+        let p: i64 = __mem_load(d_ptr)
+        __mem_store(d_ptr, p + 1)
     }
 }
 
@@ -874,12 +880,15 @@ fn forward_mlp() {
     matmul_transpose_b(g_normed, g_w_gate, g_mlp_gate, 1, h, inter)
     matmul_transpose_b(g_normed, g_w_up, g_mlp_up, 1, h, inter)
     gelu(g_mlp_gate, g_mlp_inter, inter)
-    let i: i64 = 0
-    while i < inter {
-                                let gv: f32 = __mem_load_f32(g_mlp_inter + i * 4)
-                                let uv: f32 = __mem_load_f32(g_mlp_up + i * 4)
+    let i_ptr: i64 = __malloc(8)
+    __mem_store(i_ptr, 0)
+    while __mem_load(i_ptr) < inter {
+        let i: i64 = __mem_load(i_ptr)
+        let gv: f32 = __mem_load_f32(g_mlp_inter + i * 4)
+        let uv: f32 = __mem_load_f32(g_mlp_up + i * 4)
         __mem_store_f32(g_mlp_inter + i * 4, gv * uv)
-        mut i = i + 1
+        let p: i64 = __mem_load(i_ptr)
+        __mem_store(i_ptr, p + 1)
     }
     matmul_transpose_b(g_mlp_inter, g_w_down, g_mlp_out, 1, inter, h)
     rmsnorm(g_mlp_out, g_w_post_ff_ln, g_normed, h, g_rms_eps)
@@ -895,31 +904,40 @@ fn forward_ple_layer(layer_idx: i64) {
     matmul_transpose_b(g_x, g_w_ple_gate, g_ple_g, 1, h, pd)
     gelu(g_ple_g, g_ple_g, pd)
                 let ple_base: i64 = g_ple_input + layer_idx * pd * 4
-    let i: i64 = 0
-    while i < pd {
-                                let gv: f32 = __mem_load_f32(g_ple_g + i * 4)
-                                let iv: f32 = __mem_load_f32(ple_base + i * 4)
+    let i_ptr2: i64 = __malloc(8)
+    __mem_store(i_ptr2, 0)
+    while __mem_load(i_ptr2) < pd {
+        let i: i64 = __mem_load(i_ptr2)
+        let gv: f32 = __mem_load_f32(g_ple_g + i * 4)
+        let iv: f32 = __mem_load_f32(ple_base + i * 4)
         __mem_store_f32(g_ple_g + i * 4, gv * iv)
-        mut i = i + 1
+        let p2: i64 = __mem_load(i_ptr2)
+        __mem_store(i_ptr2, p2 + 1)
     }
     matmul_transpose_b(g_ple_g, g_w_ple_proj_layer, g_ple_proj_out, 1, pd, h)
     rmsnorm(g_ple_proj_out, g_w_post_ple_ln, g_normed, h, g_rms_eps)
     add_residual_normed()
-    let d: i64 = 0
-    while d < h {
+    let d_ptr2: i64 = __malloc(8)
+    __mem_store(d_ptr2, 0)
+    while __mem_load(d_ptr2) < h {
+        let d: i64 = __mem_load(d_ptr2)
         let xd: f32 = __mem_load_f32(g_x + d * 4)
         __mem_store_f32(g_x + d * 4, xd * g_layer_scalar)
-        mut d = d + 1
+        let p3: i64 = __mem_load(d_ptr2)
+        __mem_store(d_ptr2, p3 + 1)
     }
 }
 
 // === Main forward pass ===
 fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
-    let i: i64 = 0
-    while i < count {
+    let i_ptr: i64 = __malloc(8)
+    __mem_store(i_ptr, 0)
+    while __mem_load(i_ptr) < count {
+        let i: i64 = __mem_load(i_ptr)
         let val: f32 = __mem_load_bf16(buf + i * 2)
         __mem_store_f32(dst + i * 4, val * scale)
-        mut i = i + 1
+        let p: i64 = __mem_load(i_ptr)
+        __mem_store(i_ptr, p + 1)
     }
 }
 
@@ -928,7 +946,18 @@ fn load_embedding(token_id: i64) {
     let off: i64 = g_embed_offset + token_id * h * 2
     sys_lseek(g_st_fp, off, 0)
     let buf: i64 = __malloc(h * 2)
-    sys_read(g_st_fp, buf, h * 2)
+    let rp: i64 = __malloc(8)
+    __mem_store(rp, 0)
+    let tgt: i64 = h * 2
+    while __mem_load(rp) < tgt {
+        let cur: i64 = __mem_load(rp)
+        let n: i64 = sys_read(g_st_fp, buf + cur, tgt - cur)
+        if n <= 0 { __mem_store(rp, tgt) }
+        else {
+            let p: i64 = __mem_load(rp)
+            __mem_store(rp, p + n)
+        }
+    }
     convert_bf16_scaled(buf, g_x, h, g_embed_scale)
 }
 
@@ -936,31 +965,40 @@ fn compute_logits() {
                 let h: i64 = g_hidden
                 let vs: i64 = g_vocab_size
                 let lm_row: i64 = __malloc(h * 4)
-    let vi: i64 = 0
-    while vi < vs {
+    let vi_ptr: i64 = __malloc(8)
+    __mem_store(vi_ptr, 0)
+    while __mem_load(vi_ptr) < vs {
+        let vi: i64 = __mem_load(vi_ptr)
         st_load_bf16_row(g_st_fp, g_lm_head_offset, vi, h, lm_row)
         __mem_store_f32(g_logits + vi * 4, 0.0)
-        let di: i64 = 0
-        while di < h {
+        let di_ptr: i64 = __malloc(8)
+        __mem_store(di_ptr, 0)
+        while __mem_load(di_ptr) < h {
+            let di: i64 = __mem_load(di_ptr)
             let nval: f32 = __mem_load_f32(g_normed + di * 4)
             let lval: f32 = __mem_load_f32(lm_row + di * 4)
             let prev_l: f32 = __mem_load_f32(g_logits + vi * 4)
             __mem_store_f32(g_logits + vi * 4, prev_l + nval * lval)
-            mut di = di + 1
+            let pd: i64 = __mem_load(di_ptr)
+            __mem_store(di_ptr, pd + 1)
         }
-        mut vi = vi + 1
+        let pv: i64 = __mem_load(vi_ptr)
+        __mem_store(vi_ptr, pv + 1)
     }
 }
 
 fn apply_logit_softcapping() {
-                let vs: i64 = g_vocab_size
-    let i: i64 = 0
-    while i < vs {
-                                let val: f32 = __mem_load_f32(g_logits + i * 4)
-                                let scaled: f32 = val / g_logit_softcapping
-                                let tanhed: f32 = alang_tanh(scaled)
+    let vs: i64 = g_vocab_size
+    let i_ptr3: i64 = __malloc(8)
+    __mem_store(i_ptr3, 0)
+    while __mem_load(i_ptr3) < vs {
+        let i: i64 = __mem_load(i_ptr3)
+        let val: f32 = __mem_load_f32(g_logits + i * 4)
+        let scaled: f32 = val / g_logit_softcapping
+        let tanhed: f32 = alang_tanh(scaled)
         __mem_store_f32(g_logits + i * 4, tanhed * g_logit_softcapping)
-        mut i = i + 1
+        let p4: i64 = __mem_load(i_ptr3)
+        __mem_store(i_ptr3, p4 + 1)
     }
 }
 

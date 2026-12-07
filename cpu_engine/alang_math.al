@@ -307,15 +307,18 @@ fn softmax(x_ptr: i64, n: i64) {
 
 // GELU (tanh approximation)
 fn gelu(x_ptr: i64, out_ptr: i64, n: i64) {
-    let i: i64 = 0
-    while i < n {
-                                let v: f32 = __mem_load_f32(x_ptr + i * 4)
-                                let v3: f32 = v * v * v
-                                let inner: f32 = 0.7978845808 * (v + 0.044715 * v3)
-                                let t: f32 = alang_tanh(inner)
-                                let result: f32 = 0.5 * v * (1.0 + t)
+    let i_ptr: i64 = __malloc(8)
+    __mem_store(i_ptr, 0)
+    while __mem_load(i_ptr) < n {
+        let i: i64 = __mem_load(i_ptr)
+        let v: f32 = __mem_load_f32(x_ptr + i * 4)
+        let v3: f32 = v * v * v
+        let inner: f32 = 0.7978845808 * (v + 0.044715 * v3)
+        let t: f32 = alang_tanh(inner)
+        let result: f32 = 0.5 * v * (1.0 + t)
         __mem_store_f32(out_ptr + i * 4, result)
-        mut i = i + 1
+        let p: i64 = __mem_load(i_ptr)
+        __mem_store(i_ptr, p + 1)
     }
 }
 
