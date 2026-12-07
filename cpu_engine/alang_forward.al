@@ -549,8 +549,7 @@ fn forward_ple(token_id: i64) {
     let i2: i64 = 0
     while i2 < nl * pd {
                                 let val: f32 = __mem_load_f32(g_ple_ctx + i2 * 4)
-        mut val = val * g_ple_proj_scale
-        __mem_store_f32(g_ple_ctx + i2 * 4, val)
+        __mem_store_f32(g_ple_ctx + i2 * 4, val * g_ple_proj_scale)
         mut i2 = i2 + 1
     }
 
