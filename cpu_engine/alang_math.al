@@ -71,17 +71,23 @@ fn alang_log(x: f32) (r: f32) {
     // Taylor series for log(m) where m in [1, 2) — converges quickly
     let t: f32 = (val - 1.0) / (val + 1.0)
     let t2: f32 = t * t
-    let sum: f32 = t
-    let term: f32 = t
+    let term_ptr: i64 = __malloc(8)
+    let sum_ptr: i64 = __malloc(8)
+    __mem_store_f32(term_ptr, t)
+    __mem_store_f32(sum_ptr, t)
     let i: i64 = 3
     while i < 50 {
         let fi: f32 = i
-        mut term = term * t2
-        mut sum = sum + term / fi
+        let prev_term: f32 = __mem_load_f32(term_ptr)
+        let new_term: f32 = prev_term * t2
+        __mem_store_f32(term_ptr, new_term)
+        let prev_sum: f32 = __mem_load_f32(sum_ptr)
+        __mem_store_f32(sum_ptr, prev_sum + new_term / fi)
         mut i = i + 2
     }
     let e_f: f32 = exp
-    mut r = 2.0 * sum + e_f * ln2
+    let final_sum: f32 = __mem_load_f32(sum_ptr)
+    mut r = 2.0 * final_sum + e_f * ln2
 }
 
 fn alang_exp(x: f32) (r: f32) {
@@ -93,23 +99,28 @@ fn alang_exp(x: f32) (r: f32) {
         mut r = 0.0
         return
     }
-    let term: f32 = 1.0
-    let sum: f32 = 1.0
+    let term_ptr: i64 = __malloc(8)
+    let sum_ptr: i64 = __malloc(8)
+    __mem_store_f32(term_ptr, 1.0)
+    __mem_store_f32(sum_ptr, 1.0)
     let i: i64 = 1
     while i < 30 {
         let fi: f32 = i
-        mut term = term * x / fi
-        mut sum = sum + term
-        let abst: f32 = term
-        if term < 0.0 {
-            mut abst = 0.0 - term
+        let prev_term: f32 = __mem_load_f32(term_ptr)
+        let new_term: f32 = prev_term * x / fi
+        __mem_store_f32(term_ptr, new_term)
+        let prev_sum: f32 = __mem_load_f32(sum_ptr)
+        __mem_store_f32(sum_ptr, prev_sum + new_term)
+        let abst: f32 = new_term
+        if new_term < 0.0 {
+            mut abst = 0.0 - new_term
         }
         if abst < 0.0001 {
             mut i = 30
         }
         mut i = i + 1
     }
-    mut r = sum
+    mut r = __mem_load_f32(sum_ptr)
 }
 
 // tanh(x) = (exp(2x) - 1) / (exp(2x) + 1)
@@ -141,16 +152,22 @@ fn alang_sin(x: f32) (r: f32) {
     }
     // Taylor series: sin(a) = a - a^3/6 + a^5/120 - ...
                 let term: f32 = a
-                let sum: f32 = a
-                let a2: f32 = a * a
+    let term_ptr: i64 = __malloc(8)
+    let sum_ptr: i64 = __malloc(8)
+    __mem_store_f32(term_ptr, a)
+    __mem_store_f32(sum_ptr, a)
+    let a2: f32 = a * a
     let i: i64 = 1
     while i < 10 {
-                                let denom: f32 = (2 * i) * (2 * i + 1)
-        mut term = 0.0 - term * a2 / denom
-        mut sum = sum + term
+        let denom: f32 = (2 * i) * (2 * i + 1)
+        let prev_term: f32 = __mem_load_f32(term_ptr)
+        let new_term: f32 = 0.0 - prev_term * a2 / denom
+        __mem_store_f32(term_ptr, new_term)
+        let prev_sum: f32 = __mem_load_f32(sum_ptr)
+        __mem_store_f32(sum_ptr, prev_sum + new_term)
         mut i = i + 1
     }
-    mut r = sum
+    mut r = __mem_load_f32(sum_ptr)
 }
 
 // cos(x) = sin(x + pi/2)
@@ -261,15 +278,18 @@ fn softmax(x_ptr: i64, n: i64) {
         if v1 > maxval { mut maxval = v1 }
         mut i = i + 1
     }
-    let sum: f32 = 0.0
+    let sum_ptr: i64 = __malloc(8)
+    __mem_store_f32(sum_ptr, 0.0)
     mut i = 0
     while i < n {
         let v2: f32 = __mem_load_f32(x_ptr + i * 4)
         let ev: f32 = alang_exp(v2 - maxval)
         __mem_store_f32(x_ptr + i * 4, ev)
-        mut sum = sum + ev
+        let prev_sum: f32 = __mem_load_f32(sum_ptr)
+        __mem_store_f32(sum_ptr, prev_sum + ev)
         mut i = i + 1
     }
+    let sum: f32 = __mem_load_f32(sum_ptr)
     mut i = 0
     while i < n {
         let v3: f32 = __mem_load_f32(x_ptr + i * 4)
