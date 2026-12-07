@@ -205,7 +205,13 @@ fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
     sys_lseek(fd, offset, 0)
     let buf: i64 = 0
     mut buf = __malloc(count * 2)
-    sys_read(fd, buf, count * 2)
+    let total: i64 = 0
+    let target: i64 = count * 2
+    while total < target {
+        let n: i64 = sys_read(fd, buf + total, target - total)
+        if n <= 0 { mut total = target }
+        mut total = total + n
+    }
     convert_bf16_to_f32(buf, dst, count)
 }
 
