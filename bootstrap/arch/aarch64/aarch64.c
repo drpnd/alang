@@ -2717,13 +2717,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_TRUNC_BF16: {
         /* Truncate f64 to bf16: zero lower 16 bits of f32 representation.
-         * Uses only D8/S8 (FP scratch) and dst register. X16 for operand load.
+         * Uses D8/S8 and dst register. X16 for operand load.
+         * IMPORTANT: Must use 32-bit shifts (W register) because FMOV Wd, Sn
+         * only writes lower 32 bits. 64-bit LSL would shift value out of W range.
          *
          * FMOV D8, X[val]     — move f64 bits to FP
          * FCVT S8, D8         — narrow to f32
-         * FMOV W[dst], S8     — move f32 bits to dst (zero-extended to 64)
-         * LSR X[dst], X[dst], #16 — shift right 16 (removes lower 16 bits)
-         * LSL X[dst], X[dst], #16 — shift left 16 (zeros lower 16 bits)
+         * FMOV W[dst], S8     — move f32 bits to W[dst] (zeroes upper 32)
+         * LSR W[dst], W[dst], #16 — 32-bit shift right (removes lower 16 bits)
+         * LSL W[dst], W[dst], #16 — 32-bit shift left (zeros lower 16 bits)
          * FMOV S8, W[dst]     — move back to FP
          * FCVT D8, S8         — widen to f64
          * FMOV X[dst], D8     — move to destination
@@ -2732,10 +2734,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         emit32(&ctx->tb, 0x9E670000U | ((val_reg & 31) << 5) | 8);       /* FMOV D8, X[val] */
         emit32(&ctx->tb, 0x1E624000U | (8 << 5) | 8);                    /* FCVT S8, D8 */
         emit32(&ctx->tb, 0x1E260000U | (8 << 5) | (dst & 31));           /* FMOV W[dst], S8 */
-        /* LSR X[dst], X[dst], #16 = UBFM Xd, Xn, #16, #63 */
-        emit32(&ctx->tb, 0xD3400000U | (16 << 16) | (63 << 10) | ((dst & 31) << 5) | (dst & 31));
-        /* LSL X[dst], X[dst], #16 = UBFM Xd, Xn, #48, #47 */
-        emit32(&ctx->tb, 0xD3400000U | (48 << 16) | (47 << 10) | ((dst & 31) << 5) | (dst & 31));
+        /* LSR W[dst], W[dst], #16 = UBFM Wd, Wn, #16, #31 (32-bit!) */
+        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (31 << 10) | ((dst & 31) << 5) | (dst & 31));
+        /* LSL W[dst], W[dst], #16 = UBFM Wd, Wn, #16, #15 (32-bit!) */
+        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (15 << 10) | ((dst & 31) << 5) | (dst & 31));
         emit32(&ctx->tb, 0x1E270000U | ((dst & 31) << 5) | 8);           /* FMOV S8, W[dst] */
         emit32(&ctx->tb, 0x1E22C000U | (8 << 5) | 8);                    /* FCVT D8, S8 */
         emit32(&ctx->tb, 0x9E660000U | (8 << 5) | (dst & 31));           /* FMOV X[dst], D8 */

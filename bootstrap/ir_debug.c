@@ -46,8 +46,8 @@ opcode_name(ir_opcode_t opc)
     case IR_OPCODE_LOAD:            return "load";
     case IR_OPCODE_STORE:           return "store";
     case IR_OPCODE_LOAD32: return "load32";
-    case IR_OPCODE_TRUNC_F32:
-        case IR_OPCODE_TRUNC_BF16:
+    case IR_OPCODE_TRUNC_F32: return "trunc_f32";
+        case IR_OPCODE_TRUNC_BF16: return "trunc_bf16";
         case IR_OPCODE_LOAD16: return "load16";
     case IR_OPCODE_STORE32: return "store32";
     case IR_OPCODE_LOAD8:           return "load8";
