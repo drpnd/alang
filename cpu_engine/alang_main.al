@@ -75,6 +75,23 @@ fn main(argc: i32, argv: i64) (r: i32) {
     }
 
     let mp: i64 = __mem_load(argv + 8)
+
+    // Check for --e4b flag
+    if argc > 2 {
+        let arg2: i64 = __mem_load(argv + 16)
+        // Check if arg2 starts with "--e4b"
+        if __byte_load(arg2, 0) == 45 {
+            if __byte_load(arg2, 1) == 45 {
+                if __byte_load(arg2, 2) == 101 {
+                    if __byte_load(arg2, 3) == 52 {
+                        if __byte_load(arg2, 4) == 98 {
+                            mut g_model_type = 1
+                        }
+                    }
+                }
+            }
+        }
+    }
     __byte_store(b, 0, 76)  // L
     __byte_store(b, 1, 111) // o
     __byte_store(b, 2, 97)  // a

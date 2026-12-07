@@ -3,7 +3,8 @@
 // No C/C++, no Python, no libm.
 // ============================================================
 
-// === Model config (hardcoded for E2B) ===
+// === Model config (selectable E2B/E4B) ===
+let g_model_type: i64 = 0  // 0=E2B, 1=E4B
 let g_hidden: i64 = 1536
 let g_num_layers: i64 = 35
 let g_num_heads: i64 = 8
@@ -21,6 +22,27 @@ let g_num_kv_shared: i64 = 20
 let g_layers_per_cycle: i64 = 5
 let g_max_pos: i64 = 256
 let g_max_head_dim: i64 = 512
+
+fn set_config_e2b() {
+    mut g_hidden = 1536
+    mut g_num_layers = 35
+    mut g_num_heads = 8
+    mut g_num_kv_heads = 1
+    mut g_inter_size = 6144
+    mut g_layers_per_cycle = 5
+    mut g_embed_scale = 39.1918358845
+}
+
+fn set_config_e4b() {
+    mut g_hidden = 2560
+    mut g_num_layers = 42
+    mut g_num_heads = 8
+    mut g_num_kv_heads = 2
+    mut g_inter_size = 10240
+    mut g_layers_per_cycle = 6
+    mut g_embed_scale = 50.5964425627
+    mut g_max_pos = 128
+}
 
 // === File state ===
 let g_st_fp: i64 = 0
@@ -275,6 +297,9 @@ fn alloc_kv_cache() {
 }
 
 fn alang_init() {
+    if g_model_type == 1 {
+        set_config_e4b()
+    }
     mut g_s_prefix = __malloc(24)
     __byte_store(g_s_prefix, 0, 109)
     __byte_store(g_s_prefix, 1, 111)
