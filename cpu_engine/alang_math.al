@@ -146,13 +146,17 @@ fn alang_sin(x: f32) (r: f32) {
     // Reduce to [-pi, pi]
     let pi: f32 = 3.14159265
     let two_pi: f32 = 6.28318530
-                let a: f32 = x
-    while a > pi {
-        mut a = a - two_pi
+                let a_ptr: i64 = __malloc(8)
+    __mem_store_f32(a_ptr, x)
+    while __mem_load_f32(a_ptr) > pi {
+        let cur_a: f32 = __mem_load_f32(a_ptr)
+        __mem_store_f32(a_ptr, cur_a - two_pi)
     }
-    while a < 0.0 - pi {
-        mut a = a + two_pi
+    while __mem_load_f32(a_ptr) < 0.0 - pi {
+        let cur_a2: f32 = __mem_load_f32(a_ptr)
+        __mem_store_f32(a_ptr, cur_a2 + two_pi)
     }
+    let a: f32 = __mem_load_f32(a_ptr)
     // Taylor series: sin(a) = a - a^3/6 + a^5/120 - ...
                 let term: f32 = a
     let term_ptr: i64 = __malloc(8)
@@ -374,7 +378,10 @@ fn apply_rope_head(qh_base: i64, half: i64, pos: i64, theta: f32) {
 
 fn apply_rope(q_ptr: i64, nh: i64, hd: i64, pos: i64, theta: f32, partial_rotary: f32) {
     let rot_dim: i64 = hd * partial_rotary
-    if rot_dim % 2 != 0 { mut rot_dim = rot_dim - 1 }
+    if rot_dim % 2 != 0 {
+        let rd: i64 = rot_dim - 1
+        mut rot_dim = rd
+    }
     let half: i64 = rot_dim / 2
     if half == 0 { return }
     let h: i64 = 0
