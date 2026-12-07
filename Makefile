@@ -59,3 +59,7 @@ test_e2e: test_alang test_pure_alang
 # Full test suite
 test_full: test test_alang test_pure_alang
 	@echo "=== Full test suite passed ==="
+
+# Linux tests (requires QEMU and aarch64 cross-compiler)
+test_linux: bootstrap
+	@bash cpu_engine/run_tests_linux.sh
