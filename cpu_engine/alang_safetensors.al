@@ -234,8 +234,7 @@ fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
 fn convert_bf16_to_f32(buf: i64, dst: i64, count: i64) {
     let i: i64 = 0
     while i < count {
-        let val: f32 = 0.0
-        mut val = __mem_load_bf16(buf + i * 2)
+        let val: f32 = __mem_load_bf16(buf + i * 2)
         __mem_store_f32(dst + i * 4, val)
         mut i = i + 1
     }
