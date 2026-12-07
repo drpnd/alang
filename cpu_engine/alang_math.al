@@ -61,11 +61,13 @@ fn alang_log(x: f32) (r: f32) {
     let val: f32 = x
     let exp: i64 = 0
     while val >= 2.0 {
-        mut val = val / 2.0
+        let nv: f32 = val / 2.0
+        mut val = nv
         mut exp = exp + 1
     }
     while val < 1.0 {
-        mut val = val * 2.0
+        let nv2: f32 = val * 2.0
+        mut val = nv2
         mut exp = exp - 1
     }
     // Taylor series for log(m) where m in [1, 2) — converges quickly
@@ -190,7 +192,8 @@ fn alang_pow(base: f32, exp: f32) (r: f32) {
                                 let result: f32 = 1.0
         let i: i64 = 0
         while i < n {
-            mut result = result * base
+            let prev_r: f32 = __mem_load_f32(r_ptr)
+            __mem_store_f32(r_ptr, prev_r * base)
             mut i = i + 1
         }
         mut r = result
@@ -336,13 +339,16 @@ fn compute_rope_table(half: i64, pos: i64, theta: f32) {
     // Exact: inv_step = theta^(-1/half) = exp(-ln(theta)/half)
     let ln_theta: f32 = alang_log(theta)
     let inv_step: f32 = alang_exp(0.0 - ln_theta / half)
-    let freq: f32 = 1.0
+    let freq_ptr: i64 = __malloc(8)
+    __mem_store_f32(freq_ptr, 1.0)
     let i: i64 = 0
     while i < half {
+        let freq: f32 = __mem_load_f32(freq_ptr)
         let angle: f32 = pos * freq
         __mem_store_f32(g_rope_cos + i * 4, alang_cos(angle))
         __mem_store_f32(g_rope_sin + i * 4, alang_sin(angle))
-        mut freq = freq * inv_step
+        let prev_freq: f32 = __mem_load_f32(freq_ptr)
+        __mem_store_f32(freq_ptr, prev_freq * inv_step)
         mut i = i + 1
     }
 }
