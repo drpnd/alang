@@ -642,6 +642,10 @@ _export(FILE *fp, arch_code_t *code)
             /* Undefined external symbol (e.g. libc function) */
             syms[i + 4].st_shndx = 0; /* SHN_UNDEF */
             syms[i + 4].st_value = 0;
+        } else if (code->sym.syms[i].type == ARCH_SYM_GLOBAL) {
+            /* Global variable: in .data section */
+            syms[i + 4].st_shndx = 3; /* .data */
+            syms[i + 4].st_value = code->sym.syms[i].pos;
         } else {
             syms[i + 4].st_shndx = 1; /* .text */
             syms[i + 4].st_value = code->sym.syms[i].pos;
