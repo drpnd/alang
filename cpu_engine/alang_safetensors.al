@@ -25,7 +25,7 @@ fn sys_open(path: i64, flags: i64) (r: i64) {
     }
 }
 fn sys_read(fd: i64, buf: i64, count: i64) (r: i64) {
-    mut r = __syscall(3, fd, buf, count)
+    mut r = __syscall(g_sys_read, fd, buf, count)
 }
 fn sys_lseek(fd: i64, offset: i64, whence: i64) (r: i64) {
     mut r = __syscall(g_sys_lseek, fd, offset, whence)
@@ -231,6 +231,12 @@ fn st_load_bf16_row(fd: i64, offset: i64, row_idx: i64, row_size: i64, dst: i64)
     sys_lseek(fd, ro, 0)
     let buf: i64 = 0
     mut buf = __malloc(row_size * 2)
-    sys_read(fd, buf, row_size * 2)
+    let total: i64 = 0
+    let target: i64 = row_size * 2
+    while total < target {
+        let n: i64 = sys_read(fd, buf + total, target - total)
+        if n <= 0 { mut total = target }
+        mut total = total + n
+    }
     convert_bf16_to_f32(buf, dst, row_size)
 }
