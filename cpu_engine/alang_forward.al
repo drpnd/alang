@@ -132,20 +132,26 @@ fn strcat(dst: i64, src: i64) {
 }
 
 fn int_to_str(n: i64) (r: i64) {
-                let buf: i64 = __malloc(24)
-    let i: i64 = 22
+    let buf: i64 = __malloc(24)
+    let i_ptr: i64 = __malloc(8)
+    let n_ptr: i64 = __malloc(8)
+    __mem_store(i_ptr, 22)
+    __mem_store(n_ptr, n)
     __byte_store(buf, 22, 0)
     if n == 0 {
         __byte_store(buf, 21, 48)
         mut r = buf + 21
         return
     }
-    while n > 0 {
-        mut i = i - 1
-        __byte_store(buf, i, 48 + n % 10)
-        mut n = n / 10
+    while __mem_load(n_ptr) > 0 {
+        let cur_i: i64 = __mem_load(i_ptr)
+        let new_i: i64 = cur_i - 1
+        __mem_store(i_ptr, new_i)
+        let cur_n: i64 = __mem_load(n_ptr)
+        __byte_store(buf, new_i, 48 + cur_n % 10)
+        __mem_store(n_ptr, cur_n / 10)
     }
-    mut r = buf + i
+    mut r = buf + __mem_load(i_ptr)
 }
 
 // Create a string constant from bytes
@@ -172,8 +178,9 @@ fn tensor_name(idx: i64, suffix: i64) (r: i64) {
     strcat(r, ls)
                 let idxs: i64 = int_to_str(idx)
     strcat(r, idxs)
-    __byte_store(r, strlen(r), 46)  // "."
-    __byte_store(r, strlen(r), 0)
+    let dlen: i64 = strlen(r)
+    __byte_store(r, dlen, 46)  // "."
+    __byte_store(r, dlen + 1, 0)
     strcat(r, suffix)
 }
 
