@@ -109,6 +109,7 @@ let g_k_exp: i64 = 0
 let g_v_exp: i64 = 0
 let g_residual: i64 = 0
 let g_dbg_embed: i64 = 0
+let g_bf16_buf: i64 = 0
 let g_dbg_hidden: i64 = 0
 
 // === String constants (initialized at startup) ===
