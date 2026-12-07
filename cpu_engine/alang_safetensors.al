@@ -16,7 +16,13 @@ let ST_MAX_HEADER: i64 = 0
 // Also stores data_offset and file pointer via out_ptr
 // Direct OS syscalls (macOS aarch64: open=5, read=4, lseek=199, close=6)
 fn sys_open(path: i64, flags: i64) (r: i64) {
-    mut r = __syscall(g_sys_open, path, flags, 0)
+    if g_sys_open == 56 {
+        // Linux: openat(AT_FDCWD, path, flags, mode)
+        mut r = __syscall(g_sys_open, 0 - 100, path, flags, 0)
+    } else {
+        // macOS: open(path, flags, mode)
+        mut r = __syscall(g_sys_open, path, flags, 0)
+    }
 }
 fn sys_read(fd: i64, buf: i64, count: i64) (r: i64) {
     mut r = __syscall(3, fd, buf, count)

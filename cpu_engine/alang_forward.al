@@ -42,6 +42,7 @@ fn set_config_e4b() {
     mut g_layers_per_cycle = 6
     mut g_embed_scale = 50.5964425627
     mut g_max_pos = 128
+    mut g_num_kv_shared = 18
 }
 
 // === File state ===
