@@ -222,24 +222,26 @@ fn is_kv_shared(layer_idx: i64) (r: i64) {
 }
 
 fn get_kv_source_layer(layer_idx: i64) (r: i64) {
-    // For KV-shared layers, return the last non-shared layer of the same type
-    // Sliding layers: last non-shared sliding = first_kv_shared - 1 (if sliding) or first_kv_shared - 2
-    // Full attention: last non-shared full = first_kv_shared - 1 (if full) or first_kv_shared - 6
+    // For KV-shared layers, return the last non-shared layer of the SAME type.
+    // E2B: first_kv_shared=15, layer 14=full(512), layer 13=sliding(256)
+    // Sliding shared layers (15,16,17,18,20,...) → source = 13 (sliding)
+    // Full shared layers (19,24,29,34) → source = 14 (full)
     let first_kv_shared: i64 = g_num_layers - g_num_kv_shared
     let is_full: i64 = is_full_attention(layer_idx)
-    // Check if layer (first_kv_shared - 1) is the same type
     let last_non_shared: i64 = first_kv_shared - 1
     let last_is_full: i64 = is_full_attention(last_non_shared)
     if is_full == last_is_full {
+        // Same type: use last_non_shared directly
         mut r = last_non_shared
     } else {
-        // Need to find the last non-shared layer of the matching type
-        // For E2B: layers_per_cycle=5, full at indices 4,9,14,...
-        // Last non-shared full = 14, last non-shared sliding = 13
+        // Different type: go back one more to find matching type
+        // E.g., if last_non_shared=14(full) and we need sliding, use 13
         if is_full == 1 {
-            mut r = last_non_shared - 1  // Should be the previous full attention layer
+            // We need full but last is sliding: go back to find full
+            mut r = last_non_shared - 1
         } else {
-            mut r = last_non_shared  // The last non-shared is sliding
+            // We need sliding but last is full: go back one
+            mut r = last_non_shared - 1
         }
     }
 }
