@@ -17,42 +17,11 @@ fn f32_store(ptr: i64, val: f32) {
     __mem_store_f32(ptr, val)
 }
 
-// --- Pure alang math functions (no libm) ---
-
-// Newton's method sqrt: sqrt(x) ≈ x/2 + 1/x (iterated)
+// --- Math functions (using libc) ---
 fn alang_sqrt(x: f32) (r: f32) {
     mut r = __sqrtf(x)
 }
-    if x <= 0.0 {
-        mut r = 0.0
-        return
-    }
-    let g_ptr: i64 = __malloc(8)
-    __mem_store_f32(g_ptr, x * 0.5)
-    let g_init: f32 = __mem_load_f32(g_ptr)
-    if g_init < 0.0001 {
-        __mem_store_f32(g_ptr, 0.0001)
-    }
-    let i: i64 = 0
-    while i < 20 {
-        let g: f32 = __mem_load_f32(g_ptr)
-        let new_g: f32 = (g + x / g) * 0.5
-        let diff: f32 = new_g - g
-        if diff < 0.0 {
-            let neg_diff: f32 = 0.0 - diff
-            mut diff = neg_diff
-        }
-        __mem_store_f32(g_ptr, new_g)
-        if diff < 0.0001 {
-            mut i = 20
-        }
-        mut i = i + 1
-    }
-    mut r = __mem_load_f32(g_ptr)
-}
 
-// exp(x) using Taylor series with range reduction
-// exp(x) using Taylor series (works for |x| < 40)
 fn alang_log(x: f32) (r: f32) {
     mut r = __logf(x)
 }
@@ -61,22 +30,18 @@ fn alang_exp(x: f32) (r: f32) {
     mut r = __expf(x)
 }
 
-// tanh(x) = (exp(2x) - 1) / (exp(2x) + 1)
 fn alang_tanh(x: f32) (r: f32) {
     mut r = __tanhf(x)
 }
 
-// sin(x) using Taylor series with range reduction
 fn alang_sin(x: f32) (r: f32) {
     mut r = __sinf(x)
 }
 
-// cos(x) = sin(x + pi/2)
 fn alang_cos(x: f32) (r: f32) {
     mut r = __cosf(x)
 }
 
-// pow(base, exp) for positive base
 fn alang_pow(base: f32, exp: f32) (r: f32) {
     mut r = __powf(base, exp)
 }
@@ -201,7 +166,7 @@ fn gelu(x_ptr: i64, out_ptr: i64, n: i64) {
         let i: i64 = __mem_load(i_ptr)
         let v: f32 = __mem_load_f32(x_ptr + i * 4)
         let v3: f32 = v * v * v
-        let inner: f32 = 0.7978845608 * (v + 0.044715 * v3)
+        let inner: f32 = 0.7978845808 * (v + 0.044715 * v3)
         let t: f32 = alang_tanh(inner)
         let result: f32 = 0.5 * v * (1.0 + t)
         __mem_store_f32(out_ptr + i * 4, result)
@@ -237,21 +202,16 @@ let g_rope_cos: i64 = 0
 let g_rope_sin: i64 = 0
 
 fn compute_rope_table(half: i64, pos: i64, theta: f32) {
-    // Exact: inv_step = theta^(-1/half) = exp(-ln(theta)/half)
-    let ln_theta: f32 = alang_log(theta)
-    let inv_step: f32 = alang_exp(0.0 - ln_theta / half)
-    let freq_ptr: i64 = __malloc(8)
-    __mem_store_f32(freq_ptr, 1.0)
     let i_ptr: i64 = __malloc(8)
     __mem_store(i_ptr, 0)
     while __mem_load(i_ptr) < half {
         let i: i64 = __mem_load(i_ptr)
-        let freq: f32 = __mem_load_f32(freq_ptr)
+        let i_f: f32 = i
+        let half_f: f32 = half
+        let freq: f32 = 1.0 / alang_pow(theta, i_f / half_f)
         let angle: f32 = pos * freq
         __mem_store_f32(g_rope_cos + i * 4, alang_cos(angle))
         __mem_store_f32(g_rope_sin + i * 4, alang_sin(angle))
-        let prev_freq: f32 = __mem_load_f32(freq_ptr)
-        __mem_store_f32(freq_ptr, prev_freq * inv_step)
         let p: i64 = __mem_load(i_ptr)
         __mem_store(i_ptr, p + 1)
     }

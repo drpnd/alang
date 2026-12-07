@@ -1689,14 +1689,14 @@ _expr(dfir_compiler_t *c, expr_t *e)
          * These call libm functions (linked with -lm). */
         {
             const char *math_fns[] = {
-                "__sqrtf", "sqrtf",
-                "__expf", "expf",
-                "__tanhf", "tanhf",
-                "__sinf", "sinf",
-                "__cosf", "cosf",
-                "__powf", "powf",
-                "__logf", "logf",
-                "__fabsf", "fabsf",
+                "__sqrtf", "sqrt",
+                "__expf", "exp",
+                "__tanhf", "tanh",
+                "__sinf", "sin",
+                "__cosf", "cos",
+                "__powf", "pow",
+                "__logf", "log",
+                "__fabsf", "fabs",
                 NULL, NULL
             };
             for (int mi = 0; math_fns[mi]; mi += 2) {

@@ -1178,6 +1178,21 @@ is_float_op(ir_instr_t *inst)
     return 0;
 }
 
+/* Check if a callee is a libc function that returns a float in D0/S0 */
+static int
+is_libc_float_function(const char *callee)
+{
+    if (!callee) return 0;
+    static const char *float_fns[] = {
+        "sqrt", "exp", "tanh", "sin", "cos", "pow", "log", "fabs",
+        NULL
+    };
+    for (int i = 0; float_fns[i]; i++) {
+        if (strcmp(callee, float_fns[i]) == 0) return 1;
+    }
+    return 0;
+}
+
 /* Check if an instruction is specifically f32 type */
 static int
 is_f32_op(ir_instr_t *inst)
@@ -2147,7 +2162,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
              * C library functions return floats in D0/S0 (AArch64 ABI),
              * but our backend stores float bits in X registers.
              * User-defined alang functions already put float bits in X0. */
-            if (dst != 31 && is_float_op(inst)) {
+            if (dst != 31 && callee && is_libc_float_function(callee)) {
                 /* FMOV X0, D0: 0x9E660000 | (0 << 5) | 0 */
                 emit32(&ctx->tb, 0x9E660000U);
             }

@@ -256,8 +256,8 @@ fn get_inter_size(layer_idx: i64) (r: i64) {
 }
 
 fn get_head_dim(layer_idx: i64) (r: i64) {
-                let is_full: i64 = layer_idx % g_layers_per_cycle
-    mut is_full = g_layers_per_cycle - 1 - is_full
+                let rem: i64 = layer_idx % g_layers_per_cycle
+    let is_full: i64 = g_layers_per_cycle - 1 - rem
     if is_full == 0 {
         mut r = 512
     } else {
@@ -268,8 +268,8 @@ fn get_head_dim(layer_idx: i64) (r: i64) {
 // === Is full attention layer? ===
 fn is_full_attention(layer_idx: i64) (r: i64) {
                 let rem: i64 = layer_idx % g_layers_per_cycle
-    mut rem = g_layers_per_cycle - 1 - rem
-    if rem == 0 {
+    let adjusted: i64 = g_layers_per_cycle - 1 - rem
+    if adjusted == 0 {
         mut r = 1
     } else {
         mut r = 0
@@ -376,6 +376,7 @@ fn alang_init() {
     __byte_store(g_s_prefix, 19, 108)
     __byte_store(g_s_prefix, 20, 46)
     __byte_store(g_s_prefix, 21, 0)
+    mut g_bf16_buf = __malloc(4)
     alloc_workspace()
     alloc_weights()
     alloc_kv_cache()
@@ -602,7 +603,8 @@ fn forward_ple(token_id: i64) {
     while __mem_load(ple_i_ptr) < nl * pd {
         let i: i64 = __mem_load(ple_i_ptr)
         let val: f32 = __mem_load_bf16(buf + i * 2)
-        __mem_store_f32(g_ple_tok + i * 4, val * g_ple_embed_scale)
+        let scaled_tok: f32 = val * g_ple_embed_scale
+        __mem_store_f32(g_ple_tok + i * 4, to_bf16_val(scaled_tok))
         let pp: i64 = __mem_load(ple_i_ptr)
         __mem_store(ple_i_ptr, pp + 1)
     }
@@ -614,16 +616,20 @@ fn forward_ple(token_id: i64) {
     while __mem_load(i2_ptr) < nl * pd {
         let i2: i64 = __mem_load(i2_ptr)
         let val: f32 = __mem_load_f32(g_ple_ctx + i2 * 4)
-        __mem_store_f32(g_ple_ctx + i2 * 4, val * g_ple_proj_scale)
+        let scaled_ctx: f32 = val * g_ple_proj_scale
+        __mem_store_f32(g_ple_ctx + i2 * 4, to_bf16_val(scaled_ctx))
         let p2: i64 = __mem_load(i2_ptr)
         __mem_store(i2_ptr, p2 + 1)
     }
 
     // rmsnorm ple_ctx per layer
-    let li: i64 = 0
-    while li < nl {
+    let li_ptr: i64 = __malloc(8)
+    __mem_store(li_ptr, 0)
+    while __mem_load(li_ptr) < nl {
+        let li: i64 = __mem_load(li_ptr)
         rmsnorm(g_ple_ctx + li * pd * 4, g_ple_norm, g_ple_ctx + li * pd * 4, pd, g_rms_eps)
-        mut li = li + 1
+        let p_li: i64 = __mem_load(li_ptr)
+        __mem_store(li_ptr, p_li + 1)
     }
 
     // ple_input = (ple_ctx + ple_tok) * input_scale
@@ -633,7 +639,8 @@ fn forward_ple(token_id: i64) {
         let i3: i64 = __mem_load(i3_ptr)
         let ctx: f32 = __mem_load_f32(g_ple_ctx + i3 * 4)
         let tok: f32 = __mem_load_f32(g_ple_tok + i3 * 4)
-        __mem_store_f32(g_ple_input + i3 * 4, (ctx + tok) * g_ple_input_scale)
+        let ple_in_val: f32 = (ctx + tok) * g_ple_input_scale
+        __mem_store_f32(g_ple_input + i3 * 4, to_bf16_val(ple_in_val))
         let p3: i64 = __mem_load(i3_ptr)
         __mem_store(i3_ptr, p3 + 1)
     }
@@ -689,10 +696,13 @@ fn compute_qkv(layer_idx: i64, pos: i64) {
     if is_kv_shared(layer_idx) == 0 {
         matmul_transpose_b(g_normed, g_w_k_proj, g_k_buf, 1, h, nkv * hd)
         matmul_transpose_b(g_normed, g_w_v_proj, g_v_buf, 1, h, nkv * hd)
-        let hh2: i64 = 0
-        while hh2 < nkv {
+        let hh2_ptr: i64 = __malloc(8)
+        __mem_store(hh2_ptr, 0)
+        while __mem_load(hh2_ptr) < nkv {
+            let hh2: i64 = __mem_load(hh2_ptr)
             rmsnorm(g_k_buf + hh2 * hd * 4, g_w_k_norm, g_k_buf + hh2 * hd * 4, hd, eps)
-            mut hh2 = hh2 + 1
+            let p_hh2: i64 = __mem_load(hh2_ptr)
+            __mem_store(hh2_ptr, p_hh2 + 1)
         }
     } else {
         // KV-shared layer: copy K/V from source layer's cache
@@ -994,13 +1004,22 @@ fn forward_ple_layer(layer_idx: i64) {
 }
 
 // === Main forward pass ===
+// Truncate f32 to bf16 (zero lower 16 bits of f32 bit pattern)
+fn to_bf16_val(val: f32) (r: f32) {
+    __mem_store_f32(g_bf16_buf, val)
+    __byte_store(g_bf16_buf, 0, 0)
+    __byte_store(g_bf16_buf, 1, 0)
+    mut r = __mem_load_f32(g_bf16_buf)
+}
+
 fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
     let i_ptr: i64 = __malloc(8)
     __mem_store(i_ptr, 0)
     while __mem_load(i_ptr) < count {
         let i: i64 = __mem_load(i_ptr)
         let val: f32 = __mem_load_bf16(buf + i * 2)
-        __mem_store_f32(dst + i * 4, val * scale)
+        let scaled: f32 = val * scale
+        __mem_store_f32(dst + i * 4, to_bf16_val(scaled))
         let p: i64 = __mem_load(i_ptr)
         __mem_store(i_ptr, p + 1)
     }
@@ -1035,12 +1054,23 @@ fn compute_logits() {
     while __mem_load(vi_ptr) < vs {
         let vi: i64 = __mem_load(vi_ptr)
         st_load_bf16_row(g_st_fp, g_lm_head_offset, vi, h, lm_row)
+        let lt_ptr: i64 = __malloc(8)
+        __mem_store(lt_ptr, 0)
+        while __mem_load(lt_ptr) < h {
+            let lt: i64 = __mem_load(lt_ptr)
+            let raw_val: f32 = __mem_load_f32(lm_row + lt * 4)
+            let scaled1: f32 = to_bf16_val(raw_val * g_embed_scale)
+            let unscaled: f32 = to_bf16_val(scaled1 / g_embed_scale)
+            __mem_store_f32(lm_row + lt * 4, unscaled)
+            let plt: i64 = __mem_load(lt_ptr)
+            __mem_store(lt_ptr, plt + 1)
+        }
         __mem_store_f32(g_logits + vi * 4, 0.0)
         let di_ptr: i64 = __malloc(8)
         __mem_store(di_ptr, 0)
         while __mem_load(di_ptr) < h {
             let di: i64 = __mem_load(di_ptr)
-            let nval: f32 = __mem_load_f32(g_normed + di * 4)
+            let nval: f32 = to_bf16_val(__mem_load_f32(g_normed + di * 4))
             let lval: f32 = __mem_load_f32(lm_row + di * 4)
             let prev_l: f32 = __mem_load_f32(g_logits + vi * 4)
             __mem_store_f32(g_logits + vi * 4, prev_l + nval * lval)
@@ -1079,13 +1109,16 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
     }
     load_embedding(token_id)
     forward_ple(token_id)
-    let li: i64 = 0
-    while li < nl {
+    let li_ptr: i64 = __malloc(8)
+    __mem_store(li_ptr, 0)
+    while __mem_load(li_ptr) < nl {
+        let li: i64 = __mem_load(li_ptr)
         alang_load_layer_weights(li)
         forward_attention(li, pos)
         forward_mlp()
         forward_ple_layer(li)
-        mut li = li + 1
+        let p_li: i64 = __mem_load(li_ptr)
+        __mem_store(li_ptr, p_li + 1)
     }
 
     mut g_dbg_embed = __mem_load(g_x)
