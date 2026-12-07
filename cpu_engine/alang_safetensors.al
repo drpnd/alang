@@ -180,16 +180,18 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
                 }
                 if bracket != 0 {
                     // Parse the first number (start offset)
-                    let num: i64 = 0
+                    let num_ptr: i64 = __malloc(8)
+                    __mem_store(num_ptr, 0)
                     let npos: i64 = 0
                     mut npos = bracket
                     while __byte_load(header, npos) >= 48 {
                         if __byte_load(header, npos) <= 57 {
-                            mut num = num * 10 + (__byte_load(header, npos) - 48)
+                            let cur_num: i64 = __mem_load(num_ptr)
+                            __mem_store(num_ptr, cur_num * 10 + (__byte_load(header, npos) - 48))
                         }
                         mut npos = npos + 1
                     }
-                    mut r = data_offset + num
+                    mut r = data_offset + __mem_load(num_ptr)
                     return
                 }
                 mut bpos = bpos + 1
