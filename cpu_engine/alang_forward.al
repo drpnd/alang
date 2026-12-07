@@ -791,21 +791,28 @@ fn store_kv_to_cache(layer_idx: i64, pos: i64) {
 }
 
 fn build_kv_all(layer_idx: i64, pos: i64) {
-                let nkv: i64 = g_num_kv_heads
-                let hd: i64 = get_head_dim(layer_idx)
-                let kv_elem: i64 = nkv * hd
-                let kv_len: i64 = pos + 1
-    let p2: i64 = 0
-    while p2 < kv_len {
-                                let src: i64 = layer_idx * g_max_pos * kv_elem * 4 + p2 * kv_elem * 4
-                                let dst: i64 = p2 * kv_elem * 4
-        let ci2: i64 = 0
-        while ci2 < kv_elem {
+    let nkv: i64 = g_num_kv_heads
+    let hd: i64 = get_head_dim(layer_idx)
+    let kv_elem: i64 = nkv * hd
+    let kv_len: i64 = pos + 1
+    let cache_stride: i64 = nkv * g_max_head_dim * 4
+    let p2_ptr: i64 = __malloc(8)
+    __mem_store(p2_ptr, 0)
+    while __mem_load(p2_ptr) < kv_len {
+        let p2: i64 = __mem_load(p2_ptr)
+        let src: i64 = layer_idx * g_max_pos * cache_stride + p2 * cache_stride
+        let dst: i64 = p2 * kv_elem * 4
+        let ci2_ptr: i64 = __malloc(8)
+        __mem_store(ci2_ptr, 0)
+        while __mem_load(ci2_ptr) < kv_elem {
+            let ci2: i64 = __mem_load(ci2_ptr)
             __mem_store_f32(g_k_all + dst + ci2 * 4, __mem_load_f32(g_kv_k + src + ci2 * 4))
             __mem_store_f32(g_v_all + dst + ci2 * 4, __mem_load_f32(g_kv_v + src + ci2 * 4))
-            mut ci2 = ci2 + 1
+            let pc2: i64 = __mem_load(ci2_ptr)
+            __mem_store(ci2_ptr, pc2 + 1)
         }
-        mut p2 = p2 + 1
+        let pp2: i64 = __mem_load(p2_ptr)
+        __mem_store(p2_ptr, pp2 + 1)
     }
 }
 
