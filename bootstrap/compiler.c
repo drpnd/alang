@@ -877,7 +877,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                     return addr;
                 }
             }
-            fprintf(stderr, "error: undefined variable '%s'\n", e->u.id);
+            fprintf(stderr, "error: undefined variable '%s' at line %d\n", e->u.id, (int)e->pos.first_line);
             c->error = 1;
             return _ssa(c, IR_REG_NONE);
         }
