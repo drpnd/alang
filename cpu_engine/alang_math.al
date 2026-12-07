@@ -55,9 +55,21 @@ fn alang_log(x: f32) (r: f32) {
         mut r = 0.0 - 1000.0
         return
     }
-    // For x in [0.5, 2.0], use Taylor series around 1.0
-    // log(x) = 2 * (t + t^3/3 + t^5/5 + ...) where t = (x-1)/(x+1)
-    let t: f32 = (x - 1.0) / (x + 1.0)
+    // Range reduction: divide by 2 until x is in [1, 2)
+    // Then log(x) = log(m) + e*log(2) where x = m * 2^e
+    let ln2: f32 = 0.6931471806
+    let val: f32 = x
+    let exp: i64 = 0
+    while val >= 2.0 {
+        mut val = val / 2.0
+        mut exp = exp + 1
+    }
+    while val < 1.0 {
+        mut val = val * 2.0
+        mut exp = exp - 1
+    }
+    // Taylor series for log(m) where m in [1, 2) — converges quickly
+    let t: f32 = (val - 1.0) / (val + 1.0)
     let t2: f32 = t * t
     let sum: f32 = t
     let term: f32 = t
@@ -68,7 +80,8 @@ fn alang_log(x: f32) (r: f32) {
         mut sum = sum + term / fi
         mut i = i + 2
     }
-    mut r = 2.0 * sum
+    let e_f: f32 = exp
+    mut r = 2.0 * sum + e_f * ln2
 }
 
 fn alang_exp(x: f32) (r: f32) {
