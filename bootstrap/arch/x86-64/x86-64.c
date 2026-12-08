@@ -1897,7 +1897,25 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         } else {
             base_reg = operand_reg(&inst->operands[0]);
         }
-        emit_mov_rr(&ctx->tb, dst, base_reg);
+        /* MOV dst, [base_reg] — 0x8B /r with mod=00 */
+        {
+            int rex = REX_W;
+            if (REG_REX(dst)) rex |= REX_R;
+            if (REG_REX(base_reg)) rex |= REX_B;
+            tb_byte(&ctx->tb, rex | REX);
+            tb_byte(&ctx->tb, 0x8B);
+            if (REG_CODE(base_reg) == 4) {
+                /* RSP/R12 needs SIB */
+                tb_byte(&ctx->tb, _modrm(REG_CODE(dst), 0, 4));
+                tb_byte(&ctx->tb, _sib(4, 4, 0));
+            } else if (REG_CODE(base_reg) == 5) {
+                /* RBP/R13 needs disp8=0 (mod=1) */
+                tb_byte(&ctx->tb, _modrm(REG_CODE(dst), 1, 5));
+                tb_byte(&ctx->tb, 0);
+            } else {
+                tb_byte(&ctx->tb, _modrm(REG_CODE(dst), 0, REG_CODE(base_reg)));
+            }
+        }
         if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
     }
