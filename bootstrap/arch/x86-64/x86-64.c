@@ -376,13 +376,13 @@ asm_ctx_free(asm_ctx_t *ctx)
 /*
  * SSA register allocator
  * Maps SSA value IDs ("%0", "%1", ...) to x86-64 registers.
- * Uses first 14 GP registers; overflow goes to stack.
+ * Uses first 13 GP registers (R10 reserved as scratch); overflow goes to stack.
  */
-#define X86_MAX_REGS 14
+#define X86_MAX_REGS 13
 static const x86_64_reg_t ssa_regs[X86_MAX_REGS] = {
     REG_RAX, REG_RCX, REG_RDX, REG_RSI, REG_RDI,
-    REG_R8,  REG_R9,  REG_R10, REG_R11, REG_R12,
-    REG_R13, REG_R14, REG_R15, REG_RBX
+    REG_R8,  REG_R9,  REG_R11, REG_R12, REG_R13,
+    REG_R14, REG_R15, REG_RBX
 };
 
 /*
@@ -747,11 +747,11 @@ static const x86_64_reg_t arg_regs[6] = {
  */
 
 /* Save caller-saved registers (SSA %0-%8) to stack before a call.
- * %0=RAX, %1=RCX, %2=RDX, %3=RSI, %4=RDI, %5=R8, %6=R9, %7=R10, %8=R11 */
+ * %0=RAX, %1=RCX, %2=RDX, %3=RSI, %4=RDI, %5=R8, %6=R9, %7=R11 (R10=scratch) */
 static void
 emit_caller_save(asm_ctx_t *ctx)
 {
-    int max_cs = ctx->max_ssa < 8 ? ctx->max_ssa : 8;
+    int max_cs = ctx->max_ssa < 7 ? ctx->max_ssa : 7;
     int n_cs = max_cs + 1;
     if (n_cs % 2 != 0) n_cs++;
     int save_size = n_cs * 8;
@@ -785,7 +785,7 @@ emit_caller_save(asm_ctx_t *ctx)
 static void
 emit_caller_restore(asm_ctx_t *ctx)
 {
-    int max_cs = ctx->max_ssa < 8 ? ctx->max_ssa : 8;
+    int max_cs = ctx->max_ssa < 7 ? ctx->max_ssa : 7;
     int n_cs = max_cs + 1;
     if (n_cs % 2 != 0) n_cs++;
     int save_size = n_cs * 8;
@@ -830,9 +830,9 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
 
     /* Allocate stack space for callee-saved regs AND spilled SSA values */
     int stack_size = 0;
-    /* %9-%13 are callee-saved (R12,R13,R14,R15,RBX) */
-    if (max_ssa >= 9) {
-        int saved = max_ssa - 8;
+    /* %8-%12 are callee-saved (R12,R13,R14,R15,RBX) */
+    if (max_ssa >= 8) {
+        int saved = max_ssa - 7;
         if (saved > 5) saved = 5;
         stack_size += saved * 8;
     }
@@ -857,9 +857,9 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
     }
 
     /* Save callee-saved registers to stack */
-    /* %9=R12, %10=R13, %11=R14, %12=R15, %13=RBX */
+    /* %8=R12, %9=R13, %10=R14, %11=R15, %12=RBX */
     int slot = 0;
-    for (int i = 9; i <= 13 && i <= max_ssa; i++) {
+    for (int i = 8; i <= 12 && i <= max_ssa; i++) {
         x86_64_reg_t reg = ssa_to_reg(i);
         /* mov [rbp - offset], reg */
         int offset = -((slot + 1) * 8);
@@ -918,7 +918,7 @@ emit_epilogue(asm_ctx_t *ctx, int max_ssa)
 {
     /* Restore callee-saved registers */
     int slot = 0;
-    for (int i = 9; i <= 13 && i <= max_ssa; i++) {
+    for (int i = 8; i <= 12 && i <= max_ssa; i++) {
         x86_64_reg_t reg = ssa_to_reg(i);
         int offset = -((slot + 1) * 8);
         /* mov reg, [rbp - offset] */
@@ -1696,6 +1696,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                             size_t off = ctx->tb.size;
                             tb_emit(&ctx->tb, buf, pos);
                             str_patch_add(ctx, off + 3, sid);
+                            /* Set AL=0 for variadic ABI (no vector args) */
+                            tb_byte(&ctx->tb, 0x31); tb_byte(&ctx->tb, 0xC0);
                             int si = add_sym(ctx->code, ARCH_SYM_GLOBAL, "printf", 0, 0);
                             size_t rp;
                             emit_call(&ctx->tb, &rp);
@@ -1730,18 +1732,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                         } else {
                             /* Variable: use printf("%d\n", val) or printf("%d", val) */
                             const char *fmt = is_println ? "%d\n" : "%d";
-                            /* RDI = format string */
-                            int sid_fmt = add_string(ctx, fmt);
-                            uint8_t buf[7];
-                            int pos = 0;
-                            buf[pos++] = REX_W | REX;
-                            buf[pos++] = 0x8D;
-                            buf[pos++] = _modrm(7, 0, 5);  /* lea rdi, [rip+disp32] */
-                            buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0;
-                            size_t off1 = ctx->tb.size;
-                            tb_emit(&ctx->tb, buf, pos);
-                            str_patch_add(ctx, off1 + 3, sid_fmt);
-                            /* RSI = value */
+                            /* RSI = value (load FIRST to avoid clobbering RDI) */
                             int val_reg;
                             if (arg->type == IR_OPERAND_IMM) {
                                 int ok2;
@@ -1758,8 +1749,21 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                                     emit_mov_rr(&ctx->tb, REG_RSI, val_reg);
                                 }
                             }
+                            /* RDI = format string (load AFTER value to avoid conflict) */
+                            int sid_fmt = add_string(ctx, fmt);
+                            uint8_t buf[7];
+                            int pos = 0;
+                            buf[pos++] = REX_W | REX;
+                            buf[pos++] = 0x8D;
+                            buf[pos++] = _modrm(7, 0, 5);  /* lea rdi, [rip+disp32] */
+                            buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0;
+                            size_t off1 = ctx->tb.size;
+                            tb_emit(&ctx->tb, buf, pos);
+                            str_patch_add(ctx, off1 + 3, sid_fmt);
                             /* Align stack to 16 bytes (printf is variadic) */
                             emit_sub_rsp(&ctx->tb, 8);
+                            /* Set AL=0 for variadic ABI (no vector args) */
+                            tb_byte(&ctx->tb, 0x31); tb_byte(&ctx->tb, 0xC0);
                             int si = add_sym(ctx->code, ARCH_SYM_GLOBAL, "printf", 0, 0);
                             size_t rp;
                             emit_call(&ctx->tb, &rp);
