@@ -1843,18 +1843,18 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
             int need_save_ret = (inst->result.n > 0);
+            int temp_spill = ctx->max_ssa + 1;
             if (need_save_ret) {
-                /* mov rbx, rax — save return value to callee-saved register */
-                emit_mov_rr(&ctx->tb, REG_RBX, REG_RAX);
+                /* Save return value to spill area (RBP-relative, no RSP change) */
+                spill_store(&ctx->tb, REG_RAX, temp_spill);
             }
             emit_caller_restore(ctx);
             if (need_save_ret) {
                 if (dst_spill >= 0) {
-                    /* Destination is spilled: store RBX to spill area */
-                    spill_store(&ctx->tb, REG_RBX, dst_spill);
+                    spill_load(&ctx->tb, temp_spill, REG_RAX);
+                    spill_store(&ctx->tb, REG_RAX, dst_spill);
                 } else {
-                    /* mov dst, rbx — move return value to destination */
-                    emit_mov_rr(&ctx->tb, dst_reg, REG_RBX);
+                    spill_load(&ctx->tb, temp_spill, dst_reg);
                 }
             }
             return 0;
@@ -2421,15 +2421,17 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
             int sys_need_save = (inst->result.n > 0);
+            int sys_temp_spill = ctx->max_ssa + 1;
             if (sys_need_save) {
-                emit_mov_rr(&ctx->tb, REG_RBX, REG_RAX);
+                spill_store(&ctx->tb, REG_RAX, sys_temp_spill);
             }
             emit_caller_restore(ctx);
             if (sys_need_save) {
                 if (sys_spill >= 0) {
-                    spill_store(&ctx->tb, REG_RBX, sys_spill);
+                    spill_load(&ctx->tb, sys_temp_spill, REG_RAX);
+                    spill_store(&ctx->tb, REG_RAX, sys_spill);
                 } else {
-                    emit_mov_rr(&ctx->tb, sys_dst, REG_RBX);
+                    spill_load(&ctx->tb, sys_temp_spill, sys_dst);
                 }
             }
             return 0;
