@@ -1254,6 +1254,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     /* size_t reloff; -- unused */
 
     int rspill = 0;
+    int ret;
     dst = REG_NONE;
     if (inst->result.n > 0) {
         int id = ssa_id(inst->result.reg[0].id);
@@ -1438,8 +1439,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = 0x0F;
             buf[pos++] = 0xAF;
             buf[pos++] = modrm;
+            int ret = tb_emit(&ctx->tb, buf, pos);
             if (rspill) spill_store(&ctx->tb, dst, rspill);
-            return tb_emit(&ctx->tb, buf, pos);
+            return ret;
         }
 
     case IR_OPCODE_NEG:
@@ -1467,8 +1469,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = rex;
             buf[pos++] = 0xF7;
             buf[pos++] = modrm;
+            ret = tb_emit(&ctx->tb, buf, pos);
             if (rspill) spill_store(&ctx->tb, dst, rspill);
-            return tb_emit(&ctx->tb, buf, pos);
+            return ret;
         }
 
     case IR_OPCODE_NOT:
@@ -1483,8 +1486,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = rex;
             buf[pos++] = 0xF7;
             buf[pos++] = modrm;
+            ret = tb_emit(&ctx->tb, buf, pos);
             if (rspill) spill_store(&ctx->tb, dst, rspill);
-            return tb_emit(&ctx->tb, buf, pos);
+            return ret;
         }
 
     case IR_OPCODE_AND:
@@ -1549,8 +1553,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = rex;
             buf[pos++] = 0xD3;
             buf[pos++] = _modrm(4, 3, REG_CODE(dst));
+            ret = tb_emit(&ctx->tb, buf, pos);
             if (rspill) spill_store(&ctx->tb, dst, rspill);
-            return tb_emit(&ctx->tb, buf, pos);
+            return ret;
         }
 
     case IR_OPCODE_SHR:
@@ -1566,8 +1571,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = rex;
             buf[pos++] = 0xD3;
             buf[pos++] = _modrm(7, 3, REG_CODE(dst));
+            ret = tb_emit(&ctx->tb, buf, pos);
             if (rspill) spill_store(&ctx->tb, dst, rspill);
-            return tb_emit(&ctx->tb, buf, pos);
+            return ret;
         }
 
     case IR_OPCODE_CMP_EQ:
