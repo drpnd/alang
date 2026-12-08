@@ -1790,8 +1790,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
             /* Save caller-saved registers before the call */
-            /* Push all arguments onto stack in order, then pop into ABI regs.
-             * This avoids all register conflicts (same approach as SYSCALL). */
+            /* Move arguments to argument registers in REVERSE order. */
             for (int i = (nargs < 6 ? nargs : 6) - 1; i >= 0; i--) {
                 ir_operand_t *arg = &inst->operands[i];
                 if (arg->type == IR_OPERAND_IMM && arg->u.imm.type == IR_IMM_STR) {
@@ -1799,43 +1798,33 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     int sid = add_string(ctx, str);
                     uint8_t buf[7];
                     int pos = 0;
-                    buf[pos++] = REX_W | REX_R | REX;
+                    buf[pos++] = REX_W | (REG_REX(x86_arg_regs[i]) ? REX_R : 0) | REX;
                     buf[pos++] = 0x8D;
-                    buf[pos++] = _modrm(2, 0, 5);
+                    buf[pos++] = _modrm(REG_CODE(x86_arg_regs[i]), 0, 5);
                     buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0;
                     size_t off = ctx->tb.size;
                     tb_emit(&ctx->tb, buf, pos);
                     str_patch_add(ctx, off + 3, sid);
-                    tb_byte(&ctx->tb, 0x41); tb_byte(&ctx->tb, 0x52);
                 } else if (arg->type == IR_OPERAND_IMM) {
                     int ok;
                     int64_t val = operand_imm(arg, &ok);
                     if (ok) {
-                        emit_mov_imm(&ctx->tb, REG_RAX, val);
-                        tb_byte(&ctx->tb, 0x50);
+                        emit_mov_imm(&ctx->tb, x86_arg_regs[i], val);
                     }
                 } else {
                     int src_reg = operand_reg(arg);
-                    if (src_reg >= REG_R8) {
-                        tb_byte(&ctx->tb, 0x41);
+                    if (src_reg != x86_arg_regs[i]) {
+                        emit_mov_rr(&ctx->tb, x86_arg_regs[i], src_reg);
                     }
-                    tb_byte(&ctx->tb, 0x50 | (src_reg & 7));
                 }
             }
-            for (int i = 0; i < nargs && i < 6; i++) {
-                int target = x86_arg_regs[i];
-                if (target >= REG_R8) {
-                    tb_byte(&ctx->tb, 0x41);
-                    tb_byte(&ctx->tb, 0x58 | (target & 7));
-                } else {
-                    tb_byte(&ctx->tb, 0x58 | (target & 7));
-                }
-            }
-
+            /* Align stack to 16 bytes */
+            emit_sub_rsp(&ctx->tb, 8);
             /* Stack is already 16-byte aligned (caller_save uses multiple of 16,
              * pushes/pops are balanced). No extra alignment needed. */
             size_t relpos;
             emit_call(&ctx->tb, &relpos);
+            emit_add_rsp(&ctx->tb, 8);
             if (symidx >= 0) {
                 add_rel(ctx->code, ARCH_REL_BRANCH, relpos, symidx);
             }
