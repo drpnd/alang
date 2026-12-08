@@ -406,6 +406,51 @@ ssa_to_reg(int id)
     return ssa_regs[id];
 }
 
+static textbuf_t *g_cur_tb = NULL;  /* Current textbuf for spill_load in operand_reg */
+
+/* Forward declarations for spill functions */
+static x86_64_reg_t spill_load(textbuf_t *tb, int id, x86_64_reg_t reg);
+static void spill_store(textbuf_t *tb, x86_64_reg_t reg, int id);
+/* Spill area: [RBP - (id - X86_MAX_REGS + 1) * 8]
+ * Each spilled SSA value gets 8 bytes on the stack. */
+static int
+spill_offset(int id)
+{
+    return -((id - X86_MAX_REGS + 1) * 8 + 16);  /* +16 for saved RBP/RIP */
+}
+
+/* Load spilled SSA value into register.
+ * MOV reg, [RBP + offset] */
+static x86_64_reg_t
+spill_load(textbuf_t *tb, int id, x86_64_reg_t reg)
+{
+    int off = spill_offset(id);
+    /* MOV r64, [RBP + disp32]: REX.W 0x8B /r with mod=10 (disp32) */
+    int rex = REX_W;
+    if (REG_REX(reg)) rex |= REX_R;
+    tb_byte(tb, rex | REX);
+    tb_byte(tb, 0x8B);
+    tb_byte(tb, _modrm(REG_CODE(reg), 2, 5));  /* mod=2, rm=5 (RBP+disp32) */
+    tb_u32(tb, (uint32_t)off);
+    return reg;
+}
+
+/* Store register to spilled SSA value.
+ * MOV [RBP + offset], reg */
+static void
+spill_store(textbuf_t *tb, x86_64_reg_t reg, int id)
+{
+    int off = spill_offset(id);
+    int rex = REX_W;
+    if (REG_REX(reg)) rex |= REX_B;
+    tb_byte(tb, rex | REX);
+    tb_byte(tb, 0x89);
+    tb_byte(tb, _modrm(REG_CODE(reg), 2, 5));  /* mod=2, rm=5 (RBP+disp32) */
+    tb_u32(tb, (uint32_t)off);
+}
+
+
+
 /*
  * Emit REX + opcode + ModR/M for reg-reg instruction.
  * E.g: add dst, src => REX.W + 0x01 + ModR/M(src, dst)
@@ -932,7 +977,12 @@ operand_reg(ir_operand_t *op)
 {
     if (op->type == IR_OPERAND_REG) {
         int id = ssa_id(op->u.reg.id);
-        return ssa_to_reg(id);
+        x86_64_reg_t r = ssa_to_reg(id);
+        if (r == REG_NONE) {
+            /* Spilled: load from stack into R10 */
+            return spill_load(g_cur_tb, id, REG_R10);
+        }
+        return r;
     }
     return REG_NONE;
 }
@@ -1158,14 +1208,18 @@ try_emit_binop_imm(asm_ctx_t *ctx, x86_64_reg_t dst, x86_64_reg_t src0,
 static int
 compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 {
+    g_cur_tb = &ctx->tb;
     x86_64_reg_t dst, src0, src1;
     int ok;
     int64_t imm;
     /* size_t reloff; -- unused */
 
+    int rspill = 0;
     dst = REG_NONE;
     if (inst->result.n > 0) {
-        dst = ssa_to_reg(ssa_id(inst->result.reg[0].id));
+        int id = ssa_id(inst->result.reg[0].id);
+        dst = ssa_to_reg(id);
+        if (dst == REG_NONE) { dst = REG_RAX; rspill = id; }
     }
 
     switch (inst->opcode) {
