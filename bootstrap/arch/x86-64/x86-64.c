@@ -2479,10 +2479,11 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_LOAD32: {
         /* Load 4-byte f32 from memory, widen to f64 in integer register.
+         * Use R11 for address to avoid clobbering R10 (spilled result dst).
          * MOVSS XMM0, [base]  — load 32-bit float
          * CVTSS2SD XMM0, XMM0 — widen to double
          * MOVQ dst, XMM0      — move to integer register */
-        int base_reg = operand_reg_scratch(&inst->operands[0], REG_R10);
+        int base_reg = operand_reg_scratch(&inst->operands[0], REG_R11);
         emit_movss_load(&ctx->tb, REG_XMM0, base_reg);
         emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
         emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
@@ -2492,13 +2493,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_STORE32: {
         /* Store f64 (in int reg) as f32 to memory.
+         * Load addr into R11, val into R10 to avoid conflicts.
          * MOVQ XMM0, val   — move int to XMM
          * CVTSD2SS XMM0, XMM0 — narrow to float
          * MOVSS [addr], XMM0  — store 32-bit float */
-        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        emit_movq_r2xmm(&ctx->tb, REG_XMM0, val_reg);
-        emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
-        int addr_reg = operand_reg_scratch(&inst->operands[0], REG_R10);
+        int addr_reg = operand_reg_scratch(&inst->operands[0], REG_R11);
+        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_movss_store(&ctx->tb, REG_XMM0, addr_reg);
         return 0;
     }
