@@ -376,13 +376,13 @@ asm_ctx_free(asm_ctx_t *ctx)
 /*
  * SSA register allocator
  * Maps SSA value IDs ("%0", "%1", ...) to x86-64 registers.
- * Uses first 13 GP registers (R10 reserved as scratch); overflow goes to stack.
+ * Uses 12 GP registers (R10, R11 reserved as scratch); overflow goes to stack.
  */
-#define X86_MAX_REGS 13
+#define X86_MAX_REGS 12
 static const x86_64_reg_t ssa_regs[X86_MAX_REGS] = {
     REG_RAX, REG_RCX, REG_RDX, REG_RSI, REG_RDI,
-    REG_R8,  REG_R9,  REG_R11, REG_R12, REG_R13,
-    REG_R14, REG_R15, REG_RBX
+    REG_R8,  REG_R9,  REG_R12, REG_R13, REG_R14,
+    REG_R15, REG_RBX
 };
 
 /*
@@ -747,11 +747,11 @@ static const x86_64_reg_t arg_regs[6] = {
  */
 
 /* Save caller-saved registers (SSA %0-%8) to stack before a call.
- * %0=RAX, %1=RCX, %2=RDX, %3=RSI, %4=RDI, %5=R8, %6=R9, %7=R11 (R10=scratch) */
+ * %0=RAX, %1=RCX, %2=RDX, %3=RSI, %4=RDI, %5=R8, %6=R9 (R10,R11=scratch) */
 static void
 emit_caller_save(asm_ctx_t *ctx)
 {
-    int max_cs = ctx->max_ssa < 7 ? ctx->max_ssa : 7;
+    int max_cs = ctx->max_ssa < 6 ? ctx->max_ssa : 6;
     int n_cs = max_cs + 1;
     if (n_cs % 2 != 0) n_cs++;
     int save_size = n_cs * 8;
@@ -785,7 +785,7 @@ emit_caller_save(asm_ctx_t *ctx)
 static void
 emit_caller_restore(asm_ctx_t *ctx)
 {
-    int max_cs = ctx->max_ssa < 7 ? ctx->max_ssa : 7;
+    int max_cs = ctx->max_ssa < 6 ? ctx->max_ssa : 6;
     int n_cs = max_cs + 1;
     if (n_cs % 2 != 0) n_cs++;
     int save_size = n_cs * 8;
@@ -830,9 +830,9 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
 
     /* Allocate stack space for callee-saved regs AND spilled SSA values */
     int stack_size = 0;
-    /* %8-%12 are callee-saved (R12,R13,R14,R15,RBX) */
-    if (max_ssa >= 8) {
-        int saved = max_ssa - 7;
+    /* %7-%11 are callee-saved (R12,R13,R14,R15,RBX) */
+    if (max_ssa >= 7) {
+        int saved = max_ssa - 6;
         if (saved > 5) saved = 5;
         stack_size += saved * 8;
     }
@@ -857,9 +857,9 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
     }
 
     /* Save callee-saved registers to stack */
-    /* %8=R12, %9=R13, %10=R14, %11=R15, %12=RBX */
+    /* %7=R12, %8=R13, %9=R14, %10=R15, %11=RBX */
     int slot = 0;
-    for (int i = 8; i <= 12 && i <= max_ssa; i++) {
+    for (int i = 7; i <= 11 && i <= max_ssa; i++) {
         x86_64_reg_t reg = ssa_to_reg(i);
         /* mov [rbp - offset], reg */
         int offset = -((slot + 1) * 8);
@@ -918,7 +918,7 @@ emit_epilogue(asm_ctx_t *ctx, int max_ssa)
 {
     /* Restore callee-saved registers */
     int slot = 0;
-    for (int i = 8; i <= 12 && i <= max_ssa; i++) {
+    for (int i = 7; i <= 11 && i <= max_ssa; i++) {
         x86_64_reg_t reg = ssa_to_reg(i);
         int offset = -((slot + 1) * 8);
         /* mov reg, [rbp - offset] */
@@ -1253,7 +1253,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     if (inst->result.n > 0) {
         int id = ssa_id(inst->result.reg[0].id);
         dst = ssa_to_reg(id);
-        if (dst == REG_NONE) { dst = REG_RAX; rspill = id; }
+        if (dst == REG_NONE) { dst = REG_R10; rspill = id; }
     }
 
     switch (inst->opcode) {
@@ -1353,7 +1353,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
             (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1]))) {
             src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
             emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x58, REG_XMM0, REG_XMM1);  /* ADDSD */
@@ -1371,7 +1371,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
         }
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_mov_rr(&ctx->tb, dst, src0);
         emit_rr(&ctx->tb, 0x01, dst, src1, 1);  /* dst += src1 */
         if (rspill) spill_store(&ctx->tb, dst, rspill);
@@ -1381,7 +1381,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         /* Float SUB: use SSE2 SUBSD */
         if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0])) {
             src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
             emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x5C, REG_XMM0, REG_XMM1);  /* SUBSD */
@@ -1395,7 +1395,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         } else src0 = operand_reg(&inst->operands[0]);
         if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 5))
             return 0;
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_mov_rr(&ctx->tb, dst, src0);
         emit_rr(&ctx->tb, 0x29, dst, src1, 1);  /* dst -= src1 */
         return 0;
@@ -1404,36 +1404,26 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         /* Float MUL: use SSE2 MULSD */
         if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0])) {
             src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
             emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x59, REG_XMM0, REG_XMM1);  /* MULSD */
             emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
             return 0;
         }
+        /* Load src0 first, move to dst, then load src1 using R10 scratch.
+         * This avoids using R11 (SSA %7) as scratch. */
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        /* imul dst, src0, src1 — REX.W 0x0F AF /r */
+        emit_mov_rr(&ctx->tb, dst, src0);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
+        /* imul dst, src1 — REX.W 0x0F AF /r */
         {
             uint8_t buf[4];
             int pos = 0;
             int rex = REX_W;
-            int modrm = _modrm(REG_CODE(src0), 3, REG_CODE(dst));
-            rex |= REG_REX(dst) ? REX_R : 0;
-            rex |= REG_REX(src0) ? REX_B : 0;
-            if (rex) buf[pos++] = rex | REX;
-            buf[pos++] = 0x0F;
-            buf[pos++] = 0xAF;
-            buf[pos++] = modrm;
-            (void)src1;  /* imul only uses dst and src0 in this encoding */
-            /* Actually: imul dst, src0 — but we need src1 too */
-            /* Use: mov dst, src0; imul dst, src1 */
-            emit_mov_rr(&ctx->tb, dst, src0);
-            rex = REX_W;
-            modrm = _modrm(REG_CODE(dst), 3, REG_CODE(src1));
+            int modrm = _modrm(REG_CODE(dst), 3, REG_CODE(src1));
             rex |= REG_REX(dst) ? REX_R : 0;
             rex |= REG_REX(src1) ? REX_B : 0;
-            pos = 0;
             if (rex) buf[pos++] = rex | REX;
             buf[pos++] = 0x0F;
             buf[pos++] = 0xAF;
@@ -1492,7 +1482,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         } else src0 = operand_reg(&inst->operands[0]);
         if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 4))
             return 0;
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_mov_rr(&ctx->tb, dst, src0);
         emit_rr(&ctx->tb, 0x21, dst, src1, 1);  /* dst &= src1 */
         return 0;
@@ -1505,7 +1495,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         } else src0 = operand_reg(&inst->operands[0]);
         if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 1))
             return 0;
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_mov_rr(&ctx->tb, dst, src0);
         emit_rr(&ctx->tb, 0x09, dst, src1, 1);  /* dst |= src1 */
         return 0;
@@ -1518,14 +1508,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         } else src0 = operand_reg(&inst->operands[0]);
         if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 6))
             return 0;
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_mov_rr(&ctx->tb, dst, src0);
         emit_rr(&ctx->tb, 0x31, dst, src1, 1);  /* dst ^= src1 */
         return 0;
 
     case IR_OPCODE_SHL:
         src0 = operand_reg(&inst->operands[0]);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         {
             /* mov dst, src0; mov cl, src1_low; shl dst, cl */
             emit_mov_rr(&ctx->tb, dst, src0);
@@ -1542,7 +1532,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_SHR:
         src0 = operand_reg(&inst->operands[0]);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         {
             emit_mov_rr(&ctx->tb, dst, src0);
             /* mov rcx, src1 (to get shift count in CL) */
@@ -1558,37 +1548,37 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_CMP_EQ:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_cmp_rr(&ctx->tb, src0, src1);
         emit_setcc_movzx(&ctx->tb, 0x04, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* sete */
 
     case IR_OPCODE_CMP_NE:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_cmp_rr(&ctx->tb, src0, src1);
         emit_setcc_movzx(&ctx->tb, 0x05, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setne */
 
     case IR_OPCODE_CMP_LT:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_cmp_rr(&ctx->tb, src0, src1);
         emit_setcc_movzx(&ctx->tb, 0x0C, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setl */
 
     case IR_OPCODE_CMP_LE:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_cmp_rr(&ctx->tb, src0, src1);
         emit_setcc_movzx(&ctx->tb, 0x0E, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setle */
 
     case IR_OPCODE_CMP_GT:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_cmp_rr(&ctx->tb, src0, src1);
         emit_setcc_movzx(&ctx->tb, 0x0F, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setg */
 
     case IR_OPCODE_CMP_GE:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_cmp_rr(&ctx->tb, src0, src1);
         emit_setcc_movzx(&ctx->tb, 0x0D, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setge */
 
@@ -1853,7 +1843,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 dst_reg = ssa_to_reg(id);
                 if (dst_reg == REG_NONE) {
                     dst_spill = id;
-                    dst_reg = REG_RAX;
+                    dst_reg = REG_R10;
                 }
             }
             int need_save_ret = (inst->result.n > 0);
@@ -1870,11 +1860,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             if (need_save_ret) {
                 if (dst_spill >= 0) {
                     int off = ctx->temp_spill_off;
-                    tb_byte(&ctx->tb, REX_W | REX);
+                    int rex = REX_W | (REG_REX(dst_reg) ? REX_R : 0) | REX;
+                    tb_byte(&ctx->tb, rex);
                     tb_byte(&ctx->tb, 0x8B);
-                    tb_byte(&ctx->tb, _modrm(0, 2, 5));
+                    tb_byte(&ctx->tb, _modrm(REG_CODE(dst_reg), 2, 5));
                     tb_u32(&ctx->tb, (uint32_t)off);
-                    spill_store(&ctx->tb, REG_RAX, dst_spill);
+                    spill_store(&ctx->tb, dst_reg, dst_spill);
                 } else {
                     int off = ctx->temp_spill_off;
                     int rex = REX_W | (REG_REX(dst_reg) ? REX_R : 0) | REX;
@@ -1966,7 +1957,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
          * IMPORTANT: Load val FIRST, then addr, to avoid R10 conflicts.
          * If addr is a global, it uses LEA R10. If val is spilled,
          * operand_reg loads into R10, overwriting addr. */
-        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         /* If val is spilled and loaded into R10, move to R11 to avoid
          * conflict with LEA R10 for global address. */
         if (val_reg == REG_R10) {
@@ -2030,7 +2021,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         /* LOAD8: dst = *(uint8_t*)(base + idx)
          * MOVZB r32, [base + idx] — 0x0F B6 /r with SIB
          * Load index into R11 first, then base (may use R10 via spill_load) */
-        int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         int base_reg = operand_reg(&inst->operands[0]);
         uint8_t buf[4];
         int pos = 0;
@@ -2165,7 +2156,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         /* Float DIV: use SSE2 DIVSD */
         if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0])) {
             src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
             emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x5E, REG_XMM0, REG_XMM1);  /* DIVSD */
@@ -2177,7 +2168,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
          * idiv clobbers both RAX and RDX. cqto also clobbers RDX.
          * Save both RAX and RDX via push, restore RDX after. */
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         /* Save RDX (clobbered by cqto) and RAX (clobbered by idiv) */
         tb_byte(&ctx->tb, 0x52);  /* push rdx */
         tb_byte(&ctx->tb, 0x50);  /* push rax */
@@ -2210,7 +2201,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         /* Unsigned division: div rm divides RDX:RAX by rm.
          * idiv clobbers both RAX and RDX. Use push/pop to save RDX. */
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         if (dst != REG_RDX) {
             tb_byte(&ctx->tb, 0x52);  /* push rdx */
         }
@@ -2240,7 +2231,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
          * cqto also clobbers RDX before idiv runs.
          * Save both RAX and RDX via push, restore RAX after. */
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         /* Save RDX (clobbered by cqto) and RAX (clobbered by idiv) */
         tb_byte(&ctx->tb, 0x52);  /* push rdx */
         tb_byte(&ctx->tb, 0x50);  /* push rax */
@@ -2295,7 +2286,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         int field_reg = src0 + field_idx;
         int val_reg = REG_RAX;
         if (inst->noperands > 2) {
-            val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[2], REG_R11);
+            val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[2], REG_R10);
         }
         if (field_reg != val_reg) {
             emit_mov_rr(&ctx->tb, field_reg, val_reg);
@@ -2333,7 +2324,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     int64_t val = operand_imm(&inst->operands[i], &ok);
                     emit_mov_imm(&ctx->tb, data_dst, val);
                 } else {
-                    int src = operand_reg_or_imm_scratch(ctx, &inst->operands[i], REG_R11);
+                    int src = operand_reg_or_imm_scratch(ctx, &inst->operands[i], REG_R10);
                     if (data_dst != src) {
                         emit_mov_rr(&ctx->tb, data_dst, src);
                     }
@@ -2345,7 +2336,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_CHECK_VARIANT: {
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_cmp_rr(&ctx->tb, src0, src1);
         return emit_setcc_movzx(&ctx->tb, 0x84, dst);  /* setz */
     }
@@ -2450,7 +2441,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 sys_dst = ssa_to_reg(id);
                 if (sys_dst == REG_NONE) {
                     sys_spill = id;
-                    sys_dst = REG_RAX;
+                    sys_dst = REG_R10;
                 }
             }
             int sys_need_save = (inst->result.n > 0);
@@ -2465,11 +2456,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             if (sys_need_save) {
                 if (sys_spill >= 0) {
                     int off = ctx->temp_spill_off;
-                    tb_byte(&ctx->tb, REX_W | REX);
+                    int rex = REX_W | (REG_REX(sys_dst) ? REX_R : 0) | REX;
+                    tb_byte(&ctx->tb, rex);
                     tb_byte(&ctx->tb, 0x8B);
-                    tb_byte(&ctx->tb, _modrm(0, 2, 5));
+                    tb_byte(&ctx->tb, _modrm(REG_CODE(sys_dst), 2, 5));
                     tb_u32(&ctx->tb, (uint32_t)off);
-                    spill_store(&ctx->tb, REG_RAX, sys_spill);
+                    spill_store(&ctx->tb, sys_dst, sys_spill);
                 } else {
                     int off = ctx->temp_spill_off;
                     int rex = REX_W | (REG_REX(sys_dst) ? REX_R : 0) | REX;
