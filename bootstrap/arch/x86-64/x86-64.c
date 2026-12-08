@@ -2011,19 +2011,66 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_STORE8: {
         /* STORE8: *(uint8_t*)(base + idx) = val
-         * MOV [base + idx], r8 — 0x88 /r with SIB
-         * Use RAX for val, R11 for idx, then base via operand_reg (may use R10) */
-        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[2], REG_RAX);
-        int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+         * Compute effective address in R10, then store byte.
+         * This avoids SIB register conflicts. */
         int base_reg = operand_reg(&inst->operands[0]);
-        uint8_t buf[4];
-        int pos = 0;
-        int rex = (REG_REX(val_reg) ? REX_R : 0) | (REG_REX(base_reg) ? REX_B : 0) | (REG_REX(idx_reg) ? REX_X : 0);
-        if (rex) buf[pos++] = rex | REX;
-        buf[pos++] = 0x88;  /* MOV r/m8, r8 */
-        buf[pos++] = _modrm(0, REG_CODE(val_reg), 4);
-        buf[pos++] = _sib(REG_CODE(base_reg), REG_CODE(idx_reg), 0);
-        return tb_emit(&ctx->tb, buf, pos);
+        /* MOV R10, base_reg */
+        if (base_reg != REG_R10) {
+            emit_mov_rr(&ctx->tb, REG_R10, base_reg);
+        }
+        /* ADD R10, idx (if idx is immediate) */
+        if (inst->operands[1].type == IR_OPERAND_IMM) {
+            int ok;
+            int64_t idx = operand_imm(&inst->operands[1], &ok);
+            if (ok) {
+                if (idx != 0) {
+                    /* ADD R10, imm32: REX.W 0x81 /0 imm32 */
+                    tb_byte(&ctx->tb, REX_W | REX_B | REX);
+                    tb_byte(&ctx->tb, 0x81);
+                    tb_byte(&ctx->tb, _modrm(0, 3, REG_CODE(REG_R10)));
+                    int32_t imm32 = (int32_t)idx;
+                    tb_emit(&ctx->tb, (uint8_t*)&imm32, 4);
+                }
+            } else {
+                /* Not a simple immediate, use register */
+                int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+                /* ADD R10, idx_reg */
+                tb_byte(&ctx->tb, REX_W | REX_B | REX_R | REX);
+                tb_byte(&ctx->tb, 0x01);
+                tb_byte(&ctx->tb, _modrm(REG_CODE(idx_reg), 3, REG_CODE(REG_R10)));
+            }
+        } else {
+            int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            /* ADD R10, idx_reg */
+            int rex = REX_W | REX_B;
+            if (REG_REX(idx_reg)) rex |= REX_R;
+            tb_byte(&ctx->tb, rex | REX);
+            tb_byte(&ctx->tb, 0x01);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(idx_reg), 3, REG_CODE(REG_R10)));
+        }
+        /* Store val byte to [R10] */
+        if (inst->operands[2].type == IR_OPERAND_IMM) {
+            int ok;
+            int64_t val = operand_imm(&inst->operands[2], &ok);
+            if (ok) {
+                /* MOV BYTE [R10], imm8: REX.B 0xC6 /0 imm8 */
+                tb_byte(&ctx->tb, REX_B | REX);
+                tb_byte(&ctx->tb, 0xC6);
+                tb_byte(&ctx->tb, _modrm(0, 0, REG_CODE(REG_R10)));
+                tb_byte(&ctx->tb, (uint8_t)val);
+                return 0;
+            }
+        }
+        /* val is a register: MOV [R10], val_reg */
+        {
+            int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[2], REG_R11);
+            int rex = REX_B;
+            if (REG_REX(val_reg)) rex |= REX_R;
+            tb_byte(&ctx->tb, rex | REX);
+            tb_byte(&ctx->tb, 0x88);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(val_reg), 0, REG_CODE(REG_R10)));
+        }
+        return 0;
     }
 
     case IR_OPCODE_GET_ELEM: {
