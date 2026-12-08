@@ -1017,6 +1017,8 @@ fn forward_ple_layer(layer_idx: i64) {
 
 fn to_bf16_val(val: f32) (r: f32) {
     let dummy: i64 = __malloc(1)
+    let dummy2: i64 = __malloc(1)
+    __byte_store(dummy2, 0, 0)
     __byte_store(dummy, 0, 0)
     __mem_store_f32(g_bf16_scratch, val)
     __byte_store(g_bf16_scratch, 0, 0)
