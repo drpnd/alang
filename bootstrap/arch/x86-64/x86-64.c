@@ -2521,6 +2521,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         emit_movss_load(&ctx->tb, REG_XMM0, base_reg);
         emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
         emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
     }
 
@@ -2545,6 +2546,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
         emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
         emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
     }
 
@@ -2580,6 +2582,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
         /* MOVQ dst, XMM0 */
         emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
     }
 
