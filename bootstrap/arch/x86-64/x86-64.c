@@ -1319,6 +1319,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x58, REG_XMM0, REG_XMM1);  /* ADDSD */
             emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
         }
         /* If src0 is immediate, load it directly into dst */
@@ -1327,11 +1328,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             if (ok) { emit_mov_imm(&ctx->tb, dst, v); src0 = dst; }
             else src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         } else src0 = operand_reg(&inst->operands[0]);
-        if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 0))
+        if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 0)) {
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
+        }
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_mov_rr(&ctx->tb, dst, src0);
         emit_rr(&ctx->tb, 0x01, dst, src1, 1);  /* dst += src1 */
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
 
     case IR_OPCODE_SUB:
