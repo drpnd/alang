@@ -1007,6 +1007,21 @@ operand_reg(ir_operand_t *op)
     return REG_NONE;
 }
 
+/* Like operand_reg but uses specified scratch for spilled values */
+static x86_64_reg_t
+operand_reg_scratch(ir_operand_t *op, x86_64_reg_t scratch)
+{
+    if (op->type == IR_OPERAND_REG) {
+        int id = ssa_id(op->u.reg.id);
+        x86_64_reg_t r = ssa_to_reg(id);
+        if (r == REG_NONE) {
+            return spill_load(g_cur_tb, id, scratch);
+        }
+        return r;
+    }
+    return REG_NONE;
+}
+
 /*
  * Get a register for an operand, loading immediates into a temp register.
  */
@@ -1063,7 +1078,7 @@ operand_reg_or_imm_scratch(asm_ctx_t *ctx, ir_operand_t *op, x86_64_reg_t scratc
             return scratch;
         }
     }
-    return operand_reg(op);
+    return operand_reg_scratch(op, scratch);
 }
 
 static x86_64_reg_t
@@ -1366,7 +1381,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
             if (ok) { emit_mov_imm(&ctx->tb, dst, v); src0 = dst; }
             else src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        } else src0 = operand_reg(&inst->operands[0]);
+        } else src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
         if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 0)) {
             if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
@@ -1392,7 +1407,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
             if (ok) { emit_mov_imm(&ctx->tb, dst, v); src0 = dst; }
             else src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        } else src0 = operand_reg(&inst->operands[0]);
+        } else src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
         if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 5))
             return 0;
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
@@ -1479,7 +1494,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
             if (ok) { emit_mov_imm(&ctx->tb, dst, v); src0 = dst; }
             else src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        } else src0 = operand_reg(&inst->operands[0]);
+        } else src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
         if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 4))
             return 0;
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
@@ -1492,7 +1507,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
             if (ok) { emit_mov_imm(&ctx->tb, dst, v); src0 = dst; }
             else src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        } else src0 = operand_reg(&inst->operands[0]);
+        } else src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
         if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 1))
             return 0;
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
@@ -1505,7 +1520,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
             if (ok) { emit_mov_imm(&ctx->tb, dst, v); src0 = dst; }
             else src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-        } else src0 = operand_reg(&inst->operands[0]);
+        } else src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
         if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 6))
             return 0;
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
@@ -1990,10 +2005,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 global_patch_add(ctx, off, si);
                 addr_reg = REG_R10;
             } else {
-                addr_reg = operand_reg(&inst->operands[0]);
+                addr_reg = operand_reg_scratch(&inst->operands[0], REG_R10);
             }
         } else {
-            addr_reg = operand_reg(&inst->operands[0]);
+            addr_reg = operand_reg_scratch(&inst->operands[0], REG_R10);
         }
         /* MOV [addr_reg], val_reg — 0x89 /r with mod=00 */
         {
