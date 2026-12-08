@@ -2633,14 +2633,9 @@ x86_64_assemble(ir_object_t *obj, arch_code_t *code)
         add_rel(code, ARCH_REL_PC32, lea_off, si);
     }
 
-    /* Patch global LEA instructions (RIP-relative) */
-    for (int i = 0; i < ctx.global_patches.count; i++) {
-        size_t lea_off = ctx.global_patches.lea_off[i];
-        int si = ctx.global_patches.sym_idx[i];
-        size_t sym_pos = code->sym.syms[si].pos;
-        int32_t disp = (int32_t)(sym_pos - (lea_off + 4));
-        memcpy(ctx.tb.buf + lea_off, &disp, 4);
-    }
+    /* Global LEA instructions are resolved by the linker via ARCH_REL_PC32
+     * relocations. Do NOT patch them at assembly time - the text and data
+     * sections are at different offsets and the linker knows the final layout. */
 
     code->text.s = ctx.tb.buf;
     code->text.size = ctx.tb.size;
