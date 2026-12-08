@@ -298,6 +298,7 @@ typedef struct {
     label_map_t labels;
     patch_list_t patches;
     int max_ssa;
+    int temp_spill_off;  /* offset for temp return value save */
     struct {
         size_t *lea_off;
         int *str_idx;
@@ -844,6 +845,7 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
     stack_size += 16;
     /* Align to 16 bytes */
     stack_size = ((stack_size + 15) / 16) * 16;
+    ctx->temp_spill_off = -stack_size;  /* temp spill at bottom of frame */
     if (stack_size > 0) {
         /* sub rsp, stack_size */
         buf[0] = REX | REX_W;
@@ -1843,18 +1845,31 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
             int need_save_ret = (inst->result.n > 0);
-            int temp_spill = ctx->max_ssa + 1;
             if (need_save_ret) {
-                /* Save return value to spill area (RBP-relative, no RSP change) */
-                spill_store(&ctx->tb, REG_RAX, temp_spill);
+                /* Save return value using dedicated temp spill offset */
+                int off = ctx->temp_spill_off;
+                int rex = REX_W | (REG_REX(REG_RAX) ? REX_R : 0) | REX;
+                tb_byte(&ctx->tb, rex);
+                tb_byte(&ctx->tb, 0x89);
+                tb_byte(&ctx->tb, _modrm(REG_CODE(REG_RAX), 2, 5));
+                tb_u32(&ctx->tb, (uint32_t)off);
             }
             emit_caller_restore(ctx);
             if (need_save_ret) {
                 if (dst_spill >= 0) {
-                    spill_load(&ctx->tb, temp_spill, REG_RAX);
+                    int off = ctx->temp_spill_off;
+                    tb_byte(&ctx->tb, REX_W | REX);
+                    tb_byte(&ctx->tb, 0x8B);
+                    tb_byte(&ctx->tb, _modrm(0, 2, 5));
+                    tb_u32(&ctx->tb, (uint32_t)off);
                     spill_store(&ctx->tb, REG_RAX, dst_spill);
                 } else {
-                    spill_load(&ctx->tb, temp_spill, dst_reg);
+                    int off = ctx->temp_spill_off;
+                    int rex = REX_W | (REG_REX(dst_reg) ? REX_R : 0) | REX;
+                    tb_byte(&ctx->tb, rex);
+                    tb_byte(&ctx->tb, 0x8B);
+                    tb_byte(&ctx->tb, _modrm(REG_CODE(dst_reg), 2, 5));
+                    tb_u32(&ctx->tb, (uint32_t)off);
                 }
             }
             return 0;
@@ -2421,17 +2436,29 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
             int sys_need_save = (inst->result.n > 0);
-            int sys_temp_spill = ctx->max_ssa + 1;
             if (sys_need_save) {
-                spill_store(&ctx->tb, REG_RAX, sys_temp_spill);
+                int off = ctx->temp_spill_off;
+                tb_byte(&ctx->tb, REX_W | REX);
+                tb_byte(&ctx->tb, 0x89);
+                tb_byte(&ctx->tb, _modrm(0, 2, 5));
+                tb_u32(&ctx->tb, (uint32_t)off);
             }
             emit_caller_restore(ctx);
             if (sys_need_save) {
                 if (sys_spill >= 0) {
-                    spill_load(&ctx->tb, sys_temp_spill, REG_RAX);
+                    int off = ctx->temp_spill_off;
+                    tb_byte(&ctx->tb, REX_W | REX);
+                    tb_byte(&ctx->tb, 0x8B);
+                    tb_byte(&ctx->tb, _modrm(0, 2, 5));
+                    tb_u32(&ctx->tb, (uint32_t)off);
                     spill_store(&ctx->tb, REG_RAX, sys_spill);
                 } else {
-                    spill_load(&ctx->tb, sys_temp_spill, sys_dst);
+                    int off = ctx->temp_spill_off;
+                    int rex = REX_W | (REG_REX(sys_dst) ? REX_R : 0) | REX;
+                    tb_byte(&ctx->tb, rex);
+                    tb_byte(&ctx->tb, 0x8B);
+                    tb_byte(&ctx->tb, _modrm(REG_CODE(sys_dst), 2, 5));
+                    tb_u32(&ctx->tb, (uint32_t)off);
                 }
             }
             return 0;
