@@ -2229,6 +2229,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         tb_byte(&ctx->tb, 0x58);  /* pop rax */
         tb_byte(&ctx->tb, 0x5A);  /* pop rdx */
         emit_mov_rr(&ctx->tb, dst, REG_R10);
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
     }
 
@@ -2257,6 +2258,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         if (dst != REG_RDX) {
             tb_byte(&ctx->tb, 0x5A);  /* pop rdx */
         }
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
     }
 
@@ -2292,6 +2294,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         tb_byte(&ctx->tb, 0x58);  /* pop rax */
         tb_byte(&ctx->tb, 0x5A);  /* pop rdx */
         emit_mov_rr(&ctx->tb, dst, REG_R10);
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
     }
 
