@@ -817,15 +817,23 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
     buf[2] = _modrm(REG_CODE(REG_RBP), 3, REG_CODE(REG_RSP));
     tb_emit(&ctx->tb, buf, 3);
 
-    /* Allocate stack space if we need to spill (approximate: 16 bytes alignment) */
-    /* For now, allocate space for callee-saved regs that might be used */
+    /* Allocate stack space for callee-saved regs AND spilled SSA values */
     int stack_size = 0;
     /* %9-%13 are callee-saved (R12,R13,R14,R15,RBX) */
     if (max_ssa >= 9) {
         int saved = max_ssa - 8;
         if (saved > 5) saved = 5;
-        stack_size = ((saved * 8 + 15) / 16) * 16;
+        stack_size += saved * 8;
     }
+    /* Spilled SSA values (id >= X86_MAX_REGS) need 8 bytes each */
+    if (max_ssa > X86_MAX_REGS) {
+        int n_spilled = max_ssa - X86_MAX_REGS + 1;
+        stack_size += n_spilled * 8;
+    }
+    /* Also reserve 16 bytes for alignment + caller-save area */
+    stack_size += 16;
+    /* Align to 16 bytes */
+    stack_size = ((stack_size + 15) / 16) * 16;
     if (stack_size > 0) {
         /* sub rsp, stack_size */
         buf[0] = REX | REX_W;
