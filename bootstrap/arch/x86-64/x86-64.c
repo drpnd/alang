@@ -2435,7 +2435,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 if (ok) {
                     emit_mov_imm(&ctx->tb, REG_R10, val);
                 } else {
-                    operand_reg_scratch(&inst->operands[i], REG_R10);
+                    int src = operand_reg_scratch(&inst->operands[i], REG_R10);
+                    if (src != REG_R10) {
+                        emit_mov_rr(&ctx->tb, REG_R10, src);
+                    }
                 }
                 sys_tmp_off[i] = ctx->temp_spill_off - (i + 1) * 8;
                 int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
