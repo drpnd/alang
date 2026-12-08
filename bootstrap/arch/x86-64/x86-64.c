@@ -2299,9 +2299,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         {
             /* __syscall(n, a0, a1, a2, a3, a4, a5)
              * On x86-64 Linux: rax=n, rdi/rsi/rdx/r10/r8/r9=args, syscall
-             * Operand 0 = syscall number, operands 1-6 = args */
+             * Operand 0 = syscall number, operands 1-6 = args
+             * IMPORTANT: syscall clobbers RAX, RCX, R11 - must save/restore */
             int nargs = inst->noperands;
             int arg_regs[6] = {REG_RDI, REG_RSI, REG_RDX, REG_R10, REG_R8, REG_R9};
+            /* Save caller-saved registers before syscall */
+            emit_caller_save(ctx);
             /* Load each operand into RAX and push it (reverse order) */
             for (int i = nargs - 1; i >= 0; i--) {
                 int ok;
@@ -2346,11 +2349,27 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             /* syscall instruction: 0x0F 0x05 */
             tb_byte(&ctx->tb, 0x0F);
             tb_byte(&ctx->tb, 0x05);
-            /* Result in RAX -> dst */
+            /* Save result to RBX before restoring caller-saved registers */
+            int sys_dst = REG_RAX;
+            int sys_spill = -1;
             if (inst->result.n > 0 && inst->result.reg[0].id) {
-                int dst = ssa_to_reg(ssa_id(inst->result.reg[0].id));
-                if (dst != REG_RAX) {
-                    emit_mov_rr(&ctx->tb, dst, REG_RAX);
+                int id = ssa_id(inst->result.reg[0].id);
+                sys_dst = ssa_to_reg(id);
+                if (sys_dst == REG_NONE) {
+                    sys_spill = id;
+                    sys_dst = REG_RAX;
+                }
+            }
+            int sys_need_save = (inst->result.n > 0);
+            if (sys_need_save) {
+                emit_mov_rr(&ctx->tb, REG_RBX, REG_RAX);
+            }
+            emit_caller_restore(ctx);
+            if (sys_need_save) {
+                if (sys_spill >= 0) {
+                    spill_store(&ctx->tb, REG_RBX, sys_spill);
+                } else {
+                    emit_mov_rr(&ctx->tb, sys_dst, REG_RBX);
                 }
             }
             return 0;
