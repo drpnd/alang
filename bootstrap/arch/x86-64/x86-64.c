@@ -835,10 +835,13 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
         if (saved > 5) saved = 5;
         stack_size += saved * 8;
     }
-    /* Spilled SSA values (id >= X86_MAX_REGS) need 8 bytes each */
+    /* Spilled SSA values (id >= X86_MAX_REGS) need 8 bytes each.
+     * Also allocate 1 extra slot for temporary return value save in CALL/SYSCALL. */
     if (max_ssa > X86_MAX_REGS) {
         int n_spilled = max_ssa - X86_MAX_REGS + 1;
-        stack_size += n_spilled * 8;
+        stack_size += (n_spilled + 1) * 8;  /* +1 for temp spill */
+    } else {
+        stack_size += 8;  /* temp spill for functions without spills */
     }
     /* Also reserve 16 bytes for alignment + caller-save area */
     stack_size += 16;
