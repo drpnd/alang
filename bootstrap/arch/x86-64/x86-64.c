@@ -1832,11 +1832,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
 
-            /* Align stack to 16 bytes */
-            emit_sub_rsp(&ctx->tb, 8);
+            /* Stack is already 16-byte aligned (caller_save uses multiple of 16,
+             * pushes/pops are balanced). No extra alignment needed. */
             size_t relpos;
             emit_call(&ctx->tb, &relpos);
-            emit_add_rsp(&ctx->tb, 8);
             if (symidx >= 0) {
                 add_rel(ctx->code, ARCH_REL_BRANCH, relpos, symidx);
             }
