@@ -1182,6 +1182,9 @@ emit_movss_store(textbuf_t *tb, x86_64_reg_t src, x86_64_reg_t base)
     if (REG_CODE(base) == 4) {
         tb_byte(tb, _modrm(REG_CODE(src), 0, 4));
         tb_byte(tb, _sib(4, 4, 0));
+    } else if (REG_CODE(base) == 5) {
+        tb_byte(tb, _modrm(REG_CODE(src), 1, 5));
+        tb_byte(tb, 0);
     } else {
         tb_byte(tb, _modrm(REG_CODE(src), 0, REG_CODE(base)));
     }
@@ -1201,6 +1204,9 @@ emit_movss_load(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t base)
     if (REG_CODE(base) == 4) {
         tb_byte(tb, _modrm(REG_CODE(dst), 0, 4));
         tb_byte(tb, _sib(4, 4, 0));
+    } else if (REG_CODE(base) == 5) {
+        tb_byte(tb, _modrm(REG_CODE(dst), 1, 5));
+        tb_byte(tb, 0);
     } else {
         tb_byte(tb, _modrm(REG_CODE(dst), 0, REG_CODE(base)));
     }
@@ -2561,6 +2567,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         if (REG_CODE(base_reg) == 4) {
             tb_byte(&ctx->tb, _modrm(0, 0, 4));
             tb_byte(&ctx->tb, _sib(4, 4, 0));
+        } else if (REG_CODE(base_reg) == 5) {
+            /* RBP/R13 needs mod=1 with disp8=0 */
+            tb_byte(&ctx->tb, _modrm(0, 1, 5));
+            tb_byte(&ctx->tb, 0);
         } else {
             tb_byte(&ctx->tb, _modrm(0, 0, REG_CODE(base_reg)));
         }
@@ -2609,6 +2619,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             if (REG_CODE(addr_reg) == 4) {
                 tb_byte(&ctx->tb, _modrm(0, 0, 4));
                 tb_byte(&ctx->tb, _sib(4, 4, 0));
+            } else if (REG_CODE(addr_reg) == 5) {
+                tb_byte(&ctx->tb, _modrm(0, 1, 5));
+                tb_byte(&ctx->tb, 0);
             } else {
                 tb_byte(&ctx->tb, _modrm(0, 0, REG_CODE(addr_reg)));
             }
