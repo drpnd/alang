@@ -1175,8 +1175,8 @@ emit_movss_store(textbuf_t *tb, x86_64_reg_t src, x86_64_reg_t base)
     int rex = 0;
     if (REG_REX(src)) rex |= REX_R;
     if (REG_REX(base)) rex |= REX_B;
-    if (rex) tb_byte(tb, rex | REX);
     tb_byte(tb, 0xF3);
+    if (rex) tb_byte(tb, rex | REX);
     tb_byte(tb, 0x0F);
     tb_byte(tb, 0x11);
     if (REG_CODE(base) == 4) {
@@ -1197,8 +1197,8 @@ emit_movss_load(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t base)
     int rex = 0;
     if (REG_REX(dst)) rex |= REX_R;
     if (REG_REX(base)) rex |= REX_B;
-    if (rex) tb_byte(tb, rex | REX);
     tb_byte(tb, 0xF3);
+    if (rex) tb_byte(tb, rex | REX);
     tb_byte(tb, 0x0F);
     tb_byte(tb, 0x10);
     if (REG_CODE(base) == 4) {
