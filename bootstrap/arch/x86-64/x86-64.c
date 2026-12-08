@@ -1853,7 +1853,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
             int need_save_ret = (inst->result.n > 0);
             if (need_save_ret) {
-                /* mov rbx, rax — save return value to callee-saved register */
+                /* Push RBX to preserve SSA %13 (may be live) */
+                tb_byte(&ctx->tb, 0x53);  /* push rbx */
+                /* mov rbx, rax — save return value */
                 emit_mov_rr(&ctx->tb, REG_RBX, REG_RAX);
             }
             emit_caller_restore(ctx);
@@ -1865,6 +1867,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     /* mov dst, rbx — move return value to destination */
                     emit_mov_rr(&ctx->tb, dst_reg, REG_RBX);
                 }
+                /* Pop RBX to restore SSA %13 */
+                tb_byte(&ctx->tb, 0x5B);  /* pop rbx */
             }
             return 0;
         }
