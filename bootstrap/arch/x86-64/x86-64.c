@@ -1117,8 +1117,9 @@ static void
 emit_movq_xmm2r(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t xmm)
 {
     int rex = REX_W;
-    if (REG_REX(dst)) rex |= REX_R;
-    if (REG_REX(xmm)) rex |= REX_B;
+    /* MOVQ r64, XMM: XMM is in reg field (REX.R), r64 is in rm field (REX.B) */
+    if (REG_REX(dst)) rex |= REX_B;
+    if (REG_REX(xmm)) rex |= REX_R;
     tb_byte(tb, 0x66);
     tb_byte(tb, rex | REX);
     tb_byte(tb, 0x0F);
