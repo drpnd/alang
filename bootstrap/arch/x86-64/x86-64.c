@@ -1256,6 +1256,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 size_t off = ctx->tb.size;
                 tb_u32(&ctx->tb, 0);
                 global_patch_add(ctx, off, si);
+                if (rspill) spill_store(&ctx->tb, dst, rspill);
                 return 0;
             }
             /* Check if this is a function reference (for forward references) */
@@ -1280,6 +1281,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     size_t off = ctx->tb.size;
                     tb_u32(&ctx->tb, 0);  /* placeholder disp32 */
                     global_patch_add(ctx, off, si);
+                    if (rspill) spill_store(&ctx->tb, dst, rspill);
                     return 0;
                 }
             }
@@ -1295,11 +1297,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             size_t off = ctx->tb.size;
             tb_u32(&ctx->tb, 0);  /* placeholder disp32 */
             str_patch_add(ctx, off, sid);
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
         }
         imm = operand_imm(&inst->operands[0], &ok);
         if (!ok) return -1;
-        return emit_mov_imm(&ctx->tb, dst, imm);
+        emit_mov_imm(&ctx->tb, dst, imm);
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
+        return 0;
 
     case IR_OPCODE_MOV:
         /* operands[0] = source, operands[1] = destination */
@@ -1841,6 +1846,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         emit_sub_rsp(&ctx->tb, size);
         /* mov dst, rsp — result is the allocated pointer */
         emit_mov_rr(&ctx->tb, dst, REG_RSP);
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
     }
 
@@ -1878,6 +1884,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             base_reg = operand_reg(&inst->operands[0]);
         }
         emit_mov_rr(&ctx->tb, dst, base_reg);
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
     }
 
