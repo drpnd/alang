@@ -1768,7 +1768,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                                     val_reg = REG_RAX;
                                 }
                             } else {
-                                val_reg = operand_reg(arg);
+                                val_reg = operand_reg_scratch(arg, REG_R10);
                                 if (val_reg != REG_RSI) {
                                     emit_mov_rr(&ctx->tb, REG_RSI, val_reg);
                                 }
@@ -1846,7 +1846,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                         tb_byte(&ctx->tb, 0x41); tb_byte(&ctx->tb, 0x53);
                     }
                 } else {
-                    int src_reg = operand_reg(arg);
+                    /* Use operand_reg_scratch with REG_R10 to avoid R11 conflict.
+                     * R10 is safe here because caller-saved regs are already saved. */
+                    int src_reg = operand_reg_scratch(arg, REG_R10);
                     if (src_reg >= REG_R8) {
                         tb_byte(&ctx->tb, 0x41);
                     }
@@ -2436,7 +2438,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     tb_byte(&ctx->tb, 0x41);
                     tb_byte(&ctx->tb, 0x53);  /* push r11 */
                 } else {
-                    int src = operand_reg(&inst->operands[i]);
+                    int src = operand_reg_scratch(&inst->operands[i], REG_R10);
                     if (src >= 0) {
                         if (src >= REG_R8) {
                             tb_byte(&ctx->tb, 0x41);
