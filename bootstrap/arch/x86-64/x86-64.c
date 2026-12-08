@@ -1997,10 +1997,24 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_STORE8: {
         /* STORE8: *(uint8_t*)(base + idx) = val
-         * MOV [base + idx], r8 — 0x88 /r with SIB */
-        int base_reg = operand_reg(&inst->operands[0]);
-        int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
+         * MOV [base + idx], r8 — 0x88 /r with SIB
+         * Load val into R11, idx into R10, base into RAX (or keep in reg).
+         * Order matters: load val and idx first, then base (base may use R10). */
         int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[2], REG_R11);
+        int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
+        /* For base: if spilled, operand_reg loads into R10 which may conflict.
+         * Use RAX as scratch for base if spilled. */
+        int base_reg;
+        if (inst->operands[0].type == IR_OPERAND_REG) {
+            int id = ssa_id(inst->operands[0].u.reg.id);
+            base_reg = ssa_to_reg(id);
+            if (base_reg == REG_NONE) {
+                /* Spilled: load into RAX (safe, RAX is caller-saved) */
+                base_reg = spill_load(&ctx->tb, id, REG_RAX);
+            }
+        } else {
+            base_reg = operand_reg(&inst->operands[0]);
+        }
         uint8_t buf[4];
         int pos = 0;
         int rex = (REG_REX(val_reg) ? REX_R : 0) | (REG_REX(base_reg) ? REX_B : 0) | (REG_REX(idx_reg) ? REX_X : 0);
