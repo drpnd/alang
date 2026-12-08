@@ -2421,15 +2421,17 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
             int sys_need_save = (inst->result.n > 0);
+            int sys_temp_spill = ctx->max_ssa + 1;
             if (sys_need_save) {
-                emit_mov_rr(&ctx->tb, REG_RBX, REG_RAX);
+                spill_store(&ctx->tb, REG_RAX, sys_temp_spill);
             }
             emit_caller_restore(ctx);
             if (sys_need_save) {
                 if (sys_spill >= 0) {
-                    spill_store(&ctx->tb, REG_RBX, sys_spill);
+                    spill_load(&ctx->tb, sys_temp_spill, REG_RAX);
+                    spill_store(&ctx->tb, REG_RAX, sys_spill);
                 } else {
-                    emit_mov_rr(&ctx->tb, sys_dst, REG_RBX);
+                    spill_load(&ctx->tb, sys_temp_spill, sys_dst);
                 }
             }
             return 0;
