@@ -1849,7 +1849,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                         emit_mov_rr(&ctx->tb, REG_R10, src_reg);
                     }
                 }
-                call_tmp_off[i] = ctx->temp_spill_off - (i + 1) * 8;
+                call_tmp_off[i] = ctx->temp_spill_off + (i + 1) * 8;
                 int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
                 tb_byte(&ctx->tb, rex);
                 tb_byte(&ctx->tb, 0x89);
@@ -2441,7 +2441,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                         emit_mov_rr(&ctx->tb, REG_R10, src);
                     }
                 }
-                sys_tmp_off[i] = ctx->temp_spill_off - (i + 1) * 8;
+                sys_tmp_off[i] = ctx->temp_spill_off + (i + 1) * 8;
                 int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
                 tb_byte(&ctx->tb, rex);
                 tb_byte(&ctx->tb, 0x89);
