@@ -2667,11 +2667,19 @@ x86_64_assemble(ir_object_t *obj, arch_code_t *code)
         emit_epilogue(&ctx, max_ssa);
 
         code->sym.syms[symidx].size = ctx.tb.size - func_start;
+        resolve_patches(&ctx);
+        for (int i = 0; i < ctx.labels.count; i++) free(ctx.labels.items[i].name);
+        free(ctx.labels.items);
+        ctx.labels.items = NULL;
+        ctx.labels.count = 0;
+        ctx.labels.cap = 0;
+        for (int i = 0; i < ctx.patches.count; i++) free(ctx.patches.items[i].target);
+        free(ctx.patches.items);
+        ctx.patches.items = NULL;
+        ctx.patches.count = 0;
+        ctx.patches.cap = 0;
         func = func->next;
     }
-
-    /* Resolve branch patches */
-    resolve_patches(&ctx);
 
     /* Append string data to text section */
     for (int i = 0; i < ctx.code->strings.n; i++) {
