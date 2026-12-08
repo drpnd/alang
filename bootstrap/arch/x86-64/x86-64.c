@@ -2060,17 +2060,16 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 tb_byte(&ctx->tb, _modrm(REG_CODE(idx_reg), 3, REG_CODE(REG_R10)));
             }
         } else {
-            int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-            /* ADD R10, idx_reg. If idx_reg == R10, use R11 instead. */
-            if (idx_reg == REG_R10) {
-                emit_mov_rr(&ctx->tb, REG_R11, idx_reg);
-                idx_reg = REG_R11;
-            }
-            int rex = REX_W | REX_B;
-            if (REG_REX(idx_reg)) rex |= REX_R;
+            int idx_reg = operand_reg(&inst->operands[1]);
+            /* Use LEA R10, [base_reg + idx_reg] to compute addr
+             * without clobbering any registers. */
+            int rex = REX_W | REX_R;  /* R10 needs REX.R */
+            if (REG_REX(base_reg)) rex |= REX_B;
+            if (REG_REX(idx_reg)) rex |= REX_X;
             tb_byte(&ctx->tb, rex | REX);
-            tb_byte(&ctx->tb, 0x01);
-            tb_byte(&ctx->tb, _modrm(REG_CODE(idx_reg), 3, REG_CODE(REG_R10)));
+            tb_byte(&ctx->tb, 0x8D);  /* LEA */
+            tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 0, 4));  /* SIB */
+            tb_byte(&ctx->tb, _sib(REG_CODE(base_reg), REG_CODE(idx_reg), 0));
         }
         /* Store val_reg byte to [R10]: MOV [R10], val_reg */
         {
