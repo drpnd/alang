@@ -751,33 +751,22 @@ static const x86_64_reg_t arg_regs[6] = {
 static void
 emit_caller_save(asm_ctx_t *ctx)
 {
+    /* Use push/pop instead of sub/mov to avoid RSP-relative addressing.
+     * Push in reverse order so restore can pop in forward order. */
     int max_cs = ctx->max_ssa < 6 ? ctx->max_ssa : 6;
-    int n_cs = max_cs + 1;
-    if (n_cs % 2 != 0) n_cs++;
-    int save_size = n_cs * 8;
-    emit_sub_rsp(&ctx->tb, save_size);
-    for (int i = 0; i <= max_cs; i++) {
+    /* Push in reverse order */
+    for (int i = max_cs; i >= 0; i--) {
         x86_64_reg_t reg = ssa_to_reg(i);
         if (reg == REG_NONE) continue;
-        int offset = i * 8;
-        uint8_t buf[8];
-        int pos = 0;
-        int rex = REX_W | (REG_REX(reg) ? REX_R : 0) | REX;
-        buf[pos++] = rex;
-        buf[pos++] = 0x89;
-        if (offset == 0) {
-            buf[pos++] = _modrm(REG_CODE(reg), 0, REG_CODE(REG_RSP));
-            buf[pos++] = _sib(REG_CODE(REG_RSP), REG_CODE(REG_RSP), 0);
-        } else if (offset < 128) {
-            buf[pos++] = _modrm(REG_CODE(reg), 1, REG_CODE(REG_RSP));
-            buf[pos++] = _sib(REG_CODE(REG_RSP), REG_CODE(REG_RSP), 0);
-            buf[pos++] = (uint8_t)(int8_t)offset;
-        } else {
-            buf[pos++] = _modrm(REG_CODE(reg), 2, REG_CODE(REG_RSP));
-            buf[pos++] = _sib(REG_CODE(REG_RSP), REG_CODE(REG_RSP), 0);
-            memcpy(buf + pos, &offset, 4); pos += 4;
+        if (reg >= REG_R8) {
+            tb_byte(&ctx->tb, 0x41);
         }
-        tb_emit(&ctx->tb, buf, pos);
+        tb_byte(&ctx->tb, 0x50 | (reg & 7));
+    }
+    /* Align stack to 16 bytes if odd number of pushes */
+    int n_cs = max_cs + 1;
+    if (n_cs % 2 != 0) {
+        emit_sub_rsp(&ctx->tb, 8);
     }
 }
 
@@ -787,32 +776,18 @@ emit_caller_restore(asm_ctx_t *ctx)
 {
     int max_cs = ctx->max_ssa < 6 ? ctx->max_ssa : 6;
     int n_cs = max_cs + 1;
-    if (n_cs % 2 != 0) n_cs++;
-    int save_size = n_cs * 8;
+    if (n_cs % 2 != 0) {
+        emit_add_rsp(&ctx->tb, 8);
+    }
+    /* Pop in forward order */
     for (int i = 0; i <= max_cs; i++) {
         x86_64_reg_t reg = ssa_to_reg(i);
         if (reg == REG_NONE) continue;
-        int offset = i * 8;
-        uint8_t buf[8];
-        int pos = 0;
-        int rex = REX_W | (REG_REX(reg) ? REX_R : 0) | REX;
-        buf[pos++] = rex;
-        buf[pos++] = 0x8B;
-        if (offset == 0) {
-            buf[pos++] = _modrm(REG_CODE(reg), 0, REG_CODE(REG_RSP));
-            buf[pos++] = _sib(REG_CODE(REG_RSP), REG_CODE(REG_RSP), 0);
-        } else if (offset < 128) {
-            buf[pos++] = _modrm(REG_CODE(reg), 1, REG_CODE(REG_RSP));
-            buf[pos++] = _sib(REG_CODE(REG_RSP), REG_CODE(REG_RSP), 0);
-            buf[pos++] = (uint8_t)(int8_t)offset;
-        } else {
-            buf[pos++] = _modrm(REG_CODE(reg), 2, REG_CODE(REG_RSP));
-            buf[pos++] = _sib(REG_CODE(REG_RSP), REG_CODE(REG_RSP), 0);
-            memcpy(buf + pos, &offset, 4); pos += 4;
+        if (reg >= REG_R8) {
+            tb_byte(&ctx->tb, 0x41);
         }
-        tb_emit(&ctx->tb, buf, pos);
+        tb_byte(&ctx->tb, 0x58 | (reg & 7));
     }
-    emit_add_rsp(&ctx->tb, save_size);
 }
 
 static int
