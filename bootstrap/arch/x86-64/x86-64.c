@@ -2014,8 +2014,25 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_STORE8: {
         /* STORE8: *(uint8_t*)(base + idx) = val
-         * Compute effective address in R10, then store byte.
-         * This avoids SIB register conflicts. */
+         * Load val FIRST into R11, then compute addr in R10.
+         * This prevents R10 from clobbering the val register. */
+        int val_reg;
+        if (inst->operands[2].type == IR_OPERAND_IMM) {
+            int ok;
+            int64_t val = operand_imm(&inst->operands[2], &ok);
+            if (ok) {
+                emit_mov_imm(&ctx->tb, REG_R11, val);
+                val_reg = REG_R11;
+            } else {
+                val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[2], REG_R11);
+            }
+        } else {
+            val_reg = operand_reg(&inst->operands[2]);
+            if (val_reg == REG_R10) {
+                emit_mov_rr(&ctx->tb, REG_R11, val_reg);
+                val_reg = REG_R11;
+            }
+        }
         int base_reg = operand_reg(&inst->operands[0]);
         /* MOV R10, base_reg */
         if (base_reg != REG_R10) {
@@ -2051,22 +2068,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             tb_byte(&ctx->tb, 0x01);
             tb_byte(&ctx->tb, _modrm(REG_CODE(idx_reg), 3, REG_CODE(REG_R10)));
         }
-        /* Store val byte to [R10] */
-        if (inst->operands[2].type == IR_OPERAND_IMM) {
-            int ok;
-            int64_t val = operand_imm(&inst->operands[2], &ok);
-            if (ok) {
-                /* MOV BYTE [R10], imm8: REX.B 0xC6 /0 imm8 */
-                tb_byte(&ctx->tb, REX_B | REX);
-                tb_byte(&ctx->tb, 0xC6);
-                tb_byte(&ctx->tb, _modrm(0, 0, REG_CODE(REG_R10)));
-                tb_byte(&ctx->tb, (uint8_t)val);
-                return 0;
-            }
-        }
-        /* val is a register: MOV [R10], val_reg */
+        /* Store val_reg byte to [R10]: MOV [R10], val_reg */
         {
-            int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[2], REG_R11);
             int rex = REX_B;
             if (REG_REX(val_reg)) rex |= REX_R;
             tb_byte(&ctx->tb, rex | REX);
