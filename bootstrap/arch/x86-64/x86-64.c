@@ -862,10 +862,10 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
             x86_64_reg_t src = abi_args[i];
             x86_64_reg_t dst = ssa_to_reg(i);
             if (dst == REG_NONE || dst == src) continue;
-            /* Check if dst is used as a later src (cycle) */
+            /* Check if dst is used as a src for a remaining (earlier) move */
             int has_cycle = 0;
             for (int j = 0; j < i; j++) {
-                if (ssa_to_reg(j) == dst && abi_args[j] == src) {
+                if (abi_args[j] == dst) {
                     has_cycle = 1; break;
                 }
             }
