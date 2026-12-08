@@ -2553,34 +2553,35 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_LOAD16: {
         /* Load 2-byte bf16 from memory, convert to f64.
-         * MOVZX EAX, WORD [base]  — load 16 bits zero-extended
-         * SHL EAX, 16             — shift to f32 position
-         * MOVQ XMM0, RAX          — move to XMM (zero-extended)
-         * CVTSS2SD XMM0, XMM0     — widen f32->f64
+         * Use R11D as scratch to avoid clobbering RAX (which may hold live SSA).
+         * MOVZX R11D, WORD [base]  — load 16 bits zero-extended
+         * SHL R11D, 16             — shift to f32 position
+         * MOVQ XMM0, R11           — move to XMM (zero-extended)
+         * CVTSS2SD XMM0, XMM0      — widen f32->f64
          * MOVQ dst, XMM0 */
         int base_reg = operand_reg_scratch(&inst->operands[0], REG_R10);
-        /* MOVZX EAX, WORD [base]: 0x0F 0xB7 /r with mod=00 */
-        int rex = 0;
+        /* MOVZX R11D, WORD [base]: REX.BR 0x0F 0xB7 /r */
+        int rex = REX_R;  /* R11 = reg field 3, needs REX.R */
         if (REG_REX(base_reg)) rex |= REX_B;
-        if (rex) tb_byte(&ctx->tb, rex | REX);
+        tb_byte(&ctx->tb, rex | REX);
         tb_byte(&ctx->tb, 0x0F);
         tb_byte(&ctx->tb, 0xB7);
         if (REG_CODE(base_reg) == 4) {
-            tb_byte(&ctx->tb, _modrm(0, 0, 4));
+            tb_byte(&ctx->tb, _modrm(3, 0, 4));  /* R11D = reg 3 */
             tb_byte(&ctx->tb, _sib(4, 4, 0));
         } else if (REG_CODE(base_reg) == 5) {
-            /* RBP/R13 needs mod=1 with disp8=0 */
-            tb_byte(&ctx->tb, _modrm(0, 1, 5));
+            tb_byte(&ctx->tb, _modrm(3, 1, 5));
             tb_byte(&ctx->tb, 0);
         } else {
-            tb_byte(&ctx->tb, _modrm(0, 0, REG_CODE(base_reg)));
+            tb_byte(&ctx->tb, _modrm(3, 0, REG_CODE(base_reg)));
         }
-        /* SHL EAX, 16: 0xC1 0xE0 0x10 */
+        /* SHL R11D, 16: REX.B 0xC1 0xE3 0x10 */
+        tb_byte(&ctx->tb, REX_B | REX);
         tb_byte(&ctx->tb, 0xC1);
-        tb_byte(&ctx->tb, 0xE0);
+        tb_byte(&ctx->tb, 0xE3);  /* R11D = rm 3 */
         tb_byte(&ctx->tb, 0x10);
-        /* MOVQ XMM0, RAX */
-        emit_movq_r2xmm(&ctx->tb, REG_XMM0, REG_RAX);
+        /* MOVQ XMM0, R11 */
+        emit_movq_r2xmm(&ctx->tb, REG_XMM0, REG_R11);
         /* CVTSS2SD XMM0, XMM0 */
         emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
         /* MOVQ dst, XMM0 */
