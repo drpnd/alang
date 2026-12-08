@@ -1963,6 +1963,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
          * If addr is a global, it uses LEA R10. If val is spilled,
          * operand_reg loads into R10, overwriting addr. */
         int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        /* If val is spilled and loaded into R10, move to R11 to avoid
+         * conflict with LEA R10 for global address. */
+        if (val_reg == REG_R10) {
+            emit_mov_rr(&ctx->tb, REG_R11, val_reg);
+            val_reg = REG_R11;
+        }
         int addr_reg;
         if (inst->operands[0].type == IR_OPERAND_IMM &&
             inst->operands[0].u.imm.type == IR_IMM_STR) {
