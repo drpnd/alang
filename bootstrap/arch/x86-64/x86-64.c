@@ -2412,20 +2412,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             int arg_regs[6] = {REG_RDI, REG_RSI, REG_RDX, REG_R10, REG_R8, REG_R9};
             /* Save caller-saved registers first */
             emit_caller_save(ctx);
-            /* Load syscall number into RAX */
-            if (nargs > 0) {
-                int ok;
-                int64_t val = operand_imm(&inst->operands[0], &ok);
-                if (ok) {
-                    emit_mov_imm(&ctx->tb, REG_RAX, val);
-                } else {
-                    int src = operand_reg_scratch(&inst->operands[0], REG_RAX);
-                    if (src != REG_RAX) {
-                        emit_mov_rr(&ctx->tb, REG_RAX, src);
-                    }
-                }
-            }
-            /* Load args into RDI, RSI, RDX, R10, R8, R9 */
+            /* Load args into RDI, RSI, RDX, R10, R8, R9 FIRST */
             for (int i = 1; i < nargs && i <= 6; i++) {
                 int target = arg_regs[i - 1];
                 int ok;
@@ -2436,6 +2423,19 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     int src = operand_reg_scratch(&inst->operands[i], target);
                     if (src != target) {
                         emit_mov_rr(&ctx->tb, target, src);
+                    }
+                }
+            }
+            /* Load syscall number into RAX LAST (to avoid clobbering args in RAX) */
+            if (nargs > 0) {
+                int ok;
+                int64_t val = operand_imm(&inst->operands[0], &ok);
+                if (ok) {
+                    emit_mov_imm(&ctx->tb, REG_RAX, val);
+                } else {
+                    int src = operand_reg_scratch(&inst->operands[0], REG_RAX);
+                    if (src != REG_RAX) {
+                        emit_mov_rr(&ctx->tb, REG_RAX, src);
                     }
                 }
             }
