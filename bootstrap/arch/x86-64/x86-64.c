@@ -1401,6 +1401,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x5C, REG_XMM0, REG_XMM1);  /* SUBSD */
             emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
         }
         if (inst->operands[0].type == IR_OPERAND_IMM) {
@@ -1408,11 +1409,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             if (ok) { emit_mov_imm(&ctx->tb, dst, v); src0 = dst; }
             else src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         } else src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
-        if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 5))
+        if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 5)) {
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
+        }
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_mov_rr(&ctx->tb, dst, src0);
         emit_rr(&ctx->tb, 0x29, dst, src1, 1);  /* dst -= src1 */
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
 
     case IR_OPCODE_MUL:
@@ -1443,6 +1447,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = 0x0F;
             buf[pos++] = 0xAF;
             buf[pos++] = modrm;
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return tb_emit(&ctx->tb, buf, pos);
         }
 
@@ -1486,6 +1491,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = rex;
             buf[pos++] = 0xF7;
             buf[pos++] = modrm;
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return tb_emit(&ctx->tb, buf, pos);
         }
 
@@ -1495,11 +1501,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             if (ok) { emit_mov_imm(&ctx->tb, dst, v); src0 = dst; }
             else src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         } else src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
-        if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 4))
+        if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 4)) {
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
+        }
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_mov_rr(&ctx->tb, dst, src0);
         emit_rr(&ctx->tb, 0x21, dst, src1, 1);  /* dst &= src1 */
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
 
     case IR_OPCODE_OR:
@@ -1508,11 +1517,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             if (ok) { emit_mov_imm(&ctx->tb, dst, v); src0 = dst; }
             else src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         } else src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
-        if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 1))
+        if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 1)) {
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
+        }
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_mov_rr(&ctx->tb, dst, src0);
         emit_rr(&ctx->tb, 0x09, dst, src1, 1);  /* dst |= src1 */
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
 
     case IR_OPCODE_XOR:
@@ -1521,11 +1533,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             if (ok) { emit_mov_imm(&ctx->tb, dst, v); src0 = dst; }
             else src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         } else src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
-        if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 6))
+        if (try_emit_binop_imm(ctx, dst, src0, &inst->operands[1], 6)) {
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
+        }
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_mov_rr(&ctx->tb, dst, src0);
         emit_rr(&ctx->tb, 0x31, dst, src1, 1);  /* dst ^= src1 */
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
 
     case IR_OPCODE_SHL:
