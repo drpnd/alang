@@ -1935,7 +1935,11 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_STORE: {
         /* mov [addr], val — 0x89 /r (reg=val, r/m=addr)
-         * operands[0] = address, operands[1] = value */
+         * operands[0] = address, operands[1] = value
+         * IMPORTANT: Load val FIRST, then addr, to avoid R10 conflicts.
+         * If addr is a global, it uses LEA R10. If val is spilled,
+         * operand_reg loads into R10, overwriting addr. */
+        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         int addr_reg;
         if (inst->operands[0].type == IR_OPERAND_IMM &&
             inst->operands[0].u.imm.type == IR_IMM_STR) {
@@ -1967,7 +1971,6 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         } else {
             addr_reg = operand_reg(&inst->operands[0]);
         }
-        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         /* MOV [addr_reg], val_reg — 0x89 /r with mod=00 */
         {
             int rex = REX_W;
