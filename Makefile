@@ -42,7 +42,7 @@ test_pure_alang: bootstrap
 	bash cpu_engine/build_pure_alang.sh 2>&1 | tail -3
 	@echo "=== Build done ==="
 
-test_all: test test_alang
+test_all: test test_alang test_forward
 	@echo "=== All tests passed ==="
 
 # End-to-end test: build and run pure alang inference
@@ -57,9 +57,19 @@ test_e2e: test_alang test_pure_alang
 	fi
 
 # Full test suite
-test_full: test test_alang test_pure_alang
+test_full: test test_alang test_forward test_pure_alang
 	@echo "=== Full test suite passed ==="
 
 # Linux tests (requires QEMU and aarch64 cross-compiler)
 test_linux: bootstrap
 	@bash cpu_engine/run_tests_linux.sh
+
+# Forward pass unit tests
+test_forward: bootstrap
+	@echo "=== Forward pass unit tests ==="
+	head -44 cpu_engine/alang_main.al > /tmp/print_funcs.al
+	cat cpu_engine/alang_math.al /tmp/print_funcs.al cpu_engine/alang_forward_test.al > /tmp/fwd_test_combined.al
+	./$(ALANG_TEST_BUILD) /tmp/fwd_test_combined.al /tmp/fwd_test.o --aarch64 --mach-o 2>&1 | tail -1
+	clang -O2 -o /tmp/fwd_test /tmp/fwd_test.o -isysroot "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" -lm
+	/tmp/fwd_test
+	@echo "=== Forward pass tests done ==="
