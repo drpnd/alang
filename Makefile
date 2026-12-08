@@ -73,3 +73,9 @@ test_forward: bootstrap
 	clang -O2 -o /tmp/fwd_test /tmp/fwd_test.o -isysroot "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" -lm
 	/tmp/fwd_test
 	@echo "=== Forward pass tests done ==="
+
+# Syscall tests (runs on macOS and Linux)
+test_syscall: bootstrap
+	@bash cpu_engine/run_syscall_tests.sh
+
+.PHONY: test_syscall
