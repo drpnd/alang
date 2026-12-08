@@ -1955,7 +1955,26 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             addr_reg = operand_reg(&inst->operands[0]);
         }
         int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        return emit_rr(&ctx->tb, 0x89, addr_reg, val_reg, 1);
+        /* MOV [addr_reg], val_reg — 0x89 /r with mod=00 */
+        {
+            int rex = REX_W;
+            if (REG_REX(val_reg)) rex |= REX_R;
+            if (REG_REX(addr_reg)) rex |= REX_B;
+            tb_byte(&ctx->tb, rex | REX);
+            tb_byte(&ctx->tb, 0x89);
+            if (REG_CODE(addr_reg) == 4) {
+                /* RSP/R12 needs SIB */
+                tb_byte(&ctx->tb, _modrm(REG_CODE(val_reg), 0, 4));
+                tb_byte(&ctx->tb, _sib(4, 4, 0));
+            } else if (REG_CODE(addr_reg) == 5) {
+                /* RBP/R13 needs disp8=0 (mod=1) */
+                tb_byte(&ctx->tb, _modrm(REG_CODE(val_reg), 1, 5));
+                tb_byte(&ctx->tb, 0);
+            } else {
+                tb_byte(&ctx->tb, _modrm(REG_CODE(val_reg), 0, REG_CODE(addr_reg)));
+            }
+        }
+        return 0;
     }
 
     case IR_OPCODE_LOAD8: {
