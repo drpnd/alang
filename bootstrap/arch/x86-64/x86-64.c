@@ -1428,6 +1428,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x59, REG_XMM0, REG_XMM1);  /* MULSD */
             emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
         }
         /* Load src0 first, move to dst, then load src1 using R10 scratch.
@@ -1476,6 +1477,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = rex;
             buf[pos++] = 0xF7;
             buf[pos++] = modrm;
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return tb_emit(&ctx->tb, buf, pos);
         }
 
@@ -1557,6 +1559,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = rex;
             buf[pos++] = 0xD3;
             buf[pos++] = _modrm(4, 3, REG_CODE(dst));
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return tb_emit(&ctx->tb, buf, pos);
         }
 
@@ -1573,6 +1576,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = rex;
             buf[pos++] = 0xD3;
             buf[pos++] = _modrm(7, 3, REG_CODE(dst));
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return tb_emit(&ctx->tb, buf, pos);
         }
 
@@ -2191,6 +2195,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x5E, REG_XMM0, REG_XMM1);  /* DIVSD */
             emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
         } {
         /* Signed division: idiv rm divides RDX:RAX by rm.
