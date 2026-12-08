@@ -835,13 +835,10 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
         if (saved > 5) saved = 5;
         stack_size += saved * 8;
     }
-    /* Spilled SSA values (id >= X86_MAX_REGS) need 8 bytes each.
-     * Also allocate 1 extra slot for temporary return value save in CALL/SYSCALL. */
+    /* Spilled SSA values (id >= X86_MAX_REGS) need 8 bytes each */
     if (max_ssa > X86_MAX_REGS) {
         int n_spilled = max_ssa - X86_MAX_REGS + 1;
-        stack_size += (n_spilled + 1) * 8;  /* +1 for temp spill */
-    } else {
-        stack_size += 8;  /* temp spill for functions without spills */
+        stack_size += n_spilled * 8;
     }
     /* Also reserve 16 bytes for alignment + caller-save area */
     stack_size += 16;
@@ -1793,7 +1790,11 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
             /* Save caller-saved registers before the call */
-            /* Move arguments to argument registers in REVERSE order. */
+            emit_caller_save(ctx);
+            /* Move arguments to argument registers in REVERSE order.
+             * This avoids conflicts where an argument register is also
+             * the source for a later argument. By processing the last
+             * argument first, we free up registers before they're needed. */
             for (int i = (nargs < 6 ? nargs : 6) - 1; i >= 0; i--) {
                 ir_operand_t *arg = &inst->operands[i];
                 if (arg->type == IR_OPERAND_IMM && arg->u.imm.type == IR_IMM_STR) {
@@ -1823,8 +1824,6 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
             /* Align stack to 16 bytes */
             emit_sub_rsp(&ctx->tb, 8);
-            /* Stack is already 16-byte aligned (caller_save uses multiple of 16,
-             * pushes/pops are balanced). No extra alignment needed. */
             size_t relpos;
             emit_call(&ctx->tb, &relpos);
             emit_add_rsp(&ctx->tb, 8);
@@ -1844,21 +1843,18 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
             int need_save_ret = (inst->result.n > 0);
-            /* Save return value using spill_store (RBP-relative, doesn't change RSP).
-             * Using max_ssa+1 as a temporary spill slot that won't conflict. */
-            int temp_spill = ctx->max_ssa + 1;
             if (need_save_ret) {
-                spill_store(&ctx->tb, REG_RAX, temp_spill);
+                /* mov rbx, rax — save return value to callee-saved register */
+                emit_mov_rr(&ctx->tb, REG_RBX, REG_RAX);
             }
             emit_caller_restore(ctx);
             if (need_save_ret) {
                 if (dst_spill >= 0) {
-                    /* Destination is spilled: move from temp to dst spill slot */
-                    spill_load(&ctx->tb, temp_spill, REG_RAX);
-                    spill_store(&ctx->tb, REG_RAX, dst_spill);
+                    /* Destination is spilled: store RBX to spill area */
+                    spill_store(&ctx->tb, REG_RBX, dst_spill);
                 } else {
-                    /* Destination is in a register: load from temp spill */
-                    spill_load(&ctx->tb, temp_spill, dst_reg);
+                    /* mov dst, rbx — move return value to destination */
+                    emit_mov_rr(&ctx->tb, dst_reg, REG_RBX);
                 }
             }
             return 0;
@@ -2413,17 +2409,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
             int sys_need_save = (inst->result.n > 0);
-            int sys_temp_spill = ctx->max_ssa + 1;
             if (sys_need_save) {
-                spill_store(&ctx->tb, REG_RAX, sys_temp_spill);
+                emit_mov_rr(&ctx->tb, REG_RBX, REG_RAX);
             }
             emit_caller_restore(ctx);
             if (sys_need_save) {
                 if (sys_spill >= 0) {
-                    spill_load(&ctx->tb, sys_temp_spill, REG_RAX);
-                    spill_store(&ctx->tb, REG_RAX, sys_spill);
+                    spill_store(&ctx->tb, REG_RBX, sys_spill);
                 } else {
-                    spill_load(&ctx->tb, sys_temp_spill, sys_dst);
+                    emit_mov_rr(&ctx->tb, sys_dst, REG_RBX);
                 }
             }
             return 0;
