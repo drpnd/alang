@@ -2369,9 +2369,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 int ok;
                 int64_t val = operand_imm(&inst->operands[i], &ok);
                 if (ok) {
-                    /* Immediate: load into RAX then push */
-                    emit_mov_imm(&ctx->tb, REG_RAX, val);
-                    tb_byte(&ctx->tb, 0x50);  /* push rax */
+                    /* Immediate: load into R11 then push (don't clobber RAX) */
+                    emit_mov_imm(&ctx->tb, REG_R11, val);
+                    tb_byte(&ctx->tb, 0x41);
+                    tb_byte(&ctx->tb, 0x53);  /* push r11 */
                 } else {
                     int src = operand_reg(&inst->operands[i]);
                     if (src >= 0) {
