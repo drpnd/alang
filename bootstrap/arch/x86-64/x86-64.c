@@ -1560,37 +1560,37 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_cmp_rr(&ctx->tb, src0, src1);
-        return emit_setcc_movzx(&ctx->tb, 0x04, dst);  /* sete */
+        emit_setcc_movzx(&ctx->tb, 0x04, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* sete */
 
     case IR_OPCODE_CMP_NE:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_cmp_rr(&ctx->tb, src0, src1);
-        return emit_setcc_movzx(&ctx->tb, 0x05, dst);  /* setne */
+        emit_setcc_movzx(&ctx->tb, 0x05, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setne */
 
     case IR_OPCODE_CMP_LT:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_cmp_rr(&ctx->tb, src0, src1);
-        return emit_setcc_movzx(&ctx->tb, 0x0C, dst);  /* setl */
+        emit_setcc_movzx(&ctx->tb, 0x0C, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setl */
 
     case IR_OPCODE_CMP_LE:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_cmp_rr(&ctx->tb, src0, src1);
-        return emit_setcc_movzx(&ctx->tb, 0x0E, dst);  /* setle */
+        emit_setcc_movzx(&ctx->tb, 0x0E, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setle */
 
     case IR_OPCODE_CMP_GT:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_cmp_rr(&ctx->tb, src0, src1);
-        return emit_setcc_movzx(&ctx->tb, 0x0F, dst);  /* setg */
+        emit_setcc_movzx(&ctx->tb, 0x0F, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setg */
 
     case IR_OPCODE_CMP_GE:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_cmp_rr(&ctx->tb, src0, src1);
-        return emit_setcc_movzx(&ctx->tb, 0x0D, dst);  /* setge */
+        emit_setcc_movzx(&ctx->tb, 0x0D, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setge */
 
     case IR_OPCODE_BR: {
         /* jmp label — emit placeholder, save patch */
