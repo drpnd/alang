@@ -1265,7 +1265,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 int rex = REX | (REG_REX(dst) ? REX_R : 0);
                 buf[0] = rex;
                 buf[1] = 0x8D;  /* LEA */
-                buf[2] = _modrm(0, REG_CODE(dst), 5);  /* RIP-relative */
+                buf[2] = _modrm(REG_CODE(dst), 0, 5);  /* RIP-relative */
                 tb_emit(&ctx->tb, buf, 3);
                 size_t off = ctx->tb.size;
                 tb_u32(&ctx->tb, 0);
@@ -1290,7 +1290,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     int rex = REX | (REG_REX(dst) ? REX_R : 0);
                     buf[0] = rex;
                     buf[1] = 0x8D;  /* LEA */
-                    buf[2] = _modrm(0, REG_CODE(dst), 5);  /* RIP-relative */
+                    buf[2] = _modrm(REG_CODE(dst), 0, 5);  /* RIP-relative */
                     tb_emit(&ctx->tb, buf, 3);
                     size_t off = ctx->tb.size;
                     tb_u32(&ctx->tb, 0);  /* placeholder disp32 */
@@ -1306,7 +1306,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             int rex = REX | (REG_REX(dst) ? REX_R : 0);
             buf[0] = rex;
             buf[1] = 0x8D;  /* LEA */
-            buf[2] = _modrm(0, REG_CODE(dst), 5);  /* mod=0, rm=5 = RIP-relative */
+            buf[2] = _modrm(REG_CODE(dst), 0, 5);  /* mod=0, rm=5 = RIP-relative */
             tb_emit(&ctx->tb, buf, 3);
             size_t off = ctx->tb.size;
             tb_u32(&ctx->tb, 0);  /* placeholder disp32 */
@@ -1791,7 +1791,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     int pos = 0;
                     buf[pos++] = REX_W | (REG_REX(x86_arg_regs[i]) ? REX_R : 0) | REX;
                     buf[pos++] = 0x8D;
-                    buf[pos++] = _modrm(0, REG_CODE(x86_arg_regs[i]), 7);
+                    buf[pos++] = _modrm(REG_CODE(x86_arg_regs[i]), 0, 7);
                     buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0;
                     size_t off = ctx->tb.size;
                     tb_emit(&ctx->tb, buf, pos);
@@ -1885,7 +1885,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 int rex = REX | (REG_REX(REG_R10) ? REX_R : 0);
                 buf[0] = rex;
                 buf[1] = 0x8D;  /* LEA */
-                buf[2] = _modrm(0, REG_CODE(REG_R10), 5);
+                buf[2] = _modrm(REG_CODE(REG_R10), 0, 5);
                 tb_emit(&ctx->tb, buf, 3);
                 size_t off = ctx->tb.size;
                 tb_u32(&ctx->tb, 0);
@@ -1942,7 +1942,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 int rex = REX | (REG_REX(REG_R10) ? REX_R : 0);
                 buf[0] = rex;
                 buf[1] = 0x8D;  /* LEA */
-                buf[2] = _modrm(0, REG_CODE(REG_R10), 5);
+                buf[2] = _modrm(REG_CODE(REG_R10), 0, 5);
                 tb_emit(&ctx->tb, buf, 3);
                 size_t off = ctx->tb.size;
                 tb_u32(&ctx->tb, 0);
@@ -1988,7 +1988,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         if (rex) buf[pos++] = rex | REX;
         buf[pos++] = 0x0F;
         buf[pos++] = 0xB6;  /* MOVZB r32, r/m8 */
-        buf[pos++] = _modrm(0, REG_CODE(dst), 4);
+        buf[pos++] = _modrm(REG_CODE(dst), 0, 4);
         buf[pos++] = _sib(REG_CODE(base_reg), REG_CODE(idx_reg), 0);
         tb_emit(&ctx->tb, buf, pos);
         if (rspill) spill_store(&ctx->tb, dst, rspill);
@@ -2020,7 +2020,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         int rex = (REG_REX(val_reg) ? REX_R : 0) | (REG_REX(base_reg) ? REX_B : 0) | (REG_REX(idx_reg) ? REX_X : 0);
         if (rex) buf[pos++] = rex | REX;
         buf[pos++] = 0x88;  /* MOV r/m8, r8 */
-        buf[pos++] = _modrm(0, REG_CODE(val_reg), 4);
+        buf[pos++] = _modrm(REG_CODE(val_reg), 0, 4);
         buf[pos++] = _sib(REG_CODE(base_reg), REG_CODE(idx_reg), 0);
         return tb_emit(&ctx->tb, buf, pos);
     }
@@ -2040,7 +2040,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         if (REG_REX(idx_reg)) rex |= REX_X;
         buf[pos++] = rex | REX;
         buf[pos++] = 0x8B;  /* MOV r64, r/m64 */
-        buf[pos++] = _modrm(0, REG_CODE(dst), 4);  /* mod=0, rm=4 = SIB follows */
+        buf[pos++] = _modrm(REG_CODE(dst), 0, 4);  /* mod=0, rm=4 = SIB follows */
         buf[pos++] = _sib(REG_CODE(base_reg), REG_CODE(idx_reg), 3);
         tb_emit(&ctx->tb, buf, pos);
         if (rspill) spill_store(&ctx->tb, dst, rspill);
@@ -2061,7 +2061,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         if (REG_REX(idx_reg)) rex |= REX_X;
         buf[pos++] = rex | REX;
         buf[pos++] = 0x89;  /* MOV r/m64, r64 */
-        buf[pos++] = _modrm(0, REG_CODE(val_reg), 4);  /* mod=0, rm=4 = SIB */
+        buf[pos++] = _modrm(REG_CODE(val_reg), 0, 4);  /* mod=0, rm=4 = SIB */
         buf[pos++] = _sib(REG_CODE(base_reg), REG_CODE(idx_reg), 3);
         return tb_emit(&ctx->tb, buf, pos);
     }
