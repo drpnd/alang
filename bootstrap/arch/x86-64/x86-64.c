@@ -857,25 +857,32 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
             REG_RDI, REG_RSI, REG_RDX, REG_RCX, REG_R8, REG_R9
         };
         int n = nargs < 6 ? nargs : 6;
-        /* Use R10 as temp if needed, move in reverse */
-        for (int i = n - 1; i >= 0; i--) {
+        /* Move arguments from ABI registers to SSA registers.
+         * Use a simple approach: save all sources to stack first,
+         * then load all destinations from stack. This avoids all cycles. */
+        for (int i = 0; i < n; i++) {
             x86_64_reg_t src = abi_args[i];
             x86_64_reg_t dst = ssa_to_reg(i);
             if (dst == REG_NONE || dst == src) continue;
-            /* Check if dst is used as a src for a remaining (earlier) move */
-            int has_cycle = 0;
-            for (int j = 0; j < i; j++) {
-                if (abi_args[j] == dst) {
-                    has_cycle = 1; break;
-                }
-            }
-            if (has_cycle) {
-                /* Use R10 as temp */
-                emit_mov_rr(&ctx->tb, REG_R10, src);
-                emit_mov_rr(&ctx->tb, dst, REG_R10);
-            } else {
-                emit_mov_rr(&ctx->tb, dst, src);
-            }
+            /* Save src to temp slot */
+            int off = ctx->temp_spill_off + (i + 1) * 8;
+            int rex = REX_W | (REG_REX(src) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x89);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(src), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)off);
+        }
+        for (int i = 0; i < n; i++) {
+            x86_64_reg_t src = abi_args[i];
+            x86_64_reg_t dst = ssa_to_reg(i);
+            if (dst == REG_NONE || dst == src) continue;
+            /* Load dst from temp slot */
+            int off = ctx->temp_spill_off + (i + 1) * 8;
+            int rex = REX_W | (REG_REX(dst) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x8B);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(dst), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)off);
         }
     }
 
