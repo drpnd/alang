@@ -762,7 +762,13 @@ _export(FILE *fp, arch_code_t *code)
             r_type = R_X86_64_PC32;
         }
         r.r_info = ((uint64_t)(code->rel.rels[i].sym + 4) << 32) | r_type;
-        r.r_addend = 0;
+        /* For x86-64 PC32: S + A - P = target - (field_offset + 4)
+         * so A = -4 to account for the 4-byte displacement field */
+        if (code->cpu == ARCH_CPU_X86_64) {
+            r.r_addend = -4;
+        } else {
+            r.r_addend = 0;
+        }
         nw = fwrite(&r, sizeof(Elf64_Rela), 1, fp);
         if (nw != 1) return -1;
     }
