@@ -990,6 +990,140 @@ operand_reg_or_imm(asm_ctx_t *ctx, ir_operand_t *op)
 }
 
 
+
+/* Check if an operand is a float-typed register */
+static int
+is_float_reg(ir_operand_t *op)
+{
+    if (op->type == IR_OPERAND_REG) {
+        if (op->u.reg.type == IR_REG_F32 || op->u.reg.type == IR_REG_F64) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Check if instruction result is float-typed */
+static int
+inst_result_is_float(ir_instr_t *inst)
+{
+    if (inst->result.n > 0 && inst->result.reg[0].id) {
+        ir_reg_type_t type = inst->result.reg[0].type;
+        if (type == IR_REG_F32 || type == IR_REG_F64) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Emit MOVQ r64 -> XMM: 0x66 REX.W 0x0F 0x6E /r */
+static void
+emit_movq_r2xmm(textbuf_t *tb, x86_64_reg_t xmm, x86_64_reg_t src)
+{
+    int rex = REX_W;
+    if (REG_REX(xmm)) rex |= REX_R;
+    if (REG_REX(src)) rex |= REX_B;
+    tb_byte(tb, 0x66);
+    tb_byte(tb, rex | REX);
+    tb_byte(tb, 0x0F);
+    tb_byte(tb, 0x6E);
+    tb_byte(tb, _modrm(REG_CODE(xmm), 3, REG_CODE(src)));
+}
+
+/* Emit MOVQ XMM -> r64: 0x66 REX.W 0x0F 0x7E /r */
+static void
+emit_movq_xmm2r(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t xmm)
+{
+    int rex = REX_W;
+    if (REG_REX(dst)) rex |= REX_R;
+    if (REG_REX(xmm)) rex |= REX_B;
+    tb_byte(tb, 0x66);
+    tb_byte(tb, rex | REX);
+    tb_byte(tb, 0x0F);
+    tb_byte(tb, 0x7E);
+    tb_byte(tb, _modrm(REG_CODE(dst), 3, REG_CODE(xmm)));
+}
+
+/* Emit SSE2 arithmetic: 0xF2 [REX] 0x0F <opcode> /r */
+static void
+emit_sse2_arith(textbuf_t *tb, uint8_t opcode, x86_64_reg_t dst, x86_64_reg_t src)
+{
+    int rex = 0;
+    if (REG_REX(dst)) rex |= REX_R;
+    if (REG_REX(src)) rex |= REX_B;
+    tb_byte(tb, 0xF2);
+    if (rex) tb_byte(tb, rex | REX);
+    tb_byte(tb, 0x0F);
+    tb_byte(tb, opcode);
+    tb_byte(tb, _modrm(REG_CODE(dst), 3, REG_CODE(src)));
+}
+
+/* CVTSD2SS: 0xF2 [REX] 0x0F 0x5A /r */
+static void
+emit_cvtsd2ss(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t src)
+{
+    int rex = 0;
+    if (REG_REX(dst)) rex |= REX_R;
+    if (REG_REX(src)) rex |= REX_B;
+    tb_byte(tb, 0xF2);
+    if (rex) tb_byte(tb, rex | REX);
+    tb_byte(tb, 0x0F);
+    tb_byte(tb, 0x5A);
+    tb_byte(tb, _modrm(REG_CODE(dst), 3, REG_CODE(src)));
+}
+
+/* CVTSS2SD: 0xF3 [REX] 0x0F 0x5A /r */
+static void
+emit_cvtss2sd(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t src)
+{
+    int rex = 0;
+    if (REG_REX(dst)) rex |= REX_R;
+    if (REG_REX(src)) rex |= REX_B;
+    tb_byte(tb, 0xF3);
+    if (rex) tb_byte(tb, rex | REX);
+    tb_byte(tb, 0x0F);
+    tb_byte(tb, 0x5A);
+    tb_byte(tb, _modrm(REG_CODE(dst), 3, REG_CODE(src)));
+}
+
+/* MOVSS store: 0xF3 [REX] 0x0F 0x11 /r [base] */
+static void
+emit_movss_store(textbuf_t *tb, x86_64_reg_t src, x86_64_reg_t base)
+{
+    int rex = 0;
+    if (REG_REX(src)) rex |= REX_R;
+    if (REG_REX(base)) rex |= REX_B;
+    if (rex) tb_byte(tb, rex | REX);
+    tb_byte(tb, 0xF3);
+    tb_byte(tb, 0x0F);
+    tb_byte(tb, 0x11);
+    if (REG_CODE(base) == 4) {
+        tb_byte(tb, _modrm(REG_CODE(src), 0, 4));
+        tb_byte(tb, _sib(4, 4, 0));
+    } else {
+        tb_byte(tb, _modrm(REG_CODE(src), 0, REG_CODE(base)));
+    }
+}
+
+/* MOVSS load: 0xF3 [REX] 0x0F 0x10 /r [base] */
+static void
+emit_movss_load(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t base)
+{
+    int rex = 0;
+    if (REG_REX(dst)) rex |= REX_R;
+    if (REG_REX(base)) rex |= REX_B;
+    if (rex) tb_byte(tb, rex | REX);
+    tb_byte(tb, 0xF3);
+    tb_byte(tb, 0x0F);
+    tb_byte(tb, 0x10);
+    if (REG_CODE(base) == 4) {
+        tb_byte(tb, _modrm(REG_CODE(dst), 0, 4));
+        tb_byte(tb, _sib(4, 4, 0));
+    } else {
+        tb_byte(tb, _modrm(REG_CODE(dst), 0, REG_CODE(base)));
+    }
+}
+
 /* Try to emit a binary op with immediate second operand.
  * Returns 1 if handled, 0 if not (caller should use register form).
  * subopcode: 0=add, 1=or, 4=and, 5=sub, 6=xor */
@@ -1112,6 +1246,17 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         return emit_mov_rr(&ctx->tb, dst, src0);
 
     case IR_OPCODE_ADD:
+        /* Float ADD: use SSE2 ADDSD */
+        if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
+            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1]))) {
+            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
+            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
+            emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
+            emit_sse2_arith(&ctx->tb, 0x58, REG_XMM0, REG_XMM1);  /* ADDSD */
+            emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+            return 0;
+        }
         /* If src0 is immediate, load it directly into dst */
         if (inst->operands[0].type == IR_OPERAND_IMM) {
             int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
@@ -1126,6 +1271,16 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         return 0;
 
     case IR_OPCODE_SUB:
+        /* Float SUB: use SSE2 SUBSD */
+        if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0])) {
+            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
+            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
+            emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
+            emit_sse2_arith(&ctx->tb, 0x5C, REG_XMM0, REG_XMM1);  /* SUBSD */
+            emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+            return 0;
+        }
         if (inst->operands[0].type == IR_OPERAND_IMM) {
             int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
             if (ok) { emit_mov_imm(&ctx->tb, dst, v); src0 = dst; }
@@ -1139,6 +1294,16 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         return 0;
 
     case IR_OPCODE_MUL:
+        /* Float MUL: use SSE2 MULSD */
+        if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0])) {
+            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
+            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
+            emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
+            emit_sse2_arith(&ctx->tb, 0x59, REG_XMM0, REG_XMM1);  /* MULSD */
+            emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+            return 0;
+        }
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         /* imul dst, src0, src1 — REX.W 0x0F AF /r */
@@ -1738,7 +1903,17 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         return tb_emit(&ctx->tb, buf, pos);
     }
 
-    case IR_OPCODE_DIV: {
+    case IR_OPCODE_DIV:
+        /* Float DIV: use SSE2 DIVSD */
+        if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0])) {
+            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
+            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
+            emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
+            emit_sse2_arith(&ctx->tb, 0x5E, REG_XMM0, REG_XMM1);  /* DIVSD */
+            emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+            return 0;
+        } {
         /* Signed division: idiv rm divides RDX:RAX by rm.
          * Result (quotient) in RAX, remainder in RDX.
          * idiv clobbers both RAX and RDX. cqto also clobbers RDX.
@@ -2014,6 +2189,149 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
             return 0;
         }
+
+    case IR_OPCODE_LOAD32: {
+        /* Load 4-byte f32 from memory, widen to f64 in integer register.
+         * MOVSS XMM0, [base]  — load 32-bit float
+         * CVTSS2SD XMM0, XMM0 — widen to double
+         * MOVQ dst, XMM0      — move to integer register */
+        int base_reg = operand_reg(&inst->operands[0]);
+        emit_movss_load(&ctx->tb, REG_XMM0, base_reg);
+        emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
+        emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+        return 0;
+    }
+
+    case IR_OPCODE_STORE32: {
+        /* Store f64 (in int reg) as f32 to memory.
+         * MOVQ XMM0, val   — move int to XMM
+         * CVTSD2SS XMM0, XMM0 — narrow to float
+         * MOVSS [addr], XMM0  — store 32-bit float */
+        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
+        emit_movq_r2xmm(&ctx->tb, REG_XMM0, val_reg);
+        emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
+        int addr_reg = operand_reg(&inst->operands[0]);
+        emit_movss_store(&ctx->tb, REG_XMM0, addr_reg);
+        return 0;
+    }
+
+    case IR_OPCODE_TRUNC_F32: {
+        /* f64 -> f32 -> f64 round-trip (simulate f32 precision).
+         * MOVQ XMM0, val; CVTSD2SS XMM0, XMM0; CVTSS2SD XMM0, XMM0; MOVQ dst, XMM0 */
+        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
+        emit_movq_r2xmm(&ctx->tb, REG_XMM0, val_reg);
+        emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
+        emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
+        emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+        return 0;
+    }
+
+    case IR_OPCODE_TRUNC_BF16: {
+        /* Truncate f64 to bf16: convert to f32, zero lower 16 bits.
+         * MOVQ XMM0, val
+         * CVTSD2SS XMM0, XMM0  (f64 -> f32)
+         * MOVD EAX, XMM0       (move f32 bits to EAX, 32-bit)
+         * SHR EAX, 16          (shift right 16)
+         * SHL EAX, 16          (shift left 16, zeroing lower 16)
+         * MOVQ XMM0, RAX       (back to XMM, but as f32 pattern)
+         * CVTSS2SD XMM0, XMM0  (widen f32->f64)
+         * MOVQ dst, XMM0 */
+        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
+        emit_movq_r2xmm(&ctx->tb, REG_XMM0, val_reg);
+        emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
+        /* MOVD EAX, XMM0: 0x66 0x0F 0x7E /r (mod=3, reg=XMM0, rm=EAX) */
+        tb_byte(&ctx->tb, 0x66);
+        tb_byte(&ctx->tb, 0x0F);
+        tb_byte(&ctx->tb, 0x7E);
+        tb_byte(&ctx->tb, _modrm(0, 3, 0));  /* EAX = reg 0 */
+        /* SHR EAX, 16: 0xC1 0xE8 0x10 */
+        tb_byte(&ctx->tb, 0xC1);
+        tb_byte(&ctx->tb, 0xE8);
+        tb_byte(&ctx->tb, 0x10);
+        /* SHL EAX, 16: 0xC1 0xE0 0x10 */
+        tb_byte(&ctx->tb, 0xC1);
+        tb_byte(&ctx->tb, 0xE0);
+        tb_byte(&ctx->tb, 0x10);
+        /* MOVQ XMM0, RAX (zero-extended from EAX) */
+        emit_movq_r2xmm(&ctx->tb, REG_XMM0, REG_RAX);
+        /* CVTSS2SD XMM0, XMM0 */
+        emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
+        /* MOVQ dst, XMM0 */
+        emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+        return 0;
+    }
+
+    case IR_OPCODE_LOAD16: {
+        /* Load 2-byte bf16 from memory, convert to f64.
+         * MOVZX EAX, WORD [base]  — load 16 bits zero-extended
+         * SHL EAX, 16             — shift to f32 position
+         * MOVQ XMM0, RAX          — move to XMM (zero-extended)
+         * CVTSS2SD XMM0, XMM0     — widen f32->f64
+         * MOVQ dst, XMM0 */
+        int base_reg = operand_reg(&inst->operands[0]);
+        /* MOVZX EAX, WORD [base]: 0x0F 0xB7 /r with mod=00 */
+        int rex = 0;
+        if (REG_REX(base_reg)) rex |= REX_B;
+        if (rex) tb_byte(&ctx->tb, rex | REX);
+        tb_byte(&ctx->tb, 0x0F);
+        tb_byte(&ctx->tb, 0xB7);
+        if (REG_CODE(base_reg) == 4) {
+            tb_byte(&ctx->tb, _modrm(0, 0, 4));
+            tb_byte(&ctx->tb, _sib(4, 4, 0));
+        } else {
+            tb_byte(&ctx->tb, _modrm(0, 0, REG_CODE(base_reg)));
+        }
+        /* SHL EAX, 16: 0xC1 0xE0 0x10 */
+        tb_byte(&ctx->tb, 0xC1);
+        tb_byte(&ctx->tb, 0xE0);
+        tb_byte(&ctx->tb, 0x10);
+        /* MOVQ XMM0, RAX */
+        emit_movq_r2xmm(&ctx->tb, REG_XMM0, REG_RAX);
+        /* CVTSS2SD XMM0, XMM0 */
+        emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
+        /* MOVQ dst, XMM0 */
+        emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+        return 0;
+    }
+
+    case IR_OPCODE_STORE_BF16: {
+        /* Truncate f64 to bf16 and store 4 bytes.
+         * Load addr first, then value.
+         * MOVQ XMM0, val; CVTSD2SS XMM0, XMM0; MOVD EAX, XMM0;
+         * SHR EAX, 16; SHL EAX, 16;
+         * MOV [addr], EAX */
+        int addr_reg = operand_reg(&inst->operands[0]);
+        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
+        emit_movq_r2xmm(&ctx->tb, REG_XMM0, val_reg);
+        emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
+        /* MOVD EAX, XMM0 */
+        tb_byte(&ctx->tb, 0x66);
+        tb_byte(&ctx->tb, 0x0F);
+        tb_byte(&ctx->tb, 0x7E);
+        tb_byte(&ctx->tb, _modrm(0, 3, 0));
+        /* SHR EAX, 16 */
+        tb_byte(&ctx->tb, 0xC1);
+        tb_byte(&ctx->tb, 0xE8);
+        tb_byte(&ctx->tb, 0x10);
+        /* SHL EAX, 16 */
+        tb_byte(&ctx->tb, 0xC1);
+        tb_byte(&ctx->tb, 0xE0);
+        tb_byte(&ctx->tb, 0x10);
+        /* MOV [addr], EAX: 0x89 /r with mod=00 */
+        {
+            int rex2 = 0;
+            if (REG_REX(addr_reg)) rex2 |= REX_B;
+            if (rex2) tb_byte(&ctx->tb, rex2 | REX);
+            tb_byte(&ctx->tb, 0x89);
+            if (REG_CODE(addr_reg) == 4) {
+                tb_byte(&ctx->tb, _modrm(0, 0, 4));
+                tb_byte(&ctx->tb, _sib(4, 4, 0));
+            } else {
+                tb_byte(&ctx->tb, _modrm(0, 0, REG_CODE(addr_reg)));
+            }
+        }
+        return 0;
+    }
 
     case IR_OPCODE_PHI:
     case IR_OPCODE_SWITCH:
