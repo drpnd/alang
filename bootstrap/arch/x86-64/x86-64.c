@@ -1124,7 +1124,7 @@ emit_movq_xmm2r(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t xmm)
     tb_byte(tb, rex | REX);
     tb_byte(tb, 0x0F);
     tb_byte(tb, 0x7E);
-    tb_byte(tb, _modrm(REG_CODE(dst), 3, REG_CODE(xmm)));
+    tb_byte(tb, _modrm(REG_CODE(xmm), 3, REG_CODE(dst)));
 }
 
 /* Emit SSE2 arithmetic: 0xF2 [REX] 0x0F <opcode> /r */
