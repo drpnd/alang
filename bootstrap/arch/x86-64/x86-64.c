@@ -2037,6 +2037,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         /* MOV R10, base_reg */
         if (base_reg != REG_R10) {
             emit_mov_rr(&ctx->tb, REG_R10, base_reg);
+            base_reg = REG_R10;  /* base is now in R10 */
         }
         /* ADD R10, idx (if idx is immediate) */
         if (inst->operands[1].type == IR_OPERAND_IMM) {
