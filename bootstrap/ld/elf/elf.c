@@ -476,8 +476,8 @@ _export(FILE *fp, arch_code_t *code)
         .sh_addralign = 8, /* 2^3 */
         .sh_entsize = sizeof(Elf64_Rela),
     };
-    strcpy(shstrtab + shstrtablen, ".text.rela");
-    shstrtablen += strlen(".text.rela") + 1;
+    strcpy(shstrtab + shstrtablen, ".rela.text");
+    shstrtablen += strlen(".rela.text") + 1;
 
     Elf64_Shdr shdr_data = {
         .sh_name = shstrtablen,
