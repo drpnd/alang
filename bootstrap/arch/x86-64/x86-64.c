@@ -442,7 +442,10 @@ spill_store(textbuf_t *tb, x86_64_reg_t reg, int id)
 {
     int off = spill_offset(id);
     int rex = REX_W;
-    if (REG_REX(reg)) rex |= REX_B;
+    /* For MOV [RBP+disp], reg (0x89): reg=source, r/m=RBP
+     * REX_R extends reg field (source register)
+     * Do NOT use REX_B - it would change RBP to R13! */
+    if (REG_REX(reg)) rex |= REX_R;
     tb_byte(tb, rex | REX);
     tb_byte(tb, 0x89);
     tb_byte(tb, _modrm(REG_CODE(reg), 2, 5));  /* mod=2, rm=5 (RBP+disp32) */
