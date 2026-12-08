@@ -1016,17 +1016,12 @@ fn forward_ple_layer(layer_idx: i64) {
 // Truncate f32 to bf16 (zero lower 16 bits of f32 bit pattern)
 
 fn to_bf16_val(val: f32) (r: f32) {
+    let dummy: i64 = __malloc(1)
+    __byte_store(dummy, 0, 0)
     __mem_store_f32(g_bf16_scratch, val)
     __byte_store(g_bf16_scratch, 0, 0)
     __byte_store(g_bf16_scratch, 1, 0)
-    let result: f32 = __mem_load_f32(g_bf16_scratch)
-    let neg: f32 = 0.0 - result
-    let orig: f32 = 0.0 - neg
-    if orig > 1000000.0 {
-        mut r = neg
-    } else {
-        mut r = orig
-    }
+    mut r = __mem_load_f32(g_bf16_scratch)
 }
 fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
     let i_ptr: i64 = __malloc(8)
