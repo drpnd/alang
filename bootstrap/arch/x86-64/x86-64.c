@@ -1296,7 +1296,17 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     case IR_OPCODE_MOV:
         /* operands[0] = source, operands[1] = destination */
         src0 = operand_reg(&inst->operands[0]);
-        dst = operand_reg(&inst->operands[1]);
+        /* Check if destination is spilled */
+        if (inst->operands[1].type == IR_OPERAND_REG) {
+            int dst_id = ssa_id(inst->operands[1].u.reg.id);
+            x86_64_reg_t dst_reg = ssa_to_reg(dst_id);
+            if (dst_reg == REG_NONE) {
+                /* Destination is spilled: store directly */
+                spill_store(&ctx->tb, src0, dst_id);
+                return 0;
+            }
+            return emit_mov_rr(&ctx->tb, dst_reg, src0);
+        }
         return emit_mov_rr(&ctx->tb, dst, src0);
 
     case IR_OPCODE_ADD:
