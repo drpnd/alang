@@ -1401,6 +1401,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fadd(&ctx->tb, 0, 0, 1);
+            emit32(&ctx->tb, 0x1E624000U);  /* FCVT S0, D0 */
+            emit32(&ctx->tb, 0x1E22C000U);  /* FCVT D0, S0 */
             { int __rc = emit_fmov_xd(&ctx->tb, dst, 0); if (rspill) spill_store(dst, rspill); return __rc; }
         }
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
@@ -1430,6 +1432,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fsub(&ctx->tb, 0, 0, 1);
+            emit32(&ctx->tb, 0x1E624000U);  /* FCVT S0, D0 */
+            emit32(&ctx->tb, 0x1E22C000U);  /* FCVT D0, S0 */
             { int __rc = emit_fmov_xd(&ctx->tb, dst, 0); if (rspill) spill_store(dst, rspill); return __rc; }
         }
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
@@ -1459,6 +1463,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fmul(&ctx->tb, 0, 0, 1);
+            emit32(&ctx->tb, 0x1E624000U);  /* FCVT S0, D0 */
+            emit32(&ctx->tb, 0x1E22C000U);  /* FCVT D0, S0 */
             { int __rc = emit_fmov_xd(&ctx->tb, dst, 0); if (rspill) spill_store(dst, rspill); return __rc; }
         }
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
@@ -1499,6 +1505,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             emit_fmov_dx(&ctx->tb, 0, src0);
             emit_fmov_dx(&ctx->tb, 1, src1);
             emit_fdiv(&ctx->tb, 0, 0, 1);
+            emit32(&ctx->tb, 0x1E624000U);  /* FCVT S0, D0 */
+            emit32(&ctx->tb, 0x1E22C000U);  /* FCVT D0, S0 */
             { int __rc = emit_fmov_xd(&ctx->tb, dst, 0); if (rspill) spill_store(dst, rspill); return __rc; }
         }
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
