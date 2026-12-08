@@ -1852,23 +1852,22 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
             }
             int need_save_ret = (inst->result.n > 0);
+            /* Save return value using spill_store (RBP-relative, doesn't change RSP).
+             * Using max_ssa+1 as a temporary spill slot that won't conflict. */
+            int temp_spill = ctx->max_ssa + 1;
             if (need_save_ret) {
-                /* Push RBX to preserve SSA %13 (may be live) */
-                tb_byte(&ctx->tb, 0x53);  /* push rbx */
-                /* mov rbx, rax — save return value */
-                emit_mov_rr(&ctx->tb, REG_RBX, REG_RAX);
+                spill_store(&ctx->tb, REG_RAX, temp_spill);
             }
             emit_caller_restore(ctx);
             if (need_save_ret) {
                 if (dst_spill >= 0) {
-                    /* Destination is spilled: store RBX to spill area */
-                    spill_store(&ctx->tb, REG_RBX, dst_spill);
+                    /* Destination is spilled: move from temp to dst spill slot */
+                    spill_load(&ctx->tb, temp_spill, REG_RAX);
+                    spill_store(&ctx->tb, REG_RAX, dst_spill);
                 } else {
-                    /* mov dst, rbx — move return value to destination */
-                    emit_mov_rr(&ctx->tb, dst_reg, REG_RBX);
+                    /* Destination is in a register: load from temp spill */
+                    spill_load(&ctx->tb, temp_spill, dst_reg);
                 }
-                /* Pop RBX to restore SSA %13 */
-                tb_byte(&ctx->tb, 0x5B);  /* pop rbx */
             }
             return 0;
         }
