@@ -1184,7 +1184,7 @@ is_libc_float_function(const char *callee)
 {
     if (!callee) return 0;
     static const char *float_fns[] = {
-        "sqrt", "exp", "tanh", "sin", "cos", "pow", "log", "fabs",
+        "sqrtf", "expf", "tanhf", "sinf", "cosf", "powf", "logf", "fabsf",
         NULL
     };
     for (int i = 0; float_fns[i]; i++) {
@@ -2027,9 +2027,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
 
             /* Move float arguments to D registers for C ABI compatibility.
-             * C library functions (sqrtf, expf, etc.) expect float args in D0-D7.
-             * User-defined alang functions read from X0-X7 (float bits stored as int).
-             * We move to both X and D registers to support both. */
+             * For f32 libc functions (sqrtf, etc.): FMOV D,X then FCVT S,D
+             * to convert f64 to f32 before calling.
+             * For user-defined alang functions: just FMOV D,X (float bits as int). */
+            int is_f32_libc = callee && is_libc_float_function(callee);
             for (int i = 0; i < nargs && i < 8; i++) {
                 ir_operand_t *arg = &inst->operands[i];
                 int arg_is_float = 0;
@@ -2044,8 +2045,11 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
                 if (arg_is_float) {
                     /* FMOV Di, Xi: move float bits from X register to D register */
-                    /* 0x9E670000 | (Xn << 5) | Dd */
                     emit32(&ctx->tb, 0x9E670000U | ((arg_regs[i] & 31) << 5) | (i & 31));
+                    if (is_f32_libc) {
+                        /* FCVT Si, Di: narrow f64 to f32 for sqrtf/expf/etc. */
+                        emit32(&ctx->tb, 0x1E624000U | (i << 5) | i);
+                    }
                 }
             }
 
@@ -2163,7 +2167,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
              * but our backend stores float bits in X registers.
              * User-defined alang functions already put float bits in X0. */
             if (dst != 31 && callee && is_libc_float_function(callee)) {
-                /* FMOV X0, D0: 0x9E660000 | (0 << 5) | 0 */
+                /* sqrtf returns f32 in S0. FCVT D0, S0 to widen to f64. */
+                emit32(&ctx->tb, 0x1E22C000U);
+                /* FMOV X0, D0 */
                 emit32(&ctx->tb, 0x9E660000U);
             }
 

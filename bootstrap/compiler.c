@@ -848,7 +848,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
             if (ed && variant_idx >= 0) {
                 /* Emit MAKE_ENUM with the variant index */
                 ir_reg_t result = _ssa(c, IR_REG_I64);
-                ir_operand_t ops[2];
+                ir_operand_t ops[3];
                 ops[0] = _op_imm_i32(variant_idx);
                 ops[1] = _op_imm_str(ed->name);
                 _emit(c, IR_OPCODE_MAKE_ENUM, &result, 2, ops);
@@ -902,7 +902,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         if (d->init) {
             ir_reg_t init_val = _expr(c, d->init);
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             ops[0] = _op_reg(init_val);
             ops[1] = _op_reg(result);
             _emit(c, IR_OPCODE_MOV, NULL, 2, ops);
@@ -942,7 +942,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                  * Note: we use the same SSA id (register-based model)
                  * rather than creating a new one. Copy propagation must
                  * handle MOV redefinitions correctly. */
-                ir_operand_t ops[2];
+                ir_operand_t ops[3];
                 /* If converting between float and int (e.g. f32 -> i64), emit CAST.
                  * Skip CAST for float<->float (f64->f32) since the backend
                  * treats all floats as 64-bit in X registers. */
@@ -1010,7 +1010,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
             ir_reg_t val = _expr(c, op->e0);
             ir_reg_t result;
             ir_opcode_t opc = IR_OPCODE_NEG;
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
 
             switch (op->type) {
             case OP_NOT:   opc = IR_OPCODE_NOT; break;
@@ -1113,7 +1113,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
             }
 
             ir_reg_t result = _ssa(c, rtype);
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             ops[0] = _op_reg(lhs);
             ops[1] = _op_reg(rhs);
             _emit(c, opc, &result, 2, ops);
@@ -1183,7 +1183,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __malloc(size) — heap allocation via libc */
         if (call->callee && strcmp(call->callee, "__malloc") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             if (call->exprs && call->exprs->head) {
                 ir_reg_t sz = _expr(c, call->exprs->head);
                 ops[0] = _op_reg(sz);
@@ -1198,7 +1198,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __free(ptr) — free heap memory */
         if (call->callee && strcmp(call->callee, "__free") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             if (call->exprs && call->exprs->head) {
                 ir_reg_t ptr = _expr(c, call->exprs->head);
                 ops[0] = _op_reg(ptr);
@@ -1212,7 +1212,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __strlen(s) — string length via libc */
         if (call->callee && strcmp(call->callee, "__strlen") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             if (call->exprs && call->exprs->head) {
                 ir_reg_t s = _expr(c, call->exprs->head);
                 ops[0] = _op_reg(s);
@@ -1238,7 +1238,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
             }
             /* LOAD8: result = load8 [s + idx] */
             ir_reg_t result = _ssa(c, IR_REG_I32);
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             ops[0] = _op_reg(s);
             ops[1] = _op_reg(idx);
             _emit(c, IR_OPCODE_LOAD8, &result, 2, ops);
@@ -1257,7 +1257,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 }
             }
             ir_reg_t result = _ssa(c, IR_REG_I32);
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             ops[0] = _op_reg(ptr);
             ops[1] = _op_reg(idx);
             _emit(c, IR_OPCODE_LOAD8, &result, 2, ops);
@@ -1303,7 +1303,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __mem_store(ptr, val) — store 8 bytes to ptr */
         if (call->callee && strcmp(call->callee, "__mem_store") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             if (call->exprs && call->exprs->head) {
                 ir_reg_t ptr = _expr(c, call->exprs->head);
                 ops[0] = _op_reg(ptr);
@@ -1337,7 +1337,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __mem_store_f32(ptr, val) — store as f32 (4 bytes) */
         if (call->callee && strcmp(call->callee, "__mem_store_f32") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             if (call->exprs && call->exprs->head) {
                 ir_reg_t ptr = _expr(c, call->exprs->head);
                 ops[0] = _op_reg(ptr);
@@ -1555,7 +1555,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* __mlx_load_model(path_ptr) -> i64 (model handle) */
         if (call->callee && strcmp(call->callee, "__mlx_load_model") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             if (call->exprs && call->exprs->head) {
                 ir_reg_t v = _expr(c, call->exprs->head);
                 ops[0] = _op_reg(v);
@@ -1608,7 +1608,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* __mlx_detokenize(token_id) -> i64 (writes text to stdout, returns length) */
         if (call->callee && strcmp(call->callee, "__mlx_detokenize") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             if (call->exprs && call->exprs->head) {
                 ir_reg_t v = _expr(c, call->exprs->head);
                 ops[0] = _op_reg(v);
@@ -1689,23 +1689,23 @@ _expr(dfir_compiler_t *c, expr_t *e)
          * These call libm functions (linked with -lm). */
         {
             const char *math_fns[] = {
-                "__sqrtf", "sqrt",
-                "__expf", "exp",
-                "__tanhf", "tanh",
-                "__sinf", "sin",
-                "__cosf", "cos",
-                "__powf", "pow",
-                "__logf", "log",
-                "__fabsf", "fabs",
+                "__sqrtf", "sqrtf",
+                "__expf", "expf",
+                "__tanhf", "tanhf",
+                "__sinf", "sinf",
+                "__cosf", "cosf",
+                "__powf", "powf",
+                "__logf", "logf",
+                "__fabsf", "fabsf",
                 NULL, NULL
             };
             for (int mi = 0; math_fns[mi]; mi += 2) {
                 if (call->callee && strcmp(call->callee, math_fns[mi]) == 0) {
-                    ir_operand_t ops[2];
+                    ir_operand_t ops[3];
                     int nargs = 0;
                     if (call->exprs) {
                         expr_t *arg = call->exprs->head;
-                        while (arg && nargs < 1) {
+                        while (arg && nargs < 2) {
                             ir_reg_t v = _expr(c, arg);
                             ops[nargs] = _op_reg(v);
                             nargs++;
@@ -1897,11 +1897,11 @@ _expr(dfir_compiler_t *c, expr_t *e)
         }
         /* __cpu_get_layer_scalar(layer_idx) -> f64 */
         if (call->callee && strcmp(call->callee, "__cpu_get_layer_scalar") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
-                while (arg && nargs < 1) {
+                while (arg && nargs < 2) {
                     ir_reg_t v = _expr(c, arg);
                     ops[nargs] = _op_reg(v);
                     nargs++;
@@ -1915,11 +1915,11 @@ _expr(dfir_compiler_t *c, expr_t *e)
         }
         /* __cpu_get_layer_head_dim(layer_idx) -> i64 */
         if (call->callee && strcmp(call->callee, "__cpu_get_layer_head_dim") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
-                while (arg && nargs < 1) {
+                while (arg && nargs < 2) {
                     ir_reg_t v = _expr(c, arg);
                     ops[nargs] = _op_reg(v);
                     nargs++;
@@ -1933,11 +1933,11 @@ _expr(dfir_compiler_t *c, expr_t *e)
         }
         /* __cpu_get_layer_type(layer_idx) -> i64 */
         if (call->callee && strcmp(call->callee, "__cpu_get_layer_type") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
-                while (arg && nargs < 1) {
+                while (arg && nargs < 2) {
                     ir_reg_t v = _expr(c, arg);
                     ops[nargs] = _op_reg(v);
                     nargs++;
@@ -1951,11 +1951,11 @@ _expr(dfir_compiler_t *c, expr_t *e)
         }
         /* __cpu_get_layer_inter_size(layer_idx) -> i64 */
         if (call->callee && strcmp(call->callee, "__cpu_get_layer_inter_size") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
-                while (arg && nargs < 1) {
+                while (arg && nargs < 2) {
                     ir_reg_t v = _expr(c, arg);
                     ops[nargs] = _op_reg(v);
                     nargs++;
@@ -1969,11 +1969,11 @@ _expr(dfir_compiler_t *c, expr_t *e)
         }
         /* __cpu_get_layer_kv_shared(layer_idx) -> i64 */
         if (call->callee && strcmp(call->callee, "__cpu_get_layer_kv_shared") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
-                while (arg && nargs < 1) {
+                while (arg && nargs < 2) {
                     ir_reg_t v = _expr(c, arg);
                     ops[nargs] = _op_reg(v);
                     nargs++;
@@ -1987,11 +1987,11 @@ _expr(dfir_compiler_t *c, expr_t *e)
         }
         /* __cpu_get_layer_store_full_kv(layer_idx) -> i64 */
         if (call->callee && strcmp(call->callee, "__cpu_get_layer_store_full_kv") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
-                while (arg && nargs < 1) {
+                while (arg && nargs < 2) {
                     ir_reg_t v = _expr(c, arg);
                     ops[nargs] = _op_reg(v);
                     nargs++;
@@ -2122,7 +2122,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
         }
         /* __store_bf16(ptr, val_f64) — truncate f64 to bf16 and store 4 bytes */
         if (call->callee && strcmp(call->callee, "__store_bf16") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
@@ -2147,11 +2147,11 @@ _expr(dfir_compiler_t *c, expr_t *e)
         }
         /* __cpu_to_bf16(val_f64) -> f64 */
         if (call->callee && strcmp(call->callee, "__cpu_to_bf16") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
-                while (arg && nargs < 1) {
+                while (arg && nargs < 2) {
                     ir_reg_t v = _expr(c, arg);
                     ops[nargs] = _op_reg(v);
                     nargs++;
@@ -2379,11 +2379,11 @@ _expr(dfir_compiler_t *c, expr_t *e)
             ir_reg_t r = _ssa(c, IR_REG_I64); _emit(c, IR_OPCODE_CALL, &r, 1, ops); return r;
         }
         if (call->callee && strcmp(call->callee, "__cpu_inv_softcap") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
-                while (arg && nargs < 1) {
+                while (arg && nargs < 2) {
                     ir_reg_t v = _expr(c, arg);
                     ops[nargs] = _op_reg(v);
                     nargs++;
@@ -2517,11 +2517,11 @@ _expr(dfir_compiler_t *c, expr_t *e)
         }
         /* __cpu_compute_logits(x) -> i64 (token id) */
         if (call->callee && strcmp(call->callee, "__cpu_compute_logits") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
-                while (arg && nargs < 1) {
+                while (arg && nargs < 2) {
                     ir_reg_t v = _expr(c, arg);
                     ops[nargs] = _op_reg(v);
                     nargs++;
@@ -2546,11 +2546,11 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* __mlx_run_single_prompt(prompt) - run single prompt in C */
         if (call->callee && strcmp(call->callee, "__mlx_run_single_prompt") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
-                while (arg && nargs < 1) {
+                while (arg && nargs < 2) {
                     ir_reg_t v = _expr(c, arg);
                     ops[nargs] = _op_reg(v);
                     nargs++;
@@ -2585,7 +2585,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __fclose(fp) — close file */
         if (call->callee && strcmp(call->callee, "__fclose") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             if (call->exprs && call->exprs->head) {
                 ir_reg_t fp = _expr(c, call->exprs->head);
                 ops[0] = _op_reg(fp);
@@ -2618,11 +2618,11 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __ftell(fp) — get file position */
         if (call->callee && strcmp(call->callee, "__ftell") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
-                while (arg && nargs < 1) {
+                while (arg && nargs < 2) {
                     ir_reg_t v = _expr(c, arg);
                     ops[nargs] = _op_reg(v);
                     nargs++;
@@ -2677,7 +2677,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __str_eq(s1, s2) — inline string comparison, return 1 if equal, 0 if not */
         if (call->callee && strcmp(call->callee, "__str_eq") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs) {
                 expr_t *arg = call->exprs->head;
@@ -3127,7 +3127,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __region_create(size) — create bump allocator region */
         if (call->callee && strcmp(call->callee, "__region_create") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs && call->exprs->head) {
                 ir_reg_t v = _expr(c, call->exprs->head);
@@ -3165,7 +3165,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __region_reset(region) — reset region (O(1) free all) */
         if (call->callee && strcmp(call->callee, "__region_reset") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs && call->exprs->head) {
                 ir_reg_t v = _expr(c, call->exprs->head);
@@ -3183,7 +3183,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __region_destroy(region) — free region memory */
         if (call->callee && strcmp(call->callee, "__region_destroy") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs && call->exprs->head) {
                 ir_reg_t v = _expr(c, call->exprs->head);
@@ -3220,7 +3220,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __slab_alloc(pool) — allocate from pool (O(1)) */
         if (call->callee && strcmp(call->callee, "__slab_alloc") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs && call->exprs->head) {
                 ir_reg_t v = _expr(c, call->exprs->head);
@@ -3258,7 +3258,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __slab_destroy(pool) — free pool memory */
         if (call->callee && strcmp(call->callee, "__slab_destroy") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs && call->exprs->head) {
                 ir_reg_t v = _expr(c, call->exprs->head);
@@ -3275,7 +3275,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __str_len(s) — return length of null-terminated string */
         if (call->callee && strcmp(call->callee, "__str_len") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             if (call->exprs && call->exprs->head) {
                 ir_reg_t v = _expr(c, call->exprs->head);
@@ -3311,7 +3311,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __print_str(s) — write string to stdout (no newline) */
         if (call->callee && strcmp(call->callee, "__print_str") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             ir_reg_t s_val = _ssa(c, IR_REG_PTR);
             if (call->exprs && call->exprs->head) {
@@ -3328,7 +3328,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __print_str_ln(s) — write string + newline to stdout */
         if (call->callee && strcmp(call->callee, "__print_str_ln") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             ir_reg_t s_val = _ssa(c, IR_REG_PTR);
             if (call->exprs && call->exprs->head) {
@@ -3345,7 +3345,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Builtin: __str_fmt_int(n) — format integer as decimal string */
         if (call->callee && strcmp(call->callee, "__str_fmt_int") == 0) {
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             int nargs = 0;
             ir_reg_t n_val = _ssa(c, IR_REG_I64);
             if (call->exprs && call->exprs->head) {
@@ -3588,7 +3588,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
              * 3. Return Poll::Pending (ret 0)
              * 4. Create a new block for the resume point
              */
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             if (y->port) {
                 ops[0] = _op_imm_str(y->port);
             } else {
@@ -3611,7 +3611,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
             _fnb_add_block(c->fn, resume_label);
         } else {
             /* In a regular function, yield is just a send */
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             if (y->port) {
                 ops[0] = _op_imm_str(y->port);
             } else {
@@ -3660,7 +3660,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         if (d->init) {
             ir_reg_t init_val = _expr(c, d->init);
-            ir_operand_t ops[2];
+            ir_operand_t ops[3];
             ops[0] = _op_reg(init_val);
             ops[1] = _op_reg(result);
             _emit(c, IR_OPCODE_MOV, NULL, 2, ops);
@@ -3686,7 +3686,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
             }
         }
         ir_reg_t result = _ssa(c, field_type);
-        ir_operand_t ops[2];
+        ir_operand_t ops[3];
         ops[0] = _op_reg(obj);
         ops[1] = _op_imm_i32(field_idx);
         _emit(c, IR_OPCODE_GET_FIELD, &result, 2, ops);
@@ -3698,7 +3698,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
         ir_reg_t arr = _expr(c, ref->var);
         ir_reg_t idx = _expr(c, ref->arg);
         ir_reg_t result = _ssa(c, arr.type);
-        ir_operand_t ops[2];
+        ir_operand_t ops[3];
         ops[0] = _op_reg(arr);
         ops[1] = _op_reg(idx);
         _emit(c, IR_OPCODE_GET_ELEM, &result, 2, ops);
@@ -3844,7 +3844,7 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
             ir_reg_t val = _expr(c, op->e1);
             cvar_t *v = _scope_lookup(c->scope, op->e0->u.id);
             if (v) {
-                ir_operand_t ops[2];
+                ir_operand_t ops[3];
                 ops[0] = _op_reg(val);
                 ir_reg_t dst;
                 char buf[64];

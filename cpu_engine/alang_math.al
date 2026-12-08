@@ -19,46 +19,31 @@ fn f32_store(ptr: i64, val: f32) {
 
 // --- Math functions (using libc) ---
 fn alang_sqrt(x: f32) (r: f32) {
-    let x32: f32 = __trunc_f32(x)
-    let result: f32 = __sqrtf(x32)
-    mut r = __trunc_f32(result)
+    mut r = __sqrtf(x)
 }
 
 fn alang_log(x: f32) (r: f32) {
-    let x32: f32 = __trunc_f32(x)
-    let result: f32 = __logf(x32)
-    mut r = __trunc_f32(result)
+    mut r = __logf(x)
 }
 
 fn alang_exp(x: f32) (r: f32) {
-    let x32: f32 = __trunc_f32(x)
-    let result: f32 = __expf(x32)
-    mut r = __trunc_f32(result)
+    mut r = __expf(x)
 }
 
 fn alang_tanh(x: f32) (r: f32) {
-    let x32: f32 = __trunc_f32(x)
-    let result: f32 = __tanhf(x32)
-    mut r = __trunc_f32(result)
+    mut r = __tanhf(x)
 }
 
 fn alang_sin(x: f32) (r: f32) {
-    let x32: f32 = __trunc_f32(x)
-    let result: f32 = __sinf(x32)
-    mut r = __trunc_f32(result)
+    mut r = __sinf(x)
 }
 
 fn alang_cos(x: f32) (r: f32) {
-    let x32: f32 = __trunc_f32(x)
-    let result: f32 = __cosf(x32)
-    mut r = __trunc_f32(result)
+    mut r = __cosf(x)
 }
 
 fn alang_pow(base: f32, exp: f32) (r: f32) {
-    let b32: f32 = __trunc_f32(base)
-    let e32: f32 = __trunc_f32(exp)
-    let result: f32 = __powf(b32, e32)
-    mut r = __trunc_f32(result)
+    mut r = __powf(base, exp)
 }
 
 // --- Core matrix operations ---
