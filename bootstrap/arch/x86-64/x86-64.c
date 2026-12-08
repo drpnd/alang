@@ -2033,6 +2033,17 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 val_reg = REG_R11;
             }
         }
+        /* Load idx FIRST (before base), since operand_reg may use R10
+         * for spilled values, which would conflict with base in R10. */
+        int idx_is_imm = (inst->operands[1].type == IR_OPERAND_IMM);
+        int idx_reg = REG_NONE;
+        if (!idx_is_imm) {
+            idx_reg = operand_reg(&inst->operands[1]);
+            if (idx_reg == REG_R10) {
+                emit_mov_rr(&ctx->tb, REG_R11, idx_reg);
+                idx_reg = REG_R11;
+            }
+        }
         int base_reg = operand_reg(&inst->operands[0]);
         /* MOV R10, base_reg */
         if (base_reg != REG_R10) {
@@ -2040,7 +2051,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             base_reg = REG_R10;  /* base is now in R10 */
         }
         /* ADD R10, idx (if idx is immediate) */
-        if (inst->operands[1].type == IR_OPERAND_IMM) {
+        if (idx_is_imm) {
             int ok;
             int64_t idx = operand_imm(&inst->operands[1], &ok);
             if (ok) {
@@ -2061,12 +2072,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 tb_byte(&ctx->tb, _modrm(REG_CODE(idx_reg), 3, REG_CODE(REG_R10)));
             }
         } else {
-            int idx_reg = operand_reg(&inst->operands[1]);
-            /* If idx_reg == R10 (same as base), move to R11 */
-            if (idx_reg == REG_R10) {
-                emit_mov_rr(&ctx->tb, REG_R11, idx_reg);
-                idx_reg = REG_R11;
-            }
+            /* idx_reg was already loaded above */
             /* Use LEA R10, [base_reg + idx_reg] to compute addr
              * without clobbering any registers. */
             int rex = REX_W | REX_R;  /* R10 needs REX.R */
