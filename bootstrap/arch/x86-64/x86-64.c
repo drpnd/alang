@@ -1990,7 +1990,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         buf[pos++] = 0xB6;  /* MOVZB r32, r/m8 */
         buf[pos++] = _modrm(0, REG_CODE(dst), 4);
         buf[pos++] = _sib(REG_CODE(base_reg), REG_CODE(idx_reg), 0);
-        return tb_emit(&ctx->tb, buf, pos);
+        tb_emit(&ctx->tb, buf, pos);
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
+        return 0;
     }
 
     case IR_OPCODE_STORE8: {
@@ -2025,8 +2027,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         buf[pos++] = rex | REX;
         buf[pos++] = 0x8B;  /* MOV r64, r/m64 */
         buf[pos++] = _modrm(0, REG_CODE(dst), 4);  /* mod=0, rm=4 = SIB follows */
-        buf[pos++] = _sib(REG_CODE(base_reg), REG_CODE(idx_reg), 3);  /* scale=3 (8), index, base */
-        return tb_emit(&ctx->tb, buf, pos);
+        buf[pos++] = _sib(REG_CODE(base_reg), REG_CODE(idx_reg), 3);
+        tb_emit(&ctx->tb, buf, pos);
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
+        return 0;
     }
 
     case IR_OPCODE_SET_ELEM: {
