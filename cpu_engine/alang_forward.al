@@ -588,7 +588,7 @@ fn scale_ple_ctx(count: i64) {
         let i: i64 = __mem_load(i_ptr)
         let val: f32 = __mem_load_f32(g_ple_ctx + i * 4)
         let scaled: f32 = val * g_ple_proj_scale
-        __store_bf16(g_ple_ctx + i * 4, scaled)
+        __mem_store_f32(g_ple_ctx + i * 4, to_bf16_val(scaled))
         let p: i64 = __mem_load(i_ptr)
         __mem_store(i_ptr, p + 1)
     }
@@ -621,7 +621,7 @@ fn forward_ple(token_id: i64) {
         let i: i64 = __mem_load(ple_i_ptr)
         let val: f32 = __mem_load_bf16(buf + i * 2)
         let scaled_tok: f32 = val * g_ple_embed_scale
-        __store_bf16(g_ple_tok + i * 4, scaled_tok)
+        __mem_store_f32(g_ple_tok + i * 4, to_bf16_val(scaled_tok))
         let pp: i64 = __mem_load(ple_i_ptr)
         __mem_store(ple_i_ptr, pp + 1)
     }
@@ -649,7 +649,7 @@ fn forward_ple(token_id: i64) {
         let ctx: f32 = __mem_load_f32(g_ple_ctx + i3 * 4)
         let tok: f32 = __mem_load_f32(g_ple_tok + i3 * 4)
         let ple_in_val: f32 = (ctx + tok) * g_ple_input_scale
-        __store_bf16(g_ple_input + i3 * 4, ple_in_val)
+        __mem_store_f32(g_ple_input + i3 * 4, to_bf16_val(ple_in_val))
         let p3: i64 = __mem_load(i3_ptr)
         __mem_store(i3_ptr, p3 + 1)
     }
@@ -1014,12 +1014,20 @@ fn forward_ple_layer(layer_idx: i64) {
 
 // === Main forward pass ===
 // Truncate f32 to bf16 (zero lower 16 bits of f32 bit pattern)
-fn to_bf16_val(val: f32) (r: f32) {
-    let dummy: i64 = __malloc(1)
-    __byte_store(dummy, 0, 0)
-    mut r = __trunc_bf16(val)
-}
 
+fn to_bf16_val(val: f32) (r: f32) {
+    __mem_store_f32(g_bf16_scratch, val)
+    __byte_store(g_bf16_scratch, 0, 0)
+    __byte_store(g_bf16_scratch, 1, 0)
+    let result: f32 = __mem_load_f32(g_bf16_scratch)
+    let neg: f32 = 0.0 - result
+    let orig: f32 = 0.0 - neg
+    if orig > 1000000.0 {
+        mut r = neg
+    } else {
+        mut r = orig
+    }
+}
 fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
     let i_ptr: i64 = __malloc(8)
     __mem_store(i_ptr, 0)
@@ -1027,7 +1035,7 @@ fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
         let i: i64 = __mem_load(i_ptr)
         let val: f32 = __mem_load_bf16(buf + i * 2)
         let scaled: f32 = val * scale
-        __store_bf16(dst + i * 4, scaled)
+        __mem_store_f32(dst + i * 4, to_bf16_val(scaled))
         let p: i64 = __mem_load(i_ptr)
         __mem_store(i_ptr, p + 1)
     }
