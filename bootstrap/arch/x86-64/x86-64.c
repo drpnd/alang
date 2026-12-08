@@ -1985,9 +1985,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_LOAD8: {
         /* LOAD8: dst = *(uint8_t*)(base + idx)
-         * MOVZB r32, [base + idx] — 0x0F B6 /r with SIB */
+         * MOVZB r32, [base + idx] — 0x0F B6 /r with SIB
+         * Load index into R11 first, then base (may use R10 via spill_load) */
+        int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         int base_reg = operand_reg(&inst->operands[0]);
-        int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         uint8_t buf[4];
         int pos = 0;
         int rex = (REG_REX(dst) ? REX_R : 0) | (REG_REX(base_reg) ? REX_B : 0) | (REG_REX(idx_reg) ? REX_X : 0);
