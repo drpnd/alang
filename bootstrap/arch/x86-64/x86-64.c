@@ -1781,32 +1781,51 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
             /* Save caller-saved registers before the call */
             emit_caller_save(ctx);
-            /* Move arguments to argument registers */
+            /* Two-phase argument setup to avoid register conflicts.
+             * Phase 1: Load all register arguments into scratch registers (R10/R11).
+             * Phase 2: Move from scratch to argument registers. */
+            x86_64_reg_t scratch_regs[6];
             for (int i = 0; i < nargs && i < 6; i++) {
                 ir_operand_t *arg = &inst->operands[i];
                 if (arg->type == IR_OPERAND_IMM && arg->u.imm.type == IR_IMM_STR) {
+                    /* String: use LEA with RIP-relative, load into R10 */
                     const char *str = arg->u.imm.u.str ? arg->u.imm.u.str : "";
                     int sid = add_string(ctx, str);
                     uint8_t buf[7];
                     int pos = 0;
-                    buf[pos++] = REX_W | (REG_REX(x86_arg_regs[i]) ? REX_R : 0) | REX;
+                    buf[pos++] = REX_W | REX_R | REX;
                     buf[pos++] = 0x8D;
-                    buf[pos++] = _modrm(REG_CODE(x86_arg_regs[i]), 0, 7);
+                    buf[pos++] = _modrm(2, 0, 5);  /* LEA R10, [RIP+disp32] */
                     buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0;
                     size_t off = ctx->tb.size;
                     tb_emit(&ctx->tb, buf, pos);
                     str_patch_add(ctx, off + 3, sid);
+                    scratch_regs[i] = REG_R10;
                 } else if (arg->type == IR_OPERAND_IMM) {
                     int ok;
                     int64_t val = operand_imm(arg, &ok);
                     if (ok) {
-                        emit_mov_imm(&ctx->tb, x86_arg_regs[i], val);
+                        /* Load immediate into R10 or R11 (alternate) */
+                        x86_64_reg_t scratch = (i % 2) ? REG_R11 : REG_R10;
+                        emit_mov_imm(&ctx->tb, scratch, val);
+                        scratch_regs[i] = scratch;
+                    } else {
+                        scratch_regs[i] = REG_NONE;
                     }
                 } else {
+                    /* Register: load into R10 or R11 */
+                    x86_64_reg_t scratch = (i % 2) ? REG_R11 : REG_R10;
                     int src_reg = operand_reg(arg);
-                    if (src_reg != x86_arg_regs[i]) {
-                        emit_mov_rr(&ctx->tb, x86_arg_regs[i], src_reg);
+                    if (src_reg != scratch) {
+                        emit_mov_rr(&ctx->tb, scratch, src_reg);
                     }
+                    scratch_regs[i] = scratch;
+                }
+            }
+            /* Phase 2: Move from scratch to argument registers */
+            for (int i = 0; i < nargs && i < 6; i++) {
+                if (scratch_regs[i] != REG_NONE && scratch_regs[i] != x86_arg_regs[i]) {
+                    emit_mov_rr(&ctx->tb, x86_arg_regs[i], scratch_regs[i]);
                 }
             }
             /* Align stack to 16 bytes */
