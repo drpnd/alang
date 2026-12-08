@@ -2528,21 +2528,24 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         emit_movq_r2xmm(&ctx->tb, REG_XMM0, val_reg);
         emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
-        /* MOVD EAX, XMM0: 0x66 0x0F 0x7E /r (mod=3, reg=XMM0, rm=EAX) */
+        /* MOVD R11D, XMM0: 0x66 REX.R 0x0F 0x7E /r (mod=3, reg=XMM0, rm=R11D) */
         tb_byte(&ctx->tb, 0x66);
+        tb_byte(&ctx->tb, REX_B | REX);  /* R11 = rm field, needs REX.B */
         tb_byte(&ctx->tb, 0x0F);
         tb_byte(&ctx->tb, 0x7E);
-        tb_byte(&ctx->tb, _modrm(0, 3, 0));  /* EAX = reg 0 */
-        /* SHR EAX, 16: 0xC1 0xE8 0x10 */
+        tb_byte(&ctx->tb, _modrm(0, 3, 3));  /* XMM0 = reg 0, R11D = rm 3 */
+        /* SHR R11D, 16: REX.B 0xC1 0xEB 0x10 */
+        tb_byte(&ctx->tb, REX_B | REX);
         tb_byte(&ctx->tb, 0xC1);
-        tb_byte(&ctx->tb, 0xE8);
+        tb_byte(&ctx->tb, 0xEB);  /* R11D = rm 3 */
         tb_byte(&ctx->tb, 0x10);
-        /* SHL EAX, 16: 0xC1 0xE0 0x10 */
+        /* SHL R11D, 16: REX.B 0xC1 0xE3 0x10 */
+        tb_byte(&ctx->tb, REX_B | REX);
         tb_byte(&ctx->tb, 0xC1);
-        tb_byte(&ctx->tb, 0xE0);
+        tb_byte(&ctx->tb, 0xE3);  /* R11D = rm 3 */
         tb_byte(&ctx->tb, 0x10);
-        /* MOVQ XMM0, RAX (zero-extended from EAX) */
-        emit_movq_r2xmm(&ctx->tb, REG_XMM0, REG_RAX);
+        /* MOVQ XMM0, R11 (zero-extended from R11D) */
+        emit_movq_r2xmm(&ctx->tb, REG_XMM0, REG_R11);
         /* CVTSS2SD XMM0, XMM0 */
         emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
         /* MOVQ dst, XMM0 */
