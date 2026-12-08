@@ -1793,18 +1793,29 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             /* Save return value to RBX (callee-saved, not clobbered by restore)
              * before restoring caller-saved registers. */
             int dst_reg = REG_RAX;
+            int dst_spill = -1;
             if (inst->result.n > 0 && inst->result.reg[0].id) {
-                dst_reg = ssa_to_reg(ssa_id(inst->result.reg[0].id));
+                int id = ssa_id(inst->result.reg[0].id);
+                dst_reg = ssa_to_reg(id);
+                if (dst_reg == REG_NONE) {
+                    dst_spill = id;
+                    dst_reg = REG_RAX;
+                }
             }
-            int need_save_ret = (dst_reg != REG_NONE);
+            int need_save_ret = (inst->result.n > 0);
             if (need_save_ret) {
                 /* mov rbx, rax — save return value to callee-saved register */
                 emit_mov_rr(&ctx->tb, REG_RBX, REG_RAX);
             }
             emit_caller_restore(ctx);
             if (need_save_ret) {
-                /* mov dst, rbx — move return value to destination */
-                emit_mov_rr(&ctx->tb, dst_reg, REG_RBX);
+                if (dst_spill >= 0) {
+                    /* Destination is spilled: store RBX to spill area */
+                    spill_store(&ctx->tb, REG_RBX, dst_spill);
+                } else {
+                    /* mov dst, rbx — move return value to destination */
+                    emit_mov_rr(&ctx->tb, dst_reg, REG_RBX);
+                }
             }
             return 0;
         }
