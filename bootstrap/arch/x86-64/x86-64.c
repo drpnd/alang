@@ -2006,7 +2006,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         buf[pos++] = 0x0F;
         buf[pos++] = 0xB6;  /* MOVZB r32, r/m8 */
         buf[pos++] = _modrm(REG_CODE(dst), 0, 4);
-        buf[pos++] = _sib(REG_CODE(base_reg), REG_CODE(idx_reg), 0);
+        buf[pos++] = _sib(0, REG_CODE(idx_reg), REG_CODE(base_reg));
         tb_emit(&ctx->tb, buf, pos);
         if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
@@ -2069,7 +2069,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             tb_byte(&ctx->tb, rex | REX);
             tb_byte(&ctx->tb, 0x8D);  /* LEA */
             tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 0, 4));  /* SIB */
-            tb_byte(&ctx->tb, _sib(REG_CODE(base_reg), REG_CODE(idx_reg), 0));
+            tb_byte(&ctx->tb, _sib(0, REG_CODE(idx_reg), REG_CODE(base_reg)));
         }
         /* Store val_reg byte to [R10]: MOV [R10], val_reg */
         {
