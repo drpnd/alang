@@ -2062,6 +2062,11 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
         } else {
             int idx_reg = operand_reg(&inst->operands[1]);
+            /* If idx_reg == R10 (same as base), move to R11 */
+            if (idx_reg == REG_R10) {
+                emit_mov_rr(&ctx->tb, REG_R11, idx_reg);
+                idx_reg = REG_R11;
+            }
             /* Use LEA R10, [base_reg + idx_reg] to compute addr
              * without clobbering any registers. */
             int rex = REX_W | REX_R;  /* R10 needs REX.R */
