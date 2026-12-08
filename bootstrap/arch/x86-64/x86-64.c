@@ -416,7 +416,14 @@ static void spill_store(textbuf_t *tb, x86_64_reg_t reg, int id);
 static int
 spill_offset(int id)
 {
-    return -((id - X86_MAX_REGS + 1) * 8 + 16);  /* +16 for saved RBP/RIP */
+    /* Stack layout (from RBP downward):
+     *   RBP+0:  saved RBP
+     *   RBP-8:  return address (on stack from CALL)
+     *   RBP-16 to RBP-56: callee-saved registers (up to 5 * 8 = 40 bytes)
+     *   RBP-64+: spill area for SSA values >= X86_MAX_REGS
+     * The +56 accounts for: 8 (saved RBP) + 8 (return addr) + 40 (callee-saved)
+     */
+    return -((id - X86_MAX_REGS + 1) * 8 + 56);
 }
 
 /* Load spilled SSA value into register.
