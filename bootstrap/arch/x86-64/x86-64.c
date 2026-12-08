@@ -1802,19 +1802,22 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     symidx = add_sym(ctx->code, ARCH_SYM_FUNC, callee, 0, 0);
                 }
             }
-            /* Load arguments into temp slots first, then save, then load to ABI regs.
-             * This avoids RSP mismatch between caller_save and caller_restore. */
-            int call_tmp_off[6];
+            /* Save caller-saved registers first (push-based, RSP-safe) */
+            emit_caller_save(ctx);
+            /* Load arguments directly into ABI registers.
+             * caller_save has pushed all caller-saved regs, so we can
+             * freely clobber them. Use each ABI reg as its own scratch. */
             for (int i = 0; i < nargs && i < 6; i++) {
                 ir_operand_t *arg = &inst->operands[i];
+                x86_64_reg_t target = x86_arg_regs[i];
                 if (arg->type == IR_OPERAND_IMM && arg->u.imm.type == IR_IMM_STR) {
                     const char *str = arg->u.imm.u.str ? arg->u.imm.u.str : "";
                     int sid = add_string(ctx, str);
                     uint8_t buf[7];
                     int pos = 0;
-                    buf[pos++] = REX_W | REX_R | REX;
+                    buf[pos++] = REX_W | (REG_REX(target) ? REX_R : 0) | REX;
                     buf[pos++] = 0x8D;
-                    buf[pos++] = _modrm(2, 0, 5);
+                    buf[pos++] = _modrm(REG_CODE(target), 0, 5);
                     buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0;
                     size_t off = ctx->tb.size;
                     tb_emit(&ctx->tb, buf, pos);
@@ -1823,31 +1826,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     int ok;
                     int64_t val = operand_imm(arg, &ok);
                     if (ok) {
-                        emit_mov_imm(&ctx->tb, REG_R10, val);
+                        emit_mov_imm(&ctx->tb, target, val);
                     }
                 } else {
-                    int src_reg = operand_reg_scratch(arg, REG_R10);
-                    if (src_reg != REG_R10) {
-                        emit_mov_rr(&ctx->tb, REG_R10, src_reg);
+                    /* Load directly into target register */
+                    int src_reg = operand_reg_scratch(arg, target);
+                    if (src_reg != target) {
+                        emit_mov_rr(&ctx->tb, target, src_reg);
                     }
                 }
-                call_tmp_off[i] = ctx->temp_spill_off + (i + 1) * 8;
-                int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
-                tb_byte(&ctx->tb, rex);
-                tb_byte(&ctx->tb, 0x89);
-                tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
-                tb_u32(&ctx->tb, (uint32_t)call_tmp_off[i]);
-            }
-            /* Save caller-saved registers */
-            emit_caller_save(ctx);
-            /* Load arguments from temp slots into ABI registers */
-            for (int i = 0; i < nargs && i < 6; i++) {
-                int target = x86_arg_regs[i];
-                int rex = REX_W | (REG_REX(target) ? REX_R : 0) | REX;
-                tb_byte(&ctx->tb, rex);
-                tb_byte(&ctx->tb, 0x8B);
-                tb_byte(&ctx->tb, _modrm(REG_CODE(target), 2, 5));
-                tb_u32(&ctx->tb, (uint32_t)call_tmp_off[i]);
             }
             size_t relpos;
             emit_call(&ctx->tb, &relpos);
@@ -2410,43 +2397,34 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
              * IMPORTANT: syscall clobbers RAX, RCX, R11 - must save/restore */
             int nargs = inst->noperands;
             int arg_regs[6] = {REG_RDI, REG_RSI, REG_RDX, REG_R10, REG_R8, REG_R9};
-            /* Load all operands into temp slots first, then save, then load to regs */
-            int sys_tmp_off[7];
-            for (int i = 0; i < nargs && i < 7; i++) {
-                int ok;
-                int64_t val = operand_imm(&inst->operands[i], &ok);
-                if (ok) {
-                    emit_mov_imm(&ctx->tb, REG_R10, val);
-                } else {
-                    int src = operand_reg_scratch(&inst->operands[i], REG_R10);
-                    if (src != REG_R10) {
-                        emit_mov_rr(&ctx->tb, REG_R10, src);
-                    }
-                }
-                sys_tmp_off[i] = ctx->temp_spill_off + (i + 1) * 8;
-                int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
-                tb_byte(&ctx->tb, rex);
-                tb_byte(&ctx->tb, 0x89);
-                tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
-                tb_u32(&ctx->tb, (uint32_t)sys_tmp_off[i]);
-            }
-            /* Save caller-saved registers */
+            /* Save caller-saved registers first */
             emit_caller_save(ctx);
             /* Load syscall number into RAX */
             if (nargs > 0) {
-                tb_byte(&ctx->tb, REX_W | REX);
-                tb_byte(&ctx->tb, 0x8B);
-                tb_byte(&ctx->tb, _modrm(0, 2, 5));
-                tb_u32(&ctx->tb, (uint32_t)sys_tmp_off[0]);
+                int ok;
+                int64_t val = operand_imm(&inst->operands[0], &ok);
+                if (ok) {
+                    emit_mov_imm(&ctx->tb, REG_RAX, val);
+                } else {
+                    int src = operand_reg_scratch(&inst->operands[0], REG_RAX);
+                    if (src != REG_RAX) {
+                        emit_mov_rr(&ctx->tb, REG_RAX, src);
+                    }
+                }
             }
             /* Load args into RDI, RSI, RDX, R10, R8, R9 */
             for (int i = 1; i < nargs && i <= 6; i++) {
                 int target = arg_regs[i - 1];
-                int rex = REX_W | (REG_REX(target) ? REX_R : 0) | REX;
-                tb_byte(&ctx->tb, rex);
-                tb_byte(&ctx->tb, 0x8B);
-                tb_byte(&ctx->tb, _modrm(REG_CODE(target), 2, 5));
-                tb_u32(&ctx->tb, (uint32_t)sys_tmp_off[i]);
+                int ok;
+                int64_t val = operand_imm(&inst->operands[i], &ok);
+                if (ok) {
+                    emit_mov_imm(&ctx->tb, target, val);
+                } else {
+                    int src = operand_reg_scratch(&inst->operands[i], target);
+                    if (src != target) {
+                        emit_mov_rr(&ctx->tb, target, src);
+                    }
+                }
             }
             /* syscall instruction: 0x0F 0x05 */
             tb_byte(&ctx->tb, 0x0F);
