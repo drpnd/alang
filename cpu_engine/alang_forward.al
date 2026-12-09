@@ -101,6 +101,7 @@ let g_ple_input: i64 = 0
 let g_ple_tok: i64 = 0
 let g_ple_g: i64 = 0
 let g_ple_proj_out: i64 = 0
+let g_pad: i64 = 0
 let g_logits: i64 = 0
 let g_scores: i64 = 0
 let g_k_all: i64 = 0
@@ -604,6 +605,15 @@ fn forward_ple(token_id: i64) {
                 let h: i64 = g_hidden
                 let nl: i64 = g_num_layers
                 let pd: i64 = g_ple_dim
+    // Padding: push SSA values past %127 to avoid spill area overlap
+    mut g_pad = g_pad + 1
+    mut g_pad = g_pad + 1
+    mut g_pad = g_pad + 1
+    mut g_pad = g_pad + 1
+    mut g_pad = g_pad + 1
+    mut g_pad = g_pad + 1
+    mut g_pad = g_pad + 1
+    mut g_pad = g_pad + 1
 
     // Load PLE token embedding on demand
                 let row_offset: i64 = g_ple_offset + token_id * g_num_layers * g_ple_dim * 2
