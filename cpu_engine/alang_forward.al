@@ -606,10 +606,10 @@ fn forward_ple(token_id: i64) {
                 let pd: i64 = g_ple_dim
 
     // Load PLE token embedding on demand
-                let row_offset: i64 = g_ple_offset + token_id * nl * pd * 2
+                let row_offset: i64 = g_ple_offset + token_id * g_num_layers * g_ple_dim * 2
     sys_lseek(g_st_fp, row_offset, 0)
                 let buf: i64 = __malloc(nl * pd * 2)
-    let ple_target: i64 = nl * pd * 2
+    let ple_target: i64 = g_num_layers * g_ple_dim * 2
     let ple_total: i64 = 0
     while ple_total < ple_target {
         let cur_total3: i64 = ple_total
@@ -620,7 +620,7 @@ fn forward_ple(token_id: i64) {
         }
     }
     let ple_i: i64 = 0
-    while ple_i < nl * pd {
+    while ple_i < g_num_layers * g_ple_dim {
         let i: i64 = ple_i
         let val: f32 = __mem_load_bf16(buf + i * 2)
         let scaled_tok: f32 = val * g_ple_embed_scale
@@ -644,20 +644,20 @@ fn forward_ple(token_id: i64) {
     print_str(dbg_ma)
     __byte_store(dbg_ma, 0, 72)  // H
     print_str(dbg_ma)
-    print_int(h)
+    print_int(g_hidden)
     __byte_store(dbg_ma, 0, 32)
     print_str(dbg_ma)
     __byte_store(dbg_ma, 0, 76)  // L
     print_str(dbg_ma)
-    print_int(nl)
+    print_int(g_num_layers)
     __byte_store(dbg_ma, 0, 32)
     print_str(dbg_ma)
     __byte_store(dbg_ma, 0, 68)  // D
     print_str(dbg_ma)
-    print_int(pd)
+    print_int(g_ple_dim)
     __byte_store(dbg_ma, 0, 32)
     print_str(dbg_ma)
-    matmul_transpose_b(g_x, g_ple_proj, g_ple_ctx, 1, h, nl * pd)
+    matmul_transpose_b(g_x, g_ple_proj, g_ple_ctx, 1, g_hidden, g_num_layers * g_ple_dim)
     mut g_dbg_ple_ctx = __mem_load_f32(g_ple_ctx)
     let dbg_pc: i64 = __malloc(16)
     __byte_store(dbg_pc, 0, 67)  // C
@@ -673,19 +673,19 @@ fn forward_ple(token_id: i64) {
     print_f32(__mem_load_f32(g_ple_ctx + 8))
     __byte_store(dbg_pc, 0, 32)
     print_str(dbg_pc)
-    scale_ple_ctx(nl * pd)
+    scale_ple_ctx(g_num_layers * g_ple_dim)
 
     // rmsnorm ple_ctx per layer
     let li: i64 = 0
     while li < nl {
         let li_val: i64 = li
-        rmsnorm(g_ple_ctx + li_val * pd * 4, g_ple_norm, g_ple_ctx + li_val * pd * 4, pd, g_rms_eps)
+        rmsnorm(g_ple_ctx + li_val * g_ple_dim * 4, g_ple_norm, g_ple_ctx + li_val * g_ple_dim * 4, pd, g_rms_eps)
         mut li = li + 1
     }
 
     // ple_input = (ple_ctx + ple_tok) * input_scale
     let i3: i64 = 0
-    while i3 < nl * pd {
+    while i3 < g_num_layers * g_ple_dim {
         let i3_val: i64 = i3
         let ctx: f32 = __mem_load_f32(g_ple_ctx + i3_val * 4)
         let tok: f32 = __mem_load_f32(g_ple_tok + i3_val * 4)

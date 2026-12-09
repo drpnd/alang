@@ -1972,45 +1972,11 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
 
             /* Move arguments to argument registers X0-X7.
-             * We use a two-phase approach to avoid register collisions:
-             * Phase 1: Load all register arguments from the stack (where
-             *          they were saved before argument setup) into scratch
-             *          registers X8-X15.
-             * Phase 2: Move from scratch registers to argument registers.
-             * For immediate arguments, load directly into arg registers.
-             * For string arguments, emit ADR directly into arg registers. */
-            /* Move arguments to argument registers X0-X7.
-             * Strategy: process in two phases to avoid collisions.
-             * Phase 1: Save all caller-saved register args to scratch (X8-X15).
-             * Phase 2: Move from scratch/immediate/callee-saved to arg regs. */
-            int scratch_base = 8;
-            /* Phase 1: Save caller-saved register args to scratch regs */
-            for (int i = 0; i < nargs && i < 8; i++) {
-                ir_operand_t *arg = &inst->operands[i];
-                if (arg->type == IR_OPERAND_REG) {
-                    int src_reg = ssa_to_reg(ssa_id(arg->u.reg.id));
-                    if (src_reg < 0) {
-                        /* Spilled: load into scratch */
-                        spill_load(ssa_id(arg->u.reg.id), scratch_base + i);
-                    } else if (src_reg < 19) {
-                        /* Caller-saved (X0-X15): reload from FP-relative saved slot */
-                        int off = -1120 - src_reg * 8;
-                        if (off >= -256 && off <= 255) {
-                            uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | (scratch_base + i);
-                            emit32(&ctx->tb, ldr);
-                        } else {
-                            emit_load_imm64(&ctx->tb, 16, off);
-                            emit_add_reg(&ctx->tb, 16, 29, 16, 1);
-                            uint32_t ldr = (0xF9U << 24) | (1U << 22) | (0 << 10) | (16 << 5) | (scratch_base + i);
-                            emit32(&ctx->tb, ldr);
-                        }
-                    } else {
-                        /* Callee-saved (X19-X28): value survives the call,
-                         * just remember the register for phase 2 */
-                    }
-                }
-            }
-            /* Phase 2: Move to argument registers */
+             * Single-phase approach: load directly from saved slots or
+             * spill slots into argument registers. This avoids using
+             * X8-X15 as scratch registers, which may hold live SSA values.
+             * Caller-saved registers (X0-X15) are already saved at
+             * FP-1120-i*8, so we can safely read from those slots. */
             for (int i = 0; i < nargs && i < 8; i++) {
                 ir_operand_t *arg = &inst->operands[i];
                 if (arg->type == IR_OPERAND_IMM && arg->u.imm.type == IR_IMM_STR) {
@@ -2022,7 +1988,6 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     str_patch_add(ctx, off, sid);
                 } else if (arg->type == IR_OPERAND_IMM) {
                     if (is_float_imm(arg)) {
-                        /* Float constant: load raw IEEE 754 bits */
                         int fok;
                         double fval = operand_float_imm(arg, &fok);
                         if (fok) {
@@ -2037,13 +2002,23 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     int id = ssa_id(arg->u.reg.id);
                     int src_reg = ssa_to_reg(id);
                     if (src_reg < 0) {
-                        /* Was spilled: move from scratch */
-                        emit_orr_reg(&ctx->tb, arg_regs[i], 31, scratch_base + i, 1);
+                        /* Spilled: load from spill slot directly into arg reg */
+                        spill_load(id, arg_regs[i]);
                     } else if (src_reg < 19) {
-                        /* Was caller-saved: move from scratch */
-                        emit_orr_reg(&ctx->tb, arg_regs[i], 31, scratch_base + i, 1);
+                        /* Caller-saved (X0-X15): load from saved slot at
+                         * FP-1120-src_reg*8 directly into arg reg */
+                        int off = -1120 - src_reg * 8;
+                        if (off >= -256 && off <= 255) {
+                            uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((off & 0x1FF) << 12) | (29 << 5) | (arg_regs[i] & 31);
+                            emit32(&ctx->tb, ldr);
+                        } else {
+                            emit_load_imm64(&ctx->tb, 16, off);
+                            emit_add_reg(&ctx->tb, 16, 29, 16, 1);
+                            uint32_t ldr = (0xF9U << 24) | (1U << 22) | (0 << 10) | ((16 & 31) << 5) | (arg_regs[i] & 31);
+                            emit32(&ctx->tb, ldr);
+                        }
                     } else {
-                        /* Callee-saved: move directly (value is preserved) */
+                        /* Callee-saved (X19-X28): move directly */
                         if (src_reg != arg_regs[i]) {
                             emit_orr_reg(&ctx->tb, arg_regs[i], 31, src_reg, 1);
                         }
@@ -2453,9 +2428,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                           ((save_size & 0xFFF) << 10) | (31U << 5) | 31;
             emit32(&ctx->tb, add);
         }
-        if (dst < 0) {
-            spill_store(16, ssa_id(inst->result.reg[0].id));
-            rspill = 0;  /* prevent fall-through spill_store from overwriting */
+        if (rspill) {
+            /* Return value was loaded into X17 (dst=17 for spilled results).
+             * Store it to the spill slot. The old condition (dst < 0) was
+             * never true because dst was changed to 17 by line 1266. */
+            spill_store(17, rspill);
+            rspill = 0;
         }
         break;
     }
