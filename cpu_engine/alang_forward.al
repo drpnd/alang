@@ -1036,24 +1036,12 @@ fn to_bf16_val(val: f32) (r: f32) {
     mut r = __mem_load_f32(g_bf16_scratch)
 }
 fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
-    // Check raw bytes at buf[0..5]
-    let b0: i64 = __byte_load(buf, 0)
-    let b1: i64 = __byte_load(buf, 1)
-    let b2: i64 = __byte_load(buf, 2)
-    let b3: i64 = __byte_load(buf, 3)
-    let b4: i64 = __byte_load(buf, 4)
-    let b5: i64 = __byte_load(buf, 5)
-    print_int(b0)
+    // Read first 8 bytes as two 64-bit values
+    let w0: i64 = __mem_load(buf)
+    let w1: i64 = __mem_load(buf + 8)
+    print_int(w0)
     print_byte(32)
-    print_int(b1)
-    print_byte(32)
-    print_int(b2)
-    print_byte(32)
-    print_int(b3)
-    print_byte(32)
-    print_int(b4)
-    print_byte(32)
-    print_int(b5)
+    print_int(w1)
     print_byte(32)
     let i: i64 = 0
     while i < count {
@@ -1073,6 +1061,7 @@ fn load_embedding(token_id: i64) {
     let rp: i64 = __malloc(8)
     __mem_store(rp, 0)
     let tgt: i64 = h * 2
+    let total_read: i64 = 0
     while __mem_load(rp) < tgt {
         let cur: i64 = __mem_load(rp)
         let n: i64 = sys_read(g_st_fp, buf + cur, tgt - cur)
@@ -1080,8 +1069,14 @@ fn load_embedding(token_id: i64) {
         else {
             let p: i64 = __mem_load(rp)
             __mem_store(rp, p + n)
+            mut total_read = total_read + n
         }
     }
+    // Diagnostic: print total bytes read
+    print_int(total_read)
+    print_byte(32)
+    print_int(tgt)
+    print_byte(32)
     convert_bf16_scaled(buf, g_x, h, g_embed_scale)
 }
 
