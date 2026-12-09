@@ -909,6 +909,35 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
         }
     }
 
+    /* Load stack arguments (args 7+) from [RBP+16], [RBP+24], ...
+     * Stack layout at function entry:
+     *   [RBP+0]  = saved RBP
+     *   [RBP+8]  = return address
+     *   [RBP+16] = arg7 (first stack arg)
+     *   [RBP+24] = arg8 (second stack arg)
+     *   ... */
+    for (int i = 6; i < nargs; i++) {
+        x86_64_reg_t dst = ssa_to_reg(i);
+        if (dst == REG_NONE) continue;
+        int off = 16 + (i - 6) * 8;  /* RBP+16 for arg7, RBP+24 for arg8 */
+        /* MOV dst, [RBP+off] */
+        if (dst >= REG_R8) {
+            /* REX needed for R8-R15 */
+            int rex = REX_W | REX | (REG_REX(dst) ? REX_R : 0);
+            tb_byte(&ctx->tb, rex);
+        } else {
+            tb_byte(&ctx->tb, REX_W | REX);
+        }
+        tb_byte(&ctx->tb, 0x8B);
+        if (off >= -128 && off <= 127) {
+            tb_byte(&ctx->tb, _modrm(REG_CODE(dst), 1, REG_CODE(REG_RBP)));
+            tb_byte(&ctx->tb, (uint8_t)(int8_t)off);
+        } else {
+            tb_byte(&ctx->tb, _modrm(REG_CODE(dst), 2, REG_CODE(REG_RBP)));
+            tb_u32(&ctx->tb, (uint32_t)off);
+        }
+    }
+
     return 0;
 }
 
