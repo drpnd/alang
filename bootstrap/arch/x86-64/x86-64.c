@@ -1388,7 +1388,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_SUB:
         /* Float SUB: use SSE2 SUBSD */
-        if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0])) {
+        if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
+            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1])) ||
+            (inst->operands[1].type == IR_OPERAND_IMM &&
+             (inst->operands[1].u.imm.type == IR_IMM_F32 ||
+              inst->operands[1].u.imm.type == IR_IMM_F64)) ||
+            (inst->operands[0].type == IR_OPERAND_IMM &&
+             (inst->operands[0].u.imm.type == IR_IMM_F32 ||
+              inst->operands[0].u.imm.type == IR_IMM_F64))) {
             src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
             src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
             emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
@@ -1415,7 +1422,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_MUL:
         /* Float MUL: use SSE2 MULSD */
-        if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0])) {
+        if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
+            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1])) ||
+            (inst->operands[1].type == IR_OPERAND_IMM &&
+             (inst->operands[1].u.imm.type == IR_IMM_F32 ||
+              inst->operands[1].u.imm.type == IR_IMM_F64)) ||
+            (inst->operands[0].type == IR_OPERAND_IMM &&
+             (inst->operands[0].u.imm.type == IR_IMM_F32 ||
+              inst->operands[0].u.imm.type == IR_IMM_F64))) {
             src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
             src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
             emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
@@ -2191,7 +2205,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_DIV:
         /* Float DIV: use SSE2 DIVSD */
-        if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0])) {
+        if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
+            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1])) ||
+            (inst->operands[1].type == IR_OPERAND_IMM &&
+             (inst->operands[1].u.imm.type == IR_IMM_F32 ||
+              inst->operands[1].u.imm.type == IR_IMM_F64)) ||
+            (inst->operands[0].type == IR_OPERAND_IMM &&
+             (inst->operands[0].u.imm.type == IR_IMM_F32 ||
+              inst->operands[0].u.imm.type == IR_IMM_F64))) {
             src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
             src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
             emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
