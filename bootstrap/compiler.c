@@ -3852,6 +3852,19 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
                 ir_reg_init(&dst, v->type, buf);
                 ops[1] = _op_reg(dst);
                 _emit(c, IR_OPCODE_MOV, NULL, 2, ops);
+            } else {
+                /* Not a local variable — check if it's a global */
+                ir_global_t *g = ir_object_find_global(c->ir, op->e0->u.id);
+                if (g) {
+                    /* Emit: CONST with global name, then STORE the value */
+                    ir_reg_t addr = _ssa(c, IR_REG_PTR);
+                    ir_operand_t addr_op = _op_imm_str(g->name);
+                    _emit(c, IR_OPCODE_CONST, &addr, 1, &addr_op);
+                    ir_operand_t store_ops[2];
+                    store_ops[0] = _op_reg(addr);
+                    store_ops[1] = _op_reg(val);
+                    _emit(c, IR_OPCODE_STORE, NULL, 2, store_ops);
+                }
             }
         } else if (op->e0->type == EXPR_MEMBER) {
             /* Struct field assignment: mut p.x = expr */
