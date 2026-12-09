@@ -839,9 +839,12 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
         int n_spilled = max_ssa - X86_MAX_REGS + 1;
         stack_size += n_spilled * 8;
     }
-    /* Reserve 24 bytes for temp_spill + alignment + caller-save area,
-     * plus 48 bytes (6*8) for CALL/SYSCALL argument temp slots */
-    stack_size += 80;  /* 72 + 8 for syscall number temp slot */
+    /* Reserve space for temp_spill + alignment + caller-save area,
+     * plus 48 bytes (6*8) for CALL/SYSCALL argument temp slots,
+     * plus 8 for syscall number temp slot.
+     * Use 256 bytes to ensure temp area is well below SSA spill area
+     * (prevents overlap when n_spilled > ~370). */
+    stack_size += 256;
     /* Align to 16 bytes */
     stack_size = ((stack_size + 15) / 16) * 16;
     ctx->temp_spill_off = -stack_size;  /* temp spill at bottom of frame */
