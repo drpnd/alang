@@ -776,7 +776,7 @@ emit_caller_save(asm_ctx_t *ctx)
 {
     /* Use push/pop instead of sub/mov to avoid RSP-relative addressing.
      * Push in reverse order so restore can pop in forward order. */
-    int max_cs = ctx->max_ssa < 6 ? ctx->max_ssa : 6;
+    int max_cs = ctx->max_ssa < 7 ? ctx->max_ssa : 7;  /* %0-%6 are caller-saved (RAX..R9), %7+ are callee-saved */
     /* Push in reverse order */
     for (int i = max_cs; i >= 0; i--) {
         x86_64_reg_t reg = ssa_to_reg(i);
@@ -797,7 +797,7 @@ emit_caller_save(asm_ctx_t *ctx)
 static void
 emit_caller_restore(asm_ctx_t *ctx)
 {
-    int max_cs = ctx->max_ssa < 6 ? ctx->max_ssa : 6;
+    int max_cs = ctx->max_ssa < 7 ? ctx->max_ssa : 7;  /* %0-%6 are caller-saved (RAX..R9), %7+ are callee-saved */
     int n_cs = max_cs + 1;
     if (n_cs % 2 != 0) {
         emit_add_rsp(&ctx->tb, 8);
