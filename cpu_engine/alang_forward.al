@@ -103,7 +103,9 @@ let g_ple_g: i64 = 0
 let g_ple_proj_out: i64 = 0
 let g_pad: i64 = 0
 let g_logits: i64 = 0
+let g_pad1: i64 = 0
 let g_ms_accum: f32 = 0.0
+let g_pad2: i64 = 0
 let g_scores: i64 = 0
 let g_k_all: i64 = 0
 let g_v_all: i64 = 0
@@ -702,6 +704,9 @@ fn add_residual_and_postnorm(out_ptr: i64, norm_w: i64) {
 // === Helper: input norm + residual save (minimal SSA pressure) ===
 fn input_norm_and_save() {
     save_residual()
+    // Check g_x after save_residual
+    print_f32(__mem_load_f32(g_x))
+    print_byte(32)
     let h: i64 = g_hidden
     mut g_ms_accum = 0.0
     let i: i64 = 0
