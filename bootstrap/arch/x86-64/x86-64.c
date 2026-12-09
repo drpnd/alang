@@ -2010,10 +2010,72 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 tb_byte(&ctx->tb, _modrm(REG_CODE(target), 2, 5));
                 tb_u32(&ctx->tb, (uint32_t)call_tmp_off[i]);
             }
+            /* Pass stack arguments (args 7+) on stack.
+             * In x86-64 System V ABI, args 7+ go at [RSP], [RSP+8], ...
+             * We need to allocate space and store them before the call. */
+            if (nargs > 6) {
+                int n_stack = nargs - 6;
+                /* Align stack to 16 bytes (including return address) */
+                int stack_adj = n_stack * 8;
+                if (stack_adj % 16 != 0) stack_adj += 8;
+                emit_sub_rsp(&ctx->tb, stack_adj);
+                /* Store each stack argument */
+                for (int i = 6; i < nargs; i++) {
+                    ir_operand_t *arg = &inst->operands[i];
+                    int src_reg;
+                    if (arg->type == IR_OPERAND_IMM && arg->u.imm.type == IR_IMM_STR) {
+                        /* String argument: LEA R10, [RIP+str] */
+                        const char *str = arg->u.imm.u.str ? arg->u.imm.u.str : "";
+                        int sid = add_string(ctx, str);
+                        uint8_t buf[7];
+                        int pos = 0;
+                        buf[pos++] = REX_W | REX_R | REX;
+                        buf[pos++] = 0x8D;
+                        buf[pos++] = _modrm(2, 0, 5);
+                        buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0;
+                        size_t off = ctx->tb.size;
+                        tb_emit(&ctx->tb, buf, pos);
+                        str_patch_add(ctx, off + 3, sid);
+                        src_reg = REG_R10;
+                    } else if (arg->type == IR_OPERAND_IMM) {
+                        int ok;
+                        int64_t val = operand_imm(arg, &ok);
+                        if (ok) {
+                            emit_mov_imm(&ctx->tb, REG_R10, val);
+                            src_reg = REG_R10;
+                        } else {
+                            src_reg = REG_R10;
+                        }
+                    } else {
+                        src_reg = operand_reg_scratch(arg, REG_R10);
+                    }
+                    /* MOV [RSP + (i-6)*8], src_reg */
+                    int off = (i - 6) * 8;
+                    int rex = REX_W | (REG_REX(src_reg) ? REX_R : 0) | REX;
+                    tb_byte(&ctx->tb, rex);
+                    tb_byte(&ctx->tb, 0x89);
+                    if (off >= -128 && off <= 127) {
+                        tb_byte(&ctx->tb, _modrm(REG_CODE(src_reg), 1, 4));
+                        tb_byte(&ctx->tb, _sib(4, 4, 0));
+                        tb_byte(&ctx->tb, (uint8_t)(int8_t)off);
+                    } else {
+                        tb_byte(&ctx->tb, _modrm(REG_CODE(src_reg), 2, 4));
+                        tb_byte(&ctx->tb, _sib(4, 4, 0));
+                        tb_u32(&ctx->tb, (uint32_t)off);
+                    }
+                }
+            }
             size_t relpos;
             emit_call(&ctx->tb, &relpos);
             if (symidx >= 0) {
                 add_rel(ctx->code, ARCH_REL_BRANCH, relpos, symidx);
+            }
+            /* Clean up stack arguments (args 7+) */
+            if (nargs > 6) {
+                int n_stack = nargs - 6;
+                int stack_adj = n_stack * 8;
+                if (stack_adj % 16 != 0) stack_adj += 8;
+                emit_add_rsp(&ctx->tb, stack_adj);
             }
             /* Save return value to RBX (callee-saved, not clobbered by restore)
              * before restoring caller-saved registers. */
