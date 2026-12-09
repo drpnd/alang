@@ -700,44 +700,11 @@ fn add_residual_and_postnorm(out_ptr: i64, norm_w: i64) {
 
 // === Attention for one layer ===
 fn compute_qkv(layer_idx: i64, pos: i64) {
-                let h: i64 = g_hidden
-                let nh: i64 = g_num_heads
-                let nkv: i64 = g_num_kv_heads
-                let hd: i64 = get_head_dim(layer_idx)
-                let eps: f32 = g_rms_eps
     save_residual()
-    rmsnorm(g_x, g_w_input_ln, g_normed, h, eps)
-    if layer_idx == 0 {
-        let d3: i64 = __malloc(16)
-        __byte_store(d3, 0, 82)  // R (residual)
-        __byte_store(d3, 1, 58)
-        __byte_store(d3, 2, 0)
-        print_str(d3)
-        print_f32(__mem_load_f32(g_residual))
-        __byte_store(d3, 0, 32)
-        print_str(d3)
-        __byte_store(d3, 0, 78)  // N (normed)
-        print_str(d3)
-        print_f32(__mem_load_f32(g_normed))
-        __byte_store(d3, 0, 32)
-        print_str(d3)
-    }
+    rmsnorm(g_x, g_w_input_ln, g_normed, g_hidden, g_rms_eps)
+
     matmul_transpose_b(g_normed, g_w_q_proj, g_q_buf, 1, h, nh * hd)
-    if layer_idx == 0 {
-        let d4: i64 = __malloc(16)
-        __byte_store(d4, 0, 81)  // Q
-        __byte_store(d4, 1, 58)
-        __byte_store(d4, 2, 0)
-        print_str(d4)
-        print_f32(__mem_load_f32(g_q_buf))
-        __byte_store(d4, 0, 32)
-        print_str(d4)
-        __byte_store(d4, 0, 87)  // W (q_proj weight)
-        print_str(d4)
-        print_f32(__mem_load_f32(g_w_q_proj))
-        __byte_store(d4, 0, 32)
-        print_str(d4)
-    }
+
     let hh: i64 = 0
     while hh < nh {
         let hh_val: i64 = hh
@@ -941,27 +908,9 @@ fn compute_attn_output(layer_idx: i64, pos: i64) {
         mut hh6 = hh6 + 1
     }
     matmul_transpose_b(g_attn_out, g_w_o_proj, g_o_out, 1, nh * hd, h)
-    if layer_idx == 0 {
-        let d5: i64 = __malloc(16)
-        __byte_store(d5, 0, 79)  // O (attn output)
-        __byte_store(d5, 1, 58)
-        __byte_store(d5, 2, 0)
-        print_str(d5)
-        print_f32(__mem_load_f32(g_o_out))
-        __byte_store(d5, 0, 32)
-        print_str(d5)
-    }
+
     add_residual_and_postnorm(g_o_out, g_w_post_attn_ln)
-    if layer_idx == 0 {
-        let d6: i64 = __malloc(16)
-        __byte_store(d6, 0, 65)  // A (after attention)
-        __byte_store(d6, 1, 58)
-        __byte_store(d6, 2, 0)
-        print_str(d6)
-        print_f32(__mem_load_f32(g_x))
-        __byte_store(d6, 0, 32)
-        print_str(d6)
-    }
+
 }
 
 fn forward_attention(layer_idx: i64, pos: i64) {
