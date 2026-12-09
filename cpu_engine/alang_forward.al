@@ -198,7 +198,13 @@ fn st_load_scalar(name: i64) (r: f32) {
         mut r = 1.0
         return
     }
-    mut r = __mem_load_bf16(buf)
+    let lo: i64 = __byte_load(buf)
+    let hi: i64 = __byte_load(buf + 1)
+    __byte_store(g_bf16_scratch, 0, 0)
+    __byte_store(g_bf16_scratch, 1, 0)
+    __byte_store(g_bf16_scratch, 2, lo)
+    __byte_store(g_bf16_scratch, 3, hi)
+    mut r = __mem_load_f32(g_bf16_scratch)
 }
 
 // Load weight tensor into pre-allocated f32 buffer
@@ -613,7 +619,13 @@ fn forward_ple(token_id: i64) {
     let ple_i: i64 = 0
     while ple_i < g_num_layers * g_ple_dim {
         let i: i64 = ple_i
-        let val: f32 = __mem_load_bf16(buf + i * 2)
+        let lo: i64 = __byte_load(buf + i * 2)
+        let hi: i64 = __byte_load(buf + i * 2 + 1)
+        __byte_store(g_bf16_scratch, 0, 0)
+        __byte_store(g_bf16_scratch, 1, 0)
+        __byte_store(g_bf16_scratch, 2, lo)
+        __byte_store(g_bf16_scratch, 3, hi)
+        let val: f32 = __mem_load_f32(g_bf16_scratch)
         let scaled_tok: f32 = val * g_ple_embed_scale
         __mem_store_f32(g_ple_tok + i * 4, scaled_tok)
         mut ple_i = ple_i + 1
@@ -1022,7 +1034,13 @@ fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
     let i: i64 = 0
     while i < count {
         let i_val: i64 = i
-        let val: f32 = __mem_load_bf16(buf + i * 2)
+        let lo: i64 = __byte_load(buf + i_val * 2)
+        let hi: i64 = __byte_load(buf + i_val * 2 + 1)
+        __byte_store(g_bf16_scratch, 0, 0)
+        __byte_store(g_bf16_scratch, 1, 0)
+        __byte_store(g_bf16_scratch, 2, lo)
+        __byte_store(g_bf16_scratch, 3, hi)
+        let val: f32 = __mem_load_f32(g_bf16_scratch)
         let scaled: f32 = val * scale
         __mem_store_f32(dst + i * 4, scaled)
         mut i = i + 1
