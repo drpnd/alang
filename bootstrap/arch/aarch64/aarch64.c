@@ -1288,6 +1288,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 uint32_t adrp = (1U << 31) | (1U << 28) | (dst & 31);
                 emit32(&ctx->tb, adrp);
                 add_rel(ctx->code, ARCH_REL_AARCH64_PAGE21, adrp_off, si);
+                /* ADD Xdst, Xdst, #0 — page offset (patched by linker).
+                 * Without this, Xdst only has the page address, not the
+                 * full symbol address. Needed when copy propagation is
+                 * disabled for string immediates. */
+                size_t add_off = ctx->tb.size;
+                uint32_t add_insn = (1U << 31) | (0x11U << 24) |
+                                    ((dst & 31) << 5) | (dst & 31);
+                emit32(&ctx->tb, add_insn);
+                add_rel(ctx->code, ARCH_REL_AARCH64_LDST64_OFF12, add_off, si);
                 if (rspill) spill_store(dst, rspill);
                 return 0;
             }
