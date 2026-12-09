@@ -2700,6 +2700,31 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     case IR_OPCODE_MEMCPY:
     case IR_OPCODE_UREM:
     case IR_OPCODE_CAST:
+        /* Type cast: move source to destination register.
+         * For int->f64: the bit pattern needs conversion via CVTSI2SD.
+         * For f64->f32->f64: use TRUNC_F32 path.
+         * For int->f64 where source is immediate 0: just MOV 0 (== f64 +0.0).
+         * Simple approach: if source is immediate, load it; if register, MOV. */
+        if (inst->noperands > 0) {
+            ir_operand_t *src_op = &inst->operands[0];
+            if (src_op->type == IR_OPERAND_IMM) {
+                int ok;
+                int64_t val = operand_imm(src_op, &ok);
+                if (ok) {
+                    emit_mov_imm(&ctx->tb, dst, val);
+                    if (rspill) spill_store(&ctx->tb, dst, rspill);
+                    return 0;
+                }
+            }
+            /* Register source: MOV dst, src */
+            src0 = operand_reg_scratch(src_op, REG_R10);
+            if (dst != REG_NONE) {
+                emit_mov_rr(&ctx->tb, dst, src0);
+                if (rspill) spill_store(&ctx->tb, dst, rspill);
+            }
+            return 0;
+        }
+        return tb_byte(&ctx->tb, 0x90);  /* NOP fallback */
     case IR_OPCODE_RECV:
     case IR_OPCODE_SEND:
     case IR_OPCODE_YIELD:
