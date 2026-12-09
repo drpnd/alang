@@ -1991,11 +1991,13 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     symidx = add_sym(ctx->code, ARCH_SYM_FUNC, callee, 0, 0);
                 }
             }
-            /* Save all argument sources to temp slots first, then save
+            /* Save ALL argument sources to temp slots first, then save
              * caller-saved regs, then load args from temp slots.
-             * This avoids register clobbering between arguments. */
-            int call_tmp_off[6];
-            for (int i = 0; i < nargs && i < 6; i++) {
+             * This avoids register clobbering between arguments.
+             * CRITICAL: Must save args 6+ too, because loading register
+             * args (0-5) overwrites registers that may hold args 6+. */
+            int call_tmp_off[16];  /* support up to 16 args */
+            for (int i = 0; i < nargs && i < 16; i++) {
                 ir_operand_t *arg = &inst->operands[i];
                 if (arg->type == IR_OPERAND_IMM && arg->u.imm.type == IR_IMM_STR) {
                     const char *str = arg->u.imm.u.str ? arg->u.imm.u.str : "";
@@ -2048,47 +2050,27 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 int stack_adj = n_stack * 8;
                 if (stack_adj % 16 != 0) stack_adj += 8;
                 emit_sub_rsp(&ctx->tb, stack_adj);
-                /* Store each stack argument */
+                /* Store each stack argument from temp slots */
                 for (int i = 6; i < nargs; i++) {
-                    ir_operand_t *arg = &inst->operands[i];
-                    int src_reg;
-                    if (arg->type == IR_OPERAND_IMM && arg->u.imm.type == IR_IMM_STR) {
-                        /* String argument: LEA R10, [RIP+str] */
-                        const char *str = arg->u.imm.u.str ? arg->u.imm.u.str : "";
-                        int sid = add_string(ctx, str);
-                        uint8_t buf[7];
-                        int pos = 0;
-                        buf[pos++] = REX_W | REX_R | REX;
-                        buf[pos++] = 0x8D;
-                        buf[pos++] = _modrm(2, 0, 5);
-                        buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0;
-                        size_t off = ctx->tb.size;
-                        tb_emit(&ctx->tb, buf, pos);
-                        str_patch_add(ctx, off + 3, sid);
-                        src_reg = REG_R10;
-                    } else if (arg->type == IR_OPERAND_IMM) {
-                        int ok;
-                        int64_t val = operand_imm(arg, &ok);
-                        if (ok) {
-                            emit_mov_imm(&ctx->tb, REG_R10, val);
-                            src_reg = REG_R10;
-                        } else {
-                            src_reg = REG_R10;
-                        }
-                    } else {
-                        src_reg = operand_reg_scratch(arg, REG_R10);
+                    /* Load from temp slot (saved before caller-save) */
+                    {
+                        int rex2 = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
+                        tb_byte(&ctx->tb, rex2);
                     }
-                    /* MOV [RSP + (i-6)*8], src_reg */
+                    tb_byte(&ctx->tb, 0x8B);
+                    tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
+                    tb_u32(&ctx->tb, (uint32_t)call_tmp_off[i]);
+                    /* MOV [RSP + (i-6)*8], R10 */
                     int off = (i - 6) * 8;
-                    int rex = REX_W | (REG_REX(src_reg) ? REX_R : 0) | REX;
+                    int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
                     tb_byte(&ctx->tb, rex);
                     tb_byte(&ctx->tb, 0x89);
                     if (off >= -128 && off <= 127) {
-                        tb_byte(&ctx->tb, _modrm(REG_CODE(src_reg), 1, 4));
+                        tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 1, 4));
                         tb_byte(&ctx->tb, _sib(4, 4, 0));
                         tb_byte(&ctx->tb, (uint8_t)(int8_t)off);
                     } else {
-                        tb_byte(&ctx->tb, _modrm(REG_CODE(src_reg), 2, 4));
+                        tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 4));
                         tb_byte(&ctx->tb, _sib(4, 4, 0));
                         tb_u32(&ctx->tb, (uint32_t)off);
                     }
