@@ -2819,11 +2819,13 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         } else {
             base_reg = operand_reg(&inst->operands[0]);
         }
-        /* Use X9/W9 as scratch (not X8 which may hold an SSA value)
-         * LDRH W9, [Xbase] — load 16 bits, zero-extended */
-        emit32(&ctx->tb, 0x79400000U | ((base_reg & 31) << 5) | 9);
+        /* Use X9/W9 as scratch. Load 4 bytes (STORE_BF16 stores bf16 in
+         * upper 16 bits of a 32-bit word). LDR W9, [Xbase] */
+        emit32(&ctx->tb, 0xB9400000U | ((base_reg & 31) << 5) | 9);
+        /* LSR W9, W9, #16 — extract bf16 to lower 16 bits */
+        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (31 << 10) | (9 << 5) | 9);
         /* LSL W9, W9, #16 — shift left to form f32 bit pattern */
-        emit32(&ctx->tb, 0x53103D29U);
+        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (15 << 10) | (9 << 5) | 9);
         /* FMOV S8, W9 — move to FP register (now valid f32) */
         emit32(&ctx->tb, 0x1E270000U | (9 << 5) | 8);
         /* FCVT D8, S8 — widen f32 to f64 */
