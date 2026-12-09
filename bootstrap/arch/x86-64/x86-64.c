@@ -1026,11 +1026,14 @@ operand_imm(ir_operand_t *op, int *ok)
     case IR_IMM_I64: case IR_IMM_S64: return op->u.imm.u.s64;
     case IR_IMM_BOOL: return op->u.imm.u.bval ? 1 : 0;
     case IR_IMM_F32: {
-        /* Reinterpret f32 bits as i64 (for storing in integer register) */
+        /* Widen f32 to f64 and reinterpret as i64.
+         * All float values in registers are stored as f64 bit patterns,
+         * so f32 constants must be widened to match. */
         float f = op->u.imm.u.f32;
-        int32_t bits;
-        memcpy(&bits, &f, 4);
-        return (int64_t)(uint32_t)bits;
+        double d = (double)f;
+        int64_t bits;
+        memcpy(&bits, &d, 8);
+        return bits;
     }
     case IR_IMM_F64: {
         /* Reinterpret f64 bits as i64 */
