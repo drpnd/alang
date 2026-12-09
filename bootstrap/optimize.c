@@ -634,8 +634,12 @@ pass_copy_prop_block(ir_func_t *func, ir_block_t *blk)
                         changed = 1;
                     } else if (pinst->opcode == IR_OPCODE_CONST &&
                                pinst->noperands >= 1 &&
-                               pinst->operands[0].type == IR_OPERAND_IMM) {
-                        /* const %dst, imm → replace uses of %dst with imm */
+                               pinst->operands[0].type == IR_OPERAND_IMM &&
+                               pinst->operands[0].u.imm.type != IR_IMM_STR) {
+                        /* const %dst, imm → replace uses of %dst with imm.
+                         * BUT: skip string immediates (global variable references)
+                         * because they represent addresses, not values.
+                         * Propagating them would break global variable loads. */
                         inst->operands[i].type = IR_OPERAND_IMM;
                         inst->operands[i].u.imm = pinst->operands[0].u.imm;
                         changed = 1;
