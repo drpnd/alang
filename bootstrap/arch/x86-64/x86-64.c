@@ -1224,6 +1224,32 @@ emit_cvtss2sd(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t src)
     tb_byte(tb, _modrm(REG_CODE(dst), 3, REG_CODE(src)));
 }
 
+/* Emit CVTTSD2SI r64, XMM: 0xF2 REX.W 0x0F 0x2C /r
+ * Convert scalar double to signed 64-bit integer with truncation */
+static void
+emit_cvttsd2si(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t xmm)
+{
+    int rex = REX_W | (REG_REX(dst) ? REX_R : 0) | REX;
+    tb_byte(tb, 0xF2);
+    tb_byte(tb, rex);
+    tb_byte(tb, 0x0F);
+    tb_byte(tb, 0x2C);
+    tb_byte(tb, _modrm(REG_CODE(dst), 3, REG_CODE(xmm)));
+}
+
+/* Emit CVTSI2SD XMM, r64: 0xF2 REX.W 0x0F 0x2A /r
+ * Convert signed 64-bit integer to scalar double */
+static void
+emit_cvtsi2sd(textbuf_t *tb, x86_64_reg_t xmm, x86_64_reg_t src)
+{
+    int rex = REX_W | (REG_REX(xmm) ? REX_R : 0) | (REG_REX(src) ? REX_B : 0) | REX;
+    tb_byte(tb, 0xF2);
+    tb_byte(tb, rex);
+    tb_byte(tb, 0x0F);
+    tb_byte(tb, 0x2A);
+    tb_byte(tb, _modrm(REG_CODE(xmm), 3, REG_CODE(src)));
+}
+
 
 /* UCOMISD: 0x66 [REX] 0x0F 0x2E /r — unordered compare scalar double */
 static void
@@ -2921,23 +2947,49 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     case IR_OPCODE_MEMCPY:
     case IR_OPCODE_UREM:
     case IR_OPCODE_CAST:
-        /* Type cast: move source to destination register.
-         * For int->f64: the bit pattern needs conversion via CVTSI2SD.
-         * For f64->f32->f64: use TRUNC_F32 path.
-         * For int->f64 where source is immediate 0: just MOV 0 (== f64 +0.0).
-         * Simple approach: if source is immediate, load it; if register, MOV. */
+        /* Type cast between integer and float types.
+         * f64 -> i64: CVTTSD2SI (convert with truncation)
+         * i64 -> f64: CVTSI2SD (convert signed int to double)
+         * Same-type cast: just MOV */
         if (inst->noperands > 0) {
             ir_operand_t *src_op = &inst->operands[0];
+            int dst_is_float = inst_result_is_float(inst);
+            int src_is_float = (src_op->type == IR_OPERAND_REG &&
+                                (src_op->u.reg.type == IR_REG_F32 ||
+                                 src_op->u.reg.type == IR_REG_F64));
             if (src_op->type == IR_OPERAND_IMM) {
                 int ok;
                 int64_t val = operand_imm(src_op, &ok);
                 if (ok) {
-                    emit_mov_imm(&ctx->tb, dst, val);
+                    if (dst_is_float) {
+                        /* int immediate -> f64: convert via XMM */
+                        emit_mov_imm(&ctx->tb, REG_R10, val);
+                        emit_cvtsi2sd(&ctx->tb, REG_XMM0, REG_R10);
+                        emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+                    } else {
+                        emit_mov_imm(&ctx->tb, dst, val);
+                    }
                     if (rspill) spill_store(&ctx->tb, dst, rspill);
                     return 0;
                 }
             }
-            /* Register source: MOV dst, src */
+            if (dst_is_float && !src_is_float) {
+                /* i64 -> f64: CVTSI2SD then MOVQ XMM->r64 */
+                src0 = operand_reg_scratch(src_op, REG_R10);
+                emit_cvtsi2sd(&ctx->tb, REG_XMM0, src0);
+                emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+                if (rspill) spill_store(&ctx->tb, dst, rspill);
+                return 0;
+            }
+            if (!dst_is_float && src_is_float) {
+                /* f64 -> i64: MOVQ r64->XMM then CVTTSD2SI */
+                src0 = operand_reg_scratch(src_op, REG_R10);
+                emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
+                emit_cvttsd2si(&ctx->tb, dst, REG_XMM0);
+                if (rspill) spill_store(&ctx->tb, dst, rspill);
+                return 0;
+            }
+            /* Same type: just MOV */
             src0 = operand_reg_scratch(src_op, REG_R10);
             if (dst != REG_NONE) {
                 emit_mov_rr(&ctx->tb, dst, src0);
