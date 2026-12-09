@@ -103,9 +103,7 @@ let g_ple_g: i64 = 0
 let g_ple_proj_out: i64 = 0
 let g_pad: i64 = 0
 let g_logits: i64 = 0
-let g_pad1: i64 = 0
-let g_ms_accum: f32 = 0.0
-let g_pad2: i64 = 0
+let g_ms_buf: i64 = 0
 let g_scores: i64 = 0
 let g_k_all: i64 = 0
 let g_v_all: i64 = 0
@@ -311,6 +309,7 @@ fn alloc_workspace() {
     mut g_ple_g = __malloc(g_ple_dim * 4)
     mut g_ple_proj_out = __malloc(h * 4)
     mut g_logits = __malloc(vs * 4)
+    mut g_ms_buf = __malloc(8)
     mut g_scores = __malloc(nh * mp * 4)
     mut g_k_all = __malloc(mp * nkv * mhd * 4)
     mut g_v_all = __malloc(mp * nkv * mhd * 4)
@@ -702,31 +701,39 @@ fn add_residual_and_postnorm(out_ptr: i64, norm_w: i64) {
 }
 
 // === Helper: input norm + residual save (minimal SSA pressure) ===
+// Separate function: compute sum of squares
+fn sum_of_squares(buf: i64, n: i64) (r: f32) {
+    let ms: f32 = 0.0
+    let i: i64 = 0
+    while i < n {
+        let v: f32 = __mem_load_f32(buf + i * 4)
+        mut ms = ms + v * v
+        mut i = i + 1
+    }
+    mut r = ms
+}
+
+// Separate function: apply rmsnorm scale
+fn apply_norm_scale(x_ptr: i64, w_ptr: i64, out_ptr: i64, n: i64, scale: f32) {
+    let i: i64 = 0
+    while i < n {
+        let v: f32 = __mem_load_f32(x_ptr + i * 4)
+        let w: f32 = __mem_load_f32(w_ptr + i * 4)
+        __mem_store_f32(out_ptr + i * 4, v * scale * w)
+        mut i = i + 1
+    }
+}
+
 fn input_norm_and_save() {
     save_residual()
-    // Check g_x after save_residual
-    print_f32(__mem_load_f32(g_x))
-    print_byte(32)
     let h: i64 = g_hidden
-    mut g_ms_accum = 0.0
-    let i: i64 = 0
-    while i < h {
-        let v1: f32 = __mem_load_f32(g_x + i * 4)
-        mut g_ms_accum = g_ms_accum + v1 * v1
-        mut i = i + 1
-    }
-    // Minimal diagnostic
-    print_f32(g_ms_accum)
+    let ms: f32 = sum_of_squares(g_x, h)
+    // Check return value
+    print_f32(ms)
     print_byte(32)
-    let avg: f32 = g_ms_accum / h
+    let avg: f32 = ms / h
     let scale: f32 = 1.0 / __sqrtf(avg + 0.000001)
-    mut i = 0
-    while i < h {
-        let v2: f32 = __mem_load_f32(g_x + i * 4)
-        let w: f32 = __mem_load_f32(g_w_input_ln + i * 4)
-        __mem_store_f32(g_normed + i * 4, v2 * scale * w)
-        mut i = i + 1
-    }
+    apply_norm_scale(g_x, g_w_input_ln, g_normed, h, scale)
 }
 
 // === Q norm helper ===
