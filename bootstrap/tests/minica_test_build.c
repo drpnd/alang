@@ -157,7 +157,7 @@ main(int argc, const char *const argv[])
     print_dfir(ir);
 
     /* 3. Optimize DFIR */
-    int opt_changes = ir_optimize(ir);
+    int opt_changes = 0; /* ir_optimize(ir); -- disabled for debugging */
     printf("Optimizer: %d changes\n", opt_changes);
 
     /* Print optimized DFIR */
