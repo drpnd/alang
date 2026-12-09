@@ -728,9 +728,6 @@ fn input_norm_and_save() {
     save_residual()
     let h: i64 = g_hidden
     let ms: f32 = sum_of_squares(g_x, h)
-    // Check return value
-    print_f32(ms)
-    print_byte(32)
     let avg: f32 = ms / h
     let scale: f32 = 1.0 / __sqrtf(avg + 0.000001)
     apply_norm_scale(g_x, g_w_input_ln, g_normed, h, scale)
@@ -1039,6 +1036,25 @@ fn to_bf16_val(val: f32) (r: f32) {
     mut r = __mem_load_f32(g_bf16_scratch)
 }
 fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
+    // Check raw bytes at buf[0..5]
+    let b0: i64 = __byte_load(buf, 0)
+    let b1: i64 = __byte_load(buf, 1)
+    let b2: i64 = __byte_load(buf, 2)
+    let b3: i64 = __byte_load(buf, 3)
+    let b4: i64 = __byte_load(buf, 4)
+    let b5: i64 = __byte_load(buf, 5)
+    print_int(b0)
+    print_byte(32)
+    print_int(b1)
+    print_byte(32)
+    print_int(b2)
+    print_byte(32)
+    print_int(b3)
+    print_byte(32)
+    print_int(b4)
+    print_byte(32)
+    print_int(b5)
+    print_byte(32)
     let i: i64 = 0
     while i < count {
         let i_val: i64 = i
