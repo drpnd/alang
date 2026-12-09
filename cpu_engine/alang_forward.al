@@ -109,11 +109,8 @@ let g_v_all: i64 = 0
 let g_k_exp: i64 = 0
 let g_v_exp: i64 = 0
 let g_residual: i64 = 0
-let g_dbg_embed: i64 = 0
-let g_dbg_ple_ctx: f32 = 0.0
 let g_bf16_buf: i64 = 0
 let g_bf16_scratch: i64 = 0
-let g_dbg_hidden: i64 = 0
 
 // === String constants (initialized at startup) ===
 let g_s_prefix: i64 = 0   // "model.language_model."
@@ -205,11 +202,20 @@ fn st_load_scalar(name: i64) (r: f32) {
 
 // Load weight tensor into pre-allocated f32 buffer
 fn st_load_weight(name: i64, dst: i64, count: i64) {
-                let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
+    let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
     if offset < 0 {
+        // Diagnostic: print failed tensor name
+        print_str(name)
+        print_byte(33)  // !
+        print_byte(32)
         return
     }
     st_load_bf16_to_f32(g_st_fp, offset, count, dst)
+    // Diagnostic: print first loaded value
+    print_str(name)
+    print_byte(61)  // =
+    print_f32(__mem_load_f32(dst))
+    print_byte(32)
 }
 
 // === Get head_dim for a layer ===
@@ -503,7 +509,6 @@ fn load_norm() {
 }
 
 fn alang_load_model(path: i64) {
-    let dbg_l: i64 = __malloc(16)
                 let st_info: i64 = __malloc(16)
     mut g_st_header = st_open(path, st_info)
     if g_st_header == 0 {
@@ -514,14 +519,6 @@ fn alang_load_model(path: i64) {
     load_ple_offset()
     load_embeddings()
     load_ple_proj()
-    __byte_store(dbg_l, 0, 80)  // P
-    __byte_store(dbg_l, 1, 80)  // P
-    __byte_store(dbg_l, 2, 58)  // :
-    __byte_store(dbg_l, 3, 0)
-    print_str(dbg_l)
-    print_f32(__mem_load_f32(g_ple_proj))
-    __byte_store(dbg_l, 0, 32)
-    print_str(dbg_l)
     load_ple_norm()
     load_norm()
 }
@@ -594,7 +591,6 @@ fn scale_ple_ctx(count: i64) {
         let val: f32 = __mem_load_f32(g_ple_ctx + i * 4)
         let scaled: f32 = val * g_ple_proj_scale
         if i == 0 {
-            mut g_dbg_ple_ctx = scaled
         }
         __mem_store_f32(g_ple_ctx + i * 4, scaled)
         mut i = i + 1
@@ -639,50 +635,7 @@ fn forward_ple(token_id: i64) {
     }
 
     // ple_ctx = (x @ ple_proj^T) * scale
-    let dbg_ma: i64 = __malloc(16)
-    __byte_store(dbg_ma, 0, 88)  // X
-    __byte_store(dbg_ma, 1, 58)  // :
-    __byte_store(dbg_ma, 2, 0)
-    print_str(dbg_ma)
-    print_f32(__mem_load_f32(g_x))
-    __byte_store(dbg_ma, 0, 32)
-    print_str(dbg_ma)
-    __byte_store(dbg_ma, 0, 87)  // W
-    print_str(dbg_ma)
-    print_f32(__mem_load_f32(g_ple_proj))
-    __byte_store(dbg_ma, 0, 32)
-    print_str(dbg_ma)
-    __byte_store(dbg_ma, 0, 72)  // H
-    print_str(dbg_ma)
-    print_int(g_hidden)
-    __byte_store(dbg_ma, 0, 32)
-    print_str(dbg_ma)
-    __byte_store(dbg_ma, 0, 76)  // L
-    print_str(dbg_ma)
-    print_int(g_num_layers)
-    __byte_store(dbg_ma, 0, 32)
-    print_str(dbg_ma)
-    __byte_store(dbg_ma, 0, 68)  // D
-    print_str(dbg_ma)
-    print_int(g_ple_dim)
-    __byte_store(dbg_ma, 0, 32)
-    print_str(dbg_ma)
     matmul_transpose_b(g_x, g_ple_proj, g_ple_ctx, 1, g_hidden, g_num_layers * g_ple_dim)
-    mut g_dbg_ple_ctx = __mem_load_f32(g_ple_ctx)
-    let dbg_pc: i64 = __malloc(16)
-    __byte_store(dbg_pc, 0, 67)  // C
-    __byte_store(dbg_pc, 1, 58)  // :
-    __byte_store(dbg_pc, 2, 0)
-    print_str(dbg_pc)
-    print_f32(__mem_load_f32(g_ple_ctx))
-    __byte_store(dbg_pc, 0, 32)
-    print_str(dbg_pc)
-    print_f32(__mem_load_f32(g_ple_ctx + 4))
-    __byte_store(dbg_pc, 0, 32)
-    print_str(dbg_pc)
-    print_f32(__mem_load_f32(g_ple_ctx + 8))
-    __byte_store(dbg_pc, 0, 32)
-    print_str(dbg_pc)
     scale_ple_ctx(g_num_layers * g_ple_dim)
 
     // rmsnorm ple_ctx per layer
@@ -754,7 +707,37 @@ fn compute_qkv(layer_idx: i64, pos: i64) {
                 let eps: f32 = g_rms_eps
     save_residual()
     rmsnorm(g_x, g_w_input_ln, g_normed, h, eps)
+    if layer_idx == 0 {
+        let d3: i64 = __malloc(16)
+        __byte_store(d3, 0, 82)  // R (residual)
+        __byte_store(d3, 1, 58)
+        __byte_store(d3, 2, 0)
+        print_str(d3)
+        print_f32(__mem_load_f32(g_residual))
+        __byte_store(d3, 0, 32)
+        print_str(d3)
+        __byte_store(d3, 0, 78)  // N (normed)
+        print_str(d3)
+        print_f32(__mem_load_f32(g_normed))
+        __byte_store(d3, 0, 32)
+        print_str(d3)
+    }
     matmul_transpose_b(g_normed, g_w_q_proj, g_q_buf, 1, h, nh * hd)
+    if layer_idx == 0 {
+        let d4: i64 = __malloc(16)
+        __byte_store(d4, 0, 81)  // Q
+        __byte_store(d4, 1, 58)
+        __byte_store(d4, 2, 0)
+        print_str(d4)
+        print_f32(__mem_load_f32(g_q_buf))
+        __byte_store(d4, 0, 32)
+        print_str(d4)
+        __byte_store(d4, 0, 87)  // W (q_proj weight)
+        print_str(d4)
+        print_f32(__mem_load_f32(g_w_q_proj))
+        __byte_store(d4, 0, 32)
+        print_str(d4)
+    }
     let hh: i64 = 0
     while hh < nh {
         let hh_val: i64 = hh
@@ -901,14 +884,6 @@ fn compute_attn_scores(layer_idx: i64, pos: i64) {
     let hd_f: f32 = hd
     let scale: f32 = 1.0 / alang_sqrt(hd_f)
     if layer_idx == 0 {
-        let dbg_s: i64 = __malloc(16)
-        __byte_store(dbg_s, 0, 65)  // A
-        __byte_store(dbg_s, 1, 58)  // :
-        __byte_store(dbg_s, 2, 0)
-        print_str(dbg_s)
-        print_int(kv_len)
-        __byte_store(dbg_s, 0, 32)
-        print_str(dbg_s)
     }
     let is_full: i64 = is_full_attention(layer_idx)
     let sw_size: i64 = g_max_pos
@@ -966,7 +941,27 @@ fn compute_attn_output(layer_idx: i64, pos: i64) {
         mut hh6 = hh6 + 1
     }
     matmul_transpose_b(g_attn_out, g_w_o_proj, g_o_out, 1, nh * hd, h)
+    if layer_idx == 0 {
+        let d5: i64 = __malloc(16)
+        __byte_store(d5, 0, 79)  // O (attn output)
+        __byte_store(d5, 1, 58)
+        __byte_store(d5, 2, 0)
+        print_str(d5)
+        print_f32(__mem_load_f32(g_o_out))
+        __byte_store(d5, 0, 32)
+        print_str(d5)
+    }
     add_residual_and_postnorm(g_o_out, g_w_post_attn_ln)
+    if layer_idx == 0 {
+        let d6: i64 = __malloc(16)
+        __byte_store(d6, 0, 65)  // A (after attention)
+        __byte_store(d6, 1, 58)
+        __byte_store(d6, 2, 0)
+        print_str(d6)
+        print_f32(__mem_load_f32(g_x))
+        __byte_store(d6, 0, 32)
+        print_str(d6)
+    }
 }
 
 fn forward_attention(layer_idx: i64, pos: i64) {
@@ -1076,6 +1071,24 @@ fn compute_logits() {
     let h: i64 = g_hidden
     let vs: i64 = g_vocab_size
     let lm_row: i64 = __malloc(h * 4)
+    // Diagnostic: print first 3 normed values
+    let dbg_b: i64 = __malloc(16)
+    __byte_store(dbg_b, 0, 78)  // N
+    __byte_store(dbg_b, 1, 58)  // :
+    __byte_store(dbg_b, 2, 0)
+    print_str(dbg_b)
+    print_f32(__mem_load_f32(g_normed))
+    __byte_store(dbg_b, 0, 32)
+    print_str(dbg_b)
+    print_f32(__mem_load_f32(g_normed + 4))
+    __byte_store(dbg_b, 0, 32)
+    print_str(dbg_b)
+    // Print hidden state
+    __byte_store(dbg_b, 0, 88)  // X
+    print_str(dbg_b)
+    print_f32(__mem_load_f32(g_x))
+    __byte_store(dbg_b, 0, 32)
+    print_str(dbg_b)
     let vi: i64 = 0
     while vi < vs {
         let vi_val: i64 = vi
@@ -1090,7 +1103,6 @@ fn compute_logits() {
             __mem_store_f32(g_logits + vi * 4, prev_l + nval * lval)
             mut di = di + 1
         }
-        // No scaling - lm_head uses tied embeddings without scale
         mut vi = vi + 1
     }
 }
@@ -1119,15 +1131,22 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
         return
     }
     load_embedding(token_id)
-    let dbg_e: i64 = __malloc(16)
-    __byte_store(dbg_e, 0, 69)  // E
-    __byte_store(dbg_e, 1, 58)  // :
-    __byte_store(dbg_e, 2, 0)
-    print_str(dbg_e)
+    // Diagnostic: print embedding first value
+    let dbg2: i64 = __malloc(16)
+    __byte_store(dbg2, 0, 69)  // E
+    __byte_store(dbg2, 1, 58)  // :
+    __byte_store(dbg2, 2, 0)
+    print_str(dbg2)
     print_f32(__mem_load_f32(g_x))
-    __byte_store(dbg_e, 0, 32)
-    print_str(dbg_e)
+    __byte_store(dbg2, 0, 32)
+    print_str(dbg2)
     forward_ple(token_id)
+    // Diagnostic: print after PLE
+    __byte_store(dbg2, 0, 80)  // P
+    print_str(dbg2)
+    print_f32(__mem_load_f32(g_x))
+    __byte_store(dbg2, 0, 32)
+    print_str(dbg2)
     let li: i64 = 0
     while li < nl {
         let li_val: i64 = li
@@ -1135,10 +1154,19 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
         forward_attention(li, pos)
         forward_mlp()
         forward_ple_layer(li)
+        // Diagnostic: print hidden state after each layer
+        if li < 3 {
+            __byte_store(dbg2, 0, 76)  // L
+            print_str(dbg2)
+            print_int(li)
+            __byte_store(dbg2, 0, 58)  // :
+            print_str(dbg2)
+            print_f32(__mem_load_f32(g_x))
+            __byte_store(dbg2, 0, 32)
+            print_str(dbg2)
+        }
         mut li = li + 1
     }
-
-    mut g_dbg_embed = __mem_load(g_x)
     // Final norm + LM head
     rmsnorm(g_x, g_norm, g_normed, h, g_rms_eps)
     compute_logits()

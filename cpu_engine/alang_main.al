@@ -1,5 +1,5 @@
 // alang_main.al — Entry point for pure alang Gemma-4 inference
-// Multi-token generation loop
+// Multi-token generation loop with token output
 
 fn sys_write(fd: i64, buf: i64, len: i64) (r: i64) {
     mut r = __syscall(g_sys_write, fd, buf, len)
@@ -48,17 +48,17 @@ fn print_nl() {
     let w: i64 = sys_write(1, nl, 1)
 }
 
-fn print_tok(tok: i64) {
-    // Print token as "T:NNNN "
-    let b: i64 = __malloc(16)
-    __byte_store(b, 0, 84)  // T
-    __byte_store(b, 1, 58)  // :
-    __byte_store(b, 2, 0)
-    print_str(b)
+// Write a byte to stdout
+fn print_byte(c: i64) {
+    let b: i64 = __malloc(1)
+    __byte_store(b, 0, c)
+    let w: i64 = sys_write(1, b, 1)
+}
+
+// Simple token output: print token ID (no tokenizer yet)
+fn print_token_id(tok: i64) {
     print_int(tok)
-    __byte_store(b, 0, 32)  // space
-    __byte_store(b, 1, 0)
-    print_str(b)
+    print_byte(32)
 }
 
 fn main(argc: i32, argv: i64) (r: i32) {
@@ -84,7 +84,6 @@ fn main(argc: i32, argv: i64) (r: i32) {
     // Check for --e4b flag
     if argc > 2 {
         let arg2: i64 = __mem_load(argv + 16)
-        // Check if arg2 starts with "--e4b"
         if __byte_load(arg2, 0) == 45 {
             if __byte_load(arg2, 1) == 45 {
                 if __byte_load(arg2, 2) == 101 {
@@ -130,28 +129,14 @@ fn main(argc: i32, argv: i64) (r: i32) {
     print_str(b)
     print_nl()
 
-    // Generation loop: start with BOS token (2), generate 10 tokens
+    // Generation loop: BOS=2, generate tokens
     let pos: i64 = 0
     let tok: i64 = 2
     let n_gen: i64 = 10
     let gi: i64 = 0
     while gi < n_gen {
         let next_tok: i64 = alang_forward(tok, pos)
-        // Debug: print first hidden state value and logit[0]
-        let dbg: i64 = __malloc(16)
-        __byte_store(dbg, 0, 72)  // H
-        __byte_store(dbg, 1, 58)  // :
-        __byte_store(dbg, 2, 0)
-        print_str(dbg)
-        print_int(g_dbg_embed)
-        __byte_store(dbg, 0, 32)  // space
-        print_str(dbg)
-        __byte_store(dbg, 0, 80)  // P
-        __byte_store(dbg, 1, 58)  // :
-        print_str(dbg)
-        print_f32(g_dbg_ple_ctx)
-        print_str(dbg)
-        print_tok(next_tok)
+        print_token_id(next_tok)
         mut tok = next_tok
         mut pos = pos + 1
         mut gi = gi + 1
