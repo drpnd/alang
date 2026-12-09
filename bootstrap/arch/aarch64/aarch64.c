@@ -427,12 +427,15 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
     int saved_count = 10;
     int n_spill = (max_ssa >= AARCH64_MAX_REGS) ?
                   (max_ssa - AARCH64_MAX_REGS + 1) : 0;
-    /* 80 (callee-saved) + 16 (FP/LR gap) + RUNTIME_SCRATCH + 8 (spill base)
-     * + n_spill * 8 (spill slots) */
-    /* Frame must cover: spill area (-1280) + parameter area (-2048) */
-    int alloc_size = 2048 + 64 + n_spill * 8;
-    if (alloc_size < 2048 + 64 + 256 * 8) {
-        alloc_size = 2048 + 64 + 256 * 8;
+    /* Frame must cover: parameter spill area (-2048 - max_param*8)
+     * + spill slots (below parameter area) + callee-saved + FP/LR
+     * Layout: FP/LR(16) | callee-saved(80) | runtime(2048-96) |
+     *         caller-save(-1120) | gap | param-spill(-2048) | spill-slots */
+    int max_param = (nargs < 8) ? nargs : 8;
+    int spill_base_off = 2048 + max_param * 8 + 8;  /* below parameter area */
+    int alloc_size = spill_base_off + 64 + n_spill * 8;
+    if (alloc_size < spill_base_off + 64 + 256 * 8) {
+        alloc_size = spill_base_off + 64 + 256 * 8;
     }
     /* Round up to 16-byte alignment */
     alloc_size = (alloc_size + 15) & ~15;
@@ -3144,7 +3147,16 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
         /* Spill slots go right below callee-saved area, ABOVE runtime scratch.
          * This prevents runtime SUB SP (STR_EQ, caller-save) from overwriting
          * spill slots. Layout: FP/LR(16) | callee-saved(80) | spill(n*8) | runtime(256+) */
-        g_spill_off = -1280;  /* below caller-save area at -1120 */  /* spill right below callee-saved, above runtime scratch */
+        /* Spill area must be BELOW the parameter spill area to avoid collision.
+         * Parameter spill area: FP-2048 to FP-2048-(nargs-1)*8 (at most 8 params)
+         * Spill area starts at: FP-(2048 + max_param*8 + 8)
+         * This fixes the critical bug where spill slots at FP-1280 would
+         * overlap with parameter spill at FP-2048 after 96 spilled SSA values. */
+        {
+            int max_param = (func->nargs < 8) ? func->nargs : 8;
+            int param_area_end = 2048 + max_param * 8;
+            g_spill_off = -(param_area_end + 8);  /* below parameter area */
+        }
 
         /* Emit prologue */
         emit_prologue(&ctx, func->nargs, max_ssa);
