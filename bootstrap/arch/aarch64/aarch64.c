@@ -1354,11 +1354,21 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 /* Fall through to memory-based loading below */
             }
             if (fok) {
+                if (dst < 0 || dst == 31) {
+                    emit_load_imm_double(&ctx->tb, 28, fval);
+                    spill_store(28, rspill);
+                    return 0;
+                }
                 { int __rc = emit_load_imm_double(&ctx->tb, dst, fval); if (rspill) spill_store(dst, rspill); return __rc; }
             }
         }
         imm = operand_imm(&inst->operands[0], &ok);
         if (!ok) return -1;
+        if (dst < 0 || dst == 31) {
+            emit_load_imm64(&ctx->tb, 28, imm);
+            spill_store(28, rspill);
+            return 0;
+        }
         { int __rc = emit_load_imm64(&ctx->tb, dst, imm); if (rspill) spill_store(dst, rspill); return __rc; }
 
     case IR_OPCODE_MOV: {
