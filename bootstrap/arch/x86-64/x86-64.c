@@ -2355,9 +2355,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         /* Signed division: idiv rm divides RDX:RAX by rm.
          * Result (quotient) in RAX, remainder in RDX.
          * idiv clobbers both RAX and RDX. cqto also clobbers RDX.
+         * CRITICAL: divisor must NOT be in RDX (cqto overwrites RDX).
          * Save both RAX and RDX via push, restore RDX after. */
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        /* If divisor ended up in RDX, move it to R11 (cqto clobbers RDX) */
+        if (src1 == REG_RDX) {
+            emit_mov_rr(&ctx->tb, REG_R11, src1);
+            src1 = REG_R11;
+        }
         /* Save RDX (clobbered by cqto) and RAX (clobbered by idiv) */
         tb_byte(&ctx->tb, 0x52);  /* push rdx */
         tb_byte(&ctx->tb, 0x50);  /* push rax */
@@ -2389,9 +2395,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_UDIV: {
         /* Unsigned division: div rm divides RDX:RAX by rm.
-         * idiv clobbers both RAX and RDX. Use push/pop to save RDX. */
+         * idiv clobbers both RAX and RDX. Use push/pop to save RDX.
+         * CRITICAL: divisor must NOT be in RDX (xor rdx,rdx clobbers RDX). */
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        /* If divisor ended up in RDX, move it to R11 (xor rdx clobbers RDX) */
+        if (src1 == REG_RDX) {
+            emit_mov_rr(&ctx->tb, REG_R11, src1);
+            src1 = REG_R11;
+        }
         if (dst != REG_RDX) {
             tb_byte(&ctx->tb, 0x52);  /* push rdx */
         }
@@ -2420,9 +2432,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         /* Signed modulo: same as DIV but result is in RDX (remainder).
          * idiv clobbers both RAX (quotient) and RDX (remainder).
          * cqto also clobbers RDX before idiv runs.
+         * CRITICAL: divisor must NOT be in RDX (cqto overwrites RDX).
          * Save both RAX and RDX via push, restore RAX after. */
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+        /* If divisor ended up in RDX, move it to R11 (cqto clobbers RDX) */
+        if (src1 == REG_RDX) {
+            emit_mov_rr(&ctx->tb, REG_R11, src1);
+            src1 = REG_R11;
+        }
         /* Save RDX (clobbered by cqto) and RAX (clobbered by idiv) */
         tb_byte(&ctx->tb, 0x52);  /* push rdx */
         tb_byte(&ctx->tb, 0x50);  /* push rax */
