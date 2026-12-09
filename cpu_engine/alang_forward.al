@@ -205,18 +205,9 @@ fn st_load_scalar(name: i64) (r: f32) {
 fn st_load_weight(name: i64, dst: i64, count: i64) {
     let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
     if offset < 0 {
-        // Diagnostic: print failed tensor name
-        print_str(name)
-        print_byte(33)  // !
-        print_byte(32)
         return
     }
     st_load_bf16_to_f32(g_st_fp, offset, count, dst)
-    // Diagnostic: print first loaded value
-    print_str(name)
-    print_byte(61)  // =
-    print_f32(__mem_load_f32(dst))
-    print_byte(32)
 }
 
 // === Get head_dim for a layer ===
@@ -618,15 +609,7 @@ fn forward_ple(token_id: i64) {
     sys_lseek(g_st_fp, row_offset, 0)
                 let buf: i64 = __malloc(nl * pd * 2)
     let ple_target: i64 = g_num_layers * g_ple_dim * 2
-    let ple_total: i64 = 0
-    while ple_total < ple_target {
-        let cur_total3: i64 = ple_total
-        let n: i64 = sys_read(g_st_fp, buf + cur_total3, ple_target - cur_total3)
-        if n <= 0 { mut ple_total = ple_target }
-        else {
-            mut ple_total = ple_total + n
-        }
-    }
+    let ple_n: i64 = sys_read(g_st_fp, buf, ple_target)
     let ple_i: i64 = 0
     while ple_i < g_num_layers * g_ple_dim {
         let i: i64 = ple_i
@@ -1036,13 +1019,6 @@ fn to_bf16_val(val: f32) (r: f32) {
     mut r = __mem_load_f32(g_bf16_scratch)
 }
 fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
-    // Read first 8 bytes as two 64-bit values
-    let w0: i64 = __mem_load(buf)
-    let w1: i64 = __mem_load(buf + 8)
-    print_int(w0)
-    print_byte(32)
-    print_int(w1)
-    print_byte(32)
     let i: i64 = 0
     while i < count {
         let i_val: i64 = i
@@ -1058,25 +1034,9 @@ fn load_embedding(token_id: i64) {
     let off: i64 = g_embed_offset + token_id * h * 2
     sys_lseek(g_st_fp, off, 0)
     let buf: i64 = __malloc(h * 2)
-    let rp: i64 = __malloc(8)
-    __mem_store(rp, 0)
     let tgt: i64 = h * 2
-    let total_read: i64 = 0
-    while __mem_load(rp) < tgt {
-        let cur: i64 = __mem_load(rp)
-        let n: i64 = sys_read(g_st_fp, buf + cur, tgt - cur)
-        if n <= 0 { __mem_store(rp, tgt) }
-        else {
-            let p: i64 = __mem_load(rp)
-            __mem_store(rp, p + n)
-            mut total_read = total_read + n
-        }
-    }
-    // Diagnostic: print total bytes read
-    print_int(total_read)
-    print_byte(32)
-    print_int(tgt)
-    print_byte(32)
+    // Single read (avoid while loop with __mem_load/__mem_store which has compiler bug)
+    let n: i64 = sys_read(g_st_fp, buf, tgt)
     convert_bf16_scaled(buf, g_x, h, g_embed_scale)
 }
 
@@ -1084,24 +1044,6 @@ fn compute_logits() {
     let h: i64 = g_hidden
     let vs: i64 = g_vocab_size
     let lm_row: i64 = __malloc(h * 4)
-    // Diagnostic: print first 3 normed values
-    let dbg_b: i64 = __malloc(16)
-    __byte_store(dbg_b, 0, 78)  // N
-    __byte_store(dbg_b, 1, 58)  // :
-    __byte_store(dbg_b, 2, 0)
-    print_str(dbg_b)
-    print_f32(__mem_load_f32(g_normed))
-    __byte_store(dbg_b, 0, 32)
-    print_str(dbg_b)
-    print_f32(__mem_load_f32(g_normed + 4))
-    __byte_store(dbg_b, 0, 32)
-    print_str(dbg_b)
-    // Print hidden state
-    __byte_store(dbg_b, 0, 88)  // X
-    print_str(dbg_b)
-    print_f32(__mem_load_f32(g_x))
-    __byte_store(dbg_b, 0, 32)
-    print_str(dbg_b)
     let vi: i64 = 0
     while vi < vs {
         let vi_val: i64 = vi
@@ -1144,22 +1086,7 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
         return
     }
     load_embedding(token_id)
-    // Diagnostic: print embedding first value
-    let dbg2: i64 = __malloc(16)
-    __byte_store(dbg2, 0, 69)  // E
-    __byte_store(dbg2, 1, 58)  // :
-    __byte_store(dbg2, 2, 0)
-    print_str(dbg2)
-    print_f32(__mem_load_f32(g_x))
-    __byte_store(dbg2, 0, 32)
-    print_str(dbg2)
     forward_ple(token_id)
-    // Diagnostic: print after PLE
-    __byte_store(dbg2, 0, 80)  // P
-    print_str(dbg2)
-    print_f32(__mem_load_f32(g_x))
-    __byte_store(dbg2, 0, 32)
-    print_str(dbg2)
     let li: i64 = 0
     while li < nl {
         let li_val: i64 = li
@@ -1167,17 +1094,6 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
         forward_attention(li, pos)
         forward_mlp()
         forward_ple_layer(li)
-        // Diagnostic: print hidden state after each layer
-        if li < 3 {
-            __byte_store(dbg2, 0, 76)  // L
-            print_str(dbg2)
-            print_int(li)
-            __byte_store(dbg2, 0, 58)  // :
-            print_str(dbg2)
-            print_f32(__mem_load_f32(g_x))
-            __byte_store(dbg2, 0, 32)
-            print_str(dbg2)
-        }
         mut li = li + 1
     }
     // Final norm + LM head
