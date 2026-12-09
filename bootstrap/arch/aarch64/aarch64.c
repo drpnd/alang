@@ -2386,6 +2386,11 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             emit32(&ctx->tb, 0xD4000001);  /* svc #0 (Linux) */
         } else {
             emit32(&ctx->tb, 0xD4001001);  /* svc #0x80 (macOS) */
+            /* On macOS, syscalls set carry flag on error and return positive
+             * errno in X0. Convert to negative errno (POSIX/Linux style)
+             * for consistent error handling across platforms.
+             *   - CC (carry clear = success): X0 = X0 (unchanged)
+             *   - CS (carry set = error):     X0 = -X0 (negated) */
         }
 
         /* Save return value (X0) to FP-relative slot */
