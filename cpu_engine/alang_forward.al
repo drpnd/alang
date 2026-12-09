@@ -20,7 +20,7 @@ let g_ple_input_scale: f32 = 0.7071067812
 let g_logit_softcapping: f32 = 30.0
 let g_num_kv_shared: i64 = 20
 let g_layers_per_cycle: i64 = 5
-let g_max_pos: i64 = 256
+let g_max_pos: i64 = 512
 let g_max_head_dim: i64 = 512
 
 fn set_config_e2b() {
@@ -946,14 +946,15 @@ fn forward_ple_layer(layer_idx: i64) {
         mut i2 = i2 + 1
     }
     matmul_transpose_b(g_ple_g, g_w_ple_proj_layer, g_ple_proj_out, 1, pd, h)
-    add_residual_and_postnorm(g_ple_proj_out, g_w_post_ple_ln)
+    // Apply layer_scalar to PLE output before adding to residual
     let d2: i64 = 0
     while d2 < h {
         let d: i64 = d2
-        let xd: f32 = __mem_load_f32(g_x + d * 4)
-        __mem_store_f32(g_x + d * 4, xd * g_layer_scalar)
+        let ov: f32 = __mem_load_f32(g_ple_proj_out + d * 4)
+        __mem_store_f32(g_ple_proj_out + d * 4, ov * g_layer_scalar)
         mut d2 = d2 + 1
     }
+    add_residual_and_postnorm(g_ple_proj_out, g_w_post_ple_ln)
 }
 
 // === Main forward pass ===
@@ -1068,11 +1069,11 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
 
 // === Reset KV cache ===
 fn alang_reset_kv() {
-                let nl: i64 = g_num_layers
-                let nkv: i64 = g_num_kv_heads
-                let mhd: i64 = g_max_head_dim
-                let mp: i64 = g_max_pos
-                let total: i64 = nl * mp * nkv * mhd * 4
+    let nl: i64 = g_num_layers
+    let nkv: i64 = g_num_kv_heads
+    let mhd: i64 = g_max_head_dim
+    let mp: i64 = g_max_pos
+    let total: i64 = nl * mp * nkv * mhd
     let i: i64 = 0
     while i < total {
         __mem_store_f32(g_kv_k + i * 4, 0.0)
