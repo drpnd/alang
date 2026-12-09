@@ -1345,25 +1345,40 @@ try_inline_call(ir_func_t *caller, ir_func_t *callee,
         cent = cent->next;
     }
 
-    /* 3. Splice: replace the CALL instruction with new_head */
-    if (prev) {
-        prev->next = new_head;
+    /* 3. Splice: replace the CALL instruction with new_head.
+     * Handle the case where new_tail is NULL (inlined body was empty,
+     * e.g. void function whose only RET was deleted). */
+    if (!new_head) {
+        /* No instructions were generated - just link continuation */
+        if (prev) {
+            prev->next = continuation;
+        } else {
+            caller->blocks[blk_idx].instrs = continuation;
+        }
+        if (caller->blocks[blk_idx].last == ent) {
+            caller->blocks[blk_idx].last = prev;
+        }
+        caller->blocks[blk_idx].ninstr -= 1;
     } else {
-        caller->blocks[blk_idx].instrs = new_head;
-    }
-    new_tail->next = continuation;
+        if (prev) {
+            prev->next = new_head;
+        } else {
+            caller->blocks[blk_idx].instrs = new_head;
+        }
+        new_tail->next = continuation;
 
-    /* Update block's last pointer if needed */
-    if (caller->blocks[blk_idx].last == ent) {
-        caller->blocks[blk_idx].last = new_tail;
-    }
+        /* Update block's last pointer if needed */
+        if (caller->blocks[blk_idx].last == ent) {
+            caller->blocks[blk_idx].last = new_tail;
+        }
 
-    /* Update instruction count: remove 1 (CALL), add new instructions */
-    {
-        int new_count = 0;
-        ir_instr_ent_t *cnt = new_head;
-        while (cnt) { new_count++; cnt = cnt->next; }
-        caller->blocks[blk_idx].ninstr += new_count - 1;
+        /* Update instruction count: remove 1 (CALL), add new instructions */
+        {
+            int new_count = 0;
+            ir_instr_ent_t *cnt = new_head;
+            while (cnt) { new_count++; cnt = cnt->next; }
+            caller->blocks[blk_idx].ninstr += new_count - 1;
+        }
     }
 
     /* Free the CALL instruction */

@@ -79,3 +79,9 @@ test_syscall: bootstrap
 	@bash cpu_engine/run_syscall_tests.sh
 
 .PHONY: test_syscall
+
+# Extended syscall tests (critical patterns for x86-64 crash debugging)
+test_syscall_ext: bootstrap
+	@bash cpu_engine/run_syscall_tests_ext.sh
+
+.PHONY: test_syscall_ext
