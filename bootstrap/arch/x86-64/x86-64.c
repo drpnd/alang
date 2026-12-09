@@ -563,9 +563,9 @@ emit_xor_imm(textbuf_t *tb, x86_64_reg_t reg, int64_t val)
         memcpy(buf + pos, &imm32, 4); pos += 4;
         return tb_emit(tb, buf, pos);
     } else {
-        /* For large 64-bit immediates: MOV R10, imm64; XOR reg, R10 */
-        emit_mov_imm(tb, REG_R10, val);
-        return emit_rr(tb, 0x31, REG_R10, reg, 1);  /* XOR reg, R10 */
+        /* For large 64-bit immediates: MOV R11, imm64; XOR reg, R11 */
+        emit_mov_imm(tb, REG_R11, val);
+        return emit_rr(tb, 0x31, REG_R11, reg, 1);  /* XOR reg, R11 */
     }
 }
 
@@ -1649,9 +1649,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         if (is_float_cmp) {
-            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
-            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
-            emit_cmp_rr(&ctx->tb, src0, src1);
+            /* Copy to scratch regs first to avoid clobbering source */
+            if (src0 != REG_R10) emit_mov_rr(&ctx->tb, REG_R10, src0);
+            if (src1 != REG_R11) emit_mov_rr(&ctx->tb, REG_R11, src1);
+            emit_xor_imm(&ctx->tb, REG_R10, 0x8000000000000000LL);
+            emit_xor_imm(&ctx->tb, REG_R11, 0x8000000000000000LL);
+            emit_cmp_rr(&ctx->tb, REG_R10, REG_R11);
             emit_setcc_movzx(&ctx->tb, 0x05, dst);  /* setne */
         } else {
             emit_cmp_rr(&ctx->tb, src0, src1);
@@ -1670,9 +1673,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         if (is_float_cmp) {
-            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
-            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
-            emit_cmp_rr(&ctx->tb, src0, src1);
+            /* Copy to scratch regs first to avoid clobbering source */
+            if (src0 != REG_R10) emit_mov_rr(&ctx->tb, REG_R10, src0);
+            if (src1 != REG_R11) emit_mov_rr(&ctx->tb, REG_R11, src1);
+            emit_xor_imm(&ctx->tb, REG_R10, 0x8000000000000000LL);
+            emit_xor_imm(&ctx->tb, REG_R11, 0x8000000000000000LL);
+            emit_cmp_rr(&ctx->tb, REG_R10, REG_R11);
             emit_setcc_movzx(&ctx->tb, 0x02, dst);  /* setb (unsigned below) */
         } else {
             emit_cmp_rr(&ctx->tb, src0, src1);
@@ -1691,9 +1697,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         if (is_float_cmp) {
-            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
-            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
-            emit_cmp_rr(&ctx->tb, src0, src1);
+            /* Copy to scratch regs first to avoid clobbering source */
+            if (src0 != REG_R10) emit_mov_rr(&ctx->tb, REG_R10, src0);
+            if (src1 != REG_R11) emit_mov_rr(&ctx->tb, REG_R11, src1);
+            emit_xor_imm(&ctx->tb, REG_R10, 0x8000000000000000LL);
+            emit_xor_imm(&ctx->tb, REG_R11, 0x8000000000000000LL);
+            emit_cmp_rr(&ctx->tb, REG_R10, REG_R11);
             emit_setcc_movzx(&ctx->tb, 0x06, dst);  /* setbe (unsigned below or equal) */
         } else {
             emit_cmp_rr(&ctx->tb, src0, src1);
@@ -1712,9 +1721,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         if (is_float_cmp) {
-            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
-            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
-            emit_cmp_rr(&ctx->tb, src0, src1);
+            /* Copy to scratch regs first to avoid clobbering source */
+            if (src0 != REG_R10) emit_mov_rr(&ctx->tb, REG_R10, src0);
+            if (src1 != REG_R11) emit_mov_rr(&ctx->tb, REG_R11, src1);
+            emit_xor_imm(&ctx->tb, REG_R10, 0x8000000000000000LL);
+            emit_xor_imm(&ctx->tb, REG_R11, 0x8000000000000000LL);
+            emit_cmp_rr(&ctx->tb, REG_R10, REG_R11);
             emit_setcc_movzx(&ctx->tb, 0x07, dst);  /* seta (unsigned above) */
         } else {
             emit_cmp_rr(&ctx->tb, src0, src1);
@@ -1733,9 +1745,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         if (is_float_cmp) {
-            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
-            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
-            emit_cmp_rr(&ctx->tb, src0, src1);
+            /* Copy to scratch regs first to avoid clobbering source */
+            if (src0 != REG_R10) emit_mov_rr(&ctx->tb, REG_R10, src0);
+            if (src1 != REG_R11) emit_mov_rr(&ctx->tb, REG_R11, src1);
+            emit_xor_imm(&ctx->tb, REG_R10, 0x8000000000000000LL);
+            emit_xor_imm(&ctx->tb, REG_R11, 0x8000000000000000LL);
+            emit_cmp_rr(&ctx->tb, REG_R10, REG_R11);
             emit_setcc_movzx(&ctx->tb, 0x03, dst);  /* setae (unsigned above or equal) */
         } else {
             emit_cmp_rr(&ctx->tb, src0, src1);
