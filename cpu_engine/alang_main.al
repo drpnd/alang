@@ -61,7 +61,8 @@ fn main(argc: i32, argv: i64) (r: i32) {
         return
     }
     __byte_store(b, 0, 79)
-    __byte_store(b, 1, 0)
+    __byte_store(b, 1, 75)
+    __byte_store(b, 2, 0)
     print_str(b)
     print_nl()
     // Run one forward pass with BOS token

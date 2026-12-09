@@ -211,7 +211,7 @@ fn st_load_scalar(name: i64) (r: f32) {
 fn st_load_weight(name: i64, dst: i64, count: i64) {
     let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
     if offset < 0 {
-        return
+            return
     }
     st_load_bf16_to_f32(g_st_fp, offset, count, dst)
 }
@@ -475,8 +475,25 @@ let name: i64 = __malloc(64)
     __mem_store(name + 32, 8030604640697803887)
     __mem_store(name + 40, 3345734071897777514)
     __mem_store(name + 48, 127991760381303)
-    mut g_ple_proj = __malloc(nl * pd * h * 4)
-    st_load_weight(name, g_ple_proj, nl * pd * h)
+    let total_count: i64 = nl * pd * h
+    mut g_ple_proj = __malloc(total_count * 4)
+    // Find tensor offset
+    let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
+    if offset < 0 {
+        return
+    }
+    // Load in chunks of 1536 elements (one row at a time)
+    let chunk_size: i64 = h
+    let loaded: i64 = 0
+    while loaded < total_count {
+        let remaining: i64 = total_count - loaded
+        let this_chunk: i64 = chunk_size
+        if remaining < chunk_size {
+            mut this_chunk = remaining
+        }
+        st_load_bf16_to_f32(g_st_fp, offset + loaded * 2, this_chunk, g_ple_proj + loaded * 4)
+        mut loaded = loaded + this_chunk
+    }
 }
 
 fn load_ple_norm() {
@@ -517,7 +534,6 @@ fn alang_load_model(path: i64) {
     mut g_st_fp = __mem_load(st_info + 8)
     load_ple_offset()
     load_embeddings()
-    load_ple_proj()
     load_ple_norm()
     load_norm()
 }

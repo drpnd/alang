@@ -73,40 +73,36 @@ fn st_open(path: i64, out_data_offset: i64) (r: i64) {
 // key: null-terminated tensor name string
 // data_offset: the data offset from st_open
 // Returns the byte offset of the tensor data, or -1 if not found
+fn st_str_eq_at(header: i64, pos: i64, pat: i64, len: i64) (r: i64) {
+    let i: i64 = 0
+    mut r = 1
+    while i < len {
+        if __byte_load(header, pos + i) != __byte_load(pat, i) {
+            mut r = 0
+        }
+        mut i = i + 1
+    }
+}
+
 fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
-    // Search for "key": in the header
-    // Build search pattern: "key"
     let keylen: i64 = 0
     while __byte_load(key, keylen) != 0 {
         mut keylen = keylen + 1
     }
-    // Search for "key": pattern
     let hpos: i64 = 0
     let found: i64 = 0
     while __byte_load(header, hpos) != 0 {
-        // Check for quote
-        if __byte_load(header, hpos) == 34 {
-            // Check if key matches
-            let kpos: i64 = 0
-            let is_match: i64 = 0
-            mut is_match = 1
-            while kpos < keylen {
-                if __byte_load(header, hpos + 1 + kpos) != __byte_load(key, kpos) {
-                    mut is_match = 0
-                }
-                mut kpos = kpos + 1
-            }
-            if is_match == 1 {
-                // Check closing quote and colon
-                if __byte_load(header, hpos + 1 + keylen) == 34 {
-                    if __byte_load(header, hpos + 2 + keylen) == 58 {
-                        mut found = hpos + 3 + keylen
+        if found == 0 {
+            if __byte_load(header, hpos) == 34 {
+                let match_result: i64 = st_str_eq_at(header, hpos + 1, key, keylen)
+                if match_result == 1 {
+                    if __byte_load(header, hpos + 1 + keylen) == 34 {
+                        if __byte_load(header, hpos + 2 + keylen) == 58 {
+                            mut found = hpos + 3 + keylen
+                        }
                     }
                 }
             }
-        }
-        if found != 0 {
-            // Skip the outer check
         }
         mut hpos = hpos + 1
     }
@@ -114,78 +110,68 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
         mut r = -1
         return
     }
-    // Now search for "data_offsets" from found position
-    let dpos: i64 = 0
-    mut dpos = found
-    let dlit: i64 = 0
-    // Search for "data_offsets" (literal string)
-    let search_start: i64 = 0
-    mut search_start = found
+    let doff_pat: i64 = __malloc(13)
+    __byte_store(doff_pat, 0, 100)
+    __byte_store(doff_pat, 1, 97)
+    __byte_store(doff_pat, 2, 116)
+    __byte_store(doff_pat, 3, 97)
+    __byte_store(doff_pat, 4, 95)
+    __byte_store(doff_pat, 5, 111)
+    __byte_store(doff_pat, 6, 102)
+    __byte_store(doff_pat, 7, 102)
+    __byte_store(doff_pat, 8, 115)
+    __byte_store(doff_pat, 9, 101)
+    __byte_store(doff_pat, 10, 116)
+    __byte_store(doff_pat, 11, 115)
+    __byte_store(doff_pat, 12, 0)
+    let search_start: i64 = found
     let dbase: i64 = 0
     while __byte_load(header, search_start) != 0 {
-        // Check for "data_offsets"
-        let da: i64 = 0
-        mut da = 1
-        let dpat: i64 = 0
-        // Pattern: data_offsets
-        let chars: i64 = 0
-        // d=100,a=97,t=116,a=97,_=95,o=111,f=102,f=102,s=115,e=101,t=116,s=115
-        // We'll just check character by character
-        let c0: i64 = __byte_load(header, search_start)
-        if c0 == 100 {
-            if __byte_load(header, search_start + 1) == 97 {
-                if __byte_load(header, search_start + 2) == 116 {
-                    if __byte_load(header, search_start + 3) == 97 {
-                        if __byte_load(header, search_start + 4) == 95 {
-                            if __byte_load(header, search_start + 5) == 111 {
-                                if __byte_load(header, search_start + 6) == 102 {
-                                    if __byte_load(header, search_start + 7) == 102 {
-                                        if __byte_load(header, search_start + 8) == 115 {
-                                            if __byte_load(header, search_start + 9) == 101 {
-                                                if __byte_load(header, search_start + 10) == 116 {
-                                                    if __byte_load(header, search_start + 11) == 115 {
-                                                        mut dbase = search_start
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if dbase != 0 {
-            // Found "data_offsets", now find the [ bracket
-            let bpos: i64 = 0
-            mut bpos = dbase + 12
-            let bracket: i64 = 0
-            while __byte_load(header, bpos) != 0 {
-                if __byte_load(header, bpos) == 91 {
-                    mut bracket = bpos + 1
-                }
-                if bracket != 0 {
-                    // Parse the first number (start offset)
-                    let num_ptr: i64 = __malloc(8)
-                    __mem_store(num_ptr, 0)
-                    let npos: i64 = 0
-                    mut npos = bracket
-                    while __byte_load(header, npos) >= 48 {
-                        if __byte_load(header, npos) <= 57 {
-                            let cur_num: i64 = __mem_load(num_ptr)
-                            __mem_store(num_ptr, cur_num * 10 + (__byte_load(header, npos) - 48))
-                        }
-                        mut npos = npos + 1
-                    }
-                    mut r = data_offset + __mem_load(num_ptr)
-                    return
-                }
-                mut bpos = bpos + 1
+        if dbase == 0 {
+            let dm: i64 = st_str_eq_at(header, search_start, doff_pat, 12)
+            if dm == 1 {
+                mut dbase = search_start
             }
         }
         mut search_start = search_start + 1
+    }
+    if dbase == 0 {
+        mut r = -1
+        return
+    }
+    let bpos: i64 = dbase + 12
+    let bracket: i64 = 0
+    while __byte_load(header, bpos) != 0 {
+        if bracket == 0 {
+            if __byte_load(header, bpos) == 91 {
+                mut bracket = bpos + 1
+            }
+        }
+        if bracket != 0 {
+            let num_ptr: i64 = __malloc(8)
+            __mem_store(num_ptr, 0)
+            let npos: i64 = bracket
+            let parsing: i64 = 1
+            while parsing == 1 {
+                let ch: i64 = __byte_load(header, npos)
+                if ch >= 48 {
+                    if ch <= 57 {
+                        let cur_num: i64 = __mem_load(num_ptr)
+                        __mem_store(num_ptr, cur_num * 10 + (ch - 48))
+                        mut npos = npos + 1
+                    }
+                    else {
+                        mut parsing = 0
+                    }
+                }
+                else {
+                    mut parsing = 0
+                }
+            }
+            mut r = data_offset + __mem_load(num_ptr)
+            return
+        }
+        mut bpos = bpos + 1
     }
     mut r = -1
 }
@@ -212,12 +198,14 @@ fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
 fn convert_bf16_to_f32(buf: i64, dst: i64, count: i64) {
     let i: i64 = 0
     while i < count {
-        let lo: i64 = __byte_load(buf + i * 2)
-        let hi: i64 = __byte_load(buf + i * 2 + 1)
-        __byte_store(dst + i * 4, 0, 0)
-        __byte_store(dst + i * 4, 1, 0)
-        __byte_store(dst + i * 4, 2, lo)
-        __byte_store(dst + i * 4, 3, hi)
+        let off: i64 = i * 2
+        let doff: i64 = i * 4
+        let lo: i64 = __byte_load(buf + off)
+        let hi: i64 = __byte_load(buf + off + 1)
+        __byte_store(dst + doff, 0, 0)
+        __byte_store(dst + doff, 1, 0)
+        __byte_store(dst + doff, 2, lo)
+        __byte_store(dst + doff, 3, hi)
         mut i = i + 1
     }
 }
