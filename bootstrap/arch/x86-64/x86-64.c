@@ -1376,7 +1376,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
                 if (si < 0) si = add_sym(ctx->code, ARCH_SYM_GLOBAL, str, 0, 8);
                 uint8_t buf[3];
-                int rex = REX | (REG_REX(dst) ? REX_R : 0);
+                int rex = REX_W | (REG_REX(dst) ? REX_R : 0) | REX;
                 buf[0] = rex;
                 buf[1] = 0x8D;  /* LEA */
                 buf[2] = _modrm(REG_CODE(dst), 0, 5);  /* RIP-relative */
@@ -1401,7 +1401,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     if (si < 0) si = add_sym(ctx->code, ARCH_SYM_FUNC, str, 0, 0);
                     /* LEA dst, [rip + 0] -- placeholder, resolved by relocation */
                     uint8_t buf[3];
-                    int rex = REX | (REG_REX(dst) ? REX_R : 0);
+                    int rex = REX_W | (REG_REX(dst) ? REX_R : 0) | REX;
                     buf[0] = rex;
                     buf[1] = 0x8D;  /* LEA */
                     buf[2] = _modrm(REG_CODE(dst), 0, 5);  /* RIP-relative */
@@ -1417,7 +1417,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             int sid = add_string(ctx, str);
             /* lea dst, [rip + 0] — placeholder, patched later */
             uint8_t buf[7];
-            int rex = REX | (REG_REX(dst) ? REX_R : 0);
+            int rex = REX_W | (REG_REX(dst) ? REX_R : 0) | REX;
             buf[0] = rex;
             buf[1] = 0x8D;  /* LEA */
             buf[2] = _modrm(REG_CODE(dst), 0, 5);  /* mod=0, rm=5 = RIP-relative */
@@ -2193,7 +2193,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
                 if (si < 0) si = add_sym(ctx->code, ARCH_SYM_GLOBAL, str, 0, 8);
                 uint8_t buf[3];
-                int rex = REX | (REG_REX(REG_R10) ? REX_R : 0);
+                int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
                 buf[0] = rex;
                 buf[1] = 0x8D;  /* LEA */
                 buf[2] = _modrm(REG_CODE(REG_R10), 0, 5);
@@ -2260,7 +2260,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
                 if (si < 0) si = add_sym(ctx->code, ARCH_SYM_GLOBAL, str, 0, 8);
                 uint8_t buf[3];
-                int rex = REX | (REG_REX(REG_R10) ? REX_R : 0);
+                int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
                 buf[0] = rex;
                 buf[1] = 0x8D;  /* LEA */
                 buf[2] = _modrm(REG_CODE(REG_R10), 0, 5);
