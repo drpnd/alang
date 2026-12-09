@@ -3959,9 +3959,15 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
         br_ops[2] = _op_label(end_label);
         _emit(c, IR_OPCODE_BR_COND, NULL, 3, br_ops);
 
-        /* Body block */
+        /* Body block - create a new scope for the loop body so that
+         * let-declarations inside the loop dont conflict with variables
+         * from outer scopes or previous loop iterations. */
         _fnb_add_block(c->fn, body_label);
+        scope_t *while_scope = _scope_new(c->scope);
+        c->scope = while_scope;
         if (w->block) _inner_block(c, w->block);
+        c->scope = while_scope->parent;
+        _scope_free(while_scope);
         br_op = _op_label(cond_label);
         _emit(c, IR_OPCODE_BR, NULL, 1, &br_op);
 
