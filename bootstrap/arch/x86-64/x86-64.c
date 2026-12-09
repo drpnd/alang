@@ -2534,6 +2534,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
          * MOVSS [addr], XMM0  — store 32-bit float */
         int addr_reg = operand_reg_scratch(&inst->operands[0], REG_R11);
         int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
+        emit_movq_r2xmm(&ctx->tb, REG_XMM0, val_reg);
+        emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
         emit_movss_store(&ctx->tb, REG_XMM0, addr_reg);
         return 0;
     }
