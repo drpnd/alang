@@ -110,6 +110,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
 
     alang_init()
     alang_load_model(mp)
+    alang_reset_kv()
 
     if g_embed_offset < 0 {
         __byte_store(b, 0, 70)  // F

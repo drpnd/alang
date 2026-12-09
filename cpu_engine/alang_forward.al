@@ -502,6 +502,7 @@ fn load_norm() {
 }
 
 fn alang_load_model(path: i64) {
+    let dbg_l: i64 = __malloc(16)
                 let st_info: i64 = __malloc(16)
     mut g_st_header = st_open(path, st_info)
     if g_st_header == 0 {
@@ -512,6 +513,14 @@ fn alang_load_model(path: i64) {
     load_ple_offset()
     load_embeddings()
     load_ple_proj()
+    __byte_store(dbg_l, 0, 80)  // P
+    __byte_store(dbg_l, 1, 80)  // P
+    __byte_store(dbg_l, 2, 58)  // :
+    __byte_store(dbg_l, 3, 0)
+    print_str(dbg_l)
+    print_f32(__mem_load_f32(g_ple_proj))
+    __byte_store(dbg_l, 0, 32)
+    print_str(dbg_l)
     load_ple_norm()
     load_norm()
 }
@@ -620,8 +629,50 @@ fn forward_ple(token_id: i64) {
     }
 
     // ple_ctx = (x @ ple_proj^T) * scale
+    let dbg_ma: i64 = __malloc(16)
+    __byte_store(dbg_ma, 0, 88)  // X
+    __byte_store(dbg_ma, 1, 58)  // :
+    __byte_store(dbg_ma, 2, 0)
+    print_str(dbg_ma)
+    print_f32(__mem_load_f32(g_x))
+    __byte_store(dbg_ma, 0, 32)
+    print_str(dbg_ma)
+    __byte_store(dbg_ma, 0, 87)  // W
+    print_str(dbg_ma)
+    print_f32(__mem_load_f32(g_ple_proj))
+    __byte_store(dbg_ma, 0, 32)
+    print_str(dbg_ma)
+    __byte_store(dbg_ma, 0, 72)  // H
+    print_str(dbg_ma)
+    print_int(h)
+    __byte_store(dbg_ma, 0, 32)
+    print_str(dbg_ma)
+    __byte_store(dbg_ma, 0, 76)  // L
+    print_str(dbg_ma)
+    print_int(nl)
+    __byte_store(dbg_ma, 0, 32)
+    print_str(dbg_ma)
+    __byte_store(dbg_ma, 0, 68)  // D
+    print_str(dbg_ma)
+    print_int(pd)
+    __byte_store(dbg_ma, 0, 32)
+    print_str(dbg_ma)
     matmul_transpose_b(g_x, g_ple_proj, g_ple_ctx, 1, h, nl * pd)
     mut g_dbg_ple_ctx = __mem_load_f32(g_ple_ctx)
+    let dbg_pc: i64 = __malloc(16)
+    __byte_store(dbg_pc, 0, 67)  // C
+    __byte_store(dbg_pc, 1, 58)  // :
+    __byte_store(dbg_pc, 2, 0)
+    print_str(dbg_pc)
+    print_f32(__mem_load_f32(g_ple_ctx))
+    __byte_store(dbg_pc, 0, 32)
+    print_str(dbg_pc)
+    print_f32(__mem_load_f32(g_ple_ctx + 4))
+    __byte_store(dbg_pc, 0, 32)
+    print_str(dbg_pc)
+    print_f32(__mem_load_f32(g_ple_ctx + 8))
+    __byte_store(dbg_pc, 0, 32)
+    print_str(dbg_pc)
     scale_ple_ctx(nl * pd)
 
     // rmsnorm ple_ctx per layer
@@ -839,6 +890,16 @@ fn compute_attn_scores(layer_idx: i64, pos: i64) {
     let kv_len: i64 = pos + 1
     let hd_f: f32 = hd
     let scale: f32 = 1.0 / alang_sqrt(hd_f)
+    if layer_idx == 0 {
+        let dbg_s: i64 = __malloc(16)
+        __byte_store(dbg_s, 0, 65)  // A
+        __byte_store(dbg_s, 1, 58)  // :
+        __byte_store(dbg_s, 2, 0)
+        print_str(dbg_s)
+        print_int(kv_len)
+        __byte_store(dbg_s, 0, 32)
+        print_str(dbg_s)
+    }
     let is_full: i64 = is_full_attention(layer_idx)
     let sw_size: i64 = g_max_pos
     let hh5: i64 = 0
@@ -1048,6 +1109,14 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
         return
     }
     load_embedding(token_id)
+    let dbg_e: i64 = __malloc(16)
+    __byte_store(dbg_e, 0, 69)  // E
+    __byte_store(dbg_e, 1, 58)  // :
+    __byte_store(dbg_e, 2, 0)
+    print_str(dbg_e)
+    print_f32(__mem_load_f32(g_x))
+    __byte_store(dbg_e, 0, 32)
+    print_str(dbg_e)
     forward_ple(token_id)
     let li: i64 = 0
     while li < nl {

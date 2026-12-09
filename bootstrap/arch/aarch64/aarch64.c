@@ -1284,20 +1284,18 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
                 if (si < 0) si = add_sym(ctx->code, ARCH_SYM_GLOBAL, str, 0, 8);
                 /* ADRP Xdst, #0 — page address (patched by linker) */
+                int adrp_dst = (dst < 0 || dst == 31) ? 28 : dst;
                 size_t adrp_off = ctx->tb.size;
-                uint32_t adrp = (1U << 31) | (1U << 28) | (dst & 31);
+                uint32_t adrp = (1U << 31) | (1U << 28) | (adrp_dst & 31);
                 emit32(&ctx->tb, adrp);
                 add_rel(ctx->code, ARCH_REL_AARCH64_PAGE21, adrp_off, si);
-                /* ADD Xdst, Xdst, #0 — page offset (patched by linker).
-                 * Without this, Xdst only has the page address, not the
-                 * full symbol address. Needed when copy propagation is
-                 * disabled for string immediates. */
+                /* ADD Xdst, Xdst, #0 — page offset (patched by linker) */
                 size_t add_off = ctx->tb.size;
                 uint32_t add_insn = (1U << 31) | (0x11U << 24) |
-                                    ((dst & 31) << 5) | (dst & 31);
+                                    ((adrp_dst & 31) << 5) | (adrp_dst & 31);
                 emit32(&ctx->tb, add_insn);
-                add_rel(ctx->code, ARCH_REL_AARCH64_LDST64_OFF12, add_off, si);
-                if (rspill) spill_store(dst, rspill);
+                add_rel(ctx->code, ARCH_REL_AARCH64_PAGEOFF12, add_off, si);
+                if (rspill) spill_store(adrp_dst, rspill);
                 return 0;
             }
             /* Check if this is a function reference (for forward references) */
@@ -2606,15 +2604,16 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 }
                 if (si < 0) si = add_sym(ctx->code, ARCH_SYM_GLOBAL, str, 0, 8);
                 /* ADRP X16, #0 + LDR Xd, [X16, #0] */
+                int load_dst = (dst < 0 || dst == 31) ? 28 : dst;
                 size_t adrp_off = ctx->tb.size;
                 uint32_t adrp = (1U << 31) | (1U << 28) | (16 & 31);
                 emit32(&ctx->tb, adrp);
                 add_rel(ctx->code, ARCH_REL_AARCH64_PAGE21, adrp_off, si);
                 size_t ldr_off = ctx->tb.size;
-                uint32_t ldr = (0xF9U << 24) | (1U << 22) | ((16 & 31) << 5) | (dst & 31);
+                uint32_t ldr = (0xF9U << 24) | (1U << 22) | ((16 & 31) << 5) | (load_dst & 31);
                 emit32(&ctx->tb, ldr);
                 add_rel(ctx->code, ARCH_REL_AARCH64_LDST64_OFF12, ldr_off, si);
-                if (rspill) spill_store(dst, rspill);
+                if (rspill) spill_store(load_dst, rspill);
                 return 0;
             } else {
                 int sid = add_string(ctx, str);
