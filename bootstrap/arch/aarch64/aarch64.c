@@ -2841,6 +2841,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
          * Encoding: 00111000 01 011010 1 Rm Rn Rt (register offset, size=00)
          * = 0x38606800 | (Rm << 16) | (Rn << 5) | Rt
          * If base is a string immediate, emit ADR to X16 first. */
+        int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         int base_reg;
         if (inst->operands[0].type == IR_OPERAND_IMM &&
             inst->operands[0].u.imm.type == IR_IMM_STR) {
@@ -2854,7 +2855,6 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         } else {
             base_reg = operand_reg(&inst->operands[0]);
         }
-        int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
         /* LDRB Wt, [Xbase, Xidx] */
         uint32_t insn = 0x38606800U | ((idx_reg & 31) << 16) | ((base_reg & 31) << 5) | (dst & 31);
         { int __rc = emit32(&ctx->tb, insn); if (rspill) spill_store(dst, rspill); return __rc; }
@@ -2864,7 +2864,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         /* STRB Wt, [Xbase, Xidx] — store byte at base+idx
          * Encoding: 00111000 00 011010 1 Rm Rn Rt (register offset, size=00)
          * = 0x38206800 | (Rm << 16) | (Rn << 5) | Rt
-         * If base is a string immediate, emit ADR to X16 first. */
+         * IMPORTANT: Load idx and val FIRST, then base, to avoid
+         * clobbering base_reg with scratch registers X17/X18. */
+        int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[2], 18);
         int base_reg;
         if (inst->operands[0].type == IR_OPERAND_IMM &&
             inst->operands[0].u.imm.type == IR_IMM_STR) {
@@ -2878,8 +2881,6 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         } else {
             base_reg = operand_reg(&inst->operands[0]);
         }
-        int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
-        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[2], 18);
         /* STRB Wval, [Xbase, Xidx] */
         uint32_t insn = 0x38206800U | ((idx_reg & 31) << 16) | ((base_reg & 31) << 5) | (val_reg & 31);
         { int __rc = emit32(&ctx->tb, insn); if (rspill) spill_store(dst, rspill); return __rc; }
