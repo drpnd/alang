@@ -245,7 +245,7 @@ static int emit_add_reg(textbuf_t *tb, int rd, int rn, int rm, int sf);
  *   [FP-80-RS-8...]  = spill slots (g_spill_off, below runtime scratch)
  * RS must be large enough for the deepest runtime stack:
  *   caller-save(160) + STR_EQ(64) = 224, round up to 256. */
-#define RUNTIME_SCRATCH 1024
+#define RUNTIME_SCRATCH 2048
 /* Maximum runtime stack depth below SP (for overlap checking):
  * caller-save(160) + STR_EQ(64) = 224 */
 #define MAX_RUNTIME_DEPTH 224
