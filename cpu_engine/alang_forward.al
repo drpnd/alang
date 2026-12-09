@@ -583,11 +583,10 @@ fn scale_ple_ctx(count: i64) {
     while i < count {
         let val: f32 = __mem_load_f32(g_ple_ctx + i * 4)
         let scaled: f32 = val * g_ple_proj_scale
-        let bf16_result: f32 = __trunc_bf16(scaled)
         if i == 0 {
-            mut g_dbg_ple_ctx = bf16_result
+            mut g_dbg_ple_ctx = scaled
         }
-        __mem_store_f32(g_ple_ctx + i * 4, bf16_result)
+        __mem_store_f32(g_ple_ctx + i * 4, scaled)
         mut i = i + 1
     }
 }
@@ -616,7 +615,7 @@ fn forward_ple(token_id: i64) {
         let i: i64 = ple_i
         let val: f32 = __mem_load_bf16(buf + i * 2)
         let scaled_tok: f32 = val * g_ple_embed_scale
-        __mem_store_f32(g_ple_tok + i * 4, __trunc_bf16(scaled_tok))
+        __mem_store_f32(g_ple_tok + i * 4, scaled_tok)
         mut ple_i = ple_i + 1
     }
 
@@ -640,7 +639,7 @@ fn forward_ple(token_id: i64) {
         let ctx: f32 = __mem_load_f32(g_ple_ctx + i3_val * 4)
         let tok: f32 = __mem_load_f32(g_ple_tok + i3_val * 4)
         let ple_in_val: f32 = (ctx + tok) * g_ple_input_scale
-        __mem_store_f32(g_ple_input + i3_val * 4, __trunc_bf16(ple_in_val))
+        __mem_store_f32(g_ple_input + i3_val * 4, ple_in_val)
         mut i3 = i3 + 1
     }
 }
@@ -668,6 +667,21 @@ fn add_residual_normed() {
         __mem_store_f32(g_x + d * 4, rv + nv)
         mut d = d + 1
     }
+}
+
+// === Add residual + sublayer output to x, then apply post-norm ===
+// Correct Gemma-2/3/4 post-norm: x = rmsnorm(residual + sublayer_out, post_norm_w)
+fn add_residual_and_postnorm(out_ptr: i64, norm_w: i64) {
+    let h: i64 = g_hidden
+    let d: i64 = 0
+    while d < h {
+        let d_val: i64 = d
+        let rv: f32 = __mem_load_f32(g_residual + d * 4)
+        let ov: f32 = __mem_load_f32(out_ptr + d * 4)
+        __mem_store_f32(g_x + d * 4, rv + ov)
+        mut d = d + 1
+    }
+    rmsnorm(g_x, norm_w, g_x, h, g_rms_eps)
 }
 
 // === Attention for one layer ===
@@ -714,15 +728,13 @@ fn compute_qkv(layer_idx: i64, pos: i64) {
 
 fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
     if is_kv_shared(layer_idx) == 1 {
-        // KV-shared: K/V already have RoPE and V-norm from source layer
         return
     }
-                let nh: i64 = g_num_heads
-                let nkv: i64 = g_num_kv_heads
-                let hd: i64 = get_head_dim(layer_idx)
-                let eps: f32 = g_rms_eps
-                let is_full: i64 = is_full_attention(layer_idx)
-                let rt: f32 = 10000.0
+    let nh: i64 = g_num_heads
+    let nkv: i64 = g_num_kv_heads
+    let hd: i64 = get_head_dim(layer_idx)
+    let is_full: i64 = is_full_attention(layer_idx)
+    let rt: f32 = 10000.0
     let pr: f32 = 1.0
     if is_full == 1 {
         mut rt = 1000000.0
@@ -736,22 +748,11 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
     while hh3 < nkv {
         let hh3_val: i64 = hh3
         let base: i64 = g_v_buf + hh3 * hd * 4
-        let ms: f32 = 0.0
-        let di: i64 = 0
-    while di < hd {
-        let di_val: i64 = di
-            let v1: f32 = __mem_load_f32(base + di * 4)
-            mut ms = ms + v1 * v1
-            mut di = di + 1
-        }
-        let ms_final: f32 = ms
-        let ms_avg: f32 = ms_final / hd
-        let scale: f32 = 1.0 / alang_sqrt(ms_avg + eps)
         let di2: i64 = 0
     while di2 < hd {
         let di2_val: i64 = di2
             let v2: f32 = __mem_load_f32(base + di2 * 4)
-            __mem_store_f32(base + di2 * 4, v2 * scale)
+            __mem_store_f32(base + di2 * 4, v2)
             mut di2 = di2 + 1
         }
         mut hh3 = hh3 + 1
@@ -833,26 +834,32 @@ fn gqa_expand(layer_idx: i64, pos: i64) {
 }
 
 fn compute_attn_scores(layer_idx: i64, pos: i64) {
-                let nh: i64 = g_num_heads
-                let hd: i64 = get_head_dim(layer_idx)
-                let kv_len: i64 = pos + 1
+    let nh: i64 = g_num_heads
+    let hd: i64 = get_head_dim(layer_idx)
+    let kv_len: i64 = pos + 1
+    let hd_f: f32 = hd
+    let scale: f32 = 1.0 / alang_sqrt(hd_f)
+    let is_full: i64 = is_full_attention(layer_idx)
+    let sw_size: i64 = g_max_pos
     let hh5: i64 = 0
     while hh5 < nh {
         let hh5_val: i64 = hh5
         let p4: i64 = 0
-    while p4 < kv_len {
-        let p4_val: i64 = p4
+        while p4 < kv_len {
+            let p4_val: i64 = p4
             let score_off: i64 = hh5 * kv_len * 4 + p4 * 4
             __mem_store_f32(g_scores + score_off, 0.0)
             let di4: i64 = 0
-    while di4 < hd {
-        let di4_val: i64 = di4
+            while di4 < hd {
+                let di4_val: i64 = di4
                 let q_val: f32 = __mem_load_f32(g_q_buf + hh5 * hd * 4 + di4 * 4)
                 let k_val: f32 = __mem_load_f32(g_k_exp + (p4 * nh + hh5) * hd * 4 + di4 * 4)
                 let prev_s: f32 = __mem_load_f32(g_scores + score_off)
                 __mem_store_f32(g_scores + score_off, prev_s + q_val * k_val)
                 mut di4 = di4 + 1
             }
+            let raw_score: f32 = __mem_load_f32(g_scores + score_off)
+            __mem_store_f32(g_scores + score_off, raw_score * scale)
             mut p4 = p4 + 1
         }
         softmax(g_scores + hh5 * kv_len * 4, kv_len)
@@ -888,8 +895,7 @@ fn compute_attn_output(layer_idx: i64, pos: i64) {
         mut hh6 = hh6 + 1
     }
     matmul_transpose_b(g_attn_out, g_w_o_proj, g_o_out, 1, nh * hd, h)
-    rmsnorm(g_o_out, g_w_post_attn_ln, g_normed, h, eps)
-    add_residual_normed()
+    add_residual_and_postnorm(g_o_out, g_w_post_attn_ln)
 }
 
 fn forward_attention(layer_idx: i64, pos: i64) {
@@ -919,8 +925,7 @@ fn forward_mlp() {
         mut i = i + 1
     }
     matmul_transpose_b(g_mlp_inter, g_w_down, g_mlp_out, 1, inter, h)
-    rmsnorm(g_mlp_out, g_w_post_ff_ln, g_normed, h, g_rms_eps)
-    add_residual_normed()
+    add_residual_and_postnorm(g_mlp_out, g_w_post_ff_ln)
 }
 
 // === PLE layer ===
@@ -941,8 +946,7 @@ fn forward_ple_layer(layer_idx: i64) {
         mut i2 = i2 + 1
     }
     matmul_transpose_b(g_ple_g, g_w_ple_proj_layer, g_ple_proj_out, 1, pd, h)
-    rmsnorm(g_ple_proj_out, g_w_post_ple_ln, g_normed, h, g_rms_eps)
-    add_residual_normed()
+    add_residual_and_postnorm(g_ple_proj_out, g_w_post_ple_ln)
     let d2: i64 = 0
     while d2 < h {
         let d: i64 = d2
@@ -971,7 +975,7 @@ fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
         let i_val: i64 = i
         let val: f32 = __mem_load_bf16(buf + i * 2)
         let scaled: f32 = val * scale
-        __mem_store_f32(dst + i * 4, __trunc_bf16(scaled))
+        __mem_store_f32(dst + i * 4, scaled)
         mut i = i + 1
     }
 }
@@ -997,33 +1001,24 @@ fn load_embedding(token_id: i64) {
 }
 
 fn compute_logits() {
-                let h: i64 = g_hidden
-                let vs: i64 = g_vocab_size
-                let lm_row: i64 = __malloc(h * 4)
+    let h: i64 = g_hidden
+    let vs: i64 = g_vocab_size
+    let lm_row: i64 = __malloc(h * 4)
     let vi: i64 = 0
     while vi < vs {
         let vi_val: i64 = vi
         st_load_bf16_row(g_st_fp, g_lm_head_offset, vi, h, lm_row)
-        let lt: i64 = 0
-    while lt < h {
-        let lt_val: i64 = lt
-            let raw_val: f32 = __mem_load_f32(lm_row + lt * 4)
-            let scaled1: f32 = __trunc_bf16(raw_val * g_embed_scale)
-            let unscaled: f32 = __trunc_bf16(scaled1 / g_embed_scale)
-            __mem_store_f32(lm_row + lt * 4, unscaled)
-            mut lt = lt + 1
-        }
         __mem_store_f32(g_logits + vi * 4, 0.0)
         let di: i64 = 0
-    while di < h {
-        let di_val: i64 = di
-            let nval_raw: f32 = __mem_load_f32(g_normed + di * 4)
-            let nval: f32 = __trunc_bf16(nval_raw)
+        while di < h {
+            let di_val: i64 = di
+            let nval: f32 = __mem_load_f32(g_normed + di * 4)
             let lval: f32 = __mem_load_f32(lm_row + di * 4)
             let prev_l: f32 = __mem_load_f32(g_logits + vi * 4)
             __mem_store_f32(g_logits + vi * 4, prev_l + nval * lval)
             mut di = di + 1
         }
+        // No scaling - lm_head uses tied embeddings without scale
         mut vi = vi + 1
     }
 }

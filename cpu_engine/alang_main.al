@@ -36,6 +36,11 @@ fn print_int(n: i64) {
     let w: i64 = sys_write(1, buf + i, 30 - i)
 }
 
+fn print_f32(val: f32) {
+    let scaled: i64 = val * 1000
+    print_int(scaled)
+}
+
 fn print_nl() {
     let nl: i64 = __malloc(2)
     __byte_store(nl, 0, 10)
@@ -131,6 +136,20 @@ fn main(argc: i32, argv: i64) (r: i32) {
     let gi: i64 = 0
     while gi < n_gen {
         let next_tok: i64 = alang_forward(tok, pos)
+        // Debug: print first hidden state value and logit[0]
+        let dbg: i64 = __malloc(16)
+        __byte_store(dbg, 0, 72)  // H
+        __byte_store(dbg, 1, 58)  // :
+        __byte_store(dbg, 2, 0)
+        print_str(dbg)
+        print_int(g_dbg_embed)
+        __byte_store(dbg, 0, 32)  // space
+        print_str(dbg)
+        __byte_store(dbg, 0, 80)  // P
+        __byte_store(dbg, 1, 58)  // :
+        print_str(dbg)
+        print_f32(g_dbg_ple_ctx)
+        print_str(dbg)
         print_tok(next_tok)
         mut tok = next_tok
         mut pos = pos + 1
