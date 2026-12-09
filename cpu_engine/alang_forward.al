@@ -103,6 +103,7 @@ let g_ple_g: i64 = 0
 let g_ple_proj_out: i64 = 0
 let g_pad: i64 = 0
 let g_logits: i64 = 0
+let g_ms_accum: f32 = 0.0
 let g_scores: i64 = 0
 let g_k_all: i64 = 0
 let g_v_all: i64 = 0
@@ -698,42 +699,82 @@ fn add_residual_and_postnorm(out_ptr: i64, norm_w: i64) {
     rmsnorm(g_x, norm_w, g_x, h, g_rms_eps)
 }
 
-// === Attention for one layer ===
-fn compute_qkv(layer_idx: i64, pos: i64) {
+// === Helper: input norm + residual save (minimal SSA pressure) ===
+fn input_norm_and_save() {
     save_residual()
-    rmsnorm(g_x, g_w_input_ln, g_normed, g_hidden, g_rms_eps)
+    let h: i64 = g_hidden
+    mut g_ms_accum = 0.0
+    let i: i64 = 0
+    while i < h {
+        let v1: f32 = __mem_load_f32(g_x + i * 4)
+        mut g_ms_accum = g_ms_accum + v1 * v1
+        mut i = i + 1
+    }
+    // Minimal diagnostic
+    print_f32(g_ms_accum)
+    print_byte(32)
+    let avg: f32 = g_ms_accum / h
+    let scale: f32 = 1.0 / __sqrtf(avg + 0.000001)
+    mut i = 0
+    while i < h {
+        let v2: f32 = __mem_load_f32(g_x + i * 4)
+        let w: f32 = __mem_load_f32(g_w_input_ln + i * 4)
+        __mem_store_f32(g_normed + i * 4, v2 * scale * w)
+        mut i = i + 1
+    }
+}
 
-    matmul_transpose_b(g_normed, g_w_q_proj, g_q_buf, 1, h, nh * hd)
-
+// === Q norm helper ===
+fn norm_q_heads(nh: i64, hd: i64) {
     let hh: i64 = 0
     while hh < nh {
         let hh_val: i64 = hh
-        rmsnorm(g_q_buf + hh * hd * 4, g_w_q_norm, g_q_buf + hh * hd * 4, hd, eps)
+        rmsnorm(g_q_buf + hh * hd * 4, g_w_q_norm, g_q_buf + hh * hd * 4, hd, g_rms_eps)
         mut hh = hh + 1
     }
+}
+
+// === K norm helper ===
+fn norm_k_heads(nkv: i64, hd: i64) {
+    let hh2: i64 = 0
+    while hh2 < nkv {
+        let hh2_val: i64 = hh2
+        rmsnorm(g_k_buf + hh2 * hd * 4, g_w_k_norm, g_k_buf + hh2 * hd * 4, hd, g_rms_eps)
+        mut hh2 = hh2 + 1
+    }
+}
+
+// === KV-shared copy helper ===
+fn copy_kv_from_cache(layer_idx: i64, pos: i64, nkv: i64) {
+    let src_layer: i64 = get_kv_source_layer(layer_idx)
+    let src_hd: i64 = get_head_dim(src_layer)
+    let kv_elem: i64 = nkv * src_hd
+    let cache_stride: i64 = nkv * g_max_head_dim * 4
+    let cache_off: i64 = src_layer * g_max_pos * cache_stride + pos * cache_stride
+    let ci: i64 = 0
+    while ci < kv_elem {
+        let ci_val: i64 = ci
+        __mem_store_f32(g_k_buf + ci_val * 4, __mem_load_f32(g_kv_k + cache_off + ci_val * 4))
+        __mem_store_f32(g_v_buf + ci_val * 4, __mem_load_f32(g_kv_v + cache_off + ci_val * 4))
+        mut ci = ci + 1
+    }
+}
+
+// === Attention for one layer ===
+fn compute_qkv(layer_idx: i64, pos: i64) {
+    let h: i64 = g_hidden
+    let nh: i64 = g_num_heads
+    let nkv: i64 = g_num_kv_heads
+    let hd: i64 = get_head_dim(layer_idx)
+    input_norm_and_save()
+    matmul_transpose_b(g_normed, g_w_q_proj, g_q_buf, 1, h, nh * hd)
+    norm_q_heads(nh, hd)
     if is_kv_shared(layer_idx) == 0 {
         matmul_transpose_b(g_normed, g_w_k_proj, g_k_buf, 1, h, nkv * hd)
         matmul_transpose_b(g_normed, g_w_v_proj, g_v_buf, 1, h, nkv * hd)
-        let hh2: i64 = 0
-    while hh2 < nkv {
-        let hh2_val: i64 = hh2
-            rmsnorm(g_k_buf + hh2 * hd * 4, g_w_k_norm, g_k_buf + hh2 * hd * 4, hd, eps)
-            mut hh2 = hh2 + 1
-        }
+        norm_k_heads(nkv, hd)
     } else {
-        // KV-shared layer: copy K/V from source layer's cache
-        let src_layer: i64 = get_kv_source_layer(layer_idx)
-        let src_hd: i64 = get_head_dim(src_layer)
-        let kv_elem: i64 = nkv * src_hd
-        let cache_stride: i64 = nkv * g_max_head_dim * 4
-        let cache_off: i64 = src_layer * g_max_pos * cache_stride + pos * cache_stride
-        let ci: i64 = 0
-        while ci < kv_elem {
-            let ci_val: i64 = ci
-            __mem_store_f32(g_k_buf + ci_val * 4, __mem_load_f32(g_kv_k + cache_off + ci_val * 4))
-            __mem_store_f32(g_v_buf + ci_val * 4, __mem_load_f32(g_kv_v + cache_off + ci_val * 4))
-            mut ci = ci + 1
-        }
+        copy_kv_from_cache(layer_idx, pos, nkv)
     }
 }
 
