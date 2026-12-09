@@ -546,6 +546,29 @@ emit_mov_imm(textbuf_t *tb, x86_64_reg_t reg, int64_t val)
     return tb_emit(tb, out, pos);
 }
 
+/* Emit XOR reg, imm64: REX.W 0x81 /6 imm32 (if fits) or REX.W 0x81 /6 imm32 */
+/* For 64-bit XOR with large immediate, use MOV + XOR */
+static int
+emit_xor_imm(textbuf_t *tb, x86_64_reg_t reg, int64_t val)
+{
+    if (val >= INT32_MIN && val <= INT32_MAX) {
+        /* XOR r/m64, imm32: REX.W 0x81 /6 imm32 (sign-extended) */
+        uint8_t buf[8];
+        int pos = 0;
+        int rex = REX_W | (REG_REX(reg) ? REX_B : 0) | REX;
+        buf[pos++] = rex;
+        buf[pos++] = 0x81;
+        buf[pos++] = _modrm(6, 3, REG_CODE(reg));
+        int32_t imm32 = (int32_t)val;
+        memcpy(buf + pos, &imm32, 4); pos += 4;
+        return tb_emit(tb, buf, pos);
+    } else {
+        /* For large 64-bit immediates: MOV R10, imm64; XOR reg, R10 */
+        emit_mov_imm(tb, REG_R10, val);
+        return emit_rr(tb, 0x31, REG_R10, reg, 1);  /* XOR reg, R10 */
+    }
+}
+
 /*
  * Emit mov reg, reg (0x89 /r)
  */
@@ -1593,41 +1616,133 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             return ret;
         }
 
-    case IR_OPCODE_CMP_EQ:
+    case IR_OPCODE_CMP_EQ: {
+        int is_float_cmp = inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
+            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1])) ||
+            (inst->operands[0].type == IR_OPERAND_IMM &&
+             (inst->operands[0].u.imm.type == IR_IMM_F32 || inst->operands[0].u.imm.type == IR_IMM_F64)) ||
+            (inst->operands[1].type == IR_OPERAND_IMM &&
+             (inst->operands[1].u.imm.type == IR_IMM_F32 || inst->operands[1].u.imm.type == IR_IMM_F64));
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        emit_cmp_rr(&ctx->tb, src0, src1);
-        emit_setcc_movzx(&ctx->tb, 0x04, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* sete */
+        if (is_float_cmp) {
+            /* Float comparison: XOR sign bit, use unsigned comparison.
+             * This correctly handles negative IEEE 754 doubles. */
+            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
+            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x04, dst);  /* sete */
+        } else {
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x04, dst);  /* sete */
+        }
+        if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;
+    }
 
-    case IR_OPCODE_CMP_NE:
+    case IR_OPCODE_CMP_NE: {
+        int is_float_cmp = inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
+            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1])) ||
+            (inst->operands[0].type == IR_OPERAND_IMM &&
+             (inst->operands[0].u.imm.type == IR_IMM_F32 || inst->operands[0].u.imm.type == IR_IMM_F64)) ||
+            (inst->operands[1].type == IR_OPERAND_IMM &&
+             (inst->operands[1].u.imm.type == IR_IMM_F32 || inst->operands[1].u.imm.type == IR_IMM_F64));
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        emit_cmp_rr(&ctx->tb, src0, src1);
-        emit_setcc_movzx(&ctx->tb, 0x05, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setne */
+        if (is_float_cmp) {
+            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
+            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x05, dst);  /* setne */
+        } else {
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x05, dst);  /* setne */
+        }
+        if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;
+    }
 
-    case IR_OPCODE_CMP_LT:
+    case IR_OPCODE_CMP_LT: {
+        int is_float_cmp = inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
+            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1])) ||
+            (inst->operands[0].type == IR_OPERAND_IMM &&
+             (inst->operands[0].u.imm.type == IR_IMM_F32 || inst->operands[0].u.imm.type == IR_IMM_F64)) ||
+            (inst->operands[1].type == IR_OPERAND_IMM &&
+             (inst->operands[1].u.imm.type == IR_IMM_F32 || inst->operands[1].u.imm.type == IR_IMM_F64));
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        emit_cmp_rr(&ctx->tb, src0, src1);
-        emit_setcc_movzx(&ctx->tb, 0x0C, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setl */
+        if (is_float_cmp) {
+            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
+            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x02, dst);  /* setb (unsigned below) */
+        } else {
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x0C, dst);  /* setl (signed less) */
+        }
+        if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;
+    }
 
-    case IR_OPCODE_CMP_LE:
+    case IR_OPCODE_CMP_LE: {
+        int is_float_cmp = inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
+            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1])) ||
+            (inst->operands[0].type == IR_OPERAND_IMM &&
+             (inst->operands[0].u.imm.type == IR_IMM_F32 || inst->operands[0].u.imm.type == IR_IMM_F64)) ||
+            (inst->operands[1].type == IR_OPERAND_IMM &&
+             (inst->operands[1].u.imm.type == IR_IMM_F32 || inst->operands[1].u.imm.type == IR_IMM_F64));
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        emit_cmp_rr(&ctx->tb, src0, src1);
-        emit_setcc_movzx(&ctx->tb, 0x0E, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setle */
+        if (is_float_cmp) {
+            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
+            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x06, dst);  /* setbe (unsigned below or equal) */
+        } else {
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x0E, dst);  /* setle (signed less or equal) */
+        }
+        if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;
+    }
 
-    case IR_OPCODE_CMP_GT:
+    case IR_OPCODE_CMP_GT: {
+        int is_float_cmp = inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
+            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1])) ||
+            (inst->operands[0].type == IR_OPERAND_IMM &&
+             (inst->operands[0].u.imm.type == IR_IMM_F32 || inst->operands[0].u.imm.type == IR_IMM_F64)) ||
+            (inst->operands[1].type == IR_OPERAND_IMM &&
+             (inst->operands[1].u.imm.type == IR_IMM_F32 || inst->operands[1].u.imm.type == IR_IMM_F64));
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        emit_cmp_rr(&ctx->tb, src0, src1);
-        emit_setcc_movzx(&ctx->tb, 0x0F, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setg */
+        if (is_float_cmp) {
+            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
+            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x07, dst);  /* seta (unsigned above) */
+        } else {
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x0F, dst);  /* setg (signed greater) */
+        }
+        if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;
+    }
 
-    case IR_OPCODE_CMP_GE:
+    case IR_OPCODE_CMP_GE: {
+        int is_float_cmp = inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
+            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1])) ||
+            (inst->operands[0].type == IR_OPERAND_IMM &&
+             (inst->operands[0].u.imm.type == IR_IMM_F32 || inst->operands[0].u.imm.type == IR_IMM_F64)) ||
+            (inst->operands[1].type == IR_OPERAND_IMM &&
+             (inst->operands[1].u.imm.type == IR_IMM_F32 || inst->operands[1].u.imm.type == IR_IMM_F64));
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        emit_cmp_rr(&ctx->tb, src0, src1);
-        emit_setcc_movzx(&ctx->tb, 0x0D, dst); if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;  /* setge */
+        if (is_float_cmp) {
+            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
+            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x03, dst);  /* setae (unsigned above or equal) */
+        } else {
+            emit_cmp_rr(&ctx->tb, src0, src1);
+            emit_setcc_movzx(&ctx->tb, 0x0D, dst);  /* setge (signed greater or equal) */
+        }
+        if (rspill) spill_store(&ctx->tb, dst, rspill); return 0;
+    }
 
     case IR_OPCODE_BR: {
         /* jmp label — emit placeholder, save patch */
