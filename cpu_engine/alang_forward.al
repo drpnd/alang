@@ -560,13 +560,44 @@ fn load_norm() {
 fn alang_load_model(path: i64) {
                 let st_info: i64 = __malloc(16)
     mut g_st_header = st_open(path, st_info)
+    // Debug: print header pointer
+    let dbg_b: i64 = __malloc(16)
+    __byte_store(dbg_b, 0, 72)  // H
+    __byte_store(dbg_b, 1, 58)  // :
+    __byte_store(dbg_b, 2, 0)
+    print_str(dbg_b)
+    print_int(g_st_header)
+    print_nl()
     if g_st_header == 0 {
         return
     }
     mut g_st_data_offset = __mem_load(st_info)
     mut g_st_fp = __mem_load(st_info + 8)
+    // Debug: print data_offset and fp
+    __byte_store(dbg_b, 0, 68)  // D
+    __byte_store(dbg_b, 1, 58)  // :
+    __byte_store(dbg_b, 2, 0)
+    print_str(dbg_b)
+    print_int(g_st_data_offset)
+    print_byte(32)
+    print_int(g_st_fp)
+    print_nl()
     load_ple_offset()
+    __byte_store(dbg_b, 0, 80)  // P
+    __byte_store(dbg_b, 1, 76)  // L
+    __byte_store(dbg_b, 2, 58)  // :
+    __byte_store(dbg_b, 3, 0)
+    print_str(dbg_b)
+    print_int(g_ple_offset)
+    print_nl()
     load_embeddings()
+    __byte_store(dbg_b, 0, 69)  // E
+    __byte_store(dbg_b, 1, 77)  // M
+    __byte_store(dbg_b, 2, 58)  // :
+    __byte_store(dbg_b, 3, 0)
+    print_str(dbg_b)
+    print_int(g_embed_offset)
+    print_nl()
     load_ple_proj()
     load_ple_norm()
     load_norm()
