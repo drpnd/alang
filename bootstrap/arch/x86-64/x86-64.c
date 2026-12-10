@@ -2275,17 +2275,28 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     case IR_OPCODE_STORE: {
         /* mov [addr], val — 0x89 /r (reg=val, r/m=addr)
          * operands[0] = address, operands[1] = value
-         * IMPORTANT: Load val FIRST, then addr, to avoid R10 conflicts.
-         * If addr is a global, it uses LEA R10. If val is spilled,
-         * operand_reg loads into R10, overwriting addr. */
-        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        /* If val is spilled and loaded into R10, move to R11 to avoid
-         * conflict with LEA R10 for global address. */
-        if (val_reg == REG_R10) {
-            emit_mov_rr(&ctx->tb, REG_R11, val_reg);
-            val_reg = REG_R11;
+         * Save BOTH operands to temp slots to prevent clobbering. */
+        int addr_off = ctx->temp_spill_off + 112;
+        int val_off = ctx->temp_spill_off + 120;
+        /* Save val using R10 as scratch */
+        {
+            int ok;
+            int64_t val_imm = operand_imm(&inst->operands[1], &ok);
+            if (ok) {
+                emit_mov_imm(&ctx->tb, REG_R10, val_imm);
+            } else {
+                int vr = operand_reg_scratch(&inst->operands[1], REG_R10);
+                if (vr != REG_R10) {
+                    emit_mov_rr(&ctx->tb, REG_R10, vr);
+                }
+            }
+            int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x89);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)val_off);
         }
-        int addr_reg;
+        /* Save addr using R10 as scratch */
         if (inst->operands[0].type == IR_OPERAND_IMM &&
             inst->operands[0].u.imm.type == IR_IMM_STR) {
             const char *str = inst->operands[0].u.imm.u.str;
@@ -2309,30 +2320,54 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 size_t off = ctx->tb.size;
                 tb_u32(&ctx->tb, 0);
                 global_patch_add(ctx, off, si);
-                addr_reg = REG_R10;
             } else {
-                addr_reg = operand_reg_scratch(&inst->operands[0], REG_R10);
+                int ar = operand_reg_scratch(&inst->operands[0], REG_R10);
+                if (ar != REG_R10) {
+                    emit_mov_rr(&ctx->tb, REG_R10, ar);
+                }
             }
-        } else {
-            addr_reg = operand_reg_scratch(&inst->operands[0], REG_R10);
-        }
-        /* MOV [addr_reg], val_reg — 0x89 /r with mod=00 */
-        {
-            int rex = REX_W;
-            if (REG_REX(val_reg)) rex |= REX_R;
-            if (REG_REX(addr_reg)) rex |= REX_B;
-            tb_byte(&ctx->tb, rex | REX);
+            int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
             tb_byte(&ctx->tb, 0x89);
-            if (REG_CODE(addr_reg) == 4) {
-                /* RSP/R12 needs SIB */
-                tb_byte(&ctx->tb, _modrm(REG_CODE(val_reg), 0, 4));
+            tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)addr_off);
+        } else {
+            int ar = operand_reg_scratch(&inst->operands[0], REG_R10);
+            int rex = REX_W | (REG_REX(ar) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x89);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(ar), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)addr_off);
+        }
+        /* Load val from temp slot into R11 */
+        {
+            int rex = REX_W | (REG_REX(REG_R11) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x8B);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R11), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)val_off);
+        }
+        /* Load addr from temp slot into R10 */
+        {
+            int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x8B);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)addr_off);
+        }
+        /* MOV [R10], R11 — 0x89 /r with mod=00 */
+        {
+            int rex = REX_W | (REG_REX(REG_R11) ? REX_R : 0) | (REG_REX(REG_R10) ? REX_B : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x89);
+            if (REG_CODE(REG_R10) == 4) {
+                tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R11), 0, 4));
                 tb_byte(&ctx->tb, _sib(4, 4, 0));
-            } else if (REG_CODE(addr_reg) == 5) {
-                /* RBP/R13 needs disp8=0 (mod=1) */
-                tb_byte(&ctx->tb, _modrm(REG_CODE(val_reg), 1, 5));
+            } else if (REG_CODE(REG_R10) == 5) {
+                tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R11), 1, 5));
                 tb_byte(&ctx->tb, 0);
             } else {
-                tb_byte(&ctx->tb, _modrm(REG_CODE(val_reg), 0, REG_CODE(addr_reg)));
+                tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R11), 0, REG_CODE(REG_R10)));
             }
         }
         return 0;
