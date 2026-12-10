@@ -184,10 +184,9 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
 // dst: destination buffer (f32 array, count * 4 bytes)
 fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
     sys_lseek(fd, offset, 0)
-    let buf: i64 = __malloc(count * 2)
     let target: i64 = count * 2
-    let load_n: i64 = sys_read(fd, buf, target)
-    convert_bf16_to_f32(buf, dst, count)
+    let load_n: i64 = sys_read(fd, g_st_buf, target)
+    convert_bf16_to_f32(g_st_buf, dst, count)
 }
 
 // Load a row of bf16 tensor data on demand (for large tensors)
@@ -196,6 +195,14 @@ fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
 // row_idx: which row to load
 // row_size: number of bf16 elements per row
 // dst: destination f32 buffer (row_size * 4 bytes)
+// Reusable buffer for safetensors loading (avoids memory leak from repeated malloc)
+// Pre-allocated to max needed size: max(hidden*2, nl*ple_dim*2) = 2560*2=5120 or 42*256*2=21504
+let g_st_buf: i64 = 0
+
+fn st_alloc_buf() {
+    mut g_st_buf = __malloc(65536)
+}
+
 fn convert_bf16_to_f32(buf: i64, dst: i64, count: i64) {
     let i: i64 = 0
     while i < count {
@@ -214,8 +221,7 @@ fn convert_bf16_to_f32(buf: i64, dst: i64, count: i64) {
 fn st_load_bf16_row(fd: i64, offset: i64, row_idx: i64, row_size: i64, dst: i64) {
     let ro: i64 = offset + row_idx * row_size * 2
     sys_lseek(fd, ro, 0)
-    let buf: i64 = __malloc(row_size * 2)
     let target: i64 = row_size * 2
-    let n: i64 = sys_read(fd, buf, target)
-    convert_bf16_to_f32(buf, dst, row_size)
+    let n: i64 = sys_read(fd, g_st_buf, target)
+    convert_bf16_to_f32(g_st_buf, dst, row_size)
 }

@@ -5,6 +5,7 @@
 
 // === Model config (selectable E2B/E4B) ===
 let g_model_type: i64 = 0  // 0=E2B, 1=E4B
+let g_use_double_wide_mlp: i64 = 0
 let g_hidden: i64 = 1536
 let g_num_layers: i64 = 35
 let g_num_heads: i64 = 8
@@ -41,6 +42,7 @@ fn set_config_e2b() {
     mut g_ple_embed_scale = 16.0
     mut g_ple_input_scale = 0.70710678118
     mut g_ple_proj_scale = 0.0255155182
+    mut g_use_double_wide_mlp = 1
 }
 
 fn set_config_e4b() {
@@ -51,8 +53,17 @@ fn set_config_e4b() {
     mut g_inter_size = 10240
     mut g_layers_per_cycle = 6
     mut g_embed_scale = 50.5964425627
+    mut g_ple_dim = 256
+    mut g_max_head_dim = 512
     mut g_max_pos = 128
+    mut g_vocab_size = 262144
+    mut g_rms_eps = 0.000001
+    mut g_logit_softcapping = 30.0
     mut g_num_kv_shared = 18
+    mut g_ple_embed_scale = 16.0
+    mut g_ple_input_scale = 0.70710678118
+    mut g_ple_proj_scale = 0.01976423537
+    mut g_use_double_wide_mlp = 0
 }
 
 // === File state ===
@@ -204,14 +215,13 @@ fn st_load_scalar(name: i64) (r: f32) {
         return
     }
     sys_lseek(g_st_fp, offset, 0)
-                let buf: i64 = __malloc(2)
-                let n: i64 = sys_read(g_st_fp, buf, 2)
+                let n: i64 = sys_read(g_st_fp, g_st_buf, 2)
     if n != 2 {
         mut r = 1.0
         return
     }
-    let lo: i64 = __byte_load(buf)
-    let hi: i64 = __byte_load(buf + 1)
+    let lo: i64 = __byte_load(g_st_buf)
+    let hi: i64 = __byte_load(g_st_buf + 1)
     __byte_store(g_bf16_scratch, 0, 0)
     __byte_store(g_bf16_scratch, 1, 0)
     __byte_store(g_bf16_scratch, 2, lo)
@@ -266,9 +276,13 @@ fn get_kv_source_layer(layer_idx: i64) (r: i64) {
 }
 
 fn get_inter_size(layer_idx: i64) (r: i64) {
-    // KV-shared layers use double-wide MLP (2x intermediate size)
-    if is_kv_shared(layer_idx) == 1 {
-        mut r = g_inter_size * 2
+    // Double-wide MLP: 2x intermediate size for KV-shared layers (E2B only)
+    if g_use_double_wide_mlp == 1 {
+        if is_kv_shared(layer_idx) == 1 {
+            mut r = g_inter_size * 2
+        } else {
+            mut r = g_inter_size
+        }
     } else {
         mut r = g_inter_size
     }
@@ -334,7 +348,10 @@ fn alloc_weights() {
                 let nh: i64 = g_num_heads
                 let nkv: i64 = g_num_kv_heads
                 let mhd: i64 = g_max_head_dim
-                let inter: i64 = g_inter_size * 2
+                let inter: i64 = g_inter_size
+                if g_use_double_wide_mlp == 1 {
+                    mut inter = g_inter_size * 2
+                }
                 let pd: i64 = g_ple_dim
     mut g_w_input_ln = __malloc(h * 4)
     mut g_w_post_attn_ln = __malloc(h * 4)
@@ -370,6 +387,8 @@ fn alloc_kv_cache() {
 }
 
 fn alang_init() {
+    // Config will be set by detect_model_type() in alang_load_model()
+    // Set default to E2B in case auto-detection fails
     if g_model_type == 1 {
         set_config_e4b()
     } else {
@@ -400,6 +419,7 @@ fn alang_init() {
     __byte_store(g_s_prefix, 21, 0)
     mut g_bf16_buf = __malloc(4)
     mut g_bf16_scratch = __malloc(4)
+    st_alloc_buf()
     alloc_workspace()
     alloc_weights()
     alloc_kv_cache()
@@ -553,6 +573,57 @@ fn alang_load_model(path: i64) {
     load_norm()
 }
 
+// Auto-detect E2B vs E4B from safetensors header
+fn detect_model_type() {
+    // Check embed_tokens weight shape via header
+    // E2B: hidden=1536, E4B: hidden=2560
+    // We check the norm weight tensor name to determine hidden size
+    let name: i64 = __malloc(64)
+    // "model.language_model.norm.weight"
+    __mem_store(name + 0, 7020036962256187245)
+    __mem_store(name + 8, 7881129367612778350)
+    __mem_store(name + 16, 8245930588404802671)
+    __mem_store(name + 24, 8388068008349085293)
+    __mem_store(name + 32, 0)
+    let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
+    if offset < 0 {
+        return
+    }
+    // Read the data_offsets from header to determine tensor size
+    // norm.weight is [hidden_size] in bf16 = hidden_size * 2 bytes
+    // E2B: 1536*2=3072, E4B: 2560*2=5120
+    // We can check by reading the tensor size from the header
+    // Actually, let's just try to read 1536 bf16 values and see if it works
+    // Simpler: check if the model has 35 layers (E2B) or 42 layers (E4B)
+    // by looking for layer 34 (E2B) or layer 41 (E4B) tensor
+    let test_name: i64 = __malloc(128)
+    // Try "model.language_model.layers.41.input_layernorm.weight"
+    // If found, it's E4B
+    __byte_store(test_name, 0, 0)
+    strcat(test_name, g_s_prefix)
+    let ls: i64 = mkstr(108, 97, 121, 101, 114, 115, 46, 0)
+    strcat(test_name, ls)
+    let idxs: i64 = int_to_str(41)
+    strcat(test_name, idxs)
+    let dlen: i64 = strlen(test_name)
+    __byte_store(test_name, dlen, 46)
+    __byte_store(test_name, dlen + 1, 0)
+    let suffix: i64 = __malloc(64)
+    __mem_store(suffix + 0, 7020090872954908265)
+    __mem_store(suffix + 8, 3345455921126073721)
+    __mem_store(suffix + 16, 127991760381303)
+    __mem_store(suffix + 24, 0)
+    strcat(test_name, suffix)
+    let test_offset: i64 = st_find_tensor(g_st_header, test_name, g_st_data_offset)
+    if test_offset >= 0 {
+        mut g_model_type = 1
+        set_config_e4b()
+    } else {
+        mut g_model_type = 0
+        set_config_e2b()
+    }
+}
+
 
 
 
@@ -634,14 +705,13 @@ fn forward_ple(token_id: i64) {
     // Load PLE token embedding on demand
                 let row_offset: i64 = g_ple_offset + token_id * g_num_layers * g_ple_dim * 2
     sys_lseek(g_st_fp, row_offset, 0)
-                let buf: i64 = __malloc(nl * pd * 2)
     let ple_target: i64 = g_num_layers * g_ple_dim * 2
-    let ple_n: i64 = sys_read(g_st_fp, buf, ple_target)
+    let ple_n: i64 = sys_read(g_st_fp, g_st_buf, ple_target)
     let ple_i: i64 = 0
     while ple_i < g_num_layers * g_ple_dim {
         let i: i64 = ple_i
-        let lo: i64 = __byte_load(buf + i * 2)
-        let hi: i64 = __byte_load(buf + i * 2 + 1)
+        let lo: i64 = __byte_load(g_st_buf + i * 2)
+        let hi: i64 = __byte_load(g_st_buf + i * 2 + 1)
         __byte_store(g_bf16_scratch, 0, 0)
         __byte_store(g_bf16_scratch, 1, 0)
         __byte_store(g_bf16_scratch, 2, lo)
@@ -1078,11 +1148,9 @@ fn load_embedding(token_id: i64) {
     let h: i64 = g_hidden
     let off: i64 = g_embed_offset + token_id * h * 2
     sys_lseek(g_st_fp, off, 0)
-    let buf: i64 = __malloc(h * 2)
     let tgt: i64 = h * 2
-    // Single read (avoid while loop with __mem_load/__mem_store which has compiler bug)
-    let n: i64 = sys_read(g_st_fp, buf, tgt)
-    convert_bf16_scaled(buf, g_x, h, g_embed_scale)
+    let n: i64 = sys_read(g_st_fp, g_st_buf, tgt)
+    convert_bf16_scaled(g_st_buf, g_x, h, g_embed_scale)
 }
 
 fn compute_logits() {
