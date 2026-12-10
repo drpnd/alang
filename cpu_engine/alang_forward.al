@@ -732,7 +732,7 @@ fn apply_norm_scale(x_ptr: i64, w_ptr: i64, out_ptr: i64, n: i64, scale: f32) {
     while i < n {
         let v: f32 = __mem_load_f32(x_ptr + i * 4)
         let w: f32 = __mem_load_f32(w_ptr + i * 4)
-        __mem_store_f32(out_ptr + i * 4, v * scale * (1.0 + w))
+        __mem_store_f32(out_ptr + i * 4, v * scale * w)
         mut i = i + 1
     }
 }

@@ -115,7 +115,7 @@ fn rmsnorm(x_ptr: i64, w_ptr: i64, out_ptr: i64, n: i64, eps: f32) {
     while i < n {
         let v2: f32 = __mem_load_f32(x_ptr + i * 4)
         let w: f32 = __mem_load_f32(w_ptr + i * 4)
-        __mem_store_f32(out_ptr + i * 4, v2 * scale * (1.0 + w))
+        __mem_store_f32(out_ptr + i * 4, v2 * scale * w)
         mut i = i + 1
     }
 }
