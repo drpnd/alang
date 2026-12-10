@@ -2359,8 +2359,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_STORE8: {
         /* STORE8: *(uint8_t*)(base + idx) = val
-         * Save operands to temp slots, then use R10/R11/RAX.
-         * No PUSH/POP to avoid stack alignment issues. */
+         * Save operands to temp slots using different scratch regs */
         int val_is_imm = (inst->operands[2].type == IR_OPERAND_IMM);
         int idx_is_imm = (inst->operands[1].type == IR_OPERAND_IMM);
         int64_t val_imm = 0, idx_imm = 0;
@@ -2378,7 +2377,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         int idx_off = ctx->temp_spill_off + 88;
         int val_off = ctx->temp_spill_off + 96;
 
-        /* Save base to temp slot using RAX as intermediate */
+        /* Save base using RAX as scratch */
         {
             int br = operand_reg_scratch(&inst->operands[0], REG_RAX);
             int rex = REX_W | (REG_REX(br) ? REX_R : 0) | REX;
@@ -2387,18 +2386,18 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             tb_byte(&ctx->tb, _modrm(REG_CODE(br), 2, 5));
             tb_u32(&ctx->tb, (uint32_t)base_off);
         }
-        /* Save idx to temp slot using RAX as intermediate */
+        /* Save idx using R10 as scratch (different from base's RAX) */
         if (!idx_is_imm) {
-            int ir = operand_reg_scratch(&inst->operands[1], REG_RAX);
+            int ir = operand_reg_scratch(&inst->operands[1], REG_R10);
             int rex = REX_W | (REG_REX(ir) ? REX_R : 0) | REX;
             tb_byte(&ctx->tb, rex);
             tb_byte(&ctx->tb, 0x89);
             tb_byte(&ctx->tb, _modrm(REG_CODE(ir), 2, 5));
             tb_u32(&ctx->tb, (uint32_t)idx_off);
         }
-        /* Save val to temp slot using RAX as intermediate */
+        /* Save val using R11 as scratch (different from base's RAX and idx's R10) */
         if (!val_is_imm) {
-            int vr = operand_reg_scratch(&inst->operands[2], REG_RAX);
+            int vr = operand_reg_scratch(&inst->operands[2], REG_R11);
             int rex = REX_W | (REG_REX(vr) ? REX_R : 0) | REX;
             tb_byte(&ctx->tb, rex);
             tb_byte(&ctx->tb, 0x89);
