@@ -2635,16 +2635,22 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     }
                 }
                 if (si < 0) si = add_sym(ctx->code, ARCH_SYM_GLOBAL, str, 0, 8);
-                /* ADRP X16, #0 + STR Xt, [X16, #0] */
+                /* ADRP X16 + ADD X16, X16, #0 + STR Xt, [X16]
+                 * Same ADRP+ADD pattern as CONST for loads. */
                 int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
+                /* ADRP X16, #0 */
                 size_t adrp_off = ctx->tb.size;
                 uint32_t adrp = (1U << 31) | (1U << 28) | (16 & 31);
                 emit32(&ctx->tb, adrp);
                 add_rel(ctx->code, ARCH_REL_AARCH64_PAGE21, adrp_off, si);
-                size_t str_off = ctx->tb.size;
+                /* ADD X16, X16, #0 */
+                size_t add_off = ctx->tb.size;
+                uint32_t add_insn = (1U << 31) | (0x11U << 24) | ((16 & 31) << 5) | (16 & 31);
+                emit32(&ctx->tb, add_insn);
+                add_rel(ctx->code, ARCH_REL_AARCH64_PAGEOFF12, add_off, si);
+                /* STR Xt, [X16] */
                 uint32_t str_insn = (0xF9U << 24) | ((16 & 31) << 5) | (val_reg & 31);
                 emit32(&ctx->tb, str_insn);
-                add_rel(ctx->code, ARCH_REL_AARCH64_LDST64_OFF12, str_off, si);
                 break;
             } else {
                 addr_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
