@@ -198,16 +198,15 @@ fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
 // row_size: number of bf16 elements per row
 // dst: destination f32 buffer (row_size * 4 bytes)
 fn convert_bf16_to_f32(buf: i64, dst: i64, count: i64) {
+    let scratch: i64 = __malloc(8)
     let i: i64 = 0
     while i < count {
-        let off: i64 = i * 2
-        let doff: i64 = i * 4
-        let lo: i64 = __byte_load(buf + off)
-        let hi: i64 = __byte_load(buf + off + 1)
-        __byte_store(dst + doff, 0, 0)
-        __byte_store(dst + doff, 1, 0)
-        __byte_store(dst + doff, 2, lo)
-        __byte_store(dst + doff, 3, hi)
+        let lo: i64 = __byte_load(buf + i * 2)
+        let hi: i64 = __byte_load(buf + i * 2 + 1)
+        let bits: i64 = (hi << 24) + (lo << 16)
+        __mem_store(scratch, bits)
+        let val: f32 = __mem_load_f32(scratch)
+        __mem_store_f32(dst + i * 4, val)
         mut i = i + 1
     }
 }
