@@ -2901,15 +2901,33 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_STORE32: {
         /* Store f64 (in int reg) as f32 to memory.
-         * Load addr into R11, val into R10 to avoid conflicts.
+         * Save addr to temp slot first (avoid clobbering by val load).
          * MOVQ XMM0, val   — move int to XMM
          * CVTSD2SS XMM0, XMM0 — narrow to float
          * MOVSS [addr], XMM0  — store 32-bit float */
-        int addr_reg = operand_reg_scratch(&inst->operands[0], REG_R11);
+        int addr_off = ctx->temp_spill_off + 112;
+        /* Save addr using R10 as scratch */
+        {
+            int ar = operand_reg_scratch(&inst->operands[0], REG_R10);
+            int rex = REX_W | (REG_REX(ar) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x89);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(ar), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)addr_off);
+        }
+        /* Load val into R10 */
         int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R10);
         emit_movq_r2xmm(&ctx->tb, REG_XMM0, val_reg);
         emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
-        emit_movss_store(&ctx->tb, REG_XMM0, addr_reg);
+        /* Load addr from temp slot into R11 */
+        {
+            int rex = REX_W | (REG_REX(REG_R11) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x8B);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R11), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)addr_off);
+        }
+        emit_movss_store(&ctx->tb, REG_XMM0, REG_R11);
         return 0;
     }
 
