@@ -2359,9 +2359,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_STORE8: {
         /* STORE8: *(uint8_t*)(base + idx) = val
-         * Use caller-save/restore to safely use R10, R11, RAX.
-         * This is the simplest correct approach: save ALL SSA registers,
-         * then freely use R10/R11/RAX without worrying about clobbering. */
+         * Simplest approach: STORE8 has no result, so we can clobber
+         * R10 and RAX freely. Load base into R10 first, then val into RAX. */
         int val_is_imm = (inst->operands[2].type == IR_OPERAND_IMM);
         int idx_is_imm = (inst->operands[1].type == IR_OPERAND_IMM);
         int64_t val_imm = 0, idx_imm = 0;
@@ -2375,41 +2374,35 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             if (!ok) idx_is_imm = 0;
         }
 
-        /* Save all caller-saved SSA registers */
-        emit_caller_save(ctx);
-
-        /* Load base into R10 */
-        {
-            int br = operand_reg_scratch(&inst->operands[0], REG_R10);
-            if (br != REG_R10) {
-                emit_mov_rr(&ctx->tb, REG_R10, br);
-            }
+        /* Step 1: Load base into R10 */
+        int base_reg = operand_reg_scratch(&inst->operands[0], REG_R10);
+        if (base_reg != REG_R10) {
+            emit_mov_rr(&ctx->tb, REG_R10, base_reg);
         }
 
-        /* Handle index */
+        /* Step 2: Handle index (add to R10 if not immediate) */
         if (!idx_is_imm) {
-            int ir = operand_reg_scratch(&inst->operands[1], REG_R11);
-            if (ir != REG_R11) {
-                emit_mov_rr(&ctx->tb, REG_R11, ir);
+            int idx_reg = operand_reg_scratch(&inst->operands[1], REG_R11);
+            if (idx_reg != REG_R11) {
+                emit_mov_rr(&ctx->tb, REG_R11, idx_reg);
             }
-            /* ADD R10, R11 */
             int rex = REX_W | (REG_REX(REG_R11) ? REX_R : 0) | (REG_REX(REG_R10) ? REX_B : 0) | REX;
             tb_byte(&ctx->tb, rex);
             tb_byte(&ctx->tb, 0x01);
             tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R11), 3, REG_CODE(REG_R10)));
         }
 
-        /* Load value into RAX */
+        /* Step 3: Load value into RAX */
         if (val_is_imm) {
             emit_mov_imm(&ctx->tb, REG_RAX, val_imm);
         } else {
-            int vr = operand_reg_scratch(&inst->operands[2], REG_RAX);
-            if (vr != REG_RAX) {
-                emit_mov_rr(&ctx->tb, REG_RAX, vr);
+            int val_reg = operand_reg_scratch(&inst->operands[2], REG_RAX);
+            if (val_reg != REG_RAX) {
+                emit_mov_rr(&ctx->tb, REG_RAX, val_reg);
             }
         }
 
-        /* Store byte: MOV [R10 + disp], AL */
+        /* Step 4: Store byte: MOV [R10 + disp], AL */
         {
             if (REG_REX(REG_R10)) {
                 tb_byte(&ctx->tb, REX_B | REX);
@@ -2430,9 +2423,6 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 tb_byte(&ctx->tb, _modrm(0, 0, REG_CODE(REG_R10)));
             }
         }
-
-        /* Restore all caller-saved SSA registers */
-        emit_caller_restore(ctx);
 
         if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
