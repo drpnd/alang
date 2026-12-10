@@ -31,6 +31,16 @@ fn set_config_e2b() {
     mut g_inter_size = 6144
     mut g_layers_per_cycle = 5
     mut g_embed_scale = 39.1918358845
+    mut g_ple_dim = 256
+    mut g_max_head_dim = 256
+    mut g_max_pos = 512
+    mut g_vocab_size = 262144
+    mut g_rms_eps = 0.000001
+    mut g_logit_softcapping = 30.0
+    mut g_num_kv_shared = 20
+    mut g_ple_embed_scale = 39.1918358845
+    mut g_ple_input_scale = 1.41421356237
+    mut g_ple_proj_scale = 0.0255155182
 }
 
 fn set_config_e4b() {
@@ -358,6 +368,8 @@ fn alloc_kv_cache() {
 fn alang_init() {
     if g_model_type == 1 {
         set_config_e4b()
+    } else {
+        set_config_e2b()
     }
     mut g_s_prefix = __malloc(24)
     __byte_store(g_s_prefix, 0, 109)
