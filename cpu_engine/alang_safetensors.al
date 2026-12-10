@@ -75,13 +75,14 @@ fn st_open(path: i64, out_data_offset: i64) (r: i64) {
 // Returns the byte offset of the tensor data, or -1 if not found
 fn st_str_eq_at(header: i64, pos: i64, pat: i64, len: i64) (r: i64) {
     let i: i64 = 0
-    mut r = 1
     while i < len {
         if __byte_load(header, pos + i) != __byte_load(pat, i) {
             mut r = 0
+            return r
         }
         mut i = i + 1
     }
+    mut r = 1
 }
 
 fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {

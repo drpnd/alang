@@ -115,7 +115,7 @@ fn rmsnorm(x_ptr: i64, w_ptr: i64, out_ptr: i64, n: i64, eps: f32) {
     while i < n {
         let v2: f32 = __mem_load_f32(x_ptr + i * 4)
         let w: f32 = __mem_load_f32(w_ptr + i * 4)
-        __mem_store_f32(out_ptr + i * 4, v2 * scale * w)
+        __mem_store_f32(out_ptr + i * 4, v2 * scale * (1.0 + w))
         mut i = i + 1
     }
 }
@@ -182,12 +182,12 @@ fn argmax(x_ptr: i64, n: i64) (r: i64) {
 let g_rope_cos: i64 = 0
 let g_rope_sin: i64 = 0
 
-fn compute_rope_table(half: i64, pos: i64, theta: f32) {
+fn compute_rope_table(half: i64, pos: i64, theta: f32, full_half: i64) {
     let i: i64 = 0
     while i < half {
         let i_f: f32 = i
-        let half_f: f32 = half
-        let freq: f32 = 1.0 / alang_pow(theta, i_f / half_f)
+        let full_half_f: f32 = full_half
+        let freq: f32 = 1.0 / alang_pow(theta, i_f / full_half_f)
         let angle: f32 = pos * freq
         __mem_store_f32(g_rope_cos + i * 4, alang_cos(angle))
         __mem_store_f32(g_rope_sin + i * 4, alang_sin(angle))
@@ -195,14 +195,14 @@ fn compute_rope_table(half: i64, pos: i64, theta: f32) {
     }
 }
 
-fn apply_rope_head(qh_base: i64, half: i64, pos: i64, theta: f32) {
-    compute_rope_table(half, pos, theta)
+fn apply_rope_head(qh_base: i64, half: i64, full_half: i64, pos: i64, theta: f32) {
+    compute_rope_table(half, pos, theta, full_half)
     let i: i64 = 0
     while i < half {
         let c: f32 = __mem_load_f32(g_rope_cos + i * 4)
         let s: f32 = __mem_load_f32(g_rope_sin + i * 4)
         let off1: i64 = qh_base + i * 4
-        let off2: i64 = qh_base + (half + i) * 4
+        let off2: i64 = qh_base + (full_half + i) * 4
         let q1: f32 = __mem_load_f32(off1)
         let q2: f32 = __mem_load_f32(off2)
         __mem_store_f32(off1, q1 * c - q2 * s)
@@ -218,11 +218,12 @@ fn apply_rope(q_ptr: i64, nh: i64, hd: i64, pos: i64, theta: f32, partial_rotary
         mut rot_dim = rd
     }
     let half_dim: i64 = rot_dim / 2
+    let full_half: i64 = hd / 2
     if half_dim == 0 { return }
     let h: i64 = 0
     while h < nh {
         let qh_base: i64 = q_ptr + h * hd * 4
-        apply_rope_head(qh_base, half_dim, pos, theta)
+        apply_rope_head(qh_base, half_dim, full_half, pos, theta)
         mut h = h + 1
     }
 }

@@ -65,6 +65,11 @@ fn main(argc: i32, argv: i64) (r: i32) {
     __byte_store(b, 2, 0)
     print_str(b)
     print_nl()
+    // Print weight load stats
+    print_int(g_weight_ok)
+    print_byte(32)
+    print_int(g_weight_fail)
+    print_byte(10)
     // Prompt: BOS + "The capital of France is"
     // Token IDs: [2, 818, 5279, 529, 7001, 563]
     let tok_buf: i64 = __malloc(256 * 8)
@@ -85,6 +90,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
         mut pos = pos + 1
         mut pi = pi + 1
     }
+
     // Print first generated token
     print_int(last_tok)
     print_byte(32)

@@ -38,8 +38,8 @@ fn set_config_e2b() {
     mut g_rms_eps = 0.000001
     mut g_logit_softcapping = 30.0
     mut g_num_kv_shared = 20
-    mut g_ple_embed_scale = 39.1918358845
-    mut g_ple_input_scale = 1.41421356237
+    mut g_ple_embed_scale = 16.0
+    mut g_ple_input_scale = 0.70710678118
     mut g_ple_proj_scale = 0.0255155182
 }
 
@@ -88,6 +88,8 @@ let g_w_down: i64 = 0
 let g_w_ple_gate: i64 = 0
 let g_w_ple_proj_layer: i64 = 0
 let g_layer_scalar: f32 = 0.0
+let g_weight_ok: i64 = 0
+let g_weight_fail: i64 = 0
 let g_cur_inter_size: i64 = 0
 
 // === KV Cache: [nl][max_pos][nkv * max_hd] ===
@@ -221,8 +223,10 @@ fn st_load_scalar(name: i64) (r: f32) {
 fn st_load_weight(name: i64, dst: i64, count: i64) {
     let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
     if offset < 0 {
-            return
+        mut g_weight_fail = g_weight_fail + 1
+        return
     }
+    mut g_weight_ok = g_weight_ok + 1
     st_load_bf16_to_f32(g_st_fp, offset, count, dst)
 }
 
@@ -696,15 +700,17 @@ fn add_residual_normed() {
 // Correct Gemma-2/3/4 post-norm: x = rmsnorm(residual + sublayer_out, post_norm_w)
 fn add_residual_and_postnorm(out_ptr: i64, norm_w: i64) {
     let h: i64 = g_hidden
+    // Gemma4: norm sublayer output BEFORE adding residual
+    // x = residual + rmsnorm(sublayer_out, norm_w)
+    rmsnorm(out_ptr, norm_w, g_x, h, g_rms_eps)
     let d: i64 = 0
     while d < h {
         let d_val: i64 = d
         let rv: f32 = __mem_load_f32(g_residual + d * 4)
-        let ov: f32 = __mem_load_f32(out_ptr + d * 4)
+        let ov: f32 = __mem_load_f32(g_x + d * 4)
         __mem_store_f32(g_x + d * 4, rv + ov)
         mut d = d + 1
     }
-    rmsnorm(g_x, norm_w, g_x, h, g_rms_eps)
 }
 
 // === Helper: input norm + residual save (minimal SSA pressure) ===
@@ -726,7 +732,7 @@ fn apply_norm_scale(x_ptr: i64, w_ptr: i64, out_ptr: i64, n: i64, scale: f32) {
     while i < n {
         let v: f32 = __mem_load_f32(x_ptr + i * 4)
         let w: f32 = __mem_load_f32(w_ptr + i * 4)
-        __mem_store_f32(out_ptr + i * 4, v * scale * w)
+        __mem_store_f32(out_ptr + i * 4, v * scale * (1.0 + w))
         mut i = i + 1
     }
 }
@@ -795,9 +801,6 @@ fn compute_qkv(layer_idx: i64, pos: i64) {
 }
 
 fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
-    if is_kv_shared(layer_idx) == 1 {
-        return
-    }
     let nh: i64 = g_num_heads
     let nkv: i64 = g_num_kv_heads
     let hd: i64 = get_head_dim(layer_idx)
@@ -810,18 +813,31 @@ fn apply_rope_and_vnorm(layer_idx: i64, pos: i64) {
     }
     let rope_theta: f32 = rt
     let p_rot: f32 = pr
+    // Q always gets RoPE (even for KV-shared layers)
     apply_rope(g_q_buf, nh, hd, pos, rope_theta, p_rot)
+    // K and V norm only for non-shared layers
+    if is_kv_shared(layer_idx) == 1 {
+        return
+    }
     apply_rope(g_k_buf, nkv, hd, pos, rope_theta, p_rot)
     let hh3: i64 = 0
     while hh3 < nkv {
         let hh3_val: i64 = hh3
         let base: i64 = g_v_buf + hh3 * hd * 4
-        let di2: i64 = 0
-    while di2 < hd {
-        let di2_val: i64 = di2
-            let v2: f32 = __mem_load_f32(base + di2 * 4)
-            __mem_store_f32(base + di2 * 4, v2)
-            mut di2 = di2 + 1
+        let vss: f32 = 0.0
+        let vdi: i64 = 0
+        while vdi < hd {
+            let vv: f32 = __mem_load_f32(base + vdi * 4)
+            mut vss = vss + vv * vv
+            mut vdi = vdi + 1
+        }
+        let vavg: f32 = vss / hd
+        let vscale: f32 = 1.0 / alang_sqrt(vavg + g_rms_eps)
+        let vdi2: i64 = 0
+        while vdi2 < hd {
+            let vv2: f32 = __mem_load_f32(base + vdi2 * 4)
+            __mem_store_f32(base + vdi2 * 4, vv2 * vscale)
+            mut vdi2 = vdi2 + 1
         }
         mut hh3 = hh3 + 1
     }
@@ -852,10 +868,15 @@ fn build_kv_all(layer_idx: i64, pos: i64) {
     let kv_elem: i64 = nkv * hd
     let kv_len: i64 = pos + 1
     let cache_stride: i64 = nkv * g_max_head_dim * 4
+    // For KV-shared layers, read from source layer's cache
+    let src_layer: i64 = layer_idx
+    if is_kv_shared(layer_idx) == 1 {
+        mut src_layer = get_kv_source_layer(layer_idx)
+    }
     let p2: i64 = 0
     while p2 < kv_len {
         let p2_val: i64 = p2
-        let src: i64 = layer_idx * g_max_pos * cache_stride + p2 * cache_stride
+        let src: i64 = src_layer * g_max_pos * cache_stride + p2 * cache_stride
         let dst: i64 = p2 * kv_elem * 4
         let ci2: i64 = 0
     while ci2 < kv_elem {
@@ -905,8 +926,7 @@ fn compute_attn_scores(layer_idx: i64, pos: i64) {
     let nh: i64 = g_num_heads
     let hd: i64 = get_head_dim(layer_idx)
     let kv_len: i64 = pos + 1
-    let hd_f: f32 = hd
-    let scale: f32 = 1.0 / alang_sqrt(hd_f)
+    let scale: f32 = 1.0
     if layer_idx == 0 {
     }
     let is_full: i64 = is_full_attention(layer_idx)
@@ -1018,14 +1038,6 @@ fn forward_ple_layer(layer_idx: i64) {
         mut i2 = i2 + 1
     }
     matmul_transpose_b(g_ple_g, g_w_ple_proj_layer, g_ple_proj_out, 1, pd, h)
-    // Apply layer_scalar to PLE output before adding to residual
-    let d2: i64 = 0
-    while d2 < h {
-        let d: i64 = d2
-        let ov: f32 = __mem_load_f32(g_ple_proj_out + d * 4)
-        __mem_store_f32(g_ple_proj_out + d * 4, ov * g_layer_scalar)
-        mut d2 = d2 + 1
-    }
     add_residual_and_postnorm(g_ple_proj_out, g_w_post_ple_ln)
 }
 
@@ -1124,6 +1136,14 @@ fn alang_forward(token_id: i64, pos: i64) (r: i64) {
         forward_attention(li, pos)
         forward_mlp()
         forward_ple_layer(li)
+        // Apply layer_scalar to entire layer output
+        let d3: i64 = 0
+        while d3 < h {
+            let d3v: i64 = d3
+            let xv: f32 = __mem_load_f32(g_x + d3v * 4)
+            __mem_store_f32(g_x + d3v * 4, xv * g_layer_scalar)
+            mut d3 = d3 + 1
+        }
         mut li = li + 1
     }
     // Final norm + LM head

@@ -3864,14 +3864,18 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
             ir_reg_t val = _expr(c, op->e1);
             cvar_t *v = _scope_lookup(c->scope, op->e0->u.id);
             if (v) {
-                ir_operand_t ops[3];
+                /* Create a new SSA register for the reassigned value.
+                 * This is essential for correctness: without updating the
+                 * SSA binding, reassignments inside if/while blocks have
+                 * no effect on the variable's value as seen by later code. */
+                ir_reg_t new_reg = _ssa(c, v->type);
+                ir_operand_t ops[2];
                 ops[0] = _op_reg(val);
-                ir_reg_t dst;
-                char buf[64];
-                snprintf(buf, sizeof(buf), "%%%d", v->ssa_id);
-                ir_reg_init(&dst, v->type, buf);
-                ops[1] = _op_reg(dst);
+                ops[1] = _op_reg(new_reg);
                 _emit(c, IR_OPCODE_MOV, NULL, 2, ops);
+                /* Update the variable's SSA ID in the scope so that
+                 * subsequent lookups find the new value. */
+                v->ssa_id = atoi(new_reg.id + 1);
             } else {
                 /* Not a local variable — check if it's a global */
                 ir_global_t *g = ir_object_find_global(c->ir, op->e0->u.id);
