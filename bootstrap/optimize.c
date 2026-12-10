@@ -40,11 +40,11 @@ instr_const_value(ir_instr_t *inst, int *ok)
     if (inst->opcode == IR_OPCODE_CONST && inst->noperands >= 1 &&
         inst->operands[0].type == IR_OPERAND_IMM) {
         switch (inst->operands[0].u.imm.type) {
-        case IR_IMM_I8:  case IR_IMM_S8:  return inst->operands[0].u.imm.u.s8;
-        case IR_IMM_I16: case IR_IMM_S16: return inst->operands[0].u.imm.u.s16;
-        case IR_IMM_I32: case IR_IMM_S32: return inst->operands[0].u.imm.u.s32;
-        case IR_IMM_I64: case IR_IMM_S64: return inst->operands[0].u.imm.u.s64;
-        case IR_IMM_BOOL: return inst->operands[0].u.imm.u.bval ? 1 : 0;
+        case IR_IMM_I8:  case IR_IMM_S8:  *ok = 1; return inst->operands[0].u.imm.u.s8;
+        case IR_IMM_I16: case IR_IMM_S16: *ok = 1; return inst->operands[0].u.imm.u.s16;
+        case IR_IMM_I32: case IR_IMM_S32: *ok = 1; return inst->operands[0].u.imm.u.s32;
+        case IR_IMM_I64: case IR_IMM_S64: *ok = 1; return inst->operands[0].u.imm.u.s64;
+        case IR_IMM_BOOL: *ok = 1; return inst->operands[0].u.imm.u.bval ? 1 : 0;
         default: return 0;
         }
     }
