@@ -266,7 +266,12 @@ fn get_kv_source_layer(layer_idx: i64) (r: i64) {
 }
 
 fn get_inter_size(layer_idx: i64) (r: i64) {
-    mut r = g_inter_size
+    // KV-shared layers use double-wide MLP (2x intermediate size)
+    if is_kv_shared(layer_idx) == 1 {
+        mut r = g_inter_size * 2
+    } else {
+        mut r = g_inter_size
+    }
 }
 
 fn get_head_dim(layer_idx: i64) (r: i64) {
@@ -329,7 +334,7 @@ fn alloc_weights() {
                 let nh: i64 = g_num_heads
                 let nkv: i64 = g_num_kv_heads
                 let mhd: i64 = g_max_head_dim
-                let inter: i64 = g_inter_size
+                let inter: i64 = g_inter_size * 2
                 let pd: i64 = g_ple_dim
     mut g_w_input_ln = __malloc(h * 4)
     mut g_w_post_attn_ln = __malloc(h * 4)
