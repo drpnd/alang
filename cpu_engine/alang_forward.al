@@ -278,9 +278,13 @@ fn get_kv_source_layer(layer_idx: i64) (r: i64) {
 }
 
 fn get_inter_size(layer_idx: i64) (r: i64) {
-    // KV-shared layers use double-wide MLP (2x intermediate size)
-    if is_kv_shared(layer_idx) == 1 {
-        mut r = g_inter_size * 2
+    // Double-wide MLP: 2x intermediate size for KV-shared layers (E2B only)
+    if g_use_double_wide_mlp == 1 {
+        if is_kv_shared(layer_idx) == 1 {
+            mut r = g_inter_size * 2
+        } else {
+            mut r = g_inter_size
+        }
     } else {
         mut r = g_inter_size
     }
