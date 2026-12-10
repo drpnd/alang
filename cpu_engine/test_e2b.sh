@@ -1,7 +1,9 @@
 #!/bin/bash
+ulimit -v 16777216 2>/dev/null || true
 # End-to-end test for Gemma-4 E2B inference using pure alang
 # Verifies that the first 4 generated tokens match the C++ reference
 set -e
+ulimit -v 16777216 2>/dev/null || true
 
 ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 MODEL_PATH="${1:-}"

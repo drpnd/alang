@@ -1,5 +1,7 @@
 #!/bin/bash
+ulimit -v 16777216 2>/dev/null || true
 set -e
+ulimit -v 16777216 2>/dev/null || true
 ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ALANG_DIR"
 

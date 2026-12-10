@@ -1,5 +1,7 @@
 #!/bin/bash
+ulimit -v 16777216 2>/dev/null || true
 set -e
+ulimit -v 16777216 2>/dev/null || true
 ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ALANG_DIR"
 
@@ -12,7 +14,7 @@ ARCH=$(uname -m)
 
 echo "Platform: $OS ($ARCH)"
 
-if [ "$ARCH" = "aarch64" ] && [ "$OS" = "Darwin" ]; then
+if [ "$ARCH" = "arm64" ] || [ "$ARCH" = "aarch64" ] && [ "$OS" = "Darwin" ]; then
     echo "Target: aarch64 Mach-O (macOS)"
     ./bootstrap/minica_test_build cpu_engine/syscall_test_v4.al /tmp/syscall_test_v4.o --aarch64 --mach-o 2>/dev/null
     clang -O2 -o /tmp/syscall_test_v4 /tmp/syscall_test_v4.o -lm

@@ -1,6 +1,8 @@
 #!/bin/bash
+ulimit -v 16777216 2>/dev/null || true
 # Run alang tests on Linux (x86-64 host, aarch64 QEMU emulation)
 set -e
+ulimit -v 16777216 2>/dev/null || true
 cd "$(dirname "$0")/.."
 
 echo "=== Bootstrap tests ==="

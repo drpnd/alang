@@ -34,6 +34,7 @@ test_alang: bootstrap
 	cat cpu_engine/alang_math.al cpu_engine/alang_math_test.al > /tmp/math_test_combined.al
 	./$(ALANG_TEST_BUILD) /tmp/math_test_combined.al /tmp/math_test.o --aarch64 --mach-o 2>&1 | tail -1
 	clang -O2 -o /tmp/math_test /tmp/math_test.o -isysroot "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" -lm
+	ulimit -v 16777216 2>/dev/null || true
 	/tmp/math_test
 	@echo "=== Math tests done ==="
 
@@ -52,7 +53,7 @@ test_e2e: test_alang test_pure_alang
 		echo "SKIP: Set MODEL_PATH to run e2e test (e.g. make test_e2e MODEL_PATH=/path/to/model.safetensors)"; \
 	else \
 		echo "Running inference with model: $(MODEL_PATH)"; \
-		timeout 120 /tmp/gemma_pure_alang "$(MODEL_PATH)" 2>&1; \
+		ulimit -v 16777216 2>/dev/null || true; timeout 120 /tmp/gemma_pure_alang "$(MODEL_PATH)" 2>&1; \
 		echo "=== E2E test done ==="; \
 	fi
 
@@ -71,6 +72,7 @@ test_forward: bootstrap
 	cat cpu_engine/alang_math.al /tmp/print_funcs.al cpu_engine/alang_forward_test.al > /tmp/fwd_test_combined.al
 	./$(ALANG_TEST_BUILD) /tmp/fwd_test_combined.al /tmp/fwd_test.o --aarch64 --mach-o 2>&1 | tail -1
 	clang -O2 -o /tmp/fwd_test /tmp/fwd_test.o -isysroot "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" -lm
+	ulimit -v 16777216 2>/dev/null || true
 	/tmp/fwd_test
 	@echo "=== Forward pass tests done ==="
 
