@@ -1082,16 +1082,14 @@ fn to_bf16_val(val: f32) (r: f32) {
     mut r = __mem_load_f32(g_bf16_scratch)
 }
 fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
+    let scratch: i64 = __malloc(8)
     let i: i64 = 0
     while i < count {
-        let i_val: i64 = i
-        let lo: i64 = __byte_load(buf + i_val * 2)
-        let hi: i64 = __byte_load(buf + i_val * 2 + 1)
-        __byte_store(g_bf16_scratch, 0, 0)
-        __byte_store(g_bf16_scratch, 1, 0)
-        __byte_store(g_bf16_scratch, 2, lo)
-        __byte_store(g_bf16_scratch, 3, hi)
-        let val: f32 = __mem_load_f32(g_bf16_scratch)
+        let raw: i64 = __mem_load(buf + i * 2)
+        let bf16_val: i64 = raw & 65535
+        let f32_bits: i64 = bf16_val << 16
+        __mem_store(scratch, f32_bits)
+        let val: f32 = __mem_load_f32(scratch)
         let scaled: f32 = val * scale
         __mem_store_f32(dst + i * 4, scaled)
         mut i = i + 1
