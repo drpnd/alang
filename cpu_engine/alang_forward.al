@@ -547,6 +547,14 @@ let name: i64 = __malloc(64)
         if remaining < chunk_size {
             mut this_chunk = remaining
         }
+        __byte_store(dbg_b, 0, 76)  // L
+        __byte_store(dbg_b, 1, 58)  // :
+        __byte_store(dbg_b, 2, 0)
+        print_str(dbg_b)
+        print_int(loaded)
+        print_byte(32)
+        print_int(this_chunk)
+        print_byte(10)
         st_load_bf16_to_f32(g_st_fp, offset + loaded * 2, this_chunk, g_ple_proj + loaded * 4)
         mut loaded = loaded + this_chunk
     }
