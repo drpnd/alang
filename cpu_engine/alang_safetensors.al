@@ -183,21 +183,11 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
 // count: number of bf16 elements to load
 // dst: destination buffer (f32 array, count * 4 bytes)
 fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
-    // Chunked loading to avoid overflowing g_st_buf (65536 bytes = 32768 bf16 elements)
-    let chunk_size: i64 = 32768
-    let loaded: i64 = 0
-    while loaded < count {
-        let remaining: i64 = count - loaded
-        let this_chunk: i64 = chunk_size
-        if remaining < chunk_size {
-            mut this_chunk = remaining
-        }
-        sys_lseek(fd, offset + loaded * 2, 0)
-        let target: i64 = this_chunk * 2
-        let load_n: i64 = sys_read(fd, g_st_buf, target)
-        convert_bf16_to_f32(g_st_buf, dst + loaded * 4, this_chunk)
-        mut loaded = loaded + this_chunk
-    }
+    sys_lseek(fd, offset, 0)
+    let buf: i64 = __malloc(count * 2)
+    let target: i64 = count * 2
+    let load_n: i64 = sys_read(fd, buf, target)
+    convert_bf16_to_f32(buf, dst, count)
 }
 
 // Load a row of bf16 tensor data on demand (for large tensors)
@@ -206,14 +196,6 @@ fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
 // row_idx: which row to load
 // row_size: number of bf16 elements per row
 // dst: destination f32 buffer (row_size * 4 bytes)
-// Reusable buffer for safetensors loading (avoids memory leak from repeated malloc)
-// Pre-allocated to max needed size: max(hidden*2, nl*ple_dim*2) = 2560*2=5120 or 42*256*2=21504
-let g_st_buf: i64 = 0
-
-fn st_alloc_buf() {
-    mut g_st_buf = __malloc(65536)
-}
-
 fn convert_bf16_to_f32(buf: i64, dst: i64, count: i64) {
     let i: i64 = 0
     while i < count {
@@ -231,13 +213,9 @@ fn convert_bf16_to_f32(buf: i64, dst: i64, count: i64) {
 
 fn st_load_bf16_row(fd: i64, offset: i64, row_idx: i64, row_size: i64, dst: i64) {
     let ro: i64 = offset + row_idx * row_size * 2
-    // Use chunked loading if row is too large for g_st_buf
-    if row_size * 2 > 65536 {
-        st_load_bf16_to_f32(fd, ro, row_size, dst)
-    } else {
-        sys_lseek(fd, ro, 0)
-        let target: i64 = row_size * 2
-        let n: i64 = sys_read(fd, g_st_buf, target)
-        convert_bf16_to_f32(g_st_buf, dst, row_size)
-    }
+    sys_lseek(fd, ro, 0)
+    let buf: i64 = __malloc(row_size * 2)
+    let target: i64 = row_size * 2
+    let n: i64 = sys_read(fd, buf, target)
+    convert_bf16_to_f32(buf, dst, row_size)
 }
