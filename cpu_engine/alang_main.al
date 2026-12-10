@@ -70,6 +70,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
     print_byte(32)
     print_int(g_weight_fail)
     print_byte(10)
+
     // Prompt: BOS + "The capital of France is"
     // Token IDs: [2, 818, 5279, 529, 7001, 563]
     let tok_buf: i64 = __malloc(256 * 8)
