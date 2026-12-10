@@ -2751,58 +2751,94 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         {
             /* __syscall(n, a0, a1, a2, a3, a4, a5)
              * On x86-64 Linux: rax=n, rdi/rsi/rdx/r10/r8/r9=args, syscall
-             * Operand 0 = syscall number, operands 1-6 = args
-             * IMPORTANT: syscall clobbers RAX, RCX, R11 - must save/restore */
+             * Save ALL args to temp slots FIRST to prevent aliasing. */
             int nargs = inst->noperands;
             int arg_regs[6] = {REG_RDI, REG_RSI, REG_RDX, REG_R10, REG_R8, REG_R9};
-            /* Save caller-saved registers first */
-            emit_caller_save(ctx);
-            /* Save syscall number to temp slot first (to avoid clobbering) */
-            int sys_num_off = ctx->temp_spill_off + 72;  /* Use slot after arg temps */
-            if (nargs > 0) {
+            int sys_tmp_off[16];
+
+            /* Step 1: Save all argument sources to temp slots */
+            for (int i = 0; i < nargs && i < 16; i++) {
+                sys_tmp_off[i] = ctx->temp_spill_off + (i + 1) * 8;
                 int ok;
-                int64_t val = operand_imm(&inst->operands[0], &ok);
+                int64_t val = operand_imm(&inst->operands[i], &ok);
                 if (ok) {
                     emit_mov_imm(&ctx->tb, REG_R10, val);
                 } else {
-                    int src = operand_reg_scratch(&inst->operands[0], REG_R10);
+                    int src = operand_reg_scratch(&inst->operands[i], REG_R10);
                     if (src != REG_R10) {
                         emit_mov_rr(&ctx->tb, REG_R10, src);
                     }
                 }
-                /* Store R10 to temp slot */
                 int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
                 tb_byte(&ctx->tb, rex);
                 tb_byte(&ctx->tb, 0x89);
                 tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
-                tb_u32(&ctx->tb, (uint32_t)sys_num_off);
+                tb_u32(&ctx->tb, (uint32_t)sys_tmp_off[i]);
             }
-            /* Load args into RDI, RSI, RDX, R10, R8, R9 */
-            for (int i = 1; i < nargs && i <= 6; i++) {
-                int target = arg_regs[i - 1];
-                int ok;
-                int64_t val = operand_imm(&inst->operands[i], &ok);
-                if (ok) {
-                    emit_mov_imm(&ctx->tb, target, val);
-                } else {
-                    int src = operand_reg_scratch(&inst->operands[i], target);
-                    if (src != target) {
-                        emit_mov_rr(&ctx->tb, target, src);
-                    }
-                }
-            }
-            /* Load syscall number from temp slot into RAX */
+
+            /* Step 2: Save caller-saved registers */
+            emit_caller_save(ctx);
+
+            /* Step 3: Load syscall number into RAX from temp slot */
             if (nargs > 0) {
                 int rex = REX_W | REX;
                 tb_byte(&ctx->tb, rex);
                 tb_byte(&ctx->tb, 0x8B);
                 tb_byte(&ctx->tb, _modrm(0, 2, 5));
-                tb_u32(&ctx->tb, (uint32_t)sys_num_off);
+                tb_u32(&ctx->tb, (uint32_t)sys_tmp_off[0]);
             }
-            /* syscall instruction: 0x0F 0x05 */
+
+            /* Step 4: Load args from temp slots into ABI registers */
+            for (int i = 1; i < nargs && i <= 6; i++) {
+                int target = arg_regs[i - 1];
+                int rex = REX_W | (REG_REX(target) ? REX_R : 0) | REX;
+                tb_byte(&ctx->tb, rex);
+                tb_byte(&ctx->tb, 0x8B);
+                tb_byte(&ctx->tb, _modrm(REG_CODE(target), 2, 5));
+                tb_u32(&ctx->tb, (uint32_t)sys_tmp_off[i]);
+            }
+
+            /* Step 5: Pass stack arguments (args 7+) */
+            if (nargs > 7) {
+                int n_stack = nargs - 7;
+                int stack_adj = n_stack * 8;
+                if (stack_adj % 16 != 0) stack_adj += 8;
+                emit_sub_rsp(&ctx->tb, stack_adj);
+                for (int i = 7; i < nargs; i++) {
+                    int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
+                    tb_byte(&ctx->tb, rex);
+                    tb_byte(&ctx->tb, 0x8B);
+                    tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
+                    tb_u32(&ctx->tb, (uint32_t)sys_tmp_off[i]);
+                    int off = (i - 7) * 8;
+                    rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
+                    tb_byte(&ctx->tb, rex);
+                    tb_byte(&ctx->tb, 0x89);
+                    if (off >= -128 && off <= 127) {
+                        tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 1, 4));
+                        tb_byte(&ctx->tb, _sib(4, 4, 0));
+                        tb_byte(&ctx->tb, (uint8_t)(int8_t)off);
+                    } else {
+                        tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 4));
+                        tb_byte(&ctx->tb, _sib(4, 4, 0));
+                        tb_u32(&ctx->tb, (uint32_t)off);
+                    }
+                }
+            }
+
+            /* Step 6: Execute syscall */
             tb_byte(&ctx->tb, 0x0F);
             tb_byte(&ctx->tb, 0x05);
-            /* Save result to RBX before restoring caller-saved registers */
+
+            /* Step 7: Clean up stack args */
+            if (nargs > 7) {
+                int n_stack = nargs - 7;
+                int stack_adj = n_stack * 8;
+                if (stack_adj % 16 != 0) stack_adj += 8;
+                emit_add_rsp(&ctx->tb, stack_adj);
+            }
+
+            /* Step 8: Save return value before restoring caller-saved regs */
             int sys_dst = REG_RAX;
             int sys_spill = -1;
             if (inst->result.n > 0 && inst->result.reg[0].id) {
@@ -2816,12 +2852,16 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             int sys_need_save = (inst->result.n > 0);
             if (sys_need_save) {
                 int off = ctx->temp_spill_off;
-                tb_byte(&ctx->tb, REX_W | REX);
+                int rex = REX_W | REX;
+                tb_byte(&ctx->tb, rex);
                 tb_byte(&ctx->tb, 0x89);
                 tb_byte(&ctx->tb, _modrm(0, 2, 5));
                 tb_u32(&ctx->tb, (uint32_t)off);
             }
+
+            /* Step 9: Restore caller-saved registers */
             emit_caller_restore(ctx);
+
             if (sys_need_save) {
                 if (sys_spill >= 0) {
                     int off = ctx->temp_spill_off;
@@ -2840,6 +2880,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     tb_u32(&ctx->tb, (uint32_t)off);
                 }
             }
+
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
             return 0;
         }
 
