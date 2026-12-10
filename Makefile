@@ -87,3 +87,11 @@ test_syscall_ext: bootstrap
 	@bash cpu_engine/run_syscall_tests_ext.sh
 
 .PHONY: test_syscall_ext
+
+# End-to-end test: build and run pure alang inference (E2B + E4B)
+test_e2e: test_pure_alang
+	@bash cpu_engine/test_e2e.sh
+
+# Run all tests: unit + e2e
+test_all: test test_alang test_e2e
+	@echo "=== All tests passed ==="

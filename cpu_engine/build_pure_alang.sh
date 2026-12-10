@@ -70,3 +70,11 @@ if [ "$1" = "run" ]; then
     shift
     /tmp/run_gemma_pure_alang.sh "$@"
 fi
+
+# Create a memory-limited wrapper for running the inference
+cat > /tmp/run_gemma_pure_alang.sh << 'WRAPPER'
+#!/bin/bash
+ulimit -v 16777216 2>/dev/null || true
+exec /tmp/gemma_pure_alang "$@"
+WRAPPER
+chmod +x /tmp/run_gemma_pure_alang.sh
