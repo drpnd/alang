@@ -927,8 +927,6 @@ fn compute_attn_scores(layer_idx: i64, pos: i64) {
     let hd: i64 = get_head_dim(layer_idx)
     let kv_len: i64 = pos + 1
     let scale: f32 = 1.0
-    if layer_idx == 0 {
-    }
     let is_full: i64 = is_full_attention(layer_idx)
     let sw_size: i64 = g_max_pos
     let hh5: i64 = 0
