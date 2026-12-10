@@ -1227,6 +1227,21 @@ emit_cvtss2sd(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t src)
     tb_byte(tb, _modrm(REG_CODE(dst), 3, REG_CODE(src)));
 }
 
+/* Check if a callee is a libc function that returns a float in XMM0 */
+static int
+is_libc_float_function(const char *callee)
+{
+    if (!callee) return 0;
+    static const char *float_fns[] = {
+        "sqrtf", "expf", "tanhf", "sinf", "cosf", "powf", "logf", "fabsf",
+        NULL
+    };
+    for (int i = 0; float_fns[i]; i++) {
+        if (strcmp(callee, float_fns[i]) == 0) return 1;
+    }
+    return 0;
+}
+
 /* Emit CVTTSD2SI r64, XMM: 0xF2 REX.W 0x0F 0x2C /r
  * Convert scalar double to signed 64-bit integer with truncation */
 static void
@@ -2059,6 +2074,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
                 tb_u32(&ctx->tb, (uint32_t)call_tmp_off[i]);
             }
+            /* Check if this is a float libc function (sqrtf, expf, etc.) */
+            int is_f32_libc = callee && is_libc_float_function(callee);
             /* Save caller-saved registers */
             emit_caller_save(ctx);
             /* Load arguments from temp slots into ABI registers */
@@ -2105,6 +2122,13 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                     }
                 }
             }
+            /* For f32 libc functions: move arg from GPR to XMM0, convert f64->f32 */
+            if (is_f32_libc && nargs > 0) {
+                /* MOVQ XMM0, RDI: move f64 bits from GPR to XMM */
+                emit_movq_r2xmm(&ctx->tb, REG_XMM0, REG_RDI);
+                /* CVTSD2SS XMM0, XMM0: narrow f64 to f32 */
+                emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
+            }
             size_t relpos;
             emit_call(&ctx->tb, &relpos);
             if (symidx >= 0) {
@@ -2134,6 +2158,20 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                 /* Save return value using dedicated temp spill offset */
                 int off = ctx->temp_spill_off;
                 int rex = REX_W | (REG_REX(REG_RAX) ? REX_R : 0) | REX;
+                tb_byte(&ctx->tb, rex);
+                tb_byte(&ctx->tb, 0x89);
+                tb_byte(&ctx->tb, _modrm(REG_CODE(REG_RAX), 2, 5));
+                tb_u32(&ctx->tb, (uint32_t)off);
+            }
+            /* For f32 libc functions: convert return value from XMM0 to GPR */
+            if (is_f32_libc && need_save_ret) {
+                /* CVTSS2SD XMM0, XMM0: widen f32 to f64 */
+                emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
+                /* MOVQ RAX, XMM0: move f64 bits from XMM to GPR */
+                emit_movq_xmm2r(&ctx->tb, REG_RAX, REG_XMM0);
+                /* Re-save the corrected return value */
+                int off = ctx->temp_spill_off;
+                int rex = REX_W | REX;
                 tb_byte(&ctx->tb, rex);
                 tb_byte(&ctx->tb, 0x89);
                 tb_byte(&ctx->tb, _modrm(REG_CODE(REG_RAX), 2, 5));
