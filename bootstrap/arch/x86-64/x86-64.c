@@ -3001,16 +3001,16 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
             tb_u32(&ctx->tb, (uint32_t)val_off);
         }
-        /* Load val from temp slot into RAX */
+        /* Load val from temp slot into R10 (NOT RAX - RAX is SSA 0!) */
         {
-            int rex = REX_W | REX;
+            int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
             tb_byte(&ctx->tb, rex);
             tb_byte(&ctx->tb, 0x8B);
-            tb_byte(&ctx->tb, _modrm(0, 2, 5));
+            tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
             tb_u32(&ctx->tb, (uint32_t)val_off);
         }
-        /* MOVQ XMM0, RAX */
-        emit_movq_r2xmm(&ctx->tb, REG_XMM0, REG_RAX);
+        /* MOVQ XMM0, R10 */
+        emit_movq_r2xmm(&ctx->tb, REG_XMM0, REG_R10);
         /* CVTSD2SS XMM0, XMM0 */
         emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
         /* Load addr from temp slot into R11 */
