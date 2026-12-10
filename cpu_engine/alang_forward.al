@@ -501,6 +501,15 @@ fn load_ple_proj() {
                 let h: i64 = g_hidden
                 let nl: i64 = g_num_layers
                 let pd: i64 = g_ple_dim
+    // Debug: print total_count
+    let dbg_b: i64 = __malloc(16)
+    __byte_store(dbg_b, 0, 84)  // T
+    __byte_store(dbg_b, 1, 67)  // C
+    __byte_store(dbg_b, 2, 58)  // :
+    __byte_store(dbg_b, 3, 0)
+    print_str(dbg_b)
+    print_int(nl * pd * h)
+    print_nl()
 let name: i64 = __malloc(64)
     // "model.language_model.per_layer_model_projection.weight"
     __mem_store(name + 0, 7020036962256187245)
@@ -512,7 +521,21 @@ let name: i64 = __malloc(64)
     __mem_store(name + 48, 127991760381303)
     let total_count: i64 = nl * pd * h
     mut g_ple_proj = __malloc(total_count * 4)
+    __byte_store(dbg_b, 0, 80)  // P
+    __byte_store(dbg_b, 1, 80)  // P
+    __byte_store(dbg_b, 2, 58)  // :
+    __byte_store(dbg_b, 3, 0)
+    print_str(dbg_b)
+    print_int(g_ple_proj)
+    print_nl()
     let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
+    __byte_store(dbg_b, 0, 79)  // O
+    __byte_store(dbg_b, 1, 70)  // F
+    __byte_store(dbg_b, 2, 58)  // :
+    __byte_store(dbg_b, 3, 0)
+    print_str(dbg_b)
+    print_int(offset)
+    print_nl()
     if offset < 0 {
         return
     }
