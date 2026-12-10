@@ -58,8 +58,15 @@ echo "Usage:"
 echo "  /tmp/gemma_pure_alang <model.safetensors> \"Your prompt\""
 echo ""
 
+# Create a wrapper script that enforces memory limit
+cat > /tmp/run_gemma_pure_alang.sh << 'WRAPPER'
+#!/bin/bash
+ulimit -v 16777216 2>/dev/null || true
+exec /tmp/gemma_pure_alang "$@"
+WRAPPER
+chmod +x /tmp/run_gemma_pure_alang.sh
+
 if [ "$1" = "run" ]; then
     shift
-    ulimit -v 16777216 2>/dev/null || true
-    /tmp/gemma_pure_alang "$@"
+    /tmp/run_gemma_pure_alang.sh "$@"
 fi
