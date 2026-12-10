@@ -1,4 +1,4 @@
-// Minimal main for testing
+// alang_main.al — Entry point for pure alang Gemma-4 inference
 fn sys_write(fd: i64, buf: i64, len: i64) (r: i64) {
     mut r = __syscall(g_sys_write, fd, buf, len)
 }
@@ -65,9 +65,38 @@ fn main(argc: i32, argv: i64) (r: i32) {
     __byte_store(b, 2, 0)
     print_str(b)
     print_nl()
-    // Run one forward pass with BOS token
-    let tok: i64 = alang_forward(2, 0)
-    print_int(tok)
+    // Prompt: BOS + "The capital of France is"
+    // Token IDs: [2, 818, 5279, 529, 7001, 563]
+    let tok_buf: i64 = __malloc(256 * 8)
+    __mem_store(tok_buf, 2)       // BOS
+    __mem_store(tok_buf + 8, 818)   // "The"
+    __mem_store(tok_buf + 16, 5279) // " capital"
+    __mem_store(tok_buf + 24, 529)  // " of"
+    __mem_store(tok_buf + 32, 7001) // " France"
+    __mem_store(tok_buf + 40, 563)  // " is"
+    let n_prompt: i64 = 6
+    // Process prompt tokens
+    let pos: i64 = 0
+    let pi: i64 = 0
+    let last_tok: i64 = 0
+    while pi < n_prompt {
+        let ptok: i64 = __mem_load(tok_buf + pi * 8)
+        mut last_tok = alang_forward(ptok, pos)
+        mut pos = pos + 1
+        mut pi = pi + 1
+    }
+    // Print first generated token
+    print_int(last_tok)
+    print_byte(32)
+    // Generate 9 more tokens
+    let gi: i64 = 0
+    while gi < 2 {
+        mut last_tok = alang_forward(last_tok, pos)
+        mut pos = pos + 1
+        print_int(last_tok)
+        print_byte(32)
+        mut gi = gi + 1
+    }
     print_nl()
     mut r = 0
 }

@@ -33,7 +33,7 @@ fn set_config_e2b() {
     mut g_embed_scale = 39.1918358845
     mut g_ple_dim = 256
     mut g_max_head_dim = 256
-    mut g_max_pos = 512
+    mut g_max_pos = 128
     mut g_vocab_size = 262144
     mut g_rms_eps = 0.000001
     mut g_logit_softcapping = 30.0
@@ -262,12 +262,7 @@ fn get_kv_source_layer(layer_idx: i64) (r: i64) {
 }
 
 fn get_inter_size(layer_idx: i64) (r: i64) {
-    let first_kv_shared: i64 = g_num_layers - g_num_kv_shared
-    if layer_idx >= first_kv_shared {
-        mut r = g_inter_size * 2
-    } else {
-        mut r = g_inter_size
-    }
+    mut r = g_inter_size
 }
 
 fn get_head_dim(layer_idx: i64) (r: i64) {
@@ -343,12 +338,12 @@ fn alloc_weights() {
     mut g_w_o_proj = __malloc(h * nh * mhd * 4)
     mut g_w_q_norm = __malloc(mhd * 4)
     mut g_w_k_norm = __malloc(mhd * 4)
-    mut g_w_gate = __malloc(inter * h * 4 * 2)
-    mut g_w_up = __malloc(inter * h * 4 * 2)
-    mut g_mlp_gate = __malloc(inter * 4 * 2)
-    mut g_mlp_up = __malloc(inter * 4 * 2)
-    mut g_mlp_inter = __malloc(inter * 4 * 2)
-    mut g_w_down = __malloc(h * inter * 4 * 2)
+    mut g_w_gate = __malloc(inter * h * 4)
+    mut g_w_up = __malloc(inter * h * 4)
+    mut g_mlp_gate = __malloc(inter * 4)
+    mut g_mlp_up = __malloc(inter * 4)
+    mut g_mlp_inter = __malloc(inter * 4)
+    mut g_w_down = __malloc(h * inter * 4)
     mut g_w_ple_gate = __malloc(pd * h * 4)
     mut g_w_ple_proj_layer = __malloc(h * pd * 4)
 }

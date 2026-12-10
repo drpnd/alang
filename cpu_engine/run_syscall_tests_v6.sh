@@ -3,6 +3,7 @@
 # v6b covers: new string builtins, bf16/f32 ops, math builtins, alloca/prefetch,
 #             and sys_read while-loop accumulation regression tests
 set -e
+ulimit -v 16777216 2>/dev/null || true
 ALANG_DIR="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd || echo "$HOME/projects/alang")"
 cd "$ALANG_DIR"
 

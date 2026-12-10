@@ -2,6 +2,8 @@
 # Build and run Gemma-4 inference using PURE alang (no C/C++, no Python)
 # Cross-platform: works on macOS (aarch64) and Linux (x86-64)
 set -e
+# Limit memory to 16GB (16777216 KB)
+ulimit -v 16777216 2>/dev/null || true
 
 ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ALANG_DIR"
@@ -58,5 +60,6 @@ echo ""
 
 if [ "$1" = "run" ]; then
     shift
+    ulimit -v 16777216 2>/dev/null || true
     /tmp/gemma_pure_alang "$@"
 fi
