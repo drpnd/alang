@@ -751,7 +751,7 @@ fn norm_q_heads(nh: i64, hd: i64) {
     let hh: i64 = 0
     while hh < nh {
         let hh_val: i64 = hh
-        rmsnorm(g_q_buf + hh * hd * 4, g_w_q_norm, g_q_buf + hh * hd * 4, hd, g_rms_eps)
+        rmsnorm_noscale(g_q_buf + hh * hd * 4, g_w_q_norm, g_q_buf + hh * hd * 4, hd, g_rms_eps)
         mut hh = hh + 1
     }
 }
@@ -761,7 +761,7 @@ fn norm_k_heads(nkv: i64, hd: i64) {
     let hh2: i64 = 0
     while hh2 < nkv {
         let hh2_val: i64 = hh2
-        rmsnorm(g_k_buf + hh2 * hd * 4, g_w_k_norm, g_k_buf + hh2 * hd * 4, hd, g_rms_eps)
+        rmsnorm_noscale(g_k_buf + hh2 * hd * 4, g_w_k_norm, g_k_buf + hh2 * hd * 4, hd, g_rms_eps)
         mut hh2 = hh2 + 1
     }
 }

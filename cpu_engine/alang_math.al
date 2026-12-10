@@ -120,6 +120,27 @@ fn rmsnorm(x_ptr: i64, w_ptr: i64, out_ptr: i64, n: i64, eps: f32) {
     }
 }
 
+// RMSNorm without (1+weight) - for q_norm and k_norm
+// HuggingFace Gemma4: q_norm/k_norm use weight directly, not (1+weight)
+fn rmsnorm_noscale(x_ptr: i64, w_ptr: i64, out_ptr: i64, n: i64, eps: f32) {
+    let ms: f32 = 0.0
+    let i: i64 = 0
+    while i < n {
+        let v1: f32 = __mem_load_f32(x_ptr + i * 4)
+        mut ms = ms + v1 * v1
+        mut i = i + 1
+    }
+    let ms_avg: f32 = ms / n
+    let scale: f32 = 1.0 / alang_sqrt(ms_avg + eps)
+    mut i = 0
+    while i < n {
+        let v2: f32 = __mem_load_f32(x_ptr + i * 4)
+        let w: f32 = __mem_load_f32(w_ptr + i * 4)
+        __mem_store_f32(out_ptr + i * 4, v2 * scale * w)
+        mut i = i + 1
+    }
+}
+
 // Softmax in-place
 fn softmax(x_ptr: i64, n: i64) {
     let maxval: f32 = __mem_load_f32(x_ptr)
