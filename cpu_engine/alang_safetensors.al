@@ -190,6 +190,7 @@ fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
     convert_bf16_to_f32(buf, dst, count)
 }
 
+
 // Load a row of bf16 tensor data on demand (for large tensors)
 // fp: file pointer
 // offset: byte offset of the tensor in the file
@@ -219,3 +220,4 @@ fn st_load_bf16_row(fd: i64, offset: i64, row_idx: i64, row_size: i64, dst: i64)
     let n: i64 = sys_read(fd, buf, target)
     convert_bf16_to_f32(buf, dst, row_size)
 }
+

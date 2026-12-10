@@ -501,15 +501,6 @@ fn load_ple_proj() {
                 let h: i64 = g_hidden
                 let nl: i64 = g_num_layers
                 let pd: i64 = g_ple_dim
-    // Debug: print total_count
-    let dbg_b: i64 = __malloc(16)
-    __byte_store(dbg_b, 0, 84)  // T
-    __byte_store(dbg_b, 1, 67)  // C
-    __byte_store(dbg_b, 2, 58)  // :
-    __byte_store(dbg_b, 3, 0)
-    print_str(dbg_b)
-    print_int(nl * pd * h)
-    print_nl()
 let name: i64 = __malloc(64)
     // "model.language_model.per_layer_model_projection.weight"
     __mem_store(name + 0, 7020036962256187245)
@@ -521,21 +512,7 @@ let name: i64 = __malloc(64)
     __mem_store(name + 48, 127991760381303)
     let total_count: i64 = nl * pd * h
     mut g_ple_proj = __malloc(total_count * 4)
-    __byte_store(dbg_b, 0, 80)  // P
-    __byte_store(dbg_b, 1, 80)  // P
-    __byte_store(dbg_b, 2, 58)  // :
-    __byte_store(dbg_b, 3, 0)
-    print_str(dbg_b)
-    print_int(g_ple_proj)
-    print_nl()
     let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
-    __byte_store(dbg_b, 0, 79)  // O
-    __byte_store(dbg_b, 1, 70)  // F
-    __byte_store(dbg_b, 2, 58)  // :
-    __byte_store(dbg_b, 3, 0)
-    print_str(dbg_b)
-    print_int(offset)
-    print_nl()
     if offset < 0 {
         return
     }
@@ -547,14 +524,6 @@ let name: i64 = __malloc(64)
         if remaining < chunk_size {
             mut this_chunk = remaining
         }
-        __byte_store(dbg_b, 0, 76)  // L
-        __byte_store(dbg_b, 1, 58)  // :
-        __byte_store(dbg_b, 2, 0)
-        print_str(dbg_b)
-        print_int(loaded)
-        print_byte(32)
-        print_int(this_chunk)
-        print_byte(10)
         st_load_bf16_to_f32(g_st_fp, offset + loaded * 2, this_chunk, g_ple_proj + loaded * 4)
         mut loaded = loaded + this_chunk
     }
@@ -591,44 +560,13 @@ fn load_norm() {
 fn alang_load_model(path: i64) {
                 let st_info: i64 = __malloc(16)
     mut g_st_header = st_open(path, st_info)
-    // Debug: print header pointer
-    let dbg_b: i64 = __malloc(16)
-    __byte_store(dbg_b, 0, 72)  // H
-    __byte_store(dbg_b, 1, 58)  // :
-    __byte_store(dbg_b, 2, 0)
-    print_str(dbg_b)
-    print_int(g_st_header)
-    print_nl()
     if g_st_header == 0 {
         return
     }
     mut g_st_data_offset = __mem_load(st_info)
     mut g_st_fp = __mem_load(st_info + 8)
-    // Debug: print data_offset and fp
-    __byte_store(dbg_b, 0, 68)  // D
-    __byte_store(dbg_b, 1, 58)  // :
-    __byte_store(dbg_b, 2, 0)
-    print_str(dbg_b)
-    print_int(g_st_data_offset)
-    print_byte(32)
-    print_int(g_st_fp)
-    print_nl()
     load_ple_offset()
-    __byte_store(dbg_b, 0, 80)  // P
-    __byte_store(dbg_b, 1, 76)  // L
-    __byte_store(dbg_b, 2, 58)  // :
-    __byte_store(dbg_b, 3, 0)
-    print_str(dbg_b)
-    print_int(g_ple_offset)
-    print_nl()
     load_embeddings()
-    __byte_store(dbg_b, 0, 69)  // E
-    __byte_store(dbg_b, 1, 77)  // M
-    __byte_store(dbg_b, 2, 58)  // :
-    __byte_store(dbg_b, 3, 0)
-    print_str(dbg_b)
-    print_int(g_embed_offset)
-    print_nl()
     load_ple_proj()
     load_ple_norm()
     load_norm()
