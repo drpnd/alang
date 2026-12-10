@@ -489,12 +489,10 @@ let name: i64 = __malloc(64)
     __mem_store(name + 48, 127991760381303)
     let total_count: i64 = nl * pd * h
     mut g_ple_proj = __malloc(total_count * 4)
-    // Find tensor offset
     let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
     if offset < 0 {
         return
     }
-    // Load in chunks of 1536 elements (one row at a time)
     let chunk_size: i64 = h
     let loaded: i64 = 0
     while loaded < total_count {
@@ -546,6 +544,7 @@ fn alang_load_model(path: i64) {
     mut g_st_fp = __mem_load(st_info + 8)
     load_ple_offset()
     load_embeddings()
+    load_ple_proj()
     load_ple_norm()
     load_norm()
 }
