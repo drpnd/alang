@@ -75,7 +75,17 @@ fn main(argc: i32, argv: i64) (r: i32) {
     print_str(b)
     print_nl()
     alang_init()
+    // Debug: print "I" after init
+    __byte_store(b, 0, 73)
+    __byte_store(b, 1, 0)
+    print_str(b)
+    print_nl()
     alang_load_model(mp)
+    // Debug: print "D" after load_model
+    __byte_store(b, 0, 68)
+    __byte_store(b, 1, 0)
+    print_str(b)
+    print_nl()
     alang_reset_kv()
     if g_embed_offset < 0 {
         __byte_store(b, 0, 70)
