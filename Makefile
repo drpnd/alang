@@ -32,8 +32,14 @@ ALANG_TEST_BUILD = bootstrap/minica_test_build
 test_alang: bootstrap
 	@echo "=== Math unit tests ==="
 	cat cpu_engine/alang_math.al cpu_engine/alang_math_test.al > /tmp/math_test_combined.al
-	./$(ALANG_TEST_BUILD) /tmp/math_test_combined.al /tmp/math_test.o --aarch64 --mach-o 2>&1 | tail -1
-	clang -O2 -o /tmp/math_test /tmp/math_test.o -isysroot "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" -lm
+	@if [ "$$(uname -s)" = "Darwin" ]; then \
+		./$(ALANG_TEST_BUILD) /tmp/math_test_combined.al /tmp/math_test.o --aarch64 --mach-o 2>&1 | tail -1; \
+		clang -O2 -o /tmp/math_test /tmp/math_test.o -isysroot "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" -lm; \
+	else \
+		sed -i 's/let g_sys_write: i64 = 4/let g_sys_write: i64 = 1/' /tmp/math_test_combined.al; \
+		./$(ALANG_TEST_BUILD) /tmp/math_test_combined.al /tmp/math_test.o --x86-64 --elf 2>&1 | tail -1; \
+		cc -O2 -no-pie -o /tmp/math_test /tmp/math_test.o -lm; \
+	fi
 	ulimit -v 16777216 2>/dev/null || true
 	/tmp/math_test
 	@echo "=== Math tests done ==="
