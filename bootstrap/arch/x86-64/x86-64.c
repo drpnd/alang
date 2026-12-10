@@ -1671,8 +1671,19 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         {
-            /* mov dst, src0; mov cl, src1_low; shl dst, cl */
+            /* mov dst, src0; save RCX; mov rcx, src1; shl dst, cl; restore RCX
+             * CRITICAL: SHL uses CL, which clobbers RCX (SSA 1).
+             * Must save/restore RCX around the shift. */
             emit_mov_rr(&ctx->tb, dst, src0);
+            /* Save RCX to temp slot */
+            int rcx_off = ctx->temp_spill_off + 128;
+            {
+                int rex = REX_W | REX;
+                tb_byte(&ctx->tb, rex);
+                tb_byte(&ctx->tb, 0x89);
+                tb_byte(&ctx->tb, _modrm(1, 2, 5));
+                tb_u32(&ctx->tb, (uint32_t)rcx_off);
+            }
             /* mov rcx, src1 (to get shift count in CL) */
             emit_mov_rr(&ctx->tb, REG_RCX, src1);
             uint8_t buf[4];
@@ -1682,6 +1693,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = 0xD3;
             buf[pos++] = _modrm(4, 3, REG_CODE(dst));
             ret = tb_emit(&ctx->tb, buf, pos);
+            /* Restore RCX from temp slot */
+            {
+                int rex2 = REX_W | REX;
+                tb_byte(&ctx->tb, rex2);
+                tb_byte(&ctx->tb, 0x8B);
+                tb_byte(&ctx->tb, _modrm(1, 2, 5));
+                tb_u32(&ctx->tb, (uint32_t)rcx_off);
+            }
             if (rspill) spill_store(&ctx->tb, dst, rspill);
             return ret;
         }
@@ -1690,8 +1709,16 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         {
+            /* Same RCX clobbering issue as SHL */
             emit_mov_rr(&ctx->tb, dst, src0);
-            /* mov rcx, src1 (to get shift count in CL) */
+            int rcx_off = ctx->temp_spill_off + 128;
+            {
+                int rex = REX_W | REX;
+                tb_byte(&ctx->tb, rex);
+                tb_byte(&ctx->tb, 0x89);
+                tb_byte(&ctx->tb, _modrm(1, 2, 5));
+                tb_u32(&ctx->tb, (uint32_t)rcx_off);
+            }
             emit_mov_rr(&ctx->tb, REG_RCX, src1);
             uint8_t buf[4];
             int pos = 0;
@@ -1700,6 +1727,13 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             buf[pos++] = 0xD3;
             buf[pos++] = _modrm(7, 3, REG_CODE(dst));
             ret = tb_emit(&ctx->tb, buf, pos);
+            {
+                int rex2 = REX_W | REX;
+                tb_byte(&ctx->tb, rex2);
+                tb_byte(&ctx->tb, 0x8B);
+                tb_byte(&ctx->tb, _modrm(1, 2, 5));
+                tb_u32(&ctx->tb, (uint32_t)rcx_off);
+            }
             if (rspill) spill_store(&ctx->tb, dst, rspill);
             return ret;
         }
