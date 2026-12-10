@@ -228,7 +228,7 @@ fn st_load_scalar(name: i64) (r: f32) {
     __byte_store(g_bf16_scratch, 2, lo)
     __byte_store(g_bf16_scratch, 3, hi)
     mut r = __mem_load_f32(g_bf16_scratch)
-    __free(buf)
+
 }
 
 // Load weight tensor into pre-allocated f32 buffer
@@ -588,8 +588,8 @@ fn load_w(idx: i64, b0: i64, b1: i64, b2: i64, b3: i64, b4: i64, dst: i64, count
     if b4 != 0 { __mem_store(s + 32, b4) }
                 let n: i64 = tensor_name(idx, s)
     st_load_weight(n, dst, count)
-    __free(n)
-    __free(s)
+
+
 }
 
 fn alang_load_layer_weights(idx: i64) {
@@ -634,8 +634,8 @@ fn load_layer_scalar(idx: i64) {
     __mem_store(s + 8, 1918987361)
                 let sn: i64 = tensor_name(idx, s)
     mut g_layer_scalar = st_load_scalar(sn)
-    __free(sn)
-    __free(s)
+
+
 }
 
 fn scale_ple_ctx(count: i64) {
@@ -675,7 +675,7 @@ fn forward_ple(token_id: i64) {
         mut ple_i = ple_i + 1
     }
 
-    __free(buf)
+
     // ple_ctx = (x @ ple_proj^T) * scale
     matmul_transpose_b(g_x, g_ple_proj, g_ple_ctx, 1, g_hidden, g_num_layers * g_ple_dim)
     scale_ple_ctx(g_num_layers * g_ple_dim)
@@ -1107,7 +1107,7 @@ fn load_embedding(token_id: i64) {
     // Single read (avoid while loop with __mem_load/__mem_store which has compiler bug)
     let n: i64 = sys_read(g_st_fp, buf, tgt)
     convert_bf16_scaled(buf, g_x, h, g_embed_scale)
-    __free(buf)
+
 }
 
 fn compute_logits() {
