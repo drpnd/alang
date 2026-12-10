@@ -1245,44 +1245,64 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
-        /* Builtin: __byte_load(ptr, idx) — load 1 byte from ptr+idx */
+        /* Builtin: __byte_load(ptr, idx) — load 1 byte from ptr+idx.
+         * If idx is omitted, default to 0. */
         if (call->callee && strcmp(call->callee, "__byte_load") == 0) {
             ir_reg_t ptr = _ssa(c, IR_REG_PTR);
-            ir_reg_t idx = _ssa(c, IR_REG_I32);
+            ir_reg_t idx;
+            ir_operand_t idx_imm;
+            int has_idx = 0;
             if (call->exprs && call->exprs->head) {
                 expr_t *arg = call->exprs->head;
                 ptr = _expr(c, arg);
                 if (arg->next) {
                     idx = _expr(c, arg->next);
+                    has_idx = 1;
                 }
             }
             ir_reg_t result = _ssa(c, IR_REG_I32);
-            ir_operand_t ops[3];
+            ir_operand_t ops[2];
             ops[0] = _op_reg(ptr);
-            ops[1] = _op_reg(idx);
+            if (has_idx) {
+                ops[1] = _op_reg(idx);
+            } else {
+                ops[1] = _op_imm_i32(0);
+            }
             _emit(c, IR_OPCODE_LOAD8, &result, 2, ops);
             return result;
         }
 
-        /* Builtin: __byte_store(ptr, idx, val) — store 1 byte to ptr+idx */
+        /* Builtin: __byte_store(ptr, idx, val) — store 1 byte to ptr+idx.
+         * If idx is omitted, default to 0. If val is omitted, default to 0. */
         if (call->callee && strcmp(call->callee, "__byte_store") == 0) {
             ir_reg_t ptr = _ssa(c, IR_REG_PTR);
-            ir_reg_t idx = _ssa(c, IR_REG_I32);
-            ir_reg_t val = _ssa(c, IR_REG_I32);
+            ir_reg_t idx;
+            ir_reg_t val;
+            int has_idx = 0, has_val = 0;
             if (call->exprs && call->exprs->head) {
                 expr_t *arg = call->exprs->head;
                 ptr = _expr(c, arg);
                 if (arg->next) {
                     idx = _expr(c, arg->next);
+                    has_idx = 1;
                     if (arg->next->next) {
                         val = _expr(c, arg->next->next);
+                        has_val = 1;
                     }
                 }
             }
             ir_operand_t ops[3];
             ops[0] = _op_reg(ptr);
-            ops[1] = _op_reg(idx);
-            ops[2] = _op_reg(val);
+            if (has_idx) {
+                ops[1] = _op_reg(idx);
+            } else {
+                ops[1] = _op_imm_i32(0);
+            }
+            if (has_val) {
+                ops[2] = _op_reg(val);
+            } else {
+                ops[2] = _op_imm_i32(0);
+            }
             _emit(c, IR_OPCODE_STORE8, NULL, 3, ops);
             return val;
         }
