@@ -187,9 +187,6 @@ fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
     let buf: i64 = __malloc(count * 2)
     let target: i64 = count * 2
     let load_n: i64 = sys_read(fd, buf, target)
-    let dbg_b: i64 = __malloc(1)
-    __byte_store(dbg_b, 0, 82)
-    let dbg_w: i64 = __syscall(g_sys_write, 1, dbg_b, 1)
     convert_bf16_to_f32(buf, dst, count)
 }
 
