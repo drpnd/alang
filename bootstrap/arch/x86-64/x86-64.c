@@ -2359,76 +2359,111 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
     case IR_OPCODE_STORE8: {
         /* STORE8: *(uint8_t*)(base + idx) = val
-         * Use spill area to avoid all register conflicts.
-         * Order: save val to spill, load idx (to spill if reg), load base to R10,
-         * compute addr, load val from spill to R11, store. */
-        int temp_val = ctx->max_ssa + 1;
-        int temp_idx = ctx->max_ssa + 2;
+         * Use temp_spill_off area (NOT spill_store which can corrupt
+         * callee-saved regs when max_ssa < X86_MAX_REGS).
+         * Use R10/R11 as scratch (not SSA registers, safe from clobbering). */
         int val_is_imm = (inst->operands[2].type == IR_OPERAND_IMM);
         int idx_is_imm = (inst->operands[1].type == IR_OPERAND_IMM);
         int64_t val_imm = 0, idx_imm = 0;
 
-        /* Step 1: Save val */
         if (val_is_imm) {
-            int ok;
-            val_imm = operand_imm(&inst->operands[2], &ok);
+            int ok; val_imm = operand_imm(&inst->operands[2], &ok);
             if (!ok) val_is_imm = 0;
         }
-        if (!val_is_imm) {
-            int vr = operand_reg_scratch(&inst->operands[2], REG_R11);
-            spill_store(&ctx->tb, vr, temp_val);
-        }
-
-        /* Step 2: Save idx if register */
         if (idx_is_imm) {
-            int ok;
-            idx_imm = operand_imm(&inst->operands[1], &ok);
+            int ok; idx_imm = operand_imm(&inst->operands[1], &ok);
             if (!ok) idx_is_imm = 0;
         }
+
+        /* Temp slots in the temp_spill_off area (always within stack frame) */
+        int base_off = ctx->temp_spill_off + 80;
+        int idx_off = ctx->temp_spill_off + 88;
+        int val_off = ctx->temp_spill_off + 96;
+
+        /* Save base using R10 as scratch (R10 is NOT an SSA register) */
+        {
+            int br = operand_reg_scratch(&inst->operands[0], REG_R10);
+            int rex = REX_W | (REG_REX(br) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x89);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(br), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)base_off);
+        }
+        /* Save idx using R10 as scratch (base already saved) */
         if (!idx_is_imm) {
-            int ir = operand_reg_scratch(&inst->operands[1], REG_R11);
-            spill_store(&ctx->tb, ir, temp_idx);
+            int ir = operand_reg_scratch(&inst->operands[1], REG_R10);
+            int rex = REX_W | (REG_REX(ir) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x89);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(ir), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)idx_off);
+        }
+        /* Save val using R10 as scratch (idx already saved) */
+        if (!val_is_imm) {
+            int vr = operand_reg_scratch(&inst->operands[2], REG_R10);
+            int rex = REX_W | (REG_REX(vr) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x89);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(vr), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)val_off);
         }
 
-        /* Step 3: Load base into R10 */
-        int base_reg = operand_reg_scratch(&inst->operands[0], REG_R10);
-        if (base_reg != REG_R10) {
-            emit_mov_rr(&ctx->tb, REG_R10, base_reg);
+        /* Load base into R10 from temp slot */
+        {
+            int rex = REX_W | (REG_REX(REG_R10) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x8B);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R10), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)base_off);
         }
 
-        /* Step 4: Compute effective address */
-        if (idx_is_imm) {
-            if (idx_imm != 0) {
-                tb_byte(&ctx->tb, REX_W | REX_B | REX);
-                tb_byte(&ctx->tb, 0x81);
-                tb_byte(&ctx->tb, _modrm(0, 3, REG_CODE(REG_R10)));
-                int32_t i32 = (int32_t)idx_imm;
-                tb_emit(&ctx->tb, (uint8_t*)&i32, 4);
-            }
-        } else {
-            spill_load(&ctx->tb, temp_idx, REG_R11);
-            int rex = REX_W | REX_B;
-            if (REG_REX(REG_R11)) rex |= REX_R;
-            tb_byte(&ctx->tb, rex | REX);
+        /* Handle index */
+        if (!idx_is_imm) {
+            int rex = REX_W | (REG_REX(REG_R11) ? REX_R : 0) | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x8B);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R11), 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)idx_off);
+            int rex2 = REX_W | (REG_REX(REG_R11) ? REX_R : 0) | (REG_REX(REG_R10) ? REX_B : 0) | REX;
+            tb_byte(&ctx->tb, rex2);
             tb_byte(&ctx->tb, 0x01);
             tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R11), 3, REG_CODE(REG_R10)));
         }
 
-        /* Step 5: Load val into R11 */
+        /* Load value into RAX */
         if (val_is_imm) {
-            emit_mov_imm(&ctx->tb, REG_R11, val_imm);
+            emit_mov_imm(&ctx->tb, REG_RAX, val_imm);
         } else {
-            spill_load(&ctx->tb, temp_val, REG_R11);
+            int rex = REX_W | REX;
+            tb_byte(&ctx->tb, rex);
+            tb_byte(&ctx->tb, 0x8B);
+            tb_byte(&ctx->tb, _modrm(0, 2, 5));
+            tb_u32(&ctx->tb, (uint32_t)val_off);
         }
 
-        /* Step 6: Store byte */
+        /* Store byte: MOV [R10 + disp], AL */
         {
-            int rex = REX_B;
-            if (REG_REX(REG_R11)) rex |= REX_R;
-            tb_byte(&ctx->tb, rex | REX);
+            if (REG_REX(REG_R10)) {
+                tb_byte(&ctx->tb, REX_B | REX);
+            }
             tb_byte(&ctx->tb, 0x88);
-            tb_byte(&ctx->tb, _modrm(REG_CODE(REG_R11), 0, REG_CODE(REG_R10)));
+            if (idx_is_imm) {
+                if (idx_imm == 0) {
+                    tb_byte(&ctx->tb, _modrm(0, 0, REG_CODE(REG_R10)));
+                } else if (idx_imm >= -128 && idx_imm <= 127) {
+                    tb_byte(&ctx->tb, _modrm(0, 1, REG_CODE(REG_R10)));
+                    tb_byte(&ctx->tb, (uint8_t)(int8_t)idx_imm);
+                } else {
+                    tb_byte(&ctx->tb, _modrm(0, 2, REG_CODE(REG_R10)));
+                    int32_t i32 = (int32_t)idx_imm;
+                    tb_emit(&ctx->tb, (uint8_t*)&i32, 4);
+                }
+            } else {
+                tb_byte(&ctx->tb, _modrm(0, 0, REG_CODE(REG_R10)));
+            }
         }
+
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
     }
 
