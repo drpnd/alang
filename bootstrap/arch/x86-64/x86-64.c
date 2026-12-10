@@ -2379,7 +2379,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
         /* Save base using RAX as scratch */
         {
-            int br = operand_reg_scratch(&inst->operands[0], REG_RAX);
+            int br = operand_reg_scratch(&inst->operands[0], REG_R10);
             int rex = REX_W | (REG_REX(br) ? REX_R : 0) | REX;
             tb_byte(&ctx->tb, rex);
             tb_byte(&ctx->tb, 0x89);
