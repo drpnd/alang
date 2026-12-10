@@ -5,6 +5,7 @@
 
 // === Model config (selectable E2B/E4B) ===
 let g_model_type: i64 = 0  // 0=E2B, 1=E4B
+let g_use_double_wide_mlp: i64 = 0
 let g_hidden: i64 = 1536
 let g_num_layers: i64 = 35
 let g_num_heads: i64 = 8
@@ -41,6 +42,7 @@ fn set_config_e2b() {
     mut g_ple_embed_scale = 16.0
     mut g_ple_input_scale = 0.70710678118
     mut g_ple_proj_scale = 0.0255155182
+    mut g_use_double_wide_mlp = 1
 }
 
 fn set_config_e4b() {
@@ -51,8 +53,17 @@ fn set_config_e4b() {
     mut g_inter_size = 10240
     mut g_layers_per_cycle = 6
     mut g_embed_scale = 50.5964425627
+    mut g_ple_dim = 256
+    mut g_max_head_dim = 512
     mut g_max_pos = 128
+    mut g_vocab_size = 262144
+    mut g_rms_eps = 0.000001
+    mut g_logit_softcapping = 30.0
     mut g_num_kv_shared = 18
+    mut g_ple_embed_scale = 16.0
+    mut g_ple_input_scale = 0.70710678118
+    mut g_ple_proj_scale = 0.01976423537
+    mut g_use_double_wide_mlp = 0
 }
 
 // === File state ===
@@ -335,7 +346,10 @@ fn alloc_weights() {
                 let nh: i64 = g_num_heads
                 let nkv: i64 = g_num_kv_heads
                 let mhd: i64 = g_max_head_dim
-                let inter: i64 = g_inter_size * 2
+                let inter: i64 = g_inter_size
+                if g_use_double_wide_mlp == 1 {
+                    mut inter = g_inter_size * 2
+                }
                 let pd: i64 = g_ple_dim
     mut g_w_input_ln = __malloc(h * 4)
     mut g_w_post_attn_ln = __malloc(h * 4)
