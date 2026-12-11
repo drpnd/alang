@@ -10,6 +10,9 @@ let g_sys_lseek: i64 = 199
 // ============================================================
 
 // --- f32 memory helpers ---
+let g_scratch8: i64 = 0
+let g_io_buf: i64 = 0  // Pre-allocated 64MB I/O buffer
+
 fn f32_load(ptr: i64) (r: f32) {
     mut r = __mem_load_f32(ptr)
 }

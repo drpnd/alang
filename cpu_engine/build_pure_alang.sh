@@ -1,9 +1,13 @@
 #!/bin/bash
-# Build and run Gemma-4 inference using PURE alang (no C/C++, no Python)
+# Build Gemma-4 inference using PURE alang (no C/C++, no Python runtime)
 # Cross-platform: works on macOS (aarch64) and Linux (x86-64)
+#
+# Usage:
+#   bash cpu_engine/build_pure_alang.sh [model_path] [--e4b]
+#
+# If model_path is provided, the path is patched into the alang source
+# (workaround for argv corruption bug in the aarch64 backend).
 set -e
-# Limit memory to 16GB (16777216 KB)
-ulimit -v 16777216 2>/dev/null || true
 
 ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ALANG_DIR"
@@ -46,6 +50,22 @@ else
     exit 1
 fi
 
+# Patch model path into source if provided (workaround for argv bug)
+MODEL_PATH=""
+E4B_FLAG=""
+for arg in "$@"; do
+    if [ "$arg" = "--e4b" ]; then
+        E4B_FLAG="--e4b"
+    elif [ -n "$arg" ] && [ "$arg" != "run" ]; then
+        MODEL_PATH="$arg"
+    fi
+done
+
+if [ -n "$MODEL_PATH" ]; then
+    echo "=== Patching model path into source ==="
+    python3 cpu_engine/patch_model_path.py "$MODEL_PATH" /tmp/gemma_pure_alang.al $E4B_FLAG
+fi
+
 echo "=== Compiling (pure alang -> native) ==="
 ./bootstrap/minica_test_build /tmp/gemma_pure_alang.al /tmp/gemma_pure_alang.o $TARGET_FLAGS 2>&1 | tail -1
 
@@ -53,12 +73,8 @@ echo "=== Linking ==="
 $CC -O2 -o /tmp/gemma_pure_alang /tmp/gemma_pure_alang.o $LINK_FLAGS
 
 echo "=== Build complete: /tmp/gemma_pure_alang ==="
-echo ""
-echo "Usage:"
-echo "  /tmp/gemma_pure_alang <model.safetensors> \"Your prompt\""
-echo ""
 
-# Create a wrapper script that enforces memory limit
+# Create a memory-limited wrapper
 cat > /tmp/run_gemma_pure_alang.sh << 'WRAPPER'
 #!/bin/bash
 ulimit -v 16777216 2>/dev/null || true
@@ -68,13 +84,6 @@ chmod +x /tmp/run_gemma_pure_alang.sh
 
 if [ "$1" = "run" ]; then
     shift
-    /tmp/run_gemma_pure_alang.sh "$@"
+    ulimit -v 16777216 2>/dev/null || true
+    /tmp/gemma_pure_alang "$@"
 fi
-
-# Create a memory-limited wrapper for running the inference
-cat > /tmp/run_gemma_pure_alang.sh << 'WRAPPER'
-#!/bin/bash
-ulimit -v 16777216 2>/dev/null || true
-exec /tmp/gemma_pure_alang "$@"
-WRAPPER
-chmod +x /tmp/run_gemma_pure_alang.sh

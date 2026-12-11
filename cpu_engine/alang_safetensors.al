@@ -184,7 +184,7 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
 // dst: destination buffer (f32 array, count * 4 bytes)
 fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
     sys_lseek(fd, offset, 0)
-    let buf: i64 = __malloc(count * 2 + 16)
+    let buf: i64 = g_io_buf
     let target: i64 = count * 2
     let load_n: i64 = sys_read(fd, buf, target)
     convert_bf16_to_f32(buf, dst, count)
@@ -198,7 +198,7 @@ fn st_load_bf16_to_f32(fd: i64, offset: i64, count: i64, dst: i64) {
 // row_size: number of bf16 elements per row
 // dst: destination f32 buffer (row_size * 4 bytes)
 fn convert_bf16_to_f32(buf: i64, dst: i64, count: i64) {
-    let scratch: i64 = __malloc(8)
+    let scratch: i64 = g_scratch8
     let i: i64 = 0
     while i < count {
         let raw: i64 = __mem_load(buf + i * 2)
@@ -214,7 +214,7 @@ fn convert_bf16_to_f32(buf: i64, dst: i64, count: i64) {
 fn st_load_bf16_row(fd: i64, offset: i64, row_idx: i64, row_size: i64, dst: i64) {
     let ro: i64 = offset + row_idx * row_size * 2
     sys_lseek(fd, ro, 0)
-    let buf: i64 = __malloc(row_size * 2 + 16)
+    let buf: i64 = g_io_buf
     let target: i64 = row_size * 2
     let n: i64 = sys_read(fd, buf, target)
     convert_bf16_to_f32(buf, dst, row_size)

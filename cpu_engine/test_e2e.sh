@@ -1,17 +1,18 @@
 #!/bin/bash
 # End-to-end test for pure alang Gemma-4 inference
 # Tests both E2B and E4B models
+# Uses model path patching to work around argv corruption bug
 set -e
-ulimit -v 16777216 2>/dev/null || true
 
 ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ALANG_DIR"
 
-echo "=== Building pure alang inference ==="
-bash cpu_engine/build_pure_alang.sh 2>&1 | tail -1
-
 PASS=0
 FAIL=0
+
+# Find model paths
+E2B_PATH=$(find ~/.cache/huggingface/hub/models--google--gemma-4-E2B/snapshots -name model.safetensors 2>/dev/null | head -1)
+E4B_PATH=$(find ~/.cache/huggingface/hub/models--google--gemma-4-E4B/snapshots -name model.safetensors 2>/dev/null | head -1)
 
 run_test() {
     local model_path="$1"
@@ -25,8 +26,12 @@ run_test() {
         return
     fi
     
+    echo "  Building with patched model path..."
+    bash cpu_engine/build_pure_alang.sh "$model_path" $flags 2>&1 | tail -1
+    
+    echo "  Running inference (timeout 600s, memory limit 16GB)..."
     local output
-    output=$(timeout 600 /tmp/gemma_pure_alang "$model_path" $flags 2>&1 | tail -1)
+    output=$(ulimit -v 16777216 2>/dev/null; timeout 600 /tmp/gemma_pure_alang 2>&1 | tail -1)
     echo "  Output:   $output"
     echo "  Expected: $expected"
     
@@ -38,10 +43,6 @@ run_test() {
         FAIL=$((FAIL + 1))
     fi
 }
-
-# Find model paths
-E2B_PATH=$(find ~/.cache/huggingface/hub/models--google--gemma-4-E2B/snapshots -name model.safetensors 2>/dev/null | head -1)
-E4B_PATH=$(find ~/.cache/huggingface/hub/models--google--gemma-4-E4B/snapshots -name model.safetensors 2>/dev/null | head -1)
 
 # Run tests
 run_test "$E2B_PATH" "9079 236761 108" "E2B (The capital of France is)"

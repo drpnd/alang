@@ -209,26 +209,22 @@ fn tensor_name(idx: i64, suffix: i64) (r: i64) {
 
 // Load a bf16 scalar from safetensors
 fn st_load_scalar(name: i64) (r: f32) {
-                let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
+    let offset: i64 = st_find_tensor(g_st_header, name, g_st_data_offset)
     if offset < 0 {
         mut r = 1.0
         return
     }
     sys_lseek(g_st_fp, offset, 0)
-                let buf: i64 = __malloc(2)
-                let n: i64 = sys_read(g_st_fp, buf, 2)
+    let n: i64 = sys_read(g_st_fp, g_bf16_scratch, 2)
     if n != 2 {
         mut r = 1.0
         return
     }
-    let lo: i64 = __byte_load(buf)
-    let hi: i64 = __byte_load(buf + 1)
-    __byte_store(g_bf16_scratch, 0, 0)
-    __byte_store(g_bf16_scratch, 1, 0)
-    __byte_store(g_bf16_scratch, 2, lo)
-    __byte_store(g_bf16_scratch, 3, hi)
+    let raw: i64 = __mem_load(g_bf16_scratch)
+    let bf16_val: i64 = raw & 65535
+    let f32_bits: i64 = bf16_val << 16
+    __mem_store(g_bf16_scratch, f32_bits)
     mut r = __mem_load_f32(g_bf16_scratch)
-
 }
 
 // Load weight tensor into pre-allocated f32 buffer
@@ -418,7 +414,9 @@ fn alang_init() {
     __byte_store(g_s_prefix, 20, 46)
     __byte_store(g_s_prefix, 21, 0)
     mut g_bf16_buf = __malloc(4)
-    mut g_bf16_scratch = __malloc(4)
+    mut g_bf16_scratch = __malloc(8)
+    mut g_scratch8 = __malloc(8)
+    mut g_io_buf = __malloc(67108864)
     alloc_workspace()
     alloc_weights()
     alloc_kv_cache()
@@ -657,18 +655,16 @@ fn forward_ple(token_id: i64) {
     // Load PLE token embedding on demand
                 let row_offset: i64 = g_ple_offset + token_id * g_num_layers * g_ple_dim * 2
     sys_lseek(g_st_fp, row_offset, 0)
-                let buf: i64 = __malloc(nl * pd * 2)
+    let buf: i64 = g_io_buf
     let ple_target: i64 = g_num_layers * g_ple_dim * 2
     let ple_n: i64 = sys_read(g_st_fp, buf, ple_target)
     let ple_i: i64 = 0
     while ple_i < g_num_layers * g_ple_dim {
         let i: i64 = ple_i
-        let lo: i64 = __byte_load(buf + i * 2)
-        let hi: i64 = __byte_load(buf + i * 2 + 1)
-        __byte_store(g_bf16_scratch, 0, 0)
-        __byte_store(g_bf16_scratch, 1, 0)
-        __byte_store(g_bf16_scratch, 2, lo)
-        __byte_store(g_bf16_scratch, 3, hi)
+        let raw: i64 = __mem_load(buf + i * 2)
+        let bf16_val: i64 = raw & 65535
+        let f32_bits: i64 = bf16_val << 16
+        __mem_store(g_bf16_scratch, f32_bits)
         let val: f32 = __mem_load_f32(g_bf16_scratch)
         let scaled_tok: f32 = val * g_ple_embed_scale
         __mem_store_f32(g_ple_tok + i * 4, scaled_tok)
@@ -1072,17 +1068,14 @@ fn forward_ple_layer(layer_idx: i64) {
 // Truncate f32 to bf16 (zero lower 16 bits of f32 bit pattern)
 
 fn to_bf16_val(val: f32) (r: f32) {
-    let dummy: i64 = __malloc(1)
-    let dummy2: i64 = __malloc(1)
-    __byte_store(dummy2, 0, 0)
-    __byte_store(dummy, 0, 0)
     __mem_store_f32(g_bf16_scratch, val)
-    __byte_store(g_bf16_scratch, 0, 0)
-    __byte_store(g_bf16_scratch, 1, 0)
+    let raw: i64 = __mem_load(g_bf16_scratch)
+    let masked: i64 = raw & 4294901760
+    __mem_store(g_bf16_scratch, masked)
     mut r = __mem_load_f32(g_bf16_scratch)
 }
 fn convert_bf16_scaled(buf: i64, dst: i64, count: i64, scale: f32) {
-    let scratch: i64 = __malloc(8)
+    let scratch: i64 = g_scratch8
     let i: i64 = 0
     while i < count {
         let raw: i64 = __mem_load(buf + i * 2)
@@ -1100,9 +1093,8 @@ fn load_embedding(token_id: i64) {
     let h: i64 = g_hidden
     let off: i64 = g_embed_offset + token_id * h * 2
     sys_lseek(g_st_fp, off, 0)
-    let buf: i64 = __malloc(h * 2)
+    let buf: i64 = g_io_buf
     let tgt: i64 = h * 2
-    // Single read (avoid while loop with __mem_load/__mem_store which has compiler bug)
     let n: i64 = sys_read(g_st_fp, buf, tgt)
     convert_bf16_scaled(buf, g_x, h, g_embed_scale)
 
