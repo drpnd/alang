@@ -1573,6 +1573,25 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         }
 
     case IR_OPCODE_NEG:
+        if (inst_result_is_float(inst)) {
+            /* Float negation: XORPD with sign bit mask (0x8000000000000000)
+             * This flips the sign bit of the f64 value stored in a GPR. */
+            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
+            /* Move value to XMM0 */
+            emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
+            /* Load sign mask into XMM1 */
+            emit_mov_imm(&ctx->tb, REG_R10, (int64_t)0x8000000000000000ULL);
+            emit_movq_r2xmm(&ctx->tb, REG_XMM1, REG_R10);
+            /* XORPD XMM0, XMM1: flip sign bit */
+            tb_byte(&ctx->tb, 0x66);
+            tb_byte(&ctx->tb, 0x0F);
+            tb_byte(&ctx->tb, 0x57);
+            tb_byte(&ctx->tb, _modrm(REG_CODE(REG_XMM0), 3, REG_CODE(REG_XMM1)));
+            /* Move result back to GPR */
+            emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+            if (rspill) spill_store(&ctx->tb, dst, rspill);
+            return 0;
+        }
         /* Handle immediate operand: load into dst first, then negate */
         if (inst->operands[0].type == IR_OPERAND_IMM) {
             int ok; int64_t v = operand_imm(&inst->operands[0], &ok);
