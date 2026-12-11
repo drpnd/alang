@@ -417,6 +417,8 @@ fn alang_init() {
     mut g_bf16_scratch = __malloc(8)
     mut g_scratch8 = __malloc(8)
     mut g_io_buf = __malloc(67108864)
+    mut g_doff_pat = __malloc(16)
+    mut g_num_ptr = __malloc(8)
     alloc_workspace()
     alloc_weights()
     alloc_kv_cache()
@@ -566,9 +568,6 @@ fn alang_load_model(path: i64) {
     load_ple_offset()
     load_embeddings()
     load_ple_proj()
-    // Padding allocation to prevent heap corruption from load_ple_proj
-    // affecting subsequent st_find_tensor calls
-    let _pad: i64 = __malloc(16)
     load_ple_norm()
     load_norm()
 }

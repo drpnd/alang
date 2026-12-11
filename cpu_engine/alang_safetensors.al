@@ -10,6 +10,8 @@
 
 // Maximum header size (100MB should be enough for most models)
 let ST_MAX_HEADER: i64 = 0
+let g_doff_pat: i64 = 0  // Pre-allocated 'data_offsets' pattern (13 bytes)
+let g_num_ptr: i64 = 0   // Pre-allocated number pointer (8 bytes)
 
 // Open a safetensors file and read the header
 // Returns a pointer to the header buffer (null-terminated), or 0 on failure
@@ -111,7 +113,7 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
         mut r = -1
         return
     }
-    let doff_pat: i64 = __malloc(13)
+    let doff_pat: i64 = g_doff_pat
     __byte_store(doff_pat, 0, 100)
     __byte_store(doff_pat, 1, 97)
     __byte_store(doff_pat, 2, 116)
@@ -149,7 +151,7 @@ fn st_find_tensor(header: i64, key: i64, data_offset: i64) (r: i64) {
             }
         }
         if bracket != 0 {
-            let num_ptr: i64 = __malloc(8)
+            let num_ptr: i64 = g_num_ptr
             __mem_store(num_ptr, 0)
             let npos: i64 = bracket
             let parsing: i64 = 1
