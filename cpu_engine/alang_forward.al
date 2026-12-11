@@ -566,6 +566,9 @@ fn alang_load_model(path: i64) {
     load_ple_offset()
     load_embeddings()
     load_ple_proj()
+    // Padding allocation to prevent heap corruption from load_ple_proj
+    // affecting subsequent st_find_tensor calls
+    let _pad: i64 = __malloc(16)
     load_ple_norm()
     load_norm()
 }
