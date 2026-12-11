@@ -1129,6 +1129,49 @@ operand_reg_or_imm(asm_ctx_t *ctx, ir_operand_t *op)
     return operand_reg_or_imm_scratch(ctx, op, REG_R10);
 }
 
+/* Forward declarations */
+static void emit_cvtsi2sd(textbuf_t *tb, x86_64_reg_t xmm, x86_64_reg_t src);
+static void emit_movq_xmm2r(textbuf_t *tb, x86_64_reg_t dst, x86_64_reg_t xmm);
+
+/*
+ * Load an operand for a float operation. If the operand is an integer
+ * immediate, convert it to f64 via CVTSI2SD before returning.
+ * This is needed because the optimizer may replace float constants
+ * with integer immediates (e.g., cast 1000 -> just 1000).
+ */
+static x86_64_reg_t
+operand_float_scratch(asm_ctx_t *ctx, ir_operand_t *op, x86_64_reg_t scratch)
+{
+    if (op->type == IR_OPERAND_IMM) {
+        /* Integer immediate in float context: convert to f64 */
+        int ok;
+        int64_t val = operand_imm(op, &ok);
+        if (ok) {
+            emit_mov_imm(&ctx->tb, scratch, val);
+            emit_cvtsi2sd(&ctx->tb, REG_XMM0, scratch);
+            emit_movq_xmm2r(&ctx->tb, scratch, REG_XMM0);
+            return scratch;
+        }
+        /* Float immediate: load raw bits as integer (f64 stored as bits in GPR) */
+        if (op->u.imm.type == IR_IMM_F64) {
+            /* Copy the 8 bytes of the double into an int64_t */
+            int64_t bits;
+            memcpy(&bits, &op->u.imm.u.f64, sizeof(bits));
+            emit_mov_imm(&ctx->tb, scratch, bits);
+            return scratch;
+        }
+        if (op->u.imm.type == IR_IMM_F32) {
+            /* Widen f32 to f64, then load bits */
+            double dval = (double)op->u.imm.u.f32;
+            int64_t bits;
+            memcpy(&bits, &dval, sizeof(bits));
+            emit_mov_imm(&ctx->tb, scratch, bits);
+            return scratch;
+        }
+    }
+    return operand_reg_scratch(op, scratch);
+}
+
 
 
 /* Check if an operand is a float-typed register */
@@ -1471,9 +1514,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     case IR_OPCODE_ADD:
         /* Float ADD: use SSE2 ADDSD */
         if (inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
-            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1]))) {
-            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            (inst->operands[1].type == IR_OPERAND_REG && is_float_reg(&inst->operands[1])) ||
+            (inst->operands[1].type == IR_OPERAND_IMM &&
+             (inst->operands[1].u.imm.type == IR_IMM_F32 ||
+              inst->operands[1].u.imm.type == IR_IMM_F64)) ||
+            (inst->operands[0].type == IR_OPERAND_IMM &&
+             (inst->operands[0].u.imm.type == IR_IMM_F32 ||
+              inst->operands[0].u.imm.type == IR_IMM_F64))) {
+            src0 = operand_float_scratch(ctx, &inst->operands[0], REG_R10);
+            src1 = operand_float_scratch(ctx, &inst->operands[1], REG_R11);
             emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x58, REG_XMM0, REG_XMM1);  /* ADDSD */
@@ -1507,8 +1556,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             (inst->operands[0].type == IR_OPERAND_IMM &&
              (inst->operands[0].u.imm.type == IR_IMM_F32 ||
               inst->operands[0].u.imm.type == IR_IMM_F64))) {
-            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            src0 = operand_float_scratch(ctx, &inst->operands[0], REG_R10);
+            src1 = operand_float_scratch(ctx, &inst->operands[1], REG_R11);
             emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x5C, REG_XMM0, REG_XMM1);  /* SUBSD */
@@ -1541,8 +1590,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             (inst->operands[0].type == IR_OPERAND_IMM &&
              (inst->operands[0].u.imm.type == IR_IMM_F32 ||
               inst->operands[0].u.imm.type == IR_IMM_F64))) {
-            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            src0 = operand_float_scratch(ctx, &inst->operands[0], REG_R10);
+            src1 = operand_float_scratch(ctx, &inst->operands[1], REG_R11);
             emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x59, REG_XMM0, REG_XMM1);  /* MULSD */
@@ -2590,8 +2639,8 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             (inst->operands[0].type == IR_OPERAND_IMM &&
              (inst->operands[0].u.imm.type == IR_IMM_F32 ||
               inst->operands[0].u.imm.type == IR_IMM_F64))) {
-            src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
-            src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+            src0 = operand_float_scratch(ctx, &inst->operands[0], REG_R10);
+            src1 = operand_float_scratch(ctx, &inst->operands[1], REG_R11);
             emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
             emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
             emit_sse2_arith(&ctx->tb, 0x5E, REG_XMM0, REG_XMM1);  /* DIVSD */
