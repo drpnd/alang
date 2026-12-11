@@ -242,8 +242,14 @@ pass_const_fold_block(ir_block_t *blk)
             }
         }
 
-        /* Try to fold binary operations */
-        if (inst->result.n > 0 && inst->noperands >= 2) {
+        /* Try to fold binary operations.
+         * Skip float-typed operations: the constant folding only does
+         * integer arithmetic, which would produce wrong results for
+         * float operations (e.g., mul 1, 1000 with f64 result would
+         * produce integer 1000 instead of f64 1000.0). */
+        if (inst->result.n > 0 && inst->noperands >= 2 &&
+            inst->result.reg[0].type != IR_REG_F32 &&
+            inst->result.reg[0].type != IR_REG_F64) {
             int64_t v0, v1;
             int ok0 = operand_const_value(&inst->operands[0], &cmap, &v0);
             int ok1 = operand_const_value(&inst->operands[1], &cmap, &v1);
