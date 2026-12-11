@@ -74,7 +74,7 @@ test_linux: bootstrap
 # Forward pass unit tests
 test_forward: bootstrap
 	@echo "=== Forward pass unit tests ==="
-	head -44 cpu_engine/alang_main.al > /tmp/print_funcs.al
+	head -35 cpu_engine/alang_main.al > /tmp/print_funcs.al
 	cat cpu_engine/alang_math.al /tmp/print_funcs.al cpu_engine/alang_forward_test.al > /tmp/fwd_test_combined.al
 	./$(ALANG_TEST_BUILD) /tmp/fwd_test_combined.al /tmp/fwd_test.o --aarch64 --mach-o 2>&1 | tail -1
 	clang -O2 -o /tmp/fwd_test /tmp/fwd_test.o -isysroot "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" -lm
