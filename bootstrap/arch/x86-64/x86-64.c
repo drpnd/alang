@@ -1143,18 +1143,9 @@ static x86_64_reg_t
 operand_float_scratch(asm_ctx_t *ctx, ir_operand_t *op, x86_64_reg_t scratch)
 {
     if (op->type == IR_OPERAND_IMM) {
-        /* Integer immediate in float context: convert to f64 */
-        int ok;
-        int64_t val = operand_imm(op, &ok);
-        if (ok) {
-            emit_mov_imm(&ctx->tb, scratch, val);
-            emit_cvtsi2sd(&ctx->tb, REG_XMM0, scratch);
-            emit_movq_xmm2r(&ctx->tb, scratch, REG_XMM0);
-            return scratch;
-        }
-        /* Float immediate: load raw bits as integer (f64 stored as bits in GPR) */
+        /* Float immediate: load raw f64 bits directly into GPR.
+         * The GPR stores f64 as bits, so no conversion is needed. */
         if (op->u.imm.type == IR_IMM_F64) {
-            /* Copy the 8 bytes of the double into an int64_t */
             int64_t bits;
             memcpy(&bits, &op->u.imm.u.f64, sizeof(bits));
             emit_mov_imm(&ctx->tb, scratch, bits);
@@ -1166,6 +1157,15 @@ operand_float_scratch(asm_ctx_t *ctx, ir_operand_t *op, x86_64_reg_t scratch)
             int64_t bits;
             memcpy(&bits, &dval, sizeof(bits));
             emit_mov_imm(&ctx->tb, scratch, bits);
+            return scratch;
+        }
+        /* Integer immediate in float context: convert to f64 via CVTSI2SD */
+        int ok;
+        int64_t val = operand_imm(op, &ok);
+        if (ok) {
+            emit_mov_imm(&ctx->tb, scratch, val);
+            emit_cvtsi2sd(&ctx->tb, REG_XMM0, scratch);
+            emit_movq_xmm2r(&ctx->tb, scratch, REG_XMM0);
             return scratch;
         }
     }
