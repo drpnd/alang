@@ -918,7 +918,7 @@ fn outer_continue() (r: i64) {
 fn main() { println(grid()); println(outer_continue()) }' \
     "683"
 
-dfvm_test "dfvm_logical_and_or" \
+dfvm_test "dfvm_logical_and_or_in_conditions" \
     'fn main() {
     if (1 < 2) && (2 < 3) { println(1) } else { println(0) }
     if (1 < 2) && (3 < 2) { println(1) } else { println(0) }

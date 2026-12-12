@@ -171,7 +171,7 @@ stack and the values it leaves, with the top on the right.
 | `i64.eq` `i64.ne` | a b → r | 1 if true, else 0 | `20` `21` |
 | `i64.lt` `i64.le` `i64.gt` `i64.ge` | a b → r | signed comparison of a with b, 1 or 0 | `22` `23` `24` `25` |
 | `i64.and` `i64.or` `i64.xor` | a b → r | bit operations | `30` `31` `32` |
-| `i64.eqz` | a → r | 1 if a is 0, else 0 (the `!` of alang) | `33` |
+| `i64.eqz` | a → r | 1 if a is 0, else 0 (the `!` of a bool in alang) | `33` |
 | `i64.shl` `i64.shr` | a b → r | a shifted left, or right with the sign kept, by b bits | `34` `35` |
 | `i64.load [OFF]` | a → v | the 64 bits in memory at address a + OFF | `46` `00` i32 |
 | `i64.load8_u [OFF]` | a → v | the byte at address a + OFF, as a number from 0 to 255 | `46` `0A` i32 |
@@ -417,8 +417,10 @@ leaves a choice:
 - `&&` and `||` are `i64.and` and `i64.or`: both sides are always
   evaluated.
 - `>>` keeps the sign (`i64.shr`).
-- `!x` is `i64.eqz`. `~x` has no instruction of its own and is written as
-  `push_i64 -1`, `i64.xor`.
+- `!x` of a bool is `i64.eqz`. `!x` of an integer, the bitwise not, has
+  no instruction of its own and is written as `push_i64 -1`, `i64.xor`.
+  The parser decides which of the two it is. `true` and `false` are
+  `push_i64 1` and `push_i64 0`.
 - `for i in a..b` counts while `i < b`; `continue` goes to the step that
   adds 1.
 - A function with a result variable whose last statement is a call or

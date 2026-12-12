@@ -13155,11 +13155,6 @@ fn dfvm_binop(op: i64) (r: i64)
     }
     }
     }
-    // && and || are the and/or of two bools, as in native code.  They
-    // had no case here, so a && b left both values on the stack and the
-    // result was b.
-    if op == 9798 { mut r = dfvm_byte(g_dfvm, 48) }
-    if op == 31870 { mut r = dfvm_byte(g_dfvm, 49) }
     mut r = 0
 }
 
