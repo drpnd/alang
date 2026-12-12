@@ -1486,12 +1486,16 @@ fn insertion_sort(arr: i64, n: i64) (r: i64) {
         mut key = __mem_load(arr + i * 8)
         let j: i64 = 0
         mut j = i - 1
-        while j >= 0 {
-            if __mem_load(arr + j * 8) > key {
-                __mem_store(arr + (j + 1) * 8, __mem_load(arr + j * 8))
-                mut j = j - 1
-            } else {
-                mut j = 0 - 1
+        let moving: i64 = 0
+        mut moving = 1
+        while moving == 1 {
+            mut moving = 0
+            if j >= 0 {
+                if __mem_load(arr + j * 8) > key {
+                    __mem_store(arr + (j + 1) * 8, __mem_load(arr + j * 8))
+                    mut j = j - 1
+                    mut moving = 1
+                }
             }
         }
         __mem_store(arr + (j + 1) * 8, key)
