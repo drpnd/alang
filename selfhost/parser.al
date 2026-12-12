@@ -14763,6 +14763,7 @@ fn run_compiler(argv_ptr: i64) (r: i64)
                 if __byte_load(arg_ptr, 2) == 116 {
                     if __byte_load(arg_ptr, 9) == 108 { mut g_target_os = 1 }
                     if __byte_load(arg_ptr, 9) == 102 { mut g_target_os = 2 }
+                    if __byte_load(arg_ptr, 9) == 109 { mut g_target_os = 0 }
                 }
                 if __byte_load(arg_ptr, 2) == 120 { mut g_target_isa = 1 }
                 if __byte_load(arg_ptr, 2) == 101 {
@@ -14780,6 +14781,13 @@ fn run_compiler(argv_ptr: i64) (r: i64)
             }
         }
         mut i = i + 1
+    }
+    // --target=macos: a compiler hosted on Linux starts with Linux values
+    // here, so the macOS ones are set explicitly for cross-compilation.
+    if g_target_os == 0 {
+        mut TSC_WRITE = 4
+        mut TSC_MMAP = 197
+        mut T_MAP_FLAGS = 4098
     }
     if g_target_os == 1 {
         mut TSC_WRITE = 64
