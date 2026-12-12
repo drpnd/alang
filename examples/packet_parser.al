@@ -1,6 +1,7 @@
 // Network packet parser: parses IP header fields from raw bytes
 fn main() (r: i64) {
     let pkt: i64 = 0
+    mut pkt = __malloc(64)
     __byte_store(pkt, 0, 0x45)
     __byte_store(pkt, 9, 64)
     __byte_store(pkt, 10, 6)
