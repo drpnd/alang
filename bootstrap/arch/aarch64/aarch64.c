@@ -3260,15 +3260,22 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
             emit_load_imm64(&ctx.tb, 0, 0);       /* X0 = 0 */
             emit_load_imm64(&ctx.tb, 1, 65536);   /* X1 = 65536 (enough for globals + string consts) */
             emit_load_imm64(&ctx.tb, 2, 3);       /* X2 = PROT_READ|PROT_WRITE */
-            emit_load_imm64(&ctx.tb, 3, 0x1002);  /* X3 = MAP_PRIVATE|MAP_ANON */
+            if (g_target_os == 1) {
+                /* Linux: MAP_PRIVATE|MAP_ANONYMOUS is 0x22 and the syscall
+                 * number goes in X8 (mmap = 222). */
+                emit_load_imm64(&ctx.tb, 3, 0x22);
+            } else {
+                emit_load_imm64(&ctx.tb, 3, 0x1002);  /* X3 = MAP_PRIVATE|MAP_ANON */
+            }
             emit32(&ctx.tb, 0x92800004);          /* MOV X4, #-1 (MOVN X4, #0) */
             emit_load_imm64(&ctx.tb, 5, 0);       /* X5 = 0 */
-            emit_load_imm64(&ctx.tb, 16, 197);    /* X16 = SYS_mmap */
             if (g_target_os == 1) {
-            emit32(&ctx.tb, 0xD4000001);          /* SVC #0 (Linux) */
-        } else {
-            emit32(&ctx.tb, 0xD4001001);          /* SVC #0x80 (macOS) */
-        }
+                emit_load_imm64(&ctx.tb, 8, 222);     /* X8 = SYS_mmap (Linux) */
+                emit32(&ctx.tb, 0xD4000001);          /* SVC #0 (Linux) */
+            } else {
+                emit_load_imm64(&ctx.tb, 16, 197);    /* X16 = SYS_mmap */
+                emit32(&ctx.tb, 0xD4001001);          /* SVC #0x80 (macOS) */
+            }
             /* MOV X19, X0 (global base pointer) */
             emit_orr_reg(&ctx.tb, 19, 31, 0, 1);
             /* Restore argv (X1) from [SP, #8], then argc (X0) from [SP], #16 */
