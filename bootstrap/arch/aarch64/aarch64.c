@@ -2458,15 +2458,17 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 
         /* Load return value from FP-relative slot */
         if (dst < 0) {
-            /* Spilled: load into X16 and save to spill slot */
+            /* Spilled: load into X17; spill_store(17, rspill) below writes
+             * it to the spill slot.  This used to load into X16, so the
+             * store below saved whatever X17 held and the result was lost. */
             int ret_off = -1120 - (max_cs + 1) * 8;
             if (ret_off >= -256 && ret_off <= 255) {
-                uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((ret_off & 0x1FF) << 12) | (29 << 5) | 16;
+                uint32_t ldr = (0xF8U << 24) | (1U << 22) | ((ret_off & 0x1FF) << 12) | (29 << 5) | 17;
                 emit32(&ctx->tb, ldr);
             } else {
                 emit_load_imm64(&ctx->tb, 16, ret_off);
                 emit_add_reg(&ctx->tb, 16, 29, 16, 1);
-                uint32_t ldr = (0xF9U << 24) | (1U << 22) | (0 << 10) | ((16 & 31) << 5) | 16;
+                uint32_t ldr = (0xF9U << 24) | (1U << 22) | (0 << 10) | ((16 & 31) << 5) | 17;
                 emit32(&ctx->tb, ldr);
             }
         } else if (dst != 31) {
