@@ -72,6 +72,15 @@ NATIVE_RUN=0
 NATIVE_SKIP=0
 MEMORY_RUN=0
 
+# The compiler options for programs that must run on this machine: where
+# the compiler writes system calls itself (sockets, graphs), it writes
+# them with the numbers of its target.
+HOST_TARGET=""
+case "$(uname -s)/$(uname -m)" in
+    Linux/x86_64)  HOST_TARGET="--target=linux --x86-64" ;;
+    Linux/aarch64) HOST_TARGET="--target=linux" ;;
+esac
+
 # clean_text
 # Filters stdin the way the checks compare output: no NUL bytes, blanks or
 # newlines, at most 1000 bytes.
@@ -436,6 +445,37 @@ dfvm_host_test() {
         return 1
     fi
     object_run_check "$name" "$expected" "$status" "$TMPDIR/${name}.dfasm" --
+}
+
+# dfvm_target_test NAME SOURCE EXPECTED_OUTPUT EXPECTED_STATUS
+# Like dfvm_host_test, for programs in which the compiler writes system
+# calls: they are compiled for this machine ($HOST_TARGET).
+dfvm_target_test() {
+    local name="$1"
+    local src="$2"
+    local expected="$3"
+    local status="$4"
+    TOTAL=$((TOTAL + 1))
+
+    local al_file="$TMPDIR/${name}.al"
+    local dfvm_file="$TMPDIR/${name}.dfvm"
+    local asm_file="$TMPDIR/${name}.dfasm"
+    echo "$src" > "$al_file"
+    if ! $COMPILER "$al_file" "$dfvm_file" --dfvm $HOST_TARGET > "$TMPDIR/${name}_compile.log" 2>&1 \
+        || ! $COMPILER "$al_file" "$asm_file" --emit-dfvm-asm $HOST_TARGET > "$TMPDIR/${name}_compile.log" 2>&1; then
+        echo "FAIL: $name - DFVM compilation failed"
+        cat "$TMPDIR/${name}_compile.log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    if ! "$DFVM_AS" "$asm_file" "$asm_file.dfvm" --bytecode > "$TMPDIR/${name}_as.log" 2>&1 \
+        || ! cmp -s "$dfvm_file" "$asm_file.dfvm"; then
+        echo "FAIL: $name - assembled bytecode differs from the --dfvm output"
+        cat "$TMPDIR/${name}_as.log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    object_run_check "$name" "$expected" "$status" "$asm_file" --
 }
 
 # dfvm_compile_error_test NAME SOURCE EXPECTED_MESSAGE
@@ -1174,6 +1214,35 @@ fn main() (r: i64) {
 
 fi
 
+echo "--- Routes ---"
+
+# A route is a function: it calls the handler of the first arm whose
+# condition holds and returns its result.
+dfvm_test "dfvm_route" \
+    'fn low(x: i64) (r: i64) { mut r = x + 1 }
+fn mid(x: i64) (r: i64) { mut r = x * 2 }
+fn high(x: i64) (r: i64) { mut r = 0 - x }
+fn other(x: i64) (r: i64) { mut r = 7 }
+route Classify {
+    p if p < 10 => low,
+    p if p <= 100000 => mid,
+    q if q == 123456789 => high,
+    _ => other
+}
+route Always { _ => mid }
+route Never { p if p == 1 => low }
+fn main() (r: i64) {
+    println(Classify(3))
+    println(Classify(10))
+    println(Classify(70000))
+    println(Classify(123456789))
+    println(Classify(200000))
+    println(Always(21))
+    println(Never(1) + Never(5))
+    mut r = 0
+}' \
+    "4 20 140000 -123456789 7 42 2"
+
 echo "--- Compiler errors for DFVM output ---"
 
 dfvm_compile_error_test "dfvm_err_break_outside_loop" \
@@ -1189,6 +1258,24 @@ dfvm_compile_error_test "dfvm_err_continue_outside_loop" \
     mut r = 0
 }' \
     "error: continue outside of a loop"
+
+dfvm_compile_error_test "dfvm_err_route_handler" \
+    'route R { p if p == 1 => missing }
+fn main() (r: i64) {
+    println(R(1))
+    mut r = 0
+}' \
+    "error: the handler of a route is not a function of the program: missing"
+
+dfvm_compile_error_test "dfvm_err_graph_stage" \
+    'graph main { source("file:x") |> missing |> sink("stdout") }' \
+    "error: the stage of a graph is not a function of the program: missing"
+
+dfvm_compile_error_test "dfvm_err_graph_and_main" \
+    'fn inc(x: i64) (r: i64) { mut r = x + 1 }
+graph g { source("file:x") |> inc |> sink("stdout") }
+fn main() (r: i64) { mut r = 0 }' \
+    "error: a program with a graph cannot have a function main"
 
 dfvm_compile_error_test "dfvm_err_memory_arguments" \
     'fn main() (r: i64) {
@@ -2020,15 +2107,15 @@ dfvm_host_test "dfvm_syscall" \
 # Not on aarch64 Linux: call 73, which the compiler writes for __poll
 # there as the direct code generator does, is ppoll with other arguments.
 case "$(uname -s)/$(uname -m)" in
-    Darwin/*)      SYS_SOCKETPAIR=135; HOST_TARGET="" ;;
-    Linux/x86_64)  SYS_SOCKETPAIR=53;  HOST_TARGET="--target=linux --x86-64" ;;
+    Darwin/*)      SYS_SOCKETPAIR=135 ;;
+    Linux/x86_64)  SYS_SOCKETPAIR=53 ;;
     *)             SYS_SOCKETPAIR="" ;;
 esac
 if [ -z "$SYS_SOCKETPAIR" ]; then
     echo "(left out: dfvm_socket_builtins on $(uname -s)/$(uname -m))"
 else
-TOTAL=$((TOTAL + 1))
-echo "fn main() (r: i64) {
+dfvm_target_test "dfvm_socket_builtins" \
+    "fn main() (r: i64) {
     let sv = __malloc(16)
     let rc = __syscall($SYS_SOCKETPAIR, 1, 1, 0, sv)
     let fds = __mem_load(sv)
@@ -2050,17 +2137,38 @@ echo "fn main() (r: i64) {
     println(__socket_close(a))
     println(__socket_close(b))
     mut r = 0
-}" > "$TMPDIR/dfvm_socket_builtins.al"
-if ! $COMPILER "$TMPDIR/dfvm_socket_builtins.al" "$TMPDIR/dfvm_socket_builtins.dfasm" \
-        --emit-dfvm-asm $HOST_TARGET > "$TMPDIR/dfvm_socket_builtins.log" 2>&1; then
-    echo "FAIL: dfvm_socket_builtins - writing DFVM assembly failed"
-    cat "$TMPDIR/dfvm_socket_builtins.log"
-    FAIL=$((FAIL + 1))
-else
-    object_run_check "dfvm_socket_builtins" "0 0 8 1 8 12345 0 0 0 0" 0 \
-        "$TMPDIR/dfvm_socket_builtins.dfasm" --
+}" \
+    "0 0 8 1 8 12345 0 0 0 0" 0
 fi
-fi
+
+# A graph is the main function of its program: a loop that reads 8-byte
+# values from the source, hands each one from stage to stage and gives it
+# to the sink.  The compiler writes the file system calls of the source
+# and the sink, so these programs are compiled for this machine as well.
+printf '\001\0\0\0\0\0\0\0\002\0\0\0\0\0\0\0\003\0\0\0\0\0\0\0\004\0\0\0\0\0\0\0\005\0\0\0\0\0\0\0\006\0\0\0\0\0\0\0' \
+    > "$TMPDIR/graph_in.bin"
+
+# A function, a closure that filters and a closure that maps; in the
+# second graph a coroutine, whose values replace those of the source
+# until it has finished, and a function behind it.
+dfvm_target_test "dfvm_graph_stages" \
+    "fn inc(x: i64) (r: i64) { mut r = x + 1 }
+coro gen() (r: i64) { yield 10; yield 20; yield 30; yield 40 }
+graph main { source(\"file:$TMPDIR/graph_in.bin\") |> inc |> filter(|x| x != 4) |> map(|x| x * 10) |> sink(\"stdout\") }
+graph second { source(\"file:$TMPDIR/graph_in.bin\") |> gen |> inc |> sink(\"stdout\") }" \
+    "20 30 50 60 70 11 21 31 41" 0
+
+# reduce gives one value at the end of its graph; a file as sink, which
+# the next graph reads without any stage; a function that filters and a
+# function that reduces.
+dfvm_target_test "dfvm_graph_reduce_and_files" \
+    "fn odd(x: i64) (r: i64) { mut r = x & 1 }
+fn add(x: i64, acc: i64) (r: i64) { mut r = x + acc }
+graph main { source(\"file:$TMPDIR/graph_in.bin\") |> reduce(|x, acc| x + acc, 100) |> sink(\"file:$TMPDIR/graph_out.bin\") }
+graph second { source(\"file:$TMPDIR/graph_out.bin\") |> sink(\"stdout\") }
+graph third { source(\"file:$TMPDIR/graph_in.bin\") |> filter(odd) |> reduce(add, 7) |> sink(\"stdout\") }
+graph fourth { source(\"file:$TMPDIR/graph_missing.bin\") |> sink(\"stdout\") }" \
+    "121 16" 0
 
 fi
 fi

@@ -2813,6 +2813,9 @@ let g_dfvm_last_off: i64 = 0
 let g_dfvm_last_name: i64 = 0
 // 1 while the function being emitted is a coroutine (see dfvm_await).
 let g_dfvm_in_coro: i64 = 0
+// The list of the program's functions in the order of the source
+// (dfvm_all_funcs), for dfvm_is_coro.
+let g_dfvm_funcs: i64 = 0
 let g_str_const: i64 = 0
 let g_str_const_count: i64 = 0
 let g_adr_patch_pos: i64 = 0
@@ -11950,8 +11953,10 @@ fn route_add(name: i64) (r: i64)
 {
     mut g_route_name = name
     mut g_route_count = g_route_count + 1
-    __mem_store(g_route_state + 0, malloc(512))
+    // 64 conditions, and behind them the variable each arm names
+    __mem_store(g_route_state + 0, malloc(1024))
     __mem_store(g_route_state + 8, malloc(512))
+    __mem_store(g_route_state + 16, 0)
     __mem_store(g_route_state + 24, 0)
     mut r = 0
 }
@@ -11971,6 +11976,7 @@ fn route_arm_add(cond_node: i64, handler_name: i64) (r: i64)
     mut ah = __mem_load(g_route_state + 8)
     mut cnt = __mem_load(g_route_state + 24)
     __mem_store(ac + cnt * 8, cond_node)
+    __mem_store(ac + 512 + cnt * 8, __mem_load(g_route_state + 16))
     __mem_store(ah + cnt * 8, handler_name)
     mut cnt = cnt + 1
     __mem_store(g_route_state + 24, cnt)
@@ -14514,6 +14520,610 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
     mut r = 0
 }
 
+// === Routes and graphs in DFVM output ===
+
+// 1 when name is a coroutine of the program.
+fn dfvm_is_coro(name: i64) (r: i64)
+{
+    let list: i64 = 0
+    let nd: i64 = 0
+    let sn: i64 = 0
+    let found: i64 = 0
+    mut sn = name
+    mut found = 0
+    mut list = g_dfvm_funcs
+    while list > 0 {
+        mut nd = __mem_load(g_ast_a + list * 8)
+        if nd > 0 {
+            if my_str_eq(__mem_load(g_ast_val + nd * 8), sn) == 1 {
+                if __mem_load(g_ast_kind + nd * 8) == 24 {
+                    mut found = 1
+                }
+            }
+        }
+        mut list = __mem_load(g_ast_b + list * 8)
+    }
+    mut r = found
+}
+
+// push_local and pop_local of a hidden local, which is declared where it
+// is used first.
+fn dfvm_hl_push(name: i64) (r: i64)
+{
+    let sn: i64 = 0
+    let t: i64 = 0
+    mut sn = name
+    mut t = dfvm_temp(sn)
+    mut r = dfvm_ins_slot(64, t, sn)
+    mut r = 0
+}
+
+fn dfvm_hl_pop(name: i64) (r: i64)
+{
+    let sn: i64 = 0
+    let t: i64 = 0
+    mut sn = name
+    mut t = dfvm_temp(sn)
+    mut r = dfvm_ins_slot(65, t, sn)
+    mut r = 0
+}
+
+// 1 when name is the variable of a route arm: a name, and not "_".
+fn dfvm_route_var(name: i64) (r: i64)
+{
+    mut r = 0
+    if name != 0 {
+        mut r = 1
+        if __byte_load(name, 0) == 95 {
+            if __byte_load(name, 1) == 0 {
+                mut r = 0
+            }
+        }
+    }
+}
+
+// route NAME { x if CONDITION => handler, ..., _ => handler } is the
+// function NAME(x): it calls the handler of the first arm whose
+// condition holds, with x, and returns what the handler returns; 0 when
+// no arm fits.  i is the number of the route.  (The direct code
+// generator, gen_route_dispatch_native, compares x with the number on
+// the right of the condition; here the condition is an expression like
+// any other.)
+fn dfvm_route_body(i: i64) (r: i64)
+{
+    let base: i64 = 0
+    let name: i64 = 0
+    let conds: i64 = 0
+    let hands: i64 = 0
+    let bind: i64 = 0
+    let n: i64 = 0
+    let j: i64 = 0
+    let cond: i64 = 0
+    let h: i64 = 0
+    let fnidx: i64 = 0
+    let next: i64 = 0
+    let av: i64 = 0
+    let t: i64 = 0
+    mut base = i * 40
+    mut name = __mem_load(g_route_state + base + 32)
+    mut conds = __mem_load(g_route_state + base + 40)
+    mut hands = __mem_load(g_route_state + base + 48)
+    mut n = __mem_load(g_route_state + base + 64)
+    // The parameter has the name of the first variable an arm names.
+    mut bind = 0
+    mut j = 0
+    while j < n {
+        mut av = __mem_load(conds + 512 + j * 8)
+        if bind == 0 {
+            if dfvm_route_var(av) == 1 {
+                mut bind = av
+            }
+        }
+        mut j = j + 1
+    }
+    if bind == 0 {
+        mut bind = "__dfvm_x"
+    }
+    mut g_var_count = 0
+    mut g_dfvm_last = 0
+    mut g_dfvm_loop = 0
+    mut g_dfvm_in_coro = 0
+    mut g_dfvm_match_depth = 0
+    mut r = dfvm_update_offset(name)
+    mut r = dfvm_func_begin(name)
+    mut r = var_add(bind, 0)
+    mut r = dfvm_slot_decl("param", bind)
+    mut g_var_count = 1
+    mut j = 0
+    while j < n {
+        mut cond = __mem_load(conds + j * 8)
+        mut h = __mem_load(hands + j * 8)
+        mut fnidx = 0 - 1
+        if h != 0 {
+            mut fnidx = dfvm_fn_lookup(g_dfvm, h)
+        }
+        if fnidx < 0 {
+            mut r = compile_error("the handler of a route is not a function of the program", h)
+        } else {
+            mut next = 0
+            if cond > 0 {
+                // an arm that calls the value by another name gets a
+                // local of that name
+                mut av = __mem_load(conds + 512 + j * 8)
+                if dfvm_route_var(av) == 1 {
+                    if my_str_eq(av, bind) == 0 {
+                        mut t = dfvm_temp(av)
+                        mut r = dfvm_ins_slot(64, 0, bind)
+                        mut r = dfvm_ins_slot(65, t, av)
+                    }
+                }
+                mut r = dfvm_expr(cond)
+                mut next = dfvm_br_fwd(82)
+            }
+            mut r = dfvm_ins_slot(64, 0, bind)
+            mut r = dfvm_ins_call(fnidx, 1)
+            mut r = dfvm_ins(84)
+            if cond > 0 {
+                mut r = dfvm_br_here(next)
+            }
+        }
+        mut j = j + 1
+    }
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_ins(84)
+    mut r = dfvm_func_end()
+    mut r = 0
+}
+
+// The name "__gs_N" of the hidden local of stage n of a graph block: the
+// closure or the coroutine of the stage.
+fn dfvm_stage_name(n: i64) (r: i64)
+{
+    let buf: i64 = 0
+    mut buf = dfvm_closure_name(n)
+    __byte_store(buf, 2, 103)
+    __byte_store(buf, 3, 115)
+    mut r = buf
+}
+
+// The first 8 bytes of a sockaddr_in for the port and the address (0, or
+// 16777343 for 127.0.0.1): Linux starts it with the family in two bytes,
+// macOS and FreeBSD with the length 16 and the family in one byte each.
+fn dfvm_sockaddr(port: i64, addr: i64) (r: i64)
+{
+    let sp: i64 = 0
+    let sa: i64 = 0
+    let w: i64 = 0
+    mut sp = port
+    mut sa = addr
+    mut w = dfvm_sc(528, 2, 2, 528)
+    mut w = w | (((sp >> 8) & 255) << 16)
+    mut w = w | ((sp & 255) << 24)
+    mut w = w | (sa << 32)
+    mut r = w
+}
+
+// A new TCP socket in the hidden local __g_t, and the address for it at
+// __g_buf + 16.
+fn dfvm_g_socket(port: i64, addr: i64) (r: i64)
+{
+    let sp: i64 = 0
+    let sa: i64 = 0
+    mut sp = port
+    mut sa = addr
+    mut r = dfvm_ins_i64(dfvm_sc(97, 198, 41, 97))
+    mut r = dfvm_ins_i64(2)
+    mut r = dfvm_ins_i64(1)
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_ins_syscall(3)
+    mut r = dfvm_hl_pop("__g_t")
+    mut r = dfvm_hl_push("__g_buf")
+    mut r = dfvm_ins_i64(16)
+    mut r = dfvm_ins(16)
+    mut r = dfvm_ins_i64(dfvm_sockaddr(sp, sa))
+    mut r = dfvm_ins_mem(1, 0)
+    mut r = 0
+}
+
+// bind or connect (the system call nr) of the socket __g_t with the
+// address at __g_buf + 16.  The result of the call is dropped.
+fn dfvm_g_addr_call(nr: i64) (r: i64)
+{
+    mut r = dfvm_ins_i64(nr)
+    mut r = dfvm_hl_push("__g_t")
+    mut r = dfvm_hl_push("__g_buf")
+    mut r = dfvm_ins_i64(16)
+    mut r = dfvm_ins(16)
+    mut r = dfvm_ins_i64(16)
+    mut r = dfvm_ins_syscall(3)
+    mut r = dfvm_ins(68)
+    mut r = 0
+}
+
+// open(path) for reading (wr 0) or for writing a new file (wr 1).  The
+// file descriptor is left on the stack.  aarch64 Linux has openat only,
+// which takes the directory first.
+fn dfvm_g_open(path: i64, wr: i64) (r: i64)
+{
+    let sp: i64 = 0
+    let sw: i64 = 0
+    let n: i64 = 0
+    mut sp = path
+    mut sw = wr
+    mut n = 3
+    mut r = dfvm_ins_i64(dfvm_sc(5, 56, 2, 5))
+    if g_target_os == 1 {
+        if g_target_isa == 0 {
+            mut r = dfvm_ins_i64(0 - 100)
+            mut n = 4
+        }
+    }
+    mut r = dfvm_ins_str(sp)
+    if sw == 1 {
+        // O_WRONLY | O_CREAT | O_TRUNC and the mode 0644
+        mut r = dfvm_ins_i64(dfvm_sc(1537, 577, 577, 1537))
+        mut r = dfvm_ins_i64(420)
+    } else {
+        mut r = dfvm_ins_i64(0)
+        mut r = dfvm_ins_i64(0)
+    }
+    mut r = dfvm_ins_syscall(n)
+    mut r = 0
+}
+
+// read or write (file 1), recvfrom or sendto (file 0) of the 8 bytes at
+// __g_buf, with the descriptor in the hidden local fd.  The result of the
+// call is left on the stack.
+fn dfvm_g_transfer(nr: i64, fd: i64, file: i64) (r: i64)
+{
+    let sfd: i64 = 0
+    let sfile: i64 = 0
+    mut sfd = fd
+    mut sfile = file
+    mut r = dfvm_ins_i64(nr)
+    mut r = dfvm_hl_push(sfd)
+    mut r = dfvm_hl_push("__g_buf")
+    mut r = dfvm_ins_i64(8)
+    if sfile == 1 {
+        mut r = dfvm_ins_syscall(3)
+    } else {
+        mut r = dfvm_ins_i64(0)
+        mut r = dfvm_ins_i64(0)
+        mut r = dfvm_ins_i64(0)
+        mut r = dfvm_ins_syscall(6)
+    }
+    mut r = 0
+}
+
+// What a source or sink URI names: 1 "tcp-listen:PORT", 2 "tcp:PORT",
+// 3 "file:PATH", 0 anything else.
+fn dfvm_uri_kind(uri: i64) (r: i64)
+{
+    let su: i64 = 0
+    let kind: i64 = 0
+    mut su = uri
+    mut kind = 0
+    if su != 0 {
+        if uri_starts_with(su, "tcp-listen:") == 1 {
+            mut kind = 1
+        } else {
+            if uri_starts_with(su, "tcp:") == 1 {
+                mut kind = 2
+            } else {
+                if uri_starts_with(su, "file:") == 1 {
+                    mut kind = 3
+                }
+            }
+        }
+    }
+    mut r = kind
+}
+
+// The source of a graph block: reads the next value, 8 bytes, to __g_buf
+// and leaves the number of bytes on the stack (0 or less: the source is
+// exhausted).  The file or the connection is opened when the first value
+// is read and kept in __g_in.  "file:PATH" reads a file.
+// "tcp-listen:PORT" waits for one connection on the port and reads from
+// it; "tcp:PORT" connects to the port on this machine.  Any other
+// source has no values.
+fn dfvm_graph_source(uri: i64) (r: i64)
+{
+    let su: i64 = 0
+    let kind: i64 = 0
+    let ready: i64 = 0
+    mut su = uri
+    mut kind = dfvm_uri_kind(su)
+    if kind == 0 {
+        mut r = dfvm_ins_i64(0)
+    } else {
+        mut r = dfvm_hl_push("__g_in")
+        mut ready = dfvm_br_fwd(81)
+        if kind == 3 {
+            mut r = dfvm_g_open(su + 5, 0)
+            mut r = dfvm_hl_pop("__g_in")
+        } else {
+            if kind == 1 {
+                mut r = dfvm_g_socket(uri_parse_port(su, 11), 0)
+                mut r = dfvm_g_addr_call(dfvm_sc(104, 200, 49, 104))
+                // listen(socket, 128)
+                mut r = dfvm_ins_i64(dfvm_sc(106, 201, 50, 106))
+                mut r = dfvm_hl_push("__g_t")
+                mut r = dfvm_ins_i64(128)
+                mut r = dfvm_ins_syscall(2)
+                mut r = dfvm_ins(68)
+                // accept(socket, 0, 0)
+                mut r = dfvm_ins_i64(dfvm_sc(30, 202, 43, 30))
+                mut r = dfvm_hl_push("__g_t")
+                mut r = dfvm_ins_i64(0)
+                mut r = dfvm_ins_i64(0)
+                mut r = dfvm_ins_syscall(3)
+                mut r = dfvm_hl_pop("__g_in")
+            } else {
+                mut r = dfvm_g_socket(uri_parse_port(su, 4), 16777343)
+                mut r = dfvm_g_addr_call(dfvm_sc(98, 203, 42, 98))
+                mut r = dfvm_hl_push("__g_t")
+                mut r = dfvm_hl_pop("__g_in")
+            }
+        }
+        mut r = dfvm_br_here(ready)
+        if kind == 3 {
+            mut r = dfvm_g_transfer(dfvm_sc(3, 63, 0, 3), "__g_in", 1)
+        } else {
+            mut r = dfvm_g_transfer(dfvm_sc(29, 207, 45, 29), "__g_in", 0)
+        }
+    }
+    mut r = 0
+}
+
+// The sink of a graph block takes the value in __g_v.  "file:PATH"
+// writes its 8 bytes to a new file and "tcp:PORT" sends them to the port
+// on this machine; the file or the connection is opened for the first
+// value and kept in __g_out.  Any other sink prints the value as a
+// number on a line of its own.
+fn dfvm_graph_sink(uri: i64) (r: i64)
+{
+    let su: i64 = 0
+    let kind: i64 = 0
+    let ready: i64 = 0
+    mut su = uri
+    mut kind = dfvm_uri_kind(su)
+    if kind == 1 {
+        mut kind = 0
+    }
+    if kind == 0 {
+        mut r = dfvm_hl_push("__g_v")
+        mut r = dfvm_ins_builtin(1, 1)
+        mut r = dfvm_ins(68)
+    } else {
+        mut r = dfvm_hl_push("__g_out")
+        mut ready = dfvm_br_fwd(81)
+        if kind == 3 {
+            mut r = dfvm_g_open(su + 5, 1)
+            mut r = dfvm_hl_pop("__g_out")
+        } else {
+            mut r = dfvm_g_socket(uri_parse_port(su, 4), 16777343)
+            mut r = dfvm_g_addr_call(dfvm_sc(98, 203, 42, 98))
+            mut r = dfvm_hl_push("__g_t")
+            mut r = dfvm_hl_pop("__g_out")
+        }
+        mut r = dfvm_br_here(ready)
+        mut r = dfvm_hl_push("__g_buf")
+        mut r = dfvm_hl_push("__g_v")
+        mut r = dfvm_ins_mem(1, 0)
+        if kind == 3 {
+            mut r = dfvm_g_transfer(dfvm_sc(4, 64, 1, 4), "__g_out", 1)
+        } else {
+            mut r = dfvm_g_transfer(dfvm_sc(133, 206, 44, 133), "__g_out", 0)
+        }
+        mut r = dfvm_ins(68)
+    }
+    mut r = 0
+}
+
+// One stage of a graph block: stage number i of the program, k of its
+// block.  The value is in __g_v; top is the head of the block's loop,
+// where a stage goes when it has no value for the stages after it.
+//   function or map(f)     the value becomes f(value)
+//   filter(f)              f(value) == 0: the value is dropped
+//   reduce(f, first)       __g_acc becomes f(value, __g_acc), which is
+//                          also the value for the stages that follow
+//   a coroutine            the value becomes what the coroutine yields
+//                          next; dropped once the coroutine has finished
+// A closure in place of f is called through the hidden local of the
+// stage.
+fn dfvm_graph_stage(i: i64, k: i64, top: i64) (r: i64)
+{
+    let si: i64 = 0
+    let stop: i64 = 0
+    let ttype: i64 = 0
+    let tname: i64 = 0
+    let slot: i64 = 0
+    let fnidx: i64 = 0
+    mut si = i
+    mut stop = top
+    mut slot = dfvm_stage_name(k)
+    mut ttype = __mem_load(g_graph_types + si * 8)
+    mut tname = __mem_load(g_graph_transforms + si * 8)
+    if ttype >= 4 {
+        mut r = dfvm_hl_push(slot)
+        mut r = dfvm_hl_push("__g_v")
+        if ttype == 6 {
+            mut r = dfvm_hl_push("__g_acc")
+            mut r = dfvm_ins_callptr(3)
+            mut r = dfvm_hl_pop("__g_acc")
+            mut r = dfvm_hl_push("__g_acc")
+            mut r = dfvm_hl_pop("__g_v")
+        } else {
+            mut r = dfvm_ins_callptr(2)
+            if ttype == 5 {
+                mut r = dfvm_br_back(82, stop)
+            } else {
+                mut r = dfvm_hl_pop("__g_v")
+            }
+        }
+    } else {
+        if dfvm_is_coro(tname) == 1 {
+            mut r = dfvm_hl_push(slot)
+            mut r = dfvm_ins_builtin(15, 1)
+            mut r = dfvm_hl_pop("__g_v")
+            mut r = dfvm_hl_push(slot)
+            mut r = dfvm_ins_builtin(16, 1)
+            mut r = dfvm_br_back(81, stop)
+        } else {
+            mut fnidx = 0 - 1
+            if tname != 0 {
+                mut fnidx = dfvm_fn_lookup(g_dfvm, tname)
+            }
+            if fnidx < 0 {
+                mut r = compile_error("the stage of a graph is not a function of the program", tname)
+            } else {
+                mut r = dfvm_hl_push("__g_v")
+                if ttype == 3 {
+                    mut r = dfvm_hl_push("__g_acc")
+                    mut r = dfvm_ins_call(fnidx, 2)
+                    mut r = dfvm_hl_pop("__g_acc")
+                    mut r = dfvm_hl_push("__g_acc")
+                    mut r = dfvm_hl_pop("__g_v")
+                } else {
+                    mut r = dfvm_ins_call(fnidx, 1)
+                    if ttype == 2 {
+                        mut r = dfvm_br_back(82, stop)
+                    } else {
+                        mut r = dfvm_hl_pop("__g_v")
+                    }
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// One graph block, number bi, with the stages block_start to block_end
+// (not included) of the program: a loop that reads a value from the
+// source, hands it from stage to stage and gives it to the sink.
+fn dfvm_graph_block(bi: i64, block_start: i64, block_end: i64) (r: i64)
+{
+    let sbi: i64 = 0
+    let bs: i64 = 0
+    let be: i64 = 0
+    let i: i64 = 0
+    let has_reduce: i64 = 0
+    let first: i64 = 0
+    let top: i64 = 0
+    let done: i64 = 0
+    let cl: i64 = 0
+    let cl_v: i64 = 0
+    let cl_a: i64 = 0
+    let cl_b: i64 = 0
+    let tname: i64 = 0
+    mut sbi = bi
+    mut bs = block_start
+    mut be = block_end
+    // The descriptors of the source and the sink, and 32 bytes of memory:
+    // the value on its way in or out, and behind it a socket address.
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_hl_pop("__g_in")
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_hl_pop("__g_out")
+    mut r = dfvm_ins_i64(32)
+    mut r = dfvm_ins_builtin(31, 1)
+    mut r = dfvm_hl_pop("__g_buf")
+    // The first value of the accumulator is that of the block's last
+    // reduce, as in the direct code generator.
+    mut has_reduce = 0
+    mut first = 0
+    mut i = bs
+    while i < be {
+        if graph_is_reduce(__mem_load(g_graph_types + i * 8)) == 1 {
+            mut has_reduce = 1
+            mut first = __mem_load(g_graph_reduces + i * 8)
+        }
+        mut i = i + 1
+    }
+    if has_reduce == 1 {
+        mut r = dfvm_ins_i64(first)
+        mut r = dfvm_hl_pop("__g_acc")
+    }
+    // The coroutines and the closures of the stages, once before the loop
+    mut i = bs
+    while i < be {
+        if __mem_load(g_graph_types + i * 8) >= 4 {
+            mut cl = __mem_load(g_graph_closures + i * 8)
+            mut cl_v = ast_field(cl, g_ast_val)
+            mut cl_a = ast_field(cl, g_ast_a)
+            mut cl_b = ast_field(cl, g_ast_b)
+            mut r = dfvm_closure(cl_v, cl_a, cl_b)
+            mut r = dfvm_hl_pop(dfvm_stage_name(i - bs))
+        } else {
+            mut tname = __mem_load(g_graph_transforms + i * 8)
+            if dfvm_is_coro(tname) == 1 {
+                mut r = dfvm_ins_fn_name(tname)
+                mut r = dfvm_ins_builtin(14, 1)
+                mut r = dfvm_hl_pop(dfvm_stage_name(i - bs))
+            }
+        }
+        mut i = i + 1
+    }
+    // One turn of the loop for every value of the source
+    mut top = dfvm_loop_head()
+    mut r = dfvm_graph_source(__mem_load(g_graph_src_uris + sbi * 8))
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_ins(35)
+    mut done = dfvm_br_fwd(81)
+    mut r = dfvm_hl_push("__g_buf")
+    mut r = dfvm_ins_mem(0, 0)
+    mut r = dfvm_hl_pop("__g_v")
+    mut i = bs
+    while i < be {
+        mut r = dfvm_graph_stage(i, i - bs, top)
+        mut i = i + 1
+    }
+    // A block with a reduce hands on one value, after the last turn
+    if has_reduce == 0 {
+        mut r = dfvm_graph_sink(__mem_load(g_graph_sink_uris + sbi * 8))
+    }
+    mut r = dfvm_br_back(80, top)
+    mut r = dfvm_br_here(done)
+    if has_reduce == 1 {
+        mut r = dfvm_hl_push("__g_acc")
+        mut r = dfvm_hl_pop("__g_v")
+        mut r = dfvm_graph_sink(__mem_load(g_graph_sink_uris + sbi * 8))
+    }
+    mut r = 0
+}
+
+// The graphs of a program are its main function: the blocks run one
+// after the other, each until its source is exhausted (gen_graph in the
+// direct code generator).
+fn dfvm_graph_main() (r: i64)
+{
+    let bi: i64 = 0
+    let bs: i64 = 0
+    let be: i64 = 0
+    mut g_var_count = 0
+    mut g_dfvm_last = 0
+    mut g_dfvm_loop = 0
+    mut g_dfvm_in_coro = 0
+    mut g_dfvm_match_depth = 0
+    mut r = dfvm_update_offset("main")
+    mut r = dfvm_func_begin("main")
+    mut bi = 0
+    while bi < g_graph_block_count {
+        mut bs = __mem_load(g_graph_block_starts + bi * 8)
+        if bi + 1 < g_graph_block_count {
+            mut be = __mem_load(g_graph_block_starts + (bi + 1) * 8)
+        } else {
+            mut be = g_graph_count
+        }
+        mut r = dfvm_graph_block(bi, bs, be)
+        mut bi = bi + 1
+    }
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_ins(84)
+    mut r = dfvm_func_end()
+    mut r = 0
+}
+
 // The first value of a runtime global in a program compiled for Linux
 // x86-64 (see is_host_runtime_program).  The direct code generator stores
 // these values at the start of main; DFVM output starts the globals with
@@ -14550,6 +15160,7 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
         mut curr = next
     }
     mut list = prev
+    mut g_dfvm_funcs = prev
     // Globals.  The assembly text declares each one with its initial value;
     // the bytecode starts with code that stores the non-zero ones (it runs
     // before the BR to main).
@@ -14601,6 +15212,23 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
         }
         mut list = __mem_load(g_ast_b + list * 8)
     }
+    // The routes are functions too, and the graphs are the main function
+    let ri: i64 = 0
+    let graph_main: i64 = 0
+    mut ri = 0
+    while ri < g_route_count {
+        mut r = dfvm_fn_add(g_dfvm, __mem_load(g_route_state + ri * 40 + 32))
+        mut ri = ri + 1
+    }
+    mut graph_main = 0
+    if g_graph_block_count > 0 {
+        if dfvm_fn_lookup(g_dfvm, "main") >= 0 {
+            mut r = compile_error("a program with a graph cannot have a function main", 0)
+        } else {
+            mut r = dfvm_fn_add(g_dfvm, "main")
+            mut graph_main = 1
+        }
+    }
     // Reset list for pass 2
     mut list = prev
     // Pass 2: emit function bodies
@@ -14610,6 +15238,14 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
             mut r = dfvm_func_body(nd)
         }
         mut list = __mem_load(g_ast_b + list * 8)
+    }
+    mut ri = 0
+    while ri < g_route_count {
+        mut r = dfvm_route_body(ri)
+        mut ri = ri + 1
+    }
+    if graph_main == 1 {
+        mut r = dfvm_graph_main()
     }
     // Patch BR to jump to main
     let main_off: i64 = 0

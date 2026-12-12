@@ -601,10 +601,10 @@ system builtins (`__mem_load`, `__mem_store`, `__byte_load`,
 `__byte_store`, `__syscall`, `__malloc` as the builtin `alloc`,
 `__alloca` as `alloca`, `__print_str` and `__print_str_ln` as `print_str`
 and `println_str`), the socket builtins, array elements, struct fields,
-enums and `match`. That is more than the compiler's own source and the
-assembler's source use. Not covered yet: floats in machine code, `route`
-declarations and graph pipelines. The compiler writes no DFVM file after
-any error.
+enums and `match`, `route` declarations and graphs. That is more than
+the compiler's own source and the assembler's source use. Not covered
+yet: floats in machine code. The compiler writes no DFVM file after any
+error.
 
 `await c` outside of a coroutine is `coro_resume`. In a coroutine it is a
 loop, as in the direct code generator: it resumes `c`, and as long as `c`
@@ -627,6 +627,72 @@ processor options of the machine that runs it. Like `__syscall` they
 need machine code. On aarch64 Linux the number written for `__poll` is
 that of the direct code generator, 73, which is `ppoll` there and takes
 its timeout differently; that target has no runtime in the compiler yet.
+
+A `route` declaration is a function with one parameter:
+
+```
+route Classify {
+    p if p < 10 => low,
+    p if p == 80 => web,
+    _ => other
+}
+```
+
+`Classify(x)` calls the handler of the first arm whose condition holds,
+with x as its argument, and returns what the handler returns; without
+such an arm it returns 0. The parameter has the name the first arm gives
+it, and an arm that uses another name gets a local of that name. The
+condition is an expression like any other. (The direct code generator
+compares x with the number on the right of the condition and uses only
+the lowest 16 bits of that number.) A handler that is not a function of
+the program is an error.
+
+The graphs of a program are its `main` function, so a program with a
+graph cannot define `main` itself. Every `graph` block is a loop, and
+the blocks run one after the other:
+
+```
+graph main { source("file:numbers.bin") |> inc |> filter(|x| x > 3) |> sink("stdout") }
+```
+
+One turn of the loop reads a value of 8 bytes from the source, hands it
+from stage to stage and gives it to the sink; the loop ends when the
+source has no more bytes. The hidden locals of `main` are `__g_in` and
+`__g_out` (the descriptors of the source and the sink, opened when the
+first value is read or written), `__g_buf` (32 bytes from `alloc`: the
+value on its way in or out, and a socket address behind it), `__g_v`
+(the value), `__g_acc` (the accumulator of `reduce`) and `__gs_K` for
+stage K of the block (its closure or its coroutine).
+
+| Source | |
+|---|---|
+| `"file:PATH"` | reads the file |
+| `"tcp-listen:PORT"` | waits for one connection on the port and reads from it |
+| `"tcp:PORT"` | connects to the port on this machine and reads from the connection |
+| anything else | has no values |
+
+| Sink | |
+|---|---|
+| `"file:PATH"` | writes the 8 bytes of every value to a new file |
+| `"tcp:PORT"` | connects to the port on this machine and sends the 8 bytes of every value |
+| anything else | prints every value as a number on a line of its own |
+
+| Stage | |
+|---|---|
+| `f` or `map(f)` | the value becomes `f(value)` |
+| `filter(f)` | a value with `f(value) == 0` is dropped: the loop goes on with the next value of the source |
+| `reduce(f, FIRST)` | the accumulator, FIRST at the beginning, becomes `f(value, accumulator)`; the sink gets the accumulator once, when the source has no more values |
+| a coroutine | the value becomes what the coroutine yields next, and the value of the source is not used; values are dropped once the coroutine has finished |
+
+In place of `f` a stage may have a closure (`map(|x| x * 2)`,
+`reduce(|x, acc| x + acc, 0)`). The files and sockets are system calls
+which the compiler writes with the numbers of its target, as for the
+socket builtins, so a program with a graph is compiled for the system
+that runs it and needs machine code. The stages are those of the direct
+code generator. Its sources and sinks for TCP do not work (it reads
+from descriptor 0 instead of the connection and fills in the socket
+address in the layout of Linux only), so for these the DFVM output
+follows what the declaration says and not that code.
 
 An enum value is the address of 16 new bytes from `alloc`: the number of
 the variant and, at offset 8, the argument of a variant that has one.
