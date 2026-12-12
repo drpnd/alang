@@ -12844,9 +12844,14 @@ fn write_dfvm_asm(path: i64) (r: i64)
     let fp: i64 = 0
     let n: i64 = 0
     mut fp = fopen(path, "w")
-    mut n = sys_write(fp, g_da_buf, g_da_pos)
-    if n == g_da_pos {
+    // A failed open gives a negative number on Linux and a small positive
+    // error number on macOS, where 0 to 2 are the standard streams.
+    mut n = 0 - 1
+    if fp >= 3 {
+        mut n = sys_write(fp, g_da_buf, g_da_pos)
         mut r = fclose(fp)
+    }
+    if n == g_da_pos {
         puts("DFVM assembly written")
         mut r = 0
     } else {
@@ -13552,8 +13557,10 @@ fn write_dfvm(path: i64) (r: i64)
     let ft_off: i64 = 0
     let sg2: i64 = 0
     mut fp = fopen(path, "w")
-    if fp == 0 {
-        puts("fopen failed for dfvm")
+    // A failed open gives a negative number on Linux and a small positive
+    // error number on macOS, where 0 to 2 are the standard streams.
+    if fp < 3 {
+        mut r = compile_error("cannot write the output file", path)
         mut r = 1
     } else {
         mut code = __mem_load(g_dfvm)
