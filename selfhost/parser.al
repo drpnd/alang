@@ -3692,7 +3692,22 @@ fn my_str_eq(s1: i64, s2: i64) (r: i64)
     }
     mut r = result
 }
-fn str_hash(s: i64) (r: i64)
+// === Name table ===
+// The variable, function, global, struct-field, enum and type tables store
+// and compare the value returned by str_hash(name).  That value used to be
+// the raw djb2 hash, so two different names with the same hash (x1/vs,
+// c1/as, ts/v1, u8/sz, set/sg2, dst/f32, ...) were treated as one
+// identifier.  str_hash now interns the name: the hash only picks the
+// starting bucket, the strings themselves are compared, and the result is
+// the address of the table's own copy of the name, which is the same for
+// equal names and different for different ones.
+let g_intern_tab: i64 = 0
+let g_intern_count: i64 = 0
+let g_intern_pool: i64 = 0
+let g_intern_pool_pos: i64 = 0
+let g_intern_pool_size: i64 = 0
+
+fn str_hash_raw(s: i64) (r: i64)
 {
     let h: i64 = 0
     let c: i64 = 0
@@ -3706,6 +3721,78 @@ fn str_hash(s: i64) (r: i64)
         mut c = __byte_load(s + i, 0)
     }
     mut r = h
+}
+
+// Copy a NUL-terminated string into storage owned by the name table, so
+// that the interned copy stays valid if the caller's buffer is reused.
+fn intern_copy(s: i64) (r: i64)
+{
+    let len: i64 = 0
+    let dst: i64 = 0
+    let i: i64 = 0
+    mut len = 0
+    while __byte_load(s, len) != 0 {
+        mut len = len + 1
+    }
+    if g_intern_pool_pos + len + 1 > g_intern_pool_size {
+        mut g_intern_pool_size = 1048576
+        if len + 1 > g_intern_pool_size {
+            mut g_intern_pool_size = len + 1
+        }
+        mut g_intern_pool = malloc(g_intern_pool_size)
+        mut g_intern_pool_pos = 0
+    }
+    mut dst = g_intern_pool + g_intern_pool_pos
+    mut i = 0
+    while i < len {
+        __byte_store(dst, i, __byte_load(s, i))
+        mut i = i + 1
+    }
+    __byte_store(dst, len, 0)
+    mut g_intern_pool_pos = g_intern_pool_pos + len + 1
+    mut r = dst
+}
+
+// Returns the unique id of a name (see above).  65536 buckets, linear
+// probing; the compiler stops with an error at 49152 distinct names
+// instead of letting the table fill up.
+fn str_hash(s: i64) (r: i64)
+{
+    let idx: i64 = 0
+    let p: i64 = 0
+    let found: i64 = 0
+    mut found = 0
+    if s == 0 {
+        // The old hash loop dereferenced the null pointer and crashed here.
+        puts("error: internal: identifier lookup with a null name")
+        sys_exit(1)
+    }
+    if s != 0 {
+        if g_intern_tab == 0 {
+            mut g_intern_tab = malloc(524288)
+        }
+        mut idx = str_hash_raw(s) & 65535
+        while found == 0 {
+            mut p = __mem_load(g_intern_tab + idx * 8)
+            if p == 0 {
+                if g_intern_count >= 49152 {
+                    puts("error: too many distinct identifiers (limit 49152)")
+                    sys_exit(1)
+                }
+                mut p = intern_copy(s)
+                __mem_store(g_intern_tab + idx * 8, p)
+                mut g_intern_count = g_intern_count + 1
+                mut found = p
+            } else {
+                if my_str_eq(p, s) == 1 {
+                    mut found = p
+                } else {
+                    mut idx = (idx + 1) & 65535
+                }
+            }
+        }
+    }
+    mut r = found
 }
 
 fn fn_store(h: i64, offset: i64) (r: i64)
