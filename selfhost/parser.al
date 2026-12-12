@@ -5532,8 +5532,10 @@ fn gen_print_int_builtin(is_println: i64) (r: i64)
         let done_label: i64 = 0
         mut done_label = g_code_pos
         mut r = patch_b(done_branch, done_label - done_branch)
+        // Length = end of the digits (rsp+31, where the NUL sits) minus the
+        // first digit.  This was rsp+32, so the NUL was written out as well.
         mut r = x86_mov_reg(2, 4)
-        mut r = x86_add_imm(2, 32)
+        mut r = x86_add_imm(2, 31)
         mut r = x86_sub_reg(2, 6)
         mut r = x86_mov_imm(0, TSC_WRITE)
         mut r = x86_mov_imm(7, 1)
@@ -5605,7 +5607,10 @@ fn gen_print_int_builtin(is_println: i64) (r: i64)
         let done_label2: i64 = 0
         mut done_label2 = g_code_pos
         mut r = patch_b(done_branch2, done_label2 - done_branch2)
-        mut r = emit32(0x910083E3)
+        // add x3, sp, #30 ; sub x2, x3, x1: the digits end at sp+30, where
+        // the NUL sits.  This was sp+32 (0x910083E3), so the NUL and one
+        // more byte of the buffer were written out after the digits.
+        mut r = emit32(0x91007BE3)
         mut r = emit32(0xCB010062)
         mut r = gen_mov(4, 1)
         mut r = gen_mov(5, 2)
