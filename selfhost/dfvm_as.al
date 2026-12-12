@@ -3913,10 +3913,10 @@ fn o_data() (r: i64)
 
 // One section header.  The link, info and entry size fields come from
 // g_sh_link, g_sh_info and g_sh_ent, which are set to 0 again.
-fn elf_section(name: i64, type: i64, flags: i64, off: i64, size: i64, align: i64) (r: i64)
+fn elf_section(name: i64, stype: i64, flags: i64, off: i64, size: i64, align: i64) (r: i64)
 {
     mut r = o32(name)
-    mut r = o32(type)
+    mut r = o32(stype)
     mut r = o64(flags)
     mut r = o64(0)
     mut r = o64(off)
@@ -3939,32 +3939,32 @@ fn elf_relocs() (r: i64)
     let i: i64 = 0
     let kind: i64 = 0
     let sym: i64 = 0
-    let type: i64 = 0
+    let rtype: i64 = 0
     let add: i64 = 0
     mut i = 0
     while i < g_rel_n {
         mut kind = __mem_load(g_rel_kind + i * 8)
         mut sym = 1
         mut add = 0
-        mut type = 0
+        mut rtype = 0
         if kind == 1 {
             mut sym = 2 + __mem_load(g_ext_final + __mem_load(g_rel_sym + i * 8) * 8)
         }
         if g_isa == 0 {
             // R_AARCH64_CALL26, R_AARCH64_ADR_PREL_PG_HI21,
             // R_AARCH64_ADD_ABS_LO12_NC
-            if kind == 1 { mut type = 283 }
-            if kind == 2 { mut type = 275 }
-            if kind == 3 { mut type = 277 }
+            if kind == 1 { mut rtype = 283 }
+            if kind == 2 { mut rtype = 275 }
+            if kind == 3 { mut rtype = 277 }
         } else {
             // R_X86_64_PLT32, R_X86_64_PC32; both count from the end of
             // the four bytes they fill
             mut add = 0 - 4
-            if kind == 1 { mut type = 4 }
-            if kind == 2 { mut type = 2 }
+            if kind == 1 { mut rtype = 4 }
+            if kind == 2 { mut rtype = 2 }
         }
         mut r = o64(__mem_load(g_rel_off + i * 8))
-        mut r = o64((sym << 32) | type)
+        mut r = o64((sym << 32) | rtype)
         mut r = o64(add)
         mut i = i + 1
     }
