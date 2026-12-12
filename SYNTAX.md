@@ -9,7 +9,7 @@
              | "let" | "mut" | "yield" | "await" | "node" | "source" | "sink" | "graph"
              | "struct" | "enum" | "type" | "as"
              | "pub" | "mod" | "use" (* reserved for future module system *)
-             | "-" | "+" | "*" | "/" | "%" | "&" | "|" | "~" | "^"
+             | "-" | "+" | "*" | "/" | "%" | "&" | "|" | "^"
              | "," | "." | "!" | "!="
              | "<" | "<<" | "<=" | ">" | ">>" | ">=" | "=" | "==" 
              | "<-" (* channel receive *)
@@ -161,7 +161,7 @@
                       | "(" expression_list ")" )*
 
     u_expr =
-            p_expr | "*" u_expr | "-" u_expr | "+" u_expr  | "!" u_expr | "~" u_expr
+            p_expr | "*" u_expr | "-" u_expr | "+" u_expr  | "!" u_expr
 
     cast_expr =
             u_expr ( "as" type )*
@@ -464,7 +464,7 @@ Heap allocation uses `Box<T>` (owned, future implementation).
 ## Precedence of operators
 
 1. `()`, `[]`, `.`
-1. `!`, `~`, unary `+` `-`
+1. `!`, unary `+` `-`
 1. `as` (type cast)
 1. `*`, `/`, `%`
 1. `+` `-`
@@ -484,5 +484,33 @@ Heap allocation uses `Box<T>` (owned, future implementation).
 
 The bitwise operators `&`, `^` and `|` bind tighter than the comparisons,
 as in Rust and unlike C: `a & 6 == 2` means `(a & 6) == 2`.
+
+## The `!` operator
+
+`!` is the only not operator, as in Rust. There is no `~`.
+
+- On a `bool`, `!x` is the logical not: `!true` is `false`.
+- On an integer, `!x` is the bitwise not, every bit flipped: `!0` is `-1`
+  and `!5` is `-6`.
+
+The compilers have no type checker yet, so they go by what the source
+declares. An expression is a `bool` when it is one of these:
+
+- `true` or `false`;
+- a comparison (`==` `!=` `<` `<=` `>` `>=`), an `&&` or an `||`;
+- a `!` applied to a `bool`;
+- a name declared with the type `bool`: a local variable, a parameter, a
+  result variable or a global;
+- a variable from a `let` without a type whose value is a `bool`
+  (`let ok = a < b`);
+- a call of a function whose result is declared `bool`.
+
+Everything else counts as an integer. That includes a struct field, an
+array element and the result of an indirect call, whatever type they were
+declared with.
+
+The `!` of an integer is an integer, so it cannot be a condition: `if !n`,
+`while !n` and `!n` as an operand of `&&` or `||` are compile errors when
+`n` is not a `bool`. Write `n == 0`, or declare `n` as `bool`.
 
 ## Grammar (EBNF)

@@ -85,6 +85,7 @@ typedef struct _cvar {
     ir_reg_type_t type;     /* IR register type */
     int ssa_id;             /* SSA value id (unique per variable instance) */
     char *type_name;        /* source type name (e.g., "Point") for struct lookup */
+    int is_bool;            /* 1 when the ! operator treats it as a bool */
     struct _cvar *next;     /* next variable in scope chain */
 } cvar_t;
 
@@ -191,6 +192,7 @@ typedef struct {
     /* Function/coroutine names collected during pre-scan for forward references */
     char func_names[512][64];
     int func_ret_is_float[512];  /* 1 if function returns float, 0 otherwise */
+    int func_ret_is_bool[512];   /* 1 if the result is declared bool */
     int nfunc_names;
 } dfir_compiler_t;
 
@@ -229,6 +231,10 @@ static ir_operand_t _op_label(const char *label);
 
 /* Expression compilation returns an SSA register */
 static ir_reg_t _expr(dfir_compiler_t *c, expr_t *e);
+static int _expr_is_bool(dfir_compiler_t *c, expr_t *e);
+static void _cond_check(dfir_compiler_t *c, expr_t *e);
+static int _let_infers_bool(dfir_compiler_t *c, decl_t *d);
+static void _mark_bool(dfir_compiler_t *c, const char *name);
 static void _stmt(dfir_compiler_t *c, stmt_t *stmt);
 static void _inner_block(dfir_compiler_t *c, inner_block_t *block);
 static void _func(dfir_compiler_t *c, func_t *fn);
@@ -296,6 +302,7 @@ _scope_bind(scope_t *s, const char *name, ir_reg_type_t type, int ssa_id,
     if (!nv) return -1;
     nv->name = strdup(name);
     nv->type = type;
+    nv->is_bool = (type == IR_REG_BOOL);
     nv->ssa_id = ssa_id;
     nv->type_name = type_name ? strdup(type_name) : NULL;
     nv->next = s->vars;
@@ -838,6 +845,117 @@ _compile_literal(dfir_compiler_t *c, literal_t *lit)
  *   - Struct arguments to function calls are expanded into individual
  *     field registers rather than passed as a single value.
  */
+/*
+ * _expr_is_bool -- is this expression a bool for the ! operator?
+ *
+ * !x is the logical not of a bool and the bitwise not of an integer, as in
+ * Rust.  The compiler has no type checker, so it goes by what the source
+ * declares.  An expression is a bool when it is
+ *   - true or false,
+ *   - a comparison (== != < <= > >=), an && or an ||,
+ *   - a ! applied to a bool,
+ *   - a name declared with the type bool: a local variable, a parameter, a
+ *     result variable or a global,
+ *   - a variable from a let without a type whose value is a bool, or
+ *   - a call of a function whose result is declared bool.
+ * Everything else counts as an integer, including a struct field, an array
+ * element and the result of an indirect call, whatever their declared
+ * types.  selfhost/parser.al follows the same list (is_bool_node).
+ */
+static int
+_expr_is_bool(dfir_compiler_t *c, expr_t *e)
+{
+    if (!e) return 0;
+    switch (e->type) {
+    case EXPR_LIST:
+        /* ( e ) */
+        return e->u.list && _expr_is_bool(c, e->u.list->head);
+    case EXPR_LITERAL:
+        return e->u.lit && e->u.lit->type == LIT_BOOL;
+    case EXPR_ID: {
+        cvar_t *v;
+        ir_global_t *g;
+        if (!e->u.id) return 0;
+        v = _scope_lookup(c->scope, e->u.id);
+        if (v) return v->is_bool;
+        g = ir_object_find_global(c->ir, e->u.id);
+        return g && g->type == IR_REG_BOOL;
+    }
+    case EXPR_OP: {
+        op_t *op = e->u.op;
+        if (!op) return 0;
+        if (op->fix == FIX_PREFIX) {
+            return op->type == OP_NOT && _expr_is_bool(c, op->e0);
+        }
+        if (op->fix == FIX_INFIX) {
+            switch (op->type) {
+            case OP_LAND:
+            case OP_LOR:
+            case OP_CMP_EQ:
+            case OP_CMP_NEQ:
+            case OP_CMP_GT:
+            case OP_CMP_LT:
+            case OP_CMP_GEQ:
+            case OP_CMP_LEQ:
+                return 1;
+            default:
+                return 0;
+            }
+        }
+        return 0;
+    }
+    case EXPR_CALL: {
+        call_t *call = e->u.call;
+        if (!call || !call->callee) return 0;
+        for (int fi = 0; fi < c->nfunc_names; fi++) {
+            if (strcmp(c->func_names[fi], call->callee) == 0) {
+                return c->func_ret_is_bool[fi];
+            }
+        }
+        return 0;
+    }
+    default:
+        return 0;
+    }
+}
+
+/*
+ * _cond_check -- a condition, or an operand of && or ||.
+ *
+ * The ! of an integer is an integer: it is 0 only for -1, so as a
+ * condition it is almost always a mistake, and Rust rejects it.  It is an
+ * error here too, in place of a guess at what was meant.
+ */
+static void
+_cond_check(dfir_compiler_t *c, expr_t *e)
+{
+    /* ( e ) */
+    while (e && e->type == EXPR_LIST && e->u.list) e = e->u.list->head;
+    if (e && e->type == EXPR_OP && e->u.op &&
+        e->u.op->fix == FIX_PREFIX && e->u.op->type == OP_NOT &&
+        !_expr_is_bool(c, e->u.op->e0)) {
+        fprintf(stderr, "error: ! of an integer is the bitwise not and "
+                "cannot be a condition: compare with == 0, or declare the "
+                "value as bool\n");
+        c->error = 1;
+    }
+}
+
+/* A let without a type takes bool from its value, as in Rust.  Call this
+ * before the new name is bound, and _mark_bool after. */
+static int
+_let_infers_bool(dfir_compiler_t *c, decl_t *d)
+{
+    return d && !d->type && d->init && _expr_is_bool(c, d->init);
+}
+
+static void
+_mark_bool(dfir_compiler_t *c, const char *name)
+{
+    cvar_t *v = name ? _scope_lookup(c->scope, name) : NULL;
+    if (v) v->is_bool = 1;
+}
+
 static ir_reg_t
 _expr(dfir_compiler_t *c, expr_t *e)
 {
@@ -905,10 +1023,12 @@ _expr(dfir_compiler_t *c, expr_t *e)
         ir_reg_type_t rtype = _type2reg(d->type);
         ir_reg_t result = _ssa(c, rtype);
         const char *tname = NULL;
+        int infers_bool = _let_infers_bool(c, d);
         if (d->type && (d->type->type == TYPE_STRUCT || d->type->type == TYPE_ID)) {
             tname = d->type->id;
         }
         _scope_bind(c->scope, d->id, rtype, c->fn->ssa_counter - 1, tname);
+        if (infers_bool) _mark_bool(c, d->id);
 
         if (d->init) {
             ir_reg_t init_val = _expr(c, d->init);
@@ -1024,9 +1144,13 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
             switch (op->type) {
             case OP_NOT: {
-                /* Logical not: 1 when the operand is 0, otherwise 0.  It
-                 * used to share IR_OPCODE_NOT with ~, so !0 was -1 and
-                 * `if !(a < b)` was always taken. */
+                /* ! is the bitwise not of an integer and the logical not
+                 * of a bool: see _expr_is_bool.  The logical not is 1 when
+                 * the operand is 0, otherwise 0. */
+                if (!_expr_is_bool(c, op->e0)) {
+                    opc = IR_OPCODE_NOT;
+                    break;
+                }
                 ir_reg_t zero = _ssa(c, IR_REG_I64);
                 ir_operand_t zero_op = _op_imm_i64(0);
                 ir_reg_t not_result = _ssa(c, IR_REG_BOOL);
@@ -1038,7 +1162,6 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 return not_result;
             }
             case OP_SUB:   opc = IR_OPCODE_NEG; break;
-            case OP_COMP:  opc = IR_OPCODE_NOT; break;
             case OP_PTRIND: {
                 /* Dereference: *ptr - load 8 bytes from the pointer */
                 ir_reg_t deref_result = _ssa(c, IR_REG_I64);
@@ -1075,6 +1198,10 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
         /* Infix binary operations */
         if (op->fix == FIX_INFIX) {
+            if (op->type == OP_LAND || op->type == OP_LOR) {
+                _cond_check(c, op->e0);
+                _cond_check(c, op->e1);
+            }
             ir_reg_t lhs = _expr(c, op->e0);
             ir_reg_t rhs = _expr(c, op->e1);
             ir_opcode_t opc;
@@ -3485,6 +3612,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
 
     case EXPR_IF: {
         if_t *ife = &e->u.ife;
+        _cond_check(c, ife->cond);
         ir_reg_t cond = _expr(c, ife->cond);
         /* Emit conditional branch */
         char then_label[64], else_label[64], end_label[64];
@@ -3701,10 +3829,12 @@ _expr(dfir_compiler_t *c, expr_t *e)
         ir_reg_type_t rtype = _type2reg(d->type);
         ir_reg_t result = _ssa(c, rtype);
         const char *tname = NULL;
+        int infers_bool = _let_infers_bool(c, d);
         if (d->type && (d->type->type == TYPE_STRUCT || d->type->type == TYPE_ID)) {
             tname = d->type->id;
         }
         _scope_bind(c->scope, d->id, rtype, c->fn->ssa_counter - 1, tname);
+        if (infers_bool) _mark_bool(c, d->id);
 
         if (d->init) {
             ir_reg_t init_val = _expr(c, d->init);
@@ -3818,6 +3948,7 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
         decl_t *d = stmt->u.let_decl;
         ir_reg_type_t rtype = _type2reg(d->type);
         const char *tname = NULL;
+        int infers_bool = _let_infers_bool(c, d);
         if (d->type && (d->type->type == TYPE_STRUCT || d->type->type == TYPE_ID)) {
             tname = d->type->id;
         }
@@ -3877,6 +4008,7 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
                 _emit(c, IR_OPCODE_MOV, NULL, 2, mov_ops);
                 _scope_bind(c->scope, d->id, rtype,
                             atoi(new_reg.id + 1), tname);
+                if (infers_bool) _mark_bool(c, d->id);
             } else {
                 (void)_ssa(c, rtype);
                 _scope_bind(c->scope, d->id, rtype,
@@ -4007,6 +4139,7 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
 
         /* Condition block */
         _fnb_add_block(c->fn, cond_label);
+        _cond_check(c, w->cond);
         ir_reg_t cond = _expr(c, w->cond);
         ir_operand_t br_ops[3];
         br_ops[0] = _op_reg(cond);
@@ -5103,12 +5236,16 @@ compile_to_dfir(st_t *st, int target_os, int target_isa)
                         c.func_names[c.nfunc_names][63] = '\0';
                         /* Check if function returns a float type */
                         c.func_ret_is_float[c.nfunc_names] = 0;
+                        c.func_ret_is_bool[c.nfunc_names] = 0;
                         if (pe->u.fn->rets && pe->u.fn->rets->head) {
                             arg_t *ret = pe->u.fn->rets->head;
                             if (ret->decl && ret->decl->type) {
                                 if (ret->decl->type->type == TYPE_PRIMITIVE_F32 ||
                                     ret->decl->type->type == TYPE_PRIMITIVE_F64) {
                                     c.func_ret_is_float[c.nfunc_names] = 1;
+                                }
+                                if (ret->decl->type->type == TYPE_PRIMITIVE_BOOL) {
+                                    c.func_ret_is_bool[c.nfunc_names] = 1;
                                 }
                             }
                         }
@@ -5119,6 +5256,7 @@ compile_to_dfir(st_t *st, int target_os, int target_isa)
                         strncpy(c.func_names[c.nfunc_names], pe->u.cr->id, 63);
                         c.func_names[c.nfunc_names][63] = '\0';
                         c.func_ret_is_float[c.nfunc_names] = 0;
+                        c.func_ret_is_bool[c.nfunc_names] = 0;
                         c.nfunc_names++;
                     }
                 }

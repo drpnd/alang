@@ -117,4 +117,4 @@ run_test "print_combined.al" 0
 run_test "print_mixed.al" 0
 run_test "early_return.al" 5
 run_test "recursive_fib_ret.al" 55
-run_test "test_unary_not.al" 57
+run_test "test_unary_not.al" 63

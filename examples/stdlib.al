@@ -1368,7 +1368,7 @@ fn bit_set(n: i64, pos: i64) (r: i64) {
 }
 
 fn bit_clear(n: i64, pos: i64) (r: i64) {
-    mut r = n & ~(1 << pos)
+    mut r = n & !(1 << pos)
 }
 
 fn bit_toggle(n: i64, pos: i64) (r: i64) {

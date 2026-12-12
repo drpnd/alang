@@ -1,19 +1,31 @@
-// Unary ! and ~.
-// !x is the logical not: 1 when x is 0, otherwise 0.  ~x flips every bit.
-// The bootstrap used to compile both as the bitwise complement, so !0 was
-// -1 and `if !(a < b)` was always taken; the self-hosted compiler ignored
-// ! and did not know ~.
-// Expected exit code: 1 + 8 + 16 + 4*8 = 57
+// Unary !, as in Rust: the logical not of a bool and the bitwise not of an
+// integer.  There is no ~ operator.
+// The compilers go by what the source declares.  A bool is true or false, a
+// comparison, an && or an ||, the ! of a bool, a name or a function result
+// declared bool, or a let without a type that holds one of these.
+// Everything else is an integer.
+// Expected exit code: 1 + 2 + 4 + 8 + 16 + 32 = 63
+fn small(a: i64) (r: bool)
+{
+    mut r = a < 10
+}
+
 fn main() (r: i32)
 {
     let z: i64 = 0
     let five: i64 = 5
+    let t: bool = true
+    let u = five > 3
     let s: i64 = 0
-    if !z { mut s = s + 1 }
-    if !five { mut s = s + 2 }
-    if !(z < five) { mut s = s + 4 }
-    if !!five { mut s = s + 8 }
-    if !z == 1 { mut s = s + 16 }
-    mut s = s + (~five + 10) * 8
+    // bool: the logical not
+    if !(z > five) { mut s = s + 1 }
+    if !t { mut s = s + 64 }
+    if !u { mut s = s + 64 }
+    if !small(50) { mut s = s + 2 }
+    if !!t { mut s = s + 4 }
+    // integer: the bitwise not
+    if !z == 0 - 1 { mut s = s + 8 }
+    if !five == 0 - 6 { mut s = s + 16 }
+    if five & !(1 << 2) == 1 { mut s = s + 32 }
     mut r = s
 }

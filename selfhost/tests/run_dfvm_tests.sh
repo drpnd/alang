@@ -264,10 +264,11 @@ dfvm_test "dfvm_string_many" \
     "${many_src}fn main() (r: i64) { puts(\"al\"); f1(); f2(); f3(); f4(); f5(); f6(); f7(); f8(); f9(); f10(); f11(); puts(\"ang\"); mut r = 0 }" \
     "alang"
 
-# Unary ! (logical not) and ~ (every bit flipped), as in native code.
-dfvm_test "dfvm_unary_not_complement" \
-    'fn main() (r: i64) { let z: i64 = 0; let five: i64 = 5; println(!z); println(!five); println(!(z < five)); println(~five + 10); println(five & ~(1 << 2)); mut r = 0 }' \
-    "10041"
+# Unary !: the logical not of a bool and the bitwise not of an integer, as
+# in native code.
+dfvm_test "dfvm_unary_not" \
+    'fn small(a: i64) (r: bool) { mut r = a < 10 } fn main() (r: i64) { let z: i64 = 0; let five: i64 = 5; let t: bool = true; println(!t); println(!(z < five)); println(!(five < z)); println(!small(50)); println(!five + 10); println(five & !(1 << 2)); println(!z + 3); if !small(50) { println(9) }; mut r = 0 }' \
+    "00114129"
 
 echo ""
 echo "--- Global Variables ---"

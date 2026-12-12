@@ -156,6 +156,19 @@ let g_tok_idx: i64 = 0
 let g_tok_line: i64 = 0
 let g_tok_start_line: i64 = 1
 
+// What the source declares as bool, for the ! operator (see is_bool_node).
+// Functions whose result is declared bool, globals declared bool, and the
+// names declared so far in the function being parsed, each with a 1 when
+// it is a bool.  The first two are filled by bool_prescan before a file is
+// parsed, so the order of the declarations does not matter.
+let g_bool_fn: i64 = 0
+let g_bool_fn_count: i64 = 0
+let g_bool_glob: i64 = 0
+let g_bool_glob_count: i64 = 0
+let g_bool_var: i64 = 0
+let g_bool_var_is: i64 = 0
+let g_bool_var_count: i64 = 0
+
 // String pool for identifiers/strings
 let g_str_pool: i64 = 0
 let g_str_pos: i64 = 0
@@ -828,6 +841,314 @@ fn emit_elseif(cond: i64, then_blk: i64, next_else: i64) (r: i64)
     mut r = emit_node(22, 0, cond, then_blk, next_else)
 }
 
+// --- bool or integer, for the ! operator ---------------------------------
+//
+// !x is the logical not of a bool and the bitwise not of an integer, as in
+// Rust.  There is no type checker here, so the parser goes by what the
+// source says.  An expression is a bool when it is
+//   - true or false,
+//   - a comparison (== != < <= > >=), an && or an ||,
+//   - a ! applied to a bool,
+//   - a name declared with the type bool: a local variable, a parameter, a
+//     result variable or a global,
+//   - a variable from a let without a type whose value is a bool, or
+//   - a call of a function whose result is declared bool.
+// Everything else counts as an integer, including a struct field, an
+// array element and the result of __call_fn, whatever their declared
+// types.  The bootstrap follows the same list (_expr_is_bool in
+// bootstrap/compiler.c).
+
+fn is_bool_type(ty: i64) (r: i64)
+{
+    mut r = 0
+    if ty > 0 {
+        if __byte_load(ty, 0) == 98 {
+            if __byte_load(ty, 1) == 111 {
+                if __byte_load(ty, 2) == 111 {
+                    if __byte_load(ty, 3) == 108 {
+                        if __byte_load(ty, 4) == 0 {
+                            mut r = 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1 for the name true, 0 for false, -1 for any other name.
+fn bool_literal(name: i64) (r: i64)
+{
+    mut r = 0 - 1
+    if __byte_load(name, 0) == 116 {
+        if __byte_load(name, 1) == 114 {
+            if __byte_load(name, 2) == 117 {
+                if __byte_load(name, 3) == 101 {
+                    if __byte_load(name, 4) == 0 { mut r = 1 }
+                }
+            }
+        }
+    }
+    if __byte_load(name, 0) == 102 {
+        if __byte_load(name, 1) == 97 {
+            if __byte_load(name, 2) == 108 {
+                if __byte_load(name, 3) == 115 {
+                    if __byte_load(name, 4) == 101 {
+                        if __byte_load(name, 5) == 0 { mut r = 0 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A name in an expression.  true and false are the integers 1 and 0; the
+// 1 in field a marks the node as a bool and nothing else reads it.
+fn emit_name(name: i64) (r: i64)
+{
+    let lit: i64 = 0
+    mut lit = bool_literal(name)
+    if lit >= 0 {
+        mut r = emit_node(1, lit, 1, 0, 0)
+    } else {
+        mut r = emit_ident(name)
+    }
+}
+
+fn bool_list_has(list: i64, count: i64, h: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    mut i = 0
+    while i < count {
+        if __mem_load(list + i * 8) == h {
+            mut r = 1
+            mut i = count
+        }
+        mut i = i + 1
+    }
+}
+
+fn bool_fn_add(name: i64) (r: i64)
+{
+    if g_bool_fn_count < 8192 {
+        __mem_store(g_bool_fn + g_bool_fn_count * 8, str_hash(name))
+        mut g_bool_fn_count = g_bool_fn_count + 1
+    } else {
+        mut r = parse_error("too many functions with a bool result (limit 8192)")
+    }
+    mut r = 0
+}
+
+fn bool_glob_add(name: i64) (r: i64)
+{
+    if g_bool_glob_count < 8192 {
+        __mem_store(g_bool_glob + g_bool_glob_count * 8, str_hash(name))
+        mut g_bool_glob_count = g_bool_glob_count + 1
+    } else {
+        mut r = parse_error("too many bool globals (limit 8192)")
+    }
+    mut r = 0
+}
+
+// Record a declaration in the current function.  A later declaration of
+// the same name wins.  The declarations of a loop body are dropped when
+// the loop ends and those of an if block are kept, because that is how the
+// bootstrap scopes names.
+fn bool_var_set(name: i64, is_bool: i64) (r: i64)
+{
+    if g_bool_var_count < 8192 {
+        __mem_store(g_bool_var + g_bool_var_count * 8, str_hash(name))
+        __mem_store(g_bool_var_is + g_bool_var_count * 8, is_bool)
+        mut g_bool_var_count = g_bool_var_count + 1
+    } else {
+        mut r = parse_error("too many declarations in one function (limit 8192)")
+    }
+    mut r = 0
+}
+
+fn bool_name(name: i64) (r: i64)
+{
+    let h: i64 = 0
+    let i: i64 = 0
+    let found: i64 = 0
+    mut r = 0
+    mut found = 0
+    mut h = str_hash(name)
+    mut i = g_bool_var_count - 1
+    while i >= 0 {
+        if __mem_load(g_bool_var + i * 8) == h {
+            mut r = __mem_load(g_bool_var_is + i * 8)
+            mut found = 1
+            mut i = 0
+        }
+        mut i = i - 1
+    }
+    if found == 0 {
+        mut r = bool_list_has(g_bool_glob, g_bool_glob_count, h)
+    }
+}
+
+fn is_bool_op(op: i64) (r: i64)
+{
+    mut r = 0
+    if op == 60 { mut r = 1 }
+    if op == 62 { mut r = 1 }
+    if op == 15485 { mut r = 1 }
+    if op == 15997 { mut r = 1 }
+    if op == 15677 { mut r = 1 }
+    if op == 8645 { mut r = 1 }
+    if op == 9798 { mut r = 1 }
+    if op == 31870 { mut r = 1 }
+}
+
+fn is_bool_node(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let v: i64 = 0
+    mut r = 0
+    mut k = __mem_load(g_ast_kind + nd * 8)
+    mut v = __mem_load(g_ast_val + nd * 8)
+    if k == 1 { mut r = __mem_load(g_ast_a + nd * 8) }
+    if k == 3 { mut r = bool_name(v) }
+    if k == 4 {
+        if v != 0 { mut r = bool_list_has(g_bool_fn, g_bool_fn_count, str_hash(v)) }
+    }
+    if k == 5 { mut r = is_bool_op(v) }
+    if k == 6 {
+        if v == 33 { mut r = 1 }
+    }
+}
+
+// A condition, or an operand of && or ||.  The ! of an integer is an
+// integer: it is 0 only for -1, so as a condition it is almost always a
+// mistake, and Rust rejects it.  It is an error here too, in place of a
+// guess at what was meant.
+fn cond_check(nd: i64) (r: i64)
+{
+    if __mem_load(g_ast_kind + nd * 8) == 6 {
+        if __mem_load(g_ast_val + nd * 8) == 126 {
+            mut r = parse_error("! of an integer is the bitwise not and cannot be a condition: compare with == 0, or declare the value as bool")
+        }
+    }
+    mut r = nd
+}
+
+fn tok_is_op(i: i64, code: i64) (r: i64)
+{
+    mut r = 0
+    if __mem_load(g_tok_type + i * 8) == 4 {
+        if __mem_load(g_tok_val + i * 8) == code { mut r = 1 }
+    }
+}
+
+// fn NAME <T> ( parameters ) ( RESULT : bool ...
+fn bool_prescan_fn(start: i64) (r: i64)
+{
+    let i: i64 = 0
+    let name: i64 = 0
+    let depth: i64 = 0
+    let ok: i64 = 0
+    mut i = start + 1
+    mut ok = 0
+    if __mem_load(g_tok_type + i * 8) == 1 {
+        mut name = __mem_load(g_tok_val + i * 8)
+        mut i = i + 1
+        mut ok = 1
+    }
+    if ok == 1 {
+        if tok_is_op(i, 60) == 1 {
+            while ok == 1 {
+                if tok_is_op(i, 62) == 1 {
+                    mut ok = 2
+                } else {
+                    if __mem_load(g_tok_type + i * 8) == 0 { mut ok = 0 }
+                }
+                mut i = i + 1
+            }
+            if ok == 2 { mut ok = 1 }
+        }
+    }
+    if ok == 1 {
+        if tok_is_op(i, 40) == 0 { mut ok = 0 }
+    }
+    if ok == 1 {
+        mut depth = 1
+        mut i = i + 1
+        while depth > 0 {
+            if tok_is_op(i, 40) == 1 { mut depth = depth + 1 }
+            if tok_is_op(i, 41) == 1 { mut depth = depth - 1 }
+            if __mem_load(g_tok_type + i * 8) == 0 {
+                mut depth = 0
+                mut ok = 0
+            } else {
+                mut i = i + 1
+            }
+        }
+    }
+    if ok == 1 {
+        if tok_is_op(i, 40) == 0 { mut ok = 0 }
+    }
+    if ok == 1 {
+        mut i = i + 1
+        if __mem_load(g_tok_type + i * 8) == 1 {
+            mut i = i + 1
+            if tok_is_op(i, 58) == 1 { mut i = i + 1 }
+            if __mem_load(g_tok_type + i * 8) == 1 {
+                if is_bool_type(__mem_load(g_tok_val + i * 8)) == 1 {
+                    mut r = bool_fn_add(name)
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// let NAME : bool, outside every function
+fn bool_prescan_glob(start: i64) (r: i64)
+{
+    if __mem_load(g_tok_type + (start + 1) * 8) == 1 {
+        if tok_is_op(start + 2, 58) == 1 {
+            if __mem_load(g_tok_type + (start + 3) * 8) == 1 {
+                if is_bool_type(__mem_load(g_tok_val + (start + 3) * 8)) == 1 {
+                    mut r = bool_glob_add(__mem_load(g_tok_val + (start + 1) * 8))
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// Before a file is parsed: note every function with a bool result and
+// every bool global in it.
+fn bool_prescan() (r: i64)
+{
+    let i: i64 = 0
+    let t: i64 = 0
+    let v: i64 = 0
+    let depth: i64 = 0
+    mut depth = 0
+    mut i = g_tok_idx
+    mut t = __mem_load(g_tok_type + i * 8)
+    while t != 0 {
+        mut v = __mem_load(g_tok_val + i * 8)
+        if t == 4 {
+            if v == 123 { mut depth = depth + 1 }
+            if v == 125 { mut depth = depth - 1 }
+        }
+        if t == 5 {
+            if v == 1 { mut r = bool_prescan_fn(i) }
+            if depth == 0 {
+                if v == 2 { mut r = bool_prescan_glob(i) }
+                if v == 3 { mut r = bool_prescan_glob(i) }
+            }
+        }
+        mut i = i + 1
+        mut t = __mem_load(g_tok_type + i * 8)
+    }
+    mut r = 0
+}
+
 fn parse_closure() (r: i64)
 {
     let pcount: i64 = 0
@@ -837,6 +1158,8 @@ fn parse_closure() (r: i64)
     let pwrap: i64 = 0
     let cbody: i64 = 0
     let pdone: i64 = 0
+    let saved_bool: i64 = 0
+    mut saved_bool = g_bool_var_count
     mut r = advance()
     // Parameters are names separated by commas, up to the closing '|'.
     // Any other token ends the list with an error.  The loop used to keep
@@ -849,6 +1172,7 @@ fn parse_closure() (r: i64)
             if cur_type() == 1 {
                 mut pname = cur_val()
                 mut r = advance()
+                mut r = bool_var_set(pname, 0)
                 mut pwrap = emit_stmtlist(emit_param(pname, 0), 0)
                 if first_p == 0 {
                     mut first_p = pwrap
@@ -866,6 +1190,7 @@ fn parse_closure() (r: i64)
     }
     if is_op(124) == 1 { mut r = advance() }
     mut cbody = parse_expr()
+    mut g_bool_var_count = saved_bool
     mut r = emit_closure(pcount, first_p, cbody)
 }
 
@@ -984,7 +1309,7 @@ fn parse_primary() (r: i64)
                         }
                         mut nd = sl_first
                     } else {
-                                        mut nd = emit_ident(name)
+                                        mut nd = emit_name(name)
                     }
                 }
             } else {
@@ -1044,14 +1369,20 @@ fn parse_unary() (r: i64)
         mut nd = emit_unop(45, operand)
     } else {
         if is_op(33) == 1 {
+            // !x: the logical not of a bool (node 33), the bitwise not of
+            // an integer (node 126).  See is_bool_node.
             mut r = advance()
             mut operand = parse_unary()
-            mut nd = emit_unop(33, operand)
+            if is_bool_node(operand) == 1 {
+                mut nd = emit_unop(33, operand)
+            } else {
+                mut nd = emit_unop(126, operand)
+            }
         } else {
             if is_op(126) == 1 {
+                mut r = parse_error("there is no ~ operator: write !x for the bitwise not of an integer")
                 mut r = advance()
-                mut operand = parse_unary()
-                mut nd = emit_unop(126, operand)
+                mut nd = parse_unary()
             } else {
                 if is_kw(18) == 1 {
                     mut r = advance()
@@ -1246,7 +1577,7 @@ fn parse_logic_and() (r: i64)
     while is_op(9798) == 1 {
         mut r = advance()
         mut rhs = parse_eq_ne()
-        mut nd = emit_binop(9798, nd, rhs)
+        mut nd = emit_binop(9798, cond_check(nd), cond_check(rhs))
     }
     mut r = nd
 }
@@ -1259,7 +1590,7 @@ fn parse_expr() (r: i64)
     while is_op(31870) == 1 {
         mut r = advance()
         mut rhs = parse_logic_and()
-        mut nd = emit_binop(31870, nd, rhs)
+        mut nd = emit_binop(31870, cond_check(nd), cond_check(rhs))
     }
     mut r = nd
 }
@@ -1294,6 +1625,7 @@ fn parse_params() (r: i64)
                     mut r = advance()
                     if is_op(58) == 1 { mut r = advance() }
                     mut pty = parse_type_ext()
+                    mut r = bool_var_set(pname, is_bool_type(pty))
                     let p: i64 = 0
                     mut p = emit_param(pname, pty)
                     let wrapper: i64 = 0
@@ -1358,6 +1690,10 @@ fn parse_let() (r: i64)
     let target: i64 = 0
     let idx: i64 = 0
     let is_index: i64 = 0
+    let is_decl: i64 = 0
+    let plain_init: i64 = 0
+    // let declares, mut assigns
+    mut is_decl = is_kw(2)
     mut r = advance()
     if is_kw(3) == 1 {
         mut r = advance()
@@ -1390,6 +1726,24 @@ fn parse_let() (r: i64)
     if is_op(61) == 1 {
         mut r = advance()
         mut init = parse_expr()
+        mut plain_init = 1
+    }
+    // For the ! operator: a declared type decides whether the name is a
+    // bool; without one a let takes it from its value, as in Rust.
+    if name != 0 {
+        if is_index == 0 {
+            if ty != 0 {
+                mut r = bool_var_set(name, is_bool_type(ty))
+            } else {
+                if is_decl == 1 {
+                    if plain_init == 1 {
+                        mut r = bool_var_set(name, is_bool_node(init))
+                    } else {
+                        mut r = bool_var_set(name, 0)
+                    }
+                }
+            }
+        }
     }
     if is_op(11069) == 1 {
         mut r = advance()
@@ -1503,7 +1857,7 @@ fn parse_if() (r: i64)
     let then_blk: i64 = 0
     let else_blk: i64 = 0
     mut r = advance()
-    mut cond = parse_expr()
+    mut cond = cond_check(parse_expr())
     mut then_blk = parse_block()
     if is_kw(5) == 1 {
         mut r = advance()
@@ -1516,9 +1870,12 @@ fn parse_while() (r: i64)
 {
     let cond: i64 = 0
     let body: i64 = 0
+    let saved_bool: i64 = 0
     mut r = advance()
-    mut cond = parse_expr()
+    mut cond = cond_check(parse_expr())
+    mut saved_bool = g_bool_var_count
     mut body = parse_block()
+    mut g_bool_var_count = saved_bool
     mut r = emit_while(cond, body)
 }
 
@@ -1554,6 +1911,8 @@ fn parse_for() (r: i64)
     let start: i64 = 0
     let end_val: i64 = 0
     let body: i64 = 0
+    let saved_bool: i64 = 0
+    mut saved_bool = g_bool_var_count
     mut r = advance()
     if cur_type() == 1 {
         mut var_name = cur_val()
@@ -1569,7 +1928,11 @@ fn parse_for() (r: i64)
         mut r = advance()
         mut end_val = parse_expr()
     }
+    // The loop variable is an integer inside the body, whatever the name
+    // meant outside.
+    if var_name != 0 { mut r = bool_var_set(var_name, 0) }
     mut body = parse_block()
+    mut g_bool_var_count = saved_bool
     mut r = emit_for(var_name, start, end_val, body)
 }
 
@@ -1688,6 +2051,7 @@ fn parse_fn() (r: i64)
         mut name = cur_val()
         mut r = advance()
     }
+    mut g_bool_var_count = 0
     // Skip generic type parameters <T> (type erasure: T becomes i64)
     if is_op(60) == 1 {
         mut r = advance()
@@ -2269,6 +2633,7 @@ fn parse_pipeline_decl() (r: i64)
 fn parse_program() (r: i64)
 {
     let handled: i64 = 0
+    mut r = bool_prescan()
     while cur_type() != 0 {
         mut handled = 0
         if is_kw(20) == 1 { mut r = advance() mut handled = 1 }
@@ -4657,10 +5022,10 @@ fn gen_expr_str(v: i64) (r: i64)
     mut r = 0
 }
 
-// Unary operators: -x, !x and ~x.
-// !x is the logical not: 1 when x is 0, otherwise 0.  ~x flips every bit.
-// Only -x used to generate code: !x was the value of x, and ~ was not
-// parsed at all.
+// Unary operators: -x and !x.
+// The parser turns !x into node 33 when x is a bool (the logical not: 1
+// when x is 0, otherwise 0) and into node 126 when x is an integer (the
+// bitwise not).  See is_bool_node.
 fn gen_expr_unop(op: i64, a: i64) (r: i64)
 {
     mut r = gen_expr(a)
@@ -10750,6 +11115,10 @@ fn init_parser1() (r: i64)
     mut g_tok_type = malloc(2097152)
     mut g_tok_val = malloc(2097152)
     mut g_tok_line = malloc(2097152)
+    mut g_bool_fn = malloc(65536)
+    mut g_bool_glob = malloc(65536)
+    mut g_bool_var = malloc(65536)
+    mut g_bool_var_is = malloc(65536)
     mut g_ast_kind = malloc(1048576)
     mut g_ast_val = malloc(1048576)
     mut g_sf_struct = malloc(65536)
@@ -11444,7 +11813,7 @@ fn dfvm_unop(op: i64) (r: i64)
     if op == 45 { mut r = dfvm_byte(g_dfvm, 25) } else {
     if op == 33 { mut r = dfvm_byte(g_dfvm, 51) }
     }
-    // ~x: there is no opcode for it, so x ^ -1
+    // The bitwise not, ! of an integer: there is no opcode for it, so x ^ -1
     if op == 126 {
         mut r = dfvm_byte(g_dfvm, 1)
         mut r = dfvm_i64(g_dfvm, 0 - 1)

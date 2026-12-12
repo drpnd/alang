@@ -731,16 +731,32 @@ compile_and_run "precedence_bit_shift_compare" \
     'fn main() (r: i32) { let a: i64 = 50 let b: i64 = 3 println(a & 6 == 2) println(a | 1 == 51) println(a ^ 1 < 60) println(b | 1 << 4) println(a >> 1 < 30) println(a ^ 1 & 3) println(1 | 2 ^ 3 & 4) println(a & 12 << 1) println(a + b << 1) println(b << 2 + 1) println(a - b + 2 & 12) println(a & 6 == 2 && b | 4 == 7) println(a == 50 & 1) println(a < b | 64) println(2 == 1 < 3) mut r = 0 }' \
     "111191513161062401010"
 
-# Unary ! and ~.  !x is the logical not (1 when x is 0, otherwise 0) and
-# ~x flips every bit.  The self-hosted compiler generated no code for !,
-# so !x was x, and it did not parse ~: the statement computed 0.
-compile_and_run "unary_not_logical" \
-    'fn main() (r: i32) { let z: i64 = 0 let five: i64 = 5 println(!z) println(!five) println(!z + 10) println(!(z < five)) println(!!five) if !z { println(7) } if !five { println(8) } mut r = 0 }' \
-    "1011017"
+# Unary !, as in Rust: the logical not of a bool and the bitwise not of an
+# integer.  There is no ~.  A bool is true or false, a comparison, an && or
+# an ||, the ! of a bool, a name or a function result declared bool, or a
+# let without a type that holds one of these.  Everything else is an
+# integer.  (The self-hosted compiler once generated no code for ! at all.)
+compile_and_run "unary_not_bool" \
+    'fn small(a: i64) (r: bool) { mut r = a < 10 } fn inv(b: bool) (r: bool) { mut r = !b } fn main() (r: i32) { let five: i64 = 5 let t: bool = true let c: bool = five < 3 let u = five > 3 println(!t) println(!false) println(!c) println(!u) println(!(five < 3)) println(!!(five == 5)) println(!small(five)) println(!late(3)) println(inv(c)) if !c { println(7) } if !t || !small(50) { println(8) } while !u { mut u = true } mut r = 0 } fn late(a: i64) (r: bool) { mut r = a > 2 }' \
+    "01101100178"
 
-compile_and_run "unary_complement" \
-    'fn sq(v: i64) (r: i64) { mut r = v * v } fn main() (r: i32) { let z: i64 = 0 let five: i64 = 5 println(~z + 10) println(~five + 10) println(five & ~(1 << 2)) println(~sq(2) + 10) println(-~five) mut r = 0 }' \
-    "94156"
+compile_and_run "unary_not_integer" \
+    'fn sq(v: i64) (r: i64) { mut r = v * v } fn main() (r: i32) { let z: i64 = 0 let five: i64 = 5 let w = five - 5 println(!z + 10) println(!five + 10) println(five & !(1 << 2)) println(!sq(2) + 10) println(-!five) println(!!five) println(!w + 3) if !five == 0 - 6 { println(7) } mut r = 0 }' \
+    "94156527"
+
+# The ! of an integer is an integer.  As a condition it would be 0 only for
+# -1, so it is an error, as in Rust, in place of a guess.
+compile_fails "error_not_of_integer_as_condition" \
+    'fn main() (r: i64) { let x: i64 = 3 if !x { mut x = 0 } mut r = 0 }' \
+    "cannot be a condition"
+
+compile_fails "error_not_of_integer_in_logical_and" \
+    'fn f(a: i64) (r: i64) { mut r = a } fn main() (r: i64) { let t: bool = true if t && !f(2) { mut r = 1 } mut r = 0 }' \
+    "cannot be a condition"
+
+compile_fails "error_tilde_operator" \
+    'fn main() (r: i64) { let x: i64 = 3 println(~x) mut r = 0 }' \
+    "there is no ~ operator"
 
 # __alloca: on aarch64 it did not move SP, so two buffers in one function
 # were the same bytes; on x86-64 it moved SP and the function then

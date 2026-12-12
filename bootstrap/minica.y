@@ -1140,7 +1140,12 @@ u_expr:         TOK_SUB u_expr
                 }
         |       TOK_BIT_NOT u_expr
                 {
-                    $$ = expr_op_new_prefix(scanner, $2, OP_COMP);
+                    /* There is no ~: ! is the bitwise not of an integer
+                     * and the logical not of a bool. */
+                    (void)$2;
+                    yyerror(&yylloc, scanner, "there is no ~ operator: "
+                            "write !x for the bitwise not of an integer");
+                    YYABORT;
                 }
         |       TOK_MUL u_expr
                 {
