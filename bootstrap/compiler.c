@@ -2757,8 +2757,8 @@ _expr(dfir_compiler_t *c, expr_t *e)
          *   listen:    macOS=106/0x200006A, Linux_aarch64=201, Linux_x86=50, FreeBSD=106
          *   accept:    macOS=30/0x200001E, Linux_aarch64=202, Linux_x86=43, FreeBSD=30
          *   connect:   macOS=98/0x2000062, Linux_aarch64=203, Linux_x86=42, FreeBSD=98
-         *   send:      macOS=9/0x2000009, Linux=206(sendto), Linux_x86=44(sendto), FreeBSD=4(sendto)
-         *   recv:      macOS=25/0x2000019, Linux=207(recvfrom), Linux_x86=45(recvfrom), FreeBSD=29(recvfrom)
+         *   send:      sendto everywhere: macOS=133/0x2000085, Linux_aarch64=206, Linux_x86=44, FreeBSD=133
+         *   recv:      recvfrom everywhere: macOS=29/0x200001D, Linux_aarch64=207, Linux_x86=45, FreeBSD=29
          *   setsockopt: macOS=105/0x2000069, Linux_aarch64=208, Linux_x86=54, FreeBSD=105
          *   getsockopt: macOS=118/0x2000076, Linux_aarch64=209, Linux_x86=55, FreeBSD=118
          *   close:     same as SC_CLOSE (already handled by __syscall)
@@ -2922,15 +2922,15 @@ _expr(dfir_compiler_t *c, expr_t *e)
          * On Linux/FreeBSD: sendto(fd, buf, len, flags, NULL, 0) */
         if (call->callee && strcmp(call->callee, "__socket_send") == 0) {
             int64_t sc_num;
-            int needs_sendto = 0;
+            /* There is no plain send syscall on any target: use
+             * sendto(fd, buf, len, flags, NULL, 0).  macOS 9 is link(). */
+            int needs_sendto = 1;
             if (c->target_os == 0) {
-                sc_num = (c->target_isa == 1) ? 0x2000009 : 9;
+                sc_num = (c->target_isa == 1) ? 0x2000085 : 133; /* sendto */
             } else if (c->target_os == 1) {
                 sc_num = (c->target_isa == 1) ? 44 : 206; /* sendto */
-                needs_sendto = 1;
             } else {
-                sc_num = 4; /* FreeBSD sendto */
-                needs_sendto = 1;
+                sc_num = 133; /* FreeBSD sendto (4 is write) */
             }
             ir_operand_t ops[7];
             ops[0] = _op_imm_i64(sc_num);
@@ -2945,8 +2945,10 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 }
             }
             if (needs_sendto) {
-                /* Pad with NULL dest_addr (0) and dest_len (0) for sendto */
-                while (nargs < 6) {
+                /* Pad with NULL dest_addr (0) and dest_len (0) for sendto:
+                 * operand 0 is the syscall number, so six arguments end at
+                 * index 6. */
+                while (nargs < 7) {
                     ops[nargs] = _op_imm_i64(0);
                     nargs++;
                 }
@@ -2961,15 +2963,16 @@ _expr(dfir_compiler_t *c, expr_t *e)
          * On Linux/FreeBSD: recvfrom(fd, buf, len, flags, NULL, NULL) */
         if (call->callee && strcmp(call->callee, "__socket_recv") == 0) {
             int64_t sc_num;
-            int needs_recvfrom = 0;
+            /* There is no plain recv syscall on any target: use
+             * recvfrom(fd, buf, len, flags, NULL, NULL).  macOS 25 is
+             * geteuid(). */
+            int needs_recvfrom = 1;
             if (c->target_os == 0) {
-                sc_num = (c->target_isa == 1) ? 0x2000019 : 25;
+                sc_num = (c->target_isa == 1) ? 0x200001D : 29; /* recvfrom */
             } else if (c->target_os == 1) {
                 sc_num = (c->target_isa == 1) ? 45 : 207; /* recvfrom */
-                needs_recvfrom = 1;
             } else {
                 sc_num = 29; /* FreeBSD recvfrom */
-                needs_recvfrom = 1;
             }
             ir_operand_t ops[7];
             ops[0] = _op_imm_i64(sc_num);
@@ -2984,8 +2987,10 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 }
             }
             if (needs_recvfrom) {
-                /* Pad with NULL src_addr (0) and src_len (0) for recvfrom */
-                while (nargs < 6) {
+                /* Pad with NULL src_addr (0) and src_len (0) for recvfrom:
+                 * operand 0 is the syscall number, so six arguments end at
+                 * index 6. */
+                while (nargs < 7) {
                     ops[nargs] = _op_imm_i64(0);
                     nargs++;
                 }

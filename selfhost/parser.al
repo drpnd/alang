@@ -6318,15 +6318,13 @@ fn gen_socket_builtin(name: i64, arg_count: i64) (r: i64)
         mut r = gen_socket_syscall(30, 202, 43, 30, arg_count + 2)
     } else {
     if b9 == 114 {
-        // __socket_recv(fd, buf, len, flags)
-        if g_target_os == 0 {
-            mut r = gen_socket_syscall(25, 207, 45, 29, arg_count)
-        } else {
-            mut r = gen_movz(0, 0)
-            mut r = gen_push()
-            mut r = gen_push()
-            mut r = gen_socket_syscall(25, 207, 45, 29, arg_count + 2)
-        }
+        // __socket_recv(fd, buf, len, flags) -> recvfrom(fd, buf, len, flags, NULL, NULL)
+        // recvfrom: macOS=29, Linux_a64=207, Linux_x86=45, FreeBSD=29.
+        // (macOS 25 is geteuid; there is no plain recv syscall.)
+        mut r = gen_movz(0, 0)
+        mut r = gen_push()
+        mut r = gen_push()
+        mut r = gen_socket_syscall(29, 207, 45, 29, arg_count + 2)
     } else {
     if b9 == 103 {
         // __socket_getsockopt(fd, level, optname, val, len)
@@ -6343,15 +6341,13 @@ fn gen_socket_builtin(name: i64, arg_count: i64) (r: i64)
     } else {
     if b9 == 115 {
         if __byte_load(name, 11) == 110 {
-            // __socket_send(fd, buf, len, flags)
-            if g_target_os == 0 {
-                mut r = gen_socket_syscall(9, 206, 48, 4, arg_count)
-            } else {
-                mut r = gen_movz(0, 0)
-                mut r = gen_push()
-                mut r = gen_push()
-                mut r = gen_socket_syscall(9, 206, 48, 4, arg_count + 2)
-            }
+            // __socket_send(fd, buf, len, flags) -> sendto(fd, buf, len, flags, NULL, 0)
+            // sendto: macOS=133, Linux_a64=206, Linux_x86=44, FreeBSD=133.
+            // (macOS 9 is link, Linux x86-64 48 is shutdown, FreeBSD 4 is write.)
+            mut r = gen_movz(0, 0)
+            mut r = gen_push()
+            mut r = gen_push()
+            mut r = gen_socket_syscall(133, 206, 44, 133, arg_count + 2)
         } else {
             // __socket_setsockopt(fd, level, optname, val, len)
             mut r = gen_socket_syscall(105, 208, 54, 105, arg_count)
@@ -8909,11 +8905,11 @@ fn gen_graph_source() (r: i64)
             mut r = gen_push()
             mut r = gen_movz(0, 0)
             mut r = gen_push()
-            if g_target_os == 0 {
-                mut r = gen_socket_syscall(25, 207, 45, 29, 4)
-            } else {
-                mut r = gen_socket_syscall(25, 207, 45, 29, 6)
-            }
+            // two more zero arguments (address, address length) for recvfrom/sendto;
+            // X0 is still 0 from the flags argument pushed just above
+            mut r = gen_push()
+            mut r = gen_push()
+            mut r = gen_socket_syscall(29, 207, 45, 29, 6)
             mut r = gen_ldur(0, 29, 0 - 56)
         } else {
             if uri_starts_with(g_pos, "tcp:") == 1 {
@@ -8954,11 +8950,11 @@ fn gen_graph_source() (r: i64)
                 mut r = gen_push()
                 mut r = gen_movz(0, 0)
                 mut r = gen_push()
-                if g_target_os == 0 {
-                    mut r = gen_socket_syscall(25, 207, 45, 29, 4)
-                } else {
-                    mut r = gen_socket_syscall(25, 207, 45, 29, 6)
-                }
+                // two more zero arguments (address, address length) for recvfrom/sendto;
+                // X0 is still 0 from the flags argument pushed just above
+                mut r = gen_push()
+                mut r = gen_push()
+                mut r = gen_socket_syscall(29, 207, 45, 29, 6)
                 mut r = gen_ldur(0, 29, 0 - 48)
             } else {
                 if uri_starts_with(g_pos, "file:") == 1 {
@@ -9023,11 +9019,11 @@ fn gen_graph_sink() (r: i64)
             mut r = gen_push()
             mut r = gen_movz(0, 0)
             mut r = gen_push()
-            if g_target_os == 0 {
-                mut r = gen_socket_syscall(9, 206, 48, 4, 4)
-            } else {
-                mut r = gen_socket_syscall(9, 206, 48, 4, 6)
-            }
+            // two more zero arguments (address, address length) for recvfrom/sendto;
+            // X0 is still 0 from the flags argument pushed just above
+            mut r = gen_push()
+            mut r = gen_push()
+            mut r = gen_socket_syscall(133, 206, 44, 133, 6)
         } else {
             if uri_starts_with(g_size, "file:") == 1 {
                 mut r = gen_file_sink()
