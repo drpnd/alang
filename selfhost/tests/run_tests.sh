@@ -364,6 +364,39 @@ compile_fails() {
     fi
 }
 
+# compile_warns NAME SOURCE MESSAGE WANTED
+# The compile must succeed.  WANTED is yes when the compiler must print
+# MESSAGE and no when it must not.
+compile_warns() {
+    local name="$1"
+    local src="$2"
+    local msg="$3"
+    local wanted="$4"
+    TOTAL=$((TOTAL + 1))
+
+    local al_file="$TMPDIR/${name}.al"
+    local o_file="$TMPDIR/${name}.o"
+
+    echo "$src" > "$al_file"
+
+    local printed=no
+    if ! $COMPILER "$al_file" "$o_file" --aarch64 --mach-o > "$TMPDIR/${name}.log" 2>&1; then
+        echo "FAIL: $name - compile failed"
+        FAIL=$((FAIL + 1))
+        return
+    fi
+    if grep -a -q "$msg" "$TMPDIR/${name}.log"; then
+        printed=yes
+    fi
+    if [ "$printed" = "$wanted" ]; then
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: $name - message '$msg' printed: $printed, wanted: $wanted"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
 echo "--- Native Float Operations ---"
 compile_and_run "float_add" \
     'fn main() (r: i32) { let x: f64 = 3.14 let y: f64 = 2.86 let z = __fadd(x, y) let i = __f2i(z) println(i) mut r = 0 }' \
@@ -678,6 +711,18 @@ compile_fails "error_missing_import" \
     'import "no_such_file.al"
 fn main() { println(1) }' \
     "import: file not found"
+
+# The unreachable-code warning could never fire: check_stmt_types reset
+# its result to 0 after seeing a return.
+compile_warns "warn_unreachable_after_return" \
+    'fn f(a: i64) (r: i64) { return a + 1 mut r = 99 }
+fn main() (r: i64) { println(f(4)) mut r = 0 }' \
+    "unreachable code after return" yes
+
+compile_warns "warn_none_when_return_is_last" \
+    'fn f(a: i64) (r: i64) { if a > 3 { return 7 } return a + 1 }
+fn main() (r: i64) { println(f(1)) mut r = 0 }' \
+    "unreachable code after return" no
 
 echo "--- String Operations ---"
 

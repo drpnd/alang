@@ -10853,9 +10853,6 @@ fn check_stmt_types(nd: i64, fname: i64) (r: i64)
             }
         }
     }
-    if k == 14 {
-        mut r = 1
-    }
     if k == 12 {
         let cond: i64 = 0
         mut cond = __mem_load(g_ast_a + nd * 8)
@@ -10864,6 +10861,9 @@ fn check_stmt_types(nd: i64, fname: i64) (r: i64)
         }
     }
     mut r = 0
+    if k == 14 {
+        mut r = 1
+    }
 }
 // === DFVM Bytecode Emitter ===
 fn dfvm_nop() (r: i64) { mut r = 0 }
