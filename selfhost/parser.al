@@ -8753,6 +8753,9 @@ fn gen_file_source() (r: i64)
     let fidx: i64 = 0
     let fadr: i64 = 0
     mut fidx = str_const_add(g_pos)
+    // Linux aarch64 has no open(); openat(AT_FDCWD, path, flags, mode)
+    // takes the directory fd as a first argument.
+    mut r = gen_open_dirfd()
     mut fadr = g_code_pos
     if g_target_isa == 1 {
         mut r = emit_byte(0x48)
@@ -8773,7 +8776,7 @@ fn gen_file_source() (r: i64)
     mut r = gen_push()
     mut r = gen_movz(0, 0)
     mut r = gen_push()
-    mut r = gen_socket_syscall(5, 56, 2, 5, 3)
+    mut r = gen_open_syscall()
     mut r = gen_stur(0, 29, 0 - 96)
     mut r = patch_bcond(skip_fo, g_code_pos - skip_fo)
     mut r = gen_ldur(0, 29, 0 - 96)
@@ -8795,6 +8798,34 @@ fn gen_file_source() (r: i64)
     mut r = 0
 }
 
+// open() for graph file: sources and sinks.  gen_open_dirfd is emitted
+// before the path, flags and mode are pushed; gen_open_syscall after.
+fn gen_open_dirfd() (r: i64)
+{
+    if g_target_os == 1 {
+        if g_target_isa == 0 {
+            // MOVN X0, #99  ->  X0 = -100 (AT_FDCWD)
+            mut r = emit32(0x92800C60)
+            mut r = gen_push()
+        }
+    }
+    mut r = 0
+}
+
+fn gen_open_syscall() (r: i64)
+{
+    let nargs: i64 = 0
+    mut nargs = 3
+    if g_target_os == 1 {
+        if g_target_isa == 0 {
+            mut nargs = 4
+        }
+    }
+    // open: macOS=5, Linux_x86=2, FreeBSD=5; Linux_a64 openat=56
+    mut r = gen_socket_syscall(5, 56, 2, 5, nargs)
+    mut r = 0
+}
+
 fn gen_file_sink() (r: i64)
 {
     mut r = gen_stur(0, 29, 0 - 120)
@@ -8807,6 +8838,9 @@ fn gen_file_sink() (r: i64)
     let sidx: i64 = 0
     let sadr: i64 = 0
     mut sidx = str_const_add(g_size)
+    // Linux aarch64 has no open(); openat(AT_FDCWD, path, flags, mode)
+    // takes the directory fd as a first argument.
+    mut r = gen_open_dirfd()
     mut sadr = g_code_pos
     if g_target_isa == 1 {
         mut r = emit_byte(0x48)
@@ -8827,7 +8861,7 @@ fn gen_file_sink() (r: i64)
     mut r = gen_push()
     mut r = gen_movz(0, 420)
     mut r = gen_push()
-    mut r = gen_socket_syscall(5, 56, 2, 5, 3)
+    mut r = gen_open_syscall()
     mut r = gen_stur(0, 29, 0 - 112)
     mut r = patch_bcond(skip_fout, g_code_pos - skip_fout)
     mut r = gen_ldur(0, 29, 0 - 112)
