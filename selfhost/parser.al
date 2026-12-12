@@ -9414,6 +9414,12 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
     let has_reduce: i64 = 0
     let ttype: i64 = 0
     let tname2: i64 = 0
+    // graph_closure_slot and graph_coro_slot give stage k the slots
+    // fp-(1024+8k) and fp-(2048+8k) of main's 4096-byte frame, so one
+    // block has room for 128 stages.
+    if block_end - block_start > 128 {
+        mut r = compile_error("more than 128 stages in one graph block", 0)
+    }
     // Initialize file fd slots to 0 (lazy init sentinel)
     mut r = gen_movz(0, 0)
     mut r = gen_stur(0, 29, 0 - 96)
