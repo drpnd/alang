@@ -469,6 +469,24 @@ compile_and_run "float_fprint" \
     'fn main() (r: i32) { let x: f64 = 42.0 __fprint(x) mut r = 0 }' \
     "42"
 
+echo "--- Route Conditions ---"
+compile_and_run "route_condition_numbers" \
+    'fn big(p: i64) (r: i64) { mut r = 3 }
+fn mid(p: i64) (r: i64) { mut r = 2 }
+fn other(p: i64) (r: i64) { mut r = 0 }
+route R { p if p > 70000 => big, p if p == 65546 => mid, _ => other }
+route N { q if q < 0 - 5 => big, q if q == 10 => mid, _ => other }
+fn main() (r: i32) { println(R(10)) println(R(65546)) println(R(69999)) println(R(70001)) println(N(0 - 9)) println(N(10)) println(N(3)) mut r = 0 }' \
+    "0203320"
+
+compile_and_run "route_condition_expressions" \
+    'fn big(p: i64) (r: i64) { mut r = 3 }
+fn other(p: i64) (r: i64) { mut r = 0 }
+route R { p if 100 < p => big, _ => other }
+route S { p if p > 10 && p < 20 => big, _ => other }
+fn main() (r: i32) { println(R(500)) println(R(5)) println(S(15)) println(S(25)) println(S(5)) mut r = 0 }' \
+    "30300"
+
 echo "--- Module Imports ---"
 # Create test module in /tmp (fixed path for import resolution)
 mkdir -p /tmp/alang_test_mod
