@@ -7109,8 +7109,13 @@ fn gen_socket_builtin(name: i64, arg_count: i64) (r: i64)
             // __socket_create(domain, type, protocol)
             mut r = gen_socket_syscall(97, 198, 41, 97, arg_count)
         } else {
-            // __socket_connect(fd, addr, len)
-            mut r = gen_socket_syscall(98, 203, 42, 98, arg_count)
+            if __byte_load(name, 10) == 108 {
+                // __socket_close(fd) -> close(fd): macOS=6, Linux_a64=57, Linux_x86=3, FreeBSD=6
+                mut r = gen_socket_syscall(6, 57, 3, 6, arg_count)
+            } else {
+                // __socket_connect(fd, addr, len)
+                mut r = gen_socket_syscall(98, 203, 42, 98, arg_count)
+            }
         }
     } else {
     if b9 == 115 {
