@@ -2051,7 +2051,15 @@ fn parse_match() (r: i64)
                     mut r = 1
                 } else {
                     if is_op(15742) == 1 { mut r = advance() }
-                    mut body = parse_stmt()
+                    if is_op(123) == 1 {
+                        // SYNTAX.md: match_arm = pattern "=>" expression.  A block
+                        // is not an expression, and what came out of parsing one
+                        // here was a match that did nothing.
+                        mut r = parse_error("a match arm takes one expression, not a block: write PATTERN => mut x = value")
+                        mut body = parse_block()
+                    } else {
+                        mut body = parse_stmt()
+                    }
                     mut c = emit_case(pattern, bind_var, body)
                     if first_case == 0 {
                         mut first_case = c

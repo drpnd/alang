@@ -788,6 +788,13 @@ compile_fails "error_nine_parameters" \
 fn main() (r: i32) { mut r = 0 }' \
     "more than 8 parameters"
 
+# A match arm with a block used to parse into a match that did nothing.
+compile_fails "error_match_arm_block" \
+    'enum Color { Red, Green }
+fn pick(c: i64) (r: i64) { mut r = 0 match c { Red => { mut r = 1 }, Green => mut r = 2 } }
+fn main() (r: i32) { mut r = pick(Red) }' \
+    "a match arm takes one expression"
+
 # A function whose body ends in an expression returns that expression.
 # The expression used to run twice (bump() counted 2, println printed twice).
 compile_and_run "implicit_return_runs_once" \
