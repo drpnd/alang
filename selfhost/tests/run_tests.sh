@@ -441,6 +441,10 @@ compile_and_run "float_div" \
     'fn main() (r: i32) { let x: f64 = 20.0 let y: f64 = 4.0 let z = __fdiv(x, y) let i = __f2i(z) println(i) mut r = 0 }' \
     "5"
 
+compile_and_run "float_operators" \
+    'fn main() (r: i32) { let x: f64 = 42.75 let y: f64 = 1.5 let d: f64 = 0.0 mut d = x - y println(__f2i(d)) mut d = x / y println(__f2i(d)) mut d = x + y println(__f2i(d)) mut d = x * y println(__f2i(d)) mut r = 0 }' \
+    "41284464"
+
 compile_and_run "float_i2f_f2i" \
     'fn main() (r: i32) { let x = __i2f(42) let y = __fadd(x, __i2f(8)) let i = __f2i(y) println(i) mut r = 0 }' \
     "50"

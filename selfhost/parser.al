@@ -3865,12 +3865,12 @@ fn gen_fcvtzs(xd: i64, dn: i64) (r: i64)
 fn gen_fadd(dd: i64, dn: i64, dm: i64) (r: i64)
 {
     if g_target_isa == 1 {
-        // addsd xmm0, xmm1 (F2 0F 58)
+        // addsd xmm(dn), xmm(dm) (F2 0F 58): the destination is the reg field
         mut r = emit_byte(0xF2)
-        mut r = emit_rex(1, (dm & 8) >> 3, 0, (dn & 8) >> 3)
+        mut r = emit_rex(1, (dn & 8) >> 3, 0, (dm & 8) >> 3)
         mut r = emit_byte(0x0F)
         mut r = emit_byte(0x58)
-        mut r = emit_modrm(3, dm & 7, dn & 7)
+        mut r = emit_modrm(3, dn & 7, dm & 7)
     } else {
         mut r = emit32(0x1E602800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
     }
@@ -3882,10 +3882,10 @@ fn gen_fsub(dd: i64, dn: i64, dm: i64) (r: i64)
     if g_target_isa == 1 {
         // subsd xmm0, xmm1 (F2 0F 5C)
         mut r = emit_byte(0xF2)
-        mut r = emit_rex(1, (dm & 8) >> 3, 0, (dn & 8) >> 3)
+        mut r = emit_rex(1, (dn & 8) >> 3, 0, (dm & 8) >> 3)
         mut r = emit_byte(0x0F)
         mut r = emit_byte(0x5C)
-        mut r = emit_modrm(3, dm & 7, dn & 7)
+        mut r = emit_modrm(3, dn & 7, dm & 7)
     } else {
         mut r = emit32(0x1E603800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
     }
@@ -3897,10 +3897,10 @@ fn gen_fmul(dd: i64, dn: i64, dm: i64) (r: i64)
     if g_target_isa == 1 {
         // mulsd xmm0, xmm1 (F2 0F 59)
         mut r = emit_byte(0xF2)
-        mut r = emit_rex(1, (dm & 8) >> 3, 0, (dn & 8) >> 3)
+        mut r = emit_rex(1, (dn & 8) >> 3, 0, (dm & 8) >> 3)
         mut r = emit_byte(0x0F)
         mut r = emit_byte(0x59)
-        mut r = emit_modrm(3, dm & 7, dn & 7)
+        mut r = emit_modrm(3, dn & 7, dm & 7)
     } else {
         mut r = emit32(0x1E600800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
     }
@@ -3912,10 +3912,10 @@ fn gen_fdiv(dd: i64, dn: i64, dm: i64) (r: i64)
     if g_target_isa == 1 {
         // divsd xmm0, xmm1 (F2 0F 5E)
         mut r = emit_byte(0xF2)
-        mut r = emit_rex(1, (dm & 8) >> 3, 0, (dn & 8) >> 3)
+        mut r = emit_rex(1, (dn & 8) >> 3, 0, (dm & 8) >> 3)
         mut r = emit_byte(0x0F)
         mut r = emit_byte(0x5E)
-        mut r = emit_modrm(3, dm & 7, dn & 7)
+        mut r = emit_modrm(3, dn & 7, dm & 7)
     } else {
         mut r = emit32(0x1E601800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31))
     }
@@ -5081,8 +5081,9 @@ fn gen_expr_binop(t1: i64, t2: i64, op: i64) (r: i64)
                 mut r = gen_push()
                 mut r = gen_expr(t2)
                 mut r = gen_pop_x1()
-                mut r = gen_fmov_v_from_x(0, 0)
-                mut r = gen_fmov_v_from_x(1, 1)
+                // X1 holds the left operand and X0 the right one: D0 = left, D1 = right.
+                mut r = gen_fmov_v_from_x(1, 0)
+                mut r = gen_fmov_v_from_x(0, 1)
                 mut r = gen_fsub(0, 0, 1)
                 mut r = gen_fmov_x_from_v(0, 0)
             } else {
@@ -5101,8 +5102,8 @@ fn gen_expr_binop(t1: i64, t2: i64, op: i64) (r: i64)
                         mut r = gen_push()
                         mut r = gen_expr(t2)
                         mut r = gen_pop_x1()
-                        mut r = gen_fmov_v_from_x(0, 0)
-                        mut r = gen_fmov_v_from_x(1, 1)
+                        mut r = gen_fmov_v_from_x(1, 0)
+                        mut r = gen_fmov_v_from_x(0, 1)
                         mut r = gen_fdiv(0, 0, 1)
                         mut r = gen_fmov_x_from_v(0, 0)
                     } else {
