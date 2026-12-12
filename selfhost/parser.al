@@ -13170,9 +13170,8 @@ fn dfvm_unop(op: i64) (r: i64)
     }
     // The bitwise not, ! of an integer: there is no opcode for it, so x ^ -1
     if op == 126 {
-        mut r = dfvm_byte(g_dfvm, 1)
-        mut r = dfvm_i64(g_dfvm, 0 - 1)
-        mut r = dfvm_byte(g_dfvm, 50)
+        mut r = dfvm_ins_i64(0 - 1)
+        mut r = dfvm_ins(50)
     }
     mut r = 0
 }

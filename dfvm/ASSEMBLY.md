@@ -417,6 +417,8 @@ leaves a choice:
 - `&&` and `||` are `i64.and` and `i64.or`: both sides are always
   evaluated.
 - `>>` keeps the sign (`i64.shr`).
+- `!x` is `i64.eqz`. `~x` has no instruction of its own and is written as
+  `push_i64 -1`, `i64.xor`.
 - `for i in a..b` counts while `i < b`; `continue` goes to the step that
   adds 1.
 - A function with a result variable whose last statement is a call or
