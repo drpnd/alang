@@ -35,9 +35,8 @@ Status: the assembler writes bytecode and object files. For every program
 the compiler can translate to DFVM, the assembled bytecode is byte for byte
 the file that `parser --dfvm` writes directly. Object files hold machine
 code for aarch64 or x86-64 and are linked by the system linker; they cover
-the instructions and the builtins for printing, strings, channels,
-coroutines and the scheduler, not yet the float builtins (see "Object
-files"). The compiler and the
+the instructions and all builtins: printing, floats, strings, channels,
+coroutines and the scheduler (see "Object files"). The compiler and the
 assembler build themselves this way: both sources go through DFVM assembly,
 object files and the system linker, and the programs that come out
 reproduce the same files (see "Self-hosting"). With `--run` the assembler
@@ -288,6 +287,19 @@ return). A builtin may also be given by its number.
 | | | | | 35 | `coro_port` |
 | | | | | 36 | `alloca` |
 
+A float is the 64 bits of a double in a stack slot, like any other
+value. `fadd`, `fsub`, `fmul` and `fdiv` take two floats and give one;
+`f2i` gives the whole number of a float, rounded toward zero; `i2f`
+gives the float of a whole number; `fprint` prints the whole part of a
+float and a line end. `make_f64` builds the float of a literal from
+three numbers, its whole part, the digits behind the point as a number,
+and how many digits these are: `3.25` is `push_i64 3`, `push_i64 25`,
+`push_i64 2`, `call_builtin make_f64 3`, and the value is 3 + 25 / 100
+computed with floats. In machine code these are the float instructions
+of the processor. The interpreter in `parser.al` has no floats and puts
+fixed-point numbers in their place, so a program with floats gives the
+right numbers only as machine code or in an interpreter with floats.
+
 `alloc` takes a number of bytes and returns the address of that much new
 memory, filled with zeros, which the program gets from the kernel (one
 `mmap` per call, as `__malloc` in the direct code generator). Like the
@@ -434,12 +446,15 @@ of running into the next function.
 ### The runtime written in alang
 
 Not every builtin is machine code written by hand in the assembler. The
-printing builtins, `str_eq` and `alloc` are. The other string builtins,
-the channels, the coroutines and the scheduler are functions written in
-alang, in `selfhost/dfvm_rt.al`:
+printing builtins, the float operations, `str_eq` and `alloc` are.
+`make_f64`, `fprint`, the other string builtins, the channels, the
+coroutines and the scheduler are functions written in alang, in
+`selfhost/dfvm_rt.al`:
 
 | Builtin | Function | Result |
 |---|---|---|
+| `make_f64` | `@rt.make_f64` | The float of a literal: whole part + digits / 10^count. |
+| `fprint` | `@rt.fprint` | Prints the whole part of a float and a line end. |
 | `str_len` | `@rt.str_len` | The number of bytes before the zero byte. |
 | `str_at` | `@rt.str_at` | Byte number i of the string. |
 | `str_cmp` | `@rt.str_cmp` | -1, 0 or 1 as the first string sorts before, the same as, or after the second; bytes compare as numbers from 0 to 255. |
@@ -531,7 +546,8 @@ file and resumed in another.
 The assembler reports these with `... is not supported in object files
 yet` and writes no file:
 
-- Builtins for floats.
+- The builtin `unknown`, which the compiler writes for a call of a
+  function the program does not define.
 - `push_fn` and `push_fn_name` of a function from another file, so the
   function of a coroutine is in the file that creates the coroutine.
 
@@ -601,10 +617,24 @@ system builtins (`__mem_load`, `__mem_store`, `__byte_load`,
 `__byte_store`, `__syscall`, `__malloc` as the builtin `alloc`,
 `__alloca` as `alloca`, `__print_str` and `__print_str_ln` as `print_str`
 and `println_str`), the socket builtins, array elements, struct fields,
-enums and `match`, `route` declarations and graphs. That is more than
-the compiler's own source and the assembler's source use. Not covered
-yet: floats in machine code. The compiler writes no DFVM file after any
-error.
+enums and `match`, `route` declarations, graphs and floats. That is
+more than the compiler's own source and the assembler's source use. The
+compiler writes no DFVM file after any error.
+
+A float literal is `make_f64` with its three numbers, and `__fadd`,
+`__fsub`, `__fmul`, `__fdiv`, `__f2i`, `__i2f` and `__fprint` are the
+float builtins. An expression is a float when it is a float literal, a
+local or parameter declared `f64`, a local whose first value is a float,
+a call of `__fadd`, `__fsub`, `__fmul`, `__fdiv` or `__i2f`, or `+`,
+`-`, `*`, `/` with a float on one side. For these four operators with a
+float on one side the compiler writes the float builtin. `<`, `>`, `<=`
+and `>=` with a float on one side compare the bits of the difference
+(`fsub`) with 0, which is right for negative numbers as well; `==` and
+`!=` compare the bits of the two values. The compiler converts nothing:
+a whole number next to a float in an operation is taken for the bits of
+a float. (The direct code generator knows literals and declared locals
+only, subtracts and divides floats the wrong way round with the
+operators `-` and `/` on aarch64, and compares the bits of the values.)
 
 `await c` outside of a coroutine is `coro_resume`. In a coroutine it is a
 loop, as in the direct code generator: it resumes `c`, and as long as `c`

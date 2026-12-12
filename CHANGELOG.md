@@ -37,6 +37,7 @@ All notable changes to alang are documented here. The format is based on
 - DFVM assembly: `push_fn_name @NAME`, a function named as a value. It is the name as a string in bytecode and the address of the function in machine code; the compiler writes it for the function of `__coro_create`
 - DFVM output of the self-hosting compiler: `await`; `__yield_to` and `__coro_port` (builtins 34 `yield_to` and 35 `coro_port`, written in alang); `__alloca` (builtin 36 `alloca`); the socket builtins, `__poll` and `__fcntl_nonblock` as system calls with the numbers of the target. The three builtins work in machine code only
 - DFVM output of the self-hosting compiler: `route` declarations (a function that calls the handler of the first arm whose condition holds) and graphs (the `main` function: file and TCP sources and sinks, functions, closures and coroutines as stages, `map`, `filter` and `reduce`)
+- DFVM assembler: the float builtins in machine code (`fadd`, `fsub`, `fmul`, `fdiv`, `f2i`, `i2f` as processor instructions; `make_f64` and `fprint` written in alang). DFVM output of the self-hosting compiler: `+ - * /` and `< > <= >=` on floats
 - Test scripts: `ALANG_LINK=dfvm` makes `run_tests.sh` and `run_examples.sh` build their programs through DFVM assembly, the DFVM assembler and the linker; `ALANG_COMPILER` names the compiler to test in all test scripts
 
 ### Fixed

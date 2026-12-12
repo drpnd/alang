@@ -12957,6 +12957,125 @@ fn dfvm_global_decl(name: i64, value: i64) (r: i64)
     mut r = 0
 }
 
+// A new local of the function being written.  It is not a float until
+// dfvm_let_stmt or dfvm_func_body says so (the table of types keeps what
+// an earlier function left at the same place).
+fn dfvm_var_add(name: i64, off: i64) (r: i64)
+{
+    let sn: i64 = 0
+    mut sn = name
+    mut r = var_add(sn, off)
+    mut r = var_type_add(sn, 0)
+    mut r = 0
+}
+
+// 1 when the expression nd is a float: a float literal, a local that is
+// one, the sum, difference, product or quotient of a float and
+// anything, or a call of __fadd, __fsub, __fmul, __fdiv or __i2f.
+fn dfvm_is_float(nd: i64) (r: i64)
+{
+    let snd: i64 = 0
+    let k: i64 = 0
+    let v: i64 = 0
+    let f: i64 = 0
+    mut snd = nd
+    mut f = 0
+    if snd > 0 {
+        mut k = ast_field(snd, g_ast_kind)
+        mut v = ast_field(snd, g_ast_val)
+        if k == 26 {
+            mut f = 1
+        }
+        if k == 3 {
+            mut f = var_type_lookup(v)
+        }
+        if k == 5 {
+            if dfvm_float_op(v) > 0 {
+                mut f = dfvm_is_float(ast_field(snd, g_ast_a))
+                if f == 0 {
+                    mut f = dfvm_is_float(ast_field(snd, g_ast_b))
+                }
+            }
+        }
+        if k == 4 {
+            if __byte_load(v, 0) == 95 {
+                if __byte_load(v, 1) == 95 {
+                    if __byte_load(v, 2) == 102 {
+                        if __byte_load(v, 3) == 97 { mut f = 1 }
+                        if __byte_load(v, 3) == 115 { mut f = 1 }
+                        if __byte_load(v, 3) == 109 { mut f = 1 }
+                        if __byte_load(v, 3) == 100 { mut f = 1 }
+                    }
+                    if __byte_load(v, 2) == 105 {
+                        if __byte_load(v, 3) == 50 {
+                            if __byte_load(v, 4) == 102 { mut f = 1 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    mut r = f
+}
+
+// The float builtin for the operator op (+ - * /), 0 for any other
+// operator.
+fn dfvm_float_op(op: i64) (r: i64)
+{
+    mut r = 0
+    if op == 43 { mut r = 6 }
+    if op == 45 { mut r = 7 }
+    if op == 42 { mut r = 8 }
+    if op == 47 { mut r = 9 }
+}
+
+// The integer comparison for the float comparison op (< > <= >=), 0 for
+// any other operator: a < b is decided by comparing the bits of a - b
+// with 0, which is right for negative numbers too.
+fn dfvm_float_cmp(op: i64) (r: i64)
+{
+    mut r = 0
+    if op == 60 { mut r = 34 }
+    if op == 62 { mut r = 36 }
+    if op == 15485 { mut r = 35 }
+    if op == 15997 { mut r = 37 }
+}
+
+// An operator with a float on one side at least: the float builtin for
+// + - * /, and a - b compared with 0 for < > <= >=.  Returns 0 without
+// writing anything for the other operators and for integers.
+fn dfvm_float_binop(op: i64, a: i64, b: i64) (r: i64)
+{
+    let sop: i64 = 0
+    let sa: i64 = 0
+    let sb: i64 = 0
+    let done: i64 = 0
+    let fl: i64 = 0
+    mut sop = op
+    mut sa = a
+    mut sb = b
+    mut done = 0
+    if dfvm_float_op(sop) + dfvm_float_cmp(sop) > 0 {
+        mut fl = dfvm_is_float(sa)
+        if fl == 0 {
+            mut fl = dfvm_is_float(sb)
+        }
+        if fl == 1 {
+            mut r = dfvm_expr(sa)
+            mut r = dfvm_expr(sb)
+            if dfvm_float_op(sop) > 0 {
+                mut r = dfvm_ins_builtin(dfvm_float_op(sop), 2)
+            } else {
+                mut r = dfvm_ins_builtin(7, 2)
+                mut r = dfvm_ins_i64(0)
+                mut r = dfvm_ins(dfvm_float_cmp(sop))
+            }
+            mut done = 1
+        }
+    }
+    mut r = done
+}
+
 // The name "__cl_N" of closure number n, in storage of its own.
 fn dfvm_closure_name(n: i64) (r: i64)
 {
@@ -13059,7 +13178,7 @@ fn dfvm_closure(param_count: i64, params: i64, body: i64) (r: i64)
     while p > 0 {
         mut pn = extract_name(p)
         if pn > 0 {
-            mut r = var_add(pn, lvc)
+            mut r = dfvm_var_add(pn, lvc)
             mut r = dfvm_slot_decl("param", pn)
             mut lvc = lvc + 1
         }
@@ -13131,11 +13250,15 @@ fn dfvm_expr(nd: i64) (r: i64)
                 if k == 5 {
                     let sa: i64 = 0
                     let sb: i64 = 0
+                    let sv: i64 = 0
                     mut sa = a
                     mut sb = b
-                    mut r = dfvm_expr(sa)
-                    mut r = dfvm_expr(sb)
-                    mut r = dfvm_binop(v)
+                    mut sv = v
+                    if dfvm_float_binop(sv, sa, sb) == 0 {
+                        mut r = dfvm_expr(sa)
+                        mut r = dfvm_expr(sb)
+                        mut r = dfvm_binop(sv)
+                    }
                 } else {
                     if k == 4 {
                         mut r = dfvm_call(v, a)
@@ -13469,7 +13592,7 @@ fn dfvm_store_temp() (r: i64)
     mut off = var_lookup("__dfvm_t")
     if off < 0 {
         mut off = g_var_count
-        mut r = var_add("__dfvm_t", off)
+        mut r = dfvm_var_add("__dfvm_t", off)
         mut r = dfvm_slot_decl("local", "__dfvm_t")
     }
     mut r = off
@@ -13884,7 +14007,7 @@ fn dfvm_for(nd: i64) (r: i64)
     mut off = var_lookup(name)
     if off < 0 {
         mut off = g_var_count
-        mut r = var_add(name, off)
+        mut r = dfvm_var_add(name, off)
         mut r = dfvm_slot_decl("local", name)
     }
     mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
@@ -14133,7 +14256,7 @@ fn dfvm_temp(name: i64) (r: i64)
     mut off = var_lookup(name)
     if off < 0 {
         mut off = g_var_count
-        mut r = var_add(name, off)
+        mut r = dfvm_var_add(name, off)
         mut r = dfvm_slot_decl("local", name)
     }
     mut r = off
@@ -14477,6 +14600,7 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
     let n: i64 = 0
     let i: i64 = 0
     let hn: i64 = 0
+    let isf: i64 = 0
     mut sv = v
     mut sb = b
     mut goff = glob_lookup(sv)
@@ -14487,15 +14611,22 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
         mut off = var_lookup(sv)
         if off < 0 {
             mut off = g_var_count
-            mut r = var_add(sv, off)
+            mut r = dfvm_var_add(sv, off)
             mut r = dfvm_slot_decl("local", sv)
+            // A local is a float when it is declared as f64 or starts
+            // with the value of a float expression.
+            mut isf = is_f64_type(ty)
+            if isf == 0 {
+                mut isf = dfvm_is_float(sb)
+            }
+            mut r = var_type_add(sv, isf)
             // A local of a struct type takes one slot for every 8 bytes
             // of the struct.  The slots after the first are "NAME.OFFSET".
             mut n = dfvm_type_slots(ty)
             mut i = 1
             while i < n {
                 mut hn = dfvm_field_slot_name(sv, i * 8)
-                mut r = var_add(hn, g_var_count)
+                mut r = dfvm_var_add(hn, g_var_count)
                 mut r = dfvm_slot_decl("local", hn)
                 mut i = i + 1
             }
@@ -14631,7 +14762,7 @@ fn dfvm_route_body(i: i64) (r: i64)
     mut g_dfvm_match_depth = 0
     mut r = dfvm_update_offset(name)
     mut r = dfvm_func_begin(name)
-    mut r = var_add(bind, 0)
+    mut r = dfvm_var_add(bind, 0)
     mut r = dfvm_slot_decl("param", bind)
     mut g_var_count = 1
     mut j = 0
@@ -15296,7 +15427,8 @@ fn dfvm_func_body(nd: i64) (r: i64)
     while p > 0 {
         mut pn = extract_name(p)
         if pn > 0 {
-            mut r = var_add(pn, lvc)
+            mut r = dfvm_var_add(pn, lvc)
+            mut r = var_type_add(pn, is_f64_type(extract_type(p)))
             mut r = dfvm_slot_decl("param", pn)
             mut lvc = lvc + 1
         }
@@ -15306,7 +15438,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     while p2 > 0 {
         mut rn = extract_name(p2)
         if rn > 0 {
-            mut r = var_add(rn, lvc)
+            mut r = dfvm_var_add(rn, lvc)
             mut r = dfvm_slot_decl("ret", rn)
             mut lvc = lvc + 1
         }

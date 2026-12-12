@@ -339,8 +339,10 @@ compile_and_run() {
         return 0
     fi
 
+    # No program reads its standard input; one that tries must not wait
+    # for whatever the suite was started with.
     local output
-    output=$("$exe_file" 2>/dev/null || true)
+    output=$("$exe_file" < /dev/null 2>/dev/null || true)
     local clean_output
     clean_output=$(echo "$output" | tr -d ' \n' | head -c 1000)
     local clean_expected

@@ -1,8 +1,8 @@
 // Runtime of DFVM machine code
 //
 // The builtins of the DFVM that are written in alang instead of machine
-// code: the string builtins, the channels, the coroutines and the
-// scheduler.  The DFVM assembler
+// code: float literals and printing, the string builtins, the channels,
+// the coroutines and the scheduler.  The DFVM assembler
 // (dfvm_as.al) carries the DFVM assembly of this file and adds it to a
 // program that calls one of them, in an object file or run from memory.
 // The bytecode interpreters have these builtins themselves and do not use
@@ -16,6 +16,36 @@
 // Strings are addresses of bytes that end with a zero byte.  New strings
 // get their memory from the kernel (__malloc, the builtin alloc) and are
 // never given back, as in the direct code generator.
+
+// A float is the 64 bits of a double.  The float of a literal, from its
+// whole part ip and the fd digits fv behind the point: 3.25 is (3, 25,
+// 2).  As in the direct code generator it is ip + fv / 10^fd, computed
+// with floats.
+fn rt_make_f64(ip: i64, fv: i64, fd: i64) (r: i64)
+{
+    let div: i64 = 0
+    let n: i64 = 0
+    let v: i64 = 0
+    mut div = 1
+    mut n = fd
+    while n > 0 {
+        mut div = div * 10
+        mut n = n - 1
+    }
+    mut v = __i2f(ip)
+    if fv > 0 {
+        mut v = __fadd(v, __fdiv(__i2f(fv), __i2f(div)))
+    }
+    mut r = v
+}
+
+// Print the whole part of the float x and a line end, as the direct code
+// generator does.
+fn rt_fprint(x: i64) (r: i64)
+{
+    println(__f2i(x))
+    mut r = 0
+}
 
 // The number of bytes before the zero byte.
 fn rt_str_len(s: i64) (r: i64)

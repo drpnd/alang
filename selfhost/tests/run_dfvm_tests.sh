@@ -2609,7 +2609,92 @@ object_run_check "obj_two_files_with_coroutines" "1015 1050" 0 \
 
 fi
 
+echo "--- Floats (native code only) ---"
+
+# A float is the 64 bits of a double.  In machine code the float builtins
+# are instructions of the processor; the interpreter in parser.al only
+# approximates them, so these programs are not run there.
+if [ "${DFVM_NATIVE:-1}" = "0" ]; then
+    echo "(left out: DFVM_NATIVE=0)"
+else
+
+dfvm_native_test "dfvm_float_builtins" \
+    'fn main() (r: i64) {
+    let x: f64 = 3.14
+    let y: f64 = 2.86
+    println(__f2i(__fadd(x, y)))
+    println(__f2i(__fsub(10.0, 3.0)))
+    println(__f2i(__fmul(__i2f(6), 1.5)))
+    println(__f2i(__fdiv(20.0, 4.0)))
+    println(__f2i(__fmul(0.125, 1000.0)))
+    println(__f2i(__fsub(0.0, 7.9)))
+    __fprint(42.75)
+    mut r = 0
+}' \
+    "6 7 9 5 125 -7 42"
+
+# + - * / with a float on one side are float operations, and < > <= >=
+# compare floats, negative ones too.  A parameter declared f64 and a
+# local that starts with a float are floats.
+dfvm_native_test "dfvm_float_operators" \
+    'fn area(w: f64, h: f64) (r: f64) { mut r = w * h }
+fn less(a: f64, b: f64) (r: i64) { if a < b { mut r = 1 } else { mut r = 0 } }
+fn main() (r: i64) {
+    let x: f64 = 42.75
+    let y: f64 = 1.5
+    println(__f2i(x * y))
+    println(__f2i(x / y))
+    println(__f2i(x - y))
+    println(__f2i(y - x))
+    println(__f2i(x + y + 0.25))
+    let z = x * y
+    println(__f2i(z * 2.0))
+    println(__f2i(area(3.5, 4.0)))
+    let a = 0.0 - 1.0
+    let b = 0.0 - 2.0
+    println(less(a, b))
+    println(less(b, a))
+    if b <= a { println(1) } else { println(0) }
+    if b >= a { println(1) } else { println(0) }
+    if x > y { println(1) } else { println(0) }
+    let n = 7
+    println(n * 3)
+    mut r = 0
+}' \
+    "64 28 41 -41 44 128 14 0 1 1 0 1 21"
+
+# The float of a literal is made at run time from its digits.
+dfvm_object_test "obj_make_f64" \
+    '.func @main
+    push_i64 3
+    push_i64 25
+    push_i64 2
+    call_builtin make_f64 3
+    push_i64 100
+    call_builtin i2f 1
+    call_builtin fmul 2
+    call_builtin f2i 1
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "325" 0
+
+fi
+
 echo "--- DFVM object file errors ---"
+
+dfvm_asm_error_test "obj_err_make_f64_arguments" \
+    '.func @main
+    push_i64 1
+    push_i64 2
+    call_builtin make_f64 2
+    ret
+.endfunc' \
+    ":4: error: this builtin takes 3 arguments" \
+    --object
+
 
 dfvm_asm_error_test "obj_err_argument_count" \
     '.func @f
@@ -2631,7 +2716,7 @@ dfvm_asm_error_test "obj_err_builtin" \
     '.func @main
     push_i64 1
     push_i64 2
-    call_builtin fadd 2
+    call_builtin unknown 2
     ret
 .endfunc' \
     ":4: error: this builtin is not supported in object files yet" \
