@@ -19,6 +19,7 @@ let SC_OPEN: i64 = 5
 let SC_CLOSE: i64 = 6
 let SC_MMAP: i64 = 197
 let SC_EXIT: i64 = 1
+let SC_UNLINK: i64 = 10
 
 // Target syscall numbers (for codegen only, not compiler runtime)
 let TSC_WRITE: i64 = 4
@@ -107,6 +108,53 @@ fn fopen(path: i64, mode: i64) (fp: i64)
         }
         mut fp = sys_open(path, flags, 420)
     }  // 420 = 0644 file permissions
+}
+
+// sys_unlink(path): remove a file
+fn sys_unlink(path: i64) (r: i64)
+{
+    mut r = __syscall(SC_UNLINK, path)
+}
+
+// Like fopen(path, "w"), but a newly created file is executable (mode
+// 0755 = 493), so no chmod is needed after the compiler writes a program.
+// O_WRONLY|O_CREAT|O_TRUNC is 0x601 on macOS and FreeBSD, 0x241 on Linux.
+fn fopen_exec(path: i64) (fp: i64)
+{
+    let flags: i64 = 0
+    mut flags = 1537
+    mut fp = sys_open(path, flags, 493)
+    if fp < 0 {
+        mut flags = 577
+        mut fp = sys_open(path, flags, 493)
+    }
+}
+
+// Remove the previous output before an executable is written, so that the
+// result is always a new file.  macOS caches the code signature of a file
+// it has run and kills the program if that file is later overwritten in
+// place; Linux refuses to open a running program for writing; and only a
+// new file gets the executable mode.  Paths under /dev/ are left alone so
+// that an output such as /dev/null is never deleted.
+fn remove_output(path: i64) (r: i64)
+{
+    let is_dev: i64 = 0
+    mut is_dev = 0
+    if __byte_load(path, 0) == 47 {
+        if __byte_load(path, 1) == 100 {
+            if __byte_load(path, 2) == 101 {
+                if __byte_load(path, 3) == 118 {
+                    if __byte_load(path, 4) == 47 {
+                        mut is_dev = 1
+                    }
+                }
+            }
+        }
+    }
+    if is_dev == 0 {
+        mut r = sys_unlink(path)
+    }
+    mut r = 0
 }
 
 // fclose replacement: close(fd)
@@ -9278,6 +9326,7 @@ fn gen_func_body(name: i64, params: i64, rets: i64, body: i64, is_main: i64) (r:
                         mut r = gen_host_glob_patch("SC_CLOSE", 3)
                         mut r = gen_host_glob_patch("SC_MMAP", 9)
                         mut r = gen_host_glob_patch("SC_EXIT", 60)
+                        mut r = gen_host_glob_patch("SC_UNLINK", 87)
                         mut r = gen_host_glob_patch("g_target_os", 1)
                         mut r = gen_host_glob_patch("T_MAP_FLAGS", 34)
                     }
@@ -10689,7 +10738,8 @@ fn write_elf_exec(path: i64, code_size: i64) (r: i64)
     let entry: i64 = 0
     let code_off: i64 = 0
     let total_size: i64 = 0
-    mut fp = fopen(path, "w")
+    mut r = remove_output(path)
+    mut fp = fopen_exec(path)
     if fp == 0 {
         puts("Cannot open output file")
         mut r = 1
