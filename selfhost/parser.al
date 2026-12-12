@@ -8550,12 +8550,63 @@ fn gen_struct_lit_fields(stmtlist: i64, var_off: i64) (r: i64)
     mut r = 0
 }
 
+// The size in bytes that the declaration of a struct recorded (st_add), and
+// 0 for any other name.
+fn st_size_lookup(struct_name: i64) (r: i64)
+{
+    let i: i64 = 0
+    let sh: i64 = 0
+    mut sh = str_hash(struct_name)
+    mut r = 0
+    mut i = 0
+    while i < g_st_count {
+        if __mem_load(g_st_name + i * 8) == sh {
+            mut r = __mem_load(g_st_size + i * 8)
+        }
+        mut i = i + 1
+    }
+}
+
+// The number of 8-byte slots a struct literal fills: up to the last field
+// that it sets.
+fn struct_lit_slots(stmtlist: i64) (r: i64)
+{
+    let s: i64 = 0
+    let stmt: i64 = 0
+    let foff: i64 = 0
+    let sk: i64 = 0
+    mut r = 1
+    mut s = stmtlist
+    while s > 0 {
+        mut sk = __mem_load(g_ast_kind + s * 8)
+        if sk == 20 {
+            mut stmt = __mem_load(g_ast_a + s * 8)
+        } else {
+            mut stmt = s
+        }
+        if stmt > 0 {
+            if __mem_load(g_ast_kind + stmt * 8) == 9 {
+                mut foff = sf_lookup_by_field(__mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
+                if foff / 8 + 1 > r {
+                    mut r = foff / 8 + 1
+                }
+            }
+        }
+        if sk == 20 {
+            mut s = __mem_load(g_ast_b + s * 8)
+        } else {
+            mut s = 0
+        }
+    }
+}
+
 fn gen_let_stmt(v: i64, ty: i64, b: i64, c: i64) (r: i64)
 {
     let off: i64 = 0
     let goff: i64 = 0
     let fis_f64: i64 = 0
     let bk: i64 = 0
+    let extra: i64 = 0
     mut fis_f64 = is_f64_type(ty)
     mut goff = glob_lookup(v)
     mut bk = __mem_load(g_ast_kind + b * 8)
@@ -8572,6 +8623,24 @@ fn gen_let_stmt(v: i64, ty: i64, b: i64, c: i64) (r: i64)
             mut off = g_var_count
             mut r = var_add(v, off)
             mut r = var_type_add(v, fis_f64)
+            if bk == 20 {
+                // A struct literal: its fields lie in the slots after the
+                // variable's own.  Those slots used to be handed to the next
+                // locals, which then shared memory with the fields.  Keep
+                // them, under no name.
+                mut extra = struct_lit_slots(b) - 1
+                if ty > 0 {
+                    // `let p: P = P { ... }`: all of P, also the fields that
+                    // the literal leaves out.
+                    if st_size_lookup(ty) / 8 - 1 > extra {
+                        mut extra = st_size_lookup(ty) / 8 - 1
+                    }
+                }
+                while extra > 0 {
+                    mut r = var_store(0, g_var_count)
+                    mut extra = extra - 1
+                }
+            }
         }
         if bk == 20 {
             mut r = gen_movz(0, 0)

@@ -843,6 +843,23 @@ compile_and_run "syscall_error_is_negative" \
     'fn main() (r: i32) { println(__syscall(6, 99)) if __syscall(6, 0 - 1) < 0 { println(1) } else { println(0) } let s = __socket_listen(99, 1) if s < 0 { println(1) } else { println(0) } mut r = 0 }' \
     "-911"
 
+# A struct local took one stack slot, so its second field shared memory
+# with the next local (p.y read 22 here).
+compile_and_run "struct_local_keeps_its_fields" \
+    'struct P { x: i64, y: i64, z: i64 }
+struct Q { a: i64, b: i64 }
+fn main() (r: i32) { let before: i64 = 11 let p: P = P { x: 1, y: 2 } let q: Q = Q { a: 5, b: 6 } let after: i64 = 22 mut p.z = 7 mut q.b = q.b + p.z println(p.x) println(p.y) println(p.z) println(q.a) println(q.b) println(before) println(after) mut r = 0 }' \
+    "1275131122"
+
+# The same for a let without a type.  The DFVM path wants the struct type
+# on the let, so this one is for the direct code generator.
+if ! direct_only "struct_local_without_type"; then
+compile_and_run "struct_local_without_type" \
+    'struct Q { a: i64, b: i64 }
+fn main() (r: i32) { let q = Q { a: 5, b: 6 } let after: i64 = 22 println(q.a) println(q.b) println(after) mut r = 0 }' \
+    "5622"
+fi
+
 # A function whose body ends in an expression returns that expression.
 # The expression used to run twice (bump() counted 2, println printed twice).
 compile_and_run "implicit_return_runs_once" \
