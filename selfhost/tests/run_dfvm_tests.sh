@@ -1,13 +1,18 @@
 #!/bin/bash
 # DFVM test suite for alang self-hosting compiler (L1)
 # Compiles .al programs to DFVM bytecode, runs them, and verifies output.
+# Every program also goes through DFVM assembly: the compiler writes the
+# text (--emit-dfvm-asm), the DFVM assembler (selfhost/dfvm_as.al) turns it
+# into bytecode, and that bytecode must be the same bytes as the compiler's
+# own --dfvm output.
 #
 # Usage:
 #   ./selfhost/tests/run_dfvm_tests.sh
 #
-# Prerequisites:
-#   - Bootstrap compiler built: cd bootstrap && make minica_test_build
-#   - L1 built and linked as /tmp/L1 (or /tmp/parser_test)
+# L1 (/tmp/parser_test) is built with the C bootstrap when it is missing or
+# older than parser.al, and the assembler is built by L1 (see common.sh).
+# To run the suite with other programs, set ALANG_COMPILER to a compiler
+# and DFVM_AS to an assembler built for this machine.
 
 set +e  # Don't exit on error - we handle failures ourselves
 
@@ -20,24 +25,52 @@ FAIL=0
 TOTAL=0
 KNOWN_FAIL=0
 
-# Build L1 if not present
-LD=/Library/Developer/CommandLineTools/usr/bin/ld
-SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+. "$ROOT/selfhost/tests/common.sh"
 
-if [ ! -f /tmp/L1 ]; then
-    if [ -f /tmp/parser_test ]; then
-        cp /tmp/parser_test /tmp/L1
-    else
-        echo "Building L1..."
-        cd "$ROOT/bootstrap" && make minica_test_build > /dev/null 2>&1
-        cd "$ROOT"
-        ./bootstrap/minica_test_build selfhost/parser.al /tmp/L1.o --aarch64 --mach-o 2>/dev/null
-        $LD -arch arm64 -platform_version macos 14.0 14.0 -o /tmp/L1 /tmp/L1.o \
-            -l System -syslibroot $SDK -e _main 2>/dev/null
+if [ -n "${ALANG_COMPILER:-}" ]; then
+    COMPILER="$ALANG_COMPILER"
+else
+    if ! ensure_l1 /tmp/parser_test; then
+        echo "FAIL: could not build L1 with the bootstrap compiler"
+        exit 1
+    fi
+    COMPILER=/tmp/parser_test
+fi
+cd "$ROOT"
+
+if [ -z "${DFVM_AS:-}" ]; then
+    DFVM_AS="$TMPDIR/dfvm-as"
+    if ! build_exe "$ROOT/selfhost/dfvm_as.al" "$DFVM_AS" "$TMPDIR/dfvm-as.log"; then
+        echo "FAIL: could not build the DFVM assembler (selfhost/dfvm_as.al)"
+        cat "$TMPDIR/dfvm-as.log"
+        exit 1
     fi
 fi
 
-COMPILER=/tmp/L1
+# via_assembly NAME AL_FILE DFVM_FILE
+# Compiles AL_FILE to DFVM assembly, assembles it, and checks that the
+# result is byte-identical to DFVM_FILE (the compiler's own bytecode).
+# Prints the failure and returns 1 if any step fails.
+via_assembly() {
+    local name="$1" al_file="$2" dfvm_file="$3"
+    local asm_file="$TMPDIR/${name}.dfasm"
+    local asm_dfvm="$TMPDIR/${name}.asm.dfvm"
+    if ! $COMPILER "$al_file" "$asm_file" --emit-dfvm-asm > "$TMPDIR/${name}_asm.log" 2>&1; then
+        echo "FAIL: $name - writing DFVM assembly failed"
+        cat "$TMPDIR/${name}_asm.log"
+        return 1
+    fi
+    if ! "$DFVM_AS" "$asm_file" "$asm_dfvm" --bytecode > "$TMPDIR/${name}_as.log" 2>&1; then
+        echo "FAIL: $name - the DFVM assembler rejected the compiler's text"
+        cat "$TMPDIR/${name}_as.log"
+        return 1
+    fi
+    if ! cmp -s "$dfvm_file" "$asm_dfvm"; then
+        echo "FAIL: $name - assembled bytecode differs from the --dfvm output"
+        return 1
+    fi
+    return 0
+}
 
 # dfvm_test NAME SOURCE EXPECTED_OUTPUT
 # Compiles SOURCE to .dfvm, runs it, checks stdout matches EXPECTED_OUTPUT
@@ -72,6 +105,22 @@ dfvm_test() {
         fi
     fi
 
+    # The same program through DFVM assembly must give the same bytecode
+    if ! via_assembly "$name" "$al_file" "$dfvm_file"; then
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+
+    run_and_check "$name" "$dfvm_file" "$expected"
+}
+
+# run_and_check NAME DFVM_FILE EXPECTED_OUTPUT
+# Runs the bytecode with the interpreter and compares what it prints.
+run_and_check() {
+    local name="$1"
+    local dfvm_file="$2"
+    local expected="$3"
+
     # Run DFVM bytecode
     local output
     output=$($COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true | tr -d "\000")
@@ -98,6 +147,60 @@ dfvm_test() {
         echo "FAIL: $name - expected '$clean_expected', got '$clean_output'"
         echo "  raw output: $output"
         FAIL=$((FAIL + 1))
+    fi
+}
+
+# dfvm_asm_test NAME ASSEMBLY EXPECTED_OUTPUT
+# Assembles hand-written DFVM assembly, runs it, checks stdout.
+dfvm_asm_test() {
+    local name="$1"
+    local text="$2"
+    local expected="$3"
+    TOTAL=$((TOTAL + 1))
+
+    local asm_file="$TMPDIR/${name}.dfasm"
+    local dfvm_file="$TMPDIR/${name}.dfvm"
+    printf '%s\n' "$text" > "$asm_file"
+
+    if ! "$DFVM_AS" "$asm_file" "$dfvm_file" --bytecode > "$TMPDIR/${name}_as.log" 2>&1; then
+        echo "FAIL: $name - the DFVM assembler failed"
+        cat "$TMPDIR/${name}_as.log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    run_and_check "$name" "$dfvm_file" "$expected"
+}
+
+# dfvm_asm_error_test NAME ASSEMBLY EXPECTED_MESSAGE
+# The assembler must reject ASSEMBLY: exit status 1, no output file, and
+# an error that contains EXPECTED_MESSAGE (which starts with the line
+# number, as in ":3: error: unknown label").
+dfvm_asm_error_test() {
+    local name="$1"
+    local text="$2"
+    local expected="$3"
+    TOTAL=$((TOTAL + 1))
+
+    local asm_file="$TMPDIR/${name}.dfasm"
+    local dfvm_file="$TMPDIR/${name}.dfvm"
+    printf '%s\n' "$text" > "$asm_file"
+    rm -f "$dfvm_file"
+
+    "$DFVM_AS" "$asm_file" "$dfvm_file" --bytecode > "$TMPDIR/${name}_as.log" 2>&1
+    local rc=$?
+    if [ $rc -ne 1 ]; then
+        echo "FAIL: $name - expected exit status 1, got $rc"
+        FAIL=$((FAIL + 1))
+    elif [ -e "$dfvm_file" ]; then
+        echo "FAIL: $name - an output file was written for bad input"
+        FAIL=$((FAIL + 1))
+    elif ! grep -qF -- "$expected" "$TMPDIR/${name}_as.log"; then
+        echo "FAIL: $name - expected an error with '$expected', got:"
+        cat "$TMPDIR/${name}_as.log"
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
     fi
 }
 
@@ -410,9 +513,6 @@ dfvm_test "dfvm_stream_coro_params" \
 fn main() { let s = __coro_create(counter, 10); let v1 = __coro_resume(s); let v2 = __coro_resume(s); let v3 = __coro_resume(s); println(v1); println(v2); println(v3) }' \
     "101112"
 
-echo ""
-echo "============================================"
-echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
 echo "--- DFVM Closures ---"
 dfvm_test "dfvm_closure_1param" \
     'fn main() (r: i32) { let f = |x| x * 2; let result = __call_fn(f, 21); println(result); mut r = 0 }' \
@@ -434,6 +534,355 @@ dfvm_test "dfvm_closure_addr" \
     'fn main() (r: i32) { let f = |x| x + 1; let addr = f; if addr > 0 { println(1) } else { println(0) }; mut r = 0 }' \
     "1"
 
+echo "--- DFVM assembly written by the compiler ---"
+# Each of these also runs through via_assembly (see dfvm_test).
+
+dfvm_test "dfvm_forward_call" \
+    'fn main() { println(later(5)) }
+fn first(x: i64) (r: i64) { mut r = x + 1 }
+fn later(x: i64) (r: i64) { mut r = first(x) + 100 }' \
+    "106"
+
+dfvm_test "dfvm_mutual_recursion" \
+    'fn is_even(n: i64) (r: i64) { if n == 0 { mut r = 1 } else { mut r = is_odd(n - 1) } }
+fn is_odd(n: i64) (r: i64) { if n == 0 { mut r = 0 } else { mut r = is_even(n - 1) } }
+fn main() { println(is_even(10)); println(is_even(7)) }' \
+    "10"
+
+dfvm_test "dfvm_twelve_closures" \
+    'fn main() (r: i32) { let c0 = |x| x + 0; let c1 = |x| x + 1; let c2 = |x| x + 2; let c3 = |x| x + 3; let c4 = |x| x + 4; let c5 = |x| x + 5; let c6 = |x| x + 6; let c7 = |x| x + 7; let c8 = |x| x + 8; let c9 = |x| x + 9; let c10 = |x| x + 10; let c11 = |x| x + 11; println(__call_fn(c0, 100)); println(__call_fn(c9, 100)); println(__call_fn(c10, 100)); println(__call_fn(c11, 100)); mut r = 0 }' \
+    "100109110111"
+
+dfvm_test "dfvm_string_with_semicolon" \
+    'fn main() { println("a;b"); println(";;c") }' \
+    "a;b;;c"
+
+dfvm_test "dfvm_string_with_backslash" \
+    'fn main() { println("tab\there") }' \
+    'tab\there'
+
+dfvm_test "dfvm_large_constants" \
+    'fn main() { println(9223372036854775807); println(0 - 9223372036854775807); println(4294967296) }' \
+    "9223372036854775807-92233720368547758074294967296"
+
+dfvm_test "dfvm_globals_through_assembly" \
+    'let g_a = 7
+let g_zero = 0
+let g_b = 35
+fn bump() (r: i64) { mut g_zero = g_zero + g_a; mut r = g_zero }
+fn main() { let x = bump(); println(bump() + g_b) }' \
+    "49"
+
+echo "--- DFVM assembly written by hand ---"
+
+dfvm_asm_test "asm_hello" \
+    ';; the smallest program
+.func @main
+    push_str "hello"
+    call_builtin println_str 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "hello"
+
+# Named labels, a loop and the three kinds of slot, as in the example of
+# design document 15 ("DFVM Text Format").
+dfvm_asm_test "asm_named_labels" \
+    '.func @sum_to
+    param n: i64
+    ret acc: i64
+    local i: i64
+    push_i64 0
+    pop_local acc
+    push_i64 1
+    pop_local i
+loop:
+    push_local i
+    push_local n
+    i64.gt
+    br_if done
+    push_local acc
+    push_local i
+    i64.add
+    pop_local acc
+    push_local i
+    push_i64 1
+    i64.add
+    pop_local i
+    br loop
+done:
+    push_local acc
+    ret
+.endfunc
+
+.func @main
+    push_i64 100
+    call @sum_to 1
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "5050"
+
+# The same label name in two functions, a function used before its text,
+# and main in front of the functions it calls.
+dfvm_asm_test "asm_labels_per_function" \
+    '.func @main
+    push_i64 5
+    call @clamp_low 1
+    call_builtin println_i64 1
+    pop
+    push_i64 50
+    call @clamp_high 1
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc
+.func @clamp_low
+    param v: i64
+    push_local v
+    push_i64 10
+    i64.ge
+    br_if out
+    push_i64 10
+    pop_local v
+out:
+    push_local v
+    ret
+.endfunc
+.func @clamp_high
+    param v: i64
+    push_local v
+    push_i64 20
+    i64.le
+    br_if out
+    push_i64 20
+    pop_local v
+out:
+    push_local v
+    ret
+.endfunc' \
+    "1020"
+
+dfvm_asm_test "asm_globals" \
+    '.global @counter: i64 = 40
+.global @unset: i64 = 0
+.global @negative: i64 = -3
+.func @main
+    push_global @counter
+    push_i64 2
+    i64.add
+    pop_global @counter
+    push_global @counter
+    call_builtin println_i64 1
+    pop
+    push_global @unset
+    call_builtin println_i64 1
+    pop
+    push_global @negative
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "420-3"
+
+# A function value: push_fn, then call_ptr with the function value and its
+# two arguments (3 values).
+dfvm_asm_test "asm_function_value" \
+    '.func @main
+    local f: i64
+    br over
+.func @mul_add
+    param a: i64
+    param b: i64
+    push_local a
+    push_local b
+    i64.mul
+    push_i64 1
+    i64.add
+    ret
+.endfunc
+over:
+    push_fn @mul_add
+    pop_local f
+    push_local f
+    push_i64 6
+    push_i64 7
+    call_ptr 3
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "43"
+
+dfvm_asm_test "asm_string_escapes" \
+    '.func @main
+    push_str "q\"q \x41\x42 back\\slash ; no comment"   ; a comment
+    call_builtin println_str 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    'q"q AB back\slash ; no comment'
+
+dfvm_asm_test "asm_arithmetic" \
+    '.func @main
+    push_i64 -17
+    push_i64 5
+    i64.div
+    call_builtin println_i64 1
+    pop
+    push_i64 -17
+    push_i64 5
+    i64.rem
+    call_builtin println_i64 1
+    pop
+    push_i64 6
+    i64.neg
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    i64.eqz
+    push_i64 3
+    i64.shl
+    push_i64 12
+    i64.xor
+    call_builtin println_i64 1
+    pop
+    push_i64 -9223372036854775808
+    push_i64 1
+    i64.add
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "-3-2-64-9223372036854775807"
+
+# A builtin may be given by its number (4 is println_str).
+dfvm_asm_test "asm_builtin_by_number" \
+    '.func @main
+    push_str "by number"
+    call_builtin 4 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "by number"
+
+echo "--- DFVM assembler errors ---"
+
+dfvm_asm_error_test "asm_err_unknown_instruction" \
+    '.func @main
+    push_i64 1
+    frobnicate 3
+    ret
+.endfunc' \
+    ":3: error: unknown instruction: frobnicate"
+
+dfvm_asm_error_test "asm_err_unknown_label" \
+    '.func @main
+    br nowhere
+    ret
+.endfunc' \
+    ":2: error: unknown label: nowhere"
+
+# A label of another function is not visible.
+dfvm_asm_error_test "asm_err_label_of_other_function" \
+    '.func @other
+there:
+    push_i64 0
+    ret
+.endfunc
+.func @main
+    br there
+.endfunc' \
+    ":7: error: unknown label: there"
+
+dfvm_asm_error_test "asm_err_label_twice" \
+    '.func @main
+again:
+    push_i64 0
+again:
+    ret
+.endfunc' \
+    ":4: error: defined twice: again"
+
+dfvm_asm_error_test "asm_err_function_twice" \
+    '.func @main
+    push_i64 0
+    ret
+.endfunc
+.func @main
+    push_i64 0
+    ret
+.endfunc' \
+    ":5: error: defined twice: main"
+
+dfvm_asm_error_test "asm_err_unknown_function" \
+    '.func @main
+    call @missing 0
+    ret
+.endfunc' \
+    ":2: error: unknown function: missing"
+
+dfvm_asm_error_test "asm_err_unknown_local" \
+    '.func @main
+    local a: i64
+    push_local b
+    ret
+.endfunc' \
+    ":3: error: unknown local: b"
+
+dfvm_asm_error_test "asm_err_unknown_global" \
+    '.func @main
+    push_global @g
+    ret
+.endfunc' \
+    ":2: error: unknown global: g"
+
+dfvm_asm_error_test "asm_err_bad_number" \
+    '.func @main
+    push_i64 12x
+    ret
+.endfunc' \
+    ":2: error: expected a number: 12x"
+
+dfvm_asm_error_test "asm_err_open_string" \
+    '.func @main
+    push_str "no end
+    ret
+.endfunc' \
+    ":2: error: string without closing quote"
+
+dfvm_asm_error_test "asm_err_extra_text" \
+    '.func @main
+    push_i64 1 2
+    ret
+.endfunc' \
+    ":2: error: unexpected text: 2"
+
+dfvm_asm_error_test "asm_err_missing_endfunc" \
+    '.func @main
+    push_i64 0
+    ret' \
+    ":3: error: .func without .endfunc"
+
+dfvm_asm_error_test "asm_err_no_main" \
+    '.func @helper
+    push_i64 0
+    ret
+.endfunc' \
+    ": error: no function named main"
+
+echo ""
+echo "============================================"
+echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
 echo "============================================"
 if [ $FAIL -eq 0 ]; then
     echo "All DFVM tests passed!"
