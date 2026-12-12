@@ -9093,12 +9093,29 @@ fn gen_graph() (r: i64)
 }
 
 // Generate code for a single graph block (inline in main)
-fn gen_graph_closure_call() (r: i64)
+// Each stage of a graph block owns one 8-byte slot in main's frame, so
+// that two closure stages (or two coroutine stages) no longer share state:
+//   closure address of stage k:  [FP - (1024 + 8*k)]
+//   coroutine handle of stage k: [FP - (2048 + 8*k)]
+// k is the stage's index within its block.  gen_graph_block rejects blocks
+// with more than GRAPH_MAX_STAGES stages, which keeps both areas inside
+// the 4096-byte frame and apart from the fixed slots at FP-8 .. FP-248.
+fn graph_closure_slot(k: i64) (r: i64)
+{
+    mut r = 0 - (1024 + k * 8)
+}
+
+fn graph_coro_slot(k: i64) (r: i64)
+{
+    mut r = 0 - (2048 + k * 8)
+}
+
+fn gen_graph_closure_call(slot: i64) (r: i64)
 {
     // X0 = data value (from loop). Save it to a temp stack slot.
     mut r = gen_stur(0, 29, 0 - 168)
-    // Load closure address
-    mut r = gen_ldur(0, 29, 0 - 160)
+    // Load this stage's closure address
+    mut r = gen_ldur(0, 29, slot)
     // Push closure addr (will become X0 after pop_args)
     mut r = gen_push()
     // Load data value back
@@ -9130,10 +9147,10 @@ fn graph_is_reduce(tt: i64) (r: i64)
     if tt == 6 { mut r = 1 }
 }
 
-fn gen_graph_reduce_closure_call() (r: i64)
+fn gen_graph_reduce_closure_call(slot: i64) (r: i64)
 {
     mut r = gen_stur(0, 29, 0 - 168)
-    mut r = gen_ldur(0, 29, 0 - 160)
+    mut r = gen_ldur(0, 29, slot)
     mut r = gen_push()
     mut r = gen_ldur(0, 29, 0 - 168)
     mut r = gen_push()
@@ -9155,20 +9172,20 @@ fn gen_graph_reduce_closure_call() (r: i64)
     mut r = 0
 }
 
-fn gen_graph_closure_dispatch(ttype: i64, loop_start: i64) (r: i64)
+fn gen_graph_closure_dispatch(ttype: i64, loop_start: i64, slot: i64) (r: i64)
 {
     if ttype == 4 {
-        mut r = gen_graph_closure_call()
+        mut r = gen_graph_closure_call(slot)
     }
     if ttype == 5 {
-        mut r = gen_graph_closure_call()
+        mut r = gen_graph_closure_call(slot)
         mut r = gen_movz(1, 0)
         mut r = gen_cmp(0, 1)
         mut r = gen_bcond(0, loop_start - g_code_pos)
         mut r = gen_ldur(0, 29, 0 - 168)
     }
     if ttype == 6 {
-        mut r = gen_graph_reduce_closure_call()
+        mut r = gen_graph_reduce_closure_call(slot)
         mut r = gen_stur(0, 29, 0 - 152)
     }
     mut r = 0
@@ -9190,9 +9207,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
     let gname: i64 = 0
     let has_reduce: i64 = 0
     let ttype: i64 = 0
-    let coro_slot2: i64 = 0
     let tname2: i64 = 0
-    let coro_val_slot: i64 = 0
     // Initialize file fd slots to 0 (lazy init sentinel)
     mut r = gen_movz(0, 0)
     mut r = gen_stur(0, 29, 0 - 96)
@@ -9222,8 +9237,6 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         mut r = gen_stur(0, 29, 0 - 152)
     }
     // Initialize coro states for coro transforms
-    let coro_slot: i64 = 0
-    mut coro_slot = 160
     mut i = block_start
     while i < block_end {
         let tname: i64 = 0
@@ -9234,7 +9247,17 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
                 let adr_pos2: i64 = 0
                 mut adr_pos2 = g_code_pos
                 if g_target_isa == 1 {
-                    mut r = x86_mov_imm(0, fn_lookup(tname))
+                    // LEA RAX, [RIP + rel32]: the coroutine's address, not
+                    // its offset in the code buffer
+                    let xoff2: i64 = 0
+                    mut xoff2 = fn_lookup(tname) - (adr_pos2 + 7)
+                    mut r = emit_byte(0x48)
+                    mut r = emit_byte(0x8D)
+                    mut r = emit_byte(0x05)
+                    mut r = emit_byte(xoff2 & 255)
+                    mut r = emit_byte((xoff2 >> 8) & 255)
+                    mut r = emit_byte((xoff2 >> 16) & 255)
+                    mut r = emit_byte((xoff2 >> 24) & 255)
                 } else {
                     mut r = emit32(0x10000000)
                     let aoff2: i64 = 0
@@ -9243,11 +9266,10 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
                 }
                 mut r = gen_push()
                 mut r = gen_coro_create_builtin(1)
-                mut r = gen_mov(21, 0)
+                mut r = gen_stur(0, 29, graph_coro_slot(i - block_start))
             }
         }
         }
-        mut coro_slot = coro_slot + 8
         mut i = i + 1
     }
     // Emit closure functions once before the loop, store addresses in stack slots
@@ -9255,8 +9277,6 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
     let cl_v3: i64 = 0
     let cl_a3: i64 = 0
     let cl_b3: i64 = 0
-    let cl_idx: i64 = 0
-    mut cl_idx = 0
     mut i = block_start
     while i < block_end {
         if __mem_load(g_graph_types + i * 8) >= 4 {
@@ -9265,8 +9285,7 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
             mut cl_a3 = ast_field(cl_nd5, g_ast_a)
             mut cl_b3 = ast_field(cl_nd5, g_ast_b)
             mut r = gen_closure(cl_v3, cl_a3, cl_b3)
-            mut r = gen_stur(0, 29, 0 - 160)
-            mut cl_idx = cl_idx + 1
+            mut r = gen_stur(0, 29, graph_closure_slot(i - block_start))
         }
         mut i = i + 1
     }
@@ -9291,8 +9310,6 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
     // Load data value from stack slot (stored by gen_file_source)
     mut r = gen_ldur(0, 29, 0 - 136)
     // Apply transforms
-    let coro_slot2: i64 = 0
-    mut coro_slot2 = 160
     mut i = block_start
     while i < block_end {
         let ttype: i64 = 0
@@ -9300,15 +9317,17 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         mut ttype = __mem_load(g_graph_types + i * 8)
         mut tname2 = __mem_load(g_graph_transforms + i * 8)
         if ttype >= 4 {
-            mut r = gen_graph_closure_dispatch(ttype, loop_start)
+            mut r = gen_graph_closure_dispatch(ttype, loop_start, graph_closure_slot(i - block_start))
         } else {
         if fn_is_coro(tname2) == 1 {
             let coro_done_pos: i64 = 0
-            mut r = gen_mov(0, 21)
+            // Resume this stage's own coroutine; keep its value in X22
+            // across the done check.
+            mut r = gen_ldur(0, 29, graph_coro_slot(i - block_start))
             mut r = gen_push()
             mut r = gen_coro_resume_builtin(1)
             mut r = gen_mov(22, 0)
-            mut r = gen_mov(0, 21)
+            mut r = gen_ldur(0, 29, graph_coro_slot(i - block_start))
             mut r = gen_push()
             mut r = gen_coro_done_builtin(1)
             mut r = gen_movz(1, 0)
@@ -9316,6 +9335,9 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
             mut coro_done_pos = g_code_pos
             mut r = gen_bcond(1, 0)
             mut r = patch_bcond(coro_done_pos, loop_start - coro_done_pos)
+            // The coroutine's value is the pipeline value for the stages
+            // (and the sink) that follow.
+            mut r = gen_mov(0, 22)
         } else {
         if ttype == 2 {
             // filter(pred): call pred, if 0 skip to loop start
@@ -9354,25 +9376,10 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         }
         }
         }
-        mut coro_slot2 = coro_slot2 + 8
         mut i = i + 1
     }
     // Sink: output val (skip for reduce — output after loop)
     if has_reduce == 0 {
-        let has_coro: i64 = 0
-        mut has_coro = 0
-        mut i = block_start
-        while i < block_end {
-            if __mem_load(g_graph_types + i * 8) < 4 {
-                if fn_is_coro(__mem_load(g_graph_transforms + i * 8)) == 1 {
-                    mut has_coro = 1
-                }
-            }
-            mut i = i + 1
-        }
-        if has_coro == 1 {
-            mut r = gen_mov(0, 22)
-        }
         mut r = gen_graph_sink()
     }
     // Loop back
