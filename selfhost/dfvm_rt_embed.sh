@@ -6,7 +6,9 @@
 # text into selfhost/dfvm_as.al as the function rt_text, between the two
 # marker lines there, one string per function.  Comments, blank lines
 # and indentation are left out, and every name rt_NAME becomes rt.NAME, a
-# name that no alang program can define.
+# name that no alang program can define.  The functions of coroutines and
+# the scheduler (rt_coro_*, rt_sched_*, rt_chan_send_b, rt_chan_recv_b)
+# are marked, so that only programs that use coroutines get them.
 #
 # Usage:
 #   selfhost/dfvm_rt_embed.sh           rewrite rt_text in dfvm_as.al
@@ -74,14 +76,24 @@ fi
     echo 'fn rt_text() (r: i64)'
     echo '{'
     awk '
+        function out() {
+            # The functions of coroutines are added only to a program that
+            # uses coroutines (g_rtl_need 2 in dfvm_as.al).
+            if (text ~ /^\.func @rt\.(coro_|sched_|chan_send_b|chan_recv_b)/)
+                print "    if g_rtl_need >= 2 { mut r = rt(\"" text "\") }"
+            else
+                print "    mut r = rt(\"" text "\")"
+            text = ""
+        }
         { text = (text == "" ? $0 : text "|" $0) }
         /^\.func/ { depth++ }
         /^\.endfunc/ {
             depth--
-            if (depth == 0) { print "    mut r = rt(\"" text "\")"; text = "" }
+            if (depth == 0) out()
         }
-        END { if (text != "") print "    mut r = rt(\"" text "\")" }
+        END { if (text != "") out() }
     ' "$WORK/lines"
+    echo '    mut r = 0'
     echo '}'
 } > "$WORK/block"
 

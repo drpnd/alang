@@ -157,6 +157,17 @@ let g_rt_str_off: i64 = 0
 let g_rt_eq_off: i64 = 0
 let g_entry_off: i64 = 0
 
+// Coroutines in machine code.  Two routines are written at the end of the
+// code when used: the switch between two stacks (g_rt_sw, at g_rt_sw_off)
+// and the place where a new coroutine starts to run (g_rt_co, at
+// g_rt_co_off) and where it finishes (g_rt_fin_off).  One register (x20,
+// r12) holds the coroutine that is running, 0 outside of every coroutine.
+let g_rt_sw: i64 = 0
+let g_rt_co: i64 = 0
+let g_rt_sw_off: i64 = 0
+let g_rt_co_off: i64 = 0
+let g_rt_fin_off: i64 = 0
+
 // The runtime written in alang (selfhost/dfvm_rt.al): the builtins that
 // are DFVM functions instead of machine code written here.  Its DFVM
 // assembly is the text in rt_text below.  When a program calls one of
@@ -619,7 +630,8 @@ fn sym_add(kind: i64, scope: i64, ptr: i64, len: i64) (r: i64)
 // === Instructions ===
 
 // The opcode of the instruction named by the last word, or -1.  push_fn
-// has no opcode of its own (it becomes CONST_I64) and is returned as 300.
+// has no opcode of its own (it becomes CONST_I64) and is returned as 300;
+// push_fn_name (CONST_STR in bytecode, push_fn in machine code) as 305.
 // The four memory instructions share the opcodes LOAD_PTR (70) and
 // STORE_PTR (71), which carry the type as an operand; they are returned
 // as 301 to 304.
@@ -636,6 +648,7 @@ fn mnemonic_op() (r: i64)
         if word_is("push_str") == 1 { mut r = 3 }
         if word_is("push_null") == 1 { mut r = 4 }
         if word_is("push_fn") == 1 { mut r = 300 }
+        if word_is("push_fn_name") == 1 { mut r = 305 }
         if word_is("pop") == 1 { mut r = 68 }
         if word_is("br") == 1 { mut r = 80 }
         if word_is("br_if") == 1 { mut r = 81 }
@@ -711,6 +724,8 @@ fn builtin_id() (r: i64)
     if word_is("str_eq") == 1 { mut r = 29 }
     if word_is("str_at") == 1 { mut r = 30 }
     if word_is("alloc") == 1 { mut r = 31 }
+    if word_is("coro_self") == 1 { mut r = 32 }
+    if word_is("coro_switch") == 1 { mut r = 33 }
 }
 
 // === Operands ===
@@ -927,6 +942,33 @@ fn function_operand() (r: i64)
     }
 }
 
+// The operand "@NAME" of push_fn_name: a function named as a value.
+// Bytecode has the name as a string, by which the builtin coro_create
+// finds the function: the name goes into the string table and its offset
+// is returned.  Machine code has the address of the function: its code
+// offset is returned, as for push_fn.
+fn fn_name_operand() (r: i64)
+{
+    let i: i64 = 0
+    let start: i64 = 0
+    let t: i64 = 0
+    mut start = 0
+    if g_fmt == 1 {
+        if scan_at_name() > 0 {
+            mut start = g_strs_pos
+            mut i = 0
+            while i < g_wl {
+                mut t = str8(__byte_load(g_src, g_ws + i))
+                mut i = i + 1
+            }
+            mut t = str8(0)
+        }
+    } else {
+        mut start = function_operand()
+    }
+    mut r = start
+}
+
 // A small count: the number of arguments of a call.
 fn count_operand() (r: i64)
 {
@@ -955,6 +997,7 @@ fn read_operands(op: i64) (r: i64)
     if op == 1 { mut g_a = scan_int() }
     if op == 3 { mut g_a = scan_string() }
     if op == 300 { mut g_a = function_operand() }
+    if op == 305 { mut g_a = fn_name_operand() }
     if op == 96 {
         mut g_a = function_operand()
         mut g_b = count_operand()
@@ -1348,6 +1391,81 @@ fn a64_cond_branch(base: i64, target: i64) (r: i64)
     mut r = a64(base | (((d >> 2) & 524287) << 5))
 }
 
+// The address of the code at offset target, into x0.
+fn a64_code_addr(target: i64) (r: i64)
+{
+    let d: i64 = 0
+    // adr x0, . ; movz x9, #lo ; movk x9, #hi, lsl #16 ; add or sub
+    mut d = target - g_code_pos
+    mut r = a64(0x10000000)
+    if d >= 0 {
+        mut r = a64(0xD2800009 | ((d & 65535) << 5))
+        mut r = a64(0xF2A00009 | (((d >> 16) & 65535) << 5))
+        mut r = a64(0x8B090000)
+    } else {
+        mut d = 0 - d
+        mut r = a64(0xD2800009 | ((d & 65535) << 5))
+        mut r = a64(0xF2A00009 | (((d >> 16) & 65535) << 5))
+        mut r = a64(0xCB090000)
+    }
+    mut r = 0
+}
+
+// The builtins of coroutines that are machine code: coro_self,
+// coro_switch and coro_create.  Returns 1 when g_a is one of them.  The
+// other coroutine builtins are functions of the runtime written in alang
+// (dfvm_rt.al), which explains the layout of a coroutine.
+fn a64_coro_builtin() (r: i64)
+{
+    let done: i64 = 0
+    mut done = 0
+    if g_a == 32 {
+        if g_b != 0 {
+            mut r = fail("this builtin takes no arguments")
+        }
+        // str x20, [sp, #-16]!
+        mut r = a64(0xF81F0FF4)
+        mut done = 1
+    }
+    if g_a == 33 {
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // ldr x0, [sp] ; bl switch ; the result, 0: str xzr, [sp]
+        mut r = a64(0xF94003E0)
+        mut g_rt_sw = 1
+        mut r = a64_branch(0x94000000, g_rt_sw_off)
+        mut r = a64(0xF90003FF)
+        mut done = 1
+    }
+    if g_a == 14 {
+        if g_b == 0 {
+            mut r = fail("coro_create takes the function of the coroutine and its arguments")
+            mut g_b = 1
+        }
+        // rt.coro_create(the address of the last argument, the number of
+        // arguments, 16 bytes a value, where a coroutine starts)
+        // mov x0, sp ; push
+        mut r = a64(0x910003E0)
+        mut r = a64_push()
+        mut r = a64_imm(0, g_b - 1)
+        mut r = a64_push()
+        mut r = a64_imm(0, 16)
+        mut r = a64_push()
+        mut g_rt_co = 1
+        mut g_rt_sw = 1
+        mut r = a64_code_addr(g_rt_co_off)
+        mut r = a64_push()
+        mut r = a64_branch(0x94000000, rtl_function(14))
+        // add sp, sp, #64 ; add sp, sp, #(16 * count) ; push the coroutine
+        mut r = a64(0x910103FF)
+        mut r = a64(0x910003FF | ((g_b * 16) << 10))
+        mut r = a64_push()
+        mut done = 1
+    }
+    mut r = done
+}
+
 // The two-operand instructions: the operands are popped into x0 (first)
 // and x1 (second), and x0 is pushed.  Written as: pop x1, load x0 from
 // the top, operate, store x0 to the top.
@@ -1578,19 +1696,7 @@ fn a64_ins(op: i64) (r: i64)
         if g_ext >= 0 {
             mut r = nat_unsupported("push_fn of a function from another file")
         }
-        // adr x0, . ; movz x9, #lo ; movk x9, #hi, lsl #16 ; add or sub
-        mut d = g_a - g_code_pos
-        mut r = a64(0x10000000)
-        if d >= 0 {
-            mut r = a64(0xD2800009 | ((d & 65535) << 5))
-            mut r = a64(0xF2A00009 | (((d >> 16) & 65535) << 5))
-            mut r = a64(0x8B090000)
-        } else {
-            mut d = 0 - d
-            mut r = a64(0xD2800009 | ((d & 65535) << 5))
-            mut r = a64(0xF2A00009 | (((d >> 16) & 65535) << 5))
-            mut r = a64(0xCB090000)
-        }
+        mut r = a64_code_addr(g_a)
         mut r = a64_push()
         mut done = 1
     }
@@ -1671,7 +1777,9 @@ fn a64_ins(op: i64) (r: i64)
         mut done = 1
     }
     if op == 97 {
-        mut r = a64_builtin()
+        if a64_coro_builtin() == 0 {
+            mut r = a64_builtin()
+        }
         mut done = 1
     }
     if op == 98 {
@@ -1687,11 +1795,32 @@ fn a64_ins(op: i64) (r: i64)
         mut done = 1
     }
     if op == 144 {
-        mut r = nat_unsupported("yield")
+        // yield: the value goes into the coroutine, and the side that
+        // resumed it continues.  Outside of a coroutine there is nobody
+        // to continue: the value is dropped.  pop x0 ; cbz x20, over ;
+        // str x0, [x20, #8] ; mov x0, x20 ; bl switch ; over:
+        mut r = a64_pop(0)
+        mut r = a64(0xB4000094)
+        mut r = a64(0xF9000680)
+        mut r = a64(0xAA1403E0)
+        mut g_rt_sw = 1
+        mut r = a64_branch(0x94000000, g_rt_sw_off)
         mut done = 1
     }
     if op == 145 {
-        mut r = nat_unsupported("coro_ret")
+        // coro_ret: the coroutine finishes with this value.  In a
+        // function that was called, not resumed, it returns like ret.
+        // pop x0 ; cbz x20, return ; b finish ; return: mov sp, x29 ;
+        // ldr x19, [sp, #16] ; ldp x29, x30, [sp], #32 ; ret
+        mut r = a64_pop(0)
+        mut r = a64(0xB4000054)
+        mut g_rt_co = 1
+        mut g_rt_sw = 1
+        mut r = a64_branch(0x14000000, g_rt_fin_off)
+        mut r = a64(0x910003BF)
+        mut r = a64(0xF9400BF3)
+        mut r = a64(0xA8C27BFD)
+        mut r = a64(0xD65F03C0)
         mut done = 1
     }
     if op == 255 {
@@ -1808,8 +1937,9 @@ fn a64_entry(main_off: i64, main_params: i64) (r: i64)
         mut returns = 1
     }
     if returns == 1 {
-        // stp x29, x30, [sp, #-16]! ; mov x29, sp
-        mut r = a64(0xA9BF7BFD)
+        // stp x29, x30, [sp, #-32]! ; str x20, [sp, #16] ; mov x29, sp
+        mut r = a64(0xA9BE7BFD)
+        mut r = a64(0xF9000BF4)
         mut r = a64(0x910003FD)
     } else {
         // ldr x0, [sp] ; add x1, sp, #8 ; mov x29, #0
@@ -1817,6 +1947,8 @@ fn a64_entry(main_off: i64, main_params: i64) (r: i64)
         mut r = a64(0x910023E1)
         mut r = a64(0xD280001D)
     }
+    // no coroutine is running: mov x20, #0
+    mut r = a64(0xD2800014)
     if g_fmt == 3 {
         mut r = a64_imm(0, g_run_argc)
         mut r = a64_imm(1, g_run_argv)
@@ -1825,9 +1957,11 @@ fn a64_entry(main_off: i64, main_params: i64) (r: i64)
     mut r = a64(0xF81F0FE0 | second)
     mut r = a64_branch(0x94000000, main_off)
     if returns == 1 {
-        // add sp, sp, #32 ; ldp x29, x30, [sp], #16 ; ret
+        // add sp, sp, #32 ; ldr x20, [sp, #16] ; ldp x29, x30, [sp], #32 ;
+        // ret
         mut r = a64(0x910083FF)
-        mut r = a64(0xA8C17BFD)
+        mut r = a64(0xF9400BF4)
+        mut r = a64(0xA8C27BFD)
         mut r = a64(0xD65F03C0)
     } else {
         mut r = a64_exit(1)
@@ -1890,6 +2024,42 @@ fn a64_runtime() (r: i64)
         mut r = a64_syscall(4, 64)
         mut r = a64(0xF84107E9)     // ldr x9, [sp], #16
         mut r = a64(0x3900013F)     // strb wzr, [x9]
+        mut r = a64(0xD65F03C0)     // ret
+    }
+    if g_rt_co == 1 {
+        // A new coroutine starts here, on its own stack, with x20 the
+        // coroutine and its arguments on the stack as for a call.  A
+        // function that returns has finished like one that ends with
+        // coro_ret: its value is stored, the coroutine is marked as
+        // finished, and the resumer continues.
+        mut g_rt_co_off = g_code_pos
+        mut r = a64(0xF9400E89)     // ldr x9, [x20, #24]
+        mut r = a64(0xD63F0120)     // blr x9
+        mut g_rt_fin_off = g_code_pos
+        mut r = a64(0xF9000680)     // finish: str x0, [x20, #8]
+        mut r = a64(0xD2800029)     // mov x9, #1
+        mut r = a64(0xF9000A89)     // str x9, [x20, #16]
+        mut r = a64(0xAA1403E0)     // mov x0, x20
+        mut r = a64_branch(0x94000000, g_rt_sw_off)
+        mut r = a64(0xD2800000)     // mov x0, #0
+        mut r = a64_branch(0x14000000, g_rt_fin_off)
+    }
+    if g_rt_sw == 1 {
+        // Switch between the running side and the other side of the
+        // coroutine x0: save the registers that live across a call on
+        // this stack, exchange sp with the stack pointer kept in the
+        // coroutine, and take the registers of the other side from its
+        // stack.  The coroutine register is the lowest of the four words
+        // and the address to continue at the highest, as on x86-64.
+        mut g_rt_sw_off = g_code_pos
+        mut r = a64(0xA9BE4FF4)     // stp x20, x19, [sp, #-32]!
+        mut r = a64(0xA9017BFD)     // stp x29, x30, [sp, #16]
+        mut r = a64(0x910003E9)     // mov x9, sp
+        mut r = a64(0xF940000A)     // ldr x10, [x0]
+        mut r = a64(0xF9000009)     // str x9, [x0]
+        mut r = a64(0x9100015F)     // mov sp, x10
+        mut r = a64(0xA9417BFD)     // ldp x29, x30, [sp, #16]
+        mut r = a64(0xA8C24FF4)     // ldp x20, x19, [sp], #32
         mut r = a64(0xD65F03C0)     // ret
     }
     if g_rt_eq == 1 {
@@ -2056,6 +2226,61 @@ fn x64_builtin() (r: i64)
     }
     }
     mut r = 0
+}
+
+// The builtins of coroutines that are machine code (see a64_coro_builtin).
+fn x64_coro_builtin() (r: i64)
+{
+    let done: i64 = 0
+    mut done = 0
+    if g_a == 32 {
+        if g_b != 0 {
+            mut r = fail("this builtin takes no arguments")
+        }
+        // push r12
+        mut r = xb(2, 0x4154)
+        mut done = 1
+    }
+    if g_a == 33 {
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // mov rdi, [rsp] ; call switch ; mov qword [rsp], 0
+        mut r = xb(4, 0x488B3C24)
+        mut g_rt_sw = 1
+        mut r = code8(0xE8)
+        mut r = x64_rel32(g_rt_sw_off)
+        mut r = xb(4, 0x48C70424)
+        mut r = code32(0)
+        mut done = 1
+    }
+    if g_a == 14 {
+        if g_b == 0 {
+            mut r = fail("coro_create takes the function of the coroutine and its arguments")
+            mut g_b = 1
+        }
+        // rt.coro_create(the address of the last argument, the number of
+        // arguments, 8 bytes a value, where a coroutine starts)
+        // mov rax, rsp ; push rax ; push count - 1 ; push 8 ;
+        // lea rax, [rip + start] ; push rax ; call
+        mut r = xb(4, 0x4889E050)
+        mut r = code8(0x68)
+        mut r = code32(g_b - 1)
+        mut r = xb(2, 0x6A08)
+        mut g_rt_co = 1
+        mut g_rt_sw = 1
+        mut r = xb(3, 0x488D05)
+        mut r = x64_rel32(g_rt_co_off)
+        mut r = code8(0x50)
+        mut r = code8(0xE8)
+        mut r = x64_rel32(rtl_function(14))
+        // add rsp, 32 + 8 * count ; push rax
+        mut r = xb(3, 0x4881C4)
+        mut r = code32(32 + g_b * 8)
+        mut r = code8(0x50)
+        mut done = 1
+    }
+    mut r = done
 }
 
 // The memory instructions (see a64_memory).
@@ -2289,7 +2514,9 @@ fn x64_ins2(op: i64) (r: i64)
         mut r = code8(0x50)
     }
     if op == 97 {
-        mut r = x64_builtin()
+        if x64_coro_builtin() == 0 {
+            mut r = x64_builtin()
+        }
     }
     if op == 98 {
         if g_b == 0 {
@@ -2304,8 +2531,30 @@ fn x64_ins2(op: i64) (r: i64)
         mut r = code32(g_b * 8)
         mut r = code8(0x50)
     }
-    if op == 144 { mut r = nat_unsupported("yield") }
-    if op == 145 { mut r = nat_unsupported("coro_ret") }
+    if op == 144 {
+        // yield (see a64_ins): pop rax ; test r12, r12 ; jz over ;
+        // mov [r12 + 8], rax ; mov rdi, r12 ; call switch ; over:
+        mut r = code8(0x58)
+        mut r = xb(5, 0x4D85E4740D)
+        mut r = xb(5, 0x4989442408)
+        mut r = xb(3, 0x4C89E7)
+        mut g_rt_sw = 1
+        mut r = code8(0xE8)
+        mut r = x64_rel32(g_rt_sw_off)
+    }
+    if op == 145 {
+        // coro_ret (see a64_ins): pop rax ; test r12, r12 ; jz return ;
+        // jmp finish ; return: mov rbx, [rbp - 8] ; mov rsp, rbp ;
+        // pop rbp ; ret
+        mut r = code8(0x58)
+        mut r = xb(5, 0x4D85E47405)
+        mut g_rt_co = 1
+        mut g_rt_sw = 1
+        mut r = code8(0xE9)
+        mut r = x64_rel32(g_rt_fin_off)
+        mut r = xb(4, 0x488B5DF8)
+        mut r = xb(5, 0x4889EC5DC3)
+    }
     if op == 255 { mut r = x64_exit0() }
     if op >= 301 {
         if op <= 304 { mut r = x64_memory(op) }
@@ -2360,8 +2609,10 @@ fn x64_param(index: i64) (r: i64)
 fn x64_entry(main_off: i64, main_params: i64) (r: i64)
 {
     if g_fmt == 3 {
-        // push rbp ; mov rbp, rsp ; mov rax, argc ; mov rcx, argv
+        // push rbp ; mov rbp, rsp ; push r12 ; mov rax, argc ;
+        // mov rcx, argv
         mut r = xb(4, 0x554889E5)
+        mut r = xb(2, 0x4154)
         mut r = xb(2, 0x48B8)
         mut r = code64(g_run_argc)
         mut r = xb(2, 0x48B9)
@@ -2371,6 +2622,8 @@ fn x64_entry(main_off: i64, main_params: i64) (r: i64)
         mut r = xb(4, 0x488B0424)
         mut r = xb(5, 0x488D4C2408)
     }
+    // no coroutine is running: xor r12d, r12d
+    mut r = xb(3, 0x4531E4)
     if main_params == 1 {
         // push rcx ; push rax
         mut r = xb(2, 0x5150)
@@ -2381,8 +2634,9 @@ fn x64_entry(main_off: i64, main_params: i64) (r: i64)
     mut r = code8(0xE8)
     mut r = x64_rel32(main_off)
     if g_fmt == 3 {
-        // add rsp, 16 ; pop rbp ; ret
+        // add rsp, 16 ; pop r12 ; pop rbp ; ret
         mut r = xb(4, 0x4883C410)
+        mut r = xb(2, 0x415C)
         mut r = xb(2, 0x5DC3)
     } else {
         // mov rdi, rax ; mov eax, 60 ; syscall
@@ -2433,6 +2687,32 @@ fn x64_runtime() (r: i64)
         mut r = xb(5, 0xB801000000)     // mov eax, 1
         mut r = xb(2, 0x0F05)           // syscall
         mut r = xb(5, 0x58C60000C3)     // pop rax ; mov byte [rax], 0 ; ret
+    }
+    if g_rt_co == 1 {
+        // where a new coroutine starts and where it finishes (see
+        // a64_runtime); r12 is the coroutine
+        mut g_rt_co_off = g_code_pos
+        mut r = xb(5, 0x41FF542418)     // call [r12 + 24]
+        mut g_rt_fin_off = g_code_pos
+        mut r = xb(5, 0x4989442408)     // finish: mov [r12 + 8], rax
+        mut r = xb(5, 0x49C7442410)     // mov qword [r12 + 16], 1
+        mut r = code32(1)
+        mut r = xb(3, 0x4C89E7)         // mov rdi, r12
+        mut r = code8(0xE8)             // call switch
+        mut r = x64_rel32(g_rt_sw_off)
+        mut r = xb(2, 0x31C0)           // xor eax, eax
+        mut r = code8(0xE9)             // jmp finish
+        mut r = x64_rel32(g_rt_fin_off)
+    }
+    if g_rt_sw == 1 {
+        // the switch between the two sides of the coroutine rdi
+        mut g_rt_sw_off = g_code_pos
+        mut r = xb(4, 0x55534154)       // push rbp ; push rbx ; push r12
+        mut r = xb(3, 0x488B07)         // mov rax, [rdi]
+        mut r = xb(3, 0x488927)         // mov [rdi], rsp
+        mut r = xb(3, 0x4889C4)         // mov rsp, rax
+        mut r = xb(4, 0x415C5B5D)       // pop r12 ; pop rbx ; pop rbp
+        mut r = code8(0xC3)             // ret
     }
     if g_rt_eq == 1 {
         mut g_rt_eq_off = g_code_pos
@@ -2525,9 +2805,19 @@ fn do_slot_decl(kind: i64) (r: i64)
 fn emit_ins(op: i64) (r: i64)
 {
     let want: i64 = 0
+    let eop: i64 = 0
     mut r = read_operands(op)
+    mut eop = op
+    if op == 305 {
+        // push_fn_name is a string in bytecode and a function in machine code
+        if g_fmt == 1 {
+            mut eop = 3
+        } else {
+            mut eop = 300
+        }
+    }
     if g_fmt == 1 {
-        mut r = bc_ins(op)
+        mut r = bc_ins(eop)
     } else {
         if g_depth == 0 {
             mut r = fail("instruction outside a function")
@@ -2546,9 +2836,9 @@ fn emit_ins(op: i64) (r: i64)
             }
         }
         if g_isa == 0 {
-            mut r = a64_ins(op)
+            mut r = a64_ins(eop)
         } else {
-            mut r = x64_ins(op)
+            mut r = x64_ins(eop)
         }
     }
     mut r = 0
@@ -2794,7 +3084,7 @@ fn run_pass() (r: i64)
         // The program calls a builtin that is written in alang: the
         // runtime follows the input, here and in phase 2.
         if g_phase == 1 {
-            if g_rtl_need == 1 {
+            if g_rtl_need >= 1 {
                 if g_rtl_start == 0 {
                     if g_depth == 0 {
                         mut r = rtl_load()
@@ -2895,9 +3185,16 @@ fn code_end() (r: i64)
 fn rtl_arity(bid: i64) (r: i64)
 {
     mut r = 0 - 1
+    if bid == 15 { mut r = 1 }
+    if bid == 16 { mut r = 1 }
     if bid == 17 { mut r = 1 }
     if bid == 18 { mut r = 2 }
     if bid == 19 { mut r = 1 }
+    if bid == 20 { mut r = 0 }
+    if bid == 21 { mut r = 2 }
+    if bid == 22 { mut r = 1 }
+    if bid == 23 { mut r = 2 }
+    if bid == 24 { mut r = 1 }
     if bid == 25 { mut r = 1 }
     if bid == 26 { mut r = 2 }
     if bid == 27 { mut r = 2 }
@@ -2944,6 +3241,15 @@ fn rt_text() (r: i64)
     mut r = rt(".func @rt.chan_create|param cap: i64|ret r: i64|local c: i64|push_i64 0|pop_local c|push_i64 32|push_local cap|push_i64 8|i64.mul|i64.add|call_builtin alloc 1|pop_local c|push_local c|push_local cap|i64.store|push_local c|pop_local r|push_local r|ret|.endfunc")
     mut r = rt(".func @rt.chan_send|param c: i64|param v: i64|ret r: i64|local cap: i64|push_i64 0|pop_local cap|local head: i64|push_i64 0|pop_local head|local done: i64|push_i64 0|pop_local done|push_i64 0|pop_local done|push_local c|i64.load|pop_local cap|push_local c|push_i64 24|i64.add|i64.load|push_local cap|i64.lt|br_ifz L17|push_local c|push_i64 8|i64.add|i64.load|pop_local head|push_local c|push_i64 32|i64.add|push_local head|push_i64 8|i64.mul|i64.add|push_local v|i64.store|push_local head|push_i64 1|i64.add|pop_local head|push_local head|push_local cap|i64.ge|br_ifz L18|push_i64 0|pop_local head|L18:|push_local c|push_i64 8|i64.add|push_local head|i64.store|push_local c|push_i64 24|i64.add|push_local c|push_i64 24|i64.add|i64.load|push_i64 1|i64.add|i64.store|push_i64 1|pop_local done|L17:|push_local done|pop_local r|push_local r|ret|.endfunc")
     mut r = rt(".func @rt.chan_recv|param c: i64|ret r: i64|local tail: i64|push_i64 0|pop_local tail|local v: i64|push_i64 0|pop_local v|push_i64 0|pop_local v|push_local c|push_i64 24|i64.add|i64.load|push_i64 0|i64.ne|br_ifz L19|push_local c|push_i64 16|i64.add|i64.load|pop_local tail|push_local c|push_i64 32|i64.add|push_local tail|push_i64 8|i64.mul|i64.add|i64.load|pop_local v|push_local tail|push_i64 1|i64.add|pop_local tail|push_local tail|push_local c|i64.load|i64.ge|br_ifz L20|push_i64 0|pop_local tail|L20:|push_local c|push_i64 16|i64.add|push_local tail|i64.store|push_local c|push_i64 24|i64.add|push_local c|push_i64 24|i64.add|i64.load|push_i64 1|i64.sub|i64.store|L19:|push_local v|pop_local r|push_local r|ret|.endfunc")
+    if g_rtl_need >= 2 { mut r = rt(".func @rt.coro_create|param top: i64|param n: i64|param slot: i64|param start: i64|ret r: i64|local c: i64|push_i64 0|pop_local c|local sp: i64|push_i64 0|pop_local sp|local i: i64|push_i64 0|pop_local i|push_i64 131072|call_builtin alloc 1|pop_local c|push_local c|push_i64 131072|i64.add|push_local n|push_local slot|i64.mul|i64.sub|pop_local sp|push_i64 0|pop_local i|L21:|push_local i|push_local n|i64.lt|br_ifz L22|push_local sp|push_local i|push_local slot|i64.mul|i64.add|push_local top|push_local i|push_local slot|i64.mul|i64.add|i64.load|i64.store|push_local i|push_i64 1|i64.add|pop_local i|br L21|L22:|push_local sp|push_i64 32|i64.sub|pop_local sp|push_local sp|push_local c|i64.store|push_local sp|push_i64 24|i64.add|push_local start|i64.store|push_local c|push_local sp|i64.store|push_local c|push_i64 24|i64.add|push_local top|push_local n|push_local slot|i64.mul|i64.add|i64.load|i64.store|push_local c|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_need >= 2 { mut r = rt(".func @rt.coro_resume|param c: i64|ret r: i64|push_i64 0|pop_local r|push_local c|push_i64 16|i64.add|i64.load|push_i64 0|i64.eq|br_ifz L23|push_local c|call_builtin coro_switch 1|pop|push_local c|push_i64 8|i64.add|i64.load|pop_local r|L23:|push_local r|ret|.endfunc") }
+    if g_rtl_need >= 2 { mut r = rt(".func @rt.coro_done|param c: i64|ret r: i64|push_local c|push_i64 16|i64.add|i64.load|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_need >= 2 { mut r = rt(".func @rt.sched_create|ret r: i64|push_i64 4096|call_builtin alloc 1|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_need >= 2 { mut r = rt(".func @rt.sched_spawn|param q: i64|param c: i64|ret r: i64|local place: i64|push_i64 0|pop_local place|push_local q|push_i64 8|i64.add|i64.load|pop_local place|push_local q|push_i64 24|i64.add|push_local place|push_i64 8|i64.mul|i64.add|push_local c|i64.store|push_local q|push_i64 8|i64.add|push_local place|push_i64 1|i64.add|i64.store|push_local q|push_local q|i64.load|push_i64 1|i64.add|i64.store|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_need >= 2 { mut r = rt(".func @rt.sched_run|param q: i64|ret r: i64|local place: i64|push_i64 0|pop_local place|local c: i64|push_i64 0|pop_local c|local v: i64|push_i64 0|pop_local v|L24:|push_local q|i64.load|push_i64 0|i64.gt|br_ifz L25|push_local q|push_i64 16|i64.add|i64.load|pop_local place|push_local q|push_i64 24|i64.add|push_local place|push_i64 8|i64.mul|i64.add|i64.load|pop_local c|push_local c|push_i64 0|i64.ne|br_ifz L26|push_local c|call @rt.coro_resume 1|pop_local v|push_local c|push_i64 16|i64.add|i64.load|push_i64 1|i64.eq|br_ifz L27|push_local q|push_i64 24|i64.add|push_local place|push_i64 8|i64.mul|i64.add|push_i64 0|i64.store|push_local q|push_local q|i64.load|push_i64 1|i64.sub|i64.store|L27:|L26:|push_local place|push_i64 1|i64.add|pop_local place|push_local place|push_i64 64|i64.ge|br_ifz L28|push_i64 0|pop_local place|L28:|push_local q|push_i64 16|i64.add|push_local place|i64.store|br L24|L25:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_need >= 2 { mut r = rt(".func @rt.chan_send_b|param c: i64|param v: i64|ret r: i64|local me: i64|push_i64 0|pop_local me|local sent: i64|push_i64 0|pop_local sent|local wait: i64|push_i64 0|pop_local wait|call_builtin coro_self 0|pop_local me|push_local c|push_local v|call @rt.chan_send 2|pop_local sent|push_i64 0|pop_local wait|push_local sent|push_i64 0|i64.eq|br_ifz L29|push_local me|push_i64 0|i64.ne|br_ifz L30|push_i64 1|pop_local wait|L30:|L29:|L31:|push_local wait|push_i64 1|i64.eq|br_ifz L32|push_local me|push_i64 8|i64.add|push_i64 0|i64.store|push_local me|call_builtin coro_switch 1|pop|push_local c|push_local v|call @rt.chan_send 2|pop_local sent|push_local sent|push_i64 0|i64.ne|br_ifz L33|push_i64 0|pop_local wait|L33:|br L31|L32:|push_local sent|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_need >= 2 { mut r = rt(".func @rt.chan_recv_b|param c: i64|ret r: i64|local me: i64|push_i64 0|pop_local me|local wait: i64|push_i64 0|pop_local wait|call_builtin coro_self 0|pop_local me|push_i64 0|pop_local wait|push_local c|push_i64 24|i64.add|i64.load|push_i64 0|i64.eq|br_ifz L34|push_local me|push_i64 0|i64.ne|br_ifz L35|push_i64 1|pop_local wait|L35:|L34:|L36:|push_local wait|push_i64 1|i64.eq|br_ifz L37|push_local me|push_i64 8|i64.add|push_i64 0|i64.store|push_local me|call_builtin coro_switch 1|pop|push_local c|push_i64 24|i64.add|i64.load|push_i64 0|i64.ne|br_ifz L38|push_i64 0|pop_local wait|L38:|br L36|L37:|push_local c|call @rt.chan_recv 1|pop_local r|push_local r|ret|.endfunc") }
+    mut r = 0
 }
 // <<< runtime text
 
@@ -3007,19 +3313,39 @@ fn rtl_name() (r: i64)
 // and returns the code offset of the function (0 while phase 1 measures).
 fn rtl_target() (r: i64)
 {
-    let idx: i64 = 0
-    mut r = 0
     if g_b != rtl_arity(g_a) {
+        if rtl_arity(g_a) == 0 {
+            mut r = fail("this builtin takes no arguments")
+        }
         if rtl_arity(g_a) == 1 {
             mut r = fail("this builtin takes 1 argument")
-        } else {
+        }
+        if rtl_arity(g_a) == 2 {
             mut r = fail("this builtin takes 2 arguments")
         }
-        mut r = 0
     }
-    mut g_rtl_need = 1
+    mut r = rtl_function(g_a)
+}
+
+// The code offset of the function of the runtime for builtin bid (0 while
+// phase 1 measures), and a note that the runtime is needed: its first
+// part for strings and channels (g_rtl_need 1), or all of it when the
+// builtin belongs to coroutines (2).
+fn rtl_function(bid: i64) (r: i64)
+{
+    let idx: i64 = 0
+    let part: i64 = 0
+    mut r = 0
+    mut part = 1
+    if bid < 17 { mut part = 2 }
+    if bid >= 20 {
+        if bid <= 24 { mut part = 2 }
+    }
+    if g_rtl_need < part {
+        mut g_rtl_need = part
+    }
     if g_emit == 1 {
-        mut idx = __mem_load(g_rtl_sym + g_a * 8)
+        mut idx = __mem_load(g_rtl_sym + bid * 8)
         if idx == 0 {
             mut r = fail("internal: the runtime has no function for this builtin")
             mut r = 0
@@ -3878,7 +4204,9 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         // The length of the runtime text, in case the program needs it.
         mut g_rtl_copy = 0
         mut g_rtl_end = 0
+        mut g_rtl_need = 2
         mut r = rt_text()
+        mut g_rtl_need = 0
         mut g_rtl_len = g_rtl_end
         mut g_rtl_sym = alloc(512)
         // a .func line takes at least 8 bytes of the text

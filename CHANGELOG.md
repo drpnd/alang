@@ -33,6 +33,8 @@ All notable changes to alang are documented here. The format is based on
 - DFVM assembler: the channel builtins `chan_create`, `chan_send` and `chan_recv` in machine code, written in alang as well (`selfhost/dfvm_rt.al`)
 - DFVM output of the self-hosting compiler: array elements (`a[i]`, `mut a[i] = v`), struct fields of locals (`p.x`, `mut r.br.y = v`) and struct literals; a local of a struct type gets one slot for every 8 bytes of the struct
 - DFVM output of the self-hosting compiler: enum values and `match`
+- DFVM assembler: coroutines in machine code (object files and `--run`): `yield`, `coro_ret`, `coro_create`, `coro_resume`, `coro_done`, the scheduler (`sched_create`, `sched_spawn`, `sched_run`) and the channel builtins that wait (`chan_send_b`, `chan_recv_b`). A coroutine runs on a stack of its own; the switch between two stacks is machine code of the assembler and the rest is written in alang (`selfhost/dfvm_rt.al`), with the two new builtins 32 `coro_self` and 33 `coro_switch` (machine code only, `__coro_self()` and `__coro_switch(c)` in alang)
+- DFVM assembly: `push_fn_name @NAME`, a function named as a value. It is the name as a string in bytecode and the address of the function in machine code; the compiler writes it for the function of `__coro_create`
 
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)

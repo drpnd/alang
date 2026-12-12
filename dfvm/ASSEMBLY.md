@@ -35,8 +35,9 @@ Status: the assembler writes bytecode and object files. For every program
 the compiler can translate to DFVM, the assembled bytecode is byte for byte
 the file that `parser --dfvm` writes directly. Object files hold machine
 code for aarch64 or x86-64 and are linked by the system linker; they cover
-the instructions, the print builtins and `str_eq`, not yet coroutines,
-channels and the other builtins (see "Object files"). The compiler and the
+the instructions and the builtins for printing, strings, channels,
+coroutines and the scheduler, not yet the float builtins (see "Object
+files"). The compiler and the
 assembler build themselves this way: both sources go through DFVM assembly,
 object files and the system linker, and the programs that come out
 reproduce the same files (see "Self-hosting"). With `--run` the assembler
@@ -169,6 +170,7 @@ stack and the values it leaves, with the top on the right.
 | `push_str "TEXT"` | → s | string constant (its offset in the string table) | `03` u32 |
 | `push_null` | → 0 | zero | `04` |
 | `push_fn @NAME` | → f | function value, for `call_ptr` | `01` i64 (code offset) |
+| `push_fn_name @NAME` | → f | a function named as a value, for `coro_create` | `03` u32 (the name as a string) |
 | `push_local NAME` | → v | value of a slot | `40` u16 |
 | `pop_local NAME` | v → | store into a slot | `41` u16 |
 | `push_global @NAME` | → v | value of a global | `42` u16 |
@@ -194,8 +196,8 @@ stack and the values it leaves, with the top on the right.
 | `call_builtin NAME N` | a1 ... aN → r | call a builtin of the virtual machine | `61` u8 u8 |
 | `call_ptr N` | f a1 ... → r | call the function value f; N counts f and its arguments | `62` u8 |
 | `ret` | r → | return r to the caller; in `main`, stop the program | `54` |
-| `yield` | v → | in a coroutine: hand v to the resumer and pause | `90` |
-| `coro_ret` | v → | in a coroutine: hand v to the resumer and finish | `91` |
+| `yield` | v → | in a coroutine: hand v to the resumer and pause; in machine code outside of a coroutine: drop v | `90` |
+| `coro_ret` | v → | in a coroutine: hand v to the resumer and finish; in machine code in a function that was called: return v | `91` |
 | `halt` | | stop the program | `FF` |
 
 Bytecode numbers are hexadecimal; operands are little-endian. Branch and
@@ -280,6 +282,8 @@ return). A builtin may also be given by its number.
 | 9 | `fdiv` | 19 | `chan_recv` | 29 | `str_eq` |
 | 10 | `f2i` | 20 | `sched_create` | 30 | `str_at` |
 | | | | | 31 | `alloc` |
+| | | | | 32 | `coro_self` |
+| | | | | 33 | `coro_switch` |
 
 `alloc` takes a number of bytes and returns the address of that much new
 memory, filled with zeros, which the program gets from the kernel (one
@@ -287,9 +291,21 @@ memory, filled with zeros, which the program gets from the kernel (one
 memory instructions it works in machine code only, and the interpreter
 in `parser.al` reports it.
 
-`coro_create` takes the name of the coroutine's function as a string
-(`push_str "counter"`), followed by the coroutine's arguments. The
-interpreter looks the name up in the function table of the bytecode file.
+`coro_create` takes the function of the coroutine, followed by the
+coroutine's arguments. The function is written `push_fn_name @counter`.
+In bytecode that is the name as a string, exactly what `push_str
+"counter"` gives, and the interpreter looks the name up in the function
+table of the bytecode file. In machine code it is the address of the
+function, as for `push_fn`, and a name that is not a function of the file
+is an error. The compiler writes `push_fn_name` for every name that is
+not a variable.
+
+`coro_self` and `coro_switch` work in machine code only, like `alloc`.
+They are what the runtime builds coroutines from (see "Coroutines in
+machine code"): `coro_self` gives the coroutine that is running, 0
+outside of every coroutine, and `coro_switch` takes a coroutine and
+continues its other side. In alang they are `__coro_self()` and
+`__coro_switch(c)`.
 
 ## Errors
 
@@ -390,7 +406,7 @@ room for its slots and sets them to zero. Each `param` line copies one
 argument from the caller's part of the stack into its slot. `ret` takes
 the result from the stack into the result register and returns; the
 caller then removes the arguments and pushes the result. A function value
-(`push_fn`) is the address of the function's code.
+(`push_fn`, `push_fn_name`) is the address of the function's code.
 
 `x18` is never used: macOS reserves it. A function that reaches
 `.endfunc` without `ret` stops the program with a trap instruction instead
@@ -399,9 +415,9 @@ of running into the next function.
 ### The runtime written in alang
 
 Not every builtin is machine code written by hand in the assembler. The
-printing builtins, `str_eq` and `alloc` are. The other string builtins
-and the channels are functions written in alang, in
-`selfhost/dfvm_rt.al`:
+printing builtins, `str_eq` and `alloc` are. The other string builtins,
+the channels, the coroutines and the scheduler are functions written in
+alang, in `selfhost/dfvm_rt.al`:
 
 | Builtin | Function | Result |
 |---|---|---|
@@ -413,6 +429,14 @@ and the channels are functions written in alang, in
 | `chan_create` | `@rt.chan_create` | A new, empty channel that holds up to the given number of values. |
 | `chan_send` | `@rt.chan_send` | Puts a value into the channel: 1, or 0 when the channel is full. |
 | `chan_recv` | `@rt.chan_recv` | Takes the oldest value out of the channel; 0 when it is empty. |
+| `coro_create` | `@rt.coro_create` | A new coroutine for a function and its arguments (called by machine code of the assembler, see below). |
+| `coro_resume` | `@rt.coro_resume` | Lets the coroutine run until its next `yield`: the value it yields, its result when it finishes, 0 when it finished earlier. |
+| `coro_done` | `@rt.coro_done` | 1 when the coroutine has finished. |
+| `sched_create` | `@rt.sched_create` | A new scheduler, for up to 64 coroutines. |
+| `sched_spawn` | `@rt.sched_spawn` | Adds a coroutine to the scheduler. |
+| `sched_run` | `@rt.sched_run` | Resumes the coroutines of the scheduler in turn until all have finished. |
+| `chan_send_b` | `@rt.chan_send_b` | As `chan_send`; in a coroutine a full channel makes the coroutine yield 0 and try again when it is resumed. |
+| `chan_recv_b` | `@rt.chan_recv_b` | As `chan_recv`; in a coroutine an empty channel makes the coroutine yield 0 and try again when it is resumed. |
 
 A channel is a ring of 8-byte values in memory from `alloc`: the
 capacity, the place of the next value to write, the place of the next
@@ -423,7 +447,9 @@ The assembler carries the DFVM assembly of that file as text (`rt_text` in
 `dfvm_as.al`). When a program calls one of these builtins in machine
 code, the assembler adds the text behind the program and assembles it
 with it, and the `call_builtin` becomes an ordinary call of the function.
-A program that calls none of them gets none of it. The functions are not
+A program that calls none of them gets none of it, and the functions of
+coroutines and the scheduler are added only to a program that uses one
+of those builtins. The functions are not
 symbols of the object file: every object file that needs them has its
 own copy. New strings get their memory from `alloc` and are never given
 back, as in the direct code generator.
@@ -437,15 +463,56 @@ and writes `rt_text` again; `selfhost/dfvm_rt_embed.sh --check` (which
 Bytecode keeps `call_builtin` for these builtins: the interpreters have
 them themselves.
 
+### Coroutines in machine code
+
+A coroutine runs on a stack of its own, in 128 KiB of memory from
+`alloc`, as in the direct code generator. The first bytes of that
+memory describe it: at +0 the stack pointer of the side that is not
+running (of the coroutine while it waits, of its resumer while it runs),
+at +8 the value handed over by the last `yield` or the result, at +16 a 1
+when the coroutine has finished, at +24 its function. The stack grows
+down from the end of the memory.
+
+One register holds the coroutine that is running, `x20` on aarch64 and
+`r12` on x86-64. The entry point sets it to 0, so that a program can tell
+that no coroutine is running.
+
+The assembler writes three small pieces of machine code, once per file
+that needs them:
+
+- The switch. It saves the frame pointer, the return address, the data
+  register and the coroutine register on the running stack, exchanges the
+  stack pointer with the one in the coroutine, takes the four registers
+  of the other side from its stack and returns there. Resuming and
+  yielding are the same switch. `coro_switch` calls it.
+- The start. A new coroutine waits with the same four registers on its
+  stack as one that has yielded, its arguments above them, and the start
+  as the address to continue at. The start calls the function of the
+  coroutine.
+- The finish, where `coro_ret` goes: it stores the value, marks the
+  coroutine as finished and switches to the resumer for the last time. A
+  function of a coroutine that ends with `ret` finishes the same way.
+
+`yield` stores its value in the running coroutine and switches.
+`coro_create` is a call of `@rt.coro_create` with the place of the
+arguments on the stack, their number, the bytes one value takes on the
+stack and the address of the start; the function copies the arguments to
+the new stack. Everything else is alang: `@rt.coro_resume` switches to
+a coroutine that has not finished and reads the value at +8, and the
+scheduler and the waiting channel builtins are loops around it.
+
+Because the stack is switched and not copied, a coroutine may yield from
+any depth of calls, resume other coroutines, and be made in one object
+file and resumed in another.
+
 ### Not in object files yet
 
 The assembler reports these with `... is not supported in object files
 yet` and writes no file:
 
-- `yield` and `coro_ret` (coroutines).
-- Builtins for floats, coroutines and the scheduler, and the channel
-  builtins that wait (`chan_send_b`, `chan_recv_b`).
-- `push_fn` of a function from another file.
+- Builtins for floats.
+- `push_fn` and `push_fn_name` of a function from another file, so the
+  function of a coroutine is in the file that creates the coroutine.
 
 Two rules are stricter than for bytecode, where the interpreter does not
 mind:
@@ -507,8 +574,8 @@ compiles `program.al` with a compiler that exists only in memory.
 `--emit-dfvm-asm` and `--dfvm` cover the same part of the language:
 integers, strings, globals, `let` and `mut`, arithmetic, comparisons and
 bit operations, `if`, `while`, `for`, `break` and `continue`, function
-calls, closures called with `__call_fn`, coroutines with `yield`, channels,
-the string builtins, and the memory and system builtins (`__mem_load`,
+calls, closures called with `__call_fn`, coroutines with `yield`, the
+scheduler, channels, the string builtins, and the memory and system builtins (`__mem_load`,
 `__mem_store`, `__byte_load`, `__byte_store`, `__syscall`, `__malloc` as
 the builtin `alloc`, `__print_str` and `__print_str_ln` as `print_str` and
 `println_str`), array elements, struct fields, enums and `match`. That

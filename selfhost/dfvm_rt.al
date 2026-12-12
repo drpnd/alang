@@ -1,7 +1,8 @@
 // Runtime of DFVM machine code
 //
 // The builtins of the DFVM that are written in alang instead of machine
-// code: the string builtins and the channels.  The DFVM assembler
+// code: the string builtins, the channels, the coroutines and the
+// scheduler.  The DFVM assembler
 // (dfvm_as.al) carries the DFVM assembly of this file and adds it to a
 // program that calls one of them, in an object file or run from memory.
 // The bytecode interpreters have these builtins themselves and do not use
@@ -170,4 +171,165 @@ fn rt_chan_recv(c: i64) (r: i64)
         __mem_store(c + 24, __mem_load(c + 24) - 1)
     }
     mut r = v
+}
+
+// Coroutines.  A coroutine runs on a stack of its own, in 128 KiB of
+// memory from the kernel, as in the direct code generator.  The first
+// bytes of that memory describe it:
+//
+//   +0   the stack pointer of the side that is not running: of the
+//        coroutine while it waits, of its resumer while it runs
+//   +8   the value handed over by the last yield, or the result
+//   +16  1 when the coroutine has finished
+//   +24  the function of the coroutine
+//
+// The stack grows down from the end of the memory.  Two builtins that
+// exist in machine code only do what alang cannot say:
+// __coro_switch(c) saves the registers of the running side on its stack,
+// exchanges the stack pointer with the one at c + 0 and continues the
+// other side; __coro_self() is the coroutine that is running, 0 outside
+// of every coroutine.  yield and the end of a coroutine are machine code
+// too (dfvm_as.al): they store the value at +8 and switch.
+
+// A new coroutine.  The builtin coro_create is machine code that calls
+// this function with: top, the address of the last argument on the stack
+// of the caller (the function lies above the n arguments); n; slot, the
+// bytes one value takes on the stack; start, the address where a new
+// coroutine begins to run.  A waiting coroutine has four saved registers
+// at its stack pointer, the coroutine register first and the address to
+// continue at last.  A new coroutine gets the same picture, with its
+// arguments above it, where a called function expects them.
+fn rt_coro_create(top: i64, n: i64, slot: i64, start: i64) (r: i64)
+{
+    let c: i64 = 0
+    let sp: i64 = 0
+    let i: i64 = 0
+    mut c = __malloc(131072)
+    mut sp = c + 131072 - n * slot
+    mut i = 0
+    while i < n {
+        __mem_store(sp + i * slot, __mem_load(top + i * slot))
+        mut i = i + 1
+    }
+    mut sp = sp - 32
+    __mem_store(sp, c)
+    __mem_store(sp + 24, start)
+    __mem_store(c, sp)
+    __mem_store(c + 24, __mem_load(top + n * slot))
+    mut r = c
+}
+
+// Let the coroutine c run until its next yield.  The value it yields, or
+// its result when it finishes; 0 for a coroutine that finished earlier.
+fn rt_coro_resume(c: i64) (r: i64)
+{
+    mut r = 0
+    if __mem_load(c + 16) == 0 {
+        __coro_switch(c)
+        mut r = __mem_load(c + 8)
+    }
+}
+
+// 1 when the coroutine c has finished.
+fn rt_coro_done(c: i64) (r: i64)
+{
+    mut r = __mem_load(c + 16)
+}
+
+// The scheduler: a list of up to 64 coroutines, which sched_run resumes
+// in turn until all of them have finished.  +0 the number of coroutines
+// that have not finished, +8 the number of places taken, +16 the place
+// to look at next, and from +24 the places.  This is the layout of the
+// direct code generator.
+fn rt_sched_create() (r: i64)
+{
+    mut r = __malloc(4096)
+}
+
+// Add the coroutine c to the scheduler q.
+fn rt_sched_spawn(q: i64, c: i64) (r: i64)
+{
+    let place: i64 = 0
+    mut place = __mem_load(q + 8)
+    __mem_store(q + 24 + place * 8, c)
+    __mem_store(q + 8, place + 1)
+    __mem_store(q, __mem_load(q) + 1)
+    mut r = 0
+}
+
+// Resume the coroutines of the scheduler q in turn until all have
+// finished.
+fn rt_sched_run(q: i64) (r: i64)
+{
+    let place: i64 = 0
+    let c: i64 = 0
+    let v: i64 = 0
+    while __mem_load(q) > 0 {
+        mut place = __mem_load(q + 16)
+        mut c = __mem_load(q + 24 + place * 8)
+        if c != 0 {
+            mut v = rt_coro_resume(c)
+            if __mem_load(c + 16) == 1 {
+                __mem_store(q + 24 + place * 8, 0)
+                __mem_store(q, __mem_load(q) - 1)
+            }
+        }
+        mut place = place + 1
+        if place >= 64 {
+            mut place = 0
+        }
+        __mem_store(q + 16, place)
+    }
+    mut r = 0
+}
+
+// Put v into the channel c.  In a coroutine a full channel makes the
+// coroutine yield 0 and try again when it is resumed.  Outside of a
+// coroutine nobody could make room: the result is 0, as for chan_send.
+fn rt_chan_send_b(c: i64, v: i64) (r: i64)
+{
+    let me: i64 = 0
+    let sent: i64 = 0
+    let wait: i64 = 0
+    mut me = __coro_self()
+    mut sent = rt_chan_send(c, v)
+    mut wait = 0
+    if sent == 0 {
+        if me != 0 {
+            mut wait = 1
+        }
+    }
+    while wait == 1 {
+        __mem_store(me + 8, 0)
+        __coro_switch(me)
+        mut sent = rt_chan_send(c, v)
+        if sent != 0 {
+            mut wait = 0
+        }
+    }
+    mut r = sent
+}
+
+// Take the oldest value out of the channel c.  In a coroutine an empty
+// channel makes the coroutine yield 0 and try again when it is resumed.
+// Outside of a coroutine the result is 0, as for chan_recv.
+fn rt_chan_recv_b(c: i64) (r: i64)
+{
+    let me: i64 = 0
+    let wait: i64 = 0
+    mut me = __coro_self()
+    mut wait = 0
+    if __mem_load(c + 24) == 0 {
+        if me != 0 {
+            mut wait = 1
+        }
+    }
+    while wait == 1 {
+        __mem_store(me + 8, 0)
+        __coro_switch(me)
+        if __mem_load(c + 24) != 0 {
+            mut wait = 0
+        }
+    }
+    mut r = rt_chan_recv(c)
 }

@@ -12597,6 +12597,8 @@ fn dfvm_builtin_name(bid: i64) (r: i64)
     if bid == 29 { mut r = "str_eq" }
     if bid == 30 { mut r = "str_at" }
     if bid == 31 { mut r = "alloc" }
+    if bid == 32 { mut r = "coro_self" }
+    if bid == 33 { mut r = "coro_switch" }
 }
 
 // Start an instruction line: four spaces and the name.
@@ -12794,6 +12796,23 @@ fn dfvm_ins_syscall(nargs: i64) (r: i64)
     } else {
         mut r = dfvm_byte(g_dfvm, 99)
         mut r = dfvm_byte(g_dfvm, nargs)
+    }
+    mut r = 0
+}
+
+// push_fn_name @NAME: a function named as a value, which is how
+// __coro_create gets the function of a coroutine.  The bytecode has the
+// name as a string and looks the function up when the coroutine is made;
+// machine code has the address of the function.  Every name that is not
+// a variable is written this way.
+fn dfvm_ins_fn_name(name: i64) (r: i64)
+{
+    if g_dfvm_text == 1 {
+        mut r = da_ins_start("push_fn_name @")
+        mut r = da_str(name)
+        mut r = da_ch(10)
+    } else {
+        mut r = dfvm_ins_str(name)
     }
     mut r = 0
 }
@@ -13093,7 +13112,7 @@ fn dfvm_expr(nd: i64) (r: i64)
                     if goff >= 0 {
                         mut r = dfvm_ins_slot(66, goff, v)
                     } else {
-                        mut r = dfvm_ins_str(v)
+                        mut r = dfvm_ins_fn_name(v)
                     }
                 }
                 }
@@ -13282,6 +13301,14 @@ fn dfvm_builtin_bid(sname: i64) (r: i64)
             if __byte_load(sname, 7) == 99 { mut r = 14 }
             if __byte_load(sname, 7) == 114 { mut r = 15 }
             if __byte_load(sname, 7) == 100 { mut r = 16 }
+            // __coro_self() and __coro_switch(c): what the runtime of DFVM
+            // machine code (dfvm_rt.al) builds coroutines from
+            if __byte_load(sname, 3) == 111 {
+                if __byte_load(sname, 7) == 115 {
+                    if __byte_load(sname, 8) == 101 { mut r = 32 }
+                    if __byte_load(sname, 8) == 119 { mut r = 33 }
+                }
+            }
         }
     }
     if b2 == 115 {
@@ -15952,8 +15979,9 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
     __mem_store(sg + 8, __mem_load(sg + 8) + 1)
     mut na = __byte_load(bc, __mem_load(sg + 8))
     __mem_store(sg + 8, __mem_load(sg + 8) + 1)
-    if bid == 31 {
-        // alloc gives memory of the machine, which only machine code can use
+    if bid >= 31 {
+        // alloc gives memory of the machine, and coro_self and coro_switch
+        // work on the stack of the machine: only machine code has them
         mut r = dfvm_op_native_only()
         mut bid = 0
     }

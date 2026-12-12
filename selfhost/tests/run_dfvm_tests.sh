@@ -2030,8 +2030,8 @@ fi
 
 echo "--- String builtins (the runtime written in alang) ---"
 
-# The string builtins of machine code are written in alang, in
-# selfhost/dfvm_rt.al.  The assembler carries the DFVM assembly of that
+# The string builtins of machine code (and the channels, the coroutines
+# and the scheduler) are written in alang, in selfhost/dfvm_rt.al.  The assembler carries the DFVM assembly of that
 # file (rt_text in dfvm_as.al), which must be what the file compiles to.
 TOTAL=$((TOTAL + 1))
 if ALANG_COMPILER="$COMPILER" "$ROOT/selfhost/dfvm_rt_embed.sh" --check \
@@ -2159,6 +2159,244 @@ dfvm_asm_error_test "asm_err_runtime_name" \
 .endfunc' \
     ":1: error: names that start with rt. belong to the runtime of the assembler"
 
+echo "--- Coroutines in machine code ---"
+
+# In machine code a coroutine runs on a stack of its own.  coro_create,
+# coro_resume, coro_done, the scheduler and the blocking channel builtins
+# are functions of the runtime written in alang (dfvm_rt.al); the switch
+# between two stacks, yield and coro_ret are machine code of the
+# assembler.  The coroutine tests further up run this way too.
+
+# What every way of running a program agrees on: the result of a
+# coroutine is what its last resume gives, and after that it gives 0.
+dfvm_test "dfvm_coro_result_and_done" \
+    'coro gen() (r: i64) { yield 5; mut r = 77 }
+fn main() (r: i64) {
+    let s = __coro_create(gen)
+    println(__coro_resume(s))
+    println(__coro_done(s))
+    println(__coro_resume(s))
+    println(__coro_done(s))
+    println(__coro_resume(s))
+    mut r = 0
+}' \
+    "5 0 77 1 0"
+
+# Outside of a coroutine nobody can make room in a full channel or fill
+# an empty one: the blocking builtins give 0 instead of waiting.
+dfvm_test "dfvm_chan_blocking_outside_coroutine" \
+    'fn main() (r: i64) {
+    let ch = __chan_create(1)
+    println(__chan_send_b(ch, 7))
+    println(__chan_send_b(ch, 8))
+    println(__chan_recv_b(ch))
+    println(__chan_recv_b(ch))
+    mut r = 0
+}' \
+    "1 0 7 0"
+
+# A function named as a value is a string in bytecode and an address in
+# machine code.
+dfvm_asm_test "asm_push_fn_name" \
+    '.func @gen
+    param n: i64
+    ret r: i64
+    push_local n
+    push_i64 1
+    i64.add
+    yield
+    push_i64 0
+    coro_ret
+.endfunc
+.func @main
+    local s: i64
+    push_fn_name @gen
+    push_i64 41
+    call_builtin coro_create 2
+    pop_local s
+    push_local s
+    call_builtin coro_resume 1
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "42"
+
+if [ "${DFVM_NATIVE:-1}" = "0" ]; then
+    echo "(left out: DFVM_NATIVE=0)"
+else
+
+dfvm_native_test "dfvm_coro_five_arguments" \
+    'coro gen(a: i64, b: i64, c: i64, d: i64, e: i64) (r: i64) { yield a; yield b + c; yield d * e }
+fn main() (r: i64) {
+    let s = __coro_create(gen, 1, 2, 3, 4, 5)
+    println(__coro_resume(s))
+    println(__coro_resume(s))
+    println(__coro_resume(s))
+    mut r = 0
+}' \
+    "1 5 20"
+
+# The calls a coroutine makes use its own stack, and what lies on that
+# stack is still there after a yield.
+dfvm_native_test "dfvm_coro_calls_on_its_stack" \
+    'fn depth(n: i64) (r: i64) { if n == 0 { mut r = 0 } else { mut r = 1 + depth(n - 1) } }
+coro gen(n: i64) (r: i64) {
+    let a = depth(n)
+    yield a
+    let b = depth(n * 2)
+    yield a + b
+}
+fn main() (r: i64) {
+    let s = __coro_create(gen, 300)
+    println(depth(50))
+    println(__coro_resume(s))
+    println(depth(60))
+    println(__coro_resume(s))
+    mut r = 0
+}' \
+    "50 300 60 900"
+
+# A coroutine that resumes another coroutine.
+dfvm_native_test "dfvm_coro_resumes_coroutine" \
+    'coro inner(k: i64) (r: i64) { yield k + 1; yield k + 2 }
+coro outer() (r: i64) {
+    let s = __coro_create(inner, 100)
+    yield 10 + __coro_resume(s)
+    yield 20 + __coro_resume(s)
+}
+fn main() (r: i64) {
+    let o = __coro_create(outer)
+    println(__coro_resume(o))
+    println(__coro_resume(o))
+    println(__coro_done(o))
+    println(__coro_resume(o))
+    println(__coro_done(o))
+    mut r = 0
+}' \
+    "111 122 0 0 1"
+
+# The scheduler resumes two coroutines in turn; a full or an empty
+# channel makes a coroutine wait for the other one.
+dfvm_native_test "dfvm_sched_blocking_channels" \
+    'coro producer(ch: i64) (r: i64) {
+    let i = 1
+    while i <= 6 {
+        let s = __chan_send_b(ch, i * i)
+        mut i = i + 1
+    }
+}
+coro consumer(ch: i64) (r: i64) {
+    let i = 0
+    while i < 6 {
+        let v = __chan_recv_b(ch)
+        println(v)
+        mut i = i + 1
+    }
+}
+fn main() (r: i64) {
+    let ch = __chan_create(2)
+    let q = __sched_create()
+    let c = __coro_create(consumer, ch)
+    let p = __coro_create(producer, ch)
+    __sched_spawn(q, c)
+    __sched_spawn(q, p)
+    __sched_run(q)
+    println(__coro_done(c) + __coro_done(p))
+    mut r = 0
+}' \
+    "1 4 9 16 25 36 2"
+
+# yield outside of a coroutine has nobody to hand its value to.
+dfvm_object_test "obj_yield_outside_coroutine" \
+    '.func @main
+    push_i64 1
+    yield
+    push_i64 7
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "7" 0
+
+# A function that ends with coro_ret returns like any other function when
+# it is called and not resumed.
+dfvm_object_test "obj_coroutine_called_as_function" \
+    '.func @gen
+    ret r: i64
+    push_i64 5
+    yield
+    push_i64 9
+    coro_ret
+.endfunc
+.func @main
+    call @gen 0
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "9" 0
+
+# A coroutine made in one object file and resumed in another: each file
+# has its own copy of the runtime and its own data.
+TOTAL=$((TOTAL + 1))
+cat > "$TMPDIR/obj_coro_main.dfasm" <<'DFASM'
+.global @base: i64 = 1000
+.func @main
+    ret r: i64
+    local s: i64
+    push_i64 5
+    call @make 1
+    pop_local s
+    push_local s
+    call_builtin coro_resume 1
+    push_global @base
+    i64.add
+    call_builtin println_i64 1
+    pop
+    push_local s
+    call_builtin coro_resume 1
+    push_global @base
+    i64.add
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc
+DFASM
+cat > "$TMPDIR/obj_coro_lib.dfasm" <<'DFASM'
+.global @step: i64 = 10
+.func @gen
+    param n: i64
+    ret r: i64
+    push_local n
+    push_global @step
+    i64.add
+    yield
+    push_local n
+    push_global @step
+    i64.mul
+    yield
+    push_i64 0
+    coro_ret
+.endfunc
+.func @make
+    param n: i64
+    ret r: i64
+    push_fn_name @gen
+    push_local n
+    call_builtin coro_create 2
+    ret
+.endfunc
+DFASM
+object_run_check "obj_two_files_with_coroutines" "1015 1050" 0 \
+    "$TMPDIR/obj_coro_main.dfasm" "$TMPDIR/obj_coro_lib.dfasm" --
+
+fi
+
 echo "--- DFVM object file errors ---"
 
 dfvm_asm_error_test "obj_err_argument_count" \
@@ -2187,13 +2425,12 @@ dfvm_asm_error_test "obj_err_builtin" \
     ":4: error: this builtin is not supported in object files yet" \
     --object
 
-dfvm_asm_error_test "obj_err_yield" \
+dfvm_asm_error_test "obj_err_coro_create_without_function" \
     '.func @main
-    push_i64 1
-    yield
+    call_builtin coro_create 0
     ret
 .endfunc' \
-    ":3: error: yield is not supported in object files yet" \
+    ":2: error: coro_create takes the function of the coroutine and its arguments" \
     --object
 
 dfvm_asm_error_test "obj_err_function_value_of_other_file" \
@@ -2392,13 +2629,13 @@ dfvm_run_error_test "run_err_no_main" \
 .endfunc' \
     "error: no function named main"
 
-dfvm_run_error_test "run_err_yield" \
+dfvm_run_error_test "run_err_function_name_unknown" \
     '.func @main
-    push_i64 1
-    yield
+    push_fn_name @nowhere
+    call_builtin coro_create 1
     ret
 .endfunc' \
-    ":3: error: yield is not supported by --run yet"
+    ":2: error: unknown function"
 
 dfvm_run_error_test "run_err_main_parameters" \
     '.func @main
@@ -2433,7 +2670,7 @@ echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
 if [ "${DFVM_NATIVE:-1}" != "0" ]; then
     echo "  As native code too: $NATIVE_RUN programs ($NATIVE_SKIP use what object files"
-    echo "  cannot hold yet: coroutines and float builtins)"
+    echo "  cannot hold yet)"
     if [ "${DFVM_RUN:-1}" != "0" ]; then
         echo "  Run from memory too (--run): $MEMORY_RUN programs"
     fi
