@@ -132,8 +132,10 @@ let g_rel_sym: i64 = 0
 let g_rel_n: i64 = 0
 let g_rt_int: i64 = 0
 let g_rt_str: i64 = 0
+let g_rt_eq: i64 = 0
 let g_rt_int_off: i64 = 0
 let g_rt_str_off: i64 = 0
+let g_rt_eq_off: i64 = 0
 let g_entry_off: i64 = 0
 
 // The object file being built, the names of its symbols, and its symbol
@@ -585,6 +587,9 @@ fn sym_add(kind: i64, scope: i64, ptr: i64, len: i64) (r: i64)
 
 // The opcode of the instruction named by the last word, or -1.  push_fn
 // has no opcode of its own (it becomes CONST_I64) and is returned as 300.
+// The four memory instructions share the opcodes LOAD_PTR (70) and
+// STORE_PTR (71), which carry the type as an operand; they are returned
+// as 301 to 304.
 fn mnemonic_op() (r: i64)
 {
     mut r = 0 - 1
@@ -605,6 +610,7 @@ fn mnemonic_op() (r: i64)
         if word_is("ret") == 1 { mut r = 84 }
         if word_is("call_builtin") == 1 { mut r = 97 }
         if word_is("call_ptr") == 1 { mut r = 98 }
+        if word_is("syscall") == 1 { mut r = 99 }
     }
     if r < 0 {
         if word_is("i64.add") == 1 { mut r = 16 }
@@ -625,6 +631,10 @@ fn mnemonic_op() (r: i64)
         if word_is("i64.eqz") == 1 { mut r = 51 }
         if word_is("i64.shl") == 1 { mut r = 52 }
         if word_is("i64.shr") == 1 { mut r = 53 }
+        if word_is("i64.load") == 1 { mut r = 301 }
+        if word_is("i64.store") == 1 { mut r = 302 }
+        if word_is("i64.load8_u") == 1 { mut r = 303 }
+        if word_is("i64.store8") == 1 { mut r = 304 }
     }
     if r < 0 {
         if word_is("yield") == 1 { mut r = 144 }
@@ -926,6 +936,30 @@ fn read_operands(op: i64) (r: i64)
         mut g_b = count_operand()
     }
     if op == 98 { mut g_b = count_operand() }
+    if op == 99 {
+        // the number of arguments; the call number is below them
+        mut g_b = count_operand()
+        if g_b > 6 {
+            mut r = fail("a system call takes at most 6 arguments")
+            mut g_b = 6
+        }
+    }
+    if op >= 301 {
+        if op <= 304 {
+            // an offset may follow; it is added to the address
+            if at_end() == 0 {
+                mut g_a = scan_int()
+                if g_a > 2147483647 {
+                    mut r = fail("the offset must fit in 32 bits")
+                    mut g_a = 0
+                }
+                if g_a < 0 - 2147483648 {
+                    mut r = fail("the offset must fit in 32 bits")
+                    mut g_a = 0
+                }
+            }
+        }
+    }
     if op >= 64 {
         if op <= 65 {
             if scan_word() == 0 {
@@ -995,6 +1029,28 @@ fn bc_ins(op: i64) (r: i64)
         mut r = code8(98)
         mut r = code8(g_b)
         mut done = 1
+    }
+    if op == 99 {
+        mut r = code8(99)
+        mut r = code8(g_b)
+        mut done = 1
+    }
+    if op >= 301 {
+        if op <= 304 {
+            // LOAD_PTR or STORE_PTR, the type (0: i64, 10: u8), the offset
+            if (op & 1) == 1 {
+                mut r = code8(70)
+            } else {
+                mut r = code8(71)
+            }
+            if op >= 303 {
+                mut r = code8(10)
+            } else {
+                mut r = code8(0)
+            }
+            mut r = code32(g_a)
+            mut done = 1
+        }
     }
     if op >= 64 {
         if op <= 67 {
@@ -1291,8 +1347,8 @@ fn a64_binary(op: i64) (r: i64)
     mut r = 0
 }
 
-// call_builtin: the print builtins call a routine that a64_runtime puts
-// at the end of the code.
+// call_builtin: a builtin is a routine that a64_runtime puts at the end
+// of the code.  The print builtins take one argument, str_eq takes two.
 fn a64_builtin() (r: i64)
 {
     let ok: i64 = 0
@@ -1301,8 +1357,22 @@ fn a64_builtin() (r: i64)
     if g_a == 2 { mut ok = 1 }
     if g_a == 4 { mut ok = 2 }
     if g_a == 5 { mut ok = 2 }
+    if g_a == 29 { mut ok = 3 }
     if ok == 0 {
         mut r = nat_unsupported("this builtin")
+    } else {
+    if ok == 3 {
+        if g_b != 2 {
+            mut r = fail("this builtin takes 2 arguments")
+        }
+        // ldr x1, [sp] ; ldr x0, [sp, #16] ; bl str_eq ;
+        // add sp, sp, #16 ; str x0, [sp]
+        mut r = a64(0xF94003E1)
+        mut r = a64(0xF9400BE0)
+        mut g_rt_eq = 1
+        mut r = a64_branch(0x94000000, g_rt_eq_off)
+        mut r = a64(0x910043FF)
+        mut r = a64(0xF90003E0)
     } else {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
@@ -1323,6 +1393,84 @@ fn a64_builtin() (r: i64)
         // the result, 0, replaces the argument: str xzr, [sp]
         mut r = a64(0xF90003FF)
     }
+    }
+    mut r = 0
+}
+
+// The memory instructions.  i64.load and i64.load8_u replace the address
+// on the stack by what it holds; i64.store and i64.store8 take a value
+// and, below it, the address.  The offset in g_a is added to the address.
+fn a64_memory(op: i64) (r: i64)
+{
+    if (op & 1) == 1 {
+        // ldr x0, [sp]
+        mut r = a64(0xF94003E0)
+        if g_a != 0 {
+            // add x0, x0, x1
+            mut r = a64_imm(1, g_a)
+            mut r = a64(0x8B010000)
+        }
+        if op == 301 {
+            // ldr x0, [x0]
+            mut r = a64(0xF9400000)
+        } else {
+            // ldrb w0, [x0]
+            mut r = a64(0x39400000)
+        }
+        // str x0, [sp]
+        mut r = a64(0xF90003E0)
+    } else {
+        mut r = a64_pop(1)
+        mut r = a64_pop(0)
+        if g_a != 0 {
+            // add x0, x0, x2
+            mut r = a64_imm(2, g_a)
+            mut r = a64(0x8B020000)
+        }
+        if op == 302 {
+            // str x1, [x0]
+            mut r = a64(0xF9000001)
+        } else {
+            // strb w1, [x0]
+            mut r = a64(0x39000001)
+        }
+    }
+    mut r = 0
+}
+
+// syscall N: the stack holds the call number and, above it, N arguments,
+// the last one on top.  The arguments go to x0 to x5, the number to x16
+// (macOS) or x8 (Linux), and the result replaces them all.  As in the
+// compiler's direct code, the result is what the kernel leaves in x0.
+fn a64_syscall_ins() (r: i64)
+{
+    let i: i64 = 0
+    let nr: i64 = 0
+    mut i = 0
+    while i < g_b {
+        // ldr x<i>, [sp, #16 * (N - 1 - i)]
+        mut r = a64(0xF94003E0 | ((2 * (g_b - 1 - i)) << 10) | i)
+        mut i = i + 1
+    }
+    mut nr = 16
+    if g_os == 1 {
+        mut nr = 8
+    }
+    // ldr x<nr>, [sp, #16 * N]
+    mut r = a64(0xF94003E0 | ((2 * g_b) << 10) | nr)
+    if g_os == 0 {
+        // svc #0x80
+        mut r = a64(0xD4001001)
+    } else {
+        // svc #0
+        mut r = a64(0xD4000001)
+    }
+    if g_b > 0 {
+        // add sp, sp, #16 * N
+        mut r = a64(0x910003FF | ((16 * g_b) << 10))
+    }
+    // str x0, [sp]
+    mut r = a64(0xF90003E0)
     mut r = 0
 }
 
@@ -1479,6 +1627,16 @@ fn a64_ins(op: i64) (r: i64)
     }
     if op == 255 {
         mut r = a64_exit(0)
+        mut done = 1
+    }
+    if op >= 301 {
+        if op <= 304 {
+            mut r = a64_memory(op)
+            mut done = 1
+        }
+    }
+    if op == 99 {
+        mut r = a64_syscall_ins()
         mut done = 1
     }
     if done == 0 {
@@ -1649,6 +1807,19 @@ fn a64_runtime() (r: i64)
         mut r = a64(0x3900013F)     // strb wzr, [x9]
         mut r = a64(0xD65F03C0)     // ret
     }
+    if g_rt_eq == 1 {
+        mut g_rt_eq_off = g_code_pos
+        // 1 if the zero-terminated strings at x0 and x1 are the same.
+        mut r = a64(0x38401409)     // loop: ldrb w9, [x0], #1
+        mut r = a64(0x3840142A)     // ldrb w10, [x1], #1
+        mut r = a64(0x6B0A013F)     // cmp w9, w10
+        mut r = a64(0x54000081)     // b.ne differ
+        mut r = a64(0x35FFFF89)     // cbnz w9, loop
+        mut r = a64(0xD2800020)     // mov x0, #1
+        mut r = a64(0xD65F03C0)     // ret
+        mut r = a64(0xD2800000)     // differ: mov x0, #0
+        mut r = a64(0xD65F03C0)     // ret
+    }
     mut r = 0
 }
 
@@ -1726,8 +1897,23 @@ fn x64_builtin() (r: i64)
     if g_a == 2 { mut ok = 1 }
     if g_a == 4 { mut ok = 2 }
     if g_a == 5 { mut ok = 2 }
+    if g_a == 29 { mut ok = 3 }
     if ok == 0 {
         mut r = nat_unsupported("this builtin")
+    } else {
+    if ok == 3 {
+        if g_b != 2 {
+            mut r = fail("this builtin takes 2 arguments")
+        }
+        // mov rsi, [rsp] ; mov rdi, [rsp + 8] ; call str_eq ;
+        // add rsp, 8 ; mov [rsp], rax
+        mut r = xb(4, 0x488B3424)
+        mut r = xb(5, 0x488B7C2408)
+        mut r = code8(0xE8)
+        mut g_rt_eq = 1
+        mut r = x64_rel32(g_rt_eq_off)
+        mut r = xb(4, 0x4883C408)
+        mut r = xb(4, 0x48890424)
     } else {
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
@@ -1751,6 +1937,82 @@ fn x64_builtin() (r: i64)
         mut r = xb(4, 0x48C70424)
         mut r = code32(0)
     }
+    }
+    mut r = 0
+}
+
+// The memory instructions (see a64_memory).
+fn x64_memory(op: i64) (r: i64)
+{
+    if op == 301 {
+        if g_a == 0 {
+            // pop rax ; push qword [rax]
+            mut r = xb(3, 0x58FF30)
+        } else {
+            // pop rax ; push qword [rax + disp32]
+            mut r = xb(3, 0x58FFB0)
+            mut r = code32(g_a)
+        }
+    }
+    if op == 303 {
+        if g_a == 0 {
+            // pop rax ; movzx eax, byte [rax] ; push rax
+            mut r = xb(5, 0x580FB60050)
+        } else {
+            // pop rax ; movzx eax, byte [rax + disp32] ; push rax
+            mut r = xb(4, 0x580FB680)
+            mut r = code32(g_a)
+            mut r = code8(0x50)
+        }
+    }
+    if op == 302 {
+        if g_a == 0 {
+            // pop rcx ; pop rax ; mov [rax], rcx
+            mut r = xb(5, 0x5958488908)
+        } else {
+            // pop rcx ; pop rax ; mov [rax + disp32], rcx
+            mut r = xb(5, 0x5958488988)
+            mut r = code32(g_a)
+        }
+    }
+    if op == 304 {
+        if g_a == 0 {
+            // pop rcx ; pop rax ; mov [rax], cl
+            mut r = xb(4, 0x59588808)
+        } else {
+            // pop rcx ; pop rax ; mov [rax + disp32], cl
+            mut r = xb(4, 0x59588888)
+            mut r = code32(g_a)
+        }
+    }
+    mut r = 0
+}
+
+// syscall N for Linux: the number goes to rax, the arguments to rdi,
+// rsi, rdx, r10, r8 and r9, and the result replaces them all.
+fn x64_syscall_ins() (r: i64)
+{
+    let i: i64 = 0
+    // mov rax, [rsp + 8 * N]
+    mut r = xb(4, 0x488B8424)
+    mut r = code32(8 * g_b)
+    mut i = 0
+    while i < g_b {
+        // mov <register i>, [rsp + 8 * (N - 1 - i)]
+        if i == 0 { mut r = xb(4, 0x488BBC24) }
+        if i == 1 { mut r = xb(4, 0x488BB424) }
+        if i == 2 { mut r = xb(4, 0x488B9424) }
+        if i == 3 { mut r = xb(4, 0x4C8B9424) }
+        if i == 4 { mut r = xb(4, 0x4C8B8424) }
+        if i == 5 { mut r = xb(4, 0x4C8B8C24) }
+        mut r = code32(8 * (g_b - 1 - i))
+        mut i = i + 1
+    }
+    // syscall ; add rsp, 8 * N ; mov [rsp], rax
+    mut r = xb(2, 0x0F05)
+    mut r = xb(3, 0x4881C4)
+    mut r = code32(8 * g_b)
+    mut r = xb(4, 0x48890424)
     mut r = 0
 }
 
@@ -1928,6 +2190,10 @@ fn x64_ins2(op: i64) (r: i64)
     if op == 144 { mut r = nat_unsupported("yield") }
     if op == 145 { mut r = nat_unsupported("coro_ret") }
     if op == 255 { mut r = x64_exit0() }
+    if op >= 301 {
+        if op <= 304 { mut r = x64_memory(op) }
+    }
+    if op == 99 { mut r = x64_syscall_ins() }
     mut r = 0
 }
 
@@ -2034,6 +2300,16 @@ fn x64_runtime() (r: i64)
         mut r = xb(5, 0xB801000000)     // mov eax, 1
         mut r = xb(2, 0x0F05)           // syscall
         mut r = xb(5, 0x58C60000C3)     // pop rax ; mov byte [rax], 0 ; ret
+    }
+    if g_rt_eq == 1 {
+        mut g_rt_eq_off = g_code_pos
+        // 1 if the zero-terminated strings at rdi and rsi are the same.
+        mut r = xb(4, 0x8A073A06)       // loop: mov al, [rdi] ; cmp al, [rsi]
+        mut r = xb(2, 0x7510)           // jne differ
+        mut r = xb(6, 0x48FFC748FFC6)   // inc rdi ; inc rsi
+        mut r = xb(4, 0x84C075F0)       // test al, al ; jnz loop
+        mut r = xb(6, 0xB801000000C3)   // mov eax, 1 ; ret
+        mut r = xb(3, 0x31C0C3)         // differ: xor eax, eax ; ret
     }
     mut r = 0
 }
