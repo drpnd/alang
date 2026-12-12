@@ -1059,121 +1059,131 @@ fn parse_unary() (r: i64)
     }
     mut r = nd
 }
+// Binary operators.  The operators of one level are read in a single loop,
+// so that a chain which mixes them groups from the left: a - b + c is
+// (a - b) + c.  Each of the *_op functions returns the operator at the
+// current token when it belongs to the level, and 0 otherwise.
+
+fn mul_op() (r: i64)
+{
+    mut r = 0
+    if is_op(42) == 1 { mut r = 42 }
+    if is_op(47) == 1 { mut r = 47 }
+    if is_op(37) == 1 { mut r = 37 }
+}
+
 fn parse_mul() (r: i64)
 {
     let nd: i64 = 0
     let rhs: i64 = 0
+    let op: i64 = 0
     mut nd = parse_unary()
-    while is_op(42) == 1 {
+    mut op = mul_op()
+    while op != 0 {
         mut r = advance()
         mut rhs = parse_unary()
-        mut nd = emit_binop(42, nd, rhs)
-    }
-    while is_op(47) == 1 {
-        mut r = advance()
-        mut rhs = parse_unary()
-        mut nd = emit_binop(47, nd, rhs)
-    }
-    while is_op(37) == 1 {
-        mut r = advance()
-        mut rhs = parse_unary()
-        mut nd = emit_binop(37, nd, rhs)
+        mut nd = emit_binop(op, nd, rhs)
+        mut op = mul_op()
     }
     mut r = nd
+}
+
+fn add_op() (r: i64)
+{
+    mut r = 0
+    if is_op(43) == 1 { mut r = 43 }
+    if is_op(45) == 1 { mut r = 45 }
 }
 
 fn parse_add() (r: i64)
 {
     let nd: i64 = 0
     let rhs: i64 = 0
+    let op: i64 = 0
     mut nd = parse_mul()
-    while is_op(43) == 1 {
+    mut op = add_op()
+    while op != 0 {
         mut r = advance()
         mut rhs = parse_mul()
-        mut nd = emit_binop(43, nd, rhs)
-    }
-    while is_op(45) == 1 {
-        mut r = advance()
-        mut rhs = parse_mul()
-        mut nd = emit_binop(45, nd, rhs)
+        mut nd = emit_binop(op, nd, rhs)
+        mut op = add_op()
     }
     mut r = nd
+}
+
+// & | ^ >> <<
+fn bit_op() (r: i64)
+{
+    mut r = 0
+    if is_op(38) == 1 { mut r = 38 }
+    if is_op(124) == 1 { mut r = 124 }
+    if is_op(94) == 1 { mut r = 94 }
+    if is_op(15854) == 1 { mut r = 15854 }
+    if is_op(15420) == 1 { mut r = 15420 }
 }
 
 fn parse_bit() (r: i64)
 {
     let nd: i64 = 0
     let rhs: i64 = 0
+    let op: i64 = 0
     mut nd = parse_add()
-    while is_op(38) == 1 {
+    mut op = bit_op()
+    while op != 0 {
         mut r = advance()
         mut rhs = parse_add()
-        mut nd = emit_binop(38, nd, rhs)
-    }
-    while is_op(124) == 1 {
-        mut r = advance()
-        mut rhs = parse_add()
-        mut nd = emit_binop(124, nd, rhs)
-    }
-    while is_op(94) == 1 {
-        mut r = advance()
-        mut rhs = parse_add()
-        mut nd = emit_binop(94, nd, rhs)
-    }
-    while is_op(15854) == 1 {
-        mut r = advance()
-        mut rhs = parse_add()
-        mut nd = emit_binop(15854, nd, rhs)
-    }
-    while is_op(15420) == 1 {
-        mut r = advance()
-        mut rhs = parse_add()
-        mut nd = emit_binop(15420, nd, rhs)
+        mut nd = emit_binop(op, nd, rhs)
+        mut op = bit_op()
     }
     mut r = nd
 }
+
+// < > <= >=
+fn cmp_op() (r: i64)
+{
+    mut r = 0
+    if is_op(60) == 1 { mut r = 60 }
+    if is_op(62) == 1 { mut r = 62 }
+    if is_op(15485) == 1 { mut r = 15485 }
+    if is_op(15997) == 1 { mut r = 15997 }
+}
+
 fn parse_cmp() (r: i64)
 {
     let nd: i64 = 0
     let rhs: i64 = 0
+    let op: i64 = 0
     mut nd = parse_bit()
-    while is_op(60) == 1 {
+    mut op = cmp_op()
+    while op != 0 {
         mut r = advance()
-        mut rhs = parse_add()
-        mut nd = emit_binop(60, nd, rhs)
-    }
-    while is_op(62) == 1 {
-        mut r = advance()
-        mut rhs = parse_add()
-        mut nd = emit_binop(62, nd, rhs)
-    }
-    while is_op(15485) == 1 {
-        mut r = advance()
-        mut rhs = parse_add()
-        mut nd = emit_binop(15485, nd, rhs)
-    }
-    while is_op(15997) == 1 {
-        mut r = advance()
-        mut rhs = parse_add()
-        mut nd = emit_binop(15997, nd, rhs)
+        mut rhs = parse_bit()
+        mut nd = emit_binop(op, nd, rhs)
+        mut op = cmp_op()
     }
     mut r = nd
+}
+
+// == !=
+fn eq_op() (r: i64)
+{
+    mut r = 0
+    if is_op(15677) == 1 { mut r = 15677 }
+    if is_op(8645) == 1 { mut r = 8645 }
 }
 
 fn parse_eq_ne() (r: i64)
 {
     let nd: i64 = 0
     let rhs: i64 = 0
+    let op: i64 = 0
     mut nd = parse_cmp()
-    while is_op(15677) == 1 {
+    mut op = eq_op()
+    while op != 0 {
         mut r = advance()
         mut rhs = parse_cmp()
-        mut nd = emit_binop(15677, nd, rhs)
-    }
-    while is_op(8645) == 1 {
-        mut r = advance()
-        mut rhs = parse_cmp()
-        mut nd = emit_binop(8645, nd, rhs)
+        mut nd = emit_binop(op, nd, rhs)
+        mut op = eq_op()
     }
     mut r = nd
 }

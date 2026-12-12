@@ -625,6 +625,26 @@ compile_and_run "graph_closure_reduce" \
     'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> reduce(|x, acc| x + acc, 0) |> sink("stdout") }' \
     "6"
 
+echo "--- Operator Chains ---"
+# Operators of one precedence level group from the left when they are
+# mixed.  The parser used to read each operator in a loop of its own, so
+# a - b + c stopped after a - b and the rest was lost.
+compile_and_run "chain_sub_add" \
+    'fn main() (r: i64) { let a: i64 = 50 let b: i64 = 20 let c: i64 = 3 println(a - b + c) println((a - b + c) * 2) println(2 * (a - b + c)) println(a - b - c + 1 - 2 + a) mut r = 0 }' \
+    "33666676"
+
+compile_and_run "chain_div_mod_mul" \
+    'fn main() (r: i64) { let a: i64 = 50 let b: i64 = 20 let c: i64 = 3 println(a / c * 2) println(a % b * c) println(a % b / c) println(a * c / b % 4) mut r = 0 }' \
+    "323033"
+
+compile_and_run "chain_shift_and_or" \
+    'fn main() (r: i64) { let a: i64 = 50 let c: i64 = 3 println(c << 2 | 1) println(a >> 1 & 7) mut r = 0 }' \
+    "131"
+
+compile_and_run "chain_compare" \
+    'fn main() (r: i64) { let a: i64 = 50 let b: i64 = 20 let c: i64 = 3 if a - b + c > 30 { println(1) } else { println(0) } if c <= 3 == 1 { println(1) } else { println(0) } if a != 50 == 0 { println(1) } else { println(0) } mut r = 0 }' \
+    "111"
+
 echo "--- Regressions: review fixes of December 2026 ---"
 
 # Every closure stage used to share the slot fp-160, so a graph with two
