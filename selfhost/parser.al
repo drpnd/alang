@@ -143,6 +143,39 @@ fn puts(s: i64) (r: i32)
     mut r = 0
 }
 
+// Print n in decimal followed by a newline.  Used instead of the println
+// builtin inside this compiler: the C bootstrap turns println(int) into a
+// call to libc printf, which would be the only symbol the compiler needs
+// from outside itself.
+fn print_int_ln(n: i64) (r: i64)
+{
+    let buf: i64 = 0
+    let pos: i64 = 0
+    let tmp: i64 = 0
+    mut buf = malloc(32)
+    __byte_store(buf, 31, 10)
+    mut pos = 30
+    mut tmp = n
+    if tmp < 0 {
+        mut tmp = 0 - tmp
+    }
+    if tmp == 0 {
+        __byte_store(buf, pos, 48)
+        mut pos = pos - 1
+    }
+    while tmp > 0 {
+        __byte_store(buf, pos, 48 + tmp % 10)
+        mut pos = pos - 1
+        mut tmp = tmp / 10
+    }
+    if n < 0 {
+        __byte_store(buf, pos, 45)
+        mut pos = pos - 1
+    }
+    mut r = sys_write(1, buf + pos + 1, 31 - pos)
+    mut r = 0
+}
+
 let g_src: i64 = 0
 let g_size: i64 = 0
 let g_pos: i64 = 0
@@ -13926,18 +13959,18 @@ fn verify_code() (r: i64)
             if last_word != 0 {
                 mut g_verify_errors = g_verify_errors + 1
                 puts("VERIFY: zero instruction at offset")
-                println(i)
+                mut r = print_int_ln(i)
             }
         }
         if word == 0x94000000 {
             mut g_verify_errors = g_verify_errors + 1
             puts("VERIFY: BL to NULL at offset")
-            println(i)
+            mut r = print_int_ln(i)
         }
         if word == 0xD61F0000 {
             mut g_verify_errors = g_verify_errors + 1
             puts("VERIFY: BR XZR at offset")
-            println(i)
+            mut r = print_int_ln(i)
         }
         mut last_word = word
         mut i = i + 4
@@ -13945,7 +13978,7 @@ fn verify_code() (r: i64)
     if g_stack_depth != 0 {
         mut g_verify_errors = g_verify_errors + 1
         puts("VERIFY: stack depth imbalance=")
-        println(g_stack_depth)
+        mut r = print_int_ln(g_stack_depth)
     }
     if g_verify_errors > 0 {
         puts("VERIFY: FAIL")
