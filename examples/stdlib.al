@@ -2453,7 +2453,7 @@ fn buf_read_u64_le(buf: i64, offset: i64) (r: i64) {
 
 // crc32_table: pre-computed lookup table (generated at runtime)
 fn crc32_init_table() (r: i64) {
-    let table = __malloc(1024)
+    let table = __malloc(2048)
     let i = 0
     while i < 256 {
         let crc = i
@@ -2466,7 +2466,7 @@ fn crc32_init_table() (r: i64) {
             }
             mut j = j + 1
         }
-        __mem_store(table + i * 4, crc)
+        __mem_store(table + i * 8, crc)
         mut i = i + 1
     }
     mut r = table
@@ -2480,7 +2480,7 @@ fn crc32(data: i64, len: i64) (r: i64) {
     while i < len {
         let byte = __byte_load(data, i)
         let idx = (crc ^ byte) & 255
-        let entry = __mem_load(table + idx * 4)
+        let entry = __mem_load(table + idx * 8)
         mut crc = (crc >> 8) ^ entry
         mut i = i + 1
     }
