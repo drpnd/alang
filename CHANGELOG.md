@@ -28,6 +28,7 @@ All notable changes to alang are documented here. The format is based on
 - The compiler and the DFVM assembler build themselves through DFVM assembly, object files and the system linker; `selfhost/tests/run_dfvm_fixed_point.sh` checks the fixed point on macOS/arm64 and Linux/x86-64
 - DFVM assembler: `--run` is a just-in-time virtual machine. `dfvm-as INPUT --run [ARGUMENT...]` translates the program to machine code in memory and runs it at once, with no file and no linker; the memory is writable first and executable afterwards, never both. The compiler itself runs this way (`dfvm-as parser.dfasm --run ...`), and `run_dfvm_fixed_point.sh` checks that it then writes the same compiler
 - `run_dfvm_tests.sh` also runs every program that runs from an object file from memory with `--run`
+- DFVM: builtin 31 `alloc` (memory from the kernel, machine code only); DFVM output of the compiler writes `__malloc` as `alloc` and `__print_str` / `__print_str_ln` as `print_str` / `println_str`
 
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)

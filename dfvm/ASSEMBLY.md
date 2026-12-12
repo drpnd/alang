@@ -275,6 +275,13 @@ return). A builtin may also be given by its number.
 | 8 | `fmul` | 18 | `chan_send` | 28 | `str_len` |
 | 9 | `fdiv` | 19 | `chan_recv` | 29 | `str_eq` |
 | 10 | `f2i` | 20 | `sched_create` | 30 | `str_at` |
+| | | | | 31 | `alloc` |
+
+`alloc` takes a number of bytes and returns the address of that much new
+memory, filled with zeros, which the program gets from the kernel (one
+`mmap` per call, as `__malloc` in the direct code generator). Like the
+memory instructions it works in machine code only, and the interpreter
+in `parser.al` reports it.
 
 `coro_create` takes the name of the coroutine's function as a string
 (`push_str "counter"`), followed by the coroutine's arguments. The
@@ -392,8 +399,8 @@ yet` and writes no file:
 
 - `yield` and `coro_ret` (coroutines).
 - Builtins other than `println_i64`, `print_i64`, `println_str`,
-  `print_str` and `str_eq`: floats, coroutines, channels, the scheduler
-  and the other string builtins.
+  `print_str`, `str_eq` and `alloc`: floats, coroutines, channels, the
+  scheduler and the other string builtins.
 - `push_fn` of a function from another file.
 
 Two rules are stricter than for bytecode, where the interpreter does not
@@ -458,8 +465,10 @@ integers, strings, globals, `let` and `mut`, arithmetic, comparisons and
 bit operations, `if`, `while`, `for`, `break` and `continue`, function
 calls, closures called with `__call_fn`, coroutines with `yield`, channels,
 the string builtins, and the memory and system builtins (`__mem_load`,
-`__mem_store`, `__byte_load`, `__byte_store`, `__syscall`). That is all the
-compiler's own source and the assembler's source use. Not covered yet:
+`__mem_store`, `__byte_load`, `__byte_store`, `__syscall`, `__malloc` as
+the builtin `alloc`, `__print_str` and `__print_str_ln` as `print_str` and
+`println_str`). That is more than the compiler's own source and the
+assembler's source use. Not covered yet:
 `match`, structs and field access, and `await`; the compiler reports
 `match` as an error, and it writes no DFVM file after any error.
 

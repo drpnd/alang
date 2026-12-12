@@ -978,6 +978,18 @@ dfvm_long_block() {
 }
 dfvm_test "dfvm_long_block" "$(dfvm_long_block)" "4501500"
 
+# __print_str and __print_str_ln are the print builtins for strings.
+dfvm_test "dfvm_print_str_builtins" \
+    'fn main() (r: i64) {
+    let s: i64 = 0
+    mut s = "abc"
+    __print_str(s)
+    __print_str_ln("def")
+    __print_str_ln(s)
+    mut r = 0
+}' \
+    "abcdef abc"
+
 echo "--- Compiler errors for DFVM output ---"
 
 dfvm_compile_error_test "dfvm_err_break_outside_loop" \
@@ -1643,6 +1655,25 @@ fn main() (r: i64) {
     mut r = 0
 }' \
     "294 55 5208208757389214273 5208208757389214273 1 0 0"
+
+dfvm_native_test "dfvm_alloc" \
+    'fn main() (r: i64) {
+    let p: i64 = 0
+    let q: i64 = 0
+    mut p = __malloc(4096)
+    mut q = __malloc(100000)
+    __mem_store(p, 123456789)
+    __mem_store(q + 99992, 77)
+    println(__mem_load(p) + __mem_load(q + 99992))
+    println(__mem_load(q))
+    if p == q { println(0) } else { println(1) }
+    __byte_store(p, 8, 104)
+    __byte_store(p, 9, 105)
+    __print_str(p + 8)
+    __print_str_ln(" there")
+    mut r = 0
+}' \
+    "123456866 0 1 hi there"
 
 # The memory written here is the argument vector of the program.  The
 # value of a store is the value stored, and a function that ends in a

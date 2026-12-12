@@ -692,6 +692,7 @@ fn builtin_id() (r: i64)
     if word_is("str_len") == 1 { mut r = 28 }
     if word_is("str_eq") == 1 { mut r = 29 }
     if word_is("str_at") == 1 { mut r = 30 }
+    if word_is("alloc") == 1 { mut r = 31 }
 }
 
 // === Operands ===
@@ -1377,8 +1378,29 @@ fn a64_builtin() (r: i64)
     if g_a == 4 { mut ok = 2 }
     if g_a == 5 { mut ok = 2 }
     if g_a == 29 { mut ok = 3 }
+    if g_a == 31 { mut ok = 4 }
     if ok == 0 {
         mut r = nat_unsupported("this builtin")
+    } else {
+    if ok == 4 {
+        // alloc: mmap(0, size, read + write, private + anonymous, -1, 0)
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // ldr x1, [sp] ; mov x0, #0 ; mov x2, #3 ; mov x3, #flags ;
+        // mov x4, #-1 ; mov x5, #0 ; system call ; str x0, [sp]
+        mut r = a64(0xF94003E1)
+        mut r = a64(0xD2800000)
+        mut r = a64(0xD2800062)
+        if g_os == 0 {
+            mut r = a64(0xD2800003 | (4098 << 5))
+        } else {
+            mut r = a64(0xD2800003 | (34 << 5))
+        }
+        mut r = a64(0x92800004)
+        mut r = a64(0xD2800005)
+        mut r = a64_syscall(197, 222)
+        mut r = a64(0xF90003E0)
     } else {
     if ok == 3 {
         if g_b != 2 {
@@ -1411,6 +1433,7 @@ fn a64_builtin() (r: i64)
         }
         // the result, 0, replaces the argument: str xzr, [sp]
         mut r = a64(0xF90003FF)
+    }
     }
     }
     mut r = 0
@@ -1933,8 +1956,26 @@ fn x64_builtin() (r: i64)
     if g_a == 4 { mut ok = 2 }
     if g_a == 5 { mut ok = 2 }
     if g_a == 29 { mut ok = 3 }
+    if g_a == 31 { mut ok = 4 }
     if ok == 0 {
         mut r = nat_unsupported("this builtin")
+    } else {
+    if ok == 4 {
+        // alloc: mmap(0, size, read + write, private + anonymous, -1, 0)
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // mov rsi, [rsp] ; xor edi, edi ; mov edx, 3 ; mov r10d, 34 ;
+        // mov r8, -1 ; xor r9d, r9d ; mov eax, 9 ; syscall ; mov [rsp], rax
+        mut r = xb(4, 0x488B3424)
+        mut r = xb(2, 0x31FF)
+        mut r = xb(5, 0xBA03000000)
+        mut r = xb(6, 0x41BA22000000)
+        mut r = xb(7, 0x49C7C0FFFFFFFF)
+        mut r = xb(3, 0x4531C9)
+        mut r = xb(5, 0xB809000000)
+        mut r = xb(2, 0x0F05)
+        mut r = xb(4, 0x48890424)
     } else {
     if ok == 3 {
         if g_b != 2 {
@@ -1971,6 +2012,7 @@ fn x64_builtin() (r: i64)
         // the result, 0, replaces the argument: mov qword [rsp], 0
         mut r = xb(4, 0x48C70424)
         mut r = code32(0)
+    }
     }
     }
     mut r = 0

@@ -12568,6 +12568,7 @@ fn dfvm_builtin_name(bid: i64) (r: i64)
     if bid == 28 { mut r = "str_len" }
     if bid == 29 { mut r = "str_eq" }
     if bid == 30 { mut r = "str_at" }
+    if bid == 31 { mut r = "alloc" }
 }
 
 // Start an instruction line: four spaces and the name.
@@ -13254,6 +13255,20 @@ fn dfvm_builtin_bid(sname: i64) (r: i64)
             if __byte_load(sname, 6) == 108 { mut r = 28 }
             if __byte_load(sname, 6) == 101 { mut r = 29 }
             if __byte_load(sname, 6) == 97 { mut r = 30 }
+        }
+    }
+    // __malloc(n): memory from the kernel (machine code only)
+    if b2 == 109 {
+        if __byte_load(sname, 3) == 97 {
+            if __byte_load(sname, 4) == 108 { mut r = 31 }
+        }
+    }
+    // __print_str(s) and __print_str_ln(s): the print builtins for strings
+    if b2 == 112 {
+        if __byte_load(sname, 3) == 114 {
+            if __byte_load(sname, 8) == 115 {
+                if __byte_load(sname, 11) == 95 { mut r = 4 } else { mut r = 5 }
+            }
         }
     }
     } }
@@ -15501,6 +15516,11 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
     __mem_store(sg + 8, __mem_load(sg + 8) + 1)
     mut na = __byte_load(bc, __mem_load(sg + 8))
     __mem_store(sg + 8, __mem_load(sg + 8) + 1)
+    if bid == 31 {
+        // alloc gives memory of the machine, which only machine code can use
+        mut r = dfvm_op_native_only()
+        mut bid = 0
+    }
     if bid <= 5 {
         mut r = dfvm_op_builtin_print(sg, bid)
     } else {

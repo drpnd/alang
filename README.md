@@ -220,11 +220,11 @@ there too:
 | Suite | Count | Status |
 |-------|-------|--------|
 | Unit tests | 120/120 | ✅ |
-| DFVM tests | 133/133 | ✅ |
+| DFVM tests | 135/135 | ✅ |
 | Example tests | 59/59 | ✅ |
 | IR tests | 22/22 | ✅ |
 | QEMU tests | 58/58 | ✅ |
-| **Total** | **392/392** | ✅ |
+| **Total** | **394/394** | ✅ |
 
 ## License
 
