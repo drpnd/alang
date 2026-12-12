@@ -108,7 +108,7 @@ alang/
 │   └── tests/          # Test suite
 ├── selfhost/
 │   ├── parser.al       # Self-hosting compiler (~12,000 lines)
-│   ├── dfvm_as.al      # DFVM assembler (DFVM assembly -> bytecode)
+│   ├── dfvm_as.al      # DFVM assembler (DFVM assembly -> bytecode or object files)
 │   └── tests/          # Self-hosting tests
 ├── dfvm/
 │   ├── ASSEMBLY.md     # DFVM assembly text format
@@ -142,7 +142,7 @@ alang/
 │ DFVM BC  │ ──► C / Swift / WASM / Rust interpreter
 └──────────┘
     ▲
-    │ DFVM assembler (selfhost/dfvm_as.al)
+    │ DFVM assembler (selfhost/dfvm_as.al) ──► Mach-O/ELF object files ──► system linker
 ┌───────────────┐
 │ DFVM assembly │ ◄── self-hosting compiler, --emit-dfvm-asm
 └───────────────┘
@@ -150,8 +150,10 @@ alang/
 
 The DFVM assembly path is being built out: the self-hosting compiler writes
 DFVM assembly text and a separate assembler, also written in alang, turns
-it into bytecode today and into Mach-O/ELF object files next. The format is
-described in [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md).
+it into bytecode or into Mach-O/ELF object files with aarch64 or x86-64
+machine code for the system linker. Object files cover the instructions and
+the print builtins so far. The format is described in
+[dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md).
 
 ## Self-Hosting
 
@@ -200,11 +202,11 @@ into every process, but compiled programs call nothing in them.
 | Suite | Count | Status |
 |-------|-------|--------|
 | Unit tests | 120/120 | ✅ |
-| DFVM tests | 84/84 | ✅ |
+| DFVM tests | 99/99 | ✅ |
 | Example tests | 59/59 | ✅ |
 | IR tests | 22/22 | ✅ |
 | QEMU tests | 58/58 | ✅ |
-| **Total** | **343/343** | ✅ |
+| **Total** | **358/358** | ✅ |
 
 ## License
 

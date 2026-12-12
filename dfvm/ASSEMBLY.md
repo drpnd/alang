@@ -4,14 +4,19 @@ DFVM assembly is the text form of DFVM code. The self-hosted compiler writes
 it, and the DFVM assembler reads it:
 
 ```
-alang source ──► DFVM assembly ──► DFVM assembler ──► bytecode (.dfvm)
-   parser.al --emit-dfvm-asm        dfvm_as.al         object files (planned)
+alang source ──► DFVM assembly ──► DFVM assembler ──► bytecode (.dfvm) ──► interpreter
+   parser.al --emit-dfvm-asm        dfvm_as.al    └──► object file (.o) ──► system linker ──► executable
 ```
 
 ```sh
 parser  program.al program.dfasm --emit-dfvm-asm   # compiler: source to assembly
+
 dfvm-as program.dfasm program.dfvm --bytecode      # assembler: assembly to bytecode
 parser  program.dfvm /dev/null --run-dfvm          # run the bytecode
+
+dfvm-as program.dfasm program.o --object           # assembler: assembly to machine code
+ld -o program program.o                            # link (Linux; for macOS see "Object files")
+./program
 ```
 
 `parser` is a build of `selfhost/parser.al` and `dfvm-as` a build of
@@ -23,10 +28,12 @@ The format follows the "DFVM Text Format" section of design document 15
 file describes what the two programs implement today, including the parts
 that section leaves open (globals, `local`, strings, calls, builtins).
 
-Status: the assembler writes bytecode. For every program the compiler can
-translate to DFVM, the assembled bytecode is byte for byte the file that
-`parser --dfvm` writes directly. Writing machine code in Mach-O and ELF
-object files is the next step and will use the same text.
+Status: the assembler writes bytecode and object files. For every program
+the compiler can translate to DFVM, the assembled bytecode is byte for byte
+the file that `parser --dfvm` writes directly. Object files hold machine
+code for aarch64 or x86-64 and are linked by the system linker; they cover
+the instructions and the print builtins, not yet coroutines, channels and
+the other builtins (see "Object files").
 
 ## A small program
 
@@ -97,8 +104,9 @@ a signed 64-bit integer.
 Globals may be declared anywhere outside or inside functions; the compiler
 writes them all at the top.
 
-The function named `main` is where the program starts. The assembler
-reports an error when there is none.
+The function named `main` is where the program starts. For bytecode the
+assembler reports an error when there is none; an object file without
+`main` holds functions for other object files to call.
 
 A `.func` may stand inside another function. The compiler does this for
 closures: it writes a `br` around the nested function, which gets the name
@@ -117,9 +125,10 @@ ret NAME: TYPE
 local NAME: TYPE
 ```
 
-The parameters must come first and in order, because a call stores its
-arguments into slots 0, 1, 2, ... of the called function. `ret` and `local`
-only differ in what they tell the reader. A declaration may stand anywhere
+The parameters must be the first lines of a function and in order, because
+a call stores its arguments into slots 0, 1, 2, ... of the called function;
+a `param` after any other line of the function is an error. `ret` and
+`local` only differ in what they tell the reader. They may stand anywhere
 in the function before the first use of the name; the compiler writes
 `local` where the variable's `let` stands.
 
@@ -225,11 +234,13 @@ The assembler reports an error as `FILE:LINE: error: MESSAGE`, for example
 prog.dfasm:7: error: unknown label: done
 ```
 
-After an error it writes no output file and exits with status 1. Names are
-collected in a first pass over the whole text, so a mistake of the first
-pass (an unknown instruction, a name defined twice, a missing `.endfunc`)
-is reported before a mistake of the second (an unknown label, function,
-local or global, a bad operand).
+After an error it writes no output file and exits with status 1. The
+assembler reads the text more than once: first the globals, then all names
+and sizes, then it writes the code. A mistake found on an earlier reading
+(a name defined twice, an unknown instruction, local or global, a bad
+operand, a missing `.endfunc`) is reported before one found on the last
+(an unknown label or function, a call with the wrong number of arguments
+in an object file).
 
 ## The bytecode file
 
@@ -241,6 +252,103 @@ local or global, a bad operand).
 | Code | For every global whose first value is not 0: `push_i64 VALUE`, `pop_global`. Then `br` to `main`. Then the functions in the order of the text. |
 | String table | The strings of `push_str` in the order of the text, each followed by a zero byte. |
 | Function table | For every function: the length of its name in one byte, the name, its code offset in 4 bytes. Functions at the top level come first, nested ones after them. |
+
+## Object files
+
+`--object` writes machine code in an object file for the system linker:
+
+```sh
+dfvm-as program.dfasm program.o --object [--target=macos|linux] [--aarch64|--x86-64]
+```
+
+| Target | File | Link with |
+|---|---|---|
+| macOS, aarch64 | Mach-O | `ld -arch arm64 -platform_version macos 14.0 14.0 -o program program.o -lSystem -syslibroot "$(xcrun --show-sdk-path)" -e _main` |
+| Linux, x86-64 | ELF | `ld -o program program.o` |
+| Linux, aarch64 | ELF | `ld -o program program.o` (`aarch64-linux-gnu-ld` on another machine) |
+
+Without `--target` the file is for the system the assembler runs on.
+Without a processor option it is aarch64 for macOS and, for Linux, the
+processor the assembler runs on. Any target can be written on any machine.
+macOS on x86-64 is not supported.
+
+The program needs nothing but the kernel: the code calls no library. On
+macOS it is linked against `libSystem` only because the system requires
+that of every program.
+
+### What an object file holds
+
+| Part | Content |
+|---|---|
+| Text section (`.text`, `__TEXT,__text`) | The functions in the order of the text, then the entry point if there is a `main`, then the print routines the code uses. |
+| Data section (`.data`, `__DATA,__data`) | The globals, 8 bytes each, holding their first values, then the strings of `push_str`, each followed by a zero byte. |
+| Symbols | Every function of the top level as `dfvm.NAME` (`_dfvm.NAME` in Mach-O). The entry point: `_start` in ELF, `_main` in Mach-O. Every function that is called and not defined in the file, as an undefined symbol. |
+| Relocations | The address of the data in every function, and the calls to functions of other files. |
+
+A call to a function that the file does not define is left to the linker,
+so a program can be made of several object files:
+
+```sh
+dfvm-as main.dfasm main.o --object
+dfvm-as lib.dfasm lib.o --object
+ld -o program main.o lib.o
+```
+
+Each object file has its own globals and strings: a global is not visible
+from another file. Nested functions (`@__cl_N`) have no symbol and cannot
+be called from another file.
+
+The entry point passes the argument count and the argument vector to
+`main` as its two parameters; a `main` with one parameter gets the count,
+one without parameters gets nothing. The result of `main` is the exit
+status of the program. `halt` ends the program with status 0.
+
+### The machine code
+
+The code keeps the DFVM stack on the machine stack and translates each
+instruction on its own, without keeping values in registers from one
+instruction to the next.
+
+| | aarch64 | x86-64 |
+|---|---|---|
+| A value on the stack | 16 bytes (the stack pointer stays aligned) | 8 bytes |
+| Operands | `x0`, `x1` | `rax`, `rcx` |
+| Frame pointer | `x29` | `rbp` |
+| Address of the data | `x19` | `rbx` |
+| Slot n | at `x29 - 8 * (n + 1)` | at `rbp - 16 - 8 * n` |
+| Result of a call | `x0` | `rax` |
+
+A call pushes the arguments from first to last and calls the function.
+The function saves the frame pointer, the return address and the data
+register of its caller, loads the address of its own file's data, makes
+room for its slots and sets them to zero. Each `param` line copies one
+argument from the caller's part of the stack into its slot. `ret` takes
+the result from the stack into the result register and returns; the
+caller then removes the arguments and pushes the result. A function value
+(`push_fn`) is the address of the function's code.
+
+`x18` is never used: macOS reserves it. A function that reaches
+`.endfunc` without `ret` stops the program with a trap instruction instead
+of running into the next function.
+
+### Not in object files yet
+
+The assembler reports these with `... is not supported in object files
+yet` and writes no file:
+
+- `yield` and `coro_ret` (coroutines).
+- Builtins other than `println_i64`, `print_i64`, `println_str` and
+  `print_str`: floats, coroutines, channels, the scheduler and the string
+  builtins.
+- `push_fn` of a function from another file.
+
+Two rules are stricter than for bytecode, where the interpreter does not
+mind:
+
+- `call @NAME N` to a function of the same file must give N as the number
+  of the function's parameters.
+- `main` takes at most two parameters, and every instruction stands
+  inside a function.
 
 ## What the compiler can translate today
 
@@ -258,4 +366,6 @@ group, so it cannot be translated to DFVM assembly yet.
 Assembler: 262,144 names in total, 65,536 globals, 65,536 slots in a
 function, 255 arguments in a call, functions nested 60 deep. The
 interpreter in `parser.al` is narrower: 512 slots in a function and
-1 MiB for a bytecode file.
+1 MiB for a bytecode file. Object files: 1,048,576 relocations (two for
+every function on aarch64, one on x86-64, and one for every call to
+another file), and a conditional branch on aarch64 reaches 1 MiB.

@@ -20,6 +20,8 @@ All notable changes to alang are documented here. The format is based on
 - `selfhost/tests/run_fixed_point.sh`: linker-free self-hosting fixed point check
 - Self-hosting compiler: `--emit-dfvm-asm` writes a program as DFVM assembly text (`dfvm/ASSEMBLY.md`)
 - DFVM assembler `selfhost/dfvm_as.al`, written in alang: turns DFVM assembly into bytecode identical to the compiler's own `--dfvm` output
+- DFVM assembler: `--object` writes machine code in object files for the system linker: Mach-O for macOS (aarch64), ELF for Linux (aarch64, x86-64). Calls between object files are left to the linker. Coroutines, channels and the builtins other than printing are not in object files yet
+- `run_dfvm_tests.sh` links and runs every program it can as native code and compares the output with the interpreter's
 
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)
@@ -35,6 +37,7 @@ All notable changes to alang are documented here. The format is based on
 - Self-hosting compiler: `--exec` output is created as a new file with mode 0755 (no `chmod` needed)
 - Self-hosting compiler: the bootstrap-built compiler object no longer references libc `printf`
 - Self-host test scripts build test programs with `--exec` instead of `ld` (`ALANG_LINK=ld` selects the old path) and rebuild a stale L1
+- DFVM assembly: the `param` lines must be the first lines of a function; the assembler reports one that comes later
 
 ## [0.1.0] - 2026-09
 
