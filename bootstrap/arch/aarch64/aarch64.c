@@ -292,8 +292,8 @@ spill_load(int id, int reg)
         /* Large offset (> 4095): load full offset into reg via MOVZ+MOVK,
          * then SUB/ADD Xreg, X29, Xreg, then LDUR from reg.
          * Safe because LDUR overwrites the address with the loaded value. */
-        emit_load_imm64(g_tb, reg, off);
-        emit_sub_reg(g_tb, reg, 29, reg, 1);
+        emit_load_imm64(g_tb, reg, -off);  /* absolute value, as in spill_store */
+        emit_sub_reg(g_tb, reg, 29, reg, 1);  /* reg = X29 - (-off) = X29 + off */
         emit32(g_tb, (0xF8U<<24)|(1U<<22)|(0<<12)|((reg&31)<<5)|(reg&31));
     }
     return reg;
@@ -433,7 +433,9 @@ emit_prologue(asm_ctx_t *ctx, int nargs, int max_ssa)
      *         caller-save(-1120) | gap | param-spill(-2048) | spill-slots */
     int max_param = (nargs < 8) ? nargs : 8;
     int spill_base_off = 2048 + max_param * 8 + 8;  /* below parameter area */
-    int alloc_size = spill_base_off + 64 + n_spill * 8;
+    /* The callee-saved registers X19-X28 (saved_count * 8 = 80 bytes) are
+     * stored at the bottom of the frame, below the spill slots. */
+    int alloc_size = spill_base_off + saved_count * 8 + n_spill * 8;
     if (alloc_size < spill_base_off + 64 + 256 * 8) {
         alloc_size = spill_base_off + 64 + 256 * 8;
     }
