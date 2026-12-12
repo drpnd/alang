@@ -2800,6 +2800,9 @@ let g_dfvm_cont_n: i64 = 0
 // dfvm_call answers in g_dfvm_left whether it left a value on the stack.
 let g_dfvm_discard: i64 = 0
 let g_dfvm_left: i64 = 0
+// How many match statements are open around the one being written: each
+// level keeps its value in a slot of its own (dfvm_match).
+let g_dfvm_match_depth: i64 = 0
 // Where the next slot name of a struct field goes (dfvm_field_slot_name).
 let g_dfvm_names: i64 = 0
 let g_dfvm_names_left: i64 = 0
@@ -13077,6 +13080,10 @@ fn dfvm_expr(nd: i64) (r: i64)
         } else {
             if k == 3 {
                 let off: i64 = 0
+                if enum_lookup(v) >= 0 {
+                    // a variant without a value, as in gen_expr_ident
+                    mut r = dfvm_enum_new(v, 0)
+                } else {
                 mut off = var_lookup(v)
                 if off >= 0 {
                     mut r = dfvm_ins_slot(64, off, v)
@@ -13088,6 +13095,7 @@ fn dfvm_expr(nd: i64) (r: i64)
                     } else {
                         mut r = dfvm_ins_str(v)
                     }
+                }
                 }
             } else {
                 if k == 5 {
@@ -13480,9 +13488,14 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
         mut want = 0
     }
     mut g_dfvm_discard = 0
-    if dfvm_mem_call(sname, sfa, want) == 0 {
-        mut r = dfvm_call_other(sname, sfa)
+    if enum_lookup(sname) >= 0 {
+        mut r = dfvm_enum_new(sname, dfvm_eval_args(sfa))
         mut g_dfvm_left = 1
+    } else {
+        if dfvm_mem_call(sname, sfa, want) == 0 {
+            mut r = dfvm_call_other(sname, sfa)
+            mut g_dfvm_left = 1
+        }
     }
     mut r = 0
 }
@@ -13895,6 +13908,150 @@ fn dfvm_struct_lit(list: i64, name: i64, off: i64) (r: i64)
     mut r = 0
 }
 
+// The slot of the hidden local name, which is declared at its first use
+// in a function.
+fn dfvm_temp(name: i64) (r: i64)
+{
+    let off: i64 = 0
+    mut off = var_lookup(name)
+    if off < 0 {
+        mut off = g_var_count
+        mut r = var_add(name, off)
+        mut r = dfvm_slot_decl("local", name)
+    }
+    mut r = off
+}
+
+// A new value of the enum variant name, with nargs arguments of the
+// constructor on the stack.  As in the direct code generator
+// (gen_enum_constructor) the value is the address of 16 new bytes: the
+// number of the variant, and the argument when the variant has one (the
+// last one, if there are more; the others are dropped).
+fn dfvm_enum_new(name: i64, nargs: i64) (r: i64)
+{
+    let tag: i64 = 0
+    let has_arg: i64 = 0
+    let n: i64 = 0
+    let e: i64 = 0
+    let a: i64 = 0
+    mut n = nargs
+    mut tag = enum_lookup(name)
+    mut has_arg = enum_has_arg_lookup(name)
+    if n == 0 {
+        mut has_arg = 0
+    }
+    if has_arg == 1 {
+        mut a = dfvm_temp("__dfvm_a")
+        mut r = dfvm_ins_slot(65, a, "__dfvm_a")
+        mut n = n - 1
+    }
+    while n > 0 {
+        mut r = dfvm_ins(68)
+        mut n = n - 1
+    }
+    mut e = dfvm_temp("__dfvm_e")
+    mut r = dfvm_ins_i64(16)
+    mut r = dfvm_ins_builtin(31, 1)
+    mut r = dfvm_ins_slot(65, e, "__dfvm_e")
+    mut r = dfvm_ins_slot(64, e, "__dfvm_e")
+    mut r = dfvm_ins_i64(tag)
+    mut r = dfvm_ins_mem(1, 0)
+    if has_arg == 1 {
+        mut r = dfvm_ins_slot(64, e, "__dfvm_e")
+        mut r = dfvm_ins_i64(8)
+        mut r = dfvm_ins(16)
+        mut r = dfvm_ins_slot(64, a, "__dfvm_a")
+        mut r = dfvm_ins_mem(1, 0)
+    }
+    mut r = dfvm_ins_slot(64, e, "__dfvm_e")
+    mut r = 0
+}
+
+// match: the value is kept in a hidden local.  Every case whose pattern
+// is an enum variant compares the number of the variant; a case with a
+// name in parentheses stores the argument of the value in the local of
+// that name.  A case whose pattern is no variant is left out, as in the
+// direct code generator (gen_match).
+fn dfvm_match(nd: i64) (r: i64)
+{
+    let snd: i64 = 0
+    let cases: i64 = 0
+    let c: i64 = 0
+    let n: i64 = 0
+    let ends: i64 = 0
+    let ends_n: i64 = 0
+    let nextp: i64 = 0
+    let h: i64 = 0
+    let pat: i64 = 0
+    let bind: i64 = 0
+    let body: i64 = 0
+    let tag: i64 = 0
+    let mname: i64 = 0
+    let moff: i64 = 0
+    let boff: i64 = 0
+    mut snd = nd
+    mut n = 0
+    mut cases = __mem_load(g_ast_b + snd * 8)
+    while cases > 0 {
+        mut n = n + 1
+        if __mem_load(g_ast_kind + cases * 8) == 20 {
+            mut cases = __mem_load(g_ast_b + cases * 8)
+        } else {
+            mut cases = 0
+        }
+    }
+    mut ends = malloc(n * 8 + 8)
+    mut ends_n = 0
+    mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
+    mut mname = dfvm_field_slot_name("__dfvm_m", g_dfvm_match_depth)
+    mut moff = dfvm_temp(mname)
+    mut r = dfvm_ins_slot(65, moff, mname)
+    mut g_dfvm_match_depth = g_dfvm_match_depth + 1
+    mut cases = __mem_load(g_ast_b + snd * 8)
+    while cases > 0 {
+        if __mem_load(g_ast_kind + cases * 8) == 20 {
+            mut c = __mem_load(g_ast_a + cases * 8)
+            mut cases = __mem_load(g_ast_b + cases * 8)
+        } else {
+            mut c = cases
+            mut cases = 0
+        }
+        if c > 0 {
+            mut pat = __mem_load(g_ast_val + c * 8)
+            mut bind = __mem_load(g_ast_a + c * 8)
+            mut body = __mem_load(g_ast_b + c * 8)
+            mut tag = enum_lookup(pat)
+            if tag >= 0 {
+                mut r = dfvm_ins_slot(64, moff, mname)
+                mut r = dfvm_ins_mem(0, 0)
+                mut r = dfvm_ins_i64(tag)
+                mut r = dfvm_ins(32)
+                mut nextp = dfvm_br_fwd(82)
+                if enum_has_arg_lookup(pat) == 1 {
+                    if bind > 0 {
+                        mut r = dfvm_ins_slot(64, moff, mname)
+                        mut r = dfvm_ins_i64(8)
+                        mut r = dfvm_ins(16)
+                        mut r = dfvm_ins_mem(0, 0)
+                        mut boff = dfvm_temp(bind)
+                        mut r = dfvm_ins_slot(65, boff, bind)
+                    }
+                }
+                if body > 0 {
+                    mut r = dfvm_stmt(body)
+                }
+                mut h = dfvm_br_fwd(80)
+                __mem_store(ends + ends_n * 8, h)
+                mut ends_n = ends_n + 1
+                mut r = dfvm_br_here(nextp)
+            }
+        }
+    }
+    mut r = dfvm_land(ends, ends_n, 0)
+    mut g_dfvm_match_depth = g_dfvm_match_depth - 1
+    mut r = 0
+}
+
 fn dfvm_assign(name: i64) (r: i64)
 {
     let off: i64 = 0
@@ -14082,7 +14239,7 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                                 mut r = dfvm_func_body(snd)
                             } else {
                                 if k == 17 {
-                                    mut r = compile_error("match is not in DFVM output yet", 0)
+                                    mut r = dfvm_match(snd)
                                 }
                             }
                         }
@@ -14323,6 +14480,9 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut saved_last_off = g_dfvm_last_off
     mut saved_last_name = g_dfvm_last_name
     mut saved_loop = g_dfvm_loop
+    let saved_match: i64 = 0
+    mut saved_match = g_dfvm_match_depth
+    mut g_dfvm_match_depth = 0
     mut g_dfvm_last = 0
     mut g_dfvm_loop = 0
     if rets > 0 {
@@ -14350,6 +14510,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut g_dfvm_last_off = saved_last_off
     mut g_dfvm_last_name = saved_last_name
     mut g_dfvm_loop = saved_loop
+    mut g_dfvm_match_depth = saved_match
     mut r = dfvm_retval(rets)
     let fkind: i64 = 0
     mut fkind = ast_field(snd, g_ast_kind)

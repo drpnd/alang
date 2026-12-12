@@ -1087,6 +1087,70 @@ if [ "${DFVM_NATIVE:-1}" = "0" ]; then
     echo "(left out: DFVM_NATIVE=0)"
 else
 
+# An enum value is the address of 16 bytes: the number of the variant and
+# its argument.  match compares the number and binds the argument.
+dfvm_native_test "dfvm_enum_match" \
+    'enum Shape {
+    Circle(i64),
+    Square(i64),
+    Empty
+}
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+fn area(s: i64) (r: i64) {
+    mut r = 0 - 1
+    match s {
+        Circle(rad) => mut r = 3 * rad * rad,
+        Square(side) => mut r = side * side,
+        Empty => mut r = 0
+    }
+}
+fn pick(n: i64) (r: i64) {
+    mut r = Empty
+    if n == 1 { mut r = Circle(n + 1) }
+    if n == 2 { mut r = Square(n * 5) }
+}
+fn main() (r: i64) {
+    let i: i64 = 0
+    let c: i64 = 0
+    let hits: i64 = 0
+    println(area(Circle(2)))
+    println(area(Square(7)))
+    println(area(Empty))
+    while i < 3 {
+        println(area(pick(i)))
+        mut i = i + 1
+    }
+    mut c = Green
+    match c {
+        Red => println(1),
+        Green => match pick(2) {
+            Circle(x) => println(x),
+            Square(y) => println(y + 1000)
+        },
+        Blue => println(3)
+    }
+    mut c = Blue
+    match c {
+        Red => mut hits = hits + 1,
+        Green => mut hits = hits + 10
+    }
+    println(hits)
+    mut i = 0
+    while i < 4 {
+        match c {
+            Blue => mut hits = hits + 100
+        }
+        mut i = i + 1
+    }
+    println(hits)
+    mut r = 0
+}' \
+    "12 49 0 0 12 100 1010 0 400"
+
 # a[i] is the 8 bytes at a + i * 8.
 dfvm_native_test "dfvm_array_index" \
     'fn fill(a: i64, n: i64) (r: i64) {

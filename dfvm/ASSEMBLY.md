@@ -501,10 +501,18 @@ calls, closures called with `__call_fn`, coroutines with `yield`, channels,
 the string builtins, and the memory and system builtins (`__mem_load`,
 `__mem_store`, `__byte_load`, `__byte_store`, `__syscall`, `__malloc` as
 the builtin `alloc`, `__print_str` and `__print_str_ln` as `print_str` and
-`println_str`), array elements and struct fields. That is more than the
-compiler's own source and the assembler's source use. Not covered yet:
-`match` and `await`; the compiler reports `match` as an error, and it
-writes no DFVM file after any error.
+`println_str`), array elements, struct fields, enums and `match`. That
+is more than the compiler's own source and the assembler's source use.
+Not covered yet: `await`. The compiler writes no DFVM file after any
+error.
+
+An enum value is the address of 16 new bytes from `alloc`: the number of
+the variant and, at offset 8, the argument of a variant that has one.
+`match` keeps the value in a hidden local (`__dfvm_m`, and `__dfvm_m.1`
+and so on for a match inside a match), compares the number of the
+variant case by case, and stores the argument in the local a case names
+in parentheses. A case whose pattern is not a variant is left out, and
+when no case fits nothing happens, as in the direct code generator.
 
 An array element `a[i]` is the 8 bytes at `a + i * 8`, read with
 `i64.load` and written with `i64.store`, so it needs machine code like
