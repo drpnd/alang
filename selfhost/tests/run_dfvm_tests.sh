@@ -11,6 +11,9 @@
 # this machine, linked with the system linker and run, and must print the
 # same as under the interpreter.
 #
+# Programs that use memory or system call instructions run as native code
+# only: the interpreter does not run those instructions.
+#
 # Usage:
 #   ./selfhost/tests/run_dfvm_tests.sh
 #
@@ -212,7 +215,7 @@ run_and_check() {
 
     # Run DFVM bytecode
     local output
-    output=$($COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true | tr -d "\000")
+    output=$({ $COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true; } | tr -d "\000")
     local rc=$?
 
     if [ $rc -ne 0 ]; then
@@ -356,6 +359,102 @@ object_run_check() {
     fi
 }
 
+# dfvm_native_test NAME SOURCE EXPECTED_OUTPUT
+# For programs with memory instructions, which the interpreter does not
+# run: compiles SOURCE to bytecode and to assembly, checks that the
+# assembled bytecode is the compiler's own, and runs the program as native
+# code (native_check).
+dfvm_native_test() {
+    local name="$1"
+    local src="$2"
+    local expected="$3"
+    TOTAL=$((TOTAL + 1))
+
+    local al_file="$TMPDIR/${name}.al"
+    local dfvm_file="$TMPDIR/${name}.dfvm"
+    echo "$src" > "$al_file"
+    if ! $COMPILER "$al_file" "$dfvm_file" --dfvm > "$TMPDIR/${name}_compile.log" 2>&1; then
+        echo "FAIL: $name - DFVM compilation failed"
+        cat "$TMPDIR/${name}_compile.log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    if ! via_assembly "$name" "$al_file" "$dfvm_file"; then
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    local before=$NATIVE_RUN
+    if ! native_check "$name" "$expected"; then
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    if [ "$NATIVE_RUN" = "$before" ]; then
+        echo "FAIL: $name - the program did not run as native code"
+        cat "$TMPDIR/${name}_obj.log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    echo "PASS: $name"
+    PASS=$((PASS + 1))
+}
+
+# dfvm_host_test NAME SOURCE EXPECTED_OUTPUT EXPECTED_STATUS
+# Like dfvm_native_test, for programs that make system calls with the
+# numbers of this machine: they run here only (object_run_check).
+dfvm_host_test() {
+    local name="$1"
+    local src="$2"
+    local expected="$3"
+    local status="$4"
+    TOTAL=$((TOTAL + 1))
+
+    local al_file="$TMPDIR/${name}.al"
+    local dfvm_file="$TMPDIR/${name}.dfvm"
+    echo "$src" > "$al_file"
+    if ! $COMPILER "$al_file" "$dfvm_file" --dfvm > "$TMPDIR/${name}_compile.log" 2>&1; then
+        echo "FAIL: $name - DFVM compilation failed"
+        cat "$TMPDIR/${name}_compile.log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    if ! via_assembly "$name" "$al_file" "$dfvm_file"; then
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    object_run_check "$name" "$expected" "$status" "$TMPDIR/${name}.dfasm" --
+}
+
+# dfvm_compile_error_test NAME SOURCE EXPECTED_MESSAGE
+# The compiler must refuse to write DFVM output for SOURCE: exit status 1,
+# an error that contains EXPECTED_MESSAGE, and no output file.
+dfvm_compile_error_test() {
+    local name="$1"
+    local src="$2"
+    local expected="$3"
+    TOTAL=$((TOTAL + 1))
+
+    local al_file="$TMPDIR/${name}.al"
+    local out_file="$TMPDIR/${name}.dfasm"
+    echo "$src" > "$al_file"
+    rm -f "$out_file"
+    $COMPILER "$al_file" "$out_file" --emit-dfvm-asm > "$TMPDIR/${name}_compile.log" 2>&1
+    local rc=$?
+    if [ $rc -ne 1 ]; then
+        echo "FAIL: $name - expected exit status 1, got $rc"
+        FAIL=$((FAIL + 1))
+    elif [ -e "$out_file" ]; then
+        echo "FAIL: $name - an output file was written for a program with errors"
+        FAIL=$((FAIL + 1))
+    elif ! grep -qF -- "$expected" "$TMPDIR/${name}_compile.log"; then
+        echo "FAIL: $name - expected an error with '$expected', got:"
+        cat "$TMPDIR/${name}_compile.log"
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+    fi
+}
+
 # dfvm_test_known_fail NAME SOURCE EXPECTED_OUTPUT
 # Same as dfvm_test but expected to fail (known bug)
 dfvm_test_known_fail() {
@@ -377,7 +476,7 @@ dfvm_test_known_fail() {
     fi
 
     local output
-    output=$($COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true | tr -d "\000")
+    output=$({ $COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true; } | tr -d "\000")
 
     local clean_output
     clean_output=$(echo "$output" | tr -d "\000" | sed "s/DFVM RUN//g; s/DFVM DONE//g" | tr -d " \n" | head -c 1000)
@@ -725,6 +824,156 @@ fn bump() (r: i64) { mut g_zero = g_zero + g_a; mut r = g_zero }
 fn main() { let x = bump(); println(bump() + g_b) }' \
     "49"
 
+echo "--- Loops, logic and results ---"
+
+dfvm_test "dfvm_break" \
+    'fn first_multiple(n: i64, limit: i64) (r: i64) {
+    let i: i64 = 1
+    mut r = 0 - 1
+    while i < limit {
+        if (i % n) == 0 { mut r = i; break }
+        mut i = i + 1
+    }
+}
+fn main() { println(first_multiple(7, 100)); println(first_multiple(200, 100)) }' \
+    "7-1"
+
+dfvm_test "dfvm_two_breaks_in_one_loop" \
+    'fn pick(a: i64) (r: i64) {
+    let i: i64 = 0
+    mut r = 0
+    while i < 100 {
+        if i == a { mut r = 1000 + i; break }
+        if i == 5 { mut r = 2000 + i; break }
+        mut i = i + 1
+    }
+}
+fn main() { println(pick(3)); println(pick(50)) }' \
+    "10032005"
+
+dfvm_test "dfvm_continue" \
+    'fn odd_sum(n: i64) (r: i64) {
+    let i: i64 = 0
+    mut r = 0
+    while i < n {
+        mut i = i + 1
+        if (i % 2) == 0 { continue }
+        mut r = r + i
+    }
+}
+fn main() { println(odd_sum(10)) }' \
+    "25"
+
+dfvm_test "dfvm_for" \
+    'fn main() {
+    let s: i64 = 0
+    for i in 0..5 { mut s = s + i }
+    println(s)
+    for j in 3..3 { println(99) }
+    for k in 10..13 { println(k) }
+}' \
+    "10101112"
+
+dfvm_test "dfvm_for_break_continue" \
+    'fn for_sum(n: i64) (r: i64) {
+    mut r = 0
+    for k in 0..n {
+        if k == 3 { continue }
+        if k == 8 { break }
+        mut r = r + k
+    }
+}
+fn main() { println(for_sum(100)); println(for_sum(2)) }' \
+    "251"
+
+dfvm_test "dfvm_nested_loops" \
+    'fn grid() (r: i64) {
+    let j: i64 = 0
+    mut r = 0
+    for i in 1..4 {
+        mut j = 0
+        while j < 10 {
+            mut j = j + 1
+            if j > i { break }
+            mut r = r + 1
+        }
+    }
+}
+fn outer_continue() (r: i64) {
+    let a: i64 = 0
+    let b: i64 = 0
+    mut r = 0
+    while a < 4 {
+        mut a = a + 1
+        mut b = 0
+        while b < 3 {
+            mut b = b + 1
+            if b == 2 { continue }
+            mut r = r + 10
+        }
+        if a == 2 { continue }
+        mut r = r + 1
+    }
+}
+fn main() { println(grid()); println(outer_continue()) }' \
+    "683"
+
+dfvm_test "dfvm_logical_and_or" \
+    'fn main() {
+    if (1 < 2) && (2 < 3) { println(1) } else { println(0) }
+    if (1 < 2) && (3 < 2) { println(1) } else { println(0) }
+    if (1 > 2) || (2 > 3) { println(1) } else { println(0) }
+    println((5 > 2) || (1 > 2))
+}' \
+    "1001"
+
+# The value of a call or an expression that ends a function with a result
+# is that result, as in the code the compiler generates directly.
+dfvm_test "dfvm_result_of_last_call" \
+    'fn seven() (r: i64) { mut r = 7 }
+fn f() (r: i64) { mut r = 1; seven() }
+fn main() { println(f()) }' \
+    "7"
+
+dfvm_test "dfvm_result_of_last_expression" \
+    'fn add(a: i64, b: i64) (r: i64) { a + b }
+fn main() { println(add(10, 20)) }' \
+    "30"
+
+# A block of 3000 statements (the emitter used to recurse once per
+# statement).
+dfvm_long_block() {
+    echo 'fn main() {'
+    echo '    let s: i64 = 0'
+    for i in $(seq 1 3000); do echo "    mut s = s + $i"; done
+    echo '    println(s)'
+    echo '}'
+}
+dfvm_test "dfvm_long_block" "$(dfvm_long_block)" "4501500"
+
+echo "--- Compiler errors for DFVM output ---"
+
+dfvm_compile_error_test "dfvm_err_break_outside_loop" \
+    'fn main() (r: i64) {
+    break
+    mut r = 0
+}' \
+    "error: break outside of a loop"
+
+dfvm_compile_error_test "dfvm_err_continue_outside_loop" \
+    'fn main() (r: i64) {
+    continue
+    mut r = 0
+}' \
+    "error: continue outside of a loop"
+
+dfvm_compile_error_test "dfvm_err_memory_arguments" \
+    'fn main() (r: i64) {
+    println(__mem_load(1, 2))
+    mut r = 0
+}' \
+    "error: wrong number of arguments: __mem_load"
+
 echo "--- DFVM assembly written by hand ---"
 
 dfvm_asm_test "asm_hello" \
@@ -1041,6 +1290,58 @@ dfvm_asm_error_test "asm_err_param_after_local" \
 .endfunc' \
     ":3: error: param after other lines of the function: b"
 
+dfvm_asm_error_test "asm_err_syscall_arguments" \
+    '.func @main
+    push_i64 1
+    syscall 7
+    ret
+.endfunc' \
+    ":3: error: a system call takes at most 6 arguments"
+
+dfvm_asm_error_test "asm_err_offset_range" \
+    '.func @main
+    push_i64 1
+    i64.load 4294967296
+    ret
+.endfunc' \
+    ":3: error: the offset must fit in 32 bits"
+
+# The bytes of the memory and system call instructions, and what the
+# interpreter says to them.
+TOTAL=$((TOTAL + 1))
+printf '%s\n' '.func @main' '    push_str "abc"' '    i64.load8_u 9' \
+    '    push_i64 1' '    push_i64 2' '    i64.store -8' \
+    '    push_i64 3' '    syscall 0' '    ret' '.endfunc' > "$TMPDIR/mem_bytes.dfasm"
+if ! "$DFVM_AS" "$TMPDIR/mem_bytes.dfasm" "$TMPDIR/mem_bytes.dfvm" --bytecode > "$TMPDIR/mem_bytes.log" 2>&1; then
+    echo "FAIL: mem_instruction_bytes - the DFVM assembler failed"
+    cat "$TMPDIR/mem_bytes.log"
+    FAIL=$((FAIL + 1))
+else
+    mem_hex=$(xxd -p "$TMPDIR/mem_bytes.dfvm" | tr -d '\n')
+    case "$mem_hex" in
+        *460a09000000*4700f8ffffff*010300000000000000630054*)
+            echo "PASS: mem_instruction_bytes"
+            PASS=$((PASS + 1))
+            ;;
+        *)
+            echo "FAIL: mem_instruction_bytes - unexpected bytecode $mem_hex"
+            FAIL=$((FAIL + 1))
+            ;;
+    esac
+fi
+
+TOTAL=$((TOTAL + 1))
+$COMPILER "$TMPDIR/mem_bytes.dfvm" /dev/null --run-dfvm > "$TMPDIR/mem_run.log" 2>&1
+mem_rc=$?
+if [ $mem_rc -eq 1 ] && grep -qF "error: the interpreter does not run memory and system call instructions" "$TMPDIR/mem_run.log"; then
+    echo "PASS: interpreter_refuses_memory_instructions"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: interpreter_refuses_memory_instructions - exit status $mem_rc, output:"
+    tr -d '\000' < "$TMPDIR/mem_run.log"
+    FAIL=$((FAIL + 1))
+fi
+
 echo "--- DFVM object files ---"
 
 if [ "${DFVM_NATIVE:-1}" = "0" ]; then
@@ -1284,6 +1585,192 @@ DFASM
 object_run_check "obj_two_files" "42 library file 102 5 main file" 0 \
     "$TMPDIR/obj_two_main.dfasm" "$TMPDIR/obj_two_lib.dfasm" --
 
+fi
+
+echo "--- Memory and system calls (native code only) ---"
+
+if [ "${DFVM_NATIVE:-1}" = "0" ]; then
+    echo "(left out: DFVM_NATIVE=0)"
+else
+
+dfvm_native_test "dfvm_mem_load" \
+    'fn sum_bytes(s: i64) (r: i64) {
+    let i: i64 = 0
+    let c: i64 = 0
+    mut r = 0
+    mut c = __byte_load(s, 0)
+    while c != 0 {
+        mut r = r + c
+        mut i = i + 1
+        mut c = __byte_load(s, i)
+    }
+}
+fn main() (r: i64) {
+    println(sum_bytes("abc"))
+    println(__byte_load("0123456789", 7))
+    println(__mem_load("ABCDEFGH"))
+    println(__mem_load("0123456789ABCDEFGH" + 10))
+    if __str_eq("same", "same") == 1 { println(1) } else { println(0) }
+    if __str_eq("same", "sama") == 1 { println(1) } else { println(0) }
+    if __str_eq("same", "sam") == 1 { println(1) } else { println(0) }
+    mut r = 0
+}' \
+    "294 55 5208208757389214273 5208208757389214273 1 0 0"
+
+# The memory written here is the argument vector of the program.  The
+# value of a store is the value stored, and a function that ends in a
+# store returns it.
+dfvm_native_test "dfvm_mem_store" \
+    'fn store_last(p: i64) (r: i64) {
+    mut r = 5
+    __mem_store(p, 4242)
+}
+fn main(argc: i64, argv: i64) (r: i64) {
+    let x: i64 = 0
+    let keep: i64 = 0
+    mut keep = __mem_load(argv)
+    __mem_store(argv, 123456789012345)
+    println(__mem_load(argv))
+    mut x = __mem_store(argv, 77)
+    println(x)
+    println(__mem_load(argv))
+    __byte_store(argv, 0, 65)
+    __byte_store(argv, 1, 66)
+    println(__byte_load(argv, 0) + __byte_load(argv, 1))
+    println(__mem_load(argv))
+    mut x = __byte_store(argv, 2, 300)
+    println(x)
+    println(__byte_load(argv, 2))
+    println(store_last(argv))
+    println(__mem_load(argv))
+    __mem_store(argv, keep)
+    mut r = 0
+}' \
+    "123456789012345 77 77 131 16961 300 44 4242 4242"
+
+# Offsets, written by hand: the compiler always writes the offset 0.
+dfvm_object_test "obj_mem_offsets" \
+    '.func @main
+    param argc: i64
+    param argv: i64
+    ret r: i64
+    local p: i64
+    push_str "ABCDEFGHijklmnop"
+    pop_local p
+    push_local p
+    i64.load8_u 9
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load 8
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 16
+    i64.add
+    i64.load8_u -15
+    call_builtin println_i64 1
+    pop
+    push_local argv
+    push_i64 -2
+    i64.store 8
+    push_local argv
+    push_i64 8
+    i64.add
+    i64.load
+    call_builtin println_i64 1
+    pop
+    push_local argv
+    push_i64 321
+    i64.store8 9
+    push_local argv
+    i64.load8_u 9
+    call_builtin println_i64 1
+    pop
+    push_local argv
+    i64.load8_u 10
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "106 8101815670912281193 66 -2 65 255" 0
+
+# System call numbers of this machine.
+case "$(uname -s)/$(uname -m)" in
+    Darwin/*)      SYS_WRITE=4;  SYS_GETPID=20;  SYS_MMAP=197; SYS_MAP_FLAGS=4098 ;;
+    Linux/x86_64)  SYS_WRITE=1;  SYS_GETPID=39;  SYS_MMAP=9;   SYS_MAP_FLAGS=34 ;;
+    Linux/aarch64) SYS_WRITE=64; SYS_GETPID=172; SYS_MMAP=222; SYS_MAP_FLAGS=34 ;;
+    *)             SYS_WRITE="" ;;
+esac
+
+if [ -z "$SYS_WRITE" ]; then
+    echo "(left out: no system call numbers for $(uname -s)/$(uname -m))"
+else
+
+dfvm_object_test "obj_syscall" \
+    ".func @main
+    local p: i64
+    push_i64 $SYS_WRITE
+    push_i64 1
+    push_str \"hello\\n\"
+    push_i64 6
+    syscall 3
+    call_builtin println_i64 1
+    pop
+    push_i64 $SYS_GETPID
+    syscall 0
+    push_i64 0
+    i64.gt
+    call_builtin println_i64 1
+    pop
+    push_i64 $SYS_MMAP
+    push_i64 0
+    push_i64 8192
+    push_i64 3
+    push_i64 $SYS_MAP_FLAGS
+    push_i64 -1
+    push_i64 0
+    syscall 6
+    pop_local p
+    push_local p
+    push_i64 123456789012345
+    i64.store 4096
+    push_local p
+    push_i64 4096
+    i64.add
+    i64.load
+    call_builtin println_i64 1
+    pop
+    push_i64 7
+    push_i64 $SYS_WRITE
+    push_i64 1
+    push_str \"x\\n\"
+    push_i64 2
+    syscall 3
+    i64.add
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc" \
+    "hello 6 1 123456789012345 x 9" 0
+
+dfvm_host_test "dfvm_syscall" \
+    "fn main() (r: i64) {
+    let p: i64 = 0
+    let n: i64 = 0
+    mut n = __syscall($SYS_WRITE, 1, \"written by a system call\", 24)
+    println(n)
+    mut p = __syscall($SYS_MMAP, 0, 8192, 3, $SYS_MAP_FLAGS, 0 - 1, 0)
+    __mem_store(p + 4096, 31337)
+    println(__mem_load(p + 4096))
+    if __syscall($SYS_GETPID) > 0 { println(1) } else { println(0) }
+    mut r = 0
+}" \
+    "written by a system call 24 31337 1" 0
+
+fi
 fi
 
 echo "--- DFVM object file errors ---"
