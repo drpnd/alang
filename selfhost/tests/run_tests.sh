@@ -668,6 +668,12 @@ compile_fails "error_undefined_variable" \
     'fn main() (r: i64) { let a: i64 = 3 println(a + no_such_var) mut r = 0 }' \
     "undefined variable or function: no_such_var"
 
+# A typed closure parameter is not supported.  The parser used to wait
+# for the closing bar forever (examples/test_closure2.al).
+compile_fails "error_closure_typed_parameter" \
+    'fn main() (r: i64) { let f = |x: i64| x + 1 mut r = 0 }' \
+    "closure: expected a parameter name"
+
 compile_fails "error_missing_import" \
     'import "no_such_file.al"
 fn main() { println(1) }' \

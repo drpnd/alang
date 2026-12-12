@@ -836,23 +836,32 @@ fn parse_closure() (r: i64)
     let last_p: i64 = 0
     let pwrap: i64 = 0
     let cbody: i64 = 0
+    let pdone: i64 = 0
     mut r = advance()
-    while is_op(124) == 0 {
-        if cur_type() == 1 {
-            mut pname = cur_val()
-            mut r = advance()
-            mut pwrap = emit_stmtlist(emit_param(pname, 0), 0)
-            if first_p == 0 {
-                mut first_p = pwrap
+    // Parameters are names separated by commas, up to the closing '|'.
+    // Any other token ends the list with an error.  The loop used to keep
+    // waiting for '|' without consuming such a token, so a typed parameter
+    // (|x: i64|) or a missing '|' made the compiler run forever.
+    while pdone == 0 {
+        if is_op(124) == 1 {
+            mut pdone = 1
+        } else {
+            if cur_type() == 1 {
+                mut pname = cur_val()
+                mut r = advance()
+                mut pwrap = emit_stmtlist(emit_param(pname, 0), 0)
+                if first_p == 0 {
+                    mut first_p = pwrap
+                } else {
+                    __mem_store(g_ast_b + last_p * 8, pwrap)
+                }
+                mut last_p = pwrap
+                mut pcount = pcount + 1
+                if is_op(44) == 1 { mut r = advance() }
             } else {
-                __mem_store(g_ast_b + last_p * 8, pwrap)
+                mut r = parse_error("closure: expected a parameter name or '|'")
+                mut pdone = 1
             }
-            mut last_p = pwrap
-            mut pcount = pcount + 1
-        }
-        if is_op(44) == 1 { mut r = advance() }
-        if is_op(124) == 0 {
-            if cur_type() == 0 { mut r = 1 }
         }
     }
     if is_op(124) == 1 { mut r = advance() }
