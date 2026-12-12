@@ -676,6 +676,23 @@ compile_and_run "graph_closure_filter" \
     'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> filter(|x| x > 1) |> sink("stdout") }' \
     "23"
 
+# A file sink replaces the file.  It was opened with the Linux flag value
+# on every system, which has no O_TRUNC on macOS: a longer old file kept
+# its tail.  The input is 24 bytes, the old output file 40.
+echo -n "0123456789012345678901234567890123456789" > "$TMPDIR/graph_sink_out.bin"
+compile_and_run "graph_file_sink_runs" \
+    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> sink("file:'"$TMPDIR"'/graph_sink_out.bin") }' \
+    ""
+TOTAL=$((TOTAL + 1))
+SINK_SIZE=$(wc -c < "$TMPDIR/graph_sink_out.bin" | tr -d ' ')
+if [ "$SINK_SIZE" = "24" ]; then
+    echo "PASS: graph_file_sink_truncates"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: graph_file_sink_truncates - the output file has $SINK_SIZE bytes, wanted 24"
+    FAIL=$((FAIL + 1))
+fi
+
 compile_and_run "graph_closure_reduce" \
     'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> reduce(|x, acc| x + acc, 0) |> sink("stdout") }' \
     "6"

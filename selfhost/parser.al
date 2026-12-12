@@ -9794,7 +9794,13 @@ fn gen_file_sink() (r: i64)
     mut r = gen_movz(1, 5)
     mut r = gen_add(0, 0, 1)
     mut r = gen_push()
-    mut r = gen_movz(0, 577)
+    // O_WRONLY|O_CREAT|O_TRUNC: 0x241 on Linux, 0x601 on macOS and FreeBSD
+    // (0x241 there is O_WRONLY|O_CREAT|O_ASYNC: an old file kept its tail).
+    if g_target_os == 1 {
+        mut r = gen_movz(0, 577)
+    } else {
+        mut r = gen_movz(0, 1537)
+    }
     mut r = gen_push()
     mut r = gen_movz(0, 420)
     mut r = gen_push()
