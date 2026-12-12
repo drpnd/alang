@@ -51,11 +51,6 @@ fn mem_store(addr: i64, val: i64) (r: i64) {
     mut r = __mem_store(addr, val)
 }
 
-// str_eq(s1, s2): compare two null-terminated strings
-fn str_eq(s1: i64, s2: i64) (r: i64) {
-    mut r = __str_eq(s1, s2)
-}
-
 // str_len(s): compute string length
 fn str_len(s: i64) (r: i64) {
     mut r = __str_len(s)

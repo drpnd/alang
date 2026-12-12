@@ -866,6 +866,103 @@ compile_and_run "malloc_inside_an_expression" \
     'fn main() (r: i32) { let s: i64 = 0 mut s = __malloc(24) let a: i64 = 0 mut a = 1000000 + (__malloc(64) & 0) println(a) __mem_store(s + 8, __malloc(64) & 0) __mem_store(s + 16, 7) println(__mem_load(s + 8) + __mem_load(s + 16)) mut r = 0 }' \
     "10000007"
 
+# examples/stdlib.al has no main, so no test ran it.  72 of its memory
+# stores had become loads (nothing was ever written), insertion_sort lost
+# the place of the key, and crc32 read two table entries as one.  This
+# runs its lists, stack, vector, queue, hash maps, tuples, sorts, fat
+# strings, crc32 and str_split.
+compile_and_run "stdlib_data_structures" "$(cat "$ROOT/examples/stdlib.al")"'
+fn main() (r: i32) {
+    let h: i64 = 0
+    mut h = ll_push(h, 11)
+    mut h = ll_push(h, 22)
+    mut h = ll_push(h, 33)
+    println(ll_len(h))
+    println(ll_get(h, 0))
+    println(ll_get(h, 2))
+    let s: i64 = stack_new(8)
+    stack_push(s, 5)
+    stack_push(s, 6)
+    stack_push(s, 7)
+    println(stack_size(s))
+    println(stack_pop(s))
+    println(stack_pop(s))
+    println(stack_size(s))
+    let v: i64 = vec_new()
+    let i: i64 = 0
+    while i < 20 {
+        vec_push(v, i * 3)
+        mut i = i + 1
+    }
+    println(vec_len(v))
+    println(vec_get(v, 19))
+    vec_set(v, 3, 1000)
+    println(vec_get(v, 3))
+    println(vec_pop(v))
+    println(vec_len(v))
+    let q: i64 = queue_new(4)
+    queue_enqueue(q, 41)
+    queue_enqueue(q, 42)
+    queue_enqueue(q, 43)
+    println(queue_size(q))
+    println(queue_dequeue(q))
+    println(queue_dequeue(q))
+    println(queue_size(q))
+    let m: i64 = hashmap_new(16)
+    hashmap_insert(m, 7, 70)
+    hashmap_insert(m, 23, 230)
+    hashmap_insert(m, 7, 71)
+    println(hashmap_size(m))
+    println(hashmap_get(m, 7))
+    println(hashmap_get(m, 23))
+    println(hashmap_contains(m, 99))
+    hashmap_remove(m, 7)
+    println(hashmap_size(m))
+    let t: i64 = tuple3(1, 2, 3)
+    tuple_set(t, 1, 20)
+    println(tuple_get(t, 0) + tuple_get(t, 1) + tuple_get(t, 2))
+    let a: i64 = __malloc(64)
+    let b: i64 = __malloc(64)
+    __mem_store(a + 0, 9)
+    __mem_store(a + 8, 3)
+    __mem_store(a + 16, 7)
+    __mem_store(a + 24, 1)
+    arr_copy(b, a, 4)
+    println(__mem_load(b + 16))
+    insertion_sort(a, 4)
+    println(__mem_load(a + 0) * 1000 + __mem_load(a + 8) * 100 + __mem_load(a + 16) * 10 + __mem_load(a + 24))
+    selection_sort(b, 4)
+    println(__mem_load(b + 0) * 1000 + __mem_load(b + 8) * 100 + __mem_load(b + 16) * 10 + __mem_load(b + 24))
+    __mem_store(a + 0, 9)
+    __mem_store(a + 8, 3)
+    __mem_store(a + 16, 7)
+    __mem_store(a + 24, 1)
+    quicksort(a, 4)
+    println(__mem_load(a + 0) * 1000 + __mem_load(a + 8) * 100 + __mem_load(a + 16) * 10 + __mem_load(a + 24))
+    vec_clear(v)
+    println(vec_len(v))
+    let t2: i64 = tuple2(40, 2)
+    println(tuple_get(t2, 0) + tuple_get(t2, 1))
+    let ls: i64 = lstr_new("hello")
+    println(lstr_len(ls))
+    println(lstr_get(ls, 1))
+    let lp: i64 = lstr_from_parts("abcdef", 3)
+    println(lstr_len(lp))
+    println(crc32("123456789", 9))
+    let sm: i64 = strhashmap_new(16)
+    strhashmap_insert(sm, "one", 1)
+    strhashmap_insert(sm, "two", 2)
+    strhashmap_insert(sm, "one", 11)
+    println(strhashmap_size(sm))
+    println(strhashmap_get(sm, "one") + strhashmap_get(sm, "two"))
+    let parts: i64 = __malloc(64)
+    let np: i64 = str_split(parts, "ab,cde,f", 44)
+    println(np)
+    println(strlen(__mem_load(parts + 8)))
+    mut r = 0
+}' \
+    "3 33 11 3 7 6 1 20 57 1000 57 19 3 41 42 1 2 71 230 0 1 24 7 1379 1379 1379 0 42 5 101 3 3421780262 2 13 3 3"
+
 # A function whose body ends in an expression returns that expression.
 # The expression used to run twice (bump() counted 2, println printed twice).
 compile_and_run "implicit_return_runs_once" \
