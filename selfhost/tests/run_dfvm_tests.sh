@@ -1126,6 +1126,28 @@ fn main() (r: i64) {
 }' \
     "106 0 4"
 
+# A local without a struct type that starts with a struct literal takes
+# the slots up to the last field the literal sets, so the local declared
+# next does not share them.
+dfvm_test "dfvm_struct_literal_without_type" \
+    'struct Triple {
+    a: i64,
+    b: i64,
+    c: i64
+}
+fn main() (r: i64) {
+    let before: i64 = 11
+    let t = Triple { a: 5, b: 6 }
+    let after: i64 = 22
+    mut t.b = t.b + 100
+    println(t.a)
+    println(t.b)
+    println(before)
+    println(after)
+    mut r = 0
+}' \
+    "5 106 11 22"
+
 # The field of a variable that is not declared with its struct type lies
 # in the slot of the variable itself when its offset is 0.
 dfvm_test "dfvm_struct_first_field_of_plain_local" \

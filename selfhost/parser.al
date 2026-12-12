@@ -13932,8 +13932,7 @@ fn dfvm_sys_call(name: i64, first_arg: i64) (r: i64)
             if __byte_load(sname, 3) == 99 {
                 // __fcntl_nonblock(fd): fcntl(fd, F_SETFL,
                 // fcntl(fd, F_GETFL) | O_NONBLOCK).  O_NONBLOCK is 4 on
-                // macOS and FreeBSD and 2048 on Linux (the direct code
-                // generator sets 128 on macOS, which is O_SYNC there).
+                // macOS and FreeBSD and 2048 on Linux.
                 mut sc = dfvm_sc(92, 25, 72, 92)
                 mut nb = dfvm_sc(4, 2048, 2048, 4)
                 mut t = dfvm_temp("__dfvm_fd")
@@ -14766,7 +14765,18 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
             mut r = var_type_add(sv, isf)
             // A local of a struct type takes one slot for every 8 bytes
             // of the struct.  The slots after the first are "NAME.OFFSET".
+            // Without a struct type, a struct literal as the first value
+            // takes the slots up to the last field it sets, as in the
+            // direct code generator (gen_let_stmt).
             mut n = dfvm_type_slots(ty)
+            if sb > 0 {
+                if __mem_load(g_ast_kind + sb * 8) == 20 {
+                    mut i = struct_lit_slots(sb)
+                    if i > n {
+                        mut n = i
+                    }
+                }
+            }
             mut i = 1
             while i < n {
                 mut hn = dfvm_field_slot_name(sv, i * 8)
@@ -14860,10 +14870,9 @@ fn dfvm_route_var(name: i64) (r: i64)
 // route NAME { x if CONDITION => handler, ..., _ => handler } is the
 // function NAME(x): it calls the handler of the first arm whose
 // condition holds, with x, and returns what the handler returns; 0 when
-// no arm fits.  i is the number of the route.  (The direct code
-// generator, gen_route_dispatch_native, compares x with the number on
-// the right of the condition; here the condition is an expression like
-// any other.)
+// no arm fits.  i is the number of the route.  The condition is an
+// expression like any other, as in the direct code generator
+// (gen_route_dispatch_native).
 fn dfvm_route_body(i: i64) (r: i64)
 {
     let base: i64 = 0

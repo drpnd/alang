@@ -684,8 +684,7 @@ and `>=` with a float on one side compare the bits of the difference
 `!=` compare the bits of the two values. The compiler converts nothing:
 a whole number next to a float in an operation is taken for the bits of
 a float. (The direct code generator knows literals and declared locals
-only, subtracts and divides floats the wrong way round with the
-operators `-` and `/` on aarch64, and compares the bits of the values.)
+only, and compares the bits of the values.)
 
 `await c` outside of a coroutine is `coro_resume`. In a coroutine it is a
 loop, as in the direct code generator: it resumes `c`, and as long as `c`
@@ -723,10 +722,8 @@ route Classify {
 with x as its argument, and returns what the handler returns; without
 such an arm it returns 0. The parameter has the name the first arm gives
 it, and an arm that uses another name gets a local of that name. The
-condition is an expression like any other. (The direct code generator
-compares x with the number on the right of the condition and uses only
-the lowest 16 bits of that number.) A handler that is not a function of
-the program is an error.
+condition is an expression like any other, as in the direct code
+generator. A handler that is not a function of the program is an error.
 
 The graphs of a program are its `main` function, so a program with a
 graph cannot define `main` itself. Every `graph` block is a loop, and
@@ -793,12 +790,14 @@ name, a dot and the offset in bytes: `let r: Rect = 0` with two points of
 two numbers each declares `r`, `r.8`, `r.16` and `r.24`, and `r.br.y` is
 the slot `r.24`. A struct literal (`Point { x: 1, y: 2 }`) as the first
 value of a local sets its first slot to 0 and stores the fields it names.
-The direct code generator finds a field the same way, its offset / 8
-slots after the first slot of the local, but gives the local one slot
-only, so there a field can share its slot with the local declared next.
-In DFVM output a field that lies outside the slots of its local is an
-error (`field outside its variable`); this happens when the local is not
-declared with its struct type. The field of anything else than a local
+A local without a struct type whose first value is a struct literal
+(`let p = Point { x: 1, y: 2 }`) takes the slots up to the last field the
+literal sets. The direct code generator lays a struct local out the same
+way and finds a field the same way, its offset / 8 slots after the first
+slot of the local. In DFVM output a field that lies outside the slots of
+its local is an error (`field outside its variable`); this happens when a
+local that is not declared with its struct type gets a field the literal
+did not set. The field of anything else than a local
 has the value of what stands in front of the last name, and storing to it
 stores nothing, as in the direct generator.
 

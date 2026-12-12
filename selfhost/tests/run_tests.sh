@@ -851,14 +851,12 @@ struct Q { a: i64, b: i64 }
 fn main() (r: i32) { let before: i64 = 11 let p: P = P { x: 1, y: 2 } let q: Q = Q { a: 5, b: 6 } let after: i64 = 22 mut p.z = 7 mut q.b = q.b + p.z println(p.x) println(p.y) println(p.z) println(q.a) println(q.b) println(before) println(after) mut r = 0 }' \
     "1275131122"
 
-# The same for a let without a type.  The DFVM path wants the struct type
-# on the let, so this one is for the direct code generator.
-if ! direct_only "struct_local_without_type"; then
+# The same for a let without a type: the local takes the slots of the
+# fields that the literal sets.
 compile_and_run "struct_local_without_type" \
     'struct Q { a: i64, b: i64 }
 fn main() (r: i32) { let q = Q { a: 5, b: 6 } let after: i64 = 22 println(q.a) println(q.b) println(after) mut r = 0 }' \
     "5622"
-fi
 
 # On x86-64 __malloc left the stack pointer 160 bytes low, so a __malloc
 # inside an expression lost the values the expression had pushed before it.
