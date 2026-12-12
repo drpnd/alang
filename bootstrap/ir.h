@@ -66,6 +66,11 @@ typedef struct { ir_reg_type_t type; char *id; } ir_reg_t;
 
 typedef struct {
     ir_imm_type_t type;
+    /* For IR_IMM_STR only: true when the string names a global variable or
+     * a function whose address is wanted, false when it is a string literal.
+     * Without this a literal such as "main" is indistinguishable from a
+     * reference to the function main. */
+    bool is_sym;
     union {
         uint8_t u8; int8_t s8; uint16_t u16; int16_t s16;
         uint32_t u32; int32_t s32; uint64_t u64; int64_t s64;

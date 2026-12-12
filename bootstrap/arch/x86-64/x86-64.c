@@ -1425,8 +1425,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             inst->operands[0].u.imm.type == IR_IMM_STR) {
             const char *str = inst->operands[0].u.imm.u.str;
             if (!str) str = "";
+            /* Only operands marked as symbols are looked up by name; a
+             * string literal that happens to equal a global or function
+             * name must stay a string. */
+            int is_sym = inst->operands[0].u.imm.is_sym;
             /* Check if this is a global variable reference */
-            ir_global_t *glob = ir_object_find_global(ctx->ir_obj, str);
+            ir_global_t *glob = is_sym ? ir_object_find_global(ctx->ir_obj, str) : NULL;
             if (glob) {
                 int si = -1;
                 for (int s = 0; s < ctx->code->sym.n; s++) {
@@ -1450,7 +1454,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
             }
             /* Check if this is a function reference (for forward references) */
             {
-                ir_func_t *fref = ir_object_find_func(ctx->ir_obj, str);
+                ir_func_t *fref = is_sym ? ir_object_find_func(ctx->ir_obj, str) : NULL;
                 if (fref) {
                     int si = -1;
                     for (int s = 0; s < ctx->code->sym.n; s++) {

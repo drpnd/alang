@@ -634,6 +634,16 @@ _op_imm_str(const char *str)
     return op;
 }
 
+/* String immediate that names a global variable or a function (an address),
+ * as opposed to a string literal. */
+static ir_operand_t
+_op_imm_sym(const char *name)
+{
+    ir_operand_t op = _op_imm_str(name);
+    op.u.imm.is_sym = true;
+    return op;
+}
+
 static ir_operand_t
 _op_label(const char *label)
 {
@@ -860,7 +870,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                 /* Emit: CONST with global name as string (address),
                  * then LOAD to read the value */
                 ir_reg_t addr = _ssa(c, IR_REG_PTR);
-                ir_operand_t addr_op = _op_imm_str(g->name);
+                ir_operand_t addr_op = _op_imm_sym(g->name);
                 _emit(c, IR_OPCODE_CONST, &addr, 1, &addr_op);
                 ir_reg_t result = _ssa(c, g->type);
                 ir_operand_t load_ops[1];
@@ -872,7 +882,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
             for (int fi = 0; fi < c->nfunc_names; fi++) {
                 if (strcmp(c->func_names[fi], e->u.id) == 0) {
                     ir_reg_t addr = _ssa(c, IR_REG_PTR);
-                    ir_operand_t addr_op = _op_imm_str(e->u.id);
+                    ir_operand_t addr_op = _op_imm_sym(e->u.id);
                     _emit(c, IR_OPCODE_CONST, &addr, 1, &addr_op);
                     return addr;
                 }
@@ -925,7 +935,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
                         /* Emit: CONST with global name (address),
                          * then STORE value at that address */
                         ir_reg_t addr = _ssa(c, IR_REG_PTR);
-                        ir_operand_t addr_op = _op_imm_str(g->name);
+                        ir_operand_t addr_op = _op_imm_sym(g->name);
                         _emit(c, IR_OPCODE_CONST, &addr, 1, &addr_op);
                         ir_operand_t store_ops[2];
                         store_ops[0] = _op_reg(addr);
@@ -3885,7 +3895,7 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
                 if (g) {
                     /* Emit: CONST with global name, then STORE the value */
                     ir_reg_t addr = _ssa(c, IR_REG_PTR);
-                    ir_operand_t addr_op = _op_imm_str(g->name);
+                    ir_operand_t addr_op = _op_imm_sym(g->name);
                     _emit(c, IR_OPCODE_CONST, &addr, 1, &addr_op);
                     ir_operand_t store_ops[2];
                     store_ops[0] = _op_reg(addr);
