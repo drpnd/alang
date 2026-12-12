@@ -1048,12 +1048,18 @@ fn parse_unary() (r: i64)
             mut operand = parse_unary()
             mut nd = emit_unop(33, operand)
         } else {
-            if is_kw(18) == 1 {
+            if is_op(126) == 1 {
                 mut r = advance()
                 mut operand = parse_unary()
-                mut nd = emit_await(operand)
+                mut nd = emit_unop(126, operand)
             } else {
-                mut nd = parse_postfix()
+                if is_kw(18) == 1 {
+                    mut r = advance()
+                    mut operand = parse_unary()
+                    mut nd = emit_await(operand)
+                } else {
+                    mut nd = parse_postfix()
+                }
             }
         }
     }
@@ -4651,11 +4657,26 @@ fn gen_expr_str(v: i64) (r: i64)
     mut r = 0
 }
 
+// Unary operators: -x, !x and ~x.
+// !x is the logical not: 1 when x is 0, otherwise 0.  ~x flips every bit.
+// Only -x used to generate code: !x was the value of x, and ~ was not
+// parsed at all.
 fn gen_expr_unop(op: i64, a: i64) (r: i64)
 {
     mut r = gen_expr(a)
     if op == 45 {
         mut r = gen_sub(0, 31, 0)
+    }
+    if op == 33 {
+        mut r = gen_cmp(0, 31)
+        mut r = gen_cmp_eq2()
+    }
+    if op == 126 {
+        if g_target_isa == 1 {
+            mut r = x86_not_reg(x86_reg(0))
+        } else {
+            mut r = emit32(0xAA2003E0)
+        }
     }
     mut r = 0
 }
@@ -11422,6 +11443,12 @@ fn dfvm_unop(op: i64) (r: i64)
 {
     if op == 45 { mut r = dfvm_byte(g_dfvm, 25) } else {
     if op == 33 { mut r = dfvm_byte(g_dfvm, 51) }
+    }
+    // ~x: there is no opcode for it, so x ^ -1
+    if op == 126 {
+        mut r = dfvm_byte(g_dfvm, 1)
+        mut r = dfvm_i64(g_dfvm, 0 - 1)
+        mut r = dfvm_byte(g_dfvm, 50)
     }
     mut r = 0
 }

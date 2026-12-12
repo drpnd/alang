@@ -731,6 +731,17 @@ compile_and_run "precedence_bit_shift_compare" \
     'fn main() (r: i32) { let a: i64 = 50 let b: i64 = 3 println(a & 6 == 2) println(a | 1 == 51) println(a ^ 1 < 60) println(b | 1 << 4) println(a >> 1 < 30) println(a ^ 1 & 3) println(1 | 2 ^ 3 & 4) println(a & 12 << 1) println(a + b << 1) println(b << 2 + 1) println(a - b + 2 & 12) println(a & 6 == 2 && b | 4 == 7) println(a == 50 & 1) println(a < b | 64) println(2 == 1 < 3) mut r = 0 }' \
     "111191513161062401010"
 
+# Unary ! and ~.  !x is the logical not (1 when x is 0, otherwise 0) and
+# ~x flips every bit.  The self-hosted compiler generated no code for !,
+# so !x was x, and it did not parse ~: the statement computed 0.
+compile_and_run "unary_not_logical" \
+    'fn main() (r: i32) { let z: i64 = 0 let five: i64 = 5 println(!z) println(!five) println(!z + 10) println(!(z < five)) println(!!five) if !z { println(7) } if !five { println(8) } mut r = 0 }' \
+    "1011017"
+
+compile_and_run "unary_complement" \
+    'fn sq(v: i64) (r: i64) { mut r = v * v } fn main() (r: i32) { let z: i64 = 0 let five: i64 = 5 println(~z + 10) println(~five + 10) println(five & ~(1 << 2)) println(~sq(2) + 10) println(-~five) mut r = 0 }' \
+    "94156"
+
 # __alloca: on aarch64 it did not move SP, so two buffers in one function
 # were the same bytes; on x86-64 it moved SP and the function then
 # returned through a wrong stack pointer.

@@ -264,6 +264,11 @@ dfvm_test "dfvm_string_many" \
     "${many_src}fn main() (r: i64) { puts(\"al\"); f1(); f2(); f3(); f4(); f5(); f6(); f7(); f8(); f9(); f10(); f11(); puts(\"ang\"); mut r = 0 }" \
     "alang"
 
+# Unary ! (logical not) and ~ (every bit flipped), as in native code.
+dfvm_test "dfvm_unary_not_complement" \
+    'fn main() (r: i64) { let z: i64 = 0; let five: i64 = 5; println(!z); println(!five); println(!(z < five)); println(~five + 10); println(five & ~(1 << 2)); mut r = 0 }' \
+    "10041"
+
 echo ""
 echo "--- Global Variables ---"
 dfvm_test "dfvm_global_read" \

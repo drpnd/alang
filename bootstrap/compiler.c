@@ -1023,7 +1023,20 @@ _expr(dfir_compiler_t *c, expr_t *e)
             ir_operand_t ops[3];
 
             switch (op->type) {
-            case OP_NOT:   opc = IR_OPCODE_NOT; break;
+            case OP_NOT: {
+                /* Logical not: 1 when the operand is 0, otherwise 0.  It
+                 * used to share IR_OPCODE_NOT with ~, so !0 was -1 and
+                 * `if !(a < b)` was always taken. */
+                ir_reg_t zero = _ssa(c, IR_REG_I64);
+                ir_operand_t zero_op = _op_imm_i64(0);
+                ir_reg_t not_result = _ssa(c, IR_REG_BOOL);
+                ir_operand_t cmp_ops[2];
+                _emit(c, IR_OPCODE_CONST, &zero, 1, &zero_op);
+                cmp_ops[0] = _op_reg(val);
+                cmp_ops[1] = _op_reg(zero);
+                _emit(c, IR_OPCODE_CMP_EQ, &not_result, 2, cmp_ops);
+                return not_result;
+            }
             case OP_SUB:   opc = IR_OPCODE_NEG; break;
             case OP_COMP:  opc = IR_OPCODE_NOT; break;
             case OP_PTRIND: {
