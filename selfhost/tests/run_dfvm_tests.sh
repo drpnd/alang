@@ -2027,9 +2027,9 @@ dfvm_object_test "obj_mem_offsets" \
 
 # System call numbers of this machine.
 case "$(uname -s)/$(uname -m)" in
-    Darwin/*)      SYS_WRITE=4;  SYS_GETPID=20;  SYS_MMAP=197; SYS_MAP_FLAGS=4098 ;;
-    Linux/x86_64)  SYS_WRITE=1;  SYS_GETPID=39;  SYS_MMAP=9;   SYS_MAP_FLAGS=34 ;;
-    Linux/aarch64) SYS_WRITE=64; SYS_GETPID=172; SYS_MMAP=222; SYS_MAP_FLAGS=34 ;;
+    Darwin/*)      SYS_WRITE=4;  SYS_GETPID=20;  SYS_MMAP=197; SYS_MAP_FLAGS=4098; SYS_CLOSE=6 ;;
+    Linux/x86_64)  SYS_WRITE=1;  SYS_GETPID=39;  SYS_MMAP=9;   SYS_MAP_FLAGS=34;   SYS_CLOSE=3 ;;
+    Linux/aarch64) SYS_WRITE=64; SYS_GETPID=172; SYS_MMAP=222; SYS_MAP_FLAGS=34;   SYS_CLOSE=57 ;;
     *)             SYS_WRITE="" ;;
 esac
 
@@ -2098,6 +2098,17 @@ dfvm_host_test "dfvm_syscall" \
     mut r = 0
 }" \
     "written by a system call 24 31337 1" 0
+
+# A failed system call has a negative result on every system: closing a
+# descriptor that is not open gives -9 (EBADF).  On macOS the kernel
+# returns 9 with the carry flag set, and the machine code negates it.
+dfvm_host_test "dfvm_syscall_error_is_negative" \
+    "fn main() (r: i64) {
+    println(__syscall($SYS_CLOSE, 99))
+    if __syscall($SYS_CLOSE, 0 - 1) < 0 { println(1) } else { println(0) }
+    mut r = 0
+}" \
+    "-9 1" 0
 
 # The socket builtins, __poll and __fcntl_nonblock are system calls that
 # the compiler writes with the numbers of its target, so this program is

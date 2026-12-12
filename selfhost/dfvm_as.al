@@ -1705,8 +1705,13 @@ fn a64_memory(op: i64) (r: i64)
 
 // syscall N: the stack holds the call number and, above it, N arguments,
 // the last one on top.  The arguments go to x0 to x5, the number to x16
-// (macOS) or x8 (Linux), and the result replaces them all.  As in the
-// compiler's direct code, the result is what the kernel leaves in x0.
+// (macOS) or x8 (Linux), and the result replaces them all.
+//
+// The result is negative when the call failed, on both systems.  Linux
+// leaves the negative error number in x0.  macOS leaves the positive
+// error number there and sets the carry flag, so the code negates x0 when
+// the carry flag is set.  (The compiler's direct code does not: there a
+// failed call on macOS looks like a small positive result.)
 fn a64_syscall_ins() (r: i64)
 {
     let i: i64 = 0
@@ -1726,6 +1731,8 @@ fn a64_syscall_ins() (r: i64)
     if g_os == 0 {
         // svc #0x80
         mut r = a64(0xD4001001)
+        // cneg x0, x0, cs
+        mut r = a64(0xDA803400)
     } else {
         // svc #0
         mut r = a64(0xD4000001)
