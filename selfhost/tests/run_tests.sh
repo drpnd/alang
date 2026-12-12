@@ -835,6 +835,14 @@ else
     FAIL=$((FAIL + 1))
 fi
 
+# A failed system call gives a negative number.  macOS returns the positive
+# error number with the carry flag set; the code did not read the flag, so
+# close(99) gave 9 instead of -9 (EBADF).  6 is close on macOS: this test
+# is macOS only.
+compile_and_run "syscall_error_is_negative" \
+    'fn main() (r: i32) { println(__syscall(6, 99)) if __syscall(6, 0 - 1) < 0 { println(1) } else { println(0) } let s = __socket_listen(99, 1) if s < 0 { println(1) } else { println(0) } mut r = 0 }' \
+    "-911"
+
 # A function whose body ends in an expression returns that expression.
 # The expression used to run twice (bump() counted 2, println printed twice).
 compile_and_run "implicit_return_runs_once" \

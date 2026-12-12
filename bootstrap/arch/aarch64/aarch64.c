@@ -2431,7 +2431,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
              * errno in X0. Convert to negative errno (POSIX/Linux style)
              * for consistent error handling across platforms.
              *   - CC (carry clear = success): X0 = X0 (unchanged)
-             *   - CS (carry set = error):     X0 = -X0 (negated) */
+             *   - CS (carry set = error):     X0 = -X0 (negated)
+             * This comment was here without the instruction. */
+            emit32(&ctx->tb, 0xDA803400);  /* cneg x0, x0, cs */
         }
 
         /* Save return value (X0) to FP-relative slot */

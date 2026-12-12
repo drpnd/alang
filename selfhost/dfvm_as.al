@@ -1724,8 +1724,8 @@ fn a64_memory(op: i64) (r: i64)
 // The result is negative when the call failed, on both systems.  Linux
 // leaves the negative error number in x0.  macOS leaves the positive
 // error number there and sets the carry flag, so the code negates x0 when
-// the carry flag is set.  (The compiler's direct code does not: there a
-// failed call on macOS looks like a small positive result.)
+// the carry flag is set.  (The compiler's direct code does the same for
+// __syscall and the socket builtins: gen_macos_syscall_result.)
 fn a64_syscall_ins() (r: i64)
 {
     let i: i64 = 0

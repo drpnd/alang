@@ -248,8 +248,8 @@ A negative result means that the call failed, on every system: it is the
 error number with a minus sign (`-2` when a file does not exist). Linux
 returns it like that. macOS returns the positive error number and sets the
 carry flag, so the machine code for macOS negates the result when the
-carry flag is set. The compiler's direct code does not do this: there a
-failed call on macOS looks like a small positive result.
+carry flag is set. The compiler's direct code does the same for
+`__syscall` and for the socket, `fcntl` and `poll` builtins.
 
 In bytecode the three are `LOAD_PTR` (`46`), `STORE_PTR` (`47`) and
 `SYSCALL_RAW` (`63`). `LOAD_PTR` and `STORE_PTR` take one byte for the type

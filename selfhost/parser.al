@@ -6079,6 +6079,19 @@ fn gen_mem_builtin() (r: i64)
 }
 
 
+// After svc #0x80 on macOS (aarch64): a failed call leaves the positive
+// error number in X0 and sets the carry flag.  Negate X0 then, so that a
+// failed call gives a negative number, as it does on Linux and as the
+// builtins are documented ("0 or -errno"): cneg x0, x0, cs.  Without it
+// open() of a missing file gave 2, which looks like a descriptor, and a
+// read from an empty non-blocking socket gave 35, which looks like 35
+// bytes.  Used for __syscall and for the calls gen_socket_syscall makes
+// (sockets, fcntl, poll, the open and write of a graph).
+fn gen_macos_syscall_result() (r: i64)
+{
+    mut r = emit32(0xDA803400)
+}
+
 fn gen_syscall_builtin(arg_count: i64) (r: i64)
 {
     let n: i64 = 0
@@ -6118,6 +6131,7 @@ fn gen_syscall_builtin(arg_count: i64) (r: i64)
         if g_target_os == 0 {
             mut r = gen_mov(16, 6)
             mut r = emit32(0xD4001001)
+            mut r = gen_macos_syscall_result()
         } else {
             mut r = gen_mov(8, 6)
             mut r = emit32(0xD4000001)
@@ -7108,6 +7122,7 @@ fn gen_socket_syscall(sc_macos: i64, sc_linux_aarch64: i64, sc_linux_x86: i64, s
         if g_target_os == 0 {
             mut r = gen_mov(16, 6)
             mut r = emit32(0xD4001001)
+            mut r = gen_macos_syscall_result()
         } else {
             mut r = gen_mov(8, 6)
             mut r = emit32(0xD4000001)
