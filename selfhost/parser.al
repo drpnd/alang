@@ -8481,6 +8481,38 @@ fn find_last_stmt(nd: i64) (r: i64)
     mut r = last
 }
 
+// A program compiled for Linux x86-64 gets its host syscall globals
+// rewritten at startup only when it declares the full set of runtime
+// globals this compiler itself uses.  The globals are found by name; the
+// old test (more than 80 globals, fixed slot numbers) overwrote unrelated
+// globals in any large program, including this compiler once its own
+// globals moved.
+fn is_host_runtime_program() (r: i64)
+{
+    mut r = 1
+    if glob_lookup("SC_WRITE") < 0 { mut r = 0 }
+    if glob_lookup("SC_READ") < 0 { mut r = 0 }
+    if glob_lookup("SC_OPEN") < 0 { mut r = 0 }
+    if glob_lookup("SC_CLOSE") < 0 { mut r = 0 }
+    if glob_lookup("SC_MMAP") < 0 { mut r = 0 }
+    if glob_lookup("SC_EXIT") < 0 { mut r = 0 }
+    if glob_lookup("g_target_os") < 0 { mut r = 0 }
+    if glob_lookup("T_MAP_FLAGS") < 0 { mut r = 0 }
+}
+
+// Emit x86-64 code that stores val into the global called name (RBX holds
+// the global base).  Does nothing when the global does not exist.
+fn gen_host_glob_patch(name: i64, val: i64) (r: i64)
+{
+    let goff: i64 = 0
+    mut goff = glob_lookup(name)
+    if goff >= 0 {
+        mut r = x86_mov_imm(0, val)
+        mut r = x86_store_reg(0, 3, goff * 8)
+    }
+    mut r = 0
+}
+
 fn gen_func_body(name: i64, params: i64, rets: i64, body: i64, is_main: i64) (r: i64)
 {
     let is_main_fn: i64 = 0
@@ -8502,41 +8534,15 @@ fn gen_func_body(name: i64, params: i64, rets: i64, body: i64, is_main: i64) (r:
             mut r = gen_glob_init()
             if g_target_os == 1 {
                 if g_target_isa == 1 {
-                    if g_glob_count > 80 {
-                        mut r = x86_mov_imm(0, 1)
-                        mut r = x86_store_reg(0, 3, 40)
-                        mut r = x86_mov_imm(0, 0)
-                        mut r = x86_store_reg(0, 3, 32)
-                        mut r = x86_mov_imm(0, 2)
-                        mut r = x86_store_reg(0, 3, 48)
-                        mut r = x86_mov_imm(0, 3)
-                        mut r = x86_store_reg(0, 3, 56)
-                        mut r = x86_mov_imm(0, 9)
-                        mut r = x86_store_reg(0, 3, 64)
-                        mut r = x86_mov_imm(0, 60)
-                        mut r = x86_store_reg(0, 3, 72)
-                        mut r = x86_mov_imm(0, 1)
-                        mut r = x86_store_reg(0, 3, 0)
-                        mut r = x86_mov_imm(0, 34)
-                        mut r = x86_store_reg(0, 3, 96)
-                        mut r = x86_mov_imm(0, 41)
-                        mut r = x86_store_reg(0, 3, 664)
-                        mut r = x86_mov_imm(0, 49)
-                        mut r = x86_store_reg(0, 3, 672)
-                        mut r = x86_mov_imm(0, 50)
-                        mut r = x86_store_reg(0, 3, 680)
-                        mut r = x86_mov_imm(0, 43)
-                        mut r = x86_store_reg(0, 3, 688)
-                        mut r = x86_mov_imm(0, 42)
-                        mut r = x86_store_reg(0, 3, 696)
-                        mut r = x86_mov_imm(0, 44)
-                        mut r = x86_store_reg(0, 3, 704)
-                        mut r = x86_mov_imm(0, 45)
-                        mut r = x86_store_reg(0, 3, 712)
-                        mut r = x86_mov_imm(0, 54)
-                        mut r = x86_store_reg(0, 3, 720)
-                        mut r = x86_mov_imm(0, 55)
-                        mut r = x86_store_reg(0, 3, 728)
+                    if is_host_runtime_program() == 1 {
+                        mut r = gen_host_glob_patch("SC_WRITE", 1)
+                        mut r = gen_host_glob_patch("SC_READ", 0)
+                        mut r = gen_host_glob_patch("SC_OPEN", 2)
+                        mut r = gen_host_glob_patch("SC_CLOSE", 3)
+                        mut r = gen_host_glob_patch("SC_MMAP", 9)
+                        mut r = gen_host_glob_patch("SC_EXIT", 60)
+                        mut r = gen_host_glob_patch("g_target_os", 1)
+                        mut r = gen_host_glob_patch("T_MAP_FLAGS", 34)
                     }
                 }
             }
