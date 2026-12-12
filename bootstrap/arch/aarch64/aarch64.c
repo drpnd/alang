@@ -2936,9 +2936,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
          * Encoding: 00111000 00 011010 1 Rm Rn Rt (register offset, size=00)
          * = 0x38206800 | (Rm << 16) | (Rn << 5) | Rt
          * IMPORTANT: Load idx and val FIRST, then base, to avoid
-         * clobbering base_reg with scratch registers X17/X18. */
+         * clobbering base_reg with scratch registers X17/X28.
+         * The value must not go through X18: Apple platforms reserve it,
+         * and macOS clears it whenever the thread comes back from the
+         * kernel.  A byte store that takes a page fault (the first write
+         * to a page of a new mapping) then stored 0 instead of the value.
+         * X28 is a scratch register of this back end and is saved in
+         * every prologue. */
         int idx_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
-        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[2], 18);
+        int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[2], 28);
         int base_reg;
         if (inst->operands[0].type == IR_OPERAND_IMM &&
             inst->operands[0].u.imm.type == IR_IMM_STR) {
