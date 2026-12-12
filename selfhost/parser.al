@@ -2651,8 +2651,13 @@ fn x86_not_reg(dst: i64) (r: i64)
 }
 
 // CDQ
+// CQO: sign-extend RAX into RDX:RAX for the 64-bit IDIV.  Without the
+// REX.W prefix this is CDQ, which extends EAX into EDX only; the 64-bit
+// division then sees a wrong high half and traps for a negative dividend
+// or one with bit 31 set.
 fn x86_cdq() (r: i64)
 {
+    mut r = emit_byte(0x48)
     mut r = emit_byte(0x99)
 }
 

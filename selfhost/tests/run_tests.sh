@@ -696,6 +696,12 @@ compile_and_run "implicit_return_println_once" \
     'fn main() (r: i32) { let q: i64 = 7 mut r = 5 println(q) }' \
     "7"
 
+# x86-64 only: the dividend was sign-extended with the 32-bit CDQ, so a
+# negative dividend or one with bit 31 set made the 64-bit IDIV trap.
+compile_and_run "signed_div_negative_and_large" \
+    'fn main() (r: i64) { let a: i64 = 0 - 73 let b: i64 = 10 println(a / b) println(a % b) let c: i64 = 3000000000 let d: i64 = 7 println(c / d) println(c % d) mut r = 0 }' \
+    "-7-34285714284"
+
 # Errors used to be silent: no message, an output file, exit status 0.
 compile_fails "error_undefined_variable" \
     'fn main() (r: i64) { let a: i64 = 3 println(a + no_such_var) mut r = 0 }' \
