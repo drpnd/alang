@@ -7,9 +7,16 @@
 #   ./selfhost/tests/run_tests.sh
 #
 # L1 (/tmp/parser_test) is built with the C bootstrap when it is missing or
-# older than parser.al.  Test programs are then built by L1 alone with
-# --exec; set ALANG_LINK=ld to build them as objects linked by Apple's ld
-# instead (see common.sh).
+# older than parser.al; set ALANG_COMPILER to test another compiler.  Test
+# programs are then built by the compiler alone with --exec; set
+# ALANG_LINK=ld to build them as objects linked by Apple's ld instead (see
+# common.sh).
+#
+# ALANG_LINK=dfvm builds the programs that are run through the DFVM
+# instead: DFVM assembly, the DFVM assembler (DFVM_AS, built when not
+# given) and the system linker.  The tests that look at the instructions
+# or the files of the direct code generator are left out then.  This mode
+# also runs on Linux x86-64, with ALANG_COMPILER and DFVM_AS given.
 
 set -e
 
@@ -24,13 +31,26 @@ TOTAL=0
 . "$ROOT/selfhost/tests/common.sh"
 
 # Build L1 if it is missing or out of date
-if ! ensure_l1 /tmp/parser_test; then
+if ! use_compiler; then
     echo "FAIL: could not build L1 with the bootstrap compiler"
     exit 1
 fi
 cd "$ROOT"
 
-COMPILER=/tmp/parser_test
+if ! use_dfvm_as "$TMPDIR"; then
+    echo "FAIL: could not build the DFVM assembler (selfhost/dfvm_as.al)"
+    exit 1
+fi
+DIRECT_ONLY=0
+
+# direct_only NAME
+# True, after counting the test as left out, when the programs go through
+# the DFVM and the test NAME is about the direct code generator.
+direct_only() {
+    [ "${ALANG_LINK:-}" = "dfvm" ] || return 1
+    DIRECT_ONLY=$((DIRECT_ONLY + 1))
+    return 0
+}
 
 # report_build_failure NAME RC
 # Prints the failure for a build_exe return code (1 = compile, 2 = link).
@@ -51,6 +71,7 @@ compile_and_check() {
     local name="$1"
     local src="$2"
     local expected="$3"
+    direct_only "$name" && return 0
     TOTAL=$((TOTAL + 1))
     
     local al_file="$TMPDIR/${name}.al"
@@ -62,8 +83,9 @@ compile_and_check() {
     # Compile (and link, with ALANG_LINK=ld)
     build_exe "$al_file" "$exe_file" "$TMPDIR/${name}.log" || rc=$?
     if [ $rc -ne 0 ]; then
+        # counted as failed; the suite goes on (the script runs with set -e)
         report_build_failure "$name" $rc
-        return 1
+        return 0
     fi
     
     # Disassemble and check
@@ -86,6 +108,7 @@ compile_and_check() {
 compile_only() {
     local name="$1"
     local src="$2"
+    direct_only "$name" && return 0
     TOTAL=$((TOTAL + 1))
     
     local al_file="$TMPDIR/${name}.al"
@@ -311,8 +334,9 @@ compile_and_run() {
 
     build_exe "$al_file" "$exe_file" "$TMPDIR/${name}.log" || rc=$?
     if [ $rc -ne 0 ]; then
+        # counted as failed; the suite goes on (the script runs with set -e)
         report_build_failure "$name" $rc
-        return 1
+        return 0
     fi
 
     local output
@@ -940,6 +964,12 @@ compile_and_run "print_str_ln" \
     "Hello
 World" exact
 
+if [ "${ALANG_LINK:-}" = "dfvm" ]; then
+    # the files of the direct code generator: three tests of the object
+    # file and four of the executable
+    DIRECT_ONLY=$((DIRECT_ONLY + 7))
+else
+
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
 
@@ -1018,9 +1048,15 @@ else
 fi
 set -e
 
+fi
+
 echo ""
 echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed"
+if [ "${ALANG_LINK:-}" = "dfvm" ]; then
+    echo "  Programs built through the DFVM; left out: $DIRECT_ONLY tests of"
+    echo "  the direct code generator"
+fi
 echo "============================================"
 if [ $FAIL -eq 0 ]; then
     echo "All tests passed!"

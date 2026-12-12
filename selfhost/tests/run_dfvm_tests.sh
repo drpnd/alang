@@ -72,19 +72,6 @@ NATIVE_RUN=0
 NATIVE_SKIP=0
 MEMORY_RUN=0
 
-# link_object EXE OBJECT...
-# Links object files written by the assembler for this machine into EXE.
-link_object() {
-    local exe="$1"
-    shift
-    if [ "$(uname -s)" = "Darwin" ]; then
-        ld -arch arm64 -platform_version macos 14.0 14.0 -o "$exe" "$@" \
-            -l System -syslibroot "$ALANG_SDK" -e _main
-    else
-        ld -o "$exe" "$@"
-    fi
-}
-
 # clean_text
 # Filters stdin the way the checks compare output: no NUL bytes, blanks or
 # newlines, at most 1000 bytes.
@@ -2025,6 +2012,56 @@ dfvm_host_test "dfvm_syscall" \
 }" \
     "written by a system call 24 31337 1" 0
 
+# The socket builtins, __poll and __fcntl_nonblock are system calls that
+# the compiler writes with the numbers of its target, so this program is
+# compiled for this machine.  A pair of connected sockets: nothing to read
+# at first, 8 bytes after the send, and no waiting once the socket is set
+# not to block.
+# Not on aarch64 Linux: call 73, which the compiler writes for __poll
+# there as the direct code generator does, is ppoll with other arguments.
+case "$(uname -s)/$(uname -m)" in
+    Darwin/*)      SYS_SOCKETPAIR=135; HOST_TARGET="" ;;
+    Linux/x86_64)  SYS_SOCKETPAIR=53;  HOST_TARGET="--target=linux --x86-64" ;;
+    *)             SYS_SOCKETPAIR="" ;;
+esac
+if [ -z "$SYS_SOCKETPAIR" ]; then
+    echo "(left out: dfvm_socket_builtins on $(uname -s)/$(uname -m))"
+else
+TOTAL=$((TOTAL + 1))
+echo "fn main() (r: i64) {
+    let sv = __malloc(16)
+    let rc = __syscall($SYS_SOCKETPAIR, 1, 1, 0, sv)
+    let fds = __mem_load(sv)
+    let a = fds & 4294967295
+    let b = fds >> 32
+    let buf = __malloc(16)
+    let buf2 = __malloc(16)
+    let pf = __malloc(16)
+    __mem_store(pf, b + (1 << 32))
+    println(rc)
+    println(__poll(pf, 1, 0))
+    __mem_store(buf, 12345)
+    println(__socket_send(a, buf, 8, 0))
+    println(__poll(pf, 1, 0))
+    println(__socket_recv(b, buf2, 8, 0))
+    println(__mem_load(buf2))
+    println(__fcntl_nonblock(b))
+    if __socket_recv(b, buf2, 8, 0) == 8 { println(1) } else { println(0) }
+    println(__socket_close(a))
+    println(__socket_close(b))
+    mut r = 0
+}" > "$TMPDIR/dfvm_socket_builtins.al"
+if ! $COMPILER "$TMPDIR/dfvm_socket_builtins.al" "$TMPDIR/dfvm_socket_builtins.dfasm" \
+        --emit-dfvm-asm $HOST_TARGET > "$TMPDIR/dfvm_socket_builtins.log" 2>&1; then
+    echo "FAIL: dfvm_socket_builtins - writing DFVM assembly failed"
+    cat "$TMPDIR/dfvm_socket_builtins.log"
+    FAIL=$((FAIL + 1))
+else
+    object_run_check "dfvm_socket_builtins" "0 0 8 1 8 12345 0 0 0 0" 0 \
+        "$TMPDIR/dfvm_socket_builtins.dfasm" --
+fi
+fi
+
 fi
 fi
 
@@ -2195,6 +2232,31 @@ dfvm_test "dfvm_chan_blocking_outside_coroutine" \
 }' \
     "1 0 7 0"
 
+# await outside of a coroutine resumes once.  In a coroutine it resumes
+# until the other coroutine is done, hands every value on to its own
+# caller, and gives the result of the other coroutine.
+dfvm_test "dfvm_await" \
+    'coro producer() (r: i64) { yield 10; yield 20; yield 30; mut r = 7 }
+coro consumer() (r: i64) {
+    let s = __coro_create(producer)
+    let v = await s
+    yield v + 100
+    mut r = 0
+}
+fn main() (r: i64) {
+    let g = __coro_create(producer)
+    let v = await g
+    println(v)
+    let c = __coro_create(consumer)
+    println(__coro_resume(c))
+    println(__coro_resume(c))
+    println(__coro_resume(c))
+    println(__coro_resume(c))
+    println(__coro_done(c))
+    mut r = 0
+}' \
+    "10 10 20 30 107 0"
+
 # A function named as a value is a string in bytecode and an address in
 # machine code.
 dfvm_asm_test "asm_push_fn_name" \
@@ -2307,6 +2369,48 @@ fn main() (r: i64) {
     mut r = 0
 }' \
     "1 4 9 16 25 36 2"
+
+# __yield_to names the port a value belongs to, and __coro_port gives the
+# port of the last one.
+dfvm_native_test "dfvm_yield_to_port" \
+    'coro gen(n: i64) (r: i64) { __yield_to(0, n); __yield_to(3, n + 1); __yield_to(1, n + 2); mut r = 0 }
+fn main() (r: i64) {
+    let s = __coro_create(gen, 100)
+    println(__coro_port(s))
+    println(__coro_resume(s))
+    println(__coro_port(s))
+    println(__coro_resume(s))
+    println(__coro_port(s))
+    println(__coro_resume(s))
+    println(__coro_port(s))
+    println(__coro_resume(s))
+    println(__coro_done(s))
+    mut r = 0
+}' \
+    "0 100 0 101 3 102 1 0 1"
+
+# __alloca gives memory on the stack of the function, at an address that
+# 16 divides; a second call gives other memory, and a function call in
+# between leaves both alone.
+dfvm_native_test "dfvm_alloca_two_buffers" \
+    'fn add3(a: i64, b: i64, c: i64) (r: i64) { mut r = a + b + c }
+fn two(n: i64) (r: i64) {
+    let a: i64 = 0
+    let b: i64 = 0
+    let s: i64 = 0
+    mut a = __alloca(64)
+    mut b = __alloca(24)
+    __mem_store(a, n)
+    __mem_store(b, n + 1)
+    __byte_store(a, 63, 7)
+    __byte_store(b, 23, 9)
+    mut s = add3(__mem_load(a), __mem_load(b), __byte_load(a, 63) + __byte_load(b, 23))
+    if a == b { mut s = 0 - 1 }
+    if ((a | b) & 15) != 0 { mut s = 0 - 2 }
+    mut r = s
+}
+fn main() (r: i64) { println(two(100)) println(two(200)) mut r = 0 }' \
+    "217 417"
 
 # yield outside of a coroutine has nobody to hand its value to.
 dfvm_object_test "obj_yield_outside_coroutine" \

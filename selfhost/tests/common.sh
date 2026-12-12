@@ -28,17 +28,68 @@ ensure_l1() {
         -l System -syslibroot "$ALANG_SDK" -e _main 2>/dev/null
 }
 
+# use_compiler
+# Sets COMPILER: $ALANG_COMPILER when given, else L1 (/tmp/parser_test),
+# built with the C bootstrap when it is missing or out of date.
+use_compiler() {
+    if [ -n "${ALANG_COMPILER:-}" ]; then
+        COMPILER="$ALANG_COMPILER"
+        return 0
+    fi
+    ensure_l1 /tmp/parser_test || return 1
+    COMPILER=/tmp/parser_test
+}
+
+# link_object EXE OBJECT...
+# Links object files written for this machine into EXE with the system
+# linker.
+link_object() {
+    local exe="$1"
+    shift
+    if [ "$(uname -s)" = "Darwin" ]; then
+        ld -arch arm64 -platform_version macos 14.0 14.0 -o "$exe" "$@" \
+            -l System -syslibroot "$ALANG_SDK" -e _main
+    else
+        ld -o "$exe" "$@"
+    fi
+}
+
+# use_dfvm_as DIR
+# For ALANG_LINK=dfvm: sets DFVM_AS, the DFVM assembler.  Without one given
+# in the environment it is built from selfhost/dfvm_as.al into DIR, by
+# $COMPILER alone (--exec).
+use_dfvm_as() {
+    [ "${ALANG_LINK:-}" = "dfvm" ] || return 0
+    [ -n "${DFVM_AS:-}" ] && return 0
+    DFVM_AS="$1/dfvm-as"
+    "$COMPILER" "$ROOT/selfhost/dfvm_as.al" "$DFVM_AS" --exec > "$1/dfvm-as.log" 2>&1 \
+        && [ -x "$DFVM_AS" ]
+}
+
 # build_exe SRC EXE LOG
 # Compile SRC to the executable EXE with $COMPILER; compiler output goes to
 # LOG.  Returns 1 if compilation failed and 2 if linking failed.
 #
 # By default the compiler writes the executable itself (--exec).  Set
 # ALANG_LINK=ld to use the older path instead, a Mach-O object linked by
-# Apple's ld, which exercises the object writer.
+# Apple's ld, which exercises the object writer.  Set ALANG_LINK=dfvm for
+# the path through the DFVM: the compiler writes DFVM assembly
+# (--emit-dfvm-asm), the DFVM assembler $DFVM_AS turns it into an object
+# file, and the system linker makes the executable.
 build_exe() {
     local src="$1" exe="$2" log="$3"
     rm -f "$exe"
-    if [ "${ALANG_LINK:-}" = "ld" ]; then
+    if [ "${ALANG_LINK:-}" = "dfvm" ]; then
+        local target=""
+        if [ "$(uname -s)" != "Darwin" ]; then
+            target="--target=linux --x86-64"
+        fi
+        rm -f "$exe.dfasm" "$exe.o"
+        "$COMPILER" "$src" "$exe.dfasm" --emit-dfvm-asm $target > "$log" 2>&1 || return 1
+        [ -s "$exe.dfasm" ] || return 1
+        "$DFVM_AS" "$exe.dfasm" "$exe.o" --object >> "$log" 2>&1 || return 1
+        link_object "$exe" "$exe.o" >> "$log" 2>&1 || return 2
+    elif [ "${ALANG_LINK:-}" = "ld" ]; then
         "$COMPILER" "$src" "$exe.o" --aarch64 --mach-o > "$log" 2>&1 || return 1
         [ -f "$exe.o" ] || return 1
         ld -arch arm64 -platform_version macos 14.0 14.0 -o "$exe" "$exe.o" \

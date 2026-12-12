@@ -182,6 +182,7 @@ fn rt_chan_recv(c: i64) (r: i64)
 //   +8   the value handed over by the last yield, or the result
 //   +16  1 when the coroutine has finished
 //   +24  the function of the coroutine
+//   +32  the port of its last __yield_to
 //
 // The stack grows down from the end of the memory.  Two builtins that
 // exist in machine code only do what alang cannot say:
@@ -234,6 +235,26 @@ fn rt_coro_resume(c: i64) (r: i64)
 fn rt_coro_done(c: i64) (r: i64)
 {
     mut r = __mem_load(c + 16)
+}
+
+// Yield v on the port given: like yield, and the resumer can ask for the
+// port with coro_port.  Outside of a coroutine nothing happens.
+fn rt_yield_to(port: i64, v: i64) (r: i64)
+{
+    let me: i64 = 0
+    mut me = __coro_self()
+    if me != 0 {
+        __mem_store(me + 32, port)
+        __mem_store(me + 8, v)
+        __coro_switch(me)
+    }
+    mut r = v
+}
+
+// The port of the last __yield_to of the coroutine c.
+fn rt_coro_port(c: i64) (r: i64)
+{
+    mut r = __mem_load(c + 32)
 }
 
 // The scheduler: a list of up to 64 coroutines, which sched_run resumes

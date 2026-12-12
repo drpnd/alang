@@ -12,14 +12,19 @@ FAILED_LIST=""
 
 . "$ROOT/selfhost/tests/common.sh"
 
-# Build L1 if it is missing or out of date
-if ! ensure_l1 /tmp/parser_test; then
+# Build L1 if it is missing or out of date (ALANG_COMPILER names another
+# compiler to test).  ALANG_LINK=dfvm builds the examples through the DFVM
+# (see common.sh).
+if ! use_compiler; then
     echo "FAIL: could not build L1 with the bootstrap compiler"
     exit 1
 fi
 cd "$ROOT"
 
-COMPILER=/tmp/parser_test
+if ! use_dfvm_as "$TMPDIR"; then
+    echo "FAIL: could not build the DFVM assembler (selfhost/dfvm_as.al)"
+    exit 1
+fi
 
 echo "============================================"
 echo "  alang Example Program Test Suite"

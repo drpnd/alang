@@ -2811,6 +2811,8 @@ let g_dfvm_names_left: i64 = 0
 let g_dfvm_last: i64 = 0
 let g_dfvm_last_off: i64 = 0
 let g_dfvm_last_name: i64 = 0
+// 1 while the function being emitted is a coroutine (see dfvm_await).
+let g_dfvm_in_coro: i64 = 0
 let g_str_const: i64 = 0
 let g_str_const_count: i64 = 0
 let g_adr_patch_pos: i64 = 0
@@ -12599,6 +12601,9 @@ fn dfvm_builtin_name(bid: i64) (r: i64)
     if bid == 31 { mut r = "alloc" }
     if bid == 32 { mut r = "coro_self" }
     if bid == 33 { mut r = "coro_switch" }
+    if bid == 34 { mut r = "yield_to" }
+    if bid == 35 { mut r = "coro_port" }
+    if bid == 36 { mut r = "alloca" }
 }
 
 // Start an instruction line: four spaces and the name.
@@ -13166,7 +13171,11 @@ fn dfvm_expr(nd: i64) (r: i64)
                                             if k == 7 {
                                                 mut r = dfvm_field_load(snd)
                                             } else {
-                                                mut r = dfvm_ins(4)
+                                                if k == 25 {
+                                                    mut r = dfvm_await(a)
+                                                } else {
+                                                    mut r = dfvm_ins(4)
+                                                }
                                             }
                                         }
                                     }
@@ -13177,6 +13186,43 @@ fn dfvm_expr(nd: i64) (r: i64)
                 }
             }
         }
+    }
+    mut r = 0
+}
+
+// await E, as in the direct code generator (gen_expr_await).  Outside
+// of a coroutine it resumes the coroutine E once and is the value that
+// one yields.  In a coroutine it resumes E again and again, and yields
+// every value E yields to its own resumer, until E has finished; its
+// value is then the result of E.  Two hidden locals keep the coroutine
+// and the last value.
+fn dfvm_await(e: i64) (r: i64)
+{
+    let w: i64 = 0
+    let v: i64 = 0
+    let top: i64 = 0
+    let out: i64 = 0
+    let in_coro: i64 = 0
+    mut in_coro = g_dfvm_in_coro
+    mut r = dfvm_expr(e)
+    if in_coro == 0 {
+        mut r = dfvm_ins_builtin(15, 1)
+    } else {
+        mut w = dfvm_temp("__dfvm_w")
+        mut v = dfvm_temp("__dfvm_v")
+        mut r = dfvm_ins_slot(65, w, "__dfvm_w")
+        mut top = dfvm_loop_head()
+        mut r = dfvm_ins_slot(64, w, "__dfvm_w")
+        mut r = dfvm_ins_builtin(15, 1)
+        mut r = dfvm_ins_slot(65, v, "__dfvm_v")
+        mut r = dfvm_ins_slot(64, w, "__dfvm_w")
+        mut r = dfvm_ins_builtin(16, 1)
+        mut out = dfvm_br_fwd(81)
+        mut r = dfvm_ins_slot(64, v, "__dfvm_v")
+        mut r = dfvm_ins(144)
+        mut r = dfvm_br_back(80, top)
+        mut r = dfvm_br_here(out)
+        mut r = dfvm_ins_slot(64, v, "__dfvm_v")
     }
     mut r = 0
 }
@@ -13302,12 +13348,14 @@ fn dfvm_builtin_bid(sname: i64) (r: i64)
             if __byte_load(sname, 7) == 114 { mut r = 15 }
             if __byte_load(sname, 7) == 100 { mut r = 16 }
             // __coro_self() and __coro_switch(c): what the runtime of DFVM
-            // machine code (dfvm_rt.al) builds coroutines from
+            // machine code (dfvm_rt.al) builds coroutines from.
+            // __coro_port(c): the port of the last __yield_to of c.
             if __byte_load(sname, 3) == 111 {
                 if __byte_load(sname, 7) == 115 {
                     if __byte_load(sname, 8) == 101 { mut r = 32 }
                     if __byte_load(sname, 8) == 119 { mut r = 33 }
                 }
+                if __byte_load(sname, 7) == 112 { mut r = 35 }
             }
         }
     }
@@ -13327,6 +13375,16 @@ fn dfvm_builtin_bid(sname: i64) (r: i64)
             if __byte_load(sname, 6) == 108 { mut r = 28 }
             if __byte_load(sname, 6) == 101 { mut r = 29 }
             if __byte_load(sname, 6) == 97 { mut r = 30 }
+        }
+    }
+    // __yield_to(port, v): yield v and note the port (machine code only)
+    if b2 == 121 {
+        if __byte_load(sname, 7) == 95 { mut r = 34 }
+    }
+    // __alloca(n): memory in the frame of the function (machine code only)
+    if b2 == 97 {
+        if __byte_load(sname, 3) == 108 {
+            if __byte_load(sname, 6) == 99 { mut r = 36 }
         }
     }
     // __malloc(n): memory from the kernel (machine code only)
@@ -13501,6 +13559,130 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
     }
 }
 
+// The number of a system call on the target: macOS, Linux aarch64, Linux
+// x86-64 or FreeBSD.
+fn dfvm_sc(mac: i64, linux_a64: i64, linux_x86: i64, freebsd: i64) (r: i64)
+{
+    mut r = mac
+    if g_target_os == 1 {
+        if g_target_isa == 1 {
+            mut r = linux_x86
+        } else {
+            mut r = linux_a64
+        }
+    }
+    if g_target_os == 2 {
+        mut r = freebsd
+    }
+}
+
+// One of the builtins that are a system call: the number of the call,
+// the arguments, "extra" more arguments that are 0, and the syscall
+// instruction.
+fn dfvm_sys(nr: i64, first_arg: i64, extra: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let sfa: i64 = 0
+    let sx: i64 = 0
+    mut sfa = first_arg
+    mut sx = extra
+    mut r = dfvm_ins_i64(nr)
+    mut n = dfvm_eval_args(sfa)
+    mut i = 0
+    while i < sx {
+        mut r = dfvm_ins_i64(0)
+        mut i = i + 1
+    }
+    mut r = dfvm_ins_syscall(n + sx)
+    mut r = 0
+}
+
+// The socket builtins, __poll and __fcntl_nonblock are system calls, with
+// the numbers the direct code generator uses (gen_socket_builtin,
+// gen_poll_builtin, gen_fcntl_nonblock_builtin).  __socket_close is the
+// close call.  Returns 1 when name is one of them, after writing the
+// instructions; like __syscall they need machine code.
+fn dfvm_sys_call(name: i64, first_arg: i64) (r: i64)
+{
+    let b9: i64 = 0
+    let b10: i64 = 0
+    let done: i64 = 0
+    let t: i64 = 0
+    let sc: i64 = 0
+    let nb: i64 = 0
+    let sname: i64 = 0
+    let sfa: i64 = 0
+    mut sname = name
+    mut sfa = first_arg
+    mut done = 0
+    if __byte_load(sname, 0) == 95 {
+        if __byte_load(sname, 2) == 115 {
+            if __byte_load(sname, 3) == 111 {
+                if __byte_load(sname, 8) == 95 {
+                    mut b9 = __byte_load(sname, 9)
+                    mut b10 = __byte_load(sname, 10)
+                    mut done = 1
+                    if b9 == 98 { mut r = dfvm_sys(dfvm_sc(104, 200, 49, 104), sfa, 0) } else {
+                    if b9 == 108 { mut r = dfvm_sys(dfvm_sc(106, 201, 50, 106), sfa, 0) } else {
+                    if b9 == 97 { mut r = dfvm_sys(dfvm_sc(30, 202, 43, 30), sfa, 2) } else {
+                    if b9 == 114 { mut r = dfvm_sys(dfvm_sc(29, 207, 45, 29), sfa, 2) } else {
+                    if b9 == 103 { mut r = dfvm_sys(dfvm_sc(118, 209, 55, 118), sfa, 0) } else {
+                    if b9 == 99 {
+                        if b10 == 114 { mut r = dfvm_sys(dfvm_sc(97, 198, 41, 97), sfa, 0) } else {
+                        if b10 == 108 { mut r = dfvm_sys(dfvm_sc(6, 57, 3, 6), sfa, 0) } else {
+                            mut r = dfvm_sys(dfvm_sc(98, 203, 42, 98), sfa, 0)
+                        } }
+                    } else {
+                    if b9 == 115 {
+                        if __byte_load(sname, 11) == 110 {
+                            mut r = dfvm_sys(dfvm_sc(133, 206, 44, 133), sfa, 2)
+                        } else {
+                            mut r = dfvm_sys(dfvm_sc(105, 208, 54, 105), sfa, 0)
+                        }
+                    } else {
+                        mut done = 0
+                    } } } } } } }
+                }
+            }
+        }
+        if __byte_load(sname, 2) == 112 {
+            if __byte_load(sname, 3) == 111 {
+                if __byte_load(sname, 4) == 108 {
+                    // __poll(fds, count, timeout)
+                    mut r = dfvm_sys(dfvm_sc(230, 73, 7, 209), sfa, 0)
+                    mut done = 1
+                }
+            }
+        }
+        if __byte_load(sname, 2) == 102 {
+            if __byte_load(sname, 3) == 99 {
+                // __fcntl_nonblock(fd): fcntl(fd, F_SETFL,
+                // fcntl(fd, F_GETFL) | O_NONBLOCK).  O_NONBLOCK is 4 on
+                // macOS and FreeBSD and 2048 on Linux (the direct code
+                // generator sets 128 on macOS, which is O_SYNC there).
+                mut sc = dfvm_sc(92, 25, 72, 92)
+                mut nb = dfvm_sc(4, 2048, 2048, 4)
+                mut t = dfvm_temp("__dfvm_fd")
+                mut r = dfvm_eval_args(sfa)
+                mut r = dfvm_ins_slot(65, t, "__dfvm_fd")
+                mut r = dfvm_ins_i64(sc)
+                mut r = dfvm_ins_slot(64, t, "__dfvm_fd")
+                mut r = dfvm_ins_i64(4)
+                mut r = dfvm_ins_i64(sc)
+                mut r = dfvm_ins_slot(64, t, "__dfvm_fd")
+                mut r = dfvm_ins_i64(3)
+                mut r = dfvm_ins_syscall(2)
+                mut r = dfvm_ins_i64(nb)
+                mut r = dfvm_ins(49)
+                mut r = dfvm_ins_syscall(3)
+                mut done = 1
+            }
+        }
+    }
+    mut r = done
+}
+
 // A call.  The value of the call is left on the stack, except for a store
 // in a call statement (see g_dfvm_discard and g_dfvm_left).
 fn dfvm_call(name: i64, first_arg: i64) (r: i64)
@@ -13520,7 +13702,9 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
         mut g_dfvm_left = 1
     } else {
         if dfvm_mem_call(sname, sfa, want) == 0 {
-            mut r = dfvm_call_other(sname, sfa)
+            if dfvm_sys_call(sname, sfa) == 0 {
+                mut r = dfvm_call_other(sname, sfa)
+            }
             mut g_dfvm_left = 1
         }
     }
@@ -14508,10 +14692,16 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut saved_last_name = g_dfvm_last_name
     mut saved_loop = g_dfvm_loop
     let saved_match: i64 = 0
+    let saved_coro: i64 = 0
     mut saved_match = g_dfvm_match_depth
+    mut saved_coro = g_dfvm_in_coro
     mut g_dfvm_match_depth = 0
     mut g_dfvm_last = 0
     mut g_dfvm_loop = 0
+    mut g_dfvm_in_coro = 0
+    if ast_field(snd, g_ast_kind) == 24 {
+        mut g_dfvm_in_coro = 1
+    }
     if rets > 0 {
         if body > 0 {
             mut res_name = extract_name(rets)
@@ -14538,6 +14728,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut g_dfvm_last_name = saved_last_name
     mut g_dfvm_loop = saved_loop
     mut g_dfvm_match_depth = saved_match
+    mut g_dfvm_in_coro = saved_coro
     mut r = dfvm_retval(rets)
     let fkind: i64 = 0
     mut fkind = ast_field(snd, g_ast_kind)

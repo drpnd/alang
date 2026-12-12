@@ -284,6 +284,9 @@ return). A builtin may also be given by its number.
 | | | | | 31 | `alloc` |
 | | | | | 32 | `coro_self` |
 | | | | | 33 | `coro_switch` |
+| | | | | 34 | `yield_to` |
+| | | | | 35 | `coro_port` |
+| | | | | 36 | `alloca` |
 
 `alloc` takes a number of bytes and returns the address of that much new
 memory, filled with zeros, which the program gets from the kernel (one
@@ -306,6 +309,22 @@ machine code"): `coro_self` gives the coroutine that is running, 0
 outside of every coroutine, and `coro_switch` takes a coroutine and
 continues its other side. In alang they are `__coro_self()` and
 `__coro_switch(c)`.
+
+`yield_to`, `coro_port` and `alloca` work in machine code only as well.
+`yield_to` takes a port number and a value and yields the value like
+`yield`, after it has noted the port in the running coroutine;
+`coro_port` takes a coroutine and gives the port of its last `yield_to`,
+0 before the first one. This is how a coroutine with several outputs
+tells its resumer which output a value belongs to. In alang they are
+`__yield_to(port, v)` and `__coro_port(c)`.
+
+`alloca` takes a number of bytes and gives the address of that much
+memory on the stack of the running function, at an address that 16
+divides. The memory is not set to zero and is gone when the function
+returns. Values that lie on the stack when `alloca` runs end up above
+the new memory and are lost for the instructions after it, so a program
+calls it with nothing else on the stack: `mut p = __alloca(n)` in alang,
+as with the direct code generator.
 
 ## Errors
 
@@ -437,6 +456,8 @@ alang, in `selfhost/dfvm_rt.al`:
 | `sched_run` | `@rt.sched_run` | Resumes the coroutines of the scheduler in turn until all have finished. |
 | `chan_send_b` | `@rt.chan_send_b` | As `chan_send`; in a coroutine a full channel makes the coroutine yield 0 and try again when it is resumed. |
 | `chan_recv_b` | `@rt.chan_recv_b` | As `chan_recv`; in a coroutine an empty channel makes the coroutine yield 0 and try again when it is resumed. |
+| `yield_to` | `@rt.yield_to` | Notes the port in the running coroutine and yields the value; outside of a coroutine nothing happens. |
+| `coro_port` | `@rt.coro_port` | The port of the coroutine's last `yield_to`. |
 
 A channel is a ring of 8-byte values in memory from `alloc`: the
 capacity, the place of the next value to write, the place of the next
@@ -470,8 +491,8 @@ A coroutine runs on a stack of its own, in 128 KiB of memory from
 memory describe it: at +0 the stack pointer of the side that is not
 running (of the coroutine while it waits, of its resumer while it runs),
 at +8 the value handed over by the last `yield` or the result, at +16 a 1
-when the coroutine has finished, at +24 its function. The stack grows
-down from the end of the memory.
+when the coroutine has finished, at +24 its function, at +32 the port of
+its last `yield_to`. The stack grows down from the end of the memory.
 
 One register holds the coroutine that is running, `x20` on aarch64 and
 `r12` on x86-64. The entry point sets it to 0, so that a program can tell
@@ -574,14 +595,38 @@ compiles `program.al` with a compiler that exists only in memory.
 `--emit-dfvm-asm` and `--dfvm` cover the same part of the language:
 integers, strings, globals, `let` and `mut`, arithmetic, comparisons and
 bit operations, `if`, `while`, `for`, `break` and `continue`, function
-calls, closures called with `__call_fn`, coroutines with `yield`, the
-scheduler, channels, the string builtins, and the memory and system builtins (`__mem_load`,
-`__mem_store`, `__byte_load`, `__byte_store`, `__syscall`, `__malloc` as
-the builtin `alloc`, `__print_str` and `__print_str_ln` as `print_str` and
-`println_str`), array elements, struct fields, enums and `match`. That
-is more than the compiler's own source and the assembler's source use.
-Not covered yet: `await`. The compiler writes no DFVM file after any
-error.
+calls, closures called with `__call_fn`, coroutines with `yield` and
+`await`, the scheduler, channels, the string builtins, and the memory and
+system builtins (`__mem_load`, `__mem_store`, `__byte_load`,
+`__byte_store`, `__syscall`, `__malloc` as the builtin `alloc`,
+`__alloca` as `alloca`, `__print_str` and `__print_str_ln` as `print_str`
+and `println_str`), the socket builtins, array elements, struct fields,
+enums and `match`. That is more than the compiler's own source and the
+assembler's source use. Not covered yet: floats in machine code, `route`
+declarations and graph pipelines. The compiler writes no DFVM file after
+any error.
+
+`await c` outside of a coroutine is `coro_resume`. In a coroutine it is a
+loop, as in the direct code generator: it resumes `c`, and as long as `c`
+has not finished it yields the value it got to its own resumer and
+resumes `c` again; the value of the `await` is the result of `c`. The
+loop keeps the coroutine and the value in two hidden locals (`__dfvm_w`,
+`__dfvm_v`).
+
+The socket builtins, `__poll` and `__fcntl_nonblock` are system calls,
+and the compiler writes each one as the number of the call for its
+target, the arguments and `syscall`: `__socket_create` (socket),
+`__socket_bind`, `__socket_listen`, `__socket_accept`,
+`__socket_connect`, `__socket_send` (sendto), `__socket_recv` (recvfrom),
+`__socket_setsockopt`, `__socket_getsockopt`, `__socket_close` (close)
+and `__poll`. `__fcntl_nonblock(fd)` is two calls of `fcntl`, one that
+reads the flags of the file and one that sets them with `O_NONBLOCK`
+added (4 on macOS and FreeBSD, 2048 on Linux). A program that uses them
+is therefore written for one system: compile it with the `--target` and
+processor options of the machine that runs it. Like `__syscall` they
+need machine code. On aarch64 Linux the number written for `__poll` is
+that of the direct code generator, 73, which is `ppoll` there and takes
+its timeout differently; that target has no runtime in the compiler yet.
 
 An enum value is the address of 16 new bytes from `alloc`: the number of
 the variant and, at offset 8, the argument of a variant that has one.

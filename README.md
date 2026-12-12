@@ -221,11 +221,11 @@ there too:
 | Suite | Count | Status |
 |-------|-------|--------|
 | Unit tests | 120/120 | ✅ |
-| DFVM tests | 158/158 | ✅ |
+| DFVM tests | 162/162 | ✅ |
 | Example tests | 59/59 | ✅ |
 | IR tests | 22/22 | ✅ |
 | QEMU tests | 58/58 | ✅ |
-| **Total** | **417/417** | ✅ |
+| **Total** | **421/421** | ✅ |
 
 ## License
 

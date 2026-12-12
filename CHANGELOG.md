@@ -35,6 +35,8 @@ All notable changes to alang are documented here. The format is based on
 - DFVM output of the self-hosting compiler: enum values and `match`
 - DFVM assembler: coroutines in machine code (object files and `--run`): `yield`, `coro_ret`, `coro_create`, `coro_resume`, `coro_done`, the scheduler (`sched_create`, `sched_spawn`, `sched_run`) and the channel builtins that wait (`chan_send_b`, `chan_recv_b`). A coroutine runs on a stack of its own; the switch between two stacks is machine code of the assembler and the rest is written in alang (`selfhost/dfvm_rt.al`), with the two new builtins 32 `coro_self` and 33 `coro_switch` (machine code only, `__coro_self()` and `__coro_switch(c)` in alang)
 - DFVM assembly: `push_fn_name @NAME`, a function named as a value. It is the name as a string in bytecode and the address of the function in machine code; the compiler writes it for the function of `__coro_create`
+- DFVM output of the self-hosting compiler: `await`; `__yield_to` and `__coro_port` (builtins 34 `yield_to` and 35 `coro_port`, written in alang); `__alloca` (builtin 36 `alloca`); the socket builtins, `__poll` and `__fcntl_nonblock` as system calls with the numbers of the target. The three builtins work in machine code only
+- Test scripts: `ALANG_LINK=dfvm` makes `run_tests.sh` and `run_examples.sh` build their programs through DFVM assembly, the DFVM assembler and the linker; `ALANG_COMPILER` names the compiler to test in all test scripts
 
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)
