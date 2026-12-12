@@ -264,6 +264,12 @@ dfvm_test "dfvm_string_many" \
     "${many_src}fn main() (r: i64) { puts(\"al\"); f1(); f2(); f3(); f4(); f5(); f6(); f7(); f8(); f9(); f10(); f11(); puts(\"ang\"); mut r = 0 }" \
     "alang"
 
+# && and || had no bytecode: both operands stayed on the stack and the
+# result was the right one.
+dfvm_test "dfvm_logical_and_or" \
+    'fn main() (r: i64) { let z: i64 = 0; let five: i64 = 5; println(five < 3 && z == 0); println(five > 3 && z == 0); println(five < 3 || z == 0); println(five < 3 || z == 1); println(!(five < 3 && z == 0)); if five > 3 && z == 0 { println(7) }; if five < 3 || z == 1 { println(8) }; let n: i64 = 0; while n < 3 && five > 3 { mut n = n + 1 }; println(n); mut r = 0 }' \
+    "0110173"
+
 # Unary !: the logical not of a bool and the bitwise not of an integer, as
 # in native code.
 dfvm_test "dfvm_unary_not" \
