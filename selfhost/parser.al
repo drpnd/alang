@@ -6530,14 +6530,18 @@ fn gen_fprint_builtin(arg_count: i64) (r: i64)
 // Layout: +0=cap, +8=head, +16=tail, +24=count, +32=data[cap]
 fn gen_chan_create_builtin(arg_count: i64) (r: i64)
 {
-    // Pop capacity into X0, save to X19 (callee-saved)
+    // Pop capacity into X0, save to X20 (callee-saved)
     mut r = gen_pop_x0()
     mut r = gen_mov(20, 0)
-    // mmap(0, 4096, PROT_RW, MAP_PRIVATE|MAP_ANON, -1, 0)
-    // Allocate a full page — enough for any reasonable channel
+    // mmap(0, 32 + capacity * 8, PROT_RW, MAP_PRIVATE|MAP_ANON, -1, 0)
+    // 32-byte header (capacity, head, tail, count) followed by one 8-byte
+    // slot per element.  The kernel rounds the length up to whole pages.
+    // (A fixed 4096-byte mapping overflowed above 508 slots.)
     if g_target_isa == 1 {
+        mut r = x86_mov_reg(6, x86_reg(20))
+        mut r = x86_shl_imm(6, 3)
+        mut r = x86_add_imm(6, 32)
         mut r = x86_mov_imm(7, 0)
-        mut r = x86_mov_imm(6, 4096)
         mut r = x86_mov_imm(2, 3)
         mut r = x86_mov_imm(10, T_MAP_FLAGS)
         mut r = x86_mov_imm(8, 0 - 1)
@@ -6545,8 +6549,11 @@ fn gen_chan_create_builtin(arg_count: i64) (r: i64)
         mut r = x86_mov_imm(0, TSC_MMAP)
         mut r = x86_syscall()
     } else {
+        mut r = gen_add(1, 0, 0)
+        mut r = gen_add(1, 1, 1)
+        mut r = gen_add(1, 1, 1)
+        mut r = gen_add_imm(1, 1, 32)
         mut r = gen_movz(0, 0)
-        mut r = gen_movz(1, 4096)
         mut r = gen_movz(2, 3)
         mut r = gen_movz(3, T_MAP_FLAGS)
         mut r = emit32(0x92800004)
@@ -6555,7 +6562,8 @@ fn gen_chan_create_builtin(arg_count: i64) (r: i64)
             mut r = gen_movz(16, TSC_MMAP)
             mut r = emit32(0xD4001001)
         } else {
-            mut r = gen_mov(8, 16)
+            // Linux and FreeBSD take the syscall number in X8
+            mut r = gen_movz(8, TSC_MMAP)
             mut r = emit32(0xD4000001)
         }
     }
@@ -6695,7 +6703,8 @@ fn gen_sched_create_builtin() (r: i64)
             mut r = gen_movz(16, TSC_MMAP)
             mut r = emit32(0xD4001001)
         } else {
-            mut r = gen_mov(8, 16)
+            // Linux and FreeBSD take the syscall number in X8
+            mut r = gen_movz(8, TSC_MMAP)
             mut r = emit32(0xD4000001)
         }
     }
