@@ -13037,7 +13037,7 @@ fn write_dfvm(path: i64) (r: i64)
     } else {
         mut code = __mem_load(g_dfvm)
         mut pos = __mem_load(g_dfvm + 8)
-        mut buf = __alloca(64)
+        mut buf = malloc(64)
         let str_off: i64 = 0
         mut str_off = 32 + pos
         let hbuf: i64 = 0
@@ -13114,33 +13114,6 @@ fn dfvm_read_file(path: i64) (r: i64)
         fclose(fp)
         mut r = buf
     }
-}
-
-fn dfvm_ru16(buf: i64, off: i64) (r: i64)
-{
-    mut r = __byte_load(buf, off) | (__byte_load(buf, off + 1) << 8)
-}
-
-fn dfvm_ru32(buf: i64, off: i64) (r: i64)
-{
-    mut r = __byte_load(buf, off)
-    mut r = r | (__byte_load(buf, off + 1) << 8)
-    mut r = r | (__byte_load(buf, off + 2) << 16)
-    mut r = r | (__byte_load(buf, off + 3) << 24)
-}
-
-fn dfvm_ri64(buf: i64, off: i64) (r: i64)
-{
-    let v: i64 = 0
-    mut v = __byte_load(buf, off)
-    mut v = v | (__byte_load(buf, off + 1) << 8)
-    mut v = v | (__byte_load(buf, off + 2) << 16)
-    mut v = v | (__byte_load(buf, off + 3) << 24)
-    mut v = v | (__byte_load(buf, off + 4) << 32)
-    mut v = v | (__byte_load(buf, off + 5) << 40)
-    mut v = v | (__byte_load(buf, off + 6) << 48)
-    mut v = v | (__byte_load(buf, off + 7) << 56)
-    mut r = v
 }
 
 // Helper: print integer to stdout
@@ -14527,7 +14500,7 @@ fn dfvm_run_init(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
         mut new_buf = malloc(1048576)
         mut si = 0
         while si < str_size {
-            __byte_store(new_buf, si, __byte_load(bc + str_off + si))
+            __byte_store(new_buf, si, __byte_load(bc + str_off, si))
             mut si = si + 1
         }
         __mem_store(g_dfvm + 72, new_buf)
