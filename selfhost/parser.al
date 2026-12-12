@@ -4036,6 +4036,10 @@ fn var_store(h: i64, offset: i64) (r: i64)
 {
     __mem_store(g_var_name + g_var_count * 8, h)
     __mem_store(g_var_off + g_var_count * 8, offset)
+    // Not a float until var_type_add says so.  The entry is reused from
+    // function to function, and a result variable, a loop variable or a
+    // match binding never gets a var_type_add of its own.
+    __mem_store(g_var_type + g_var_count * 8, 0)
     mut g_var_count = g_var_count + 1
     mut r = 0
 }

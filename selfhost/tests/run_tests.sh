@@ -445,6 +445,12 @@ compile_and_run "float_operators" \
     'fn main() (r: i32) { let x: f64 = 42.75 let y: f64 = 1.5 let d: f64 = 0.0 mut d = x - y println(__f2i(d)) mut d = x / y println(__f2i(d)) mut d = x + y println(__f2i(d)) mut d = x * y println(__f2i(d)) mut r = 0 }' \
     "41284464"
 
+compile_and_run "float_mark_not_inherited" \
+    'fn first(a: f64, b: f64) (r: i64) { mut r = __f2i(a + b) }
+fn second(p: i64) (r: i64) { mut r = 40 mut r = r * p }
+fn main() (r: i32) { println(first(1.5, 2.5)) println(second(2)) mut r = 0 }' \
+    "480"
+
 compile_and_run "float_i2f_f2i" \
     'fn main() (r: i32) { let x = __i2f(42) let y = __fadd(x, __i2f(8)) let i = __f2i(y) println(i) mut r = 0 }' \
     "50"
