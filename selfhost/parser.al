@@ -1111,29 +1111,30 @@ fn parse_add() (r: i64)
     mut r = nd
 }
 
-// & | ^ >> <<
-fn bit_op() (r: i64)
+// The levels from here up to parse_logic_and follow SYNTAX.md and the C
+// bootstrap: shifts bind tighter than the comparisons, and & ^ | come
+// after == and !=, each on a level of its own.
+
+// << >>
+fn shift_op() (r: i64)
 {
     mut r = 0
-    if is_op(38) == 1 { mut r = 38 }
-    if is_op(124) == 1 { mut r = 124 }
-    if is_op(94) == 1 { mut r = 94 }
     if is_op(15854) == 1 { mut r = 15854 }
     if is_op(15420) == 1 { mut r = 15420 }
 }
 
-fn parse_bit() (r: i64)
+fn parse_shift() (r: i64)
 {
     let nd: i64 = 0
     let rhs: i64 = 0
     let op: i64 = 0
     mut nd = parse_add()
-    mut op = bit_op()
+    mut op = shift_op()
     while op != 0 {
         mut r = advance()
         mut rhs = parse_add()
         mut nd = emit_binop(op, nd, rhs)
-        mut op = bit_op()
+        mut op = shift_op()
     }
     mut r = nd
 }
@@ -1153,11 +1154,11 @@ fn parse_cmp() (r: i64)
     let nd: i64 = 0
     let rhs: i64 = 0
     let op: i64 = 0
-    mut nd = parse_bit()
+    mut nd = parse_shift()
     mut op = cmp_op()
     while op != 0 {
         mut r = advance()
-        mut rhs = parse_bit()
+        mut rhs = parse_shift()
         mut nd = emit_binop(op, nd, rhs)
         mut op = cmp_op()
     }
@@ -1188,14 +1189,56 @@ fn parse_eq_ne() (r: i64)
     mut r = nd
 }
 
-fn parse_logic_and() (r: i64)
+// &
+fn parse_bit_and() (r: i64)
 {
     let nd: i64 = 0
     let rhs: i64 = 0
     mut nd = parse_eq_ne()
-    while is_op(9798) == 1 {
+    while is_op(38) == 1 {
         mut r = advance()
         mut rhs = parse_eq_ne()
+        mut nd = emit_binop(38, nd, rhs)
+    }
+    mut r = nd
+}
+
+// ^
+fn parse_bit_xor() (r: i64)
+{
+    let nd: i64 = 0
+    let rhs: i64 = 0
+    mut nd = parse_bit_and()
+    while is_op(94) == 1 {
+        mut r = advance()
+        mut rhs = parse_bit_and()
+        mut nd = emit_binop(94, nd, rhs)
+    }
+    mut r = nd
+}
+
+// |
+fn parse_bit_or() (r: i64)
+{
+    let nd: i64 = 0
+    let rhs: i64 = 0
+    mut nd = parse_bit_xor()
+    while is_op(124) == 1 {
+        mut r = advance()
+        mut rhs = parse_bit_xor()
+        mut nd = emit_binop(124, nd, rhs)
+    }
+    mut r = nd
+}
+
+fn parse_logic_and() (r: i64)
+{
+    let nd: i64 = 0
+    let rhs: i64 = 0
+    mut nd = parse_bit_or()
+    while is_op(9798) == 1 {
+        mut r = advance()
+        mut rhs = parse_bit_or()
         mut nd = emit_binop(9798, nd, rhs)
     }
     mut r = nd

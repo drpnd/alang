@@ -722,6 +722,13 @@ compile_and_run "signed_div_negative_and_large" \
     'fn main() (r: i64) { let a: i64 = 0 - 73 let b: i64 = 10 println(a / b) println(a % b) let c: i64 = 3000000000 let d: i64 = 7 println(c / d) println(c % d) mut r = 0 }' \
     "-7-34285714284"
 
+# Precedence as in SYNTAX.md and the C bootstrap: shifts above the
+# comparisons, then == and !=, then & ^ | on a level each.  The parser
+# had & | ^ << >> on one level above the comparisons.
+compile_and_run "precedence_bit_shift_compare" \
+    'fn main() (r: i32) { let a: i64 = 50 let b: i64 = 3 println(a & 6 == 2) println(b | 1 << 4) println(a >> 1 < 30) println(a ^ 1 & 3) println(1 | 2 ^ 3 & 4) println(a & 7 != 2) println(a + b << 1) println(b << 2 + 1) println(a - b + 2 & 12) mut r = 0 }' \
+    "01915130106240"
+
 # __alloca: on aarch64 it did not move SP, so two buffers in one function
 # were the same bytes; on x86-64 it moved SP and the function then
 # returned through a wrong stack pointer.
