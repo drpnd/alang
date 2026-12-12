@@ -2776,6 +2776,27 @@ let g_da_labels: i64 = 0
 // pairs (position of the operand, function index).
 let g_dfvm_fix: i64 = 0
 let g_dfvm_fix_count: i64 = 0
+// Size of the bytecode buffer, which grows when it is full.
+let g_dfvm_code_cap: i64 = 0
+// Loops of the function being emitted.  g_dfvm_loop is 0 outside a loop, 1
+// in a while and 2 in a for; g_dfvm_loop_head is the handle of the top of
+// the innermost while.  The branches made by break, and by continue in a
+// for, wait in two stacks of handles until their loop ends.
+let g_dfvm_loop: i64 = 0
+let g_dfvm_loop_head: i64 = 0
+let g_dfvm_brk: i64 = 0
+let g_dfvm_brk_n: i64 = 0
+let g_dfvm_cont: i64 = 0
+let g_dfvm_cont_n: i64 = 0
+// A call statement sets g_dfvm_discard: the value of the call is not used.
+// dfvm_call answers in g_dfvm_left whether it left a value on the stack.
+let g_dfvm_discard: i64 = 0
+let g_dfvm_left: i64 = 0
+// The last statement of the function being emitted when its value becomes
+// the function's result (see dfvm_func_body), and the result's slot and name.
+let g_dfvm_last: i64 = 0
+let g_dfvm_last_off: i64 = 0
+let g_dfvm_last_name: i64 = 0
 let g_str_const: i64 = 0
 let g_str_const_count: i64 = 0
 let g_adr_patch_pos: i64 = 0
@@ -12224,10 +12245,29 @@ fn dfvm_byte(sg: i64, val: i64) (r: i64)
     mut sv = val
     mut code = __mem_load(sg)
     mut pos = __mem_load(sg + 8)
+    if pos >= g_dfvm_code_cap {
+        mut code = dfvm_grow_code(sg, code, pos)
+    }
     __byte_store(code, pos, sv & 255)
     mut r = dfvm_nop()
     __mem_store(sg + 8, pos + 1)
     mut r = 0
+}
+
+// The bytecode buffer is full: move the code into one twice the size.
+fn dfvm_grow_code(sg: i64, code: i64, pos: i64) (r: i64)
+{
+    let nbuf: i64 = 0
+    let i: i64 = 0
+    mut g_dfvm_code_cap = g_dfvm_code_cap * 2
+    mut nbuf = malloc(g_dfvm_code_cap)
+    mut i = 0
+    while i < pos {
+        __byte_store(nbuf, i, __byte_load(code, i))
+        mut i = i + 1
+    }
+    __mem_store(sg, nbuf)
+    mut r = nbuf
 }
 
 fn dfvm_u16(sg: i64, val: i64) (r: i64)
@@ -12322,6 +12362,10 @@ fn dfvm_fn_add(sg: i64, name: i64) (r: i64)
     mut sn = name
     mut fns = __mem_load(sg + 72)
     mut count = __mem_load(sg + 80)
+    if count >= 65536 {
+        mut r = compile_error("too many functions for DFVM output (limit 65536)", 0)
+        mut count = 65535
+    }
     mut nc = count + 1
     __mem_store(fns + count * 16, sn)
     mut sp = dfvm_pos(sg)
@@ -12675,6 +12719,51 @@ fn dfvm_ins_callptr(nargs: i64) (r: i64)
         mut r = da_ch(10)
     } else {
         mut r = dfvm_byte(g_dfvm, 98)
+        mut r = dfvm_byte(g_dfvm, nargs)
+    }
+    mut r = 0
+}
+
+// i64.load, i64.load8_u, i64.store, i64.store8: memory at the address on
+// the stack (a store takes the value on top and the address below it).
+// ty is a type number of doc 15: 0 is i64, 10 is u8.  In the bytecode these
+// are LOAD_PTR (70) and STORE_PTR (71) with the type and an offset that is
+// added to the address; this compiler always writes the offset 0.
+fn dfvm_ins_mem(store: i64, ty: i64) (r: i64)
+{
+    if g_dfvm_text == 1 {
+        if store == 0 {
+            if ty == 0 {
+                mut r = da_ins_start("i64.load")
+            } else {
+                mut r = da_ins_start("i64.load8_u")
+            }
+        } else {
+            if ty == 0 {
+                mut r = da_ins_start("i64.store")
+            } else {
+                mut r = da_ins_start("i64.store8")
+            }
+        }
+        mut r = da_ch(10)
+    } else {
+        mut r = dfvm_byte(g_dfvm, 70 + store)
+        mut r = dfvm_byte(g_dfvm, ty)
+        mut r = dfvm_u32(g_dfvm, 0)
+    }
+    mut r = 0
+}
+
+// syscall NARGS: a system call of the host.  The call number is on the
+// stack below the arguments (bytecode SYSCALL_RAW, 99).
+fn dfvm_ins_syscall(nargs: i64) (r: i64)
+{
+    if g_dfvm_text == 1 {
+        mut r = da_ins_start("syscall ")
+        mut r = da_int(nargs)
+        mut r = da_ch(10)
+    } else {
+        mut r = dfvm_byte(g_dfvm, 99)
         mut r = dfvm_byte(g_dfvm, nargs)
     }
     mut r = 0
@@ -13044,7 +13133,13 @@ fn dfvm_binop(op: i64) (r: i64)
     if op == 124 { mut r = dfvm_ins(49) } else {
     if op == 94 { mut r = dfvm_ins(50) } else {
     if op == 15854 { mut r = dfvm_ins(53) } else {
-    if op == 15420 { mut r = dfvm_ins(52) }
+    if op == 15420 { mut r = dfvm_ins(52) } else {
+    // && and || work on the bits and evaluate both sides, as in the
+    // direct code generator
+    if op == 9798 { mut r = dfvm_ins(48) } else {
+    if op == 31870 { mut r = dfvm_ins(49) }
+    }
+    }
     }
     }
     }
@@ -13179,7 +13274,175 @@ fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
     mut r = 0
 }
 
+// The n-th argument of a call, counted from 0 (0 when there is none).
+fn dfvm_arg(first_arg: i64, n: i64) (r: i64)
+{
+    let cur: i64 = 0
+    let i: i64 = 0
+    let actual: i64 = 0
+    mut r = 0
+    mut cur = first_arg
+    mut i = 0
+    while cur > 0 {
+        mut actual = cur
+        if __mem_load(g_ast_kind + cur * 8) == 20 {
+            mut actual = __mem_load(g_ast_a + cur * 8)
+            mut cur = __mem_load(g_ast_b + cur * 8)
+        } else {
+            mut cur = 0
+        }
+        if i == n {
+            mut r = actual
+            mut cur = 0
+        }
+        mut i = i + 1
+    }
+}
+
+// The number of arguments of a call.
+fn dfvm_arg_count(first_arg: i64) (r: i64)
+{
+    let cur: i64 = 0
+    let n: i64 = 0
+    mut cur = first_arg
+    mut n = 0
+    while cur > 0 {
+        if __mem_load(g_ast_kind + cur * 8) == 20 {
+            mut cur = __mem_load(g_ast_b + cur * 8)
+        } else {
+            mut cur = 0
+        }
+        mut n = n + 1
+    }
+    mut r = n
+}
+
+// The slot of the hidden local that keeps the value of a store.
+fn dfvm_store_temp() (r: i64)
+{
+    let off: i64 = 0
+    mut off = var_lookup("__dfvm_t")
+    if off < 0 {
+        mut off = g_var_count
+        mut r = var_add("__dfvm_t", off)
+        mut r = dfvm_slot_decl("local", "__dfvm_t")
+    }
+    mut r = off
+}
+
+// The end of __mem_store and __byte_store: the address and the value are
+// on the stack.  When the value of the call is used (want == 1) it is the
+// value stored, as in the direct code generator; a hidden local keeps it.
+fn dfvm_store_tail(ty: i64, want: i64) (r: i64)
+{
+    let t: i64 = 0
+    if want == 0 {
+        mut r = dfvm_ins_mem(1, ty)
+        mut g_dfvm_left = 0
+    } else {
+        mut t = dfvm_store_temp()
+        mut r = dfvm_ins_slot(65, t, "__dfvm_t")
+        mut r = dfvm_ins_slot(64, t, "__dfvm_t")
+        mut r = dfvm_ins_mem(1, ty)
+        mut r = dfvm_ins_slot(64, t, "__dfvm_t")
+        mut g_dfvm_left = 1
+    }
+    mut r = 0
+}
+
+// __mem_load, __mem_store, __byte_load, __byte_store and __syscall are
+// DFVM instructions, not builtin calls.  Returns 1 when name is one of
+// them, after writing the instructions.
+fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
+{
+    let kind: i64 = 0
+    let n: i64 = 0
+    let need: i64 = 0
+    mut kind = 0
+    if __byte_load(name, 0) == 95 {
+        if __byte_load(name, 1) == 95 {
+            if my_str_eq(name, "__mem_load") == 1 { mut kind = 1 }
+            if my_str_eq(name, "__mem_store") == 1 { mut kind = 2 }
+            if my_str_eq(name, "__byte_load") == 1 { mut kind = 3 }
+            if my_str_eq(name, "__byte_store") == 1 { mut kind = 4 }
+            if my_str_eq(name, "__syscall") == 1 { mut kind = 5 }
+        }
+    }
+    if kind > 0 {
+        mut n = dfvm_arg_count(first_arg)
+        mut need = n
+        if kind == 1 { mut need = 1 }
+        if kind == 2 { mut need = 2 }
+        if kind == 3 { mut need = 2 }
+        if kind == 4 { mut need = 3 }
+        if kind == 5 {
+            if n < 1 { mut need = 1 }
+            if n > 7 { mut need = 7 }
+        }
+        if n != need {
+            mut r = compile_error("wrong number of arguments", name)
+            mut r = dfvm_ins(4)
+            mut g_dfvm_left = 1
+        } else {
+            if kind == 1 {
+                mut r = dfvm_expr(dfvm_arg(first_arg, 0))
+                mut r = dfvm_ins_mem(0, 0)
+                mut g_dfvm_left = 1
+            }
+            if kind == 2 {
+                mut r = dfvm_expr(dfvm_arg(first_arg, 0))
+                mut r = dfvm_expr(dfvm_arg(first_arg, 1))
+                mut r = dfvm_store_tail(0, want)
+            }
+            if kind == 3 {
+                mut r = dfvm_expr(dfvm_arg(first_arg, 0))
+                mut r = dfvm_expr(dfvm_arg(first_arg, 1))
+                mut r = dfvm_ins(16)
+                mut r = dfvm_ins_mem(0, 10)
+                mut g_dfvm_left = 1
+            }
+            if kind == 4 {
+                mut r = dfvm_expr(dfvm_arg(first_arg, 0))
+                mut r = dfvm_expr(dfvm_arg(first_arg, 1))
+                mut r = dfvm_ins(16)
+                mut r = dfvm_expr(dfvm_arg(first_arg, 2))
+                mut r = dfvm_store_tail(10, want)
+            }
+            if kind == 5 {
+                mut n = dfvm_eval_args(first_arg)
+                mut r = dfvm_ins_syscall(n - 1)
+                mut g_dfvm_left = 1
+            }
+        }
+        mut r = 1
+    } else {
+        mut r = 0
+    }
+}
+
+// A call.  The value of the call is left on the stack, except for a store
+// in a call statement (see g_dfvm_discard and g_dfvm_left).
 fn dfvm_call(name: i64, first_arg: i64) (r: i64)
+{
+    let want: i64 = 0
+    let sname: i64 = 0
+    let sfa: i64 = 0
+    mut sname = name
+    mut sfa = first_arg
+    mut want = 1
+    if g_dfvm_discard == 1 {
+        mut want = 0
+    }
+    mut g_dfvm_discard = 0
+    if dfvm_mem_call(sname, sfa, want) == 0 {
+        mut r = dfvm_call_other(sname, sfa)
+        mut g_dfvm_left = 1
+    }
+    mut r = 0
+}
+
+// A call of a function, a function value or a builtin.
+fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
 {
     let nargs: i64 = 0
     let fnidx: i64 = 0
@@ -13243,17 +13506,246 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
     mut r = 0
 }
 
+// Every branch that waits in a stack of handles above base lands here.
+// Returns base, the new height of the stack.
+fn dfvm_land(stack: i64, n: i64, base: i64) (r: i64)
+{
+    let i: i64 = 0
+    let sb: i64 = 0
+    mut sb = base
+    mut i = n
+    while i > sb {
+        mut i = i - 1
+        mut r = dfvm_br_here(__mem_load(stack + i * 8))
+    }
+    mut r = sb
+}
+
+// break: a branch to the end of the innermost loop.
+fn dfvm_break() (r: i64)
+{
+    let h: i64 = 0
+    if g_dfvm_loop == 0 {
+        mut r = compile_error("break outside of a loop", 0)
+    } else {
+        if g_dfvm_brk_n >= 1024 {
+            mut r = compile_error("more than 1024 break statements pending in nested loops", 0)
+        } else {
+            mut h = dfvm_br_fwd(80)
+            __mem_store(g_dfvm_brk + g_dfvm_brk_n * 8, h)
+            mut g_dfvm_brk_n = g_dfvm_brk_n + 1
+        }
+    }
+    mut r = 0
+}
+
+// continue: back to the condition of a while; in a for, on to the step
+// that adds 1 to the loop variable.
+fn dfvm_continue() (r: i64)
+{
+    let h: i64 = 0
+    if g_dfvm_loop == 0 {
+        mut r = compile_error("continue outside of a loop", 0)
+    } else {
+        if g_dfvm_loop == 1 {
+            mut r = dfvm_br_back(80, g_dfvm_loop_head)
+        } else {
+            if g_dfvm_cont_n >= 1024 {
+                mut r = compile_error("more than 1024 continue statements pending in nested loops", 0)
+            } else {
+                mut h = dfvm_br_fwd(80)
+                __mem_store(g_dfvm_cont + g_dfvm_cont_n * 8, h)
+                mut g_dfvm_cont_n = g_dfvm_cont_n + 1
+            }
+        }
+    }
+    mut r = 0
+}
+
+fn dfvm_while(nd: i64) (r: i64)
+{
+    let snd: i64 = 0
+    let ls: i64 = 0
+    let brp: i64 = 0
+    let saved_loop: i64 = 0
+    let saved_head: i64 = 0
+    let brk_base: i64 = 0
+    mut snd = nd
+    mut saved_loop = g_dfvm_loop
+    mut saved_head = g_dfvm_loop_head
+    mut brk_base = g_dfvm_brk_n
+    mut ls = dfvm_loop_head()
+    mut g_dfvm_loop = 1
+    mut g_dfvm_loop_head = ls
+    mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
+    mut brp = dfvm_br_fwd(82)
+    mut r = dfvm_stmt(__mem_load(g_ast_b + snd * 8))
+    mut r = dfvm_br_back(80, ls)
+    mut r = dfvm_br_here(brp)
+    mut g_dfvm_brk_n = dfvm_land(g_dfvm_brk, g_dfvm_brk_n, brk_base)
+    mut g_dfvm_loop = saved_loop
+    mut g_dfvm_loop_head = saved_head
+    mut r = 0
+}
+
+// for NAME in START..END: NAME counts from START while it is below END.
+// The variable is a local of the function; when a local of that name
+// exists already, the loop uses it.
+fn dfvm_for(nd: i64) (r: i64)
+{
+    let snd: i64 = 0
+    let name: i64 = 0
+    let endv: i64 = 0
+    let off: i64 = 0
+    let ls: i64 = 0
+    let brp: i64 = 0
+    let saved_loop: i64 = 0
+    let brk_base: i64 = 0
+    let cont_base: i64 = 0
+    mut snd = nd
+    mut name = __mem_load(g_ast_val + snd * 8)
+    mut endv = __mem_load(g_ast_b + snd * 8)
+    mut off = var_lookup(name)
+    if off < 0 {
+        mut off = g_var_count
+        mut r = var_add(name, off)
+        mut r = dfvm_slot_decl("local", name)
+    }
+    mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
+    mut r = dfvm_ins_slot(65, off, name)
+    mut saved_loop = g_dfvm_loop
+    mut brk_base = g_dfvm_brk_n
+    mut cont_base = g_dfvm_cont_n
+    mut g_dfvm_loop = 2
+    mut ls = dfvm_loop_head()
+    mut r = dfvm_ins_slot(64, off, name)
+    if endv > 0 {
+        mut r = dfvm_expr(endv)
+    } else {
+        mut r = dfvm_ins_i64(0)
+    }
+    mut r = dfvm_ins(34)
+    mut brp = dfvm_br_fwd(82)
+    mut r = dfvm_stmt(__mem_load(g_ast_c + snd * 8))
+    mut g_dfvm_cont_n = dfvm_land(g_dfvm_cont, g_dfvm_cont_n, cont_base)
+    mut r = dfvm_ins_slot(64, off, name)
+    mut r = dfvm_ins_i64(1)
+    mut r = dfvm_ins(16)
+    mut r = dfvm_ins_slot(65, off, name)
+    mut r = dfvm_br_back(80, ls)
+    mut r = dfvm_br_here(brp)
+    mut g_dfvm_brk_n = dfvm_land(g_dfvm_brk, g_dfvm_brk_n, brk_base)
+    mut g_dfvm_loop = saved_loop
+    mut r = 0
+}
+
+// Store the value on the stack into the variable called name.
+fn dfvm_assign(name: i64) (r: i64)
+{
+    let off: i64 = 0
+    let goff: i64 = 0
+    let sname: i64 = 0
+    mut sname = name
+    mut off = var_lookup(sname)
+    if off >= 0 {
+        mut r = dfvm_ins_slot(65, off, sname)
+    } else {
+        mut goff = glob_lookup(sname)
+        if goff >= 0 {
+            mut r = dfvm_ins_slot(67, goff, sname)
+        } else {
+            // nothing takes the value: drop it, or the stack would grow
+            mut r = dfvm_ins(68)
+            mut r = compile_error("assignment to a variable that DFVM output does not know", sname)
+        }
+    }
+    mut r = 0
+}
+
+// 1 when the value of a statement of kind k, as the last statement of a
+// function, becomes the function's result.  The direct code generator
+// (gen_func_body) has the same list.
+fn dfvm_value_stmt(k: i64) (r: i64)
+{
+    mut r = 1
+    if k == 14 { mut r = 0 }
+    if k == 10 { mut r = 0 }
+    if k == 9 { mut r = 0 }
+    if k == 12 { mut r = 0 }
+    if k == 11 { mut r = 0 }
+    if k == 13 { mut r = 0 }
+    if k == 17 { mut r = 0 }
+    if k == 15 { mut r = 0 }
+    if k == 16 { mut r = 0 }
+}
+
+// The last statement of a function with a result (see dfvm_func_body):
+// its value is stored in the result.  A block, a yield and a nested
+// function leave the value 0.
+fn dfvm_last_stmt(nd: i64, k: i64) (r: i64)
+{
+    let off: i64 = 0
+    let name: i64 = 0
+    let plain: i64 = 0
+    mut off = g_dfvm_last_off
+    mut name = g_dfvm_last_name
+    mut plain = 0
+    if k == 20 { mut plain = 1 }
+    if k == 23 { mut plain = 1 }
+    if k == 19 { mut plain = 1 }
+    if plain == 1 {
+        mut r = dfvm_stmt_plain(nd, k)
+        mut r = dfvm_ins_i64(0)
+    } else {
+        mut r = dfvm_expr(nd)
+    }
+    mut r = dfvm_ins_slot(65, off, name)
+    mut r = 0
+}
+
 fn dfvm_stmt(nd: i64) (r: i64)
 {
     let k: i64 = 0
     let snd: i64 = 0
+    let is_last: i64 = 0
     mut snd = nd
     mut k = __mem_load(g_ast_kind + snd * 8)
+    mut is_last = 0
+    if g_dfvm_last > 0 {
+        if snd == g_dfvm_last {
+            mut is_last = 1
+        }
+    }
+    if is_last == 1 {
+        mut r = dfvm_last_stmt(snd, k)
+    } else {
+        mut r = dfvm_stmt_plain(snd, k)
+    }
+    mut r = 0
+}
+
+fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
+{
+    let snd: i64 = 0
+    let cur: i64 = 0
+    let one: i64 = 0
+    mut snd = nd
     if k == 20 {
-        mut r = dfvm_stmt(__mem_load(g_ast_a + snd * 8))
-        let nxt: i64 = 0
-        mut nxt = __mem_load(g_ast_b + snd * 8)
-        if nxt > 0 { mut r = dfvm_stmt(nxt) }
+        // The statements of a block, one after the other.  (Going down the
+        // list by recursion overflowed the stack at about 1,900 statements.)
+        mut cur = snd
+        while cur > 0 {
+            if __mem_load(g_ast_kind + cur * 8) == 20 {
+                mut one = __mem_load(g_ast_a + cur * 8)
+                mut cur = __mem_load(g_ast_b + cur * 8)
+            } else {
+                mut one = cur
+                mut cur = 0
+            }
+            if one > 0 {
+                mut r = dfvm_stmt(one)
+            }
+        }
     } else {
         if k == 10 {
             mut r = dfvm_let_stmt(__mem_load(g_ast_val + snd * 8), __mem_load(g_ast_b + snd * 8))
@@ -13262,21 +13754,16 @@ fn dfvm_stmt(nd: i64) (r: i64)
                 mut r = dfvm_expr(__mem_load(g_ast_b + snd * 8))
                 let a: i64 = 0
                 mut a = __mem_load(g_ast_a + snd * 8)
-                let off: i64 = 0
-                mut off = var_lookup(__mem_load(g_ast_val + a * 8))
-                if off >= 0 {
-                    mut r = dfvm_ins_slot(65, off, __mem_load(g_ast_val + a * 8))
-                } else {
-                    let goff: i64 = 0
-                    mut goff = glob_lookup(__mem_load(g_ast_val + a * 8))
-                    if goff >= 0 {
-                        mut r = dfvm_ins_slot(67, goff, __mem_load(g_ast_val + a * 8))
-                    }
-                }
+                mut r = dfvm_assign(__mem_load(g_ast_val + a * 8))
             } else {
                 if k == 4 {
+                    // a call statement: the value of the call is dropped (a
+                    // store whose value nobody uses leaves none)
+                    mut g_dfvm_discard = 1
                     mut r = dfvm_call(__mem_load(g_ast_val + snd * 8), __mem_load(g_ast_a + snd * 8))
-                    mut r = dfvm_ins(68)
+                    if g_dfvm_left == 1 {
+                        mut r = dfvm_ins(68)
+                    }
                 } else {
                     if k == 11 {
                         let brp: i64 = 0
@@ -13297,37 +13784,49 @@ fn dfvm_stmt(nd: i64) (r: i64)
                             mut r = dfvm_br_here(brp)
                         }
                     } else {
-                        if k == 12 {
-                            let ls: i64 = 0
-                            mut ls = dfvm_loop_head()
-                            mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
-                            let brp2: i64 = 0
-                            mut brp2 = dfvm_br_fwd(82)
-                            mut r = dfvm_stmt(__mem_load(g_ast_b + snd * 8))
-                            mut r = dfvm_br_back(80, ls)
-                            mut r = dfvm_br_here(brp2)
+                        mut r = dfvm_stmt_more(snd, k)
+                    }
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// The second half of dfvm_stmt_plain: loops, return, yield, nested functions.
+fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
+{
+    let snd: i64 = 0
+    let va: i64 = 0
+    mut snd = nd
+    if k == 12 {
+        mut r = dfvm_while(snd)
+    } else {
+        if k == 13 {
+            mut r = dfvm_for(snd)
+        } else {
+            if k == 15 {
+                mut r = dfvm_break()
+            } else {
+                if k == 16 {
+                    mut r = dfvm_continue()
+                } else {
+                    if k == 14 {
+                        mut va = __mem_load(g_ast_a + snd * 8)
+                        if va > 0 { mut r = dfvm_expr(va) } else { mut r = dfvm_ins(4) }
+                        mut r = dfvm_ins(84)
+                    } else {
+                        if k == 23 {
+                            mut va = __mem_load(g_ast_a + snd * 8)
+                            if va > 0 { mut r = dfvm_expr(va) } else { mut r = dfvm_ins(4) }
+                            mut r = dfvm_ins(144)
                         } else {
-                            if k == 14 {
-                                let ra: i64 = 0
-                                mut ra = __mem_load(g_ast_a + snd * 8)
-                                if ra > 0 { mut r = dfvm_expr(ra) } else { mut r = dfvm_ins(4) }
-                                mut r = dfvm_ins(84)
+                            if k == 19 {
+                                mut r = dfvm_func_body(snd)
                             } else {
-                                if k == 23 {
-                            let ya: i64 = 0
-                            mut ya = __mem_load(g_ast_a + snd * 8)
-                            if ya > 0 { mut r = dfvm_expr(ya) } else { mut r = dfvm_ins(4) }
-                            mut r = dfvm_ins(144)
-                        } else {
-                            if k == 23 {
-                            let ya: i64 = 0
-                            mut ya = __mem_load(g_ast_a + snd * 8)
-                            if ya > 0 { mut r = dfvm_expr(ya) } else { mut r = dfvm_ins(4) }
-                            mut r = dfvm_ins(144)
-                        } else {
-                            if k == 19 { mut r = dfvm_func_body(snd) }
-                        }
-                        }
+                                if k == 17 {
+                                    mut r = compile_error("match is not in DFVM output yet", 0)
+                                }
                             }
                         }
                     }
@@ -13363,6 +13862,26 @@ fn dfvm_let_stmt(v: i64, b: i64) (r: i64)
     mut r = 0
 }
 
+// The first value of a runtime global in a program compiled for Linux
+// x86-64 (see is_host_runtime_program).  The direct code generator stores
+// these values at the start of main; DFVM output starts the globals with
+// them.
+fn dfvm_host_glob(name: i64, value: i64) (r: i64)
+{
+    let v: i64 = 0
+    mut v = value
+    if my_str_eq(name, "SC_WRITE") == 1 { mut v = 1 }
+    if my_str_eq(name, "SC_READ") == 1 { mut v = 0 }
+    if my_str_eq(name, "SC_OPEN") == 1 { mut v = 2 }
+    if my_str_eq(name, "SC_CLOSE") == 1 { mut v = 3 }
+    if my_str_eq(name, "SC_MMAP") == 1 { mut v = 9 }
+    if my_str_eq(name, "SC_EXIT") == 1 { mut v = 60 }
+    if my_str_eq(name, "SC_UNLINK") == 1 { mut v = 87 }
+    if my_str_eq(name, "g_target_os") == 1 { mut v = 1 }
+    if my_str_eq(name, "T_MAP_FLAGS") == 1 { mut v = 34 }
+    mut r = v
+}
+
 fn dfvm_all_funcs(func_list: i64) (r: i64)
 {
     let list: i64 = 0
@@ -13383,14 +13902,24 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
     // the bytecode starts with code that stores the non-zero ones (it runs
     // before the BR to main).
     let gi: i64 = 0
+    let host_rt: i64 = 0
     mut gi = 0
     if g_dfvm_text == 1 {
         mut r = da_str(";; DFVM assembly written by the alang compiler (see dfvm/ASSEMBLY.md)")
         mut r = da_ch(10)
     }
+    mut host_rt = 0
+    if g_target_os == 1 {
+        if g_target_isa == 1 {
+            mut host_rt = is_host_runtime_program()
+        }
+    }
     while gi < g_glob_count {
         let gval: i64 = 0
         mut gval = __mem_load(g_glob_val + gi * 8)
+        if host_rt == 1 {
+            mut gval = dfvm_host_glob(__mem_load(g_glob_name + gi * 8), gval)
+        }
         if g_dfvm_text == 1 {
             mut r = dfvm_global_decl(__mem_load(g_glob_name + gi * 8), gval)
         } else {
@@ -13496,9 +14025,47 @@ fn dfvm_func_body(nd: i64) (r: i64)
         mut p2 = extract_next(p2)
     }
     mut g_var_count = lvc
+    // When the function has a result and its last statement is an
+    // expression, the value of that expression becomes the result, as in
+    // the direct code generator (gen_func_body).
+    let saved_last: i64 = 0
+    let saved_last_off: i64 = 0
+    let saved_last_name: i64 = 0
+    let saved_loop: i64 = 0
+    let last_nd: i64 = 0
+    let res_name: i64 = 0
+    let res_off: i64 = 0
+    mut saved_last = g_dfvm_last
+    mut saved_last_off = g_dfvm_last_off
+    mut saved_last_name = g_dfvm_last_name
+    mut saved_loop = g_dfvm_loop
+    mut g_dfvm_last = 0
+    mut g_dfvm_loop = 0
+    if rets > 0 {
+        if body > 0 {
+            mut res_name = extract_name(rets)
+            if res_name > 0 {
+                mut res_off = var_lookup(res_name)
+                mut last_nd = find_last_stmt(body)
+                if res_off >= 0 {
+                    if last_nd > 0 {
+                        if dfvm_value_stmt(__mem_load(g_ast_kind + last_nd * 8)) == 1 {
+                            mut g_dfvm_last = last_nd
+                            mut g_dfvm_last_off = res_off
+                            mut g_dfvm_last_name = res_name
+                        }
+                    }
+                }
+            }
+        }
+    }
     if body > 0 {
         mut r = dfvm_stmt(body)
     }
+    mut g_dfvm_last = saved_last
+    mut g_dfvm_last_off = saved_last_off
+    mut g_dfvm_last_name = saved_last_name
+    mut g_dfvm_loop = saved_loop
     mut r = dfvm_retval(rets)
     let fkind: i64 = 0
     mut fkind = ast_field(snd, g_ast_kind)
@@ -15052,6 +15619,17 @@ fn dfvm_run_init(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
     mut r = 0
 }
 
+// LOAD_PTR, STORE_PTR and SYSCALL_RAW work on real addresses and on the
+// kernel of the host.  This interpreter keeps a string as an offset into
+// its own buffer, so it does not run them: such a program is assembled
+// into an object file and linked.
+fn dfvm_op_native_only() (r: i64)
+{
+    mut r = compile_error("the interpreter does not run memory and system call instructions; assemble the program to an object file", 0)
+    __mem_store(g_dfvm + 32, 0)
+    mut r = 0
+}
+
 fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
 {
     mut r = dfvm_run_init(bc, stk, loc, glo, cs)
@@ -15087,6 +15665,9 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
         if op == 96 { mut r = dfvm_op_call(op) }
         if op == 97 { mut r = dfvm_op_call(op) }
         if op == 98 { mut r = dfvm_op_call(op) }
+        if op == 70 { mut r = dfvm_op_native_only() }
+        if op == 71 { mut r = dfvm_op_native_only() }
+        if op == 99 { mut r = dfvm_op_native_only() }
         if op == 144 { mut r = dfvm_op_coro(op) }
         if op == 145 { mut r = dfvm_op_coro(op) }
         if op == 255 { __mem_store(g_dfvm + 32, 0) }
@@ -15119,14 +15700,22 @@ fn dfvm_run_file(path: i64) (r: i64)
 fn do_dfvm_codegen(func_list: i64) (r: i64)
 {
     mut g_dfvm = malloc(96)
-    __mem_store(g_dfvm, malloc(1048576))
+    mut g_dfvm_code_cap = 1048576
+    __mem_store(g_dfvm, malloc(g_dfvm_code_cap))
     __mem_store(g_dfvm + 8, 0)
-    __mem_store(g_dfvm + 72, malloc(8192))
+    // room for 65536 functions (dfvm_fn_add checks)
+    __mem_store(g_dfvm + 72, malloc(1048576))
     __mem_store(g_dfvm + 80, 0)
     mut g_dfvm_str_buf = malloc(1048576)
     mut g_dfvm_str_buf_pos = 0
     mut g_dfvm_fix = malloc(1048576)
     mut g_dfvm_fix_count = 0
+    mut g_dfvm_brk = malloc(8192)
+    mut g_dfvm_brk_n = 0
+    mut g_dfvm_cont = malloc(8192)
+    mut g_dfvm_cont_n = 0
+    mut g_dfvm_loop = 0
+    mut g_dfvm_last = 0
     mut g_da_cap = 1048576
     mut g_da_buf = malloc(g_da_cap)
     mut g_da_pos = 0
@@ -15194,10 +15783,13 @@ fn do_codegen(argv_ptr: i64) (r: i64)
         mut r = do_dfvm_codegen(g_func_list)
         let dfvm_path: i64 = 0
         mut dfvm_path = g_out_arg
-        if g_dfvm_text == 1 {
-            mut r = write_dfvm_asm(dfvm_path)
-        } else {
-            mut r = write_dfvm(dfvm_path)
+        // no output file for a program with errors
+        if g_compile_errors == 0 {
+            if g_dfvm_text == 1 {
+                mut r = write_dfvm_asm(dfvm_path)
+            } else {
+                mut r = write_dfvm(dfvm_path)
+            }
         }
     } else {
     if g_exec_elf == 1 {
