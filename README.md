@@ -108,8 +108,10 @@ alang/
 │   └── tests/          # Test suite
 ├── selfhost/
 │   ├── parser.al       # Self-hosting compiler (~12,000 lines)
+│   ├── dfvm_as.al      # DFVM assembler (DFVM assembly -> bytecode)
 │   └── tests/          # Self-hosting tests
 ├── dfvm/
+│   ├── ASSEMBLY.md     # DFVM assembly text format
 │   ├── dfvm.c          # C interpreter
 │   ├── dfvm_wasm.c     # WebAssembly interpreter
 │   ├── swift/          # Swift interpreter (iOS)
@@ -139,7 +141,17 @@ alang/
 ┌──────────┐
 │ DFVM BC  │ ──► C / Swift / WASM / Rust interpreter
 └──────────┘
+    ▲
+    │ DFVM assembler (selfhost/dfvm_as.al)
+┌───────────────┐
+│ DFVM assembly │ ◄── self-hosting compiler, --emit-dfvm-asm
+└───────────────┘
 ```
+
+The DFVM assembly path is being built out: the self-hosting compiler writes
+DFVM assembly text and a separate assembler, also written in alang, turns
+it into bytecode today and into Mach-O/ELF object files next. The format is
+described in [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md).
 
 ## Self-Hosting
 
@@ -188,11 +200,11 @@ into every process, but compiled programs call nothing in them.
 | Suite | Count | Status |
 |-------|-------|--------|
 | Unit tests | 120/120 | ✅ |
-| DFVM tests | 51/51 | ✅ |
+| DFVM tests | 84/84 | ✅ |
 | Example tests | 59/59 | ✅ |
 | IR tests | 22/22 | ✅ |
 | QEMU tests | 58/58 | ✅ |
-| **Total** | **310/310** | ✅ |
+| **Total** | **343/343** | ✅ |
 
 ## License
 

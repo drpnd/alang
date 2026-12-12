@@ -18,10 +18,15 @@ All notable changes to alang are documented here. The format is based on
 - Self-hosting compiler: `--exec` on macOS writes a signed arm64 Mach-O executable directly (no `ld`, SDK or C library); SHA-256 and the ad-hoc code signature are implemented in alang
 - Self-hosting compiler: `--target=macos` for cross-compiling from a Linux-hosted compiler
 - `selfhost/tests/run_fixed_point.sh`: linker-free self-hosting fixed point check
+- Self-hosting compiler: `--emit-dfvm-asm` writes a program as DFVM assembly text (`dfvm/ASSEMBLY.md`)
+- DFVM assembler `selfhost/dfvm_as.al`, written in alang: turns DFVM assembly into bytecode identical to the compiler's own `--dfvm` output
 
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)
 - Runtime string builtins now use non-variadic wrappers to avoid macOS ARM64 ABI issues
+- Self-hosting compiler: a chain that mixes operators of one precedence level (`a - b + c`, `a / b * c`, `a << 2 | 1`) lost everything after the first change of operator
+- DFVM: a call to a function defined later in the file went to the first function; every closure had the name of the last one in the function table
+- DFVM: `--dfvm` and `--run-dfvm` now work in a compiler built by itself, not only in one built by the C bootstrap
 
 ### Changed
 - Enhanced constant folding to handle immediate operands
