@@ -7850,7 +7850,18 @@ fn gen_call_builtin(name: i64, arg_count: i64) (r: i64)
                 } else {
                     if b2 == 112 {
                         if __byte_load(g_call_name, 3) == 114 {
-                            if __byte_load(g_call_name, 11) == 108 {
+                            // "__print_str" ends at byte 11; in
+                            // "__print_str_ln" byte 11 is the '_'.  The
+                            // test used to look for an 'l' there, so the
+                            // _ln form never printed its newline.  Byte
+                            // 10 is read first because a shorter name
+                            // ends before byte 11.
+                            let is_ln: i64 = 0
+                            mut is_ln = 0
+                            if __byte_load(g_call_name, 10) == 114 {
+                                if __byte_load(g_call_name, 11) == 95 { mut is_ln = 1 }
+                            }
+                            if is_ln == 1 {
                                 mut r = gen_print_str_ln_builtin()
                             } else {
                                 mut r = gen_print_str_builtin()

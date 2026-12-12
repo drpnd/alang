@@ -325,6 +325,11 @@ compile_and_run() {
     clean_output=$(echo "$output" | tr -d ' \n' | head -c 1000)
     local clean_expected
     clean_expected=$(echo "$expected" | tr -d ' \n')
+    # A fourth argument "exact" compares spaces and line breaks too.
+    if [ "${4:-}" = "exact" ]; then
+        clean_output="$output"
+        clean_expected="$expected"
+    fi
 
     if [ "$clean_output" = "$clean_expected" ]; then
         echo "PASS: $name"
@@ -931,10 +936,12 @@ compile_and_run "array_index_expr" \
     'fn main() { let arr = __malloc(80); mut arr[0] = 100; mut arr[1] = 200; let i = 1; println(arr[i]) }' \
     "200"
 
+# __print_str_ln was compiled as __print_str: no newline.  The comparison
+# without line breaks could not see it, so this case is exact.
 compile_and_run "print_str_ln" \
-    'fn main() { __print_str_ln("Hello"); __print_str_ln("World") }' \
+    'fn main() { __print_str_ln("Hello"); __print_str("Wor"); __print_str_ln("ld"); __print_str_ln("") }' \
     "Hello
-World"
+World" exact
 
 echo "--- Mach-O Output Validation ---"
 compile_only "valid_macho" "$HEADER $FOOTER"
