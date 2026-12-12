@@ -912,6 +912,57 @@ str_patch_add(asm_ctx_t *ctx, size_t adr_off, int str_idx)
     ctx->str_patches.count++;
 }
 
+/*
+ * Append the string literals referenced since the last flush to the text
+ * section, patch the pending ADR instructions to point at them, and pad
+ * the text back to a 4-byte boundary so that code can follow.
+ */
+static void
+flush_string_pool(asm_ctx_t *ctx)
+{
+    int n = ctx->str_patches.count;
+    if (n == 0) return;
+
+    size_t *emitted = calloc(ctx->code->strings.n, sizeof(size_t));
+    char *done = calloc(ctx->code->strings.n, 1);
+    if (!emitted || !done) {
+        fprintf(stderr, "aarch64: out of memory in flush_string_pool\n");
+        exit(1);
+    }
+    for (int i = 0; i < n; i++) {
+        size_t adr_off = ctx->str_patches.adr_off[i];
+        int sid = ctx->str_patches.str_idx[i];
+        if (!done[sid]) {
+            size_t slen = strlen(ctx->code->strings.items[sid].str) + 1;
+            emitted[sid] = ctx->tb.size;
+            ctx->code->strings.items[sid].offset = ctx->tb.size;
+            tb_emit(&ctx->tb, (uint8_t *)ctx->code->strings.items[sid].str, slen);
+            done[sid] = 1;
+        }
+        int64_t disp = (int64_t)emitted[sid] - (int64_t)adr_off;
+        if (disp >= (1 << 20) || disp < -(1 << 20)) {
+            fprintf(stderr, "aarch64: string literal out of ADR range "
+                    "(function larger than 1 MiB)\n");
+            exit(1);
+        }
+        /* ADR: immlo (bits 30-29) and immhi (bits 23-5) */
+        uint32_t adr;
+        memcpy(&adr, ctx->tb.buf + adr_off, 4);
+        uint32_t immlo = ((uint32_t)disp & 3);
+        uint32_t immhi = (((uint32_t)disp >> 2) & 0x7FFFF);
+        adr = (1U << 28) | (immlo << 29) | (immhi << 5) | (adr & 0x1F);
+        memcpy(ctx->tb.buf + adr_off, &adr, 4);
+    }
+    free(emitted);
+    free(done);
+    ctx->str_patches.count = 0;
+
+    static const uint8_t zero[4] = {0, 0, 0, 0};
+    if (ctx->tb.size % 4 != 0) {
+        tb_emit(&ctx->tb, zero, 4 - (ctx->tb.size % 4));
+    }
+}
+
 /*======================================================================
  * Symbol and relocation helpers
  *======================================================================*/
@@ -3252,36 +3303,19 @@ aarch64_assemble(ir_object_t *obj, arch_code_t *code)
         emit_epilogue(&ctx, max_ssa);
 
         code->sym.syms[symidx].size = ctx.tb.size - func_start;
+
+        /* Emit this function's string literals right after its code.  ADR
+         * reaches only +/-1 MiB, so a single pool at the end of the text
+         * section is out of range once the text grows past 1 MiB. */
+        flush_string_pool(&ctx);
         func = func->next;
     }
 
     /* Resolve branch patches for the last function */
     resolve_patches(&ctx);
 
-    /* Append string data to text section */
-    size_t cur_off = ctx.tb.size;
-    for (int i = 0; i < ctx.code->strings.n; i++) {
-        ctx.code->strings.items[i].offset = cur_off;
-        size_t slen = strlen(ctx.code->strings.items[i].str) + 1;
-        tb_emit(&ctx.tb, (uint8_t*)ctx.code->strings.items[i].str, slen);
-        cur_off += slen;
-    }
-
-    /* Patch ADR instructions with string offsets */
-    for (int i = 0; i < ctx.str_patches.count; i++) {
-        size_t adr_off = ctx.str_patches.adr_off[i];
-        int sid = ctx.str_patches.str_idx[i];
-        size_t str_off = ctx.code->strings.items[sid].offset;
-        int32_t disp = (int32_t)(str_off - adr_off);
-        /* ADR: immlo (bits 30-29) and immhi (bits 23-5) */
-        uint32_t adr;
-        memcpy(&adr, ctx.tb.buf + adr_off, 4);
-        int32_t imm = disp / 1;  /* ADR uses byte offset */
-        uint32_t immlo = (imm & 3);
-        uint32_t immhi = ((imm >> 2) & 0x7FFFF);
-        adr = (1U << 28) | (immlo << 29) | (immhi << 5) | (adr & 0x1F);
-        memcpy(ctx.tb.buf + adr_off, &adr, 4);
-    }
+    /* Emit the string literals of the last function and patch its ADRs */
+    flush_string_pool(&ctx);
 
     /* Emit global variable data into data section */
     fprintf(stderr, "GLOBAL_EMIT: nglobals=%zu data_size_before=%zu\n",
