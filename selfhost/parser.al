@@ -2305,8 +2305,6 @@ let g_stack_depth: i64 = 0
 let g_verify_errors: i64 = 0
 let g_func_start_depth: i64 = 0
 let g_dfvm: i64 = 0
-let g_dfvm_str_count: i64 = 0
-let g_dfvm_str_table: i64 = 0
 let g_dfvm_str_buf: i64 = 0
 let g_dfvm_str_buf_pos: i64 = 0
 let g_dfvm_chan_pool: i64 = 0
@@ -11033,52 +11031,52 @@ fn dfvm_make_float(ip: i64, fv: i64, fd: i64) (r: i64) {
     mut r = (ip << 20) + ((fv << 20) / div_i)
 }
 
+// Copies the string s to the end of the string area of the DFVM program
+// and returns its offset there.  The code generator calls it for string
+// constants, the interpreter for strings made while a program runs.
+//
+// It used to keep a table that was meant to hand out the same offset for
+// the same string again.  The table was searched by address, not by
+// text; its entries were two slots wide but written one slot apart, so
+// a hit on any entry but the last returned the address of the next
+// string as the offset; and it had no bound, so the 1024th string wrote
+// past its end.  Every string is simply added now, and the bound of the
+// area is checked.
 fn dfvm_str_add(s: i64) (r: i64)
 {
-    let i: i64 = 0
     let off: i64 = 0
     let len: i64 = 0
     let ss: i64 = 0
-    let stbl: i64 = 0
     let sbuf: i64 = 0
     let spos: i64 = 0
-    let scnt: i64 = 0
     let ch: i64 = 0
-    let sret: i64 = 0
     mut ss = s
-    mut stbl = g_dfvm_str_table
     mut sbuf = g_dfvm_str_buf
     mut spos = g_dfvm_str_buf_pos
-    mut scnt = g_dfvm_str_count
-    mut sret = 0
-    mut i = 0
-    while i < scnt {
-        if __mem_load(stbl + i * 8) == ss {
-            mut sret = __mem_load(stbl + i * 8 + 8)
-            mut i = scnt
-        }
-        mut i = i + 1
-    }
-    if sret == 0 {
-        mut off = spos
-        __mem_store(stbl + scnt * 8, ss)
-        __mem_store(stbl + scnt * 8 + 8, off)
-        mut scnt = scnt + 1
-        mut len = 0
+    mut len = 0
+    mut ch = __byte_load(ss, len)
+    while ch != 0 {
+        mut len = len + 1
         mut ch = __byte_load(ss, len)
-        while ch != 0 {
-            __byte_store(sbuf, spos, ch)
-            mut spos = spos + 1
-            mut len = len + 1
-            mut ch = __byte_load(ss, len)
-        }
-        __byte_store(sbuf, spos, 0)
-        mut spos = spos + 1
-        mut sret = off
     }
+    if spos + len + 1 > 1048576 {
+        mut r = err_puts("error: DFVM string area is full (1 MiB)")
+        mut r = err_newline()
+        mut r = sys_exit(1)
+    }
+    mut off = spos
+    mut len = 0
+    mut ch = __byte_load(ss, len)
+    while ch != 0 {
+        __byte_store(sbuf, spos, ch)
+        mut spos = spos + 1
+        mut len = len + 1
+        mut ch = __byte_load(ss, len)
+    }
+    __byte_store(sbuf, spos, 0)
+    mut spos = spos + 1
     mut g_dfvm_str_buf_pos = spos
-    mut g_dfvm_str_count = scnt
-    mut r = sret
+    mut r = off
 }
 
 fn dfvm_byte(sg: i64, val: i64) (r: i64)
@@ -13397,14 +13395,10 @@ fn dfvm_run_init(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
         __mem_store(g_dfvm + 72, new_buf)
         mut g_dfvm_str_buf = new_buf
         mut g_dfvm_str_buf_pos = str_size
-        mut g_dfvm_str_table = malloc(8192)
-        mut g_dfvm_str_count = 0
     } else {
         __mem_store(g_dfvm + 72, 0)
         mut g_dfvm_str_buf = malloc(1048576)
         mut g_dfvm_str_buf_pos = 0
-        mut g_dfvm_str_table = malloc(8192)
-        mut g_dfvm_str_count = 0
     }
     let ft_off: i64 = 0
     mut ft_off = __mem_load(bc + 24)
@@ -13490,10 +13484,8 @@ fn do_dfvm_codegen(func_list: i64) (r: i64)
     __mem_store(g_dfvm + 8, 0)
     __mem_store(g_dfvm + 72, malloc(8192))
     __mem_store(g_dfvm + 80, 0)
-    mut g_dfvm_str_table = malloc(8192)
     mut g_dfvm_str_buf = malloc(1048576)
     mut g_dfvm_str_buf_pos = 0
-    mut g_dfvm_str_count = 0
     mut g_closure_name_buf = malloc(32)
     mut r = dfvm_all_funcs(func_list)
     puts("DFVM GEN DONE")

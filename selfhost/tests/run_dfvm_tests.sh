@@ -251,6 +251,19 @@ dfvm_test "dfvm_string_empty" \
     'fn main() { println("") }' \
     ""
 
+# More than 1023 strings in one program.  dfvm_str_add kept a table of
+# 1024 slots without a bound: the compiler crashed, or wrote a program
+# with wrong strings, from the 1024th string on.
+many_puts=$(printf 'puts(""); %.0s' $(seq 1 100))
+many_src=""
+for n in 1 2 3 4 5 6 7 8 9 10 11; do
+    many_src="${many_src}fn f$n() (r: i64) { $many_puts mut r = 0 }
+"
+done
+dfvm_test "dfvm_string_many" \
+    "${many_src}fn main() (r: i64) { puts(\"al\"); f1(); f2(); f3(); f4(); f5(); f6(); f7(); f8(); f9(); f10(); f11(); puts(\"ang\"); mut r = 0 }" \
+    "alang"
+
 echo ""
 echo "--- Global Variables ---"
 dfvm_test "dfvm_global_read" \
