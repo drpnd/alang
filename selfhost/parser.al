@@ -11,6 +11,10 @@ let g_target_os: i64 = 0
 let g_target_isa: i64 = 0
 let g_output_elf: i64 = 0
 let g_exec_elf: i64 = 0
+// The output path: the second argument that is not a flag (the first is
+// the source file).  It used to be argv[2] whatever stood there, so a flag
+// in front of the file names made the compiler write over its own input.
+let g_out_arg: i64 = 0
 
 // Syscall numbers (macOS/BSD)
 let SC_READ: i64 = 3
@@ -14683,7 +14687,7 @@ fn do_codegen(argv_ptr: i64) (r: i64)
     if g_dfvm == 1 {
         mut r = do_dfvm_codegen(g_func_list)
         let dfvm_path: i64 = 0
-        mut dfvm_path = __mem_load(argv_ptr + 16)
+        mut dfvm_path = g_out_arg
         mut r = write_dfvm(dfvm_path)
     } else {
     if g_exec_elf == 1 {
@@ -14722,7 +14726,7 @@ fn do_codegen(argv_ptr: i64) (r: i64)
     mut g_stack_depth = 0
     mut r = verify_code()
 
-    mut arg2_ptr = __mem_load(argv_ptr + 16)
+    mut arg2_ptr = g_out_arg
     if arg2_ptr == 0 {
         mut r = compile_error("no output file", 0)
     }
@@ -14777,7 +14781,11 @@ fn run_compiler(argv_ptr: i64) (r: i64)
                     if __byte_load(arg_ptr, 3) == 117 { mut g_dfvm = 2 }
                 }
             } else {
-                if arg1_ptr == 0 { mut arg1_ptr = arg_ptr }
+                if arg1_ptr == 0 {
+                    mut arg1_ptr = arg_ptr
+                } else {
+                    if g_out_arg == 0 { mut g_out_arg = arg_ptr }
+                }
             }
         }
         mut i = i + 1
@@ -14844,6 +14852,7 @@ fn main(argc: i32, argv: i64) (r: i32)
             __mem_store(fake_argv, 0)
             __mem_store(fake_argv + 8, 0)
             __mem_store(fake_argv + 16, "/output.elf")
+            mut g_out_arg = "/output.elf"
             mut r = do_codegen(fake_argv)
         }
         mut r = 0
