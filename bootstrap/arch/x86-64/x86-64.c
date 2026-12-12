@@ -1401,6 +1401,51 @@ try_emit_binop_imm(asm_ctx_t *ctx, x86_64_reg_t dst, x86_64_reg_t src0,
     return 1;
 }
 
+/*
+ * Shift by a variable count: dst = operand0 << operand1 (subop 4, SHL) or
+ * operand0 >> operand1 (subop 7, SAR).
+ *
+ * The count has to be in CL, and RCX is also the register of SSA value %1.
+ * The value is shifted in R10, RCX is saved and restored around the shift,
+ * and the result reaches dst only after RCX is restored.  The earlier code
+ * shifted in dst itself, so a result that lives in RCX was overwritten by
+ * the restore, and it never loaded an immediate left operand (5 << n).
+ */
+static int
+emit_shift_cl(asm_ctx_t *ctx, ir_instr_t *inst, x86_64_reg_t dst, int rspill,
+              int subop)
+{
+    x86_64_reg_t val, cnt;
+    int rcx_off = ctx->temp_spill_off + 128;
+    int ret;
+
+    val = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
+    cnt = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
+    if (val != REG_R10) emit_mov_rr(&ctx->tb, REG_R10, val);
+    /* mov [rbp + rcx_off], rcx */
+    tb_byte(&ctx->tb, REX_W | REX);
+    tb_byte(&ctx->tb, 0x89);
+    tb_byte(&ctx->tb, _modrm(1, 2, 5));
+    tb_u32(&ctx->tb, (uint32_t)rcx_off);
+    if (cnt != REG_RCX) emit_mov_rr(&ctx->tb, REG_RCX, cnt);
+    /* shl/sar r10, cl: REX.W+B 0xD3 /subop */
+    {
+        uint8_t buf[3];
+        buf[0] = REX_W | REX_B | REX;
+        buf[1] = 0xD3;
+        buf[2] = _modrm(subop, 3, REG_CODE(REG_R10));
+        ret = tb_emit(&ctx->tb, buf, 3);
+    }
+    /* mov rcx, [rbp + rcx_off] */
+    tb_byte(&ctx->tb, REX_W | REX);
+    tb_byte(&ctx->tb, 0x8B);
+    tb_byte(&ctx->tb, _modrm(1, 2, 5));
+    tb_u32(&ctx->tb, (uint32_t)rcx_off);
+    if (dst != REG_R10) emit_mov_rr(&ctx->tb, dst, REG_R10);
+    if (rspill) spill_store(&ctx->tb, dst, rspill);
+    return ret;
+}
+
 static int
 compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
 {
@@ -1740,75 +1785,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         return 0;
 
     case IR_OPCODE_SHL:
-        src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        {
-            /* mov dst, src0; save RCX; mov rcx, src1; shl dst, cl; restore RCX
-             * CRITICAL: SHL uses CL, which clobbers RCX (SSA 1).
-             * Must save/restore RCX around the shift. */
-            emit_mov_rr(&ctx->tb, dst, src0);
-            /* Save RCX to temp slot */
-            int rcx_off = ctx->temp_spill_off + 128;
-            {
-                int rex = REX_W | REX;
-                tb_byte(&ctx->tb, rex);
-                tb_byte(&ctx->tb, 0x89);
-                tb_byte(&ctx->tb, _modrm(1, 2, 5));
-                tb_u32(&ctx->tb, (uint32_t)rcx_off);
-            }
-            /* mov rcx, src1 (to get shift count in CL) */
-            emit_mov_rr(&ctx->tb, REG_RCX, src1);
-            uint8_t buf[4];
-            int pos = 0;
-            int rex = REX_W | (REG_REX(dst) ? REX_B : 0) | REX;
-            buf[pos++] = rex;
-            buf[pos++] = 0xD3;
-            buf[pos++] = _modrm(4, 3, REG_CODE(dst));
-            ret = tb_emit(&ctx->tb, buf, pos);
-            /* Restore RCX from temp slot */
-            {
-                int rex2 = REX_W | REX;
-                tb_byte(&ctx->tb, rex2);
-                tb_byte(&ctx->tb, 0x8B);
-                tb_byte(&ctx->tb, _modrm(1, 2, 5));
-                tb_u32(&ctx->tb, (uint32_t)rcx_off);
-            }
-            if (rspill) spill_store(&ctx->tb, dst, rspill);
-            return ret;
-        }
+        return emit_shift_cl(ctx, inst, dst, rspill, 4);  /* SHL r/m64, CL */
 
     case IR_OPCODE_SHR:
-        src0 = operand_reg_scratch(&inst->operands[0], REG_R10);
-        src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        {
-            /* Same RCX clobbering issue as SHL */
-            emit_mov_rr(&ctx->tb, dst, src0);
-            int rcx_off = ctx->temp_spill_off + 128;
-            {
-                int rex = REX_W | REX;
-                tb_byte(&ctx->tb, rex);
-                tb_byte(&ctx->tb, 0x89);
-                tb_byte(&ctx->tb, _modrm(1, 2, 5));
-                tb_u32(&ctx->tb, (uint32_t)rcx_off);
-            }
-            emit_mov_rr(&ctx->tb, REG_RCX, src1);
-            uint8_t buf[4];
-            int pos = 0;
-            int rex = REX_W | (REG_REX(dst) ? REX_B : 0) | REX;
-            buf[pos++] = rex;
-            buf[pos++] = 0xD3;
-            buf[pos++] = _modrm(7, 3, REG_CODE(dst));
-            ret = tb_emit(&ctx->tb, buf, pos);
-            {
-                int rex2 = REX_W | REX;
-                tb_byte(&ctx->tb, rex2);
-                tb_byte(&ctx->tb, 0x8B);
-                tb_byte(&ctx->tb, _modrm(1, 2, 5));
-                tb_u32(&ctx->tb, (uint32_t)rcx_off);
-            }
-            if (rspill) spill_store(&ctx->tb, dst, rspill);
-            return ret;
-        }
+        return emit_shift_cl(ctx, inst, dst, rspill, 7);  /* SAR r/m64, CL */
 
     case IR_OPCODE_CMP_EQ: {
         int is_float_cmp = inst_result_is_float(inst) || is_float_reg(&inst->operands[0]) ||
@@ -2659,8 +2639,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
          * Save both RAX and RDX via push, restore RDX after. */
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        /* If divisor ended up in RDX, move it to R11 (cqto clobbers RDX) */
-        if (src1 == REG_RDX) {
+        /* If the divisor is in RDX or RAX, move it to R11: cqto overwrites
+         * RDX, and RAX receives the dividend just below.  With the divisor
+         * in RAX (SSA value %0) this used to compute a / a. */
+        if (src1 == REG_RDX || src1 == REG_RAX) {
             emit_mov_rr(&ctx->tb, REG_R11, src1);
             src1 = REG_R11;
         }
@@ -2736,8 +2718,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
          * Save both RAX and RDX via push, restore RAX after. */
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
-        /* If divisor ended up in RDX, move it to R11 (cqto clobbers RDX) */
-        if (src1 == REG_RDX) {
+        /* If the divisor is in RDX or RAX, move it to R11: cqto overwrites
+         * RDX, and RAX receives the dividend just below.  With the divisor
+         * in RAX (SSA value %0) this used to compute a / a. */
+        if (src1 == REG_RDX || src1 == REG_RAX) {
             emit_mov_rr(&ctx->tb, REG_R11, src1);
             src1 = REG_R11;
         }
