@@ -6,9 +6,10 @@
 # Usage:
 #   ./selfhost/tests/run_tests.sh
 #
-# Prerequisites:
-#   - Bootstrap compiler built: cd bootstrap && make minica_test_build
-#   - L1 built: ./bootstrap/minica_test_build selfhost/parser.al /tmp/parser.o ...
+# L1 (/tmp/parser_test) is built with the C bootstrap when it is missing or
+# older than parser.al.  Test programs are then built by L1 alone with
+# --exec; set ALANG_LINK=ld to build them as objects linked by Apple's ld
+# instead (see common.sh).
 
 set -e
 
@@ -20,20 +21,32 @@ PASS=0
 FAIL=0
 TOTAL=0
 
-# Build L1 if not present
-if [ ! -f /tmp/parser_test ]; then
-    echo "Building L1..."
-    cd "$ROOT/bootstrap" && make minica_test_build > /dev/null 2>&1
-    cd "$ROOT"
-    ./bootstrap/minica_test_build selfhost/parser.al /tmp/parser.o --aarch64 --mach-o 2>/dev/null
-    ld -arch arm64 -platform_version macos 14.0 14.0 -o /tmp/parser_test /tmp/parser.o \
-        -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -e _main 2>/dev/null
+. "$ROOT/selfhost/tests/common.sh"
+
+# Build L1 if it is missing or out of date
+if ! ensure_l1 /tmp/parser_test; then
+    echo "FAIL: could not build L1 with the bootstrap compiler"
+    exit 1
 fi
+cd "$ROOT"
 
 COMPILER=/tmp/parser_test
 
+# report_build_failure NAME RC
+# Prints the failure for a build_exe return code (1 = compile, 2 = link).
+report_build_failure() {
+    if [ "$2" -eq 2 ]; then
+        echo "FAIL: $1 - linking failed"
+    else
+        echo "FAIL: $1 - compilation failed"
+        cat "$TMPDIR/$1.log"
+        echo ""
+    fi
+    FAIL=$((FAIL + 1))
+}
+
 # compile_and_check NAME SOURCE EXPECTED_INSTR
-# Compiles SOURCE, links, disassembles, checks for EXPECTED_INSTR
+# Builds SOURCE into an executable, disassembles, checks for EXPECTED_INSTR
 compile_and_check() {
     local name="$1"
     local src="$2"
@@ -41,25 +54,15 @@ compile_and_check() {
     TOTAL=$((TOTAL + 1))
     
     local al_file="$TMPDIR/${name}.al"
-    local o_file="$TMPDIR/${name}.o"
     local exe_file="$TMPDIR/${name}"
+    local rc=0
     
     echo "$src" > "$al_file"
     
-    # Compile
-    if ! $COMPILER "$al_file" "$o_file" --aarch64 --mach-o > "$TMPDIR/${name}.log" 2>&1; then
-        echo "FAIL: $name - compilation failed"
-        cat "$TMPDIR/${name}.log"
-        FAIL=$((FAIL + 1))
-        return 1
-    fi
-    
-    # Link
-    if ! ld -arch arm64 -platform_version macos 14.0 14.0 -o "$exe_file" "$o_file" \
-        -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk \
-        -e _main 2>/dev/null; then
-        echo "FAIL: $name - linking failed"
-        FAIL=$((FAIL + 1))
+    # Compile (and link, with ALANG_LINK=ld)
+    build_exe "$al_file" "$exe_file" "$TMPDIR/${name}.log" || rc=$?
+    if [ $rc -ne 0 ]; then
+        report_build_failure "$name" $rc
         return 1
     fi
     
@@ -293,7 +296,7 @@ fn main() (r: i32) { mut r = s8(1, 2, 3, 4, 5, 6, 7, 8) }'
 
 echo ""
 # compile_and_run NAME SOURCE EXPECTED_OUTPUT
-# Compiles SOURCE, links, runs, and checks stdout matches EXPECTED_OUTPUT
+# Builds SOURCE into an executable, runs it, and checks stdout matches EXPECTED_OUTPUT
 compile_and_run() {
     local name="$1"
     local src="$2"
@@ -301,21 +304,14 @@ compile_and_run() {
     TOTAL=$((TOTAL + 1))
 
     local al_file="$TMPDIR/${name}.al"
-    local o_file="$TMPDIR/${name}.o"
     local exe_file="$TMPDIR/${name}"
+    local rc=0
 
     echo "$src" > "$al_file"
 
-    if ! $COMPILER "$al_file" "$o_file" --aarch64 --mach-o > "$TMPDIR/${name}.log" 2>&1; then
-        echo "FAIL: $name - compilation failed"
-        cat "$TMPDIR/${name}.log"
-        FAIL=$((FAIL + 1))
-        return 1
-    fi
-
-    if ! ld -arch arm64 -platform_version macos 14.0 14.0 -o "$exe_file" "$o_file"         -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk         -e _main 2>/dev/null; then
-        echo "FAIL: $name - linking failed"
-        FAIL=$((FAIL + 1))
+    build_exe "$al_file" "$exe_file" "$TMPDIR/${name}.log" || rc=$?
+    if [ $rc -ne 0 ]; then
+        report_build_failure "$name" $rc
         return 1
     fi
 
@@ -900,23 +896,24 @@ MODSRC
 set +e
 SAVED_PWD="$(pwd)"
 cd "$TMPDIR"
-$COMPILER mod_basic.al mod_basic.o --aarch64 --mach-o > /dev/null 2>&1
+build_exe mod_basic.al mod_basic mod_basic.log
 COMP_RC=$?
 cd "$SAVED_PWD"
 if [ $COMP_RC -eq 0 ]; then
-    if ld -arch arm64 -platform_version macos 14.0 14.0 -o "$TMPDIR/mod_basic" "$TMPDIR/mod_basic.o" -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -e _main 2>/dev/null; then
-        output=$("$TMPDIR/mod_basic" 2>&1)
-        if [ "$output" = "7" ]; then
-            echo "PASS: mod_basic"
-            PASS=$((PASS + 1))
-        else
-            echo "FAIL: mod_basic - got '$output'"
-        fi
+    output=$("$TMPDIR/mod_basic" 2>&1)
+    if [ "$output" = "7" ]; then
+        echo "PASS: mod_basic"
+        PASS=$((PASS + 1))
     else
-        echo "FAIL: mod_basic - linking failed"
+        echo "FAIL: mod_basic - got '$output'"
+        FAIL=$((FAIL + 1))
     fi
+elif [ $COMP_RC -eq 2 ]; then
+    echo "FAIL: mod_basic - linking failed"
+    FAIL=$((FAIL + 1))
 else
     echo "FAIL: mod_basic - compilation failed"
+    FAIL=$((FAIL + 1))
 fi
 set -e
 
@@ -969,6 +966,57 @@ else
     echo "FAIL: main_symbol_defined - _main is $sym_type"
     FAIL=$((FAIL + 1))
 fi
+
+echo "--- Mach-O Executable Output (--exec, no linker) ---"
+set +e
+echo 'fn main() (r: i32) { println(42) mut r = 0 }' > "$TMPDIR/exec_test.al"
+
+# The compiler writes a runnable file: executable mode, correct output
+TOTAL=$((TOTAL + 1))
+$COMPILER "$TMPDIR/exec_test.al" "$TMPDIR/exec_a" --exec > /dev/null 2>&1
+output=$("$TMPDIR/exec_a" 2>&1)
+if [ -x "$TMPDIR/exec_a" ] && [ "$output" = "42" ]; then
+    echo "PASS: exec_runs"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: exec_runs - got '$output'"
+    FAIL=$((FAIL + 1))
+fi
+
+# The ad-hoc code signature written by the compiler is valid
+TOTAL=$((TOTAL + 1))
+if codesign --verify --strict "$TMPDIR/exec_a" > "$TMPDIR/exec_codesign.log" 2>&1; then
+    echo "PASS: exec_signature_valid"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: exec_signature_valid - $(cat "$TMPDIR/exec_codesign.log")"
+    FAIL=$((FAIL + 1))
+fi
+
+# The output depends only on the source, not on the output name
+TOTAL=$((TOTAL + 1))
+$COMPILER "$TMPDIR/exec_test.al" "$TMPDIR/exec_b" --exec > /dev/null 2>&1
+if cmp -s "$TMPDIR/exec_a" "$TMPDIR/exec_b"; then
+    echo "PASS: exec_deterministic"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: exec_deterministic - two builds of one source differ"
+    FAIL=$((FAIL + 1))
+fi
+
+# Rebuilding over a program that has already run still gives a runnable file
+TOTAL=$((TOTAL + 1))
+echo 'fn main() (r: i32) { println(43) mut r = 0 }' > "$TMPDIR/exec_test2.al"
+$COMPILER "$TMPDIR/exec_test2.al" "$TMPDIR/exec_a" --exec > /dev/null 2>&1
+output=$("$TMPDIR/exec_a" 2>&1)
+if [ "$output" = "43" ]; then
+    echo "PASS: exec_rebuild_in_place"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: exec_rebuild_in_place - got '$output'"
+    FAIL=$((FAIL + 1))
+fi
+set -e
 
 echo ""
 echo "============================================"

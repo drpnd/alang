@@ -10,17 +10,16 @@ FAIL=0
 TOTAL=0
 FAILED_LIST=""
 
-if [ ! -f /tmp/parser_test ]; then
-    echo "Building L1..."
-    cd "$ROOT/bootstrap" && make minica_test_build > /dev/null 2>&1
-    cd "$ROOT"
-    ./bootstrap/minica_test_build selfhost/parser.al /tmp/parser.o --aarch64 --mach-o 2>/dev/null
-    ld -arch arm64 -platform_version macos 14.0 14.0 -o /tmp/parser_test /tmp/parser.o \
-        -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -e _main 2>/dev/null
+. "$ROOT/selfhost/tests/common.sh"
+
+# Build L1 if it is missing or out of date
+if ! ensure_l1 /tmp/parser_test; then
+    echo "FAIL: could not build L1 with the bootstrap compiler"
+    exit 1
 fi
+cd "$ROOT"
 
 COMPILER=/tmp/parser_test
-SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
 
 echo "============================================"
 echo "  alang Example Program Test Suite"
@@ -32,21 +31,19 @@ for al_file in "$ROOT"/examples/*.al; do
     [ "$name" = "simple" ] && continue
     TOTAL=$((TOTAL + 1))
     
-    o_file="$TMPDIR/${name}.o"
     exe_file="$TMPDIR/${name}"
     
-    # Compile (synchronous, no timeout — compiler should finish quickly)
-    if ! $COMPILER "$al_file" "$o_file" --aarch64 --mach-o > /dev/null 2>&1; then
-        echo "FAIL: $name (compile)"
-        FAIL=$((FAIL + 1))
-        FAILED_LIST="$FAILED_LIST $name"
-        continue
-    fi
-    
-    # Link
-    if ! ld -arch arm64 -platform_version macos 14.0 14.0 -o "$exe_file" "$o_file" \
-        -l System -syslibroot "$SDKROOT" -e _main 2>/dev/null; then
-        echo "FAIL: $name (link)"
+    # Build the executable with the self-hosted compiler alone (--exec;
+    # synchronous, no timeout — the compiler should finish quickly).
+    # ALANG_LINK=ld goes through a Mach-O object and Apple's ld instead.
+    build_exe "$al_file" "$exe_file" "$TMPDIR/${name}.log"
+    rc=$?
+    if [ $rc -ne 0 ]; then
+        if [ $rc -eq 2 ]; then
+            echo "FAIL: $name (link)"
+        else
+            echo "FAIL: $name (compile)"
+        fi
         FAIL=$((FAIL + 1))
         FAILED_LIST="$FAILED_LIST $name"
         continue
@@ -64,12 +61,14 @@ for al_file in "$ROOT"/examples/*.al; do
     else
         wait $pid 2>/dev/null
         ec=$?
-        # Exit code 137 = killed by our kill -9 (timeout, that's OK)
         # Exit codes > 128 can be either signal death OR normal exit
         # (e.g., 3000 % 256 = 184). Since the process exited within
-        # the timeout, treat any exit as PASS unless it's 139 (SIGSEGV)
-        # or 134 (SIGABRT) which indicate real crashes.
-        if [ $ec -eq 139 ] || [ $ec -eq 134 ] || [ $ec -eq 138 ] || [ $ec -eq 136 ]; then
+        # the timeout, treat any exit as PASS unless it's 139 (SIGSEGV),
+        # 134 (SIGABRT), 138 (SIGBUS) or 136 (SIGFPE), which indicate real
+        # crashes, or 137 (SIGKILL): the timeout kill happens in the other
+        # branch, so here it means the system killed the program, which is
+        # what macOS does to an executable whose code signature is invalid.
+        if [ $ec -eq 139 ] || [ $ec -eq 134 ] || [ $ec -eq 138 ] || [ $ec -eq 136 ] || [ $ec -eq 137 ]; then
             echo "FAIL: $name (crash sig$((ec - 128)))"
             FAIL=$((FAIL + 1))
             FAILED_LIST="$FAILED_LIST $name"
