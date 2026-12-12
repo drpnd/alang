@@ -20,8 +20,11 @@
 #      byte-identical;
 #   2. the compiler of generation 1 compiles parser.al with --exec to the
 #      same bytes as D, so a compiler that came through DFVM behaves like
-#      the direct one.
-# The script also prints the sizes and the self-compile times of the two
+#      the direct one;
+#   3. the assembler runs the compiler's DFVM assembly from memory
+#      (dfvm-as parser.dfasm --run ...), with no object file and no linker,
+#      and the compiler run that way writes the same bytes as D as well.
+# The script also prints the sizes and the self-compile times of the
 # compilers.
 #
 # Usage:
@@ -47,7 +50,7 @@ case "$HOST" in
 esac
 
 mkdir -p "$WORK"
-rm -rf "$WORK/g1" "$WORK/g2" "$WORK/D" "$WORK/D2" "$WORK/A0"
+rm -rf "$WORK/g1" "$WORK/g2" "$WORK/D" "$WORK/D2" "$WORK/D3" "$WORK/D4" "$WORK/A0"
 mkdir "$WORK/g1" "$WORK/g2"
 
 if [ -n "${ALANG_COMPILER:-}" ]; then
@@ -136,15 +139,37 @@ if [ $STATUS -eq 0 ]; then
     echo "  dfvm_as.o  $(size_of "$WORK/g1/dfvm_as.o") bytes  sha256 $(sha "$WORK/g1/dfvm_as.o")"
 fi
 
-# The compiler that came through DFVM against the direct one.
-T_DFVM=$(seconds "$WORK/g1/parser" "$ROOT/selfhost/parser.al" "$WORK/D2" --exec $TARGET_FLAGS)
+# The compiler that came through DFVM against the direct one.  Each is
+# run once before it is timed: the first start of a new program takes
+# longer on macOS, which checks its signature then.
+"$WORK/D" "$ROOT/selfhost/parser.al" "$WORK/D3" --exec $TARGET_FLAGS > /dev/null 2>&1
+"$WORK/g1/parser" "$ROOT/selfhost/parser.al" "$WORK/D2" --exec $TARGET_FLAGS > /dev/null 2>&1
 T_DIRECT=$(seconds "$WORK/D" "$ROOT/selfhost/parser.al" "$WORK/D3" --exec $TARGET_FLAGS)
+T_DFVM=$(seconds "$WORK/g1/parser" "$ROOT/selfhost/parser.al" "$WORK/D2" --exec $TARGET_FLAGS)
 if [ -f "$WORK/D2" ] && cmp -s "$WORK/D" "$WORK/D2"; then
     echo "PASS: the compiler built through DFVM writes the same compiler as the direct one ($(size_of "$WORK/D") bytes)"
 else
     echo "FAIL: the compiler built through DFVM does not reproduce the direct compiler"
     STATUS=1
 fi
-echo "  compiler, direct code:   $(size_of "$WORK/D") bytes, compiles itself in ${T_DIRECT}s"
-echo "  compiler, through DFVM:  $(size_of "$WORK/g1/parser") bytes, compiles itself in ${T_DFVM}s"
+
+# The compiler run from memory: the assembler translates parser.dfasm and
+# runs it at once.  The time includes the translation.
+rm -f "$WORK/D4"
+"$WORK/g1/dfvm_as" "$WORK/g1/parser.dfasm" --run "$ROOT/selfhost/parser.al" "$WORK/D4" --exec $TARGET_FLAGS \
+    > "$WORK/D4.log" 2>&1
+T_MEMORY=$(seconds "$WORK/g1/dfvm_as" "$WORK/g1/parser.dfasm" --run "$ROOT/selfhost/parser.al" "$WORK/D4" --exec $TARGET_FLAGS)
+if [ -f "$WORK/D4" ] && cmp -s "$WORK/D" "$WORK/D4"; then
+    echo "PASS: the compiler run from memory (dfvm-as --run) writes the same compiler"
+else
+    echo "FAIL: the compiler run from memory does not reproduce the direct compiler"
+    if [ -f "$WORK/D4.log" ]; then
+        tail -c 600 "$WORK/D4.log"
+        echo ""
+    fi
+    STATUS=1
+fi
+echo "  compiler, direct code:      $(size_of "$WORK/D") bytes, compiles itself in ${T_DIRECT}s"
+echo "  compiler, through DFVM:     $(size_of "$WORK/g1/parser") bytes, compiles itself in ${T_DFVM}s"
+echo "  compiler, run from memory:  no file, translated and run in ${T_MEMORY}s"
 exit $STATUS

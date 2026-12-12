@@ -14,12 +14,18 @@
 # Programs that use memory or system call instructions run as native code
 # only: the interpreter does not run those instructions.
 #
+# Every program that runs from an object file is also run from memory by
+# the assembler itself (--run, the just-in-time path) and must print the
+# same once more.
+#
 # Usage:
 #   ./selfhost/tests/run_dfvm_tests.sh
 #
 # Environment:
 #   ALANG_COMPILER, DFVM_AS   see below
 #   DFVM_NATIVE=0             leave out everything that needs the linker
+#                             (and with it the runs from memory)
+#   DFVM_RUN=0                leave out the runs from memory (--run)
 #   DFVM_CROSS_AARCH64=1      on Linux x86-64 with aarch64-linux-gnu-ld and
 #                             qemu-aarch64: also link and run the programs
 #                             as aarch64 Linux objects
@@ -64,6 +70,7 @@ fi
 
 NATIVE_RUN=0
 NATIVE_SKIP=0
+MEMORY_RUN=0
 
 # link_object EXE OBJECT...
 # Links object files written by the assembler for this machine into EXE.
@@ -119,6 +126,14 @@ native_check() {
     if [ "$got" != "$clean_expected" ]; then
         echo "FAIL: $name - as native code it printed '$got', expected '$clean_expected'"
         return 1
+    fi
+    if [ "${DFVM_RUN:-1}" != "0" ]; then
+        got=$("$DFVM_AS" "$asm_file" --run 2>/dev/null | clean_text)
+        if [ "$got" != "$clean_expected" ]; then
+            echo "FAIL: $name - run from memory (--run) it printed '$got', expected '$clean_expected'"
+            return 1
+        fi
+        MEMORY_RUN=$((MEMORY_RUN + 1))
     fi
     if [ "${DFVM_CROSS_AARCH64:-0}" = "1" ]; then
         if ! "$DFVM_AS" "$asm_file" "$obj" --object --target=linux --aarch64 > "$log" 2>&1 \
@@ -327,6 +342,7 @@ object_run_check() {
     shift 3
     local exe="$TMPDIR/${name}.exe"
     local log="$TMPDIR/${name}_obj.log"
+    local first="$1"
     local objs=()
     while [ $# -gt 0 ] && [ "$1" != "--" ]; do
         if ! "$DFVM_AS" "$1" "$1.o" --object > "$log" 2>&1; then
@@ -350,13 +366,24 @@ object_run_check() {
     got=$(echo "$got" | clean_text)
     local want
     want=$(echo "$expected[$status]" | tr -d ' \n')
-    if [ "$got" = "$want" ]; then
-        echo "PASS: $name"
-        PASS=$((PASS + 1))
-    else
+    if [ "$got" != "$want" ]; then
         echo "FAIL: $name - expected '$want' (output and [exit status]), got '$got'"
         FAIL=$((FAIL + 1))
+        return 1
     fi
+    # A program of one file also runs from memory, with the same arguments.
+    if [ ${#objs[@]} -eq 1 ] && [ "${DFVM_RUN:-1}" != "0" ]; then
+        got=$("$DFVM_AS" "$first" --run "$@" 2>/dev/null; echo "[$?]")
+        got=$(echo "$got" | clean_text)
+        if [ "$got" != "$want" ]; then
+            echo "FAIL: $name - run from memory (--run): expected '$want' (output and [exit status]), got '$got'"
+            FAIL=$((FAIL + 1))
+            return 1
+        fi
+        MEMORY_RUN=$((MEMORY_RUN + 1))
+    fi
+    echo "PASS: $name"
+    PASS=$((PASS + 1))
 }
 
 # dfvm_native_test NAME SOURCE EXPECTED_OUTPUT
@@ -1838,12 +1865,219 @@ dfvm_asm_error_test "obj_err_outside_function" \
     ":1: error: instruction outside a function" \
     --object
 
+echo "--- Run from memory (--run) ---"
+
+# dfvm_run_test NAME ASSEMBLY EXPECTED_OUTPUT EXPECTED_STATUS [ARG...]
+# Runs hand-written DFVM assembly from memory with the ARGs and checks
+# what it prints and its exit status.
+dfvm_run_test() {
+    local name="$1"
+    local text="$2"
+    local expected="$3"
+    local status="$4"
+    shift 4
+    TOTAL=$((TOTAL + 1))
+
+    printf '%s\n' "$text" > "$TMPDIR/${name}.dfasm"
+    local got
+    got=$("$DFVM_AS" "$TMPDIR/${name}.dfasm" --run "$@" 2>/dev/null; echo "[$?]")
+    got=$(echo "$got" | clean_text)
+    local want
+    want=$(echo "$expected[$status]" | tr -d ' \n')
+    if [ "$got" = "$want" ]; then
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+        MEMORY_RUN=$((MEMORY_RUN + 1))
+    else
+        echo "FAIL: $name - expected '$want' (output and [exit status]), got '$got'"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+# dfvm_run_error_test NAME ASSEMBLY EXPECTED_MESSAGE
+# The assembler must refuse to run ASSEMBLY: exit status 1, an error that
+# contains EXPECTED_MESSAGE, and nothing on standard output.
+dfvm_run_error_test() {
+    local name="$1"
+    local text="$2"
+    local expected="$3"
+    TOTAL=$((TOTAL + 1))
+
+    printf '%s\n' "$text" > "$TMPDIR/${name}.dfasm"
+    "$DFVM_AS" "$TMPDIR/${name}.dfasm" --run > "$TMPDIR/${name}.out" 2> "$TMPDIR/${name}.err"
+    local rc=$?
+    if [ $rc -ne 1 ]; then
+        echo "FAIL: $name - expected exit status 1, got $rc"
+        FAIL=$((FAIL + 1))
+    elif [ -s "$TMPDIR/${name}.out" ]; then
+        echo "FAIL: $name - the program ran although the assembler found an error"
+        FAIL=$((FAIL + 1))
+    elif ! grep -qF -- "$expected" "$TMPDIR/${name}.err"; then
+        echo "FAIL: $name - expected an error with '$expected', got:"
+        cat "$TMPDIR/${name}.err"
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+    fi
+}
+
+if [ "${DFVM_NATIVE:-1}" = "0" ] || [ "${DFVM_RUN:-1}" = "0" ]; then
+    echo "(left out: DFVM_NATIVE=0 or DFVM_RUN=0)"
+else
+
+# main gets the input path and what follows --run; words that look like
+# options of the assembler belong to the program too.
+dfvm_run_test "run_arguments" \
+    '.func @main
+    param argc: i64
+    param argv: i64
+    push_local argc
+    call_builtin println_i64 1
+    pop
+    push_local argv
+    i64.load 8
+    i64.load8_u
+    call_builtin println_i64 1
+    pop
+    push_local argv
+    i64.load 24
+    i64.load8_u
+    call_builtin println_i64 1
+    pop
+    push_local argv
+    push_local argc
+    push_i64 8
+    i64.mul
+    i64.add
+    i64.load
+    call_builtin println_i64 1
+    pop
+    push_local argc
+    push_i64 10
+    i64.add
+    ret
+.endfunc' \
+    "4 97 122 0" 14 alpha --object zeta
+
+dfvm_run_test "run_input_path_is_first_argument" \
+    '.func @main
+    param argc: i64
+    param argv: i64
+    push_local argv
+    i64.load
+    call_builtin println_str 1
+    pop
+    push_local argc
+    ret
+.endfunc' \
+    "$TMPDIR/run_input_path_is_first_argument.dfasm" 1
+
+dfvm_run_test "run_globals_and_strings" \
+    '.global @a: i64 = 40
+.global @b: i64 = -3
+.func @add
+    param x: i64
+    ret r: i64
+    push_global @a
+    push_local x
+    i64.add
+    pop_global @a
+    push_global @a
+    ret
+.endfunc
+.func @main
+    push_str "sum"
+    call_builtin println_str 1
+    pop
+    push_global @b
+    call @add 1
+    call_builtin println_i64 1
+    pop
+    push_global @a
+    push_global @b
+    i64.sub
+    ret
+.endfunc' \
+    "sum 37" 40
+
+dfvm_run_test "run_halt" \
+    '.func @stop
+    push_str "stopping"
+    call_builtin println_str 1
+    pop
+    halt
+.endfunc
+.func @main
+    call @stop 0
+    pop
+    push_i64 9
+    ret
+.endfunc' \
+    "stopping" 0
+
+dfvm_run_error_test "run_err_unknown_function" \
+    '.func @main
+    push_str "must not print"
+    call_builtin println_str 1
+    pop
+    call @missing 0
+    ret
+.endfunc' \
+    ":5: error: unknown function"
+
+dfvm_run_error_test "run_err_no_main" \
+    '.func @f
+    push_i64 1
+    ret
+.endfunc' \
+    "error: no function named main"
+
+dfvm_run_error_test "run_err_yield" \
+    '.func @main
+    push_i64 1
+    yield
+    ret
+.endfunc' \
+    ":3: error: yield is not supported by --run yet"
+
+dfvm_run_error_test "run_err_main_parameters" \
+    '.func @main
+    param a: i64
+    param b: i64
+    param c: i64
+    push_i64 1
+    ret
+.endfunc' \
+    ": error: main takes at most 2 parameters (argc and argv) when run from memory"
+
+# --run takes one input file and no output file.
+TOTAL=$((TOTAL + 1))
+printf '.func @main\n    push_i64 0\n    ret\n.endfunc\n' > "$TMPDIR/run_usage.dfasm"
+"$DFVM_AS" "$TMPDIR/run_usage.dfasm" "$TMPDIR/run_usage.out" --run > /dev/null 2> "$TMPDIR/run_usage.err"
+rc_two=$?
+"$DFVM_AS" --run "$TMPDIR/run_usage.dfasm" > /dev/null 2>> "$TMPDIR/run_usage.err"
+rc_none=$?
+if [ $rc_two -eq 2 ] && [ $rc_none -eq 2 ] && [ "$(grep -c '^usage:' "$TMPDIR/run_usage.err")" = "2" ] \
+    && [ ! -e "$TMPDIR/run_usage.out" ]; then
+    echo "PASS: run_usage"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: run_usage - expected the usage text and exit status 2 twice, got $rc_two and $rc_none"
+    FAIL=$((FAIL + 1))
+fi
+
+fi
+
 echo ""
 echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
 if [ "${DFVM_NATIVE:-1}" != "0" ]; then
     echo "  As native code too: $NATIVE_RUN programs ($NATIVE_SKIP use what object files"
     echo "  cannot hold yet: coroutines, channels, float and string builtins)"
+    if [ "${DFVM_RUN:-1}" != "0" ]; then
+        echo "  Run from memory too (--run): $MEMORY_RUN programs"
+    fi
 fi
 echo "============================================"
 if [ $FAIL -eq 0 ]; then
