@@ -32,8 +32,11 @@ Status: the assembler writes bytecode and object files. For every program
 the compiler can translate to DFVM, the assembled bytecode is byte for byte
 the file that `parser --dfvm` writes directly. Object files hold machine
 code for aarch64 or x86-64 and are linked by the system linker; they cover
-the instructions and the print builtins, not yet coroutines, channels and
-the other builtins (see "Object files").
+the instructions, the print builtins and `str_eq`, not yet coroutines,
+channels and the other builtins (see "Object files"). The compiler and the
+assembler build themselves this way: both sources go through DFVM assembly,
+object files and the system linker, and the programs that come out
+reproduce the same files (see "Self-hosting").
 
 ## A small program
 
@@ -170,6 +173,11 @@ stack and the values it leaves, with the top on the right.
 | `i64.and` `i64.or` `i64.xor` | a b → r | bit operations | `30` `31` `32` |
 | `i64.eqz` | a → r | 1 if a is 0, else 0 (the `!` of alang) | `33` |
 | `i64.shl` `i64.shr` | a b → r | a shifted left, or right with the sign kept, by b bits | `34` `35` |
+| `i64.load [OFF]` | a → v | the 64 bits in memory at address a + OFF | `46` `00` i32 |
+| `i64.load8_u [OFF]` | a → v | the byte at address a + OFF, as a number from 0 to 255 | `46` `0A` i32 |
+| `i64.store [OFF]` | a v → | store the 64 bits of v at address a + OFF | `47` `00` i32 |
+| `i64.store8 [OFF]` | a v → | store the lowest byte of v at address a + OFF | `47` `0A` i32 |
+| `syscall N` | nr a1 ... aN → r | system call number nr with N arguments, N from 0 to 6 | `63` u8 |
 | `br LABEL` | | jump | `50` u32 |
 | `br_if LABEL` | c → | jump if c is not 0 | `51` u32 |
 | `br_ifz LABEL` | c → | jump if c is 0 | `52` u32 |
@@ -195,6 +203,47 @@ slots 0 to N-1. `ret` takes the result from the top of the stack; the
 caller finds it on the stack in place of the arguments. Every function
 returns one value: the compiler ends a function that has no result with
 `push_null` and `ret`.
+
+### Memory and system calls
+
+The load and store instructions read and write the memory of the running
+program at an address taken from the stack. OFF is a constant added to the
+address; it may be left out and is then 0, and it must fit in a signed
+32-bit number. The compiler writes them for `__mem_load`, `__mem_store`,
+`__byte_load` and `__byte_store`, always with offset 0:
+
+```
+;; __mem_store(p, __byte_load(s, 3))
+    push_local p
+    push_local s
+    push_i64 3
+    i64.add
+    i64.load8_u
+    i64.store
+```
+
+`syscall N` calls the kernel. The call number lies on the stack below the
+N arguments; the result is what the kernel returns. The numbers are those
+of the system the program runs on (`write` is 4 on macOS, 1 on Linux
+x86-64, 64 on Linux aarch64), so a program that uses `syscall` is written
+for one system. The compiler writes it for `__syscall(nr, a1, ...)`.
+
+In bytecode the three are `LOAD_PTR` (`46`), `STORE_PTR` (`47`) and
+`SYSCALL_RAW` (`63`). `LOAD_PTR` and `STORE_PTR` take one byte for the type
+of the value in memory and four bytes for the offset; the type numbers are
+those of design document 15 (0 = i64, 10 = u8), and the other types are
+kept for later. Document 15 also has `LOAD` (`71`), `STORE` (`72`) and
+`SYSCALL` (`B0`). They are not used here, because they mean something
+else: `LOAD` and `STORE` address a heap that belongs to the virtual
+machine by a constant offset, and `SYSCALL` picks from a table of the
+virtual machine's own calls. Code that a compiler can be written in needs
+addresses of the real machine and the calls of the real kernel.
+
+These instructions run as machine code only. The interpreter in
+`parser.al` (`--run-dfvm`) keeps strings as offsets into its own buffer
+and has no memory to hand out, so it stops with `the interpreter does not
+run memory and system call instructions; assemble the program to an object
+file`.
 
 ### Strings
 
@@ -337,9 +386,9 @@ The assembler reports these with `... is not supported in object files
 yet` and writes no file:
 
 - `yield` and `coro_ret` (coroutines).
-- Builtins other than `println_i64`, `print_i64`, `println_str` and
-  `print_str`: floats, coroutines, channels, the scheduler and the string
-  builtins.
+- Builtins other than `println_i64`, `print_i64`, `println_str`,
+  `print_str` and `str_eq`: floats, coroutines, channels, the scheduler
+  and the other string builtins.
 - `push_fn` of a function from another file.
 
 Two rules are stricter than for bytecode, where the interpreter does not
@@ -353,19 +402,75 @@ mind:
 ## What the compiler can translate today
 
 `--emit-dfvm-asm` and `--dfvm` cover the same part of the language:
-integers, strings, globals, `let` and `mut`, arithmetic and comparisons,
-`if`, `while`, function calls, closures called with `__call_fn`, coroutines
-with `yield`, channels and the string builtins. Not covered yet: `for`,
-`break`, `continue`, `match`, structs and field access, `await`, and the
-memory and system builtins (`__mem_load`, `__mem_store`, `__byte_load`,
-`__byte_store`, `__syscall`). The compiler's own source needs the last
-group, so it cannot be translated to DFVM assembly yet.
+integers, strings, globals, `let` and `mut`, arithmetic, comparisons and
+bit operations, `if`, `while`, `for`, `break` and `continue`, function
+calls, closures called with `__call_fn`, coroutines with `yield`, channels,
+the string builtins, and the memory and system builtins (`__mem_load`,
+`__mem_store`, `__byte_load`, `__byte_store`, `__syscall`). That is all the
+compiler's own source and the assembler's source use. Not covered yet:
+`match`, structs and field access, and `await`; the compiler reports
+`match` as an error, and it writes no DFVM file after any error.
+
+The DFVM output follows the direct code generator where the language
+leaves a choice:
+
+- `&&` and `||` are `i64.and` and `i64.or`: both sides are always
+  evaluated.
+- `>>` keeps the sign (`i64.shr`).
+- `for i in a..b` counts while `i < b`; `continue` goes to the step that
+  adds 1.
+- A function with a result variable whose last statement is a call or
+  another expression returns the value of that statement. So
+  `fn f() -> (r: i64) { g() }` returns what `g` returns.
+- `__mem_store` and `__byte_store` have the stored value as their value.
+
+A program that declares the compiler's runtime globals (`SC_WRITE`,
+`SC_READ`, `SC_OPEN`, `SC_CLOSE`, `SC_MMAP`, `SC_EXIT`, `g_target_os`,
+`T_MAP_FLAGS`) and is compiled with `--target=linux --x86-64` gets the
+Linux numbers as the first values of these globals, as the direct
+generator stores them at the start of `main`. This is how one source of
+the compiler serves macOS and Linux.
+
+## Self-hosting
+
+The compiler (`selfhost/parser.al`) and the assembler
+(`selfhost/dfvm_as.al`) can be built through DFVM:
+
+```sh
+parser  selfhost/parser.al parser.dfasm --emit-dfvm-asm
+dfvm-as parser.dfasm parser.o --object
+ld -o parser2 parser.o                     # for macOS see "Object files"
+```
+
+`parser2` is a full compiler. Its code came through DFVM assembly and the
+assembler; the code it writes with `--exec` still comes from the direct
+code generator.
+
+`selfhost/tests/run_dfvm_fixed_point.sh` checks this on macOS/arm64 and
+Linux/x86-64. It builds the compiler and the assembler through DFVM, once
+with programs from the direct generator and once more with the two
+programs that came out, and requires that
+
+1. the assembly text and the object files of the two rounds are
+   byte-identical, and
+2. the compiler built through DFVM compiles `parser.al` with `--exec` to
+   the same bytes as the compiler built directly.
+
+It also prints sizes and self-compile times. On Linux x86-64 the compiler
+built through DFVM is about a quarter of the size of the direct one
+(335,624 against 1,387,036 bytes) and compiles itself in about the same
+time.
 
 ## Limits
 
 Assembler: 262,144 names in total, 65,536 globals, 65,536 slots in a
-function, 255 arguments in a call, functions nested 60 deep. The
-interpreter in `parser.al` is narrower: 512 slots in a function and
-1 MiB for a bytecode file. Object files: 1,048,576 relocations (two for
-every function on aarch64, one on x86-64, and one for every call to
-another file), and a conditional branch on aarch64 reaches 1 MiB.
+function, 255 arguments in a call, 6 arguments in a system call,
+functions nested 60 deep. The interpreter in `parser.al` is narrower: 512
+slots in a function and 1 MiB for a bytecode file. Object files: 1,048,576
+relocations (two for every function on aarch64, one on x86-64, and one for
+every call to another file), and a conditional branch on aarch64 reaches
+1 MiB.
+
+Compiler, for DFVM output: 65,536 functions, 65,536 calls in a bytecode
+file (`--dfvm`; the text has no such limit), 1 MiB of string constants,
+and 1,024 `break` or `continue` statements waiting in nested loops.

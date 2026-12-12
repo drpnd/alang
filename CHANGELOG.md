@@ -22,6 +22,10 @@ All notable changes to alang are documented here. The format is based on
 - DFVM assembler `selfhost/dfvm_as.al`, written in alang: turns DFVM assembly into bytecode identical to the compiler's own `--dfvm` output
 - DFVM assembler: `--object` writes machine code in object files for the system linker: Mach-O for macOS (aarch64), ELF for Linux (aarch64, x86-64). Calls between object files are left to the linker. Coroutines, channels and the builtins other than printing are not in object files yet
 - `run_dfvm_tests.sh` links and runs every program it can as native code and compares the output with the interpreter's
+- DFVM: instructions for memory and system calls: `i64.load`, `i64.load8_u`, `i64.store`, `i64.store8` (bytecode `LOAD_PTR` 0x46, `STORE_PTR` 0x47) and `syscall N` (`SYSCALL_RAW` 0x63). They run in object files; the interpreter in `parser.al` reports them
+- DFVM output of the self-hosting compiler: `for`, `break`, `continue`, `&&`, `||`, `__mem_load`, `__mem_store`, `__byte_load`, `__byte_store`, `__syscall`, and the result of a function whose last statement is an expression
+- DFVM assembler: `str_eq` in object files
+- The compiler and the DFVM assembler build themselves through DFVM assembly, object files and the system linker; `selfhost/tests/run_dfvm_fixed_point.sh` checks the fixed point on macOS/arm64 and Linux/x86-64
 
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)
@@ -29,6 +33,9 @@ All notable changes to alang are documented here. The format is based on
 - Self-hosting compiler: a chain that mixes operators of one precedence level (`a - b + c`, `a / b * c`, `a << 2 | 1`) lost everything after the first change of operator
 - DFVM: a call to a function defined later in the file went to the first function; every closure had the name of the last one in the function table
 - DFVM: `--dfvm` and `--run-dfvm` now work in a compiler built by itself, not only in one built by the C bootstrap
+- DFVM output: a block of about 1,900 statements or more overflowed the stack of the compiler
+- DFVM output: more than 512 functions or 1 MiB of bytecode wrote past the tables (the function table now holds 65,536 and is checked, the bytecode buffer grows)
+- DFVM output: no `.dfasm` or `.dfvm` file is written after a compile error
 
 ### Changed
 - Enhanced constant folding to handle immediate operands

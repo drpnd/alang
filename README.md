@@ -151,9 +151,10 @@ alang/
 The DFVM assembly path is being built out: the self-hosting compiler writes
 DFVM assembly text and a separate assembler, also written in alang, turns
 it into bytecode or into Mach-O/ELF object files with aarch64 or x86-64
-machine code for the system linker. Object files cover the instructions and
-the print builtins so far. The format is described in
-[dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md).
+machine code for the system linker. Object files cover the instructions,
+memory access, system calls and the print builtins so far, which is enough
+for the compiler and the assembler to build themselves this way. The
+format is described in [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md).
 
 ## Self-Hosting
 
@@ -175,6 +176,19 @@ itself. It emits machine code, the executable file format (Mach-O or ELF)
 and, on macOS, the ad-hoc code signature that the system requires,
 including its own SHA-256. macOS itself still loads `dyld` and `libSystem`
 into every process, but compiled programs call nothing in them.
+
+The compiler and the DFVM assembler also build themselves through DFVM
+assembly, object files and the system linker, and reach a fixed point
+there too:
+
+```bash
+# parser.al, dfvm_as.al ──► DFVM assembly ──► object files ──► ld ──► parser, dfvm-as
+# Round 2 repeats this with the two programs round 1 made.
+# Fixed point: the assembly and the object files of both rounds are identical,
+# and the compiler built through DFVM compiles parser.al to the same
+# executable as the compiler built directly.
+./selfhost/tests/run_dfvm_fixed_point.sh
+```
 
 ## Documentation
 
@@ -202,11 +216,11 @@ into every process, but compiled programs call nothing in them.
 | Suite | Count | Status |
 |-------|-------|--------|
 | Unit tests | 120/120 | ✅ |
-| DFVM tests | 99/99 | ✅ |
+| DFVM tests | 122/122 | ✅ |
 | Example tests | 59/59 | ✅ |
 | IR tests | 22/22 | ✅ |
 | QEMU tests | 58/58 | ✅ |
-| **Total** | **358/358** | ✅ |
+| **Total** | **381/381** | ✅ |
 
 ## License
 
