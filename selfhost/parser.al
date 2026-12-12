@@ -1793,7 +1793,9 @@ fn parse_import() (r: i64)
         mut imp_path = cur_val()
         mut r = advance()
         mut imp_fp = fopen(imp_path, "r")
-        if imp_fp == 0 {
+        // See do_parse: a failed open is negative on Linux and a small
+        // positive error number on macOS, never 0.
+        if imp_fp < 3 {
             mut r = parse_error("import: file not found")
             mut r = 1
         } else {
@@ -1865,7 +1867,7 @@ fn parse_mod() (r: i64)
         mut r = __byte_store(path_buf, i + 2, 108)
         mut r = __byte_store(path_buf, i + 3, 0)
         mut mod_fp = fopen(path_buf, "r")
-        if mod_fp == 0 {
+        if mod_fp < 3 {
             mut r = parse_error("mod: file not found")
             mut r = 1
         } else {
@@ -2028,12 +2030,55 @@ fn parse_enum_decl() (r: i64)
     mut r = 0
 }
 
+// Error reporting.  compile_error() prints "error: <msg>: <name>" on
+// stderr and counts the error.  When the count is not zero, do_codegen
+// writes no output file and run_compiler returns 1.
+let g_compile_errors: i64 = 0
+let g_err_nl: i64 = 0
+
+fn err_puts(s: i64) (r: i64)
+{
+    let len: i64 = 0
+    mut len = 0
+    while __byte_load(s, len) != 0 {
+        mut len = len + 1
+    }
+    mut r = sys_write(2, s, len)
+    mut r = 0
+}
+
+fn err_newline() (r: i64)
+{
+    if g_err_nl == 0 {
+        mut g_err_nl = malloc(8)
+        mut r = __byte_store(g_err_nl, 0, 10)
+    }
+    mut r = sys_write(2, g_err_nl, 1)
+    mut r = 0
+}
+
+// name may be 0 when the message needs no name.
+fn compile_error(msg: i64, name: i64) (r: i64)
+{
+    mut g_compile_errors = g_compile_errors + 1
+    mut r = err_puts("error: ")
+    mut r = err_puts(msg)
+    if name != 0 {
+        mut r = err_puts(": ")
+        mut r = err_puts(name)
+    }
+    mut r = err_newline()
+    mut r = 0
+}
+
 // Print error message with line number
 fn parse_error(msg: i64) (r: i64)
 {
     mut r = puts("Parse error at line:")
     mut r = print_line_num(cur_line())
     mut r = puts(msg)
+    // Also on stderr, and counted, so that the compiler stops with status 1.
+    mut r = compile_error(msg, 0)
     mut r = 0
 }
 
@@ -3925,6 +3970,11 @@ fn patch_one(ppos: i64, pname: i64) (r: i64)
             mut r = emit32_at(ppos, 0x94000000 | off26)
         }
     } else {
+        // An object file leaves the name to the linker.  A static
+        // executable has no linker, so the call can never be resolved.
+        if g_exec_elf == 1 {
+            mut r = compile_error("undefined function", pname)
+        }
         mut r = ext_add(pname, ppos)
     }
     mut r = 0
@@ -3998,6 +4048,10 @@ fn patch_fn_adr_calls() (r: i64)
                 mut aoff = foff - ppos
                 mut r = emit32_at(ppos, 0x10000000 | ((aoff & 3) << 29) | (((aoff >> 2) & 524287) << 5))
             }
+        } else {
+            // Not a local, a global, an enum or a function defined anywhere
+            // in the program.  The placeholder used to stay in the output.
+            mut r = compile_error("undefined variable or function", pname)
         }
         mut i = i + 1
     }
@@ -4210,6 +4264,8 @@ fn gen_assign_glob(name: i64) (r: i64)
     mut goff = glob_lookup(name)
     if goff >= 0 {
         mut r = gen_glob_store(goff)
+    } else {
+        mut r = compile_error("assignment to undefined variable", name)
     }
     mut r = 0
 }
@@ -7847,6 +7903,8 @@ fn gen_assign_stmt(a: i64, b: i64) (r: i64)
                 mut goff = glob_lookup(__mem_load(g_ast_val + a * 8))
                 if goff >= 0 {
                     mut r = gen_glob_store(goff)
+                } else {
+                    mut r = compile_error("assignment to undefined variable", __mem_load(g_ast_val + a * 8))
                 }
             }
         }
@@ -10641,9 +10699,22 @@ fn init_codegen() (r: i64)
 fn do_parse(arg1_ptr: i64) (r: i64)
 {
     let fp: i64 = 0
-    mut fp = fopen(arg1_ptr, "r")
-    if fp == 0 {
-        puts("fopen failed")
+    mut fp = -1
+    if arg1_ptr == 0 {
+        mut r = compile_error("no input file", 0)
+    } else {
+        mut fp = fopen(arg1_ptr, "r")
+        // A failed open is a negative number on Linux.  On macOS and FreeBSD
+        // the raw system call returns the positive error number instead,
+        // which looks like a file descriptor: 2 (ENOENT) for a missing file.
+        // Descriptors 0 to 2 are taken, so a real one is 3 or more.  Other
+        // error numbers (13, EACCES) are still not detected on those systems.
+        if fp < 3 {
+            mut r = compile_error("cannot open input file", arg1_ptr)
+            mut fp = -1
+        }
+    }
+    if fp < 0 {
         mut r = 1
     } else {
         mut g_src = malloc(1048576)
@@ -10657,6 +10728,9 @@ fn do_parse(arg1_ptr: i64) (r: i64)
         puts("PARSE DONE")
         mut r = type_check_pass(g_func_list)
         mut r = 0
+        if g_compile_errors > 0 {
+            mut r = 1
+        }
     }
 }
 
@@ -13272,6 +13346,11 @@ fn verify_code() (r: i64)
     let word: i64 = 0
     let last_word: i64 = 0
     mut i = 0
+    // The three patterns below are AArch64 instruction words.  x86-64 code
+    // is not made of 4-byte words, so the scan is skipped for it.
+    if g_target_isa == 1 {
+        mut i = g_code_pos
+    }
     while i < g_code_pos - 3 {
         mut word = __byte_load(g_code, i)
         mut word = word | (__byte_load(g_code, i + 1) << 8)
@@ -13348,10 +13427,21 @@ fn do_codegen(argv_ptr: i64) (r: i64)
     puts("GEN DONE")
     mut r = patch_calls()
     mut r = patch_fn_adr_calls()
+    if g_exec_elf == 1 {
+        if fn_lookup("main") < 0 {
+            mut r = compile_error("no main function", 0)
+        }
+    }
     mut g_stack_depth = 0
     mut r = verify_code()
 
     mut arg2_ptr = __mem_load(argv_ptr + 16)
+    if arg2_ptr == 0 {
+        mut r = compile_error("no output file", 0)
+    }
+    // After an error no output is written, so a build script cannot pick
+    // up a broken file.
+    if g_compile_errors == 0 {
     if g_exec_elf == 1 {
         mut r = write_elf_exec(arg2_ptr, g_code_pos)
     } else {
@@ -13359,6 +13449,7 @@ fn do_codegen(argv_ptr: i64) (r: i64)
         mut r = write_elf(arg2_ptr, g_code_pos)
     } else {
         mut r = write_macho(arg2_ptr, g_code_pos)
+    }
     }
     }
     }
@@ -13427,7 +13518,11 @@ fn run_compiler(argv_ptr: i64) (r: i64)
         mut r = status
     }
     }
+    // The exit status: 1 after any reported error, otherwise 0.
     mut r = 0
+    if g_compile_errors > 0 {
+        mut r = 1
+    }
 }
 
 fn main(argc: i32, argv: i64) (r: i32)
