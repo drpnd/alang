@@ -415,8 +415,12 @@ fn lex_number(c: i32) (r: i64)
             mut c = next_ch()
         }
         if c == 46 {
+            // c is the '.' at g_pos.  A second '.' right after it makes this
+            // the range operator (0..10), not a fraction.  This used to read
+            // peek(0), which is the same '.' again, so no number was ever a
+            // float literal.
             let nc: i64 = 0
-            mut nc = peek(0)
+            mut nc = peek(1)
             if nc == 46 {
                 mut c = 46
             } else {
