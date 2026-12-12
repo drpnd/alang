@@ -1599,8 +1599,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         /* mod a, b = a - (a / b) * b  =>  MSUB Rd=Ra-Rn*Rm */
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
-        emit_sdiv_reg(&ctx->tb, dst, src0, src1, 1);
-        { int __rc = emit_msub_reg(&ctx->tb, dst, dst, src1, src0, 1); if (rspill) spill_store(dst, rspill); return __rc; }
+        /* MSUB still reads both operands after SDIV, so the quotient must
+         * not go into a register that holds one of them.  A spilled result
+         * uses X17, which is also the scratch register of a spilled or
+         * immediate divisor; the quotient then goes to X28, the scratch
+         * register that CONST and CALL already use. */
+        int quot = (dst == src0 || dst == src1) ? 28 : dst;
+        emit_sdiv_reg(&ctx->tb, quot, src0, src1, 1);
+        { int __rc = emit_msub_reg(&ctx->tb, dst, quot, src1, src0, 1); if (rspill) spill_store(dst, rspill); return __rc; }
     }
 
     case IR_OPCODE_SHL:
