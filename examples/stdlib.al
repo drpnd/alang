@@ -22,19 +22,11 @@ fn str_hash(s: i64) (r: i64) {
     mut r = h
 }
 
+// SC_MMAP was never defined here or in the programs that import this file,
+// so the old __syscall(SC_MMAP, ...) used a code address as the system call
+// number.  __malloc maps memory with the right number for every target.
 fn malloc(size: i64) (r: i64) {
-    let map_flags: i64 = 0
-    mut map_flags = 4098
-    if SC_MMAP != 197 {
-        mut map_flags = 34
-    }
-    mut r = __syscall(SC_MMAP, 0, size, 3, map_flags, 0 - 1, 0)
-    if r < 0 {
-        mut r = __syscall(SC_MMAP, 0, size, 3, 34, 0 - 1, 0)
-    }
-    if r < 0 {
-        mut r = __syscall(SC_MMAP, 0, size, 3, 4098, 0 - 1, 0)
-    }
+    mut r = __malloc(size)
 }
 
 // === Builtin aliases (without __ prefix) ===
