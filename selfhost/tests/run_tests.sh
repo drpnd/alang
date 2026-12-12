@@ -335,6 +335,35 @@ compile_and_run() {
     fi
 }
 
+# compile_fails NAME SOURCE MESSAGE
+# The compiler must stop with a non-zero status, print MESSAGE and write
+# no output file.
+compile_fails() {
+    local name="$1"
+    local src="$2"
+    local msg="$3"
+    TOTAL=$((TOTAL + 1))
+
+    local al_file="$TMPDIR/${name}.al"
+    local o_file="$TMPDIR/${name}.o"
+
+    echo "$src" > "$al_file"
+
+    if $COMPILER "$al_file" "$o_file" --aarch64 --mach-o > "$TMPDIR/${name}.log" 2>&1; then
+        echo "FAIL: $name - the compiler returned 0"
+        FAIL=$((FAIL + 1))
+    elif ! grep -a -q "$msg" "$TMPDIR/${name}.log"; then
+        echo "FAIL: $name - message '$msg' not printed"
+        FAIL=$((FAIL + 1))
+    elif [ -e "$o_file" ]; then
+        echo "FAIL: $name - an output file was written despite the error"
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+    fi
+}
+
 echo "--- Native Float Operations ---"
 compile_and_run "float_add" \
     'fn main() (r: i32) { let x: f64 = 3.14 let y: f64 = 2.86 let z = __fadd(x, y) let i = __f2i(z) println(i) mut r = 0 }' \
@@ -562,6 +591,73 @@ compile_and_run "graph_closure_filter" \
 compile_and_run "graph_closure_reduce" \
     'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> reduce(|x, acc| x + acc, 0) |> sink("stdout") }' \
     "6"
+
+echo "--- Regressions: review fixes of December 2026 ---"
+
+# Every closure stage used to share the slot fp-160, so a graph with two
+# closures called the last one for both stages (printed 201 202 203).
+compile_and_run "graph_closure_two_stages" \
+    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> map(|y| y + 100) |> sink("stdout") }' \
+    "102104106"
+
+compile_and_run "graph_closure_three_stages" \
+    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> filter(|y| y > 2) |> map(|z| z + 100) |> sink("stdout") }' \
+    "104106"
+
+# Every coroutine stage used to keep its handle in x21.
+compile_and_run "graph_coro_two_stages" \
+    'coro gen() (r: i64) { yield 10; yield 20; yield 30; yield 40 }
+coro gen2() (r: i64) { yield 7; yield 8; yield 9; yield 6 }
+graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> gen |> gen2 |> sink("stdout") }' \
+    "789"
+
+# A stage after a coroutine used to be ignored by the sink.
+compile_and_run "graph_coro_then_closure" \
+    'coro gen() (r: i64) { yield 10; yield 20; yield 30; yield 40 }
+graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> gen |> map(|x| x + 1) |> sink("stdout") }' \
+    "112131"
+
+compile_and_run "graph_coro_then_fn" \
+    'coro gen() (r: i64) { yield 10; yield 20; yield 30; yield 40 }
+fn inc(x: i64) (r: i64) { mut r = x + 5 }
+graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> gen |> inc |> sink("stdout") }' \
+    "152535"
+
+# x1/vs and c1/as have the same djb2 hash, and so do ts/v1 and sz/u8.
+# Names used to be compared by hash only (printed 22 22 44 44).
+compile_and_run "name_collision_locals" \
+    'fn main() (r: i32) { let x1: i64 = 11 let vs: i64 = 22 let c1: i64 = 33 let as: i64 = 44 println(x1) println(vs) println(c1) println(as) mut r = 0 }' \
+    "11223344"
+
+compile_and_run "name_collision_globals_and_functions" \
+    'let ts: i64 = 5
+let v1: i64 = 6
+fn sz(a: i64) (r: i64) { mut r = a + 1 }
+fn u8(a: i64) (r: i64) { mut r = a + 100 }
+fn main() (r: i32) { println(ts) println(v1) println(sz(1)) println(u8(1)) mut r = 0 }' \
+    "562101"
+
+# A channel used to be one 4096-byte page whatever its capacity, so more
+# than 508 slots overflowed it.
+compile_and_run "chan_capacity_2000" \
+    'fn main() (r: i32) { let ch = __chan_create(2000) let i = 0 while i < 2000 { let s = __chan_send(ch, i * 3); mut i = i + 1 } let full = __chan_send(ch, 1) let sum = 0 mut i = 0 while i < 2000 { let v = __chan_recv(ch); mut sum = sum + v; mut i = i + 1 } println(full) println(sum) mut r = 0 }' \
+    "05997000"
+
+# __socket_send and __socket_recv used to issue link(2) and geteuid(2) on
+# macOS.  135 is socketpair on macOS: this test is macOS only.
+compile_and_run "socket_send_recv_socketpair" \
+    'fn main() (r: i32) { let sv = __malloc(16) let rc = __syscall(135, 1, 1, 0, sv) let fds = __mem_load(sv) let a = fds & 4294967295 let b = fds >> 32 let buf = __malloc(16) let buf2 = __malloc(16) __mem_store(buf, 12345) let n = __socket_send(a, buf, 8, 0) let m = __socket_recv(b, buf2, 8, 0) println(rc) println(n) println(m) println(__mem_load(buf2)) mut r = 0 }' \
+    "08812345"
+
+# Errors used to be silent: no message, an output file, exit status 0.
+compile_fails "error_undefined_variable" \
+    'fn main() (r: i64) { let a: i64 = 3 println(a + no_such_var) mut r = 0 }' \
+    "undefined variable or function: no_such_var"
+
+compile_fails "error_missing_import" \
+    'import "no_such_file.al"
+fn main() { println(1) }' \
+    "import: file not found"
 
 echo "--- String Operations ---"
 
