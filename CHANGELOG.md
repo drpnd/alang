@@ -26,6 +26,8 @@ All notable changes to alang are documented here. The format is based on
 - DFVM output of the self-hosting compiler: `for`, `break`, `continue`, `&&`, `||`, `__mem_load`, `__mem_store`, `__byte_load`, `__byte_store`, `__syscall`, and the result of a function whose last statement is an expression
 - DFVM assembler: `str_eq` in object files
 - The compiler and the DFVM assembler build themselves through DFVM assembly, object files and the system linker; `selfhost/tests/run_dfvm_fixed_point.sh` checks the fixed point on macOS/arm64 and Linux/x86-64
+- DFVM assembler: `--run` is a just-in-time virtual machine. `dfvm-as INPUT --run [ARGUMENT...]` translates the program to machine code in memory and runs it at once, with no file and no linker; the memory is writable first and executable afterwards, never both. The compiler itself runs this way (`dfvm-as parser.dfasm --run ...`), and `run_dfvm_fixed_point.sh` checks that it then writes the same compiler
+- `run_dfvm_tests.sh` also runs every program that runs from an object file from memory with `--run`
 
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)
@@ -45,6 +47,7 @@ All notable changes to alang are documented here. The format is based on
 - Self-hosting compiler: the bootstrap-built compiler object no longer references libc `printf`
 - Self-host test scripts build test programs with `--exec` instead of `ld` (`ALANG_LINK=ld` selects the old path) and rebuild a stale L1
 - DFVM assembly: the `param` lines must be the first lines of a function; the assembler reports one that comes later
+- `run_dfvm_fixed_point.sh` runs each compiler once before timing it (the first start of a new program is slower on macOS)
 
 ## [0.1.0] - 2026-09
 

@@ -5,7 +5,8 @@ it, and the DFVM assembler reads it:
 
 ```
 alang source ──► DFVM assembly ──► DFVM assembler ──► bytecode (.dfvm) ──► interpreter
-   parser.al --emit-dfvm-asm        dfvm_as.al    └──► object file (.o) ──► system linker ──► executable
+   parser.al --emit-dfvm-asm        dfvm_as.al    ├──► object file (.o) ──► system linker ──► executable
+                                                  └──► machine code in memory, run at once (--run)
 ```
 
 ```sh
@@ -17,6 +18,8 @@ parser  program.dfvm /dev/null --run-dfvm          # run the bytecode
 dfvm-as program.dfasm program.o --object           # assembler: assembly to machine code
 ld -o program program.o                            # link (Linux; for macOS see "Object files")
 ./program
+
+dfvm-as program.dfasm --run                        # assembler: translate into memory and run
 ```
 
 `parser` is a build of `selfhost/parser.al` and `dfvm-as` a build of
@@ -36,7 +39,9 @@ the instructions, the print builtins and `str_eq`, not yet coroutines,
 channels and the other builtins (see "Object files"). The compiler and the
 assembler build themselves this way: both sources go through DFVM assembly,
 object files and the system linker, and the programs that come out
-reproduce the same files (see "Self-hosting").
+reproduce the same files (see "Self-hosting"). With `--run` the assembler
+puts the same machine code into memory and runs it at once, with no file
+and no linker (see "Running from memory").
 
 ## A small program
 
@@ -399,6 +404,53 @@ mind:
 - `main` takes at most two parameters, and every instruction stands
   inside a function.
 
+## Running from memory
+
+`--run` is the just-in-time path. The assembler translates the program to
+machine code as it does for an object file, but into memory, and runs it
+at once. No file is written and no linker is involved.
+
+```sh
+dfvm-as program.dfasm --run [ARGUMENT...]
+```
+
+Everything behind `--run` belongs to the program, also words that look
+like options. Its `main` gets the argument count and the argument vector,
+with the input path first and the ARGUMENTs behind it. The exit status of
+`dfvm-as` is the result of `main`, and `halt` ends with status 0. A
+mistake in the text is reported as for the other outputs, with exit status
+1, before anything runs.
+
+The code is the code of an object file for the machine the assembler runs
+on, so the same instructions and builtins work and the same ones are
+missing (see "Not in object files yet"; the message reads `is not
+supported by --run yet`). What differs:
+
+- The code and the data lie in one piece of memory, the data on the next
+  64 KiB boundary behind the code. Every function finds the data at a
+  known distance, so nothing is left for a linker to fill in.
+- The program is one file. A call of a function that the file does not
+  define is an error (`unknown function`), and the file must have a
+  `main`.
+- The entry point is a function that the assembler calls. It takes no
+  arguments: the argument count and the argument vector are constants in
+  its code. It returns the result of `main` to the assembler.
+
+The memory is never writable and executable at the same time. It is
+writable while the code is written and is then made readable and
+executable with `mprotect` before it is called; the data stays writable
+and is not executable. Apple silicon does not allow both at once. The
+assembler does not flush the instruction cache itself: all code is
+written before its pages become executable and is not changed afterwards.
+
+The compiler runs this way too:
+
+```sh
+dfvm-as parser.dfasm --run program.al program --exec
+```
+
+compiles `program.al` with a compiler that exists only in memory.
+
 ## What the compiler can translate today
 
 `--emit-dfvm-asm` and `--dfvm` cover the same part of the language:
@@ -456,9 +508,11 @@ with programs from the direct generator and once more with the two
 programs that came out, and requires that
 
 1. the assembly text and the object files of the two rounds are
-   byte-identical, and
+   byte-identical,
 2. the compiler built through DFVM compiles `parser.al` with `--exec` to
-   the same bytes as the compiler built directly.
+   the same bytes as the compiler built directly, and
+3. the compiler run from memory (`dfvm-as parser.dfasm --run`) writes
+   those bytes as well.
 
 It also prints sizes and self-compile times. On Linux x86-64 the compiler
 built through DFVM is about a quarter of the size of the direct one

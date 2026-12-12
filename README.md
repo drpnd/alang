@@ -143,6 +143,7 @@ alang/
 └──────────┘
     ▲
     │ DFVM assembler (selfhost/dfvm_as.al) ──► Mach-O/ELF object files ──► system linker
+    │                                      └─► machine code in memory, run at once (--run)
 ┌───────────────┐
 │ DFVM assembly │ ◄── self-hosting compiler, --emit-dfvm-asm
 └───────────────┘
@@ -153,8 +154,10 @@ DFVM assembly text and a separate assembler, also written in alang, turns
 it into bytecode or into Mach-O/ELF object files with aarch64 or x86-64
 machine code for the system linker. Object files cover the instructions,
 memory access, system calls and the print builtins so far, which is enough
-for the compiler and the assembler to build themselves this way. The
-format is described in [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md).
+for the compiler and the assembler to build themselves this way. With
+`--run` the assembler is a just-in-time virtual machine: it translates a
+program to machine code in memory and runs it at once, with no file and no
+linker. The format is described in [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md).
 
 ## Self-Hosting
 
@@ -186,7 +189,8 @@ there too:
 # Round 2 repeats this with the two programs round 1 made.
 # Fixed point: the assembly and the object files of both rounds are identical,
 # and the compiler built through DFVM compiles parser.al to the same
-# executable as the compiler built directly.
+# executable as the compiler built directly.  So does the compiler when the
+# assembler runs it from memory (dfvm-as parser.dfasm --run ...).
 ./selfhost/tests/run_dfvm_fixed_point.sh
 ```
 
@@ -216,11 +220,11 @@ there too:
 | Suite | Count | Status |
 |-------|-------|--------|
 | Unit tests | 120/120 | ✅ |
-| DFVM tests | 124/124 | ✅ |
+| DFVM tests | 133/133 | ✅ |
 | Example tests | 59/59 | ✅ |
 | IR tests | 22/22 | ✅ |
 | QEMU tests | 58/58 | ✅ |
-| **Total** | **383/383** | ✅ |
+| **Total** | **392/392** | ✅ |
 
 ## License
 
