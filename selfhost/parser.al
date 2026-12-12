@@ -7732,7 +7732,16 @@ fn gen_call(name: i64, first_arg: i64) (r: i64)
                 mut r = gen_print_int_builtin(is_pln)
             }
         } else {
+            // A name can start like a builtin without being one that this
+            // compiler has, such as __region_alloc.  The dispatcher then
+            // emits nothing: the arguments stay on the stack and the
+            // "result" is whatever X0 held.
+            let code_before: i64 = 0
+            mut code_before = g_code_pos
             mut r = gen_call_builtin(g_call_name, arg_count)
+            if g_code_pos == code_before {
+                mut r = compile_error("unknown builtin function", saved_name)
+            }
         }
     } else {
         mut r = gen_call_normal2(g_call_name, arg_count)

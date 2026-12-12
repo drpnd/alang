@@ -713,6 +713,12 @@ compile_fails "error_closure_typed_parameter" \
     'fn main() (r: i64) { let f = |x: i64| x + 1 mut r = 0 }' \
     "closure: expected a parameter name"
 
+# A name that starts like a builtin but is not one this compiler has used
+# to compile into nothing, and the program crashed when it ran.
+compile_fails "error_unknown_builtin" \
+    'fn main() (r: i64) { let a = __region_alloc(16) __byte_store(a, 0, 7) mut r = 0 }' \
+    "unknown builtin function: __region_alloc"
+
 compile_fails "error_missing_import" \
     'import "no_such_file.al"
 fn main() { println(1) }' \
