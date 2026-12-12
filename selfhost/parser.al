@@ -5994,11 +5994,18 @@ fn gen_alloca_builtin(arg_count: i64) (r: i64)
         mut r = x86_sub_reg(4, x86_reg(0))
         mut r = x86_mov_reg(x86_reg(0), 4)
     } else {
+        // add x0, x0, #15; movn x1, #15 (x1 = -16); and x0, x0, x1;
+        // sub sp, sp, x0; mov x0, sp.
+        // Two words were wrong before and hid each other: the mask was
+        // movn x1, #0 (-1, no rounding), and the subtraction was the
+        // shifted-register form 0xCB0003FF, in which register 31 is XZR
+        // and not SP, so it did nothing.  Every __alloca returned the
+        // bottom of the frame and two of them shared their bytes.
         mut r = gen_pop_x0()
         mut r = gen_add_imm(0, 0, 15)
-        mut r = emit32(0x92800001)
+        mut r = emit32(0x928001E1)
         mut r = emit32(0x8A010000)
-        mut r = emit32(0xCB0003FF)
+        mut r = emit32(0xCB2063FF)
         mut r = emit32(0x910003E0)
     }
 }
@@ -8534,15 +8541,19 @@ fn ast_field(nd: i64, field: i64) (r: i64)
 // 1. ADD SP, SP, #4096  (deallocate the 4096-byte stack frame).
 // 2. LDP X29, X30, [SP], #16  (restore FP and LR, post-index).
 // 3. RET.
+// Function epilogue.  The stack pointer is taken back from the frame
+// pointer, not computed as SP + 4096: __alloca moves SP inside the
+// function, and adding the frame size then left SP below the saved
+// registers.
 fn gen_epilogue() (r: i64)
 {
     if g_target_isa == 1 {
-        mut r = x86_add_imm(4, 4096)
+        mut r = x86_mov_reg(4, 5)
         mut r = x86_pop_reg(3)
         mut r = x86_pop_reg(5)
         mut r = x86_ret()
     } else {
-        mut r = gen_add_imm(31, 31, 4096)
+        mut r = emit32(0x910003BF)
         mut r = gen_ldp_post(29, 30, 31, 2)
         mut r = gen_ret()
     }

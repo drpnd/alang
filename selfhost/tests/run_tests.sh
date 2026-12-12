@@ -722,6 +722,13 @@ compile_and_run "signed_div_negative_and_large" \
     'fn main() (r: i64) { let a: i64 = 0 - 73 let b: i64 = 10 println(a / b) println(a % b) let c: i64 = 3000000000 let d: i64 = 7 println(c / d) println(c % d) mut r = 0 }' \
     "-7-34285714284"
 
+# __alloca: on aarch64 it did not move SP, so two buffers in one function
+# were the same bytes; on x86-64 it moved SP and the function then
+# returned through a wrong stack pointer.
+compile_and_run "alloca_two_buffers" \
+    'fn add3(a: i64, b: i64, c: i64) (r: i64) { mut r = a + b + c } fn two(n: i64) (r: i64) { let a: i64 = 0 let b: i64 = 0 mut a = __alloca(64) mut b = __alloca(24) __mem_store(a, n) __mem_store(b, n + 1) __byte_store(a, 63, 7) __byte_store(b, 23, 9) let s: i64 = 0 mut s = add3(__mem_load(a), __mem_load(b), __byte_load(a, 63) + __byte_load(b, 23)) if a == b { mut s = 0 - 1 } mut r = s } fn main() (r: i32) { println(two(100)) println(two(200)) mut r = 0 }' \
+    "217417"
+
 # Errors used to be silent: no message, an output file, exit status 0.
 compile_fails "error_undefined_variable" \
     'fn main() (r: i64) { let a: i64 = 3 println(a + no_such_var) mut r = 0 }' \
