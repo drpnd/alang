@@ -681,7 +681,10 @@ _export(FILE *fp, arch_code_t *code)
     shdr_strtab.sh_offset = shdr_symtab.sh_offset + shdr_symtab.sh_size;
     shdr_strtab.sh_size = strtablen;
 
-    /* ELF header */
+    /* ELF header.  Cleared first: e_ident has six padding bytes after
+       EI_PAD that were written out as whatever the stack held, so two
+       runs on the same input gave different object files. */
+    memset(&hdr, 0, sizeof(hdr));
     hdr.e_ident[EI_MAG0] = '\x7f';
     hdr.e_ident[EI_MAG1] = 'E';
     hdr.e_ident[EI_MAG2] = 'L';
