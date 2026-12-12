@@ -5684,7 +5684,7 @@ fn gen_malloc_builtin(arg_count: i64) (r: i64)
             mut r = gen_movz(16, TSC_MMAP)
             mut r = emit32(0xD4001001)
         } else {
-            mut r = gen_movz(8, 222)
+            mut r = gen_movz(8, TSC_MMAP)
             mut r = emit32(0xD4000001)
         }
     }
@@ -6108,7 +6108,7 @@ fn gen_str_cat_builtin() (r: i64)
         mut r = gen_movz(16, TSC_MMAP)
         mut r = emit32(0xD4001001)
     } else {
-        mut r = gen_movz(8, 222)
+        mut r = gen_movz(8, TSC_MMAP)
         mut r = emit32(0xD4000001)
     }
     // X0 = new buffer. Save to X21.
@@ -6234,7 +6234,7 @@ fn gen_str_fmt_int_builtin() (r: i64)
         mut r = gen_movz(16, TSC_MMAP)
         mut r = emit32(0xD4001001)
     } else {
-        mut r = gen_movz(8, 222)
+        mut r = gen_movz(8, TSC_MMAP)
         mut r = emit32(0xD4000001)
     }
     // X0 = buffer ptr. Save to X20.
@@ -7578,7 +7578,7 @@ fn gen_enum_alloc() (r: i64)
             mut r = gen_movz(16, TSC_MMAP)
             mut r = emit32(0xD4001001)
         } else {
-            mut r = gen_movz(8, 222)
+            mut r = gen_movz(8, TSC_MMAP)
             mut r = emit32(0xD4000001)
         }
         mut r = gen_save_retval()
@@ -8479,8 +8479,14 @@ fn gen_main_init() (r: i64)
         mut r = x86_shl_imm(11, 16)        // R11 = 0x10000
         mut r = x86_or_reg(6, 11)          // RSI = 69632
         mut r = x86_mov_imm(2, 3)          // RDX = 3 (PROT_RW)
-        mut r = x86_mov_imm(10, 34)    // R10 = MAP_PRIVATE|MAP_ANONYMOUS (Linux)
-        mut r = x86_mov_imm(0, 9)      // RAX = mmap syscall # (Linux x86-64)
+        if g_target_os == 2 {
+            // FreeBSD: mmap is 477 and MAP_ANON is 0x1000
+            mut r = x86_mov_imm(10, T_MAP_FLAGS)
+            mut r = x86_mov_imm(0, TSC_MMAP)
+        } else {
+            mut r = x86_mov_imm(10, 34)    // R10 = MAP_PRIVATE|MAP_ANONYMOUS (Linux)
+            mut r = x86_mov_imm(0, 9)      // RAX = mmap syscall # (Linux x86-64)
+        }
         mut r = x86_mov_imm(8, 0 - 1)      // R8 = -1 (fd)
         mut r = x86_mov_imm(9, 0)          // R9 = 0 (offset)
         mut r = x86_syscall()
@@ -8497,7 +8503,7 @@ fn gen_main_init() (r: i64)
             mut r = gen_movz(16, TSC_MMAP)
             mut r = emit32(0xD4001001)
         } else {
-            mut r = gen_movz(8, 222)
+            mut r = gen_movz(8, TSC_MMAP)
             mut r = emit32(0xD4000001)
         }
         mut r = gen_mov(19, 0)
@@ -8691,8 +8697,14 @@ fn gen_func_body(name: i64, params: i64, rets: i64, body: i64, is_main: i64) (r:
                     mut r = gen_movz(8, 93)
                     mut r = emit32(0xD4000001)
                 } else {
-                    mut r = gen_movz(16, 1)
-                    mut r = emit32(0xD4001001)
+                    if g_target_os == 2 {
+                        // FreeBSD: exit is 1, number in X8, svc #0
+                        mut r = gen_movz(8, 1)
+                        mut r = emit32(0xD4000001)
+                    } else {
+                        mut r = gen_movz(16, 1)
+                        mut r = emit32(0xD4001001)
+                    }
                 }
             }
         }
@@ -9212,8 +9224,14 @@ fn gen_graph() (r: i64)
                 mut r = gen_movz(8, 93)
                 mut r = emit32(0xD4000001)
             } else {
-                mut r = gen_movz(16, 1)
-                mut r = emit32(0xD4001001)
+                if g_target_os == 2 {
+                    // FreeBSD: exit is 1, number in X8, svc #0
+                    mut r = gen_movz(8, 1)
+                    mut r = emit32(0xD4000001)
+                } else {
+                    mut r = gen_movz(16, 1)
+                    mut r = emit32(0xD4001001)
+                }
             }
         }
     }
@@ -13389,7 +13407,9 @@ fn run_compiler(argv_ptr: i64) (r: i64)
     if g_target_os == 2 {
         mut TSC_WRITE = 4
         mut TSC_MMAP = 477
-        mut T_MAP_FLAGS = 4110
+        // MAP_PRIVATE|MAP_ANON = 0x1002.  This was 4110 (0x100E); FreeBSD
+        // rejects mmap flag bits it does not define, and 0x4/0x8 are not.
+        mut T_MAP_FLAGS = 4098
     }
     if g_target_isa == 1 {
         if g_target_os == 1 {
