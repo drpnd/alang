@@ -1831,6 +1831,137 @@ dfvm_host_test "dfvm_syscall" \
 fi
 fi
 
+echo "--- String builtins (the runtime written in alang) ---"
+
+# The string builtins of machine code are written in alang, in
+# selfhost/dfvm_rt.al.  The assembler carries the DFVM assembly of that
+# file (rt_text in dfvm_as.al), which must be what the file compiles to.
+TOTAL=$((TOTAL + 1))
+if ALANG_COMPILER="$COMPILER" "$ROOT/selfhost/dfvm_rt_embed.sh" --check \
+    > "$TMPDIR/rt_embed.log" 2>&1; then
+    echo "PASS: dfvm_runtime_text_is_current"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: dfvm_runtime_text_is_current"
+    cat "$TMPDIR/rt_embed.log"
+    FAIL=$((FAIL + 1))
+fi
+
+# The interpreter has these builtins itself; machine code calls the
+# runtime.  Both must print the same.
+dfvm_test "dfvm_str_builtins" \
+    'fn show(s: i64) (r: i64) {
+    __print_str(s)
+    __print_str(" ")
+    mut r = 0
+}
+fn main() (r: i64) {
+    let a: i64 = 0
+    let b: i64 = 0
+    let c: i64 = 0
+    mut a = "hello"
+    mut b = ", world"
+    mut c = __str_cat(a, b)
+    __print_str_ln(c)
+    println(__str_len(c))
+    println(__str_len(""))
+    println(__str_at(c, 4))
+    println(__str_cmp("abc", "abd"))
+    println(__str_cmp("abd", "abc"))
+    println(__str_cmp("abc", "abc"))
+    println(__str_cmp("ab", "abc"))
+    println(__str_cmp("abc", "ab"))
+    mut r = show(__str_fmt_int(0))
+    mut r = show(__str_fmt_int(7))
+    mut r = show(__str_fmt_int(1234567890123))
+    mut r = show(__str_fmt_int(0 - 42))
+    mut r = show(__str_fmt_int(9223372036854775807))
+    __print_str_ln(__str_cat(__str_fmt_int(12), __str_cat(" + ", __str_fmt_int(0 - 5))))
+    println(__str_len(__str_cat("", "")))
+    println(__str_len(a) + __str_len(b))
+    mut r = 0
+}' \
+    "hello, world 12 0 111 -1 1 0 -1 1 0 7 1234567890123 -42 9223372036854775807 12 + -5 0 12"
+
+if [ "${DFVM_NATIVE:-1}" = "0" ]; then
+    echo "(left out: DFVM_NATIVE=0)"
+else
+
+# The smallest number has no positive counterpart.  Bytes above 127
+# compare as numbers from 0 to 255.
+dfvm_native_test "dfvm_str_runtime_edges" \
+    'fn main() (r: i64) {
+    let p: i64 = 0
+    let q: i64 = 0
+    __print_str_ln(__str_fmt_int(0 - 9223372036854775807 - 1))
+    __print_str_ln(__str_fmt_int(0 - 9223372036854775807))
+    mut p = __malloc(16)
+    mut q = __malloc(16)
+    __byte_store(p, 0, 200)
+    __byte_store(q, 0, 100)
+    println(__str_cmp(p, q))
+    println(__str_cmp(q, p))
+    println(__str_at(p, 0))
+    println(__str_len(p))
+    mut r = 0
+}' \
+    "-9223372036854775808 -9223372036854775807 1 -1 200 1"
+
+# Two object files that both use the runtime: each has its own copy,
+# which the other file does not see.
+TOTAL=$((TOTAL + 1))
+cat > "$TMPDIR/obj_str_main.dfasm" <<'DFASM'
+.func @main
+    ret r: i64
+    push_str "ab"
+    push_str "cd"
+    call_builtin str_cat 2
+    call_builtin println_str 1
+    pop
+    push_i64 7
+    call @describe 1
+    call_builtin println_str 1
+    pop
+    push_i64 0
+    ret
+.endfunc
+DFASM
+cat > "$TMPDIR/obj_str_lib.dfasm" <<'DFASM'
+.func @describe
+    param n: i64
+    ret r: i64
+    push_str "n = "
+    push_local n
+    call_builtin str_fmt_int 1
+    call_builtin str_cat 2
+    ret
+.endfunc
+DFASM
+object_run_check "obj_two_files_with_runtime" "abcd n = 7" 0 \
+    "$TMPDIR/obj_str_main.dfasm" "$TMPDIR/obj_str_lib.dfasm" --
+
+fi
+
+dfvm_asm_error_test "obj_err_runtime_builtin_arguments" \
+    '.func @main
+    push_str "a"
+    call_builtin str_len 2
+    ret
+.endfunc' \
+    ":3: error: this builtin takes 1 argument" \
+    --object
+
+dfvm_asm_error_test "asm_err_runtime_name" \
+    '.func @rt.str_len
+    push_i64 0
+    ret
+.endfunc
+.func @main
+    push_i64 0
+    ret
+.endfunc' \
+    ":1: error: names that start with rt. belong to the runtime of the assembler"
+
 echo "--- DFVM object file errors ---"
 
 dfvm_asm_error_test "obj_err_argument_count" \
@@ -2105,7 +2236,7 @@ echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
 if [ "${DFVM_NATIVE:-1}" != "0" ]; then
     echo "  As native code too: $NATIVE_RUN programs ($NATIVE_SKIP use what object files"
-    echo "  cannot hold yet: coroutines, channels, float and string builtins)"
+    echo "  cannot hold yet: coroutines, channels and float builtins)"
     if [ "${DFVM_RUN:-1}" != "0" ]; then
         echo "  Run from memory too (--run): $MEMORY_RUN programs"
     fi

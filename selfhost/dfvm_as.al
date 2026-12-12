@@ -14,6 +14,10 @@
 //       The just-in-time path: the same machine code, written into memory
 //       and run at once, with no file and no linker.
 //
+// The builtins that are written in alang (selfhost/dfvm_rt.al, the string
+// builtins) are part of this file as DFVM assembly: see rt_text, which
+// selfhost/dfvm_rt_embed.sh writes.
+//
 // The program reads the text three times.  Phase 0 gives every global
 // its number.  Phase 1 runs the code writers without storing anything,
 // which gives every function and label its code offset.  Phase 2 writes
@@ -152,6 +156,20 @@ let g_rt_int_off: i64 = 0
 let g_rt_str_off: i64 = 0
 let g_rt_eq_off: i64 = 0
 let g_entry_off: i64 = 0
+
+// The runtime written in alang (selfhost/dfvm_rt.al): the builtins that
+// are DFVM functions instead of machine code written here.  Its DFVM
+// assembly is the text in rt_text below.  When a program calls one of
+// these builtins in machine code, the text is added behind the input
+// (g_rtl_start is where it starts there, 0 before that) and assembled
+// with it.  g_rtl_sym maps a builtin number to the symbol of its
+// function plus 1.
+let g_rtl_len: i64 = 0
+let g_rtl_copy: i64 = 0
+let g_rtl_end: i64 = 0
+let g_rtl_start: i64 = 0
+let g_rtl_need: i64 = 0
+let g_rtl_sym: i64 = 0
 
 // The object file being built, the names of its symbols, and its symbol
 // table (see build_symbols).
@@ -1379,8 +1397,16 @@ fn a64_builtin() (r: i64)
     if g_a == 5 { mut ok = 2 }
     if g_a == 29 { mut ok = 3 }
     if g_a == 31 { mut ok = 4 }
+    if rtl_arity(g_a) >= 0 { mut ok = 5 }
     if ok == 0 {
         mut r = nat_unsupported("this builtin")
+    } else {
+    if ok == 5 {
+        // a builtin written in alang: a call of its function in the
+        // runtime.  bl ; add sp, sp, #(16 * arguments) ; push the result
+        mut r = a64_branch(0x94000000, rtl_target())
+        mut r = a64(0x910003FF | ((g_b * 16) << 10))
+        mut r = a64_push()
     } else {
     if ok == 4 {
         // alloc: mmap(0, size, read + write, private + anonymous, -1, 0)
@@ -1433,6 +1459,7 @@ fn a64_builtin() (r: i64)
         }
         // the result, 0, replaces the argument: str xzr, [sp]
         mut r = a64(0xF90003FF)
+    }
     }
     }
     }
@@ -1950,6 +1977,7 @@ fn x64_exit0() (r: i64)
 fn x64_builtin() (r: i64)
 {
     let ok: i64 = 0
+    let target: i64 = 0
     mut ok = 0
     if g_a == 1 { mut ok = 1 }
     if g_a == 2 { mut ok = 1 }
@@ -1957,8 +1985,19 @@ fn x64_builtin() (r: i64)
     if g_a == 5 { mut ok = 2 }
     if g_a == 29 { mut ok = 3 }
     if g_a == 31 { mut ok = 4 }
+    if rtl_arity(g_a) >= 0 { mut ok = 5 }
     if ok == 0 {
         mut r = nat_unsupported("this builtin")
+    } else {
+    if ok == 5 {
+        // a builtin written in alang: a call of its function in the
+        // runtime.  call rel32 ; add rsp, 8 * arguments ; push rax
+        mut target = rtl_target()
+        mut r = code8(0xE8)
+        mut r = x64_rel32(target)
+        mut r = xb(3, 0x4881C4)
+        mut r = code32(g_b * 8)
+        mut r = code8(0x50)
     } else {
     if ok == 4 {
         // alloc: mmap(0, size, read + write, private + anonymous, -1, 0)
@@ -2012,6 +2051,7 @@ fn x64_builtin() (r: i64)
         // the result, 0, replaces the argument: mov qword [rsp], 0
         mut r = xb(4, 0x48C70424)
         mut r = code32(0)
+    }
     }
     }
     }
@@ -2551,20 +2591,39 @@ fn do_global() (r: i64)
 fn do_func() (r: i64)
 {
     let idx: i64 = 0
+    let in_rtl: i64 = 0
     // a nested function ends the parameters of the function around it
     mut g_par_open = 0
     if scan_at_name() > 0 {
+        mut in_rtl = 0
+        if g_rtl_start > 0 {
+            if g_ws >= g_rtl_start {
+                mut in_rtl = 1
+            }
+        }
+        if in_rtl == 0 {
+            if rtl_name() == 1 {
+                if g_phase == 1 {
+                    mut r = fail_word("names that start with rt. belong to the runtime of the assembler")
+                }
+            }
+        }
         if g_phase == 1 {
             mut idx = sym_add(2, 0, g_ws, g_wl)
             if idx >= 0 {
                 __mem_store(g_sym_val + idx * 8, g_code_pos)
                 __mem_store(g_sym_aux + idx * 8, g_scope_next + 1)
-                if g_depth == 0 {
-                    __mem_store(g_ftop + g_ftop_n * 8, idx)
-                    mut g_ftop_n = g_ftop_n + 1
+                if in_rtl == 1 {
+                    // a function of the runtime: known in this file only
+                    mut r = rtl_note(idx)
                 } else {
-                    __mem_store(g_fnest + g_fnest_n * 8, idx)
-                    mut g_fnest_n = g_fnest_n + 1
+                    if g_depth == 0 {
+                        __mem_store(g_ftop + g_ftop_n * 8, idx)
+                        mut g_ftop_n = g_ftop_n + 1
+                    } else {
+                        __mem_store(g_fnest + g_fnest_n * 8, idx)
+                        mut g_fnest_n = g_fnest_n + 1
+                    }
                 }
             }
         }
@@ -2708,6 +2767,7 @@ fn do_line() (r: i64)
 // Read the whole text once, for the phase in g_phase.
 fn run_pass() (r: i64)
 {
+    let more: i64 = 0
     mut g_pos = 0
     mut g_line = 0
     mut g_depth = 0
@@ -2717,13 +2777,30 @@ fn run_pass() (r: i64)
     mut g_loc_base = 0
     mut g_par_n = 0
     mut g_par_open = 0
-    while next_line() == 1 {
-        if scan_word() > 0 {
-            mut r = do_line()
-        } else {
-            if g_phase == 1 {
-                if at_end() == 0 {
-                    mut r = fail_at("unexpected text", g_lp, g_le - g_lp)
+    mut more = 1
+    while more == 1 {
+        while next_line() == 1 {
+            if scan_word() > 0 {
+                mut r = do_line()
+            } else {
+                if g_phase == 1 {
+                    if at_end() == 0 {
+                        mut r = fail_at("unexpected text", g_lp, g_le - g_lp)
+                    }
+                }
+            }
+        }
+        mut more = 0
+        // The program calls a builtin that is written in alang: the
+        // runtime follows the input, here and in phase 2.
+        if g_phase == 1 {
+            if g_rtl_need == 1 {
+                if g_rtl_start == 0 {
+                    if g_depth == 0 {
+                        mut r = rtl_load()
+                        mut g_pos = g_rtl_start
+                        mut more = 1
+                    }
                 }
             }
         }
@@ -2809,6 +2886,141 @@ fn code_end() (r: i64)
         }
     }
     mut r = 0
+}
+
+// === The runtime written in alang ===
+
+// The number of arguments of builtin bid when the runtime written in
+// alang implements it in machine code, and -1 for every other builtin.
+fn rtl_arity(bid: i64) (r: i64)
+{
+    mut r = 0 - 1
+    if bid == 25 { mut r = 1 }
+    if bid == 26 { mut r = 2 }
+    if bid == 27 { mut r = 2 }
+    if bid == 28 { mut r = 1 }
+    if bid == 30 { mut r = 2 }
+}
+
+// One piece of the runtime text: lines with "|" between them, which
+// stands for the line end (a string literal of alang cannot hold one).
+// The first run over rt_text measures the text (g_rtl_copy 0), the second
+// writes it behind the input.
+fn rt(text: i64) (r: i64)
+{
+    let i: i64 = 0
+    let c: i64 = 0
+    mut i = 0
+    mut c = __byte_load(text, 0)
+    while c != 0 {
+        if c == 124 {
+            mut c = 10
+        }
+        if g_rtl_copy == 1 {
+            __byte_store(g_src, g_rtl_end, c)
+        }
+        mut g_rtl_end = g_rtl_end + 1
+        mut i = i + 1
+        mut c = __byte_load(text, i)
+    }
+    if g_rtl_copy == 1 {
+        __byte_store(g_src, g_rtl_end, 10)
+    }
+    mut g_rtl_end = g_rtl_end + 1
+    mut r = 0
+}
+
+// >>> runtime text (written by selfhost/dfvm_rt_embed.sh from dfvm_rt.al; do not edit)
+fn rt_text() (r: i64)
+{
+    mut r = rt(".func @rt.str_len|param s: i64|ret r: i64|push_i64 0|pop_local r|L1:|push_local s|push_local r|i64.add|i64.load8_u|push_i64 0|i64.ne|br_ifz L2|push_local r|push_i64 1|i64.add|pop_local r|br L1|L2:|push_local r|ret|.endfunc")
+    mut r = rt(".func @rt.str_at|param s: i64|param i: i64|ret r: i64|push_local s|push_local i|i64.add|i64.load8_u|pop_local r|push_local r|ret|.endfunc")
+    mut r = rt(".func @rt.str_cmp|param a: i64|param b: i64|ret r: i64|local i: i64|push_i64 0|pop_local i|local ca: i64|push_i64 0|pop_local ca|local cb: i64|push_i64 0|pop_local cb|local done: i64|push_i64 0|pop_local done|push_i64 0|pop_local r|push_i64 0|pop_local i|push_i64 0|pop_local done|L3:|push_local done|push_i64 0|i64.eq|br_ifz L4|push_local a|push_local i|i64.add|i64.load8_u|pop_local ca|push_local b|push_local i|i64.add|i64.load8_u|pop_local cb|push_local ca|push_local cb|i64.lt|br_ifz L5|push_i64 0|push_i64 1|i64.sub|pop_local r|push_i64 1|pop_local done|L5:|push_local ca|push_local cb|i64.gt|br_ifz L6|push_i64 1|pop_local r|push_i64 1|pop_local done|L6:|push_local ca|push_i64 0|i64.eq|br_ifz L7|push_i64 1|pop_local done|L7:|push_local i|push_i64 1|i64.add|pop_local i|br L3|L4:|push_local r|ret|.endfunc")
+    mut r = rt(".func @rt.str_cat|param a: i64|param b: i64|ret r: i64|local la: i64|push_i64 0|pop_local la|local lb: i64|push_i64 0|pop_local lb|local i: i64|push_i64 0|pop_local i|local p: i64|push_i64 0|pop_local p|push_local a|call @rt.str_len 1|pop_local la|push_local b|call @rt.str_len 1|pop_local lb|push_local la|push_local lb|i64.add|push_i64 1|i64.add|call_builtin alloc 1|pop_local p|push_i64 0|pop_local i|L8:|push_local i|push_local la|i64.lt|br_ifz L9|push_local p|push_local i|i64.add|push_local a|push_local i|i64.add|i64.load8_u|i64.store8|push_local i|push_i64 1|i64.add|pop_local i|br L8|L9:|push_i64 0|pop_local i|L10:|push_local i|push_local lb|i64.lt|br_ifz L11|push_local p|push_local la|push_local i|i64.add|i64.add|push_local b|push_local i|i64.add|i64.load8_u|i64.store8|push_local i|push_i64 1|i64.add|pop_local i|br L10|L11:|push_local p|push_local la|push_local lb|i64.add|i64.add|push_i64 0|i64.store8|push_local p|pop_local r|push_local r|ret|.endfunc")
+    mut r = rt(".func @rt.str_fmt_int|param v: i64|ret r: i64|local buf: i64|push_i64 0|pop_local buf|local pos: i64|push_i64 0|pop_local pos|local n: i64|push_i64 0|pop_local n|push_i64 32|call_builtin alloc 1|pop_local buf|push_i64 30|pop_local pos|push_local v|pop_local n|push_local n|push_i64 0|i64.gt|br_ifz L12|push_i64 0|push_local n|i64.sub|pop_local n|L12:|push_local n|push_i64 0|i64.eq|br_ifz L13|push_local buf|push_local pos|i64.add|push_i64 48|i64.store8|push_local pos|push_i64 1|i64.sub|pop_local pos|L13:|L14:|push_local n|push_i64 0|i64.ne|br_ifz L15|push_local buf|push_local pos|i64.add|push_i64 48|push_local n|push_i64 10|i64.rem|i64.sub|i64.store8|push_local pos|push_i64 1|i64.sub|pop_local pos|push_local n|push_i64 10|i64.div|pop_local n|br L14|L15:|push_local v|push_i64 0|i64.lt|br_ifz L16|push_local buf|push_local pos|i64.add|push_i64 45|i64.store8|push_local pos|push_i64 1|i64.sub|pop_local pos|L16:|push_local buf|push_local pos|i64.add|push_i64 1|i64.add|pop_local r|push_local r|ret|.endfunc")
+}
+// <<< runtime text
+
+// Put the runtime text behind the input, in a new buffer: the input, a
+// line end, the text.  Names are kept as offsets into g_src, so the
+// names read so far stay valid.
+fn rtl_load() (r: i64)
+{
+    let nbuf: i64 = 0
+    let i: i64 = 0
+    mut nbuf = alloc(g_src_len + g_rtl_len + 16)
+    mut i = 0
+    while i < g_src_len {
+        __byte_store(nbuf, i, __byte_load(g_src, i))
+        mut i = i + 1
+    }
+    __byte_store(nbuf, g_src_len, 10)
+    mut g_src = nbuf
+    mut g_rtl_start = g_src_len + 1
+    mut g_rtl_end = g_rtl_start
+    mut g_rtl_copy = 1
+    mut r = rt_text()
+    mut g_src_len = g_rtl_end
+    mut r = 0
+}
+
+// The function whose name was read last (symbol idx) belongs to the
+// runtime.  Its name is "rt." and then, when it implements a builtin, the
+// name of that builtin.
+fn rtl_note(idx: i64) (r: i64)
+{
+    let bid: i64 = 0
+    mut g_ws = g_ws + 3
+    mut g_wl = g_wl - 3
+    mut bid = builtin_id()
+    mut g_ws = g_ws - 3
+    mut g_wl = g_wl + 3
+    if bid > 0 {
+        __mem_store(g_rtl_sym + bid * 8, idx + 1)
+    }
+    mut r = 0
+}
+
+// 1 when the name read last starts with "rt.", the names of the runtime.
+fn rtl_name() (r: i64)
+{
+    mut r = 0
+    if g_wl >= 3 {
+        if __byte_load(g_src, g_ws) == 114 {
+            if __byte_load(g_src, g_ws + 1) == 116 {
+                if __byte_load(g_src, g_ws + 2) == 46 {
+                    mut r = 1
+                }
+            }
+        }
+    }
+}
+
+// A call of builtin g_a with g_b arguments goes to its function in the
+// runtime.  Checks the argument count, notes that the runtime is needed
+// and returns the code offset of the function (0 while phase 1 measures).
+fn rtl_target() (r: i64)
+{
+    let idx: i64 = 0
+    mut r = 0
+    if g_b != rtl_arity(g_a) {
+        if rtl_arity(g_a) == 1 {
+            mut r = fail("this builtin takes 1 argument")
+        } else {
+            mut r = fail("this builtin takes 2 arguments")
+        }
+        mut r = 0
+    }
+    mut g_rtl_need = 1
+    if g_emit == 1 {
+        mut idx = __mem_load(g_rtl_sym + g_a * 8)
+        if idx == 0 {
+            mut r = fail("internal: the runtime has no function for this builtin")
+            mut r = 0
+        } else {
+            mut r = __mem_load(g_sym_val + (idx - 1) * 8)
+        }
+    }
 }
 
 // === Files ===
@@ -3657,9 +3869,15 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_par_stack = alloc(1024)
         mut g_loc_ptr = alloc(524288)
         mut g_loc_len = alloc(524288)
+        // The length of the runtime text, in case the program needs it.
+        mut g_rtl_copy = 0
+        mut g_rtl_end = 0
+        mut r = rt_text()
+        mut g_rtl_len = g_rtl_end
+        mut g_rtl_sym = alloc(512)
         // a .func line takes at least 8 bytes of the text
-        mut g_fn_params = alloc(g_src_len + 128)
-        mut g_fn_slots = alloc(g_src_len + 128)
+        mut g_fn_params = alloc(g_src_len + g_rtl_len + 128)
+        mut g_fn_slots = alloc(g_src_len + g_rtl_len + 128)
         if g_fmt >= 2 {
             mut g_ext_sym = alloc(2097152)
             mut g_rel_off = alloc(8388608)

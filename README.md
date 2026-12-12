@@ -109,6 +109,7 @@ alang/
 ├── selfhost/
 │   ├── parser.al       # Self-hosting compiler (~12,000 lines)
 │   ├── dfvm_as.al      # DFVM assembler (DFVM assembly -> bytecode or object files)
+│   ├── dfvm_rt.al      # Builtins of DFVM machine code that are written in alang
 │   └── tests/          # Self-hosting tests
 ├── dfvm/
 │   ├── ASSEMBLY.md     # DFVM assembly text format
@@ -220,11 +221,11 @@ there too:
 | Suite | Count | Status |
 |-------|-------|--------|
 | Unit tests | 120/120 | ✅ |
-| DFVM tests | 135/135 | ✅ |
+| DFVM tests | 141/141 | ✅ |
 | Example tests | 59/59 | ✅ |
 | IR tests | 22/22 | ✅ |
 | QEMU tests | 58/58 | ✅ |
-| **Total** | **394/394** | ✅ |
+| **Total** | **400/400** | ✅ |
 
 ## License
 

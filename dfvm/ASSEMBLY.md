@@ -121,6 +121,10 @@ closures: it writes a `br` around the nested function, which gets the name
 `@__cl_N`. A nested function is a function of its own: it has its own slots
 and its own labels, and it is called and referred to like any other.
 
+Function names that start with `rt.` belong to the runtime of the
+assembler (see "The runtime written in alang"); a file that defines one
+is an error. No alang program can produce such a name.
+
 ## Slots
 
 A function keeps its parameters, its result and its local variables in
@@ -392,15 +396,45 @@ caller then removes the arguments and pushes the result. A function value
 `.endfunc` without `ret` stops the program with a trap instruction instead
 of running into the next function.
 
+### The runtime written in alang
+
+Not every builtin is machine code written by hand in the assembler. The
+printing builtins, `str_eq` and `alloc` are. The other string builtins
+are functions written in alang, in `selfhost/dfvm_rt.al`:
+
+| Builtin | Function | Result |
+|---|---|---|
+| `str_len` | `@rt.str_len` | The number of bytes before the zero byte. |
+| `str_at` | `@rt.str_at` | Byte number i of the string. |
+| `str_cmp` | `@rt.str_cmp` | -1, 0 or 1 as the first string sorts before, the same as, or after the second; bytes compare as numbers from 0 to 255. |
+| `str_cat` | `@rt.str_cat` | A new string: the first followed by the second. |
+| `str_fmt_int` | `@rt.str_fmt_int` | A new string: the number in decimal. |
+
+The assembler carries the DFVM assembly of that file as text (`rt_text` in
+`dfvm_as.al`). When a program calls one of these builtins in machine
+code, the assembler adds the text behind the program and assembles it
+with it, and the `call_builtin` becomes an ordinary call of the function.
+A program that calls none of them gets none of it. The functions are not
+symbols of the object file: every object file that needs them has its
+own copy. New strings get their memory from `alloc` and are never given
+back, as in the direct code generator.
+
+After a change to `dfvm_rt.al`, `selfhost/dfvm_rt_embed.sh` compiles it
+and writes `rt_text` again; `selfhost/dfvm_rt_embed.sh --check` (which
+`run_dfvm_tests.sh` runs) tells whether the two agree. A function
+`rt_NAME` in `dfvm_rt.al` becomes `@rt.NAME` and implements the builtin
+`NAME`. The file must not use string literals or globals.
+
+Bytecode keeps `call_builtin` for these builtins: the interpreters have
+them themselves.
+
 ### Not in object files yet
 
 The assembler reports these with `... is not supported in object files
 yet` and writes no file:
 
 - `yield` and `coro_ret` (coroutines).
-- Builtins other than `println_i64`, `print_i64`, `println_str`,
-  `print_str`, `str_eq` and `alloc`: floats, coroutines, channels, the
-  scheduler and the other string builtins.
+- Builtins for floats, coroutines, channels and the scheduler.
 - `push_fn` of a function from another file.
 
 Two rules are stricter than for bytecode, where the interpreter does not

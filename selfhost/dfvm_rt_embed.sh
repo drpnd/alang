@@ -1,0 +1,114 @@
+#!/bin/sh
+# Writes the runtime of DFVM machine code into the DFVM assembler.
+#
+# selfhost/dfvm_rt.al holds the builtins that are written in alang.  This
+# script compiles it to DFVM assembly (--emit-dfvm-asm) and writes that
+# text into selfhost/dfvm_as.al as the function rt_text, between the two
+# marker lines there, one string per function.  Comments, blank lines
+# and indentation are left out, and every name rt_NAME becomes rt.NAME, a
+# name that no alang program can define.
+#
+# Usage:
+#   selfhost/dfvm_rt_embed.sh           rewrite rt_text in dfvm_as.al
+#   selfhost/dfvm_rt_embed.sh --check   change nothing; exit 1 when rt_text
+#                                       is not what dfvm_rt.al compiles to
+#
+# Environment:
+#   ALANG_COMPILER   the compiler to use.  Without it the script builds L1
+#                    (/tmp/parser_test) with the C bootstrap, as the test
+#                    scripts do.
+#
+# Run it after every change to dfvm_rt.al.  run_dfvm_tests.sh runs the
+# check.
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+if [ -n "${ALANG_COMPILER:-}" ]; then
+    COMPILER="$ALANG_COMPILER"
+else
+    . "$ROOT/selfhost/tests/common.sh"
+    if ! ensure_l1 /tmp/parser_test; then
+        echo "dfvm_rt_embed.sh: could not build L1 with the bootstrap compiler" >&2
+        exit 1
+    fi
+    COMPILER=/tmp/parser_test
+fi
+
+SRC="$ROOT/selfhost/dfvm_rt.al"
+AS="$ROOT/selfhost/dfvm_as.al"
+
+if ! "$COMPILER" "$SRC" "$WORK/rt.dfasm" --emit-dfvm-asm > "$WORK/compile.log" 2>&1 \
+    || [ ! -s "$WORK/rt.dfasm" ]; then
+    echo "dfvm_rt_embed.sh: could not compile $SRC" >&2
+    cat "$WORK/compile.log" >&2
+    exit 1
+fi
+
+sed -e 's/^[[:space:]]*//' -e '/^;/d' -e '/^$/d' -e 's/@rt_/@rt./g' \
+    "$WORK/rt.dfasm" > "$WORK/lines"
+
+# The text becomes alang string literals and is added to programs
+# without a pass over their globals.
+if grep -q '["\\]' "$WORK/lines"; then
+    echo "dfvm_rt_embed.sh: dfvm_rt.al must not use string literals" >&2
+    exit 1
+fi
+if grep -q '^\.global' "$WORK/lines"; then
+    echo "dfvm_rt_embed.sh: dfvm_rt.al must not have global variables" >&2
+    exit 1
+fi
+if grep '^\.func' "$WORK/lines" | grep -v -q '^\.func @rt\.'; then
+    echo "dfvm_rt_embed.sh: every function in dfvm_rt.al must be named rt_NAME" >&2
+    exit 1
+fi
+
+# One string literal per function, its lines joined with "|" (alang has no
+# escape for a line end in a literal; rt in dfvm_as.al turns "|" back).
+if grep -q '|' "$WORK/lines"; then
+    echo "dfvm_rt_embed.sh: the DFVM assembly of dfvm_rt.al contains a | character" >&2
+    exit 1
+fi
+{
+    echo 'fn rt_text() (r: i64)'
+    echo '{'
+    awk '
+        { text = (text == "" ? $0 : text "|" $0) }
+        /^\.func/ { depth++ }
+        /^\.endfunc/ {
+            depth--
+            if (depth == 0) { print "    mut r = rt(\"" text "\")"; text = "" }
+        }
+        END { if (text != "") print "    mut r = rt(\"" text "\")" }
+    ' "$WORK/lines"
+    echo '}'
+} > "$WORK/block"
+
+if [ "$(grep -c '^// >>> runtime text' "$AS")" != 1 ] \
+    || [ "$(grep -c '^// <<< runtime text' "$AS")" != 1 ]; then
+    echo "dfvm_rt_embed.sh: the marker lines are missing in $AS" >&2
+    exit 1
+fi
+
+awk -v block="$WORK/block" '
+    /^\/\/ >>> runtime text/ {
+        print
+        while ((getline line < block) > 0) print line
+        skip = 1
+        next
+    }
+    /^\/\/ <<< runtime text/ { skip = 0 }
+    skip != 1 { print }
+' "$AS" > "$WORK/dfvm_as.al"
+
+if cmp -s "$WORK/dfvm_as.al" "$AS"; then
+    echo "rt_text in selfhost/dfvm_as.al is up to date"
+    exit 0
+fi
+if [ "${1:-}" = "--check" ]; then
+    echo "rt_text in selfhost/dfvm_as.al is not what selfhost/dfvm_rt.al compiles to: run selfhost/dfvm_rt_embed.sh" >&2
+    exit 1
+fi
+cp "$WORK/dfvm_as.al" "$AS"
+echo "wrote rt_text in selfhost/dfvm_as.al ($(wc -l < "$WORK/lines" | tr -d ' ') lines)"
