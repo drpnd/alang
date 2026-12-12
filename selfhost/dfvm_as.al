@@ -1,13 +1,18 @@
 // DFVM assembler
 //
 // Reads DFVM assembly text (described in dfvm/ASSEMBLY.md, written by
-// "parser.al --emit-dfvm-asm" or by hand) and writes DFVM bytecode, the
-// .dfvm file that the DFVM interpreters run.
+// "parser.al --emit-dfvm-asm" or by hand) and writes one of two things:
 //
 //   dfvm-as INPUT OUTPUT --bytecode
+//       DFVM bytecode, the .dfvm file that the DFVM interpreters run.
 //
-// The program works in two passes over the text.  Pass 1 gives every
-// global, function and label its number or code offset.  Pass 2 writes
+//   dfvm-as INPUT OUTPUT --object [--target=macos|linux] [--aarch64|--x86-64]
+//       An object file with machine code for the system linker: Mach-O
+//       for macOS (aarch64), ELF for Linux (aarch64 or x86-64).
+//
+// The program reads the text three times.  Phase 0 gives every global
+// its number.  Phase 1 runs the code writers without storing anything,
+// which gives every function and label its code offset.  Phase 2 writes
 // the code, with the names replaced by those numbers.
 //
 // Like selfhost/parser.al it has no libc: it talks to the kernel with
@@ -26,6 +31,14 @@ let SC_EXIT: i64 = 1
 let SC_UNLINK: i64 = 10
 let T_MAP_FLAGS: i64 = 4098
 
+// What to write: g_fmt is 1 for bytecode and 2 for an object file.  An
+// object file is made for the processor g_isa (0 aarch64, 1 x86-64) and
+// the system g_os (0 macOS, 1 Linux).  g_target_os above is the system
+// this program itself runs on.
+let g_fmt: i64 = 0
+let g_isa: i64 = 0
+let g_os: i64 = 0
+
 // Input text and the reader's position in it.  All positions are offsets
 // into g_src.
 let g_in_path: i64 = 0
@@ -41,14 +54,17 @@ let g_errors: i64 = 0
 let g_num_ok: i64 = 0       // 1 when scan_int found a number
 
 // Symbols: globals (kind 1, value = slot number), functions (kind 2,
-// value = code offset) and labels (kind 3, value = code offset).  A label
-// belongs to the function it stands in (g_sym_scope); globals and
-// functions have scope 0.  g_sym_hash maps a name to its index + 1.
+// value = code offset, g_sym_aux = number of the function), labels (kind
+// 3, value = code offset) and functions that an object file calls and
+// does not define (kind 4, value = external number).  A label belongs to
+// the function it stands in (g_sym_scope); the others have scope 0.
+// g_sym_hash maps a name to its index + 1.
 let g_sym_kind: i64 = 0
 let g_sym_scope: i64 = 0
 let g_sym_ptr: i64 = 0
 let g_sym_len: i64 = 0
 let g_sym_val: i64 = 0
+let g_sym_aux: i64 = 0
 let g_sym_count: i64 = 0
 let g_sym_hash: i64 = 0
 
@@ -65,30 +81,76 @@ let g_glob_n: i64 = 0
 
 // Functions being read: g_scope is the number of the innermost one (0
 // outside any function), g_scope_stack holds the outer ones, and
-// g_scope_next counts the .func lines so that both passes number the
-// functions alike.
+// g_scope_next counts the .func lines so that every phase numbers the
+// functions alike.  g_fn_params and g_fn_slots hold, by function number,
+// how many parameters and how many slots a function has (from phase 1).
 let g_scope: i64 = 0
 let g_scope_stack: i64 = 0
 let g_depth: i64 = 0
 let g_scope_next: i64 = 0
+let g_fn_params: i64 = 0
+let g_fn_slots: i64 = 0
 
-// Local slots of the function being read (pass 2).  A nested function
-// uses the entries from g_loc_base on; g_loc_stack keeps the outer bases.
+// Slots of the function being read.  A nested function uses the entries
+// from g_loc_base on; g_loc_stack keeps the outer bases.  g_par_n counts
+// the parameters read so far (g_par_stack keeps the outer counts), and
+// g_par_open is 1 while the function may still declare parameters.
 let g_loc_ptr: i64 = 0
 let g_loc_len: i64 = 0
 let g_loc_n: i64 = 0
 let g_loc_base: i64 = 0
 let g_loc_stack: i64 = 0
+let g_par_n: i64 = 0
+let g_par_stack: i64 = 0
+let g_par_open: i64 = 0
 
-// Output: code, string table, and where the code of the functions starts
-// (after the global initialisers and the branch to main).
+// Output: the code and the strings.  g_phase is the phase (0, 1, 2) and
+// g_emit is 1 in phase 2, when bytes are stored.
 let g_code: i64 = 0
 let g_code_pos: i64 = 0
-let g_code_base: i64 = 0
 let g_code_size: i64 = 0
 let g_strs: i64 = 0
 let g_strs_pos: i64 = 0
-let g_emit: i64 = 0         // 0 in pass 1, 1 in pass 2
+let g_phase: i64 = 0
+let g_emit: i64 = 0
+
+// The operands of the instruction being written (see read_operands).
+let g_a: i64 = 0
+let g_b: i64 = 0
+let g_ext: i64 = 0          // external number of the called function, or -1
+let g_fn_idx: i64 = 0       // symbol of the called function, or -1
+
+// Object files: the external functions (g_ext_sym is the symbol of each),
+// the relocations (see reloc), the print routines in use and their code
+// offsets, and the code offset of the entry point (-1 without main).
+let g_ext_n: i64 = 0
+let g_ext_sym: i64 = 0
+let g_ext_final: i64 = 0
+let g_rel_off: i64 = 0
+let g_rel_kind: i64 = 0
+let g_rel_sym: i64 = 0
+let g_rel_n: i64 = 0
+let g_rt_int: i64 = 0
+let g_rt_str: i64 = 0
+let g_rt_int_off: i64 = 0
+let g_rt_str_off: i64 = 0
+let g_entry_off: i64 = 0
+
+// The object file being built, the names of its symbols, and its symbol
+// table (see build_symbols).
+let g_out: i64 = 0
+let g_out_pos: i64 = 0
+let g_snm: i64 = 0
+let g_snm_pos: i64 = 0
+let g_osym_name: i64 = 0
+let g_osym_kind: i64 = 0
+let g_osym_val: i64 = 0
+let g_osym_n: i64 = 0
+let g_osym_def: i64 = 0     // the first symbol defined here
+let g_osym_undef: i64 = 0   // the first symbol from another file
+let g_sh_link: i64 = 0
+let g_sh_info: i64 = 0
+let g_sh_ent: i64 = 0
 
 // === Runtime ===
 
@@ -571,24 +633,6 @@ fn mnemonic_op() (r: i64)
     }
 }
 
-// The number of bytes an instruction takes in the bytecode.
-fn ins_size(op: i64) (r: i64)
-{
-    mut r = 1
-    if op == 1 { mut r = 9 }
-    if op == 300 { mut r = 9 }
-    if op == 3 { mut r = 5 }
-    if op >= 64 {
-        if op <= 67 { mut r = 3 }
-    }
-    if op >= 80 {
-        if op <= 82 { mut r = 5 }
-    }
-    if op == 96 { mut r = 6 }
-    if op == 97 { mut r = 3 }
-    if op == 98 { mut r = 2 }
-}
-
 // The number of the builtin named by the last word, or -1.
 fn builtin_id() (r: i64)
 {
@@ -625,11 +669,15 @@ fn builtin_id() (r: i64)
     if word_is("str_at") == 1 { mut r = 30 }
 }
 
-// === Writing bytecode ===
+// === Operands ===
 
+// Append one byte to the code.  Phase 1 only counts, so that the offsets
+// of labels and functions are known before anything is written.
 fn code8(v: i64) (r: i64)
 {
-    __byte_store(g_code, g_code_pos, v & 255)
+    if g_emit == 1 {
+        __byte_store(g_code, g_code_pos, v & 255)
+    }
     mut g_code_pos = g_code_pos + 1
     mut r = 0
 }
@@ -665,6 +713,17 @@ fn hex_value(c: i64) (r: i64)
     if c >= 65 {
         if c <= 70 { mut r = c - 55 }
     }
+}
+
+// Append one byte to the string table (counted in phase 1, stored in
+// phase 2).
+fn str8(c: i64) (r: i64)
+{
+    if g_emit == 1 {
+        __byte_store(g_strs, g_strs_pos, c)
+    }
+    mut g_strs_pos = g_strs_pos + 1
+    mut r = 0
 }
 
 // Read a quoted string and append its bytes and a terminating zero to the
@@ -713,13 +772,11 @@ fn scan_string() (r: i64)
                         }
                         }
                     }
-                    __byte_store(g_strs, g_strs_pos, c)
-                    mut g_strs_pos = g_strs_pos + 1
+                    mut r = str8(c)
                 }
             }
         }
-        __byte_store(g_strs, g_strs_pos, 0)
-        mut g_strs_pos = g_strs_pos + 1
+        mut r = str8(0)
     }
     mut r = start
 }
@@ -754,71 +811,74 @@ fn local_find() (r: i64)
     }
 }
 
-// "param NAME: TYPE", "ret NAME: TYPE", "local NAME: TYPE": the name gets
-// the next slot of the function.  The type is read and not used: every
-// slot holds 64 bits.
-fn do_slot_decl() (r: i64)
-{
-    if g_depth == 0 {
-        mut r = fail("declaration outside a function")
-    }
-    if scan_word() == 0 {
-        mut r = fail("expected a name")
-    } else {
-        if g_emit == 1 {
-            if local_find() >= 0 {
-                mut r = fail_word("declared twice in this function")
-            } else {
-                if g_loc_n >= 65536 {
-                    mut r = fail("too many locals")
-                } else {
-                    __mem_store(g_loc_ptr + g_loc_n * 8, g_ws)
-                    __mem_store(g_loc_len + g_loc_n * 8, g_wl)
-                    mut g_loc_n = g_loc_n + 1
-                }
-            }
-        }
-        if skip_char(58) == 0 {
-            mut r = fail("expected ':' and a type after the name")
-        } else {
-            if scan_word() == 0 {
-                mut r = fail("expected a type")
-            }
-        }
-    }
-    mut r = 0
-}
-
-// The operand of a branch: a label of the current function.
+// The operand of a branch: a label of the current function.  Returns its
+// code offset.  A label further down is not known in phase 1, where the
+// value is not used.
 fn label_operand() (r: i64)
 {
     let idx: i64 = 0
     mut r = 0
     if scan_word() == 0 {
         mut r = fail("expected a label")
+        mut r = 0
     } else {
         mut idx = sym_find(3, g_scope, g_ws, g_wl)
         if idx < 0 {
-            mut r = fail_word("unknown label")
+            if g_emit == 1 {
+                mut r = fail_word("unknown label")
+            }
             mut r = 0
         } else {
-            mut r = g_code_base + __mem_load(g_sym_val + idx * 8)
+            mut r = __mem_load(g_sym_val + idx * 8)
         }
     }
 }
 
-// The operand "@NAME" of call and push_fn: the code offset of a function.
+// The number of the external function named by len bytes at ptr; the
+// name is added on first use.  External functions are the ones an object
+// file calls and does not define.
+fn ext_index(ptr: i64, len: i64) (r: i64)
+{
+    let idx: i64 = 0
+    mut idx = sym_find(4, 0, ptr, len)
+    if idx < 0 {
+        mut idx = sym_add(4, 0, ptr, len)
+        if idx >= 0 {
+            __mem_store(g_sym_val + idx * 8, g_ext_n)
+            __mem_store(g_ext_sym + g_ext_n * 8, idx)
+            mut g_ext_n = g_ext_n + 1
+        }
+    }
+    mut r = 0
+    if idx >= 0 {
+        mut r = __mem_load(g_sym_val + idx * 8)
+    }
+}
+
+// The operand "@NAME" of call and push_fn.  Returns the code offset of
+// the function.  For a function this file does not define, g_ext is set
+// to its external number when an object file is written; for bytecode
+// that is an error.
 fn function_operand() (r: i64)
 {
     let idx: i64 = 0
     mut r = 0
+    mut g_ext = 0 - 1
+    mut g_fn_idx = 0 - 1
     if scan_at_name() > 0 {
         mut idx = sym_find(2, 0, g_ws, g_wl)
-        if idx < 0 {
-            mut r = fail_word("unknown function")
-            mut r = 0
+        if idx >= 0 {
+            mut g_fn_idx = idx
+            mut r = __mem_load(g_sym_val + idx * 8)
         } else {
-            mut r = g_code_base + __mem_load(g_sym_val + idx * 8)
+            if g_emit == 1 {
+                if g_fmt == 2 {
+                    mut g_ext = ext_index(g_ws, g_wl)
+                } else {
+                    mut r = fail_word("unknown function")
+                }
+                mut r = 0
+            }
         }
     }
 }
@@ -839,105 +899,115 @@ fn count_operand() (r: i64)
     mut r = n
 }
 
-// Write one instruction (pass 2).  The name has been read; op is its
-// opcode.
-fn emit_ins(op: i64) (r: i64)
+// Read the operands of instruction op into g_a (a number, a slot, a code
+// offset or a builtin number), g_b (an argument count) and g_ext.
+fn read_operands(op: i64) (r: i64)
 {
-    let v: i64 = 0
-    if op == 1 {
-        mut v = scan_int()
-        mut r = code8(1)
-        mut r = code64(v)
-    } else {
-    if op == 3 {
-        mut v = scan_string()
-        mut r = code8(3)
-        mut r = code32(v)
-    } else {
-    if op == 300 {
-        mut v = function_operand()
-        mut r = code8(1)
-        mut r = code64(v)
-    } else {
+    let idx: i64 = 0
+    mut g_a = 0
+    mut g_b = 0
+    mut g_ext = 0 - 1
+    mut g_fn_idx = 0 - 1
+    if op == 1 { mut g_a = scan_int() }
+    if op == 3 { mut g_a = scan_string() }
+    if op == 300 { mut g_a = function_operand() }
     if op == 96 {
-        mut v = function_operand()
-        mut r = code8(96)
-        mut r = code32(v)
-        mut r = code8(count_operand())
-    } else {
+        mut g_a = function_operand()
+        mut g_b = count_operand()
+    }
     if op == 97 {
         mut r = scan_word()
-        mut v = builtin_id()
-        if v < 0 {
+        mut g_a = builtin_id()
+        if g_a < 0 {
             // not a name: a number is accepted for builtins without one
             mut g_lp = g_ws
-            mut v = scan_int()
+            mut g_a = scan_int()
         }
-        mut r = code8(97)
-        mut r = code8(v)
-        mut r = code8(count_operand())
-    } else {
-    if op == 98 {
-        mut r = code8(98)
-        mut r = code8(count_operand())
-    } else {
-        mut r = emit_ins_rest(op)
+        mut g_b = count_operand()
     }
-    }
-    }
-    }
-    }
-    }
-    mut r = 0
-}
-
-// The instructions emit_ins does not handle itself: slots, branches and
-// the ones without an operand.
-fn emit_ins_rest(op: i64) (r: i64)
-{
-    let v: i64 = 0
-    let idx: i64 = 0
-    let done: i64 = 0
-    mut done = 0
+    if op == 98 { mut g_b = count_operand() }
     if op >= 64 {
         if op <= 65 {
-            mut done = 1
-            mut v = 0
             if scan_word() == 0 {
                 mut r = fail("expected the name of a local")
             } else {
-                mut v = local_find()
-                if v < 0 {
+                mut g_a = local_find()
+                if g_a < 0 {
                     mut r = fail_word("unknown local")
-                    mut v = 0
+                    mut g_a = 0
                 }
             }
-            mut r = code8(op)
-            mut r = code16(v)
         }
     }
     if op >= 66 {
         if op <= 67 {
-            mut done = 1
-            mut v = 0
             if scan_at_name() > 0 {
                 mut idx = sym_find(1, 0, g_ws, g_wl)
                 if idx < 0 {
                     mut r = fail_word("unknown global")
                 } else {
-                    mut v = __mem_load(g_sym_val + idx * 8)
+                    mut g_a = __mem_load(g_sym_val + idx * 8)
                 }
             }
+        }
+    }
+    if op >= 80 {
+        if op <= 82 { mut g_a = label_operand() }
+    }
+    mut r = 0
+}
+
+// === Bytecode ===
+
+// Write one instruction as bytecode.
+fn bc_ins(op: i64) (r: i64)
+{
+    let done: i64 = 0
+    mut done = 0
+    if op == 1 {
+        mut r = code8(1)
+        mut r = code64(g_a)
+        mut done = 1
+    }
+    if op == 300 {
+        mut r = code8(1)
+        mut r = code64(g_a)
+        mut done = 1
+    }
+    if op == 3 {
+        mut r = code8(3)
+        mut r = code32(g_a)
+        mut done = 1
+    }
+    if op == 96 {
+        mut r = code8(96)
+        mut r = code32(g_a)
+        mut r = code8(g_b)
+        mut done = 1
+    }
+    if op == 97 {
+        mut r = code8(97)
+        mut r = code8(g_a)
+        mut r = code8(g_b)
+        mut done = 1
+    }
+    if op == 98 {
+        mut r = code8(98)
+        mut r = code8(g_b)
+        mut done = 1
+    }
+    if op >= 64 {
+        if op <= 67 {
             mut r = code8(op)
-            mut r = code16(v)
+            mut r = code16(g_a)
+            mut done = 1
         }
     }
     if op >= 80 {
         if op <= 82 {
-            mut done = 1
-            mut v = label_operand()
             mut r = code8(op)
-            mut r = code32(v)
+            mut r = code32(g_a)
+            mut done = 1
         }
     }
     if done == 0 {
@@ -946,9 +1016,1136 @@ fn emit_ins_rest(op: i64) (r: i64)
     mut r = 0
 }
 
-// === The two passes ===
+// The bytecode in front of the functions: one store for every global
+// that starts with a value other than 0, then the branch to main.
+fn bc_start() (r: i64)
+{
+    let i: i64 = 0
+    let v: i64 = 0
+    let idx: i64 = 0
+    mut i = 0
+    while i < g_glob_n {
+        mut v = __mem_load(g_glob_val + i * 8)
+        if v != 0 {
+            mut r = code8(1)
+            mut r = code64(v)
+            mut r = code8(67)
+            mut r = code16(i)
+        }
+        mut i = i + 1
+    }
+    mut r = code8(80)
+    mut idx = main_symbol()
+    if idx < 0 {
+        mut r = code32(0)
+    } else {
+        mut r = code32(__mem_load(g_sym_val + idx * 8))
+    }
+    mut r = 0
+}
 
-// ".global @NAME: i64 = VALUE"
+// === Machine code: common ===
+//
+// Object files hold machine code that keeps the DFVM stack on the machine
+// stack.  The layout of a function, on both processors:
+//
+//   - A call pushes the arguments (first one first) and calls.  The
+//     called function copies them into its slots, returns its result in
+//     the first result register (x0, rax), and the caller removes the
+//     arguments and pushes the result.
+//   - The slots are in the frame below the frame pointer and are zero at
+//     the start of the function.
+//   - One register (x19, rbx) points at the data of the object file: the
+//     globals, 8 bytes each, followed by the strings.  Every function
+//     loads it on entry and restores the caller's value on return, so
+//     functions of different object files can call each other.
+
+// Note a relocation at the current code position (phase 2).  kind: 1 = a
+// call of external function number sym; 2 = the address of the data, first
+// instruction; 3 = the address of the data, second instruction (aarch64).
+fn reloc(kind: i64, sym: i64) (r: i64)
+{
+    if g_emit == 1 {
+        if g_rel_n >= 1048576 {
+            mut r = fail("too many relocations (limit 1048576)")
+        } else {
+            __mem_store(g_rel_off + g_rel_n * 8, g_code_pos)
+            __mem_store(g_rel_kind + g_rel_n * 8, kind)
+            __mem_store(g_rel_sym + g_rel_n * 8, sym)
+            mut g_rel_n = g_rel_n + 1
+        }
+    }
+    mut r = 0
+}
+
+// The frame size of the function being read: its slots, rounded up to a
+// multiple of 16 bytes.  Known from phase 1; phase 1 itself uses 0.
+fn frame_size() (r: i64)
+{
+    let n: i64 = 0
+    mut n = 0
+    if g_emit == 1 {
+        mut n = __mem_load(g_fn_slots + g_scope * 8)
+    }
+    mut r = ((n + 1) / 2) * 16
+}
+
+// The number of parameters of the function being read.  In phase 1 the
+// ones read so far.
+fn param_count() (r: i64)
+{
+    mut r = g_par_n
+    if g_emit == 1 {
+        mut r = __mem_load(g_fn_params + g_scope * 8)
+    }
+}
+
+// Report an instruction the object back end cannot translate yet.
+fn nat_unsupported(what: i64) (r: i64)
+{
+    mut r = put(2, g_in_path)
+    mut r = put(2, ":")
+    mut r = put_num(2, g_line)
+    mut r = put(2, ": error: ")
+    mut r = put(2, what)
+    mut r = put(2, " is not supported in object files yet")
+    mut r = put_nl(2)
+    mut g_errors = g_errors + 1
+    mut r = 0
+}
+
+// === Machine code: aarch64 ===
+//
+// x0 and x1 hold operands, x9 to x14 are scratch, x19 points at the data,
+// x29 is the frame pointer.  Every value on the DFVM stack takes 16 bytes
+// of the machine stack, which keeps sp aligned as macOS requires.  x18 is
+// never used: macOS reserves it.
+
+fn a64(w: i64) (r: i64)
+{
+    mut r = code32(w)
+}
+
+// Load the 64-bit constant v into register rd.
+fn a64_imm(rd: i64, v: i64) (r: i64)
+{
+    let i: i64 = 0
+    let chunk: i64 = 0
+    let state: i64 = 0
+    mut state = 0
+    if v < 0 {
+        if v >= 0 - 65536 {
+            // movn rd, #(-v - 1)
+            mut r = a64(0x92800000 | (((0 - v) - 1) << 5) | rd)
+            mut state = 2
+        }
+    }
+    if state == 0 {
+        mut i = 0
+        while i < 4 {
+            mut chunk = (v >> (i * 16)) & 65535
+            if chunk != 0 {
+                if state == 0 {
+                    // movz rd, #chunk, lsl #(16 * i)
+                    mut r = a64(0xD2800000 | (i << 21) | (chunk << 5) | rd)
+                    mut state = 1
+                } else {
+                    // movk rd, #chunk, lsl #(16 * i)
+                    mut r = a64(0xF2800000 | (i << 21) | (chunk << 5) | rd)
+                }
+            }
+            mut i = i + 1
+        }
+        if state == 0 {
+            mut r = a64(0xD2800000 | rd)
+        }
+    }
+    mut r = 0
+}
+
+// str x0, [sp, #-16]!
+fn a64_push() (r: i64)
+{
+    mut r = a64(0xF81F0FE0)
+}
+
+// ldr x<rd>, [sp], #16
+fn a64_pop(rd: i64) (r: i64)
+{
+    mut r = a64(0xF84107E0 | rd)
+}
+
+// Load x0 from a slot (store == 0) or store x0 into it (store == 1).
+// Slot n is at x29 - 8 * (n + 1).
+fn a64_slot(slot: i64, store: i64) (r: i64)
+{
+    let off: i64 = 0
+    mut off = (slot + 1) * 8
+    if off <= 256 {
+        if store == 1 {
+            // stur x0, [x29, #-off]
+            mut r = a64(0xF8000000 | (((0 - off) & 511) << 12) | (29 << 5))
+        } else {
+            // ldur x0, [x29, #-off]
+            mut r = a64(0xF8400000 | (((0 - off) & 511) << 12) | (29 << 5))
+        }
+    } else {
+        // sub x9, x29, #off  (in two steps above 4095)
+        mut r = a64(0xD1000000 | ((off & 4095) << 10) | (29 << 5) | 9)
+        if off >= 4096 {
+            mut r = a64(0xD1400000 | ((off >> 12) << 10) | (9 << 5) | 9)
+        }
+        if store == 1 {
+            mut r = a64(0xF9000120)
+        } else {
+            mut r = a64(0xF9400120)
+        }
+    }
+    mut r = 0
+}
+
+// Load x0 from a global (store == 0) or store x0 into it (store == 1).
+fn a64_global(slot: i64, store: i64) (r: i64)
+{
+    if slot < 4096 {
+        if store == 1 {
+            // str x0, [x19, #8 * slot]
+            mut r = a64(0xF9000260 | (slot << 10))
+        } else {
+            // ldr x0, [x19, #8 * slot]
+            mut r = a64(0xF9400260 | (slot << 10))
+        }
+    } else {
+        mut r = a64_imm(9, slot * 8)
+        if store == 1 {
+            // str x0, [x19, x9]
+            mut r = a64(0xF8296A60)
+        } else {
+            // ldr x0, [x19, x9]
+            mut r = a64(0xF8696A60)
+        }
+    }
+    mut r = 0
+}
+
+// A branch of 26 bits (b: base 0x14000000, bl: base 0x94000000) to the
+// code offset target.
+fn a64_branch(base: i64, target: i64) (r: i64)
+{
+    let d: i64 = 0
+    mut d = target - g_code_pos
+    mut r = a64(base | ((d >> 2) & 67108863))
+}
+
+// cbz x0 (base 0xB4000000) or cbnz x0 (base 0xB5000000) to target, which
+// must be within 1 MiB.
+fn a64_cond_branch(base: i64, target: i64) (r: i64)
+{
+    let d: i64 = 0
+    mut d = target - g_code_pos
+    if g_emit == 1 {
+        if d >= 1048576 {
+            mut r = fail("the branch target is more than 1 MiB away")
+        }
+        if d < 0 - 1048576 {
+            mut r = fail("the branch target is more than 1 MiB away")
+        }
+    }
+    mut r = a64(base | (((d >> 2) & 524287) << 5))
+}
+
+// The two-operand instructions: the operands are popped into x0 (first)
+// and x1 (second), and x0 is pushed.  Written as: pop x1, load x0 from
+// the top, operate, store x0 to the top.
+fn a64_binary(op: i64) (r: i64)
+{
+    mut r = a64_pop(1)
+    mut r = a64(0xF94003E0)
+    if op == 16 { mut r = a64(0x8B010000) }
+    if op == 17 { mut r = a64(0xCB010000) }
+    if op == 18 { mut r = a64(0x9B017C00) }
+    if op == 19 { mut r = a64(0x9AC10C00) }
+    if op == 20 {
+        // sdiv x2, x0, x1 ; msub x0, x2, x1, x0
+        mut r = a64(0x9AC10C02)
+        mut r = a64(0x9B018040)
+    }
+    if op >= 32 {
+        if op <= 37 {
+            // cmp x0, x1 ; cset x0, <condition>
+            mut r = a64(0xEB01001F)
+            if op == 32 { mut r = a64(0x9A9F17E0) }
+            if op == 33 { mut r = a64(0x9A9F07E0) }
+            if op == 34 { mut r = a64(0x9A9FA7E0) }
+            if op == 35 { mut r = a64(0x9A9FC7E0) }
+            if op == 36 { mut r = a64(0x9A9FD7E0) }
+            if op == 37 { mut r = a64(0x9A9FB7E0) }
+        }
+    }
+    if op == 48 { mut r = a64(0x8A010000) }
+    if op == 49 { mut r = a64(0xAA010000) }
+    if op == 50 { mut r = a64(0xCA010000) }
+    if op == 52 { mut r = a64(0x9AC12000) }
+    if op == 53 { mut r = a64(0x9AC12800) }
+    mut r = a64(0xF90003E0)
+    mut r = 0
+}
+
+// call_builtin: the print builtins call a routine that a64_runtime puts
+// at the end of the code.
+fn a64_builtin() (r: i64)
+{
+    let ok: i64 = 0
+    mut ok = 0
+    if g_a == 1 { mut ok = 1 }
+    if g_a == 2 { mut ok = 1 }
+    if g_a == 4 { mut ok = 2 }
+    if g_a == 5 { mut ok = 2 }
+    if ok == 0 {
+        mut r = nat_unsupported("this builtin")
+    } else {
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // ldr x0, [sp] ; mov x1, #newline
+        mut r = a64(0xF94003E0)
+        if g_a == 1 { mut r = a64(0xD2800021) }
+        if g_a == 2 { mut r = a64(0xD2800001) }
+        if g_a == 4 { mut r = a64(0xD2800021) }
+        if g_a == 5 { mut r = a64(0xD2800001) }
+        if ok == 1 {
+            mut g_rt_int = 1
+            mut r = a64_branch(0x94000000, g_rt_int_off)
+        } else {
+            mut g_rt_str = 1
+            mut r = a64_branch(0x94000000, g_rt_str_off)
+        }
+        // the result, 0, replaces the argument: str xzr, [sp]
+        mut r = a64(0xF90003FF)
+    }
+    mut r = 0
+}
+
+// Write one instruction as aarch64 code.
+fn a64_ins(op: i64) (r: i64)
+{
+    let d: i64 = 0
+    let off: i64 = 0
+    let done: i64 = 0
+    mut done = 0
+    if op == 1 {
+        mut r = a64_imm(0, g_a)
+        mut r = a64_push()
+        mut done = 1
+    }
+    if op == 3 {
+        // the string is in the data, after the globals
+        mut off = g_glob_n * 8 + g_a
+        if off < 4096 {
+            // add x0, x19, #off
+            mut r = a64(0x91000260 | (off << 10))
+        } else {
+            mut r = a64_imm(9, off)
+            // add x0, x19, x9
+            mut r = a64(0x8B090260)
+        }
+        mut r = a64_push()
+        mut done = 1
+    }
+    if op == 4 {
+        // str xzr, [sp, #-16]!
+        mut r = a64(0xF81F0FFF)
+        mut done = 1
+    }
+    if op == 300 {
+        if g_ext >= 0 {
+            mut r = nat_unsupported("push_fn of a function from another file")
+        }
+        // adr x0, . ; movz x9, #lo ; movk x9, #hi, lsl #16 ; add or sub
+        mut d = g_a - g_code_pos
+        mut r = a64(0x10000000)
+        if d >= 0 {
+            mut r = a64(0xD2800009 | ((d & 65535) << 5))
+            mut r = a64(0xF2A00009 | (((d >> 16) & 65535) << 5))
+            mut r = a64(0x8B090000)
+        } else {
+            mut d = 0 - d
+            mut r = a64(0xD2800009 | ((d & 65535) << 5))
+            mut r = a64(0xF2A00009 | (((d >> 16) & 65535) << 5))
+            mut r = a64(0xCB090000)
+        }
+        mut r = a64_push()
+        mut done = 1
+    }
+    if op == 64 {
+        mut r = a64_slot(g_a, 0)
+        mut r = a64_push()
+        mut done = 1
+    }
+    if op == 65 {
+        mut r = a64_pop(0)
+        mut r = a64_slot(g_a, 1)
+        mut done = 1
+    }
+    if op == 66 {
+        mut r = a64_global(g_a, 0)
+        mut r = a64_push()
+        mut done = 1
+    }
+    if op == 67 {
+        mut r = a64_pop(0)
+        mut r = a64_global(g_a, 1)
+        mut done = 1
+    }
+    if op == 68 {
+        // add sp, sp, #16
+        mut r = a64(0x910043FF)
+        mut done = 1
+    }
+    if op == 25 {
+        // ldr x0, [sp] ; neg x0, x0 ; str x0, [sp]
+        mut r = a64(0xF94003E0)
+        mut r = a64(0xCB0003E0)
+        mut r = a64(0xF90003E0)
+        mut done = 1
+    }
+    if op == 51 {
+        // ldr x0, [sp] ; cmp x0, #0 ; cset x0, eq ; str x0, [sp]
+        mut r = a64(0xF94003E0)
+        mut r = a64(0xF100001F)
+        mut r = a64(0x9A9F17E0)
+        mut r = a64(0xF90003E0)
+        mut done = 1
+    }
+    if op == 80 {
+        mut r = a64_branch(0x14000000, g_a)
+        mut done = 1
+    }
+    if op == 81 {
+        mut r = a64_pop(0)
+        mut r = a64_cond_branch(0xB5000000, g_a)
+        mut done = 1
+    }
+    if op == 82 {
+        mut r = a64_pop(0)
+        mut r = a64_cond_branch(0xB4000000, g_a)
+        mut done = 1
+    }
+    if op == 84 {
+        // the result ; mov sp, x29 ; ldr x19, [sp, #16] ;
+        // ldp x29, x30, [sp], #32 ; ret
+        mut r = a64_pop(0)
+        mut r = a64(0x910003BF)
+        mut r = a64(0xF9400BF3)
+        mut r = a64(0xA8C27BFD)
+        mut r = a64(0xD65F03C0)
+        mut done = 1
+    }
+    if op == 96 {
+        if g_ext >= 0 {
+            mut r = reloc(1, g_ext)
+            mut r = a64(0x94000000)
+        } else {
+            mut r = a64_branch(0x94000000, g_a)
+        }
+        // add sp, sp, #(16 * arguments) ; push the result
+        mut r = a64(0x910003FF | ((g_b * 16) << 10))
+        mut r = a64_push()
+        mut done = 1
+    }
+    if op == 97 {
+        mut r = a64_builtin()
+        mut done = 1
+    }
+    if op == 98 {
+        if g_b == 0 {
+            mut r = fail("call_ptr counts the function value, so its count is at least 1")
+            mut g_b = 1
+        }
+        // ldr x9, [sp, #(16 * (count - 1))] ; blr x9
+        mut r = a64(0xF94003E9 | (((g_b - 1) * 2) << 10))
+        mut r = a64(0xD63F0120)
+        mut r = a64(0x910003FF | ((g_b * 16) << 10))
+        mut r = a64_push()
+        mut done = 1
+    }
+    if op == 144 {
+        mut r = nat_unsupported("yield")
+        mut done = 1
+    }
+    if op == 145 {
+        mut r = nat_unsupported("coro_ret")
+        mut done = 1
+    }
+    if op == 255 {
+        mut r = a64_exit(0)
+        mut done = 1
+    }
+    if done == 0 {
+        mut r = a64_binary(op)
+    }
+    mut r = 0
+}
+
+// System call number nr with the arguments already in x0, x1, x2.
+// macOS: number in x16, svc #0x80.  Linux: number in x8, svc #0.
+fn a64_syscall(mac_nr: i64, linux_nr: i64) (r: i64)
+{
+    if g_os == 0 {
+        mut r = a64(0xD2800010 | (mac_nr << 5))
+        mut r = a64(0xD4001001)
+    } else {
+        mut r = a64(0xD2800008 | (linux_nr << 5))
+        mut r = a64(0xD4000001)
+    }
+    mut r = 0
+}
+
+// End the program.  with_x0 == 1: the status is in x0; 0: the status is 0.
+fn a64_exit(with_x0: i64) (r: i64)
+{
+    if with_x0 == 0 {
+        mut r = a64(0xD2800000)
+    }
+    mut r = a64_syscall(1, 93)
+}
+
+// The start of a function.
+fn a64_func_begin() (r: i64)
+{
+    let frame: i64 = 0
+    mut frame = frame_size()
+    // stp x29, x30, [sp, #-32]! ; str x19, [sp, #16] ; mov x29, sp
+    mut r = a64(0xA9BE7BFD)
+    mut r = a64(0xF9000BF3)
+    mut r = a64(0x910003FD)
+    // adrp x19, data ; add x19, x19, #:lo12:data
+    mut r = reloc(2, 0)
+    mut r = a64(0x90000013)
+    mut r = reloc(3, 0)
+    mut r = a64(0x91000273)
+    // sub sp, sp, #frame  (low 12 bits, then the bits above)
+    mut r = a64(0xD10003FF | ((frame & 4095) << 10))
+    mut r = a64(0xD14003FF | ((frame >> 12) << 10))
+    // zero the slots: mov x9, sp ; loop: cmp x9, x29 ; b.hs done ;
+    // stp xzr, xzr, [x9], #16 ; b loop
+    mut r = a64(0x910003E9)
+    mut r = a64(0xEB1D013F)
+    mut r = a64(0x54000062)
+    mut r = a64(0xA8817D3F)
+    mut r = a64(0x17FFFFFD)
+    mut r = 0
+}
+
+// "param": copy argument number index from the caller's stack into its
+// slot.  The arguments lie above the saved registers, the last one lowest.
+fn a64_param(index: i64) (r: i64)
+{
+    let np: i64 = 0
+    let off: i64 = 0
+    mut np = param_count()
+    if np <= index {
+        mut np = index + 1
+    }
+    mut off = 32 + 16 * (np - 1 - index)
+    // ldr x0, [x29, #off]
+    mut r = a64(0xF94003A0 | ((off / 8) << 10))
+    mut r = a64_slot(index, 1)
+    mut r = 0
+}
+
+// The entry point, which calls main: _main on macOS (called like a C
+// function with argc in x0 and argv in x1) and _start on Linux (argc and
+// argv on the stack).  main gets argc and argv as its two parameters; a
+// main with one parameter gets argc.
+fn a64_entry(main_off: i64, main_params: i64) (r: i64)
+{
+    let first: i64 = 0
+    let second: i64 = 0
+    mut first = 0
+    mut second = 1
+    if main_params == 1 {
+        mut first = 1
+        mut second = 0
+    }
+    if g_os == 0 {
+        // stp x29, x30, [sp, #-16]! ; mov x29, sp
+        mut r = a64(0xA9BF7BFD)
+        mut r = a64(0x910003FD)
+    } else {
+        // ldr x0, [sp] ; add x1, sp, #8 ; mov x29, #0
+        mut r = a64(0xF94003E0)
+        mut r = a64(0x910023E1)
+        mut r = a64(0xD280001D)
+    }
+    mut r = a64(0xF81F0FE0 | first)
+    mut r = a64(0xF81F0FE0 | second)
+    mut r = a64_branch(0x94000000, main_off)
+    if g_os == 0 {
+        // add sp, sp, #32 ; ldp x29, x30, [sp], #16 ; ret
+        mut r = a64(0x910083FF)
+        mut r = a64(0xA8C17BFD)
+        mut r = a64(0xD65F03C0)
+    } else {
+        mut r = a64_exit(1)
+    }
+    mut r = 0
+}
+
+// The print routines, written once at the end of the code when used.
+// Both take the value in x0 and 1 in x1 when a newline follows.
+fn a64_runtime() (r: i64)
+{
+    if g_rt_int == 1 {
+        mut g_rt_int_off = g_code_pos
+        // Print the signed number x0 in decimal.  The digits are built
+        // backwards from the end of a 32-byte buffer in the frame.
+        mut r = a64(0xA9BD7BFD)     // stp x29, x30, [sp, #-48]!
+        mut r = a64(0x910003FD)     // mov x29, sp
+        mut r = a64(0x9100C3E9)     // add x9, sp, #48
+        mut r = a64(0xB4000061)     // cbz x1, digits
+        mut r = a64(0x5280014A)     // mov w10, #10
+        mut r = a64(0x381FFD2A)     // strb w10, [x9, #-1]!
+        mut r = a64(0xF100001F)     // digits: cmp x0, #0
+        mut r = a64(0xDA80A40B)     // cneg x11, x0, lt
+        mut r = a64(0xD280014C)     // mov x12, #10
+        mut r = a64(0x9ACC096D)     // loop: udiv x13, x11, x12
+        mut r = a64(0x9B0CADAE)     // msub x14, x13, x12, x11
+        mut r = a64(0x1100C1CE)     // add w14, w14, #48
+        mut r = a64(0x381FFD2E)     // strb w14, [x9, #-1]!
+        mut r = a64(0xAA0D03EB)     // mov x11, x13
+        mut r = a64(0xB5FFFF6B)     // cbnz x11, loop
+        mut r = a64(0xF100001F)     // cmp x0, #0
+        mut r = a64(0x5400006A)     // b.ge write
+        mut r = a64(0x528005AA)     // mov w10, #45
+        mut r = a64(0x381FFD2A)     // strb w10, [x9, #-1]!
+        mut r = a64(0x9100C3E2)     // write: add x2, sp, #48
+        mut r = a64(0xCB090042)     // sub x2, x2, x9
+        mut r = a64(0xAA0903E1)     // mov x1, x9
+        mut r = a64(0xD2800020)     // mov x0, #1
+        mut r = a64_syscall(4, 64)
+        mut r = a64(0xA8C37BFD)     // ldp x29, x30, [sp], #48
+        mut r = a64(0xD65F03C0)     // ret
+    }
+    if g_rt_str == 1 {
+        mut g_rt_str_off = g_code_pos
+        // Print the zero-terminated string at x0.  For the newline the
+        // zero is replaced by a newline during the write, as the
+        // interpreter does.
+        mut r = a64(0xAA0003E9)     // mov x9, x0
+        mut r = a64(0x3840152A)     // scan: ldrb w10, [x9], #1
+        mut r = a64(0x35FFFFEA)     // cbnz w10, scan
+        mut r = a64(0xD1000529)     // sub x9, x9, #1
+        mut r = a64(0xCB000122)     // sub x2, x9, x0
+        mut r = a64(0xB4000081)     // cbz x1, write
+        mut r = a64(0x5280014A)     // mov w10, #10
+        mut r = a64(0x3900012A)     // strb w10, [x9]
+        mut r = a64(0x91000442)     // add x2, x2, #1
+        mut r = a64(0xF81F0FE9)     // write: str x9, [sp, #-16]!
+        mut r = a64(0xAA0003E1)     // mov x1, x0
+        mut r = a64(0xD2800020)     // mov x0, #1
+        mut r = a64_syscall(4, 64)
+        mut r = a64(0xF84107E9)     // ldr x9, [sp], #16
+        mut r = a64(0x3900013F)     // strb wzr, [x9]
+        mut r = a64(0xD65F03C0)     // ret
+    }
+    mut r = 0
+}
+
+// === Machine code: x86-64 ===
+//
+// rax and rcx hold operands, rbx points at the data, rbp is the frame
+// pointer.  Every value on the DFVM stack takes 8 bytes of the machine
+// stack.  Slot n is at rbp - 16 - 8 * n (the caller's rbx is at rbp - 8).
+
+// Write n bytes given as one hexadecimal number, first byte first:
+// xb(3, 0x4889E5) writes 48 89 E5.
+fn xb(n: i64, v: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = n
+    while i > 0 {
+        mut i = i - 1
+        mut r = code8((v >> (i * 8)) & 255)
+    }
+    mut r = 0
+}
+
+// The 32-bit distance from the end of the 4 bytes written here to the
+// code offset target.
+fn x64_rel32(target: i64) (r: i64)
+{
+    mut r = code32(target - (g_code_pos + 4))
+}
+
+// An instruction with a slot as its memory operand.  short_op is the
+// two-byte form that takes an 8-bit displacement, long_op the one that
+// takes 32 bits (for example FF 75 and FF B5 for push).
+fn x64_slot(slot: i64, short_op: i64, long_op: i64) (r: i64)
+{
+    let disp: i64 = 0
+    mut disp = 0 - (16 + slot * 8)
+    if disp >= 0 - 128 {
+        mut r = xb(2, short_op)
+        mut r = code8(disp)
+    } else {
+        mut r = xb(2, long_op)
+        mut r = code32(disp)
+    }
+    mut r = 0
+}
+
+// The comparisons: pop rcx ; pop rax ; cmp rax, rcx ; setCC al ;
+// movzx eax, al ; push rax
+fn x64_compare(setcc: i64) (r: i64)
+{
+    mut r = xb(2, 0x5958)
+    mut r = xb(3, 0x4839C8)
+    mut r = code8(0x0F)
+    mut r = code8(setcc)
+    mut r = code8(0xC0)
+    mut r = xb(3, 0x0FB6C0)
+    mut r = code8(0x50)
+    mut r = 0
+}
+
+fn x64_exit0() (r: i64)
+{
+    // xor edi, edi ; mov eax, 60 ; syscall
+    mut r = xb(2, 0x31FF)
+    mut r = xb(5, 0xB83C000000)
+    mut r = xb(2, 0x0F05)
+    mut r = 0
+}
+
+fn x64_builtin() (r: i64)
+{
+    let ok: i64 = 0
+    mut ok = 0
+    if g_a == 1 { mut ok = 1 }
+    if g_a == 2 { mut ok = 1 }
+    if g_a == 4 { mut ok = 2 }
+    if g_a == 5 { mut ok = 2 }
+    if ok == 0 {
+        mut r = nat_unsupported("this builtin")
+    } else {
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // mov rdi, [rsp] ; mov esi, newline ; call routine
+        mut r = xb(4, 0x488B3C24)
+        mut r = code8(0xBE)
+        if g_a == 1 { mut r = code32(1) }
+        if g_a == 2 { mut r = code32(0) }
+        if g_a == 4 { mut r = code32(1) }
+        if g_a == 5 { mut r = code32(0) }
+        mut r = code8(0xE8)
+        if ok == 1 {
+            mut g_rt_int = 1
+            mut r = x64_rel32(g_rt_int_off)
+        } else {
+            mut g_rt_str = 1
+            mut r = x64_rel32(g_rt_str_off)
+        }
+        // the result, 0, replaces the argument: mov qword [rsp], 0
+        mut r = xb(4, 0x48C70424)
+        mut r = code32(0)
+    }
+    mut r = 0
+}
+
+// Write one instruction as x86-64 code.
+fn x64_ins(op: i64) (r: i64)
+{
+    let done: i64 = 0
+    let small: i64 = 0
+    mut done = 1
+    if op == 1 {
+        mut small = 1
+        if g_a > 2147483647 { mut small = 0 }
+        if g_a < 0 - 2147483648 { mut small = 0 }
+        if small == 1 {
+            // push imm32 (sign-extended)
+            mut r = code8(0x68)
+            mut r = code32(g_a)
+        } else {
+            // mov rax, imm64 ; push rax
+            mut r = xb(2, 0x48B8)
+            mut r = code64(g_a)
+            mut r = code8(0x50)
+        }
+    } else {
+    if op == 3 {
+        // lea rax, [rbx + disp32] ; push rax
+        mut r = xb(3, 0x488D83)
+        mut r = code32(g_glob_n * 8 + g_a)
+        mut r = code8(0x50)
+    } else {
+    if op == 4 {
+        // push 0
+        mut r = xb(2, 0x6A00)
+    } else {
+    if op == 300 {
+        if g_ext >= 0 {
+            mut r = nat_unsupported("push_fn of a function from another file")
+        }
+        // lea rax, [rip + rel32] ; push rax
+        mut r = xb(3, 0x488D05)
+        mut r = x64_rel32(g_a)
+        mut r = code8(0x50)
+    } else {
+    if op == 64 {
+        // push qword [rbp + disp]
+        mut r = x64_slot(g_a, 0xFF75, 0xFFB5)
+    } else {
+    if op == 65 {
+        // pop qword [rbp + disp]
+        mut r = x64_slot(g_a, 0x8F45, 0x8F85)
+    } else {
+    if op == 66 {
+        // push qword [rbx + disp32]
+        mut r = xb(2, 0xFFB3)
+        mut r = code32(g_a * 8)
+    } else {
+    if op == 67 {
+        // pop qword [rbx + disp32]
+        mut r = xb(2, 0x8F83)
+        mut r = code32(g_a * 8)
+    } else {
+    if op == 68 {
+        // add rsp, 8
+        mut r = xb(4, 0x4883C408)
+    } else {
+        mut done = 0
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    if done == 0 {
+        mut r = x64_ins2(op)
+    }
+    mut r = 0
+}
+
+// The second half of x64_ins: arithmetic, branches and calls.
+fn x64_ins2(op: i64) (r: i64)
+{
+    // pop rcx, then the operation on the top of the stack
+    if op == 16 { mut r = xb(5, 0x5948010C24) }
+    if op == 17 { mut r = xb(5, 0x5948290C24) }
+    if op == 48 { mut r = xb(5, 0x5948210C24) }
+    if op == 49 { mut r = xb(5, 0x5948090C24) }
+    if op == 50 { mut r = xb(5, 0x5948310C24) }
+    // shl / sar qword [rsp], cl
+    if op == 52 { mut r = xb(5, 0x5948D32424) }
+    if op == 53 { mut r = xb(5, 0x5948D33C24) }
+    if op == 18 {
+        // pop rcx ; pop rax ; imul rax, rcx ; push rax
+        mut r = xb(7, 0x5958480FAFC150)
+    }
+    if op == 19 {
+        // pop rcx ; pop rax ; cqo ; idiv rcx ; push rax
+        mut r = xb(7, 0x5958489948F7F9)
+        mut r = code8(0x50)
+    }
+    if op == 20 {
+        // the same, and push rdx
+        mut r = xb(7, 0x5958489948F7F9)
+        mut r = code8(0x52)
+    }
+    if op == 25 {
+        // neg qword [rsp]
+        mut r = xb(4, 0x48F71C24)
+    }
+    if op == 32 { mut r = x64_compare(0x94) }
+    if op == 33 { mut r = x64_compare(0x95) }
+    if op == 34 { mut r = x64_compare(0x9C) }
+    if op == 35 { mut r = x64_compare(0x9E) }
+    if op == 36 { mut r = x64_compare(0x9F) }
+    if op == 37 { mut r = x64_compare(0x9D) }
+    if op == 51 {
+        // pop rax ; test rax, rax ; sete al ; movzx eax, al ; push rax
+        mut r = xb(4, 0x584885C0)
+        mut r = xb(3, 0x0F94C0)
+        mut r = xb(4, 0x0FB6C050)
+    }
+    if op == 80 {
+        // jmp rel32
+        mut r = code8(0xE9)
+        mut r = x64_rel32(g_a)
+    }
+    if op == 81 {
+        // pop rax ; test rax, rax ; jnz rel32
+        mut r = xb(4, 0x584885C0)
+        mut r = xb(2, 0x0F85)
+        mut r = x64_rel32(g_a)
+    }
+    if op == 82 {
+        // pop rax ; test rax, rax ; jz rel32
+        mut r = xb(4, 0x584885C0)
+        mut r = xb(2, 0x0F84)
+        mut r = x64_rel32(g_a)
+    }
+    if op == 84 {
+        // pop rax ; mov rbx, [rbp - 8] ; mov rsp, rbp ; pop rbp ; ret
+        mut r = xb(5, 0x58488B5DF8)
+        mut r = xb(5, 0x4889EC5DC3)
+    }
+    if op == 96 {
+        // call rel32 ; add rsp, 8 * arguments ; push rax
+        mut r = code8(0xE8)
+        if g_ext >= 0 {
+            mut r = reloc(1, g_ext)
+            mut r = code32(0)
+        } else {
+            mut r = x64_rel32(g_a)
+        }
+        mut r = xb(3, 0x4881C4)
+        mut r = code32(g_b * 8)
+        mut r = code8(0x50)
+    }
+    if op == 97 {
+        mut r = x64_builtin()
+    }
+    if op == 98 {
+        if g_b == 0 {
+            mut r = fail("call_ptr counts the function value, so its count is at least 1")
+            mut g_b = 1
+        }
+        // mov rax, [rsp + 8 * (count - 1)] ; call rax ; add rsp ; push rax
+        mut r = xb(4, 0x488B8424)
+        mut r = code32((g_b - 1) * 8)
+        mut r = xb(2, 0xFFD0)
+        mut r = xb(3, 0x4881C4)
+        mut r = code32(g_b * 8)
+        mut r = code8(0x50)
+    }
+    if op == 144 { mut r = nat_unsupported("yield") }
+    if op == 145 { mut r = nat_unsupported("coro_ret") }
+    if op == 255 { mut r = x64_exit0() }
+    mut r = 0
+}
+
+// The start of a function.
+fn x64_func_begin() (r: i64)
+{
+    let frame: i64 = 0
+    mut frame = frame_size()
+    // push rbp ; mov rbp, rsp ; push rbx
+    mut r = xb(5, 0x554889E553)
+    // lea rbx, [rip + data]
+    mut r = xb(3, 0x488D1D)
+    mut r = reloc(2, 0)
+    mut r = code32(0)
+    // sub rsp, frame
+    mut r = xb(3, 0x4881EC)
+    mut r = code32(frame)
+    // zero the slots: mov rdi, rsp ; xor eax, eax ; mov ecx, words ;
+    // rep stosq
+    mut r = xb(5, 0x4889E731C0)
+    mut r = code8(0xB9)
+    mut r = code32(frame / 8)
+    mut r = xb(3, 0xF348AB)
+    mut r = 0
+}
+
+// "param": copy argument number index from the caller's stack into its
+// slot.  The arguments lie above the return address, the last one lowest.
+fn x64_param(index: i64) (r: i64)
+{
+    let np: i64 = 0
+    mut np = param_count()
+    if np <= index {
+        mut np = index + 1
+    }
+    // mov rax, [rbp + disp32] ; mov [rbp + disp32], rax
+    mut r = xb(3, 0x488B85)
+    mut r = code32(16 + 8 * (np - 1 - index))
+    mut r = xb(3, 0x488985)
+    mut r = code32(0 - (16 + index * 8))
+    mut r = 0
+}
+
+// The entry point _start: main gets argc and argv as its two parameters;
+// a main with one parameter gets argc.
+fn x64_entry(main_off: i64, main_params: i64) (r: i64)
+{
+    // mov rax, [rsp] ; lea rcx, [rsp + 8]
+    mut r = xb(4, 0x488B0424)
+    mut r = xb(5, 0x488D4C2408)
+    if main_params == 1 {
+        // push rcx ; push rax
+        mut r = xb(2, 0x5150)
+    } else {
+        // push rax ; push rcx
+        mut r = xb(2, 0x5051)
+    }
+    mut r = code8(0xE8)
+    mut r = x64_rel32(main_off)
+    // mov rdi, rax ; mov eax, 60 ; syscall
+    mut r = xb(3, 0x4889C7)
+    mut r = xb(5, 0xB83C000000)
+    mut r = xb(2, 0x0F05)
+    mut r = 0
+}
+
+// The print routines for Linux, written once at the end of the code when
+// used.  Both take the value in rdi and 1 in rsi when a newline follows.
+fn x64_runtime() (r: i64)
+{
+    if g_rt_int == 1 {
+        mut g_rt_int_off = g_code_pos
+        mut r = xb(4, 0x554889E5)       // push rbp ; mov rbp, rsp
+        mut r = xb(4, 0x4883EC20)       // sub rsp, 32
+        mut r = xb(3, 0x4989E8)         // mov r8, rbp
+        mut r = xb(5, 0x4885F67407)     // test rsi, rsi ; jz digits
+        mut r = xb(7, 0x49FFC841C6000A) // dec r8 ; mov byte [r8], 10
+        mut r = xb(6, 0x4889F84885C0)   // digits: mov rax, rdi ; test rax, rax
+        mut r = xb(5, 0x790348F7D8)     // jns +3 ; neg rax
+        mut r = xb(5, 0xB90A000000)     // mov ecx, 10
+        mut r = xb(5, 0x31D248F7F1)     // loop: xor edx, edx ; div rcx
+        mut r = xb(6, 0x80C23049FFC8)   // add dl, 48 ; dec r8
+        mut r = xb(6, 0x4188104885C0)   // mov [r8], dl ; test rax, rax
+        mut r = xb(2, 0x75ED)           // jnz loop
+        mut r = xb(5, 0x4885FF7907)     // test rdi, rdi ; jns write
+        mut r = xb(7, 0x49FFC841C6002D) // dec r8 ; mov byte [r8], 45
+        mut r = xb(6, 0x4889EA4C29C2)   // write: mov rdx, rbp ; sub rdx, r8
+        mut r = xb(3, 0x4C89C6)         // mov rsi, r8
+        mut r = xb(5, 0xBF01000000)     // mov edi, 1
+        mut r = xb(5, 0xB801000000)     // mov eax, 1
+        mut r = xb(2, 0x0F05)           // syscall
+        mut r = xb(5, 0x4889EC5DC3)     // mov rsp, rbp ; pop rbp ; ret
+    }
+    if g_rt_str == 1 {
+        mut g_rt_str_off = g_code_pos
+        mut r = xb(3, 0x4889F8)         // mov rax, rdi
+        mut r = xb(5, 0x8038007405)     // scan: cmp byte [rax], 0 ; je end
+        mut r = xb(5, 0x48FFC0EBF6)     // inc rax ; jmp scan
+        mut r = xb(6, 0x4889C24829FA)   // end: mov rdx, rax ; sub rdx, rdi
+        mut r = xb(5, 0x4885F67406)     // test rsi, rsi ; jz write
+        mut r = xb(6, 0xC6000A48FFC2)   // mov byte [rax], 10 ; inc rdx
+        mut r = xb(4, 0x504889FE)       // write: push rax ; mov rsi, rdi
+        mut r = xb(5, 0xBF01000000)     // mov edi, 1
+        mut r = xb(5, 0xB801000000)     // mov eax, 1
+        mut r = xb(2, 0x0F05)           // syscall
+        mut r = xb(5, 0x58C60000C3)     // pop rax ; mov byte [rax], 0 ; ret
+    }
+    mut r = 0
+}
+
+// === Declarations and lines ===
+
+// An error that belongs to the whole file, not to a line.
+fn fail_file(msg: i64) (r: i64)
+{
+    mut g_errors = g_errors + 1
+    mut r = put(2, g_in_path)
+    mut r = put(2, ": error: ")
+    mut r = put(2, msg)
+    mut r = put_nl(2)
+    mut r = 0
+}
+
+// "param": the slot is filled from the arguments of the call.  The
+// parameters must be the first lines of a function, because a call puts
+// its arguments into the first slots.
+fn do_param(slot: i64) (r: i64)
+{
+    if g_par_open == 0 {
+        mut r = fail_word("param after other lines of the function")
+    } else {
+        if g_fmt == 2 {
+            if g_isa == 0 {
+                mut r = a64_param(slot)
+            } else {
+                mut r = x64_param(slot)
+            }
+        }
+        mut g_par_n = g_par_n + 1
+    }
+    mut r = 0
+}
+
+// "param NAME: TYPE", "ret NAME: TYPE", "local NAME: TYPE" (kind 1, 2,
+// 3): the name gets the next slot of the function.  The type is read and
+// not used: every slot holds 64 bits.
+fn do_slot_decl(kind: i64) (r: i64)
+{
+    if g_depth == 0 {
+        mut r = fail("declaration outside a function")
+        mut g_lp = g_le
+    } else {
+        if scan_word() == 0 {
+            mut r = fail("expected a name")
+        } else {
+            if local_find() >= 0 {
+                mut r = fail_word("declared twice in this function")
+            } else {
+                if g_loc_n >= 65536 {
+                    mut r = fail("too many locals")
+                } else {
+                    __mem_store(g_loc_ptr + g_loc_n * 8, g_ws)
+                    __mem_store(g_loc_len + g_loc_n * 8, g_wl)
+                    mut g_loc_n = g_loc_n + 1
+                    if kind == 1 {
+                        mut r = do_param(g_loc_n - 1 - g_loc_base)
+                    }
+                }
+            }
+            if skip_char(58) == 0 {
+                mut r = fail("expected ':' and a type after the name")
+            } else {
+                if scan_word() == 0 {
+                    mut r = fail("expected a type")
+                }
+            }
+        }
+    }
+    if kind != 1 {
+        mut g_par_open = 0
+    }
+    mut r = 0
+}
+
+// Write one instruction.  The name has been read; op is its opcode.
+fn emit_ins(op: i64) (r: i64)
+{
+    let want: i64 = 0
+    mut r = read_operands(op)
+    if g_fmt == 1 {
+        mut r = bc_ins(op)
+    } else {
+        if g_depth == 0 {
+            mut r = fail("instruction outside a function")
+        }
+        if op == 96 {
+            if g_emit == 1 {
+                if g_fn_idx >= 0 {
+                    // The called function reads as many arguments as it
+                    // has parameters.
+                    mut want = __mem_load(g_sym_aux + g_fn_idx * 8)
+                    mut want = __mem_load(g_fn_params + want * 8)
+                    if want != g_b {
+                        mut r = fail("the argument count is not the number of parameters of the function")
+                    }
+                }
+            }
+        }
+        if g_isa == 0 {
+            mut r = a64_ins(op)
+        } else {
+            mut r = x64_ins(op)
+        }
+    }
+    mut r = 0
+}
+
+// ".global @NAME: TYPE = VALUE" (phase 0)
 fn do_global() (r: i64)
 {
     let idx: i64 = 0
@@ -967,16 +2164,14 @@ fn do_global() (r: i64)
         if skip_char(61) == 1 {
             mut v = scan_int()
         }
-        if g_emit == 0 {
-            mut idx = sym_add(1, 0, np, nl)
-            if idx >= 0 {
-                if g_glob_n >= 65536 {
-                    mut r = fail("too many globals (limit 65536)")
-                } else {
-                    __mem_store(g_sym_val + idx * 8, g_glob_n)
-                    __mem_store(g_glob_val + g_glob_n * 8, v)
-                    mut g_glob_n = g_glob_n + 1
-                }
+        mut idx = sym_add(1, 0, np, nl)
+        if idx >= 0 {
+            if g_glob_n >= 65536 {
+                mut r = fail("too many globals (limit 65536)")
+            } else {
+                __mem_store(g_sym_val + idx * 8, g_glob_n)
+                __mem_store(g_glob_val + g_glob_n * 8, v)
+                mut g_glob_n = g_glob_n + 1
             }
         }
     }
@@ -984,14 +2179,17 @@ fn do_global() (r: i64)
 }
 
 // ".func @NAME"
-fn do_func(off: i64) (r: i64)
+fn do_func() (r: i64)
 {
     let idx: i64 = 0
+    // a nested function ends the parameters of the function around it
+    mut g_par_open = 0
     if scan_at_name() > 0 {
-        if g_emit == 0 {
+        if g_phase == 1 {
             mut idx = sym_add(2, 0, g_ws, g_wl)
             if idx >= 0 {
-                __mem_store(g_sym_val + idx * 8, off)
+                __mem_store(g_sym_val + idx * 8, g_code_pos)
+                __mem_store(g_sym_aux + idx * 8, g_scope_next + 1)
                 if g_depth == 0 {
                     __mem_store(g_ftop + g_ftop_n * 8, idx)
                     mut g_ftop_n = g_ftop_n + 1
@@ -1007,10 +2205,20 @@ fn do_func(off: i64) (r: i64)
     } else {
         __mem_store(g_scope_stack + g_depth * 8, g_scope)
         __mem_store(g_loc_stack + g_depth * 8, g_loc_base)
+        __mem_store(g_par_stack + g_depth * 8, g_par_n)
         mut g_depth = g_depth + 1
         mut g_scope_next = g_scope_next + 1
         mut g_scope = g_scope_next
         mut g_loc_base = g_loc_n
+        mut g_par_n = 0
+        mut g_par_open = 1
+        if g_fmt == 2 {
+            if g_isa == 0 {
+                mut r = a64_func_begin()
+            } else {
+                mut r = x64_func_begin()
+            }
+        }
     }
     mut r = 0
 }
@@ -1021,37 +2229,59 @@ fn do_endfunc() (r: i64)
     if g_depth == 0 {
         mut r = fail(".endfunc without .func")
     } else {
+        if g_fmt == 2 {
+            // Machine code must not run past the end of a function into
+            // the next one: brk #1 / ud2 stop a function without "ret".
+            if g_isa == 0 {
+                mut r = a64(0xD4200020)
+            } else {
+                mut r = xb(2, 0x0F0B)
+            }
+        }
+        if g_phase == 1 {
+            __mem_store(g_fn_slots + g_scope * 8, g_loc_n - g_loc_base)
+            __mem_store(g_fn_params + g_scope * 8, g_par_n)
+        }
         mut g_depth = g_depth - 1
         mut g_loc_n = g_loc_base
         mut g_scope = __mem_load(g_scope_stack + g_depth * 8)
         mut g_loc_base = __mem_load(g_loc_stack + g_depth * 8)
+        mut g_par_n = __mem_load(g_par_stack + g_depth * 8)
+        mut g_par_open = 0
     }
     mut r = 0
 }
 
-// Handle the current line, whose first word has been read.  off is the
-// code offset the line stands at, counted from the first function.
-// Returns the number of code bytes the line takes.
-fn do_line(off: i64) (r: i64)
+// Handle the current line, whose first word has been read.  Phase 0
+// reads the .global lines and nothing else; the other phases read
+// everything but them.
+fn do_line() (r: i64)
 {
     let op: i64 = 0
-    let size: i64 = 0
     let idx: i64 = 0
     let is_label: i64 = 0
     let decl: i64 = 0
-    mut size = 0
+    let handled: i64 = 0
+    mut handled = 1
     mut is_label = 0
     if g_lp < g_le {
         if __byte_load(g_src, g_lp) == 58 {
             mut is_label = 1
         }
     }
-    if __byte_load(g_src, g_ws) == 46 {
-        if word_is(".global") == 1 {
+    if word_is(".global") == 1 {
+        if g_phase == 0 {
             mut r = do_global()
         } else {
+            mut handled = 0
+        }
+    } else {
+    if g_phase == 0 {
+        mut handled = 0
+    } else {
+    if __byte_load(g_src, g_ws) == 46 {
         if word_is(".func") == 1 {
-            mut r = do_func(off)
+            mut r = do_func()
         } else {
         if word_is(".endfunc") == 1 {
             mut r = do_endfunc()
@@ -1060,14 +2290,14 @@ fn do_line(off: i64) (r: i64)
             mut g_lp = g_le
         }
         }
-        }
     } else {
     if is_label == 1 {
         mut g_lp = g_lp + 1
-        if g_emit == 0 {
+        mut g_par_open = 0
+        if g_phase == 1 {
             mut idx = sym_add(3, g_scope, g_ws, g_wl)
             if idx >= 0 {
-                __mem_store(g_sym_val + idx * 8, off)
+                __mem_store(g_sym_val + idx * 8, g_code_pos)
             }
         }
     } else {
@@ -1075,40 +2305,40 @@ fn do_line(off: i64) (r: i64)
         if word_is("param") == 1 { mut decl = 1 }
         if word_is("ret") == 1 {
             // "ret" alone is the instruction, "ret NAME: TYPE" a declaration
-            if at_end() == 0 { mut decl = 1 }
+            if at_end() == 0 { mut decl = 2 }
         }
-        if word_is("local") == 1 { mut decl = 1 }
-        if decl == 1 {
-            mut r = do_slot_decl()
+        if word_is("local") == 1 { mut decl = 3 }
+        if decl > 0 {
+            mut r = do_slot_decl(decl)
         } else {
             mut op = mnemonic_op()
             if op < 0 {
                 mut r = fail_word("unknown instruction")
                 mut g_lp = g_le
             } else {
-                mut size = ins_size(op)
-                if g_emit == 1 {
-                    mut r = emit_ins(op)
-                } else {
-                    mut g_lp = g_le
-                }
+                mut g_par_open = 0
+                mut r = emit_ins(op)
             }
         }
     }
     }
-    if g_errors == 0 {
-        if at_end() == 0 {
-            mut r = fail_at("unexpected text", g_lp, g_le - g_lp)
+    }
+    }
+    if handled == 0 {
+        mut g_lp = g_le
+    } else {
+        if g_errors == 0 {
+            if at_end() == 0 {
+                mut r = fail_at("unexpected text", g_lp, g_le - g_lp)
+            }
         }
     }
-    mut r = size
+    mut r = 0
 }
 
-// Read the whole text once: pass 1 (g_emit 0) collects the names, pass 2
-// (g_emit 1) writes the code.  Returns the size of the functions' code.
+// Read the whole text once, for the phase in g_phase.
 fn run_pass() (r: i64)
 {
-    let off: i64 = 0
     mut g_pos = 0
     mut g_line = 0
     mut g_depth = 0
@@ -1116,43 +2346,24 @@ fn run_pass() (r: i64)
     mut g_scope_next = 0
     mut g_loc_n = 0
     mut g_loc_base = 0
-    mut off = 0
+    mut g_par_n = 0
+    mut g_par_open = 0
     while next_line() == 1 {
         if scan_word() > 0 {
-            mut off = off + do_line(off)
+            mut r = do_line()
         } else {
-            if at_end() == 0 {
-                mut r = fail_at("unexpected text", g_lp, g_le - g_lp)
+            if g_phase == 1 {
+                if at_end() == 0 {
+                    mut r = fail_at("unexpected text", g_lp, g_le - g_lp)
+                }
             }
         }
     }
-    if g_depth != 0 {
-        mut r = fail(".func without .endfunc")
-    }
-    mut r = off
-}
-
-// The code in front of the functions: one store for every global that
-// starts with a value other than 0, then the branch to main.
-fn emit_start() (r: i64)
-{
-    let i: i64 = 0
-    let v: i64 = 0
-    let idx: i64 = 0
-    mut i = 0
-    while i < g_glob_n {
-        mut v = __mem_load(g_glob_val + i * 8)
-        if v != 0 {
-            mut r = code8(1)
-            mut r = code64(v)
-            mut r = code8(67)
-            mut r = code16(i)
+    if g_phase == 1 {
+        if g_depth != 0 {
+            mut r = fail(".func without .endfunc")
         }
-        mut i = i + 1
     }
-    mut r = code8(80)
-    mut idx = main_symbol()
-    mut r = code32(g_code_base + __mem_load(g_sym_val + idx * 8))
     mut r = 0
 }
 
@@ -1182,6 +2393,49 @@ fn main_symbol() (r: i64)
         }
         mut i = i + 1
     }
+}
+
+// What stands in front of the functions (bytecode only).
+fn code_begin() (r: i64)
+{
+    if g_fmt == 1 {
+        mut r = bc_start()
+    }
+    mut r = 0
+}
+
+// What stands behind the functions of an object file: the entry point,
+// when the file has a function main, and the print routines in use.
+fn code_end() (r: i64)
+{
+    let idx: i64 = 0
+    let np: i64 = 0
+    let off: i64 = 0
+    if g_fmt == 2 {
+        mut g_entry_off = 0 - 1
+        mut idx = main_symbol()
+        if idx >= 0 {
+            mut off = __mem_load(g_sym_val + idx * 8)
+            mut np = __mem_load(g_fn_params + __mem_load(g_sym_aux + idx * 8) * 8)
+            if np > 2 {
+                if g_phase == 1 {
+                    mut r = fail_file("main takes at most 2 parameters (argc and argv) in an object file")
+                }
+            }
+            mut g_entry_off = g_code_pos
+            if g_isa == 0 {
+                mut r = a64_entry(off, np)
+            } else {
+                mut r = x64_entry(off, np)
+            }
+        }
+        if g_isa == 0 {
+            mut r = a64_runtime()
+        } else {
+            mut r = x64_runtime()
+        }
+    }
+    mut r = 0
 }
 
 // === Files ===
@@ -1233,94 +2487,26 @@ fn load_input(path: i64) (r: i64)
     }
 }
 
-fn out8(buf: i64, pos: i64, v: i64) (r: i64)
+// Write n bytes at buf to the file path.  Returns 0, or 1 (after saying
+// so) on failure.
+fn write_file(path: i64, buf: i64, n: i64) (r: i64)
 {
-    __byte_store(buf, pos, v & 255)
-    mut r = pos + 1
-}
-
-fn out32(buf: i64, pos: i64, v: i64) (r: i64)
-{
-    let p: i64 = 0
-    mut p = out8(buf, pos, v)
-    mut p = out8(buf, p, v >> 8)
-    mut p = out8(buf, p, v >> 16)
-    mut p = out8(buf, p, v >> 24)
-    mut r = p
-}
-
-// Append the function table entry of symbol idx: the length of the name
-// in one byte, the name, and the code offset in four bytes.
-fn out_function(buf: i64, pos: i64, idx: i64) (r: i64)
-{
-    let p: i64 = 0
-    let np: i64 = 0
-    let nl: i64 = 0
-    let i: i64 = 0
-    mut np = __mem_load(g_sym_ptr + idx * 8)
-    mut nl = __mem_load(g_sym_len + idx * 8)
-    mut p = out8(buf, pos, nl)
-    mut i = 0
-    while i < nl {
-        mut p = out8(buf, p, __byte_load(g_src, np + i))
-        mut i = i + 1
-    }
-    mut p = out32(buf, p, g_code_base + __mem_load(g_sym_val + idx * 8))
-    mut r = p
-}
-
-// Write the .dfvm file: a 32-byte header (the magic "DFVM", then the
-// offsets of the code, the string table and the function table, each in
-// 8 bytes), the code, the strings and the function table.  Returns 0, or
-// 1 on failure.
-fn write_bytecode(path: i64) (r: i64)
-{
-    let buf: i64 = 0
-    let p: i64 = 0
-    let i: i64 = 0
     let fd: i64 = 0
-    let n: i64 = 0
+    let wrote: i64 = 0
     let flags: i64 = 0
-    mut buf = alloc(32 + g_code_size + g_strs_pos + (g_ftop_n + g_fnest_n) * 261 + 16)
-    __mem_store(buf, 0x4d564644)
-    __mem_store(buf + 8, 32)
-    __mem_store(buf + 16, 32 + g_code_size)
-    __mem_store(buf + 24, 32 + g_code_size + g_strs_pos)
-    mut p = 32
-    mut i = 0
-    while i < g_code_size {
-        __byte_store(buf, p, __byte_load(g_code, i))
-        mut p = p + 1
-        mut i = i + 1
-    }
-    mut i = 0
-    while i < g_strs_pos {
-        __byte_store(buf, p, __byte_load(g_strs, i))
-        mut p = p + 1
-        mut i = i + 1
-    }
-    mut i = 0
-    while i < g_ftop_n {
-        mut p = out_function(buf, p, __mem_load(g_ftop + i * 8))
-        mut i = i + 1
-    }
-    mut i = 0
-    while i < g_fnest_n {
-        mut p = out_function(buf, p, __mem_load(g_fnest + i * 8))
-        mut i = i + 1
-    }
+    let c: i64 = 0
     // O_WRONLY|O_CREAT|O_TRUNC is 0x601 on macOS and 0x241 on Linux
     mut flags = 1537
     if g_target_os == 1 {
         mut flags = 577
     }
     mut fd = sys_open(path, flags, 420)
-    mut n = 0 - 1
+    mut wrote = 0 - 1
     if fd >= 3 {
-        mut n = sys_write(fd, buf, p)
-        mut i = sys_close(fd)
+        mut wrote = sys_write(fd, buf, n)
+        mut c = sys_close(fd)
     }
-    if n == p {
+    if wrote == n {
         mut r = 0
     } else {
         mut r = put(2, "dfvm-as: cannot write ")
@@ -1330,22 +2516,668 @@ fn write_bytecode(path: i64) (r: i64)
     }
 }
 
+// The output file is built in g_out.  Memory from alloc is zero, so
+// padding only moves the position.
+fn o8(v: i64) (r: i64)
+{
+    __byte_store(g_out, g_out_pos, v & 255)
+    mut g_out_pos = g_out_pos + 1
+    mut r = 0
+}
+
+fn o16(v: i64) (r: i64)
+{
+    mut r = o8(v)
+    mut r = o8(v >> 8)
+}
+
+fn o32(v: i64) (r: i64)
+{
+    mut r = o16(v)
+    mut r = o16(v >> 16)
+}
+
+fn o64(v: i64) (r: i64)
+{
+    mut r = o32(v)
+    mut r = o32(v >> 32)
+}
+
+fn o_align(a: i64) (r: i64)
+{
+    while (g_out_pos % a) != 0 {
+        mut g_out_pos = g_out_pos + 1
+    }
+    mut r = 0
+}
+
+fn o_copy(src: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = 0
+    while i < n {
+        __byte_store(g_out, g_out_pos + i, __byte_load(src, i))
+        mut i = i + 1
+    }
+    mut g_out_pos = g_out_pos + n
+    mut r = 0
+}
+
+// The string lit and the zero that ends it.
+fn o_strz(lit: i64) (r: i64)
+{
+    mut r = o_copy(lit, str_len(lit) + 1)
+}
+
+// The string lit in a field of 16 bytes (Mach-O segment and section names).
+fn o_name16(lit: i64) (r: i64)
+{
+    let n: i64 = 0
+    mut n = str_len(lit)
+    mut r = o_copy(lit, n)
+    mut g_out_pos = g_out_pos + (16 - n)
+    mut r = 0
+}
+
+// === Bytecode file ===
+
+// Append the function table entry of symbol idx: the length of the name
+// in one byte, the name, and the code offset in four bytes.
+fn out_function(idx: i64) (r: i64)
+{
+    let nl: i64 = 0
+    mut nl = __mem_load(g_sym_len + idx * 8)
+    mut r = o8(nl)
+    mut r = o_copy(g_src + __mem_load(g_sym_ptr + idx * 8), nl)
+    mut r = o32(__mem_load(g_sym_val + idx * 8))
+}
+
+// Write the .dfvm file: a 32-byte header (the magic "DFVM", then the
+// offsets of the code, the string table and the function table, each in
+// 8 bytes), the code, the strings and the function table.  Returns 0, or
+// 1 on failure.
+fn write_bytecode(path: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut g_out = alloc(32 + g_code_size + g_strs_pos + (g_ftop_n + g_fnest_n) * 261 + 16)
+    mut g_out_pos = 0
+    mut r = o64(0x4d564644)
+    mut r = o64(32)
+    mut r = o64(32 + g_code_size)
+    mut r = o64(32 + g_code_size + g_strs_pos)
+    mut r = o_copy(g_code, g_code_size)
+    mut r = o_copy(g_strs, g_strs_pos)
+    mut i = 0
+    while i < g_ftop_n {
+        mut r = out_function(__mem_load(g_ftop + i * 8))
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_fnest_n {
+        mut r = out_function(__mem_load(g_fnest + i * 8))
+        mut i = i + 1
+    }
+    mut r = write_file(path, g_out, g_out_pos)
+}
+
+// === Object files ===
+//
+// An object file has the code in a text section and, in a data section,
+// the globals (8 bytes each, holding their first values) followed by the
+// strings.  Its symbols are the functions of the top level, under the
+// name "dfvm.NAME" ("_dfvm.NAME" in Mach-O, where every name starts with
+// an underscore), the entry point when there is a function main ("_main"
+// in Mach-O, "_start" in ELF), and the functions that are called and not
+// defined here, which the linker finds in other object files.
+
+// Append a name to the symbol names: the string prefix, then len bytes
+// of the input at ptr, then a zero.  Returns the offset of the name.
+fn snm_add(prefix: i64, ptr: i64, len: i64) (r: i64)
+{
+    let start: i64 = 0
+    let i: i64 = 0
+    let n: i64 = 0
+    mut start = g_snm_pos
+    mut n = str_len(prefix)
+    mut i = 0
+    while i < n {
+        __byte_store(g_snm, g_snm_pos, __byte_load(prefix, i))
+        mut g_snm_pos = g_snm_pos + 1
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < len {
+        __byte_store(g_snm, g_snm_pos, __byte_load(g_src, ptr + i))
+        mut g_snm_pos = g_snm_pos + 1
+        mut i = i + 1
+    }
+    __byte_store(g_snm, g_snm_pos, 0)
+    mut g_snm_pos = g_snm_pos + 1
+    mut r = start
+}
+
+// Append a symbol.  kind: 1 = the start of the data, 2 = a function
+// defined here (val = code offset), 3 = a function from another file
+// (val = external number).
+fn osym_add(name: i64, kind: i64, val: i64) (r: i64)
+{
+    __mem_store(g_osym_name + g_osym_n * 8, name)
+    __mem_store(g_osym_kind + g_osym_n * 8, kind)
+    __mem_store(g_osym_val + g_osym_n * 8, val)
+    mut g_osym_n = g_osym_n + 1
+    mut r = 0
+}
+
+// 1 when the name of symbol a comes after the name of symbol b.
+fn osym_after(a: i64, b: i64) (r: i64)
+{
+    let pa: i64 = 0
+    let pb: i64 = 0
+    let ca: i64 = 0
+    let cb: i64 = 0
+    let more: i64 = 0
+    mut pa = g_snm + __mem_load(g_osym_name + a * 8)
+    mut pb = g_snm + __mem_load(g_osym_name + b * 8)
+    mut r = 0
+    mut more = 1
+    while more == 1 {
+        mut ca = __byte_load(pa, 0)
+        mut cb = __byte_load(pb, 0)
+        if ca != cb {
+            if ca > cb {
+                mut r = 1
+            }
+            mut more = 0
+        } else {
+            if ca == 0 {
+                mut more = 0
+            }
+        }
+        mut pa = pa + 1
+        mut pb = pb + 1
+    }
+}
+
+fn osym_swap_in(table: i64, a: i64, b: i64) (r: i64)
+{
+    let t: i64 = 0
+    mut t = __mem_load(table + a * 8)
+    __mem_store(table + a * 8, __mem_load(table + b * 8))
+    __mem_store(table + b * 8, t)
+    mut r = 0
+}
+
+// Sort the symbols lo to hi - 1 by name.  Mach-O lists each group of
+// its symbols in that order.  An insertion sort is enough for the few
+// thousand functions of a large program.
+fn osym_sort(lo: i64, hi: i64) (r: i64)
+{
+    let i: i64 = 0
+    let j: i64 = 0
+    let more: i64 = 0
+    mut i = lo + 1
+    while i < hi {
+        mut j = i
+        mut more = 1
+        while more == 1 {
+            if j <= lo {
+                mut more = 0
+            } else {
+                if osym_after(j - 1, j) == 1 {
+                    mut r = osym_swap_in(g_osym_name, j - 1, j)
+                    mut r = osym_swap_in(g_osym_kind, j - 1, j)
+                    mut r = osym_swap_in(g_osym_val, j - 1, j)
+                    mut j = j - 1
+                } else {
+                    mut more = 0
+                }
+            }
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Build the symbol table: the data symbol (Mach-O; ELF uses the symbol of
+// the section), the functions defined here, the functions from other
+// files.  g_ext_final then maps an external number to its symbol.
+fn build_symbols() (r: i64)
+{
+    let i: i64 = 0
+    let idx: i64 = 0
+    let pre: i64 = 0
+    let name: i64 = 0
+    let n: i64 = 0
+    mut n = g_ftop_n + g_ext_n + 8
+    mut g_snm = alloc(g_src_len + n * 16)
+    mut g_osym_name = alloc(n * 8)
+    mut g_osym_kind = alloc(n * 8)
+    mut g_osym_val = alloc(n * 8)
+    mut g_ext_final = alloc(n * 8)
+    mut g_snm_pos = 1
+    mut g_osym_n = 0
+    mut pre = "dfvm."
+    if g_os == 0 {
+        mut pre = "_dfvm."
+        mut name = snm_add("_dfvm$data", 0, 0)
+        mut r = osym_add(name, 1, 0)
+    }
+    mut g_osym_def = g_osym_n
+    mut i = 0
+    while i < g_ftop_n {
+        mut idx = __mem_load(g_ftop + i * 8)
+        mut name = snm_add(pre, __mem_load(g_sym_ptr + idx * 8), __mem_load(g_sym_len + idx * 8))
+        mut r = osym_add(name, 2, __mem_load(g_sym_val + idx * 8))
+        mut i = i + 1
+    }
+    if g_entry_off >= 0 {
+        if g_os == 0 {
+            mut name = snm_add("_main", 0, 0)
+        } else {
+            mut name = snm_add("_start", 0, 0)
+        }
+        mut r = osym_add(name, 2, g_entry_off)
+    }
+    mut g_osym_undef = g_osym_n
+    mut i = 0
+    while i < g_ext_n {
+        mut idx = __mem_load(g_ext_sym + i * 8)
+        mut name = snm_add(pre, __mem_load(g_sym_ptr + idx * 8), __mem_load(g_sym_len + idx * 8))
+        mut r = osym_add(name, 3, i)
+        mut i = i + 1
+    }
+    if g_os == 0 {
+        mut r = osym_sort(g_osym_def, g_osym_undef)
+        mut r = osym_sort(g_osym_undef, g_osym_n)
+    }
+    mut i = g_osym_undef
+    while i < g_osym_n {
+        __mem_store(g_ext_final + __mem_load(g_osym_val + i * 8) * 8, i)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The size of the data section.  It is never empty, so that the symbol
+// every function refers to has something to stand at.
+fn data_size() (r: i64)
+{
+    mut r = g_glob_n * 8 + g_strs_pos
+    if r == 0 {
+        mut r = 8
+    }
+}
+
+// The data section: the globals, then the strings.
+fn o_data() (r: i64)
+{
+    let i: i64 = 0
+    let start: i64 = 0
+    mut start = g_out_pos
+    mut i = 0
+    while i < g_glob_n {
+        mut r = o64(__mem_load(g_glob_val + i * 8))
+        mut i = i + 1
+    }
+    mut r = o_copy(g_strs, g_strs_pos)
+    mut g_out_pos = start + data_size()
+    mut r = 0
+}
+
+// --- ELF (Linux) ---
+
+// One section header.  The link, info and entry size fields come from
+// g_sh_link, g_sh_info and g_sh_ent, which are set to 0 again.
+fn elf_section(name: i64, type: i64, flags: i64, off: i64, size: i64, align: i64) (r: i64)
+{
+    mut r = o32(name)
+    mut r = o32(type)
+    mut r = o64(flags)
+    mut r = o64(0)
+    mut r = o64(off)
+    mut r = o64(size)
+    mut r = o32(g_sh_link)
+    mut r = o32(g_sh_info)
+    mut r = o64(align)
+    mut r = o64(g_sh_ent)
+    mut g_sh_link = 0
+    mut g_sh_info = 0
+    mut g_sh_ent = 0
+    mut r = 0
+}
+
+// The relocations of the text section, 24 bytes each: offset, symbol and
+// type, addend.  Symbol 1 is the data section; the functions from other
+// files follow the two local symbols.
+fn elf_relocs() (r: i64)
+{
+    let i: i64 = 0
+    let kind: i64 = 0
+    let sym: i64 = 0
+    let type: i64 = 0
+    let add: i64 = 0
+    mut i = 0
+    while i < g_rel_n {
+        mut kind = __mem_load(g_rel_kind + i * 8)
+        mut sym = 1
+        mut add = 0
+        mut type = 0
+        if kind == 1 {
+            mut sym = 2 + __mem_load(g_ext_final + __mem_load(g_rel_sym + i * 8) * 8)
+        }
+        if g_isa == 0 {
+            // R_AARCH64_CALL26, R_AARCH64_ADR_PREL_PG_HI21,
+            // R_AARCH64_ADD_ABS_LO12_NC
+            if kind == 1 { mut type = 283 }
+            if kind == 2 { mut type = 275 }
+            if kind == 3 { mut type = 277 }
+        } else {
+            // R_X86_64_PLT32, R_X86_64_PC32; both count from the end of
+            // the four bytes they fill
+            mut add = 0 - 4
+            if kind == 1 { mut type = 4 }
+            if kind == 2 { mut type = 2 }
+        }
+        mut r = o64(__mem_load(g_rel_off + i * 8))
+        mut r = o64((sym << 32) | type)
+        mut r = o64(add)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The symbol table, 24 bytes each: the empty symbol, the data section,
+// then the symbols of build_symbols.
+fn elf_symbols() (r: i64)
+{
+    let i: i64 = 0
+    mut g_out_pos = g_out_pos + 24
+    mut r = o32(0)
+    mut r = o8(3)
+    mut r = o8(0)
+    mut r = o16(3)
+    mut r = o64(0)
+    mut r = o64(0)
+    mut i = 0
+    while i < g_osym_n {
+        mut r = o32(__mem_load(g_osym_name + i * 8))
+        if __mem_load(g_osym_kind + i * 8) == 2 {
+            // a global function in section 1
+            mut r = o8(0x12)
+            mut r = o8(0)
+            mut r = o16(1)
+            mut r = o64(__mem_load(g_osym_val + i * 8))
+        } else {
+            // a global symbol that another file defines
+            mut r = o8(0x10)
+            mut r = o8(0)
+            mut r = o16(0)
+            mut r = o64(0)
+        }
+        mut r = o64(0)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Write an ELF object file.  Sections: 1 .text, 2 .rela.text, 3 .data,
+// 4 .symtab, 5 .strtab, 6 .shstrtab, 7 .note.GNU-stack (which tells the
+// linker that the stack need not be executable).
+fn write_elf(path: i64) (r: i64)
+{
+    let text_off: i64 = 0
+    let data_off: i64 = 0
+    let rela_off: i64 = 0
+    let sym_off: i64 = 0
+    let str_off: i64 = 0
+    let shstr_off: i64 = 0
+    let sh_off: i64 = 0
+    mut r = build_symbols()
+    mut g_out = alloc(2048 + g_code_size + data_size() + g_rel_n * 24 + g_osym_n * 24 + g_snm_pos)
+    mut g_out_pos = 0
+    // the file header: "\x7FELF", 64 bits, little endian, version 1
+    mut r = o32(0x464C457F)
+    mut r = o32(0x00010102)
+    mut r = o64(0)
+    mut r = o16(1)
+    if g_isa == 0 {
+        mut r = o16(183)
+    } else {
+        mut r = o16(62)
+    }
+    mut r = o32(1)
+    mut r = o64(0)
+    mut r = o64(0)
+    mut r = o64(0)          // offset of the section headers, set below
+    mut r = o32(0)
+    mut r = o16(64)
+    mut r = o16(0)
+    mut r = o16(0)
+    mut r = o16(64)
+    mut r = o16(8)
+    mut r = o16(6)
+    mut text_off = g_out_pos
+    mut r = o_copy(g_code, g_code_size)
+    mut r = o_align(8)
+    mut data_off = g_out_pos
+    mut r = o_data()
+    mut r = o_align(8)
+    mut rela_off = g_out_pos
+    mut r = elf_relocs()
+    mut sym_off = g_out_pos
+    mut r = elf_symbols()
+    mut str_off = g_out_pos
+    mut r = o_copy(g_snm, g_snm_pos)
+    mut shstr_off = g_out_pos
+    mut r = o8(0)
+    mut r = o_strz(".text")
+    mut r = o_strz(".rela.text")
+    mut r = o_strz(".data")
+    mut r = o_strz(".symtab")
+    mut r = o_strz(".strtab")
+    mut r = o_strz(".shstrtab")
+    mut r = o_strz(".note.GNU-stack")
+    mut r = o_align(8)
+    mut sh_off = g_out_pos
+    __mem_store(g_out + 40, sh_off)
+    mut g_out_pos = g_out_pos + 64
+    mut r = elf_section(1, 1, 6, text_off, g_code_size, 16)
+    mut g_sh_link = 4
+    mut g_sh_info = 1
+    mut g_sh_ent = 24
+    mut r = elf_section(7, 4, 0x40, rela_off, sym_off - rela_off, 8)
+    mut r = elf_section(18, 1, 3, data_off, data_size(), 8)
+    mut g_sh_link = 5
+    mut g_sh_info = 2
+    mut g_sh_ent = 24
+    mut r = elf_section(24, 2, 0, sym_off, str_off - sym_off, 8)
+    mut r = elf_section(32, 3, 0, str_off, g_snm_pos, 1)
+    mut r = elf_section(40, 3, 0, shstr_off, 66, 1)
+    mut r = elf_section(50, 1, 0, shstr_off, 0, 1)
+    mut r = write_file(path, g_out, g_out_pos)
+}
+
+// --- Mach-O (macOS, arm64) ---
+
+// Write a Mach-O object file: the header, four load commands (one
+// segment with the sections __TEXT,__text and __DATA,__data, the build
+// version, the symbol table and its groups), the code, the data, the
+// relocations, the symbols and their names.
+fn write_macho(path: i64) (r: i64)
+{
+    let data_addr: i64 = 0
+    let data_off: i64 = 0
+    let rel_off: i64 = 0
+    let sym_off: i64 = 0
+    let str_off: i64 = 0
+    let dsize: i64 = 0
+    mut r = build_symbols()
+    mut dsize = data_size()
+    mut data_addr = ((g_code_size + 7) / 8) * 8
+    mut data_off = 392 + data_addr
+    mut rel_off = data_off + ((dsize + 7) / 8) * 8
+    mut sym_off = rel_off + g_rel_n * 8
+    mut str_off = sym_off + g_osym_n * 16
+    mut g_out = alloc(str_off + g_snm_pos + 64)
+    mut g_out_pos = 0
+    // header: magic, arm64, object file, 4 load commands of 360 bytes
+    mut r = o32(0xFEEDFACF)
+    mut r = o32(0x0100000C)
+    mut r = o32(0)
+    mut r = o32(1)
+    mut r = o32(4)
+    mut r = o32(360)
+    mut r = o32(0)
+    mut r = o32(0)
+    // LC_SEGMENT_64: an object file has one segment without a name
+    mut r = o32(0x19)
+    mut r = o32(232)
+    mut r = o_name16("")
+    mut r = o64(0)
+    mut r = o64(data_addr + dsize)
+    mut r = o64(392)
+    mut r = o64(data_addr + dsize)
+    mut r = o32(7)
+    mut r = o32(7)
+    mut r = o32(2)
+    mut r = o32(0)
+    mut r = o_name16("__text")
+    mut r = o_name16("__TEXT")
+    mut r = o64(0)
+    mut r = o64(g_code_size)
+    mut r = o32(392)
+    mut r = o32(2)
+    if g_rel_n == 0 {
+        mut r = o32(0)
+    } else {
+        mut r = o32(rel_off)
+    }
+    mut r = o32(g_rel_n)
+    mut r = o32(0x80000400)
+    mut r = o32(0)
+    mut r = o32(0)
+    mut r = o32(0)
+    mut r = o_name16("__data")
+    mut r = o_name16("__DATA")
+    mut r = o64(data_addr)
+    mut r = o64(dsize)
+    mut r = o32(data_off)
+    mut r = o32(3)
+    mut r = o64(0)
+    mut r = o64(0)
+    mut r = o64(0)
+    // LC_BUILD_VERSION: macOS 11.0
+    mut r = o32(0x32)
+    mut r = o32(24)
+    mut r = o32(1)
+    mut r = o32(0x000B0000)
+    mut r = o32(0x000B0000)
+    mut r = o32(0)
+    // LC_SYMTAB
+    mut r = o32(2)
+    mut r = o32(24)
+    mut r = o32(sym_off)
+    mut r = o32(g_osym_n)
+    mut r = o32(str_off)
+    mut r = o32(g_snm_pos)
+    // LC_DYSYMTAB: the local symbols, the ones defined here, the ones
+    // from other files
+    mut r = o32(0xB)
+    mut r = o32(80)
+    mut r = o32(0)
+    mut r = o32(g_osym_def)
+    mut r = o32(g_osym_def)
+    mut r = o32(g_osym_undef - g_osym_def)
+    mut r = o32(g_osym_undef)
+    mut r = o32(g_osym_n - g_osym_undef)
+    mut g_out_pos = g_out_pos + 48
+    mut r = o_copy(g_code, g_code_size)
+    mut g_out_pos = data_off
+    mut r = o_data()
+    mut g_out_pos = rel_off
+    mut r = macho_relocs()
+    mut r = macho_symbols(data_addr)
+    mut r = o_copy(g_snm, g_snm_pos)
+    mut r = write_file(path, g_out, g_out_pos)
+}
+
+// The relocations, 8 bytes each: the code offset, then the symbol number
+// with the kind in the upper byte (ARM64_RELOC_BRANCH26, PAGE21 and
+// PAGEOFF12, each naming its symbol).  Symbol 0 is the data.
+fn macho_relocs() (r: i64)
+{
+    let i: i64 = 0
+    let kind: i64 = 0
+    mut i = 0
+    while i < g_rel_n {
+        mut kind = __mem_load(g_rel_kind + i * 8)
+        mut r = o32(__mem_load(g_rel_off + i * 8))
+        if kind == 1 {
+            mut r = o32(__mem_load(g_ext_final + __mem_load(g_rel_sym + i * 8) * 8) | 0x2D000000)
+        }
+        if kind == 2 {
+            mut r = o32(0x3D000000)
+        }
+        if kind == 3 {
+            mut r = o32(0x4C000000)
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The symbols, 16 bytes each: name, type, section, description, value.
+fn macho_symbols(data_addr: i64) (r: i64)
+{
+    let i: i64 = 0
+    let kind: i64 = 0
+    mut i = 0
+    while i < g_osym_n {
+        mut kind = __mem_load(g_osym_kind + i * 8)
+        mut r = o32(__mem_load(g_osym_name + i * 8))
+        if kind == 1 {
+            // local, in section 2
+            mut r = o32(0x020E)
+            mut r = o64(data_addr)
+        }
+        if kind == 2 {
+            // external, in section 1
+            mut r = o32(0x010F)
+            mut r = o64(__mem_load(g_osym_val + i * 8))
+        }
+        if kind == 3 {
+            // external, not defined here
+            mut r = o32(0x0001)
+            mut r = o64(0)
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// === Main ===
+
 fn usage() (r: i64)
 {
     mut r = put(2, "usage: dfvm-as INPUT OUTPUT --bytecode")
     mut r = put_nl(2)
-    mut r = put(2, "  INPUT   DFVM assembly text")
+    mut r = put(2, "       dfvm-as INPUT OUTPUT --object [--target=macos|linux] [--aarch64|--x86-64]")
     mut r = put_nl(2)
-    mut r = put(2, "  OUTPUT  DFVM bytecode (.dfvm)")
+    mut r = put(2, "  INPUT       DFVM assembly text")
+    mut r = put_nl(2)
+    mut r = put(2, "  --bytecode  write DFVM bytecode (.dfvm) for the interpreter")
+    mut r = put_nl(2)
+    mut r = put(2, "  --object    write an object file for the system linker: Mach-O for macOS")
+    mut r = put_nl(2)
+    mut r = put(2, "              (aarch64), ELF for Linux (aarch64 or x86-64); for this machine")
+    mut r = put_nl(2)
+    mut r = put(2, "              unless --target or a processor is given")
     mut r = put_nl(2)
     mut r = 2
 }
 
 fn assemble(in_path: i64, out_path: i64) (r: i64)
 {
-    let size: i64 = 0
-    let i: i64 = 0
-    let nz: i64 = 0
     mut g_in_path = in_path
     if load_input(in_path) != 0 {
         mut r = put(2, "dfvm-as: cannot read ")
@@ -1358,56 +3190,130 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_sym_ptr = alloc(2097152)
         mut g_sym_len = alloc(2097152)
         mut g_sym_val = alloc(2097152)
+        mut g_sym_aux = alloc(2097152)
         mut g_sym_hash = alloc(4194304)
         mut g_ftop = alloc(2097152)
         mut g_fnest = alloc(2097152)
         mut g_glob_val = alloc(524288)
         mut g_scope_stack = alloc(1024)
         mut g_loc_stack = alloc(1024)
+        mut g_par_stack = alloc(1024)
         mut g_loc_ptr = alloc(524288)
         mut g_loc_len = alloc(524288)
+        // a .func line takes at least 8 bytes of the text
+        mut g_fn_params = alloc(g_src_len + 128)
+        mut g_fn_slots = alloc(g_src_len + 128)
+        if g_fmt == 2 {
+            mut g_ext_sym = alloc(2097152)
+            mut g_rel_off = alloc(8388608)
+            mut g_rel_kind = alloc(8388608)
+            mut g_rel_sym = alloc(8388608)
+        }
+        // phase 0: the globals
+        mut g_phase = 0
         mut g_emit = 0
-        mut size = run_pass()
+        mut r = run_pass()
+        // phase 1: the names and the sizes
+        mut g_phase = 1
+        mut g_code_pos = 0
+        mut g_strs_pos = 0
+        mut r = code_begin()
+        mut r = run_pass()
+        mut r = code_end()
+        mut g_code_size = g_code_pos
         if g_errors == 0 {
-            // Bytecode starts with a branch to main, so there must be one.
-            if main_symbol() < 0 {
-                mut r = put(2, in_path)
-                mut r = put(2, ": error: no function named main")
-                mut r = put_nl(2)
-                mut g_errors = 1
+            if g_fmt == 1 {
+                // Bytecode starts with a branch to main.
+                if main_symbol() < 0 {
+                    mut r = fail_file("no function named main")
+                }
             }
         }
         if g_errors == 0 {
-            mut nz = 0
-            mut i = 0
-            while i < g_glob_n {
-                if __mem_load(g_glob_val + i * 8) != 0 {
-                    mut nz = nz + 1
-                }
-                mut i = i + 1
-            }
-            mut g_code_base = nz * 12 + 5
-            mut g_code_size = g_code_base + size
+            // phase 2: the code
             mut g_code = alloc(g_code_size + 16)
-            mut g_code_pos = 0
-            mut g_strs = alloc(g_src_len + 16)
-            mut g_strs_pos = 0
-            mut r = emit_start()
+            mut g_strs = alloc(g_strs_pos + 16)
+            mut g_phase = 2
             mut g_emit = 1
-            mut size = run_pass()
+            mut g_code_pos = 0
+            mut g_strs_pos = 0
+            mut r = code_begin()
+            mut r = run_pass()
+            mut r = code_end()
         }
         if g_errors == 0 {
             if g_code_pos != g_code_size {
-                mut r = put(2, "dfvm-as: internal error: the two passes disagree on the code size")
+                mut r = put(2, "dfvm-as: internal error: the phases disagree on the code size")
                 mut r = put_nl(2)
                 mut g_errors = 1
             }
         }
         if g_errors == 0 {
-            mut r = write_bytecode(out_path)
+            if g_fmt == 1 {
+                mut r = write_bytecode(out_path)
+            } else {
+                if g_os == 0 {
+                    mut r = write_macho(out_path)
+                } else {
+                    mut r = write_elf(out_path)
+                }
+            }
         } else {
             mut r = 1
         }
+    }
+}
+
+// 1 when the zero-terminated strings a and b are the same.
+fn str_same(a: i64, b: i64) (r: i64)
+{
+    let i: i64 = 0
+    let more: i64 = 0
+    mut r = 1
+    mut i = 0
+    mut more = 1
+    while more == 1 {
+        if __byte_load(a, i) != __byte_load(b, i) {
+            mut r = 0
+            mut more = 0
+        } else {
+            if __byte_load(a, i) == 0 {
+                mut more = 0
+            }
+        }
+        mut i = i + 1
+    }
+}
+
+// Read one option.  Returns 0 for an option that does not exist.
+// The system and the processor that were asked for are noted in
+// g_os and g_isa as value + 1, so that 0 means "not given".
+fn option(arg: i64) (r: i64)
+{
+    mut r = 0
+    if str_same(arg, "--bytecode") == 1 {
+        mut g_fmt = 1
+        mut r = 1
+    }
+    if str_same(arg, "--object") == 1 {
+        mut g_fmt = 2
+        mut r = 1
+    }
+    if str_same(arg, "--target=macos") == 1 {
+        mut g_os = 1
+        mut r = 1
+    }
+    if str_same(arg, "--target=linux") == 1 {
+        mut g_os = 2
+        mut r = 1
+    }
+    if str_same(arg, "--aarch64") == 1 {
+        mut g_isa = 1
+        mut r = 1
+    }
+    if str_same(arg, "--x86-64") == 1 {
+        mut g_isa = 2
+        mut r = 1
     }
 }
 
@@ -1417,11 +3323,9 @@ fn main(argc: i32, argv: i64) (r: i32)
     let arg: i64 = 0
     let in_path: i64 = 0
     let out_path: i64 = 0
-    let fmt: i64 = 0
     let bad: i64 = 0
     mut in_path = 0
     mut out_path = 0
-    mut fmt = 0
     mut bad = 0
     mut i = 1
     while i < 64 {
@@ -1430,9 +3334,7 @@ fn main(argc: i32, argv: i64) (r: i32)
             mut i = 64
         } else {
             if __byte_load(arg, 0) == 45 {
-                if __byte_load(arg, 2) == 98 {
-                    mut fmt = 1
-                } else {
+                if option(arg) == 0 {
                     mut bad = 1
                 }
             } else {
@@ -1450,10 +3352,38 @@ fn main(argc: i32, argv: i64) (r: i32)
         mut i = i + 1
     }
     if out_path == 0 { mut bad = 1 }
-    if fmt == 0 { mut bad = 1 }
+    if g_fmt == 0 { mut bad = 1 }
+    // Without --target the object file is for the system this program
+    // runs on.  Without a processor it is aarch64 on macOS; on Linux it is
+    // the processor this program runs on (it runs on aarch64 macOS and
+    // x86-64 Linux).
+    if g_os == 0 {
+        mut g_os = g_target_os
+    } else {
+        mut g_os = g_os - 1
+    }
+    if g_isa == 0 {
+        mut g_isa = 0
+        if g_os == 1 {
+            mut g_isa = g_target_os
+        }
+    } else {
+        mut g_isa = g_isa - 1
+    }
     if bad == 1 {
         mut r = usage()
     } else {
-        mut r = assemble(in_path, out_path)
+        if g_os + g_isa == 1 {
+            if g_os == 0 {
+                mut r = put(2, "dfvm-as: object files for macOS on x86-64 are not supported")
+                mut r = put_nl(2)
+                mut bad = 1
+            }
+        }
+        if bad == 1 {
+            mut r = 1
+        } else {
+            mut r = assemble(in_path, out_path)
+        }
     }
 }

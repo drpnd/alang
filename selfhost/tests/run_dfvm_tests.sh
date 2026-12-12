@@ -6,8 +6,20 @@
 # into bytecode, and that bytecode must be the same bytes as the compiler's
 # own --dfvm output.
 #
+# The assembler also writes object files (--object).  Every program whose
+# instructions object files can hold is assembled to an object file for
+# this machine, linked with the system linker and run, and must print the
+# same as under the interpreter.
+#
 # Usage:
 #   ./selfhost/tests/run_dfvm_tests.sh
+#
+# Environment:
+#   ALANG_COMPILER, DFVM_AS   see below
+#   DFVM_NATIVE=0             leave out everything that needs the linker
+#   DFVM_CROSS_AARCH64=1      on Linux x86-64 with aarch64-linux-gnu-ld and
+#                             qemu-aarch64: also link and run the programs
+#                             as aarch64 Linux objects
 #
 # L1 (/tmp/parser_test) is built with the C bootstrap when it is missing or
 # older than parser.al, and the assembler is built by L1 (see common.sh).
@@ -46,6 +58,81 @@ if [ -z "${DFVM_AS:-}" ]; then
         exit 1
     fi
 fi
+
+NATIVE_RUN=0
+NATIVE_SKIP=0
+
+# link_object EXE OBJECT...
+# Links object files written by the assembler for this machine into EXE.
+link_object() {
+    local exe="$1"
+    shift
+    if [ "$(uname -s)" = "Darwin" ]; then
+        ld -arch arm64 -platform_version macos 14.0 14.0 -o "$exe" "$@" \
+            -l System -syslibroot "$ALANG_SDK" -e _main
+    else
+        ld -o "$exe" "$@"
+    fi
+}
+
+# clean_text
+# Filters stdin the way the checks compare output: no NUL bytes, blanks or
+# newlines, at most 1000 bytes.
+clean_text() {
+    tr -d '\000 \n' | head -c 1000
+}
+
+# native_check NAME EXPECTED_OUTPUT
+# Assembles $TMPDIR/NAME.dfasm to an object file, links it, runs it, and
+# compares what it prints.  Returns 0 when the output is right, and also
+# when the program uses something object files cannot hold yet (counted in
+# NATIVE_SKIP).  Prints the failure and returns 1 otherwise.
+native_check() {
+    local name="$1"
+    local expected="$2"
+    [ "${DFVM_NATIVE:-1}" = "0" ] && return 0
+    local asm_file="$TMPDIR/${name}.dfasm"
+    local obj="$TMPDIR/${name}.o"
+    local exe="$TMPDIR/${name}.exe"
+    local log="$TMPDIR/${name}_obj.log"
+    if ! "$DFVM_AS" "$asm_file" "$obj" --object > "$log" 2>&1; then
+        if grep -q "is not supported in object files yet" "$log"; then
+            NATIVE_SKIP=$((NATIVE_SKIP + 1))
+            return 0
+        fi
+        echo "FAIL: $name - the DFVM assembler could not write an object file"
+        cat "$log"
+        return 1
+    fi
+    if ! link_object "$exe" "$obj" > "$log" 2>&1; then
+        echo "FAIL: $name - the linker rejected the object file"
+        cat "$log"
+        return 1
+    fi
+    local clean_expected
+    clean_expected=$(echo "$expected" | tr -d ' \n')
+    local got
+    got=$("$exe" 2>/dev/null | clean_text)
+    if [ "$got" != "$clean_expected" ]; then
+        echo "FAIL: $name - as native code it printed '$got', expected '$clean_expected'"
+        return 1
+    fi
+    if [ "${DFVM_CROSS_AARCH64:-0}" = "1" ]; then
+        if ! "$DFVM_AS" "$asm_file" "$obj" --object --target=linux --aarch64 > "$log" 2>&1 \
+            || ! aarch64-linux-gnu-ld -o "$exe" "$obj" > "$log" 2>&1; then
+            echo "FAIL: $name - no aarch64 Linux program from the object file"
+            cat "$log"
+            return 1
+        fi
+        got=$(qemu-aarch64 "$exe" 2>/dev/null | clean_text)
+        if [ "$got" != "$clean_expected" ]; then
+            echo "FAIL: $name - as aarch64 Linux code it printed '$got', expected '$clean_expected'"
+            return 1
+        fi
+    fi
+    NATIVE_RUN=$((NATIVE_RUN + 1))
+    return 0
+}
 
 # via_assembly NAME AL_FILE DFVM_FILE
 # Compiles AL_FILE to DFVM assembly, assembles it, and checks that the
@@ -115,7 +202,9 @@ dfvm_test() {
 }
 
 # run_and_check NAME DFVM_FILE EXPECTED_OUTPUT
-# Runs the bytecode with the interpreter and compares what it prints.
+# Runs the bytecode with the interpreter and compares what it prints, then
+# does the same with the program as native code (native_check), from
+# $TMPDIR/NAME.dfasm.
 run_and_check() {
     local name="$1"
     local dfvm_file="$2"
@@ -140,13 +229,15 @@ run_and_check() {
     local clean_expected
     clean_expected=$(echo "$expected" | tr -d ' \n')
 
-    if [ "$clean_output" = "$clean_expected" ]; then
-        echo "PASS: $name"
-        PASS=$((PASS + 1))
-    else
+    if [ "$clean_output" != "$clean_expected" ]; then
         echo "FAIL: $name - expected '$clean_expected', got '$clean_output'"
         echo "  raw output: $output"
         FAIL=$((FAIL + 1))
+    elif ! native_check "$name" "$expected"; then
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
     fi
 }
 
@@ -171,14 +262,16 @@ dfvm_asm_test() {
     run_and_check "$name" "$dfvm_file" "$expected"
 }
 
-# dfvm_asm_error_test NAME ASSEMBLY EXPECTED_MESSAGE
+# dfvm_asm_error_test NAME ASSEMBLY EXPECTED_MESSAGE [FORMAT]
 # The assembler must reject ASSEMBLY: exit status 1, no output file, and
 # an error that contains EXPECTED_MESSAGE (which starts with the line
-# number, as in ":3: error: unknown label").
+# number, as in ":3: error: unknown label").  FORMAT is the kind of
+# output asked for, --bytecode unless given.
 dfvm_asm_error_test() {
     local name="$1"
     local text="$2"
     local expected="$3"
+    local format="${4:---bytecode}"
     TOTAL=$((TOTAL + 1))
 
     local asm_file="$TMPDIR/${name}.dfasm"
@@ -186,7 +279,7 @@ dfvm_asm_error_test() {
     printf '%s\n' "$text" > "$asm_file"
     rm -f "$dfvm_file"
 
-    "$DFVM_AS" "$asm_file" "$dfvm_file" --bytecode > "$TMPDIR/${name}_as.log" 2>&1
+    "$DFVM_AS" "$asm_file" "$dfvm_file" $format > "$TMPDIR/${name}_as.log" 2>&1
     local rc=$?
     if [ $rc -ne 1 ]; then
         echo "FAIL: $name - expected exit status 1, got $rc"
@@ -201,6 +294,65 @@ dfvm_asm_error_test() {
     else
         echo "PASS: $name"
         PASS=$((PASS + 1))
+    fi
+}
+
+# dfvm_object_test NAME ASSEMBLY EXPECTED_OUTPUT EXPECTED_STATUS [ARG...]
+# For what only native code shows: assembles hand-written DFVM assembly
+# to an object file, links it, runs it with the ARGs, and checks what it
+# prints and its exit status.
+dfvm_object_test() {
+    local name="$1"
+    local text="$2"
+    local expected="$3"
+    local status="$4"
+    shift 4
+    TOTAL=$((TOTAL + 1))
+
+    printf '%s\n' "$text" > "$TMPDIR/${name}.dfasm"
+    object_run_check "$name" "$expected" "$status" "$TMPDIR/${name}.dfasm" -- "$@"
+}
+
+# object_run_check NAME EXPECTED_OUTPUT EXPECTED_STATUS DFASM... -- [ARG...]
+# Assembles each DFASM file to an object file, links them all into one
+# program, runs it with the ARGs, and checks output and exit status.
+# Counts the test as passed or failed.
+object_run_check() {
+    local name="$1"
+    local expected="$2"
+    local status="$3"
+    shift 3
+    local exe="$TMPDIR/${name}.exe"
+    local log="$TMPDIR/${name}_obj.log"
+    local objs=()
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+        if ! "$DFVM_AS" "$1" "$1.o" --object > "$log" 2>&1; then
+            echo "FAIL: $name - the DFVM assembler could not write an object file"
+            cat "$log"
+            FAIL=$((FAIL + 1))
+            return 1
+        fi
+        objs+=("$1.o")
+        shift
+    done
+    shift
+    if ! link_object "$exe" "${objs[@]}" > "$log" 2>&1; then
+        echo "FAIL: $name - the linker rejected the object files"
+        cat "$log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    local got
+    got=$("$exe" "$@" 2>/dev/null; echo "[$?]")
+    got=$(echo "$got" | clean_text)
+    local want
+    want=$(echo "$expected[$status]" | tr -d ' \n')
+    if [ "$got" = "$want" ]; then
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: $name - expected '$want' (output and [exit status]), got '$got'"
+        FAIL=$((FAIL + 1))
     fi
 }
 
@@ -880,9 +1032,332 @@ dfvm_asm_error_test "asm_err_no_main" \
 .endfunc' \
     ": error: no function named main"
 
+dfvm_asm_error_test "asm_err_param_after_local" \
+    '.func @main
+    local a: i64
+    param b: i64
+    push_i64 0
+    ret
+.endfunc' \
+    ":3: error: param after other lines of the function: b"
+
+echo "--- DFVM object files ---"
+
+if [ "${DFVM_NATIVE:-1}" = "0" ]; then
+    echo "(left out: DFVM_NATIVE=0)"
+else
+
+# The result of main is the exit status of the program.
+dfvm_object_test "obj_exit_status" \
+    '.func @main
+    ret r: i64
+    push_i64 6
+    push_i64 7
+    i64.mul
+    ret
+.endfunc' \
+    "" 42
+
+# main gets the number of arguments and the argument vector.
+dfvm_object_test "obj_argc" \
+    '.func @main
+    param argc: i64
+    param argv: i64
+    ret r: i64
+    push_local argc
+    call_builtin println_i64 1
+    pop
+    push_local argc
+    ret
+.endfunc' \
+    "3" 3 one two
+
+dfvm_object_test "obj_halt" \
+    '.func @main
+    push_str "before"
+    call_builtin println_str 1
+    pop
+    halt
+    push_str "after"
+    call_builtin println_str 1
+    pop
+    push_i64 9
+    ret
+.endfunc' \
+    "before" 0
+
+# The smallest number has no positive counterpart.
+dfvm_object_test "obj_smallest_number" \
+    '.func @main
+    ret r: i64
+    push_i64 -9223372036854775808
+    call_builtin println_i64 1
+    pop
+    push_i64 -9223372036854775808
+    push_i64 10
+    i64.div
+    call_builtin println_i64 1
+    pop
+    push_i64 -9223372036854775808
+    push_i64 10
+    i64.rem
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "-9223372036854775808-922337203685477580-8" 0
+
+# Division rounds toward zero and the remainder has the sign of the
+# dividend; shr keeps the sign.
+dfvm_object_test "obj_signed_arithmetic" \
+    '.func @show
+    param v: i64
+    ret r: i64
+    push_local v
+    call_builtin print_i64 1
+    pop
+    push_str ","
+    call_builtin print_str 1
+    ret
+.endfunc
+.func @main
+    ret r: i64
+    push_i64 -7
+    push_i64 2
+    i64.div
+    call @show 1
+    pop
+    push_i64 -7
+    push_i64 2
+    i64.rem
+    call @show 1
+    pop
+    push_i64 7
+    push_i64 -2
+    i64.div
+    call @show 1
+    pop
+    push_i64 7
+    push_i64 -2
+    i64.rem
+    call @show 1
+    pop
+    push_i64 -256
+    push_i64 4
+    i64.shr
+    call @show 1
+    pop
+    push_i64 1
+    push_i64 62
+    i64.shl
+    call @show 1
+    pop
+    push_i64 -5
+    i64.neg
+    call @show 1
+    pop
+    push_i64 281474976710656
+    push_i64 -281474976710656
+    i64.lt
+    call @show 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "-3,-1,-3,1,-16,4611686018427387904,5,0," 0
+
+# 600 slots: more than a frame of the interpreter holds, and far enough
+# from the frame pointer to need the long forms of the slot instructions.
+obj_many_locals_text() {
+    local i
+    echo ".func @fill"
+    echo "    param a: i64"
+    echo "    ret r: i64"
+    for i in $(seq 0 599); do echo "    local v$i: i64"; done
+    for i in 0 1 15 16 31 32 33 255 256 509 510 511 512 599; do
+        echo "    push_local a"
+        echo "    push_i64 $i"
+        echo "    i64.add"
+        echo "    pop_local v$i"
+    done
+    echo "    push_i64 0"
+    for i in 0 1 15 16 31 32 33 255 256 509 510 511 512 599; do
+        echo "    push_local v$i"
+        echo "    i64.add"
+    done
+    echo "    push_local v300"
+    echo "    i64.add"
+    echo "    ret"
+    echo ".endfunc"
+    echo ".func @main"
+    echo "    ret r: i64"
+    echo "    push_i64 1000"
+    echo "    call @fill 1"
+    echo "    call_builtin println_i64 1"
+    echo "    pop"
+    echo "    push_i64 0"
+    echo "    ret"
+    echo ".endfunc"
+}
+dfvm_object_test "obj_many_locals" "$(obj_many_locals_text)" "17280" 0
+
+# 5000 globals: the ones from 4096 on need another instruction on aarch64,
+# and so do strings that far into the data.
+obj_many_globals_text() {
+    local i
+    for i in $(seq 0 4999); do echo ".global @g$i: i64 = $((i * 3 - 7000))"; done
+    echo ".func @main"
+    echo "    ret r: i64"
+    for i in 0 4095 4096 4999; do
+        echo "    push_global @g$i"
+        echo "    call_builtin println_i64 1"
+        echo "    pop"
+    done
+    echo "    push_i64 77"
+    echo "    pop_global @g4999"
+    echo "    push_global @g4999"
+    echo "    push_global @g4998"
+    echo "    i64.add"
+    echo "    call_builtin println_i64 1"
+    echo "    pop"
+    echo '    push_str "behind 40000 bytes of globals"'
+    echo "    call_builtin println_str 1"
+    echo "    pop"
+    echo "    push_i64 0"
+    echo "    ret"
+    echo ".endfunc"
+}
+dfvm_object_test "obj_many_globals" "$(obj_many_globals_text)" \
+    "-7000528552887997 8071 behind40000bytesofglobals" 0
+
+# Two object files: main calls functions of the other file.  Each file
+# has its own globals and strings.
+TOTAL=$((TOTAL + 1))
+cat > "$TMPDIR/obj_two_main.dfasm" <<'DFASM'
+.global @count: i64 = 5
+.func @main
+    ret r: i64
+    push_i64 14
+    call @triple 1
+    call_builtin println_i64 1
+    pop
+    push_i64 2
+    call @triple 1
+    pop
+    call @report 0
+    call_builtin println_i64 1
+    pop
+    push_global @count
+    call_builtin println_i64 1
+    pop
+    push_str "main file"
+    call_builtin println_str 1
+    pop
+    push_i64 0
+    ret
+.endfunc
+DFASM
+cat > "$TMPDIR/obj_two_lib.dfasm" <<'DFASM'
+.global @count: i64 = 100
+.func @triple
+    param x: i64
+    ret r: i64
+    push_global @count
+    push_i64 1
+    i64.add
+    pop_global @count
+    push_local x
+    push_i64 3
+    i64.mul
+    ret
+.endfunc
+.func @report
+    ret r: i64
+    push_str "library file"
+    call_builtin println_str 1
+    pop
+    push_global @count
+    ret
+.endfunc
+DFASM
+object_run_check "obj_two_files" "42 library file 102 5 main file" 0 \
+    "$TMPDIR/obj_two_main.dfasm" "$TMPDIR/obj_two_lib.dfasm" --
+
+fi
+
+echo "--- DFVM object file errors ---"
+
+dfvm_asm_error_test "obj_err_argument_count" \
+    '.func @f
+    param a: i64
+    ret r: i64
+    push_local a
+    ret
+.endfunc
+.func @main
+    push_i64 1
+    push_i64 2
+    call @f 2
+    ret
+.endfunc' \
+    ":10: error: the argument count is not the number of parameters of the function" \
+    --object
+
+dfvm_asm_error_test "obj_err_builtin" \
+    '.func @main
+    push_i64 1
+    push_i64 2
+    call_builtin fadd 2
+    ret
+.endfunc' \
+    ":4: error: this builtin is not supported in object files yet" \
+    --object
+
+dfvm_asm_error_test "obj_err_yield" \
+    '.func @main
+    push_i64 1
+    yield
+    ret
+.endfunc' \
+    ":3: error: yield is not supported in object files yet" \
+    --object
+
+dfvm_asm_error_test "obj_err_function_value_of_other_file" \
+    '.func @main
+    push_fn @elsewhere
+    ret
+.endfunc' \
+    ":2: error: push_fn of a function from another file is not supported in object files yet" \
+    --object
+
+dfvm_asm_error_test "obj_err_main_parameters" \
+    '.func @main
+    param a: i64
+    param b: i64
+    param c: i64
+    push_i64 1
+    ret
+.endfunc' \
+    ": error: main takes at most 2 parameters (argc and argv) in an object file" \
+    --object
+
+dfvm_asm_error_test "obj_err_outside_function" \
+    'push_i64 1
+.func @main
+    push_i64 1
+    ret
+.endfunc' \
+    ":1: error: instruction outside a function" \
+    --object
+
 echo ""
 echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
+if [ "${DFVM_NATIVE:-1}" != "0" ]; then
+    echo "  As native code too: $NATIVE_RUN programs ($NATIVE_SKIP use what object files"
+    echo "  cannot hold yet: coroutines, channels, float and string builtins)"
+fi
 echo "============================================"
 if [ $FAIL -eq 0 ]; then
     echo "All DFVM tests passed!"
