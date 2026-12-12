@@ -9518,6 +9518,13 @@ fn gen_func_body(name: i64, params: i64, rets: i64, body: i64, is_main: i64) (r:
     }
     mut r = gen_retval(rets)
     if is_main_fn == 1 {
+        if rets == 0 {
+            // main without a result: the exit status is 0, not whatever
+            // X0 last held.
+            mut r = gen_movz(0, 0)
+        }
+    }
+    if is_main_fn == 1 {
         if g_exec_elf == 1 {
             if g_target_isa == 1 {
                 mut r = x86_push_reg(0)

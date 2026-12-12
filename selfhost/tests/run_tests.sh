@@ -818,6 +818,23 @@ compile_fails "error_unknown_mem_builtin" \
     'fn main() (r: i32) { let p = __malloc(64) __mem_store_f32(p, 1.5) println(__mem_load_bf16(p)) mut r = 0 }' \
     "unknown builtin function: __mem_store_f32"
 
+# A main without a result used to exit with whatever was left in X0 (255
+# here), which the example runner can take for a crash.  It exits 0.
+compile_and_run "main_without_result_runs" \
+    'fn work(a: i64) (r: i64) { mut r = a + 200 }
+fn main() { println(5) let x = work(55) }' \
+    "5"
+TOTAL=$((TOTAL + 1))
+MAIN_RC=0
+"$TMPDIR/main_without_result_runs" > /dev/null 2>&1 || MAIN_RC=$?
+if [ "$MAIN_RC" = "0" ]; then
+    echo "PASS: main_without_result_exits_0"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: main_without_result_exits_0 - exit status $MAIN_RC, wanted 0"
+    FAIL=$((FAIL + 1))
+fi
+
 # A function whose body ends in an expression returns that expression.
 # The expression used to run twice (bump() counted 2, println printed twice).
 compile_and_run "implicit_return_runs_once" \

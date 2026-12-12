@@ -4499,6 +4499,12 @@ _func(dfir_compiler_t *c, func_t *fn)
             } else {
                 _emit(c, IR_OPCODE_RET, NULL, 0, NULL);
             }
+        } else if (fn->id && strcmp(fn->id, "main") == 0) {
+            /* main without a result: the exit status is 0, not whatever
+             * the return register last held. */
+            ir_operand_t ops[1];
+            ops[0] = _op_imm_i64(0);
+            _emit(c, IR_OPCODE_RET, NULL, 1, ops);
         } else {
             _emit(c, IR_OPCODE_RET, NULL, 0, NULL);
         }
