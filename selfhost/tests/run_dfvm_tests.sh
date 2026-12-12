@@ -990,6 +990,139 @@ dfvm_test "dfvm_print_str_builtins" \
 }' \
     "abcdef abc"
 
+echo "--- Structs and arrays ---"
+
+# A local of a struct type has one slot for every field, so the local
+# declared after it keeps its own value.
+dfvm_test "dfvm_struct_fields" \
+    'struct Point {
+    x: i64,
+    y: i64
+}
+fn main() (r: i64) {
+    let p: Point = 0
+    let q: i64 = 5
+    mut p.x = 10
+    mut p.y = 32
+    println(p.x + p.y)
+    println(q)
+    mut p.x = p.y + q
+    println(p.x)
+    mut r = 0
+}' \
+    "42 5 37"
+
+dfvm_test "dfvm_struct_nested" \
+    'struct Point {
+    x: i64,
+    y: i64
+}
+struct Rect {
+    tl: Point,
+    br: Point
+}
+fn area(w: i64, h: i64) (r: i64) {
+    mut r = w * h
+}
+fn main() (r: i64) {
+    let a: Rect = 0
+    let b: Rect = 0
+    mut a.tl.x = 1
+    mut a.tl.y = 2
+    mut a.br.x = 11
+    mut a.br.y = 22
+    mut b.br.y = 7
+    println(area(a.br.x - a.tl.x, a.br.y - a.tl.y))
+    println(a.tl.x + a.tl.y + a.br.x + a.br.y)
+    println(b.tl.x + b.tl.y + b.br.x + b.br.y)
+    mut r = 0
+}' \
+    "200 36 7"
+
+dfvm_test "dfvm_struct_literal" \
+    'struct Point {
+    x: i64,
+    y: i64
+}
+fn main() (r: i64) {
+    let k: i64 = 3
+    let p: Point = Point { x: 10, y: 32 * k }
+    let q: Point = Point { y: 4 }
+    println(p.x + p.y)
+    println(q.x)
+    println(q.y)
+    mut r = 0
+}' \
+    "106 0 4"
+
+# The field of a variable that is not declared with its struct type lies
+# in the slot of the variable itself when its offset is 0.
+dfvm_test "dfvm_struct_first_field_of_plain_local" \
+    'struct Point {
+    x: i64,
+    y: i64
+}
+fn main() (r: i64) {
+    let p: i64 = 0
+    mut p.x = 42
+    println(p.x)
+    println(p)
+    mut r = 0
+}' \
+    "42 42"
+
+dfvm_compile_error_test "dfvm_err_field_outside_variable" \
+    'struct Point {
+    x: i64,
+    y: i64
+}
+fn main() (r: i64) {
+    let p: i64 = 0
+    mut p.y = 1
+    mut r = 0
+}' \
+    "error: field outside its variable (declare the variable with its struct type)"
+
+if [ "${DFVM_NATIVE:-1}" = "0" ]; then
+    echo "(left out: DFVM_NATIVE=0)"
+else
+
+# a[i] is the 8 bytes at a + i * 8.
+dfvm_native_test "dfvm_array_index" \
+    'fn fill(a: i64, n: i64) (r: i64) {
+    let i: i64 = 0
+    while i < n {
+        mut a[i] = i * i
+        mut i = i + 1
+    }
+    mut r = 0
+}
+fn main() (r: i64) {
+    let n: i64 = 10
+    let a: i64 = 0
+    let idx: i64 = 0
+    let i: i64 = 0
+    let sum: i64 = 0
+    mut a = __malloc(n * 8)
+    mut idx = __malloc(n * 8)
+    mut r = fill(a, n)
+    while i < n {
+        mut idx[i] = n - 1 - i
+        mut sum = sum + a[i]
+        mut i = i + 1
+    }
+    println(sum)
+    println(a[idx[2]])
+    println(a[1 + 2] + a[n - 1])
+    mut a[idx[9]] = 1000
+    println(a[0])
+    println(__mem_load(a + 16))
+    mut r = 0
+}' \
+    "285 49 90 1000 4"
+
+fi
+
 echo "--- Compiler errors for DFVM output ---"
 
 dfvm_compile_error_test "dfvm_err_break_outside_loop" \

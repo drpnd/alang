@@ -2515,6 +2515,9 @@ fn parse_struct_decl() (r: i64)
         }
     }
     if is_op(125) == 1 { mut r = advance() }
+    if sname > 0 {
+        mut r = st_add(sname, foff)
+    }
     mut r = 0
 }
 
@@ -2756,6 +2759,11 @@ let g_sf_field: i64 = 0
 let g_sf_off: i64 = 0
 let g_sf_count: i64 = 0
 let g_sf_cur_struct: i64 = 0
+// The size of every struct in bytes, nested structs included, as
+// parse_struct_decl counted its field offsets (hash of the name, size).
+let g_st_name: i64 = 0
+let g_st_size: i64 = 0
+let g_st_count: i64 = 0
 let g_call_name: i64 = 0
 let g_stack_depth: i64 = 0
 let g_verify_errors: i64 = 0
@@ -2792,6 +2800,9 @@ let g_dfvm_cont_n: i64 = 0
 // dfvm_call answers in g_dfvm_left whether it left a value on the stack.
 let g_dfvm_discard: i64 = 0
 let g_dfvm_left: i64 = 0
+// Where the next slot name of a struct field goes (dfvm_field_slot_name).
+let g_dfvm_names: i64 = 0
+let g_dfvm_names_left: i64 = 0
 // The last statement of the function being emitted when its value becomes
 // the function's result (see dfvm_func_body), and the result's slot and name.
 let g_dfvm_last: i64 = 0
@@ -4193,6 +4204,18 @@ fn sf_add(struct_name: i64, field_name: i64, offset: i64) (r: i64)
     __mem_store(g_sf_field + g_sf_count * 8, fh)
     __mem_store(g_sf_off + g_sf_count * 8, offset)
     mut g_sf_count = g_sf_count + 1
+    mut r = 0
+}
+
+fn st_add(struct_name: i64, size: i64) (r: i64)
+{
+    let sh: i64 = 0
+    if g_st_count < 8192 {
+        mut sh = str_hash(struct_name)
+        __mem_store(g_st_name + g_st_count * 8, sh)
+        __mem_store(g_st_size + g_st_count * 8, size)
+        mut g_st_count = g_st_count + 1
+    }
     mut r = 0
 }
 
@@ -11891,6 +11914,8 @@ fn init_parser1() (r: i64)
     mut g_sf_struct = malloc(65536)
     mut g_sf_field = malloc(65536)
     mut g_sf_off = malloc(65536)
+    mut g_st_name = malloc(65536)
+    mut g_st_size = malloc(65536)
     mut g_glob_name = malloc(4096)
     mut g_glob_off = malloc(4096)
     mut g_glob_val = malloc(4096)
@@ -13082,6 +13107,7 @@ fn dfvm_expr(nd: i64) (r: i64)
                             mut r = dfvm_unop(v)
                         } else {
                             if k == 9 {
+                                if dfvm_assign_place(a, b) == 0 {
                                 mut r = dfvm_expr(b)
                                 let off2: i64 = 0
                                 mut off2 = var_lookup(__mem_load(g_ast_val + a * 8))
@@ -13094,6 +13120,7 @@ fn dfvm_expr(nd: i64) (r: i64)
                                         mut r = dfvm_ins_slot(67, goff2, __mem_load(g_ast_val + a * 8))
                                     }
                                 }
+                                }
                             } else {
                                 if k == 26 {
                                     mut r = dfvm_ins_i64(v)
@@ -13104,7 +13131,17 @@ fn dfvm_expr(nd: i64) (r: i64)
                                     if k == 27 {
                                         mut r = dfvm_closure(v, a, b)
                                     } else {
-                                        mut r = dfvm_ins(4)
+                                        if k == 8 {
+                                            // a[i]: the 8 bytes at a + i * 8
+                                            mut r = dfvm_index_addr(snd)
+                                            mut r = dfvm_ins_mem(0, 0)
+                                        } else {
+                                            if k == 7 {
+                                                mut r = dfvm_field_load(snd)
+                                            } else {
+                                                mut r = dfvm_ins(4)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -13649,6 +13686,215 @@ fn dfvm_for(nd: i64) (r: i64)
 }
 
 // Store the value on the stack into the variable called name.
+// The number of slots a local of type ty takes: one for every 8 bytes of
+// a struct, and 1 for every other type.
+fn dfvm_type_slots(ty: i64) (r: i64)
+{
+    let i: i64 = 0
+    let h: i64 = 0
+    let n: i64 = 0
+    mut n = 1
+    if ty > 0 {
+        mut h = str_hash(ty)
+        mut i = 0
+        while i < g_st_count {
+            if __mem_load(g_st_name + i * 8) == h {
+                mut n = __mem_load(g_st_size + i * 8) / 8
+                mut i = g_st_count
+            }
+            mut i = i + 1
+        }
+    }
+    if n < 1 {
+        mut n = 1
+    }
+    mut r = n
+}
+
+// The name of the slot that lies off bytes into the local base: the
+// name itself for the first slot, "NAME.OFF" for the others.  The names
+// are kept in blocks of 64 KiB.
+fn dfvm_field_slot_name(base: i64, off: i64) (r: i64)
+{
+    let buf: i64 = 0
+    let len: i64 = 0
+    let div: i64 = 0
+    let m: i64 = 0
+    let i: i64 = 0
+    mut buf = base
+    if off != 0 {
+        mut len = 0
+        while __byte_load(base, len) != 0 {
+            mut len = len + 1
+        }
+        if g_dfvm_names_left < len + 32 {
+            mut g_dfvm_names = malloc(len + 65536)
+            mut g_dfvm_names_left = len + 65536
+        }
+        mut buf = g_dfvm_names
+        mut i = 0
+        while i < len {
+            __byte_store(buf, i, __byte_load(base, i))
+            mut i = i + 1
+        }
+        __byte_store(buf, len, 46)
+        mut len = len + 1
+        mut div = 1
+        while off / div >= 10 {
+            mut div = div * 10
+        }
+        mut m = off
+        while div > 0 {
+            __byte_store(buf, len, 48 + m / div)
+            mut len = len + 1
+            mut m = m - (m / div) * div
+            mut div = div / 10
+        }
+        __byte_store(buf, len, 0)
+        mut g_dfvm_names = g_dfvm_names + len + 1
+        mut g_dfvm_names_left = g_dfvm_names_left - len - 1
+    }
+    mut r = buf
+}
+
+// The field access nd (kind 7) when it is the field of a local: writes
+// instruction op (64 push_local, 65 pop_local) for the slot of the field
+// and returns 1.  Returns 0, and writes nothing, when the field is not
+// one of a local.  The slot of a field lies its offset / 8 slots after
+// the first slot of the local, as in the direct code generator
+// (gen_expr_field); other than there, a field that lies outside the slots
+// of its local is an error.
+fn dfvm_field_slot(op: i64, nd: i64) (r: i64)
+{
+    let base: i64 = 0
+    let total: i64 = 0
+    let voff: i64 = 0
+    let soff: i64 = 0
+    let bname: i64 = 0
+    let sname: i64 = 0
+    let done: i64 = 0
+    mut done = 0
+    mut base = field_base_var(nd)
+    if __mem_load(g_ast_kind + base * 8) == 3 {
+        mut bname = __mem_load(g_ast_val + base * 8)
+        mut voff = var_lookup(bname)
+        if voff >= 0 {
+            mut total = field_total_off(nd)
+            mut sname = dfvm_field_slot_name(bname, total)
+            mut soff = var_lookup(sname)
+            if soff != voff + total / 8 {
+                mut r = compile_error("field outside its variable (declare the variable with its struct type)", __mem_load(g_ast_val + nd * 8))
+                mut soff = voff
+                mut sname = bname
+            }
+            mut r = dfvm_ins_slot(op, soff, sname)
+            mut done = 1
+        }
+    }
+    mut r = done
+}
+
+// The value of the field access nd.  The field of anything but a local
+// is the value of what stands in front of the last name, as in the
+// direct code generator.
+fn dfvm_field_load(nd: i64) (r: i64)
+{
+    if dfvm_field_slot(64, nd) == 0 {
+        mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
+    }
+    mut r = 0
+}
+
+// The address of the array element nd (kind 8), a[i]: a + i * 8.
+fn dfvm_index_addr(nd: i64) (r: i64)
+{
+    let snd: i64 = 0
+    mut snd = nd
+    mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
+    mut r = dfvm_expr(__mem_load(g_ast_b + snd * 8))
+    mut r = dfvm_ins_i64(8)
+    mut r = dfvm_ins(18)
+    mut r = dfvm_ins(16)
+    mut r = 0
+}
+
+// An assignment whose target is an array element or a field: writes it
+// and returns 1.  Returns 0, and writes nothing, for a variable.
+fn dfvm_assign_place(target: i64, value: i64) (r: i64)
+{
+    let tk: i64 = 0
+    let st: i64 = 0
+    let sv: i64 = 0
+    let done: i64 = 0
+    mut st = target
+    mut sv = value
+    mut done = 0
+    mut tk = __mem_load(g_ast_kind + st * 8)
+    if tk == 8 {
+        mut r = dfvm_index_addr(st)
+        mut r = dfvm_expr(sv)
+        mut r = dfvm_ins_mem(1, 0)
+        mut done = 1
+    }
+    if tk == 7 {
+        mut r = dfvm_expr(sv)
+        if dfvm_field_slot(65, st) == 0 {
+            // not the field of a local: nothing is stored (gen_assign_stmt)
+            mut r = dfvm_ins(68)
+        }
+        mut done = 1
+    }
+    mut r = done
+}
+
+// The fields of a struct literal, which initialises the local name at
+// slot off: every "FIELD: VALUE" is stored into the slot of the field.
+fn dfvm_struct_lit(list: i64, name: i64, off: i64) (r: i64)
+{
+    let s: i64 = 0
+    let stmt: i64 = 0
+    let sk: i64 = 0
+    let fval: i64 = 0
+    let foff: i64 = 0
+    let soff: i64 = 0
+    let sname: i64 = 0
+    let lname: i64 = 0
+    let loff: i64 = 0
+    mut lname = name
+    mut loff = off
+    mut s = list
+    while s > 0 {
+        mut sk = __mem_load(g_ast_kind + s * 8)
+        if sk == 20 {
+            mut stmt = __mem_load(g_ast_a + s * 8)
+            mut s = __mem_load(g_ast_b + s * 8)
+        } else {
+            mut stmt = s
+            mut s = 0
+        }
+        if stmt > 0 {
+            if __mem_load(g_ast_kind + stmt * 8) == 9 {
+                mut foff = sf_lookup_by_field(__mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
+                mut fval = __mem_load(g_ast_b + stmt * 8)
+                if fval > 0 {
+                    mut r = dfvm_expr(fval)
+                } else {
+                    mut r = dfvm_ins_i64(0)
+                }
+                mut sname = dfvm_field_slot_name(lname, foff)
+                mut soff = var_lookup(sname)
+                if soff != loff + foff / 8 {
+                    mut r = compile_error("field outside its variable (declare the variable with its struct type)", __mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
+                    mut soff = loff
+                    mut sname = lname
+                }
+                mut r = dfvm_ins_slot(65, soff, sname)
+            }
+        }
+    }
+    mut r = 0
+}
+
 fn dfvm_assign(name: i64) (r: i64)
 {
     let off: i64 = 0
@@ -13757,13 +14003,15 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
         }
     } else {
         if k == 10 {
-            mut r = dfvm_let_stmt(__mem_load(g_ast_val + snd * 8), __mem_load(g_ast_b + snd * 8))
+            mut r = dfvm_let_stmt(__mem_load(g_ast_val + snd * 8), __mem_load(g_ast_a + snd * 8), __mem_load(g_ast_b + snd * 8))
         } else {
             if k == 9 {
-                mut r = dfvm_expr(__mem_load(g_ast_b + snd * 8))
                 let a: i64 = 0
                 mut a = __mem_load(g_ast_a + snd * 8)
-                mut r = dfvm_assign(__mem_load(g_ast_val + a * 8))
+                if dfvm_assign_place(a, __mem_load(g_ast_b + snd * 8)) == 0 {
+                    mut r = dfvm_expr(__mem_load(g_ast_b + snd * 8))
+                    mut r = dfvm_assign(__mem_load(g_ast_val + a * 8))
+                }
             } else {
                 if k == 4 {
                     // a call statement: the value of the call is dropped (a
@@ -13846,12 +14094,15 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
     mut r = 0
 }
 
-fn dfvm_let_stmt(v: i64, b: i64) (r: i64)
+fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
 {
     let goff: i64 = 0
     let off: i64 = 0
     let sv: i64 = 0
     let sb: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let hn: i64 = 0
     mut sv = v
     mut sb = b
     mut goff = glob_lookup(sv)
@@ -13864,9 +14115,33 @@ fn dfvm_let_stmt(v: i64, b: i64) (r: i64)
             mut off = g_var_count
             mut r = var_add(sv, off)
             mut r = dfvm_slot_decl("local", sv)
+            // A local of a struct type takes one slot for every 8 bytes
+            // of the struct.  The slots after the first are "NAME.OFFSET".
+            mut n = dfvm_type_slots(ty)
+            mut i = 1
+            while i < n {
+                mut hn = dfvm_field_slot_name(sv, i * 8)
+                mut r = var_add(hn, g_var_count)
+                mut r = dfvm_slot_decl("local", hn)
+                mut i = i + 1
+            }
         }
-        if sb > 0 { mut r = dfvm_expr(sb) } else { mut r = dfvm_ins(4) }
-        mut r = dfvm_ins_slot(65, off, sv)
+        mut n = 0
+        if sb > 0 {
+            if __mem_load(g_ast_kind + sb * 8) == 20 {
+                mut n = 1
+            }
+        }
+        if n == 1 {
+            // a struct literal: the first slot is set to 0, then every
+            // field named in the literal is stored (gen_let_stmt)
+            mut r = dfvm_ins_i64(0)
+            mut r = dfvm_ins_slot(65, off, sv)
+            mut r = dfvm_struct_lit(sb, sv, off)
+        } else {
+            if sb > 0 { mut r = dfvm_expr(sb) } else { mut r = dfvm_ins(4) }
+            mut r = dfvm_ins_slot(65, off, sv)
+        }
     }
     mut r = 0
 }

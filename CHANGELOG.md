@@ -30,6 +30,7 @@ All notable changes to alang are documented here. The format is based on
 - `run_dfvm_tests.sh` also runs every program that runs from an object file from memory with `--run`
 - DFVM: builtin 31 `alloc` (memory from the kernel, machine code only); DFVM output of the compiler writes `__malloc` as `alloc` and `__print_str` / `__print_str_ln` as `print_str` / `println_str`
 - DFVM assembler: the string builtins `str_len`, `str_at`, `str_cmp`, `str_cat` and `str_fmt_int` in machine code (object files and `--run`). They are written in alang (`selfhost/dfvm_rt.al`); the assembler carries their DFVM assembly and adds it to a program that calls one (`selfhost/dfvm_rt_embed.sh` keeps the two in step)
+- DFVM output of the self-hosting compiler: array elements (`a[i]`, `mut a[i] = v`), struct fields of locals (`p.x`, `mut r.br.y = v`) and struct literals; a local of a struct type gets one slot for every 8 bytes of the struct
 
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)

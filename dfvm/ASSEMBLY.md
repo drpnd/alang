@@ -501,10 +501,29 @@ calls, closures called with `__call_fn`, coroutines with `yield`, channels,
 the string builtins, and the memory and system builtins (`__mem_load`,
 `__mem_store`, `__byte_load`, `__byte_store`, `__syscall`, `__malloc` as
 the builtin `alloc`, `__print_str` and `__print_str_ln` as `print_str` and
-`println_str`). That is more than the compiler's own source and the
-assembler's source use. Not covered yet:
-`match`, structs and field access, and `await`; the compiler reports
-`match` as an error, and it writes no DFVM file after any error.
+`println_str`), array elements and struct fields. That is more than the
+compiler's own source and the assembler's source use. Not covered yet:
+`match` and `await`; the compiler reports `match` as an error, and it
+writes no DFVM file after any error.
+
+An array element `a[i]` is the 8 bytes at `a + i * 8`, read with
+`i64.load` and written with `i64.store`, so it needs machine code like
+the memory builtins.
+
+A local declared with a struct type takes one slot for every 8 bytes of
+the struct. The first slot has the name of the local and the others the
+name, a dot and the offset in bytes: `let r: Rect = 0` with two points of
+two numbers each declares `r`, `r.8`, `r.16` and `r.24`, and `r.br.y` is
+the slot `r.24`. A struct literal (`Point { x: 1, y: 2 }`) as the first
+value of a local sets its first slot to 0 and stores the fields it names.
+The direct code generator finds a field the same way, its offset / 8
+slots after the first slot of the local, but gives the local one slot
+only, so there a field can share its slot with the local declared next.
+In DFVM output a field that lies outside the slots of its local is an
+error (`field outside its variable`); this happens when the local is not
+declared with its struct type. The field of anything else than a local
+has the value of what stands in front of the last name, and storing to it
+stores nothing, as in the direct generator.
 
 The DFVM output follows the direct code generator where the language
 leaves a choice:
