@@ -7154,7 +7154,8 @@ fn gen_fcntl_nonblock_builtin(arg_count: i64) (r: i64)
     let fcntl_sc: i64 = 0
     let o_nonblock: i64 = 0
     mut fcntl_sc = 92
-    mut o_nonblock = 128
+    // O_NONBLOCK is 4 on macOS and FreeBSD (128 is O_SYNC there), 2048 on Linux.
+    mut o_nonblock = 4
     if g_target_os == 0 {
         if g_target_isa == 1 {
             mut fcntl_sc = 8389340

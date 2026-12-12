@@ -3207,20 +3207,21 @@ _expr(dfir_compiler_t *c, expr_t *e)
          *   FreeBSD: 92
          *
          * O_NONBLOCK values:
-         *   macOS: 0x80, Linux: 0x800, FreeBSD: 0x80
+         *   macOS: 0x4, Linux: 0x800, FreeBSD: 0x4
+         *   (0x80 is O_SYNC on macOS and FreeBSD)
          */
         if (call->callee && strcmp(call->callee, "__fcntl_set_nonblock") == 0) {
             int64_t fcntl_sc;
             int64_t o_nonblock;
             if (c->target_os == 0) { /* macOS */
                 fcntl_sc = (c->target_isa == 1) ? 0x200005C : 92;
-                o_nonblock = 0x80;
+                o_nonblock = 0x4;
             } else if (c->target_os == 1) { /* Linux */
                 fcntl_sc = (c->target_isa == 1) ? 72 : 25;
                 o_nonblock = 0x800;
             } else { /* FreeBSD */
                 fcntl_sc = 92;
-                o_nonblock = 0x80;
+                o_nonblock = 0x4;
             }
 
             /* Get fd from argument */

@@ -763,6 +763,13 @@ compile_and_run "socket_close_closes" \
     'fn main() (r: i32) { let a = __socket_create(2, 1, 0) let c = __socket_close(a) let b = __socket_create(2, 1, 0) if a == b { println(1) } else { println(0) } println(c) mut r = 0 }' \
     "10"
 
+# __fcntl_set_nonblock used to set 0x80, which is O_SYNC on macOS and
+# FreeBSD; O_NONBLOCK is 4 there.  92 is fcntl on macOS (3 = F_GETFL):
+# this test is macOS only.
+compile_and_run "fcntl_set_nonblock_sets_the_flag" \
+    'fn main() (r: i32) { let sv = __malloc(16) let rc = __syscall(135, 1, 1, 0, sv) let fds = __mem_load(sv) let a = fds & 4294967295 let before = __syscall(92, a, 3, 0) let s = __fcntl_set_nonblock(a) let after = __syscall(92, a, 3, 0) println(before & 4) println(s) println(after & 4) mut r = 0 }' \
+    "004"
+
 # A function whose body ends in an expression returns that expression.
 # The expression used to run twice (bump() counted 2, println printed twice).
 compile_and_run "implicit_return_runs_once" \
