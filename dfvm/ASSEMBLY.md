@@ -400,7 +400,8 @@ of running into the next function.
 
 Not every builtin is machine code written by hand in the assembler. The
 printing builtins, `str_eq` and `alloc` are. The other string builtins
-are functions written in alang, in `selfhost/dfvm_rt.al`:
+and the channels are functions written in alang, in
+`selfhost/dfvm_rt.al`:
 
 | Builtin | Function | Result |
 |---|---|---|
@@ -409,6 +410,14 @@ are functions written in alang, in `selfhost/dfvm_rt.al`:
 | `str_cmp` | `@rt.str_cmp` | -1, 0 or 1 as the first string sorts before, the same as, or after the second; bytes compare as numbers from 0 to 255. |
 | `str_cat` | `@rt.str_cat` | A new string: the first followed by the second. |
 | `str_fmt_int` | `@rt.str_fmt_int` | A new string: the number in decimal. |
+| `chan_create` | `@rt.chan_create` | A new, empty channel that holds up to the given number of values. |
+| `chan_send` | `@rt.chan_send` | Puts a value into the channel: 1, or 0 when the channel is full. |
+| `chan_recv` | `@rt.chan_recv` | Takes the oldest value out of the channel; 0 when it is empty. |
+
+A channel is a ring of 8-byte values in memory from `alloc`: the
+capacity, the place of the next value to write, the place of the next
+value to read, the number of values waiting, and from offset 32 one slot
+for every value. This is the layout of the direct code generator.
 
 The assembler carries the DFVM assembly of that file as text (`rt_text` in
 `dfvm_as.al`). When a program calls one of these builtins in machine
@@ -434,7 +443,8 @@ The assembler reports these with `... is not supported in object files
 yet` and writes no file:
 
 - `yield` and `coro_ret` (coroutines).
-- Builtins for floats, coroutines, channels and the scheduler.
+- Builtins for floats, coroutines and the scheduler, and the channel
+  builtins that wait (`chan_send_b`, `chan_recv_b`).
 - `push_fn` of a function from another file.
 
 Two rules are stricter than for bytecode, where the interpreter does not

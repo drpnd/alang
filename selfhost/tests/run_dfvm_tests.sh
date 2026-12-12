@@ -2433,7 +2433,7 @@ echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
 if [ "${DFVM_NATIVE:-1}" != "0" ]; then
     echo "  As native code too: $NATIVE_RUN programs ($NATIVE_SKIP use what object files"
-    echo "  cannot hold yet: coroutines, channels and float builtins)"
+    echo "  cannot hold yet: coroutines and float builtins)"
     if [ "${DFVM_RUN:-1}" != "0" ]; then
         echo "  Run from memory too (--run): $MEMORY_RUN programs"
     fi

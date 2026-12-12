@@ -1,10 +1,11 @@
 // Runtime of DFVM machine code
 //
 // The builtins of the DFVM that are written in alang instead of machine
-// code: the string builtins.  The DFVM assembler (dfvm_as.al) carries the
-// DFVM assembly of this file and adds it to a program that calls one of
-// them, in an object file or run from memory.  The bytecode interpreters
-// have these builtins themselves and do not use this file.
+// code: the string builtins and the channels.  The DFVM assembler
+// (dfvm_as.al) carries the DFVM assembly of this file and adds it to a
+// program that calls one of them, in an object file or run from memory.
+// The bytecode interpreters have these builtins themselves and do not use
+// this file.
 //
 // After a change here run selfhost/dfvm_rt_embed.sh, which compiles this
 // file to DFVM assembly and writes it into dfvm_as.al.  A function rt_NAME
@@ -113,4 +114,60 @@ fn rt_str_fmt_int(v: i64) (r: i64)
         mut pos = pos - 1
     }
     mut r = buf + pos + 1
+}
+
+// Channels.  A channel is a ring of 8-byte values in memory: the
+// capacity, the place of the next value to write (head), the place of
+// the next value to read (tail), the number of values waiting, and from
+// offset 32 one slot for every value the channel can hold.  This is the
+// layout of the direct code generator.
+
+// A new, empty channel that holds up to cap values.
+fn rt_chan_create(cap: i64) (r: i64)
+{
+    let c: i64 = 0
+    mut c = __malloc(32 + cap * 8)
+    __mem_store(c, cap)
+    mut r = c
+}
+
+// Put v into the channel c.  1, or 0 when the channel is full.
+fn rt_chan_send(c: i64, v: i64) (r: i64)
+{
+    let cap: i64 = 0
+    let head: i64 = 0
+    let done: i64 = 0
+    mut done = 0
+    mut cap = __mem_load(c)
+    if __mem_load(c + 24) < cap {
+        mut head = __mem_load(c + 8)
+        __mem_store(c + 32 + head * 8, v)
+        mut head = head + 1
+        if head >= cap {
+            mut head = 0
+        }
+        __mem_store(c + 8, head)
+        __mem_store(c + 24, __mem_load(c + 24) + 1)
+        mut done = 1
+    }
+    mut r = done
+}
+
+// Take the oldest value out of the channel c.  0 when it is empty.
+fn rt_chan_recv(c: i64) (r: i64)
+{
+    let tail: i64 = 0
+    let v: i64 = 0
+    mut v = 0
+    if __mem_load(c + 24) != 0 {
+        mut tail = __mem_load(c + 16)
+        mut v = __mem_load(c + 32 + tail * 8)
+        mut tail = tail + 1
+        if tail >= __mem_load(c) {
+            mut tail = 0
+        }
+        __mem_store(c + 16, tail)
+        __mem_store(c + 24, __mem_load(c + 24) - 1)
+    }
+    mut r = v
 }

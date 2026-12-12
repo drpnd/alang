@@ -14,9 +14,9 @@
 //       The just-in-time path: the same machine code, written into memory
 //       and run at once, with no file and no linker.
 //
-// The builtins that are written in alang (selfhost/dfvm_rt.al, the string
-// builtins) are part of this file as DFVM assembly: see rt_text, which
-// selfhost/dfvm_rt_embed.sh writes.
+// The builtins that are written in alang (selfhost/dfvm_rt.al: the string
+// builtins and the channels) are part of this file as DFVM assembly: see
+// rt_text, which selfhost/dfvm_rt_embed.sh writes.
 //
 // The program reads the text three times.  Phase 0 gives every global
 // its number.  Phase 1 runs the code writers without storing anything,
@@ -2895,6 +2895,9 @@ fn code_end() (r: i64)
 fn rtl_arity(bid: i64) (r: i64)
 {
     mut r = 0 - 1
+    if bid == 17 { mut r = 1 }
+    if bid == 18 { mut r = 2 }
+    if bid == 19 { mut r = 1 }
     if bid == 25 { mut r = 1 }
     if bid == 26 { mut r = 2 }
     if bid == 27 { mut r = 2 }
@@ -2938,6 +2941,9 @@ fn rt_text() (r: i64)
     mut r = rt(".func @rt.str_cmp|param a: i64|param b: i64|ret r: i64|local i: i64|push_i64 0|pop_local i|local ca: i64|push_i64 0|pop_local ca|local cb: i64|push_i64 0|pop_local cb|local done: i64|push_i64 0|pop_local done|push_i64 0|pop_local r|push_i64 0|pop_local i|push_i64 0|pop_local done|L3:|push_local done|push_i64 0|i64.eq|br_ifz L4|push_local a|push_local i|i64.add|i64.load8_u|pop_local ca|push_local b|push_local i|i64.add|i64.load8_u|pop_local cb|push_local ca|push_local cb|i64.lt|br_ifz L5|push_i64 0|push_i64 1|i64.sub|pop_local r|push_i64 1|pop_local done|L5:|push_local ca|push_local cb|i64.gt|br_ifz L6|push_i64 1|pop_local r|push_i64 1|pop_local done|L6:|push_local ca|push_i64 0|i64.eq|br_ifz L7|push_i64 1|pop_local done|L7:|push_local i|push_i64 1|i64.add|pop_local i|br L3|L4:|push_local r|ret|.endfunc")
     mut r = rt(".func @rt.str_cat|param a: i64|param b: i64|ret r: i64|local la: i64|push_i64 0|pop_local la|local lb: i64|push_i64 0|pop_local lb|local i: i64|push_i64 0|pop_local i|local p: i64|push_i64 0|pop_local p|push_local a|call @rt.str_len 1|pop_local la|push_local b|call @rt.str_len 1|pop_local lb|push_local la|push_local lb|i64.add|push_i64 1|i64.add|call_builtin alloc 1|pop_local p|push_i64 0|pop_local i|L8:|push_local i|push_local la|i64.lt|br_ifz L9|push_local p|push_local i|i64.add|push_local a|push_local i|i64.add|i64.load8_u|i64.store8|push_local i|push_i64 1|i64.add|pop_local i|br L8|L9:|push_i64 0|pop_local i|L10:|push_local i|push_local lb|i64.lt|br_ifz L11|push_local p|push_local la|push_local i|i64.add|i64.add|push_local b|push_local i|i64.add|i64.load8_u|i64.store8|push_local i|push_i64 1|i64.add|pop_local i|br L10|L11:|push_local p|push_local la|push_local lb|i64.add|i64.add|push_i64 0|i64.store8|push_local p|pop_local r|push_local r|ret|.endfunc")
     mut r = rt(".func @rt.str_fmt_int|param v: i64|ret r: i64|local buf: i64|push_i64 0|pop_local buf|local pos: i64|push_i64 0|pop_local pos|local n: i64|push_i64 0|pop_local n|push_i64 32|call_builtin alloc 1|pop_local buf|push_i64 30|pop_local pos|push_local v|pop_local n|push_local n|push_i64 0|i64.gt|br_ifz L12|push_i64 0|push_local n|i64.sub|pop_local n|L12:|push_local n|push_i64 0|i64.eq|br_ifz L13|push_local buf|push_local pos|i64.add|push_i64 48|i64.store8|push_local pos|push_i64 1|i64.sub|pop_local pos|L13:|L14:|push_local n|push_i64 0|i64.ne|br_ifz L15|push_local buf|push_local pos|i64.add|push_i64 48|push_local n|push_i64 10|i64.rem|i64.sub|i64.store8|push_local pos|push_i64 1|i64.sub|pop_local pos|push_local n|push_i64 10|i64.div|pop_local n|br L14|L15:|push_local v|push_i64 0|i64.lt|br_ifz L16|push_local buf|push_local pos|i64.add|push_i64 45|i64.store8|push_local pos|push_i64 1|i64.sub|pop_local pos|L16:|push_local buf|push_local pos|i64.add|push_i64 1|i64.add|pop_local r|push_local r|ret|.endfunc")
+    mut r = rt(".func @rt.chan_create|param cap: i64|ret r: i64|local c: i64|push_i64 0|pop_local c|push_i64 32|push_local cap|push_i64 8|i64.mul|i64.add|call_builtin alloc 1|pop_local c|push_local c|push_local cap|i64.store|push_local c|pop_local r|push_local r|ret|.endfunc")
+    mut r = rt(".func @rt.chan_send|param c: i64|param v: i64|ret r: i64|local cap: i64|push_i64 0|pop_local cap|local head: i64|push_i64 0|pop_local head|local done: i64|push_i64 0|pop_local done|push_i64 0|pop_local done|push_local c|i64.load|pop_local cap|push_local c|push_i64 24|i64.add|i64.load|push_local cap|i64.lt|br_ifz L17|push_local c|push_i64 8|i64.add|i64.load|pop_local head|push_local c|push_i64 32|i64.add|push_local head|push_i64 8|i64.mul|i64.add|push_local v|i64.store|push_local head|push_i64 1|i64.add|pop_local head|push_local head|push_local cap|i64.ge|br_ifz L18|push_i64 0|pop_local head|L18:|push_local c|push_i64 8|i64.add|push_local head|i64.store|push_local c|push_i64 24|i64.add|push_local c|push_i64 24|i64.add|i64.load|push_i64 1|i64.add|i64.store|push_i64 1|pop_local done|L17:|push_local done|pop_local r|push_local r|ret|.endfunc")
+    mut r = rt(".func @rt.chan_recv|param c: i64|ret r: i64|local tail: i64|push_i64 0|pop_local tail|local v: i64|push_i64 0|pop_local v|push_i64 0|pop_local v|push_local c|push_i64 24|i64.add|i64.load|push_i64 0|i64.ne|br_ifz L19|push_local c|push_i64 16|i64.add|i64.load|pop_local tail|push_local c|push_i64 32|i64.add|push_local tail|push_i64 8|i64.mul|i64.add|i64.load|pop_local v|push_local tail|push_i64 1|i64.add|pop_local tail|push_local tail|push_local c|i64.load|i64.ge|br_ifz L20|push_i64 0|pop_local tail|L20:|push_local c|push_i64 16|i64.add|push_local tail|i64.store|push_local c|push_i64 24|i64.add|push_local c|push_i64 24|i64.add|i64.load|push_i64 1|i64.sub|i64.store|L19:|push_local v|pop_local r|push_local r|ret|.endfunc")
 }
 // <<< runtime text
 
