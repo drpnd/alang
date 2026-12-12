@@ -649,6 +649,20 @@ compile_and_run "socket_send_recv_socketpair" \
     'fn main() (r: i32) { let sv = __malloc(16) let rc = __syscall(135, 1, 1, 0, sv) let fds = __mem_load(sv) let a = fds & 4294967295 let b = fds >> 32 let buf = __malloc(16) let buf2 = __malloc(16) __mem_store(buf, 12345) let n = __socket_send(a, buf, 8, 0) let m = __socket_recv(b, buf2, 8, 0) println(rc) println(n) println(m) println(__mem_load(buf2)) mut r = 0 }' \
     "08812345"
 
+# A function whose body ends in an expression returns that expression.
+# The expression used to run twice (bump() counted 2, println printed twice).
+compile_and_run "implicit_return_runs_once" \
+    'let g_count: i64 = 0
+fn bump() (r: i64) { mut g_count = g_count + 1 mut r = g_count }
+fn last_call() (r: i64) { bump() }
+fn double(x: i64) (r: i64) { x + x }
+fn main() (r: i32) { println(last_call()) println(g_count) println(double(21)) mut r = 0 }' \
+    "1142"
+
+compile_and_run "implicit_return_println_once" \
+    'fn main() (r: i32) { let q: i64 = 7 mut r = 5 println(q) }' \
+    "7"
+
 # Errors used to be silent: no message, an output file, exit status 0.
 compile_fails "error_undefined_variable" \
     'fn main() (r: i64) { let a: i64 = 3 println(a + no_such_var) mut r = 0 }' \

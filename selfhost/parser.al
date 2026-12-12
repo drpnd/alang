@@ -8728,7 +8728,21 @@ fn gen_func_body(name: i64, params: i64, rets: i64, body: i64, is_main: i64) (r:
                                         if last_kind != 17 {
                                             if last_kind != 15 {
                                                 if last_kind != 16 {
-                                                    mut r = gen_expr(last_stmt)
+                                                    // gen_block has just run this
+                                                    // expression as the last statement
+                                                    // and its value is still in X0.
+                                                    // Evaluating it again here ran its
+                                                    // side effects twice: a function that
+                                                    // ended in println(x) printed twice.
+                                                    // A nested block (20) and yield (23)
+                                                    // leave no value; they keep the 0
+                                                    // that gen_expr produced for them.
+                                                    if last_kind == 20 {
+                                                        mut r = gen_movz(0, 0)
+                                                    }
+                                                    if last_kind == 23 {
+                                                        mut r = gen_movz(0, 0)
+                                                    }
                                                     mut r = gen_stur(0, 29, 0 - (ret_off + 1) * 8)
                                                 }
                                             }
