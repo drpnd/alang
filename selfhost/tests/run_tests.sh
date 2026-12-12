@@ -812,6 +812,12 @@ fn pick(c: i64) (r: i64) { mut r = 0 match c { Red => { mut r = 1 }, Green => mu
 fn main() (r: i32) { mut r = pick(Red) }' \
     "a match arm takes one expression"
 
+# __mem_load_bf16, __mem_load_f32 and __mem_store_f32 exist in the bootstrap
+# compiler only.  They used to be compiled as __mem_load and __mem_store.
+compile_fails "error_unknown_mem_builtin" \
+    'fn main() (r: i32) { let p = __malloc(64) __mem_store_f32(p, 1.5) println(__mem_load_bf16(p)) mut r = 0 }' \
+    "unknown builtin function: __mem_store_f32"
+
 # A function whose body ends in an expression returns that expression.
 # The expression used to run twice (bump() counted 2, println printed twice).
 compile_and_run "implicit_return_runs_once" \

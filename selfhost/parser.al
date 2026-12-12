@@ -6059,15 +6059,22 @@ fn gen_byte_builtin() (r: i64)
     }
 }
 
+// Only __mem_load and __mem_store exist in this compiler.  Every other
+// name that starts with __me used to be compiled as one of the two:
+// __mem_load_f32 and __mem_load_bf16 (bootstrap only) as a plain 64-bit
+// load, __mem_store_f32 as a 64-bit store.  For those nothing is emitted
+// now, and gen_call reports the name as an unknown builtin.
 fn gen_mem_builtin() (r: i64)
 {
-    if __byte_load(g_call_name, 6) == 108 {
+    if my_str_eq(g_call_name, "__mem_load") == 1 {
         mut r = gen_pop_x0()
         mut r = gen_mem_load_builtin()
     } else {
-        mut r = gen_pop_x1()
-        mut r = gen_pop_x0()
-        mut r = gen_mem_store_builtin()
+        if my_str_eq(g_call_name, "__mem_store") == 1 {
+            mut r = gen_pop_x1()
+            mut r = gen_pop_x0()
+            mut r = gen_mem_store_builtin()
+        }
     }
 }
 
