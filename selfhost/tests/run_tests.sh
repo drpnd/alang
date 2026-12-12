@@ -736,6 +736,38 @@ compile_and_run "alloca_two_buffers" \
     'fn add3(a: i64, b: i64, c: i64) (r: i64) { mut r = a + b + c } fn two(n: i64) (r: i64) { let a: i64 = 0 let b: i64 = 0 mut a = __alloca(64) mut b = __alloca(24) __mem_store(a, n) __mem_store(b, n + 1) __byte_store(a, 63, 7) __byte_store(b, 23, 9) let s: i64 = 0 mut s = add3(__mem_load(a), __mem_load(b), __byte_load(a, 63) + __byte_load(b, 23)) if a == b { mut s = 0 - 1 } mut r = s } fn main() (r: i32) { println(two(100)) println(two(200)) mut r = 0 }' \
     "217417"
 
+# break and continue.  A loop kept the position of one break only, so with
+# two the first stayed a branch to itself and the program hung.
+compile_and_run "loop_two_breaks" \
+    'fn main() (r: i32) { let i: i64 = 0 while i < 100 { if i == 3 { break } if i == 50 { break } mut i = i + 1 } println(i) let j: i64 = 0 while j < 100 { if j == 70 { break } if j == 5 { break } mut j = j + 1 } println(j) mut r = 0 }' \
+    "35"
+
+# The start of the loop around was saved in one global, so with three
+# loops inside each other a continue in the outermost went to a wrong one.
+compile_and_run "loop_nested_continue" \
+    'fn main() (r: i32) { let n: i64 = 0 let i: i64 = 0 while i < 3 { mut i = i + 1 let j: i64 = 0 while j < 2 { let k: i64 = 0 while k < 2 { mut k = k + 1 } mut j = j + 1 } mut n = n + 1 if n < 100 { continue } mut n = n + 1000 } println(n) mut r = 0 }' \
+    "3"
+
+# continue in a for loop went to the condition and skipped the increment,
+# so the loop never ended (examples/continue_test.al).
+compile_and_run "for_continue_increments" \
+    'fn main() (r: i32) { let s: i64 = 0 for i in 0..6 { if i == 2 { continue } mut s = s + i } println(s) mut r = 0 }' \
+    "13"
+
+compile_and_run "loop_break_continue_mixed" \
+    'fn main() (r: i32) { let s: i64 = 0 for i in 0..10 { if i == 7 { break } for j in 0..10 { if j == 1 { continue } if j == i { break } if j == 4 { break } mut s = s + 1 } if i == 3 { continue } mut s = s + 100 } println(s) let w: i64 = 0 let t: i64 = 0 while w < 20 { mut w = w + 1 if w == 2 { continue } if w == 4 { continue } for k in 0..5 { if k == 1 { continue } if k == 3 { continue } mut t = t + 1 } if w == 9 { break } if w == 15 { break } } println(t) println(w) mut r = 0 }' \
+    "615219"
+
+# Outside a loop, break compiled into a branch to itself and continue into
+# a branch to wherever the last loop had been.
+compile_fails "error_break_outside_loop" \
+    'fn main() (r: i64) { let i: i64 = 0 break mut r = 0 }' \
+    "break outside of a loop"
+
+compile_fails "error_continue_outside_loop" \
+    'fn main() (r: i64) { let i: i64 = 0 while i < 3 { mut i = i + 1 } continue mut r = 0 }' \
+    "continue outside of a loop"
+
 # Errors used to be silent: no message, an output file, exit status 0.
 compile_fails "error_undefined_variable" \
     'fn main() (r: i64) { let a: i64 = 3 println(a + no_such_var) mut r = 0 }' \

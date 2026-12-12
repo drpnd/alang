@@ -2319,11 +2319,16 @@ let g_fn_adr_patch_pos: i64 = 0
 let g_fn_adr_patch_name: i64 = 0
 let g_adr_patch_count: i64 = 0
 let g_fn_adr_patch_count: i64 = 0
-let g_loop_start: i64 = 0
-let g_loop_end: i64 = 0
-let g_saved_loop_start: i64 = 0
-let g_saved_loop_end: i64 = 0
-let g_break_pos: i64 = 0
+// break and continue.  A loop may hold any number of each, and loops nest,
+// so the positions of their branches go on two stacks.  A loop remembers
+// how deep the stacks were when it began; at its end it points everything
+// recorded since then at the right place and drops it (loop_patch).
+// g_loop_depth counts the loops open in the function being generated.
+let g_break_list: i64 = 0
+let g_break_count: i64 = 0
+let g_cont_list: i64 = 0
+let g_cont_count: i64 = 0
+let g_loop_depth: i64 = 0
 
 // Function table (name string offset -> code offset)
 let g_fn_name: i64 = 0
@@ -4670,7 +4675,12 @@ fn gen_closure(param_count: i64, params: i64, body: i64) (r: i64)
     let aoff: i64 = 0
     let skip_pos: i64 = 0
     let voff: i64 = 0
+    let saved_loop_depth: i64 = 0
     mut saved_var_count = g_var_count
+    // The body is a function of its own: a break in it must not leave a
+    // loop of the function around it.
+    mut saved_loop_depth = g_loop_depth
+    mut g_loop_depth = 0
     // Skip over the function body
     mut skip_pos = g_code_pos
     mut r = gen_b(0)
@@ -4694,6 +4704,7 @@ fn gen_closure(param_count: i64, params: i64, body: i64) (r: i64)
     }
     mut r = gen_expr(body)
     mut r = gen_epilogue()
+    mut g_loop_depth = saved_loop_depth
     // Patch skip jump to here
     mut r = patch_b(skip_pos, g_code_pos - skip_pos)
     // ADR to get function address
@@ -8202,6 +8213,57 @@ fn gen_match(nd: i64) (r: i64)
     mut r = 0
 }
 
+// break: a branch to the end of the innermost loop.  The loop fills in the
+// distance when its end is known.
+fn gen_break() (r: i64)
+{
+    if g_loop_depth == 0 {
+        mut r = compile_error("break outside of a loop", 0)
+    } else {
+        if g_break_count >= 1024 {
+            mut r = compile_error("more than 1024 break statements pending in nested loops", 0)
+        } else {
+            mut r = __mem_store(g_break_list + g_break_count * 8, g_code_pos)
+            mut g_break_count = g_break_count + 1
+            mut r = gen_b(0)
+        }
+    }
+    mut r = 0
+}
+
+// continue: a branch to the next round of the innermost loop.  That is the
+// condition of a while loop, but the increment of a for loop, which lies
+// after the body, so this branch is filled in by the loop as well.
+fn gen_continue() (r: i64)
+{
+    if g_loop_depth == 0 {
+        mut r = compile_error("continue outside of a loop", 0)
+    } else {
+        if g_cont_count >= 1024 {
+            mut r = compile_error("more than 1024 continue statements pending in nested loops", 0)
+        } else {
+            mut r = __mem_store(g_cont_list + g_cont_count * 8, g_code_pos)
+            mut g_cont_count = g_cont_count + 1
+            mut r = gen_b(0)
+        }
+    }
+    mut r = 0
+}
+
+// Point the branches list[first .. count-1] at the code position target.
+fn loop_patch(list: i64, first: i64, count: i64, target: i64) (r: i64)
+{
+    let i: i64 = 0
+    let pos: i64 = 0
+    mut i = first
+    while i < count {
+        mut pos = __mem_load(list + i * 8)
+        mut r = patch_b(pos, target - pos)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
 fn gen_stmt2(nd: i64, k: i64) (r: i64)
 {
     if k == 17 {
@@ -8220,11 +8282,10 @@ fn gen_stmt2(nd: i64, k: i64) (r: i64)
                 mut r = gen_block(nd)
             } else {
                 if k == 15 {
-                    mut g_break_pos = g_code_pos
-                    mut r = gen_b(0)
+                    mut r = gen_break()
                 } else {
                     if k == 16 {
-                        mut r = gen_b(g_loop_start - g_code_pos)
+                        mut r = gen_continue()
                     } else {
                         if k == 4 {
                             mut r = gen_call(ast_field(nd, g_ast_val), ast_field(nd, g_ast_a))
@@ -8364,7 +8425,8 @@ fn gen_for(nd: i64) (r: i64)
 {
     let loop_start: i64 = 0
     let beq_pos: i64 = 0
-    let saved_break: i64 = 0
+    let first_break: i64 = 0
+    let first_cont: i64 = 0
     let var_name: i64 = 0
     let start_val: i64 = 0
     let end_val: i64 = 0
@@ -8381,11 +8443,9 @@ fn gen_for(nd: i64) (r: i64)
     mut r = gen_expr(start_val)
     mut r = gen_stur(0, 29, 0 - (var_off + 1) * 8)
     mut loop_start = g_code_pos
-    mut g_saved_loop_start = g_loop_start
-    mut g_saved_loop_end = g_loop_end
-    mut saved_break = g_break_pos
-    mut g_loop_start = loop_start
-    mut g_break_pos = 0
+    mut first_break = g_break_count
+    mut first_cont = g_cont_count
+    mut g_loop_depth = g_loop_depth + 1
     mut r = gen_ldur(0, 29, 0 - (var_off + 1) * 8)
     mut r = gen_push()
     if end_val > 0 {
@@ -8398,18 +8458,17 @@ fn gen_for(nd: i64) (r: i64)
     mut beq_pos = g_code_pos
     mut r = gen_bcond(10, 0)
     mut r = gen_block(body)
+    // continue lands here: the loop variable still has to be incremented.
+    mut r = loop_patch(g_cont_list, first_cont, g_cont_count, g_code_pos)
     mut r = gen_ldur(0, 29, 0 - (var_off + 1) * 8)
     mut r = gen_add_imm(0, 0, 1)
     mut r = gen_stur(0, 29, 0 - (var_off + 1) * 8)
     mut r = gen_b(loop_start - g_code_pos)
-    mut g_loop_end = g_code_pos
-    if g_break_pos > 0 {
-        mut r = patch_b(g_break_pos, g_code_pos - g_break_pos)
-    }
+    mut r = loop_patch(g_break_list, first_break, g_break_count, g_code_pos)
     mut r = gen_else_patch(beq_pos)
-    mut g_loop_start = g_saved_loop_start
-    mut g_loop_end = g_saved_loop_end
-    mut g_break_pos = saved_break
+    mut g_cont_count = first_cont
+    mut g_break_count = first_break
+    mut g_loop_depth = g_loop_depth - 1
     mut g_var_count = saved_var_count
     mut r = 0
 }
@@ -8418,25 +8477,22 @@ fn gen_while(nd: i64) (r: i64)
 {
     let loop_start: i64 = 0
     let beq_pos: i64 = 0
-    let saved_break: i64 = 0
+    let first_break: i64 = 0
+    let first_cont: i64 = 0
     mut loop_start = g_code_pos
-    mut g_saved_loop_start = g_loop_start
-    mut g_saved_loop_end = g_loop_end
-    mut saved_break = g_break_pos
-    mut g_loop_start = loop_start
-    mut g_break_pos = 0
+    mut first_break = g_break_count
+    mut first_cont = g_cont_count
+    mut g_loop_depth = g_loop_depth + 1
     mut r = gen_while_cond(nd)
     mut beq_pos = g_code_pos
     mut r = gen_bcond(0, 0)
     mut r = gen_while_body(nd, loop_start)
-    mut g_loop_end = g_code_pos
-    if g_break_pos > 0 {
-        mut r = patch_b(g_break_pos, g_code_pos - g_break_pos)
-    }
+    mut r = loop_patch(g_cont_list, first_cont, g_cont_count, loop_start)
+    mut r = loop_patch(g_break_list, first_break, g_break_count, g_code_pos)
     mut r = gen_else_patch(beq_pos)
-    mut g_loop_start = g_saved_loop_start
-    mut g_loop_end = g_saved_loop_end
-    mut g_break_pos = saved_break
+    mut g_cont_count = first_cont
+    mut g_break_count = first_break
+    mut g_loop_depth = g_loop_depth - 1
     mut r = 0
 }
 
@@ -9511,9 +9567,6 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
 {
     let loop_start: i64 = 0
     let cond_pos: i64 = 0
-    let saved_break: i64 = 0
-    let saved_ls: i64 = 0
-    let saved_le: i64 = 0
     let i: i64 = 0
     let fname: i64 = 0
     let graph_call_pos: i64 = 0
@@ -9612,12 +9665,9 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         mut i = i + 1
     }
     // Loop: infinite stream processing (break on source exhaustion)
+    // The stages run as calls, so no break or continue statement is
+    // generated inside this loop and it keeps no list of them.
     mut loop_start = g_code_pos
-    mut saved_ls = g_loop_start
-    mut saved_le = g_loop_end
-    mut saved_break = g_break_pos
-    mut g_loop_start = loop_start
-    mut g_break_pos = 0
     // No condition at top - unconditional loop with break
     mut cond_pos = 0
         // Body: val = source data
@@ -9713,19 +9763,12 @@ fn gen_graph_block(block_start: i64, block_end: i64) (r: i64)
         mut r = gen_ldur(0, 29, 0 - 152)
         mut r = gen_graph_sink()
     }
-    mut g_loop_end = g_code_pos
     if src_break_pos > 0 {
         mut r = patch_bcond(src_break_pos, break_target - src_break_pos)
-    }
-    if g_break_pos > 0 {
-        mut r = patch_b(g_break_pos, g_code_pos - g_break_pos)
     }
     if cond_pos > 0 {
         mut r = patch_bcond(cond_pos, g_code_pos - cond_pos)
     }
-    mut g_loop_start = saved_ls
-    mut g_loop_end = saved_le
-    mut g_break_pos = saved_break
     mut r = 0
 }
 
@@ -10781,6 +10824,8 @@ fn init_codegen1() (r: i64)
     mut g_fn_name = malloc(16384)
     mut g_fn_off = malloc(16384)
     mut g_fn_is_coro = malloc(16384)
+    mut g_break_list = malloc(8192)
+    mut g_cont_list = malloc(8192)
     mut r = 0
 }
 
