@@ -12199,11 +12199,13 @@ fn do_parse(arg1_ptr: i64) (r: i64)
         mut r = compile_error("no input file", 0)
     } else {
         mut fp = fopen(arg1_ptr, "r")
-        // A failed open is a negative number on Linux.  On macOS and FreeBSD
-        // the raw system call returns the positive error number instead,
-        // which looks like a file descriptor: 2 (ENOENT) for a missing file.
-        // Descriptors 0 to 2 are taken, so a real one is 3 or more.  Other
-        // error numbers (13, EACCES) are still not detected on those systems.
+        // A failed open is a negative number on Linux, and on macOS
+        // (aarch64) since __syscall negates the error number there.  On
+        // FreeBSD and on macOS for x86-64 the raw system call still returns
+        // the positive error number, which looks like a file descriptor:
+        // 2 (ENOENT) for a missing file.  Descriptors 0 to 2 are taken, so
+        // a real one is 3 or more.  Other error numbers (13, EACCES) are
+        // still not detected on those two.
         if fp < 3 {
             mut r = compile_error("cannot open input file", arg1_ptr)
             mut fp = -1
