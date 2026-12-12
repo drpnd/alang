@@ -40,6 +40,7 @@ All notable changes to alang are documented here. The format is based on
 - DFVM assembler: the float builtins in machine code (`fadd`, `fsub`, `fmul`, `fdiv`, `f2i`, `i2f` as processor instructions; `make_f64` and `fprint` written in alang). DFVM output of the self-hosting compiler: `+ - * /` and `< > <= >=` on floats
 - Test scripts: `ALANG_LINK=dfvm` makes `run_tests.sh` and `run_examples.sh` build their programs through DFVM assembly, the DFVM assembler and the linker; `ALANG_COMPILER` names the compiler to test in all test scripts
 - DFVM machine code for macOS: a failed system call has a negative result (the error number with a minus sign), as on Linux. macOS reports the error with the carry flag, which the code now reads; before, a graph whose source file did not exist read from descriptor 2 without end
+- DFVM assembler: `--exec` writes a whole program with no linker: an ELF executable for Linux (aarch64, x86-64) or a signed Mach-O executable for macOS (arm64), for a program in one file. `run_dfvm_tests.sh` runs every native program this way too, `run_dfvm_fixed_point.sh` builds the compiler and the assembler this way, and `ALANG_LINK=dfvm DFVM_LINK=exec` makes `run_tests.sh` and `run_examples.sh` use it instead of the linker
 
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)

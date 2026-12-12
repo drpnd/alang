@@ -6,6 +6,7 @@ it, and the DFVM assembler reads it:
 ```
 alang source ──► DFVM assembly ──► DFVM assembler ──► bytecode (.dfvm) ──► interpreter
    parser.al --emit-dfvm-asm        dfvm_as.al    ├──► object file (.o) ──► system linker ──► executable
+                                                  ├──► executable file, no linker (--exec)
                                                   └──► machine code in memory, run at once (--run)
 ```
 
@@ -17,6 +18,9 @@ parser  program.dfvm /dev/null --run-dfvm          # run the bytecode
 
 dfvm-as program.dfasm program.o --object           # assembler: assembly to machine code
 ld -o program program.o                            # link (Linux; for macOS see "Object files")
+./program
+
+dfvm-as program.dfasm program --exec               # assembler: a whole program, no linker
 ./program
 
 dfvm-as program.dfasm --run                        # assembler: translate into memory and run
@@ -39,9 +43,11 @@ the instructions and all builtins: printing, floats, strings, channels,
 coroutines and the scheduler (see "Object files"). The compiler and the
 assembler build themselves this way: both sources go through DFVM assembly,
 object files and the system linker, and the programs that come out
-reproduce the same files (see "Self-hosting"). With `--run` the assembler
-puts the same machine code into memory and runs it at once, with no file
-and no linker (see "Running from memory").
+reproduce the same files (see "Self-hosting"). With `--exec` the assembler
+writes the same machine code as a whole program that can be run, with no
+linker (see "Executable files"). With `--run` it puts the code into memory
+and runs it at once, with no file and no linker (see "Running from
+memory").
 
 ## A small program
 
@@ -566,6 +572,44 @@ mind:
 - `main` takes at most two parameters, and every instruction stands
   inside a function.
 
+## Executable files
+
+`--exec` writes a whole program that can be run. The assembler does what
+the linker does for an object file, so no linker, SDK or C library is
+involved.
+
+```sh
+dfvm-as program.dfasm program --exec [--target=macos|linux] [--aarch64|--x86-64]
+./program
+```
+
+The target is chosen as for `--object`: the machine the assembler runs on
+unless `--target` or a processor is given, so a program for another system
+can be written anywhere. The code is the code of an object file: the same
+instructions and builtins, the same entry point, and `main` gets the
+argument count and the argument vector. What differs:
+
+- The program is one file. A call of a function that the file does not
+  define is an error (`unknown function`), and the file must have a
+  `main`. A program in several files goes through object files and the
+  linker.
+- The data (the globals, then the strings) starts on a page boundary
+  behind the code, and the assembler fills in the places in the code that
+  hold its address.
+- The output file is removed and created anew with mode 0755, so it can
+  be run whatever was there before.
+
+| | Linux (`--target=linux`) | macOS (`--target=macos`) |
+|---|---|---|
+| Format | ELF executable, aarch64 or x86-64, loaded at 4 MiB | Mach-O executable, arm64, position independent, loaded above 4 GiB |
+| Layout | file header and three program headers (232 bytes), the code, and from the next 4 KiB boundary the data | header and 13 load commands (808 bytes), the code at 1024, `__DATA` on the next 16 KiB boundary, then `__LINKEDIT` |
+| Memory | the headers and the code can be read and executed, the data read and written (64 KiB further on in memory than in the file, so the two never share a page), the stack is not executable | `__TEXT` read and execute, `__DATA` read and write |
+| Extras | none | what macOS asks of every arm64 program: `dyld` and `libSystem` are named although nothing is imported, an `LC_UUID`, and an ad-hoc code signature (SHA-256 of every 4096-byte page) |
+
+The file depends on the input alone. The signing identifier of a Mach-O
+file is the fixed string `a.out` and its UUID is made from a hash of the
+file, so the same assembly gives the same bytes on every machine.
+
 ## Running from memory
 
 `--run` is the just-in-time path. The assembler translates the program to
@@ -797,6 +841,12 @@ ld -o parser2 parser.o                     # for macOS see "Object files"
 assembler; the code it writes with `--exec` still comes from the direct
 code generator.
 
+Without a linker:
+
+```sh
+dfvm-as parser.dfasm parser2 --exec
+```
+
 `selfhost/tests/run_dfvm_fixed_point.sh` checks this on macOS/arm64 and
 Linux/x86-64. It builds the compiler and the assembler through DFVM, once
 with programs from the direct generator and once more with the two
@@ -807,11 +857,16 @@ programs that came out, and requires that
 2. the compiler built through DFVM compiles `parser.al` with `--exec` to
    the same bytes as the compiler built directly, and
 3. the compiler run from memory (`dfvm-as parser.dfasm --run`) writes
-   those bytes as well.
+   those bytes as well, and
+4. the executable files that the assembler writes for the compiler and for
+   itself (`--exec`) are byte-identical in the two rounds and work like
+   the linked programs (on macOS `codesign --verify --strict` must accept
+   them).
 
 It also prints sizes and self-compile times. On Linux x86-64 the compiler
 built through DFVM is about a quarter of the size of the direct one
-(335,624 against 1,387,036 bytes) and compiles itself in about the same
+(372,024 bytes linked, 338,018 bytes as an executable file of the
+assembler, against 1,516,318 bytes) and compiles itself in about the same
 time.
 
 ## Limits

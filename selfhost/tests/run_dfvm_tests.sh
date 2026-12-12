@@ -26,9 +26,10 @@
 #   DFVM_NATIVE=0             leave out everything that needs the linker
 #                             (and with it the runs from memory)
 #   DFVM_RUN=0                leave out the runs from memory (--run)
+#   DFVM_EXEC=0               leave out the executable files (--exec)
 #   DFVM_CROSS_AARCH64=1      on Linux x86-64 with aarch64-linux-gnu-ld and
 #                             qemu-aarch64: also link and run the programs
-#                             as aarch64 Linux objects
+#                             as aarch64 Linux objects and executable files
 #
 # L1 (/tmp/parser_test) is built with the C bootstrap when it is missing or
 # older than parser.al, and the assembler is built by L1 (see common.sh).
@@ -71,6 +72,7 @@ fi
 NATIVE_RUN=0
 NATIVE_SKIP=0
 MEMORY_RUN=0
+EXEC_RUN=0
 
 # The compiler options for programs that must run on this machine: where
 # the compiler writes system calls itself (sockets, graphs), it writes
@@ -131,6 +133,19 @@ native_check() {
         fi
         MEMORY_RUN=$((MEMORY_RUN + 1))
     fi
+    if [ "${DFVM_EXEC:-1}" != "0" ]; then
+        if ! "$DFVM_AS" "$asm_file" "$exe.x" --exec > "$log" 2>&1; then
+            echo "FAIL: $name - the DFVM assembler could not write an executable file (--exec)"
+            cat "$log"
+            return 1
+        fi
+        got=$("$exe.x" 2>/dev/null | clean_text)
+        if [ "$got" != "$clean_expected" ]; then
+            echo "FAIL: $name - as an executable file (--exec) it printed '$got', expected '$clean_expected'"
+            return 1
+        fi
+        EXEC_RUN=$((EXEC_RUN + 1))
+    fi
     if [ "${DFVM_CROSS_AARCH64:-0}" = "1" ]; then
         if ! "$DFVM_AS" "$asm_file" "$obj" --object --target=linux --aarch64 > "$log" 2>&1 \
             || ! aarch64-linux-gnu-ld -o "$exe" "$obj" > "$log" 2>&1; then
@@ -142,6 +157,18 @@ native_check() {
         if [ "$got" != "$clean_expected" ]; then
             echo "FAIL: $name - as aarch64 Linux code it printed '$got', expected '$clean_expected'"
             return 1
+        fi
+        if [ "${DFVM_EXEC:-1}" != "0" ]; then
+            if ! "$DFVM_AS" "$asm_file" "$exe.x" --exec --target=linux --aarch64 > "$log" 2>&1; then
+                echo "FAIL: $name - no aarch64 Linux executable file (--exec)"
+                cat "$log"
+                return 1
+            fi
+            got=$(qemu-aarch64 "$exe.x" 2>/dev/null | clean_text)
+            if [ "$got" != "$clean_expected" ]; then
+                echo "FAIL: $name - as an aarch64 Linux executable file it printed '$got', expected '$clean_expected'"
+                return 1
+            fi
         fi
     fi
     NATIVE_RUN=$((NATIVE_RUN + 1))
@@ -377,6 +404,23 @@ object_run_check() {
             return 1
         fi
         MEMORY_RUN=$((MEMORY_RUN + 1))
+    fi
+    # And as an executable file that the assembler writes itself.
+    if [ ${#objs[@]} -eq 1 ] && [ "${DFVM_EXEC:-1}" != "0" ]; then
+        if ! "$DFVM_AS" "$first" "$exe.x" --exec > "$log" 2>&1; then
+            echo "FAIL: $name - the DFVM assembler could not write an executable file (--exec)"
+            cat "$log"
+            FAIL=$((FAIL + 1))
+            return 1
+        fi
+        got=$("$exe.x" "$@" 2>/dev/null; echo "[$?]")
+        got=$(echo "$got" | clean_text)
+        if [ "$got" != "$want" ]; then
+            echo "FAIL: $name - as an executable file (--exec): expected '$want' (output and [exit status]), got '$got'"
+            FAIL=$((FAIL + 1))
+            return 1
+        fi
+        EXEC_RUN=$((EXEC_RUN + 1))
     fi
     echo "PASS: $name"
     PASS=$((PASS + 1))
@@ -2973,6 +3017,92 @@ fi
 
 fi
 
+echo "--- Executable files (--exec) ---"
+
+if [ "${DFVM_NATIVE:-1}" = "0" ] || [ "${DFVM_EXEC:-1}" = "0" ]; then
+    echo "(left out: DFVM_NATIVE=0 or DFVM_EXEC=0)"
+else
+
+# Every program above that ran from an object file also ran as an
+# executable file that the assembler wrote itself, with no linker (see
+# native_check and object_run_check).  Here: what only --exec shows.
+
+# The file replaces what was there and can be run, whatever the mode of
+# the old file; the same input gives the same bytes.  On macOS the
+# signature must be valid.
+TOTAL=$((TOTAL + 1))
+printf '.global @n: i64 = 40\n.func @main\n    param argc: i64\n    push_global @n\n    push_local argc\n    i64.add\n    ret\n.endfunc\n' \
+    > "$TMPDIR/exec_file.dfasm"
+echo "not a program" > "$TMPDIR/exec_file.x"
+chmod 644 "$TMPDIR/exec_file.x"
+exec_ok=1
+"$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/exec_file.x" --exec > "$TMPDIR/exec_file.log" 2>&1 || exec_ok=0
+[ -x "$TMPDIR/exec_file.x" ] || exec_ok=0
+"$TMPDIR/exec_file.x" one > /dev/null 2>&1
+exec_rc=$?
+"$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/exec_file2.x" --exec >> "$TMPDIR/exec_file.log" 2>&1 || exec_ok=0
+cmp -s "$TMPDIR/exec_file.x" "$TMPDIR/exec_file2.x" || exec_ok=0
+if [ "$(uname -s)" = "Darwin" ] && command -v codesign > /dev/null 2>&1; then
+    codesign --verify --strict "$TMPDIR/exec_file.x" >> "$TMPDIR/exec_file.log" 2>&1 || exec_ok=0
+fi
+if [ $exec_ok -eq 1 ] && [ $exec_rc -eq 42 ]; then
+    echo "PASS: exec_file_is_new_and_runs"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: exec_file_is_new_and_runs - exit status $exec_rc (expected 42)"
+    cat "$TMPDIR/exec_file.log"
+    FAIL=$((FAIL + 1))
+fi
+
+# The three kinds of executable file can be written on every machine.
+TOTAL=$((TOTAL + 1))
+exec_ok=1
+"$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/exec_macos.x" --exec --target=macos --aarch64 > "$TMPDIR/exec_cross.log" 2>&1 || exec_ok=0
+"$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/exec_linux_a64.x" --exec --target=linux --aarch64 >> "$TMPDIR/exec_cross.log" 2>&1 || exec_ok=0
+"$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/exec_linux_x64.x" --exec --target=linux --x86-64 >> "$TMPDIR/exec_cross.log" 2>&1 || exec_ok=0
+exec_magic="$(head -c 4 "$TMPDIR/exec_macos.x" | xxd -p) $(head -c 4 "$TMPDIR/exec_linux_a64.x" | xxd -p) $(head -c 4 "$TMPDIR/exec_linux_x64.x" | xxd -p)"
+exec_machine="$(dd if="$TMPDIR/exec_linux_a64.x" bs=1 skip=18 count=2 2> /dev/null | xxd -p) $(dd if="$TMPDIR/exec_linux_x64.x" bs=1 skip=18 count=2 2> /dev/null | xxd -p)"
+if [ $exec_ok -eq 1 ] && [ "$exec_magic" = "cffaedfe 7f454c46 7f454c46" ] && [ "$exec_machine" = "b700 3e00" ]; then
+    echo "PASS: exec_for_other_systems"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: exec_for_other_systems - got '$exec_magic' and '$exec_machine'"
+    cat "$TMPDIR/exec_cross.log"
+    FAIL=$((FAIL + 1))
+fi
+
+# An executable file is one whole program: every function it calls must
+# be in the file, and it needs a main.
+dfvm_asm_error_test "exec_err_unknown_function" \
+    '.func @main
+    push_i64 1
+    call @helper 1
+    ret
+.endfunc' \
+    ":3: error: unknown function" \
+    --exec
+
+dfvm_asm_error_test "exec_err_no_main" \
+    '.func @f
+    push_i64 1
+    ret
+.endfunc' \
+    "error: no function named main" \
+    --exec
+
+dfvm_asm_error_test "exec_err_main_parameters" \
+    '.func @main
+    param a: i64
+    param b: i64
+    param c: i64
+    push_i64 1
+    ret
+.endfunc' \
+    ": error: main takes at most 2 parameters (argc and argv) in an executable file" \
+    --exec
+
+fi
+
 echo ""
 echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed ($KNOWN_FAIL known failures)"
@@ -2981,6 +3111,9 @@ if [ "${DFVM_NATIVE:-1}" != "0" ]; then
     echo "  cannot hold yet)"
     if [ "${DFVM_RUN:-1}" != "0" ]; then
         echo "  Run from memory too (--run): $MEMORY_RUN programs"
+    fi
+    if [ "${DFVM_EXEC:-1}" != "0" ]; then
+        echo "  As executable files too (--exec): $EXEC_RUN programs"
     fi
 fi
 echo "============================================"

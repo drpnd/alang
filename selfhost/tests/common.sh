@@ -75,7 +75,9 @@ use_dfvm_as() {
 # Apple's ld, which exercises the object writer.  Set ALANG_LINK=dfvm for
 # the path through the DFVM: the compiler writes DFVM assembly
 # (--emit-dfvm-asm), the DFVM assembler $DFVM_AS turns it into an object
-# file, and the system linker makes the executable.
+# file, and the system linker makes the executable.  With DFVM_LINK=exec
+# as well, the assembler writes the executable itself (--exec) and no
+# linker runs.
 build_exe() {
     local src="$1" exe="$2" log="$3"
     rm -f "$exe"
@@ -87,8 +89,13 @@ build_exe() {
         rm -f "$exe.dfasm" "$exe.o"
         "$COMPILER" "$src" "$exe.dfasm" --emit-dfvm-asm $target > "$log" 2>&1 || return 1
         [ -s "$exe.dfasm" ] || return 1
-        "$DFVM_AS" "$exe.dfasm" "$exe.o" --object >> "$log" 2>&1 || return 1
-        link_object "$exe" "$exe.o" >> "$log" 2>&1 || return 2
+        if [ "${DFVM_LINK:-}" = "exec" ]; then
+            "$DFVM_AS" "$exe.dfasm" "$exe" --exec >> "$log" 2>&1 || return 1
+            [ -x "$exe" ] || return 1
+        else
+            "$DFVM_AS" "$exe.dfasm" "$exe.o" --object >> "$log" 2>&1 || return 1
+            link_object "$exe" "$exe.o" >> "$log" 2>&1 || return 2
+        fi
     elif [ "${ALANG_LINK:-}" = "ld" ]; then
         "$COMPILER" "$src" "$exe.o" --aarch64 --mach-o > "$log" 2>&1 || return 1
         [ -f "$exe.o" ] || return 1

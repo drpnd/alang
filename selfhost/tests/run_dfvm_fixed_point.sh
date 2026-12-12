@@ -12,6 +12,7 @@
 #       parser.dfasm, dfvm_as.dfasm   compiler --emit-dfvm-asm
 #       parser.o, dfvm_as.o           assembler --object
 #       parser, dfvm_as               system linker
+#       parser.x, dfvm_as.x           assembler --exec (no linker)
 #
 # Generation 1 is written by programs whose code came from the direct code
 # generator, generation 2 by programs whose code came through DFVM.  The
@@ -24,6 +25,11 @@
 #   3. the assembler runs the compiler's DFVM assembly from memory
 #      (dfvm-as parser.dfasm --run ...), with no object file and no linker,
 #      and the compiler run that way writes the same bytes as D as well.
+#   4. the assembler writes the compiler and itself as executable files
+#      (dfvm-as --exec), with no linker.  Those files are byte-identical in
+#      the two generations, the compiler from such a file writes the same
+#      bytes as D, and the assembler from such a file writes the same
+#      object file as before.
 # The script also prints the sizes and the self-compile times of the
 # compilers.
 #
@@ -120,6 +126,8 @@ generation() {
             || fail "generation $1: the assembler rejected $prog.dfasm" "$dir/$prog.as.log"
         link "$dir/$prog" "$dir/$prog.o" > "$dir/$prog.ld.log" 2>&1 \
             || fail "generation $1: the linker rejected $prog.o" "$dir/$prog.ld.log"
+        "$assembler" "$dir/$prog.dfasm" "$dir/$prog.x" --exec > "$dir/$prog.exec.log" 2>&1 \
+            || fail "generation $1: the assembler wrote no executable file for $prog.dfasm" "$dir/$prog.exec.log"
     done
 }
 
@@ -169,7 +177,43 @@ else
     fi
     STATUS=1
 fi
+# The executable files that the assembler writes itself, with no linker.
+rm -f "$WORK/D5" "$WORK/g1/parser.x.o"
+EXEC_OK=1
+for f in parser.x dfvm_as.x; do
+    if ! cmp -s "$WORK/g1/$f" "$WORK/g2/$f"; then
+        echo "FAIL: $f differs between generation 1 and generation 2"
+        EXEC_OK=0
+    fi
+done
+"$WORK/g1/parser.x" "$ROOT/selfhost/parser.al" "$WORK/D5" --exec $TARGET_FLAGS > "$WORK/D5.log" 2>&1
+T_EXEC=$(seconds "$WORK/g1/parser.x" "$ROOT/selfhost/parser.al" "$WORK/D5" --exec $TARGET_FLAGS)
+if ! [ -f "$WORK/D5" ] || ! cmp -s "$WORK/D" "$WORK/D5"; then
+    echo "FAIL: the compiler from an executable file of the assembler does not reproduce the direct compiler"
+    EXEC_OK=0
+fi
+"$WORK/g1/dfvm_as.x" "$WORK/g1/parser.dfasm" "$WORK/g1/parser.x.o" --object > "$WORK/g1/parser.x.as.log" 2>&1
+if ! cmp -s "$WORK/g1/parser.o" "$WORK/g1/parser.x.o"; then
+    echo "FAIL: the assembler from an executable file of the assembler writes another parser.o"
+    EXEC_OK=0
+fi
+if [ "$HOST" = "Darwin/arm64" ] && command -v codesign > /dev/null 2>&1; then
+    for f in parser.x dfvm_as.x; do
+        if ! codesign --verify --strict "$WORK/g1/$f" > "$WORK/g1/$f.codesign.log" 2>&1; then
+            echo "FAIL: codesign does not accept $f"
+            EXEC_OK=0
+        fi
+    done
+fi
+if [ $EXEC_OK -eq 1 ]; then
+    echo "PASS: executable files written by the assembler (--exec, no linker) are identical in both generations and work like the linked ones"
+    echo "  parser.x   $(size_of "$WORK/g1/parser.x") bytes  sha256 $(sha "$WORK/g1/parser.x")"
+    echo "  dfvm_as.x  $(size_of "$WORK/g1/dfvm_as.x") bytes  sha256 $(sha "$WORK/g1/dfvm_as.x")"
+else
+    STATUS=1
+fi
 echo "  compiler, direct code:      $(size_of "$WORK/D") bytes, compiles itself in ${T_DIRECT}s"
+echo "  compiler, --exec of dfvm-as: $(size_of "$WORK/g1/parser.x") bytes, compiles itself in ${T_EXEC}s"
 echo "  compiler, through DFVM:     $(size_of "$WORK/g1/parser") bytes, compiles itself in ${T_DFVM}s"
 echo "  compiler, run from memory:  no file, translated and run in ${T_MEMORY}s"
 exit $STATUS
