@@ -52,22 +52,28 @@ the fixed point:
 ```bash
 cd ~/projects/alang
 
-# L1: bootstrap compiles parser.al
+# L1: bootstrap compiles parser.al. This is the only step that needs the
+# C toolchain and the system linker.
 ./bootstrap/minica_test_build selfhost/parser.al /tmp/L1.o --aarch64 --mach-o
 ld -arch arm64 -platform_version macos 14.0 14.0 -o /tmp/L1 /tmp/L1.o \
    -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -e _main
 
-# L2: L1 compiles parser.al
-/tmp/L1 selfhost/parser.al /tmp/L2.o
-ld -arch arm64 -platform_version macos 14.0 14.0 -o /tmp/L2 /tmp/L2.o \
-   -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -e _main
+# L2: L1 compiles parser.al straight to a signed executable (no linker)
+/tmp/L1 selfhost/parser.al /tmp/L2 --exec
 
 # L3: L2 compiles parser.al
-/tmp/L2 selfhost/parser.al /tmp/L3.o
+/tmp/L2 selfhost/parser.al /tmp/L3 --exec
 
 # Verify fixed point
-cmp /tmp/L2.o /tmp/L3.o && echo "✅ Fixed point verified"
+cmp /tmp/L2 /tmp/L3 && echo "✅ Fixed point verified"
 ```
+
+`selfhost/tests/run_fixed_point.sh` runs these steps (through L4) for you.
+
+With `--exec` the self-hosted compiler writes the complete executable
+itself: Mach-O with an ad-hoc code signature on macOS, static ELF on
+Linux. Nothing but the compiler is needed after L1. Without `--exec` it
+still writes a relocatable object for a system linker.
 
 ## How to Contribute
 

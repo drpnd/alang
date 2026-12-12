@@ -62,6 +62,24 @@ cd bootstrap && make
 ./program
 ```
 
+### Compile with the Self-Hosting Compiler
+
+Once the bootstrap has built the self-hosting compiler (see
+[Self-Hosting](#self-hosting)), no other tool is needed: `--exec` makes it
+write a complete executable, with no linker, SDK or C library.
+
+```bash
+# macOS (arm64): signed Mach-O executable
+/tmp/L1 examples/simple1.al program --exec
+./program
+
+# Linux: static ELF executable
+/tmp/L1 examples/simple1.al program --target=linux --x86-64 --exec
+
+# Cross-compile for macOS with a compiler that runs on Linux
+/tmp/L2 examples/simple1.al program --target=macos --exec
+```
+
 ### Run the Test Suite
 
 ```bash
@@ -131,11 +149,18 @@ compiles itself. The **fixed point** is verified when the compiler compiling
 itself twice produces byte-identical output:
 
 ```bash
-# L1 = bootstrap compiles parser.al
-# L2 = L1 compiles parser.al
-# L3 = L2 compiles parser.al
-# Fixed point: L2.o == L3.o (byte-identical)
+# L1 = bootstrap compiles parser.al   (C toolchain and linker: this step only)
+# L2 = L1 compiles parser.al --exec   (the compiler writes the executable itself)
+# L3 = L2 compiles parser.al --exec
+# Fixed point: L2 == L3 (byte-identical executables)
+./selfhost/tests/run_fixed_point.sh
 ```
+
+After the bootstrap step the self-hosting compiler depends on nothing but
+itself. It emits machine code, the executable file format (Mach-O or ELF)
+and, on macOS, the ad-hoc code signature that the system requires,
+including its own SHA-256. macOS itself still loads `dyld` and `libSystem`
+into every process, but compiled programs call nothing in them.
 
 ## Documentation
 

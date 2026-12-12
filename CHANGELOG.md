@@ -15,6 +15,9 @@ All notable changes to alang are documented here. The format is based on
 - Standard library: 16 utility functions (string, math, array, I/O)
 - Runtime helpers: non-variadic wrappers for string builtins
 - Community files: README, CONTRIBUTING, LICENSE, CHANGELOG
+- Self-hosting compiler: `--exec` on macOS writes a signed arm64 Mach-O executable directly (no `ld`, SDK or C library); SHA-256 and the ad-hoc code signature are implemented in alang
+- Self-hosting compiler: `--target=macos` for cross-compiling from a Linux-hosted compiler
+- `selfhost/tests/run_fixed_point.sh`: linker-free self-hosting fixed point check
 
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)
@@ -24,6 +27,9 @@ All notable changes to alang are documented here. The format is based on
 - Enhanced constant folding to handle immediate operands
 - Enhanced constant branch elimination for immediate conditions
 - Updated test scripts to link runtime_lib.o
+- Self-hosting compiler: `--exec` output is created as a new file with mode 0755 (no `chmod` needed)
+- Self-hosting compiler: the bootstrap-built compiler object no longer references libc `printf`
+- Self-host test scripts build test programs with `--exec` instead of `ld` (`ALANG_LINK=ld` selects the old path) and rebuild a stale L1
 
 ## [0.1.0] - 2026-09
 
