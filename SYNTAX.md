@@ -175,14 +175,8 @@
     shift_expr =
             a_expr ( ( "<<" | ">>" ) a_expr )*
 
-    comparison =
-            shift_expr ( ("<" | ">" | "<=" | ">=") shift_expr )*
-
-    comparison_eq =
-            comparison ( ("==" | "!=") comparison )*
-
     and_expr =
-            comparison_eq ( "&" comparison_eq )*
+            shift_expr ( "&" shift_expr )*
 
     xor_expr =
             and_expr ( "^" and_expr )*
@@ -190,8 +184,14 @@
     or_expr =
             xor_expr ( "|" xor_expr )*
 
+    comparison =
+            or_expr ( ("<" | ">" | "<=" | ">=") or_expr )*
+
+    comparison_eq =
+            comparison ( ("==" | "!=") comparison )*
+
     and_test =
-            or_expr ( "&&" or_expr )*
+            comparison_eq ( "&&" comparison_eq )*
 
     or_test =
             and_test ( "||" and_test )*
@@ -469,11 +469,11 @@ Heap allocation uses `Box<T>` (owned, future implementation).
 1. `*`, `/`, `%`
 1. `+` `-`
 1. `<<` `>>`
-1. `<` `<=` `>` `>=`
-1. `==` `!=`
 1. `&`
 1. `^`
 1. `|`
+1. `<` `<=` `>` `>=`
+1. `==` `!=`
 1. `&&`
 1. `||`
 1. range (`..` `..=` `!..` `!..=`; non-associative)
@@ -481,5 +481,8 @@ Heap allocation uses `Box<T>` (owned, future implementation).
 1. `return` / `yield` / keyword constructs
 1. `let` / `mut`
 1. `,`
+
+The bitwise operators `&`, `^` and `|` bind tighter than the comparisons,
+as in Rust and unlike C: `a & 6 == 2` means `(a & 6) == 2`.
 
 ## Grammar (EBNF)

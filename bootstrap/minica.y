@@ -162,11 +162,11 @@ void yyerror(YYLTYPE *yylloc, yyscan_t scanner, const char *str);
 %left TOK_MUL TOK_DIV TOK_MOD
 %left TOK_ADD TOK_SUB
 %left TOK_BIT_LSHIFT TOK_BIT_RSHIFT
-%left TOK_LT TOK_GT TOK_LEQ TOK_GEQ
-%left TOK_EQ_EQ TOK_NEQ
 %left TOK_BIT_AND
 %left TOK_BIT_XOR
 %left TOK_BIT_OR
+%left TOK_LT TOK_GT TOK_LEQ TOK_GEQ
+%left TOK_EQ_EQ TOK_NEQ
 %left TOK_LAND
 %left TOK_LOR
 %nonassoc RANGE
@@ -993,10 +993,50 @@ or_test:        or_test TOK_LOR or_test
                     $$ = $1;
                 }
                 ;
+/*
+ * Binary operators, loosest first: || && (== !=) (< <= > >=) | ^ & (<< >>)
+ * (+ -) (* / %).  The bitwise operators bind tighter than the comparisons,
+ * as in Rust and unlike C: a & 6 == 2 is (a & 6) == 2.  SYNTAX.md and
+ * selfhost/parser.al use the same order.
+ */
 and_test:       and_test TOK_LAND and_test
                 {
                     $$ = expr_op_new_infix(scanner, $1, $3, OP_LAND);
                     ERROR_ON_NULL($$, "Parse error: &&");
+                }
+        |       comparison_eq
+                {
+                    $$ = $1;
+                }
+                ;
+comparison_eq:  comparison_eq TOK_EQ_EQ comparison_eq
+                {
+                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_EQ);
+                }
+        |       comparison_eq TOK_NEQ comparison_eq
+                {
+                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_NEQ);
+                }
+        |       comparison
+                {
+                    $$ = $1;
+                }
+                ;
+comparison:     comparison TOK_LT comparison
+                {
+                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_LT);
+                }
+        |       comparison TOK_GT comparison
+                {
+                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_GT);
+                }
+        |       comparison TOK_LEQ comparison
+                {
+                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_LEQ);
+                }
+        |       comparison TOK_GEQ comparison
+                {
+                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_GEQ);
                 }
         |       or_expr
                 {
@@ -1028,46 +1068,12 @@ and_expr:       and_expr TOK_BIT_AND and_expr
                     $$ = expr_op_new_infix(scanner, $1, $3, OP_AND);
                     ERROR_ON_NULL($$, "Parse error: &");
                 }
-        |       comparison_eq
-                {
-                    $$ = $1;
-                }
-                ;
-
-comparison_eq:  comparison_eq TOK_EQ_EQ comparison_eq
-                {
-                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_EQ);
-                }
-        |       comparison_eq TOK_NEQ comparison_eq
-                {
-                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_NEQ);
-                }
-        |       comparison
-                {
-                    $$ = $1;
-                }
-                ;
-comparison:     comparison TOK_LT comparison
-                {
-                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_LT);
-                }
-        |       comparison TOK_GT comparison
-                {
-                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_GT);
-                }
-        |       comparison TOK_LEQ comparison
-                {
-                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_LEQ);
-                }
-        |       comparison TOK_GEQ comparison
-                {
-                    $$ = expr_op_new_infix(scanner, $1, $3, OP_CMP_GEQ);
-                }
         |       shift_expr
                 {
                     $$ = $1;
                 }
                 ;
+
 shift_expr:     shift_expr TOK_BIT_LSHIFT shift_expr
                 {
                     $$ = expr_op_new_infix(scanner, $1, $3, OP_LSHIFT);
