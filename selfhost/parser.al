@@ -11043,6 +11043,644 @@ fn write_elf(path: i64, code_size: i64) (r: i64)
     }
 }
 
+// === SHA-256 ===
+// Used for the ad-hoc code signature and the LC_UUID of Mach-O executables.
+// Every word is kept in the low 32 bits of an i64 and masked after each
+// addition, so the result does not depend on how the host shifts or
+// overflows 64-bit values.
+let g_sha_k: i64 = 0
+let g_sha_w: i64 = 0
+let g_sha_h: i64 = 0
+let g_sha_tail: i64 = 0
+
+fn sha_k_set(i: i64, a: i64, b: i64, c: i64, d: i64) (r: i64)
+{
+    __mem_store(g_sha_k + i * 8, a)
+    __mem_store(g_sha_k + i * 8 + 8, b)
+    __mem_store(g_sha_k + i * 8 + 16, c)
+    __mem_store(g_sha_k + i * 8 + 24, d)
+    mut r = 0
+}
+
+// Allocate the work buffers and fill in the 64 round constants (once).
+fn sha_setup() (r: i64)
+{
+    if g_sha_k == 0 {
+        mut g_sha_k = malloc(512)
+        mut g_sha_w = malloc(512)
+        mut g_sha_h = malloc(64)
+        mut g_sha_tail = malloc(128)
+        mut r = sha_k_set(0, 0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5)
+        mut r = sha_k_set(4, 0x3956C25B, 0x59F111F1, 0x923F82A4, 0xAB1C5ED5)
+        mut r = sha_k_set(8, 0xD807AA98, 0x12835B01, 0x243185BE, 0x550C7DC3)
+        mut r = sha_k_set(12, 0x72BE5D74, 0x80DEB1FE, 0x9BDC06A7, 0xC19BF174)
+        mut r = sha_k_set(16, 0xE49B69C1, 0xEFBE4786, 0x0FC19DC6, 0x240CA1CC)
+        mut r = sha_k_set(20, 0x2DE92C6F, 0x4A7484AA, 0x5CB0A9DC, 0x76F988DA)
+        mut r = sha_k_set(24, 0x983E5152, 0xA831C66D, 0xB00327C8, 0xBF597FC7)
+        mut r = sha_k_set(28, 0xC6E00BF3, 0xD5A79147, 0x06CA6351, 0x14292967)
+        mut r = sha_k_set(32, 0x27B70A85, 0x2E1B2138, 0x4D2C6DFC, 0x53380D13)
+        mut r = sha_k_set(36, 0x650A7354, 0x766A0ABB, 0x81C2C92E, 0x92722C85)
+        mut r = sha_k_set(40, 0xA2BFE8A1, 0xA81A664B, 0xC24B8B70, 0xC76C51A3)
+        mut r = sha_k_set(44, 0xD192E819, 0xD6990624, 0xF40E3585, 0x106AA070)
+        mut r = sha_k_set(48, 0x19A4C116, 0x1E376C08, 0x2748774C, 0x34B0BCB5)
+        mut r = sha_k_set(52, 0x391C0CB3, 0x4ED8AA4A, 0x5B9CCA4F, 0x682E6FF3)
+        mut r = sha_k_set(56, 0x748F82EE, 0x78A5636F, 0x84C87814, 0x8CC70208)
+        mut r = sha_k_set(60, 0x90BEFFFA, 0xA4506CEB, 0xBEF9A3F7, 0xC67178F2)
+    }
+    mut r = 0
+}
+
+// Rotate the 32-bit value x right by n bits (0 < n < 32).
+fn sha_rotr(x: i64, n: i64) (r: i64)
+{
+    mut r = ((x >> n) | (x << (32 - n))) & 4294967295
+}
+
+// Message schedule: W[0..15] are the big-endian words of the 64-byte
+// block at p, W[16..63] are derived from them.
+fn sha_schedule(p: i64) (r: i64)
+{
+    let i: i64 = 0
+    let w: i64 = 0
+    let x: i64 = 0
+    let s0: i64 = 0
+    let s1: i64 = 0
+    mut i = 0
+    while i < 16 {
+        mut w = __byte_load(p, i * 4) << 24
+        mut w = w | (__byte_load(p, i * 4 + 1) << 16)
+        mut w = w | (__byte_load(p, i * 4 + 2) << 8)
+        mut w = w | __byte_load(p, i * 4 + 3)
+        __mem_store(g_sha_w + i * 8, w)
+        mut i = i + 1
+    }
+    while i < 64 {
+        mut x = __mem_load(g_sha_w + (i - 15) * 8)
+        mut s0 = sha_rotr(x, 7) ^ sha_rotr(x, 18) ^ (x >> 3)
+        mut x = __mem_load(g_sha_w + (i - 2) * 8)
+        mut s1 = sha_rotr(x, 17) ^ sha_rotr(x, 19) ^ (x >> 10)
+        mut w = __mem_load(g_sha_w + (i - 16) * 8) + s0
+        mut w = w + __mem_load(g_sha_w + (i - 7) * 8) + s1
+        __mem_store(g_sha_w + i * 8, w & 4294967295)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Add v into state word i (mod 2^32).
+fn sha_h_add(i: i64, v: i64) (r: i64)
+{
+    __mem_store(g_sha_h + i * 8, (__mem_load(g_sha_h + i * 8) + v) & 4294967295)
+    mut r = 0
+}
+
+// Compress one 64-byte block at p into the state g_sha_h.
+fn sha_block(p: i64) (r: i64)
+{
+    let i: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let c: i64 = 0
+    let d: i64 = 0
+    let e: i64 = 0
+    let f: i64 = 0
+    let g: i64 = 0
+    let h: i64 = 0
+    let t1: i64 = 0
+    let t2: i64 = 0
+    mut r = sha_schedule(p)
+    mut a = __mem_load(g_sha_h)
+    mut b = __mem_load(g_sha_h + 8)
+    mut c = __mem_load(g_sha_h + 16)
+    mut d = __mem_load(g_sha_h + 24)
+    mut e = __mem_load(g_sha_h + 32)
+    mut f = __mem_load(g_sha_h + 40)
+    mut g = __mem_load(g_sha_h + 48)
+    mut h = __mem_load(g_sha_h + 56)
+    mut i = 0
+    while i < 64 {
+        mut t1 = sha_rotr(e, 6) ^ sha_rotr(e, 11) ^ sha_rotr(e, 25)
+        mut t1 = t1 + ((e & f) ^ ((e ^ 4294967295) & g))
+        mut t1 = t1 + h + __mem_load(g_sha_k + i * 8) + __mem_load(g_sha_w + i * 8)
+        mut t1 = t1 & 4294967295
+        mut t2 = sha_rotr(a, 2) ^ sha_rotr(a, 13) ^ sha_rotr(a, 22)
+        mut t2 = t2 + ((a & b) ^ (a & c) ^ (b & c))
+        mut h = g
+        mut g = f
+        mut f = e
+        mut e = (d + t1) & 4294967295
+        mut d = c
+        mut c = b
+        mut b = a
+        mut a = (t1 + t2) & 4294967295
+        mut i = i + 1
+    }
+    mut r = sha_h_add(0, a)
+    mut r = sha_h_add(1, b)
+    mut r = sha_h_add(2, c)
+    mut r = sha_h_add(3, d)
+    mut r = sha_h_add(4, e)
+    mut r = sha_h_add(5, f)
+    mut r = sha_h_add(6, g)
+    mut r = sha_h_add(7, h)
+    mut r = 0
+}
+
+// Write the SHA-256 digest (32 bytes) of data[0..len) to out.
+fn sha256(data: i64, len: i64, out: i64) (r: i64)
+{
+    let off: i64 = 0
+    let rem: i64 = 0
+    let tail_len: i64 = 0
+    let bits: i64 = 0
+    let i: i64 = 0
+    let w: i64 = 0
+    mut r = sha_setup()
+    __mem_store(g_sha_h, 0x6A09E667)
+    __mem_store(g_sha_h + 8, 0xBB67AE85)
+    __mem_store(g_sha_h + 16, 0x3C6EF372)
+    __mem_store(g_sha_h + 24, 0xA54FF53A)
+    __mem_store(g_sha_h + 32, 0x510E527F)
+    __mem_store(g_sha_h + 40, 0x9B05688C)
+    __mem_store(g_sha_h + 48, 0x1F83D9AB)
+    __mem_store(g_sha_h + 56, 0x5BE0CD19)
+    mut off = 0
+    while off + 64 <= len {
+        mut r = sha_block(data + off)
+        mut off = off + 64
+    }
+    // Padding: the rest of the data, one 0x80 byte, zeros, and the bit
+    // length as a 64-bit big-endian number, in one or two blocks.
+    mut rem = len - off
+    mut i = 0
+    while i < 128 {
+        __byte_store(g_sha_tail, i, 0)
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < rem {
+        __byte_store(g_sha_tail, i, __byte_load(data, off + i))
+        mut i = i + 1
+    }
+    __byte_store(g_sha_tail, rem, 128)
+    mut tail_len = 64
+    if rem >= 56 {
+        mut tail_len = 128
+    }
+    mut bits = len * 8
+    mut i = 0
+    while i < 8 {
+        __byte_store(g_sha_tail, tail_len - 1 - i, (bits >> (i * 8)) & 255)
+        mut i = i + 1
+    }
+    mut r = sha_block(g_sha_tail)
+    if tail_len == 128 {
+        mut r = sha_block(g_sha_tail + 64)
+    }
+    mut i = 0
+    while i < 8 {
+        mut w = __mem_load(g_sha_h + i * 8)
+        __byte_store(out, i * 4, (w >> 24) & 255)
+        __byte_store(out, i * 4 + 1, (w >> 16) & 255)
+        __byte_store(out, i * 4 + 2, (w >> 8) & 255)
+        __byte_store(out, i * 4 + 3, w & 255)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// === Mach-O executable writer (--exec on macOS) ===
+//
+// Writes a complete arm64 macOS executable, so no linker, SDK or C library
+// is needed to get from alang source to a program that runs:
+//
+//   file offset 0       mach_header_64 and 12 load commands (656 bytes)
+//   file offset 1024    machine code, followed by the string constants
+//   next 16 KiB bound   __LINKEDIT: symbol table (__mh_execute_header and
+//                       _main), string table, ad-hoc code signature
+//
+// macOS only starts arm64 programs that are dynamic (LC_LOAD_DYLINKER),
+// position independent, list libSystem as a dependency (dyld refuses a
+// main executable without it), carry an LC_UUID and are code signed.  All
+// of that is emitted here even though the program imports no symbol: its
+// I/O is raw syscalls, exactly as in the object file path.
+//
+// The signature is the "ad-hoc, linker-signed" kind that ld and
+// `codesign -s -` produce: a SuperBlob holding one CodeDirectory, which
+// holds a SHA-256 hash for every 4096-byte page of the file up to the
+// signature itself.  Multi-byte fields of the signature are big-endian.
+//
+// The output is a pure function of the source: the signing identifier is
+// the fixed string "a.out" (what ld uses for its default output name) and
+// the UUID is derived from a hash of the file, so two compilers that
+// generate the same code write byte-identical executables.
+let g_img: i64 = 0
+let g_img_pos: i64 = 0
+let g_mx_body_size: i64 = 0
+let g_mx_text_size: i64 = 0
+let g_mx_sig_off: i64 = 0
+let g_mx_sig_size: i64 = 0
+let g_mx_nhash: i64 = 0
+let g_mx_uuid_pos: i64 = 0
+
+// Append one byte to the output image.
+fn img8(v: i64) (r: i64)
+{
+    __byte_store(g_img, g_img_pos, v & 255)
+    mut g_img_pos = g_img_pos + 1
+    mut r = 0
+}
+
+// Append a 32-bit little-endian value.
+fn img32(v: i64) (r: i64)
+{
+    mut r = img8(v)
+    mut r = img8(v >> 8)
+    mut r = img8(v >> 16)
+    mut r = img8(v >> 24)
+}
+
+// Append a 64-bit little-endian value.
+fn img64(v: i64) (r: i64)
+{
+    mut r = img32(v)
+    mut r = img32(v >> 32)
+}
+
+// Append a 32-bit big-endian value (code signature fields).
+fn img32be(v: i64) (r: i64)
+{
+    mut r = img8(v >> 24)
+    mut r = img8(v >> 16)
+    mut r = img8(v >> 8)
+    mut r = img8(v)
+}
+
+// Append the string s into a field of n bytes.  The image starts out
+// zero-filled, so the padding is just skipped.
+fn img_name(s: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    let end: i64 = 0
+    mut end = g_img_pos + n
+    mut i = 0
+    while __byte_load(s, i) != 0 {
+        mut r = img8(__byte_load(s, i))
+        mut i = i + 1
+    }
+    mut g_img_pos = end
+    mut r = 0
+}
+
+// Append n bytes copied from src.
+fn img_copy(src: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = 0
+    while i < n {
+        __byte_store(g_img, g_img_pos + i, __byte_load(src, i))
+        mut i = i + 1
+    }
+    mut g_img_pos = g_img_pos + n
+    mut r = 0
+}
+
+// Append every string constant with its terminating zero byte, in the
+// order str_str_off() assumes.
+fn img_str_data() (r: i64)
+{
+    let i: i64 = 0
+    let s: i64 = 0
+    let j: i64 = 0
+    mut i = 0
+    while i < g_str_const_count {
+        mut s = __mem_load(g_str_const + i * 8)
+        mut j = 0
+        while __byte_load(s, j) != 0 {
+            mut r = img8(__byte_load(s, j))
+            mut j = j + 1
+        }
+        mut r = img8(0)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Work out where everything goes.  code_size is the size of g_code.
+fn mx_layout(code_size: i64) (r: i64)
+{
+    mut g_mx_body_size = code_size + count_str_data()
+    // __TEXT covers the headers, the code and the strings, rounded up to
+    // the 16 KiB page size of arm64 macOS.
+    mut g_mx_text_size = ((1024 + g_mx_body_size + 16383) / 16384) * 16384
+    // __LINKEDIT starts with two 16-byte symbols and a 32-byte string
+    // table; the signature follows and covers everything before it.
+    mut g_mx_sig_off = g_mx_text_size + 64
+    mut g_mx_nhash = (g_mx_sig_off + 4095) / 4096
+    // SuperBlob header (12) + one index entry (8) + CodeDirectory (88)
+    // + identifier "a.out" with its zero (6) + the page hashes.
+    mut g_mx_sig_size = 114 + g_mx_nhash * 32
+    mut r = 0
+}
+
+// LC_SEGMENT_64 (72 bytes).  Only __TEXT (prot 5 = read + execute) has a
+// section header following it.
+fn mx_segment(name: i64, vmaddr: i64, vmsize: i64, fileoff: i64, filesize: i64, prot: i64) (r: i64)
+{
+    let nsects: i64 = 0
+    mut nsects = 0
+    if prot == 5 {
+        mut nsects = 1
+    }
+    mut r = img32(0x19)
+    mut r = img32(72 + nsects * 80)
+    mut r = img_name(name, 16)
+    mut r = img64(vmaddr)
+    mut r = img64(vmsize)
+    mut r = img64(fileoff)
+    mut r = img64(filesize)
+    mut r = img32(prot)
+    mut r = img32(prot)
+    mut r = img32(nsects)
+    mut r = img32(0)
+}
+
+// mach_header_64 and the three segments.  base is the load address of
+// __TEXT (4 GiB, right above __PAGEZERO).
+fn mx_header_segments(base: i64) (r: i64)
+{
+    let le_size: i64 = 0
+    // magic, CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, MH_EXECUTE
+    mut r = img32(0xFEEDFACF)
+    mut r = img32(0x0100000C)
+    mut r = img32(0)
+    mut r = img32(2)
+    // 12 load commands, 624 bytes
+    mut r = img32(12)
+    mut r = img32(624)
+    // MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE
+    mut r = img32(0x00200085)
+    mut r = img32(0)
+    mut r = mx_segment("__PAGEZERO", 0, base, 0, 0, 0)
+    mut r = mx_segment("__TEXT", base, g_mx_text_size, 0, g_mx_text_size, 5)
+    // section_64 __TEXT,__text: addr, size, offset, align 2^2, no
+    // relocations, S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
+    mut r = img_name("__text", 16)
+    mut r = img_name("__TEXT", 16)
+    mut r = img64(base + 1024)
+    mut r = img64(g_mx_body_size)
+    mut r = img32(1024)
+    mut r = img32(2)
+    mut r = img32(0)
+    mut r = img32(0)
+    mut r = img32(0x80000400)
+    mut r = img32(0)
+    mut r = img32(0)
+    mut r = img32(0)
+    mut le_size = g_mx_sig_off + g_mx_sig_size - g_mx_text_size
+    mut r = mx_segment("__LINKEDIT", base + g_mx_text_size, ((le_size + 16383) / 16384) * 16384, g_mx_text_size, le_size, 1)
+}
+
+// The load commands that describe __LINKEDIT and tie the program to dyld.
+fn mx_dyld_commands() (r: i64)
+{
+    let i: i64 = 0
+    // LC_DYLD_INFO_ONLY: no rebases, binds or exports
+    mut r = img32(0x80000022)
+    mut r = img32(48)
+    mut i = 0
+    while i < 10 {
+        mut r = img32(0)
+        mut i = i + 1
+    }
+    // LC_SYMTAB: 2 symbols, 32 bytes of strings
+    mut r = img32(2)
+    mut r = img32(24)
+    mut r = img32(g_mx_text_size)
+    mut r = img32(2)
+    mut r = img32(g_mx_text_size + 32)
+    mut r = img32(32)
+    // LC_DYSYMTAB: no local symbols, 2 defined external, none undefined
+    mut r = img32(0xB)
+    mut r = img32(80)
+    mut r = img32(0)
+    mut r = img32(0)
+    mut r = img32(0)
+    mut r = img32(2)
+    mut r = img32(2)
+    mut r = img32(0)
+    mut i = 0
+    while i < 12 {
+        mut r = img32(0)
+        mut i = i + 1
+    }
+    // LC_LOAD_DYLINKER
+    mut r = img32(0xE)
+    mut r = img32(32)
+    mut r = img32(12)
+    mut r = img_name("/usr/lib/dyld", 20)
+}
+
+// LC_UUID, LC_BUILD_VERSION, LC_MAIN, LC_LOAD_DYLIB, LC_CODE_SIGNATURE.
+fn mx_main_commands(main_off: i64) (r: i64)
+{
+    // LC_UUID: the 16 bytes are filled in by mx_uuid()
+    mut r = img32(0x1B)
+    mut r = img32(24)
+    mut g_mx_uuid_pos = g_img_pos
+    mut g_img_pos = g_img_pos + 16
+    // LC_BUILD_VERSION: platform macOS, minos 11.0, sdk 11.0, no tools
+    mut r = img32(0x32)
+    mut r = img32(24)
+    mut r = img32(1)
+    mut r = img32(0x000B0000)
+    mut r = img32(0x000B0000)
+    mut r = img32(0)
+    // LC_MAIN: file offset of main, default stack size
+    mut r = img32(0x80000028)
+    mut r = img32(24)
+    mut r = img64(1024 + main_off)
+    mut r = img64(0)
+    // LC_LOAD_DYLIB libSystem: name offset, timestamp, current and
+    // compatibility version 1.0.0
+    mut r = img32(0xC)
+    mut r = img32(56)
+    mut r = img32(24)
+    mut r = img32(2)
+    mut r = img32(0x00010000)
+    mut r = img32(0x00010000)
+    mut r = img_name("/usr/lib/libSystem.B.dylib", 32)
+    // LC_CODE_SIGNATURE
+    mut r = img32(0x1D)
+    mut r = img32(16)
+    mut r = img32(g_mx_sig_off)
+    mut r = img32(g_mx_sig_size)
+}
+
+// One nlist_64 entry: defined external symbol in section 1.
+fn mx_symbol(strx: i64, desc: i64, value: i64) (r: i64)
+{
+    mut r = img32(strx)
+    mut r = img8(0x0F)
+    mut r = img8(1)
+    mut r = img8(desc)
+    mut r = img8(0)
+    mut r = img64(value)
+}
+
+// Symbol table and string table at the start of __LINKEDIT.
+fn mx_symtab(base: i64, main_off: i64) (r: i64)
+{
+    mut g_img_pos = g_mx_text_size
+    // __mh_execute_header is REFERENCED_DYNAMICALLY (0x10), as ld marks it
+    mut r = mx_symbol(2, 0x10, base)
+    mut r = mx_symbol(22, 0, base + 1024 + main_off)
+    mut r = img8(32)
+    mut r = img8(0)
+    mut r = img_name("__mh_execute_header", 20)
+    mut r = img_name("_main", 6)
+    mut r = 0
+}
+
+// LC_UUID content: the first 16 bytes of the SHA-256 of everything before
+// the signature (with the UUID field still zero), marked as a version 3,
+// variant 1 UUID.
+fn mx_uuid() (r: i64)
+{
+    let digest: i64 = 0
+    let i: i64 = 0
+    mut digest = malloc(32)
+    mut r = sha256(g_img, g_mx_sig_off, digest)
+    __byte_store(digest, 6, (__byte_load(digest, 6) & 15) | 48)
+    __byte_store(digest, 8, (__byte_load(digest, 8) & 63) | 128)
+    mut i = 0
+    while i < 16 {
+        __byte_store(g_img, g_mx_uuid_pos + i, __byte_load(digest, i))
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Ad-hoc code signature at g_mx_sig_off.
+fn mx_signature() (r: i64)
+{
+    let i: i64 = 0
+    let n: i64 = 0
+    mut g_img_pos = g_mx_sig_off
+    // SuperBlob: CSMAGIC_EMBEDDED_SIGNATURE, length, 1 blob
+    mut r = img32be(0xFADE0CC0)
+    mut r = img32be(g_mx_sig_size)
+    mut r = img32be(1)
+    // index entry: CSSLOT_CODEDIRECTORY at offset 20
+    mut r = img32be(0)
+    mut r = img32be(20)
+    // CodeDirectory: magic, length, version 2.4, CS_ADHOC | CS_LINKER_SIGNED
+    mut r = img32be(0xFADE0C02)
+    mut r = img32be(g_mx_sig_size - 20)
+    mut r = img32be(0x00020400)
+    mut r = img32be(0x00020002)
+    // hashOffset, identOffset, nSpecialSlots, nCodeSlots, codeLimit
+    mut r = img32be(94)
+    mut r = img32be(88)
+    mut r = img32be(0)
+    mut r = img32be(g_mx_nhash)
+    mut r = img32be(g_mx_sig_off)
+    // hashSize 32, hashType SHA-256, platform 0, pageSize 2^12
+    mut r = img8(32)
+    mut r = img8(2)
+    mut r = img8(0)
+    mut r = img8(12)
+    // spare2, scatterOffset, teamOffset, spare3, codeLimit64
+    mut r = img32be(0)
+    mut r = img32be(0)
+    mut r = img32be(0)
+    mut r = img32be(0)
+    mut r = img32be(0)
+    mut r = img32be(0)
+    // execSegBase 0, execSegLimit = size of __TEXT, execSegFlags =
+    // CS_EXECSEG_MAIN_BINARY (64-bit fields)
+    mut r = img32be(0)
+    mut r = img32be(0)
+    mut r = img32be(0)
+    mut r = img32be(g_mx_text_size)
+    mut r = img32be(0)
+    mut r = img32be(1)
+    mut r = img_name("a.out", 6)
+    // one hash per 4096-byte page; the last page stops at the signature
+    mut i = 0
+    while i < g_mx_nhash {
+        mut n = g_mx_sig_off - i * 4096
+        if n > 4096 {
+            mut n = 4096
+        }
+        mut r = sha256(g_img + i * 4096, n, g_img + g_img_pos)
+        mut g_img_pos = g_img_pos + 32
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Create the output file as a new executable (mode 0755) and write the
+// image.  The old file is removed first rather than overwritten: macOS
+// caches the signature of a file it has already run, and a new file also
+// gets the executable mode even where an old one did not have it.
+// A failed open is not tested on its own: macOS returns the error number
+// as a small positive value, which looks like a file descriptor.  A write
+// that does not return the full size catches both a failed open and a
+// failed write on every host.
+fn img_save(path: i64, size: i64) (r: i64)
+{
+    let fp: i64 = 0
+    let n: i64 = 0
+    mut r = remove_output(path)
+    mut fp = fopen_exec(path)
+    mut n = sys_write(fp, g_img, size)
+    if n == size {
+        mut r = fclose(fp)
+        mut r = 0
+    } else {
+        mut r = compile_error("cannot write the output file", path)
+        mut r = 1
+    }
+}
+
+fn write_macho_exec(path: i64, code_size: i64) (r: i64)
+{
+    let base: i64 = 0
+    let main_off: i64 = 0
+    let total: i64 = 0
+    mut main_off = fn_lookup("main")
+    if g_target_isa == 1 {
+        mut r = compile_error("Mach-O executables are only supported for aarch64", 0)
+        mut main_off = 0 - 1
+    }
+    // A program without main is reported by do_codegen before any writer
+    // runs; the test here only keeps this function safe on its own.
+    if main_off < 0 {
+        mut r = 1
+    } else {
+        mut base = 1 << 32
+        mut r = mx_layout(code_size)
+        mut total = g_mx_sig_off + g_mx_sig_size
+        mut g_img = malloc(total + 16384)
+        mut g_img_pos = 0
+        mut r = mx_header_segments(base)
+        mut r = mx_dyld_commands()
+        mut r = mx_main_commands(main_off)
+        mut r = patch_str_adrs(code_size)
+        mut g_img_pos = 1024
+        mut r = img_copy(g_code, code_size)
+        mut r = img_str_data()
+        mut r = mx_symtab(base, main_off)
+        mut r = mx_uuid()
+        mut r = mx_signature()
+        mut r = img_save(path, total)
+        if r == 0 {
+            puts("Mach-O exec written")
+        }
+    }
+}
+
 fn write_macho(path: i64, code_size: i64) (r: i64)
 {
     let fp: i64 = 0
@@ -14092,7 +14730,11 @@ fn do_codegen(argv_ptr: i64) (r: i64)
     // up a broken file.
     if g_compile_errors == 0 {
     if g_exec_elf == 1 {
-        mut r = write_elf_exec(arg2_ptr, g_code_pos)
+        if g_target_os == 0 {
+            mut r = write_macho_exec(arg2_ptr, g_code_pos)
+        } else {
+            mut r = write_elf_exec(arg2_ptr, g_code_pos)
+        }
     } else {
     if g_output_elf == 1 {
         mut r = write_elf(arg2_ptr, g_code_pos)
