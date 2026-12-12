@@ -860,6 +860,12 @@ fn main() (r: i32) { let q = Q { a: 5, b: 6 } let after: i64 = 22 println(q.a) p
     "5622"
 fi
 
+# On x86-64 __malloc left the stack pointer 160 bytes low, so a __malloc
+# inside an expression lost the values the expression had pushed before it.
+compile_and_run "malloc_inside_an_expression" \
+    'fn main() (r: i32) { let s: i64 = 0 mut s = __malloc(24) let a: i64 = 0 mut a = 1000000 + (__malloc(64) & 0) println(a) __mem_store(s + 8, __malloc(64) & 0) __mem_store(s + 16, 7) println(__mem_load(s + 8) + __mem_load(s + 16)) mut r = 0 }' \
+    "10000007"
+
 # A function whose body ends in an expression returns that expression.
 # The expression used to run twice (bump() counted 2, println printed twice).
 compile_and_run "implicit_return_runs_once" \

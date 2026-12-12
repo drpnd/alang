@@ -6413,6 +6413,7 @@ fn gen_malloc_builtin(arg_count: i64) (r: i64)
         mut r = x86_mov_imm(9, 0)
         mut r = x86_mov_imm(0, TSC_MMAP)
         mut r = x86_syscall()
+        mut r = gen_call_finish()
     } else {
         mut r = gen_pop_x0()
         mut r = gen_mov(1, 0)
