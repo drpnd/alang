@@ -5610,6 +5610,30 @@ fn gen_expr(nd: i64) (r: i64)
     mut r = 0
 }
 // Generate function call
+// Pop to X6 and X7: the seventh and eighth argument of a call.
+fn gen_pop_x6() (r: i64)
+{
+    mut g_stack_depth = g_stack_depth - 1
+    if g_target_isa == 1 {
+        mut r = x86_pop_reg(x86_reg(6))
+    } else {
+        mut r = emit32(0xF84107E6)
+    }
+}
+
+fn gen_pop_x7() (r: i64)
+{
+    mut g_stack_depth = g_stack_depth - 1
+    if g_target_isa == 1 {
+        mut r = x86_pop_reg(x86_reg(7))
+    } else {
+        mut r = emit32(0xF84107E7)
+    }
+}
+
+// Arguments go in X0 to X7 (on x86-64 the registers x86_reg gives for
+// them).  There is no stack passing: gen_call_normal2 and gen_params
+// refuse a ninth argument.
 fn gen_pop_args(arg_count: i64) (r: i64)
 {
     let i: i64 = 0
@@ -5634,7 +5658,15 @@ fn gen_pop_args(arg_count: i64) (r: i64)
                             if i == 5 {
                                 mut r = gen_pop_x5()
                             } else {
-                                mut r = gen_pop_discard()
+                                if i == 6 {
+                                    mut r = gen_pop_x6()
+                                } else {
+                                    if i == 7 {
+                                        mut r = gen_pop_x7()
+                                    } else {
+                                        mut r = gen_pop_discard()
+                                    }
+                                }
                             }
                         }
                     }
@@ -7818,6 +7850,10 @@ fn gen_chan_recv_b_builtin() (r: i64)
 fn gen_call_fn_builtin(arg_count: i64) (r: i64)
 {
     // Pop args: X0=fptr, X1=arg1, X2=arg2, ...
+    // Only five arguments are moved down below.
+    if arg_count > 6 {
+        mut r = compile_error("more than 5 arguments after the function in __call_fn (not supported)", 0)
+    }
     mut r = gen_pop_args(arg_count)
     // Move fptr to temp register (17 = X16/R10)
     mut r = gen_mov(17, 0)
@@ -8235,6 +8271,9 @@ fn gen_call_finish() (r: i64)
 fn gen_call_normal2(name: i64, arg_count: i64) (r: i64)
 {
     let fn_off: i64 = 0
+    if arg_count > 8 {
+        mut r = compile_error("more than 8 arguments in a call (not supported)", name)
+    }
     mut r = gen_pop_args(arg_count)
     mut r = gen_caller_save()
     mut fn_off = fn_lookup(name)
@@ -9139,6 +9178,9 @@ fn gen_params(params: i64) (r: i64)
     while p > 0 {
         mut pname = extract_name(p)
         if pname > 0 {
+            if reg == 8 {
+                mut r = compile_error("more than 8 parameters (not supported)", pname)
+            }
             mut r = var_add(pname, reg)
             mut pty = extract_type(p)
             mut pis_f64 = is_f64_type(pty)

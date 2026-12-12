@@ -770,6 +770,24 @@ compile_and_run "fcntl_set_nonblock_sets_the_flag" \
     'fn main() (r: i32) { let sv = __malloc(16) let rc = __syscall(135, 1, 1, 0, sv) let fds = __mem_load(sv) let a = fds & 4294967295 let before = __syscall(92, a, 3, 0) let s = __fcntl_set_nonblock(a) let after = __syscall(92, a, 3, 0) println(before & 4) println(s) println(after & 4) mut r = 0 }' \
     "004"
 
+# Arguments 7 and 8 of a call used to be dropped (only X0 to X5 were
+# loaded); a ninth has no register and is refused.
+compile_and_run "call_with_eight_arguments" \
+    'fn w8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) (r: i64) { mut r = a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000 + g * 1000000 + h * 10000000 }
+fn w7(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) (r: i64) { let t: i64 = 0 mut t = w8(g, f, e, d, c, b, a, 9) mut r = t + g }
+fn main() (r: i32) { println(w8(1, 2, 3, 4, 5, 6, 7, 8)) println(w7(1, 2, 3, 4, 5, 6, 7)) mut r = 0 }' \
+    "8765432191234574"
+
+compile_fails "error_nine_arguments" \
+    'fn f(a: i64) (r: i64) { mut r = a }
+fn main() (r: i32) { mut r = f(1, 2, 3, 4, 5, 6, 7, 8, 9) }' \
+    "more than 8 arguments"
+
+compile_fails "error_nine_parameters" \
+    'fn f(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64) (r: i64) { mut r = a + i }
+fn main() (r: i32) { mut r = 0 }' \
+    "more than 8 parameters"
+
 # A function whose body ends in an expression returns that expression.
 # The expression used to run twice (bump() counted 2, println printed twice).
 compile_and_run "implicit_return_runs_once" \
