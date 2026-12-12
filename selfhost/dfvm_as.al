@@ -1,7 +1,7 @@
 // DFVM assembler
 //
 // Reads DFVM assembly text (described in dfvm/ASSEMBLY.md, written by
-// "parser.al --emit-dfvm-asm" or by hand) and writes one of two things:
+// "parser.al --emit-dfvm-asm" or by hand) and does one of three things:
 //
 //   dfvm-as INPUT OUTPUT --bytecode
 //       DFVM bytecode, the .dfvm file that the DFVM interpreters run.
@@ -9,6 +9,10 @@
 //   dfvm-as INPUT OUTPUT --object [--target=macos|linux] [--aarch64|--x86-64]
 //       An object file with machine code for the system linker: Mach-O
 //       for macOS (aarch64), ELF for Linux (aarch64 or x86-64).
+//
+//   dfvm-as INPUT --run [ARGUMENT...]
+//       The just-in-time path: the same machine code, written into memory
+//       and run at once, with no file and no linker.
 //
 // The program reads the text three times.  Phase 0 gives every global
 // its number.  Phase 1 runs the code writers without storing anything,
@@ -31,13 +35,24 @@ let SC_EXIT: i64 = 1
 let SC_UNLINK: i64 = 10
 let T_MAP_FLAGS: i64 = 4098
 
-// What to write: g_fmt is 1 for bytecode and 2 for an object file.  An
-// object file is made for the processor g_isa (0 aarch64, 1 x86-64) and
-// the system g_os (0 macOS, 1 Linux).  g_target_os above is the system
-// this program itself runs on.
+// What to write: g_fmt is 1 for bytecode, 2 for an object file and 3 for
+// machine code that is run from memory (--run).  Machine code is made for
+// the processor g_isa (0 aarch64, 1 x86-64) and the system g_os (0 macOS,
+// 1 Linux).  g_target_os above is the system this program itself runs on.
 let g_fmt: i64 = 0
 let g_isa: i64 = 0
 let g_os: i64 = 0
+
+// --run: the argument count and the argument vector that the program's
+// main gets, and the offset of the data from the start of the code (both
+// lie in one piece of memory).
+let g_run_argc: i64 = 0
+let g_run_argv: i64 = 0
+let g_run_data: i64 = 0
+
+// The number of the mprotect system call.  It is not one of the runtime
+// globals above: 74 is the macOS number, and main sets 10 for Linux.
+let g_sc_mprotect: i64 = 74
 
 // Input text and the reader's position in it.  All positions are offsets
 // into g_src.
@@ -1164,7 +1179,11 @@ fn nat_unsupported(what: i64) (r: i64)
     mut r = put_num(2, g_line)
     mut r = put(2, ": error: ")
     mut r = put(2, what)
-    mut r = put(2, " is not supported in object files yet")
+    if g_fmt == 3 {
+        mut r = put(2, " is not supported by --run yet")
+    } else {
+        mut r = put(2, " is not supported in object files yet")
+    }
     mut r = put_nl(2)
     mut g_errors = g_errors + 1
     mut r = 0
@@ -1716,17 +1735,29 @@ fn a64_param(index: i64) (r: i64)
 // function with argc in x0 and argv in x1) and _start on Linux (argc and
 // argv on the stack).  main gets argc and argv as its two parameters; a
 // main with one parameter gets argc.
+//
+// For --run the entry point is a function without parameters that this
+// program calls: argc and argv are constants in its code, and it returns
+// the result of main.
 fn a64_entry(main_off: i64, main_params: i64) (r: i64)
 {
     let first: i64 = 0
     let second: i64 = 0
+    let returns: i64 = 0
     mut first = 0
     mut second = 1
     if main_params == 1 {
         mut first = 1
         mut second = 0
     }
+    mut returns = 0
     if g_os == 0 {
+        mut returns = 1
+    }
+    if g_fmt == 3 {
+        mut returns = 1
+    }
+    if returns == 1 {
         // stp x29, x30, [sp, #-16]! ; mov x29, sp
         mut r = a64(0xA9BF7BFD)
         mut r = a64(0x910003FD)
@@ -1736,10 +1767,14 @@ fn a64_entry(main_off: i64, main_params: i64) (r: i64)
         mut r = a64(0x910023E1)
         mut r = a64(0xD280001D)
     }
+    if g_fmt == 3 {
+        mut r = a64_imm(0, g_run_argc)
+        mut r = a64_imm(1, g_run_argv)
+    }
     mut r = a64(0xF81F0FE0 | first)
     mut r = a64(0xF81F0FE0 | second)
     mut r = a64_branch(0x94000000, main_off)
-    if g_os == 0 {
+    if returns == 1 {
         // add sp, sp, #32 ; ldp x29, x30, [sp], #16 ; ret
         mut r = a64(0x910083FF)
         mut r = a64(0xA8C17BFD)
@@ -2238,12 +2273,22 @@ fn x64_param(index: i64) (r: i64)
 }
 
 // The entry point _start: main gets argc and argv as its two parameters;
-// a main with one parameter gets argc.
+// a main with one parameter gets argc.  For --run it is a function
+// without parameters that returns the result of main (see a64_entry).
 fn x64_entry(main_off: i64, main_params: i64) (r: i64)
 {
-    // mov rax, [rsp] ; lea rcx, [rsp + 8]
-    mut r = xb(4, 0x488B0424)
-    mut r = xb(5, 0x488D4C2408)
+    if g_fmt == 3 {
+        // push rbp ; mov rbp, rsp ; mov rax, argc ; mov rcx, argv
+        mut r = xb(4, 0x554889E5)
+        mut r = xb(2, 0x48B8)
+        mut r = code64(g_run_argc)
+        mut r = xb(2, 0x48B9)
+        mut r = code64(g_run_argv)
+    } else {
+        // mov rax, [rsp] ; lea rcx, [rsp + 8]
+        mut r = xb(4, 0x488B0424)
+        mut r = xb(5, 0x488D4C2408)
+    }
     if main_params == 1 {
         // push rcx ; push rax
         mut r = xb(2, 0x5150)
@@ -2253,10 +2298,16 @@ fn x64_entry(main_off: i64, main_params: i64) (r: i64)
     }
     mut r = code8(0xE8)
     mut r = x64_rel32(main_off)
-    // mov rdi, rax ; mov eax, 60 ; syscall
-    mut r = xb(3, 0x4889C7)
-    mut r = xb(5, 0xB83C000000)
-    mut r = xb(2, 0x0F05)
+    if g_fmt == 3 {
+        // add rsp, 16 ; pop rbp ; ret
+        mut r = xb(4, 0x4883C410)
+        mut r = xb(2, 0x5DC3)
+    } else {
+        // mov rdi, rax ; mov eax, 60 ; syscall
+        mut r = xb(3, 0x4889C7)
+        mut r = xb(5, 0xB83C000000)
+        mut r = xb(2, 0x0F05)
+    }
     mut r = 0
 }
 
@@ -2335,7 +2386,7 @@ fn do_param(slot: i64) (r: i64)
     if g_par_open == 0 {
         mut r = fail_word("param after other lines of the function")
     } else {
-        if g_fmt == 2 {
+        if g_fmt >= 2 {
             if g_isa == 0 {
                 mut r = a64_param(slot)
             } else {
@@ -2488,7 +2539,7 @@ fn do_func() (r: i64)
         mut g_loc_base = g_loc_n
         mut g_par_n = 0
         mut g_par_open = 1
-        if g_fmt == 2 {
+        if g_fmt >= 2 {
             if g_isa == 0 {
                 mut r = a64_func_begin()
             } else {
@@ -2505,7 +2556,7 @@ fn do_endfunc() (r: i64)
     if g_depth == 0 {
         mut r = fail(".endfunc without .func")
     } else {
-        if g_fmt == 2 {
+        if g_fmt >= 2 {
             // Machine code must not run past the end of a function into
             // the next one: brk #1 / ud2 stop a function without "ret".
             if g_isa == 0 {
@@ -2680,14 +2731,14 @@ fn code_begin() (r: i64)
     mut r = 0
 }
 
-// What stands behind the functions of an object file: the entry point,
-// when the file has a function main, and the print routines in use.
+// What stands behind the functions in machine code: the entry point,
+// when there is a function main, and the print routines in use.
 fn code_end() (r: i64)
 {
     let idx: i64 = 0
     let np: i64 = 0
     let off: i64 = 0
-    if g_fmt == 2 {
+    if g_fmt >= 2 {
         mut g_entry_off = 0 - 1
         mut idx = main_symbol()
         if idx >= 0 {
@@ -2695,7 +2746,11 @@ fn code_end() (r: i64)
             mut np = __mem_load(g_fn_params + __mem_load(g_sym_aux + idx * 8) * 8)
             if np > 2 {
                 if g_phase == 1 {
-                    mut r = fail_file("main takes at most 2 parameters (argc and argv) in an object file")
+                    if g_fmt == 3 {
+                        mut r = fail_file("main takes at most 2 parameters (argc and argv) when run from memory")
+                    } else {
+                        mut r = fail_file("main takes at most 2 parameters (argc and argv) in an object file")
+                    }
                 }
             }
             mut g_entry_off = g_code_pos
@@ -3433,11 +3488,91 @@ fn macho_symbols(data_addr: i64) (r: i64)
 
 // === Main ===
 
+// === Running the code from memory (--run) ===
+
+// Store the 32 bits of v at addr.
+fn poke32(addr: i64, v: i64) (r: i64)
+{
+    __byte_store(addr, 0, v & 255)
+    __byte_store(addr, 1, (v >> 8) & 255)
+    __byte_store(addr, 2, (v >> 16) & 255)
+    __byte_store(addr, 3, (v >> 24) & 255)
+    mut r = 0
+}
+
+// Phase 2 wrote the code to g_code and the strings to their place in the
+// data, g_run_data bytes further on.  What is left: the first values of
+// the globals and the places in the code that hold the address of the
+// data.  The linker fills those in for an object file; here the distance
+// from each place to the data is known.
+fn run_prepare() (r: i64)
+{
+    let i: i64 = 0
+    let off: i64 = 0
+    let kind: i64 = 0
+    let pages: i64 = 0
+    let data: i64 = 0
+    mut data = g_code + g_run_data
+    mut i = 0
+    while i < g_glob_n {
+        __mem_store(data + i * 8, __mem_load(g_glob_val + i * 8))
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_rel_n {
+        mut off = __mem_load(g_rel_off + i * 8)
+        mut kind = __mem_load(g_rel_kind + i * 8)
+        if g_isa == 0 {
+            if kind == 2 {
+                // adrp x19, data: the distance in pages of 4 KiB.  The
+                // memory starts on a page boundary, so the offsets tell.
+                mut pages = (g_run_data >> 12) - (off >> 12)
+                mut r = poke32(g_code + off, 0x90000013 | ((pages & 3) << 29) | (((pages >> 2) & 524287) << 5))
+            }
+            // kind 3, add x19, x19, #low 12 bits: the data starts on a
+            // page boundary, so the instruction stays as written.
+        } else {
+            if kind == 2 {
+                // lea rbx, [rip + distance from the end of the instruction]
+                mut r = poke32(g_code + off, g_run_data - (off + 4))
+            }
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Make the code executable and call its entry point.  The result is the
+// exit status of the program.
+//
+// The memory is never writable and executable at once: it was writable
+// while the code was written and loses that when it becomes executable.
+// macOS on Apple silicon does not allow both together.  Nothing here
+// flushes the instruction cache: all code is written before its pages
+// become executable and is not changed afterwards.
+fn run_code() (r: i64)
+{
+    let e: i64 = 0
+    mut r = run_prepare()
+    // mprotect(code, size, PROT_READ | PROT_EXEC)
+    mut e = __syscall(g_sc_mprotect, g_code, g_run_data, 5)
+    if e != 0 {
+        mut r = put(2, "dfvm-as: the system does not allow this program to run code from memory (mprotect failed)")
+        mut r = put_nl(2)
+        mut r = 1
+    } else {
+        mut r = __call_fn(g_code + g_entry_off)
+        mut r = r & 255
+    }
+}
+
 fn usage() (r: i64)
 {
     mut r = put(2, "usage: dfvm-as INPUT OUTPUT --bytecode")
     mut r = put_nl(2)
     mut r = put(2, "       dfvm-as INPUT OUTPUT --object [--target=macos|linux] [--aarch64|--x86-64]")
+    mut r = put_nl(2)
+    mut r = put(2, "       dfvm-as INPUT --run [ARGUMENT...]")
     mut r = put_nl(2)
     mut r = put(2, "  INPUT       DFVM assembly text")
     mut r = put_nl(2)
@@ -3448,6 +3583,10 @@ fn usage() (r: i64)
     mut r = put(2, "              (aarch64), ELF for Linux (aarch64 or x86-64); for this machine")
     mut r = put_nl(2)
     mut r = put(2, "              unless --target or a processor is given")
+    mut r = put_nl(2)
+    mut r = put(2, "  --run       translate the program to machine code in memory and run it;")
+    mut r = put_nl(2)
+    mut r = put(2, "              its main gets INPUT and the ARGUMENTs as argc and argv")
     mut r = put_nl(2)
     mut r = 2
 }
@@ -3479,7 +3618,7 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         // a .func line takes at least 8 bytes of the text
         mut g_fn_params = alloc(g_src_len + 128)
         mut g_fn_slots = alloc(g_src_len + 128)
-        if g_fmt == 2 {
+        if g_fmt >= 2 {
             mut g_ext_sym = alloc(2097152)
             mut g_rel_off = alloc(8388608)
             mut g_rel_kind = alloc(8388608)
@@ -3498,8 +3637,8 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut r = code_end()
         mut g_code_size = g_code_pos
         if g_errors == 0 {
-            if g_fmt == 1 {
-                // Bytecode starts with a branch to main.
+            // Bytecode starts with a branch to main, and --run calls it.
+            if g_fmt != 2 {
                 if main_symbol() < 0 {
                     mut r = fail_file("no function named main")
                 }
@@ -3507,8 +3646,17 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         }
         if g_errors == 0 {
             // phase 2: the code
-            mut g_code = alloc(g_code_size + 16)
-            mut g_strs = alloc(g_strs_pos + 16)
+            if g_fmt == 3 {
+                // One piece of memory for the code and, from the next
+                // multiple of 64 KiB (no page is larger), the data: the
+                // globals and behind them the strings.
+                mut g_run_data = ((g_code_size + 65536) / 65536) * 65536
+                mut g_code = alloc(g_run_data + data_size() + 16)
+                mut g_strs = g_code + g_run_data + g_glob_n * 8
+            } else {
+                mut g_code = alloc(g_code_size + 16)
+                mut g_strs = alloc(g_strs_pos + 16)
+            }
             mut g_phase = 2
             mut g_emit = 1
             mut g_code_pos = 0
@@ -3528,10 +3676,14 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
             if g_fmt == 1 {
                 mut r = write_bytecode(out_path)
             } else {
-                if g_os == 0 {
-                    mut r = write_macho(out_path)
+                if g_fmt == 3 {
+                    mut r = run_code()
                 } else {
-                    mut r = write_elf(out_path)
+                    if g_os == 0 {
+                        mut r = write_macho(out_path)
+                    } else {
+                        mut r = write_elf(out_path)
+                    }
                 }
             }
         } else {
@@ -3600,9 +3752,15 @@ fn main(argc: i32, argv: i64) (r: i32)
     let in_path: i64 = 0
     let out_path: i64 = 0
     let bad: i64 = 0
+    let run_at: i64 = 0
+    let n: i64 = 0
     mut in_path = 0
     mut out_path = 0
     mut bad = 0
+    mut run_at = 0
+    if g_target_os == 1 {
+        mut g_sc_mprotect = 10
+    }
     mut i = 1
     while i < 64 {
         mut arg = __mem_load(argv + i * 8)
@@ -3610,8 +3768,15 @@ fn main(argc: i32, argv: i64) (r: i32)
             mut i = 64
         } else {
             if __byte_load(arg, 0) == 45 {
-                if option(arg) == 0 {
-                    mut bad = 1
+                if str_same(arg, "--run") == 1 {
+                    // What follows belongs to the program that is run.
+                    mut g_fmt = 3
+                    mut run_at = i
+                    mut i = 64
+                } else {
+                    if option(arg) == 0 {
+                        mut bad = 1
+                    }
                 }
             } else {
                 if in_path == 0 {
@@ -3627,7 +3792,24 @@ fn main(argc: i32, argv: i64) (r: i32)
         }
         mut i = i + 1
     }
-    if out_path == 0 { mut bad = 1 }
+    if g_fmt == 3 {
+        // The program's argument vector is the end of this program's own:
+        // the word --run is replaced by the input path, the arguments
+        // behind it stay where they are.
+        if in_path == 0 { mut bad = 1 }
+        if out_path != 0 { mut bad = 1 }
+        if bad == 0 {
+            mut g_run_argv = argv + run_at * 8
+            __mem_store(g_run_argv, in_path)
+            mut n = 0
+            while __mem_load(g_run_argv + n * 8) != 0 {
+                mut n = n + 1
+            }
+            mut g_run_argc = n
+        }
+    } else {
+        if out_path == 0 { mut bad = 1 }
+    }
     if g_fmt == 0 { mut bad = 1 }
     // Without --target the object file is for the system this program
     // runs on.  Without a processor it is aarch64 on macOS; on Linux it is
@@ -3651,7 +3833,7 @@ fn main(argc: i32, argv: i64) (r: i32)
     } else {
         if g_os + g_isa == 1 {
             if g_os == 0 {
-                mut r = put(2, "dfvm-as: object files for macOS on x86-64 are not supported")
+                mut r = put(2, "dfvm-as: machine code for macOS on x86-64 is not supported")
                 mut r = put_nl(2)
                 mut bad = 1
             }
