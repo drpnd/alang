@@ -96,3 +96,9 @@ if [ $FAIL -gt 0 ]; then
     echo "  Failed:$FAILED_LIST"
 fi
 echo "============================================"
+
+# The exit status says whether every example was built for every target.
+if [ $FAIL -gt 0 ]; then
+    exit 1
+fi
+exit 0

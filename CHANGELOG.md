@@ -63,6 +63,7 @@ All notable changes to alang are documented here. The format is based on
 - Bootstrap compiler, aarch64: `>>` shifted zeros in instead of keeping the sign, so `(0 - 12) >> 1` was 9223372036854775802 there and -6 from the x86-64 code and from the self-hosting compiler. A compiler that the bootstrap built therefore gave a global with such an initial value another number than the compiler that built itself
 - Bootstrap tests: `bootstrap/tests/run_examples_x86_64.sh` could not pass a single test. It gave the compiler `runtime_lib.o` as a third file, and the compiler takes its last file as the output, so every program was written over the runtime and then the runtime was deleted. The list now builds its own x86-64 runtime from `runtime.c` and leaves `runtime_lib.o` alone; `fibonacci.al` is expected to exit 0, as in the arm64 list
 - Self-hosting compiler: a whole number other than 0 as the initial value of a float global is an error too (`the initial value of a float global must be 0`); it would be stored as its integer bits
+- `run_cross_compile.sh` exits with status 1 when an example could not be built for a target (it always exited 0)
 - Runtime string builtins now use non-variadic wrappers to avoid macOS ARM64 ABI issues
 - Self-hosting compiler: a chain that mixes operators of one precedence level (`a - b + c`, `a / b * c`, `a << 2 | 1`) lost everything after the first change of operator
 - DFVM: a call to a function defined later in the file went to the first function; every closure had the name of the last one in the function table
