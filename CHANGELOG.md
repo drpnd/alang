@@ -7,6 +7,8 @@ All notable changes to alang are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- DFVM: builtin 74 `os_map_file(file, bytes)` maps a file for reading (`mmap`, `PROT_READ`, `MAP_PRIVATE`) and 75 `clock_ns()` gives nanoseconds of a clock that never goes back (the counter of the processor on aarch64, `clock_gettime` of `CLOCK_MONOTONIC` on x86-64); `__os_map_file` and `__clock_ns` in alang
+- DFVM: vector kernels 115 `vec_matvec_bf16_f32(dst, w, x, rows, cols)` (a bf16 matrix times an f32 vector, every row as `vec_dot_bf16_f32`), 116 `vec_exp_f32`, 117 `vec_tanh_f32` and 118 `vec_gelu_tanh_f32` (dst, a, n): the same bits on NEON, SSE2 and AVX2, checked against `selfhost/tests/vec_reference.py`. A kernel can take 5 arguments (`x4`, `r8`)
 - DFVM: threads and atomic memory, builtins 80 to 99 (machine code only; `dfvm/ASSEMBLY.md`, "Threads and atomic memory"): `atomic_load`, `atomic_store`, `atomic_add`, `atomic_cas`, `atomic_swap`, `fence`, `thread_spawn`, `thread_wait`, `thread_wake`, `thread_yield`, `cpu_count`. Threads come from the kernel with no C library on macOS (Mach `thread_create_running`), Linux (`clone`) and FreeBSD (`thr_new`); a thread that has finished waits to be reused
 - DFVM: the parallel loop `par_for(n, f, ctx)` with `par_workers` and `par_set_workers`; `f` may be a closure
 - DFVM: a scheduler can run its coroutines on several threads: `sched_set_workers(q, w)` (builtin 140; 0 means one per processor). Each worker has a queue and steals from the others; a coroutine that waits for a channel sleeps on the channel's waiting list. No limit of 64 coroutines any more
@@ -95,6 +97,8 @@ All notable changes to alang are documented here. The format is based on
 - DFVM output: no `.dfasm` or `.dfvm` file is written after a compile error
 
 ### Changed
+- DFVM: the threads of `par_for` look for the next part 20,000 times before they sleep, and the caller looks as long for the end of the parts; a sleeper is woken only when there is one. An empty `par_for` on 4 workers takes 3.6 µs instead of 41 µs (Linux x86-64)
+- DFVM: the processor check of the x86-64 kernels keeps `r8`, the fifth argument of a kernel
 - DFVM machine code: closure records come from the builtin `alloc_record` (under a lock) instead of two hidden globals; `println_str` writes a line with one `writev`; a Linux program ends with `exit_group`, so threads end with it
 - Coroutines in machine code are stackless. A coroutine is a `.coro` in DFVM assembly (the compiler writes one for every `coro`); its slots and operand stack live in a frame on the heap across a `yield` (the size comes from 8 bytes before its code), and a resume is a plain call of its code with the frame in `x20` / `r12`. The 128 KiB stack per coroutine and the stack switch are gone. `chan_send_b` and `chan_recv_b` wait in the code of the coroutine and note why at +32 and +40 of the frame; in a function they do not wait. `yield_to` is machine code. New builtin 73 `chan_len`. A `.coro` is not called, and `alloca` is an error in one; `coro_create` of a function that is not a `.coro` gives 0. Frame layout: `dfvm/ASSEMBLY.md`, "Coroutines in machine code"
 - Enhanced constant folding to handle immediate operands

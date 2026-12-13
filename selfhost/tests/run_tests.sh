@@ -1809,6 +1809,19 @@ compile_and_run "vec_in_coroutines" \
 fn main() (r: i32) { let a = __malloc(1024) let i: i64 = 0 while i < 100 { __mem_store_f32(a + i * 4, i + 1) mut i = i + 1 } let c1 = __coro_create(sums, a, 40) let c2 = __coro_create(sums, a, 33) println(__coro_resume(c1)) println(__coro_resume(c2)) println(__coro_resume(c1)) println(__coro_resume(c2)) println(__coro_resume(c2)) mut r = 0 }' \
     "820561324022114950"
 
+# A matrix of bf16 values times a vector: row r of the matrix starts at
+# w + 2 * r * cols.  The rows here are (2.5, -8, 1) and (1, 1, 1), the
+# vector is (2, 0.5, 7): 8 and 9.5.  exp, tanh and GELU element by
+# element: exp(0) = 1, exp(2) = 7.389, tanh(0.5) = 0.462,
+# tanh(-3) = -0.995, gelu(1) = 0.841, gelu(-1) = -0.159.
+compile_and_run "vec_matvec_and_functions" \
+    'fn main() (r: i32) { let w = __malloc(64) let x = __malloc(64) let d = __malloc(64) __mem_store(w, 16416 | (49408 << 16) | (16256 << 32) | (16256 << 48)) __mem_store(w + 8, 16256 | (16256 << 16)) __mem_store_f32(x, 2) __mem_store_f32(x + 4, 0.5) __mem_store_f32(x + 8, 7) println(__vec_matvec_bf16_f32(d, w, x, 2, 3)) println(__f2i(__mem_load_f32(d))) println(__f2i(__mem_load_f32(d + 4) * 2.0)) __mem_store_f32(x, 0) __mem_store_f32(x + 4, 2) __mem_store_f32(x + 8, 0.5) __mem_store_f32(x + 12, 0 - 3) __mem_store_f32(x + 16, 1) __mem_store_f32(x + 20, 0 - 1) __vec_exp_f32(d, x, 2) println(__f2i(__mem_load_f32(d))) println(__f2i(__mem_load_f32(d + 4) * 1000.0)) __vec_tanh_f32(d, x + 8, 2) println(__f2i(__mem_load_f32(d) * 1000.0)) println(__f2i(__mem_load_f32(d + 4) * 1000.0)) __vec_gelu_tanh_f32(d, x + 16, 2) println(__f2i(__mem_load_f32(d) * 1000.0)) println(__f2i(__mem_load_f32(d + 4) * 1000.0)) mut r = 0 }' \
+    "081917389462-995841-158"
+
+compile_fails "error_vec_matvec_four_arguments" \
+    'fn main() (r: i64) { let a = __malloc(64) __vec_matvec_bf16_f32(a, a, a, 4) mut r = 0 }' \
+    "wrong number of arguments: __vec_matvec_bf16_f32"
+
 compile_fails "error_vec_dot_two_arguments" \
     'fn main() (r: i64) { let a = __malloc(64) let d = __vec_dot_f32(a, a) mut r = 0 }' \
     "wrong number of arguments: __vec_dot_f32"

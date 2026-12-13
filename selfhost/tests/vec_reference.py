@@ -137,3 +137,99 @@ def vec_sqrt_f32(a):
 
 def vec_fill_f32(n, s):
     return [f32(s)] * max(n, 0)
+
+
+def vec_matvec_bf16_f32(w, x, rows, cols):
+    """Row r of w (cols bf16 values, the rows one after another) times x."""
+    return [vec_dot_bf16_f32(w[r * cols:(r + 1) * cols], x[:cols])
+            for r in range(max(rows, 0))]
+
+
+# exp, tanh and GELU: the steps of dfvm_vk_x64.s ("exp, tanh and GELU"),
+# each one an f32 operation.  The constants are those of the Cephes
+# library (expf, tanhf).
+_LO = -87.0
+_HI = 88.0
+_LOG2E = bits_f32(0x3FB8AA3B)
+_C1 = 0.693359375
+_C2 = f32(-2.12194440e-4)
+_P = [f32(v) for v in (1.9875691500e-4, 1.3981999507e-3, 8.3334519073e-3,
+                       4.1665795894e-2, 1.6666665459e-1, 5.0000001201e-1)]
+_Q = [f32(v) for v in (-5.70498872745e-3, 2.06390887954e-2, -5.37397155531e-2,
+                       1.33314422036e-1, -3.33332819422e-1)]
+_G1 = f32(0.044715)
+_S2PI = bits_f32(0x3F4C422A)
+
+
+def _max_nan(a, b):
+    """The larger of a and b; NaN when either is NaN."""
+    if a != a or b != b:
+        return float("nan")
+    return a if a > b else b
+
+
+def _min_nan(a, b):
+    if a != a or b != b:
+        return float("nan")
+    return a if a < b else b
+
+
+def _exp(x):
+    x = _min_nan(_max_nan(x, _LO), _HI)
+    if x != x:
+        return x
+    t = f32(x * _LOG2E)
+    k = round(t)  # to the nearest whole number, ties to even
+    r = f32(x - f32(k * _C1))
+    r = f32(r - f32(k * _C2))
+    z = f32(r * r)
+    p = _P[0]
+    for c in _P[1:]:
+        p = f32(f32(p * r) + c)
+    p = f32(p * z)
+    p = f32(p + r)
+    p = f32(p + 1.0)
+    return f32(p * 2.0 ** k)
+
+
+def _tanh(x):
+    ax = abs(x)
+    if ax < 0.625:
+        z = f32(x * x)
+        s = _Q[0]
+        for c in _Q[1:]:
+            s = f32(f32(s * z) + c)
+        s = f32(s * z)
+        s = f32(s * x)
+        return f32(s + x)
+    c = _min_nan(ax, 10.0)
+    e = _exp(f32(c + c))
+    q = f32(2.0 / f32(e + 1.0))
+    big = f32(1.0 - q)
+    if x != x:
+        return big
+    return math.copysign(big, x)
+
+
+def _gelu_tanh(x):
+    u = f32(x * x)
+    u = f32(u * x)
+    u = f32(u * _G1)
+    u = f32(x + u)
+    u = f32(u * _S2PI)
+    t = _tanh(u)
+    w = f32(t + 1.0)
+    h = f32(x * 0.5)
+    return f32(h * w)
+
+
+def vec_exp_f32(a):
+    return [_exp(x) for x in a]
+
+
+def vec_tanh_f32(a):
+    return [_tanh(x) for x in a]
+
+
+def vec_gelu_tanh_f32(a):
+    return [_gelu_tanh(x) for x in a]

@@ -318,6 +318,8 @@ return). A builtin may also be given by its number.
 | 55 | `os_unlink` | 63 | `socket_connect` | 71 | `target_os` |
 | 56 | `os_exit` | 64 | `socket_send` | 72 | `target_cpu` |
 | 57 | `os_mprotect` | 65 | `socket_recv` | 73 | `chan_len` |
+| | | | | 74 | `os_map_file` |
+| | | | | 75 | `clock_ns` |
 | 80 | `atomic_load` | 87 | `thread_wait` | 94 | `chan_close` |
 | 81 | `atomic_store` | 88 | `thread_wake` | 95 | `chan_can_recv` |
 | 82 | `atomic_add` | 89 | `thread_yield` | 96 | `chan_wait_recv` |
@@ -330,13 +332,15 @@ return). A builtin may also be given by its number.
 | 102 | `vec_dot_bf16_f32` | 107 | `vec_add_f32` | 112 | `vec_sqrt_f32` |
 | 103 | `vec_sum_f32` | 108 | `vec_sub_f32` | 113 | `vec_bf16_to_f32` |
 | 104 | `vec_sumsq_f32` | 109 | `vec_mul_f32` | 114 | `vec_fill_f32` |
+| 115 | `vec_matvec_bf16_f32` | 117 | `vec_tanh_f32` | | |
+| 116 | `vec_exp_f32` | 118 | `vec_gelu_tanh_f32` | | |
 | 140 | `sched_set_workers` | | | | |
 
-The numbers 74 to 79 are kept for more system calls by name. The
+The numbers 76 to 79 are kept for more system calls by name. The
 builtins from 80 to 99 and 140 are threads, atomic memory, the parallel
 loop, the close of channels and the workers of a scheduler (see
 "Threads and atomic memory"). The builtins from 100 on are the vector
-kernels (see "Vector kernels"); 115 to 139 are kept for more of them.
+kernels (see "Vector kernels"); 119 to 139 are kept for more of them.
 
 `chan_len` gives the number of values waiting in a channel. It is what a
 coroutine that waits for an empty channel asks (see "Coroutines in
@@ -462,6 +466,7 @@ one more column there.
 | `socket_getsockopt` | socket, level, option, address, address of the length | 0 | `getsockopt` |
 | `os_poll` | descriptors, count, milliseconds | how many are ready | `poll`; `ppoll` on aarch64 Linux, with the time built on the stack |
 | `os_set_nonblock` | file | 0 | `fcntl` twice: read the flags, set them with `O_NONBLOCK` added |
+| `os_map_file` | file, bytes | the address of the file's first byte | `mmap` of the file from its start, for reading only (`PROT_READ`, `MAP_PRIVATE`) |
 
 Every result is negative when the call failed, as for `syscall`. The
 arguments are checked: `call_builtin os_close 2` is the error `this
@@ -473,6 +478,7 @@ the few places where a program must know it:
 | Builtin | Result |
 |---|---|
 | `target_os` | 0 on macOS, 1 on Linux, 2 on FreeBSD |
+| `clock_ns` | nanoseconds of a clock that never goes back (to measure time; its zero is not a date) |
 | `target_cpu` | 0 on aarch64, 1 on x86-64 |
 | `socket_inet` | the first two bytes of an IPv4 socket address as a number: 2 on Linux (the family), 528 on macOS and FreeBSD (the length 16 in the first byte, the family 2 in the second) |
 
@@ -484,6 +490,7 @@ What the assembler writes for each system:
 | `exit`, `unlink` | 1, 10 | 94 (`exit_group`), 35 (`unlinkat`) | 231 (`exit_group`), 87 | 1, 10 |
 | `mmap`, `munmap`, `mprotect` | 197, 73, 74 | 222, 215, 226 | 9, 11, 10 | 477, 73, 74 |
 | `lseek`, `fcntl`, `poll` | 199, 92, 230 | 62, 25, 73 (`ppoll`) | 8, 72, 7 | 478, 92, 209 |
+| `clock_gettime` (x86-64 only; see `clock_ns`) | | | 228 | 232 |
 | `socket`, `bind`, `listen`, `accept`, `connect` | 97, 104, 106, 30, 98 | 198, 200, 201, 202, 203 | 41, 49, 50, 43, 42 | 97, 104, 106, 30, 98 |
 | `sendto`, `recvfrom`, `setsockopt`, `getsockopt` | 133, 29, 105, 118 | 206, 207, 208, 209 | 44, 45, 54, 55 | 133, 29, 105, 118 |
 | Flags of `mmap` for new memory | 4098 | 34 | 34 | 4098 |
@@ -494,6 +501,19 @@ What the assembler writes for each system:
 
 `mmap` and `munmap` are the calls of the builtins `alloc` and
 `release`, which have the same table behind them.
+
+A mapped file is read through the memory of the address `os_map_file`
+gives: the system reads a page of the file when the program first
+touches it, and keeps it in its cache of files, so a second run reads
+no disk. The program may close the file after the call; the memory
+stays until the program ends. A file of many gigabytes needs no memory
+of the program's own, only addresses.
+
+`clock_ns` on aarch64 reads the counter of the processor
+(`cntvct_el0`, after an `isb`) and its frequency (`cntfrq_el0`) and
+converts the count to nanoseconds; the system is not asked. On x86-64 it
+is `clock_gettime` of `CLOCK_MONOTONIC` (1 on Linux, 4 on FreeBSD), with
+the time built on the stack.
 
 In alang each of these builtins is its name with `__` in front
 (`__os_read`, `__socket_bind`, `__target_os()`), with four exceptions:
@@ -571,6 +591,17 @@ starts runs on the calling thread too. It returns when all parts have
 returned, and what every part wrote is seen by the code after it. The
 function may be a closure.
 
+A thread whose part has returned looks for the next part 20,000 times
+before it sleeps, and the calling thread looks 20,000 times for the end
+of the other parts before it sleeps; a thread that finds work, or the
+last part to end, wakes a sleeper only when there is one. So a program
+that calls `par_for` many times in a row (for every matrix of a neural
+network) pays a few microseconds per call, not the tens of
+microseconds that putting threads to sleep and waking them up again
+cost. A program whose parts differ in size can take `n` = the number of
+workers and let every part take pieces of work from a counter of its own
+with `atomic_add`, until none is left.
+
 Channels may be used by several threads at once: every channel builtin
 takes the channel's lock. A thread that calls `chan_wait_recv` sleeps
 until a value or the close comes in; a coroutine yields instead (see
@@ -635,6 +666,10 @@ upper half of an f32.
 | 112 | `vec_sqrt_f32` | dst, a, n | 0; dst[i] = the square root of a[i] |
 | 113 | `vec_bf16_to_f32` | dst, src, n | 0; dst[i] = the bf16 src[i] as an f32 |
 | 114 | `vec_fill_f32` | dst, s, n | 0; dst[i] = s |
+| 115 | `vec_matvec_bf16_f32` | dst, w, x, rows, cols | 0; dst[r] = `vec_dot_bf16_f32`(w + 2 * r * cols, x, cols) for r < rows |
+| 116 | `vec_exp_f32` | dst, a, n | 0; dst[i] = e to the power a[i] |
+| 117 | `vec_tanh_f32` | dst, a, n | 0; dst[i] = tanh(a[i]) |
+| 118 | `vec_gelu_tanh_f32` | dst, a, n | 0; dst[i] = GELU of a[i] in its tanh form: 0.5 x (1 + tanh(sqrt(2 / pi) (x + 0.044715 x^3))) |
 
 An address needs no alignment. With `n` of 0 or less a kernel reads and
 writes nothing: a sum is 0, the maximum is minus infinity and its place
@@ -661,8 +696,21 @@ the builtin:
    by one.
 
 The maximum follows the same scheme with "replace when the element is
-greater" in place of the addition, from minus infinity. So a result does
-not depend on the processor: NEON, SSE2 and AVX2 code give the same
+greater" in place of the addition, from minus infinity.
+`vec_matvec_bf16_f32` is `vec_dot_bf16_f32` for every row of a matrix of
+bf16 weights whose rows lie one after the other, as in a file of
+weights: one call does a whole matrix times a vector, or the rows of a
+block of it.
+
+`vec_exp_f32`, `vec_tanh_f32` and `vec_gelu_tanh_f32` compute each
+element by a fixed list of f32 steps with the constants of the Cephes
+library (`expf`, `tanhf`); `selfhost/dfvm_vk_x64.s` lists the steps
+("exp, tanh and GELU"). `exp` first clamps its argument to -87 .. 88 (a
+NaN stays a NaN), so it never overflows and is within 1 ulp of the true
+value; `tanh` is within 1.5 ulp, from a polynomial for |x| < 0.625 and
+from 1 - 2 / (exp(2 |x|) + 1) above; GELU uses that `tanh`.
+
+So a result does not depend on the processor: NEON, SSE2 and AVX2 code give the same
 bits, and `selfhost/tests/vec_reference.py` computes them in Python.
 There is one exception: a result that is NaN may differ in its sign and
 its payload between processors. A sum from a kernel is not the sum of a
@@ -671,9 +719,10 @@ loop in alang, which adds doubles one after the other.
 A kernel is a routine that the assembler writes once behind the
 functions of a program that calls it, like the print routines. A call
 loads the arguments from the stack into the first argument registers
-(`x0` to `x3`; `rdi`, `rsi`, `rdx`, `rcx`), calls the routine, and puts
+(`x0` to `x4`; `rdi`, `rsi`, `rdx`, `rcx`, `r8`), calls the routine, and puts
 the result from `x0` or `rax` in the place of the arguments. A routine
-uses no stack and keeps nothing between calls, so threads may run
+uses no stack (the processor check of x86-64 keeps `rbx` there while it
+runs) and keeps nothing between calls, so threads may run
 kernels at the same time; it leaves alone the registers that the machine
 code keeps values in (`x19`, `x20`, `x29`; `rbx`, `rbp`, `r12`) and all
 other registers that a called function must preserve. A program that

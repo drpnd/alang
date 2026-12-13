@@ -4166,6 +4166,10 @@ fn dfvm_builtin_name_vec(bid: i64) (r: i64)
     if bid == 112 { mut r = "vec_sqrt_f32" }
     if bid == 113 { mut r = "vec_bf16_to_f32" }
     if bid == 114 { mut r = "vec_fill_f32" }
+    if bid == 115 { mut r = "vec_matvec_bf16_f32" }
+    if bid == 116 { mut r = "vec_exp_f32" }
+    if bid == 117 { mut r = "vec_tanh_f32" }
+    if bid == 118 { mut r = "vec_gelu_tanh_f32" }
 }
 
 // The number of the builtin from 100 on that the alang name sname calls
@@ -4189,6 +4193,10 @@ fn dfvm_builtin_bid_vec(sname: i64) (r: i64)
         if my_str_eq(sname, "__vec_sqrt_f32") == 1 { mut r = 112 }
         if my_str_eq(sname, "__vec_bf16_to_f32") == 1 { mut r = 113 }
         if my_str_eq(sname, "__vec_fill_f32") == 1 { mut r = 114 }
+        if my_str_eq(sname, "__vec_matvec_bf16_f32") == 1 { mut r = 115 }
+        if my_str_eq(sname, "__vec_exp_f32") == 1 { mut r = 116 }
+        if my_str_eq(sname, "__vec_tanh_f32") == 1 { mut r = 117 }
+        if my_str_eq(sname, "__vec_gelu_tanh_f32") == 1 { mut r = 118 }
     }
 }
 
@@ -4203,6 +4211,7 @@ fn dfvm_builtin_arity_vec(bid: i64) (r: i64)
     if bid >= 107 {
         if bid <= 111 { mut r = 4 }
     }
+    if bid == 115 { mut r = 5 }
 }
 
 // 1 when the builtin from 100 on gives a float: the square root, the sums

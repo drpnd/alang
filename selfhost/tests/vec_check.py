@@ -38,13 +38,17 @@ SETS = 5
 
 KINDS = {"dot": 1, "sumsq": 2, "dotbf": 3, "sum": 4, "max": 5, "argmax": 6,
          "add": 7, "sub": 8, "mul": 9, "scale": 10, "axpy": 11, "sqrt": 12,
-         "bf2f": 13, "fill": 14}
+         "bf2f": 13, "fill": 14, "exp": 15, "tanh": 16, "gelu": 17,
+         "matvec": 18}
 SCALARS = [0.1, -3.5, 1e-3, 1.0, 0.0, 1e39, 3.0000000001]
 # every length up to 70 covers each count of elements left over after the
 # blocks of 32, 8 and 4; the others sit around the block sizes
 LENGTHS = list(range(0, 71)) + [95, 96, 97, 127, 128, 129, 255, 256, 257,
                                 1000, 1536, 4097, -1, -7]
 OFFSETS = [0, 1, 5]
+# matrix times vector: (rows, columns); the matrix is the w data
+MATRICES = [(1, 0), (0, 5), (-1, 3), (3, 1), (5, 31), (4, 32), (3, 33),
+            (7, 64), (2, 95), (6, 100), (2, 257), (1, 1000), (4, 1000)]
 
 
 def make_data(number):
@@ -115,6 +119,13 @@ def all_cases():
             out.append(("scale", off, n, s, 1))
             out.append(("axpy", off, n, s, 0))
             out.append(("fill", off, n, s, 0))
+            # same 2: the source is b
+            for name in ("exp", "tanh", "gelu"):
+                for same in (0, 1, 2):
+                    out.append((name, off, n, 0.0, same))
+        for rows, cols in MATRICES:
+            # the number of columns goes where the float of the others is
+            out.append(("matvec", off, rows, cols, 0))
     return out
 
 
@@ -131,6 +142,8 @@ def write_files(work):
         f.write(struct.pack("<4q", N, len(cases), out_size(cases), 0))
         for name, off, n, s, same in cases:
             bits = struct.unpack("<q", struct.pack("<d", s))[0]
+            if name == "matvec":
+                bits = s
             f.write(struct.pack("<5q", KINDS[name], off, n, bits, same))
     for number in range(SETS):
         a, b, w = make_data(number)
@@ -170,6 +183,15 @@ def expected(case, a, b, w):
         return ref.vec_sqrt_f32(A)
     if name == "fill":
         return ref.vec_fill_f32(n, s)
+    src = B if _same == 2 else A
+    if name == "exp":
+        return ref.vec_exp_f32(src)
+    if name == "tanh":
+        return ref.vec_tanh_f32(src)
+    if name == "gelu":
+        return ref.vec_gelu_tanh_f32(src)
+    if name == "matvec":
+        return ref.vec_matvec_bf16_f32(w[off:], b[off:], n, s)
     raise ValueError(name)
 
 

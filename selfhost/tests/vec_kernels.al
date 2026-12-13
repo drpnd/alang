@@ -7,10 +7,11 @@
 // DATA   n floats of 4 bytes (a), n floats of 4 bytes (b), n bf16 values
 //        of 2 bytes (w)
 // CASES  four words of 8 bytes: n, the number of cases, the size of OUT,
-//        0; then five words for every case: the kernel (1 to 14), the
-//        first element, the number of elements, the bits of a double for
-//        the kernels that take one float, and 1 when the destination is
-//        also the first source
+//        0; then five words for every case: the kernel (1 to 18), the
+//        first element, the number of elements (of rows for 18), the bits
+//        of a double for the kernels that take one float (the number of
+//        columns for 18), and 1 when the destination is also the first
+//        source (2: the source is b)
 // OUT    for a kernel with a result its 8 bytes; for the others the
 //        destination with 8 guard words of 4 bytes on each side
 //
@@ -114,6 +115,9 @@ fn run_dst(kind: i64, buf: i64, a: i64, b: i64, w: i64, n: i64, sbits: i64, same
         mut r = copy_bytes(dst, a, nn * 4)
         mut src = dst
     }
+    if same == 2 {
+        mut src = b
+    }
     mut s = bits_to_float(sbits)
     mut r = 99
     if kind == 7 { mut r = __vec_add_f32(dst, src, b, n) }
@@ -127,6 +131,10 @@ fn run_dst(kind: i64, buf: i64, a: i64, b: i64, w: i64, n: i64, sbits: i64, same
     if kind == 12 { mut r = __vec_sqrt_f32(dst, src, n) }
     if kind == 13 { mut r = __vec_bf16_to_f32(dst, w, n) }
     if kind == 14 { mut r = __vec_fill_f32(dst, s, n) }
+    if kind == 15 { mut r = __vec_exp_f32(dst, src, n) }
+    if kind == 16 { mut r = __vec_tanh_f32(dst, src, n) }
+    if kind == 17 { mut r = __vec_gelu_tanh_f32(dst, src, n) }
+    if kind == 18 { mut r = __vec_matvec_bf16_f32(dst, w, b, n, sbits) }
 }
 
 fn main(argc: i64, argv: i64) (r: i64)

@@ -6,8 +6,9 @@
 # script assembles the two files with the GNU assembler and writes the
 # bytes of every routine into selfhost/dfvm_as.al as the function vk_text,
 # between the two marker lines there, one string of hexadecimal digits per
-# routine.  FORM is 0 for NEON, 1 for SSE2 and 2 for AVX2; routine 13 is
-# the processor check of x86-64 and exists with form 1 only.
+# routine.  FORM is 0 for NEON, 1 for SSE2 and 2 for AVX2; the routines
+# are 0 to VK_LAST, and routine 13 is the processor check of x86-64 and
+# exists with form 1 only.
 #
 # Usage:
 #   selfhost/dfvm_vk_embed.sh           rewrite vk_text in dfvm_as.al
@@ -30,6 +31,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 AS="$ROOT/selfhost/dfvm_as.al"
+VK_LAST=17
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
 
@@ -105,11 +107,11 @@ routine() {
     echo '    mut r = 0'
     for form in 0 1 2; do
         echo "    if form == $form {"
-        last=12
-        [ "$form" = 1 ] && last=13
         id=0
-        while [ "$id" -le "$last" ]; do
-            routine "$form" "$id" || exit 1
+        while [ "$id" -le "$VK_LAST" ]; do
+            if [ "$id" != 13 ] || [ "$form" = 1 ]; then
+                routine "$form" "$id" || exit 1
+            fi
             id=$((id + 1))
         done
         echo '    }'
