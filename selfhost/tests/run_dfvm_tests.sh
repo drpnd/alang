@@ -2855,6 +2855,140 @@ dfvm_object_test "obj_make_f64" \
 
 fi
 
+echo "--- Threads and atomic memory (native code only) ---"
+
+# Threads run at the same time on several processors.  The interpreter
+# has no threads, so these programs run as machine code only: in object
+# files, from memory and as executable files.
+if [ "${DFVM_NATIVE:-1}" = "0" ]; then
+    echo "(left out: DFVM_NATIVE=0)"
+else
+
+dfvm_native_test "dfvm_threads_atomic_add" \
+    '// Threads: four threads add to one counter with atomic_add.
+fn worker(p: i64) (r: i64)
+{
+    let i: i64 = 0
+    let x: i64 = 0
+    mut i = 0
+    while i < 100000 {
+        mut x = __atomic_add(p, 1)
+        mut i = i + 1
+    }
+    mut x = __atomic_add(p + 8, 1)
+    mut x = __thread_wake(p + 8, 1)
+    mut r = 0
+}
+
+fn main() (r: i64)
+{
+    let p: i64 = 0
+    let i: i64 = 0
+    let n: i64 = 0
+    mut p = __malloc(4096)
+    if __cpu_count() > 0 {
+        println(1)
+    }
+    mut i = 0
+    while i < 4 {
+        mut n = __thread_spawn(worker, p)
+        if n != 1 {
+            println(n)
+        }
+        mut i = i + 1
+    }
+    while __atomic_load(p + 8) < 4 {
+        mut n = __atomic_load(p + 8)
+        mut n = __thread_wait(p + 8, n)
+    }
+    println(__atomic_load(p))
+    println(__atomic_cas(p, 400000, 7))
+    println(__atomic_cas(p, 400000, 9))
+    println(__atomic_swap(p, 5))
+    __atomic_store(p, 11)
+    println(__atomic_load(p))
+    mut n = __fence()
+    mut n = __thread_yield()
+    mut r = 0
+}' \
+    "1 400000 400000 7 7 11"
+
+dfvm_native_test "dfvm_threads_reused" \
+    '// Threads: 1000 jobs one after another reuse the idle thread.
+fn job(p: i64) (r: i64)
+{
+    let x: i64 = 0
+    mut x = __atomic_add(p, 1)
+    __atomic_store(p + 8, 1)
+    mut x = __thread_wake(p + 8, 1)
+    mut r = 0
+}
+
+fn main() (r: i64)
+{
+    let p: i64 = 0
+    let i: i64 = 0
+    let n: i64 = 0
+    mut p = __malloc(4096)
+    mut i = 0
+    while i < 1000 {
+        __atomic_store(p + 8, 0)
+        mut n = __thread_spawn(job, p)
+        while __atomic_load(p + 8) == 0 {
+            mut n = __thread_wait(p + 8, 0)
+        }
+        mut i = i + 1
+    }
+    println(__atomic_load(p))
+    mut r = 0
+}' \
+    "1000"
+
+# A closure that took a variable over runs on a thread: __thread_spawn
+# takes any function value.
+dfvm_native_test "dfvm_threads_closure" \
+    'fn main() (r: i64) {
+    let p: i64 = 0
+    let n: i64 = 0
+    mut p = __malloc(4096)
+    let k = 40
+    let f = |q: i64| __atomic_add(q, k + 2)
+    mut n = __thread_spawn(f, p)
+    while __atomic_load(p) == 0 {
+        mut n = __thread_yield()
+    }
+    println(__atomic_load(p))
+    mut r = 0
+}' \
+    "42"
+
+# Atomic memory without threads.  Nobody waits on p, and thread_wait
+# returns at once because p does not hold 2.
+dfvm_native_test "dfvm_atomic_builtins" \
+    'fn main() (r: i64) {
+    let p: i64 = 0
+    let n: i64 = 0
+    mut p = __malloc(4096)
+    println(__atomic_add(p, 5))
+    println(__atomic_add(p, 0 - 2))
+    println(__atomic_load(p))
+    println(__atomic_swap(p, 9))
+    println(__atomic_cas(p, 8, 1))
+    println(__atomic_cas(p, 9, 1))
+    println(__atomic_load(p))
+    mut n = __thread_wake(p, 1)
+    mut n = __thread_wait(p, 2)
+    println(__cpu_count() >= 1)
+    mut r = 0
+}' \
+    "0 5 3 3 9 9 1 1"
+
+dfvm_compile_error_test "dfvm_err_atomic_add_arguments" \
+    'fn main() (r: i64) { println(__atomic_add(8)) mut r = 0 }' \
+    "wrong number of arguments"
+
+fi
+
 echo "--- DFVM object file errors ---"
 
 dfvm_asm_error_test "obj_err_make_f64_arguments" \

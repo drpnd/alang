@@ -9,7 +9,8 @@
 # name that no alang program can define.  The functions are marked with
 # the part of the runtime they belong to, so that a program gets only the
 # parts it uses: the coroutines and the scheduler (rt_coro_*, rt_sched_*),
-# the region and slab allocators (rt_region_*, rt_slab_*), and the rest.
+# the region and slab allocators (rt_region_*, rt_slab_*), the threads
+# (rt_thread_*, rt_par_*), and the rest.
 #
 # Usage:
 #   selfhost/dfvm_rt_embed.sh           rewrite rt_text in dfvm_as.al
@@ -80,12 +81,15 @@ fi
         function out() {
             # The functions of coroutines are added only to a program that
             # uses coroutines (g_rtl_need 2 in dfvm_as.al), the allocators
-            # only to one that uses them (g_rtl_mem), and the rest to a
+            # only to one that uses them (g_rtl_mem), the threads only to
+            # one that starts threads (g_rtl_par), and the rest to a
             # program that calls one of the rest or uses coroutines.
             if (text ~ /^\.func @rt\.(coro_|sched_)/)
                 print "    if g_rtl_need >= 2 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.(region_|slab_)/)
                 print "    if g_rtl_mem >= 1 { mut r = rt(\"" text "\") }"
+            else if (text ~ /^\.func @rt\.(thread_|par_)/)
+                print "    if g_rtl_par >= 1 { mut r = rt(\"" text "\") }"
             else
                 print "    if g_rtl_need >= 1 { mut r = rt(\"" text "\") }"
             text = ""

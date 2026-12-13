@@ -158,6 +158,17 @@ let g_entry_off: i64 = 0
 // g_fn_coro holds, by function number, 1 for a .coro and 0 for a .func.
 let g_fn_coro: i64 = 0
 
+// Threads in machine code (see "Threads and atomics").  The place where a
+// new thread starts (g_rt_thr, at g_rt_thr_off) is written at the end of
+// the code when a program starts threads.  g_rt_dat is 1 when the program
+// uses the data of the runtime (builtin rt_data): rt_data_size bytes
+// behind the strings, zero at the start.  g_strs_size is the size of the
+// strings, known after phase 1.
+let g_rt_thr: i64 = 0
+let g_rt_thr_off: i64 = 0
+let g_rt_dat: i64 = 0
+let g_strs_size: i64 = 0
+
 // The runtime written in alang (selfhost/dfvm_rt.al): the builtins that
 // are DFVM functions instead of machine code written here.  Its DFVM
 // assembly is the text in rt_text below.  When a program calls one of
@@ -166,13 +177,15 @@ let g_fn_coro: i64 = 0
 // with it.  g_rtl_sym maps a builtin number to the symbol of its
 // function plus 1.  g_rtl_need says which part the program needs: 1 the
 // strings, channels and float helpers, 2 the coroutines as well;
-// g_rtl_mem is 1 when it needs the region and slab allocators.
+// g_rtl_mem is 1 when it needs the region and slab allocators,
+// g_rtl_par when it needs the threads.
 let g_rtl_len: i64 = 0
 let g_rtl_copy: i64 = 0
 let g_rtl_end: i64 = 0
 let g_rtl_start: i64 = 0
 let g_rtl_need: i64 = 0
 let g_rtl_mem: i64 = 0
+let g_rtl_par: i64 = 0
 let g_rtl_sym: i64 = 0
 
 // The object file being built, the names of its symbols, and its symbol
@@ -765,6 +778,28 @@ fn builtin_id_os() (r: i64)
     if word_is("target_os") == 1 { mut r = 71 }
     if word_is("target_cpu") == 1 { mut r = 72 }
     if word_is("chan_len") == 1 { mut r = 73 }
+    if r < 0 { mut r = builtin_id_par() }
+}
+
+// The builtins from 80 on: atomic memory, threads and the parallel loop
+// (see "Threads and atomics").  thread_start and rt_data are for the
+// runtime written in alang.
+fn builtin_id_par() (r: i64)
+{
+    mut r = 0 - 1
+    if word_is("atomic_load") == 1 { mut r = 80 }
+    if word_is("atomic_store") == 1 { mut r = 81 }
+    if word_is("atomic_add") == 1 { mut r = 82 }
+    if word_is("atomic_cas") == 1 { mut r = 83 }
+    if word_is("atomic_swap") == 1 { mut r = 84 }
+    if word_is("fence") == 1 { mut r = 85 }
+    if word_is("thread_spawn") == 1 { mut r = 86 }
+    if word_is("thread_wait") == 1 { mut r = 87 }
+    if word_is("thread_wake") == 1 { mut r = 88 }
+    if word_is("thread_yield") == 1 { mut r = 89 }
+    if word_is("cpu_count") == 1 { mut r = 90 }
+    if word_is("thread_start") == 1 { mut r = 98 }
+    if word_is("rt_data") == 1 { mut r = 99 }
 }
 
 // === Operands ===
@@ -1328,9 +1363,21 @@ fn os_pick(macos: i64, linux_a64: i64, linux_x64: i64, freebsd: i64) (r: i64)
 //   13 listen      14 accept      15 connect     16 sendto
 //   17 recvfrom    18 setsockopt  19 getsockopt  20 poll
 //   21 fcntl
+// and for threads (see "Threads and atomics"):
+//   22 the number of processors: sysctl (macOS, FreeBSD),
+//      sched_getaffinity (Linux)
+//   23 wait on a word: ulock_wait (macOS), futex (Linux), _umtx_op
+//      (FreeBSD)
+//   24 wake the threads waiting on a word: ulock_wake, futex, _umtx_op
+//   25 let other threads run: swtch_pri (macOS), sched_yield
+//   26 start a thread: mach_msg2 (macOS, to send thread_create_running
+//      to the kernel), clone (Linux), thr_new (FreeBSD)
+//   27 task_self, 28 mach_reply_port, 29 mach_port_deallocate, 30
+//      mach_port_mod_refs: the Mach calls of macOS that thread_start needs
 // Linux on aarch64 has no open, unlink and poll: the numbers there are
 // those of openat, unlinkat and ppoll, which take other arguments (see
-// os_call).
+// os_call).  The Mach calls of macOS have negative numbers.  Exit (5)
+// ends the whole program, all its threads: on Linux it is exit_group.
 fn os_nr(call: i64) (r: i64)
 {
     mut r = 0
@@ -1338,7 +1385,7 @@ fn os_nr(call: i64) (r: i64)
     if call == 2 { mut r = os_pick(4, 64, 1, 4) }
     if call == 3 { mut r = os_pick(5, 56, 2, 5) }
     if call == 4 { mut r = os_pick(6, 57, 3, 6) }
-    if call == 5 { mut r = os_pick(1, 93, 60, 1) }
+    if call == 5 { mut r = os_pick(1, 94, 231, 1) }
     if call == 6 { mut r = os_pick(10, 35, 87, 10) }
     if call == 7 { mut r = os_pick(197, 222, 9, 477) }
     if call == 8 { mut r = os_pick(73, 215, 11, 73) }
@@ -1355,6 +1402,15 @@ fn os_nr(call: i64) (r: i64)
     if call == 19 { mut r = os_pick(118, 209, 55, 118) }
     if call == 20 { mut r = os_pick(230, 73, 7, 209) }
     if call == 21 { mut r = os_pick(92, 25, 72, 92) }
+    if call == 22 { mut r = os_pick(202, 123, 204, 202) }
+    if call == 23 { mut r = os_pick(515, 98, 202, 454) }
+    if call == 24 { mut r = os_pick(516, 98, 202, 454) }
+    if call == 25 { mut r = os_pick(0 - 59, 124, 24, 331) }
+    if call == 26 { mut r = os_pick(0 - 47, 220, 56, 455) }
+    if call == 27 { mut r = 0 - 28 }
+    if call == 28 { mut r = 0 - 26 }
+    if call == 29 { mut r = 0 - 18 }
+    if call == 30 { mut r = 0 - 19 }
 }
 
 // A value that the systems do not agree on:
@@ -1534,6 +1590,76 @@ fn os_call(bid: i64) (r: i64)
     // socket_getsockopt(fd, level, name, value, size address)
     if bid == 66 { mut r = oc_plain(18, 5)  mut r = 1 }
     if bid == 67 { mut r = oc_plain(19, 5)  mut r = 1 }
+    if bid >= 87 {
+        if bid <= 89 {
+            mut r = os_call_thread(bid)
+        }
+    }
+}
+
+// The system calls of thread_wait (87), thread_wake (88) and
+// thread_yield (89), like os_call.  thread_wake on macOS is written by
+// a64_par_builtin: its flags depend on the count (returns 0 here).
+//   thread_wait(address, value): sleep while the 4 bytes at the address
+//     hold the value.  ulock_wait(UL_COMPARE_AND_WAIT, address, value, no
+//     time limit), futex(address, FUTEX_WAIT_PRIVATE, value, no time
+//     limit), _umtx_op(address, UMTX_OP_WAIT_UINT_PRIVATE, value, 0, 0)
+//   thread_wake(address, count): wake up to count threads that wait on
+//     the address.  futex(address, FUTEX_WAKE_PRIVATE, count),
+//     _umtx_op(address, UMTX_OP_WAKE_PRIVATE, count, 0, 0)
+//   thread_yield(): swtch_pri(0) or sched_yield()
+fn os_call_thread(bid: i64) (r: i64)
+{
+    mut r = 1
+    if bid == 87 {
+        mut r = oc_plain(23, 0)
+        mut g_oc_args = 2
+        if g_os == 0 {
+            mut r = oc_num(0, 1)
+            mut r = oc_arg(1, 0)
+            mut r = oc_arg(2, 1)
+            mut r = oc_num(3, 0)
+        }
+        if g_os == 1 {
+            mut r = oc_arg(0, 0)
+            mut r = oc_num(1, 128)
+            mut r = oc_arg(2, 1)
+            mut r = oc_num(3, 0)
+        }
+        if g_os == 2 {
+            mut r = oc_arg(0, 0)
+            mut r = oc_num(1, 15)
+            mut r = oc_arg(2, 1)
+            mut r = oc_num(3, 0)
+            mut r = oc_num(4, 0)
+        }
+        mut r = 1
+    }
+    if bid == 88 {
+        mut r = oc_plain(24, 0)
+        mut g_oc_args = 2
+        mut r = oc_arg(0, 0)
+        mut r = oc_arg(2, 1)
+        if g_os == 1 {
+            mut r = oc_num(1, 129)
+        }
+        if g_os == 2 {
+            mut r = oc_num(1, 16)
+            mut r = oc_num(3, 0)
+            mut r = oc_num(4, 0)
+        }
+        mut r = 1
+        if g_os == 0 {
+            mut r = 0
+        }
+    }
+    if bid == 89 {
+        mut r = oc_plain(25, 0)
+        if g_os == 0 {
+            mut r = oc_num(0, 0)
+        }
+        mut r = 1
+    }
 }
 
 // The builtins 68 to 72 that are a number of the target: socket_inet
@@ -2310,8 +2436,13 @@ fn a64_os_builtin() (r: i64)
             // add sp, sp, #16 * (arguments - 1)
             mut r = a64(0x910003FF | ((16 * (g_oc_args - 1)) << 10))
         }
-        // str x0, [sp]
-        mut r = a64(0xF90003E0)
+        if g_oc_args == 0 {
+            // push the result (thread_yield has no argument it replaces)
+            mut r = a64_push()
+        } else {
+            // str x0, [sp]
+            mut r = a64(0xF90003E0)
+        }
         mut done = 1
     }
     if g_a == 70 {
@@ -2378,6 +2509,361 @@ fn a64_ppoll() (r: i64)
     mut r = a64(0x9100C3FF)     // add sp, sp, #48
     mut r = a64(0xF90003E0)     // str x0, [sp]
     mut r = 1
+}
+
+// === Threads and atomics ===
+//
+// The builtins 80 to 99 let a program use several processors: atomic
+// memory (80 to 85), threads (86 to 89), the number of processors (90),
+// and two builtins for the runtime written in alang: thread_start (98)
+// and rt_data (99).  What each one does is in dfvm/ASSEMBLY.md.
+//
+// A thread is started with the address b of a block of 64 bytes at the
+// top of its stack (the runtime, dfvm_rt.al, makes both): +0 the
+// function, +8 its argument, +16 a word the thread waits on, +24 the
+// next idle thread, +40 the start of the stack memory.  The new thread
+// begins at the place written at g_rt_thr_off with b in x0 (rdi) and its
+// stack pointer at b; that place calls rt.thread_main(b), which runs the
+// function and never returns.  A thread is never ended: when its function
+// returns it waits for the next one (macOS does not let a thread that it
+// did not start through its C library end itself).  How a thread starts:
+//   macOS     a Mach message thread_create_running to the kernel, sent
+//             with mach_msg2 as a call of the kernel (the plain mach_msg
+//             call is refused for it), with the registers of the thread;
+//             the thread port in the answer is given back at once
+//   Linux     clone with the flags of a thread; the new thread goes on
+//             behind the system call with x0 (rax) 0 and the stack b
+//   FreeBSD   thr_new with a struct thr_param: the function, b, the stack
+//
+// Every thread loads x19 (rbx) in each function it calls, like the main
+// program, and starts with x20 (r12), the running coroutine, at 0.
+
+// The offset of the data of the runtime (rt_data) from the start of the
+// data: behind the globals and the strings, on a multiple of 8 bytes.
+fn rt_data_off() (r: i64)
+{
+    mut r = g_glob_n * 8 + ((g_strs_size + 7) / 8) * 8
+}
+
+// The size of the data of the runtime: the runtime keeps its lists of
+// threads there (see dfvm_rt.al).
+fn rt_data_size() (r: i64)
+{
+    mut r = 256
+}
+
+// The builtins 80 to 99 that are machine code (the others are in
+// os_call_thread and dfvm_rt.al).  Returns 1 when g_a is one of them,
+// after writing its code.
+fn a64_par_builtin() (r: i64)
+{
+    let done: i64 = 0
+    let mib: i64 = 0
+    mut done = 0
+    if g_a == 80 {
+        // atomic_load(address): ldr x0, [sp] ; ldar x0, [x0] ; str x0, [sp]
+        if g_b != 1 { mut r = fail_count(1) }
+        mut r = a64(0xF94003E0)
+        mut r = a64(0xC8DFFC00)
+        mut r = a64(0xF90003E0)
+        mut done = 1
+    }
+    if g_a == 81 {
+        // atomic_store(address, value): ldr x1, [sp] ; ldr x0, [sp, #16] ;
+        // stlr x1, [x0] ; add sp, sp, #16 ; str xzr, [sp]
+        if g_b != 2 { mut r = fail_count(2) }
+        mut r = a64(0xF94003E1)
+        mut r = a64(0xF9400BE0)
+        mut r = a64(0xC89FFC01)
+        mut r = a64(0x910043FF)
+        mut r = a64(0xF90003FF)
+        mut done = 1
+    }
+    if g_a == 82 {
+        // atomic_add(address, value), the old value:
+        // ldr x1, [sp] ; ldr x2, [sp, #16] ; loop: ldaxr x0, [x2] ;
+        // add x3, x0, x1 ; stlxr w4, x3, [x2] ; cbnz w4, loop ;
+        // add sp, sp, #16 ; str x0, [sp]
+        if g_b != 2 { mut r = fail_count(2) }
+        mut r = a64(0xF94003E1)
+        mut r = a64(0xF9400BE2)
+        mut r = a64(0xC85FFC40)
+        mut r = a64(0x8B010003)
+        mut r = a64(0xC804FC43)
+        mut r = a64(0x35FFFFA4)
+        mut r = a64(0x910043FF)
+        mut r = a64(0xF90003E0)
+        mut done = 1
+    }
+    if g_a == 83 {
+        // atomic_cas(address, expected, new), the old value:
+        // ldr x2, [sp] ; ldr x1, [sp, #16] ; ldr x3, [sp, #32] ;
+        // loop: ldaxr x0, [x3] ; cmp x0, x1 ; b.ne differ ;
+        // stlxr w4, x2, [x3] ; cbnz w4, loop ; differ: clrex ;
+        // add sp, sp, #32 ; str x0, [sp]
+        if g_b != 3 { mut r = fail_count(3) }
+        mut r = a64(0xF94003E2)
+        mut r = a64(0xF9400BE1)
+        mut r = a64(0xF94013E3)
+        mut r = a64(0xC85FFC60)
+        mut r = a64(0xEB01001F)
+        mut r = a64(0x54000061)
+        mut r = a64(0xC804FC62)
+        mut r = a64(0x35FFFF84)
+        mut r = a64(0xD5033F5F)
+        mut r = a64(0x910083FF)
+        mut r = a64(0xF90003E0)
+        mut done = 1
+    }
+    if g_a == 84 {
+        // atomic_swap(address, value), the old value:
+        // ldr x1, [sp] ; ldr x2, [sp, #16] ; loop: ldaxr x0, [x2] ;
+        // stlxr w4, x1, [x2] ; cbnz w4, loop ; add sp, sp, #16 ;
+        // str x0, [sp]
+        if g_b != 2 { mut r = fail_count(2) }
+        mut r = a64(0xF94003E1)
+        mut r = a64(0xF9400BE2)
+        mut r = a64(0xC85FFC40)
+        mut r = a64(0xC804FC41)
+        mut r = a64(0x35FFFFC4)
+        mut r = a64(0x910043FF)
+        mut r = a64(0xF90003E0)
+        mut done = 1
+    }
+    if g_a == 85 {
+        // fence(): dmb ish ; push 0
+        if g_b != 0 { mut r = fail_count(0) }
+        mut r = a64(0xD5033BBF)
+        mut r = a64(0xF81F0FFF)
+        mut done = 1
+    }
+    if g_a == 88 {
+        if g_os == 0 {
+            // thread_wake(address, count) on macOS: ulock_wake(
+            // UL_COMPARE_AND_WAIT, plus ULF_WAKE_ALL when count > 1,
+            // address, 0).  ldr x9, [sp] ; ldr x1, [sp, #16] ;
+            // mov x0, #1 ; mov x10, #0x101 ; cmp x9, #1 ;
+            // csel x0, x10, x0, gt ; mov x2, #0 ; ulock_wake ;
+            // add sp, sp, #16 ; str x0, [sp]
+            if g_b != 2 { mut r = fail_count(2) }
+            mut r = a64(0xF94003E9)
+            mut r = a64(0xF9400BE1)
+            mut r = a64(0xD2800020)
+            mut r = a64(0xD280202A)
+            mut r = a64(0xF100053F)
+            mut r = a64(0x9A80C140)
+            mut r = a64(0xD2800002)
+            mut r = a64_syscall(24)
+            mut r = a64_sys_error()
+            mut r = a64(0x910043FF)
+            mut r = a64(0xF90003E0)
+            mut done = 1
+        }
+    }
+    if g_a == 90 {
+        if g_b != 0 { mut r = fail_count(0) }
+        if g_os == 1 {
+            // cpu_count() on Linux: the bits set in the mask of
+            // sched_getaffinity(0, 128, buffer), at least 1.
+            mut r = a64(0xD10203FF)     // sub sp, sp, #128
+            mut r = a64(0x910003E9)     // mov x9, sp
+            mut r = a64(0x910203EA)     // add x10, sp, #128
+            mut r = a64(0xA8817D3F)     // zero: stp xzr, xzr, [x9], #16
+            mut r = a64(0xEB0A013F)     // cmp x9, x10
+            mut r = a64(0x54FFFFC3)     // b.lo zero
+            mut r = a64(0xD2800000)     // mov x0, #0
+            mut r = a64(0xD2801001)     // mov x1, #128
+            mut r = a64(0x910003E2)     // mov x2, sp
+            mut r = a64_syscall(22)
+            mut r = a64(0xD280000B)     // mov x11, #0
+            mut r = a64(0x910003E9)     // mov x9, sp
+            mut r = a64(0xF840852C)     // word: ldr x12, [x9], #8
+            mut r = a64(0xB40000AC)     // bit: cbz x12, next
+            mut r = a64(0xD100058D)     // sub x13, x12, #1
+            mut r = a64(0x8A0D018C)     // and x12, x12, x13
+            mut r = a64(0x9100056B)     // add x11, x11, #1
+            mut r = a64(0x17FFFFFC)     // b bit
+            mut r = a64(0xEB0A013F)     // next: cmp x9, x10
+            mut r = a64(0x54FFFF23)     // b.lo word
+            mut r = a64(0x910203FF)     // add sp, sp, #128
+            mut r = a64(0xF100057F)     // cmp x11, #1
+            mut r = a64(0x9A9FA560)     // csinc x0, x11, xzr, ge
+            mut r = a64_push()
+        } else {
+            // cpu_count() on macOS and FreeBSD: sysctl of hw.availcpu
+            // (CTL_HW 6, 25) or hw.ncpu (6, 3), at least 1.  The name is
+            // two 4-byte numbers at sp, the answer 4 bytes at sp + 8 and
+            // its size at sp + 16.
+            mut mib = 25
+            if g_os == 2 {
+                mut mib = 3
+            }
+            mut r = a64(0xD10083FF)     // sub sp, sp, #32
+            mut r = a64_imm(9, 6 | (mib << 32))
+            mut r = a64(0xF90003E9)     // str x9, [sp]
+            mut r = a64(0xF90007FF)     // str xzr, [sp, #8]
+            mut r = a64(0xD2800089)     // mov x9, #4
+            mut r = a64(0xF9000BE9)     // str x9, [sp, #16]
+            mut r = a64(0x910003E0)     // mov x0, sp
+            mut r = a64(0xD2800041)     // mov x1, #2
+            mut r = a64(0x910023E2)     // add x2, sp, #8
+            mut r = a64(0x910043E3)     // add x3, sp, #16
+            mut r = a64(0xD2800004)     // mov x4, #0
+            mut r = a64(0xD2800005)     // mov x5, #0
+            mut r = a64_syscall(22)
+            mut r = a64(0xB9400BE9)     // ldr w9, [sp, #8]
+            mut r = a64(0x54000043)     // b.cc good (no error)
+            mut r = a64(0xD2800009)     // mov x9, #0
+            mut r = a64(0xF100053F)     // good: cmp x9, #1
+            mut r = a64(0x9A9FA520)     // csinc x0, x9, xzr, ge
+            mut r = a64(0x910083FF)     // add sp, sp, #32
+            mut r = a64_push()
+        }
+        mut done = 1
+    }
+    if g_a == 98 {
+        if g_b != 1 { mut r = fail_count(1) }
+        mut g_rt_thr = 1
+        if g_os == 0 { mut r = a64_thread_mac() }
+        if g_os == 1 { mut r = a64_thread_linux() }
+        if g_os == 2 { mut r = a64_thread_freebsd() }
+        mut done = 1
+    }
+    if g_a == 99 {
+        // rt_data(): the address of the data of the runtime, in a fixed
+        // number of instructions (the offset is known in phase 2 only).
+        // movz x0, #low ; movk x0, #high, lsl #16 ; add x0, x19, x0 ; push
+        if g_b != 0 { mut r = fail_count(0) }
+        mut g_rt_dat = 1
+        mut r = a64(0xD2800000 | ((rt_data_off() & 65535) << 5))
+        mut r = a64(0xF2A00000 | (((rt_data_off() >> 16) & 65535) << 5))
+        mut r = a64(0x8B000260)
+        mut r = a64_push()
+        mut done = 1
+    }
+    mut r = done
+}
+
+// thread_start(b) on Linux: clone(CLONE_VM | CLONE_FS | CLONE_FILES |
+// CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, b, 0, 0, 0).  The new
+// thread has the registers of this one, x0 0 and its stack at b.  The
+// result is the number of the new thread, or negative.
+fn a64_thread_linux() (r: i64)
+{
+    mut r = a64(0xF94003E9)     // ldr x9, [sp]
+    mut r = a64_imm(0, 0x50F00)
+    mut r = a64(0xAA0903E1)     // mov x1, x9
+    mut r = a64(0xD2800002)     // mov x2, #0
+    mut r = a64(0xD2800003)     // mov x3, #0
+    mut r = a64(0xD2800004)     // mov x4, #0
+    mut r = a64_syscall(26)
+    mut r = a64(0xB5000060)     // cbnz x0, parent
+    mut r = a64(0xAA0903E0)     // mov x0, x9
+    mut r = a64_branch(0x14000000, g_rt_thr_off)
+    mut r = a64(0xF90003E0)     // parent: str x0, [sp]
+}
+
+// thread_start(b) on FreeBSD: thr_new(param, 104) with a struct
+// thr_param on the stack: +0 the function (where threads start), +8 its
+// argument b, +16 the stack memory and +24 its size up to b; the rest 0.
+// The result is 0, or negative.
+fn a64_thread_freebsd() (r: i64)
+{
+    let i: i64 = 0
+    mut r = a64_code_addr(g_rt_thr_off)
+    mut r = a64(0xF94003E9)     // ldr x9, [sp]
+    mut r = a64(0xD101C3FF)     // sub sp, sp, #112
+    mut i = 0
+    while i < 7 {
+        // stp xzr, xzr, [sp, #16 * i]
+        mut r = a64(0xA9007FFF | ((i * 2) << 15))
+        mut i = i + 1
+    }
+    mut r = a64(0xA90027E0)     // stp x0, x9, [sp]
+    mut r = a64(0xF940152A)     // ldr x10, [x9, #40]
+    mut r = a64(0xCB0A012B)     // sub x11, x9, x10
+    mut r = a64(0xA9012FEA)     // stp x10, x11, [sp, #16]
+    mut r = a64(0x910003E0)     // mov x0, sp
+    mut r = a64(0xD2800D01)     // mov x1, #104
+    mut r = a64_syscall(26)
+    mut r = a64_sys_error()
+    mut r = a64(0x9101C3FF)     // add sp, sp, #112
+    mut r = a64(0xF90003E0)     // str x0, [sp]
+}
+
+// thread_start(b) on macOS: the Mach message thread_create_running (id
+// 3412) to the task port, with the registers of the new thread
+// (ARM_THREAD_STATE64: x0 = b, sp = b, pc = where threads start, the
+// rest 0), sent and its answer received with mach_msg2 as a call of the
+// kernel.  The message and the answer use 448 bytes at sp; sp + 472 keeps
+// the result, sp + 480 b, sp + 488 the task port and sp + 492 the port for
+// the answer.  The thread port in the answer is given back
+// (mach_port_deallocate), the port for the answer destroyed
+// (mach_port_mod_refs).  The result is 0, or the negative error.
+fn a64_thread_mac() (r: i64)
+{
+    mut r = a64(0xF94003E9)     // ldr x9, [sp]
+    mut r = a64(0xD10803FF)     // sub sp, sp, #512
+    mut r = a64(0x910003EA)     // mov x10, sp
+    mut r = a64(0x910503EB)     // add x11, sp, #320
+    mut r = a64(0xA8817D5F)     // zero: stp xzr, xzr, [x10], #16
+    mut r = a64(0xEB0B015F)     // cmp x10, x11
+    mut r = a64(0x54FFFFC3)     // b.lo zero
+    mut r = a64(0xF900F3E9)     // str x9, [sp, #480]
+    mut r = a64_syscall(27)     // task_self
+    mut r = a64(0xB9000BE0)     // str w0, [sp, #8]      remote port
+    mut r = a64(0xB901EBE0)     // str w0, [sp, #488]
+    mut r = a64_syscall(28)     // mach_reply_port
+    mut r = a64(0xB9000FE0)     // str w0, [sp, #12]     local port
+    mut r = a64(0xB901EFE0)     // str w0, [sp, #492]
+    // the header: bits COPY_SEND and MAKE_SEND_ONCE, size 312; no
+    // voucher, id 3412; the NDR record; flavor 6 and count 68
+    mut r = a64_imm(10, 0x13800001513)
+    mut r = a64(0xF90003EA)     // str x10, [sp]
+    mut r = a64_imm(10, 3412 << 32)
+    mut r = a64(0xF9000BEA)     // str x10, [sp, #16]
+    mut r = a64_imm(10, 1 << 32)
+    mut r = a64(0xF9000FEA)     // str x10, [sp, #24]
+    mut r = a64_imm(10, 6 | (68 << 32))
+    mut r = a64(0xF90013EA)     // str x10, [sp, #32]
+    // the registers: x0 at +40, sp at +288, pc at +296
+    mut r = a64(0xF940F3E9)     // ldr x9, [sp, #480]
+    mut r = a64(0xF90017E9)     // str x9, [sp, #40]
+    mut r = a64(0xF90093E9)     // str x9, [sp, #288]
+    mut r = a64_code_addr(g_rt_thr_off)
+    mut r = a64(0xF90097E0)     // str x0, [sp, #296]
+    // mach_msg2(message, SEND | RCV | KOBJECT_CALL, bits | size << 32,
+    // remote | local << 32, voucher | id << 32, local << 32, 448, 0)
+    mut r = a64(0x910003E0)     // mov x0, sp
+    mut r = a64_imm(1, 0x200000003)
+    mut r = a64(0xF94003E2)     // ldr x2, [sp]
+    mut r = a64(0xF94007E3)     // ldr x3, [sp, #8]
+    mut r = a64(0xF9400BE4)     // ldr x4, [sp, #16]
+    mut r = a64(0xB9400FE5)     // ldr w5, [sp, #12]
+    mut r = a64(0xD3607CA5)     // lsl x5, x5, #32
+    mut r = a64(0xD2803806)     // mov x6, #448
+    mut r = a64(0xD2800007)     // mov x7, #0
+    mut r = a64_syscall(26)
+    mut r = a64(0xF900EFE0)     // str x0, [sp, #472]
+    mut r = a64(0xB5000140)     // cbnz x0, ports
+    mut r = a64(0xB94003EA)     // ldr w10, [sp]
+    mut r = a64(0x37F8008A)     // tbnz w10, #31, thread
+    mut r = a64(0xB94023EA)     // ldr w10, [sp, #32]     the error
+    mut r = a64(0xF900EFEA)     // str x10, [sp, #472]
+    mut r = a64(0x14000005)     // b ports
+    mut r = a64(0xB941EBE0)     // thread: ldr w0, [sp, #488]
+    mut r = a64(0xB9401FE1)     // ldr w1, [sp, #28]      the thread port
+    mut r = a64_syscall(29)     // mach_port_deallocate
+    // ports: mach_port_mod_refs(task, local, RECEIVE, -1)
+    mut r = a64(0xB941EBE0)     // ldr w0, [sp, #488]
+    mut r = a64(0xB941EFE1)     // ldr w1, [sp, #492]
+    mut r = a64(0xD2800022)     // mov x2, #1
+    mut r = a64(0x92800003)     // mov x3, #-1
+    mut r = a64_syscall(30)
+    mut r = a64(0xF940EFE0)     // ldr x0, [sp, #472]
+    mut r = a64(0xCB0003E0)     // neg x0, x0
+    mut r = a64(0x910803FF)     // add sp, sp, #512
+    mut r = a64(0xF90003E0)     // str x0, [sp]
 }
 
 fn a64_builtin() (r: i64)
@@ -2659,7 +3145,9 @@ fn a64_ins(op: i64) (r: i64)
             if a64_float_builtin() == 0 {
                 if a64_mem_builtin() == 0 {
                     if a64_os_builtin() == 0 {
-                        mut r = a64_builtin()
+                        if a64_par_builtin() == 0 {
+                            mut r = a64_builtin()
+                        }
                     }
                 }
             }
@@ -2729,10 +3217,12 @@ fn a64_syscall(call: i64) (r: i64)
     let nr: i64 = 0
     mut nr = os_nr(call)
     if g_os == 0 {
-        mut r = a64(0xD2800010 | (nr << 5))
+        // mov x16, #number (negative for the Mach calls) ; svc #0x80
+        mut r = a64_imm(16, nr)
         mut r = a64(0xD4001001)
     } else {
-        mut r = a64(0xD2800008 | (nr << 5))
+        // mov x8, #number ; svc #0
+        mut r = a64_imm(8, nr)
         mut r = a64(0xD4000001)
     }
     mut r = 0
@@ -2938,6 +3428,18 @@ fn a64_runtime() (r: i64)
         mut r = a64(0xD65F03C0)     // ret
         mut r = a64(0xD2800000)     // differ: mov x0, #0
         mut r = a64(0xD65F03C0)     // ret
+    }
+    if g_rt_thr == 1 {
+        // Where a new thread starts, with its block in x0 and the stack
+        // pointer at it (see "Threads and atomics"): no frame, no
+        // coroutine, then rt.thread_main(b), which does not return.
+        mut g_rt_thr_off = g_code_pos
+        mut r = a64(0xD280001D)     // mov x29, #0
+        mut r = a64(0xD280001E)     // mov x30, #0
+        mut r = a64(0xD2800014)     // mov x20, #0
+        mut r = a64_push()
+        mut r = a64_branch(0x94000000, rtl_sym_off(255))
+        mut r = a64(0x14000000)     // b .
     }
     mut r = 0
 }
@@ -3208,8 +3710,13 @@ fn x64_os_builtin() (r: i64)
             mut r = xb(3, 0x4881C4)
             mut r = code32(8 * (g_oc_args - 1))
         }
-        // mov [rsp], rax
-        mut r = xb(4, 0x48890424)
+        if g_oc_args == 0 {
+            // push rax (no argument to replace)
+            mut r = code8(0x50)
+        } else {
+            // mov [rsp], rax
+            mut r = xb(4, 0x48890424)
+        }
         mut done = 1
     }
     if g_a == 70 {
@@ -3243,6 +3750,188 @@ fn x64_os_builtin() (r: i64)
         // push number
         mut r = code8(0x68)
         mut r = code32(__mem_load(g_oc_val))
+        mut done = 1
+    }
+    mut r = done
+}
+
+// The builtins 80 to 99 that are machine code (see a64_par_builtin).
+fn x64_par_builtin() (r: i64)
+{
+    let done: i64 = 0
+    mut done = 0
+    if g_a == 80 {
+        // atomic_load(address): mov rax, [rsp] ; mov rax, [rax] ;
+        // mov [rsp], rax
+        if g_b != 1 { mut r = fail_count(1) }
+        mut r = xb(4, 0x488B0424)
+        mut r = xb(3, 0x488B00)
+        mut r = xb(4, 0x48890424)
+        mut done = 1
+    }
+    if g_a == 81 {
+        // atomic_store(address, value): pop rcx ; mov rax, [rsp] ;
+        // xchg [rax], rcx ; mov qword [rsp], 0
+        if g_b != 2 { mut r = fail_count(2) }
+        mut r = code8(0x59)
+        mut r = xb(4, 0x488B0424)
+        mut r = xb(3, 0x488708)
+        mut r = xb(4, 0x48C70424)
+        mut r = code32(0)
+        mut done = 1
+    }
+    if g_a == 82 {
+        // atomic_add(address, value): pop rcx ; mov rax, [rsp] ;
+        // lock xadd [rax], rcx ; mov [rsp], rcx
+        if g_b != 2 { mut r = fail_count(2) }
+        mut r = code8(0x59)
+        mut r = xb(4, 0x488B0424)
+        mut r = xb(5, 0xF0480FC108)
+        mut r = xb(4, 0x48890C24)
+        mut done = 1
+    }
+    if g_a == 83 {
+        // atomic_cas(address, expected, new): pop rcx ; pop rax ;
+        // mov rdx, [rsp] ; lock cmpxchg [rdx], rcx ; mov [rsp], rax
+        if g_b != 3 { mut r = fail_count(3) }
+        mut r = xb(2, 0x5958)
+        mut r = xb(4, 0x488B1424)
+        mut r = xb(5, 0xF0480FB10A)
+        mut r = xb(4, 0x48890424)
+        mut done = 1
+    }
+    if g_a == 84 {
+        // atomic_swap(address, value): pop rcx ; mov rax, [rsp] ;
+        // xchg [rax], rcx ; mov [rsp], rcx
+        if g_b != 2 { mut r = fail_count(2) }
+        mut r = code8(0x59)
+        mut r = xb(4, 0x488B0424)
+        mut r = xb(3, 0x488708)
+        mut r = xb(4, 0x48890C24)
+        mut done = 1
+    }
+    if g_a == 85 {
+        // fence(): mfence ; push 0
+        if g_b != 0 { mut r = fail_count(0) }
+        mut r = xb(3, 0x0FAEF0)
+        mut r = xb(2, 0x6A00)
+        mut done = 1
+    }
+    if g_a == 90 {
+        if g_b != 0 { mut r = fail_count(0) }
+        if g_os == 1 {
+            // cpu_count() on Linux (see a64_par_builtin)
+            mut r = xb(7, 0x4881EC80000000)     // sub rsp, 128
+            mut r = xb(3, 0x4889E7)             // mov rdi, rsp
+            mut r = xb(5, 0xB910000000)         // mov ecx, 16
+            mut r = xb(2, 0x31C0)               // xor eax, eax
+            mut r = xb(3, 0xF348AB)             // rep stosq
+            mut r = xb(2, 0x31FF)               // xor edi, edi
+            mut r = xb(5, 0xBE80000000)         // mov esi, 128
+            mut r = xb(3, 0x4889E2)             // mov rdx, rsp
+            mut r = x64_syscall(22)
+            mut r = xb(2, 0x31C9)               // xor ecx, ecx
+            mut r = xb(3, 0x4889E6)             // mov rsi, rsp
+            mut r = xb(5, 0xBA10000000)         // mov edx, 16
+            mut r = xb(3, 0x488B06)             // word: mov rax, [rsi]
+            mut r = xb(3, 0x4885C0)             // bit: test rax, rax
+            mut r = xb(2, 0x740C)               // jz next
+            mut r = xb(4, 0x488D78FF)           // lea rdi, [rax - 1]
+            mut r = xb(3, 0x4821F8)             // and rax, rdi
+            mut r = xb(3, 0x48FFC1)             // inc rcx
+            mut r = xb(2, 0xEBEF)               // jmp bit
+            mut r = xb(4, 0x4883C608)           // next: add rsi, 8
+            mut r = xb(2, 0xFFCA)               // dec edx
+            mut r = xb(2, 0x75E4)               // jnz word
+            mut r = xb(7, 0x4881C480000000)     // add rsp, 128
+            mut r = xb(3, 0x4885C9)             // test rcx, rcx
+            mut r = xb(2, 0x7505)               // jnz over
+            mut r = xb(5, 0xB901000000)         // mov ecx, 1
+            mut r = code8(0x51)                 // over: push rcx
+        } else {
+            // cpu_count() on FreeBSD: sysctl of hw.ncpu (6, 3)
+            mut r = xb(4, 0x4883EC20)           // sub rsp, 32
+            mut r = xb(2, 0x48B8)               // mov rax, 0x300000006
+            mut r = code64(0x300000006)
+            mut r = xb(4, 0x48890424)           // mov [rsp], rax
+            mut r = xb(5, 0x48C7442408)         // mov qword [rsp + 8], 0
+            mut r = code32(0)
+            mut r = xb(5, 0x48C7442410)         // mov qword [rsp + 16], 4
+            mut r = code32(4)
+            mut r = xb(3, 0x4889E7)             // mov rdi, rsp
+            mut r = xb(5, 0xBE02000000)         // mov esi, 2
+            mut r = xb(5, 0x488D542408)         // lea rdx, [rsp + 8]
+            mut r = xb(5, 0x4C8D542410)         // lea r10, [rsp + 16]
+            mut r = xb(3, 0x4531C0)             // xor r8d, r8d
+            mut r = xb(3, 0x4531C9)             // xor r9d, r9d
+            mut r = x64_syscall(22)
+            mut r = xb(2, 0x7309)               // jnc good
+            mut r = xb(5, 0x48C7442408)         // mov qword [rsp + 8], 0
+            mut r = code32(0)
+            mut r = xb(4, 0x8B442408)           // good: mov eax, [rsp + 8]
+            mut r = xb(4, 0x4883C420)           // add rsp, 32
+            mut r = xb(4, 0x4883F801)           // cmp rax, 1
+            mut r = xb(2, 0x7D05)               // jge over
+            mut r = xb(5, 0xB801000000)         // mov eax, 1
+            mut r = code8(0x50)                 // over: push rax
+        }
+        mut done = 1
+    }
+    if g_a == 98 {
+        if g_b != 1 { mut r = fail_count(1) }
+        mut g_rt_thr = 1
+        if g_os == 1 {
+            // thread_start(b) on Linux (see a64_thread_linux):
+            // mov edi, flags ; mov rsi, [rsp] ; xor edx, edx ;
+            // xor r10d, r10d ; xor r8d, r8d ; clone ; test rax, rax ;
+            // jnz parent ; mov rdi, rsi ; jmp start ; parent:
+            // mov [rsp], rax
+            mut r = xb(5, 0xBF000F0500)
+            mut r = xb(4, 0x488B3424)
+            mut r = xb(2, 0x31D2)
+            mut r = xb(3, 0x4531D2)
+            mut r = xb(3, 0x4531C0)
+            mut r = x64_syscall(26)
+            mut r = xb(3, 0x4885C0)
+            mut r = xb(2, 0x7508)
+            mut r = xb(3, 0x4889F7)
+            mut r = code8(0xE9)
+            mut r = x64_rel32(g_rt_thr_off)
+            mut r = xb(4, 0x48890424)
+        } else {
+            // thread_start(b) on FreeBSD (see a64_thread_freebsd)
+            mut r = xb(4, 0x488B0424)           // mov rax, [rsp]
+            mut r = xb(4, 0x4883EC70)           // sub rsp, 112
+            mut r = xb(3, 0x4889C2)             // mov rdx, rax
+            mut r = xb(3, 0x4889E7)             // mov rdi, rsp
+            mut r = xb(5, 0xB90E000000)         // mov ecx, 14
+            mut r = xb(2, 0x31C0)               // xor eax, eax
+            mut r = xb(3, 0xF348AB)             // rep stosq
+            mut r = xb(3, 0x488D05)             // lea rax, [rip + start]
+            mut r = x64_rel32(g_rt_thr_off)
+            mut r = xb(4, 0x48890424)           // mov [rsp], rax
+            mut r = xb(5, 0x4889542408)         // mov [rsp + 8], rdx
+            mut r = xb(4, 0x488B4228)           // mov rax, [rdx + 40]
+            mut r = xb(5, 0x4889442410)         // mov [rsp + 16], rax
+            mut r = xb(3, 0x4889D1)             // mov rcx, rdx
+            mut r = xb(3, 0x4829C1)             // sub rcx, rax
+            mut r = xb(5, 0x48894C2418)         // mov [rsp + 24], rcx
+            mut r = xb(3, 0x4889E7)             // mov rdi, rsp
+            mut r = xb(5, 0xBE68000000)         // mov esi, 104
+            mut r = x64_syscall(26)
+            mut r = x64_sys_error()
+            mut r = xb(4, 0x4883C470)           // add rsp, 112
+            mut r = xb(4, 0x48890424)           // mov [rsp], rax
+        }
+        mut done = 1
+    }
+    if g_a == 99 {
+        // rt_data(): lea rax, [rbx + offset] ; push rax
+        if g_b != 0 { mut r = fail_count(0) }
+        mut g_rt_dat = 1
+        mut r = xb(3, 0x488D83)
+        mut r = code32(rt_data_off())
+        mut r = code8(0x50)
         mut done = 1
     }
     mut r = done
@@ -3855,7 +4544,9 @@ fn x64_ins2(op: i64) (r: i64)
             if x64_float_builtin() == 0 {
                 if x64_mem_builtin() == 0 {
                     if x64_os_builtin() == 0 {
-                        mut r = x64_builtin()
+                        if x64_par_builtin() == 0 {
+                            mut r = x64_builtin()
+                        }
                     }
                 }
             }
@@ -4038,6 +4729,18 @@ fn x64_runtime() (r: i64)
         mut r = xb(4, 0x84C075F0)       // test al, al ; jnz loop
         mut r = xb(6, 0xB801000000C3)   // mov eax, 1 ; ret
         mut r = xb(3, 0x31C0C3)         // differ: xor eax, eax ; ret
+    }
+    if g_rt_thr == 1 {
+        // where a new thread starts, with its block in rdi (see
+        // a64_runtime); FreeBSD leaves the stack 8 bytes below it
+        mut g_rt_thr_off = g_code_pos
+        mut r = xb(4, 0x4883E4F0)       // and rsp, -16
+        mut r = xb(2, 0x31ED)           // xor ebp, ebp
+        mut r = xb(3, 0x4531E4)         // xor r12d, r12d
+        mut r = code8(0x57)             // push rdi
+        mut r = code8(0xE8)             // call rt.thread_main
+        mut r = x64_rel32(rtl_sym_off(255))
+        mut r = xb(2, 0xEBFE)           // jmp .
     }
     mut r = 0
 }
@@ -4425,7 +5128,7 @@ fn run_pass() (r: i64)
         // The program calls a builtin that is written in alang: the
         // runtime follows the input, here and in phase 2.
         if g_phase == 1 {
-            if g_rtl_need + g_rtl_mem >= 1 {
+            if g_rtl_need + g_rtl_mem + g_rtl_par >= 1 {
                 if g_rtl_start == 0 {
                     if g_depth == 0 {
                         mut r = rtl_load()
@@ -4560,6 +5263,7 @@ fn rtl_arity(bid: i64) (r: i64)
     if bid == 45 { mut r = 2 }
     if bid == 46 { mut r = 1 }
     if bid == 73 { mut r = 1 }
+    if bid == 86 { mut r = 2 }
 }
 
 // One piece of the runtime text: lines with "|" between them, which
@@ -4619,6 +5323,10 @@ fn rt_text() (r: i64)
     if g_rtl_need >= 2 { mut r = rt(".func @rt.sched_create|ret r: i64|push_i64 4096|call_builtin alloc 1|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_need >= 2 { mut r = rt(".func @rt.sched_spawn|param q: i64|param c: i64|ret r: i64|local place: i64|push_i64 0|pop_local place|push_local c|push_i64 0|i64.ne|br_ifz L52|push_local q|push_i64 8|i64.add|i64.load|pop_local place|push_local q|push_i64 24|i64.add|push_local place|push_i64 8|i64.mul|i64.add|push_local c|i64.store|push_local q|push_i64 8|i64.add|push_local place|push_i64 1|i64.add|i64.store|push_local q|push_local q|i64.load|push_i64 1|i64.add|i64.store|L52:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_need >= 2 { mut r = rt(".func @rt.sched_run|param q: i64|ret r: i64|local place: i64|push_i64 0|pop_local place|local c: i64|push_i64 0|pop_local c|local v: i64|push_i64 0|pop_local v|L53:|push_local q|i64.load|push_i64 0|i64.gt|br_ifz L54|push_local q|push_i64 16|i64.add|i64.load|pop_local place|push_local q|push_i64 24|i64.add|push_local place|push_i64 8|i64.mul|i64.add|i64.load|pop_local c|push_local c|push_i64 0|i64.ne|br_ifz L55|push_local c|call @rt.coro_resume 1|pop_local v|push_local c|push_i64 16|i64.add|i64.load|push_i64 1|i64.eq|br_ifz L56|push_local q|push_i64 24|i64.add|push_local place|push_i64 8|i64.mul|i64.add|push_i64 0|i64.store|push_local q|push_local q|i64.load|push_i64 1|i64.sub|i64.store|L56:|L55:|push_local place|push_i64 1|i64.add|pop_local place|push_local place|push_i64 64|i64.ge|br_ifz L57|push_i64 0|pop_local place|L57:|push_local q|push_i64 16|i64.add|push_local place|i64.store|br L53|L54:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_par >= 1 { mut r = rt(".func @rt.par_lock|param a: i64|ret r: i64|local res: i64|push_i64 0|pop_local res|L58:|push_local a|push_i64 1|call_builtin atomic_swap 2|push_i64 0|i64.ne|br_ifz L59|call_builtin thread_yield 0|pop_local res|br L58|L59:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_par >= 1 { mut r = rt(".func @rt.par_unlock|param a: i64|ret r: i64|push_local a|push_i64 0|call_builtin atomic_store 2|pop|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_par >= 1 { mut r = rt(".func @rt.thread_spawn|param f: i64|param arg: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local b: i64|push_i64 0|pop_local b|local m: i64|push_i64 0|pop_local m|local size: i64|push_i64 0|pop_local size|local res: i64|push_i64 0|pop_local res|call_builtin rt_data 0|pop_local d|push_local d|call @rt.par_lock 1|pop_local res|push_local d|push_i64 8|i64.add|i64.load|pop_local b|push_local b|push_i64 0|i64.ne|br_ifz L60|push_local d|push_i64 8|i64.add|push_local b|push_i64 24|i64.add|i64.load|i64.store|L60:|push_local d|call @rt.par_unlock 1|pop_local res|push_local b|push_i64 0|i64.ne|br_ifz L61|push_local b|push_local f|i64.store|push_local b|push_i64 8|i64.add|push_local arg|i64.store|push_local b|push_i64 16|i64.add|push_i64 1|call_builtin atomic_store 2|pop|push_local b|push_i64 16|i64.add|push_i64 1|call_builtin thread_wake 2|pop_local res|push_i64 1|pop_local res|br L62|L61:|push_i64 8388608|pop_local size|push_local size|call_builtin alloc 1|pop_local m|push_local m|push_i64 0|i64.gt|br_ifz L63|push_local m|push_i64 16384|push_i64 0|call_builtin os_mprotect 3|pop_local res|push_local m|push_local size|i64.add|push_i64 64|i64.sub|pop_local b|push_local b|push_local f|i64.store|push_local b|push_i64 8|i64.add|push_local arg|i64.store|push_local b|push_i64 16|i64.add|push_i64 1|i64.store|push_local b|push_i64 40|i64.add|push_local m|i64.store|push_local b|push_i64 48|i64.add|push_local size|i64.store|push_local b|call_builtin thread_start 1|pop_local res|push_local res|push_i64 0|i64.lt|br_ifz L64|push_local m|push_local size|call_builtin release 2|pop_local m|br L65|L64:|push_i64 1|pop_local res|L65:|br L66|L63:|push_local m|pop_local res|L66:|L62:|push_local res|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_par >= 1 { mut r = rt(".func @rt.thread_main|param b: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local f: i64|push_i64 0|pop_local f|local res: i64|push_i64 0|pop_local res|call_builtin rt_data 0|pop_local d|L67:|push_local d|push_i64 0|i64.ne|br_ifz L68|L69:|push_local b|push_i64 16|i64.add|call_builtin atomic_load 1|push_i64 0|i64.eq|br_ifz L70|push_local b|push_i64 16|i64.add|push_i64 0|call_builtin thread_wait 2|pop_local res|br L69|L70:|push_local b|i64.load|pop_local f|push_local f|local __dfvm_f0: i64|pop_local __dfvm_f0|push_local __dfvm_f0|push_i64 0|i64.lt|br_ifz L71|push_i64 0|push_local __dfvm_f0|i64.sub|i64.load|br L72|L71:|push_local __dfvm_f0|L72:|push_local b|push_i64 8|i64.add|i64.load|push_local __dfvm_f0|push_i64 0|i64.lt|br_ifz L73|push_i64 0|push_local __dfvm_f0|i64.sub|call_ptr 3|br L74|L73:|call_ptr 2|L74:|pop_local res|push_local b|push_i64 16|i64.add|push_i64 0|call_builtin atomic_store 2|pop|push_local d|call @rt.par_lock 1|pop_local res|push_local b|push_i64 24|i64.add|push_local d|push_i64 8|i64.add|i64.load|i64.store|push_local d|push_i64 8|i64.add|push_local b|i64.store|push_local d|call @rt.par_unlock 1|pop_local res|br L67|L68:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
     mut r = 0
 }
 // <<< runtime text
@@ -4655,12 +5363,33 @@ fn rtl_note(idx: i64) (r: i64)
     mut g_ws = g_ws + 3
     mut g_wl = g_wl - 3
     mut bid = builtin_id()
+    if word_is("thread_main") == 1 {
+        mut bid = 255
+    }
     mut g_ws = g_ws - 3
     mut g_wl = g_wl + 3
     if bid > 0 {
         __mem_store(g_rtl_sym + bid * 8, idx + 1)
     }
     mut r = 0
+}
+
+// The code offset of the function of the runtime noted under number bid
+// by rtl_note (0 while phase 1 measures): a builtin, or 255 for
+// rt.thread_main, where a new thread starts.
+fn rtl_sym_off(bid: i64) (r: i64)
+{
+    let idx: i64 = 0
+    mut r = 0
+    if g_emit == 1 {
+        mut idx = __mem_load(g_rtl_sym + bid * 8)
+        if idx == 0 {
+            mut r = fail("internal: the runtime has no function for this builtin")
+            mut r = 0
+        } else {
+            mut r = __mem_load(g_sym_val + (idx - 1) * 8)
+        }
+    }
 }
 
 // 1 when the name read last starts with "rt.", the names of the runtime.
@@ -4703,8 +5432,8 @@ fn rtl_target() (r: i64)
 // The code offset of the function of the runtime for builtin bid (0 while
 // phase 1 measures), and a note that the runtime is needed: its first
 // part for strings and channels (g_rtl_need 1), that and the coroutines
-// when the builtin belongs to them (2), or the region and slab
-// allocators (g_rtl_mem).
+// when the builtin belongs to them (2), the region and slab allocators
+// (g_rtl_mem), or the threads (g_rtl_par).
 fn rtl_function(bid: i64) (r: i64)
 {
     let idx: i64 = 0
@@ -4722,6 +5451,10 @@ fn rtl_function(bid: i64) (r: i64)
         if bid <= 46 {
             mut part = 0
             mut g_rtl_mem = 1
+        }
+        if bid >= 80 {
+            mut part = 0
+            mut g_rtl_par = 1
         }
     }
     if g_rtl_need < part {
@@ -5093,10 +5826,14 @@ fn build_symbols() (r: i64)
 }
 
 // The size of the data section.  It is never empty, so that the symbol
-// every function refers to has something to stand at.
+// every function refers to has something to stand at.  The data of the
+// runtime (rt_data), when used, comes last.
 fn data_size() (r: i64)
 {
     mut r = g_glob_n * 8 + g_strs_pos
+    if g_rt_dat == 1 {
+        mut r = rt_data_off() + rt_data_size()
+    }
     if r == 0 {
         mut r = 8
     }
@@ -6348,11 +7085,14 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_rtl_end = 0
         mut g_rtl_need = 2
         mut g_rtl_mem = 1
+        mut g_rtl_par = 1
         mut r = rt_text()
         mut g_rtl_need = 0
         mut g_rtl_mem = 0
+        mut g_rtl_par = 0
         mut g_rtl_len = g_rtl_end
-        mut g_rtl_sym = alloc(1024)
+        // a place for every builtin number up to 255
+        mut g_rtl_sym = alloc(2048)
         // a .func line takes at least 8 bytes of the text
         mut g_fn_params = alloc(g_src_len + g_rtl_len + 128)
         mut g_fn_slots = alloc(g_src_len + g_rtl_len + 128)
@@ -6375,6 +7115,7 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut r = run_pass()
         mut r = code_end()
         mut g_code_size = g_code_pos
+        mut g_strs_size = g_strs_pos
         if g_errors == 0 {
             // Bytecode starts with a branch to main, and --run calls it.
             if g_fmt != 2 {

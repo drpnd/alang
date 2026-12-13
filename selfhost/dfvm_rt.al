@@ -2,7 +2,8 @@
 //
 // The builtins of the DFVM that are written in alang instead of machine
 // code: float literals and printing, the string builtins, the channels,
-// the region and slab allocators, the coroutines and the scheduler.  The DFVM assembler
+// the region and slab allocators, the coroutines and the scheduler, and
+// the threads.  The DFVM assembler
 // (dfvm_as.al) carries the DFVM assembly of this file and adds it to a
 // program that calls one of them, in an object file or run from memory.
 // The bytecode interpreters have these builtins themselves and do not use
@@ -492,6 +493,108 @@ fn rt_sched_run(q: i64) (r: i64)
             mut place = 0
         }
         __mem_store(q + 16, place)
+    }
+    mut r = 0
+}
+
+// === Threads ===
+//
+// A thread runs on 8 MiB of stack from __malloc, with a page at the
+// bottom that may not be touched.  The 64 bytes at the top of the stack
+// are the block of the thread (dfvm_as.al, "Threads and atomics"):
+//   +0   the function the thread runs     +8   its argument
+//   +16  the work word: 1 while the thread has a function to run, 0 while
+//        it waits for one (it sleeps on this word with __thread_wait)
+//   +24  the next idle thread             +40  the start of the stack
+//   +48  the size of the stack
+// Threads are never ended.  A thread whose function has returned puts
+// itself on the list of idle threads, and __thread_spawn gives it the
+// next function.  The list is in the data of the runtime (__rt_data()):
+//   +0   a lock (0 free, 1 taken)         +8   the first idle thread
+
+// Take the lock at address a: wait while another thread holds it.
+fn rt_par_lock(a: i64) (r: i64)
+{
+    let res: i64 = 0
+    while __atomic_swap(a, 1) != 0 {
+        mut res = __thread_yield()
+    }
+    mut r = 0
+}
+
+// Give the lock at address a back.
+fn rt_par_unlock(a: i64) (r: i64)
+{
+    __atomic_store(a, 0)
+    mut r = 0
+}
+
+// Run f(arg) on a thread: an idle one, or a new one.  The result is 1, or
+// negative when no thread could be started.
+fn rt_thread_spawn(f: i64, arg: i64) (r: i64)
+{
+    let d: i64 = 0
+    let b: i64 = 0
+    let m: i64 = 0
+    let size: i64 = 0
+    let res: i64 = 0
+    mut d = __rt_data()
+    mut res = rt_par_lock(d)
+    mut b = __mem_load(d + 8)
+    if b != 0 {
+        __mem_store(d + 8, __mem_load(b + 24))
+    }
+    mut res = rt_par_unlock(d)
+    if b != 0 {
+        __mem_store(b, f)
+        __mem_store(b + 8, arg)
+        __atomic_store(b + 16, 1)
+        mut res = __thread_wake(b + 16, 1)
+        mut res = 1
+    } else {
+        mut size = 8388608
+        mut m = __malloc(size)
+        if m > 0 {
+            mut res = __os_mprotect(m, 16384, 0)
+            mut b = m + size - 64
+            __mem_store(b, f)
+            __mem_store(b + 8, arg)
+            __mem_store(b + 16, 1)
+            __mem_store(b + 40, m)
+            __mem_store(b + 48, size)
+            mut res = __thread_start(b)
+            if res < 0 {
+                mut m = __release(m, size)
+            } else {
+                mut res = 1
+            }
+        } else {
+            mut res = m
+        }
+    }
+    mut r = res
+}
+
+// Where every thread runs (the machine code of dfvm_as.al calls it with
+// the block b of the thread): run the function of the block, then wait as
+// an idle thread for the next one.  It never returns.
+fn rt_thread_main(b: i64) (r: i64)
+{
+    let d: i64 = 0
+    let f: i64 = 0
+    let res: i64 = 0
+    mut d = __rt_data()
+    while d != 0 {
+        while __atomic_load(b + 16) == 0 {
+            mut res = __thread_wait(b + 16, 0)
+        }
+        mut f = __mem_load(b)
+        mut res = __call_fn(f, __mem_load(b + 8))
+        __atomic_store(b + 16, 0)
+        mut res = rt_par_lock(d)
+        __mem_store(b + 24, __mem_load(d + 8))
+        __mem_store(d + 8, b)
+        mut res = rt_par_unlock(d)
     }
     mut r = 0
 }

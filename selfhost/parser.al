@@ -4235,6 +4235,63 @@ fn dfvm_builtin_arity_os(bid: i64) (r: i64)
     if bid == 72 { mut r = 0 }
 }
 
+// The builtins from 80 on: atomic memory, threads and the parallel loop
+// (dfvm/ASSEMBLY.md, "Threads and atomics").  __thread_start and
+// __rt_data are for the runtime of DFVM machine code (dfvm_rt.al).  They
+// exist in machine code only.
+fn dfvm_builtin_name_par(bid: i64) (r: i64)
+{
+    mut r = 0
+    if bid == 80 { mut r = "atomic_load" }
+    if bid == 81 { mut r = "atomic_store" }
+    if bid == 82 { mut r = "atomic_add" }
+    if bid == 83 { mut r = "atomic_cas" }
+    if bid == 84 { mut r = "atomic_swap" }
+    if bid == 85 { mut r = "fence" }
+    if bid == 86 { mut r = "thread_spawn" }
+    if bid == 87 { mut r = "thread_wait" }
+    if bid == 88 { mut r = "thread_wake" }
+    if bid == 89 { mut r = "thread_yield" }
+    if bid == 90 { mut r = "cpu_count" }
+    if bid == 98 { mut r = "thread_start" }
+    if bid == 99 { mut r = "rt_data" }
+}
+
+// The number of the builtin from 80 on that the alang name sname calls
+// (the whole name is compared), or -1.
+fn dfvm_builtin_bid_par(sname: i64) (r: i64)
+{
+    mut r = 0 - 1
+    if my_str_eq(sname, "__atomic_load") == 1 { mut r = 80 }
+    if my_str_eq(sname, "__atomic_store") == 1 { mut r = 81 }
+    if my_str_eq(sname, "__atomic_add") == 1 { mut r = 82 }
+    if my_str_eq(sname, "__atomic_cas") == 1 { mut r = 83 }
+    if my_str_eq(sname, "__atomic_swap") == 1 { mut r = 84 }
+    if my_str_eq(sname, "__fence") == 1 { mut r = 85 }
+    if my_str_eq(sname, "__thread_spawn") == 1 { mut r = 86 }
+    if my_str_eq(sname, "__thread_wait") == 1 { mut r = 87 }
+    if my_str_eq(sname, "__thread_wake") == 1 { mut r = 88 }
+    if my_str_eq(sname, "__thread_yield") == 1 { mut r = 89 }
+    if my_str_eq(sname, "__cpu_count") == 1 { mut r = 90 }
+    if my_str_eq(sname, "__thread_start") == 1 { mut r = 98 }
+    if my_str_eq(sname, "__rt_data") == 1 { mut r = 99 }
+}
+
+// The number of arguments of a builtin from 80 on.
+fn dfvm_builtin_arity_par(bid: i64) (r: i64)
+{
+    mut r = 0
+    if bid == 80 { mut r = 1 }
+    if bid == 81 { mut r = 2 }
+    if bid == 82 { mut r = 2 }
+    if bid == 83 { mut r = 3 }
+    if bid == 84 { mut r = 2 }
+    if bid == 86 { mut r = 2 }
+    if bid == 87 { mut r = 2 }
+    if bid == 88 { mut r = 2 }
+    if bid == 98 { mut r = 1 }
+}
+
 // The assembly name of a builtin (operand of call_builtin).  Builtins
 // without a name here are written as their number.
 fn dfvm_builtin_name(bid: i64) (r: i64)
@@ -4278,6 +4335,7 @@ fn dfvm_builtin_name(bid: i64) (r: i64)
     if bid == 36 { mut r = "alloca" }
     if bid >= 37 { mut r = dfvm_builtin_name_mem(bid) }
     if bid >= 50 { mut r = dfvm_builtin_name_os(bid) }
+    if bid >= 80 { mut r = dfvm_builtin_name_par(bid) }
 }
 
 // Start an instruction line: four spaces and the name.
@@ -5862,6 +5920,8 @@ fn dfvm_builtin_bid(sname: i64) (r: i64)
     if b2 > 0 { mut r = b2 }
     mut b2 = dfvm_builtin_bid_os(sname)
     if b2 > 0 { mut r = b2 }
+    mut b2 = dfvm_builtin_bid_par(sname)
+    if b2 > 0 { mut r = b2 }
     if r == 0 - 1 { mut r = 3 }
 }
 
@@ -5869,6 +5929,11 @@ fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
 {
     let bid: i64 = 0
     mut bid = dfvm_builtin_bid(sname)
+    if bid >= 80 {
+        if nargs != dfvm_builtin_arity_par(bid) {
+            mut r = compile_error("wrong number of arguments", sname)
+        }
+    } else {
     if bid >= 50 {
         if nargs != dfvm_builtin_arity_os(bid) {
             mut r = compile_error("wrong number of arguments", sname)
@@ -5879,6 +5944,7 @@ fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
                 mut r = compile_error("wrong number of arguments", sname)
             }
         }
+    }
     }
     mut r = dfvm_ins_builtin(bid, nargs)
     mut r = 0
