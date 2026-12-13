@@ -110,6 +110,22 @@ compile_asm() {
     [ -s "$2" ]
 }
 
+# example_source FILE DIR
+# Prints the path of the source to build for the example FILE.  A file
+# with no main is a library that other examples import
+# (examples/stdlib.al) and cannot be a program by itself: for it the path
+# is a copy in DIR that ends with an empty main, so that the build still
+# checks every function of the library.
+example_source() {
+    if grep -q -E '^[[:space:]]*(fn|coro)[[:space:]]+main[[:space:]]*[(<]|^[[:space:]]*graph[[:space:]]+main' "$1"; then
+        echo "$1"
+    else
+        local copy="$2/$(basename "$1" .al)_with_main.al"
+        { cat "$1"; printf '\nfn main() (r: i64)\n{\n    mut r = 0\n}\n'; } > "$copy"
+        echo "$copy"
+    fi
+}
+
 # build_exe SRC EXE LOG
 # Build SRC into the executable EXE; the output of the compiler and of the
 # assembler goes to LOG.  Returns 1 if the compiler or the assembler

@@ -50,8 +50,9 @@ for al_file in "$ROOT"/examples/*.al; do
     # Build the executable: the compiler writes DFVM assembly and the
     # assembler writes the program (synchronous, no timeout: both should
     # finish quickly).  ALANG_LINK=ld goes through an object file and the
-    # system linker instead.
-    build_exe "$al_file" "$exe_file" "$TMPDIR/${name}.log"
+    # system linker instead.  A library gets an empty main for the build
+    # (example_source).
+    build_exe "$(example_source "$al_file" "$TMPDIR")" "$exe_file" "$TMPDIR/${name}.log"
     rc=$?
     if [ $rc -ne 0 ]; then
         if [ $rc -eq 2 ]; then

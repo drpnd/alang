@@ -66,12 +66,14 @@ for f in "$EXAMPLES_DIR"/*.al; do
     name=$(basename "$f" .al)
     [ "$name" = "simple" ] && continue  # simple.al uses unsupported syntax
 
+    # a library is built with an empty main (example_source in common.sh)
+    src=$(example_source "$f" "$WORK")
     macos_ok=1
     linux_a64_ok=1
     linux_x64_ok=1
-    build_for "$name" "$f" macos macho --target=macos --aarch64 || macos_ok=0
-    build_for "$name" "$f" linux_a64 elf-aarch64 --target=linux --aarch64 || linux_a64_ok=0
-    build_for "$name" "$f" linux_x64 elf-x86-64 --target=linux --x86-64 || linux_x64_ok=0
+    build_for "$name" "$src" macos macho --target=macos --aarch64 || macos_ok=0
+    build_for "$name" "$src" linux_a64 elf-aarch64 --target=linux --aarch64 || linux_a64_ok=0
+    build_for "$name" "$src" linux_x64 elf-x86-64 --target=linux --x86-64 || linux_x64_ok=0
 
     if [ $macos_ok -eq 1 ] && [ $linux_a64_ok -eq 1 ] && [ $linux_x64_ok -eq 1 ]; then
         echo "PASS: $name (macOS✓ Linux aarch64✓ Linux x86-64✓)"
