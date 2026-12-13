@@ -84,8 +84,10 @@ fi
             # only to one that uses them (g_rtl_mem), the threads only to
             # one that starts threads (g_rtl_par), and the rest to a
             # program that calls one of the rest or uses coroutines.
-            if (text ~ /^\.func @rt\.(coro_|sched_)/)
+            if (text ~ /^\.func @rt\.coro_/)
                 print "    if g_rtl_need >= 2 { mut r = rt(\"" text "\") }"
+            else if (text ~ /^\.func @rt\.sched_/)
+                print "    if g_rtl_sch >= 1 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.(region_|slab_)/)
                 print "    if g_rtl_mem >= 1 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.(thread_|par_|alloc_record)/)

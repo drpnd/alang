@@ -3300,6 +3300,92 @@ dfvm_compile_error_test "dfvm_err_chan_close_arguments" \
     'fn main() (r: i64) { println(__chan_close()) mut r = 0 }' \
     "wrong number of arguments"
 
+# The scheduler on one worker per processor: 1000 coroutines pass a token
+# around a ring of channels 20 times.  A coroutine that waits for a
+# channel sleeps on the channel's list until a value or the close comes.
+dfvm_native_test "dfvm_sched_workers_ring" \
+    '// The scheduler on several workers: 1000 coroutines pass a token around
+// a ring of channels 20 times; the last one counts.
+coro node(cin: i64, cout: i64) (r: i64) {
+    let k = 0
+    while __chan_wait_recv(cin) == 1 {
+        let v = __chan_recv_b(cin)
+        let s = __chan_send_b(cout, v + 1)
+    }
+    let c = __chan_close(cout)
+}
+coro first(cin: i64, cout: i64, rounds: i64) (r: i64) {
+    let i = 0
+    let v = 0
+    while i < rounds {
+        let s = __chan_send_b(cout, v)
+        mut v = __chan_recv_b(cin)
+        mut i = i + 1
+    }
+    let c = __chan_close(cout)
+    println(v)
+}
+fn main() (r: i64) {
+    let n = 1000
+    let q = __sched_create()
+    let w = __sched_set_workers(q, 0)
+    let c0 = __chan_create(1)
+    let prev = c0
+    let i = 1
+    while i < n {
+        let nc = __chan_create(1)
+        __sched_spawn(q, __coro_create(node, prev, nc))
+        mut prev = nc
+        mut i = i + 1
+    }
+    __sched_spawn(q, __coro_create(first, prev, c0, 20))
+    __sched_run(q)
+    println(1)
+    mut r = 0
+}' \
+    "19980 1"
+
+# 64 coroutines that compute, yield and send on all workers.
+dfvm_native_test "dfvm_sched_workers_heavy" \
+    '// Heavy coroutines on all workers: 64 coroutines each compute, yield
+// now and then, and send the result to one channel; main sums.
+coro work(k: i64, out: i64) (r: i64) {
+    let i = 0
+    let acc = k
+    while i < 200000 {
+        mut acc = (acc * 1103515245 + 12345) % 2147483648
+        if i % 50000 == 0 {
+            yield 0
+        }
+        mut i = i + 1
+    }
+    let s = __chan_send_b(out, acc % 1000)
+}
+fn main(argc: i64, argv: i64) (r: i64) {
+    let q = __sched_create()
+    let out = __chan_create(64)
+    let sum = 0
+    let k = 0
+    if argc == 1 {
+        let w = __sched_set_workers(q, 0)
+    }
+    while k < 64 {
+        __sched_spawn(q, __coro_create(work, k, out))
+        mut k = k + 1
+    }
+    __sched_run(q)
+    while __chan_can_recv(out) == 1 {
+        mut sum = sum + __chan_recv(out)
+    }
+    println(sum)
+    mut r = 0
+}' \
+    "33128"
+
+dfvm_compile_error_test "dfvm_err_sched_set_workers_arguments" \
+    'fn main() (r: i64) { let q = __sched_create() println(__sched_set_workers(q)) mut r = 0 }' \
+    "wrong number of arguments"
+
 fi
 
 echo "--- DFVM object file errors ---"

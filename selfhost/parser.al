@@ -4344,6 +4344,7 @@ fn dfvm_builtin_name_par(bid: i64) (r: i64)
     if bid == 97 { mut r = "alloc_record" }
     if bid == 98 { mut r = "thread_start" }
     if bid == 99 { mut r = "rt_data" }
+    if bid == 140 { mut r = "sched_set_workers" }
 }
 
 // The number of the builtin from 80 on that the alang name sname calls
@@ -4371,6 +4372,7 @@ fn dfvm_builtin_bid_par(sname: i64) (r: i64)
     if my_str_eq(sname, "__alloc_record") == 1 { mut r = 97 }
     if my_str_eq(sname, "__thread_start") == 1 { mut r = 98 }
     if my_str_eq(sname, "__rt_data") == 1 { mut r = 99 }
+    if my_str_eq(sname, "__sched_set_workers") == 1 { mut r = 140 }
 }
 
 // The number of arguments of a builtin from 80 on.
@@ -4392,6 +4394,7 @@ fn dfvm_builtin_arity_par(bid: i64) (r: i64)
     if bid == 96 { mut r = 1 }
     if bid == 97 { mut r = 1 }
     if bid == 98 { mut r = 1 }
+    if bid == 140 { mut r = 2 }
 }
 
 // The assembly name of a builtin (operand of call_builtin).  Builtins
