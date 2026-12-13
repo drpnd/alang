@@ -1052,6 +1052,19 @@ _expr(dfir_compiler_t *c, expr_t *e)
                     /* Not a local — check globals */
                     ir_global_t *g = ir_object_find_global(c->ir, op->e0->u.id);
                     if (g) {
+                        /* As for a local below: a whole number assigned
+                         * to a float global is converted, and a float
+                         * assigned to an integer global.  Without it the
+                         * global got the bits of the other kind. */
+                        int gsrc_is_float = (val.type == IR_REG_F32 || val.type == IR_REG_F64);
+                        int gdst_is_float = (g->type == IR_REG_F32 || g->type == IR_REG_F64);
+                        if (gsrc_is_float != gdst_is_float) {
+                            ir_reg_t cast_result = _ssa(c, g->type);
+                            ir_operand_t cops[1];
+                            cops[0] = _op_reg(val);
+                            _emit(c, IR_OPCODE_CAST, &cast_result, 1, cops);
+                            val = cast_result;
+                        }
                         /* Emit: CONST with global name (address),
                          * then STORE value at that address */
                         ir_reg_t addr = _ssa(c, IR_REG_PTR);
