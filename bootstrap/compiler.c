@@ -4007,6 +4007,10 @@ _stmt(dfir_compiler_t *c, stmt_t *stmt)
                 ir_reg_t init_val = _expr(c, d->init);
                 /* If type conversion needed (int <-> float), emit CAST */
                 int src_is_float = (init_val.type == IR_REG_F32 || init_val.type == IR_REG_F64);
+                /* A let without a type whose value is a float is a float:
+                 * it used to be an integer, so `let w = f()` and
+                 * `let w = 2.5` dropped the fraction. */
+                if (!d->type && src_is_float) rtype = IR_REG_F64;
                 int dst_is_float = (rtype == IR_REG_F32 || rtype == IR_REG_F64);
                 if (src_is_float != dst_is_float) {
                     ir_reg_t cast_result = _ssa(c, rtype);
