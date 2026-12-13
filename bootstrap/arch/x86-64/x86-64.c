@@ -3185,6 +3185,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         emit_cvtss2sd(&ctx->tb, REG_XMM0, REG_XMM0);
         /* MOVQ dst, XMM0 */
         emit_movq_xmm2r(&ctx->tb, dst, REG_XMM0);
+        /* A result that lives on the stack has to be stored there: this
+         * was the one instruction that left it in the scratch register,
+         * so in a function with many values the bf16 was lost. */
+        if (rspill) spill_store(&ctx->tb, dst, rspill);
         return 0;
     }
 

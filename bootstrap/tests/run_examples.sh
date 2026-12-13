@@ -158,3 +158,4 @@ run_test "test_unary_not.al" 63
 run_test "test_global_init.al" 42
 run_test "test_float_convert.al" 42
 run_test "test_inline_const.al" 42
+run_test "test_bf16_load_loop.al" 42
