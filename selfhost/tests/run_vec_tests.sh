@@ -112,7 +112,9 @@ has_avx2() {
         grep -q -w avx2 /proc/cpuinfo && return 0
         return 1
     fi
-    if [ -r /var/run/dmesg.boot ] && grep -q "Structured Extended Features" /var/run/dmesg.boot; then
+    # FreeBSD lists what the processor has when it starts; a processor
+    # without AVX2 may have no line "Structured Extended Features" at all.
+    if [ -r /var/run/dmesg.boot ] && grep -q "Features=" /var/run/dmesg.boot; then
         grep "Structured Extended Features" /var/run/dmesg.boot | grep -q "AVX2" && return 0
         return 1
     fi

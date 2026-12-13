@@ -369,6 +369,7 @@ def main():
     if KERNELS:
         here = os.path.dirname(os.path.abspath(__file__))
         sys.path.insert(0, os.path.join(here, "..", "selfhost", "tests"))
+        sys.dont_write_bytecode = True
         import vec_reference
         vk = vec_reference
         name = "gemma_vec"

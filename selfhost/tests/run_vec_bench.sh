@@ -16,7 +16,8 @@
 #   VEC_BENCH_LOOP_PASSES     how often the loop computes the product
 #                             (default: about 40 million multiply-adds)
 #   VEC_BENCH_KERNEL_PASSES   how often the kernel does (default: about
-#                             2000 million multiply-adds)
+#                             20,000 million multiply-adds, a second or
+#                             two)
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TMPDIR="$(mktemp -d)"
@@ -27,7 +28,7 @@ trap "rm -rf $TMPDIR" EXIT
 ROWS="${1:-6144}"
 COLS="${2:-1536}"
 LOOP_PASSES="${VEC_BENCH_LOOP_PASSES:-$((40000000 / (ROWS * COLS) + 1))}"
-KERNEL_PASSES="${VEC_BENCH_KERNEL_PASSES:-$((2000000000 / (ROWS * COLS) + 1))}"
+KERNEL_PASSES="${VEC_BENCH_KERNEL_PASSES:-$((20000000000 / (ROWS * COLS) + 1))}"
 
 if ! use_compiler; then
     echo "FAIL: could not build L1 with the bootstrap compiler"
@@ -77,6 +78,10 @@ measure() {
         return
     fi
     local t_setup t_loop t_kernel ns sum
+    # The first start of a program that was just written takes longer
+    # (macOS checks its signature then), so it is not one of the timed
+    # runs.
+    "$exe" setup 1 1 1 > /dev/null 2>&1 < /dev/null
     t_setup=$(seconds "$exe" setup "$ROWS" "$COLS" 1)
     if [ -z "$LOOP_NS" ]; then
         t_loop=$(seconds "$exe" loop "$ROWS" "$COLS" "$LOOP_PASSES")

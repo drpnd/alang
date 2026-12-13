@@ -26,6 +26,8 @@ import struct
 import subprocess
 import sys
 
+# no __pycache__ directory next to the tests
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vec_reference as ref  # noqa: E402
 
