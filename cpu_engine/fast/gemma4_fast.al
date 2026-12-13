@@ -1,0 +1,1313 @@
+// Gemma 4 E2B and E4B on the CPU, in alang, with every core.
+//
+//   gemma4_fast MODEL [--tokens N] [--prompt T,T,...] [--workers W]
+//               [--block-kib K] [--max-pos P] [--shared S] [--trace]
+//
+// MODEL is the model.safetensors file of google/gemma-4-E2B or -E4B.
+// The program maps the whole file into memory and computes with the
+// weights where they lie: bf16, never converted, never copied (only the
+// norms, a few thousand floats, become f32 at the start).  Each matrix
+// times a vector is one task of blocks of rows; every worker takes the
+// next block from a counter until none is left, so fast and slow cores
+// share a matrix by how fast they are.  Everything else is one vector
+// kernel of the DFVM assembler per step (dfvm/ASSEMBLY.md, "Vector
+// kernels"); no loop of this file runs over the elements of a vector.
+//
+// The steps are those of cpu_engine/alang_forward.al (the first engine,
+// built by the C bootstrap): the same weights, norms, rotations, shared
+// keys and values, per-layer inputs and layer scalars.  The prompt is
+// "The capital of France is" ([2, 818, 5279, 529, 7001, 563]) unless
+// --prompt gives other token numbers.  The last line of the output is
+// the N tokens that follow the prompt (3 by default), like the first
+// engine prints them; the speeds go to the standard error.
+//
+//   --tokens N    print N tokens (the first comes from the prompt)
+//   --workers W   use W threads (default: one per processor)
+//   --block-kib K a worker takes K KiB of weights at a time (default:
+//                 1/8 of its share of a matrix, 128 to 1024 KiB)
+//   --max-pos P   room for P positions in the cache of keys and values
+//                 (default 1024)
+//   --shared S    the last S layers take their keys and values from an
+//                 earlier layer (default 18 when the hidden size is 2560,
+//                 E4B, and 20 otherwise, E2B)
+//   --trace       print one line per forward pass: the position, the
+//                 token in, the token out and the largest logit times 10^6
+//
+// Built by the self-hosting compiler and the DFVM assembler
+// (cpu_engine/fast/build.sh).
+
+// === Printing ===
+
+let g_out: i64 = 0      // a buffer for one line of output
+
+fn str_len(s: i64) (r: i64) {
+    mut r = 0
+    while __byte_load(s, r) != 0 {
+        mut r = r + 1
+    }
+}
+
+fn put_str(fd: i64, s: i64) (r: i64) {
+    mut r = __os_write(fd, s, str_len(s))
+}
+
+// The digits of n.
+fn put_num(fd: i64, n: i64) (r: i64) {
+    let i: i64 = 30
+    let neg: i64 = 0
+    if n < 0 {
+        mut neg = 1
+        mut n = 0 - n
+    }
+    if n == 0 {
+        __byte_store(g_out, i, 48)
+        mut i = i - 1
+    }
+    while n > 0 {
+        __byte_store(g_out, i, 48 + n % 10)
+        mut n = n / 10
+        mut i = i - 1
+    }
+    if neg == 1 {
+        __byte_store(g_out, i, 45)
+        mut i = i - 1
+    }
+    mut r = __os_write(fd, g_out + i + 1, 30 - i)
+}
+
+// x with one digit after the point (x >= 0).
+fn put_fixed1(fd: i64, x: f64) (r: i64) {
+    let t: i64 = __f2i(x * 10.0 + 0.5)
+    mut r = put_num(fd, t / 10)
+    mut r = put_str(fd, ".")
+    mut r = put_num(fd, t % 10)
+}
+
+fn put_char(fd: i64, c: i64) (r: i64) {
+    __byte_store(g_out, 40, c)
+    mut r = __os_write(fd, g_out + 40, 1)
+}
+
+fn fail(msg: i64) (r: i64) {
+    mut r = put_str(2, "gemma4_fast: ")
+    mut r = put_str(2, msg)
+    mut r = put_char(2, 10)
+    __os_exit(1)
+}
+
+// === Numbers in f64 for the tables of the rotations ===
+
+let g_pi_half: f64 = 0.0
+let g_two_over_pi: f64 = 0.0
+let g_ln2: f64 = 0.0
+let g_sin: f64 = 0.0
+let g_cos: f64 = 0.0
+
+// e to the power x, for |x| below 700.
+fn exp64(x: f64) (r: f64) {
+    let k: i64 = 0
+    if x >= 0.0 {
+        mut k = __f2i(x / g_ln2 + 0.5)
+    } else {
+        mut k = __f2i(x / g_ln2 - 0.5)
+    }
+    let kf: f64 = k
+    let t: f64 = x - kf * g_ln2
+    // 1 + t (1 + t/2 (1 + t/3 (...))), 24 terms: |t| <= 0.35
+    let p: f64 = 1.0
+    let n: i64 = 24
+    while n > 0 {
+        let nf: f64 = n
+        mut p = 1.0 + t * p / nf
+        mut n = n - 1
+    }
+    while k > 0 {
+        mut p = p * 2.0
+        mut k = k - 1
+    }
+    while k < 0 {
+        mut p = p * 0.5
+        mut k = k + 1
+    }
+    mut r = p
+}
+
+// g_sin and g_cos of a >= 0.
+fn sincos(a: f64) (r: i64) {
+    let q: i64 = __f2i(a * g_two_over_pi + 0.5)
+    let qf: f64 = q
+    let t: f64 = a - qf * g_pi_half
+    let t2: f64 = t * t
+    let s: f64 = 1.0
+    let c: f64 = 1.0
+    let k: i64 = 9
+    while k > 0 {
+        let d1: f64 = (2 * k) * (2 * k + 1)
+        let d2: f64 = (2 * k - 1) * (2 * k)
+        mut s = 1.0 - t2 / d1 * s
+        mut c = 1.0 - t2 / d2 * c
+        mut k = k - 1
+    }
+    mut s = t * s
+    let m: i64 = q % 4
+    if m == 0 {
+        mut g_sin = s
+        mut g_cos = c
+    }
+    if m == 1 {
+        mut g_sin = c
+        mut g_cos = 0.0 - s
+    }
+    if m == 2 {
+        mut g_sin = 0.0 - s
+        mut g_cos = 0.0 - c
+    }
+    if m == 3 {
+        mut g_sin = 0.0 - c
+        mut g_cos = s
+    }
+    mut r = 0
+}
+
+// === The safetensors file ===
+//
+// The file is 8 bytes (the size of the header), the header (JSON: for
+// every tensor its type, shape and the place of its bytes behind the
+// header), then the bytes of the tensors.  The table has 64 bytes for
+// every tensor: +0 the address of its name in the header, +8 the length
+// of the name, +16 the address of its first byte, +24 its size in bytes,
+// +32 the type (1 BF16, 2 F32, 3 F16, 0 another), +40 the number of
+// dimensions, +48 and +56 the first two dimensions (1 when it has fewer).
+
+let g_tab: i64 = 0
+let g_ntab: i64 = 0
+let g_data: i64 = 0
+let g_nm: i64 = 0       // a tensor name being built
+let g_nm_len: i64 = 0
+
+fn is_digit(c: i64) (r: i64) {
+    mut r = 0
+    if c >= 48 {
+        if c <= 57 {
+            mut r = 1
+        }
+    }
+}
+
+// The first place at or after p and before e where the text pat (ending
+// with a zero byte) starts, or -1.
+fn find_text(p: i64, e: i64, pat: i64) (r: i64) {
+    let n: i64 = str_len(pat)
+    let c0: i64 = __byte_load(pat, 0)
+    mut r = 0 - 1
+    while p + n <= e {
+        if __byte_load(p, 0) == c0 {
+            let i: i64 = 1
+            while i < n {
+                if __byte_load(p, i) != __byte_load(pat, i) {
+                    mut i = n + 1
+                } else {
+                    mut i = i + 1
+                }
+            }
+            if i == n {
+                mut r = p
+                mut p = e
+            }
+        }
+        mut p = p + 1
+    }
+}
+
+// The first place at or after p and before e that holds the byte c, or
+// -1.
+fn find_byte(p: i64, e: i64, c: i64) (r: i64) {
+    mut r = 0 - 1
+    while p < e {
+        if __byte_load(p, 0) == c {
+            mut r = p
+            mut p = e
+        }
+        mut p = p + 1
+    }
+}
+
+// 1 when the text at p is word and a quote follows.
+fn quoted_is(p: i64, word: i64) (r: i64) {
+    let n: i64 = str_len(word)
+    mut r = 0
+    if find_text(p, p + n, word) == p {
+        if __byte_load(p, n) == 34 {
+            mut r = 1
+        }
+    }
+}
+
+let g_num_end: i64 = 0
+
+// The whole number that starts at the first digit at or after p (before
+// e); g_num_end is the place behind it.
+fn read_num(p: i64, e: i64) (r: i64) {
+    while p < e {
+        if is_digit(__byte_load(p, 0)) == 1 {
+            mut e = p
+        } else {
+            mut p = p + 1
+        }
+    }
+    mut r = 0
+    while is_digit(__byte_load(p, 0)) == 1 {
+        mut r = r * 10 + __byte_load(p, 0) - 48
+        mut p = p + 1
+    }
+    mut g_num_end = p
+}
+
+// The place of the "}" that closes the object whose "{" is at p.
+fn object_end(p: i64, e: i64) (r: i64) {
+    let depth: i64 = 0
+    let instr: i64 = 0
+    mut r = e
+    while p < e {
+        let c: i64 = __byte_load(p, 0)
+        if instr == 1 {
+            if c == 92 {
+                mut p = p + 1
+            } else {
+                if c == 34 {
+                    mut instr = 0
+                }
+            }
+        } else {
+            if c == 34 {
+                mut instr = 1
+            }
+            if c == 123 {
+                mut depth = depth + 1
+            }
+            if c == 125 {
+                mut depth = depth - 1
+                if depth == 0 {
+                    mut r = p
+                    mut p = e
+                }
+            }
+        }
+        mut p = p + 1
+    }
+}
+
+// One entry of the header: the value object of the name at np (nl
+// bytes) is vs .. ve.
+fn add_tensor(np: i64, nl: i64, vs: i64, ve: i64) (r: i64) {
+    let off: i64 = find_text(vs, ve, "data_offsets")
+    mut r = 0
+    if off >= 0 {
+        let t: i64 = g_tab + g_ntab * 64
+        let s: i64 = read_num(off + 12, ve)
+        let e: i64 = read_num(g_num_end, ve)
+        __mem_store(t, np)
+        __mem_store(t + 8, nl)
+        __mem_store(t + 16, g_data + s)
+        __mem_store(t + 24, e - s)
+        let ty: i64 = 0
+        // "dtype":"BF16": the value starts at the third quote
+        let dt: i64 = find_text(vs, ve, "dtype")
+        if dt >= 0 {
+            let q: i64 = find_byte(dt + 6, ve, 34) + 1
+            if quoted_is(q, "BF16") == 1 {
+                mut ty = 1
+            }
+            if quoted_is(q, "F32") == 1 {
+                mut ty = 2
+            }
+            if quoted_is(q, "F16") == 1 {
+                mut ty = 3
+            }
+        }
+        __mem_store(t + 32, ty)
+        let nd: i64 = 0
+        __mem_store(t + 48, 1)
+        __mem_store(t + 56, 1)
+        let sh: i64 = find_text(vs, ve, "shape")
+        if sh >= 0 {
+            let p: i64 = find_text(sh, ve, "[")
+            let q2: i64 = find_text(sh, ve, "]")
+            mut p = p + 1
+            while p < q2 {
+                if is_digit(__byte_load(p, 0)) == 1 {
+                    let d: i64 = read_num(p, q2)
+                    if nd < 2 {
+                        __mem_store(t + 48 + nd * 8, d)
+                    }
+                    mut nd = nd + 1
+                    mut p = g_num_end
+                } else {
+                    mut p = p + 1
+                }
+            }
+        }
+        __mem_store(t + 40, nd)
+        mut g_ntab = g_ntab + 1
+    }
+}
+
+// Read the header h .. h + n into the table.
+fn parse_header(h: i64, n: i64) (r: i64) {
+    let e: i64 = h + n
+    mut g_tab = __malloc((n / 32 + 64) * 64)
+    mut g_ntab = 0
+    let p: i64 = find_text(h, e, "{") + 1
+    while p < e {
+        let c: i64 = __byte_load(p, 0)
+        if c == 34 {
+            let ke: i64 = find_byte(p + 1, e, 34)
+            let vs: i64 = find_text(ke, e, "{")
+            if vs < 0 {
+                mut p = e
+            } else {
+                let ve: i64 = object_end(vs, e)
+                mut r = add_tensor(p + 1, ke - p - 1, vs, ve)
+                mut p = ve + 1
+            }
+        } else {
+            mut p = p + 1
+        }
+    }
+    mut r = g_ntab
+}
+
+fn nm_start(s: i64) (r: i64) {
+    mut g_nm_len = 0
+    mut r = nm_add(s)
+}
+
+fn nm_add(s: i64) (r: i64) {
+    let i: i64 = 0
+    while __byte_load(s, i) != 0 {
+        __byte_store(g_nm, g_nm_len, __byte_load(s, i))
+        mut g_nm_len = g_nm_len + 1
+        mut i = i + 1
+    }
+    __byte_store(g_nm, g_nm_len, 0)
+    mut r = 0
+}
+
+fn nm_num(n: i64) (r: i64) {
+    let d: i64 = 1
+    while d * 10 <= n {
+        mut d = d * 10
+    }
+    while d > 0 {
+        __byte_store(g_nm, g_nm_len, 48 + (n / d) % 10)
+        mut g_nm_len = g_nm_len + 1
+        mut d = d / 10
+    }
+    __byte_store(g_nm, g_nm_len, 0)
+    mut r = 0
+}
+
+// "model.language_model.layers.I.SUFFIX"
+fn nm_layer(i: i64, suffix: i64) (r: i64) {
+    mut r = nm_start("model.language_model.layers.")
+    mut r = nm_num(i)
+    mut r = nm_add(".")
+    mut r = nm_add(suffix)
+}
+
+// The table entry of the tensor named in g_nm, or 0.
+fn find_tensor() (r: i64) {
+    let i: i64 = 0
+    mut r = 0
+    while i < g_ntab {
+        let t: i64 = g_tab + i * 64
+        if __mem_load(t + 8) == g_nm_len {
+            let np: i64 = __mem_load(t)
+            let j: i64 = 0
+            while j < g_nm_len {
+                if __byte_load(np, j) != __byte_load(g_nm, j) {
+                    mut j = g_nm_len + 1
+                } else {
+                    mut j = j + 1
+                }
+            }
+            if j == g_nm_len {
+                mut r = t
+                mut i = g_ntab
+            }
+        }
+        mut i = i + 1
+    }
+}
+
+// The address of the bf16 tensor named in g_nm with d0 rows of d1 (d1 is
+// 1 for a vector); the program stops when it is missing or different.
+fn need(d0: i64, d1: i64) (r: i64) {
+    let t: i64 = find_tensor()
+    if t == 0 {
+        mut r = put_str(2, g_nm)
+        mut r = fail("is not in the file")
+    }
+    if __mem_load(t + 32) != 1 {
+        mut r = put_str(2, g_nm)
+        mut r = fail("is not bf16")
+    }
+    if __mem_load(t + 48) * __mem_load(t + 56) != d0 * d1 {
+        mut r = put_str(2, g_nm)
+        mut r = put_str(2, ": ")
+        mut r = put_num(2, __mem_load(t + 48))
+        mut r = put_str(2, " x ")
+        mut r = put_num(2, __mem_load(t + 56))
+        mut r = fail(" is not the expected shape")
+    }
+    if __mem_load(t + 24) != d0 * d1 * 2 {
+        mut r = put_str(2, g_nm)
+        mut r = fail("has the wrong number of bytes")
+    }
+    mut r = __mem_load(t + 16)
+}
+
+// A bf16 vector of n made into a new f32 vector.
+fn need_f32(n: i64) (r: i64) {
+    let w: i64 = need(n, 1)
+    mut r = __malloc(n * 4 + 16)
+    let x: i64 = __vec_bf16_to_f32(r, w, n)
+}
+
+// === The model ===
+
+let g_h: i64 = 0        // hidden size
+let g_nl: i64 = 0       // layers
+let g_nh: i64 = 0       // query heads
+let g_nkv: i64 = 0      // key and value heads
+let g_pd: i64 = 0       // size of a per-layer input
+let g_vocab: i64 = 0
+let g_nshared: i64 = 0  // the last g_nshared layers share keys and values
+let g_window: i64 = 512 // the sliding window of the local layers
+let g_max_pos: i64 = 1024
+let g_max_hd: i64 = 0
+let g_hd_local: i64 = 0 // the head size of the local layers
+let g_max_inter: i64 = 0
+
+let g_embed: i64 = 0      // embed_tokens: g_vocab rows of g_h (also the output layer)
+let g_ple_embed: i64 = 0  // embed_tokens_per_layer: g_vocab rows of g_nl * g_pd
+let g_ple_proj: i64 = 0   // per_layer_model_projection: g_nl * g_pd rows of g_h
+let g_ple_norm: i64 = 0   // f32
+let g_final_norm: i64 = 0 // f32
+
+let g_eps: f64 = 0.0
+let g_embed_scale: f64 = 0.0
+let g_ple_embed_scale: f64 = 0.0
+let g_ple_proj_scale: f64 = 0.0
+let g_ple_in_scale: f64 = 0.0
+let g_softcap: f64 = 0.0
+
+// Layer i has 32 words at g_layers + 256 i:
+//  0 q_proj  1 k_proj  2 v_proj  3 o_proj  4 gate_proj  5 up_proj
+//  6 down_proj  7 per_layer_input_gate  8 per_layer_projection (bf16)
+//  9 input_layernorm  10 post_attention_layernorm
+//  11 pre_feedforward_layernorm  12 post_feedforward_layernorm
+//  13 post_per_layer_input_norm  14 q_norm  15 k_norm (f32)
+//  16 layer_scalar (an f32 in the word)  17 head size  18 MLP size
+//  19 1 for a global layer, 0 for a local (sliding) one  20 1 when it
+//  takes the keys and values of layer 21  22 its cache of keys
+//  23 its cache of values
+let g_layers: i64 = 0
+
+fn lw(i: i64, f: i64) (r: i64) {
+    mut r = __mem_load(g_layers + i * 256 + f * 8)
+}
+
+fn lset(i: i64, f: i64, v: i64) (r: i64) {
+    __mem_store(g_layers + i * 256 + f * 8, v)
+    mut r = 0
+}
+
+fn layer_tensor(i: i64, suffix: i64, d0: i64, d1: i64) (r: i64) {
+    mut r = nm_layer(i, suffix)
+    mut r = need(d0, d1)
+}
+
+fn layer_norm(i: i64, suffix: i64, n: i64) (r: i64) {
+    mut r = nm_layer(i, suffix)
+    mut r = need_f32(n)
+}
+
+// The size of tensor SUFFIX of layer i (dimension k), or 0.
+fn layer_dim(i: i64, suffix: i64, k: i64) (r: i64) {
+    mut r = nm_layer(i, suffix)
+    let t: i64 = find_tensor()
+    mut r = 0
+    if t != 0 {
+        mut r = __mem_load(t + 48 + k * 8)
+    }
+}
+
+fn setup_model() (r: i64) {
+    mut r = nm_start("model.language_model.embed_tokens.weight")
+    let t: i64 = find_tensor()
+    if t == 0 {
+        mut r = fail("model.language_model.embed_tokens.weight is not in the file")
+    }
+    mut g_vocab = __mem_load(t + 48)
+    mut g_h = __mem_load(t + 56)
+    mut g_embed = need(g_vocab, g_h)
+    mut g_nl = 0
+    while layer_dim(g_nl, "input_layernorm.weight", 0) == g_h {
+        mut g_nl = g_nl + 1
+    }
+    if g_nl == 0 {
+        mut r = fail("no layers in the file")
+    }
+    mut r = nm_start("model.language_model.per_layer_projection_norm.weight")
+    let tp: i64 = find_tensor()
+    if tp == 0 {
+        mut r = fail("model.language_model.per_layer_projection_norm.weight is not in the file")
+    }
+    mut g_pd = __mem_load(tp + 48)
+    mut g_ple_norm = need_f32(g_pd)
+    mut r = nm_start("model.language_model.embed_tokens_per_layer.weight")
+    mut g_ple_embed = need(g_vocab, g_nl * g_pd)
+    mut r = nm_start("model.language_model.per_layer_model_projection.weight")
+    mut g_ple_proj = need(g_nl * g_pd, g_h)
+    mut r = nm_start("model.language_model.norm.weight")
+    mut g_final_norm = need_f32(g_h)
+    if g_nshared < 0 {
+        mut g_nshared = 20
+        if g_h == 2560 {
+            mut g_nshared = 18
+        }
+    }
+    if g_nshared >= g_nl {
+        mut r = fail("--shared must be below the number of layers")
+    }
+
+    // head sizes: the global layers have the larger one
+    let hd_min: i64 = 0
+    let i: i64 = 0
+    mut g_max_hd = 0
+    while i < g_nl {
+        let hd: i64 = layer_dim(i, "self_attn.q_norm.weight", 0)
+        if hd > g_max_hd {
+            mut g_max_hd = hd
+        }
+        if i == 0 {
+            mut hd_min = hd
+        }
+        if hd < hd_min {
+            mut hd_min = hd
+        }
+        mut i = i + 1
+    }
+    let hd0: i64 = layer_dim(0, "self_attn.q_norm.weight", 0)
+    mut g_nh = layer_dim(0, "self_attn.q_proj.weight", 0) / hd0
+    mut g_nkv = layer_dim(0, "self_attn.k_proj.weight", 0) / hd0
+    mut g_hd_local = hd_min
+    if g_nh == 0 {
+        mut r = fail("cannot tell the number of heads")
+    }
+    if g_nkv == 0 {
+        mut r = fail("cannot tell the number of key and value heads")
+    }
+
+    mut g_layers = __malloc(g_nl * 256)
+    let first_shared: i64 = g_nl - g_nshared
+    mut g_max_inter = 0
+    mut i = 0
+    while i < g_nl {
+        let hd: i64 = layer_dim(i, "self_attn.q_norm.weight", 0)
+        let inter: i64 = layer_dim(i, "mlp.gate_proj.weight", 0)
+        if inter > g_max_inter {
+            mut g_max_inter = inter
+        }
+        let full: i64 = 0
+        if hd == g_max_hd {
+            if hd != hd_min {
+                mut full = 1
+            }
+        }
+        mut r = lset(i, 17, hd)
+        mut r = lset(i, 18, inter)
+        mut r = lset(i, 19, full)
+        mut r = lset(i, 0, layer_tensor(i, "self_attn.q_proj.weight", g_nh * hd, g_h))
+        mut r = lset(i, 3, layer_tensor(i, "self_attn.o_proj.weight", g_h, g_nh * hd))
+        mut r = lset(i, 4, layer_tensor(i, "mlp.gate_proj.weight", inter, g_h))
+        mut r = lset(i, 5, layer_tensor(i, "mlp.up_proj.weight", inter, g_h))
+        mut r = lset(i, 6, layer_tensor(i, "mlp.down_proj.weight", g_h, inter))
+        mut r = lset(i, 7, layer_tensor(i, "per_layer_input_gate.weight", g_pd, g_h))
+        mut r = lset(i, 8, layer_tensor(i, "per_layer_projection.weight", g_h, g_pd))
+        mut r = lset(i, 9, layer_norm(i, "input_layernorm.weight", g_h))
+        mut r = lset(i, 10, layer_norm(i, "post_attention_layernorm.weight", g_h))
+        mut r = lset(i, 11, layer_norm(i, "pre_feedforward_layernorm.weight", g_h))
+        mut r = lset(i, 12, layer_norm(i, "post_feedforward_layernorm.weight", g_h))
+        mut r = lset(i, 13, layer_norm(i, "post_per_layer_input_norm.weight", g_h))
+        mut r = lset(i, 14, layer_norm(i, "self_attn.q_norm.weight", hd))
+        // the layer scalar: one bf16 value, kept as an f32 in word 16
+        let sc: i64 = layer_tensor(i, "layer_scalar", 1, 1)
+        mut r = __vec_bf16_to_f32(g_layers + i * 256 + 16 * 8, sc, 1)
+        if i < first_shared {
+            mut r = lset(i, 20, 0)
+            mut r = lset(i, 21, i)
+            mut r = lset(i, 1, layer_tensor(i, "self_attn.k_proj.weight", g_nkv * hd, g_h))
+            mut r = lset(i, 2, layer_tensor(i, "self_attn.v_proj.weight", g_nkv * hd, g_h))
+            mut r = lset(i, 15, layer_norm(i, "self_attn.k_norm.weight", hd))
+            mut r = lset(i, 22, __malloc(g_max_pos * g_nkv * hd * 4 + 64))
+            mut r = lset(i, 23, __malloc(g_max_pos * g_nkv * hd * 4 + 64))
+        } else {
+            // the last layer before the shared ones that is of the same kind
+            let src: i64 = first_shared - 1
+            while lw(src, 19) != full {
+                mut src = src - 1
+                if src < 0 {
+                    mut r = fail("no layer to take keys and values from")
+                }
+            }
+            mut r = lset(i, 20, 1)
+            mut r = lset(i, 21, src)
+            mut r = lset(i, 22, lw(src, 22))
+            mut r = lset(i, 23, lw(src, 23))
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// === Work for all cores: matrices times a vector ===
+//
+// A job is up to 4 tasks.  g_job: +0 the counter of blocks taken, +8 the
+// number of blocks, +16 the number of tasks, +24 the bytes of weights;
+// task t at +64 + 96 t: +0 kind, +8 dst, +16 w, +24 x, +32 rows,
+// +40 columns, +48 rows per block, +56 its first block, +64 its blocks,
+// +72 the up matrix, +80 its results, +88 the output.
+//
+// Kind 0: dst = w x.  Kind 1, the first half of an MLP: dst = w x (the
+// gate), up results = up x, output = gelu(dst) * up results, block by
+// block on the worker that computed it.
+
+let g_job: i64 = 0
+let g_workers: i64 = 0
+let g_block_bytes: i64 = 0
+
+fn job_clear() (r: i64) {
+    __mem_store(g_job + 8, 0)
+    __mem_store(g_job + 16, 0)
+    __mem_store(g_job + 24, 0)
+    mut r = 0
+}
+
+fn job_add(kind: i64, dst: i64, w: i64, x: i64, rows: i64, cols: i64, upw: i64, upd: i64, out: i64) (r: i64) {
+    let n: i64 = __mem_load(g_job + 16)
+    let t: i64 = g_job + 64 + n * 96
+    // A block holds 1/8 of a worker's share of the weights, at least
+    // 128 KiB and at most 1 MiB (--block-kib: always that much).  Larger
+    // blocks stream faster; enough of them keep fast and slow cores busy
+    // to the end.
+    let row_bytes: i64 = cols * 2
+    if kind == 1 {
+        mut row_bytes = cols * 4
+    }
+    let target: i64 = rows * row_bytes / (8 * g_workers)
+    if target < 131072 {
+        mut target = 131072
+    }
+    if target > 1048576 {
+        mut target = 1048576
+    }
+    if g_block_bytes > 0 {
+        mut target = g_block_bytes
+    }
+    let per: i64 = target / row_bytes
+    if per < 1 {
+        mut per = 1
+    }
+    let nb: i64 = (rows + per - 1) / per
+    __mem_store(t, kind)
+    __mem_store(t + 8, dst)
+    __mem_store(t + 16, w)
+    __mem_store(t + 24, x)
+    __mem_store(t + 32, rows)
+    __mem_store(t + 40, cols)
+    __mem_store(t + 48, per)
+    __mem_store(t + 56, __mem_load(g_job + 8))
+    __mem_store(t + 64, nb)
+    __mem_store(t + 72, upw)
+    __mem_store(t + 80, upd)
+    __mem_store(t + 88, out)
+    __mem_store(g_job + 8, __mem_load(g_job + 8) + nb)
+    __mem_store(g_job + 16, n + 1)
+    let bytes: i64 = rows * cols * 2
+    if kind == 1 {
+        mut bytes = bytes * 2
+    }
+    __mem_store(g_job + 24, __mem_load(g_job + 24) + bytes)
+    mut r = 0
+}
+
+fn mv(dst: i64, w: i64, x: i64, rows: i64, cols: i64) (r: i64) {
+    mut r = job_add(0, dst, w, x, rows, cols, 0, 0, 0)
+}
+
+// One worker: blocks from the counter until none is left.
+fn job_part(s: i64, e: i64, job: i64) (r: i64) {
+    let total: i64 = __mem_load(job + 8)
+    let b: i64 = __atomic_add(job, 1)
+    while b < total {
+        let t: i64 = job + 64
+        while b >= __mem_load(t + 56) + __mem_load(t + 64) {
+            mut t = t + 96
+        }
+        let per: i64 = __mem_load(t + 48)
+        let rows: i64 = __mem_load(t + 32)
+        let cols: i64 = __mem_load(t + 40)
+        let r0: i64 = (b - __mem_load(t + 56)) * per
+        let n: i64 = per
+        if r0 + n > rows {
+            mut n = rows - r0
+        }
+        let x: i64 = __mem_load(t + 24)
+        let dst: i64 = __mem_load(t + 8) + r0 * 4
+        let res: i64 = __vec_matvec_bf16_f32(dst, __mem_load(t + 16) + r0 * cols * 2, x, n, cols)
+        if __mem_load(t) == 1 {
+            let ud: i64 = __mem_load(t + 80) + r0 * 4
+            mut res = __vec_matvec_bf16_f32(ud, __mem_load(t + 72) + r0 * cols * 2, x, n, cols)
+            mut res = __vec_gelu_tanh_f32(dst, dst, n)
+            mut res = __vec_mul_f32(__mem_load(t + 88) + r0 * 4, dst, ud, n)
+        }
+        mut b = __atomic_add(job, 1)
+    }
+    mut r = 0
+}
+
+// Run the job: on this thread alone when it is small.
+fn job_run() (r: i64) {
+    __atomic_store(g_job, 0)
+    if g_workers <= 1 {
+        mut r = job_part(0, 1, g_job)
+    } else {
+        if __mem_load(g_job + 24) < 262144 {
+            mut r = job_part(0, 1, g_job)
+        } else {
+            mut r = __par_for(g_workers, job_part, g_job)
+        }
+    }
+    mut r = 0
+}
+
+// === The steps of a forward pass ===
+
+let g_x: i64 = 0        // the hidden state, g_h floats
+let g_xn: i64 = 0       // a normed copy
+let g_q: i64 = 0
+let g_k: i64 = 0
+let g_v: i64 = 0
+let g_att: i64 = 0      // the attention of every head
+let g_o: i64 = 0        // the output of a part of a layer, g_h floats
+let g_gate: i64 = 0
+let g_up: i64 = 0
+let g_mid: i64 = 0      // gelu(gate) * up
+let g_pg: i64 = 0       // the per-layer gate
+let g_ple_tok: i64 = 0
+let g_ple_ctx: i64 = 0
+let g_ple_in: i64 = 0   // the per-layer inputs of all layers
+let g_scores: i64 = 0
+let g_tmp: i64 = 0
+let g_t1: i64 = 0
+let g_t2: i64 = 0
+let g_t3: i64 = 0
+let g_t4: i64 = 0
+let g_logits: i64 = 0
+
+// the rotations of this position: local layers (g_half_l pairs, the
+// second element of a pair g_fh_l further) and global layers
+let g_cos_l: i64 = 0
+let g_sin_l: i64 = 0
+let g_cos_g: i64 = 0
+let g_sin_g: i64 = 0
+let g_half_l: i64 = 0
+let g_fh_l: i64 = 0
+let g_half_g: i64 = 0
+let g_fh_g: i64 = 0
+let g_ln_theta_l: f64 = 0.0
+let g_ln_theta_g: f64 = 0.0
+
+fn alloc_buffers() (r: i64) {
+    let qn: i64 = g_nh * g_max_hd
+    mut g_x = __malloc(g_h * 4 + 64)
+    mut g_xn = __malloc(g_h * 4 + 64)
+    mut g_q = __malloc(qn * 4 + 64)
+    mut g_k = __malloc(g_nkv * g_max_hd * 4 + 64)
+    mut g_v = __malloc(g_nkv * g_max_hd * 4 + 64)
+    mut g_att = __malloc(qn * 4 + 64)
+    mut g_o = __malloc(g_h * 4 + 64)
+    mut g_gate = __malloc(g_max_inter * 4 + 64)
+    mut g_up = __malloc(g_max_inter * 4 + 64)
+    mut g_mid = __malloc(g_max_inter * 4 + 64)
+    mut g_pg = __malloc(g_pd * 4 + 64)
+    mut g_ple_tok = __malloc(g_nl * g_pd * 4 + 64)
+    mut g_ple_ctx = __malloc(g_nl * g_pd * 4 + 64)
+    mut g_ple_in = __malloc(g_nl * g_pd * 4 + 64)
+    mut g_scores = __malloc(g_max_pos * 4 + 64)
+    mut g_tmp = __malloc(g_max_pos * 4 + 64)
+    mut g_t1 = __malloc(g_max_hd * 4 + 64)
+    mut g_t2 = __malloc(g_max_hd * 4 + 64)
+    mut g_t3 = __malloc(g_max_hd * 4 + 64)
+    mut g_t4 = __malloc(g_max_hd * 4 + 64)
+    mut g_cos_l = __malloc(g_max_hd * 4 + 64)
+    mut g_sin_l = __malloc(g_max_hd * 4 + 64)
+    mut g_cos_g = __malloc(g_max_hd * 4 + 64)
+    mut g_sin_g = __malloc(g_max_hd * 4 + 64)
+    mut g_logits = __malloc(g_vocab * 4 + 64)
+    mut g_job = __malloc(1024)
+    mut r = 0
+}
+
+// dst = x / sqrt(mean of x * x + eps) * w; no w when w is 0.
+fn rmsnorm(dst: i64, x: i64, w: i64, n: i64) (r: i64) {
+    let ss: f64 = __vec_sumsq_f32(x, n)
+    let nf: f64 = n
+    let s: f64 = 1.0 / __fsqrt(ss / nf + g_eps)
+    mut r = __vec_scale_f32(dst, x, s, n)
+    if w != 0 {
+        mut r = __vec_mul_f32(dst, dst, w, n)
+    }
+}
+
+// The cos and sin of the rotations at position pos: pair i of a head of
+// hd turns by pos * theta^(-i / (hd / 2)), for the first half pairs.
+fn rope_table(cs: i64, sn: i64, half: i64, fh: i64, ln_theta: f64, pos: i64) (r: i64) {
+    let i: i64 = 0
+    let fhf: f64 = fh
+    let posf: f64 = pos
+    while i < half {
+        let fi: f64 = i
+        let freq: f64 = exp64(0.0 - fi / fhf * ln_theta)
+        mut r = sincos(posf * freq)
+        mut r = __mem_store_f32(cs + i * 4, g_cos)
+        mut r = __mem_store_f32(sn + i * 4, g_sin)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+fn rope_tables(pos: i64) (r: i64) {
+    mut r = rope_table(g_cos_l, g_sin_l, g_half_l, g_fh_l, g_ln_theta_l, pos)
+    mut r = rope_table(g_cos_g, g_sin_g, g_half_g, g_fh_g, g_ln_theta_g, pos)
+}
+
+// Rotate one head x: (x1, x2) = (x1 c - x2 s, x1 s + x2 c).
+fn rope(x: i64, half: i64, fh: i64, cs: i64, sn: i64) (r: i64) {
+    let x2: i64 = x + fh * 4
+    mut r = __vec_mul_f32(g_t1, x, cs, half)
+    mut r = __vec_mul_f32(g_t2, x2, sn, half)
+    mut r = __vec_mul_f32(g_t3, x, sn, half)
+    mut r = __vec_mul_f32(g_t4, x2, cs, half)
+    mut r = __vec_sub_f32(x, g_t1, g_t2, half)
+    mut r = __vec_add_f32(x2, g_t3, g_t4, half)
+}
+
+fn rope_head(x: i64, full: i64) (r: i64) {
+    if full == 1 {
+        mut r = rope(x, g_half_g, g_fh_g, g_cos_g, g_sin_g)
+    } else {
+        mut r = rope(x, g_half_l, g_fh_l, g_cos_l, g_sin_l)
+    }
+}
+
+// s = softmax(s) for n scores.
+fn softmax(s: i64, n: i64) (r: i64) {
+    let m: f64 = __vec_max_f32(s, n)
+    mut r = __vec_fill_f32(g_tmp, m, n)
+    mut r = __vec_sub_f32(s, s, g_tmp, n)
+    mut r = __vec_exp_f32(s, s, n)
+    let sum: f64 = __vec_sum_f32(s, n)
+    mut r = __vec_scale_f32(s, s, 1.0 / sum, n)
+}
+
+// The attention of layer li at position pos.
+fn attention(li: i64, pos: i64) (r: i64) {
+    let hd: i64 = lw(li, 17)
+    let full: i64 = lw(li, 19)
+    let h: i64 = 0
+    mut r = rmsnorm(g_xn, g_x, lw(li, 9), g_h)
+    mut r = job_clear()
+    mut r = mv(g_q, lw(li, 0), g_xn, g_nh * hd, g_h)
+    if lw(li, 20) == 0 {
+        mut r = mv(g_k, lw(li, 1), g_xn, g_nkv * hd, g_h)
+        mut r = mv(g_v, lw(li, 2), g_xn, g_nkv * hd, g_h)
+    }
+    mut r = job_run()
+    mut h = 0
+    while h < g_nh {
+        mut r = rmsnorm(g_q + h * hd * 4, g_q + h * hd * 4, lw(li, 14), hd)
+        mut r = rope_head(g_q + h * hd * 4, full)
+        mut h = h + 1
+    }
+    let kc: i64 = lw(li, 22)
+    let vc: i64 = lw(li, 23)
+    let kvn: i64 = g_nkv * hd
+    if lw(li, 20) == 0 {
+        mut h = 0
+        while h < g_nkv {
+            mut r = rmsnorm(g_k + h * hd * 4, g_k + h * hd * 4, lw(li, 15), hd)
+            mut r = rope_head(g_k + h * hd * 4, full)
+            mut r = rmsnorm(g_v + h * hd * 4, g_v + h * hd * 4, 0, hd)
+            mut h = h + 1
+        }
+        mut r = __vec_scale_f32(kc + pos * kvn * 4, g_k, 1.0, kvn)
+        mut r = __vec_scale_f32(vc + pos * kvn * 4, g_v, 1.0, kvn)
+    }
+    let start: i64 = 0
+    if full == 0 {
+        if pos >= g_window {
+            mut start = pos - g_window + 1
+        }
+    }
+    let n: i64 = pos - start + 1
+    let rep: i64 = g_nh / g_nkv
+    mut h = 0
+    while h < g_nh {
+        let kvh: i64 = h / rep
+        let qh: i64 = g_q + h * hd * 4
+        let p: i64 = start
+        while p <= pos {
+            mut r = __mem_store_f32(g_scores + (p - start) * 4, __vec_dot_f32(qh, kc + (p * kvn + kvh * hd) * 4, hd))
+            mut p = p + 1
+        }
+        mut r = softmax(g_scores, n)
+        let oh: i64 = g_att + h * hd * 4
+        mut r = __vec_fill_f32(oh, 0.0, hd)
+        mut p = start
+        while p <= pos {
+            mut r = __vec_axpy_f32(oh, __mem_load_f32(g_scores + (p - start) * 4), vc + (p * kvn + kvh * hd) * 4, hd)
+            mut p = p + 1
+        }
+        mut h = h + 1
+    }
+    mut r = job_clear()
+    mut r = mv(g_o, lw(li, 3), g_att, g_h, g_nh * hd)
+    mut r = job_run()
+    mut r = rmsnorm(g_o, g_o, lw(li, 10), g_h)
+    mut r = __vec_add_f32(g_x, g_x, g_o, g_h)
+}
+
+fn mlp(li: i64) (r: i64) {
+    let inter: i64 = lw(li, 18)
+    mut r = rmsnorm(g_xn, g_x, lw(li, 11), g_h)
+    mut r = job_clear()
+    mut r = job_add(1, g_gate, lw(li, 4), g_xn, inter, g_h, lw(li, 5), g_up, g_mid)
+    mut r = job_run()
+    mut r = job_clear()
+    mut r = mv(g_o, lw(li, 6), g_mid, g_h, inter)
+    mut r = job_run()
+    mut r = rmsnorm(g_o, g_o, lw(li, 12), g_h)
+    mut r = __vec_add_f32(g_x, g_x, g_o, g_h)
+}
+
+fn per_layer(li: i64) (r: i64) {
+    mut r = job_clear()
+    mut r = mv(g_pg, lw(li, 7), g_x, g_pd, g_h)
+    mut r = job_run()
+    mut r = __vec_gelu_tanh_f32(g_pg, g_pg, g_pd)
+    mut r = __vec_mul_f32(g_pg, g_pg, g_ple_in + li * g_pd * 4, g_pd)
+    mut r = job_clear()
+    mut r = mv(g_o, lw(li, 8), g_pg, g_h, g_pd)
+    mut r = job_run()
+    mut r = rmsnorm(g_o, g_o, lw(li, 13), g_h)
+    mut r = __vec_add_f32(g_x, g_x, g_o, g_h)
+    let sc: f64 = __mem_load_f32(g_layers + li * 256 + 16 * 8)
+    mut r = __vec_scale_f32(g_x, g_x, sc, g_h)
+}
+
+// The per-layer inputs of all layers for token tok (g_x holds its
+// embedding).
+fn per_layer_inputs(tok: i64) (r: i64) {
+    let n: i64 = g_nl * g_pd
+    mut r = __vec_bf16_to_f32(g_ple_tok, g_ple_embed + tok * n * 2, n)
+    mut r = __vec_scale_f32(g_ple_tok, g_ple_tok, g_ple_embed_scale, n)
+    mut r = job_clear()
+    mut r = mv(g_ple_ctx, g_ple_proj, g_x, n, g_h)
+    mut r = job_run()
+    mut r = __vec_scale_f32(g_ple_ctx, g_ple_ctx, g_ple_proj_scale, n)
+    let l: i64 = 0
+    while l < g_nl {
+        mut r = rmsnorm(g_ple_ctx + l * g_pd * 4, g_ple_ctx + l * g_pd * 4, g_ple_norm, g_pd)
+        mut l = l + 1
+    }
+    mut r = __vec_add_f32(g_ple_in, g_ple_ctx, g_ple_tok, n)
+    mut r = __vec_scale_f32(g_ple_in, g_ple_in, g_ple_in_scale, n)
+}
+
+let g_top: f64 = 0.0
+
+// One forward pass: token tok at position pos.  Returns the next token.
+fn forward(tok: i64, pos: i64) (r: i64) {
+    mut r = __vec_bf16_to_f32(g_x, g_embed + tok * g_h * 2, g_h)
+    mut r = __vec_scale_f32(g_x, g_x, g_embed_scale, g_h)
+    mut r = per_layer_inputs(tok)
+    mut r = rope_tables(pos)
+    let li: i64 = 0
+    while li < g_nl {
+        mut r = attention(li, pos)
+        mut r = mlp(li)
+        mut r = per_layer(li)
+        mut li = li + 1
+    }
+    mut r = rmsnorm(g_xn, g_x, g_final_norm, g_h)
+    mut r = job_clear()
+    mut r = mv(g_logits, g_embed, g_xn, g_vocab, g_h)
+    mut r = job_run()
+    mut r = __vec_scale_f32(g_logits, g_logits, 1.0 / g_softcap, g_vocab)
+    mut r = __vec_tanh_f32(g_logits, g_logits, g_vocab)
+    mut r = __vec_scale_f32(g_logits, g_logits, g_softcap, g_vocab)
+    mut g_top = __vec_max_f32(g_logits, g_vocab)
+    mut r = __vec_argmax_f32(g_logits, g_vocab)
+}
+
+// === Arguments ===
+
+fn arg_is(a: i64, s: i64) (r: i64) {
+    let i: i64 = 0
+    mut r = 1
+    while __byte_load(s, i) != 0 {
+        if __byte_load(a, i) != __byte_load(s, i) {
+            mut r = 0
+        }
+        mut i = i + 1
+    }
+    if __byte_load(a, i) != 0 {
+        mut r = 0
+    }
+}
+
+fn arg_num(a: i64) (r: i64) {
+    mut r = read_num(a, a + str_len(a))
+}
+
+fn main(argc: i64, argv: i64) (r: i64) {
+    mut g_out = __malloc(64)
+    mut g_nm = __malloc(512)
+    mut g_pi_half = 1.5707963267948966
+    mut g_two_over_pi = 0.6366197723675814
+    mut g_ln2 = 0.6931471805599453
+    mut g_eps = 0.000001
+    mut g_ple_embed_scale = 16.0
+    mut g_ple_in_scale = 0.7071067811865476
+    mut g_softcap = 30.0
+    mut g_ln_theta_l = 9.210340371976184
+    mut g_ln_theta_g = 13.815510557964274
+    let t0: i64 = __clock_ns()
+
+    let model: i64 = 0
+    let ntok: i64 = 3
+    let trace: i64 = 0
+    let prompt: i64 = __malloc(8 * 4096)
+    let np: i64 = 6
+    __mem_store(prompt, 2)
+    __mem_store(prompt + 8, 818)
+    __mem_store(prompt + 16, 5279)
+    __mem_store(prompt + 24, 529)
+    __mem_store(prompt + 32, 7001)
+    __mem_store(prompt + 40, 563)
+    mut g_nshared = 0 - 1
+    let workers: i64 = 0
+    let i: i64 = 1
+    while i < argc {
+        let a: i64 = __mem_load(argv + i * 8)
+        let v: i64 = 0
+        if i + 1 < argc {
+            mut v = __mem_load(argv + i * 8 + 8)
+        }
+        if arg_is(a, "--tokens") == 1 {
+            mut ntok = arg_num(v)
+            mut i = i + 1
+        } else {
+            if arg_is(a, "--workers") == 1 {
+                mut workers = arg_num(v)
+                mut i = i + 1
+            } else {
+                if arg_is(a, "--block-kib") == 1 {
+                    mut g_block_bytes = arg_num(v) * 1024
+                    mut i = i + 1
+                } else {
+                if arg_is(a, "--max-pos") == 1 {
+                    mut g_max_pos = arg_num(v)
+                    mut i = i + 1
+                } else {
+                    if arg_is(a, "--shared") == 1 {
+                        mut g_nshared = arg_num(v)
+                        mut i = i + 1
+                    } else {
+                        if arg_is(a, "--trace") == 1 {
+                            mut trace = 1
+                        } else {
+                            if arg_is(a, "--prompt") == 1 {
+                                // whole numbers with anything between them
+                                mut np = 0
+                                let p: i64 = v
+                                let e: i64 = v + str_len(v)
+                                while p < e {
+                                    if is_digit(__byte_load(p, 0)) == 1 {
+                                        __mem_store(prompt + np * 8, read_num(p, e))
+                                        mut np = np + 1
+                                        mut p = g_num_end
+                                    } else {
+                                        mut p = p + 1
+                                    }
+                                }
+                                mut i = i + 1
+                            } else {
+                                if __byte_load(a, 0) == 45 {
+                                    mut r = put_str(2, a)
+                                    mut r = fail(": unknown option")
+                                }
+                                mut model = a
+                            }
+                        }
+                    }
+                }
+                }
+            }
+        }
+        mut i = i + 1
+    }
+    if model == 0 {
+        mut r = fail("usage: gemma4_fast MODEL.safetensors [--tokens N] [--prompt T,T,...] [--workers W] [--block-kib K] [--max-pos P] [--shared S] [--trace]")
+    }
+    if np == 0 {
+        mut r = fail("the prompt has no tokens")
+    }
+    if np + ntok > g_max_pos {
+        mut r = fail("prompt and tokens do not fit into --max-pos")
+    }
+    if workers > 0 {
+        mut r = __par_set_workers(workers)
+    }
+    mut g_workers = __par_workers()
+
+    // map the file and read its header
+    let fd: i64 = __os_open(model, 0)
+    if fd < 0 {
+        mut r = put_str(2, model)
+        mut r = fail(": cannot open the file")
+    }
+    let size: i64 = __os_seek(fd, 0, 2)
+    let m: i64 = __os_map_file(fd, size)
+    if m < 0 {
+        mut r = fail("cannot map the file")
+    }
+    if m == 0 {
+        mut r = fail("cannot map the file")
+    }
+    mut r = __os_close(fd)
+    let hlen: i64 = __mem_load(m)
+    if hlen <= 0 {
+        mut r = fail("not a safetensors file")
+    }
+    if hlen > size - 8 {
+        mut r = fail("not a safetensors file")
+    }
+    mut g_data = m + 8 + hlen
+    mut r = parse_header(m + 8, hlen)
+    mut r = setup_model()
+    let hf: f64 = g_h
+    mut g_embed_scale = __fsqrt(hf)
+    mut g_ple_proj_scale = 1.0 / __fsqrt(hf)
+    // local layers turn every pair of a head, global layers a quarter of
+    // the head (the first half / 4 pairs) at the frequencies of the whole
+    mut g_half_l = g_hd_local / 2
+    mut g_fh_l = g_hd_local / 2
+    mut g_fh_g = g_max_hd / 2
+    mut g_half_g = (g_max_hd / 4) / 2
+    mut r = alloc_buffers()
+    let t1: i64 = __clock_ns()
+
+    mut r = put_str(2, "gemma4_fast: ")
+    mut r = put_num(2, g_nl)
+    mut r = put_str(2, " layers, hidden ")
+    mut r = put_num(2, g_h)
+    mut r = put_str(2, ", heads ")
+    mut r = put_num(2, g_nh)
+    mut r = put_str(2, "/")
+    mut r = put_num(2, g_nkv)
+    mut r = put_str(2, ", vocabulary ")
+    mut r = put_num(2, g_vocab)
+    mut r = put_str(2, ", ")
+    mut r = put_num(2, g_nshared)
+    mut r = put_str(2, " shared layers, ")
+    mut r = put_num(2, g_workers)
+    mut r = put_str(2, " workers; ready in ")
+    let ms: f64 = (t1 - t0) / 1000000.0
+    mut r = put_fixed1(2, ms)
+    mut r = put_str(2, " ms")
+    mut r = put_char(2, 10)
+
+    // the prompt, then the tokens that follow it
+    let out: i64 = __malloc(8 * (ntok + 1))
+    let pos: i64 = 0
+    let tok: i64 = 0
+    let next: i64 = 0
+    let t_first: i64 = 0
+    while pos < np + ntok - 1 {
+        if pos < np {
+            mut tok = __mem_load(prompt + pos * 8)
+        } else {
+            mut tok = next
+        }
+        mut next = forward(tok, pos)
+        if trace == 1 {
+            mut r = put_str(1, "pos ")
+            mut r = put_num(1, pos)
+            mut r = put_str(1, " in ")
+            mut r = put_num(1, tok)
+            mut r = put_str(1, " out ")
+            mut r = put_num(1, next)
+            mut r = put_str(1, " top ")
+            mut r = put_num(1, __f2i(g_top * 1000000.0))
+            mut r = put_char(1, 10)
+        }
+        if pos >= np - 1 {
+            __mem_store(out + (pos - np + 1) * 8, next)
+        }
+        if pos == np - 1 {
+            mut t_first = __clock_ns()
+        }
+        mut pos = pos + 1
+    }
+    let t2: i64 = __clock_ns()
+
+    mut i = 0
+    while i < ntok {
+        if i > 0 {
+            mut r = put_char(1, 32)
+        }
+        mut r = put_num(1, __mem_load(out + i * 8))
+        mut i = i + 1
+    }
+    mut r = put_char(1, 10)
+
+    let pms: f64 = (t_first - t1) / 1000000.0
+    let npf: f64 = np
+    mut r = put_str(2, "prompt: ")
+    mut r = put_num(2, np)
+    mut r = put_str(2, " tokens in ")
+    mut r = put_fixed1(2, pms)
+    mut r = put_str(2, " ms (")
+    mut r = put_fixed1(2, pms / npf)
+    mut r = put_str(2, " ms per token)")
+    mut r = put_char(2, 10)
+    if ntok > 1 {
+        let gms: f64 = (t2 - t_first) / 1000000.0
+        let ngf: f64 = ntok - 1
+        mut r = put_str(2, "generation: ")
+        mut r = put_num(2, ntok - 1)
+        mut r = put_str(2, " tokens in ")
+        mut r = put_fixed1(2, gms)
+        mut r = put_str(2, " ms (")
+        mut r = put_fixed1(2, gms / ngf)
+        mut r = put_str(2, " ms per token, ")
+        mut r = put_fixed1(2, ngf * 1000.0 / gms)
+        mut r = put_str(2, " tokens per second)")
+        mut r = put_char(2, 10)
+    }
+    mut r = 0
+}
