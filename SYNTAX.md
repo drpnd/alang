@@ -42,7 +42,13 @@
             <ascii character except for \> | escapeseq
 
     escapeseq =
-            "\x" [0-9a-fA-F]{2} | "\" [0-9]{1,3} | "\" <any ascii char>
+            "\a" | "\b" | "\f" | "\n" | "\r" | "\t" | "\v"
+            | "\\" | "\'" | "\""
+            | "\x" [0-9a-fA-F]{2} | "\" [0-7]{1,3}
+            | "\u" [0-9a-fA-F]{4} | "\U" [0-9a-fA-F]{8}
+
+    char =
+            "'" ( <character except for ' and \> | escapeseq ) "'"
 
     binint =
             0b ("0" | "1")*
@@ -57,13 +63,17 @@
             hexint | decint
 
     float =
-            digit+ "." digit* | "." digit+
+            ( digit+ "." digit* | "." digit+ ) [ exponent ]
+            | digit+ exponent
+
+    exponent =
+            ( "e" | "E" ) [ "+" | "-" ] digit+
 
     literal_list =
             literal ("," literal)*
 
     literal =
-            string | integer | float
+            string | char | integer | float
 
     (* DATA TYPES *)
 
@@ -100,10 +110,13 @@
     reference_type =
             "&" [ "mut" ] type
 
+    slice_type =
+            "[" ( integer_type | "f32" | "f64" | "bf16" ) "]"
+
     type =
             integer_type | fp_type | string_type | boolean_type
             | struct_type | enum_type | stream_type | chan_type
-            | reference_type
+            | reference_type | slice_type
 
     field =
             [ "mut" ] identifier ":" type
@@ -150,7 +163,11 @@
             literal | identifier
 
     primary =
-            atom | "(" expression_list ")" | closure
+            atom | "(" expression_list ")" | closure | slice_form
+
+    slice_form =
+            "make" "(" slice_type "," expression ")"
+            | "view" "(" slice_type "," expression "," expression ")"
 
     closure =
             "|" [ closure_param ( "," closure_param )* ] "|" closure_body
@@ -169,6 +186,7 @@
             primary
             | p_expr ( "." identifier
                       | "[" expression_list "]"
+                      | "[" [ expression ] ".." [ expression ] "]"
                       | "(" expression_list ")" )*
 
     u_expr =
@@ -655,5 +673,116 @@ float when the closure's result is one. Elsewhere `__fadd(f(x), 0.0)`
 says that the result is a float.
 
 The bootstrap compiler has no closures.
+
+## f32 and f64
+
+A float variable holds 64 bits. One of type `f64` holds a double; one of
+type `f32` holds the double of an f32 number, and every `+ - * /` of the
+type `f32` is rounded to f32 when it is done. The results are those of
+32-bit float arithmetic without fused multiply-add: the same bits as C
+`float` or `numpy.float32`.
+
+    let a: f32 = 0.1          // the f32 nearest to 0.1
+    let b: f32 = a + a * 3    // a * 3 and the sum are each rounded to f32
+    let c: f64 = a + 0.1      // f64: a is exact as a double
+    let n: i64 = b * 100.0    // 40: a float becomes a whole number by
+                              // dropping the fraction
+
+The type of `+ - * /` and of a comparison is `f64` when one side is an
+`f64`, else `f32` when one side is an `f32`. A float literal next to an
+`f32`, or where an `f32` goes, is the f32 nearest to the literal (not the
+nearest double rounded again); a float literal alone is an `f64`. A whole
+number next to a float becomes a float.
+
+A value goes into a variable, a parameter, a result or a global with the
+type of that place: a whole number becomes a float, a float a whole
+number, and a value that goes into an `f32` is rounded to f32. This holds
+for `let` with a type, `mut`, `return`, the last expression of a function,
+and an argument of a function of the program whose parameter is a float
+(an argument used to keep its bits).
+
+Float literals: `1.5`, `2.`, `.5`, `1e-6`, `2.5E3`. The compiler finds
+the nearest double and the nearest f32 of a literal itself, with ties to
+even; a literal too large for the type it is used as is an error.
+
+`bf16` is not a type of a value: it is the element type of a slice
+`[bf16]` (two bytes each, the upper half of an f32). Reading an element
+gives an f32; storing one rounds the value to the nearest bf16, ties to
+even (a NaN stays a NaN).
+
+## Slices
+
+A slice `[T]` is a view of `n` elements of type `T` that lie one after
+the other in memory: two words, the address of the first element and the
+number of elements. The element types are `i8 u8 i16 u16 i32 u32 i64 u64
+f32 f64 bf16`.
+
+    let xs: [f32] = make([f32], 1024)   // new memory, all 0
+    let w: [bf16] = view([bf16], p, n)  // the n elements at address p
+    mut xs[0] = 1.5
+    let y: f32 = xs[0] * 2
+    let n: i64 = xs.len                 // the number of elements
+    let p: i64 = xs.ptr                 // the address of xs[0]
+    let part = xs[2..10]                // elements 2 to 9, the same memory
+    let rest = xs[2..]                  // also xs[..10], xs[..]
+
+`make([T], n)` takes memory from the kernel (it is never given back);
+`view([T], address, n)` looks at memory the program has already: from
+`__malloc`, a mapped file (`__os_map_file`), or another slice's `ptr`. A
+slice owns nothing and copies nothing: `mut b = a` and a part `a[i..j]`
+share the elements of `a`.
+
+An element is read and written with the size of its type. A whole number
+stored into a smaller element keeps its low bytes; reading `i8`, `i16`,
+`i32` extends the sign, reading `u8`, `u16`, `u32` does not. `[f32]` and
+`[bf16]` elements are f32 values, `[f64]` elements f64 values.
+
+`xs[i]` checks that `0 <= i < xs.len`, and `xs[a..b]` that `a <= b <=
+xs.len`. When a check fails the program writes the place and the numbers
+on the standard error and stops with exit status 101:
+
+    model.al:42: index 7 out of range for length 7
+    model.al:43: range end 11 out of range for length 10
+    model.al:44: range starts at 5 but ends at 4
+
+The compiler option `--no-bounds-check` leaves the checks out.
+
+A slice can be a local variable, a global (declared `let G: [T]` with no
+value: it starts empty, address 0 and length 0), a parameter and the
+result of a function; a function gives a slice as its last expression or
+with `return`, like any other result. A closure takes a copy of a slice
+of the function around it (the two words; the elements are shared). Not
+built yet: a slice as a parameter or the result of a closure, a slice
+field of a struct, `for x in xs`, comparing slices. Where one word is
+expected (`println(xs)`, arithmetic, a builtin) a slice is an error:
+use `xs.ptr` or `xs.len`.
+
+The interpreter of the compiler (`--run-dfvm`) does not run programs with
+slices: loads and stores of memory are machine code only.
+
+## The result of a function
+
+A function gives the value of its result variable (`r` in `fn f() (r:
+i64)`). When the function never assigns its result variable, the value
+of its last statement, if that is an expression, is the result:
+
+    fn double(x: i64) (r: i64) { x * 2 }       // 2x
+    fn tail(xs: [f32]) (r: [f32]) { xs[1..] }
+
+When the function assigns its result anywhere, its last statement is only
+a statement: a call or a store at the end does not replace the result.
+
+    fn f() (r: i64) {
+        mut r = 5
+        log_value(r)                           // f gives 5
+    }
+
+## Strings and characters
+
+A string literal takes the escapes `\a \b \f \n \r \t \v \\ \' \"`,
+`\xHH` (a byte), `\NNN` (a byte in octal), `\uXXXX` and `\UXXXXXXXX` (a
+code point, written as UTF-8). A string cannot hold a zero byte. A
+character literal `'a'`, `'\n'`, `'é'` is the whole number of its code
+point.
 
 ## Grammar (EBNF)

@@ -373,11 +373,13 @@ them.
 
 `f32_round` takes a double and gives the nearest float of 4 bytes, as a
 double again (round to nearest even): the compiler writes it after every
-operation on `f32` values. `bounds_fail` takes a file name, a line, an
-index and a length, writes `FILE:LINE: index I out of range for length
-N` and a line end on the standard error, and stops the program with
-status 101; the compiler calls it when an index of a slice is not below
-its length. Both are machine code only.
+operation on `f32` values. `bounds_fail` takes a file name, a line, and
+two numbers, writes one line on the standard error and stops the program
+with status 101; the compiler calls it when a check of a slice fails.
+The upper 32 bits of the line say which line: 0 `FILE:LINE: index I out
+of range for length N`, 1 `FILE:LINE: range end I out of range for
+length N`, 2 `FILE:LINE: range starts at I but ends at N`. Both are
+machine code only.
 
 `chan_len` gives the number of values waiting in a channel. It is what a
 coroutine that waits for an empty channel asks (see "Coroutines in
@@ -1235,14 +1237,16 @@ library have other names and take their arguments another way, so a
 program cannot call them. Bytecode has no such call, and `--dfvm` reports
 `undefined function`.
 
-A float literal is `make_f64` with its three numbers, and `__fadd`,
-`__fsub`, `__fmul`, `__fdiv`, `__f2i`, `__i2f` and `__fprint` are the
-float builtins. An expression is a float when it is a float literal; a
-local, a parameter, a result variable or a global declared `f64` or
-`f32`; a local without a type whose first value is a float; a call of a
-function whose result is declared as a float, or of `__fadd`, `__fsub`,
-`__fmul`, `__fdiv`, `__i2f`, `__mem_load_f32`, `__mem_load_bf16`,
-`__fsqrt` or a vector kernel that gives a sum or a maximum; `+`,
+A float literal is `push_i64` with the bits of the nearest double, which
+the compiler finds itself (or of the nearest f32, see below), and
+`__fadd`, `__fsub`, `__fmul`, `__fdiv`, `__f2i`, `__i2f` and `__fprint`
+are the float builtins. An expression is a float when it is a float
+literal; a local, a parameter, a result variable or a global declared
+`f64` or `f32`; a local without a type whose first value is a float; an
+element of a `[f32]`, `[f64]` or `[bf16]` slice; a call of a function
+whose result is declared as a float, or of `__fadd`, `__fsub`, `__fmul`,
+`__fdiv`, `__i2f`, `__mem_load_f32`, `__mem_load_bf16`, `__fsqrt`,
+`__f32_round` or a vector kernel that gives a sum or a maximum; `+`,
 `-`, `*`, `/` with a float on one side; or the negative of a float
 (written as `fsub` from 0). For the four operators with a float on one
 side the compiler writes the float builtin. `<`, `>`, `<=` and `>=` with
@@ -1250,26 +1254,50 @@ a float on one side compare the bits of the difference (`fsub`) with 0,
 which is right for negative numbers as well; `==` and `!=` compare the
 bits of the two values.
 
+A float has one of two types. An `f64` is a double. An `f32` is the
+double of a float of 4 bytes: after every `fadd`, `fsub`, `fmul` and
+`fdiv` of the type `f32` the compiler writes `call_builtin f32_round 1`,
+so the bits are those of 32-bit arithmetic (no fused multiply-add). An
+operation is `f64` when one side is an `f64`, else `f32` when one side
+is an `f32`; a float literal on the other side of an `f32`, or where an
+`f32` goes, is pushed as the f32 nearest to the literal. A value that
+goes into an `f32` place is rounded with `f32_round` unless it is an
+`f32` already.
+
 The compiler converts between whole numbers and floats where the C
-bootstrap does. A value assigned to a variable of the other kind is
+bootstrap does. A value that goes into a place of the other kind is
 converted (`i2f` for a whole number that goes into a float, `f2i`, which
 drops the fraction, for a float that goes into a whole number): in
-`mut v = e`, in a `let` with a type, and for the result variable of a
-function. The whole-number side of `+`, `-`, `*`, `/` next to a float
-becomes a float, and so does a whole number given to `__mem_store_f32`
-or as the one float argument of `__fsqrt`, `__vec_scale_f32`,
-`__vec_axpy_f32` and `__vec_fill_f32`.
-The whole-number side of a comparison with a float is converted too, a
-value assigned to a global of the other kind is converted, and a `let`
-without a type is a float when its first value is one. The arguments of
-a call and the elements of arrays and structs are not converted. All of
-this is what the bootstrap does; `examples/test_float_convert.al` gives
-the same result from both compilers. A name that a function declares a
-second time with a type has that type from there on. One difference is
-left: the initial value of a float global can only be 0 here, because
-the bits of another float are made at run time (the compiler reports
-`the initial value of a float global must be 0`), while the bootstrap
-takes any float literal.
+`mut v = e`, in a `let` with a type, for the result variable of a
+function, for `return` and the last expression of a function, and for
+a global. The whole-number side of `+`, `-`, `*`, `/` and of a
+comparison next to a float becomes a float, and so does a whole number
+given to `__mem_store_f32` or as the one float argument of `__fsqrt`,
+`__vec_scale_f32`, `__vec_axpy_f32` and `__vec_fill_f32`, and an
+argument of a function of the program whose parameter is a float (it is
+converted to the type of the parameter). The elements of arrays and
+structs and the arguments of other calls are not converted. A `let`
+without a type is a float when its first value is one, and a name that a
+function declares a second time with a type has that type from there
+on. `examples/test_float_convert.al` gives the same result from both
+compilers. The initial value of a float global is a float literal or a
+constant whole number, whose bits the compiler computes.
+
+A slice `[T]` is two words, the address of its first element and its
+length. A local or a global of a slice type `NAME` has two slots or
+globals, `NAME` and `NAME.8`; a slice parameter takes two parameter
+slots, so a call passes two arguments for it; a function whose result is
+a slice ends with `ret2` (the address in the first result, the length in
+the second) and its caller takes the length with `push_ret2`. `s[i]`
+loads or stores with the instruction of the element type (`i64.load8_s`,
+`i64.load16_u`, `f32.load`, `bf16.store`, ...). Before that the compiler
+checks the index with `i64.lt_u` against the length and a part `s[a..b]`
+with two `i64.le_u`, and calls `bounds_fail` when a check fails; the
+line it passes holds the kind of the message in its upper half (0 an
+index, 1 the end of a range, 2 a range that starts behind its end).
+Values used twice live in hidden locals `__sl_i`, `__sl_p`, `__sl_n`,
+`__sl_lo`, `__sl_hi`, ..., with `.1`, `.2` behind the name for slices
+inside slices. `--no-bounds-check` leaves the checks out.
 
 `await c` outside of a coroutine is `coro_resume`. In a coroutine it is a
 loop: it resumes `c`, and as long as `c`

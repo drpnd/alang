@@ -1357,14 +1357,18 @@ fn rt_alloc_record(size: i64) (r: i64)
 // === Slices ===
 
 // An index outside a slice.  The compiler checks s[i] with one unsigned
-// comparison of i with the length and calls bounds_fail when it fails,
-// with the name of the source file and the line of the index.  The
-// program writes
+// comparison of i with the length, and a part s[a..b] with b <= the
+// length and a <= b, and calls bounds_fail when a check fails, with the
+// name of the source file, the line and the two numbers compared.  The
+// program writes one of
 //
 //   FILE:LINE: index I out of range for length N
+//   FILE:LINE: range end B out of range for length N
+//   FILE:LINE: range starts at A but ends at B
 //
-// on the standard error and stops with status 101.  This file has no
-// string literals, so the words of the message are bytes in numbers,
+// on the standard error and stops with status 101.  Which one, the
+// compiler says in the line: LINE + 2^32 * (0, 1 or 2).  This file has
+// no string literals, so the words of the message are bytes in numbers,
 // eight to a number with the first byte lowest.
 
 // The lowest n bytes of w into buf at pos, the lowest first.  Returns the
@@ -1418,22 +1422,43 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
     let pos: i64 = 0
     let len: i64 = 0
     let res: i64 = 0
+    let kind: i64 = 0
+    mut kind = line >> 32
     mut len = 0
     while __byte_load(file, len) != 0 {
         mut len = len + 1
     }
     mut res = __os_write(2, file, len)
     mut buf = __malloc(128)
-    // ":" LINE ": index " I " out of range for length " N "\n"
+    // ":" LINE ": "
     mut pos = rt_bounds_put(buf, 0, 58, 1)
-    mut pos = rt_bounds_num(buf, pos, line)
-    mut pos = rt_bounds_put(buf, pos, 2339731488442490938, 8)
-    mut pos = rt_bounds_num(buf, pos, i)
-    mut pos = rt_bounds_put(buf, pos, 2334675642021670688, 8)
-    mut pos = rt_bounds_put(buf, pos, 8027139005733560690, 8)
-    mut pos = rt_bounds_put(buf, pos, 7526754601088589938, 8)
-    mut pos = rt_bounds_put(buf, pos, 32, 1)
-    mut pos = rt_bounds_num(buf, pos, n)
+    mut pos = rt_bounds_num(buf, pos, line & 4294967295)
+    mut pos = rt_bounds_put(buf, pos, 8250, 2)
+    if kind == 2 {
+        // "range starts at " A " but ends at " B
+        mut pos = rt_bounds_put(buf, pos, 8391086150620438898, 8)
+        mut pos = rt_bounds_put(buf, pos, 2338600898515989089, 8)
+        mut pos = rt_bounds_num(buf, pos, i)
+        mut pos = rt_bounds_put(buf, pos, 7236832841298174496, 8)
+        mut pos = rt_bounds_put(buf, pos, 139391475827, 5)
+        mut pos = rt_bounds_num(buf, pos, n)
+    } else {
+        if kind == 1 {
+            // "range end "
+            mut pos = rt_bounds_put(buf, pos, 7954799936718922098, 8)
+            mut pos = rt_bounds_put(buf, pos, 8292, 2)
+        } else {
+            // "index "
+            mut pos = rt_bounds_put(buf, pos, 35701469245033, 6)
+        }
+        // I " out of range for length " N
+        mut pos = rt_bounds_num(buf, pos, i)
+        mut pos = rt_bounds_put(buf, pos, 2334675642021670688, 8)
+        mut pos = rt_bounds_put(buf, pos, 8027139005733560690, 8)
+        mut pos = rt_bounds_put(buf, pos, 7526754601088589938, 8)
+        mut pos = rt_bounds_put(buf, pos, 32, 1)
+        mut pos = rt_bounds_num(buf, pos, n)
+    }
     mut pos = rt_bounds_put(buf, pos, 10, 1)
     mut res = __os_write(2, buf, pos)
     mut res = __os_exit(101)

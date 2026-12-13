@@ -17,11 +17,18 @@
 //
 // The exit status is 0 when everything ran, and 2 to 5 otherwise.
 
-// The bits of a whole number taken as a float: a call does not convert
-// its arguments.
-fn bits_to_float(x: f64) (r: f64)
+// Eight bytes of memory for bits_to_float.
+let CELL: i64 = 0
+
+// The bits x taken as a float (a call converts a whole number given for
+// a float parameter, so the bits go through memory).
+fn bits_to_float(x: i64) (r: f64)
 {
-    mut r = x
+    if CELL == 0 {
+        mut CELL = __os_alloc(8)
+    }
+    __mem_store(CELL, x)
+    mut r = view([f64], CELL, 1)[0]
 }
 
 // Read size bytes of the file at path into buf.  Returns the number of

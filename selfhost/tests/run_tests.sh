@@ -1892,6 +1892,479 @@ fn n(x: i64) (r: i64) { if x > 0 { mut r = 1 }
 fn main() (r: i32) { let p = __malloc(16) println(f()) println(h(p)) println(k(1)) println(m()) println(n(4)) mut r = 0 }' \
     "53271"
 
+echo ""
+echo "--- f32 and slices ---"
+
+# f32 values are the doubles of f32 numbers, and + - * / of f32 values
+# are rounded to f32; a literal next to an f32 is the f32 nearest to it.
+# println prints the bits of a float; the expected values come from
+# numpy.float32.
+compile_and_run "f32_values_bit_exact" \
+    'let G: f32 = 0.1
+let H: f64 = 0.1
+
+fn third(x: f32) (r: f32)
+{
+    mut r = x / 3
+}
+
+fn lit() (r: f32)
+{
+    return 0.1
+}
+
+fn last(x: f32) (r: f32)
+{
+    x * 0.1
+}
+
+fn wide(x: f64) (r: f64)
+{
+    mut r = x
+}
+
+fn main() (r: i64)
+{
+    let a: f32 = 0.1
+    let b: f32 = 0.2
+    let c: f32 = a + b
+    println(c)
+    let d: f32 = a * 3
+    println(d)
+    let e: f32 = 1.0 / 3.0
+    println(e)
+    let f: f64 = a + 0.1
+    println(f)
+    let g: f64 = a
+    println(g)
+    let h: f32 = g * 1.1
+    println(h)
+    let n: i64 = 7
+    let i: f32 = n
+    println(i)
+    let j: i64 = c * 100.0
+    println(j)
+    println(a < 0.1)
+    println(a == 0.1)
+    println(H == 0.1)
+    let big: f32 = 16777217
+    println(big)
+    let s: f32 = 0.0
+    let k: i64 = 0
+    while k < 10 {
+        mut s = s + 0.1
+        mut k = k + 1
+    }
+    println(s)
+    println(third(1))
+    println(lit())
+    println(last(a))
+    println(G * G)
+    println(-a)
+    let x: f64 = 0.3
+    println(a + x)
+    println(wide(a))
+    println(wide(2))
+    let m: f32 = 0.1 * 0.1 + 1
+    println(m)
+    mut r = 0
+}' \
+    '4599075939685498880
+4599075939685498880
+4599676419600023552
+4596373779801702400
+4591870180174331904
+4592590755964387328
+4619567317775286272
+30
+0
+1
+1
+4715268809856909312
+4607182419336888320
+4599676419600023552
+4591870180174331904
+4576918229712109568
+4576918229712109568
+-4631501856680443904
+4600877379348542259
+4591870180174331904
+4611686018427387904
+4607227454753341440' exact
+
+compile_and_check "f32_round_after_add" \
+    'fn main() (r: i64) { let a: f32 = 0.1 let b: f32 = a + a println(b) mut r = 0 }' \
+    "call_builtin f32_round 1"
+
+compile_fails "error_f32_literal_too_large" \
+    'fn main() (r: i64) { let a: f32 = 1e39 mut r = 0 }' \
+    "line 1: a float literal too large for an f32"
+
+compile_fails "error_bf16_value" \
+    'fn main() (r: i64) { let b: bf16 = 1.0 mut r = 0 }' \
+    "bf16 is a type of slice elements only"
+
+# Every element type, stored and loaded with the instruction of its size;
+# the whole numbers keep their low bytes.
+compile_and_run "slice_element_types" \
+    'fn main() (r: i64) {
+    let b8: [i8] = make([i8], 2)
+    mut b8[0] = 200
+    mut b8[1] = 0 - 1
+    println(b8[0])
+    println(b8[1])
+    let u8: [u8] = make([u8], 2)
+    mut u8[0] = 300
+    mut u8[1] = 0 - 1
+    println(u8[0])
+    println(u8[1])
+    let h: [i16] = make([i16], 1)
+    mut h[0] = 70000
+    println(h[0])
+    let uh: [u16] = make([u16], 1)
+    mut uh[0] = 0 - 1
+    println(uh[0])
+    let w: [i32] = make([i32], 1)
+    mut w[0] = 3000000000
+    println(w[0])
+    let uw: [u32] = make([u32], 1)
+    mut uw[0] = 0 - 1
+    println(uw[0])
+    let q: [u64] = make([u64], 1)
+    mut q[0] = 0 - 7
+    println(q[0])
+    let xs: [f32] = make([f32], 2)
+    mut xs[0] = 0.1
+    mut xs[1] = 1.5
+    println(xs[0])
+    let d: [f64] = make([f64], 2)
+    mut d[0] = 0.1
+    mut d[1] = d[0] + xs[0]
+    println(d[0])
+    println(d[1])
+    let bf: [bf16] = make([bf16], 3)
+    mut bf[0] = 1.0 / 3.0
+    mut bf[1] = 0.1
+    mut bf[2] = xs[1]
+    println(bf[0])
+    println(bf[1])
+    println(bf[2])
+    let bytes: [u8] = view([u8], xs.ptr, xs.len * 4)
+    println(bytes.len)
+    println(bytes[0] + bytes[1] * 256 + bytes[2] * 65536 + bytes[3] * 16777216)
+    mut r = 0
+}' \
+    "-56
+-1
+44
+255
+4464
+65535
+-1294967296
+4294967295
+-7
+4591870180174331904
+4591870180066957722
+4596373779748015309
+4599688147545096192
+4591877216941375488
+4609434218613702656
+8
+1036831949" exact
+
+# Parts share the memory of the slice; a slice variable set from another
+# one too.
+compile_and_run "slice_parts" \
+    'fn mk(n: i64) (r: [i64]) {
+    mut r = make([i64], n)
+    let i: i64 = 0
+    while i < n {
+        mut r[i] = i * i
+        mut i = i + 1
+    }
+}
+fn main() (r: i64) {
+    let m = mk(6)
+    println(m[5])
+    let p = m[2..5]
+    println(p.len)
+    println(p[0])
+    println(m[..].len)
+    println(m[4..][1])
+    println(m[..2].len)
+    println(mk(4)[3])
+    println(mk(4)[1..3][1])
+    println(mk(7).len)
+    println(m[6..].len)
+    mut p[0] = 99
+    println(m[2])
+    mut p = m
+    mut p[0] = 98
+    println(m[0])
+    let k: i64 = 1
+    println(m[k + 1])
+    println(m[m[3] - 6])
+    let e: [f32] = view([f32], 0, 0)
+    println(e.len)
+    mut r = 0
+}' \
+    "25
+3
+4
+6
+25
+2
+9
+4
+7
+0
+99
+98
+99
+9
+0" exact
+
+# A slice as a parameter (two words), as a result (ret2 and push_ret2),
+# as the last expression of a function, in a global and in a closure,
+# which takes a copy of the address and the length.
+compile_and_run "slice_functions_globals_closures" \
+    'let GS: [i64]
+fn sum(xs: [f32]) (r: f32) {
+    let i: i64 = 0
+    while i < xs.len {
+        mut r = r + xs[i]
+        mut i = i + 1
+    }
+}
+fn tail(xs: [f32]) (r: [f32]) {
+    xs[1..]
+}
+fn first_two(xs: [f32]) (r: [f32]) {
+    return xs[..2]
+}
+fn fill(xs: [f32], v: f32, k: i64) (r: i64) {
+    let i: i64 = 0
+    while i < xs.len {
+        mut xs[i] = v * i + k
+        mut i = i + 1
+    }
+    mut r = xs.len
+}
+fn gsum() (r: i64) {
+    let i: i64 = 0
+    while i < GS.len {
+        mut r = r + GS[i]
+        mut i = i + 1
+    }
+}
+fn main() (r: i64) {
+    let xs: [f32] = make([f32], 4)
+    mut xs[0] = 0.1
+    mut xs[1] = 0.2
+    mut xs[2] = xs[0] + xs[1]
+    mut xs[3] = 3
+    println(xs[2])
+    println(sum(xs))
+    let t = tail(xs)
+    println(t.len)
+    println(sum(t))
+    let u: [f32] = first_two(xs)
+    println(u.len)
+    println(sum(u))
+    println(fill(xs, 0.5, 1))
+    println(xs[3])
+    mut GS = make([i64], 5)
+    mut GS[4] = 7
+    mut GS[1] = 3
+    println(gsum())
+    let m: [i64] = make([i64], 6)
+    mut m[5] = 25
+    let get = |i: i64| m[i] * 2
+    println(get(5))
+    let put = |i: i64, v: i64| (r: i64) {
+        mut m[i] = v
+        mut r = m.len
+    }
+    println(put(1, 11))
+    println(m[1])
+    mut r = 0
+}' \
+    "4599075939685498880
+4615288897914535936
+3
+4615063718147915776
+2
+4599075939685498880
+4
+4612811918334230528
+10
+50
+6
+11" exact
+
+# s[i] is checked with one comparison without the sign; a failed check
+# writes FILE:LINE and the numbers and stops the program with status 101.
+compile_and_check "slice_index_check_is_unsigned" \
+    'fn main() (r: i64) { let xs: [i64] = make([i64], 3) let i: i64 = 2 println(xs[i]) mut r = 0 }' \
+    "i64.lt_u"
+
+# compile_and_run_fails NAME SOURCE STATUS MESSAGE [OPTION]
+# The program builds, and running it ends with the exit status STATUS and
+# writes MESSAGE on the standard error.
+compile_and_run_fails() {
+    local name="$1"
+    local src="$2"
+    local status="$3"
+    local msg="$4"
+    TOTAL=$((TOTAL + 1))
+    local al_file="$TMPDIR/${name}.al"
+    local exe_file="$TMPDIR/${name}"
+    local rc=0
+    printf '%s\n' "$src" > "$al_file"
+    build_exe "$al_file" "$exe_file" "$TMPDIR/${name}.log" || rc=$?
+    if [ $rc -ne 0 ]; then
+        report_build_failure "$name" $rc
+        return 0
+    fi
+    rc=0
+    "$exe_file" < /dev/null > /dev/null 2> "$TMPDIR/${name}.err" || rc=$?
+    if [ $rc -ne "$status" ]; then
+        echo "FAIL: $name - exit status $rc, expected $status"
+        FAIL=$((FAIL + 1))
+    elif ! grep -a -q -F -- "$msg" "$TMPDIR/${name}.err"; then
+        echo "FAIL: $name - expected '$msg' on the standard error, got '$(head -c 200 "$TMPDIR/${name}.err")'"
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+    fi
+}
+
+compile_and_run_fails "slice_index_out_of_range" \
+    'fn main() (r: i64) {
+    let xs: [i64] = make([i64], 3)
+    let i: i64 = 3
+    println(xs[i - 1])
+    println(xs[i])
+    mut r = 0
+}' 101 "slice_index_out_of_range.al:5: index 3 out of range for length 3"
+
+compile_and_run_fails "slice_negative_index" \
+    'fn main() (r: i64) {
+    let xs: [i32] = make([i32], 3)
+    mut xs[0 - 1] = 5
+    mut r = 0
+}' 101 ":3: index -1 out of range for length 3"
+
+compile_and_run_fails "slice_range_end_out_of_range" \
+    'fn main() (r: i64) {
+    let xs: [u8] = make([u8], 10)
+    let p = xs[2..11]
+    mut r = 0
+}' 101 ":3: range end 11 out of range for length 10"
+
+compile_and_run_fails "slice_range_backwards" \
+    'fn main() (r: i64) {
+    let xs: [u8] = make([u8], 10)
+    let p = xs[5..4]
+    mut r = 0
+}' 101 ":3: range starts at 5 but ends at 4"
+
+# --no-bounds-check leaves the checks out.
+TOTAL=$((TOTAL + 1))
+printf '%s\n' 'fn main() (r: i64) { let xs: [i64] = make([i64], 3) let i: i64 = 3 println(xs[i]) mut r = 0 }' > "$TMPDIR/no_bounds_check.al"
+if "$COMPILER" --no-bounds-check "$TMPDIR/no_bounds_check.al" "$TMPDIR/no_bounds_check.dfasm" > "$TMPDIR/no_bounds_check.log" 2>&1 \
+    && [ -s "$TMPDIR/no_bounds_check.dfasm" ] \
+    && ! grep -q "bounds_fail" "$TMPDIR/no_bounds_check.dfasm" \
+    && ! grep -q "i64.lt_u" "$TMPDIR/no_bounds_check.dfasm"; then
+    echo "PASS: no_bounds_check"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: no_bounds_check - the checks are still there (or the compile failed)"
+    FAIL=$((FAIL + 1))
+fi
+
+compile_fails "error_slice_as_one_word" \
+    'fn main() (r: i64) {
+    let xs: [f32] = make([f32], 3)
+    let x: i64 = xs
+    mut r = 0
+}' "line 3: a slice is two words; use s.ptr or s.len here"
+
+compile_fails "error_slice_types_differ" \
+    'fn f(xs: [f64]) (r: i64) { mut r = xs.len }
+fn main() (r: i64) {
+    let xs: [f32] = make([f32], 3)
+    mut r = f(xs)
+}' "line 4: the slice types differ; expected: \[f64\]"
+
+compile_fails "error_slice_expected" \
+    'fn f(xs: [f32]) (r: i64) { mut r = xs.len }
+fn main() (r: i64) { mut r = f(5) }' \
+    "line 2: expected a slice of type: \[f32\]"
+
+compile_fails "error_slice_field" \
+    'fn main() (r: i64) {
+    let xs: [f32] = make([f32], 3)
+    mut r = xs.size
+}' "line 3: a slice has the fields len and ptr only: size"
+
+compile_fails "error_slice_set_length" \
+    'fn main() (r: i64) {
+    let xs: [f32] = make([f32], 3)
+    mut xs.len = 2
+    mut r = 0
+}' "line 3: the address and the length of a slice cannot be set"
+
+compile_fails "error_slice_element_type" \
+    'fn main() (r: i64) { let xs: [f16] = make([f16], 3) mut r = 0 }' \
+    "the elements of a slice are one of i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 bf16: f16"
+
+compile_fails "error_slice_global_value" \
+    'let G: [i64] = 5
+fn main() (r: i64) { mut r = 0 }' \
+    "a global slice starts empty"
+
+compile_fails "error_slice_struct_field" \
+    'struct S {
+    xs: [f32],
+}
+fn main() (r: i64) { mut r = 0 }' \
+    "a field of a struct cannot be a slice yet"
+
+compile_fails "error_slice_closure_parameter" \
+    'fn main() (r: i64) {
+    let f = |xs: [f32]| xs.len
+    mut r = 0
+}' "line 2: a closure cannot take a slice yet"
+
+# Text the parser does not expect inside ( ) or [ ] is an error; it used
+# to be skipped, and a[i][j] lost [j].
+compile_and_run "index_twice" \
+    'fn main() (r: i64) { let a = __malloc(64) __mem_store(a, a + 16) __mem_store(a + 24, 42) let b: i64 = a[0][1] println(b) mut r = 0 }' \
+    "42"
+
+compile_fails "error_text_in_arguments" \
+    'fn main() (r: i64) {
+    let a: i64 = 5
+    println(a ] 7)
+    mut r = 0
+}' "line 3: expected , or ) in the arguments of: println"
+
+compile_fails "error_text_in_index" \
+    'fn main() (r: i64) {
+    let a = __malloc(16)
+    println(a[1 2])
+    mut r = 0
+}' "line 3: expected \] after the index"
+
+compile_fails "error_part_of_a_number" \
+    'fn main() (r: i64) {
+    let n: i64 = 4
+    println(n[1..2].len)
+    mut r = 0
+}' "line 3: expected a slice"
+
 echo "--- String Operations ---"
 
 compile_and_run "str_cat_basic" \
