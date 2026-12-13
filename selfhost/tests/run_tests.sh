@@ -388,7 +388,7 @@ compile_fails() {
 
     printf '%s\n' "$src" > "$al_file"
 
-    if $COMPILER "$al_file" "$o_file" $TARGET_FLAGS > "$TMPDIR/${name}.log" 2>&1; then
+    if $COMPILER "$al_file" "$o_file" > "$TMPDIR/${name}.log" 2>&1; then
         echo "FAIL: $name - the compiler returned 0"
         FAIL=$((FAIL + 1))
     elif ! grep -a -q "$msg" "$TMPDIR/${name}.log"; then
@@ -419,7 +419,7 @@ compile_warns() {
     printf '%s\n' "$src" > "$al_file"
 
     local printed=no
-    if ! $COMPILER "$al_file" "$o_file" $TARGET_FLAGS > "$TMPDIR/${name}.log" 2>&1; then
+    if ! $COMPILER "$al_file" "$o_file" > "$TMPDIR/${name}.log" 2>&1; then
         echo "FAIL: $name - compile failed"
         FAIL=$((FAIL + 1))
         return
@@ -1543,6 +1543,208 @@ compile_fails "error_mem_store_f32_one_argument" \
 compile_fails "error_unknown_region_builtin" \
     'fn main() (r: i64) { let p = __region_allocate(0, 24) mut r = 0 }' \
     "unknown builtin function: __region_allocate"
+
+echo ""
+echo "--- System calls by name (builtins from 50 on) ---"
+# A program names the system calls it makes (__os_read, __os_write, ...);
+# the DFVM assembler writes each one the way its target makes it.  The
+# compiler knows no system call number, so the DFVM assembly of a program
+# is the same for every system.
+compile_and_check "os_write_is_a_named_call" \
+    'fn main() (r: i64) { mut r = __os_write(1, "x", 1) }' \
+    "call_builtin os_write 3"
+compile_and_check "os_open_is_a_named_call" \
+    'fn main() (r: i64) { mut r = __os_open("x", 0) }' \
+    "call_builtin os_open 2"
+compile_and_check "os_alloc_is_alloc" \
+    'fn main() (r: i64) { mut r = __os_alloc(64) }' \
+    "call_builtin alloc 1"
+compile_and_check "socket_close_is_os_close" \
+    'fn main() (r: i64) { mut r = __socket_close(3) }' \
+    "call_builtin os_close 1"
+compile_and_check "poll_is_a_named_call" \
+    'fn main() (r: i64) { let p = __malloc(16) mut r = __poll(p, 1, 0) }' \
+    "call_builtin os_poll 3"
+compile_and_check "socket_send_is_a_named_call" \
+    'fn main() (r: i64) { let p = __malloc(16) mut r = __socket_send(3, p, 8, 0) }' \
+    "call_builtin socket_send 4"
+
+# Files: a new file is written, read from its fifth byte on, opened again
+# to be written at its end, and removed.  A call that fails has a negative
+# result on every system (-9 is EBADF).  Memory that mprotect has made
+# read-only can still be read.
+compile_and_run "os_file_calls" \
+    "fn main() (r: i64) {
+    let path: i64 = 0
+    let fd: i64 = 0
+    let buf: i64 = 0
+    let buf2: i64 = 0
+    mut path = \"$TMPDIR/os_file_calls.bin\"
+    mut fd = __os_create(path, 420)
+    if fd >= 3 { println(1) } else { println(0) }
+    mut buf = __malloc(4096)
+    mut buf2 = __malloc(4096)
+    __mem_store(buf, 81985529216486895)
+    println(__os_write(fd, buf, 8))
+    println(__os_close(fd))
+    mut fd = __os_open(path, 0)
+    if fd >= 3 { println(1) } else { println(0) }
+    println(__os_seek(fd, 4, 0))
+    println(__os_read(fd, buf2, 8))
+    println(__mem_load(buf2))
+    println(__os_close(fd))
+    mut fd = __os_open(path, 1)
+    println(__os_seek(fd, 0, 2))
+    println(__os_write(fd, buf, 3))
+    println(__os_seek(fd, 0, 1))
+    println(__os_close(fd))
+    println(__os_unlink(path))
+    if __os_open(path, 0) < 0 { println(1) } else { println(0) }
+    if __os_unlink(path) < 0 { println(1) } else { println(0) }
+    println(__os_close(99))
+    println(__os_mprotect(buf, 4096, 1))
+    println(__mem_load(buf))
+    println(__os_write(1, \"written\", 7))
+    mut r = 0
+}" \
+    "1 8 0 1 4 4 19088743 0 8 3 11 0 0 1 1 -9 0 81985529216486895 written7"
+
+# __os_exit ends the program at once with the given status.
+TOTAL=$((TOTAL + 1))
+echo 'fn main() (r: i64) { println(1) mut r = __os_exit(7) println(2) }' > "$TMPDIR/os_exit_status.al"
+os_exit_out=""
+os_exit_rc=0
+if build_exe "$TMPDIR/os_exit_status.al" "$TMPDIR/os_exit_status" "$TMPDIR/os_exit_status.log"; then
+    os_exit_out=$("$TMPDIR/os_exit_status" < /dev/null 2>/dev/null) || os_exit_rc=$?
+fi
+if [ "$os_exit_out" = "1" ] && [ $os_exit_rc -eq 7 ]; then
+    echo "PASS: os_exit_status"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: os_exit_status - printed '$os_exit_out' and returned $os_exit_rc, expected '1' and 7"
+    FAIL=$((FAIL + 1))
+fi
+
+# A program can ask which system and which processor it was built for:
+# __target_os() is 0 on macOS, 1 on Linux and 2 on FreeBSD, __target_cpu()
+# is 0 on aarch64 and 1 on x86-64.  __socket_inet() is the start of an
+# IPv4 socket address, which is the family (2) in two bytes on Linux and
+# the length (16) and the family in one byte each elsewhere.
+case "$(uname -s)" in
+    Darwin)  WANT_OS=0; WANT_INET=528 ;;
+    FreeBSD) WANT_OS=2; WANT_INET=528 ;;
+    *)       WANT_OS=1; WANT_INET=2 ;;
+esac
+case "$(uname -m)" in
+    x86_64|amd64) WANT_CPU=1 ;;
+    *)            WANT_CPU=0 ;;
+esac
+compile_and_run "target_os_and_cpu" \
+    'fn main() (r: i64) { println(__target_os()) println(__target_cpu()) println(__socket_inet()) mut r = 0 }' \
+    "$WANT_OS $WANT_CPU $WANT_INET"
+
+# A TCP connection inside one program, on 127.0.0.1: a socket that
+# listens, one that connects to it, and the accepted one.  The address is
+# built with __socket_inet().  Up to 20 ports are tried, in case one is in
+# use.  __poll: nothing to read at first (at once and after 20 ms), one
+# descriptor once 8 bytes were sent (with a time limit and without one).
+# After __fcntl_set_nonblock a read with nothing to read fails instead of
+# waiting.
+compile_and_run "socket_tcp_on_this_machine" \
+    "fn addr_of(port: i64) (r: i64) {
+    let a: i64 = 0
+    mut a = __malloc(16)
+    __mem_store(a + 8, 0)
+    __mem_store(a, __socket_inet() | (((port >> 8) & 255) << 16) | ((port & 255) << 24) | (16777343 << 32))
+    mut r = a
+}
+fn main() (r: i64) {
+    let port: i64 = 0
+    let tries: i64 = 0
+    let bound: i64 = 0
+    let s: i64 = 0
+    let c: i64 = 0
+    let a: i64 = 0
+    let buf: i64 = 0
+    let buf2: i64 = 0
+    let pf: i64 = 0
+    mut port = $((20000 + $$ % 20000))
+    mut s = __socket_create(2, 1, 0)
+    if s >= 3 { println(1) } else { println(0) }
+    mut bound = 0 - 1
+    mut tries = 0
+    while tries < 20 {
+        mut bound = __socket_bind(s, addr_of(port), 16)
+        if bound == 0 {
+            mut tries = 20
+        } else {
+            mut port = port + 1
+            mut tries = tries + 1
+        }
+    }
+    println(bound)
+    println(__socket_listen(s, 5))
+    mut c = __socket_create(2, 1, 0)
+    println(__socket_connect(c, addr_of(port), 16))
+    mut a = __socket_accept(s)
+    if a >= 3 { println(1) } else { println(0) }
+    mut buf = __malloc(16)
+    mut buf2 = __malloc(16)
+    mut pf = __malloc(16)
+    __mem_store(pf, a + (1 << 32))
+    println(__poll(pf, 1, 0))
+    println(__poll(pf, 1, 20))
+    __mem_store(buf, 12345)
+    println(__socket_send(c, buf, 8, 0))
+    println(__poll(pf, 1, 1500))
+    println(__poll(pf, 1, 0 - 1))
+    println(__socket_recv(a, buf2, 8, 0))
+    println(__mem_load(buf2))
+    println(__fcntl_set_nonblock(a))
+    if __socket_recv(a, buf2, 8, 0) < 0 { println(1) } else { println(0) }
+    println(__socket_close(a))
+    println(__socket_close(c))
+    println(__socket_close(s))
+    println(__socket_listen(99, 1))
+    mut r = 0
+}" \
+    "1 0 0 0 1 0 0 8 1 1 8 12345 0 1 0 0 0 -9"
+
+compile_fails "error_os_call_argument_count" \
+    'fn main() (r: i64) { mut r = __os_write(1, 2) }' \
+    "wrong number of arguments: __os_write"
+compile_fails "error_target_os_takes_no_argument" \
+    'fn main() (r: i64) { mut r = __target_os(1) }' \
+    "wrong number of arguments: __target_os"
+# A name that only starts like a system call is unknown.  (__fclose used
+# to be compiled as __fcntl_set_nonblock: only two letters were compared.)
+compile_fails "error_unknown_os_builtin" \
+    'fn main() (r: i64) { mut r = __os_rename(1, 2) }' \
+    "unknown builtin function: __os_rename"
+compile_fails "error_fclose_is_not_fcntl" \
+    'fn main() (r: i64) { mut r = __fclose(3) }' \
+    "unknown builtin function: __fclose"
+
+# The compiler has no option for the system or the processor: they are
+# options of the assembler.
+for opt in --target=linux --target=macos --target=freebsd --x86-64 --aarch64; do
+    TOTAL=$((TOTAL + 1))
+    echo "$HEADER $FOOTER" > "$TMPDIR/target_option.al"
+    rm -f "$TMPDIR/target_option.dfasm"
+    if $COMPILER "$TMPDIR/target_option.al" "$TMPDIR/target_option.dfasm" $opt > "$TMPDIR/target_option.log" 2>&1; then
+        echo "FAIL: compiler_refuses_$opt - the compiler returned 0"
+        FAIL=$((FAIL + 1))
+    elif ! grep -a -q "give this option to dfvm-as: $opt" "$TMPDIR/target_option.log"; then
+        echo "FAIL: compiler_refuses_$opt - the message does not name dfvm-as"
+        FAIL=$((FAIL + 1))
+    elif [ -e "$TMPDIR/target_option.dfasm" ]; then
+        echo "FAIL: compiler_refuses_$opt - an output file was written despite the error"
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: compiler_refuses_$opt"
+        PASS=$((PASS + 1))
+    fi
+done
 
 echo ""
 echo "--- String Operations ---"

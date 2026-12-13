@@ -27,27 +27,19 @@
 // which gives every function and label its code offset.  Phase 2 writes
 // the code, with the names replaced by those numbers.
 //
-// Like selfhost/parser.al it has no libc: it talks to the kernel with
-// __syscall.  The globals below hold the macOS numbers.  For a Linux
-// x86-64 build the compiler starts them with the Linux values; it
-// recognises a program by global names of this set
-// (is_host_runtime_program in parser.al).
-
-let g_target_os: i64 = 0
-let SC_READ: i64 = 3
-let SC_WRITE: i64 = 4
-let SC_OPEN: i64 = 5
-let SC_CLOSE: i64 = 6
-let SC_MMAP: i64 = 197
-let SC_EXIT: i64 = 1
-let SC_UNLINK: i64 = 10
-let T_MAP_FLAGS: i64 = 4098
+// Like selfhost/parser.al it has no libc and holds no system call number
+// of its own: it reads, writes and allocates with the system calls that
+// DFVM assembly has by name (__os_read, __os_write, ...; see "The
+// systems" below), so the same source runs on every system that it can
+// write code for.  The C bootstrap does not know these names; the copy it
+// compiles gets them as functions (selfhost/bootstrap_os.al).
 
 // What to write: g_fmt is 1 for bytecode, 2 for an object file, 3 for
 // machine code that is run from memory (--run) and 4 for an executable
 // file (--exec).  Machine code is made for
 // the processor g_isa (0 aarch64, 1 x86-64) and the system g_os (0 macOS,
-// 1 Linux).  g_target_os above is the system this program itself runs on.
+// 1 Linux, 2 FreeBSD).  The system and the processor this program itself
+// runs on are __target_os() and __target_cpu().
 let g_fmt: i64 = 0
 let g_isa: i64 = 0
 let g_os: i64 = 0
@@ -58,10 +50,6 @@ let g_os: i64 = 0
 let g_run_argc: i64 = 0
 let g_run_argv: i64 = 0
 let g_run_data: i64 = 0
-
-// The number of the mprotect system call.  It is not one of the runtime
-// globals above: 74 is the macOS number, and main sets 10 for Linux.
-let g_sc_mprotect: i64 = 74
 
 // Input text and the reader's position in it.  All positions are offsets
 // into g_src.
@@ -210,38 +198,23 @@ let g_sh_ent: i64 = 0
 
 fn sys_write(fd: i64, buf: i64, len: i64) (r: i64)
 {
-    mut r = __syscall(SC_WRITE, fd, buf, len)
+    mut r = __os_write(fd, buf, len)
 }
 
 fn sys_read(fd: i64, buf: i64, len: i64) (r: i64)
 {
-    mut r = __syscall(SC_READ, fd, buf, len)
-}
-
-fn sys_open(path: i64, flags: i64, mode: i64) (r: i64)
-{
-    mut r = __syscall(SC_OPEN, path, flags, mode)
+    mut r = __os_read(fd, buf, len)
 }
 
 fn sys_close(fd: i64) (r: i64)
 {
-    mut r = __syscall(SC_CLOSE, fd)
-}
-
-fn sys_unlink(path: i64) (r: i64)
-{
-    mut r = __syscall(SC_UNLINK, path)
-}
-
-fn sys_exit(code: i64) (r: i64)
-{
-    mut r = __syscall(SC_EXIT, code)
+    mut r = __os_close(fd)
 }
 
 // Zero-filled memory from the kernel.
 fn alloc(size: i64) (r: i64)
 {
-    mut r = __syscall(SC_MMAP, 0, size, 3, T_MAP_FLAGS, 0 - 1, 0)
+    mut r = __os_alloc(size)
 }
 
 fn str_len(s: i64) (r: i64)
@@ -763,6 +736,37 @@ fn builtin_id_mem() (r: i64)
     if word_is("mem_load_f32") == 1 { mut r = 47 }
     if word_is("mem_store_f32") == 1 { mut r = 48 }
     if word_is("mem_load_bf16") == 1 { mut r = 49 }
+    if r < 0 { mut r = builtin_id_os() }
+}
+
+// The builtins from 50 on: the system calls by name and the numbers of
+// the target (see "The systems").
+fn builtin_id_os() (r: i64)
+{
+    mut r = 0 - 1
+    if word_is("os_read") == 1 { mut r = 50 }
+    if word_is("os_write") == 1 { mut r = 51 }
+    if word_is("os_open") == 1 { mut r = 52 }
+    if word_is("os_create") == 1 { mut r = 53 }
+    if word_is("os_close") == 1 { mut r = 54 }
+    if word_is("os_unlink") == 1 { mut r = 55 }
+    if word_is("os_exit") == 1 { mut r = 56 }
+    if word_is("os_mprotect") == 1 { mut r = 57 }
+    if word_is("os_seek") == 1 { mut r = 58 }
+    if word_is("socket_create") == 1 { mut r = 59 }
+    if word_is("socket_bind") == 1 { mut r = 60 }
+    if word_is("socket_listen") == 1 { mut r = 61 }
+    if word_is("socket_accept") == 1 { mut r = 62 }
+    if word_is("socket_connect") == 1 { mut r = 63 }
+    if word_is("socket_send") == 1 { mut r = 64 }
+    if word_is("socket_recv") == 1 { mut r = 65 }
+    if word_is("socket_setsockopt") == 1 { mut r = 66 }
+    if word_is("socket_getsockopt") == 1 { mut r = 67 }
+    if word_is("socket_inet") == 1 { mut r = 68 }
+    if word_is("os_poll") == 1 { mut r = 69 }
+    if word_is("os_set_nonblock") == 1 { mut r = 70 }
+    if word_is("target_os") == 1 { mut r = 71 }
+    if word_is("target_cpu") == 1 { mut r = 72 }
 }
 
 // === Operands ===
@@ -1292,6 +1296,282 @@ fn nat_unsupported(what: i64) (r: i64)
     mut r = 0
 }
 
+// === The systems ===
+//
+// What this program knows about the kernels it writes code for is in this
+// part: the number of every system call (os_nr), the values that differ
+// between the systems (os_value), and how the system calls that DFVM
+// assembly has by name are made (os_call).  The code writers of the two
+// processors further down take all of it from here, so a new system is a
+// new column in these tables, the way a system call is made (see
+// a64_syscall and x64_syscall) and its file format.
+
+// One of four values: for macOS, for Linux on aarch64, for Linux on
+// x86-64, and for FreeBSD (the same on both processors).
+fn os_pick(macos: i64, linux_a64: i64, linux_x64: i64, freebsd: i64) (r: i64)
+{
+    mut r = macos
+    if g_os == 1 {
+        mut r = linux_a64
+        if g_isa == 1 {
+            mut r = linux_x64
+        }
+    }
+    if g_os == 2 {
+        mut r = freebsd
+    }
+}
+
+// The number of a system call on the target.  The calls have numbers of
+// this program's own:
+//    1 read         2 write        3 open         4 close
+//    5 exit         6 unlink       7 mmap         8 munmap
+//    9 mprotect    10 lseek       11 socket      12 bind
+//   13 listen      14 accept      15 connect     16 sendto
+//   17 recvfrom    18 setsockopt  19 getsockopt  20 poll
+//   21 fcntl
+// Linux on aarch64 has no open, unlink and poll: the numbers there are
+// those of openat, unlinkat and ppoll, which take other arguments (see
+// os_call).
+fn os_nr(call: i64) (r: i64)
+{
+    mut r = 0
+    if call == 1 { mut r = os_pick(3, 63, 0, 3) }
+    if call == 2 { mut r = os_pick(4, 64, 1, 4) }
+    if call == 3 { mut r = os_pick(5, 56, 2, 5) }
+    if call == 4 { mut r = os_pick(6, 57, 3, 6) }
+    if call == 5 { mut r = os_pick(1, 93, 60, 1) }
+    if call == 6 { mut r = os_pick(10, 35, 87, 10) }
+    if call == 7 { mut r = os_pick(197, 222, 9, 477) }
+    if call == 8 { mut r = os_pick(73, 215, 11, 73) }
+    if call == 9 { mut r = os_pick(74, 226, 10, 74) }
+    if call == 10 { mut r = os_pick(199, 62, 8, 478) }
+    if call == 11 { mut r = os_pick(97, 198, 41, 97) }
+    if call == 12 { mut r = os_pick(104, 200, 49, 104) }
+    if call == 13 { mut r = os_pick(106, 201, 50, 106) }
+    if call == 14 { mut r = os_pick(30, 202, 43, 30) }
+    if call == 15 { mut r = os_pick(98, 203, 42, 98) }
+    if call == 16 { mut r = os_pick(133, 206, 44, 133) }
+    if call == 17 { mut r = os_pick(29, 207, 45, 29) }
+    if call == 18 { mut r = os_pick(105, 208, 54, 105) }
+    if call == 19 { mut r = os_pick(118, 209, 55, 118) }
+    if call == 20 { mut r = os_pick(230, 73, 7, 209) }
+    if call == 21 { mut r = os_pick(92, 25, 72, 92) }
+}
+
+// A value that the systems do not agree on:
+//   1  the flags of mmap for new memory (MAP_PRIVATE | MAP_ANON)
+//   2  the flags of open for a new file that is written
+//      (O_WRONLY | O_CREAT | O_TRUNC)
+//   3  the flag O_NONBLOCK of fcntl
+//   4  the first two bytes of the address of an IPv4 socket, as a number:
+//      the family (2) in two bytes on Linux, the length (16) and the
+//      family in one byte each on macOS and FreeBSD
+fn os_value(what: i64) (r: i64)
+{
+    mut r = 0
+    if what == 1 { mut r = os_pick(4098, 34, 34, 4098) }
+    if what == 2 { mut r = os_pick(1537, 577, 577, 1537) }
+    if what == 3 { mut r = os_pick(4, 2048, 2048, 4) }
+    if what == 4 { mut r = os_pick(528, 2, 2, 528) }
+}
+
+// 1 when the kernel of the target reports a failed system call with the
+// carry flag and a positive error number (macOS, FreeBSD), 0 when the
+// result itself is the negative error number (Linux).  The code writers
+// negate the result when the carry flag is set, so that a failed call has
+// a negative result on every system.
+fn os_carry() (r: i64)
+{
+    mut r = 1
+    if g_os == 1 {
+        mut r = 0
+    }
+}
+
+// The system call of the builtin being written (os_call sets these):
+// g_oc_call is the call (a number of os_nr), g_oc_args the number of
+// arguments of the builtin, g_oc_n the number of arguments of the system
+// call.  Argument i of the system call is argument g_oc_src[i] of the
+// builtin or, when that is -1, the number g_oc_val[i].
+let g_oc_call: i64 = 0
+let g_oc_args: i64 = 0
+let g_oc_n: i64 = 0
+let g_oc_src: i64 = 0
+let g_oc_val: i64 = 0
+
+// Argument pos of the system call is argument i of the builtin.
+fn oc_arg(pos: i64, i: i64) (r: i64)
+{
+    __mem_store(g_oc_src + pos * 8, i)
+    if g_oc_n <= pos {
+        mut g_oc_n = pos + 1
+    }
+    mut r = 0
+}
+
+// Argument pos of the system call is the number v.
+fn oc_num(pos: i64, v: i64) (r: i64)
+{
+    __mem_store(g_oc_src + pos * 8, 0 - 1)
+    __mem_store(g_oc_val + pos * 8, v)
+    if g_oc_n <= pos {
+        mut g_oc_n = pos + 1
+    }
+    mut r = 0
+}
+
+// The system call "call" with the n arguments of the builtin as its
+// arguments, in their order.
+fn oc_plain(call: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut g_oc_call = call
+    mut g_oc_args = n
+    mut g_oc_n = 0
+    mut i = 0
+    while i < n {
+        mut r = oc_arg(i, i)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Linux on aarch64 has openat and unlinkat in place of open and unlink.
+// They take a directory in front of the path: -100 (AT_FDCWD) is the
+// directory the program runs in, which makes them the same calls.
+fn oc_at() (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    if g_os == 1 {
+        if g_isa == 0 {
+            mut i = g_oc_n
+            while i > 0 {
+                __mem_store(g_oc_src + i * 8, __mem_load(g_oc_src + (i - 1) * 8))
+                __mem_store(g_oc_val + i * 8, __mem_load(g_oc_val + (i - 1) * 8))
+                mut i = i - 1
+            }
+            mut g_oc_n = g_oc_n + 1
+            mut r = oc_num(0, 0 - 100)
+            mut r = 1
+        }
+    }
+}
+
+// The system calls that DFVM assembly has by name: the builtins 50 to 67.
+// Sets how builtin bid is made on the target (g_oc_*) and returns 1, or
+// returns 0 when bid is not one of them.  What each one does is in
+// dfvm/ASSEMBLY.md.
+fn os_call(bid: i64) (r: i64)
+{
+    mut r = 1
+    if bid < 50 { mut r = 0 }
+    if bid > 67 { mut r = 0 }
+    // os_read(fd, buffer, size), os_write(fd, buffer, size)
+    if bid == 50 { mut r = oc_plain(1, 3)  mut r = 1 }
+    if bid == 51 { mut r = oc_plain(2, 3)  mut r = 1 }
+    if bid == 52 {
+        // os_open(path, access): open(path, access, 0).  The access is 0
+        // to read, 1 to write and 2 for both, on every system.
+        mut r = oc_plain(3, 2)
+        mut r = oc_num(2, 0)
+        mut r = oc_at()
+        mut r = 1
+    }
+    if bid == 53 {
+        // os_create(path, mode): open(path, O_WRONLY | O_CREAT | O_TRUNC,
+        // mode)
+        mut r = oc_plain(3, 2)
+        mut r = oc_num(1, os_value(2))
+        mut r = oc_arg(2, 1)
+        mut r = oc_at()
+        mut r = 1
+    }
+    // os_close(fd)
+    if bid == 54 { mut r = oc_plain(4, 1)  mut r = 1 }
+    if bid == 55 {
+        // os_unlink(path); unlinkat takes flags behind the path
+        mut r = oc_plain(6, 1)
+        if oc_at() == 1 {
+            mut r = oc_num(2, 0)
+        }
+        mut r = 1
+    }
+    // os_exit(status), os_mprotect(address, size, protection),
+    // os_seek(fd, offset, from)
+    if bid == 56 { mut r = oc_plain(5, 1)  mut r = 1 }
+    if bid == 57 { mut r = oc_plain(9, 3)  mut r = 1 }
+    if bid == 58 { mut r = oc_plain(10, 3)  mut r = 1 }
+    // socket_create(family, kind, protocol), socket_bind(fd, address,
+    // size), socket_listen(fd, waiting)
+    if bid == 59 { mut r = oc_plain(11, 3)  mut r = 1 }
+    if bid == 60 { mut r = oc_plain(12, 3)  mut r = 1 }
+    if bid == 61 { mut r = oc_plain(13, 2)  mut r = 1 }
+    if bid == 62 {
+        // socket_accept(fd): accept(fd, 0, 0), the address of the other
+        // side is not asked for
+        mut r = oc_plain(14, 1)
+        mut r = oc_num(1, 0)
+        mut r = oc_num(2, 0)
+        mut r = 1
+    }
+    // socket_connect(fd, address, size)
+    if bid == 63 { mut r = oc_plain(15, 3)  mut r = 1 }
+    if bid == 64 {
+        // socket_send(fd, buffer, size, flags): sendto with no address
+        mut r = oc_plain(16, 4)
+        mut r = oc_num(4, 0)
+        mut r = oc_num(5, 0)
+        mut r = 1
+    }
+    if bid == 65 {
+        // socket_recv(fd, buffer, size, flags): recvfrom with no address
+        mut r = oc_plain(17, 4)
+        mut r = oc_num(4, 0)
+        mut r = oc_num(5, 0)
+        mut r = 1
+    }
+    // socket_setsockopt(fd, level, name, value, size) and
+    // socket_getsockopt(fd, level, name, value, size address)
+    if bid == 66 { mut r = oc_plain(18, 5)  mut r = 1 }
+    if bid == 67 { mut r = oc_plain(19, 5)  mut r = 1 }
+}
+
+// The builtins 68 to 72 that are a number of the target: socket_inet
+// (os_value 4), target_os (0 macOS, 1 Linux, 2 FreeBSD) and target_cpu
+// (0 aarch64, 1 x86-64).  Returns 1 and sets g_oc_val[0] to the number,
+// or returns 0 when bid is not one of them.
+fn os_number(bid: i64) (r: i64)
+{
+    mut r = 0
+    if bid == 68 {
+        __mem_store(g_oc_val, os_value(4))
+        mut r = 1
+    }
+    if bid == 71 {
+        __mem_store(g_oc_val, g_os)
+        mut r = 1
+    }
+    if bid == 72 {
+        __mem_store(g_oc_val, g_isa)
+        mut r = 1
+    }
+}
+
+// The error for a builtin that was given another number of arguments
+// than the n it takes.
+fn fail_count(n: i64) (r: i64)
+{
+    if n == 0 { mut r = fail("this builtin takes no arguments") }
+    if n == 1 { mut r = fail("this builtin takes 1 argument") }
+    if n == 2 { mut r = fail("this builtin takes 2 arguments") }
+    if n == 3 { mut r = fail("this builtin takes 3 arguments") }
+    if n == 4 { mut r = fail("this builtin takes 4 arguments") }
+    if n == 5 { mut r = fail("this builtin takes 5 arguments") }
+    mut r = 0
+}
+
 // === Machine code: aarch64 ===
 //
 // x0 and x1 hold operands, x9 to x14 are scratch, x19 points at the data,
@@ -1641,12 +1921,8 @@ fn a64_mem_builtin() (r: i64)
         // ldr x1, [sp] ; ldr x0, [sp, #16] ; system call munmap
         mut r = a64(0xF94003E1)
         mut r = a64(0xF9400BE0)
-        mut r = a64_syscall(73, 215)
-        if g_os == 0 {
-            // macOS reports a failure with the carry flag:
-            // cneg x0, x0, cs
-            mut r = a64(0xDA803400)
-        }
+        mut r = a64_syscall(8)
+        mut r = a64_sys_error()
         // add sp, sp, #16 ; str x0, [sp]
         mut r = a64(0x910043FF)
         mut r = a64(0xF90003E0)
@@ -1708,6 +1984,124 @@ fn a64_mem_builtin() (r: i64)
     mut r = done
 }
 
+// The builtins 50 to 72: the system calls by name and the numbers of the
+// target (see "The systems").  The arguments of the builtin are on the
+// stack, the last one on top; the result replaces them.  It is negative
+// when the call failed.  Returns 1 when g_a is one of them, after writing
+// its code.
+fn a64_os_builtin() (r: i64)
+{
+    let done: i64 = 0
+    let i: i64 = 0
+    let src: i64 = 0
+    mut done = 0
+    if g_a == 69 {
+        if g_os == 1 {
+            mut done = a64_ppoll()
+        }
+    }
+    if done == 0 {
+        if g_a == 69 {
+            // os_poll(descriptors, count, milliseconds)
+            mut r = oc_plain(20, 3)
+            mut done = 2
+        } else {
+            if os_call(g_a) == 1 {
+                mut done = 2
+            }
+        }
+    }
+    if done == 2 {
+        if g_b != g_oc_args {
+            mut r = fail_count(g_oc_args)
+        }
+        mut i = 0
+        while i < g_oc_n {
+            mut src = __mem_load(g_oc_src + i * 8)
+            if src >= 0 {
+                // ldr x<i>, [sp, #16 * (arguments - 1 - src)]
+                mut r = a64(0xF94003E0 | ((2 * (g_oc_args - 1 - src)) << 10) | i)
+            } else {
+                mut r = a64_imm(i, __mem_load(g_oc_val + i * 8))
+            }
+            mut i = i + 1
+        }
+        mut r = a64_syscall(g_oc_call)
+        mut r = a64_sys_error()
+        if g_oc_args > 1 {
+            // add sp, sp, #16 * (arguments - 1)
+            mut r = a64(0x910003FF | ((16 * (g_oc_args - 1)) << 10))
+        }
+        // str x0, [sp]
+        mut r = a64(0xF90003E0)
+        mut done = 1
+    }
+    if g_a == 70 {
+        // os_set_nonblock(fd): fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) |
+        // O_NONBLOCK).  F_GETFL is 3 and F_SETFL is 4 on every system.
+        if g_b != 1 {
+            mut r = fail_count(1)
+        }
+        // ldr x0, [sp] ; mov x1, #3 ; mov x2, #0 ; fcntl
+        mut r = a64(0xF94003E0)
+        mut r = a64(0xD2800061)
+        mut r = a64(0xD2800002)
+        mut r = a64_syscall(21)
+        mut r = a64_sys_error()
+        // mov x9, #O_NONBLOCK ; orr x2, x0, x9 ; ldr x0, [sp] ;
+        // mov x1, #4 ; fcntl ; str x0, [sp]
+        mut r = a64(0xD2800009 | (os_value(3) << 5))
+        mut r = a64(0xAA090002)
+        mut r = a64(0xF94003E0)
+        mut r = a64(0xD2800081)
+        mut r = a64_syscall(21)
+        mut r = a64_sys_error()
+        mut r = a64(0xF90003E0)
+        mut done = 1
+    }
+    if os_number(g_a) == 1 {
+        if g_b != 0 {
+            mut r = fail_count(0)
+        }
+        mut r = a64_imm(0, __mem_load(g_oc_val))
+        mut r = a64_push()
+        mut done = 1
+    }
+    mut r = done
+}
+
+// os_poll for Linux on aarch64, which has ppoll only.  ppoll takes the
+// time limit as the address of two numbers, seconds and nanoseconds (0
+// for no limit), and a signal mask and its size behind it.  The two
+// numbers are built on the stack from the milliseconds; a negative count
+// of milliseconds is no limit, as for poll.
+fn a64_ppoll() (r: i64)
+{
+    if g_b != 3 {
+        mut r = fail_count(3)
+    }
+    mut r = a64(0xF94003E9)     // ldr x9, [sp]          milliseconds
+    mut r = a64(0xF9400BE1)     // ldr x1, [sp, #16]     count
+    mut r = a64(0xF94013E0)     // ldr x0, [sp, #32]     descriptors
+    mut r = a64(0xD10043FF)     // sub sp, sp, #16
+    mut r = a64(0xD2800002)     // mov x2, #0
+    mut r = a64(0xB7F80129)     // tbnz x9, #63, call
+    mut r = a64(0xD2807D0A)     // mov x10, #1000
+    mut r = a64(0x9ACA092B)     // udiv x11, x9, x10     seconds
+    mut r = a64(0x9B0AA56C)     // msub x12, x11, x10, x9
+    mut r = a64(0xD288480D)     // mov x13, #0x4240
+    mut r = a64(0xF2A001ED)     // movk x13, #0xF, lsl #16    1000000
+    mut r = a64(0x9B0D7D8C)     // mul x12, x12, x13     nanoseconds
+    mut r = a64(0xA90033EB)     // stp x11, x12, [sp]
+    mut r = a64(0x910003E2)     // mov x2, sp
+    mut r = a64(0xD2800003)     // call: mov x3, #0
+    mut r = a64(0xD2800104)     // mov x4, #8
+    mut r = a64_syscall(20)
+    mut r = a64(0x9100C3FF)     // add sp, sp, #48
+    mut r = a64(0xF90003E0)     // str x0, [sp]
+    mut r = 1
+}
+
 fn a64_builtin() (r: i64)
 {
     let ok: i64 = 0
@@ -1739,14 +2133,11 @@ fn a64_builtin() (r: i64)
         mut r = a64(0xF94003E1)
         mut r = a64(0xD2800000)
         mut r = a64(0xD2800062)
-        if g_os == 0 {
-            mut r = a64(0xD2800003 | (4098 << 5))
-        } else {
-            mut r = a64(0xD2800003 | (34 << 5))
-        }
+        mut r = a64(0xD2800003 | (os_value(1) << 5))
         mut r = a64(0x92800004)
         mut r = a64(0xD2800005)
-        mut r = a64_syscall(197, 222)
+        mut r = a64_syscall(7)
+        mut r = a64_sys_error()
         mut r = a64(0xF90003E0)
     } else {
     if ok == 3 {
@@ -1830,12 +2221,12 @@ fn a64_memory(op: i64) (r: i64)
 
 // syscall N: the stack holds the call number and, above it, N arguments,
 // the last one on top.  The arguments go to x0 to x5, the number to x16
-// (macOS) or x8 (Linux), and the result replaces them all.
+// (macOS) or x8 (Linux, FreeBSD), and the result replaces them all.
 //
-// The result is negative when the call failed, on both systems.  Linux
-// leaves the negative error number in x0.  macOS leaves the positive
-// error number there and sets the carry flag, so the code negates x0 when
-// the carry flag is set.
+// The result is negative when the call failed, on every system.  Linux
+// leaves the negative error number in x0.  macOS and FreeBSD leave the
+// positive error number there and set the carry flag, so the code negates
+// x0 when the carry flag is set (a64_sys_error).
 fn a64_syscall_ins() (r: i64)
 {
     let i: i64 = 0
@@ -1847,7 +2238,7 @@ fn a64_syscall_ins() (r: i64)
         mut i = i + 1
     }
     mut nr = 16
-    if g_os == 1 {
+    if g_os != 0 {
         mut nr = 8
     }
     // ldr x<nr>, [sp, #16 * N]
@@ -1855,12 +2246,11 @@ fn a64_syscall_ins() (r: i64)
     if g_os == 0 {
         // svc #0x80
         mut r = a64(0xD4001001)
-        // cneg x0, x0, cs
-        mut r = a64(0xDA803400)
     } else {
         // svc #0
         mut r = a64(0xD4000001)
     }
+    mut r = a64_sys_error()
     if g_b > 0 {
         // add sp, sp, #16 * N
         mut r = a64(0x910003FF | ((16 * g_b) << 10))
@@ -1989,7 +2379,9 @@ fn a64_ins(op: i64) (r: i64)
         if a64_coro_builtin() == 0 {
             if a64_float_builtin() == 0 {
                 if a64_mem_builtin() == 0 {
-                    mut r = a64_builtin()
+                    if a64_os_builtin() == 0 {
+                        mut r = a64_builtin()
+                    }
                 }
             }
         }
@@ -2056,16 +2448,30 @@ fn a64_ins(op: i64) (r: i64)
     mut r = 0
 }
 
-// System call number nr with the arguments already in x0, x1, x2.
-// macOS: number in x16, svc #0x80.  Linux: number in x8, svc #0.
-fn a64_syscall(mac_nr: i64, linux_nr: i64) (r: i64)
+// The system call "call" (a number of os_nr) with its arguments already
+// in x0 to x5.  macOS: the number in x16, svc #0x80.  Linux and FreeBSD:
+// the number in x8, svc #0.
+fn a64_syscall(call: i64) (r: i64)
 {
+    let nr: i64 = 0
+    mut nr = os_nr(call)
     if g_os == 0 {
-        mut r = a64(0xD2800010 | (mac_nr << 5))
+        mut r = a64(0xD2800010 | (nr << 5))
         mut r = a64(0xD4001001)
     } else {
-        mut r = a64(0xD2800008 | (linux_nr << 5))
+        mut r = a64(0xD2800008 | (nr << 5))
         mut r = a64(0xD4000001)
+    }
+    mut r = 0
+}
+
+// Behind a system call whose result is used: where the kernel reports a
+// failure with the carry flag (os_carry), the positive error number in x0
+// becomes negative.  cneg x0, x0, cs
+fn a64_sys_error() (r: i64)
+{
+    if os_carry() == 1 {
+        mut r = a64(0xDA803400)
     }
     mut r = 0
 }
@@ -2076,7 +2482,7 @@ fn a64_exit(with_x0: i64) (r: i64)
     if with_x0 == 0 {
         mut r = a64(0xD2800000)
     }
-    mut r = a64_syscall(1, 93)
+    mut r = a64_syscall(5)
 }
 
 // The start of a function.
@@ -2213,7 +2619,7 @@ fn a64_runtime() (r: i64)
         mut r = a64(0xCB090042)     // sub x2, x2, x9
         mut r = a64(0xAA0903E1)     // mov x1, x9
         mut r = a64(0xD2800020)     // mov x0, #1
-        mut r = a64_syscall(4, 64)
+        mut r = a64_syscall(2)
         mut r = a64(0xA8C37BFD)     // ldp x29, x30, [sp], #48
         mut r = a64(0xD65F03C0)     // ret
     }
@@ -2234,7 +2640,7 @@ fn a64_runtime() (r: i64)
         mut r = a64(0xF81F0FE9)     // write: str x9, [sp, #-16]!
         mut r = a64(0xAA0003E1)     // mov x1, x0
         mut r = a64(0xD2800020)     // mov x0, #1
-        mut r = a64_syscall(4, 64)
+        mut r = a64_syscall(2)
         mut r = a64(0xF84107E9)     // ldr x9, [sp], #16
         mut r = a64(0x3900013F)     // strb wzr, [x9]
         mut r = a64(0xD65F03C0)     // ret
@@ -2348,12 +2754,32 @@ fn x64_compare(setcc: i64) (r: i64)
     mut r = 0
 }
 
+// The system call "call" (a number of os_nr) with its arguments already
+// in rdi, rsi, rdx, r10, r8 and r9: mov eax, number ; syscall
+fn x64_syscall(call: i64) (r: i64)
+{
+    mut r = code8(0xB8)
+    mut r = code32(os_nr(call))
+    mut r = xb(2, 0x0F05)
+    mut r = 0
+}
+
+// Behind a system call whose result is used: where the kernel reports a
+// failure with the carry flag (os_carry), the positive error number in
+// rax becomes negative.  jnc over ; neg rax ; over:
+fn x64_sys_error() (r: i64)
+{
+    if os_carry() == 1 {
+        mut r = xb(5, 0x730348F7D8)
+    }
+    mut r = 0
+}
+
 fn x64_exit0() (r: i64)
 {
-    // xor edi, edi ; mov eax, 60 ; syscall
+    // xor edi, edi ; exit
     mut r = xb(2, 0x31FF)
-    mut r = xb(5, 0xB83C000000)
-    mut r = xb(2, 0x0F05)
+    mut r = x64_syscall(5)
     mut r = 0
 }
 
@@ -2416,12 +2842,12 @@ fn x64_mem_builtin() (r: i64)
         if g_b != 2 {
             mut r = fail("this builtin takes 2 arguments")
         }
-        // mov rsi, [rsp] ; mov rdi, [rsp + 8] ; mov eax, 11 ; syscall ;
-        // add rsp, 8 ; mov [rsp], rax
+        // mov rsi, [rsp] ; mov rdi, [rsp + 8] ; munmap ; add rsp, 8 ;
+        // mov [rsp], rax
         mut r = xb(4, 0x488B3424)
         mut r = xb(5, 0x488B7C2408)
-        mut r = xb(5, 0xB80B000000)
-        mut r = xb(2, 0x0F05)
+        mut r = x64_syscall(8)
+        mut r = x64_sys_error()
         mut r = xb(4, 0x4883C408)
         mut r = xb(4, 0x48890424)
         mut done = 1
@@ -2485,6 +2911,98 @@ fn x64_mem_builtin() (r: i64)
     mut r = done
 }
 
+// The builtins 50 to 72: the system calls by name and the numbers of the
+// target (see a64_os_builtin).
+fn x64_os_builtin() (r: i64)
+{
+    let done: i64 = 0
+    let i: i64 = 0
+    let src: i64 = 0
+    mut done = 0
+    if g_a == 69 {
+        // os_poll(descriptors, count, milliseconds)
+        mut r = oc_plain(20, 3)
+        mut done = 2
+    } else {
+        if os_call(g_a) == 1 {
+            mut done = 2
+        }
+    }
+    if done == 2 {
+        if g_b != g_oc_args {
+            mut r = fail_count(g_oc_args)
+        }
+        mut i = 0
+        while i < g_oc_n {
+            mut src = __mem_load(g_oc_src + i * 8)
+            if src >= 0 {
+                // mov <register i>, [rsp + 8 * (arguments - 1 - src)]
+                if i == 0 { mut r = xb(4, 0x488BBC24) }
+                if i == 1 { mut r = xb(4, 0x488BB424) }
+                if i == 2 { mut r = xb(4, 0x488B9424) }
+                if i == 3 { mut r = xb(4, 0x4C8B9424) }
+                if i == 4 { mut r = xb(4, 0x4C8B8424) }
+                if i == 5 { mut r = xb(4, 0x4C8B8C24) }
+                mut r = code32(8 * (g_oc_args - 1 - src))
+            } else {
+                // mov <register i>, number (32 bits with the sign)
+                if i == 0 { mut r = xb(3, 0x48C7C7) }
+                if i == 1 { mut r = xb(3, 0x48C7C6) }
+                if i == 2 { mut r = xb(3, 0x48C7C2) }
+                if i == 3 { mut r = xb(3, 0x49C7C2) }
+                if i == 4 { mut r = xb(3, 0x49C7C0) }
+                if i == 5 { mut r = xb(3, 0x49C7C1) }
+                mut r = code32(__mem_load(g_oc_val + i * 8))
+            }
+            mut i = i + 1
+        }
+        mut r = x64_syscall(g_oc_call)
+        mut r = x64_sys_error()
+        if g_oc_args > 1 {
+            // add rsp, 8 * (arguments - 1)
+            mut r = xb(3, 0x4881C4)
+            mut r = code32(8 * (g_oc_args - 1))
+        }
+        // mov [rsp], rax
+        mut r = xb(4, 0x48890424)
+        mut done = 1
+    }
+    if g_a == 70 {
+        // os_set_nonblock(fd): fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) |
+        // O_NONBLOCK)
+        if g_b != 1 {
+            mut r = fail_count(1)
+        }
+        // mov rdi, [rsp] ; mov esi, 3 ; xor edx, edx ; fcntl
+        mut r = xb(4, 0x488B3C24)
+        mut r = xb(5, 0xBE03000000)
+        mut r = xb(2, 0x31D2)
+        mut r = x64_syscall(21)
+        mut r = x64_sys_error()
+        // mov rdx, rax ; or rdx, O_NONBLOCK ; mov rdi, [rsp] ; mov esi, 4 ;
+        // fcntl ; mov [rsp], rax
+        mut r = xb(3, 0x4889C2)
+        mut r = xb(3, 0x4881CA)
+        mut r = code32(os_value(3))
+        mut r = xb(4, 0x488B3C24)
+        mut r = xb(5, 0xBE04000000)
+        mut r = x64_syscall(21)
+        mut r = x64_sys_error()
+        mut r = xb(4, 0x48890424)
+        mut done = 1
+    }
+    if os_number(g_a) == 1 {
+        if g_b != 0 {
+            mut r = fail_count(0)
+        }
+        // push number
+        mut r = code8(0x68)
+        mut r = code32(__mem_load(g_oc_val))
+        mut done = 1
+    }
+    mut r = done
+}
+
 fn x64_builtin() (r: i64)
 {
     let ok: i64 = 0
@@ -2515,16 +3033,17 @@ fn x64_builtin() (r: i64)
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
-        // mov rsi, [rsp] ; xor edi, edi ; mov edx, 3 ; mov r10d, 34 ;
-        // mov r8, -1 ; xor r9d, r9d ; mov eax, 9 ; syscall ; mov [rsp], rax
+        // mov rsi, [rsp] ; xor edi, edi ; mov edx, 3 ; mov r10d, flags ;
+        // mov r8, -1 ; xor r9d, r9d ; mmap ; mov [rsp], rax
         mut r = xb(4, 0x488B3424)
         mut r = xb(2, 0x31FF)
         mut r = xb(5, 0xBA03000000)
-        mut r = xb(6, 0x41BA22000000)
+        mut r = xb(2, 0x41BA)
+        mut r = code32(os_value(1))
         mut r = xb(7, 0x49C7C0FFFFFFFF)
         mut r = xb(3, 0x4531C9)
-        mut r = xb(5, 0xB809000000)
-        mut r = xb(2, 0x0F05)
+        mut r = x64_syscall(7)
+        mut r = x64_sys_error()
         mut r = xb(4, 0x48890424)
     } else {
     if ok == 3 {
@@ -2686,8 +3205,9 @@ fn x64_memory(op: i64) (r: i64)
     mut r = 0
 }
 
-// syscall N for Linux: the number goes to rax, the arguments to rdi,
-// rsi, rdx, r10, r8 and r9, and the result replaces them all.
+// syscall N: the number goes to rax, the arguments to rdi, rsi, rdx,
+// r10, r8 and r9, and the result replaces them all.  It is negative when
+// the call failed (x64_sys_error).
 fn x64_syscall_ins() (r: i64)
 {
     let i: i64 = 0
@@ -2708,6 +3228,7 @@ fn x64_syscall_ins() (r: i64)
     }
     // syscall ; add rsp, 8 * N ; mov [rsp], rax
     mut r = xb(2, 0x0F05)
+    mut r = x64_sys_error()
     mut r = xb(3, 0x4881C4)
     mut r = code32(8 * g_b)
     mut r = xb(4, 0x48890424)
@@ -2873,7 +3394,9 @@ fn x64_ins2(op: i64) (r: i64)
         if x64_coro_builtin() == 0 {
             if x64_float_builtin() == 0 {
                 if x64_mem_builtin() == 0 {
-                    mut r = x64_builtin()
+                    if x64_os_builtin() == 0 {
+                        mut r = x64_builtin()
+                    }
                 }
             }
         }
@@ -2999,16 +3522,14 @@ fn x64_entry(main_off: i64, main_params: i64) (r: i64)
         mut r = xb(2, 0x415C)
         mut r = xb(2, 0x5DC3)
     } else {
-        // mov rdi, rax ; mov eax, 60 ; syscall
+        // mov rdi, rax ; exit
         mut r = xb(3, 0x4889C7)
-        mut r = xb(5, 0xB83C000000)
-        mut r = xb(2, 0x0F05)
+        mut r = x64_syscall(5)
     }
     mut r = 0
 }
 
-// The print routines for Linux, written once at the end of the code when
-// used.  Both take the value in rdi and 1 in rsi when a newline follows.
+// The print routines, written once at the end of the code when used.  Both take the value in rdi and 1 in rsi when a newline follows.
 fn x64_runtime() (r: i64)
 {
     if g_rt_int == 1 {
@@ -3030,8 +3551,7 @@ fn x64_runtime() (r: i64)
         mut r = xb(6, 0x4889EA4C29C2)   // write: mov rdx, rbp ; sub rdx, r8
         mut r = xb(3, 0x4C89C6)         // mov rsi, r8
         mut r = xb(5, 0xBF01000000)     // mov edi, 1
-        mut r = xb(5, 0xB801000000)     // mov eax, 1
-        mut r = xb(2, 0x0F05)           // syscall
+        mut r = x64_syscall(2)          // write
         mut r = xb(5, 0x4889EC5DC3)     // mov rsp, rbp ; pop rbp ; ret
     }
     if g_rt_str == 1 {
@@ -3044,8 +3564,7 @@ fn x64_runtime() (r: i64)
         mut r = xb(6, 0xC6000A48FFC2)   // mov byte [rax], 10 ; inc rdx
         mut r = xb(4, 0x504889FE)       // write: push rax ; mov rsi, rdi
         mut r = xb(5, 0xBF01000000)     // mov edi, 1
-        mut r = xb(5, 0xB801000000)     // mov eax, 1
-        mut r = xb(2, 0x0F05)           // syscall
+        mut r = x64_syscall(2)          // write
         mut r = xb(5, 0x58C60000C3)     // pop rax ; mov byte [rax], 0 ; ret
     }
     if g_rt_co == 1 {
@@ -3768,10 +4287,10 @@ fn load_input(path: i64) (r: i64)
     let i: i64 = 0
     let more: i64 = 0
     mut r = 0
-    mut fd = sys_open(path, 0, 0)
-    // A failed open returns a negative number on Linux and a small
-    // positive error number on macOS, where 0 to 2 are the standard
-    // streams.  A descriptor that cannot be read is caught below.
+    mut fd = __os_open(path, 0)
+    // A failed open returns a negative number, or a small positive error
+    // number in a program built by the C bootstrap; 0 to 2 are the
+    // standard streams.  A descriptor that cannot be read is caught below.
     if fd < 3 {
         mut r = 1
     } else {
@@ -3811,14 +4330,8 @@ fn write_file(path: i64, buf: i64, n: i64) (r: i64)
 {
     let fd: i64 = 0
     let wrote: i64 = 0
-    let flags: i64 = 0
     let c: i64 = 0
-    // O_WRONLY|O_CREAT|O_TRUNC is 0x601 on macOS and 0x241 on Linux
-    mut flags = 1537
-    if g_target_os == 1 {
-        mut flags = 577
-    }
-    mut fd = sys_open(path, flags, 420)
+    mut fd = __os_create(path, 420)
     mut wrote = 0 - 1
     if fd >= 3 {
         mut wrote = sys_write(fd, buf, n)
@@ -4542,7 +5055,7 @@ fn run_code() (r: i64)
     let e: i64 = 0
     mut r = run_prepare()
     // mprotect(code, size, PROT_READ | PROT_EXEC)
-    mut e = __syscall(g_sc_mprotect, g_code, g_run_data, 5)
+    mut e = __os_mprotect(g_code, g_run_data, 5)
     if e != 0 {
         mut r = put(2, "dfvm-as: the system does not allow this program to run code from memory (mprotect failed)")
         mut r = put_nl(2)
@@ -4570,14 +5083,9 @@ fn write_exec_file(path: i64, buf: i64, n: i64) (r: i64)
 {
     let fd: i64 = 0
     let wrote: i64 = 0
-    let flags: i64 = 0
     let c: i64 = 0
-    mut c = sys_unlink(path)
-    mut flags = 1537
-    if g_target_os == 1 {
-        mut flags = 577
-    }
-    mut fd = sys_open(path, flags, 493)
+    mut c = __os_unlink(path)
+    mut fd = __os_create(path, 493)
     mut wrote = 0 - 1
     if fd >= 3 {
         mut wrote = sys_write(fd, buf, n)
@@ -5311,6 +5819,8 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_par_stack = alloc(1024)
         mut g_loc_ptr = alloc(524288)
         mut g_loc_len = alloc(524288)
+        mut g_oc_src = alloc(64)
+        mut g_oc_val = alloc(64)
         // The length of the runtime text, in case the program needs it.
         mut g_rtl_copy = 0
         mut g_rtl_end = 0
@@ -5453,6 +5963,10 @@ fn option(arg: i64) (r: i64)
         mut g_os = 2
         mut r = 1
     }
+    if str_same(arg, "--target=freebsd") == 1 {
+        mut g_os = 3
+        mut r = 1
+    }
     if str_same(arg, "--aarch64") == 1 {
         mut g_isa = 1
         mut r = 1
@@ -5476,9 +5990,6 @@ fn main(argc: i32, argv: i64) (r: i32)
     mut out_path = 0
     mut bad = 0
     mut run_at = 0
-    if g_target_os == 1 {
-        mut g_sc_mprotect = 10
-    }
     mut i = 1
     while i < 64 {
         mut arg = __mem_load(argv + i * 8)
@@ -5529,19 +6040,19 @@ fn main(argc: i32, argv: i64) (r: i32)
         if out_path == 0 { mut bad = 1 }
     }
     if g_fmt == 0 { mut bad = 1 }
-    // Without --target the object file is for the system this program
-    // runs on.  Without a processor it is aarch64 on macOS; on Linux it is
-    // the processor this program runs on (it runs on aarch64 macOS and
-    // x86-64 Linux).
+    // Without --target the code is for the system this program runs on,
+    // and without a processor for the processor it runs on: the assembler
+    // that made this program wrote both into it.  Code for macOS is for
+    // aarch64 unless the other processor is asked for.
     if g_os == 0 {
-        mut g_os = g_target_os
+        mut g_os = __target_os()
     } else {
         mut g_os = g_os - 1
     }
     if g_isa == 0 {
-        mut g_isa = 0
-        if g_os == 1 {
-            mut g_isa = g_target_os
+        mut g_isa = __target_cpu()
+        if g_os == 0 {
+            mut g_isa = 0
         }
     } else {
         mut g_isa = g_isa - 1
@@ -5549,8 +6060,8 @@ fn main(argc: i32, argv: i64) (r: i32)
     if bad == 1 {
         mut r = usage()
     } else {
-        if g_os + g_isa == 1 {
-            if g_os == 0 {
+        if g_os == 0 {
+            if g_isa == 1 {
                 mut r = put(2, "dfvm-as: machine code for macOS on x86-64 is not supported")
                 mut r = put_nl(2)
                 mut bad = 1

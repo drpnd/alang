@@ -67,15 +67,6 @@ NATIVE_SKIP=0
 MEMORY_RUN=0
 EXEC_RUN=0
 
-# The compiler options for programs that must run on this machine: where
-# the compiler writes system calls itself (sockets, graphs), it writes
-# them with the numbers of its target.
-HOST_TARGET=""
-case "$(uname -s)/$(uname -m)" in
-    Linux/x86_64)  HOST_TARGET="--target=linux --x86-64" ;;
-    Linux/aarch64) HOST_TARGET="--target=linux --aarch64" ;;
-esac
-
 # clean_text
 # Filters stdin the way the checks compare output: no NUL bytes, blanks or
 # newlines, at most 1000 bytes.
@@ -459,8 +450,9 @@ dfvm_native_test() {
 }
 
 # dfvm_host_test NAME SOURCE EXPECTED_OUTPUT EXPECTED_STATUS
-# Like dfvm_native_test, for programs that make system calls with the
-# numbers of this machine: they run here only (object_run_check).
+# Like dfvm_native_test, for programs that make system calls: the
+# interpreter does not run those, and a program that calls __syscall with
+# the numbers of this machine runs here only (object_run_check).
 dfvm_host_test() {
     local name="$1"
     local src="$2"
@@ -482,37 +474,6 @@ dfvm_host_test() {
         return 1
     fi
     object_run_check "$name" "$expected" "$status" "$TMPDIR/${name}.dfasm" --
-}
-
-# dfvm_target_test NAME SOURCE EXPECTED_OUTPUT EXPECTED_STATUS
-# Like dfvm_host_test, for programs in which the compiler writes system
-# calls: they are compiled for this machine ($HOST_TARGET).
-dfvm_target_test() {
-    local name="$1"
-    local src="$2"
-    local expected="$3"
-    local status="$4"
-    TOTAL=$((TOTAL + 1))
-
-    local al_file="$TMPDIR/${name}.al"
-    local dfvm_file="$TMPDIR/${name}.dfvm"
-    local asm_file="$TMPDIR/${name}.dfasm"
-    printf '%s\n' "$src" > "$al_file"
-    if ! $COMPILER "$al_file" "$dfvm_file" --dfvm $HOST_TARGET > "$TMPDIR/${name}_compile.log" 2>&1 \
-        || ! $COMPILER "$al_file" "$asm_file" --emit-dfvm-asm $HOST_TARGET > "$TMPDIR/${name}_compile.log" 2>&1; then
-        echo "FAIL: $name - DFVM compilation failed"
-        cat "$TMPDIR/${name}_compile.log"
-        FAIL=$((FAIL + 1))
-        return 1
-    fi
-    if ! "$DFVM_AS" "$asm_file" "$asm_file.dfvm" --bytecode > "$TMPDIR/${name}_as.log" 2>&1 \
-        || ! cmp -s "$dfvm_file" "$asm_file.dfvm"; then
-        echo "FAIL: $name - assembled bytecode differs from the --dfvm output"
-        cat "$TMPDIR/${name}_as.log"
-        FAIL=$((FAIL + 1))
-        return 1
-    fi
-    object_run_check "$name" "$expected" "$status" "$asm_file" --
 }
 
 # dfvm_compile_error_test NAME SOURCE EXPECTED_MESSAGE
@@ -2178,22 +2139,21 @@ dfvm_host_test "dfvm_syscall_error_is_negative" \
 }" \
     "-9 1" 0
 
-# The socket builtins, __poll and __fcntl_set_nonblock are system calls that
-# the compiler writes with the numbers of its target, so this program is
-# compiled for this machine.  A pair of connected sockets: nothing to read
-# at first, 8 bytes after the send, and no waiting once the socket is set
-# not to block.
-# Not on aarch64 Linux: call 73, which the compiler writes for __poll
-# there, is ppoll with other arguments.
+# The socket builtins, __poll and __fcntl_set_nonblock are system calls by
+# name: the assembler writes them for its target.  A pair of connected
+# sockets (made with the socketpair call of this machine, which has no
+# name): nothing to read at first, 8 bytes after the send, and no waiting
+# once the socket is set not to block.
 case "$(uname -s)/$(uname -m)" in
     Darwin/*)      SYS_SOCKETPAIR=135 ;;
     Linux/x86_64)  SYS_SOCKETPAIR=53 ;;
+    Linux/aarch64) SYS_SOCKETPAIR=199 ;;
     *)             SYS_SOCKETPAIR="" ;;
 esac
 if [ -z "$SYS_SOCKETPAIR" ]; then
     echo "(left out: dfvm_socket_builtins on $(uname -s)/$(uname -m))"
 else
-dfvm_target_test "dfvm_socket_builtins" \
+dfvm_host_test "dfvm_socket_builtins" \
     "fn main() (r: i64) {
     let sv = __malloc(16)
     let rc = __syscall($SYS_SOCKETPAIR, 1, 1, 0, sv)
@@ -2222,15 +2182,15 @@ fi
 
 # A graph is the main function of its program: a loop that reads 8-byte
 # values from the source, hands each one from stage to stage and gives it
-# to the sink.  The compiler writes the file system calls of the source
-# and the sink, so these programs are compiled for this machine as well.
+# to the sink.  The source and the sink of a file are system calls by
+# name (os_open, os_create, os_read, os_write).
 printf '\001\0\0\0\0\0\0\0\002\0\0\0\0\0\0\0\003\0\0\0\0\0\0\0\004\0\0\0\0\0\0\0\005\0\0\0\0\0\0\0\006\0\0\0\0\0\0\0' \
     > "$TMPDIR/graph_in.bin"
 
 # A function, a closure that filters and a closure that maps; in the
 # second graph a coroutine, whose values replace those of the source
 # until it has finished, and a function behind it.
-dfvm_target_test "dfvm_graph_stages" \
+dfvm_host_test "dfvm_graph_stages" \
     "fn inc(x: i64) (r: i64) { mut r = x + 1 }
 coro gen() (r: i64) { yield 10; yield 20; yield 30; yield 40 }
 graph main { source(\"file:$TMPDIR/graph_in.bin\") |> inc |> filter(|x| x != 4) |> map(|x| x * 10) |> sink(\"stdout\") }
@@ -2240,7 +2200,7 @@ graph second { source(\"file:$TMPDIR/graph_in.bin\") |> gen |> inc |> sink(\"std
 # reduce gives one value at the end of its graph; a file as sink, which
 # the next graph reads without any stage; a function that filters and a
 # function that reduces.
-dfvm_target_test "dfvm_graph_reduce_and_files" \
+dfvm_host_test "dfvm_graph_reduce_and_files" \
     "fn odd(x: i64) (r: i64) { mut r = x & 1 }
 fn add(x: i64, acc: i64) (r: i64) { mut r = x + acc }
 graph main { source(\"file:$TMPDIR/graph_in.bin\") |> reduce(|x, acc| x + acc, 100) |> sink(\"file:$TMPDIR/graph_out.bin\") }

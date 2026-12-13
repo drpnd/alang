@@ -36,7 +36,7 @@ cd "$ROOT"
 # build_linux_exe SOURCE EXE PROCESSOR   PROCESSOR is --aarch64 or --x86-64
 build_linux_exe() {
     rm -f "$2" "$2.dfasm"
-    "$COMPILER" "$1" "$2.dfasm" --target=linux "$3" > "$2.build.log" 2>&1 \
+    "$COMPILER" "$1" "$2.dfasm" > "$2.build.log" 2>&1 \
         && "$DFVM_AS" "$2.dfasm" "$2" --exec --target=linux "$3" >> "$2.build.log" 2>&1
 }
 

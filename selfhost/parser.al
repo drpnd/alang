@@ -5,106 +5,64 @@
 // (selfhost/dfvm_as.al).  --run-dfvm runs a bytecode file in the
 // interpreter at the end of this file.
 //
-// Syscall-based runtime (no libc dependency).
-// __syscall(num, a0, a1, a2, a3, a4, a5) returns the result of the call.
-//
-// The target of a compilation is the system the program is for.  It
-// decides the system call numbers that the emitter writes:
-// g_target_os is 0 for macOS, 1 for Linux and 2 for FreeBSD,
-// g_target_isa is 0 for aarch64 and 1 for x86-64.
+// The program has no libc and holds no system call number: it reads,
+// writes and allocates with the system calls that DFVM assembly has by
+// name (__os_read, __os_write, ...; dfvm/ASSEMBLY.md), and it writes the
+// same DFVM assembly whatever system the program is for.  The DFVM
+// assembler knows the systems.  The C bootstrap does not know these
+// names; the copy it compiles gets them as functions
+// (selfhost/bootstrap_os.al).
 
-let g_target_os: i64 = 0
-let g_target_isa: i64 = 0
 // The output path: the second argument that is not a flag (the first is
 // the source file).  It used to be argv[2] whatever stood there, so a flag
 // in front of the file names made the compiler write over its own input.
 let g_out_arg: i64 = 0
 
-// Syscall numbers (macOS/BSD)
-let SC_READ: i64 = 3
-let SC_WRITE: i64 = 4
-let SC_OPEN: i64 = 5
-let SC_CLOSE: i64 = 6
-let SC_MMAP: i64 = 197
-let SC_EXIT: i64 = 1
-
 let g_route_name: i64 = 0
 let g_route_count: i64 = 0
 let g_route_state: i64 = 0
 
-// O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_CREAT = 0x200
-
 // sys_write(fd, buf, len) -> bytes written
 fn sys_write(fd: i64, buf: i64, len: i64) (r: i64)
 {
-    mut r = __syscall(SC_WRITE, fd, buf, len)
+    mut r = __os_write(fd, buf, len)
 }
 
 // sys_read(fd, buf, len) -> bytes read
 fn sys_read(fd: i64, buf: i64, len: i64) (r: i64)
 {
-    mut r = __syscall(SC_READ, fd, buf, len)
-}
-
-// sys_open(path, flags, mode) -> fd
-fn sys_open(path: i64, flags: i64, mode: i64) (r: i64)
-{
-    mut r = __syscall(SC_OPEN, path, flags, mode)
+    mut r = __os_read(fd, buf, len)
 }
 
 // sys_close(fd) -> 0 on success
 fn sys_close(fd: i64) (r: i64)
 {
-    mut r = __syscall(SC_CLOSE, fd)
-}
-
-// sys_mmap(addr, size, prot, flags, fd, offset) -> ptr
-fn sys_mmap(addr: i64, size: i64, prot: i64, flags: i64, fd: i64, offset: i64) (r: i64)
-{
-    mut r = __syscall(SC_MMAP, addr, size, prot, flags, fd, offset)
+    mut r = __os_close(fd)
 }
 
 // sys_exit(code)
 fn sys_exit(code: i64) (r: i64)
 {
-    mut r = __syscall(SC_EXIT, code)
+    mut r = __os_exit(code)
 }
 
-// malloc replacement: use mmap to allocate memory
-// PROT_READ|PROT_WRITE = 3, MAP_PRIVATE|MAP_ANON = 4098
+// malloc replacement: zero-filled memory from the kernel
 fn malloc(size: i64) (ptr: i64)
 {
-    let map_flags: i64 = 0
-    mut map_flags = 4098
-    if SC_MMAP != 197 {
-        mut map_flags = 34
-    }
-    mut ptr = sys_mmap(0, size, 3, map_flags, -1, 0)
-    if ptr < 0 {
-        mut ptr = sys_mmap(0, size, 3, 4098, -1, 0)
-    }
-    if ptr < 0 {
-        mut ptr = sys_mmap(0, size, 3, 34, -1, 0)
-    }
+    mut ptr = __os_alloc(size)
 }
 
-// fopen replacement: open(path, flags, mode) -> fd
-// mode "r" = O_RDONLY (0), mode "w" = O_WRONLY|O_CREAT|O_TRUNC (0x601)
+// fopen replacement -> fd.  Mode "r" opens the file for reading; mode "w"
+// makes a new file for writing (an old one is emptied) with the
+// permissions 0644 (420).
 fn fopen(path: i64, mode: i64) (fp: i64)
 {
-    let flags: i64 = 0
-    mut flags = 0
     // Check first byte of mode string: 'w' = 119
     if __byte_load(mode, 0) == 119 {
-        mut flags = 1537
+        mut fp = __os_create(path, 420)
+    } else {
+        mut fp = __os_open(path, 0)
     }
-    mut fp = sys_open(path, flags, 420)
-    if fp < 0 {
-        if __byte_load(mode, 0) == 119 {
-            mut flags = 577
-        }
-        mut fp = sys_open(path, flags, 420)
-    }  // 420 = 0644 file permissions
 }
 
 // fclose replacement: close(fd)
@@ -3472,24 +3430,6 @@ fn find_last_stmt(nd: i64) (r: i64)
     mut r = last
 }
 
-// A program compiled for Linux x86-64 starts with the Linux numbers in
-// its system call globals (dfvm_host_glob) only when it declares the set
-// of runtime globals that this compiler and the DFVM assembler use.  The
-// globals are found by name; the old test (more than 80 globals, fixed
-// slot numbers) overwrote unrelated globals in any large program,
-// including this compiler once its own globals moved.
-fn is_host_runtime_program() (r: i64)
-{
-    mut r = 1
-    if glob_lookup("SC_WRITE") < 0 { mut r = 0 }
-    if glob_lookup("SC_READ") < 0 { mut r = 0 }
-    if glob_lookup("SC_OPEN") < 0 { mut r = 0 }
-    if glob_lookup("SC_CLOSE") < 0 { mut r = 0 }
-    if glob_lookup("SC_MMAP") < 0 { mut r = 0 }
-    if glob_lookup("SC_EXIT") < 0 { mut r = 0 }
-    if glob_lookup("g_target_os") < 0 { mut r = 0 }
-}
-
 // Generate code for graph main { source |> f |> sink }
 // Check if a URI starts with a given prefix.
 fn uri_starts_with(uri: i64, prefix: i64) (r: i64)
@@ -3643,11 +3583,10 @@ fn do_parse(arg1_ptr: i64) (r: i64)
         mut r = compile_error("no input file", 0)
     } else {
         mut fp = fopen(arg1_ptr, "r")
-        // A failed open is a negative number: on Linux by itself, on
-        // macOS because __syscall negates the error number there.
-        // Descriptors 0 to 2 are taken, so a real one is 3 or more; the
-        // test below also catches a small positive error number, which
-        // is what a system call returned on macOS before that.
+        // A failed open is a negative number.  Descriptors 0 to 2 are
+        // taken, so a real one is 3 or more; the test below also catches
+        // a small positive error number, which is what a failed system
+        // call returns in a compiler built by the C bootstrap on macOS.
         if fp < 3 {
             mut r = compile_error("cannot open input file", arg1_ptr)
             mut fp = -1
@@ -4208,6 +4147,94 @@ fn dfvm_builtin_arity_mem(bid: i64) (r: i64)
     if bid == 48 { mut r = 2 }
 }
 
+// The builtins from 50 on: the system calls by name and the numbers of
+// the target.  The DFVM assembler knows how each system makes them
+// (selfhost/dfvm_as.al, "The systems"); this compiler knows their names
+// only, so the DFVM assembly of a program is the same for every system.
+// They exist in machine code only.
+fn dfvm_builtin_name_os(bid: i64) (r: i64)
+{
+    mut r = 0
+    if bid == 50 { mut r = "os_read" }
+    if bid == 51 { mut r = "os_write" }
+    if bid == 52 { mut r = "os_open" }
+    if bid == 53 { mut r = "os_create" }
+    if bid == 54 { mut r = "os_close" }
+    if bid == 55 { mut r = "os_unlink" }
+    if bid == 56 { mut r = "os_exit" }
+    if bid == 57 { mut r = "os_mprotect" }
+    if bid == 58 { mut r = "os_seek" }
+    if bid == 59 { mut r = "socket_create" }
+    if bid == 60 { mut r = "socket_bind" }
+    if bid == 61 { mut r = "socket_listen" }
+    if bid == 62 { mut r = "socket_accept" }
+    if bid == 63 { mut r = "socket_connect" }
+    if bid == 64 { mut r = "socket_send" }
+    if bid == 65 { mut r = "socket_recv" }
+    if bid == 66 { mut r = "socket_setsockopt" }
+    if bid == 67 { mut r = "socket_getsockopt" }
+    if bid == 68 { mut r = "socket_inet" }
+    if bid == 69 { mut r = "os_poll" }
+    if bid == 70 { mut r = "os_set_nonblock" }
+    if bid == 71 { mut r = "target_os" }
+    if bid == 72 { mut r = "target_cpu" }
+}
+
+// The number of the builtin that the alang name sname calls when it is
+// one of the system (the whole name is compared), or -1.  __os_alloc is
+// the builtin alloc under a name that the C bootstrap does not know, and
+// __socket_close is os_close.
+fn dfvm_builtin_bid_os(sname: i64) (r: i64)
+{
+    mut r = 0 - 1
+    if my_str_eq(sname, "__os_read") == 1 { mut r = 50 }
+    if my_str_eq(sname, "__os_write") == 1 { mut r = 51 }
+    if my_str_eq(sname, "__os_open") == 1 { mut r = 52 }
+    if my_str_eq(sname, "__os_create") == 1 { mut r = 53 }
+    if my_str_eq(sname, "__os_close") == 1 { mut r = 54 }
+    if my_str_eq(sname, "__os_unlink") == 1 { mut r = 55 }
+    if my_str_eq(sname, "__os_exit") == 1 { mut r = 56 }
+    if my_str_eq(sname, "__os_mprotect") == 1 { mut r = 57 }
+    if my_str_eq(sname, "__os_seek") == 1 { mut r = 58 }
+    if my_str_eq(sname, "__os_alloc") == 1 { mut r = 31 }
+    if my_str_eq(sname, "__socket_create") == 1 { mut r = 59 }
+    if my_str_eq(sname, "__socket_bind") == 1 { mut r = 60 }
+    if my_str_eq(sname, "__socket_listen") == 1 { mut r = 61 }
+    if my_str_eq(sname, "__socket_accept") == 1 { mut r = 62 }
+    if my_str_eq(sname, "__socket_connect") == 1 { mut r = 63 }
+    if my_str_eq(sname, "__socket_send") == 1 { mut r = 64 }
+    if my_str_eq(sname, "__socket_recv") == 1 { mut r = 65 }
+    if my_str_eq(sname, "__socket_setsockopt") == 1 { mut r = 66 }
+    if my_str_eq(sname, "__socket_getsockopt") == 1 { mut r = 67 }
+    if my_str_eq(sname, "__socket_close") == 1 { mut r = 54 }
+    if my_str_eq(sname, "__socket_inet") == 1 { mut r = 68 }
+    if my_str_eq(sname, "__poll") == 1 { mut r = 69 }
+    if my_str_eq(sname, "__fcntl_set_nonblock") == 1 { mut r = 70 }
+    if my_str_eq(sname, "__target_os") == 1 { mut r = 71 }
+    if my_str_eq(sname, "__target_cpu") == 1 { mut r = 72 }
+}
+
+// The number of arguments of a builtin from 50 on.
+fn dfvm_builtin_arity_os(bid: i64) (r: i64)
+{
+    mut r = 3
+    if bid == 52 { mut r = 2 }
+    if bid == 53 { mut r = 2 }
+    if bid == 54 { mut r = 1 }
+    if bid == 55 { mut r = 1 }
+    if bid == 56 { mut r = 1 }
+    if bid == 61 { mut r = 2 }
+    if bid == 62 { mut r = 1 }
+    if bid == 64 { mut r = 4 }
+    if bid == 65 { mut r = 4 }
+    if bid == 66 { mut r = 5 }
+    if bid == 67 { mut r = 5 }
+    if bid == 68 { mut r = 0 }
+    if bid == 70 { mut r = 1 }
+    if bid == 71 { mut r = 0 }
+    if bid == 72 { mut r = 0 }
+}
+
 // The assembly name of a builtin (operand of call_builtin).  Builtins
 // without a name here are written as their number.
 fn dfvm_builtin_name(bid: i64) (r: i64)
@@ -4250,6 +4277,7 @@ fn dfvm_builtin_name(bid: i64) (r: i64)
     if bid == 35 { mut r = "coro_port" }
     if bid == 36 { mut r = "alloca" }
     if bid >= 37 { mut r = dfvm_builtin_name_mem(bid) }
+    if bid >= 50 { mut r = dfvm_builtin_name_os(bid) }
 }
 
 // Start an instruction line: four spaces and the name.
@@ -5815,8 +5843,11 @@ fn dfvm_builtin_bid(sname: i64) (r: i64)
         }
     }
     } }
-    // The builtins from 37 on are known by their whole name.
+    // The builtins from 37 on are known by their whole name, and so are
+    // the ones of the system.
     mut b2 = dfvm_builtin_bid_mem(sname)
+    if b2 > 0 { mut r = b2 }
+    mut b2 = dfvm_builtin_bid_os(sname)
     if b2 > 0 { mut r = b2 }
     if r == 0 - 1 { mut r = 3 }
 }
@@ -5825,9 +5856,15 @@ fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
 {
     let bid: i64 = 0
     mut bid = dfvm_builtin_bid(sname)
-    if bid >= 37 {
-        if nargs != dfvm_builtin_arity_mem(bid) {
+    if bid >= 50 {
+        if nargs != dfvm_builtin_arity_os(bid) {
             mut r = compile_error("wrong number of arguments", sname)
+        }
+    } else {
+        if bid >= 37 {
+            if nargs != dfvm_builtin_arity_mem(bid) {
+                mut r = compile_error("wrong number of arguments", sname)
+            }
         }
     }
     mut r = dfvm_ins_builtin(bid, nargs)
@@ -5978,128 +6015,6 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
     } else {
         mut r = 0
     }
-}
-
-// The number of a system call on the target: macOS, Linux aarch64, Linux
-// x86-64 or FreeBSD.
-fn dfvm_sc(mac: i64, linux_a64: i64, linux_x86: i64, freebsd: i64) (r: i64)
-{
-    mut r = mac
-    if g_target_os == 1 {
-        if g_target_isa == 1 {
-            mut r = linux_x86
-        } else {
-            mut r = linux_a64
-        }
-    }
-    if g_target_os == 2 {
-        mut r = freebsd
-    }
-}
-
-// One of the builtins that are a system call: the number of the call,
-// the arguments, "extra" more arguments that are 0, and the syscall
-// instruction.
-fn dfvm_sys(nr: i64, first_arg: i64, extra: i64) (r: i64)
-{
-    let n: i64 = 0
-    let i: i64 = 0
-    let sfa: i64 = 0
-    let sx: i64 = 0
-    mut sfa = first_arg
-    mut sx = extra
-    mut r = dfvm_ins_i64(nr)
-    mut n = dfvm_eval_args(sfa)
-    mut i = 0
-    while i < sx {
-        mut r = dfvm_ins_i64(0)
-        mut i = i + 1
-    }
-    mut r = dfvm_ins_syscall(n + sx)
-    mut r = 0
-}
-
-// The socket builtins, __poll and __fcntl_set_nonblock are system calls,
-// written with the numbers of the target (dfvm_sc).  __socket_close is
-// the close call.  Returns 1 when name is one of them, after writing the
-// instructions; like __syscall they need machine code.
-fn dfvm_sys_call(name: i64, first_arg: i64) (r: i64)
-{
-    let b9: i64 = 0
-    let b10: i64 = 0
-    let done: i64 = 0
-    let t: i64 = 0
-    let sc: i64 = 0
-    let nb: i64 = 0
-    let sname: i64 = 0
-    let sfa: i64 = 0
-    mut sname = name
-    mut sfa = first_arg
-    mut done = 0
-    if __byte_load(sname, 0) == 95 {
-        if __byte_load(sname, 2) == 115 {
-            if __byte_load(sname, 3) == 111 {
-                if __byte_load(sname, 8) == 95 {
-                    mut b9 = __byte_load(sname, 9)
-                    mut b10 = __byte_load(sname, 10)
-                    mut done = 1
-                    if b9 == 98 { mut r = dfvm_sys(dfvm_sc(104, 200, 49, 104), sfa, 0) } else {
-                    if b9 == 108 { mut r = dfvm_sys(dfvm_sc(106, 201, 50, 106), sfa, 0) } else {
-                    if b9 == 97 { mut r = dfvm_sys(dfvm_sc(30, 202, 43, 30), sfa, 2) } else {
-                    if b9 == 114 { mut r = dfvm_sys(dfvm_sc(29, 207, 45, 29), sfa, 2) } else {
-                    if b9 == 103 { mut r = dfvm_sys(dfvm_sc(118, 209, 55, 118), sfa, 0) } else {
-                    if b9 == 99 {
-                        if b10 == 114 { mut r = dfvm_sys(dfvm_sc(97, 198, 41, 97), sfa, 0) } else {
-                        if b10 == 108 { mut r = dfvm_sys(dfvm_sc(6, 57, 3, 6), sfa, 0) } else {
-                            mut r = dfvm_sys(dfvm_sc(98, 203, 42, 98), sfa, 0)
-                        } }
-                    } else {
-                    if b9 == 115 {
-                        if __byte_load(sname, 11) == 110 {
-                            mut r = dfvm_sys(dfvm_sc(133, 206, 44, 133), sfa, 2)
-                        } else {
-                            mut r = dfvm_sys(dfvm_sc(105, 208, 54, 105), sfa, 0)
-                        }
-                    } else {
-                        mut done = 0
-                    } } } } } } }
-                }
-            }
-        }
-        if __byte_load(sname, 2) == 112 {
-            if __byte_load(sname, 3) == 111 {
-                if __byte_load(sname, 4) == 108 {
-                    // __poll(fds, count, timeout)
-                    mut r = dfvm_sys(dfvm_sc(230, 73, 7, 209), sfa, 0)
-                    mut done = 1
-                }
-            }
-        }
-        if __byte_load(sname, 2) == 102 {
-            if __byte_load(sname, 3) == 99 {
-                // __fcntl_set_nonblock(fd): fcntl(fd, F_SETFL,
-                // fcntl(fd, F_GETFL) | O_NONBLOCK).  O_NONBLOCK is 4 on
-                // macOS and FreeBSD and 2048 on Linux.
-                mut sc = dfvm_sc(92, 25, 72, 92)
-                mut nb = dfvm_sc(4, 2048, 2048, 4)
-                mut t = dfvm_temp("__dfvm_fd")
-                mut r = dfvm_eval_args(sfa)
-                mut r = dfvm_ins_slot(65, t, "__dfvm_fd")
-                mut r = dfvm_ins_i64(sc)
-                mut r = dfvm_ins_slot(64, t, "__dfvm_fd")
-                mut r = dfvm_ins_i64(4)
-                mut r = dfvm_ins_i64(sc)
-                mut r = dfvm_ins_slot(64, t, "__dfvm_fd")
-                mut r = dfvm_ins_i64(3)
-                mut r = dfvm_ins_syscall(2)
-                mut r = dfvm_ins_i64(nb)
-                mut r = dfvm_ins(49)
-                mut r = dfvm_ins_syscall(3)
-                mut done = 1
-            }
-        }
-    }
-    mut r = done
 }
 
 // The name "__dfvm_fN" of the hidden local that keeps the function value
@@ -6257,9 +6172,7 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
             mut g_dfvm_left = 1
         } else {
         if dfvm_mem_call(sname, sfa, want) == 0 {
-            if dfvm_sys_call(sname, sfa) == 0 {
-                mut r = dfvm_call_other(sname, sfa)
-            }
+            mut r = dfvm_call_other(sname, sfa)
             mut g_dfvm_left = 1
         }
         }
@@ -7348,111 +7261,92 @@ fn dfvm_stage_name(n: i64) (r: i64)
     mut r = buf
 }
 
-// The first 8 bytes of a sockaddr_in for the port and the address (0, or
-// 16777343 for 127.0.0.1): Linux starts it with the family in two bytes,
-// macOS and FreeBSD with the length 16 and the family in one byte each.
-fn dfvm_sockaddr(port: i64, addr: i64) (r: i64)
+// A new TCP socket in the hidden local __g_t, and the address for it at
+// __g_buf + 16: the first 8 bytes of a sockaddr_in for the port and the
+// address (0, or 16777343 for 127.0.0.1).  The first two bytes differ
+// between the systems, so they come from the builtin socket_inet; the
+// port (high byte first) and the address follow them.
+fn dfvm_g_socket(port: i64, addr: i64) (r: i64)
 {
     let sp: i64 = 0
     let sa: i64 = 0
     let w: i64 = 0
     mut sp = port
     mut sa = addr
-    mut w = dfvm_sc(528, 2, 2, 528)
-    mut w = w | (((sp >> 8) & 255) << 16)
-    mut w = w | ((sp & 255) << 24)
-    mut w = w | (sa << 32)
-    mut r = w
-}
-
-// A new TCP socket in the hidden local __g_t, and the address for it at
-// __g_buf + 16.
-fn dfvm_g_socket(port: i64, addr: i64) (r: i64)
-{
-    let sp: i64 = 0
-    let sa: i64 = 0
-    mut sp = port
-    mut sa = addr
-    mut r = dfvm_ins_i64(dfvm_sc(97, 198, 41, 97))
     mut r = dfvm_ins_i64(2)
     mut r = dfvm_ins_i64(1)
     mut r = dfvm_ins_i64(0)
-    mut r = dfvm_ins_syscall(3)
+    mut r = dfvm_ins_builtin(59, 3)
     mut r = dfvm_hl_pop("__g_t")
     mut r = dfvm_hl_push("__g_buf")
     mut r = dfvm_ins_i64(16)
     mut r = dfvm_ins(16)
-    mut r = dfvm_ins_i64(dfvm_sockaddr(sp, sa))
+    mut w = ((sp >> 8) & 255) << 16
+    mut w = w | ((sp & 255) << 24)
+    mut w = w | (sa << 32)
+    mut r = dfvm_ins_builtin(68, 0)
+    mut r = dfvm_ins_i64(w)
+    mut r = dfvm_ins(49)
     mut r = dfvm_ins_mem(1, 0)
     mut r = 0
 }
 
-// bind or connect (the system call nr) of the socket __g_t with the
-// address at __g_buf + 16.  The result of the call is dropped.
-fn dfvm_g_addr_call(nr: i64) (r: i64)
+// socket_bind (builtin 60) or socket_connect (63) of the socket __g_t
+// with the address at __g_buf + 16.  The result of the call is dropped.
+fn dfvm_g_addr_call(bid: i64) (r: i64)
 {
-    mut r = dfvm_ins_i64(nr)
+    let sb: i64 = 0
+    mut sb = bid
     mut r = dfvm_hl_push("__g_t")
     mut r = dfvm_hl_push("__g_buf")
     mut r = dfvm_ins_i64(16)
     mut r = dfvm_ins(16)
     mut r = dfvm_ins_i64(16)
-    mut r = dfvm_ins_syscall(3)
+    mut r = dfvm_ins_builtin(sb, 3)
     mut r = dfvm_ins(68)
     mut r = 0
 }
 
-// open(path) for reading (wr 0) or for writing a new file (wr 1).  The
-// file descriptor is left on the stack.  aarch64 Linux has openat only,
-// which takes the directory first.
+// Open the file path for reading (wr 0: os_open) or make it as a new
+// file for writing with the permissions 0644 (wr 1: os_create).  The
+// file descriptor is left on the stack.
 fn dfvm_g_open(path: i64, wr: i64) (r: i64)
 {
     let sp: i64 = 0
     let sw: i64 = 0
-    let n: i64 = 0
     mut sp = path
     mut sw = wr
-    mut n = 3
-    mut r = dfvm_ins_i64(dfvm_sc(5, 56, 2, 5))
-    if g_target_os == 1 {
-        if g_target_isa == 0 {
-            mut r = dfvm_ins_i64(0 - 100)
-            mut n = 4
-        }
-    }
     mut r = dfvm_ins_str(sp)
     if sw == 1 {
-        // O_WRONLY | O_CREAT | O_TRUNC and the mode 0644
-        mut r = dfvm_ins_i64(dfvm_sc(1537, 577, 577, 1537))
         mut r = dfvm_ins_i64(420)
+        mut r = dfvm_ins_builtin(53, 2)
     } else {
         mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins_i64(0)
+        mut r = dfvm_ins_builtin(52, 2)
     }
-    mut r = dfvm_ins_syscall(n)
     mut r = 0
 }
 
-// read or write (file 1), recvfrom or sendto (file 0) of the 8 bytes at
-// __g_buf, with the descriptor in the hidden local fd.  The result of the
-// call is left on the stack.
-fn dfvm_g_transfer(nr: i64, fd: i64, file: i64) (r: i64)
+// os_read or os_write (builtin 50 or 51, file 1), socket_recv or
+// socket_send (65 or 64, file 0) of the 8 bytes at __g_buf, with the
+// descriptor in the hidden local fd.  The result of the call is left on
+// the stack.
+fn dfvm_g_transfer(bid: i64, fd: i64, file: i64) (r: i64)
 {
+    let sb: i64 = 0
     let sfd: i64 = 0
     let sfile: i64 = 0
+    mut sb = bid
     mut sfd = fd
     mut sfile = file
-    mut r = dfvm_ins_i64(nr)
     mut r = dfvm_hl_push(sfd)
     mut r = dfvm_hl_push("__g_buf")
     mut r = dfvm_ins_i64(8)
     if sfile == 1 {
-        mut r = dfvm_ins_syscall(3)
+        mut r = dfvm_ins_builtin(sb, 3)
     } else {
         mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins_syscall(6)
+        mut r = dfvm_ins_builtin(sb, 4)
     }
     mut r = 0
 }
@@ -7506,32 +7400,28 @@ fn dfvm_graph_source(uri: i64) (r: i64)
         } else {
             if kind == 1 {
                 mut r = dfvm_g_socket(uri_parse_port(su, 11), 0)
-                mut r = dfvm_g_addr_call(dfvm_sc(104, 200, 49, 104))
-                // listen(socket, 128)
-                mut r = dfvm_ins_i64(dfvm_sc(106, 201, 50, 106))
+                mut r = dfvm_g_addr_call(60)
+                // socket_listen(socket, 128)
                 mut r = dfvm_hl_push("__g_t")
                 mut r = dfvm_ins_i64(128)
-                mut r = dfvm_ins_syscall(2)
+                mut r = dfvm_ins_builtin(61, 2)
                 mut r = dfvm_ins(68)
-                // accept(socket, 0, 0)
-                mut r = dfvm_ins_i64(dfvm_sc(30, 202, 43, 30))
+                // socket_accept(socket)
                 mut r = dfvm_hl_push("__g_t")
-                mut r = dfvm_ins_i64(0)
-                mut r = dfvm_ins_i64(0)
-                mut r = dfvm_ins_syscall(3)
+                mut r = dfvm_ins_builtin(62, 1)
                 mut r = dfvm_hl_pop("__g_in")
             } else {
                 mut r = dfvm_g_socket(uri_parse_port(su, 4), 16777343)
-                mut r = dfvm_g_addr_call(dfvm_sc(98, 203, 42, 98))
+                mut r = dfvm_g_addr_call(63)
                 mut r = dfvm_hl_push("__g_t")
                 mut r = dfvm_hl_pop("__g_in")
             }
         }
         mut r = dfvm_br_here(ready)
         if kind == 3 {
-            mut r = dfvm_g_transfer(dfvm_sc(3, 63, 0, 3), "__g_in", 1)
+            mut r = dfvm_g_transfer(50, "__g_in", 1)
         } else {
-            mut r = dfvm_g_transfer(dfvm_sc(29, 207, 45, 29), "__g_in", 0)
+            mut r = dfvm_g_transfer(65, "__g_in", 0)
         }
     }
     mut r = 0
@@ -7564,7 +7454,7 @@ fn dfvm_graph_sink(uri: i64) (r: i64)
             mut r = dfvm_hl_pop("__g_out")
         } else {
             mut r = dfvm_g_socket(uri_parse_port(su, 4), 16777343)
-            mut r = dfvm_g_addr_call(dfvm_sc(98, 203, 42, 98))
+            mut r = dfvm_g_addr_call(63)
             mut r = dfvm_hl_push("__g_t")
             mut r = dfvm_hl_pop("__g_out")
         }
@@ -7573,9 +7463,9 @@ fn dfvm_graph_sink(uri: i64) (r: i64)
         mut r = dfvm_hl_push("__g_v")
         mut r = dfvm_ins_mem(1, 0)
         if kind == 3 {
-            mut r = dfvm_g_transfer(dfvm_sc(4, 64, 1, 4), "__g_out", 1)
+            mut r = dfvm_g_transfer(51, "__g_out", 1)
         } else {
-            mut r = dfvm_g_transfer(dfvm_sc(133, 206, 44, 133), "__g_out", 0)
+            mut r = dfvm_g_transfer(64, "__g_out", 0)
         }
         mut r = dfvm_ins(68)
     }
@@ -7779,27 +7669,6 @@ fn dfvm_graph_main() (r: i64)
     mut r = 0
 }
 
-// The first value of a runtime global in a program compiled for Linux
-// x86-64 (see is_host_runtime_program): DFVM output starts the globals
-// with the Linux numbers.  A compiler built that way also has Linux
-// x86-64 as its own target unless it is told otherwise.
-fn dfvm_host_glob(name: i64, value: i64) (r: i64)
-{
-    let v: i64 = 0
-    mut v = value
-    if my_str_eq(name, "SC_WRITE") == 1 { mut v = 1 }
-    if my_str_eq(name, "SC_READ") == 1 { mut v = 0 }
-    if my_str_eq(name, "SC_OPEN") == 1 { mut v = 2 }
-    if my_str_eq(name, "SC_CLOSE") == 1 { mut v = 3 }
-    if my_str_eq(name, "SC_MMAP") == 1 { mut v = 9 }
-    if my_str_eq(name, "SC_EXIT") == 1 { mut v = 60 }
-    if my_str_eq(name, "SC_UNLINK") == 1 { mut v = 87 }
-    if my_str_eq(name, "g_target_os") == 1 { mut v = 1 }
-    if my_str_eq(name, "g_target_isa") == 1 { mut v = 1 }
-    if my_str_eq(name, "T_MAP_FLAGS") == 1 { mut v = 34 }
-    mut r = v
-}
-
 fn dfvm_all_funcs(func_list: i64) (r: i64)
 {
     let list: i64 = 0
@@ -7821,24 +7690,14 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
     // the bytecode starts with code that stores the non-zero ones (it runs
     // before the BR to main).
     let gi: i64 = 0
-    let host_rt: i64 = 0
     mut gi = 0
     if g_dfvm_text == 1 {
         mut r = da_str(";; DFVM assembly written by the alang compiler (see dfvm/ASSEMBLY.md)")
         mut r = da_ch(10)
     }
-    mut host_rt = 0
-    if g_target_os == 1 {
-        if g_target_isa == 1 {
-            mut host_rt = is_host_runtime_program()
-        }
-    }
     while gi < g_glob_count {
         let gval: i64 = 0
         mut gval = __mem_load(g_glob_val + gi * 8)
-        if host_rt == 1 {
-            mut gval = dfvm_host_glob(__mem_load(g_glob_name + gi * 8), gval)
-        }
         if g_dfvm_text == 1 {
             mut r = dfvm_global_decl(__mem_load(g_glob_name + gi * 8), gval)
         } else {
@@ -9658,33 +9517,14 @@ fn do_codegen() (r: i64)
     mut r = 0
 }
 
-// One option of the command line.  --target and the processor say which
-// system the program is for: its system calls are written with that
-// system's numbers.  Without them it is the system the compiler runs on.
+// One option of the command line.  The compiler has no option for the
+// system or the processor a program is for: its DFVM assembly is the same
+// for all of them, and the DFVM assembler takes --target and the
+// processor.
 fn compiler_option(arg: i64) (r: i64)
 {
     let known: i64 = 0
     mut known = 0
-    if my_str_eq(arg, "--target=macos") == 1 {
-        mut g_target_os = 0
-        mut known = 1
-    }
-    if my_str_eq(arg, "--target=linux") == 1 {
-        mut g_target_os = 1
-        mut known = 1
-    }
-    if my_str_eq(arg, "--target=freebsd") == 1 {
-        mut g_target_os = 2
-        mut known = 1
-    }
-    if my_str_eq(arg, "--x86-64") == 1 {
-        mut g_target_isa = 1
-        mut known = 1
-    }
-    if my_str_eq(arg, "--aarch64") == 1 {
-        mut g_target_isa = 0
-        mut known = 1
-    }
     // DFVM assembly is what the compiler writes; the option is still
     // accepted.
     if my_str_eq(arg, "--emit-dfvm-asm") == 1 {
@@ -9703,12 +9543,20 @@ fn compiler_option(arg: i64) (r: i64)
         if my_str_eq(arg, "--exec") == 1 { mut known = 3 }
         if my_str_eq(arg, "--elf") == 1 { mut known = 3 }
         if my_str_eq(arg, "--mach-o") == 1 { mut known = 3 }
+        if my_str_eq(arg, "--target=macos") == 1 { mut known = 4 }
+        if my_str_eq(arg, "--target=linux") == 1 { mut known = 4 }
+        if my_str_eq(arg, "--target=freebsd") == 1 { mut known = 4 }
+        if my_str_eq(arg, "--x86-64") == 1 { mut known = 4 }
+        if my_str_eq(arg, "--aarch64") == 1 { mut known = 4 }
     }
     if known == 2 {
         mut r = compile_error("unknown option", arg)
     }
     if known == 3 {
         mut r = compile_error("the compiler writes DFVM assembly only; dfvm-as makes the object file (--object) or the executable (--exec) from it", arg)
+    }
+    if known == 4 {
+        mut r = compile_error("the compiler writes the same DFVM assembly for every system and processor; give this option to dfvm-as", arg)
     }
     mut r = 0
 }
@@ -9758,8 +9606,6 @@ fn main(argc: i32, argv: i64) (r: i32)
 {
     // When running as Linux init (argc=0), use default paths
     if argc <= 1 {
-        mut g_target_isa = 1
-        mut g_target_os = 1
         let status: i64 = 0
         mut status = do_parse("/input.al")
         if status == 0 {

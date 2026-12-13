@@ -14,10 +14,11 @@
 
 ALANG_SDK="${ALANG_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}"
 
-# The options that make the compiler and the assembler write for this
-# machine.  A compiler built for Linux x86-64 has them as its defaults; a
-# compiler given in ALANG_COMPILER may be another one (L1 under an
-# emulator), so the scripts always pass them.
+# The options that make the assembler write for this machine.  An
+# assembler built for Linux x86-64 has them as its defaults; an assembler
+# given in DFVM_AS may be another one (A1 under an emulator), so the
+# scripts always pass them.  The compiler takes no such option: its DFVM
+# assembly is the same for every system and processor.
 if [ "$(uname -s)" = "Darwin" ]; then
     TARGET_FLAGS=""
 else
@@ -25,18 +26,25 @@ else
 fi
 
 # ensure_l1 PATH
-# Build the bootstrap-compiled compiler at PATH.  An existing one is kept
-# only while it is newer than parser.al and the bootstrap compiler, so a
-# stale L1 from an older checkout is never used by mistake.
+# Build the bootstrap-compiled compiler at PATH (macOS/arm64).  An existing
+# one is kept only while it is newer than parser.al, bootstrap_os.al and
+# the bootstrap compiler, so a stale L1 from an older checkout is never
+# used by mistake.
+#
+# parser.al makes its system calls by name (__os_read, ...), which the C
+# bootstrap does not know: the copy it compiles ends with
+# selfhost/bootstrap_os.al, where the names are functions.
 ensure_l1() {
     local out="$1"
     (cd "$ROOT/bootstrap" && make minica_test_build > /dev/null 2>&1) || return 1
     if [ -x "$out" ] && [ ! "$ROOT/selfhost/parser.al" -nt "$out" ] \
+        && [ ! "$ROOT/selfhost/bootstrap_os.al" -nt "$out" ] \
         && [ ! "$ROOT/bootstrap/minica_test_build" -nt "$out" ]; then
         return 0
     fi
     echo "Building L1 ($out)..."
-    "$ROOT/bootstrap/minica_test_build" "$ROOT/selfhost/parser.al" "$out.o" \
+    cat "$ROOT/selfhost/parser.al" "$ROOT/selfhost/bootstrap_os.al" > "$out.al" || return 1
+    "$ROOT/bootstrap/minica_test_build" "$out.al" "$out.o" \
         --aarch64 --mach-o > /dev/null 2>&1 || return 1
     rm -f "$out"
     ld -arch arm64 -platform_version macos 14.0 14.0 -o "$out" "$out.o" \
@@ -45,14 +53,15 @@ ensure_l1() {
 
 # ensure_a1 PATH
 # Build the bootstrap-compiled DFVM assembler at PATH (macOS/arm64).  The
-# C bootstrap has no call through a function address, which dfvm_as.al
-# uses for --run alone (__call_fn), so the copy it compiles gets a
+# copy that the bootstrap compiles ends with selfhost/bootstrap_os.al, as
+# for L1.  The C bootstrap also has no call through a function address,
+# which dfvm_as.al uses for --run alone (__call_fn), so the copy gets a
 # function of that name that does nothing.  A1 is therefore only used to
 # assemble the assembler once more, from the compiler's DFVM assembly.
 ensure_a1() {
     local out="$1"
     (cd "$ROOT/bootstrap" && make minica_test_build > /dev/null 2>&1) || return 1
-    cp "$ROOT/selfhost/dfvm_as.al" "$out.al" || return 1
+    cat "$ROOT/selfhost/dfvm_as.al" "$ROOT/selfhost/bootstrap_os.al" > "$out.al" || return 1
     printf '\nfn __call_fn(f: i64) (r: i64)\n{\n    mut r = 1\n}\n' >> "$out.al"
     "$ROOT/bootstrap/minica_test_build" "$out.al" "$out.o" \
         --aarch64 --mach-o > /dev/null 2>&1 || return 1
@@ -81,7 +90,7 @@ use_compiler() {
 use_dfvm_as() {
     [ -n "${DFVM_AS:-}" ] && return 0
     ensure_a1 "$1/dfvm-as-a1" || return 1
-    "$COMPILER" "$ROOT/selfhost/dfvm_as.al" "$1/dfvm-as.dfasm" $TARGET_FLAGS \
+    "$COMPILER" "$ROOT/selfhost/dfvm_as.al" "$1/dfvm-as.dfasm" \
         > "$1/dfvm-as.log" 2>&1 || return 1
     DFVM_AS="$1/dfvm-as"
     "$1/dfvm-as-a1" "$1/dfvm-as.dfasm" "$DFVM_AS" --exec $TARGET_FLAGS \
@@ -106,7 +115,7 @@ link_object() {
 # The compiler alone: SRC to the DFVM assembly ASM; its output goes to LOG.
 compile_asm() {
     rm -f "$2"
-    "$COMPILER" "$1" "$2" $TARGET_FLAGS > "$3" 2>&1 || return 1
+    "$COMPILER" "$1" "$2" > "$3" 2>&1 || return 1
     [ -s "$2" ]
 }
 

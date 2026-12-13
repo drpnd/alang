@@ -1,10 +1,10 @@
 #!/bin/bash
-# Cross-compilation test: every example is compiled for every target.
-# The programs are not run, because they are for other systems.  For each
-# target the test checks that
-# 1. the compiler writes DFVM assembly with that target's system calls,
-# 2. the DFVM assembler makes an object file and an executable file from it,
-# 3. both files have the format of the target: Mach-O for macOS (aarch64),
+# Cross-compilation test: every example is built for every target.
+# The programs are not run, because they are for other systems.  The
+# compiler writes the DFVM assembly of an example once: it is the same for
+# every target.  For each target the test checks that
+# 1. the DFVM assembler makes an object file and an executable file from it,
+# 2. both files have the format of the target: Mach-O for macOS (aarch64),
 #    ELF for Linux with the machine aarch64 or x86-64.
 #
 # Usage:
@@ -49,16 +49,16 @@ format_ok() {
     esac
 }
 
-# build_for NAME SOURCE TAG FORMAT FLAGS...   0 when everything is written
+# build_for NAME TAG FORMAT FLAGS...   0 when everything is written.  The
+# DFVM assembly of the example is $WORK/NAME.dfasm.
 build_for() {
-    local name="$1" src="$2" tag="$3" format="$4"
-    shift 4
+    local name="$1" tag="$2" format="$3"
+    shift 3
     local base="$WORK/${name}_$tag"
-    rm -f "$base.dfasm" "$base.o" "$base.x"
-    "$COMPILER" "$src" "$base.dfasm" "$@" > "$base.log" 2>&1 || return 1
-    [ -s "$base.dfasm" ] || return 1
-    "$DFVM_AS" "$base.dfasm" "$base.o" --object "$@" >> "$base.log" 2>&1 || return 1
-    "$DFVM_AS" "$base.dfasm" "$base.x" --exec "$@" >> "$base.log" 2>&1 || return 1
+    rm -f "$base.o" "$base.x"
+    [ -s "$WORK/$name.dfasm" ] || return 1
+    "$DFVM_AS" "$WORK/$name.dfasm" "$base.o" --object "$@" > "$base.log" 2>&1 || return 1
+    "$DFVM_AS" "$WORK/$name.dfasm" "$base.x" --exec "$@" >> "$base.log" 2>&1 || return 1
     format_ok "$base.o" "$format" && format_ok "$base.x" "$format"
 }
 
@@ -71,9 +71,11 @@ for f in "$EXAMPLES_DIR"/*.al; do
     macos_ok=1
     linux_a64_ok=1
     linux_x64_ok=1
-    build_for "$name" "$src" macos macho --target=macos --aarch64 || macos_ok=0
-    build_for "$name" "$src" linux_a64 elf-aarch64 --target=linux --aarch64 || linux_a64_ok=0
-    build_for "$name" "$src" linux_x64 elf-x86-64 --target=linux --x86-64 || linux_x64_ok=0
+    rm -f "$WORK/$name.dfasm"
+    "$COMPILER" "$src" "$WORK/$name.dfasm" > "$WORK/$name.log" 2>&1
+    build_for "$name" macos macho --target=macos --aarch64 || macos_ok=0
+    build_for "$name" linux_a64 elf-aarch64 --target=linux --aarch64 || linux_a64_ok=0
+    build_for "$name" linux_x64 elf-x86-64 --target=linux --x86-64 || linux_x64_ok=0
 
     if [ $macos_ok -eq 1 ] && [ $linux_a64_ok -eq 1 ] && [ $linux_x64_ok -eq 1 ]; then
         echo "PASS: $name (macOS✓ Linux aarch64✓ Linux x86-64✓)"

@@ -101,7 +101,7 @@ generation() {
     for prog in parser dfvm_as; do
         exe="$dir/parser"
         [ "$prog" = "dfvm_as" ] && exe="$dir/dfvm-as"
-        "$compiler" "$ROOT/selfhost/$prog.al" "$dir/$prog.dfasm" $TARGET_FLAGS \
+        "$compiler" "$ROOT/selfhost/$prog.al" "$dir/$prog.dfasm" \
             > "$dir/$prog.compile.log" 2>&1 \
             || fail "generation $1: no DFVM assembly for $prog.al" "$dir/$prog.compile.log"
         "$assembler" "$dir/$prog.dfasm" "$exe" --exec $TARGET_FLAGS > "$dir/$prog.as.log" 2>&1 \
@@ -145,7 +145,7 @@ for prog in parser dfvm_as; do
     link_object "$WORK/ld/$prog" "$WORK/ld/$prog.g1.o" > "$WORK/ld/$prog.ld.log" 2>&1 \
         || fail "the linker rejected $prog.o" "$WORK/ld/$prog.ld.log"
 done
-"$WORK/ld/parser" "$ROOT/selfhost/parser.al" "$WORK/ld/parser.dfasm" $TARGET_FLAGS > "$WORK/ld/parser.compile.log" 2>&1
+"$WORK/ld/parser" "$ROOT/selfhost/parser.al" "$WORK/ld/parser.dfasm" > "$WORK/ld/parser.compile.log" 2>&1
 if ! cmp -s "$WORK/g1/parser.dfasm" "$WORK/ld/parser.dfasm"; then
     echo "FAIL: the linked compiler writes other DFVM assembly for parser.al"
     LD_OK=0
@@ -165,7 +165,7 @@ fi
 
 # The compiler run from memory: the assembler translates parser.dfasm and
 # runs it at once.
-"$WORK/g1/dfvm-as" "$WORK/g1/parser.dfasm" --run "$ROOT/selfhost/parser.al" "$WORK/run/parser.dfasm" $TARGET_FLAGS \
+"$WORK/g1/dfvm-as" "$WORK/g1/parser.dfasm" --run "$ROOT/selfhost/parser.al" "$WORK/run/parser.dfasm" \
     > "$WORK/run/parser.log" 2>&1
 if [ -f "$WORK/run/parser.dfasm" ] && cmp -s "$WORK/g1/parser.dfasm" "$WORK/run/parser.dfasm"; then
     echo "PASS: the compiler run from memory (dfvm-as --run) writes the same DFVM assembly"
@@ -195,10 +195,10 @@ fi
 # new program takes longer on macOS, which checks its signature then.
 # "Builds itself" is the compiler writing its DFVM assembly and the
 # assembler writing the compiler from it.
-T_COMPILE=$(seconds "$WORK/g1/parser" "$ROOT/selfhost/parser.al" "$WORK/run/t.dfasm" $TARGET_FLAGS)
+T_COMPILE=$(seconds "$WORK/g1/parser" "$ROOT/selfhost/parser.al" "$WORK/run/t.dfasm")
 T_ASSEMBLE=$(seconds "$WORK/g1/dfvm-as" "$WORK/g1/parser.dfasm" "$WORK/run/t.x" --exec $TARGET_FLAGS)
-T_LINKED=$(seconds "$WORK/ld/parser" "$ROOT/selfhost/parser.al" "$WORK/run/t.dfasm" $TARGET_FLAGS)
-T_MEMORY=$(seconds "$WORK/g1/dfvm-as" "$WORK/g1/parser.dfasm" --run "$ROOT/selfhost/parser.al" "$WORK/run/t.dfasm" $TARGET_FLAGS)
+T_LINKED=$(seconds "$WORK/ld/parser" "$ROOT/selfhost/parser.al" "$WORK/run/t.dfasm")
+T_MEMORY=$(seconds "$WORK/g1/dfvm-as" "$WORK/g1/parser.dfasm" --run "$ROOT/selfhost/parser.al" "$WORK/run/t.dfasm")
 echo "  compiler:   $(size_of "$WORK/g1/parser") bytes (linked from parser.o: $(size_of "$WORK/ld/parser") bytes)"
 echo "  assembler:  $(size_of "$WORK/g1/dfvm-as") bytes (linked from dfvm_as.o: $(size_of "$WORK/ld/dfvm_as") bytes)"
 echo "  the compiler writes its own DFVM assembly in ${T_COMPILE}s (the linked one in ${T_LINKED}s, run from memory in ${T_MEMORY}s)"
