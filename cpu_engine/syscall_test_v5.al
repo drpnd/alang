@@ -55,7 +55,8 @@ fn detect_platform() {
     __byte_store(devnull, 5, 110)
     __byte_store(devnull, 6, 117)
     __byte_store(devnull, 7, 108)
-    __byte_store(devnull, 8, 0)
+    __byte_store(devnull, 8, 108)
+    __byte_store(devnull, 9, 0)
     let macos_fd: i64 = __syscall(5, devnull, 0, 0)
     if macos_fd >= 0 {
         let c: i64 = sys_close(macos_fd)
