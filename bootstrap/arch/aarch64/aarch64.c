@@ -706,12 +706,16 @@ emit_lsl_reg(textbuf_t *tb, int rd, int rn, int rm, int sf)
 }
 
 /*
- * LSRV: sf 0 0 0 1 1 0 1 0 1 1 0 0 1 0 1 Rm 0 0 1 0 0 0 Rn Rd
+ * ASRV: sf 0 0 1 1 0 1 0 1 1 0 Rm 0 0 1 0 1 0 Rn Rd
+ * A shift to the right keeps the sign: i64 is a signed type, the x86-64
+ * backend uses SAR and the self-hosting compiler i64.shr.  This used to
+ * be LSRV (0x1AC02400), so (0 - 12) >> 1 was 9223372036854775802 in
+ * aarch64 code of the bootstrap and -6 everywhere else.
  */
 static int
-emit_lsr_reg(textbuf_t *tb, int rd, int rn, int rm, int sf)
+emit_asr_reg(textbuf_t *tb, int rd, int rn, int rm, int sf)
 {
-    uint32_t insn = ((uint32_t)sf << 31) | (0x1AC02400U) |
+    uint32_t insn = ((uint32_t)sf << 31) | (0x1AC02800U) |
                     ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31);
     return emit32(tb, insn);
 }
@@ -1617,7 +1621,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     case IR_OPCODE_SHR:
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 16);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 17);
-        { int __rc = emit_lsr_reg(&ctx->tb, dst, src0, src1, 1); if (rspill) spill_store(dst, rspill); return __rc; }
+        { int __rc = emit_asr_reg(&ctx->tb, dst, src0, src1, 1); if (rspill) spill_store(dst, rspill); return __rc; }
 
     case IR_OPCODE_NEG:
         if (is_float_op(inst)) {
