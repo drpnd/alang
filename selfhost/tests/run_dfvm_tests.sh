@@ -111,7 +111,7 @@ native_check() {
         return 1
     fi
     local clean_expected
-    clean_expected=$(echo "$expected" | tr -d ' \n')
+    clean_expected=$(printf '%s\n' "$expected" | tr -d ' \n')
     local got
     got=$("$exe" 2>/dev/null | clean_text)
     if [ "$got" != "$clean_expected" ]; then
@@ -204,7 +204,7 @@ dfvm_test() {
     local al_file="$TMPDIR/${name}.al"
     local dfvm_file="$TMPDIR/${name}.dfvm"
 
-    echo "$src" > "$al_file"
+    printf '%s\n' "$src" > "$al_file"
 
     # Compile to DFVM bytecode
     if ! $COMPILER "$al_file" "$dfvm_file" --dfvm > "$TMPDIR/${name}_compile.log" 2>&1; then
@@ -258,10 +258,10 @@ run_and_check() {
 
     # Check output (strip DFVM RUN / DFVM DONE markers)
     local clean_output
-    clean_output=$(echo "$output" | tr -d "\000" | sed "s/DFVM RUN//g; s/DFVM DONE//g" | tr -d " \n" | head -c 1000)
+    clean_output=$(printf '%s\n' "$output" | tr -d "\000" | sed "s/DFVM RUN//g; s/DFVM DONE//g" | tr -d " \n" | head -c 1000)
 
     local clean_expected
-    clean_expected=$(echo "$expected" | tr -d ' \n')
+    clean_expected=$(printf '%s\n' "$expected" | tr -d ' \n')
 
     if [ "$clean_output" != "$clean_expected" ]; then
         echo "FAIL: $name - expected '$clean_expected', got '$clean_output'"
@@ -379,9 +379,9 @@ object_run_check() {
     fi
     local got
     got=$("$exe" "$@" 2>/dev/null; echo "[$?]")
-    got=$(echo "$got" | clean_text)
+    got=$(printf '%s\n' "$got" | clean_text)
     local want
-    want=$(echo "$expected[$status]" | tr -d ' \n')
+    want=$(printf '%s\n' "$expected[$status]" | tr -d ' \n')
     if [ "$got" != "$want" ]; then
         echo "FAIL: $name - expected '$want' (output and [exit status]), got '$got'"
         FAIL=$((FAIL + 1))
@@ -390,7 +390,7 @@ object_run_check() {
     # A program of one file also runs from memory, with the same arguments.
     if [ ${#objs[@]} -eq 1 ] && [ "${DFVM_RUN:-1}" != "0" ]; then
         got=$("$DFVM_AS" "$first" --run "$@" 2>/dev/null; echo "[$?]")
-        got=$(echo "$got" | clean_text)
+        got=$(printf '%s\n' "$got" | clean_text)
         if [ "$got" != "$want" ]; then
             echo "FAIL: $name - run from memory (--run): expected '$want' (output and [exit status]), got '$got'"
             FAIL=$((FAIL + 1))
@@ -407,7 +407,7 @@ object_run_check() {
             return 1
         fi
         got=$("$exe.x" "$@" 2>/dev/null; echo "[$?]")
-        got=$(echo "$got" | clean_text)
+        got=$(printf '%s\n' "$got" | clean_text)
         if [ "$got" != "$want" ]; then
             echo "FAIL: $name - as an executable file (--exec): expected '$want' (output and [exit status]), got '$got'"
             FAIL=$((FAIL + 1))
@@ -432,7 +432,7 @@ dfvm_native_test() {
 
     local al_file="$TMPDIR/${name}.al"
     local dfvm_file="$TMPDIR/${name}.dfvm"
-    echo "$src" > "$al_file"
+    printf '%s\n' "$src" > "$al_file"
     if ! $COMPILER "$al_file" "$dfvm_file" --dfvm > "$TMPDIR/${name}_compile.log" 2>&1; then
         echo "FAIL: $name - DFVM compilation failed"
         cat "$TMPDIR/${name}_compile.log"
@@ -470,7 +470,7 @@ dfvm_host_test() {
 
     local al_file="$TMPDIR/${name}.al"
     local dfvm_file="$TMPDIR/${name}.dfvm"
-    echo "$src" > "$al_file"
+    printf '%s\n' "$src" > "$al_file"
     if ! $COMPILER "$al_file" "$dfvm_file" --dfvm > "$TMPDIR/${name}_compile.log" 2>&1; then
         echo "FAIL: $name - DFVM compilation failed"
         cat "$TMPDIR/${name}_compile.log"
@@ -497,7 +497,7 @@ dfvm_target_test() {
     local al_file="$TMPDIR/${name}.al"
     local dfvm_file="$TMPDIR/${name}.dfvm"
     local asm_file="$TMPDIR/${name}.dfasm"
-    echo "$src" > "$al_file"
+    printf '%s\n' "$src" > "$al_file"
     if ! $COMPILER "$al_file" "$dfvm_file" --dfvm $HOST_TARGET > "$TMPDIR/${name}_compile.log" 2>&1 \
         || ! $COMPILER "$al_file" "$asm_file" --emit-dfvm-asm $HOST_TARGET > "$TMPDIR/${name}_compile.log" 2>&1; then
         echo "FAIL: $name - DFVM compilation failed"
@@ -526,7 +526,7 @@ dfvm_compile_error_test() {
 
     local al_file="$TMPDIR/${name}.al"
     local out_file="$TMPDIR/${name}.dfasm"
-    echo "$src" > "$al_file"
+    printf '%s\n' "$src" > "$al_file"
     rm -f "$out_file"
     $COMPILER "$al_file" "$out_file" --emit-dfvm-asm > "$TMPDIR/${name}_compile.log" 2>&1
     local rc=$?
@@ -558,7 +558,7 @@ dfvm_test_known_fail() {
     local al_file="$TMPDIR/${name}.al"
     local dfvm_file="$TMPDIR/${name}.dfvm"
 
-    echo "$src" > "$al_file"
+    printf '%s\n' "$src" > "$al_file"
 
     if ! $COMPILER "$al_file" "$dfvm_file" --dfvm > "$TMPDIR/${name}_compile.log" 2>&1; then
         echo "KNOWN-FAIL: $name (compilation failed - expected)"
@@ -570,10 +570,10 @@ dfvm_test_known_fail() {
     output=$({ $COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true; } | tr -d "\000")
 
     local clean_output
-    clean_output=$(echo "$output" | tr -d "\000" | sed "s/DFVM RUN//g; s/DFVM DONE//g" | tr -d " \n" | head -c 1000)
+    clean_output=$(printf '%s\n' "$output" | tr -d "\000" | sed "s/DFVM RUN//g; s/DFVM DONE//g" | tr -d " \n" | head -c 1000)
 
     local clean_expected
-    clean_expected=$(echo "$expected" | tr -d " \n")
+    clean_expected=$(printf '%s\n' "$expected" | tr -d " \n")
 
     if [ "$clean_output" = "$clean_expected" ]; then
         echo "UNEXPECTED-PASS: $name - test passed but was expected to fail!"
@@ -2844,9 +2844,9 @@ dfvm_run_test() {
     printf '%s\n' "$text" > "$TMPDIR/${name}.dfasm"
     local got
     got=$("$DFVM_AS" "$TMPDIR/${name}.dfasm" --run "$@" 2>/dev/null; echo "[$?]")
-    got=$(echo "$got" | clean_text)
+    got=$(printf '%s\n' "$got" | clean_text)
     local want
-    want=$(echo "$expected[$status]" | tr -d ' \n')
+    want=$(printf '%s\n' "$expected[$status]" | tr -d ' \n')
     if [ "$got" = "$want" ]; then
         echo "PASS: $name"
         PASS=$((PASS + 1))

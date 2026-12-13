@@ -91,7 +91,7 @@ compile_and_check() {
     local al_file="$TMPDIR/${name}.al"
     local asm_file="$TMPDIR/${name}.dfasm"
 
-    echo "$src" > "$al_file"
+    printf '%s\n' "$src" > "$al_file"
 
     if ! compile_asm "$al_file" "$asm_file" "$TMPDIR/${name}.log"; then
         # counted as failed; the suite goes on (the script runs with set -e)
@@ -122,7 +122,7 @@ compile_only() {
     local asm_file="$TMPDIR/${name}.dfasm"
     local o_file="$TMPDIR/${name}.o"
 
-    echo "$src" > "$al_file"
+    printf '%s\n' "$src" > "$al_file"
 
     if ! compile_asm "$al_file" "$asm_file" "$TMPDIR/${name}.log"; then
         report_build_failure "$name" 1
@@ -342,7 +342,7 @@ compile_and_run() {
     local exe_file="$TMPDIR/${name}"
     local rc=0
 
-    echo "$src" > "$al_file"
+    printf '%s\n' "$src" > "$al_file"
 
     build_exe "$al_file" "$exe_file" "$TMPDIR/${name}.log" || rc=$?
     if [ $rc -ne 0 ]; then
@@ -356,9 +356,9 @@ compile_and_run() {
     local output
     output=$("$exe_file" < /dev/null 2>/dev/null || true)
     local clean_output
-    clean_output=$(echo "$output" | tr -d ' \n' | head -c 1000)
+    clean_output=$(printf '%s\n' "$output" | tr -d ' \n' | head -c 1000)
     local clean_expected
-    clean_expected=$(echo "$expected" | tr -d ' \n')
+    clean_expected=$(printf '%s\n' "$expected" | tr -d ' \n')
     # A fourth argument "exact" compares spaces and line breaks too.
     if [ "${4:-}" = "exact" ]; then
         clean_output="$output"
@@ -386,7 +386,7 @@ compile_fails() {
     local al_file="$TMPDIR/${name}.al"
     local o_file="$TMPDIR/${name}.dfasm"
 
-    echo "$src" > "$al_file"
+    printf '%s\n' "$src" > "$al_file"
 
     if $COMPILER "$al_file" "$o_file" $TARGET_FLAGS > "$TMPDIR/${name}.log" 2>&1; then
         echo "FAIL: $name - the compiler returned 0"
@@ -416,7 +416,7 @@ compile_warns() {
     local al_file="$TMPDIR/${name}.al"
     local o_file="$TMPDIR/${name}.dfasm"
 
-    echo "$src" > "$al_file"
+    printf '%s\n' "$src" > "$al_file"
 
     local printed=no
     if ! $COMPILER "$al_file" "$o_file" $TARGET_FLAGS > "$TMPDIR/${name}.log" 2>&1; then
@@ -750,7 +750,7 @@ compile_and_run "closure_address_nonzero"     'fn main() (r: i32) { let f = |x| 
 
 echo "--- Graph Pipeline Closures ---"
 # Graph closure tests require input files
-echo -n -e "\x01\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00" > "$TMPDIR/graph_cl_input.bin"
+printf '\001\000\000\000\000\000\000\000\002\000\000\000\000\000\000\000\003\000\000\000\000\000\000\000' > "$TMPDIR/graph_cl_input.bin"
 
 compile_and_run "graph_closure_identity" \
     'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x) |> sink("stdout") }' \
@@ -771,7 +771,7 @@ compile_and_run "graph_closure_filter" \
 # A file sink replaces the file.  It was opened with the Linux flag value
 # on every system, which has no O_TRUNC on macOS: a longer old file kept
 # its tail.  The input is 24 bytes, the old output file 40.
-echo -n "0123456789012345678901234567890123456789" > "$TMPDIR/graph_sink_out.bin"
+printf '%s' "0123456789012345678901234567890123456789" > "$TMPDIR/graph_sink_out.bin"
 compile_and_run "graph_file_sink_runs" \
     'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> sink("file:'"$TMPDIR"'/graph_sink_out.bin") }' \
     ""
