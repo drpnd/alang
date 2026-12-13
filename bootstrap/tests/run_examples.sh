@@ -159,3 +159,6 @@ run_test "test_global_init.al" 42
 run_test "test_float_convert.al" 42
 run_test "test_inline_const.al" 42
 run_test "test_bf16_load_loop.al" 42
+# A test of the bootstrap alone (the self-hosting compiler has no
+# __store_bf16, and every file in examples/ is built with it too).
+run_test "../bootstrap/tests/test_bf16_store.al" 42

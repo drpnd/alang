@@ -3195,40 +3195,47 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     case IR_OPCODE_STORE_BF16: {
         /* Truncate f64 to bf16 and store 4 bytes.
          * Load addr first, then value.
-         * MOVQ XMM0, val; CVTSD2SS XMM0, XMM0; MOVD EAX, XMM0;
-         * SHR EAX, 16; SHL EAX, 16;
-         * MOV [addr], EAX */
+         * MOVQ XMM0, val; CVTSD2SS XMM0, XMM0; MOVD R11D, XMM0;
+         * SHR R11D, 16; SHL R11D, 16;
+         * MOV [addr], R11D
+         * The scratch register is R11.  It used to be EAX, which is the
+         * register of the first value of a function (SSA %0): that value
+         * was lost, and when it was the address itself the store went to
+         * the address made of the bf16 bits. */
         int addr_reg = operand_reg_scratch(&inst->operands[0], REG_R10);
         int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         emit_movq_r2xmm(&ctx->tb, REG_XMM0, val_reg);
         emit_cvtsd2ss(&ctx->tb, REG_XMM0, REG_XMM0);
-        /* MOVD EAX, XMM0 */
+        /* MOVD R11D, XMM0: 66 REX.B 0F 7E /r */
         tb_byte(&ctx->tb, 0x66);
+        tb_byte(&ctx->tb, REX_B | REX);
         tb_byte(&ctx->tb, 0x0F);
         tb_byte(&ctx->tb, 0x7E);
-        tb_byte(&ctx->tb, _modrm(0, 3, 0));
-        /* SHR EAX, 16 */
+        tb_byte(&ctx->tb, _modrm(0, 3, 3));
+        /* SHR R11D, 16 */
+        tb_byte(&ctx->tb, REX_B | REX);
         tb_byte(&ctx->tb, 0xC1);
-        tb_byte(&ctx->tb, 0xE8);
+        tb_byte(&ctx->tb, 0xEB);
         tb_byte(&ctx->tb, 0x10);
-        /* SHL EAX, 16 */
+        /* SHL R11D, 16 */
+        tb_byte(&ctx->tb, REX_B | REX);
         tb_byte(&ctx->tb, 0xC1);
-        tb_byte(&ctx->tb, 0xE0);
+        tb_byte(&ctx->tb, 0xE3);
         tb_byte(&ctx->tb, 0x10);
-        /* MOV [addr], EAX: 0x89 /r with mod=00 */
+        /* MOV [addr], R11D: REX.R 0x89 /r with mod=00 */
         {
-            int rex2 = 0;
+            int rex2 = REX_R;
             if (REG_REX(addr_reg)) rex2 |= REX_B;
-            if (rex2) tb_byte(&ctx->tb, rex2 | REX);
+            tb_byte(&ctx->tb, rex2 | REX);
             tb_byte(&ctx->tb, 0x89);
             if (REG_CODE(addr_reg) == 4) {
-                tb_byte(&ctx->tb, _modrm(0, 0, 4));
+                tb_byte(&ctx->tb, _modrm(3, 0, 4));
                 tb_byte(&ctx->tb, _sib(4, 4, 0));
             } else if (REG_CODE(addr_reg) == 5) {
-                tb_byte(&ctx->tb, _modrm(0, 1, 5));
+                tb_byte(&ctx->tb, _modrm(3, 1, 5));
                 tb_byte(&ctx->tb, 0);
             } else {
-                tb_byte(&ctx->tb, _modrm(0, 0, REG_CODE(addr_reg)));
+                tb_byte(&ctx->tb, _modrm(3, 0, REG_CODE(addr_reg)));
             }
         }
         return 0;
