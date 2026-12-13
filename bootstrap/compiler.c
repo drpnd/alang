@@ -4746,6 +4746,192 @@ _coroutine(dfir_compiler_t *c, coroutine_t *cr)
 }
 
 /*
+ * A constant: the value of the initial expression of a global.
+ * kind 0 is a whole number, 1 a float (v holds the bits of the double),
+ * 2 a bool.
+ */
+typedef struct {
+    int64_t v;
+    int kind;
+} gconst_t;
+
+static double
+_gconst_double(gconst_t a)
+{
+    union { double d; int64_t i; } u;
+    if (a.kind != 1) return (double)a.v;
+    u.i = a.v;
+    return u.d;
+}
+
+static gconst_t
+_gconst_float(double d)
+{
+    union { double d; int64_t i; } u;
+    gconst_t r;
+    u.d = d;
+    r.v = u.i;
+    r.kind = 1;
+    return r;
+}
+
+/*
+ * _global_const -- evaluate the initial expression of a global.
+ *
+ * A global gets its initial value before the program starts, so the
+ * expression must be a constant: a number, true, false, a character, a
+ * global declared earlier (its initial value), the operators - and !, and
+ * the two-operand operators, with a whole number converted to a float where
+ * the program would convert it.  Returns 0 and sets *why when the
+ * expression is anything else.
+ */
+static int
+_global_const(dfir_compiler_t *c, expr_t *e, gconst_t *out, const char **why)
+{
+    gconst_t a, b;
+    out->v = 0;
+    out->kind = 0;
+    if (!e) return 0;
+
+    if (e->type == EXPR_LITERAL) {
+        literal_t *lit = e->u.lit;
+        if (!lit) return 0;
+        switch (lit->type) {
+        case LIT_DECINT:
+        case LIT_HEXINT:
+        case LIT_BININT:
+            if (lit->u.n) {
+                if (lit->type == LIT_HEXINT)
+                    out->v = strtoll(lit->u.n, NULL, 16);
+                else if (lit->type == LIT_BININT)
+                    out->v = strtoll(lit->u.n, NULL, 2);
+                else
+                    out->v = strtoll(lit->u.n, NULL, 10);
+            }
+            return 1;
+        case LIT_BOOL:
+            out->v = (lit->u.b == BOOL_TRUE) ? 1 : 0;
+            out->kind = 2;
+            return 1;
+        case LIT_CHAR:
+            if (lit->u.n) out->v = atoi(lit->u.n);
+            return 1;
+        case LIT_FLOAT:
+        case LIT_F32: {
+            double fval = 0.0;
+            if (lit->u.n) {
+                if (lit->type == LIT_F32)
+                    fval = (double)strtof(lit->u.n, NULL);
+                else
+                    fval = strtod(lit->u.n, NULL);
+            }
+            *out = _gconst_float(fval);
+            return 1;
+        }
+        default:
+            return 0;
+        }
+    }
+
+    if (e->type == EXPR_ID) {
+        ir_global_t *g = ir_object_find_global(c->ir, e->u.id);
+        if (!g) return 0;
+        out->v = g->init_val;
+        if (g->type == IR_REG_F32 || g->type == IR_REG_F64) out->kind = 1;
+        else if (g->type == IR_REG_BOOL) out->kind = 2;
+        return 1;
+    }
+
+    if (e->type == EXPR_LIST) {
+        /* ( e ) */
+        if (!e->u.list || !e->u.list->head || e->u.list->head->next) return 0;
+        return _global_const(c, e->u.list->head, out, why);
+    }
+
+    if (e->type != EXPR_OP || !e->u.op) return 0;
+    op_t *op = e->u.op;
+
+    if (op->fix == FIX_PREFIX) {
+        if (!_global_const(c, op->e0, &a, why)) return 0;
+        if (op->type == OP_SUB) {
+            if (a.kind == 1) *out = _gconst_float(-_gconst_double(a));
+            else out->v = (int64_t)(0 - (uint64_t)a.v);
+            return 1;
+        }
+        if (op->type == OP_NOT && a.kind != 1) {
+            /* The logical not of a bool, the bitwise not of an integer. */
+            if (a.kind == 2) { out->v = a.v ? 0 : 1; out->kind = 2; }
+            else out->v = ~a.v;
+            return 1;
+        }
+        return 0;
+    }
+    if (op->fix != FIX_INFIX) return 0;
+    if (!_global_const(c, op->e0, &a, why)) return 0;
+    if (!_global_const(c, op->e1, &b, why)) return 0;
+
+    if (a.kind == 1 || b.kind == 1) {
+        /* Floats: the four operations and the comparisons. */
+        double x = _gconst_double(a), y = _gconst_double(b);
+        switch (op->type) {
+        case OP_ADD: *out = _gconst_float(x + y); return 1;
+        case OP_SUB: *out = _gconst_float(x - y); return 1;
+        case OP_MUL: *out = _gconst_float(x * y); return 1;
+        case OP_DIV: *out = _gconst_float(x / y); return 1;
+        case OP_CMP_EQ:  out->v = (x == y); break;
+        case OP_CMP_NEQ: out->v = (x != y); break;
+        case OP_CMP_GT:  out->v = (x > y);  break;
+        case OP_CMP_LT:  out->v = (x < y);  break;
+        case OP_CMP_GEQ: out->v = (x >= y); break;
+        case OP_CMP_LEQ: out->v = (x <= y); break;
+        default: return 0;
+        }
+        out->kind = 2;
+        return 1;
+    }
+
+    uint64_t ua = (uint64_t)a.v, ub = (uint64_t)b.v;
+    switch (op->type) {
+    case OP_ADD: out->v = (int64_t)(ua + ub); return 1;
+    case OP_SUB: out->v = (int64_t)(ua - ub); return 1;
+    case OP_MUL: out->v = (int64_t)(ua * ub); return 1;
+    case OP_DIV:
+    case OP_MOD:
+        if (b.v == 0) {
+            *why = "the initial value of a global divides by zero";
+            return 0;
+        }
+        if (b.v == -1) {
+            /* Not with the processor: the smallest number / -1 traps. */
+            out->v = (op->type == OP_DIV) ? (int64_t)(0 - ua) : 0;
+        } else {
+            out->v = (op->type == OP_DIV) ? a.v / b.v : a.v % b.v;
+        }
+        return 1;
+    case OP_AND: out->v = a.v & b.v; return 1;
+    case OP_OR:  out->v = a.v | b.v; return 1;
+    case OP_XOR: out->v = a.v ^ b.v; return 1;
+    case OP_LSHIFT: out->v = (int64_t)(ua << (ub & 63)); return 1;
+    case OP_RSHIFT:
+        /* Keeps the sign, as the program's >> does. */
+        if (a.v < 0) out->v = (int64_t)~((~ua) >> (ub & 63));
+        else out->v = (int64_t)(ua >> (ub & 63));
+        return 1;
+    case OP_LAND: out->v = a.v & b.v; break;
+    case OP_LOR:  out->v = a.v | b.v; break;
+    case OP_CMP_EQ:  out->v = (a.v == b.v); break;
+    case OP_CMP_NEQ: out->v = (a.v != b.v); break;
+    case OP_CMP_GT:  out->v = (a.v > b.v);  break;
+    case OP_CMP_LT:  out->v = (a.v < b.v);  break;
+    case OP_CMP_GEQ: out->v = (a.v >= b.v); break;
+    case OP_CMP_LEQ: out->v = (a.v <= b.v); break;
+    default: return 0;
+    }
+    out->kind = 2;
+    return 1;
+}
+
+/*
  * _global -- register a global variable
  */
 static void
@@ -4756,51 +4942,34 @@ _global(dfir_compiler_t *c, decl_t *glb)
     ir_reg_type_t rtype = _type2reg(glb->type);
     int64_t init_val = 0;
 
-    /* Try to extract initial value from literal expression */
     if (glb->init) {
-        if (glb->init->type == EXPR_LITERAL) {
-            literal_t *lit = glb->init->u.lit;
-            if (lit) {
-                switch (lit->type) {
-                case LIT_DECINT:
-                case LIT_HEXINT:
-                case LIT_BININT:
-                    if (lit->u.n) {
-                        if (lit->type == LIT_HEXINT)
-                            init_val = strtoll(lit->u.n, NULL, 16);
-                        else if (lit->type == LIT_BININT)
-                            init_val = strtoll(lit->u.n, NULL, 2);
-                        else
-                            init_val = strtoll(lit->u.n, NULL, 10);
-                    }
-                    break;
-                case LIT_BOOL:
-                    init_val = (lit->u.b == BOOL_TRUE) ? 1 : 0;
-                    break;
-                case LIT_CHAR:
-                    if (lit->u.n) init_val = atoi(lit->u.n);
-                    break;
-                case LIT_FLOAT:
-                case LIT_F32: {
-                    /* Store the f64 bit pattern as init_val */
-                    double fval = 0.0;
-                    if (lit->u.n) {
-                        if (lit->type == LIT_F32)
-                            fval = (double)strtof(lit->u.n, NULL);
-                        else
-                            fval = strtod(lit->u.n, NULL);
-                    }
-                    /* Reinterpret f64 bits as int64 */
-                    union { double d; int64_t i; } u;
-                    u.d = fval;
-                    init_val = u.i;
-                    break;
-                }
-                default:
-                    break;
-                }
-            }
+        gconst_t k;
+        const char *why = NULL;
+        if (!_global_const(c, glb->init, &k, &why)) {
+            /* The value used to be dropped without a word: the global
+             * started as 0. */
+            fprintf(stderr, "error: %s: %s\n", why ? why :
+                    "the initial value of a global must be a constant",
+                    glb->id);
+            c->error = 1;
+            k.v = 0;
+            k.kind = 0;
         }
+        int dst_is_float = (rtype == IR_REG_F32 || rtype == IR_REG_F64);
+        if (!glb->type && k.kind == 1) {
+            /* No type given: a float value makes a float global. */
+            rtype = IR_REG_F64;
+            dst_is_float = 1;
+        }
+        /* As a typed let converts: a whole number to a float and back. */
+        if (dst_is_float && k.kind != 1) {
+            k = _gconst_float((double)k.v);
+        } else if (!dst_is_float && k.kind == 1) {
+            double d = _gconst_double(k);
+            k.v = (d != d) ? 0 : (d >= 9223372036854775807.0) ? INT64_MAX
+                : (d <= -9223372036854775808.0) ? INT64_MIN : (int64_t)d;
+        }
+        init_val = k.v;
     }
 
     ir_object_add_global(c->ir, glb->id, rtype, init_val);

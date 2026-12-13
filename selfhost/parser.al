@@ -168,6 +168,10 @@ let g_glob_name: i64 = 0
 let g_glob_off: i64 = 0
 let g_glob_val: i64 = 0
 let g_glob_count: i64 = 0
+// const_eval: 0 while the expression is a constant, else why it is not
+let g_const_bad: i64 = 0
+// const_eval: globals with an index below this one may be used
+let g_const_limit: i64 = 0
 let g_graph_transforms: i64 = 0
 let g_graph_count: i64 = 0
 let g_graph_types: i64 = 0
@@ -1983,12 +1987,127 @@ fn parse_fn() (r: i64)
     mut g_is_coro = was_coro
     mut r = fnode
 }
+// The initial value of a global is set before the program starts, so it
+// must be a constant: a whole number, true or false, a global declared
+// earlier (its initial value), - and !, and the two-operand operators.
+// const_eval gives the value of such an expression.  It sets g_const_bad
+// to 1 when the expression is anything else, to 2 when it divides by zero,
+// and to 3 for a float other than 0 (the compiler does not work out the
+// bits of a float; the program does, where the literal is used).
+fn const_binop(op: i64, a: i64, b: i64) (r: i64)
+{
+    let v: i64 = 0
+    let known: i64 = 0
+    if op == 43 { mut v = a + b  mut known = 1 }
+    if op == 45 { mut v = a - b  mut known = 1 }
+    if op == 42 { mut v = a * b  mut known = 1 }
+    if op == 47 {
+        mut known = 1
+        if b == 0 { mut g_const_bad = 2 } else {
+            // Not with the processor: the smallest number / -1 traps.
+            if b == 0 - 1 { mut v = 0 - a } else { mut v = a / b }
+        }
+    }
+    if op == 37 {
+        mut known = 1
+        if b == 0 { mut g_const_bad = 2 } else {
+            if b == 0 - 1 { mut v = 0 } else { mut v = a % b }
+        }
+    }
+    if op == 38 { mut v = a & b  mut known = 1 }
+    if op == 124 { mut v = a | b  mut known = 1 }
+    if op == 94 { mut v = a ^ b  mut known = 1 }
+    if op == 15420 { mut v = a << (b & 63)  mut known = 1 }
+    if op == 15854 { mut v = a >> (b & 63)  mut known = 1 }
+    if op == 15677 { mut known = 1  if a == b { mut v = 1 } }
+    if op == 8645 { mut known = 1  if a != b { mut v = 1 } }
+    if op == 60 { mut known = 1  if a < b { mut v = 1 } }
+    if op == 62 { mut known = 1  if a > b { mut v = 1 } }
+    if op == 15485 { mut known = 1  if a <= b { mut v = 1 } }
+    if op == 15997 { mut known = 1  if a >= b { mut v = 1 } }
+    // && and || work on the bits, as in a function
+    if op == 9798 { mut v = a & b  mut known = 1 }
+    if op == 31870 { mut v = a | b  mut known = 1 }
+    if known == 0 { mut g_const_bad = 1 }
+    mut r = v
+}
+
+fn const_eval(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let v: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let g: i64 = 0
+    let res: i64 = 0
+    let known: i64 = 0
+    mut k = __mem_load(g_ast_kind + nd * 8)
+    mut v = __mem_load(g_ast_val + nd * 8)
+    if nd <= 0 { mut k = 0 }
+    if k == 1 { mut res = v  mut known = 1 }
+    if k == 26 {
+        mut known = 1
+        if v != 0 { mut g_const_bad = 3 }
+        if __mem_load(g_ast_a + nd * 8) != 0 { mut g_const_bad = 3 }
+    }
+    if k == 3 {
+        mut g = glob_lookup(v)
+        if g >= 0 {
+            if g < g_const_limit {
+                mut res = __mem_load(g_glob_val + g * 8)
+                mut known = 1
+            }
+        }
+    }
+    if k == 6 {
+        mut a = const_eval(__mem_load(g_ast_a + nd * 8))
+        if __mem_load(g_ast_kind + __mem_load(g_ast_a + nd * 8) * 8) == 26 { mut g_const_bad = 3 }
+        if v == 45 { mut res = 0 - a  mut known = 1 }
+        if v == 126 { mut res = a ^ (0 - 1)  mut known = 1 }
+        if v == 33 { mut known = 1  if a == 0 { mut res = 1 } }
+    }
+    if k == 5 {
+        mut a = const_eval(__mem_load(g_ast_a + nd * 8))
+        mut b = const_eval(__mem_load(g_ast_b + nd * 8))
+        mut res = const_binop(v, a, b)
+        mut known = 1
+    }
+    if known == 0 {
+        if g_const_bad == 0 { mut g_const_bad = 1 }
+    }
+    mut r = res
+}
+
+// The initial value of the global gidx, named gname: the expression at the
+// current token.  A value that is not a constant used to be dropped without
+// a word (`-5` started as 0, `2 + 3` as 2); now it is an error.
+fn glob_init_value(gidx: i64, gname: i64) (r: i64)
+{
+    let nd: i64 = 0
+    let v: i64 = 0
+    if cur_type() != 0 {
+        mut nd = parse_expr()
+        if gname != 0 {
+            mut g_const_bad = 0
+            mut g_const_limit = gidx
+            mut v = const_eval(nd)
+            if g_const_bad == 0 { __mem_store(g_glob_val + gidx * 8, v) }
+            if g_const_bad == 1 { mut r = compile_error("the initial value of a global must be a constant", gname) }
+            if g_const_bad == 2 { mut r = compile_error("the initial value of a global divides by zero", gname) }
+            if g_const_bad == 3 { mut r = compile_error("the initial value of a float global must be 0 (assign it in a function)", gname) }
+        }
+    }
+    mut r = 0
+}
+
 fn parse_glob_decl() (r: i64)
 {
     let gidx: i64 = 0
+    let gname: i64 = 0
     mut r = advance()
     if cur_type() == 1 {
-        mut gidx = glob_add(cur_val())
+        mut gname = cur_val()
+        mut gidx = glob_add(gname)
         mut r = advance()
     }
     if is_op(58) == 1 {
@@ -1997,12 +2116,7 @@ fn parse_glob_decl() (r: i64)
     }
     if is_op(61) == 1 {
         mut r = advance()
-        if cur_type() == 2 {
-            __mem_store(g_glob_val + gidx * 8, cur_val())
-            mut r = advance()
-        } else {
-            if cur_type() != 0 { mut r = parse_expr() }
-        }
+        mut r = glob_init_value(gidx, gname)
     }
     mut r = 0
 }

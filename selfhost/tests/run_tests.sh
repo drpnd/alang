@@ -1103,6 +1103,62 @@ compile_and_run "closure_uses_global_and_parameters" \
 fn main() (r: i64) { let n: i64 = 10 let f = |x, n| x + n + g_step println(__call_fn(f, 5, 30)) println(n) mut r = 0 }' \
     "4210"
 
+# The initial value of a global is a constant expression.  It used to be
+# kept only when it was one number token: `-5` started as 0, `2 + 3` as 2.
+compile_and_run "global_initial_values" \
+    'let g_neg: i64 = -5
+let g_sum: i64 = 2 + 3
+let g_hex: i64 = 0x10 % 7 + 100 / 3
+let g_bits: i64 = (6 << 2) | 1
+let g_shr: i64 = -(3 * 4) >> 1
+let g_not: i64 = !5
+let g_yes: bool = !(3 > 4)
+let g_cmp: i64 = (7 > 3) + (2 == 2) * 4 + (1 != 1) + (3 <= 3) + (3 >= 4) + (5 ^ 1)
+let g_div: i64 = -7 / 2 + -7 % 3
+let g_min: i64 = -9223372036854775807 - 1
+fn main() (r: i64) { println(g_neg) println(g_sum) println(g_hex) println(g_bits) println(g_shr) println(g_not) println(g_yes) println(g_cmp) println(g_div) println(g_min) mut r = 0 }' \
+    "-553525-6-6110-4-9223372036854775808"
+
+compile_and_run "global_initial_value_from_earlier_globals" \
+    'let g_page: i64 = 4096
+let g_pages: i64 = 3
+let g_size: i64 = g_page * g_pages + 8
+let g_mask: i64 = !(g_page - 1)
+fn main() (r: i64) { println(g_size) println(g_mask) mut g_page = 1 println(g_size) mut r = 0 }' \
+    "12296-409612296"
+
+compile_fails "error_global_initial_value_not_constant" \
+    'fn seven() (r: i64) { mut r = 7 }
+let g_x: i64 = seven()
+fn main() (r: i64) { println(g_x) mut r = 0 }' \
+    "the initial value of a global must be a constant: g_x"
+
+compile_fails "error_global_initial_value_is_a_string" \
+    'let g_s: i64 = "abc"
+fn main() (r: i64) { println(g_s) mut r = 0 }' \
+    "the initial value of a global must be a constant: g_s"
+
+compile_fails "error_global_initial_value_uses_itself" \
+    'let g_x: i64 = g_x + 1
+fn main() (r: i64) { println(g_x) mut r = 0 }' \
+    "the initial value of a global must be a constant: g_x"
+
+compile_fails "error_global_initial_value_uses_a_later_global" \
+    'let g_a: i64 = g_b + 1
+let g_b: i64 = 2
+fn main() (r: i64) { println(g_a) mut r = 0 }' \
+    "the initial value of a global must be a constant: g_a"
+
+compile_fails "error_global_initial_value_divides_by_zero" \
+    'let g_x: i64 = 5 / (3 - 3)
+fn main() (r: i64) { println(g_x) mut r = 0 }' \
+    "the initial value of a global divides by zero: g_x"
+
+compile_fails "error_global_initial_value_float_not_zero" \
+    'let g_f: f64 = 2.5
+fn main() (r: i64) { mut r = 0 }' \
+    "the initial value of a float global must be 0 (assign it in a function): g_f"
+
 # A name that starts like a builtin but is not one this compiler has used
 # to compile into nothing, and the program crashed when it ran.
 compile_fails "error_unknown_builtin" \

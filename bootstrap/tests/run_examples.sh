@@ -155,3 +155,4 @@ run_test "test_early_return.al" 3
 run_test "test_early_return2.al" 12
 run_test "test_store8_fresh_page.al" 90
 run_test "test_unary_not.al" 63
+run_test "test_global_init.al" 42
