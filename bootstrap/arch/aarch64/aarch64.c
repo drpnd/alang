@@ -2907,15 +2907,20 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         } else {
             base_reg = operand_reg(&inst->operands[0]);
         }
-        /* Use X9/W9 as scratch. Load 4 bytes (STORE_BF16 stores bf16 in
-         * upper 16 bits of a 32-bit word). LDR W9, [Xbase] */
-        emit32(&ctx->tb, 0xB9400000U | ((base_reg & 31) << 5) | 9);
-        /* LSR W9, W9, #16 — extract bf16 to lower 16 bits */
-        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (31 << 10) | (9 << 5) | 9);
-        /* LSL W9, W9, #16 — shift left to form f32 bit pattern */
-        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (15 << 10) | (9 << 5) | 9);
-        /* FMOV S8, W9 — move to FP register (now valid f32) */
-        emit32(&ctx->tb, 0x1E270000U | (9 << 5) | 8);
+        /* The register of the result is the scratch register: it is
+         * about to be written anyway.  This used to be X9, which holds a
+         * variable of the program (SSA %9), so a function with enough
+         * variables lost one of them at every __mem_load_bf16.
+         * Load 4 bytes (STORE_BF16 stores bf16 in upper 16 bits of a
+         * 32-bit word). LDR W[dst], [Xbase] */
+        int sc = dst & 31;
+        emit32(&ctx->tb, 0xB9400000U | ((base_reg & 31) << 5) | sc);
+        /* LSR W[dst], W[dst], #16 — extract bf16 to lower 16 bits */
+        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (31 << 10) | (sc << 5) | sc);
+        /* LSL W[dst], W[dst], #16 — shift left to form f32 bit pattern */
+        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (15 << 10) | (sc << 5) | sc);
+        /* FMOV S8, W[dst] — move to FP register (now valid f32) */
+        emit32(&ctx->tb, 0x1E270000U | (sc << 5) | 8);
         /* FCVT D8, S8 — widen f32 to f64 */
         emit32(&ctx->tb, 0x1E22C000U | (8 << 5) | 8);
         /* FMOV X[dst], D8 — move f64 bit pattern to integer register */
