@@ -1213,7 +1213,12 @@ _expr(dfir_compiler_t *c, expr_t *e)
             if ((lhs.type == IR_REG_F32 || lhs.type == IR_REG_F64 ||
                  rhs.type == IR_REG_F32 || rhs.type == IR_REG_F64) &&
                 (op->type == OP_ADD || op->type == OP_SUB ||
-                 op->type == OP_MUL || op->type == OP_DIV)) {
+                 op->type == OP_MUL || op->type == OP_DIV ||
+                 /* The comparisons too: without the conversion a float
+                  * was compared with the bits of the whole number. */
+                 op->type == OP_CMP_EQ || op->type == OP_CMP_NEQ ||
+                 op->type == OP_CMP_GT || op->type == OP_CMP_LT ||
+                 op->type == OP_CMP_GEQ || op->type == OP_CMP_LEQ)) {
                 /* Always promote to f64 */
                 ir_reg_type_t promoted = IR_REG_F64;
                 /* Cast lhs if needed (int -> float) */
