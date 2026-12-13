@@ -15,12 +15,11 @@
 //
 // Strings are addresses of bytes that end with a zero byte.  New strings
 // get their memory from the kernel (__malloc, the builtin alloc) and are
-// never given back, as in the direct code generator.
+// never given back.
 
 // A float is the 64 bits of a double.  The float of a literal, from its
 // whole part ip and the fd digits fv behind the point: 3.25 is (3, 25,
-// 2).  As in the direct code generator it is ip + fv / 10^fd, computed
-// with floats.
+// 2).  It is ip + fv / 10^fd, computed with floats.
 fn rt_make_f64(ip: i64, fv: i64, fd: i64) (r: i64)
 {
     let div: i64 = 0
@@ -39,8 +38,7 @@ fn rt_make_f64(ip: i64, fv: i64, fd: i64) (r: i64)
     mut r = v
 }
 
-// Print the whole part of the float x and a line end, as the direct code
-// generator does.
+// Print the whole part of the float x and a line end.
 fn rt_fprint(x: i64) (r: i64)
 {
     println(__f2i(x))
@@ -150,8 +148,7 @@ fn rt_str_fmt_int(v: i64) (r: i64)
 // Channels.  A channel is a ring of 8-byte values in memory: the
 // capacity, the place of the next value to write (head), the place of
 // the next value to read (tail), the number of values waiting, and from
-// offset 32 one slot for every value the channel can hold.  This is the
-// layout of the direct code generator.
+// offset 32 one slot for every value the channel can hold.
 
 // A new, empty channel that holds up to cap values.
 fn rt_chan_create(cap: i64) (r: i64)
@@ -204,8 +201,7 @@ fn rt_chan_recv(c: i64) (r: i64)
 }
 
 // Coroutines.  A coroutine runs on a stack of its own, in 128 KiB of
-// memory from the kernel, as in the direct code generator.  The first
-// bytes of that memory describe it:
+// memory from the kernel.  The first bytes of that memory describe it:
 //
 //   +0   the stack pointer of the side that is not running: of the
 //        coroutine while it waits, of its resumer while it runs
@@ -290,8 +286,7 @@ fn rt_coro_port(c: i64) (r: i64)
 // The scheduler: a list of up to 64 coroutines, which sched_run resumes
 // in turn until all of them have finished.  +0 the number of coroutines
 // that have not finished, +8 the number of places taken, +16 the place
-// to look at next, and from +24 the places.  This is the layout of the
-// direct code generator.
+// to look at next, and from +24 the places.
 fn rt_sched_create() (r: i64)
 {
     mut r = __malloc(4096)

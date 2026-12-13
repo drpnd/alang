@@ -1,5 +1,12 @@
 #!/bin/bash
-# Test all example programs through the self-hosting compiler (L1)
+# Test all example programs through the self-hosting compiler (L1) and the
+# DFVM assembler: every example is built and started.
+#
+# Environment:
+#   ALANG_COMPILER, DFVM_AS, ALANG_LINK   see common.sh
+#   ALANG_EXAMPLES_SKIP   names of examples to leave out, separated by
+#                         spaces (for example "tcp_echo_graph tcp_pipeline",
+#                         which listen on TCP port 9090 while they run)
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TMPDIR="$(mktemp -d)"
@@ -13,8 +20,7 @@ FAILED_LIST=""
 . "$ROOT/selfhost/tests/common.sh"
 
 # Build L1 if it is missing or out of date (ALANG_COMPILER names another
-# compiler to test).  ALANG_LINK=dfvm builds the examples through the DFVM
-# (see common.sh).
+# compiler to test), and the DFVM assembler.
 if ! use_compiler; then
     echo "FAIL: could not build L1 with the bootstrap compiler"
     exit 1
@@ -34,13 +40,17 @@ echo ""
 for al_file in "$ROOT"/examples/*.al; do
     name=$(basename "$al_file" .al)
     [ "$name" = "simple" ] && continue
+    case " ${ALANG_EXAMPLES_SKIP:-} " in
+        *" $name "*) continue ;;
+    esac
     TOTAL=$((TOTAL + 1))
     
     exe_file="$TMPDIR/${name}"
     
-    # Build the executable with the self-hosted compiler alone (--exec;
-    # synchronous, no timeout — the compiler should finish quickly).
-    # ALANG_LINK=ld goes through a Mach-O object and Apple's ld instead.
+    # Build the executable: the compiler writes DFVM assembly and the
+    # assembler writes the program (synchronous, no timeout: both should
+    # finish quickly).  ALANG_LINK=ld goes through an object file and the
+    # system linker instead.
     build_exe "$al_file" "$exe_file" "$TMPDIR/${name}.log"
     rc=$?
     if [ $rc -ne 0 ]; then

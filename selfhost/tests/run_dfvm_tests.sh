@@ -2,7 +2,7 @@
 # DFVM test suite for alang self-hosting compiler (L1)
 # Compiles .al programs to DFVM bytecode, runs them, and verifies output.
 # Every program also goes through DFVM assembly: the compiler writes the
-# text (--emit-dfvm-asm), the DFVM assembler (selfhost/dfvm_as.al) turns it
+# text (its default output), the DFVM assembler (selfhost/dfvm_as.al) turns it
 # into bytecode, and that bytecode must be the same bytes as the compiler's
 # own --dfvm output.
 #
@@ -32,9 +32,10 @@
 #                             as aarch64 Linux objects and executable files
 #
 # L1 (/tmp/parser_test) is built with the C bootstrap when it is missing or
-# older than parser.al, and the assembler is built by L1 (see common.sh).
-# To run the suite with other programs, set ALANG_COMPILER to a compiler
-# and DFVM_AS to an assembler built for this machine.
+# older than parser.al, and the assembler is built from L1's DFVM assembly
+# by a first assembler that the bootstrap builds (see common.sh).  To run
+# the suite with other programs, set ALANG_COMPILER to a compiler and
+# DFVM_AS to an assembler built for this machine.
 
 set +e  # Don't exit on error - we handle failures ourselves
 
@@ -49,24 +50,16 @@ KNOWN_FAIL=0
 
 . "$ROOT/selfhost/tests/common.sh"
 
-if [ -n "${ALANG_COMPILER:-}" ]; then
-    COMPILER="$ALANG_COMPILER"
-else
-    if ! ensure_l1 /tmp/parser_test; then
-        echo "FAIL: could not build L1 with the bootstrap compiler"
-        exit 1
-    fi
-    COMPILER=/tmp/parser_test
+if ! use_compiler; then
+    echo "FAIL: could not build L1 with the bootstrap compiler"
+    exit 1
 fi
 cd "$ROOT"
 
-if [ -z "${DFVM_AS:-}" ]; then
-    DFVM_AS="$TMPDIR/dfvm-as"
-    if ! build_exe "$ROOT/selfhost/dfvm_as.al" "$DFVM_AS" "$TMPDIR/dfvm-as.log"; then
-        echo "FAIL: could not build the DFVM assembler (selfhost/dfvm_as.al)"
-        cat "$TMPDIR/dfvm-as.log"
-        exit 1
-    fi
+if ! use_dfvm_as "$TMPDIR"; then
+    echo "FAIL: could not build the DFVM assembler (selfhost/dfvm_as.al)"
+    [ -f "$TMPDIR/dfvm-as.log" ] && cat "$TMPDIR/dfvm-as.log"
+    exit 1
 fi
 
 NATIVE_RUN=0
@@ -80,7 +73,7 @@ EXEC_RUN=0
 HOST_TARGET=""
 case "$(uname -s)/$(uname -m)" in
     Linux/x86_64)  HOST_TARGET="--target=linux --x86-64" ;;
-    Linux/aarch64) HOST_TARGET="--target=linux" ;;
+    Linux/aarch64) HOST_TARGET="--target=linux --aarch64" ;;
 esac
 
 # clean_text
@@ -1026,7 +1019,7 @@ dfvm_test "dfvm_logical_and_or_in_conditions" \
     "1001"
 
 # The value of a call or an expression that ends a function with a result
-# is that result, as in the code the compiler generates directly.
+# is that result.
 dfvm_test "dfvm_result_of_last_call" \
     'fn seven() (r: i64) { mut r = 7 }
 fn f() (r: i64) { mut r = 1; seven() }
@@ -2182,7 +2175,7 @@ dfvm_host_test "dfvm_syscall_error_is_negative" \
 # at first, 8 bytes after the send, and no waiting once the socket is set
 # not to block.
 # Not on aarch64 Linux: call 73, which the compiler writes for __poll
-# there as the direct code generator does, is ppoll with other arguments.
+# there, is ppoll with other arguments.
 case "$(uname -s)/$(uname -m)" in
     Darwin/*)      SYS_SOCKETPAIR=135 ;;
     Linux/x86_64)  SYS_SOCKETPAIR=53 ;;

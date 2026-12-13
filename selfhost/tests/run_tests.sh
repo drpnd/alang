@@ -1,22 +1,21 @@
 #!/bin/bash
-# Unit test suite for alang self-hosting compiler (L1)
-# Tests individual compiler features by compiling small .al programs
-# and verifying generated aarch64 instructions via otool.
+# Unit test suite for the alang self-hosting compiler.
+# Tests individual language features with small .al programs: most are
+# built and run, some are only compiled and assembled, and some check the
+# DFVM assembly or the messages that the compiler writes.
 #
 # Usage:
 #   ./selfhost/tests/run_tests.sh
 #
-# L1 (/tmp/parser_test) is built with the C bootstrap when it is missing or
-# older than parser.al; set ALANG_COMPILER to test another compiler.  Test
-# programs are then built by the compiler alone with --exec; set
-# ALANG_LINK=ld to build them as objects linked by Apple's ld instead (see
-# common.sh).
+# The compiler under test is L1 (/tmp/parser_test), which the C bootstrap
+# builds when it is missing or older than parser.al; set ALANG_COMPILER to
+# test another compiler.  The compiler writes DFVM assembly, and the DFVM
+# assembler (DFVM_AS, built when not given) writes the executable from it
+# with no linker.  Set ALANG_LINK=ld to let the assembler write object
+# files that the system linker links instead (see common.sh).
 #
-# ALANG_LINK=dfvm builds the programs that are run through the DFVM
-# instead: DFVM assembly, the DFVM assembler (DFVM_AS, built when not
-# given) and the system linker.  The tests that look at the instructions
-# or the files of the direct code generator are left out then.  This mode
-# also runs on Linux x86-64, with ALANG_COMPILER and DFVM_AS given.
+# The suite also runs on Linux x86-64, with ALANG_COMPILER and DFVM_AS
+# given.
 
 set -e
 
@@ -41,19 +40,24 @@ if ! use_dfvm_as "$TMPDIR"; then
     echo "FAIL: could not build the DFVM assembler (selfhost/dfvm_as.al)"
     exit 1
 fi
-DIRECT_ONLY=0
 
-# direct_only NAME
-# True, after counting the test as left out, when the programs go through
-# the DFVM and the test NAME is about the direct code generator.
-direct_only() {
-    [ "${ALANG_LINK:-}" = "dfvm" ] || return 1
-    DIRECT_ONLY=$((DIRECT_ONLY + 1))
-    return 0
-}
+# The numbers of this machine for the tests that make system calls
+# themselves: socketpair, fcntl, close and the flag O_NONBLOCK.
+if [ "$(uname -s)" = "Darwin" ]; then
+    SYS_SOCKETPAIR=135
+    SYS_FCNTL=92
+    SYS_CLOSE=6
+    O_NONBLOCK=4
+else
+    SYS_SOCKETPAIR=53
+    SYS_FCNTL=72
+    SYS_CLOSE=3
+    O_NONBLOCK=2048
+fi
 
 # report_build_failure NAME RC
-# Prints the failure for a build_exe return code (1 = compile, 2 = link).
+# Prints the failure for a build_exe return code (1 = compiler or
+# assembler, 2 = linker).
 report_build_failure() {
     if [ "$2" -eq 2 ]; then
         echo "FAIL: $1 - linking failed"
@@ -65,68 +69,76 @@ report_build_failure() {
     FAIL=$((FAIL + 1))
 }
 
-# compile_and_check NAME SOURCE EXPECTED_INSTR
-# Builds SOURCE into an executable, disassembles, checks for EXPECTED_INSTR
+# is_object FILE
+# True when FILE is an object file for this machine.
+is_object() {
+    if [ "$(uname -s)" = "Darwin" ]; then
+        otool -h "$1" > /dev/null 2>&1
+    else
+        [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ]
+    fi
+}
+
+# compile_and_check NAME SOURCE INSTRUCTION
+# Compiles SOURCE and checks that the DFVM assembly has the line
+# INSTRUCTION.
 compile_and_check() {
     local name="$1"
     local src="$2"
     local expected="$3"
-    direct_only "$name" && return 0
     TOTAL=$((TOTAL + 1))
-    
+
     local al_file="$TMPDIR/${name}.al"
-    local exe_file="$TMPDIR/${name}"
-    local rc=0
-    
+    local asm_file="$TMPDIR/${name}.dfasm"
+
     echo "$src" > "$al_file"
-    
-    # Compile (and link, with ALANG_LINK=ld)
-    build_exe "$al_file" "$exe_file" "$TMPDIR/${name}.log" || rc=$?
-    if [ $rc -ne 0 ]; then
+
+    if ! compile_asm "$al_file" "$asm_file" "$TMPDIR/${name}.log"; then
         # counted as failed; the suite goes on (the script runs with set -e)
-        report_build_failure "$name" $rc
+        report_build_failure "$name" 1
         return 0
     fi
-    
-    # Disassemble and check
-    local disasm
-    disasm=$(otool -tv "$exe_file" 2>/dev/null)
-    
-    if echo "$disasm" | grep -q "$expected"; then
+
+    if sed 's/^ *//' "$asm_file" | grep -q -F -x -- "$expected"; then
         echo "PASS: $name"
         PASS=$((PASS + 1))
     else
-        echo "FAIL: $name - expected '$expected' in disassembly"
-        echo "--- Disassembly ---"
-        echo "$disasm" | sed -n '/_main:/,/^$/p' | head -20
+        echo "FAIL: $name - expected '$expected' in the DFVM assembly"
+        echo "--- DFVM assembly ---"
+        sed -n '/^\.func @main/,/^\.endfunc/p' "$asm_file" | head -30
         FAIL=$((FAIL + 1))
     fi
 }
 
 # compile_only NAME SOURCE
-# Just checks that compilation succeeds and produces valid Mach-O
+# Just checks that SOURCE compiles and that the assembler makes a valid
+# object file for this machine from the DFVM assembly.
 compile_only() {
     local name="$1"
     local src="$2"
-    direct_only "$name" && return 0
     TOTAL=$((TOTAL + 1))
-    
+
     local al_file="$TMPDIR/${name}.al"
+    local asm_file="$TMPDIR/${name}.dfasm"
     local o_file="$TMPDIR/${name}.o"
-    
+
     echo "$src" > "$al_file"
-    
-    if $COMPILER "$al_file" "$o_file" --aarch64 --mach-o > "$TMPDIR/${name}.log" 2>&1; then
-        # Check it's valid Mach-O
-        if otool -h "$o_file" > /dev/null 2>&1; then
+
+    if ! compile_asm "$al_file" "$asm_file" "$TMPDIR/${name}.log"; then
+        report_build_failure "$name" 1
+        return 0
+    fi
+    rm -f "$o_file"
+    if "$DFVM_AS" "$asm_file" "$o_file" --object $TARGET_FLAGS >> "$TMPDIR/${name}.log" 2>&1; then
+        if is_object "$o_file"; then
             echo "PASS: $name"
             PASS=$((PASS + 1))
         else
-            echo "FAIL: $name - output is not valid Mach-O"
+            echo "FAIL: $name - the assembler's output is not a valid object file"
             FAIL=$((FAIL + 1))
         fi
     else
-        echo "FAIL: $name - compilation failed"
+        echo "FAIL: $name - the assembler rejected the DFVM assembly"
         cat "$TMPDIR/${name}.log"
         FAIL=$((FAIL + 1))
     fi
@@ -143,76 +155,76 @@ echo ""
 echo "--- Arithmetic Operators ---"
 compile_and_check "add" \
     "$HEADER let a: i64 = 3 let b: i64 = 4 let c: i64 = 0 mut c = a + b $FOOTER" \
-    "add"
+    "i64.add"
 compile_and_check "sub" \
     "$HEADER let a: i64 = 7 let b: i64 = 2 let c: i64 = 0 mut c = a - b $FOOTER" \
-    "sub"
+    "i64.sub"
 compile_and_check "mul" \
     "$HEADER let a: i64 = 3 let b: i64 = 4 let c: i64 = 0 mut c = a * b $FOOTER" \
-    "mul"
+    "i64.mul"
 compile_and_check "div" \
     "$HEADER let a: i64 = 12 let b: i64 = 4 let c: i64 = 0 mut c = a / b $FOOTER" \
-    "sdiv"
+    "i64.div"
 compile_and_check "mod" \
     "$HEADER let a: i64 = 10 let b: i64 = 3 let c: i64 = 0 mut c = a % b $FOOTER" \
-    "msub"
+    "i64.rem"
 
 echo ""
 echo "--- Bitwise Operators ---"
 compile_and_check "bit_and" \
     "$HEADER let a: i64 = 255 let b: i64 = 15 let c: i64 = 0 mut c = a & b $FOOTER" \
-    "and"
+    "i64.and"
 compile_and_check "bit_or" \
     "$HEADER let a: i64 = 240 let b: i64 = 15 let c: i64 = 0 mut c = a | b $FOOTER" \
-    "orr"
+    "i64.or"
 compile_and_check "bit_xor" \
     "$HEADER let a: i64 = 255 let b: i64 = 15 let c: i64 = 0 mut c = a ^ b $FOOTER" \
-    "eor"
+    "i64.xor"
 
 echo ""
 echo "--- Shift Operators ---"
 compile_and_check "lshift" \
     "$HEADER let a: i64 = 1 let b: i64 = 8 let c: i64 = 0 mut c = a << b $FOOTER" \
-    "lsl"
+    "i64.shl"
 compile_and_check "rshift" \
     "$HEADER let a: i64 = 256 let b: i64 = 4 let c: i64 = 0 mut c = a >> b $FOOTER" \
-    "asr"
+    "i64.shr"
 
 echo ""
 echo "--- Comparison Operators ---"
 compile_and_check "cmp_eq" \
     "$HEADER let a: i64 = 5 let b: i64 = 5 let c: i64 = 0 mut c = a == b $FOOTER" \
-    "cset"
+    "i64.eq"
 compile_and_check "cmp_ne" \
     "$HEADER let a: i64 = 5 let b: i64 = 3 let c: i64 = 0 mut c = a != b $FOOTER" \
-    "cset"
+    "i64.ne"
 compile_and_check "cmp_lt" \
     "$HEADER let a: i64 = 3 let b: i64 = 5 let c: i64 = 0 mut c = a < b $FOOTER" \
-    "cset"
+    "i64.lt"
 compile_and_check "cmp_gt" \
     "$HEADER let a: i64 = 5 let b: i64 = 3 let c: i64 = 0 mut c = a > b $FOOTER" \
-    "cset"
+    "i64.gt"
 
 echo ""
 echo "--- Hex Literals ---"
 compile_and_check "hex_small" \
     "$HEADER let a: i64 = 0x0F $FOOTER" \
-    '#0xf'
+    "push_i64 15"
 compile_and_check "hex_large" \
     "$HEADER let a: i64 = 0xFFFF $FOOTER" \
-    '#0xffff'
+    "push_i64 65535"
 compile_and_check "hex_with_zero" \
     "$HEADER let a: i64 = 0x80000400 $FOOTER" \
-    '#0x4'
+    "push_i64 2147484672"
 
 echo ""
 echo "--- Byte Operations (used by emit32/write32) ---"
 compile_and_check "byte_extract" \
     "$HEADER let v: i64 = 4277009103 let b1: i64 = 0 mut b1 = (v >> 8) & 255 $FOOTER" \
-    "asr"
+    "i64.shr"
 compile_and_check "byte_mask" \
     "$HEADER let v: i64 = 4277009103 let b0: i64 = 0 mut b0 = v & 255 $FOOTER" \
-    "and"
+    "i64.and"
 
 echo ""
 echo "--- Function Calls ---"
@@ -230,12 +242,12 @@ compile_only "while_loop" \
 echo ""
 
 echo "--- Logical Operators ---"
-compile_and_check "logic_or" "
-    $HEADER let a: i64 = 0 let b: i64 = 5 let c: i64 = 0 mut c = a || b $FOOTER" "
-    "orr""
-compile_and_check "logic_and" "
-    $HEADER let a: i64 = 5 let b: i64 = 3 let c: i64 = 0 mut c = a && b $FOOTER" "
-    "and""
+compile_and_check "logic_or" \
+    "$HEADER let a: i64 = 0 let b: i64 = 5 let c: i64 = 0 mut c = a || b $FOOTER" \
+    "i64.or"
+compile_and_check "logic_and" \
+    "$HEADER let a: i64 = 5 let b: i64 = 3 let c: i64 = 0 mut c = a && b $FOOTER" \
+    "i64.and"
 
 echo "--- Enum Constructors ---"
 compile_only "enum_construct" \
@@ -284,22 +296,22 @@ echo ""
 echo "--- Large Constants ---"
 compile_and_check "const_32bit" \
     "$HEADER let a: i64 = 0x12345678 $FOOTER" \
-    "movk"
+    "push_i64 305419896"
 compile_and_check "const_48bit" \
     "$HEADER let a: i64 = 0x123456789ABC $FOOTER" \
-    "movk"
+    "push_i64 20015998343868"
 compile_and_check "const_64bit" \
     "$HEADER let a: i64 = 0x123456789ABCDEF $FOOTER" \
-    "movk"
+    "push_i64 81985529216486895"
 
 echo ""
 echo "--- Negative Numbers ---"
 compile_and_check "neg_one" \
     "$HEADER let a: i64 = -1 $FOOTER" \
-    "neg"
+    "i64.neg"
 compile_and_check "neg_large" \
     "$HEADER let a: i64 = -42 $FOOTER" \
-    "neg"
+    "i64.neg"
 
 echo ""
 echo "--- Deep Control Flow ---"
@@ -372,11 +384,11 @@ compile_fails() {
     TOTAL=$((TOTAL + 1))
 
     local al_file="$TMPDIR/${name}.al"
-    local o_file="$TMPDIR/${name}.o"
+    local o_file="$TMPDIR/${name}.dfasm"
 
     echo "$src" > "$al_file"
 
-    if $COMPILER "$al_file" "$o_file" --aarch64 --mach-o > "$TMPDIR/${name}.log" 2>&1; then
+    if $COMPILER "$al_file" "$o_file" $TARGET_FLAGS > "$TMPDIR/${name}.log" 2>&1; then
         echo "FAIL: $name - the compiler returned 0"
         FAIL=$((FAIL + 1))
     elif ! grep -a -q "$msg" "$TMPDIR/${name}.log"; then
@@ -402,12 +414,12 @@ compile_warns() {
     TOTAL=$((TOTAL + 1))
 
     local al_file="$TMPDIR/${name}.al"
-    local o_file="$TMPDIR/${name}.o"
+    local o_file="$TMPDIR/${name}.dfasm"
 
     echo "$src" > "$al_file"
 
     local printed=no
-    if ! $COMPILER "$al_file" "$o_file" --aarch64 --mach-o > "$TMPDIR/${name}.log" 2>&1; then
+    if ! $COMPILER "$al_file" "$o_file" $TARGET_FLAGS > "$TMPDIR/${name}.log" 2>&1; then
         echo "FAIL: $name - compile failed"
         FAIL=$((FAIL + 1))
         return
@@ -769,9 +781,9 @@ compile_and_run "chan_capacity_2000" \
     "05997000"
 
 # __socket_send and __socket_recv used to issue link(2) and geteuid(2) on
-# macOS.  135 is socketpair on macOS: this test is macOS only.
+# macOS.  The pair of sockets comes from the socketpair system call.
 compile_and_run "socket_send_recv_socketpair" \
-    'fn main() (r: i32) { let sv = __malloc(16) let rc = __syscall(135, 1, 1, 0, sv) let fds = __mem_load(sv) let a = fds & 4294967295 let b = fds >> 32 let buf = __malloc(16) let buf2 = __malloc(16) __mem_store(buf, 12345) let n = __socket_send(a, buf, 8, 0) let m = __socket_recv(b, buf2, 8, 0) println(rc) println(n) println(m) println(__mem_load(buf2)) mut r = 0 }' \
+    "fn main() (r: i32) { let sv = __malloc(16) let rc = __syscall($SYS_SOCKETPAIR, 1, 1, 0, sv) let fds = __mem_load(sv) let a = fds & 4294967295 let b = fds >> 32 let buf = __malloc(16) let buf2 = __malloc(16) __mem_store(buf, 12345) let n = __socket_send(a, buf, 8, 0) let m = __socket_recv(b, buf2, 8, 0) println(rc) println(n) println(m) println(__mem_load(buf2)) mut r = 0 }" \
     "08812345"
 
 # __socket_close used to be compiled as connect(2), so the descriptor
@@ -781,29 +793,33 @@ compile_and_run "socket_close_closes" \
     "10"
 
 # __fcntl_set_nonblock used to set 0x80, which is O_SYNC on macOS and
-# FreeBSD; O_NONBLOCK is 4 there.  92 is fcntl on macOS (3 = F_GETFL):
-# this test is macOS only.
+# FreeBSD; O_NONBLOCK is 4 there and 2048 on Linux.  The test reads the
+# flags with fcntl (3 = F_GETFL).
 compile_and_run "fcntl_set_nonblock_sets_the_flag" \
-    'fn main() (r: i32) { let sv = __malloc(16) let rc = __syscall(135, 1, 1, 0, sv) let fds = __mem_load(sv) let a = fds & 4294967295 let before = __syscall(92, a, 3, 0) let s = __fcntl_set_nonblock(a) let after = __syscall(92, a, 3, 0) println(before & 4) println(s) println(after & 4) mut r = 0 }' \
-    "004"
+    "fn main() (r: i32) { let sv = __malloc(16) let rc = __syscall($SYS_SOCKETPAIR, 1, 1, 0, sv) let fds = __mem_load(sv) let a = fds & 4294967295 let before = __syscall($SYS_FCNTL, a, 3, 0) let s = __fcntl_set_nonblock(a) let after = __syscall($SYS_FCNTL, a, 3, 0) println(before & $O_NONBLOCK) println(s) println(after & $O_NONBLOCK) mut r = 0 }" \
+    "00$O_NONBLOCK"
 
 # Arguments 7 and 8 of a call used to be dropped (only X0 to X5 were
-# loaded); a ninth has no register and is refused.
+# loaded), and a ninth was refused.  DFVM passes arguments on its stack,
+# so their number has no limit.
 compile_and_run "call_with_eight_arguments" \
     'fn w8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) (r: i64) { mut r = a + b * 10 + c * 100 + d * 1000 + e * 10000 + f * 100000 + g * 1000000 + h * 10000000 }
 fn w7(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64) (r: i64) { let t: i64 = 0 mut t = w8(g, f, e, d, c, b, a, 9) mut r = t + g }
 fn main() (r: i32) { println(w8(1, 2, 3, 4, 5, 6, 7, 8)) println(w7(1, 2, 3, 4, 5, 6, 7)) mut r = 0 }' \
     "8765432191234574"
 
-compile_fails "error_nine_arguments" \
-    'fn f(a: i64) (r: i64) { mut r = a }
-fn main() (r: i32) { mut r = f(1, 2, 3, 4, 5, 6, 7, 8, 9) }' \
-    "more than 8 arguments"
+compile_and_run "call_with_twelve_arguments" \
+    'fn w12(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64, k: i64, l: i64) (r: i64) { mut r = a * 100000 + f * 1000 + i * 100 + k * 10 + l }
+fn main() (r: i32) { println(w12(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)) mut r = 0 }' \
+    "107022"
 
-compile_fails "error_nine_parameters" \
-    'fn f(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64) (r: i64) { mut r = a + i }
-fn main() (r: i32) { mut r = 0 }' \
-    "more than 8 parameters"
+# A call with another number of arguments than the function has
+# parameters used to compile: missing arguments were whatever the
+# registers held.
+compile_fails "error_wrong_argument_count" \
+    'fn f(a: i64, b: i64) (r: i64) { mut r = a + b }
+fn main() (r: i32) { mut r = f(1, 2, 3) }' \
+    "wrong number of arguments: f"
 
 # A match arm with a block used to parse into a match that did nothing.
 compile_fails "error_match_arm_block" \
@@ -837,10 +853,9 @@ fi
 
 # A failed system call gives a negative number.  macOS returns the positive
 # error number with the carry flag set; the code did not read the flag, so
-# close(99) gave 9 instead of -9 (EBADF).  6 is close on macOS: this test
-# is macOS only.
+# close(99) gave 9 instead of -9 (EBADF).
 compile_and_run "syscall_error_is_negative" \
-    'fn main() (r: i32) { println(__syscall(6, 99)) if __syscall(6, 0 - 1) < 0 { println(1) } else { println(0) } let s = __socket_listen(99, 1) if s < 0 { println(1) } else { println(0) } mut r = 0 }' \
+    "fn main() (r: i32) { println(__syscall($SYS_CLOSE, 99)) if __syscall($SYS_CLOSE, 0 - 1) < 0 { println(1) } else { println(0) } let s = __socket_listen(99, 1) if s < 0 { println(1) } else { println(0) } mut r = 0 }" \
     "-911"
 
 # A struct local took one stack slot, so its second field shared memory
@@ -1198,46 +1213,87 @@ compile_and_run "print_str_ln" \
     "Hello
 World" exact
 
-if [ "${ALANG_LINK:-}" = "dfvm" ]; then
-    # the files of the direct code generator: three tests of the object
-    # file and four of the executable
-    DIRECT_ONLY=$((DIRECT_ONLY + 7))
-else
+echo "--- Object File Output ---"
+compile_only "valid_object" "$HEADER $FOOTER"
 
-echo "--- Mach-O Output Validation ---"
-compile_only "valid_macho" "$HEADER $FOOTER"
-
-# Verify Mach-O magic bytes
+# The first bytes of the object file: Mach-O on macOS, ELF on Linux
 TOTAL=$((TOTAL + 1))
 echo "$HEADER $FOOTER" > "$TMPDIR/magic_test.al"
-$COMPILER "$TMPDIR/magic_test.al" "$TMPDIR/magic_test.o" --aarch64 --mach-o >/dev/null 2>/dev/null
-magic=$(xxd -l 4 "$TMPDIR/magic_test.o" | awk '{print $2}')
-if [ "$magic" = "cffa" ]; then
-    echo "PASS: macho_magic_bytes"
+compile_asm "$TMPDIR/magic_test.al" "$TMPDIR/magic_test.dfasm" "$TMPDIR/magic_test.log" || true
+"$DFVM_AS" "$TMPDIR/magic_test.dfasm" "$TMPDIR/magic_test.o" --object $TARGET_FLAGS >/dev/null 2>/dev/null || true
+magic=$(head -c 4 "$TMPDIR/magic_test.o" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+if [ "$(uname -s)" = "Darwin" ]; then
+    want_magic=cffaedfe
+else
+    want_magic=7f454c46
+fi
+if [ "$magic" = "$want_magic" ]; then
+    echo "PASS: object_magic_bytes"
     PASS=$((PASS + 1))
 else
-    echo "FAIL: macho_magic_bytes - got $magic, expected cffa"
+    echo "FAIL: object_magic_bytes - got $magic, expected $want_magic"
     FAIL=$((FAIL + 1))
 fi
 
-# Verify _main symbol is defined (not undefined)
+# The entry symbol is defined in the object file: _main on macOS, _start
+# on Linux
 TOTAL=$((TOTAL + 1))
-sym_type=$(nm -m "$TMPDIR/magic_test.o" 2>/dev/null | grep " _main$" | grep -o "external")
+if [ "$(uname -s)" = "Darwin" ]; then
+    sym_type=$(nm -m "$TMPDIR/magic_test.o" 2>/dev/null | grep " _main$" | grep -o "external" || true)
+else
+    sym_type=$(nm "$TMPDIR/magic_test.o" 2>/dev/null | grep " T _start$" | sed 's/.*/external/' || true)
+fi
 if echo "$sym_type" | grep -q "external"; then
     echo "PASS: main_symbol_defined"
     PASS=$((PASS + 1))
 else
-    echo "FAIL: main_symbol_defined - _main is $sym_type"
+    echo "FAIL: main_symbol_defined - the entry symbol is '$sym_type'"
     FAIL=$((FAIL + 1))
 fi
 
-echo "--- Mach-O Executable Output (--exec, no linker) ---"
+# A call of a function that the file does not define is left to the
+# linker in an object file, so that a program can be compiled file by
+# file.  With ALANG_LINK=ld the two object files are linked and run too.
+TOTAL=$((TOTAL + 1))
+echo 'fn main() (r: i64) { println(lib_add(40, 2)) mut r = 0 }' > "$TMPDIR/two_main.al"
+echo 'fn lib_add(a: i64, b: i64) (r: i64) { mut r = a + b }' > "$TMPDIR/two_lib.al"
+two_result=""
+for part in two_main two_lib; do
+    compile_asm "$TMPDIR/$part.al" "$TMPDIR/$part.dfasm" "$TMPDIR/$part.log" \
+        && "$DFVM_AS" "$TMPDIR/$part.dfasm" "$TMPDIR/$part.o" --object $TARGET_FLAGS >> "$TMPDIR/$part.log" 2>&1 \
+        || two_result="$part.al does not become an object file"
+done
+if [ -z "$two_result" ] && ! nm "$TMPDIR/two_main.o" 2>/dev/null | grep -q " U _\{0,1\}dfvm\.lib_add$"; then
+    two_result="dfvm.lib_add is not an undefined symbol of two_main.o"
+fi
+if [ -z "$two_result" ] && [ "${ALANG_LINK:-}" = "ld" ]; then
+    if ! link_object "$TMPDIR/two_files" "$TMPDIR/two_main.o" "$TMPDIR/two_lib.o" > "$TMPDIR/two_files.link.log" 2>&1; then
+        two_result="the linker does not accept the two object files"
+    elif [ "$("$TMPDIR/two_files" 2>&1)" != "42" ]; then
+        two_result="the linked program does not print 42"
+    fi
+fi
+if [ -z "$two_result" ]; then
+    echo "PASS: call_between_object_files"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: call_between_object_files - $two_result"
+    FAIL=$((FAIL + 1))
+fi
+
+echo "--- Executable Output (dfvm-as --exec, no linker) ---"
 set +e
 echo 'fn main() (r: i32) { println(42) mut r = 0 }' > "$TMPDIR/exec_test.al"
 
-# The compiler writes a runnable file: executable mode, correct output
+# exec_build SRC EXE: the compiler and the assembler, no linker
+exec_build() {
+    compile_asm "$1" "$2.dfasm" "$2.log" \
+        && "$DFVM_AS" "$2.dfasm" "$2" --exec $TARGET_FLAGS >> "$2.log" 2>&1
+}
+
+# The assembler writes a runnable file: executable mode, correct output
 TOTAL=$((TOTAL + 1))
-$COMPILER "$TMPDIR/exec_test.al" "$TMPDIR/exec_a" --exec > /dev/null 2>&1
+exec_build "$TMPDIR/exec_test.al" "$TMPDIR/exec_a"
 output=$("$TMPDIR/exec_a" 2>&1)
 if [ -x "$TMPDIR/exec_a" ] && [ "$output" = "42" ]; then
     echo "PASS: exec_runs"
@@ -1247,19 +1303,21 @@ else
     FAIL=$((FAIL + 1))
 fi
 
-# The ad-hoc code signature written by the compiler is valid
-TOTAL=$((TOTAL + 1))
-if codesign --verify --strict "$TMPDIR/exec_a" > "$TMPDIR/exec_codesign.log" 2>&1; then
-    echo "PASS: exec_signature_valid"
-    PASS=$((PASS + 1))
-else
-    echo "FAIL: exec_signature_valid - $(cat "$TMPDIR/exec_codesign.log")"
-    FAIL=$((FAIL + 1))
+# The ad-hoc code signature written by the assembler is valid (macOS)
+if [ "$(uname -s)" = "Darwin" ]; then
+    TOTAL=$((TOTAL + 1))
+    if codesign --verify --strict "$TMPDIR/exec_a" > "$TMPDIR/exec_codesign.log" 2>&1; then
+        echo "PASS: exec_signature_valid"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: exec_signature_valid - $(cat "$TMPDIR/exec_codesign.log")"
+        FAIL=$((FAIL + 1))
+    fi
 fi
 
 # The output depends only on the source, not on the output name
 TOTAL=$((TOTAL + 1))
-$COMPILER "$TMPDIR/exec_test.al" "$TMPDIR/exec_b" --exec > /dev/null 2>&1
+exec_build "$TMPDIR/exec_test.al" "$TMPDIR/exec_b"
 if cmp -s "$TMPDIR/exec_a" "$TMPDIR/exec_b"; then
     echo "PASS: exec_deterministic"
     PASS=$((PASS + 1))
@@ -1271,7 +1329,7 @@ fi
 # Rebuilding over a program that has already run still gives a runnable file
 TOTAL=$((TOTAL + 1))
 echo 'fn main() (r: i32) { println(43) mut r = 0 }' > "$TMPDIR/exec_test2.al"
-$COMPILER "$TMPDIR/exec_test2.al" "$TMPDIR/exec_a" --exec > /dev/null 2>&1
+exec_build "$TMPDIR/exec_test2.al" "$TMPDIR/exec_a"
 output=$("$TMPDIR/exec_a" 2>&1)
 if [ "$output" = "43" ]; then
     echo "PASS: exec_rebuild_in_place"
@@ -1280,17 +1338,30 @@ else
     echo "FAIL: exec_rebuild_in_place - got '$output'"
     FAIL=$((FAIL + 1))
 fi
-set -e
 
+# A call of a function that no file defines: the assembler reports it when
+# it writes an executable, and writes no file.
+TOTAL=$((TOTAL + 1))
+echo 'fn main() (r: i64) { let a: i64 = 3 println(no_such_fn(a)) mut r = 0 }' > "$TMPDIR/undef_fn.al"
+rm -f "$TMPDIR/undef_fn"
+if exec_build "$TMPDIR/undef_fn.al" "$TMPDIR/undef_fn"; then
+    echo "FAIL: error_undefined_function - the compiler and the assembler returned 0"
+    FAIL=$((FAIL + 1))
+elif ! grep -a -q "unknown function: no_such_fn" "$TMPDIR/undef_fn.log"; then
+    echo "FAIL: error_undefined_function - message 'unknown function: no_such_fn' not printed"
+    FAIL=$((FAIL + 1))
+elif [ -e "$TMPDIR/undef_fn" ]; then
+    echo "FAIL: error_undefined_function - an executable was written despite the error"
+    FAIL=$((FAIL + 1))
+else
+    echo "PASS: error_undefined_function"
+    PASS=$((PASS + 1))
 fi
+set -e
 
 echo ""
 echo "============================================"
 echo "  Results: $PASS/$TOTAL passed, $FAIL failed"
-if [ "${ALANG_LINK:-}" = "dfvm" ]; then
-    echo "  Programs built through the DFVM; left out: $DIRECT_ONLY tests of"
-    echo "  the direct code generator"
-fi
 echo "============================================"
 if [ $FAIL -eq 0 ]; then
     echo "All tests passed!"

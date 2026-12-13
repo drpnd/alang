@@ -1,9 +1,12 @@
 #!/bin/bash
 # QEMU Linux emulation tests for alang cross-compiled binaries
+#
+# The compiler writes DFVM assembly for Linux and the DFVM assembler writes
+# the ELF executable from it (--exec), which a Linux kernel in QEMU runs as
+# its init program.  ALANG_COMPILER and DFVM_AS: see common.sh.
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 QEMU_DIR="/tmp/qemu-linux"
 KERNEL="$QEMU_DIR/Image.debian"
-COMPILER=/tmp/parser_test
 
 PASS=0
 FAIL=0
@@ -19,11 +22,23 @@ if [ ! -f "$KERNEL" ]; then
     mkdir -p "$QEMU_DIR"
     curl -sL --max-time 120 -o "$KERNEL" "https://deb.debian.org/debian/dists/bookworm/main/installer-arm64/current/images/netboot/debian-installer/arm64/linux"
 fi
-if [ ! -f "$COMPILER" ]; then
-    cd "$ROOT/bootstrap" && make minica_test_build > /dev/null 2>&1; cd "$ROOT"
-    ./bootstrap/minica_test_build selfhost/parser.al /tmp/parser.o --aarch64 --mach-o 2>/dev/null
-    ld -arch arm64 -platform_version macos 14.0 14.0 -o "$COMPILER" /tmp/parser.o -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -e _main 2>/dev/null
+mkdir -p "$QEMU_DIR"
+
+. "$ROOT/selfhost/tests/common.sh"
+if ! use_compiler; then
+    echo "ERROR: could not build L1 with the bootstrap compiler"; exit 1
 fi
+if ! use_dfvm_as "$QEMU_DIR"; then
+    echo "ERROR: could not build the DFVM assembler (selfhost/dfvm_as.al)"; exit 1
+fi
+cd "$ROOT"
+
+# build_linux_exe SOURCE EXE PROCESSOR   PROCESSOR is --aarch64 or --x86-64
+build_linux_exe() {
+    rm -f "$2" "$2.dfasm"
+    "$COMPILER" "$1" "$2.dfasm" --target=linux "$3" > "$2.build.log" 2>&1 \
+        && "$DFVM_AS" "$2.dfasm" "$2" --exec --target=linux "$3" >> "$2.build.log" 2>&1
+}
 
 run_qemu_test() {
     local name="$1"
@@ -35,7 +50,7 @@ run_qemu_test() {
     local cpio_file="$QEMU_DIR/${name}.cpio"
     local log_file="$QEMU_DIR/${name}.log"
     echo "$src" > "$al_file"
-    if ! $COMPILER "$al_file" "$elf_file" --target=linux --exec 2>/dev/null; then
+    if ! build_linux_exe "$al_file" "$elf_file" --aarch64; then
         echo "FAIL: $name (compile)"; FAIL=$((FAIL + 1)); return 1
     fi
     mkdir -p "$QEMU_DIR/${name}_initramfs"
@@ -100,101 +115,9 @@ echo "  Results: $PASS/$TOTAL passed, $FAIL failed"
 echo "============================================"
 
 
-# === FreeBSD QEMU Tests ===
-# FreeBSD requires UEFI firmware and its own bootloader (loader.efi).
-# Unlike Linux, FreeBSD cannot be booted with QEMU's -kernel option
-# because it needs device tree metadata from the EFI loader.
-#
-# To test FreeBSD binaries, we boot the FreeBSD bootonly ISO with UEFI
-# and a second virtio disk containing our ELF binary.
-# The FreeBSD loader can then load and execute our binary.
-#
-# This is more complex than Linux testing. For now, we verify that
-# FreeBSD ELF executables are correctly formatted and can be loaded
-# by the FreeBSD kernel. Full runtime testing requires a complete
-# FreeBSD installation.
-
-echo ""
-echo "--- FreeBSD Cross-compile Verification ---"
-# Instead of running in QEMU, we verify the FreeBSD ELF format is correct
-# and the syscall numbers are correct for FreeBSD
-TOTAL=$((TOTAL + 1))
-echo 'fn main() (r: i32) { mut r = 42 __syscall(1, r) }' > "$QEMU_DIR/fbsd_test.al"
-if $COMPILER "$QEMU_DIR/fbsd_test.al" "$QEMU_DIR/fbsd_test.elf" --target=freebsd --exec 2>/dev/null; then
-    # Verify it's a valid ELF executable
-    if python3 -c "
-import struct, sys
-with open('$QEMU_DIR/fbsd_test.elf', 'rb') as f:
-    data = f.read()
-e_type = struct.unpack_from('<H', data, 16)[0]
-e_machine = struct.unpack_from('<H', data, 18)[0]
-e_entry = struct.unpack_from('<Q', data, 24)[0]
-e_phnum = struct.unpack_from('<H', data, 56)[0]
-if e_type == 2 and e_machine == 183 and e_phnum == 1:
-    sys.exit(0)
-else:
-    sys.exit(1)
-" 2>/dev/null; then
-        echo "PASS: freebsd_elf_format (ET_EXEC, AARCH64, PT_LOAD)"
-        PASS=$((PASS + 1))
-    else
-        echo "FAIL: freebsd_elf_format (invalid ELF)"
-        FAIL=$((FAIL + 1))
-    fi
-else
-    echo "FAIL: freebsd_compile"
-    FAIL=$((FAIL + 1))
-fi
-
-# Verify FreeBSD syscall convention in the generated binary
-TOTAL=$((TOTAL + 1))
-# FreeBSD uses SVC #0 (not SVC #0x80) and X8 for syscall number
-# The self-hosting compiler moves syscall number from X6 to X8
-if python3 -c "
-import sys
-with open('$QEMU_DIR/fbsd_test.elf', 'rb') as f:
-    data = f.read()
-# SVC #0 = 0xD4000001 (LE: 01 00 00 D4)
-svc0 = b'\x01\x00\x00\xd4'
-# MOV X8, X6 = 0xAA0603E8 (LE: E8 03 06 AA)
-mov_x8_x6 = b'\xe8\x03\x06\xaa'
-# MOV X16, X6 (macOS path, should NOT be present)
-mov_x16_x6 = b'\xf0\x03\x06\xaa'
-if svc0 in data and mov_x8_x6 in data and mov_x16_x6 not in data:
-    sys.exit(0)
-else:
-    sys.exit(1)
-" 2>/dev/null; then
-    echo "PASS: freebsd_syscall_numbers (SVC #0 + MOV X8, X6)"
-    PASS=$((PASS + 1))
-else
-    echo "FAIL: freebsd_syscall_numbers"
-    FAIL=$((FAIL + 1))
-fi
-# Verify FreeBSD mmap flags (MAP_ANON|MAP_PRIVATE=0x100E=4110)
-TOTAL=$((TOTAL + 1))
-echo 'fn main() (r: i32) { let buf = __malloc(64) mut r = 0 __syscall(1, r) }' > "$QEMU_DIR/fbsd_malloc.al"
-$COMPILER "$QEMU_DIR/fbsd_malloc.al" "$QEMU_DIR/fbsd_malloc.elf" --target=freebsd --exec 2>/dev/null
-if python3 -c "
-import sys
-with open('$QEMU_DIR/fbsd_malloc.elf', 'rb') as f:
-    data = f.read()
-# MOVZ X3, #4110 (0x100E = MAP_PRIVATE|MAP_ANON for FreeBSD)
-# Encoding: 0xD28201C3, LE: C3 01 82 D2
-target = b'\xc3\x01\x82\xd2'
-# Also verify SVC #0 is present
-svc0 = b'\x01\x00\x00\xd4'
-if target in data and svc0 in data:
-    sys.exit(0)
-else:
-    sys.exit(1)
-" 2>/dev/null; then
-    echo "PASS: freebsd_mmap_flags (MAP_ANON|MAP_PRIVATE=0x100E)"
-    PASS=$((PASS + 1))
-else
-    echo "FAIL: freebsd_mmap_flags"
-    FAIL=$((FAIL + 1))
-fi
+# FreeBSD: the DFVM assembler writes no FreeBSD executables, so there is
+# nothing to check here.  (The compiler still writes FreeBSD system call
+# numbers into the DFVM assembly with --target=freebsd.)
 
 echo ""
 echo "============================================"
@@ -314,7 +237,7 @@ run_sh_x86_test() {
     local cpio_file="$QEMU_DIR/${name}.cpio"
     local log_file="$QEMU_DIR/${name}.log"
     echo "$src" > "$al_file"
-    if ! $COMPILER "$al_file" "$elf_file" --x86-64 --target=linux --exec 2>/dev/null; then
+    if ! build_linux_exe "$al_file" "$elf_file" --x86-64; then
         echo "FAIL: $name (compile)"; SH_X86_FAIL=$((SH_X86_FAIL + 1)); return 1
     fi
     mkdir -p "$QEMU_DIR/${name}_sh_x86_init"
@@ -425,12 +348,12 @@ run_pipeline_qemu_test() {
     local log_file="$QEMU_DIR/${name}.log"
     echo "$src" > "$al_file"
 
-    local flags=""
+    local flags="--aarch64"
     if [ "$isa" = "x86-64" ]; then
         flags="--x86-64"
     fi
 
-    if ! $COMPILER "$al_file" "$elf_file" $flags --target=linux --exec 2>/dev/null; then
+    if ! build_linux_exe "$al_file" "$elf_file" $flags; then
         echo "FAIL: $name (compile)"; FAIL=$((FAIL + 1)); return 1
     fi
     mkdir -p "$QEMU_DIR/${name}_pipe_init"

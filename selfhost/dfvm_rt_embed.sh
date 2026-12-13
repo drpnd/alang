@@ -2,7 +2,7 @@
 # Writes the runtime of DFVM machine code into the DFVM assembler.
 #
 # selfhost/dfvm_rt.al holds the builtins that are written in alang.  This
-# script compiles it to DFVM assembly (--emit-dfvm-asm) and writes that
+# script compiles it to DFVM assembly and writes that
 # text into selfhost/dfvm_as.al as the function rt_text, between the two
 # marker lines there, one string per function.  Comments, blank lines
 # and indentation are left out, and every name rt_NAME becomes rt.NAME, a
@@ -42,7 +42,7 @@ fi
 SRC="$ROOT/selfhost/dfvm_rt.al"
 AS="$ROOT/selfhost/dfvm_as.al"
 
-if ! "$COMPILER" "$SRC" "$WORK/rt.dfasm" --emit-dfvm-asm > "$WORK/compile.log" 2>&1 \
+if ! "$COMPILER" "$SRC" "$WORK/rt.dfasm" > "$WORK/compile.log" 2>&1 \
     || [ ! -s "$WORK/rt.dfasm" ]; then
     echo "dfvm_rt_embed.sh: could not compile $SRC" >&2
     cat "$WORK/compile.log" >&2

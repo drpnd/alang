@@ -1,7 +1,7 @@
 // DFVM assembler
 //
 // Reads DFVM assembly text (described in dfvm/ASSEMBLY.md, written by
-// "parser.al --emit-dfvm-asm" or by hand) and does one of four things:
+// the compiler selfhost/parser.al or by hand) and does one of four things:
 //
 //   dfvm-as INPUT OUTPUT --bytecode
 //       DFVM bytecode, the .dfvm file that the DFVM interpreters run.
@@ -29,8 +29,8 @@
 //
 // Like selfhost/parser.al it has no libc: it talks to the kernel with
 // __syscall.  The globals below hold the macOS numbers.  For a Linux
-// x86-64 build the compiler stores the Linux values into them at startup;
-// it recognises a program by this set of global names
+// x86-64 build the compiler starts them with the Linux values; it
+// recognises a program by global names of this set
 // (is_host_runtime_program in parser.al).
 
 let g_target_os: i64 = 0
@@ -1460,7 +1460,7 @@ fn a64_coro_builtin() (r: i64)
         // alloca: memory below the stack, which the function gives back
         // when it returns.  Values that lie on the stack at this point
         // would end up above that memory, so a program calls alloca with
-        // nothing else on the stack, as with the direct code generator.
+        // nothing else on the stack.
         if g_b != 1 {
             mut r = fail("this builtin takes 1 argument")
         }
@@ -1724,8 +1724,7 @@ fn a64_memory(op: i64) (r: i64)
 // The result is negative when the call failed, on both systems.  Linux
 // leaves the negative error number in x0.  macOS leaves the positive
 // error number there and sets the carry flag, so the code negates x0 when
-// the carry flag is set.  (The compiler's direct code does the same for
-// __syscall and the socket builtins: gen_macos_syscall_result.)
+// the carry flag is set.
 fn a64_syscall_ins() (r: i64)
 {
     let i: i64 = 0
