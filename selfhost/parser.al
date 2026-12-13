@@ -105,6 +105,7 @@ let g_tok_count: i64 = 0
 let g_tok_idx: i64 = 0
 let g_tok_line: i64 = 0
 let g_tok_start_line: i64 = 1
+let g_compile_errors: i64 = 0
 
 // What the source declares as bool, for the ! operator (see is_bool_node).
 // Functions whose result is declared bool, globals declared bool, and the
@@ -326,6 +327,280 @@ fn lex_ident(c: i32) (r: i64)
     mut r = c
 }
 
+// A lexer error: "error: line N: MSG" on stderr, counted like the errors
+// of the parser, so that no DFVM file is written.
+fn lex_error(msg: i64) (r: i64)
+{
+    mut r = error_at(g_line, msg, 0)
+}
+
+// An error at a line of the source: "error: line N: MSG" or "error: line
+// N: MSG: NAME" on stderr, counted, so that no DFVM file is written.
+fn error_at(line: i64, msg: i64, name: i64) (r: i64)
+{
+    mut g_compile_errors = g_compile_errors + 1
+    mut r = err_puts("error: line ")
+    mut r = err_num(line)
+    mut r = err_puts(": ")
+    mut r = err_puts(msg)
+    if name != 0 {
+        mut r = err_puts(": ")
+        mut r = err_puts(name)
+    }
+    mut r = err_newline()
+    mut r = 0
+}
+
+// The decimal digits of n on stderr.
+fn err_num(n: i64) (r: i64)
+{
+    let buf: i64 = 0
+    let i: i64 = 0
+    let m: i64 = 0
+    mut buf = malloc(24)
+    mut m = n
+    if m < 0 {
+        mut r = err_puts("-")
+        mut m = 0 - m
+    }
+    mut i = 22
+    __byte_store(buf, 23, 0)
+    __byte_store(buf, i, 48 + m % 10)
+    mut m = m / 10
+    while m > 0 {
+        mut i = i - 1
+        __byte_store(buf, i, 48 + m % 10)
+        mut m = m / 10
+    }
+    mut r = err_puts(buf + i)
+}
+
+// The value of the hexadecimal digit c, or -1.
+fn hex_digit_val(c: i64) (r: i64)
+{
+    mut r = 0 - 1
+    if c >= 48 { if c <= 57 { mut r = c - 48 } }
+    if c >= 97 { if c <= 102 { mut r = c - 87 } }
+    if c >= 65 { if c <= 70 { mut r = c - 55 } }
+}
+
+// 1 when the last escape read by lex_escape was \u or \U, whose value is
+// a code point (UTF-8 in a string), 0 when it was a byte.
+let g_esc_cp: i64 = 0
+
+// An escape in a string or character literal, as in Go (design document
+// 01): g_pos is at the backslash.  Reads the escape and returns its
+// value; g_pos ends on its last character.  \a \b \f \n \r \t \v \\ \'
+// \" are the usual bytes, \xHH a byte in two hexadecimal digits, \NNN a
+// byte in up to three octal digits (as the bootstrap reads it), \uXXXX
+// and \UXXXXXXXX a code point.
+fn lex_escape() (r: i64)
+{
+    let c: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let d: i64 = 0
+    let ok: i64 = 0
+    mut g_esc_cp = 0
+    mut c = next_ch()
+    mut r = 0 - 1
+    if c == 97 { mut r = 7 }
+    if c == 98 { mut r = 8 }
+    if c == 102 { mut r = 12 }
+    if c == 110 { mut r = 10 }
+    if c == 114 { mut r = 13 }
+    if c == 116 { mut r = 9 }
+    if c == 118 { mut r = 11 }
+    if c == 92 { mut r = 92 }
+    if c == 39 { mut r = 39 }
+    if c == 34 { mut r = 34 }
+    mut n = 0
+    if c == 120 { mut n = 2 }
+    if c == 117 { mut n = 4 }
+    if c == 85 { mut n = 8 }
+    if n > 0 {
+        mut r = 0
+        mut ok = 1
+        mut i = 0
+        while i < n {
+            mut d = hex_digit_val(peek(1))
+            if d < 0 {
+                mut ok = 0
+                mut i = n
+            } else {
+                mut c = next_ch()
+                mut r = r * 16 + d
+                mut i = i + 1
+            }
+        }
+        if ok == 0 {
+            mut r = lex_error("an escape x, u or U takes 2, 4 or 8 hexadecimal digits")
+            mut r = 0
+        }
+        if n > 2 {
+            mut g_esc_cp = 1
+            if r > 1114111 {
+                mut r = lex_error("an escape u or U above 10FFFF is not a code point")
+                mut r = 0
+            }
+            if r >= 55296 {
+                if r <= 57343 {
+                    mut r = lex_error("an escape u or U of a surrogate (D800 to DFFF) is not a code point")
+                    mut r = 0
+                }
+            }
+        }
+    }
+    if c >= 48 {
+        if c <= 55 {
+            if n == 0 {
+                mut r = c - 48
+                mut i = 0
+                while i < 2 {
+                    mut d = peek(1)
+                    if d >= 48 {
+                        if d <= 55 {
+                            mut c = next_ch()
+                            mut r = r * 8 + (d - 48)
+                        } else {
+                            mut i = 2
+                        }
+                    } else {
+                        mut i = 2
+                    }
+                    mut i = i + 1
+                }
+                if r > 255 {
+                    mut r = lex_error("an octal escape above 377 is not a byte")
+                    mut r = 0
+                }
+            }
+        }
+    }
+    if r < 0 {
+        mut r = lex_error("unknown escape in a string or character literal")
+        mut r = c
+    }
+}
+
+// Store the code point cp as UTF-8 at the end of the string pool.
+fn pool_utf8(cp: i64) (r: i64)
+{
+    if cp < 128 {
+        mut r = pool_byte(cp)
+    } else {
+        if cp < 2048 {
+            mut r = pool_byte(192 | (cp >> 6))
+            mut r = pool_byte(128 | (cp & 63))
+        } else {
+            if cp < 65536 {
+                mut r = pool_byte(224 | (cp >> 12))
+                mut r = pool_byte(128 | ((cp >> 6) & 63))
+                mut r = pool_byte(128 | (cp & 63))
+            } else {
+                mut r = pool_byte(240 | (cp >> 18))
+                mut r = pool_byte(128 | ((cp >> 12) & 63))
+                mut r = pool_byte(128 | ((cp >> 6) & 63))
+                mut r = pool_byte(128 | (cp & 63))
+            }
+        }
+    }
+    mut r = 0
+}
+
+fn pool_byte(b: i64) (r: i64)
+{
+    __byte_store(g_str_pool, g_str_pos, b)
+    mut g_str_pos = g_str_pos + 1
+    mut r = 0
+}
+
+// A string literal: g_pos is at the opening quote.  The bytes go to the
+// string pool with the escapes replaced by what they stand for.
+fn lex_string() (r: i64)
+{
+    let s: i64 = 0
+    let c: i64 = 0
+    let v: i64 = 0
+    let done: i64 = 0
+    mut s = g_str_pool + g_str_pos
+    mut c = next_ch()
+    mut done = 0
+    while done == 0 {
+        if g_pos >= g_size {
+            mut r = lex_error("a string literal without its closing quote")
+            mut done = 1
+        } else {
+            if c == 34 {
+                mut done = 1
+            } else {
+                if c == 92 {
+                    mut v = lex_escape()
+                    if g_esc_cp == 1 {
+                        mut r = pool_utf8(v)
+                    } else {
+                        mut r = pool_byte(v)
+                    }
+                    if v == 0 {
+                        mut r = lex_error("a string cannot hold a zero byte")
+                    }
+                } else {
+                    mut r = pool_byte(c)
+                }
+                mut c = next_ch()
+            }
+        }
+    }
+    mut r = pool_byte(0)
+    mut r = emit_tok(3, s)
+    mut r = next_ch()
+}
+
+// A character literal, 'a' or '\n': g_pos is at the opening quote.  Its
+// value is the code point of the character (a whole number token); a
+// character of several UTF-8 bytes gives its code point.
+fn lex_char() (r: i64)
+{
+    let c: i64 = 0
+    let v: i64 = 0
+    let n: i64 = 0
+    mut c = next_ch()
+    if c == 92 {
+        mut v = lex_escape()
+    } else {
+        if c == 39 {
+            mut r = lex_error("an empty character literal")
+        }
+        mut v = c
+        mut n = 0
+        if c >= 192 { mut v = c & 31  mut n = 1 }
+        if c >= 224 { mut v = c & 15  mut n = 2 }
+        if c >= 240 { mut v = c & 7  mut n = 3 }
+        while n > 0 {
+            mut c = next_ch()
+            mut v = (v << 6) | (c & 63)
+            mut n = n - 1
+        }
+    }
+    mut c = next_ch()
+    if c != 39 {
+        mut r = lex_error("a character literal holds one character and ends with '")
+        while c != 39 {
+            if g_pos >= g_size { mut c = 39 } else { mut c = next_ch() }
+        }
+    }
+    mut r = emit_tok(2, v)
+    mut r = next_ch()
+}
+
+// Digits of the float literal being read, one byte each (0 to 9).
+let g_fl_digits: i64 = 0
+
+// A number: g_pos is at its first character, c.  A whole number is a
+// token 2 with its value.  A float literal (digits with a point, an
+// exponent or both, as in design document 01: 1.5, 2., .5, 1e-6, 2.5E3)
+// is a token 6 whose value is the address of two words: the bits of the
+// nearest f64 and the bits of the nearest f32 as an f64 (see fl_bits).
 fn lex_number(c: i32) (r: i64)
 {
     let val: i64 = 0
@@ -333,41 +608,32 @@ fn lex_number(c: i32) (r: i64)
     let cont: i64 = 0
     let dv: i64 = 0
     let is_float: i64 = 0
-    let frac_val: i64 = 0
-    let frac_digits: i64 = 0
+    let nd: i64 = 0
+    let exp10: i64 = 0
+    let esign: i64 = 0
+    let ev: i64 = 0
+    let nc: i64 = 0
     let farr: i64 = 0
     mut val = 0
     mut ishex = 0
     mut is_float = 0
-    mut frac_val = 0
-    mut frac_digits = 0
+    mut nd = 0
+    mut exp10 = 0
+    if g_fl_digits == 0 {
+        mut g_fl_digits = malloc(4096)
+    }
     if c == 48 {
-        mut c = next_ch()
-        if c == 120 {
+        if peek(1) == 120 {
             mut ishex = 1
+            mut c = next_ch()
             mut c = next_ch()
         }
     }
     if ishex == 1 {
         mut cont = 1
         while cont == 1 {
-            mut dv = 0
-            if c >= 48 {
-                if c <= 57 {
-                    mut dv = c - 48
-                }
-            }
-            if c >= 97 {
-                if c <= 102 {
-                    mut dv = c - 87
-                }
-            }
-            if c >= 65 {
-                if c <= 70 {
-                    mut dv = c - 55
-                }
-            }
-            if dv > 0 || c == 48 {
+            mut dv = hex_digit_val(c)
+            if dv >= 0 {
                 mut val = val * 16 + dv
                 mut c = next_ch()
             } else {
@@ -377,33 +643,50 @@ fn lex_number(c: i32) (r: i64)
     } else {
         while is_digit(c) == 1 {
             mut val = val * 10 + (c - 48)
+            mut r = fl_digit(nd, c - 48)
+            mut nd = nd + 1
             mut c = next_ch()
         }
         if c == 46 {
             // c is the '.' at g_pos.  A second '.' right after it makes this
-            // the range operator (0..10), not a fraction.  This used to read
-            // peek(0), which is the same '.' again, so no number was ever a
-            // float literal.
-            let nc: i64 = 0
+            // the range operator (0..10), not a fraction.
             mut nc = peek(1)
-            if nc == 46 {
-                mut c = 46
-            } else {
+            if nc != 46 {
                 mut is_float = 1
                 mut c = next_ch()
                 while is_digit(c) == 1 {
-                    mut frac_val = frac_val * 10 + (c - 48)
-                    mut frac_digits = frac_digits + 1
+                    mut r = fl_digit(nd, c - 48)
+                    mut nd = nd + 1
+                    mut exp10 = exp10 - 1
                     mut c = next_ch()
                 }
             }
         }
+        mut esign = 0
+        if c == 101 { mut esign = 2 }
+        if c == 69 { mut esign = 2 }
+        if esign == 2 {
+            mut nc = peek(1)
+            mut esign = 0
+            if is_digit(nc) == 1 { mut esign = 1 }
+            if nc == 43 { if is_digit(peek(2)) == 1 { mut esign = 1  mut c = next_ch() } }
+            if nc == 45 { if is_digit(peek(2)) == 1 { mut esign = 0 - 1  mut c = next_ch() } }
+            if esign != 0 {
+                mut is_float = 1
+                mut ev = 0
+                mut c = next_ch()
+                while is_digit(c) == 1 {
+                    if ev < 100000 { mut ev = ev * 10 + (c - 48) }
+                    mut c = next_ch()
+                }
+                mut exp10 = exp10 + esign * ev
+            }
+        }
     }
     if is_float == 1 {
-        mut farr = malloc(24)
-        __mem_store(farr, val)
-        __mem_store(farr + 8, frac_val)
-        __mem_store(farr + 16, frac_digits)
+        mut farr = malloc(16)
+        __mem_store(farr, fl_bits(nd, exp10, 53))
+        __mem_store(farr + 8, fl_bits(nd, exp10, 24))
         mut r = emit_tok(6, farr)
     } else {
         mut r = emit_tok(2, val)
@@ -411,23 +694,326 @@ fn lex_number(c: i32) (r: i64)
     mut r = c
 }
 
-fn lex_string() (r: i64)
+fn fl_digit(i: i64, d: i64) (r: i64)
 {
-    let start: i64 = 0
-    mut start = g_pos + 1
-    let c: i32 = 0
-    mut c = next_ch()
-    while c != 34 {
-        if g_pos >= g_size { mut c = 34 } else { mut c = next_ch() }
+    if i < 4096 {
+        __byte_store(g_fl_digits, i, d)
+    } else {
+        if i == 4096 {
+            mut r = lex_error("a float literal has more than 4096 digits")
+        }
     }
-    let end: i64 = 0
-    mut end = g_pos
+    mut r = 0
+}
+
+// === Float literals: the bits of the nearest float =====================
+//
+// A float literal stands for D * 10^E, D the whole number of its digits.
+// fl_bits finds the float of p bits nearest to it (p = 53: f64, p = 24:
+// f32), with ties to even, as strtod does, using whole numbers of any
+// size: limbs of 32 bits in a buffer of 64-bit words, g_fl_big[0] the
+// number of limbs, the lowest limb first.
+
+let g_fl_big: i64 = 0
+let g_fl_sticky: i64 = 0
+
+// The limb i (counted from 0).
+fn fl_limb(i: i64) (r: i64)
+{
+    mut r = __mem_load(g_fl_big + 8 + i * 8)
+}
+
+fn fl_set_limb(i: i64, v: i64) (r: i64)
+{
+    __mem_store(g_fl_big + 8 + i * 8, v)
+    mut r = 0
+}
+
+// big = big * m + a, m and a below 2^31.
+fn fl_mul_add(m: i64, a: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let t: i64 = 0
+    let carry: i64 = 0
+    mut n = __mem_load(g_fl_big)
+    mut carry = a
+    mut i = 0
+    while i < n {
+        mut t = fl_limb(i) * m + carry
+        mut r = fl_set_limb(i, t & 4294967295)
+        mut carry = (t >> 32) & 4294967295
+        mut i = i + 1
+    }
+    if carry != 0 {
+        mut r = fl_set_limb(n, carry)
+        __mem_store(g_fl_big, n + 1)
+    }
+    mut r = 0
+}
+
+// big = big * 2^k.
+fn fl_shl(k: i64) (r: i64)
+{
+    let n: i64 = 0
+    let w: i64 = 0
+    let b: i64 = 0
+    let i: i64 = 0
+    let v: i64 = 0
+    mut n = __mem_load(g_fl_big)
+    mut w = k / 32
+    mut b = k % 32
+    if n > 0 {
+        // whole limbs first, from the top
+        if w > 0 {
+            mut i = n - 1
+            while i >= 0 {
+                mut r = fl_set_limb(i + w, fl_limb(i))
+                mut i = i - 1
+            }
+            mut i = 0
+            while i < w {
+                mut r = fl_set_limb(i, 0)
+                mut i = i + 1
+            }
+            mut n = n + w
+        }
+        if b > 0 {
+            mut r = fl_set_limb(n, 0)
+            mut i = n
+            while i > 0 {
+                mut v = ((fl_limb(i) << b) | (fl_limb(i - 1) >> (32 - b))) & 4294967295
+                mut r = fl_set_limb(i, v)
+                mut i = i - 1
+            }
+            mut r = fl_set_limb(0, (fl_limb(0) << b) & 4294967295)
+            mut n = n + 1
+        }
+        __mem_store(g_fl_big, n)
+        mut r = fl_trim()
+    }
+    mut r = 0
+}
+
+// Drop the limbs of value 0 at the top of big.
+fn fl_trim() (r: i64)
+{
+    let n: i64 = 0
+    let go: i64 = 0
+    mut n = __mem_load(g_fl_big)
+    mut go = 1
+    while go == 1 {
+        if n == 0 {
+            mut go = 0
+        } else {
+            if fl_limb(n - 1) == 0 { mut n = n - 1 } else { mut go = 0 }
+        }
+    }
+    __mem_store(g_fl_big, n)
+    mut r = 0
+}
+
+// big = big / d, d below 2^31; the remainder is the result.
+fn fl_div_small(d: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let t: i64 = 0
+    let rem: i64 = 0
+    mut n = __mem_load(g_fl_big)
+    mut rem = 0
+    mut i = n - 1
+    while i >= 0 {
+        mut t = (rem << 32) | fl_limb(i)
+        mut r = fl_set_limb(i, t / d)
+        mut rem = t % d
+        mut i = i - 1
+    }
+    mut r = fl_trim()
+    mut r = rem
+}
+
+// The number of bits of a whole number v >= 0.
+fn fl_bitlen64(v: i64) (r: i64)
+{
+    let x: i64 = 0
+    mut x = v
+    mut r = 0
+    while x != 0 {
+        mut r = r + 1
+        mut x = (x >> 1) & 9223372036854775807
+    }
+}
+
+fn fl_bitlen() (r: i64)
+{
+    let n: i64 = 0
+    mut n = __mem_load(g_fl_big)
+    mut r = 0
+    if n > 0 {
+        mut r = (n - 1) * 32 + fl_bitlen64(fl_limb(n - 1))
+    }
+}
+
+// Bit i of big (0 above the top).
+fn fl_bit(i: i64) (r: i64)
+{
+    mut r = 0
+    if i >= 0 {
+        if i / 32 < __mem_load(g_fl_big) {
+            mut r = (fl_limb(i / 32) >> (i % 32)) & 1
+        }
+    }
+}
+
+// 1 when a bit of big below bit i is 1.
+fn fl_any_below(i: i64) (r: i64)
+{
+    let j: i64 = 0
+    let n: i64 = 0
+    mut r = 0
+    mut n = __mem_load(g_fl_big)
+    mut j = 0
+    while j < i {
+        if j % 32 == 0 {
+            if j + 32 <= i {
+                if j / 32 < n {
+                    if fl_limb(j / 32) != 0 { mut r = 1 }
+                }
+                mut j = j + 32
+            } else {
+                if fl_bit(j) == 1 { mut r = 1 }
+                mut j = j + 1
+            }
+        } else {
+            if fl_bit(j) == 1 { mut r = 1 }
+            mut j = j + 1
+        }
+    }
+}
+
+// The bits of a double for m * 2^x, m below 2^54: the double is exact
+// when m has at most 53 bits, and m = 2^53 is 2^(x + 53).  0 for m = 0;
+// -1 when it is too large for a double.
+fn fl_encode(m: i64, x: i64) (r: i64)
+{
+    let bl: i64 = 0
+    let e2: i64 = 0
+    let f: i64 = 0
+    mut r = 0
+    if m != 0 {
+        mut bl = fl_bitlen64(m)
+        mut e2 = bl - 1 + x
+        if e2 > 1023 {
+            mut r = 0 - 1
+        } else {
+            if e2 >= 0 - 1022 {
+                if bl <= 53 {
+                    mut f = m << (53 - bl)
+                } else {
+                    mut f = m >> (bl - 53)
+                }
+                mut r = ((e2 + 1023) << 52) | (f & 4503599627370495)
+            } else {
+                mut r = m << (x + 1074)
+            }
+        }
+    }
+}
+
+// The float of p bits (53 or 24) nearest to D * 10^e10, D the nd digits
+// in g_fl_digits, as the bits of a double.  -1 when it is too large.
+fn fl_bits(nd: i64, e10: i64, p: i64) (r: i64)
+{
+    let i: i64 = 0
+    let k: i64 = 0
+    let m10: i64 = 0
     let len: i64 = 0
-    mut len = end - start
-    let s: i64 = 0
-    mut s = copy_str(start, len)
-    mut r = emit_tok(3, s)
-    mut r = next_ch()
+    let e: i64 = 0
+    let emin: i64 = 0
+    let shift: i64 = 0
+    let m: i64 = 0
+    let guard: i64 = 0
+    let lower: i64 = 0
+    let j: i64 = 0
+    let n: i64 = 0
+    if g_fl_big == 0 {
+        mut g_fl_big = malloc(8 * 4100)
+    }
+    mut n = nd
+    if n > 4096 { mut n = 4096 }
+    __mem_store(g_fl_big, 0)
+    mut i = 0
+    while i < n {
+        mut r = fl_mul_add(10, __byte_load(g_fl_digits, i))
+        mut i = i + 1
+    }
+    mut r = 0
+    if __mem_load(g_fl_big) > 0 {
+        if e10 + n > 400 {
+            mut r = 0 - 1
+        } else {
+        if e10 + n >= 0 - 400 {
+            mut g_fl_sticky = 0
+            mut k = 0
+            if e10 >= 0 {
+                mut i = 0
+                while i < e10 {
+                    mut r = fl_mul_add(10, 0)
+                    mut i = i + 1
+                }
+                mut len = fl_bitlen()
+                if len < p + 2 {
+                    mut k = p + 2 - len
+                    mut r = fl_shl(k)
+                }
+            } else {
+                mut m10 = 0 - e10
+                mut k = p + 7 + (m10 * 3322) / 1000 - fl_bitlen()
+                if k < 0 { mut k = 0 }
+                mut r = fl_shl(k)
+                mut i = m10
+                while i >= 9 {
+                    if fl_div_small(1000000000) != 0 { mut g_fl_sticky = 1 }
+                    mut i = i - 9
+                }
+                while i > 0 {
+                    if fl_div_small(10) != 0 { mut g_fl_sticky = 1 }
+                    mut i = i - 1
+                }
+            }
+            // the value is big * 2^-k, with sticky when bits were lost
+            mut len = fl_bitlen()
+            mut e = len - 1 - k
+            mut emin = 0 - 1022
+            if p == 24 { mut emin = 0 - 126 }
+            mut shift = len - p
+            if e < emin { mut shift = shift + (emin - e) }
+            mut m = 0
+            mut j = len - 1
+            while j >= shift {
+                mut m = (m << 1) | fl_bit(j)
+                mut j = j - 1
+            }
+            mut guard = fl_bit(shift - 1)
+            mut lower = g_fl_sticky
+            if fl_any_below(shift - 1) == 1 { mut lower = 1 }
+            if guard == 1 {
+                if lower == 1 {
+                    mut m = m + 1
+                } else {
+                    if (m & 1) == 1 { mut m = m + 1 }
+                }
+            }
+            mut r = fl_encode(m, shift - k)
+            if p == 24 {
+                if r != 0 - 1 {
+                    if fl_bitlen64(m) - 1 + shift - k > 127 { mut r = 0 - 1 }
+                }
+            }
+        }
+        }
+    }
 }
 
 fn lex_op(c: i32) (r: i64)
@@ -479,6 +1065,16 @@ fn lex() (r: i64)
                 if c == 34 {
                     mut c = lex_string()
                 } else {
+                if c == 39 {
+                    mut c = lex_char()
+                } else {
+                if c == 46 {
+                    if is_digit(peek(1)) == 1 {
+                        mut c = lex_number(c)
+                    } else {
+                        mut c = lex_op(c)
+                    }
+                } else {
                     if c == 47 {
                         let n: i32 = 0
                         mut n = peek(1)
@@ -513,6 +1109,8 @@ fn lex() (r: i64)
                     } else {
                         mut c = lex_op(c)
                     }
+                }
+                }
                 }
             }
         }
@@ -598,9 +1196,11 @@ fn emit_ident(val: i64) (r: i64)
     mut r = emit_node(3, val, 0, 0, 0)
 }
 
-fn emit_float(int_part: i64, frac_val: i64, frac_digits: i64) (r: i64)
+// A float literal: the bits of the nearest f64 and of the nearest f32 (as
+// an f64; -1 when the literal is too large for an f32).
+fn emit_float(bits64: i64, bits32: i64) (r: i64)
 {
-    mut r = emit_node(26, int_part, frac_val, frac_digits, 0)
+    mut r = emit_node(26, bits64, bits32, 0, 0)
 }
 
 fn emit_binop(op: i64, left: i64, right: i64) (r: i64)
@@ -1255,14 +1855,11 @@ fn parse_primary() (r: i64)
     } else {
         if t == 6 {
             let fptr: i64 = 0
-            let ip: i64 = 0
-            let fv: i64 = 0
-            let fd: i64 = 0
             mut fptr = cur_val()
-            mut ip = __mem_load(fptr)
-            mut fv = __mem_load(fptr + 8)
-            mut fd = __mem_load(fptr + 16)
-            mut nd = emit_float(ip, fv, fd)
+            if __mem_load(fptr) == 0 - 1 {
+                mut r = error_at(cur_line(), "a float literal too large for an f64", 0)
+            }
+            mut nd = emit_float(__mem_load(fptr), __mem_load(fptr + 8))
             mut r = advance()
         } else {
         if t == 3 {
@@ -1399,6 +1996,14 @@ fn parse_postfix() (r: i64)
     mut r = nd
 }
 
+// The f32 bits of a float literal with the sign turned (-1, too large
+// for an f32, stays -1).
+fn neg_bits32(b: i64) (r: i64)
+{
+    mut r = b
+    if b != 0 - 1 { mut r = b ^ (1 << 63) }
+}
+
 fn parse_unary() (r: i64)
 {
     let nd: i64 = 0
@@ -1406,7 +2011,13 @@ fn parse_unary() (r: i64)
     if is_op(45) == 1 {
         mut r = advance()
         mut operand = parse_unary()
-        mut nd = emit_unop(45, operand)
+        if __mem_load(g_ast_kind + operand * 8) == 26 {
+            // the negative of a float literal is a float literal: the
+            // sign bit of both of its floats is set
+            mut nd = emit_float(__mem_load(g_ast_val + operand * 8) ^ (1 << 63), neg_bits32(__mem_load(g_ast_a + operand * 8)))
+        } else {
+            mut nd = emit_unop(45, operand)
+        }
     } else {
         if is_op(33) == 1 {
             // !x: the logical not of a bool (node 33), the bitwise not of
@@ -2116,8 +2727,7 @@ fn const_eval(nd: i64) (r: i64)
     if k == 1 { mut res = v  mut known = 1 }
     if k == 26 {
         mut known = 1
-        if v != 0 { mut g_const_bad = 3 }
-        if __mem_load(g_ast_a + nd * 8) != 0 { mut g_const_bad = 3 }
+        mut g_const_bad = 3
     }
     if k == 3 {
         mut g = glob_lookup(v)
@@ -2130,7 +2740,6 @@ fn const_eval(nd: i64) (r: i64)
     }
     if k == 6 {
         mut a = const_eval(__mem_load(g_ast_a + nd * 8))
-        if __mem_load(g_ast_kind + __mem_load(g_ast_a + nd * 8) * 8) == 26 { mut g_const_bad = 3 }
         if v == 45 { mut res = 0 - a  mut known = 1 }
         if v == 126 { mut res = a ^ (0 - 1)  mut known = 1 }
         if v == 33 { mut known = 1  if a == 0 { mut res = 1 } }
@@ -2163,22 +2772,22 @@ fn glob_init_value(gidx: i64, gname: i64) (r: i64)
             if g_const_bad == 0 { __mem_store(g_glob_val + gidx * 8, v) }
             if g_const_bad == 1 { mut r = compile_error("the initial value of a global must be a constant", gname) }
             if g_const_bad == 2 { mut r = compile_error("the initial value of a global divides by zero", gname) }
-            if g_const_bad == 3 { mut r = compile_error("the initial value of a float global must be 0 (assign it in a function)", gname) }
+            if g_const_bad == 3 { mut r = compile_error("the initial value of a whole-number global cannot be a float", gname) }
         }
     }
     mut r = 0
 }
 
 // A global declared f64 or f32 is a float for the code that uses it (see
-// dfvm_name_float).  Its initial value can only be 0: the 64 bits of
-// another float are made at run time (rt.make_f64), and a whole number
-// would be stored as its integer bits.
+// dfvm_name_type); g_glob_float holds its type code (type_code).  Its
+// initial value is a float literal or a constant whole number, whose
+// float the compiler computes (fl_bits).
 fn parse_glob_decl() (r: i64)
 {
     let gidx: i64 = 0
     let gname: i64 = 0
     let ty: i64 = 0
-    let isf: i64 = 0
+    let code: i64 = 0
     mut r = advance()
     if cur_type() == 1 {
         mut gname = cur_val()
@@ -2187,23 +2796,96 @@ fn parse_glob_decl() (r: i64)
     }
     if is_op(58) == 1 {
         mut r = advance()
-        if cur_type() == 1 {
-            mut ty = parse_type_ext()
-            if ty > 0 { mut isf = is_float_type(ty) }
-            __mem_store(g_glob_float + gidx * 8, isf)
-        }
+        mut ty = parse_type_ext()
+        if ty > 0 { mut code = type_code(ty) }
+        __mem_store(g_glob_float + gidx * 8, code)
     }
     if is_op(61) == 1 {
         mut r = advance()
-        mut r = glob_init_value(gidx, gname)
-        if isf == 1 {
-            if __mem_load(g_glob_val + gidx * 8) != 0 {
-                __mem_store(g_glob_val + gidx * 8, 0)
-                mut r = compile_error("the initial value of a float global must be 0 (assign it in a function)", gname)
+        if code == 1 {
+            mut r = glob_float_init(gidx, gname, 53)
+        } else {
+            if code == 2 {
+                mut r = glob_float_init(gidx, gname, 24)
+            } else {
+                mut r = glob_init_value(gidx, gname)
             }
         }
     }
     mut r = 0
+}
+
+// The initial value of the float global gidx: a float literal, or a
+// constant whole number, as the bits of a float of p bits (53: f64, 24:
+// f32).
+fn glob_float_init(gidx: i64, gname: i64, p: i64) (r: i64)
+{
+    let nd: i64 = 0
+    let v: i64 = 0
+    let bits: i64 = 0
+    mut nd = parse_expr()
+    if gname != 0 {
+        if __mem_load(g_ast_kind + nd * 8) == 26 {
+            if p == 24 {
+                mut bits = __mem_load(g_ast_a + nd * 8)
+            } else {
+                mut bits = __mem_load(g_ast_val + nd * 8)
+            }
+            if bits == 0 - 1 {
+                mut r = compile_error("the initial value is too large for an f32", gname)
+                mut bits = 0
+            }
+        } else {
+            mut g_const_bad = 0
+            mut g_const_limit = gidx
+            mut v = const_eval(nd)
+            if g_const_bad == 0 {
+                mut bits = fl_int_bits(v, p)
+            } else {
+                mut r = compile_error("the initial value of a float global must be a number", gname)
+            }
+        }
+        __mem_store(g_glob_val + gidx * 8, bits)
+    }
+    mut r = 0
+}
+
+// The bits of the float of p bits nearest to the whole number v.
+fn fl_int_bits(v: i64, p: i64) (r: i64)
+{
+    let nd: i64 = 0
+    let m: i64 = 0
+    let i: i64 = 0
+    let t: i64 = 0
+    let neg: i64 = 0
+    if g_fl_digits == 0 {
+        mut g_fl_digits = malloc(4096)
+    }
+    mut r = 0
+    if v != 0 {
+        mut m = v
+        mut neg = 0
+        if v < 0 { mut neg = 1 }
+        // the digits from the lowest, made positive one by one (the
+        // smallest i64 has no positive)
+        mut nd = 0
+        while m != 0 {
+            mut t = m % 10
+            if t < 0 { mut t = 0 - t }
+            __byte_store(g_fl_digits, nd, t)
+            mut nd = nd + 1
+            mut m = m / 10
+        }
+        mut i = 0
+        while i < nd / 2 {
+            mut t = __byte_load(g_fl_digits, i)
+            __byte_store(g_fl_digits, i, __byte_load(g_fl_digits, nd - 1 - i))
+            __byte_store(g_fl_digits, nd - 1 - i, t)
+            mut i = i + 1
+        }
+        mut r = fl_bits(nd, 0, p)
+        if neg == 1 { mut r = r ^ (1 << 63) }
+    }
 }
 
 // Parse: graph IDENT { source("...") |> func |> sink("...") }
@@ -2585,7 +3267,6 @@ fn parse_enum_decl() (r: i64)
 // Error reporting.  compile_error() prints "error: <msg>: <name>" on
 // stderr and counts the error.  When the count is not zero, do_codegen
 // writes no output file and run_compiler returns 1.
-let g_compile_errors: i64 = 0
 let g_err_nl: i64 = 0
 
 fn err_puts(s: i64) (r: i64)
@@ -3019,6 +3700,13 @@ fn is_float_type(ty: i64) (r: i64)
             if my_str_eq(ty, "f32") == 1 { mut r = 1 }
         }
     }
+}
+
+// The type code of the type name ty (see dfvm_type): 1 for a float, 0
+// for anything else.  (Placeholder until f32 is its own type.)
+fn type_code(ty: i64) (r: i64)
+{
+    mut r = is_float_type(ty)
 }
 
 fn extract_type(p: i64) (r: i64)
@@ -5703,10 +6391,9 @@ fn dfvm_expr(nd: i64) (r: i64)
                                 }
                             } else {
                                 if k == 26 {
+                                    // the bits of the nearest f64, found
+                                    // by the lexer (fl_bits)
                                     mut r = dfvm_ins_i64(v)
-                                    mut r = dfvm_ins_i64(a)
-                                    mut r = dfvm_ins_i64(b)
-                                    mut r = dfvm_ins_builtin(13, 3)
                                 } else {
                                     if k == 27 {
                                         mut r = dfvm_closure(snd)

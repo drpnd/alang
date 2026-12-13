@@ -158,6 +158,51 @@ _append_buffer_char(YYLTYPE *loc, yyscan_t scanner, char c)
     }
 }
 
+/*
+ * _escape_char -- the byte of the escape \a \b \f \n \r \t \v
+ */
+static int
+_escape_char(char c)
+{
+    switch (c) {
+    case 'a': return 7;
+    case 'b': return 8;
+    case 'f': return 12;
+    case 'n': return 10;
+    case 'r': return 13;
+    case 't': return 9;
+    case 'v': return 11;
+    }
+    return c;
+}
+
+/*
+ * _append_buffer_utf8 -- append a code point as UTF-8 to the buffer
+ */
+static void
+_append_buffer_utf8(YYLTYPE *loc, yyscan_t scanner, long cp)
+{
+    if ( cp < 0x80 ) {
+        _append_buffer_char(loc, scanner, (char)cp);
+        return;
+    }
+    if ( cp < 0x800 ) {
+        _append_buffer_char(loc, scanner, (char)(0xC0 | (cp >> 6)));
+        _append_buffer_char(loc, scanner, (char)(0x80 | (cp & 63)));
+        return;
+    }
+    if ( cp < 0x10000 ) {
+        _append_buffer_char(loc, scanner, (char)(0xE0 | (cp >> 12)));
+        _append_buffer_char(loc, scanner, (char)(0x80 | ((cp >> 6) & 63)));
+        _append_buffer_char(loc, scanner, (char)(0x80 | (cp & 63)));
+        return;
+    }
+    _append_buffer_char(loc, scanner, (char)(0xF0 | (cp >> 18)));
+    _append_buffer_char(loc, scanner, (char)(0x80 | ((cp >> 12) & 63)));
+    _append_buffer_char(loc, scanner, (char)(0x80 | ((cp >> 6) & 63)));
+    _append_buffer_char(loc, scanner, (char)(0x80 | (cp & 63)));
+}
+
 %}
 %x string
 %x comment
@@ -324,6 +369,17 @@ _append_buffer_char(YYLTYPE *loc, yyscan_t scanner, char c)
     return TOK_LIT_DECINT;
 }
 
+    /* Floating point with an exponent (1e-6, 2.5E3, .5e1) */
+[0-9]+(\.[0-9]*)?[eE][+-]?[0-9]+ |
+\.[0-9]+[eE][+-]?[0-9]+ {
+    char *val;
+    val = strdup(yytext);
+    if ( NULL == val ) {
+        return *yytext;
+    }
+    yylval->numval = val;
+    return TOK_LIT_FLOAT;
+}
     /* Floating point with f suffix (f32) */
 [0-9]+\.[0-9]+[fF] {
     char *val;
@@ -402,7 +458,21 @@ _append_buffer_char(YYLTYPE *loc, yyscan_t scanner, char c)
 <string>\\x[0-9a-fA-F][0-9a-fA-F]? {
     _append_buffer_char(yylloc, yyscanner, strtol(yytext + 2, 0, 16));
 }
-<string>\\[\\"] {
+<string>\\[\\"'] {
+    _append_buffer_char(yylloc, yyscanner, yytext[1]);
+}
+<string>\\[abfnrtv] {
+    _append_buffer_char(yylloc, yyscanner, _escape_char(yytext[1]));
+}
+<string>\\u[0-9a-fA-F]{4} {
+    _append_buffer_utf8(yylloc, yyscanner, strtol(yytext + 2, 0, 16));
+}
+<string>\\U[0-9a-fA-F]{8} {
+    _append_buffer_utf8(yylloc, yyscanner, strtol(yytext + 2, 0, 16));
+}
+<string>\\. {
+    fprintf(stderr, "error: line %d: unknown escape in a string literal: %s\n",
+            yylloc->first_line, yytext);
     _append_buffer_char(yylloc, yyscanner, yytext[1]);
 }
 <string>\" {
@@ -415,10 +485,39 @@ _append_buffer_char(YYLTYPE *loc, yyscan_t scanner, char c)
 
 
     /* Character literal */
-\'(\\[ntr0\\\'"]|[^\\\'\n])\' {
+    /* Character literal with \xHH, \uXXXX or \UXXXXXXXX: the code point */
+\'\\x[0-9a-fA-F]{2}\' |
+\'\\u[0-9a-fA-F]{4}\' |
+\'\\U[0-9a-fA-F]{8}\' {
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%ld", strtol(yytext + 3, 0, 16));
+    yylval->numval = strdup(buf);
+    return TOK_LIT_CHAR;
+}
+    /* Character literal of one UTF-8 character of 2 to 4 bytes */
+\'[\xC0-\xF7][\x80-\xBF]{1,3}\' {
+    const unsigned char *p = (const unsigned char *)yytext + 1;
+    long v = 0;
+    int n = 0;
+    if (p[0] >= 0xF0) { v = p[0] & 7; n = 3; }
+    else if (p[0] >= 0xE0) { v = p[0] & 15; n = 2; }
+    else { v = p[0] & 31; n = 1; }
+    for (int i = 1; i <= n; i++) {
+        v = (v << 6) | (p[i] & 63);
+    }
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%ld", v);
+    yylval->numval = strdup(buf);
+    return TOK_LIT_CHAR;
+}
+\'(\\[ntr0abfv\\\'"]|[^\\\'\n])\' {
     int c;
     if (yytext[1] == '\\') {
         switch (yytext[2]) {
+        case 'a': c = 7; break;
+        case 'b': c = 8; break;
+        case 'f': c = 12; break;
+        case 'v': c = 11; break;
         case 'n': c = '\n'; break;
         case 't': c = '\t'; break;
         case 'r': c = '\r'; break;

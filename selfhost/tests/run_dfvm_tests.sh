@@ -866,9 +866,11 @@ dfvm_test "dfvm_string_with_semicolon" \
     'fn main() { println("a;b"); println(";;c") }' \
     "a;b;;c"
 
+# An escape in a string literal: \t is a tab, which the assembly writes
+# as an escape again.
 dfvm_test "dfvm_string_with_backslash" \
     'fn main() { println("tab\there") }' \
-    'tab\there'
+    $'tab\there'
 
 dfvm_test "dfvm_large_constants" \
     'fn main() { println(9223372036854775807); println(0 - 9223372036854775807); println(4294967296) }' \

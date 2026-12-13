@@ -555,15 +555,20 @@ let N: i64 = 0
 fn main() (r: i32) { mut H = 2.5 println(__f2i(H * 2.0)) let w: f64 = H println(__f2i(w * 4.0)) mut H = 7 println(__f2i(H * 2.0)) let k: i64 = 3 mut H = k println(__f2i(H + 0.5)) mut N = 3.9 println(N) println(__f2i(H + H)) mut r = 0 }' \
     "51014336"
 
-compile_fails "error_float_global_initial_value" \
+# A float global starts with any float literal or constant whole number;
+# the compiler computes its bits.
+compile_and_run "float_global_initial_values" \
     'let G: f64 = 1.5
-fn main() (r: i32) { mut r = 0 }' \
-    "the initial value of a float global must be 0"
+let W: f64 = 3
+let N: f64 = -2.25
+let E: f64 = 1e-3
+fn main() (r: i32) { println(__f2i(G * 4.0)) println(__f2i(W)) println(__f2i(N * 4.0)) println(__f2i(E * 1e6)) mut r = 0 }' \
+    "63-91000"
 
-compile_fails "error_float_global_whole_initial_value" \
-    'let G: f64 = 3
+compile_fails "error_float_global_not_a_number" \
+    'let G: f64 = "x"
 fn main() (r: i32) { mut r = 0 }' \
-    "the initial value of a float global must be 0"
+    "the initial value of a float global must be a number: G"
 
 echo "--- Route Conditions ---"
 compile_and_run "route_condition_numbers" \
@@ -1461,10 +1466,10 @@ compile_fails "error_global_initial_value_divides_by_zero" \
 fn main() (r: i64) { println(g_x) mut r = 0 }' \
     "the initial value of a global divides by zero: g_x"
 
-compile_fails "error_global_initial_value_float_not_zero" \
-    'let g_f: f64 = 2.5
+compile_fails "error_whole_global_with_a_float" \
+    'let g_n: i64 = 2.5
 fn main() (r: i64) { mut r = 0 }' \
-    "the initial value of a float global must be 0 (assign it in a function): g_f"
+    "the initial value of a whole-number global cannot be a float: g_n"
 
 # A name that starts like a builtin but is not one this compiler has used
 # to compile into nothing, and the program crashed when it ran.
