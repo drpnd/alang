@@ -109,9 +109,9 @@ fn fail(msg: i64) (r: i64) {
 
 // === Numbers in f64 for the tables of the rotations ===
 
-let g_pi_half: f64 = 0.0
-let g_two_over_pi: f64 = 0.0
-let g_ln2: f64 = 0.0
+let g_pi_half: f64 = 1.5707963267948966
+let g_two_over_pi: f64 = 0.6366197723675814
+let g_ln2: f64 = 0.6931471805599453
 let g_sin: f64 = 0.0
 let g_cos: f64 = 0.0
 
@@ -507,12 +507,12 @@ let g_ple_proj: i64 = 0   // per_layer_model_projection: g_nl * g_pd rows of g_h
 let g_ple_norm: i64 = 0   // f32
 let g_final_norm: i64 = 0 // f32
 
-let g_eps: f64 = 0.0
+let g_eps: f64 = 0.000001
 let g_embed_scale: f64 = 0.0
-let g_ple_embed_scale: f64 = 0.0
+let g_ple_embed_scale: f64 = 16.0
 let g_ple_proj_scale: f64 = 0.0
-let g_ple_in_scale: f64 = 0.0
-let g_softcap: f64 = 0.0
+let g_ple_in_scale: f64 = 0.7071067811865476   // 1 / sqrt(2)
+let g_softcap: f64 = 30.0
 
 // Layer i has 32 words at g_layers + 256 i:
 //  0 q_proj  1 k_proj  2 v_proj  3 o_proj  4 gate_proj  5 up_proj
@@ -755,8 +755,17 @@ fn job_add(kind: i64, dst: i64, w: i64, x: i64, rows: i64, cols: i64, upw: i64, 
     mut r = 0
 }
 
-fn mv(dst: i64, w: i64, x: i64, rows: i64, cols: i64) (r: i64) {
-    mut r = job_add(0, dst, w, x, rows, cols, 0, 0, 0)
+// dst = w x: the bf16 matrix at w has dst.len rows of x.len.
+fn mv(dst: [f32], w: i64, x: [f32]) (r: i64) {
+    mut r = job_add(0, dst.ptr, w, x.ptr, dst.len, x.len, 0, 0, 0)
+}
+
+// The first half of an MLP: gate = wg x, up = wu x, out = gelu(gate) *
+// up, block by block on the worker that computed it.
+fn mv_gelu(gate: [f32], wg: i64, up: [f32], wu: i64, out: [f32], x: [f32]) (r: i64) {
+    mut r = same_len(gate.len, up.len, "mv_gelu")
+    mut r = same_len(gate.len, out.len, "mv_gelu")
+    mut r = job_add(1, gate.ptr, wg, x.ptr, gate.len, x.len, wu, up.ptr, out.ptr)
 }
 
 // One worker: blocks from the counter until none is left.
@@ -805,88 +814,187 @@ fn job_run() (r: i64) {
     mut r = 0
 }
 
+// === Vectors as slices ===
+//
+// The vector kernels of the DFVM assembler take addresses and a length.
+// These take slices [f32] and check that the lengths agree: a wrong part
+// of a buffer stops the program with the name of the operation instead
+// of reading or writing the wrong memory.
+
+fn same_len(a: i64, b: i64, what: i64) (r: i64) {
+    if a != b {
+        mut r = put_str(2, what)
+        mut r = fail(": the vectors differ in length")
+    }
+    mut r = 0
+}
+
+// d = a + b, d = a - b, d = a * b (element by element)
+fn v_add(d: [f32], a: [f32], b: [f32]) (r: i64) {
+    mut r = same_len(d.len, a.len, "v_add")
+    mut r = same_len(d.len, b.len, "v_add")
+    mut r = __vec_add_f32(d.ptr, a.ptr, b.ptr, d.len)
+}
+
+fn v_sub(d: [f32], a: [f32], b: [f32]) (r: i64) {
+    mut r = same_len(d.len, a.len, "v_sub")
+    mut r = same_len(d.len, b.len, "v_sub")
+    mut r = __vec_sub_f32(d.ptr, a.ptr, b.ptr, d.len)
+}
+
+fn v_mul(d: [f32], a: [f32], b: [f32]) (r: i64) {
+    mut r = same_len(d.len, a.len, "v_mul")
+    mut r = same_len(d.len, b.len, "v_mul")
+    mut r = __vec_mul_f32(d.ptr, a.ptr, b.ptr, d.len)
+}
+
+// d = a * s
+fn v_scale(d: [f32], a: [f32], s: f64) (r: i64) {
+    mut r = same_len(d.len, a.len, "v_scale")
+    mut r = __vec_scale_f32(d.ptr, a.ptr, s, d.len)
+}
+
+// y = y + s * x
+fn v_axpy(y: [f32], s: f64, x: [f32]) (r: i64) {
+    mut r = same_len(y.len, x.len, "v_axpy")
+    mut r = __vec_axpy_f32(y.ptr, s, x.ptr, y.len)
+}
+
+fn v_fill(d: [f32], s: f64) (r: i64) {
+    mut r = __vec_fill_f32(d.ptr, s, d.len)
+}
+
+// d = exp(a), tanh(a), gelu(a) with tanh
+fn v_exp(d: [f32], a: [f32]) (r: i64) {
+    mut r = same_len(d.len, a.len, "v_exp")
+    mut r = __vec_exp_f32(d.ptr, a.ptr, d.len)
+}
+
+fn v_tanh(d: [f32], a: [f32]) (r: i64) {
+    mut r = same_len(d.len, a.len, "v_tanh")
+    mut r = __vec_tanh_f32(d.ptr, a.ptr, d.len)
+}
+
+fn v_gelu(d: [f32], a: [f32]) (r: i64) {
+    mut r = same_len(d.len, a.len, "v_gelu")
+    mut r = __vec_gelu_tanh_f32(d.ptr, a.ptr, d.len)
+}
+
+// d = the bf16 values w as f32
+fn v_from_bf16(d: [f32], w: [bf16]) (r: i64) {
+    mut r = same_len(d.len, w.len, "v_from_bf16")
+    mut r = __vec_bf16_to_f32(d.ptr, w.ptr, d.len)
+}
+
+fn v_dot(a: [f32], b: [f32]) (r: f64) {
+    let c: i64 = same_len(a.len, b.len, "v_dot")
+    mut r = __vec_dot_f32(a.ptr, b.ptr, a.len)
+}
+
+fn v_sum(a: [f32]) (r: f64) {
+    mut r = __vec_sum_f32(a.ptr, a.len)
+}
+
+fn v_sumsq(a: [f32]) (r: f64) {
+    mut r = __vec_sumsq_f32(a.ptr, a.len)
+}
+
+fn v_max(a: [f32]) (r: f64) {
+    mut r = __vec_max_f32(a.ptr, a.len)
+}
+
+fn v_argmax(a: [f32]) (r: i64) {
+    mut r = __vec_argmax_f32(a.ptr, a.len)
+}
+
+// n floats of new memory, with 64 bytes behind them as the buffers have
+// always had.
+fn f32s(n: i64) (r: [f32]) {
+    mut r = make([f32], n + 16)[..n]
+}
+
 // === The steps of a forward pass ===
 
-let g_x: i64 = 0        // the hidden state, g_h floats
-let g_xn: i64 = 0       // a normed copy
-let g_q: i64 = 0
-let g_k: i64 = 0
-let g_v: i64 = 0
-let g_att: i64 = 0      // the attention of every head
-let g_o: i64 = 0        // the output of a part of a layer, g_h floats
-let g_gate: i64 = 0
-let g_up: i64 = 0
-let g_mid: i64 = 0      // gelu(gate) * up
-let g_pg: i64 = 0       // the per-layer gate
-let g_ple_tok: i64 = 0
-let g_ple_ctx: i64 = 0
-let g_ple_in: i64 = 0   // the per-layer inputs of all layers
-let g_scores: i64 = 0
-let g_tmp: i64 = 0
-let g_t1: i64 = 0
-let g_t2: i64 = 0
-let g_t3: i64 = 0
-let g_t4: i64 = 0
-let g_logits: i64 = 0
+let g_x: [f32]          // the hidden state, g_h floats
+let g_xn: [f32]         // a normed copy
+let g_q: [f32]          // g_nh * g_max_hd
+let g_k: [f32]          // g_nkv * g_max_hd
+let g_v: [f32]
+let g_att: [f32]        // the attention of every head
+let g_o: [f32]          // the output of a part of a layer, g_h floats
+let g_gate: [f32]       // g_max_inter
+let g_up: [f32]
+let g_mid: [f32]        // gelu(gate) * up
+let g_pg: [f32]         // the per-layer gate, g_pd
+let g_ple_tok: [f32]    // g_nl * g_pd
+let g_ple_ctx: [f32]
+let g_ple_in: [f32]     // the per-layer inputs of all layers
+let g_scores: [f32]     // g_max_pos
+let g_tmp: [f32]
+let g_t1: [f32]         // g_max_hd
+let g_t2: [f32]
+let g_t3: [f32]
+let g_t4: [f32]
+let g_logits: [f32]     // g_vocab
 
 // the rotations of this position: local layers (g_half_l pairs, the
 // second element of a pair g_fh_l further) and global layers
-let g_cos_l: i64 = 0
-let g_sin_l: i64 = 0
-let g_cos_g: i64 = 0
-let g_sin_g: i64 = 0
+let g_cos_l: [f32]
+let g_sin_l: [f32]
+let g_cos_g: [f32]
+let g_sin_g: [f32]
 let g_half_l: i64 = 0
 let g_fh_l: i64 = 0
 let g_half_g: i64 = 0
 let g_fh_g: i64 = 0
-let g_ln_theta_l: f64 = 0.0
-let g_ln_theta_g: f64 = 0.0
+let g_ln_theta_l: f64 = 9.210340371976184   // ln 10000
+let g_ln_theta_g: f64 = 13.815510557964274  // ln 1000000
 
 fn alloc_buffers() (r: i64) {
     let qn: i64 = g_nh * g_max_hd
-    mut g_x = __malloc(g_h * 4 + 64)
-    mut g_xn = __malloc(g_h * 4 + 64)
-    mut g_q = __malloc(qn * 4 + 64)
-    mut g_k = __malloc(g_nkv * g_max_hd * 4 + 64)
-    mut g_v = __malloc(g_nkv * g_max_hd * 4 + 64)
-    mut g_att = __malloc(qn * 4 + 64)
-    mut g_o = __malloc(g_h * 4 + 64)
-    mut g_gate = __malloc(g_max_inter * 4 + 64)
-    mut g_up = __malloc(g_max_inter * 4 + 64)
-    mut g_mid = __malloc(g_max_inter * 4 + 64)
-    mut g_pg = __malloc(g_pd * 4 + 64)
-    mut g_ple_tok = __malloc(g_nl * g_pd * 4 + 64)
-    mut g_ple_ctx = __malloc(g_nl * g_pd * 4 + 64)
-    mut g_ple_in = __malloc(g_nl * g_pd * 4 + 64)
-    mut g_scores = __malloc(g_max_pos * 4 + 64)
-    mut g_tmp = __malloc(g_max_pos * 4 + 64)
-    mut g_t1 = __malloc(g_max_hd * 4 + 64)
-    mut g_t2 = __malloc(g_max_hd * 4 + 64)
-    mut g_t3 = __malloc(g_max_hd * 4 + 64)
-    mut g_t4 = __malloc(g_max_hd * 4 + 64)
-    mut g_cos_l = __malloc(g_max_hd * 4 + 64)
-    mut g_sin_l = __malloc(g_max_hd * 4 + 64)
-    mut g_cos_g = __malloc(g_max_hd * 4 + 64)
-    mut g_sin_g = __malloc(g_max_hd * 4 + 64)
-    mut g_logits = __malloc(g_vocab * 4 + 64)
+    mut g_x = f32s(g_h)
+    mut g_xn = f32s(g_h)
+    mut g_q = f32s(qn)
+    mut g_k = f32s(g_nkv * g_max_hd)
+    mut g_v = f32s(g_nkv * g_max_hd)
+    mut g_att = f32s(qn)
+    mut g_o = f32s(g_h)
+    mut g_gate = f32s(g_max_inter)
+    mut g_up = f32s(g_max_inter)
+    mut g_mid = f32s(g_max_inter)
+    mut g_pg = f32s(g_pd)
+    mut g_ple_tok = f32s(g_nl * g_pd)
+    mut g_ple_ctx = f32s(g_nl * g_pd)
+    mut g_ple_in = f32s(g_nl * g_pd)
+    mut g_scores = f32s(g_max_pos)
+    mut g_tmp = f32s(g_max_pos)
+    mut g_t1 = f32s(g_max_hd)
+    mut g_t2 = f32s(g_max_hd)
+    mut g_t3 = f32s(g_max_hd)
+    mut g_t4 = f32s(g_max_hd)
+    mut g_cos_l = f32s(g_max_hd)
+    mut g_sin_l = f32s(g_max_hd)
+    mut g_cos_g = f32s(g_max_hd)
+    mut g_sin_g = f32s(g_max_hd)
+    mut g_logits = f32s(g_vocab)
     mut g_job = __malloc(1024)
     mut r = 0
 }
 
-// dst = x / sqrt(mean of x * x + eps) * w; no w when w is 0.
-fn rmsnorm(dst: i64, x: i64, w: i64, n: i64) (r: i64) {
-    let ss: f64 = __vec_sumsq_f32(x, n)
-    let nf: f64 = n
-    let s: f64 = 1.0 / __fsqrt(ss / nf + g_eps)
-    mut r = __vec_scale_f32(dst, x, s, n)
+// dst = x / sqrt(mean of x * x + eps) * w, w the address of x.len f32
+// weights; no w when it is 0.
+fn rmsnorm(dst: [f32], x: [f32], w: i64) (r: i64) {
+    let nf: f64 = x.len
+    let s: f64 = 1.0 / __fsqrt(v_sumsq(x) / nf + g_eps)
+    mut r = v_scale(dst, x, s)
     if w != 0 {
-        mut r = __vec_mul_f32(dst, dst, w, n)
+        mut r = v_mul(dst, dst, view([f32], w, x.len))
     }
 }
 
 // The cos and sin of the rotations at position pos: pair i of a head of
 // hd turns by pos * theta^(-i / (hd / 2)), for the first half pairs.
-fn rope_table(cs: i64, sn: i64, half: i64, fh: i64, ln_theta: f64, pos: i64) (r: i64) {
+fn rope_table(cs: [f32], sn: [f32], half: i64, fh: i64, ln_theta: f64, pos: i64) (r: i64) {
     let i: i64 = 0
     let fhf: f64 = fh
     let posf: f64 = pos
@@ -894,8 +1002,8 @@ fn rope_table(cs: i64, sn: i64, half: i64, fh: i64, ln_theta: f64, pos: i64) (r:
         let fi: f64 = i
         let freq: f64 = exp64(0.0 - fi / fhf * ln_theta)
         mut r = sincos(posf * freq)
-        mut r = __mem_store_f32(cs + i * 4, g_cos)
-        mut r = __mem_store_f32(sn + i * 4, g_sin)
+        mut cs[i] = g_cos
+        mut sn[i] = g_sin
         mut i = i + 1
     }
     mut r = 0
@@ -906,18 +1014,26 @@ fn rope_tables(pos: i64) (r: i64) {
     mut r = rope_table(g_cos_g, g_sin_g, g_half_g, g_fh_g, g_ln_theta_g, pos)
 }
 
-// Rotate one head x: (x1, x2) = (x1 c - x2 s, x1 s + x2 c).
-fn rope(x: i64, half: i64, fh: i64, cs: i64, sn: i64) (r: i64) {
-    let x2: i64 = x + fh * 4
-    mut r = __vec_mul_f32(g_t1, x, cs, half)
-    mut r = __vec_mul_f32(g_t2, x2, sn, half)
-    mut r = __vec_mul_f32(g_t3, x, sn, half)
-    mut r = __vec_mul_f32(g_t4, x2, cs, half)
-    mut r = __vec_sub_f32(x, g_t1, g_t2, half)
-    mut r = __vec_add_f32(x2, g_t3, g_t4, half)
+// Rotate one head x: (x1, x2) = (x1 c - x2 s, x1 s + x2 c), x1 the first
+// half elements, x2 those fh further.
+fn rope(x: [f32], half: i64, fh: i64, cs: [f32], sn: [f32]) (r: i64) {
+    let x1 = x[..half]
+    let x2 = x[fh..fh + half]
+    let c = cs[..half]
+    let s = sn[..half]
+    let t1 = g_t1[..half]
+    let t2 = g_t2[..half]
+    let t3 = g_t3[..half]
+    let t4 = g_t4[..half]
+    mut r = v_mul(t1, x1, c)
+    mut r = v_mul(t2, x2, s)
+    mut r = v_mul(t3, x1, s)
+    mut r = v_mul(t4, x2, c)
+    mut r = v_sub(x1, t1, t2)
+    mut r = v_add(x2, t3, t4)
 }
 
-fn rope_head(x: i64, full: i64) (r: i64) {
+fn rope_head(x: [f32], full: i64) (r: i64) {
     if full == 1 {
         mut r = rope(x, g_half_g, g_fh_g, g_cos_g, g_sin_g)
     } else {
@@ -925,48 +1041,55 @@ fn rope_head(x: i64, full: i64) (r: i64) {
     }
 }
 
-// s = softmax(s) for n scores.
-fn softmax(s: i64, n: i64) (r: i64) {
-    let m: f64 = __vec_max_f32(s, n)
-    mut r = __vec_fill_f32(g_tmp, m, n)
-    mut r = __vec_sub_f32(s, s, g_tmp, n)
-    mut r = __vec_exp_f32(s, s, n)
-    let sum: f64 = __vec_sum_f32(s, n)
-    mut r = __vec_scale_f32(s, s, 1.0 / sum, n)
+// s = softmax(s)
+fn softmax(s: [f32]) (r: i64) {
+    let t = g_tmp[..s.len]
+    mut r = v_fill(t, v_max(s))
+    mut r = v_sub(s, s, t)
+    mut r = v_exp(s, s)
+    mut r = v_scale(s, s, 1.0 / v_sum(s))
 }
 
 // The attention of layer li at position pos.
 fn attention(li: i64, pos: i64) (r: i64) {
     let hd: i64 = lw(li, 17)
     let full: i64 = lw(li, 19)
+    let kvn: i64 = g_nkv * hd
+    let q = g_q[..g_nh * hd]
+    let k = g_k[..kvn]
+    let v = g_v[..kvn]
+    let att = g_att[..g_nh * hd]
     let h: i64 = 0
-    mut r = rmsnorm(g_xn, g_x, lw(li, 9), g_h)
+    mut r = rmsnorm(g_xn, g_x, lw(li, 9))
     mut r = job_clear()
-    mut r = mv(g_q, lw(li, 0), g_xn, g_nh * hd, g_h)
+    mut r = mv(q, lw(li, 0), g_xn)
     if lw(li, 20) == 0 {
-        mut r = mv(g_k, lw(li, 1), g_xn, g_nkv * hd, g_h)
-        mut r = mv(g_v, lw(li, 2), g_xn, g_nkv * hd, g_h)
+        mut r = mv(k, lw(li, 1), g_xn)
+        mut r = mv(v, lw(li, 2), g_xn)
     }
     mut r = job_run()
     mut h = 0
     while h < g_nh {
-        mut r = rmsnorm(g_q + h * hd * 4, g_q + h * hd * 4, lw(li, 14), hd)
-        mut r = rope_head(g_q + h * hd * 4, full)
+        let qh = q[h * hd..(h + 1) * hd]
+        mut r = rmsnorm(qh, qh, lw(li, 14))
+        mut r = rope_head(qh, full)
         mut h = h + 1
     }
-    let kc: i64 = lw(li, 22)
-    let vc: i64 = lw(li, 23)
-    let kvn: i64 = g_nkv * hd
+    // the caches of keys and values: g_max_pos positions of kvn
+    let kc: [f32] = view([f32], lw(li, 22), g_max_pos * kvn)
+    let vc: [f32] = view([f32], lw(li, 23), g_max_pos * kvn)
     if lw(li, 20) == 0 {
         mut h = 0
         while h < g_nkv {
-            mut r = rmsnorm(g_k + h * hd * 4, g_k + h * hd * 4, lw(li, 15), hd)
-            mut r = rope_head(g_k + h * hd * 4, full)
-            mut r = rmsnorm(g_v + h * hd * 4, g_v + h * hd * 4, 0, hd)
+            let kh = k[h * hd..(h + 1) * hd]
+            let vh = v[h * hd..(h + 1) * hd]
+            mut r = rmsnorm(kh, kh, lw(li, 15))
+            mut r = rope_head(kh, full)
+            mut r = rmsnorm(vh, vh, 0)
             mut h = h + 1
         }
-        mut r = __vec_scale_f32(kc + pos * kvn * 4, g_k, 1.0, kvn)
-        mut r = __vec_scale_f32(vc + pos * kvn * 4, g_v, 1.0, kvn)
+        mut r = v_scale(kc[pos * kvn..(pos + 1) * kvn], k, 1.0)
+        mut r = v_scale(vc[pos * kvn..(pos + 1) * kvn], v, 1.0)
     }
     let start: i64 = 0
     if full == 0 {
@@ -974,87 +1097,95 @@ fn attention(li: i64, pos: i64) (r: i64) {
             mut start = pos - g_window + 1
         }
     }
-    let n: i64 = pos - start + 1
+    let sc = g_scores[..pos - start + 1]
     let rep: i64 = g_nh / g_nkv
     mut h = 0
     while h < g_nh {
         let kvh: i64 = h / rep
-        let qh: i64 = g_q + h * hd * 4
+        let qh = q[h * hd..(h + 1) * hd]
         let p: i64 = start
         while p <= pos {
-            mut r = __mem_store_f32(g_scores + (p - start) * 4, __vec_dot_f32(qh, kc + (p * kvn + kvh * hd) * 4, hd))
+            let ko: i64 = p * kvn + kvh * hd
+            mut sc[p - start] = v_dot(qh, kc[ko..ko + hd])
             mut p = p + 1
         }
-        mut r = softmax(g_scores, n)
-        let oh: i64 = g_att + h * hd * 4
-        mut r = __vec_fill_f32(oh, 0.0, hd)
+        mut r = softmax(sc)
+        let oh = att[h * hd..(h + 1) * hd]
+        mut r = v_fill(oh, 0.0)
         mut p = start
         while p <= pos {
-            mut r = __vec_axpy_f32(oh, __mem_load_f32(g_scores + (p - start) * 4), vc + (p * kvn + kvh * hd) * 4, hd)
+            let vo: i64 = p * kvn + kvh * hd
+            mut r = v_axpy(oh, sc[p - start], vc[vo..vo + hd])
             mut p = p + 1
         }
         mut h = h + 1
     }
     mut r = job_clear()
-    mut r = mv(g_o, lw(li, 3), g_att, g_h, g_nh * hd)
+    mut r = mv(g_o, lw(li, 3), att)
     mut r = job_run()
-    mut r = rmsnorm(g_o, g_o, lw(li, 10), g_h)
-    mut r = __vec_add_f32(g_x, g_x, g_o, g_h)
+    mut r = rmsnorm(g_o, g_o, lw(li, 10))
+    mut r = v_add(g_x, g_x, g_o)
 }
 
 fn mlp(li: i64) (r: i64) {
     let inter: i64 = lw(li, 18)
-    mut r = rmsnorm(g_xn, g_x, lw(li, 11), g_h)
+    let mid = g_mid[..inter]
+    mut r = rmsnorm(g_xn, g_x, lw(li, 11))
     mut r = job_clear()
-    mut r = job_add(1, g_gate, lw(li, 4), g_xn, inter, g_h, lw(li, 5), g_up, g_mid)
+    mut r = mv_gelu(g_gate[..inter], lw(li, 4), g_up[..inter], lw(li, 5), mid, g_xn)
     mut r = job_run()
     mut r = job_clear()
-    mut r = mv(g_o, lw(li, 6), g_mid, g_h, inter)
+    mut r = mv(g_o, lw(li, 6), mid)
     mut r = job_run()
-    mut r = rmsnorm(g_o, g_o, lw(li, 12), g_h)
-    mut r = __vec_add_f32(g_x, g_x, g_o, g_h)
+    mut r = rmsnorm(g_o, g_o, lw(li, 12))
+    mut r = v_add(g_x, g_x, g_o)
+}
+
+// The layer scalar of layer li (an f32 in word 16 of the layer).
+fn layer_scalar(li: i64) (r: f64) {
+    mut r = view([f32], g_layers + li * 256 + 16 * 8, 1)[0]
 }
 
 fn per_layer(li: i64) (r: i64) {
     mut r = job_clear()
-    mut r = mv(g_pg, lw(li, 7), g_x, g_pd, g_h)
+    mut r = mv(g_pg, lw(li, 7), g_x)
     mut r = job_run()
-    mut r = __vec_gelu_tanh_f32(g_pg, g_pg, g_pd)
-    mut r = __vec_mul_f32(g_pg, g_pg, g_ple_in + li * g_pd * 4, g_pd)
+    mut r = v_gelu(g_pg, g_pg)
+    mut r = v_mul(g_pg, g_pg, g_ple_in[li * g_pd..(li + 1) * g_pd])
     mut r = job_clear()
-    mut r = mv(g_o, lw(li, 8), g_pg, g_h, g_pd)
+    mut r = mv(g_o, lw(li, 8), g_pg)
     mut r = job_run()
-    mut r = rmsnorm(g_o, g_o, lw(li, 13), g_h)
-    mut r = __vec_add_f32(g_x, g_x, g_o, g_h)
-    let sc: f64 = __mem_load_f32(g_layers + li * 256 + 16 * 8)
-    mut r = __vec_scale_f32(g_x, g_x, sc, g_h)
+    mut r = rmsnorm(g_o, g_o, lw(li, 13))
+    mut r = v_add(g_x, g_x, g_o)
+    mut r = v_scale(g_x, g_x, layer_scalar(li))
 }
 
 // The per-layer inputs of all layers for token tok (g_x holds its
 // embedding).
 fn per_layer_inputs(tok: i64) (r: i64) {
     let n: i64 = g_nl * g_pd
-    mut r = __vec_bf16_to_f32(g_ple_tok, g_ple_embed + tok * n * 2, n)
-    mut r = __vec_scale_f32(g_ple_tok, g_ple_tok, g_ple_embed_scale, n)
+    mut r = v_from_bf16(g_ple_tok, view([bf16], g_ple_embed + tok * n * 2, n))
+    mut r = v_scale(g_ple_tok, g_ple_tok, g_ple_embed_scale)
     mut r = job_clear()
-    mut r = mv(g_ple_ctx, g_ple_proj, g_x, n, g_h)
+    mut r = mv(g_ple_ctx, g_ple_proj, g_x)
     mut r = job_run()
-    mut r = __vec_scale_f32(g_ple_ctx, g_ple_ctx, g_ple_proj_scale, n)
+    mut r = v_scale(g_ple_ctx, g_ple_ctx, g_ple_proj_scale)
     let l: i64 = 0
     while l < g_nl {
-        mut r = rmsnorm(g_ple_ctx + l * g_pd * 4, g_ple_ctx + l * g_pd * 4, g_ple_norm, g_pd)
+        let c = g_ple_ctx[l * g_pd..(l + 1) * g_pd]
+        mut r = rmsnorm(c, c, g_ple_norm)
         mut l = l + 1
     }
-    mut r = __vec_add_f32(g_ple_in, g_ple_ctx, g_ple_tok, n)
-    mut r = __vec_scale_f32(g_ple_in, g_ple_in, g_ple_in_scale, n)
+    mut r = v_add(g_ple_in, g_ple_ctx, g_ple_tok)
+    mut r = v_scale(g_ple_in, g_ple_in, g_ple_in_scale)
 }
 
 let g_top: f64 = 0.0
 
 // One forward pass: token tok at position pos.  Returns the next token.
 fn forward(tok: i64, pos: i64) (r: i64) {
-    mut r = __vec_bf16_to_f32(g_x, g_embed + tok * g_h * 2, g_h)
-    mut r = __vec_scale_f32(g_x, g_x, g_embed_scale, g_h)
+    mut r = v_from_bf16(g_x, view([bf16], g_embed + tok * g_h * 2, g_h))
+    mut r = v_scale(g_x, g_x, g_embed_scale)
     mut r = per_layer_inputs(tok)
     mut r = rope_tables(pos)
     let li: i64 = 0
@@ -1064,15 +1195,15 @@ fn forward(tok: i64, pos: i64) (r: i64) {
         mut r = per_layer(li)
         mut li = li + 1
     }
-    mut r = rmsnorm(g_xn, g_x, g_final_norm, g_h)
+    mut r = rmsnorm(g_xn, g_x, g_final_norm)
     mut r = job_clear()
-    mut r = mv(g_logits, g_embed, g_xn, g_vocab, g_h)
+    mut r = mv(g_logits, g_embed, g_xn)
     mut r = job_run()
-    mut r = __vec_scale_f32(g_logits, g_logits, 1.0 / g_softcap, g_vocab)
-    mut r = __vec_tanh_f32(g_logits, g_logits, g_vocab)
-    mut r = __vec_scale_f32(g_logits, g_logits, g_softcap, g_vocab)
-    mut g_top = __vec_max_f32(g_logits, g_vocab)
-    mut r = __vec_argmax_f32(g_logits, g_vocab)
+    mut r = v_scale(g_logits, g_logits, 1.0 / g_softcap)
+    mut r = v_tanh(g_logits, g_logits)
+    mut r = v_scale(g_logits, g_logits, g_softcap)
+    mut g_top = v_max(g_logits)
+    mut r = v_argmax(g_logits)
 }
 
 // === Tokenizer ===
@@ -2261,8 +2392,7 @@ fn answer(system: i64, t: i64, n: i64, reply_max: i64) (r: i64) {
     mut r = seg_encode()
     let t0: i64 = __clock_ns()
     if run_turn() == 0 {
-        mut r = put_str(2, "(the conversation is full: /clear starts over, --max-pos makes room)")
-        mut r = put_char(2, 10)
+        mut r = put_str(2, "(the conversation is full: /clear starts over, --max-pos makes room)\n")
     } else {
         mut g_open = 1
         let t1: i64 = __clock_ns()
@@ -2318,8 +2448,7 @@ fn answer(system: i64, t: i64, n: i64, reply_max: i64) (r: i64) {
         mut r = put_num(2, g_pos)
         mut r = put_str(2, " of ")
         mut r = put_num(2, g_max_pos)
-        mut r = put_str(2, " positions used]")
-        mut r = put_char(2, 10)
+        mut r = put_str(2, " positions used]\n")
     }
 }
 
@@ -2340,8 +2469,7 @@ fn chat(system: i64, reply_max: i64) (r: i64) {
     if g_id_turn < 0 {
         mut r = fail("the tokenizer has no turn tokens")
     }
-    mut r = put_str(2, "Type a message and press Enter.  /clear starts over, /quit ends.")
-    mut r = put_char(2, 10)
+    mut r = put_str(2, "Type a message and press Enter.  /clear starts over, /quit ends.\n")
     mut g_pos = 0
     mut g_open = 0
     let go: i64 = 1
@@ -2363,8 +2491,7 @@ fn chat(system: i64, reply_max: i64) (r: i64) {
                     if text_is(t, n, "/clear") == 1 {
                         mut g_pos = 0
                         mut g_open = 0
-                        mut r = put_str(2, "(the conversation starts over)")
-                        mut r = put_char(2, 10)
+                        mut r = put_str(2, "(the conversation starts over)\n")
                     } else {
                         if n > 0 {
                             if n + 64 > seg_cap {
@@ -2473,15 +2600,6 @@ fn arg_num(a: i64) (r: i64) {
 fn main(argc: i64, argv: i64) (r: i64) {
     mut g_out = __malloc(64)
     mut g_nm = __malloc(512)
-    mut g_pi_half = 1.5707963267948966
-    mut g_two_over_pi = 0.6366197723675814
-    mut g_ln2 = 0.6931471805599453
-    mut g_eps = 0.000001
-    mut g_ple_embed_scale = 16.0
-    mut g_ple_in_scale = 0.7071067811865476
-    mut g_softcap = 30.0
-    mut g_ln_theta_l = 9.210340371976184
-    mut g_ln_theta_g = 13.815510557964274
     let t0: i64 = __clock_ns()
 
     let model: i64 = 0
@@ -2683,8 +2801,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
     mut r = put_str(2, " workers; ready in ")
     let ms: f64 = (t1 - t0) / 1000000.0
     mut r = put_fixed1(2, ms)
-    mut r = put_str(2, " ms")
-    mut r = put_char(2, 10)
+    mut r = put_str(2, " ms\n")
 
     if chat_mode == 1 {
         if tokenizer == 0 {
@@ -2716,8 +2833,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
         mut r = put_fixed1(2, tms)
         mut r = put_str(2, " ms; ")
         mut r = put_num(2, g_max_pos)
-        mut r = put_str(2, " positions")
-        mut r = put_char(2, 10)
+        mut r = put_str(2, " positions\n")
         mut g_trace = trace
         mut r = chat(system, reply_max)
         __os_exit(0)
@@ -2775,8 +2891,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
     mut r = put_fixed1(2, pms)
     mut r = put_str(2, " ms (")
     mut r = put_fixed1(2, pms / npf)
-    mut r = put_str(2, " ms per token)")
-    mut r = put_char(2, 10)
+    mut r = put_str(2, " ms per token)\n")
     if ntok > 1 {
         let gms: f64 = (t2 - t_first) / 1000000.0
         let ngf: f64 = ntok - 1
@@ -2788,8 +2903,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
         mut r = put_fixed1(2, gms / ngf)
         mut r = put_str(2, " ms per token, ")
         mut r = put_fixed1(2, ngf * 1000.0 / gms)
-        mut r = put_str(2, " tokens per second)")
-        mut r = put_char(2, 10)
+        mut r = put_str(2, " tokens per second)\n")
     }
     mut r = 0
 }

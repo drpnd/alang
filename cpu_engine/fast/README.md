@@ -89,6 +89,19 @@ program is built around that:
 A row is always summed in the same order, whichever worker takes it, so
 the output does not depend on the number of workers.
 
+## Slices and f32
+
+The buffers of the forward pass are slices `[f32]` (`SYNTAX.md`,
+"Slices"), and a head, a position of the cache of keys and values or a
+layer's per-layer input is a part of one (`q[h * hd..(h + 1) * hd]`).
+The kernels are called through small functions (`v_add`, `v_dot`,
+`v_scale`, `mv`, ...) that take slices and stop the program when the
+lengths differ; every index and part is checked, so a wrong offset ends
+the program with the line instead of touching the wrong memory. The
+weights stay addresses into the mapped file, viewed as `[bf16]` where a
+row is read. The checks cost nothing measurable: the output is the same
+bytes and the speed the same as with raw addresses.
+
 ## Checks
 
 - `test_mock.sh`: `mock_model.py` writes small files with the tensors of
