@@ -2308,7 +2308,7 @@ _expr(dfir_compiler_t *c, expr_t *e)
             _emit(c, IR_OPCODE_TRUNC_F32, &result, 1, ops);
             return result;
         }
-        /* __store_bf16(ptr, val_f64) — truncate f64 to bf16 and store 4 bytes */
+        /* __store_bf16(ptr, val_f64) — truncate f64 to bf16 and store its 2 bytes */
         if (call->callee && strcmp(call->callee, "__store_bf16") == 0) {
             ir_operand_t ops[3];
             int nargs = 0;

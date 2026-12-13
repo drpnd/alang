@@ -3193,11 +3193,14 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     }
 
     case IR_OPCODE_STORE_BF16: {
-        /* Truncate f64 to bf16 and store 4 bytes.
+        /* Truncate f64 to bf16 and store its 2 bytes at the address: a
+         * bf16 is the upper 16 bits of the f32, and an array of them has
+         * a step of 2 bytes (a weight file, __mem_load_bf16).  This used
+         * to store a 4-byte word with the bf16 in its upper half.
          * Load addr first, then value.
          * MOVQ XMM0, val; CVTSD2SS XMM0, XMM0; MOVD R11D, XMM0;
-         * SHR R11D, 16; SHL R11D, 16;
-         * MOV [addr], R11D
+         * SHR R11D, 16;
+         * MOV [addr], R11W
          * The scratch register is R11.  It used to be EAX, which is the
          * register of the first value of a function (SSA %0): that value
          * was lost, and when it was the address itself the store went to
@@ -3217,15 +3220,11 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         tb_byte(&ctx->tb, 0xC1);
         tb_byte(&ctx->tb, 0xEB);
         tb_byte(&ctx->tb, 0x10);
-        /* SHL R11D, 16 */
-        tb_byte(&ctx->tb, REX_B | REX);
-        tb_byte(&ctx->tb, 0xC1);
-        tb_byte(&ctx->tb, 0xE3);
-        tb_byte(&ctx->tb, 0x10);
-        /* MOV [addr], R11D: REX.R 0x89 /r with mod=00 */
+        /* MOV [addr], R11W: 66 REX.R 0x89 /r with mod=00 */
         {
             int rex2 = REX_R;
             if (REG_REX(addr_reg)) rex2 |= REX_B;
+            tb_byte(&ctx->tb, 0x66);
             tb_byte(&ctx->tb, rex2 | REX);
             tb_byte(&ctx->tb, 0x89);
             if (REG_CODE(addr_reg) == 4) {

@@ -134,5 +134,6 @@ run_test "test_shift_right_sign.al" 42
 # A test of the bootstrap alone (the self-hosting compiler has no
 # __store_bf16, and every file in examples/ is built with it too).
 run_test "../bootstrap/tests/test_bf16_store.al" 42
+run_test "../bootstrap/tests/test_bf16_step.al" 42
 
 rm -f "$RTLIB"

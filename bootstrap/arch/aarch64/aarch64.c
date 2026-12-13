@@ -2826,7 +2826,10 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
     }
 
     case IR_OPCODE_STORE_BF16: {
-        /* Truncate f64 to bf16 and store 4 bytes.
+        /* Truncate f64 to bf16 and store its 2 bytes at the address: a
+         * bf16 is the upper 16 bits of the f32, and an array of them has
+         * a step of 2 bytes (a weight file, __mem_load_bf16).  This used
+         * to store a 4-byte word with the bf16 in its upper half.
          * Load address FIRST, then do truncation using X16. */
         int addr_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[0], 17);
         int val_reg = operand_reg_or_imm_scratch(ctx, &inst->operands[1], 16);
@@ -2834,8 +2837,7 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         emit32(&ctx->tb, 0x1E624000U | (8 << 5) | 8);                    /* FCVT S8, D8 */
         emit32(&ctx->tb, 0x1E260000U | (8 << 5) | 16);                   /* FMOV W16, S8 */
         emit32(&ctx->tb, 0x53000000U | (16 << 16) | (31 << 10) | (16 << 5) | 16); /* LSR W16, W16, #16 */
-        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (15 << 10) | (16 << 5) | 16); /* LSL W16, W16, #16 */
-        emit32(&ctx->tb, 0xB9000000U | ((addr_reg & 31) << 5) | 16);     /* STR W16, [Xaddr] */
+        emit32(&ctx->tb, 0x79000000U | ((addr_reg & 31) << 5) | 16);     /* STRH W16, [Xaddr] */
         return 0;
     }
 
@@ -2915,12 +2917,12 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
          * about to be written anyway.  This used to be X9, which holds a
          * variable of the program (SSA %9), so a function with enough
          * variables lost one of them at every __mem_load_bf16.
-         * Load 4 bytes (STORE_BF16 stores bf16 in upper 16 bits of a
-         * 32-bit word). LDR W[dst], [Xbase] */
+         * Load the 2 bytes at the address, as the x86-64 code and the
+         * self-hosting compiler do (for a while this read a 4-byte word
+         * and kept its upper half, the bytes at address + 2).
+         * LDRH W[dst], [Xbase] */
         int sc = dst & 31;
-        emit32(&ctx->tb, 0xB9400000U | ((base_reg & 31) << 5) | sc);
-        /* LSR W[dst], W[dst], #16 — extract bf16 to lower 16 bits */
-        emit32(&ctx->tb, 0x53000000U | (16 << 16) | (31 << 10) | (sc << 5) | sc);
+        emit32(&ctx->tb, 0x79400000U | ((base_reg & 31) << 5) | sc);
         /* LSL W[dst], W[dst], #16 — shift left to form f32 bit pattern */
         emit32(&ctx->tb, 0x53000000U | (16 << 16) | (15 << 10) | (sc << 5) | sc);
         /* FMOV S8, W[dst] — move to FP register (now valid f32) */
