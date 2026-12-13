@@ -100,7 +100,9 @@ lengths differ; every index and part is checked, so a wrong offset ends
 the program with the line instead of touching the wrong memory. The
 weights stay addresses into the mapped file, viewed as `[bf16]` where a
 row is read. The checks cost nothing measurable: the output is the same
-bytes and the speed the same as with raw addresses.
+bytes as with raw addresses, and the speed is not lower (the same on
+Linux x86-64; 10 to 13 percent faster on an M5 Max, a gain whose cause
+was not looked for).
 
 ## Checks
 
