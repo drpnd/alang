@@ -4419,6 +4419,135 @@ _inner_block(dfir_compiler_t *c, inner_block_t *block)
  *======================================================================*/
 
 /*
+ * _block_assigns -- 1 when the statements of block assign the variable
+ * name: a let of it or a mut assignment to it (mut name = ...), also inside while, for,
+ * loop, blocks, if and match.  Closures are not looked into.
+ */
+static int _block_assigns(inner_block_t *b, const char *name);
+
+static int
+_expr_assigns(expr_t *e, const char *name)
+{
+    if (!e) return 0;
+    switch (e->type) {
+    case EXPR_IF:
+        return _block_assigns(e->u.ife.bif, name) ||
+               _block_assigns(e->u.ife.belse, name);
+    case EXPR_MATCH: {
+        match_arm_t *a = e->u.match.block ? e->u.match.block->head : NULL;
+        for (; a; a = a->next) {
+            if (_block_assigns(a->block, name)) return 1;
+        }
+        return 0;
+    }
+    case EXPR_BLOCK:
+        return _block_assigns(e->u.block, name);
+    case EXPR_LET:
+    case EXPR_DECL:
+        return e->u.decl && e->u.decl->id && strcmp(e->u.decl->id, name) == 0;
+    case EXPR_OP:
+        /* mut name = ... */
+        return e->u.op && e->u.op->type == OP_ASSIGN && e->u.op->e0 &&
+               e->u.op->e0->type == EXPR_ID &&
+               strcmp(e->u.op->e0->u.id, name) == 0;
+    default:
+        return 0;
+    }
+}
+
+static int
+_stmt_assigns(stmt_t *st, const char *name)
+{
+    switch (st->type) {
+    case STMT_LET:
+        return st->u.let_decl && st->u.let_decl->id &&
+               strcmp(st->u.let_decl->id, name) == 0;
+    case STMT_REASSIGN:
+        return st->u.reassign && st->u.reassign->e0 &&
+               st->u.reassign->e0->type == EXPR_ID &&
+               strcmp(st->u.reassign->e0->u.id, name) == 0;
+    case STMT_WHILE:
+        return _block_assigns(st->u.whilestmt.block, name);
+    case STMT_FOR:
+        return _block_assigns(st->u.forstmt.block, name);
+    case STMT_LOOP:
+        return _block_assigns(st->u.loopblock, name);
+    case STMT_BLOCK:
+        return _block_assigns(st->u.block, name);
+    case STMT_EXPR:
+        return _expr_assigns(st->u.expr, name);
+    case STMT_EXPR_LIST:
+        if (st->u.exprs) {
+            for (expr_t *e = st->u.exprs->head; e; e = e->next) {
+                if (_expr_assigns(e, name)) return 1;
+            }
+        }
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+static int
+_block_assigns(inner_block_t *b, const char *name)
+{
+    for (; b; b = b->next) {
+        if (!b->stmts) continue;
+        for (stmt_t *st = b->stmts->head; st; st = st->next) {
+            if (_stmt_assigns(st, name)) return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * _result_stmt -- the last statement of the function body when its value
+ * becomes the result (design document 05, D2): the function has a result
+ * variable that it never assigns, and the last statement is an expression
+ * with a value (a call, an operation, a name, a literal, a field).  NULL
+ * otherwise.  The self-hosted compiler has the same rule.
+ */
+static stmt_t *
+_result_stmt(func_t *fn)
+{
+    if (!fn->rets || !fn->rets->head || !fn->rets->head->decl ||
+        !fn->rets->head->decl->id || !fn->block || !fn->block->stmts) {
+        return NULL;
+    }
+    stmt_t *last = fn->block->stmts->head;
+    if (!last) return NULL;
+    while (last->next) last = last->next;
+    expr_t *e = NULL;
+    if (last->type == STMT_EXPR) {
+        e = last->u.expr;
+    } else if (last->type == STMT_EXPR_LIST && last->u.exprs &&
+               last->u.exprs->head && !last->u.exprs->head->next) {
+        /* a block's trailing expression */
+        e = last->u.exprs->head;
+    }
+    if (!e) return NULL;
+    if (e->type == EXPR_OP && e->u.op && e->u.op->type == OP_ASSIGN) {
+        /* an assignment is no value */
+        return NULL;
+    }
+    switch (e->type) {
+    case EXPR_ID:
+    case EXPR_LITERAL:
+    case EXPR_OP:
+    case EXPR_CALL:
+    case EXPR_MEMBER:
+    case EXPR_CAST:
+        break;
+    default:
+        return NULL;
+    }
+    if (_block_assigns(fn->block, fn->rets->head->decl->id)) return NULL;
+    return last;
+}
+
+
+
+/*
  * _func — compile a function definition (AST func_t) to a DFIR ir_func_t.
  *
  * Steps:
@@ -4513,8 +4642,31 @@ _func(dfir_compiler_t *c, func_t *fn)
         }
     }
 
-    /* Compile body */
-    if (fn->block) {
+    /* Compile body.  When the value of the last statement is the result
+     * (_result_stmt), that statement is compiled as `mut r = ...`. */
+    stmt_t *res_stmt = _result_stmt(fn);
+    if (res_stmt) {
+        stmt_t *st = fn->block->stmts->head;
+        for (; st; st = st->next) {
+            if (st != res_stmt) {
+                _stmt(c, st);
+            } else {
+                expr_t target;
+                op_t op;
+                stmt_t assign;
+                memset(&target, 0, sizeof(target));
+                memset(&op, 0, sizeof(op));
+                memset(&assign, 0, sizeof(assign));
+                target.type = EXPR_ID;
+                target.u.id = fn->rets->head->decl->id;
+                op.e0 = &target;
+                op.e1 = st->type == STMT_EXPR ? st->u.expr : st->u.exprs->head;
+                assign.type = STMT_REASSIGN;
+                assign.u.reassign = &op;
+                _stmt(c, &assign);
+            }
+        }
+    } else if (fn->block) {
         _inner_block(c, fn->block);
     }
 

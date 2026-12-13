@@ -1845,6 +1845,53 @@ compile_fails "error_unknown_vec_builtin" \
     "unknown builtin function: __vec_dot_f64"
 
 echo ""
+echo "--- Literals, escapes and the last expression ---"
+
+# The escapes of design document 01 in a string: every byte is printed.
+compile_and_run "string_escapes" \
+    'fn main() (r: i32) { let s = "\a\b\f\n\r\t\v\\\x27\"\x41\101é\U0001F600" let i = 0 while __byte_load(s, i) != 0 { println(__byte_load(s, i)) mut i = i + 1 } mut r = 0 }' \
+    "781210139119239346565195169240159152128"
+
+compile_and_run "character_literals" \
+    "fn main() (r: i32) { println('a') println('\\n') println('\\'') println('é') println('\\u3042') println('\\x41') mut r = 0 }" \
+    "9710392331235465"
+
+# Exponents, a leading point, a trailing point; the bits of a literal are
+# those of the nearest double (0.1, -0.0, the smallest subnormal, the
+# largest double).
+compile_and_run "float_literal_forms_and_bits" \
+    'fn bits(x: f64) (r: i64) { let p = __malloc(8) __mem_store(p, x) mut r = __mem_load(p) }
+fn main() (r: i32) { println(__f2i(2.5e3 + .5e1 + 1e-6 * 1e6 + 1.e1)) println(bits(0.1)) println(bits(-0.0)) println(bits(5e-324)) println(bits(1.7976931348623157e308)) println(bits(2.2250738585072011e-308)) mut r = 0 }' \
+    "2516 4591870180066957722 -9223372036854775808 1 9218868437227405311 4503599627370495"
+
+compile_fails "error_float_literal_too_large" \
+    'fn main() (r: i32) { let x: f64 = 1e400 mut r = 0 }' \
+    "line 1: a float literal too large for an f64"
+
+compile_fails "error_unknown_escape" \
+    'fn main() (r: i32) { __print_str("a\qb") mut r = 0 }' \
+    "line 1: unknown escape in a string or character literal"
+
+compile_fails "error_zero_byte_in_a_string" \
+    'fn main() (r: i32) { __print_str("a\x00b") mut r = 0 }' \
+    "a string cannot hold a zero byte"
+
+# The value of the last expression is the result only when the function
+# never assigns its result variable (design document 05, D2): f and h
+# keep the r they set.
+compile_and_run "result_last_expression_only_when_unassigned" \
+    'fn g() (r: i64) { mut r = 7 }
+fn f() (r: i64) { mut r = 5
+    g() }
+fn h(p: i64) (r: i64) { mut r = 3
+    __mem_store(p, 9) }
+fn k(x: i64) (r: i64) { x + 1 }
+fn m() (r: i64) { g() }
+fn n(x: i64) (r: i64) { if x > 0 { mut r = 1 }
+    x * 10 }
+fn main() (r: i32) { let p = __malloc(16) println(f()) println(h(p)) println(k(1)) println(m()) println(n(4)) mut r = 0 }' \
+    "53271"
+
 echo "--- String Operations ---"
 
 compile_and_run "str_cat_basic" \

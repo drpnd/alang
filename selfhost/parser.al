@@ -163,6 +163,8 @@ let g_ast_val: i64 = 0
 let g_ast_a: i64 = 0
 let g_ast_b: i64 = 0
 let g_ast_c: i64 = 0
+// the line of the source each node comes from (ast_line)
+let g_ast_line: i64 = 0
 let g_ast_count: i64 = 0
 let g_func_list: i64 = 0
 
@@ -1177,8 +1179,20 @@ fn emit_node(kind: i64, val: i64, a: i64, b: i64, c: i64) (r: i64)
     let base: i64 = 0
     mut base = g_ast_count * 8
     mut r = store_node_fields(base, kind, val, a, b, c)
+    if g_ast_count < 131072 {
+        __mem_store(g_ast_line + base, cur_line())
+    }
     mut g_ast_count = g_ast_count + 1
     mut r = g_ast_count - 1
+}
+
+// The line of the source the node nd comes from (0 when unknown).
+fn ast_line(nd: i64) (r: i64)
+{
+    mut r = 0
+    if nd > 0 {
+        if nd < 131072 { mut r = __mem_load(g_ast_line + nd * 8) }
+    }
 }
 
 fn emit_int(val: i64) (r: i64)
@@ -4167,6 +4181,7 @@ fn init_parser1() (r: i64)
     mut g_bool_var = malloc(65536)
     mut g_bool_var_is = malloc(65536)
     mut g_ast_kind = malloc(1048576)
+    mut g_ast_line = malloc(1048576)
     mut g_ast_val = malloc(1048576)
     mut g_sf_struct = malloc(65536)
     mut g_sf_field = malloc(65536)
@@ -5977,10 +5992,61 @@ fn dfvm_closure_record(cname: i64, body_off: i64, ncap: i64, cap_name: i64, cap_
     mut r = 0
 }
 
+// 1 when the statements nd assign the variable name: a `mut name = ...`
+// or `let name ...`, or a compound assignment to it, anywhere in them,
+// also inside if, while, for, loop and match.  Closures are not looked
+// into: their variables are their own.
+fn assigns_name(nd: i64, name: i64) (r: i64)
+{
+    let s: i64 = 0
+    let k: i64 = 0
+    let t: i64 = 0
+    let found: i64 = 0
+    mut found = 0
+    mut s = nd
+    while s > 0 {
+        mut k = __mem_load(g_ast_kind + s * 8)
+        if k == 20 {
+            if assigns_name(__mem_load(g_ast_a + s * 8), name) == 1 { mut found = 1 }
+            mut s = __mem_load(g_ast_b + s * 8)
+        } else {
+            if k == 10 {
+                if my_str_eq(__mem_load(g_ast_val + s * 8), name) == 1 { mut found = 1 }
+            }
+            if k == 9 {
+                mut t = __mem_load(g_ast_a + s * 8)
+                if t > 0 {
+                    if __mem_load(g_ast_kind + t * 8) == 3 {
+                        if my_str_eq(__mem_load(g_ast_val + t * 8), name) == 1 { mut found = 1 }
+                    }
+                }
+            }
+            if k == 11 {
+                if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
+                if assigns_name(__mem_load(g_ast_c + s * 8), name) == 1 { mut found = 1 }
+            }
+            if k == 12 {
+                if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
+            }
+            if k == 13 {
+                if assigns_name(__mem_load(g_ast_c + s * 8), name) == 1 { mut found = 1 }
+            }
+            if k == 17 {
+                if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
+            }
+            if k == 18 {
+                if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
+            }
+            mut s = 0
+        }
+    }
+    mut r = found
+}
+
 // The body of a closure that is a block, written like the body of a
 // function (dfvm_func_body): the value of the last statement becomes the
-// result when the closure declares one, and the result variable is what
-// the closure returns.
+// result when the closure declares one and never assigns it, and the
+// result variable is what the closure returns.
 fn dfvm_closure_block(rets: i64, body: i64) (r: i64)
 {
     let srets: i64 = 0
@@ -5998,7 +6064,7 @@ fn dfvm_closure_block(rets: i64, body: i64) (r: i64)
                 mut last_nd = find_last_stmt(sbody)
                 if res_off >= 0 {
                     if last_nd > 0 {
-                        if dfvm_value_stmt(__mem_load(g_ast_kind + last_nd * 8)) == 1 {
+                        if dfvm_value_stmt(__mem_load(g_ast_kind + last_nd * 8)) - assigns_name(sbody, res_name) == 1 {
                             mut g_dfvm_last = last_nd
                             mut g_dfvm_last_off = res_off
                             mut g_dfvm_last_name = res_name
@@ -9115,7 +9181,11 @@ fn dfvm_func_body(nd: i64) (r: i64)
     }
     mut g_var_count = lvc
     // When the function has a result and its last statement is an
-    // expression, the value of that expression becomes the result.
+    // expression, the value of that expression becomes the result, as in
+    // design document 05 (D2) -- but only when the function does not
+    // assign its result variable anywhere: a function that sets r keeps
+    // it, and a call or store at its end is only a statement
+    // (assigns_name).
     let saved_last: i64 = 0
     let saved_last_off: i64 = 0
     let saved_last_name: i64 = 0
@@ -9146,7 +9216,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
                 mut last_nd = find_last_stmt(body)
                 if res_off >= 0 {
                     if last_nd > 0 {
-                        if dfvm_value_stmt(__mem_load(g_ast_kind + last_nd * 8)) == 1 {
+                        if dfvm_value_stmt(__mem_load(g_ast_kind + last_nd * 8)) - assigns_name(body, res_name) == 1 {
                             mut g_dfvm_last = last_nd
                             mut g_dfvm_last_off = res_off
                             mut g_dfvm_last_name = res_name
