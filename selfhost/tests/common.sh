@@ -15,15 +15,26 @@
 ALANG_SDK="${ALANG_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}"
 
 # The options that make the assembler write for this machine.  An
-# assembler built for Linux x86-64 has them as its defaults; an assembler
+# assembler built for this machine has them as its defaults; an assembler
 # given in DFVM_AS may be another one (A1 under an emulator), so the
 # scripts always pass them.  The compiler takes no such option: its DFVM
 # assembly is the same for every system and processor.
-if [ "$(uname -s)" = "Darwin" ]; then
-    TARGET_FLAGS=""
-else
-    TARGET_FLAGS="--target=linux --x86-64"
-fi
+case "$(uname -s)" in
+    Darwin)
+        TARGET_FLAGS=""
+        ;;
+    FreeBSD)
+        # uname -p says amd64 or aarch64 there
+        if [ "$(uname -p)" = "aarch64" ]; then
+            TARGET_FLAGS="--target=freebsd --aarch64"
+        else
+            TARGET_FLAGS="--target=freebsd --x86-64"
+        fi
+        ;;
+    *)
+        TARGET_FLAGS="--target=linux --x86-64"
+        ;;
+esac
 
 # ensure_l1 PATH
 # Build the bootstrap-compiled compiler at PATH (macOS/arm64).  An existing

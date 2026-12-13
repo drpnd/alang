@@ -2059,6 +2059,7 @@ case "$(uname -s)/$(uname -m)" in
     Darwin/*)      SYS_WRITE=4;  SYS_GETPID=20;  SYS_MMAP=197; SYS_MAP_FLAGS=4098; SYS_CLOSE=6 ;;
     Linux/x86_64)  SYS_WRITE=1;  SYS_GETPID=39;  SYS_MMAP=9;   SYS_MAP_FLAGS=34;   SYS_CLOSE=3 ;;
     Linux/aarch64) SYS_WRITE=64; SYS_GETPID=172; SYS_MMAP=222; SYS_MAP_FLAGS=34;   SYS_CLOSE=57 ;;
+    FreeBSD/*)     SYS_WRITE=4;  SYS_GETPID=20;  SYS_MMAP=477; SYS_MAP_FLAGS=4098; SYS_CLOSE=6 ;;
     *)             SYS_WRITE="" ;;
 esac
 
@@ -2148,6 +2149,7 @@ case "$(uname -s)/$(uname -m)" in
     Darwin/*)      SYS_SOCKETPAIR=135 ;;
     Linux/x86_64)  SYS_SOCKETPAIR=53 ;;
     Linux/aarch64) SYS_SOCKETPAIR=199 ;;
+    FreeBSD/*)     SYS_SOCKETPAIR=135 ;;
     *)             SYS_SOCKETPAIR="" ;;
 esac
 if [ -z "$SYS_SOCKETPAIR" ]; then
@@ -2331,6 +2333,26 @@ dfvm_asm_error_test "obj_err_runtime_builtin_arguments" \
 .endfunc' \
     ":3: error: this builtin takes 1 argument" \
     --object
+
+# A system call by name takes the arguments its name says, on every
+# system.
+dfvm_asm_error_test "obj_err_os_builtin_arguments" \
+    '.func @main
+    push_i64 1
+    call_builtin os_close 2
+    ret
+.endfunc' \
+    ":3: error: this builtin takes 1 argument" \
+    "--object --target=freebsd --x86-64"
+
+dfvm_asm_error_test "obj_err_target_os_arguments" \
+    '.func @main
+    push_i64 1
+    call_builtin target_os 1
+    ret
+.endfunc' \
+    ":3: error: this builtin takes no arguments" \
+    "--object --target=linux --aarch64"
 
 dfvm_asm_error_test "asm_err_runtime_name" \
     '.func @rt.str_len
@@ -3038,20 +3060,69 @@ else
     FAIL=$((FAIL + 1))
 fi
 
-# The three kinds of executable file can be written on every machine.
+# The five kinds of executable file can be written on every machine.
 TOTAL=$((TOTAL + 1))
 exec_ok=1
 "$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/exec_macos.x" --exec --target=macos --aarch64 > "$TMPDIR/exec_cross.log" 2>&1 || exec_ok=0
 "$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/exec_linux_a64.x" --exec --target=linux --aarch64 >> "$TMPDIR/exec_cross.log" 2>&1 || exec_ok=0
 "$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/exec_linux_x64.x" --exec --target=linux --x86-64 >> "$TMPDIR/exec_cross.log" 2>&1 || exec_ok=0
-exec_magic="$(head -c 4 "$TMPDIR/exec_macos.x" | xxd -p) $(head -c 4 "$TMPDIR/exec_linux_a64.x" | xxd -p) $(head -c 4 "$TMPDIR/exec_linux_x64.x" | xxd -p)"
-exec_machine="$(dd if="$TMPDIR/exec_linux_a64.x" bs=1 skip=18 count=2 2> /dev/null | xxd -p) $(dd if="$TMPDIR/exec_linux_x64.x" bs=1 skip=18 count=2 2> /dev/null | xxd -p)"
-if [ $exec_ok -eq 1 ] && [ "$exec_magic" = "cffaedfe 7f454c46 7f454c46" ] && [ "$exec_machine" = "b700 3e00" ]; then
+"$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/exec_freebsd_a64.x" --exec --target=freebsd --aarch64 >> "$TMPDIR/exec_cross.log" 2>&1 || exec_ok=0
+"$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/exec_freebsd_x64.x" --exec --target=freebsd --x86-64 >> "$TMPDIR/exec_cross.log" 2>&1 || exec_ok=0
+exec_magic=""
+exec_machine=""
+for exec_kind in macos linux_a64 linux_x64 freebsd_a64 freebsd_x64; do
+    exec_magic="$exec_magic $(head -c 4 "$TMPDIR/exec_$exec_kind.x" | xxd -p)"
+    [ "$exec_kind" = "macos" ] && continue
+    exec_machine="$exec_machine $(dd if="$TMPDIR/exec_$exec_kind.x" bs=1 skip=18 count=2 2> /dev/null | xxd -p)"
+done
+if [ $exec_ok -eq 1 ] && [ "$exec_magic" = " cffaedfe 7f454c46 7f454c46 7f454c46 7f454c46" ] \
+    && [ "$exec_machine" = " b700 3e00 b700 3e00" ]; then
     echo "PASS: exec_for_other_systems"
     PASS=$((PASS + 1))
 else
     echo "FAIL: exec_for_other_systems - got '$exec_magic' and '$exec_machine'"
     cat "$TMPDIR/exec_cross.log"
+    FAIL=$((FAIL + 1))
+fi
+
+# A file for FreeBSD says so twice: in byte 7 of the file (9, where a file
+# for Linux has 0) and in a note of 24 bytes, which the kernel of FreeBSD
+# looks for: the sizes 8 and 4, the kind 1, the name "FreeBSD" and the
+# version 1400097 of the system.  A program has 4 program headers (a
+# program for Linux has 3); the last one points at the note, which lies
+# behind it, 288 bytes into the file.  An object file has the note as its
+# section .note.tag.
+TOTAL=$((TOTAL + 1))
+freebsd_note="0800000004000000010000004672656542534400215d1500"
+freebsd_ok=1
+freebsd_got=""
+for freebsd_cpu in aarch64 x86-64; do
+    "$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/freebsd_$freebsd_cpu.x" --exec --target=freebsd --$freebsd_cpu > "$TMPDIR/freebsd.log" 2>&1 || freebsd_ok=0
+    "$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/freebsd_$freebsd_cpu.o" --object --target=freebsd --$freebsd_cpu >> "$TMPDIR/freebsd.log" 2>&1 || freebsd_ok=0
+    "$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/linux_$freebsd_cpu.x" --exec --target=linux --$freebsd_cpu >> "$TMPDIR/freebsd.log" 2>&1 || freebsd_ok=0
+    "$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/linux_$freebsd_cpu.o" --object --target=linux --$freebsd_cpu >> "$TMPDIR/freebsd.log" 2>&1 || freebsd_ok=0
+    # byte 7 of the four files, the number of program headers of the two
+    # programs, and the note of the program for FreeBSD
+    freebsd_got="$freebsd_got $(dd if="$TMPDIR/freebsd_$freebsd_cpu.x" bs=1 skip=7 count=1 2> /dev/null | xxd -p)"
+    freebsd_got="$freebsd_got $(dd if="$TMPDIR/freebsd_$freebsd_cpu.o" bs=1 skip=7 count=1 2> /dev/null | xxd -p)"
+    freebsd_got="$freebsd_got $(dd if="$TMPDIR/linux_$freebsd_cpu.x" bs=1 skip=7 count=1 2> /dev/null | xxd -p)"
+    freebsd_got="$freebsd_got $(dd if="$TMPDIR/linux_$freebsd_cpu.o" bs=1 skip=7 count=1 2> /dev/null | xxd -p)"
+    freebsd_got="$freebsd_got $(dd if="$TMPDIR/freebsd_$freebsd_cpu.x" bs=1 skip=56 count=2 2> /dev/null | xxd -p)"
+    freebsd_got="$freebsd_got $(dd if="$TMPDIR/linux_$freebsd_cpu.x" bs=1 skip=56 count=2 2> /dev/null | xxd -p)"
+    [ "$(dd if="$TMPDIR/freebsd_$freebsd_cpu.x" bs=1 skip=288 count=24 2> /dev/null | xxd -p | tr -d '\n')" = "$freebsd_note" ] || freebsd_ok=0
+    # the object file for FreeBSD holds the note and its name, the files
+    # for Linux hold neither
+    xxd -p "$TMPDIR/freebsd_$freebsd_cpu.o" | tr -d '\n' | grep -q "$freebsd_note" || freebsd_ok=0
+    grep -q '\.note\.tag' "$TMPDIR/freebsd_$freebsd_cpu.o" || freebsd_ok=0
+    grep -q 'FreeBSD' "$TMPDIR/linux_$freebsd_cpu.x" && freebsd_ok=0
+    grep -q 'FreeBSD' "$TMPDIR/linux_$freebsd_cpu.o" && freebsd_ok=0
+done
+if [ $freebsd_ok -eq 1 ] && [ "$freebsd_got" = " 09 09 00 00 0400 0300 09 09 00 00 0400 0300" ]; then
+    echo "PASS: files_for_freebsd_are_marked"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: files_for_freebsd_are_marked - got '$freebsd_got'"
+    cat "$TMPDIR/freebsd.log"
     FAIL=$((FAIL + 1))
 fi
 

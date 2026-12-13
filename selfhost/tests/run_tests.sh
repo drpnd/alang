@@ -42,18 +42,22 @@ if ! use_dfvm_as "$TMPDIR"; then
 fi
 
 # The numbers of this machine for the tests that make system calls
-# themselves: socketpair, fcntl, close and the flag O_NONBLOCK.
-if [ "$(uname -s)" = "Darwin" ]; then
-    SYS_SOCKETPAIR=135
-    SYS_FCNTL=92
-    SYS_CLOSE=6
-    O_NONBLOCK=4
-else
-    SYS_SOCKETPAIR=53
-    SYS_FCNTL=72
-    SYS_CLOSE=3
-    O_NONBLOCK=2048
-fi
+# themselves: socketpair, fcntl, close and the flag O_NONBLOCK.  macOS and
+# FreeBSD have the same ones.
+case "$(uname -s)" in
+    Darwin|FreeBSD)
+        SYS_SOCKETPAIR=135
+        SYS_FCNTL=92
+        SYS_CLOSE=6
+        O_NONBLOCK=4
+        ;;
+    *)
+        SYS_SOCKETPAIR=53
+        SYS_FCNTL=72
+        SYS_CLOSE=3
+        O_NONBLOCK=2048
+        ;;
+esac
 
 # report_build_failure NAME RC
 # Prints the failure for a build_exe return code (1 = compiler or
@@ -1878,7 +1882,7 @@ else
 fi
 
 # The entry symbol is defined in the object file: _main on macOS, _start
-# on Linux
+# on Linux and FreeBSD
 TOTAL=$((TOTAL + 1))
 if [ "$(uname -s)" = "Darwin" ]; then
     sym_type=$(nm -m "$TMPDIR/magic_test.o" 2>/dev/null | grep " _main$" | grep -o "external" || true)

@@ -34,7 +34,9 @@
 #   ./selfhost/tests/run_fixed_point.sh [WORKDIR]     default: /tmp/alang-fixed-point
 #
 # On macOS (arm64) L1 and A1 are built with the bootstrap.  On Linux x86-64
-# set ALANG_COMPILER and DFVM_AS to programs that run there.
+# and on FreeBSD (x86-64 and aarch64) set ALANG_COMPILER and DFVM_AS to
+# programs that run there, such as a compiler and an assembler that
+# dfvm-as wrote on another machine with --target.
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/selfhost/tests/common.sh"
@@ -43,9 +45,9 @@ WORK="${1:-/tmp/alang-fixed-point}"
 HOST="$(uname -s)/$(uname -m)"
 
 case "$HOST" in
-    Darwin/arm64|Linux/x86_64) ;;
+    Darwin/arm64|Linux/x86_64|FreeBSD/amd64|FreeBSD/arm64) ;;
     *)
-        echo "SKIP: the compiler's own runtime exists for macOS/arm64 and Linux/x86_64 (found $HOST)"
+        echo "SKIP: this script knows macOS/arm64, Linux/x86_64, FreeBSD/amd64 and FreeBSD/arm64 (found $HOST)"
         exit 0
         ;;
 esac

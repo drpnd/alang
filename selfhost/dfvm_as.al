@@ -6,11 +6,12 @@
 //   dfvm-as INPUT OUTPUT --bytecode
 //       DFVM bytecode, the .dfvm file that the DFVM interpreters run.
 //
-//   dfvm-as INPUT OUTPUT --object [--target=macos|linux] [--aarch64|--x86-64]
+//   dfvm-as INPUT OUTPUT --object [--target=macos|linux|freebsd] [--aarch64|--x86-64]
 //       An object file with machine code for the system linker: Mach-O
-//       for macOS (aarch64), ELF for Linux (aarch64 or x86-64).
+//       for macOS (aarch64), ELF for Linux and FreeBSD (aarch64 or
+//       x86-64).
 //
-//   dfvm-as INPUT OUTPUT --exec [--target=macos|linux] [--aarch64|--x86-64]
+//   dfvm-as INPUT OUTPUT --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64]
 //       The same machine code as a whole program that can be run, with no
 //       linker: a signed Mach-O executable or an ELF executable.
 //
@@ -2531,8 +2532,9 @@ fn a64_param(index: i64) (r: i64)
 
 // The entry point, which calls main: _main on macOS (called like a C
 // function with argc in x0 and argv in x1) and _start on Linux (argc and
-// argv on the stack).  main gets argc and argv as its two parameters; a
-// main with one parameter gets argc.
+// argv on the stack) and on FreeBSD (x0 holds the address of argc, and
+// argv follows it there).  main gets argc and argv as its two parameters;
+// a main with one parameter gets argc.
 //
 // For --run the entry point is a function without parameters that this
 // program calls: argc and argv are constants in its code, and it returns
@@ -2561,10 +2563,17 @@ fn a64_entry(main_off: i64, main_params: i64) (r: i64)
         mut r = a64(0xF9000BF4)
         mut r = a64(0x910003FD)
     } else {
-        // ldr x0, [sp] ; add x1, sp, #8 ; mov x29, #0
-        mut r = a64(0xF94003E0)
-        mut r = a64(0x910023E1)
-        mut r = a64(0xD280001D)
+        if g_os == 2 {
+            // add x1, x0, #8 ; ldr x0, [x0] ; mov x29, #0
+            mut r = a64(0x91002001)
+            mut r = a64(0xF9400000)
+            mut r = a64(0xD280001D)
+        } else {
+            // ldr x0, [sp] ; add x1, sp, #8 ; mov x29, #0
+            mut r = a64(0xF94003E0)
+            mut r = a64(0x910023E1)
+            mut r = a64(0xD280001D)
+        }
     }
     // no coroutine is running: mov x20, #0
     mut r = a64(0xD2800014)
@@ -3487,8 +3496,10 @@ fn x64_param(index: i64) (r: i64)
 }
 
 // The entry point _start: main gets argc and argv as its two parameters;
-// a main with one parameter gets argc.  For --run it is a function
-// without parameters that returns the result of main (see a64_entry).
+// a main with one parameter gets argc.  On Linux they are on the stack; on
+// FreeBSD rdi holds the address of argc, and argv follows it there.  For
+// --run the entry point is a function without parameters that returns the
+// result of main (see a64_entry).
 fn x64_entry(main_off: i64, main_params: i64) (r: i64)
 {
     if g_fmt == 3 {
@@ -3501,9 +3512,15 @@ fn x64_entry(main_off: i64, main_params: i64) (r: i64)
         mut r = xb(2, 0x48B9)
         mut r = code64(g_run_argv)
     } else {
-        // mov rax, [rsp] ; lea rcx, [rsp + 8]
-        mut r = xb(4, 0x488B0424)
-        mut r = xb(5, 0x488D4C2408)
+        if g_os == 2 {
+            // mov rax, [rdi] ; lea rcx, [rdi + 8]
+            mut r = xb(3, 0x488B07)
+            mut r = xb(4, 0x488D4F08)
+        } else {
+            // mov rax, [rsp] ; lea rcx, [rsp + 8]
+            mut r = xb(4, 0x488B0424)
+            mut r = xb(5, 0x488D4C2408)
+        }
     }
     // no coroutine is running: xor r12d, r12d
     mut r = xb(3, 0x4531E4)
@@ -4751,9 +4768,40 @@ fn elf_symbols() (r: i64)
     mut r = 0
 }
 
+// The first 16 bytes of an ELF file: "\x7FELF", 64 bits, little endian,
+// version 1, and the system the file is for: 9 says FreeBSD, 0 says
+// nothing, which is what Linux files have.
+fn elf_ident() (r: i64)
+{
+    mut r = o32(0x464C457F)
+    if g_os == 2 {
+        mut r = o32(0x09010102)
+    } else {
+        mut r = o32(0x00010102)
+    }
+    mut r = o64(0)
+}
+
+// The note that marks a program as one for FreeBSD, 24 bytes: the sizes
+// of the name (8) and of the value (4), the kind (1, the ABI tag), the
+// name "FreeBSD" and the version of the system the program was made for.
+// The kernel of FreeBSD looks for this note to know that a program is its
+// own, on aarch64 by nothing else.  1400097 is FreeBSD 14.0; newer
+// systems run such a program as well.
+fn elf_freebsd_note() (r: i64)
+{
+    mut r = o32(8)
+    mut r = o32(4)
+    mut r = o32(1)
+    mut r = o_strz("FreeBSD")
+    mut r = o32(1400097)
+}
+
 // Write an ELF object file.  Sections: 1 .text, 2 .rela.text, 3 .data,
 // 4 .symtab, 5 .strtab, 6 .shstrtab, 7 .note.GNU-stack (which tells the
-// linker that the stack need not be executable).
+// linker that the stack need not be executable) and, for FreeBSD,
+// 8 .note.tag (elf_freebsd_note), which the linker copies into the
+// program.
 fn write_elf(path: i64) (r: i64)
 {
     let text_off: i64 = 0
@@ -4763,13 +4811,11 @@ fn write_elf(path: i64) (r: i64)
     let str_off: i64 = 0
     let shstr_off: i64 = 0
     let sh_off: i64 = 0
+    let note_off: i64 = 0
     mut r = build_symbols()
     mut g_out = alloc(2048 + g_code_size + data_size() + g_rel_n * 24 + g_osym_n * 24 + g_snm_pos)
     mut g_out_pos = 0
-    // the file header: "\x7FELF", 64 bits, little endian, version 1
-    mut r = o32(0x464C457F)
-    mut r = o32(0x00010102)
-    mut r = o64(0)
+    mut r = elf_ident()
     mut r = o16(1)
     if g_isa == 0 {
         mut r = o16(183)
@@ -4785,7 +4831,11 @@ fn write_elf(path: i64) (r: i64)
     mut r = o16(0)
     mut r = o16(0)
     mut r = o16(64)
-    mut r = o16(8)
+    if g_os == 2 {
+        mut r = o16(9)
+    } else {
+        mut r = o16(8)
+    }
     mut r = o16(6)
     mut text_off = g_out_pos
     mut r = o_copy(g_code, g_code_size)
@@ -4808,6 +4858,12 @@ fn write_elf(path: i64) (r: i64)
     mut r = o_strz(".strtab")
     mut r = o_strz(".shstrtab")
     mut r = o_strz(".note.GNU-stack")
+    if g_os == 2 {
+        mut r = o_strz(".note.tag")
+        mut r = o_align(4)
+        mut note_off = g_out_pos
+        mut r = elf_freebsd_note()
+    }
     mut r = o_align(8)
     mut sh_off = g_out_pos
     __mem_store(g_out + 40, sh_off)
@@ -4823,8 +4879,16 @@ fn write_elf(path: i64) (r: i64)
     mut g_sh_ent = 24
     mut r = elf_section(24, 2, 0, sym_off, str_off - sym_off, 8)
     mut r = elf_section(32, 3, 0, str_off, g_snm_pos, 1)
-    mut r = elf_section(40, 3, 0, shstr_off, 66, 1)
+    if g_os == 2 {
+        mut r = elf_section(40, 3, 0, shstr_off, 76, 1)
+    } else {
+        mut r = elf_section(40, 3, 0, shstr_off, 66, 1)
+    }
     mut r = elf_section(50, 1, 0, shstr_off, 0, 1)
+    if g_os == 2 {
+        // a note (7) that is part of the program in memory (flag 2)
+        mut r = elf_section(66, 7, 2, note_off, 24, 4)
+    }
     mut r = write_file(path, g_out, g_out_pos)
 }
 
@@ -5141,7 +5205,9 @@ fn exec_patch(code_at: i64, data_at: i64) (r: i64)
 // segment that can be read and executed.  The data is a second segment
 // that can be read and written; in memory it lies 64 KiB further on than
 // in the file, so the two segments never share a page, whatever the page
-// size (4 KiB to 64 KiB).  Nothing can be written and executed.
+// size (4 KiB to 64 KiB).  Nothing can be written and executed.  A
+// program for FreeBSD has one more program header and, between the
+// headers and the code, the note it points at (elf_freebsd_note).
 
 // One program header.
 fn elf_segment(kind: i64, flags: i64, off: i64, addr: i64, size: i64, align: i64) (r: i64)
@@ -5163,17 +5229,22 @@ fn write_elf_exec(path: i64) (r: i64)
     let data_off: i64 = 0
     let data_at: i64 = 0
     let dsize: i64 = 0
+    let headers: i64 = 0
     mut base = 4194304
+    // the file header (64 bytes), 3 program headers of 56 bytes; for
+    // FreeBSD a fourth one and the note of 24 bytes
+    mut headers = 3
     mut code_at = 232
+    if g_os == 2 {
+        mut headers = 4
+        mut code_at = 312
+    }
     mut dsize = data_size()
     mut data_off = ((code_at + g_code_size + 4095) / 4096) * 4096
     mut data_at = data_off + 65536
     mut g_out = alloc(data_off + dsize + 16)
     mut g_out_pos = 0
-    // the file header: "\x7FELF", 64 bits, little endian, version 1
-    mut r = o32(0x464C457F)
-    mut r = o32(0x00010102)
-    mut r = o64(0)
+    mut r = elf_ident()
     // an executable file for aarch64 (183) or x86-64 (62)
     mut r = o16(2)
     if g_isa == 0 {
@@ -5189,7 +5260,7 @@ fn write_elf_exec(path: i64) (r: i64)
     mut r = o32(0)
     mut r = o16(64)
     mut r = o16(56)
-    mut r = o16(3)
+    mut r = o16(headers)
     mut r = o16(64)
     mut r = o16(0)
     mut r = o16(0)
@@ -5199,6 +5270,11 @@ fn write_elf_exec(path: i64) (r: i64)
     mut r = elf_segment(1, 6, data_off, base + data_at, dsize, 65536)
     // PT_GNU_STACK, read and write: the stack is not executable
     mut r = elf_segment(0x6474E551, 6, 0, 0, 0, 16)
+    if g_os == 2 {
+        // PT_NOTE, read: the note behind the program headers
+        mut r = elf_segment(4, 4, 288, base + 288, 24, 4)
+        mut r = elf_freebsd_note()
+    }
     mut r = o_copy(g_code, g_code_size)
     mut g_out_pos = data_off
     mut r = o_data()
@@ -5768,9 +5844,9 @@ fn usage() (r: i64)
 {
     mut r = put(2, "usage: dfvm-as INPUT OUTPUT --bytecode")
     mut r = put_nl(2)
-    mut r = put(2, "       dfvm-as INPUT OUTPUT --object [--target=macos|linux] [--aarch64|--x86-64]")
+    mut r = put(2, "       dfvm-as INPUT OUTPUT --object [--target=macos|linux|freebsd] [--aarch64|--x86-64]")
     mut r = put_nl(2)
-    mut r = put(2, "       dfvm-as INPUT OUTPUT --exec [--target=macos|linux] [--aarch64|--x86-64]")
+    mut r = put(2, "       dfvm-as INPUT OUTPUT --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64]")
     mut r = put_nl(2)
     mut r = put(2, "       dfvm-as INPUT --run [ARGUMENT...]")
     mut r = put_nl(2)
@@ -5780,13 +5856,13 @@ fn usage() (r: i64)
     mut r = put_nl(2)
     mut r = put(2, "  --object    write an object file for the system linker: Mach-O for macOS")
     mut r = put_nl(2)
-    mut r = put(2, "              (aarch64), ELF for Linux (aarch64 or x86-64); for this machine")
+    mut r = put(2, "              (aarch64), ELF for Linux and FreeBSD (aarch64 or x86-64); for this machine")
     mut r = put_nl(2)
     mut r = put(2, "              unless --target or a processor is given")
     mut r = put_nl(2)
     mut r = put(2, "  --exec      write a program that can be run, with no linker: a signed")
     mut r = put_nl(2)
-    mut r = put(2, "              Mach-O executable for macOS, an ELF executable for Linux")
+    mut r = put(2, "              Mach-O executable for macOS, an ELF executable for Linux and FreeBSD")
     mut r = put_nl(2)
     mut r = put(2, "  --run       translate the program to machine code in memory and run it;")
     mut r = put_nl(2)

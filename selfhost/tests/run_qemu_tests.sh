@@ -115,9 +115,10 @@ echo "  Results: $PASS/$TOTAL passed, $FAIL failed"
 echo "============================================"
 
 
-# FreeBSD: the DFVM assembler writes no FreeBSD executables, so there is
-# nothing to check here.  (The compiler still writes FreeBSD system call
-# numbers into the DFVM assembly with --target=freebsd.)
+# FreeBSD: this script has no FreeBSD kernel to run a program with.  The
+# DFVM assembler writes programs for FreeBSD (--target=freebsd); that the
+# files are marked for FreeBSD is checked in run_dfvm_tests.sh and
+# run_cross_compile.sh.
 
 echo ""
 echo "============================================"
