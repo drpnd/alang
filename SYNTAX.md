@@ -150,7 +150,18 @@
             literal | identifier
 
     primary =
-            atom | "(" expression_list ")"
+            atom | "(" expression_list ")" | closure
+
+    closure =
+            "|" [ closure_param ( "," closure_param )* ] "|" closure_body
+            | "||" closure_body
+
+    closure_param =
+            identifier [ ":" type ]
+
+    closure_body =
+            expression
+            | [ "(" identifier ":" type ")" ] block
 
     (* EXPRESSIONS *)
 
@@ -512,5 +523,89 @@ declared with.
 The `!` of an integer is an integer, so it cannot be a condition: `if !n`,
 `while !n` and `!n` as an operand of `&&` or `||` are compile errors when
 `n` is not a `bool`. Write `n == 0`, or declare `n` as `bool`.
+
+## Closures
+
+A closure is a function without a name, written where it is used. It is
+a value: it can be kept in a variable, handed to a function and returned.
+
+    let double = |x| x * 2
+    let add = |a: i64, b: i64| a + b
+    let answer = || 42
+    let clamp = |x: i64| (r: i64) {
+        mut r = x
+        if x > 100 { mut r = 100 }
+    }
+
+The parameters stand between two `|`, with or without a type; `||` is a
+closure without parameters. The body is one expression, or a block. With
+a block the closure is written like a function: it may declare its result
+in parentheses before the block, and what it gives is that result
+variable (without a declaration: the variable `r`, or 0).
+
+A function value is called like a function, by the name of the variable
+that holds it, or with `__call_fn`:
+
+    println(double(21))
+    println(__call_fn(add, 15, 27))
+
+A name followed by `(` is a function of the file first; when the file
+has no function of that name, it is a variable (a local before a global).
+
+### Variables of the function around a closure
+
+A closure sees its parameters, the globals and the variables of the
+function it is written in. Of those variables it gets its own copy at the
+moment it is made:
+
+- a later change of the variable in the function does not reach the
+  closure;
+- what the closure changes, it changes in its copy. The copy belongs to
+  the closure value and stays from call to call, also after the function
+  has returned;
+- the function never sees a change the closure made.
+
+This is how a `move` closure behaves in Rust.
+
+    fn make_counter() (r: i64) {
+        let count: i64 = 0
+        mut r = |x: i64| (r: i64) {
+            mut count = count + x
+            mut r = count
+        }
+    }
+
+    fn main() (r: i64) {
+        let c: i64 = make_counter()
+        mut r = c(10) + c(20) + c(12)       // 10 + 30 + 42 = 82
+    }
+
+Every call of `make_counter` gives a counter of its own. A closure in a
+closure takes over variables of the outer closure and, through it, of
+the function.
+
+What a closure cannot take over is a compile error that names the
+variable:
+
+- the variable the closure is being stored in (`let f = |n| f(n - 1)`):
+  it has no value yet when the copy would be made. A closure that must
+  call itself gets itself as an argument, or is written as a function;
+- a struct variable. Copy the fields it needs into variables first.
+
+A closure that took variables over lives in memory that the program never
+gives back, a few bytes for each closure that is made. It works in
+programs made by `dfvm-as` (machine code); the bytecode interpreter
+(`--run-dfvm`) runs only closures that take nothing over. Such a closure
+can be called, kept and passed on like any function value, but it is not
+a function for `coro_create`, the scheduler or a graph stage.
+
+The result of a call of a function value counts as a whole number, since
+the compiler does not know which function it will be. One case is known:
+a variable that got a closure as its value where it is declared or
+assigned (`let half = |x: f64| x / 2.0`). A call of that variable is a
+float when the closure's result is one. Elsewhere `__fadd(f(x), 0.0)`
+says that the result is a float.
+
+The bootstrap compiler has no closures.
 
 ## Grammar (EBNF)

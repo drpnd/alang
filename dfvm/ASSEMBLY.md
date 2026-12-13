@@ -719,7 +719,7 @@ The assembly text and the bytecode of `--dfvm` cover the same part of the
 language:
 integers, strings, globals, `let` and `mut`, arithmetic, comparisons and
 bit operations, `if`, `while`, `for`, `loop`, `break` and `continue`, function
-calls, closures called with `__call_fn`, coroutines with `yield` and
+calls, closures (see "Closures" below), coroutines with `yield` and
 `await`, the scheduler, channels, the string builtins, and the memory and
 system builtins (`__mem_load`, `__mem_store`, `__byte_load`,
 `__byte_store`, `__syscall`, `__malloc` as the builtin `alloc`,
@@ -914,6 +914,107 @@ the first values of these globals, and of `SC_UNLINK`, `T_MAP_FLAGS` and
 `g_target_isa` if it has them. This is how one source of the compiler and
 one of the assembler serve macOS and Linux, and why a compiler that runs
 on Linux x86-64 writes for Linux x86-64 unless it is told otherwise.
+
+### Closures
+
+A closure is a nested function `@__cl_N` with a `br` around it. Its
+value depends on whether it uses variables of the function around it.
+
+A closure that uses none is a plain function value, `push_fn @__cl_N`,
+and so is a function named as a value (`push_fn_name`).
+
+A closure that uses some gets a copy of each when it is made (SYNTAX.md,
+"Closures"). The copies lie in a record:
+
+| Offset | Content |
+|---|---|
+| 0 | the address of the code of `@__cl_N` |
+| 8, 16, ... | the copies, one word for each variable taken over |
+
+The value of such a closure is the address of its record with a minus
+sign. Addresses and code offsets are positive, so the sign tells the two
+kinds of function value apart. `@__cl_N` has one more parameter after its
+own, `__dfvm_env`, which gets the address of the record. In its body a
+variable that was taken over is read from the record (`push_local
+__dfvm_env`, `push_i64 OFFSET`, `i64.add`, `i64.load`) and written there;
+the local slot of the same name only carries a value on its way into the
+record.
+
+```
+;; fn make_counter() (r: i64) { let count: i64 = 0
+;;     mut r = |x: i64| (r: i64) { mut count = count + x  mut r = count } }
+.func @__cl_0
+    param x: i64
+    param __dfvm_env: i64
+    ret r: i64
+    local count: i64
+    push_local __dfvm_env
+    push_i64 8
+    i64.add
+    i64.load            ;; count
+    push_local x
+    i64.add
+    pop_local count
+    push_local __dfvm_env
+    push_i64 8
+    i64.add
+    push_local count
+    i64.store           ;; count = ...
+    ...
+.endfunc
+```
+
+Where the closure is made, the compiler writes: room for the record, the
+code address (`push_fn @__cl_N`) into its first word, the value of each
+variable into the next words, and the record's address with a minus sign
+as the value (`push_i64 0`, `push_local __dfvm_cl`, `i64.sub`). Records
+are cut from pieces of 65,536 bytes that come from the builtin `alloc`.
+Two globals keep the place, `@__dfvm_cl_p` (the next free byte) and
+`@__dfvm_cl_e` (the end of the piece); the compiler declares them, after
+the globals of the program, only in a program that has such a closure. A
+record is never given back. Because of `alloc` these closures are for
+machine code; the interpreter of `--run-dfvm` stops at it.
+
+A call of a function value, `v(a, b)` with a variable `v` or
+`__call_fn(f, a, b)`, serves both kinds. The value goes into a hidden
+local, `__dfvm_f0` (`__dfvm_f1` for a call among the arguments of
+another, and so on):
+
+```
+    push_local v
+    pop_local __dfvm_f0
+    push_local __dfvm_f0
+    push_i64 0
+    i64.lt
+    br_ifz L1
+    push_i64 0              ;; a record: its first word is the code
+    push_local __dfvm_f0
+    i64.sub
+    i64.load
+    br L2
+L1:
+    push_local __dfvm_f0    ;; a plain function value is the code
+L2:
+    push_local a
+    push_local b
+    push_local __dfvm_f0
+    push_i64 0
+    i64.lt
+    br_ifz L3
+    push_i64 0              ;; a record: its address is one more argument
+    push_local __dfvm_f0
+    i64.sub
+    call_ptr 4
+    br L4
+L3:
+    call_ptr 3
+L4:
+```
+
+The value of a closure with a record is not an address of code: it
+cannot be given to `coro_create` or to the scheduler builtins, and a
+`call_ptr` that the program writes itself must do what the lines above
+do. The stages of a graph are closures without a record.
 
 ## Self-hosting
 

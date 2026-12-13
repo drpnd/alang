@@ -876,6 +876,15 @@ dfvm_test "dfvm_closure_addr" \
     'fn main() (r: i32) { let f = |x| x + 1; let addr = f; if addr > 0 { println(1) } else { println(0) }; mut r = 0 }' \
     "1"
 
+# A closure in a variable is called by the variable's name, like a
+# function, and a parameter may have a type.  The call looks at the value
+# first (a closure that took variables over is a record, which only
+# machine code can make), so this also runs in the interpreter.
+dfvm_test "dfvm_closure_called_by_name" \
+    'fn apply(f: i64, x: i64) (r: i64) { mut r = f(x) }
+fn main() (r: i32) { let f = |x: i64| x + 1; let g = |x, y| x * y; println(f(41)); println(g(6, 7)); println(f(g(2, 3))); println(apply(f, 9)); mut r = 0 }' \
+    "4242710"
+
 echo "--- DFVM assembly written by the compiler ---"
 # Each of these also runs through via_assembly (see dfvm_test).
 

@@ -1164,19 +1164,242 @@ compile_fails "error_undefined_variable" \
     'fn main() (r: i64) { let a: i64 = 3 println(a + no_such_var) mut r = 0 }' \
     "undefined variable or function: no_such_var"
 
-# A typed closure parameter is not supported.  The parser used to wait
-# for the closing bar forever (examples/test_closure2.al).
-compile_fails "error_closure_typed_parameter" \
-    'fn main() (r: i64) { let f = |x: i64| x + 1 mut r = 0 }' \
+# A closure parameter may have a type.  The parser used to wait for the
+# closing bar forever when it met one (examples/test_closure2.al), and
+# then for some time a type was an error.
+compile_and_run "closure_typed_parameter" \
+    'fn main() (r: i64) { let f = |x: i64| x + 1 let g = |a: i64, b| a * b println(f(41)) println(g(6, 7)) mut r = 0 }' \
+    "4242"
+
+# What is not a parameter name ends the list with an error.
+compile_fails "error_closure_parameter_list" \
+    'fn main() (r: i64) { let f = |x, 3| x + 1 mut r = 0 }' \
     "closure: expected a parameter name"
 
-# A closure is a function of its own: it sees its parameters and the
-# globals, not the variables of the function that makes it.  The error
-# used to be "undefined variable or function" (examples/test_closure2.al
-# needs such a closure).
-compile_fails "error_closure_uses_outer_variable" \
-    'fn main() (r: i64) { let n: i64 = 10 let f = |x| x + n println(__call_fn(f, 5)) mut r = 0 }' \
-    "a closure cannot use a variable of the function around it: n"
+# A closure sees its parameters, the globals and the variables of the
+# function that makes it.  Of those variables it gets a copy when it is
+# made: it keeps and changes its copy, and the function does not see that.
+# (They used to be an error, "a closure cannot use a variable of the
+# function around it"; examples/test_closure2.al needs such a closure.)
+compile_and_run "closure_copies_outer_variable" \
+    'fn main() (r: i64) {
+    let n: i64 = 10
+    let f = |x| x + n
+    mut n = 100
+    println(f(5))
+    println(__call_fn(f, 6))
+    println(n)
+    let g = |x: i64| (r: i64) {
+        mut n = n + x
+        mut r = n
+    }
+    println(g(1))
+    println(g(1))
+    println(n)
+    mut r = 0
+}' \
+    "1516100101102100"
+
+# Every closure value has its own copies: two counters from one function
+# count on their own.  The parameter of make is the variable taken over.
+compile_and_run "closure_counters_are_independent" \
+    'fn make(start: i64) (r: i64) {
+    mut r = |step| (r: i64) {
+        mut start = start + step
+        mut r = start
+    }
+}
+fn main() (r: i64) {
+    let a: i64 = make(0)
+    let b: i64 = make(100)
+    println(a(1))
+    println(a(1))
+    println(b(5))
+    println(a(1))
+    println(b(5))
+    mut r = 0
+}' \
+    "121053110"
+
+# A closure with copies, a closure without and a function are all function
+# values: each can be handed to a function and called there, by name with
+# arguments or with __call_fn.
+compile_and_run "closure_values_are_called_alike" \
+    'fn apply(f: i64, x: i64) (r: i64) { mut r = f(x) }
+fn apply2(f: i64, x: i64) (r: i64) { mut r = __call_fn(f, x) }
+fn twice(x: i64) (r: i64) { mut r = x * 2 }
+fn main() (r: i64) {
+    let k: i64 = 7
+    let add = |x| x + k
+    let plain = |x| x * 3
+    println(apply(add, 1))
+    println(apply2(add, 2))
+    println(apply(twice, 4))
+    println(apply2(twice, 5))
+    println(apply(plain, 4))
+    println(apply2(plain, 5))
+    println(__call_fn(add, __call_fn(plain, add(1))))
+    mut r = 0
+}' \
+    "89810121531"
+
+# Closures in closures: the inner one takes over variables of the outer
+# one and, through it, of the function; a closure can return a closure; a
+# closure can call another one it took over; one made in a loop has the
+# values of that turn.
+compile_and_run "closure_nested_and_returned" \
+    'fn adder(a: i64) (r: i64) { mut r = |b| |c| a + b + c }
+fn main() (r: i64) {
+    let a: i64 = 1
+    let b: i64 = 20
+    let outer = |x| (r: i64) {
+        let inner = |y| y + a + b + x
+        mut r = inner(300)
+    }
+    println(outer(4000))
+    let f = adder(1)
+    let g = f(20)
+    println(g(300))
+    let add = |x| x + a
+    let two = |x| add(add(x))
+    println(two(5))
+    let i: i64 = 0
+    let sum: i64 = 0
+    while i < 3 {
+        let h = |x| x * i
+        mut sum = sum + h(10)
+        mut i = i + 1
+    }
+    println(sum)
+    mut r = 0
+}' \
+    "4321321730"
+
+# The other forms: a block without a result declaration (its value is the
+# variable r), no parameters, a float taken over, a closure in a global
+# that another function calls, a loop inside a closure.
+compile_and_run "closure_blocks_floats_and_globals" \
+    'let g_f: i64 = 0
+let g_step: i64 = 3
+fn use_global(x: i64) (r: i64) { mut r = g_f(x) }
+fn main() (r: i64) {
+    let scale: f64 = 2.5
+    let f = |x: f64| x * scale
+    println(__f2i(f(4.0)))
+    let k: i64 = 5
+    mut g_f = |x| x + k + g_step
+    println(g_f(1))
+    println(use_global(2))
+    mut g_f = |x| x * g_step
+    println(use_global(2))
+    let c: i64 = 0
+    let next = || {
+        mut c = c + 1
+        mut r = c
+    }
+    println(next())
+    println(next())
+    let seven = || 7
+    println(seven())
+    let total = |n: i64| (r: i64) {
+        let s: i64 = k
+        for i in 0..n {
+            mut s = s + i
+        }
+        mut r = s
+    }
+    println(total(4))
+    println(c)
+    mut r = 0
+}' \
+    "109106127110"
+
+# A call of a variable that got a closure with a float result as its
+# value is a float: it can stand next to a float in + - * / and go into a
+# float variable as it is.  Through a parameter the compiler does not know
+# what the function value gives and takes the result for a whole number;
+# __fadd(f(x), 0.0) says that it is a float.
+compile_and_run "closure_float_results" \
+    'fn apply(f: i64, x: f64) (r: f64) { mut r = __fadd(f(x), 0.0) }
+fn main() (r: i64) {
+    let scale: f64 = 2.5
+    let half = |x: f64| (r: f64) { mut r = x / 2 }
+    println(__f2i(half(9.0) * 10.0))
+    let y: f64 = half(3.0)
+    println(__f2i(y * 100.0))
+    let mul = |x: f64| x * scale
+    let z = mul(4.0) + 0.5
+    println(__f2i(z * 10.0))
+    let both = |x: f64| half(mul(x))
+    println(__f2i(both(8.0)))
+    println(__f2i(__call_fn(mul, 2.0) * 10.0))
+    let n: i64 = 3
+    let whole = |x| x + n
+    let w: f64 = whole(4)
+    println(__f2i(w * 1.5))
+    println(__f2i(apply(mul, 6.0)))
+    mut r = 0
+}' \
+    "4515010510501015"
+
+# Writing a closure took the float marks off the first variables of the
+# function around it, as many as the closure has parameters: here `a + 1`
+# became a whole-number addition of the bits of 1.5.
+compile_and_run "closure_keeps_float_marks" \
+    'fn g(a: f64) (r: f64) { let f = |x| x mut r = a + 1 }
+fn main() (r: i64) { println(__f2i(g(1.5) * 10.0)) mut r = 0 }' \
+    "25"
+
+# The forms of SYNTAX.md, "Closures".  A block without a result gives 0.
+compile_and_run "closure_forms" \
+    'fn main() (r: i64) {
+    let double = |x| x * 2
+    let add = |a: i64, b: i64| a + b
+    let answer = || 42
+    let clamp = |x: i64| (r: i64) {
+        mut r = x
+        if x > 100 { mut r = 100 }
+    }
+    println(double(21))
+    println(__call_fn(add, 15, 27))
+    println(answer())
+    println(clamp(7))
+    println(clamp(700))
+    let none = |x| { let y: i64 = x }
+    println(none(5))
+    mut r = 0
+}' \
+    "42424271000"
+
+# examples/test_closure2.al is the program these closures were built for:
+# a counter that a function returns.  It ends with status 82.
+compile_and_run "example_test_closure2_runs" "$(cat "$ROOT/examples/test_closure2.al")" ""
+TOTAL=$((TOTAL + 1))
+CL2_RC=0
+"$TMPDIR/example_test_closure2_runs" > /dev/null 2>&1 || CL2_RC=$?
+if [ "$CL2_RC" = "82" ]; then
+    echo "PASS: example_test_closure2_exits_82"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: example_test_closure2_exits_82 - exit status $CL2_RC, wanted 82"
+    FAIL=$((FAIL + 1))
+fi
+
+# What a closure cannot take over is an error with the name: the variable
+# the closure is being stored in (it has no value yet when the copy would
+# be made), and a struct variable.
+compile_fails "error_closure_uses_its_own_variable" \
+    'fn main() (r: i64) { let f = |n| f(n - 1) println(f(3)) mut r = 0 }' \
+    "a closure cannot use the variable it is stored in (the variable has no value yet when the closure is made): f"
+
+compile_fails "error_closure_uses_struct_variable" \
+    'struct Point { x: i64, y: i64 }
+fn main() (r: i64) { let p: Point = Point { x: 1, y: 2 } let f = |n| n + p.y println(f(3)) mut r = 0 }' \
+    "a closure cannot use a struct variable of the function around it: p"
+
+compile_fails "error_closure_result_without_block" \
+    'fn main() (r: i64) { let g = |x: i64| (r: i64) x + 1 mut r = 0 }' \
+    "closure: expected '{' after the result declaration"
 
 compile_and_run "closure_uses_global_and_parameters" \
     'let g_step: i64 = 7

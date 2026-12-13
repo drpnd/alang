@@ -1121,31 +1121,121 @@ fn bool_prescan() (r: i64)
     mut r = 0
 }
 
+// 1 when the name nm is one of the parameters or result variables in the
+// list (as parse_params and parse_closure build it).
+fn clo_name_in(list: i64, nm: i64) (r: i64)
+{
+    let p: i64 = 0
+    let pn: i64 = 0
+    let found: i64 = 0
+    mut found = 0
+    mut p = list
+    while p > 0 {
+        mut pn = extract_name(p)
+        if pn > 0 {
+            if my_str_eq(pn, nm) == 1 { mut found = 1 }
+        }
+        mut p = extract_next(p)
+    }
+    mut r = found
+}
+
+// The names a closure uses that are not its own: every identifier between
+// the tokens t0 and t1 that is not one of its parameters or result
+// variables and does not follow a '.', each once.  Most of them are
+// globals, functions and types; the ones that name a variable of the
+// function around the closure are copied into the closure when it is made
+// (dfvm_closure).  The result is a list of identifier nodes.
+fn clo_free_names(t0: i64, t1: i64, params: i64, rets: i64) (r: i64)
+{
+    let i: i64 = 0
+    let nm: i64 = 0
+    let skip: i64 = 0
+    let list: i64 = 0
+    let q: i64 = 0
+    mut list = 0
+    mut i = t0
+    while i < t1 {
+        if __mem_load(g_tok_type + i * 8) == 1 {
+            mut nm = __mem_load(g_tok_val + i * 8)
+            mut skip = 0
+            if i > t0 {
+                if __mem_load(g_tok_type + (i - 1) * 8) == 4 {
+                    if __mem_load(g_tok_val + (i - 1) * 8) == 46 { mut skip = 1 }
+                }
+            }
+            if skip == 0 { mut skip = clo_name_in(params, nm) }
+            if skip == 0 { mut skip = clo_name_in(rets, nm) }
+            if skip == 0 {
+                mut q = list
+                while q > 0 {
+                    if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + q * 8) * 8), nm) == 1 {
+                        mut skip = 1
+                    }
+                    mut q = __mem_load(g_ast_b + q * 8)
+                }
+            }
+            if skip == 0 {
+                mut list = emit_stmtlist(emit_ident(nm), list)
+            }
+        }
+        mut i = i + 1
+    }
+    mut r = list
+}
+
+// A closure:
+//   |a, b| EXPRESSION
+//   |a: i64, b: i64| (r: i64) { STATEMENTS }
+//   |a| { STATEMENTS }
+//   || EXPRESSION
+// A parameter may have a type.  With a block the closure is written like
+// a function: it may declare its result, and its value is the result
+// variable (or the value of the last statement, as in a function).
+// The node keeps the parameters, the body and, in a node of kind 28,
+// whether the body is a block, the result declaration and the names the
+// closure uses (clo_free_names).
 fn parse_closure() (r: i64)
 {
     let pcount: i64 = 0
     let pname: i64 = 0
+    let pty: i64 = 0
     let first_p: i64 = 0
     let last_p: i64 = 0
     let pwrap: i64 = 0
     let cbody: i64 = 0
     let pdone: i64 = 0
     let saved_bool: i64 = 0
+    let t0: i64 = 0
+    let rets: i64 = 0
+    let is_block: i64 = 0
+    let extra: i64 = 0
     mut saved_bool = g_bool_var_count
+    mut t0 = g_tok_idx
+    if is_op(31870) == 1 {
+        // "||": no parameters
+        mut pdone = 1
+    }
     mut r = advance()
     // Parameters are names separated by commas, up to the closing '|'.
     // Any other token ends the list with an error.  The loop used to keep
-    // waiting for '|' without consuming such a token, so a typed parameter
-    // (|x: i64|) or a missing '|' made the compiler run forever.
+    // waiting for '|' without consuming such a token, so a missing '|'
+    // made the compiler run forever.
     while pdone == 0 {
         if is_op(124) == 1 {
             mut pdone = 1
+            mut r = advance()
         } else {
             if cur_type() == 1 {
                 mut pname = cur_val()
                 mut r = advance()
-                mut r = bool_var_set(pname, 0)
-                mut pwrap = emit_stmtlist(emit_param(pname, 0), 0)
+                mut pty = 0
+                if is_op(58) == 1 {
+                    mut r = advance()
+                    mut pty = parse_type_ext()
+                }
+                mut r = bool_var_set(pname, is_bool_type(pty))
+                mut pwrap = emit_stmtlist(emit_param(pname, pty), 0)
                 if first_p == 0 {
                     mut first_p = pwrap
                 } else {
@@ -1160,10 +1250,31 @@ fn parse_closure() (r: i64)
             }
         }
     }
-    if is_op(124) == 1 { mut r = advance() }
-    mut cbody = parse_expr()
+    // "(NAME: TYPE)" declares the result; a block follows it.
+    mut rets = 0
+    mut is_block = 0
+    if is_op(40) == 1 {
+        if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 1 {
+            if __mem_load(g_tok_type + (g_tok_idx + 2) * 8) == 4 {
+                if __mem_load(g_tok_val + (g_tok_idx + 2) * 8) == 58 {
+                    mut rets = parse_params()
+                    mut is_block = 1
+                    if is_op(123) == 0 {
+                        mut r = parse_error("closure: expected '{' after the result declaration")
+                    }
+                }
+            }
+        }
+    }
+    if is_op(123) == 1 { mut is_block = 1 }
+    if is_block == 1 {
+        mut cbody = parse_block()
+    } else {
+        mut cbody = parse_expr()
+    }
     mut g_bool_var_count = saved_bool
-    mut r = emit_closure(pcount, first_p, cbody)
+    mut extra = emit_node(28, is_block, rets, clo_free_names(t0, g_tok_idx, first_p, rets), 0)
+    mut r = emit_node(27, pcount, first_p, cbody, extra)
 }
 
 fn parse_primary() (r: i64)
@@ -1178,8 +1289,7 @@ fn parse_primary() (r: i64)
         mut nd = parse_closure()
     } else {
     if is_op(31870) == 1 {
-        mut r = advance()
-        mut nd = emit_closure(0, 0, parse_expr())
+        mut nd = parse_closure()
     } else {
     if t == 2 {
         mut nd = emit_int(cur_val())
@@ -2709,6 +2819,14 @@ fn parse_program() (r: i64)
 let g_var_name: i64 = 0
 let g_var_off: i64 = 0
 let g_var_type: i64 = 0
+// For a variable that a closure took over from the function around it:
+// where its copy lies in the closure's record (8, 16, ...); 0 for every
+// other variable.
+let g_var_cap: i64 = 0
+// 1 for a variable that holds a closure whose result is a float (the
+// closure was written where the variable got its value), so that a call
+// of the variable is known to be a float.
+let g_var_fret: i64 = 0
 let g_var_count: i64 = 0
 let g_sf_struct: i64 = 0
 let g_sf_field: i64 = 0
@@ -2746,6 +2864,27 @@ let g_dfvm_code_cap: i64 = 0
 // one of them gets an error that says so.
 let g_dfvm_outer: i64 = 0
 let g_dfvm_outer_n: i64 = 0
+// The closure being written: how many variables it took over from the
+// function around it (they are read and written in its record, see
+// dfvm_ins_slot), the slot of the record's address, and the variable that
+// the let around the closure is declaring (it has no value yet).
+let g_dfvm_ncap: i64 = 0
+let g_dfvm_env_off: i64 = 0
+let g_dfvm_outer_self: i64 = 0
+// 1 when the result of the closure written last is a float.
+let g_dfvm_clo_fret: i64 = 0
+// The let whose first value is being written declares this name.
+let g_dfvm_let_new: i64 = 0
+// How many calls of a function value are open around the one being
+// written: each level keeps the value in a hidden local of its own.
+let g_dfvm_cv_depth: i64 = 0
+// The memory of closure records: 1 once the two globals that manage it
+// exist (dfvm_cl_globals), their numbers, and where the assembly text of
+// the globals ends.
+let g_dfvm_cl_glob: i64 = 0
+let g_dfvm_cl_p: i64 = 0
+let g_dfvm_cl_e: i64 = 0
+let g_dfvm_glob_end: i64 = 0
 let g_dfvm_loop: i64 = 0
 let g_dfvm_loop_head: i64 = 0
 let g_dfvm_brk: i64 = 0
@@ -2804,6 +2943,8 @@ fn var_store(h: i64, offset: i64) (r: i64)
     // function to function, and a result variable, a loop variable or a
     // match binding never gets a var_type_add of its own.
     __mem_store(g_var_type + g_var_count * 8, 0)
+    __mem_store(g_var_cap + g_var_count * 8, 0)
+    __mem_store(g_var_fret + g_var_count * 8, 0)
     mut g_var_count = g_var_count + 1
     mut r = 0
 }
@@ -2841,6 +2982,57 @@ fn var_type_lookup(name: i64) (r: i64)
     while i >= 0 {
         if __mem_load(g_var_name + i * 8) == h {
             mut r = __mem_load(g_var_type + i * 8)
+            mut i = 0 - 1
+        }
+        mut i = i - 1
+    }
+}
+
+// Where the copy of the variable name lies in the record of the closure
+// being written, 0 when name is not a variable taken over from outside.
+fn var_cap_lookup(name: i64) (r: i64)
+{
+    let h: i64 = 0
+    let i: i64 = 0
+    mut h = str_hash(name)
+    mut r = 0
+    mut i = g_var_count - 1
+    while i >= 0 {
+        if __mem_load(g_var_name + i * 8) == h {
+            mut r = __mem_load(g_var_cap + i * 8)
+            mut i = 0 - 1
+        }
+        mut i = i - 1
+    }
+}
+
+// Note whether the variable name holds a closure with a float result.
+fn var_fret_add(name: i64, is_float: i64) (r: i64)
+{
+    let h: i64 = 0
+    let i: i64 = 0
+    mut h = str_hash(name)
+    mut i = g_var_count - 1
+    while i >= 0 {
+        if __mem_load(g_var_name + i * 8) == h {
+            __mem_store(g_var_fret + i * 8, is_float)
+            mut i = 0 - 1
+        }
+        mut i = i - 1
+    }
+    mut r = 0
+}
+
+fn var_fret_lookup(name: i64) (r: i64)
+{
+    let h: i64 = 0
+    let i: i64 = 0
+    mut h = str_hash(name)
+    mut r = 0
+    mut i = g_var_count - 1
+    while i >= 0 {
+        if __mem_load(g_var_name + i * 8) == h {
+            mut r = __mem_load(g_var_fret + i * 8)
             mut i = 0 - 1
         }
         mut i = i - 1
@@ -3437,6 +3629,8 @@ fn init_codegen() (r: i64)
     mut g_var_name = malloc(16384)
     mut g_var_off = malloc(16384)
     mut g_var_type = malloc(16384)
+    mut g_var_cap = malloc(16384)
+    mut g_var_fret = malloc(16384)
     mut g_var_count = 0
     mut r = type_init()
     mut r = 0
@@ -4110,7 +4304,7 @@ fn dfvm_ins_str(s: i64) (r: i64)
 
 // push_local/pop_local NAME and push_global/pop_global @NAME.  The
 // bytecode has the slot number, the text has the name.
-fn dfvm_ins_slot(op: i64, slot: i64, name: i64) (r: i64)
+fn dfvm_ins_slot_raw(op: i64, slot: i64, name: i64) (r: i64)
 {
     if g_dfvm_text == 1 {
         mut r = da_ins_start(dfvm_mnemonic(op))
@@ -4123,6 +4317,44 @@ fn dfvm_ins_slot(op: i64, slot: i64, name: i64) (r: i64)
     } else {
         mut r = dfvm_byte(g_dfvm, op)
         mut r = dfvm_u16(g_dfvm, slot)
+    }
+    mut r = 0
+}
+
+// The value of a slot or a global, or a store into it.  In a closure, a
+// variable taken over from the function around it lives in the closure's
+// record: it is loaded from there, and a store writes it there.  (The
+// slot of that name only holds the value on its way into the record.)
+fn dfvm_ins_slot(op: i64, slot: i64, name: i64) (r: i64)
+{
+    let sop: i64 = 0
+    let sslot: i64 = 0
+    let sname: i64 = 0
+    let cap: i64 = 0
+    mut sop = op
+    mut sslot = slot
+    mut sname = name
+    mut cap = 0
+    if g_dfvm_ncap > 0 {
+        if sop < 66 {
+            mut cap = var_cap_lookup(sname)
+        }
+    }
+    if cap == 0 {
+        mut r = dfvm_ins_slot_raw(sop, sslot, sname)
+    } else {
+        if sop == 65 {
+            mut r = dfvm_ins_slot_raw(65, sslot, sname)
+        }
+        mut r = dfvm_ins_slot_raw(64, g_dfvm_env_off, "__dfvm_env")
+        mut r = dfvm_ins_i64(cap)
+        mut r = dfvm_ins(16)
+        if sop == 65 {
+            mut r = dfvm_ins_slot_raw(64, sslot, sname)
+            mut r = dfvm_ins_mem(1, 0)
+        } else {
+            mut r = dfvm_ins_mem(0, 0)
+        }
     }
     mut r = 0
 }
@@ -4537,9 +4769,17 @@ fn dfvm_is_float(nd: i64) (r: i64)
                     }
                     if my_str_eq(v, "__mem_load_f32") == 1 { mut f = 1 }
                     if my_str_eq(v, "__mem_load_bf16") == 1 { mut f = 1 }
+                    if my_str_eq(v, "__call_fn") == 1 {
+                        mut f = dfvm_value_fret(dfvm_arg_node(ast_field(snd, g_ast_a), 0))
+                    }
                 }
             } else {
                 mut f = dfvm_fn_result_float(v)
+                if f == 0 {
+                    if dfvm_fn_lookup(g_dfvm, v) < 0 {
+                        mut f = var_fret_lookup(v)
+                    }
+                }
             }
         }
         if k == 6 {
@@ -4549,6 +4789,20 @@ fn dfvm_is_float(nd: i64) (r: i64)
         }
     }
     mut r = f
+}
+
+// 1 when the expression nd is a variable that holds a closure with a
+// float result (for `__call_fn(f, ...)`).
+fn dfvm_value_fret(nd: i64) (r: i64)
+{
+    let snd: i64 = 0
+    mut snd = nd
+    mut r = 0
+    if snd > 0 {
+        if ast_field(snd, g_ast_kind) == 3 {
+            mut r = var_fret_lookup(ast_field(snd, g_ast_val))
+        }
+    }
 }
 
 // The value of the expression value lies on the stack and goes into a
@@ -4702,9 +4956,6 @@ fn write_dfvm_asm(path: i64) (r: i64)
     }
 }
 
-// Emit a closure in DFVM bytecode
-// Registers an anonymous function and pushes its index as a function pointer
-// Uses a skip branch to keep closure body separate from main code flow
 // 1 when name is a variable of the function around the closure that is
 // being written.
 fn dfvm_outer_var(name: i64) (r: i64)
@@ -4722,19 +4973,299 @@ fn dfvm_outer_var(name: i64) (r: i64)
     }
 }
 
-fn dfvm_closure(param_count: i64, params: i64, body: i64) (r: i64)
+// The error for a name that a closure uses and cannot have: the variable
+// that the let around the closure is declaring, or a struct variable.
+fn dfvm_outer_error(name: i64) (r: i64)
 {
+    let sn: i64 = 0
+    let own: i64 = 0
+    mut sn = name
+    mut own = 0
+    if g_dfvm_outer_self != 0 {
+        if my_str_eq(g_dfvm_outer_self, sn) == 1 { mut own = 1 }
+    }
+    if own == 1 {
+        mut r = compile_error("a closure cannot use the variable it is stored in (the variable has no value yet when the closure is made)", sn)
+    } else {
+        mut r = compile_error("a closure cannot use a struct variable of the function around it", sn)
+    }
+    mut r = 0
+}
+
+// 1 when the local name takes more than one slot (a struct: its further
+// slots are "NAME.8", "NAME.16", ...).
+fn dfvm_var_is_struct(name: i64) (r: i64)
+{
+    let sn: i64 = 0
+    let len: i64 = 0
+    let buf: i64 = 0
+    let i: i64 = 0
+    mut sn = name
+    mut len = 0
+    while __byte_load(sn, len) != 0 {
+        mut len = len + 1
+    }
+    mut buf = malloc(len + 8)
+    mut i = 0
+    while i < len {
+        __byte_store(buf, i, __byte_load(sn, i))
+        mut i = i + 1
+    }
+    __byte_store(buf, len, 46)
+    __byte_store(buf, len + 1, 56)
+    __byte_store(buf, len + 2, 0)
+    mut r = 0
+    if var_lookup(buf) >= 0 { mut r = 1 }
+}
+
+// The two globals that manage the memory of closure records, made when
+// the first closure with a record is written: `__dfvm_cl_p` is the next
+// free byte and `__dfvm_cl_e` the end of the current piece of memory.
+// The other globals were declared before the first function, so in the
+// assembly text their two lines are put in behind those.
+fn dfvm_cl_globals() (r: i64)
+{
+    let start: i64 = 0
+    let n: i64 = 0
+    let tmp: i64 = 0
+    let i: i64 = 0
+    if g_dfvm_cl_glob == 0 {
+        mut g_dfvm_cl_glob = 1
+        mut g_dfvm_cl_p = glob_add("__dfvm_cl_p")
+        mut g_dfvm_cl_e = glob_add("__dfvm_cl_e")
+        if g_dfvm_text == 1 {
+            mut start = g_da_pos
+            mut r = dfvm_global_decl("__dfvm_cl_p", 0)
+            mut r = dfvm_global_decl("__dfvm_cl_e", 0)
+            mut n = g_da_pos - start
+            mut tmp = malloc(n + 8)
+            mut i = 0
+            while i < n {
+                __byte_store(tmp, i, __byte_load(g_da_buf, start + i))
+                mut i = i + 1
+            }
+            mut i = start - 1
+            while i >= g_dfvm_glob_end {
+                __byte_store(g_da_buf, i + n, __byte_load(g_da_buf, i))
+                mut i = i - 1
+            }
+            mut i = 0
+            while i < n {
+                __byte_store(g_da_buf, g_dfvm_glob_end + i, __byte_load(tmp, i))
+                mut i = i + 1
+            }
+            mut g_dfvm_glob_end = g_dfvm_glob_end + n
+        }
+    }
+    mut r = 0
+}
+
+// The value of a closure that took over ncap variables: a record of
+// 8 + 8 * ncap bytes with the address of the closure's code and a copy of
+// each variable as it is now.  The value is the address of the record
+// with a minus sign, which is how a call tells a record from a plain
+// function value (dfvm_value_call).  Records come out of pieces of 65,536
+// bytes and are never given back.
+fn dfvm_closure_record(cname: i64, body_off: i64, ncap: i64, cap_name: i64, cap_off: i64) (r: i64)
+{
+    let scname: i64 = 0
+    let sbody: i64 = 0
+    let sn: i64 = 0
+    let snames: i64 = 0
+    let soffs: i64 = 0
+    let t: i64 = 0
+    let size: i64 = 0
+    let have: i64 = 0
+    let i: i64 = 0
+    mut scname = cname
+    mut sbody = body_off
+    mut sn = ncap
+    mut snames = cap_name
+    mut soffs = cap_off
+    mut size = 8 + sn * 8
+    mut r = dfvm_cl_globals()
+    mut t = dfvm_temp("__dfvm_cl")
+    // room for the record: a new piece when the current one is used up
+    mut r = dfvm_ins_slot(66, g_dfvm_cl_p, "__dfvm_cl_p")
+    mut r = dfvm_ins_i64(size)
+    mut r = dfvm_ins(16)
+    mut r = dfvm_ins_slot(66, g_dfvm_cl_e, "__dfvm_cl_e")
+    mut r = dfvm_ins(36)
+    mut have = dfvm_br_fwd(82)
+    mut r = dfvm_ins_i64(65536)
+    mut r = dfvm_ins_builtin(31, 1)
+    mut r = dfvm_ins_slot(67, g_dfvm_cl_p, "__dfvm_cl_p")
+    mut r = dfvm_ins_slot(66, g_dfvm_cl_p, "__dfvm_cl_p")
+    mut r = dfvm_ins_i64(65536)
+    mut r = dfvm_ins(16)
+    mut r = dfvm_ins_slot(67, g_dfvm_cl_e, "__dfvm_cl_e")
+    mut r = dfvm_br_here(have)
+    mut r = dfvm_ins_slot(66, g_dfvm_cl_p, "__dfvm_cl_p")
+    mut r = dfvm_ins_slot(65, t, "__dfvm_cl")
+    mut r = dfvm_ins_slot(64, t, "__dfvm_cl")
+    mut r = dfvm_ins_i64(size)
+    mut r = dfvm_ins(16)
+    mut r = dfvm_ins_slot(67, g_dfvm_cl_p, "__dfvm_cl_p")
+    // the code
+    mut r = dfvm_ins_slot(64, t, "__dfvm_cl")
+    mut r = dfvm_ins_fn(scname, sbody)
+    mut r = dfvm_ins_mem(1, 0)
+    // the copies
+    mut i = 0
+    while i < sn {
+        mut r = dfvm_ins_slot(64, t, "__dfvm_cl")
+        mut r = dfvm_ins_i64(8 + i * 8)
+        mut r = dfvm_ins(16)
+        mut r = dfvm_ins_slot(64, __mem_load(soffs + i * 8), __mem_load(snames + i * 8))
+        mut r = dfvm_ins_mem(1, 0)
+        mut i = i + 1
+    }
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_ins_slot(64, t, "__dfvm_cl")
+    mut r = dfvm_ins(17)
+    mut r = 0
+}
+
+// The body of a closure that is a block, written like the body of a
+// function (dfvm_func_body): the value of the last statement becomes the
+// result when the closure declares one, and the result variable is what
+// the closure returns.
+fn dfvm_closure_block(rets: i64, body: i64) (r: i64)
+{
+    let srets: i64 = 0
+    let sbody: i64 = 0
+    let res_name: i64 = 0
+    let res_off: i64 = 0
+    let last_nd: i64 = 0
+    mut srets = rets
+    mut sbody = body
+    if srets > 0 {
+        if sbody > 0 {
+            mut res_name = extract_name(srets)
+            if res_name > 0 {
+                mut res_off = var_lookup(res_name)
+                mut last_nd = find_last_stmt(sbody)
+                if res_off >= 0 {
+                    if last_nd > 0 {
+                        if dfvm_value_stmt(__mem_load(g_ast_kind + last_nd * 8)) == 1 {
+                            mut g_dfvm_last = last_nd
+                            mut g_dfvm_last_off = res_off
+                            mut g_dfvm_last_name = res_name
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if sbody > 0 {
+        mut r = dfvm_stmt(sbody)
+    }
+    mut g_dfvm_last = 0
+    mut r = dfvm_retval(srets)
+    mut r = 0
+}
+
+// A closure.  Its code is a function of its own, "__cl_N", written where
+// the closure stands with a branch around it.
+//
+// The closure sees its parameters, the globals and the variables of the
+// function around it.  Of those variables it gets a copy, made when the
+// closure is made: what the closure changes afterwards, it changes in its
+// own copy, which it keeps from call to call, and the function never
+// sees it.  A closure without such variables is a plain function value
+// (push_fn).  One with such variables is a record that holds the copies
+// (dfvm_closure_record); its function gets the address of the record as
+// one more parameter after its own, `__dfvm_env`.
+//
+// Which variables: the names the parser found in the closure
+// (clo_free_names) that are variables of the function around it now.
+// Not the hidden locals of the compiler, not a struct variable, and not
+// the variable that the let around the closure is declaring.
+fn dfvm_closure(nd: i64) (r: i64)
+{
+    let snd: i64 = 0
+    let params: i64 = 0
+    let body: i64 = 0
+    let extra: i64 = 0
+    let is_block: i64 = 0
+    let rets: i64 = 0
+    let free: i64 = 0
     let saved_vc: i64 = 0
-    let saved_outer: i64 = 0
-    let saved_outer_n: i64 = 0
     let cname: i64 = 0
     let p: i64 = 0
     let pn: i64 = 0
     let lvc: i64 = 0
-    let fnidx: i64 = 0
     let br_pos: i64 = 0
     let body_off: i64 = 0
+    let ncap: i64 = 0
+    let cap_name: i64 = 0
+    let cap_off: i64 = 0
+    let cap_type: i64 = 0
+    let cap_fret: i64 = 0
+    let res_float: i64 = 0
+    let q: i64 = 0
+    let fnm: i64 = 0
+    let ok: i64 = 0
+    let off: i64 = 0
+    let env_off: i64 = 0
+    mut snd = nd
+    mut params = ast_field(snd, g_ast_a)
+    mut body = ast_field(snd, g_ast_b)
+    mut extra = ast_field(snd, g_ast_c)
+    if extra > 0 {
+        mut is_block = ast_field(extra, g_ast_val)
+        mut rets = ast_field(extra, g_ast_a)
+        mut free = ast_field(extra, g_ast_b)
+    }
     mut saved_vc = g_var_count
+    // The variables the closure takes over
+    mut ncap = 0
+    if saved_vc > 0 {
+        mut q = free
+        while q > 0 {
+            mut ncap = ncap + 1
+            mut q = __mem_load(g_ast_b + q * 8)
+        }
+    }
+    if ncap > 0 {
+        mut cap_name = malloc(ncap * 8)
+        mut cap_off = malloc(ncap * 8)
+        mut cap_type = malloc(ncap * 8)
+        mut cap_fret = malloc(ncap * 8)
+        mut ncap = 0
+        mut q = free
+        while q > 0 {
+            mut fnm = __mem_load(g_ast_val + __mem_load(g_ast_a + q * 8) * 8)
+            mut ok = 1
+            if __byte_load(fnm, 0) == 95 {
+                if __byte_load(fnm, 1) == 95 { mut ok = 0 }
+            }
+            if ok == 1 {
+                mut off = var_lookup(fnm)
+                if off < 0 { mut ok = 0 }
+            }
+            if ok == 1 {
+                if g_dfvm_let_new != 0 {
+                    if my_str_eq(g_dfvm_let_new, fnm) == 1 { mut ok = 0 }
+                }
+            }
+            if ok == 1 {
+                if dfvm_var_is_struct(fnm) == 1 { mut ok = 0 }
+            }
+            if ok == 1 {
+                __mem_store(cap_name + ncap * 8, fnm)
+                __mem_store(cap_off + ncap * 8, off)
+                __mem_store(cap_type + ncap * 8, var_type_lookup(fnm))
+                __mem_store(cap_fret + ncap * 8, var_fret_lookup(fnm))
+                mut ncap = ncap + 1
+            }
+            mut q = __mem_load(g_ast_b + q * 8)
+        }
+    }
+    if ncap > 250 {
+        mut r = compile_error("a closure uses too many variables of the function around it (limit 250)", 0)
+        mut ncap = 250
+    }
     // Branch over the closure body
     mut br_pos = dfvm_br_fwd(80)
     // Every closure gets its own name "__cl_N".  The name used to live in
@@ -4746,26 +5277,37 @@ fn dfvm_closure(param_count: i64, params: i64, body: i64) (r: i64)
     mut g_closure_counter = g_closure_counter + 1
     // Register the closure function at current position
     mut r = dfvm_fn_add(g_dfvm, cname)
-    mut fnidx = r
     mut body_off = dfvm_pos(g_dfvm)
     mut r = dfvm_func_begin(cname)
-    // Save variable table entries (will be overwritten by closure params)
+    // Save the variable table of the function around the closure: the
+    // closure's own variables take its place.  (The float marks were not
+    // saved before, and the first variables of the function lost them.)
     let vtbl_size: i64 = 0
     let vbuf_name: i64 = 0
     let vbuf_off: i64 = 0
+    let vbuf_type: i64 = 0
+    let vbuf_cap: i64 = 0
+    let vbuf_fret: i64 = 0
     let si: i64 = 0
     mut vtbl_size = saved_vc
     if vtbl_size > 0 {
         mut vbuf_name = malloc(vtbl_size * 8)
         mut vbuf_off = malloc(vtbl_size * 8)
+        mut vbuf_type = malloc(vtbl_size * 8)
+        mut vbuf_cap = malloc(vtbl_size * 8)
+        mut vbuf_fret = malloc(vtbl_size * 8)
         mut si = 0
         while si < vtbl_size {
             __mem_store(vbuf_name + si * 8, __mem_load(g_var_name + si * 8))
             __mem_store(vbuf_off + si * 8, __mem_load(g_var_off + si * 8))
+            __mem_store(vbuf_type + si * 8, __mem_load(g_var_type + si * 8))
+            __mem_store(vbuf_cap + si * 8, __mem_load(g_var_cap + si * 8))
+            __mem_store(vbuf_fret + si * 8, __mem_load(g_var_fret + si * 8))
             mut si = si + 1
         }
     }
-    // Set up params as locals (starting from offset 0)
+    // The slots of the closure's function: its parameters, the record,
+    // its result variables, and one local for every variable taken over.
     mut g_var_count = 0
     mut lvc = 0
     mut p = params
@@ -4773,23 +5315,105 @@ fn dfvm_closure(param_count: i64, params: i64, body: i64) (r: i64)
         mut pn = extract_name(p)
         if pn > 0 {
             mut r = dfvm_var_add(pn, lvc)
+            mut r = var_type_add(pn, is_float_type(extract_type(p)))
             mut r = dfvm_slot_decl("param", pn)
             mut lvc = lvc + 1
         }
         mut p = extract_next(p)
     }
+    mut env_off = 0
+    if ncap > 0 {
+        mut env_off = lvc
+        mut r = dfvm_var_add("__dfvm_env", lvc)
+        mut r = dfvm_slot_decl("param", "__dfvm_env")
+        mut lvc = lvc + 1
+    }
+    mut p = rets
+    while p > 0 {
+        mut pn = extract_name(p)
+        if pn > 0 {
+            mut r = dfvm_var_add(pn, lvc)
+            mut r = var_type_add(pn, is_float_type(extract_type(p)))
+            mut r = dfvm_slot_decl("ret", pn)
+            mut lvc = lvc + 1
+        }
+        mut p = extract_next(p)
+    }
+    mut si = 0
+    while si < ncap {
+        mut pn = __mem_load(cap_name + si * 8)
+        mut r = dfvm_var_add(pn, lvc)
+        mut r = var_type_add(pn, __mem_load(cap_type + si * 8))
+        mut r = var_fret_add(pn, __mem_load(cap_fret + si * 8))
+        __mem_store(g_var_cap + lvc * 8, 8 + si * 8)
+        mut r = dfvm_slot_decl("local", pn)
+        mut lvc = lvc + 1
+        mut si = si + 1
+    }
     mut g_var_count = lvc
-    // Emit closure body.  It sees its parameters and the globals; the
-    // variables of the function around it are known only for the error.
+    // What belongs to the function around the closure and not to it
+    let saved_outer: i64 = 0
+    let saved_outer_n: i64 = 0
+    let saved_self: i64 = 0
+    let saved_ncap: i64 = 0
+    let saved_env: i64 = 0
+    let saved_let: i64 = 0
+    let saved_cv: i64 = 0
+    let saved_last: i64 = 0
+    let saved_last_off: i64 = 0
+    let saved_last_name: i64 = 0
+    let saved_loop: i64 = 0
+    let saved_match: i64 = 0
+    let saved_coro: i64 = 0
     mut saved_outer = g_dfvm_outer
     mut saved_outer_n = g_dfvm_outer_n
+    mut saved_self = g_dfvm_outer_self
+    mut saved_ncap = g_dfvm_ncap
+    mut saved_env = g_dfvm_env_off
+    mut saved_let = g_dfvm_let_new
+    mut saved_cv = g_dfvm_cv_depth
+    mut saved_last = g_dfvm_last
+    mut saved_last_off = g_dfvm_last_off
+    mut saved_last_name = g_dfvm_last_name
+    mut saved_loop = g_dfvm_loop
+    mut saved_match = g_dfvm_match_depth
+    mut saved_coro = g_dfvm_in_coro
     mut g_dfvm_outer = vbuf_name
     mut g_dfvm_outer_n = vtbl_size
-    if body > 0 {
-        mut r = dfvm_expr(body)
+    mut g_dfvm_outer_self = saved_let
+    mut g_dfvm_ncap = ncap
+    mut g_dfvm_env_off = env_off
+    mut g_dfvm_let_new = 0
+    mut g_dfvm_cv_depth = 0
+    mut g_dfvm_last = 0
+    mut g_dfvm_loop = 0
+    mut g_dfvm_match_depth = 0
+    mut g_dfvm_in_coro = 0
+    // Is the result a float?  With a result declaration its type says so,
+    // without one the expression does.
+    mut res_float = 0
+    if is_block == 1 {
+        if rets > 0 { mut res_float = is_float_type(extract_type(rets)) }
+        mut r = dfvm_closure_block(rets, body)
+    } else {
+        if body > 0 {
+            mut res_float = dfvm_is_float(body)
+            mut r = dfvm_expr(body)
+        }
     }
     mut g_dfvm_outer = saved_outer
     mut g_dfvm_outer_n = saved_outer_n
+    mut g_dfvm_outer_self = saved_self
+    mut g_dfvm_ncap = saved_ncap
+    mut g_dfvm_env_off = saved_env
+    mut g_dfvm_let_new = saved_let
+    mut g_dfvm_cv_depth = saved_cv
+    mut g_dfvm_last = saved_last
+    mut g_dfvm_last_off = saved_last_off
+    mut g_dfvm_last_name = saved_last_name
+    mut g_dfvm_loop = saved_loop
+    mut g_dfvm_match_depth = saved_match
+    mut g_dfvm_in_coro = saved_coro
     // RET
     mut r = dfvm_ins(84)
     mut r = dfvm_func_end()
@@ -4801,12 +5425,21 @@ fn dfvm_closure(param_count: i64, params: i64, body: i64) (r: i64)
         while si < vtbl_size {
             __mem_store(g_var_name + si * 8, __mem_load(vbuf_name + si * 8))
             __mem_store(g_var_off + si * 8, __mem_load(vbuf_off + si * 8))
+            __mem_store(g_var_type + si * 8, __mem_load(vbuf_type + si * 8))
+            __mem_store(g_var_cap + si * 8, __mem_load(vbuf_cap + si * 8))
+            __mem_store(g_var_fret + si * 8, __mem_load(vbuf_fret + si * 8))
             mut si = si + 1
         }
     }
     mut g_var_count = saved_vc
-    // Push the closure's function value (in bytecode: its code offset)
-    mut r = dfvm_ins_fn(cname, body_off)
+    // The closure's value: its function (in bytecode: its code offset),
+    // or a record with the function and the copies
+    if ncap == 0 {
+        mut r = dfvm_ins_fn(cname, body_off)
+    } else {
+        mut r = dfvm_closure_record(cname, body_off, ncap, cap_name, cap_off)
+    }
+    mut g_dfvm_clo_fret = res_float
     mut r = 0
 }
 
@@ -4845,7 +5478,7 @@ fn dfvm_expr(nd: i64) (r: i64)
                     } else {
                         if dfvm_fn_lookup(g_dfvm, v) < 0 {
                             if dfvm_outer_var(v) == 1 {
-                                mut r = compile_error("a closure cannot use a variable of the function around it", v)
+                                mut r = dfvm_outer_error(v)
                             } else {
                                 mut r = compile_error("undefined variable or function", v)
                             }
@@ -4913,7 +5546,7 @@ fn dfvm_expr(nd: i64) (r: i64)
                                     mut r = dfvm_ins_builtin(13, 3)
                                 } else {
                                     if k == 27 {
-                                        mut r = dfvm_closure(v, a, b)
+                                        mut r = dfvm_closure(snd)
                                     } else {
                                         if k == 8 {
                                             // a[i]: the 8 bytes at a + i * 8
@@ -5469,6 +6102,139 @@ fn dfvm_sys_call(name: i64, first_arg: i64) (r: i64)
     mut r = done
 }
 
+// The name "__dfvm_fN" of the hidden local that keeps the function value
+// of a call at nesting level n.
+fn dfvm_cv_name(n: i64) (r: i64)
+{
+    let buf: i64 = 0
+    let len: i64 = 0
+    let div: i64 = 0
+    let m: i64 = 0
+    mut buf = malloc(32)
+    __byte_store(buf, 0, 95)
+    __byte_store(buf, 1, 95)
+    __byte_store(buf, 2, 100)
+    __byte_store(buf, 3, 102)
+    __byte_store(buf, 4, 118)
+    __byte_store(buf, 5, 109)
+    __byte_store(buf, 6, 95)
+    __byte_store(buf, 7, 102)
+    mut len = 8
+    mut div = 1
+    while n / div >= 10 {
+        mut div = div * 10
+    }
+    mut m = n
+    while div > 0 {
+        __byte_store(buf, len, 48 + m / div)
+        mut len = len + 1
+        mut m = m - (m / div) * div
+        mut div = div / 10
+    }
+    __byte_store(buf, len, 0)
+    mut r = buf
+}
+
+// A call of a function value: `__call_fn(f, a, b)`, or `v(a, b)` where v
+// is not a function of the file but a variable (a local first, then a
+// global).  Returns 0 without writing anything when the call is neither.
+//
+// The value is a plain function value (the code of a function or of a
+// closure that took nothing over) or, with a minus sign, the address of a
+// closure's record (dfvm_closure_record).  It is kept in a hidden local:
+//     negative:  code = the first word of the record; the arguments; the
+//                record as one more argument; call_ptr
+//     otherwise: code = the value; the arguments; call_ptr
+fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
+{
+    let sname: i64 = 0
+    let sfa: i64 = 0
+    let kind: i64 = 0
+    let off: i64 = 0
+    let goff: i64 = 0
+    let args: i64 = 0
+    let n: i64 = 0
+    let depth: i64 = 0
+    let t: i64 = 0
+    let tname: i64 = 0
+    let b1: i64 = 0
+    let b2: i64 = 0
+    mut sname = name
+    mut sfa = first_arg
+    mut kind = 0
+    mut args = sfa
+    if my_str_eq(sname, "__call_fn") == 1 {
+        if sfa > 0 { mut kind = 1 }
+    } else {
+        if dfvm_fn_lookup(g_dfvm, sname) < 0 {
+            mut off = var_lookup(sname)
+            if off >= 0 {
+                mut kind = 2
+                if g_dfvm_let_new != 0 {
+                    if my_str_eq(g_dfvm_let_new, sname) == 1 { mut kind = 0 }
+                }
+            } else {
+                mut goff = glob_lookup(sname)
+                if goff >= 0 { mut kind = 3 }
+            }
+            if kind == 0 {
+                if dfvm_outer_var(sname) == 1 {
+                    mut r = dfvm_outer_error(sname)
+                }
+            }
+        }
+    }
+    if kind > 0 {
+        if kind == 1 {
+            if __mem_load(g_ast_kind + sfa * 8) == 20 {
+                mut r = dfvm_expr(__mem_load(g_ast_a + sfa * 8))
+                mut args = __mem_load(g_ast_b + sfa * 8)
+            } else {
+                mut r = dfvm_expr(sfa)
+                mut args = 0
+            }
+        }
+        if kind == 2 { mut r = dfvm_ins_slot(64, off, sname) }
+        if kind == 3 { mut r = dfvm_ins_slot(66, goff, sname) }
+        mut depth = g_dfvm_cv_depth
+        mut tname = dfvm_cv_name(depth)
+        mut t = dfvm_temp(tname)
+        mut r = dfvm_ins_slot(65, t, tname)
+        // the code
+        mut r = dfvm_ins_slot(64, t, tname)
+        mut r = dfvm_ins_i64(0)
+        mut r = dfvm_ins(34)
+        mut b1 = dfvm_br_fwd(82)
+        mut r = dfvm_ins_i64(0)
+        mut r = dfvm_ins_slot(64, t, tname)
+        mut r = dfvm_ins(17)
+        mut r = dfvm_ins_mem(0, 0)
+        mut b2 = dfvm_br_fwd(80)
+        mut r = dfvm_br_here(b1)
+        mut r = dfvm_ins_slot(64, t, tname)
+        mut r = dfvm_br_here(b2)
+        // the arguments
+        mut g_dfvm_cv_depth = depth + 1
+        mut n = dfvm_eval_args(args)
+        mut g_dfvm_cv_depth = depth
+        // the call, with the record behind the arguments when there is one
+        mut r = dfvm_ins_slot(64, t, tname)
+        mut r = dfvm_ins_i64(0)
+        mut r = dfvm_ins(34)
+        mut b1 = dfvm_br_fwd(82)
+        mut r = dfvm_ins_i64(0)
+        mut r = dfvm_ins_slot(64, t, tname)
+        mut r = dfvm_ins(17)
+        mut r = dfvm_ins_callptr(n + 2)
+        mut b2 = dfvm_br_fwd(80)
+        mut r = dfvm_br_here(b1)
+        mut r = dfvm_ins_callptr(n + 1)
+        mut r = dfvm_br_here(b2)
+        mut kind = 1
+    }
+    mut r = kind
+}
+
 // A call.  The value of the call is left on the stack, except for a store
 // in a call statement (see g_dfvm_discard and g_dfvm_left).
 fn dfvm_call(name: i64, first_arg: i64) (r: i64)
@@ -5487,11 +6253,15 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
         mut r = dfvm_enum_new(sname, dfvm_eval_args(sfa))
         mut g_dfvm_left = 1
     } else {
+        if dfvm_value_call(sname, sfa) == 1 {
+            mut g_dfvm_left = 1
+        } else {
         if dfvm_mem_call(sname, sfa, want) == 0 {
             if dfvm_sys_call(sname, sfa) == 0 {
                 mut r = dfvm_call_other(sname, sfa)
             }
             mut g_dfvm_left = 1
+        }
         }
     }
     mut r = 0
@@ -6342,6 +7112,9 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
             mut off = g_var_count
             mut r = dfvm_var_add(sv, off)
             mut r = dfvm_slot_decl("local", sv)
+            // Until its first value is stored, the new name is not a
+            // function value to call and not for a closure to take over.
+            mut g_dfvm_let_new = sv
             // A local is a float when it is declared as f64 or f32.
             // One without a type is what its first value is.
             if ty > 0 {
@@ -6398,8 +7171,16 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
                 mut r = dfvm_ins(4)
             }
             mut r = dfvm_ins_slot(65, off, sv)
+            // A closure as the value: a call of the variable gives what
+            // the closure gives, a float or not.
+            mut i = 0
+            if sb > 0 {
+                if __mem_load(g_ast_kind + sb * 8) == 27 { mut i = g_dfvm_clo_fret }
+            }
+            mut r = var_fret_add(sv, i)
         }
     }
+    mut g_dfvm_let_new = 0
     mut r = 0
 }
 
@@ -6893,9 +7674,6 @@ fn dfvm_graph_block(bi: i64, block_start: i64, block_end: i64) (r: i64)
     let top: i64 = 0
     let done: i64 = 0
     let cl: i64 = 0
-    let cl_v: i64 = 0
-    let cl_a: i64 = 0
-    let cl_b: i64 = 0
     let tname: i64 = 0
     mut sbi = bi
     mut bs = block_start
@@ -6930,10 +7708,7 @@ fn dfvm_graph_block(bi: i64, block_start: i64, block_end: i64) (r: i64)
     while i < be {
         if __mem_load(g_graph_types + i * 8) >= 4 {
             mut cl = __mem_load(g_graph_closures + i * 8)
-            mut cl_v = ast_field(cl, g_ast_val)
-            mut cl_a = ast_field(cl, g_ast_a)
-            mut cl_b = ast_field(cl, g_ast_b)
-            mut r = dfvm_closure(cl_v, cl_a, cl_b)
+            mut r = dfvm_closure(cl)
             mut r = dfvm_hl_pop(dfvm_stage_name(i - bs))
         } else {
             mut tname = __mem_load(g_graph_transforms + i * 8)
@@ -7076,6 +7851,7 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
         }
         mut gi = gi + 1
     }
+    mut g_dfvm_glob_end = g_da_pos
     // Reserve 5 bytes for BR to main (patched after all functions emitted)
     let br_pos: i64 = 0
     mut br_pos = dfvm_pos(g_dfvm)
