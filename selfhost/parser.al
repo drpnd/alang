@@ -4147,7 +4147,7 @@ fn dfvm_builtin_arity_mem(bid: i64) (r: i64)
 // kernels, which are loops over floats in memory that the DFVM assembler
 // writes with the vector instructions of the processor (dfvm/ASSEMBLY.md,
 // "Vector kernels").  In alang each is its name with __ in front.  They
-// exist in machine code only.  The numbers 80 to 99 are kept for threads.
+// exist in machine code only.
 fn dfvm_builtin_name_vec(bid: i64) (r: i64)
 {
     mut r = 0

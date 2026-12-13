@@ -3072,6 +3072,83 @@ fn main() (r: i64)
 }' \
     "77 77 77 77 200010000"
 
+# Vector kernels on several threads: par_for splits the 64 rows of a
+# matrix of floats, and every part takes the dot products of its rows with
+# a vector.  The program has the data of the runtime (rt_data) and, on
+# x86-64 with --simd=auto, the word of the processor check behind it; the
+# threads may ask the processor at the same time.  Every result must equal
+# the one main computes afterwards on its own, and the global and the
+# string must stay as they were.
+dfvm_native_test "dfvm_par_for_vec_kernels" \
+    'let G: i64 = 0
+fn part(s: i64, e: i64, ctx: i64) (r: i64)
+{
+    let i: i64 = 0
+    let m: i64 = 0
+    let x: i64 = 0
+    let out: i64 = 0
+    let d: f64 = 0.0
+    mut m = __mem_load(ctx)
+    mut x = __mem_load(ctx + 8)
+    mut out = __mem_load(ctx + 16)
+    mut i = s
+    while i < e {
+        mut d = __vec_dot_f32(m + i * 400, x, 100)
+        __mem_store_f32(out + i * 4, d)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+fn main() (r: i64)
+{
+    let ctx: i64 = 0
+    let m: i64 = 0
+    let x: i64 = 0
+    let out: i64 = 0
+    let i: i64 = 0
+    let bad: i64 = 0
+    let n: i64 = 0
+    let a: f64 = 0.0
+    let b: f64 = 0.0
+    mut G = 4242
+    mut ctx = __malloc(64)
+    mut m = __malloc(64 * 400)
+    mut x = __malloc(400)
+    mut out = __malloc(256)
+    mut i = 0
+    while i < 6400 {
+        __mem_store_f32(m + i * 4, (i * 37) % 101 - 50)
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < 100 {
+        __mem_store_f32(x + i * 4, (i % 7) - 3)
+        mut i = i + 1
+    }
+    __mem_store(ctx, m)
+    __mem_store(ctx + 8, x)
+    __mem_store(ctx + 16, out)
+    mut n = __par_set_workers(4)
+    mut n = __par_for(64, part, ctx)
+    mut bad = 0
+    mut i = 0
+    while i < 64 {
+        mut a = __mem_load_f32(out + i * 4)
+        mut b = __vec_dot_f32(m + i * 400, x, 100)
+        if a != b {
+            mut bad = bad + 1
+        }
+        mut i = i + 1
+    }
+    println(bad)
+    println(__f2i(__vec_sum_f32(out, 64)))
+    __print_str_ln("rows")
+    println(G)
+    mut r = 0
+}' \
+    "0 -47 rows 4242"
+
 dfvm_compile_error_test "dfvm_err_atomic_add_arguments" \
     'fn main() (r: i64) { println(__atomic_add(8)) mut r = 0 }' \
     "wrong number of arguments"
