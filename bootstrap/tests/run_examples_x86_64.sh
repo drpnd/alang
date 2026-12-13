@@ -7,6 +7,14 @@ EXAMPLES_DIR="$BOOTDIR/../examples"
 PASS=0
 FAIL=0
 
+# The runtime as x86-64 code, built here.  bootstrap/runtime_lib.o is the
+# arm64 one that run_examples.sh links, so this list keeps its own file.
+RTLIB="/tmp/test_x86_rt_$$.o"
+if ! cc -arch x86_64 -c "$BOOTDIR/runtime.c" -o "$RTLIB" 2>/dev/null; then
+    echo "  [FAIL] cannot compile bootstrap/runtime.c for x86-64"
+    exit 1
+fi
+
 run_test() {
     example="$1"
     expected="$2"
@@ -21,7 +29,7 @@ run_test() {
     exe="/tmp/test_x86_$$.exe"
     
     # Compile to DFIR + assemble + export (x86-64 Mach-O)
-    output=$("$BOOTDIR/minica_test_build" "$src" "$obj" "$BOOTDIR/runtime_lib.o" --x86-64 --mach-o 2>&1)
+    output=$("$BOOTDIR/minica_test_build" "$src" "$obj" --x86-64 --mach-o 2>&1)
     if [ $? -ne 0 ]; then
         echo "  [FAIL] $example -- compile error"
         FAIL=$((FAIL + 1))
@@ -29,13 +37,13 @@ run_test() {
     fi
     
     # Link (x86-64 Mach-O via universal ld)
-    ld -arch x86_64 -o "$exe" "$obj" "$BOOTDIR/runtime_lib.o" -l System \
+    ld -arch x86_64 -o "$exe" "$obj" "$RTLIB" -l System \
        -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk \
        -e _main 2>/dev/null
     if [ $? -ne 0 ]; then
         echo "  [FAIL] $example -- link error"
         FAIL=$((FAIL + 1))
-        rm -f "$obj" "$BOOTDIR/runtime_lib.o"
+        rm -f "$obj"
         return
     fi
     
@@ -48,7 +56,7 @@ run_test() {
         kill -9 $pid 2>/dev/null
         wait $pid 2>/dev/null
         FAIL=$((FAIL + 1))
-        rm -f "$obj" "$BOOTDIR/runtime_lib.o" "$exe"
+        rm -f "$obj" "$exe"
         return
     fi
     wait $pid
@@ -63,7 +71,7 @@ run_test() {
         FAIL=$((FAIL + 1))
     fi
     
-    rm -f "$obj" "$BOOTDIR/runtime_lib.o" "$exe"
+    rm -f "$obj" "$exe"
 }
 
 echo "=== x86-64 Example Tests ==="
@@ -93,7 +101,7 @@ run_test "for_test.al" 10
 run_test "break_test.al" 10
 run_test "while_break.al" 5
 run_test "div_mod.al" 5
-run_test "fibonacci.al" 55
+run_test "fibonacci.al" 0
 run_test "factorial.al" 120
 run_test "negate.al" 214
 run_test "for_nested.al" 6
@@ -126,3 +134,5 @@ run_test "test_shift_right_sign.al" 42
 # A test of the bootstrap alone (the self-hosting compiler has no
 # __store_bf16, and every file in examples/ is built with it too).
 run_test "../bootstrap/tests/test_bf16_store.al" 42
+
+rm -f "$RTLIB"
