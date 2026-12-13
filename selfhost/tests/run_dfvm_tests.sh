@@ -2364,11 +2364,13 @@ dfvm_asm_error_test "asm_err_runtime_name" \
 
 echo "--- Coroutines in machine code ---"
 
-# In machine code a coroutine runs on a stack of its own.  coro_create,
-# coro_resume, coro_done, the scheduler and the blocking channel builtins
-# are functions of the runtime written in alang (dfvm_rt.al); the switch
-# between two stacks, yield and coro_ret are machine code of the
-# assembler.  The coroutine tests further up run this way too.
+# In machine code a coroutine is stackless: a .coro keeps its slots and
+# its operand stack in a frame on the heap across a yield, and a resume
+# is a call of its code.  coro_create, coro_resume, coro_done and the
+# scheduler are functions of the runtime written in alang (dfvm_rt.al);
+# yield, coro_ret, coro_switch and the blocking channel builtins are
+# machine code of the assembler.  The coroutine tests further up run
+# this way too.
 
 # What every way of running a program agrees on: the result of a
 # coroutine is what its last resume gives, and after that it gives 0.
@@ -2426,7 +2428,7 @@ fn main() (r: i64) {
 # A function named as a value is a string in bytecode and an address in
 # machine code.
 dfvm_asm_test "asm_push_fn_name" \
-    '.func @gen
+    '.coro @gen
     param n: i64
     ret r: i64
     push_local n
@@ -2466,8 +2468,8 @@ fn main() (r: i64) {
 }' \
     "1 5 20"
 
-# The calls a coroutine makes use its own stack, and what lies on that
-# stack is still there after a yield.
+# The calls a coroutine makes use the stack of the side that resumed it;
+# its slots are still there after a yield.
 dfvm_native_test "dfvm_coro_calls_on_its_stack" \
     'fn depth(n: i64) (r: i64) { if n == 0 { mut r = 0 } else { mut r = 1 + depth(n - 1) } }
 coro gen(n: i64) (r: i64) {
@@ -2555,6 +2557,118 @@ fn main() (r: i64) {
 }' \
     "0 100 0 101 3 102 1 0 1"
 
+# Values on the operand stack of a coroutine stay there across a wait
+# for a channel: the first argument of add3 is pushed before the
+# coroutine waits, and the second after it.
+dfvm_native_test "dfvm_coro_stack_across_wait" \
+    'fn add3(a: i64, b: i64, c: i64) (r: i64) { mut r = a * 100 + b * 10 + c }
+coro worker(ch: i64, k: i64) (r: i64) {
+    yield add3(k, __chan_recv_b(ch), k + 1)
+    yield add3(__chan_recv_b(ch), k, __chan_recv_b(ch))
+    mut r = 0 - 1
+}
+fn main() (r: i64) {
+    let ch = __chan_create(4)
+    let w = __coro_create(worker, ch, 3)
+    println(__coro_resume(w))
+    let s = __chan_send(ch, 5)
+    println(__coro_resume(w))
+    let t = __chan_send(ch, 7)
+    println(__coro_resume(w))
+    let u = __chan_send(ch, 8)
+    println(__coro_resume(w))
+    println(__coro_resume(w))
+    println(__coro_done(w))
+    mut r = 0
+}' \
+    "0 354 0 738 -1 1"
+
+# A coroutine costs a frame on the heap and no stack: many of them can
+# wait at the same time.
+dfvm_native_test "dfvm_coro_many" \
+    'coro counter(k: i64) (r: i64) { yield k; yield k * 2; mut r = k * 3 }
+fn main() (r: i64) {
+    let n = 20000
+    let arr = __malloc(n * 8)
+    let i = 0
+    while i < n {
+        __mem_store(arr + i * 8, __coro_create(counter, i))
+        mut i = i + 1
+    }
+    let sum = 0
+    let round = 0
+    while round < 3 {
+        mut i = 0
+        while i < n {
+            mut sum = sum + __coro_resume(__mem_load(arr + i * 8))
+            mut i = i + 1
+        }
+        mut round = round + 1
+    }
+    println(sum)
+    println(__coro_done(__mem_load(arr + 8 * (n - 1))))
+    mut r = 0
+}' \
+    "1199940000 1"
+
+# coro_create gives 0 for a function that is not a coroutine, and the
+# coroutine builtins take 0 as one that has finished.
+dfvm_object_test "obj_coro_create_of_a_function" \
+    '.func @plain
+    param n: i64
+    ret r: i64
+    push_local n
+    ret
+.endfunc
+.func @main
+    local s: i64
+    push_fn_name @plain
+    push_i64 1
+    call_builtin coro_create 2
+    pop_local s
+    push_local s
+    call_builtin println_i64 1
+    pop
+    push_local s
+    call_builtin coro_resume 1
+    call_builtin println_i64 1
+    pop
+    push_local s
+    call_builtin coro_done 1
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "0 0 1" 0
+
+# A coroutine is made with coro_create and run with coro_resume, never
+# called; and it has no stack for alloca.
+dfvm_asm_error_test "coro_err_called" \
+    '.coro @gen
+    push_i64 1
+    yield
+    push_i64 0
+    coro_ret
+.endfunc
+.func @main
+    call @gen 0
+    ret
+.endfunc' \
+    ":8: error: a coroutine is not called: coro_create makes one and coro_resume runs it" \
+    --object
+
+dfvm_asm_error_test "coro_err_alloca" \
+    '.coro @gen
+    push_i64 16
+    call_builtin alloca 1
+    yield
+    push_i64 0
+    coro_ret
+.endfunc' \
+    ":3: error: alloca cannot be used in a coroutine" \
+    --object
+
 # __alloca gives memory on the stack of the function, at an address that
 # 16 divides; a second call gives other memory, and a function call in
 # between leaves both alone.
@@ -2591,8 +2705,8 @@ dfvm_object_test "obj_yield_outside_coroutine" \
 .endfunc' \
     "7" 0
 
-# A function that ends with coro_ret returns like any other function when
-# it is called and not resumed.
+# In a function (.func, not .coro) yield drops its value and coro_ret
+# returns like ret.
 dfvm_object_test "obj_coroutine_called_as_function" \
     '.func @gen
     ret r: i64
@@ -2639,7 +2753,7 @@ cat > "$TMPDIR/obj_coro_main.dfasm" <<'DFASM'
 DFASM
 cat > "$TMPDIR/obj_coro_lib.dfasm" <<'DFASM'
 .global @step: i64 = 10
-.func @gen
+.coro @gen
     param n: i64
     ret r: i64
     push_local n

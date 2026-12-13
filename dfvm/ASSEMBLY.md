@@ -115,7 +115,8 @@ a signed 64-bit integer.
 |---|---|
 | `.global @NAME: TYPE = VALUE` | Declares a global. Globals are numbered in the order of the text, from 0. ` = VALUE` may be left out and means 0. |
 | `.func @NAME` | Starts a function. |
-| `.endfunc` | Ends the innermost open function. |
+| `.coro @NAME` | Starts a coroutine: a function that `coro_create` makes into a coroutine (see "Coroutines in machine code"). Its bytecode is that of a `.func`. |
+| `.endfunc` | Ends the innermost open function or coroutine. |
 
 Globals may be declared anywhere outside or inside functions; the compiler
 writes them all at the top.
@@ -203,8 +204,8 @@ stack and the values it leaves, with the top on the right.
 | `call_builtin NAME N` | a1 ... aN → r | call a builtin of the virtual machine | `61` u8 u8 |
 | `call_ptr N` | f a1 ... → r | call the function value f; N counts f and its arguments | `62` u8 |
 | `ret` | r → | return r to the caller; in `main`, stop the program | `54` |
-| `yield` | v → | in a coroutine: hand v to the resumer and pause; in machine code outside of a coroutine: drop v | `90` |
-| `coro_ret` | v → | in a coroutine: hand v to the resumer and finish; in machine code in a function that was called: return v | `91` |
+| `yield` | v → | in a coroutine: hand v to the resumer and pause; in machine code in a `.func`: drop v | `90` |
+| `coro_ret` | v → | in a coroutine: hand v to the resumer and finish; in machine code in a `.func`: return v | `91` |
 | `halt` | | stop the program | `FF` |
 
 Bytecode numbers are hexadecimal; operands are little-endian. Branch and
@@ -316,9 +317,13 @@ return). A builtin may also be given by its number.
 | 54 | `os_close` | 62 | `socket_accept` | 70 | `os_set_nonblock` |
 | 55 | `os_unlink` | 63 | `socket_connect` | 71 | `target_os` |
 | 56 | `os_exit` | 64 | `socket_send` | 72 | `target_cpu` |
-| 57 | `os_mprotect` | 65 | `socket_recv` | | |
+| 57 | `os_mprotect` | 65 | `socket_recv` | 73 | `chan_len` |
 
-The numbers 73 to 79 are kept for more system calls by name.
+The numbers 74 to 79 are kept for more system calls by name.
+
+`chan_len` gives the number of values waiting in a channel. It is what a
+coroutine that waits for an empty channel asks (see "Coroutines in
+machine code") and works in machine code only.
 
 A float is the 64 bits of a double in a stack slot, like any other
 value. `fadd`, `fsub`, `fmul` and `fdiv` take two floats and give one;
@@ -351,13 +356,15 @@ not a variable.
 `coro_self` and `coro_switch` work in machine code only, like `alloc`.
 They are what the runtime builds coroutines from (see "Coroutines in
 machine code"): `coro_self` gives the coroutine that is running, 0
-outside of every coroutine, and `coro_switch` takes a coroutine and
-continues its other side. In alang they are `__coro_self()` and
-`__coro_switch(c)`.
+outside of every coroutine, and `coro_switch` takes a coroutine and runs
+it until its next `yield` or its end. It does not look at whether the
+coroutine has finished; `coro_resume` does. In alang they are
+`__coro_self()` and `__coro_switch(c)`.
 
 `yield_to`, `coro_port` and `alloca` work in machine code only as well.
-`yield_to` takes a port number and a value and yields the value like
-`yield`, after it has noted the port in the running coroutine;
+`yield_to` takes a port number and a value and, in a `.coro`, yields the
+value like `yield` after it has noted the port in the coroutine; its
+value is the value it yielded. In a `.func` it only gives the value.
 `coro_port` takes a coroutine and gives the port of its last `yield_to`,
 0 before the first one. This is how a coroutine with several outputs
 tells its resumer which output a value belongs to. In alang they are
@@ -619,15 +626,13 @@ functions written in alang, in `selfhost/dfvm_rt.al`:
 | `chan_create` | `@rt.chan_create` | A new, empty channel that holds up to the given number of values. |
 | `chan_send` | `@rt.chan_send` | Puts a value into the channel: 1, or 0 when the channel is full. |
 | `chan_recv` | `@rt.chan_recv` | Takes the oldest value out of the channel; 0 when it is empty. |
-| `coro_create` | `@rt.coro_create` | A new coroutine for a function and its arguments (called by machine code of the assembler, see below). |
+| `chan_len` | `@rt.chan_len` | The number of values waiting in the channel. |
+| `coro_create` | `@rt.coro_create` | A new coroutine for a `.coro` and its arguments (called by machine code of the assembler, see below); 0 for a function that is not a `.coro`. |
 | `coro_resume` | `@rt.coro_resume` | Lets the coroutine run until its next `yield`: the value it yields, its result when it finishes, 0 when it finished earlier. |
 | `coro_done` | `@rt.coro_done` | 1 when the coroutine has finished. |
 | `sched_create` | `@rt.sched_create` | A new scheduler, for up to 64 coroutines. |
 | `sched_spawn` | `@rt.sched_spawn` | Adds a coroutine to the scheduler. |
 | `sched_run` | `@rt.sched_run` | Resumes the coroutines of the scheduler in turn until all have finished. |
-| `chan_send_b` | `@rt.chan_send_b` | As `chan_send`; in a coroutine a full channel makes the coroutine yield 0 and try again when it is resumed. |
-| `chan_recv_b` | `@rt.chan_recv_b` | As `chan_recv`; in a coroutine an empty channel makes the coroutine yield 0 and try again when it is resumed. |
-| `yield_to` | `@rt.yield_to` | Notes the port in the running coroutine and yields the value; outside of a coroutine nothing happens. |
 | `coro_port` | `@rt.coro_port` | The port of the coroutine's last `yield_to`. |
 | `region_create` | `@rt.region_create` | A new region with room for the given number of bytes, or 0. |
 | `region_alloc` | `@rt.region_alloc` | A piece of the region, its size rounded up to a multiple of 8; 0 when the region has less left. |
@@ -673,45 +678,65 @@ them themselves.
 
 ### Coroutines in machine code
 
-A coroutine runs on a stack of its own, in 128 KiB of memory from
-`alloc`. The first bytes of that
-memory describe it: at +0 the stack pointer of the side that is not
-running (of the coroutine while it waits, of its resumer while it runs),
-at +8 the value handed over by the last `yield` or the result, at +16 a 1
-when the coroutine has finished, at +24 its function, at +32 the port of
-its last `yield_to`. The stack grows down from the end of the memory.
+A coroutine is stackless. It is a `.coro`, and what lives across a
+`yield` (its slots and the values on its operand stack) is kept in its
+frame, memory from `alloc` that `@rt.coro_create` gets. No machine stack
+survives a `yield`: the code a coroutine calls runs on the stack of the
+side that resumed it and has returned before the coroutine yields. A
+function that needs to pause in the middle of calls is not a coroutine;
+it is written as a function that the coroutine calls between its yields.
 
-One register holds the coroutine that is running, `x20` on aarch64 and
-`r12` on x86-64. The entry point sets it to 0, so that a program can tell
-that no coroutine is running.
+The frame, 8 bytes a word:
 
-The assembler writes three small pieces of machine code, once per file
-that needs them:
+| Offset | What |
+|---|---|
+| +0 | where the coroutine continues; 0 before its first resume |
+| +8 | the code address of the coroutine |
+| +16 | 1 when the coroutine has finished |
+| +24 | the value of its last `yield`, or its result |
+| +32 | why it waits: 0 it can run, 1 a full channel, 2 an empty channel |
+| +40 | the channel it waits for |
+| +48, +56 | for a scheduler; `coro_create` sets them to 0 and the code of a coroutine never writes them |
+| +64 | the port of its last `yield_to` |
+| +72 | its slots, the parameters first; then the number of values that lay on its operand stack at the last `yield`, and up to 16 of them |
 
-- The switch. It saves the frame pointer, the return address, the data
-  register and the coroutine register on the running stack, exchanges the
-  stack pointer with the one in the coroutine, takes the four registers
-  of the other side from its stack and returns there. Resuming and
-  yielding are the same switch. `coro_switch` calls it.
-- The start. A new coroutine waits with the same four registers on its
-  stack as one that has yielded, its arguments above them, and the start
-  as the address to continue at. The start calls the function of the
-  coroutine.
-- The finish, where `coro_ret` goes: it stores the value, marks the
-  coroutine as finished and switches to the resumer for the last time. A
-  function of a coroutine that ends with `ret` finishes the same way.
-
-`yield` stores its value in the running coroutine and switches.
+The 8 bytes before the code of a `.coro` hold the size of its frame
+(the low 32 bits) and `CORO` (0x434F524F, the high 32 bits).
 `coro_create` is a call of `@rt.coro_create` with the place of the
-arguments on the stack, their number, the bytes one value takes on the
-stack and the address of the start; the function copies the arguments to
-the new stack. Everything else is alang: `@rt.coro_resume` switches to
-a coroutine that has not finished and reads the value at +8, and the
-scheduler and the waiting channel builtins are loops around it.
+arguments on the stack, their number and the bytes one value takes on
+the stack. It reads the function's word, gets a frame of that size,
+notes the code address and copies the arguments into the first slots. A
+function without the word, or one with fewer parameters than arguments,
+gets 0, which `coro_resume`, `coro_done`, `coro_port` and `sched_spawn`
+take as a coroutine that has finished. With `--run` the code starts with
+8 zero bytes, so that the word before the first function can be read.
 
-Because the stack is switched and not copied, a coroutine may yield from
-any depth of calls, resume other coroutines, and be made in one object
-file and resumed in another.
+One register holds the frame of the coroutine that is running, `x20` on
+aarch64 and `r12` on x86-64. The entry point sets it to 0.
+
+- To resume a coroutine (`coro_switch`) is a plain call of its code with
+  the register set to its frame; the register of the resumer is saved
+  around the call. `@rt.coro_resume` does it for a coroutine that has not
+  finished and reads the value at +24.
+- The code of a `.coro` starts like that of a function, then copies the
+  slots and the operand stack in from the frame and continues at +0, or
+  at its first instruction when +0 is 0. Its parameters take no code:
+  they are in the frame already.
+- `yield` stores its value at +24, copies the slots and the operand stack
+  out to the frame, stores the address behind it at +0 and returns from
+  the call. More than 16 values on the operand stack stop the program
+  (`brk` / `ud2`).
+- `coro_ret`, and `ret` in a `.coro`, store the value at +24, set +16 to 1
+  and return.
+- `chan_send_b` and `chan_recv_b` in a `.coro` are loops in the code of
+  the coroutine: `chan_send` until it works, or `chan_len` until the
+  channel has a value and then `chan_recv`. While the channel is full or
+  empty the coroutine notes why it waits at +32 and +40 and yields 0. In
+  a `.func` they are `chan_send` and `chan_recv`.
+
+A coroutine is not called: `call` of a `.coro` is an error, and so is
+`alloca` in one. A coroutine may resume other coroutines, and it may be
+made in one object file and resumed in another.
 
 ### Not in object files yet
 

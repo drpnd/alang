@@ -4649,6 +4649,19 @@ fn dfvm_func_begin(name: i64) (r: i64)
     mut r = 0
 }
 
+// ".coro @NAME" starts a coroutine: in machine code it keeps what lives
+// across a yield in a frame on the heap.  The bytecode is that of a
+// function.
+fn dfvm_coro_begin(name: i64) (r: i64)
+{
+    if g_dfvm_text == 1 {
+        mut r = da_str(".coro @")
+        mut r = da_str(name)
+        mut r = da_ch(10)
+    }
+    mut r = 0
+}
+
 fn dfvm_func_end() (r: i64)
 {
     if g_dfvm_text == 1 {
@@ -7807,7 +7820,11 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut lvc = 0
     mut g_var_count = 0
     mut r = dfvm_update_offset(name)
-    mut r = dfvm_func_begin(name)
+    if ast_field(snd, g_ast_kind) == 24 {
+        mut r = dfvm_coro_begin(name)
+    } else {
+        mut r = dfvm_func_begin(name)
+    }
     mut p = params
     while p > 0 {
         mut pn = extract_name(p)

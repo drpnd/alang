@@ -201,6 +201,12 @@ fn rt_chan_recv(c: i64) (r: i64)
     mut r = v
 }
 
+// The number of values waiting in the channel c.
+fn rt_chan_len(c: i64) (r: i64)
+{
+    mut r = __mem_load(c + 24)
+}
+
 // Regions.  A region is memory from the kernel that is handed out piece
 // by piece and given back all at once: no piece is freed by itself.  Its
 // first 24 bytes describe it:
@@ -358,49 +364,56 @@ fn rt_slab_destroy(pool: i64) (r: i64)
     mut r = 0
 }
 
-// Coroutines.  A coroutine runs on a stack of its own, in 128 KiB of
-// memory from the kernel.  The first bytes of that memory describe it:
+// Coroutines.  A coroutine is stackless: a function written with .coro
+// in DFVM assembly (coro in alang) keeps what lives across a yield in its
+// frame, memory from the kernel that coro_create gets.  The frame (see
+// "Coroutines" in dfvm_as.al):
 //
-//   +0   the stack pointer of the side that is not running: of the
-//        coroutine while it waits, of its resumer while it runs
-//   +8   the value handed over by the last yield, or the result
+//   +0   where the coroutine continues, 0 before its first resume
+//   +8   the code address of the coroutine
 //   +16  1 when the coroutine has finished
-//   +24  the function of the coroutine
-//   +32  the port of its last __yield_to
+//   +24  the value of its last yield, or its result
+//   +32  why it waits: 0 it can run, 1 a full channel, 2 an empty one
+//   +40  the channel it waits for
+//   +48  two words for a scheduler, 0 here
+//   +64  the port of its last __yield_to
+//   +72  its slots, the parameters first, and its operand stack
 //
-// The stack grows down from the end of the memory.  Two builtins that
-// exist in machine code only do what alang cannot say:
-// __coro_switch(c) saves the registers of the running side on its stack,
-// exchanges the stack pointer with the one at c + 0 and continues the
-// other side; __coro_self() is the coroutine that is running, 0 outside
-// of every coroutine.  yield and the end of a coroutine are machine code
-// too (dfvm_as.al): they store the value at +8 and switch.
+// The 8 bytes before the code of a coroutine hold the size of its frame
+// (low half) and "CORO" (high half).  Two builtins that exist in machine
+// code only do what alang cannot say: __coro_switch(c) runs the
+// coroutine c until its next yield or its end (a call of its code with
+// the frame in a register); __coro_self() is the coroutine that is
+// running, 0 outside of every coroutine.
 
 // A new coroutine.  The builtin coro_create is machine code that calls
 // this function with: top, the address of the last argument on the stack
 // of the caller (the function lies above the n arguments); n; slot, the
-// bytes one value takes on the stack; start, the address where a new
-// coroutine begins to run.  A waiting coroutine has four saved registers
-// at its stack pointer, the coroutine register first and the address to
-// continue at last.  A new coroutine gets the same picture, with its
-// arguments above it, where a called function expects them.
-fn rt_coro_create(top: i64, n: i64, slot: i64, start: i64) (r: i64)
+// bytes one value takes on the stack.  0 when the function is not a
+// coroutine or has fewer parameters than n.
+fn rt_coro_create(top: i64, n: i64, slot: i64) (r: i64)
 {
+    let f: i64 = 0
+    let word: i64 = 0
+    let size: i64 = 0
     let c: i64 = 0
-    let sp: i64 = 0
     let i: i64 = 0
-    mut c = __malloc(131072)
-    mut sp = c + 131072 - n * slot
-    mut i = 0
-    while i < n {
-        __mem_store(sp + i * slot, __mem_load(top + i * slot))
-        mut i = i + 1
+    mut c = 0
+    mut f = __mem_load(top + n * slot)
+    mut word = __mem_load(f - 8)
+    // 1129271887 is "CORO"
+    if (word >> 32) == 1129271887 {
+        mut size = word & 4294967295
+        if 72 + n * 8 + 136 <= size {
+            mut c = __malloc(size)
+            __mem_store(c + 8, f)
+            mut i = 0
+            while i < n {
+                __mem_store(c + 72 + i * 8, __mem_load(top + (n - 1 - i) * slot))
+                mut i = i + 1
+            }
+        }
     }
-    mut sp = sp - 32
-    __mem_store(sp, c)
-    __mem_store(sp + 24, start)
-    __mem_store(c, sp)
-    __mem_store(c + 24, __mem_load(top + n * slot))
     mut r = c
 }
 
@@ -409,36 +422,30 @@ fn rt_coro_create(top: i64, n: i64, slot: i64, start: i64) (r: i64)
 fn rt_coro_resume(c: i64) (r: i64)
 {
     mut r = 0
-    if __mem_load(c + 16) == 0 {
-        __coro_switch(c)
-        mut r = __mem_load(c + 8)
+    if c != 0 {
+        if __mem_load(c + 16) == 0 {
+            __coro_switch(c)
+            mut r = __mem_load(c + 24)
+        }
     }
 }
 
 // 1 when the coroutine c has finished.
 fn rt_coro_done(c: i64) (r: i64)
 {
-    mut r = __mem_load(c + 16)
-}
-
-// Yield v on the port given: like yield, and the resumer can ask for the
-// port with coro_port.  Outside of a coroutine nothing happens.
-fn rt_yield_to(port: i64, v: i64) (r: i64)
-{
-    let me: i64 = 0
-    mut me = __coro_self()
-    if me != 0 {
-        __mem_store(me + 32, port)
-        __mem_store(me + 8, v)
-        __coro_switch(me)
+    mut r = 1
+    if c != 0 {
+        mut r = __mem_load(c + 16)
     }
-    mut r = v
 }
 
 // The port of the last __yield_to of the coroutine c.
 fn rt_coro_port(c: i64) (r: i64)
 {
-    mut r = __mem_load(c + 32)
+    mut r = 0
+    if c != 0 {
+        mut r = __mem_load(c + 64)
+    }
 }
 
 // The scheduler: a list of up to 64 coroutines, which sched_run resumes
@@ -454,10 +461,12 @@ fn rt_sched_create() (r: i64)
 fn rt_sched_spawn(q: i64, c: i64) (r: i64)
 {
     let place: i64 = 0
-    mut place = __mem_load(q + 8)
-    __mem_store(q + 24 + place * 8, c)
-    __mem_store(q + 8, place + 1)
-    __mem_store(q, __mem_load(q) + 1)
+    if c != 0 {
+        mut place = __mem_load(q + 8)
+        __mem_store(q + 24 + place * 8, c)
+        __mem_store(q + 8, place + 1)
+        __mem_store(q, __mem_load(q) + 1)
+    }
     mut r = 0
 }
 
@@ -485,55 +494,4 @@ fn rt_sched_run(q: i64) (r: i64)
         __mem_store(q + 16, place)
     }
     mut r = 0
-}
-
-// Put v into the channel c.  In a coroutine a full channel makes the
-// coroutine yield 0 and try again when it is resumed.  Outside of a
-// coroutine nobody could make room: the result is 0, as for chan_send.
-fn rt_chan_send_b(c: i64, v: i64) (r: i64)
-{
-    let me: i64 = 0
-    let sent: i64 = 0
-    let wait: i64 = 0
-    mut me = __coro_self()
-    mut sent = rt_chan_send(c, v)
-    mut wait = 0
-    if sent == 0 {
-        if me != 0 {
-            mut wait = 1
-        }
-    }
-    while wait == 1 {
-        __mem_store(me + 8, 0)
-        __coro_switch(me)
-        mut sent = rt_chan_send(c, v)
-        if sent != 0 {
-            mut wait = 0
-        }
-    }
-    mut r = sent
-}
-
-// Take the oldest value out of the channel c.  In a coroutine an empty
-// channel makes the coroutine yield 0 and try again when it is resumed.
-// Outside of a coroutine the result is 0, as for chan_recv.
-fn rt_chan_recv_b(c: i64) (r: i64)
-{
-    let me: i64 = 0
-    let wait: i64 = 0
-    mut me = __coro_self()
-    mut wait = 0
-    if __mem_load(c + 24) == 0 {
-        if me != 0 {
-            mut wait = 1
-        }
-    }
-    while wait == 1 {
-        __mem_store(me + 8, 0)
-        __coro_switch(me)
-        if __mem_load(c + 24) != 0 {
-            mut wait = 0
-        }
-    }
-    mut r = rt_chan_recv(c)
 }

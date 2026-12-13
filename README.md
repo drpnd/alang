@@ -19,7 +19,7 @@ assembly**, and the DFVM assembler turns that into machine code.
 It features:
 
 - **Functions** — typed parameters, multiple returns, recursion
-- **Coroutines** — stackful, with `yield`/`await` and multi-port support
+- **Coroutines** — stackless (state in a frame on the heap), with `yield`/`await` and multi-port support
 - **Data flow pipelines** — `source |> map |> filter |> reduce |> sink`
 - **Closures** — `|x| x * 2`, callable via `__call_fn`
 - **Channels** — buffered, ring-buffer based, with cooperative scheduler
