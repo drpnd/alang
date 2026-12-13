@@ -4774,6 +4774,8 @@ fn dfvm_mnemonic(op: i64) (r: i64)
     if op == 35 { mut r = "i64.le" }
     if op == 36 { mut r = "i64.gt" }
     if op == 37 { mut r = "i64.ge" }
+    if op == 38 { mut r = "i64.lt_u" }
+    if op == 39 { mut r = "i64.le_u" }
     if op == 48 { mut r = "i64.and" }
     if op == 49 { mut r = "i64.or" }
     if op == 50 { mut r = "i64.xor" }
@@ -4789,6 +4791,8 @@ fn dfvm_mnemonic(op: i64) (r: i64)
     if op == 81 { mut r = "br_if" }
     if op == 82 { mut r = "br_ifz" }
     if op == 84 { mut r = "ret" }
+    if op == 85 { mut r = "ret2" }
+    if op == 86 { mut r = "push_ret2" }
     if op == 144 { mut r = "yield" }
     if op == 145 { mut r = "coro_ret" }
     if op == 255 { mut r = "halt" }
@@ -4873,6 +4877,8 @@ fn dfvm_builtin_name_vec(bid: i64) (r: i64)
     if bid == 116 { mut r = "vec_exp_f32" }
     if bid == 117 { mut r = "vec_tanh_f32" }
     if bid == 118 { mut r = "vec_gelu_tanh_f32" }
+    if bid == 141 { mut r = "f32_round" }
+    if bid == 142 { mut r = "bounds_fail" }
 }
 
 // The number of the builtin from 100 on that the alang name sname calls
@@ -4881,6 +4887,8 @@ fn dfvm_builtin_bid_vec(sname: i64) (r: i64)
 {
     mut r = 0 - 1
     if my_str_eq(sname, "__fsqrt") == 1 { mut r = 100 }
+    if my_str_eq(sname, "__f32_round") == 1 { mut r = 141 }
+    if my_str_eq(sname, "__bounds_fail") == 1 { mut r = 142 }
     if __byte_load(sname, 2) == 118 {
         if my_str_eq(sname, "__vec_dot_f32") == 1 { mut r = 101 }
         if my_str_eq(sname, "__vec_dot_bf16_f32") == 1 { mut r = 102 }
@@ -4915,6 +4923,8 @@ fn dfvm_builtin_arity_vec(bid: i64) (r: i64)
         if bid <= 111 { mut r = 4 }
     }
     if bid == 115 { mut r = 5 }
+    if bid == 141 { mut r = 1 }
+    if bid == 142 { mut r = 4 }
 }
 
 // 1 when the builtin from 100 on gives a float: the square root, the sums
@@ -4925,6 +4935,7 @@ fn dfvm_builtin_float_vec(bid: i64) (r: i64)
     if bid >= 100 {
         if bid <= 105 { mut r = 1 }
     }
+    if bid == 141 { mut r = 1 }
 }
 
 // The place of the argument of a builtin from 100 on that is one float
@@ -4936,6 +4947,7 @@ fn dfvm_builtin_float_place_vec(bid: i64) (r: i64)
 {
     mut r = 0
     if bid == 100 { mut r = 1 }
+    if bid == 141 { mut r = 1 }
     if bid == 110 { mut r = 3 }
     if bid == 111 { mut r = 2 }
     if bid == 114 { mut r = 2 }
@@ -5161,6 +5173,7 @@ fn dfvm_builtin_name(bid: i64) (r: i64)
     if bid >= 80 { mut r = dfvm_builtin_name_par(bid) }
     if bid >= 100 {
         if bid < 140 { mut r = dfvm_builtin_name_vec(bid) }
+        if bid > 140 { mut r = dfvm_builtin_name_vec(bid) }
     }
 }
 
@@ -5383,19 +5396,7 @@ fn dfvm_ins_callptr(nargs: i64) (r: i64)
 fn dfvm_ins_mem(store: i64, ty: i64) (r: i64)
 {
     if g_dfvm_text == 1 {
-        if store == 0 {
-            if ty == 0 {
-                mut r = da_ins_start("i64.load")
-            } else {
-                mut r = da_ins_start("i64.load8_u")
-            }
-        } else {
-            if ty == 0 {
-                mut r = da_ins_start("i64.store")
-            } else {
-                mut r = da_ins_start("i64.store8")
-            }
-        }
+        mut r = da_ins_start(dfvm_mem_name(store, ty))
         mut r = da_ch(10)
     } else {
         mut r = dfvm_byte(g_dfvm, 70 + store)
@@ -5403,6 +5404,32 @@ fn dfvm_ins_mem(store: i64, ty: i64) (r: i64)
         mut r = dfvm_u32(g_dfvm, 0)
     }
     mut r = 0
+}
+
+// The name of the load (store 0) or store (store 1) of the type ty in
+// memory: the type numbers of LOAD_PTR and STORE_PTR (0 i64, 4 i32, 5 i16,
+// 6 i8, 8 u32, 9 u16, 10 u8, 11 f32, 12 bf16).  A store of i32 and u32 is
+// the same, and so are those of i16 and u16 and of i8 and u8.
+fn dfvm_mem_name(store: i64, ty: i64) (r: i64)
+{
+    if store == 0 {
+        mut r = "i64.load"
+        if ty == 4 { mut r = "i64.load32_s" }
+        if ty == 5 { mut r = "i64.load16_s" }
+        if ty == 6 { mut r = "i64.load8_s" }
+        if ty == 8 { mut r = "i64.load32_u" }
+        if ty == 9 { mut r = "i64.load16_u" }
+        if ty == 10 { mut r = "i64.load8_u" }
+        if ty == 11 { mut r = "f32.load" }
+        if ty == 12 { mut r = "bf16.load" }
+    } else {
+        mut r = "i64.store"
+        if ty == 4 { mut r = "i64.store32" }
+        if ty == 5 { mut r = "i64.store16" }
+        if ty == 10 { mut r = "i64.store8" }
+        if ty == 11 { mut r = "f32.store" }
+        if ty == 12 { mut r = "bf16.store" }
+    }
 }
 
 // syscall NARGS: a system call of the host.  The call number is on the
@@ -6766,6 +6793,7 @@ fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
     if bid >= 80 { mut want = dfvm_builtin_arity_par(bid) }
     if bid >= 100 {
         if bid < 140 { mut want = dfvm_builtin_arity_vec(bid) }
+        if bid > 140 { mut want = dfvm_builtin_arity_vec(bid) }
     }
     if nargs != want {
         mut r = compile_error("wrong number of arguments", sname)
@@ -9557,6 +9585,14 @@ fn dfvm_op_cmp(op: i64) (r: i64)
     if op == 35 { if a <= b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
     if op == 36 { if a > b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
     if op == 37 { if a >= b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    // the unsigned comparisons: with the sign bits flipped, the order of
+    // the signed numbers is that of the unsigned ones
+    if op >= 38 {
+        mut a = a ^ (1 << 63)
+        mut b = b ^ (1 << 63)
+        if op == 38 { if a < b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+        if op == 39 { if a <= b { mut r = dfvm_push(1) } else { mut r = dfvm_push(0) } }
+    }
     mut r = 0
 }
 
@@ -10745,7 +10781,9 @@ fn dfvm_run_init(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
 // LOAD_PTR, STORE_PTR and SYSCALL_RAW work on real addresses and on the
 // kernel of the host.  This interpreter keeps a string as an offset into
 // its own buffer, so it does not run them: such a program is assembled
-// into an object file and linked.
+// into an object file and linked.  RET2 and PUSH_RET2, which carry the
+// second word of a slice, and the builtins from 31 on are machine code
+// only as well.
 fn dfvm_op_native_only() (r: i64)
 {
     mut r = compile_error("the interpreter does not run memory and system call instructions; assemble the program to an object file", 0)
@@ -10773,7 +10811,7 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
             if op <= 25 { mut r = dfvm_op_arith(op) }
         }
         if op >= 32 {
-            if op <= 37 { mut r = dfvm_op_cmp(op) }
+            if op <= 39 { mut r = dfvm_op_cmp(op) }
         }
         if op >= 48 {
             if op <= 53 { mut r = dfvm_op_logic(op) }
@@ -10791,6 +10829,8 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
         if op == 70 { mut r = dfvm_op_native_only() }
         if op == 71 { mut r = dfvm_op_native_only() }
         if op == 99 { mut r = dfvm_op_native_only() }
+        if op == 85 { mut r = dfvm_op_native_only() }
+        if op == 86 { mut r = dfvm_op_native_only() }
         if op == 144 { mut r = dfvm_op_coro(op) }
         if op == 145 { mut r = dfvm_op_coro(op) }
         if op == 255 { __mem_store(g_dfvm + 32, 0) }

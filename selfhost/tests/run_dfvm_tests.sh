@@ -988,12 +988,14 @@ dfvm_test "dfvm_logical_and_or_in_conditions" \
     "1001"
 
 # The value of a call or an expression that ends a function with a result
-# is that result.
+# is that result when the function never sets its result variable; one
+# that sets it returns what it set.
 dfvm_test "dfvm_result_of_last_call" \
     'fn seven() (r: i64) { mut r = 7 }
-fn f() (r: i64) { mut r = 1; seven() }
-fn main() { println(f()) }' \
-    "7"
+fn f() (r: i64) { seven() }
+fn g() (r: i64) { mut r = 1; seven() }
+fn main() { println(f()); println(g()) }' \
+    "71"
 
 dfvm_test "dfvm_result_of_last_expression" \
     'fn add(a: i64, b: i64) (r: i64) { a + b }
@@ -1979,7 +1981,6 @@ dfvm_native_test "dfvm_alloc" \
 # store returns it.
 dfvm_native_test "dfvm_mem_store" \
     'fn store_last(p: i64) (r: i64) {
-    mut r = 5
     __mem_store(p, 4242)
 }
 fn main(argc: i64, argv: i64) (r: i64) {
@@ -2052,6 +2053,391 @@ dfvm_object_test "obj_mem_offsets" \
     ret
 .endfunc' \
     "106 8101815670912281193 66 -2 65 255" 0
+
+# The loads and stores of the other types: whole numbers of 4, 2 and 1
+# bytes, with and without the sign, and the floats of 4 and 2 bytes (a
+# bf16 store rounds to nearest even, a NaN stays a NaN).  Offsets in the
+# instruction and added to the address before it.  f32_round rounds a
+# double to the nearest float of 4 bytes.
+dfvm_object_test "obj_mem_types" \
+    '.func @main
+    param argc: i64
+    param argv: i64
+    ret r: i64
+    local p: i64
+    push_i64 128
+    call_builtin alloc 1
+    pop_local p
+    push_local p
+    push_i64 -8676565436284608016
+    i64.store
+    push_local p
+    push_i64 72623859790382856
+    i64.store 8
+    push_local p
+    i64.load32_s
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load32_u
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load32_s 4
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load32_u 4
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_s 2
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_u 2
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 6
+    i64.add
+    i64.load16_s
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_u 4
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load8_s 1
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 3
+    i64.add
+    i64.load8_s
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load32_s 8
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_s 12
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load8_s 15
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 -2
+    i64.store32 16
+    push_local p
+    i64.load 16
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 24
+    i64.add
+    push_i64 74565
+    i64.store16
+    push_local p
+    i64.load 24
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 -1
+    i64.store 32
+    push_local p
+    push_i64 0
+    i64.store16 32
+    push_local p
+    i64.load 32
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 -1
+    i64.store 40
+    push_local p
+    push_i64 40
+    i64.add
+    push_i64 0
+    i64.store32
+    push_local p
+    i64.load 40
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 4607632778762754458
+    f32.store 48
+    push_local p
+    i64.load32_u 48
+    call_builtin println_i64 1
+    pop
+    push_local p
+    f32.load 48
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 48
+    i64.add
+    f32.load
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 4607182418800017408
+    bf16.store 56
+    push_local p
+    push_i64 4607200010986061824
+    bf16.store 58
+    push_local p
+    push_i64 60
+    i64.add
+    push_i64 4607235195358150656
+    bf16.store
+    push_local p
+    push_i64 4607200011522932736
+    bf16.store 62
+    push_local p
+    push_i64 5183643170566569984
+    bf16.store 64
+    push_local p
+    push_i64 -4616154434219540480
+    bf16.store 66
+    push_local p
+    push_i64 9221120237041090560
+    bf16.store 68
+    push_local p
+    push_i64 -2251799813685248
+    bf16.store 70
+    push_local p
+    push_i64 9218868437227405312
+    bf16.store 72
+    push_local p
+    push_i64 4607200010990256128
+    bf16.store 74
+    push_local p
+    i64.load16_u 56
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_u 58
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_u 60
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_u 62
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_u 64
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_u 66
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_u 68
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_u 70
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_u 72
+    call_builtin println_i64 1
+    pop
+    push_local p
+    i64.load16_u 74
+    call_builtin println_i64 1
+    pop
+    push_local p
+    bf16.load 60
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 49152
+    i64.store16 80
+    push_local p
+    push_i64 80
+    i64.add
+    bf16.load
+    call_builtin println_i64 1
+    pop
+    push_i64 4591870180066957722
+    call_builtin f32_round 1
+    call_builtin println_i64 1
+    pop
+    push_i64 4591870180066957722
+    call_builtin 141 1
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "-1009589776 3285377520 -2020170316 2274796980 -15406 50130 -30826 42420 -31 -61 84281096 772 1 4294967294 9029 -65536 -4294967296 1066192077 4607632778870128640 4607632778870128640 16256 16256 16258 16257 32640 49025 32704 65472 32640 16256 4607252787544195072 -4611686018427387904 4591870180174331904 4591870180174331904" 0
+
+# The comparisons without the sign, also in the interpreter.
+dfvm_asm_test "asm_unsigned_compare" \
+    '.func @main
+    ret r: i64
+    push_i64 -1
+    push_i64 5
+    i64.lt_u
+    call_builtin println_i64 1
+    pop
+    push_i64 5
+    push_i64 -1
+    i64.lt_u
+    call_builtin println_i64 1
+    pop
+    push_i64 3
+    push_i64 3
+    i64.lt_u
+    call_builtin println_i64 1
+    pop
+    push_i64 3
+    push_i64 3
+    i64.le_u
+    call_builtin println_i64 1
+    pop
+    push_i64 -1
+    push_i64 -1
+    i64.le_u
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    push_i64 -1
+    i64.le_u
+    call_builtin println_i64 1
+    pop
+    push_i64 -1
+    push_i64 0
+    i64.le_u
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "0 1 0 1 1 1 0"
+
+# Two results: ret2 returns two words, push_ret2 pushes the second after
+# the call (the first is the result of the call as always).
+dfvm_object_test "obj_two_results" \
+    '.func @two
+    param a: i64
+    param b: i64
+    ret r: i64
+    push_local a
+    push_i64 1
+    i64.add
+    push_local b
+    push_i64 2
+    i64.mul
+    ret2
+.endfunc
+.func @main
+    param argc: i64
+    param argv: i64
+    ret r: i64
+    local x: i64
+    local y: i64
+    push_i64 10
+    push_i64 20
+    call @two 2
+    push_ret2
+    pop_local y
+    pop_local x
+    push_local x
+    call_builtin println_i64 1
+    pop
+    push_local y
+    call_builtin println_i64 1
+    pop
+    push_fn @two
+    push_i64 7
+    push_i64 8
+    call_ptr 3
+    push_ret2
+    i64.sub
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "11 40 -8" 0
+
+# bounds_fail: the message for an index outside a slice, on the standard
+# error, and the exit status 101.
+bounds_fail_test() {
+    local name="$1"
+    local text="$2"
+    local expected="$3"
+    TOTAL=$((TOTAL + 1))
+    printf '%s\n' "$text" > "$TMPDIR/${name}.dfasm"
+    if ! "$DFVM_AS" "$TMPDIR/${name}.dfasm" "$TMPDIR/${name}.o" --object > "$TMPDIR/${name}.log" 2>&1 \
+        || ! link_object "$TMPDIR/${name}.exe" "$TMPDIR/${name}.o" >> "$TMPDIR/${name}.log" 2>&1; then
+        echo "FAIL: $name - could not assemble and link"
+        cat "$TMPDIR/${name}.log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    "$TMPDIR/${name}.exe" > "$TMPDIR/${name}.out" 2> "$TMPDIR/${name}.err"
+    local rc=$?
+    if [ $rc -ne 101 ] || [ -s "$TMPDIR/${name}.out" ] \
+        || [ "$(cat "$TMPDIR/${name}.err")" != "$expected" ]; then
+        echo "FAIL: $name - expected status 101 and '$expected' on stderr, got $rc and '$(cat "$TMPDIR/${name}.err")'"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    if [ "${DFVM_RUN:-1}" != "0" ]; then
+        "$DFVM_AS" "$TMPDIR/${name}.dfasm" --run > "$TMPDIR/${name}.out" 2> "$TMPDIR/${name}.err"
+        rc=$?
+        if [ $rc -ne 101 ] || [ "$(cat "$TMPDIR/${name}.err")" != "$expected" ]; then
+            echo "FAIL: $name - run from memory: got $rc and '$(cat "$TMPDIR/${name}.err")'"
+            FAIL=$((FAIL + 1))
+            return 1
+        fi
+    fi
+    echo "PASS: $name"
+    PASS=$((PASS + 1))
+}
+
+bounds_fail_test "obj_bounds_fail" \
+    '.func @main
+    param argc: i64
+    param argv: i64
+    ret r: i64
+    push_str "demo.al"
+    push_i64 12
+    push_i64 7
+    push_i64 4
+    call_builtin bounds_fail 4
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "demo.al:12: index 7 out of range for length 4"
+
+bounds_fail_test "obj_bounds_fail_extremes" \
+    '.func @main
+    ret r: i64
+    push_str "dir/x.al"
+    push_i64 1
+    push_i64 -9223372036854775808
+    push_i64 0
+    call_builtin bounds_fail 4
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "dir/x.al:1: index -9223372036854775808 out of range for length 0"
 
 # System call numbers of this machine.
 case "$(uname -s)/$(uname -m)" in
@@ -3902,6 +4288,47 @@ dfvm_asm_error_test "exec_err_main_parameters" \
 .endfunc' \
     ": error: main takes at most 2 parameters (argc and argv) in an executable file" \
     --exec
+
+# push_ret2 takes the second result of the call just made, so it must
+# follow call or call_ptr; a coroutine has one result.
+dfvm_asm_error_test "asm_err_push_ret2_without_call" \
+    '.func @main
+    ret r: i64
+    push_i64 1
+    push_ret2
+    ret
+.endfunc' \
+    ":4: error: push_ret2 must come right after call or call_ptr"
+
+dfvm_asm_error_test "asm_err_push_ret2_after_label" \
+    '.func @f
+    ret r: i64
+    push_i64 1
+    push_i64 2
+    ret2
+.endfunc
+.func @main
+    ret r: i64
+    call @f 0
+L1:
+    push_ret2
+    ret
+.endfunc' \
+    ":11: error: push_ret2 must come right after call or call_ptr"
+
+dfvm_asm_error_test "asm_err_ret2_in_coroutine" \
+    '.coro @c
+    ret r: i64
+    push_i64 1
+    push_i64 2
+    ret2
+.endfunc
+.func @main
+    push_i64 0
+    ret
+.endfunc' \
+    ":5: error: a coroutine has one result: ret2 is for a .func" \
+    --object
 
 fi
 

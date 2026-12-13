@@ -2,8 +2,8 @@
 //
 // The builtins of the DFVM that are written in alang instead of machine
 // code: float literals and printing, the string builtins, the channels,
-// the region and slab allocators, the coroutines and the scheduler, and
-// the threads.  The DFVM assembler
+// the region and slab allocators, the coroutines and the scheduler, the
+// threads, and the message for an index outside a slice.  The DFVM assembler
 // (dfvm_as.al) carries the DFVM assembly of this file and adds it to a
 // program that calls one of them, in an object file or run from memory.
 // The bytecode interpreters have these builtins themselves and do not use
@@ -1352,4 +1352,90 @@ fn rt_alloc_record(size: i64) (r: i64)
     __mem_store(d + 24, p + n)
     mut res = rt_par_unlock(d + 16)
     mut r = p
+}
+
+// === Slices ===
+
+// An index outside a slice.  The compiler checks s[i] with one unsigned
+// comparison of i with the length and calls bounds_fail when it fails,
+// with the name of the source file and the line of the index.  The
+// program writes
+//
+//   FILE:LINE: index I out of range for length N
+//
+// on the standard error and stops with status 101.  This file has no
+// string literals, so the words of the message are bytes in numbers,
+// eight to a number with the first byte lowest.
+
+// The lowest n bytes of w into buf at pos, the lowest first.  Returns the
+// position behind them.
+fn rt_bounds_put(buf: i64, pos: i64, w: i64, n: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut k = 0
+    while k < n {
+        __byte_store(buf, pos + k, (w >> (k * 8)) & 255)
+        mut k = k + 1
+    }
+    mut r = pos + n
+}
+
+// v in decimal into buf at pos, with "-" in front of a negative number.
+// The digits come from the negative of v (see rt_str_fmt_int).  Returns
+// the position behind them.
+fn rt_bounds_num(buf: i64, pos: i64, v: i64) (r: i64)
+{
+    let n: i64 = 0
+    let d: i64 = 0
+    let k: i64 = 0
+    mut r = pos
+    if v < 0 {
+        __byte_store(buf, r, 45)
+        mut r = r + 1
+    }
+    mut n = v
+    if n > 0 {
+        mut n = 0 - n
+    }
+    mut d = 1
+    mut k = n / 10
+    while k != 0 {
+        mut d = d + 1
+        mut k = k / 10
+    }
+    mut k = d
+    while k > 0 {
+        mut k = k - 1
+        __byte_store(buf, r + k, 48 - (n % 10))
+        mut n = n / 10
+    }
+    mut r = r + d
+}
+
+fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
+{
+    let buf: i64 = 0
+    let pos: i64 = 0
+    let len: i64 = 0
+    let res: i64 = 0
+    mut len = 0
+    while __byte_load(file, len) != 0 {
+        mut len = len + 1
+    }
+    mut res = __os_write(2, file, len)
+    mut buf = __malloc(128)
+    // ":" LINE ": index " I " out of range for length " N "\n"
+    mut pos = rt_bounds_put(buf, 0, 58, 1)
+    mut pos = rt_bounds_num(buf, pos, line)
+    mut pos = rt_bounds_put(buf, pos, 2339731488442490938, 8)
+    mut pos = rt_bounds_num(buf, pos, i)
+    mut pos = rt_bounds_put(buf, pos, 2334675642021670688, 8)
+    mut pos = rt_bounds_put(buf, pos, 8027139005733560690, 8)
+    mut pos = rt_bounds_put(buf, pos, 7526754601088589938, 8)
+    mut pos = rt_bounds_put(buf, pos, 32, 1)
+    mut pos = rt_bounds_num(buf, pos, n)
+    mut pos = rt_bounds_put(buf, pos, 10, 1)
+    mut res = __os_write(2, buf, pos)
+    mut res = __os_exit(101)
+    mut r = 0
 }

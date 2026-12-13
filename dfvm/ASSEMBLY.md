@@ -189,6 +189,7 @@ stack and the values it leaves, with the top on the right.
 | `i64.neg` | a → r | 0 - a | `19` |
 | `i64.eq` `i64.ne` | a b → r | 1 if true, else 0 | `20` `21` |
 | `i64.lt` `i64.le` `i64.gt` `i64.ge` | a b → r | signed comparison of a with b, 1 or 0 | `22` `23` `24` `25` |
+| `i64.lt_u` `i64.le_u` | a b → r | comparison of a with b as numbers without a sign, 1 or 0 | `26` `27` |
 | `i64.and` `i64.or` `i64.xor` | a b → r | bit operations | `30` `31` `32` |
 | `i64.eqz` | a → r | 1 if a is 0, else 0 (the `!` of a bool in alang) | `33` |
 | `i64.shl` `i64.shr` | a b → r | a shifted left, or right with the sign kept, by b bits | `34` `35` |
@@ -196,6 +197,14 @@ stack and the values it leaves, with the top on the right.
 | `i64.load8_u [OFF]` | a → v | the byte at address a + OFF, as a number from 0 to 255 | `46` `0A` i32 |
 | `i64.store [OFF]` | a v → | store the 64 bits of v at address a + OFF | `47` `00` i32 |
 | `i64.store8 [OFF]` | a v → | store the lowest byte of v at address a + OFF | `47` `0A` i32 |
+| `i64.load32_s [OFF]` `i64.load32_u [OFF]` | a → v | the 4 bytes at a + OFF as a number with or without the sign | `46` `04` i32, `46` `08` i32 |
+| `i64.load16_s [OFF]` `i64.load16_u [OFF]` | a → v | the 2 bytes at a + OFF, with or without the sign | `46` `05` i32, `46` `09` i32 |
+| `i64.load8_s [OFF]` | a → v | the byte at a + OFF as a number from -128 to 127 | `46` `06` i32 |
+| `i64.store32 [OFF]` `i64.store16 [OFF]` | a v → | store the lowest 4 or 2 bytes of v at a + OFF | `47` `04` i32, `47` `05` i32 |
+| `f32.load [OFF]` | a → v | the float of 4 bytes at a + OFF, as a double | `46` `0B` i32 |
+| `f32.store [OFF]` | a v → | the double v rounded to a float of 4 bytes, stored at a + OFF | `47` `0B` i32 |
+| `bf16.load [OFF]` | a → v | the bfloat16 at a + OFF (the upper half of a float of 4 bytes), as a double | `46` `0C` i32 |
+| `bf16.store [OFF]` | a v → | v rounded to a float of 4 bytes and then to a bfloat16, stored at a + OFF | `47` `0C` i32 |
 | `syscall N` | nr a1 ... aN → r | system call number nr with N arguments, N from 0 to 6 | `63` u8 |
 | `br LABEL` | | jump | `50` u32 |
 | `br_if LABEL` | c → | jump if c is not 0 | `51` u32 |
@@ -204,6 +213,8 @@ stack and the values it leaves, with the top on the right.
 | `call_builtin NAME N` | a1 ... aN → r | call a builtin of the virtual machine | `61` u8 u8 |
 | `call_ptr N` | f a1 ... → r | call the function value f; N counts f and its arguments | `62` u8 |
 | `ret` | r → | return r to the caller; in `main`, stop the program | `54` |
+| `ret2` | r s → | return two results: r as the result of the call, s for `push_ret2` | `55` |
+| `push_ret2` | → s | right after `call` or `call_ptr`: the second result of the function called | `56` |
 | `yield` | v → | in a coroutine: hand v to the resumer and pause; in machine code in a `.func`: drop v | `90` |
 | `coro_ret` | v → | in a coroutine: hand v to the resumer and finish; in machine code in a `.func`: return v | `91` |
 | `halt` | | stop the program | `FF` |
@@ -213,6 +224,15 @@ call operands in bytecode are offsets from the start of the code.
 
 `ret` at the start of a line is the declaration when a name follows it and
 the instruction when nothing follows.
+
+`ret2` returns two words, which is how a function returns a slice (its
+address and its length). The first is the result of the call like that
+of `ret`; `push_ret2` must come right after the `call` or `call_ptr`, with
+no label in between, and pushes the second. In machine code the two are
+in the registers of a structure of two words in the C calling convention
+(x0 and x1, rax and rdx), so a C function that returns such a structure
+can be called this way too. A `.coro` has one result and cannot use
+`ret2`.
 
 ### Calls
 
@@ -260,8 +280,15 @@ result when the carry flag is set.
 In bytecode the three are `LOAD_PTR` (`46`), `STORE_PTR` (`47`) and
 `SYSCALL_RAW` (`63`). `LOAD_PTR` and `STORE_PTR` take one byte for the type
 of the value in memory and four bytes for the offset; the type numbers are
-those of design document 15 (0 = i64, 10 = u8), and the other types are
-kept for later. Document 15 also has `LOAD` (`71`), `STORE` (`72`) and
+those of design document 15 (0 i64, 4 i32, 5 i16, 6 i8, 8 u32, 9 u16,
+10 u8), and 11 for f32 and 12 for bf16, which document 15 does not have.
+A load of a whole number widens it to 64 bits, with the sign for i32, i16
+and i8; a store writes the lowest bytes. A float in a slot is always the
+64 bits of a double: `f32.load` and `bf16.load` widen the float in memory
+exactly, `f32.store` rounds to nearest even, and `bf16.store` rounds to a
+float of 4 bytes and that to nearest even again, as PyTorch and Eigen
+convert a double to bfloat16. A NaN stays a NaN with its sign (a quiet
+one). Document 15 also has `LOAD` (`71`), `STORE` (`72`) and
 `SYSCALL` (`B0`). They are not used here, because they mean something
 else: `LOAD` and `STORE` address a heap that belongs to the virtual
 machine by a constant offset, and `SYSCALL` picks from a table of the
@@ -272,7 +299,8 @@ These instructions run as machine code only. The interpreter in
 `parser.al` (`--run-dfvm`) keeps strings as offsets into its own buffer
 and has no memory to hand out, so it stops with `the interpreter does not
 run memory and system call instructions; assemble the program to an object
-file`.
+file`. It stops the same way at `ret2` and `push_ret2`. It runs
+`i64.lt_u` and `i64.le_u`.
 
 ### Strings
 
@@ -334,13 +362,22 @@ return). A builtin may also be given by its number.
 | 104 | `vec_sumsq_f32` | 109 | `vec_mul_f32` | 114 | `vec_fill_f32` |
 | 115 | `vec_matvec_bf16_f32` | 117 | `vec_tanh_f32` | | |
 | 116 | `vec_exp_f32` | 118 | `vec_gelu_tanh_f32` | | |
-| 140 | `sched_set_workers` | | | | |
+| 140 | `sched_set_workers` | 141 | `f32_round` | 142 | `bounds_fail` |
 
 The numbers 76 to 79 are kept for more system calls by name. The
 builtins from 80 to 99 and 140 are threads, atomic memory, the parallel
 loop, the close of channels and the workers of a scheduler (see
-"Threads and atomic memory"). The builtins from 100 on are the vector
-kernels (see "Vector kernels"); 119 to 139 are kept for more of them.
+"Threads and atomic memory"). The builtins from 100 to 139 are the
+vector kernels (see "Vector kernels"); 119 to 139 are kept for more of
+them.
+
+`f32_round` takes a double and gives the nearest float of 4 bytes, as a
+double again (round to nearest even): the compiler writes it after every
+operation on `f32` values. `bounds_fail` takes a file name, a line, an
+index and a length, writes `FILE:LINE: index I out of range for length
+N` and a line end on the standard error, and stops the program with
+status 101; the compiler calls it when an index of a slice is not below
+its length. Both are machine code only.
 
 `chan_len` gives the number of values waiting in a channel. It is what a
 coroutine that waits for an empty channel asks (see "Coroutines in
@@ -939,6 +976,7 @@ functions written in alang, in `selfhost/dfvm_rt.al`:
 | `par_workers` | `@rt.par_workers` | The number of parts of `par_for`. |
 | `par_set_workers` | `@rt.par_set_workers` | Sets that number. |
 | `alloc_record` | `@rt.alloc_record` | Memory for a closure record. |
+| `bounds_fail` | `@rt.bounds_fail` | Writes the message for an index outside a slice and stops the program with status 101 (with the helpers `@rt.bounds_put` and `@rt.bounds_num`). |
 
 A channel is a ring of 8-byte values in memory from `alloc`: the
 capacity, the place of the next value to write, the place of the next
@@ -959,11 +997,12 @@ The assembler carries the DFVM assembly of that file as text (`rt_text` in
 `dfvm_as.al`). When a program calls one of these builtins in machine
 code, the assembler adds the text behind the program and assembles it
 with it, and the `call_builtin` becomes an ordinary call of the function.
-A program that calls none of them gets none of it. The text has five
+A program that calls none of them gets none of it. The text has six
 parts, and a program gets only the parts it uses: the functions of
 coroutines, the scheduler (with the coroutines and the threads), the
-region and slab allocators, the threads and the parallel loop, and the
-rest (which a program with coroutines gets too). The functions are not
+region and slab allocators, the threads and the parallel loop, the
+message for an index outside a slice, and the rest (which a program
+with coroutines gets too). The functions are not
 symbols of the object file: every object file that needs them has its
 own copy. New strings get their memory from `alloc` and are never given
 back.
