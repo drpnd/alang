@@ -205,16 +205,13 @@ dfvm_test() {
         return 1
     fi
 
-    # Check DFVM file was created and has magic bytes
+    # Check DFVM file was created and starts with the magic "DFVM"
     local magic
-    magic=$(xxd -l 4 "$dfvm_file" 2>/dev/null | awk '{print $2}')
-    if [ "$magic" != "4644" ] && [ "$magic" != "4446" ]; then
-        # DFVM magic is "DFVM" = 44 46 56 4d, xxd shows as "4446" or similar
-        if ! xxd "$dfvm_file" | head -1 | grep -q "DFVM"; then
-            echo "FAIL: $name - output is not valid DFVM (magic=$magic)"
-            FAIL=$((FAIL + 1))
-            return 1
-        fi
+    magic=$(hex_bytes "$dfvm_file" 0 4)
+    if [ "$magic" != "4446564d" ]; then
+        echo "FAIL: $name - output is not valid DFVM (magic=$magic)"
+        FAIL=$((FAIL + 1))
+        return 1
     fi
 
     # The same program through DFVM assembly must give the same bytecode
@@ -1656,7 +1653,7 @@ if ! "$DFVM_AS" "$TMPDIR/mem_bytes.dfasm" "$TMPDIR/mem_bytes.dfvm" --bytecode > 
     cat "$TMPDIR/mem_bytes.log"
     FAIL=$((FAIL + 1))
 else
-    mem_hex=$(xxd -p "$TMPDIR/mem_bytes.dfvm" | tr -d '\n')
+    mem_hex=$(hex_bytes "$TMPDIR/mem_bytes.dfvm")
     case "$mem_hex" in
         *460a09000000*4700f8ffffff*010300000000000000630054*)
             echo "PASS: mem_instruction_bytes"
@@ -3071,9 +3068,9 @@ exec_ok=1
 exec_magic=""
 exec_machine=""
 for exec_kind in macos linux_a64 linux_x64 freebsd_a64 freebsd_x64; do
-    exec_magic="$exec_magic $(head -c 4 "$TMPDIR/exec_$exec_kind.x" | xxd -p)"
+    exec_magic="$exec_magic $(hex_bytes "$TMPDIR/exec_$exec_kind.x" 0 4)"
     [ "$exec_kind" = "macos" ] && continue
-    exec_machine="$exec_machine $(dd if="$TMPDIR/exec_$exec_kind.x" bs=1 skip=18 count=2 2> /dev/null | xxd -p)"
+    exec_machine="$exec_machine $(hex_bytes "$TMPDIR/exec_$exec_kind.x" 18 2)"
 done
 if [ $exec_ok -eq 1 ] && [ "$exec_magic" = " cffaedfe 7f454c46 7f454c46 7f454c46 7f454c46" ] \
     && [ "$exec_machine" = " b700 3e00 b700 3e00" ]; then
@@ -3103,16 +3100,16 @@ for freebsd_cpu in aarch64 x86-64; do
     "$DFVM_AS" "$TMPDIR/exec_file.dfasm" "$TMPDIR/linux_$freebsd_cpu.o" --object --target=linux --$freebsd_cpu >> "$TMPDIR/freebsd.log" 2>&1 || freebsd_ok=0
     # byte 7 of the four files, the number of program headers of the two
     # programs, and the note of the program for FreeBSD
-    freebsd_got="$freebsd_got $(dd if="$TMPDIR/freebsd_$freebsd_cpu.x" bs=1 skip=7 count=1 2> /dev/null | xxd -p)"
-    freebsd_got="$freebsd_got $(dd if="$TMPDIR/freebsd_$freebsd_cpu.o" bs=1 skip=7 count=1 2> /dev/null | xxd -p)"
-    freebsd_got="$freebsd_got $(dd if="$TMPDIR/linux_$freebsd_cpu.x" bs=1 skip=7 count=1 2> /dev/null | xxd -p)"
-    freebsd_got="$freebsd_got $(dd if="$TMPDIR/linux_$freebsd_cpu.o" bs=1 skip=7 count=1 2> /dev/null | xxd -p)"
-    freebsd_got="$freebsd_got $(dd if="$TMPDIR/freebsd_$freebsd_cpu.x" bs=1 skip=56 count=2 2> /dev/null | xxd -p)"
-    freebsd_got="$freebsd_got $(dd if="$TMPDIR/linux_$freebsd_cpu.x" bs=1 skip=56 count=2 2> /dev/null | xxd -p)"
-    [ "$(dd if="$TMPDIR/freebsd_$freebsd_cpu.x" bs=1 skip=288 count=24 2> /dev/null | xxd -p | tr -d '\n')" = "$freebsd_note" ] || freebsd_ok=0
+    freebsd_got="$freebsd_got $(hex_bytes "$TMPDIR/freebsd_$freebsd_cpu.x" 7 1)"
+    freebsd_got="$freebsd_got $(hex_bytes "$TMPDIR/freebsd_$freebsd_cpu.o" 7 1)"
+    freebsd_got="$freebsd_got $(hex_bytes "$TMPDIR/linux_$freebsd_cpu.x" 7 1)"
+    freebsd_got="$freebsd_got $(hex_bytes "$TMPDIR/linux_$freebsd_cpu.o" 7 1)"
+    freebsd_got="$freebsd_got $(hex_bytes "$TMPDIR/freebsd_$freebsd_cpu.x" 56 2)"
+    freebsd_got="$freebsd_got $(hex_bytes "$TMPDIR/linux_$freebsd_cpu.x" 56 2)"
+    [ "$(hex_bytes "$TMPDIR/freebsd_$freebsd_cpu.x" 288 24)" = "$freebsd_note" ] || freebsd_ok=0
     # the object file for FreeBSD holds the note and its name, the files
     # for Linux hold neither
-    xxd -p "$TMPDIR/freebsd_$freebsd_cpu.o" | tr -d '\n' | grep -q "$freebsd_note" || freebsd_ok=0
+    hex_bytes "$TMPDIR/freebsd_$freebsd_cpu.o" | grep -q "$freebsd_note" || freebsd_ok=0
     grep -q '\.note\.tag' "$TMPDIR/freebsd_$freebsd_cpu.o" || freebsd_ok=0
     grep -q 'FreeBSD' "$TMPDIR/linux_$freebsd_cpu.x" && freebsd_ok=0
     grep -q 'FreeBSD' "$TMPDIR/linux_$freebsd_cpu.o" && freebsd_ok=0

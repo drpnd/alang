@@ -36,6 +36,18 @@ case "$(uname -s)" in
         ;;
 esac
 
+# hex_bytes FILE [OFFSET COUNT]
+# The bytes of FILE, or COUNT bytes from OFFSET, as hexadecimal digits
+# with no spaces or line ends ("7f454c46").  od is on every system; xxd is
+# not (FreeBSD has none).
+hex_bytes() {
+    if [ $# -ge 3 ]; then
+        od -An -tx1 -v -j "$2" -N "$3" "$1" 2> /dev/null | tr -d ' \n'
+    else
+        od -An -tx1 -v "$1" 2> /dev/null | tr -d ' \n'
+    fi
+}
+
 # ensure_l1 PATH
 # Build the bootstrap-compiled compiler at PATH (macOS/arm64).  An existing
 # one is kept only while it is newer than parser.al, bootstrap_os.al and
