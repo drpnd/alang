@@ -1342,6 +1342,18 @@ try_inline_call(ir_func_t *caller, ir_func_t *callee,
                 new_ent->inst.operands[1].type = IR_OPERAND_REG;
                 ir_reg_init(&new_ent->inst.operands[1].u.reg,
                             IR_REG_I64, result_id);
+            } else if (new_ent->inst.noperands >= 1 &&
+                       new_ent->inst.operands[0].type == IR_OPERAND_IMM &&
+                       result_id) {
+                /* The callee returns a constant (`ret 4`, which constant
+                 * propagation makes of `mut r = 4`): the result of the
+                 * call is that constant.  The RET used to be dropped
+                 * here, and the caller read a register nobody had set. */
+                new_ent->inst.opcode = IR_OPCODE_CONST;
+                new_ent->inst.result.n = 1;
+                ir_reg_init(&new_ent->inst.result.reg[0],
+                            call_inst->result.reg[0].type, result_id);
+                new_ent->inst.noperands = 1;
             } else {
                 ir_instr_ent_delete(new_ent);
                 cent = cent->next;
