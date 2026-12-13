@@ -59,11 +59,15 @@ The script does these steps:
 
 ```bash
 # L1 and A1: the bootstrap compiles the compiler and the assembler. This is
-# the only step that needs the C toolchain and the system linker. (The
-# script adds a stand-in for __call_fn to dfvm_as.al here, because the
-# bootstrap has no indirect call.)
-./bootstrap/minica_test_build selfhost/parser.al L1.o --aarch64 --mach-o
-./bootstrap/minica_test_build dfvm_as_with_stand_in.al A1.o --aarch64 --mach-o
+# the only step that needs the C toolchain and the system linker. The
+# bootstrap does not know the system calls by name (__os_write, ...), so
+# both sources get selfhost/bootstrap_os.al at their end, and dfvm_as.al
+# also gets a stand-in for __call_fn, because the bootstrap has no
+# indirect call.
+cat selfhost/parser.al selfhost/bootstrap_os.al > parser_boot.al
+cat selfhost/dfvm_as.al selfhost/bootstrap_os.al stand_in.al > dfvm_as_boot.al
+./bootstrap/minica_test_build parser_boot.al L1.o --aarch64 --mach-o
+./bootstrap/minica_test_build dfvm_as_boot.al A1.o --aarch64 --mach-o
 ld ... -o L1 L1.o ; ld ... -o A1 A1.o
 
 # Generation 1: L1 writes DFVM assembly, A1 writes signed executables (no linker)
@@ -176,7 +180,9 @@ Optimize: add inter-block constant propagation
 
 ## Key Constraints
 
-1. **No libc dependency** — the self-hosting compiler uses direct syscalls
+1. **No libc dependency** — the self-hosting compiler uses direct syscalls,
+   by name (`__os_write`, ...); the DFVM assembler writes the numbers of
+   the target (macOS, Linux, FreeBSD)
 2. **DFIR, not LLVM** — alang uses its own custom IR
 3. **No forward references** — functions must be defined before called
 4. **Nesting limit** — the bootstrap compiler has a ~12-level nesting limit

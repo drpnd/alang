@@ -1176,13 +1176,17 @@ generation of the two can then build the next.
 cd bootstrap && make minica_test_build
 
 # Step 2: L0 compiles parser.al and dfvm_as.al, the system linker links them.
-# The bootstrap has no indirect call, so dfvm_as.al gets a stand-in for
-# __call_fn here (selfhost/tests/common.sh, ensure_a1); A1 cannot --run.
-./bootstrap/minica_test_build selfhost/parser.al /tmp/L1.o --aarch64 --mach-o
+# L0 does not know the system calls by name, so each source gets
+# selfhost/bootstrap_os.al at its end; it has no indirect call either, so
+# dfvm_as.al also gets a stand-in for __call_fn (selfhost/tests/common.sh,
+# ensure_l1 and ensure_a1); A1 cannot --run.
+cat selfhost/parser.al selfhost/bootstrap_os.al > /tmp/parser_boot.al
+./bootstrap/minica_test_build /tmp/parser_boot.al /tmp/L1.o --aarch64 --mach-o
 ld -arch arm64 -platform_version macos 14.0 14.0 -o /tmp/L1 /tmp/L1.o \
     -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk \
     -e _main
-# (the same two commands for the assembler give /tmp/A1)
+# (the same three commands for dfvm_as.al, with the stand-in after
+# bootstrap_os.al, give /tmp/A1)
 
 # Step 3: generation 1. No linker from here on.
 /tmp/L1 selfhost/parser.al  g1/parser.dfasm
@@ -1335,35 +1339,28 @@ restore all 16 registers, followed by `ADD SP, SP, #160` (via `gen_add_sp()`).
 
 The alang compiler supports multiple OS/ISA combinations. The bootstrap
 compiler (`minica_test_build`) has **aarch64** and **x86-64** backends.
-The self-hosting compiler (`parser.al`) writes DFVM assembly for a target,
-and the DFVM assembler (`dfvm_as.al`) writes **aarch64** and **x86-64**
-machine code from it.
+The self-hosting compiler (`parser.al`) writes DFVM assembly, the same for
+every target, and the DFVM assembler (`dfvm_as.al`) writes **aarch64** and
+**x86-64** machine code from it for macOS, Linux or FreeBSD.
 
 ### 19.1 Supported Targets
 
 #### Self-Hosting Compiler and DFVM Assembler
 
-The compiler needs the target because system call numbers and a few
-constants in its output differ:
+The compiler takes no target: it writes system calls by name, and the
+assembler picks the numbers. The assembler takes `--target=macos|linux|freebsd`
+and `--aarch64|--x86-64`; without them it writes for the system and the
+processor it was built for (`__target_os()`, `__target_cpu()`: 0 macOS,
+1 Linux, 2 FreeBSD; 0 aarch64, 1 x86-64). It writes:
 
-| Compiler flag | Platform | ISA | `g_target_os` | `g_target_isa` |
-|------|----------|-----|---------------|----------------|
-| (default on macOS) | macOS | aarch64 | 0 | 0 |
-| `--target=linux` (`--aarch64`) | Linux | aarch64 | 1 | 0 |
-| `--target=linux --x86-64` (default of a compiler that runs on Linux x86-64) | Linux | x86-64 | 1 | 1 |
-| `--target=freebsd` | FreeBSD | aarch64 | 2 | 0 |
-
-The assembler takes the same `--target=macos|linux` and
-`--aarch64|--x86-64` and writes:
-
-| Assembler flag | macOS aarch64 | Linux aarch64 | Linux x86-64 |
+| Assembler flag | macOS aarch64 | Linux aarch64, x86-64 | FreeBSD aarch64, x86-64 |
 |------|------|------|------|
-| `--object` | Mach-O object | ELF (ET_REL) | ELF (ET_REL) |
-| `--exec` | signed Mach-O executable | static ELF (ET_EXEC) | static ELF (ET_EXEC) |
+| `--object` | Mach-O object | ELF (ET_REL) | ELF (ET_REL), OS/ABI 9, `.note.tag` |
+| `--exec` | signed Mach-O executable | static ELF (ET_EXEC) | static ELF (ET_EXEC), OS/ABI 9, `PT_NOTE` |
 | `--run` | runs from memory | runs from memory | runs from memory |
 | `--bytecode` | DFVM bytecode (the same for every target) | | |
 
-The assembler writes no files for FreeBSD and none for macOS on x86-64.
+The assembler writes no files for macOS on x86-64.
 `--exec`, `--elf` and `--mach-o` are no longer options of the compiler.
 
 #### Bootstrap Compiler (aarch64 + x86-64)
@@ -1383,27 +1380,24 @@ function offset.
 ### 19.2 Syscall Numbers
 
 Syscall numbers differ across operating systems. The self-hosting compiler
-deals with them in two places:
-
-- **Runtime syscalls** (`SC_*` globals): used by the compiler's and the
-  assembler's own runtime. They start with the macOS aarch64 numbers; when
-  the compiler builds itself or the assembler for Linux x86-64 it starts
-  them with the Linux numbers instead (`is_host_runtime_program`).
-- **Target syscalls**: the numbers the compiler writes into the DFVM
-  assembly of a program for socket, file and graph operations (`dfvm_sc`
-  picks by `--target` and `--x86-64`), and the numbers the assembler uses
-  in the machine code of the builtins.
+writes none: a program, the compiler's own runtime and the assembler make
+their system calls by name (`__os_read`, `__os_write`, `__os_open`,
+`__socket_create`, ...; DFVM builtins 50 to 72), and the DFVM assembler
+writes the number for its target from one table (`selfhost/dfvm_as.al`,
+part "The systems"; `dfvm/ASSEMBLY.md`, "System calls by name"). Only
+`__syscall(nr, ...)` takes a number, which is then that of one system.
+The bootstrap compiler still writes the numbers itself.
 
 #### aarch64
 
-| Syscall | macOS | Linux | FreeBSD | Runtime Global |
-|---------|-------|-------|---------|----------------|
-| `read` | 3 | 63 | 3 | `SC_READ` |
-| `write` | 4 | 64 | 4 | `SC_WRITE` |
-| `open` | 5 | 56 | 5 | `SC_OPEN` |
-| `close` | 6 | 57 | 6 | `SC_CLOSE` |
-| `mmap` | 197 | 222 | 477 | `SC_MMAP` |
-| `exit` | 1 | 93 | 1 | `SC_EXIT` |
+| Syscall | macOS | Linux | FreeBSD |
+|---------|-------|-------|---------|
+| `read` | 3 | 63 | 3 |
+| `write` | 4 | 64 | 4 |
+| `open` | 5 | 56 (`openat`) | 5 |
+| `close` | 6 | 57 | 6 |
+| `mmap` | 197 | 222 | 477 |
+| `exit` | 1 | 93 | 1 |
 
 #### x86-64
 
@@ -1417,8 +1411,8 @@ deals with them in two places:
 | `exit` | 0x2000001 | 60 | 1 |
 
 > **Note:** macOS x86-64 syscalls have a 0x02000000 class offset.
-> The DFVM assembler writes x86-64 code for Linux only. The bootstrap
-> compiler also targets Linux x86-64.
+> The DFVM assembler writes x86-64 code for Linux and FreeBSD. The
+> bootstrap compiler also targets Linux x86-64.
 
 ### 19.3 Syscall Calling Conventions (ABI)
 
@@ -1687,6 +1681,8 @@ mmap parameters for `__malloc(size)`:
 | DFVM assembler | Linux | aarch64 | ELF (ET_EXEC) | `--exec --target=linux --aarch64` |
 | DFVM assembler | Linux | x86-64 | ELF (ET_REL) | `--object --target=linux --x86-64` |
 | DFVM assembler | Linux | x86-64 | ELF (ET_EXEC) | `--exec --target=linux --x86-64` |
+| DFVM assembler | FreeBSD | aarch64, x86-64 | ELF (ET_REL) | `--object --target=freebsd --aarch64` (or `--x86-64`) |
+| DFVM assembler | FreeBSD | aarch64, x86-64 | ELF (ET_EXEC) | `--exec --target=freebsd --aarch64` (or `--x86-64`) |
 | Bootstrap | macOS | aarch64 | Mach-O | `--aarch64 --mach-o` |
 | Bootstrap | Linux | aarch64 | ELF | `--aarch64 --elf` |
 | Bootstrap | Linux | x86-64 | ELF | `--x86-64 --elf` |
@@ -1701,26 +1697,24 @@ calls `main` and then the exit system call with its result.
 ### 19.9 Runtime (No libc)
 
 Both the self-hosting and bootstrap compilers use **direct syscalls**
-exclusively -- no C library dependency. All I/O operations are implemented
-via `__syscall`. Memory allocation uses `mmap` directly via `__malloc`.
+exclusively -- no C library dependency. The self-hosting compiler and the
+DFVM assembler make them by name (DFVM builtins 50 to 72), and the
+assembler writes the numbers of its target. Memory comes from `mmap`
+(`__os_alloc`, the builtin `alloc`).
 
 Self-hosting compiler runtime functions in `parser.al`:
 
-| Function | Syscall | Description |
+| Function | System call by name | Description |
 |----------|---------|-------------|
-| `sys_write(fd, buf, len)` | `SC_WRITE` | Write to file descriptor |
-| `sys_read(fd, buf, len)` | `SC_READ` | Read from file descriptor |
-| `sys_open(path, flags, mode)` | `SC_OPEN` | Open file |
-| `sys_close(fd)` | `SC_CLOSE` | Close file descriptor |
-| `sys_mmap(...)` | `SC_MMAP` | Memory map |
-| `sys_exit(code)` | `SC_EXIT` | Terminate process |
-| `malloc(size)` | `SC_MMAP` | Allocate memory (mmap wrapper) |
-| `free(ptr)` | -- | No-op (memory not freed) |
-| `fopen(path, mode)` | `SC_OPEN` | Open file, return fd |
-| `fclose(fd)` | `SC_CLOSE` | Close file descriptor |
-| `fread(buf, size, nmemb, fd)` | `SC_READ` | Read from file |
-| `fwrite(buf, size, nmemb, fd)` | `SC_WRITE` | Write to file |
-| `puts(str)` | `SC_WRITE` | Print null-terminated string |
+| `sys_write(fd, buf, len)` | `__os_write` | Write to file descriptor |
+| `sys_read(fd, buf, len)` | `__os_read` | Read from file descriptor |
+| `sys_close(fd)` | `__os_close` | Close file descriptor |
+| `sys_exit(code)` | `__os_exit` | Terminate process |
+| `malloc(size)` | `__os_alloc` | Allocate memory (`mmap`) |
+| `fopen(path, mode)` | `__os_create` (mode `w`), else `__os_open` | Open file, return fd |
+| `fclose(fd)` | `__os_close` | Close file descriptor |
+| `fread(buf, size, nmemb, fd)` | `__os_read` | Read from file |
+| `puts(str)` | `__os_write` | Print null-terminated string |
 
 ### 19.10 QEMU Emulation Testing
 
@@ -1730,7 +1724,7 @@ The compiler supports QEMU-based runtime testing for generated binaries:
 |----------|-------------|---------------|--------|
 | aarch64 Linux | `qemu-system-aarch64` | Debian netboot `linux` | ✅ Pass |
 | x86-64 Linux | `qemu-system-x86_64` | Debian `vmlinuz-amd64` | ✅ Pass |
-| FreeBSD | -- | -- | Not tested: the DFVM assembler writes no FreeBSD files |
+| FreeBSD 15.1 aarch64, x86-64 | `qemu-system-aarch64`, `qemu-system-x86_64` | machine images of `cross-platform-actions/freebsd-builder` | ✅ Pass (December 2026, by hand: the self-hosting test scripts run inside the system; no script) |
 
 QEMU tests build programs as static ELF executables (the compiler writes
 DFVM assembly and `dfvm-as --exec` the file; the bootstrap tests use its

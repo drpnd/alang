@@ -242,15 +242,19 @@ address; it may be left out and is then 0, and it must fit in a signed
 
 `syscall N` calls the kernel. The call number lies on the stack below the
 N arguments; the result is what the kernel returns. The numbers are those
-of the system the program runs on (`write` is 4 on macOS, 1 on Linux
-x86-64, 64 on Linux aarch64), so a program that uses `syscall` is written
-for one system. The compiler writes it for `__syscall(nr, a1, ...)`.
+of the system the program runs on (`write` is 4 on macOS and FreeBSD, 1 on
+Linux x86-64, 64 on Linux aarch64), so a program that uses `syscall` is
+written for one system. The compiler writes it for `__syscall(nr, a1,
+...)`. The calls a program usually needs have builtins that carry the
+name of the call in place of its number (see "System calls by name");
+assembly that uses those is the same for every system, and `syscall` is
+left for the calls that have no name.
 
 A negative result means that the call failed, on every system: it is the
 error number with a minus sign (`-2` when a file does not exist). Linux
-returns it like that. macOS returns the positive error number and sets the
-carry flag, so the machine code for macOS negates the result when the
-carry flag is set.
+returns it like that. macOS and FreeBSD return the positive error number
+and set the carry flag, so the machine code for these two negates the
+result when the carry flag is set.
 
 In bytecode the three are `LOAD_PTR` (`46`), `STORE_PTR` (`47`) and
 `SYSCALL_RAW` (`63`). `LOAD_PTR` and `STORE_PTR` take one byte for the type
@@ -305,6 +309,16 @@ return). A builtin may also be given by its number.
 | 39 | `region_create` | 44 | `slab_alloc` | 48 | `mem_store_f32` |
 | 40 | `region_alloc` | 45 | `slab_free` | 49 | `mem_load_bf16` |
 | 41 | `region_reset` | | | | |
+| 50 | `os_read` | 58 | `os_seek` | 66 | `socket_setsockopt` |
+| 51 | `os_write` | 59 | `socket_create` | 67 | `socket_getsockopt` |
+| 52 | `os_open` | 60 | `socket_bind` | 68 | `socket_inet` |
+| 53 | `os_create` | 61 | `socket_listen` | 69 | `os_poll` |
+| 54 | `os_close` | 62 | `socket_accept` | 70 | `os_set_nonblock` |
+| 55 | `os_unlink` | 63 | `socket_connect` | 71 | `target_os` |
+| 56 | `os_exit` | 64 | `socket_send` | 72 | `target_cpu` |
+| 57 | `os_mprotect` | 65 | `socket_recv` | | |
+
+The numbers 73 to 79 are kept for more system calls by name.
 
 A float is the 64 bits of a double in a stack slot, like any other
 value. `fadd`, `fsub`, `fmul` and `fdiv` take two floats and give one;
@@ -391,6 +405,83 @@ the object back, to be the next one handed out; `slab_destroy` gives the
 memory back. Every one of them gives 0 where it has nothing else to
 return, and a create gives 0 when the kernel has no memory.
 
+### System calls by name
+
+The builtins from 50 on are calls of the kernel that carry a name. The
+assembly says which call is meant, and the assembler writes the number,
+the arguments and the values that the kernel of its target wants. So
+the compiler writes the same assembly for every system and processor,
+and `--target` of the assembler alone decides what a program runs on.
+The assembler holds one table for this (`os_nr`, `os_value` and
+`os_call` in `selfhost/dfvm_as.al`, part "The systems"); a new system is
+one more column there.
+
+| Builtin | Arguments | Result | The system call |
+|---|---|---|---|
+| `os_read` | file, address, bytes | bytes read | `read` |
+| `os_write` | file, address, bytes | bytes written | `write` |
+| `os_open` | path, access (0 read, 1 write, 2 both) | file | `open`; `openat` on aarch64 Linux |
+| `os_create` | path, mode | file | `open` for writing, which creates the file or empties it |
+| `os_close` | file | 0 | `close` |
+| `os_unlink` | path | 0 | `unlink`; `unlinkat` on aarch64 Linux |
+| `os_exit` | status | does not return | `exit` |
+| `os_mprotect` | address, bytes, protection (1 read, 2 write, 4 execute) | 0 | `mprotect` |
+| `os_seek` | file, offset, from (0 start, 1 here, 2 end) | new offset | `lseek` |
+| `socket_create` | family, kind, protocol | socket | `socket` |
+| `socket_bind` | socket, address, bytes | 0 | `bind` |
+| `socket_listen` | socket, queue length | 0 | `listen` |
+| `socket_accept` | socket | new socket | `accept` with no address |
+| `socket_connect` | socket, address, bytes | 0 | `connect` |
+| `socket_send` | socket, address, bytes, flags | bytes sent | `sendto` with no address |
+| `socket_recv` | socket, address, bytes, flags | bytes received | `recvfrom` with no address |
+| `socket_setsockopt` | socket, level, option, address, bytes | 0 | `setsockopt` |
+| `socket_getsockopt` | socket, level, option, address, address of the length | 0 | `getsockopt` |
+| `os_poll` | descriptors, count, milliseconds | how many are ready | `poll`; `ppoll` on aarch64 Linux, with the time built on the stack |
+| `os_set_nonblock` | file | 0 | `fcntl` twice: read the flags, set them with `O_NONBLOCK` added |
+
+Every result is negative when the call failed, as for `syscall`. The
+arguments are checked: `call_builtin os_close 2` is the error `this
+builtin takes 1 argument`.
+
+Three builtins take no argument and give a number of the target, for
+the few places where a program must know it:
+
+| Builtin | Result |
+|---|---|
+| `target_os` | 0 on macOS, 1 on Linux, 2 on FreeBSD |
+| `target_cpu` | 0 on aarch64, 1 on x86-64 |
+| `socket_inet` | the first two bytes of an IPv4 socket address as a number: 2 on Linux (the family), 528 on macOS and FreeBSD (the length 16 in the first byte, the family 2 in the second) |
+
+What the assembler writes for each system:
+
+| | macOS | Linux aarch64 | Linux x86-64 | FreeBSD |
+|---|---|---|---|---|
+| `read`, `write`, `open`, `close` | 3, 4, 5, 6 | 63, 64, 56 (`openat`), 57 | 0, 1, 2, 3 | 3, 4, 5, 6 |
+| `exit`, `unlink` | 1, 10 | 93, 35 (`unlinkat`) | 60, 87 | 1, 10 |
+| `mmap`, `munmap`, `mprotect` | 197, 73, 74 | 222, 215, 226 | 9, 11, 10 | 477, 73, 74 |
+| `lseek`, `fcntl`, `poll` | 199, 92, 230 | 62, 25, 73 (`ppoll`) | 8, 72, 7 | 478, 92, 209 |
+| `socket`, `bind`, `listen`, `accept`, `connect` | 97, 104, 106, 30, 98 | 198, 200, 201, 202, 203 | 41, 49, 50, 43, 42 | 97, 104, 106, 30, 98 |
+| `sendto`, `recvfrom`, `setsockopt`, `getsockopt` | 133, 29, 105, 118 | 206, 207, 208, 209 | 44, 45, 54, 55 | 133, 29, 105, 118 |
+| Flags of `mmap` for new memory | 4098 | 34 | 34 | 4098 |
+| Flags of `open` in `os_create` | 1537 | 577 | 577 | 1537 |
+| `O_NONBLOCK` | 4 | 2048 | 2048 | 4 |
+| The number in | `x16`, then `svc #0x80` | `x8`, then `svc #0` | `rax`, then `syscall` | `x8` and `svc #0`, or `rax` and `syscall` |
+| A failure is | the carry flag | a negative result | a negative result | the carry flag |
+
+`mmap` and `munmap` are the calls of the builtins `alloc` and
+`release`, which have the same table behind them.
+
+In alang each of these builtins is its name with `__` in front
+(`__os_read`, `__socket_bind`, `__target_os()`), with four exceptions:
+`os_poll` is `__poll`, `os_set_nonblock` is `__fcntl_set_nonblock`,
+`__socket_close` is `os_close`, and `__os_alloc` is the builtin `alloc`
+(as `__malloc` is). The compiler knows them by their whole names and
+checks the number of arguments (`__os_close takes 1 argument`).
+
+They work in machine code only, like `syscall`: the bytecode holds the
+number of the builtin, and the interpreter in `parser.al` reports `the
+interpreter does not run memory and system call instructions`.
+
 ## Errors
 
 The assembler reports an error as `FILE:LINE: error: MESSAGE`, for example
@@ -423,7 +514,7 @@ in an object file).
 `--object` writes machine code in an object file for the system linker:
 
 ```sh
-dfvm-as program.dfasm program.o --object [--target=macos|linux] [--aarch64|--x86-64]
+dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch64|--x86-64]
 ```
 
 | Target | File | Link with |
@@ -431,11 +522,23 @@ dfvm-as program.dfasm program.o --object [--target=macos|linux] [--aarch64|--x86
 | macOS, aarch64 | Mach-O | `ld -arch arm64 -platform_version macos 14.0 14.0 -o program program.o -lSystem -syslibroot "$(xcrun --show-sdk-path)" -e _main` |
 | Linux, x86-64 | ELF | `ld -o program program.o` |
 | Linux, aarch64 | ELF | `ld -o program program.o` (`aarch64-linux-gnu-ld` on another machine) |
+| FreeBSD, x86-64 or aarch64 | ELF, marked for FreeBSD | `ld -o program program.o` (`ld.lld` on another machine) |
 
-Without `--target` the file is for the system the assembler runs on.
-Without a processor option it is aarch64 for macOS and, for Linux, the
-processor the assembler runs on. Any target can be written on any machine.
-macOS on x86-64 is not supported.
+Without `--target` the file is for the system the assembler runs on: an
+assembler asks `target_os` and `target_cpu` what it was built for itself.
+Without a processor option it is aarch64 for macOS and, for Linux and
+FreeBSD, the processor the assembler runs on. Any target can be written
+on any machine. macOS on x86-64 is not supported.
+
+An object file for FreeBSD has 9 in byte 7 of the file, where one for
+Linux has 0, and one more section, `.note.tag`. It holds the note of 24
+bytes by which the kernel of FreeBSD knows its own programs: the name
+`FreeBSD` and the version of the system the program was made for
+(1400097, FreeBSD 14.0; newer systems run it as well). The linker copies
+the note into the program. The entry point differs too: FreeBSD starts a
+program with the address of the argument count in `x0` or `rdi`, and the
+argument vector follows the count there, while Linux has both on the
+stack.
 
 The program needs nothing but the kernel: the code calls no library. On
 macOS it is linked against `libSystem` only because the system requires
@@ -635,7 +738,7 @@ the linker does for an object file, so no linker, SDK or C library is
 involved.
 
 ```sh
-dfvm-as program.dfasm program --exec [--target=macos|linux] [--aarch64|--x86-64]
+dfvm-as program.dfasm program --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64]
 ./program
 ```
 
@@ -661,6 +764,12 @@ argument count and the argument vector. What differs:
 | Layout | file header and three program headers (232 bytes), the code, and from the next 4 KiB boundary the data | header and 13 load commands (808 bytes), the code at 1024, `__DATA` on the next 16 KiB boundary, then `__LINKEDIT` |
 | Memory | the headers and the code can be read and executed, the data read and written (64 KiB further on in memory than in the file, so the two never share a page), the stack is not executable | `__TEXT` read and execute, `__DATA` read and write |
 | Extras | none | what macOS asks of every arm64 program: `dyld` and `libSystem` are named although nothing is imported, an `LC_UUID`, and an ad-hoc code signature (SHA-256 of every 4096-byte page) |
+
+A program for FreeBSD (`--target=freebsd`) is the ELF file of the Linux
+column with what marks it for FreeBSD (see "Object files"): byte 7 of the
+file is 9, and a fourth program header (`PT_NOTE`) points at the note
+`FreeBSD`, which lies behind the program headers, 288 bytes into the
+file. The code therefore starts at 312 and not at 232.
 
 The file depends on the input alone. The signing identifier of a Mach-O
 file is the fixed string `a.out` and its UUID is made from a hash of the
@@ -726,7 +835,10 @@ system builtins (`__mem_load`, `__mem_store`, `__byte_load`,
 `__alloca` as `alloca`, `__print_str` and `__print_str_ln` as `print_str`
 and `println_str`, and the builtins from 37 on: `__release`,
 `__prefetch`, the region and slab allocators, `__mem_load_f32`,
-`__mem_store_f32` and `__mem_load_bf16`), the socket builtins, array elements, struct fields,
+`__mem_store_f32` and `__mem_load_bf16`), the system calls by name (the
+file and memory calls `__os_...`, the socket builtins, `__poll`,
+`__fcntl_set_nonblock`, `__target_os`, `__target_cpu` and
+`__socket_inet`), array elements, struct fields,
 enums and `match`, `route` declarations, graphs and floats. That is
 more than the compiler's own source and the assembler's source use. The
 compiler writes no DFVM file after any error.
@@ -788,20 +900,21 @@ resumes `c` again; the value of the `await` is the result of `c`. The
 loop keeps the coroutine and the value in two hidden locals (`__dfvm_w`,
 `__dfvm_v`).
 
-The socket builtins, `__poll` and `__fcntl_set_nonblock` are system calls,
-and the compiler writes each one as the number of the call for its
-target, the arguments and `syscall`: `__socket_create` (socket),
-`__socket_bind`, `__socket_listen`, `__socket_accept`,
-`__socket_connect`, `__socket_send` (sendto), `__socket_recv` (recvfrom),
-`__socket_setsockopt`, `__socket_getsockopt`, `__socket_close` (close)
-and `__poll`. `__fcntl_set_nonblock(fd)` is two calls of `fcntl`, one that
-reads the flags of the file and one that sets them with `O_NONBLOCK`
-added (4 on macOS and FreeBSD, 2048 on Linux). A program that uses them
-is therefore written for one system: compile it with the `--target` and
-processor options of the machine that runs it. Like `__syscall` they
-need machine code. On aarch64 Linux the number written for `__poll` is
-73, which is `ppoll` there and takes its timeout differently, so `__poll`
-does not work on that target yet.
+The file calls (`__os_read`, `__os_write`, `__os_open`, `__os_create`,
+`__os_close`, `__os_unlink`, `__os_seek`, `__os_exit`, `__os_mprotect`),
+the socket builtins, `__poll` and `__fcntl_set_nonblock` are system calls
+by name: the compiler writes `call_builtin` with the name of the call
+and knows no number of any system (see "System calls by name"). A
+program that uses them is the same assembly for macOS, Linux and
+FreeBSD. An IPv4 socket address starts with `__socket_inet()`, which is
+the one place where the layout differs between the systems. `__poll`
+works on aarch64 Linux as well. Only `__syscall(nr, ...)` still ties a
+program to one system; `examples/stdlib.al` uses it for its time and
+process functions, with the numbers of macOS.
+
+The compiler takes no `--target`, `--x86-64` or `--aarch64`: it reports
+`the compiler writes the same DFVM assembly for every system and
+processor; give this option to dfvm-as`.
 
 A `route` declaration is a function with one parameter:
 
@@ -907,13 +1020,14 @@ Where the language leaves a choice, the DFVM output does this:
   `fn f() -> (r: i64) { g() }` returns what `g` returns.
 - `__mem_store` and `__byte_store` have the stored value as their value.
 
-A program that declares the compiler's runtime globals (`SC_WRITE`,
-`SC_READ`, `SC_OPEN`, `SC_CLOSE`, `SC_MMAP`, `SC_EXIT`, `g_target_os`)
-and is compiled with `--target=linux --x86-64` gets the Linux numbers as
-the first values of these globals, and of `SC_UNLINK`, `T_MAP_FLAGS` and
-`g_target_isa` if it has them. This is how one source of the compiler and
-one of the assembler serve macOS and Linux, and why a compiler that runs
-on Linux x86-64 writes for Linux x86-64 unless it is told otherwise.
+The compiler and the assembler make their own system calls by name
+(`__os_read`, `__os_write`, `__os_open`, `__os_create`, `__os_close`,
+`__os_unlink`, `__os_exit`, `__os_mprotect`, `__os_alloc`). This is how
+one source of each serves macOS, Linux and FreeBSD: their DFVM assembly
+is the same everywhere, and the assembler that turns it into a program
+decides with `--target` which system that program runs on. An assembler
+writes for the system and the processor it was built for unless it is
+told otherwise (`__target_os()`, `__target_cpu()`).
 
 ### Closures
 
@@ -1032,13 +1146,24 @@ dfvm-as dfvm_as.dfasm dfvm-as2 --exec
 
 The first generation comes from the bootstrap compiler in C, which
 compiles both sources (`bootstrap/minica_test_build`, then the system
-linker). The bootstrap has no indirect call, which the assembler needs for
-`--run` only, so `dfvm_as.al` is compiled there with a stand-in for
-`__call_fn` at its end (`ensure_a1` in `selfhost/tests/common.sh`) and
-the bootstrap-built assembler cannot run a program from memory.
+linker). The bootstrap does not know the system calls by name, so the
+copy of each source that it compiles ends with
+`selfhost/bootstrap_os.al`, where the names are functions that make the
+call with the number of macOS (`ensure_l1` and `ensure_a1` in
+`selfhost/tests/common.sh`). The bootstrap has no indirect call either,
+which the assembler needs for `--run` only, so `dfvm_as.al` is compiled
+there with a stand-in for `__call_fn` at its end as well, and the
+bootstrap-built assembler cannot run a program from memory.
+
+A compiler and an assembler for another system need no bootstrap there:
+`dfvm-as parser.dfasm parser --exec --target=freebsd --x86-64` and the
+same for `dfvm_as.dfasm`, on any machine, give the two programs for
+FreeBSD.
 
 `selfhost/tests/run_fixed_point.sh` checks this on macOS/arm64 and
-Linux/x86-64. The bootstrap-built compiler and assembler make generation
+Linux/x86-64, and on FreeBSD when it is given a compiler and an
+assembler to start from (`ALANG_COMPILER`, `DFVM_AS`). The
+bootstrap-built compiler and assembler make generation
 1, generation 1 makes generation 2 and generation 2 makes generation 3.
 The script requires that
 

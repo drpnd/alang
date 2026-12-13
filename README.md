@@ -78,13 +78,15 @@ parser examples/simple1.al program.dfasm
 dfvm-as program.dfasm program --exec
 ./program
 
-# Linux: static ELF executable
-parser examples/simple1.al program.dfasm --target=linux --x86-64
-dfvm-as program.dfasm program --exec --target=linux --x86-64
+# Linux or FreeBSD: static ELF executable for the machine dfvm-as runs on
+parser examples/simple1.al program.dfasm
+dfvm-as program.dfasm program --exec
 
-# Cross-compile for macOS on Linux
-parser examples/simple1.al program.dfasm --target=macos
+# For another system: the DFVM assembly is the same for every target,
+# and the assembler's options pick one
 dfvm-as program.dfasm program --exec --target=macos --aarch64
+dfvm-as program.dfasm program --exec --target=linux --x86-64
+dfvm-as program.dfasm program --exec --target=freebsd --aarch64
 
 # An object file for the system linker instead of an executable
 dfvm-as program.dfasm program.o --object
@@ -217,8 +219,8 @@ generation can.
 | macOS    | x86-64      | ✅ Full |
 | Linux    | aarch64     | ✅ Full (QEMU verified) |
 | Linux    | x86-64      | ✅ Full (QEMU verified + self-hosting) |
-| FreeBSD  | aarch64     | ⚠️ Bootstrap compiler only |
-| FreeBSD  | x86-64      | ⚠️ Bootstrap compiler only |
+| FreeBSD  | aarch64     | ✅ Self-hosting (FreeBSD 15.1 under QEMU) |
+| FreeBSD  | x86-64      | ✅ Self-hosting (FreeBSD 15.1 under QEMU) |
 | iOS      | aarch64     | ✅ Via DFVM (Swift interpreter) |
 | Browser  | WASM        | ✅ Via DFVM (WASM interpreter) |
 
