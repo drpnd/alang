@@ -4441,7 +4441,9 @@ fn dfvm_builtin_name(bid: i64) (r: i64)
     if bid >= 37 { mut r = dfvm_builtin_name_mem(bid) }
     if bid >= 50 { mut r = dfvm_builtin_name_os(bid) }
     if bid >= 80 { mut r = dfvm_builtin_name_par(bid) }
-    if bid >= 100 { mut r = dfvm_builtin_name_vec(bid) }
+    if bid >= 100 {
+        if bid < 140 { mut r = dfvm_builtin_name_vec(bid) }
+    }
 }
 
 // Start an instruction line: four spaces and the name.
@@ -5994,7 +5996,9 @@ fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
     if bid >= 37 { mut want = dfvm_builtin_arity_mem(bid) }
     if bid >= 50 { mut want = dfvm_builtin_arity_os(bid) }
     if bid >= 80 { mut want = dfvm_builtin_arity_par(bid) }
-    if bid >= 100 { mut want = dfvm_builtin_arity_vec(bid) }
+    if bid >= 100 {
+        if bid < 140 { mut want = dfvm_builtin_arity_vec(bid) }
+    }
     if nargs != want {
         mut r = compile_error("wrong number of arguments", sname)
     }
