@@ -6,6 +6,10 @@
 # forward pass with a checksum of all logits, so a single float that
 # differs in a single bit is found.
 #
+# examples/gemma_inference_vec.al, the copy of the program that computes
+# with the vector kernels, is checked in the same way against
+# gemma_reference.py --kernels.
+#
 # Needs python3 (for the mock weights and the reference); without it the
 # check is skipped and the script exits 0.
 #
@@ -38,13 +42,10 @@ if ! use_dfvm_as "$TMPDIR"; then
 fi
 
 echo "============================================"
-echo "  gemma_inference.al against its reference"
+echo "  gemma_inference.al and gemma_inference_vec.al"
+echo "  against their reference"
 echo "============================================"
 echo ""
-
-# The example makes its system calls by name, so the same file is built on
-# every system.
-src="$ROOT/examples/gemma_inference.al"
 
 weights="$TMPDIR/gemma_mock.bin"
 if ! python3 "$ROOT/examples/gemma_mock_weights.py" --output "$weights" > "$TMPDIR/weights.log" 2>&1; then
@@ -53,24 +54,31 @@ if ! python3 "$ROOT/examples/gemma_mock_weights.py" --output "$weights" > "$TMPD
     exit 1
 fi
 
-exe="$TMPDIR/gemma_inf"
-build_exe "$src" "$exe" "$TMPDIR/build.log"
-rc=$?
-if [ $rc -ne 0 ]; then
-    echo "FAIL: gemma_inference.al was not built (status $rc)"
-    tail -5 "$TMPDIR/build.log"
-    exit 1
-fi
+# build NAME [REFERENCE_OPTION]
+# Builds examples/NAME.al; the checks that follow run it and compare with
+# gemma_reference.py REFERENCE_OPTION.  The examples make their system
+# calls by name, so the same file is built on every system.
+build() {
+    exe="$TMPDIR/$1"
+    REF_OPTION="${2:-}"
+    build_exe "$ROOT/examples/$1.al" "$exe" "$TMPDIR/$1.build.log"
+    local rc=$?
+    if [ $rc -ne 0 ]; then
+        echo "FAIL: $1.al was not built (status $rc)"
+        tail -5 "$TMPDIR/$1.build.log"
+        exit 1
+    fi
+}
 
 # check NAME PROMPT [trace]
 check() {
     local name="$1" prompt="$2" trace="${3:-}"
     local want="$TMPDIR/$name.want" got="$TMPDIR/$name.got"
     if [ -n "$trace" ]; then
-        python3 "$ROOT/examples/gemma_reference.py" --trace "$weights" "$prompt" > "$want" 2> "$want.err"
+        python3 "$ROOT/examples/gemma_reference.py" $REF_OPTION --trace "$weights" "$prompt" > "$want" 2> "$want.err"
         "$exe" "$weights" "$prompt" trace > "$got" 2> "$got.err" < /dev/null
     else
-        python3 "$ROOT/examples/gemma_reference.py" "$weights" "$prompt" > "$want" 2> "$want.err"
+        python3 "$ROOT/examples/gemma_reference.py" $REF_OPTION "$weights" "$prompt" > "$want" 2> "$want.err"
         "$exe" "$weights" "$prompt" > "$got" 2> "$got.err" < /dev/null
     fi
     local rc=$?
@@ -89,9 +97,17 @@ check() {
     fi
 }
 
+build gemma_inference
 check "trace_hello" "hello" trace
 check "trace_sentence" "The quick brown fox" trace
 check "text_hello" "hello"
+
+echo ""
+echo "--- gemma_inference_vec.al (vector kernels) ---"
+build gemma_inference_vec --kernels
+check "vec_trace_hello" "hello" trace
+check "vec_trace_sentence" "The quick brown fox" trace
+check "vec_text_hello" "hello"
 
 echo ""
 echo "============================================"

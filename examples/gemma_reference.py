@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 """
-Reference for gemma_inference.al: the same arithmetic, statement by
-statement, in Python.
+Reference for gemma_inference.al and gemma_inference_vec.al: the same
+arithmetic, statement by statement, in Python.
 
 Usage:
   python3 gemma_mock_weights.py --output /tmp/gemma_mock.bin
   python3 gemma_reference.py /tmp/gemma_mock.bin [prompt_text]
   python3 gemma_reference.py --trace /tmp/gemma_mock.bin [prompt_text]
+  python3 gemma_reference.py --kernels [--trace] /tmp/gemma_mock.bin [prompt_text]
+
+With --kernels it is the reference for gemma_inference_vec.al, the copy
+of the program that computes with the vector kernels: where that program
+calls a kernel, this one calls the function of the same name in
+selfhost/tests/vec_reference.py, which defines what a kernel computes
+(4-byte floats, added in the order of the kernels).
 
 Without --trace it prints what gemma_inf prints for the same arguments.
 With --trace it prints one line for every forward pass instead of the
@@ -20,8 +27,14 @@ compiled program makes it (whole part + fraction digits / power of ten),
 a store into a vector rounds to a 4-byte float, and a weight is a bf16:
 the upper 2 bytes of a 4-byte float.
 """
+import math
+import os
 import struct
 import sys
+
+# True with --kernels; vk is then selfhost/tests/vec_reference.py.
+KERNELS = False
+vk = None
 
 
 def lit(text):
@@ -67,6 +80,9 @@ class Model:
 
 
 def inv_sqrt(s):
+    if KERNELS:
+        # 1.0 / __fsqrt(s)
+        return lit("1.0") / math.sqrt(s)
     y = lit("1.0")
     if s > lit("1.0"):
         y = s
@@ -77,6 +93,15 @@ def inv_sqrt(s):
 
 def rmsnorm(m, x, tensor, n):
     eps = lit("0.000001")
+    if KERNELS:
+        sum_sq = vk.vec_sumsq_f32(x[:n])
+        nf = float(n)
+        mean = sum_sq / nf
+        s = mean + eps
+        guess = inv_sqrt(s)
+        out = [m.weight(tensor, i) for i in range(n)]
+        out = vk.vec_mul_f32(out, x[:n])
+        return vk.vec_scale_f32(out, guess)
     sum_sq = lit("0.0")
     for i in range(n):
         val = x[i]
@@ -94,6 +119,9 @@ def rmsnorm(m, x, tensor, n):
 
 
 def matvec(m, tensor, x, rows, cols):
+    if KERNELS:
+        return [vk.vec_dot_f32([m.weight(tensor, i * cols + p) for p in range(cols)], x[:cols])
+                for i in range(rows)]
     y = [0.0] * rows
     for i in range(rows):
         total = lit("0.0")
@@ -122,6 +150,8 @@ def gelu(x):
 
 
 def argmax(arr, n):
+    if KERNELS:
+        return vk.vec_argmax_f32(arr[:n])
     best_idx = 0
     best_val = arr[0]
     for i in range(1, n):
@@ -133,6 +163,9 @@ def argmax(arr, n):
 
 
 def vec_add(y, x, n):
+    if KERNELS:
+        y[:n] = vk.vec_add_f32(y[:n], x[:n])
+        return
     for i in range(n):
         y[i] = f32(y[i] + x[i])
 
@@ -154,6 +187,24 @@ def logit_softcap(logits, n, cap):
 
 
 def softmax(arr, n):
+    if KERNELS:
+        max_val = vk.vec_max_f32(arr[:n])
+        for i in range(n):
+            val = arr[i]
+            diff = val - max_val
+            if diff < 0.0 - lit("10.0"):
+                ex = lit("0.0")
+            else:
+                d2 = diff * diff
+                d3 = d2 * diff
+                d4 = d3 * diff
+                ex = (lit("1.0") + diff + d2 / lit("2.0") + d3 / lit("6.0")
+                      + d4 / lit("24.0"))
+            arr[i] = f32(ex)
+        total = vk.vec_sum_f32(arr[:n])
+        if total > lit("0.0"):
+            arr[:n] = vk.vec_scale_f32(arr[:n], lit("1.0") / total)
+        return
     max_val = arr[0]
     for i in range(1, n):
         val = arr[i]
@@ -208,6 +259,18 @@ def attention_compute(m, q, k_cache, v_cache, pos):
         kv_h = h * m.n_kv_heads // m.n_heads
         q_off = h * head_dim
         scores = [0.0] * (pos + 1)
+        if KERNELS:
+            for p in range(pos + 1):
+                k_off = (p * m.n_kv_heads + kv_h) * head_dim
+                dot = vk.vec_dot_f32(q[q_off:q_off + head_dim], k_cache[k_off:k_off + head_dim])
+                scores[p] = f32(dot * scale)
+            softmax(scores, pos + 1)
+            out = vk.vec_fill_f32(head_dim, lit("0.0"))
+            for p in range(pos + 1):
+                v_off = (p * m.n_kv_heads + kv_h) * head_dim
+                out = vk.vec_axpy_f32(out, scores[p], v_cache[v_off:v_off + head_dim])
+            attn_out[h * head_dim:(h + 1) * head_dim] = out
+            continue
         for p in range(pos + 1):
             k_off = (p * m.n_kv_heads + kv_h) * head_dim
             dot = lit("0.0")
@@ -232,6 +295,13 @@ def attention_compute(m, q, k_cache, v_cache, pos):
 def mlp_compute(m, x, base, normed):
     gate_buf = matvec(m, base + 6, normed, m.inter, m.hidden)
     up_buf = matvec(m, base + 7, normed, m.inter, m.hidden)
+    if KERNELS:
+        for i in range(m.inter):
+            gate_buf[i] = f32(gelu(gate_buf[i]))
+        gate_buf = vk.vec_mul_f32(gate_buf, up_buf)
+        down_out = matvec(m, base + 8, gate_buf, m.hidden, m.inter)
+        vec_add(x, down_out, m.hidden)
+        return
     for i in range(m.inter):
         gv = gate_buf[i]
         uv = up_buf[i]
@@ -286,14 +356,27 @@ class Run:
 
 
 def main():
+    global KERNELS, vk
     args = sys.argv[1:]
     trace = False
-    if args and args[0] == "--trace":
-        trace = True
+    while args and args[0] in ("--trace", "--kernels"):
+        if args[0] == "--trace":
+            trace = True
+        else:
+            KERNELS = True
         args = args[1:]
-    print("Gemma-4-E4B Inference Engine (alang)")
+    name = "gemma_inf"
+    if KERNELS:
+        here = os.path.dirname(os.path.abspath(__file__))
+        sys.path.insert(0, os.path.join(here, "..", "selfhost", "tests"))
+        import vec_reference
+        vk = vec_reference
+        name = "gemma_vec"
+        print("Gemma-4-E4B Inference Engine (alang, vector kernels)")
+    else:
+        print("Gemma-4-E4B Inference Engine (alang)")
     if len(args) < 1:
-        print("Usage: gemma_inf <weights.bin> [prompt] [trace]")
+        print("Usage: %s <weights.bin> [prompt] [trace]" % name)
         print("Mock: python3 gemma_mock_weights.py --output /tmp/gemma_mock.bin")
         return 1
     print("Loading model...")
