@@ -1751,6 +1751,74 @@ for opt in --target=linux --target=macos --target=freebsd --x86-64 --aarch64; do
 done
 
 echo ""
+echo "--- Vector kernels (builtins from 100 on) ---"
+# A kernel works on floats of 4 bytes in memory: an address and a count
+# of elements.  dfvm-as writes each kernel once at the end of the code,
+# with NEON instructions for aarch64 and with SSE2 and AVX2 instructions
+# for x86-64.  run_vec_tests.sh compares every bit of every result with a
+# reference; these tests check that the compiler knows the names, the
+# argument counts and which results and arguments are floats.
+
+# The square root of a float.  A whole number is converted first, and a
+# local without a type that starts as a square root is a float.
+compile_and_run "vec_fsqrt" \
+    'fn main() (r: i32) { let x: f64 = 2.0 println(__f2i(__fsqrt(x) * 1000000.0)) println(__f2i(__fsqrt(2) * 1000000.0)) let s = __fsqrt(16.0) println(__f2i(s * 2.5)) let k: i64 = 81 println(__f2i(__fsqrt(k))) mut r = 0 }' \
+    "14142131414213109"
+
+# 1*1 + ... + 40*40 = 22140 and 1 + ... + 40 = 820.  The sums are floats
+# for the operators around them; no elements give 0.
+compile_and_run "vec_sums" \
+    'fn main() (r: i32) { let a = __malloc(1024) let i: i64 = 0 while i < 40 { __mem_store_f32(a + i * 4, i + 1) mut i = i + 1 } let d = __vec_dot_f32(a, a, 40) println(__f2i(d)) println(__f2i(__vec_sumsq_f32(a, 40) / 2)) let s: f64 = __vec_sum_f32(a, 40) println(__f2i(s + 0.5)) println(__f2i(__vec_sum_f32(a + 4, 3) * 1.5)) println(__f2i(__vec_sum_f32(a, 0))) mut r = 0 }' \
+    "2214011070820130"
+
+# The largest element and the place of the first one that is the largest:
+# 49 at 27 among all 50, 48 at 4 among the first 10.  No elements give
+# minus infinity and the place -1.
+compile_and_run "vec_max" \
+    'fn main() (r: i32) { let a = __malloc(1024) let i: i64 = 0 while i < 50 { __mem_store_f32(a + i * 4, (i * 37) % 50) mut i = i + 1 } println(__f2i(__vec_max_f32(a, 50))) println(__vec_argmax_f32(a, 50)) let m = __vec_max_f32(a, 10) println(__f2i(m + 0.5)) println(__vec_argmax_f32(a, 10)) println(__vec_argmax_f32(a, 0)) if __vec_max_f32(a, 0) < 0.0 - 1000000.0 { println(1) } else { println(0) } mut r = 0 }' \
+    "4927484-11"
+
+# Element by element.  The number to scale by, to add a multiple of and
+# to fill with is a float: a whole number is converted (3 and 9 here).
+# The destination may be a source.  The result of such a kernel is 0.
+compile_and_run "vec_elementwise" \
+    'fn main() (r: i32) { let a = __malloc(1024) let b = __malloc(1024) let c = __malloc(1024) let i: i64 = 0 while i < 20 { __mem_store_f32(a + i * 4, i) __mem_store_f32(b + i * 4, 100 - i) mut i = i + 1 } __vec_add_f32(c, a, b, 20) println(__f2i(__vec_sum_f32(c, 20))) __vec_sub_f32(c, b, a, 20) println(__f2i(__mem_load_f32(c + 76))) __vec_mul_f32(c, a, b, 20) println(__f2i(__mem_load_f32(c + 76))) __vec_scale_f32(c, a, 3, 20) println(__f2i(__mem_load_f32(c + 76))) let h: f64 = 0.5 __vec_axpy_f32(c, h, b, 20) println(__f2i(__mem_load_f32(c + 76) * 2.0)) __vec_fill_f32(c, 9, 20) __vec_sqrt_f32(c, c, 19) println(__f2i(__vec_sum_f32(c, 20))) println(__vec_fill_f32(c, 1.5, 0)) mut r = 0 }' \
+    "200062153957195660"
+
+# bf16 weights: 0x4020 is 2.5, 0xC100 is -8.0 and 0x3F80 is 1.0, so the
+# product with (2, 0.5, 7) is 8, and as floats of 4 bytes the first is
+# 0x40200000.
+compile_and_run "vec_bf16" \
+    'fn main() (r: i32) { let w = __malloc(64) let x = __malloc(64) let d = __malloc(64) __mem_store(w, 16416 | (49408 << 16) | (16256 << 32)) __mem_store_f32(x, 2) __mem_store_f32(x + 4, 0.5) __mem_store_f32(x + 8, 7) println(__f2i(__vec_dot_bf16_f32(w, x, 3))) __vec_bf16_to_f32(d, w, 3) println(__mem_load(d) & 4294967295) println(__f2i(__mem_load_f32(d + 4))) println(__f2i(__mem_load_f32(d + 8))) mut r = 0 }' \
+    "81075838976-81"
+
+# A program with globals, strings and kernels: on x86-64 the word that
+# remembers which instructions the processor has lies behind the strings
+# of the program, and neither disturbs the other.
+compile_and_run "vec_with_globals_and_strings" \
+    'let G1: i64 = 0
+let G2: i64 = 0
+fn main() (r: i32) { mut G1 = 11 mut G2 = 22 let a = __malloc(4096) __vec_fill_f32(a, 2, 1000) __print_str_ln("before") println(__f2i(__vec_sum_f32(a, 1000))) __print_str_ln(__str_cat("in ", "between")) println(__f2i(__vec_dot_f32(a, a, 999))) println(G1 + G2) __print_str_ln("after") mut r = 0 }' \
+    "before2000inbetween399633after"
+
+compile_fails "error_vec_dot_two_arguments" \
+    'fn main() (r: i64) { let a = __malloc(64) let d = __vec_dot_f32(a, a) mut r = 0 }' \
+    "wrong number of arguments: __vec_dot_f32"
+
+compile_fails "error_fsqrt_two_arguments" \
+    'fn main() (r: i64) { let d = __fsqrt(2.0, 3.0) mut r = 0 }' \
+    "wrong number of arguments: __fsqrt"
+
+compile_fails "error_vec_add_three_arguments" \
+    'fn main() (r: i64) { let a = __malloc(64) __vec_add_f32(a, a, 4) mut r = 0 }' \
+    "wrong number of arguments: __vec_add_f32"
+
+# A name that only starts like a kernel is still unknown.
+compile_fails "error_unknown_vec_builtin" \
+    'fn main() (r: i64) { let a = __malloc(64) let d = __vec_dot_f64(a, a, 4) mut r = 0 }' \
+    "unknown builtin function: __vec_dot_f64"
+
+echo ""
 echo "--- String Operations ---"
 
 compile_and_run "str_cat_basic" \

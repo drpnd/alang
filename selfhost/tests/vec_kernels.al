@@ -1,0 +1,231 @@
+// Runs the vector kernels on the cases of selfhost/tests/vec_check.py and
+// writes what they return to a file, which vec_check.py compares bit for
+// bit with selfhost/tests/vec_reference.py.
+//
+//   vec_kernels DATA CASES OUT
+//
+// DATA   n floats of 4 bytes (a), n floats of 4 bytes (b), n bf16 values
+//        of 2 bytes (w)
+// CASES  four words of 8 bytes: n, the number of cases, the size of OUT,
+//        0; then five words for every case: the kernel (1 to 14), the
+//        first element, the number of elements, the bits of a double for
+//        the kernels that take one float, and 1 when the destination is
+//        also the first source
+// OUT    for a kernel with a result its 8 bytes; for the others the
+//        destination with 8 guard words of 4 bytes on each side
+//
+// The exit status is 0 when everything ran, and 2 to 5 otherwise.
+
+// The bits of a whole number taken as a float: a call does not convert
+// its arguments.
+fn bits_to_float(x: f64) (r: f64)
+{
+    mut r = x
+}
+
+// Read size bytes of the file at path into buf.  Returns the number of
+// bytes read, or -1 when the file cannot be opened.
+fn read_file(path: i64, buf: i64, size: i64) (r: i64)
+{
+    let fd: i64 = 0
+    let got: i64 = 0
+    let n: i64 = 0
+    mut r = 0 - 1
+    mut fd = __os_open(path, 0)
+    if fd >= 0 {
+        mut got = 0
+        mut n = 1
+        while n > 0 {
+            mut n = __os_read(fd, buf + got, size - got)
+            if n > 0 {
+                mut got = got + n
+            }
+            if got >= size {
+                mut n = 0
+            }
+        }
+        mut n = __os_close(fd)
+        mut r = got
+    }
+}
+
+fn write_file(path: i64, buf: i64, size: i64) (r: i64)
+{
+    let fd: i64 = 0
+    let put: i64 = 0
+    let n: i64 = 0
+    mut r = 0 - 1
+    mut fd = __os_create(path, 420)
+    if fd >= 0 {
+        mut put = 0
+        mut n = 1
+        while n > 0 {
+            mut n = __os_write(fd, buf + put, size - put)
+            if n > 0 {
+                mut put = put + n
+            }
+            if put >= size {
+                mut n = 0
+            }
+        }
+        mut n = __os_close(fd)
+        mut r = put
+    }
+}
+
+fn copy_bytes(dst: i64, src: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = 0
+    while i + 8 <= n {
+        __mem_store(dst + i, __mem_load(src + i))
+        mut i = i + 8
+    }
+    while i < n {
+        __byte_store(dst, i, __byte_load(src, i))
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// One case of a kernel that writes to a destination.  The destination is
+// at buf + 32, behind 8 guard words; nn elements and 8 more guard words
+// follow.  Returns what the kernel returned.
+fn run_dst(kind: i64, buf: i64, a: i64, b: i64, w: i64, n: i64, sbits: i64, same: i64) (r: i64)
+{
+    let nn: i64 = 0
+    let i: i64 = 0
+    let dst: i64 = 0
+    let src: i64 = 0
+    let s: f64 = 0.0
+    mut nn = n
+    if nn < 0 {
+        mut nn = 0
+    }
+    // guard words 0x7FC0DEAD, two at a time, over the whole buffer
+    mut i = 0
+    while i < (nn + 18) * 4 {
+        __mem_store(buf + i, 0x7FC0DEAD7FC0DEAD)
+        mut i = i + 8
+    }
+    mut dst = buf + 32
+    mut src = a
+    if same == 1 {
+        mut r = copy_bytes(dst, a, nn * 4)
+        mut src = dst
+    }
+    mut s = bits_to_float(sbits)
+    mut r = 99
+    if kind == 7 { mut r = __vec_add_f32(dst, src, b, n) }
+    if kind == 8 { mut r = __vec_sub_f32(dst, src, b, n) }
+    if kind == 9 { mut r = __vec_mul_f32(dst, src, b, n) }
+    if kind == 10 { mut r = __vec_scale_f32(dst, src, s, n) }
+    if kind == 11 {
+        mut r = copy_bytes(dst, a, nn * 4)
+        mut r = __vec_axpy_f32(dst, s, b, n)
+    }
+    if kind == 12 { mut r = __vec_sqrt_f32(dst, src, n) }
+    if kind == 13 { mut r = __vec_bf16_to_f32(dst, w, n) }
+    if kind == 14 { mut r = __vec_fill_f32(dst, s, n) }
+}
+
+fn main(argc: i64, argv: i64) (r: i64)
+{
+    let head: i64 = 0
+    let n_all: i64 = 0
+    let count: i64 = 0
+    let out_size: i64 = 0
+    let raw: i64 = 0
+    let av: i64 = 0
+    let bv: i64 = 0
+    let wv: i64 = 0
+    let cases: i64 = 0
+    let out: i64 = 0
+    let pos: i64 = 0
+    let buf: i64 = 0
+    let c: i64 = 0
+    let rec: i64 = 0
+    let kind: i64 = 0
+    let off: i64 = 0
+    let n: i64 = 0
+    let nn: i64 = 0
+    let d: f64 = 0.0
+    let k: i64 = 0
+    let bad: i64 = 0
+    mut bad = 0
+    if argc < 4 {
+        mut bad = 2
+    }
+    if bad == 0 {
+        mut head = __os_alloc(64)
+        if read_file(__mem_load(argv + 16), head, 32) != 32 {
+            mut bad = 3
+        }
+    }
+    if bad == 0 {
+        mut n_all = __mem_load(head)
+        mut count = __mem_load(head + 8)
+        mut out_size = __mem_load(head + 16)
+        // one byte in front of the data, so that every address is odd
+        mut raw = __os_alloc(n_all * 10 + 64)
+        if read_file(__mem_load(argv + 8), raw + 1, n_all * 10) != n_all * 10 {
+            mut bad = 3
+        }
+        mut av = raw + 1
+        mut bv = av + n_all * 4
+        mut wv = bv + n_all * 4
+        mut cases = __os_alloc(32 + count * 40 + 64)
+        if read_file(__mem_load(argv + 16), cases, 32 + count * 40) != 32 + count * 40 {
+            mut bad = 3
+        }
+        mut out = __os_alloc(out_size + 64)
+        mut buf = __os_alloc((n_all + 32) * 4 + 64)
+    }
+    mut pos = 0
+    mut c = 0
+    while c < count {
+        if bad == 0 {
+            mut rec = cases + 32 + c * 40
+            mut kind = __mem_load(rec)
+            mut off = __mem_load(rec + 8)
+            mut n = __mem_load(rec + 16)
+            mut nn = n
+            if nn < 0 {
+                mut nn = 0
+            }
+            if kind <= 6 {
+                if kind == 1 { mut d = __vec_dot_f32(av + off * 4, bv + off * 4, n) }
+                if kind == 2 { mut d = __vec_sumsq_f32(av + off * 4, n) }
+                if kind == 3 { mut d = __vec_dot_bf16_f32(wv + off * 2, bv + off * 4, n) }
+                if kind == 4 { mut d = __vec_sum_f32(av + off * 4, n) }
+                if kind == 5 { mut d = __vec_max_f32(av + off * 4, n) }
+                if kind == 6 {
+                    mut k = __vec_argmax_f32(av + off * 4, n)
+                    __mem_store(out + pos, k)
+                } else {
+                    __mem_store(out + pos, d)
+                }
+                mut pos = pos + 8
+            } else {
+                mut k = run_dst(kind, buf, av + off * 4, bv + off * 4, wv + off * 2, n, __mem_load(rec + 24), __mem_load(rec + 32))
+                if k != 0 {
+                    mut bad = 4
+                }
+                mut k = copy_bytes(out + pos, buf, (nn + 16) * 4)
+                mut pos = pos + (nn + 16) * 4
+            }
+        }
+        mut c = c + 1
+    }
+    if bad == 0 {
+        if pos != out_size {
+            mut bad = 5
+        }
+    }
+    if bad == 0 {
+        if write_file(__mem_load(argv + 24), out, out_size) != out_size {
+            mut bad = 3
+        }
+    }
+    mut r = bad
+}
