@@ -1801,6 +1801,14 @@ let G2: i64 = 0
 fn main() (r: i32) { mut G1 = 11 mut G2 = 22 let a = __malloc(4096) __vec_fill_f32(a, 2, 1000) __print_str_ln("before") println(__f2i(__vec_sum_f32(a, 1000))) __print_str_ln(__str_cat("in ", "between")) println(__f2i(__vec_dot_f32(a, a, 999))) println(G1 + G2) __print_str_ln("after") mut r = 0 }' \
     "before2000inbetween399633after"
 
+# Kernels in a coroutine: its slots and the values on its stack move to
+# its frame at every yield, and the kernels of two coroutines that take
+# turns do not disturb each other.  1 + ... + n is n (n + 1) / 2.
+compile_and_run "vec_in_coroutines" \
+    'coro sums(a: i64, step: i64) (r: i64) { let n: i64 = step while n <= 100 { yield __f2i(__vec_sum_f32(a, n)) + __f2i(__vec_dot_f32(a, a, 1)) - 1 mut n = n + step } }
+fn main() (r: i32) { let a = __malloc(1024) let i: i64 = 0 while i < 100 { __mem_store_f32(a + i * 4, i + 1) mut i = i + 1 } let c1 = __coro_create(sums, a, 40) let c2 = __coro_create(sums, a, 33) println(__coro_resume(c1)) println(__coro_resume(c2)) println(__coro_resume(c1)) println(__coro_resume(c2)) println(__coro_resume(c2)) mut r = 0 }' \
+    "820561324022114950"
+
 compile_fails "error_vec_dot_two_arguments" \
     'fn main() (r: i64) { let a = __malloc(64) let d = __vec_dot_f32(a, a) mut r = 0 }' \
     "wrong number of arguments: __vec_dot_f32"
