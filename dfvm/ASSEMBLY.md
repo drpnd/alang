@@ -300,6 +300,11 @@ return). A builtin may also be given by its number.
 | | | | | 34 | `yield_to` |
 | | | | | 35 | `coro_port` |
 | | | | | 36 | `alloca` |
+| 37 | `release` | 42 | `region_destroy` | 46 | `slab_destroy` |
+| 38 | `prefetch` | 43 | `slab_create` | 47 | `mem_load_f32` |
+| 39 | `region_create` | 44 | `slab_alloc` | 48 | `mem_store_f32` |
+| 40 | `region_alloc` | 45 | `slab_free` | 49 | `mem_load_bf16` |
+| 41 | `region_reset` | | | | |
 
 A float is the 64 bits of a double in a stack slot, like any other
 value. `fadd`, `fsub`, `fmul` and `fdiv` take two floats and give one;
@@ -350,6 +355,40 @@ divides. The memory is not set to zero and is gone when the function
 returns. Values that lie on the stack when `alloca` runs end up above
 the new memory and are lost for the instructions after it, so a program
 calls it with nothing else on the stack: `mut p = __alloca(n)` in alang.
+
+The builtins from 37 on work in machine code only as well; in alang
+each is its name with `__` in front. `release` takes an address from
+`alloc` and the number of bytes asked for there and gives the memory
+back to the kernel (`munmap`); its result is that of the system call, 0
+or a negative number. `prefetch` takes an address and asks the processor
+to fetch the memory there before the program uses it (`prfm pldl1keep`,
+`prefetcht0`); nothing else changes and the result is 0.
+
+`mem_load_f32` takes an address and gives the float of 4 bytes there,
+widened to the 64 bits every float has on the stack. `mem_load_bf16`
+does the same for a float of 2 bytes, which is the upper half of a
+4-byte float. `mem_store_f32` takes an address and a float, rounds the
+float to 4 bytes and stores them; its result is 0. The value must be a
+float: a whole number is not converted. These three are instructions of
+the processor.
+
+The region and slab builtins are two allocators on top of `alloc`,
+written in alang (see "The runtime written in alang"), with the layout
+and the results of the C runtime of the bootstrap compiler. A region
+hands out memory piece by piece and takes it back all at once:
+`region_create` takes a number of bytes and gives a region with that
+much room; `region_alloc` takes a region and a number of bytes and gives
+the address of a piece of that size, rounded up to a multiple of 8, or 0
+when the region has less than that left; `region_reset` makes the region
+hand out its memory from the start again; `region_destroy` gives the
+memory back to the kernel. A slab is a pool of objects of one size:
+`slab_create` takes the size of an object, the number of objects and an
+alignment (a power of two; the size is rounded up to a multiple of it,
+and to 8 at least); `slab_alloc` takes a slab and gives a free object,
+or 0 when all are taken; `slab_free` takes a slab and an object and puts
+the object back, to be the next one handed out; `slab_destroy` gives the
+memory back. Every one of them gives 0 where it has nothing else to
+return, and a create gives 0 when the kernel has no memory.
 
 ## Errors
 
@@ -461,8 +500,8 @@ of running into the next function.
 Not every builtin is machine code written by hand in the assembler. The
 printing builtins, the float operations, `str_eq` and `alloc` are.
 `make_f64`, `fprint`, the other string builtins, the channels, the
-coroutines and the scheduler are functions written in alang, in
-`selfhost/dfvm_rt.al`:
+region and slab allocators, the coroutines and the scheduler are
+functions written in alang, in `selfhost/dfvm_rt.al`:
 
 | Builtin | Function | Result |
 |---|---|---|
@@ -486,19 +525,35 @@ coroutines and the scheduler are functions written in alang, in
 | `chan_recv_b` | `@rt.chan_recv_b` | As `chan_recv`; in a coroutine an empty channel makes the coroutine yield 0 and try again when it is resumed. |
 | `yield_to` | `@rt.yield_to` | Notes the port in the running coroutine and yields the value; outside of a coroutine nothing happens. |
 | `coro_port` | `@rt.coro_port` | The port of the coroutine's last `yield_to`. |
+| `region_create` | `@rt.region_create` | A new region with room for the given number of bytes, or 0. |
+| `region_alloc` | `@rt.region_alloc` | A piece of the region, its size rounded up to a multiple of 8; 0 when the region has less left. |
+| `region_reset` | `@rt.region_reset` | The region hands out its memory from the start again. |
+| `region_destroy` | `@rt.region_destroy` | Gives the memory of the region back to the kernel (`release`). |
+| `slab_create` | `@rt.slab_create` | A new slab of objects: size, count and alignment; or 0. |
+| `slab_alloc` | `@rt.slab_alloc` | A free object of the slab; 0 when all are taken. |
+| `slab_free` | `@rt.slab_free` | Puts an object back into its slab. |
+| `slab_destroy` | `@rt.slab_destroy` | Gives the memory of the slab back to the kernel (`release`). |
 
 A channel is a ring of 8-byte values in memory from `alloc`: the
 capacity, the place of the next value to write, the place of the next
 value to read, the number of values waiting, and from offset 32 one slot
 for every value.
 
+A region is memory from `alloc` that starts with 24 bytes: the address
+of the first piece, the address of the next piece to hand out, and the
+end. A slab starts with 32 bytes: the bytes of one object, the number of
+objects, the number of the first free object (-1 when none is free) and
+the address of object 0; a free object holds the number of the next free
+one in its first 8 bytes.
+
 The assembler carries the DFVM assembly of that file as text (`rt_text` in
 `dfvm_as.al`). When a program calls one of these builtins in machine
 code, the assembler adds the text behind the program and assembles it
 with it, and the `call_builtin` becomes an ordinary call of the function.
-A program that calls none of them gets none of it, and the functions of
-coroutines and the scheduler are added only to a program that uses one
-of those builtins. The functions are not
+A program that calls none of them gets none of it. The text has three
+parts, and a program gets only the parts it uses: the functions of
+coroutines and the scheduler, the region and slab allocators, and the
+rest (which a program with coroutines gets too). The functions are not
 symbols of the object file: every object file that needs them has its
 own copy. New strings get their memory from `alloc` and are never given
 back.
@@ -662,13 +717,15 @@ compiles `program.al` with a compiler that exists only in memory.
 The assembly text and the bytecode of `--dfvm` cover the same part of the
 language:
 integers, strings, globals, `let` and `mut`, arithmetic, comparisons and
-bit operations, `if`, `while`, `for`, `break` and `continue`, function
+bit operations, `if`, `while`, `for`, `loop`, `break` and `continue`, function
 calls, closures called with `__call_fn`, coroutines with `yield` and
 `await`, the scheduler, channels, the string builtins, and the memory and
 system builtins (`__mem_load`, `__mem_store`, `__byte_load`,
 `__byte_store`, `__syscall`, `__malloc` as the builtin `alloc`,
 `__alloca` as `alloca`, `__print_str` and `__print_str_ln` as `print_str`
-and `println_str`), the socket builtins, array elements, struct fields,
+and `println_str`, and the builtins from 37 on: `__release`,
+`__prefetch`, the region and slab allocators, `__mem_load_f32`,
+`__mem_store_f32` and `__mem_load_bf16`), the socket builtins, array elements, struct fields,
 enums and `match`, `route` declarations, graphs and floats. That is
 more than the compiler's own source and the assembler's source use. The
 compiler writes no DFVM file after any error.

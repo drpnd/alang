@@ -6,10 +6,11 @@
 # text into selfhost/dfvm_as.al as the function rt_text, between the two
 # marker lines there, one string per function.  Comments, blank lines
 # and indentation are left out, and every name rt_NAME becomes rt.NAME, a
-# name that no alang program can define.  The functions of coroutines and
-# the scheduler (rt_coro_*, rt_sched_*, rt_yield_to, rt_chan_send_b,
-# rt_chan_recv_b)
-# are marked, so that only programs that use coroutines get them.
+# name that no alang program can define.  The functions are marked with
+# the part of the runtime they belong to, so that a program gets only the
+# parts it uses: the coroutines and the scheduler (rt_coro_*, rt_sched_*,
+# rt_yield_to, rt_chan_send_b, rt_chan_recv_b), the region and slab
+# allocators (rt_region_*, rt_slab_*), and the rest.
 #
 # Usage:
 #   selfhost/dfvm_rt_embed.sh           rewrite rt_text in dfvm_as.al
@@ -79,11 +80,15 @@ fi
     awk '
         function out() {
             # The functions of coroutines are added only to a program that
-            # uses coroutines (g_rtl_need 2 in dfvm_as.al).
+            # uses coroutines (g_rtl_need 2 in dfvm_as.al), the allocators
+            # only to one that uses them (g_rtl_mem), and the rest to a
+            # program that calls one of the rest or uses coroutines.
             if (text ~ /^\.func @rt\.(coro_|sched_|yield_to|chan_send_b|chan_recv_b)/)
                 print "    if g_rtl_need >= 2 { mut r = rt(\"" text "\") }"
+            else if (text ~ /^\.func @rt\.(region_|slab_)/)
+                print "    if g_rtl_mem >= 1 { mut r = rt(\"" text "\") }"
             else
-                print "    mut r = rt(\"" text "\")"
+                print "    if g_rtl_need >= 1 { mut r = rt(\"" text "\") }"
             text = ""
         }
         { text = (text == "" ? $0 : text "|" $0) }

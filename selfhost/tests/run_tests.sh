@@ -828,11 +828,12 @@ fn pick(c: i64) (r: i64) { mut r = 0 match c { Red => { mut r = 1 }, Green => mu
 fn main() (r: i32) { mut r = pick(Red) }' \
     "a match arm takes one expression"
 
-# __mem_load_bf16, __mem_load_f32 and __mem_store_f32 exist in the bootstrap
-# compiler only.  They used to be compiled as __mem_load and __mem_store.
+# A name that starts like __mem_load or __mem_store used to be compiled as
+# that builtin (__mem_load_bf16, __mem_load_f32 and __mem_store_f32 were,
+# before they became builtins of their own: see float_memory_f32).
 compile_fails "error_unknown_mem_builtin" \
-    'fn main() (r: i32) { let p = __malloc(64) __mem_store_f32(p, 1.5) println(__mem_load_bf16(p)) mut r = 0 }' \
-    "unknown builtin function: __mem_store_f32"
+    'fn main() (r: i32) { let p = __malloc(64) __mem_store_f16(p, 1.5) println(__mem_load_f16(p)) mut r = 0 }' \
+    "unknown builtin function: __mem_store_f16"
 
 # A main without a result used to exit with whatever was left in X0 (255
 # here), which the example runner can take for a crash.  It exits 0.
@@ -1092,8 +1093,8 @@ compile_fails "error_closure_typed_parameter" \
 # A name that starts like a builtin but is not one this compiler has used
 # to compile into nothing, and the program crashed when it ran.
 compile_fails "error_unknown_builtin" \
-    'fn main() (r: i64) { let a = __region_alloc(16) __byte_store(a, 0, 7) mut r = 0 }' \
-    "unknown builtin function: __region_alloc"
+    'fn main() (r: i64) { let a = __arena_alloc(16) __byte_store(a, 0, 7) mut r = 0 }' \
+    "unknown builtin function: __arena_alloc"
 
 compile_fails "error_missing_import" \
     'import "no_such_file.al"
@@ -1112,6 +1113,66 @@ compile_warns "warn_none_when_return_is_last" \
 fn main() (r: i64) { println(f(1)) mut r = 0 }' \
     "unreachable code after return" no
 
+echo "--- Allocators, prefetch and floats in memory (builtins from 37 on) ---"
+# The region and slab allocators, __prefetch and the float loads and
+# stores of 4 and 2 bytes were builtins of the C bootstrap only
+# (examples/test_memory.al, test_prefetch.al and gemma_inference.al did
+# not compile).  The allocators are written in alang (dfvm_rt.al).
+
+# A region hands out pieces that are multiples of 8, one after the other,
+# and 0 when it is full; after a reset it starts again.
+compile_and_run "region_allocator" \
+    'fn main() (r: i32) { let reg = __region_create(64) let a = __region_alloc(reg, 1) let b = __region_alloc(reg, 9) let c = __region_alloc(reg, 40) println(a - reg) println(b - a) println(c - b) println(__region_alloc(reg, 1)) println(__region_alloc(reg, 0 - 8)) println(__region_reset(reg)) let e = __region_alloc(reg, 64) println(e - a) __mem_store(e + 56, 77) println(__mem_load(e + 56)) println(__region_alloc(reg, 1)) println(__region_destroy(reg)) println(__region_alloc(0, 8)) mut r = 0 }' \
+    "24816000077000"
+
+# A slab hands out its objects in order (20 bytes with alignment 16 are 32
+# bytes each), 0 when all are taken, and a freed object first.
+compile_and_run "slab_allocator" \
+    'fn main() (r: i32) { let pool = __slab_create(20, 3, 16) let o1 = __slab_alloc(pool) let o2 = __slab_alloc(pool) let o3 = __slab_alloc(pool) println(o1 - pool) println(o2 - o1) println(o3 - o2) println(__slab_alloc(pool)) println(__slab_free(pool, o2)) println(__slab_free(pool, o1)) println(__slab_alloc(pool) - o1) println(__slab_alloc(pool) - o2) println(__slab_alloc(pool)) println(__slab_destroy(pool)) let small = __slab_create(1, 2, 1) let s1 = __slab_alloc(small) let s2 = __slab_alloc(small) println(s2 - s1) mut r = 0 }' \
+    "32323200000008"
+
+# A program that uses an allocator and strings gets both parts of the
+# runtime written in alang.
+compile_and_run "region_with_strings" \
+    'fn main() (r: i32) { let reg = __region_create(4096) let p = __region_alloc(reg, 16) __byte_store(p, 0, 104) __byte_store(p, 1, 105) __byte_store(p, 2, 0) __print_str_ln(__str_cat(p, __str_fmt_int(__str_len(p)))) mut r = 0 }' \
+    "hi2"
+
+# __release gives memory from __malloc back to the kernel: 0, and a
+# negative number for an address that the kernel refuses.  __prefetch
+# changes nothing and gives 0.
+compile_and_run "release_and_prefetch" \
+    'fn main() (r: i32) { let m = __malloc(8192) __mem_store(m + 8184, 7) println(__prefetch(m + 8184)) println(__mem_load(m + 8184)) println(__release(m, 8192)) if __release(1, 4096) < 0 { println(1) } else { println(0) } mut r = 0 }' \
+    "0701"
+
+# Floats of 4 bytes: 0x40200000 is 2.5; 1.5 is stored as 0x3FC00000 and
+# -0.375 as 0xBEC00000 without touching the 4 bytes behind; 0.1 is rounded
+# to 0x3DCCCCCD.
+compile_and_run "float_memory_f32" \
+    'fn main() (r: i32) { let p = __malloc(64) __mem_store(p, 1075838976) let x: f64 = __mem_load_f32(p) println(__f2i(x * 4.0)) __mem_store_f32(p + 8, 1.5) println(__mem_load(p + 8)) __mem_store(p + 16, 0 - 1) let m: f64 = 0.0 - 0.375 println(__mem_store_f32(p + 16, m)) println(__mem_load(p + 16) & 4294967295) println(__mem_load(p + 16) >> 32) __mem_store_f32(p + 32, 0.1) println(__mem_load(p + 32)) mut r = 0 }' \
+    "10106954752003200253952-11036831949"
+
+# A bf16 is the upper half of a 4-byte float: 0x4020 is 2.5 and 0xC100 is
+# -8.0.  The loads are floats for the operators around them.
+compile_and_run "float_memory_bf16" \
+    'fn main() (r: i32) { let p = __malloc(16) __mem_store(p, 16416 | (49408 << 16)) let h: f64 = __mem_load_bf16(p) println(__f2i(h * 2.0)) println(__f2i(__mem_load_bf16(p + 2))) __mem_store(p + 8, 1075838976) println(__f2i(__mem_load_f32(p + 8) + __mem_load_bf16(p))) mut r = 0 }' \
+    "5-85"
+
+# The argument counts are checked by the compiler (examples/demo_stdlib.al
+# called __region_alloc with a size alone).
+compile_fails "error_region_alloc_one_argument" \
+    'fn main() (r: i64) { let p = __region_alloc(24) mut r = 0 }' \
+    "wrong number of arguments: __region_alloc"
+
+compile_fails "error_mem_store_f32_one_argument" \
+    'fn main() (r: i64) { let p = __malloc(8) __mem_store_f32(p) mut r = 0 }' \
+    "wrong number of arguments: __mem_store_f32"
+
+# A name that only starts like a builtin is still unknown.
+compile_fails "error_unknown_region_builtin" \
+    'fn main() (r: i64) { let p = __region_allocate(0, 24) mut r = 0 }' \
+    "unknown builtin function: __region_allocate"
+
+echo ""
 echo "--- String Operations ---"
 
 compile_and_run "str_cat_basic" \

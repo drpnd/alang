@@ -2,7 +2,7 @@
 //
 // The builtins of the DFVM that are written in alang instead of machine
 // code: float literals and printing, the string builtins, the channels,
-// the coroutines and the scheduler.  The DFVM assembler
+// the region and slab allocators, the coroutines and the scheduler.  The DFVM assembler
 // (dfvm_as.al) carries the DFVM assembly of this file and adds it to a
 // program that calls one of them, in an object file or run from memory.
 // The bytecode interpreters have these builtins themselves and do not use
@@ -198,6 +198,163 @@ fn rt_chan_recv(c: i64) (r: i64)
         __mem_store(c + 24, __mem_load(c + 24) - 1)
     }
     mut r = v
+}
+
+// Regions.  A region is memory from the kernel that is handed out piece
+// by piece and given back all at once: no piece is freed by itself.  Its
+// first 24 bytes describe it:
+//
+//   +0   the address of the first piece
+//   +8   the address of the next piece to hand out
+//   +16  the end of the memory
+//
+// The layout and the results are those of the C runtime of the bootstrap
+// compiler (bootstrap/runtime.c).  alloc gives 0 or an error number when
+// the kernel has no memory; an address is never below 4096.
+
+// A new region with room for size bytes, or 0.
+fn rt_region_create(size: i64) (r: i64)
+{
+    let p: i64 = 0
+    let res: i64 = 0
+    mut res = 0
+    if size >= 0 {
+        mut p = __malloc(size + 24)
+        if p >= 4096 {
+            __mem_store(p, p + 24)
+            __mem_store(p + 8, p + 24)
+            __mem_store(p + 16, p + 24 + size)
+            mut res = p
+        }
+    }
+    mut r = res
+}
+
+// size bytes of the region reg, rounded up to a multiple of 8.  0 when
+// the region has less than that left.
+fn rt_region_alloc(reg: i64, size: i64) (r: i64)
+{
+    let cur: i64 = 0
+    let n: i64 = 0
+    let res: i64 = 0
+    mut res = 0
+    if reg != 0 {
+        if size >= 0 {
+            mut n = (size + 7) & (0 - 8)
+            mut cur = __mem_load(reg + 8)
+            if cur + n <= __mem_load(reg + 16) {
+                __mem_store(reg + 8, cur + n)
+                mut res = cur
+            }
+        }
+    }
+    mut r = res
+}
+
+// Hand out the memory of the region reg from its start again.
+fn rt_region_reset(reg: i64) (r: i64)
+{
+    if reg != 0 {
+        __mem_store(reg + 8, __mem_load(reg))
+    }
+    mut r = 0
+}
+
+// Give the memory of the region reg back to the kernel.
+fn rt_region_destroy(reg: i64) (r: i64)
+{
+    if reg != 0 {
+        mut r = __release(reg, __mem_load(reg + 16) - reg)
+    }
+    mut r = 0
+}
+
+// Slabs.  A slab is a pool of count objects of one size, which are taken
+// and put back one by one.  Its first 32 bytes describe it:
+//
+//   +0   the bytes of one object: size rounded up to a multiple of align
+//        (a power of two), and at least 8
+//   +8   the number of objects
+//   +16  the number of the first free object, -1 when none is free
+//   +24  the address of object 0
+//
+// A free object holds the number of the next free one in its first 8
+// bytes, -1 in the last.
+
+// A new slab of count objects, or 0.
+fn rt_slab_create(size: i64, count: i64, align: i64) (r: i64)
+{
+    let slot: i64 = 0
+    let p: i64 = 0
+    let i: i64 = 0
+    let res: i64 = 0
+    mut res = 0
+    mut slot = (size + align - 1) & (0 - align)
+    if slot < 8 {
+        mut slot = 8
+    }
+    if count >= 0 {
+        mut p = __malloc(slot * count + 32)
+        if p >= 4096 {
+            __mem_store(p, slot)
+            __mem_store(p + 8, count)
+            __mem_store(p + 16, 0 - 1)
+            __mem_store(p + 24, p + 32)
+            if count > 0 {
+                __mem_store(p + 16, 0)
+            }
+            mut i = 0
+            while i < count {
+                if i < count - 1 {
+                    __mem_store(p + 32 + i * slot, i + 1)
+                } else {
+                    __mem_store(p + 32 + i * slot, 0 - 1)
+                }
+                mut i = i + 1
+            }
+            mut res = p
+        }
+    }
+    mut r = res
+}
+
+// A free object of the slab pool, or 0 when all are taken.
+fn rt_slab_alloc(pool: i64) (r: i64)
+{
+    let idx: i64 = 0
+    let obj: i64 = 0
+    let res: i64 = 0
+    mut res = 0
+    if pool != 0 {
+        mut idx = __mem_load(pool + 16)
+        if idx >= 0 {
+            mut obj = __mem_load(pool + 24) + idx * __mem_load(pool)
+            __mem_store(pool + 16, __mem_load(obj))
+            mut res = obj
+        }
+    }
+    mut r = res
+}
+
+// Put the object obj back into the slab pool it came from.
+fn rt_slab_free(pool: i64, obj: i64) (r: i64)
+{
+    if pool != 0 {
+        if obj != 0 {
+            __mem_store(obj, __mem_load(pool + 16))
+            __mem_store(pool + 16, (obj - __mem_load(pool + 24)) / __mem_load(pool))
+        }
+    }
+    mut r = 0
+}
+
+// Give the memory of the slab pool back to the kernel.
+fn rt_slab_destroy(pool: i64) (r: i64)
+{
+    if pool != 0 {
+        mut r = __release(pool, __mem_load(pool) * __mem_load(pool + 8) + 32)
+    }
+    mut r = 0
 }
 
 // Coroutines.  A coroutine runs on a stack of its own, in 128 KiB of

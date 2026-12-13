@@ -3794,6 +3794,58 @@ fn dfvm_mnemonic(op: i64) (r: i64)
     if op == 255 { mut r = "halt" }
 }
 
+// The builtins from 37 on: memory given back to the kernel, prefetch, the
+// region and slab allocators and the floats of 4 and 2 bytes in memory.
+// They exist in machine code only.
+fn dfvm_builtin_name_mem(bid: i64) (r: i64)
+{
+    mut r = 0
+    if bid == 37 { mut r = "release" }
+    if bid == 38 { mut r = "prefetch" }
+    if bid == 39 { mut r = "region_create" }
+    if bid == 40 { mut r = "region_alloc" }
+    if bid == 41 { mut r = "region_reset" }
+    if bid == 42 { mut r = "region_destroy" }
+    if bid == 43 { mut r = "slab_create" }
+    if bid == 44 { mut r = "slab_alloc" }
+    if bid == 45 { mut r = "slab_free" }
+    if bid == 46 { mut r = "slab_destroy" }
+    if bid == 47 { mut r = "mem_load_f32" }
+    if bid == 48 { mut r = "mem_store_f32" }
+    if bid == 49 { mut r = "mem_load_bf16" }
+}
+
+// The number of the builtin from 37 on that the alang name sname calls
+// (the whole name is compared), or -1.
+fn dfvm_builtin_bid_mem(sname: i64) (r: i64)
+{
+    mut r = 0 - 1
+    if my_str_eq(sname, "__release") == 1 { mut r = 37 }
+    if my_str_eq(sname, "__prefetch") == 1 { mut r = 38 }
+    if my_str_eq(sname, "__region_create") == 1 { mut r = 39 }
+    if my_str_eq(sname, "__region_alloc") == 1 { mut r = 40 }
+    if my_str_eq(sname, "__region_reset") == 1 { mut r = 41 }
+    if my_str_eq(sname, "__region_destroy") == 1 { mut r = 42 }
+    if my_str_eq(sname, "__slab_create") == 1 { mut r = 43 }
+    if my_str_eq(sname, "__slab_alloc") == 1 { mut r = 44 }
+    if my_str_eq(sname, "__slab_free") == 1 { mut r = 45 }
+    if my_str_eq(sname, "__slab_destroy") == 1 { mut r = 46 }
+    if my_str_eq(sname, "__mem_load_f32") == 1 { mut r = 47 }
+    if my_str_eq(sname, "__mem_store_f32") == 1 { mut r = 48 }
+    if my_str_eq(sname, "__mem_load_bf16") == 1 { mut r = 49 }
+}
+
+// The number of arguments of a builtin from 37 on.
+fn dfvm_builtin_arity_mem(bid: i64) (r: i64)
+{
+    mut r = 1
+    if bid == 37 { mut r = 2 }
+    if bid == 40 { mut r = 2 }
+    if bid == 43 { mut r = 3 }
+    if bid == 45 { mut r = 2 }
+    if bid == 48 { mut r = 2 }
+}
+
 // The assembly name of a builtin (operand of call_builtin).  Builtins
 // without a name here are written as their number.
 fn dfvm_builtin_name(bid: i64) (r: i64)
@@ -3835,6 +3887,7 @@ fn dfvm_builtin_name(bid: i64) (r: i64)
     if bid == 34 { mut r = "yield_to" }
     if bid == 35 { mut r = "coro_port" }
     if bid == 36 { mut r = "alloca" }
+    if bid >= 37 { mut r = dfvm_builtin_name_mem(bid) }
 }
 
 // Start an instruction line: four spaces and the name.
@@ -4216,7 +4269,8 @@ fn dfvm_var_add(name: i64, off: i64) (r: i64)
 
 // 1 when the expression nd is a float: a float literal, a local that is
 // one, the sum, difference, product or quotient of a float and
-// anything, or a call of __fadd, __fsub, __fmul, __fdiv or __i2f.
+// anything, or a call of __fadd, __fsub, __fmul, __fdiv, __i2f,
+// __mem_load_f32 or __mem_load_bf16.
 fn dfvm_is_float(nd: i64) (r: i64)
 {
     let snd: i64 = 0
@@ -4256,6 +4310,8 @@ fn dfvm_is_float(nd: i64) (r: i64)
                             if __byte_load(v, 4) == 102 { mut f = 1 }
                         }
                     }
+                    if my_str_eq(v, "__mem_load_f32") == 1 { mut f = 1 }
+                    if my_str_eq(v, "__mem_load_bf16") == 1 { mut f = 1 }
                 }
             }
         }
@@ -4778,6 +4834,9 @@ fn dfvm_builtin_bid(sname: i64) (r: i64)
         }
     }
     } }
+    // The builtins from 37 on are known by their whole name.
+    mut b2 = dfvm_builtin_bid_mem(sname)
+    if b2 > 0 { mut r = b2 }
     if r == 0 - 1 { mut r = 3 }
 }
 
@@ -4785,6 +4844,11 @@ fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
 {
     let bid: i64 = 0
     mut bid = dfvm_builtin_bid(sname)
+    if bid >= 37 {
+        if nargs != dfvm_builtin_arity_mem(bid) {
+            mut r = compile_error("wrong number of arguments", sname)
+        }
+    }
     mut r = dfvm_ins_builtin(bid, nargs)
     mut r = 0
 }
