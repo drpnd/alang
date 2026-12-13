@@ -1090,6 +1090,19 @@ compile_fails "error_closure_typed_parameter" \
     'fn main() (r: i64) { let f = |x: i64| x + 1 mut r = 0 }' \
     "closure: expected a parameter name"
 
+# A closure is a function of its own: it sees its parameters and the
+# globals, not the variables of the function that makes it.  The error
+# used to be "undefined variable or function" (examples/test_closure2.al
+# needs such a closure).
+compile_fails "error_closure_uses_outer_variable" \
+    'fn main() (r: i64) { let n: i64 = 10 let f = |x| x + n println(__call_fn(f, 5)) mut r = 0 }' \
+    "a closure cannot use a variable of the function around it: n"
+
+compile_and_run "closure_uses_global_and_parameters" \
+    'let g_step: i64 = 7
+fn main() (r: i64) { let n: i64 = 10 let f = |x, n| x + n + g_step println(__call_fn(f, 5, 30)) println(n) mut r = 0 }' \
+    "4210"
+
 # A name that starts like a builtin but is not one this compiler has used
 # to compile into nothing, and the program crashed when it ran.
 compile_fails "error_unknown_builtin" \

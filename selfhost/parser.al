@@ -2610,6 +2610,11 @@ let g_dfvm_code_cap: i64 = 0
 // in a while and 2 in a for; g_dfvm_loop_head is the handle of the top of
 // the innermost while.  The branches made by break, and by continue in a
 // for, wait in two stacks of handles until their loop ends.
+// While a closure is written: the name hashes of the variables of the
+// function around it and how many they are, so that a closure that uses
+// one of them gets an error that says so.
+let g_dfvm_outer: i64 = 0
+let g_dfvm_outer_n: i64 = 0
 let g_dfvm_loop: i64 = 0
 let g_dfvm_loop_head: i64 = 0
 let g_dfvm_brk: i64 = 0
@@ -4431,9 +4436,28 @@ fn write_dfvm_asm(path: i64) (r: i64)
 // Emit a closure in DFVM bytecode
 // Registers an anonymous function and pushes its index as a function pointer
 // Uses a skip branch to keep closure body separate from main code flow
+// 1 when name is a variable of the function around the closure that is
+// being written.
+fn dfvm_outer_var(name: i64) (r: i64)
+{
+    let i: i64 = 0
+    let h: i64 = 0
+    mut r = 0
+    mut h = str_hash(name)
+    mut i = 0
+    while i < g_dfvm_outer_n {
+        if __mem_load(g_dfvm_outer + i * 8) == h {
+            mut r = 1
+        }
+        mut i = i + 1
+    }
+}
+
 fn dfvm_closure(param_count: i64, params: i64, body: i64) (r: i64)
 {
     let saved_vc: i64 = 0
+    let saved_outer: i64 = 0
+    let saved_outer_n: i64 = 0
     let cname: i64 = 0
     let p: i64 = 0
     let pn: i64 = 0
@@ -4486,10 +4510,17 @@ fn dfvm_closure(param_count: i64, params: i64, body: i64) (r: i64)
         mut p = extract_next(p)
     }
     mut g_var_count = lvc
-    // Emit closure body
+    // Emit closure body.  It sees its parameters and the globals; the
+    // variables of the function around it are known only for the error.
+    mut saved_outer = g_dfvm_outer
+    mut saved_outer_n = g_dfvm_outer_n
+    mut g_dfvm_outer = vbuf_name
+    mut g_dfvm_outer_n = vtbl_size
     if body > 0 {
         mut r = dfvm_expr(body)
     }
+    mut g_dfvm_outer = saved_outer
+    mut g_dfvm_outer_n = saved_outer_n
     // RET
     mut r = dfvm_ins(84)
     mut r = dfvm_func_end()
@@ -4544,7 +4575,11 @@ fn dfvm_expr(nd: i64) (r: i64)
                         mut r = dfvm_ins_slot(66, goff, v)
                     } else {
                         if dfvm_fn_lookup(g_dfvm, v) < 0 {
-                            mut r = compile_error("undefined variable or function", v)
+                            if dfvm_outer_var(v) == 1 {
+                                mut r = compile_error("a closure cannot use a variable of the function around it", v)
+                            } else {
+                                mut r = compile_error("undefined variable or function", v)
+                            }
                         }
                         mut r = dfvm_ins_fn_name(v)
                     }

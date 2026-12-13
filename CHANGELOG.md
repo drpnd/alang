@@ -48,6 +48,7 @@ All notable changes to alang are documented here. The format is based on
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)
 - Examples that never worked on the self-hosting path: `demo_stdlib.al` (no import, memory builtins with the wrong arguments), `tcp_echo_server.al` (rewritten with the socket builtins; it runs on macOS and Linux), `file_pipeline_test.al` (the C library calls are a graph with a file source and a file sink now)
+- Self-hosting compiler: a closure that uses a variable of the function around it is reported as that (`a closure cannot use a variable of the function around it: NAME`) instead of as an undefined name. Closures still see only their parameters and the globals
 - `run_examples.sh` and `run_cross_compile.sh` build a library without `main` (`examples/stdlib.al`) with an empty `main` instead of counting it as a failure
 - Runtime string builtins now use non-variadic wrappers to avoid macOS ARM64 ABI issues
 - Self-hosting compiler: a chain that mixes operators of one precedence level (`a - b + c`, `a / b * c`, `a << 2 | 1`) lost everything after the first change of operator
