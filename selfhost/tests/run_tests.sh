@@ -1615,7 +1615,7 @@ compile_and_run "os_file_calls" \
 
 # __os_exit ends the program at once with the given status.
 TOTAL=$((TOTAL + 1))
-echo 'fn main() (r: i64) { println(1) mut r = __os_exit(7) println(2) }' > "$TMPDIR/os_exit_status.al"
+printf '%s\n' 'fn main() (r: i64) { println(1) mut r = __os_exit(7) println(2) }' > "$TMPDIR/os_exit_status.al"
 os_exit_out=""
 os_exit_rc=0
 if build_exe "$TMPDIR/os_exit_status.al" "$TMPDIR/os_exit_status" "$TMPDIR/os_exit_status.log"; then
@@ -1733,7 +1733,7 @@ compile_fails "error_fclose_is_not_fcntl" \
 # options of the assembler.
 for opt in --target=linux --target=macos --target=freebsd --x86-64 --aarch64; do
     TOTAL=$((TOTAL + 1))
-    echo "$HEADER $FOOTER" > "$TMPDIR/target_option.al"
+    printf '%s\n' "$HEADER $FOOTER" > "$TMPDIR/target_option.al"
     rm -f "$TMPDIR/target_option.dfasm"
     if $COMPILER "$TMPDIR/target_option.al" "$TMPDIR/target_option.dfasm" $opt > "$TMPDIR/target_option.log" 2>&1; then
         echo "FAIL: compiler_refuses_$opt - the compiler returned 0"
