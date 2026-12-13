@@ -1061,6 +1061,13 @@ compile_and_run "loop_break_continue_mixed" \
     'fn main() (r: i32) { let s: i64 = 0 for i in 0..10 { if i == 7 { break } for j in 0..10 { if j == 1 { continue } if j == i { break } if j == 4 { break } mut s = s + 1 } if i == 3 { continue } mut s = s + 100 } println(s) let w: i64 = 0 let t: i64 = 0 while w < 20 { mut w = w + 1 if w == 2 { continue } if w == 4 { continue } for k in 0..5 { if k == 1 { continue } if k == 3 { continue } mut t = t + 1 } if w == 9 { break } if w == 15 { break } } println(t) println(w) mut r = 0 }' \
     "615219"
 
+# loop BLOCK runs until a break.  The self-hosting compiler did not know
+# the keyword and read "loop" as a name (examples/while_break.al); the C
+# bootstrap and SYNTAX.md have it.
+compile_and_run "loop_until_break" \
+    'fn main() (r: i32) { let i: i64 = 0 loop { if i == 5 { break } mut i = i + 1 } println(i) let n: i64 = 0 let s: i64 = 0 loop { mut n = n + 1 if n == 3 { continue } if n > 6 { break } let k: i64 = 0 loop { mut k = k + 1 if k == n { break } } mut s = s + k } println(s) mut r = 0 }' \
+    "518"
+
 # Outside a loop, break compiled into a branch to itself and continue into
 # a branch to wherever the last loop had been.
 compile_fails "error_break_outside_loop" \

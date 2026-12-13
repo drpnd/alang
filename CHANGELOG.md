@@ -41,6 +41,7 @@ All notable changes to alang are documented here. The format is based on
 - DFVM machine code for macOS: a failed system call has a negative result (the error number with a minus sign), as on Linux. macOS reports the error with the carry flag, which the code now reads; before, a graph whose source file did not exist read from descriptor 2 without end
 - DFVM assembler: `--exec` writes a whole program with no linker: an ELF executable for Linux (aarch64, x86-64) or a signed Mach-O executable for macOS (arm64), for a program in one file. SHA-256 and the ad-hoc code signature are implemented in alang. The file is created with mode 0755 (no `chmod` needed). `run_dfvm_tests.sh` runs every native program this way too, and `run_fixed_point.sh` builds the compiler and the assembler this way
 - DFVM output of the self-hosting compiler: a local without a struct type that starts with a struct literal (`let p = Point { x: 1, y: 2 }`) takes the slots of the fields the literal sets
+- Self-hosting compiler: `loop BLOCK`, a loop that runs until a `break` (the C bootstrap and `SYNTAX.md` had it; `examples/while_break.al`). `loop` is a keyword now
 
 ### Fixed
 - fibonacci.al and primes.al link errors (missing string builtins)

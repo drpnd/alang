@@ -332,6 +332,7 @@ fn check_kw4(s: i64) (r: i64)
     if __str_eq(s, "extend") == 1 { mut r = 25 }
     if __str_eq(s, "pipeline") == 1 { mut r = 26 }
     if __str_eq(s, "in") == 1 { mut r = 27 }
+    if __str_eq(s, "loop") == 1 { mut r = 28 }
 }
 
 fn check_keyword(s: i64) (r: i64)
@@ -1766,6 +1767,19 @@ fn parse_while() (r: i64)
     mut r = emit_while(cond, body)
 }
 
+// loop BLOCK runs the block until a break leaves it: a while whose
+// condition is the constant 1.
+fn parse_loop() (r: i64)
+{
+    let body: i64 = 0
+    let saved_bool: i64 = 0
+    mut r = advance()
+    mut saved_bool = g_bool_var_count
+    mut body = parse_block()
+    mut g_bool_var_count = saved_bool
+    mut r = emit_while(emit_int(1), body)
+}
+
 fn parse_return() (r: i64)
 {
     let val: i64 = 0
@@ -1894,6 +1908,9 @@ fn parse_stmt() (r: i64)
                 if is_kw(6) == 1 {
                     mut r = parse_while()
                 } else {
+                    if is_kw(28) == 1 {
+                        mut r = parse_loop()
+                    } else {
                     if is_kw(7) == 1 {
                         mut r = parse_for()
                     } else {
@@ -1921,6 +1938,7 @@ fn parse_stmt() (r: i64)
                         }
                         }
                         }
+                    }
                     }
                 }
             }
