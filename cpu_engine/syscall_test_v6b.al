@@ -1003,7 +1003,8 @@ fn test_bf16_roundtrip() {
     let name: i64 = mkstr(98, 102, 49, 54, 114, 116, 0)
     let buf: i64 = __malloc(8)
     __store_bf16(buf, 3.5)
-    let val: f32 = __mem_load_f32(buf)
+    // a bf16 is 2 bytes in memory: it is read back with __mem_load_bf16
+    let val: f32 = __mem_load_bf16(buf)
     if val * 1000.0 == 3500.0 { print_pass(name) } else { print_fail(name) }
 }
 

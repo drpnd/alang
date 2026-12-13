@@ -21,7 +21,8 @@ fn test_store_bf16() {
     let val: f32 = -0.127930
     __store_bf16(buf, val)
     let bits: i64 = __malloc(4)
-    __mem_store_f32(bits, __mem_load_f32(buf))
+    // a bf16 is 2 bytes in memory: it is read back with __mem_load_bf16
+    __mem_store_f32(bits, __mem_load_bf16(buf))
     let b0: i64 = __byte_load(bits, 0)
     let b1: i64 = __byte_load(bits, 1)
     if b0 == 0 {

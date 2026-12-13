@@ -510,7 +510,8 @@ fn test_bf16_store_f32() {
     let name: i64 = mkstr(98, 102, 115, 102, 51, 50, 0)
     let buf: i64 = __malloc(8)
     __store_bf16(buf, 3.5)
-    let val: f32 = __mem_load_f32(buf)
+    // a bf16 is 2 bytes in memory: it is read back with __mem_load_bf16
+    let val: f32 = __mem_load_bf16(buf)
     if val * 1000.0 == 3500.0 {
         print_pass(name)
     } else {
