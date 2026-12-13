@@ -9,6 +9,8 @@ All notable changes to alang are documented here. The format is based on
 ### Added
 - DFVM: threads and atomic memory, builtins 80 to 99 (machine code only; `dfvm/ASSEMBLY.md`, "Threads and atomic memory"): `atomic_load`, `atomic_store`, `atomic_add`, `atomic_cas`, `atomic_swap`, `fence`, `thread_spawn`, `thread_wait`, `thread_wake`, `thread_yield`, `cpu_count`. Threads come from the kernel with no C library on macOS (Mach `thread_create_running`), Linux (`clone`) and FreeBSD (`thr_new`); a thread that has finished waits to be reused
 - DFVM: the parallel loop `par_for(n, f, ctx)` with `par_workers` and `par_set_workers`; `f` may be a closure
+- DFVM: a scheduler can run its coroutines on several threads: `sched_set_workers(q, w)` (builtin 140; 0 means one per processor). Each worker has a queue and steals from the others; a coroutine that waits for a channel sleeps on the channel's waiting list. No limit of 64 coroutines any more
+- Graphs: each block runs its source, its stages and its sink as coroutines on workers of their own, joined by channels that carry batches of 64 values (one value for a TCP source)
 - DFVM: channels work across threads (a lock in every channel) and can be closed: `chan_close`, `chan_can_recv`, `chan_wait_recv` (a thread sleeps, a coroutine yields); `chan_send` gives -1 on a closed channel and `chan_recv_b` stops waiting at the close
 - Language reference and tutorial (`docs/design/14-language-reference.md`)
 - Error handling: `?` operator for Result enum error propagation

@@ -330,12 +330,13 @@ return). A builtin may also be given by its number.
 | 102 | `vec_dot_bf16_f32` | 107 | `vec_add_f32` | 112 | `vec_sqrt_f32` |
 | 103 | `vec_sum_f32` | 108 | `vec_sub_f32` | 113 | `vec_bf16_to_f32` |
 | 104 | `vec_sumsq_f32` | 109 | `vec_mul_f32` | 114 | `vec_fill_f32` |
+| 140 | `sched_set_workers` | | | | |
 
 The numbers 74 to 79 are kept for more system calls by name. The
-builtins from 80 to 99 are threads, atomic memory, the parallel loop and
-the close of channels (see "Threads and atomic memory"). The builtins
-from 100 on are the vector kernels (see "Vector kernels"); 115 to 139
-are kept for more of them.
+builtins from 80 to 99 and 140 are threads, atomic memory, the parallel
+loop, the close of channels and the workers of a scheduler (see
+"Threads and atomic memory"). The builtins from 100 on are the vector
+kernels (see "Vector kernels"); 115 to 139 are kept for more of them.
 
 `chan_len` gives the number of values waiting in a channel. It is what a
 coroutine that waits for an empty channel asks (see "Coroutines in
@@ -530,6 +531,7 @@ in front (`__atomic_add(p, 1)`, `__par_for(n, f, ctx)`).
 | `chan_close` | channel | 0; later sends fail, and receivers learn that no value will come after the waiting ones |
 | `chan_can_recv` | channel | 1 a value is waiting, 0 the channel is closed and empty, -1 it is empty and open |
 | `chan_wait_recv` | channel | waits until `chan_can_recv` is not -1 and gives it: 1 or 0 |
+| `sched_set_workers` | scheduler, count | 0; `sched_run` runs the coroutines of the scheduler on that many threads (1 to 64; 0 one per processor, as `par_workers`) |
 
 Every atomic builtin is sequentially consistent: `ldar`, `stlr` and
 `ldaxr` / `stlxr` loops with `dmb ish` on aarch64 (every ARMv8 core has
@@ -575,12 +577,34 @@ until a value or the close comes in; a coroutine yields instead (see
 "Coroutines in machine code"). `chan_send` gives -1 on a closed channel,
 and `chan_recv_b` in a coroutine stops waiting at the close and gives 0.
 
+A scheduler runs its coroutines on the calling thread, one after the
+other in the order they were spawned, unless `sched_set_workers` gave it
+more workers: by default the order is what it always was, and programs
+that count on it (one coroutine fills a channel before the next one
+reads it with `chan_recv`, which does not wait) print what they printed.
+With w workers `sched_run` runs the coroutines on the calling thread and
+w - 1 threads of `thread_spawn` at once, and returns when all have
+finished. Each worker has a queue of its own. It takes the first
+coroutine of it, or else the first of the scheduler's shared queue (the
+coroutines spawned, and those a channel lets go on), or else half of the
+queue of another worker ("work stealing"); with nothing to do it looks
+again 2000 times and then sleeps until there is work. A coroutine that
+yields goes to the end of its worker's queue. One that stops in
+`chan_send_b`, `chan_recv_b` or `chan_wait_recv` because the channel is
+full or empty goes on the waiting list of the channel, under the
+channel's lock, unless the channel changed in the meantime; the send,
+receive or close that lets it go on puts it into the shared queue and
+wakes a sleeping worker. A scheduler has no limit of coroutines. Its
+memory and the words +48 and +56 of a coroutine's frame are described in
+`selfhost/dfvm_rt.al` ("The scheduler").
+
 What is safe across threads: `alloc`, strings, channels, `par_for`,
-closure records, and printing (a line is one `write` or `writev`, so
-lines of two threads never mix). What is not: a program's own globals
-and memory, regions and slabs (one per thread, or guarded by the
-program), the scheduler, and the coroutine builtins (a coroutine runs on
-one thread at a time). The bytecode interpreters do not run threads.
+closure records, the scheduler (`sched_spawn` also while it runs), and
+printing (a line is one `write` or `writev`, so lines of two threads
+never mix). What is not: a program's own globals and memory, regions
+and slabs (one per thread, or guarded by the program), and resuming one
+coroutine from two threads at once. The bytecode interpreters do not run
+threads.
 
 ### Vector kernels
 
@@ -848,9 +872,10 @@ functions written in alang, in `selfhost/dfvm_rt.al`:
 | `coro_create` | `@rt.coro_create` | A new coroutine for a `.coro` and its arguments (called by machine code of the assembler, see below); 0 for a function that is not a `.coro`. |
 | `coro_resume` | `@rt.coro_resume` | Lets the coroutine run until its next `yield`: the value it yields, its result when it finishes, 0 when it finished earlier. |
 | `coro_done` | `@rt.coro_done` | 1 when the coroutine has finished. |
-| `sched_create` | `@rt.sched_create` | A new scheduler, for up to 64 coroutines. |
+| `sched_create` | `@rt.sched_create` | A new scheduler, with one worker. |
 | `sched_spawn` | `@rt.sched_spawn` | Adds a coroutine to the scheduler. |
-| `sched_run` | `@rt.sched_run` | Resumes the coroutines of the scheduler in turn until all have finished. |
+| `sched_run` | `@rt.sched_run` | Resumes the coroutines of the scheduler until all have finished: in turn on this thread, or on its workers. |
+| `sched_set_workers` | `@rt.sched_set_workers` | Sets the number of workers of the scheduler. |
 | `coro_port` | `@rt.coro_port` | The port of the coroutine's last `yield_to`. |
 | `region_create` | `@rt.region_create` | A new region with room for the given number of bytes, or 0. |
 | `region_alloc` | `@rt.region_alloc` | A piece of the region, its size rounded up to a multiple of 8; 0 when the region has less left. |
@@ -870,8 +895,9 @@ A channel is a ring of 8-byte values in memory from `alloc`: the
 capacity, the place of the next value to write, the place of the next
 value to read, the number of values waiting (+0 to +24), a lock (+32), 1
 once it is closed (+40), a word that threads waiting for a value sleep on
-(+48), the number of such threads (+56), two words for a scheduler (+64),
-and from offset 80 one slot for every value.
+(+48), the number of such threads (+56), the coroutines that wait for a
+value (+64) and for room (+72), and from offset 80 one slot for every
+value.
 
 A region is memory from `alloc` that starts with 24 bytes: the address
 of the first piece, the address of the next piece to hand out, and the
@@ -884,11 +910,11 @@ The assembler carries the DFVM assembly of that file as text (`rt_text` in
 `dfvm_as.al`). When a program calls one of these builtins in machine
 code, the assembler adds the text behind the program and assembles it
 with it, and the `call_builtin` becomes an ordinary call of the function.
-A program that calls none of them gets none of it. The text has four
+A program that calls none of them gets none of it. The text has five
 parts, and a program gets only the parts it uses: the functions of
-coroutines and the scheduler, the region and slab allocators, the
-threads and the parallel loop, and the rest (which a program with
-coroutines gets too). The functions are not
+coroutines, the scheduler (with the coroutines and the threads), the
+region and slab allocators, the threads and the parallel loop, and the
+rest (which a program with coroutines gets too). The functions are not
 symbols of the object file: every object file that needs them has its
 own copy. New strings get their memory from `alloc` and are never given
 back.
@@ -922,7 +948,7 @@ The frame, 8 bytes a word:
 | +24 | the value of its last `yield`, or its result |
 | +32 | why it waits: 0 it can run, 1 a full channel, 2 an empty channel |
 | +40 | the channel it waits for |
-| +48, +56 | for a scheduler; `coro_create` sets them to 0 and the code of a coroutine never writes them |
+| +48, +56 | for a scheduler: its address, and the next coroutine in a queue or on a waiting list; `coro_create` sets them to 0 and the code of a coroutine never writes them |
 | +64 | the port of its last `yield_to` |
 | +72 | its slots, the parameters first; then the number of values that lay on its operand stack at the last `yield`, and up to 16 of them |
 
@@ -1097,9 +1123,9 @@ file and memory calls `__os_...`, the socket builtins, `__poll`,
 loop and the close of channels (`__atomic_load` ... `__fence`,
 `__thread_spawn`, `__thread_wait`, `__thread_wake`, `__thread_yield`,
 `__cpu_count`, `__par_for`, `__par_workers`, `__par_set_workers`,
-`__chan_close`, `__chan_can_recv`, `__chan_wait_recv`), the square root
-`__fsqrt` and the vector kernels `__vec_...`, array elements, struct
-fields,
+`__chan_close`, `__chan_can_recv`, `__chan_wait_recv`,
+`__sched_set_workers`), the square root `__fsqrt` and the vector kernels
+`__vec_...`, array elements, struct fields,
 enums and `match`, `route` declarations, graphs and floats. That is
 more than the compiler's own source and the assembler's source use. The
 compiler writes no DFVM file after any error.
@@ -1198,21 +1224,39 @@ condition is an expression like any other. A handler that is not a
 function of the program is an error.
 
 The graphs of a program are its `main` function, so a program with a
-graph cannot define `main` itself. Every `graph` block is a loop, and
-the blocks run one after the other:
+graph cannot define `main` itself. The blocks run one after the other:
 
 ```
 graph main { source("file:numbers.bin") |> inc |> filter(|x| x > 3) |> sink("stdout") }
 ```
 
-One turn of the loop reads a value of 8 bytes from the source, hands it
-from stage to stage and gives it to the sink; the loop ends when the
-source has no more bytes. The hidden locals of `main` are `__g_in` and
-`__g_out` (the descriptors of the source and the sink, opened when the
-first value is read or written), `__g_buf` (32 bytes from `alloc`: the
-value on its way in or out, and a socket address behind it), `__g_v`
-(the value), `__g_acc` (the accumulator of `reduce`) and `__gs_K` for
-stage K of the block (its closure or its coroutine).
+Each block is up to three coroutines, its nodes, which a scheduler with
+one worker per node runs at the same time, so that reading, computing
+and writing overlap on several processors:
+
+- `__gi_N(out, free)` reads values of 8 bytes from the source until it
+  has no more bytes, and closes `out` at the end;
+- `__gf_N(in, free_in, out, free_out)`, when the block has stages, runs
+  every stage on every value, one value after the other, as one loop;
+- `__go_N(in, free)` gives every value to the sink.
+
+N is the number of the block. Values go from node to node in batches:
+528 bytes from `alloc`, the number of values and up to 64 values. Every
+edge between two nodes has a channel of full batches and a channel of
+empty ones, eight batches each, which `main` makes; a node takes an
+empty batch, fills it, sends it on, and the next node gives it back
+when it has taken the values out. A batch holds one value when the
+source is a TCP connection, so that every value goes on at once. The
+values keep their order, so the sink gets what the single loop of
+before gave it. A node finishes when its input is closed and empty. The
+hidden locals are `__g_in` and `__g_out` (the descriptors of the source
+and the sink, opened when the first value is read or written),
+`__g_buf` (32 bytes from `alloc`: the value on its way in or out, and a
+socket address behind it), `__g_v` (the value), `__g_acc` (the
+accumulator of `reduce`), `__gs_K` for stage K of the block (its
+closure or its coroutine), `__g_b`, `__g_ob`, `__g_i` and `__g_m` (the
+batches and the places in them), and in `main` `__g_q`, `__g_pool` and
+the channels `__g_c1`, `__g_f1`, `__g_c2`, `__g_f2`.
 
 | Source | |
 |---|---|
@@ -1230,7 +1274,7 @@ stage K of the block (its closure or its coroutine).
 | Stage | |
 |---|---|
 | `f` or `map(f)` | the value becomes `f(value)` |
-| `filter(f)` | a value with `f(value) == 0` is dropped: the loop goes on with the next value of the source |
+| `filter(f)` | a value with `f(value) == 0` is dropped: the stages go on with the next value |
 | `reduce(f, FIRST)` | the accumulator, FIRST at the beginning, becomes `f(value, accumulator)`; the sink gets the accumulator once, when the source has no more values |
 | a coroutine | the value becomes what the coroutine yields next, and the value of the source is not used; values are dropped once the coroutine has finished |
 

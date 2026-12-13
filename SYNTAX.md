@@ -458,6 +458,14 @@ value (1) or the close (0):
         println(__chan_recv(c))
     }
 
+Coroutines run on several processors when their scheduler has more
+than one worker: `__sched_set_workers(q, 0)` before `__sched_run(q)`
+gives it one per processor. Without it a scheduler resumes its
+coroutines one after the other on one thread, as before. Each `graph`
+block runs its source, its stages and its sink as three coroutines on
+workers of their own, so reading, computing and writing overlap; the
+values keep their order.
+
 ### Standard library operations
 
 - `split(p)`: Split a stream into two by predicate
