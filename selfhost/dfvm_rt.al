@@ -1055,7 +1055,10 @@ fn rt_sched_run(q: i64) (r: i64)
 // are the block of the thread (dfvm_as.al, "Threads and atomics"):
 //   +0   the function the thread runs     +8   its argument
 //   +16  the work word: 1 while the thread has a function to run, 0 while
-//        it waits for one (it sleeps on this word with __thread_wait)
+//        it waits for one, 2 while it sleeps on this word with
+//        __thread_wait.  An idle thread looks at the word for a while
+//        (rt_par_spin times) before it sleeps, so that work that comes
+//        soon after the last needs no system call on either side.
 //   +24  the next idle thread             +40  the start of the stack
 //   +48  the size of the stack
 // Threads are never ended.  A thread whose function has returned puts
@@ -1094,6 +1097,13 @@ fn rt_par_unlock(a: i64) (r: i64)
     mut r = 0
 }
 
+// How many times an idle thread, or __par_for waiting for its parts,
+// looks at its word before it goes to sleep: some tens of microseconds.
+fn rt_par_spin() (r: i64)
+{
+    mut r = 20000
+}
+
 // Run f(arg) on a thread: an idle one, or a new one.  The result is 1, or
 // negative when no thread could be started.
 fn rt_thread_spawn(f: i64, arg: i64) (r: i64)
@@ -1113,8 +1123,9 @@ fn rt_thread_spawn(f: i64, arg: i64) (r: i64)
     if b != 0 {
         __mem_store(b, f)
         __mem_store(b + 8, arg)
-        __atomic_store(b + 16, 1)
-        mut res = __thread_wake(b + 16, 1)
+        if __atomic_swap(b + 16, 1) == 2 {
+            mut res = __thread_wake(b + 16, 1)
+        }
         mut res = 1
     } else {
         mut size = 8388608
@@ -1148,10 +1159,23 @@ fn rt_thread_main(b: i64) (r: i64)
     let d: i64 = 0
     let f: i64 = 0
     let res: i64 = 0
+    let n: i64 = 0
+    let spin: i64 = 0
     mut d = __rt_data()
+    mut spin = rt_par_spin()
     while d != 0 {
+        mut n = 0
         while __atomic_load(b + 16) == 0 {
-            mut res = __thread_wait(b + 16, 0)
+            mut n = n + 1
+            if n > spin {
+                // 0 -> 2: the thread sleeps, and the next spawn wakes it
+                if __atomic_cas(b + 16, 0, 2) == 0 {
+                    while __atomic_load(b + 16) == 2 {
+                        mut res = __thread_wait(b + 16, 2)
+                    }
+                }
+                mut n = 0
+            }
         }
         mut f = __mem_load(b)
         mut res = __call_fn(f, __mem_load(b + 8))
@@ -1178,6 +1202,10 @@ fn rt_thread_main(b: i64) (r: i64)
 //   +0 f   +8 ctx   +16 start   +24 end
 //   +32 the address of the count of finished parts   +40 how many parts
 //       the threads run (the count the caller waits for)
+// Behind the parts are the count and a word that is 1 once the caller
+// sleeps on the count.  The caller first looks at the count for a while
+// (rt_par_spin), so a part wakes it with a system call only when it
+// sleeps.
 
 // The number of workers of __par_for: the number of processors, unless
 // __par_set_workers set another.
@@ -1235,7 +1263,9 @@ fn rt_par_part(j: i64) (r: i64)
     mut total = __mem_load(j + 40)
     mut res = __call_fn(f, s, e, ctx)
     if __atomic_add(cnt, 1) == total - 1 {
-        mut res = __thread_wake(cnt, 1)
+        if __atomic_load(cnt + 8) == 1 {
+            mut res = __thread_wake(cnt, 1)
+        }
     }
     mut r = 0
 }
@@ -1249,6 +1279,8 @@ fn rt_par_for(n: i64, f: i64, ctx: i64) (r: i64)
     let k: i64 = 0
     let v: i64 = 0
     let res: i64 = 0
+    let spins: i64 = 0
+    let spin: i64 = 0
     mut w = rt_par_workers()
     if w > n {
         mut w = n
@@ -1261,6 +1293,7 @@ fn rt_par_for(n: i64, f: i64, ctx: i64) (r: i64)
         mut jobs = __alloca(w * 48 + 16)
         mut cnt = jobs + w * 48
         __atomic_store(cnt, 0)
+        __atomic_store(cnt + 8, 0)
         mut k = 1
         while k < w {
             mut j = jobs + k * 48
@@ -1277,9 +1310,18 @@ fn rt_par_for(n: i64, f: i64, ctx: i64) (r: i64)
             mut k = k + 1
         }
         mut res = __call_fn(f, 0, n / w, ctx)
+        mut spin = rt_par_spin()
+        mut spins = 0
         mut v = __atomic_load(cnt)
         while v < w - 1 {
-            mut res = __thread_wait(cnt, v)
+            mut spins = spins + 1
+            if spins > spin {
+                __atomic_store(cnt + 8, 1)
+                mut v = __atomic_load(cnt)
+                if v < w - 1 {
+                    mut res = __thread_wait(cnt, v)
+                }
+            }
             mut v = __atomic_load(cnt)
         }
     }

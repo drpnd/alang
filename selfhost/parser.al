@@ -4260,6 +4260,8 @@ fn dfvm_builtin_name_os(bid: i64) (r: i64)
     if bid == 70 { mut r = "os_set_nonblock" }
     if bid == 71 { mut r = "target_os" }
     if bid == 72 { mut r = "target_cpu" }
+    if bid == 74 { mut r = "os_map_file" }
+    if bid == 75 { mut r = "clock_ns" }
 }
 
 // The number of the builtin that the alang name sname calls when it is
@@ -4294,6 +4296,8 @@ fn dfvm_builtin_bid_os(sname: i64) (r: i64)
     if my_str_eq(sname, "__fcntl_set_nonblock") == 1 { mut r = 70 }
     if my_str_eq(sname, "__target_os") == 1 { mut r = 71 }
     if my_str_eq(sname, "__target_cpu") == 1 { mut r = 72 }
+    if my_str_eq(sname, "__os_map_file") == 1 { mut r = 74 }
+    if my_str_eq(sname, "__clock_ns") == 1 { mut r = 75 }
 }
 
 // The number of arguments of a builtin from 50 on.
@@ -4315,6 +4319,8 @@ fn dfvm_builtin_arity_os(bid: i64) (r: i64)
     if bid == 70 { mut r = 1 }
     if bid == 71 { mut r = 0 }
     if bid == 72 { mut r = 0 }
+    if bid == 74 { mut r = 2 }
+    if bid == 75 { mut r = 0 }
 }
 
 // The builtins from 80 on: atomic memory, threads and the parallel loop

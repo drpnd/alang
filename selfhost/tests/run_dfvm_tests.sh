@@ -2137,6 +2137,49 @@ dfvm_host_test "dfvm_syscall_error_is_negative" \
 }" \
     "-9 1" 0
 
+# os_map_file maps a file read-only: write a file, map it, read it
+# through the mapping, unmap it.  A descriptor that is not open gives a
+# negative result.  clock_ns counts nanoseconds forward.
+dfvm_host_test "dfvm_map_file_and_clock" \
+    "fn main() (r: i64) {
+    let path = \"$TMPDIR/dfvm_map_file.bin\"
+    let buf = __malloc(20000)
+    let i = 0
+    while i < 20000 {
+        __byte_store(buf, i, i % 251)
+        mut i = i + 1
+    }
+    let fd = __os_create(path, 420)
+    let n = __os_write(fd, buf, 20000)
+    let x = __os_close(fd)
+    mut fd = __os_open(path, 0)
+    let size = __os_seek(fd, 0, 2)
+    let t0 = __clock_ns()
+    let p = __os_map_file(fd, size)
+    let sum = 0
+    let bad = 0
+    mut i = 0
+    while i < size {
+        if __byte_load(p, i) != i % 251 { mut bad = bad + 1 }
+        mut sum = sum + __byte_load(p, i)
+        mut i = i + 1
+    }
+    let t1 = __clock_ns()
+    println(size)
+    println(sum)
+    println(bad)
+    mut x = __release(p, size)
+    println(x)
+    mut x = __os_close(fd)
+    mut x = __os_unlink(path)
+    if __os_map_file(99, 4096) < 0 { println(1) } else { println(0) }
+    if t0 > 0 { println(1) } else { println(0) }
+    if t1 >= t0 { println(1) } else { println(0) }
+    if t1 - t0 < 10000000000 { println(1) } else { println(0) }
+    mut r = 0
+}" \
+    "20000 2493160 0 0 1 1 1 1" 0
+
 # The socket builtins, __poll and __fcntl_set_nonblock are system calls by
 # name: the assembler writes them for its target.  A pair of connected
 # sockets (made with the socketpair call of this machine, which has no
@@ -3056,6 +3099,50 @@ fn main() (r: i64)
     mut r = 0
 }' \
     "333328333350000 0 1 285 3 4 4"
+
+# Many parallel loops one after the other, and some with a pause in
+# between that is longer than the time an idle thread waits before it
+# sleeps: every part must run once, whether its thread was looking for
+# work or asleep.
+dfvm_native_test "dfvm_par_for_back_to_back" \
+    'fn part(s: i64, e: i64, ctx: i64) (r: i64)
+{
+    let x: i64 = 0
+    mut x = __atomic_add(ctx, e - s)
+    mut x = __atomic_add(ctx + 8, 1)
+    mut r = 0
+}
+
+fn main() (r: i64)
+{
+    let ctx: i64 = 0
+    let k: i64 = 0
+    let j: i64 = 0
+    let x: i64 = 0
+    let calls: i64 = 0
+    mut ctx = __malloc(4096)
+    mut x = __par_set_workers(4)
+    mut k = 0
+    while k < 3000 {
+        mut x = __par_for(1000, part, ctx)
+        mut k = k + 1
+    }
+    println(__atomic_load(ctx))
+    println(__atomic_load(ctx + 8))
+    mut k = 0
+    while k < 5 {
+        mut j = 0
+        while j < 3000000 {
+            mut j = j + 1
+        }
+        mut x = __par_for(7, part, ctx)
+        mut k = k + 1
+    }
+    println(__atomic_load(ctx))
+    println(__atomic_load(ctx + 8))
+    mut r = 0
+}' \
+    "3000000 12000 3000035 12020"
 
 dfvm_native_test "dfvm_par_for_closures_println" \
     '// Closures made on several threads at once, and println from threads.
