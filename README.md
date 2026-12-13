@@ -13,7 +13,9 @@ Functions · Coroutines · Graph Pipelines · No libc dependency
 ## What is alang?
 
 alang is a data flow programming language that compiles to native machine
-code (aarch64, x86-64) via a custom IR called **DFIR** (Data Flow IR).
+code (aarch64, x86-64). The bootstrap compiler goes through a custom IR
+called **DFIR** (Data Flow IR); the self-hosting compiler writes **DFVM
+assembly**, and the DFVM assembler turns that into machine code.
 It features:
 
 - **Functions** — typed parameters, multiple returns, recursion
@@ -64,21 +66,35 @@ cd bootstrap && make
 
 ### Compile with the Self-Hosting Compiler
 
-Once the bootstrap has built the self-hosting compiler (see
-[Self-Hosting](#self-hosting)), no other tool is needed: `--exec` makes it
-write a complete executable, with no linker, SDK or C library.
+The self-hosting compiler writes DFVM assembly text, and the DFVM
+assembler makes the program from it. Once the bootstrap has built the two
+(see [Self-Hosting](#self-hosting)), no other tool is needed: `--exec`
+makes the assembler write a complete executable, with no linker, SDK or C
+library.
 
 ```bash
 # macOS (arm64): signed Mach-O executable
-/tmp/L1 examples/simple1.al program --exec
+parser examples/simple1.al program.dfasm
+dfvm-as program.dfasm program --exec
 ./program
 
 # Linux: static ELF executable
-/tmp/L1 examples/simple1.al program --target=linux --x86-64 --exec
+parser examples/simple1.al program.dfasm --target=linux --x86-64
+dfvm-as program.dfasm program --exec --target=linux --x86-64
 
-# Cross-compile for macOS with a compiler that runs on Linux
-/tmp/L2 examples/simple1.al program --target=macos --exec
+# Cross-compile for macOS on Linux
+parser examples/simple1.al program.dfasm --target=macos
+dfvm-as program.dfasm program --exec --target=macos --aarch64
+
+# An object file for the system linker instead of an executable
+dfvm-as program.dfasm program.o --object
+
+# Run the program at once from memory, with no file
+dfvm-as program.dfasm --run
 ```
+
+`parser` and `dfvm-as` are the two programs that
+`selfhost/tests/run_fixed_point.sh WORKDIR` leaves in `WORKDIR/g1`.
 
 ### Run the Test Suite
 
@@ -107,8 +123,8 @@ alang/
 │   │   └── elf/        # ELF linker (Linux)
 │   └── tests/          # Test suite
 ├── selfhost/
-│   ├── parser.al       # Self-hosting compiler (~12,000 lines)
-│   ├── dfvm_as.al      # DFVM assembler (DFVM assembly -> bytecode or object files)
+│   ├── parser.al       # Self-hosting compiler (alang -> DFVM assembly)
+│   ├── dfvm_as.al      # DFVM assembler (DFVM assembly -> bytecode, object files, executables)
 │   ├── dfvm_rt.al      # Builtins of DFVM machine code that are written in alang
 │   └── tests/          # Self-hosting tests
 ├── dfvm/
@@ -133,67 +149,57 @@ alang/
 │ Bootstrap (C) │ ──► DFIR ──► aarch64/x86-64 ──► Mach-O/ELF
 └──────────────┘
     │
-    ▼ (compiles parser.al)
-┌──────────────────┐
-│ Self-hosting (al) │ ──► DFIR ──► aarch64/x86-64 ──► Mach-O/ELF
-└──────────────────┘
-    │
-    ▼ (also supports)
-┌──────────┐
-│ DFVM BC  │ ──► C / Swift / WASM / Rust interpreter
-└──────────┘
-    ▲
-    │ DFVM assembler (selfhost/dfvm_as.al) ──► Mach-O/ELF object files ──► system linker
-    │                                      └─► machine code in memory, run at once (--run)
-┌───────────────┐
-│ DFVM assembly │ ◄── self-hosting compiler, --emit-dfvm-asm
-└───────────────┘
+    ▼ (compiles parser.al and dfvm_as.al)
+┌──────────────────┐     ┌───────────────┐
+│ Self-hosting (al) │ ──► │ DFVM assembly │
+└──────────────────┘     └───────────────┘
+                                 │
+                                 ▼
+                 DFVM assembler (selfhost/dfvm_as.al)
+                    ├─► executable, no linker (--exec): Mach-O arm64, ELF aarch64/x86-64
+                    ├─► Mach-O/ELF object file (--object) ──► system linker
+                    ├─► machine code in memory, run at once (--run)
+                    └─► DFVM bytecode (--bytecode) ──► C / Swift / WASM / Rust interpreter
 ```
 
-The DFVM assembly path is being built out: the self-hosting compiler writes
-DFVM assembly text and a separate assembler, also written in alang, turns
-it into bytecode or into Mach-O/ELF object files with aarch64 or x86-64
-machine code for the system linker. Object files cover the instructions,
-memory access, system calls and the print builtins so far, which is enough
-for the compiler and the assembler to build themselves this way. With
-`--run` the assembler is a just-in-time virtual machine: it translates a
-program to machine code in memory and runs it at once, with no file and no
-linker. The format is described in [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md).
+The self-hosting compiler has one output: DFVM assembly text (with `--dfvm`
+the same program as DFVM bytecode). A separate assembler, also written in
+alang, turns the assembly into aarch64 or x86-64 machine code: a complete
+executable, an object file for the system linker, or code in memory that it
+runs at once, which makes it a just-in-time virtual machine. The compiler
+contains no machine code generator and no file format writer of its own.
+The format is described in [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md).
 
 ## Self-Hosting
 
-alang's compiler is self-hosting: the compiler is written in alang itself.
-The bootstrap C compiler compiles the self-hosting compiler, which then
-compiles itself. The **fixed point** is verified when the compiler compiling
-itself twice produces byte-identical output:
+alang's compiler is self-hosting: the compiler and the DFVM assembler are
+written in alang itself. The bootstrap C compiler builds both once, and
+from then on the two build themselves. The **fixed point** is verified
+when three generations in a row are byte-identical:
 
 ```bash
-# L1 = bootstrap compiles parser.al   (C toolchain and linker: this step only)
-# L2 = L1 compiles parser.al --exec   (the compiler writes the executable itself)
-# L3 = L2 compiles parser.al --exec
-# Fixed point: L2 == L3 (byte-identical executables)
+# L1, A1 = bootstrap compiles parser.al and dfvm_as.al  (C toolchain and linker: this step only)
+# g1 = L1 writes parser.dfasm and dfvm_as.dfasm, A1 --exec writes parser and dfvm-as
+# g2 = g1 builds itself the same way, g3 = g2 builds itself
+# Fixed point: g1 == g2 == g3 (assembly and executables, byte for byte)
 ./selfhost/tests/run_fixed_point.sh
 ```
 
-After the bootstrap step the self-hosting compiler depends on nothing but
-itself. It emits machine code, the executable file format (Mach-O or ELF)
-and, on macOS, the ad-hoc code signature that the system requires,
-including its own SHA-256. macOS itself still loads `dyld` and `libSystem`
-into every process, but compiled programs call nothing in them.
+After the bootstrap step the two programs depend on nothing but each
+other. The assembler emits machine code, the executable file format
+(Mach-O or ELF) and, on macOS, the ad-hoc code signature that the system
+requires, including its own SHA-256. macOS itself still loads `dyld` and
+`libSystem` into every process, but compiled programs call nothing in them.
 
-The compiler and the DFVM assembler also build themselves through DFVM
-assembly, object files and the system linker, and reach a fixed point
-there too:
+The same script also builds both programs through object files and the
+system linker and checks that they write the same files, and runs the
+compiler from memory (`dfvm-as parser.dfasm --run ...`) and checks that it
+writes the same assembly.
 
-```bash
-# parser.al, dfvm_as.al ──► DFVM assembly ──► object files ──► ld ──► parser, dfvm-as
-# Round 2 repeats this with the two programs round 1 made.
-# Fixed point: the assembly and the object files of both rounds are identical,
-# and the compiler built through DFVM compiles parser.al to the same
-# executable as the compiler built directly.  So does the compiler when the
-# assembler runs it from memory (dfvm-as parser.dfasm --run ...).
-./selfhost/tests/run_dfvm_fixed_point.sh
-```
+The bootstrap compiler has no indirect call, which the assembler needs
+only for `--run`, so the bootstrap-built assembler A1 is compiled with a
+stand-in for `__call_fn` and cannot run programs from memory. Every later
+generation can.
 
 ## Documentation
 
@@ -211,8 +217,8 @@ there too:
 | macOS    | x86-64      | ✅ Full |
 | Linux    | aarch64     | ✅ Full (QEMU verified) |
 | Linux    | x86-64      | ✅ Full (QEMU verified + self-hosting) |
-| FreeBSD  | aarch64     | ✅ Syscall support |
-| FreeBSD  | x86-64      | ✅ Syscall support |
+| FreeBSD  | aarch64     | ⚠️ Bootstrap compiler only |
+| FreeBSD  | x86-64      | ⚠️ Bootstrap compiler only |
 | iOS      | aarch64     | ✅ Via DFVM (Swift interpreter) |
 | Browser  | WASM        | ✅ Via DFVM (WASM interpreter) |
 
@@ -224,8 +230,8 @@ there too:
 | DFVM tests | 179/179 | ✅ |
 | Example tests | 59/59 | ✅ |
 | IR tests | 22/22 | ✅ |
-| QEMU tests | 58/58 | ✅ |
-| **Total** | **438/438** | ✅ |
+| QEMU tests | 55/55 | ✅ |
+| **Total** | **435/435** | ✅ |
 
 ## License
 

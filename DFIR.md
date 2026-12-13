@@ -2,7 +2,15 @@
 
 > **Version:** 0.4 (implemented)
 >
-> **Status:** Self-hosting achieved (L3==L4 byte-identical). Both aarch64 and x86-64 backends implemented in both bootstrap and self-hosting compilers
+> **Status:** Self-hosting achieved. The bootstrap compiler implements DFIR with aarch64 and x86-64 backends.
+>
+> **December 2026:** the self-hosting compiler (`selfhost/parser.al`) no longer
+> generates machine code and does not use DFIR. It writes DFVM assembly, and
+> the DFVM assembler (`selfhost/dfvm_as.al`) writes the machine code, the
+> object files and the executables from it; see `dfvm/ASSEMBLY.md`. Sections
+> below that describe machine code "of the self-hosting compiler" are marked
+> as removed and kept as a record. The bootstrap compiler in `bootstrap/` is
+> unchanged.
 
 ## 1. Overview
 
@@ -29,9 +37,12 @@ both functions and coroutines as first-class constructs.
 ```
 
 DFIR is the **only** IR in the compiler. There is no separate LLVM step.
-Both the bootstrap compiler (`bootstrap/`) and the self-hosting compiler
-(`selfhost/parser.al`) implement the full pipeline from source to native
-code for both aarch64 (macOS Mach-O/ELF) and x86-64 (ELF). The self-hosting compiler has achieved a byte-identical fixed point (L3==L4) on aarch64/Mach-O.
+The bootstrap compiler (`bootstrap/`) implements the full pipeline from
+source to native code for both aarch64 (macOS Mach-O/ELF) and x86-64 (ELF).
+The self-hosting compiler (`selfhost/parser.al`) goes another way since
+December 2026: it writes DFVM assembly, and the DFVM assembler
+(`selfhost/dfvm_as.al`) makes native code from that. The two build
+themselves and reach a byte-identical fixed point (section 17).
 
 ### 1.3 Three Layers
 
@@ -848,9 +859,17 @@ fn main() (r: i32) {
 ## 14. Builtins Reference
 
 The self-hosting compiler (`parser.al`) implements a set of built-in functions
-that are recognized by name and compiled to inline assembly. Builtins with the
-`__` prefix are low-level operations; `print`/`println` are higher-level I/O
-builtins.
+that are recognized by name. Builtins with the `__` prefix are low-level
+operations; `print`/`println` are higher-level I/O builtins. Since December
+2026 the compiler writes them as DFVM instructions and builtin calls
+(`dfvm/ASSEMBLY.md` lists them), and the DFVM assembler writes the machine
+code. A `__` name that the DFVM output does not know is a compile error.
+
+> **Removed in December 2026.** Sections 14.1 to 14.5 describe the direct machine
+> code generator that `selfhost/parser.al` had until then. The self-hosting
+> compiler now writes DFVM assembly and `selfhost/dfvm_as.al` generates the
+> machine code (see `dfvm/ASSEMBLY.md`). The text is kept as a record.
+
 
 ### 14.1 Builtin Dispatch
 
@@ -959,6 +978,11 @@ are assigned sequentially starting from 0, in declaration order.
 
 ### 15.4 Constructor Codegen
 
+> **Removed in December 2026.** This section describes the direct machine
+> code generator that `selfhost/parser.al` had until then. The self-hosting
+> compiler now writes DFVM assembly and `selfhost/dfvm_as.al` generates the
+> machine code (see `dfvm/ASSEMBLY.md`). The text is kept as a record.
+
 When the compiler encounters a call expression like `Some(42)`, it first
 checks `enum_lookup()`. If the name matches a variant, `gen_enum_constructor()`
 is called instead of a normal function call.
@@ -1037,6 +1061,11 @@ The `emit_match(scrutinee, first_case)` and `emit_case(pattern, bind_var, body)`
 functions construct these AST nodes.
 
 ### 16.3 Codegen (`gen_match`)
+
+> **Removed in December 2026.** This section describes the direct machine
+> code generator that `selfhost/parser.al` had until then. The self-hosting
+> compiler now writes DFVM assembly and `selfhost/dfvm_as.al` generates the
+> machine code (see `dfvm/ASSEMBLY.md`). The text is kept as a record.
 
 The match codegen works as follows:
 
@@ -1124,19 +1153,21 @@ done:
 ## 17. Self-Compilation Chain
 
 The alang compiler achieves self-hosting through an iterative bootstrap
-process. The bootstrap C compiler (`minica_test_build`) compiles the
-self-hosting compiler source (`parser.al`) into a native binary. Each
-generation of the compiler can then compile the next.
+process. The self-hosting side is two programs written in alang: the
+compiler (`selfhost/parser.al`), which writes DFVM assembly, and the DFVM
+assembler (`selfhost/dfvm_as.al`), which writes machine code from it. The
+bootstrap C compiler (`minica_test_build`) compiles both once. Each
+generation of the two can then build the next.
 
 ### 17.1 Bootstrap Levels
 
-| Level | Compiler | Description |
+| Level | Built by | Description |
 |-------|----------|-------------|
-| **L0** | `minica_test_build` (C) | Bootstrap compiler written in C, compiled with `make minica_test_build` |
-| **L1** | L0 compiles `parser.al` | First native alang compiler binary |
-| **L2** | L1 compiles `parser.al` | Second generation compiler |
-| **L3** | L2 compiles `parser.al` | Third generation compiler |
-| **L4** | L3 compiles `parser.al` | Fourth generation compiler |
+| **L0** | C compiler | Bootstrap compiler `minica_test_build`, built with `make minica_test_build` |
+| **L1**, **A1** | L0 and the system linker | The compiler and the assembler as first native binaries |
+| **g1** | L1 and A1 | `parser` and `dfvm-as`, generation 1 |
+| **g2** | g1 | Generation 2 |
+| **g3** | g2 | Generation 3 |
 
 ### 17.2 Build Process
 
@@ -1144,44 +1175,59 @@ generation of the compiler can then compile the next.
 # Step 1: Build the C bootstrap compiler (L0)
 cd bootstrap && make minica_test_build
 
-# Step 2: L0 compiles parser.al → L1 object file
+# Step 2: L0 compiles parser.al and dfvm_as.al, the system linker links them.
+# The bootstrap has no indirect call, so dfvm_as.al gets a stand-in for
+# __call_fn here (selfhost/tests/common.sh, ensure_a1); A1 cannot --run.
 ./bootstrap/minica_test_build selfhost/parser.al /tmp/L1.o --aarch64 --mach-o
-
-# Step 3: Link L1
 ld -arch arm64 -platform_version macos 14.0 14.0 -o /tmp/L1 /tmp/L1.o \
     -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk \
     -e _main
+# (the same two commands for the assembler give /tmp/A1)
 
-# Step 4: L1 compiles parser.al → L2
-/tmp/L1 selfhost/parser.al /tmp/L2.o --aarch64 --mach-o
-ld -arch arm64 -platform_version macos 14.0 14.0 -o /tmp/L2 /tmp/L2.o \
-    -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk \
-    -e _main
+# Step 3: generation 1. No linker from here on.
+/tmp/L1 selfhost/parser.al  g1/parser.dfasm
+/tmp/L1 selfhost/dfvm_as.al g1/dfvm_as.dfasm
+/tmp/A1 g1/parser.dfasm  g1/parser  --exec
+/tmp/A1 g1/dfvm_as.dfasm g1/dfvm-as --exec
 
-# Step 5: L2 compiles parser.al → L3, L3 compiles → L4 (repeat)
+# Step 4: generations 2 and 3, each built by the two programs before it
+g1/parser selfhost/parser.al g2/parser.dfasm ; g1/dfvm-as g2/parser.dfasm g2/parser --exec ; ...
 ```
 
 ### 17.3 Fixed Point Verification
 
 The self-compilation chain reaches a **fixed point** when consecutive
-generations produce byte-identical object files:
+generations are byte-identical:
 
 ```
-L3.o == L4.o  (byte-identical)
+g1/parser  == g2/parser  == g3/parser      (and the two .dfasm files)
+g1/dfvm-as == g2/dfvm-as == g3/dfvm-as
 ```
 
-This demonstrates that the compiler is fully self-hosting: it can compile
-its own source code reproducibly, and the output has stabilized.
+This demonstrates that the compiler and the assembler are fully
+self-hosting: they build their own source code reproducibly, and the
+output has stabilized. `selfhost/tests/run_fixed_point.sh` runs the chain
+and the comparison. It also builds both programs through object files
+(`dfvm-as --object`) and the system linker, and runs the compiler from
+memory (`dfvm-as parser.dfasm --run`), and checks that these write the
+same files.
 
 ### 17.4 L1 Usage in Tests
 
 The test scripts (`selfhost/tests/run_tests.sh` and
-`selfhost/tests/run_examples.sh`) build L1 and use it as the compiler for
-testing individual compiler features and example programs.
+`selfhost/tests/run_examples.sh`) build L1 and A1, let them build the
+assembler of generation 1, and use L1 and that assembler for testing
+individual compiler features and example programs. `ALANG_COMPILER` and
+`DFVM_AS` name other programs to test.
 
 ---
 
 ## 18. Stack Frame Layout
+
+> **Removed in December 2026.** This section describes the direct machine
+> code generator that `selfhost/parser.al` had until then. The self-hosting
+> compiler now writes DFVM assembly and `selfhost/dfvm_as.al` generates the
+> machine code (see `dfvm/ASSEMBLY.md`). The text is kept as a record.
 
 ### 18.1 Prologue
 
@@ -1287,22 +1333,38 @@ restore all 16 registers, followed by `ADD SP, SP, #160` (via `gen_add_sp()`).
 
 ## 19. Platform Support
 
-The alang compiler supports multiple OS/ISA combinations. Both the
-self-hosting compiler (`parser.al`) and the bootstrap compiler
-(`minica_test_build`) support **aarch64** and **x86-64** backends.
+The alang compiler supports multiple OS/ISA combinations. The bootstrap
+compiler (`minica_test_build`) has **aarch64** and **x86-64** backends.
+The self-hosting compiler (`parser.al`) writes DFVM assembly for a target,
+and the DFVM assembler (`dfvm_as.al`) writes **aarch64** and **x86-64**
+machine code from it.
 
 ### 19.1 Supported Targets
 
-#### Self-Hosting Compiler (aarch64 + x86-64)
+#### Self-Hosting Compiler and DFVM Assembler
 
-| Flag | Platform | ISA | `g_target_os` | `g_target_isa` | Object Format |
-|------|----------|-----|---------------|----------------|---------------|
-| (default) | macOS | aarch64 | 0 | 0 | Mach-O |
-| `--target linux` | Linux | aarch64 | 1 | 0 | ELF |
-| `--target freebsd` | FreeBSD | aarch64 | 2 | 0 | ELF |
-| `--x86-64 --target linux` | Linux | x86-64 | 1 | 1 | ELF |
-| `--x86-64 --exec` | Linux | x86-64 | 1 | 1 | ELF (ET_EXEC) |
-| `--aarch64 --exec` | Linux | aarch64 | 1 | 0 | ELF (ET_EXEC) |
+The compiler needs the target because system call numbers and a few
+constants in its output differ:
+
+| Compiler flag | Platform | ISA | `g_target_os` | `g_target_isa` |
+|------|----------|-----|---------------|----------------|
+| (default on macOS) | macOS | aarch64 | 0 | 0 |
+| `--target=linux` (`--aarch64`) | Linux | aarch64 | 1 | 0 |
+| `--target=linux --x86-64` (default of a compiler that runs on Linux x86-64) | Linux | x86-64 | 1 | 1 |
+| `--target=freebsd` | FreeBSD | aarch64 | 2 | 0 |
+
+The assembler takes the same `--target=macos|linux` and
+`--aarch64|--x86-64` and writes:
+
+| Assembler flag | macOS aarch64 | Linux aarch64 | Linux x86-64 |
+|------|------|------|------|
+| `--object` | Mach-O object | ELF (ET_REL) | ELF (ET_REL) |
+| `--exec` | signed Mach-O executable | static ELF (ET_EXEC) | static ELF (ET_EXEC) |
+| `--run` | runs from memory | runs from memory | runs from memory |
+| `--bytecode` | DFVM bytecode (the same for every target) | | |
+
+The assembler writes no files for FreeBSD and none for macOS on x86-64.
+`--exec`, `--elf` and `--mach-o` are no longer options of the compiler.
 
 #### Bootstrap Compiler (aarch64 + x86-64)
 
@@ -1313,48 +1375,57 @@ self-hosting compiler (`parser.al`) and the bootstrap compiler
 | `--x86-64 --elf` | Linux | x86-64 | ELF |
 | `--x86-64 --exec` | Linux | x86-64 | ELF (ET_EXEC) |
 
-The `--exec` flag (both compilers) produces a static ELF executable
-(ET_EXEC with PT_LOAD) instead of a relocatable object (ET_REL), for
-direct QEMU testing. The entry point is at the `main` function offset.
+The `--exec` flag of the bootstrap compiler produces a static ELF
+executable (ET_EXEC with PT_LOAD) instead of a relocatable object
+(ET_REL), for direct QEMU testing. The entry point is at the `main`
+function offset.
 
 ### 19.2 Syscall Numbers
 
 Syscall numbers differ across operating systems. The self-hosting compiler
-uses two sets of globals:
+deals with them in two places:
 
-- **Runtime syscalls** (`SC_*`): Used by the compiler's own runtime
-  (always macOS aarch64, since the compiler runs on macOS Apple Silicon)
-- **Target syscalls** (`TSC_*`): Used by code generation for the target
-  platform (set per `--target` and `--x86-64`)
+- **Runtime syscalls** (`SC_*` globals): used by the compiler's and the
+  assembler's own runtime. They start with the macOS aarch64 numbers; when
+  the compiler builds itself or the assembler for Linux x86-64 it starts
+  them with the Linux numbers instead (`is_host_runtime_program`).
+- **Target syscalls**: the numbers the compiler writes into the DFVM
+  assembly of a program for socket, file and graph operations (`dfvm_sc`
+  picks by `--target` and `--x86-64`), and the numbers the assembler uses
+  in the machine code of the builtins.
 
 #### aarch64
 
-| Syscall | macOS | Linux | FreeBSD | Runtime Global | Target Global |
-|---------|-------|-------|---------|----------------|---------------|
-| `read` | 3 | 63 | 3 | `SC_READ` | -- |
-| `write` | 4 | 64 | 4 | `SC_WRITE` | `TSC_WRITE` |
-| `open` | 5 | 56 | 5 | `SC_OPEN` | -- |
-| `close` | 6 | 57 | 6 | `SC_CLOSE` | -- |
-| `mmap` | 197 | 222 | 477 | `SC_MMAP` | `TSC_MMAP` |
-| `exit` | 1 | 93 | 1 | `SC_EXIT` | -- |
+| Syscall | macOS | Linux | FreeBSD | Runtime Global |
+|---------|-------|-------|---------|----------------|
+| `read` | 3 | 63 | 3 | `SC_READ` |
+| `write` | 4 | 64 | 4 | `SC_WRITE` |
+| `open` | 5 | 56 | 5 | `SC_OPEN` |
+| `close` | 6 | 57 | 6 | `SC_CLOSE` |
+| `mmap` | 197 | 222 | 477 | `SC_MMAP` |
+| `exit` | 1 | 93 | 1 | `SC_EXIT` |
 
 #### x86-64
 
-| Syscall | macOS | Linux | FreeBSD | Target Global |
-|---------|-------|-------|---------|---------------|
-| `read` | 0x2000003 | 0 | 3 | -- |
-| `write` | 0x2000004 | 1 | 4 | `TSC_WRITE` |
-| `open` | 0x2000005 | 2 | 5 | -- |
-| `close` | 0x2000006 | 3 | 6 | -- |
-| `mmap` | 0x20000C5 | 9 | 477 | `TSC_MMAP` |
-| `exit` | 0x2000001 | 60 | 1 | -- |
+| Syscall | macOS | Linux | FreeBSD |
+|---------|-------|-------|---------|
+| `read` | 0x2000003 | 0 | 3 |
+| `write` | 0x2000004 | 1 | 4 |
+| `open` | 0x2000005 | 2 | 5 |
+| `close` | 0x2000006 | 3 | 6 |
+| `mmap` | 0x20000C5 | 9 | 477 |
+| `exit` | 0x2000001 | 60 | 1 |
 
 > **Note:** macOS x86-64 syscalls have a 0x02000000 class offset.
-> The self-hosting compiler targets Linux x86-64 (via QEMU cross-compilation)
-> from a macOS aarch64 host. The bootstrap compiler also
-> targets Linux x86-64.
+> The DFVM assembler writes x86-64 code for Linux only. The bootstrap
+> compiler also targets Linux x86-64.
 
 ### 19.3 Syscall Calling Conventions (ABI)
+
+> **Removed in December 2026.** Where sections 19.3 to 19.7 speak of the self-hosting compiler, they describe the direct machine
+> code generator that `selfhost/parser.al` had until then. The self-hosting
+> compiler now writes DFVM assembly and `selfhost/dfvm_as.al` generates the
+> machine code (see `dfvm/ASSEMBLY.md`). The text is kept as a record.
 
 #### aarch64 ABI
 
@@ -1606,30 +1677,26 @@ mmap parameters for `__malloc(size)`:
 
 ### 19.8 Output Formats
 
-| Compiler | Platform | ISA | Format | Flag |
+| Program | Platform | ISA | Format | Flag |
 |----------|----------|-----|--------|------|
-| Self-hosting | macOS | aarch64 | Mach-O | (default) |
-| Self-hosting | Linux | aarch64 | ELF (ET_REL) | `--target=linux --elf` |
-| Self-hosting | Linux | aarch64 | ELF (ET_EXEC) | `--target=linux --exec` |
-| Self-hosting | FreeBSD | aarch64 | ELF (ET_REL) | `--target=freebsd --elf` |
-| Self-hosting | FreeBSD | aarch64 | ELF (ET_EXEC) | `--target=freebsd --exec` |
-| Self-hosting | Linux | x86-64 | ELF (ET_REL) | `--x86-64 --target=linux --elf` |
-| Self-hosting | Linux | x86-64 | ELF (ET_EXEC) | `--x86-64 --target=linux --exec` |
+| Self-hosting compiler | any | any | DFVM assembly text | (default) |
+| Self-hosting compiler | any | any | DFVM bytecode | `--dfvm` |
+| DFVM assembler | macOS | aarch64 | Mach-O object | `--object` |
+| DFVM assembler | macOS | aarch64 | Mach-O executable, signed | `--exec` |
+| DFVM assembler | Linux | aarch64 | ELF (ET_REL) | `--object --target=linux --aarch64` |
+| DFVM assembler | Linux | aarch64 | ELF (ET_EXEC) | `--exec --target=linux --aarch64` |
+| DFVM assembler | Linux | x86-64 | ELF (ET_REL) | `--object --target=linux --x86-64` |
+| DFVM assembler | Linux | x86-64 | ELF (ET_EXEC) | `--exec --target=linux --x86-64` |
 | Bootstrap | macOS | aarch64 | Mach-O | `--aarch64 --mach-o` |
 | Bootstrap | Linux | aarch64 | ELF | `--aarch64 --elf` |
 | Bootstrap | Linux | x86-64 | ELF | `--x86-64 --elf` |
 | Bootstrap | Linux | x86-64 | ELF (ET_EXEC) | `--x86-64 --exec` |
 
-The `--exec` flag produces a static ELF executable (ET_EXEC) with a PT_LOAD
-program header, load address 0x400000, and entry point at the `main`
-function offset. This allows the binary to run directly as `/init` in a
-QEMU initramfs without a linker.
-
-For `--exec` mode, the compiler also emits an exit syscall at the end of
-`main()` to properly terminate the process:
-- aarch64 Linux: `MOV X8, #93; SVC #0` (exit)
-- aarch64 macOS: `MOV X16, #1; SVC #0x80` (exit)
-- x86-64 Linux: `MOV RAX, #60; SYSCALL` (exit_group)
+`--exec` produces a static executable that runs without a linker: for
+Linux an ELF file (ET_EXEC) with load address 0x400000, which can run
+directly as `/init` in a QEMU initramfs. The start code of the program
+calls `main` and then the exit system call with its result.
+`dfvm/ASSEMBLY.md` describes the files the assembler writes.
 
 ### 19.9 Runtime (No libc)
 
@@ -1663,9 +1730,11 @@ The compiler supports QEMU-based runtime testing for generated binaries:
 |----------|-------------|---------------|--------|
 | aarch64 Linux | `qemu-system-aarch64` | Debian netboot `linux` | ✅ Pass |
 | x86-64 Linux | `qemu-system-x86_64` | Debian `vmlinuz-amd64` | ✅ Pass |
-| FreeBSD | `qemu-system-aarch64` | FreeBSD bootonly ISO | ✅ Verified |
+| FreeBSD | -- | -- | Not tested: the DFVM assembler writes no FreeBSD files |
 
-QEMU tests compile programs as static ELF executables (`--exec` flag),
+QEMU tests build programs as static ELF executables (the compiler writes
+DFVM assembly and `dfvm-as --exec` the file; the bootstrap tests use its
+`--exec` flag),
 package them as `/init` in a minimal initramfs (cpio archive), boot the
 Linux kernel in QEMU, and verify exit codes. The kernel panics after
 `/init` exits (expected behavior for PID 1), and the exit code is
@@ -1784,14 +1853,14 @@ arch/aarch64/  — AArch64 backend (Mach-O/ELF)
 arch/x86-64/   — x86-64 backend (ELF)
 ```
 
-**Self-hosting compiler (alang):**
+**Self-hosting compiler and DFVM assembler (alang):**
 ```
-selfhost/parser.al (~5520 lines) — Lexer, parser, AST, codegen, object file output
-  - aarch64 backend: Mach-O and ELF
-  - x86-64 backend: ELF
+selfhost/parser.al   — Lexer, parser, AST, DFVM output (assembly text or bytecode), DFVM interpreter
+selfhost/dfvm_as.al  — DFVM assembler: bytecode, aarch64 and x86-64 machine code,
+                       Mach-O and ELF object files and executables, code in memory (--run)
+selfhost/dfvm_rt.al  — Builtins of DFVM machine code that are written in alang
   - Syscall-based runtime (no libc)
-  - Graph pipeline codegen (source |> transform |> sink)
-  - Self-hosting fixed point: L3==L4 (byte-identical on aarch64/Mach-O)
+  - Self-hosting fixed point: three generations byte-identical (section 17)
 ```
 
 ### Key Design Decisions

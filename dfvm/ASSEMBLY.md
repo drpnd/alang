@@ -5,13 +5,13 @@ it, and the DFVM assembler reads it:
 
 ```
 alang source ──► DFVM assembly ──► DFVM assembler ──► bytecode (.dfvm) ──► interpreter
-   parser.al --emit-dfvm-asm        dfvm_as.al    ├──► object file (.o) ──► system linker ──► executable
+   parser.al                        dfvm_as.al    ├──► object file (.o) ──► system linker ──► executable
                                                   ├──► executable file, no linker (--exec)
                                                   └──► machine code in memory, run at once (--run)
 ```
 
 ```sh
-parser  program.al program.dfasm --emit-dfvm-asm   # compiler: source to assembly
+parser  program.al program.dfasm                   # compiler: source to assembly
 
 dfvm-as program.dfasm program.dfvm --bytecode      # assembler: assembly to bytecode
 parser  program.dfvm /dev/null --run-dfvm          # run the bytecode
@@ -27,7 +27,10 @@ dfvm-as program.dfasm --run                        # assembler: translate into m
 ```
 
 `parser` is a build of `selfhost/parser.al` and `dfvm-as` a build of
-`selfhost/dfvm_as.al` (`parser selfhost/dfvm_as.al dfvm-as --exec`).
+`selfhost/dfvm_as.al` (`parser selfhost/dfvm_as.al dfvm_as.dfasm`, then
+`dfvm-as dfvm_as.dfasm dfvm-as --exec`). DFVM assembly is the only thing
+the compiler writes, apart from the bytecode of `--dfvm`: every program in
+machine code is made by the assembler.
 
 The format follows the "DFVM Text Format" section of design document 15
 (`15-dfvm.md`): stack code, one instruction per line, `;;` comments,
@@ -40,14 +43,13 @@ the compiler can translate to DFVM, the assembled bytecode is byte for byte
 the file that `parser --dfvm` writes directly. Object files hold machine
 code for aarch64 or x86-64 and are linked by the system linker; they cover
 the instructions and all builtins: printing, floats, strings, channels,
-coroutines and the scheduler (see "Object files"). The compiler and the
-assembler build themselves this way: both sources go through DFVM assembly,
-object files and the system linker, and the programs that come out
-reproduce the same files (see "Self-hosting"). With `--exec` the assembler
-writes the same machine code as a whole program that can be run, with no
-linker (see "Executable files"). With `--run` it puts the code into memory
-and runs it at once, with no file and no linker (see "Running from
-memory").
+coroutines and the scheduler (see "Object files"). With `--exec` the
+assembler writes the same machine code as a whole program that can be run,
+with no linker (see "Executable files"). With `--run` it puts the code
+into memory and runs it at once, with no file and no linker (see "Running
+from memory"). The compiler and the assembler build themselves this way:
+both sources go through DFVM assembly and `--exec`, and the programs that
+come out reproduce the same files (see "Self-hosting").
 
 ## A small program
 
@@ -248,8 +250,7 @@ A negative result means that the call failed, on every system: it is the
 error number with a minus sign (`-2` when a file does not exist). Linux
 returns it like that. macOS returns the positive error number and sets the
 carry flag, so the machine code for macOS negates the result when the
-carry flag is set. The compiler's direct code does the same for
-`__syscall` and for the socket, `fcntl` and `poll` builtins.
+carry flag is set.
 
 In bytecode the three are `LOAD_PTR` (`46`), `STORE_PTR` (`47`) and
 `SYSCALL_RAW` (`63`). `LOAD_PTR` and `STORE_PTR` take one byte for the type
@@ -315,7 +316,7 @@ right numbers only as machine code or in an interpreter with floats.
 
 `alloc` takes a number of bytes and returns the address of that much new
 memory, filled with zeros, which the program gets from the kernel (one
-`mmap` per call, as `__malloc` in the direct code generator). Like the
+`mmap` per call). Like the
 memory instructions it works in machine code only, and the interpreter
 in `parser.al` reports it.
 
@@ -348,8 +349,7 @@ memory on the stack of the running function, at an address that 16
 divides. The memory is not set to zero and is gone when the function
 returns. Values that lie on the stack when `alloca` runs end up above
 the new memory and are lost for the instructions after it, so a program
-calls it with nothing else on the stack: `mut p = __alloca(n)` in alang,
-as with the direct code generator.
+calls it with nothing else on the stack: `mut p = __alloca(n)` in alang.
 
 ## Errors
 
@@ -490,7 +490,7 @@ coroutines and the scheduler are functions written in alang, in
 A channel is a ring of 8-byte values in memory from `alloc`: the
 capacity, the place of the next value to write, the place of the next
 value to read, the number of values waiting, and from offset 32 one slot
-for every value. This is the layout of the direct code generator.
+for every value.
 
 The assembler carries the DFVM assembly of that file as text (`rt_text` in
 `dfvm_as.al`). When a program calls one of these builtins in machine
@@ -501,7 +501,7 @@ coroutines and the scheduler are added only to a program that uses one
 of those builtins. The functions are not
 symbols of the object file: every object file that needs them has its
 own copy. New strings get their memory from `alloc` and are never given
-back, as in the direct code generator.
+back.
 
 After a change to `dfvm_rt.al`, `selfhost/dfvm_rt_embed.sh` compiles it
 and writes `rt_text` again; `selfhost/dfvm_rt_embed.sh --check` (which
@@ -515,7 +515,7 @@ them themselves.
 ### Coroutines in machine code
 
 A coroutine runs on a stack of its own, in 128 KiB of memory from
-`alloc`, as in the direct code generator. The first bytes of that
+`alloc`. The first bytes of that
 memory describe it: at +0 the stack pointer of the side that is not
 running (of the coroutine while it waits, of its resumer while it runs),
 at +8 the value handed over by the last `yield` or the result, at +16 a 1
@@ -559,8 +559,8 @@ file and resumed in another.
 The assembler reports these with `... is not supported in object files
 yet` and writes no file:
 
-- The builtin `unknown`, which the compiler writes for a call of a
-  function the program does not define.
+- The builtin `unknown`. The compiler does not write it any more: a
+  call of a function the file does not define is `call @NAME N`.
 - `push_fn` and `push_fn_name` of a function from another file, so the
   function of a coroutine is in the file that creates the coroutine.
 
@@ -659,7 +659,8 @@ compiles `program.al` with a compiler that exists only in memory.
 
 ## What the compiler can translate today
 
-`--emit-dfvm-asm` and `--dfvm` cover the same part of the language:
+The assembly text and the bytecode of `--dfvm` cover the same part of the
+language:
 integers, strings, globals, `let` and `mut`, arithmetic, comparisons and
 bit operations, `if`, `while`, `for`, `break` and `continue`, function
 calls, closures called with `__call_fn`, coroutines with `yield` and
@@ -672,6 +673,23 @@ enums and `match`, `route` declarations, graphs and floats. That is
 more than the compiler's own source and the assembler's source use. The
 compiler writes no DFVM file after any error.
 
+The compiler reports what it cannot translate: a call with another number
+of arguments than the function has parameters (`wrong number of
+arguments`), a builtin with a `__` name that has no DFVM form (`unknown
+builtin function`; among them `__sched_wake`, `__prefetch`, the
+`__region_` and `__slab_` builtins and the float memory builtins of the
+bootstrap compiler) and a name that is neither a variable nor a function
+(`undefined variable or function`).
+
+A call of a function that the file does not define is written as a call
+all the same (`call @NAME N`), so that a program can be compiled file by
+file: in an object file the assembler leaves such a call to the linker
+(see "Object files"), and everywhere else it reports `unknown function`.
+The other file must come from DFVM assembly too: the functions of a C
+library have other names and take their arguments another way, so a
+program cannot call them. Bytecode has no such call, and `--dfvm` reports
+`undefined function`.
+
 A float literal is `make_f64` with its three numbers, and `__fadd`,
 `__fsub`, `__fmul`, `__fdiv`, `__f2i`, `__i2f` and `__fprint` are the
 float builtins. An expression is a float when it is a float literal, a
@@ -683,11 +701,10 @@ and `>=` with a float on one side compare the bits of the difference
 (`fsub`) with 0, which is right for negative numbers as well; `==` and
 `!=` compare the bits of the two values. The compiler converts nothing:
 a whole number next to a float in an operation is taken for the bits of
-a float. (The direct code generator knows literals and declared locals
-only, and compares the bits of the values.)
+a float.
 
 `await c` outside of a coroutine is `coro_resume`. In a coroutine it is a
-loop, as in the direct code generator: it resumes `c`, and as long as `c`
+loop: it resumes `c`, and as long as `c`
 has not finished it yields the value it got to its own resumer and
 resumes `c` again; the value of the `await` is the result of `c`. The
 loop keeps the coroutine and the value in two hidden locals (`__dfvm_w`,
@@ -705,8 +722,8 @@ added (4 on macOS and FreeBSD, 2048 on Linux). A program that uses them
 is therefore written for one system: compile it with the `--target` and
 processor options of the machine that runs it. Like `__syscall` they
 need machine code. On aarch64 Linux the number written for `__poll` is
-that of the direct code generator, 73, which is `ppoll` there and takes
-its timeout differently; that target has no runtime in the compiler yet.
+73, which is `ppoll` there and takes its timeout differently, so `__poll`
+does not work on that target yet.
 
 A `route` declaration is a function with one parameter:
 
@@ -722,8 +739,8 @@ route Classify {
 with x as its argument, and returns what the handler returns; without
 such an arm it returns 0. The parameter has the name the first arm gives
 it, and an arm that uses another name gets a local of that name. The
-condition is an expression like any other, as in the direct code
-generator. A handler that is not a function of the program is an error.
+condition is an expression like any other. A handler that is not a
+function of the program is an error.
 
 The graphs of a program are its `main` function, so a program with a
 graph cannot define `main` itself. Every `graph` block is a loop, and
@@ -766,11 +783,7 @@ In place of `f` a stage may have a closure (`map(|x| x * 2)`,
 `reduce(|x, acc| x + acc, 0)`). The files and sockets are system calls
 which the compiler writes with the numbers of its target, as for the
 socket builtins, so a program with a graph is compiled for the system
-that runs it and needs machine code. The stages are those of the direct
-code generator. Its sources and sinks for TCP do not work (it reads
-from descriptor 0 instead of the connection and fills in the socket
-address in the layout of Linux only), so for these the DFVM output
-follows what the declaration says and not that code.
+that runs it and needs machine code.
 
 An enum value is the address of 16 new bytes from `alloc`: the number of
 the variant and, at offset 8, the argument of a variant that has one.
@@ -778,7 +791,7 @@ the variant and, at offset 8, the argument of a variant that has one.
 and so on for a match inside a match), compares the number of the
 variant case by case, and stores the argument in the local a case names
 in parentheses. A case whose pattern is not a variant is left out, and
-when no case fits nothing happens, as in the direct code generator.
+when no case fits nothing happens.
 
 An array element `a[i]` is the 8 bytes at `a + i * 8`, read with
 `i64.load` and written with `i64.store`, so it needs machine code like
@@ -792,17 +805,15 @@ the slot `r.24`. A struct literal (`Point { x: 1, y: 2 }`) as the first
 value of a local sets its first slot to 0 and stores the fields it names.
 A local without a struct type whose first value is a struct literal
 (`let p = Point { x: 1, y: 2 }`) takes the slots up to the last field the
-literal sets. The direct code generator lays a struct local out the same
-way and finds a field the same way, its offset / 8 slots after the first
-slot of the local. In DFVM output a field that lies outside the slots of
+literal sets. A field is found its offset / 8 slots after the first
+slot of the local. A field that lies outside the slots of
 its local is an error (`field outside its variable`); this happens when a
 local that is not declared with its struct type gets a field the literal
 did not set. The field of anything else than a local
 has the value of what stands in front of the last name, and storing to it
-stores nothing, as in the direct generator.
+stores nothing.
 
-The DFVM output follows the direct code generator where the language
-leaves a choice:
+Where the language leaves a choice, the DFVM output does this:
 
 - `&&` and `||` are `i64.and` and `i64.or`: both sides are always
   evaluated.
@@ -819,54 +830,51 @@ leaves a choice:
 - `__mem_store` and `__byte_store` have the stored value as their value.
 
 A program that declares the compiler's runtime globals (`SC_WRITE`,
-`SC_READ`, `SC_OPEN`, `SC_CLOSE`, `SC_MMAP`, `SC_EXIT`, `g_target_os`,
-`T_MAP_FLAGS`) and is compiled with `--target=linux --x86-64` gets the
-Linux numbers as the first values of these globals, as the direct
-generator stores them at the start of `main`. This is how one source of
-the compiler serves macOS and Linux.
+`SC_READ`, `SC_OPEN`, `SC_CLOSE`, `SC_MMAP`, `SC_EXIT`, `g_target_os`)
+and is compiled with `--target=linux --x86-64` gets the Linux numbers as
+the first values of these globals, and of `SC_UNLINK`, `T_MAP_FLAGS` and
+`g_target_isa` if it has them. This is how one source of the compiler and
+one of the assembler serve macOS and Linux, and why a compiler that runs
+on Linux x86-64 writes for Linux x86-64 unless it is told otherwise.
 
 ## Self-hosting
 
 The compiler (`selfhost/parser.al`) and the assembler
-(`selfhost/dfvm_as.al`) can be built through DFVM:
+(`selfhost/dfvm_as.al`) build themselves, with no other tool:
 
 ```sh
-parser  selfhost/parser.al parser.dfasm --emit-dfvm-asm
-dfvm-as parser.dfasm parser.o --object
-ld -o parser2 parser.o                     # for macOS see "Object files"
+parser  selfhost/parser.al  parser.dfasm
+parser  selfhost/dfvm_as.al dfvm_as.dfasm
+dfvm-as parser.dfasm  parser2  --exec
+dfvm-as dfvm_as.dfasm dfvm-as2 --exec
 ```
 
-`parser2` is a full compiler. Its code came through DFVM assembly and the
-assembler; the code it writes with `--exec` still comes from the direct
-code generator.
+`parser2` and `dfvm-as2` are the next generation of the two programs.
 
-Without a linker:
+The first generation comes from the bootstrap compiler in C, which
+compiles both sources (`bootstrap/minica_test_build`, then the system
+linker). The bootstrap has no indirect call, which the assembler needs for
+`--run` only, so `dfvm_as.al` is compiled there with a stand-in for
+`__call_fn` at its end (`ensure_a1` in `selfhost/tests/common.sh`) and
+the bootstrap-built assembler cannot run a program from memory.
 
-```sh
-dfvm-as parser.dfasm parser2 --exec
-```
+`selfhost/tests/run_fixed_point.sh` checks this on macOS/arm64 and
+Linux/x86-64. The bootstrap-built compiler and assembler make generation
+1, generation 1 makes generation 2 and generation 2 makes generation 3.
+The script requires that
 
-`selfhost/tests/run_dfvm_fixed_point.sh` checks this on macOS/arm64 and
-Linux/x86-64. It builds the compiler and the assembler through DFVM, once
-with programs from the direct generator and once more with the two
-programs that came out, and requires that
+1. the assembly text and the executable files of the compiler and of the
+   assembler are byte-identical in the three generations,
+2. built through object files and the system linker instead
+   (`--object`), the two programs write the same assembly text and the
+   same files,
+3. the compiler run from memory (`dfvm-as parser.dfasm --run`) writes the
+   same assembly text, and
+4. on macOS `codesign --verify --strict` accepts the executable files.
 
-1. the assembly text and the object files of the two rounds are
-   byte-identical,
-2. the compiler built through DFVM compiles `parser.al` with `--exec` to
-   the same bytes as the compiler built directly, and
-3. the compiler run from memory (`dfvm-as parser.dfasm --run`) writes
-   those bytes as well, and
-4. the executable files that the assembler writes for the compiler and for
-   itself (`--exec`) are byte-identical in the two rounds and work like
-   the linked programs (on macOS `codesign --verify --strict` must accept
-   them).
-
-It also prints sizes and self-compile times. On Linux x86-64 the compiler
-built through DFVM is about a quarter of the size of the direct one
-(372,024 bytes linked, 338,018 bytes as an executable file of the
-assembler, against 1,516,318 bytes) and compiles itself in about the same
-time.
+It also prints sizes and times. On Linux x86-64 the compiler is an
+executable file of 160,659 bytes and the assembler one of 110,557 bytes;
+the compiler that generated machine code itself was 1,520,848 bytes.
 
 ## Limits
 

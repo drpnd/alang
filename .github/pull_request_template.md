@@ -16,7 +16,7 @@ Brief description of what this PR does.
 - [ ] IR tests pass (`make test_ir`)
 - [ ] DFIR tests pass (`make test_dfir`)
 - [ ] Example tests pass (`sh tests/run_examples.sh`)
-- [ ] Self-hosting fixed point verified (if `parser.al` was modified)
+- [ ] Self-hosting fixed point verified (if `parser.al`, `dfvm_as.al` or `dfvm_rt.al` was modified)
 
 ## Checklist
 

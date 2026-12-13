@@ -46,34 +46,46 @@ All tests should pass before submitting a PR.
 
 ### 3. Verify Self-Hosting Fixed Point
 
-If you modify the self-hosting compiler (`selfhost/parser.al`), verify
-the fixed point:
+If you modify the self-hosting compiler (`selfhost/parser.al`), the DFVM
+assembler (`selfhost/dfvm_as.al`) or its runtime (`selfhost/dfvm_rt.al`),
+verify the fixed point:
 
 ```bash
 cd ~/projects/alang
-
-# L1: bootstrap compiles parser.al. This is the only step that needs the
-# C toolchain and the system linker.
-./bootstrap/minica_test_build selfhost/parser.al /tmp/L1.o --aarch64 --mach-o
-ld -arch arm64 -platform_version macos 14.0 14.0 -o /tmp/L1 /tmp/L1.o \
-   -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk -e _main
-
-# L2: L1 compiles parser.al straight to a signed executable (no linker)
-/tmp/L1 selfhost/parser.al /tmp/L2 --exec
-
-# L3: L2 compiles parser.al
-/tmp/L2 selfhost/parser.al /tmp/L3 --exec
-
-# Verify fixed point
-cmp /tmp/L2 /tmp/L3 && echo "✅ Fixed point verified"
+./selfhost/tests/run_fixed_point.sh /tmp/alang-fp
 ```
 
-`selfhost/tests/run_fixed_point.sh` runs these steps (through L4) for you.
+The script does these steps:
 
-With `--exec` the self-hosted compiler writes the complete executable
-itself: Mach-O with an ad-hoc code signature on macOS, static ELF on
-Linux. Nothing but the compiler is needed after L1. Without `--exec` it
-still writes a relocatable object for a system linker.
+```bash
+# L1 and A1: the bootstrap compiles the compiler and the assembler. This is
+# the only step that needs the C toolchain and the system linker. (The
+# script adds a stand-in for __call_fn to dfvm_as.al here, because the
+# bootstrap has no indirect call.)
+./bootstrap/minica_test_build selfhost/parser.al L1.o --aarch64 --mach-o
+./bootstrap/minica_test_build dfvm_as_with_stand_in.al A1.o --aarch64 --mach-o
+ld ... -o L1 L1.o ; ld ... -o A1 A1.o
+
+# Generation 1: L1 writes DFVM assembly, A1 writes signed executables (no linker)
+./L1 selfhost/parser.al  g1/parser.dfasm
+./L1 selfhost/dfvm_as.al g1/dfvm_as.dfasm
+./A1 g1/parser.dfasm  g1/parser  --exec
+./A1 g1/dfvm_as.dfasm g1/dfvm-as --exec
+
+# Generations 2 and 3: the same four commands with the programs of the
+# generation before
+# Fixed point: every file of g1, g2 and g3 is the same, byte for byte
+cmp g1/parser g2/parser && cmp g2/parser g3/parser && echo "✅ Fixed point verified"
+```
+
+The compiler writes DFVM assembly text and nothing else. The assembler
+writes the complete executable from it with `--exec` (Mach-O with an
+ad-hoc code signature on macOS, static ELF on Linux), a relocatable object
+for a system linker with `--object`, or runs the program from memory with
+`--run`. Nothing but these two programs is needed after L1 and A1.
+
+After a change to `selfhost/dfvm_rt.al`, run `selfhost/dfvm_rt_embed.sh`
+to put the new text into `dfvm_as.al`.
 
 ## How to Contribute
 
@@ -99,7 +111,7 @@ Open a GitHub issue with the `enhancement` label. Describe:
 3. **Write code** following the style guidelines below
 4. **Add tests** in `bootstrap/tests/` or `examples/`
 5. **Run all tests** — they must pass
-6. **Verify self-hosting fixed point** if you modified `parser.al`
+6. **Verify self-hosting fixed point** if you modified `parser.al`, `dfvm_as.al` or `dfvm_rt.al`
 7. **Commit** with a clear message (see format below)
 8. **Open a Pull Request**
 
