@@ -7762,35 +7762,134 @@ fn dfvm_node_send(ch: i64, v: i64) (r: i64)
     mut r = 0
 }
 
-// The head of the loop of a node that reads the channel in the hidden
-// local ch: wait for a value (chan_wait_recv), leave the loop through the
-// handle *done once the channel is closed and empty, and take the value
-// into __g_v.  Returns the head of the loop.
-fn dfvm_node_recv(ch: i64, done: i64) (r: i64)
+// The hidden local b becomes chan_recv_b(the channel in the hidden local
+// ch): in a coroutine it waits while the channel is empty.
+fn dfvm_node_take(ch: i64, b: i64) (r: i64)
 {
     let sc: i64 = 0
-    let top: i64 = 0
+    let sb: i64 = 0
     mut sc = ch
+    mut sb = b
+    mut r = dfvm_hl_push(sc)
+    mut r = dfvm_ins_builtin(24, 1)
+    mut r = dfvm_hl_pop(sb)
+    mut r = 0
+}
+
+// The address of value number i (a hidden local) of the batch in the
+// hidden local b, on the stack: b + 8 + i * 8.
+fn dfvm_node_slot(b: i64, i: i64) (r: i64)
+{
+    let sb: i64 = 0
+    let si: i64 = 0
+    mut sb = b
+    mut si = i
+    mut r = dfvm_hl_push(sb)
+    mut r = dfvm_hl_push(si)
+    mut r = dfvm_ins_i64(8)
+    mut r = dfvm_ins(18)
+    mut r = dfvm_ins(16)
+    mut r = dfvm_ins_i64(8)
+    mut r = dfvm_ins(16)
+    mut r = 0
+}
+
+// The hidden local i becomes i + 1.
+fn dfvm_node_inc(i: i64) (r: i64)
+{
+    let si: i64 = 0
+    mut si = i
+    mut r = dfvm_hl_push(si)
+    mut r = dfvm_ins_i64(1)
+    mut r = dfvm_ins(16)
+    mut r = dfvm_hl_pop(si)
+    mut r = 0
+}
+
+// Store the hidden local n as the count of the batch in the hidden local
+// b (its first word).
+fn dfvm_node_count(b: i64, n: i64) (r: i64)
+{
+    let sb: i64 = 0
+    let sn: i64 = 0
+    mut sb = b
+    mut sn = n
+    mut r = dfvm_hl_push(sb)
+    mut r = dfvm_hl_push(sn)
+    mut r = dfvm_ins_mem(1, 0)
+    mut r = 0
+}
+
+// The head of the loop over the values of the batch in __g_b: leave it
+// through the handle *done after the last one, else take the next value
+// into __g_v.  Returns the head of the loop.
+fn dfvm_node_each(done: i64) (r: i64)
+{
+    let top: i64 = 0
     mut top = dfvm_loop_head()
-    mut r = dfvm_hl_push(sc)
-    mut r = dfvm_ins_builtin(96, 1)
-    __mem_store(done, dfvm_br_fwd(82))
-    mut r = dfvm_hl_push(sc)
-    mut r = dfvm_ins_builtin(19, 1)
+    mut r = dfvm_hl_push("__g_b")
+    mut r = dfvm_ins_mem(0, 0)
+    mut r = dfvm_hl_push("__g_i")
+    mut r = dfvm_ins(35)
+    __mem_store(done, dfvm_br_fwd(81))
+    mut r = dfvm_node_slot("__g_b", "__g_i")
+    mut r = dfvm_ins_mem(0, 0)
     mut r = dfvm_hl_pop("__g_v")
+    mut r = dfvm_node_inc("__g_i")
     mut r = top
 }
 
-// The source of graph block bi as a coroutine __gi_N(out): it reads the
-// values and sends them to the channel out, and closes it when the
-// source is exhausted.
+// The head of the loop of a node over the batches that come through the
+// channel in __g_cin: wait for one (chan_wait_recv), leave the loop
+// through the handle *done once the channel is closed and empty, and take
+// the batch into __g_b with __g_i at 0.  Returns the head of the loop.
+fn dfvm_node_recv(done: i64) (r: i64)
+{
+    let top: i64 = 0
+    mut top = dfvm_loop_head()
+    mut r = dfvm_hl_push("__g_cin")
+    mut r = dfvm_ins_builtin(96, 1)
+    __mem_store(done, dfvm_br_fwd(82))
+    mut r = dfvm_hl_push("__g_cin")
+    mut r = dfvm_ins_builtin(19, 1)
+    mut r = dfvm_hl_pop("__g_b")
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_hl_pop("__g_i")
+    mut r = top
+}
+
+// The number of values in a batch of graph block bi: 1 when its source
+// is a TCP connection, whose values must go on at once; else 64.
+fn dfvm_node_batch(bi: i64) (r: i64)
+{
+    let kind: i64 = 0
+    mut kind = dfvm_uri_kind(__mem_load(g_graph_src_uris + bi * 8))
+    mut r = 64
+    if kind == 1 { mut r = 1 }
+    if kind == 2 { mut r = 1 }
+}
+
+// Values go from node to node in batches: memory of 8 + 64 * 8 bytes,
+// the number of values and then the values.  Every edge between two
+// nodes has a channel of full batches and a channel of empty ones
+// (eight batches each, made by main), so a batch is used again and again
+// and a channel operation moves many values at once.
+
+// The source of graph block bi as a coroutine __gi_N(out, free): it reads
+// the values into empty batches from free and sends the full ones to out;
+// once the source is exhausted it sends the last batch, even an empty
+// one, and closes out.
 fn dfvm_graph_source_node(bi: i64) (r: i64)
 {
     let sbi: i64 = 0
     let top: i64 = 0
+    let inner: i64 = 0
     let done: i64 = 0
+    let full: i64 = 0
+    let bsize: i64 = 0
     mut sbi = bi
-    mut r = dfvm_node_begin(dfvm_node_name(105, sbi), "__g_cout", 0)
+    mut bsize = dfvm_node_batch(sbi)
+    mut r = dfvm_node_begin(dfvm_node_name(105, sbi), "__g_cout", "__g_fout")
     // The descriptor of the source and 32 bytes of memory: the value on
     // its way in, and behind it a socket address.
     mut r = dfvm_ins_i64(0)
@@ -7799,24 +7898,39 @@ fn dfvm_graph_source_node(bi: i64) (r: i64)
     mut r = dfvm_ins_builtin(31, 1)
     mut r = dfvm_hl_pop("__g_buf")
     mut top = dfvm_loop_head()
+    mut r = dfvm_node_take("__g_fout", "__g_ob")
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_hl_pop("__g_m")
+    mut inner = dfvm_loop_head()
     mut r = dfvm_graph_source(__mem_load(g_graph_src_uris + sbi * 8))
     mut r = dfvm_ins_i64(0)
     mut r = dfvm_ins(35)
     mut done = dfvm_br_fwd(81)
+    mut r = dfvm_node_slot("__g_ob", "__g_m")
     mut r = dfvm_hl_push("__g_buf")
     mut r = dfvm_ins_mem(0, 0)
-    mut r = dfvm_hl_pop("__g_v")
-    mut r = dfvm_node_send("__g_cout", "__g_v")
+    mut r = dfvm_ins_mem(1, 0)
+    mut r = dfvm_node_inc("__g_m")
+    // the next value into the same batch until it is full
+    mut r = dfvm_hl_push("__g_m")
+    mut r = dfvm_ins_i64(bsize)
+    mut r = dfvm_ins(34)
+    mut r = dfvm_br_back(81, inner)
+    mut r = dfvm_node_count("__g_ob", "__g_m")
+    mut r = dfvm_node_send("__g_cout", "__g_ob")
     mut r = dfvm_br_back(80, top)
     mut r = dfvm_br_here(done)
+    mut r = dfvm_node_count("__g_ob", "__g_m")
+    mut r = dfvm_node_send("__g_cout", "__g_ob")
     mut r = dfvm_node_end("__g_cout")
 }
 
 // The stages of graph block bi (block_start to block_end, not included)
-// as a coroutine __gf_N(in, out): for every value of the channel in it
-// runs the stages one after the other, as one loop, and sends what comes
-// out of them to the channel out; a block with a reduce sends one value,
-// the accumulator, once the channel in is closed.  Then it closes out.
+// as a coroutine __gf_N(in, free_in, out, free_out): for every batch of
+// in it runs the stages, one value after the other, puts what comes out
+// of them into an empty batch from free_out and sends that to out, and
+// gives the batch of in back to free_in.  A block with a reduce sends
+// one value, the accumulator, once in is closed.  Then it closes out.
 fn dfvm_graph_stage_node(bi: i64, block_start: i64, block_end: i64) (r: i64)
 {
     let sbi: i64 = 0
@@ -7826,14 +7940,21 @@ fn dfvm_graph_stage_node(bi: i64, block_start: i64, block_end: i64) (r: i64)
     let has_reduce: i64 = 0
     let first: i64 = 0
     let top: i64 = 0
+    let each: i64 = 0
     let done: i64 = 0
+    let bdone: i64 = 0
     let cl: i64 = 0
     let tname: i64 = 0
     let hd: i64 = 0
     mut sbi = bi
     mut bs = block_start
     mut be = block_end
-    mut r = dfvm_node_begin(dfvm_node_name(102, sbi), "__g_cin", "__g_cout")
+    mut r = dfvm_node_begin(dfvm_node_name(102, sbi), "__g_cin", "__g_fin")
+    mut r = dfvm_var_add("__g_cout", 2)
+    mut r = dfvm_slot_decl("param", "__g_cout")
+    mut r = dfvm_var_add("__g_fout", 3)
+    mut r = dfvm_slot_decl("param", "__g_fout")
+    mut g_var_count = 4
     // The first value of the accumulator is that of the block's last
     // reduce.
     mut has_reduce = 0
@@ -7867,45 +7988,80 @@ fn dfvm_graph_stage_node(bi: i64, block_start: i64, block_end: i64) (r: i64)
         }
         mut i = i + 1
     }
-    // One turn of the loop for every value
+    // One turn of the outer loop for every batch, of the inner loop for
+    // every value
     mut hd = malloc(8)
-    mut top = dfvm_node_recv("__g_cin", hd)
+    mut top = dfvm_node_recv(hd)
     mut done = __mem_load(hd)
+    if has_reduce == 0 {
+        mut r = dfvm_node_take("__g_fout", "__g_ob")
+        mut r = dfvm_ins_i64(0)
+        mut r = dfvm_hl_pop("__g_m")
+    }
+    mut each = dfvm_node_each(hd)
+    mut bdone = __mem_load(hd)
     mut i = bs
     while i < be {
-        mut r = dfvm_graph_stage(i, i - bs, top)
+        mut r = dfvm_graph_stage(i, i - bs, each)
         mut i = i + 1
     }
     if has_reduce == 0 {
-        mut r = dfvm_node_send("__g_cout", "__g_v")
+        mut r = dfvm_node_slot("__g_ob", "__g_m")
+        mut r = dfvm_hl_push("__g_v")
+        mut r = dfvm_ins_mem(1, 0)
+        mut r = dfvm_node_inc("__g_m")
+    }
+    mut r = dfvm_br_back(80, each)
+    mut r = dfvm_br_here(bdone)
+    mut r = dfvm_node_send("__g_fin", "__g_b")
+    if has_reduce == 0 {
+        mut r = dfvm_node_count("__g_ob", "__g_m")
+        mut r = dfvm_node_send("__g_cout", "__g_ob")
     }
     mut r = dfvm_br_back(80, top)
     mut r = dfvm_br_here(done)
     if has_reduce == 1 {
-        mut r = dfvm_node_send("__g_cout", "__g_acc")
+        mut r = dfvm_node_take("__g_fout", "__g_ob")
+        mut r = dfvm_hl_push("__g_ob")
+        mut r = dfvm_ins_i64(1)
+        mut r = dfvm_ins_mem(1, 0)
+        mut r = dfvm_hl_push("__g_ob")
+        mut r = dfvm_ins_i64(8)
+        mut r = dfvm_ins(16)
+        mut r = dfvm_hl_push("__g_acc")
+        mut r = dfvm_ins_mem(1, 0)
+        mut r = dfvm_node_send("__g_cout", "__g_ob")
     }
     mut r = dfvm_node_end("__g_cout")
 }
 
-// The sink of graph block bi as a coroutine __go_N(in): it gives every
-// value of the channel in to the sink until the channel is closed.
+// The sink of graph block bi as a coroutine __go_N(in, free): it gives
+// every value of the batches of in to the sink and the batches back to
+// free, until in is closed.
 fn dfvm_graph_sink_node(bi: i64) (r: i64)
 {
     let sbi: i64 = 0
     let top: i64 = 0
+    let each: i64 = 0
     let done: i64 = 0
+    let bdone: i64 = 0
     let hd: i64 = 0
     mut sbi = bi
-    mut r = dfvm_node_begin(dfvm_node_name(111, sbi), "__g_cin", 0)
+    mut r = dfvm_node_begin(dfvm_node_name(111, sbi), "__g_cin", "__g_fin")
     mut r = dfvm_ins_i64(0)
     mut r = dfvm_hl_pop("__g_out")
     mut r = dfvm_ins_i64(32)
     mut r = dfvm_ins_builtin(31, 1)
     mut r = dfvm_hl_pop("__g_buf")
     mut hd = malloc(8)
-    mut top = dfvm_node_recv("__g_cin", hd)
+    mut top = dfvm_node_recv(hd)
     mut done = __mem_load(hd)
+    mut each = dfvm_node_each(hd)
+    mut bdone = __mem_load(hd)
     mut r = dfvm_graph_sink(__mem_load(g_graph_sink_uris + sbi * 8))
+    mut r = dfvm_br_back(80, each)
+    mut r = dfvm_br_here(bdone)
+    mut r = dfvm_node_send("__g_fin", "__g_b")
     mut r = dfvm_br_back(80, top)
     mut r = dfvm_br_here(done)
     mut r = dfvm_node_end(0)
@@ -7959,51 +8115,74 @@ fn dfvm_graph_nodes() (r: i64)
     mut r = 0
 }
 
-// __sched_spawn(__g_q, __coro_create(name, the hidden local c1, and c2
-// unless it is 0)), the result dropped.
-fn dfvm_node_spawn(name: i64, c1: i64, c2: i64) (r: i64)
+// __sched_spawn(__g_q, __coro_create(name, the hidden locals c1 and c2,
+// and c3 and c4 unless c3 is 0)), the result dropped.
+fn dfvm_node_spawn(name: i64, c1: i64, c2: i64, c3: i64, c4: i64) (r: i64)
 {
     let sn: i64 = 0
     let s1: i64 = 0
     let s2: i64 = 0
+    let s3: i64 = 0
+    let s4: i64 = 0
     mut sn = name
     mut s1 = c1
     mut s2 = c2
+    mut s3 = c3
+    mut s4 = c4
     mut r = dfvm_hl_push("__g_q")
     mut r = dfvm_ins_fn_name(sn)
     mut r = dfvm_hl_push(s1)
-    if s2 != 0 {
-        mut r = dfvm_hl_push(s2)
-        mut r = dfvm_ins_builtin(14, 3)
+    mut r = dfvm_hl_push(s2)
+    if s3 != 0 {
+        mut r = dfvm_hl_push(s3)
+        mut r = dfvm_hl_push(s4)
+        mut r = dfvm_ins_builtin(14, 5)
     } else {
-        mut r = dfvm_ins_builtin(14, 2)
+        mut r = dfvm_ins_builtin(14, 3)
     }
     mut r = dfvm_ins_builtin(21, 2)
     mut r = dfvm_ins(68)
     mut r = 0
 }
 
-// A new channel of 128 values in the hidden local name.
-fn dfvm_node_chan(name: i64) (r: i64)
+// An edge of a graph block: a new channel of eight batches in the hidden
+// local data, and one in free that holds eight empty batches, numbers
+// first to first + 7 of the memory in __g_pool.
+fn dfvm_node_edge(data: i64, free: i64, first: i64) (r: i64)
 {
-    let sn: i64 = 0
-    mut sn = name
-    mut r = dfvm_ins_i64(128)
+    let sd: i64 = 0
+    let sf: i64 = 0
+    let k: i64 = 0
+    mut sd = data
+    mut sf = free
+    mut r = dfvm_ins_i64(8)
     mut r = dfvm_ins_builtin(17, 1)
-    mut r = dfvm_hl_pop(sn)
+    mut r = dfvm_hl_pop(sd)
+    mut r = dfvm_ins_i64(8)
+    mut r = dfvm_ins_builtin(17, 1)
+    mut r = dfvm_hl_pop(sf)
+    mut k = 0
+    while k < 8 {
+        mut r = dfvm_hl_push(sf)
+        mut r = dfvm_hl_push("__g_pool")
+        mut r = dfvm_ins_i64((first + k) * 528)
+        mut r = dfvm_ins(16)
+        mut r = dfvm_ins_builtin(18, 2)
+        mut r = dfvm_ins(68)
+        mut k = k + 1
+    }
     mut r = 0
 }
 
 // One graph block, number bi, in main: its nodes (the source, the stages
-// when it has any, the sink) are coroutines joined by channels of 128
-// values, which a scheduler runs on a worker each, so that reading,
-// computing and writing overlap.  The values keep their order.  main
-// goes on when all nodes have finished.
+// when it has any, the sink) are coroutines joined by channels, which a
+// scheduler runs on a worker each, so that reading, computing and
+// writing overlap.  The values keep their order.  main goes on when all
+// nodes have finished.
 fn dfvm_graph_block(bi: i64, block_start: i64, block_end: i64) (r: i64)
 {
     let sbi: i64 = 0
     let nodes: i64 = 0
-    let last: i64 = 0
     mut sbi = bi
     mut nodes = 2
     if block_start < block_end {
@@ -8015,15 +8194,19 @@ fn dfvm_graph_block(bi: i64, block_start: i64, block_end: i64) (r: i64)
     mut r = dfvm_ins_i64(nodes)
     mut r = dfvm_ins_builtin(140, 2)
     mut r = dfvm_ins(68)
-    mut r = dfvm_node_chan("__g_c1")
-    mut r = dfvm_node_spawn(dfvm_node_name(105, sbi), "__g_c1", 0)
-    mut last = "__g_c1"
+    // the batches: 528 bytes each, eight for every edge
+    mut r = dfvm_ins_i64((nodes - 1) * 8 * 528)
+    mut r = dfvm_ins_builtin(31, 1)
+    mut r = dfvm_hl_pop("__g_pool")
+    mut r = dfvm_node_edge("__g_c1", "__g_f1", 0)
+    mut r = dfvm_node_spawn(dfvm_node_name(105, sbi), "__g_c1", "__g_f1", 0, 0)
     if nodes == 3 {
-        mut r = dfvm_node_chan("__g_c2")
-        mut r = dfvm_node_spawn(dfvm_node_name(102, sbi), "__g_c1", "__g_c2")
-        mut last = "__g_c2"
+        mut r = dfvm_node_edge("__g_c2", "__g_f2", 8)
+        mut r = dfvm_node_spawn(dfvm_node_name(102, sbi), "__g_c1", "__g_f1", "__g_c2", "__g_f2")
+        mut r = dfvm_node_spawn(dfvm_node_name(111, sbi), "__g_c2", "__g_f2", 0, 0)
+    } else {
+        mut r = dfvm_node_spawn(dfvm_node_name(111, sbi), "__g_c1", "__g_f1", 0, 0)
     }
-    mut r = dfvm_node_spawn(dfvm_node_name(111, sbi), last, 0)
     mut r = dfvm_hl_push("__g_q")
     mut r = dfvm_ins_builtin(22, 1)
     mut r = dfvm_ins(68)

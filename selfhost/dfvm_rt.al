@@ -180,14 +180,30 @@ fn rt_chan_create(cap: i64) (r: i64)
     mut r = c
 }
 
-// Take the lock of the channel c: wait while another thread holds it.
-fn rt_chan_lock(c: i64) (r: i64)
+// Take the lock at address a (0 free, 1 taken): while another thread
+// holds it, look at it again and again, and give the processor away
+// after every 100 looks.  Locks are held for a few instructions only.
+fn rt_chan_spin(a: i64) (r: i64)
 {
+    let n: i64 = 0
     let res: i64 = 0
-    while __atomic_swap(c + 32, 1) != 0 {
-        mut res = __thread_yield()
+    while __atomic_swap(a, 1) != 0 {
+        mut n = 0
+        while __atomic_load(a) != 0 {
+            mut n = n + 1
+            if n > 100 {
+                mut res = __thread_yield()
+                mut n = 0
+            }
+        }
     }
     mut r = 0
+}
+
+// Take the lock of the channel c.
+fn rt_chan_lock(c: i64) (r: i64)
+{
+    mut r = rt_chan_spin(c + 32)
 }
 
 // Give the lock of the channel c back.
@@ -253,9 +269,7 @@ fn rt_chan_ready(co: i64) (r: i64)
     let q: i64 = 0
     let res: i64 = 0
     mut q = __mem_load(co + 48)
-    while __atomic_swap(q + 16, 1) != 0 {
-        mut res = __thread_yield()
-    }
+    mut res = rt_chan_spin(q + 16)
     mut res = rt_chan_put(q + 24, co)
     __atomic_store(q + 16, 0)
     if __atomic_load(q + 48) != 0 {
@@ -720,11 +734,7 @@ fn rt_sched_set_workers(q: i64, n: i64) (r: i64)
 // Take the lock at address a.
 fn rt_sched_lock(a: i64) (r: i64)
 {
-    let res: i64 = 0
-    while __atomic_swap(a, 1) != 0 {
-        mut res = __thread_yield()
-    }
-    mut r = 0
+    mut r = rt_chan_spin(a)
 }
 
 // Wake a worker of the scheduler q that sleeps, if one does.
@@ -912,7 +922,9 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
     let s: i64 = 0
     let res: i64 = 0
     let go: i64 = 0
+    let idle: i64 = 0
     mut own = q + 128 + k * 32 + 8
+    mut idle = 0
     while __atomic_load(q + 64) == 0 {
         mut c = rt_sched_pop(own)
         if c == 0 {
@@ -922,15 +934,23 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
             mut c = rt_sched_steal(q, k)
         }
         if c == 0 {
-            // sleep: count itself first, then look once more, so that a
-            // coroutine queued meanwhile is not missed
-            mut res = __atomic_add(q + 48, 1)
-            mut s = __atomic_load(q + 56) & 4294967295
-            if rt_sched_idle(q) == 1 {
-                mut res = __thread_wait(q + 56, s)
+            // look again a number of times before sleeping: work often
+            // comes within microseconds, and sleeping and waking cost
+            // system calls
+            mut idle = idle + 1
+            if idle > 2000 {
+                // sleep: count itself first, then look once more, so that
+                // a coroutine queued meanwhile is not missed
+                mut idle = 0
+                mut res = __atomic_add(q + 48, 1)
+                mut s = __atomic_load(q + 56) & 4294967295
+                if rt_sched_idle(q) == 1 {
+                    mut res = __thread_wait(q + 56, s)
+                }
+                mut res = __atomic_add(q + 48, 0 - 1)
             }
-            mut res = __atomic_add(q + 48, 0 - 1)
         } else {
+            mut idle = 0
             if __mem_load(c + 16) == 0 {
                 mut res = __coro_switch(c)
             }
@@ -1048,12 +1068,21 @@ fn rt_sched_run(q: i64) (r: i64)
 //   +24  the next free byte of that memory  +32  the end of it
 //   +40  the number of workers of __par_for (0: not set yet)
 
-// Take the lock at address a: wait while another thread holds it.
+// Take the lock at address a: wait while another thread holds it (as
+// rt_chan_spin, which programs without channels do not have).
 fn rt_par_lock(a: i64) (r: i64)
 {
+    let n: i64 = 0
     let res: i64 = 0
     while __atomic_swap(a, 1) != 0 {
-        mut res = __thread_yield()
+        mut n = 0
+        while __atomic_load(a) != 0 {
+            mut n = n + 1
+            if n > 100 {
+                mut res = __thread_yield()
+                mut n = 0
+            }
+        }
     }
     mut r = 0
 }

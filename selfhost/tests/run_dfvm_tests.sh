@@ -2208,6 +2208,20 @@ graph third { source(\"file:$TMPDIR/graph_in.bin\") |> filter(odd) |> reduce(add
 graph fourth { source(\"file:$TMPDIR/graph_missing.bin\") |> sink(\"stdout\") }" \
     "121 16" 0
 
+# More values than one batch: values go from node to node in batches of
+# 64, and the nodes run on workers of their own.  1000 values (0 to 999)
+# through a map, a filter and a reduce; then the last nine in order.
+gk_i=0
+: > "$TMPDIR/graph_k.bin"
+while [ $gk_i -lt 1000 ]; do
+    printf "\\$(printf %03o $((gk_i % 256)))\\$(printf %03o $((gk_i / 256)))\\000\\000\\000\\000\\000\\000" >> "$TMPDIR/graph_k.bin"
+    gk_i=$((gk_i + 1))
+done
+dfvm_host_test "dfvm_graph_batches" \
+    "graph main { source(\"file:$TMPDIR/graph_k.bin\") |> map(|x| x * 2) |> filter(|x| x % 3 != 0) |> reduce(|x, acc| x + acc, 0) |> sink(\"stdout\") }
+graph second { source(\"file:$TMPDIR/graph_k.bin\") |> filter(|x| x > 990) |> sink(\"stdout\") }" \
+    "665334 991 992 993 994 995 996 997 998 999" 0
+
 fi
 fi
 
