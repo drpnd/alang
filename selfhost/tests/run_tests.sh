@@ -481,6 +481,86 @@ compile_and_run "float_fprint" \
     'fn main() (r: i32) { let x: f64 = 42.0 __fprint(x) mut r = 0 }' \
     "42"
 
+echo "--- Integers and Floats Together ---"
+# The compiler converts between whole numbers and floats where the
+# bootstrap does: when a value is assigned to a variable of the other
+# kind, on the whole-number side of + - * / next to a float, and for a
+# whole number given to __mem_store_f32.  A float becomes a whole number
+# by dropping the fraction.  The numbers of these tests are also what
+# the bootstrap gives for the same statements.
+compile_and_run "float_conv_assign" \
+    'fn main() (r: i32) { let n: i64 = 7 let nf: f64 = 0.0 mut nf = n let a: i64 = 0 mut a = nf * 1.5 println(a) mut a = 0.0 - 2.5 println(a) mut r = 0 }' \
+    "10-2"
+
+compile_and_run "float_conv_let" \
+    'fn main() (r: i32) { let z: f64 = 3 let b: i64 = z / 2.0 * 10.0 println(b) let t: f32 = 4 let ti: i64 = t / 8.0 * 100.0 println(ti) mut r = 0 }' \
+    "1550"
+
+compile_and_run "float_conv_arithmetic" \
+    'fn main() (r: i32) { let x: f64 = 2.5 let k: i64 = 3 println(__f2i((x + k) * 10.0)) println(__f2i((k - x) * 10.0)) println(__f2i(k * x * 10.0)) println(__f2i(k / x * 100.0)) mut r = 0 }' \
+    "55575120"
+
+compile_and_run "float_conv_loop_sum" \
+    'fn main() (r: i32) { let acc: f64 = 0 let i: i64 = 0 while i < 4 { mut acc = acc + i mut i = i + 1 } println(__f2i(acc * 10.0)) mut r = 0 }' \
+    "60"
+
+# The result variable of a function has the type the function declares,
+# and a call of a function with a float result is a float.
+compile_and_run "float_conv_function_result" \
+    'fn half(n: i64) (r: f64) { mut r = n mut r = r / 2 }
+fn twice(x: f64) (r: i64) { mut r = x * 2.0 }
+fn main() (r: i32) { let h: f64 = half(5) println(__f2i(h * 10.0)) println(__f2i(half(3) + 1)) println(twice(2.5)) mut r = 0 }' \
+    "2525"
+
+compile_and_run "float_conv_negative" \
+    'fn main() (r: i32) { let x: f64 = 2.5 let y: f64 = -x println(__f2i(y * 10.0)) let k: i64 = 4 let z: f64 = -k println(__f2i(z * 10.0)) println(__f2i(-x * 4.0)) mut r = 0 }' \
+    "-25-40-10"
+
+compile_and_run "float_conv_mem_store_f32" \
+    'fn main() (r: i32) { let p = __malloc(16) __mem_store_f32(p, 3) println(__mem_load(p) & 4294967295) let k: i64 = 0 - 2 __mem_store_f32(p + 8, k) println(__mem_load(p + 8) & 4294967295) mut r = 0 }' \
+    "10779361283221225472"
+
+compile_and_run "float_conv_match_arm" \
+    'enum C { A, B }
+fn main() (r: i32) { let f: f64 = 0.0 let c: i64 = B match c { A => mut f = 1, B => mut f = 2 } println(__f2i(f * 1.5)) mut r = 0 }' \
+    "3"
+
+# A whole number is converted in a comparison with a float as well, and
+# a local without a type is a float when its first value is one.
+compile_and_run "float_conv_compare" \
+    'fn main() (r: i32) { let x: f64 = 2.5 let k: i64 = 3 let z: f64 = 3.0 if x < k { println(1) } else { println(0) } if k < x { println(1) } else { println(0) } if x > k { println(1) } else { println(0) } if k > x { println(1) } else { println(0) } if x <= k { println(1) } else { println(0) } if k >= x { println(1) } else { println(0) } if z == k { println(1) } else { println(0) } if z != k { println(1) } else { println(0) } mut r = 0 }' \
+    "10011110"
+
+compile_and_run "float_conv_let_without_type" \
+    'fn half(n: i64) (r: f64) { mut r = n mut r = r / 2 }
+fn main() (r: i32) { let h = half(5) println(__f2i(h * 10.0)) let x: f64 = 2.5 let w = -x println(__f2i(w * 2.0)) mut r = 0 }' \
+    "25-5"
+
+# A name declared a second time in a function with another type has the
+# new type from there on.
+compile_and_run "float_conv_declared_again" \
+    'fn main() (r: i32) { let i: i64 = 0 while i < 1 { let t: i64 = 7 println(t / 2) mut i = i + 1 } mut i = 0 while i < 1 { let t: f64 = 7 println(__f2i(t / 2 * 10.0)) mut i = i + 1 } mut r = 0 }' \
+    "335"
+
+# A global declared as a float is a float where it is used, and a value
+# assigned to it is converted.  Its initial value can only be 0 (the
+# bootstrap takes any float literal).
+compile_and_run "float_conv_global" \
+    'let H: f64 = 0.0
+let N: i64 = 0
+fn main() (r: i32) { mut H = 2.5 println(__f2i(H * 2.0)) let w: f64 = H println(__f2i(w * 4.0)) mut H = 7 println(__f2i(H * 2.0)) let k: i64 = 3 mut H = k println(__f2i(H + 0.5)) mut N = 3.9 println(N) println(__f2i(H + H)) mut r = 0 }' \
+    "51014336"
+
+compile_fails "error_float_global_initial_value" \
+    'let G: f64 = 1.5
+fn main() (r: i32) { mut r = 0 }' \
+    "the initial value of a float global must be 0"
+
+compile_fails "error_float_global_whole_initial_value" \
+    'let G: f64 = 3
+fn main() (r: i32) { mut r = 0 }' \
+    "the initial value of a float global must be 0"
+
 echo "--- Route Conditions ---"
 compile_and_run "route_condition_numbers" \
     'fn big(p: i64) (r: i64) { mut r = 3 }

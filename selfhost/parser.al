@@ -167,6 +167,7 @@ let g_str_pos: i64 = 0
 let g_glob_name: i64 = 0
 let g_glob_off: i64 = 0
 let g_glob_val: i64 = 0
+let g_glob_float: i64 = 0
 let g_glob_count: i64 = 0
 // const_eval: 0 while the expression is a constant, else why it is not
 let g_const_bad: i64 = 0
@@ -2100,10 +2101,16 @@ fn glob_init_value(gidx: i64, gname: i64) (r: i64)
     mut r = 0
 }
 
+// A global declared f64 or f32 is a float for the code that uses it (see
+// dfvm_name_float).  Its initial value can only be 0: the 64 bits of
+// another float are made at run time (rt.make_f64), and a whole number
+// would be stored as its integer bits.
 fn parse_glob_decl() (r: i64)
 {
     let gidx: i64 = 0
     let gname: i64 = 0
+    let ty: i64 = 0
+    let isf: i64 = 0
     mut r = advance()
     if cur_type() == 1 {
         mut gname = cur_val()
@@ -2112,11 +2119,21 @@ fn parse_glob_decl() (r: i64)
     }
     if is_op(58) == 1 {
         mut r = advance()
-        if cur_type() == 1 { mut r = parse_type_ext() }
+        if cur_type() == 1 {
+            mut ty = parse_type_ext()
+            if ty > 0 { mut isf = is_float_type(ty) }
+            __mem_store(g_glob_float + gidx * 8, isf)
+        }
     }
     if is_op(61) == 1 {
         mut r = advance()
         mut r = glob_init_value(gidx, gname)
+        if isf == 1 {
+            if __mem_load(g_glob_val + gidx * 8) != 0 {
+                __mem_store(g_glob_val + gidx * 8, 0)
+                mut r = compile_error("the initial value of a float global must be 0 (assign it in a function)", gname)
+            }
+        }
     }
     mut r = 0
 }
@@ -2846,6 +2863,18 @@ fn is_f64_type(ty: i64) (r: i64)
     }
 }
 
+// 1 when the type name ty is a float type, f64 or f32.  A float of either
+// type is the 64 bits of a double in its slot.
+fn is_float_type(ty: i64) (r: i64)
+{
+    mut r = is_f64_type(ty)
+    if r == 0 {
+        if ty > 0 {
+            if my_str_eq(ty, "f32") == 1 { mut r = 1 }
+        }
+    }
+}
+
 fn extract_type(p: i64) (r: i64)
 {
     let pk: i64 = 0
@@ -2928,6 +2957,7 @@ fn glob_add(name: i64) (r: i64)
     __mem_store(g_glob_name + g_glob_count * 8, h)
     __mem_store(g_glob_off + g_glob_count * 8, g_glob_count)
     __mem_store(g_glob_val + g_glob_count * 8, 0)
+    __mem_store(g_glob_float + g_glob_count * 8, 0)
     mut g_glob_count = g_glob_count + 1
     mut r = g_glob_count - 1
 }
@@ -2946,6 +2976,24 @@ fn glob_lookup(name: i64) (r: i64)
         }
         mut i = i + 1
     }
+}
+
+// 1 when name is a global declared as a float.
+fn glob_is_float(name: i64) (r: i64)
+{
+    let i: i64 = 0
+    let h: i64 = 0
+    let f: i64 = 0
+    mut h = str_hash(name)
+    mut i = 0
+    while i < g_glob_count {
+        if __mem_load(g_glob_name + i * 8) == h {
+            mut f = __mem_load(g_glob_float + i * 8)
+            mut i = g_glob_count
+        }
+        mut i = i + 1
+    }
+    mut r = f
 }
 
 // 1 when the two strings are the same.
@@ -3312,6 +3360,7 @@ fn init_parser1() (r: i64)
     mut g_glob_name = malloc(4096)
     mut g_glob_off = malloc(4096)
     mut g_glob_val = malloc(4096)
+    mut g_glob_float = malloc(4096)
     mut g_graph_transforms = malloc(4096)
     mut g_graph_types = malloc(4096)
     mut g_graph_reduces = malloc(4096)
@@ -4386,10 +4435,67 @@ fn dfvm_var_add(name: i64, off: i64) (r: i64)
     mut r = 0
 }
 
-// 1 when the expression nd is a float: a float literal, a local that is
-// one, the sum, difference, product or quotient of a float and
-// anything, or a call of __fadd, __fsub, __fmul, __fdiv, __i2f,
-// __mem_load_f32 or __mem_load_bf16.
+// 1 when the function name has a float as its result: its first result
+// variable is declared f64 or f32.  0 for anything else, also for a name
+// that no function or more than one function has.
+fn dfvm_fn_result_float(name: i64) (r: i64)
+{
+    let list: i64 = 0
+    let nd: i64 = 0
+    let sn: i64 = 0
+    let p: i64 = 0
+    let f: i64 = 0
+    let found: i64 = 0
+    mut sn = name
+    mut f = 0
+    mut found = 0
+    mut list = g_dfvm_funcs
+    while list > 0 {
+        mut nd = __mem_load(g_ast_a + list * 8)
+        if nd > 0 {
+            if my_str_eq(__mem_load(g_ast_val + nd * 8), sn) == 1 {
+                mut found = found + 1
+                mut f = 0
+                mut p = __mem_load(g_ast_b + nd * 8)
+                while p > 0 {
+                    if extract_name(p) > 0 {
+                        mut f = is_float_type(extract_type(p))
+                        mut p = 0
+                    } else {
+                        mut p = extract_next(p)
+                    }
+                }
+            }
+        }
+        mut list = __mem_load(g_ast_b + list * 8)
+    }
+    if found != 1 {
+        mut f = 0
+    }
+    mut r = f
+}
+
+// 1 when the variable called name is a float: a local, a parameter or a
+// result variable declared or started as one, or, when the function has
+// no variable of that name, a global declared as one.
+fn dfvm_name_float(name: i64) (r: i64)
+{
+    let f: i64 = 0
+    let sn: i64 = 0
+    mut sn = name
+    if var_lookup(sn) >= 0 {
+        mut f = var_type_lookup(sn)
+    } else {
+        mut f = glob_is_float(sn)
+    }
+    mut r = f
+}
+
+// 1 when the expression nd is a float: a float literal, a variable that
+// is one (dfvm_name_float), the sum, difference, product or quotient of a
+// float and anything, the negative of a float, a call of a function whose
+// result is declared as a float, or a call of __fadd, __fsub, __fmul,
+// __fdiv, __i2f, __mem_load_f32 or __mem_load_bf16.
 fn dfvm_is_float(nd: i64) (r: i64)
 {
     let snd: i64 = 0
@@ -4405,7 +4511,7 @@ fn dfvm_is_float(nd: i64) (r: i64)
             mut f = 1
         }
         if k == 3 {
-            mut f = var_type_lookup(v)
+            mut f = dfvm_name_float(v)
         }
         if k == 5 {
             if dfvm_float_op(v) > 0 {
@@ -4432,10 +4538,41 @@ fn dfvm_is_float(nd: i64) (r: i64)
                     if my_str_eq(v, "__mem_load_f32") == 1 { mut f = 1 }
                     if my_str_eq(v, "__mem_load_bf16") == 1 { mut f = 1 }
                 }
+            } else {
+                mut f = dfvm_fn_result_float(v)
+            }
+        }
+        if k == 6 {
+            if v == 45 {
+                mut f = dfvm_is_float(ast_field(snd, g_ast_a))
             }
         }
     }
     mut r = f
+}
+
+// The value of the expression value lies on the stack and goes into a
+// variable.  When one of the two is a float and the other is not, the
+// value is converted, as the bootstrap compiler does on an assignment and
+// on a let with a type: a whole number becomes the float of that number
+// (i2f), a float loses what is behind the point (f2i).  dst_float is 1
+// for a float variable.
+fn dfvm_conv(dst_float: i64, value: i64) (r: i64)
+{
+    let df: i64 = 0
+    let vf: i64 = 0
+    mut df = dst_float
+    mut vf = dfvm_is_float(value)
+    if df == 1 {
+        if vf == 0 {
+            mut r = dfvm_ins_builtin(11, 1)
+        }
+    } else {
+        if vf == 1 {
+            mut r = dfvm_ins_builtin(10, 1)
+        }
+    }
+    mut r = 0
 }
 
 // The float builtin for the operator op (+ - * /), 0 for any other
@@ -4461,9 +4598,20 @@ fn dfvm_float_cmp(op: i64) (r: i64)
     if op == 15997 { mut r = 37 }
 }
 
+// The integer comparison of the bits for == and != of two floats, 0 for
+// any other operator.
+fn dfvm_float_eq(op: i64) (r: i64)
+{
+    mut r = 0
+    if op == 15677 { mut r = 32 }
+    if op == 8645 { mut r = 33 }
+}
+
 // An operator with a float on one side at least: the float builtin for
-// + - * /, and a - b compared with 0 for < > <= >=.  Returns 0 without
-// writing anything for the other operators and for integers.
+// + - * /, a - b compared with 0 for < > <= >=, and the bits compared for
+// == and !=.  A side that is no float is converted to one first (i2f).
+// Returns 0 without writing anything for the other operators and for
+// integers.
 fn dfvm_float_binop(op: i64, a: i64, b: i64) (r: i64)
 {
     let sop: i64 = 0
@@ -4475,20 +4623,27 @@ fn dfvm_float_binop(op: i64, a: i64, b: i64) (r: i64)
     mut sa = a
     mut sb = b
     mut done = 0
-    if dfvm_float_op(sop) + dfvm_float_cmp(sop) > 0 {
+    if dfvm_float_op(sop) + dfvm_float_cmp(sop) + dfvm_float_eq(sop) > 0 {
         mut fl = dfvm_is_float(sa)
         if fl == 0 {
             mut fl = dfvm_is_float(sb)
         }
         if fl == 1 {
+            // the side that is no float becomes one
             mut r = dfvm_expr(sa)
+            mut r = dfvm_conv(1, sa)
             mut r = dfvm_expr(sb)
+            mut r = dfvm_conv(1, sb)
+            if dfvm_float_eq(sop) > 0 {
+                mut r = dfvm_ins(dfvm_float_eq(sop))
+            } else {
             if dfvm_float_op(sop) > 0 {
                 mut r = dfvm_ins_builtin(dfvm_float_op(sop), 2)
             } else {
                 mut r = dfvm_ins_builtin(7, 2)
                 mut r = dfvm_ins_i64(0)
                 mut r = dfvm_ins(dfvm_float_cmp(sop))
+            }
             }
             mut done = 1
         }
@@ -4717,8 +4872,21 @@ fn dfvm_expr(nd: i64) (r: i64)
                         mut r = dfvm_call(v, a)
                     } else {
                         if k == 6 {
-                            mut r = dfvm_expr(a)
-                            mut r = dfvm_unop(v)
+                            let fneg: i64 = 0
+                            mut fneg = 0
+                            if v == 45 {
+                                mut fneg = dfvm_is_float(a)
+                            }
+                            if fneg == 1 {
+                                // the negative of a float: 0.0 - x (the
+                                // bits of 0.0 are 0)
+                                mut r = dfvm_ins_i64(0)
+                                mut r = dfvm_expr(a)
+                                mut r = dfvm_ins_builtin(7, 2)
+                            } else {
+                                mut r = dfvm_expr(a)
+                                mut r = dfvm_unop(v)
+                            }
                         } else {
                             if k == 9 {
                                 if dfvm_assign_place(a, b) == 0 {
@@ -4726,11 +4894,13 @@ fn dfvm_expr(nd: i64) (r: i64)
                                 let off2: i64 = 0
                                 mut off2 = var_lookup(__mem_load(g_ast_val + a * 8))
                                 if off2 >= 0 {
+                                    mut r = dfvm_conv(var_type_lookup(__mem_load(g_ast_val + a * 8)), b)
                                     mut r = dfvm_ins_slot(65, off2, __mem_load(g_ast_val + a * 8))
                                 } else {
                                     let goff2: i64 = 0
                                     mut goff2 = glob_lookup(__mem_load(g_ast_val + a * 8))
                                     if goff2 >= 0 {
+                                        mut r = dfvm_conv(glob_is_float(__mem_load(g_ast_val + a * 8)), b)
                                         mut r = dfvm_ins_slot(67, goff2, __mem_load(g_ast_val + a * 8))
                                     }
                                 }
@@ -4885,6 +5055,35 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
         mut cur = nxt
     }
     mut r = count
+}
+
+// The expression of argument number index (from 0) in the argument list
+// that starts at first_arg, 0 when the list is shorter.
+fn dfvm_arg_node(first_arg: i64, index: i64) (r: i64)
+{
+    let cur: i64 = 0
+    let actual: i64 = 0
+    let nxt: i64 = 0
+    let i: i64 = 0
+    let found: i64 = 0
+    mut cur = first_arg
+    mut i = index
+    mut found = 0
+    while cur > 0 {
+        mut actual = cur
+        mut nxt = 0
+        if __mem_load(g_ast_kind + cur * 8) == 20 {
+            mut actual = __mem_load(g_ast_a + cur * 8)
+            mut nxt = __mem_load(g_ast_b + cur * 8)
+        }
+        if i == 0 {
+            mut found = actual
+            mut nxt = 0
+        }
+        mut i = i - 1
+        mut cur = nxt
+    }
+    mut r = found
 }
 
 fn dfvm_fn_offset(sg: i64, idx: i64) (r: i64)
@@ -5357,6 +5556,14 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
     mut sname = name
     mut sfa = first_arg
     mut nargs = dfvm_eval_args(sfa)
+    // __mem_store_f32(p, v) stores a float: a whole number as v becomes
+    // one first, as in the bootstrap compiler.  v is the last argument,
+    // so it lies on top of the stack here.
+    if nargs == 2 {
+        if my_str_eq(sname, "__mem_store_f32") == 1 {
+            mut r = dfvm_conv(1, dfvm_arg_node(sfa, 1))
+        }
+    }
     // Check for __call_fn before function lookup
     let is_callfn: i64 = 0
     mut is_callfn = 0
@@ -6023,6 +6230,7 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
                 mut a = __mem_load(g_ast_a + snd * 8)
                 if dfvm_assign_place(a, __mem_load(g_ast_b + snd * 8)) == 0 {
                     mut r = dfvm_expr(__mem_load(g_ast_b + snd * 8))
+                    mut r = dfvm_conv(dfvm_name_float(__mem_load(g_ast_val + a * 8)), __mem_load(g_ast_b + snd * 8))
                     mut r = dfvm_assign(__mem_load(g_ast_val + a * 8))
                 }
             } else {
@@ -6121,7 +6329,12 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
     mut sb = b
     mut goff = glob_lookup(sv)
     if goff >= 0 {
-        if sb > 0 { mut r = dfvm_expr(sb) } else { mut r = dfvm_ins(4) }
+        if sb > 0 {
+            mut r = dfvm_expr(sb)
+            mut r = dfvm_conv(glob_is_float(sv), sb)
+        } else {
+            mut r = dfvm_ins(4)
+        }
         mut r = dfvm_ins_slot(67, goff, sv)
     } else {
         mut off = var_lookup(sv)
@@ -6129,10 +6342,11 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
             mut off = g_var_count
             mut r = dfvm_var_add(sv, off)
             mut r = dfvm_slot_decl("local", sv)
-            // A local is a float when it is declared as f64 or starts
-            // with the value of a float expression.
-            mut isf = is_f64_type(ty)
-            if isf == 0 {
+            // A local is a float when it is declared as f64 or f32.
+            // One without a type is what its first value is.
+            if ty > 0 {
+                mut isf = is_float_type(ty)
+            } else {
                 mut isf = dfvm_is_float(sb)
             }
             mut r = var_type_add(sv, isf)
@@ -6156,6 +6370,13 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
                 mut r = dfvm_slot_decl("local", hn)
                 mut i = i + 1
             }
+        } else {
+            // The name is declared again in the same function: the slot
+            // is the same one, and a type given here is the type from
+            // here on (`mut NAME = VALUE` gives none and changes nothing).
+            if ty > 0 {
+                mut r = var_type_add(sv, is_float_type(ty))
+            }
         }
         mut n = 0
         if sb > 0 {
@@ -6170,7 +6391,12 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
             mut r = dfvm_ins_slot(65, off, sv)
             mut r = dfvm_struct_lit(sb, sv, off)
         } else {
-            if sb > 0 { mut r = dfvm_expr(sb) } else { mut r = dfvm_ins(4) }
+            if sb > 0 {
+                mut r = dfvm_expr(sb)
+                mut r = dfvm_conv(var_type_lookup(sv), sb)
+            } else {
+                mut r = dfvm_ins(4)
+            }
             mut r = dfvm_ins_slot(65, off, sv)
         }
     }
@@ -6952,7 +7178,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
         mut pn = extract_name(p)
         if pn > 0 {
             mut r = dfvm_var_add(pn, lvc)
-            mut r = var_type_add(pn, is_f64_type(extract_type(p)))
+            mut r = var_type_add(pn, is_float_type(extract_type(p)))
             mut r = dfvm_slot_decl("param", pn)
             mut lvc = lvc + 1
         }
@@ -6963,6 +7189,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
         mut rn = extract_name(p2)
         if rn > 0 {
             mut r = dfvm_var_add(rn, lvc)
+            mut r = var_type_add(rn, is_float_type(extract_type(p2)))
             mut r = dfvm_slot_decl("ret", rn)
             mut lvc = lvc + 1
         }

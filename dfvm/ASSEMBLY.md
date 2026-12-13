@@ -368,9 +368,10 @@ to fetch the memory there before the program uses it (`prfm pldl1keep`,
 widened to the 64 bits every float has on the stack. `mem_load_bf16`
 does the same for a float of 2 bytes, which is the upper half of a
 4-byte float. `mem_store_f32` takes an address and a float, rounds the
-float to 4 bytes and stores them; its result is 0. The value must be a
-float: a whole number is not converted. These three are instructions of
-the processor.
+float to 4 bytes and stores them; its result is 0. The builtin itself
+takes the value for a float; the compiler writes `i2f` in front when the
+source gives `__mem_store_f32` a whole number. These three are
+instructions of the processor.
 
 The region and slab builtins are two allocators on top of `alloc`,
 written in alang (see "The runtime written in alang"), with the layout
@@ -749,16 +750,36 @@ program cannot call them. Bytecode has no such call, and `--dfvm` reports
 
 A float literal is `make_f64` with its three numbers, and `__fadd`,
 `__fsub`, `__fmul`, `__fdiv`, `__f2i`, `__i2f` and `__fprint` are the
-float builtins. An expression is a float when it is a float literal, a
-local or parameter declared `f64`, a local whose first value is a float,
-a call of `__fadd`, `__fsub`, `__fmul`, `__fdiv` or `__i2f`, or `+`,
-`-`, `*`, `/` with a float on one side. For these four operators with a
-float on one side the compiler writes the float builtin. `<`, `>`, `<=`
-and `>=` with a float on one side compare the bits of the difference
-(`fsub`) with 0, which is right for negative numbers as well; `==` and
-`!=` compare the bits of the two values. The compiler converts nothing:
-a whole number next to a float in an operation is taken for the bits of
-a float.
+float builtins. An expression is a float when it is a float literal; a
+local, a parameter, a result variable or a global declared `f64` or
+`f32`; a local without a type whose first value is a float; a call of a
+function whose result is declared as a float, or of `__fadd`, `__fsub`,
+`__fmul`, `__fdiv`, `__i2f`, `__mem_load_f32` or `__mem_load_bf16`; `+`,
+`-`, `*`, `/` with a float on one side; or the negative of a float
+(written as `fsub` from 0). For the four operators with a float on one
+side the compiler writes the float builtin. `<`, `>`, `<=` and `>=` with
+a float on one side compare the bits of the difference (`fsub`) with 0,
+which is right for negative numbers as well; `==` and `!=` compare the
+bits of the two values.
+
+The compiler converts between whole numbers and floats where the C
+bootstrap does. A value assigned to a variable of the other kind is
+converted (`i2f` for a whole number that goes into a float, `f2i`, which
+drops the fraction, for a float that goes into a whole number): in
+`mut v = e`, in a `let` with a type, and for the result variable of a
+function. The whole-number side of `+`, `-`, `*`, `/` next to a float
+becomes a float, and so does a whole number given to `__mem_store_f32`.
+The whole-number side of a comparison with a float is converted too, a
+value assigned to a global of the other kind is converted, and a `let`
+without a type is a float when its first value is one. The arguments of
+a call and the elements of arrays and structs are not converted. All of
+this is what the bootstrap does; `examples/test_float_convert.al` gives
+the same result from both compilers. A name that a function declares a
+second time with a type has that type from there on. One difference is
+left: the initial value of a float global can only be 0 here, because
+the bits of another float are made at run time (the compiler reports
+`the initial value of a float global must be 0`), while the bootstrap
+takes any float literal.
 
 `await c` outside of a coroutine is `coro_resume`. In a coroutine it is a
 loop: it resumes `c`, and as long as `c`

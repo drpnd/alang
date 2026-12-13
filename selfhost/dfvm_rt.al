@@ -20,18 +20,19 @@
 // A float is the 64 bits of a double.  The float of a literal, from its
 // whole part ip and the fd digits fv behind the point: 3.25 is (3, 25,
 // 2).  It is ip + fv / 10^fd, computed with floats.
-fn rt_make_f64(ip: i64, fv: i64, fd: i64) (r: i64)
+// No float literal may stand in this function: it is the one that makes
+// them.
+fn rt_make_f64(ip: i64, fv: i64, fd: i64) (r: f64)
 {
     let div: i64 = 0
     let n: i64 = 0
-    let v: i64 = 0
     mut div = 1
     mut n = fd
     while n > 0 {
         mut div = div * 10
         mut n = n - 1
     }
-    mut v = __i2f(ip)
+    let v: f64 = __i2f(ip)
     if fv > 0 {
         mut v = __fadd(v, __fdiv(__i2f(fv), __i2f(div)))
     }
@@ -39,7 +40,7 @@ fn rt_make_f64(ip: i64, fv: i64, fd: i64) (r: i64)
 }
 
 // Print the whole part of the float x and a line end.
-fn rt_fprint(x: i64) (r: i64)
+fn rt_fprint(x: f64) (r: i64)
 {
     println(__f2i(x))
     mut r = 0
