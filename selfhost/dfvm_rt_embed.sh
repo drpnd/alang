@@ -10,7 +10,7 @@
 # the part of the runtime they belong to, so that a program gets only the
 # parts it uses: the coroutines and the scheduler (rt_coro_*, rt_sched_*),
 # the region and slab allocators (rt_region_*, rt_slab_*), the threads
-# (rt_thread_*, rt_par_*), and the rest.
+# (rt_thread_*, rt_par_*, rt_alloc_record), and the rest.
 #
 # Usage:
 #   selfhost/dfvm_rt_embed.sh           rewrite rt_text in dfvm_as.al
@@ -88,7 +88,7 @@ fi
                 print "    if g_rtl_need >= 2 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.(region_|slab_)/)
                 print "    if g_rtl_mem >= 1 { mut r = rt(\"" text "\") }"
-            else if (text ~ /^\.func @rt\.(thread_|par_)/)
+            else if (text ~ /^\.func @rt\.(thread_|par_|alloc_record)/)
                 print "    if g_rtl_par >= 1 { mut r = rt(\"" text "\") }"
             else
                 print "    if g_rtl_need >= 1 { mut r = rt(\"" text "\") }"

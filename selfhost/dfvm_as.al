@@ -798,6 +798,10 @@ fn builtin_id_par() (r: i64)
     if word_is("thread_wake") == 1 { mut r = 88 }
     if word_is("thread_yield") == 1 { mut r = 89 }
     if word_is("cpu_count") == 1 { mut r = 90 }
+    if word_is("par_for") == 1 { mut r = 91 }
+    if word_is("par_workers") == 1 { mut r = 92 }
+    if word_is("par_set_workers") == 1 { mut r = 93 }
+    if word_is("alloc_record") == 1 { mut r = 97 }
     if word_is("thread_start") == 1 { mut r = 98 }
     if word_is("rt_data") == 1 { mut r = 99 }
 }
@@ -1374,6 +1378,7 @@ fn os_pick(macos: i64, linux_a64: i64, linux_x64: i64, freebsd: i64) (r: i64)
 //      to the kernel), clone (Linux), thr_new (FreeBSD)
 //   27 task_self, 28 mach_reply_port, 29 mach_port_deallocate, 30
 //      mach_port_mod_refs: the Mach calls of macOS that thread_start needs
+//   31 writev (the print routines: a line in one piece of output)
 // Linux on aarch64 has no open, unlink and poll: the numbers there are
 // those of openat, unlinkat and ppoll, which take other arguments (see
 // os_call).  The Mach calls of macOS have negative numbers.  Exit (5)
@@ -1411,6 +1416,7 @@ fn os_nr(call: i64) (r: i64)
     if call == 28 { mut r = 0 - 26 }
     if call == 29 { mut r = 0 - 18 }
     if call == 30 { mut r = 0 - 19 }
+    if call == 31 { mut r = os_pick(121, 66, 20, 121) }
 }
 
 // A value that the systems do not agree on:
@@ -3396,24 +3402,29 @@ fn a64_runtime() (r: i64)
     }
     if g_rt_str == 1 {
         mut g_rt_str_off = g_code_pos
-        // Print the zero-terminated string at x0.  For the newline the
-        // zero is replaced by a newline during the write, as the
-        // interpreter does.
+        // Print the zero-terminated string at x0, and a newline when x1
+        // is 1, with one writev: the string and the newline in one
+        // piece of output, also when threads print at the same time.
+        // The two parts (address, size) and the newline are on the stack.
+        mut r = a64(0xAA0103ED)     // mov x13, x1
         mut r = a64(0xAA0003E9)     // mov x9, x0
         mut r = a64(0x3840152A)     // scan: ldrb w10, [x9], #1
         mut r = a64(0x35FFFFEA)     // cbnz w10, scan
         mut r = a64(0xD1000529)     // sub x9, x9, #1
         mut r = a64(0xCB000122)     // sub x2, x9, x0
-        mut r = a64(0xB4000081)     // cbz x1, write
+        mut r = a64(0xD100C3FF)     // sub sp, sp, #48
+        mut r = a64(0xA9000BE0)     // stp x0, x2, [sp]
         mut r = a64(0x5280014A)     // mov w10, #10
-        mut r = a64(0x3900012A)     // strb w10, [x9]
-        mut r = a64(0x91000442)     // add x2, x2, #1
-        mut r = a64(0xF81F0FE9)     // write: str x9, [sp, #-16]!
-        mut r = a64(0xAA0003E1)     // mov x1, x0
+        mut r = a64(0x390083EA)     // strb w10, [sp, #32]
+        mut r = a64(0x910083EB)     // add x11, sp, #32
+        mut r = a64(0xD280002C)     // mov x12, #1
+        mut r = a64(0xA90133EB)     // stp x11, x12, [sp, #16]
+        mut r = a64(0xF10001BF)     // cmp x13, #0
+        mut r = a64(0x9A8C0582)     // cinc x2, x12, ne      parts
+        mut r = a64(0x910003E1)     // mov x1, sp
         mut r = a64(0xD2800020)     // mov x0, #1
-        mut r = a64_syscall(2)
-        mut r = a64(0xF84107E9)     // ldr x9, [sp], #16
-        mut r = a64(0x3900013F)     // strb wzr, [x9]
+        mut r = a64_syscall(31)     // writev
+        mut r = a64(0x9100C3FF)     // add sp, sp, #48
         mut r = a64(0xD65F03C0)     // ret
     }
     if g_rt_eq == 1 {
@@ -4709,16 +4720,27 @@ fn x64_runtime() (r: i64)
     }
     if g_rt_str == 1 {
         mut g_rt_str_off = g_code_pos
+        // the string at rdi and, when rsi is 1, a newline, with one
+        // writev (see a64_runtime)
         mut r = xb(3, 0x4889F8)         // mov rax, rdi
         mut r = xb(5, 0x8038007405)     // scan: cmp byte [rax], 0 ; je end
         mut r = xb(5, 0x48FFC0EBF6)     // inc rax ; jmp scan
-        mut r = xb(6, 0x4889C24829FA)   // end: mov rdx, rax ; sub rdx, rdi
-        mut r = xb(5, 0x4885F67406)     // test rsi, rsi ; jz write
-        mut r = xb(6, 0xC6000A48FFC2)   // mov byte [rax], 10 ; inc rdx
-        mut r = xb(4, 0x504889FE)       // write: push rax ; mov rsi, rdi
+        mut r = xb(3, 0x4829F8)         // end: sub rax, rdi
+        mut r = xb(4, 0x4883EC30)       // sub rsp, 48
+        mut r = xb(4, 0x48893C24)       // mov [rsp], rdi
+        mut r = xb(5, 0x4889442408)     // mov [rsp + 8], rax
+        mut r = xb(5, 0xC64424200A)     // mov byte [rsp + 32], 10
+        mut r = xb(5, 0x488D442420)     // lea rax, [rsp + 32]
+        mut r = xb(5, 0x4889442410)     // mov [rsp + 16], rax
+        mut r = xb(5, 0x48C7442418)     // mov qword [rsp + 24], 1
+        mut r = code32(1)
+        mut r = xb(5, 0xBA01000000)     // mov edx, 1
+        mut r = xb(5, 0x4885F67405)     // test rsi, rsi ; jz one
+        mut r = xb(5, 0xBA02000000)     // mov edx, 2
+        mut r = xb(3, 0x4889E6)         // one: mov rsi, rsp
         mut r = xb(5, 0xBF01000000)     // mov edi, 1
-        mut r = x64_syscall(2)          // write
-        mut r = xb(5, 0x58C60000C3)     // pop rax ; mov byte [rax], 0 ; ret
+        mut r = x64_syscall(31)         // writev
+        mut r = xb(5, 0x4883C430C3)     // add rsp, 48 ; ret
     }
     if g_rt_eq == 1 {
         mut g_rt_eq_off = g_code_pos
@@ -5264,6 +5286,10 @@ fn rtl_arity(bid: i64) (r: i64)
     if bid == 46 { mut r = 1 }
     if bid == 73 { mut r = 1 }
     if bid == 86 { mut r = 2 }
+    if bid == 91 { mut r = 3 }
+    if bid == 92 { mut r = 0 }
+    if bid == 93 { mut r = 1 }
+    if bid == 97 { mut r = 1 }
 }
 
 // One piece of the runtime text: lines with "|" between them, which
@@ -5327,6 +5353,11 @@ fn rt_text() (r: i64)
     if g_rtl_par >= 1 { mut r = rt(".func @rt.par_unlock|param a: i64|ret r: i64|push_local a|push_i64 0|call_builtin atomic_store 2|pop|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_par >= 1 { mut r = rt(".func @rt.thread_spawn|param f: i64|param arg: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local b: i64|push_i64 0|pop_local b|local m: i64|push_i64 0|pop_local m|local size: i64|push_i64 0|pop_local size|local res: i64|push_i64 0|pop_local res|call_builtin rt_data 0|pop_local d|push_local d|call @rt.par_lock 1|pop_local res|push_local d|push_i64 8|i64.add|i64.load|pop_local b|push_local b|push_i64 0|i64.ne|br_ifz L60|push_local d|push_i64 8|i64.add|push_local b|push_i64 24|i64.add|i64.load|i64.store|L60:|push_local d|call @rt.par_unlock 1|pop_local res|push_local b|push_i64 0|i64.ne|br_ifz L61|push_local b|push_local f|i64.store|push_local b|push_i64 8|i64.add|push_local arg|i64.store|push_local b|push_i64 16|i64.add|push_i64 1|call_builtin atomic_store 2|pop|push_local b|push_i64 16|i64.add|push_i64 1|call_builtin thread_wake 2|pop_local res|push_i64 1|pop_local res|br L62|L61:|push_i64 8388608|pop_local size|push_local size|call_builtin alloc 1|pop_local m|push_local m|push_i64 0|i64.gt|br_ifz L63|push_local m|push_i64 16384|push_i64 0|call_builtin os_mprotect 3|pop_local res|push_local m|push_local size|i64.add|push_i64 64|i64.sub|pop_local b|push_local b|push_local f|i64.store|push_local b|push_i64 8|i64.add|push_local arg|i64.store|push_local b|push_i64 16|i64.add|push_i64 1|i64.store|push_local b|push_i64 40|i64.add|push_local m|i64.store|push_local b|push_i64 48|i64.add|push_local size|i64.store|push_local b|call_builtin thread_start 1|pop_local res|push_local res|push_i64 0|i64.lt|br_ifz L64|push_local m|push_local size|call_builtin release 2|pop_local m|br L65|L64:|push_i64 1|pop_local res|L65:|br L66|L63:|push_local m|pop_local res|L66:|L62:|push_local res|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_par >= 1 { mut r = rt(".func @rt.thread_main|param b: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local f: i64|push_i64 0|pop_local f|local res: i64|push_i64 0|pop_local res|call_builtin rt_data 0|pop_local d|L67:|push_local d|push_i64 0|i64.ne|br_ifz L68|L69:|push_local b|push_i64 16|i64.add|call_builtin atomic_load 1|push_i64 0|i64.eq|br_ifz L70|push_local b|push_i64 16|i64.add|push_i64 0|call_builtin thread_wait 2|pop_local res|br L69|L70:|push_local b|i64.load|pop_local f|push_local f|local __dfvm_f0: i64|pop_local __dfvm_f0|push_local __dfvm_f0|push_i64 0|i64.lt|br_ifz L71|push_i64 0|push_local __dfvm_f0|i64.sub|i64.load|br L72|L71:|push_local __dfvm_f0|L72:|push_local b|push_i64 8|i64.add|i64.load|push_local __dfvm_f0|push_i64 0|i64.lt|br_ifz L73|push_i64 0|push_local __dfvm_f0|i64.sub|call_ptr 3|br L74|L73:|call_ptr 2|L74:|pop_local res|push_local b|push_i64 16|i64.add|push_i64 0|call_builtin atomic_store 2|pop|push_local d|call @rt.par_lock 1|pop_local res|push_local b|push_i64 24|i64.add|push_local d|push_i64 8|i64.add|i64.load|i64.store|push_local d|push_i64 8|i64.add|push_local b|i64.store|push_local d|call @rt.par_unlock 1|pop_local res|br L67|L68:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_par >= 1 { mut r = rt(".func @rt.par_workers|ret r: i64|local d: i64|push_i64 0|pop_local d|local w: i64|push_i64 0|pop_local w|call_builtin rt_data 0|pop_local d|push_local d|push_i64 40|i64.add|call_builtin atomic_load 1|pop_local w|push_local w|push_i64 0|i64.le|br_ifz L75|call_builtin cpu_count 0|pop_local w|push_local w|push_i64 64|i64.gt|br_ifz L76|push_i64 64|pop_local w|L76:|push_local d|push_i64 40|i64.add|push_local w|call_builtin atomic_store 2|pop|L75:|push_local w|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_par >= 1 { mut r = rt(".func @rt.par_set_workers|param n: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local w: i64|push_i64 0|pop_local w|call_builtin rt_data 0|pop_local d|push_local n|pop_local w|push_local w|push_i64 256|i64.gt|br_ifz L77|push_i64 256|pop_local w|L77:|push_local w|push_i64 0|i64.lt|br_ifz L78|push_i64 0|pop_local w|L78:|push_local d|push_i64 40|i64.add|push_local w|call_builtin atomic_store 2|pop|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_par >= 1 { mut r = rt(".func @rt.par_part|param j: i64|ret r: i64|local f: i64|push_i64 0|pop_local f|local ctx: i64|push_i64 0|pop_local ctx|local s: i64|push_i64 0|pop_local s|local e: i64|push_i64 0|pop_local e|local cnt: i64|push_i64 0|pop_local cnt|local total: i64|push_i64 0|pop_local total|local res: i64|push_i64 0|pop_local res|push_local j|i64.load|pop_local f|push_local j|push_i64 8|i64.add|i64.load|pop_local ctx|push_local j|push_i64 16|i64.add|i64.load|pop_local s|push_local j|push_i64 24|i64.add|i64.load|pop_local e|push_local j|push_i64 32|i64.add|i64.load|pop_local cnt|push_local j|push_i64 40|i64.add|i64.load|pop_local total|push_local f|local __dfvm_f0: i64|pop_local __dfvm_f0|push_local __dfvm_f0|push_i64 0|i64.lt|br_ifz L79|push_i64 0|push_local __dfvm_f0|i64.sub|i64.load|br L80|L79:|push_local __dfvm_f0|L80:|push_local s|push_local e|push_local ctx|push_local __dfvm_f0|push_i64 0|i64.lt|br_ifz L81|push_i64 0|push_local __dfvm_f0|i64.sub|call_ptr 5|br L82|L81:|call_ptr 4|L82:|pop_local res|push_local cnt|push_i64 1|call_builtin atomic_add 2|push_local total|push_i64 1|i64.sub|i64.eq|br_ifz L83|push_local cnt|push_i64 1|call_builtin thread_wake 2|pop_local res|L83:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_par >= 1 { mut r = rt(".func @rt.par_for|param n: i64|param f: i64|param ctx: i64|ret r: i64|local w: i64|push_i64 0|pop_local w|local jobs: i64|push_i64 0|pop_local jobs|local cnt: i64|push_i64 0|pop_local cnt|local j: i64|push_i64 0|pop_local j|local k: i64|push_i64 0|pop_local k|local v: i64|push_i64 0|pop_local v|local res: i64|push_i64 0|pop_local res|call @rt.par_workers 0|pop_local w|push_local w|push_local n|i64.gt|br_ifz L84|push_local n|pop_local w|L84:|push_local w|push_i64 1|i64.le|br_ifz L85|push_local n|push_i64 0|i64.gt|br_ifz L86|push_local f|local __dfvm_f0: i64|pop_local __dfvm_f0|push_local __dfvm_f0|push_i64 0|i64.lt|br_ifz L87|push_i64 0|push_local __dfvm_f0|i64.sub|i64.load|br L88|L87:|push_local __dfvm_f0|L88:|push_i64 0|push_local n|push_local ctx|push_local __dfvm_f0|push_i64 0|i64.lt|br_ifz L89|push_i64 0|push_local __dfvm_f0|i64.sub|call_ptr 5|br L90|L89:|call_ptr 4|L90:|pop_local res|L86:|br L91|L85:|push_local w|push_i64 48|i64.mul|push_i64 16|i64.add|call_builtin alloca 1|pop_local jobs|push_local jobs|push_local w|push_i64 48|i64.mul|i64.add|pop_local cnt|push_local cnt|push_i64 0|call_builtin atomic_store 2|pop|push_i64 1|pop_local k|L92:|push_local k|push_local w|i64.lt|br_ifz L93|push_local jobs|push_local k|push_i64 48|i64.mul|i64.add|pop_local j|push_local j|push_local f|i64.store|push_local j|push_i64 8|i64.add|push_local ctx|i64.store|push_local j|push_i64 16|i64.add|push_local k|push_local n|i64.mul|push_local w|i64.div|i64.store|push_local j|push_i64 24|i64.add|push_local k|push_i64 1|i64.add|push_local n|i64.mul|push_local w|i64.div|i64.store|push_local j|push_i64 32|i64.add|push_local cnt|i64.store|push_local j|push_i64 40|i64.add|push_local w|push_i64 1|i64.sub|i64.store|push_fn_name @rt.par_part|push_local j|call @rt.thread_spawn 2|pop_local res|push_local res|push_i64 0|i64.lt|br_ifz L94|push_local j|call @rt.par_part 1|pop_local res|L94:|push_local k|push_i64 1|i64.add|pop_local k|br L92|L93:|push_local f|pop_local __dfvm_f0|push_local __dfvm_f0|push_i64 0|i64.lt|br_ifz L95|push_i64 0|push_local __dfvm_f0|i64.sub|i64.load|br L96|L95:|push_local __dfvm_f0|L96:|push_i64 0|push_local n|push_local w|i64.div|push_local ctx|push_local __dfvm_f0|push_i64 0|i64.lt|br_ifz L97|push_i64 0|push_local __dfvm_f0|i64.sub|call_ptr 5|br L98|L97:|call_ptr 4|L98:|pop_local res|push_local cnt|call_builtin atomic_load 1|pop_local v|L99:|push_local v|push_local w|push_i64 1|i64.sub|i64.lt|br_ifz L100|push_local cnt|push_local v|call_builtin thread_wait 2|pop_local res|push_local cnt|call_builtin atomic_load 1|pop_local v|br L99|L100:|L91:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_par >= 1 { mut r = rt(".func @rt.alloc_record|param size: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local n: i64|push_i64 0|pop_local n|local p: i64|push_i64 0|pop_local p|local piece: i64|push_i64 0|pop_local piece|local res: i64|push_i64 0|pop_local res|call_builtin rt_data 0|pop_local d|push_local size|push_i64 15|i64.add|push_i64 16|i64.div|push_i64 16|i64.mul|pop_local n|push_local d|push_i64 16|i64.add|call @rt.par_lock 1|pop_local res|push_local d|push_i64 24|i64.add|i64.load|pop_local p|push_local p|push_local n|i64.add|push_local d|push_i64 32|i64.add|i64.load|i64.gt|br_ifz L101|push_i64 65536|pop_local piece|push_local n|push_local piece|i64.gt|br_ifz L102|push_local n|pop_local piece|L102:|push_local piece|call_builtin alloc 1|pop_local p|push_local d|push_i64 32|i64.add|push_local p|push_local piece|i64.add|i64.store|L101:|push_local d|push_i64 24|i64.add|push_local p|push_local n|i64.add|i64.store|push_local d|push_i64 16|i64.add|call @rt.par_unlock 1|pop_local res|push_local p|pop_local r|push_local r|ret|.endfunc") }
     mut r = 0
 }
 // <<< runtime text

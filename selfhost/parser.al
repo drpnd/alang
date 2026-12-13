@@ -2836,13 +2836,6 @@ let g_dfvm_let_new: i64 = 0
 // How many calls of a function value are open around the one being
 // written: each level keeps the value in a hidden local of its own.
 let g_dfvm_cv_depth: i64 = 0
-// The memory of closure records: 1 once the two globals that manage it
-// exist (dfvm_cl_globals), their numbers, and where the assembly text of
-// the globals ends.
-let g_dfvm_cl_glob: i64 = 0
-let g_dfvm_cl_p: i64 = 0
-let g_dfvm_cl_e: i64 = 0
-let g_dfvm_glob_end: i64 = 0
 let g_dfvm_loop: i64 = 0
 let g_dfvm_loop_head: i64 = 0
 let g_dfvm_brk: i64 = 0
@@ -4253,6 +4246,10 @@ fn dfvm_builtin_name_par(bid: i64) (r: i64)
     if bid == 88 { mut r = "thread_wake" }
     if bid == 89 { mut r = "thread_yield" }
     if bid == 90 { mut r = "cpu_count" }
+    if bid == 91 { mut r = "par_for" }
+    if bid == 92 { mut r = "par_workers" }
+    if bid == 93 { mut r = "par_set_workers" }
+    if bid == 97 { mut r = "alloc_record" }
     if bid == 98 { mut r = "thread_start" }
     if bid == 99 { mut r = "rt_data" }
 }
@@ -4273,6 +4270,10 @@ fn dfvm_builtin_bid_par(sname: i64) (r: i64)
     if my_str_eq(sname, "__thread_wake") == 1 { mut r = 88 }
     if my_str_eq(sname, "__thread_yield") == 1 { mut r = 89 }
     if my_str_eq(sname, "__cpu_count") == 1 { mut r = 90 }
+    if my_str_eq(sname, "__par_for") == 1 { mut r = 91 }
+    if my_str_eq(sname, "__par_workers") == 1 { mut r = 92 }
+    if my_str_eq(sname, "__par_set_workers") == 1 { mut r = 93 }
+    if my_str_eq(sname, "__alloc_record") == 1 { mut r = 97 }
     if my_str_eq(sname, "__thread_start") == 1 { mut r = 98 }
     if my_str_eq(sname, "__rt_data") == 1 { mut r = 99 }
 }
@@ -4289,6 +4290,9 @@ fn dfvm_builtin_arity_par(bid: i64) (r: i64)
     if bid == 86 { mut r = 2 }
     if bid == 87 { mut r = 2 }
     if bid == 88 { mut r = 2 }
+    if bid == 91 { mut r = 3 }
+    if bid == 93 { mut r = 1 }
+    if bid == 97 { mut r = 1 }
     if bid == 98 { mut r = 1 }
 }
 
@@ -5117,54 +5121,13 @@ fn dfvm_var_is_struct(name: i64) (r: i64)
     if var_lookup(buf) >= 0 { mut r = 1 }
 }
 
-// The two globals that manage the memory of closure records, made when
-// the first closure with a record is written: `__dfvm_cl_p` is the next
-// free byte and `__dfvm_cl_e` the end of the current piece of memory.
-// The other globals were declared before the first function, so in the
-// assembly text their two lines are put in behind those.
-fn dfvm_cl_globals() (r: i64)
-{
-    let start: i64 = 0
-    let n: i64 = 0
-    let tmp: i64 = 0
-    let i: i64 = 0
-    if g_dfvm_cl_glob == 0 {
-        mut g_dfvm_cl_glob = 1
-        mut g_dfvm_cl_p = glob_add("__dfvm_cl_p")
-        mut g_dfvm_cl_e = glob_add("__dfvm_cl_e")
-        if g_dfvm_text == 1 {
-            mut start = g_da_pos
-            mut r = dfvm_global_decl("__dfvm_cl_p", 0)
-            mut r = dfvm_global_decl("__dfvm_cl_e", 0)
-            mut n = g_da_pos - start
-            mut tmp = malloc(n + 8)
-            mut i = 0
-            while i < n {
-                __byte_store(tmp, i, __byte_load(g_da_buf, start + i))
-                mut i = i + 1
-            }
-            mut i = start - 1
-            while i >= g_dfvm_glob_end {
-                __byte_store(g_da_buf, i + n, __byte_load(g_da_buf, i))
-                mut i = i - 1
-            }
-            mut i = 0
-            while i < n {
-                __byte_store(g_da_buf, g_dfvm_glob_end + i, __byte_load(tmp, i))
-                mut i = i + 1
-            }
-            mut g_dfvm_glob_end = g_dfvm_glob_end + n
-        }
-    }
-    mut r = 0
-}
-
 // The value of a closure that took over ncap variables: a record of
 // 8 + 8 * ncap bytes with the address of the closure's code and a copy of
 // each variable as it is now.  The value is the address of the record
 // with a minus sign, which is how a call tells a record from a plain
-// function value (dfvm_value_call).  Records come out of pieces of 65,536
-// bytes and are never given back.
+// function value (dfvm_value_call).  The memory comes from the builtin
+// alloc_record, which threads may call at the same time; records are
+// never given back.
 fn dfvm_closure_record(cname: i64, body_off: i64, ncap: i64, cap_name: i64, cap_off: i64) (r: i64)
 {
     let scname: i64 = 0
@@ -5174,7 +5137,6 @@ fn dfvm_closure_record(cname: i64, body_off: i64, ncap: i64, cap_name: i64, cap_
     let soffs: i64 = 0
     let t: i64 = 0
     let size: i64 = 0
-    let have: i64 = 0
     let i: i64 = 0
     mut scname = cname
     mut sbody = body_off
@@ -5182,29 +5144,10 @@ fn dfvm_closure_record(cname: i64, body_off: i64, ncap: i64, cap_name: i64, cap_
     mut snames = cap_name
     mut soffs = cap_off
     mut size = 8 + sn * 8
-    mut r = dfvm_cl_globals()
     mut t = dfvm_temp("__dfvm_cl")
-    // room for the record: a new piece when the current one is used up
-    mut r = dfvm_ins_slot(66, g_dfvm_cl_p, "__dfvm_cl_p")
     mut r = dfvm_ins_i64(size)
-    mut r = dfvm_ins(16)
-    mut r = dfvm_ins_slot(66, g_dfvm_cl_e, "__dfvm_cl_e")
-    mut r = dfvm_ins(36)
-    mut have = dfvm_br_fwd(82)
-    mut r = dfvm_ins_i64(65536)
-    mut r = dfvm_ins_builtin(31, 1)
-    mut r = dfvm_ins_slot(67, g_dfvm_cl_p, "__dfvm_cl_p")
-    mut r = dfvm_ins_slot(66, g_dfvm_cl_p, "__dfvm_cl_p")
-    mut r = dfvm_ins_i64(65536)
-    mut r = dfvm_ins(16)
-    mut r = dfvm_ins_slot(67, g_dfvm_cl_e, "__dfvm_cl_e")
-    mut r = dfvm_br_here(have)
-    mut r = dfvm_ins_slot(66, g_dfvm_cl_p, "__dfvm_cl_p")
+    mut r = dfvm_ins_builtin(97, 1)
     mut r = dfvm_ins_slot(65, t, "__dfvm_cl")
-    mut r = dfvm_ins_slot(64, t, "__dfvm_cl")
-    mut r = dfvm_ins_i64(size)
-    mut r = dfvm_ins(16)
-    mut r = dfvm_ins_slot(67, g_dfvm_cl_p, "__dfvm_cl_p")
     // the code
     mut r = dfvm_ins_slot(64, t, "__dfvm_cl")
     mut r = dfvm_ins_fn(scname, sbody)
@@ -7789,7 +7732,6 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
         }
         mut gi = gi + 1
     }
-    mut g_dfvm_glob_end = g_da_pos
     // Reserve 5 bytes for BR to main (patched after all functions emitted)
     let br_pos: i64 = 0
     mut br_pos = dfvm_pos(g_dfvm)

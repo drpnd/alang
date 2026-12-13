@@ -509,8 +509,13 @@ fn rt_sched_run(q: i64) (r: i64)
 //   +48  the size of the stack
 // Threads are never ended.  A thread whose function has returned puts
 // itself on the list of idle threads, and __thread_spawn gives it the
-// next function.  The list is in the data of the runtime (__rt_data()):
-//   +0   a lock (0 free, 1 taken)         +8   the first idle thread
+// next function.  The list is in the data of the runtime (__rt_data(),
+// 256 bytes that are 0 at the start):
+//   +0   a lock of the list (0 free, 1 taken)
+//   +8   the first idle thread
+//   +16  a lock of the memory of records (rt_alloc_record)
+//   +24  the next free byte of that memory  +32  the end of it
+//   +40  the number of workers of __par_for (0: not set yet)
 
 // Take the lock at address a: wait while another thread holds it.
 fn rt_par_lock(a: i64) (r: i64)
@@ -597,4 +602,152 @@ fn rt_thread_main(b: i64) (r: i64)
         mut res = rt_par_unlock(d)
     }
     mut r = 0
+}
+
+// === The parallel loop ===
+//
+// __par_for(n, f, ctx) calls f(start, end, ctx) for parts of 0 .. n that
+// do not overlap and together are all of it, each part on a thread of
+// its own, and returns when all have returned.  The parts are as many as
+// the workers (__par_workers(), at most n), each a run of numbers next to
+// each other: part k is k * n / w .. (k + 1) * n / w.  The calling thread
+// runs part 0 itself.  A part that no thread could be started for runs on
+// the calling thread too.
+//
+// The parts are described on the stack of __par_for, 48 bytes each:
+//   +0 f   +8 ctx   +16 start   +24 end
+//   +32 the address of the count of finished parts   +40 how many parts
+//       the threads run (the count the caller waits for)
+
+// The number of workers of __par_for: the number of processors, unless
+// __par_set_workers set another.
+fn rt_par_workers() (r: i64)
+{
+    let d: i64 = 0
+    let w: i64 = 0
+    mut d = __rt_data()
+    mut w = __atomic_load(d + 40)
+    if w <= 0 {
+        mut w = __cpu_count()
+        if w > 64 {
+            mut w = 64
+        }
+        __atomic_store(d + 40, w)
+    }
+    mut r = w
+}
+
+// Set the number of workers of __par_for (1 to 256); 0 or less goes back
+// to the number of processors.
+fn rt_par_set_workers(n: i64) (r: i64)
+{
+    let d: i64 = 0
+    let w: i64 = 0
+    mut d = __rt_data()
+    mut w = n
+    if w > 256 {
+        mut w = 256
+    }
+    if w < 0 {
+        mut w = 0
+    }
+    __atomic_store(d + 40, w)
+    mut r = 0
+}
+
+// One part of __par_for, on a thread: run it, count it, and wake the
+// caller after the last one.  Nothing of the part is read after the
+// count, because the caller may return at once.
+fn rt_par_part(j: i64) (r: i64)
+{
+    let f: i64 = 0
+    let ctx: i64 = 0
+    let s: i64 = 0
+    let e: i64 = 0
+    let cnt: i64 = 0
+    let total: i64 = 0
+    let res: i64 = 0
+    mut f = __mem_load(j)
+    mut ctx = __mem_load(j + 8)
+    mut s = __mem_load(j + 16)
+    mut e = __mem_load(j + 24)
+    mut cnt = __mem_load(j + 32)
+    mut total = __mem_load(j + 40)
+    mut res = __call_fn(f, s, e, ctx)
+    if __atomic_add(cnt, 1) == total - 1 {
+        mut res = __thread_wake(cnt, 1)
+    }
+    mut r = 0
+}
+
+fn rt_par_for(n: i64, f: i64, ctx: i64) (r: i64)
+{
+    let w: i64 = 0
+    let jobs: i64 = 0
+    let cnt: i64 = 0
+    let j: i64 = 0
+    let k: i64 = 0
+    let v: i64 = 0
+    let res: i64 = 0
+    mut w = rt_par_workers()
+    if w > n {
+        mut w = n
+    }
+    if w <= 1 {
+        if n > 0 {
+            mut res = __call_fn(f, 0, n, ctx)
+        }
+    } else {
+        mut jobs = __alloca(w * 48 + 16)
+        mut cnt = jobs + w * 48
+        __atomic_store(cnt, 0)
+        mut k = 1
+        while k < w {
+            mut j = jobs + k * 48
+            __mem_store(j, f)
+            __mem_store(j + 8, ctx)
+            __mem_store(j + 16, k * n / w)
+            __mem_store(j + 24, (k + 1) * n / w)
+            __mem_store(j + 32, cnt)
+            __mem_store(j + 40, w - 1)
+            mut res = rt_thread_spawn(rt_par_part, j)
+            if res < 0 {
+                mut res = rt_par_part(j)
+            }
+            mut k = k + 1
+        }
+        mut res = __call_fn(f, 0, n / w, ctx)
+        mut v = __atomic_load(cnt)
+        while v < w - 1 {
+            mut res = __thread_wait(cnt, v)
+            mut v = __atomic_load(cnt)
+        }
+    }
+    mut r = 0
+}
+
+// Memory for a closure record (size bytes, never given back), from
+// pieces of 64 KiB, safe when several threads make closures at once.
+fn rt_alloc_record(size: i64) (r: i64)
+{
+    let d: i64 = 0
+    let n: i64 = 0
+    let p: i64 = 0
+    let piece: i64 = 0
+    let res: i64 = 0
+    mut d = __rt_data()
+    mut n = (size + 15) / 16 * 16
+    mut res = rt_par_lock(d + 16)
+    mut p = __mem_load(d + 24)
+    if p + n > __mem_load(d + 32) {
+        mut piece = 65536
+        if n > piece {
+            mut piece = n
+        }
+        mut p = __malloc(piece)
+        __mem_store(d + 32, p + piece)
+    }
+    __mem_store(d + 24, p + n)
+    mut res = rt_par_unlock(d + 16)
+    mut r = p
 }

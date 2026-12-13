@@ -2983,6 +2983,95 @@ dfvm_native_test "dfvm_atomic_builtins" \
 }' \
     "0 5 3 3 9 9 1 1"
 
+# The parallel loop: every number of 0 .. n in exactly one part, as many
+# parts as workers, and __par_set_workers.
+dfvm_native_test "dfvm_par_for" \
+    '// par_for: sum of squares 0..n-1 in parts, each part adds its sum to one
+// atomic total; every element of an array is written by one part.
+fn part(s: i64, e: i64, ctx: i64) (r: i64)
+{
+    let i: i64 = 0
+    let sum: i64 = 0
+    let x: i64 = 0
+    mut i = s
+    mut sum = 0
+    while i < e {
+        mut sum = sum + i * i
+        __mem_store(__mem_load(ctx + 8) + i * 8, i + 1)
+        mut i = i + 1
+    }
+    mut x = __atomic_add(ctx, sum)
+    mut x = __atomic_add(ctx + 16, 1)
+    mut r = 0
+}
+
+fn main() (r: i64)
+{
+    let ctx: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let bad: i64 = 0
+    let x: i64 = 0
+    mut ctx = __malloc(4096)
+    mut n = 100000
+    __mem_store(ctx + 8, __malloc(n * 8))
+    mut x = __par_for(n, part, ctx)
+    println(__atomic_load(ctx))
+    mut i = 0
+    mut bad = 0
+    while i < n {
+        if __mem_load(__mem_load(ctx + 8) + i * 8) != i + 1 {
+            mut bad = bad + 1
+        }
+        mut i = i + 1
+    }
+    println(bad)
+    if __atomic_load(ctx + 16) == __par_workers() { println(1) } else { println(__atomic_load(ctx + 16)) }
+    mut x = __par_set_workers(3)
+    __atomic_store(ctx, 0)
+    __atomic_store(ctx + 16, 0)
+    mut x = __par_for(10, part, ctx)
+    println(__atomic_load(ctx))
+    println(__atomic_load(ctx + 16))
+    mut x = __par_set_workers(1)
+    mut x = __par_for(10, part, ctx)
+    println(__atomic_load(ctx + 16))
+    mut x = __par_set_workers(0)
+    mut x = __par_for(0, part, ctx)
+    println(__atomic_load(ctx + 16))
+    mut r = 0
+}' \
+    "333328333350000 0 1 285 3 4 4"
+
+dfvm_native_test "dfvm_par_for_closures_println" \
+    '// Closures made on several threads at once, and println from threads.
+fn part(s: i64, e: i64, ctx: i64) (r: i64)
+{
+    let i: i64 = 0
+    let x: i64 = 0
+    mut i = s
+    while i < e {
+        let k = i
+        let f = |a: i64| a + k
+        mut x = __atomic_add(ctx, f(1))
+        mut i = i + 1
+    }
+    println(77)
+    mut r = 0
+}
+
+fn main() (r: i64)
+{
+    let ctx: i64 = 0
+    let x: i64 = 0
+    mut ctx = __malloc(4096)
+    mut x = __par_set_workers(4)
+    mut x = __par_for(20000, part, ctx)
+    println(__atomic_load(ctx))
+    mut r = 0
+}' \
+    "77 77 77 77 200010000"
+
 dfvm_compile_error_test "dfvm_err_atomic_add_arguments" \
     'fn main() (r: i64) { println(__atomic_add(8)) mut r = 0 }' \
     "wrong number of arguments"
