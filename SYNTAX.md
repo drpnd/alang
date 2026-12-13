@@ -418,6 +418,46 @@ Coroutines can have multiple named output ports. Use
 
 Single-port coroutines use `yield value` (implicit port).
 
+### Several processors
+
+Threads, atomic memory and a parallel loop are builtins for now
+(`dfvm/ASSEMBLY.md`, "Threads and atomic memory"); keywords may come
+later on top of them. They work in machine code (`dfvm-as --exec`,
+`--object`, `--run`).
+
+    // sum of squares of 0 .. n-1, split over every processor
+    fn part(start: i64, end: i64, out: i64) (r: i64) {
+        let s: i64 = 0
+        let i: i64 = start
+        while i < end {
+            mut s = s + i * i
+            mut i = i + 1
+        }
+        let old = __atomic_add(out, s)
+        mut r = 0
+    }
+    fn main() (r: i64) {
+        let out = __malloc(8)
+        __par_for(1000000, part, out)
+        println(__atomic_load(out))
+        mut r = 0
+    }
+
+`__par_for(n, f, ctx)` calls `f(start, end, ctx)` for parts of `0 .. n`
+on `__par_workers()` threads (the number of processors unless
+`__par_set_workers(w)` set another) and returns when all parts are done.
+`f` may be a closure. `__thread_spawn(f, arg)` runs `f(arg)` on a
+thread; `__atomic_load`, `__atomic_store`, `__atomic_add`,
+`__atomic_cas`, `__atomic_swap` and `__fence` share memory between
+threads safely, `__thread_wait(addr, v)` and `__thread_wake(addr, n)`
+let a thread sleep on a word. Channels work across threads:
+`__chan_close(c)` ends a stream, and `__chan_wait_recv(c)` waits for a
+value (1) or the close (0):
+
+    while __chan_wait_recv(c) == 1 {
+        println(__chan_recv(c))
+    }
+
 ### Standard library operations
 
 - `split(p)`: Split a stream into two by predicate

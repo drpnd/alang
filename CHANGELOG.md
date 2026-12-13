@@ -7,6 +7,9 @@ All notable changes to alang are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- DFVM: threads and atomic memory, builtins 80 to 99 (machine code only; `dfvm/ASSEMBLY.md`, "Threads and atomic memory"): `atomic_load`, `atomic_store`, `atomic_add`, `atomic_cas`, `atomic_swap`, `fence`, `thread_spawn`, `thread_wait`, `thread_wake`, `thread_yield`, `cpu_count`. Threads come from the kernel with no C library on macOS (Mach `thread_create_running`), Linux (`clone`) and FreeBSD (`thr_new`); a thread that has finished waits to be reused
+- DFVM: the parallel loop `par_for(n, f, ctx)` with `par_workers` and `par_set_workers`; `f` may be a closure
+- DFVM: channels work across threads (a lock in every channel) and can be closed: `chan_close`, `chan_can_recv`, `chan_wait_recv` (a thread sleeps, a coroutine yields); `chan_send` gives -1 on a closed channel and `chan_recv_b` stops waiting at the close
 - Language reference and tutorial (`docs/design/14-language-reference.md`)
 - Error handling: `?` operator for Result enum error propagation
 - DFVM string builtins: `__str_fmt_int`, `__str_cat`, `__str_cmp`, `__str_len`, `__str_eq`, `__str_at`
@@ -84,6 +87,7 @@ All notable changes to alang are documented here. The format is based on
 - DFVM output: no `.dfasm` or `.dfvm` file is written after a compile error
 
 ### Changed
+- DFVM machine code: closure records come from the builtin `alloc_record` (under a lock) instead of two hidden globals; `println_str` writes a line with one `writev`; a Linux program ends with `exit_group`, so threads end with it
 - Coroutines in machine code are stackless. A coroutine is a `.coro` in DFVM assembly (the compiler writes one for every `coro`); its slots and operand stack live in a frame on the heap across a `yield` (the size comes from 8 bytes before its code), and a resume is a plain call of its code with the frame in `x20` / `r12`. The 128 KiB stack per coroutine and the stack switch are gone. `chan_send_b` and `chan_recv_b` wait in the code of the coroutine and note why at +32 and +40 of the frame; in a function they do not wait. `yield_to` is machine code. New builtin 73 `chan_len`. A `.coro` is not called, and `alloca` is an error in one; `coro_create` of a function that is not a `.coro` gives 0. Frame layout: `dfvm/ASSEMBLY.md`, "Coroutines in machine code"
 - Enhanced constant folding to handle immediate operands
 - Enhanced constant branch elimination for immediate conditions

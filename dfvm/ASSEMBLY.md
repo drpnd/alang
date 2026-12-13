@@ -318,8 +318,17 @@ return). A builtin may also be given by its number.
 | 55 | `os_unlink` | 63 | `socket_connect` | 71 | `target_os` |
 | 56 | `os_exit` | 64 | `socket_send` | 72 | `target_cpu` |
 | 57 | `os_mprotect` | 65 | `socket_recv` | 73 | `chan_len` |
+| 80 | `atomic_load` | 87 | `thread_wait` | 94 | `chan_close` |
+| 81 | `atomic_store` | 88 | `thread_wake` | 95 | `chan_can_recv` |
+| 82 | `atomic_add` | 89 | `thread_yield` | 96 | `chan_wait_recv` |
+| 83 | `atomic_cas` | 90 | `cpu_count` | 97 | `alloc_record` |
+| 84 | `atomic_swap` | 91 | `par_for` | 98 | `thread_start` |
+| 85 | `fence` | 92 | `par_workers` | 99 | `rt_data` |
+| 86 | `thread_spawn` | 93 | `par_set_workers` | | |
 
-The numbers 74 to 79 are kept for more system calls by name.
+The numbers 74 to 79 are kept for more system calls by name. The
+builtins from 80 on are threads, atomic memory, the parallel loop and
+the close of channels (see "Threads and atomic memory").
 
 `chan_len` gives the number of values waiting in a channel. It is what a
 coroutine that waits for an empty channel asks (see "Coroutines in
@@ -431,7 +440,7 @@ one more column there.
 | `os_create` | path, mode | file | `open` for writing, which creates the file or empties it |
 | `os_close` | file | 0 | `close` |
 | `os_unlink` | path | 0 | `unlink`; `unlinkat` on aarch64 Linux |
-| `os_exit` | status | does not return | `exit` |
+| `os_exit` | status | does not return | `exit`; `exit_group` on Linux, which ends every thread |
 | `os_mprotect` | address, bytes, protection (1 read, 2 write, 4 execute) | 0 | `mprotect` |
 | `os_seek` | file, offset, from (0 start, 1 here, 2 end) | new offset | `lseek` |
 | `socket_create` | family, kind, protocol | socket | `socket` |
@@ -464,7 +473,7 @@ What the assembler writes for each system:
 | | macOS | Linux aarch64 | Linux x86-64 | FreeBSD |
 |---|---|---|---|---|
 | `read`, `write`, `open`, `close` | 3, 4, 5, 6 | 63, 64, 56 (`openat`), 57 | 0, 1, 2, 3 | 3, 4, 5, 6 |
-| `exit`, `unlink` | 1, 10 | 93, 35 (`unlinkat`) | 60, 87 | 1, 10 |
+| `exit`, `unlink` | 1, 10 | 94 (`exit_group`), 35 (`unlinkat`) | 231 (`exit_group`), 87 | 1, 10 |
 | `mmap`, `munmap`, `mprotect` | 197, 73, 74 | 222, 215, 226 | 9, 11, 10 | 477, 73, 74 |
 | `lseek`, `fcntl`, `poll` | 199, 92, 230 | 62, 25, 73 (`ppoll`) | 8, 72, 7 | 478, 92, 209 |
 | `socket`, `bind`, `listen`, `accept`, `connect` | 97, 104, 106, 30, 98 | 198, 200, 201, 202, 203 | 41, 49, 50, 43, 42 | 97, 104, 106, 30, 98 |
@@ -488,6 +497,83 @@ checks the number of arguments (`__os_close takes 1 argument`).
 They work in machine code only, like `syscall`: the bytecode holds the
 number of the builtin, and the interpreter in `parser.al` reports `the
 interpreter does not run memory and system call instructions`.
+
+### Threads and atomic memory
+
+The builtins from 80 on let a program use several processors. They work
+in machine code only, like `alloc`; in alang each is its name with `__`
+in front (`__atomic_add(p, 1)`, `__par_for(n, f, ctx)`).
+
+| Builtin | Arguments | Result |
+|---|---|---|
+| `atomic_load` | address | the 8 bytes there |
+| `atomic_store` | address, value | 0 |
+| `atomic_add` | address, value | the value before the add |
+| `atomic_cas` | address, expected, new | the value before; `new` was stored when that equals `expected` |
+| `atomic_swap` | address, value | the value before |
+| `fence` | none | 0; no memory access moves across it |
+| `thread_spawn` | function, argument | 1 when a thread runs `function(argument)`, negative when none could be started |
+| `thread_wait` | address, value | sleeps while the 4 bytes at the address hold the low 4 bytes of the value, until a `thread_wake` (it may also return early) |
+| `thread_wake` | address, count | wakes up to `count` threads that wait at the address |
+| `thread_yield` | none | gives the processor to another thread |
+| `cpu_count` | none | the number of processors the program may use |
+| `par_for` | n, function, context | 0 after `function(start, end, context)` has run for parts of 0 .. n that together are all of it, each on a thread of its own |
+| `par_workers` | none | the number of parts `par_for` makes: `cpu_count`, at most 64, unless set |
+| `par_set_workers` | count | 0; sets that number (0 goes back to `cpu_count`, at most 256; 1 means no threads) |
+| `chan_close` | channel | 0; later sends fail, and receivers learn that no value will come after the waiting ones |
+| `chan_can_recv` | channel | 1 a value is waiting, 0 the channel is closed and empty, -1 it is empty and open |
+| `chan_wait_recv` | channel | waits until `chan_can_recv` is not -1 and gives it: 1 or 0 |
+
+Every atomic builtin is sequentially consistent: `ldar`, `stlr` and
+`ldaxr` / `stlxr` loops with `dmb ish` on aarch64 (every ARMv8 core has
+them), `xchg`, `lock xadd`, `lock cmpxchg` and `mfence` on x86-64. An
+address is a multiple of 8. `thread_wait` and `thread_wake` are
+`futex` on Linux, `_umtx_op` on FreeBSD and `__ulock_wait` /
+`__ulock_wake` on macOS; `thread_yield` is `sched_yield`, `sched_yield`
+(331) and `swtch_pri`; `cpu_count` is `sched_getaffinity` on Linux and
+`sysctl` on macOS (hw.activecpu) and FreeBSD (hw.ncpu).
+
+A thread gets 8 MiB of stack from `alloc`, with the lowest page made
+inaccessible. The 64 bytes at the top of the stack describe it: +0 the
+function, +8 its argument, +16 a word that is 1 while the thread has
+work, +24 the next idle thread, +40 the start of the stack, +48 its
+size. `thread_start` (machine code) starts a thread on such a block:
+`clone` on Linux, `thr_new` on FreeBSD, and on macOS the Mach call
+`thread_create_running` sent to the task's own port with
+`mach_msg2_trap`, with no C library. The new thread calls
+`@rt.thread_main`, which runs the function of its block. Threads never
+end: macOS ends a thread made this way only together with the process.
+A thread whose function has returned waits as an idle thread, and the
+next `thread_spawn` gives it the next function. `os_exit` and the end of
+`main` end the whole program with every thread.
+
+`rt_data` (machine code) gives the address of 256 bytes of the file's
+data, after the globals and the strings, that the runtime keeps for
+itself: the lock and the list of idle threads, the lock and the place of
+closure records, the number of workers. A program that uses no thread,
+`par_for` or closure record does not get them. `alloc_record` takes a
+number of bytes and gives that much memory for a closure record, cut
+under a lock from pieces of 65,536 bytes.
+
+`par_for` splits 0 .. n into `w` parts of numbers next to each other,
+`w` the number of workers (at most n): part k is k * n / w .. (k + 1) *
+n / w. The calling thread runs part 0 itself; a part for which no thread
+starts runs on the calling thread too. It returns when all parts have
+returned, and what every part wrote is seen by the code after it. The
+function may be a closure.
+
+Channels may be used by several threads at once: every channel builtin
+takes the channel's lock. A thread that calls `chan_wait_recv` sleeps
+until a value or the close comes in; a coroutine yields instead (see
+"Coroutines in machine code"). `chan_send` gives -1 on a closed channel,
+and `chan_recv_b` in a coroutine stops waiting at the close and gives 0.
+
+What is safe across threads: `alloc`, strings, channels, `par_for`,
+closure records, and printing (a line is one `write` or `writev`, so
+lines of two threads never mix). What is not: a program's own globals
+and memory, regions and slabs (one per thread, or guarded by the
+program), the scheduler, and the coroutine builtins (a coroutine runs on
+one thread at a time). The bytecode interpreters do not run threads.
 
 ## Errors
 
@@ -624,9 +710,12 @@ functions written in alang, in `selfhost/dfvm_rt.al`:
 | `str_cat` | `@rt.str_cat` | A new string: the first followed by the second. |
 | `str_fmt_int` | `@rt.str_fmt_int` | A new string: the number in decimal. |
 | `chan_create` | `@rt.chan_create` | A new, empty channel that holds up to the given number of values. |
-| `chan_send` | `@rt.chan_send` | Puts a value into the channel: 1, or 0 when the channel is full. |
+| `chan_send` | `@rt.chan_send` | Puts a value into the channel: 1; 0 when the channel is full, -1 when it is closed. |
 | `chan_recv` | `@rt.chan_recv` | Takes the oldest value out of the channel; 0 when it is empty. |
 | `chan_len` | `@rt.chan_len` | The number of values waiting in the channel. |
+| `chan_close` | `@rt.chan_close` | Closes the channel. |
+| `chan_can_recv` | `@rt.chan_can_recv` | 1 a value is waiting, 0 closed and empty, -1 empty. |
+| `chan_wait_recv` | `@rt.chan_wait_recv` | Sleeps until `chan_can_recv` is not -1 (a `.func`; in a `.coro` it is a loop in the coroutine's code). |
 | `coro_create` | `@rt.coro_create` | A new coroutine for a `.coro` and its arguments (called by machine code of the assembler, see below); 0 for a function that is not a `.coro`. |
 | `coro_resume` | `@rt.coro_resume` | Lets the coroutine run until its next `yield`: the value it yields, its result when it finishes, 0 when it finished earlier. |
 | `coro_done` | `@rt.coro_done` | 1 when the coroutine has finished. |
@@ -642,11 +731,18 @@ functions written in alang, in `selfhost/dfvm_rt.al`:
 | `slab_alloc` | `@rt.slab_alloc` | A free object of the slab; 0 when all are taken. |
 | `slab_free` | `@rt.slab_free` | Puts an object back into its slab. |
 | `slab_destroy` | `@rt.slab_destroy` | Gives the memory of the slab back to the kernel (`release`). |
+| `thread_spawn` | `@rt.thread_spawn` | Runs a function on an idle thread or a new one. |
+| `par_for` | `@rt.par_for` | The parallel loop. |
+| `par_workers` | `@rt.par_workers` | The number of parts of `par_for`. |
+| `par_set_workers` | `@rt.par_set_workers` | Sets that number. |
+| `alloc_record` | `@rt.alloc_record` | Memory for a closure record. |
 
 A channel is a ring of 8-byte values in memory from `alloc`: the
 capacity, the place of the next value to write, the place of the next
-value to read, the number of values waiting, and from offset 32 one slot
-for every value.
+value to read, the number of values waiting (+0 to +24), a lock (+32), 1
+once it is closed (+40), a word that threads waiting for a value sleep on
+(+48), the number of such threads (+56), two words for a scheduler (+64),
+and from offset 80 one slot for every value.
 
 A region is memory from `alloc` that starts with 24 bytes: the address
 of the first piece, the address of the next piece to hand out, and the
@@ -659,10 +755,11 @@ The assembler carries the DFVM assembly of that file as text (`rt_text` in
 `dfvm_as.al`). When a program calls one of these builtins in machine
 code, the assembler adds the text behind the program and assembles it
 with it, and the `call_builtin` becomes an ordinary call of the function.
-A program that calls none of them gets none of it. The text has three
+A program that calls none of them gets none of it. The text has four
 parts, and a program gets only the parts it uses: the functions of
-coroutines and the scheduler, the region and slab allocators, and the
-rest (which a program with coroutines gets too). The functions are not
+coroutines and the scheduler, the region and slab allocators, the
+threads and the parallel loop, and the rest (which a program with
+coroutines gets too). The functions are not
 symbols of the object file: every object file that needs them has its
 own copy. New strings get their memory from `alloc` and are never given
 back.
@@ -728,11 +825,15 @@ aarch64 and `r12` on x86-64. The entry point sets it to 0.
   (`brk` / `ud2`).
 - `coro_ret`, and `ret` in a `.coro`, store the value at +24, set +16 to 1
   and return.
-- `chan_send_b` and `chan_recv_b` in a `.coro` are loops in the code of
-  the coroutine: `chan_send` until it works, or `chan_len` until the
-  channel has a value and then `chan_recv`. While the channel is full or
+- `chan_send_b`, `chan_recv_b` and `chan_wait_recv` in a `.coro` are
+  loops in the code of the coroutine: `chan_send` until it works (or the
+  channel is closed), or `chan_can_recv` until the channel has a value or
+  is closed, then `chan_recv` (for `chan_recv_b`) or the result of
+  `chan_can_recv` (for `chan_wait_recv`). While the channel is full or
   empty the coroutine notes why it waits at +32 and +40 and yields 0. In
-  a `.func` they are `chan_send` and `chan_recv`.
+  a `.func` the first two are `chan_send` and `chan_recv`, which do not
+  wait, and `chan_wait_recv` is `@rt.chan_wait_recv`, which lets the
+  thread sleep.
 
 A coroutine is not called: `call` of a `.coro` is an error, and so is
 `alloca` in one. A coroutine may resume other coroutines, and it may be
@@ -863,7 +964,12 @@ and `println_str`, and the builtins from 37 on: `__release`,
 `__mem_store_f32` and `__mem_load_bf16`), the system calls by name (the
 file and memory calls `__os_...`, the socket builtins, `__poll`,
 `__fcntl_set_nonblock`, `__target_os`, `__target_cpu` and
-`__socket_inet`), array elements, struct fields,
+`__socket_inet`), the builtins of threads, atomic memory, the parallel
+loop and the close of channels (`__atomic_load` ... `__fence`,
+`__thread_spawn`, `__thread_wait`, `__thread_wake`, `__thread_yield`,
+`__cpu_count`, `__par_for`, `__par_workers`, `__par_set_workers`,
+`__chan_close`, `__chan_can_recv`, `__chan_wait_recv`), array elements,
+struct fields,
 enums and `match`, `route` declarations, graphs and floats. That is
 more than the compiler's own source and the assembler's source use. The
 compiler writes no DFVM file after any error.
@@ -1106,13 +1212,12 @@ record.
 Where the closure is made, the compiler writes: room for the record, the
 code address (`push_fn @__cl_N`) into its first word, the value of each
 variable into the next words, and the record's address with a minus sign
-as the value (`push_i64 0`, `push_local __dfvm_cl`, `i64.sub`). Records
-are cut from pieces of 65,536 bytes that come from the builtin `alloc`.
-Two globals keep the place, `@__dfvm_cl_p` (the next free byte) and
-`@__dfvm_cl_e` (the end of the piece); the compiler declares them, after
-the globals of the program, only in a program that has such a closure. A
-record is never given back. Because of `alloc` these closures are for
-machine code; the interpreter of `--run-dfvm` stops at it.
+as the value (`push_i64 0`, `push_local __dfvm_cl`, `i64.sub`). The
+room comes from the builtin `alloc_record` (`push_i64 SIZE`,
+`call_builtin alloc_record 1`), which cuts records from pieces of 65,536
+bytes from `alloc` under a lock, so threads may make closures at once. A
+record is never given back. Because of `alloc_record` these closures are
+for machine code; the interpreter of `--run-dfvm` stops at it.
 
 A call of a function value, `v(a, b)` with a variable `v` or
 `__call_fn(f, a, b)`, serves both kinds. The value goes into a hidden
