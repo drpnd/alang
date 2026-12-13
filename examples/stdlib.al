@@ -595,38 +595,37 @@ fn next_power_of_2(n: i64) (r: i64) {
     }
 }
 
-// === File I/O (via direct syscalls, no libc) ===
+// === File I/O (system calls by name, no libc) ===
+//
+// __os_open, __os_close, __os_read, __os_write and __os_seek are the
+// system calls of whatever system the program is assembled for.
 
 // file_open(path, flags): open file, return fd
 // flags: 0=read-only, 1=write-only, 2=read-write
 fn file_open(path: i64, flags: i64) (r: i64) {
     let fd: i64 = 0
-    let mode: i64 = 0
-    if flags == 1 {
-        mut mode = 420
-    }
-    mut fd = __syscall(2, path, flags, mode)
+    mut fd = __os_open(path, flags)
     mut r = fd
 }
 
 // file_close(fd): close file descriptor
 fn file_close(fd: i64) (r: i64) {
-    mut r = __syscall(3, fd)
+    mut r = __os_close(fd)
 }
 
 // file_read(fd, buf, count): read from fd into buf, return bytes read
 fn file_read(fd: i64, buf: i64, count: i64) (r: i64) {
-    mut r = __syscall(0, fd, buf, count)
+    mut r = __os_read(fd, buf, count)
 }
 
 // file_write(fd, buf, count): write from buf to fd, return bytes written
 fn file_write(fd: i64, buf: i64, count: i64) (r: i64) {
-    mut r = __syscall(1, fd, buf, count)
+    mut r = __os_write(fd, buf, count)
 }
 
 // file_lseek(fd, offset, whence): seek in file
 fn file_lseek(fd: i64, offset: i64, whence: i64) (r: i64) {
-    mut r = __syscall(8, fd, offset, whence)
+    mut r = __os_seek(fd, offset, whence)
 }
 
 // file_size(fd): get file size by seeking to end and back
@@ -1976,7 +1975,7 @@ fn lsp_read_message() (r: i64) {
     while done == 0 {
         let i: i64 = 0
         let c: i64 = 0
-        mut c = __syscall(0, 0, line + i, 1)
+        mut c = __os_read(0, line + i, 1)
         while c > 0 {
             let ch: i64 = 0
             mut ch = __byte_load(line, i)
@@ -1984,7 +1983,7 @@ fn lsp_read_message() (r: i64) {
                 mut c = 0
             } else {
                 mut i = i + 1
-                mut c = __syscall(0, 0, line + i, 1)
+                mut c = __os_read(0, line + i, 1)
             }
         }
         // Check for Content-Length
@@ -2024,7 +2023,7 @@ fn lsp_read_message() (r: i64) {
     if content_len > 0 {
         if content_len < 65536 {
             let nread: i64 = 0
-            mut nread = __syscall(0, 0, buf, content_len)
+            mut nread = __os_read(0, buf, content_len)
             __byte_store(buf, content_len, 0)
             mut r = buf
         }
@@ -2086,8 +2085,8 @@ fn lsp_write_message(json: i64) (r: i64) {
     mut hpos = hpos + 1
     __byte_store(header, hpos, 10)
     mut hpos = hpos + 1
-    mut r = __syscall(1, 1, header, hpos)
-    mut r = __syscall(1, 1, json, len)
+    mut r = __os_write(1, header, hpos)
+    mut r = __os_write(1, json, len)
     mut r = 0
 }
 
@@ -2225,6 +2224,9 @@ fn alpm_test() (r: i64) {
 }
 
 // === Time and Date utilities ===
+//
+// The time and the process functions below have no system call by name
+// yet: they use __syscall with the numbers of macOS and work there only.
 
 // time_now(): get current time in seconds (Unix epoch)
 fn time_now() (r: i64) {
@@ -2256,7 +2258,7 @@ fn sleep_ms(ms: i64) (r: i64) {
 
 // proc_exit(code): exit process immediately
 fn proc_exit(code: i64) (r: i64) {
-    mut r = __syscall(1, code)
+    mut r = __os_exit(code)
 }
 
 // proc_getpid(): get current process ID
@@ -2349,7 +2351,7 @@ fn println_str_int(s: i64, n: i64) (r: i64) {
     let nlen = itoa(n, nbuf)
     mut r = memcpy(buf + slen, nbuf, nlen)
     __byte_store(buf, slen + nlen, 10)
-    mut r = __syscall(1, 1, buf, slen + nlen + 1)
+    mut r = __os_write(1, buf, slen + nlen + 1)
     mut r = 0
 }
 
@@ -2360,7 +2362,7 @@ fn println_int_str(n: i64, s: i64) (r: i64) {
     let slen = strlen(s)
     mut r = memcpy(buf + nlen, s, slen)
     __byte_store(buf, nlen + slen, 10)
-    mut r = __syscall(1, 1, buf, nlen + slen + 1)
+    mut r = __os_write(1, buf, nlen + slen + 1)
     mut r = 0
 }
 
@@ -2372,7 +2374,7 @@ fn println_str_str(s1: i64, s2: i64) (r: i64) {
     mut r = memcpy(buf, s1, len1)
     mut r = memcpy(buf + len1, s2, len2)
     __byte_store(buf, len1 + len2, 10)
-    mut r = __syscall(1, 1, buf, len1 + len2 + 1)
+    mut r = __os_write(1, buf, len1 + len2 + 1)
     mut r = 0
 }
 
@@ -2741,7 +2743,7 @@ fn log_error(msg: i64) (r: i64) {
     let mlen = strlen(msg)
     mut r = memcpy(buf + 6, msg, mlen)
     __byte_store(buf, 6 + mlen, 10)
-    mut r = __syscall(1, 2, buf, 7 + mlen)
+    mut r = __os_write(2, buf, 7 + mlen)
     mut r = 0
 }
 
@@ -2758,7 +2760,7 @@ fn log_info(msg: i64) (r: i64) {
         let mlen = strlen(msg)
         mut r = memcpy(buf + 7, msg, mlen)
         __byte_store(buf, 7 + mlen, 10)
-        mut r = __syscall(1, 2, buf, 8 + mlen)
+        mut r = __os_write(2, buf, 8 + mlen)
     }
     mut r = 0
 }
@@ -2775,7 +2777,7 @@ fn log_debug(msg: i64) (r: i64) {
         let mlen = strlen(msg)
         mut r = memcpy(buf + 6, msg, mlen)
         __byte_store(buf, 6 + mlen, 10)
-        mut r = __syscall(1, 2, buf, 7 + mlen)
+        mut r = __os_write(2, buf, 7 + mlen)
     }
     mut r = 0
 }

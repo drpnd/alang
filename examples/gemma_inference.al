@@ -21,24 +21,20 @@
 //   python3 gemma_reference.py --trace /tmp/gemma_mock.bin hello > b.txt
 //   cmp a.txt b.txt
 
-// === Syscall constants (macOS aarch64) ===
-let SC_WRITE: i64 = 4
-let SC_READ: i64 = 3
-let SC_OPEN: i64 = 5
-let SC_CLOSE: i64 = 6
-
-// === Syscall wrappers ===
+// === System calls ===
+// By name: the DFVM assembler writes the call of the system the program
+// is for, so this file is the same for macOS, Linux and FreeBSD.
 fn sys_write(fd: i64, buf: i64, len: i64) (r: i64) {
-    mut r = __syscall(SC_WRITE, fd, buf, len)
+    mut r = __os_write(fd, buf, len)
 }
 fn sys_read(fd: i64, buf: i64, len: i64) (r: i64) {
-    mut r = __syscall(SC_READ, fd, buf, len)
+    mut r = __os_read(fd, buf, len)
 }
 fn sys_open(path: i64, flags: i64, mode: i64) (r: i64) {
-    mut r = __syscall(SC_OPEN, path, flags, mode)
+    mut r = __os_open(path, flags)
 }
 fn sys_close(fd: i64) (r: i64) {
-    mut r = __syscall(SC_CLOSE, fd)
+    mut r = __os_close(fd)
 }
 
 // === Print helpers ===

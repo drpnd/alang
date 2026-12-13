@@ -42,18 +42,9 @@ echo "  gemma_inference.al against its reference"
 echo "============================================"
 echo ""
 
-# The example has the system call numbers of macOS.  On Linux x86-64 the
-# copy that is built gets the numbers of that system.
-src="$TMPDIR/gemma_inference.al"
-if [ "$(uname -s)" = "Darwin" ]; then
-    cp "$ROOT/examples/gemma_inference.al" "$src"
-else
-    sed -e 's/^let SC_READ: i64 = 3$/let SC_READ: i64 = 0/' \
-        -e 's/^let SC_WRITE: i64 = 4$/let SC_WRITE: i64 = 1/' \
-        -e 's/^let SC_OPEN: i64 = 5$/let SC_OPEN: i64 = 2/' \
-        -e 's/^let SC_CLOSE: i64 = 6$/let SC_CLOSE: i64 = 3/' \
-        "$ROOT/examples/gemma_inference.al" > "$src"
-fi
+# The example makes its system calls by name, so the same file is built on
+# every system.
+src="$ROOT/examples/gemma_inference.al"
 
 weights="$TMPDIR/gemma_mock.bin"
 if ! python3 "$ROOT/examples/gemma_mock_weights.py" --output "$weights" > "$TMPDIR/weights.log" 2>&1; then
