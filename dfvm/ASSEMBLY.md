@@ -325,10 +325,17 @@ return). A builtin may also be given by its number.
 | 84 | `atomic_swap` | 91 | `par_for` | 98 | `thread_start` |
 | 85 | `fence` | 92 | `par_workers` | 99 | `rt_data` |
 | 86 | `thread_spawn` | 93 | `par_set_workers` | | |
+| 100 | `fsqrt` | 105 | `vec_max_f32` | 110 | `vec_scale_f32` |
+| 101 | `vec_dot_f32` | 106 | `vec_argmax_f32` | 111 | `vec_axpy_f32` |
+| 102 | `vec_dot_bf16_f32` | 107 | `vec_add_f32` | 112 | `vec_sqrt_f32` |
+| 103 | `vec_sum_f32` | 108 | `vec_sub_f32` | 113 | `vec_bf16_to_f32` |
+| 104 | `vec_sumsq_f32` | 109 | `vec_mul_f32` | 114 | `vec_fill_f32` |
 
 The numbers 74 to 79 are kept for more system calls by name. The
-builtins from 80 on are threads, atomic memory, the parallel loop and
-the close of channels (see "Threads and atomic memory").
+builtins from 80 to 99 are threads, atomic memory, the parallel loop and
+the close of channels (see "Threads and atomic memory"). The builtins
+from 100 on are the vector kernels (see "Vector kernels"); 115 to 139
+are kept for more of them.
 
 `chan_len` gives the number of values waiting in a channel. It is what a
 coroutine that waits for an empty channel asks (see "Coroutines in
@@ -500,7 +507,7 @@ interpreter does not run memory and system call instructions`.
 
 ### Threads and atomic memory
 
-The builtins from 80 on let a program use several processors. They work
+The builtins from 80 to 99 let a program use several processors. They work
 in machine code only, like `alloc`; in alang each is its name with `__`
 in front (`__atomic_add(p, 1)`, `__par_for(n, f, ctx)`).
 
@@ -575,6 +582,127 @@ and memory, regions and slabs (one per thread, or guarded by the
 program), the scheduler, and the coroutine builtins (a coroutine runs on
 one thread at a time). The bytecode interpreters do not run threads.
 
+### Vector kernels
+
+The builtins from 100 on let a program use the vector instructions of
+the processor: NEON on aarch64, SSE2 and AVX2 on x86-64. `fsqrt` takes a
+float and gives its square root; it is one instruction (`fsqrt`,
+`sqrtsd`). The others are kernels: loops over floats in memory that the
+assembler writes with vector instructions. A kernel gets a vector as the
+address of its first element and a number of elements `n`. The elements
+are floats of 4 bytes (f32), except the weights of `vec_dot_bf16_f32` and
+the source of `vec_bf16_to_f32`, which are bf16: floats of 2 bytes, the
+upper half of an f32.
+
+| No. | Builtin | Arguments | Result |
+|---|---|---|---|
+| 100 | `fsqrt` | x | the square root of x, a float |
+| 101 | `vec_dot_f32` | a, b, n | the sum of a[i] * b[i], a float |
+| 102 | `vec_dot_bf16_f32` | w, x, n | the sum of w[i] * x[i] for bf16 weights w, a float |
+| 103 | `vec_sum_f32` | a, n | the sum of a[i], a float |
+| 104 | `vec_sumsq_f32` | a, n | the sum of a[i] * a[i], a float |
+| 105 | `vec_max_f32` | a, n | the largest a[i], a float |
+| 106 | `vec_argmax_f32` | a, n | the lowest i whose a[i] is the largest, a whole number |
+| 107 | `vec_add_f32` | dst, a, b, n | 0; dst[i] = a[i] + b[i] |
+| 108 | `vec_sub_f32` | dst, a, b, n | 0; dst[i] = a[i] - b[i] |
+| 109 | `vec_mul_f32` | dst, a, b, n | 0; dst[i] = a[i] * b[i] |
+| 110 | `vec_scale_f32` | dst, a, s, n | 0; dst[i] = a[i] * s |
+| 111 | `vec_axpy_f32` | y, s, x, n | 0; y[i] = y[i] + s * x[i] |
+| 112 | `vec_sqrt_f32` | dst, a, n | 0; dst[i] = the square root of a[i] |
+| 113 | `vec_bf16_to_f32` | dst, src, n | 0; dst[i] = the bf16 src[i] as an f32 |
+| 114 | `vec_fill_f32` | dst, s, n | 0; dst[i] = s |
+
+An address needs no alignment. With `n` of 0 or less a kernel reads and
+writes nothing: a sum is 0, the maximum is minus infinity and its place
+is -1. A destination may be the same address as a source
+(`vec_add_f32(y, y, x, n)`); vectors that overlap in any other way give
+results that depend on the processor. A float argument (`x` of `fsqrt`,
+`s`) is a float on the stack, 64 bits, and a kernel rounds `s` to an f32
+before it starts; a float result is an f32 widened to 64 bits. A NaN
+never becomes the maximum: the maximum of NaN alone is minus infinity,
+and its place is -1.
+
+The arithmetic is f32 with one rounding for every operation: a product
+and a sum are never fused into one instruction, also where the processor
+could. The order in which a sum is added up is part of the definition of
+the builtin:
+
+1. There are 32 partial sums, all 0 at first. Element `i` (for a dot
+   product, the product of the two elements `i`) is added to partial sum
+   `i mod 32`, in rising order of `i`, for the first `32 * (n / 32)`
+   elements.
+2. The partial sums are folded in halves: sum `j` gets sum `j + 16`
+   added, then `j + 8`, `j + 4`, `j + 2` and `j + 1`.
+3. The elements that are left, 31 at most, are added to that result one
+   by one.
+
+The maximum follows the same scheme with "replace when the element is
+greater" in place of the addition, from minus infinity. So a result does
+not depend on the processor: NEON, SSE2 and AVX2 code give the same
+bits, and `selfhost/tests/vec_reference.py` computes them in Python.
+There is one exception: a result that is NaN may differ in its sign and
+its payload between processors. A sum from a kernel is not the sum of a
+loop in alang, which adds doubles one after the other.
+
+A kernel is a routine that the assembler writes once behind the
+functions of a program that calls it, like the print routines. A call
+loads the arguments from the stack into the first argument registers
+(`x0` to `x3`; `rdi`, `rsi`, `rdx`, `rcx`), calls the routine, and puts
+the result from `x0` or `rax` in the place of the arguments. A routine
+uses no stack and keeps nothing between calls, so threads may run
+kernels at the same time; it leaves alone the registers that the machine
+code keeps values in (`x19`, `x20`, `x29`; `rbx`, `rbp`, `r12`) and all
+other registers that a called function must preserve. A program that
+calls no kernel is the same file as before, byte for byte.
+
+For aarch64 the routines are NEON code. For x86-64 every kernel has an
+SSE2 body, which runs on every x86-64 processor, and an AVX2 body, and
+`--simd` chooses:
+
+| Option | The routine holds | On a processor without AVX2 |
+|---|---|---|
+| `--simd=auto` (the default) | both bodies, behind a few instructions that pick one | runs the SSE2 body |
+| `--simd=sse2` | the SSE2 body | runs |
+| `--simd=avx2` | the AVX2 body | stops with an illegal instruction |
+
+With `auto` the data of the file ends with one more word (behind the
+256 bytes of `rt_data` where a program has them): 0 at first, then 1 for
+SSE2 or 2 for AVX2. A routine reads the word; while it is 0,
+the routine asks the processor first and stores the answer. The question
+is `CPUID` leaf 1 (the processor has AVX and the system uses `XSAVE`),
+`XGETBV` (the system saves the XMM and YMM registers) and `CPUID` leaf 7
+(AVX2). The AVX2 bodies end with `vzeroupper`. For aarch64 the option is
+accepted and changes nothing.
+
+The routines are not written by hand in the assembler.
+`selfhost/dfvm_vk_a64.s` and `selfhost/dfvm_vk_x64.s` hold them as
+assembly for GNU `as`, one section for every body, and
+`selfhost/dfvm_vk_embed.sh` assembles the two files and writes the bytes
+of every section into the function `vk_text` of `selfhost/dfvm_as.al`.
+So building the assembler needs no other assembler; only changing a
+kernel does (`as` and `objcopy` for x86-64 and for aarch64; the script
+says which names it looks for). `dfvm_vk_embed.sh --check` tells whether
+`vk_text` is up to date.
+
+In alang each builtin is its name with `__` in front (`__fsqrt(x)`,
+`__vec_dot_f32(a, b, n)`). The compiler knows them by their whole names
+and checks the number of arguments. It takes the results of `__fsqrt`,
+the three sums and `__vec_max_f32` for floats, and it converts a whole
+number given as the float argument (`__fsqrt(2)`, the `s` of
+`__vec_scale_f32`, `__vec_axpy_f32` and `__vec_fill_f32`), as it does
+for the value of `__mem_store_f32`.
+
+They work in machine code only (object files, executable files and
+`--run`); the interpreter in `parser.al` reports `the interpreter does
+not run memory and system call instructions`.
+
+`selfhost/tests/run_vec_tests.sh` compares every kernel with the
+reference bit for bit, in every form the assembler writes it.
+`examples/gemma_inference_vec.al` is `examples/gemma_inference.al` with
+its inner loops replaced by kernels, and
+`selfhost/tests/run_vec_bench.sh` measures a matrix times a vector both
+ways.
+
 ## Errors
 
 The assembler reports an error as `FILE:LINE: error: MESSAGE`, for example
@@ -607,7 +735,7 @@ in an object file).
 `--object` writes machine code in an object file for the system linker:
 
 ```sh
-dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch64|--x86-64]
+dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2]
 ```
 
 | Target | File | Link with |
@@ -621,7 +749,8 @@ Without `--target` the file is for the system the assembler runs on: an
 assembler asks `target_os` and `target_cpu` what it was built for itself.
 Without a processor option it is aarch64 for macOS and, for Linux and
 FreeBSD, the processor the assembler runs on. Any target can be written
-on any machine. macOS on x86-64 is not supported.
+on any machine. macOS on x86-64 is not supported. `--simd` chooses the
+instructions of the vector kernels for x86-64 (see "Vector kernels").
 
 An object file for FreeBSD has 9 in byte 7 of the file, where one for
 Linux has 0, and one more section, `.note.tag`. It holds the note of 24
@@ -864,7 +993,7 @@ the linker does for an object file, so no linker, SDK or C library is
 involved.
 
 ```sh
-dfvm-as program.dfasm program --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64]
+dfvm-as program.dfasm program --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2]
 ./program
 ```
 
@@ -908,7 +1037,7 @@ machine code as it does for an object file, but into memory, and runs it
 at once. No file is written and no linker is involved.
 
 ```sh
-dfvm-as program.dfasm --run [ARGUMENT...]
+dfvm-as program.dfasm [--simd=auto|sse2|avx2] --run [ARGUMENT...]
 ```
 
 Everything behind `--run` belongs to the program, also words that look
@@ -968,8 +1097,9 @@ file and memory calls `__os_...`, the socket builtins, `__poll`,
 loop and the close of channels (`__atomic_load` ... `__fence`,
 `__thread_spawn`, `__thread_wait`, `__thread_wake`, `__thread_yield`,
 `__cpu_count`, `__par_for`, `__par_workers`, `__par_set_workers`,
-`__chan_close`, `__chan_can_recv`, `__chan_wait_recv`), array elements,
-struct fields,
+`__chan_close`, `__chan_can_recv`, `__chan_wait_recv`), the square root
+`__fsqrt` and the vector kernels `__vec_...`, array elements, struct
+fields,
 enums and `match`, `route` declarations, graphs and floats. That is
 more than the compiler's own source and the assembler's source use. The
 compiler writes no DFVM file after any error.
@@ -997,7 +1127,8 @@ float builtins. An expression is a float when it is a float literal; a
 local, a parameter, a result variable or a global declared `f64` or
 `f32`; a local without a type whose first value is a float; a call of a
 function whose result is declared as a float, or of `__fadd`, `__fsub`,
-`__fmul`, `__fdiv`, `__i2f`, `__mem_load_f32` or `__mem_load_bf16`; `+`,
+`__fmul`, `__fdiv`, `__i2f`, `__mem_load_f32`, `__mem_load_bf16`,
+`__fsqrt` or a vector kernel that gives a sum or a maximum; `+`,
 `-`, `*`, `/` with a float on one side; or the negative of a float
 (written as `fsub` from 0). For the four operators with a float on one
 side the compiler writes the float builtin. `<`, `>`, `<=` and `>=` with
@@ -1011,7 +1142,9 @@ converted (`i2f` for a whole number that goes into a float, `f2i`, which
 drops the fraction, for a float that goes into a whole number): in
 `mut v = e`, in a `let` with a type, and for the result variable of a
 function. The whole-number side of `+`, `-`, `*`, `/` next to a float
-becomes a float, and so does a whole number given to `__mem_store_f32`.
+becomes a float, and so does a whole number given to `__mem_store_f32`
+or as the one float argument of `__fsqrt`, `__vec_scale_f32`,
+`__vec_axpy_f32` and `__vec_fill_f32`.
 The whole-number side of a comparison with a float is converted too, a
 value assigned to a global of the other kind is converted, and a `let`
 without a type is a float when its first value is one. The arguments of

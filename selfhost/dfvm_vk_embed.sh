@@ -33,29 +33,34 @@ AS="$ROOT/selfhost/dfvm_as.al"
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
 
+# this_machine   prints x64 or a64 for the processor of this machine
+this_machine() {
+    case "$(uname -m)" in
+        x86_64 | amd64) echo x64 ;;
+        aarch64 | arm64) echo a64 ;;
+        *) echo other ;;
+    esac
+}
+
 # find_tool PREFIXED PLAIN MACHINE
 # Prints the cross tool PREFIXED when there is one, else PLAIN when this
-# machine is a MACHINE and PLAIN is a GNU tool.
+# machine is a MACHINE (x64 or a64) and PLAIN is a GNU tool.
 find_tool() {
     if command -v "$1" > /dev/null 2>&1; then
         echo "$1"
         return 0
     fi
-    case "$(uname -m)" in
-        $3)
-            if "$2" --version 2> /dev/null | grep -q GNU; then
-                echo "$2"
-                return 0
-            fi
-            ;;
-    esac
+    if [ "$(this_machine)" = "$3" ] && "$2" --version 2> /dev/null | grep -q GNU; then
+        echo "$2"
+        return 0
+    fi
     return 1
 }
 
-AS_X64="${VK_AS_X64:-$(find_tool x86_64-linux-gnu-as as 'x86_64|amd64')}"
-OC_X64="${VK_OBJCOPY_X64:-$(find_tool x86_64-linux-gnu-objcopy objcopy 'x86_64|amd64')}"
-AS_A64="${VK_AS_A64:-$(find_tool aarch64-linux-gnu-as as 'aarch64|arm64')}"
-OC_A64="${VK_OBJCOPY_A64:-$(find_tool aarch64-linux-gnu-objcopy objcopy 'aarch64|arm64')}"
+AS_X64="${VK_AS_X64:-$(find_tool x86_64-linux-gnu-as as x64)}"
+OC_X64="${VK_OBJCOPY_X64:-$(find_tool x86_64-linux-gnu-objcopy objcopy x64)}"
+AS_A64="${VK_AS_A64:-$(find_tool aarch64-linux-gnu-as as a64)}"
+OC_A64="${VK_OBJCOPY_A64:-$(find_tool aarch64-linux-gnu-objcopy objcopy a64)}"
 
 if [ -z "$AS_X64" ] || [ -z "$OC_X64" ] || [ -z "$AS_A64" ] || [ -z "$OC_A64" ]; then
     if [ "$CHECK" = 1 ]; then
