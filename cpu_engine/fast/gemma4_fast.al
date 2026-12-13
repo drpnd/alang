@@ -2,6 +2,9 @@
 //
 //   gemma4_fast MODEL [--tokens N] [--prompt T,T,...] [--workers W]
 //               [--block-kib K] [--max-pos P] [--shared S] [--trace]
+//   gemma4_fast MODEL --chat [--system TEXT] [--reply N] [--tokenizer FILE]
+//               [--workers W] [--max-pos P] ...
+//   gemma4_fast --tokenizer FILE --encode TEXTS | --decode
 //
 // MODEL is the model.safetensors file of google/gemma-4-E2B or -E4B.
 // The program maps the whole file into memory and computes with the
@@ -26,12 +29,21 @@
 //   --block-kib K a worker takes K KiB of weights at a time (default:
 //                 1/8 of its share of a matrix, 128 to 1024 KiB)
 //   --max-pos P   room for P positions in the cache of keys and values
-//                 (default 1024)
+//                 (default 1024, with --chat 4096)
 //   --shared S    the last S layers take their keys and values from an
 //                 earlier layer (default 18 when the hidden size is 2560,
 //                 E4B, and 20 otherwise, E2B)
 //   --trace       print one line per forward pass: the position, the
 //                 token in, the token out and the largest logit times 10^6
+//                 (with --chat: "in T" on the standard error)
+//   --chat        a conversation in Gemma 4's turn format: one message per
+//                 line of the standard input, the answer as it comes (see
+//                 "Chat" below; --system TEXT adds a system turn, --reply N
+//                 ends an answer after N tokens, default 2048)
+//   --tokenizer F the tokenizer.json (default: the one next to MODEL)
+//   --encode F    the ids of the texts of file F (separated by zero bytes),
+//                 one line each; --decode writes the text of the ids on
+//                 each line of the standard input (for the tests)
 //
 // Built by the self-hosting compiler and the DFVM assembler
 // (cpu_engine/fast/build.sh).
@@ -1063,6 +1075,1381 @@ fn forward(tok: i64, pos: i64) (r: i64) {
     mut r = __vec_argmax_f32(g_logits, g_vocab)
 }
 
+// === Tokenizer ===
+//
+// Gemma's tokenizer.json (Hugging Face tokenizers): BPE with byte
+// fallback.  The normalizer writes every space as U+2581 ("▁"), and the
+// pre-tokenizer splits at spaces, of which there are none after that, so
+// a whole text is one word.  tk_encode does what tokenizers' BPE does with
+// a word: it starts from the characters (a character that is no token
+// becomes the <0xHH> tokens of its bytes), then merges, again and again,
+// the neighbouring pair whose merge comes first in the list of merges, the
+// leftmost one of equal pairs.  Decoding writes "▁" as a space, a <0xHH>
+// token as its byte, and nothing for a special token.
+
+let g_tk_n: i64 = 0        // ids 0 .. g_tk_n - 1
+let g_tk_off: i64 = 0      // per id: where its text starts in g_tk_text
+let g_tk_len: i64 = 0      // per id: the bytes of its text (-1: no token)
+let g_tk_text: i64 = 0     // the texts of the tokens, unescaped
+let g_tk_used: i64 = 0
+let g_tk_flags: i64 = 0    // per id one byte: 1 special, 2 a byte token
+let g_tk_bval: i64 = 0     // per id one byte: the byte of a byte token
+let g_tk_byte: i64 = 0     // per byte value: the id of <0xHH>
+let g_tk_hash: i64 = 0     // texts -> ids: id + 1 per slot, 0 empty
+let g_tk_hmask: i64 = 0
+let g_tk_pairs: i64 = 0    // merges: two words per slot, a * 2^20 + b + 1
+let g_tk_pmask: i64 = 0    // and rank * 2^20 + the merged id
+let g_tk_nmerges: i64 = 0
+let g_tk_bad: i64 = 0      // merges whose tokens are missing
+let g_tk_unk: i64 = 0
+let g_tk_ignore_merges: i64 = 0
+let g_tk_tmp: i64 = 0      // room for three token texts
+let g_js_end: i64 = 0
+
+// The ids the chat needs, found by name.
+let g_id_bos: i64 = 0
+let g_id_eos: i64 = 0
+let g_id_turn: i64 = 0     // <|turn>
+let g_id_end: i64 = 0      // <turn|>
+
+// Room for tk_encode: the symbols and the heap of pairs.
+let g_sy_cap: i64 = 0
+let g_sy_id: i64 = 0
+let g_sy_prev: i64 = 0
+let g_sy_next: i64 = 0
+let g_hp: i64 = 0
+let g_hn: i64 = 0
+let g_norm: i64 = 0
+
+fn mem_eq(a: i64, b: i64, n: i64) (r: i64) {
+    let i: i64 = 0
+    mut r = 1
+    while i < n {
+        if __byte_load(a, i) != __byte_load(b, i) {
+            mut r = 0
+            mut i = n
+        }
+        mut i = i + 1
+    }
+}
+
+fn mem_copy(dst: i64, src: i64, n: i64) (r: i64) {
+    let i: i64 = 0
+    while i < n {
+        __byte_store(dst, i, __byte_load(src, i))
+        mut i = i + 1
+    }
+    mut r = n
+}
+
+fn text_hash(p: i64, n: i64) (r: i64) {
+    let i: i64 = 0
+    let h: i64 = 5381
+    while i < n {
+        mut h = (h ^ __byte_load(p, i)) * 1099511628211
+        mut i = i + 1
+    }
+    mut r = h ^ (h >> 29)
+}
+
+// The id of the token whose text is the n bytes at p, or -1.
+fn tk_find(p: i64, n: i64) (r: i64) {
+    let i: i64 = text_hash(p, n) & g_tk_hmask
+    mut r = 0 - 1
+    let id: i64 = __mem_load(g_tk_hash + i * 8)
+    while id != 0 {
+        mut id = id - 1
+        if __mem_load(g_tk_len + id * 8) == n {
+            if mem_eq(g_tk_text + __mem_load(g_tk_off + id * 8), p, n) == 1 {
+                mut r = id
+                mut i = 0 - 1
+            }
+        }
+        if i < 0 {
+            mut id = 0
+        } else {
+            mut i = (i + 1) & g_tk_hmask
+            mut id = __mem_load(g_tk_hash + i * 8)
+        }
+    }
+}
+
+fn tk_find_str(s: i64) (r: i64) {
+    mut r = tk_find(s, str_len(s))
+}
+
+fn tk_hash_put(id: i64) (r: i64) {
+    let p: i64 = g_tk_text + __mem_load(g_tk_off + id * 8)
+    let i: i64 = text_hash(p, __mem_load(g_tk_len + id * 8)) & g_tk_hmask
+    while __mem_load(g_tk_hash + i * 8) != 0 {
+        mut i = (i + 1) & g_tk_hmask
+    }
+    __mem_store(g_tk_hash + i * 8, id + 1)
+    mut r = i
+}
+
+fn pair_slot(key: i64) (r: i64) {
+    let x: i64 = key * 2654435761
+    mut r = (x ^ (x >> 31)) & g_tk_pmask
+}
+
+// rank * 2^20 + merged id of the merge of a and b, or -1.
+fn tk_pair(a: i64, b: i64) (r: i64) {
+    let key: i64 = a * 1048576 + b + 1
+    let i: i64 = pair_slot(key)
+    mut r = 0 - 1
+    let k: i64 = __mem_load(g_tk_pairs + i * 16)
+    while k != 0 {
+        if k == key {
+            mut r = __mem_load(g_tk_pairs + i * 16 + 8)
+            mut k = 0
+        } else {
+            mut i = (i + 1) & g_tk_pmask
+            mut k = __mem_load(g_tk_pairs + i * 16)
+        }
+    }
+}
+
+// A later merge of the same pair replaces an earlier one, as in
+// tokenizers' map of merges.
+fn tk_pair_put(a: i64, b: i64, v: i64) (r: i64) {
+    let key: i64 = a * 1048576 + b + 1
+    let i: i64 = pair_slot(key)
+    let k: i64 = __mem_load(g_tk_pairs + i * 16)
+    while k != 0 {
+        if k == key {
+            mut k = 0
+        } else {
+            mut i = (i + 1) & g_tk_pmask
+            mut k = __mem_load(g_tk_pairs + i * 16)
+        }
+    }
+    __mem_store(g_tk_pairs + i * 16, key)
+    __mem_store(g_tk_pairs + i * 16 + 8, v)
+    mut r = i
+}
+
+// --- JSON ---
+
+fn js_ws(p: i64, e: i64) (r: i64) {
+    mut r = p
+    while r < e {
+        if __byte_load(r, 0) > 32 {
+            mut e = r
+        } else {
+            mut r = r + 1
+        }
+    }
+}
+
+// The place behind the string whose quote is at p.
+fn js_str_end(p: i64, e: i64) (r: i64) {
+    let q: i64 = p + 1
+    while q < e {
+        let c: i64 = __byte_load(q, 0)
+        if c == 92 {
+            mut q = q + 2
+        } else {
+            if c == 34 {
+                mut e = q
+            } else {
+                mut q = q + 1
+            }
+        }
+    }
+    mut r = q + 1
+}
+
+// The place behind the value that starts at p.
+fn js_skip(p: i64, e: i64) (r: i64) {
+    let depth: i64 = 0
+    let q: i64 = p
+    let go: i64 = 1
+    while go == 1 {
+        if q >= e {
+            mut go = 0
+        } else {
+            let c: i64 = __byte_load(q, 0)
+            if c == 34 {
+                mut q = js_str_end(q, e)
+                if depth == 0 {
+                    mut go = 0
+                }
+            } else {
+                if c == 123 {
+                    mut depth = depth + 1
+                    mut q = q + 1
+                } else {
+                    if c == 91 {
+                        mut depth = depth + 1
+                        mut q = q + 1
+                    } else {
+                        if c == 125 {
+                            mut r = 1
+                        } else {
+                            if c == 93 {
+                                mut r = 1
+                            } else {
+                                mut r = 0
+                            }
+                        }
+                        if r == 1 {
+                            if depth == 0 {
+                                mut go = 0
+                            } else {
+                                mut depth = depth - 1
+                                mut q = q + 1
+                                if depth == 0 {
+                                    mut go = 0
+                                }
+                            }
+                        } else {
+                            if depth == 0 {
+                                if c == 44 {
+                                    mut go = 0
+                                } else {
+                                    if c <= 32 {
+                                        mut go = 0
+                                    } else {
+                                        mut q = q + 1
+                                    }
+                                }
+                            } else {
+                                mut q = q + 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    mut r = q
+}
+
+fn hex_val(c: i64) (r: i64) {
+    mut r = 0 - 1
+    if c >= 48 && c <= 57 {
+        mut r = c - 48
+    }
+    if c >= 65 && c <= 70 {
+        mut r = c - 55
+    }
+    if c >= 97 && c <= 102 {
+        mut r = c - 87
+    }
+}
+
+fn hex4(p: i64) (r: i64) {
+    mut r = hex_val(__byte_load(p, 0)) * 4096 + hex_val(__byte_load(p, 1)) * 256
+    mut r = r + hex_val(__byte_load(p, 2)) * 16 + hex_val(__byte_load(p, 3))
+}
+
+// The UTF-8 bytes of the code point cp at dst; the number of bytes.
+fn put_utf8(dst: i64, cp: i64) (r: i64) {
+    if cp < 128 {
+        __byte_store(dst, 0, cp)
+        mut r = 1
+    } else {
+        if cp < 2048 {
+            __byte_store(dst, 0, 192 + (cp >> 6))
+            __byte_store(dst, 1, 128 + (cp & 63))
+            mut r = 2
+        } else {
+            if cp < 65536 {
+                __byte_store(dst, 0, 224 + (cp >> 12))
+                __byte_store(dst, 1, 128 + ((cp >> 6) & 63))
+                __byte_store(dst, 2, 128 + (cp & 63))
+                mut r = 3
+            } else {
+                __byte_store(dst, 0, 240 + (cp >> 18))
+                __byte_store(dst, 1, 128 + ((cp >> 12) & 63))
+                __byte_store(dst, 2, 128 + ((cp >> 6) & 63))
+                __byte_store(dst, 3, 128 + (cp & 63))
+                mut r = 4
+            }
+        }
+    }
+}
+
+// The string whose quote is at p, unescaped, at dst; the number of bytes.
+// g_js_end is the place behind it.
+fn js_str(p: i64, e: i64, dst: i64) (r: i64) {
+    let q: i64 = p + 1
+    let n: i64 = 0
+    let go: i64 = 1
+    while go == 1 {
+        if q >= e {
+            mut go = 0
+        } else {
+            let c: i64 = __byte_load(q, 0)
+            if c == 34 {
+                mut go = 0
+            } else {
+                if c == 92 {
+                    let d: i64 = __byte_load(q, 1)
+                    mut q = q + 2
+                    if d == 117 {
+                        let cp: i64 = hex4(q)
+                        mut q = q + 4
+                        if cp >= 55296 && cp < 56320 {
+                            if __byte_load(q, 0) == 92 && __byte_load(q, 1) == 117 {
+                                let lo: i64 = hex4(q + 2)
+                                mut q = q + 6
+                                mut cp = 65536 + (cp - 55296) * 1024 + (lo - 56320)
+                            }
+                        }
+                        mut n = n + put_utf8(dst + n, cp)
+                    } else {
+                        let v: i64 = d
+                        if d == 110 {
+                            mut v = 10
+                        }
+                        if d == 116 {
+                            mut v = 9
+                        }
+                        if d == 114 {
+                            mut v = 13
+                        }
+                        if d == 98 {
+                            mut v = 8
+                        }
+                        if d == 102 {
+                            mut v = 12
+                        }
+                        __byte_store(dst, n, v)
+                        mut n = n + 1
+                    }
+                } else {
+                    __byte_store(dst, n, c)
+                    mut n = n + 1
+                    mut q = q + 1
+                }
+            }
+        }
+    }
+    mut g_js_end = q + 1
+    mut r = n
+}
+
+// 1 when the n bytes at p are the text s.
+fn text_is(p: i64, n: i64, s: i64) (r: i64) {
+    mut r = 0
+    if str_len(s) == n {
+        mut r = mem_eq(p, s, n)
+    }
+}
+
+// --- Loading tokenizer.json ---
+
+let g_js_key_n: i64 = 0
+
+// The member of the object at p whose key is s: the place of its value,
+// or -1.
+fn js_member(p: i64, e: i64, s: i64) (r: i64) {
+    mut r = 0 - 1
+    let q: i64 = js_ws(p + 1, e)
+    while q < e {
+        if __byte_load(q, 0) != 34 {
+            mut q = e
+        } else {
+            let n: i64 = js_str(q, e, g_tk_tmp)
+            let v: i64 = js_ws(js_ws(g_js_end, e) + 1, e)
+            if text_is(g_tk_tmp, n, s) == 1 {
+                mut r = v
+                mut q = e
+            } else {
+                mut q = js_ws(js_skip(v, e), e)
+                if __byte_load(q, 0) == 44 {
+                    mut q = js_ws(q + 1, e)
+                } else {
+                    mut q = e
+                }
+            }
+        }
+    }
+}
+
+// The vocabulary: an object of texts and ids.
+fn tk_vocab(p: i64, e: i64) (r: i64) {
+    // first the largest id, for the size of the tables
+    let q: i64 = js_ws(p + 1, e)
+    let most: i64 = 0
+    let count: i64 = 0
+    while __byte_load(q, 0) == 34 {
+        mut q = js_str_end(q, e)
+        let id: i64 = read_num(q, e)
+        if id > most {
+            mut most = id
+        }
+        mut count = count + 1
+        mut q = js_ws(g_num_end, e)
+        if __byte_load(q, 0) == 44 {
+            mut q = js_ws(q + 1, e)
+        }
+    }
+    let vend: i64 = q
+    mut g_tk_n = most + 1
+    mut g_tk_off = __malloc(g_tk_n * 8)
+    mut g_tk_len = __malloc(g_tk_n * 8)
+    mut g_tk_flags = __malloc(g_tk_n + 64)
+    mut g_tk_bval = __malloc(g_tk_n + 64)
+    let i: i64 = 0
+    while i < g_tk_n {
+        __mem_store(g_tk_len + i * 8, 0 - 1)
+        mut i = i + 1
+    }
+    let hs: i64 = 1024
+    while hs < count * 2 {
+        mut hs = hs * 2
+    }
+    mut g_tk_hash = __malloc(hs * 8)
+    mut g_tk_hmask = hs - 1
+    mut g_tk_text = __malloc(vend - p + 64)
+    mut g_tk_used = 0
+    mut q = js_ws(p + 1, e)
+    while __byte_load(q, 0) == 34 {
+        let n: i64 = js_str(q, e, g_tk_text + g_tk_used)
+        let id: i64 = read_num(g_js_end, e)
+        __mem_store(g_tk_off + id * 8, g_tk_used)
+        __mem_store(g_tk_len + id * 8, n)
+        mut g_tk_used = g_tk_used + n
+        mut r = tk_hash_put(id)
+        mut q = js_ws(g_num_end, e)
+        if __byte_load(q, 0) == 44 {
+            mut q = js_ws(q + 1, e)
+        }
+    }
+    mut r = count
+}
+
+// The merges: "a b" strings or ["a", "b"] arrays.
+fn tk_merges(p: i64, e: i64) (r: i64) {
+    let q: i64 = js_ws(p + 1, e)
+    let count: i64 = 0
+    while q < e {
+        let c: i64 = __byte_load(q, 0)
+        if c == 93 {
+            mut q = e
+        } else {
+            mut q = js_ws(js_skip(q, e), e)
+            mut count = count + 1
+            if __byte_load(q, 0) == 44 {
+                mut q = js_ws(q + 1, e)
+            }
+        }
+    }
+    let ps: i64 = 1024
+    while ps < count * 2 {
+        mut ps = ps * 2
+    }
+    mut g_tk_pairs = __malloc(ps * 16)
+    mut g_tk_pmask = ps - 1
+    let a: i64 = g_tk_tmp
+    let b: i64 = g_tk_tmp + 65536
+    let ab: i64 = g_tk_tmp + 131072
+    let rank: i64 = 0
+    mut q = js_ws(p + 1, e)
+    while rank < count {
+        let na: i64 = 0
+        let nb: i64 = 0
+        if __byte_load(q, 0) == 91 {
+            mut na = js_str(js_ws(q + 1, e), e, a)
+            mut q = js_ws(js_ws(g_js_end, e) + 1, e)
+            mut nb = js_str(q, e, b)
+            mut q = js_ws(g_js_end, e) + 1
+        } else {
+            let n: i64 = js_str(q, e, ab)
+            mut q = g_js_end
+            let sp: i64 = 0
+            while sp < n {
+                if __byte_load(ab, sp) == 32 {
+                    mut na = sp
+                    mut sp = n
+                }
+                mut sp = sp + 1
+            }
+            mut r = mem_copy(a, ab, na)
+            mut nb = n - na - 1
+            mut r = mem_copy(b, ab + na + 1, nb)
+        }
+        let ia: i64 = tk_find(a, na)
+        let ib: i64 = tk_find(b, nb)
+        mut r = mem_copy(ab, a, na)
+        mut r = mem_copy(ab + na, b, nb)
+        let iab: i64 = tk_find(ab, na + nb)
+        if ia >= 0 && ib >= 0 && iab >= 0 {
+            mut r = tk_pair_put(ia, ib, rank * 1048576 + iab)
+        } else {
+            mut g_tk_bad = g_tk_bad + 1
+        }
+        mut rank = rank + 1
+        mut q = js_ws(q, e)
+        if __byte_load(q, 0) == 44 {
+            mut q = js_ws(q + 1, e)
+        }
+    }
+    mut g_tk_nmerges = count
+    mut r = count
+}
+
+// The added tokens: mark the special ones.
+fn tk_added(p: i64, e: i64) (r: i64) {
+    let q: i64 = js_ws(p + 1, e)
+    mut r = 0
+    while __byte_load(q, 0) == 123 {
+        let end: i64 = js_skip(q, e)
+        let v: i64 = js_member(q, end, "id")
+        let s: i64 = js_member(q, end, "special")
+        if v >= 0 && s >= 0 {
+            let id: i64 = read_num(v, end)
+            if id < g_tk_n && __byte_load(s, 0) == 116 {
+                __byte_store(g_tk_flags, id, __byte_load(g_tk_flags, id) | 1)
+                mut r = r + 1
+            }
+        }
+        mut q = js_ws(end, e)
+        if __byte_load(q, 0) == 44 {
+            mut q = js_ws(q + 1, e)
+        }
+    }
+}
+
+let g_tk_nspecial: i64 = 0
+
+fn tk_load(path: i64) (r: i64) {
+    let fd: i64 = __os_open(path, 0)
+    if fd < 0 {
+        mut r = put_str(2, path)
+        mut r = fail(": cannot open the tokenizer (give --tokenizer FILE)")
+    }
+    let size: i64 = __os_seek(fd, 0, 2)
+    let m: i64 = __os_map_file(fd, size)
+    if m <= 0 {
+        mut r = fail("cannot map the tokenizer")
+    }
+    mut r = __os_close(fd)
+    let e: i64 = m + size
+    mut g_tk_tmp = __malloc(65536 * 3)
+    let top: i64 = js_ws(m, e)
+    let model: i64 = js_member(top, e, "model")
+    if model < 0 {
+        mut r = fail("the tokenizer has no model")
+    }
+    let ty: i64 = js_member(model, e, "type")
+    if ty < 0 {
+        mut r = fail("the tokenizer model has no type")
+    }
+    if quoted_is(ty + 1, "BPE") == 0 {
+        mut r = fail("the tokenizer model is not BPE")
+    }
+    let im: i64 = js_member(model, e, "ignore_merges")
+    if im >= 0 {
+        if __byte_load(im, 0) == 116 {
+            mut g_tk_ignore_merges = 1
+        }
+    }
+    let vocab: i64 = js_member(model, e, "vocab")
+    if vocab < 0 {
+        mut r = fail("the tokenizer has no vocabulary")
+    }
+    mut r = tk_vocab(vocab, e)
+    let merges: i64 = js_member(model, e, "merges")
+    if merges < 0 {
+        mut r = fail("the tokenizer has no merges")
+    }
+    mut r = tk_merges(merges, e)
+    let added: i64 = js_member(top, e, "added_tokens")
+    if added >= 0 {
+        mut g_tk_nspecial = tk_added(added, e)
+    }
+    // the byte tokens <0x00> .. <0xFF>
+    mut g_tk_byte = __malloc(256 * 8)
+    let b: i64 = 0
+    let hx: i64 = "0123456789ABCDEF"
+    while b < 256 {
+        __byte_store(g_tk_tmp, 0, 60)
+        __byte_store(g_tk_tmp, 1, 48)
+        __byte_store(g_tk_tmp, 2, 120)
+        __byte_store(g_tk_tmp, 3, __byte_load(hx, b >> 4))
+        __byte_store(g_tk_tmp, 4, __byte_load(hx, b & 15))
+        __byte_store(g_tk_tmp, 5, 62)
+        let id: i64 = tk_find(g_tk_tmp, 6)
+        __mem_store(g_tk_byte + b * 8, id)
+        if id >= 0 {
+            __byte_store(g_tk_flags, id, __byte_load(g_tk_flags, id) | 2)
+            __byte_store(g_tk_bval, id, b)
+        }
+        mut b = b + 1
+    }
+    mut g_tk_unk = tk_find_str("<unk>")
+    mut g_id_bos = tk_find_str("<bos>")
+    mut g_id_eos = tk_find_str("<eos>")
+    mut g_id_turn = tk_find_str("<|turn>")
+    mut g_id_end = tk_find_str("<turn|>")
+    if g_id_turn < 0 {
+        mut g_id_turn = tk_find_str("<start_of_turn>")
+        mut g_id_end = tk_find_str("<end_of_turn>")
+    }
+    mut r = 0
+}
+
+// --- Encoding ---
+
+fn hp_push(k: i64) (r: i64) {
+    let i: i64 = g_hn
+    mut g_hn = g_hn + 1
+    let go: i64 = 1
+    while go == 1 {
+        if i == 0 {
+            mut go = 0
+        } else {
+            let up: i64 = (i - 1) / 2
+            let ku: i64 = __mem_load(g_hp + up * 8)
+            if ku > k {
+                __mem_store(g_hp + i * 8, ku)
+                mut i = up
+            } else {
+                mut go = 0
+            }
+        }
+    }
+    __mem_store(g_hp + i * 8, k)
+    mut r = i
+}
+
+// (A function's last statement must not be a call or a store: its value
+// would become the result.)
+fn hp_pop() (r: i64) {
+    let top: i64 = __mem_load(g_hp)
+    mut g_hn = g_hn - 1
+    let k: i64 = __mem_load(g_hp + g_hn * 8)
+    let i: i64 = 0
+    let go: i64 = 1
+    while go == 1 {
+        let c: i64 = i * 2 + 1
+        if c >= g_hn {
+            mut go = 0
+        } else {
+            if c + 1 < g_hn {
+                if __mem_load(g_hp + (c + 1) * 8) < __mem_load(g_hp + c * 8) {
+                    mut c = c + 1
+                }
+            }
+            let kc: i64 = __mem_load(g_hp + c * 8)
+            if kc < k {
+                __mem_store(g_hp + i * 8, kc)
+                mut i = c
+            } else {
+                mut go = 0
+            }
+        }
+    }
+    __mem_store(g_hp + i * 8, k)
+    mut r = top
+}
+
+// The pair of the symbol at i and the one after it into the heap.
+fn tk_push_pair(i: i64) (r: i64) {
+    mut r = 0
+    let j: i64 = __mem_load(g_sy_next + i * 8)
+    if j >= 0 {
+        let v: i64 = tk_pair(__mem_load(g_sy_id + i * 8), __mem_load(g_sy_id + j * 8))
+        if v >= 0 {
+            mut r = hp_push((v >> 20) * 16777216 + i)
+        }
+    }
+}
+
+fn tk_room(n: i64) (r: i64) {
+    if n > g_sy_cap {
+        mut g_sy_cap = n * 2 + 1024
+        mut g_sy_id = __malloc(g_sy_cap * 8)
+        mut g_sy_prev = __malloc(g_sy_cap * 8)
+        mut g_sy_next = __malloc(g_sy_cap * 8)
+        mut g_hp = __malloc(g_sy_cap * 8 * 3)
+        mut g_norm = __malloc(g_sy_cap * 3)
+    }
+    mut r = g_sy_cap
+}
+
+// The bytes in a UTF-8 character that starts with the byte c.
+fn utf8_size(c: i64) (r: i64) {
+    mut r = 1
+    if c >= 192 {
+        mut r = 2
+    }
+    if c >= 224 {
+        mut r = 3
+    }
+    if c >= 240 {
+        mut r = 4
+    }
+}
+
+// The ids of the n bytes of text at s, at out; their number.
+fn tk_encode(s: i64, n: i64, out: i64) (r: i64) {
+    mut r = tk_room(n * 3)
+    // spaces as U+2581
+    let m: i64 = 0
+    let i: i64 = 0
+    while i < n {
+        let c: i64 = __byte_load(s, i)
+        if c == 32 {
+            __byte_store(g_norm, m, 226)
+            __byte_store(g_norm, m + 1, 150)
+            __byte_store(g_norm, m + 2, 129)
+            mut m = m + 3
+        } else {
+            __byte_store(g_norm, m, c)
+            mut m = m + 1
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+    let whole: i64 = 0 - 1
+    if g_tk_ignore_merges == 1 {
+        mut whole = tk_find(g_norm, m)
+    }
+    if whole >= 0 {
+        __mem_store(out, whole)
+        mut r = 1
+    } else {
+        if m > 0 {
+            // the characters, or the bytes of those that are no token
+            let ns: i64 = 0
+            mut i = 0
+            while i < m {
+                let csz: i64 = utf8_size(__byte_load(g_norm, i))
+                if i + csz > m {
+                    mut csz = m - i
+                }
+                let id: i64 = tk_find(g_norm + i, csz)
+                if id >= 0 {
+                    __mem_store(g_sy_id + ns * 8, id)
+                    mut ns = ns + 1
+                } else {
+                    let j: i64 = 0
+                    while j < csz {
+                        let bid: i64 = __mem_load(g_tk_byte + __byte_load(g_norm, i + j) * 8)
+                        if bid < 0 {
+                            mut bid = g_tk_unk
+                        }
+                        __mem_store(g_sy_id + ns * 8, bid)
+                        mut ns = ns + 1
+                        mut j = j + 1
+                    }
+                }
+                mut i = i + csz
+            }
+            mut i = 0
+            while i < ns {
+                __mem_store(g_sy_prev + i * 8, i - 1)
+                __mem_store(g_sy_next + i * 8, i + 1)
+                mut i = i + 1
+            }
+            __mem_store(g_sy_next + (ns - 1) * 8, 0 - 1)
+            // merge the pair that comes first, again and again
+            mut g_hn = 0
+            mut i = 0
+            while i < ns - 1 {
+                mut r = tk_push_pair(i)
+                mut i = i + 1
+            }
+            while g_hn > 0 {
+                let hk: i64 = hp_pop()
+                let p: i64 = hk & 16777215
+                let rank: i64 = hk >> 24
+                let a: i64 = __mem_load(g_sy_id + p * 8)
+                let q: i64 = __mem_load(g_sy_next + p * 8)
+                if a >= 0 && q >= 0 {
+                    let v: i64 = tk_pair(a, __mem_load(g_sy_id + q * 8))
+                    if v >= 0 && (v >> 20) == rank {
+                        __mem_store(g_sy_id + p * 8, v & 1048575)
+                        __mem_store(g_sy_id + q * 8, 0 - 1)
+                        let q2: i64 = __mem_load(g_sy_next + q * 8)
+                        __mem_store(g_sy_next + p * 8, q2)
+                        if q2 >= 0 {
+                            __mem_store(g_sy_prev + q2 * 8, p)
+                        }
+                        let pp: i64 = __mem_load(g_sy_prev + p * 8)
+                        if pp >= 0 {
+                            mut r = tk_push_pair(pp)
+                        }
+                        mut r = tk_push_pair(p)
+                    }
+                }
+            }
+            mut r = 0
+            mut i = 0
+            while i >= 0 {
+                __mem_store(out + r * 8, __mem_load(g_sy_id + i * 8))
+                mut r = r + 1
+                mut i = __mem_load(g_sy_next + i * 8)
+            }
+        }
+    }
+}
+
+// --- Decoding ---
+
+// The text of token id at dst (nothing for a special token); its bytes.
+fn tk_piece(id: i64, dst: i64) (r: i64) {
+    mut r = 0
+    if id >= 0 && id < g_tk_n {
+        let f: i64 = __byte_load(g_tk_flags, id)
+        if (f & 2) != 0 {
+            __byte_store(dst, 0, __byte_load(g_tk_bval, id))
+            mut r = 1
+        } else {
+            if (f & 1) == 0 {
+                let n: i64 = __mem_load(g_tk_len + id * 8)
+                let p: i64 = g_tk_text + __mem_load(g_tk_off + id * 8)
+                let i: i64 = 0
+                while i < n {
+                    let c: i64 = __byte_load(p, i)
+                    if c == 226 && i + 2 < n {
+                        if __byte_load(p, i + 1) == 150 && __byte_load(p, i + 2) == 129 {
+                            mut c = 32
+                            mut i = i + 2
+                        }
+                    }
+                    __byte_store(dst, r, c)
+                    mut r = r + 1
+                    mut i = i + 1
+                }
+            }
+        }
+    }
+}
+
+// --- Writing tokens as text ---
+//
+// As the decoder of tokenizers does (ByteFallback): a run of byte tokens
+// is written as its bytes when they are UTF-8, else as one U+FFFD for each
+// byte.  So the bytes of a token wait until the next token that is not a
+// byte token, or the end of the answer.
+
+let g_pend: i64 = 0        // the bytes of the byte tokens so far
+let g_pend_n: i64 = 0
+
+fn utf8_cont(p: i64, i: i64, lo: i64, hi: i64) (r: i64) {
+    let c: i64 = __byte_load(p, i)
+    mut r = 0
+    if c >= lo && c <= hi {
+        mut r = 1
+    }
+}
+
+// 1 when the n bytes at p are UTF-8.
+fn utf8_ok(p: i64, n: i64) (r: i64) {
+    let i: i64 = 0
+    mut r = 1
+    while i < n {
+        let c: i64 = __byte_load(p, i)
+        let k: i64 = 0
+        let lo: i64 = 128
+        let hi: i64 = 191
+        if c < 128 {
+            mut k = 1
+        }
+        if c >= 194 && c <= 223 {
+            mut k = 2
+        }
+        if c >= 224 && c <= 239 {
+            mut k = 3
+            if c == 224 {
+                mut lo = 160
+            }
+            if c == 237 {
+                mut hi = 159
+            }
+        }
+        if c >= 240 && c <= 244 {
+            mut k = 4
+            if c == 240 {
+                mut lo = 144
+            }
+            if c == 244 {
+                mut hi = 143
+            }
+        }
+        if k == 0 {
+            mut r = 0
+        } else {
+            if i + k > n {
+                mut r = 0
+            } else {
+                if k >= 2 {
+                    if utf8_cont(p, i + 1, lo, hi) == 0 {
+                        mut r = 0
+                    }
+                }
+                if k >= 3 {
+                    if utf8_cont(p, i + 2, 128, 191) == 0 {
+                        mut r = 0
+                    }
+                }
+                if k == 4 {
+                    if utf8_cont(p, i + 3, 128, 191) == 0 {
+                        mut r = 0
+                    }
+                }
+            }
+        }
+        if r == 0 {
+            mut i = n
+        } else {
+            mut i = i + k
+        }
+    }
+}
+
+fn out_flush(fd: i64) (r: i64) {
+    mut r = 0
+    if g_pend_n > 0 {
+        if utf8_ok(g_pend, g_pend_n) == 1 {
+            mut r = __os_write(fd, g_pend, g_pend_n)
+        } else {
+            let i: i64 = 0
+            while i < g_pend_n {
+                __byte_store(g_out, 50, 239)
+                __byte_store(g_out, 51, 191)
+                __byte_store(g_out, 52, 189)
+                mut r = __os_write(fd, g_out + 50, 3)
+                mut i = i + 1
+            }
+        }
+        mut g_pend_n = 0
+    }
+}
+
+fn out_token(fd: i64, id: i64) (r: i64) {
+    mut r = 0
+    if g_pend == 0 {
+        mut g_pend = __malloc(4096)
+    }
+    if id >= 0 && id < g_tk_n {
+        if (__byte_load(g_tk_flags, id) & 2) != 0 {
+            if g_pend_n == 4096 {
+                mut r = out_flush(fd)
+            }
+            __byte_store(g_pend, g_pend_n, __byte_load(g_tk_bval, id))
+            mut g_pend_n = g_pend_n + 1
+        } else {
+            let k: i64 = tk_piece(id, g_piece)
+            if k > 0 {
+                mut r = out_flush(fd)
+                mut r = __os_write(fd, g_piece, k)
+            }
+        }
+    }
+}
+
+// === Chat ===
+//
+// gemma4_fast MODEL --chat reads one message per line from the standard
+// input and writes the answer as it comes, in Gemma 4's turn format
+// (as the chat template of the instruction-tuned models writes it):
+//
+//   <bos><|turn>user\n{message}<turn|>\n<|turn>model\n{answer}<turn|>\n
+//   <|turn>user\n...
+//
+// The cache keeps the whole conversation, so each message only runs its
+// own tokens.  /clear starts over, /quit (or the end of the input) ends.
+
+let g_in: i64 = 0          // the standard input, read so far
+let g_in_n: i64 = 0
+let g_in_pos: i64 = 0
+let g_in_cap: i64 = 0
+let g_in_eof: i64 = 0
+let g_line_n: i64 = 0
+
+// The next line of the standard input (without its newline): its place,
+// with g_line_n bytes; -1 at the end of the input.
+fn read_line() (r: i64) {
+    let go: i64 = 1
+    mut r = 0 - 1
+    while go == 1 {
+        let i: i64 = g_in_pos
+        while i < g_in_n {
+            if __byte_load(g_in, i) == 10 {
+                mut r = g_in + g_in_pos
+                mut g_line_n = i - g_in_pos
+                mut g_in_pos = i + 1
+                mut i = g_in_n
+                mut go = 0
+            }
+            mut i = i + 1
+        }
+        if go == 1 {
+            if g_in_eof == 1 {
+                if g_in_pos < g_in_n {
+                    mut r = g_in + g_in_pos
+                    mut g_line_n = g_in_n - g_in_pos
+                    mut g_in_pos = g_in_n
+                }
+                mut go = 0
+            } else {
+                // keep what is left of the line, then read more
+                if g_in_pos > 0 {
+                    let k: i64 = mem_copy(g_in, g_in + g_in_pos, g_in_n - g_in_pos)
+                    mut g_in_n = k
+                    mut g_in_pos = 0
+                }
+                if g_in_n == g_in_cap {
+                    let bigger: i64 = __malloc(g_in_cap * 2)
+                    let k2: i64 = mem_copy(bigger, g_in, g_in_n)
+                    mut g_in = bigger
+                    mut g_in_cap = g_in_cap * 2
+                }
+                let got: i64 = __os_read(0, g_in + g_in_n, g_in_cap - g_in_n)
+                if got <= 0 {
+                    mut g_in_eof = 1
+                } else {
+                    mut g_in_n = g_in_n + got
+                }
+            }
+        }
+    }
+}
+
+// --- The tokens of a turn ---
+
+let g_tt: i64 = 0          // the tokens to run
+let g_tt_n: i64 = 0
+let g_tt_cap: i64 = 0
+let g_seg: i64 = 0         // a text to encode
+let g_seg_n: i64 = 0
+
+fn tt_add(id: i64) (r: i64) {
+    __mem_store(g_tt + g_tt_n * 8, id)
+    mut g_tt_n = g_tt_n + 1
+    mut r = g_tt_n
+}
+
+fn seg_start(s: i64) (r: i64) {
+    mut g_seg_n = mem_copy(g_seg, s, str_len(s))
+    mut r = g_seg_n
+}
+
+fn seg_byte(c: i64) (r: i64) {
+    __byte_store(g_seg, g_seg_n, c)
+    mut g_seg_n = g_seg_n + 1
+    mut r = g_seg_n
+}
+
+fn seg_text(p: i64, n: i64) (r: i64) {
+    mut r = mem_copy(g_seg + g_seg_n, p, n)
+    mut g_seg_n = g_seg_n + n
+}
+
+fn seg_encode() (r: i64) {
+    mut r = tk_encode(g_seg, g_seg_n, g_tt + g_tt_n * 8)
+    mut g_tt_n = g_tt_n + r
+}
+
+// <|turn>{role}\n{the n bytes at p}<turn|> and "\n", as tokens.
+fn tt_turn(role: i64, p: i64, n: i64) (r: i64) {
+    mut r = tt_add(g_id_turn)
+    mut r = seg_start(role)
+    mut r = seg_byte(10)
+    mut r = seg_text(p, n)
+    mut r = seg_encode()
+    mut r = tt_add(g_id_end)
+    mut r = seg_start("")
+    mut r = seg_byte(10)
+    mut r = seg_encode()
+}
+
+fn is_space(c: i64) (r: i64) {
+    mut r = 0
+    if c == 32 {
+        mut r = 1
+    }
+    if c == 9 {
+        mut r = 1
+    }
+    if c == 10 {
+        mut r = 1
+    }
+    if c == 13 {
+        mut r = 1
+    }
+}
+
+let g_trim_n: i64 = 0
+
+// The n bytes at p without spaces at either end (as the template's trim):
+// the new start, with g_trim_n bytes.
+fn trim(p: i64, n: i64) (r: i64) {
+    while n > 0 && is_space(__byte_load(p, 0)) == 1 {
+        mut p = p + 1
+        mut n = n - 1
+    }
+    while n > 0 && is_space(__byte_load(p, n - 1)) == 1 {
+        mut n = n - 1
+    }
+    mut g_trim_n = n
+    mut r = p
+}
+
+// --- The conversation ---
+
+let g_pos: i64 = 0         // the next position
+let g_next: i64 = 0        // the token the last pass gave
+let g_open: i64 = 0        // 1 when an answer still needs its <turn|>
+let g_piece: i64 = 0
+
+let g_trace: i64 = 0
+
+// Run token tok at the next position (with --trace, "in T" on stderr).
+fn step(tok: i64) (r: i64) {
+    if g_trace == 1 {
+        mut r = put_str(2, "in ")
+        mut r = put_num(2, tok)
+        mut r = put_char(2, 10)
+    }
+    mut g_next = forward(tok, g_pos)
+    mut g_pos = g_pos + 1
+    mut r = g_next
+}
+
+// Run the turn's tokens; 1 when they fit.
+fn run_turn() (r: i64) {
+    mut r = 0
+    if g_pos + g_tt_n < g_max_pos {
+        let i: i64 = 0
+        while i < g_tt_n {
+            mut r = step(__mem_load(g_tt + i * 8))
+            mut i = i + 1
+        }
+        mut r = 1
+    }
+}
+
+// One message and its answer.
+fn answer(system: i64, t: i64, n: i64, reply_max: i64) (r: i64) {
+    let need: i64 = (n + 64) * 3 + 64
+    if system != 0 {
+        mut need = need + str_len(system) * 3
+    }
+    if need > g_tt_cap {
+        mut g_tt_cap = need * 2
+        mut g_tt = __malloc(8 * g_tt_cap)
+    }
+    mut g_tt_n = 0
+    if g_pos == 0 {
+        mut r = tt_add(g_id_bos)
+        if system != 0 {
+            let sl: i64 = str_len(system)
+            if sl > 0 {
+                mut r = tt_turn("system", system, sl)
+            }
+        }
+    }
+    if g_open == 1 {
+        // close the last answer as the template does: <turn|> and "\n"
+        mut r = tt_add(g_id_end)
+        mut r = seg_start("")
+        mut r = seg_byte(10)
+        mut r = seg_encode()
+    }
+    mut r = tt_turn("user", t, n)
+    mut r = tt_add(g_id_turn)
+    mut r = seg_start("model")
+    mut r = seg_byte(10)
+    mut r = seg_encode()
+    let t0: i64 = __clock_ns()
+    if run_turn() == 0 {
+        mut r = put_str(2, "(the conversation is full: /clear starts over, --max-pos makes room)")
+        mut r = put_char(2, 10)
+    } else {
+        mut g_open = 1
+        let t1: i64 = __clock_ns()
+        let count: i64 = 0
+        let go: i64 = 1
+        while go == 1 {
+            let tok: i64 = g_next
+            if tok == g_id_end {
+                mut go = 0
+            }
+            if tok == g_id_eos {
+                mut go = 0
+            }
+            if tok == g_id_turn {
+                mut go = 0
+            }
+            if go == 1 {
+                if count >= reply_max {
+                    mut go = 0
+                } else {
+                    if g_pos + 2 >= g_max_pos {
+                        mut go = 0
+                        mut r = put_str(2, " (the conversation is full)")
+                    }
+                }
+            }
+            if go == 1 {
+                // every token written is also run, so the cache holds it
+                mut r = out_token(1, tok)
+                mut count = count + 1
+                mut r = step(tok)
+            }
+        }
+        let t2: i64 = __clock_ns()
+        mut r = out_flush(1)
+        mut r = put_char(1, 10)
+        let pms: f64 = (t1 - t0) / 1000000.0
+        let gms: f64 = (t2 - t1) / 1000000.0
+        mut r = put_str(2, "[")
+        mut r = put_num(2, g_tt_n)
+        mut r = put_str(2, " tokens read in ")
+        mut r = put_fixed1(2, pms / 1000.0)
+        mut r = put_str(2, " s, ")
+        mut r = put_num(2, count)
+        mut r = put_str(2, " written")
+        if count > 1 {
+            let cf: f64 = count - 1
+            mut r = put_str(2, " at ")
+            mut r = put_fixed1(2, cf * 1000.0 / gms)
+            mut r = put_str(2, " tokens/s")
+        }
+        mut r = put_str(2, "; ")
+        mut r = put_num(2, g_pos)
+        mut r = put_str(2, " of ")
+        mut r = put_num(2, g_max_pos)
+        mut r = put_str(2, " positions used]")
+        mut r = put_char(2, 10)
+    }
+}
+
+fn chat(system: i64, reply_max: i64) (r: i64) {
+    mut g_tt_cap = 65536
+    mut g_tt = __malloc(8 * g_tt_cap)
+    mut g_seg = __malloc(65536)
+    mut g_piece = __malloc(1024)
+    mut g_in_cap = 65536
+    mut g_in = __malloc(g_in_cap)
+    let seg_cap: i64 = 65536
+    if system != 0 {
+        if str_len(system) + 64 > seg_cap {
+            mut seg_cap = str_len(system) * 2 + 64
+            mut g_seg = __malloc(seg_cap)
+        }
+    }
+    if g_id_turn < 0 {
+        mut r = fail("the tokenizer has no turn tokens")
+    }
+    mut r = put_str(2, "Type a message and press Enter.  /clear starts over, /quit ends.")
+    mut r = put_char(2, 10)
+    mut g_pos = 0
+    mut g_open = 0
+    let go: i64 = 1
+    while go == 1 {
+        mut r = put_str(1, "> ")
+        let line: i64 = read_line()
+        if line < 0 {
+            mut go = 0
+            mut r = put_char(1, 10)
+        } else {
+            let t: i64 = trim(line, g_line_n)
+            let n: i64 = g_trim_n
+            if text_is(t, n, "/quit") == 1 {
+                mut go = 0
+            } else {
+                if text_is(t, n, "/exit") == 1 {
+                    mut go = 0
+                } else {
+                    if text_is(t, n, "/clear") == 1 {
+                        mut g_pos = 0
+                        mut g_open = 0
+                        mut r = put_str(2, "(the conversation starts over)")
+                        mut r = put_char(2, 10)
+                    } else {
+                        if n > 0 {
+                            if n + 64 > seg_cap {
+                                mut seg_cap = n * 2 + 64
+                                mut g_seg = __malloc(seg_cap)
+                            }
+                            mut r = answer(system, t, n, reply_max)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// --encode FILE: the texts of the file, separated by zero bytes, as ids:
+// one line of ids per text (for the tests; no model needed).
+fn encode_file(path: i64) (r: i64) {
+    let fd: i64 = __os_open(path, 0)
+    if fd < 0 {
+        mut r = put_str(2, path)
+        mut r = fail(": cannot open the file")
+    }
+    let size: i64 = __os_seek(fd, 0, 2)
+    let ids: i64 = __malloc(8 * (size * 3 + 16))
+    let m: i64 = 0
+    if size > 0 {
+        mut m = __os_map_file(fd, size)
+    }
+    mut r = __os_close(fd)
+    let s: i64 = 0
+    let i: i64 = 0
+    while i <= size {
+        let end: i64 = 0
+        if i == size {
+            mut end = 1
+        } else {
+            if __byte_load(m, i) == 0 {
+                mut end = 1
+            }
+        }
+        if end == 1 {
+            let n: i64 = tk_encode(m + s, i - s, ids)
+            let j: i64 = 0
+            while j < n {
+                if j > 0 {
+                    mut r = put_char(1, 32)
+                }
+                mut r = put_num(1, __mem_load(ids + j * 8))
+                mut j = j + 1
+            }
+            mut r = put_char(1, 10)
+            mut s = i + 1
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// --decode: the ids on each line of the standard input as text, with a
+// zero byte after each line's text.
+fn decode_lines() (r: i64) {
+    mut g_in_cap = 65536
+    mut g_in = __malloc(g_in_cap)
+    mut g_piece = __malloc(1024)
+    let line: i64 = read_line()
+    while line >= 0 {
+        let p: i64 = line
+        let e: i64 = line + g_line_n
+        while p < e {
+            if is_digit(__byte_load(p, 0)) == 1 {
+                mut r = out_token(1, read_num(p, e))
+                mut p = g_num_end
+            } else {
+                mut p = p + 1
+            }
+        }
+        mut r = out_flush(1)
+        mut r = put_char(1, 0)
+        mut line = read_line()
+    }
+    mut r = 0
+}
+
 // === Arguments ===
 
 fn arg_is(a: i64, s: i64) (r: i64) {
@@ -1110,6 +2497,13 @@ fn main(argc: i64, argv: i64) (r: i64) {
     __mem_store(prompt + 40, 563)
     mut g_nshared = 0 - 1
     let workers: i64 = 0
+    let chat_mode: i64 = 0
+    let tokenizer: i64 = 0
+    let system: i64 = 0
+    let reply_max: i64 = 2048
+    let encode: i64 = 0
+    let decode: i64 = 0
+    let maxpos_given: i64 = 0
     let i: i64 = 1
     while i < argc {
         let a: i64 = __mem_load(argv + i * 8)
@@ -1131,7 +2525,30 @@ fn main(argc: i64, argv: i64) (r: i64) {
                 } else {
                 if arg_is(a, "--max-pos") == 1 {
                     mut g_max_pos = arg_num(v)
+                    mut maxpos_given = 1
                     mut i = i + 1
+                } else {
+                if arg_is(a, "--chat") == 1 {
+                    mut chat_mode = 1
+                } else {
+                if arg_is(a, "--tokenizer") == 1 {
+                    mut tokenizer = v
+                    mut i = i + 1
+                } else {
+                if arg_is(a, "--system") == 1 {
+                    mut system = v
+                    mut i = i + 1
+                } else {
+                if arg_is(a, "--reply") == 1 {
+                    mut reply_max = arg_num(v)
+                    mut i = i + 1
+                } else {
+                if arg_is(a, "--encode") == 1 {
+                    mut encode = v
+                    mut i = i + 1
+                } else {
+                if arg_is(a, "--decode") == 1 {
+                    mut decode = 1
                 } else {
                     if arg_is(a, "--shared") == 1 {
                         mut g_nshared = arg_num(v)
@@ -1166,12 +2583,40 @@ fn main(argc: i64, argv: i64) (r: i64) {
                     }
                 }
                 }
+                }
+                }
+                }
+                }
+                }
+                }
             }
         }
         mut i = i + 1
     }
+    if encode != 0 {
+        if tokenizer == 0 {
+            mut r = fail("--encode needs --tokenizer FILE")
+        }
+        mut r = tk_load(tokenizer)
+        mut r = encode_file(encode)
+        __os_exit(0)
+    }
+    if decode != 0 {
+        if tokenizer == 0 {
+            mut r = fail("--decode needs --tokenizer FILE")
+        }
+        mut r = tk_load(tokenizer)
+        mut r = decode_lines()
+        __os_exit(0)
+    }
+    if chat_mode == 1 {
+        if maxpos_given == 0 {
+            mut g_max_pos = 4096
+        }
+        mut ntok = 1
+    }
     if model == 0 {
-        mut r = fail("usage: gemma4_fast MODEL.safetensors [--tokens N] [--prompt T,T,...] [--workers W] [--block-kib K] [--max-pos P] [--shared S] [--trace]")
+        mut r = fail("usage: gemma4_fast MODEL.safetensors [--chat [--system TEXT] [--reply N] [--tokenizer FILE]] [--tokens N] [--prompt T,T,...] [--workers W] [--block-kib K] [--max-pos P] [--shared S] [--trace]")
     }
     if np == 0 {
         mut r = fail("the prompt has no tokens")
@@ -1240,6 +2685,43 @@ fn main(argc: i64, argv: i64) (r: i64) {
     mut r = put_fixed1(2, ms)
     mut r = put_str(2, " ms")
     mut r = put_char(2, 10)
+
+    if chat_mode == 1 {
+        if tokenizer == 0 {
+            // tokenizer.json next to the model file
+            let ml: i64 = str_len(model)
+            let sl: i64 = ml
+            while sl > 0 && __byte_load(model, sl - 1) != 47 {
+                mut sl = sl - 1
+            }
+            mut tokenizer = __malloc(ml + 64)
+            mut r = mem_copy(tokenizer, model, sl)
+            mut r = mem_copy(tokenizer + sl, "tokenizer.json", 15)
+        }
+        let tt0: i64 = __clock_ns()
+        mut r = tk_load(tokenizer)
+        let tt1: i64 = __clock_ns()
+        mut r = put_str(2, "tokenizer: ")
+        mut r = put_num(2, g_tk_n)
+        mut r = put_str(2, " tokens, ")
+        mut r = put_num(2, g_tk_nmerges)
+        mut r = put_str(2, " merges")
+        if g_tk_bad > 0 {
+            mut r = put_str(2, " (")
+            mut r = put_num(2, g_tk_bad)
+            mut r = put_str(2, " with missing tokens)")
+        }
+        mut r = put_str(2, "; read in ")
+        let tms: f64 = (tt1 - tt0) / 1000000.0
+        mut r = put_fixed1(2, tms)
+        mut r = put_str(2, " ms; ")
+        mut r = put_num(2, g_max_pos)
+        mut r = put_str(2, " positions")
+        mut r = put_char(2, 10)
+        mut g_trace = trace
+        mut r = chat(system, reply_max)
+        __os_exit(0)
+    }
 
     // the prompt, then the tokens that follow it
     let out: i64 = __malloc(8 * (ntok + 1))

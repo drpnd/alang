@@ -13,9 +13,54 @@ bash cpu_engine/fast/build.sh /tmp/gemma4_fast
 
 The last line of the output is the tokens that follow the prompt; the
 size of the model, the time to start and the speed go to the standard
-error. Options: `--tokens N`, `--prompt T,T,...` (token numbers),
+error. Options: `--chat` (below), `--tokens N`, `--prompt T,T,...` (token numbers),
 `--workers W`, `--block-kib K`, `--max-pos P`, `--shared S`, `--trace`
 (see the top of `gemma4_fast.al`).
+
+## Chat
+
+```
+/tmp/gemma4_fast ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/*/model.safetensors --chat
+```
+
+`--chat` reads one message per line and writes the answer as it comes,
+in Gemma 4's turn format, the one the chat template of the
+instruction-tuned models (`-it`) writes:
+
+```
+<bos><|turn>user
+{message}<turn|>
+<|turn>model
+{answer}<turn|>
+<|turn>user
+...
+```
+
+The cache keeps the whole conversation, so a message only runs its own
+tokens. `/clear` starts over (at once: no file is read again), `/quit` or
+the end of the input ends. `--system TEXT` adds a system turn,
+`--reply N` stops an answer after N tokens (2048), and the conversation
+has 4096 positions unless `--max-pos` says otherwise (E4B's cache takes
+about 112 KiB a position). The answer is greedy (the token with the
+largest logit); the base models (`gemma-4-E4B`, without `-it`) follow
+the turn format poorly.
+
+The tokenizer is written in alang as well. It reads the
+`tokenizer.json` next to the model file (or `--tokenizer FILE`; E2B and
+E4B have slightly different ones) in about a second and encodes as
+Hugging Face's `tokenizers` does with Gemma's settings: spaces become
+U+2581, the whole text is one word, and BPE starts from the characters
+(a character that is no token becomes its `<0xHH>` byte tokens) and
+merges the pair that comes first in the list of merges, the leftmost of
+equal ones. Writing an answer turns U+2581 back into a space and a run
+of byte tokens into its bytes (or U+FFFD for each byte when the run is
+not UTF-8), and leaves out special tokens. A message's text is never
+read as special tokens: typing `<|turn>` gives the characters, not the
+token.
+
+`--encode FILE` (texts separated by zero bytes, one line of ids each)
+and `--decode` (ids on each line of the standard input) use the
+tokenizer alone, without a model, for the tests.
 
 ## Why it is fast
 
@@ -50,6 +95,13 @@ the output does not depend on the number of workers.
   Gemma 4; the tokens must equal those of `reference.py` (the same steps
   in numpy) at every position, with 1 and 4 workers. The first engine
   gives the same tokens on these files.
+- `test_chat.sh` (`test_chat.py`): `--encode` and `--decode` must
+  agree with the `tokenizers` library on a few hundred texts (Japanese,
+  emoji, runs of spaces, random byte tokens), and the chat on a mock
+  model must run exactly the library's tokens of the turn format around
+  each message (with a system turn and `/clear` too) and write the
+  library's text of each answer; with a small tokenizer it makes, then
+  with every Gemma 4 `tokenizer.json` in the Hugging Face cache.
 - `test_e2e.sh`: the real E2B and E4B files; the tokens must be those of
   `cpu_engine/test_e2e.sh` ("9079 236761 108" and "496 3207 600").
   `GEMMA_BENCH=32 GEMMA_WORKERS="6 12 18"` also measures the speed.
