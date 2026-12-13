@@ -169,6 +169,18 @@ let g_rt_thr_off: i64 = 0
 let g_rt_dat: i64 = 0
 let g_strs_size: i64 = 0
 
+// The vector kernels (see "Vector kernels").  g_simd is what --simd asks
+// for on x86-64: 0 both bodies of a kernel and the check of the processor
+// when the program runs, 1 the SSE2 body, 2 the AVX2 body.  g_vk_use has
+// a 1 for every kernel routine the program calls and g_vk_off its code
+// offset.  g_vk_cpu_off is the code offset of the processor check, and
+// g_vk_word is 1 when the data ends with the word that keeps its answer.
+let g_simd: i64 = 0
+let g_vk_use: i64 = 0
+let g_vk_off: i64 = 0
+let g_vk_cpu_off: i64 = 0
+let g_vk_word: i64 = 0
+
 // The runtime written in alang (selfhost/dfvm_rt.al): the builtins that
 // are DFVM functions instead of machine code written here.  Its DFVM
 // assembly is the text in rt_text below.  When a program calls one of
@@ -807,6 +819,29 @@ fn builtin_id_par() (r: i64)
     if word_is("alloc_record") == 1 { mut r = 97 }
     if word_is("thread_start") == 1 { mut r = 98 }
     if word_is("rt_data") == 1 { mut r = 99 }
+    if r < 0 { mut r = builtin_id_vec() }
+}
+
+// The builtins from 100 on: the square root and the vector kernels (see
+// "Vector kernels").
+fn builtin_id_vec() (r: i64)
+{
+    mut r = 0 - 1
+    if word_is("fsqrt") == 1 { mut r = 100 }
+    if word_is("vec_dot_f32") == 1 { mut r = 101 }
+    if word_is("vec_dot_bf16_f32") == 1 { mut r = 102 }
+    if word_is("vec_sum_f32") == 1 { mut r = 103 }
+    if word_is("vec_sumsq_f32") == 1 { mut r = 104 }
+    if word_is("vec_max_f32") == 1 { mut r = 105 }
+    if word_is("vec_argmax_f32") == 1 { mut r = 106 }
+    if word_is("vec_add_f32") == 1 { mut r = 107 }
+    if word_is("vec_sub_f32") == 1 { mut r = 108 }
+    if word_is("vec_mul_f32") == 1 { mut r = 109 }
+    if word_is("vec_scale_f32") == 1 { mut r = 110 }
+    if word_is("vec_axpy_f32") == 1 { mut r = 111 }
+    if word_is("vec_sqrt_f32") == 1 { mut r = 112 }
+    if word_is("vec_bf16_to_f32") == 1 { mut r = 113 }
+    if word_is("vec_fill_f32") == 1 { mut r = 114 }
 }
 
 // === Operands ===
@@ -3181,7 +3216,9 @@ fn a64_ins(op: i64) (r: i64)
                 if a64_mem_builtin() == 0 {
                     if a64_os_builtin() == 0 {
                         if a64_par_builtin() == 0 {
-                            mut r = a64_builtin()
+                            if a64_vk_builtin() == 0 {
+                                mut r = a64_builtin()
+                            }
                         }
                     }
                 }
@@ -4605,7 +4642,9 @@ fn x64_ins2(op: i64) (r: i64)
                 if x64_mem_builtin() == 0 {
                     if x64_os_builtin() == 0 {
                         if x64_par_builtin() == 0 {
-                            mut r = x64_builtin()
+                            if x64_vk_builtin() == 0 {
+                                mut r = x64_builtin()
+                            }
                         }
                     }
                 }
@@ -5261,7 +5300,8 @@ fn code_begin() (r: i64)
 }
 
 // What stands behind the functions in machine code: the entry point,
-// when there is a function main, and the print routines in use.
+// when there is a function main, the print routines in use and the
+// vector kernels in use.
 fn code_end() (r: i64)
 {
     let idx: i64 = 0
@@ -5298,6 +5338,331 @@ fn code_end() (r: i64)
         } else {
             mut r = x64_runtime()
         }
+        mut r = vk_routines()
+    }
+    mut r = 0
+}
+
+// === Vector kernels ===
+//
+// The builtins from 100 on.  fsqrt (100) is one instruction of the
+// processor.  The others (101 to 114) are loops over floats in memory
+// that use the vector instructions of the processor: NEON on aarch64,
+// SSE2 or AVX2 on x86-64.  dfvm/ASSEMBLY.md, "Vector kernels", describes
+// what each one computes.
+//
+// A kernel is a routine that is written once at the end of the code,
+// when the program calls it, like the print routines.  The routines are
+// not written by hand here: selfhost/dfvm_vk_a64.s and
+// selfhost/dfvm_vk_x64.s hold them as assembly, and
+// selfhost/dfvm_vk_embed.sh writes their bytes into vk_text below.  A
+// routine takes its arguments in the first argument registers (x0 to x3;
+// rdi, rsi, rdx, rcx) and gives its result in x0 or rax, so a call loads
+// the arguments from the stack, calls, and puts the result in their
+// place.
+//
+// On x86-64 every kernel has two bodies, and --simd says which of them a
+// program gets (g_simd): 1 the SSE2 body, 2 the AVX2 body, 0 both.  With
+// both, the routine starts with a few instructions that pick one by a
+// word at the end of the file's data: 0 at first, then 1 (SSE2) or 2
+// (AVX2), the answer of the processor check (routine 13), which is asked
+// while the word is still 0.  Two threads that ask at once store the
+// same answer.
+
+// The routine of the kernel builtin bid, 0 to 12, or -1 when bid is not a
+// kernel.  The numbers are those of the sections in dfvm_vk_a64.s and
+// dfvm_vk_x64.s.
+fn vk_id(bid: i64) (r: i64)
+{
+    mut r = 0 - 1
+    if bid == 101 { mut r = 0 }     // vec_dot_f32
+    if bid == 102 { mut r = 1 }     // vec_dot_bf16_f32
+    if bid == 103 { mut r = 2 }     // vec_sum_f32
+    if bid == 104 { mut r = 0 }     // vec_sumsq_f32: the dot product of a with a
+    if bid == 105 { mut r = 3 }     // vec_max_f32
+    if bid == 106 { mut r = 4 }     // vec_argmax_f32
+    if bid == 107 { mut r = 5 }     // vec_add_f32
+    if bid == 108 { mut r = 6 }     // vec_sub_f32
+    if bid == 109 { mut r = 7 }     // vec_mul_f32
+    if bid == 110 { mut r = 8 }     // vec_scale_f32
+    if bid == 111 { mut r = 9 }     // vec_axpy_f32
+    if bid == 112 { mut r = 10 }    // vec_sqrt_f32
+    if bid == 113 { mut r = 11 }    // vec_bf16_to_f32
+    if bid == 114 { mut r = 12 }    // vec_fill_f32
+}
+
+// The number of arguments of the kernel builtin bid.
+fn vk_args(bid: i64) (r: i64)
+{
+    mut r = 3
+    if bid >= 103 {
+        if bid <= 106 { mut r = 2 }
+    }
+    if bid >= 107 {
+        if bid <= 111 { mut r = 4 }
+    }
+}
+
+// Note that the program calls kernel routine id.  Returns the code offset
+// of the routine: the one of phase 1 while phase 2 runs, which is the
+// final one.
+fn vk_need(id: i64) (r: i64)
+{
+    __mem_store(g_vk_use + id * 8, 1)
+    if g_isa == 1 {
+        if g_simd == 0 {
+            mut g_vk_word = 1
+        }
+    }
+    mut r = __mem_load(g_vk_off + id * 8)
+}
+
+// Where the word of the processor check lies in the data: behind the
+// globals, the strings and the data of the runtime (rt_data) when the
+// program has it, on a multiple of 8.  g_strs_size and g_rt_dat are known
+// after phase 1, and the kernel routines are written at the end of the
+// code.
+fn vk_word_off() (r: i64)
+{
+    mut r = g_glob_n * 8 + ((g_strs_size + 7) / 8) * 8
+    if g_rt_dat == 1 {
+        mut r = rt_data_off() + rt_data_size()
+    }
+}
+
+// Append the bytes that the text gives as hexadecimal digits.
+fn vk_put(text: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = 0
+    while __byte_load(text, i) != 0 {
+        mut r = code8(hex_value(__byte_load(text, i)) * 16 + hex_value(__byte_load(text, i + 1)))
+        mut i = i + 2
+    }
+    mut r = 0
+}
+
+// >>> kernel code (written by selfhost/dfvm_vk_embed.sh from dfvm_vk_a64.s and dfvm_vk_x64.s; do not edit)
+fn vk_text(form: i64, id: i64) (r: i64)
+{
+    mut r = 0
+    if form == 0 {
+        if id == 0 { mut r = "0004004F0104004F0204004F0304004F0404004F0504004F0604004F0704004F5F0000F12D06005449FC45D3A90300B4104440AD124C41AD145442AD165C43AD386440AD3A6C41AD3C7442AD3E7C43AD10DE386E31DE396E52DE3A6E73DE3B6E94DE3C6EB5DE3D6ED6DE3E6EF7DE3F6E00D4304E21D4314E42D4324E63D4334E84D4344EA5D4354EC6D4364EE7D4374E0000029121000291290500F1A1FCFF5400D4244E21D4254E42D4264E63D4274E00D4224E21D4234E00D4214E0140006E00D4214E00D8307E421040F2E0000054014440BC224440BC2108221E0028211E420400F161FFFF5400C0221E0000669EC0035FD6" }
+        if id == 1 { mut r = "0004004F0104004F0204004F0304004F0404004F0504004F0604004F0704004F5F0000F12D07005449FC45D3690400B4186440AD1A6C41AD103B612E113B616E323B612E333B616E543B612E553B616E763B612E773B616E386440AD3A6C41AD3C7442AD3E7C43AD10DE386E31DE396E52DE3A6E73DE3B6E94DE3C6EB5DE3D6ED6DE3E6EF7DE3F6E00D4304E21D4314E42D4324E63D4334E84D4344EA5D4354EC6D4364EE7D4374E0000019121000291290500F1E1FBFF5400D4244E21D4254E42D4264E63D4274E00D4224E21D4234E00D4214E0140006E00D4214E00D8307E421040F2200100540A2440784A3D10534101271E224440BC2108221E0028211E420400F121FFFF5400C0221E0000669EC0035FD6" }
+        if id == 2 { mut r = "0004004F0104004F0204004F0304004F0404004F0504004F0604004F0704004F3F0000F14D04005429FC45D3090200B4104440AD124C41AD145442AD165C43AD00D4304E21D4314E42D4324E63D4334E84D4344EA5D4354EC6D4364EE7D4374E00000291290500F141FEFF5400D4244E21D4254E42D4264E63D4274E00D4224E21D4234E00D4214E0140006E00D4214E00D8307E211040F2A0000054014440BC0028211E210400F1A1FFFF5400C0221E0000669EC0035FD6" }
+        if id == 3 { mut r = "0AF0BF52400D044E011CA04E021CA04E031CA04E041CA04E051CA04E061CA04E071CA04E3F0000F1CD060054EA0300AA29FC45D3090300B4504540AD524D41AD545542AD565D43AD18E6A06E001EB86E38E6A16E211EB86E58E6A26E421EB86E78E6A36E631EB86E98E6A46E841EB86EB8E6A56EA51EB86ED8E6A66EC61EB86EF8E6A76EE71EB86E4A010291290500F141FDFF5498E4A06E801CB86EB8E4A16EA11CB86ED8E4A26EC21CB86EF8E4A36EE31CB86E58E4A06E401CB86E78E4A16E611CB86E38E4A06E201CB86E0140006E38E4A06E201CB86E01040C5E38E4A07E201CB86E291040F2C0000054414540BC38E4A07E201CB86E290500F181FFFF5400C0221E0000669EC0035FD6" }
+        if id == 4 { mut r = "0AF0BF52400D044E011CA04E021CA04E031CA04E041CA04E051CA04E061CA04E071CA04E3F0000F1CD060054EA0300AA29FC45D3090300B4504540AD524D41AD545542AD565D43AD18E6A06E001EB86E38E6A16E211EB86E58E6A26E421EB86E78E6A36E631EB86E98E6A46E841EB86EB8E6A56EA51EB86ED8E6A66EC61EB86EF8E6A76EE71EB86E4A010291290500F141FDFF5498E4A06E801CB86EB8E4A16EA11CB86ED8E4A26EC21CB86EF8E4A36EE31CB86E58E4A06E401CB86E78E4A16E611CB86E38E4A06E201CB86E0140006E38E4A06E201CB86E01040C5E38E4A07E201CB86E291040F2C0000054414540BC38E4A07E201CB86E290500F181FFFF540A0080D23F0000F1ED00005401786ABC0020211EA00000544A0500915F0101EB6BFFFF540A008092E0030AAAC0035FD6" }
+        if id == 5 { mut r = "7F0000F12D02005469FC42D3E90000B42004C13C4104C13C00D4214E0004813C290500F161FFFF54630440F2E0000054204440BC414440BC0028211E004400BC630400F161FFFF54000080D2C0035FD6" }
+        if id == 6 { mut r = "7F0000F12D02005469FC42D3E90000B42004C13C4104C13C00D4A14E0004813C290500F161FFFF54630440F2E0000054204440BC414440BC0038211E004400BC630400F161FFFF54000080D2C0035FD6" }
+        if id == 7 { mut r = "7F0000F12D02005469FC42D3E90000B42004C13C4104C13C00DC216E0004813C290500F161FFFF54630440F2E0000054204440BC414440BC0008211E004400BC630400F161FFFF54000080D2C0035FD6" }
+        if id == 8 { mut r = "4200679E4240621E4204044E7F0000F1ED01005469FC42D3C90000B42004C13C00DC226E0004813C290500F181FFFF54630440F2C0000054204440BC0008221E004400BC630400F181FFFF54000080D2C0035FD6" }
+        if id == 9 { mut r = "2200679E4240621E4204044E7F0000F16D02005469FC42D3090100B44004C13C0100C03D00DC226E00D4214E0004813C290500F141FFFF54630440F200010054404440BC010040BD0008221E0028211E004400BC630400F141FFFF54000080D2C0035FD6" }
+        if id == 10 { mut r = "5F0000F1ED01005449FC42D3C90000B42004C13C00F8A16E0004813C290500F181FFFF54420440F2C0000054204440BC00C0211E004400BC420400F181FFFF54000080D2C0035FD6" }
+        if id == 11 { mut r = "5F0000F1ED01005449FC42D3C90000B4208440FC0038612E0004813C290500F181FFFF54420440F2C00000542A2440784A3D10530A4400B8420400F181FFFF54000080D2C0035FD6" }
+        if id == 12 { mut r = "2000679E0040621E0004044E5F0000F16D01005449FC42D3890000B40004813C290500F1C1FFFF54420440F280000054004400BC420400F1C1FFFF54000080D2C0035FD6" }
+    }
+    if form == 1 {
+        if id == 0 { mut r = "0F57C00F57C90F57D20F57DB0F57E40F57ED0F57F60F57FF4885D20F8EF50000004889D148C1E9050F84A5000000440F1007440F100E450F59C1410F58C0440F104710440F104E10450F59C1410F58C8440F104720440F104E20450F59C1410F58D0440F104730440F104E30450F59C1410F58D8440F104740440F104E40450F59C1410F58E0440F104750440F104E50450F59C1410F58E8440F104760440F104E60450F59C1410F58F0440F104770440F104E70450F59C1410F58F84881C7800000004881C68000000048FFC90F855BFFFFFF0F58C40F58CD0F58D60F58DF0F58C20F58CB0F58C10F12C80F58C1660F70C855F30F58C14883E21F7419F30F100FF30F590EF30F58C14883C7044883C60448FFCA75E7F30F5AC066480F7EC0C3" }
+        if id == 1 { mut r = "0F57C00F57C90F57D20F57DB0F57E40F57ED0F57F60F57FF4885D20F8E380100004889D148C1E9050F84E2000000F3440F6F0766450FEFC966450FEFD266450F61C866450F69D0440F101E440F106610450F59CB450F59D4410F58C1410F58CAF3440F6F471066450FEFC966450FEFD266450F61C866450F69D0440F105E20440F106630450F59CB450F59D4410F58D1410F58DAF3440F6F472066450FEFC966450FEFD266450F61C866450F69D0440F105E40440F106650450F59CB450F59D4410F58E1410F58EAF3440F6F473066450FEFC966450FEFD266450F61C866450F69D0440F105E60440F106670450F59CB450F59D4410F58F1410F58FA4883C7404881C68000000048FFC90F851EFFFFFF0F58C40F58CD0F58D60F58DF0F58C20F58CB0F58C10F12C80F58C1660F70C855F30F58C14883E21F741F0FB707C1E010660F6EC8F30F590EF30F58C14883C7024883C60448FFCA75E1F30F5AC066480F7EC0C3" }
+        if id == 2 { mut r = "0F57C00F57C90F57D20F57DB0F57E40F57ED0F57F60F57FF4885F60F8E930000004889F148C1E9057453440F1007410F58C0440F104710410F58C8440F104720410F58D0440F104730410F58D8440F104740410F58E0440F104750410F58E8440F104760410F58F0440F104770410F58F84881C78000000048FFC975AD0F58C40F58CD0F58D60F58DF0F58C20F58CB0F58C10F12C80F58C1660F70C855F30F58C14883E61F740DF30F58074883C70448FFCE75F3F30F5AC066480F7EC0C3" }
+        if id == 3 { mut r = "B8000080FF660F6EC0660F70C0000F28C80F28D00F28D80F28E00F28E80F28F00F28F84885F60F8EC10000004889F148C1E9054989F84989F17473450F1000440F5FC0410F28C0450F104010440F5FC1410F28C8450F104020440F5FC2410F28D0450F104030440F5FC3410F28D8450F104040440F5FC4410F28E0450F104050440F5FC5410F28E8450F104060440F5FC6410F28F0450F104070440F5FC7410F28F84981C08000000048FFC9758D0F5FE00F5FE90F5FF20F5FFB0F5FF40F5FFD0F5FFE0F12CF0F5FCF660F70C155F30F5FC14983E11F7415F3410F1008F30F5FC80F28C14983C00449FFC975EBF30F5AC066480F7EC0C3" }
+        if id == 4 { mut r = "B8000080FF660F6EC0660F70C0000F28C80F28D00F28D80F28E00F28E80F28F00F28F84885F60F8EC10000004889F148C1E9054989F84989F17473450F1000440F5FC0410F28C0450F104010440F5FC1410F28C8450F104020440F5FC2410F28D0450F104030440F5FC3410F28D8450F104040440F5FC4410F28E0450F104050440F5FC5410F28E8450F104060440F5FC6410F28F0450F104070440F5FC7410F28F84981C08000000048FFC9758D0F5FE00F5FE90F5FF20F5FFB0F5FF40F5FFD0F5FFE0F12CF0F5FCF660F70C155F30F5FC14983E11F7415F3410F1008F30F5FC80F28C14983C00449FFC975EB31C04885F67E100F2E04877A02740F48FFC04839F07CF048C7C0FFFFFFFFC3" }
+        if id == 5 { mut r = "31C04885C97E3F4989C849C1E80274180F1004060F100C020F58C10F1104074883C01049FFC875E84883E1037418F30F100406F30F580402F30F1104074883C00448FFC975E831C0C3" }
+        if id == 6 { mut r = "31C04885C97E3F4989C849C1E80274180F1004060F100C020F5CC10F1104074883C01049FFC875E84883E1037418F30F100406F30F5C0402F30F1104074883C00448FFC975E831C0C3" }
+        if id == 7 { mut r = "31C04885C97E3F4989C849C1E80274180F1004060F100C020F59C10F1104074883C01049FFC875E84883E1037418F30F100406F30F590402F30F1104074883C00448FFC975E831C0C3" }
+        if id == 8 { mut r = "66480F6ED2F20F5AD20FC6D20031C04885C97E3A4989C849C1E80274140F1004060F59C20F1104074883C01049FFC875EC4883E1037417F30F100406F30F59C2F30F1104074883C00448FFC975E931C0C3" }
+        if id == 9 { mut r = "66480F6ED6F20F5AD20FC6D20031C04885C97E464989C849C1E802741B0F1004020F100C070F59C20F58C10F1104074883C01049FFC875E54883E103741CF30F100402F30F59C2F30F580407F30F1104074883C00448FFC975E431C0C3" }
+        if id == 10 { mut r = "31C04885D27E3A4989D049C1E80274140F1004060F51C00F1104074883C01049FFC875EC4883E2037417F30F100406F30F51C0F30F1104074883C00448FFCA75E931C0C3" }
+        if id == 11 { mut r = "4885D27E4E4989D049C1E803742AF30F6F06660FEFC9660FEFD2660F61C8660F69D0F30F7F0FF30F7F57104883C6104883C72049FFC875D64883E20774150FB706C1E01089074883C6024883C70448FFCA75EB31C0C3" }
+        if id == 12 { mut r = "66480F6EC6F20F5AC00FC6C0004885D27E284989D049C1E802740C0F11074883C71049FFC875F44883E203740DF30F11074883C70448FFCA75F331C0C3" }
+        if id == 13 { mut r = "4989D84989CA4989D341B901000000B8010000000FA281E10000001881F900000018752431C90F01D083E00683F8067517B80700000031C90FA2F7C320000000740641B9020000004C89C34C89D14C89DA4489C8C3" }
+    }
+    if form == 2 {
+        if id == 0 { mut r = "C5F857C0C5F057C9C5E857D2C5E057DB4885D20F8E980000004889D148C1E9057449C5FC1027C5DC5926C5FC58C4C5FC106720C5DC596620C5F458CCC5FC106740C5DC596640C5EC58D4C5FC106760C5DC596660C5E458DC4881C7800000004881C68000000048FFC975B7C5FC58C2C5F458CBC5FC58C1C4E37D19C101C5F858C1C5F012C8C5F858C1C5F970C855C5FA58C14883E21F7419C5FA100FC5F2590EC5FA58C14883C7044883C60448FFCA75E7C5FA5AC0C4E1F97EC0C5F877C3" }
+        if id == 1 { mut r = "C5F857C0C5F057C9C5E857D2C5E057DB4885D20F8EB30000004889D148C1E905745EC4E27D3327C5DD72F410C5DC5926C5FC58C4C4E27D336710C5DD72F410C5DC596620C5F458CCC4E27D336720C5DD72F410C5DC596640C5EC58D4C4E27D336730C5DD72F410C5DC596660C5E458DC4883C7404881C68000000048FFC975A2C5FC58C2C5F458CBC5FC58C1C4E37D19C101C5F858C1C5F012C8C5F858C1C5F970C855C5FA58C14883E21F741F0FB707C1E010C5F96EC8C5F2590EC5FA58C14883C7024883C60448FFCA75E1C5FA5AC0C4E1F97EC0C5F877C3" }
+        if id == 2 { mut r = "C5F857C0C5F057C9C5E857D2C5E057DB4885F67E624889F148C1E905741FC5FC5807C5F4584F20C5EC585740C5E4585F604881C78000000048FFC975E1C5FC58C2C5F458CBC5FC58C1C4E37D19C101C5F858C1C5F012C8C5F858C1C5F970C855C5FA58C14883E61F740DC5FA58074883C70448FFCE75F3C5FA5AC0C4E1F97EC0C5F877C3" }
+        if id == 3 { mut r = "B8000080FFC5F96EC0C4E27D58C0C5FC28C8C5FC28D0C5FC28D84885F60F8E810000004889F148C1E9054989F84989F17433C4C17C1020C5DC5FC0C4C17C106020C5DC5FC9C4C17C106040C5DC5FD2C4C17C106060C5DC5FDB4981C08000000048FFC975CDC5EC5FC0C5E45FC9C5F45FC0C4E37D19C101C5F05FC0C5F012C8C5F05FC0C5F970C855C5F25FC04983E11F7412C4C17A1008C5F25FC04983C00449FFC975EEC5FA5AC0C4E1F97EC0C5F877C3" }
+        if id == 4 { mut r = "B8000080FFC5F96EC0C4E27D58C0C5FC28C8C5FC28D0C5FC28D84885F60F8E810000004889F148C1E9054989F84989F17433C4C17C1020C5DC5FC0C4C17C106020C5DC5FC9C4C17C106040C5DC5FD2C4C17C106060C5DC5FDB4981C08000000048FFC975CDC5EC5FC0C5E45FC9C5F45FC0C4E37D19C101C5F05FC0C5F012C8C5F05FC0C5F970C855C5F25FC04983E11F7412C4C17A1008C5F25FC04983C00449FFC975EEC5F87731C04885F67E11C5F82E04877A02740F48FFC04839F07CEF48C7C0FFFFFFFFC3" }
+        if id == 5 { mut r = "31C04885C97E3F4989C849C1E8037418C5FC100406C5FC580402C5FC1104074883C02049FFC875E84883E1077418C5FA100406C5FA580402C5FA1104074883C00448FFC975E8C5F87731C0C3" }
+        if id == 6 { mut r = "31C04885C97E3F4989C849C1E8037418C5FC100406C5FC5C0402C5FC1104074883C02049FFC875E84883E1077418C5FA100406C5FA5C0402C5FA1104074883C00448FFC975E8C5F87731C0C3" }
+        if id == 7 { mut r = "31C04885C97E3F4989C849C1E8037418C5FC100406C5FC590402C5FC1104074883C02049FFC875E84883E1077418C5FA100406C5FA590402C5FA1104074883C00448FFC975E8C5F87731C0C3" }
+        if id == 8 { mut r = "C4E1F96ED2C5EB5AD2C4E27D18D231C04885C97E354989C849C1E8037413C5EC590406C5FC1104074883C02049FFC875ED4883E1077413C5EA590406C5FA1104074883C00448FFC975EDC5F87731C0C3" }
+        if id == 9 { mut r = "C4E1F96ED6C5EB5AD2C4E27D18D231C04885C97E3F4989C849C1E8037418C5EC590402C5FC580407C5FC1104074883C02049FFC875E84883E1077418C5EA590402C5FA580407C5FA1104074883C00448FFC975E8C5F87731C0C3" }
+        if id == 10 { mut r = "31C04885D27E394989D049C1E8037413C5FC510406C5FC1104074883C02049FFC875ED4883E2077417C5FA100406C5FA51C0C5FA1104074883C00448FFCA75E9C5F87731C0C3" }
+        if id == 11 { mut r = "4885D27E3F4989D049C1E803741BC4E27D3306C5FD72F010C5FE7F074883C6104883C72049FFC875E54883E20774150FB706C1E01089074883C6024883C70448FFCA75EBC5F87731C0C3" }
+        if id == 12 { mut r = "C4E1F96EC6C5FB5AC0C4E27D18C04885D27E294989D049C1E803740DC5FC11074883C72049FFC875F34883E207740DC5FA11074883C70448FFCA75F3C5F87731C0C3" }
+    }
+}
+// <<< kernel code
+
+// The builtins from 100 on, aarch64.  Returns 1 when g_a is one of them,
+// after writing its code.
+fn a64_vk_builtin() (r: i64)
+{
+    let done: i64 = 0
+    let id: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let target: i64 = 0
+    mut done = 0
+    if g_a == 100 {
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // ldr x0, [sp] ; fmov d0, x0 ; fsqrt d0, d0 ; fmov x0, d0 ;
+        // str x0, [sp]
+        mut r = a64(0xF94003E0)
+        mut r = a64(0x9E670000)
+        mut r = a64(0x1E61C000)
+        mut r = a64(0x9E660000)
+        mut r = a64(0xF90003E0)
+        mut done = 1
+    }
+    mut id = vk_id(g_a)
+    if id >= 0 {
+        mut n = vk_args(g_a)
+        if g_b != n {
+            mut r = fail_count(n)
+        }
+        if g_a == 104 {
+            // the sum of squares is the dot product of a with itself:
+            // ldr x2, [sp] ; ldr x0, [sp, #16] ; mov x1, x0
+            mut r = a64(0xF94003E2)
+            mut r = a64(0xF9400BE0)
+            mut r = a64(0xAA0003E1)
+        } else {
+            // argument i lies at sp + 16 * (n - 1 - i): ldr x<i>, [sp, #...]
+            mut i = 0
+            while i < n {
+                mut r = a64(0xF94003E0 | (((n - 1 - i) * 2) << 10) | i)
+                mut i = i + 1
+            }
+        }
+        // bl routine ; add sp, sp, #(16 * (n - 1)) ; str x0, [sp]
+        mut target = vk_need(id)
+        mut r = a64_branch(0x94000000, target)
+        mut r = a64(0x910003FF | (((n - 1) * 16) << 10))
+        mut r = a64(0xF90003E0)
+        mut done = 1
+    }
+    mut r = done
+}
+
+// The builtins from 100 on, x86-64 (see a64_vk_builtin).
+fn x64_vk_builtin() (r: i64)
+{
+    let done: i64 = 0
+    let id: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let target: i64 = 0
+    mut done = 0
+    if g_a == 100 {
+        if g_b != 1 {
+            mut r = fail("this builtin takes 1 argument")
+        }
+        // mov rax, [rsp] ; movq xmm0, rax ; sqrtsd xmm0, xmm0 ;
+        // movq rax, xmm0 ; mov [rsp], rax
+        mut r = xb(4, 0x488B0424)
+        mut r = xb(5, 0x66480F6EC0)
+        mut r = xb(4, 0xF20F51C0)
+        mut r = xb(5, 0x66480F7EC0)
+        mut r = xb(4, 0x48890424)
+        mut done = 1
+    }
+    mut id = vk_id(g_a)
+    if id >= 0 {
+        mut n = vk_args(g_a)
+        if g_b != n {
+            mut r = fail_count(n)
+        }
+        if g_a == 104 {
+            // the sum of squares is the dot product of a with itself:
+            // mov rdx, [rsp] ; mov rdi, [rsp + 8] ; mov rsi, rdi
+            mut r = xb(4, 0x488B1424)
+            mut r = xb(5, 0x488B7C2408)
+            mut r = xb(3, 0x4889FE)
+        } else {
+            // argument i lies at rsp + 8 * (n - 1 - i):
+            // mov rdi (then rsi, rdx, rcx), [rsp + ...]
+            mut i = 0
+            while i < n {
+                if i == 0 { mut r = xb(4, 0x488B7C24) }
+                if i == 1 { mut r = xb(4, 0x488B7424) }
+                if i == 2 { mut r = xb(4, 0x488B5424) }
+                if i == 3 { mut r = xb(4, 0x488B4C24) }
+                mut r = code8((n - 1 - i) * 8)
+                mut i = i + 1
+            }
+        }
+        // call routine ; add rsp, 8 * (n - 1) ; mov [rsp], rax
+        mut target = vk_need(id)
+        mut r = code8(0xE8)
+        mut r = x64_rel32(target)
+        mut r = xb(3, 0x4883C4)
+        mut r = code8((n - 1) * 8)
+        mut r = xb(4, 0x48890424)
+        mut done = 1
+    }
+    mut r = done
+}
+
+// Kernel routine id for x86-64: one body, or both with the code that
+// picks one in front.
+fn x64_vk_routine(id: i64) (r: i64)
+{
+    let word: i64 = 0
+    let sse: i64 = 0
+    if g_simd == 1 {
+        mut r = vk_put(vk_text(1, id))
+    }
+    if g_simd == 2 {
+        mut r = vk_put(vk_text(2, id))
+    }
+    if g_simd == 0 {
+        mut word = vk_word_off()
+        mut sse = vk_text(1, id)
+        // start: mov eax, [rbx + word] ; cmp eax, 2 ; je avx2
+        mut r = xb(2, 0x8B83)
+        mut r = code32(word)
+        mut r = xb(3, 0x83F802)
+        mut r = xb(2, 0x0F84)
+        mut r = code32(18 + str_len(sse) / 2)
+        // cmp eax, 1 ; je sse2 ; call check ; mov [rbx + word], eax ;
+        // jmp start
+        mut r = xb(3, 0x83F801)
+        mut r = xb(2, 0x740D)
+        mut r = code8(0xE8)
+        mut r = x64_rel32(g_vk_cpu_off)
+        mut r = xb(2, 0x8983)
+        mut r = code32(word)
+        mut r = xb(2, 0xEBDF)
+        // sse2: the SSE2 body ; avx2: the AVX2 body
+        mut r = vk_put(sse)
+        mut r = vk_put(vk_text(2, id))
+    }
+    mut r = 0
+}
+
+// The kernel routines in use, written at the end of the code.
+fn vk_routines() (r: i64)
+{
+    let id: i64 = 0
+    if g_vk_word == 1 {
+        mut g_vk_cpu_off = g_code_pos
+        mut r = vk_put(vk_text(1, 13))
+    }
+    mut id = 0
+    while id < 13 {
+        if __mem_load(g_vk_use + id * 8) == 1 {
+            __mem_store(g_vk_off + id * 8, g_code_pos)
+            if g_isa == 0 {
+                mut r = vk_put(vk_text(0, id))
+            } else {
+                mut r = x64_vk_routine(id)
+            }
+        }
+        mut id = id + 1
     }
     mut r = 0
 }
@@ -5921,19 +6286,25 @@ fn build_symbols() (r: i64)
 
 // The size of the data section.  It is never empty, so that the symbol
 // every function refers to has something to stand at.  The data of the
-// runtime (rt_data), when used, comes last.
+// runtime (rt_data), when used, comes behind the strings, and the word of
+// the vector kernels (vk_word_off), when there is one, is the last 8
+// bytes.
 fn data_size() (r: i64)
 {
     mut r = g_glob_n * 8 + g_strs_pos
     if g_rt_dat == 1 {
         mut r = rt_data_off() + rt_data_size()
     }
+    if g_vk_word == 1 {
+        mut r = vk_word_off() + 8
+    }
     if r == 0 {
         mut r = 8
     }
 }
 
-// The data section: the globals, then the strings.
+// The data section: the globals, then the strings, then zeros up to its
+// size (the word of the vector kernels starts as 0).
 fn o_data() (r: i64)
 {
     let i: i64 = 0
@@ -7121,11 +7492,11 @@ fn usage() (r: i64)
 {
     mut r = put(2, "usage: dfvm-as INPUT OUTPUT --bytecode")
     mut r = put_nl(2)
-    mut r = put(2, "       dfvm-as INPUT OUTPUT --object [--target=macos|linux|freebsd] [--aarch64|--x86-64]")
+    mut r = put(2, "       dfvm-as INPUT OUTPUT --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=...]")
     mut r = put_nl(2)
-    mut r = put(2, "       dfvm-as INPUT OUTPUT --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64]")
+    mut r = put(2, "       dfvm-as INPUT OUTPUT --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=...]")
     mut r = put_nl(2)
-    mut r = put(2, "       dfvm-as INPUT --run [ARGUMENT...]")
+    mut r = put(2, "       dfvm-as INPUT [--simd=...] --run [ARGUMENT...]")
     mut r = put_nl(2)
     mut r = put(2, "  INPUT       DFVM assembly text")
     mut r = put_nl(2)
@@ -7144,6 +7515,12 @@ fn usage() (r: i64)
     mut r = put(2, "  --run       translate the program to machine code in memory and run it;")
     mut r = put_nl(2)
     mut r = put(2, "              its main gets INPUT and the ARGUMENTs as argc and argv")
+    mut r = put_nl(2)
+    mut r = put(2, "  --simd=auto|sse2|avx2   for x86-64: the instructions of the vector kernels.")
+    mut r = put_nl(2)
+    mut r = put(2, "              auto (the default) writes SSE2 and AVX2 code, and the program")
+    mut r = put_nl(2)
+    mut r = put(2, "              picks one by the processor it runs on")
     mut r = put_nl(2)
     mut r = 2
 }
@@ -7174,6 +7551,8 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_loc_len = alloc(524288)
         mut g_oc_src = alloc(64)
         mut g_oc_val = alloc(64)
+        mut g_vk_use = alloc(256)
+        mut g_vk_off = alloc(256)
         // The length of the runtime text, in case the program needs it.
         mut g_rtl_copy = 0
         mut g_rtl_end = 0
@@ -7331,6 +7710,18 @@ fn option(arg: i64) (r: i64)
     }
     if str_same(arg, "--x86-64") == 1 {
         mut g_isa = 2
+        mut r = 1
+    }
+    if str_same(arg, "--simd=auto") == 1 {
+        mut g_simd = 0
+        mut r = 1
+    }
+    if str_same(arg, "--simd=sse2") == 1 {
+        mut g_simd = 1
+        mut r = 1
+    }
+    if str_same(arg, "--simd=avx2") == 1 {
+        mut g_simd = 2
         mut r = 1
     }
 }

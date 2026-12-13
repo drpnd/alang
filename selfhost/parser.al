@@ -2833,6 +2833,9 @@ let g_dfvm_outer_self: i64 = 0
 let g_dfvm_clo_fret: i64 = 0
 // The let whose first value is being written declares this name.
 let g_dfvm_let_new: i64 = 0
+// The place (from 1) of the argument that the call being written takes as
+// a float, 0 for none (see dfvm_eval_args).
+let g_dfvm_float_place: i64 = 0
 // How many calls of a function value are open around the one being
 // written: each level keeps the value in a hidden local of its own.
 let g_dfvm_cv_depth: i64 = 0
@@ -4140,6 +4143,92 @@ fn dfvm_builtin_arity_mem(bid: i64) (r: i64)
     if bid == 48 { mut r = 2 }
 }
 
+// The builtins from 100 on: the square root of a float and the vector
+// kernels, which are loops over floats in memory that the DFVM assembler
+// writes with the vector instructions of the processor (dfvm/ASSEMBLY.md,
+// "Vector kernels").  In alang each is its name with __ in front.  They
+// exist in machine code only.  The numbers 80 to 99 are kept for threads.
+fn dfvm_builtin_name_vec(bid: i64) (r: i64)
+{
+    mut r = 0
+    if bid == 100 { mut r = "fsqrt" }
+    if bid == 101 { mut r = "vec_dot_f32" }
+    if bid == 102 { mut r = "vec_dot_bf16_f32" }
+    if bid == 103 { mut r = "vec_sum_f32" }
+    if bid == 104 { mut r = "vec_sumsq_f32" }
+    if bid == 105 { mut r = "vec_max_f32" }
+    if bid == 106 { mut r = "vec_argmax_f32" }
+    if bid == 107 { mut r = "vec_add_f32" }
+    if bid == 108 { mut r = "vec_sub_f32" }
+    if bid == 109 { mut r = "vec_mul_f32" }
+    if bid == 110 { mut r = "vec_scale_f32" }
+    if bid == 111 { mut r = "vec_axpy_f32" }
+    if bid == 112 { mut r = "vec_sqrt_f32" }
+    if bid == 113 { mut r = "vec_bf16_to_f32" }
+    if bid == 114 { mut r = "vec_fill_f32" }
+}
+
+// The number of the builtin from 100 on that the alang name sname calls
+// (the whole name is compared), or -1.
+fn dfvm_builtin_bid_vec(sname: i64) (r: i64)
+{
+    mut r = 0 - 1
+    if my_str_eq(sname, "__fsqrt") == 1 { mut r = 100 }
+    if __byte_load(sname, 2) == 118 {
+        if my_str_eq(sname, "__vec_dot_f32") == 1 { mut r = 101 }
+        if my_str_eq(sname, "__vec_dot_bf16_f32") == 1 { mut r = 102 }
+        if my_str_eq(sname, "__vec_sum_f32") == 1 { mut r = 103 }
+        if my_str_eq(sname, "__vec_sumsq_f32") == 1 { mut r = 104 }
+        if my_str_eq(sname, "__vec_max_f32") == 1 { mut r = 105 }
+        if my_str_eq(sname, "__vec_argmax_f32") == 1 { mut r = 106 }
+        if my_str_eq(sname, "__vec_add_f32") == 1 { mut r = 107 }
+        if my_str_eq(sname, "__vec_sub_f32") == 1 { mut r = 108 }
+        if my_str_eq(sname, "__vec_mul_f32") == 1 { mut r = 109 }
+        if my_str_eq(sname, "__vec_scale_f32") == 1 { mut r = 110 }
+        if my_str_eq(sname, "__vec_axpy_f32") == 1 { mut r = 111 }
+        if my_str_eq(sname, "__vec_sqrt_f32") == 1 { mut r = 112 }
+        if my_str_eq(sname, "__vec_bf16_to_f32") == 1 { mut r = 113 }
+        if my_str_eq(sname, "__vec_fill_f32") == 1 { mut r = 114 }
+    }
+}
+
+// The number of arguments of a builtin from 100 on.
+fn dfvm_builtin_arity_vec(bid: i64) (r: i64)
+{
+    mut r = 3
+    if bid == 100 { mut r = 1 }
+    if bid >= 103 {
+        if bid <= 106 { mut r = 2 }
+    }
+    if bid >= 107 {
+        if bid <= 111 { mut r = 4 }
+    }
+}
+
+// 1 when the builtin from 100 on gives a float: the square root, the sums
+// and the maximum.  The others give a whole number.
+fn dfvm_builtin_float_vec(bid: i64) (r: i64)
+{
+    mut r = 0
+    if bid >= 100 {
+        if bid <= 105 { mut r = 1 }
+    }
+}
+
+// The place of the argument of a builtin from 100 on that is one float
+// and not an address or a count (1 for the first argument), or 0: the
+// number whose root __fsqrt takes, the factor of __vec_scale_f32 and
+// __vec_axpy_f32, the value of __vec_fill_f32.  A whole number given
+// there becomes a float, as for the value of __mem_store_f32.
+fn dfvm_builtin_float_place_vec(bid: i64) (r: i64)
+{
+    mut r = 0
+    if bid == 100 { mut r = 1 }
+    if bid == 110 { mut r = 3 }
+    if bid == 111 { mut r = 2 }
+    if bid == 114 { mut r = 2 }
+}
+
 // The builtins from 50 on: the system calls by name and the numbers of
 // the target.  The DFVM assembler knows how each system makes them
 // (selfhost/dfvm_as.al, "The systems"); this compiler knows their names
@@ -4349,6 +4438,7 @@ fn dfvm_builtin_name(bid: i64) (r: i64)
     if bid >= 37 { mut r = dfvm_builtin_name_mem(bid) }
     if bid >= 50 { mut r = dfvm_builtin_name_os(bid) }
     if bid >= 80 { mut r = dfvm_builtin_name_par(bid) }
+    if bid >= 100 { mut r = dfvm_builtin_name_vec(bid) }
 }
 
 // Start an instruction line: four spaces and the name.
@@ -4839,7 +4929,8 @@ fn dfvm_name_float(name: i64) (r: i64)
 // is one (dfvm_name_float), the sum, difference, product or quotient of a
 // float and anything, the negative of a float, a call of a function whose
 // result is declared as a float, or a call of __fadd, __fsub, __fmul,
-// __fdiv, __i2f, __mem_load_f32 or __mem_load_bf16.
+// __fdiv, __i2f, __mem_load_f32, __mem_load_bf16, __fsqrt or a vector
+// kernel that gives a sum or a maximum (dfvm_builtin_float_vec).
 fn dfvm_is_float(nd: i64) (r: i64)
 {
     let snd: i64 = 0
@@ -4881,6 +4972,7 @@ fn dfvm_is_float(nd: i64) (r: i64)
                     }
                     if my_str_eq(v, "__mem_load_f32") == 1 { mut f = 1 }
                     if my_str_eq(v, "__mem_load_bf16") == 1 { mut f = 1 }
+                    if dfvm_builtin_float_vec(dfvm_builtin_bid_vec(v)) == 1 { mut f = 1 }
                     if my_str_eq(v, "__call_fn") == 1 {
                         mut f = dfvm_value_fret(dfvm_arg_node(ast_field(snd, g_ast_a), 0))
                     }
@@ -5721,6 +5813,13 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
 {
     let count: i64 = 0
     let cur: i64 = 0
+    let farg: i64 = 0
+    // The place of the argument that must be a float, 0 when there is
+    // none (dfvm_call_other sets it for the call it is about to write).
+    // The arguments may hold calls of their own, so it is taken here and
+    // cleared.
+    mut farg = g_dfvm_float_place
+    mut g_dfvm_float_place = 0
     mut count = 0
     mut cur = first_arg
     while cur > 0 {
@@ -5736,6 +5835,9 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
         }
         mut r = dfvm_expr(actual)
         mut count = count + 1
+        if count == farg {
+            mut r = dfvm_conv(1, actual)
+        }
         mut cur = nxt
     }
     mut r = count
@@ -5874,29 +5976,24 @@ fn dfvm_builtin_bid(sname: i64) (r: i64)
     if b2 > 0 { mut r = b2 }
     mut b2 = dfvm_builtin_bid_par(sname)
     if b2 > 0 { mut r = b2 }
+    mut b2 = dfvm_builtin_bid_vec(sname)
+    if b2 > 0 { mut r = b2 }
     if r == 0 - 1 { mut r = 3 }
 }
 
 fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
 {
     let bid: i64 = 0
+    let want: i64 = 0
     mut bid = dfvm_builtin_bid(sname)
-    if bid >= 80 {
-        if nargs != dfvm_builtin_arity_par(bid) {
-            mut r = compile_error("wrong number of arguments", sname)
-        }
-    } else {
-    if bid >= 50 {
-        if nargs != dfvm_builtin_arity_os(bid) {
-            mut r = compile_error("wrong number of arguments", sname)
-        }
-    } else {
-        if bid >= 37 {
-            if nargs != dfvm_builtin_arity_mem(bid) {
-                mut r = compile_error("wrong number of arguments", sname)
-            }
-        }
-    }
+    // The builtins from 37 on have their argument counts checked here.
+    mut want = nargs
+    if bid >= 37 { mut want = dfvm_builtin_arity_mem(bid) }
+    if bid >= 50 { mut want = dfvm_builtin_arity_os(bid) }
+    if bid >= 80 { mut want = dfvm_builtin_arity_par(bid) }
+    if bid >= 100 { mut want = dfvm_builtin_arity_vec(bid) }
+    if nargs != want {
+        mut r = compile_error("wrong number of arguments", sname)
     }
     mut r = dfvm_ins_builtin(bid, nargs)
     mut r = 0
@@ -6269,6 +6366,15 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
     let sfa: i64 = 0
     mut sname = name
     mut sfa = first_arg
+    // A vector kernel that takes one float among its arguments: a whole
+    // number given there becomes a float (see dfvm_eval_args).  A
+    // function of the program with the name of a builtin comes first, as
+    // below.
+    if __byte_load(sname, 0) == 95 {
+        if dfvm_fn_lookup(g_dfvm, sname) < 0 {
+            mut g_dfvm_float_place = dfvm_builtin_float_place_vec(dfvm_builtin_bid_vec(sname))
+        }
+    }
     mut nargs = dfvm_eval_args(sfa)
     // __mem_store_f32(p, v) stores a float: a whole number as v becomes
     // one first, as in the bootstrap compiler.  v is the last argument,
