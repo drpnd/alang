@@ -3581,6 +3581,22 @@ _expr(dfir_compiler_t *c, expr_t *e)
         if (call->exprs) {
             expr_t *arg = call->exprs->head;
             while (arg && nargs < IR_MAX_OPERANDS - 1) {
+                /* print("text") and println("text"): the text itself is
+                 * the operand, which is what the backends print as a
+                 * string.  As a register it is a number to them, and they
+                 * printed the address of the text: the optimizer used to
+                 * fold the string constant into the call, and stopped
+                 * when string constants also became the addresses of
+                 * globals. */
+                if (arg->type == EXPR_LITERAL && arg->u.lit &&
+                    arg->u.lit->type == LIT_STRING && call->callee &&
+                    (strcmp(call->callee, "print") == 0 ||
+                     strcmp(call->callee, "println") == 0)) {
+                    ops[nargs] = _op_imm_str(arg->u.lit->u.s ? arg->u.lit->u.s : "");
+                    nargs++;
+                    arg = arg->next;
+                    continue;
+                }
                 ir_reg_t argval = _expr(c, arg);
                 /* Check if this is a struct argument that needs expansion */
                 if (arg->type == EXPR_ID) {
