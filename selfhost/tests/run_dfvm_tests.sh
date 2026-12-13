@@ -3076,6 +3076,153 @@ dfvm_compile_error_test "dfvm_err_atomic_add_arguments" \
     'fn main() (r: i64) { println(__atomic_add(8)) mut r = 0 }' \
     "wrong number of arguments"
 
+# Channels across threads: a producer thread sends 100000 values through
+# a channel of 64 and closes it; main waits with chan_wait_recv until the
+# close.  A send after the close fails (-1).
+dfvm_native_test "dfvm_chan_threads_close" \
+    '// Channels across threads: a producer thread sends 1 .. 100000 into a
+// channel of 64 values and closes it; main receives with chan_wait_recv
+// until the close.
+fn producer(c: i64) (r: i64)
+{
+    let i: i64 = 1
+    let k: i64 = 0
+    while i <= 100000 {
+        mut k = __chan_send(c, i)
+        if k == 1 {
+            mut i = i + 1
+        } else {
+            mut k = __thread_yield()
+        }
+    }
+    mut k = __chan_close(c)
+    mut r = 0
+}
+
+fn main() (r: i64)
+{
+    let c = __chan_create(64)
+    let sum: i64 = 0
+    let n: i64 = 0
+    let k: i64 = 0
+    mut k = __thread_spawn(producer, c)
+    while __chan_wait_recv(c) == 1 {
+        mut sum = sum + __chan_recv(c)
+        mut n = n + 1
+    }
+    println(n)
+    println(sum)
+    println(__chan_can_recv(c))
+    println(__chan_send(c, 5))
+    println(__chan_wait_recv(c))
+    mut r = 0
+}' \
+    "100000 5000050000 0 -1 0"
+
+# Four threads send into one small channel at once: every value arrives
+# exactly once, and the last sender closes the channel.
+dfvm_native_test "dfvm_chan_four_senders" \
+    '// Four producer threads, one consumer: every value arrives once.
+fn producer(c: i64) (r: i64)
+{
+    let i: i64 = 1
+    let k: i64 = 0
+    let d: i64 = 0
+    mut d = __mem_load(c + 8)
+    mut c = __mem_load(c)
+    while i <= 50000 {
+        mut k = __chan_send(c, i)
+        if k == 1 {
+            mut i = i + 1
+        } else {
+            mut k = __thread_yield()
+        }
+    }
+    mut k = __atomic_add(d, 1)
+    if k == 3 {
+        mut k = __chan_close(c)
+    }
+    mut r = 0
+}
+
+fn main() (r: i64)
+{
+    let c = __chan_create(16)
+    let args = __malloc(64)
+    let sum: i64 = 0
+    let n: i64 = 0
+    let k: i64 = 0
+    let i: i64 = 0
+    __mem_store(args, c)
+    __mem_store(args + 8, args + 16)
+    while i < 4 {
+        mut k = __thread_spawn(producer, args)
+        mut i = i + 1
+    }
+    while __chan_wait_recv(c) == 1 {
+        mut sum = sum + __chan_recv(c)
+        mut n = n + 1
+    }
+    println(n)
+    println(sum)
+    println(__chan_can_recv(c))
+    mut r = 0
+}' \
+    "200000 5000100000 0"
+
+# Close in coroutines: chan_wait_recv ends at the close, chan_recv_b on a
+# closed, empty channel gives 0, and chan_can_recv tells the three states.
+dfvm_native_test "dfvm_chan_close_coroutines" \
+    '// Close in coroutines: the producer closes the channel, the consumer
+// stops at the close with chan_wait_recv; chan_recv_b on a closed and
+// empty channel gives 0 instead of waiting.
+coro producer(ch: i64) (r: i64) {
+    let i = 1
+    while i <= 6 {
+        let s = __chan_send_b(ch, i * i)
+        mut i = i + 1
+    }
+    let k = __chan_close(ch)
+    let s = __chan_send_b(ch, 1)
+    println(s)
+}
+coro consumer(ch: i64) (r: i64) {
+    let n = 0
+    while __chan_wait_recv(ch) == 1 {
+        let v = __chan_recv_b(ch)
+        println(v)
+        mut n = n + 1
+    }
+    println(n)
+    println(__chan_recv_b(ch))
+}
+fn main() (r: i64) {
+    let ch = __chan_create(2)
+    let q = __sched_create()
+    let c = __coro_create(consumer, ch)
+    let p = __coro_create(producer, ch)
+    __sched_spawn(q, c)
+    __sched_spawn(q, p)
+    __sched_run(q)
+    println(__coro_done(c) + __coro_done(p))
+    println(__chan_can_recv(ch))
+    let e = __chan_create(1)
+    println(__chan_can_recv(e))
+    println(__chan_send(e, 9))
+    println(__chan_send(e, 8))
+    println(__chan_can_recv(e))
+    let k = __chan_close(e)
+    println(__chan_can_recv(e))
+    println(__chan_recv(e))
+    println(__chan_can_recv(e))
+    mut r = 0
+}' \
+    "1 4 9 16 -1 25 36 6 0 2 0 -1 1 0 1 1 9 0"
+
+dfvm_compile_error_test "dfvm_err_chan_close_arguments" \
+    'fn main() (r: i64) { println(__chan_close()) mut r = 0 }' \
+    "wrong number of arguments"
+
 fi
 
 echo "--- DFVM object file errors ---"

@@ -4249,6 +4249,9 @@ fn dfvm_builtin_name_par(bid: i64) (r: i64)
     if bid == 91 { mut r = "par_for" }
     if bid == 92 { mut r = "par_workers" }
     if bid == 93 { mut r = "par_set_workers" }
+    if bid == 94 { mut r = "chan_close" }
+    if bid == 95 { mut r = "chan_can_recv" }
+    if bid == 96 { mut r = "chan_wait_recv" }
     if bid == 97 { mut r = "alloc_record" }
     if bid == 98 { mut r = "thread_start" }
     if bid == 99 { mut r = "rt_data" }
@@ -4273,6 +4276,9 @@ fn dfvm_builtin_bid_par(sname: i64) (r: i64)
     if my_str_eq(sname, "__par_for") == 1 { mut r = 91 }
     if my_str_eq(sname, "__par_workers") == 1 { mut r = 92 }
     if my_str_eq(sname, "__par_set_workers") == 1 { mut r = 93 }
+    if my_str_eq(sname, "__chan_close") == 1 { mut r = 94 }
+    if my_str_eq(sname, "__chan_can_recv") == 1 { mut r = 95 }
+    if my_str_eq(sname, "__chan_wait_recv") == 1 { mut r = 96 }
     if my_str_eq(sname, "__alloc_record") == 1 { mut r = 97 }
     if my_str_eq(sname, "__thread_start") == 1 { mut r = 98 }
     if my_str_eq(sname, "__rt_data") == 1 { mut r = 99 }
@@ -4292,6 +4298,9 @@ fn dfvm_builtin_arity_par(bid: i64) (r: i64)
     if bid == 88 { mut r = 2 }
     if bid == 91 { mut r = 3 }
     if bid == 93 { mut r = 1 }
+    if bid == 94 { mut r = 1 }
+    if bid == 95 { mut r = 1 }
+    if bid == 96 { mut r = 1 }
     if bid == 97 { mut r = 1 }
     if bid == 98 { mut r = 1 }
 }

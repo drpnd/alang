@@ -147,38 +147,96 @@ fn rt_str_fmt_int(v: i64) (r: i64)
     mut r = buf + pos + 1
 }
 
-// Channels.  A channel is a ring of 8-byte values in memory: the
-// capacity, the place of the next value to write (head), the place of
-// the next value to read (tail), the number of values waiting, and from
-// offset 32 one slot for every value the channel can hold.
+// Channels.  A channel is a ring of 8-byte values in memory that
+// several threads may use at once.  Its first 80 bytes describe it:
+//
+//   +0   how many values it can hold
+//   +8   the place of the next value to write (head)
+//   +16  the place of the next value to read (tail)
+//   +24  the number of values waiting
+//   +32  a lock (0 free, 1 taken), held while the words above change
+//   +40  1 once the channel is closed
+//   +48  a word that changes when a value comes in or the channel is
+//        closed while threads wait for it (they sleep on its low 4
+//        bytes with __thread_wait)
+//   +56  the number of threads that wait for a value
+//   +64  two words for a scheduler, 0 here
+//   +80  one slot for every value the channel can hold
+//
+// A value sent before the channel is closed can still be received; a
+// send after the close fails.  A receiver learns of the close from
+// chan_can_recv or chan_wait_recv: 0 when the channel is closed and no
+// value is left.
 
 // A new, empty channel that holds up to cap values.
 fn rt_chan_create(cap: i64) (r: i64)
 {
     let c: i64 = 0
-    mut c = __malloc(32 + cap * 8)
+    mut c = __malloc(80 + cap * 8)
     __mem_store(c, cap)
     mut r = c
 }
 
-// Put v into the channel c.  1, or 0 when the channel is full.
+// Take the lock of the channel c: wait while another thread holds it.
+fn rt_chan_lock(c: i64) (r: i64)
+{
+    let res: i64 = 0
+    while __atomic_swap(c + 32, 1) != 0 {
+        mut res = __thread_yield()
+    }
+    mut r = 0
+}
+
+// Give the lock of the channel c back.
+fn rt_chan_unlock(c: i64) (r: i64)
+{
+    __atomic_store(c + 32, 0)
+    mut r = 0
+}
+
+// After a value came into the channel c, or it was closed: wake the
+// threads that wait for it, if there are any.  A waiting thread counts
+// itself at +56 before it looks at the channel, and sleeps only while
+// +48 is what it was before that look, so no wake is lost.
+fn rt_chan_wake(c: i64) (r: i64)
+{
+    let res: i64 = 0
+    if __atomic_load(c + 56) != 0 {
+        mut res = __atomic_add(c + 48, 1)
+        mut res = __thread_wake(c + 48, 2147483647)
+    }
+    mut r = 0
+}
+
+// Put v into the channel c.  1; 0 when the channel is full, -1 when it
+// is closed.
 fn rt_chan_send(c: i64, v: i64) (r: i64)
 {
     let cap: i64 = 0
     let head: i64 = 0
     let done: i64 = 0
+    let res: i64 = 0
     mut done = 0
-    mut cap = __mem_load(c)
-    if __mem_load(c + 24) < cap {
-        mut head = __mem_load(c + 8)
-        __mem_store(c + 32 + head * 8, v)
-        mut head = head + 1
-        if head >= cap {
-            mut head = 0
+    mut res = rt_chan_lock(c)
+    if __mem_load(c + 40) != 0 {
+        mut done = 0 - 1
+    } else {
+        mut cap = __mem_load(c)
+        if __mem_load(c + 24) < cap {
+            mut head = __mem_load(c + 8)
+            __mem_store(c + 80 + head * 8, v)
+            mut head = head + 1
+            if head >= cap {
+                mut head = 0
+            }
+            __mem_store(c + 8, head)
+            __mem_store(c + 24, __mem_load(c + 24) + 1)
+            mut done = 1
         }
-        __mem_store(c + 8, head)
-        __mem_store(c + 24, __mem_load(c + 24) + 1)
-        mut done = 1
+    }
+    mut res = rt_chan_unlock(c)
+    if done == 1 {
+        mut res = rt_chan_wake(c)
     }
     mut r = done
 }
@@ -188,10 +246,12 @@ fn rt_chan_recv(c: i64) (r: i64)
 {
     let tail: i64 = 0
     let v: i64 = 0
+    let res: i64 = 0
     mut v = 0
+    mut res = rt_chan_lock(c)
     if __mem_load(c + 24) != 0 {
         mut tail = __mem_load(c + 16)
-        mut v = __mem_load(c + 32 + tail * 8)
+        mut v = __mem_load(c + 80 + tail * 8)
         mut tail = tail + 1
         if tail >= __mem_load(c) {
             mut tail = 0
@@ -199,13 +259,68 @@ fn rt_chan_recv(c: i64) (r: i64)
         __mem_store(c + 16, tail)
         __mem_store(c + 24, __mem_load(c + 24) - 1)
     }
+    mut res = rt_chan_unlock(c)
     mut r = v
 }
 
 // The number of values waiting in the channel c.
 fn rt_chan_len(c: i64) (r: i64)
 {
-    mut r = __mem_load(c + 24)
+    mut r = __atomic_load(c + 24)
+}
+
+// Close the channel c: later sends fail, and receivers learn that no
+// value will come after the ones waiting.  0.
+fn rt_chan_close(c: i64) (r: i64)
+{
+    let res: i64 = 0
+    mut res = rt_chan_lock(c)
+    __mem_store(c + 40, 1)
+    mut res = rt_chan_unlock(c)
+    mut res = rt_chan_wake(c)
+    mut r = 0
+}
+
+// What a receive from the channel c would find: 1 a value, 0 nothing
+// because the channel is closed and empty, -1 nothing yet (empty, not
+// closed).  No send comes after the close, so a count read after the
+// close is seen is final.
+fn rt_chan_can_recv(c: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut k = 0 - 1
+    if __atomic_load(c + 24) > 0 {
+        mut k = 1
+    } else {
+        if __atomic_load(c + 40) != 0 {
+            mut k = 0
+            if __atomic_load(c + 24) > 0 {
+                mut k = 1
+            }
+        }
+    }
+    mut r = k
+}
+
+// Wait until the channel c has a value (1) or is closed and empty (0).
+// A coroutine does not call this: the machine code of chan_wait_recv in
+// a coroutine yields while the channel is empty.  Here the thread sleeps.
+fn rt_chan_wait_recv(c: i64) (r: i64)
+{
+    let k: i64 = 0
+    let s: i64 = 0
+    let res: i64 = 0
+    mut res = __atomic_add(c + 56, 1)
+    mut k = rt_chan_can_recv(c)
+    while k < 0 {
+        mut s = __atomic_load(c + 48) & 4294967295
+        mut k = rt_chan_can_recv(c)
+        if k < 0 {
+            mut res = __thread_wait(c + 48, s)
+        }
+    }
+    mut res = __atomic_add(c + 56, 0 - 1)
+    mut r = k
 }
 
 // Regions.  A region is memory from the kernel that is handed out piece
