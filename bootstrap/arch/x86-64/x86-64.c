@@ -546,29 +546,6 @@ emit_mov_imm(textbuf_t *tb, x86_64_reg_t reg, int64_t val)
     return tb_emit(tb, out, pos);
 }
 
-/* Emit XOR reg, imm64: REX.W 0x81 /6 imm32 (if fits) or REX.W 0x81 /6 imm32 */
-/* For 64-bit XOR with large immediate, use MOV + XOR */
-static int
-emit_xor_imm(textbuf_t *tb, x86_64_reg_t reg, int64_t val)
-{
-    if (val >= INT32_MIN && val <= INT32_MAX) {
-        /* XOR r/m64, imm32: REX.W 0x81 /6 imm32 (sign-extended) */
-        uint8_t buf[8];
-        int pos = 0;
-        int rex = REX_W | (REG_REX(reg) ? REX_B : 0) | REX;
-        buf[pos++] = rex;
-        buf[pos++] = 0x81;
-        buf[pos++] = _modrm(6, 3, REG_CODE(reg));
-        int32_t imm32 = (int32_t)val;
-        memcpy(buf + pos, &imm32, 4); pos += 4;
-        return tb_emit(tb, buf, pos);
-    } else {
-        /* For large 64-bit immediates: MOV R11, imm64; XOR reg, R11 */
-        emit_mov_imm(tb, REG_R11, val);
-        return emit_rr(tb, 0x31, REG_R11, reg, 1);  /* XOR reg, R11 */
-    }
-}
-
 /*
  * Emit mov reg, reg (0x89 /r)
  */
@@ -1800,12 +1777,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
         src0 = operand_reg_or_imm_scratch(ctx, &inst->operands[0], REG_R10);
         src1 = operand_reg_or_imm_scratch(ctx, &inst->operands[1], REG_R11);
         if (is_float_cmp) {
-            /* Float comparison: XOR sign bit, use unsigned comparison.
-             * This correctly handles negative IEEE 754 doubles. */
-            emit_xor_imm(&ctx->tb, src0, 0x8000000000000000LL);
-            emit_xor_imm(&ctx->tb, src1, 0x8000000000000000LL);
-            emit_cmp_rr(&ctx->tb, src0, src1);
-            emit_setcc_movzx(&ctx->tb, 0x04, dst);  /* sete */
+            /* Float comparison, as for the other five: UCOMISD.  The
+             * code here used to XOR the sign bit into both operands with
+             * R11 as its scratch register.  R11 is also where the second
+             * operand is loaded when it is a constant or lives on the
+             * stack, so x == 2.0 compared x with 0 and was false. */
+            emit_movq_r2xmm(&ctx->tb, REG_XMM0, src0);
+            emit_movq_r2xmm(&ctx->tb, REG_XMM1, src1);
+            emit_ucomisd(&ctx->tb, REG_XMM0, REG_XMM1);
+            emit_setcc_movzx(&ctx->tb, 0x04, dst);  /* sete (ZF=1) */
         } else {
             emit_cmp_rr(&ctx->tb, src0, src1);
             emit_setcc_movzx(&ctx->tb, 0x04, dst);  /* sete */
