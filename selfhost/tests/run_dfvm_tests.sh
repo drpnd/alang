@@ -2169,7 +2169,7 @@ dfvm_host_test "dfvm_syscall_error_is_negative" \
 }" \
     "-9 1" 0
 
-# The socket builtins, __poll and __fcntl_nonblock are system calls that
+# The socket builtins, __poll and __fcntl_set_nonblock are system calls that
 # the compiler writes with the numbers of its target, so this program is
 # compiled for this machine.  A pair of connected sockets: nothing to read
 # at first, 8 bytes after the send, and no waiting once the socket is set
@@ -2202,7 +2202,7 @@ dfvm_target_test "dfvm_socket_builtins" \
     println(__poll(pf, 1, 0))
     println(__socket_recv(b, buf2, 8, 0))
     println(__mem_load(buf2))
-    println(__fcntl_nonblock(b))
+    println(__fcntl_set_nonblock(b))
     if __socket_recv(b, buf2, 8, 0) == 8 { println(1) } else { println(0) }
     println(__socket_close(a))
     println(__socket_close(b))

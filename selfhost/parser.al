@@ -5014,7 +5014,7 @@ fn dfvm_sys_call(name: i64, first_arg: i64) (r: i64)
         }
         if __byte_load(sname, 2) == 102 {
             if __byte_load(sname, 3) == 99 {
-                // __fcntl_nonblock(fd): fcntl(fd, F_SETFL,
+                // __fcntl_set_nonblock(fd): fcntl(fd, F_SETFL,
                 // fcntl(fd, F_GETFL) | O_NONBLOCK).  O_NONBLOCK is 4 on
                 // macOS and FreeBSD and 2048 on Linux.
                 mut sc = dfvm_sc(92, 25, 72, 92)

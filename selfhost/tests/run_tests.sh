@@ -1357,6 +1357,25 @@ else
     echo "PASS: error_undefined_function"
     PASS=$((PASS + 1))
 fi
+
+# A function defined twice: the assembler reports the second one and
+# writes no file.
+TOTAL=$((TOTAL + 1))
+printf 'fn f() (r: i64) { mut r = 1 }\nfn f() (r: i64) { mut r = 2 }\nfn main() (r: i64) { println(f()) mut r = 0 }\n' > "$TMPDIR/twice_fn.al"
+rm -f "$TMPDIR/twice_fn"
+if exec_build "$TMPDIR/twice_fn.al" "$TMPDIR/twice_fn"; then
+    echo "FAIL: error_function_defined_twice - the compiler and the assembler returned 0"
+    FAIL=$((FAIL + 1))
+elif ! grep -a -q "defined twice: f" "$TMPDIR/twice_fn.log"; then
+    echo "FAIL: error_function_defined_twice - message 'defined twice: f' not printed"
+    FAIL=$((FAIL + 1))
+elif [ -e "$TMPDIR/twice_fn" ]; then
+    echo "FAIL: error_function_defined_twice - an executable was written despite the error"
+    FAIL=$((FAIL + 1))
+else
+    echo "PASS: error_function_defined_twice"
+    PASS=$((PASS + 1))
+fi
 set -e
 
 echo ""

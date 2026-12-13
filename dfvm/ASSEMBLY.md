@@ -710,13 +710,13 @@ resumes `c` again; the value of the `await` is the result of `c`. The
 loop keeps the coroutine and the value in two hidden locals (`__dfvm_w`,
 `__dfvm_v`).
 
-The socket builtins, `__poll` and `__fcntl_nonblock` are system calls,
+The socket builtins, `__poll` and `__fcntl_set_nonblock` are system calls,
 and the compiler writes each one as the number of the call for its
 target, the arguments and `syscall`: `__socket_create` (socket),
 `__socket_bind`, `__socket_listen`, `__socket_accept`,
 `__socket_connect`, `__socket_send` (sendto), `__socket_recv` (recvfrom),
 `__socket_setsockopt`, `__socket_getsockopt`, `__socket_close` (close)
-and `__poll`. `__fcntl_nonblock(fd)` is two calls of `fcntl`, one that
+and `__poll`. `__fcntl_set_nonblock(fd)` is two calls of `fcntl`, one that
 reads the flags of the file and one that sets them with `O_NONBLOCK`
 added (4 on macOS and FreeBSD, 2048 on Linux). A program that uses them
 is therefore written for one system: compile it with the `--target` and
