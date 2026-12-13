@@ -1947,18 +1947,22 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                         int ok;
                         int64_t val = operand_imm(arg, &ok);
                         if (ok) {
-                            /* Constant: convert to string and use puts */
+                            /* Constant: the digits are a string of the
+                             * program.  println hands it to puts, which
+                             * adds the line break; print hands it to
+                             * printf as the format (digits and a minus
+                             * sign only).  Both used to go to puts, and
+                             * println with a line break of its own: an
+                             * empty line after println(42), a line break
+                             * after print(42). */
                             char buf[32];
-                            if (is_println) {
-                                snprintf(buf, sizeof(buf), "%lld\n", (long long)val);
-                            } else {
-                                snprintf(buf, sizeof(buf), "%lld", (long long)val);
-                            }
+                            snprintf(buf, sizeof(buf), "%lld", (long long)val);
                             int sid = add_string(ctx, buf);
                             size_t off = ctx->tb.size;
                             emit32(&ctx->tb, (1U << 28) | 0);
                             str_patch_add(ctx, off, sid);
-                            int si = add_sym(ctx->code, ARCH_SYM_GLOBAL, "puts", 0, 0);
+                            int si = add_sym(ctx->code, ARCH_SYM_GLOBAL,
+                                             is_println ? "puts" : "printf", 0, 0);
                             off_t rp = ctx->tb.size;
                             emit_bl(&ctx->tb, 0);
                             add_rel(ctx->code, ARCH_REL_BRANCH, rp, si);
@@ -1973,7 +1977,9 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                             if (is_float) {
                                 fmt = is_println ? "%f\n" : "%f";
                             } else {
-                                fmt = is_println ? "%d\n" : "%d";
+                                /* %lld: the value has 64 bits (%d printed
+                                 * the low 32). */
+                                fmt = is_println ? "%lld\n" : "%lld";
                             }
                             /* Load value */
                             int val_reg;
@@ -2000,6 +2006,15 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                             }
                             /* Store value to [sp] (variadic arg area at [SP, #0]) */
                             emit32(&ctx->tb, 0xF9000000 | (31 << 5) | (val_reg & 31));
+                            /* Linux passes the value of a variadic call
+                             * in a register: X1, or D0 for a float.  The
+                             * registers do no harm on macOS, which reads
+                             * the stack. */
+                            if (is_float) {
+                                emit_fmov_dx(&ctx->tb, 0, val_reg);
+                            } else if ((val_reg & 31) != 1) {
+                                emit_orr_reg(&ctx->tb, 1, 31, val_reg, 1);
+                            }
                             /* X0 = format string */
                             int sid_fmt = add_string(ctx, fmt);
                             size_t off1 = ctx->tb.size;

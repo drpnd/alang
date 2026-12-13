@@ -2009,18 +2009,48 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                             emit_call(&ctx->tb, &rp);
                             add_rel(ctx->code, ARCH_REL_BRANCH, rp, si);
                         }
+                    } else if (is_float_reg(arg) ||
+                               (arg->type == IR_OPERAND_IMM &&
+                                (arg->u.imm.type == IR_IMM_F32 ||
+                                 arg->u.imm.type == IR_IMM_F64))) {
+                        /* Float argument: printf("%f\n", val) with the
+                         * value in XMM0 and AL = 1 (one vector register).
+                         * A float used to be printed as an integer: its
+                         * bits, or the low half of them. */
+                        const char *fmt = is_println ? "%f\n" : "%f";
+                        int fsrc = operand_reg_or_imm_scratch(ctx, arg, REG_R10);
+                        emit_movq_r2xmm(&ctx->tb, REG_XMM0, fsrc);
+                        int sid_fmt = add_string(ctx, fmt);
+                        uint8_t buf[7];
+                        int pos = 0;
+                        buf[pos++] = REX_W | REX;
+                        buf[pos++] = 0x8D;
+                        buf[pos++] = _modrm(7, 0, 5);  /* lea rdi, [rip+disp32] */
+                        buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0; buf[pos++] = 0;
+                        size_t off1 = ctx->tb.size;
+                        tb_emit(&ctx->tb, buf, pos);
+                        str_patch_add(ctx, off1 + 3, sid_fmt);
+                        /* mov eax, 1 */
+                        tb_byte(&ctx->tb, 0xB8);
+                        tb_byte(&ctx->tb, 0x01); tb_byte(&ctx->tb, 0x00);
+                        tb_byte(&ctx->tb, 0x00); tb_byte(&ctx->tb, 0x00);
+                        int si = add_sym(ctx->code, ARCH_SYM_GLOBAL, "printf", 0, 0);
+                        size_t rp;
+                        emit_call(&ctx->tb, &rp);
+                        add_rel(ctx->code, ARCH_REL_BRANCH, rp, si);
                     } else {
                         /* Integer argument */
                         int ok;
                         int64_t val = operand_imm(arg, &ok);
                         if (ok) {
-                            /* Constant: convert to string, use puts */
+                            /* Constant: the digits are a string of the
+                             * program.  println hands it to puts, which
+                             * adds the line break; print hands it to
+                             * printf as the format.  Both used to go to
+                             * puts, and println with a line break of its
+                             * own. */
                             char buf32[32];
-                            if (is_println) {
-                                snprintf(buf32, sizeof(buf32), "%lld\n", (long long)val);
-                            } else {
-                                snprintf(buf32, sizeof(buf32), "%lld", (long long)val);
-                            }
+                            snprintf(buf32, sizeof(buf32), "%lld", (long long)val);
                             int sid = add_string(ctx, buf32);
                             uint8_t buf[7];
                             int pos = 0;
@@ -2031,13 +2061,20 @@ compile_instr(asm_ctx_t *ctx, ir_instr_t *inst)
                             size_t off = ctx->tb.size;
                             tb_emit(&ctx->tb, buf, pos);
                             str_patch_add(ctx, off + 3, sid);
-                            int si = add_sym(ctx->code, ARCH_SYM_GLOBAL, "puts", 0, 0);
+                            if (!is_println) {
+                                /* Set AL=0 for variadic ABI (no vector args) */
+                                tb_byte(&ctx->tb, 0x31); tb_byte(&ctx->tb, 0xC0);
+                            }
+                            int si = add_sym(ctx->code, ARCH_SYM_GLOBAL,
+                                             is_println ? "puts" : "printf", 0, 0);
                             size_t rp;
                             emit_call(&ctx->tb, &rp);
                             add_rel(ctx->code, ARCH_REL_BRANCH, rp, si);
                         } else {
-                            /* Variable: use printf("%d\n", val) or printf("%d", val) */
-                            const char *fmt = is_println ? "%d\n" : "%d";
+                            /* Variable: printf("%lld\n", val) or
+                             * printf("%lld", val): the value has 64 bits
+                             * (%d printed the low 32) */
+                            const char *fmt = is_println ? "%lld\n" : "%lld";
                             /* RSI = value (load FIRST to avoid clobbering RDI) */
                             int val_reg;
                             if (arg->type == IR_OPERAND_IMM) {
