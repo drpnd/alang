@@ -6810,6 +6810,18 @@ fn dfvm_conv_code(dst: i64, t: i64) (r: i64)
 // node), not the f64 rounded again.  want -1: no conversion.
 fn dfvm_expr_to(nd: i64, want: i64) (r: i64)
 {
+    let st: i64 = 0
+    mut st = 0
+    if g_dfvm_kern == 1 {
+        mut st = dfvm_vpre_begin(nd)
+    }
+    mut r = dfvm_expr_to_s(nd, want)
+    mut r = dfvm_vpre_end(st)
+    mut r = 0
+}
+
+fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
+{
     let snd: i64 = 0
     let sw: i64 = 0
     let t: i64 = 0
@@ -7551,13 +7563,17 @@ fn dfvm_slice_base(nd: i64) (r: i64)
 
 fn dfvm_expr(nd: i64) (r: i64)
 {
+    let st: i64 = 0
     mut r = 0
+    mut st = 0
     if g_dfvm_kern == 1 {
+        mut st = dfvm_vpre_begin(nd)
         mut r = dfvm_kexpr(nd)
     }
     if r == 0 {
         mut r = dfvm_expr_s(nd)
     }
+    mut r = dfvm_vpre_end(st)
     mut r = 0
 }
 
@@ -9254,12 +9270,29 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
     let nn: i64 = 0
     let sz: i64 = 0
     let line: i64 = 0
+    let st: i64 = 0
+    let e: i64 = 0
     mut snd = nd
     mut line = ast_line(snd)
     mut c = dfvm_type(ast_field(snd, g_ast_a))
     mut idx = ast_field(snd, g_ast_b)
     mut d = g_dfvm_sl_depth
     mut g_dfvm_sl_depth = d + 1
+    // in a kernel: the checks of the value stored before anything else,
+    // and an index that they checked already (dfvm_vcheck_index)
+    mut st = 0
+    mut e = 0 - 1
+    if g_dfvm_kern == 1 {
+        if store == 1 {
+            mut st = dfvm_vpre_begin(value)
+        } else {
+            if g_kv_pre == 1 { mut e = dfvm_kvl_find(snd) }
+        }
+    }
+    if e >= 0 {
+        mut pn = __mem_load(g_kvl + e * 24 + 8)
+        mut iname = __mem_load(g_kvl + e * 24 + 16)
+    } else {
     mut r = dfvm_sl_base(ast_field(snd, g_ast_a), d)
     mut pn = g_sl_p
     mut nn = g_sl_n
@@ -9282,6 +9315,7 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
     if g_dfvm_kern + __byte_load(g_kv_safe, snd) < 2 {
         mut r = dfvm_bounds_check(38, line, iname, nn)
     }
+    }
     mut sz = slice_elem_size(c)
     mut r = dfvm_push_name(pn)
     mut r = dfvm_push_name(iname)
@@ -9296,6 +9330,7 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
     } else {
         mut r = dfvm_ins_mem(0, slice_elem_mem(c, 0))
     }
+    mut r = dfvm_vpre_end(st)
     mut g_dfvm_sl_depth = d
     mut r = 0
 }
@@ -10090,22 +10125,23 @@ fn dfvm_kfail_blocks() (r: i64)
 
 // The check of a vector access to i .. i + lanes - 1 of a slice of
 // length n (names of variables): 0 <= i < n and i + lanes <= n without
-// the sign, as one condition and one branch to the call of bounds_fail
-// after the body.  (The assembler makes the two comparisons, the and and
-// the branch one cmp, one ccmp and one b.cond.)
+// the sign, each a branch to a call of bounds_fail after the body.
 fn dfvm_kcheck(iname: i64, nn: i64, lanes: i64, line: i64) (r: i64)
 {
     let h: i64 = 0
     if g_no_bounds == 0 {
+        // i < n, then i + lanes <= n: a branch each (a compare and a
+        // branch on every processor), to the same message
         mut r = dfvm_push_name(iname)
         mut r = dfvm_push_name(nn)
         mut r = dfvm_ins(38)
+        mut h = dfvm_br_fwd(82)
+        mut r = dfvm_kfail_add(h, line, iname, nn, lanes)
         mut r = dfvm_push_name(iname)
         mut r = dfvm_ins_i64(lanes)
         mut r = dfvm_ins(16)
         mut r = dfvm_push_name(nn)
         mut r = dfvm_ins(39)
-        mut r = dfvm_ins(48)
         mut h = dfvm_br_fwd(82)
         mut r = dfvm_kfail_add(h, line, iname, nn, lanes)
     }
@@ -10619,6 +10655,9 @@ fn dfvm_vchecks(nd: i64) (r: i64)
         if k == 6 {
             mut r = dfvm_vchecks(ast_field(snd, g_ast_a))
         }
+        if k == 8 {
+            mut r = dfvm_vcheck_index(snd)
+        }
     }
     mut r = 0
 }
@@ -10660,6 +10699,8 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
     }
     if ok == 1 {
         mut k = g_kvl_n
+        __mem_store(g_kvl + k * 24, 0)
+        mut g_kvl_n = k + 1
         mut r = dfvm_sl_base(sn, 16 + k)
         mut pn = g_sl_p
         mut nn = g_sl_n
@@ -10683,7 +10724,53 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
         __mem_store(g_kvl + k * 24, nd)
         __mem_store(g_kvl + k * 24 + 8, pn)
         __mem_store(g_kvl + k * 24 + 16, iname)
-        mut g_kvl_n = k + 1
+    }
+    mut r = 0
+}
+
+// The same for s[i] (node nd, kind 8) on a slice in a kernel: the check
+// before the expression, so that it branches while the stacks are empty.
+// An index that needs no check (dfvm_kbce) stays where it is.
+fn dfvm_vcheck_index(nd: i64) (r: i64)
+{
+    let sn: i64 = 0
+    let idx: i64 = 0
+    let k: i64 = 0
+    let pn: i64 = 0
+    let nn: i64 = 0
+    let iname: i64 = 0
+    mut sn = ast_field(nd, g_ast_a)
+    mut idx = ast_field(nd, g_ast_b)
+    mut r = 0
+    if __byte_load(g_kv_safe, nd) == 0 {
+        if code_is_slice(dfvm_type(sn)) == 1 {
+            if g_kvl_n < 340 {
+                mut k = g_kvl_n
+                __mem_store(g_kvl + k * 24, 0)
+                mut g_kvl_n = k + 1
+                mut r = dfvm_sl_base(sn, 16 + k)
+                mut pn = g_sl_p
+                mut nn = g_sl_n
+                mut iname = 0
+                if ast_field(idx, g_ast_kind) == 3 {
+                    if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
+                        mut iname = ast_field(idx, g_ast_val)
+                        if var_lookup(iname) < 0 {
+                            if glob_lookup(iname) < 0 { mut iname = 0 }
+                        }
+                    }
+                }
+                if iname == 0 {
+                    mut iname = dfvm_sl_temp("__kv_i", k)
+                    mut r = dfvm_expr_to(idx, 0)
+                    mut r = dfvm_assign(iname)
+                }
+                mut r = dfvm_bounds_check(38, ast_line(nd), iname, nn)
+                __mem_store(g_kvl + k * 24, nd)
+                __mem_store(g_kvl + k * 24 + 8, pn)
+                __mem_store(g_kvl + k * 24 + 16, iname)
+            }
+        }
     }
     mut r = 0
 }
