@@ -25,7 +25,8 @@
 // engine prints them; the speeds go to the standard error.
 //
 //   --tokens N    print N tokens (the first comes from the prompt)
-//   --workers W   use W threads (default: one per processor)
+//   --workers W   use W threads (default: one per processor, less two
+//                 when there are 8 or more)
 //   --block-kib K a worker takes K KiB of weights at a time (default:
 //                 1/8 of its share of a matrix, 128 to 1024 KiB)
 //   --max-pos P   room for P positions in the cache of keys and values
@@ -686,72 +687,70 @@ fn setup_model() (r: i64) {
 
 // === Work for all cores: matrices times a vector ===
 //
-// A job is up to 4 tasks.  g_job: +0 the counter of blocks taken, +8 the
-// number of blocks, +16 the number of tasks, +24 the bytes of weights;
-// task t at +64 + 96 t: +0 kind, +8 dst, +16 w, +24 x, +32 rows,
-// +40 columns, +48 rows per block, +56 its first block, +64 its blocks,
-// +72 the up matrix, +80 its results, +88 the output.
+// A job is up to 4 tasks of rows; the workers take pieces of rows from
+// a counter until none is left.  g_job: +0 the counter, +8 the rows of
+// all tasks, +16 the number of tasks, +24 the bytes of weights, +32 the
+// rows done; task t at +64 + 96 t: +0 kind, +8 dst, +16 w, +24 x,
+// +32 rows, +40 columns, +48 the bytes of weights of a row, +56 its first
+// row in the job, +72 the up matrix, +80 its results, +88 the output.
 //
 // Kind 0: dst = w x.  Kind 1, the first half of an MLP: dst = w x (the
-// gate), up results = up x, output = gelu(dst) * up results, block by
-// block on the worker that computed it.
+// gate), up results = up x, output = gelu(dst) * up results, piece by
+// piece on the worker that computed it.
+//
+// The counter is the generation of the job times 2^24 plus the next row
+// to take (job_take).  Every job has a generation of its own, and while a
+// job is being made its counter says that no row is left.  So a worker
+// that comes late, still with the generation of an earlier job, takes
+// nothing from the next one, and no worker takes a row of a job that is
+// not complete.  The thread that runs the job waits until all its rows
+// are done, not until every worker has looked at it: a worker that the
+// system has stopped for a while holds nothing up unless it holds rows.
+//
+// A piece is 1/(2 W) of the rows left (W workers), at least 64 KiB of
+// weights and at most 1 MiB (--block-kib: always that much).  The pieces
+// are large while much is left and small at the end, so a slow core that
+// takes one of the last pieces is done about when the fast ones are.
 
 let g_job: i64 = 0
+let g_gen: i64 = 0        // the generation of the last job
 let g_workers: i64 = 0
 let g_block_bytes: i64 = 0
 
 fn job_clear() (r: i64) {
+    mut g_gen = g_gen + 1
+    __atomic_store(g_job, g_gen * 16777216 + 16777215)
     __mem_store(g_job + 8, 0)
     __mem_store(g_job + 16, 0)
     __mem_store(g_job + 24, 0)
+    __atomic_store(g_job + 32, 0)
     mut r = 0
 }
 
 fn job_add(kind: i64, dst: i64, w: i64, x: i64, rows: i64, cols: i64, upw: i64, upd: i64, out: i64) (r: i64) {
     let n: i64 = __mem_load(g_job + 16)
     let t: i64 = g_job + 64 + n * 96
-    // A block holds 1/8 of a worker's share of the weights, at least
-    // 128 KiB and at most 1 MiB (--block-kib: always that much).  Larger
-    // blocks stream faster; enough of them keep fast and slow cores busy
-    // to the end.
     let row_bytes: i64 = cols * 2
     if kind == 1 {
         mut row_bytes = cols * 4
     }
-    let target: i64 = rows * row_bytes / (8 * g_workers)
-    if target < 131072 {
-        mut target = 131072
-    }
-    if target > 1048576 {
-        mut target = 1048576
-    }
-    if g_block_bytes > 0 {
-        mut target = g_block_bytes
-    }
-    let per: i64 = target / row_bytes
-    if per < 1 {
-        mut per = 1
-    }
-    let nb: i64 = (rows + per - 1) / per
     __mem_store(t, kind)
     __mem_store(t + 8, dst)
     __mem_store(t + 16, w)
     __mem_store(t + 24, x)
     __mem_store(t + 32, rows)
     __mem_store(t + 40, cols)
-    __mem_store(t + 48, per)
+    __mem_store(t + 48, row_bytes)
     __mem_store(t + 56, __mem_load(g_job + 8))
-    __mem_store(t + 64, nb)
     __mem_store(t + 72, upw)
     __mem_store(t + 80, upd)
     __mem_store(t + 88, out)
-    __mem_store(g_job + 8, __mem_load(g_job + 8) + nb)
+    __mem_store(g_job + 8, __mem_load(g_job + 8) + rows)
     __mem_store(g_job + 16, n + 1)
-    let bytes: i64 = rows * cols * 2
-    if kind == 1 {
-        mut bytes = bytes * 2
+    __mem_store(g_job + 24, __mem_load(g_job + 24) + rows * row_bytes)
+    if __mem_load(g_job + 8) >= 16777215 {
+        mut r = fail("a job has too many rows")
     }
-    __mem_store(g_job + 24, __mem_load(g_job + 24) + bytes)
     mut r = 0
 }
 
@@ -761,54 +760,182 @@ fn mv(dst: [f32], w: i64, x: [f32]) (r: i64) {
 }
 
 // The first half of an MLP: gate = wg x, up = wu x, out = gelu(gate) *
-// up, block by block on the worker that computed it.
+// up, piece by piece on the worker that computed it.
 fn mv_gelu(gate: [f32], wg: i64, up: [f32], wu: i64, out: [f32], x: [f32]) (r: i64) {
     mut r = same_len(gate.len, up.len, "mv_gelu")
     mut r = same_len(gate.len, out.len, "mv_gelu")
     mut r = job_add(1, gate.ptr, wg, x.ptr, gate.len, x.len, wu, up.ptr, out.ptr)
 }
 
-// One worker: blocks from the counter until none is left.
-fn job_part(s: i64, e: i64, job: i64) (r: i64) {
-    let total: i64 = __mem_load(job + 8)
-    let b: i64 = __atomic_add(job, 1)
-    while b < total {
-        let t: i64 = job + 64
-        while b >= __mem_load(t + 56) + __mem_load(t + 64) {
-            mut t = t + 96
+// The task of row v of the job.  It looks at 4 tasks at most: job_piece
+// may ask while the job is being made anew (see job_take).
+fn job_task(job: i64, v: i64) (r: i64) {
+    mut r = job + 64
+    let i: i64 = 1
+    while i < 4 && v >= __mem_load(r + 56) + __mem_load(r + 32) {
+        mut r = r + 96
+        mut i = i + 1
+    }
+}
+
+// The number of rows of the next piece when the job's next row is v.
+// While the job is being made anew the numbers it reads may be any, and
+// so may the result; job_take then does not use it.
+fn job_piece(job: i64, v: i64) (r: i64) {
+    let t: i64 = job_task(job, v)
+    let rb: i64 = __mem_load(t + 48)
+    if rb < 1 {
+        mut rb = 1
+    }
+    let lo: i64 = 65536 / rb
+    let hi: i64 = 1048576 / rb
+    if g_block_bytes > 0 {
+        mut lo = g_block_bytes / rb
+        mut hi = lo
+    }
+    mut r = (__mem_load(job + 8) - v) / (2 * g_workers)
+    if r > hi {
+        mut r = hi
+    }
+    if r < lo {
+        mut r = lo
+    }
+    if r < 1 {
+        mut r = 1
+    }
+    // a piece ends with its task
+    let left: i64 = __mem_load(t + 56) + __mem_load(t + 32) - v
+    if r > left {
+        mut r = left
+    }
+}
+
+// Take the next piece of job generation gen: the result is its first
+// row times 2^24 plus its number of rows, or -1 when nothing is left.
+fn job_take(job: i64, gen: i64) (r: i64) {
+    mut r = 0 - 2
+    while r == 0 - 2 {
+        let c: i64 = __atomic_load(job)
+        if c / 16777216 != gen {
+            mut r = 0 - 1
+        } else {
+            let v: i64 = c % 16777216
+            if v >= __mem_load(job + 8) {
+                mut r = 0 - 1
+            } else {
+                // c holds rows of this generation, so the job is complete
+                // unless the thread that runs it has moved on to the next
+                // one meanwhile; then the counter has changed and the
+                // exchange fails
+                let n: i64 = job_piece(job, v)
+                if __atomic_cas(job, c, c + n) == c {
+                    mut r = v * 16777216 + n
+                }
+            }
         }
-        let per: i64 = __mem_load(t + 48)
-        let rows: i64 = __mem_load(t + 32)
-        let cols: i64 = __mem_load(t + 40)
-        let r0: i64 = (b - __mem_load(t + 56)) * per
-        let n: i64 = per
-        if r0 + n > rows {
-            mut n = rows - r0
+    }
+}
+
+// Rows v .. v + n of the job (all of one task).
+fn job_rows(job: i64, v: i64, n: i64) (r: i64) {
+    let t: i64 = job_task(job, v)
+    let cols: i64 = __mem_load(t + 40)
+    let r0: i64 = v - __mem_load(t + 56)
+    let x: i64 = __mem_load(t + 24)
+    let dst: i64 = __mem_load(t + 8) + r0 * 4
+    mut r = __vec_matvec_bf16_f32(dst, __mem_load(t + 16) + r0 * cols * 2, x, n, cols)
+    if __mem_load(t) == 1 {
+        let ud: i64 = __mem_load(t + 80) + r0 * 4
+        mut r = __vec_matvec_bf16_f32(ud, __mem_load(t + 72) + r0 * cols * 2, x, n, cols)
+        mut r = __vec_gelu_tanh_f32(dst, dst, n)
+        mut r = __vec_mul_f32(__mem_load(t + 88) + r0 * 4, dst, ud, n)
+    }
+}
+
+// One worker on job generation gen: pieces until none is left.
+fn job_part(job: i64, gen: i64) (r: i64) {
+    let p: i64 = job_take(job, gen)
+    while p >= 0 {
+        let n: i64 = p % 16777216
+        mut r = job_rows(job, p / 16777216, n)
+        mut r = __atomic_add(job + 32, n)
+        mut p = job_take(job, gen)
+    }
+    mut r = 0
+}
+
+// === The team of workers ===
+//
+// g_workers - 1 threads that wait for jobs: g_team +0 the generation of
+// the last job given to the team, +8 the number of workers asleep.  A
+// worker looks at the generation g_team_spin times (about a millisecond)
+// before it sleeps on it; the thread that gives a job wakes the sleepers,
+// if there are any.  So between the matrices of a forward pass the
+// workers are awake, and between the messages of a chat they sleep.
+// (__par_for starts and ends every part on a thread from its list of
+// idle threads, which cost about 70 to 100 microseconds per matrix here,
+// a fourth of the time of a token.)
+
+let g_team: i64 = 0
+let g_team_n: i64 = 0
+let g_team_spin: i64 = 200000
+
+fn team_worker(k: i64) (r: i64) {
+    let seen: i64 = 0
+    let n: i64 = 0
+    let g: i64 = 0
+    while k > 0 {
+        mut n = 0
+        mut g = __atomic_load(g_team)
+        while g == seen {
+            mut n = n + 1
+            if n > g_team_spin {
+                // count this worker as asleep, then sleep while the
+                // generation is still the one seen (job_run looks at the
+                // count after it has stored the generation)
+                mut r = __atomic_add(g_team + 8, 1)
+                mut r = __thread_wait(g_team, seen)
+                mut r = __atomic_add(g_team + 8, 0 - 1)
+                mut n = 0
+            }
+            mut g = __atomic_load(g_team)
         }
-        let x: i64 = __mem_load(t + 24)
-        let dst: i64 = __mem_load(t + 8) + r0 * 4
-        let res: i64 = __vec_matvec_bf16_f32(dst, __mem_load(t + 16) + r0 * cols * 2, x, n, cols)
-        if __mem_load(t) == 1 {
-            let ud: i64 = __mem_load(t + 80) + r0 * 4
-            mut res = __vec_matvec_bf16_f32(ud, __mem_load(t + 72) + r0 * cols * 2, x, n, cols)
-            mut res = __vec_gelu_tanh_f32(dst, dst, n)
-            mut res = __vec_mul_f32(__mem_load(t + 88) + r0 * 4, dst, ud, n)
+        mut seen = g
+        mut r = job_part(g_job, g)
+    }
+}
+
+fn team_start() (r: i64) {
+    mut g_team = __malloc(64)
+    mut g_team_n = 0
+    let k: i64 = 1
+    while k < g_workers {
+        if __thread_spawn(team_worker, k) == 1 {
+            mut g_team_n = g_team_n + 1
         }
-        mut b = __atomic_add(job, 1)
+        mut k = k + 1
     }
     mut r = 0
 }
 
 // Run the job: on this thread alone when it is small.
 fn job_run() (r: i64) {
-    __atomic_store(g_job, 0)
-    if g_workers <= 1 {
-        mut r = job_part(0, 1, g_job)
+    let total: i64 = __mem_load(g_job + 8)
+    __atomic_store(g_job, g_gen * 16777216)
+    if g_team_n == 0 {
+        mut r = job_part(g_job, g_gen)
     } else {
         if __mem_load(g_job + 24) < 262144 {
-            mut r = job_part(0, 1, g_job)
+            mut r = job_part(g_job, g_gen)
         } else {
-            mut r = __par_for(g_workers, job_part, g_job)
+            __atomic_store(g_team, g_gen)
+            if __atomic_load(g_team + 8) > 0 {
+                mut r = __thread_wake(g_team, 1024)
+            }
+            mut r = job_part(g_job, g_gen)
+            while __atomic_load(g_job + 32) < total {
+                mut r = r + 1
+            }
         }
     }
     mut r = 0
@@ -2746,6 +2873,13 @@ fn main(argc: i64, argv: i64) (r: i64) {
         mut r = __par_set_workers(workers)
     }
     mut g_workers = __par_workers()
+    if workers == 0 {
+        // two processors stay for the rest of the system: a worker that
+        // the system stops while it holds rows holds up the whole matrix
+        if g_workers >= 8 {
+            mut g_workers = g_workers - 2
+        }
+    }
 
     // map the file and read its header
     let fd: i64 = __os_open(model, 0)
@@ -2782,6 +2916,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
     mut g_fh_g = g_max_hd / 2
     mut g_half_g = (g_max_hd / 4) / 2
     mut r = alloc_buffers()
+    mut r = team_start()
     let t1: i64 = __clock_ns()
 
     mut r = put_str(2, "gemma4_fast: ")

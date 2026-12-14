@@ -79,12 +79,22 @@ program is built around that:
   so no alang loop runs over the elements of a vector.
 - **All cores, fast and slow.** Every matrix (q, k and v together; gate
   and up together, with GELU and the product done by the worker that
-  computed the block) is cut into blocks of rows. `__par_for` starts one
-  part per worker, and each part takes the next block from a counter
-  (`__atomic_add`) until none is left, so the efficiency cores of a Mac
-  take fewer blocks instead of holding up the rest. The workers spin a
-  little between matrices instead of sleeping (`par_for` in
-  `dfvm/ASSEMBLY.md`).
+  computed the rows) is one job of rows. A team of threads, started
+  once, waits for jobs; every worker takes the next piece of rows from a
+  counter until none is left. A piece is 1/(2W) of the rows left (W
+  workers), 64 KiB to 1 MiB of weights, so the pieces are large while
+  much is left and small at the end, and the efficiency cores of a Mac
+  take fewer rows instead of holding up the rest. Between the matrices of
+  a forward pass the workers spin on the counter of jobs; after about a
+  millisecond without work they sleep (between the messages of a chat).
+  A token of E4B is 254 such jobs. `__par_for`, which starts every part
+  on a thread from the runtime's list of idle threads, cost 70 to 100
+  microseconds per job on the M5 Max, about a third of the time of a
+  token; the team costs a few. By default two processors stay free for
+  the rest of the system (when there are 8 or more): a worker that the
+  system stops while it holds rows holds up the whole matrix, and on a
+  busy Mac that made 18 workers slower than 16 (E4B 44 against 37 ms per
+  token).
 
 A row is always summed in the same order, whichever worker takes it, so
 the output does not depend on the number of workers.
