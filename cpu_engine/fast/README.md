@@ -171,6 +171,29 @@ take another turn after some tokens: "The capital of France is" gives
 the same first 30 tokens with E4B in 8 bits and in bf16, the same 64
 with E2B.
 
+## On Linux x86-64
+
+On a Google Cloud VM with 2 processors of an AMD EPYC 7B13 (Zen 3, AVX2;
+a loop of loads reads about 24 GB/s from memory), every `--trace` line
+is the same bytes as on the M5 Max: E2B and E4B, 8-bit, `--bf16` and
+`--alang-kernels`, a prompt of 92 tokens and 32 tokens after it, with
+the AVX2 code and with `--simd=sse2`. Two workers, 64 tokens of
+generation:
+
+| | generation, 8-bit | `--bf16` | `--alang-kernels` | prompt of 92 tokens, 8-bit | prompt, `--bf16` |
+|---|---|---|---|---|---|
+| E4B | 193 ms | 292 ms | 224 ms | 12.2 s | 15.0 s |
+| E2B | 95 to 100 ms | 160 to 175 ms | 111 ms | 6.1 s | 7.2 s |
+
+A token of generation reads the weights about as fast as the memory
+delivers them (E2B: 2.6 GB in 95 ms). The prompt is bound by the
+arithmetic instead: one core does about 15 G multiply-adds a second
+with `kmatmul_q8` and 13 with `kmatmul_bf16`, against 27 with
+`__vec_matvec_q8` on rows in the cache. Before `i8x32.dot4` was made of
+shifts and `pmaddwd` alone (no instruction that crosses the halves of a
+YMM register), `kmatmul_q8` did 8 G a second, and the prompt took 22.1 s
+(E4B) and 10.8 s (E2B).
+
 ## Slices and f32
 
 The buffers of the forward pass are slices `[f32]` (`SYNTAX.md`,

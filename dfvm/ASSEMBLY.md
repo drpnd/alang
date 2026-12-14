@@ -965,7 +965,10 @@ functions" in `selfhost/dfvm_as.al` has the details):
 On x86-64 a kernel function has an SSE2 and an AVX2 body, chosen by
 `--simd` as for the vector kernels above. On aarch64 `i8x32.dot4` is
 `sdot` for macOS, whose processors all have it, and `smull`, `saddlp`
-and `addp` for Linux and FreeBSD.
+and `addp` for Linux and FreeBSD. On x86-64 it is two `pmaddwd`, of the
+odd bytes of each word (a shift right by 8) and of the even ones (a
+shift left and right by 8), added: no instruction crosses the halves of
+128 bits.
 
 ## Errors
 
