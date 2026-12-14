@@ -143,6 +143,19 @@ bytes as with raw addresses, and the speed is not lower (the same on
 Linux x86-64; 10 to 13 percent faster on an M5 Max, a gain whose cause
 was not looked for).
 
+The header of the safetensors file and the tokenizer are read through
+slices as well: the header and `tokenizer.json` are `[u8]` views of the
+mapped file, and the JSON is read with places in them (a part `s[..e]`
+where an object ends at `e`) in place of addresses; the table of tensors,
+the tables of the tokenizer (texts, ids, the hash of texts, the merges),
+the symbols and heap of the encoder, the input lines, the tokens of a
+turn and the prompt are slices too. A file that ends in the middle of a
+string or object stops the program with the line, where the code with
+addresses read on past its end. The tokens and texts are the same bytes as before
+(the tests below, and the encoder and decoder against the old program on
+the E2B and E4B tokenizers); reading the E4B tokenizer takes 0.94 s in
+place of 0.75 s on an M5 Max (0.1 s of it the checks of the indexes).
+
 ## Checks
 
 - `test_mock.sh`: `mock_model.py` writes small files with the tensors of
