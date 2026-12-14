@@ -360,15 +360,16 @@ return). A builtin may also be given by its number.
 | 102 | `vec_dot_bf16_f32` | 107 | `vec_add_f32` | 112 | `vec_sqrt_f32` |
 | 103 | `vec_sum_f32` | 108 | `vec_sub_f32` | 113 | `vec_bf16_to_f32` |
 | 104 | `vec_sumsq_f32` | 109 | `vec_mul_f32` | 114 | `vec_fill_f32` |
-| 115 | `vec_matvec_bf16_f32` | 117 | `vec_tanh_f32` | | |
-| 116 | `vec_exp_f32` | 118 | `vec_gelu_tanh_f32` | | |
+| 115 | `vec_matvec_bf16_f32` | 117 | `vec_tanh_f32` | 119 | `vec_f32_to_q8` |
+| 116 | `vec_exp_f32` | 118 | `vec_gelu_tanh_f32` | 120 | `vec_bf16_to_q8` |
+| 121 | `vec_matvec_q8` | | | | |
 | 140 | `sched_set_workers` | 141 | `f32_round` | 142 | `bounds_fail` |
 
 The numbers 76 to 79 are kept for more system calls by name. The
 builtins from 80 to 99 and 140 are threads, atomic memory, the parallel
 loop, the close of channels and the workers of a scheduler (see
 "Threads and atomic memory"). The builtins from 100 to 139 are the
-vector kernels (see "Vector kernels"); 119 to 139 are kept for more of
+vector kernels (see "Vector kernels"); 122 to 139 are kept for more of
 them.
 
 `f32_round` takes a double and gives the nearest float of 4 bytes, as a
@@ -709,6 +710,9 @@ upper half of an f32.
 | 116 | `vec_exp_f32` | dst, a, n | 0; dst[i] = e to the power a[i] |
 | 117 | `vec_tanh_f32` | dst, a, n | 0; dst[i] = tanh(a[i]) |
 | 118 | `vec_gelu_tanh_f32` | dst, a, n | 0; dst[i] = GELU of a[i] in its tanh form: 0.5 x (1 + tanh(sqrt(2 / pi) (x + 0.044715 x^3))) |
+| 119 | `vec_f32_to_q8` | dst, a, n | 0; dst = the q8 vector of the n floats a[i] |
+| 120 | `vec_bf16_to_q8` | dst, src, n | 0; dst = the q8 vector of the n bf16 values src[i] |
+| 121 | `vec_matvec_q8` | dst, w, x, rows, cols | 0; dst[r] = the q8 dot product of row r of w and x (see "8-bit vectors") for r < rows |
 
 An address needs no alignment. With `n` of 0 or less a kernel reads and
 writes nothing: a sum is 0, the maximum is minus infinity and its place
@@ -740,6 +744,46 @@ greater" in place of the addition, from minus infinity.
 bf16 weights whose rows lie one after the other, as in a file of
 weights: one call does a whole matrix times a vector, or the rows of a
 block of it.
+
+#### 8-bit vectors
+
+Kernels 119 to 121 keep a vector in 8 bits per element, as a model's
+weights can be: half the memory of bf16, and a matrix times a vector
+reads half the bytes. A q8 vector of `n` values is `nb = (n + 31) / 32`
+scales (f32, 4 bytes each) followed by `n` signed bytes; value `i` is
+byte `i` times the scale of its block `i / 32`. It takes `4 nb + n`
+bytes. The rows of a q8 matrix lie one after the other, `4 nb + cols`
+bytes each.
+
+`vec_f32_to_q8` and `vec_bf16_to_q8` make one block of 32 values at a
+time (the last block may be shorter):
+
+1. `a` is the largest |v| in the block, and the scale `d` is `a / 127`
+   (an f32 division).
+2. When `d` is 0 every byte is 0. Otherwise byte `i` is `v / d` (an f32
+   division) rounded to the nearest whole number (to even on a tie),
+   and then held to -127 .. 127.
+
+A block that holds a NaN or an infinity gets a scale and bytes that
+depend on the processor.
+
+`vec_matvec_q8` gives for every row the dot product of two q8 vectors of
+`cols` values, `w` the row and `x` the vector:
+
+1. For every block `j`, `S` is the sum of the products of the bytes of
+   the block, a whole number (always exact: also -128 is allowed in a
+   byte), `c` is the scale of `w` times the scale of `x` (f32), and the
+   block's term is `S` as an f32 times `c`.
+2. There are 8 partial sums, all 0 at first. The term of block `j` is
+   added to partial sum `j mod 8` for the first `8 * (cols / 256)`
+   blocks, the blocks of the first `256 * (cols / 256)` values.
+3. The partial sums are folded in halves: sum `j` gets sum `j + 4`
+   added, then `j + 2` and `j + 1`.
+4. The terms of the blocks that are left, 8 at most (the last may be
+   shorter than 32), are added to that result one by one.
+
+With `cols` of 0 or less every `dst[r]` is 0. As for the other kernels,
+NEON, SSE2 and AVX2 code give the same bits.
 
 `vec_exp_f32`, `vec_tanh_f32` and `vec_gelu_tanh_f32` compute each
 element by a fixed list of f32 steps with the constants of the Cephes

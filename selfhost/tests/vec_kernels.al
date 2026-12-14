@@ -7,18 +7,33 @@
 // DATA   n floats of 4 bytes (a), n floats of 4 bytes (b), n bf16 values
 //        of 2 bytes (w)
 // CASES  four words of 8 bytes: n, the number of cases, the size of OUT,
-//        0; then five words for every case: the kernel (1 to 18), the
-//        first element, the number of elements (of rows for 18), the bits
-//        of a double for the kernels that take one float (the number of
-//        columns for 18), and 1 when the destination is also the first
-//        source (2: the source is b)
+//        0; then five words for every case: the kernel (1 to 21), the
+//        first element, the number of elements (of rows for 18 and 21),
+//        the bits of a double for the kernels that take one float (the
+//        number of columns for 18 and 21), and 1 when the destination is
+//        also the first source (2: the source is b; for 21, 0: the rows
+//        of w and the vector b made q8 by kernels 20 and 19, 1: the bytes
+//        from w and from a taken as q8 data)
 // OUT    for a kernel with a result its 8 bytes; for the others the
-//        destination with 8 guard words of 4 bytes on each side
+//        destination with 8 guard words of 4 bytes on each side (for 19
+//        and 20 the q8 vector, 4 nb + n bytes, in whole words)
 //
 // The exit status is 0 when everything ran, and 2 to 5 otherwise.
 
 // Eight bytes of memory for bits_to_float.
 let CELL: i64 = 0
+
+// Memory for the q8 matrix and vector of kernel 21.
+let Q8MEM: i64 = 0
+
+// The bytes of a q8 vector of n values.
+fn q8_size(n: i64) (r: i64)
+{
+    mut r = 0
+    if n > 0 {
+        mut r = (n + 31) / 32 * 4 + n
+    }
+}
 
 // The bits x taken as a float (a call converts a whole number given for
 // a float parameter, so the bits go through memory).
@@ -96,10 +111,40 @@ fn copy_bytes(dst: i64, src: i64, n: i64) (r: i64)
     mut r = 0
 }
 
+// Kernel 21: rows times cols of the q8 matrix and the q8 vector of same
+// (see CASES above).
+fn run_q8(dst: i64, a: i64, b: i64, w: i64, rows: i64, cols: i64, same: i64) (r: i64)
+{
+    let m: i64 = 0
+    let x: i64 = 0
+    let size: i64 = 0
+    let i: i64 = 0
+    if Q8MEM == 0 {
+        mut Q8MEM = __os_alloc(65536)
+    }
+    // at odd addresses, as the data
+    mut m = w
+    mut x = a
+    if same == 0 {
+        mut size = q8_size(cols)
+        mut x = Q8MEM + 1
+        mut m = Q8MEM + 1 + size
+        if cols > 0 {
+            mut r = __vec_f32_to_q8(x, b, cols)
+            mut i = 0
+            while i < rows {
+                mut r = __vec_bf16_to_q8(m + i * size, w + i * cols * 2, cols)
+                mut i = i + 1
+            }
+        }
+    }
+    mut r = __vec_matvec_q8(dst, m, x, rows, cols)
+}
+
 // One case of a kernel that writes to a destination.  The destination is
-// at buf + 32, behind 8 guard words; nn elements and 8 more guard words
+// at buf + 32, behind 8 guard words; ow words and 8 more guard words
 // follow.  Returns what the kernel returned.
-fn run_dst(kind: i64, buf: i64, a: i64, b: i64, w: i64, n: i64, sbits: i64, same: i64) (r: i64)
+fn run_dst(kind: i64, buf: i64, a: i64, b: i64, w: i64, n: i64, sbits: i64, same: i64, ow: i64) (r: i64)
 {
     let nn: i64 = 0
     let i: i64 = 0
@@ -112,7 +157,7 @@ fn run_dst(kind: i64, buf: i64, a: i64, b: i64, w: i64, n: i64, sbits: i64, same
     }
     // guard words 0x7FC0DEAD, two at a time, over the whole buffer
     mut i = 0
-    while i < (nn + 18) * 4 {
+    while i < (ow + 18) * 4 {
         __mem_store(buf + i, 0x7FC0DEAD7FC0DEAD)
         mut i = i + 8
     }
@@ -142,6 +187,9 @@ fn run_dst(kind: i64, buf: i64, a: i64, b: i64, w: i64, n: i64, sbits: i64, same
     if kind == 16 { mut r = __vec_tanh_f32(dst, src, n) }
     if kind == 17 { mut r = __vec_gelu_tanh_f32(dst, src, n) }
     if kind == 18 { mut r = __vec_matvec_bf16_f32(dst, w, b, n, sbits) }
+    if kind == 19 { mut r = __vec_f32_to_q8(dst, a, n) }
+    if kind == 20 { mut r = __vec_bf16_to_q8(dst, w, n) }
+    if kind == 21 { mut r = run_q8(dst, a, b, w, n, sbits, same) }
 }
 
 fn main(argc: i64, argv: i64) (r: i64)
@@ -164,6 +212,7 @@ fn main(argc: i64, argv: i64) (r: i64)
     let off: i64 = 0
     let n: i64 = 0
     let nn: i64 = 0
+    let ow: i64 = 0
     let d: f64 = 0.0
     let k: i64 = 0
     let bad: i64 = 0
@@ -222,12 +271,19 @@ fn main(argc: i64, argv: i64) (r: i64)
                 }
                 mut pos = pos + 8
             } else {
-                mut k = run_dst(kind, buf, av + off * 4, bv + off * 4, wv + off * 2, n, __mem_load(rec + 24), __mem_load(rec + 32))
+                mut ow = nn
+                if kind == 19 {
+                    mut ow = (q8_size(n) + 3) / 4
+                }
+                if kind == 20 {
+                    mut ow = (q8_size(n) + 3) / 4
+                }
+                mut k = run_dst(kind, buf, av + off * 4, bv + off * 4, wv + off * 2, n, __mem_load(rec + 24), __mem_load(rec + 32), ow)
                 if k != 0 {
                     mut bad = 4
                 }
-                mut k = copy_bytes(out + pos, buf, (nn + 16) * 4)
-                mut pos = pos + (nn + 16) * 4
+                mut k = copy_bytes(out + pos, buf, (ow + 16) * 4)
+                mut pos = pos + (ow + 16) * 4
             }
         }
         mut c = c + 1

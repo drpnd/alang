@@ -39,7 +39,7 @@ SETS = 5
 KINDS = {"dot": 1, "sumsq": 2, "dotbf": 3, "sum": 4, "max": 5, "argmax": 6,
          "add": 7, "sub": 8, "mul": 9, "scale": 10, "axpy": 11, "sqrt": 12,
          "bf2f": 13, "fill": 14, "exp": 15, "tanh": 16, "gelu": 17,
-         "matvec": 18}
+         "matvec": 18, "f2q8": 19, "bf2q8": 20, "mvq8": 21}
 SCALARS = [0.1, -3.5, 1e-3, 1.0, 0.0, 1e39, 3.0000000001]
 # every length up to 70 covers each count of elements left over after the
 # blocks of 32, 8 and 4; the others sit around the block sizes
@@ -49,6 +49,12 @@ OFFSETS = [0, 1, 5]
 # matrix times vector: (rows, columns); the matrix is the w data
 MATRICES = [(1, 0), (0, 5), (-1, 3), (3, 1), (5, 31), (4, 32), (3, 33),
             (7, 64), (2, 95), (6, 100), (2, 257), (1, 1000), (4, 1000)]
+# 8-bit matrix times vector: every count of whole blocks left over after
+# the groups of 256 values, with and without a part of a block
+Q8_MATRICES = [(1, 0), (0, 5), (-1, 3), (2, -5), (3, 1), (5, 31), (4, 32),
+               (3, 33), (2, 64), (2, 95), (2, 255), (2, 256), (2, 257),
+               (3, 300), (1, 511), (1, 512), (1, 513), (1, 800), (2, 1000),
+               (4, 1000), (1, 2560)]
 
 
 def make_data(number):
@@ -66,6 +72,12 @@ def make_data(number):
             a[i] = 0.0
         for i in range(6, N, 13):
             a[i] = -0.0
+        # whole blocks of zeros, and of numbers so small that their
+        # scale is zero
+        for i in range(100, 170):
+            a[i] = 0.0 if i % 3 else -0.0
+        for i in range(300, 372):
+            a[i] = ref.bits_f32(1 + i % 2)
     if number == 2:
         # NaN, infinities, negative zero and a denormal number
         for values in (a, b):
@@ -126,13 +138,44 @@ def all_cases():
         for rows, cols in MATRICES:
             # the number of columns goes where the float of the others is
             out.append(("matvec", off, rows, cols, 0))
+        for n in LENGTHS:
+            if n > 300 and off == 5:
+                continue
+            out.append(("f2q8", off, n, 0.0, 0))
+            out.append(("bf2q8", off, n, 0.0, 0))
+        # same 0: the rows of w and the vector b, made q8 by the kernels
+        # above; same 1: the bytes of w and of a taken as q8 data
+        for rows, cols in Q8_MATRICES:
+            out.append(("mvq8", off, rows, cols, 0))
+            out.append(("mvq8", off, rows, cols, 1))
     return out
+
+
+def q8_size(n):
+    """The bytes of a q8 vector of n values."""
+    n = max(n, 0)
+    return 4 * ((n + 31) // 32) + n
+
+
+def out_words(name, n):
+    """The words of 4 bytes a kernel that writes to a destination writes."""
+    if name in ("f2q8", "bf2q8"):
+        return (q8_size(n) + 3) // 4
+    return max(n, 0)
+
+
+def q8_from_bytes(data, pos, cols):
+    """The q8 vector of cols values in the bytes data at pos."""
+    nb = (max(cols, 0) + 31) // 32
+    scales = list(struct.unpack_from(f"<{nb}f", data, pos))
+    values = [v - 256 if v >= 128 else v for v in data[pos + 4 * nb:pos + 4 * nb + max(cols, 0)]]
+    return scales, values
 
 
 def out_size(cases):
     total = 0
     for name, _off, n, _s, _same in cases:
-        total += 8 if KINDS[name] <= 6 else 4 * (max(n, 0) + 2 * GUARD)
+        total += 8 if KINDS[name] <= 6 else 4 * (out_words(name, n) + 2 * GUARD)
     return total
 
 
@@ -142,7 +185,7 @@ def write_files(work):
         f.write(struct.pack("<4q", N, len(cases), out_size(cases), 0))
         for name, off, n, s, same in cases:
             bits = struct.unpack("<q", struct.pack("<d", s))[0]
-            if name == "matvec":
+            if name in ("matvec", "mvq8"):
                 bits = s
             f.write(struct.pack("<5q", KINDS[name], off, n, bits, same))
     for number in range(SETS):
@@ -192,6 +235,26 @@ def expected(case, a, b, w):
         return ref.vec_gelu_tanh_f32(src)
     if name == "matvec":
         return ref.vec_matvec_bf16_f32(w[off:], b[off:], n, s)
+    if name == "f2q8":
+        return ref.vec_f32_to_q8(A)
+    if name == "bf2q8":
+        return ref.vec_bf16_to_q8(W)
+    if name == "mvq8":
+        cols = s
+        if _same == 0:
+            if cols <= 0:
+                rows_q8 = [([], [])] * nn
+            else:
+                rows_q8 = [ref.vec_bf16_to_q8(w[off + r * cols:off + (r + 1) * cols])
+                           for r in range(nn)]
+            xq = ref.vec_f32_to_q8(b[off:off + max(cols, 0)])
+        else:
+            wbytes = struct.pack(f"<{len(w)}H", *w)
+            abytes = struct.pack(f"<{len(a)}f", *a)
+            size = q8_size(cols)
+            rows_q8 = [q8_from_bytes(wbytes, 2 * off + r * size, cols) for r in range(nn)]
+            xq = q8_from_bytes(abytes, 4 * off, cols)
+        return ref.vec_matvec_q8(rows_q8, xq, cols)
     raise ValueError(name)
 
 
@@ -236,6 +299,26 @@ def compare(work):
                     ok = got != got
                 else:
                     ok = got_bits == struct.pack("<d", want)
+            elif name in ("f2q8", "bf2q8"):
+                m = out_words(name, n)
+                words = struct.unpack_from(f"<{m + 2 * GUARD}I", out, pos)
+                ok = all(g == GUARDWORD for g in words[:GUARD] + words[GUARD + m:])
+                body = out[pos + 4 * GUARD:pos + 4 * (GUARD + m)]
+                pos += 4 * (m + 2 * GUARD)
+                guard = struct.pack("<I", GUARDWORD) * 2
+                size = q8_size(n)
+                # the bytes after the vector up to the end of its last word
+                ok = ok and body[size:] == (guard[size % 4:4] if size % 4 else b"")
+                got = q8_from_bytes(body, 0, n)
+                want = expected(case, a, b, w)
+                for gv, wv in zip(got[0], want[0]):
+                    # (a block with NaN or an infinity: anything)
+                    if wv is not None:
+                        ok = ok and ref.f32_bits(gv) == ref.f32_bits(wv)
+                for gv, wv in zip(got[1], want[1]):
+                    if wv is not None:
+                        ok = ok and gv == wv
+                ok = ok and len(want[1]) == nn
             else:
                 words = struct.unpack_from(f"<{nn + 2 * GUARD}I", out, pos)
                 pos += 4 * (nn + 2 * GUARD)
@@ -248,6 +331,9 @@ def compare(work):
                 else:
                     want = expected(case, a, b, w)
                     for g, v in zip(got, want):
+                        if v is None:
+                            # a q8 block of NaN or an infinity
+                            continue
                         if v != v:
                             ok = ok and is_nan_bits(g)
                         else:

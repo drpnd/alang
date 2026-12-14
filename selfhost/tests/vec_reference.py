@@ -233,3 +233,78 @@ def vec_tanh_f32(a):
 
 def vec_gelu_tanh_f32(a):
     return [_gelu_tanh(x) for x in a]
+
+
+# 8-bit vectors (q8): nb = (n + 31) // 32 scales (f32), then n signed
+# bytes; value i is byte i times the scale of block i // 32.  A block that
+# holds a NaN or an infinity has no defined scale and bytes (they depend
+# on the processor): there the functions give None.
+
+def _finite(v):
+    return v == v and v not in (INF, -INF)
+
+
+def to_q8(values):
+    """The q8 vector of the f32 values: (scales, bytes), with None for the
+    scale and the bytes of a block that is not defined."""
+    scales, data = [], []
+    for start in range(0, len(values), 32):
+        block = values[start:start + 32]
+        if not all(_finite(v) for v in block):
+            scales.append(None)
+            data.extend([None] * len(block))
+            continue
+        a = max(abs(v) for v in block)
+        d = f32(a / 127.0)
+        scales.append(d)
+        if d == 0.0:
+            data.extend([0] * len(block))
+            continue
+        for v in block:
+            q = round(f32(v / d))   # ties to even
+            data.append(max(-127, min(127, q)))
+    return scales, data
+
+
+def vec_f32_to_q8(a):
+    return to_q8(a)
+
+
+def vec_bf16_to_q8(w):
+    return to_q8([bf16_to_f32(v) for v in w])
+
+
+def q8_dot(wq, xq, cols):
+    """The dot product of two q8 vectors of cols values (dfvm_vk_x64.s,
+    vec_matvec_q8), or None when a block of either is not defined."""
+    if cols <= 0:
+        return 0.0
+    ws, wb = wq
+    xs, xb = xq
+    nb = (cols + 31) // 32
+    terms = []
+    for j in range(nb):
+        lo, hi = 32 * j, min(32 * j + 32, cols)
+        if ws[j] is None or xs[j] is None or None in wb[lo:hi] or None in xb[lo:hi]:
+            return None
+        s = sum(wb[i] * xb[i] for i in range(lo, hi))
+        c = f32(ws[j] * xs[j])
+        terms.append(f32(float(s) * c))
+    groups = cols // 256
+    acc = [0.0] * 8
+    for j in range(8 * groups):
+        acc[j % 8] = f32(acc[j % 8] + terms[j])
+    width = 8
+    while width > 1:
+        half = width // 2
+        acc = [f32(acc[k] + acc[k + half]) for k in range(half)]
+        width = half
+    total = acc[0]
+    for t in terms[8 * groups:]:
+        total = f32(total + t)
+    return total
+
+
+def vec_matvec_q8(rows_q8, xq, cols):
+    """dst[r] for the q8 rows (a list of (scales, bytes)) and x."""
+    return [q8_dot(wq, xq, cols) for wq in rows_q8]

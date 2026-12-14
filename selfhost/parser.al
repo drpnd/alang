@@ -5173,6 +5173,9 @@ fn dfvm_builtin_name_vec(bid: i64) (r: i64)
     if bid == 116 { mut r = "vec_exp_f32" }
     if bid == 117 { mut r = "vec_tanh_f32" }
     if bid == 118 { mut r = "vec_gelu_tanh_f32" }
+    if bid == 119 { mut r = "vec_f32_to_q8" }
+    if bid == 120 { mut r = "vec_bf16_to_q8" }
+    if bid == 121 { mut r = "vec_matvec_q8" }
     if bid == 141 { mut r = "f32_round" }
     if bid == 142 { mut r = "bounds_fail" }
 }
@@ -5204,6 +5207,9 @@ fn dfvm_builtin_bid_vec(sname: i64) (r: i64)
         if my_str_eq(sname, "__vec_exp_f32") == 1 { mut r = 116 }
         if my_str_eq(sname, "__vec_tanh_f32") == 1 { mut r = 117 }
         if my_str_eq(sname, "__vec_gelu_tanh_f32") == 1 { mut r = 118 }
+        if my_str_eq(sname, "__vec_f32_to_q8") == 1 { mut r = 119 }
+        if my_str_eq(sname, "__vec_bf16_to_q8") == 1 { mut r = 120 }
+        if my_str_eq(sname, "__vec_matvec_q8") == 1 { mut r = 121 }
     }
 }
 
@@ -5219,6 +5225,7 @@ fn dfvm_builtin_arity_vec(bid: i64) (r: i64)
         if bid <= 111 { mut r = 4 }
     }
     if bid == 115 { mut r = 5 }
+    if bid == 121 { mut r = 5 }
     if bid == 141 { mut r = 1 }
     if bid == 142 { mut r = 4 }
 }

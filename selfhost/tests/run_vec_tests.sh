@@ -1,5 +1,5 @@
 #!/bin/bash
-# The vector kernels (DFVM builtins 101 to 118) against their reference.
+# The vector kernels (DFVM builtins 101 to 121) against their reference.
 #
 # selfhost/tests/vec_kernels.al runs every kernel on many lengths, on
 # addresses that are not aligned and on data with infinities, NaN and

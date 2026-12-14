@@ -647,4 +647,288 @@ vec_\name\()_f32_neon:
     MAP 16, tanh, TANH4
     MAP 17, gelu_tanh, GELU4
 
+// ------------------------------------------------ 8-bit vectors (q8)
+//
+// A q8 vector of n values is nb = (n + 31) / 32 scales (f32) followed by
+// n signed bytes; value i is byte i times the scale of its block i / 32.
+// dfvm_vk_x64.s gives the steps of the quantization and of the dot
+// product; they are the same here.
+
+// The bytes of the 32 floats in v16 .. v23, divided by the scale in s6
+// (not 0), rounded to the nearest whole number (ties to even) and kept
+// within -127 .. 127, into v16 (bytes 0 to 15) and v20 (16 to 31).  v4
+// holds 127 and v5 -127 in every lane.
+.macro Q8_ROUND v
+    fdiv \v\().4s, \v\().4s, v6.4s
+    fcvtns \v\().4s, \v\().4s
+    smin \v\().4s, \v\().4s, v4.4s
+    smax \v\().4s, \v\().4s, v5.4s
+.endm
+
+.macro Q8_BYTES32
+    dup v6.4s, v6.s[0]
+    Q8_ROUND v16
+    Q8_ROUND v17
+    Q8_ROUND v18
+    Q8_ROUND v19
+    Q8_ROUND v20
+    Q8_ROUND v21
+    Q8_ROUND v22
+    Q8_ROUND v23
+    xtn v16.4h, v16.4s
+    xtn2 v16.8h, v17.4s
+    xtn v18.4h, v18.4s
+    xtn2 v18.8h, v19.4s
+    xtn v20.4h, v20.4s
+    xtn2 v20.8h, v21.4s
+    xtn v22.4h, v22.4s
+    xtn2 v22.8h, v23.4s
+    xtn v16.8b, v16.8h
+    xtn2 v16.16b, v18.8h
+    xtn v20.8b, v20.8h
+    xtn2 v20.16b, v22.8h
+.endm
+
+// LOAD32 puts the next 32 values at x1 into v16 .. v23 as floats and
+// moves x1 behind them; LOAD1 puts the next one into s16.
+.macro LOAD32_F32
+    ld1 {v16.4s, v17.4s, v18.4s, v19.4s}, [x1], #64
+    ld1 {v20.4s, v21.4s, v22.4s, v23.4s}, [x1], #64
+.endm
+
+.macro LOAD1_F32
+    ldr s16, [x11], #4
+.endm
+
+.macro LOAD32_BF16
+    ld1 {v24.8h, v25.8h, v26.8h, v27.8h}, [x1], #64
+    shll v16.4s, v24.4h, #16
+    shll2 v17.4s, v24.8h, #16
+    shll v18.4s, v25.4h, #16
+    shll2 v19.4s, v25.8h, #16
+    shll v20.4s, v26.4h, #16
+    shll2 v21.4s, v26.8h, #16
+    shll v22.4s, v27.4h, #16
+    shll2 v23.4s, v27.8h, #16
+.endm
+
+.macro LOAD1_BF16
+    ldrh w13, [x11], #2
+    lsl w13, w13, #16
+    fmov s16, w13
+.endm
+
+// vec_f32_to_q8(dst, src, n) and vec_bf16_to_q8(dst, src, n): the q8
+// vector of the n values at src.  x0 goes over the scales, x10 over the
+// bytes.
+.macro TO_Q8 id name load32 load1 size
+    .section .vk.\id\().0, "ax"
+    .globl vec_\name\()_to_q8_neon
+vec_\name\()_to_q8_neon:
+    cmp x2, #0
+    b.le 9f
+    add x9, x2, #31
+    lsr x9, x9, #5
+    add x10, x0, x9, lsl #2
+    movz w9, #0x42FE, lsl #16          // 127.0
+    fmov s7, w9
+    movi v4.4s, #127
+    mvni v5.4s, #126                   // -127
+1:
+    cmp x2, #32
+    b.lt 5f
+    \load32
+    fabs v16.4s, v16.4s
+    fabs v17.4s, v17.4s
+    fabs v18.4s, v18.4s
+    fabs v19.4s, v19.4s
+    fabs v20.4s, v20.4s
+    fabs v21.4s, v21.4s
+    fabs v22.4s, v22.4s
+    fabs v23.4s, v23.4s
+    // the largest magnitude: the abs values went into v16 .. v23, so
+    // load the values once more below
+    fmax v24.4s, v16.4s, v17.4s
+    fmax v26.4s, v18.4s, v19.4s
+    fmax v28.4s, v20.4s, v21.4s
+    fmax v30.4s, v22.4s, v23.4s
+    fmax v24.4s, v24.4s, v26.4s
+    fmax v28.4s, v28.4s, v30.4s
+    fmax v24.4s, v24.4s, v28.4s
+    fmaxv s24, v24.4s
+    fdiv s6, s24, s7
+    str s6, [x0], #4
+    sub x1, x1, #(32 * \size)
+    \load32
+    fcmp s6, #0.0
+    b.eq 3f
+    Q8_BYTES32
+    stp q16, q20, [x10], #32
+    sub x2, x2, #32
+    b 1b
+3:
+    movi v16.16b, #0
+    stp q16, q16, [x10], #32
+    sub x2, x2, #32
+    b 1b
+5:
+    // the last block, of fewer than 32 values
+    cbz x2, 9f
+    mov x11, x1
+    mov x12, x2
+    movi d24, #0
+6:
+    \load1
+    fabs s16, s16
+    fmax s24, s24, s16
+    subs x12, x12, #1
+    b.ne 6b
+    fdiv s6, s24, s7
+    str s6, [x0], #4
+    fcmp s6, #0.0
+    b.eq 8f
+    mov x11, x1
+7:
+    \load1
+    fdiv s16, s16, s6
+    fcvtns w12, s16
+    mov w13, #127
+    cmp w12, w13
+    csel w12, w13, w12, gt
+    mov w13, #-127
+    cmp w12, w13
+    csel w12, w13, w12, lt
+    strb w12, [x10], #1
+    subs x2, x2, #1
+    b.ne 7b
+    b 9f
+8:
+    strb wzr, [x10], #1
+    subs x2, x2, #1
+    b.ne 8b
+9:
+    mov x0, #0
+    ret
+.endm
+
+    TO_Q8 18, f32, LOAD32_F32, LOAD1_F32, 4
+    TO_Q8 19, bf16, LOAD32_BF16, LOAD1_BF16, 2
+
+// The 4 sums of 8 products of the block of 32 bytes at x12 with the one
+// at x14 into v\d (exact whole numbers of 4 bytes; their sum is the dot
+// product of the block); moves x12 and x14 behind the blocks.  Uses v24
+// to v28.
+.macro BLOCK_SUMS d
+    ldp q24, q25, [x12], #32
+    ldp q26, q27, [x14], #32
+    smull v28.8h, v24.8b, v26.8b
+    saddlp v\d\().4s, v28.8h
+    smull2 v28.8h, v24.16b, v26.16b
+    sadalp v\d\().4s, v28.8h
+    smull v28.8h, v25.8b, v27.8b
+    sadalp v\d\().4s, v28.8h
+    smull2 v28.8h, v25.16b, v27.16b
+    sadalp v\d\().4s, v28.8h
+.endm
+
+// vec_matvec_q8(dst, w, x, rows, cols): dst[r] is the dot product of the
+// q8 vector of cols values at row r of w (the rows one after another,
+// 4 nb + cols bytes each) with the q8 vector x.  Per row x11 goes over
+// the scales of the row and x13 over those of x, x12 over the bytes of
+// the row and x14 over those of x; x9 holds 4 nb.
+    .section .vk.20.0, "ax"
+    .globl vec_matvec_q8_neon
+vec_matvec_q8_neon:
+    cmp x3, #0
+    b.le 9f
+    cmp x4, #0
+    csel x4, xzr, x4, lt
+4:
+    add x9, x4, #31
+    lsr x9, x9, #5
+    lsl x9, x9, #2
+    mov x11, x1
+    add x12, x1, x9
+    mov x13, x2
+    add x14, x2, x9
+    movi v0.4s, #0
+    movi v1.4s, #0
+    // groups of 8 blocks: block j's term goes to the partial sum j mod 8
+    lsr x10, x4, #8
+    cbz x10, 2f
+1:
+    BLOCK_SUMS 16
+    BLOCK_SUMS 17
+    BLOCK_SUMS 18
+    BLOCK_SUMS 19
+    BLOCK_SUMS 20
+    BLOCK_SUMS 21
+    BLOCK_SUMS 22
+    BLOCK_SUMS 23
+    addp v16.4s, v16.4s, v17.4s
+    addp v18.4s, v18.4s, v19.4s
+    addp v20.4s, v20.4s, v21.4s
+    addp v22.4s, v22.4s, v23.4s
+    addp v16.4s, v16.4s, v18.4s
+    addp v20.4s, v20.4s, v22.4s
+    scvtf v16.4s, v16.4s
+    scvtf v20.4s, v20.4s
+    ldp q24, q25, [x11], #32
+    ldp q26, q27, [x13], #32
+    fmul v24.4s, v24.4s, v26.4s
+    fmul v25.4s, v25.4s, v27.4s
+    fmul v16.4s, v16.4s, v24.4s
+    fmul v20.4s, v20.4s, v25.4s
+    fadd v0.4s, v0.4s, v16.4s
+    fadd v1.4s, v1.4s, v20.4s
+    subs x10, x10, #1
+    b.ne 1b
+2:
+    // fold the 8 partial sums: j gets j + 4, then j + 2, then j + 1
+    fadd v0.4s, v0.4s, v1.4s
+    ext v1.16b, v0.16b, v0.16b, #8
+    fadd v0.4s, v0.4s, v1.4s
+    faddp s0, v0.2s
+    // the whole blocks that are left, one by one
+    ubfx x10, x4, #5, #3
+    cbz x10, 5f
+3:
+    BLOCK_SUMS 16
+    addv s16, v16.4s
+    scvtf s16, s16
+    ldr s24, [x11], #4
+    ldr s26, [x13], #4
+    fmul s24, s24, s26
+    fmul s16, s16, s24
+    fadd s0, s0, s16
+    subs x10, x10, #1
+    b.ne 3b
+5:
+    // the last block, of fewer than 32 values: x9 and x11 to x14 serve
+    // for the bytes now (x9 is 4 nb again for the next row)
+    ands x10, x4, #31
+    b.eq 7f
+    ldr s24, [x11]
+    ldr s26, [x13]
+    mov x11, #0
+6:
+    ldrsb x13, [x12], #1
+    ldrsb x9, [x14], #1
+    madd x11, x13, x9, x11
+    subs x10, x10, #1
+    b.ne 6b
+    scvtf s16, w11
+    fmul s24, s24, s26
+    fmul s16, s16, s24
+    fadd s0, s0, s16
+7:
+    str s0, [x0], #4
+    // the next row starts behind the bytes of this one
+    mov x1, x12
+    subs x3, x3, #1
+    b.ne 4b
+9:
+    mov x0, #0
+    ret
+
     .section .note.GNU-stack, "", %progbits
