@@ -1,8 +1,8 @@
 // Gemma 4 E2B and E4B on the CPU, in alang, with every core.
 //
 //   gemma4_fast MODEL [--tokens N] [--prompt T,T,...] [--workers W]
-//               [--bf16] [--block-kib K] [--max-pos P] [--shared S]
-//               [--trace]
+//               [--bf16] [--alang-kernels] [--block-kib K] [--max-pos P]
+//               [--shared S] [--trace]
 //   gemma4_fast MODEL --chat [--system TEXT] [--reply N] [--tokenizer FILE]
 //               [--workers W] [--max-pos P] ...
 //   gemma4_fast --tokenizer FILE --encode TEXTS | --decode
@@ -36,6 +36,10 @@
 //   --tokens N    print N tokens (the first comes from the prompt)
 //   --bf16        compute with the bf16 weights of the file (no 8-bit
 //                 copies: slower, less memory, the numbers of the model)
+//   --alang-kernels  every matrix times a vector by the kernel functions
+//                 of examples/kernels.al (kmatvec_q8, kmatvec_bf16), which
+//                 are written in alang, in place of the assembler's
+//                 kernels: the same bits, so the same tokens
 //   --workers W   use W threads (default: one per processor, less two
 //                 when there are 8 or more)
 //   --block-kib K a worker takes K KiB of weights at a time (default:
@@ -58,7 +62,10 @@
 //                 each line of the standard input (for the tests)
 //
 // Built by the self-hosting compiler and the DFVM assembler
-// (cpu_engine/fast/build.sh).
+// (cpu_engine/fast/build.sh, from the top of the repository: the import
+// below names a path from there).
+
+import "examples/kernels.al"
 
 // === Printing ===
 
@@ -756,6 +763,7 @@ let g_gen: i64 = 0        // the generation of the last job
 let g_workers: i64 = 0
 let g_block_bytes: i64 = 0
 let g_q8: i64 = 1         // 1: 8-bit weights; 0: bf16 (--bf16)
+let g_alang_k: i64 = 0    // 1: the kernels of examples/kernels.al
 let g_xq: i64 = 0
 let g_xq_size: i64 = 0
 
@@ -924,6 +932,9 @@ fn job_rows(job: i64, v: i64, n: i64) (r: i64) {
     } else {
         let dst: i64 = __mem_load(t + 8) + r0 * 4
         let ud: i64 = __mem_load(t + 80) + r0 * 4
+        if g_alang_k == 1 {
+            mut r = job_rows_alang(t, dst, ud, r0, n)
+        } else {
         if xq != 0 {
             mut r = __vec_matvec_q8(dst, __mem_load(t + 16) + r0 * qs, xq, n, cols)
             if kind == 1 {
@@ -935,9 +946,36 @@ fn job_rows(job: i64, v: i64, n: i64) (r: i64) {
                 mut r = __vec_matvec_bf16_f32(ud, __mem_load(t + 72) + r0 * cols * 2, x, n, cols)
             }
         }
+        }
         if kind == 1 {
             mut r = __vec_gelu_tanh_f32(dst, dst, n)
             mut r = __vec_mul_f32(__mem_load(t + 88) + r0 * 4, dst, ud, n)
+        }
+    }
+    mut r = 0
+}
+
+// The products of job_rows with --alang-kernels: rows r0 .. r0 + n of
+// the matrix of task t (and of its second matrix, for gate and up) times
+// the vector, by kmatvec_q8 or kmatvec_bf16 of examples/kernels.al, on
+// slices over the weights and the vectors.
+fn job_rows_alang(t: i64, dst: i64, ud: i64, r0: i64, n: i64) (r: i64) {
+    let cols: i64 = __mem_load(t + 40)
+    let xq: i64 = __mem_load(t + 64)
+    let qs: i64 = q8_size(cols)
+    let o: [f32] = view([f32], dst, n)
+    let u: [f32] = view([f32], ud, n)
+    if xq != 0 {
+        let xs: [i8] = view([i8], xq, qs)
+        mut r = kmatvec_q8(o, view([i8], __mem_load(t + 16) + r0 * qs, n * qs), xs, cols)
+        if __mem_load(t) == 1 {
+            mut r = kmatvec_q8(u, view([i8], __mem_load(t + 72) + r0 * qs, n * qs), xs, cols)
+        }
+    } else {
+        let xf: [f32] = view([f32], __mem_load(t + 24), cols)
+        mut r = kmatvec_bf16(o, view([bf16], __mem_load(t + 16) + r0 * cols * 2, n * cols), xf)
+        if __mem_load(t) == 1 {
+            mut r = kmatvec_bf16(u, view([bf16], __mem_load(t + 72) + r0 * cols * 2, n * cols), xf)
         }
     }
     mut r = 0
@@ -2915,6 +2953,9 @@ fn main(argc: i64, argv: i64) (r: i64) {
         if arg_is(a, "--bf16") == 1 {
             mut g_q8 = 0
         } else {
+        if arg_is(a, "--alang-kernels") == 1 {
+            mut g_alang_k = 1
+        } else {
             if arg_is(a, "--workers") == 1 {
                 mut workers = arg_num(v)
                 mut i = i + 1
@@ -2990,6 +3031,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
                 }
                 }
             }
+        }
         }
         }
         mut i = i + 1

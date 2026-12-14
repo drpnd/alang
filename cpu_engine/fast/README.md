@@ -17,8 +17,8 @@ bash cpu_engine/fast/build.sh /tmp/gemma4_fast
 The last line of the output is the tokens that follow the prompt; the
 size of the model, the time to start and the speed go to the standard
 error. Options: `--chat` (below), `--tokens N`, `--prompt T,T,...` (token numbers),
-`--bf16`, `--workers W`, `--block-kib K`, `--max-pos P`, `--shared S`,
-`--trace` (see the top of `gemma4_fast.al`).
+`--bf16`, `--alang-kernels`, `--workers W`, `--block-kib K`, `--max-pos P`,
+`--shared S`, `--trace` (see the top of `gemma4_fast.al`).
 
 ## Chat
 
@@ -122,6 +122,15 @@ the rest of the Mac busy), tokens of generation:
 |---|---|---|---|
 | E4B | 59 ms | 37 to 40 ms | 25 to 28 ms |
 | E2B | 38.5 ms | 21 to 22 ms | 12 to 13 ms |
+
+With `--alang-kernels` every matrix times a vector is a kernel function
+written in alang (`kmatvec_q8` and `kmatvec_bf16` of
+`examples/kernels.al`; `SYNTAX.md`, "Kernel functions") in place of the
+kernel of the assembler. They give the same bits, so the same tokens
+(`test_mock.sh` compares the outputs), at the same speed: E4B 23 to 26
+ms per token and E2B 12.5 to 13 in 8 bits, with the speeds of the
+assembler's kernels measured in the same minutes; with `--bf16`, E2B 2%
+slower.
 
 The 8-bit weights change the numbers a little, so a long answer may
 take another turn after some tokens: "The capital of France is" gives

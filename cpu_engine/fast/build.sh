@@ -25,7 +25,13 @@ if ! use_dfvm_as "$WORK"; then
     echo "build.sh: could not build the DFVM assembler (set DFVM_AS)" >&2
     exit 1
 fi
-if ! "$COMPILER" "$ROOT/cpu_engine/fast/gemma4_fast.al" "$WORK/gemma4_fast.dfasm" > "$WORK/log" 2>&1 \
+# from the top of the repository, where the import of gemma4_fast.al
+# (examples/kernels.al) is
+case "$COMPILER" in
+    /*) ;;
+    *) COMPILER="$PWD/$COMPILER" ;;
+esac
+if ! (cd "$ROOT" && "$COMPILER" "$ROOT/cpu_engine/fast/gemma4_fast.al" "$WORK/gemma4_fast.dfasm") > "$WORK/log" 2>&1 \
     || [ ! -s "$WORK/gemma4_fast.dfasm" ]; then
     cat "$WORK/log" >&2
     echo "build.sh: the compiler failed" >&2

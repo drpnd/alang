@@ -116,6 +116,7 @@ a signed 64-bit integer.
 | `.global @NAME: TYPE = VALUE` | Declares a global. Globals are numbered in the order of the text, from 0. ` = VALUE` may be left out and means 0. |
 | `.func @NAME` | Starts a function. |
 | `.coro @NAME` | Starts a coroutine: a function that `coro_create` makes into a coroutine (see "Coroutines in machine code"). Its bytecode is that of a `.func`. |
+| `.kernel @NAME` | Starts a kernel function: a leaf whose machine code keeps its values in registers and may use vectors (see "Kernel functions"). |
 | `.endfunc` | Ends the innermost open function or coroutine. |
 
 Globals may be declared anywhere outside or inside functions; the compiler
@@ -874,6 +875,94 @@ reference bit for bit, in every form the assembler writes it.
 its inner loops replaced by kernels, and
 `selfhost/tests/run_vec_bench.sh` measures a matrix times a vector both
 ways.
+
+### Kernel functions
+
+`.kernel @NAME` starts a kernel function, which `.endfunc` ends like any
+function. A kernel function is called like a `.func` (`call @NAME N`),
+but its code keeps its values in registers instead of on the machine
+stack, and its locals may be vectors of 256 bits. The compiler writes
+one for every `kernel fn` of alang (`SYNTAX.md`, "Kernel functions").
+
+A kernel function is a leaf:
+
+- it calls no function, makes no system call and is no coroutine; the
+  builtins it may call are `fadd`, `fsub`, `fmul`, `fdiv`, `f2i`,
+  `i2f`, `f32_round`, `fsqrt` and `bounds_fail`;
+- it stands outside every other function and holds none;
+- it is machine code only (`--object`, `--exec`, `--run`), not bytecode.
+
+The operand stack holds at most 6 whole numbers (or floats) and at most
+3 vectors at any instruction, on every processor, so that a kernel that
+one processor takes every other takes too. Parameters and results are
+64 bits, as in a `.func`; a local declared with a vector type is a
+vector:
+
+| Type | Lanes |
+|---|---|
+| `f32x8` | 8 floats of 4 bytes |
+| `i32x8` | 8 whole numbers of 4 bytes |
+| `i16x16` | 16 whole numbers of 2 bytes (no instructions yet) |
+| `i8x32` | 32 whole numbers of 1 byte |
+
+`push_local` and `pop_local` of a vector local move a vector to and from
+the vector stack; a vector local has no value before its first
+`pop_local` (the compiler always gives it one). The vector instructions
+(the top of the stack is the last operand):
+
+| Instruction | Takes | Gives | Meaning |
+|---|---|---|---|
+| `f32x8.splat` | a float | `f32x8` | the float rounded to f32, in every lane |
+| `f32x8.load OFF` | an address | `f32x8` | the 8 floats at address + OFF |
+| `f32x8.load_bf16 OFF` | an address | `f32x8` | the 8 bf16 at address + OFF, made f32 |
+| `f32x8.store OFF` | an address, `f32x8` | | the 8 floats to address + OFF |
+| `f32x8.add`, `.sub`, `.mul`, `.div` | `f32x8`, `f32x8` | `f32x8` | lane by lane, each lane rounded to f32 once (no fused multiply-add) |
+| `f32x8.min`, `f32x8.max` | `a`, `b` | `f32x8` | `a < b ? a : b` and `a > b ? a : b` by lane |
+| `f32x8.sqrt` | `f32x8` | `f32x8` | lane by lane |
+| `f32x8.sum` | `f32x8` | a float | lane `j` gets lane `j + 4` added, then `j + 2`, then `j + 1`; lane 0 |
+| `f32x8.hmax` | `f32x8` | a float | the same order, a lane taking the other only when the other is greater |
+| `f32x8.to_i32` | `f32x8` | `i32x8` | toward zero; for -2^31 < x < 2^31 only |
+| `i8x32.load OFF` | an address | `i8x32` | the 32 bytes at address + OFF |
+| `i8x32.dot4` | `a`, `b` (`i8x32`) | `i32x8` | lane `k` is the sum of `a[i] * b[i]` for `i` from `4k` to `4k + 3` (signed bytes, exact) |
+| `i32x8.hadd` | `a`, `b` | `i32x8` | `a0 + a1`, `a2 + a3`, `a4 + a5`, `a6 + a7`, then the same of `b` |
+| `i32x8.add`, `i32x8.sub` | `i32x8`, `i32x8` | `i32x8` | lane by lane, in 32 bits |
+| `i32x8.splat` | a whole number | `i32x8` | its low 32 bits in every lane |
+| `i32x8.sum` | `i32x8` | a whole number | the lanes added in 32 bits in the order of `f32x8.sum`, the sign extended |
+| `i32x8.to_f32` | `i32x8` | `f32x8` | to the nearest f32, to even on a tie |
+
+An address needs no alignment. The results are the same bits on NEON,
+SSE2 and AVX2, except for a NaN (its sign and payload) and for
+`f32x8.to_i32` of a value out of its range.
+
+`i8x32.dot4` and `i32x8.hadd` are what a product of 8-bit vectors
+needs: `hadd(hadd(hadd(d0, d1), hadd(d2, d3)), hadd(hadd(d4, d5),
+hadd(d6, d7)))` of the `dot4` of 8 blocks of 32 bytes has the sum of
+block `j` in lane `j`. `examples/kernels.al` computes `vec_matvec_q8`
+that way, with the same bits.
+
+The code writer gives every value a register (the comment "Kernel
+functions" in `selfhost/dfvm_as.al` has the details):
+
+- depth `k` of the operand stack is a register (`x0` to `x5`; `rax`,
+  `rcx`, `rdx`, `rsi`, `rdi`, `r8`), and of the vector stack a pair of
+  NEON registers (`v(2k)`, `v(2k + 1)`), a pair of XMM registers (SSE2)
+  or a YMM register (AVX2). An entry is written to its register only
+  when it has to be: a local or a constant on the stack, a comparison
+  that a branch takes, and the result of a float operation that goes to
+  a local are used where they are;
+- the locals that are used most get registers: a use counts 8 for every
+  loop around it (the lines from a label to a later branch back to it).
+  aarch64 has 15 registers for whole numbers (`x9` to `x15`, `x21` to
+  `x28`) and 11 pairs for vectors (`v6` to `v27`); x86-64 has 6 (`r9`,
+  `r10`, `r12` to `r15`) and 4 pairs of XMM registers (SSE2) or 11 YMM
+  registers (AVX2). The other locals live in the frame. A kernel
+  function keeps the registers that a function must keep (on aarch64 it
+  saves `x21` to `x28` and `d8` to `d15`).
+
+On x86-64 a kernel function has an SSE2 and an AVX2 body, chosen by
+`--simd` as for the vector kernels above. On aarch64 `i8x32.dot4` is
+`sdot` for macOS, whose processors all have it, and `smull`, `saddlp`
+and `addp` for Linux and FreeBSD.
 
 ## Errors
 

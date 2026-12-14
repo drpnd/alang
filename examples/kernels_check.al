@@ -83,6 +83,42 @@ fn check_max_zeros() (r: i64)
     mut r = check("max of zeros", 40, r)
 }
 
+// The q8 matrix of 5 rows times a q8 vector, for cols values: random
+// scales and random bytes (also -128), against __vec_matvec_q8.
+fn check_q8(cols: i64) (r: i64)
+{
+    let rows: i64 = 5
+    let nb: i64 = (cols + 31) / 32
+    let qs: i64 = 4 * nb + cols
+    let w: [i8] = make([i8], rows * qs + 1)
+    let x: [i8] = make([i8], qs + 1)
+    let o1: [f32] = make([f32], rows)
+    let o2: [f32] = make([f32], rows)
+    let i: i64 = 0
+    let k: i64 = 0
+    while k <= rows {
+        let q: [i8] = x[0..qs]
+        if k < rows { mut q = w[k * qs .. k * qs + qs] }
+        let sc: [f32] = view([f32], q.ptr, nb)
+        mut i = 0
+        while i < nb {
+            mut sc[i] = rnd() * 0.01
+            mut i = i + 1
+        }
+        mut i = 4 * nb
+        while i < qs {
+            mut SEED = SEED * 6364136223846793005 + 1442695040888963407
+            mut q[i] = ((SEED >> 33) & 255) - 128
+            mut i = i + 1
+        }
+        mut k = k + 1
+    }
+    let z: i64 = 0
+    mut z = __vec_matvec_q8(o1.ptr, w.ptr, x.ptr, rows, cols)
+    mut z = kmatvec_q8(o2, w[0 .. rows * qs], x[0..qs], cols)
+    mut r = check("matvec_q8", cols, ndiff(o1, o2, rows))
+}
+
 fn main() (r: i64)
 {
     let sizes: [i64] = make([i64], 12)
@@ -157,6 +193,26 @@ fn main() (r: i64)
         mut si = si + 1
     }
     mut bad = bad + check_max_zeros()
+    let cs: [i64] = make([i64], 14)
+    mut cs[0] = 0
+    mut cs[1] = 1
+    mut cs[2] = 31
+    mut cs[3] = 32
+    mut cs[4] = 33
+    mut cs[5] = 255
+    mut cs[6] = 256
+    mut cs[7] = 257
+    mut cs[8] = 300
+    mut cs[9] = 511
+    mut cs[10] = 512
+    mut cs[11] = 1000
+    mut cs[12] = 1536
+    mut cs[13] = 2304
+    mut si = 0
+    while si < cs.len {
+        mut bad = bad + check_q8(cs[si])
+        mut si = si + 1
+    }
     if bad == 0 {
         println("every kernel gives the bits of its builtin")
     }

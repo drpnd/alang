@@ -8,7 +8,9 @@
 # must give the tokens of the numpy reference at every position, with
 # one worker and with four.  With one worker and with four the output
 # must be the same bytes: a row of a matrix is always summed in the same
-# order, whichever worker takes it.
+# order, whichever worker takes it.  So must the output with
+# --alang-kernels, whose kernels written in alang give the bits of the
+# assembler's.
 #
 # Each file runs twice.  With --bf16 the reference computes with the
 # bf16 weights, and the largest logit must agree to about six digits at
@@ -77,9 +79,16 @@ compare() {
     python3 "$ROOT/cpu_engine/fast/reference.py" "$model" --trace "${ropts[@]}" "${args[@]}" > "$f.ref"
     "$WORK/gemma4_fast" "$model" --trace --workers 1 "$@" > "$f.1" 2> "$f.err"
     "$WORK/gemma4_fast" "$model" --trace --workers 4 "$@" > "$f.4" 2>> "$f.err"
+    "$WORK/gemma4_fast" "$model" --trace --workers 4 --alang-kernels "$@" > "$f.k" 2>> "$f.err"
     if ! cmp -s "$f.1" "$f.4"; then
         echo "FAIL: $name - 1 and 4 workers differ"
         diff "$f.1" "$f.4" | head -5
+        FAIL=$((FAIL + 1))
+        return
+    fi
+    if ! cmp -s "$f.1" "$f.k"; then
+        echo "FAIL: $name - --alang-kernels gives other numbers"
+        diff "$f.1" "$f.k" | head -5
         FAIL=$((FAIL + 1))
         return
     fi

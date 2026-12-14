@@ -4038,6 +4038,14 @@ fn vec_code_name(c: i64) (r: i64)
     if c == 43 { mut r = "i8x32" }
 }
 
+// The number of lanes of the vector type code t.
+fn vec_lanes(t: i64) (r: i64)
+{
+    mut r = 8
+    if t == 42 { mut r = 16 }
+    if t == 43 { mut r = 32 }
+}
+
 // 1 when the type code t is a vector.
 fn code_is_vec(t: i64) (r: i64)
 {
@@ -10035,21 +10043,35 @@ fn dfvm_let_slice(name: i64, value: i64) (r: i64)
 // registers (dfvm/ASSEMBLY.md, "Kernel functions").  It is called like any
 // function.
 //
-// A vector is 256 bits: f32x8 is 8 floats of 4 bytes (vec_code).  Its
+// A vector is 256 bits: f32x8 is 8 floats of 4 bytes, i32x8 8 whole
+// numbers of 4 bytes and i8x32 32 of one byte (vec_code).  Its
 // expressions go to the vector stack of the assembler:
-//   a + b, a - b, a * b, a / b   lane by lane, each lane rounded to f32
-//                                once; a number on one side is in every
-//                                lane (f32x8.splat)
+//   a + b, a - b, a * b, a / b   f32x8: lane by lane, each lane rounded to
+//                                f32 once; a number on one side is in
+//                                every lane (f32x8.splat)
+//   a + b, a - b                 i32x8: lane by lane, in 32 bits
 //   -a                           0 - a
 //   load(f32x8, s, i)            s[i] .. s[i + 7] of a [f32], or of a
 //                                [bf16] widened to f32
+//   load(i8x32, s, i)            s[i] .. s[i + 31] of an [i8]
 //   store(s, i, v)               v into s[i] .. s[i + 7] of a [f32]
 //   min(a, b), max(a, b)         a < b ? a : b and a > b ? a : b by lane
 //   sqrt(a)                      lane by lane
 //   sum(a), hmax(a)              the lanes added (max) in halves: lane j
-//                                and lane j + 4, then j + 2, then j + 1
-//   f32x8(x)                     x in every lane
-// load and store check 0 <= i and i + 8 <= s.len.
+//                                and lane j + 4, then j + 2, then j + 1;
+//                                sum of an i32x8 adds in 32 bits and
+//                                gives an i64
+//   dot4(a, b)                   of two i8x32, the i32x8 whose lane k is
+//                                the sum of the products of the bytes
+//                                4k to 4k + 3 (exact)
+//   hadd(a, b)                   of two i32x8, the neighbouring lanes
+//                                added: a0 + a1, a2 + a3, a4 + a5, a6 + a7,
+//                                then the same of b
+//   f32x8(v), i32x8(v)           an i32x8 to floats (to nearest, to even
+//                                on a tie), an f32x8 to whole numbers
+//                                (toward zero; from -2^31 to 2^31 only)
+//   f32x8(x), i32x8(x)           the number x in every lane
+// load and store check 0 <= i and i + lanes <= s.len.
 
 // ".kernel @NAME" starts a kernel function in the text.
 fn dfvm_kern_begin(name: i64) (r: i64)
@@ -10195,6 +10217,7 @@ fn dfvm_ktype(name: i64, fa: i64) (r: i64)
             }
         }
         if my_str_eq(name, "store") == 1 { mut r = 0 }
+        if my_str_eq(name, "dot4") + my_str_eq(name, "hadd") > 0 { mut r = 41 }
         if my_str_eq(name, "sum") + my_str_eq(name, "hmax") > 0 {
             mut r = 2
             mut ta = dfvm_type(a0)
@@ -10495,6 +10518,20 @@ fn dfvm_kbce_off(nd: i64, v: i64) (r: i64)
     }
 }
 
+// The lanes of the vector type that load(T, s, i) with the arguments fa
+// names (8 when it names none).
+fn dfvm_load_lanes(fa: i64) (r: i64)
+{
+    let a0: i64 = 0
+    mut r = 8
+    mut a0 = dfvm_arg_node(fa, 0)
+    if ast_field(a0, g_ast_kind) == 3 {
+        if vec_code(ast_field(a0, g_ast_val)) > 0 {
+            mut r = vec_lanes(vec_code(ast_field(a0, g_ast_val)))
+        }
+    }
+}
+
 // 1 when the expression nd is the slice variable s.
 fn dfvm_kbce_is(nd: i64, s: i64) (r: i64)
 {
@@ -10527,7 +10564,7 @@ fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
                     if dfvm_kbce_is(dfvm_arg_node(fa, 1), s) == 1 {
                         mut off = dfvm_kbce_off(dfvm_arg_node(fa, 2), v)
                         if off >= 0 {
-                            if off + 8 <= c { __byte_store(g_kv_safe, snd, 1) }
+                            if off + dfvm_load_lanes(fa) <= c { __byte_store(g_kv_safe, snd, 1) }
                         }
                     }
                 }
@@ -10699,6 +10736,9 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
             if c == 25 { mut ok = 1 }
             if c == 27 { mut ok = 1 }
         }
+        if t == 43 {
+            if c == 17 { mut ok = 1 }
+        }
     }
     if g_kvl_n >= 340 {
         mut ok = 0
@@ -10732,7 +10772,7 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
             mut r = dfvm_assign(iname)
         }
         if __byte_load(g_kv_safe, nd) == 0 {
-            mut r = dfvm_kcheck(iname, nn, 8, ast_line(nd))
+            mut r = dfvm_kcheck(iname, nn, vec_lanes(t), ast_line(nd))
         }
         __mem_store(g_kvl + k * 24, nd)
         __mem_store(g_kvl + k * 24 + 8, pn)
@@ -10816,12 +10856,43 @@ fn dfvm_vexpr_to(nd: i64, vt: i64) (r: i64)
         }
         mut r = dfvm_vexpr(nd)
     } else {
+        if vt > 41 {
+            mut r = error_at(ast_line(nd), "a number is not a vector of this type", vec_code_name(vt))
+        }
         if vt == 40 {
             mut r = dfvm_expr_to(nd, 2)
         } else {
             mut r = dfvm_expr_to(nd, 0)
         }
         mut r = dfvm_vins(vt, "splat", 0)
+    }
+    mut r = 0
+}
+
+// T(x) for the vector type code vt: an i32x8 to an f32x8 (to nearest,
+// to even on a tie) or an f32x8 to an i32x8 (toward zero), else x in
+// every lane (dfvm_vexpr_to).
+fn dfvm_vconvert(nd: i64, vt: i64) (r: i64)
+{
+    let t: i64 = 0
+    mut t = dfvm_type(nd)
+    mut r = 0
+    if vt == 40 {
+        if t == 41 {
+            mut r = dfvm_vexpr(nd)
+            mut r = dfvm_vins(41, "to_f32", 0)
+            mut r = 1
+        }
+    }
+    if vt == 41 {
+        if t == 40 {
+            mut r = dfvm_vexpr(nd)
+            mut r = dfvm_vins(40, "to_i32", 0)
+            mut r = 1
+        }
+    }
+    if r == 0 {
+        mut r = dfvm_vexpr_to(nd, vt)
     }
     mut r = 0
 }
@@ -10855,6 +10926,17 @@ fn dfvm_vexpr(nd: i64) (r: i64)
         if v == 42 { mut op = "mul" }
         if v == 47 { mut op = "div" }
         if op != 0 {
+            if t != 40 {
+                if t != 41 {
+                    mut r = error_at(ast_line(snd), "this vector type has no arithmetic", vec_code_name(t))
+                }
+                if v == 42 {
+                    mut r = error_at(ast_line(snd), "an i32x8 has + and - only", 0)
+                }
+                if v == 47 {
+                    mut r = error_at(ast_line(snd), "an i32x8 has + and - only", 0)
+                }
+            }
             mut r = dfvm_vexpr_to(a, t)
             mut r = dfvm_vexpr_to(b, t)
             mut r = dfvm_vins(t, op, 0)
@@ -10863,6 +10945,9 @@ fn dfvm_vexpr(nd: i64) (r: i64)
     }
     if k == 6 {
         if v == 45 {
+            if t > 41 {
+                mut r = error_at(ast_line(snd), "this vector type has no arithmetic", vec_code_name(t))
+            }
             mut r = dfvm_vsplat_zero(t)
             mut r = dfvm_vexpr_to(a, t)
             mut r = dfvm_vins(t, "sub", 0)
@@ -10919,11 +11004,42 @@ fn dfvm_kvcall(nd: i64, name: i64, fa: i64, t: i64) (r: i64)
     if r == 0 {
         if vec_code(name) > 0 {
             if dfvm_kargs(nd, fa, 1, name) == 1 {
-                mut r = dfvm_vexpr_to(a0, t)
+                mut r = dfvm_vconvert(a0, t)
             } else {
                 mut r = dfvm_vsplat_zero(t)
             }
             mut r = 1
+        }
+    }
+    if r == 0 {
+        if my_str_eq(name, "dot4") == 1 {
+            if dfvm_kargs(nd, fa, 2, name) == 1 {
+                mut r = dfvm_vexpr_to(a0, 43)
+                mut r = dfvm_vexpr_to(dfvm_arg_node(fa, 1), 43)
+                mut r = dfvm_vins(43, "dot4", 0)
+            } else {
+                mut r = dfvm_vsplat_zero(t)
+            }
+            mut r = 1
+        }
+    }
+    if r == 0 {
+        if my_str_eq(name, "hadd") == 1 {
+            if dfvm_kargs(nd, fa, 2, name) == 1 {
+                mut r = dfvm_vexpr_to(a0, 41)
+                mut r = dfvm_vexpr_to(dfvm_arg_node(fa, 1), 41)
+                mut r = dfvm_vins(41, "hadd", 0)
+            } else {
+                mut r = dfvm_vsplat_zero(t)
+            }
+            mut r = 1
+        }
+    }
+    if r == 0 {
+        if t != 40 {
+            if my_str_eq(name, "min") + my_str_eq(name, "max") + my_str_eq(name, "sqrt") > 0 {
+                mut r = error_at(ast_line(nd), "this operation takes an f32x8", name)
+            }
         }
     }
     if r == 0 {
@@ -10979,6 +11095,14 @@ fn dfvm_kcall(name: i64, fa: i64, want: i64) (r: i64)
             mut at = dfvm_type(a0)
             if dfvm_arg_count(fa) != 1 {
                 mut at = 0
+            }
+            if at > 41 {
+                mut r = error_at(line, "sum takes an f32x8 or an i32x8, hmax an f32x8", name)
+            }
+            if at == 41 {
+                if my_str_eq(name, "hmax") == 1 {
+                    mut r = error_at(line, "sum takes an f32x8 or an i32x8, hmax an f32x8", name)
+                }
             }
             if code_is_vec(at) == 1 {
                 mut r = dfvm_vtop(a0, at)
@@ -11116,13 +11240,19 @@ fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
             mut sz = 2
         }
     }
+    if t == 43 {
+        if c == 17 {
+            mut op = "load"
+            mut sz = 1
+        }
+    }
     let k: i64 = 0
     mut k = 0 - 1
     if g_kv_pre == 1 {
         mut k = dfvm_kvl_find(nd)
     }
     if op == 0 {
-        mut r = error_at(line, "load(f32x8, s, i) takes a [f32] or a [bf16]", 0)
+        mut r = error_at(line, "load(f32x8, s, i) takes a [f32] or a [bf16], load(i8x32, s, i) an [i8]", 0)
         mut r = dfvm_vsplat_zero(t)
     } else {
     if k >= 0 {
@@ -11139,7 +11269,7 @@ fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
         mut r = dfvm_sl_base(sn, d)
         let pn: i64 = 0
         mut pn = g_sl_p
-        mut iname = dfvm_kindex(dfvm_arg_node(fa, 2), d, g_sl_n, 8, line, __byte_load(g_kv_safe, nd))
+        mut iname = dfvm_kindex(dfvm_arg_node(fa, 2), d, g_sl_n, vec_lanes(t), line, __byte_load(g_kv_safe, nd))
         mut r = dfvm_push_name(pn)
         mut r = dfvm_push_name(iname)
         mut r = dfvm_ins_i64(sz)

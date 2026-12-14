@@ -228,3 +228,62 @@ kernel fn kmatvec_bf16(o: [f32], w: [bf16], x: [f32]) (r: i64)
     }
     mut r = 0
 }
+
+// The q8 matrix w times the q8 vector x, as __vec_matvec_q8 does (see
+// "8-bit vectors" in dfvm/ASSEMBLY.md): o[k] for every row k < o.len.  A
+// q8 vector of cols values is nb = (cols + 31) / 32 scales (f32), then
+// cols signed bytes; the rows of w lie one after the other.  Block j has
+// the term f32(S) * (sw * sx), where S is the sum of the products of its
+// bytes; the terms of the first 8 * (cols / 256) blocks go to 8 partial
+// sums (lane j mod 8), which are folded in halves, and the terms of the
+// blocks left are added one by one.
+kernel fn kmatvec_q8(o: [f32], w: [i8], x: [i8], cols: i64) (r: i64)
+{
+    let nb: i64 = 0
+    if cols > 0 { mut nb = (cols + 31) / 32 }
+    let qs: i64 = 4 * nb + cols
+    if cols <= 0 { mut qs = 0 }
+    let xs: [f32] = view([f32], x.ptr, nb)
+    let xb: [i8] = x[4 * nb .. qs]
+    let k: i64 = 0
+    while k < o.len {
+        let ws: [f32] = view([f32], w.ptr + k * qs, nb)
+        let wb: [i8] = w[k * qs + 4 * nb .. k * qs + qs]
+        let acc: f32x8 = 0.0
+        let p: i64 = 0
+        let j: i64 = 0
+        while p + 256 <= wb.len && p + 256 <= xb.len && j + 8 <= ws.len && j + 8 <= xs.len {
+            let h0: i32x8 = hadd(dot4(load(i8x32, wb, p), load(i8x32, xb, p)), dot4(load(i8x32, wb, p + 32), load(i8x32, xb, p + 32)))
+            let h1: i32x8 = hadd(dot4(load(i8x32, wb, p + 64), load(i8x32, xb, p + 64)), dot4(load(i8x32, wb, p + 96), load(i8x32, xb, p + 96)))
+            mut h0 = hadd(h0, h1)
+            mut h1 = hadd(dot4(load(i8x32, wb, p + 128), load(i8x32, xb, p + 128)), dot4(load(i8x32, wb, p + 160), load(i8x32, xb, p + 160)))
+            let h2: i32x8 = hadd(dot4(load(i8x32, wb, p + 192), load(i8x32, xb, p + 192)), dot4(load(i8x32, wb, p + 224), load(i8x32, xb, p + 224)))
+            mut h1 = hadd(h1, h2)
+            let c: f32x8 = load(f32x8, ws, j) * load(f32x8, xs, j)
+            mut acc = acc + f32x8(hadd(h0, h1)) * c
+            mut p = p + 256
+            mut j = j + 8
+        }
+        let s: f32 = sum(acc)
+        while p + 32 <= wb.len && p + 32 <= xb.len && j < ws.len && j < xs.len {
+            let d: f32 = sum(dot4(load(i8x32, wb, p), load(i8x32, xb, p)))
+            mut s = s + d * (ws[j] * xs[j])
+            mut p = p + 32
+            mut j = j + 1
+        }
+        if j < ws.len && j < xs.len {
+            if p < wb.len {
+                let e: i64 = 0
+                while p < wb.len && p < xb.len {
+                    mut e = e + wb[p] * xb[p]
+                    mut p = p + 1
+                }
+                let d: f32 = e
+                mut s = s + d * (ws[j] * xs[j])
+            }
+        }
+        mut o[k] = s
+        mut k = k + 1
+    }
+    mut r = 0
+}

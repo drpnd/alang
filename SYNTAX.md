@@ -113,10 +113,14 @@
     slice_type =
             "[" ( integer_type | "f32" | "f64" | "bf16" ) "]"
 
+    vector_type =
+            "f32x8" | "i32x8" | "i16x16" | "i8x32"
+            (* locals of a kernel fn only *)
+
     type =
             integer_type | fp_type | string_type | boolean_type
             | struct_type | enum_type | stream_type | chan_type
-            | reference_type | slice_type
+            | reference_type | slice_type | vector_type
 
     field =
             [ "mut" ] identifier ":" type
@@ -343,7 +347,7 @@
             "graph" identifier [ funcargs ] [ "->" retval ] graphsuite
 
     fndef =
-            "fn" identifier [ generic_params ] funcargs [ retval ] suite
+            [ "kernel" ] "fn" identifier [ generic_params ] funcargs [ retval ] suite
 
     crdef =
             "coro" identifier [ generic_params ] funcargs [ retval ] suite
@@ -798,6 +802,79 @@ failed check of an index stops it with the same line and status 101 as
 machine code. A slice it runs must come from `make` or from another
 slice; an address from elsewhere (`__os_map_file`, a string) is machine
 code only.
+
+## Kernel functions
+
+`kernel fn` declares a kernel function: a function whose machine code
+keeps its values in registers and which may compute with vectors of 256
+bits. It is called like any other function.
+
+    kernel fn dot(a: [f32], b: [f32]) (r: f32)
+    {
+        let acc: f32x8 = 0.0
+        let i: i64 = 0
+        while i + 8 <= a.len && i + 8 <= b.len {
+            mut acc = acc + load(f32x8, a, i) * load(f32x8, b, i)
+            mut i = i + 8
+        }
+        let s: f32 = sum(acc)
+        while i < a.len && i < b.len {
+            mut s = s + a[i] * b[i]
+            mut i = i + 1
+        }
+        mut r = s
+    }
+
+A kernel function is a leaf: it calls no function (only the operations
+below), does not allocate, print or yield, and is machine code only (not
+`--dfvm` bytecode, not the interpreter). `kernel` is a word of its own
+only in front of `fn`.
+
+The vector types are types of the locals of a kernel function only, not
+of parameters, results or globals:
+
+| Type | Lanes |
+|---|---|
+| `f32x8` | 8 `f32` |
+| `i32x8` | 8 whole numbers of 32 bits |
+| `i8x32` | 32 whole numbers of 8 bits (signed) |
+| `i16x16` | 16 whole numbers of 16 bits (no operations yet) |
+
+| Operation | Gives |
+|---|---|
+| `a + b`, `a - b`, `a * b`, `a / b` | `f32x8`: lane by lane, each lane rounded to f32 once (no fused multiply-add); a number on one side is in every lane |
+| `a + b`, `a - b` | `i32x8`: lane by lane, in 32 bits |
+| `-a` | `0 - a` |
+| `load(f32x8, s, i)` | `s[i]` to `s[i + 7]` of an `[f32]`, or of a `[bf16]` made f32 |
+| `load(i8x32, s, i)` | `s[i]` to `s[i + 31]` of an `[i8]` |
+| `store(s, i, v)` | `v` into `s[i]` to `s[i + 7]` of an `[f32]` |
+| `min(a, b)`, `max(a, b)` | `a < b ? a : b` and `a > b ? a : b`, lane by lane (`f32x8`) |
+| `sqrt(a)` | lane by lane (`f32x8`) |
+| `sum(a)` | the lanes of an `f32x8` (an `f32`) or of an `i32x8` (in 32 bits) added in halves: lane `j` and lane `j + 4`, then `j + 2`, then `j + 1` |
+| `hmax(a)` | the largest lane of an `f32x8`, in the order of `sum` |
+| `dot4(a, b)` | of two `i8x32`, the `i32x8` whose lane `k` is the sum of the products of the bytes `4k` to `4k + 3` (exact) |
+| `hadd(a, b)` | of two `i32x8`, the lanes added in pairs: `a0 + a1`, `a2 + a3`, `a4 + a5`, `a6 + a7`, then the same of `b` |
+| `f32x8(v)`, `i32x8(v)` | an `i32x8` made floats (to nearest, to even on a tie), an `f32x8` made whole numbers (toward zero, for values from -2^31 to 2^31) |
+| `f32x8(x)`, `i32x8(x)` | the number `x` in every lane |
+
+The results are the same bits on every processor (NEON on aarch64, SSE2
+and AVX2 on x86-64; `dfvm/ASSEMBLY.md`, "Kernel functions"), except for
+the sign and payload of a NaN.
+
+`load` and `store` check `0 <= i` and `i + 8 <= s.len` (`i + 32` for an
+`i8x32`), as `s[i]` checks its index. Inside `while i + C <= s.len` (any
+number of such conditions joined by `&&`) the compiler leaves out the
+check of an index `i + D` of `s` when `D` plus the lanes is at most `C`,
+and of `s[i + D]` when `D` is below `C`; the loops above need no checks.
+
+A vector expression holds at most 3 vectors at a time and an expression
+of numbers at most 6 numbers; a deeper expression is an error, so give a
+part of it a name. The locals that loops use most get the registers.
+
+`examples/kernels.al` writes the f32, bf16 and q8 kernels of the
+assembler (`__vec_dot_f32`, `__vec_matvec_q8` and others) as kernel
+functions with their order of operations, and
+`examples/kernels_check.al` checks that they give the same bits.
 
 ## The result of a function
 

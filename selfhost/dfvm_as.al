@@ -186,7 +186,8 @@ let g_vk_word: i64 = 0
 // one.  g_kd and g_kvd are the depths of the operand stack of whole
 // numbers and of the operand stack of vectors at the instruction being
 // written; g_kns and g_knv count the scalar and the vector locals given a
-// place so far.  By local (an index like that of g_loc_ptr): g_loc_kk is 0
+// place so far (kern_slot; a local that kern_weigh did not see gets the
+// next place).  By local (an index like that of g_loc_ptr): g_loc_kk is 0
 // for a scalar and the vector type (vec_type_word) for a vector, g_loc_kr
 // its register (-1: it lives in the frame).  g_kl_* are the labels of
 // the kernel with the depth of the stack there, g_kprev is 1 when the
@@ -204,6 +205,24 @@ let g_kl_len: i64 = 0
 let g_kl_dep: i64 = 0
 let g_kl_n: i64 = 0
 let g_kprev: i64 = 0
+// kern_weigh: by declaration of the kernel (param, ret NAME and local, in
+// their order) g_kw_ptr and g_kw_len the name, g_kw_vec 1 for a vector,
+// g_kw_w the weight and g_kw_rank the place among those of its kind;
+// g_kwl_* the labels with their lines, g_kwp_a and g_kwp_b the lines of
+// the loops (a label and a later branch to it).
+let g_kw_ptr: i64 = 0
+let g_kw_len: i64 = 0
+let g_kw_vec: i64 = 0
+let g_kw_w: i64 = 0
+let g_kw_rank: i64 = 0
+let g_kw_n: i64 = 0
+let g_kwl_ptr: i64 = 0
+let g_kwl_len: i64 = 0
+let g_kwl_line: i64 = 0
+let g_kwl_n: i64 = 0
+let g_kwp_a: i64 = 0
+let g_kwp_b: i64 = 0
+let g_kwp_n: i64 = 0
 // Entries of the stacks that are not in their registers yet (see
 // "Kernel functions"): by depth, g_ks_al the register of the scalar local
 // the entry is (-1: none), g_ks_ck 1 when it is the constant g_ks_cv,
@@ -6244,14 +6263,14 @@ fn vk_routines() (r: i64)
 //     v(2k) and v(2k + 1) on aarch64 (a vector of 256 bits is two of 128
 //     bits there), for k up to 2.
 //   - the locals: a scalar local gets one of x9 to x15 and x21 to x28, a
-//     vector local a pair of v6 to v27, in the order of their
-//     declarations; the locals after those live in the frame, 32 bytes
-//     each at sp + 64 + 32 * slot.
+//     vector local a pair of v6 to v27, those used most first
+//     (kern_weigh); the locals after those live in the frame, 32 bytes
+//     each at sp + 128 + 32 * slot.
 // The stacks hold 6 whole numbers and 3 vectors on every processor, so
 // that a kernel that one processor takes every other takes too.
 // x8, x16, x17 and v28 to v31 are scratch.  A kernel keeps x19 (the
 // data, which push_str needs), x20 and x29 as every function does, and
-// it saves x21 to x28 at sp, below its frame.  The scalar locals start
+// it saves x21 to x28 and d8 to d15 at sp, below its frame.  The scalar locals start
 // at 0, as the slots of a function do.
 //
 // The vector types (vec_type_word) are 1 f32x8 (8 floats of 4 bytes),
@@ -6285,6 +6304,15 @@ fn vec_mnemonic() (r: i64)
     if word_is("f32x8.sqrt") == 1 { mut r = 410 }
     if word_is("f32x8.sum") == 1 { mut r = 411 }
     if word_is("f32x8.hmax") == 1 { mut r = 412 }
+    if word_is("i8x32.load") == 1 { mut r = 413 }
+    if word_is("i8x32.dot4") == 1 { mut r = 414 }
+    if word_is("i32x8.hadd") == 1 { mut r = 415 }
+    if word_is("i32x8.add") == 1 { mut r = 416 }
+    if word_is("i32x8.sub") == 1 { mut r = 417 }
+    if word_is("i32x8.splat") == 1 { mut r = 418 }
+    if word_is("i32x8.sum") == 1 { mut r = 419 }
+    if word_is("i32x8.to_f32") == 1 { mut r = 420 }
+    if word_is("f32x8.to_i32") == 1 { mut r = 421 }
 }
 
 // 1 for the vector instructions that read or write memory: an offset may
@@ -6295,6 +6323,7 @@ fn vec_mem_op(op: i64) (r: i64)
     if op >= 401 {
         if op <= 403 { mut r = 1 }
     }
+    if op == 413 { mut r = 1 }
 }
 
 // The start of a kernel function: the code writer starts with empty
@@ -6309,6 +6338,7 @@ fn kern_begin() (r: i64)
     mut g_kl_n = 0
     mut g_kprev = 0
     mut r = ks_forget()
+    mut r = kern_weigh()
     if g_fmt >= 2 {
         if g_isa == 0 {
             mut r = a64_k_begin()
@@ -6360,16 +6390,245 @@ fn kern_body2() (r: i64)
 fn kern_slot(vk: i64) (r: i64)
 {
     let i: i64 = 0
+    let k: i64 = 0
+    let place: i64 = 0
     mut i = g_loc_n - 1
+    mut k = i - g_loc_base
     __mem_store(g_loc_kk + i * 8, vk)
     if vk == 0 {
-        __mem_store(g_loc_kr + i * 8, kern_sreg(g_kns))
+        mut place = g_kns
+    } else {
+        mut place = g_knv
+    }
+    if k < g_kw_n {
+        mut place = __mem_load(g_kw_rank + k * 8)
+    }
+    if vk == 0 {
+        __mem_store(g_loc_kr + i * 8, kern_sreg(place))
         mut g_kns = g_kns + 1
     } else {
-        __mem_store(g_loc_kr + i * 8, kern_vreg(g_knv))
+        __mem_store(g_loc_kr + i * 8, kern_vreg(place))
         mut g_knv = g_knv + 1
     }
     mut r = 0
+}
+
+// The weights of the locals of the kernel that starts at the next line,
+// read ahead to its .endfunc: every use of a local in an instruction
+// counts 8 to the power of the number of loops around it (6 at most), a
+// loop being the lines from a label to a later branch to it.  The locals
+// of each kind are ranked by weight (the first declared first when two
+// weigh the same), and kern_slot gives the registers by rank.  The text
+// is read twice, for the labels and the loops and then for the uses, and
+// the reader is left where it was.
+fn kern_weigh() (r: i64)
+{
+    let pos: i64 = 0
+    let line: i64 = 0
+    let lp: i64 = 0
+    let le: i64 = 0
+    let ws: i64 = 0
+    let wl: i64 = 0
+    let pass: i64 = 0
+    let more: i64 = 0
+    let i: i64 = 0
+    let j: i64 = 0
+    let k: i64 = 0
+    let vi: i64 = 0
+    let wi: i64 = 0
+    let wj: i64 = 0
+    mut pos = g_pos
+    mut line = g_line
+    mut lp = g_lp
+    mut le = g_le
+    mut ws = g_ws
+    mut wl = g_wl
+    mut g_kw_n = 0
+    mut g_kwl_n = 0
+    mut g_kwp_n = 0
+    mut pass = 0
+    while pass < 2 {
+        mut g_pos = pos
+        mut g_line = line
+        mut more = 1
+        while more == 1 {
+            if next_line() == 0 {
+                mut more = 0
+            } else {
+                if scan_word() > 0 {
+                    if word_is(".endfunc") == 1 {
+                        mut more = 0
+                    } else {
+                        mut r = kern_weigh_line(pass)
+                    }
+                }
+            }
+        }
+        mut pass = pass + 1
+    }
+    mut i = 0
+    while i < g_kw_n {
+        mut vi = __mem_load(g_kw_vec + i * 8)
+        mut wi = __mem_load(g_kw_w + i * 8)
+        mut k = 0
+        mut j = 0
+        while j < g_kw_n {
+            if __mem_load(g_kw_vec + j * 8) == vi {
+                mut wj = __mem_load(g_kw_w + j * 8)
+                if wj > wi { mut k = k + 1 }
+                if wj == wi {
+                    if j < i { mut k = k + 1 }
+                }
+            }
+            mut j = j + 1
+        }
+        __mem_store(g_kw_rank + i * 8, k)
+        mut i = i + 1
+    }
+    mut g_pos = pos
+    mut g_line = line
+    mut g_lp = lp
+    mut g_le = le
+    mut g_ws = ws
+    mut g_wl = wl
+    mut r = 0
+}
+
+// One line of the kernel for kern_weigh, its first word read: pass 0
+// notes the declarations, the labels and the loops, pass 1 the uses.
+fn kern_weigh_line(pass: i64) (r: i64)
+{
+    let kind: i64 = 0
+    let k: i64 = 0
+    let w: i64 = 0
+    let more: i64 = 0
+    mut r = 0
+    mut kind = 0
+    if g_lp < g_le {
+        if __byte_load(g_src, g_lp) == 58 {
+            mut kind = 2
+            if pass == 0 {
+                if g_kwl_n < 4096 {
+                    __mem_store(g_kwl_ptr + g_kwl_n * 8, g_ws)
+                    __mem_store(g_kwl_len + g_kwl_n * 8, g_wl)
+                    __mem_store(g_kwl_line + g_kwl_n * 8, g_line)
+                    mut g_kwl_n = g_kwl_n + 1
+                }
+            }
+        }
+    }
+    if kind == 0 {
+        if word_is("param") == 1 { mut kind = 1 }
+        if word_is("local") == 1 { mut kind = 1 }
+        if word_is("ret") == 1 {
+            if at_end() == 0 { mut kind = 1 }
+        }
+    }
+    if kind == 1 {
+        if pass == 0 {
+            if scan_word() > 0 {
+                if g_kw_n < 4096 {
+                    __mem_store(g_kw_ptr + g_kw_n * 8, g_ws)
+                    __mem_store(g_kw_len + g_kw_n * 8, g_wl)
+                    __mem_store(g_kw_vec + g_kw_n * 8, 0)
+                    __mem_store(g_kw_w + g_kw_n * 8, 0)
+                    if skip_char(58) == 1 {
+                        if scan_word() > 0 {
+                            if vec_type_word() > 0 {
+                                __mem_store(g_kw_vec + g_kw_n * 8, 1)
+                            }
+                        }
+                    }
+                    mut g_kw_n = g_kw_n + 1
+                }
+            }
+        }
+    }
+    if kind == 0 {
+        // an instruction: the words after its name
+        if pass == 1 {
+            mut w = kern_weigh_depth(g_line)
+        }
+        mut more = 1
+        while more == 1 {
+            if scan_word() == 0 {
+                if g_lp < g_le {
+                    mut g_lp = g_lp + 1
+                } else {
+                    mut more = 0
+                }
+            } else {
+                if pass == 0 {
+                    mut k = kern_weigh_find(g_kwl_ptr, g_kwl_len, g_kwl_n)
+                    if k >= 0 {
+                        if g_kwp_n < 4096 {
+                            __mem_store(g_kwp_a + g_kwp_n * 8, __mem_load(g_kwl_line + k * 8))
+                            __mem_store(g_kwp_b + g_kwp_n * 8, g_line)
+                            mut g_kwp_n = g_kwp_n + 1
+                        }
+                    }
+                } else {
+                    mut k = kern_weigh_find(g_kw_ptr, g_kw_len, g_kw_n)
+                    if k >= 0 {
+                        __mem_store(g_kw_w + k * 8, __mem_load(g_kw_w + k * 8) + w)
+                    }
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// The weight of a use at line u: 8 to the power of the loops around it.
+fn kern_weigh_depth(u: i64) (r: i64)
+{
+    let i: i64 = 0
+    let d: i64 = 0
+    mut r = 1
+    mut d = 0
+    mut i = 0
+    while i < g_kwp_n {
+        if __mem_load(g_kwp_a + i * 8) <= u {
+            if u <= __mem_load(g_kwp_b + i * 8) {
+                if d < 6 {
+                    mut r = r * 8
+                    mut d = d + 1
+                }
+            }
+        }
+        mut i = i + 1
+    }
+}
+
+// The index of the last word among the n names of the tables ptrs and
+// lens (bytes of the text), or -1.
+fn kern_weigh_find(ptrs: i64, lens: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    let j: i64 = 0
+    let p: i64 = 0
+    let same: i64 = 0
+    mut r = 0 - 1
+    mut i = 0
+    while i < n {
+        if __mem_load(lens + i * 8) == g_wl {
+            mut p = __mem_load(ptrs + i * 8)
+            mut same = 1
+            mut j = 0
+            while j < g_wl {
+                if __byte_load(g_src, p + j) != __byte_load(g_src, g_ws + j) {
+                    mut same = 0
+                    mut j = g_wl
+                }
+                mut j = j + 1
+            }
+            if same == 1 {
+                mut r = i
+                mut i = n
+            }
+        }
+        mut i = i + 1
+    }
 }
 
 // The register of the k-th scalar local of a kernel, -1 when it lives in
@@ -6414,7 +6673,7 @@ fn kslot_reg(slot: i64) (r: i64)
 
 fn kslot_off(slot: i64) (r: i64)
 {
-    mut r = 64 + 32 * slot
+    mut r = 128 + 32 * slot
 }
 
 // The size of the frame of the kernel being read: the place of the saved
@@ -6427,7 +6686,7 @@ fn kern_frame() (r: i64)
     if g_emit == 1 {
         mut n = __mem_load(g_fn_slots + g_scope * 8)
     }
-    mut r = 64 + 32 * n
+    mut r = 128 + 32 * n
 }
 
 // The operand stack of whole numbers: k_push gives the depth of the new
@@ -6912,11 +7171,17 @@ fn a64_k_begin() (r: i64)
     mut r = a64(0xA8817D3F)
     mut r = a64(0x17FFFFFD)
     // stp x21, x22, [sp] ; stp x23, x24, [sp, #16] ;
-    // stp x25, x26, [sp, #32] ; stp x27, x28, [sp, #48]
+    // stp x25, x26, [sp, #32] ; stp x27, x28, [sp, #48] ;
+    // stp d8, d9, [sp, #64] ; ... ; stp d14, d15, [sp, #112] (the vector
+    // locals may be in v8 to v15, whose low halves a function keeps)
     mut r = a64(0xA9005BF5)
     mut r = a64(0xA90163F7)
     mut r = a64(0xA9026BF9)
     mut r = a64(0xA90373FB)
+    mut r = a64(0x6D0427E8)
+    mut r = a64(0x6D052FEA)
+    mut r = a64(0x6D0637EC)
+    mut r = a64(0x6D073FEE)
     // mov x9 .. x15, xzr ; mov x21 .. x28, xzr
     mut i = 9
     while i <= 15 {
@@ -6936,11 +7201,16 @@ fn a64_k_begin() (r: i64)
 fn a64_k_return() (r: i64)
 {
     // ldp x21, x22, [sp] ; ldp x23, x24, [sp, #16] ;
-    // ldp x25, x26, [sp, #32] ; ldp x27, x28, [sp, #48]
+    // ldp x25, x26, [sp, #32] ; ldp x27, x28, [sp, #48] ;
+    // ldp d8, d9, [sp, #64] ; ... ; ldp d14, d15, [sp, #112]
     mut r = a64(0xA9405BF5)
     mut r = a64(0xA94163F7)
     mut r = a64(0xA9426BF9)
     mut r = a64(0xA94373FB)
+    mut r = a64(0x6D4427E8)
+    mut r = a64(0x6D452FEA)
+    mut r = a64(0x6D4637EC)
+    mut r = a64(0x6D473FEE)
     mut r = a64_epilogue()
 }
 
@@ -8027,6 +8297,104 @@ fn a64_kv_ins(op: i64) (r: i64)
         __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
         mut r = a64(0x6EA1F800 | (s << 5) | p)
         mut r = a64(0x6EA1F800 | ((s + 1) << 5) | (p + 1))
+    }
+    if op == 413 {
+        // i8x32.load: ldp q<p>, q<p+1>, [x<t>, #off]
+        mut t = ks_reg(g_kd - 1)
+        mut r = k_pop()
+        mut p = kern_vtreg(kv_push())
+        mut r = a64_k_qpair(1, p, t, g_a)
+    }
+    if op == 414 {
+        // i8x32.dot4: lane k of the i32x8 is the sum of the products of
+        // the bytes 4k to 4k + 3 (exact).
+        mut q = kv_reg(g_kvd - 1)
+        mut s = kv_reg(g_kvd - 2)
+        mut r = kv_pop()
+        mut p = kern_vtreg(g_kvd - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        if g_os == 0 {
+            // macOS runs on processors that all have sdot: for each half
+            // movi v28.2d, #0 ; sdot v28.4s, v<s>.16b, v<q>.16b, then
+            // mov v<p>, v28 ; mov v<p+1>, v29
+            mut h = 0
+            while h < 2 {
+                mut r = a64(0x6F00E41C + h)
+                mut r = a64(0x4E80941C | ((q + h) << 16) | ((s + h) << 5) | h)
+                mut h = h + 1
+            }
+            mut r = a64_vmov(p, 28)
+            mut r = a64_vmov(p + 1, 29)
+        } else {
+            // for each half: smull v28.8h, v<s>.8b, v<q>.8b ;
+            // smull2 v29.8h, v<s>.16b, v<q>.16b ; saddlp v28.4s, v28.8h ;
+            // saddlp v29.4s, v29.8h ; addp v<p>.4s, v28.4s, v29.4s
+            mut h = 0
+            while h < 2 {
+                mut r = a64(0x0E20C01C | ((q + h) << 16) | ((s + h) << 5))
+                mut r = a64(0x4E20C01D | ((q + h) << 16) | ((s + h) << 5))
+                mut r = a64(0x4E602B9C)
+                mut r = a64(0x4E602BBD)
+                mut r = a64(0x4EBDBF80 | (p + h))
+                mut h = h + 1
+            }
+        }
+    }
+    if op == 415 {
+        // i32x8.hadd: the neighbouring lanes added, a's then b's:
+        // addp v<p>.4s, v<s>.4s, v<s+1>.4s ; addp v<p+1>.4s, v<q>.4s, v<q+1>.4s
+        mut q = kv_reg(g_kvd - 1)
+        mut s = kv_reg(g_kvd - 2)
+        mut r = kv_pop()
+        mut p = kern_vtreg(g_kvd - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        mut r = a64(0x4EA0BC00 | ((s + 1) << 16) | (s << 5) | p)
+        mut r = a64(0x4EA0BC00 | ((q + 1) << 16) | (q << 5) | (p + 1))
+    }
+    if op >= 416 {
+        if op <= 417 {
+            // add (sub) v<p>.4s, v<s>.4s, v<q>.4s, both halves
+            mut b = 0x4EA08400
+            if op == 417 { mut b = 0x6EA08400 }
+            mut q = kv_reg(g_kvd - 1)
+            mut s = kv_reg(g_kvd - 2)
+            mut r = kv_pop()
+            mut p = kern_vtreg(g_kvd - 1)
+            __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+            mut r = a64(b | (q << 16) | (s << 5) | p)
+            mut r = a64(b | ((q + 1) << 16) | ((s + 1) << 5) | (p + 1))
+        }
+    }
+    if op == 418 {
+        // i32x8.splat: dup v<p>.4s, w<t> ; mov v<p+1>, v<p>
+        mut t = ks_reg(g_kd - 1)
+        mut r = k_pop()
+        mut p = kern_vtreg(kv_push())
+        mut r = a64(0x4E040C00 | (t << 5) | p)
+        mut r = a64_vmov(p + 1, p)
+    }
+    if op == 419 {
+        // i32x8.sum: the lanes added in 32 bits, the sign extended:
+        // add v30.4s, v<p>.4s, v<p+1>.4s ; addv s30, v30.4s ;
+        // smov x<t>, v30.s[0]
+        mut p = kv_reg(g_kvd - 1)
+        mut r = kv_pop()
+        mut t = k_push()
+        mut r = a64(0x4EA0841E | ((p + 1) << 16) | (p << 5))
+        mut r = a64(0x4EB1BBDE)
+        mut r = a64(0x4E042FC0 | t)
+    }
+    if op >= 420 {
+        if op <= 421 {
+            // scvtf (fcvtzs) v<p>.4s, v<s>.4s, both halves
+            mut b = 0x4E21D800
+            if op == 421 { mut b = 0x4EA1B800 }
+            mut s = kv_reg(g_kvd - 1)
+            mut p = kern_vtreg(g_kvd - 1)
+            __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+            mut r = a64(b | (s << 5) | p)
+            mut r = a64(b | ((s + 1) << 5) | (p + 1))
+        }
     }
     if op == 411 {
         // f32x8.sum, folded in halves: lane j gets lane j + 4, then
@@ -9541,7 +9909,214 @@ fn x64_kv_ins(op: i64) (r: i64)
             mut r = x64_k_movq_from(t, 14)
         }
     }
+    if op == 413 {
+        // i8x32.load: movups (vmovups) from [t + off]
+        mut t = ks_reg(g_kd - 1)
+        mut r = k_pop()
+        mut p = kern_vtreg(kv_push())
+        mut r = x64_kv_mem(1, p, t, g_a)
+    }
+    if op == 414 {
+        mut r = x64_kv_dot4()
+    }
+    if op == 415 {
+        mut r = x64_kv_hadd()
+    }
+    if op >= 416 {
+        if op <= 417 {
+            // paddd (psubd) p, q
+            mut opc = 0xFE
+            if op == 417 { mut opc = 0xFA }
+            mut q = kv_reg(g_kvd - 1)
+            mut p = kv_own(g_kvd - 2)
+            mut r = kv_pop()
+            if g_kavx == 1 {
+                mut r = x64_k_vrr(1, 1, 0, 1, opc, p, p, q)
+            } else {
+                mut r = x64_k_rr(0x66, 0, 2, 0x0F00 | opc, p, q)
+                mut r = x64_k_rr(0x66, 0, 2, 0x0F00 | opc, p + 1, q + 1)
+            }
+        }
+    }
+    if op == 418 {
+        // i32x8.splat: movd xmm<p>, t32 ; then vpbroadcastd ymm<p>, xmm<p>
+        // (AVX2) or pshufd xmm<p>, xmm<p>, 0 ; movaps xmm<p+1>, xmm<p>
+        mut t = ks_reg(g_kd - 1)
+        mut r = k_pop()
+        mut p = kern_vtreg(kv_push())
+        mut r = x64_k_sse(0x66, 0, 0x6E, p, t, 0 - 1)
+        if g_kavx == 1 {
+            mut r = x64_k_vrr(2, 1, 0, 1, 0x58, p, 0 - 1, p)
+        } else {
+            mut r = x64_k_rr(0x66, 0, 2, 0x0F70, p, p)
+            mut r = code8(0)
+            mut r = x64_k_rr(0, 0, 2, 0x0F28, p + 1, p)
+        }
+    }
+    if op == 419 {
+        // i32x8.sum: the lanes added in 32 bits into xmm14 (the halves,
+        // then pshufd 0x4E and 0xB1), movd t32, xmm14 ; movsxd t, t32
+        mut p = kv_reg(g_kvd - 1)
+        mut r = kv_pop()
+        mut t = kern_treg(k_push())
+        if g_kavx == 1 {
+            mut r = x64_k_vrr(3, 1, 0, 1, 0x39, p, 0 - 1, 14)
+            mut r = code8(1)
+            mut r = x64_k_vrr(1, 1, 0, 0, 0xFE, 14, 14, p)
+        } else {
+            mut r = x64_k_rr(0, 0, 2, 0x0F28, 14, p)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0FFE, 14, p + 1)
+        }
+        mut r = x64_k_sse(0x66, 0, 0x70, 15, 14, 0 - 1)
+        mut r = code8(0x4E)
+        mut r = x64_k_sse(0x66, 0, 0xFE, 14, 15, 14)
+        mut r = x64_k_sse(0x66, 0, 0x70, 15, 14, 0 - 1)
+        mut r = code8(0xB1)
+        mut r = x64_k_sse(0x66, 0, 0xFE, 14, 15, 14)
+        mut r = x64_k_sse(0x66, 0, 0x7E, 14, t, 0 - 1)
+        mut r = x64_k_rr(0, 1, 1, 0x63, t, t)
+    }
+    if op >= 420 {
+        if op <= 421 {
+            // cvtdq2ps (cvttps2dq) p, s
+            mut h = 0
+            if op == 421 { mut h = 0xF3 }
+            mut s = kv_reg(g_kvd - 1)
+            mut p = kern_vtreg(g_kvd - 1)
+            __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+            if g_kavx == 1 {
+                mut r = x64_k_vrr(1, x64_k_pp(h), 0, 1, 0x5B, p, 0 - 1, s)
+            } else {
+                mut r = x64_k_rr(h, 0, 2, 0x0F5B, p, s)
+                mut r = x64_k_rr(h, 0, 2, 0x0F5B, p + 1, s + 1)
+            }
+        }
+    }
     mut r = 0
+}
+
+// i8x32.dot4: lane k of the i32x8 is the sum of the products of the
+// bytes 4k to 4k + 3.  The bytes become words with their sign (the byte
+// in the high half of a word, then a shift right by 8), pmaddwd adds the
+// products in pairs, and the pairs of pairs are added.
+fn x64_kv_dot4() (r: i64)
+{
+    let p: i64 = 0
+    let q: i64 = 0
+    let s: i64 = 0
+    let h: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    if g_kavx == 1 {
+        // vextracti128 xmm14, ymm<s>, 1 ; vpmovsxbw ymm14, xmm14 ;
+        // vextracti128 xmm15, ymm<q>, 1 ; vpmovsxbw ymm15, xmm15 ;
+        // vpmaddwd ymm14, ymm14, ymm15 (the pairs of bytes 16 to 31) ;
+        // vpmovsxbw ymm15, xmm<s> ; vpmovsxbw ymm<p>, xmm<q> ;
+        // vpmaddwd ymm<p>, ymm15, ymm<p> (the pairs of bytes 0 to 15) ;
+        // vphaddd ymm<p>, ymm<p>, ymm14 ; vpermq ymm<p>, ymm<p>, 0xD8
+        mut q = kv_reg(g_kvd - 1)
+        mut s = kv_reg(g_kvd - 2)
+        mut r = kv_pop()
+        mut p = kern_vtreg(g_kvd - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        mut r = x64_k_vrr(3, 1, 0, 1, 0x39, s, 0 - 1, 14)
+        mut r = code8(1)
+        mut r = x64_k_vrr(2, 1, 0, 1, 0x20, 14, 0 - 1, 14)
+        mut r = x64_k_vrr(3, 1, 0, 1, 0x39, q, 0 - 1, 15)
+        mut r = code8(1)
+        mut r = x64_k_vrr(2, 1, 0, 1, 0x20, 15, 0 - 1, 15)
+        mut r = x64_k_vrr(1, 1, 0, 1, 0xF5, 14, 14, 15)
+        mut r = x64_k_vrr(2, 1, 0, 1, 0x20, 15, 0 - 1, s)
+        mut r = x64_k_vrr(2, 1, 0, 1, 0x20, p, 0 - 1, q)
+        mut r = x64_k_vrr(1, 1, 0, 1, 0xF5, p, 15, p)
+        mut r = x64_k_vrr(2, 1, 0, 1, 0x02, p, p, 14)
+        mut r = x64_k_vrr(3, 1, 1, 1, 0x00, p, 0 - 1, p)
+        mut r = code8(0xD8)
+    } else {
+        // b in its own registers, which serve as scratch.  For each
+        // half (a = s + h, b = q + h):
+        // punpcklbw xmm14, xmm<a> ; psraw xmm14, 8 ;
+        // punpcklbw xmm15, xmm<b> ; psraw xmm15, 8 ; pmaddwd xmm14, xmm15 ;
+        // punpckhbw xmm15, xmm<a> ; psraw xmm15, 8 ;
+        // punpckhbw xmm<b>, xmm<b> ; psraw xmm<b>, 8 ; pmaddwd xmm15, xmm<b> ;
+        // movaps xmm<b>, xmm14 ; shufps xmm14, xmm15, 0x88 ;
+        // shufps xmm<b>, xmm15, 0xDD ; paddd xmm14, xmm<b> ;
+        // movaps xmm<p+h>, xmm14
+        mut q = kv_own(g_kvd - 1)
+        mut s = kv_reg(g_kvd - 2)
+        mut r = kv_pop()
+        mut p = kern_vtreg(g_kvd - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        mut h = 0
+        while h < 2 {
+            mut a = s + h
+            mut b = q + h
+            mut r = x64_k_rr(0x66, 0, 2, 0x0F60, 14, a)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0F71, 4, 14)
+            mut r = code8(8)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0F60, 15, b)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0F71, 4, 15)
+            mut r = code8(8)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0FF5, 14, 15)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0F68, 15, a)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0F71, 4, 15)
+            mut r = code8(8)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0F68, b, b)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0F71, 4, b)
+            mut r = code8(8)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0FF5, 15, b)
+            mut r = x64_k_rr(0, 0, 2, 0x0F28, b, 14)
+            mut r = x64_k_rr(0, 0, 2, 0x0FC6, 14, 15)
+            mut r = code8(0x88)
+            mut r = x64_k_rr(0, 0, 2, 0x0FC6, b, 15)
+            mut r = code8(0xDD)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0FFE, 14, b)
+            mut r = x64_k_rr(0, 0, 2, 0x0F28, p + h, 14)
+            mut h = h + 1
+        }
+    }
+}
+
+// i32x8.hadd: the neighbouring lanes added, those of a, then those of b.
+fn x64_kv_hadd() (r: i64)
+{
+    let p: i64 = 0
+    let q: i64 = 0
+    let s: i64 = 0
+    if g_kavx == 1 {
+        // vphaddd ymm<p>, ymm<s>, ymm<q> ; vpermq ymm<p>, ymm<p>, 0xD8
+        mut q = kv_reg(g_kvd - 1)
+        mut s = kv_reg(g_kvd - 2)
+        mut r = kv_pop()
+        mut p = kern_vtreg(g_kvd - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        mut r = x64_k_vrr(2, 1, 0, 1, 0x02, p, s, q)
+        mut r = x64_k_vrr(3, 1, 1, 1, 0x00, p, 0 - 1, p)
+        mut r = code8(0xD8)
+    } else {
+        // the even and the odd lanes of a (shufps 0x88 and 0xDD) added
+        // in xmm14, those of b (in its own registers) in xmm15
+        mut q = kv_own(g_kvd - 1)
+        mut s = kv_reg(g_kvd - 2)
+        mut r = kv_pop()
+        mut p = kern_vtreg(g_kvd - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        mut r = x64_k_rr(0, 0, 2, 0x0F28, 14, s)
+        mut r = x64_k_rr(0, 0, 2, 0x0FC6, 14, s + 1)
+        mut r = code8(0x88)
+        mut r = x64_k_rr(0, 0, 2, 0x0F28, 15, s)
+        mut r = x64_k_rr(0, 0, 2, 0x0FC6, 15, s + 1)
+        mut r = code8(0xDD)
+        mut r = x64_k_rr(0x66, 0, 2, 0x0FFE, 14, 15)
+        mut r = x64_k_rr(0, 0, 2, 0x0F28, 15, q)
+        mut r = x64_k_rr(0, 0, 2, 0x0FC6, 15, q + 1)
+        mut r = code8(0x88)
+        mut r = x64_k_rr(0, 0, 2, 0x0FC6, q, q + 1)
+        mut r = code8(0xDD)
+        mut r = x64_k_rr(0x66, 0, 2, 0x0FFE, 15, q)
+        mut r = x64_k_rr(0, 0, 2, 0x0F28, p, 14)
+        mut r = x64_k_rr(0, 0, 2, 0x0F28, p + 1, 15)
+    }
 }
 
 // === The runtime written in alang ===
@@ -11473,6 +12048,16 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_loc_kk = alloc(524288)
         mut g_loc_kr = alloc(524288)
         mut g_kl_ptr = alloc(32768)
+        mut g_kw_ptr = alloc(32768)
+        mut g_kw_len = alloc(32768)
+        mut g_kw_vec = alloc(32768)
+        mut g_kw_w = alloc(32768)
+        mut g_kw_rank = alloc(32768)
+        mut g_kwl_ptr = alloc(32768)
+        mut g_kwl_len = alloc(32768)
+        mut g_kwl_line = alloc(32768)
+        mut g_kwp_a = alloc(32768)
+        mut g_kwp_b = alloc(32768)
         mut g_kl_len = alloc(32768)
         mut g_kl_dep = alloc(32768)
         mut g_ks_al = alloc(256)
