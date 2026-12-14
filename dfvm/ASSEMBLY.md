@@ -949,7 +949,10 @@ functions" in `selfhost/dfvm_as.al` has the details):
   or a YMM register (AVX2). An entry is written to its register only
   when it has to be: a local or a constant on the stack, a comparison
   that a branch takes, and the result of a float operation that goes to
-  a local are used where they are;
+  a local are used where they are. On aarch64 the result of a vector
+  operation (`+ - * /`, `min`, `max`, `dot4`, `hadd`, the conversions)
+  that goes to a local in a register is written into that register, and
+  a vector loaded just before it goes to such a local is loaded there;
 - the locals that are used most get registers: a use counts 8 for every
   loop around it (the lines from a label to a later branch back to it).
   aarch64 has 15 registers for whole numbers (`x9` to `x15`, `x21` to

@@ -874,7 +874,10 @@ part of it a name. The locals that loops use most get the registers.
 `examples/kernels.al` writes the f32, bf16 and q8 kernels of the
 assembler (`__vec_dot_f32`, `__vec_matvec_q8` and others) as kernel
 functions with their order of operations, and
-`examples/kernels_check.al` checks that they give the same bits.
+`examples/kernels_check.al` checks that they give the same bits. Its
+`kmatmul_q8` and `kmatmul_bf16` multiply a matrix by several vectors,
+each with the bits of `__vec_matvec_q8` or `__vec_matvec_bf16_f32`,
+reading each row once for all of them.
 
 ## The result of a function
 

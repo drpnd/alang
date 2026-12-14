@@ -260,6 +260,11 @@ let g_kvpo: i64 = 0
 let g_kvpo_op: i64 = 0
 let g_kvpo_a: i64 = 0
 let g_kvpo_b: i64 = 0
+// The load just written into vector registers (a64_kv_loaded): the code
+// position after it, its instructions and its first register.
+let g_kvld_end: i64 = 0
+let g_kvld_n: i64 = 0
+let g_kvld_p: i64 = 0
 // x86-64 (see "Kernel functions", x86-64): g_kavx is 1 while the AVX2
 // body of a kernel is written, 0 for the SSE2 body.  g_kb_body is 1
 // while the first of two bodies is written, 2 for the second, 0 when the
@@ -7399,14 +7404,90 @@ fn a64_kv_po_write(dst: i64) (r: i64)
     let base: i64 = 0
     let q: i64 = 0
     let s: i64 = 0
+    let h: i64 = 0
     mut q = g_kvpo_b
     mut s = g_kvpo_a
+    mut r = 0
+    // lane by lane: the first half reads only the first halves, so dst
+    // may be an operand
     if g_kvpo_op == 404 { mut base = 0x4E20D400 }
     if g_kvpo_op == 405 { mut base = 0x4EA0D400 }
     if g_kvpo_op == 406 { mut base = 0x6E20DC00 }
     if g_kvpo_op == 407 { mut base = 0x6E20FC00 }
-    mut r = a64(base | (q << 16) | (s << 5) | dst)
-    mut r = a64(base | ((q + 1) << 16) | ((s + 1) << 5) | (dst + 1))
+    if g_kvpo_op == 416 { mut base = 0x4EA08400 }
+    if g_kvpo_op == 417 { mut base = 0x6EA08400 }
+    if base != 0 {
+        mut r = a64(base | (q << 16) | (s << 5) | dst)
+        mut r = a64(base | ((q + 1) << 16) | ((s + 1) << 5) | (dst + 1))
+    }
+    // scvtf (fcvtzs) v<dst>.4s, v<s>.4s, both halves
+    if g_kvpo_op == 420 { mut base = 0x4E21D800 }
+    if g_kvpo_op == 421 { mut base = 0x4EA1B800 }
+    if g_kvpo_op >= 420 {
+        mut r = a64(base | (s << 5) | dst)
+        mut r = a64(base | ((s + 1) << 5) | (dst + 1))
+    }
+    if g_kvpo_op == 414 {
+        // i8x32.dot4: lane k of the i32x8 is the sum of the products of
+        // the bytes 4k to 4k + 3 (exact)
+        if g_os == 0 {
+            // macOS runs on processors that all have sdot.  When dst is
+            // not an operand: movi v<dst>.2d, #0 ; sdot v<dst>.4s,
+            // v<s>.16b, v<q>.16b for each half; else the same into v28
+            // and v29, then mov v<dst>, v28 ; mov v<dst+1>, v29
+            if dst != s && dst != q {
+                mut h = 0
+                while h < 2 {
+                    mut r = a64(0x6F00E400 | (dst + h))
+                    mut r = a64(0x4E809400 | ((q + h) << 16) | ((s + h) << 5) | (dst + h))
+                    mut h = h + 1
+                }
+            } else {
+                mut h = 0
+                while h < 2 {
+                    mut r = a64(0x6F00E41C + h)
+                    mut r = a64(0x4E80941C | ((q + h) << 16) | ((s + h) << 5) | h)
+                    mut h = h + 1
+                }
+                mut r = a64_vmov(dst, 28)
+                mut r = a64_vmov(dst + 1, 29)
+            }
+        } else {
+            // for each half: smull v28.8h, v<s>.8b, v<q>.8b ;
+            // smull2 v29.8h, v<s>.16b, v<q>.16b ; saddlp v28.4s, v28.8h ;
+            // saddlp v29.4s, v29.8h ; addp v<dst+h>.4s, v28.4s, v29.4s
+            // (the first half reads only the first halves)
+            mut h = 0
+            while h < 2 {
+                mut r = a64(0x0E20C01C | ((q + h) << 16) | ((s + h) << 5))
+                mut r = a64(0x4E20C01D | ((q + h) << 16) | ((s + h) << 5))
+                mut r = a64(0x4E602B9C)
+                mut r = a64(0x4E602BBD)
+                mut r = a64(0x4EBDBF80 | (dst + h))
+                mut h = h + 1
+            }
+        }
+    }
+    if g_kvpo_op == 415 {
+        // i32x8.hadd: the neighbouring lanes added, a's then b's:
+        // addp v<dst>.4s, v<s>.4s, v<s+1>.4s ;
+        // addp v<dst+1>.4s, v<q>.4s, v<q+1>.4s.  When dst is b, the
+        // second first; when it is both, the first through v30.
+        if dst != q {
+            mut r = a64(0x4EA0BC00 | ((s + 1) << 16) | (s << 5) | dst)
+            mut r = a64(0x4EA0BC00 | ((q + 1) << 16) | (q << 5) | (dst + 1))
+        } else {
+            if dst != s {
+                mut r = a64(0x4EA0BC00 | ((q + 1) << 16) | (q << 5) | (dst + 1))
+                mut r = a64(0x4EA0BC00 | ((s + 1) << 16) | (s << 5) | dst)
+            } else {
+                mut r = a64(0x4EA0BC00 | ((s + 1) << 16) | (s << 5) | 30)
+                mut r = a64(0x4EA0BC00 | ((q + 1) << 16) | (q << 5) | (dst + 1))
+                mut r = a64_vmov(dst, 30)
+            }
+        }
+    }
+    mut r = 0
 }
 
 // The scalar local slot onto the operand stack: a local in a register
@@ -7491,6 +7572,74 @@ fn a64_kv_push_local(slot: i64) (r: i64)
     mut r = 0
 }
 
+// A load into the vector registers p, p + 1 has just been written: its
+// last n instructions (n = 1, ldp, or 2, shll and shll2) end at the
+// code position now, which a64_kv_pop_local may change to load into a
+// local instead.
+fn a64_kv_loaded(n: i64, p: i64) (r: i64)
+{
+    mut g_kvld_end = g_code_pos
+    mut g_kvld_n = n
+    mut g_kvld_p = p
+    mut r = 0
+}
+
+// 1 when the instructions just written (a64_kv_loaded) load the top of
+// the vector stack, a vector of its own that no other entry shares; then
+// they load into v<reg>, v<reg + 1> instead.
+fn a64_kv_reload(reg: i64) (r: i64)
+{
+    let p: i64 = 0
+    let d: i64 = 0
+    let w: i64 = 0
+    let at: i64 = 0
+    mut r = 0
+    mut p = g_kvd - 1
+    if g_kvld_end == g_code_pos && g_kvld_end > 0 && kern_vtreg(p) == g_kvld_p && __mem_load(g_kv_al + p * 8) < 0 {
+        mut r = 1
+        mut d = 0
+        while d < g_kvd {
+            if __mem_load(g_kv_al + d * 8) == reg { mut r = 0 }
+            mut d = d + 1
+        }
+    }
+    if r == 1 {
+        if g_emit == 1 {
+            if g_kvld_n == 1 {
+                // ldp: Rt in bits 0 to 4, Rt2 in bits 10 to 14
+                mut at = g_code_pos - 4
+                mut w = a64_word_at(at)
+                mut w = (w & (0xFFFFFFFF - 0x7C1F)) | ((reg + 1) << 10) | reg
+                mut r = a64_word_put(at, w)
+            } else {
+                // shll and shll2: Rd in bits 0 to 4
+                mut at = g_code_pos - 8
+                mut w = a64_word_at(at)
+                mut r = a64_word_put(at, (w & (0xFFFFFFFF - 31)) | reg)
+                mut w = a64_word_at(at + 4)
+                mut r = a64_word_put(at + 4, (w & (0xFFFFFFFF - 31)) | (reg + 1))
+            }
+        }
+        mut g_kvld_end = 0
+        mut r = 1
+    }
+}
+
+// The instruction word written at code position at (phase 2).
+fn a64_word_at(at: i64) (r: i64)
+{
+    mut r = __byte_load(g_code, at) | (__byte_load(g_code, at + 1) << 8) | (__byte_load(g_code, at + 2) << 16) | (__byte_load(g_code, at + 3) << 24)
+}
+
+fn a64_word_put(at: i64, w: i64) (r: i64)
+{
+    __byte_store(g_code, at, w & 255)
+    __byte_store(g_code, at + 1, (w >> 8) & 255)
+    __byte_store(g_code, at + 2, (w >> 16) & 255)
+    __byte_store(g_code, at + 3, (w >> 24) & 255)
+    mut r = 0
+}
+
 // The top of the vector stack into the vector local slot.
 fn a64_kv_pop_local(slot: i64) (r: i64)
 {
@@ -7508,6 +7657,11 @@ fn a64_kv_pop_local(slot: i64) (r: i64)
                 mut r = kv_unalias(reg)
                 mut r = kv_po_write(reg)
                 __mem_store(g_kv_al + p * 8, reg)
+            } else {
+                // a load straight into the local
+                if a64_kv_reload(reg) == 1 {
+                    __mem_store(g_kv_al + p * 8, reg)
+                }
             }
             if __mem_load(g_kv_al + p * 8) != reg {
                 mut r = kv_unalias(reg)
@@ -8226,6 +8380,7 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = k_pop()
         mut p = kern_vtreg(kv_push())
         mut r = a64_k_qpair(1, p, t, g_a)
+        mut r = a64_kv_loaded(1, p)
     }
     if op == 402 {
         // f32x8.load_bf16: ldr q30, [x<t>, #off] ;
@@ -8247,6 +8402,7 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = a64(0x3DC0001E | ((h / 16) << 10) | (b << 5))
         mut r = a64(0x2E613BC0 | p)
         mut r = a64(0x6E613BC0 | (p + 1))
+        mut r = a64_kv_loaded(2, p)
     }
     if op == 403 {
         // f32x8.store: stp q<p>, q<p+1>, [x<t>, #off]
@@ -8304,65 +8460,21 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = k_pop()
         mut p = kern_vtreg(kv_push())
         mut r = a64_k_qpair(1, p, t, g_a)
+        mut r = a64_kv_loaded(1, p)
     }
-    if op == 414 {
-        // i8x32.dot4: lane k of the i32x8 is the sum of the products of
-        // the bytes 4k to 4k + 3 (exact).
-        mut q = kv_reg(g_kvd - 1)
-        mut s = kv_reg(g_kvd - 2)
-        mut r = kv_pop()
-        mut p = kern_vtreg(g_kvd - 1)
-        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
-        if g_os == 0 {
-            // macOS runs on processors that all have sdot: for each half
-            // movi v28.2d, #0 ; sdot v28.4s, v<s>.16b, v<q>.16b, then
-            // mov v<p>, v28 ; mov v<p+1>, v29
-            mut h = 0
-            while h < 2 {
-                mut r = a64(0x6F00E41C + h)
-                mut r = a64(0x4E80941C | ((q + h) << 16) | ((s + h) << 5) | h)
-                mut h = h + 1
-            }
-            mut r = a64_vmov(p, 28)
-            mut r = a64_vmov(p + 1, 29)
-        } else {
-            // for each half: smull v28.8h, v<s>.8b, v<q>.8b ;
-            // smull2 v29.8h, v<s>.16b, v<q>.16b ; saddlp v28.4s, v28.8h ;
-            // saddlp v29.4s, v29.8h ; addp v<p>.4s, v28.4s, v29.4s
-            mut h = 0
-            while h < 2 {
-                mut r = a64(0x0E20C01C | ((q + h) << 16) | ((s + h) << 5))
-                mut r = a64(0x4E20C01D | ((q + h) << 16) | ((s + h) << 5))
-                mut r = a64(0x4E602B9C)
-                mut r = a64(0x4E602BBD)
-                mut r = a64(0x4EBDBF80 | (p + h))
-                mut h = h + 1
-            }
-        }
-    }
-    if op == 415 {
-        // i32x8.hadd: the neighbouring lanes added, a's then b's:
-        // addp v<p>.4s, v<s>.4s, v<s+1>.4s ; addp v<p+1>.4s, v<q>.4s, v<q+1>.4s
-        mut q = kv_reg(g_kvd - 1)
-        mut s = kv_reg(g_kvd - 2)
-        mut r = kv_pop()
-        mut p = kern_vtreg(g_kvd - 1)
-        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
-        mut r = a64(0x4EA0BC00 | ((s + 1) << 16) | (s << 5) | p)
-        mut r = a64(0x4EA0BC00 | ((q + 1) << 16) | (q << 5) | (p + 1))
-    }
-    if op >= 416 {
+    if op >= 414 {
         if op <= 417 {
-            // add (sub) v<p>.4s, v<s>.4s, v<q>.4s, both halves
-            mut b = 0x4EA08400
-            if op == 417 { mut b = 0x6EA08400 }
+            // i8x32.dot4, i32x8.hadd, i32x8.add, i32x8.sub: written by
+            // a64_kv_po_write, into the local that takes the result when
+            // the next instruction stores it (as f32x8.add)
             mut q = kv_reg(g_kvd - 1)
             mut s = kv_reg(g_kvd - 2)
             mut r = kv_pop()
-            mut p = kern_vtreg(g_kvd - 1)
             __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
-            mut r = a64(b | (q << 16) | (s << 5) | p)
-            mut r = a64(b | ((q + 1) << 16) | ((s + 1) << 5) | (p + 1))
+            mut g_kvpo = 1
+            mut g_kvpo_op = op
+            mut g_kvpo_a = s
+            mut g_kvpo_b = q
         }
     }
     if op == 418 {
@@ -8386,14 +8498,13 @@ fn a64_kv_ins(op: i64) (r: i64)
     }
     if op >= 420 {
         if op <= 421 {
-            // scvtf (fcvtzs) v<p>.4s, v<s>.4s, both halves
-            mut b = 0x4E21D800
-            if op == 421 { mut b = 0x4EA1B800 }
+            // i32x8.to_f32, f32x8.to_i32: written by a64_kv_po_write
             mut s = kv_reg(g_kvd - 1)
-            mut p = kern_vtreg(g_kvd - 1)
             __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
-            mut r = a64(b | (s << 5) | p)
-            mut r = a64(b | ((s + 1) << 5) | (p + 1))
+            mut g_kvpo = 1
+            mut g_kvpo_op = op
+            mut g_kvpo_a = s
+            mut g_kvpo_b = s
         }
     }
     if op == 411 {

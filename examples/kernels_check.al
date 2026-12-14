@@ -84,21 +84,28 @@ fn check_max_zeros() (r: i64)
 }
 
 // The q8 matrix of 5 rows times a q8 vector, for cols values: random
-// scales and random bytes (also -128), against __vec_matvec_q8.
+// scales and random bytes (also -128), against __vec_matvec_q8; and
+// times 3 vectors (kmatmul_q8) against __vec_matvec_q8 for each.
 fn check_q8(cols: i64) (r: i64)
 {
     let rows: i64 = 5
+    let nt: i64 = 3
     let nb: i64 = (cols + 31) / 32
     let qs: i64 = 4 * nb + cols
+    let xs: i64 = qs + 4
     let w: [i8] = make([i8], rows * qs + 1)
-    let x: [i8] = make([i8], qs + 1)
-    let o1: [f32] = make([f32], rows)
-    let o2: [f32] = make([f32], rows)
+    let x: [i8] = make([i8], nt * xs + 1)
+    let o1: [f32] = make([f32], nt * (rows + 2))
+    let o2: [f32] = make([f32], nt * (rows + 2))
     let i: i64 = 0
     let k: i64 = 0
-    while k <= rows {
+    while k < rows + nt {
         let q: [i8] = x[0..qs]
-        if k < rows { mut q = w[k * qs .. k * qs + qs] }
+        if k < rows {
+            mut q = w[k * qs .. k * qs + qs]
+        } else {
+            mut q = x[(k - rows) * xs .. (k - rows) * xs + qs]
+        }
         let sc: [f32] = view([f32], q.ptr, nb)
         mut i = 0
         while i < nb {
@@ -115,8 +122,27 @@ fn check_q8(cols: i64) (r: i64)
     }
     let z: i64 = 0
     mut z = __vec_matvec_q8(o1.ptr, w.ptr, x.ptr, rows, cols)
-    mut z = kmatvec_q8(o2, w[0 .. rows * qs], x[0..qs], cols)
+    mut z = kmatvec_q8(o2[0..rows], w[0 .. rows * qs], x[0..qs], cols)
     mut r = check("matvec_q8", cols, ndiff(o1, o2, rows))
+    let b: i64 = 0
+    while b < nt {
+        mut z = __vec_matvec_q8(o1.ptr + b * (rows + 2) * 4, w.ptr, x.ptr + b * xs, rows, cols)
+        mut b = b + 1
+    }
+    mut z = kmatmul_q8(o2, rows + 2, w[0 .. rows * qs], x, xs, nt, cols)
+    mut r = r + check("matmul_q8", cols, ndiff(o1, o2, nt * (rows + 2)))
+}
+
+// The bf16 matrix w of 3 rows of n times the 2 vectors of x (at x[0] and
+// x[n + 3]), against __vec_matvec_bf16_f32 for each.
+fn check_mm_bf16(w: [bf16], x: [f32], n: i64) (r: i64)
+{
+    let o1: [f32] = make([f32], 10)
+    let o2: [f32] = make([f32], 10)
+    let z: i64 = __vec_matvec_bf16_f32(o1.ptr, w.ptr, x.ptr, 3, n)
+    mut z = __vec_matvec_bf16_f32(o1.ptr + 5 * 4, w.ptr, x.ptr + (n + 3) * 4, 3, n)
+    mut z = kmatmul_bf16(o2, 5, w[0 .. 3 * n], x, n + 3, 2, n)
+    mut r = check("matmul_bf16", n, ndiff(o1, o2, 10))
 }
 
 fn main() (r: i64)
@@ -138,8 +164,9 @@ fn main() (r: i64)
     let si: i64 = 0
     while si < sizes.len {
         let n: i64 = sizes[si]
-        let a: [f32] = make([f32], n + 1)
-        let b: [f32] = make([f32], n + 1)
+        let ab: [f32] = make([f32], 2 * n + 6)
+        let a: [f32] = ab[0 .. n + 1]
+        let b: [f32] = ab[n + 3 .. 2 * n + 4]
         let w: [bf16] = make([bf16], 3 * n + 1)
         let o1: [f32] = make([f32], n + 4)
         let o2: [f32] = make([f32], n + 4)
@@ -190,6 +217,7 @@ fn main() (r: i64)
         mut z = __vec_matvec_bf16_f32(o1.ptr, w.ptr, a.ptr, 3, n)
         mut z = kmatvec_bf16(o2[0..3], w, an)
         mut bad = bad + check("matvec_bf16", n, ndiff(o1, o2, 3))
+        mut bad = bad + check_mm_bf16(w, ab, n)
         mut si = si + 1
     }
     mut bad = bad + check_max_zeros()
