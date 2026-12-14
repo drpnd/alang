@@ -8044,24 +8044,25 @@ fn a64_kv_ins(op: i64) (r: i64)
         mut r = a64(0x9E6603C0 | t)
     }
     if op == 412 {
-        // f32x8.hmax, folded in halves like the sum with max(a, b) =
-        // a > b ? a : b in place of +: mov v30, v<p> ;
-        // fcmgt v28.4s, v30.4s, v<p+1>.4s ; bif v30, v<p+1>, v28 ;
-        // ext v31, v30, v30, #8 ; fcmgt v28, v30, v31 ; bif v30, v31, v28 ;
-        // ext v31, v30, v30, #4 ; fcmgt ; bif ; fcvt d30, s30 ;
+        // f32x8.hmax, folded in halves like the sum, the lane with the
+        // higher place taking the place of the lower one when it is
+        // greater (as the maximum of vec_max_f32): mov v30, v<p> ;
+        // fcmgt v28.4s, v<p+1>.4s, v30.4s ; bit v30, v<p+1>, v28 ;
+        // ext v31, v30, v30, #8 ; fcmgt v28, v31, v30 ; bit v30, v31, v28 ;
+        // ext v31, v30, v30, #4 ; fcmgt ; bit ; fcvt d30, s30 ;
         // fmov x<t>, d30
         mut p = kv_reg(g_kvd - 1)
         mut r = kv_pop()
         mut t = k_push()
         mut r = a64_vmov(30, p)
-        mut r = a64(0x6EA0E7DC | ((p + 1) << 16))
-        mut r = a64(0x6EFC1C1E | ((p + 1) << 5))
+        mut r = a64(0x6EBEE41C | ((p + 1) << 5))
+        mut r = a64(0x6EBC1C1E | ((p + 1) << 5))
         mut r = a64(0x6E1E43DF)
-        mut r = a64(0x6EBFE7DC)
-        mut r = a64(0x6EFC1FFE)
+        mut r = a64(0x6EBEE7FC)
+        mut r = a64(0x6EBC1FFE)
         mut r = a64(0x6E1E23DF)
-        mut r = a64(0x6EBFE7DC)
-        mut r = a64(0x6EFC1FFE)
+        mut r = a64(0x6EBEE7FC)
+        mut r = a64(0x6EBC1FFE)
         mut r = a64(0x1E22C3DE)
         mut r = a64(0x9E6603C0 | t)
     }
@@ -9380,9 +9381,30 @@ fn x64_k_ins(op: i64) (r: i64)
 
 // The fold of the vector at register p into the low float of xmm14 (see
 // a64_kv_ins, f32x8.sum and f32x8.hmax): opc 0x58 (add) or 0x5F (max),
-// lane j gets lane j + 4, then j + 2, then j + 1, the lower lane first.
+// lane j gets lane j + 4, then j + 2, then j + 1.  An addition takes the
+// lower lane first; max takes the higher lane first (maxps gives the
+// first operand when it is greater, else the second).
 fn x64_kv_fold(p: i64, opc: i64) (r: i64)
 {
+    if opc == 0x5F {
+        if g_kavx == 1 {
+            // vextractf128 xmm14, ymm<p>, 1 ; vmaxps xmm14, xmm14, xmm<p>
+            mut r = x64_k_vrr(3, 1, 0, 1, 0x19, p, 0 - 1, 14)
+            mut r = code8(1)
+            mut r = x64_k_vrr(1, 0, 0, 0, opc, 14, 14, p)
+        } else {
+            // movaps xmm14, xmm<p+1> ; maxps xmm14, xmm<p>
+            mut r = x64_k_rr(0, 0, 2, 0x0F28, 14, p + 1)
+            mut r = x64_k_rr(0, 0, 2, 0x0F00 | opc, 14, p)
+        }
+        // movhlps xmm15, xmm14 ; maxps xmm15, xmm14 ;
+        // pshufd xmm14, xmm15, 0x55 ; maxss xmm14, xmm15
+        mut r = x64_k_sse(0, 0, 0x12, 15, 14, 15)
+        mut r = x64_k_sse(0, 0, opc, 15, 14, 15)
+        mut r = x64_k_sse(0x66, 0, 0x70, 14, 15, 0 - 1)
+        mut r = code8(0x55)
+        mut r = x64_k_sse(0xF3, 0, opc, 14, 15, 14)
+    } else {
     if g_kavx == 1 {
         // vextractf128 xmm14, ymm<p>, 1 ; vop xmm14, xmm<p>, xmm14
         mut r = x64_k_vrr(3, 1, 0, 1, 0x19, p, 0 - 1, 14)
@@ -9400,6 +9422,7 @@ fn x64_kv_fold(p: i64, opc: i64) (r: i64)
     mut r = x64_k_sse(0x66, 0, 0x70, 15, 14, 0 - 1)
     mut r = code8(0x55)
     mut r = x64_k_sse(0xF3, 0, opc, 14, 15, 14)
+    }
 }
 
 // Write one vector instruction of a kernel as SSE2 or AVX2 code.

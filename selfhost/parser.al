@@ -3832,6 +3832,11 @@ let g_kv_safe: i64 = 0
 let g_kfn: i64 = 0
 let g_kvl: i64 = 0
 let g_kvl_n: i64 = 0
+// the offset in elements of the index of every entry of g_kvl (a safe
+// index v + C: v in the entry, C here)
+let g_kvlo: i64 = 0
+// the constant C that dfvm_kidx_split found
+let g_kv_off: i64 = 0
 // The list of the program's functions in the order of the source
 // (dfvm_all_funcs), for dfvm_is_coro.
 let g_dfvm_funcs: i64 = 0
@@ -4704,6 +4709,7 @@ fn init_parser2() (r: i64)
     mut g_kern_node = malloc(131072)
     mut g_kfail = malloc(65536)
     mut g_kvl = malloc(8192)
+    mut g_kvlo = malloc(2752)
     mut g_kv_safe = malloc(131072)
     mut r = 0
 }
@@ -10705,6 +10711,12 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
         mut pn = g_sl_p
         mut nn = g_sl_n
         mut iname = 0
+        mut g_kv_off = 0
+        if __byte_load(g_kv_safe, nd) == 1 {
+            mut iname = dfvm_kidx_split(idx)
+        }
+        __mem_store(g_kvlo + k * 8, g_kv_off)
+        if iname == 0 {
         if ast_field(idx, g_ast_kind) == 3 {
             if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
                 mut iname = ast_field(idx, g_ast_val)
@@ -10712,6 +10724,7 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
                     if glob_lookup(iname) < 0 { mut iname = 0 }
                 }
             }
+        }
         }
         if iname == 0 {
             mut iname = dfvm_sl_temp("__kv_i", k)
@@ -11006,15 +11019,58 @@ fn dfvm_kcall(name: i64, fa: i64, want: i64) (r: i64)
     }
 }
 
+// The variable v of an index idx of the form v + C or C + v, v a whole
+// number and C a constant from 0 to 65535, with C in g_kv_off; 0 (and
+// g_kv_off 0) for any other index.  A load or a store whose index is
+// safe takes C as the offset of its instruction.
+fn dfvm_kidx_split(idx: i64) (r: i64)
+{
+    let a: i64 = 0
+    let b: i64 = 0
+    mut r = 0
+    mut g_kv_off = 0
+    if ast_field(idx, g_ast_kind) == 5 {
+        if ast_field(idx, g_ast_val) == 43 {
+            mut a = ast_field(idx, g_ast_a)
+            mut b = ast_field(idx, g_ast_b)
+            if ast_field(a, g_ast_kind) == 1 {
+                mut a = b
+                mut b = ast_field(idx, g_ast_a)
+            }
+            if ast_field(b, g_ast_kind) == 1 {
+                if ast_field(a, g_ast_kind) == 3 {
+                    if dfvm_name_type(ast_field(a, g_ast_val)) == 0 {
+                        if ast_field(b, g_ast_val) >= 0 {
+                            if ast_field(b, g_ast_val) < 65536 {
+                                mut r = ast_field(a, g_ast_val)
+                                if var_lookup(r) < 0 {
+                                    if glob_lookup(r) < 0 { mut r = 0 }
+                                }
+                                if r != 0 { mut g_kv_off = ast_field(b, g_ast_val) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The index expression idx of a vector load or store at depth d: the name
-// of a variable of a whole number, else of a hidden local that holds it.
-// Then the checks 0 <= i < s.len and i + lanes <= s.len (the name of the
+// of a variable of a whole number, else of a hidden local that holds it;
+// an index v + C that is safe gives v, with C in g_kv_off.  Then, unless
+// safe, the checks 0 <= i < s.len and i + lanes <= s.len (the name of the
 // length is nn).
 fn dfvm_kindex(idx: i64, d: i64, nn: i64, lanes: i64, line: i64, safe: i64) (r: i64)
 {
     let iname: i64 = 0
     let en: i64 = 0
     mut iname = 0
+    mut g_kv_off = 0
+    if safe == 1 {
+        mut iname = dfvm_kidx_split(idx)
+    }
+    if iname == 0 {
     if ast_field(idx, g_ast_kind) == 3 {
         if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
             mut iname = ast_field(idx, g_ast_val)
@@ -11022,6 +11078,7 @@ fn dfvm_kindex(idx: i64, d: i64, nn: i64, lanes: i64, line: i64, safe: i64) (r: 
                 if glob_lookup(iname) < 0 { mut iname = 0 }
             }
         }
+    }
     }
     if iname == 0 {
         mut iname = dfvm_sl_temp("__sl_i", d)
@@ -11075,7 +11132,7 @@ fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
         mut r = dfvm_ins_i64(sz)
         mut r = dfvm_ins(18)
         mut r = dfvm_ins(16)
-        mut r = dfvm_vins(t, op, 0)
+        mut r = dfvm_vins(t, op, __mem_load(g_kvlo + k * 8) * sz)
     } else {
         mut d = g_dfvm_sl_depth
         mut g_dfvm_sl_depth = d + 1
@@ -11088,7 +11145,7 @@ fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
         mut r = dfvm_ins_i64(sz)
         mut r = dfvm_ins(18)
         mut r = dfvm_ins(16)
-        mut r = dfvm_vins(t, op, 0)
+        mut r = dfvm_vins(t, op, g_kv_off * sz)
         mut g_dfvm_sl_depth = d
     }
     }
@@ -11122,6 +11179,8 @@ fn dfvm_vstore(fa: i64) (r: i64)
         mut r = dfvm_sl_base(sn, d)
         mut pn = g_sl_p
         mut iname = dfvm_kindex(dfvm_arg_node(fa, 1), d, g_sl_n, 8, line, __byte_load(g_kv_safe, fa))
+        let off: i64 = 0
+        mut off = g_kv_off * sz
         let st: i64 = 0
         mut st = dfvm_vpre_begin(dfvm_arg_node(fa, 2))
         mut r = dfvm_push_name(pn)
@@ -11131,7 +11190,7 @@ fn dfvm_vstore(fa: i64) (r: i64)
         mut r = dfvm_ins(16)
         mut r = dfvm_vexpr_to(dfvm_arg_node(fa, 2), t)
         mut r = dfvm_vpre_end(st)
-        mut r = dfvm_vins(t, "store", 0)
+        mut r = dfvm_vins(t, "store", off)
         mut g_dfvm_sl_depth = d
     }
     mut r = 0
