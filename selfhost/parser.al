@@ -3723,6 +3723,8 @@ let g_dfvm_heap_used: i64 = 0
 let g_dfvm_heap_cap: i64 = 67108864
 // the second word of the last ret2, for push_ret2
 let g_dfvm_ret2_val: i64 = 0
+// the exponent that dfvm_sf_norm gives with a significand
+let g_sf_exp: i64 = 0
 // The let whose first value is being written declares this name.
 let g_dfvm_let_new: i64 = 0
 // The place (from 1) of the argument that the call being written takes as
@@ -4771,38 +4773,478 @@ fn check_stmt_types(nd: i64, fname: i64) (r: i64)
 }
 // === DFVM Bytecode Emitter ===
 fn dfvm_nop() (r: i64) { mut r = 0 }
-// Float operation stubs for the alang DFVM interpreter.
-// These use simple integer approximations since alang cannot do
-// native floating-point operations. The C and Swift DFVM interpreters
-// implement these with native float types.
-// Floats are stored as IEEE 754 double bits in i64 values.
-fn dfvm_fadd(a: i64, b: i64) (r: i64) {
-    // Approximate: treat as fixed-point (shift right 20, add, shift left)
-    mut r = ((a >> 20) + (b >> 20)) << 20
-}
-fn dfvm_fsub(a: i64, b: i64) (r: i64) {
-    mut r = ((a >> 20) - (b >> 20)) << 20
+// === Floats of the interpreter ===
+//
+// The float builtins of the interpreter (--run-dfvm) compute with whole
+// numbers what the instructions of the processor compute: a float is the
+// 64 bits of a double (IEEE 754 binary64), and fadd, fsub, fmul, fdiv,
+// fsqrt and i2f round to nearest even, also below the smallest normal
+// double and up to infinity, so the bits are those of machine code.  A
+// NaN comes out as on aarch64: a NaN operand gives itself made quiet (a
+// signaling one before a quiet one, the first before the second), and an
+// invalid operation (inf - inf, 0 * inf, 0 / 0, inf / inf, the root of a
+// negative number) gives the quiet NaN 0x7FF8000000000000 (x86-64 gives
+// 0xFFF8000000000000).  f2i drops the fraction; out of range it gives
+// the nearest whole number of 64 bits and 0 for a NaN, as on aarch64
+// (x86-64 gives -2^63 for all of these).
+//
+// Inside, a number is a sign, an exponent e and a significand sig of up
+// to 63 bits that stand for sig * 2^(e - 1085): with the top bit of sig
+// at bit 62, e is the exponent field of the double and bits 10 and up are
+// its 53 bits (dfvm_sf_pack rounds at bit 10).  A significand that went
+// through a shift to the right keeps a 1 in its lowest bit when a 1 fell
+// out (dfvm_sf_jam), so the rounding sees that the value lies above.
+
+// The 52 bits of the fraction of a double
+fn dfvm_sf_m52() (r: i64)
+{
+    mut r = (1 << 52) - 1
 }
 
-fn dfvm_fmul(a: i64, b: i64) (r: i64) {
-    mut r = ((a >> 20) * (b >> 20)) << 20
-}
-
-fn dfvm_fdiv(a: i64, b: i64) (r: i64) {
-    if b == 0 { mut r = 0 } else {
-        mut r = ((a >> 20) / (b >> 20)) << 20
+// 1 when the double a is a NaN
+fn dfvm_sf_is_nan(a: i64) (r: i64)
+{
+    mut r = 0
+    if ((a >> 52) & 2047) == 2047 {
+        if (a & dfvm_sf_m52()) != 0 { mut r = 1 }
     }
 }
 
-fn dfvm_f2i(a: i64) (r: i64) {
-    mut r = a >> 20
+// 1 when the double a is 0 or -0
+fn dfvm_sf_is_zero(a: i64) (r: i64)
+{
+    mut r = 0
+    if (a << 1) == 0 { mut r = 1 }
 }
 
-fn dfvm_i2f(a: i64) (r: i64) {
-    mut r = a << 20
+// The NaN of an invalid operation (as on aarch64)
+fn dfvm_sf_default_nan() (r: i64)
+{
+    mut r = (2047 << 52) | (1 << 51)
 }
 
-fn dfvm_make_float(ip: i64, fv: i64, fd: i64) (r: i64) {
+// The NaN that an operation with the NaN operand a or b (or both) gives:
+// a signaling NaN before a quiet one, a before b, made quiet
+fn dfvm_sf_nan2(a: i64, b: i64) (r: i64)
+{
+    mut r = b
+    if dfvm_sf_is_nan(a) == 1 { mut r = a }
+    if dfvm_sf_is_nan(b) == 1 {
+        if ((b >> 51) & 1) == 0 { mut r = b }
+    }
+    if dfvm_sf_is_nan(a) == 1 {
+        if ((a >> 51) & 1) == 0 { mut r = a }
+    }
+    mut r = r | (1 << 51)
+}
+
+// x (0 or more) shifted right by n bits, with a 1 in the lowest bit when
+// a bit that fell out was 1
+fn dfvm_sf_jam(x: i64, n: i64) (r: i64)
+{
+    mut r = x
+    if n > 0 {
+        if n < 63 {
+            mut r = x >> n
+            if (x & ((1 << n) - 1)) != 0 { mut r = r | 1 }
+        } else {
+            mut r = 0
+            if x != 0 { mut r = 1 }
+        }
+    }
+}
+
+// The place of the highest 1 bit of x (x above 0)
+fn dfvm_sf_top(x: i64) (r: i64)
+{
+    let v: i64 = 0
+    mut v = x
+    mut r = 0
+    if (v >> 32) != 0 {
+        mut v = v >> 32
+        mut r = r + 32
+    }
+    if (v >> 16) != 0 {
+        mut v = v >> 16
+        mut r = r + 16
+    }
+    if (v >> 8) != 0 {
+        mut v = v >> 8
+        mut r = r + 8
+    }
+    if (v >> 4) != 0 {
+        mut v = v >> 4
+        mut r = r + 4
+    }
+    if (v >> 2) != 0 {
+        mut v = v >> 2
+        mut r = r + 2
+    }
+    if (v >> 1) != 0 {
+        mut r = r + 1
+    }
+}
+
+// The double nearest to (-1)^sg * sig * 2^(e - 1085), sig from 0 to
+// 2^63 - 1, to even when it lies halfway
+fn dfvm_sf_pack(sg: i64, e: i64, sig: i64) (r: i64)
+{
+    let x: i64 = 0
+    let ex: i64 = 0
+    let t: i64 = 0
+    let q: i64 = 0
+    let rb: i64 = 0
+    mut x = sig
+    mut ex = e
+    mut r = sg << 63
+    if x != 0 {
+        mut t = dfvm_sf_top(x)
+        if t < 62 {
+            mut x = x << (62 - t)
+            mut ex = ex - (62 - t)
+        }
+        if ex >= 2047 {
+            mut r = r | (2047 << 52)
+        } else {
+            if ex <= 0 {
+                // below the smallest normal double
+                mut x = dfvm_sf_jam(x, 1 - ex)
+                mut ex = 1
+            }
+            mut q = x >> 10
+            mut rb = x & 1023
+            if rb > 512 { mut q = q + 1 }
+            if rb == 512 { mut q = q + (q & 1) }
+            // q holds the bit of 2^52 of a normal double: the exponent
+            // field ex - 1 plus that bit is ex (and a carry of the
+            // rounding goes on into the exponent, up to infinity)
+            if (x >> 62) != 0 {
+                mut r = r | (((ex - 1) << 52) + q)
+            } else {
+                mut r = r | q
+            }
+        }
+    }
+}
+
+// The significand of the finite double a (not 0) with its top bit at bit
+// 52, and in g_sf_exp its exponent: a = sig * 2^(g_sf_exp - 1075)
+fn dfvm_sf_norm(a: i64) (r: i64)
+{
+    let e: i64 = 0
+    let t: i64 = 0
+    mut e = (a >> 52) & 2047
+    mut r = a & dfvm_sf_m52()
+    if e == 0 {
+        mut t = dfvm_sf_top(r)
+        mut r = r << (52 - t)
+        mut g_sf_exp = 1 - (52 - t)
+    } else {
+        mut r = r | (1 << 52)
+        mut g_sf_exp = e
+    }
+}
+
+fn dfvm_fadd(a: i64, b: i64) (r: i64)
+{
+    let sa: i64 = 0
+    let sb: i64 = 0
+    let ea: i64 = 0
+    let eb: i64 = 0
+    let xa: i64 = 0
+    let xb: i64 = 0
+    let da: i64 = 0
+    let db: i64 = 0
+    let t: i64 = 0
+    let sig: i64 = 0
+    mut sa = (a >> 63) & 1
+    mut sb = (b >> 63) & 1
+    mut ea = (a >> 52) & 2047
+    mut eb = (b >> 52) & 2047
+    if dfvm_sf_is_nan(a) + dfvm_sf_is_nan(b) > 0 {
+        mut r = dfvm_sf_nan2(a, b)
+    } else {
+        if ea == 2047 {
+            mut r = a
+            if eb == 2047 {
+                if sa != sb { mut r = dfvm_sf_default_nan() }
+            }
+        } else {
+            if eb == 2047 {
+                mut r = b
+            } else {
+                if dfvm_sf_is_zero(b) == 1 {
+                    mut r = a
+                    // -0 + -0 is -0, every other sum of zeros +0
+                    if dfvm_sf_is_zero(a) == 1 { mut r = (sa & sb) << 63 }
+                } else {
+                    if dfvm_sf_is_zero(a) == 1 {
+                        mut r = b
+                    } else {
+                        // both finite and not 0: significands with the
+                        // top at bit 61, so that a sum fits
+                        mut xa = a & dfvm_sf_m52()
+                        mut da = ea + 1
+                        if ea == 0 {
+                            mut da = 2
+                        } else {
+                            mut xa = xa | (1 << 52)
+                        }
+                        mut xb = b & dfvm_sf_m52()
+                        mut db = eb + 1
+                        if eb == 0 {
+                            mut db = 2
+                        } else {
+                            mut xb = xb | (1 << 52)
+                        }
+                        mut xa = xa << 9
+                        mut xb = xb << 9
+                        // a the larger in size
+                        mut t = 0
+                        if da < db { mut t = 1 }
+                        if da == db {
+                            if xa < xb { mut t = 1 }
+                        }
+                        if t == 1 {
+                            mut t = xa
+                            mut xa = xb
+                            mut xb = t
+                            mut t = da
+                            mut da = db
+                            mut db = t
+                            mut t = sa
+                            mut sa = sb
+                            mut sb = t
+                        }
+                        mut xb = dfvm_sf_jam(xb, da - db)
+                        if sa == sb {
+                            mut sig = xa + xb
+                        } else {
+                            mut sig = xa - xb
+                        }
+                        if sig == 0 {
+                            mut r = 0
+                        } else {
+                            mut r = dfvm_sf_pack(sa, da, sig)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn dfvm_fsub(a: i64, b: i64) (r: i64)
+{
+    if dfvm_sf_is_nan(a) + dfvm_sf_is_nan(b) > 0 {
+        mut r = dfvm_sf_nan2(a, b)
+    } else {
+        mut r = dfvm_fadd(a, b ^ (1 << 63))
+    }
+}
+
+fn dfvm_fmul(a: i64, b: i64) (r: i64)
+{
+    let sg: i64 = 0
+    let ea: i64 = 0
+    let eb: i64 = 0
+    let xa: i64 = 0
+    let xb: i64 = 0
+    let da: i64 = 0
+    let lo: i64 = 0
+    let mid: i64 = 0
+    let hi: i64 = 0
+    let m26: i64 = 0
+    let sig: i64 = 0
+    mut sg = ((a ^ b) >> 63) & 1
+    mut ea = (a >> 52) & 2047
+    mut eb = (b >> 52) & 2047
+    if dfvm_sf_is_nan(a) + dfvm_sf_is_nan(b) > 0 {
+        mut r = dfvm_sf_nan2(a, b)
+    } else {
+        if ea == 2047 {
+            mut r = (sg << 63) | (2047 << 52)
+            if dfvm_sf_is_zero(b) == 1 { mut r = dfvm_sf_default_nan() }
+        } else {
+            if eb == 2047 {
+                mut r = (sg << 63) | (2047 << 52)
+                if dfvm_sf_is_zero(a) == 1 { mut r = dfvm_sf_default_nan() }
+            } else {
+                if dfvm_sf_is_zero(a) + dfvm_sf_is_zero(b) > 0 {
+                    mut r = sg << 63
+                } else {
+                    mut xa = dfvm_sf_norm(a)
+                    mut da = g_sf_exp
+                    mut xb = dfvm_sf_norm(b)
+                    mut da = da + g_sf_exp
+                    // the 106 bits of xa * xb from halves of 26 and 27
+                    // bits: hi * 2^52 + lo
+                    mut m26 = (1 << 26) - 1
+                    mut lo = (xa & m26) * (xb & m26)
+                    mut mid = (xa >> 26) * (xb & m26) + (xa & m26) * (xb >> 26)
+                    mut hi = (xa >> 26) * (xb >> 26)
+                    mut lo = lo + ((mid & m26) << 26)
+                    mut hi = hi + (mid >> 26) + (lo >> 52)
+                    mut lo = lo & dfvm_sf_m52()
+                    mut sig = (hi << 9) | (lo >> 43)
+                    if (lo & ((1 << 43) - 1)) != 0 { mut sig = sig | 1 }
+                    mut r = dfvm_sf_pack(sg, da - 1022, sig)
+                }
+            }
+        }
+    }
+}
+
+fn dfvm_fdiv(a: i64, b: i64) (r: i64)
+{
+    let sg: i64 = 0
+    let ea: i64 = 0
+    let eb: i64 = 0
+    let xa: i64 = 0
+    let xb: i64 = 0
+    let da: i64 = 0
+    let q: i64 = 0
+    let i: i64 = 0
+    mut sg = ((a ^ b) >> 63) & 1
+    mut ea = (a >> 52) & 2047
+    mut eb = (b >> 52) & 2047
+    if dfvm_sf_is_nan(a) + dfvm_sf_is_nan(b) > 0 {
+        mut r = dfvm_sf_nan2(a, b)
+    } else {
+        if ea == 2047 {
+            mut r = (sg << 63) | (2047 << 52)
+            if eb == 2047 { mut r = dfvm_sf_default_nan() }
+        } else {
+            if eb == 2047 {
+                mut r = sg << 63
+            } else {
+                if dfvm_sf_is_zero(b) == 1 {
+                    mut r = (sg << 63) | (2047 << 52)
+                    if dfvm_sf_is_zero(a) == 1 { mut r = dfvm_sf_default_nan() }
+                } else {
+                    if dfvm_sf_is_zero(a) == 1 {
+                        mut r = sg << 63
+                    } else {
+                        mut xa = dfvm_sf_norm(a)
+                        mut da = g_sf_exp
+                        mut xb = dfvm_sf_norm(b)
+                        mut da = da - g_sf_exp
+                        // 62 bits of xa / xb, from 2^0 down to 2^-61
+                        mut q = 0
+                        mut i = 0
+                        while i < 62 {
+                            mut q = q << 1
+                            if xa >= xb {
+                                mut xa = xa - xb
+                                mut q = q | 1
+                            }
+                            mut xa = xa << 1
+                            mut i = i + 1
+                        }
+                        if xa != 0 { mut q = q | 1 }
+                        mut r = dfvm_sf_pack(sg, da + 1024, q)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn dfvm_fsqrt(a: i64) (r: i64)
+{
+    let x: i64 = 0
+    let k: i64 = 0
+    let rem: i64 = 0
+    let root: i64 = 0
+    let i: i64 = 0
+    let pair: i64 = 0
+    let trial: i64 = 0
+    mut r = a
+    if dfvm_sf_is_nan(a) == 1 {
+        mut r = a | (1 << 51)
+    } else {
+        if dfvm_sf_is_zero(a) == 0 {
+            if ((a >> 63) & 1) == 1 {
+                mut r = dfvm_sf_default_nan()
+            } else {
+                if ((a >> 52) & 2047) != 2047 {
+                    // a = x * 2^k with k even, x below 2^54
+                    mut x = dfvm_sf_norm(a)
+                    mut k = g_sf_exp - 1075
+                    if (k & 1) != 0 {
+                        mut x = x << 1
+                        mut k = k - 1
+                    }
+                    // the root of x * 2^62, two bits of the radicand a step
+                    mut i = 57
+                    while i >= 0 {
+                        mut pair = 0
+                        if i >= 31 { mut pair = (x >> ((i - 31) * 2)) & 3 }
+                        mut rem = (rem << 2) | pair
+                        mut trial = (root << 2) | 1
+                        if rem >= trial {
+                            mut rem = rem - trial
+                            mut root = (root << 1) | 1
+                        } else {
+                            mut root = root << 1
+                        }
+                        mut i = i - 1
+                    }
+                    if rem != 0 { mut root = root | 1 }
+                    mut r = dfvm_sf_pack(0, 1054 + k / 2, root)
+                }
+            }
+        }
+    }
+}
+
+// The whole number of the double a toward zero; out of range the nearest
+// whole number of 64 bits, 0 for a NaN (as on aarch64)
+fn dfvm_f2i(a: i64) (r: i64)
+{
+    let e: i64 = 0
+    let x: i64 = 0
+    mut e = ((a >> 52) & 2047) - 1023
+    mut r = 0
+    if dfvm_sf_is_nan(a) == 0 {
+        if e >= 63 {
+            mut r = (1 << 63) - 1
+            if ((a >> 63) & 1) == 1 { mut r = 1 << 63 }
+        } else {
+            if e >= 0 {
+                mut x = (a & dfvm_sf_m52()) | (1 << 52)
+                if e >= 52 {
+                    mut r = x << (e - 52)
+                } else {
+                    mut r = x >> (52 - e)
+                }
+                if ((a >> 63) & 1) == 1 { mut r = 0 - r }
+            }
+        }
+    }
+}
+
+// The double nearest to the whole number a
+fn dfvm_i2f(a: i64) (r: i64)
+{
+    mut r = 0
+    if a != 0 {
+        if a == (1 << 63) {
+            mut r = (1 << 63) | (1086 << 52)
+        } else {
+            if a < 0 {
+                mut r = dfvm_sf_pack(1, 1085, 0 - a)
+            } else {
+                mut r = dfvm_sf_pack(0, 1085, a)
+            }
+        }
+    }
+}
+
+// make_f64: the float of a literal as rt.make_f64 of machine code makes
+// it, ip + fv / 10^fd with the float builtins
+fn dfvm_make_float(ip: i64, fv: i64, fd: i64) (r: i64)
+{
     let div_i: i64 = 0
     let j: i64 = 0
     mut div_i = 1
@@ -4811,7 +5253,10 @@ fn dfvm_make_float(ip: i64, fv: i64, fd: i64) (r: i64) {
         mut div_i = div_i * 10
         mut j = j + 1
     }
-    mut r = (ip << 20) + ((fv << 20) / div_i)
+    mut r = dfvm_i2f(ip)
+    if fv > 0 {
+        mut r = dfvm_fadd(r, dfvm_fdiv(dfvm_i2f(fv), dfvm_i2f(div_i)))
+    }
 }
 
 // Copies the string s to the end of the string area of the DFVM program
@@ -12042,9 +12487,11 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
     mut na = __byte_load(bc, __mem_load(sg + 8))
     __mem_store(sg + 8, __mem_load(sg + 8) + 1)
     if bid >= 31 {
-        // alloc gives memory of the interpreter's block, f32_round rounds
-        // the bits of a double as the machine does, bounds_fail stops as
-        // in machine code; coro_self, coro_switch and the rest work on
+        // alloc gives memory of the interpreter's block, f32_round and
+        // fsqrt round the bits of a double as the machine does,
+        // mem_load_f32, mem_store_f32 and mem_load_bf16 work in the
+        // memory of alloc, bounds_fail stops as in machine code;
+        // coro_self, coro_switch, the vector kernels and the rest work on
         // the machine: only machine code has them
         if bid == 31 {
             mut r = dfvm_op_alloc()
@@ -12055,7 +12502,15 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
                 if bid == 142 {
                     mut r = dfvm_op_bounds_fail()
                 } else {
-                    mut r = dfvm_op_native_only()
+                    if bid == 100 {
+                        mut r = dfvm_push(dfvm_fsqrt(dfvm_pop()))
+                    } else {
+                        if bid >= 47 {
+                            if bid <= 49 { mut r = dfvm_op_mem_float(bid) }
+                        }
+                        if bid < 47 { mut r = dfvm_op_native_only() }
+                        if bid > 49 { mut r = dfvm_op_native_only() }
+                    }
                 }
             }
         }
@@ -12376,6 +12831,29 @@ fn dfvm_op_load_store(op: i64) (r: i64)
         }
     }
     mut r = 0
+}
+
+// mem_load_f32 A, mem_store_f32 A V and mem_load_bf16 A in the memory
+// that alloc gave, as f32.load, f32.store and bf16.load
+fn dfvm_op_mem_float(bid: i64) (r: i64)
+{
+    let a: i64 = 0
+    let v: i64 = 0
+    if bid == 48 { mut v = dfvm_pop() }
+    mut a = dfvm_pop()
+    if bid == 49 {
+        if dfvm_mem_ok(a, 2) == 1 { mut v = dfvm_f32_to_f64(dfvm_mem_bytes(a, 2) << 16) }
+    } else {
+        if dfvm_mem_ok(a, 4) == 1 {
+            if bid == 47 {
+                mut v = dfvm_f32_to_f64(dfvm_mem_bytes(a, 4))
+            } else {
+                mut r = dfvm_mem_put(a, 4, dfvm_f64_to_f32(v))
+                mut v = 0
+            }
+        }
+    }
+    mut r = dfvm_push(v)
 }
 
 // alloc N: N bytes, zero, from the block of the interpreter (8-byte steps)

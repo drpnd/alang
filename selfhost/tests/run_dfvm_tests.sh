@@ -3373,16 +3373,13 @@ object_run_check "obj_two_files_with_coroutines" "1015 1050" 0 \
 
 fi
 
-echo "--- Floats (native code only) ---"
+echo "--- Floats ---"
 
 # A float is the 64 bits of a double.  In machine code the float builtins
-# are instructions of the processor; the interpreter in parser.al only
-# approximates them, so these programs are not run there.
-if [ "${DFVM_NATIVE:-1}" = "0" ]; then
-    echo "(left out: DFVM_NATIVE=0)"
-else
-
-dfvm_native_test "dfvm_float_builtins" \
+# are instructions of the processor; the interpreter in parser.al computes
+# the same bits with whole numbers (parser.al, "Floats of the
+# interpreter").  Each program runs in both.
+dfvm_test "dfvm_float_builtins" \
     'fn main() (r: i64) {
     let x: f64 = 3.14
     let y: f64 = 2.86
@@ -3400,7 +3397,7 @@ dfvm_native_test "dfvm_float_builtins" \
 # + - * / with a float on one side are float operations, and < > <= >=
 # compare floats, negative ones too.  A parameter declared f64 and a
 # local that starts with a float are floats.
-dfvm_native_test "dfvm_float_operators" \
+dfvm_test "dfvm_float_operators" \
     'fn area(w: f64, h: f64) (r: f64) { mut r = w * h }
 fn less(a: f64, b: f64) (r: i64) { if a < b { mut r = 1 } else { mut r = 0 } }
 fn main() (r: i64) {
@@ -3426,6 +3423,110 @@ fn main() (r: i64) {
     mut r = 0
 }' \
     "64 28 41 -41 44 128 14 0 1 1 0 1 21"
+
+# The bits of results that need care: rounding to nearest even, results
+# below the smallest normal double (also halfway between two of them),
+# infinity, -0, a whole number that a double cannot hold, the square
+# root, and f32 arithmetic.  The expected numbers are Python's.
+dfvm_test "dfvm_float_ieee_bits" \
+    'fn main() (r: i64) {
+    let ys: [f64] = make([f64], 2)
+    let fs: [f32] = make([f32], 2)
+    let x: f64 = 0.1
+    let y: f64 = 0.2
+    mut ys[0] = x + y
+    println(__mem_load(ys.ptr))
+    mut ys[0] = 1.0 / 3.0
+    println(__mem_load(ys.ptr))
+    mut ys[0] = __fsqrt(2.0)
+    println(__mem_load(ys.ptr))
+    __mem_store(ys.ptr + 8, 9214871658872686752)
+    let big: f64 = ys[1]
+    mut ys[0] = big * 10.0
+    println(__mem_load(ys.ptr))
+    __mem_store(ys.ptr + 8, 1)
+    let tiny: f64 = ys[1]
+    mut ys[0] = tiny / 2.0
+    println(__mem_load(ys.ptr))
+    mut ys[0] = tiny * 1.5
+    println(__mem_load(ys.ptr))
+    mut ys[0] = 0.0 * (0.0 - 1.0)
+    println(__mem_load(ys.ptr))
+    mut ys[0] = __i2f((1 << 53) + 1)
+    println(__mem_load(ys.ptr))
+    mut ys[0] = 1.0000000000000002 - 1.0
+    println(__mem_load(ys.ptr))
+    mut ys[0] = __fsqrt(tiny)
+    println(__mem_load(ys.ptr))
+    println(__f2i(0.0 - 7.9))
+    println(__f2i(1000000000000000000.0))
+    __mem_store(ys.ptr + 8, (1 << 63) | (1 << 52))
+    let m: f64 = ys[1]
+    mut ys[0] = m / 3.0
+    println(__mem_load(ys.ptr))
+    let p: f32 = 0.1
+    let q: f32 = 3.0
+    mut fs[0] = p * q + p
+    println(__mem_load(fs.ptr) & 4294967295)
+    mut r = 0
+}' \
+    "4599075939470750516 4599676419421066581 4609047870845172685 9218868437227405312 0 2 -9223372036854775808 4845873199050653696 4372995238176751616 2188749418902061056 -7 1000000000000000000 -9221870836978985643 1053609165"
+
+# The float of a literal is made at run time from its digits (make_f64),
+# fprint writes the whole part, fsqrt is the square root, and the float
+# memory builtins work in the memory of alloc.
+dfvm_asm_test "dfvm_make_f64_fsqrt_mem" \
+    '.func @main
+    local p: i64
+    push_i64 3
+    push_i64 25
+    push_i64 2
+    call_builtin make_f64 3
+    push_i64 100
+    call_builtin i2f 1
+    call_builtin fmul 2
+    call_builtin f2i 1
+    call_builtin println_i64 1
+    pop
+    push_i64 42
+    push_i64 75
+    push_i64 2
+    call_builtin make_f64 3
+    call_builtin fprint 1
+    pop
+    push_i64 2
+    call_builtin i2f 1
+    call_builtin fsqrt 1
+    call_builtin println_i64 1
+    pop
+    push_i64 8
+    call_builtin alloc 1
+    pop_local p
+    push_local p
+    push_i64 0
+    push_i64 1
+    push_i64 1
+    call_builtin make_f64 3
+    call_builtin mem_store_f32 2
+    pop
+    push_local p
+    call_builtin mem_load_f32 1
+    call_builtin println_i64 1
+    pop
+    push_local p
+    push_i64 2
+    i64.add
+    call_builtin mem_load_bf16 1
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "325 42 4609047870845172685 4591870180174331904 4591842032569286656"
+
+if [ "${DFVM_NATIVE:-1}" = "0" ]; then
+    echo "(left out: DFVM_NATIVE=0)"
+else
 
 # The float of a literal is made at run time from its digits.
 dfvm_object_test "obj_make_f64" \

@@ -303,8 +303,10 @@ outside) stops it with `the interpreter loads and stores only in memory
 that alloc gave; assemble the program to an object file`. A float in
 memory goes in and out as in machine code, bit for bit (`f32.load`
 widens exactly, `f32.store` and `bf16.store` round to nearest even).
-`syscall` stops it with `the interpreter does not run system calls and
-the builtins of the machine; assemble the program to an object file`.
+The builtins `mem_load_f32`, `mem_store_f32` and `mem_load_bf16` work
+there too. `syscall` stops it with `the interpreter does not run system
+calls and the builtins of the machine; assemble the program to an object
+file`, and so do the vector kernels from 101 on.
 It runs `ret2` and `push_ret2`, and `i64.lt_u` and `i64.le_u`, so it
 runs the slices that the compiler writes.
 
@@ -402,11 +404,17 @@ three numbers, its whole part, the digits behind the point as a number,
 and how many digits these are: `3.25` is `push_i64 3`, `push_i64 25`,
 `push_i64 2`, `call_builtin make_f64 3`, and the value is 3 + 25 / 100
 computed with floats. In machine code these are the float instructions
-of the processor. The interpreter in `parser.al` has no floats and puts
-fixed-point numbers in their place for these builtins, so a program
-that computes with floats gives the right numbers only as machine code or
-in an interpreter with floats (a float that only moves, through slots
-and memory, keeps its bits there too).
+of the processor. The interpreter in `parser.al` computes the same bits
+with whole numbers (`fadd`, `fsub`, `fmul`, `fdiv`, `fsqrt`, `i2f`,
+`f32_round` round to nearest even as the processor does, also below the
+smallest normal double and up to infinity), so a program with floats
+prints the same numbers there as in machine code. Where the two
+processors differ, the interpreter does as aarch64: an invalid operation
+(infinity minus infinity, 0 times infinity, 0 / 0, the root of a
+negative number) gives the NaN `0x7FF8000000000000` (x86-64:
+`0xFFF8000000000000`), a NaN operand comes out made quiet, and `f2i` of
+a NaN is 0 and of a float out of range the nearest whole number of 64
+bits (x86-64: -2^63 for all of these).
 
 `alloc` takes a number of bytes and returns the address of that much new
 memory, filled with zeros, which the program gets from the kernel (one
