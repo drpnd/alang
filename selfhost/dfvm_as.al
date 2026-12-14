@@ -10107,9 +10107,14 @@ fn x64_kv_ins(op: i64) (r: i64)
 }
 
 // i8x32.dot4: lane k of the i32x8 is the sum of the products of the
-// bytes 4k to 4k + 3.  The bytes become words with their sign (the byte
-// in the high half of a word, then a shift right by 8), pmaddwd adds the
-// products in pairs, and the pairs of pairs are added.
+// bytes 4k to 4k + 3.  Every word of the vector is two bytes: a shift
+// right by 8 (with the sign) makes the odd byte of each word a word, a
+// shift left by 8 and then right by 8 the even one.  pmaddwd of the odd
+// words of a and b adds the products of bytes 4k + 1 and 4k + 3 in lane
+// k, pmaddwd of the even words those of bytes 4k and 4k + 2, and the two
+// are added.  The products and sums are exact (pmaddwd adds the
+// products of words in 32 bits), and every step stays within its 128-bit
+// half, so the lanes come out in order with no shuffle.
 fn x64_kv_dot4() (r: i64)
 {
     let p: i64 = 0
@@ -10119,40 +10124,44 @@ fn x64_kv_dot4() (r: i64)
     let a: i64 = 0
     let b: i64 = 0
     if g_kavx == 1 {
-        // vextracti128 xmm14, ymm<s>, 1 ; vpmovsxbw ymm14, xmm14 ;
-        // vextracti128 xmm15, ymm<q>, 1 ; vpmovsxbw ymm15, xmm15 ;
-        // vpmaddwd ymm14, ymm14, ymm15 (the pairs of bytes 16 to 31) ;
-        // vpmovsxbw ymm15, xmm<s> ; vpmovsxbw ymm<p>, xmm<q> ;
-        // vpmaddwd ymm<p>, ymm15, ymm<p> (the pairs of bytes 0 to 15) ;
-        // vphaddd ymm<p>, ymm<p>, ymm14 ; vpermq ymm<p>, ymm<p>, 0xD8
+        // vpsraw ymm14, ymm<s>, 8 ; vpsraw ymm15, ymm<q>, 8 ;
+        // vpmaddwd ymm14, ymm14, ymm15 (the odd bytes) ;
+        // vpsllw ymm15, ymm<s>, 8 ; vpsraw ymm15, ymm15, 8 ;
+        // vpsllw ymm<p>, ymm<q>, 8 ; vpsraw ymm<p>, ymm<p>, 8 ;
+        // vpmaddwd ymm<p>, ymm15, ymm<p> (the even bytes) ;
+        // vpaddd ymm<p>, ymm<p>, ymm14
+        // (p is the register of a when a is no local's: it is written
+        // after the last read of a)
         mut q = kv_reg(g_kvd - 1)
         mut s = kv_reg(g_kvd - 2)
         mut r = kv_pop()
         mut p = kern_vtreg(g_kvd - 1)
         __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
-        mut r = x64_k_vrr(3, 1, 0, 1, 0x39, s, 0 - 1, 14)
-        mut r = code8(1)
-        mut r = x64_k_vrr(2, 1, 0, 1, 0x20, 14, 0 - 1, 14)
-        mut r = x64_k_vrr(3, 1, 0, 1, 0x39, q, 0 - 1, 15)
-        mut r = code8(1)
-        mut r = x64_k_vrr(2, 1, 0, 1, 0x20, 15, 0 - 1, 15)
+        mut r = x64_k_vrr(1, 1, 0, 1, 0x71, 4, 14, s)
+        mut r = code8(8)
+        mut r = x64_k_vrr(1, 1, 0, 1, 0x71, 4, 15, q)
+        mut r = code8(8)
         mut r = x64_k_vrr(1, 1, 0, 1, 0xF5, 14, 14, 15)
-        mut r = x64_k_vrr(2, 1, 0, 1, 0x20, 15, 0 - 1, s)
-        mut r = x64_k_vrr(2, 1, 0, 1, 0x20, p, 0 - 1, q)
+        mut r = x64_k_vrr(1, 1, 0, 1, 0x71, 6, 15, s)
+        mut r = code8(8)
+        mut r = x64_k_vrr(1, 1, 0, 1, 0x71, 4, 15, 15)
+        mut r = code8(8)
+        mut r = x64_k_vrr(1, 1, 0, 1, 0x71, 6, p, q)
+        mut r = code8(8)
+        mut r = x64_k_vrr(1, 1, 0, 1, 0x71, 4, p, p)
+        mut r = code8(8)
         mut r = x64_k_vrr(1, 1, 0, 1, 0xF5, p, 15, p)
-        mut r = x64_k_vrr(2, 1, 0, 1, 0x02, p, p, 14)
-        mut r = x64_k_vrr(3, 1, 1, 1, 0x00, p, 0 - 1, p)
-        mut r = code8(0xD8)
+        mut r = x64_k_vrr(1, 1, 0, 1, 0xFE, p, p, 14)
     } else {
         // b in its own registers, which serve as scratch.  For each
         // half (a = s + h, b = q + h):
-        // punpcklbw xmm14, xmm<a> ; psraw xmm14, 8 ;
-        // punpcklbw xmm15, xmm<b> ; psraw xmm15, 8 ; pmaddwd xmm14, xmm15 ;
-        // punpckhbw xmm15, xmm<a> ; psraw xmm15, 8 ;
-        // punpckhbw xmm<b>, xmm<b> ; psraw xmm<b>, 8 ; pmaddwd xmm15, xmm<b> ;
-        // movaps xmm<b>, xmm14 ; shufps xmm14, xmm15, 0x88 ;
-        // shufps xmm<b>, xmm15, 0xDD ; paddd xmm14, xmm<b> ;
-        // movaps xmm<p+h>, xmm14
+        // movaps xmm14, xmm<a> ; psraw xmm14, 8 ;
+        // movaps xmm15, xmm<b> ; psraw xmm15, 8 ;
+        // pmaddwd xmm14, xmm15 (the odd bytes) ;
+        // movaps xmm15, xmm<a> ; psllw xmm15, 8 ; psraw xmm15, 8 ;
+        // psllw xmm<b>, 8 ; psraw xmm<b>, 8 ;
+        // pmaddwd xmm<b>, xmm15 (the even bytes) ; paddd xmm<b>, xmm14 ;
+        // movaps xmm<p+h>, xmm<b>
         mut q = kv_own(g_kvd - 1)
         mut s = kv_reg(g_kvd - 2)
         mut r = kv_pop()
@@ -10162,27 +10171,25 @@ fn x64_kv_dot4() (r: i64)
         while h < 2 {
             mut a = s + h
             mut b = q + h
-            mut r = x64_k_rr(0x66, 0, 2, 0x0F60, 14, a)
+            mut r = x64_k_rr(0, 0, 2, 0x0F28, 14, a)
             mut r = x64_k_rr(0x66, 0, 2, 0x0F71, 4, 14)
             mut r = code8(8)
-            mut r = x64_k_rr(0x66, 0, 2, 0x0F60, 15, b)
+            mut r = x64_k_rr(0, 0, 2, 0x0F28, 15, b)
             mut r = x64_k_rr(0x66, 0, 2, 0x0F71, 4, 15)
             mut r = code8(8)
             mut r = x64_k_rr(0x66, 0, 2, 0x0FF5, 14, 15)
-            mut r = x64_k_rr(0x66, 0, 2, 0x0F68, 15, a)
+            mut r = x64_k_rr(0, 0, 2, 0x0F28, 15, a)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0F71, 6, 15)
+            mut r = code8(8)
             mut r = x64_k_rr(0x66, 0, 2, 0x0F71, 4, 15)
             mut r = code8(8)
-            mut r = x64_k_rr(0x66, 0, 2, 0x0F68, b, b)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0F71, 6, b)
+            mut r = code8(8)
             mut r = x64_k_rr(0x66, 0, 2, 0x0F71, 4, b)
             mut r = code8(8)
-            mut r = x64_k_rr(0x66, 0, 2, 0x0FF5, 15, b)
-            mut r = x64_k_rr(0, 0, 2, 0x0F28, b, 14)
-            mut r = x64_k_rr(0, 0, 2, 0x0FC6, 14, 15)
-            mut r = code8(0x88)
-            mut r = x64_k_rr(0, 0, 2, 0x0FC6, b, 15)
-            mut r = code8(0xDD)
-            mut r = x64_k_rr(0x66, 0, 2, 0x0FFE, 14, b)
-            mut r = x64_k_rr(0, 0, 2, 0x0F28, p + h, 14)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0FF5, b, 15)
+            mut r = x64_k_rr(0x66, 0, 2, 0x0FFE, b, 14)
+            mut r = x64_k_rr(0, 0, 2, 0x0F28, p + h, b)
             mut h = h + 1
         }
     }
