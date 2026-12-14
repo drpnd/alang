@@ -2202,6 +2202,192 @@ fn main() (r: i64) {
 6
 11" exact
 
+# A closure takes and gives slices as a function does: a slice parameter
+# is two words of the call, a slice result comes back with ret2 (also
+# through __call_fn and from a closure that took variables over).
+compile_and_run "slice_closures_take_and_give" \
+    'fn main() (r: i64) {
+    let xs: [f32] = make([f32], 8)
+    let i: i64 = 0
+    while i < 8 {
+        mut xs[i] = i * 1.5
+        mut i = i + 1
+    }
+    let sum = |s: [f32]| (t: f32) {
+        let j: i64 = 0
+        while j < s.len {
+            mut t = t + s[j]
+            mut j = j + 1
+        }
+    }
+    println(__f2i(sum(xs) * 10.0))
+    let tail = |s: [f32], k: i64| (o: [f32]) {
+        mut o = s[k..]
+    }
+    let t2: [f32] = tail(xs, 3)
+    println(t2.len)
+    println(__f2i(t2[0] * 10.0))
+    let head = |s: [f32]| s[..2]
+    let h = head(xs)
+    println(h.len)
+    let some = |s: [f32], k: i64| (o: [f32]) {
+        if k > 0 {
+            return s[k..k + 2]
+        }
+        s[..1]
+    }
+    println(some(xs, 2).len)
+    let u: [f32] = some(xs, 0)
+    println(u.len)
+    let off: i64 = 1
+    let pick = |s: [f32]| (o: [f32]) { mut o = s[off..off + 3] }
+    let p: [f32] = pick(t2)
+    println(__f2i(p[2] * 10.0))
+    println(__f2i(sum(p) * 10.0))
+    println(__f2i(__call_fn(sum, xs[4..]) * 10.0))
+    mut r = 0
+}' \
+    "420
+5
+45
+2
+2
+1
+90
+225
+330" exact
+
+# A slice field of a struct takes two slots of its local, the address and
+# the length: set by a literal or by mut, read, indexed, cut and passed on
+# like a slice variable, also in a struct in a struct.
+compile_and_run "slice_struct_fields" \
+    'struct Buf {
+    id: i64,
+    data: [f32],
+    n: i64,
+}
+struct Pair {
+    a: Buf,
+    tag: [u8],
+}
+fn total(xs: [f32]) (r: f32) {
+    let i: i64 = 0
+    while i < xs.len {
+        mut r = r + xs[i]
+        mut i = i + 1
+    }
+}
+fn main() (r: i64) {
+    let b: Buf = Buf { id: 7, data: make([f32], 4), n: 3 }
+    mut b.data[1] = 2.5
+    mut b.data[3] = b.data[1] * 2
+    println(b.id)
+    println(b.data.len)
+    println(b.n)
+    println(__f2i(total(b.data) * 10.0))
+    let part = b.data[1..]
+    println(part.len)
+    mut b.data = make([f32], 9)
+    println(b.data.len)
+    println(b.id + b.n)
+    let c = Buf { data: part, n: 1 }
+    println(c.data.len)
+    println(__f2i(c.data[2] * 10.0))
+    mut c.n = c.data.ptr - part.ptr
+    println(c.n)
+    let msg: [u8] = make([u8], 3)
+    mut msg[0] = 104
+    let p: Pair = Pair { tag: msg }
+    mut p.a.data = part[..2]
+    println(p.a.data.len)
+    println(p.tag[0])
+    println(__f2i(total(p.a.data[..1]) * 10.0))
+    mut r = 0
+}' \
+    "7
+4
+3
+75
+3
+9
+10
+3
+50
+0
+2
+104
+25" exact
+
+# for x in s: every element in turn, with the type of the elements; the
+# slice is taken once before the loop; break, continue, a loop in a loop,
+# a part, a field and an empty slice.
+compile_and_run "slice_for_in" \
+    'struct Box {
+    vals: [i32],
+}
+fn main() (r: i64) {
+    let xs: [f32] = make([f32], 5)
+    let i: i64 = 0
+    while i < 5 {
+        mut xs[i] = i * 0.5
+        mut i = i + 1
+    }
+    let t: f32 = 0.0
+    for x in xs {
+        mut t = t + x
+    }
+    println(__f2i(t * 10.0))
+    let bs: [u8] = make([u8], 4)
+    mut bs[0] = 200
+    mut bs[1] = 7
+    mut bs[2] = 255
+    mut bs[3] = 1
+    let n: i64 = 0
+    for b in bs {
+        if b == 7 {
+            continue
+        }
+        if b == 1 {
+            break
+        }
+        for y in xs[3..] {
+            mut n = n + b
+        }
+    }
+    println(n)
+    let bx: Box = Box { vals: make([i32], 3) }
+    mut bx.vals[0] = 0 - 5
+    mut bx.vals[2] = 9
+    let s: i64 = 0
+    for v in bx.vals {
+        mut s = s * 10 + v
+    }
+    println(s)
+    let ys = xs
+    let k: i64 = 0
+    for y in ys {
+        mut ys = xs[..1]
+        mut k = k + 1
+    }
+    println(k)
+    let e: [f64] = make([f64], 0)
+    for z in e {
+        println(999)
+    }
+    let ws: [bf16] = make([bf16], 2)
+    mut ws[1] = 1.25
+    for w in ws {
+        println(__f2i(w * 100.0))
+    }
+    mut r = 0
+}' \
+    "50
+910
+-491
+5
+0
+125" exact
+
 # s[i] is checked with one comparison without the sign; a failed check
 # writes FILE:LINE and the numbers and stops the program with status 101.
 compile_and_check "slice_index_check_is_unsigned" \
@@ -2325,18 +2511,21 @@ compile_fails "error_slice_global_value" \
 fn main() (r: i64) { mut r = 0 }' \
     "a global slice starts empty"
 
-compile_fails "error_slice_struct_field" \
-    'struct S {
-    xs: [f32],
-}
-fn main() (r: i64) { mut r = 0 }' \
-    "a field of a struct cannot be a slice yet"
-
-compile_fails "error_slice_closure_parameter" \
+compile_fails "error_for_in_needs_range_or_slice" \
     'fn main() (r: i64) {
-    let f = |xs: [f32]| xs.len
+    let n: i64 = 5
+    for i in n {
+        println(i)
+    }
     mut r = 0
-}' "line 2: a closure cannot take a slice yet"
+}' "line 3: for x in E: E is a range a..b or a slice: i"
+
+compile_fails "error_slice_from_a_closure_without_slice" \
+    'fn main() (r: i64) {
+    let f = |n: i64| n * 2
+    let xs: [f32] = f(3)
+    mut r = 0
+}' "line 3: expected a slice of type: \[f32\]"
 
 # Text the parser does not expect inside ( ) or [ ] is an error; it used
 # to be skipped, and a[i][j] lost [j].

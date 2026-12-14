@@ -2492,23 +2492,32 @@ fn parse_let() (r: i64)
         mut target = emit_ident(name)
         mut r = advance()
     }
-    if is_op(91) == 1 {
-        mut is_index = 1
-        mut r = advance()
-        mut idx = parse_expr()
-        if is_op(93) == 1 { mut r = advance() }
-        mut target = emit_index(target, idx)
-    }
-    while is_op(46) == 1 {
-        mut is_index = 1
-        mut r = advance()
-        let fname2: i64 = 0
-        mut fname2 = 0
-        if cur_type() == 1 {
-            mut fname2 = cur_val()
+    // the place: NAME, then indexes and fields in any order
+    // (`mut xs[i] = v`, `mut p.x = v`, `mut b.data[i] = v`)
+    let more: i64 = 0
+    mut more = 1
+    while more == 1 {
+        if is_op(91) == 1 {
+            mut is_index = 1
             mut r = advance()
+            mut idx = parse_expr()
+            if is_op(93) == 1 { mut r = advance() }
+            mut target = emit_index(target, idx)
+        } else {
+            if is_op(46) == 1 {
+                mut is_index = 1
+                mut r = advance()
+                let fname2: i64 = 0
+                mut fname2 = 0
+                if cur_type() == 1 {
+                    mut fname2 = cur_val()
+                    mut r = advance()
+                }
+                mut target = emit_field(fname2, target)
+            } else {
+                mut more = 0
+            }
         }
-        mut target = emit_field(fname2, target)
     }
     let had_colon: i64 = 0
     if is_op(58) == 1 {
@@ -2655,7 +2664,9 @@ fn parse_for() (r: i64)
     let end_val: i64 = 0
     let body: i64 = 0
     let saved_bool: i64 = 0
+    let line: i64 = 0
     mut saved_bool = g_bool_var_count
+    mut line = cur_line()
     mut r = advance()
     if cur_type() == 1 {
         mut var_name = cur_val()
@@ -2677,6 +2688,8 @@ fn parse_for() (r: i64)
     mut body = parse_block()
     mut g_bool_var_count = saved_bool
     mut r = emit_for(var_name, start, end_val, body)
+    // the line of the word for, for the messages about the loop
+    __mem_store(g_ast_line + r * 8, line)
 }
 
 fn parse_match() (r: i64)
@@ -3382,8 +3395,16 @@ fn parse_struct_decl() (r: i64)
             }
             if is_op(58) == 1 { mut r = advance() }
             if is_op(91) == 1 {
-                mut r = error_at(cur_line(), "a field of a struct cannot be a slice yet: keep its address and length in two fields", 0)
-                mut r = parse_type_ext()
+                // a slice field takes two words, its address and its
+                // length (sf_add_slice)
+                let stype: i64 = 0
+                mut stype = parse_type_ext()
+                if sname > 0 {
+                    if fname > 0 {
+                        mut r = sf_add_slice(sname, type_code(stype), foff)
+                    }
+                }
+                mut foff = foff + 8
             }
             if cur_type() == 1 {
                 let ftype: i64 = 0
@@ -3644,6 +3665,7 @@ let g_var_count: i64 = 0
 let g_sf_struct: i64 = 0
 let g_sf_field: i64 = 0
 let g_sf_off: i64 = 0
+let g_sf_type: i64 = 0    // the type code of a field: a slice, or 0
 let g_sf_count: i64 = 0
 // The size of every struct in bytes, nested structs included, as
 // parse_struct_decl counted its field offsets (hash of the name, size).
@@ -3686,6 +3708,14 @@ let g_dfvm_env_off: i64 = 0
 let g_dfvm_outer_self: i64 = 0
 // The type code of the result of the closure written last.
 let g_dfvm_clo_fret: i64 = 0
+// 1 while the arguments of a call of a function value are written
+// (dfvm_eval_args takes it)
+let g_dfvm_args_value: i64 = 0
+// 1 when the call of a function value about to be written gives a slice
+// (dfvm_value_call takes it)
+let g_dfvm_value_ret2: i64 = 0
+// How deep the loops `for x in s` being written lie in each other
+let g_dfvm_for_depth: i64 = 0
 // The let whose first value is being written declares this name.
 let g_dfvm_let_new: i64 = 0
 // The place (from 1) of the argument that the call being written takes as
@@ -4044,8 +4074,36 @@ fn sf_add(struct_name: i64, field_name: i64, offset: i64) (r: i64)
     __mem_store(g_sf_struct + g_sf_count * 8, sh)
     __mem_store(g_sf_field + g_sf_count * 8, fh)
     __mem_store(g_sf_off + g_sf_count * 8, offset)
+    __mem_store(g_sf_type + g_sf_count * 8, 0)
     mut g_sf_count = g_sf_count + 1
     mut r = 0
+}
+
+// The field added last is a slice of type code c: its length lies at
+// offset off of the struct, in an entry of its own (under a name that no
+// field can have), so that the struct counts its 16 bytes.
+fn sf_add_slice(struct_name: i64, c: i64, off: i64) (r: i64)
+{
+    __mem_store(g_sf_type + (g_sf_count - 1) * 8, c)
+    mut r = sf_add(struct_name, "[slice length]", off)
+}
+
+// The type code of the field called field_name (of the first struct that
+// has one, as sf_lookup_by_field): a slice, or 0 for any other field.
+fn sf_type_by_field(field_name: i64) (r: i64)
+{
+    let i: i64 = 0
+    let fh: i64 = 0
+    mut fh = str_hash(field_name)
+    mut r = 0
+    mut i = 0
+    while i < g_sf_count {
+        if __mem_load(g_sf_field + i * 8) == fh {
+            mut r = __mem_load(g_sf_type + i * 8)
+            mut i = g_sf_count
+        }
+        mut i = i + 1
+    }
 }
 
 fn st_add(struct_name: i64, size: i64) (r: i64)
@@ -4352,6 +4410,9 @@ fn struct_lit_slots(stmtlist: i64) (r: i64)
         if stmt > 0 {
             if __mem_load(g_ast_kind + stmt * 8) == 9 {
                 mut foff = sf_lookup_by_field(__mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
+                if code_is_slice(sf_type_by_field(__mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))) == 1 {
+                    mut foff = foff + 8
+                }
                 if foff / 8 + 1 > r {
                     mut r = foff / 8 + 1
                 }
@@ -4481,6 +4542,7 @@ fn init_parser1() (r: i64)
     mut g_sf_struct = malloc(65536)
     mut g_sf_field = malloc(65536)
     mut g_sf_off = malloc(65536)
+    mut g_sf_type = malloc(65536)
     mut g_st_name = malloc(65536)
     mut g_st_size = malloc(65536)
     mut g_glob_name = malloc(4096)
@@ -6085,6 +6147,10 @@ fn dfvm_type(nd: i64) (r: i64)
                 mut f = dfvm_type(ast_field(snd, g_ast_a))
             }
         }
+        // a slice field of a struct local
+        if k == 7 {
+            mut f = dfvm_field_slice_code(snd)
+        }
         // s[i] of a slice: the type of its elements as a value
         if k == 8 {
             mut f = dfvm_type(ast_field(snd, g_ast_a))
@@ -6572,7 +6638,20 @@ fn dfvm_closure_block(rets: i64, body: i64) (r: i64)
         mut r = dfvm_stmt(sbody)
     }
     mut g_dfvm_last = 0
-    mut r = dfvm_retval(srets)
+    mut res_name = 0
+    if srets > 0 { mut res_name = extract_name(srets) }
+    if code_is_slice(g_dfvm_ret_code) == 1 {
+        // both words of a slice result (the closure ends with ret2)
+        if res_name > 0 {
+            mut r = dfvm_push_name(res_name)
+            mut r = dfvm_push_name(sl_len_name(res_name))
+        } else {
+            mut r = dfvm_ins_i64(0)
+            mut r = dfvm_ins_i64(0)
+        }
+    } else {
+        mut r = dfvm_retval(srets)
+    }
     mut r = 0
 }
 
@@ -6735,18 +6814,13 @@ fn dfvm_closure(nd: i64) (r: i64)
     // its result variables, and one local for every variable taken over.
     mut g_var_count = 0
     mut lvc = 0
+    // (a slice parameter or result takes two slots, NAME and NAME.8, as
+    // in a function: dfvm_param_decl)
     mut p = params
     while p > 0 {
         mut pn = extract_name(p)
         if pn > 0 {
-            mut r = dfvm_var_add(pn, lvc)
-            mut r = var_type_add(pn, type_code(extract_type(p)))
-            if code_is_slice(type_code(extract_type(p))) == 1 {
-                mut r = error_at(ast_line(snd), "a closure cannot take a slice yet; give it s.ptr and s.len", pn)
-                mut r = var_type_add(pn, 0)
-            }
-            mut r = dfvm_slot_decl("param", pn)
-            mut lvc = lvc + 1
+            mut lvc = dfvm_param_decl(pn, type_code(extract_type(p)), lvc, "param")
         }
         mut p = extract_next(p)
     }
@@ -6761,14 +6835,7 @@ fn dfvm_closure(nd: i64) (r: i64)
     while p > 0 {
         mut pn = extract_name(p)
         if pn > 0 {
-            mut r = dfvm_var_add(pn, lvc)
-            mut r = var_type_add(pn, type_code(extract_type(p)))
-            if code_is_slice(type_code(extract_type(p))) == 1 {
-                mut r = error_at(ast_line(snd), "a closure cannot give a slice yet", pn)
-                mut r = var_type_add(pn, 0)
-            }
-            mut r = dfvm_slot_decl("ret", pn)
-            mut lvc = lvc + 1
+            mut lvc = dfvm_param_decl(pn, type_code(extract_type(p)), lvc, "ret")
         }
         mut p = extract_next(p)
     }
@@ -6824,20 +6891,23 @@ fn dfvm_closure(nd: i64) (r: i64)
     mut g_dfvm_in_coro = 0
     // The type code of the result: with a result declaration its type
     // says it, without one the expression does (a literal float alone is
-    // an f64).
+    // an f64).  A slice result is given with ret2, both words.
     let saved_ret: i64 = 0
     mut saved_ret = g_dfvm_ret_code
     mut res_float = 0
     if is_block == 1 {
         if rets > 0 { mut res_float = type_code(extract_type(rets)) }
-        if code_is_slice(res_float) == 1 { mut res_float = 0 }
         mut g_dfvm_ret_code = res_float
         mut r = dfvm_closure_block(rets, body)
     } else {
         if body > 0 {
             mut res_float = dfvm_type(body)
             if res_float == 3 { mut res_float = 1 }
-            mut r = dfvm_expr_to(body, res_float)
+            if code_is_slice(res_float) == 1 {
+                mut r = dfvm_slice_push(body, res_float)
+            } else {
+                mut r = dfvm_expr_to(body, res_float)
+            }
         }
     }
     mut g_dfvm_ret_code = saved_ret
@@ -6854,8 +6924,12 @@ fn dfvm_closure(nd: i64) (r: i64)
     mut g_dfvm_loop = saved_loop
     mut g_dfvm_match_depth = saved_match
     mut g_dfvm_in_coro = saved_coro
-    // RET
-    mut r = dfvm_ins(84)
+    // RET, or RET2 for a slice
+    if code_is_slice(res_float) == 1 {
+        mut r = dfvm_ins(85)
+    } else {
+        mut r = dfvm_ins(84)
+    }
     mut r = dfvm_func_end()
     // The skip branch lands here (after closure body)
     mut r = dfvm_br_here(br_pos)
@@ -6890,6 +6964,7 @@ fn dfvm_slice_kind(k: i64) (r: i64)
     mut r = 0
     if k == 3 { mut r = 1 }
     if k == 4 { mut r = 1 }
+    if k == 7 { mut r = 1 }
     if k >= 29 {
         if k <= 31 { mut r = 1 }
     }
@@ -7166,6 +7241,11 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
     mut g_dfvm_float_place = 0
     mut afn = g_dfvm_arg_fn
     mut g_dfvm_arg_fn = 0
+    // 1 for the arguments of a call of a function value: a slice is
+    // passed as its two words
+    let avalue: i64 = 0
+    mut avalue = g_dfvm_args_value
+    mut g_dfvm_args_value = 0
     mut count = 0
     mut pi = 0
     mut cur = first_arg
@@ -7187,6 +7267,9 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
         if afn > 0 {
             mut pt = dfvm_param_type(afn, pi)
             if code_is_float(pt) + code_is_slice(pt) == 0 { mut pt = 0 - 1 }
+        }
+        if avalue == 1 {
+            if code_is_slice(dfvm_type(actual)) == 1 { mut pt = dfvm_type(actual) }
         }
         if code_is_slice(pt) == 1 {
             mut r = dfvm_slice_push(actual, pt)
@@ -7586,8 +7669,12 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
     let tname: i64 = 0
     let b1: i64 = 0
     let b2: i64 = 0
+    let ret2: i64 = 0
     mut sname = name
     mut sfa = first_arg
+    // a slice result: push_ret2 right after each call_ptr
+    mut ret2 = g_dfvm_value_ret2
+    mut g_dfvm_value_ret2 = 0
     mut kind = 0
     mut args = sfa
     if my_str_eq(sname, "__call_fn") == 1 {
@@ -7640,8 +7727,9 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
         mut r = dfvm_br_here(b1)
         mut r = dfvm_ins_slot(64, t, tname)
         mut r = dfvm_br_here(b2)
-        // the arguments
+        // the arguments (a slice is two: its address and its length)
         mut g_dfvm_cv_depth = depth + 1
+        mut g_dfvm_args_value = 1
         mut n = dfvm_eval_args(args)
         mut g_dfvm_cv_depth = depth
         // the call, with the record behind the arguments when there is one
@@ -7653,9 +7741,11 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
         mut r = dfvm_ins_slot(64, t, tname)
         mut r = dfvm_ins(17)
         mut r = dfvm_ins_callptr(n + 2)
+        if ret2 == 1 { mut r = dfvm_ins(86) }
         mut b2 = dfvm_br_fwd(80)
         mut r = dfvm_br_here(b1)
         mut r = dfvm_ins_callptr(n + 1)
+        if ret2 == 1 { mut r = dfvm_ins(86) }
         mut r = dfvm_br_here(b2)
         mut kind = 1
     }
@@ -7934,7 +8024,108 @@ fn dfvm_while(nd: i64) (r: i64)
 // for NAME in START..END: NAME counts from START while it is below END.
 // The variable is a local of the function; when a local of that name
 // exists already, the loop uses it.
+// for x in s: x is each element of the slice s in turn, from the first.
+// The address and the length of s are taken once, before the loop, into
+// hidden locals (__for_p, __for_n, the place __for_i; ".d" behind them
+// for a loop in a loop), so a change of the variable s in the body does
+// not change the loop.  x has the type of the elements as a value (f32
+// for [f32] and [bf16], f64 for [f64], else a whole number); break and
+// continue work as in a for over a range.
+fn dfvm_for_slice(nd: i64) (r: i64)
+{
+    let snd: i64 = 0
+    let name: i64 = 0
+    let src: i64 = 0
+    let c: i64 = 0
+    let d: i64 = 0
+    let pn: i64 = 0
+    let nn: i64 = 0
+    let iname: i64 = 0
+    let off: i64 = 0
+    let sz: i64 = 0
+    let ls: i64 = 0
+    let brp: i64 = 0
+    let saved_loop: i64 = 0
+    let brk_base: i64 = 0
+    let cont_base: i64 = 0
+    mut snd = nd
+    mut name = ast_field(snd, g_ast_val)
+    mut src = ast_field(snd, g_ast_a)
+    mut c = dfvm_type(src)
+    mut d = g_dfvm_for_depth
+    mut g_dfvm_for_depth = d + 1
+    mut pn = dfvm_field_slot_name("__for_p", d)
+    mut nn = dfvm_field_slot_name("__for_n", d)
+    mut iname = dfvm_field_slot_name("__for_i", d)
+    mut r = dfvm_temp(pn)
+    mut r = dfvm_temp(nn)
+    mut r = dfvm_temp(iname)
+    mut r = dfvm_slice_push(src, 0)
+    mut r = dfvm_assign(nn)
+    mut r = dfvm_assign(pn)
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_assign(iname)
+    mut off = var_lookup(name)
+    if off < 0 {
+        mut off = g_var_count
+        mut r = dfvm_var_add(name, off)
+        mut r = dfvm_slot_decl("local", name)
+    }
+    mut r = var_type_add(name, slice_elem_code(c))
+    mut saved_loop = g_dfvm_loop
+    mut brk_base = g_dfvm_brk_n
+    mut cont_base = g_dfvm_cont_n
+    mut g_dfvm_loop = 2
+    mut ls = dfvm_loop_head()
+    mut r = dfvm_push_name(iname)
+    mut r = dfvm_push_name(nn)
+    mut r = dfvm_ins(34)
+    mut brp = dfvm_br_fwd(82)
+    // x = the element at __for_p + __for_i * size
+    mut sz = slice_elem_size(c)
+    mut r = dfvm_push_name(pn)
+    mut r = dfvm_push_name(iname)
+    if sz > 1 {
+        mut r = dfvm_ins_i64(sz)
+        mut r = dfvm_ins(18)
+    }
+    mut r = dfvm_ins(16)
+    mut r = dfvm_ins_mem(0, slice_elem_mem(c, 0))
+    mut r = dfvm_ins_slot(65, off, name)
+    mut r = dfvm_stmt(ast_field(snd, g_ast_c))
+    mut g_dfvm_cont_n = dfvm_land(g_dfvm_cont, g_dfvm_cont_n, cont_base)
+    mut r = dfvm_push_name(iname)
+    mut r = dfvm_ins_i64(1)
+    mut r = dfvm_ins(16)
+    mut r = dfvm_assign(iname)
+    mut r = dfvm_br_back(80, ls)
+    mut r = dfvm_br_here(brp)
+    mut g_dfvm_brk_n = dfvm_land(g_dfvm_brk, g_dfvm_brk_n, brk_base)
+    mut g_dfvm_loop = saved_loop
+    mut g_dfvm_for_depth = d
+    mut r = 0
+}
+
 fn dfvm_for(nd: i64) (r: i64)
+{
+    mut r = 0
+    if __mem_load(g_ast_b + nd * 8) == 0 {
+        if code_is_slice(dfvm_type(__mem_load(g_ast_a + nd * 8))) == 1 {
+            mut r = dfvm_for_slice(nd)
+            mut r = 1
+        }
+    }
+    if r == 0 {
+        if __mem_load(g_ast_b + nd * 8) == 0 {
+            mut r = error_at(ast_line(nd), "for x in E: E is a range a..b or a slice", __mem_load(g_ast_val + nd * 8))
+        }
+        mut r = dfvm_for_range(nd)
+    }
+    mut r = 0
+}
+
+// for i in a..b
+fn dfvm_for_range(nd: i64) (r: i64)
 {
     let snd: i64 = 0
     let name: i64 = 0
@@ -8090,6 +8281,58 @@ fn dfvm_field_slot(op: i64, nd: i64) (r: i64)
     mut r = done
 }
 
+// The type code of the field access nd when it is a slice field of a
+// struct local (also of a struct in a struct), else 0.  Not .len and .ptr
+// of a slice: there the expression in front is a slice.
+fn dfvm_field_slice_code(nd: i64) (r: i64)
+{
+    let base: i64 = 0
+    let bname: i64 = 0
+    let c: i64 = 0
+    mut r = 0
+    if ast_field(nd, g_ast_kind) == 7 {
+        mut base = field_base_var(nd)
+        if ast_field(base, g_ast_kind) == 3 {
+            mut bname = ast_field(base, g_ast_val)
+            if var_lookup(bname) >= 0 {
+                if code_is_slice(var_type_lookup(bname)) == 0 {
+                    mut c = sf_type_by_field(ast_field(nd, g_ast_val))
+                    if code_is_slice(c) == 1 {
+                        if code_is_slice(dfvm_type(ast_field(nd, g_ast_a))) == 0 {
+                            mut r = c
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The two slots of the slice field nd of a struct local: their names go
+// to g_sl_p (the address) and g_sl_n (the length).  Returns 1, or 0 when
+// the field lies outside the slots of its local (an error).
+fn dfvm_field_slice_slots(nd: i64) (r: i64)
+{
+    let bname: i64 = 0
+    let voff: i64 = 0
+    let total: i64 = 0
+    mut r = 0
+    mut bname = ast_field(field_base_var(nd), g_ast_val)
+    mut voff = var_lookup(bname)
+    mut total = field_total_off(nd)
+    mut g_sl_p = dfvm_field_slot_name(bname, total)
+    mut g_sl_n = dfvm_field_slot_name(bname, total + 8)
+    if var_lookup(g_sl_p) == voff + total / 8 {
+        if var_lookup(g_sl_n) == voff + total / 8 + 1 {
+            mut r = 1
+        }
+    }
+    if r == 0 {
+        mut r = compile_error("field outside its variable (declare the variable with its struct type)", ast_field(nd, g_ast_val))
+        mut r = 0
+    }
+}
+
 // The value of the field access nd.  The field of anything but a local
 // is the value of what stands in front of the last name.
 fn dfvm_field_load(nd: i64) (r: i64)
@@ -8199,6 +8442,16 @@ fn dfvm_sl_base(base: i64, d: i64) (r: i64)
         }
         if code_is_slice(dfvm_type(base)) == 0 { mut v = 0 }
     }
+    // a slice field of a struct local: its two slots
+    let fld: i64 = 0
+    if v == 0 {
+        if dfvm_field_slice_code(base) > 0 {
+            mut fld = dfvm_field_slice_slots(base)
+        }
+    }
+    if fld == 1 {
+        mut r = 0
+    } else {
     if v != 0 {
         mut g_sl_p = v
         mut g_sl_n = sl_len_name(v)
@@ -8210,6 +8463,7 @@ fn dfvm_sl_base(base: i64, d: i64) (r: i64)
         mut r = dfvm_assign(tp)
         mut g_sl_p = tp
         mut g_sl_n = tn
+    }
     }
     mut r = 0
 }
@@ -8248,6 +8502,16 @@ fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
         mut r = dfvm_push_name(v)
         mut r = dfvm_push_name(sl_len_name(v))
     } else {
+    if k == 7 {
+        // a slice field of a struct local: its two slots
+        if dfvm_field_slice_slots(snd) == 1 {
+            mut r = dfvm_push_name(g_sl_p)
+            mut r = dfvm_push_name(g_sl_n)
+        } else {
+            mut r = dfvm_ins_i64(0)
+            mut r = dfvm_ins_i64(0)
+        }
+    } else {
     if k == 4 {
         // a call of a function of the program that returns a slice
         if dfvm_fn_lookup(g_dfvm, v) >= 0 {
@@ -8255,9 +8519,14 @@ fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
             mut r = dfvm_call(v, ast_field(snd, g_ast_a))
             mut r = dfvm_ins(86)
         } else {
-            mut r = error_at(ast_line(snd), "a slice can come from a call of a function of this program only", v)
-            mut r = dfvm_ins_i64(0)
-            mut r = dfvm_ins_i64(0)
+            // a call of a closure that gives a slice (its type says so)
+            mut g_dfvm_discard = 0
+            mut g_dfvm_value_ret2 = 1
+            if dfvm_value_call(v, ast_field(snd, g_ast_a)) == 0 {
+                mut r = error_at(ast_line(snd), "a slice can come from a call of a function of this program or of a closure only", v)
+                mut r = dfvm_ins_i64(0)
+                mut r = dfvm_ins_i64(0)
+            }
         }
     } else {
     if k == 29 {
@@ -8296,6 +8565,7 @@ fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
         }
         mut r = dfvm_ins_i64(0)
         mut r = dfvm_ins_i64(0)
+    }
     }
     }
     }
@@ -8510,11 +8780,23 @@ fn dfvm_assign_place(target: i64, value: i64) (r: i64)
         if dfvm_slice_base(ast_field(st, g_ast_a)) == 1 {
             mut r = error_at(ast_line(st), "the address and the length of a slice cannot be set; make a new slice with view", 0)
         } else {
+        if code_is_slice(dfvm_type(st)) == 1 {
+            // a slice field of a struct local: both of its slots
+            mut r = dfvm_slice_push(sv, dfvm_type(st))
+            if dfvm_field_slice_slots(st) == 1 {
+                mut r = dfvm_assign(g_sl_n)
+                mut r = dfvm_assign(g_sl_p)
+            } else {
+                mut r = dfvm_ins(68)
+                mut r = dfvm_ins(68)
+            }
+        } else {
             mut r = dfvm_expr(sv)
             if dfvm_field_slot(65, st) == 0 {
                 // not the field of a local: nothing is stored
                 mut r = dfvm_ins(68)
             }
+        }
         }
         mut done = 1
     }
@@ -8550,10 +8832,30 @@ fn dfvm_struct_lit(list: i64, name: i64, off: i64) (r: i64)
             if __mem_load(g_ast_kind + stmt * 8) == 9 {
                 mut foff = sf_lookup_by_field(__mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
                 mut fval = __mem_load(g_ast_b + stmt * 8)
-                if fval > 0 {
-                    mut r = dfvm_expr(fval)
+                let fcode: i64 = 0
+                mut fcode = sf_type_by_field(__mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
+                if code_is_slice(fcode) == 1 {
+                    // both words of a slice field, the length first
+                    if fval > 0 {
+                        mut r = dfvm_slice_push(fval, fcode)
+                    } else {
+                        mut r = dfvm_ins_i64(0)
+                        mut r = dfvm_ins_i64(0)
+                    }
+                    mut sname = dfvm_field_slot_name(lname, foff + 8)
+                    mut soff = var_lookup(sname)
+                    if soff != loff + foff / 8 + 1 {
+                        mut r = compile_error("field outside its variable (declare the variable with its struct type)", __mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
+                        mut soff = loff
+                        mut sname = lname
+                    }
+                    mut r = dfvm_ins_slot(65, soff, sname)
                 } else {
-                    mut r = dfvm_ins_i64(0)
+                    if fval > 0 {
+                        mut r = dfvm_expr(fval)
+                    } else {
+                        mut r = dfvm_ins_i64(0)
+                    }
                 }
                 mut sname = dfvm_field_slot_name(lname, foff)
                 mut soff = var_lookup(sname)

@@ -751,11 +751,46 @@ A slice can be a local variable, a global (declared `let G: [T]` with no
 value: it starts empty, address 0 and length 0), a parameter and the
 result of a function; a function gives a slice as its last expression or
 with `return`, like any other result. A closure takes a copy of a slice
-of the function around it (the two words; the elements are shared). Not
-built yet: a slice as a parameter or the result of a closure, a slice
-field of a struct, `for x in xs`, comparing slices. Where one word is
-expected (`println(xs)`, arithmetic, a builtin) a slice is an error:
-use `xs.ptr` or `xs.len`.
+of the function around it (the two words; the elements are shared), and
+it can take and give slices like a function:
+
+    let tail = |s: [f32], k: i64| (o: [f32]) { mut o = s[k..] }
+    let head = |s: [f32]| s[..2]
+    let t: [f32] = tail(xs, 3)
+
+A slice argument of a call of a function value is its two words, so the
+closure must declare that parameter as a slice. A call gives a slice when
+the variable got a closure with a slice result where it was declared
+(`let tail = |...| (o: [f32]) ...`), as for a float result.
+
+A field of a struct can be a slice; it takes two words of the struct,
+the address and the length:
+
+    struct Buf {
+        id: i64,
+        data: [f32],
+    }
+    let b: Buf = Buf { id: 7, data: make([f32], 4) }
+    mut b.data[1] = 2.5
+    mut b.data = b.data[1..]
+    let n: i64 = b.data.len
+
+`for x in s` runs its block for every element of `s`, from the first;
+`x` has the type of an element as a value (`f32` for `[f32]` and
+`[bf16]`, `f64` for `[f64]`, a whole number for the others). The address
+and the length of `s` are taken once before the loop, so setting the
+variable `s` in the block does not change the loop; `break` and
+`continue` work as in `for i in a..b`. A `for` over anything but a range
+`a..b` or a slice is an error.
+
+    let total: f32 = 0.0
+    for x in xs {
+        mut total = total + x
+    }
+
+Not built yet: comparing slices. Where one word is expected
+(`println(xs)`, arithmetic, a builtin) a slice is an error: use `xs.ptr`
+or `xs.len`.
 
 The interpreter of the compiler (`--run-dfvm`) does not run programs with
 slices: loads and stores of memory are machine code only.
