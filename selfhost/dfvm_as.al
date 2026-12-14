@@ -181,6 +181,67 @@ let g_vk_off: i64 = 0
 let g_vk_cpu_off: i64 = 0
 let g_vk_word: i64 = 0
 
+// Kernel functions (see "Kernel functions").  g_kern is 1 while a
+// .kernel is read, g_fn_kern has a 1 for every function number that is
+// one.  g_kd and g_kvd are the depths of the operand stack of whole
+// numbers and of the operand stack of vectors at the instruction being
+// written; g_kns and g_knv count the scalar and the vector locals given a
+// place so far.  By local (an index like that of g_loc_ptr): g_loc_kk is 0
+// for a scalar and the vector type (vec_type_word) for a vector, g_loc_kr
+// its register (-1: it lives in the frame).  g_kl_* are the labels of
+// the kernel with the depth of the stack there, g_kprev is 1 when the
+// last instruction does not go on to the next one (br, ret).
+let g_kern: i64 = 0
+let g_fn_kern: i64 = 0
+let g_kd: i64 = 0
+let g_kvd: i64 = 0
+let g_kns: i64 = 0
+let g_knv: i64 = 0
+let g_loc_kk: i64 = 0
+let g_loc_kr: i64 = 0
+let g_kl_ptr: i64 = 0
+let g_kl_len: i64 = 0
+let g_kl_dep: i64 = 0
+let g_kl_n: i64 = 0
+let g_kprev: i64 = 0
+// Entries of the stacks that are not in their registers yet (see
+// "Kernel functions"): by depth, g_ks_al the register of the scalar local
+// the entry is (-1: none), g_ks_ck 1 when it is the constant g_ks_cv,
+// g_kv_al the first register of the vector local it is.  g_kpf_d is the
+// depth whose value is in the flags, with condition g_kpf_c (-1: none);
+// g_kpc is 1 when the top is a comparison not written yet: of register
+// g_kpc_a with register g_kpc_b (or, when g_kpc_i is 1, the constant
+// g_kpc_b), condition g_kpc_c.
+let g_ks_al: i64 = 0
+let g_ks_ck: i64 = 0
+let g_ks_cv: i64 = 0
+let g_kv_al: i64 = 0
+let g_kpf_d: i64 = 0
+let g_kpf_c: i64 = 0
+let g_kpc: i64 = 0
+let g_kpc_a: i64 = 0
+let g_kpc_b: i64 = 0
+let g_kpc_i: i64 = 0
+let g_kpc_c: i64 = 0
+// g_kpo is 1 when the top of the operand stack is the result of a
+// two-operand instruction not written yet, so that pop_local can write
+// it into the local at once (and add can take a shift as it is):
+// g_kpo_op (the instruction, 100 for lsl by g_kpo_b, 101 for add of
+// g_kpo_a and g_kpo_b shifted left by g_kpo_s), its operands g_kpo_a and
+// g_kpo_b (a constant when g_kpo_i is 1).  g_kvpo is the same for the
+// top of the vector stack: instruction g_kvpo_op on the vectors at
+// g_kvpo_a and g_kvpo_b.
+let g_kpo: i64 = 0
+let g_kpo_op: i64 = 0
+let g_kpo_a: i64 = 0
+let g_kpo_b: i64 = 0
+let g_kpo_i: i64 = 0
+let g_kpo_s: i64 = 0
+let g_kvpo: i64 = 0
+let g_kvpo_op: i64 = 0
+let g_kvpo_a: i64 = 0
+let g_kvpo_b: i64 = 0
+
 // The runtime written in alang (selfhost/dfvm_rt.al): the builtins that
 // are DFVM functions instead of machine code written here.  Its DFVM
 // assembly is the text in rt_text below.  When a program calls one of
@@ -1242,6 +1303,20 @@ fn read_operands(op: i64) (r: i64)
     }
     if op >= 80 {
         if op <= 82 { mut g_a = label_operand() }
+    }
+    if vec_mem_op(op) == 1 {
+        // an offset may follow, as for the memory instructions
+        if at_end() == 0 {
+            mut g_a = scan_int()
+            if g_a > 2147483647 {
+                mut r = fail("the offset must fit in 32 bits")
+                mut g_a = 0
+            }
+            if g_a < 0 - 2147483648 {
+                mut r = fail("the offset must fit in 32 bits")
+                mut g_a = 0
+            }
+        }
     }
     mut r = 0
 }
@@ -5188,12 +5263,20 @@ fn do_param(slot: i64) (r: i64)
     } else {
         // A coroutine finds its arguments in its frame (a64_coro_entry).
         if g_fmt >= 2 {
+            if g_kern == 1 {
+                if g_isa == 0 {
+                    mut r = a64_k_param(slot)
+                } else {
+                    mut r = x64_k_param(slot)
+                }
+            } else {
             if is_coro() == 0 {
                 if g_isa == 0 {
                     mut r = a64_param(slot)
                 } else {
                     mut r = x64_param(slot)
                 }
+            }
             }
         }
         mut g_par_n = g_par_n + 1
@@ -5202,10 +5285,18 @@ fn do_param(slot: i64) (r: i64)
 }
 
 // "param NAME: TYPE", "ret NAME: TYPE", "local NAME: TYPE" (kind 1, 2,
-// 3): the name gets the next slot of the function.  The type is read and
-// not used: every slot holds 64 bits.
+// 3): the name gets the next slot of the function.  Every slot holds 64
+// bits, and the type is read and not used, except in a .kernel: there a
+// local may be a vector (f32x8, i32x8, i16x16, i8x32), which gets vector
+// registers (see "Kernel functions").
 fn do_slot_decl(kind: i64) (r: i64)
 {
+    let added: i64 = 0
+    let vk: i64 = 0
+    let nws: i64 = 0
+    let nwl: i64 = 0
+    mut added = 0
+    mut vk = 0
     if g_depth == 0 {
         mut r = fail("declaration outside a function")
         mut g_lp = g_le
@@ -5222,16 +5313,39 @@ fn do_slot_decl(kind: i64) (r: i64)
                     __mem_store(g_loc_ptr + g_loc_n * 8, g_ws)
                     __mem_store(g_loc_len + g_loc_n * 8, g_wl)
                     mut g_loc_n = g_loc_n + 1
-                    if kind == 1 {
-                        mut r = do_param(g_loc_n - 1 - g_loc_base)
-                    }
+                    mut added = 1
                 }
             }
+            mut nws = g_ws
+            mut nwl = g_wl
             if skip_char(58) == 0 {
                 mut r = fail("expected ':' and a type after the name")
             } else {
                 if scan_word() == 0 {
                     mut r = fail("expected a type")
+                } else {
+                    mut vk = vec_type_word()
+                }
+            }
+            if vk > 0 {
+                if g_kern == 0 {
+                    mut r = fail("a vector is a local of a .kernel only")
+                    mut vk = 0
+                }
+                if kind != 3 {
+                    mut r = fail("a vector is a local, not a parameter or a result")
+                    mut vk = 0
+                }
+            }
+            if added == 1 {
+                if g_kern == 1 {
+                    mut r = kern_slot(vk)
+                }
+                if kind == 1 {
+                    // the messages of do_param name the parameter
+                    mut g_ws = nws
+                    mut g_wl = nwl
+                    mut r = do_param(g_loc_n - 1 - g_loc_base)
                 }
             }
         }
@@ -5270,6 +5384,25 @@ fn emit_ins(op: i64) (r: i64)
             mut eop = 300
         }
     }
+    // A .kernel has a code writer of its own; vector instructions are
+    // for it only.
+    if eop >= 400 {
+        if g_kern == 0 {
+            mut r = fail_word("vector instructions belong in a .kernel")
+        }
+    }
+    if g_kern == 1 {
+        if g_fmt >= 2 {
+            if g_isa == 0 {
+                mut r = a64_k_ins(eop)
+            } else {
+                mut r = x64_k_ins(eop)
+            }
+        }
+    } else {
+    if eop >= 400 {
+        mut r = 0
+    } else {
     if g_fmt == 1 {
         mut r = bc_ins(eop)
     } else {
@@ -5297,6 +5430,8 @@ fn emit_ins(op: i64) (r: i64)
         } else {
             mut r = x64_ins(eop)
         }
+    }
+    }
     }
     mut r = 0
 }
@@ -5334,12 +5469,21 @@ fn do_global() (r: i64)
     mut r = 0
 }
 
-// ".func @NAME", and ".coro @NAME" for a coroutine (is_co 1)
+// ".func @NAME", ".coro @NAME" for a coroutine (is_co 1) and ".kernel
+// @NAME" for a kernel function (is_co 2, see "Kernel functions").
 fn do_func(is_co: i64) (r: i64)
 {
     let idx: i64 = 0
     let in_rtl: i64 = 0
     let n: i64 = 0
+    if is_co == 2 {
+        if g_fmt == 1 {
+            mut r = fail("a .kernel is machine code only (--object, --exec, --run)")
+        }
+        if g_depth > 0 {
+            mut r = fail("a .kernel cannot stand inside another function")
+        }
+    }
     // a nested function ends the parameters of the function around it
     mut g_par_open = 0
     if is_co == 1 {
@@ -5400,7 +5544,13 @@ fn do_func(is_co: i64) (r: i64)
         mut g_loc_base = g_loc_n
         mut g_par_n = 0
         mut g_par_open = 1
+        if is_co == 2 {
+            __mem_store(g_fn_coro + g_scope * 8, 0)
+            __mem_store(g_fn_kern + g_scope * 8, 1)
+            mut r = kern_begin()
+        } else {
         __mem_store(g_fn_coro + g_scope * 8, is_co)
+        __mem_store(g_fn_kern + g_scope * 8, 0)
         if g_fmt >= 2 {
             if g_isa == 0 {
                 mut r = a64_func_begin()
@@ -5409,6 +5559,7 @@ fn do_func(is_co: i64) (r: i64)
                 mut r = x64_func_begin()
                 if is_co == 1 { mut r = x64_coro_entry() }
             }
+        }
         }
     }
     mut r = 0
@@ -5432,6 +5583,9 @@ fn do_endfunc() (r: i64)
         if g_phase == 1 {
             __mem_store(g_fn_slots + g_scope * 8, g_loc_n - g_loc_base)
             __mem_store(g_fn_params + g_scope * 8, g_par_n)
+        }
+        if g_kern == 1 {
+            mut r = kern_end()
         }
         mut g_depth = g_depth - 1
         mut g_loc_n = g_loc_base
@@ -5477,6 +5631,9 @@ fn do_line() (r: i64)
         if word_is(".coro") == 1 {
             mut r = do_func(1)
         } else {
+        if word_is(".kernel") == 1 {
+            mut r = do_func(2)
+        } else {
         if word_is(".endfunc") == 1 {
             mut r = do_endfunc()
         } else {
@@ -5485,16 +5642,23 @@ fn do_line() (r: i64)
         }
         }
         }
+        }
     } else {
     if is_label == 1 {
         mut g_lp = g_lp + 1
         mut g_par_open = 0
         mut g_prev_op = 0
+        if g_kern == 1 {
+            mut r = kern_label_sync()
+        }
         if g_phase == 1 {
             mut idx = sym_add(3, g_scope, g_ws, g_wl)
             if idx >= 0 {
                 __mem_store(g_sym_val + idx * 8, g_code_pos)
             }
+        }
+        if g_kern == 1 {
+            mut r = kern_label()
         }
     } else {
         mut decl = 0
@@ -5508,6 +5672,9 @@ fn do_line() (r: i64)
             mut r = do_slot_decl(decl)
         } else {
             mut op = mnemonic_op()
+            if op < 0 {
+                mut op = vec_mnemonic()
+            }
             if op < 0 {
                 mut r = fail_word("unknown instruction")
                 mut g_lp = g_le
@@ -6019,6 +6186,1904 @@ fn vk_routines() (r: i64)
         }
         mut id = id + 1
     }
+    mut r = 0
+}
+
+// === Kernel functions ===
+//
+// A function written with .kernel in place of .func is a kernel
+// function: a leaf (it calls no function and no builtin but the float
+// arithmetic and bounds_fail, and makes no system call) whose code keeps
+// its values in registers instead of on the machine stack, and which may
+// use vectors.  dfvm/ASSEMBLY.md, "Kernel functions", describes it.
+// It is called like any function: its arguments on the machine stack,
+// its result in x0 (rax), or x0 and x1 (rax and rdx) for ret2.
+//
+// This code writer gives every value a register:
+//   - the operand stack of whole numbers (a float is the 64 bits of a
+//     double there, as everywhere): depth k is a register T(k), x0 to x7
+//     on aarch64.  The depth at every instruction is known while the
+//     code is read; at a label it is the depth of the branches to it
+//     (kern_label).
+//   - the operand stack of vectors: depth k is a pair of registers,
+//     v(2k) and v(2k + 1) on aarch64 (a vector of 256 bits is two of 128
+//     bits there), for k up to 5.
+//   - the locals: a scalar local gets one of x9 to x15 and x21 to x28, a
+//     vector local a pair of v12 to v27, in the order of their
+//     declarations; the locals after those live in the frame, 32 bytes
+//     each at sp + 64 + 32 * slot.
+// x8, x16, x17 and v28 to v31 are scratch.  A kernel keeps x19 (the
+// data, which push_str needs), x20 and x29 as every function does, and
+// it saves x21 to x28 at sp, below its frame.  The scalar locals start
+// at 0, as the slots of a function do.
+//
+// The vector types (vec_type_word) are 1 f32x8 (8 floats of 4 bytes),
+// 2 i32x8, 3 i16x16 and 4 i8x32: 32 bytes each.  The vector instructions
+// are those of vec_mnemonic; dfvm/ASSEMBLY.md gives what each one does.
+
+// The vector type named by the last word (see above), 0 for any other.
+fn vec_type_word() (r: i64)
+{
+    mut r = 0
+    if word_is("f32x8") == 1 { mut r = 1 }
+    if word_is("i32x8") == 1 { mut r = 2 }
+    if word_is("i16x16") == 1 { mut r = 3 }
+    if word_is("i8x32") == 1 { mut r = 4 }
+}
+
+// The opcode of the vector instruction named by the last word, or -1.
+fn vec_mnemonic() (r: i64)
+{
+    mut r = 0 - 1
+    if word_is("f32x8.splat") == 1 { mut r = 400 }
+    if word_is("f32x8.load") == 1 { mut r = 401 }
+    if word_is("f32x8.load_bf16") == 1 { mut r = 402 }
+    if word_is("f32x8.store") == 1 { mut r = 403 }
+    if word_is("f32x8.add") == 1 { mut r = 404 }
+    if word_is("f32x8.sub") == 1 { mut r = 405 }
+    if word_is("f32x8.mul") == 1 { mut r = 406 }
+    if word_is("f32x8.div") == 1 { mut r = 407 }
+    if word_is("f32x8.min") == 1 { mut r = 408 }
+    if word_is("f32x8.max") == 1 { mut r = 409 }
+    if word_is("f32x8.sqrt") == 1 { mut r = 410 }
+    if word_is("f32x8.sum") == 1 { mut r = 411 }
+    if word_is("f32x8.hmax") == 1 { mut r = 412 }
+}
+
+// 1 for the vector instructions that read or write memory: an offset may
+// follow them.
+fn vec_mem_op(op: i64) (r: i64)
+{
+    mut r = 0
+    if op >= 401 {
+        if op <= 403 { mut r = 1 }
+    }
+}
+
+// The start of a kernel function: the code writer starts with empty
+// stacks and no locals.
+fn kern_begin() (r: i64)
+{
+    mut g_kern = 1
+    mut g_kd = 0
+    mut g_kvd = 0
+    mut g_kns = 0
+    mut g_knv = 0
+    mut g_kl_n = 0
+    mut g_kprev = 0
+    mut r = ks_forget()
+    if g_fmt >= 2 {
+        if g_isa == 0 {
+            mut r = a64_k_begin()
+        } else {
+            mut r = x64_k_begin()
+        }
+    }
+    mut r = 0
+}
+
+// The end of a kernel function (.endfunc).
+fn kern_end() (r: i64)
+{
+    mut g_kern = 0
+    mut r = 0
+}
+
+// The local just declared (the last one) in a kernel: a vector of type
+// vk, or a scalar (vk 0).  It gets the next register of its kind.
+fn kern_slot(vk: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = g_loc_n - 1
+    __mem_store(g_loc_kk + i * 8, vk)
+    if vk == 0 {
+        __mem_store(g_loc_kr + i * 8, kern_sreg(g_kns))
+        mut g_kns = g_kns + 1
+    } else {
+        __mem_store(g_loc_kr + i * 8, kern_vreg(g_knv))
+        mut g_knv = g_knv + 1
+    }
+    mut r = 0
+}
+
+// The register of the k-th scalar local of a kernel, -1 when it lives in
+// the frame.
+fn kern_sreg(k: i64) (r: i64)
+{
+    mut r = 0 - 1
+    if g_isa == 0 {
+        if k < 7 {
+            mut r = 9 + k
+        } else {
+            if k < 15 { mut r = 14 + k }
+        }
+    } else {
+        mut r = x64_k_sreg(k)
+    }
+}
+
+// The first register of the k-th vector local of a kernel, -1 when it
+// lives in the frame.
+fn kern_vreg(k: i64) (r: i64)
+{
+    mut r = 0 - 1
+    if g_isa == 0 {
+        if k < 8 { mut r = 12 + 2 * k }
+    } else {
+        mut r = x64_k_vreg(k)
+    }
+}
+
+// The kind (0 scalar, else the vector type) and the register of local
+// slot of the function being read, and where it lives in the frame.
+fn kslot_kind(slot: i64) (r: i64)
+{
+    mut r = __mem_load(g_loc_kk + (g_loc_base + slot) * 8)
+}
+
+fn kslot_reg(slot: i64) (r: i64)
+{
+    mut r = __mem_load(g_loc_kr + (g_loc_base + slot) * 8)
+}
+
+fn kslot_off(slot: i64) (r: i64)
+{
+    mut r = 64 + 32 * slot
+}
+
+// The size of the frame of the kernel being read: the place of the saved
+// registers and 32 bytes for every local.  Known from phase 1; phase 1
+// itself uses no locals.
+fn kern_frame() (r: i64)
+{
+    let n: i64 = 0
+    mut n = 0
+    if g_emit == 1 {
+        mut n = __mem_load(g_fn_slots + g_scope * 8)
+    }
+    mut r = 64 + 32 * n
+}
+
+// The operand stack of whole numbers: k_push gives the depth of the new
+// top, k_pop that of the top it removes, k_top that of the top.
+fn k_push() (r: i64)
+{
+    let lim: i64 = 0
+    mut lim = 8
+    if g_isa == 1 { mut lim = x64_k_tmax() }
+    mut r = g_kd
+    if g_kd >= lim {
+        mut r = fail("the expression is too deep for a .kernel")
+        mut r = lim - 1
+    } else {
+        mut g_kd = g_kd + 1
+    }
+    __mem_store(g_ks_al + r * 8, 0 - 1)
+    __mem_store(g_ks_ck + r * 8, 0)
+}
+
+fn k_pop() (r: i64)
+{
+    if g_kd <= 0 {
+        mut r = fail("the operand stack of the .kernel is empty here")
+        mut r = 0
+    } else {
+        mut g_kd = g_kd - 1
+        mut r = g_kd
+    }
+}
+
+fn k_top() (r: i64)
+{
+    if g_kd <= 0 {
+        mut r = fail("the operand stack of the .kernel is empty here")
+        mut r = 0
+    } else {
+        mut r = g_kd - 1
+    }
+}
+
+// The same for the operand stack of vectors.
+fn kv_push() (r: i64)
+{
+    let lim: i64 = 0
+    mut lim = 6
+    if g_isa == 1 { mut lim = x64_k_vtmax() }
+    mut r = g_kvd
+    if g_kvd >= lim {
+        mut r = fail("the vector expression is too deep for a .kernel")
+        mut r = lim - 1
+    } else {
+        mut g_kvd = g_kvd + 1
+    }
+    __mem_store(g_kv_al + r * 8, 0 - 1)
+}
+
+fn kv_pop() (r: i64)
+{
+    if g_kvd <= 0 {
+        mut r = fail("the vector stack of the .kernel is empty here")
+        mut r = 0
+    } else {
+        mut g_kvd = g_kvd - 1
+        mut r = g_kvd
+    }
+}
+
+fn kv_top() (r: i64)
+{
+    if g_kvd <= 0 {
+        mut r = fail("the vector stack of the .kernel is empty here")
+        mut r = 0
+    } else {
+        mut r = g_kvd - 1
+    }
+}
+
+// The entry of the label named by the last word in the labels of the
+// kernel, or -1.
+fn kern_label_find() (r: i64)
+{
+    let i: i64 = 0
+    let j: i64 = 0
+    let same: i64 = 0
+    let lp: i64 = 0
+    mut r = 0 - 1
+    mut i = 0
+    while i < g_kl_n {
+        if __mem_load(g_kl_len + i * 8) == g_wl {
+            mut lp = __mem_load(g_kl_ptr + i * 8)
+            mut same = 1
+            mut j = 0
+            while j < g_wl {
+                if __byte_load(g_src, lp + j) != __byte_load(g_src, g_ws + j) {
+                    mut same = 0
+                    mut j = g_wl
+                }
+                mut j = j + 1
+            }
+            if same == 1 {
+                mut r = i
+                mut i = g_kl_n
+            }
+        }
+        mut i = i + 1
+    }
+}
+
+// Note that the label named by the last word is reached with depth d of
+// the operand stack and depth g_kvd of the vector stack (a branch to it,
+// or its own line).  The registers of both stacks keep their values over
+// a branch, so the depths must be the same wherever the label is reached
+// from.
+fn kern_label_note(d: i64) (r: i64)
+{
+    let i: i64 = 0
+    let dd: i64 = 0
+    mut dd = d | (g_kvd << 16)
+    mut i = kern_label_find()
+    if i < 0 {
+        if g_kl_n >= 4096 {
+            mut r = fail("too many labels in a .kernel")
+        } else {
+            __mem_store(g_kl_ptr + g_kl_n * 8, g_ws)
+            __mem_store(g_kl_len + g_kl_n * 8, g_wl)
+            __mem_store(g_kl_dep + g_kl_n * 8, dd)
+            mut g_kl_n = g_kl_n + 1
+        }
+    } else {
+        if __mem_load(g_kl_dep + i * 8) != dd {
+            mut r = fail("the stacks have another depth at each branch to this label")
+        }
+    }
+    mut r = 0
+}
+
+// Before the place of a label is taken: every entry of the stacks into
+// its register, as a branch to the label has them.  After br or ret
+// nothing is pending.
+fn kern_label_sync() (r: i64)
+{
+    if g_kprev == 1 {
+        mut r = ks_forget()
+    } else {
+        mut r = ks_sync(g_kd)
+    }
+    mut r = 0
+}
+
+// Nothing pending: every entry is in its register.
+fn ks_forget() (r: i64)
+{
+    let d: i64 = 0
+    mut d = 0
+    while d < 16 {
+        __mem_store(g_ks_al + d * 8, 0 - 1)
+        __mem_store(g_ks_ck + d * 8, 0)
+        __mem_store(g_kv_al + d * 8, 0 - 1)
+        mut d = d + 1
+    }
+    mut g_kpf_d = 0 - 1
+    mut g_kpc = 0
+    mut g_kpo = 0
+    mut g_kvpo = 0
+    mut r = 0
+}
+
+// The entries below depth n of both stacks into their registers (for a
+// branch, n is the depth after the branch takes its condition).
+fn ks_sync(n: i64) (r: i64)
+{
+    let d: i64 = 0
+    mut r = ks_flags()
+    mut d = 0
+    while d < n {
+        mut r = ks_own(d)
+        mut d = d + 1
+    }
+    mut d = 0
+    while d < g_kvd {
+        mut r = kv_own(d)
+        mut d = d + 1
+    }
+    mut r = 0
+}
+
+// The comparison not written yet, written: its result in the flags.
+fn ks_cmp() (r: i64)
+{
+    if g_kpc == 1 {
+        if g_kpf_d >= 0 {
+            mut r = ks_cset(g_kpf_d)
+        }
+        if g_isa == 0 {
+            mut r = a64_k_cmp(g_kpc_a, g_kpc_b, g_kpc_i)
+        } else {
+            mut r = x64_k_cmp(g_kpc_a, g_kpc_b, g_kpc_i)
+        }
+        mut g_kpf_d = g_kd - 1
+        mut g_kpf_c = g_kpc_c
+        mut g_kpc = 0
+    }
+    mut r = 0
+}
+
+// The value in the flags into the register of its depth d.
+fn ks_cset(d: i64) (r: i64)
+{
+    if g_isa == 0 {
+        mut r = a64_k_cset(d, g_kpf_c)
+    } else {
+        mut r = x64_k_cset(d, g_kpf_c)
+    }
+    mut g_kpf_d = 0 - 1
+    mut r = 0
+}
+
+// Nothing in the flags any more: a comparison not written is written,
+// and the value in the flags goes into its register.  For an instruction
+// that changes the flags.
+fn ks_flags() (r: i64)
+{
+    mut r = ks_pend()
+    if g_kpf_d >= 0 {
+        mut r = ks_cset(g_kpf_d)
+    }
+    mut r = 0
+}
+
+// Every result not written yet, written (into the registers of the
+// stacks), and a comparison not written yet into the flags.
+fn ks_pend() (r: i64)
+{
+    if g_kpo == 1 {
+        mut r = ks_po_write(kern_treg(g_kd - 1))
+        mut r = ks_set(g_kd - 1)
+    }
+    if g_kvpo == 1 {
+        mut r = kv_po_write(kern_vtreg(g_kvd - 1))
+    }
+    mut r = ks_cmp()
+}
+
+// The result not written yet (g_kpo) into register dst.
+fn ks_po_write(dst: i64) (r: i64)
+{
+    mut g_kpo = 0
+    if g_isa == 0 {
+        mut r = a64_k_po_write(dst)
+    } else {
+        mut r = x64_k_po_write(dst)
+    }
+    mut r = 0
+}
+
+// The vector result not written yet (g_kvpo) into the registers from
+// dst on.
+fn kv_po_write(dst: i64) (r: i64)
+{
+    mut g_kvpo = 0
+    if g_isa == 0 {
+        mut r = a64_kv_po_write(dst)
+    } else {
+        mut r = x64_kv_po_write(dst)
+    }
+    mut r = 0
+}
+
+// The register that holds the value of the entry at depth d, to read it:
+// the local it is, or its own register (a constant or the flags go
+// there first).
+fn ks_reg(d: i64) (r: i64)
+{
+    let al: i64 = 0
+    mut al = __mem_load(g_ks_al + d * 8)
+    if al >= 0 {
+        mut r = al
+    } else {
+        mut r = ks_own(d)
+    }
+}
+
+// The entry at depth d into its own register; returns that register.
+fn ks_own(d: i64) (r: i64)
+{
+    let al: i64 = 0
+    let t: i64 = 0
+    mut t = kern_treg(d)
+    if g_kpo == 1 {
+        if d == g_kd - 1 {
+            mut r = ks_po_write(t)
+            mut r = ks_set(d)
+        }
+    }
+    if g_kpc == 1 {
+        if d == g_kd - 1 { mut r = ks_cmp() }
+    }
+    if g_kpf_d == d {
+        mut r = ks_cset(d)
+    }
+    mut al = __mem_load(g_ks_al + d * 8)
+    if al >= 0 {
+        if g_isa == 0 {
+            mut r = a64_mov(t, al)
+        } else {
+            mut r = x64_k_mov(t, al)
+        }
+        __mem_store(g_ks_al + d * 8, 0 - 1)
+    }
+    if __mem_load(g_ks_ck + d * 8) == 1 {
+        if g_isa == 0 {
+            mut r = a64_imm(t, __mem_load(g_ks_cv + d * 8))
+        } else {
+            mut r = x64_k_imm(t, __mem_load(g_ks_cv + d * 8))
+        }
+        __mem_store(g_ks_ck + d * 8, 0)
+    }
+    mut r = t
+}
+
+// The register of the scalar entry at depth d (x(d) on aarch64).
+fn kern_treg(d: i64) (r: i64)
+{
+    mut r = d
+    if g_isa == 1 { mut r = x64_k_treg(d) }
+}
+
+// 1 when the entry at depth d is the constant c that fits an immediate
+// of 12 bits (0 to 4095).
+fn ks_imm12(d: i64) (r: i64)
+{
+    let c: i64 = 0
+    mut r = 0
+    if __mem_load(g_ks_ck + d * 8) == 1 {
+        mut c = __mem_load(g_ks_cv + d * 8)
+        if c >= 0 {
+            if c < 4096 { mut r = 1 }
+        }
+    }
+}
+
+// The entries that are the scalar local in register reg into their own
+// registers: the local is about to change.
+fn ks_unalias(reg: i64) (r: i64)
+{
+    let d: i64 = 0
+    mut d = 0
+    while d < g_kd {
+        if __mem_load(g_ks_al + d * 8) == reg {
+            mut r = ks_own(d)
+        }
+        mut d = d + 1
+    }
+    mut r = 0
+}
+
+// The first register of the vector entry at depth d, to read it.
+fn kv_reg(d: i64) (r: i64)
+{
+    let al: i64 = 0
+    if g_kvpo == 1 {
+        if d == g_kvd - 1 { mut r = kv_po_write(kern_vtreg(d)) }
+    }
+    mut al = __mem_load(g_kv_al + d * 8)
+    if al >= 0 {
+        mut r = al
+    } else {
+        mut r = kern_vtreg(d)
+    }
+}
+
+// The vector entry at depth d into its own registers.
+fn kv_own(d: i64) (r: i64)
+{
+    let al: i64 = 0
+    let p: i64 = 0
+    mut p = kern_vtreg(d)
+    if g_kvpo == 1 {
+        if d == g_kvd - 1 { mut r = kv_po_write(p) }
+    }
+    mut al = __mem_load(g_kv_al + d * 8)
+    if al >= 0 {
+        if g_isa == 0 {
+            mut r = a64_vmov(p, al)
+            mut r = a64_vmov(p + 1, al + 1)
+        } else {
+            mut r = x64_kv_mov(p, al)
+        }
+        __mem_store(g_kv_al + d * 8, 0 - 1)
+    }
+    mut r = p
+}
+
+// The first register of the vector entry at depth d: v(2d) on aarch64.
+fn kern_vtreg(d: i64) (r: i64)
+{
+    mut r = 2 * d
+    if g_isa == 1 { mut r = x64_k_vtreg(d) }
+}
+
+// The vector entries that are the vector local at register reg into
+// their own registers.
+fn kv_unalias(reg: i64) (r: i64)
+{
+    let d: i64 = 0
+    mut d = 0
+    while d < g_kvd {
+        if __mem_load(g_kv_al + d * 8) == reg {
+            mut r = kv_own(d)
+        }
+        mut d = d + 1
+    }
+    mut r = 0
+}
+
+// A label line in a kernel: after br or ret the depths are those of the
+// branches to the label (0 when none is known yet), else those of the
+// line before it, which must agree with the branches.
+fn kern_label() (r: i64)
+{
+    let i: i64 = 0
+    let dd: i64 = 0
+    if g_kprev == 1 {
+        mut i = kern_label_find()
+        mut g_kd = 0
+        mut g_kvd = 0
+        if i >= 0 {
+            mut dd = __mem_load(g_kl_dep + i * 8)
+            mut g_kd = dd & 65535
+            mut g_kvd = dd >> 16
+        }
+    }
+    mut r = kern_label_note(g_kd)
+    mut g_kprev = 0
+    mut r = 0
+}
+
+// --- aarch64 ---
+
+// mov xd, xn
+fn a64_mov(d: i64, n: i64) (r: i64)
+{
+    if d != n {
+        mut r = a64(0xAA0003E0 | (n << 16) | d)
+    }
+    mut r = 0
+}
+
+// mov vd.16b, vn.16b
+fn a64_vmov(d: i64, n: i64) (r: i64)
+{
+    if d != n {
+        mut r = a64(0x4EA01C00 | (n << 16) | (n << 5) | d)
+    }
+    mut r = 0
+}
+
+// The start of a kernel: the frame as for a function (a64_func_begin,
+// with room for the saved registers), x21 to x28 saved, and the scalar
+// locals 0.
+fn a64_k_begin() (r: i64)
+{
+    let frame: i64 = 0
+    let i: i64 = 0
+    mut frame = kern_frame()
+    // stp x29, x30, [sp, #-32]! ; str x19, [sp, #16] ; mov x29, sp
+    mut r = a64(0xA9BE7BFD)
+    mut r = a64(0xF9000BF3)
+    mut r = a64(0x910003FD)
+    // adrp x19, data ; add x19, x19, #:lo12:data
+    mut r = reloc(2, 0)
+    mut r = a64(0x90000013)
+    mut r = reloc(3, 0)
+    mut r = a64(0x91000273)
+    // sub sp, sp, #frame (low 12 bits, then the bits above)
+    mut r = a64(0xD10003FF | ((frame & 4095) << 10))
+    mut r = a64(0xD14003FF | ((frame >> 12) << 10))
+    // zero the frame: mov x9, sp ; loop: cmp x9, x29 ; b.hs done ;
+    // stp xzr, xzr, [x9], #16 ; b loop
+    mut r = a64(0x910003E9)
+    mut r = a64(0xEB1D013F)
+    mut r = a64(0x54000062)
+    mut r = a64(0xA8817D3F)
+    mut r = a64(0x17FFFFFD)
+    // stp x21, x22, [sp] ; stp x23, x24, [sp, #16] ;
+    // stp x25, x26, [sp, #32] ; stp x27, x28, [sp, #48]
+    mut r = a64(0xA9005BF5)
+    mut r = a64(0xA90163F7)
+    mut r = a64(0xA9026BF9)
+    mut r = a64(0xA90373FB)
+    // mov x9 .. x15, xzr ; mov x21 .. x28, xzr
+    mut i = 9
+    while i <= 15 {
+        mut r = a64(0xAA1F03E0 | i)
+        mut i = i + 1
+    }
+    mut i = 21
+    while i <= 28 {
+        mut r = a64(0xAA1F03E0 | i)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The return of a kernel, its result in x0 (and x1): the saved
+// registers back, then the end of a function.
+fn a64_k_return() (r: i64)
+{
+    // ldp x21, x22, [sp] ; ldp x23, x24, [sp, #16] ;
+    // ldp x25, x26, [sp, #32] ; ldp x27, x28, [sp, #48]
+    mut r = a64(0xA9405BF5)
+    mut r = a64(0xA94163F7)
+    mut r = a64(0xA9426BF9)
+    mut r = a64(0xA94373FB)
+    mut r = a64_epilogue()
+}
+
+// "param" in a kernel: argument number index from the caller's stack
+// into the place of its local.
+fn a64_k_param(index: i64) (r: i64)
+{
+    let np: i64 = 0
+    let off: i64 = 0
+    let reg: i64 = 0
+    mut np = param_count()
+    if np <= index {
+        mut np = index + 1
+    }
+    mut off = 32 + 16 * (np - 1 - index)
+    mut reg = kslot_reg(index)
+    if reg >= 0 {
+        // ldr x<reg>, [x29, #off]
+        mut r = a64(0xF94003A0 | ((off / 8) << 10) | reg)
+    } else {
+        // ldr x8, [x29, #off] ; str x8, [sp, #slot]
+        mut r = a64(0xF94003A0 | ((off / 8) << 10) | 8)
+        mut r = a64(0xF90003E8 | ((kslot_off(index) / 8) << 10))
+    }
+    mut r = 0
+}
+
+// The entry at depth d is in its register now (written there).
+fn ks_set(d: i64) (r: i64)
+{
+    __mem_store(g_ks_al + d * 8, 0 - 1)
+    __mem_store(g_ks_ck + d * 8, 0)
+    mut r = 0
+}
+
+// The condition of the comparison op (32 to 39) as an aarch64 condition
+// code: eq 0, ne 1, lo 3, hi 8, ls 9, ge 10, lt 11, gt 12, le 13.  The
+// opposite condition is the code with its lowest bit flipped.
+fn k_cond(op: i64) (r: i64)
+{
+    mut r = 0
+    if op == 33 { mut r = 1 }
+    if op == 34 { mut r = 11 }
+    if op == 35 { mut r = 13 }
+    if op == 36 { mut r = 12 }
+    if op == 37 { mut r = 10 }
+    if op == 38 { mut r = 3 }
+    if op == 39 { mut r = 9 }
+}
+
+// The flags NZCV that make condition c false.
+fn k_nzcv_false(c: i64) (r: i64)
+{
+    mut r = 0
+    if c == 1 { mut r = 4 }
+    if c == 3 { mut r = 2 }
+    if c == 5 { mut r = 8 }
+    if c == 9 { mut r = 2 }
+    if c == 10 { mut r = 8 }
+    if c == 12 { mut r = 4 }
+}
+
+// ldp (load 1) or stp (load 0) of the pair q<p>, q<p+1> at x<n> + off.
+// An offset that the instruction cannot hold is added in x8 first.
+fn a64_k_qpair(load: i64, p: i64, n: i64, off: i64) (r: i64)
+{
+    let base: i64 = 0
+    let b: i64 = 0
+    let o: i64 = 0
+    mut b = n
+    mut o = off
+    if (o & 15) != 0 {
+        mut b = 99
+    }
+    if o > 1008 { mut b = 99 }
+    if o < 0 - 1024 { mut b = 99 }
+    if b == 99 {
+        // mov x8, #off ; add x8, x<n>, x8 (sp allowed)
+        mut r = a64_imm(8, o)
+        mut r = a64(0x8B286008 | (n << 5))
+        mut b = 8
+        mut o = 0
+    }
+    mut base = 0xAD000000
+    if load == 1 { mut base = 0xAD400000 }
+    mut r = a64(base | (((o / 16) & 127) << 15) | ((p + 1) << 10) | (b << 5) | p)
+}
+
+// The register that holds the address of a memory instruction: x<n>, or
+// x8 = x<n> + the offset in g_a when there is one.
+fn a64_k_base(n: i64) (r: i64)
+{
+    mut r = n
+    if g_a != 0 {
+        // mov x8, #off ; add x8, x<n>, x8
+        mut r = a64_imm(8, g_a)
+        mut r = a64(0x8B080008 | (n << 5))
+        mut r = 8
+    }
+}
+
+// The distance to the code offset target for a branch of 19 bits
+// (within 1 MiB).
+fn a64_k_dist(target: i64) (r: i64)
+{
+    mut r = target - g_code_pos
+    if g_emit == 1 {
+        if r >= 1048576 {
+            mut r = fail("the branch target is more than 1 MiB away")
+        }
+        if r < 0 - 1048576 {
+            mut r = fail("the branch target is more than 1 MiB away")
+        }
+    }
+    mut r = target - g_code_pos
+}
+
+// cbz (base 0xB4000000) or cbnz (0xB5000000) x<t> to the code offset
+// target.
+fn a64_k_cbr(base: i64, target: i64, t: i64) (r: i64)
+{
+    let d: i64 = 0
+    mut d = a64_k_dist(target)
+    mut r = a64(base | (((d >> 2) & 524287) << 5) | t)
+}
+
+// b.<c> to the code offset target.
+fn a64_k_bcond(c: i64, target: i64) (r: i64)
+{
+    let d: i64 = 0
+    mut d = a64_k_dist(target)
+    mut r = a64(0x54000000 | (((d >> 2) & 524287) << 5) | c)
+}
+
+// cmp x<a>, x<b>, or cmp x<a>, #b when imm is 1.
+fn a64_k_cmp(a: i64, b: i64, imm: i64) (r: i64)
+{
+    if imm == 1 {
+        mut r = a64(0xF100001F | (b << 10) | (a << 5))
+    } else {
+        mut r = a64(0xEB00001F | (b << 16) | (a << 5))
+    }
+}
+
+// cset x<d>, <c> (csinc x<d>, xzr, xzr, <the opposite of c>).
+fn a64_k_cset(d: i64, c: i64) (r: i64)
+{
+    mut r = a64(0x9A9F07E0 | ((c ^ 1) << 12) | d)
+}
+
+// The result not written yet (g_kpo) into x<dst>.
+fn a64_k_po_write(dst: i64) (r: i64)
+{
+    let op: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    mut op = g_kpo_op
+    mut a = g_kpo_a
+    mut b = g_kpo_b
+    if op == 100 {
+        // lsl x<dst>, x<a>, #b
+        mut r = a64(0xD3400000 | (((64 - b) & 63) << 16) | ((63 - b) << 10) | (a << 5) | dst)
+    }
+    if op == 101 {
+        // add x<dst>, x<a>, x<b>, lsl #s
+        mut r = a64(0x8B000000 | (b << 16) | (g_kpo_s << 10) | (a << 5) | dst)
+    }
+    if op < 100 {
+        if g_kpo_i == 1 {
+            // add (sub) x<dst>, x<a>, #b
+            if op == 16 {
+                mut r = a64(0x91000000 | (b << 10) | (a << 5) | dst)
+            } else {
+                mut r = a64(0xD1000000 | (b << 10) | (a << 5) | dst)
+            }
+        } else {
+            mut r = a64_k_binop(op, dst, a, b)
+        }
+    }
+    mut r = 0
+}
+
+// The vector result not written yet (g_kvpo) into v<dst>, v<dst+1>.
+fn a64_kv_po_write(dst: i64) (r: i64)
+{
+    let base: i64 = 0
+    let q: i64 = 0
+    let s: i64 = 0
+    mut q = g_kvpo_b
+    mut s = g_kvpo_a
+    if g_kvpo_op == 404 { mut base = 0x4E20D400 }
+    if g_kvpo_op == 405 { mut base = 0x4EA0D400 }
+    if g_kvpo_op == 406 { mut base = 0x6E20DC00 }
+    if g_kvpo_op == 407 { mut base = 0x6E20FC00 }
+    mut r = a64(base | (q << 16) | (s << 5) | dst)
+    mut r = a64(base | ((q + 1) << 16) | ((s + 1) << 5) | (dst + 1))
+}
+
+// The scalar local slot onto the operand stack: a local in a register
+// is taken as it is (no code), one in the frame is loaded.
+fn a64_k_push_local(slot: i64) (r: i64)
+{
+    let reg: i64 = 0
+    let d: i64 = 0
+    mut reg = kslot_reg(slot)
+    mut d = k_push()
+    if reg >= 0 {
+        __mem_store(g_ks_al + d * 8, reg)
+    } else {
+        // ldr x<d>, [sp, #off]
+        mut r = a64(0xF94003E0 | ((kslot_off(slot) / 8) << 10) | d)
+    }
+    mut r = 0
+}
+
+// The top of the operand stack into the scalar local slot.
+fn a64_k_pop_local(slot: i64) (r: i64)
+{
+    let reg: i64 = 0
+    let d: i64 = 0
+    let al: i64 = 0
+    let v: i64 = 0
+    mut reg = kslot_reg(slot)
+    mut d = g_kd - 1
+    if d < 0 {
+        mut r = k_pop()
+    } else {
+        if reg >= 0 {
+            mut al = __mem_load(g_ks_al + d * 8)
+            if g_kpo == 1 {
+                // the result straight into the local
+                mut r = ks_unalias(reg)
+                mut r = ks_po_write(reg)
+                mut al = reg
+            }
+            if al != reg {
+                mut r = ks_unalias(reg)
+                if g_kpc == 1 {
+                    mut r = ks_cmp()
+                }
+                if g_kpf_d == d {
+                    mut r = a64_k_cset(reg, g_kpf_c)
+                    mut g_kpf_d = 0 - 1
+                } else {
+                    if al >= 0 {
+                        mut r = a64_mov(reg, al)
+                    } else {
+                        if __mem_load(g_ks_ck + d * 8) == 1 {
+                            mut r = a64_imm(reg, __mem_load(g_ks_cv + d * 8))
+                        } else {
+                            mut r = a64_mov(reg, d)
+                        }
+                    }
+                }
+            }
+        } else {
+            // str x<v>, [sp, #off]
+            mut v = ks_reg(d)
+            mut r = a64(0xF90003E0 | ((kslot_off(slot) / 8) << 10) | v)
+        }
+        mut r = k_pop()
+    }
+    mut r = 0
+}
+
+// The vector local slot onto the vector stack.
+fn a64_kv_push_local(slot: i64) (r: i64)
+{
+    let reg: i64 = 0
+    let p: i64 = 0
+    mut reg = kslot_reg(slot)
+    mut p = kv_push()
+    if reg >= 0 {
+        __mem_store(g_kv_al + p * 8, reg)
+    } else {
+        mut r = a64_k_qpair(1, kern_vtreg(p), 31, kslot_off(slot))
+    }
+    mut r = 0
+}
+
+// The top of the vector stack into the vector local slot.
+fn a64_kv_pop_local(slot: i64) (r: i64)
+{
+    let reg: i64 = 0
+    let p: i64 = 0
+    let src: i64 = 0
+    mut reg = kslot_reg(slot)
+    mut p = g_kvd - 1
+    if p < 0 {
+        mut r = kv_pop()
+    } else {
+        if reg >= 0 {
+            if g_kvpo == 1 {
+                // the result straight into the local
+                mut r = kv_unalias(reg)
+                mut r = kv_po_write(reg)
+                __mem_store(g_kv_al + p * 8, reg)
+            }
+            if __mem_load(g_kv_al + p * 8) != reg {
+                mut r = kv_unalias(reg)
+                mut src = kv_reg(p)
+                mut r = a64_vmov(reg, src)
+                mut r = a64_vmov(reg + 1, src + 1)
+            }
+        } else {
+            mut r = a64_k_qpair(0, kv_reg(p), 31, kslot_off(slot))
+        }
+        mut r = kv_pop()
+    }
+    mut r = 0
+}
+
+// The memory instructions in a kernel (see a64_memory).
+fn a64_k_memory(op: i64) (r: i64)
+{
+    let ty: i64 = 0
+    let d: i64 = 0
+    let t: i64 = 0
+    let v: i64 = 0
+    let b: i64 = 0
+    mut ty = mem_type(op)
+    if (op & 1) == 1 {
+        mut d = k_top()
+        mut b = a64_k_base(ks_reg(d))
+        mut t = kern_treg(d)
+        // ldr x ; ldrb w ; ldrsw x ; ldr w ; ldrsh x ; ldrh w ; ldrsb x
+        if ty == 0 { mut r = a64(0xF9400000 | (b << 5) | t) }
+        if ty == 10 { mut r = a64(0x39400000 | (b << 5) | t) }
+        if ty == 4 { mut r = a64(0xB9800000 | (b << 5) | t) }
+        if ty == 8 { mut r = a64(0xB9400000 | (b << 5) | t) }
+        if ty == 5 { mut r = a64(0x79800000 | (b << 5) | t) }
+        if ty == 9 { mut r = a64(0x79400000 | (b << 5) | t) }
+        if ty == 6 { mut r = a64(0x39800000 | (b << 5) | t) }
+        if ty == 11 {
+            // ldr s30, [x<b>] ; fcvt d30, s30 ; fmov x<t>, d30
+            mut r = a64(0xBD40001E | (b << 5))
+            mut r = a64(0x1E22C3DE)
+            mut r = a64(0x9E6603C0 | t)
+        }
+        if ty == 12 {
+            // ldrh w<t>, [x<b>] ; lsl w<t>, w<t>, #16 ; fmov s30, w<t> ;
+            // fcvt d30, s30 ; fmov x<t>, d30
+            mut r = a64(0x79400000 | (b << 5) | t)
+            mut r = a64(0x53103C00 | (t << 5) | t)
+            mut r = a64(0x1E27001E | (t << 5))
+            mut r = a64(0x1E22C3DE)
+            mut r = a64(0x9E6603C0 | t)
+        }
+        mut r = ks_set(d)
+    } else {
+        if ty == 12 {
+            // the code below changes the flags and uses x<v>
+            mut r = ks_flags()
+            mut v = ks_own(g_kd - 1)
+        } else {
+            mut v = ks_reg(g_kd - 1)
+        }
+        mut b = a64_k_base(ks_reg(g_kd - 2))
+        mut r = k_pop()
+        mut r = k_pop()
+        // str x ; strb w ; str w ; strh w
+        if ty == 0 { mut r = a64(0xF9000000 | (b << 5) | v) }
+        if ty == 10 { mut r = a64(0x39000000 | (b << 5) | v) }
+        if ty == 4 { mut r = a64(0xB9000000 | (b << 5) | v) }
+        if ty == 5 { mut r = a64(0x79000000 | (b << 5) | v) }
+        if ty >= 11 {
+            // fmov d30, x<v> ; fcvt s30, d30
+            mut r = a64(0x9E67001E | (v << 5))
+            mut r = a64(0x1E6243DE)
+        }
+        if ty == 11 {
+            // str s30, [x<b>]
+            mut r = a64(0xBD00001E | (b << 5))
+        }
+        if ty == 12 {
+            // As a64_memory: the upper half rounded to nearest even, a
+            // NaN quiet.  fmov w16, s30 ; lsr w17, w16, #16 ;
+            // and w17, w17, #1 ; add w17, w17, w16 ; mov w<v>, #0x7fff ;
+            // add w17, w17, w<v> ; lsr w17, w17, #16 ; lsr w<v>, w16, #16 ;
+            // orr w<v>, w<v>, #0x40 ; fcmp s30, s30 ;
+            // csel w16, w<v>, w17, vs ; strh w16, [x<b>]
+            mut r = a64(0x1E2603D0)
+            mut r = a64(0x53107E11)
+            mut r = a64(0x12000231)
+            mut r = a64(0x0B100231)
+            mut r = a64(0x528FFFE0 | v)
+            mut r = a64(0x0B000231 | (v << 16))
+            mut r = a64(0x53107E31)
+            mut r = a64(0x53107E00 | v)
+            mut r = a64(0x321A0000 | (v << 5) | v)
+            mut r = a64(0x1E3E23C0)
+            mut r = a64(0x1A916010 | (v << 5))
+            mut r = a64(0x79000010 | (b << 5))
+        }
+    }
+    mut r = 0
+}
+
+// The builtins a kernel may call: the float arithmetic (fadd, fsub, fmul,
+// fdiv, f2i, i2f, f32_round, fsqrt) on its registers, and bounds_fail,
+// which ends the program.
+fn a64_k_builtin() (r: i64)
+{
+    let d: i64 = 0
+    let t: i64 = 0
+    let u: i64 = 0
+    let k: i64 = 0
+    let done: i64 = 0
+    let target: i64 = 0
+    mut done = 0
+    mut r = ks_flags()
+    if g_a >= 6 {
+        if g_a <= 9 {
+            if g_b != 2 { mut r = fail_count(2) }
+            mut u = ks_reg(g_kd - 1)
+            mut d = g_kd - 2
+            mut t = ks_reg(d)
+            mut r = k_pop()
+            // fmov d30, x<t> ; fmov d31, x<u> ; fop d30, d30, d31 ;
+            // fmov x<d>, d30
+            mut r = a64(0x9E67001E | (t << 5))
+            mut r = a64(0x9E67001F | (u << 5))
+            if g_a == 6 { mut r = a64(0x1E7F2BDE) }
+            if g_a == 7 { mut r = a64(0x1E7F3BDE) }
+            if g_a == 8 { mut r = a64(0x1E7F0BDE) }
+            if g_a == 9 { mut r = a64(0x1E7F1BDE) }
+            mut r = a64(0x9E6603C0 | kern_treg(d))
+            mut r = ks_set(d)
+            mut done = 1
+        }
+    }
+    if g_b == 1 {
+        mut d = g_kd - 1
+        if d >= 0 {
+            mut t = ks_reg(d)
+            mut u = kern_treg(d)
+        }
+    }
+    if g_a == 10 {
+        if g_b != 1 { mut r = fail_count(1) }
+        // fmov d30, x<t> ; fcvtzs x<u>, d30
+        mut r = a64(0x9E67001E | (t << 5))
+        mut r = a64(0x9E7803C0 | u)
+        mut r = ks_set(d)
+        mut done = 1
+    }
+    if g_a == 11 {
+        if g_b != 1 { mut r = fail_count(1) }
+        // scvtf d30, x<t> ; fmov x<u>, d30
+        mut r = a64(0x9E62001E | (t << 5))
+        mut r = a64(0x9E6603C0 | u)
+        mut r = ks_set(d)
+        mut done = 1
+    }
+    if g_a == 141 {
+        if g_b != 1 { mut r = fail_count(1) }
+        // fmov d30, x<t> ; fcvt s30, d30 ; fcvt d30, s30 ; fmov x<u>, d30
+        mut r = a64(0x9E67001E | (t << 5))
+        mut r = a64(0x1E6243DE)
+        mut r = a64(0x1E22C3DE)
+        mut r = a64(0x9E6603C0 | u)
+        mut r = ks_set(d)
+        mut done = 1
+    }
+    if g_a == 100 {
+        if g_b != 1 { mut r = fail_count(1) }
+        // fmov d30, x<t> ; fsqrt d30, d30 ; fmov x<u>, d30
+        mut r = a64(0x9E67001E | (t << 5))
+        mut r = a64(0x1E61C3DE)
+        mut r = a64(0x9E6603C0 | u)
+        mut r = ks_set(d)
+        mut done = 1
+    }
+    if g_a == 142 {
+        // bounds_fail(file, line, i, n): the four arguments on the machine
+        // stack, as for a function of the runtime, and its call, which
+        // does not return.  str x<k>, [sp, #-16]! ... ; bl ;
+        // add sp, sp, #64
+        if g_b != 4 { mut r = fail_count(4) }
+        if g_kd < 4 {
+            mut r = fail("the operand stack of the .kernel is empty here")
+        } else {
+            mut k = g_kd - 4
+            while k < g_kd {
+                mut r = a64(0xF81F0FE0 | ks_reg(k))
+                mut k = k + 1
+            }
+            mut target = rtl_target()
+            mut r = a64_branch(0x94000000, target)
+            mut r = a64(0x910103FF)
+            mut g_kd = g_kd - 4
+            mut t = k_push()
+            mut r = a64_mov(t, 0)
+        }
+        mut done = 1
+    }
+    if done == 0 {
+        mut r = fail("a .kernel calls no builtin but fadd, fsub, fmul, fdiv, f2i, i2f, f32_round, fsqrt and bounds_fail")
+    }
+    mut r = 0
+}
+
+// The two-operand instructions of whole numbers: the first operand at
+// depth d - 1, the second at d (the top), the result at d - 1.  A
+// constant second operand that fits goes into the instruction (add and
+// sub of 0 to 4095, mul by a power of 2, the shifts).  Returns 1 when op
+// is one of them.
+fn a64_k_binary(op: i64) (r: i64)
+{
+    let d: i64 = 0
+    let t: i64 = 0
+    let u: i64 = 0
+    let c: i64 = 0
+    let k: i64 = 0
+    let dst: i64 = 0
+    let done: i64 = 0
+    mut r = k_is_binary(op)
+    if r == 1 {
+        mut d = g_kd - 1
+        mut dst = kern_treg(d - 1)
+        mut done = 0
+        mut c = 0 - 1
+        if __mem_load(g_ks_ck + d * 8) == 1 {
+            mut c = __mem_load(g_ks_cv + d * 8)
+        }
+        mut g_kpo_i = 0
+        if c >= 0 {
+            if op <= 17 {
+                if c < 4096 {
+                    // add (sub) x<dst>, x<t>, #c
+                    mut g_kpo_a = ks_reg(d - 1)
+                    mut g_kpo_b = c
+                    mut g_kpo_i = 1
+                    mut g_kpo_op = op
+                    mut done = 2
+                }
+            }
+            if op == 18 {
+                mut k = 0
+                while k < 62 {
+                    if c == (1 << k) {
+                        // lsl x<dst>, x<t>, #k
+                        mut g_kpo_a = ks_reg(d - 1)
+                        mut g_kpo_b = k
+                        mut g_kpo_op = 100
+                        mut done = 2
+                        mut k = 62
+                    }
+                    mut k = k + 1
+                }
+            }
+            if op >= 52 {
+                if c < 64 {
+                    mut t = ks_reg(d - 1)
+                    if op == 52 {
+                        // lsl x<dst>, x<t>, #c
+                        mut g_kpo_a = t
+                        mut g_kpo_b = c
+                        mut g_kpo_op = 100
+                        mut done = 2
+                    } else {
+                        // asr x<dst>, x<t>, #c
+                        mut r = a64(0x9340FC00 | (c << 16) | (t << 5) | dst)
+                        mut done = 1
+                    }
+                }
+            }
+        }
+        if done == 0 {
+            mut u = ks_reg(d)
+            mut t = ks_reg(d - 1)
+            if op == 19 {
+                mut r = a64_k_binop(op, dst, t, u)
+                mut done = 1
+            }
+            if op == 20 {
+                mut r = a64_k_binop(op, dst, t, u)
+                mut done = 1
+            }
+            if done == 0 {
+                mut g_kpo_a = t
+                mut g_kpo_b = u
+                mut g_kpo_op = op
+                mut done = 2
+            }
+        }
+        mut r = k_pop()
+        mut r = ks_set(d - 1)
+        if done == 2 {
+            mut g_kpo = 1
+        }
+        mut r = 1
+    }
+}
+
+// i64.add of a value and a shift not written yet (g_kpo, lsl): one add
+// with the shift in it, not written yet either.  Returns 0, and writes
+// nothing, for any other add.
+fn a64_k_add_shift() (r: i64)
+{
+    let d: i64 = 0
+    let a: i64 = 0
+    let m: i64 = 0
+    let sh: i64 = 0
+    mut r = 0
+    if g_kpo == 1 {
+        if g_kpo_op == 100 {
+            mut d = g_kd - 1
+            mut m = g_kpo_a
+            mut sh = g_kpo_b
+            mut g_kpo = 0
+            mut a = ks_reg(d - 1)
+            mut r = k_pop()
+            mut r = ks_set(d - 1)
+            mut g_kpo = 1
+            mut g_kpo_op = 101
+            mut g_kpo_a = a
+            mut g_kpo_b = m
+            mut g_kpo_s = sh
+            mut r = 1
+        }
+    }
+}
+
+// op x<dst>, x<t>, x<u> for the two-operand instructions.
+fn a64_k_binop(op: i64, dst: i64, t: i64, u: i64) (r: i64)
+{
+    let ops: i64 = 0
+    mut ops = (u << 16) | (t << 5) | dst
+    if op == 16 { mut r = a64(0x8B000000 | ops) }
+    if op == 17 { mut r = a64(0xCB000000 | ops) }
+    if op == 18 { mut r = a64(0x9B007C00 | ops) }
+    if op == 19 { mut r = a64(0x9AC00C00 | ops) }
+    if op == 20 {
+        // sdiv x8, x<t>, x<u> ; msub x<dst>, x8, x<u>, x<t>
+        mut r = a64(0x9AC00C08 | (u << 16) | (t << 5))
+        mut r = a64(0x9B008100 | (u << 16) | (t << 10) | dst)
+    }
+    if op == 48 { mut r = a64(0x8A000000 | ops) }
+    if op == 49 { mut r = a64(0xAA000000 | ops) }
+    if op == 50 { mut r = a64(0xCA000000 | ops) }
+    if op == 52 { mut r = a64(0x9AC02000 | ops) }
+    if op == 53 { mut r = a64(0x9AC02800 | ops) }
+    mut r = 0
+}
+
+// 1 when op is a two-operand instruction of whole numbers (not a
+// comparison).
+fn k_is_binary(op: i64) (r: i64)
+{
+    mut r = 0
+    if op >= 16 {
+        if op <= 20 { mut r = 1 }
+    }
+    if op >= 48 {
+        if op <= 50 { mut r = 1 }
+    }
+    if op == 52 { mut r = 1 }
+    if op == 53 { mut r = 1 }
+}
+
+// A comparison (32 to 39): it is not written yet (g_kpc), so that a
+// branch, a ! or an && can take it as it is.
+fn k_compare(op: i64) (r: i64)
+{
+    let d: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let imm: i64 = 0
+    mut r = ks_pend()
+    mut d = g_kd - 1
+    if d < 1 {
+        mut r = fail("the operand stack of the .kernel is empty here")
+    } else {
+        if g_kpf_d >= d - 1 {
+            mut r = ks_cset(g_kpf_d)
+        }
+        mut imm = ks_imm12(d)
+        if imm == 1 {
+            mut b = __mem_load(g_ks_cv + d * 8)
+        } else {
+            mut b = ks_reg(d)
+        }
+        mut a = ks_reg(d - 1)
+        mut r = k_pop()
+        mut r = ks_set(d - 1)
+        mut g_kpc = 1
+        mut g_kpc_a = a
+        mut g_kpc_b = b
+        mut g_kpc_i = imm
+        mut g_kpc_c = k_cond(op)
+    }
+    mut r = 0
+}
+
+// i64.eqz: the opposite of a comparison, or a comparison with 0.
+fn k_eqz() (r: i64)
+{
+    let d: i64 = 0
+    let a: i64 = 0
+    mut d = g_kd - 1
+    if g_kpc == 1 {
+        mut g_kpc_c = g_kpc_c ^ 1
+    } else {
+        if g_kpf_d == d {
+            mut g_kpf_c = g_kpf_c ^ 1
+        } else {
+            mut a = ks_reg(d)
+            mut r = ks_set(d)
+            mut g_kpc = 1
+            mut g_kpc_a = a
+            mut g_kpc_b = 0
+            mut g_kpc_i = 1
+            mut g_kpc_c = 0
+        }
+    }
+    mut r = 0
+}
+
+// i64.and of a comparison in the flags (below) and one not written yet
+// (the top): ccmp, the result in the flags.  Returns 0, and writes
+// nothing, for any other and.
+fn k_and_flags() (r: i64)
+{
+    mut r = 0
+    if g_kpc == 1 {
+        if g_kpf_d == g_kd - 2 {
+            if g_isa == 0 {
+                // ccmp x<a>, x<b> (or #b), #nzcv, <the condition below>
+                if g_kpc_i == 1 {
+                    if g_kpc_b < 32 {
+                        mut r = a64(0xFA400800 | (g_kpc_b << 16) | (g_kpf_c << 12) | (g_kpc_a << 5) | k_nzcv_false(g_kpc_c))
+                        mut r = 1
+                    }
+                } else {
+                    mut r = a64(0xFA400000 | (g_kpc_b << 16) | (g_kpf_c << 12) | (g_kpc_a << 5) | k_nzcv_false(g_kpc_c))
+                    mut r = 1
+                }
+            }
+            if r == 1 {
+                mut g_kpf_c = g_kpc_c
+                mut g_kpc = 0
+                mut g_kd = g_kd - 1
+            }
+        }
+    }
+}
+
+// br_if (81) or br_ifz (82): a comparison goes into a conditional
+// branch.  Every entry below the condition goes into its register first.
+fn a64_k_brcond(op: i64) (r: i64)
+{
+    let d: i64 = 0
+    let c: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let imm: i64 = 0
+    let v: i64 = 0
+    let kind: i64 = 0
+    mut d = g_kd - 1
+    mut kind = 0
+    if g_kpc == 1 {
+        mut kind = 1
+        mut a = g_kpc_a
+        mut b = g_kpc_b
+        mut imm = g_kpc_i
+        mut c = g_kpc_c
+        mut g_kpc = 0
+    } else {
+        if g_kpf_d == d {
+            if d >= 0 {
+                mut kind = 2
+                mut c = g_kpf_c
+                mut g_kpf_d = 0 - 1
+            }
+        }
+    }
+    if kind == 0 {
+        mut v = ks_reg(d)
+    }
+    mut r = k_pop()
+    if kind == 2 {
+        // the flags must stay: no other entry is in them (g_kpc is 0
+        // and g_kpf_d was d)
+        mut r = ks_sync(g_kd)
+    } else {
+        mut r = ks_sync(g_kd)
+    }
+    mut r = kern_label_note(g_kd)
+    if op == 82 { mut c = c ^ 1 }
+    if kind == 1 {
+        mut r = a64_k_cmp(a, b, imm)
+    }
+    if kind == 0 {
+        if op == 81 {
+            mut r = a64_k_cbr(0xB5000000, g_a, v)
+        } else {
+            mut r = a64_k_cbr(0xB4000000, g_a, v)
+        }
+    } else {
+        mut r = a64_k_bcond(c, g_a)
+    }
+    mut r = 0
+}
+
+// Write one instruction of a kernel as aarch64 code.
+fn a64_k_ins(op: i64) (r: i64)
+{
+    let done: i64 = 0
+    let d: i64 = 0
+    let t: i64 = 0
+    let u: i64 = 0
+    let prev: i64 = 0
+    mut done = 0
+    mut prev = 0
+    // the instructions that take a comparison as it is
+    if op >= 32 {
+        if op <= 39 {
+            mut r = k_compare(op)
+            mut done = 1
+        }
+    }
+    if op == 51 {
+        mut r = k_eqz()
+        mut done = 1
+    }
+    if op == 48 {
+        mut done = k_and_flags()
+    }
+    if op == 81 {
+        mut r = a64_k_brcond(op)
+        mut done = 1
+    }
+    if op == 82 {
+        mut r = a64_k_brcond(op)
+        mut done = 1
+    }
+    if op == 68 {
+        mut d = g_kd - 1
+        if g_kpc == 1 { mut g_kpc = 0 }
+        if g_kpo == 1 { mut g_kpo = 0 }
+        if g_kpf_d == d { mut g_kpf_d = 0 - 1 }
+        mut r = k_pop()
+        mut done = 1
+    }
+    if op == 16 {
+        if done == 0 {
+            mut done = a64_k_add_shift()
+        }
+    }
+    if op == 65 {
+        if done == 0 {
+            if kslot_kind(g_a) == 0 {
+                if g_kvpo == 1 {
+                    mut r = kv_po_write(kern_vtreg(g_kvd - 1))
+                }
+                mut r = ks_cmp()
+                mut r = a64_k_pop_local(g_a)
+            } else {
+                if g_kpo == 1 {
+                    mut r = ks_po_write(kern_treg(g_kd - 1))
+                    mut r = ks_set(g_kd - 1)
+                }
+                mut r = ks_cmp()
+                mut r = a64_kv_pop_local(g_a)
+            }
+            mut done = 1
+        }
+    }
+    if done == 0 {
+        // a result or a comparison not written yet is written now: its
+        // registers may change
+        mut r = ks_pend()
+    }
+    if op == 1 {
+        mut d = k_push()
+        __mem_store(g_ks_ck + d * 8, 1)
+        __mem_store(g_ks_cv + d * 8, g_a)
+        mut done = 1
+    }
+    if op == 4 {
+        // push_null: 0
+        mut d = k_push()
+        __mem_store(g_ks_ck + d * 8, 1)
+        __mem_store(g_ks_cv + d * 8, 0)
+        mut done = 1
+    }
+    if op == 3 {
+        // the string is in the data, after the globals:
+        // mov x8, #off ; add x<t>, x19, x8
+        mut t = k_push()
+        mut r = a64_imm(8, g_glob_n * 8 + g_a)
+        mut r = a64(0x8B080260 | t)
+        mut done = 1
+    }
+    if op == 64 {
+        if kslot_kind(g_a) == 0 {
+            mut r = a64_k_push_local(g_a)
+        } else {
+            mut r = a64_kv_push_local(g_a)
+        }
+        mut done = 1
+    }
+    if op == 66 {
+        mut t = k_push()
+        if g_a < 4096 {
+            // ldr x<t>, [x19, #8 * slot]
+            mut r = a64(0xF9400260 | (g_a << 10) | t)
+        } else {
+            // mov x8, #(8 * slot) ; ldr x<t>, [x19, x8]
+            mut r = a64_imm(8, g_a * 8)
+            mut r = a64(0xF8686A60 | t)
+        }
+        mut done = 1
+    }
+    if op == 67 {
+        mut t = ks_reg(g_kd - 1)
+        if g_a < 4096 {
+            mut r = a64(0xF9000260 | (g_a << 10) | t)
+        } else {
+            mut r = a64_imm(8, g_a * 8)
+            mut r = a64(0xF8286A60 | t)
+        }
+        mut r = k_pop()
+        mut done = 1
+    }
+    if op == 25 {
+        // neg x<t>, x<u>
+        mut d = g_kd - 1
+        mut u = ks_reg(d)
+        mut t = kern_treg(d)
+        mut r = a64(0xCB0003E0 | (u << 16) | t)
+        mut r = ks_set(d)
+        mut done = 1
+    }
+    if op == 80 {
+        mut r = ks_sync(g_kd)
+        mut r = kern_label_note(g_kd)
+        mut r = a64_branch(0x14000000, g_a)
+        mut prev = 1
+        mut done = 1
+    }
+    if op == 84 {
+        mut r = ks_flags()
+        mut t = ks_reg(g_kd - 1)
+        mut r = k_pop()
+        mut r = a64_mov(0, t)
+        mut r = a64_k_return()
+        mut prev = 1
+        mut done = 1
+    }
+    if op == 85 {
+        // ret2: the first result in x0, the second in x1
+        mut r = ks_flags()
+        mut u = ks_reg(g_kd - 1)
+        mut t = ks_reg(g_kd - 2)
+        mut r = k_pop()
+        mut r = k_pop()
+        mut r = a64_mov(0, t)
+        mut r = a64_mov(1, u)
+        mut r = a64_k_return()
+        mut prev = 1
+        mut done = 1
+    }
+    if op == 97 {
+        mut r = a64_k_builtin()
+        mut done = 1
+    }
+    if mem_type(op) >= 0 {
+        mut r = a64_k_memory(op)
+        mut done = 1
+    }
+    if op >= 400 {
+        mut r = a64_kv_ins(op)
+        mut done = 1
+    }
+    if done == 0 {
+        mut done = a64_k_binary(op)
+    }
+    if done == 0 {
+        mut r = fail("a .kernel has no calls, system calls or coroutines")
+    }
+    mut g_kprev = prev
+    mut r = 0
+}
+
+// Write one vector instruction of a kernel as NEON code.  A vector of
+// the stack at depth k is the pair v(2k), v(2k + 1): lanes 0 to 3, then 4
+// to 7.  An operand may still be a vector local (kv_reg).
+fn a64_kv_ins(op: i64) (r: i64)
+{
+    let t: i64 = 0
+    let p: i64 = 0
+    let q: i64 = 0
+    let h: i64 = 0
+    let b: i64 = 0
+    let s: i64 = 0
+    let base: i64 = 0
+    if op == 400 {
+        // f32x8.splat: fmov d30, x<t> ; fcvt s30, d30 ;
+        // dup v<p>.4s, v30.s[0] ; mov v<p+1>, v<p>
+        mut t = ks_reg(g_kd - 1)
+        mut r = k_pop()
+        mut p = kern_vtreg(kv_push())
+        mut r = a64(0x9E67001E | (t << 5))
+        mut r = a64(0x1E6243DE)
+        mut r = a64(0x4E0407C0 | p)
+        mut r = a64_vmov(p + 1, p)
+    }
+    if op == 401 {
+        // f32x8.load: ldp q<p>, q<p+1>, [x<t>, #off]
+        mut t = ks_reg(g_kd - 1)
+        mut r = k_pop()
+        mut p = kern_vtreg(kv_push())
+        mut r = a64_k_qpair(1, p, t, g_a)
+    }
+    if op == 402 {
+        // f32x8.load_bf16: ldr q30, [x<t>, #off] ;
+        // shll v<p>.4s, v30.4h, #16 ; shll2 v<p+1>.4s, v30.8h, #16
+        mut t = ks_reg(g_kd - 1)
+        mut r = k_pop()
+        mut p = kern_vtreg(kv_push())
+        mut b = t
+        mut h = g_a
+        if (h & 15) != 0 { mut b = 99 }
+        if h < 0 { mut b = 99 }
+        if h > 65520 { mut b = 99 }
+        if b == 99 {
+            mut r = a64_imm(8, h)
+            mut r = a64(0x8B080008 | (t << 5))
+            mut b = 8
+            mut h = 0
+        }
+        mut r = a64(0x3DC0001E | ((h / 16) << 10) | (b << 5))
+        mut r = a64(0x2E613BC0 | p)
+        mut r = a64(0x6E613BC0 | (p + 1))
+    }
+    if op == 403 {
+        // f32x8.store: stp q<p>, q<p+1>, [x<t>, #off]
+        mut p = kv_reg(g_kvd - 1)
+        mut r = kv_pop()
+        mut t = ks_reg(g_kd - 1)
+        mut r = k_pop()
+        mut r = a64_k_qpair(0, p, t, g_a)
+    }
+    if op >= 404 {
+        if op <= 407 {
+            // fadd, fsub, fmul or fdiv v<p>.4s, v<s>.4s, v<q>.4s, both
+            // halves
+            mut q = kv_reg(g_kvd - 1)
+            mut s = kv_reg(g_kvd - 2)
+            mut r = kv_pop()
+            __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+            mut g_kvpo = 1
+            mut g_kvpo_op = op
+            mut g_kvpo_a = s
+            mut g_kvpo_b = q
+        }
+    }
+    if op >= 408 {
+        if op <= 409 {
+            // min(a, b) is a < b ? a : b, max(a, b) is a > b ? a : b (the
+            // rule of x86 minps and maxps, NaN and signed zeros too):
+            // fcmgt v28.4s, ... ; bif v<p>.16b, v<q>.16b, v28.16b
+            mut q = kv_reg(g_kvd - 1)
+            mut p = kv_own(g_kvd - 2)
+            mut r = kv_pop()
+            mut h = 0
+            while h < 2 {
+                if op == 408 {
+                    mut r = a64(0x6EA0E41C | ((p + h) << 16) | ((q + h) << 5))
+                } else {
+                    mut r = a64(0x6EA0E41C | ((q + h) << 16) | ((p + h) << 5))
+                }
+                mut r = a64(0x6EFC1C00 | ((q + h) << 5) | (p + h))
+                mut h = h + 1
+            }
+        }
+    }
+    if op == 410 {
+        // fsqrt v<p>.4s, v<s>.4s, both halves
+        mut s = kv_reg(g_kvd - 1)
+        mut p = kern_vtreg(g_kvd - 1)
+        __mem_store(g_kv_al + (g_kvd - 1) * 8, 0 - 1)
+        mut r = a64(0x6EA1F800 | (s << 5) | p)
+        mut r = a64(0x6EA1F800 | ((s + 1) << 5) | (p + 1))
+    }
+    if op == 411 {
+        // f32x8.sum, folded in halves: lane j gets lane j + 4, then
+        // j + 2, then j + 1.  fadd v30.4s, v<p>.4s, v<p+1>.4s ;
+        // ext v31.16b, v30.16b, v30.16b, #8 ; fadd v30.4s, v30.4s, v31.4s ;
+        // faddp s30, v30.2s ; fcvt d30, s30 ; fmov x<t>, d30
+        mut p = kv_reg(g_kvd - 1)
+        mut r = kv_pop()
+        mut t = k_push()
+        mut r = a64(0x4E20D41E | ((p + 1) << 16) | (p << 5))
+        mut r = a64(0x6E1E43DF)
+        mut r = a64(0x4E3FD7DE)
+        mut r = a64(0x7E30DBDE)
+        mut r = a64(0x1E22C3DE)
+        mut r = a64(0x9E6603C0 | t)
+    }
+    if op == 412 {
+        // f32x8.hmax, folded in halves like the sum with max(a, b) =
+        // a > b ? a : b in place of +: mov v30, v<p> ;
+        // fcmgt v28.4s, v30.4s, v<p+1>.4s ; bif v30, v<p+1>, v28 ;
+        // ext v31, v30, v30, #8 ; fcmgt v28, v30, v31 ; bif v30, v31, v28 ;
+        // ext v31, v30, v30, #4 ; fcmgt ; bif ; fcvt d30, s30 ;
+        // fmov x<t>, d30
+        mut p = kv_reg(g_kvd - 1)
+        mut r = kv_pop()
+        mut t = k_push()
+        mut r = a64_vmov(30, p)
+        mut r = a64(0x6EA0E7DC | ((p + 1) << 16))
+        mut r = a64(0x6EFC1C1E | ((p + 1) << 5))
+        mut r = a64(0x6E1E43DF)
+        mut r = a64(0x6EBFE7DC)
+        mut r = a64(0x6EFC1FFE)
+        mut r = a64(0x6E1E23DF)
+        mut r = a64(0x6EBFE7DC)
+        mut r = a64(0x6EFC1FFE)
+        mut r = a64(0x1E22C3DE)
+        mut r = a64(0x9E6603C0 | t)
+    }
+    mut r = 0
+}
+
+// --- x86-64 ---
+
+// The registers of x86-64 kernels are not written yet.
+fn x64_k_sreg(k: i64) (r: i64)
+{
+    mut r = 0 - 1
+}
+
+fn x64_k_vreg(k: i64) (r: i64)
+{
+    mut r = 0 - 1
+}
+
+fn x64_k_tmax() (r: i64)
+{
+    mut r = 6
+}
+
+fn x64_k_treg(d: i64) (r: i64)
+{
+    mut r = d
+}
+
+fn x64_k_vtreg(d: i64) (r: i64)
+{
+    mut r = d
+}
+
+fn x64_k_cmp(a: i64, b: i64, imm: i64) (r: i64)
+{
+    mut r = 0
+}
+
+fn x64_k_cset(d: i64, c: i64) (r: i64)
+{
+    mut r = 0
+}
+
+fn x64_k_mov(d: i64, n: i64) (r: i64)
+{
+    mut r = 0
+}
+
+fn x64_k_imm(d: i64, v: i64) (r: i64)
+{
+    mut r = 0
+}
+
+fn x64_kv_mov(d: i64, n: i64) (r: i64)
+{
+    mut r = 0
+}
+
+fn x64_k_po_write(dst: i64) (r: i64)
+{
+    mut r = 0
+}
+
+fn x64_kv_po_write(dst: i64) (r: i64)
+{
+    mut r = 0
+}
+
+fn x64_k_vtmax() (r: i64)
+{
+    mut r = 3
+}
+
+fn x64_k_begin() (r: i64)
+{
+    mut r = fail("a .kernel for x86-64 is not written yet")
+}
+
+fn x64_k_param(index: i64) (r: i64)
+{
+    mut r = 0
+}
+
+fn x64_k_ins(op: i64) (r: i64)
+{
     mut r = 0
 }
 
@@ -7948,6 +10013,15 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_oc_val = alloc(64)
         mut g_vk_use = alloc(256)
         mut g_vk_off = alloc(256)
+        mut g_loc_kk = alloc(524288)
+        mut g_loc_kr = alloc(524288)
+        mut g_kl_ptr = alloc(32768)
+        mut g_kl_len = alloc(32768)
+        mut g_kl_dep = alloc(32768)
+        mut g_ks_al = alloc(256)
+        mut g_ks_ck = alloc(256)
+        mut g_ks_cv = alloc(256)
+        mut g_kv_al = alloc(256)
         // The length of the runtime text, in case the program needs it.
         mut g_rtl_copy = 0
         mut g_rtl_end = 0
@@ -7969,6 +10043,7 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_fn_params = alloc(g_src_len + g_rtl_len + 128)
         mut g_fn_slots = alloc(g_src_len + g_rtl_len + 128)
         mut g_fn_coro = alloc(g_src_len + g_rtl_len + 128)
+        mut g_fn_kern = alloc(g_src_len + g_rtl_len + 128)
         if g_fmt >= 2 {
             mut g_ext_sym = alloc(2097152)
             mut g_rel_off = alloc(8388608)

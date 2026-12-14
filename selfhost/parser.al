@@ -144,6 +144,9 @@ let g_graph_src_uris: i64 = 0
 let g_graph_sink_uris: i64 = 0
 let g_graph_block_starts: i64 = 0
 let g_is_coro: i64 = 0
+// 1 for every syntax node of a function declared with `kernel fn`: a byte
+// for each node (131072 of them).
+let g_kern_node: i64 = 0
 
 // Type table: maps type names to type IDs
 let g_type_name: i64 = 0
@@ -2800,6 +2803,39 @@ fn parse_stmt() (r: i64)
         }
     }
 
+// `kernel fn NAME ...`: a function whose code keeps its values in
+// registers and may use vectors (see "Kernel functions").  kernel is no
+// keyword: only the name kernel in front of fn makes one.  Returns 1 when
+// it read one.
+fn parse_kernel_fn() (r: i64)
+{
+    let nd: i64 = 0
+    mut r = 0
+    if cur_type() == 1 {
+        if my_str_eq(cur_val(), "kernel") == 1 {
+            if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 5 {
+                if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 1 {
+                    mut nd = advance()
+                    mut nd = parse_fn()
+                    if nd > 0 {
+                        if nd < 131072 { __byte_store(g_kern_node, nd, 1) }
+                    }
+                    mut r = 1
+                }
+            }
+        }
+    }
+}
+
+// 1 when the syntax node nd of a function is a kernel fn.
+fn is_kern_node(nd: i64) (r: i64)
+{
+    mut r = 0
+    if nd > 0 {
+        if nd < 131072 { mut r = __byte_load(g_kern_node, nd) }
+    }
+}
+
 fn parse_fn() (r: i64)
 {
     let name: i64 = 0
@@ -3643,6 +3679,7 @@ fn parse_program() (r: i64)
         if handled == 0 { if is_kw(24) == 1 { mut r = parse_route_decl() mut handled = 1 } }
         if handled == 0 { if is_kw(25) == 1 { mut r = parse_route_extend() mut handled = 1 } }
         if handled == 0 { if is_kw(26) == 1 { mut r = parse_pipeline_decl() mut handled = 1 } }
+        if handled == 0 { if parse_kernel_fn() == 1 { mut handled = 1 } }
         if handled == 0 { mut r = advance() }
     }
 }
@@ -3774,6 +3811,27 @@ let g_dfvm_last_off: i64 = 0
 let g_dfvm_last_name: i64 = 0
 // 1 while the function being emitted is a coroutine (see dfvm_await).
 let g_dfvm_in_coro: i64 = 0
+// 1 while the function being emitted is a kernel fn (see "Kernel
+// functions"), and the failed bounds checks it jumps to: g_kfail_n
+// entries of g_kfail (the label, the line, the names of the index and of
+// the length, 32 bytes each), written after its body.
+let g_dfvm_kern: i64 = 0
+// The line of the let being written, for its messages.
+let g_dfvm_stmt_line: i64 = 0
+let g_kfail: i64 = 0
+let g_kfail_n: i64 = 0
+// 1 while a vector expression of a kernel is written whose loads were
+// checked before it (dfvm_vtop); g_kvl holds those loads, g_kvl_n of
+// them: the syntax node, the names of the address and of the index.
+let g_kv_pre: i64 = 0
+let g_kv_lvl: i64 = 0
+// A byte for every syntax node: 1 for a load, a store (its arguments) or
+// an s[i] of a kernel that needs no check (dfvm_kbce).  g_kfn is the
+// syntax node of the kernel being written.
+let g_kv_safe: i64 = 0
+let g_kfn: i64 = 0
+let g_kvl: i64 = 0
+let g_kvl_n: i64 = 0
 // The list of the program's functions in the order of the source
 // (dfvm_all_funcs), for dfvm_is_coro.
 let g_dfvm_funcs: i64 = 0
@@ -3949,7 +4007,38 @@ fn type_code(ty: i64) (r: i64)
         if ty > 0 {
             if my_str_eq(ty, "f32") == 1 { mut r = 2 }
             if __byte_load(ty, 0) == 91 { mut r = slice_code(ty) }
+            if r == 0 { mut r = vec_code(ty) }
         }
+    }
+}
+
+// The type code of the vector type named ty, 0 for any other name: 40
+// f32x8 (8 floats of 4 bytes), 41 i32x8, 42 i16x16, 43 i8x32.  A vector
+// is 256 bits; it is a local of a kernel fn only.
+fn vec_code(ty: i64) (r: i64)
+{
+    mut r = 0
+    if my_str_eq(ty, "f32x8") == 1 { mut r = 40 }
+    if my_str_eq(ty, "i32x8") == 1 { mut r = 41 }
+    if my_str_eq(ty, "i16x16") == 1 { mut r = 42 }
+    if my_str_eq(ty, "i8x32") == 1 { mut r = 43 }
+}
+
+// The name of the vector type of type code c.
+fn vec_code_name(c: i64) (r: i64)
+{
+    mut r = "f32x8"
+    if c == 41 { mut r = "i32x8" }
+    if c == 42 { mut r = "i16x16" }
+    if c == 43 { mut r = "i8x32" }
+}
+
+// 1 when the type code t is a vector.
+fn code_is_vec(t: i64) (r: i64)
+{
+    mut r = 0
+    if t >= 40 {
+        if t <= 43 { mut r = 1 }
     }
 }
 
@@ -4612,6 +4701,10 @@ fn init_parser2() (r: i64)
     mut g_enum_name = malloc(4096)
     mut g_enum_tag = malloc(4096)
     mut g_enum_has_arg = malloc(4096)
+    mut g_kern_node = malloc(131072)
+    mut g_kfail = malloc(65536)
+    mut g_kvl = malloc(8192)
+    mut g_kv_safe = malloc(131072)
     mut r = 0
 }
 
@@ -6403,11 +6496,23 @@ fn dfvm_func_end() (r: i64)
 // slot of the function gets this name.  Every slot holds 64 bits.
 fn dfvm_slot_decl(kind: i64, name: i64) (r: i64)
 {
+    mut r = dfvm_slot_decl_t(kind, name, 0)
+}
+
+// The same for a slot of type code c: "local NAME: f32x8" for a vector
+// (a local of a kernel fn), else ": i64".
+fn dfvm_slot_decl_t(kind: i64, name: i64, c: i64) (r: i64)
+{
     if g_dfvm_text == 1 {
         mut r = da_ins_start(kind)
         mut r = da_ch(32)
         mut r = da_str(name)
-        mut r = da_str(": i64")
+        if code_is_vec(c) == 1 {
+            mut r = da_str(": ")
+            mut r = da_str(vec_code_name(c))
+        } else {
+            mut r = da_str(": i64")
+        }
         mut r = da_ch(10)
     }
     mut r = 0
@@ -6564,6 +6669,10 @@ fn dfvm_type(nd: i64) (r: i64)
             }
         }
         if k == 4 {
+            mut f = dfvm_ktype(v, ast_field(snd, g_ast_a))
+        }
+        if f < 0 {
+            mut f = 0
             if __byte_load(v, 0) == 95 {
                 if __byte_load(v, 1) == 95 {
                     if __byte_load(v, 2) == 102 {
@@ -6634,6 +6743,9 @@ fn dfvm_join(ta: i64, tb: i64) (r: i64)
         if ta == 1 { mut r = 1 }
         if tb == 1 { mut r = 1 }
     }
+    // a vector and a number: the vector (every lane gets the number)
+    if code_is_vec(ta) == 1 { mut r = ta }
+    if code_is_vec(tb) == 1 { mut r = tb }
 }
 
 // 1 when the expression nd is a float of any type.
@@ -6708,6 +6820,13 @@ fn dfvm_expr_to(nd: i64, want: i64) (r: i64)
     mut t = dfvm_type(snd)
     mut k = ast_field(snd, g_ast_kind)
     mut done = 0
+    // a vector (in a kernel fn): a number goes into every lane
+    if code_is_vec(sw) == 1 {
+        mut r = dfvm_vtop(snd, sw)
+        mut done = 1
+        mut sw = 0 - 1
+        mut t = 0
+    }
     // a slice is two words: it goes only where a slice is wanted, and
     // that is written by dfvm_slice_push
     if code_is_slice(t) + code_is_slice(sw) > 0 {
@@ -7431,6 +7550,19 @@ fn dfvm_slice_base(nd: i64) (r: i64)
 }
 
 fn dfvm_expr(nd: i64) (r: i64)
+{
+    mut r = 0
+    if g_dfvm_kern == 1 {
+        mut r = dfvm_kexpr(nd)
+    }
+    if r == 0 {
+        mut r = dfvm_expr_s(nd)
+    }
+    mut r = 0
+}
+
+// dfvm_expr for an expression that is no vector.
+fn dfvm_expr_s(nd: i64) (r: i64)
 {
     let k: i64 = 0
     let v: i64 = 0
@@ -8218,6 +8350,14 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
         mut want = 0
     }
     mut g_dfvm_discard = 0
+    if g_dfvm_kern == 1 {
+        if dfvm_kcall(sname, sfa, want) == 1 {
+            mut sname = 0
+        }
+    }
+    if sname == 0 {
+        mut r = 0
+    } else {
     if enum_lookup(sname) >= 0 {
         mut r = dfvm_enum_new(sname, dfvm_eval_args(sfa))
         mut g_dfvm_left = 1
@@ -8230,6 +8370,7 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
             mut g_dfvm_left = 1
         }
         }
+    }
     }
     mut r = 0
 }
@@ -8462,6 +8603,9 @@ fn dfvm_while(nd: i64) (r: i64)
     mut ls = dfvm_loop_head()
     mut g_dfvm_loop = 1
     mut g_dfvm_loop_head = ls
+    if g_dfvm_kern == 1 {
+        mut r = dfvm_kbce(__mem_load(g_ast_a + snd * 8), __mem_load(g_ast_b + snd * 8))
+    }
     mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
     mut brp = dfvm_br_fwd(82)
     mut r = dfvm_stmt(__mem_load(g_ast_b + snd * 8))
@@ -8870,9 +9014,17 @@ fn dfvm_bounds_check(op: i64, line: i64, a: i64, b: i64) (r: i64)
         mut r = dfvm_push_name(a)
         mut r = dfvm_push_name(b)
         mut r = dfvm_ins(op)
-        mut br = dfvm_br_fwd(81)
-        mut r = dfvm_bounds_fail(line, a, b)
-        mut r = dfvm_br_here(br)
+        if g_dfvm_kern == 1 {
+            // a kernel jumps to the call after its body
+            // (dfvm_kfail_blocks): the check costs one branch that is not
+            // taken
+            mut br = dfvm_br_fwd(82)
+            mut r = dfvm_kfail_add(br, line, a, b, 0)
+        } else {
+            mut br = dfvm_br_fwd(81)
+            mut r = dfvm_bounds_fail(line, a, b)
+            mut r = dfvm_br_here(br)
+        }
     }
     mut r = 0
 }
@@ -9127,7 +9279,9 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
         mut r = dfvm_expr_to(idx, 0)
         mut r = dfvm_assign(iname)
     }
-    mut r = dfvm_bounds_check(38, line, iname, nn)
+    if g_dfvm_kern + __byte_load(g_kv_safe, snd) < 2 {
+        mut r = dfvm_bounds_check(38, line, iname, nn)
+    }
     mut sz = slice_elem_size(c)
     mut r = dfvm_push_name(pn)
     mut r = dfvm_push_name(iname)
@@ -9580,6 +9734,7 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
         }
     } else {
         if k == 10 {
+            mut g_dfvm_stmt_line = ast_line(snd)
             mut r = dfvm_let_stmt(__mem_load(g_ast_val + snd * 8), __mem_load(g_ast_a + snd * 8), __mem_load(g_ast_b + snd * 8))
         } else {
             if k == 9 {
@@ -9714,10 +9869,6 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
         if off < 0 {
             mut off = g_var_count
             mut r = dfvm_var_add(sv, off)
-            mut r = dfvm_slot_decl("local", sv)
-            // Until its first value is stored, the new name is not a
-            // function value to call and not for a closure to take over.
-            mut g_dfvm_let_new = sv
             // A local has the type it is declared with (type_code).
             // One without a type has the type of its first value; a
             // float literal alone is an f64.
@@ -9727,6 +9878,16 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
                 mut isf = dfvm_type(sb)
                 if isf == 3 { mut isf = 1 }
             }
+            if code_is_vec(isf) == 1 {
+                if g_dfvm_kern == 0 {
+                    mut r = error_at(g_dfvm_stmt_line, "a vector is a local of a kernel fn only", sv)
+                    mut isf = 0
+                }
+            }
+            mut r = dfvm_slot_decl_t("local", sv, isf)
+            // Until its first value is stored, the new name is not a
+            // function value to call and not for a closure to take over.
+            mut g_dfvm_let_new = sv
             mut r = var_type_add(sv, isf)
             // A local of a struct type takes one slot for every 8 bytes
             // of the struct.  The slots after the first are "NAME.OFFSET".
@@ -9754,7 +9915,11 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
             // The name is declared again in the same function: the slot
             // is the same one, and a type given here is the type from
             // here on (`mut NAME = VALUE` gives none and changes nothing).
+            // A vector slot stays one, and so does a slot of 64 bits.
             if ty > 0 {
+                if code_is_vec(type_code(ty)) != code_is_vec(var_type_lookup(sv)) {
+                    mut r = error_at(g_dfvm_stmt_line, "a vector and a variable of 64 bits cannot share a name in a function", sv)
+                }
                 mut r = var_type_add(sv, type_code(ty))
                 if code_is_slice(type_code(ty)) == 1 {
                     mut r = dfvm_temp(sl_len_name(sv))
@@ -9783,7 +9948,11 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
             if sb > 0 {
                 mut r = dfvm_expr_to(sb, var_type_lookup(sv))
             } else {
-                mut r = dfvm_ins(4)
+                if code_is_vec(var_type_lookup(sv)) == 1 {
+                    mut r = dfvm_vsplat_zero(var_type_lookup(sv))
+                } else {
+                    mut r = dfvm_ins(4)
+                }
             }
             mut r = dfvm_ins_slot(65, off, sv)
             // A closure as the value: a call of the variable gives what
@@ -9812,6 +9981,1071 @@ fn dfvm_let_slice(name: i64, value: i64) (r: i64)
         mut r = dfvm_assign(name)
         mut r = dfvm_ins_i64(0)
         mut r = dfvm_assign(sl_len_name(name))
+    }
+    mut r = 0
+}
+
+// === Kernel functions ===
+//
+// `kernel fn` declares a kernel function: a leaf that calls no function
+// (only the float arithmetic and the operations below), does not allocate,
+// print or yield, and may have vectors as locals.  It is written as
+// ".kernel @NAME" for the DFVM assembler, which keeps its values in
+// registers (dfvm/ASSEMBLY.md, "Kernel functions").  It is called like any
+// function.
+//
+// A vector is 256 bits: f32x8 is 8 floats of 4 bytes (vec_code).  Its
+// expressions go to the vector stack of the assembler:
+//   a + b, a - b, a * b, a / b   lane by lane, each lane rounded to f32
+//                                once; a number on one side is in every
+//                                lane (f32x8.splat)
+//   -a                           0 - a
+//   load(f32x8, s, i)            s[i] .. s[i + 7] of a [f32], or of a
+//                                [bf16] widened to f32
+//   store(s, i, v)               v into s[i] .. s[i + 7] of a [f32]
+//   min(a, b), max(a, b)         a < b ? a : b and a > b ? a : b by lane
+//   sqrt(a)                      lane by lane
+//   sum(a), hmax(a)              the lanes added (max) in halves: lane j
+//                                and lane j + 4, then j + 2, then j + 1
+//   f32x8(x)                     x in every lane
+// load and store check 0 <= i and i + 8 <= s.len.
+
+// ".kernel @NAME" starts a kernel function in the text.
+fn dfvm_kern_begin(name: i64) (r: i64)
+{
+    if g_dfvm_text == 1 {
+        mut r = da_str(".kernel @")
+        mut r = da_str(name)
+        mut r = da_ch(10)
+    }
+    mut r = 0
+}
+
+// A failed bounds check of a kernel: the label h that its branch jumps
+// to, the line (with what failed, see dfvm_bounds_check), the names of
+// the index and of the length, and the number of lanes of a vector check
+// (dfvm_kcheck; 0 for any other check).
+fn dfvm_kfail_add(h: i64, line: i64, a: i64, b: i64, lanes: i64) (r: i64)
+{
+    if g_kfail_n >= 1024 {
+        mut r = compile_error("too many bounds checks in a kernel fn", 0)
+    } else {
+        __mem_store(g_kfail + g_kfail_n * 40, h)
+        __mem_store(g_kfail + g_kfail_n * 40 + 8, line)
+        __mem_store(g_kfail + g_kfail_n * 40 + 16, a)
+        __mem_store(g_kfail + g_kfail_n * 40 + 24, b)
+        __mem_store(g_kfail + g_kfail_n * 40 + 32, lanes)
+        mut g_kfail_n = g_kfail_n + 1
+    }
+    mut r = 0
+}
+
+// After the body of a kernel: the calls of bounds_fail of its failed
+// checks.  A vector check finds out again which part failed: the index
+// (0 <= i < n), else the end (i + lanes <= n).  bounds_fail does not
+// return; the branch behind it tells the assembler that no code follows.
+fn dfvm_kfail_blocks() (r: i64)
+{
+    let i: i64 = 0
+    let h: i64 = 0
+    let h2: i64 = 0
+    let line: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let lanes: i64 = 0
+    let en: i64 = 0
+    mut i = 0
+    while i < g_kfail_n {
+        mut h = __mem_load(g_kfail + i * 40)
+        mut line = __mem_load(g_kfail + i * 40 + 8)
+        mut a = __mem_load(g_kfail + i * 40 + 16)
+        mut b = __mem_load(g_kfail + i * 40 + 24)
+        mut lanes = __mem_load(g_kfail + i * 40 + 32)
+        mut r = dfvm_br_here(h)
+        if lanes > 0 {
+            mut r = dfvm_push_name(a)
+            mut r = dfvm_push_name(b)
+            mut r = dfvm_ins(38)
+            mut h2 = dfvm_br_fwd(81)
+            mut r = dfvm_bounds_fail(line, a, b)
+            mut r = dfvm_br_here(h2)
+            mut en = dfvm_sl_temp("__sl_e", 0)
+            mut r = dfvm_push_name(a)
+            mut r = dfvm_ins_i64(lanes)
+            mut r = dfvm_ins(16)
+            mut r = dfvm_assign(en)
+            // "range end I + LANES out of range for length N"
+            mut r = dfvm_bounds_fail(line + (1 << 32), en, b)
+        } else {
+            mut r = dfvm_bounds_fail(line, a, b)
+        }
+        mut r = da_ins_start("br L")
+        mut r = da_int(h)
+        mut r = da_ch(10)
+        mut i = i + 1
+    }
+    mut g_kfail_n = 0
+    mut r = 0
+}
+
+// The check of a vector access to i .. i + lanes - 1 of a slice of
+// length n (names of variables): 0 <= i < n and i + lanes <= n without
+// the sign, as one condition and one branch to the call of bounds_fail
+// after the body.  (The assembler makes the two comparisons, the and and
+// the branch one cmp, one ccmp and one b.cond.)
+fn dfvm_kcheck(iname: i64, nn: i64, lanes: i64, line: i64) (r: i64)
+{
+    let h: i64 = 0
+    if g_no_bounds == 0 {
+        mut r = dfvm_push_name(iname)
+        mut r = dfvm_push_name(nn)
+        mut r = dfvm_ins(38)
+        mut r = dfvm_push_name(iname)
+        mut r = dfvm_ins_i64(lanes)
+        mut r = dfvm_ins(16)
+        mut r = dfvm_push_name(nn)
+        mut r = dfvm_ins(39)
+        mut r = dfvm_ins(48)
+        mut h = dfvm_br_fwd(82)
+        mut r = dfvm_kfail_add(h, line, iname, nn, lanes)
+    }
+    mut r = 0
+}
+
+// The vector instruction "TYPE.OP" (with the offset off when it is not 0)
+// for the vector type code t.
+fn dfvm_vins(t: i64, op: i64, off: i64) (r: i64)
+{
+    mut r = da_ins_start(vec_code_name(t))
+    mut r = da_ch(46)
+    mut r = da_str(op)
+    if off != 0 {
+        mut r = da_ch(32)
+        mut r = da_int(off)
+    }
+    mut r = da_ch(10)
+    mut r = 0
+}
+
+// A vector of type code t with 0 in every lane.
+fn dfvm_vsplat_zero(t: i64) (r: i64)
+{
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_vins(t, "splat", 0)
+}
+
+// The type code of the value of the call name(args) in a kernel when name
+// is one of the operations of a kernel, -1 for any other call (and
+// outside a kernel).
+fn dfvm_ktype(name: i64, fa: i64) (r: i64)
+{
+    let a0: i64 = 0
+    let ta: i64 = 0
+    let tb: i64 = 0
+    mut r = 0 - 1
+    if g_dfvm_kern == 1 {
+        mut a0 = dfvm_arg_node(fa, 0)
+        if my_str_eq(name, "load") == 1 {
+            mut r = 40
+            if ast_field(a0, g_ast_kind) == 3 {
+                mut ta = vec_code(ast_field(a0, g_ast_val))
+                if ta > 0 { mut r = ta }
+            }
+        }
+        if my_str_eq(name, "store") == 1 { mut r = 0 }
+        if my_str_eq(name, "sum") + my_str_eq(name, "hmax") > 0 {
+            mut r = 2
+            mut ta = dfvm_type(a0)
+            if ta == 41 { mut r = 0 }
+        }
+        if my_str_eq(name, "min") + my_str_eq(name, "max") > 0 {
+            mut ta = dfvm_type(a0)
+            mut tb = dfvm_type(dfvm_arg_node(fa, 1))
+            if code_is_vec(tb) == 1 { mut r = tb }
+            if code_is_vec(ta) == 1 { mut r = ta }
+        }
+        if my_str_eq(name, "sqrt") == 1 {
+            mut ta = dfvm_type(a0)
+            if code_is_vec(ta) == 1 { mut r = ta }
+        }
+        if r < 0 {
+            if vec_code(name) > 0 { mut r = vec_code(name) }
+        }
+    }
+}
+
+// An expression in a kernel: a vector goes to the vector stack (dfvm_vexpr);
+// an operator with a vector beside a number that gives no vector is an
+// error.  Returns 1 when it wrote the expression, 0 when dfvm_expr_s
+// writes it.
+fn dfvm_kexpr(nd: i64) (r: i64)
+{
+    let t: i64 = 0
+    let k: i64 = 0
+    mut r = 0
+    mut t = dfvm_type(nd)
+    mut k = ast_field(nd, g_ast_kind)
+    if code_is_vec(t) == 1 {
+        mut r = dfvm_vtop(nd, t)
+        mut r = 1
+    } else {
+        if k == 5 {
+            if code_is_vec(dfvm_type(ast_field(nd, g_ast_a))) + code_is_vec(dfvm_type(ast_field(nd, g_ast_b))) > 0 {
+                mut r = error_at(ast_line(nd), "vectors have + - * / only; compare them with min and max", 0)
+                mut r = dfvm_ins_i64(0)
+                mut r = 1
+            }
+        }
+    }
+}
+
+// Checks that a while loop of a kernel makes needless.  Its condition
+// cond (with &&) may say V + C <= S.len (or <, >=, >), where V is a
+// local of a whole number that is never below 0 (dfvm_knonneg), C a
+// whole number and S a slice.  In its body, before the first statement
+// that may change V or S, an access to S at V + K (K a whole number
+// from 0) of L elements with K + L <= C is in bounds: load and store (8
+// elements), s[i] (1).  Those are marked in g_kv_safe.
+fn dfvm_kbce(cond: i64, body: i64) (r: i64)
+{
+    let k: i64 = 0
+    let op: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let c: i64 = 0
+    mut r = 0
+    if cond > 0 {
+        mut k = ast_field(cond, g_ast_kind)
+        mut op = ast_field(cond, g_ast_val)
+        mut a = ast_field(cond, g_ast_a)
+        mut b = ast_field(cond, g_ast_b)
+        if k == 5 {
+            if op == 9798 {
+                mut r = dfvm_kbce(a, body)
+                mut r = dfvm_kbce(b, body)
+            }
+            // a < b is a + 1 <= b; b >= a and b > a are the same
+            mut c = 0 - 1
+            if op == 15485 { mut c = 0 }
+            if op == 60 { mut c = 1 }
+            if op == 15997 {
+                mut c = 0
+                mut k = a
+                mut a = b
+                mut b = k
+            }
+            if op == 62 {
+                mut c = 1
+                mut k = a
+                mut a = b
+                mut b = k
+            }
+            if c >= 0 {
+                mut r = dfvm_kbce_fact(a, b, c, body)
+            }
+        }
+    }
+    mut r = 0
+}
+
+// The fact lhs + c <= rhs of a loop condition, for dfvm_kbce.
+fn dfvm_kbce_fact(lhs: i64, rhs: i64, c: i64, body: i64) (r: i64)
+{
+    let v: i64 = 0
+    let sname: i64 = 0
+    let cc: i64 = 0
+    let cur: i64 = 0
+    let one: i64 = 0
+    mut r = 0
+    mut cc = c
+    // lhs: V or V + K
+    mut v = dfvm_kbce_var(lhs)
+    if v == 0 {
+        if ast_field(lhs, g_ast_kind) == 5 {
+            if ast_field(lhs, g_ast_val) == 43 {
+                mut v = dfvm_kbce_var(ast_field(lhs, g_ast_a))
+                mut one = ast_field(lhs, g_ast_b)
+                if ast_field(one, g_ast_kind) != 1 { mut v = 0 }
+                if ast_field(one, g_ast_val) < 0 { mut v = 0 }
+                mut cc = cc + ast_field(one, g_ast_val)
+            }
+        }
+    }
+    // rhs: S.len
+    mut sname = 0
+    if ast_field(rhs, g_ast_kind) == 7 {
+        if my_str_eq(ast_field(rhs, g_ast_val), "len") == 1 {
+            mut one = ast_field(rhs, g_ast_a)
+            if ast_field(one, g_ast_kind) == 3 {
+                mut sname = ast_field(one, g_ast_val)
+                if code_is_slice(dfvm_name_type(sname)) == 0 { mut sname = 0 }
+                if var_lookup(sname) < 0 { mut sname = 0 }
+            }
+        }
+    }
+    if v != 0 {
+        if sname != 0 {
+            if cc < 1048576 {
+                if dfvm_knonneg(__mem_load(g_ast_c + g_kfn * 8), v) == 1 {
+                    // the statements of the body up to the first that may
+                    // change V or S
+                    mut cur = body
+                    while cur > 0 {
+                        if ast_field(cur, g_ast_kind) == 20 {
+                            mut one = ast_field(cur, g_ast_a)
+                            mut cur = ast_field(cur, g_ast_b)
+                        } else {
+                            mut one = cur
+                            mut cur = 0
+                        }
+                        if assigns_name(one, v) + assigns_name(one, sname) > 0 {
+                            mut cur = 0
+                        } else {
+                            mut r = dfvm_kbce_mark(one, v, sname, cc)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// The name of the expression nd when it is a local of a whole number
+// that is not a parameter of the kernel, else 0.
+fn dfvm_kbce_var(nd: i64) (r: i64)
+{
+    let p: i64 = 0
+    mut r = 0
+    if nd > 0 {
+        if ast_field(nd, g_ast_kind) == 3 {
+            mut r = ast_field(nd, g_ast_val)
+            if var_lookup(r) < 0 { mut r = 0 }
+        }
+    }
+    if r != 0 {
+        if dfvm_name_type(r) != 0 { mut r = 0 }
+    }
+    if r != 0 {
+        mut p = __mem_load(g_ast_a + g_kfn * 8)
+        while p > 0 {
+            if extract_name(p) > 0 {
+                if my_str_eq(extract_name(p), r) == 1 { mut r = 0 }
+            }
+            mut p = extract_next(p)
+        }
+    }
+}
+
+// 1 when every value the statements nd give the variable v is a whole
+// number from 0 or v plus one: v is never below 0.  (A for, a match or
+// anything else that sets v gives 0.)
+fn dfvm_knonneg(nd: i64, v: i64) (r: i64)
+{
+    let s: i64 = 0
+    let k: i64 = 0
+    let t: i64 = 0
+    mut r = 1
+    mut s = nd
+    while s > 0 {
+        mut k = ast_field(s, g_ast_kind)
+        if k == 20 {
+            if dfvm_knonneg(ast_field(s, g_ast_a), v) == 0 { mut r = 0 }
+            mut s = ast_field(s, g_ast_b)
+        } else {
+            if k == 10 {
+                if my_str_eq(ast_field(s, g_ast_val), v) == 1 {
+                    if dfvm_knonneg_val(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
+                }
+            }
+            if k == 9 {
+                mut t = ast_field(s, g_ast_a)
+                if ast_field(t, g_ast_kind) == 3 {
+                    if my_str_eq(ast_field(t, g_ast_val), v) == 1 {
+                        if dfvm_knonneg_val(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
+                    }
+                }
+            }
+            if k == 11 {
+                if dfvm_knonneg(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
+                if dfvm_knonneg(ast_field(s, g_ast_c), v) == 0 { mut r = 0 }
+            }
+            if k == 12 {
+                if dfvm_knonneg(ast_field(s, g_ast_b), v) == 0 { mut r = 0 }
+            }
+            if k == 13 {
+                if my_str_eq(ast_field(s, g_ast_val), v) == 1 { mut r = 0 }
+                if dfvm_knonneg(ast_field(s, g_ast_c), v) == 0 { mut r = 0 }
+            }
+            if k >= 17 {
+                if k <= 18 {
+                    if assigns_name(s, v) == 1 { mut r = 0 }
+                }
+            }
+            mut s = 0
+        }
+    }
+}
+
+// 1 when the value nd given to v is a whole number from 0, or v plus
+// such a number.
+fn dfvm_knonneg_val(nd: i64, v: i64) (r: i64)
+{
+    let a: i64 = 0
+    let b: i64 = 0
+    mut r = 0
+    if nd > 0 {
+        if ast_field(nd, g_ast_kind) == 1 {
+            if ast_field(nd, g_ast_val) >= 0 { mut r = 1 }
+        }
+        if ast_field(nd, g_ast_kind) == 5 {
+            if ast_field(nd, g_ast_val) == 43 {
+                mut a = ast_field(nd, g_ast_a)
+                mut b = ast_field(nd, g_ast_b)
+                if ast_field(b, g_ast_kind) == 3 {
+                    mut a = b
+                    mut b = ast_field(nd, g_ast_a)
+                }
+                if ast_field(a, g_ast_kind) == 3 {
+                    if my_str_eq(ast_field(a, g_ast_val), v) == 1 {
+                        if ast_field(b, g_ast_kind) == 1 {
+                            if ast_field(b, g_ast_val) >= 0 { mut r = 1 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The offset K when the index expression nd is v (0) or v + K (K a
+// whole number from 0), else -1.
+fn dfvm_kbce_off(nd: i64, v: i64) (r: i64)
+{
+    let a: i64 = 0
+    let b: i64 = 0
+    mut r = 0 - 1
+    if nd > 0 {
+        if ast_field(nd, g_ast_kind) == 3 {
+            if my_str_eq(ast_field(nd, g_ast_val), v) == 1 { mut r = 0 }
+        }
+        if ast_field(nd, g_ast_kind) == 5 {
+            if ast_field(nd, g_ast_val) == 43 {
+                mut a = ast_field(nd, g_ast_a)
+                mut b = ast_field(nd, g_ast_b)
+                if ast_field(b, g_ast_kind) == 3 {
+                    mut a = b
+                    mut b = ast_field(nd, g_ast_a)
+                }
+                if ast_field(a, g_ast_kind) == 3 {
+                    if my_str_eq(ast_field(a, g_ast_val), v) == 1 {
+                        if ast_field(b, g_ast_kind) == 1 {
+                            if ast_field(b, g_ast_val) >= 0 {
+                                if ast_field(b, g_ast_val) < 1048576 {
+                                    mut r = ast_field(b, g_ast_val)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1 when the expression nd is the slice variable s.
+fn dfvm_kbce_is(nd: i64, s: i64) (r: i64)
+{
+    mut r = 0
+    if nd > 0 {
+        if ast_field(nd, g_ast_kind) == 3 {
+            mut r = my_str_eq(ast_field(nd, g_ast_val), s)
+        }
+    }
+}
+
+// Mark the accesses to s at v + K with K + their length <= c in the
+// statement or expression nd (dfvm_kbce).
+fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
+{
+    let snd: i64 = 0
+    let k: i64 = 0
+    let fa: i64 = 0
+    let off: i64 = 0
+    let cur: i64 = 0
+    let one: i64 = 0
+    mut snd = nd
+    mut r = 0
+    if snd > 0 {
+        if snd < 131072 {
+            mut k = ast_field(snd, g_ast_kind)
+            if k == 4 {
+                mut fa = ast_field(snd, g_ast_a)
+                if my_str_eq(ast_field(snd, g_ast_val), "load") == 1 {
+                    if dfvm_kbce_is(dfvm_arg_node(fa, 1), s) == 1 {
+                        mut off = dfvm_kbce_off(dfvm_arg_node(fa, 2), v)
+                        if off >= 0 {
+                            if off + 8 <= c { __byte_store(g_kv_safe, snd, 1) }
+                        }
+                    }
+                }
+                if my_str_eq(ast_field(snd, g_ast_val), "store") == 1 {
+                    if dfvm_kbce_is(dfvm_arg_node(fa, 0), s) == 1 {
+                        mut off = dfvm_kbce_off(dfvm_arg_node(fa, 1), v)
+                        if off >= 0 {
+                            if off + 8 <= c {
+                                if fa > 0 {
+                                    if fa < 131072 { __byte_store(g_kv_safe, fa, 1) }
+                                }
+                            }
+                        }
+                    }
+                }
+                mut cur = fa
+                while cur > 0 {
+                    if ast_field(cur, g_ast_kind) == 20 {
+                        mut one = ast_field(cur, g_ast_a)
+                        mut cur = ast_field(cur, g_ast_b)
+                    } else {
+                        mut one = cur
+                        mut cur = 0
+                    }
+                    mut r = dfvm_kbce_mark(one, v, s, c)
+                }
+            }
+            if k == 8 {
+                if dfvm_kbce_is(ast_field(snd, g_ast_a), s) == 1 {
+                    mut off = dfvm_kbce_off(ast_field(snd, g_ast_b), v)
+                    if off >= 0 {
+                        if off + 1 <= c { __byte_store(g_kv_safe, snd, 1) }
+                    }
+                }
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
+            }
+            if k == 20 {
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
+            }
+            if k == 5 {
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
+            }
+            if k == 6 { mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c) }
+            if k == 9 {
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
+            }
+            if k == 10 { mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c) }
+            if k == 11 {
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_c), v, s, c)
+            }
+            if k == 12 {
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
+            }
+        }
+    }
+    mut r = 0
+}
+
+// The value of the vector expression nd as type code vt, its loads
+// checked first: the checks branch while nothing of the expression is on
+// the stacks yet, and each is one branch (dfvm_kcheck).
+fn dfvm_vtop(nd: i64, vt: i64) (r: i64)
+{
+    let st: i64 = 0
+    mut st = dfvm_vpre_begin(nd)
+    mut r = dfvm_vexpr_to(nd, vt)
+    mut r = dfvm_vpre_end(st)
+}
+
+// Check the loads of the expression nd unless an expression around it
+// did (dfvm_vtop).  Returns 1 when it did, for dfvm_vpre_end.
+fn dfvm_vpre_begin(nd: i64) (r: i64)
+{
+    mut r = 0
+    if g_kv_pre == 0 {
+        mut g_kv_lvl = g_kv_lvl + 1
+        mut r = dfvm_vchecks(nd)
+        mut g_kv_pre = 1
+        mut r = 1
+    }
+}
+
+fn dfvm_vpre_end(started: i64) (r: i64)
+{
+    if started == 1 {
+        mut g_kv_pre = 0
+        mut g_kv_lvl = g_kv_lvl - 1
+        if g_kv_lvl == 0 { mut g_kvl_n = 0 }
+    }
+    mut r = 0
+}
+
+// The checks of the loads in the expression nd, in the order the
+// expression evaluates them.
+fn dfvm_vchecks(nd: i64) (r: i64)
+{
+    let snd: i64 = 0
+    let k: i64 = 0
+    let cur: i64 = 0
+    let one: i64 = 0
+    mut snd = nd
+    if snd > 0 {
+        mut k = ast_field(snd, g_ast_kind)
+        if k == 4 {
+            if my_str_eq(ast_field(snd, g_ast_val), "load") == 1 {
+                mut r = dfvm_vcheck_load(snd)
+            } else {
+                mut cur = ast_field(snd, g_ast_a)
+                while cur > 0 {
+                    if ast_field(cur, g_ast_kind) == 20 {
+                        mut one = ast_field(cur, g_ast_a)
+                        mut cur = ast_field(cur, g_ast_b)
+                    } else {
+                        mut one = cur
+                        mut cur = 0
+                    }
+                    mut r = dfvm_vchecks(one)
+                }
+            }
+        }
+        if k == 5 {
+            mut r = dfvm_vchecks(ast_field(snd, g_ast_a))
+            mut r = dfvm_vchecks(ast_field(snd, g_ast_b))
+        }
+        if k == 6 {
+            mut r = dfvm_vchecks(ast_field(snd, g_ast_a))
+        }
+    }
+    mut r = 0
+}
+
+// The check of the load nd, load(T, s, i), before its expression: the
+// slice and the index in variables (hidden locals for anything else),
+// and the check.  g_kvl keeps the names for dfvm_vload.  A load that is
+// wrong is left to dfvm_vload, which says why.
+fn dfvm_vcheck_load(nd: i64) (r: i64)
+{
+    let fa: i64 = 0
+    let a0: i64 = 0
+    let sn: i64 = 0
+    let idx: i64 = 0
+    let c: i64 = 0
+    let t: i64 = 0
+    let k: i64 = 0
+    let ok: i64 = 0
+    let pn: i64 = 0
+    let nn: i64 = 0
+    let iname: i64 = 0
+    mut fa = ast_field(nd, g_ast_a)
+    mut a0 = dfvm_arg_node(fa, 0)
+    mut sn = dfvm_arg_node(fa, 1)
+    mut idx = dfvm_arg_node(fa, 2)
+    mut ok = 0
+    if dfvm_arg_count(fa) == 3 {
+        if ast_field(a0, g_ast_kind) == 3 {
+            mut t = vec_code(ast_field(a0, g_ast_val))
+        }
+        mut c = dfvm_type(sn)
+        if t == 40 {
+            if c == 25 { mut ok = 1 }
+            if c == 27 { mut ok = 1 }
+        }
+    }
+    if g_kvl_n >= 340 {
+        mut ok = 0
+    }
+    if ok == 1 {
+        mut k = g_kvl_n
+        mut r = dfvm_sl_base(sn, 16 + k)
+        mut pn = g_sl_p
+        mut nn = g_sl_n
+        mut iname = 0
+        if ast_field(idx, g_ast_kind) == 3 {
+            if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
+                mut iname = ast_field(idx, g_ast_val)
+                if var_lookup(iname) < 0 {
+                    if glob_lookup(iname) < 0 { mut iname = 0 }
+                }
+            }
+        }
+        if iname == 0 {
+            mut iname = dfvm_sl_temp("__kv_i", k)
+            mut r = dfvm_expr_to(idx, 0)
+            mut r = dfvm_assign(iname)
+        }
+        if __byte_load(g_kv_safe, nd) == 0 {
+            mut r = dfvm_kcheck(iname, nn, 8, ast_line(nd))
+        }
+        __mem_store(g_kvl + k * 24, nd)
+        __mem_store(g_kvl + k * 24 + 8, pn)
+        __mem_store(g_kvl + k * 24 + 16, iname)
+        mut g_kvl_n = k + 1
+    }
+    mut r = 0
+}
+
+// The entry of g_kvl for the load nd, or -1.
+fn dfvm_kvl_find(nd: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0 - 1
+    mut i = 0
+    while i < g_kvl_n {
+        if __mem_load(g_kvl + i * 24) == nd {
+            mut r = i
+            mut i = g_kvl_n
+        }
+        mut i = i + 1
+    }
+}
+
+// The value of the expression nd as a vector of type code vt: a vector
+// of that type as it is, a number (a whole number or a float) in every
+// lane.
+fn dfvm_vexpr_to(nd: i64, vt: i64) (r: i64)
+{
+    let t: i64 = 0
+    mut t = dfvm_type(nd)
+    if code_is_vec(t) == 1 {
+        if t != vt {
+            mut r = error_at(ast_line(nd), "the vector types differ; expected", vec_code_name(vt))
+        }
+        mut r = dfvm_vexpr(nd)
+    } else {
+        if vt == 40 {
+            mut r = dfvm_expr_to(nd, 2)
+        } else {
+            mut r = dfvm_expr_to(nd, 0)
+        }
+        mut r = dfvm_vins(vt, "splat", 0)
+    }
+    mut r = 0
+}
+
+// The value of the vector expression nd on the vector stack.
+fn dfvm_vexpr(nd: i64) (r: i64)
+{
+    let snd: i64 = 0
+    let t: i64 = 0
+    let k: i64 = 0
+    let v: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let done: i64 = 0
+    let op: i64 = 0
+    mut snd = nd
+    mut t = dfvm_type(snd)
+    mut k = ast_field(snd, g_ast_kind)
+    mut v = ast_field(snd, g_ast_val)
+    mut a = ast_field(snd, g_ast_a)
+    mut b = ast_field(snd, g_ast_b)
+    mut done = 0
+    if k == 3 {
+        mut r = dfvm_push_name(v)
+        mut done = 1
+    }
+    if k == 5 {
+        mut op = 0
+        if v == 43 { mut op = "add" }
+        if v == 45 { mut op = "sub" }
+        if v == 42 { mut op = "mul" }
+        if v == 47 { mut op = "div" }
+        if op != 0 {
+            mut r = dfvm_vexpr_to(a, t)
+            mut r = dfvm_vexpr_to(b, t)
+            mut r = dfvm_vins(t, op, 0)
+            mut done = 1
+        }
+    }
+    if k == 6 {
+        if v == 45 {
+            mut r = dfvm_vsplat_zero(t)
+            mut r = dfvm_vexpr_to(a, t)
+            mut r = dfvm_vins(t, "sub", 0)
+            mut done = 1
+        }
+    }
+    if k == 4 {
+        mut done = dfvm_kvcall(snd, v, a, t)
+    }
+    if done == 0 {
+        mut r = error_at(ast_line(snd), "a vector has + - * / and the operations of a kernel fn only", 0)
+        mut r = dfvm_vsplat_zero(t)
+    }
+    mut r = 0
+}
+
+// 1 when the call nd has n arguments, else an error.
+fn dfvm_kargs(nd: i64, fa: i64, n: i64, name: i64) (r: i64)
+{
+    mut r = 1
+    if dfvm_arg_count(fa) != n {
+        if n == 1 { mut r = error_at(ast_line(nd), "this operation of a kernel fn takes one argument", name) }
+        if n == 2 { mut r = error_at(ast_line(nd), "this operation of a kernel fn takes two arguments", name) }
+        if n == 3 { mut r = error_at(ast_line(nd), "this operation of a kernel fn takes three arguments", name) }
+        mut r = 0
+    }
+}
+
+// The call nd, name(args), that gives a vector of type code t.  Returns
+// 1 when it wrote it.
+fn dfvm_kvcall(nd: i64, name: i64, fa: i64, t: i64) (r: i64)
+{
+    let a0: i64 = 0
+    let ok: i64 = 0
+    mut r = 0
+    mut a0 = dfvm_arg_node(fa, 0)
+    if my_str_eq(name, "load") == 1 {
+        if dfvm_kargs(nd, fa, 3, name) == 1 {
+            mut ok = 0
+            if ast_field(a0, g_ast_kind) == 3 {
+                if vec_code(ast_field(a0, g_ast_val)) > 0 { mut ok = 1 }
+            }
+            if ok == 0 {
+                mut r = error_at(ast_line(nd), "load takes a vector type first: load(f32x8, s, i)", 0)
+                mut r = dfvm_vsplat_zero(t)
+            } else {
+                mut r = dfvm_vload(nd, fa, t)
+            }
+        } else {
+            mut r = dfvm_vsplat_zero(t)
+        }
+        mut r = 1
+    }
+    if r == 0 {
+        if vec_code(name) > 0 {
+            if dfvm_kargs(nd, fa, 1, name) == 1 {
+                mut r = dfvm_vexpr_to(a0, t)
+            } else {
+                mut r = dfvm_vsplat_zero(t)
+            }
+            mut r = 1
+        }
+    }
+    if r == 0 {
+        if my_str_eq(name, "min") + my_str_eq(name, "max") > 0 {
+            if dfvm_kargs(nd, fa, 2, name) == 1 {
+                mut r = dfvm_vexpr_to(a0, t)
+                mut r = dfvm_vexpr_to(dfvm_arg_node(fa, 1), t)
+                mut r = dfvm_vins(t, name, 0)
+            } else {
+                mut r = dfvm_vsplat_zero(t)
+            }
+            mut r = 1
+        }
+    }
+    if r == 0 {
+        if my_str_eq(name, "sqrt") == 1 {
+            if dfvm_kargs(nd, fa, 1, name) == 1 {
+                mut r = dfvm_vexpr_to(a0, t)
+                mut r = dfvm_vins(t, "sqrt", 0)
+            } else {
+                mut r = dfvm_vsplat_zero(t)
+            }
+            mut r = 1
+        }
+    }
+}
+
+// A call in a kernel that gives no vector: sum, hmax and store; returns
+// 1 when it wrote it (and sets g_dfvm_left).  A call of a function is an
+// error, and so is a vector that nobody uses.  The builtins with __ go
+// on as in any function (the assembler takes the float arithmetic only).
+fn dfvm_kcall(name: i64, fa: i64, want: i64) (r: i64)
+{
+    let t: i64 = 0
+    let a0: i64 = 0
+    let at: i64 = 0
+    let line: i64 = 0
+    mut r = 0
+    mut line = ast_line(fa)
+    mut t = dfvm_ktype(name, fa)
+    mut a0 = dfvm_arg_node(fa, 0)
+    if code_is_vec(t) == 1 {
+        mut r = error_at(line, "the vector of this call is not used", name)
+        mut g_dfvm_left = 0
+        if want == 1 {
+            mut r = dfvm_ins_i64(0)
+            mut g_dfvm_left = 1
+        }
+        mut r = 1
+    }
+    if r == 0 {
+        if my_str_eq(name, "sum") + my_str_eq(name, "hmax") > 0 {
+            mut at = dfvm_type(a0)
+            if dfvm_arg_count(fa) != 1 {
+                mut at = 0
+            }
+            if code_is_vec(at) == 1 {
+                mut r = dfvm_vtop(a0, at)
+                mut r = dfvm_vins(at, name, 0)
+            } else {
+                mut r = error_at(line, "this operation of a kernel fn takes one vector", name)
+                mut r = dfvm_ins_i64(0)
+            }
+            mut g_dfvm_left = 1
+            mut r = 1
+        }
+    }
+    if r == 0 {
+        if my_str_eq(name, "store") == 1 {
+            if dfvm_arg_count(fa) == 3 {
+                mut r = dfvm_vstore(fa)
+            } else {
+                mut r = error_at(line, "store takes three arguments: store(s, i, v)", 0)
+            }
+            mut g_dfvm_left = 0
+            if want == 1 {
+                mut r = dfvm_ins_i64(0)
+                mut g_dfvm_left = 1
+            }
+            mut r = 1
+        }
+    }
+    if r == 0 {
+        if __byte_load(name, 0) != 95 {
+            mut r = error_at(line, "a kernel fn calls no function", name)
+            mut g_dfvm_left = 0
+            if want == 1 {
+                mut r = dfvm_ins_i64(0)
+                mut g_dfvm_left = 1
+            }
+            mut r = 1
+        }
+    }
+}
+
+// The index expression idx of a vector load or store at depth d: the name
+// of a variable of a whole number, else of a hidden local that holds it.
+// Then the checks 0 <= i < s.len and i + lanes <= s.len (the name of the
+// length is nn).
+fn dfvm_kindex(idx: i64, d: i64, nn: i64, lanes: i64, line: i64, safe: i64) (r: i64)
+{
+    let iname: i64 = 0
+    let en: i64 = 0
+    mut iname = 0
+    if ast_field(idx, g_ast_kind) == 3 {
+        if dfvm_name_type(ast_field(idx, g_ast_val)) == 0 {
+            mut iname = ast_field(idx, g_ast_val)
+            if var_lookup(iname) < 0 {
+                if glob_lookup(iname) < 0 { mut iname = 0 }
+            }
+        }
+    }
+    if iname == 0 {
+        mut iname = dfvm_sl_temp("__sl_i", d)
+        mut r = dfvm_expr_to(idx, 0)
+        mut r = dfvm_assign(iname)
+    }
+    if safe == 0 {
+        mut r = dfvm_kcheck(iname, nn, lanes, line)
+    }
+    mut r = iname
+}
+
+// load(T, s, i), the call nd with the arguments fa, for the vector type
+// code t: the address of s[i] and the load of its type.
+fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
+{
+    let sn: i64 = 0
+    let c: i64 = 0
+    let d: i64 = 0
+    let op: i64 = 0
+    let sz: i64 = 0
+    let line: i64 = 0
+    let iname: i64 = 0
+    mut line = ast_line(nd)
+    mut sn = dfvm_arg_node(fa, 1)
+    mut c = dfvm_type(sn)
+    mut op = 0
+    if t == 40 {
+        if c == 25 {
+            mut op = "load"
+            mut sz = 4
+        }
+        if c == 27 {
+            mut op = "load_bf16"
+            mut sz = 2
+        }
+    }
+    let k: i64 = 0
+    mut k = 0 - 1
+    if g_kv_pre == 1 {
+        mut k = dfvm_kvl_find(nd)
+    }
+    if op == 0 {
+        mut r = error_at(line, "load(f32x8, s, i) takes a [f32] or a [bf16]", 0)
+        mut r = dfvm_vsplat_zero(t)
+    } else {
+    if k >= 0 {
+        // checked before the expression (dfvm_vcheck_load)
+        mut r = dfvm_push_name(__mem_load(g_kvl + k * 24 + 8))
+        mut r = dfvm_push_name(__mem_load(g_kvl + k * 24 + 16))
+        mut r = dfvm_ins_i64(sz)
+        mut r = dfvm_ins(18)
+        mut r = dfvm_ins(16)
+        mut r = dfvm_vins(t, op, 0)
+    } else {
+        mut d = g_dfvm_sl_depth
+        mut g_dfvm_sl_depth = d + 1
+        mut r = dfvm_sl_base(sn, d)
+        let pn: i64 = 0
+        mut pn = g_sl_p
+        mut iname = dfvm_kindex(dfvm_arg_node(fa, 2), d, g_sl_n, 8, line, __byte_load(g_kv_safe, nd))
+        mut r = dfvm_push_name(pn)
+        mut r = dfvm_push_name(iname)
+        mut r = dfvm_ins_i64(sz)
+        mut r = dfvm_ins(18)
+        mut r = dfvm_ins(16)
+        mut r = dfvm_vins(t, op, 0)
+        mut g_dfvm_sl_depth = d
+    }
+    }
+    mut r = 0
+}
+
+// store(s, i, v) with the arguments fa: v into s[i] .. of a [f32].
+fn dfvm_vstore(fa: i64) (r: i64)
+{
+    let sn: i64 = 0
+    let c: i64 = 0
+    let d: i64 = 0
+    let t: i64 = 0
+    let sz: i64 = 0
+    let line: i64 = 0
+    let iname: i64 = 0
+    let pn: i64 = 0
+    mut line = ast_line(fa)
+    mut sn = dfvm_arg_node(fa, 0)
+    mut c = dfvm_type(sn)
+    mut t = 0
+    if c == 25 {
+        mut t = 40
+        mut sz = 4
+    }
+    if t == 0 {
+        mut r = error_at(line, "store(s, i, v) takes a [f32] and an f32x8", 0)
+    } else {
+        mut d = g_dfvm_sl_depth
+        mut g_dfvm_sl_depth = d + 1
+        mut r = dfvm_sl_base(sn, d)
+        mut pn = g_sl_p
+        mut iname = dfvm_kindex(dfvm_arg_node(fa, 1), d, g_sl_n, 8, line, __byte_load(g_kv_safe, fa))
+        let st: i64 = 0
+        mut st = dfvm_vpre_begin(dfvm_arg_node(fa, 2))
+        mut r = dfvm_push_name(pn)
+        mut r = dfvm_push_name(iname)
+        mut r = dfvm_ins_i64(sz)
+        mut r = dfvm_ins(18)
+        mut r = dfvm_ins(16)
+        mut r = dfvm_vexpr_to(dfvm_arg_node(fa, 2), t)
+        mut r = dfvm_vpre_end(st)
+        mut r = dfvm_vins(t, "store", 0)
+        mut g_dfvm_sl_depth = d
     }
     mut r = 0
 }
@@ -10960,10 +12194,24 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut lvc = 0
     mut g_var_count = 0
     mut r = dfvm_update_offset(name)
+    let saved_kern: i64 = 0
+    mut saved_kern = g_dfvm_kern
+    mut g_dfvm_kern = is_kern_node(snd)
+    mut g_kfail_n = 0
+    let saved_kfn: i64 = 0
+    mut saved_kfn = g_kfn
+    if g_dfvm_kern == 1 { mut g_kfn = snd }
+    if g_dfvm_kern == 1 {
+        if g_dfvm_text == 0 {
+            mut r = compile_error("a kernel fn is machine code only: write DFVM assembly (no --dfvm), then an object or an executable with the DFVM assembler", name)
+        }
+        mut r = dfvm_kern_begin(name)
+    } else {
     if ast_field(snd, g_ast_kind) == 24 {
         mut r = dfvm_coro_begin(name)
     } else {
         mut r = dfvm_func_begin(name)
+    }
     }
     mut p = params
     while p > 0 {
@@ -11074,6 +12322,11 @@ fn dfvm_func_body(nd: i64) (r: i64)
             mut r = dfvm_ins(84)
         }
     }
+    if g_dfvm_kern == 1 {
+        mut r = dfvm_kfail_blocks()
+    }
+    mut g_dfvm_kern = saved_kern
+    mut g_kfn = saved_kfn
     mut r = dfvm_func_end()
     mut r = 0
 }
@@ -11085,6 +12338,10 @@ fn dfvm_func_body(nd: i64) (r: i64)
 fn dfvm_param_decl(name: i64, c: i64, lvc: i64, kind: i64) (r: i64)
 {
     let hn: i64 = 0
+    if code_is_vec(c) == 1 {
+        mut r = compile_error("a vector is a local of a kernel fn, not a parameter or a result", name)
+        mut c = 0
+    }
     mut r = dfvm_var_add(name, lvc)
     mut r = var_type_add(name, c)
     mut r = dfvm_slot_decl(kind, name)
