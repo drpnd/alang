@@ -17,8 +17,8 @@ bash cpu_engine/fast/build.sh /tmp/gemma4_fast
 The last line of the output is the tokens that follow the prompt; the
 size of the model, the time to start and the speed go to the standard
 error. Options: `--chat` (below), `--tokens N`, `--prompt T,T,...` (token numbers),
-`--bf16`, `--alang-kernels`, `--workers W`, `--block-kib K`, `--max-pos P`,
-`--shared S`, `--trace` (see the top of `gemma4_fast.al`).
+`--bf16`, `--alang-kernels`, `--batch B`, `--workers W`, `--block-kib K`,
+`--max-pos P`, `--shared S`, `--trace` (see the top of `gemma4_fast.al`).
 
 ## Chat
 
@@ -132,6 +132,40 @@ ms per token and E2B 12.5 to 13 in 8 bits, with the speeds of the
 assembler's kernels measured in the same minutes; with `--bf16`, E2B 2%
 slower.
 
+## The prompt in blocks
+
+A prompt (and every message of a chat) goes through the layers in
+blocks of up to 32 tokens (`--batch B`; `--batch 1` is one token at a
+time). Each matrix then multiplies the vectors of all the tokens of the
+block in one job: `kmatmul_q8` and `kmatmul_bf16`, kernel functions
+written in alang in `examples/kernels.al`, take a few rows, and while
+those are in the cache, multiply them with every vector of the block,
+two vectors at a time so that each load of weights serves both. One
+core of the M5 Max does 84 G multiply-adds a second that way in 8 bits,
+against 54 for `__vec_matvec_q8`, which reads every row once per token.
+The norms and rotations of the heads and the attention are jobs too,
+with a row for each head of each token, so all the workers share them.
+
+Each token still gets the bits it gets alone: the same kernels sum the
+same numbers in the same order, and a token's attention reads the cache
+only up to its own position. `--trace` prints the same lines as with
+`--batch 1` and as before the blocks (on E2B and E4B, 8-bit and
+`--bf16`, a prompt of 184 tokens). The answer is generated one token at
+a time as before, at the same speed.
+
+A prompt of 184 tokens on the M5 Max (16 workers, the Mac busy):
+
+| | one token at a time (before) | blocks of 32 |
+|---|---|---|
+| E4B | 4.7 to 5.8 s | 1.35 to 1.8 s |
+| E2B | 2.5 to 2.7 s | 0.56 s |
+| E2B `--bf16` | 4.7 s | 2.4 s |
+
+For E2B in 8 bits, 0.44 s of the 0.56 are the matrices, 0.03 the
+attention and 0.005 the heads. A short prompt gains too: "The capital
+of France is" takes 25 to 35 ms with E2B in place of 0.5 to 1 s, most of
+which was reading the weights for the first time.
+
 The 8-bit weights change the numbers a little, so a long answer may
 take another turn after some tokens: "The capital of France is" gives
 the same first 30 tokens with E4B in 8 bits and in bf16, the same 64
@@ -172,7 +206,9 @@ place of 0.75 s on an M5 Max (0.1 s of it the checks of the indexes).
   in numpy) at every position, with 1 and 4 workers, with the 8-bit
   weights (`reference.py --q8` makes its matrices and vectors q8 as the
   kernels do) and with `--bf16`. The first engine gives the same tokens
-  as `--bf16` on these files.
+  as `--bf16` on these files. The `--trace` lines must not change with 1
+  worker or 4, with `--alang-kernels`, or with the prompt in blocks of
+  1, 4 or 32 tokens.
 - `test_chat.sh` (`test_chat.py`): `--encode` and `--decode` must
   agree with the `tokenizers` library on a few hundred texts (Japanese,
   emoji, runs of spaces, random byte tokens), and the chat on a mock

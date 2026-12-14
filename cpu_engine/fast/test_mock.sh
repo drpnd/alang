@@ -10,7 +10,9 @@
 # must be the same bytes: a row of a matrix is always summed in the same
 # order, whichever worker takes it.  So must the output with
 # --alang-kernels, whose kernels written in alang give the bits of the
-# assembler's.
+# assembler's, and with --batch 1 and --batch 4: the prompt one token at
+# a time and in blocks of 4 gives the bits of the whole prompt in one
+# block (the default, up to 32 tokens).
 #
 # Each file runs twice.  With --bf16 the reference computes with the
 # bf16 weights, and the largest logit must agree to about six digits at
@@ -80,6 +82,8 @@ compare() {
     "$WORK/gemma4_fast" "$model" --trace --workers 1 "$@" > "$f.1" 2> "$f.err"
     "$WORK/gemma4_fast" "$model" --trace --workers 4 "$@" > "$f.4" 2>> "$f.err"
     "$WORK/gemma4_fast" "$model" --trace --workers 4 --alang-kernels "$@" > "$f.k" 2>> "$f.err"
+    "$WORK/gemma4_fast" "$model" --trace --workers 4 --batch 1 "$@" > "$f.b1" 2>> "$f.err"
+    "$WORK/gemma4_fast" "$model" --trace --workers 4 --batch 4 "$@" > "$f.b4" 2>> "$f.err"
     if ! cmp -s "$f.1" "$f.4"; then
         echo "FAIL: $name - 1 and 4 workers differ"
         diff "$f.1" "$f.4" | head -5
@@ -92,6 +96,14 @@ compare() {
         FAIL=$((FAIL + 1))
         return
     fi
+    for b in b1 b4; do
+        if ! cmp -s "$f.1" "$f.$b"; then
+            echo "FAIL: $name - --batch ${b#b} gives other numbers"
+            diff "$f.1" "$f.$b" | head -5
+            FAIL=$((FAIL + 1))
+            return
+        fi
+    done
     # the tokens must be equal; the largest logits within 2 * 10^-6 and
     # 20 * 10^-6 (8-bit: at 2/3 of the positions, and at the others
     # within 2 * 10^-2)
@@ -129,7 +141,7 @@ PY
 }
 
 check mock_2_1 -- --shared 2 --tokens 12
-check mock_4_2 --seed 7 --heads 4 --kv-heads 2 -- --shared 2 --tokens 12 --prompt 5,6,7,8
+check mock_4_2 --seed 7 --heads 4 --kv-heads 2 -- --shared 2 --tokens 12 --prompt 5,6,7,8,9,10
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

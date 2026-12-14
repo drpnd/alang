@@ -1,8 +1,8 @@
 // Gemma 4 E2B and E4B on the CPU, in alang, with every core.
 //
 //   gemma4_fast MODEL [--tokens N] [--prompt T,T,...] [--workers W]
-//               [--bf16] [--alang-kernels] [--block-kib K] [--max-pos P]
-//               [--shared S] [--trace]
+//               [--bf16] [--alang-kernels] [--batch B] [--block-kib K]
+//               [--max-pos P] [--shared S] [--trace]
 //   gemma4_fast MODEL --chat [--system TEXT] [--reply N] [--tokenizer FILE]
 //               [--workers W] [--max-pos P] ...
 //   gemma4_fast --tokenizer FILE --encode TEXTS | --decode
@@ -21,6 +21,18 @@
 // share a matrix by how fast they are.  Everything else is one vector
 // kernel of the DFVM assembler per step (dfvm/ASSEMBLY.md, "Vector
 // kernels"); no loop of this file runs over the elements of a vector.
+//
+// The prompt goes through the layers in blocks of up to 32 tokens (see
+// "Blocks of tokens"): each matrix then multiplies the vectors of all the
+// tokens of the block at once, by kmatmul_q8 or kmatmul_bf16 of
+// examples/kernels.al (kernel functions written in alang), which read a
+// block of rows once for all the tokens while it is in the cache.  The
+// attention of the tokens of the block (a head of a token on each
+// worker) and the norms and rotations of their heads are tasks too.
+// Every token gets the bits that it gets alone, one forward pass per
+// token, so the tokens are the same; only the time to the first token
+// is shorter, several times on the real models.  The answer comes one
+// token at a time as before.
 // The vectors, the header of the file, the tokenizer and the texts are
 // slices, so every index is checked; only the weights in the mapped file
 // and the kernels' memory are addresses.
@@ -40,6 +52,8 @@
 //                 of examples/kernels.al (kmatvec_q8, kmatvec_bf16), which
 //                 are written in alang, in place of the assembler's
 //                 kernels: the same bits, so the same tokens
+//   --batch B     the prompt in blocks of up to B tokens (default 32;
+//                 1: one token at a time; the same bits either way)
 //   --workers W   use W threads (default: one per processor, less two
 //                 when there are 8 or more)
 //   --block-kib K a worker takes K KiB of weights at a time (default:
@@ -725,24 +739,40 @@ fn setup_model() (r: i64) {
     mut r = 0
 }
 
-// === Work for all cores: matrices times a vector ===
+// === Work for all cores: matrices times vectors ===
 //
 // A job is up to 4 tasks of rows; the workers take pieces of rows from
 // a counter until none is left.  g_job: +0 the counter, +8 the rows of
-// all tasks, +16 the number of tasks, +24 the bytes of weights, +32 the
-// rows done; task t at +64 + 96 t: +0 kind, +8 dst, +16 w, +24 x,
-// +32 rows, +40 columns, +48 the bytes of weights of a row, +56 its first
-// row in the job, +64 the q8 copy of x (0: the matrices are bf16), +72
-// the up matrix, +80 its results, +88 the output.
+// all tasks, +16 the number of tasks, +24 the bytes of weights times the
+// vectors, +32 the rows done; task t at +64 + 128 t: +0 kind, +8 dst,
+// +16 w, +24 x, +32 rows, +40 columns, +48 the bytes of weights of a
+// row, +56 its first row in the job, +64 the q8 copy of x (0: the
+// matrices are bf16), +72 the up matrix, +80 its results, +88 the
+// output, +96 the bytes from one vector of results (of dst, the up
+// results and the output) to the next, +104 the same for x, +112 the
+// number of vectors.
 //
 // Kind 0: dst = w x.  Kind 1, the first half of an MLP: dst = w x (the
 // gate), up results = up x, output = gelu(dst) * up results, piece by
 // piece on the worker that computed it.  Kind 2: dst = the q8 copy of
-// the bf16 matrix w (rows of x.len, see to_q8).
+// the bf16 matrix w (rows of x.len, see to_q8).  Kind 3: the attention
+// of a layer, a row for each head of each token (job_add_att).  Kind 4:
+// the norms and rotations of the heads of a layer, a row for each head
+// of each token (job_add_heads).  A row of kinds 3 and 4 counts the bytes
+// it reads as its bytes of weights, so that a job of a few short rows
+// runs on the thread that makes it (job_run).
+//
+// A task of kind 0 or 1 multiplies its matrix with every vector of x
+// (the tokens of a block of the prompt, "Blocks of tokens" below): one
+// vector by the matrix times a vector, several by kmatmul_q8 or
+// kmatmul_bf16 of examples/kernels.al, which read a row of weights from
+// memory once for all of them and give the bits of the matrix times
+// each vector.
 //
 // With 8-bit weights (g_q8) the matrices of kinds 0 and 1 are q8 and
 // job_add makes x q8 once for the tasks that share it (g_xq: room for the
-// q8 copies of 4 vectors).
+// q8 copies of 4 tasks' vectors, g_bmax vectors each, g_xq_size bytes
+// apart).
 //
 // The counter is the generation of the job times 2^24 plus the next row
 // to take (job_take).  Every job has a generation of its own, and while a
@@ -782,19 +812,24 @@ fn job_clear() (r: i64) {
     mut r = 0
 }
 
-fn job_add(kind: i64, dst: i64, w: i64, x: i64, rows: i64, cols: i64, upw: i64, upd: i64, out: i64) (r: i64) {
+// Task kind of the job for nt vectors at x, xs bytes apart, and their
+// results at dst, ds bytes apart (as the up results and the output).
+fn job_add(kind: i64, dst: i64, w: i64, x: i64, rows: i64, cols: i64, upw: i64, upd: i64, out: i64, nt: i64, ds: i64, xs: i64) (r: i64) {
     let n: i64 = __mem_load(g_job + 16)
-    let t: i64 = g_job + 64 + n * 96
+    let t: i64 = g_job + 64 + n * 128
     let row_bytes: i64 = cols * 2
     let xq: i64 = 0
+    if nt < 1 || nt > g_bmax {
+        mut r = fail("a job has too many vectors")
+    }
     if g_q8 == 1 && kind < 2 {
         mut row_bytes = q8_size(cols)
-        // the q8 copy of x: that of an earlier task with the same x, or
-        // a new one
+        // the q8 copies of x: those of an earlier task with the same x,
+        // or new ones
         let j: i64 = 0
         while j < n {
-            let tj: i64 = g_job + 64 + j * 96
-            if __mem_load(tj + 24) == x && __mem_load(tj + 40) == cols {
+            let tj: i64 = g_job + 64 + j * 128
+            if __mem_load(tj + 24) == x && __mem_load(tj + 40) == cols && __mem_load(tj + 104) == xs && __mem_load(tj + 112) == nt {
                 mut xq = __mem_load(tj + 64)
             }
             mut j = j + 1
@@ -803,8 +838,12 @@ fn job_add(kind: i64, dst: i64, w: i64, x: i64, rows: i64, cols: i64, upw: i64, 
             if q8_size(cols) > g_xq_size {
                 mut r = fail("a vector is too long for its q8 copy")
             }
-            mut xq = g_xq + n * g_xq_size
-            mut r = __vec_f32_to_q8(xq, x, cols)
+            mut xq = g_xq + n * g_bmax * g_xq_size
+            let b: i64 = 0
+            while b < nt {
+                mut r = __vec_f32_to_q8(xq + b * g_xq_size, x + b * xs, cols)
+                mut b = b + 1
+            }
         }
     }
     if kind == 1 {
@@ -822,27 +861,198 @@ fn job_add(kind: i64, dst: i64, w: i64, x: i64, rows: i64, cols: i64, upw: i64, 
     __mem_store(t + 72, upw)
     __mem_store(t + 80, upd)
     __mem_store(t + 88, out)
+    __mem_store(t + 96, ds)
+    __mem_store(t + 104, xs)
+    __mem_store(t + 112, nt)
     __mem_store(g_job + 8, __mem_load(g_job + 8) + rows)
     __mem_store(g_job + 16, n + 1)
-    __mem_store(g_job + 24, __mem_load(g_job + 24) + rows * row_bytes)
+    __mem_store(g_job + 24, __mem_load(g_job + 24) + rows * row_bytes * nt)
     if __mem_load(g_job + 8) >= 16777215 {
         mut r = fail("a job has too many rows")
     }
     mut r = 0
 }
 
-// dst = w x: the matrix at w (q8 or bf16, see g_q8) has dst.len rows of
-// x.len.
-fn mv(dst: [f32], w: i64, x: [f32]) (r: i64) {
-    mut r = job_add(0, dst.ptr, w, x.ptr, dst.len, x.len, 0, 0, 0)
+// The norms and rotations of the heads of layer li for the tokens of the
+// block as a task: row u is head u % hn of token u / hn (heads), hn the
+// query heads and, unless the layer takes them from another, the key
+// and value heads.  Its fields: +8 g_q, +16 g_k, +24 g_v, +32 the rows,
+// +40 the head size, +48 the bytes of a row, +56 its first row, +64 the
+// layer, +72 hn, +80 1 for a global layer, +88 the position of the
+// first token, +112 the tokens.
+fn job_add_heads(li: i64) (r: i64) {
+    let n: i64 = __mem_load(g_job + 16)
+    let t: i64 = g_job + 64 + n * 128
+    let hn: i64 = g_nh
+    if lw(li, 20) == 0 {
+        mut hn = g_nh + g_nkv
+    }
+    let rows: i64 = g_bn * hn
+    let hd: i64 = lw(li, 17)
+    let rb: i64 = hd * 32
+    if g_nh * hd > g_qn || g_nkv * hd > g_kvn || rows > g_head_units {
+        mut r = fail("the heads do not fit")
+    }
+    __mem_store(t, 4)
+    __mem_store(t + 8, g_q.ptr)
+    __mem_store(t + 16, g_k.ptr)
+    __mem_store(t + 24, g_v.ptr)
+    __mem_store(t + 32, rows)
+    __mem_store(t + 40, hd)
+    __mem_store(t + 48, rb)
+    __mem_store(t + 56, __mem_load(g_job + 8))
+    __mem_store(t + 64, li)
+    __mem_store(t + 72, hn)
+    __mem_store(t + 80, lw(li, 19))
+    __mem_store(t + 88, g_bpos)
+    __mem_store(t + 112, g_bn)
+    __mem_store(g_job + 8, __mem_load(g_job + 8) + rows)
+    __mem_store(g_job + 16, n + 1)
+    __mem_store(g_job + 24, __mem_load(g_job + 24) + rows * rb)
+    mut r = 0
 }
 
-// The first half of an MLP: gate = wg x, up = wu x, out = gelu(gate) *
-// up, piece by piece on the worker that computed it.
-fn mv_gelu(gate: [f32], wg: i64, up: [f32], wu: i64, out: [f32], x: [f32]) (r: i64) {
-    mut r = same_len(gate.len, up.len, "mv_gelu")
-    mut r = same_len(gate.len, out.len, "mv_gelu")
-    mut r = job_add(1, gate.ptr, wg, x.ptr, gate.len, x.len, wu, up.ptr, out.ptr)
+// Row u of the heads task t: a query head of a token gets its norm and
+// its rotation; a key head the same, and the value head of the same
+// number its norm, and both go into the caches at the token's position.
+// Each row has scratch of its own for the rotation (row u of g_head_tmp).
+fn heads(t: i64, u: i64) (r: i64) {
+    let hn: i64 = __mem_load(t + 72)
+    let b: i64 = u / hn
+    let i: i64 = u % hn
+    let li: i64 = __mem_load(t + 64)
+    let hd: i64 = __mem_load(t + 40)
+    let full: i64 = __mem_load(t + 80)
+    let tmp: [f32] = g_head_tmp[u * 4 * g_max_hd..(u + 1) * 4 * g_max_hd]
+    if i < g_nh {
+        let qh: [f32] = g_q[b * g_qn + i * hd..b * g_qn + (i + 1) * hd]
+        mut r = rmsnorm(qh, qh, lw(li, 14))
+        mut r = rope_head(qh, full, b, tmp)
+    } else {
+        let h: i64 = i - g_nh
+        let kvn: i64 = g_nkv * hd
+        let pos: i64 = __mem_load(t + 88) + b
+        let kh: [f32] = g_k[b * g_kvn + h * hd..b * g_kvn + (h + 1) * hd]
+        let vh: [f32] = g_v[b * g_kvn + h * hd..b * g_kvn + (h + 1) * hd]
+        mut r = rmsnorm(kh, kh, lw(li, 15))
+        mut r = rope_head(kh, full, b, tmp)
+        mut r = rmsnorm(vh, vh, 0)
+        let kc: [f32] = view([f32], lw(li, 22), g_max_pos * kvn)
+        let vc: [f32] = view([f32], lw(li, 23), g_max_pos * kvn)
+        let o: i64 = pos * kvn + h * hd
+        mut r = v_scale(kc[o..o + hd], kh, 1.0)
+        mut r = v_scale(vc[o..o + hd], vh, 1.0)
+    }
+    mut r = 0
+}
+
+// The attention of layer li for the tokens of the block as a task: row u
+// is head u % g_nh of token u / g_nh (attend).  Its fields: +8 g_att,
+// +16 the cache of keys, +24 g_q, +32 the rows, +40 the head size, +48
+// the bytes of a row (the keys and values the last token reads), +72 the
+// cache of values, +80 1 for a global layer, +88 the position of the
+// first token, +96 the bytes from the vector of one token to the next in
+// g_q and g_att, +112 the tokens.
+fn job_add_att(li: i64) (r: i64) {
+    let n: i64 = __mem_load(g_job + 16)
+    let t: i64 = g_job + 64 + n * 128
+    let rows: i64 = g_bn * g_nh
+    let hd: i64 = lw(li, 17)
+    let rb: i64 = (g_bpos + g_bn) * hd * 8
+    if lw(li, 19) == 0 && g_bpos + g_bn > g_window {
+        mut rb = g_window * hd * 8
+    }
+    if g_nh * hd > g_qn || rows > g_att_units {
+        mut r = fail("the attention does not fit")
+    }
+    __mem_store(t, 3)
+    __mem_store(t + 8, g_att.ptr)
+    __mem_store(t + 16, lw(li, 22))
+    __mem_store(t + 24, g_q.ptr)
+    __mem_store(t + 32, rows)
+    __mem_store(t + 40, hd)
+    __mem_store(t + 48, rb)
+    __mem_store(t + 56, __mem_load(g_job + 8))
+    __mem_store(t + 64, 0)
+    __mem_store(t + 72, lw(li, 23))
+    __mem_store(t + 80, lw(li, 19))
+    __mem_store(t + 88, g_bpos)
+    __mem_store(t + 96, g_qn * 4)
+    __mem_store(t + 104, 0)
+    __mem_store(t + 112, g_bn)
+    __mem_store(g_job + 8, __mem_load(g_job + 8) + rows)
+    __mem_store(g_job + 16, n + 1)
+    __mem_store(g_job + 24, __mem_load(g_job + 24) + rows * rb)
+    mut r = 0
+}
+
+// Row u of the attention task t: head h = u % g_nh of token b = u / g_nh
+// reads the cache up to the token's position, as one token alone does,
+// with scratch of its own (row u of g_att_sc and g_att_tmp).
+fn attend(t: i64, u: i64) (r: i64) {
+    let b: i64 = u / g_nh
+    let h: i64 = u % g_nh
+    let hd: i64 = __mem_load(t + 40)
+    let kvn: i64 = g_nkv * hd
+    let pos: i64 = __mem_load(t + 88) + b
+    let ds: i64 = __mem_load(t + 96)
+    let kc: [f32] = view([f32], __mem_load(t + 16), g_max_pos * kvn)
+    let vc: [f32] = view([f32], __mem_load(t + 72), g_max_pos * kvn)
+    let qh: [f32] = view([f32], __mem_load(t + 24) + b * ds + h * hd * 4, hd)
+    let oh: [f32] = view([f32], __mem_load(t + 8) + b * ds + h * hd * 4, hd)
+    let start: i64 = 0
+    if __mem_load(t + 80) == 0 {
+        if pos >= g_window {
+            mut start = pos - g_window + 1
+        }
+    }
+    let sc = g_att_sc[u * g_max_pos..u * g_max_pos + pos - start + 1]
+    let kvh: i64 = h / (g_nh / g_nkv)
+    let p: i64 = start
+    while p <= pos {
+        let ko: i64 = p * kvn + kvh * hd
+        mut sc[p - start] = v_dot(qh, kc[ko..ko + hd])
+        mut p = p + 1
+    }
+    mut r = softmax(sc, g_att_tmp[u * g_max_pos..u * g_max_pos + sc.len])
+    mut r = v_fill(oh, 0.0)
+    mut p = start
+    while p <= pos {
+        let vo: i64 = p * kvn + kvh * hd
+        mut r = v_axpy(oh, sc[p - start], vc[vo..vo + hd])
+        mut p = p + 1
+    }
+    mut r = 0
+}
+
+// The vectors of a block buffer s for the job: nt vectors of n floats,
+// one every stride floats from the first; stops the program when s is
+// too short.
+fn blk_check(s: [f32], nt: i64, stride: i64, n: i64) (r: i64) {
+    if n > stride || (nt - 1) * stride + n > s.len {
+        mut r = fail("a block buffer is too short")
+    }
+    mut r = 0
+}
+
+// dst = w x for the g_mnt vectors of x (cols floats, xs apart) into
+// those of dst (rows floats, ds apart): the matrix at w (q8 or bf16, see
+// g_q8) has rows of cols.
+fn mv(dst: [f32], ds: i64, rows: i64, w: i64, x: [f32], xs: i64, cols: i64) (r: i64) {
+    mut r = blk_check(dst, g_mnt, ds, rows)
+    mut r = blk_check(x, g_mnt, xs, cols)
+    mut r = job_add(0, dst.ptr, w, x.ptr, rows, cols, 0, 0, 0, g_mnt, ds * 4, xs * 4)
+}
+
+// The first half of an MLP for the g_mnt vectors of x: gate = wg x, up =
+// wu x, out = gelu(gate) * up, piece by piece on the worker that
+// computed it; gate, up and out have rows floats a vector, ds apart.
+fn mv_gelu(gate: [f32], wg: i64, up: [f32], wu: i64, out: [f32], ds: i64, rows: i64, x: [f32], xs: i64, cols: i64) (r: i64) {
+    mut r = blk_check(gate, g_mnt, ds, rows)
+    mut r = blk_check(up, g_mnt, ds, rows)
+    mut r = blk_check(out, g_mnt, ds, rows)
+    mut r = blk_check(x, g_mnt, xs, cols)
+    mut r = job_add(1, gate.ptr, wg, x.ptr, rows, cols, wu, up.ptr, out.ptr, g_mnt, ds * 4, xs * 4)
 }
 
 // The task of row v of the job.  It looks at 4 tasks at most: job_piece
@@ -851,7 +1061,7 @@ fn job_task(job: i64, v: i64) (r: i64) {
     mut r = job + 64
     let i: i64 = 1
     while i < 4 && v >= __mem_load(r + 56) + __mem_load(r + 32) {
-        mut r = r + 96
+        mut r = r + 128
         mut i = i + 1
     }
 }
@@ -923,15 +1133,35 @@ fn job_rows(job: i64, v: i64, n: i64) (r: i64) {
     let x: i64 = __mem_load(t + 24)
     let xq: i64 = __mem_load(t + 64)
     let qs: i64 = q8_size(cols)
+    if kind == 3 {
+        let u: i64 = r0
+        while u < r0 + n {
+            mut r = attend(t, u)
+            mut u = u + 1
+        }
+    }
+    if kind == 4 {
+        let u: i64 = r0
+        while u < r0 + n {
+            mut r = heads(t, u)
+            mut u = u + 1
+        }
+    }
     if kind == 2 {
         let i: i64 = r0
         while i < r0 + n {
             mut r = __vec_bf16_to_q8(__mem_load(t + 8) + i * qs, __mem_load(t + 16) + i * cols * 2, cols)
             mut i = i + 1
         }
-    } else {
+    }
+    if kind < 2 {
         let dst: i64 = __mem_load(t + 8) + r0 * 4
         let ud: i64 = __mem_load(t + 80) + r0 * 4
+        let nt: i64 = __mem_load(t + 112)
+        let ds: i64 = __mem_load(t + 96)
+        if nt > 1 {
+            mut r = job_rows_block(t, dst, ud, r0, n)
+        } else {
         if g_alang_k == 1 {
             mut r = job_rows_alang(t, dst, ud, r0, n)
         } else {
@@ -947,9 +1177,44 @@ fn job_rows(job: i64, v: i64, n: i64) (r: i64) {
             }
         }
         }
+        }
         if kind == 1 {
-            mut r = __vec_gelu_tanh_f32(dst, dst, n)
-            mut r = __vec_mul_f32(__mem_load(t + 88) + r0 * 4, dst, ud, n)
+            let b: i64 = 0
+            while b < nt {
+                let db: i64 = dst + b * ds
+                mut r = __vec_gelu_tanh_f32(db, db, n)
+                mut r = __vec_mul_f32(__mem_load(t + 88) + r0 * 4 + b * ds, db, ud + b * ds, n)
+                mut b = b + 1
+            }
+        }
+    }
+    mut r = 0
+}
+
+// The products of job_rows for several vectors: rows r0 .. r0 + n of the
+// matrix of task t (and of its second matrix, for gate and up) times
+// every vector of the task, by kmatmul_q8 or kmatmul_bf16 of
+// examples/kernels.al, on slices over the weights and the vectors.
+fn job_rows_block(t: i64, dst: i64, ud: i64, r0: i64, n: i64) (r: i64) {
+    let cols: i64 = __mem_load(t + 40)
+    let xq: i64 = __mem_load(t + 64)
+    let qs: i64 = q8_size(cols)
+    let nt: i64 = __mem_load(t + 112)
+    let os: i64 = __mem_load(t + 96) / 4
+    let o: [f32] = view([f32], dst, (nt - 1) * os + n)
+    let u: [f32] = view([f32], ud, (nt - 1) * os + n)
+    if xq != 0 {
+        let xs: [i8] = view([i8], xq, (nt - 1) * g_xq_size + qs)
+        mut r = kmatmul_q8(o, os, view([i8], __mem_load(t + 16) + r0 * qs, n * qs), xs, g_xq_size, nt, cols)
+        if __mem_load(t) == 1 {
+            mut r = kmatmul_q8(u, os, view([i8], __mem_load(t + 72) + r0 * qs, n * qs), xs, g_xq_size, nt, cols)
+        }
+    } else {
+        let xf: i64 = __mem_load(t + 104) / 4
+        let xv: [f32] = view([f32], __mem_load(t + 24), (nt - 1) * xf + cols)
+        mut r = kmatmul_bf16(o, os, view([bf16], __mem_load(t + 16) + r0 * cols * 2, n * cols), xv, xf, nt, cols)
+        if __mem_load(t) == 1 {
+            mut r = kmatmul_bf16(u, os, view([bf16], __mem_load(t + 72) + r0 * cols * 2, n * cols), xv, xf, nt, cols)
         }
     }
     mut r = 0
@@ -1090,7 +1355,7 @@ fn to_q8(w: i64, rows: i64, cols: i64) (r: i64) {
     }
     mut g_q8_bytes = g_q8_bytes + bytes
     mut r = job_clear()
-    mut r = job_add(2, q, w, 0, rows, cols, 0, 0, 0)
+    mut r = job_add(2, q, w, 0, rows, cols, 0, 0, 0, 1, 0, 0)
     mut r = job_run()
     mut r = q
 }
@@ -1223,31 +1488,60 @@ fn f32s(n: i64) (r: [f32]) {
 }
 
 // === The steps of a forward pass ===
+//
+// Blocks of tokens.  The prompt runs up to g_bmax tokens at a time
+// (--batch): every matrix multiplies the vectors of all the tokens of
+// the block in one job, so its weights come from memory once for the
+// block instead of once per token.  The norms and rotations of the heads
+// and the attention are jobs too, with a row for each head of each token
+// (all the keys and values of the block go into the cache before any
+// attention starts); the rest runs token by token.  Every step of a token
+// is the one it would have alone: the same kernels on the same numbers,
+// and a token's attention reads the cache only up to its own position.
+// So a block gives the bits of its tokens one at a time; a token that is
+// generated is a block of one.
+//
+// The buffers hold one vector per token of a block: token b's at b times
+// the stride of the buffer (g_h for g_x, g_xn and g_o; g_qn for g_q and
+// g_att; g_kvn for g_k and g_v; g_max_inter for g_gate, g_up and g_mid;
+// g_pd for g_pg; g_nl * g_pd for the per-layer inputs; g_max_hd for the
+// rotations; g_vocab for the logits, of which there are g_bmax vectors
+// with --trace and one otherwise).
 
-let g_x: [f32]          // the hidden state, g_h floats
-let g_xn: [f32]         // a normed copy
-let g_q: [f32]          // g_nh * g_max_hd
-let g_k: [f32]          // g_nkv * g_max_hd
+let g_bmax: i64 = 32    // the most tokens of a block (--batch)
+let g_bn: i64 = 0       // the tokens of this block
+let g_bpos: i64 = 0     // the position of its first token
+let g_mnt: i64 = 1      // the vectors of the next mv or mv_gelu
+let g_lrows: i64 = 1    // the vectors of logits room has been made for
+let g_qn: i64 = 0
+let g_kvn: i64 = 0
+
+let g_x: [f32]          // the hidden states
+let g_xn: [f32]         // normed copies
+let g_q: [f32]
+let g_k: [f32]
 let g_v: [f32]
 let g_att: [f32]        // the attention of every head
-let g_o: [f32]          // the output of a part of a layer, g_h floats
-let g_gate: [f32]       // g_max_inter
+let g_o: [f32]          // the output of a part of a layer
+let g_gate: [f32]
 let g_up: [f32]
 let g_mid: [f32]        // gelu(gate) * up
-let g_pg: [f32]         // the per-layer gate, g_pd
-let g_ple_tok: [f32]    // g_nl * g_pd
+let g_pg: [f32]         // the per-layer gates
+let g_ple_tok: [f32]
 let g_ple_ctx: [f32]
 let g_ple_in: [f32]     // the per-layer inputs of all layers
-let g_scores: [f32]     // g_max_pos
-let g_tmp: [f32]
-let g_t1: [f32]         // g_max_hd
-let g_t2: [f32]
-let g_t3: [f32]
-let g_t4: [f32]
-let g_logits: [f32]     // g_vocab
+let g_att_sc: [f32]     // g_max_pos for each head of each token
+let g_att_tmp: [f32]
+let g_att_units: i64 = 0
+let g_head_tmp: [f32]   // 4 * g_max_hd for each head of each token
+let g_head_units: i64 = 0
+let g_logits: [f32]
+let g_bout: [i64]       // the next token after each token of the block
+let g_btop: [i64]       // and its logit times 10^6 (where computed)
+let g_one: [i64]        // a block of one token
 
-// the rotations of this position: local layers (g_half_l pairs, the
-// second element of a pair g_fh_l further) and global layers
+// the rotations of the positions of the block: local layers (g_half_l
+// pairs, the second element of a pair g_fh_l further) and global layers
 let g_cos_l: [f32]
 let g_sin_l: [f32]
 let g_cos_g: [f32]
@@ -1259,40 +1553,46 @@ let g_fh_g: i64 = 0
 let g_ln_theta_l: f64 = 9.210340371976184   // ln 10000
 let g_ln_theta_g: f64 = 13.815510557964274  // ln 1000000
 
-fn alloc_buffers() (r: i64) {
-    let qn: i64 = g_nh * g_max_hd
-    mut g_x = f32s(g_h)
-    mut g_xn = f32s(g_h)
-    mut g_q = f32s(qn)
-    mut g_k = f32s(g_nkv * g_max_hd)
-    mut g_v = f32s(g_nkv * g_max_hd)
-    mut g_att = f32s(qn)
-    mut g_o = f32s(g_h)
-    mut g_gate = f32s(g_max_inter)
-    mut g_up = f32s(g_max_inter)
-    mut g_mid = f32s(g_max_inter)
-    mut g_pg = f32s(g_pd)
-    mut g_ple_tok = f32s(g_nl * g_pd)
-    mut g_ple_ctx = f32s(g_nl * g_pd)
-    mut g_ple_in = f32s(g_nl * g_pd)
-    mut g_scores = f32s(g_max_pos)
-    mut g_tmp = f32s(g_max_pos)
-    mut g_t1 = f32s(g_max_hd)
-    mut g_t2 = f32s(g_max_hd)
-    mut g_t3 = f32s(g_max_hd)
-    mut g_t4 = f32s(g_max_hd)
-    mut g_cos_l = f32s(g_max_hd)
-    mut g_sin_l = f32s(g_max_hd)
-    mut g_cos_g = f32s(g_max_hd)
-    mut g_sin_g = f32s(g_max_hd)
-    mut g_logits = f32s(g_vocab)
+// lrows: the vectors of logits a block computes at most.
+fn alloc_buffers(lrows: i64) (r: i64) {
+    let nb: i64 = g_bmax
+    mut g_qn = g_nh * g_max_hd
+    mut g_kvn = g_nkv * g_max_hd
+    mut g_x = f32s(nb * g_h)
+    mut g_xn = f32s(nb * g_h)
+    mut g_q = f32s(nb * g_qn)
+    mut g_k = f32s(nb * g_kvn)
+    mut g_v = f32s(nb * g_kvn)
+    mut g_att = f32s(nb * g_qn)
+    mut g_o = f32s(nb * g_h)
+    mut g_gate = f32s(nb * g_max_inter)
+    mut g_up = f32s(nb * g_max_inter)
+    mut g_mid = f32s(nb * g_max_inter)
+    mut g_pg = f32s(nb * g_pd)
+    mut g_ple_tok = f32s(nb * g_nl * g_pd)
+    mut g_ple_ctx = f32s(nb * g_nl * g_pd)
+    mut g_ple_in = f32s(nb * g_nl * g_pd)
+    mut g_att_units = nb * g_nh
+    mut g_att_sc = f32s(g_att_units * g_max_pos)
+    mut g_att_tmp = f32s(g_att_units * g_max_pos)
+    mut g_head_units = nb * (g_nh + g_nkv)
+    mut g_head_tmp = f32s(g_head_units * 4 * g_max_hd)
+    mut g_cos_l = f32s(nb * g_max_hd)
+    mut g_sin_l = f32s(nb * g_max_hd)
+    mut g_cos_g = f32s(nb * g_max_hd)
+    mut g_sin_g = f32s(nb * g_max_hd)
+    mut g_lrows = lrows
+    mut g_logits = f32s(lrows * g_vocab)
+    mut g_bout = make([i64], nb)
+    mut g_btop = make([i64], nb)
+    mut g_one = make([i64], 1)
     mut g_job = __malloc(1024)
-    // room for the q8 copies of 4 vectors: the longest vector a matrix
-    // multiplies is the hidden state, the heads, an MLP's middle or a
-    // per-layer input
+    // room for the q8 copies of the vectors of 4 tasks: the longest
+    // vector a matrix multiplies is the hidden state, the heads, an MLP's
+    // middle or a per-layer input
     let longest: i64 = g_h
-    if qn > longest {
-        mut longest = qn
+    if g_qn > longest {
+        mut longest = g_qn
     }
     if g_max_inter > longest {
         mut longest = g_max_inter
@@ -1301,9 +1601,14 @@ fn alloc_buffers() (r: i64) {
         mut longest = g_pd
     }
     mut g_xq_size = (q8_size(longest) + 63) / 64 * 64
-    mut g_xq = __malloc(4 * g_xq_size + 64)
+    mut g_xq = __malloc(4 * nb * g_xq_size + 64)
     mut g_embed_out = g_embed
     mut r = 0
+}
+
+// Token b's vector of the block buffer s: n floats from b * stride.
+fn tv(s: [f32], b: i64, stride: i64, n: i64) (r: [f32]) {
+    mut r = s[b * stride .. b * stride + n]
 }
 
 // dst = x / sqrt(mean of x * x + eps) * w, w the address of x.len f32
@@ -1314,6 +1619,26 @@ fn rmsnorm(dst: [f32], x: [f32], w: i64) (r: i64) {
     mut r = v_scale(dst, x, s)
     if w != 0 {
         mut r = v_mul(dst, dst, view([f32], w, x.len))
+    }
+}
+
+// rmsnorm of the hidden state of every token of the block into g_xn.
+fn norm_block(w: i64) (r: i64) {
+    let b: i64 = 0
+    while b < g_bn {
+        mut r = rmsnorm(tv(g_xn, b, g_h, g_h), tv(g_x, b, g_h, g_h), w)
+        mut b = b + 1
+    }
+}
+
+// For every token of the block: o = rmsnorm(o, w), x = x + o.
+fn add_block(w: i64) (r: i64) {
+    let b: i64 = 0
+    while b < g_bn {
+        let o: [f32] = tv(g_o, b, g_h, g_h)
+        mut r = rmsnorm(o, o, w)
+        mut r = v_add(tv(g_x, b, g_h, g_h), tv(g_x, b, g_h, g_h), o)
+        mut b = b + 1
     }
 }
 
@@ -1334,22 +1659,29 @@ fn rope_table(cs: [f32], sn: [f32], half: i64, fh: i64, ln_theta: f64, pos: i64)
     mut r = 0
 }
 
-fn rope_tables(pos: i64) (r: i64) {
-    mut r = rope_table(g_cos_l, g_sin_l, g_half_l, g_fh_l, g_ln_theta_l, pos)
-    mut r = rope_table(g_cos_g, g_sin_g, g_half_g, g_fh_g, g_ln_theta_g, pos)
+// The rotations of the positions of the tokens of the block.
+fn rope_tables() (r: i64) {
+    let b: i64 = 0
+    while b < g_bn {
+        let m: i64 = g_max_hd
+        mut r = rope_table(tv(g_cos_l, b, m, m), tv(g_sin_l, b, m, m), g_half_l, g_fh_l, g_ln_theta_l, g_bpos + b)
+        mut r = rope_table(tv(g_cos_g, b, m, m), tv(g_sin_g, b, m, m), g_half_g, g_fh_g, g_ln_theta_g, g_bpos + b)
+        mut b = b + 1
+    }
 }
 
 // Rotate one head x: (x1, x2) = (x1 c - x2 s, x1 s + x2 c), x1 the first
-// half elements, x2 those fh further.
-fn rope(x: [f32], half: i64, fh: i64, cs: [f32], sn: [f32]) (r: i64) {
+// half elements, x2 those fh further; tmp is scratch of 4 * g_max_hd.
+fn rope(x: [f32], half: i64, fh: i64, cs: [f32], sn: [f32], tmp: [f32]) (r: i64) {
     let x1 = x[..half]
     let x2 = x[fh..fh + half]
     let c = cs[..half]
     let s = sn[..half]
-    let t1 = g_t1[..half]
-    let t2 = g_t2[..half]
-    let t3 = g_t3[..half]
-    let t4 = g_t4[..half]
+    let m: i64 = g_max_hd
+    let t1 = tmp[..half]
+    let t2 = tmp[m..m + half]
+    let t3 = tmp[2 * m..2 * m + half]
+    let t4 = tmp[3 * m..3 * m + half]
     mut r = v_mul(t1, x1, c)
     mut r = v_mul(t2, x2, s)
     mut r = v_mul(t3, x1, s)
@@ -1358,112 +1690,64 @@ fn rope(x: [f32], half: i64, fh: i64, cs: [f32], sn: [f32]) (r: i64) {
     mut r = v_add(x2, t3, t4)
 }
 
-fn rope_head(x: [f32], full: i64) (r: i64) {
+// Rotate head x of token b of the block (tmp: scratch for rope).
+fn rope_head(x: [f32], full: i64, b: i64, tmp: [f32]) (r: i64) {
+    let m: i64 = g_max_hd
     if full == 1 {
-        mut r = rope(x, g_half_g, g_fh_g, g_cos_g, g_sin_g)
+        mut r = rope(x, g_half_g, g_fh_g, tv(g_cos_g, b, m, m), tv(g_sin_g, b, m, m), tmp)
     } else {
-        mut r = rope(x, g_half_l, g_fh_l, g_cos_l, g_sin_l)
+        mut r = rope(x, g_half_l, g_fh_l, tv(g_cos_l, b, m, m), tv(g_sin_l, b, m, m), tmp)
     }
 }
 
-// s = softmax(s)
-fn softmax(s: [f32]) (r: i64) {
-    let t = g_tmp[..s.len]
+// s = softmax(s), with t (of s.len floats) as scratch
+fn softmax(s: [f32], t: [f32]) (r: i64) {
     mut r = v_fill(t, v_max(s))
     mut r = v_sub(s, s, t)
     mut r = v_exp(s, s)
     mut r = v_scale(s, s, 1.0 / v_sum(s))
 }
 
-// The attention of layer li at position pos.
-fn attention(li: i64, pos: i64) (r: i64) {
+// The attention of layer li for the tokens of the block.
+fn attention(li: i64) (r: i64) {
     let hd: i64 = lw(li, 17)
-    let full: i64 = lw(li, 19)
     let kvn: i64 = g_nkv * hd
-    let q = g_q[..g_nh * hd]
-    let k = g_k[..kvn]
-    let v = g_v[..kvn]
-    let att = g_att[..g_nh * hd]
-    let h: i64 = 0
-    mut r = rmsnorm(g_xn, g_x, lw(li, 9))
+    let qn: i64 = g_nh * hd
+    mut r = norm_block(lw(li, 9))
     mut r = job_clear()
-    mut r = mv(q, lw(li, 0), g_xn)
+    mut r = mv(g_q, g_qn, qn, lw(li, 0), g_xn, g_h, g_h)
     if lw(li, 20) == 0 {
-        mut r = mv(k, lw(li, 1), g_xn)
-        mut r = mv(v, lw(li, 2), g_xn)
+        mut r = mv(g_k, g_kvn, kvn, lw(li, 1), g_xn, g_h, g_h)
+        mut r = mv(g_v, g_kvn, kvn, lw(li, 2), g_xn, g_h, g_h)
     }
     mut r = job_run()
-    mut h = 0
-    while h < g_nh {
-        let qh = q[h * hd..(h + 1) * hd]
-        mut r = rmsnorm(qh, qh, lw(li, 14))
-        mut r = rope_head(qh, full)
-        mut h = h + 1
-    }
-    // the caches of keys and values: g_max_pos positions of kvn
-    let kc: [f32] = view([f32], lw(li, 22), g_max_pos * kvn)
-    let vc: [f32] = view([f32], lw(li, 23), g_max_pos * kvn)
-    if lw(li, 20) == 0 {
-        mut h = 0
-        while h < g_nkv {
-            let kh = k[h * hd..(h + 1) * hd]
-            let vh = v[h * hd..(h + 1) * hd]
-            mut r = rmsnorm(kh, kh, lw(li, 15))
-            mut r = rope_head(kh, full)
-            mut r = rmsnorm(vh, vh, 0)
-            mut h = h + 1
-        }
-        mut r = v_scale(kc[pos * kvn..(pos + 1) * kvn], k, 1.0)
-        mut r = v_scale(vc[pos * kvn..(pos + 1) * kvn], v, 1.0)
-    }
-    let start: i64 = 0
-    if full == 0 {
-        if pos >= g_window {
-            mut start = pos - g_window + 1
-        }
-    }
-    let sc = g_scores[..pos - start + 1]
-    let rep: i64 = g_nh / g_nkv
-    mut h = 0
-    while h < g_nh {
-        let kvh: i64 = h / rep
-        let qh = q[h * hd..(h + 1) * hd]
-        let p: i64 = start
-        while p <= pos {
-            let ko: i64 = p * kvn + kvh * hd
-            mut sc[p - start] = v_dot(qh, kc[ko..ko + hd])
-            mut p = p + 1
-        }
-        mut r = softmax(sc)
-        let oh = att[h * hd..(h + 1) * hd]
-        mut r = v_fill(oh, 0.0)
-        mut p = start
-        while p <= pos {
-            let vo: i64 = p * kvn + kvh * hd
-            mut r = v_axpy(oh, sc[p - start], vc[vo..vo + hd])
-            mut p = p + 1
-        }
-        mut h = h + 1
-    }
+    // the norms and rotations of the heads; the keys and values into the
+    // caches
     mut r = job_clear()
-    mut r = mv(g_o, lw(li, 3), att)
+    mut r = job_add_heads(li)
     mut r = job_run()
-    mut r = rmsnorm(g_o, g_o, lw(li, 10))
-    mut r = v_add(g_x, g_x, g_o)
+    // every token reads the cache up to its own position: a head of a
+    // token on each worker
+    mut r = job_clear()
+    mut r = job_add_att(li)
+    mut r = job_run()
+    mut r = job_clear()
+    mut r = mv(g_o, g_h, g_h, lw(li, 3), g_att, g_qn, qn)
+    mut r = job_run()
+    mut r = add_block(lw(li, 10))
 }
 
 fn mlp(li: i64) (r: i64) {
     let inter: i64 = lw(li, 18)
-    let mid = g_mid[..inter]
-    mut r = rmsnorm(g_xn, g_x, lw(li, 11))
+    let m: i64 = g_max_inter
+    mut r = norm_block(lw(li, 11))
     mut r = job_clear()
-    mut r = mv_gelu(g_gate[..inter], lw(li, 4), g_up[..inter], lw(li, 5), mid, g_xn)
+    mut r = mv_gelu(g_gate, lw(li, 4), g_up, lw(li, 5), g_mid, m, inter, g_xn, g_h, g_h)
     mut r = job_run()
     mut r = job_clear()
-    mut r = mv(g_o, lw(li, 6), mid)
+    mut r = mv(g_o, g_h, g_h, lw(li, 6), g_mid, m, inter)
     mut r = job_run()
-    mut r = rmsnorm(g_o, g_o, lw(li, 12))
-    mut r = v_add(g_x, g_x, g_o)
+    mut r = add_block(lw(li, 12))
 }
 
 // The layer scalar of layer li (an f32 in word 16 of the layer).
@@ -1472,63 +1756,106 @@ fn layer_scalar(li: i64) (r: f64) {
 }
 
 fn per_layer(li: i64) (r: i64) {
+    let n: i64 = g_nl * g_pd
+    let b: i64 = 0
     mut r = job_clear()
-    mut r = mv(g_pg, lw(li, 7), g_x)
+    mut r = mv(g_pg, g_pd, g_pd, lw(li, 7), g_x, g_h, g_h)
     mut r = job_run()
-    mut r = v_gelu(g_pg, g_pg)
-    mut r = v_mul(g_pg, g_pg, g_ple_in[li * g_pd..(li + 1) * g_pd])
+    while b < g_bn {
+        let pg: [f32] = tv(g_pg, b, g_pd, g_pd)
+        mut r = v_gelu(pg, pg)
+        mut r = v_mul(pg, pg, g_ple_in[b * n + li * g_pd..b * n + (li + 1) * g_pd])
+        mut b = b + 1
+    }
     mut r = job_clear()
-    mut r = mv(g_o, lw(li, 8), g_pg)
+    mut r = mv(g_o, g_h, g_h, lw(li, 8), g_pg, g_pd, g_pd)
     mut r = job_run()
-    mut r = rmsnorm(g_o, g_o, lw(li, 13))
-    mut r = v_add(g_x, g_x, g_o)
-    mut r = v_scale(g_x, g_x, layer_scalar(li))
+    mut r = add_block(lw(li, 13))
+    mut b = 0
+    while b < g_bn {
+        let x: [f32] = tv(g_x, b, g_h, g_h)
+        mut r = v_scale(x, x, layer_scalar(li))
+        mut b = b + 1
+    }
 }
 
-// The per-layer inputs of all layers for token tok (g_x holds its
-// embedding).
-fn per_layer_inputs(tok: i64) (r: i64) {
+// The per-layer inputs of all layers for the tokens toks of the block
+// (g_x holds their embeddings).
+fn per_layer_inputs(toks: [i64]) (r: i64) {
     let n: i64 = g_nl * g_pd
-    mut r = v_from_bf16(g_ple_tok, view([bf16], g_ple_embed + tok * n * 2, n))
-    mut r = v_scale(g_ple_tok, g_ple_tok, g_ple_embed_scale)
-    mut r = job_clear()
-    mut r = mv(g_ple_ctx, g_ple_proj, g_x)
-    mut r = job_run()
-    mut r = v_scale(g_ple_ctx, g_ple_ctx, g_ple_proj_scale)
-    let l: i64 = 0
-    while l < g_nl {
-        let c = g_ple_ctx[l * g_pd..(l + 1) * g_pd]
-        mut r = rmsnorm(c, c, g_ple_norm)
-        mut l = l + 1
+    let b: i64 = 0
+    while b < g_bn {
+        let pt: [f32] = tv(g_ple_tok, b, n, n)
+        mut r = v_from_bf16(pt, view([bf16], g_ple_embed + toks[b] * n * 2, n))
+        mut r = v_scale(pt, pt, g_ple_embed_scale)
+        mut b = b + 1
     }
-    mut r = v_add(g_ple_in, g_ple_ctx, g_ple_tok)
-    mut r = v_scale(g_ple_in, g_ple_in, g_ple_in_scale)
+    mut r = job_clear()
+    mut r = mv(g_ple_ctx, n, n, g_ple_proj, g_x, g_h, g_h)
+    mut r = job_run()
+    mut b = 0
+    while b < g_bn {
+        let ctx: [f32] = tv(g_ple_ctx, b, n, n)
+        mut r = v_scale(ctx, ctx, g_ple_proj_scale)
+        let l: i64 = 0
+        while l < g_nl {
+            let c = ctx[l * g_pd..(l + 1) * g_pd]
+            mut r = rmsnorm(c, c, g_ple_norm)
+            mut l = l + 1
+        }
+        let pin: [f32] = tv(g_ple_in, b, n, n)
+        mut r = v_add(pin, ctx, tv(g_ple_tok, b, n, n))
+        mut r = v_scale(pin, pin, g_ple_in_scale)
+        mut b = b + 1
+    }
 }
 
 let g_top: f64 = 0.0
 
-// One forward pass: token tok at position pos.  Returns the next token.
-fn forward(tok: i64, pos: i64) (r: i64) {
-    mut r = v_from_bf16(g_x, view([bf16], g_embed + tok * g_h * 2, g_h))
-    mut r = v_scale(g_x, g_x, g_embed_scale)
-    mut r = per_layer_inputs(tok)
-    mut r = rope_tables(pos)
+// The forward pass of the tokens toks at the positions pos .. pos +
+// toks.len - 1: g_bout[b] is the token after token b and g_btop[b] its
+// logit times 10^6, for b from lf (the logits of the tokens before lf are
+// not computed).  Returns the token after the last one.
+fn forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
+    mut g_bn = toks.len
+    mut g_bpos = pos
+    if g_bn < 1 || g_bn > g_bmax || lf < 0 || lf >= g_bn || g_bn - lf > g_lrows {
+        mut r = fail("a block of tokens does not fit")
+    }
+    mut g_mnt = g_bn
+    let b: i64 = 0
+    while b < g_bn {
+        let x: [f32] = tv(g_x, b, g_h, g_h)
+        mut r = v_from_bf16(x, view([bf16], g_embed + toks[b] * g_h * 2, g_h))
+        mut r = v_scale(x, x, g_embed_scale)
+        mut b = b + 1
+    }
+    mut r = per_layer_inputs(toks)
+    mut r = rope_tables()
     let li: i64 = 0
     while li < g_nl {
-        mut r = attention(li, pos)
+        mut r = attention(li)
         mut r = mlp(li)
         mut r = per_layer(li)
         mut li = li + 1
     }
-    mut r = rmsnorm(g_xn, g_x, g_final_norm)
+    mut r = norm_block(g_final_norm)
+    mut g_mnt = g_bn - lf
     mut r = job_clear()
-    mut r = mv(g_logits, g_embed_out, g_xn)
+    mut r = mv(g_logits, g_vocab, g_vocab, g_embed_out, g_xn[lf * g_h..], g_h, g_h)
     mut r = job_run()
-    mut r = v_scale(g_logits, g_logits, 1.0 / g_softcap)
-    mut r = v_tanh(g_logits, g_logits)
-    mut r = v_scale(g_logits, g_logits, g_softcap)
-    mut g_top = v_max(g_logits)
-    mut r = v_argmax(g_logits)
+    mut b = lf
+    while b < g_bn {
+        let lg: [f32] = tv(g_logits, b - lf, g_vocab, g_vocab)
+        mut r = v_scale(lg, lg, 1.0 / g_softcap)
+        mut r = v_tanh(lg, lg)
+        mut r = v_scale(lg, lg, g_softcap)
+        mut g_top = v_max(lg)
+        mut g_btop[b] = __f2i(g_top * 1000000.0)
+        mut g_bout[b] = v_argmax(lg)
+        mut b = b + 1
+    }
+    mut r = g_bout[g_bn - 1]
 }
 
 // === Tokenizer ===
@@ -2667,17 +2994,32 @@ fn step(tok: i64) (r: i64) {
         mut r = put_num(2, tok)
         mut r = put_char(2, 10)
     }
-    mut g_next = forward(tok, g_pos)
+    mut g_one[0] = tok
+    mut g_next = forward(g_one, g_pos, 0)
     mut g_pos = g_pos + 1
     mut r = g_next
 }
 
-// Run the turn's tokens; 1 when they fit.
+// Run the turn's tokens, g_bmax at a time; 1 when they fit.
 fn run_turn() (r: i64) {
     mut r = 0
     if g_pos + g_tt_n < g_max_pos {
-        for tok in g_tt[..g_tt_n] {
-            mut r = step(tok)
+        let i: i64 = 0
+        while i < g_tt_n {
+            let n: i64 = g_tt_n - i
+            if n > g_bmax {
+                mut n = g_bmax
+            }
+            if g_trace == 1 {
+                for tok in g_tt[i..i + n] {
+                    mut r = put_str(2, "in ")
+                    mut r = put_num(2, tok)
+                    mut r = put_char(2, 10)
+                }
+            }
+            mut g_next = forward(g_tt[i..i + n], g_pos, n - 1)
+            mut g_pos = g_pos + n
+            mut i = i + n
         }
         mut r = 1
     }
@@ -2956,6 +3298,13 @@ fn main(argc: i64, argv: i64) (r: i64) {
         if arg_is(a, "--alang-kernels") == 1 {
             mut g_alang_k = 1
         } else {
+        if arg_is(a, "--batch") == 1 {
+            mut g_bmax = arg_num(v)
+            mut i = i + 1
+            if g_bmax < 1 {
+                mut r = fail("--batch takes a number from 1")
+            }
+        } else {
             if arg_is(a, "--workers") == 1 {
                 mut workers = arg_num(v)
                 mut i = i + 1
@@ -3031,6 +3380,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
                 }
                 }
             }
+        }
         }
         }
         }
@@ -3113,7 +3463,11 @@ fn main(argc: i64, argv: i64) (r: i64) {
     mut g_fh_l = g_hd_local / 2
     mut g_fh_g = g_max_hd / 2
     mut g_half_g = (g_max_hd / 4) / 2
-    mut r = alloc_buffers()
+    let lrows: i64 = 1
+    if trace == 1 && chat_mode == 0 {
+        mut lrows = g_bmax
+    }
+    mut r = alloc_buffers(lrows)
     mut r = team_start()
     let tq: i64 = __clock_ns()
     if g_q8 == 1 {
@@ -3196,34 +3550,53 @@ fn main(argc: i64, argv: i64) (r: i64) {
     // the prompt, then the tokens that follow it
     let out: [i64] = make([i64], ntok + 1)
     let pos: i64 = 0
-    let tok: i64 = 0
     let next: i64 = 0
     let t_first: i64 = 0
     while pos < np + ntok - 1 {
+        // the prompt in blocks of up to g_bmax tokens, then one token at
+        // a time
+        let n: i64 = 1
         if pos < np {
-            mut tok = prompt[pos]
+            mut n = np - pos
+            if n > g_bmax {
+                mut n = g_bmax
+            }
+            // with --trace the logits of every token, else of the last
+            let lf: i64 = n - 1
+            if trace == 1 {
+                mut lf = 0
+            }
+            mut next = forward(prompt[pos..pos + n], pos, lf)
         } else {
-            mut tok = next
+            mut g_one[0] = next
+            mut next = forward(g_one, pos, 0)
         }
-        mut next = forward(tok, pos)
         if trace == 1 {
-            mut r = put_str(1, "pos ")
-            mut r = put_num(1, pos)
-            mut r = put_str(1, " in ")
-            mut r = put_num(1, tok)
-            mut r = put_str(1, " out ")
-            mut r = put_num(1, next)
-            mut r = put_str(1, " top ")
-            mut r = put_num(1, __f2i(g_top * 1000000.0))
-            mut r = put_char(1, 10)
+            let b: i64 = 0
+            while b < n {
+                mut r = put_str(1, "pos ")
+                mut r = put_num(1, pos + b)
+                mut r = put_str(1, " in ")
+                if pos + b < np {
+                    mut r = put_num(1, prompt[pos + b])
+                } else {
+                    mut r = put_num(1, g_one[0])
+                }
+                mut r = put_str(1, " out ")
+                mut r = put_num(1, g_bout[b])
+                mut r = put_str(1, " top ")
+                mut r = put_num(1, g_btop[b])
+                mut r = put_char(1, 10)
+                mut b = b + 1
+            }
         }
-        if pos >= np - 1 {
-            mut out[pos - np + 1] = next
+        mut pos = pos + n
+        if pos >= np {
+            mut out[pos - np] = next
         }
-        if pos == np - 1 {
+        if pos == np {
             mut t_first = __clock_ns()
         }
-        mut pos = pos + 1
     }
     let t2: i64 = __clock_ns()
 
