@@ -792,8 +792,12 @@ Not built yet: comparing slices. Where one word is expected
 (`println(xs)`, arithmetic, a builtin) a slice is an error: use `xs.ptr`
 or `xs.len`.
 
-The interpreter of the compiler (`--run-dfvm`) does not run programs with
-slices: loads and stores of memory are machine code only.
+The interpreter of the compiler (`--run-dfvm`) runs programs with
+slices: `make` takes memory from a block of 64 MiB of its own, and a
+failed check of an index stops it with the same line and status 101 as
+machine code. A slice it runs must come from `make` or from another
+slice; an address from elsewhere (`__os_map_file`, a string) is machine
+code only.
 
 ## The result of a function
 

@@ -1244,6 +1244,137 @@ fn main() (r: i64) {
 
 fi
 
+echo "--- Slices in the interpreter ---"
+
+# The interpreter runs slices: make gives memory of its own block (alloc),
+# loads and stores work in that memory, ret2 and push_ret2 carry the
+# length of a slice result, f32_round and bounds_fail work as in machine
+# code.  Each program also runs as machine code (native_check).
+dfvm_test "dfvm_slices_whole_numbers" \
+    'struct Buf {
+    id: i64,
+    data: [i32],
+}
+fn sum(xs: [i32]) (r: i64) {
+    for x in xs {
+        mut r = r + x
+    }
+}
+fn tail(xs: [i32], k: i64) (o: [i32]) {
+    mut o = xs[k..]
+}
+fn main() (r: i64) {
+    let xs: [i32] = make([i32], 6)
+    let i: i64 = 0
+    while i < 6 {
+        mut xs[i] = i * 3 - 4
+        mut i = i + 1
+    }
+    println(sum(xs))
+    let t = tail(xs, 2)
+    println(t.len)
+    println(t[0])
+    let bs: [u8] = make([u8], 2)
+    mut bs[0] = 300
+    println(bs[0])
+    let ws: [i16] = make([i16], 2)
+    mut ws[0] = 0 - 30000
+    mut ws[1] = 70000
+    println(ws[0] + ws[1])
+    let us: [u16] = make([u16], 1)
+    mut us[0] = 0 - 1
+    println(us[0])
+    let ls: [i64] = make([i64], 2)
+    mut ls[1] = 1 << 40
+    println(ls[1] + ls[0])
+    let b: Buf = Buf { id: 9, data: xs[1..4] }
+    mut b.data[0] = 100
+    println(xs[1] + b.data.len)
+    let total = |s: [i32]| (o: i64) {
+        for v in s {
+            mut o = o + v
+        }
+    }
+    println(total(b.data))
+    let pick = |s: [i32], k: i64| s[k..k + 1]
+    let q: [i32] = pick(b.data, 2)
+    println(q.len * 10 + q[0])
+    println(0 - (1 << 63))
+    mut r = 0
+}' \
+    "21 4 2 44 -25536 65535 1099511627776 103 107 15 -9223372036854775808"
+
+# Floats move through memory with the bits of machine code: f32.load and
+# bf16.load widen exactly, f32.store, bf16.store and f32_round round to
+# nearest even (also below the smallest normal float, at infinity and for
+# a NaN).  The bits are printed, no float arithmetic.
+dfvm_test "dfvm_slices_float_bits" \
+    'fn main() (r: i64) {
+    let ys: [f64] = make([f64], 1)
+    let fs: [f32] = make([f32], 2)
+    let hs: [bf16] = make([bf16], 4)
+    let d: f64 = 0.1
+    mut fs[0] = d
+    println(__mem_load(fs.ptr) & 4294967295)
+    mut hs[0] = d
+    println(__mem_load(hs.ptr) & 65535)
+    mut d = fs[0]
+    mut ys[0] = d
+    println(__mem_load(ys.ptr))
+    __mem_store(ys.ptr, 4607182418800017408 + 268435456)
+    mut fs[1] = ys[0]
+    println(__mem_load(fs.ptr + 4) & 4294967295)
+    __mem_store(ys.ptr, 4607182418800017408 + 805306368)
+    mut fs[1] = ys[0]
+    println(__mem_load(fs.ptr + 4) & 4294967295)
+    __mem_store(ys.ptr, 3936146074321813504)
+    mut fs[0] = ys[0]
+    println(__mem_load(fs.ptr) & 4294967295)
+    __mem_store(ys.ptr, 5183643171103440896)
+    mut fs[0] = ys[0]
+    println(__mem_load(fs.ptr) & 4294967295)
+    __mem_store(ys.ptr, 9221120237041090561)
+    mut hs[1] = ys[0]
+    println((__mem_load(hs.ptr) >> 16) & 65535)
+    __mem_store(fs.ptr, 1)
+    mut d = fs[0]
+    mut ys[0] = d
+    println(__mem_load(ys.ptr))
+    __mem_store(hs.ptr, 49024)
+    mut d = hs[0]
+    mut ys[0] = d
+    println(__mem_load(ys.ptr))
+    let g: f32 = ys[0]
+    mut fs[0] = g
+    println(__mem_load(fs.ptr) & 4294967295)
+    mut r = 0
+}' \
+    "1036831949 15821 4591870180174331904 1065353216 1065353218 1 2139095040 32704 3936146074321813504 -4616189618054758400 3212836864"
+
+# A failed check of an index stops the interpreter as it stops machine
+# code: one line on the standard error and status 101.
+TOTAL=$((TOTAL + 1))
+printf '%s\n' 'fn main() (r: i64) {' '    let xs: [i32] = make([i32], 3)' \
+    '    println(xs.len)' '    println(xs[1..5].len)' '    mut r = 0' '}' > "$TMPDIR/interp_bounds.al"
+if ! $COMPILER "$TMPDIR/interp_bounds.al" "$TMPDIR/interp_bounds.dfvm" --dfvm > "$TMPDIR/interp_bounds.log" 2>&1; then
+    echo "FAIL: interpreter_bounds_fail - DFVM compilation failed"
+    cat "$TMPDIR/interp_bounds.log"
+    FAIL=$((FAIL + 1))
+else
+    $COMPILER "$TMPDIR/interp_bounds.dfvm" /dev/null --run-dfvm > "$TMPDIR/interp_bounds.out" 2> "$TMPDIR/interp_bounds.err"
+    ib_rc=$?
+    ib_err=$(cat "$TMPDIR/interp_bounds.err")
+    ib_out=$(tr -d '\000' < "$TMPDIR/interp_bounds.out" | sed "s/DFVM RUN//g" | tr -d ' \n')
+    if [ $ib_rc -eq 101 ] && [ "$ib_out" = "3" ] \
+        && [ "$ib_err" = "$TMPDIR/interp_bounds.al:4: range end 5 out of range for length 3" ]; then
+        echo "PASS: interpreter_bounds_fail"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: interpreter_bounds_fail - status $ib_rc, printed '$ib_out', error '$ib_err'"
+        FAIL=$((FAIL + 1))
+    fi
+fi
+
 echo "--- Routes ---"
 
 # A route is a function: it calls the handler of the first arm whose
@@ -1670,15 +1801,31 @@ else
     esac
 fi
 
+# The interpreter loads and stores only in memory that alloc gave (a
+# string is an offset into its own buffer), and runs no system call.
 TOTAL=$((TOTAL + 1))
 $COMPILER "$TMPDIR/mem_bytes.dfvm" /dev/null --run-dfvm > "$TMPDIR/mem_run.log" 2>&1
 mem_rc=$?
-if [ $mem_rc -eq 1 ] && grep -qF "error: the interpreter does not run memory and system call instructions" "$TMPDIR/mem_run.log"; then
-    echo "PASS: interpreter_refuses_memory_instructions"
+if [ $mem_rc -eq 1 ] && grep -qF "error: the interpreter loads and stores only in memory that alloc gave" "$TMPDIR/mem_run.log"; then
+    echo "PASS: interpreter_refuses_memory_outside_alloc"
     PASS=$((PASS + 1))
 else
-    echo "FAIL: interpreter_refuses_memory_instructions - exit status $mem_rc, output:"
+    echo "FAIL: interpreter_refuses_memory_outside_alloc - exit status $mem_rc, output:"
     tr -d '\000' < "$TMPDIR/mem_run.log"
+    FAIL=$((FAIL + 1))
+fi
+
+TOTAL=$((TOTAL + 1))
+printf '%s\n' '.func @main' '    push_i64 20' '    syscall 0' '    ret' '.endfunc' > "$TMPDIR/sys_only.dfasm"
+"$DFVM_AS" "$TMPDIR/sys_only.dfasm" "$TMPDIR/sys_only.dfvm" --bytecode > /dev/null 2>&1
+$COMPILER "$TMPDIR/sys_only.dfvm" /dev/null --run-dfvm > "$TMPDIR/sys_run.log" 2>&1
+sys_rc=$?
+if [ $sys_rc -eq 1 ] && grep -qF "error: the interpreter does not run system calls and the builtins of the machine" "$TMPDIR/sys_run.log"; then
+    echo "PASS: interpreter_refuses_system_calls"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: interpreter_refuses_system_calls - exit status $sys_rc, output:"
+    tr -d '\000' < "$TMPDIR/sys_run.log"
     FAIL=$((FAIL + 1))
 fi
 

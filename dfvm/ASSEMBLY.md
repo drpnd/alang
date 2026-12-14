@@ -295,12 +295,18 @@ machine by a constant offset, and `SYSCALL` picks from a table of the
 virtual machine's own calls. Code that a compiler can be written in needs
 addresses of the real machine and the calls of the real kernel.
 
-These instructions run as machine code only. The interpreter in
-`parser.al` (`--run-dfvm`) keeps strings as offsets into its own buffer
-and has no memory to hand out, so it stops with `the interpreter does not
-run memory and system call instructions; assemble the program to an object
-file`. It stops the same way at `ret2` and `push_ret2`. It runs
-`i64.lt_u` and `i64.le_u`.
+The interpreter in `parser.al` (`--run-dfvm`) runs the loads and stores
+in memory that `alloc` gave: it hands out pieces of one block of 64 MiB
+of its own, and a load or store anywhere else (a string, which the
+interpreter keeps as an offset into its own buffer, or an address from
+outside) stops it with `the interpreter loads and stores only in memory
+that alloc gave; assemble the program to an object file`. A float in
+memory goes in and out as in machine code, bit for bit (`f32.load`
+widens exactly, `f32.store` and `bf16.store` round to nearest even).
+`syscall` stops it with `the interpreter does not run system calls and
+the builtins of the machine; assemble the program to an object file`.
+It runs `ret2` and `push_ret2`, and `i64.lt_u` and `i64.le_u`, so it
+runs the slices that the compiler writes.
 
 ### Strings
 
@@ -379,8 +385,9 @@ two numbers, writes one line on the standard error and stops the program
 with status 101; the compiler calls it when a check of a slice fails.
 The upper 32 bits of the line say which line: 0 `FILE:LINE: index I out
 of range for length N`, 1 `FILE:LINE: range end I out of range for
-length N`, 2 `FILE:LINE: range starts at I but ends at N`. Both are
-machine code only.
+length N`, 2 `FILE:LINE: range starts at I but ends at N`. The
+interpreter in `parser.al` runs both, and `alloc` (from a block of its
+own); the other builtins from 31 on are machine code only.
 
 `chan_len` gives the number of values waiting in a channel. It is what a
 coroutine that waits for an empty channel asks (see "Coroutines in
@@ -396,14 +403,15 @@ and how many digits these are: `3.25` is `push_i64 3`, `push_i64 25`,
 `push_i64 2`, `call_builtin make_f64 3`, and the value is 3 + 25 / 100
 computed with floats. In machine code these are the float instructions
 of the processor. The interpreter in `parser.al` has no floats and puts
-fixed-point numbers in their place, so a program with floats gives the
-right numbers only as machine code or in an interpreter with floats.
+fixed-point numbers in their place for these builtins, so a program
+that computes with floats gives the right numbers only as machine code or
+in an interpreter with floats (a float that only moves, through slots
+and memory, keeps its bits there too).
 
 `alloc` takes a number of bytes and returns the address of that much new
 memory, filled with zeros, which the program gets from the kernel (one
-`mmap` per call). Like the
-memory instructions it works in machine code only, and the interpreter
-in `parser.al` reports it.
+`mmap` per call). The interpreter in `parser.al` gives pieces of one
+block of 64 MiB of its own, and loads and stores only there.
 
 `coro_create` takes the function of the coroutine, followed by the
 coroutine's arguments. The function is written `push_fn_name @counter`.
@@ -564,7 +572,7 @@ checks the number of arguments (`__os_close takes 1 argument`).
 
 They work in machine code only, like `syscall`: the bytecode holds the
 number of the builtin, and the interpreter in `parser.al` reports `the
-interpreter does not run memory and system call instructions`.
+interpreter does not run system calls and the builtins of the machine`.
 
 ### Threads and atomic memory
 
@@ -850,7 +858,7 @@ for the value of `__mem_store_f32`.
 
 They work in machine code only (object files, executable files and
 `--run`); the interpreter in `parser.al` reports `the interpreter does
-not run memory and system call instructions`.
+not run system calls and the builtins of the machine`.
 
 `selfhost/tests/run_vec_tests.sh` compares every kernel with the
 reference bit for bit, in every form the assembler writes it.

@@ -3716,6 +3716,13 @@ let g_dfvm_args_value: i64 = 0
 let g_dfvm_value_ret2: i64 = 0
 // How deep the loops `for x in s` being written lie in each other
 let g_dfvm_for_depth: i64 = 0
+// The memory of the interpreter (--run-dfvm): alloc hands out pieces of
+// one block, and loads and stores work inside the pieces handed out only
+let g_dfvm_heap: i64 = 0
+let g_dfvm_heap_used: i64 = 0
+let g_dfvm_heap_cap: i64 = 67108864
+// the second word of the last ret2, for push_ret2
+let g_dfvm_ret2_val: i64 = 0
 // The let whose first value is being written declares this name.
 let g_dfvm_let_new: i64 = 0
 // The place (from 1) of the argument that the call being written takes as
@@ -10801,12 +10808,12 @@ fn dfvm_print_int(val: i64, nl: i64) (r: i64)
     if v == 0 {
         __byte_store(buf, pos, 48)
     } else {
-        if v < 0 {
-            mut neg = 1
-            mut v = 0 - v
-        }
-        while v > 0 {
+        // the digits of a negative number from its negative remainders,
+        // so that -2^63 prints too
+        if v < 0 { mut neg = 1 }
+        while v != 0 {
             mut tmp = v % 10
+            if tmp < 0 { mut tmp = 0 - tmp }
             __byte_store(buf, pos, tmp + 48)
             mut v = v / 10
             mut pos = pos - 1
@@ -12035,11 +12042,28 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
     mut na = __byte_load(bc, __mem_load(sg + 8))
     __mem_store(sg + 8, __mem_load(sg + 8) + 1)
     if bid >= 31 {
-        // alloc gives memory of the machine, and coro_self and coro_switch
-        // work on the stack of the machine: only machine code has them
-        mut r = dfvm_op_native_only()
-        mut bid = 0
+        // alloc gives memory of the interpreter's block, f32_round rounds
+        // the bits of a double as the machine does, bounds_fail stops as
+        // in machine code; coro_self, coro_switch and the rest work on
+        // the machine: only machine code has them
+        if bid == 31 {
+            mut r = dfvm_op_alloc()
+        } else {
+            if bid == 141 {
+                mut r = dfvm_push(dfvm_f32_to_f64(dfvm_f64_to_f32(dfvm_pop())))
+            } else {
+                if bid == 142 {
+                    mut r = dfvm_op_bounds_fail()
+                } else {
+                    mut r = dfvm_op_native_only()
+                }
+            }
+        }
+        mut bid = 999
     }
+    if bid == 999 {
+        mut r = 0
+    } else {
     if bid <= 5 {
         mut r = dfvm_op_builtin_print(sg, bid)
     } else {
@@ -12062,6 +12086,7 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
                 mut r = dfvm_push(0)
             }
         }
+    }
     }
     mut r = 0
 }
@@ -12152,17 +12177,271 @@ fn dfvm_run_init(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
     mut r = 0
 }
 
-// LOAD_PTR, STORE_PTR and SYSCALL_RAW work on real addresses and on the
-// kernel of the host.  This interpreter keeps a string as an offset into
-// its own buffer, so it does not run them: such a program is assembled
-// into an object file and linked.  RET2 and PUSH_RET2, which carry the
-// second word of a slice, and the builtins from 31 on are machine code
-// only as well.
+// SYSCALL_RAW calls the kernel of the host, and the builtins from 31 on
+// (but alloc, f32_round and bounds_fail) work on the machine, its stack
+// and its threads: the interpreter does not run them, such a program is
+// assembled into an object file and linked.
 fn dfvm_op_native_only() (r: i64)
 {
-    mut r = compile_error("the interpreter does not run memory and system call instructions; assemble the program to an object file", 0)
+    mut r = compile_error("the interpreter does not run system calls and the builtins of the machine; assemble the program to an object file", 0)
     __mem_store(g_dfvm + 32, 0)
     mut r = 0
+}
+
+// LOAD_PTR and STORE_PTR in the interpreter.  They work in memory that
+// alloc handed out (one block of g_dfvm_heap_cap bytes, taken when the
+// program first asks); any other address, such as a string, which the
+// interpreter keeps as an offset into its own buffer, stops the program.
+// A float in a slot is the bits of a double, as in machine code (float
+// literals are written so): f32.load and bf16.load widen the float in
+// memory exactly, f32.store and bf16.store round to nearest even, bit for
+// bit as the machine does.
+fn dfvm_mem_size(ty: i64) (r: i64)
+{
+    mut r = 0
+    if ty == 0 { mut r = 8 }
+    if ty == 4 { mut r = 4 }
+    if ty == 8 { mut r = 4 }
+    if ty == 11 { mut r = 4 }
+    if ty == 5 { mut r = 2 }
+    if ty == 9 { mut r = 2 }
+    if ty == 12 { mut r = 2 }
+    if ty == 6 { mut r = 1 }
+    if ty == 10 { mut r = 1 }
+}
+
+// the N bytes at a, the lowest first
+fn dfvm_mem_bytes(a: i64, n: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut r = 0
+    mut k = n - 1
+    while k >= 0 {
+        mut r = (r << 8) | __byte_load(a, k)
+        mut k = k - 1
+    }
+}
+
+fn dfvm_mem_put(a: i64, n: i64, v: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut k = 0
+    while k < n {
+        __byte_store(a, k, (v >> (k * 8)) & 255)
+        mut k = k + 1
+    }
+    mut r = 0
+}
+
+// The bits of a float of 4 bytes as the bits of the same double (exact;
+// a NaN stays a NaN with its sign, a quiet one)
+fn dfvm_f32_to_f64(b: i64) (r: i64)
+{
+    let sg: i64 = 0
+    let e: i64 = 0
+    let m: i64 = 0
+    let p: i64 = 0
+    mut sg = ((b >> 31) & 1) << 63
+    mut e = (b >> 23) & 255
+    mut m = b & 8388607
+    mut r = sg
+    if e == 255 {
+        mut r = sg | (2047 << 52) | (m << 29)
+        if m != 0 { mut r = r | (1 << 51) }
+    } else {
+        if e == 0 {
+            if m != 0 {
+                // below the smallest normal float: m * 2^-149
+                mut p = 22
+                while ((m >> p) & 1) == 0 { mut p = p - 1 }
+                mut r = sg | ((p - 149 + 1023) << 52) | ((m << (52 - p)) & ((1 << 52) - 1))
+            }
+        } else {
+            mut r = sg | ((e - 127 + 1023) << 52) | (m << 29)
+        }
+    }
+}
+
+// The bits of a double as the bits of the nearest float of 4 bytes (to
+// even when it lies halfway), as f32.store and f32_round in machine code
+fn dfvm_f64_to_f32(v: i64) (r: i64)
+{
+    let sg: i64 = 0
+    let e: i64 = 0
+    let m: i64 = 0
+    let rem: i64 = 0
+    let half: i64 = 0
+    let sh: i64 = 0
+    mut sg = ((v >> 63) & 1) << 31
+    mut e = (v >> 52) & 2047
+    mut m = v & ((1 << 52) - 1)
+    mut r = sg
+    if e == 2047 {
+        mut r = sg | 2139095040
+        if m != 0 { mut r = r | 4194304 | (m >> 29) }
+    } else {
+        if e > 0 {
+            mut e = e - 1023
+            if e > 127 {
+                mut r = sg | 2139095040
+            } else {
+                if e >= 0 - 126 {
+                    mut r = ((e + 127) << 23) | (m >> 29)
+                    mut rem = m & 536870911
+                    if rem > 268435456 { mut r = r + 1 }
+                    if rem == 268435456 { mut r = r + (r & 1) }
+                    mut r = sg | r
+                } else {
+                    // a float below the smallest normal one: (2^52 + m)
+                    // in units of 2^-149
+                    mut sh = 0 - (e + 97)
+                    if sh < 54 {
+                        mut m = m | (1 << 52)
+                        mut r = m >> sh
+                        mut rem = m & ((1 << sh) - 1)
+                        mut half = 1 << (sh - 1)
+                        if rem > half { mut r = r + 1 }
+                        if rem == half { mut r = r + (r & 1) }
+                        mut r = sg | r
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The bits of a double as a bfloat16: the nearest float of 4 bytes, and
+// its upper half to nearest even (a NaN stays a quiet NaN)
+fn dfvm_f64_to_bf16(v: i64) (r: i64)
+{
+    let b: i64 = 0
+    mut b = dfvm_f64_to_f32(v)
+    mut r = b >> 16
+    if (b & 2147483647) > 2139095040 {
+        mut r = r | 64
+    } else {
+        if (b & 65535) > 32768 { mut r = r + 1 }
+        if (b & 65535) == 32768 { mut r = r + (r & 1) }
+    }
+}
+
+// 1 when the N bytes at a lie in memory that alloc handed out; else
+// says so and stops the program
+fn dfvm_mem_ok(a: i64, n: i64) (r: i64)
+{
+    mut r = 0
+    if g_dfvm_heap != 0 {
+        if a >= g_dfvm_heap {
+            if a + n <= g_dfvm_heap + g_dfvm_heap_used { mut r = 1 }
+        }
+    }
+    if r == 0 {
+        mut r = compile_error("the interpreter loads and stores only in memory that alloc gave; assemble the program to an object file", 0)
+        __mem_store(g_dfvm + 32, 0)
+        mut r = 0
+    }
+}
+
+fn dfvm_op_load_store(op: i64) (r: i64)
+{
+    let ty: i64 = 0
+    let off: i64 = 0
+    let a: i64 = 0
+    let v: i64 = 0
+    let n: i64 = 0
+    mut ty = __byte_load(__mem_load(g_dfvm), __mem_load(g_dfvm + 8))
+    __mem_store(g_dfvm + 8, __mem_load(g_dfvm + 8) + 1)
+    mut off = (dfvm_ru32() << 32) >> 32
+    if op == 71 { mut v = dfvm_pop() }
+    mut a = dfvm_pop() + off
+    mut n = dfvm_mem_size(ty)
+    if n == 0 {
+        mut r = compile_error("a load or store of an unknown type in the bytecode", 0)
+        __mem_store(g_dfvm + 32, 0)
+    } else {
+        if dfvm_mem_ok(a, n) == 1 {
+            if op == 70 {
+                mut v = dfvm_mem_bytes(a, n)
+                if ty == 4 { mut v = (v << 32) >> 32 }
+                if ty == 5 { mut v = (v << 48) >> 48 }
+                if ty == 6 { mut v = (v << 56) >> 56 }
+                if ty == 11 { mut v = dfvm_f32_to_f64(v) }
+                if ty == 12 { mut v = dfvm_f32_to_f64(v << 16) }
+                mut r = dfvm_push(v)
+            } else {
+                if ty == 11 { mut v = dfvm_f64_to_f32(v) }
+                if ty == 12 { mut v = dfvm_f64_to_bf16(v) }
+                mut r = dfvm_mem_put(a, n, v)
+            }
+        }
+    }
+    mut r = 0
+}
+
+// alloc N: N bytes, zero, from the block of the interpreter (8-byte steps)
+fn dfvm_op_alloc() (r: i64)
+{
+    let n: i64 = 0
+    mut n = dfvm_pop()
+    if g_dfvm_heap == 0 {
+        mut g_dfvm_heap = malloc(g_dfvm_heap_cap)
+        mut g_dfvm_heap_used = 0
+    }
+    mut n = (n + 7) & (0 - 8)
+    if n < 0 { mut n = g_dfvm_heap_cap + 1 }
+    if g_dfvm_heap_used + n > g_dfvm_heap_cap {
+        mut r = compile_error("the interpreter has 64 MiB for alloc; assemble the program to an object file", 0)
+        __mem_store(g_dfvm + 32, 0)
+        mut r = dfvm_push(0)
+    } else {
+        mut r = dfvm_push(g_dfvm_heap + g_dfvm_heap_used)
+        mut g_dfvm_heap_used = g_dfvm_heap_used + n
+    }
+    mut r = 0
+}
+
+// bounds_fail FILE LINE I N: the line of the machine code (dfvm_rt.al,
+// rt.bounds_fail) on the standard error, then exit with status 101
+fn dfvm_op_bounds_fail() (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let line: i64 = 0
+    let file: i64 = 0
+    let kind: i64 = 0
+    mut n = dfvm_pop()
+    mut i = dfvm_pop()
+    mut line = dfvm_pop()
+    mut file = dfvm_pop()
+    mut kind = line >> 32
+    if __mem_load(g_dfvm + 72) > 0 { mut r = err_puts(__mem_load(g_dfvm + 72) + file) }
+    mut r = err_puts(":")
+    mut r = err_num(line & 4294967295)
+    mut r = err_puts(": ")
+    if kind == 2 {
+        mut r = err_puts("range starts at ")
+        mut r = err_num(i)
+        mut r = err_puts(" but ends at ")
+        mut r = err_num(n)
+    } else {
+        if kind == 1 {
+            mut r = err_puts("range end ")
+        } else {
+            mut r = err_puts("index ")
+        }
+        mut r = err_num(i)
+        mut r = err_puts(" out of range for length ")
+        mut r = err_num(n)
+    }
+    mut r = err_newline()
+    mut r = sys_exit(101)
+}
+
+// ret2: the second word waits for push_ret2, the first is returned as by ret
+fn dfvm_op_ret2() (r: i64)
+{
+    mut g_dfvm_ret2_val = dfvm_pop()
+    mut r = dfvm_op_ret(g_dfvm)
 }
 
 fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
@@ -12200,11 +12479,11 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
         if op == 96 { mut r = dfvm_op_call(op) }
         if op == 97 { mut r = dfvm_op_call(op) }
         if op == 98 { mut r = dfvm_op_call(op) }
-        if op == 70 { mut r = dfvm_op_native_only() }
-        if op == 71 { mut r = dfvm_op_native_only() }
+        if op == 70 { mut r = dfvm_op_load_store(op) }
+        if op == 71 { mut r = dfvm_op_load_store(op) }
         if op == 99 { mut r = dfvm_op_native_only() }
-        if op == 85 { mut r = dfvm_op_native_only() }
-        if op == 86 { mut r = dfvm_op_native_only() }
+        if op == 85 { mut r = dfvm_op_ret2() }
+        if op == 86 { mut r = dfvm_push(g_dfvm_ret2_val) }
         if op == 144 { mut r = dfvm_op_coro(op) }
         if op == 145 { mut r = dfvm_op_coro(op) }
         if op == 255 { __mem_store(g_dfvm + 32, 0) }
