@@ -1,15 +1,21 @@
 // Gemma 4 E2B and E4B on the CPU, in alang, with every core.
 //
 //   gemma4_fast MODEL [--tokens N] [--prompt T,T,...] [--workers W]
-//               [--block-kib K] [--max-pos P] [--shared S] [--trace]
+//               [--bf16] [--block-kib K] [--max-pos P] [--shared S]
+//               [--trace]
 //   gemma4_fast MODEL --chat [--system TEXT] [--reply N] [--tokenizer FILE]
 //               [--workers W] [--max-pos P] ...
 //   gemma4_fast --tokenizer FILE --encode TEXTS | --decode
 //
 // MODEL is the model.safetensors file of google/gemma-4-E2B or -E4B.
-// The program maps the whole file into memory and computes with the
-// weights where they lie: bf16, never converted, never copied (only the
-// norms, a few thousand floats, become f32 at the start).  Each matrix
+// The program maps the whole file into memory.  At the start every
+// matrix that multiplies a vector becomes 8-bit (q8: a scale for every
+// block of 32 weights and one signed byte per weight, dfvm/ASSEMBLY.md,
+// "8-bit vectors"), half the bytes to read per token; the vector is made
+// q8 too before each product.  With --bf16 the program computes with the
+// bf16 weights where they lie in the file instead, never converted, never
+// copied.  The embeddings are read from the file as bf16 either way, and
+// the norms, a few thousand floats, become f32 at the start.  Each matrix
 // times a vector is one task of blocks of rows; every worker takes the
 // next block from a counter until none is left, so fast and slow cores
 // share a matrix by how fast they are.  Everything else is one vector
@@ -25,6 +31,8 @@
 // engine prints them; the speeds go to the standard error.
 //
 //   --tokens N    print N tokens (the first comes from the prompt)
+//   --bf16        compute with the bf16 weights of the file (no 8-bit
+//                 copies: slower, less memory, the numbers of the model)
 //   --workers W   use W threads (default: one per processor, less two
 //                 when there are 8 or more)
 //   --block-kib K a worker takes K KiB of weights at a time (default:
@@ -692,11 +700,17 @@ fn setup_model() (r: i64) {
 // all tasks, +16 the number of tasks, +24 the bytes of weights, +32 the
 // rows done; task t at +64 + 96 t: +0 kind, +8 dst, +16 w, +24 x,
 // +32 rows, +40 columns, +48 the bytes of weights of a row, +56 its first
-// row in the job, +72 the up matrix, +80 its results, +88 the output.
+// row in the job, +64 the q8 copy of x (0: the matrices are bf16), +72
+// the up matrix, +80 its results, +88 the output.
 //
 // Kind 0: dst = w x.  Kind 1, the first half of an MLP: dst = w x (the
 // gate), up results = up x, output = gelu(dst) * up results, piece by
-// piece on the worker that computed it.
+// piece on the worker that computed it.  Kind 2: dst = the q8 copy of
+// the bf16 matrix w (rows of x.len, see to_q8).
+//
+// With 8-bit weights (g_q8) the matrices of kinds 0 and 1 are q8 and
+// job_add makes x q8 once for the tasks that share it (g_xq: room for the
+// q8 copies of 4 vectors).
 //
 // The counter is the generation of the job times 2^24 plus the next row
 // to take (job_take).  Every job has a generation of its own, and while a
@@ -716,6 +730,14 @@ let g_job: i64 = 0
 let g_gen: i64 = 0        // the generation of the last job
 let g_workers: i64 = 0
 let g_block_bytes: i64 = 0
+let g_q8: i64 = 1         // 1: 8-bit weights; 0: bf16 (--bf16)
+let g_xq: i64 = 0
+let g_xq_size: i64 = 0
+
+// The bytes of a q8 vector of n values.
+fn q8_size(n: i64) (r: i64) {
+    mut r = (n + 31) / 32 * 4 + n
+}
 
 fn job_clear() (r: i64) {
     mut g_gen = g_gen + 1
@@ -731,8 +753,29 @@ fn job_add(kind: i64, dst: i64, w: i64, x: i64, rows: i64, cols: i64, upw: i64, 
     let n: i64 = __mem_load(g_job + 16)
     let t: i64 = g_job + 64 + n * 96
     let row_bytes: i64 = cols * 2
+    let xq: i64 = 0
+    if g_q8 == 1 && kind < 2 {
+        mut row_bytes = q8_size(cols)
+        // the q8 copy of x: that of an earlier task with the same x, or
+        // a new one
+        let j: i64 = 0
+        while j < n {
+            let tj: i64 = g_job + 64 + j * 96
+            if __mem_load(tj + 24) == x && __mem_load(tj + 40) == cols {
+                mut xq = __mem_load(tj + 64)
+            }
+            mut j = j + 1
+        }
+        if xq == 0 {
+            if q8_size(cols) > g_xq_size {
+                mut r = fail("a vector is too long for its q8 copy")
+            }
+            mut xq = g_xq + n * g_xq_size
+            mut r = __vec_f32_to_q8(xq, x, cols)
+        }
+    }
     if kind == 1 {
-        mut row_bytes = cols * 4
+        mut row_bytes = row_bytes * 2
     }
     __mem_store(t, kind)
     __mem_store(t + 8, dst)
@@ -742,6 +785,7 @@ fn job_add(kind: i64, dst: i64, w: i64, x: i64, rows: i64, cols: i64, upw: i64, 
     __mem_store(t + 40, cols)
     __mem_store(t + 48, row_bytes)
     __mem_store(t + 56, __mem_load(g_job + 8))
+    __mem_store(t + 64, xq)
     __mem_store(t + 72, upw)
     __mem_store(t + 80, upd)
     __mem_store(t + 88, out)
@@ -754,7 +798,8 @@ fn job_add(kind: i64, dst: i64, w: i64, x: i64, rows: i64, cols: i64, upw: i64, 
     mut r = 0
 }
 
-// dst = w x: the bf16 matrix at w has dst.len rows of x.len.
+// dst = w x: the matrix at w (q8 or bf16, see g_q8) has dst.len rows of
+// x.len.
 fn mv(dst: [f32], w: i64, x: [f32]) (r: i64) {
     mut r = job_add(0, dst.ptr, w, x.ptr, dst.len, x.len, 0, 0, 0)
 }
@@ -839,17 +884,38 @@ fn job_take(job: i64, gen: i64) (r: i64) {
 // Rows v .. v + n of the job (all of one task).
 fn job_rows(job: i64, v: i64, n: i64) (r: i64) {
     let t: i64 = job_task(job, v)
+    let kind: i64 = __mem_load(t)
     let cols: i64 = __mem_load(t + 40)
     let r0: i64 = v - __mem_load(t + 56)
     let x: i64 = __mem_load(t + 24)
-    let dst: i64 = __mem_load(t + 8) + r0 * 4
-    mut r = __vec_matvec_bf16_f32(dst, __mem_load(t + 16) + r0 * cols * 2, x, n, cols)
-    if __mem_load(t) == 1 {
+    let xq: i64 = __mem_load(t + 64)
+    let qs: i64 = q8_size(cols)
+    if kind == 2 {
+        let i: i64 = r0
+        while i < r0 + n {
+            mut r = __vec_bf16_to_q8(__mem_load(t + 8) + i * qs, __mem_load(t + 16) + i * cols * 2, cols)
+            mut i = i + 1
+        }
+    } else {
+        let dst: i64 = __mem_load(t + 8) + r0 * 4
         let ud: i64 = __mem_load(t + 80) + r0 * 4
-        mut r = __vec_matvec_bf16_f32(ud, __mem_load(t + 72) + r0 * cols * 2, x, n, cols)
-        mut r = __vec_gelu_tanh_f32(dst, dst, n)
-        mut r = __vec_mul_f32(__mem_load(t + 88) + r0 * 4, dst, ud, n)
+        if xq != 0 {
+            mut r = __vec_matvec_q8(dst, __mem_load(t + 16) + r0 * qs, xq, n, cols)
+            if kind == 1 {
+                mut r = __vec_matvec_q8(ud, __mem_load(t + 72) + r0 * qs, xq, n, cols)
+            }
+        } else {
+            mut r = __vec_matvec_bf16_f32(dst, __mem_load(t + 16) + r0 * cols * 2, x, n, cols)
+            if kind == 1 {
+                mut r = __vec_matvec_bf16_f32(ud, __mem_load(t + 72) + r0 * cols * 2, x, n, cols)
+            }
+        }
+        if kind == 1 {
+            mut r = __vec_gelu_tanh_f32(dst, dst, n)
+            mut r = __vec_mul_f32(__mem_load(t + 88) + r0 * 4, dst, ud, n)
+        }
     }
+    mut r = 0
 }
 
 // One worker on job generation gen: pieces until none is left.
@@ -938,6 +1004,59 @@ fn job_run() (r: i64) {
             }
         }
     }
+    mut r = 0
+}
+
+// === 8-bit weights ===
+//
+// At the start every matrix that multiplies a vector gets a q8 copy, made
+// by the whole team (one job per matrix), and the layers point to the
+// copies.  The embeddings stay bf16 in the file for their rows; the
+// output layer, the same matrix as embed_tokens, gets a copy of its own
+// (g_embed_out).
+
+let g_embed_out: i64 = 0  // the output layer: g_embed or its q8 copy
+let g_q8_bytes: i64 = 0
+
+// The q8 copy of the bf16 matrix at w of rows of cols.
+fn to_q8(w: i64, rows: i64, cols: i64) (r: i64) {
+    let bytes: i64 = rows * q8_size(cols)
+    let q: i64 = __malloc(bytes + 64)
+    if q <= 0 {
+        mut r = fail("no memory for the 8-bit weights (--bf16 needs none)")
+    }
+    mut g_q8_bytes = g_q8_bytes + bytes
+    mut r = job_clear()
+    mut r = job_add(2, q, w, 0, rows, cols, 0, 0, 0)
+    mut r = job_run()
+    mut r = q
+}
+
+// Field f of layer li becomes the q8 copy of its matrix of rows of cols.
+fn layer_q8(li: i64, f: i64, rows: i64, cols: i64) (r: i64) {
+    mut r = lset(li, f, to_q8(lw(li, f), rows, cols))
+}
+
+fn weights_q8() (r: i64) {
+    let li: i64 = 0
+    while li < g_nl {
+        let hd: i64 = lw(li, 17)
+        let inter: i64 = lw(li, 18)
+        mut r = layer_q8(li, 0, g_nh * hd, g_h)
+        if lw(li, 20) == 0 {
+            mut r = layer_q8(li, 1, g_nkv * hd, g_h)
+            mut r = layer_q8(li, 2, g_nkv * hd, g_h)
+        }
+        mut r = layer_q8(li, 3, g_h, g_nh * hd)
+        mut r = layer_q8(li, 4, inter, g_h)
+        mut r = layer_q8(li, 5, inter, g_h)
+        mut r = layer_q8(li, 6, g_h, inter)
+        mut r = layer_q8(li, 7, g_pd, g_h)
+        mut r = layer_q8(li, 8, g_h, g_pd)
+        mut li = li + 1
+    }
+    mut g_ple_proj = to_q8(g_ple_proj, g_nl * g_pd, g_h)
+    mut g_embed_out = to_q8(g_embed, g_vocab, g_h)
     mut r = 0
 }
 
@@ -1105,6 +1224,22 @@ fn alloc_buffers() (r: i64) {
     mut g_sin_g = f32s(g_max_hd)
     mut g_logits = f32s(g_vocab)
     mut g_job = __malloc(1024)
+    // room for the q8 copies of 4 vectors: the longest vector a matrix
+    // multiplies is the hidden state, the heads, an MLP's middle or a
+    // per-layer input
+    let longest: i64 = g_h
+    if qn > longest {
+        mut longest = qn
+    }
+    if g_max_inter > longest {
+        mut longest = g_max_inter
+    }
+    if g_pd > longest {
+        mut longest = g_pd
+    }
+    mut g_xq_size = (q8_size(longest) + 63) / 64 * 64
+    mut g_xq = __malloc(4 * g_xq_size + 64)
+    mut g_embed_out = g_embed
     mut r = 0
 }
 
@@ -1324,7 +1459,7 @@ fn forward(tok: i64, pos: i64) (r: i64) {
     }
     mut r = rmsnorm(g_xn, g_x, g_final_norm)
     mut r = job_clear()
-    mut r = mv(g_logits, g_embed, g_xn)
+    mut r = mv(g_logits, g_embed_out, g_xn)
     mut r = job_run()
     mut r = v_scale(g_logits, g_logits, 1.0 / g_softcap)
     mut r = v_tanh(g_logits, g_logits)
@@ -2760,6 +2895,9 @@ fn main(argc: i64, argv: i64) (r: i64) {
             mut ntok = arg_num(v)
             mut i = i + 1
         } else {
+        if arg_is(a, "--bf16") == 1 {
+            mut g_q8 = 0
+        } else {
             if arg_is(a, "--workers") == 1 {
                 mut workers = arg_num(v)
                 mut i = i + 1
@@ -2836,6 +2974,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
                 }
             }
         }
+        }
         mut i = i + 1
     }
     if encode != 0 {
@@ -2861,7 +3000,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
         mut ntok = 1
     }
     if model == 0 {
-        mut r = fail("usage: gemma4_fast MODEL.safetensors [--chat [--system TEXT] [--reply N] [--tokenizer FILE]] [--tokens N] [--prompt T,T,...] [--workers W] [--block-kib K] [--max-pos P] [--shared S] [--trace]")
+        mut r = fail("usage: gemma4_fast MODEL.safetensors [--chat [--system TEXT] [--reply N] [--tokenizer FILE]] [--tokens N] [--prompt T,T,...] [--workers W] [--bf16] [--block-kib K] [--max-pos P] [--shared S] [--trace]")
     }
     if np == 0 {
         mut r = fail("the prompt has no tokens")
@@ -2917,6 +3056,10 @@ fn main(argc: i64, argv: i64) (r: i64) {
     mut g_half_g = (g_max_hd / 4) / 2
     mut r = alloc_buffers()
     mut r = team_start()
+    let tq: i64 = __clock_ns()
+    if g_q8 == 1 {
+        mut r = weights_q8()
+    }
     let t1: i64 = __clock_ns()
 
     mut r = put_str(2, "gemma4_fast: ")
@@ -2936,7 +3079,18 @@ fn main(argc: i64, argv: i64) (r: i64) {
     mut r = put_str(2, " workers; ready in ")
     let ms: f64 = (t1 - t0) / 1000000.0
     mut r = put_fixed1(2, ms)
-    mut r = put_str(2, " ms\n")
+    mut r = put_str(2, " ms")
+    if g_q8 == 1 {
+        mut r = put_str(2, " (8-bit weights: ")
+        mut r = put_num(2, g_q8_bytes / 1048576)
+        mut r = put_str(2, " MiB in ")
+        let qms: f64 = (t1 - tq) / 1000000.0
+        mut r = put_fixed1(2, qms)
+        mut r = put_str(2, " ms)")
+    } else {
+        mut r = put_str(2, " (bf16 weights)")
+    }
+    mut r = put_char(2, 10)
 
     if chat_mode == 1 {
         if tokenizer == 0 {

@@ -4,7 +4,10 @@
 files. It is built by the self-hosting compiler and the DFVM assembler
 alone (`--exec`: no C compiler, linker or library), and it computes the
 same forward pass as the first engine in `cpu_engine/` (`alang_forward.al`,
-built by the C bootstrap and linked with libm), with the same tokens.
+built by the C bootstrap and linked with libm), with the same first
+tokens. By default the matrices are 8-bit copies of the weights, made at
+the start ("8-bit weights" below); `--bf16` computes with the bf16
+weights of the file as they are.
 
 ```
 bash cpu_engine/fast/build.sh /tmp/gemma4_fast
@@ -14,8 +17,8 @@ bash cpu_engine/fast/build.sh /tmp/gemma4_fast
 The last line of the output is the tokens that follow the prompt; the
 size of the model, the time to start and the speed go to the standard
 error. Options: `--chat` (below), `--tokens N`, `--prompt T,T,...` (token numbers),
-`--workers W`, `--block-kib K`, `--max-pos P`, `--shared S`, `--trace`
-(see the top of `gemma4_fast.al`).
+`--bf16`, `--workers W`, `--block-kib K`, `--max-pos P`, `--shared S`,
+`--trace` (see the top of `gemma4_fast.al`).
 
 ## Chat
 
@@ -64,14 +67,27 @@ tokenizer alone, without a model, for the tests.
 
 ## Why it is fast
 
-Producing one token reads every weight once: 9.3 GB for E4B and 4.6 GB
-for E2B in bf16. The speed is how fast the memory delivers them, so the
-program is built around that:
+Producing one token reads every weight of the matrices once: 9.3 GB for
+E4B and 4.6 GB for E2B in bf16, 5.2 and 2.6 GB in 8 bits. The speed is
+how fast the memory delivers them, so the program is built around that:
 
 - **The file is mapped, not read.** `__os_map_file` (DFVM builtin 74)
-  maps all of `model.safetensors`; the weights are used as bf16 where
-  they lie. The first engine read every layer from the file for every
-  token, and every row of the output layer with a call of its own.
+  maps all of `model.safetensors`; the embeddings are read as bf16 where
+  they lie, and with `--bf16` the matrices too. The first engine read
+  every layer from the file for every token, and every row of the output
+  layer with a call of its own.
+- **8-bit weights.** At the start the team (below) makes a q8 copy of
+  every matrix that multiplies a vector (`__vec_bf16_to_q8`, builtin
+  120: a scale for every block of 32 weights, then a signed byte per
+  weight, `dfvm/ASSEMBLY.md`, "8-bit vectors"): q, k, v, o, gate, up,
+  down, the per-layer gate and projection, the per-layer model
+  projection and the output layer. Before each product the vector
+  becomes q8 as well (once for q, k and v, once for gate and up), and
+  `__vec_matvec_q8` (builtin 121) sums the byte products of each block
+  exactly as whole numbers. That reads half the bytes of bf16 per token.
+  The copies take memory of the program's own: 4.9 GiB for E4B and
+  2.4 GiB for E2B, made in 0.3 s (E2B) to 3 s (E4B) when the file is in
+  the system's cache, longer when it is read from the disk.
 - **One kernel per matrix block.** `__vec_matvec_bf16_f32` (builtin 115)
   multiplies a block of bf16 rows with an f32 vector in NEON, SSE2 or
   AVX2 code. GELU, tanh, exp, norms, rotations, softmax and the sums of
@@ -99,6 +115,19 @@ program is built around that:
 A row is always summed in the same order, whichever worker takes it, so
 the output does not depend on the number of workers.
 
+On the M5 Max (6 performance and 12 efficiency cores, 16 workers, with
+the rest of the Mac busy), tokens of generation:
+
+| | bf16 with `__par_for` (before the team) | `--bf16` | 8-bit (default) |
+|---|---|---|---|
+| E4B | 59 ms | 37 to 40 ms | 25 to 28 ms |
+| E2B | 38.5 ms | 21 to 22 ms | 12 to 13 ms |
+
+The 8-bit weights change the numbers a little, so a long answer may
+take another turn after some tokens: "The capital of France is" gives
+the same first 30 tokens with E4B in 8 bits and in bf16, the same 64
+with E2B.
+
 ## Slices and f32
 
 The buffers of the forward pass are slices `[f32]` (`SYNTAX.md`,
@@ -118,8 +147,10 @@ was not looked for).
 
 - `test_mock.sh`: `mock_model.py` writes small files with the tensors of
   Gemma 4; the tokens must equal those of `reference.py` (the same steps
-  in numpy) at every position, with 1 and 4 workers. The first engine
-  gives the same tokens on these files.
+  in numpy) at every position, with 1 and 4 workers, with the 8-bit
+  weights (`reference.py --q8` makes its matrices and vectors q8 as the
+  kernels do) and with `--bf16`. The first engine gives the same tokens
+  as `--bf16` on these files.
 - `test_chat.sh` (`test_chat.py`): `--encode` and `--decode` must
   agree with the `tokenizers` library on a few hundred texts (Japanese,
   emoji, runs of spaces, random byte tokens), and the chat on a mock

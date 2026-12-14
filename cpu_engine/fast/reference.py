@@ -2,7 +2,7 @@
 """The forward pass of cpu_engine/fast/gemma4_fast.al in numpy.
 
     reference.py MODEL.safetensors [--tokens N] [--prompt T,T,...]
-                 [--shared S] [--trace]
+                 [--shared S] [--q8] [--trace]
 
 The steps are those of cpu_engine/alang_forward.al, in float32 with
 numpy's own order of summation, so the numbers agree with gemma4_fast to
@@ -11,6 +11,13 @@ gemma4_fast's: with --trace one line per forward pass ("pos P in T out O
 top M", M the largest logit times 10^6), then the N tokens that follow
 the prompt.  Meant for the small files of mock_model.py: the whole file
 is read into memory.
+
+With --q8 every matrix times a vector is that of gemma4_fast's 8-bit
+weights (its default): the matrix and the vector are made q8 exactly as
+the kernels do (dfvm/ASSEMBLY.md, "8-bit vectors"), and the sums of the
+byte products of a block are exact; only the terms of the blocks are
+added in numpy's order.  Without it the matrices are the bf16 weights,
+as gemma4_fast --bf16 computes.
 """
 import json
 import struct
@@ -45,6 +52,39 @@ def rmsnorm(x, w=None, eps=np.float32(1e-6)):
     return y
 
 
+def q8(v):
+    """The q8 form of the rows of v (float32, ... x n): the scales
+    (... x nb, float32) and the bytes (... x nb x 32, whole numbers; the
+    last block padded with zeros)."""
+    v = np.asarray(v, dtype=np.float32)
+    n = v.shape[-1]
+    nb = (n + 31) // 32
+    pad = np.zeros(v.shape[:-1] + (nb * 32,), dtype=np.float32)
+    pad[..., :n] = v
+    blocks = pad.reshape(v.shape[:-1] + (nb, 32))
+    a = np.abs(blocks).max(axis=-1)
+    d = (a / np.float32(127)).astype(np.float32)
+    safe = np.where(d == 0, np.float32(1), d).astype(np.float32)
+    q = np.rint((blocks / safe[..., None]).astype(np.float32))
+    q = np.clip(q, -127, 127)
+    q = np.where(d[..., None] == 0, 0, q).astype(np.int64)
+    return d, q
+
+
+class Q8Matrix:
+    """A matrix in q8; m @ x is gemma4_fast's vec_matvec_q8."""
+
+    def __init__(self, w):
+        self.d, self.q = q8(w)
+
+    def __matmul__(self, x):
+        dx, qx = q8(x)
+        s = (self.q * qx[None]).sum(axis=-1)           # rows x nb, exact
+        c = (self.d * dx[None]).astype(np.float32)
+        t = (s.astype(np.float32) * c).astype(np.float32)
+        return t.astype(np.float64).sum(axis=-1).astype(np.float32)
+
+
 def gelu(x):
     x = x.astype(np.float64)
     return (0.5 * x * (1 + np.tanh(np.sqrt(2 / np.pi) * (x + 0.044715 * x ** 3)))).astype(np.float32)
@@ -57,6 +97,7 @@ def main():
     prompt = [2, 818, 5279, 529, 7001, 563]
     nshared = None
     trace = "--trace" in args
+    use_q8 = "--q8" in args
     if "--tokens" in args:
         ntok = int(args[args.index("--tokens") + 1])
     if "--prompt" in args:
@@ -105,6 +146,16 @@ def main():
     cache_v = [[] for _ in range(nl)]
     ple_embed = t[p + "embed_tokens_per_layer.weight"]
     ple_proj = t[p + "per_layer_model_projection.weight"]
+    out_layer = embed
+    if use_q8:
+        for lay in L:
+            for k in ("self_attn.q_proj.weight", "self_attn.k_proj.weight",
+                      "self_attn.v_proj.weight", "self_attn.o_proj.weight",
+                      "mlp.gate_proj.weight", "mlp.up_proj.weight", "mlp.down_proj.weight",
+                      "per_layer_input_gate.weight", "per_layer_projection.weight"):
+                lay[k] = Q8Matrix(lay[k])
+        ple_proj = Q8Matrix(ple_proj)
+        out_layer = Q8Matrix(embed)
     ple_norm = t[p + "per_layer_projection_norm.weight"]
     final_norm = t[p + "norm.weight"]
 
@@ -170,7 +221,7 @@ def main():
             x = x + rmsnorm(pp, lay["post_per_layer_input_norm.weight"])
             x = (x * lay["layer_scalar"][0]).astype(np.float32)
         xn = rmsnorm(x, final_norm)
-        logits = (embed @ xn).astype(np.float64)
+        logits = (out_layer @ xn).astype(np.float64)
         logits = (np.tanh(logits / 30.0) * 30.0).astype(np.float32)
         return int(np.argmax(logits)), float(logits.max())
 
