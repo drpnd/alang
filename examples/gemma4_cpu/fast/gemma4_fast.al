@@ -5,6 +5,8 @@
 //               [--max-pos P] [--shared S] [--trace]
 //   gemma4_fast MODEL --chat [--system TEXT] [--reply N] [--tokenizer FILE]
 //               [--workers W] [--max-pos P] ...
+//   gemma4_fast MODEL --serve [--host H] [--port P] [--api-key KEY]
+//               [--model-name NAME] [--system TEXT] [--reply N] ...
 //   gemma4_fast --tokenizer FILE --encode TEXTS | --decode
 //
 // MODEL is the model.safetensors file of google/gemma-4-E2B or -E4B.
@@ -70,6 +72,15 @@
 //                 line of the standard input, the answer as it comes (see
 //                 "Chat" below; --system TEXT adds a system turn, --reply N
 //                 ends an answer after N tokens, default 2048)
+//   --serve       an HTTP server with OpenAI's chat completions
+//                 (POST /v1/chat/completions, GET /v1/models, see
+//                 serve.al): --host H (default 127.0.0.1) and --port P
+//                 (8080) where it listens, --api-key KEY the bearer token
+//                 that requests must have, --model-name NAME the model's
+//                 id (default: from the path, google/gemma-4-E4B-it in
+//                 the cache of Hugging Face); --system TEXT when a request
+//                 has no system message, --reply N max_tokens when it gives
+//                 none, --max-pos P (default 4096) the room of the cache
 //   --tokenizer F the tokenizer.json (default: the one next to MODEL)
 //   --encode F    the ids of the texts of file F (separated by zero bytes),
 //                 one line each; --decode writes the text of the ids on
@@ -3364,10 +3375,16 @@ fn main(argc: i64, argv: i64) (r: i64) {
                                 mut i = i + 1
                             } else {
                                 if __byte_load(a, 0) == 45 {
-                                    mut r = put_str(2, a)
-                                    mut r = fail(": unknown option")
+                                    // the options of --serve (serve.al)
+                                    let so: i64 = srv_option(a, v)
+                                    if so == 0 {
+                                        mut r = put_str(2, a)
+                                        mut r = fail(": unknown option")
+                                    }
+                                    mut i = i + so - 1
+                                } else {
+                                    mut model = a
                                 }
-                                mut model = a
                             }
                         }
                     }
@@ -3402,6 +3419,9 @@ fn main(argc: i64, argv: i64) (r: i64) {
         mut r = decode_lines()
         __os_exit(0)
     }
+    if g_srv_on == 1 {
+        mut chat_mode = 1
+    }
     if chat_mode == 1 {
         if maxpos_given == 0 {
             mut g_max_pos = 4096
@@ -3409,7 +3429,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
         mut ntok = 1
     }
     if model == 0 {
-        mut r = fail("usage: gemma4_fast MODEL.safetensors [--chat [--system TEXT] [--reply N] [--tokenizer FILE]] [--tokens N] [--prompt T,T,...] [--workers W] [--bf16] [--block-kib K] [--max-pos P] [--shared S] [--trace]")
+        mut r = fail("usage: gemma4_fast MODEL.safetensors [--chat | --serve [--host H] [--port P] [--api-key KEY] [--model-name NAME]] [--system TEXT] [--reply N] [--tokenizer FILE] [--tokens N] [--prompt T,T,...] [--workers W] [--bf16] [--block-kib K] [--max-pos P] [--shared S] [--trace]")
     }
     if np == 0 {
         mut r = fail("the prompt has no tokens")
@@ -3543,7 +3563,11 @@ fn main(argc: i64, argv: i64) (r: i64) {
         mut r = put_num(2, g_max_pos)
         mut r = put_str(2, " positions\n")
         mut g_trace = trace
-        mut r = chat(system, reply_max)
+        if g_srv_on == 1 {
+            mut r = srv_serve(model, reply_max, system)
+        } else {
+            mut r = chat(system, reply_max)
+        }
         __os_exit(0)
     }
 
@@ -3634,3 +3658,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
     }
     mut r = 0
 }
+
+// The server of --serve (an HTTP server with OpenAI's chat completions),
+// with the libraries it imports (lib/http.al, lib/json.al).
+import "examples/gemma4_cpu/fast/serve.al"

@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Check gemma4_fast --serve with OpenAI's Python client and plain HTTP.
+
+    python3 examples/gemma4_cpu/fast/serve_check.py GEMMA4_FAST MODEL [PORT]
+
+Starts GEMMA4_FAST MODEL --serve on PORT (default 18490) with an API key,
+then checks: the models and the health; that the greedy answer
+(temperature 0) is the answer of --chat; that a stream gives the same
+text as a whole answer, with the usage at its end when asked; seed,
+stop strings and max_tokens; that the next message of a conversation
+finds its start in the cache; requests at once (they wait for the
+model); a client that goes away in the middle of a stream; the errors.
+Needs the openai package (pip install openai).
+"""
+import json, socket, subprocess, sys, threading, time
+
+import openai
+
+prog, model = sys.argv[1], sys.argv[2]
+port = int(sys.argv[3]) if len(sys.argv) > 3 else 18490
+KEY = 'test-key'
+fails = []
+
+
+def check(name, cond, info=''):
+    print(('ok   ' if cond else 'FAIL ') + name + ('' if cond else '  ' + repr(info)[:400]))
+    if not cond:
+        fails.append(name)
+
+
+def raw(method, path, body=None, headers=None, key=KEY):
+    """One request over a new connection: (status, headers, body)."""
+    s = socket.create_connection(('127.0.0.1', port), timeout=600)
+    h = {'Host': 'x', 'Connection': 'close'}
+    if key:
+        h['Authorization'] = 'Bearer ' + key
+    if body is not None:
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        h['Content-Type'] = 'application/json'
+        h['Content-Length'] = str(len(body))
+    h.update(headers or {})
+    s.sendall(('%s %s HTTP/1.1\r\n' % (method, path) + ''.join(
+        '%s: %s\r\n' % kv for kv in h.items()) + '\r\n').encode() + (body or b''))
+    data = b''
+    while True:
+        d = s.recv(65536)
+        if not d:
+            break
+        data += d
+    s.close()
+    head, _, rest = data.partition(b'\r\n\r\n')
+    lines = head.decode().split('\r\n')
+    hdr = {k.strip().lower(): v.strip() for k, v in (l.split(':', 1) for l in lines[1:])}
+    return int(lines[0].split()[1]), hdr, rest
+
+
+def chat_answer(msg, reply):
+    """The answer of --chat to one message."""
+    p = subprocess.run([prog, model, '--chat', '--reply', str(reply)], input=(msg + '\n').encode(),
+                       capture_output=True, timeout=600)
+    out = p.stdout.decode('utf-8', 'replace')
+    # "> " before the answer, "\n" after it, "> " for the next message
+    assert out.startswith('> ')
+    return out[2:].rsplit('\n> ', 1)[0]
+
+
+srv = subprocess.Popen([prog, model, '--serve', '--port', str(port), '--api-key', KEY],
+                       stderr=subprocess.PIPE)
+log = []
+threading.Thread(target=lambda: [log.append(l.decode()) for l in srv.stderr], daemon=True).start()
+for _ in range(600):
+    if any(l.startswith('serving ') for l in log):
+        break
+    if srv.poll() is not None:
+        print(''.join(log))
+        sys.exit('the server did not start')
+    time.sleep(0.1)
+
+client = openai.OpenAI(base_url='http://127.0.0.1:%d/v1' % port, api_key=KEY, max_retries=0)
+try:
+    # models and health
+    ms = client.models.list()
+    name = ms.data[0].id
+    check('models', len(ms.data) == 1 and ms.data[0].object == 'model', ms)
+    check('model', client.models.retrieve(name).id == name)
+    st, h, b = raw('GET', '/health', key=None)
+    check('health', st == 200 and json.loads(b) == {'status': 'ok'}, (st, b))
+
+    # greedy: the answer of --chat
+    q = 'What is the capital of France? Answer in one sentence.'
+    r = client.chat.completions.create(model=name, messages=[{'role': 'user', 'content': q}],
+                                       temperature=0, max_tokens=40)
+    greedy = r.choices[0].message.content
+    want = chat_answer(q, 40)
+    check('greedy is --chat', greedy == want, (greedy, want))
+    check('usage', r.usage.completion_tokens <= 40 and r.usage.prompt_tokens > 5, r.usage)
+
+    # the same as a stream, with the usage at the end
+    parts, finish, usage, first_role = [], None, None, None
+    for ch in client.chat.completions.create(model=name, messages=[{'role': 'user', 'content': q}],
+                                             temperature=0, max_tokens=40, stream=True,
+                                             stream_options={'include_usage': True}):
+        if ch.choices:
+            d = ch.choices[0].delta
+            if d.role and first_role is None:
+                first_role = d.role
+            if d.content:
+                parts.append(d.content)
+            if ch.choices[0].finish_reason:
+                finish = ch.choices[0].finish_reason
+        if ch.usage:
+            usage = ch.usage
+    check('stream text', ''.join(parts) == greedy, (''.join(parts), greedy))
+    check('stream role and finish', first_role == 'assistant' and finish == r.choices[0].finish_reason,
+          (first_role, finish))
+    check('stream usage', usage is not None and usage.completion_tokens == r.usage.completion_tokens, usage)
+
+    # the cache: the second message of the conversation runs only its own tokens
+    msgs = [{'role': 'user', 'content': q}, {'role': 'assistant', 'content': greedy},
+            {'role': 'user', 'content': 'And of Italy?'}]
+    r2 = client.chat.completions.create(model=name, messages=msgs, temperature=0, max_tokens=20)
+    cached = r2.usage.prompt_tokens_details.cached_tokens
+    check('cached tokens', cached >= r.usage.prompt_tokens - 2, (cached, r.usage.prompt_tokens))
+
+    # max_tokens
+    r3 = client.chat.completions.create(model=name, messages=[{'role': 'user', 'content': 'Count from 1 to 100.'}],
+                                        temperature=0, max_tokens=5)
+    check('max_tokens', r3.choices[0].finish_reason == 'length' and r3.usage.completion_tokens == 5, r3)
+
+    # stop strings: the text ends before the first one, also in a stream
+    long = client.chat.completions.create(model=name, messages=[{'role': 'user', 'content': 'Count from 1 to 30, separated by commas.'}],
+                                          temperature=0, max_tokens=60).choices[0].message.content
+    stop = long[len(long) // 2: len(long) // 2 + 3]
+    want = long[:long.index(stop)]
+    r4 = client.chat.completions.create(model=name, messages=[{'role': 'user', 'content': 'Count from 1 to 30, separated by commas.'}],
+                                        temperature=0, max_tokens=60, stop=[stop, 'never here'])
+    check('stop', r4.choices[0].message.content == want and r4.choices[0].finish_reason == 'stop',
+          (r4.choices[0].message.content, want, stop))
+    s4 = ''.join(c.choices[0].delta.content or '' for c in client.chat.completions.create(
+        model=name, messages=[{'role': 'user', 'content': 'Count from 1 to 30, separated by commas.'}],
+        temperature=0, max_tokens=60, stop=stop, stream=True) if c.choices)
+    check('stop in a stream', s4 == want, (s4, want))
+
+    # sampling: the same seed, the same answer
+    kw = dict(model=name, messages=[{'role': 'user', 'content': 'Write a line of a poem.'}],
+              temperature=1.0, top_p=0.95, max_tokens=24)
+    a = client.chat.completions.create(seed=7, **kw).choices[0].message.content
+    b2 = client.chat.completions.create(seed=7, **kw).choices[0].message.content
+    others = {client.chat.completions.create(seed=s, **kw).choices[0].message.content for s in (8, 9, 10)}
+    check('seed', a == b2, (a, b2))
+    check('seeds differ', len(others | {a}) > 1, others)
+
+    # requests at once: they wait for the model, each gets its answer
+    res = {}
+    def one(i):
+        res[i] = client.chat.completions.create(model=name, messages=[{'role': 'user', 'content': q}],
+                                                temperature=0, max_tokens=40).choices[0].message.content
+    ts = [threading.Thread(target=one, args=(i,)) for i in range(3)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    check('at once', [res[i] for i in range(3)] == [greedy] * 3, res)
+
+    # a client that goes away in the middle of a stream; the next request is served at once
+    s = socket.create_connection(('127.0.0.1', port))
+    body = json.dumps({'model': name, 'messages': [{'role': 'user', 'content': 'Tell a long story.'}],
+                       'max_tokens': 2000, 'stream': True}).encode()
+    s.sendall(b'POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ' + KEY.encode() +
+              b'\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n' % len(body) + body)
+    got = b''
+    while got.count(b'data: ') < 4:
+        got += s.recv(65536)
+    s.close()
+    t0 = time.time()
+    client.chat.completions.create(model=name, messages=[{'role': 'user', 'content': 'Hi'}], max_tokens=3)
+    check('gone client', time.time() - t0 < 30 and any('client went away' in l for l in log), time.time() - t0)
+
+    # errors
+    for what, method, path, body, key, want_status in [
+            ('no key', 'GET', '/v1/models', None, None, 401),
+            ('wrong key', 'POST', '/v1/chat/completions', {'messages': [{'role': 'user', 'content': 'x'}]}, 'nope', 401),
+            ('not json', 'POST', '/v1/chat/completions', b'{"messages": [', KEY, 400),
+            ('no messages', 'POST', '/v1/chat/completions', {'model': 'x'}, KEY, 400),
+            ('n', 'POST', '/v1/chat/completions', {'messages': [{'role': 'user', 'content': 'x'}], 'n': 2}, KEY, 400),
+            ('tools', 'POST', '/v1/chat/completions', {'messages': [{'role': 'user', 'content': 'x'}],
+                                                      'tools': [{'type': 'function', 'function': {'name': 'f'}}]}, KEY, 400),
+            ('role', 'POST', '/v1/chat/completions', {'messages': [{'role': 'tool', 'content': 'x'}]}, KEY, 400),
+            ('image', 'POST', '/v1/chat/completions', {'messages': [{'role': 'user', 'content': [
+                {'type': 'image_url', 'image_url': {'url': 'http://x'}}]}]}, KEY, 400),
+            ('temperature', 'POST', '/v1/chat/completions', {'messages': [{'role': 'user', 'content': 'x'}],
+                                                            'temperature': 5}, KEY, 400),
+            ('too long', 'POST', '/v1/chat/completions', {'messages': [{'role': 'user', 'content': 'word ' * 6000}]}, KEY, 400),
+            ('not found', 'GET', '/v1/nothing', None, KEY, 404),
+            ('model not found', 'GET', '/v1/models/none', None, KEY, 404),
+            ('method', 'GET', '/v1/chat/completions', None, KEY, 405),
+            ('options', 'OPTIONS', '/v1/chat/completions', None, None, 204)]:
+        st, h, b = raw(method, path, body, key=key)
+        ok = st == want_status
+        if st >= 400:
+            e = json.loads(b)['error']
+            ok = ok and isinstance(e['message'], str) and 'type' in e
+        if what == 'too long':
+            ok = ok and json.loads(b)['error']['code'] == 'context_length_exceeded'
+        check('error: ' + what, ok and h.get('access-control-allow-origin') == '*', (st, b[:200]))
+finally:
+    srv.terminate()
+    srv.wait(timeout=10)
+print(''.join(l for l in log if l.startswith('[serve]'))[-2000:])
+print('serve: %d failures' % len(fails))
+sys.exit(1 if fails else 0)
