@@ -1,0 +1,47 @@
+#!/bin/bash
+# Tests of the libraries in lib/: lib/json.al against Python's json module
+# (json_check.py) and lib/http.al with a server of its own (http_check.py).
+#
+#   bash lib/tests/run.sh [PORT]        (PORT: 18480, for the HTTP test)
+#
+# ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
+# scripts (selfhost/tests/common.sh); without them they are built on macOS
+# with the C bootstrap.  Needs python3.
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+PORT="${1:-18480}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+. "$ROOT/selfhost/tests/common.sh"
+if ! use_compiler || ! use_dfvm_as "$WORK"; then
+    echo "run.sh: could not build the tools (set ALANG_COMPILER and DFVM_AS)" >&2
+    exit 1
+fi
+case "$COMPILER" in
+    /*) ;;
+    *) COMPILER="$PWD/$COMPILER" ;;
+esac
+
+fails=0
+for t in json http; do
+    # from the top of the repository, where the imports are
+    if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
+        || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
+        cat "$WORK/$t.log"
+        echo "FAIL: lib/tests/${t}_test.al does not build"
+        fails=$((fails + 1))
+        continue
+    fi
+    if [ "$t" = json ]; then
+        python3 "$ROOT/lib/tests/json_check.py" "$WORK/json_test" "$WORK" || fails=$((fails + 1))
+    else
+        python3 "$ROOT/lib/tests/http_check.py" "$WORK/http_test" "$PORT" || fails=$((fails + 1))
+    fi
+done
+if [ "$fails" = 0 ]; then
+    echo "All library tests passed"
+else
+    echo "$fails library test(s) failed"
+    exit 1
+fi
