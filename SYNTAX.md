@@ -546,7 +546,13 @@ say "not now", and the coroutine waits and tries again. The libraries:
 
 - `lib/buf.al`: buffers of bytes that grow.
 - `lib/net.al`: TCP sockets, without blocking (`net_listen`,
-  `net_accept`, `net_recv`, `net_send`, `net_close`, `net_gone`).
+  `net_accept`, `net_recv`, `net_send`, `net_close`, `net_gone`), over
+  IPv4 and IPv6: addresses of 16 bytes, an IPv4 one mapped into IPv6
+  (`net_ip_parse`, `net_ip_text`, `net_listen_at`, `net_peer` for the
+  other end of a connection), networks (`net_cidr_parse`, "10.0.0.0/8",
+  "fd00::/8", "all") and access lists of them, where the first rule that
+  holds an address decides (`net_acl_new`, `net_acl_add`,
+  `net_acl_allows`).
 - `lib/http.al`: the server side of HTTP/1.1: requests one after the
   other on a connection, responses whole or in chunks (server-sent
   events).

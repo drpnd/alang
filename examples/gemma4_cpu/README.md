@@ -146,7 +146,7 @@ Options (the full list is at the top of `fast/gemma4_fast.al`):
 | `--tokens N` | print N tokens after the prompt (3) |
 | `--prompt T,T,...` | the prompt as token numbers |
 | `--chat` | a conversation in Gemma 4's turn format |
-| `--serve` | an HTTP server with OpenAI's chat completions; `--host H`, `--port P`, `--api-key KEY`, `--model-name NAME` |
+| `--serve` | an HTTP server with OpenAI's chat completions; `--host H` (IPv4 or IPv6, repeated or a list: `127.0.0.1,::1`), `--port P`, `--allow NETS` and `--deny NETS` (who may come in: `10.0.0.0/8`, `::1`, `all`; the first that holds the client decides), `--api-key KEY`, `--model-name NAME` |
 | `--system TEXT` | a system turn at the start of the chat (with `--serve`: of a request without one) |
 | `--reply N` | end an answer after N tokens (2048; with `--serve`: when a request gives no `max_tokens`) |
 | `--tokenizer FILE` | the `tokenizer.json` (default: the one next to the model) |

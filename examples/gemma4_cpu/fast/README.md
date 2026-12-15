@@ -100,9 +100,30 @@ print(r.choices[0].message.content)
   file in the cache of Hugging Face.
 - `GET /health`: `{"status":"ok"}`.
 
-`--host H` (127.0.0.1) and `--port P` (8080) say where it listens, and
-with `--api-key KEY` every request but `/health` needs the header
-`Authorization: Bearer KEY`. `--system TEXT` is the system turn of a
+`--host H` and `--port P` (8080) say where it listens: 127.0.0.1 when
+no `--host` is given. `--host` takes IPv4 and IPv6 addresses, repeated
+or as a list (`--host 127.0.0.1,::1`), each with a port of its own when
+one follows it (`127.0.0.1:8081`, `[::1]:8081`); `0.0.0.0` is every
+IPv4 address of the machine and `::` every IPv6 one (`--host 0.0.0.0,::`
+for both). With `--api-key KEY` every request but
+`/health` needs the header `Authorization: Bearer KEY`.
+
+`--allow NETS` and `--deny NETS` say which clients may come in: lists of
+addresses and networks (`10.0.0.0/8`, `fd00::/8`, `192.0.2.7`, `::1`,
+`all`), in the order of the command line. The first rule whose network
+holds the client's address decides. An address that no rule holds is
+allowed when there is no `--allow` and denied when there is one, so
+`--allow 10.0.0.0/8` lets in only 10.x.x.x and `--deny 192.0.2.0/24`
+keeps out only those. A client that is kept out gets 403 (`"code":
+"access_denied"`) and the connection is closed. The log names the
+client's address on every line:
+
+```
+serving google/gemma-4-E4B-it on http://127.0.0.1:8080/v1, http://[::1]:8080/v1 (temperature 1.0, top_p 0.95, top_k 64)
+clients: allow ::1/128, allow 10.0.0.0/8, deny all; any other is denied
+[serve] ::1 chat 200: 21 tokens in (0 cached), 40 out; first token after 0.1 s, 46.0 tokens/s
+[serve] 127.0.0.1 denied
+``` `--system TEXT` is the system turn of a
 request that has none, `--reply N` the `max_tokens` of a request that
 gives none (2048), and `--max-pos P` (4096) the room of a conversation.
 
@@ -126,7 +147,9 @@ may be the start of a stop string until it is clear.
 OpenAI's Python client (`pip install openai`): the greedy answer equals
 that of `--chat`, a stream gives the same text as a whole answer, the
 cache, `seed`, `stop`, `max_tokens`, requests at once, a client that
-goes away and the errors.
+goes away, the errors, a client over IPv6, wrong values of `--host`,
+`--port`, `--allow` and `--deny`, and servers with access lists (on
+Linux also clients from 127.0.0.2 and 127.1.2.3).
 
 ## Why it is fast
 

@@ -358,6 +358,7 @@ return). A builtin may also be given by its number.
 | | | | | 74 | `os_map_file` |
 | | | | | 75 | `clock_ns` |
 | | | | | 76 | `socket_pair` |
+| | | | | 77 | `socket_peername` |
 | 80 | `atomic_load` | 87 | `thread_wait` | 94 | `chan_close` |
 | 81 | `atomic_store` | 88 | `thread_wake` | 95 | `chan_can_recv` |
 | 82 | `atomic_add` | 89 | `thread_yield` | 96 | `chan_wait_recv` |
@@ -376,7 +377,7 @@ return). A builtin may also be given by its number.
 | 140 | `sched_set_workers` | 141 | `f32_round` | 142 | `bounds_fail` |
 | 143 | `io_wait` | | | | |
 
-The numbers 77 to 79 are kept for more system calls by name. The
+The numbers 78 and 79 are kept for more system calls by name. The
 builtins from 80 to 99, 140 and 143 are threads, atomic memory, the
 parallel loop, the close of channels, the workers of a scheduler and
 waiting for descriptors (see "Threads and atomic memory"). The builtins from 100 to 139 are the
@@ -524,6 +525,7 @@ one more column there.
 | `socket_setsockopt` | socket, level, option, address, bytes | 0 | `setsockopt` |
 | `socket_getsockopt` | socket, level, option, address, address of the length | 0 | `getsockopt` |
 | `socket_pair` | family, kind, protocol, address of two 4-byte descriptors | 0 | `socketpair` |
+| `socket_peername` | socket, address, address of the 4-byte length (in: the room, out: the bytes written) | 0 | `getpeername`: the address of the other end of a connection |
 | `os_poll` | descriptors, count, milliseconds | how many are ready | `poll`; `ppoll` on aarch64 Linux, with the time built on the stack |
 | `os_set_nonblock` | file | 0 | `fcntl` twice: read the flags, set them with `O_NONBLOCK` added |
 | `os_map_file` | file, bytes | the address of the file's first byte | `mmap` of the file from its start, for reading only (`PROT_READ`, `MAP_PRIVATE`) |
@@ -553,7 +555,7 @@ What the assembler writes for each system:
 | `clock_gettime` (x86-64 only; see `clock_ns`) | | | 228 | 232 |
 | `socket`, `bind`, `listen`, `accept`, `connect` | 97, 104, 106, 30, 98 | 198, 200, 201, 202, 203 | 41, 49, 50, 43, 42 | 97, 104, 106, 30, 98 |
 | `sendto`, `recvfrom`, `setsockopt`, `getsockopt` | 133, 29, 105, 118 | 206, 207, 208, 209 | 44, 45, 54, 55 | 133, 29, 105, 118 |
-| `socketpair` | 135 | 199 | 53 | 135 |
+| `socketpair`, `getpeername` | 135, 31 | 199, 205 | 53, 52 | 135, 31 |
 | Flags of `mmap` for new memory | 4098 | 34 | 34 | 4098 |
 | Flags of `open` in `os_create` | 1537 | 577 | 577 | 1537 |
 | `O_NONBLOCK` | 4 | 2048 | 2048 | 4 |
