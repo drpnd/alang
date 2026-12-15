@@ -84,6 +84,9 @@ try:
     name = ms.data[0].id
     check('models', len(ms.data) == 1 and ms.data[0].object == 'model', ms)
     check('model', client.models.retrieve(name).id == name)
+    st, h, b = raw('GET', '/v1/models/' + name.replace('/', '%2F'))
+    st2, h, b2 = raw('GET', '/v1/models/' + name)
+    check('model escaped and not', st == 200 and st2 == 200 and json.loads(b)['id'] == name, (st, st2, b))
     st, h, b = raw('GET', '/health', key=None)
     check('health', st == 200 and json.loads(b) == {'status': 'ok'}, (st, b))
 

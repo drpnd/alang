@@ -1165,6 +1165,27 @@ fn srv_path_is(p: [u8], w: i64) (r: i64) {
     mut r = http_same(p.ptr, p.len, w)
 }
 
+// 1 when the last part of the path p, from k on, names the model: as it
+// is, or with its "/" as %2F (as clients escape it).
+fn srv_model_is(p: [u8], k: i64) (r: i64) {
+    let n: i64 = p.len - k
+    let out: [u8] = view([u8], __malloc(n + 8), n + 8)
+    let m: i64 = http_unescape(p[k..], out)
+    let w: [u8] = cs(g_srv_name)
+    mut r = 0
+    if m == w.len {
+        mut r = 1
+        let i: i64 = 0
+        while i < m {
+            if out[i] != w[i] {
+                mut r = 0
+            }
+            mut i = i + 1
+        }
+    }
+    let e: i64 = __release(out.ptr, n + 8)
+}
+
 // 1 when the request may go on: no API key is set, or it is the bearer
 // token of the request (else the error is sent).
 fn srv_auth(c: i64) (r: i64) {
@@ -1236,7 +1257,7 @@ fn srv_route(c: i64) (r: i64) {
                                 mut e = buf_str(b, "]}\n")
                                 mut e = http_respond(c, 200, "application/json", buf_view(b), 0)
                             } else {
-                                if http_same(p.ptr + 11, p.len - 11, g_srv_name) == 1 {
+                                if srv_model_is(p, 11) == 1 {
                                     mut e = srv_put_model(b)
                                     mut e = buf_byte(b, 10)
                                     mut e = http_respond(c, 200, "application/json", buf_view(b), 0)

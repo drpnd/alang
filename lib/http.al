@@ -163,8 +163,10 @@ fn http_same(p: i64, n: i64, w: i64) (r: i64) {
         }
         mut i = i + 1
     }
-    if r == 1 && __byte_load(w, n) != 0 {
-        mut r = 0
+    if r == 1 {
+        if __byte_load(w, n) != 0 {
+            mut r = 0
+        }
     }
 }
 
@@ -462,6 +464,48 @@ fn http_path(c: i64) (r: [u8]) {
         mut i = i + 1
     }
     mut r = t
+}
+
+// The value of a hex digit, -1 for another byte.
+fn http_hex(c: i64) (r: i64) {
+    mut r = 0 - 1
+    if c >= '0' && c <= '9' {
+        mut r = c - '0'
+    }
+    if c >= 'A' && c <= 'F' {
+        mut r = c - 'A' + 10
+    }
+    if c >= 'a' && c <= 'f' {
+        mut r = c - 'a' + 10
+    }
+}
+
+// The bytes of s with every %XX (RFC 3986) decoded, into out (s.len
+// bytes are enough): how many.  A "%" without two hex digits stays.
+fn http_unescape(s: [u8], out: [u8]) (r: i64) {
+    let i: i64 = 0
+    mut r = 0
+    while i < s.len {
+        let c: i64 = s[i]
+        let v: i64 = 0 - 1
+        if c == '%' {
+            if i + 2 < s.len {
+                let h: i64 = http_hex(s[i + 1])
+                let l: i64 = http_hex(s[i + 2])
+                if h >= 0 && l >= 0 {
+                    mut v = h * 16 + l
+                }
+            }
+        }
+        if v >= 0 {
+            mut out[r] = v
+            mut i = i + 3
+        } else {
+            mut out[r] = c
+            mut i = i + 1
+        }
+        mut r = r + 1
+    }
 }
 
 // The body of the request (valid until http_next).
