@@ -905,6 +905,25 @@ fn main() (r: i32) { println(w12(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)) mut r =
 # A call with another number of arguments than the function has
 # parameters used to compile: missing arguments were whatever the
 # registers held.
+# A word of the language as a name: the name of the function was lost, and
+# the compiler read address 0; the parameter and the variable were
+# skipped, and the program did something else.
+compile_fails "error_parameter_is_keyword" \
+'fn f(in: i64) (r: i64) { mut r = in }
+fn main() (r: i32) { println(f(3)) mut r = 0 }' \
+    "error: line 1: a parameter needs a name"
+
+compile_fails "error_variable_is_keyword" \
+'fn main() (r: i32) {
+    let route: i64 = 3
+    mut r = 0 }' \
+    "error: line 2: a variable needs a name"
+
+compile_fails "error_function_without_name" \
+'fn route(x: i64) (r: i64) { mut r = x }
+fn main() (r: i32) { mut r = 0 }' \
+    "a function needs a name"
+
 compile_fails "error_wrong_argument_count" \
     'fn f(a: i64, b: i64) (r: i64) { mut r = a + b }
 fn main() (r: i32) { mut r = f(1, 2, 3) }' \

@@ -2405,6 +2405,15 @@ fn parse_expr() (r: i64)
     mut r = nd
 }
 
+// A word of the language stands where a name is needed: what is the thing
+// that needs it.  (It was skipped, and the program then did something
+// else.)
+fn name_error(what: i64) (r: i64)
+{
+    mut r = error_at(cur_line(), what, 0)
+    mut r = advance()
+}
+
 fn parse_params() (r: i64)
 {
     let pname: i64 = 0
@@ -2437,6 +2446,9 @@ fn parse_params() (r: i64)
                     }
                     mut last = wrapper
                 } else {
+                    if cur_type() == 5 && __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 4 && __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 58 {
+                        mut r = name_error("a parameter needs a name that is not a word of the language (such as in or loop)")
+                    }
                     if is_op(44) == 1 {
                         mut r = advance()
                     } else {
@@ -2502,6 +2514,10 @@ fn parse_let() (r: i64)
         mut name = cur_val()
         mut target = emit_ident(name)
         mut r = advance()
+    } else {
+        if cur_type() == 5 {
+            mut r = name_error("a variable needs a name that is not a word of the language (such as in or loop)")
+        }
     }
     // the place: NAME, then indexes and fields in any order
     // (`mut xs[i] = v`, `mut p.x = v`, `mut b.data[i] = v`)
@@ -2862,6 +2878,10 @@ fn parse_fn() (r: i64)
     if cur_type() == 1 {
         mut name = cur_val()
         mut r = advance()
+    } else {
+        // without a name the compiler would follow the address 0 later
+        mut r = name_error("a function needs a name that is not a word of the language (such as route or loop)")
+        mut name = "_"
     }
     mut g_bool_var_count = 0
     // Skip generic type parameters <T> (type erasure: T becomes i64)
