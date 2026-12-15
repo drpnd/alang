@@ -561,9 +561,15 @@ say "not now", and the coroutine waits and tries again. The libraries:
   other on a connection, responses whole or in chunks (server-sent
   events).
 - `lib/json.al`: JSON parsed into a tape of nodes, and written.
+- `lib/spawn.al`: `spawn(q, c)` in place of `__sched_spawn` gives the
+  memory of the coroutine back when it has finished.
+- `lib/proc.al`: programs in processes of their own (`proc_start`), whose
+  output and end a coroutine waits for with `__io_wait`.
+- `lib/sha256.al`: SHA-256.
 
 `examples/llm/serve.al` uses them for an HTTP server with
-OpenAI's chat completions.
+OpenAI's chat completions, and `dfvm/daemon/dfvmd.al` for a daemon that
+runs programs.
 
 ### Standard library operations
 

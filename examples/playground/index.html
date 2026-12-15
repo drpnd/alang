@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>alang playground</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: light-dark(#f4f5f3, #14181a);
+    --panel: light-dark(#ffffff, #1b2124);
+    --line: light-dark(#d5d9d4, #30393d);
+    --text: light-dark(#1b2326, #dfe6e4);
+    --quiet: light-dark(#5c686b, #93a1a3);
+    --accent: light-dark(#0b6e5f, #3fb8a2);
+    --on-accent: light-dark(#ffffff, #0c1715);
+    --bad: light-dark(#a8321f, #f08a72);
+    --code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr);
+    background: var(--page); color: var(--text); font: 15px/1.5 system-ui, sans-serif;
+  }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; }
+  h1 { margin: 0 8px 0 0; font-size: 17px; font-weight: 650; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button, select, input {
+    height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+  }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; opacity: .55; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #run { min-width: 84px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  #run.stop { background: var(--panel); color: var(--bad); border-color: var(--bad); }
+  .where { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+  #daemon { display: flex; gap: 8px; flex-wrap: wrap; }
+  #url { width: 210px; }
+  #token { width: 150px; }
+  [hidden] { display: none !important; }
+
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 0 16px 16px; min-height: 0; }
+  section { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .editor { flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); min-height: 0; }
+  #lines, #source, #output, #assembly { font: 13px/20px var(--code); tab-size: 4; }
+  #lines { margin: 0; padding: 12px 8px 12px 12px; text-align: right; color: var(--quiet); overflow: hidden; user-select: none; }
+  #lines .bad { color: var(--bad); font-weight: 700; }
+  #source { padding: 12px 12px 12px 8px; border: 0; outline: 0; resize: none; background: none; white-space: pre; overflow: auto; }
+  .input { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--line); }
+  .input label { color: var(--quiet); }
+  #stdin { height: 60px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: none; resize: vertical; font: 13px/20px var(--code); }
+  #args { font: 13px/20px var(--code); }
+
+  .tabs { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .tabs button { height: 30px; border-color: transparent; background: none; color: var(--quiet); }
+  .tabs button[aria-selected=true] { color: var(--text); background: var(--page); }
+  #state { margin: 0; min-height: 41px; padding: 9px 12px; border-top: 1px solid var(--line); color: var(--quiet); font-variant-numeric: tabular-nums; }
+  #state.bad { color: var(--bad); }
+  #output, #assembly { flex: 1; margin: 0; padding: 12px; overflow: auto; white-space: pre; }
+  #output .err { color: var(--bad); }
+
+  @media (max-width: 800px) {
+    body { height: auto; min-height: 100dvh; }
+    main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 60vh minmax(50vh, auto); }
+    .where { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>alang playground</h1>
+  <select id="programs" aria-label="Example program"></select>
+  <button id="run" title="Ctrl+Enter or ⌘ Enter">Run</button>
+  <div class="where">
+    <select id="where" aria-label="Where the program runs">
+      <option value="page">In this page (WebAssembly)</option>
+      <option value="daemon">On a daemon (machine code)</option>
+    </select>
+    <form id="daemon" hidden>
+      <input id="url" type="url" value="http://127.0.0.1:3386" aria-label="Address of the daemon" required>
+      <input id="token" type="password" placeholder="Token" aria-label="Token of the daemon" autocomplete="off" required>
+      <button id="connect">Connect</button>
+    </form>
+  </div>
+</header>
+<main>
+  <section aria-label="Program">
+    <div class="editor">
+      <pre id="lines" aria-hidden="true"></pre>
+      <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Program in alang"></textarea>
+    </div>
+    <div class="input">
+      <label for="args">Arguments</label>
+      <input id="args" autocomplete="off" placeholder="words with spaces between them">
+      <label for="stdin">Input</label>
+      <textarea id="stdin" spellcheck="false"></textarea>
+    </div>
+  </section>
+  <section aria-label="Result">
+    <div class="tabs" role="tablist">
+      <button role="tab" id="tab-output" aria-controls="output" aria-selected="true">Output</button>
+      <button role="tab" id="tab-assembly" aria-controls="assembly" aria-selected="false">DFVM assembly</button>
+    </div>
+    <pre id="output" role="tabpanel" aria-labelledby="tab-output" tabindex="0"></pre>
+    <pre id="assembly" role="tabpanel" aria-labelledby="tab-assembly" tabindex="0" hidden></pre>
+    <p id="state" role="status"></p>
+  </section>
+</main>
+<script type="module" src="playground.js"></script>
+</body>
+</html>

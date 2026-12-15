@@ -136,6 +136,24 @@ of Life; `python3 -m http.server -d OUT` serves it. `extern fn` and
 `parser` and `dfvm-as` are the two programs that
 `selfhost/tests/run_fixed_point.sh WORKDIR` leaves in `WORKDIR/g1`.
 
+### Load and Run Programs at Run Time
+
+A page or another program can load DFVM programs while it runs:
+`web/dfvm.js` compiles alang in the page and runs the result there as
+WebAssembly, or sends it to `dfvmd`, a daemon for aarch64 and x86-64 that
+runs it as machine code.
+
+```bash
+bash examples/playground/build.sh OUT    # an editor that runs programs on both
+python3 -m http.server -d OUT            # or open OUT/playground.html
+bash dfvm/daemon/build.sh BIN            # dfvmd and the assembler it needs
+BIN/dfvmd                                # its token is in ~/.dfvmd/token
+```
+
+Whoever has the token can run programs on the machine of the daemon; read
+[dfvm/daemon/DAEMON.md](dfvm/daemon/DAEMON.md) before you let it listen on
+a network.
+
 ### Run the Test Suite
 
 ```bash
@@ -169,12 +187,13 @@ alang/
 │   └── tests/          # Self-hosting tests
 ├── dfvm/
 │   ├── ASSEMBLY.md     # DFVM assembly text format
+│   ├── daemon/         # dfvmd: runs DFVM programs that come over HTTP
 │   ├── dfvm.c          # C interpreter
-│   ├── dfvm_wasm.c     # WebAssembly interpreter
+│   ├── dfvm_wasm.c     # WebAssembly interpreter (older; web/dfvm.js runs compiled programs)
 │   ├── swift/          # Swift interpreter (iOS)
 │   └── rust/           # Rust interpreter
-├── lib/                # Libraries: buffers, JSON, sockets, HTTP, the page of a web app
-├── web/                # JavaScript that runs alang programs in a page
+├── lib/                # Libraries: buffers, JSON, sockets, HTTP, processes, the page of a web app
+├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── examples/           # 100+ example programs
 ├── DFIR.md             # DFIR specification
 ├── SYNTAX.md           # EBNF grammar
@@ -249,6 +268,7 @@ generation can.
 - [Language Reference & Tutorial](docs/design/14-language-reference.md)
 - [DFIR Specification](DFIR.md)
 - [Syntax (EBNF)](SYNTAX.md)
+- [Running DFVM programs: the daemon and the page](dfvm/daemon/DAEMON.md)
 - [Implementation Status](docs/design/12-implementation-status.md)
 - [Design Documents](docs/design/)
 

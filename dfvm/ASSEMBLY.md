@@ -1505,6 +1505,14 @@ dfvm-as parser.dfasm --run program.al program --exec
 
 compiles `program.al` with a compiler that exists only in memory.
 
+## Loading programs at run time
+
+`dfvm/daemon/` has `dfvmd`, a daemon that takes DFVM assembly over HTTP
+and runs it as machine code, each program in a process of its own, and
+`web/dfvm.js` does the same in a web page with WebAssembly: the assembler
+as a module (`dfvm-as` through `--target=web`) translates the text in the
+page. `dfvm/daemon/DAEMON.md` describes both.
+
 ## What the compiler can translate today
 
 The assembly text and the bytecode of `--dfvm` cover the same part of the

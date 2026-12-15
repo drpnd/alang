@@ -1,6 +1,10 @@
 /**
  * dfvm.js — JavaScript wrapper for the DFVM WebAssembly module
  *
+ * This is the older interpreter for bytecode, with a part of the
+ * instructions.  web/dfvm.js compiles programs in the page and runs them
+ * as WebAssembly.
+ *
  * Usage:
  *   const dfvm = await DFVM.create();
  *   await dfvm.loadFile("program.dfvm");

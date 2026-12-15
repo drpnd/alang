@@ -298,6 +298,10 @@ export class App {
     // Text goes to the option print(text, fd) as it comes, or line by line
     // to the console.
     output(fd, bytes) {
+        if (this.options.write) {
+            this.options.write(bytes.slice(), fd);
+            return bytes.length;
+        }
         const out = this.out[fd];
         // decode() needs a copy when the memory is shared
         out.text += out.decoder.decode(bytes, { stream: true });
@@ -368,6 +372,7 @@ export class App {
 //   host    the functions of JavaScript for the `extern fn`s of the
 //           program, by name; `this` is the App in each of them
 //   print   print(text, fd) gets the output: fd 1, or 2 for errors
+//   write   write(bytes, fd) gets it as it is, in place of print
 //   stdin   text or bytes for the standard input
 //   files   the files the program finds: { "name": text or bytes }
 //   fs      another object like MemoryFiles
