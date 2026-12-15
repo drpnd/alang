@@ -1,608 +1,415 @@
-// Gemma-4-E2B Interactive Chat in alang with MLX GPU backend
+// Gemma 4 E2B and E4B on Apple's GPU: a chat written in alang over the
+// MLX bridge (mlx_bridge.h).
 //
-// Usage:
-//   /tmp/gemma4_e2b google/gemma-4-E2B --chat          (interactive)
-//   /tmp/gemma4_e2b google/gemma-4-E2B "Your prompt"    (single)
+//   gemma4_mlx MODEL [--system TEXT] [--reply N] [--max-pos P] [PROMPT]
+//   gemma4_mlx MODEL --raw TEXT [--tokens N] [--max-pos P]
+//
+// MODEL is a model.safetensors file, its folder, or a Hugging Face id in
+// the local cache (google/gemma-4-E4B-it).  Use the instruction-tuned
+// models (-it) for a chat; the base models do not know the turn format.
+//
+// With PROMPT the program answers that one message and ends.  Without it,
+// it is a chat: one message per line of the standard input, each answer
+// printed as it comes.  In a chat, /clear starts a new conversation and
+// /quit or /exit (or the end of the input) ends it; Ctrl-C stops an
+// answer and keeps the conversation.  The speed of each answer goes to
+// the standard error.
+//
+//   --system TEXT  a system turn at the start of each conversation
+//   --reply N      an answer ends after N tokens (default 2048)
+//   --max-pos P    room for P tokens of conversation (default 8192)
+//   --raw TEXT     no turn format: the N tokens (--tokens, default 32) that
+//                  follow <bos>TEXT, for the base models ("The capital of
+//                  France is")
+//
+// The turn format of Gemma 4 (the chat_template.jinja of the -it models):
+//
+//   <bos><|turn>system\n{system}<turn|>\n
+//   <|turn>user\n{message}<turn|>\n<|turn>model\n{answer}<turn|>\n
+//   <|turn>user\n{message}<turn|>\n<|turn>model\n ...
+//
+// The program writes each turn as this text and gives it to the tokenizer
+// as one string, the special tokens with it, as transformers tokenizes
+// the template's text.  An answer ends at <turn|> (or another of the
+// model's eos_token_id); its <turn|> and "\n" go in front of the next
+// message, also when --reply or Ctrl-C cut the answer.  Every token of an
+// answer is printed and then run through the model, so the cache always
+// holds exactly the conversation so far.
+//
+// Built by build.sh with the C bootstrap, linked with mlx_bridge.cpp and
+// terminal.cpp.
 
-// === Syscalls ===
-fn sys_write(fd: i64, buf: i64, len: i64) (r: i64) {
-    mut r = __syscall(4, fd, buf, len)
-}
-fn sys_read(fd: i64, buf: i64, len: i64) (r: i64) {
-    mut r = __syscall(3, fd, buf, len)
-}
+extern fn gm_load(model: i64, max_pos: i64) (r: i64)
+extern fn gm_max_pos() (r: i64)
+extern fn gm_forward(ids: i64, n: i64, pos: i64) (r: i64)
+extern fn gm_is_stop(id: i64) (r: i64)
+extern fn gm_tokenize(text: i64, len: i64, out: i64, max: i64) (r: i64)
+extern fn gm_print_token(id: i64) (r: i64)
+extern fn gm_print_end() (r: i64)
+extern fn gm_read_line(buf: i64, max: i64, prompt: i64) (r: i64)
+extern fn gm_answer_begin() (r: i64)
+extern fn gm_answer_end() (r: i64)
+extern fn gm_interrupted() (r: i64)
+extern fn gm_time_ms() (r: i64)
 
-// === Print helpers ===
-fn print_str(s: i64) (r: i64) {
-    let len: i64 = 0
-    mut len = 0
-    while __byte_load(s, len) != 0 {
-        mut len = len + 1
+let g_line_max: i64 = 65536
+
+let g_text: i64 = 0       // the text of the turn for the tokenizer
+let g_text_len: i64 = 0
+let g_text_cap: i64 = 0
+let g_ids: i64 = 0        // its tokens (i64 each)
+let g_ids_cap: i64 = 0
+let g_one: i64 = 0        // room for one token
+let g_line: i64 = 0       // a line of the standard input
+
+let g_pos: i64 = 0        // the next position of the conversation
+let g_open: i64 = 0       // 1 when the last answer still needs <turn|>\n
+let g_max_pos: i64 = 0
+let g_reply: i64 = 2048
+let g_system: i64 = 0     // the system text, or 0
+
+// === Text ===
+
+fn str_len(s: i64) (r: i64) {
+    mut r = 0
+    while __byte_load(s, r) != 0 {
+        mut r = r + 1
     }
-    mut r = sys_write(1, s, len)
 }
-fn print_line(s: i64) (r: i64) {
-    mut r = print_str(s)
-    let nl: i64 = 0
-    mut nl = __malloc(2)
-    __byte_store(nl, 0, 10)
-    __byte_store(nl, 1, 0)
-    mut r = sys_write(1, nl, 1)
+
+fn str_eq(a: i64, b: i64) (r: i64) {
+    let i: i64 = 0
+    mut r = 1
+    let go: i64 = 1
+    while go == 1 {
+        let ca: i64 = __byte_load(a, i)
+        let cb: i64 = __byte_load(b, i)
+        if ca != cb {
+            mut r = 0
+            mut go = 0
+        } else if ca == 0 {
+            mut go = 0
+        }
+        mut i = i + 1
+    }
 }
-fn print_int(n: i64) (r: i64) {
-    let buf: i64 = 0
-    mut buf = __malloc(32)
-    let i: i64 = 30
-    mut i = 30
-    __byte_store(buf, 30, 0)
+
+// The number written in s, or -1.
+fn parse_num(s: i64) (r: i64) {
+    mut r = 0
+    let i: i64 = 0
+    let c: i64 = __byte_load(s, 0)
+    if c == 0 {
+        mut r = -1
+    }
+    while c != 0 {
+        if c < 48 || c > 57 {
+            mut r = -1
+            mut c = 0
+        } else {
+            mut r = r * 10 + c - 48
+            mut i = i + 1
+            mut c = __byte_load(s, i)
+        }
+    }
+}
+
+fn write_all(fd: i64, p: i64, n: i64) (r: i64) {
+    mut r = 0
+    while r < n {
+        let w: i64 = __syscall(4, fd, p + r, n - r)
+        if w <= 0 {
+            mut n = r
+        } else {
+            mut r = r + w
+        }
+    }
+}
+
+fn put(s: i64) (r: i64) {
+    mut r = write_all(1, s, str_len(s))
+}
+
+fn eput(s: i64) (r: i64) {
+    mut r = write_all(2, s, str_len(s))
+}
+
+// n in decimal on fd.
+fn put_num(fd: i64, n: i64) (r: i64) {
+    let buf: i64 = __malloc(32)
+    let i: i64 = 31
+    if n < 0 {
+        mut r = write_all(fd, "-", 1)
+        mut n = 0 - n
+    }
     if n == 0 {
-        __byte_store(buf, 29, 48)
-        mut i = 28
+        mut i = i - 1
+        __byte_store(buf, i, 48)
     }
     while n > 0 {
         mut i = i - 1
         __byte_store(buf, i, 48 + n % 10)
         mut n = n / 10
     }
-    if i == 30 {
-        mut i = 29
+    mut r = write_all(fd, buf + i, 31 - i)
+}
+
+fn text_reset() (r: i64) {
+    mut g_text_len = 0
+    mut r = 0
+}
+
+// Add the n bytes at p to the turn's text (0 when there is no room).
+fn text_add_n(p: i64, n: i64) (r: i64) {
+    mut r = 0
+    if g_text_len + n <= g_text_cap {
+        let i: i64 = 0
+        while i < n {
+            __byte_store(g_text, g_text_len + i, __byte_load(p, i))
+            mut i = i + 1
+        }
+        mut g_text_len = g_text_len + n
+        mut r = 1
     }
-    mut r = sys_write(1, buf + i, 30 - i)
 }
 
-// Write a single byte to stdout
-fn write_byte(ch: i64) {
-    let buf: i64 = 0
-    mut buf = __malloc(2)
-    __byte_store(buf, 0, ch)
-    __byte_store(buf, 1, 0)
-    sys_write(1, buf, 1)
+fn text_add(s: i64) (r: i64) {
+    mut r = text_add_n(s, str_len(s))
 }
 
-// Read a line from stdin with line editing support.
-// Handles: Backspace (8), Ctrl-H (8), Delete (127), Enter (10)
-// Returns length, or -1 on EOF.
-// Read a line from stdin. Returns length, or -1 on EOF.
-// Uses the C++ bridge which ensures proper terminal state (ICANON + ECHO)
-// so backspace, arrow keys, and line editing work correctly.
-fn read_line(buf: i64, maxlen: i64) (len: i64) {
-    mut len = __mlx_read_line(buf, maxlen)
+// === Running the model ===
+
+// Run the turn's text through the model at g_pos.  Returns the token
+// after it, -1 when it does not fit or the model failed, -2 when the
+// conversation is too long (nothing was run).
+fn run_text() (r: i64) {
+    let n: i64 = gm_tokenize(g_text, g_text_len, g_ids, g_ids_cap)
+    if n < 0 || n > g_ids_cap {
+        mut r = eput("gemma4_mlx: the tokenizer failed\n")
+        mut r = -1
+    } else if g_pos + n + 3 > g_max_pos {
+        mut r = eput("(the conversation is too long: /clear starts a new one)\n")
+        mut r = -2
+    } else {
+        mut r = gm_forward(g_ids, n, g_pos)
+        if r >= 0 {
+            mut g_pos = g_pos + n
+        }
+    }
 }
 
-// Case-insensitive string compare. Returns 1 if equal.
-fn str_eq(a: i64, b: i64) (r: i64) {
-    let i: i64 = 0
-    mut i = 0
-    mut r = 1
-    while __byte_load(a, i) != 0 {
-        let ca: i64 = 0
-        mut ca = __byte_load(a, i)
-        let cb: i64 = 0
-        mut cb = __byte_load(b, i)
-        if ca >= 65 {
-            if ca <= 90 {
-                mut ca = ca + 32
+// Print the answer that begins with token next, at most limit tokens.
+// Returns the number of tokens printed, or -1 when the model failed.
+fn answer(next: i64, limit: i64) (r: i64) {
+    let start: i64 = gm_time_ms()
+    let n: i64 = 0
+    let go: i64 = 1
+    let full: i64 = 0
+    while go == 1 {
+        if gm_is_stop(next) == 1 {
+            mut go = 0
+        } else if n >= limit {
+            mut go = 0
+        } else if gm_interrupted() == 1 {
+            mut go = 0
+        } else if g_pos + 3 > g_max_pos {
+            mut full = 1
+            mut go = 0
+        } else {
+            mut r = gm_print_token(next)
+            mut n = n + 1
+            __mem_store(g_one, next)
+            mut next = gm_forward(g_one, 1, g_pos)
+            mut g_pos = g_pos + 1
+            if next < 0 {
+                mut go = 0
             }
         }
-        if cb >= 65 {
-            if cb <= 90 {
-                mut cb = cb + 32
+    }
+    mut r = gm_print_end()
+    mut r = put("\n")
+    if full == 1 {
+        mut r = eput("(the conversation is full: /clear starts a new one)\n")
+    }
+    let ms: i64 = gm_time_ms() - start
+    if ms < 1 {
+        mut ms = 1
+    }
+    mut r = eput("[")
+    mut r = put_num(2, n)
+    mut r = eput(" tokens, ")
+    let tenths: i64 = n * 10000 / ms
+    mut r = put_num(2, tenths / 10)
+    mut r = eput(".")
+    mut r = put_num(2, tenths % 10)
+    mut r = eput(" tokens/s]\n")
+    mut r = n
+    if next < 0 {
+        mut r = -1
+    }
+}
+
+// One message of the conversation and its answer.
+fn turn(msg: i64, len: i64) (r: i64) {
+    mut r = text_reset()
+    if g_pos == 0 {
+        mut r = text_add("<bos>")
+        if g_system != 0 {
+            mut r = text_add("<|turn>system\n")
+            mut r = text_add(g_system)
+            mut r = text_add("<turn|>\n")
+        }
+    }
+    if g_open == 1 {
+        mut r = text_add("<turn|>\n")
+    }
+    mut r = text_add("<|turn>user\n")
+    mut r = text_add_n(msg, len)
+    if text_add("<turn|>\n<|turn>model\n") == 0 {
+        mut r = eput("(the message is too long)\n")
+    } else {
+        mut r = gm_answer_begin()
+        let next: i64 = run_text()
+        if next >= 0 {
+            mut g_open = 1
+            mut next = answer(next, g_reply)
+        }
+        if next == -1 {
+            mut r = eput("(the model failed: a new conversation starts)\n")
+            mut g_pos = 0
+            mut g_open = 0
+        }
+        mut r = gm_answer_end()
+    }
+}
+
+fn chat() (r: i64) {
+    let go: i64 = 1
+    while go == 1 {
+        let n: i64 = gm_read_line(g_line, g_line_max, "> ")
+        if n == -1 {
+            mut go = 0
+        } else if n > 0 {
+            if str_eq(g_line, "/quit") == 1 || str_eq(g_line, "/exit") == 1 {
+                mut go = 0
+            } else if str_eq(g_line, "/clear") == 1 {
+                mut g_pos = 0
+                mut g_open = 0
+                mut r = eput("(a new conversation)\n")
+            } else {
+                mut r = turn(g_line, n)
             }
         }
-        if ca != cb {
-            mut r = 0
+    }
+    mut r = 0
+}
+
+// <bos>text and the tokens after it, without the turn format.
+fn raw(text: i64, tokens: i64) (r: i64) {
+    mut r = text_reset()
+    mut r = text_add("<bos>")
+    if text_add(text) == 0 {
+        mut r = eput("(the text is too long)\n")
+        mut r = 1
+    } else {
+        mut r = gm_answer_begin()
+        let next: i64 = run_text()
+        if next >= 0 {
+            mut next = answer(next, tokens)
+        }
+        mut r = gm_answer_end()
+        mut r = 0
+        if next < 0 {
+            mut r = 1
+        }
+    }
+}
+
+fn usage() (r: i64) {
+    mut r = eput("usage: gemma4_mlx MODEL [--system TEXT] [--reply N] [--max-pos P] [PROMPT]\n")
+    mut r = eput("       gemma4_mlx MODEL --raw TEXT [--tokens N] [--max-pos P]\n")
+    mut r = 2
+}
+
+fn main(argc: i32, argv: i64) (r: i32) {
+    let n_args: i64 = argc
+    let model: i64 = 0
+    let prompt: i64 = 0
+    let raw_text: i64 = 0
+    let tokens: i64 = 32
+    let max_pos: i64 = 8192
+    let bad: i64 = 0
+    let i: i64 = 1
+    while i < n_args {
+        let a: i64 = __mem_load(argv + i * 8)
+        let v: i64 = 0
+        if i + 1 < n_args {
+            mut v = __mem_load(argv + i * 8 + 8)
+        }
+        if str_eq(a, "--system") == 1 && v != 0 {
+            mut g_system = v
+            mut i = i + 1
+        } else if str_eq(a, "--reply") == 1 && v != 0 {
+            mut g_reply = parse_num(v)
+            if g_reply < 1 {
+                mut bad = 1
+            }
+            mut i = i + 1
+        } else if str_eq(a, "--tokens") == 1 && v != 0 {
+            mut tokens = parse_num(v)
+            if tokens < 1 {
+                mut bad = 1
+            }
+            mut i = i + 1
+        } else if str_eq(a, "--max-pos") == 1 && v != 0 {
+            mut max_pos = parse_num(v)
+            if max_pos < 64 {
+                mut bad = 1
+            }
+            mut i = i + 1
+        } else if str_eq(a, "--raw") == 1 && v != 0 {
+            mut raw_text = v
+            mut i = i + 1
+        } else if __byte_load(a, 0) == 45 {
+            mut bad = 1
+        } else if model == 0 {
+            mut model = a
+        } else if prompt == 0 {
+            mut prompt = a
+        } else {
+            mut bad = 1
         }
         mut i = i + 1
     }
-    if __byte_load(b, i) != 0 {
-        mut r = 0
-    }
-}
-
-// Check if the last n tokens appear anywhere earlier in history
-fn check_repeat(history: i64, gen: i64, n: i64) (r: i64) {
-    mut r = 0
-    if gen >= n * 2 {
-        let j: i64 = 0
-        mut j = 0
-        while j <= gen - n * 2 {
-            let i: i64 = 0
-            mut i = 0
-            let ok: i64 = 1
-            mut ok = 1
-            while i < n {
-                let a: i64 = 0
-                mut a = __mem_load(history + (j + i) * 8)
-                let b: i64 = 0
-                mut b = __mem_load(history + (gen - n + i) * 8)
-                if a != b {
-                    mut ok = 0
-                }
-                mut i = i + 1
-            }
-            if ok == 1 {
-                mut r = 1
-            }
-            mut j = j + 1
-        }
-    }
-}
-
-// Check if the same token appears consecutively count times
-fn check_consecutive(history: i64, gen: i64, count: i64) (r: i64) {
-    mut r = 0
-    if gen >= count {
-        let last: i64 = 0
-        mut last = __mem_load(history + (gen - 1) * 8)
-        mut r = 1
-        let i: i64 = 2
-        mut i = 2
-        while i <= count {
-            let tok: i64 = 0
-            mut tok = __mem_load(history + (gen - i) * 8)
-            if tok != last {
-                mut r = 0
-            }
-            mut i = i + 1
-        }
-    }
-}
-
-// Print stats: N tokens, X tok/s
-fn print_stats(gen: i64, elapsed_ms: i64) {
-    if gen == 0 {
-        return
-    }
-    // Print: " [N tokens, X tok/s]"
-    write_byte(32)
-    write_byte(91)
-    print_int(gen)
-    let sp_str: i64 = 0
-    mut sp_str = __malloc(16)
-    __byte_store(sp_str, 0, 32)
-    __byte_store(sp_str, 1, 116)
-    __byte_store(sp_str, 2, 111)
-    __byte_store(sp_str, 3, 107)
-    __byte_store(sp_str, 4, 115)
-    __byte_store(sp_str, 5, 44)
-    __byte_store(sp_str, 6, 32)
-    __byte_store(sp_str, 7, 0)
-    print_str(sp_str)
-    if elapsed_ms > 0 {
-        let tps: i64 = 0
-        mut tps = gen * 1000 / elapsed_ms
-        print_int(tps)
-        let tps_str: i64 = 0
-        mut tps_str = __malloc(16)
-        __byte_store(tps_str, 0, 32)
-        __byte_store(tps_str, 1, 116)
-        __byte_store(tps_str, 2, 111)
-        __byte_store(tps_str, 3, 107)
-        __byte_store(tps_str, 4, 47)
-        __byte_store(tps_str, 5, 115)
-        __byte_store(tps_str, 6, 93)
-        __byte_store(tps_str, 7, 0)
-        print_str(tps_str)
-    }
-}
-
-// Terminal echo control via C++ bridge
-fn disable_echo() {
-    __mlx_disable_echo()
-}
-fn restore_echo() {
-    __mlx_restore_echo()
-}
-
-// === Chat mode ===
-fn run_chat(model_path: i64) (r: i64) {
-    __mlx_terminal_init()
-    mut r = print_line("")
-    mut r = print_line("==========================================================")
-    mut r = print_line("  Gemma-4-E2B Interactive Chat (alang + MLX GPU backend)")
-    mut r = print_line("  Type 'quit' or 'exit' to leave. 'clear' to reset.")
-    mut r = print_line("==========================================================")
-    mut r = print_line("")
-
-    let pos: i64 = 0
-    mut pos = 0
-    let last_token: i64 = 0
-    mut last_token = __mlx_forward(2, pos)
-    mut pos = 1
-
-    let input_buf: i64 = 0
-    mut input_buf = __malloc(4096)
-
-    // Token history buffer for repetition detection
-    let hist: i64 = 0
-    mut hist = __malloc(512 * 8)
-
-    let quit_str: i64 = 0
-    mut quit_str = __malloc(8)
-    __byte_store(quit_str, 0, 113)
-    __byte_store(quit_str, 1, 117)
-    __byte_store(quit_str, 2, 105)
-    __byte_store(quit_str, 3, 116)
-    __byte_store(quit_str, 4, 0)
-
-    let exit_str: i64 = 0
-    mut exit_str = __malloc(8)
-    __byte_store(exit_str, 0, 101)
-    __byte_store(exit_str, 1, 120)
-    __byte_store(exit_str, 2, 105)
-    __byte_store(exit_str, 3, 116)
-    __byte_store(exit_str, 4, 0)
-
-    let clear_str: i64 = 0
-    mut clear_str = __malloc(8)
-    __byte_store(clear_str, 0, 99)
-    __byte_store(clear_str, 1, 108)
-    __byte_store(clear_str, 2, 101)
-    __byte_store(clear_str, 3, 97)
-    __byte_store(clear_str, 4, 114)
-    __byte_store(clear_str, 5, 0)
-
-    let chatting: i64 = 1
-    mut chatting = 1
-    while chatting == 1 {
-        mut r = print_str("You> ")
-        let input_len: i64 = 0
-        mut input_len = read_line(input_buf, 4096)
-
-        if input_len < 0 {
-            if input_len == -2 {
-                mut r = print_line("Interrupted")
-            }
-            mut chatting = 0
-        } else {
-            if input_len == 0 {
-                mut chatting = chatting
-            } else {
-                if str_eq(input_buf, quit_str) == 1 {
-                    mut chatting = 0
-                } else {
-                    if str_eq(input_buf, exit_str) == 1 {
-                        mut chatting = 0
-                    } else {
-                        if str_eq(input_buf, clear_str) == 1 {
-                            mut r = print_str("Resetting... ")
-                            mut r = __mlx_load_model(model_path)
-                            mut r = print_line("OK")
-                            mut pos = 0
-                            mut last_token = __mlx_forward(2, pos)
-                            mut pos = 1
-                        } else {
-                            let tok_n_ptr: i64 = 0
-                            mut tok_n_ptr = __malloc(8)
-                            let tok_result: i64 = 0
-                            mut tok_result = __mlx_tokenize(input_buf, tok_n_ptr)
-                            let n_tok: i64 = 0
-                            mut n_tok = __mem_load(tok_n_ptr)
-                            if n_tok > 0 {
-                                // Detect model type: 0=E2B, 1=E4B
-                                let mt: i64 = 0
-                                mut mt = __mlx_get_model_type()
-                                // E2B uses Gemma chat template; E4B uses Q:/A: format
-                                if mt == 0 {
-                                    mut last_token = __mlx_forward(105, pos)
-                                    mut pos = pos + 1
-                                    mut last_token = __mlx_forward(2364, pos)
-                                    mut pos = pos + 1
-                                    mut last_token = __mlx_forward(108, pos)
-                                    mut pos = pos + 1
-                                } else {
-                                    // E4B: feed newline A: after user questionQ: " prefix
-                                    // Q=3689, :=236761, space=236743
-                                    mut last_token = __mlx_forward(3689, pos)
-                                    mut pos = pos + 1
-                                    mut last_token = __mlx_forward(236787, pos)
-                                    mut pos = pos + 1
-                                    mut last_token = __mlx_forward(236743, pos)
-                                    mut pos = pos + 1
-                                }
-                                // Feed user tokens (skip BOS)
-                                let ti: i64 = 0
-                                mut ti = 0
-                                while ti < n_tok {
-                                    let tok: i64 = 0
-                                    mut tok = __mem_load(tok_result + ti * 8)
-                                    if ti == 0 {
-                                        if tok == 2 {
-                                            // Skip BOS
-                                        } else {
-                                            mut last_token = __mlx_forward(tok, pos)
-                                            mut pos = pos + 1
-                                        }
-                                    } else {
-                                        mut last_token = __mlx_forward(tok, pos)
-                                        mut pos = pos + 1
-                                    }
-                                    mut ti = ti + 1
-                                }
-                                if mt == 0 {
-                                    mut last_token = __mlx_forward(106, pos)
-                                    mut pos = pos + 1
-                                    mut last_token = __mlx_forward(108, pos)
-                                    mut pos = pos + 1
-                                    mut last_token = __mlx_forward(105, pos)
-                                    mut pos = pos + 1
-                                    mut last_token = __mlx_forward(4368, pos)
-                                    mut pos = pos + 1
-                                    mut last_token = __mlx_forward(108, pos)
-                                    mut pos = pos + 1
-                                } else {
-                                    // E4B: feed newline A: suffix
-                                    mut last_token = __mlx_forward(107, pos)
-                                    mut pos = pos + 1
-                                    mut last_token = __mlx_forward(236776, pos)
-                                    mut pos = pos + 1
-                                    mut last_token = __mlx_forward(236787, pos)
-                                    mut pos = pos + 1
-                                }
-
-                                mut r = print_str("Gemma> ")
-                                disable_echo()
-
-                                let max_gen: i64 = 200
-                                mut max_gen = 200
-                                let gen: i64 = 0
-                                mut gen = 0
-                                let actual_gen: i64 = 0
-                                mut actual_gen = 0
-                                let start_time: i64 = 0
-                                let start_time: i64 = 0
-                                mut start_time = __mlx_get_time_ms()
-
-                                while gen < max_gen {
-                                    if last_token == 1 {
-                                        mut gen = max_gen
-                                    } else {
-                                        if last_token == 106 {
-                                            mut gen = max_gen
-                                        } else {
-                                            // E4B: stop on newline FIRST (before repetition check)
-                                            // This ensures complete responses stay in context
-                                            if mt == 1 {
-                                                if gen > 0 {
-                                                    if last_token == 107 {
-                                                        mut gen = max_gen
-                                                    }
-                                                }
-                                                if gen >= 20 {
-                                                    mut gen = max_gen
-                                                }
-                                            }
-                                            if gen < max_gen {
-                                                __mem_store(hist + gen * 8, last_token)
-                                                let text_len: i64 = 0
-                                                mut text_len = __mlx_detokenize(last_token)
-                                                // Repetition: only for E2B or as fallback for E4B
-                                                if mt == 0 {
-                                                    if gen >= 3 {
-                                                        if check_consecutive(hist, gen + 1, 4) == 1 {
-                                                            mut gen = max_gen
-                                                        }
-                                                    }
-                                                    if gen < max_gen {
-                                                        if gen >= 9 {
-                                                            if check_repeat(hist, gen + 1, 3) == 1 {
-                                                                mut gen = max_gen
-                                                            }
-                                                        }
-                                                    }
-                                                    if gen < max_gen {
-                                                        if gen >= 12 {
-                                                            if check_repeat(hist, gen + 1, 4) == 1 {
-                                                                mut gen = max_gen
-                                                            }
-                                                        }
-                                                    }
-                                                } else {
-                                                    // E4B: only consecutive(5) as fallback
-                                                    if gen >= 5 {
-                                                        if check_consecutive(hist, gen + 1, 5) == 1 {
-                                                            mut gen = max_gen
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            if gen < max_gen {
-                                                let nt: i64 = 0
-                                                mut nt = __mlx_forward(last_token, pos)
-                                                mut last_token = nt
-                                                mut pos = pos + 1
-                                                mut gen = gen + 1
-                                                mut actual_gen = actual_gen + 1
-                                            }
-                                        }
-                                    }
-                                }
-                                let end_time: i64 = 0
-                                let end_time: i64 = 0
-                                mut end_time = __mlx_get_time_ms()
-                                restore_echo()
-                                let elapsed_ms: i64 = 0
-                                mut elapsed_ms = end_time - start_time
-                                if elapsed_ms < 1 {
-                                    mut elapsed_ms = 1
-                                }
-                                print_stats(actual_gen, elapsed_ms)
-                                mut r = print_line("")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    mut r = print_line("Bye!")
-}
-
-// === Main ===
-fn main(argc: i32, argv: i64) (r: i32) {
-    mut r = print_line("Gemma-4-E2B Inference (alang + MLX GPU backend)")
-
-    if argc < 2 {
-        mut r = print_line("Usage: gemma4_e2b <model.safetensors> [--chat] [prompt]")
+    if model == 0 || bad == 1 || (prompt != 0 && raw_text != 0) {
+        mut r = usage()
+    } else if gm_load(model, max_pos) != 0 {
         mut r = 1
     } else {
-        let model_path: i64 = 0
-        mut model_path = __mem_load(argv + 8)
-
-        mut r = print_str("Loading model... ")
-        let model: i64 = 0
-        mut model = __mlx_load_model(model_path)
-        if model < 0 {
-            mut r = print_line("Failed!")
-            mut r = 1
+        mut g_max_pos = gm_max_pos()
+        mut g_line = __malloc(g_line_max)
+        mut g_text_cap = g_line_max + 256
+        if g_system != 0 {
+            mut g_text_cap = g_text_cap + str_len(g_system)
+        }
+        if prompt != 0 {
+            mut g_text_cap = g_text_cap + str_len(prompt)
+        }
+        if raw_text != 0 {
+            mut g_text_cap = g_text_cap + str_len(raw_text)
+        }
+        mut g_text = __malloc(g_text_cap)
+        mut g_ids_cap = g_text_cap + 16
+        mut g_ids = __malloc(g_ids_cap * 8)
+        mut g_one = __malloc(8)
+        if raw_text != 0 {
+            mut r = raw(raw_text, tokens)
+        } else if prompt != 0 {
+            mut r = turn(prompt, str_len(prompt))
+            mut r = 0
         } else {
-            mut r = print_line("OK (GPU)")
-
-            let chat_mode: i64 = 0
-            mut chat_mode = 0
-            if argc > 2 {
-                let arg2: i64 = 0
-                mut arg2 = __mem_load(argv + 16)
-                let dash_chat: i64 = 0
-                mut dash_chat = __malloc(8)
-                __byte_store(dash_chat, 0, 45)
-                __byte_store(dash_chat, 1, 45)
-                __byte_store(dash_chat, 2, 99)
-                __byte_store(dash_chat, 3, 104)
-                __byte_store(dash_chat, 4, 97)
-                __byte_store(dash_chat, 5, 116)
-                __byte_store(dash_chat, 6, 0)
-                if str_eq(arg2, dash_chat) == 1 {
-                    mut chat_mode = 1
-                }
-            }
-
-            if chat_mode == 1 {
-                mut r = run_chat(model_path)
-                mut r = 0
-            } else {
-                // Single prompt mode
-                let prompt_ptr: i64 = 0
-                mut prompt_ptr = 0
-                if argc > 2 {
-                    mut prompt_ptr = __mem_load(argv + 16)
-                }
-                let tokens: i64 = 0
-                mut tokens = __malloc(256 * 8)
-                let n_tokens: i64 = 0
-                mut n_tokens = 0
-                __mem_store(tokens, 2)
-                mut n_tokens = 1
-                if argc > 2 {
-                    mut r = print_str("Tokenizing prompt... ")
-                    let tok_ptr: i64 = 0
-                    mut tok_ptr = __malloc(8)
-                    let tok_result: i64 = 0
-                    mut tok_result = __mlx_tokenize(prompt_ptr, tok_ptr)
-                    let n_tok: i64 = 0
-                    mut n_tok = __mem_load(tok_ptr)
-                    mut r = print_int(n_tok)
-                    mut r = print_line(" tokens")
-                    let ti: i64 = 0
-                    mut ti = 0
-                    while ti < n_tok {
-                        let tok: i64 = 0
-                        mut tok = __mem_load(tok_result + ti * 8)
-                        if ti == 0 {
-                            if tok == 2 {
-                                // Skip BOS
-                            } else {
-                                __mem_store(tokens + n_tokens * 8, tok)
-                                mut n_tokens = n_tokens + 1
-                            }
-                        } else {
-                            __mem_store(tokens + n_tokens * 8, tok)
-                            mut n_tokens = n_tokens + 1
-                        }
-                        mut ti = ti + 1
-                    }
-                }
-                mut r = print_str("Prompt tokens: ")
-                mut r = print_int(n_tokens)
-                mut r = print_line("")
-                mut r = print_line("Output:")
-
-                let pos: i64 = 0
-                mut pos = 0
-                let pi: i64 = 0
-                mut pi = 0
-                let cur_token: i64 = 0
-                mut cur_token = 2
-                while pi < n_tokens {
-                    mut cur_token = __mem_load(tokens + pi * 8)
-                    let next_tok: i64 = 0
-                    mut next_tok = __mlx_forward(cur_token, pos)
-                    mut pos = pos + 1
-                    mut pi = pi + 1
-                }
-
-                let hist: i64 = 0
-                mut hist = __malloc(512 * 8)
-                let max_gen: i64 = 200
-                mut max_gen = 200
-                let gen: i64 = 0
-                mut gen = 0
-                let actual_gen: i64 = 0
-                mut actual_gen = 0
-                let start_time: i64 = 0
-                let start_time: i64 = 0
-                mut start_time = __mlx_get_time_ms()
-                mut cur_token = __mlx_forward(__mem_load(tokens + (n_tokens - 1) * 8), pos)
-                mut pos = pos + 1
-                while gen < max_gen {
-                    if cur_token == 1 {
-                        mut gen = max_gen
-                    } else {
-                        __mem_store(hist + gen * 8, cur_token)
-                        let text_len: i64 = 0
-                        mut text_len = __mlx_detokenize(cur_token)
-                        if gen >= 3 {
-                            if check_consecutive(hist, gen + 1, 4) == 1 {
-                                mut gen = max_gen
-                            }
-                        }
-                        if gen < max_gen {
-                            if gen >= 9 {
-                                if check_repeat(hist, gen + 1, 3) == 1 {
-                                    mut gen = max_gen
-                                }
-                            }
-                        }
-                        if gen < max_gen {
-                            if gen >= 12 {
-                                if check_repeat(hist, gen + 1, 4) == 1 {
-                                    mut gen = max_gen
-                                }
-                            }
-                        }
-                        if gen < max_gen {
-                            let nt: i64 = 0
-                            mut nt = __mlx_forward(cur_token, pos)
-                            mut cur_token = nt
-                            mut pos = pos + 1
-                            mut gen = gen + 1
-                            mut actual_gen = actual_gen + 1
-                        }
-                    }
-                }
-                let end_time: i64 = 0
-                let end_time: i64 = 0
-                mut end_time = __mlx_get_time_ms()
-                let elapsed_ms: i64 = 0
-                mut elapsed_ms = end_time - start_time
-                if elapsed_ms < 1 {
-                    mut elapsed_ms = 1
-                }
-                print_stats(actual_gen, elapsed_ms)
-                mut r = print_line("")
-                mut r = print_line("Done.")
-                mut r = 0
-            }
+            mut r = eput("Gemma 4 on the GPU (MLX).  /clear starts a new conversation, /quit ends.\n")
+            mut r = chat()
         }
     }
 }

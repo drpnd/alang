@@ -8,7 +8,10 @@ engine:
 |---|---|---|
 | `fast/` | `gemma4_fast`, the engine to use: every core, 8-bit weights, the prompt in blocks, a chat with a tokenizer written in alang | the self-hosting compiler and the DFVM assembler alone (no C compiler, linker or library) |
 | this directory | the first engine (`alang_*.al`): one thread, reads the layers from the file for every token; the reference for the first tokens | the C bootstrap, linked with libm (macOS) |
-| `legacy/` | the earliest engines (`gemma_cpu.cpp` in C++, `gemma4_alang.al` with C helpers), kept for history and no longer maintained | clang++ and the C bootstrap |
+| `legacy/` | the earliest engines (`gemma_cpu.cpp` in C++ under `gemma4_e2b.al`, `gemma4_alang.al` with C helpers), kept for history and no longer maintained | clang++ and the C bootstrap |
+
+The same models run on Apple's GPU in [`../gemma4_mlx`](../gemma4_mlx/README.md):
+a chat in alang over a C++ library that runs them with MLX.
 
 `fast/README.md` describes `gemma4_fast` in detail: how it is built,
 why it is fast, the tokenizer, the chat and its checks.

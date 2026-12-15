@@ -1,182 +1,143 @@
 #!/usr/bin/env python3
-"""
-Interactive chat with Gemma-4-E2B using alang + MLX backend.
+"""A chat with Gemma 4 E2B or E4B on Apple's GPU, in Python.
 
-Usage:
-  python3 examples/gemma4_mlx/chat.py
-  python3 examples/gemma4_mlx/chat.py --max-tokens 200
-  python3 examples/gemma4_mlx/chat.py --system "You are a helpful assistant"
+The chat of the alang program gemma4_mlx (gemma4_mlx.al) written in
+Python over the same library, for trying things out:
+
+    python3 examples/gemma4_mlx/chat.py [MODEL] [--system TEXT] [--reply N]
+                                        [--max-pos P] [--lib LIB]
+
+MODEL is a model.safetensors file, its folder or a Hugging Face id in the
+local cache (default google/gemma-4-E4B-it).  LIB is the library that
+build.sh makes (default $GEMMA4_MLX_LIB or
+/tmp/gemma4_mlx/libgemma4_mlx.dylib).
+
+One message per line.  /clear starts a new conversation; /quit, /exit
+or the end of the input ends the chat; Ctrl-C stops an answer and keeps
+the conversation.
 """
-import ctypes
+import argparse
 import os
+import signal
 import sys
 import time
-import subprocess
-import argparse
 
-ALANG_DIR = os.path.expanduser("~/projects/alang")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bridge import DEFAULT_LIB, Bridge  # noqa: E402
 
-def build_bridge():
-    """Build the MLX bridge shared library."""
-    mlx_dir = subprocess.check_output(
-        ["python3", "-c", "import mlx; print(mlx.__path__[0])"]
-    ).decode().strip()
-    sdkroot = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
-    lib_path = "/tmp/mlx_bridge_chat.so"
-    subprocess.check_call([
-        "clang++", "-O2", "-std=c++20", "-shared", "-fPIC",
-        "-I", os.path.join(mlx_dir, "include"),
-        "-o", lib_path,
-        os.path.join(ALANG_DIR, "examples/gemma4_mlx/mlx_bridge.cpp"),
-        "-L", os.path.join(mlx_dir, "lib"), "-lmlx", "-ljaccl",
-        "-framework", "Metal", "-framework", "Foundation", "-framework", "QuartzCore",
-        "-isysroot", sdkroot,
-        "-Wl,-rpath," + os.path.join(mlx_dir, "lib"),
-    ], stderr=subprocess.DEVNULL)
-    return lib_path
+DEFAULT_MODEL = "google/gemma-4-E4B-it"
 
-def load_bridge(lib_path):
-    """Load the MLX bridge and set up function signatures."""
-    lib = ctypes.CDLL(lib_path)
-    lib.mlx_load_model.argtypes = [ctypes.c_char_p]
-    lib.mlx_load_model.restype = ctypes.c_long
-    lib.mlx_forward.argtypes = [ctypes.c_int, ctypes.c_int]
-    lib.mlx_forward.restype = ctypes.c_int
-    lib.mlx_tokenize.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)]
-    lib.mlx_tokenize.restype = ctypes.POINTER(ctypes.c_long)
-    lib.mlx_detokenize.argtypes = [ctypes.c_int]
-    lib.mlx_detokenize.restype = ctypes.c_int
-    return lib
 
-def tokenize(lib, text):
-    """Tokenize text, return list of token IDs."""
-    n = ctypes.c_int(0)
-    ptr = lib.mlx_tokenize(text.encode(), ctypes.byref(n))
-    if not ptr:
-        return []
-    return [ptr[i] for i in range(n.value)]
+def turn_text(message, first, after_answer, system=None):
+    """The text of a user's turn in the format of Gemma 4, the same as
+    gemma4_mlx.al writes: <bos> and the system turn at the start of a
+    conversation, the end of the last answer (<turn|>\\n) after one."""
+    text = ""
+    if first:
+        text = "<bos>"
+        if system is not None:
+            text += f"<|turn>system\n{system}<turn|>\n"
+    if after_answer:
+        text += "<turn|>\n"
+    return text + f"<|turn>user\n{message}<turn|>\n<|turn>model\n"
 
-def detokenize(lib, token_id):
-    """Decode a single token to text (prints to stdout)."""
-    lib.mlx_detokenize(token_id)
+
+class Chat:
+    def __init__(self, bridge, system=None, reply=2048):
+        self.bridge = bridge
+        self.system = system
+        self.reply = reply
+        self.interrupted = False
+        self.clear()
+
+    def clear(self):
+        self.pos = 0               # the next position of the conversation
+        self.after_answer = False  # the last answer still needs <turn|>\n
+
+    def _on_sigint(self, signum, frame):
+        self.interrupted = True
+
+    def say(self, message):
+        """Print the answer to message; returns its number of tokens."""
+        b = self.bridge
+        ids = b.tokenize(turn_text(message, self.pos == 0, self.after_answer, self.system))
+        if self.pos + len(ids) + 3 > b.max_pos:
+            print("(the conversation is too long: /clear starts a new one)", file=sys.stderr)
+            return 0
+        self.interrupted = False
+        old = signal.signal(signal.SIGINT, self._on_sigint)
+        n = 0
+        full = False
+        try:
+            token = b.forward(ids, self.pos)
+            self.pos += len(ids)
+            self.after_answer = True
+            start = time.monotonic()
+            sys.stdout.flush()
+            while not b.is_stop(token) and n < self.reply and not self.interrupted:
+                if self.pos + 3 > b.max_pos:
+                    full = True
+                    break
+                # print the token, then run it: the cache always holds the
+                # conversation as printed
+                b.print_token(token)
+                n += 1
+                token = b.forward([token], self.pos)
+                self.pos += 1
+            b.print_end()
+            os.write(1, b"\n")
+            if full:
+                print("(the conversation is full: /clear starts a new one)", file=sys.stderr)
+            secs = max(time.monotonic() - start, 1e-3)
+            print(f"[{n} tokens, {n / secs:.1f} tokens/s]", file=sys.stderr)
+        except RuntimeError:
+            b.print_end()
+            print("\n(the model failed: a new conversation starts)", file=sys.stderr)
+            self.clear()
+        finally:
+            signal.signal(signal.SIGINT, old)
+        return n
+
 
 def main():
-    parser = argparse.ArgumentParser(description="Interactive Gemma-4-E2B chat")
-    parser.add_argument("--max-tokens", type=int, default=200,
-                        help="Max tokens to generate per response")
-    parser.add_argument("--system", type=str, default="",
-                        help="System prompt")
-    parser.add_argument("--model-path", type=str, default="",
-                        help="Path to model.safetensors")
-    args = parser.parse_args()
+    ap = argparse.ArgumentParser(description="A chat with Gemma 4 on the GPU (MLX).")
+    ap.add_argument("model", nargs="?", default=DEFAULT_MODEL)
+    ap.add_argument("--system", help="a system turn at the start of each conversation")
+    ap.add_argument("--reply", type=int, default=2048, help="most tokens of an answer")
+    ap.add_argument("--max-pos", type=int, default=8192, help="tokens of conversation")
+    ap.add_argument("--lib", default=DEFAULT_LIB)
+    args = ap.parse_args()
+    if args.reply < 1 or args.max_pos < 64:
+        ap.error("--reply must be at least 1 and --max-pos at least 64")
 
-    # Build bridge
-    print("Building MLX bridge...", file=sys.stderr, flush=True)
-    lib_path = build_bridge()
-    lib = load_bridge(lib_path)
-
-    # Get model path
-    if args.model_path:
-        model_path = args.model_path
-    else:
-        from huggingface_hub import hf_hub_download
-        model_path = hf_hub_download("google/gemma-4-E2B", "model.safetensors")
-
-    # Load model
-    print("Loading Gemma-4-E2B model...", file=sys.stderr, flush=True)
-    t0 = time.time()
-    handle = lib.mlx_load_model(model_path.encode())
-    if handle == 0:
-        print("Error: Failed to load model", file=sys.stderr)
-        sys.exit(1)
-    print(f"Model loaded in {time.time()-t0:.1f}s\n", file=sys.stderr, flush=True)
-
-    # Chat loop
-    pos = 0  # Global position counter (for RoPE/KV cache)
-    bos_token = 2  # Gemma BOS token
-    eos_token = 1  # Gemma EOS token
-
-    # Feed BOS token
-    lib.mlx_forward(bos_token, pos)
-    pos = 1
-
-    # System prompt
-    if args.system:
-        sys_tokens = tokenize(lib, args.system)
-        for t in sys_tokens:
-            lib.mlx_forward(t, pos)
-            pos += 1
-
-    print("=" * 60)
-    print("  Gemma-4-E2B Interactive Chat (alang + MLX GPU backend)")
-    print(f"  Speed: ~50 tok/s | Max tokens/response: {args.max_tokens}")
-    print("  Type 'quit' or 'exit' to leave. 'clear' to reset context.")
-    print("=" * 60)
-    print()
-
+    bridge = Bridge(args.lib)
+    bridge.load(args.model, args.max_pos)
+    chat = Chat(bridge, args.system, args.reply)
+    tty = sys.stdin.isatty()
+    if tty:
+        import readline  # noqa: F401  (line editing and history for input())
+    print("Gemma 4 on the GPU (MLX).  /clear starts a new conversation, /quit ends.",
+          file=sys.stderr)
     while True:
         try:
-            user_input = input("You> ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print("\nBye!")
+            line = input("> " if tty else "")
+        except EOFError:
             break
-
-        if not user_input:
+        except KeyboardInterrupt:
+            print()
             continue
-        if user_input.lower() in ("quit", "exit"):
-            print("Bye!")
+        line = line.rstrip("\r")
+        if not line:
+            continue
+        if line in ("/quit", "/exit"):
             break
-        if user_input.lower() == "clear":
-            # Reload model to reset KV cache
-            print("Resetting context...", file=sys.stderr, flush=True)
-            lib.mlx_load_model(model_path.encode())
-            pos = 0
-            lib.mlx_forward(bos_token, pos)
-            pos = 1
-            if args.system:
-                for t in tokenize(lib, args.system):
-                    lib.mlx_forward(t, pos)
-                    pos += 1
-            print("Context cleared.\n")
+        if line == "/clear":
+            chat.clear()
+            print("(a new conversation)", file=sys.stderr)
             continue
+        chat.say(line)
+    bridge.unload()
 
-        # Tokenize user input
-        input_tokens = tokenize(lib, user_input)
-        if not input_tokens:
-            print("(tokenization failed)\n")
-            continue
-
-        # Feed input tokens (prefill)
-        for t in input_tokens:
-            lib.mlx_forward(t, pos)
-            pos += 1
-
-        # Generate response
-        print("Gemma> ", end="", flush=True)
-        last_token = input_tokens[-1]
-        gen_count = 0
-        gen_times = []
-
-        for i in range(args.max_tokens):
-            t0 = time.time()
-            last_token = lib.mlx_forward(last_token, pos)
-            t1 = time.time()
-            gen_times.append(t1 - t0)
-            pos += 1
-
-            # Decode and print token
-            detokenize(lib, last_token)
-            sys.stdout.flush()
-
-            if last_token == eos_token:
-                break
-            gen_count += 1
-
-        # Print stats
-        if gen_times:
-            avg = sum(gen_times) / len(gen_times)
-            print(f"  [{gen_count} tokens, {1/avg:.1f} tok/s]")
-        print()
 
 if __name__ == "__main__":
     main()

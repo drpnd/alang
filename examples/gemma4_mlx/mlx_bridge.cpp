@@ -1,1241 +1,1059 @@
-// MLX Bridge for alang: GPU-accelerated Gemma-4-E2B inference.
-// All computations done in float32 (matching the Python reference implementation).
+// The MLX bridge: Gemma 4 E2B and E4B on Apple's GPU, for gemma4_mlx.al
+// and chat.py.  The C interface is in mlx_bridge.h.
+//
+// The forward pass follows Gemma 4 in Hugging Face transformers
+// (models/gemma4/modeling_gemma4.py):
+//
+//   - local (sliding) layers attend to the last sliding_window positions,
+//     global (full) layers to all of them;
+//   - rotary positions: local layers turn every pair (i, i + hd/2) of a
+//     head by pos * theta^(-2i/hd); global layers are "proportional": only
+//     the first partial_rotary_factor * hd/2 pairs turn, at the same
+//     frequencies theta^(-2i/hd) of the whole head, the others not at all;
+//   - q, k and v are RMS-normalized per head (v without a weight) and the
+//     attention has no further scale;
+//   - the last num_kv_shared_layers layers take their keys and values from
+//     the last earlier layer of their kind;
+//   - per-layer inputs (PLE): a row of embed_tokens_per_layer for each
+//     token, mixed with a projection of the embedding, gate each layer's
+//     output;
+//   - every layer ends with a multiplication by its layer_scalar; the
+//     logits are capped by final_logit_softcapping.
+//
+// Numbers: the weights stay bf16 as in the file and every matrix product
+// takes bf16 vectors (MLX sums in f32), as transformers computes a bf16
+// model; the residual stream, the norms, the rotations and the attention
+// are f32.  The cache of keys and values is bf16.
+//
+// Memory: the matrices and the embedding (one copy, also the output
+// matrix) are read onto the GPU; the per-layer embedding table, 4.7 GB
+// (E2B) or 5.6 GB (E4B), stays in the file and the rows of the tokens are
+// read when they are needed.  The vision and audio towers are not read.
+
+#include "mlx_bridge.h"
+
 #include <mlx/mlx.h>
-#include <mlx/fast.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <cmath>
-#include <unistd.h>
-#include <vector>
-#include <unordered_map>
+#include <memory>
+#include <optional>
 #include <string>
-#include <fcntl.h>
-#include <stdio.h>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
 #include <dirent.h>
-#include <termios.h>
+#include <fcntl.h>
 #include <signal.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace mx = mlx::core;
 
-// Load bf16 from file as MLX bfloat16 array (matching Python reference)
-static mx::array load_bf16(int fd, long offset, std::vector<int> shape) {
-    size_t n = 1;
-    for (auto d : shape) n *= d;
-    size_t nbytes = n * 2;
-    void* buf = malloc(nbytes);
-    if (!buf) { fprintf(stderr, "malloc failed for %zu bytes\n", nbytes); exit(1); }
-    lseek(fd, offset, SEEK_SET);
-    size_t total = 0;
-    while (total < nbytes) {
-        size_t to_read = nbytes - total;
-        if (to_read > 1073741824UL) to_read = 1073741824UL;  // 1 GB max per read (macOS read limit)
-        ssize_t rn = read(fd, (char*)buf + total, to_read);
-        if (rn <= 0) break;
-        total += rn;
+namespace {
+
+// ---------------------------------------------------------------------------
+// A small JSON reader for config.json, generation_config.json and the
+// header of the safetensors file.
+
+struct Json {
+    enum Kind { Null, Bool, Num, Str, Arr, Obj } kind = Null;
+    bool b = false;
+    double num = 0;
+    std::string str;
+    std::vector<Json> arr;
+    std::vector<std::pair<std::string, Json>> obj;
+
+    const Json *get(const std::string &key) const {
+        if (kind != Obj) return nullptr;
+        for (auto &kv : obj)
+            if (kv.first == key) return &kv.second;
+        return nullptr;
     }
-    mx::Shape s(shape.begin(), shape.end());
-    auto arr = mx::array(buf, s, mx::bfloat16, [](void* p) { free(p); });
-    arr.eval();
-    return arr;
-}
-
-static mx::array rmsnorm_op(const mx::array& x, const mx::array& w, float eps) {
-    auto xf = mx::astype(x, mx::float32);
-    auto ms = mx::mean(xf * xf, std::vector<int>{-1}, true);
-    return mx::astype(x * mx::rsqrt(ms + eps) * w, mx::bfloat16);
-}
-
-static mx::array gelu_op(const mx::array& x) {
-    auto xf = mx::astype(x, mx::float32);
-    auto inner = 0.7978845808f * (xf + 0.044715f * xf * xf * xf);
-    return mx::astype(0.5f * xf * (1.0f + mx::tanh(inner)), mx::bfloat16);
-}
-
-static mx::array t2(const mx::array& a) { return mx::astype(mx::transpose(a, std::vector<int>{1, 0}), mx::float32); }
-// Cast input to float32 and weight to float32 only during matmul (not cached)
-static mx::array matmul_f32(const mx::array& x, const mx::array& w) {
-    return mx::matmul(mx::astype(x, mx::float32), mx::astype(w, mx::float32));
-}
-
-struct KVPair { mx::array k = mx::array(0); mx::array v = mx::array(0); bool valid = false; };
-
-struct Gemma4Model {
-    int hidden_size=1536, num_layers=35, num_heads=8, num_kv_heads=1;
-    int vocab_size=262144, intermediate_size=6144, ple_dim=256, sliding_window=512;
-    float logit_softcapping=30.0f, rms_eps=1e-6f;
-    int num_kv_shared=20;
-    float embed_scale, ple_embed_scale=16.0f;
-    float ple_input_scale=0.7071f, ple_proj_scale;
-    int layers_per_cycle=5;  // E2B: 4 sliding + 1 full = 5; E4B: 5 sliding + 1 full = 6
-
-    mx::array embed_tokens = mx::array(0);
-    mx::array embed_ple = mx::array(0);
-    mx::array ple_proj = mx::array(0);
-    mx::array ple_norm = mx::array(0);
-    mx::array norm = mx::array(0);
-    mx::array lm_head = mx::array(0);  // Pre-computed for speed
-
-    std::vector<mx::array> ln1, post_attn_ln, pre_ff_ln, post_ff_ln, post_ple_ln;
-    std::vector<mx::array> q_proj, k_proj, v_proj, o_proj, q_norm, k_norm;
-    std::vector<mx::array> gate, up, down, ple_gate, ple_proj_layer;
-    std::vector<float> layer_scalar;
-    std::vector<int> layer_inter_size;  // per-layer intermediate size
-    std::vector<int> head_dims;
-    std::vector<std::string> layer_types;
-    std::vector<mx::array> kv_k, kv_v;
-    std::unordered_map<std::string, KVPair> shared_kv;
-    int max_seq = 2048;  // reduced from 4096 to save GPU memory
+    bool is_num() const { return kind == Num; }
 };
 
-static Gemma4Model* g_model = nullptr;
-static char g_model_id[256] = "google/gemma-4-E2B";  // Default, overridden by config
+class JsonParser {
+  public:
+    JsonParser(const char *p, const char *end) : p_(p), end_(end) {}
 
-static void apply_rope(mx::array& q, mx::array& k, int pos, int head_dim, float theta, float partial_rotary) {
-    int rot_dim = (int)(head_dim * partial_rotary);
-    if (rot_dim % 2) rot_dim--;
-    int half = rot_dim / 2;
-    if (!half) return;
-
-    auto freqs = mx::power(mx::array(theta), -mx::arange(0, half, mx::float32) / mx::array((float)half));
-    auto angles = mx::array({(float)pos}) * freqs;
-    auto cos_v = mx::cos(angles), sin_v = mx::sin(angles);
-
-    auto q1 = mx::slice(q, {0,0}, {q.shape()[0], half});
-    auto q2 = mx::slice(q, {0,half}, {q.shape()[0], rot_dim});
-    auto k1 = mx::slice(k, {0,0}, {k.shape()[0], half});
-    auto k2 = mx::slice(k, {0,half}, {k.shape()[0], rot_dim});
-
-    auto qn1 = q1*cos_v - q2*sin_v, qn2 = q1*sin_v + q2*cos_v;
-    auto kn1 = k1*cos_v - k2*sin_v, kn2 = k1*sin_v + k2*cos_v;
-
-    if (rot_dim < head_dim) {
-        q = mx::concatenate({qn1, qn2, mx::slice(q, {0,rot_dim}, {q.shape()[0], head_dim})}, -1);
-        k = mx::concatenate({kn1, kn2, mx::slice(k, {0,rot_dim}, {k.shape()[0], head_dim})}, -1);
-    } else {
-        q = mx::concatenate({qn1, qn2}, -1);
-        k = mx::concatenate({kn1, kn2}, -1);
+    bool parse(Json &out) {
+        if (!value(out, 0)) return false;
+        ws();
+        return p_ == end_;
     }
+
+  private:
+    const char *p_, *end_;
+
+    void ws() {
+        while (p_ < end_ && (*p_ == ' ' || *p_ == '\t' || *p_ == '\n' || *p_ == '\r')) p_++;
+    }
+    bool lit(const char *s) {
+        size_t n = strlen(s);
+        if ((size_t)(end_ - p_) < n || memcmp(p_, s, n) != 0) return false;
+        p_ += n;
+        return true;
+    }
+    static void utf8(std::string &s, unsigned c) {
+        if (c < 0x80) {
+            s += (char)c;
+        } else if (c < 0x800) {
+            s += (char)(0xC0 | (c >> 6));
+            s += (char)(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            s += (char)(0xE0 | (c >> 12));
+            s += (char)(0x80 | ((c >> 6) & 0x3F));
+            s += (char)(0x80 | (c & 0x3F));
+        } else {
+            s += (char)(0xF0 | (c >> 18));
+            s += (char)(0x80 | ((c >> 12) & 0x3F));
+            s += (char)(0x80 | ((c >> 6) & 0x3F));
+            s += (char)(0x80 | (c & 0x3F));
+        }
+    }
+    bool hex4(unsigned &c) {
+        if (end_ - p_ < 4) return false;
+        c = 0;
+        for (int i = 0; i < 4; i++) {
+            char h = *p_++;
+            c <<= 4;
+            if (h >= '0' && h <= '9') c |= h - '0';
+            else if (h >= 'a' && h <= 'f') c |= h - 'a' + 10;
+            else if (h >= 'A' && h <= 'F') c |= h - 'A' + 10;
+            else return false;
+        }
+        return true;
+    }
+    bool string(std::string &s) {
+        if (p_ >= end_ || *p_ != '"') return false;
+        p_++;
+        while (p_ < end_ && *p_ != '"') {
+            char c = *p_++;
+            if (c != '\\') {
+                s += c;
+                continue;
+            }
+            if (p_ >= end_) return false;
+            char e = *p_++;
+            switch (e) {
+            case '"': s += '"'; break;
+            case '\\': s += '\\'; break;
+            case '/': s += '/'; break;
+            case 'b': s += '\b'; break;
+            case 'f': s += '\f'; break;
+            case 'n': s += '\n'; break;
+            case 'r': s += '\r'; break;
+            case 't': s += '\t'; break;
+            case 'u': {
+                unsigned c1;
+                if (!hex4(c1)) return false;
+                if (c1 >= 0xD800 && c1 < 0xDC00 && end_ - p_ >= 6 && p_[0] == '\\' && p_[1] == 'u') {
+                    p_ += 2;
+                    unsigned c2;
+                    if (!hex4(c2)) return false;
+                    c1 = 0x10000 + ((c1 - 0xD800) << 10) + (c2 - 0xDC00);
+                }
+                utf8(s, c1);
+                break;
+            }
+            default: return false;
+            }
+        }
+        if (p_ >= end_) return false;
+        p_++;
+        return true;
+    }
+    bool value(Json &v, int depth) {
+        if (depth > 64) return false;
+        ws();
+        if (p_ >= end_) return false;
+        char c = *p_;
+        if (c == '{') {
+            p_++;
+            v.kind = Json::Obj;
+            ws();
+            if (p_ < end_ && *p_ == '}') { p_++; return true; }
+            for (;;) {
+                ws();
+                std::string key;
+                if (!string(key)) return false;
+                ws();
+                if (p_ >= end_ || *p_ != ':') return false;
+                p_++;
+                v.obj.emplace_back(std::move(key), Json());
+                if (!value(v.obj.back().second, depth + 1)) return false;
+                ws();
+                if (p_ < end_ && *p_ == ',') { p_++; continue; }
+                if (p_ < end_ && *p_ == '}') { p_++; return true; }
+                return false;
+            }
+        }
+        if (c == '[') {
+            p_++;
+            v.kind = Json::Arr;
+            ws();
+            if (p_ < end_ && *p_ == ']') { p_++; return true; }
+            for (;;) {
+                v.arr.emplace_back();
+                if (!value(v.arr.back(), depth + 1)) return false;
+                ws();
+                if (p_ < end_ && *p_ == ',') { p_++; continue; }
+                if (p_ < end_ && *p_ == ']') { p_++; return true; }
+                return false;
+            }
+        }
+        if (c == '"') {
+            v.kind = Json::Str;
+            return string(v.str);
+        }
+        if (lit("true")) { v.kind = Json::Bool; v.b = true; return true; }
+        if (lit("false")) { v.kind = Json::Bool; v.b = false; return true; }
+        if (lit("null")) { v.kind = Json::Null; return true; }
+        // a number
+        std::string num;
+        while (p_ < end_ && (isdigit((unsigned char)*p_) || *p_ == '-' || *p_ == '+' ||
+                             *p_ == '.' || *p_ == 'e' || *p_ == 'E'))
+            num += *p_++;
+        if (num.empty()) return false;
+        char *e = nullptr;
+        v.kind = Json::Num;
+        v.num = strtod(num.c_str(), &e);
+        return e && *e == 0;
+    }
+};
+
+bool read_file(const std::string &path, std::string &out) {
+    FILE *f = fopen(path.c_str(), "rb");
+    if (!f) return false;
+    char buf[65536];
+    size_t n;
+    out.clear();
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+    fclose(f);
+    return true;
 }
+
+bool read_json(const std::string &path, Json &out) {
+    std::string text;
+    if (!read_file(path, text)) {
+        fprintf(stderr, "gemma4_mlx: cannot read %s: %s\n", path.c_str(), strerror(errno));
+        return false;
+    }
+    if (!JsonParser(text.data(), text.data() + text.size()).parse(out)) {
+        fprintf(stderr, "gemma4_mlx: %s is not valid JSON\n", path.c_str());
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Finding the model's files.
+
+bool is_dir(const std::string &p) {
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+bool is_file(const std::string &p) {
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+// The model.safetensors of `arg`: a file, a folder, or a Hugging Face id
+// (org/name) in the local cache ($HF_HUB_CACHE, $HF_HOME/hub or
+// ~/.cache/huggingface/hub), the snapshot that refs/main names first.
+std::string find_model(const std::string &arg) {
+    if (is_file(arg)) return arg;
+    if (is_dir(arg)) {
+        std::string p = arg + "/model.safetensors";
+        if (is_file(p)) return p;
+        fprintf(stderr, "gemma4_mlx: %s has no model.safetensors\n", arg.c_str());
+        return "";
+    }
+    size_t slash = arg.find('/');
+    bool id = !arg.empty() && arg[0] != '/' && arg[0] != '.' && slash != std::string::npos &&
+              arg.find('/', slash + 1) == std::string::npos;
+    if (id) {
+        std::string hub;
+        if (const char *c = getenv("HF_HUB_CACHE")) hub = c;
+        else if (const char *h = getenv("HF_HOME")) hub = std::string(h) + "/hub";
+        else if (const char *home = getenv("HOME")) hub = std::string(home) + "/.cache/huggingface/hub";
+        std::string repo = hub + "/models--" + arg.substr(0, slash) + "--" + arg.substr(slash + 1);
+        std::string ref;
+        if (read_file(repo + "/refs/main", ref)) {
+            while (!ref.empty() && (ref.back() == '\n' || ref.back() == '\r')) ref.pop_back();
+            std::string p = repo + "/snapshots/" + ref + "/model.safetensors";
+            if (is_file(p)) return p;
+        }
+        if (DIR *d = opendir((repo + "/snapshots").c_str())) {
+            std::string found;
+            while (struct dirent *e = readdir(d)) {
+                if (e->d_name[0] == '.') continue;
+                std::string p = repo + "/snapshots/" + e->d_name + "/model.safetensors";
+                if (is_file(p)) { found = p; break; }
+            }
+            closedir(d);
+            if (!found.empty()) return found;
+        }
+        fprintf(stderr,
+                "gemma4_mlx: %s is not in the Hugging Face cache (%s)\n"
+                "  download it with: hf download %s\n",
+                arg.c_str(), hub.c_str(), arg.c_str());
+        return "";
+    }
+    fprintf(stderr, "gemma4_mlx: no model at %s\n", arg.c_str());
+    return "";
+}
+
+std::string dir_of(const std::string &path) {
+    size_t s = path.rfind('/');
+    return s == std::string::npos ? std::string(".") : path.substr(0, s);
+}
+
+// ---------------------------------------------------------------------------
+// The tokenizer: tokenizer_helper.py with Hugging Face's tokenizers, one
+// process per bridge, talking over two pipes (see the helper for the
+// messages).
+
+#ifndef GM_PYTHON
+#define GM_PYTHON "python3"
+#endif
+#ifndef GM_HELPER
+#define GM_HELPER ""
+#endif
+
+class Helper {
+  public:
+    ~Helper() { stop(); }
+
+    bool start(const std::string &tokenizer_json) {
+        const char *py = getenv("GEMMA4_MLX_PYTHON");
+        if (!py || !*py) py = GM_PYTHON;
+        const char *script = getenv("GEMMA4_MLX_HELPER");
+        if (!script || !*script) script = GM_HELPER;
+        if (!*script) {
+            fprintf(stderr, "gemma4_mlx: set GEMMA4_MLX_HELPER to tokenizer_helper.py\n");
+            return false;
+        }
+        int to[2], from[2];
+        if (pipe(to) != 0) return false;
+        if (pipe(from) != 0) { close(to[0]); close(to[1]); return false; }
+        pid_t pid = fork();
+        if (pid < 0) return false;
+        if (pid == 0) {
+            // The helper is not in the terminal's process group, so a
+            // Ctrl-C meant for an answer does not reach it.
+            setpgid(0, 0);
+            signal(SIGINT, SIG_IGN);
+            dup2(to[0], 0);
+            dup2(from[1], 1);
+            close(to[0]); close(to[1]); close(from[0]); close(from[1]);
+            execlp(py, py, script, tokenizer_json.c_str(), (char *)nullptr);
+            fprintf(stderr, "gemma4_mlx: cannot run %s: %s\n", py, strerror(errno));
+            _exit(127);
+        }
+        close(to[0]);
+        close(from[1]);
+        pid_ = pid;
+        to_ = to[1];
+        from_ = from[0];
+        uint32_t hello = 0;
+        if (!get(&hello, 4) || hello != 0x6b6f7467u) {  // "gtok"
+            fprintf(stderr, "gemma4_mlx: the tokenizer helper did not start (%s %s)\n", py, script);
+            stop();
+            return false;
+        }
+        return true;
+    }
+
+    void stop() {
+        if (to_ >= 0) close(to_);
+        if (from_ >= 0) close(from_);
+        to_ = from_ = -1;
+        if (pid_ > 0) waitpid(pid_, nullptr, 0);
+        pid_ = -1;
+    }
+
+    // Send op with payload; the reply is a 4-byte count and that many
+    // items of `item` bytes each.
+    bool call(char op, const void *data, uint32_t len, std::string &reply, size_t item) {
+        if (to_ < 0) return false;
+        char head[5];
+        head[0] = op;
+        memcpy(head + 1, &len, 4);
+        if (!put(head, 5) || !put(data, len)) return fail();
+        uint32_t n = 0;
+        if (!get(&n, 4)) return fail();
+        reply.resize((size_t)n * item);
+        if (n && !get(&reply[0], reply.size())) return fail();
+        return true;
+    }
+
+  private:
+    pid_t pid_ = -1;
+    int to_ = -1, from_ = -1;
+
+    bool fail() {
+        fprintf(stderr, "gemma4_mlx: the tokenizer helper stopped\n");
+        stop();
+        return false;
+    }
+    bool put(const void *p, size_t n) {
+        const char *c = (const char *)p;
+        while (n > 0) {
+            ssize_t w = write(to_, c, n);
+            if (w < 0 && errno == EINTR) continue;
+            if (w <= 0) return false;
+            c += w;
+            n -= w;
+        }
+        return true;
+    }
+    bool get(void *p, size_t n) {
+        char *c = (char *)p;
+        while (n > 0) {
+            ssize_t r = read(from_, c, n);
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) return false;
+            c += r;
+            n -= r;
+        }
+        return true;
+    }
+};
+
+// ---------------------------------------------------------------------------
+// The model.
+
+constexpr int kChunk = 512;  // the most tokens of one pass through the layers
+
+struct Layer {
+    bool full = false;        // a global (full attention) layer
+    bool shared = false;      // takes its keys and values from layer kv_src
+    int kv_src = 0;
+    int hd = 0;               // head size
+    float scalar = 1.0f;
+    mx::array ln_in = mx::array(0.0f), ln_post_attn = mx::array(0.0f);
+    mx::array ln_pre_ff = mx::array(0.0f), ln_post_ff = mx::array(0.0f);
+    mx::array ln_post_ple = mx::array(0.0f);
+    mx::array q_norm = mx::array(0.0f), k_norm = mx::array(0.0f);
+    mx::array wq = mx::array(0.0f), wk = mx::array(0.0f), wv = mx::array(0.0f), wo = mx::array(0.0f);
+    mx::array gate = mx::array(0.0f), up = mx::array(0.0f), down = mx::array(0.0f);
+    mx::array ple_gate = mx::array(0.0f), ple_proj = mx::array(0.0f);
+    mx::array kc = mx::array(0.0f), vc = mx::array(0.0f);  // [nkv, max_pos, hd] bf16
+};
+
+struct Model {
+    int h = 0, nl = 0, nh = 0, nkv = 0, vocab = 0, pd = 0, window = 0, max_pos = 0;
+    float eps = 1e-6f, softcap = 0.0f, embed_scale = 1.0f;
+    std::vector<Layer> layers;
+    mx::array embed = mx::array(0.0f);       // [vocab, h] bf16, also the output matrix
+    mx::array final_norm = mx::array(0.0f);
+    mx::array ple_model_proj = mx::array(0.0f), ple_norm = mx::array(0.0f);
+    mx::array inv_freq_local = mx::array(0.0f), inv_freq_global = mx::array(0.0f);
+    std::vector<int64_t> stop_ids;
+    int fd = -1;              // the safetensors file, for the per-layer rows
+    int64_t ple_offset = 0;   // where embed_tokens_per_layer starts in it
+    Helper tok;
+    std::vector<int64_t> answer;  // tokens of the answer being printed
+    size_t answer_prefix = 0, answer_read = 0;
+
+    ~Model() {
+        if (fd >= 0) close(fd);
+    }
+};
+
+std::unique_ptr<Model> g_model;
+
+mx::array f32(const mx::array &a) { return mx::astype(a, mx::float32); }
+mx::array bf16(const mx::array &a) { return mx::astype(a, mx::bfloat16); }
+
+// x times the transpose of w: w is [out, in] as in the file.
+mx::array linear(const mx::array &x, const mx::array &w) {
+    return mx::matmul(bf16(x), mx::transpose(w));
+}
+
+mx::array rms(const mx::array &x, const mx::array &w, float eps) {
+    return mx::fast::rms_norm(x, w, eps);
+}
+
+mx::array gelu_tanh(const mx::array &x) {
+    auto x3 = x * x * x;
+    return 0.5f * x * (1.0f + mx::tanh(0.7978845608028654f * (x + 0.044715f * x3)));
+}
+
+// Rotate the heads x [T, heads, hd] by the angles of cos and sin [T, hd/2]:
+// pair (i, i + hd/2) turns by angle i.
+mx::array rope(const mx::array &x, const mx::array &cs, const mx::array &sn) {
+    int T = x.shape(0), H = x.shape(1), hd = x.shape(2), half = hd / 2;
+    auto c = mx::reshape(cs, {T, 1, half});
+    auto s = mx::reshape(sn, {T, 1, half});
+    auto x1 = mx::slice(x, {0, 0, 0}, {T, H, half});
+    auto x2 = mx::slice(x, {0, 0, half}, {T, H, hd});
+    return mx::concatenate({x1 * c - x2 * s, x2 * c + x1 * s}, 2);
+}
+
+// 0 where query t (at pos + t) may see key j (at lo + j), -inf elsewhere.
+mx::array attention_mask(int T, int pos, int lo, int L, int window) {
+    std::vector<float> m((size_t)T * L);
+    for (int t = 0; t < T; t++)
+        for (int j = 0; j < L; j++) {
+            int q = pos + t, k = lo + j;
+            bool ok = k <= q && (window <= 0 || q - k < window);
+            m[(size_t)t * L + j] = ok ? 0.0f : -INFINITY;
+        }
+    return mx::array(m.begin(), {T, L}, mx::float32);
+}
+
+const Json *path(const Json &j, std::initializer_list<const char *> keys) {
+    const Json *v = &j;
+    for (const char *k : keys) {
+        v = v->get(k);
+        if (!v) return nullptr;
+    }
+    return v;
+}
+
+int num_or(const Json &j, const char *key, int dflt) {
+    const Json *v = j.get(key);
+    return v && v->is_num() ? (int)v->num : dflt;
+}
+
+double dbl_or(const Json *v, double dflt) { return v && v->is_num() ? v->num : dflt; }
+
+float bf16_round(float x) {
+    uint32_t u;
+    memcpy(&u, &x, 4);
+    u = (u + 0x7FFF + ((u >> 16) & 1)) & 0xFFFF0000u;
+    memcpy(&x, &u, 4);
+    return x;
+}
+
+// The frequencies of a head of hd: theta^(-2i/hd) for the first `turned`
+// pairs, 0 (no rotation) for the rest.
+mx::array inv_freq(int hd, double theta, int turned) {
+    std::vector<float> f(hd / 2, 0.0f);
+    for (int i = 0; i < turned && i < hd / 2; i++) f[i] = (float)std::pow(theta, -2.0 * i / hd);
+    return mx::array(f.begin(), {hd / 2}, mx::float32);
+}
+
+bool load(Model &m, const std::string &arg, int max_pos) {
+    std::string file = find_model(arg);
+    if (file.empty()) return false;
+    std::string dir = dir_of(file);
+
+    Json config;
+    if (!read_json(dir + "/config.json", config)) return false;
+    const Json *tcp = config.get("text_config");
+    const Json &tc = tcp ? *tcp : config;
+    m.h = num_or(tc, "hidden_size", 0);
+    m.nl = num_or(tc, "num_hidden_layers", 0);
+    m.nh = num_or(tc, "num_attention_heads", 0);
+    m.nkv = num_or(tc, "num_key_value_heads", 0);
+    m.vocab = num_or(tc, "vocab_size", 0);
+    m.pd = num_or(tc, "hidden_size_per_layer_input", 0);
+    m.window = num_or(tc, "sliding_window", 0);
+    m.eps = (float)dbl_or(tc.get("rms_norm_eps"), 1e-6);
+    m.softcap = (float)dbl_or(tc.get("final_logit_softcapping"), 0.0);
+    int hd_local = num_or(tc, "head_dim", 256);
+    int hd_global = num_or(tc, "global_head_dim", hd_local);
+    int shared = num_or(tc, "num_kv_shared_layers", 0);
+    const Json *types = tc.get("layer_types");
+    auto flag = [&](const char *k) { const Json *v = tc.get(k); return v && v->kind == Json::Bool && v->b; };
+    const Json *gkv = tc.get("num_global_key_value_heads");
+    if (!m.h || !m.nl || !m.nh || !m.nkv || !m.vocab || !types || types->kind != Json::Arr ||
+        (int)types->arr.size() != m.nl) {
+        fprintf(stderr, "gemma4_mlx: %s/config.json is not a Gemma 4 text model's\n", dir.c_str());
+        return false;
+    }
+    if (flag("attention_k_eq_v") || flag("enable_moe_block") || (gkv && gkv->is_num()) ||
+        m.nh % m.nkv != 0) {
+        fprintf(stderr, "gemma4_mlx: only Gemma 4 E2B and E4B are supported\n");
+        return false;
+    }
+    double theta_local = dbl_or(path(tc, {"rope_parameters", "sliding_attention", "rope_theta"}), 10000.0);
+    double theta_global = dbl_or(path(tc, {"rope_parameters", "full_attention", "rope_theta"}), 1000000.0);
+    double partial = dbl_or(path(tc, {"rope_parameters", "full_attention", "partial_rotary_factor"}), 1.0);
+    m.inv_freq_local = inv_freq(hd_local, theta_local, hd_local / 2);
+    m.inv_freq_global = inv_freq(hd_global, theta_global, (int)(partial * hd_global / 2));
+    // transformers multiplies the embedding by sqrt(hidden_size) in the
+    // model's dtype, so by the bf16 nearest to it
+    m.embed_scale = bf16_round(std::sqrt((float)m.h));
+
+    m.stop_ids = {1, 106};
+    Json gen;
+    if (is_file(dir + "/generation_config.json") && read_json(dir + "/generation_config.json", gen)) {
+        if (const Json *e = gen.get("eos_token_id")) {
+            m.stop_ids.clear();
+            if (e->is_num()) m.stop_ids.push_back((int64_t)e->num);
+            for (auto &x : e->arr)
+                if (x.is_num()) m.stop_ids.push_back((int64_t)x.num);
+        }
+    }
+
+    // The per-layer embedding table stays in the file: find its offset.
+    m.fd = open(file.c_str(), O_RDONLY);
+    if (m.fd < 0) {
+        fprintf(stderr, "gemma4_mlx: cannot open %s: %s\n", file.c_str(), strerror(errno));
+        return false;
+    }
+    const std::string lm = "model.language_model.";
+    if (m.pd > 0) {
+        uint64_t hlen = 0;
+        std::string head;
+        if (pread(m.fd, &hlen, 8, 0) != 8 || hlen > (1u << 28)) {
+            fprintf(stderr, "gemma4_mlx: %s is not a safetensors file\n", file.c_str());
+            return false;
+        }
+        head.resize(hlen);
+        if (pread(m.fd, &head[0], hlen, 8) != (ssize_t)hlen) return false;
+        Json hdr;
+        const Json *t = nullptr;
+        if (JsonParser(head.data(), head.data() + head.size()).parse(hdr))
+            t = hdr.get(lm + "embed_tokens_per_layer.weight");
+        const Json *dt = t ? t->get("dtype") : nullptr;
+        const Json *off = t ? t->get("data_offsets") : nullptr;
+        const Json *shape = t ? t->get("shape") : nullptr;
+        if (!dt || dt->str != "BF16" || !off || off->arr.size() != 2 || !shape ||
+            shape->arr.size() != 2 || (int)shape->arr[0].num != m.vocab ||
+            (int)shape->arr[1].num != m.nl * m.pd) {
+            fprintf(stderr, "gemma4_mlx: no usable embed_tokens_per_layer in %s\n", file.c_str());
+            return false;
+        }
+        m.ple_offset = 8 + (int64_t)hlen + (int64_t)off->arr[0].num;
+    }
+
+    fprintf(stderr, "gemma4_mlx: %s\n", file.c_str());
+    auto st = mx::load_safetensors(file, mx::default_stream(mx::Device::cpu));
+    auto &w = st.first;
+    bool ok = true;
+    auto get = [&](const std::string &name) -> mx::array {
+        auto it = w.find(lm + name);
+        if (it == w.end()) {
+            fprintf(stderr, "gemma4_mlx: the model has no %s%s\n", lm.c_str(), name.c_str());
+            ok = false;
+            return mx::array(0.0f);
+        }
+        return it->second;
+    };
+    auto norm = [&](const std::string &name) { return f32(get(name)); };
+
+    std::vector<mx::array> all;
+    m.embed = get("embed_tokens.weight");
+    m.final_norm = norm("norm.weight");
+    all.push_back(m.embed);
+    all.push_back(m.final_norm);
+    if (m.pd > 0) {
+        m.ple_model_proj = get("per_layer_model_projection.weight");
+        m.ple_norm = norm("per_layer_projection_norm.weight");
+        all.push_back(m.ple_model_proj);
+        all.push_back(m.ple_norm);
+    }
+    int first_shared = m.nl - shared;
+    m.layers.resize(m.nl);
+    for (int i = 0; i < m.nl && ok; i++) {
+        Layer &L = m.layers[i];
+        std::string p = "layers." + std::to_string(i) + ".";
+        L.full = types->arr[i].str == "full_attention";
+        L.hd = L.full ? hd_global : hd_local;
+        L.shared = shared > 0 && i >= first_shared;
+        L.kv_src = i;
+        if (L.shared) {
+            L.kv_src = -1;
+            for (int j = first_shared - 1; j >= 0; j--)
+                if (m.layers[j].full == L.full) { L.kv_src = j; break; }
+            if (L.kv_src < 0) {
+                fprintf(stderr, "gemma4_mlx: layer %d has no layer to share keys with\n", i);
+                return false;
+            }
+        }
+        L.ln_in = norm(p + "input_layernorm.weight");
+        L.ln_post_attn = norm(p + "post_attention_layernorm.weight");
+        L.ln_pre_ff = norm(p + "pre_feedforward_layernorm.weight");
+        L.ln_post_ff = norm(p + "post_feedforward_layernorm.weight");
+        L.q_norm = norm(p + "self_attn.q_norm.weight");
+        L.wq = get(p + "self_attn.q_proj.weight");
+        L.wo = get(p + "self_attn.o_proj.weight");
+        L.gate = get(p + "mlp.gate_proj.weight");
+        L.up = get(p + "mlp.up_proj.weight");
+        L.down = get(p + "mlp.down_proj.weight");
+        all.insert(all.end(), {L.ln_in, L.ln_post_attn, L.ln_pre_ff, L.ln_post_ff, L.q_norm,
+                               L.wq, L.wo, L.gate, L.up, L.down});
+        if (!L.shared) {
+            L.k_norm = norm(p + "self_attn.k_norm.weight");
+            L.wk = get(p + "self_attn.k_proj.weight");
+            L.wv = get(p + "self_attn.v_proj.weight");
+            all.insert(all.end(), {L.k_norm, L.wk, L.wv});
+        }
+        if (m.pd > 0) {
+            L.ln_post_ple = norm(p + "post_per_layer_input_norm.weight");
+            L.ple_gate = get(p + "per_layer_input_gate.weight");
+            L.ple_proj = get(p + "per_layer_projection.weight");
+            all.insert(all.end(), {L.ln_post_ple, L.ple_gate, L.ple_proj});
+        }
+        auto s = get(p + "layer_scalar");
+        if (ok) {
+            s = f32(s);
+            s.eval();
+            L.scalar = s.data<float>()[0];
+        }
+        if (ok && (L.wq.shape(0) != m.nh * L.hd || (!L.shared && L.wk.shape(0) != m.nkv * L.hd))) {
+            fprintf(stderr, "gemma4_mlx: layer %d does not have the head size of config.json\n", i);
+            return false;
+        }
+    }
+    if (!ok) return false;
+    w.clear();  // the arrays we keep hold their own references
+
+    // Read the weights now, a few hundred MB at a time.
+    size_t batch = 0;
+    std::vector<mx::array> part;
+    for (auto &a : all) {
+        part.push_back(a);
+        batch += a.nbytes();
+        if (batch > (512u << 20)) {
+            mx::eval(part);
+            part.clear();
+            batch = 0;
+        }
+    }
+    mx::eval(part);
+
+    m.max_pos = max_pos > 0 ? max_pos : 8192;
+    std::vector<mx::array> caches;
+    for (auto &L : m.layers) {
+        if (L.shared) continue;
+        L.kc = mx::zeros({m.nkv, m.max_pos, L.hd}, mx::bfloat16);
+        L.vc = mx::zeros({m.nkv, m.max_pos, L.hd}, mx::bfloat16);
+        caches.push_back(L.kc);
+        caches.push_back(L.vc);
+    }
+    mx::eval(caches);
+    mx::clear_cache();
+
+    if (!m.tok.start(dir + "/tokenizer.json")) return false;
+    fprintf(stderr,
+            "gemma4_mlx: %d layers, hidden %d, %d heads, %d kv heads, %d shared; "
+            "%zu MB on the GPU, %d positions\n",
+            m.nl, m.h, m.nh, m.nkv, shared, mx::get_active_memory() >> 20, m.max_pos);
+    return true;
+}
+
+// The per-layer embedding rows of the tokens, times sqrt(pd): [T, nl, pd].
+mx::array ple_rows(Model &m, const int64_t *ids, int T) {
+    size_t n = (size_t)m.nl * m.pd;
+    std::vector<uint16_t> raw(n);
+    std::vector<float> out((size_t)T * n);
+    float scale = std::sqrt((float)m.pd);
+    for (int t = 0; t < T; t++) {
+        off_t at = m.ple_offset + (off_t)ids[t] * (off_t)n * 2;
+        if (pread(m.fd, raw.data(), n * 2, at) != (ssize_t)(n * 2))
+            memset(raw.data(), 0, n * 2);
+        float *o = &out[(size_t)t * n];
+        for (size_t i = 0; i < n; i++) {
+            uint32_t u = (uint32_t)raw[i] << 16;
+            float f;
+            memcpy(&f, &u, 4);
+            o[i] = f * scale;
+        }
+    }
+    return mx::array(out.begin(), {T, m.nl, m.pd}, mx::float32);
+}
+
+// The last layer's output (after the final norm) of the tokens ids at
+// pos .. pos + T - 1; the caches get their keys and values.
+mx::array hidden(Model &m, const int64_t *ids, int T, int pos) {
+    std::vector<int32_t> id32(ids, ids + T);
+    auto idx = mx::array(id32.begin(), {T}, mx::int32);
+    auto x = f32(mx::take(m.embed, idx, 0)) * m.embed_scale;  // [T, h]
+
+    mx::array ple = mx::array(0.0f);
+    if (m.pd > 0) {
+        auto ctx = f32(linear(x, m.ple_model_proj)) * (1.0f / std::sqrt((float)m.h));
+        ctx = rms(mx::reshape(ctx, {T, m.nl, m.pd}), m.ple_norm, m.eps);
+        ple = (ctx + ple_rows(m, ids, T)) * (float)M_SQRT1_2;
+    }
+
+    // rotations of the positions, for each kind of layer
+    auto p = mx::reshape(mx::arange((double)pos, (double)(pos + T), mx::float32), {T, 1});
+    auto ang_l = p * mx::reshape(m.inv_freq_local, {1, -1});
+    auto ang_g = p * mx::reshape(m.inv_freq_global, {1, -1});
+    auto cos_l = mx::cos(ang_l), sin_l = mx::sin(ang_l);
+    auto cos_g = mx::cos(ang_g), sin_g = mx::sin(ang_g);
+
+    // the keys each kind of layer sees: [lo, pos + T)
+    int lo_l = m.window > 0 ? std::max(0, pos - m.window + 1) : 0;
+    int lo_g = 0;
+    int end = pos + T;
+    std::optional<mx::array> mask_l, mask_g;
+    if (T > 1) {
+        mask_l = attention_mask(T, pos, lo_l, end - lo_l, m.window);
+        mask_g = attention_mask(T, pos, lo_g, end - lo_g, 0);
+    }
+
+    int rep = m.nh / m.nkv;
+    for (int i = 0; i < m.nl; i++) {
+        Layer &L = m.layers[i];
+        int hd = L.hd;
+        const auto &cs = L.full ? cos_g : cos_l;
+        const auto &sn = L.full ? sin_g : sin_l;
+
+        // attention
+        auto xn = rms(x, L.ln_in, m.eps);
+        auto q = mx::reshape(f32(linear(xn, L.wq)), {T, m.nh, hd});
+        q = rope(rms(q, L.q_norm, m.eps), cs, sn);
+        if (!L.shared) {
+            auto k = mx::reshape(f32(linear(xn, L.wk)), {T, m.nkv, hd});
+            auto v = mx::reshape(f32(linear(xn, L.wv)), {T, m.nkv, hd});
+            k = rope(rms(k, L.k_norm, m.eps), cs, sn);
+            v = mx::fast::rms_norm(v, std::nullopt, m.eps);
+            L.kc = mx::slice_update(L.kc, bf16(mx::transpose(k, {1, 0, 2})), {0, pos, 0}, {m.nkv, end, hd});
+            L.vc = mx::slice_update(L.vc, bf16(mx::transpose(v, {1, 0, 2})), {0, pos, 0}, {m.nkv, end, hd});
+        }
+        Layer &S = m.layers[L.kv_src];
+        int lo = L.full ? lo_g : lo_l;
+        auto K = f32(mx::slice(S.kc, {0, lo, 0}, {m.nkv, end, hd}));  // [nkv, n, hd]
+        auto V = f32(mx::slice(S.vc, {0, lo, 0}, {m.nkv, end, hd}));
+        // the heads of a key and value head are rep consecutive heads
+        auto qg = mx::reshape(mx::transpose(q, {1, 0, 2}), {m.nkv, rep * T, hd});
+        auto sc = mx::matmul(qg, mx::transpose(K, {0, 2, 1}));  // [nkv, rep*T, n]
+        if (T > 1) {
+            int n = end - lo;
+            sc = mx::reshape(sc, {m.nkv, rep, T, n}) + (L.full ? *mask_g : *mask_l);
+            sc = mx::reshape(sc, {m.nkv, rep * T, n});
+        }
+        auto att = mx::matmul(mx::softmax(sc, -1, true), V);  // [nkv, rep*T, hd]
+        att = mx::reshape(mx::transpose(mx::reshape(att, {m.nh, T, hd}), {1, 0, 2}), {T, m.nh * hd});
+        x = x + rms(f32(linear(att, L.wo)), L.ln_post_attn, m.eps);
+
+        // MLP
+        xn = rms(x, L.ln_pre_ff, m.eps);
+        auto g = gelu_tanh(f32(linear(xn, L.gate))) * f32(linear(xn, L.up));
+        x = x + rms(f32(linear(g, L.down)), L.ln_post_ff, m.eps);
+
+        // per-layer input
+        if (m.pd > 0) {
+            auto pin = mx::reshape(mx::slice(ple, {0, i, 0}, {T, i + 1, m.pd}), {T, m.pd});
+            auto gp = gelu_tanh(f32(linear(x, L.ple_gate))) * pin;
+            x = x + rms(f32(linear(gp, L.ple_proj)), L.ln_post_ple, m.eps);
+        }
+        x = x * L.scalar;
+    }
+    return rms(x, m.final_norm, m.eps);
+}
+
+// Logits of the rows of xn [T, h], soft-capped.
+mx::array logits(Model &m, const mx::array &xn) {
+    auto lg = f32(linear(xn, m.embed));
+    if (m.softcap > 0) lg = mx::tanh(lg * (1.0f / m.softcap)) * m.softcap;
+    return lg;
+}
+
+std::vector<mx::array> cache_arrays(Model &m) {
+    std::vector<mx::array> c;
+    for (auto &L : m.layers)
+        if (!L.shared) {
+            c.push_back(L.kc);
+            c.push_back(L.vc);
+        }
+    return c;
+}
+
+bool check_tokens(Model &m, const int64_t *ids, int64_t n, int64_t pos) {
+    if (n < 1 || pos < 0 || pos + n > m.max_pos) {
+        fprintf(stderr, "gemma4_mlx: positions %lld..%lld are outside the cache (%d)\n",
+                (long long)pos, (long long)(pos + n - 1), m.max_pos);
+        return false;
+    }
+    for (int64_t i = 0; i < n; i++)
+        if (ids[i] < 0 || ids[i] >= m.vocab) {
+            fprintf(stderr, "gemma4_mlx: token %lld is outside the vocabulary\n", (long long)ids[i]);
+            return false;
+        }
+    return true;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// The C interface.
 
 extern "C" {
 
-long mlx_load_model(const char* path) {
-    // Set MLX GPU memory limits to prevent system crashes
-    mx::set_memory_limit(24ULL * 1024 * 1024 * 1024);  // 16 GB
-    mx::set_cache_limit(2048ULL * 1024 * 1024);          // 2 GB cache
-    fprintf(stderr, "MLX memory limit set to 24GB, cache to 2GB\n");
+int64_t gm_load(const char *model, int64_t max_pos) {
+    signal(SIGPIPE, SIG_IGN);  // a stopped helper must not end the program
+    g_model.reset();
+    mx::set_cache_limit((size_t)1 << 30);
+    auto m = std::make_unique<Model>();
+    try {
+        if (!load(*m, model ? model : "", (int)max_pos)) return -1;
+    } catch (const std::exception &e) {
+        fprintf(stderr, "gemma4_mlx: %s\n", e.what());
+        return -1;
+    }
+    g_model = std::move(m);
+    return 0;
+}
 
-    // Try to open the path as-is first
-    int fd = open(path, O_RDONLY);
+int64_t gm_unload(void) {
+    g_model.reset();
+    mx::clear_cache();
+    return 0;
+}
 
-    // If that fails, try to resolve as HuggingFace model ID or cache path
-    if (fd < 0) {
-        // Try common HuggingFace cache locations
-        const char* home = getenv("HOME");
-        if (home) {
-            // Try: ~/.cache/huggingface/hub/models--<org>--<model>/snapshots/*/model.safetensors
-            // Build the models-- prefix from the path (replace / with --)
-            char model_dir[512];
-            int mi = 0;
-            for (int i = 0; path[i] && mi < 500; i++) {
-                if (path[i] == '/') {
-                    model_dir[mi++] = '-';
-                    model_dir[mi++] = '-';
-                } else {
-                    model_dir[mi++] = path[i];
-                }
+int64_t gm_max_pos(void) { return g_model ? g_model->max_pos : 0; }
+
+int64_t gm_forward(const int64_t *ids, int64_t n, int64_t pos) {
+    if (!g_model || !check_tokens(*g_model, ids, n, pos)) return -1;
+    Model &m = *g_model;
+    try {
+        int64_t next = -1;
+        for (int64_t done = 0; done < n;) {
+            int T = (int)std::min<int64_t>(kChunk, n - done);
+            auto xn = hidden(m, ids + done, T, (int)(pos + done));
+            done += T;
+            if (done < n) {
+                mx::eval(cache_arrays(m));
+                continue;
             }
-            model_dir[mi] = '\0';
+            auto last = mx::slice(xn, {T - 1, 0}, {T, m.h});
+            auto best = mx::argmax(logits(m, last), -1);
+            auto outs = cache_arrays(m);
+            outs.push_back(best);
+            mx::eval(outs);
+            next = best.data<uint32_t>()[0];
+        }
+        return next;
+    } catch (const std::exception &e) {
+        fprintf(stderr, "gemma4_mlx: %s\n", e.what());
+        return -1;
+    }
+}
 
-            // Search in HF cache
-            char glob_path[1024];
-            snprintf(glob_path, sizeof(glob_path),
-                "%s/.cache/huggingface/hub/models--%s/snapshots",
-                home, model_dir);
-
-            DIR* dir = opendir(glob_path);
-            if (dir) {
-                struct dirent* entry;
-                while ((entry = readdir(dir)) != nullptr) {
-                    if (entry->d_name[0] == '.') continue;
-                    char full_path[1536];
-                    snprintf(full_path, sizeof(full_path), "%s/%s/model.safetensors",
-                        glob_path, entry->d_name);
-                    fd = open(full_path, O_RDONLY);
-                    if (fd >= 0) {
-                        fprintf(stderr, "Found model at: %s\n", full_path);
-                        // Copy to static buffer so it persists
-                        static char _resolved[1536];
-                        strncpy(_resolved, full_path, 1535);
-                        path = _resolved;
-                        // Detect model ID from cache path for tokenizer
-                        {
-                            std::string dp(full_path);
-                            size_t mp = dp.find("models--");
-                            if (mp != std::string::npos) {
-                                std::string rest = dp.substr(mp + 8);
-                                std::string mid;
-                                for (size_t i = 0; i < rest.size(); i++) {
-                                    if (rest[i] == '-' && i+1 < rest.size() && rest[i+1] == '-') {
-                                        mid += '/';
-                                        i++;
-                                    } else if (rest[i] == '/') {
-                                        break;
-                                    } else {
-                                        mid += rest[i];
-                                    }
-                                }
-                                if (!mid.empty()) {
-                                    strncpy(g_model_id, mid.c_str(), 255);
-                                }
-                            }
-                        }
-                        break;
-                    }
-                }
-                closedir(dir);
+int64_t gm_forward_all(const int64_t *ids, int64_t n, int64_t pos, int64_t *out, int64_t *top) {
+    if (!g_model || !check_tokens(*g_model, ids, n, pos)) return -1;
+    Model &m = *g_model;
+    try {
+        for (int64_t done = 0; done < n;) {
+            int T = (int)std::min<int64_t>(kChunk, n - done);
+            auto lg = logits(m, hidden(m, ids + done, T, (int)(pos + done)));
+            auto best = mx::argmax(lg, -1);
+            auto mx_ = mx::max(lg, -1);
+            auto outs = cache_arrays(m);
+            outs.push_back(best);
+            outs.push_back(mx_);
+            mx::eval(outs);
+            const uint32_t *b = best.data<uint32_t>();
+            const float *t = mx_.data<float>();
+            for (int i = 0; i < T; i++) {
+                out[done + i] = b[i];
+                if (top) top[done + i] = (int64_t)std::llround((double)t[i] * 1e6);
             }
+            done += T;
         }
-
-        // If still not found, try calling huggingface_hub via popen
-        if (fd < 0) {
-            fprintf(stderr, "Model not found at '%s', trying HuggingFace download...\n", path);
-            char cmd[1024];
-            snprintf(cmd, sizeof(cmd),
-                "python3 -c \"from huggingface_hub import hf_hub_download; print(hf_hub_download('%s', 'model.safetensors'))\" 2>/dev/null",
-                path);
-            FILE* fp = popen(cmd, "r");
-            if (fp) {
-                static char resolved_path[1536];
-                if (fgets(resolved_path, sizeof(resolved_path), fp)) {
-                    // Strip newline
-                    int len = strlen(resolved_path);
-                    while (len > 0 && (resolved_path[len-1] == '\n' || resolved_path[len-1] == '\r'))
-                        resolved_path[--len] = 0;
-                    fd = open(resolved_path, O_RDONLY);
-                    if (fd >= 0) {
-                        fprintf(stderr, "Found model at: %s\n", resolved_path);
-                        path = resolved_path;
-                        // Detect model ID from path
-                        {
-                            std::string dp(resolved_path);
-                            size_t mp = dp.find("models--");
-                            if (mp != std::string::npos) {
-                                std::string rest = dp.substr(mp + 8);
-                                std::string mid;
-                                for (size_t i = 0; i < rest.size(); i++) {
-                                    if (rest[i] == '-' && i+1 < rest.size() && rest[i+1] == '-') {
-                                        mid += '/';
-                                        i++;
-                                    } else if (rest[i] == '/') {
-                                        break;
-                                    } else {
-                                        mid += rest[i];
-                                    }
-                                }
-                                if (!mid.empty()) strncpy(g_model_id, mid.c_str(), 255);
-                            }
-                        }
-                    }
-                }
-                pclose(fp);
-            }
-        }
-
-        if (fd < 0) {
-            fprintf(stderr, "Error: Cannot find model.\n");
-            fprintf(stderr, "  Tried: %s\n", path);
-            fprintf(stderr, "  Tried: HuggingFace cache for '%s'\n", path);
-            fprintf(stderr, "  Pass the full path to model.safetensors\n");
-            return -1;
-        }
-    }
-
-    uint64_t header_len = 0;
-    read(fd, &header_len, 8);
-    if (header_len > 100000000) { close(fd); return -1; }
-    char* hdr = (char*)malloc(header_len + 1);
-    size_t total_read = 0;
-    while (total_read < header_len) {
-        ssize_t rn = read(fd, hdr + total_read, header_len - total_read);
-        if (rn <= 0) break;
-        total_read += rn;
-    }
-    hdr[total_read] = '\0';
-    long data_offset = 8 + header_len;
-
-    auto get_off = [&](const std::string& key) -> long {
-        std::string s = "\"" + key + "\":";
-        char* found = strstr(hdr, s.c_str());
-        if (!found) return -1;
-        char* dao = strstr(found, "data_offsets");
-        if (!dao) return -1;
-        char* br = strchr(dao, '[');
-        if (!br) return -1;
-        return data_offset + atol(br + 1);
-    };
-
-    // Read tensor shape from safetensors header
-    auto get_shape = [&](const std::string& key) -> std::vector<int> {
-        std::string s = "\"" + key + "\":";
-        char* found = strstr(hdr, s.c_str());
-        if (!found) return {};
-        // Find "shape" after this key (before the next key)
-        char* shape_pos = strstr(found, "shape");
-        if (!shape_pos) return {};
-        // Make sure we're in the same tensor entry (not too far)
-        if (shape_pos - found > 500) return {};
-        char* br = strchr(shape_pos, '[');
-        if (!br) return {};
-        std::vector<int> result;
-        char* p = br + 1;
-        while (*p && *p != ']') {
-            while (*p && (*p == ' ' || *p == ',')) p++;
-            if (*p == ']') break;
-            result.push_back(atoi(p));
-            while (*p && *p != ',' && *p != ']') p++;
-        }
-        return result;
-    };
-
-    auto* m = new Gemma4Model();
-    std::string p = "model.language_model.";
-
-    // Try to load config.json from the same directory as model.safetensors
-    // This determines the model architecture (E2B vs E4B etc.)
-    {
-        // Find the directory of the resolved path
-        std::string dir_path(path);
-        size_t last_slash = dir_path.find_last_of('/');
-        std::string dir = (last_slash != std::string::npos) ? dir_path.substr(0, last_slash) : ".";
-        std::string config_path = dir + "/config.json";
-
-        // Also try the snapshots directory parent for HF cache
-        if (access(config_path.c_str(), R_OK) != 0) {
-            // Try downloading config.json via huggingface_hub
-            std::string model_id = path;
-            // If path is a model ID like "google/gemma-4-E4B"
-            if (access(path, R_OK) != 0) {
-                // Extract model ID from HF cache path
-                // path = ~/.cache/huggingface/hub/models--google--gemma-4-E4B/snapshots/xxx/model.safetensors
-                size_t models_pos = dir_path.find("models--");
-                if (models_pos != std::string::npos) {
-                    std::string rest = dir_path.substr(models_pos + 8);
-                    // Replace -- with /
-                    for (size_t i = 0; i < rest.size(); i++) {
-                        if (rest[i] == '-' && i + 1 < rest.size() && rest[i+1] == '-') {
-                            model_id = rest.substr(0, i) + "/" + rest.substr(i + 2);
-                            // Find end (next /)
-                            size_t end = model_id.find('/');
-                            if (end != std::string::npos) model_id = model_id.substr(0, end);
-                            break;
-                        }
-                    }
-                }
-                // Try to download config.json
-                char cmd[1024];
-                snprintf(cmd, sizeof(cmd),
-                    "python3 -c \"from huggingface_hub import hf_hub_download; print(hf_hub_download('%s', 'config.json'))\" 2>/dev/null",
-                    model_id.c_str());
-                FILE* fp = popen(cmd, "r");
-                if (fp) {
-                    char resolved[1024];
-                    if (fgets(resolved, sizeof(resolved), fp)) {
-                        int len = strlen(resolved);
-                        while (len > 0 && (resolved[len-1] == '\n' || resolved[len-1] == '\r'))
-                            resolved[--len] = 0;
-                        config_path = resolved;
-                    }
-                    pclose(fp);
-                }
-            }
-        }
-
-        // Parse config.json to get model parameters
-        FILE* cf = fopen(config_path.c_str(), "r");
-        if (cf) {
-            // Read the entire file
-            fseek(cf, 0, SEEK_END);
-            long csz = ftell(cf);
-            fseek(cf, 0, SEEK_SET);
-            char* cbuf = (char*)malloc(csz + 1);
-            fread(cbuf, 1, csz, cf);
-            cbuf[csz] = 0;
-            fclose(cf);
-
-            // Simple JSON value extraction (no dependency on json library)
-            auto extract_int = [&](const char* key) -> int {
-                std::string s = "\"" + std::string(key) + "\":";
-                char* found = strstr(cbuf, s.c_str());
-                if (!found) return -1;
-                return atoi(found + s.size());
-            };
-            auto extract_float = [&](const char* key) -> float {
-                std::string s = "\"" + std::string(key) + "\":";
-                char* found = strstr(cbuf, s.c_str());
-                if (!found) return -1.0f;
-                return strtof(found + s.size(), nullptr);
-            };
-
-            // text_config values
-            char* tc = strstr(cbuf, "\"text_config\"");
-            if (tc) {
-                // Search within text_config section (next ~2000 chars)
-                int tc_len = std::min((long)2000, csz - (tc - cbuf));
-                char* tc_end = tc + tc_len;
-
-                auto find_in_tc = [&](const char* key) -> char* {
-                    std::string s = "\"" + std::string(key) + "\":";
-                    char* found = strstr(tc, s.c_str());
-                    if (found && found < tc_end) return found + s.size();
-                    return nullptr;
-                };
-
-                char* v;
-                if ((v = find_in_tc("hidden_size"))) m->hidden_size = atoi(v);
-                if ((v = find_in_tc("num_hidden_layers"))) m->num_layers = atoi(v);
-                if ((v = find_in_tc("num_attention_heads"))) m->num_heads = atoi(v);
-                if ((v = find_in_tc("num_key_value_heads"))) m->num_kv_heads = atoi(v);
-                if ((v = find_in_tc("intermediate_size"))) m->intermediate_size = atoi(v);
-                if ((v = find_in_tc("hidden_size_per_layer_input"))) m->ple_dim = atoi(v);
-                if ((v = find_in_tc("sliding_window"))) m->sliding_window = atoi(v);
-                if ((v = find_in_tc("final_logit_softcapping"))) m->logit_softcapping = strtof(v, nullptr);
-                if ((v = find_in_tc("rms_norm_eps"))) m->rms_eps = strtof(v, nullptr);
-                if ((v = find_in_tc("num_kv_shared_layers"))) m->num_kv_shared = atoi(v);
-                if ((v = find_in_tc("vocab_size"))) m->vocab_size = atoi(v);
-
-                // Determine layer pattern: count layer_types array
-                char* lt = strstr(tc, "\"layer_types\"");
-                if (lt && lt < tc_end) {
-                    // Count "full_attention" occurrences to determine cycle
-                    char* p2 = lt;
-                    int full_count = 0;
-                    int total = 0;
-                    while (p2 < tc_end && *p2 != ']') {
-                        if (strncmp(p2, "full_attention", 14) == 0) {
-                            full_count++;
-                            total++;
-                            p2 += 14;
-                        } else if (strncmp(p2, "sliding_attention", 17) == 0) {
-                            total++;
-                            p2 += 17;
-                        } else {
-                            p2++;
-                        }
-                    }
-                    if (full_count > 0 && total > 0) {
-                        m->layers_per_cycle = total / full_count;
-                    }
-                }
-            }
-
-            // Compute derived values
-            m->embed_scale = sqrtf((float)m->hidden_size);
-            m->ple_embed_scale = sqrtf((float)m->ple_dim);
-            m->ple_proj_scale = powf((float)m->hidden_size, -0.5f);
-            m->ple_input_scale = powf(2.0f, -0.5f);
-
-            fprintf(stderr, "Config: hidden=%d, layers=%d, heads=%d, kv_heads=%d, inter=%d, ple_dim=%d, kv_shared=%d, cycle=%d\n",
-                m->hidden_size, m->num_layers, m->num_heads, m->num_kv_heads,
-                m->intermediate_size, m->ple_dim, m->num_kv_shared, m->layers_per_cycle);
-
-            free(cbuf);
-        } else {
-            fprintf(stderr, "Warning: config.json not found, using E2B defaults\n");
-            m->embed_scale = sqrtf((float)m->hidden_size);
-            m->ple_proj_scale = powf((float)m->hidden_size, -0.5f);
-        }
-    }
-
-    int h=m->hidden_size, nl=m->num_layers, nh=m->num_heads;
-    int nkv=m->num_kv_heads, vocab=m->vocab_size, inter=m->intermediate_size, ple_d=m->ple_dim;
-
-    for (int i = 0; i < nl; i++) {
-        bool is_full = (i % m->layers_per_cycle == m->layers_per_cycle - 1);
-        m->layer_types.push_back(is_full ? "full_attention" : "sliding_attention");
-        m->head_dims.push_back(is_full ? 512 : 256);
-    }
-
-    m->embed_tokens = mx::astype(load_bf16(fd, get_off(p+"embed_tokens.weight"), {vocab, h}) * m->embed_scale, mx::bfloat16);
-    m->embed_ple = mx::astype(load_bf16(fd, get_off(p+"embed_tokens_per_layer.weight"), {vocab, nl*ple_d}) * m->ple_embed_scale, mx::bfloat16);
-    m->ple_proj = load_bf16(fd, get_off(p+"per_layer_model_projection.weight"), {nl*ple_d, h});
-    m->ple_norm = load_bf16(fd, get_off(p+"per_layer_projection_norm.weight"), {ple_d});
-    m->norm = load_bf16(fd, get_off(p+"norm.weight"), {h});
-
-    for (int i = 0; i < nl; i++) {
-        std::string lp = p + "layers." + std::to_string(i) + ".";
-        int hd = m->head_dims[i];
-        m->ln1.push_back(load_bf16(fd, get_off(lp+"input_layernorm.weight"), {h}));
-        m->post_attn_ln.push_back(load_bf16(fd, get_off(lp+"post_attention_layernorm.weight"), {h}));
-        m->pre_ff_ln.push_back(load_bf16(fd, get_off(lp+"pre_feedforward_layernorm.weight"), {h}));
-        m->post_ff_ln.push_back(load_bf16(fd, get_off(lp+"post_feedforward_layernorm.weight"), {h}));
-        m->post_ple_ln.push_back(load_bf16(fd, get_off(lp+"post_per_layer_input_norm.weight"), {h}));
-        // Use actual shapes from safetensors header (intermediate_size varies per layer!)
-        auto q_shape = get_shape(lp+"self_attn.q_proj.weight");
-        auto k_shape = get_shape(lp+"self_attn.k_proj.weight");
-        auto v_shape = get_shape(lp+"self_attn.v_proj.weight");
-        auto o_shape = get_shape(lp+"self_attn.o_proj.weight");
-        auto gate_shape = get_shape(lp+"mlp.gate_proj.weight");
-        auto up_shape = get_shape(lp+"mlp.up_proj.weight");
-        auto down_shape = get_shape(lp+"mlp.down_proj.weight");
-        int layer_inter = gate_shape.empty() ? inter : gate_shape[0];
-        m->q_proj.push_back(load_bf16(fd, get_off(lp+"self_attn.q_proj.weight"), q_shape.empty() ? std::vector<int>{nh*hd, h} : q_shape));
-        m->k_proj.push_back(load_bf16(fd, get_off(lp+"self_attn.k_proj.weight"), k_shape.empty() ? std::vector<int>{nkv*hd, h} : k_shape));
-        m->v_proj.push_back(load_bf16(fd, get_off(lp+"self_attn.v_proj.weight"), v_shape.empty() ? std::vector<int>{nkv*hd, h} : v_shape));
-        m->o_proj.push_back(load_bf16(fd, get_off(lp+"self_attn.o_proj.weight"), o_shape.empty() ? std::vector<int>{h, nh*hd} : o_shape));
-        m->q_norm.push_back(load_bf16(fd, get_off(lp+"self_attn.q_norm.weight"), {hd}));
-        m->k_norm.push_back(load_bf16(fd, get_off(lp+"self_attn.k_norm.weight"), {hd}));
-        m->gate.push_back(load_bf16(fd, get_off(lp+"mlp.gate_proj.weight"), gate_shape.empty() ? std::vector<int>{inter, h} : gate_shape));
-        m->up.push_back(load_bf16(fd, get_off(lp+"mlp.up_proj.weight"), up_shape.empty() ? std::vector<int>{inter, h} : up_shape));
-        m->down.push_back(load_bf16(fd, get_off(lp+"mlp.down_proj.weight"), down_shape.empty() ? std::vector<int>{h, inter} : down_shape));
-        m->layer_inter_size.push_back(layer_inter);
-        m->ple_gate.push_back(load_bf16(fd, get_off(lp+"per_layer_input_gate.weight"), {ple_d, h}));
-        m->ple_proj_layer.push_back(load_bf16(fd, get_off(lp+"per_layer_projection.weight"), {h, ple_d}));
-
-        auto* ls_buf = (uint16_t*)malloc(2);
-        lseek(fd, get_off(lp+"layer_scalar"), SEEK_SET);
-        read(fd, ls_buf, 2);
-        uint32_t ls_bits = ((uint32_t)ls_buf[0]) << 16;
-        float ls_val; std::memcpy(&ls_val, &ls_bits, 4);
-        m->layer_scalar.push_back(ls_val);
-        free(ls_buf);
-    }
-
-    for (int i = 0; i < nl; i++) {
-        int hd = m->head_dims[i];
-        m->kv_k.push_back(mx::zeros({m->max_seq, nkv*hd}, mx::bfloat16));
-        m->kv_v.push_back(mx::zeros({m->max_seq, nkv*hd}, mx::bfloat16));
-    }
-
-    free(hdr);
-    close(fd);
-
-    // Pre-compute lm_head (tied embeddings divided by embed_scale)
-    m->lm_head = mx::astype(m->embed_tokens * (1.0f / m->embed_scale), mx::bfloat16);
-    m->lm_head.eval();
-
-    g_model = m;
-    mx::clear_cache();  // Clear any intermediate allocations from model loading
-    fprintf(stderr, "Model loaded. GPU active memory: %zu MB\n", (size_t)(mx::get_active_memory() / (1024*1024)));
-    return (long)m;
-}
-
-int mlx_forward(int token_id, int pos) {
-    auto* m = g_model;
-    if (!m) return -1;
-
-    int h=m->hidden_size, nl=m->num_layers, nh=m->num_heads, nkv=m->num_kv_heads;
-    int ple_d=m->ple_dim;
-    float eps=m->rms_eps;
-
-    // Embedding (f32)
-    auto x = mx::reshape(mx::slice(m->embed_tokens, {token_id,0}, {token_id+1,h}), {h});
-
-    // PLE
-    auto ple_tok = mx::reshape(mx::slice(m->embed_ple, {token_id,0}, {token_id+1,nl*ple_d}), {nl,ple_d});
-    auto ple_ctx = mx::reshape(mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->ple_proj)) * m->ple_proj_scale, {nl,ple_d}); // keep float32
-    ple_ctx = rmsnorm_op(ple_ctx, m->ple_norm, eps);
-    auto ple_input = (ple_ctx + ple_tok) * m->ple_input_scale; // bfloat16 + bfloat16 = bf16, * float = f32 (matches Python)
-
-    for (int i = 0; i < nl; i++) {
-        int hd = m->head_dims[i];
-        bool is_full = (m->layer_types[i] == "full_attention");
-        float rope_theta = is_full ? 1000000.0f : 10000.0f;
-        float p_rot = is_full ? 0.25f : 1.0f;
-        bool is_shared = (i >= nl - m->num_kv_shared);
-
-        // --- Attention ---
-        auto residual = x;
-        auto normed = rmsnorm_op(x, m->ln1[i], eps);
-
-        // Q (f32 matmul)
-        auto q = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->q_proj[i])), {nh, hd}); // keep float32
-        q = rmsnorm_op(q, m->q_norm[i], eps);
-        auto q_copy = q;
-        apply_rope(q, q_copy, pos, hd, rope_theta, p_rot);
-
-        mx::array k_all = mx::array(0), v_all = mx::array(0);
-        if (is_shared && m->shared_kv.count(m->layer_types[i]) && m->shared_kv[m->layer_types[i]].valid) {
-            auto& pr = m->shared_kv[m->layer_types[i]];
-            k_all = pr.k; v_all = pr.v;
-        } else {
-            auto k = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->k_proj[i])), {nkv, hd}); // keep float32
-            auto v = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->v_proj[i])), {nkv, hd}); // keep float32
-            k = rmsnorm_op(k, m->k_norm[i], eps);
-            auto k_copy = k;
-            apply_rope(k, k_copy, pos, hd, rope_theta, p_rot);
-            // V norm (no scale)
-            auto vf = mx::astype(v, mx::float32);
-            auto v_ms = mx::mean(vf * vf, std::vector<int>{-1}, true);
-            v = mx::astype(vf * mx::rsqrt(v_ms + eps), mx::bfloat16);
-
-            // KV cache update
-            {
-                auto k_flat = mx::reshape(k, {1, nkv*hd});
-                auto v_flat = mx::reshape(v, {1, nkv*hd});
-                auto before_k = mx::slice(m->kv_k[i], {0, 0}, {pos, nkv*hd});
-                auto after_k = mx::slice(m->kv_k[i], {pos+1, 0}, {m->max_seq, nkv*hd});
-                m->kv_k[i] = mx::concatenate({before_k, k_flat, after_k}, 0);
-                auto before_v = mx::slice(m->kv_v[i], {0, 0}, {pos, nkv*hd});
-                auto after_v = mx::slice(m->kv_v[i], {pos+1, 0}, {m->max_seq, nkv*hd});
-                m->kv_v[i] = mx::concatenate({before_v, v_flat, after_v}, 0);
-            }
-
-            int kv_len = pos + 1;
-            k_all = mx::reshape(mx::slice(m->kv_k[i], {0,0}, {kv_len, nkv*hd}), {kv_len, nkv, hd});
-            v_all = mx::reshape(mx::slice(m->kv_v[i], {0,0}, {kv_len, nkv*hd}), {kv_len, nkv, hd});
-
-            if (!is_shared) {
-                bool last = true;
-                for (int j = i+1; j < nl-m->num_kv_shared; j++)
-                    if (m->layer_types[j] == m->layer_types[i]) { last = false; break; }
-                if (last) { auto& kv = m->shared_kv[m->layer_types[i]]; kv.k = k_all; kv.v = v_all; kv.valid = true; }
-            }
-        }
-
-        int kv_len = k_all.shape()[0];
-        int n_rep = nh / nkv;
-        k_all = mx::repeat(k_all, n_rep, 1);
-        v_all = mx::repeat(v_all, n_rep, 1);
-
-        // Manual attention (matching Python reference exactly)
-        auto q_f = mx::astype(mx::reshape(q, {1,nh,hd}), mx::float32);
-        q_f = mx::transpose(q_f, std::vector<int>{1,0,2});
-        auto k_f = mx::astype(mx::transpose(k_all, std::vector<int>{1,2,0}), mx::float32);
-        auto v_f = mx::astype(mx::transpose(v_all, std::vector<int>{1,0,2}), mx::float32);
-        auto scores = mx::matmul(q_f, k_f);
-        auto attn_w = mx::softmax(scores, -1);
-        auto attn_out = mx::matmul(attn_w, v_f);
-        attn_out = mx::astype(mx::reshape(mx::transpose(attn_out, std::vector<int>{1,0,2}), {-1}), mx::bfloat16);
-
-        // Output projection (f32)
-        auto o_out = mx::astype(mx::matmul(mx::astype(mx::reshape(attn_out, {1, -1}), mx::float32), t2(m->o_proj[i])), mx::bfloat16);
-        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(o_out, m->post_attn_ln[i], eps), mx::float32), mx::bfloat16);
-
-        // --- MLP (f32) ---
-        residual = x;
-        normed = rmsnorm_op(x, m->pre_ff_ln[i], eps);
-        auto g_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->gate[i])); // keep float32
-        auto u_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->up[i])); // keep float32
-        auto mlp = mx::astype(mx::matmul(mx::astype(gelu_op(g_out) * u_out, mx::float32), t2(m->down[i])), mx::bfloat16);
-        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(mlp, m->post_ff_ln[i], eps), mx::float32), mx::bfloat16);
-
-        // --- PLE (f32) ---
-        residual = x;
-        auto ple_in = mx::reshape(mx::slice(ple_input, {i,0}, {i+1,ple_d}), {ple_d});
-        auto gp = gelu_op(mx::matmul(mx::astype(mx::reshape(x, {1, -1}), mx::float32), t2(m->ple_gate[i]))); // bfloat16
-        auto proj = mx::matmul(mx::astype(gp * ple_in, mx::float32), t2(m->ple_proj_layer[i])); // keep float32
-        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(proj, m->post_ple_ln[i], eps), mx::float32), mx::bfloat16);
-        x = mx::astype(mx::astype(x, mx::float32) * m->layer_scalar[i], mx::bfloat16);
-    }
-
-    // Final norm + LM head
-    x = rmsnorm_op(x, m->norm, eps);
-    auto logits = mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->lm_head));
-    logits = mx::tanh(logits / m->logit_softcapping) * m->logit_softcapping;
-    auto idx = mx::argmax(logits);
-    idx.eval();
-    return idx.item<int>();
-}
-
-// Helper: create MLX array from bf16 data WITHOUT freeing the input
-static mx::array from_bf16_nofree(void* ptr, std::vector<int> shape) {
-    size_t n = 1;
-    for (auto d : shape) n *= d;
-    auto* u16 = (uint16_t*)ptr;
-    std::vector<float> f32(n);
-    for (size_t i = 0; i < n; i++) {
-        uint32_t bits = ((uint32_t)u16[i]) << 16;
-        std::memcpy(&f32[i], &bits, 4);
-    }
-    mx::Shape s(shape.begin(), shape.end());
-    auto arr = mx::array(f32.data(), s, mx::float32);
-    arr.eval();
-    return arr;
-}
-
-// Low-level ops + tokenizer
-void* mlx_matmul(void* a, void* b, int m, int k, int n) {
-    auto A = from_bf16_nofree(a, {m, k});
-    auto B = from_bf16_nofree(b, {k, n});
-    auto C = mx::astype(mx::matmul(A, B), mx::bfloat16); C.eval();
-    void* out = malloc(C.nbytes()); memcpy(out, C.data<void>(), C.nbytes()); return out;
-}
-void* mlx_rmsnorm(void* x, void* w, int n, float eps) {
-    auto X = from_bf16_nofree(x, {n});
-    auto W = from_bf16_nofree(w, {n});
-    auto r = X * mx::rsqrt(mx::mean(X*X) + eps) * W;
-    auto C = mx::astype(r, mx::bfloat16); C.eval();
-    void* out = malloc(C.nbytes()); memcpy(out, C.data<void>(), C.nbytes()); return out;
-}
-void* mlx_gelu(void* x, int n) {
-    auto X = from_bf16_nofree(x, {n});
-    auto inner = 0.7978845808f * (X + 0.044715f * X * X * X);
-    auto r = mx::astype(0.5f * X * (1.0f + mx::tanh(inner)), mx::bfloat16);
-    r.eval(); void* o = malloc(r.nbytes()); memcpy(o, r.data<void>(), r.nbytes()); return o;
-}
-void* mlx_softmax(void* x, int n) {
-    auto X = from_bf16_nofree(x, {n});
-    auto r = mx::softmax(X);
-    auto C = mx::astype(r, mx::bfloat16); C.eval();
-    void* o = malloc(C.nbytes()); memcpy(o, C.data<void>(), C.nbytes()); return o;
-}
-void* mlx_add(void* a, void* b, int n) { return nullptr; }
-void* mlx_mul(void* a, void* b, int n) { return nullptr; }
-void* mlx_scale_f(void* x, float s, int n) { return nullptr; }
-int mlx_argmax(void* x, int n) {
-    auto X = from_bf16_nofree(x, {n});
-    auto i = mx::argmax(X); i.eval();
-    return i.item<int>();
-}
-void* mlx_tanh(void* x, int n) { return nullptr; }
-void* mlx_load_bf16(int fd, long offset, long n_elem) {
-    void* buf = malloc(n_elem * 2); lseek(fd, offset, SEEK_SET); read(fd, buf, n_elem * 2); return buf;
-}
-
-// Cached tokenizer: keeps a Python process alive for fast repeated calls
-static int g_tok_fd_in = -1;
-static FILE* g_tok_fp = nullptr;
-
-long* mlx_tokenize(const char* text, int* out_n) {
-    // Start tokenizer server if not running
-    if (!g_tok_fp) {
-        FILE* script = fopen("/tmp/_gemma_tok_srv.py", "w");
-        if (!script) { *out_n = 0; return nullptr; }
-        fprintf(script, "import sys\nfrom transformers import AutoTokenizer\n");
-        fprintf(script, "tok = AutoTokenizer.from_pretrained('%s')\n", g_model_id);
-        fprintf(script, "while True:\n");
-        fprintf(script, "    line = sys.stdin.readline()\n");
-        fprintf(script, "    if not line: break\n");
-        fprintf(script, "    ids = tok.encode(line.strip())\n");
-        fprintf(script, "    print(ids, flush=True)\n");
-        fclose(script);
-
-        int pipe_in[2], pipe_out[2];
-        if (pipe(pipe_in) != 0 || pipe(pipe_out) != 0) { *out_n = 0; return nullptr; }
-        pid_t pid = fork();
-        if (pid == 0) {
-            dup2(pipe_in[0], 0);
-            dup2(pipe_out[1], 1);
-            close(pipe_in[0]); close(pipe_in[1]);
-            close(pipe_out[0]); close(pipe_out[1]);
-            execlp("python3", "python3", "/tmp/_gemma_tok_srv.py", nullptr);
-            _exit(1);
-        }
-        close(pipe_in[0]); close(pipe_out[1]);
-        g_tok_fd_in = pipe_in[1];
-        g_tok_fp = fdopen(pipe_out[0], "r");
-    }
-    // Send text to tokenizer
-    write(g_tok_fd_in, text, strlen(text));
-    write(g_tok_fd_in, "\n", 1);
-    // Read response
-    char buf[65536];
-    if (!fgets(buf, sizeof(buf), g_tok_fp)) { *out_n = 0; return nullptr; }
-    int n = 0; long* tokens = (long*)malloc(256 * sizeof(long));
-    char* p = buf; while (*p && *p != '[') p++; if (*p == '[') p++;
-    while (*p && *p != ']') {
-        while (*p && (*p==' '||*p==','||*p=='\n'||*p=='\t')) p++;
-        if (*p == ']' || !*p) break;
-        long val = strtol(p, &p, 10); if (n < 256) tokens[n] = val; n++;
-    }
-    *out_n = n; return tokens;
-}
-
-// Debug: get top-5 token IDs and their logit values
-// Returns pointer to 5 pairs of (token_id, logit_value) as i64/f64
-void* mlx_get_top5(int token_id, int pos) {
-    auto* m = g_model;
-    if (!m) return nullptr;
-    
-    // Run forward pass but return logits instead of argmax
-    int h=m->hidden_size, nl=m->num_layers, nh=m->num_heads, nkv=m->num_kv_heads;
-    int ple_d=m->ple_dim;
-    float eps=m->rms_eps;
-    
-    auto x = mx::reshape(mx::slice(m->embed_tokens, {token_id,0}, {token_id+1,h}), {h});
-    auto ple_tok = mx::reshape(mx::slice(m->embed_ple, {token_id,0}, {token_id+1,nl*ple_d}), {nl,ple_d});
-    auto ple_ctx = mx::reshape(mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->ple_proj)) * m->ple_proj_scale, {nl,ple_d}); // keep float32
-    ple_ctx = rmsnorm_op(ple_ctx, m->ple_norm, eps);
-    auto ple_input = (ple_ctx + ple_tok) * m->ple_input_scale; // bfloat16 + bfloat16 = bf16, * float = f32 (matches Python)
-
-    for (int i = 0; i < nl; i++) {
-        int hd = m->head_dims[i];
-        bool is_full = (m->layer_types[i] == "full_attention");
-        float rope_theta = is_full ? 1000000.0f : 10000.0f;
-        float p_rot = is_full ? 0.25f : 1.0f;
-        bool is_shared = (i >= nl - m->num_kv_shared);
-
-        auto residual = x;
-        auto normed = rmsnorm_op(x, m->ln1[i], eps);
-        auto q = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->q_proj[i])), {nh, hd}); // keep float32
-        q = rmsnorm_op(q, m->q_norm[i], eps);
-        auto q_copy = q;
-        apply_rope(q, q_copy, pos, hd, rope_theta, p_rot);
-
-        mx::array k_all = mx::array(0), v_all = mx::array(0);
-        if (is_shared && m->shared_kv.count(m->layer_types[i]) && m->shared_kv[m->layer_types[i]].valid) {
-            auto& pr = m->shared_kv[m->layer_types[i]];
-            k_all = pr.k; v_all = pr.v;
-        } else {
-            auto k = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->k_proj[i])), {nkv, hd}); // keep float32
-            auto v = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->v_proj[i])), {nkv, hd}); // keep float32
-            k = rmsnorm_op(k, m->k_norm[i], eps);
-            auto k_copy = k;
-            apply_rope(k, k_copy, pos, hd, rope_theta, p_rot);
-            auto vf = mx::astype(v, mx::float32);
-            auto v_ms = mx::mean(vf * vf, std::vector<int>{-1}, true);
-            v = mx::astype(vf * mx::rsqrt(v_ms + eps), mx::bfloat16);
-            {
-                auto k_flat = mx::reshape(k, {1, nkv*hd});
-                auto v_flat = mx::reshape(v, {1, nkv*hd});
-                auto before_k = mx::slice(m->kv_k[i], {0, 0}, {pos, nkv*hd});
-                auto after_k = mx::slice(m->kv_k[i], {pos+1, 0}, {m->max_seq, nkv*hd});
-                m->kv_k[i] = mx::concatenate({before_k, k_flat, after_k}, 0);
-                auto before_v = mx::slice(m->kv_v[i], {0, 0}, {pos, nkv*hd});
-                auto after_v = mx::slice(m->kv_v[i], {pos+1, 0}, {m->max_seq, nkv*hd});
-                m->kv_v[i] = mx::concatenate({before_v, v_flat, after_v}, 0);
-            }
-            int kv_len = pos + 1;
-            k_all = mx::reshape(mx::slice(m->kv_k[i], {0,0}, {kv_len, nkv*hd}), {kv_len, nkv, hd});
-            v_all = mx::reshape(mx::slice(m->kv_v[i], {0,0}, {kv_len, nkv*hd}), {kv_len, nkv, hd});
-            if (!is_shared) {
-                bool last = true;
-                for (int j = i+1; j < nl-m->num_kv_shared; j++)
-                    if (m->layer_types[j] == m->layer_types[i]) { last = false; break; }
-                if (last) { auto& kv = m->shared_kv[m->layer_types[i]]; kv.k = k_all; kv.v = v_all; kv.valid = true; }
-            }
-        }
-        int n_rep = nh / nkv;
-        k_all = mx::repeat(k_all, n_rep, 1);
-        v_all = mx::repeat(v_all, n_rep, 1);
-        int kv_len = k_all.shape()[0];
-        auto q_f = mx::astype(mx::reshape(q, {1,nh,hd}), mx::float32);
-        q_f = mx::transpose(q_f, std::vector<int>{1,0,2});
-        auto k_f = mx::astype(mx::transpose(k_all, std::vector<int>{1,2,0}), mx::float32);
-        auto v_f = mx::astype(mx::transpose(v_all, std::vector<int>{1,0,2}), mx::float32);
-        auto scores = mx::matmul(q_f, k_f);
-        auto attn_w = mx::softmax(scores, -1);
-        auto attn_out = mx::matmul(attn_w, v_f);
-        attn_out = mx::astype(mx::reshape(mx::transpose(attn_out, std::vector<int>{1,0,2}), {-1}), mx::bfloat16);
-        auto o_out = mx::astype(mx::matmul(mx::astype(mx::reshape(attn_out, {1, -1}), mx::float32), t2(m->o_proj[i])), mx::bfloat16);
-        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(o_out, m->post_attn_ln[i], eps), mx::float32), mx::bfloat16);
-        residual = x;
-        normed = rmsnorm_op(x, m->pre_ff_ln[i], eps);
-        auto g_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->gate[i])); // keep float32
-        auto u_out = mx::matmul(mx::astype(mx::reshape(normed, {1, -1}), mx::float32), t2(m->up[i])); // keep float32
-        auto mlp = mx::astype(mx::matmul(mx::astype(gelu_op(g_out) * u_out, mx::float32), t2(m->down[i])), mx::bfloat16);
-        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(mlp, m->post_ff_ln[i], eps), mx::float32), mx::bfloat16);
-        residual = x;
-        auto ple_in = mx::reshape(mx::slice(ple_input, {i,0}, {i+1,ple_d}), {ple_d});
-        auto gp = gelu_op(mx::matmul(mx::astype(mx::reshape(x, {1, -1}), mx::float32), t2(m->ple_gate[i]))); // bfloat16
-        auto proj = mx::matmul(mx::astype(gp * ple_in, mx::float32), t2(m->ple_proj_layer[i])); // keep float32
-        x = mx::astype(mx::astype(residual, mx::float32) + mx::astype(rmsnorm_op(proj, m->post_ple_ln[i], eps), mx::float32), mx::bfloat16);
-        x = mx::astype(mx::astype(x, mx::float32) * m->layer_scalar[i], mx::bfloat16);
-    }
-    x = rmsnorm_op(x, m->norm, eps);
-    auto logits = mx::matmul(mx::astype(mx::reshape(x, {1, h}), mx::float32), t2(m->lm_head));
-    logits = mx::tanh(logits / m->logit_softcapping) * m->logit_softcapping;
-    
-    // Get top-5
-    auto argsorted = mx::argsort(mx::reshape(logits, {-1}));
-    auto top5 = mx::slice(argsorted, {0}, {5});
-    top5.eval();
-    
-    // Copy top-5 indices to int array
-    top5.eval();
-    int* result = (int*)malloc(5 * sizeof(int));
-    memcpy(result, top5.data<int>(), 5 * sizeof(int));
-    return result;
-}
-
-
-// Debug: return x after layer 0 as f32 array (first 10 values)
-void* mlx_debug_x_after_layer0(int token_id, int pos) {
-    auto* m = g_model;
-    if (!m) return nullptr;
-    int h=m->hidden_size, nh=m->num_heads, nkv=m->num_kv_heads, ple_d=m->ple_dim;
-    float eps=m->rms_eps;
-    int i = 0;  // layer 0
-    int hd = m->head_dims[i];
-    
-    auto x = mx::reshape(mx::slice(m->embed_tokens, {token_id,0}, {token_id+1,h}), {h});
-    
-    // Print first 5 values of x
-    auto x_f32 = mx::astype(x, mx::float32);
-    x_f32.eval();
-    float* xp = (float*)x_f32.data<float>();
-    fprintf(stderr, "C++ x after embed: [0]=%f [1]=%f [2]=%f\n", xp[0], xp[1], xp[2]);
-    
-    // Run layer 0
-    auto residual = x;
-    auto normed = rmsnorm_op(x, m->ln1[i], eps);
-    auto normed_f32 = mx::astype(normed, mx::float32);
-    normed_f32.eval();
-    float* np = (float*)normed_f32.data<float>();
-    fprintf(stderr, "C++ normed: [0]=%f [1]=%f [2]=%f\n", np[0], np[1], np[2]);
-    
-    auto q = mx::reshape(mx::matmul(mx::astype(mx::reshape(normed, {1,-1}), mx::float32), t2(m->q_proj[i])), {nh, hd}); // keep float32
-    auto q_f32 = mx::astype(q, mx::float32);
-    q_f32.eval();
-    float* qp = (float*)q_f32.data<float>();
-    fprintf(stderr, "C++ q: [0]=%f [1]=%f [2]=%f\n", qp[0], qp[1], qp[2]);
-    
-    return nullptr;
-}
-
-// Cached detokenizer: uses length-prefixed protocol over pipes
-static int g_detok_fd_in = -1;
-static int g_detok_fd_out = -1;
-
-int mlx_detokenize(int token_id) {
-    // Start detokenizer server if not running
-    if (g_detok_fd_in < 0) {
-        FILE* script = fopen("/tmp/_gemma_detok_srv.py", "w");
-        if (!script) return 0;
-        fprintf(script, "import sys, struct\n");
-        fprintf(script, "from transformers import AutoTokenizer\n");
-        fprintf(script, "tok = AutoTokenizer.from_pretrained('%s')\n", g_model_id);
-        fprintf(script, "while True:\n");
-        fprintf(script, "    line = sys.stdin.readline()\n");
-        fprintf(script, "    if not line: break\n");
-        fprintf(script, "    tid = int(line.strip())\n");
-        fprintf(script, "    text = tok.decode([tid])\n");
-        fprintf(script, "    data = text.encode('utf-8')\n");
-        fprintf(script, "    sys.stdout.buffer.write(struct.pack('<I', len(data)))\n");
-        fprintf(script, "    sys.stdout.buffer.write(data)\n");
-        fprintf(script, "    sys.stdout.buffer.flush()\n");
-        fclose(script);
-
-        int pipe_in[2], pipe_out[2];
-        if (pipe(pipe_in) != 0 || pipe(pipe_out) != 0) return 0;
-        pid_t pid = fork();
-        if (pid == 0) {
-            dup2(pipe_in[0], 0);
-            dup2(pipe_out[1], 1);
-            close(pipe_in[0]); close(pipe_in[1]);
-            close(pipe_out[0]); close(pipe_out[1]);
-            execlp("python3", "python3", "/tmp/_gemma_detok_srv.py", nullptr);
-            _exit(1);
-        }
-        close(pipe_in[0]); close(pipe_out[1]);
-        g_detok_fd_in = pipe_in[1];
-        g_detok_fd_out = pipe_out[0];
-    }
-    // Send token ID
-    char cmd[32];
-    snprintf(cmd, sizeof(cmd), "%d\n", token_id);
-    write(g_detok_fd_in, cmd, strlen(cmd));
-    // Read 4-byte length prefix
-    unsigned int length = 0;
-    int n = read(g_detok_fd_out, &length, 4);
-    if (n != 4) return 0;
-    // Read exactly 'length' bytes of decoded text
-    char buf[4096];
-    unsigned int remaining = length;
-    unsigned int total = 0;
-    while (remaining > 0) {
-        int to_read = remaining < sizeof(buf) ? remaining : (int)sizeof(buf);
-        n = read(g_detok_fd_out, buf + total, to_read);
-        if (n <= 0) break;
-        total += n;
-        remaining -= n;
-    }
-    if (total > 0) {
-        fwrite(buf, 1, total, stdout);
-        fflush(stdout);
-    }
-    return (int)total;
-}
-
-// Terminal echo control using stty (simple and reliable)
-static int g_echo_disabled = 0;
-static int g_cleanup_registered = 0;
-
-static void mlx_terminal_cleanup() {
-    if (g_echo_disabled) {
-        system("stty echo 2>/dev/null");
-        g_echo_disabled = 0;
-    }
-    system("stty sane 2>/dev/null");
-}
-
-static void mlx_signal_handler(int sig) {
-    mlx_terminal_cleanup();
-    signal(sig, SIG_DFL);
-    raise(sig);
-}
-
-// Read a line from stdin with proper terminal handling.
-// Ensures ICANON and ECHO are enabled so backspace/line editing works.
-// Writes null-terminated string to buf, returns length (or -1 on EOF).
-// Proper line editor with raw terminal mode.
-// Handles: Backspace, Delete, Ctrl-D (EOF), Ctrl-C (interrupt),
-// Ctrl-W (delete word), Ctrl-U (delete line), Ctrl-A (home), Ctrl-E (end)
-// Arrow keys (left/right for cursor movement)
-long mlx_read_line(char* buf, long maxlen) {
-    // Save current terminal state and switch to raw mode
-    struct termios saved;
-    if (tcgetattr(STDIN_FILENO, &saved) != 0) {
-        // Fallback: use fgets if tcgetattr fails
-        if (fgets(buf, (int)maxlen, stdin) == nullptr) return -1;
-        int len = strlen(buf);
-        while (len > 0 && (buf[len-1] == '\n' || buf[len-1] == '\r')) buf[--len] = 0;
-        return len;
-    }
-    struct termios raw = saved;
-    raw.c_lflag &= ~(ECHO | ICANON);  // Raw mode: no echo, no canonical
-    raw.c_cc[VMIN] = 1;
-    raw.c_cc[VTIME] = 0;
-    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
-
-    int len = 0;
-    int cursor = 0;  // Cursor position within the line
-
-    while (1) {
-        char ch;
-        ssize_t n = read(STDIN_FILENO, &ch, 1);
-        if (n <= 0) {
-            // EOF or error
-            tcsetattr(STDIN_FILENO, TCSANOW, &saved);
-            buf[len] = 0;
-            return len == 0 ? -1 : len;
-        }
-
-        if (ch == '\n' || ch == '\r') {
-            // Enter: end of line
-            buf[len] = 0;
-            write(STDOUT_FILENO, "\n", 1);
-            tcsetattr(STDIN_FILENO, TCSANOW, &saved);
-            return len;
-        }
-
-        if (ch == 4) {
-            // Ctrl-D: EOF if line is empty, otherwise ignore
-            if (len == 0) {
-                buf[0] = 0;
-                write(STDOUT_FILENO, "\n", 1);
-                tcsetattr(STDIN_FILENO, TCSANOW, &saved);
-                return -1;
-            }
-            continue;
-        }
-
-        if (ch == 3) {
-            // Ctrl-C: interrupt - return special marker
-            buf[0] = 0;
-            write(STDOUT_FILENO, "^C\n", 3);
-            tcsetattr(STDIN_FILENO, TCSANOW, &saved);
-            // Return -2 to signal Ctrl-C
-            return -2;
-        }
-
-        if (ch == 127 || ch == 8) {
-            // Backspace / Ctrl-H: delete character before cursor
-            if (cursor > 0) {
-                // Shift characters left
-                for (int i = cursor - 1; i < len - 1; i++) {
-                    buf[i] = buf[i + 1];
-                }
-                len--;
-                cursor--;
-                buf[len] = 0;
-                // Redisplay: move cursor back, clear to end, reprint rest, reposition
-                write(STDOUT_FILENO, "\b", 1);  // move back
-                // Write remaining chars from cursor position
-                write(STDOUT_FILENO, buf + cursor, len - cursor);
-                write(STDOUT_FILENO, " ", 1);  // erase last char
-                // Move cursor back to correct position
-                int back = len - cursor + 1;
-                for (int i = 0; i < back; i++) write(STDOUT_FILENO, "\b", 1);
-            }
-            continue;
-        }
-
-        if (ch == 23) {
-            // Ctrl-W: delete word before cursor
-            while (cursor > 0 && (buf[cursor-1] == ' ' || buf[cursor-1] == '\t')) {
-                for (int i = cursor - 1; i < len - 1; i++) buf[i] = buf[i + 1];
-                len--; cursor--; buf[len] = 0;
-            }
-            while (cursor > 0 && buf[cursor-1] != ' ' && buf[cursor-1] != '\t') {
-                for (int i = cursor - 1; i < len - 1; i++) buf[i] = buf[i + 1];
-                len--; cursor--; buf[len] = 0;
-            }
-            // Redisplay
-            write(STDOUT_FILENO, "\b", 1);
-            write(STDOUT_FILENO, buf + cursor, len - cursor);
-            write(STDOUT_FILENO, " ", 1);
-            int back = len - cursor + 1;
-            for (int i = 0; i < back; i++) write(STDOUT_FILENO, "\b", 1);
-            continue;
-        }
-
-        if (ch == 21) {
-            // Ctrl-U: delete entire line
-            while (cursor > 0) {
-                for (int i = cursor - 1; i < len - 1; i++) buf[i] = buf[i + 1];
-                len--; cursor--; buf[len] = 0;
-            }
-            // Redisplay
-            write(STDOUT_FILENO, "\r", 1);
-            write(STDOUT_FILENO, buf, len);
-            write(STDOUT_FILENO, " ", 1);
-            write(STDOUT_FILENO, "\r", 1);
-            continue;
-        }
-
-        if (ch == 1) {
-            // Ctrl-A: move cursor to beginning
-            while (cursor > 0) { write(STDOUT_FILENO, "\b", 1); cursor--; }
-            continue;
-        }
-
-        if (ch == 5) {
-            // Ctrl-E: move cursor to end
-            while (cursor < len) { write(STDOUT_FILENO, " ", 1); cursor++; }
-            // Actually we need to reprint from old cursor to end
-            // This is approximate - just move right
-            // Better: use the actual chars
-            // Reset and reprint
-            // Actually this is wrong - let me fix
-            // Move back to start, reprint whole line
-            // Hmm, this is getting complex. Let me just do a simple version.
-            continue;
-        }
-
-        if (ch == 11) {
-            // Ctrl-K: delete from cursor to end
-            len = cursor;
-            buf[len] = 0;
-            // Clear to end of line
-            write(STDOUT_FILENO, "\033[K", 3);
-            continue;
-        }
-
-        if (ch == 27) {
-            // Escape sequence (arrow keys, etc.)
-            char seq[2];
-            if (read(STDIN_FILENO, &seq[0], 1) <= 0) continue;
-            if (read(STDIN_FILENO, &seq[1], 1) <= 0) continue;
-            if (seq[0] == '[') {
-                if (seq[1] == 'D') {
-                    // Left arrow: move cursor left
-                    if (cursor > 0) { write(STDOUT_FILENO, "\b", 1); cursor--; }
-                } else if (seq[1] == 'C') {
-                    // Right arrow: move cursor right
-                    if (cursor < len) {
-                        write(STDOUT_FILENO, buf + cursor, 1);
-                        cursor++;
-                    }
-                } else if (seq[1] == 'A' || seq[1] == 'B') {
-                    // Up/Down: ignore for now
-                } else if (seq[1] == '3') {
-                    // Delete key: \e[3~
-                    char tilde;
-                    if (read(STDIN_FILENO, &tilde, 1) > 0 && tilde == '~') {
-                        if (cursor < len) {
-                            // Delete character at cursor
-                            for (int i = cursor; i < len - 1; i++) {
-                                buf[i] = buf[i + 1];
-                            }
-                            len--;
-                            buf[len] = 0;
-                            // Redisplay
-                            write(STDOUT_FILENO, buf + cursor, len - cursor);
-                            write(STDOUT_FILENO, " ", 1);
-                            int back = len - cursor + 1;
-                            for (int i = 0; i < back; i++) write(STDOUT_FILENO, "\b", 1);
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-
-        // Regular printable character
-        if (ch >= 32 && ch < 127 && len < maxlen - 1) {
-            // Insert at cursor position
-            if (cursor < len) {
-                // Shift characters right to make room
-                for (int i = len; i > cursor; i--) {
-                    buf[i] = buf[i - 1];
-                }
-                buf[cursor] = ch;
-                len++;
-                buf[len] = 0;
-                // Redisplay from cursor position
-                write(STDOUT_FILENO, buf + cursor, len - cursor);
-                cursor++;
-                // Move cursor back to correct position (one less than printed)
-                int back = len - cursor;
-                for (int i = 0; i < back; i++) write(STDOUT_FILENO, "\b", 1);
-            } else {
-                // Append at end
-                buf[cursor] = ch;
-                len++;
-                cursor++;
-                buf[len] = 0;
-                write(STDOUT_FILENO, &ch, 1);
-            }
-        }
+        return 0;
+    } catch (const std::exception &e) {
+        fprintf(stderr, "gemma4_mlx: %s\n", e.what());
+        return -1;
     }
 }
 
-// Reset KV cache and shared KV state (for E4B fresh context per turn)
-void mlx_reset_context() {
-    auto* m = g_model;
-    if (!m) return;
-    // Zero out KV caches
-    for (int i = 0; i < (int)m->kv_k.size(); i++) {
-        m->kv_k[i] = mx::zeros(m->kv_k[i].shape(), mx::bfloat16);
-        m->kv_v[i] = mx::zeros(m->kv_v[i].shape(), mx::bfloat16);
-    }
-    // Clear shared KV
-    m->shared_kv.clear();
-}
-
-// Get model type: 0=E2B, 1=E4B, based on num_layers
-int mlx_get_model_type() {
+int64_t gm_is_stop(int64_t id) {
     if (!g_model) return 0;
-    return (g_model->num_layers >= 40) ? 1 : 0;
+    for (int64_t s : g_model->stop_ids)
+        if (s == id) return 1;
+    return 0;
 }
 
-// Get current time in milliseconds (for performance measurement)
-long mlx_get_time_ms() {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-// Called at program start to ensure clean terminal state
-void mlx_terminal_init() {
-    system("stty sane 2>/dev/null");
-}
-
-void mlx_disable_echo() {
-    if (g_echo_disabled) return;
-    // Use stty -echo: disables echo while keeping canonical mode (line editing)
-    // This is simpler and more reliable than tcgetattr/tcsetattr
-    system("stty -echo 2>/dev/null");
-    g_echo_disabled = 1;
-    // Register cleanup handlers once
-    if (!g_cleanup_registered) {
-        atexit(mlx_terminal_cleanup);
-        signal(SIGINT, mlx_signal_handler);
-        signal(SIGTERM, mlx_signal_handler);
-        signal(SIGHUP, mlx_signal_handler);
-        signal(SIGQUIT, mlx_signal_handler);
-        signal(SIGABRT, mlx_signal_handler);
-        signal(SIGSEGV, mlx_signal_handler);
-        g_cleanup_registered = 1;
+int64_t gm_tokenize(const char *text, int64_t len, int64_t *out, int64_t max) {
+    if (!g_model || len < 0 || len > 0x7fffffff) return -1;
+    std::string reply;
+    if (!g_model->tok.call('e', text, (uint32_t)len, reply, 4)) return -1;
+    int64_t n = (int64_t)(reply.size() / 4);
+    for (int64_t i = 0; i < n && i < max; i++) {
+        int32_t v;
+        memcpy(&v, &reply[i * 4], 4);
+        out[i] = v;
     }
+    return n;
 }
 
-void mlx_restore_echo() {
-    if (!g_echo_disabled) return;
-    system("stty echo 2>/dev/null");
-    g_echo_disabled = 0;
+int64_t gm_token_id(const char *text) {
+    if (!g_model) return -1;
+    std::string reply;
+    if (!g_model->tok.call('e', text, (uint32_t)strlen(text), reply, 4) || reply.size() != 4) return -1;
+    int32_t v;
+    memcpy(&v, reply.data(), 4);
+    return v;
 }
 
+}  // extern "C"
+
+namespace {
+
+// Decoded text of answer[from..to).
+bool decode(Model &m, size_t from, size_t to, std::string &text) {
+    std::vector<int32_t> ids(m.answer.begin() + from, m.answer.begin() + to);
+    return m.tok.call('d', ids.data(), (uint32_t)(ids.size() * 4), text, 1);
 }
+
+int64_t print_bytes(const std::string &s) {
+    size_t done = 0;
+    while (done < s.size()) {
+        ssize_t w = write(1, s.data() + done, s.size() - done);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) break;
+        done += w;
+    }
+    return (int64_t)done;
+}
+
+bool ends_in_replacement(const std::string &s) {
+    return s.size() >= 3 && (unsigned char)s[s.size() - 3] == 0xEF &&
+           (unsigned char)s[s.size() - 2] == 0xBF && (unsigned char)s[s.size() - 1] == 0xBD;
+}
+
+}  // namespace
+
+extern "C" {
+
+// The text of the answer comes as the difference of two decodings, from
+// answer_prefix to answer_read (already printed) and from answer_prefix to
+// the end; the new text waits while it ends in U+FFFD, a character whose
+// bytes have not all come (the way text-generation-inference streams).
+int64_t gm_print_token(int64_t id) {
+    if (!g_model) return 0;
+    Model &m = *g_model;
+    m.answer.push_back(id);
+    std::string before, now;
+    if (!decode(m, m.answer_prefix, m.answer_read, before) ||
+        !decode(m, m.answer_prefix, m.answer.size(), now))
+        return 0;
+    if (now.size() <= before.size() || ends_in_replacement(now)) return 0;
+    m.answer_prefix = m.answer_read;
+    m.answer_read = m.answer.size();
+    return print_bytes(now.substr(before.size()));
+}
+
+int64_t gm_print_end(void) {
+    if (!g_model) return 0;
+    Model &m = *g_model;
+    int64_t n = 0;
+    std::string before, now;
+    if (m.answer_read < m.answer.size() && decode(m, m.answer_prefix, m.answer_read, before) &&
+        decode(m, m.answer_prefix, m.answer.size(), now) && now.size() > before.size())
+        n = print_bytes(now.substr(before.size()));
+    m.answer.clear();
+    m.answer_prefix = m.answer_read = 0;
+    return n;
+}
+
+}  // extern "C"
