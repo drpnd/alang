@@ -16,8 +16,8 @@ two last layers, which take their keys and values from earlier layers,
 like the double-wide MLP of E2B), per-layer inputs of 16, and 8192
 tokens, so that the prompt of the tests fits.
 
-cpu_engine/fast/reference.py computes the forward pass of such a file
-with numpy; cpu_engine/fast/test_mock.sh compares gemma4_fast with it.
+examples/gemma4_cpu/fast/reference.py computes the forward pass of such a file
+with numpy; examples/gemma4_cpu/fast/test_mock.sh compares gemma4_fast with it.
 """
 import json
 import struct

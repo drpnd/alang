@@ -25,18 +25,18 @@ ARCH=$(uname -m)
 
 if [ "$OS" = "Darwin" ]; then
     echo "Platform: macOS ($ARCH)"
-    ./bootstrap/minica_test_build cpu_engine/syscall_test_v2.al /tmp/syscall_test_v2.o --aarch64 --mach-o 2>&1 | tail -3
+    ./bootstrap/minica_test_build examples/gemma4_cpu/syscall_test_v2.al /tmp/syscall_test_v2.o --aarch64 --mach-o 2>&1 | tail -3
     clang -O2 -o /tmp/syscall_test_v2 /tmp/syscall_test_v2.o -lm
     /tmp/syscall_test_v2 /tmp/test_data.bin
 elif [ "$OS" = "Linux" ]; then
     echo "Platform: Linux ($ARCH)"
     if [ "$ARCH" = "x86_64" ]; then
-        sed 's/let g_sys_write: i64 = 4/let g_sys_write: i64 = 1/;s/let g_sys_read: i64 = 3/let g_sys_read: i64 = 0/;s/let g_sys_open: i64 = 5/let g_sys_open: i64 = 2/;s/let g_sys_close: i64 = 6/let g_sys_close: i64 = 3/;s/let g_sys_lseek: i64 = 199/let g_sys_lseek: i64 = 8/' cpu_engine/syscall_test_v2.al > /tmp/syscall_test_v2_linux.al
+        sed 's/let g_sys_write: i64 = 4/let g_sys_write: i64 = 1/;s/let g_sys_read: i64 = 3/let g_sys_read: i64 = 0/;s/let g_sys_open: i64 = 5/let g_sys_open: i64 = 2/;s/let g_sys_close: i64 = 6/let g_sys_close: i64 = 3/;s/let g_sys_lseek: i64 = 199/let g_sys_lseek: i64 = 8/' examples/gemma4_cpu/syscall_test_v2.al > /tmp/syscall_test_v2_linux.al
         ./bootstrap/minica_test_build /tmp/syscall_test_v2_linux.al /tmp/syscall_test_v2.o --x86-64 --elf 2>&1 | tail -3
         cc -O2 -no-pie -o /tmp/syscall_test_v2 /tmp/syscall_test_v2.o -lm
         /tmp/syscall_test_v2 /tmp/test_data.bin
     elif [ "$ARCH" = "aarch64" ]; then
-        sed 's/let g_sys_write: i64 = 4/let g_sys_write: i64 = 64/;s/let g_sys_read: i64 = 3/let g_sys_read: i64 = 63/;s/let g_sys_open: i64 = 5/let g_sys_open: i64 = 56/;s/let g_sys_close: i64 = 6/let g_sys_close: i64 = 57/;s/let g_sys_lseek: i64 = 199/let g_sys_lseek: i64 = 62/' cpu_engine/syscall_test_v2.al > /tmp/syscall_test_v2_linux.al
+        sed 's/let g_sys_write: i64 = 4/let g_sys_write: i64 = 64/;s/let g_sys_read: i64 = 3/let g_sys_read: i64 = 63/;s/let g_sys_open: i64 = 5/let g_sys_open: i64 = 56/;s/let g_sys_close: i64 = 6/let g_sys_close: i64 = 57/;s/let g_sys_lseek: i64 = 199/let g_sys_lseek: i64 = 62/' examples/gemma4_cpu/syscall_test_v2.al > /tmp/syscall_test_v2_linux.al
         ./bootstrap/minica_test_build /tmp/syscall_test_v2_linux.al /tmp/syscall_test_v2.o --aarch64 --elf 2>&1 | tail -3
         cc -O2 -o /tmp/syscall_test_v2 /tmp/syscall_test_v2.o -lm
         /tmp/syscall_test_v2 /tmp/test_data.bin

@@ -4,7 +4,7 @@
 # Uses model path patching to work around argv corruption bug
 set -e
 
-ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ALANG_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ALANG_DIR"
 
 PASS=0
@@ -27,7 +27,7 @@ run_test() {
     fi
     
     echo "  Building with patched model path..."
-    bash cpu_engine/build_pure_alang.sh "$model_path" $flags 2>&1 | tail -1
+    bash examples/gemma4_cpu/build_pure_alang.sh "$model_path" $flags 2>&1 | tail -1
     
     echo "  Running inference (timeout 600s, memory limit 16GB)..."
     local output

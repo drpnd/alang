@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The chat of gemma4_fast against the tokenizers library.
 
-    python3 cpu_engine/fast/test_chat.py GEMMA4_FAST [TOKENIZER_JSON]
+    python3 examples/gemma4_cpu/fast/test_chat.py GEMMA4_FAST [TOKENIZER_JSON]
 
 Part 1 (tokenizer): gemma4_fast --encode must give the ids of the
 tokenizers library for a few hundred texts (English, Japanese, emoji,
@@ -28,7 +28,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 
 
 def make_tokenizer(path):

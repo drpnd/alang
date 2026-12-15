@@ -5,7 +5,7 @@ ulimit -v 16777216 2>/dev/null || true
 set -e
 ulimit -v 16777216 2>/dev/null || true
 
-ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ALANG_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
 MODEL_PATH="${1:-}"
 
 # Check for model file
@@ -25,11 +25,11 @@ cd "$ALANG_DIR"
 
 # Detect platform
 if [ "$(uname)" = "Darwin" ]; then
-    bash cpu_engine/build_pure_alang.sh 2>&1 | tail -1
+    bash examples/gemma4_cpu/build_pure_alang.sh 2>&1 | tail -1
     BINARY="/tmp/gemma_pure_alang"
     RUNNER=""
 else
-    bash cpu_engine/build_pure_alang_linux.sh 2>&1 | tail -1
+    bash examples/gemma4_cpu/build_pure_alang_linux.sh 2>&1 | tail -1
     BINARY="/tmp/gemma_pure_alang"
     RUNNER="qemu-aarch64"
 fi

@@ -3,23 +3,23 @@
 # Cross-platform: works on macOS (aarch64) and Linux (x86-64)
 #
 # Usage:
-#   bash cpu_engine/build_pure_alang.sh [model_path] [--e4b]
+#   bash examples/gemma4_cpu/build_pure_alang.sh [model_path] [--e4b]
 #
 # If model_path is provided, the path is patched into the alang source
 # (workaround for argv corruption bug in the aarch64 backend).
 set -e
 
-ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ALANG_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ALANG_DIR"
 
 OS=$(uname -s)
 ARCH=$(uname -m)
 
 echo "=== Combining alang source files ==="
-cat cpu_engine/alang_math.al \
-    cpu_engine/alang_safetensors.al \
-    cpu_engine/alang_forward.al \
-    cpu_engine/alang_main.al \
+cat examples/gemma4_cpu/alang_math.al \
+    examples/gemma4_cpu/alang_safetensors.al \
+    examples/gemma4_cpu/alang_forward.al \
+    examples/gemma4_cpu/alang_main.al \
     > /tmp/gemma_pure_alang.al
 
 # Patch syscall numbers for the target platform
@@ -63,7 +63,7 @@ done
 
 if [ -n "$MODEL_PATH" ]; then
     echo "=== Patching model path into source ==="
-    python3 cpu_engine/patch_model_path.py "$MODEL_PATH" /tmp/gemma_pure_alang.al $E4B_FLAG
+    python3 examples/gemma4_cpu/patch_model_path.py "$MODEL_PATH" /tmp/gemma_pure_alang.al $E4B_FLAG
 fi
 
 echo "=== Compiling (pure alang -> native) ==="

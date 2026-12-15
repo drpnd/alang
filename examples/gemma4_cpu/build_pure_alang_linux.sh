@@ -2,13 +2,13 @@
 ulimit -v 16777216 2>/dev/null || true
 set -e
 ulimit -v 16777216 2>/dev/null || true
-ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ALANG_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 echo "=== Combining alang source files ==="
 cd "$ALANG_DIR"
-cat cpu_engine/alang_math.al \
-    cpu_engine/alang_safetensors.al \
-    cpu_engine/alang_forward.al \
-    cpu_engine/alang_main.al \
+cat examples/gemma4_cpu/alang_math.al \
+    examples/gemma4_cpu/alang_safetensors.al \
+    examples/gemma4_cpu/alang_forward.al \
+    examples/gemma4_cpu/alang_main.al \
     > /tmp/gemma_pure_alang.al
 
 echo "=== Patching syscall numbers for Linux ==="

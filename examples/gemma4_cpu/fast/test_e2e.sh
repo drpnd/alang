@@ -1,26 +1,26 @@
 #!/bin/bash
 # gemma4_fast on the real Gemma 4 E2B and E4B files: the tokens after
-# "The capital of France is" must be those of cpu_engine/test_e2e.sh
+# "The capital of France is" must be those of examples/gemma4_cpu/test_e2e.sh
 # (the first engine), and the speeds are printed.
 #
-#   bash cpu_engine/fast/test_e2e.sh
+#   bash examples/gemma4_cpu/fast/test_e2e.sh
 #
 # Environment:
 #   ALANG_COMPILER, DFVM_AS   the tools, as for build.sh
 #   GEMMA_E2B, GEMMA_E4B      the model.safetensors files (default: the
-#                             Hugging Face cache, as cpu_engine/test_e2e.sh)
+#                             Hugging Face cache, as examples/gemma4_cpu/test_e2e.sh)
 #   GEMMA_BENCH=N             also generate N tokens for each model and
 #                             print the speed (N = 0: no such run)
 #   GEMMA_WORKERS="6 12 18"   run the bench with each number of workers
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 PASS=0
 FAIL=0
 SKIP=0
 
-bash "$ROOT/cpu_engine/fast/build.sh" "$WORK/gemma4_fast" || {
+bash "$ROOT/examples/gemma4_cpu/fast/build.sh" "$WORK/gemma4_fast" || {
     echo "FAIL: build"
     exit 1
 }

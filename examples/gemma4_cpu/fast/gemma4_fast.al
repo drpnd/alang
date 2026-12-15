@@ -37,7 +37,7 @@
 // slices, so every index is checked; only the weights in the mapped file
 // and the kernels' memory are addresses.
 //
-// The steps are those of cpu_engine/alang_forward.al (the first engine,
+// The steps are those of examples/gemma4_cpu/alang_forward.al (the first engine,
 // built by the C bootstrap): the same weights, norms, rotations, shared
 // keys and values, per-layer inputs and layer scalars.  The prompt is
 // "The capital of France is" ([2, 818, 5279, 529, 7001, 563]) unless
@@ -76,7 +76,7 @@
 //                 each line of the standard input (for the tests)
 //
 // Built by the self-hosting compiler and the DFVM assembler
-// (cpu_engine/fast/build.sh, from the top of the repository: the import
+// (examples/gemma4_cpu/fast/build.sh, from the top of the repository: the import
 // below names a path from there).
 
 import "examples/kernels.al"

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The forward pass of cpu_engine/fast/gemma4_fast.al in numpy.
+"""The forward pass of examples/gemma4_cpu/fast/gemma4_fast.al in numpy.
 
     reference.py MODEL.safetensors [--tokens N] [--prompt T,T,...]
                  [--shared S] [--q8] [--trace]
 
-The steps are those of cpu_engine/alang_forward.al, in float32 with
+The steps are those of examples/gemma4_cpu/alang_forward.al, in float32 with
 numpy's own order of summation, so the numbers agree with gemma4_fast to
 about 6 digits, not bit for bit.  The output has the form of
 gemma4_fast's: with --trace one line per forward pass ("pos P in T out O

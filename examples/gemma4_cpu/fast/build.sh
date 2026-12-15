@@ -1,7 +1,7 @@
 #!/bin/bash
-# Build cpu_engine/fast/gemma4_fast.al into an executable file.
+# Build examples/gemma4_cpu/fast/gemma4_fast.al into an executable file.
 #
-#   bash cpu_engine/fast/build.sh [OUT]          (OUT: /tmp/gemma4_fast)
+#   bash examples/gemma4_cpu/fast/build.sh [OUT]          (OUT: /tmp/gemma4_fast)
 #
 # The program is built by the self-hosting compiler (selfhost/parser.al)
 # and the DFVM assembler (selfhost/dfvm_as.al) with --exec: no C compiler,
@@ -10,7 +10,7 @@
 # bootstrap (selfhost/tests/common.sh), as the test scripts do.  On Linux
 # and FreeBSD give them (the tools of run_fixed_point.sh, for example).
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 OUT="${1:-/tmp/gemma4_fast}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -31,7 +31,7 @@ case "$COMPILER" in
     /*) ;;
     *) COMPILER="$PWD/$COMPILER" ;;
 esac
-if ! (cd "$ROOT" && "$COMPILER" "$ROOT/cpu_engine/fast/gemma4_fast.al" "$WORK/gemma4_fast.dfasm") > "$WORK/log" 2>&1 \
+if ! (cd "$ROOT" && "$COMPILER" "$ROOT/examples/gemma4_cpu/fast/gemma4_fast.al" "$WORK/gemma4_fast.dfasm") > "$WORK/log" 2>&1 \
     || [ ! -s "$WORK/gemma4_fast.dfasm" ]; then
     cat "$WORK/log" >&2
     echo "build.sh: the compiler failed" >&2

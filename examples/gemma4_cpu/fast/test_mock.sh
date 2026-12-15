@@ -1,7 +1,7 @@
 #!/bin/bash
-# gemma4_fast on small mock models against cpu_engine/fast/reference.py.
+# gemma4_fast on small mock models against examples/gemma4_cpu/fast/reference.py.
 #
-#   bash cpu_engine/fast/test_mock.sh
+#   bash examples/gemma4_cpu/fast/test_mock.sh
 #
 # mock_model.py writes two small files with the tensors of Gemma 4 (one
 # key/value head for two query heads, and two for four); gemma4_fast
@@ -25,7 +25,7 @@
 #
 # Needs python3 with numpy.  ALANG_COMPILER and DFVM_AS as for build.sh.
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 PASS=0
@@ -35,7 +35,7 @@ if ! python3 -c "import numpy" 2> /dev/null; then
     echo "SKIP: python3 with numpy is needed"
     exit 0
 fi
-bash "$ROOT/cpu_engine/fast/build.sh" "$WORK/gemma4_fast" > "$WORK/build.log" 2>&1 || {
+bash "$ROOT/examples/gemma4_cpu/fast/build.sh" "$WORK/gemma4_fast" > "$WORK/build.log" 2>&1 || {
     cat "$WORK/build.log"
     echo "FAIL: build"
     exit 1
@@ -51,7 +51,7 @@ check() {
         shift
     done
     shift
-    python3 "$ROOT/cpu_engine/fast/mock_model.py" "$model" "${mopts[@]}" || {
+    python3 "$ROOT/examples/gemma4_cpu/fast/mock_model.py" "$model" "${mopts[@]}" || {
         echo "FAIL: $name - mock_model.py"
         FAIL=$((FAIL + 1))
         return
@@ -78,7 +78,7 @@ compare() {
     for a in "$@"; do
         [ "$a" != "--bf16" ] && args+=("$a")
     done
-    python3 "$ROOT/cpu_engine/fast/reference.py" "$model" --trace "${ropts[@]}" "${args[@]}" > "$f.ref"
+    python3 "$ROOT/examples/gemma4_cpu/fast/reference.py" "$model" --trace "${ropts[@]}" "${args[@]}" > "$f.ref"
     "$WORK/gemma4_fast" "$model" --trace --workers 1 "$@" > "$f.1" 2> "$f.err"
     "$WORK/gemma4_fast" "$model" --trace --workers 4 "$@" > "$f.4" 2>> "$f.err"
     "$WORK/gemma4_fast" "$model" --trace --workers 4 --alang-kernels "$@" > "$f.k" 2>> "$f.err"

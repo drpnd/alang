@@ -4,7 +4,7 @@
 #             and sys_read while-loop accumulation regression tests
 set -e
 ulimit -v 16777216 2>/dev/null || true
-ALANG_DIR="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd || echo "$HOME/projects/alang")"
+ALANG_DIR="$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd || echo "$HOME/projects/alang")"
 cd "$ALANG_DIR"
 
 echo "=== Building bootstrap ==="
@@ -40,7 +40,7 @@ build_and_run() {
 
 echo ""
 echo "--- Part B: New builtins & regression (v6b) ---"
-build_and_run cpu_engine/syscall_test_v6b.al syscall_test_v6b
+build_and_run examples/gemma4_cpu/syscall_test_v6b.al syscall_test_v6b
 /tmp/syscall_test_v6b
 
 echo ""

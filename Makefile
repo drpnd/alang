@@ -31,7 +31,7 @@ ALANG_TEST_BUILD = bootstrap/minica_test_build
 
 test_alang: bootstrap
 	@echo "=== Math unit tests ==="
-	cat cpu_engine/alang_math.al cpu_engine/alang_math_test.al > /tmp/math_test_combined.al
+	cat examples/gemma4_cpu/alang_math.al examples/gemma4_cpu/alang_math_test.al > /tmp/math_test_combined.al
 	@if [ "$$(uname -s)" = "Darwin" ]; then \
 		./$(ALANG_TEST_BUILD) /tmp/math_test_combined.al /tmp/math_test.o --aarch64 --mach-o 2>&1 | tail -1; \
 		clang -O2 -o /tmp/math_test /tmp/math_test.o -isysroot "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" -lm; \
@@ -46,7 +46,7 @@ test_alang: bootstrap
 
 test_pure_alang: bootstrap
 	@echo "=== Pure alang inference test ==="
-	bash cpu_engine/build_pure_alang.sh 2>&1 | tail -3
+	bash examples/gemma4_cpu/build_pure_alang.sh 2>&1 | tail -3
 	@echo "=== Build done ==="
 
 test_all: test test_alang test_forward
@@ -69,13 +69,13 @@ test_full: test test_alang test_forward test_pure_alang
 
 # Linux tests (requires QEMU and aarch64 cross-compiler)
 test_linux: bootstrap
-	@bash cpu_engine/run_tests_linux.sh
+	@bash examples/gemma4_cpu/run_tests_linux.sh
 
 # Forward pass unit tests
 test_forward: bootstrap
 	@echo "=== Forward pass unit tests ==="
-	head -35 cpu_engine/alang_main.al > /tmp/print_funcs.al
-	cat cpu_engine/alang_math.al /tmp/print_funcs.al cpu_engine/alang_forward_test.al > /tmp/fwd_test_combined.al
+	head -35 examples/gemma4_cpu/alang_main.al > /tmp/print_funcs.al
+	cat examples/gemma4_cpu/alang_math.al /tmp/print_funcs.al examples/gemma4_cpu/alang_forward_test.al > /tmp/fwd_test_combined.al
 	./$(ALANG_TEST_BUILD) /tmp/fwd_test_combined.al /tmp/fwd_test.o --aarch64 --mach-o 2>&1 | tail -1
 	clang -O2 -o /tmp/fwd_test /tmp/fwd_test.o -isysroot "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk" -lm
 	ulimit -v 16777216 2>/dev/null || true
@@ -84,19 +84,19 @@ test_forward: bootstrap
 
 # Syscall tests (runs on macOS and Linux)
 test_syscall: bootstrap
-	@bash cpu_engine/run_syscall_tests.sh
+	@bash examples/gemma4_cpu/legacy/run_syscall_tests.sh
 
 .PHONY: test_syscall
 
 # Extended syscall tests (critical patterns for x86-64 crash debugging)
 test_syscall_ext: bootstrap
-	@bash cpu_engine/run_syscall_tests_ext.sh
+	@bash examples/gemma4_cpu/legacy/run_syscall_tests_ext.sh
 
 .PHONY: test_syscall_ext
 
 # End-to-end test: build and run pure alang inference (E2B + E4B)
 test_e2e: test_pure_alang
-	@bash cpu_engine/test_e2e.sh
+	@bash examples/gemma4_cpu/test_e2e.sh
 
 # Run all tests: unit + e2e
 test_all: test test_alang test_e2e

@@ -4,7 +4,7 @@ ulimit -v 16777216 2>/dev/null || true
 set -e
 ulimit -v 16777216 2>/dev/null || true
 
-ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ALANG_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
 SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
 
 echo "=== Compiling alang source ==="
@@ -15,7 +15,7 @@ echo "=== Building CPU engine ==="
 clang++ -O2 -std=c++20 -I"$SDKROOT/usr/include" \
     -o /tmp/gemma4_cpu \
     /tmp/gemma4_e2b.o \
-    cpu_engine/gemma_cpu.cpp \
+    examples/gemma4_cpu/legacy/gemma_cpu.cpp \
     -isysroot "$SDKROOT" -e _main
 
 echo "=== Build complete: /tmp/gemma4_cpu ==="

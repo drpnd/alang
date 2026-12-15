@@ -65,9 +65,9 @@ bootstrap/tools/aldb input.al
 ### Example Session
 
 ```
-$ bootstrap/tools/aldb cpu_engine/gemma4_alang.al
+$ bootstrap/tools/aldb examples/gemma4_cpu/legacy/gemma4_alang.al
 aldb — alang Debugger
-Loaded: cpu_engine/gemma4_alang.al
+Loaded: examples/gemma4_cpu/legacy/gemma4_alang.al
 IR Statistics:
   Functions: 10
   Blocks: 80
