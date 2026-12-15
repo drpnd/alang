@@ -1,6 +1,9 @@
+// The LLM library (examples/llm): an HTTP server with OpenAI's chat
+// completions.
+//
 // === Serving: an HTTP server with OpenAI's chat completions ===
 //
-// gemma4_fast MODEL --serve [--host H]... [--port P] [--api-key KEY]
+// PROGRAM MODEL --serve [--host H]... [--port P] [--api-key KEY]
 //             [--allow NETS]... [--deny NETS]... [--model-name NAME]
 //             [--max-pos P] [--reply N] [--system T]
 //
@@ -12,15 +15,16 @@
 //   GET  /v1/models             the model (and /v1/models/NAME)
 //   GET  /health                {"status":"ok"}
 //
-// The program is one scheduler of coroutines on the main thread (the
-// workers of the forward pass are threads of their own, as in --chat):
+// The program is one scheduler of coroutines on the main thread (a
+// backend may have threads of its own for the forward pass):
 //
 //   listener      accepts connections, one coroutine for each
 //   connection    reads requests (lib/http.al), turns the messages into
-//                 the tokens of the chat template, queues a job for the
-//                 model and sends the answer as it grows
-//   model         runs one job after the other: the prompt in blocks of
-//                 up to 32 tokens, then one token at a time; it yields
+//                 the tokens of the template (tpl_*), queues a job for
+//                 the model and sends the answer as it grows
+//   model         runs one job after the other (be_forward): the prompt
+//                 in blocks of up to g_bmax tokens (--batch), then one
+//                 token at a time; it yields
 //                 after every block and every token, so that the
 //                 connections are served in between
 //
@@ -106,7 +110,7 @@ fn srv_at(s: [u8], i: i64) (r: i64) {
 // The program's name, ": " and the texts a, b, c and d (0: none) on the
 // standard error, then the end of the program.
 fn srv_fail(a: i64, b: i64, c: i64, d: i64) (r: i64) {
-    mut r = put_str(2, prog_name())
+    mut r = put_str(2, be_name())
     mut r = put_str(2, ": ")
     mut r = put_str(2, a)
     if b != 0 {
@@ -263,13 +267,13 @@ fn srv_option(a: i64, v: i64) (r: i64) {
 
 // The model's name from its path: "google/gemma-4-E4B-it" for a file in
 // the cache of Hugging Face (.../models--google--gemma-4-E4B-it/...),
-// else the name of the file's folder, else "gemma4".
+// else the name of the file's folder, else "model".
 fn srv_default_name(model: i64) (r: i64) {
     let m: [u8] = cs(model)
     let b: i64 = __malloc(24)
     let ok: i64 = buf_init(b, 256)
     let k: i64 = find_text(m, 0, "models--")
-    mut r = "gemma4"
+    mut r = "model"
     if k >= 0 {
         let i: i64 = k + 8
         while i < m.len && srv_at(m, i) != '/' {
@@ -726,7 +730,7 @@ coro srv_model(x: i64) (r: stream<i32>) {
             if m > g_bmax {
                 mut m = g_bmax
             }
-            mut g_next = forward(p[i..i + m], i, m - 1)
+            mut g_next = be_forward(p[i..i + m], i, m - 1)
             let k: i64 = 0
             while k < m {
                 mut g_srv_cache[i + k] = p[i + k]
@@ -746,7 +750,7 @@ coro srv_model(x: i64) (r: stream<i32>) {
         }
         while go == 1 {
             let tok: i64 = srv_sample(j)
-            if tok == g_id_end || tok == g_id_eos || tok == g_id_turn {
+            if tpl_stop(tok) == 1 {
                 __mem_store(j + 240, 1)
                 mut go = 0
             } else {
@@ -1201,9 +1205,8 @@ fn srv_chat(c: i64) (r: i64) {
         }
     }
     if ok == 1 {
-        // the messages into the tokens of the chat template:
-        // <bos>, then <|turn>{role}\n{text}<turn|>\n for each, then
-        // <|turn>model\n
+        // the messages into the tokens of the template: its start, a
+        // turn for each, then the start of the answer
         let need: i64 = s.len * 3 + 256
         if g_srv_system != 0 {
             mut need = need + str_len(g_srv_system) * 3
@@ -1212,7 +1215,7 @@ fn srv_chat(c: i64) (r: i64) {
             mut g_tt = make([i64], need * 2)
         }
         mut g_tt_n = 0
-        mut ok = tt_add(g_id_bos)
+        mut ok = tpl_begin()
         mut ok = 1
         let nm: i64 = json_count(tape, msgs)
         let has_system: i64 = 0
@@ -1228,7 +1231,7 @@ fn srv_chat(c: i64) (r: i64) {
             if str_len(g_srv_system) + 64 > g_seg.len {
                 mut g_seg = make([u8], str_len(g_srv_system) * 2 + 64)
             }
-            mut ok = tt_turn("system", cs(g_srv_system))
+            mut ok = tpl_turn("system", cs(g_srv_system))
             mut ok = 1
         }
         mut i = 0
@@ -1243,7 +1246,7 @@ fn srv_chat(c: i64) (r: i64) {
                 mut name = "user"
             }
             if json_str_is(s, tape, role, "assistant") == 1 {
-                mut name = "model"
+                mut name = "assistant"
             }
             if json_kind(tape, m) != 7 || name == 0 {
                 mut ok = srv_bad(c, "a message must have the role system, developer, user or assistant", "messages")
@@ -1255,17 +1258,14 @@ fn srv_chat(c: i64) (r: i64) {
                     if t.len + 64 > g_seg.len {
                         mut g_seg = make([u8], t.len * 2 + 64)
                     }
-                    mut ok = tt_turn(name, t)
+                    mut ok = tpl_turn(name, t)
                     mut ok = 1
                 }
             }
             mut i = i + 1
         }
         if ok == 1 {
-            mut ok = tt_add(g_id_turn)
-            mut ok = seg_start("model")
-            mut ok = seg_byte(10)
-            mut ok = seg_encode()
+            mut ok = tpl_reply()
             mut ok = 1
             if g_tt_n + 1 > g_max_pos {
                 let b: i64 = http_scratch(c)
@@ -1629,7 +1629,7 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
     mut g_piece = make([u8], 1024)
     mut g_srv_cache = make([i64], g_max_pos + 64)
     mut g_srv_created = net_time()
-    if g_id_turn < 0 {
+    if tpl_ready() == 0 {
         mut r = fail("the tokenizer has no turn tokens")
     }
     // the listening sockets, at +24 of each address
@@ -1641,7 +1641,7 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
         }
         let sfd: i64 = net_listen_at(h, __mem_load(h + 16), 128)
         if sfd < 0 {
-            mut r = put_str(2, prog_name())
+            mut r = put_str(2, be_name())
             mut r = put_str(2, ": cannot listen on ")
             mut r = srv_put_url(h)
             if g_net_step == 1 {

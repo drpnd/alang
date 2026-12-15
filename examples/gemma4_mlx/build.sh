@@ -1,11 +1,11 @@
 #!/bin/bash
-# Build gemma4_mlx: gemma4_fast with the forward pass on Apple's GPU
-# (macOS on Apple silicon).
+# Build gemma4_mlx: Gemma 4 on Apple's GPU, a program of the LLM library
+# (examples/llm) with the MLX bridge as its backend (macOS on Apple
+# silicon).
 #
 #   bash examples/gemma4_mlx/build.sh [OUT]        (OUT: /tmp/gemma4_mlx)
 #
-# OUT/gemma4_mlx            examples/gemma4_cpu/fast/gemma4_fast.al with
-#                           gpu_mlx.al in place of gpu_none.al, made an
+# OUT/gemma4_mlx            gemma4_mlx.al (with the library), made an
 #                           object file by the self-hosting compiler and
 #                           the DFVM assembler and linked with the MLX
 #                           bridge (mlx_bridge.cpp) and dfvm_shims.s
@@ -52,7 +52,7 @@ $CXX -dynamiclib -isysroot "$SDK" -o "$OUT/libgemma4_mlx.dylib" "$OUT/mlx_bridge
 $CXX -isysroot "$SDK" -c "$HERE/dfvm_shims.s" -o "$OUT/dfvm_shims.o" \
     || fail "dfvm_shims.s did not assemble"
 
-echo "== gemma4_fast.al with gpu_mlx.al (self-hosting compiler, DFVM assembler)"
+echo "== gemma4_mlx.al and the LLM library (self-hosting compiler, DFVM assembler)"
 . "$ROOT/selfhost/tests/common.sh"
 use_compiler || fail "could not build the compiler (set ALANG_COMPILER)"
 use_dfvm_as "$WORK" || fail "could not build the DFVM assembler (set DFVM_AS)"
@@ -60,12 +60,8 @@ case "$COMPILER" in
     /*) ;;
     *) COMPILER="$PWD/$COMPILER" ;;
 esac
-FAST="$ROOT/examples/gemma4_cpu/fast/gemma4_fast.al"
-NONE='import "examples/gemma4_cpu/fast/gpu_none.al"'
-[ "$(grep -cxF "$NONE" "$FAST")" = 1 ] || fail "gemma4_fast.al does not end with: $NONE"
-sed "s#^$NONE\$#import \"examples/gemma4_mlx/gpu_mlx.al\"#" "$FAST" > "$WORK/gemma4_mlx.al"
 # from the top of the repository, where the imports' paths start
-if ! (cd "$ROOT" && "$COMPILER" "$WORK/gemma4_mlx.al" "$WORK/gemma4_mlx.dfasm") > "$WORK/log" 2>&1 \
+if ! (cd "$ROOT" && "$COMPILER" "$HERE/gemma4_mlx.al" "$WORK/gemma4_mlx.dfasm") > "$WORK/log" 2>&1 \
     || [ ! -s "$WORK/gemma4_mlx.dfasm" ]; then
     cat "$WORK/log" >&2
     fail "the compiler failed"

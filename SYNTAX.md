@@ -558,7 +558,7 @@ say "not now", and the coroutine waits and tries again. The libraries:
   events).
 - `lib/json.al`: JSON parsed into a tape of nodes, and written.
 
-`examples/gemma4_cpu/fast/serve.al` uses them for an HTTP server with
+`examples/llm/serve.al` uses them for an HTTP server with
 OpenAI's chat completions.
 
 ### Standard library operations

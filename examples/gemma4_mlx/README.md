@@ -1,20 +1,22 @@
 # gemma4_mlx: Gemma 4 E2B and E4B on Apple's GPU, from alang
 
-`gemma4_mlx` is [`gemma4_fast`](../gemma4_cpu/fast/README.md), the CPU
-engine written in alang, with its forward pass on the GPU of an Apple
-silicon Mac through [MLX](https://github.com/ml-explore/mlx). It is
-built from the same `gemma4_fast.al`, so it takes the same command line
-and does the same things: the tokens after a prompt (`--tokens`,
-`--prompt`, `--trace`), the chat (`--chat`, `--system`, `--reply`), the
-server for OpenAI's API (`--serve`, `--host`, `--port`, `--allow`,
-`--deny`, sampling), the tokenizer (`--encode`, `--decode`). One can
-take the place of the other. A small C++ library (the "bridge") reads
-the weights, runs the forward pass and holds the cache of keys and
-values; everything else is gemma4_fast's alang.
+`gemma4_mlx` runs Gemma 4 on the GPU of an Apple silicon Mac through
+[MLX](https://github.com/ml-explore/mlx). It is a program of the LLM
+library [`examples/llm`](../llm/README.md), as
+[`gemma4_fast`](../gemma4_cpu/fast/README.md), the CPU engine written in
+alang, is: the two differ only in their backend, the forward pass. So
+it takes the same command line and does the same things: the tokens
+after a prompt (`--tokens`, `--prompt`, `--trace`), the chat (`--chat`,
+`--system`, `--reply`), the server for OpenAI's API (`--serve`,
+`--host`, `--port`, `--allow`, `--deny`, sampling), the tokenizer
+(`--encode`, `--decode`). One can take the place of the other. Its
+backend is a small C++ library (the "bridge"), which reads the weights,
+runs the forward pass and holds the cache of keys and values;
+everything else is the library's alang.
 
 | File | What |
 |---|---|
-| `gpu_mlx.al` | the forward pass of gemma4_fast on the bridge (`extern fn`), in place of `../gemma4_cpu/fast/gpu_none.al` |
+| `gemma4_mlx.al` | the program: the library's backend (`be_start`, `be_forward`) on the bridge (`extern fn`), with Gemma 4's turns |
 | `dfvm_shims.s` | the four calls from alang to C: the arguments of the DFVM's stack into the registers of C's |
 | `mlx_bridge.h` | the C interface of the bridge (`gm_*`: every argument and result an `int64_t` or a pointer, as alang passes them) |
 | `mlx_bridge.cpp` | the model: reading `model.safetensors` and `config.json`, the forward pass on MLX, the cache; for Python also a tokenizer and a chat's turns |
@@ -48,12 +50,10 @@ bash examples/gemma4_mlx/build.sh
 
 It writes `/tmp/gemma4_mlx/gemma4_mlx` and
 `/tmp/gemma4_mlx/libgemma4_mlx.dylib` (another folder: `build.sh OUT`).
-It compiles `examples/gemma4_cpu/fast/gemma4_fast.al` with its last
-line, `import "examples/gemma4_cpu/fast/gpu_none.al"`, changed to
-`import "examples/gemma4_mlx/gpu_mlx.al"`, with the self-hosting compiler
-and the DFVM assembler (`--object`; they are built with the C bootstrap
-as for gemma4_fast, or named by `ALANG_COMPILER` and `DFVM_AS`), and
-`clang++` links the object with the bridge and libmlx. `PYTHON` chooses
+It compiles `gemma4_mlx.al` and the library with the self-hosting
+compiler and the DFVM assembler (`--object`; they are built with the C
+bootstrap as for gemma4_fast, or named by `ALANG_COMPILER` and
+`DFVM_AS`), and `clang++` links the object with the bridge and libmlx. `PYTHON` chooses
 the Python whose `mlx` is used (default `python3`); the library's
 tokenizer runs `tokenizer_helper.py` from this folder with it
 (`GEMMA4_MLX_PYTHON` and `GEMMA4_MLX_HELPER` name others at run time).
@@ -61,7 +61,7 @@ tokenizer runs `tokenizer_helper.py` from this folder with it
 ## Run
 
 As gemma4_fast (its [README](../gemma4_cpu/fast/README.md) and the top
-of `gemma4_fast.al` have every option):
+of `examples/llm/main.al` have every option):
 
 ```bash
 /tmp/gemma4_mlx/gemma4_mlx google/gemma-4-E4B-it --chat
@@ -91,18 +91,15 @@ prints the greedy continuation of `<bos>TEXT` by the reference.
 
 ## How it works
 
-**One program, two forward passes.** `gemma4_fast.al` calls
-`forward(toks, pos, lf)` for a block of tokens: it fills the cache of
+**One library, two backends.** The library (`examples/llm`) calls
+`be_forward(toks, pos, lf)` for a block of tokens: it fills the cache of
 keys and values for the positions of the block, the greedy token after
 each token from `lf` on (`g_bout`, and its logit in `g_btop` for
 `--trace`) and the logits after the last one (`g_logits`, which the
-sampling of `--serve` uses). The file's last import gives it
-`gpu_on()`, `gpu_start()`, `gpu_forward()` and `prog_name()`:
-`gpu_none.al` says there is no GPU, and `forward` is `forward_cpu`;
-`gpu_mlx.al` reads the model with the bridge in `gpu_start` (instead of
-the CPU's setup in `cpu_start`) and runs each block with
-`gm_forward_rows`. The tokenizer, the turns, the chat, the server and
-the sampling are the same code.
+sampling of `--serve` uses). `gemma4_mlx.al` reads the model with the
+bridge in `be_start` and runs each block with `gm_forward_rows`;
+`gemma4_fast.al` does both on the CPU. The tokenizer, the turns, the
+chat, the server and the sampling are the same code.
 
 **Calling C.** The compiler turns a call of a function it does not have
 (an `extern fn`) into `call @NAME`, and `dfvm-as --object` leaves
@@ -116,7 +113,7 @@ as any C function does.
 order than a longer block, so a token's logits differ a little with the
 block it is in (the CPU gives every token the same bits either way).
 When only the last token's logits are wanted (a prompt, a message),
-`gpu_forward` runs that token alone after the others: an answer is the
+`be_forward` runs that token alone after the others: an answer is the
 same whether the server's cache had the start of its prompt or not, and
 the same seed gives the same answer.
 
@@ -172,7 +169,7 @@ the bridge reads its `config.json` the same way.
 ```bash
 python3 examples/gemma4_mlx/tests/test_bridge.py
 python3 examples/gemma4_mlx/tests/compare_fast.py google/gemma-4-E4B-it /tmp/gemma4_fast
-python3 examples/gemma4_cpu/fast/serve_check.py /tmp/gemma4_mlx/gemma4_mlx MODEL.safetensors
+python3 examples/llm/tests/serve_check.py /tmp/gemma4_mlx/gemma4_mlx MODEL.safetensors
 ```
 
 `test_bridge.py` uses `GEMMA4_MLX_BUILD` (default `/tmp/gemma4_mlx`) and
@@ -194,9 +191,9 @@ with transformers. E4B-it: 783 of 790 the same (99.1%), every other one a
 near tie. With the RoPE of the old bridge only 76% are the same, without
 the sliding window 97%, both with large differences.
 
-`serve_check.py`, gemma4_fast's check of its server with OpenAI's
-client (streams, stop strings, seeds, errors, IPv6, access lists), passes
-with gemma4_mlx as it is. A chat of `--chat` gives the same answers and
+`serve_check.py`, the library's check of a program's server with
+OpenAI's client (streams, stop strings, seeds, errors, IPv6, access
+lists), passes with gemma4_mlx as with gemma4_fast. A chat of `--chat` gives the same answers and
 runs the same tokens as `gemma4_fast --bf16 --chat`.
 
 ## From `mlx_bridge/` to here
@@ -218,10 +215,11 @@ repository. Moving it here also fixed:
   broken;
 - `build.sh` stopped everything after 300 seconds of CPU (`ulimit -t`).
 
-Then the program, a chat of its own (`gemma4_mlx.al`, built by the C
-bootstrap, with a line editor in `terminal.cpp`), became `gemma4_fast`
-itself with the forward pass on the GPU, so that the two take the same
-command line. The compiler's `__mlx_*` builtins stay for
+Then the program, a chat of its own (an older `gemma4_mlx.al`, built by
+the C bootstrap, with a line editor in `terminal.cpp`), became
+`gemma4_fast` with the forward pass on the GPU, so that the two take the
+same command line, and then a program of the LLM library
+(`examples/llm`) with the bridge as its backend. The compiler's `__mlx_*` builtins stay for
 `examples/gemma4_cpu/legacy`, whose `gemma4_e2b.al` and `gemma_cpu.cpp`
 (the same functions on the CPU) use them.
 `examples/gemma_mlx_runtime.py` is an older runner of the weights that

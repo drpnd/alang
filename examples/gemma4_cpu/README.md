@@ -10,20 +10,21 @@ engine:
 | this directory | the first engine (`alang_*.al`): one thread, reads the layers from the file for every token; the reference for the first tokens | the C bootstrap, linked with libm (macOS) |
 | `legacy/` | the earliest engines (`gemma_cpu.cpp` in C++ under `gemma4_e2b.al`, `gemma4_alang.al` with C helpers), kept for history and no longer maintained | clang++ and the C bootstrap |
 
-The same models run on Apple's GPU in [`../gemma4_mlx`](../gemma4_mlx/README.md):
-`gemma4_fast` built with its forward pass on a C++ library that runs it
-with MLX, so it takes the same command line.
+`gemma4_fast` is a program of the LLM library,
+[`../llm`](../llm/README.md), which has the command line, the tokenizer,
+the chat and the server; `fast/gemma4_fast.al` is its CPU backend. The
+same models run on Apple's GPU in [`../gemma4_mlx`](../gemma4_mlx/README.md),
+the library's other backend, so it takes the same command line.
 
 `fast/README.md` describes `gemma4_fast` in detail: how it is built,
 why it is fast, the tokenizer, the chat and its checks.
 
 ## Files
 
-- `fast/gemma4_fast.al`: the engine; `fast/build.sh` builds it.
-  `fast/serve.al`: its HTTP server (`--serve`), with `lib/http.al` and
-  `lib/json.al`; `fast/serve_check.py` checks it. `fast/gpu_none.al`:
-  its last import, which says there is no GPU (`../gemma4_mlx` puts its
-  `gpu_mlx.al` there).
+- `fast/gemma4_fast.al`: the engine, the CPU backend of `../llm`;
+  `fast/build.sh` builds it. Its HTTP server (`--serve`) is
+  `../llm/serve.al`, with `lib/http.al` and `lib/json.al`;
+  `../llm/tests/serve_check.py` checks it.
 - `fast/test_mock.sh`, `fast/test_chat.sh`, `fast/test_e2e.sh`: its
   tests (mock models against a numpy reference, the tokenizer and chat
   against Hugging Face's `tokenizers`, the real models).
@@ -178,7 +179,7 @@ Tokens of generation, 8-bit weights (see `fast/README.md` for more):
 bash examples/gemma4_cpu/fast/test_mock.sh    # needs numpy
 bash examples/gemma4_cpu/fast/test_chat.sh    # needs numpy and tokenizers
 bash examples/gemma4_cpu/fast/test_e2e.sh     # needs the E2B and E4B files
-python3 examples/gemma4_cpu/fast/serve_check.py /tmp/gemma4_fast MODEL   # --serve; needs openai
+python3 examples/llm/tests/serve_check.py /tmp/gemma4_fast MODEL   # --serve; needs openai
 bash examples/gemma4_cpu/test_e2e.sh          # the first engine (macOS)
 ```
 

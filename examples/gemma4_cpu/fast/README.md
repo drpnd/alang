@@ -20,13 +20,16 @@ error. Options: `--chat` and `--serve` (below), `--tokens N`, `--prompt T,T,...`
 `--bf16`, `--alang-kernels`, `--batch B`, `--workers W`, `--block-kib K`,
 `--max-pos P`, `--shared S`, `--trace` (see the top of `gemma4_fast.al`).
 
-[`gemma4_mlx`](../../gemma4_mlx/README.md) is this program with the
-forward pass on Apple's GPU (MLX): the last line of `gemma4_fast.al`,
-`import "examples/gemma4_cpu/fast/gpu_none.al"`, gives `forward` its
-other way (`gpu_on`, `gpu_start`, `gpu_forward`; `gpu_none.al` has none,
-so `forward` is `forward_cpu`) and the program's name for its messages,
-and `examples/gemma4_mlx/build.sh` compiles the file with `gpu_mlx.al`
-in its place. Everything else, options included, is the same.
+`gemma4_fast.al` is the CPU backend of a program of the LLM library,
+[`examples/llm`](../../llm/README.md): the file has Gemma 4's forward
+pass, its buffers, the workers and the 8-bit weights (`be_start`,
+`be_forward`, and the options `--bf16`, `--alang-kernels`, `--workers`,
+`--block-kib` and `--shared`); the library has `main` and the other
+options, the safetensors file, the tokenizer, the chat and the server,
+and `examples/llm/gemma4_turns.al` Gemma 4's turns.
+[`gemma4_mlx`](../../gemma4_mlx/README.md) is the same program with
+another backend, the forward pass on Apple's GPU (MLX): everything but
+the forward pass, options included, is the same code.
 
 ## Chat
 
@@ -56,9 +59,10 @@ about 112 KiB a position). The answer is greedy (the token with the
 largest logit); the base models (`gemma-4-E4B`, without `-it`) follow
 the turn format poorly.
 
-The tokenizer is written in alang as well. It reads the
-`tokenizer.json` next to the model file (or `--tokenizer FILE`; E2B and
-E4B have slightly different ones) in about a second and encodes as
+The tokenizer is written in alang as well (`examples/llm/tokenizer.al`).
+It reads the `tokenizer.json` next to the model file (or `--tokenizer
+FILE`; E2B and E4B have slightly different ones) in about a second and
+encodes as
 Hugging Face's `tokenizers` does with Gemma's settings: spaces become
 U+2581, the whole text is one word, and BPE starts from the characters
 (a character that is no token becomes its `<0xHH>` byte tokens) and
@@ -79,7 +83,7 @@ tokenizer alone, without a model, for the tests.
 /tmp/gemma4_fast ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/*/model.safetensors --serve --port 8080
 ```
 
-`--serve` (in `serve.al`) is an HTTP server with the API of OpenAI's
+`--serve` (in `examples/llm/serve.al`) is an HTTP server with the API of OpenAI's
 chat completions, so that its clients and the tools built on them can
 use the model:
 
@@ -151,7 +155,7 @@ Gemma 4). `temperature: 0` gives the greedy answer, the tokens of
 `--chat`. At most 1024 candidates are kept. A stream holds back text that
 may be the start of a stop string until it is clear.
 
-`serve_check.py GEMMA4_FAST MODEL` starts the server and checks it with
+`examples/llm/tests/serve_check.py GEMMA4_FAST MODEL` starts the server and checks it with
 OpenAI's Python client (`pip install openai`): the greedy answer equals
 that of `--chat`, a stream gives the same text as a whole answer, the
 cache, `seed`, `stop`, `max_tokens`, requests at once, a client that

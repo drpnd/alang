@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Check gemma4_fast --serve with OpenAI's Python client and plain HTTP.
+"""Check the server of the LLM library (examples/llm/serve.al) with
+OpenAI's Python client and plain HTTP.
 
-    python3 examples/gemma4_cpu/fast/serve_check.py GEMMA4_FAST MODEL [PORT]
+    python3 examples/llm/tests/serve_check.py PROGRAM MODEL [PORT]
 
-Starts GEMMA4_FAST MODEL --serve on 127.0.0.1 and ::1, PORT (default
+PROGRAM is a program of the library (gemma4_fast, gemma4_mlx) and MODEL
+an instruction-tuned model it reads.  Starts PROGRAM MODEL --serve on
+127.0.0.1 and ::1, PORT (default
 18490), with an API key, then checks: the models and the health; that the
 greedy answer (temperature 0) is the answer of --chat; that a stream
 gives the same text as a whole answer, with the usage at its end when
