@@ -3,7 +3,7 @@
 MLX Runtime for alang — executes Gemma inference using Apple MLX framework.
 
 Usage:
-  python3 mlx_runtime.py --weights /tmp/gemma_weights.bin --prompt "Hello"
+  python3 examples/gemma_mlx_runtime.py --weights /tmp/gemma_weights.bin --prompt "Hello"
 """
 import sys
 import struct

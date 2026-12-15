@@ -10,7 +10,7 @@ Tests are organized in layers:
 
 Usage:
   cd ~/projects/alang
-  python3 mlx_bridge/tests/test_mlx_backend.py
+  python3 examples/gemma4_mlx/tests/test_bridge.py
 """
 import sys
 import os
@@ -27,7 +27,7 @@ MLX_DIR = subprocess.check_output(
 MLX_INC = os.path.join(MLX_DIR, "include")
 MLX_LIB = os.path.join(MLX_DIR, "lib")
 SDKROOT = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
-BRIDGE_SRC = os.path.join(ALANG_DIR, "mlx_bridge/mlx_bridge.cpp")
+BRIDGE_SRC = os.path.join(ALANG_DIR, "examples/gemma4_mlx/mlx_bridge.cpp")
 BRIDGE_LIB = "/tmp/mlx_bridge_test.so"
 
 def build_bridge():
@@ -296,7 +296,7 @@ class TestLevel4_EndToEnd(unittest.TestCase):
         # Build the alang program
         subprocess.check_call([
             os.path.join(ALANG_DIR, "bootstrap/minica_test_build"),
-            os.path.join(ALANG_DIR, "mlx_bridge/gemma4_e2b.al"),
+            os.path.join(ALANG_DIR, "examples/gemma4_mlx/gemma4_mlx.al"),
             "/tmp/gemma4_e2b_test.o",
             "--aarch64", "--mach-o"
         ], cwd=ALANG_DIR, stderr=subprocess.DEVNULL)

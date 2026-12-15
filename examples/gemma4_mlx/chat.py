@@ -3,9 +3,9 @@
 Interactive chat with Gemma-4-E2B using alang + MLX backend.
 
 Usage:
-  python3 mlx_bridge/chat.py
-  python3 mlx_bridge/chat.py --max-tokens 200
-  python3 mlx_bridge/chat.py --system "You are a helpful assistant"
+  python3 examples/gemma4_mlx/chat.py
+  python3 examples/gemma4_mlx/chat.py --max-tokens 200
+  python3 examples/gemma4_mlx/chat.py --system "You are a helpful assistant"
 """
 import ctypes
 import os
@@ -27,7 +27,7 @@ def build_bridge():
         "clang++", "-O2", "-std=c++20", "-shared", "-fPIC",
         "-I", os.path.join(mlx_dir, "include"),
         "-o", lib_path,
-        os.path.join(ALANG_DIR, "mlx_bridge/mlx_bridge.cpp"),
+        os.path.join(ALANG_DIR, "examples/gemma4_mlx/mlx_bridge.cpp"),
         "-L", os.path.join(mlx_dir, "lib"), "-lmlx", "-ljaccl",
         "-framework", "Metal", "-framework", "Foundation", "-framework", "QuartzCore",
         "-isysroot", sdkroot,

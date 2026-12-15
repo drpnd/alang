@@ -1568,7 +1568,10 @@ _expr(dfir_compiler_t *c, expr_t *e)
             return result;
         }
 
-        /* MLX bridge builtins: each calls an extern "C" function in mlx_bridge.cpp */
+        /* MLX bridge builtins: each calls an extern "C" function of the same name
+         * without "__", in examples/gemma4_cpu/legacy/gemma_cpu.cpp (the old
+         * MLX bridge implemented them too; examples/gemma4_mlx now declares
+         * its bridge with extern fn instead). */
 
         /* __mlx_matmul(a_ptr, b_ptr, m, k, n) -> ptr */
         if (call->callee && strcmp(call->callee, "__mlx_matmul") == 0) {

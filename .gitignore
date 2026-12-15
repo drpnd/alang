@@ -28,3 +28,7 @@ bootstrap/out_exe
 # CLI argument artifact files
 --*
 
+
+# Python
+__pycache__/
+*.pyc

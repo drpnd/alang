@@ -4,18 +4,18 @@ set -e
 
 ulimit -t 300  # 5 minute CPU time limit
 
-ALANG_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ALANG_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 MLX_DIR=$(python3 -c "import mlx; print(mlx.__path__[0])")
 MLX_INC="$MLX_DIR/include"
 MLX_LIB="$MLX_DIR/lib"
 SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
 
 echo "=== Building MLX bridge ==="
-clang++ -O2 -std=c++20 -I"$MLX_INC" -c "$ALANG_DIR/mlx_bridge/mlx_bridge.cpp" -o /tmp/mlx_bridge.o
+clang++ -O2 -std=c++20 -I"$MLX_INC" -c "$ALANG_DIR/examples/gemma4_mlx/mlx_bridge.cpp" -o /tmp/mlx_bridge.o
 
 echo "=== Compiling alang source ==="
 cd "$ALANG_DIR"
-./bootstrap/minica_test_build mlx_bridge/gemma4_e2b.al /tmp/gemma4_e2b.o --aarch64 --mach-o 2>&1 | tail -1
+./bootstrap/minica_test_build examples/gemma4_mlx/gemma4_mlx.al /tmp/gemma4_e2b.o --aarch64 --mach-o 2>&1 | tail -1
 
 echo "=== Linking ==="
 clang++ -o /tmp/gemma4_e2b /tmp/gemma4_e2b.o /tmp/mlx_bridge.o \

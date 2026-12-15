@@ -9,7 +9,7 @@ SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
 
 echo "=== Compiling alang source ==="
 cd "$ALANG_DIR"
-./bootstrap/minica_test_build mlx_bridge/gemma4_e2b.al /tmp/gemma4_e2b.o --aarch64 --mach-o 2>&1 | tail -1
+./bootstrap/minica_test_build examples/gemma4_cpu/legacy/gemma4_e2b.al /tmp/gemma4_e2b.o --aarch64 --mach-o 2>&1 | tail -1
 
 echo "=== Building CPU engine ==="
 clang++ -O2 -std=c++20 -I"$SDKROOT/usr/include" \
