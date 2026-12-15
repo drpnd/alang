@@ -119,7 +119,7 @@ All notable changes to alang are documented here. The format is based on
 - DFVM output: no `.dfasm` or `.dfvm` file is written after a compile error
 
 ### Changed
-- The Gemma 4 CPU engines moved from `cpu_engine/` to `examples/gemma4_cpu/` (`fast/` and `legacy/` with them); the scripts and the `Makefile` use the new paths. Build `gemma4_fast` with `bash examples/gemma4_cpu/fast/build.sh OUT`
+- The Gemma 4 CPU engines moved from `cpu_engine/` to `examples/gemma4_cpu/` (`fast/` and `legacy/` with them); the scripts and the `Makefile` use the new paths. Build `gemma4_fast` with `bash examples/gemma4_cpu/fast/build.sh OUT`; `examples/gemma4_cpu/README.md` says what is there and how to build and run it on macOS and Linux
 - Self-hosting compiler and bootstrap: the value of a function's last expression is its result only when the function never assigns its result variable (design document 05, D2); a call or store at the end of a function that sets `r` no longer replaces `r`
 - Self-hosting compiler: an argument for a float parameter of a function of the program is converted to the parameter's type, like a `let` with that type (a whole number becomes a float; a value for an `f32` is rounded). Before, the bits were passed as they were
 - Self-hosting compiler: the type of a call's result and the number of parameters come from a table of the functions by name instead of a search of the list on every call; the compiler compiles itself in about 0.3 s instead of 0.53 s (Linux x86-64)
