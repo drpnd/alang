@@ -518,6 +518,13 @@ fn http_keep(c: i64) (r: i64) {
     mut r = __mem_load(c + 152)
 }
 
+// The connection ends after the response that comes next: it says
+// "Connection: close", and http_keep is 0.
+fn http_last(c: i64) (r: i64) {
+    __mem_store(c + 152, 0)
+    mut r = 0
+}
+
 // Done with the request: its bytes go, the next one may follow.
 fn http_next(c: i64) (r: i64) {
     let n: i64 = __mem_load(c + 88) + __mem_load(c + 96)
@@ -539,6 +546,7 @@ fn http_reason(status: i64) (r: i64) {
     if status == 204 { mut r = "No Content" }
     if status == 400 { mut r = "Bad Request" }
     if status == 401 { mut r = "Unauthorized" }
+    if status == 403 { mut r = "Forbidden" }
     if status == 404 { mut r = "Not Found" }
     if status == 405 { mut r = "Method Not Allowed" }
     if status == 411 { mut r = "Length Required" }

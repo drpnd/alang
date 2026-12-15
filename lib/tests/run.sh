@@ -1,6 +1,8 @@
 #!/bin/bash
 # Tests of the libraries in lib/: lib/json.al against Python's json module
-# (json_check.py) and lib/http.al with a server of its own (http_check.py).
+# (json_check.py), the addresses and access lists of lib/net.al against
+# Python's ipaddress module (net_check.py), and lib/http.al with a server
+# of its own (http_check.py).
 #
 #   bash lib/tests/run.sh [PORT]        (PORT: 18480, for the HTTP test)
 #
@@ -24,7 +26,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json http; do
+for t in json net http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -35,6 +37,8 @@ for t in json http; do
     fi
     if [ "$t" = json ]; then
         python3 "$ROOT/lib/tests/json_check.py" "$WORK/json_test" "$WORK" || fails=$((fails + 1))
+    elif [ "$t" = net ]; then
+        python3 "$ROOT/lib/tests/net_check.py" "$WORK/net_test" "$WORK" || fails=$((fails + 1))
     else
         python3 "$ROOT/lib/tests/http_check.py" "$WORK/http_test" "$PORT" || fails=$((fails + 1))
     fi
