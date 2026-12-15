@@ -16,7 +16,7 @@ bash examples/gemma4_cpu/fast/build.sh /tmp/gemma4_fast
 
 The last line of the output is the tokens that follow the prompt; the
 size of the model, the time to start and the speed go to the standard
-error. Options: `--chat` (below), `--tokens N`, `--prompt T,T,...` (token numbers),
+error. Options: `--chat` and `--serve` (below), `--tokens N`, `--prompt T,T,...` (token numbers),
 `--bf16`, `--alang-kernels`, `--batch B`, `--workers W`, `--block-kib K`,
 `--max-pos P`, `--shared S`, `--trace` (see the top of `gemma4_fast.al`).
 
@@ -64,6 +64,69 @@ token.
 `--encode FILE` (texts separated by zero bytes, one line of ids each)
 and `--decode` (ids on each line of the standard input) use the
 tokenizer alone, without a model, for the tests.
+
+## Serving: OpenAI's chat completions
+
+```
+/tmp/gemma4_fast ~/.cache/huggingface/hub/models--google--gemma-4-E4B-it/snapshots/*/model.safetensors --serve --port 8080
+```
+
+`--serve` (in `serve.al`) is an HTTP server with the API of OpenAI's
+chat completions, so that its clients and the tools built on them can
+use the model:
+
+```
+curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
+    -d '{"model": "gemma", "messages": [{"role": "user", "content": "Hello!"}], "stream": true}'
+```
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="none")
+r = client.chat.completions.create(model="gemma", messages=[{"role": "user", "content": "Hello!"}])
+print(r.choices[0].message.content)
+```
+
+- `POST /v1/chat/completions`: the messages (roles `system`,
+  `developer`, `user` and `assistant`; the content a string or parts of
+  type `text`) in the turn format of `--chat`, the answer whole or as
+  server-sent events (`stream`, with `stream_options.include_usage`).
+  `max_tokens` (or `max_completion_tokens`), `temperature`, `top_p`,
+  `top_k`, `seed` and `stop` (up to 4 strings) are honoured; `n` other
+  than 1, `logprobs`, `tools`, a `response_format` other than text and
+  images are a 400 error. The `model` of a request is not looked at.
+- `GET /v1/models`, `GET /v1/models/{id}`: the one model. Its id is
+  `--model-name NAME`, or from the path: `google/gemma-4-E4B-it` for a
+  file in the cache of Hugging Face.
+- `GET /health`: `{"status":"ok"}`.
+
+`--host H` (127.0.0.1) and `--port P` (8080) say where it listens, and
+with `--api-key KEY` every request but `/health` needs the header
+`Authorization: Bearer KEY`. `--system TEXT` is the system turn of a
+request that has none, `--reply N` the `max_tokens` of a request that
+gives none (2048), and `--max-pos P` (4096) the room of a conversation.
+
+The server is one thread of coroutines (the workers of the forward pass
+are threads of their own): a listener, a coroutine for each connection,
+and the model, which runs one request after the other and yields after
+every block of the prompt and every token, so that every connection is
+served in between. A request waits for the one before it (at most 32
+wait; the next gets 429). The cache keeps the tokens of the last
+request: the next message of a conversation finds the conversation so
+far there and runs only its own tokens (`cached_tokens` in the usage).
+A client that goes away ends its request.
+
+Sampling takes `temperature`, `top_p` and `top_k` from the request, else
+from `generation_config.json` next to the model (1.0, 0.95 and 64 for
+Gemma 4). `temperature: 0` gives the greedy answer, the tokens of
+`--chat`. At most 1024 candidates are kept. A stream holds back text that
+may be the start of a stop string until it is clear.
+
+`serve_check.py GEMMA4_FAST MODEL` starts the server and checks it with
+OpenAI's Python client (`pip install openai`): the greedy answer equals
+that of `--chat`, a stream gives the same text as a whole answer, the
+cache, `seed`, `stop`, `max_tokens`, requests at once, a client that
+goes away and the errors.
 
 ## Why it is fast
 

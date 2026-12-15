@@ -488,6 +488,73 @@ block runs its source, its stages and its sink as three coroutines on
 workers of their own, so reading, computing and writing overlap; the
 values keep their order.
 
+### Waiting for descriptors
+
+A coroutine waits for a socket, a pipe or a terminal with
+`__io_wait(fd, events)`: the events of `poll(2)`, 1 data to read and 4
+room to write. It gives the events that came (also 8 an error, 16 the
+other end hung up) or a negative error number. While the descriptor is
+not ready the coroutine yields, and its scheduler resumes it when `poll`
+finds it ready; the scheduler polls every waiting descriptor at once and
+sleeps in `poll` when no coroutine can run. So one thread serves many
+connections, each with a coroutine that reads and writes as if it were
+alone:
+
+    import "lib/net.al"
+
+    coro echo(fd: i64) (r: stream<i32>) {
+        let buf: i64 = __malloc(4096)
+        let go: i64 = 1
+        while go == 1 {
+            let e: i64 = __io_wait(fd, 1)
+            let n: i64 = net_recv(fd, buf, 4096)
+            if n > 0 {
+                let k: i64 = net_send(fd, buf, n)   // lib/http.al keeps what is not sent yet
+            }
+            if n == 0 || (n < 0 && net_again(n) == 0) {
+                mut go = 0                          // closed, or an error
+            }
+        }
+        let f: i64 = net_close(fd)
+        yield 0
+    }
+
+    coro listener(q: i64, sfd: i64) (r: stream<i32>) {
+        while 1 == 1 {
+            let e: i64 = __io_wait(sfd, 1)
+            let fd: i64 = net_accept(sfd)
+            while fd >= 0 {
+                __sched_spawn(q, __coro_create(echo, fd))
+                mut fd = net_accept(sfd)
+            }
+        }
+        yield 0
+    }
+
+    fn main() (r: i64) {
+        let q: i64 = __sched_create()
+        __sched_spawn(q, __coro_create(listener, q, net_listen(net_ipv4("127.0.0.1"), 8000, 128)))
+        __sched_run(q)
+        mut r = 0
+    }
+
+The sockets are without blocking, so that a call gives "not now"
+(`net_again`) instead of waiting. A wait stands in the coroutine itself:
+a function called by a coroutine cannot yield, and `__io_wait` in a
+function makes the whole thread wait in `poll`. So the libraries try and
+say "not now", and the coroutine waits and tries again. The libraries:
+
+- `lib/buf.al`: buffers of bytes that grow.
+- `lib/net.al`: TCP sockets, without blocking (`net_listen`,
+  `net_accept`, `net_recv`, `net_send`, `net_close`, `net_gone`).
+- `lib/http.al`: the server side of HTTP/1.1: requests one after the
+  other on a connection, responses whole or in chunks (server-sent
+  events).
+- `lib/json.al`: JSON parsed into a tape of nodes, and written.
+
+`examples/gemma4_cpu/fast/serve.al` uses them for an HTTP server with
+OpenAI's chat completions.
+
 ### Standard library operations
 
 - `split(p)`: Split a stream into two by predicate
@@ -895,6 +962,15 @@ a statement: a call or a store at the end does not replace the result.
         mut r = 5
         log_value(r)                           // f gives 5
     }
+
+## Imports
+
+`import "path"` at the top level reads another file in its place, as if
+its text stood there. The path is relative to the folder the compiler
+runs in (`import "lib/json.al"` from the root of the repository). A
+file is read once: a later `import` of the same path is skipped, so
+libraries may import what they need (`lib/http.al` imports
+`lib/buf.al`, and so may the program).
 
 ## Strings and characters
 

@@ -16,6 +16,8 @@ why it is fast, the tokenizer, the chat and its checks.
 ## Files
 
 - `fast/gemma4_fast.al`: the engine; `fast/build.sh` builds it.
+  `fast/serve.al`: its HTTP server (`--serve`), with `lib/http.al` and
+  `lib/json.al`; `fast/serve_check.py` checks it.
 - `fast/test_mock.sh`, `fast/test_chat.sh`, `fast/test_e2e.sh`: its
   tests (mock models against a numpy reference, the tokenizer and chat
   against Hugging Face's `tokenizers`, the real models).
@@ -115,6 +117,17 @@ echo "What is the capital of France?" | $G $MI --chat    # one message
 In a chat, `/clear` starts over and `/quit` (or the end of the input)
 ends. Over ssh, use `ssh -t` for an interactive chat.
 
+An HTTP server with OpenAI's chat completions (`POST
+/v1/chat/completions`, whole or streamed, `GET /v1/models`), for
+OpenAI's clients and the tools built on them (see `fast/README.md`,
+"Serving"):
+
+```
+$G $MI --serve --port 8080 [--api-key KEY]
+curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
+    -d '{"model": "gemma", "messages": [{"role": "user", "content": "Hello!"}]}'
+```
+
 A text prompt for a base model goes through the tokenizer (`--encode`
 gives the ids without the `<bos>` token 2, `--decode` turns ids back
 into text):
@@ -133,14 +146,15 @@ Options (the full list is at the top of `fast/gemma4_fast.al`):
 | `--tokens N` | print N tokens after the prompt (3) |
 | `--prompt T,T,...` | the prompt as token numbers |
 | `--chat` | a conversation in Gemma 4's turn format |
-| `--system TEXT` | a system turn at the start of the chat |
-| `--reply N` | end an answer after N tokens (2048) |
+| `--serve` | an HTTP server with OpenAI's chat completions; `--host H`, `--port P`, `--api-key KEY`, `--model-name NAME` |
+| `--system TEXT` | a system turn at the start of the chat (with `--serve`: of a request without one) |
+| `--reply N` | end an answer after N tokens (2048; with `--serve`: when a request gives no `max_tokens`) |
 | `--tokenizer FILE` | the `tokenizer.json` (default: the one next to the model) |
 | `--workers W` | W threads (default: one per processor, less two when there are 8 or more) |
 | `--bf16` | compute with the bf16 weights of the file: no 8-bit copies, slower, less memory |
 | `--alang-kernels` | multiply the matrices with the kernel functions of `examples/kernels.al` |
 | `--batch B` | the prompt in blocks of up to B tokens (32; 1 is one at a time) |
-| `--max-pos P` | room for P positions (1024; 4096 with `--chat`) |
+| `--max-pos P` | room for P positions (1024; 4096 with `--chat` and `--serve`) |
 | `--trace` | one line per forward pass: position, token in, token out, largest logit |
 
 ## Speed
@@ -158,6 +172,7 @@ Tokens of generation, 8-bit weights (see `fast/README.md` for more):
 bash examples/gemma4_cpu/fast/test_mock.sh    # needs numpy
 bash examples/gemma4_cpu/fast/test_chat.sh    # needs numpy and tokenizers
 bash examples/gemma4_cpu/fast/test_e2e.sh     # needs the E2B and E4B files
+python3 examples/gemma4_cpu/fast/serve_check.py /tmp/gemma4_fast MODEL   # --serve; needs openai
 bash examples/gemma4_cpu/test_e2e.sh          # the first engine (macOS)
 ```
 

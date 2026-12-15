@@ -357,6 +357,7 @@ return). A builtin may also be given by its number.
 | 57 | `os_mprotect` | 65 | `socket_recv` | 73 | `chan_len` |
 | | | | | 74 | `os_map_file` |
 | | | | | 75 | `clock_ns` |
+| | | | | 76 | `socket_pair` |
 | 80 | `atomic_load` | 87 | `thread_wait` | 94 | `chan_close` |
 | 81 | `atomic_store` | 88 | `thread_wake` | 95 | `chan_can_recv` |
 | 82 | `atomic_add` | 89 | `thread_yield` | 96 | `chan_wait_recv` |
@@ -373,11 +374,12 @@ return). A builtin may also be given by its number.
 | 116 | `vec_exp_f32` | 118 | `vec_gelu_tanh_f32` | 120 | `vec_bf16_to_q8` |
 | 121 | `vec_matvec_q8` | | | | |
 | 140 | `sched_set_workers` | 141 | `f32_round` | 142 | `bounds_fail` |
+| 143 | `io_wait` | | | | |
 
-The numbers 76 to 79 are kept for more system calls by name. The
-builtins from 80 to 99 and 140 are threads, atomic memory, the parallel
-loop, the close of channels and the workers of a scheduler (see
-"Threads and atomic memory"). The builtins from 100 to 139 are the
+The numbers 77 to 79 are kept for more system calls by name. The
+builtins from 80 to 99, 140 and 143 are threads, atomic memory, the
+parallel loop, the close of channels, the workers of a scheduler and
+waiting for descriptors (see "Threads and atomic memory"). The builtins from 100 to 139 are the
 vector kernels (see "Vector kernels"); 122 to 139 are kept for more of
 them.
 
@@ -521,6 +523,7 @@ one more column there.
 | `socket_recv` | socket, address, bytes, flags | bytes received | `recvfrom` with no address |
 | `socket_setsockopt` | socket, level, option, address, bytes | 0 | `setsockopt` |
 | `socket_getsockopt` | socket, level, option, address, address of the length | 0 | `getsockopt` |
+| `socket_pair` | family, kind, protocol, address of two 4-byte descriptors | 0 | `socketpair` |
 | `os_poll` | descriptors, count, milliseconds | how many are ready | `poll`; `ppoll` on aarch64 Linux, with the time built on the stack |
 | `os_set_nonblock` | file | 0 | `fcntl` twice: read the flags, set them with `O_NONBLOCK` added |
 | `os_map_file` | file, bytes | the address of the file's first byte | `mmap` of the file from its start, for reading only (`PROT_READ`, `MAP_PRIVATE`) |
@@ -550,6 +553,7 @@ What the assembler writes for each system:
 | `clock_gettime` (x86-64 only; see `clock_ns`) | | | 228 | 232 |
 | `socket`, `bind`, `listen`, `accept`, `connect` | 97, 104, 106, 30, 98 | 198, 200, 201, 202, 203 | 41, 49, 50, 43, 42 | 97, 104, 106, 30, 98 |
 | `sendto`, `recvfrom`, `setsockopt`, `getsockopt` | 133, 29, 105, 118 | 206, 207, 208, 209 | 44, 45, 54, 55 | 133, 29, 105, 118 |
+| `socketpair` | 135 | 199 | 53 | 135 |
 | Flags of `mmap` for new memory | 4098 | 34 | 34 | 4098 |
 | Flags of `open` in `os_create` | 1537 | 577 | 577 | 1537 |
 | `O_NONBLOCK` | 4 | 2048 | 2048 | 4 |
@@ -609,6 +613,7 @@ in front (`__atomic_add(p, 1)`, `__par_for(n, f, ctx)`).
 | `chan_can_recv` | channel | 1 a value is waiting, 0 the channel is closed and empty, -1 it is empty and open |
 | `chan_wait_recv` | channel | waits until `chan_can_recv` is not -1 and gives it: 1 or 0 |
 | `sched_set_workers` | scheduler, count | 0; `sched_run` runs the coroutines of the scheduler on that many threads (1 to 64; 0 one per processor, as `par_workers`) |
+| `io_wait` | descriptor, events | waits until the descriptor is ready for the events of `poll` (1 data to read, 4 room to write) and gives the events that came (also 8 an error, 16 the other end hung up, 32 not an open descriptor), or a negative error number |
 
 Every atomic builtin is sequentially consistent: `ldar`, `stlr` and
 `ldaxr` / `stlxr` loops with `dmb ish` on aarch64 (every ARMv8 core has
@@ -685,6 +690,22 @@ receive or close that lets it go on puts it into the shared queue and
 wakes a sleeping worker. A scheduler has no limit of coroutines. Its
 memory and the words +48 and +56 of a coroutine's frame are described in
 `selfhost/dfvm_rt.al` ("The scheduler").
+
+A coroutine that stops in `io_wait` because its descriptor is not
+ready goes on the scheduler's list of descriptor waits. One worker at a
+time polls the whole list with one `poll`: without waiting at least
+every millisecond while there is other work, and waiting as long as it
+takes when it has nothing to run. Every coroutine whose descriptor is
+ready goes to the shared queue. The waiting worker also polls one end of
+a socket pair (`socket_pair`, made at the first wait), so that a
+coroutine spawned or let go on by a channel in the meantime wakes it: a
+byte is written to the other end. On the calling thread alone (one
+worker), the first descriptor wait turns the run into a run of the
+workers' kind with one worker, so that the thread can wait in `poll`. A
+server of many connections is one scheduler: a coroutine per
+connection, each waiting with `io_wait` for its socket (see `lib/net.al`
+and `lib/http.al`). In a `.func`, `io_wait` makes the thread wait in
+`poll` (`@rt.io_wait`).
 
 What is safe across threads: `alloc`, strings, channels, `par_for`,
 closure records, the scheduler (`sched_spawn` also while it runs), and
@@ -1191,8 +1212,8 @@ The frame, 8 bytes a word:
 | +8 | the code address of the coroutine |
 | +16 | 1 when the coroutine has finished |
 | +24 | the value of its last `yield`, or its result |
-| +32 | why it waits: 0 it can run, 1 a full channel, 2 an empty channel |
-| +40 | the channel it waits for |
+| +32 | why it waits: 0 it can run, 1 a full channel, 2 an empty channel, 3 a descriptor |
+| +40 | the channel it waits for; for a descriptor, the 8 bytes of its `pollfd` (descriptor, events, and the events that came) as one word |
 | +48, +56 | for a scheduler: its address, and the next coroutine in a queue or on a waiting list; `coro_create` sets them to 0 and the code of a coroutine never writes them |
 | +64 | the port of its last `yield_to` |
 | +72 | its slots, the parameters first; then the number of values that lay on its operand stack at the last `yield`, and up to 16 of them |
@@ -1234,6 +1255,11 @@ aarch64 and `r12` on x86-64. The entry point sets it to 0.
   a `.func` the first two are `chan_send` and `chan_recv`, which do not
   wait, and `chan_wait_recv` is `@rt.chan_wait_recv`, which lets the
   thread sleep.
+- `io_wait` in a `.coro` is a loop too: `@rt.io_ready`, which looks at
+  the descriptor with `poll` without waiting, until it gives the events
+  that came or an error. While it gives 0 it has noted 3 and the `pollfd`
+  at +32 and +40, and the coroutine yields 0. In a `.func` it is
+  `@rt.io_wait`, which waits in `poll`.
 
 A coroutine is not called: `call` of a `.coro` is an error, and so is
 `alloca` in one. A coroutine may resume other coroutines, and it may be
@@ -1369,7 +1395,7 @@ loop and the close of channels (`__atomic_load` ... `__fence`,
 `__thread_spawn`, `__thread_wait`, `__thread_wake`, `__thread_yield`,
 `__cpu_count`, `__par_for`, `__par_workers`, `__par_set_workers`,
 `__chan_close`, `__chan_can_recv`, `__chan_wait_recv`,
-`__sched_set_workers`), the square root `__fsqrt` and the vector kernels
+`__sched_set_workers`, `__io_wait`), the square root `__fsqrt` and the vector kernels
 `__vec_...`, array elements, struct fields,
 enums and `match`, `route` declarations, graphs and floats. That is
 more than the compiler's own source and the assembler's source use. The
