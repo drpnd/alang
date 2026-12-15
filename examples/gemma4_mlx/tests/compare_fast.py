@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
-"""Compare the MLX bridge with gemma4_fast, the CPU engine, token by token.
+"""Compare gemma4_mlx with gemma4_fast, the CPU engine, token by token.
 
-    python3 examples/gemma4_mlx/tests/compare_fast.py MODEL GEMMA4_FAST [--lib LIB]
+    python3 examples/gemma4_mlx/tests/compare_fast.py MODEL GEMMA4_FAST [GEMMA4_MLX]
 
 MODEL is a model.safetensors (or its folder, or a Hugging Face id in the
 cache), GEMMA4_FAST the program that examples/gemma4_cpu/fast/build.sh
-makes.  Both engines read a prompt of about 800 tokens, longer than the
-sliding window of 512, and give the greedy token after each position
-(gemma4_fast --bf16 --trace).  gemma4_fast computes in f32 and has been
-checked against transformers; the bridge multiplies bf16 vectors, so a
-few positions where the two best tokens are nearly tied may differ.
-A wrong rotation or window would change many positions past the first
-few hundred.
+makes, GEMMA4_MLX the one of examples/gemma4_mlx/build.sh (default
+/tmp/gemma4_mlx/gemma4_mlx).  Both programs get the same command line:
+a prompt of about 800 tokens, longer than the sliding window of 512
+(their own --encode makes it), and --bf16 --trace, which prints the
+greedy token after each position and its logit.  gemma4_fast computes
+in f32 and has been checked against transformers; the GPU multiplies
+bf16 vectors, so a few positions where the two best tokens are nearly
+tied may differ.  A wrong rotation or window would change many
+positions past the first few hundred.
 
 Prints the share of positions that agree and passes when at least 98%
-do and every difference is a near tie (the bridge's best logit within
+do and every difference is a near tie (gemma4_mlx's best logit within
 0.5 of gemma4_fast's best).
 """
 import argparse
 import os
+import re
 import subprocess
 import sys
-
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, HERE)
-from bridge import DEFAULT_LIB, Bridge  # noqa: E402
+import tempfile
 
 TEXT = """<bos><|turn>user
 Read this and answer the questions after it.
@@ -89,8 +89,42 @@ computer program: a method for computing Bernoulli numbers with the engine.
 """
 
 
-def run_fast(fast, model, ids):
-    cmd = [fast, model, "--bf16", "--trace", "--tokens", "1", "--max-pos",
+def model_file(model):
+    """The model.safetensors of MODEL (a file, a folder or an id in the cache)."""
+    if os.path.isdir(model):
+        return os.path.join(model, "model.safetensors")
+    if os.path.exists(model):
+        return model
+    hub = os.environ.get("HF_HUB_CACHE") or os.path.join(
+        os.environ.get("HF_HOME", os.path.expanduser("~/.cache/huggingface")), "hub")
+    snaps = os.path.join(hub, "models--" + model.replace("/", "--"), "snapshots")
+    return os.path.join(snaps, sorted(os.listdir(snaps))[0], "model.safetensors")
+
+
+SPECIAL = {"<bos>": 2, "<|turn>": 105, "<turn|>": 106}
+
+
+def encode(prog, tokenizer, text):
+    """The ids of text, as the tokenizers library gives them: the special
+    tokens written in it are their ids, the pieces between them go
+    through the program's --encode (one line of ids for each piece)."""
+    parts = [p for p in re.split(r"(<bos>|<\|turn>|<turn\|>)", text) if p]
+    pieces = [p for p in parts if p not in SPECIAL]
+    with tempfile.NamedTemporaryFile("wb", suffix=".txt") as f:
+        f.write(b"\0".join(p.encode() for p in pieces))
+        f.flush()
+        res = subprocess.run([prog, "--tokenizer", tokenizer, "--encode", f.name],
+                             capture_output=True, text=True, check=True)
+    lines = iter(res.stdout.splitlines())
+    ids = []
+    for p in parts:
+        ids += [SPECIAL[p]] if p in SPECIAL else [int(w) for w in next(lines).split()]
+    return ids
+
+
+def trace(prog, model, ids):
+    """The token after each of ids and its logit times 10^6 (--trace)."""
+    cmd = [prog, model, "--bf16", "--trace", "--tokens", "1", "--max-pos",
            str(len(ids) + 64), "--prompt", ",".join(map(str, ids))]
     res = subprocess.run(cmd, capture_output=True, text=True, check=True)
     out, top = {}, {}
@@ -106,24 +140,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model")
     ap.add_argument("fast")
-    ap.add_argument("--lib", default=DEFAULT_LIB)
+    ap.add_argument("mlx", nargs="?", default="/tmp/gemma4_mlx/gemma4_mlx")
     args = ap.parse_args()
 
-    b = Bridge(args.lib)
-    b.load(args.model, 2048)
-    ids = b.tokenize(TEXT)
+    path = model_file(args.model)
+    ids = encode(args.mlx, os.path.join(os.path.dirname(path), "tokenizer.json"), TEXT)
     print(f"{len(ids)} tokens")
-    mine, mine_top = b.forward_all(ids, 0)
-    b.unload()  # gemma4_fast needs the memory
-    path = args.model
-    if os.path.isdir(path):
-        path = os.path.join(path, "model.safetensors")
-    elif not os.path.exists(path):
-        hub = os.environ.get("HF_HUB_CACHE") or os.path.join(
-            os.environ.get("HF_HOME", os.path.expanduser("~/.cache/huggingface")), "hub")
-        snaps = os.path.join(hub, "models--" + path.replace("/", "--"), "snapshots")
-        path = os.path.join(snaps, sorted(os.listdir(snaps))[0], "model.safetensors")
-    ref, ref_top = run_fast(args.fast, path, ids)
+    mine, mine_top = trace(args.mlx, path, ids)  # one at a time: memory
+    ref, ref_top = trace(args.fast, path, ids)
 
     diff = [p for p in range(len(ids)) if mine[p] != ref[p]]
     agree = 1 - len(diff) / len(ids)
@@ -132,7 +156,7 @@ def main():
     for p in diff:
         gap = abs(mine_top[p] - ref_top[p]) / 1e6
         worst = max(worst, gap)
-        print(f"  pos {p}: bridge {mine[p]} ({mine_top[p] / 1e6:.3f}),"
+        print(f"  pos {p}: gemma4_mlx {mine[p]} ({mine_top[p] / 1e6:.3f}),"
               f" gemma4_fast {ref[p]} ({ref_top[p] / 1e6:.3f})")
     same = [abs(mine_top[p] - ref_top[p]) / 1e6 for p in range(len(ids)) if p not in diff]
     print(f"best logits where they agree: mean |difference| {sum(same) / len(same):.4f},"

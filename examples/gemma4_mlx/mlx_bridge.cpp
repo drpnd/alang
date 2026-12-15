@@ -1,5 +1,7 @@
-// The MLX bridge: Gemma 4 E2B and E4B on Apple's GPU, for gemma4_mlx.al
-// and chat.py.  The C interface is in mlx_bridge.h.
+// The MLX bridge: Gemma 4 E2B and E4B on Apple's GPU, for gemma4_mlx (the
+// program of examples/gemma4_cpu/fast/gemma4_fast.al with the forward pass
+// here, see gpu_mlx.al) and for chat.py and the tests.  The C interface is
+// in mlx_bridge.h.
 //
 // The forward pass follows Gemma 4 in Hugging Face transformers
 // (models/gemma4/modeling_gemma4.py):
@@ -462,7 +464,11 @@ struct Model {
     std::vector<int64_t> stop_ids;
     int fd = -1;              // the safetensors file, for the per-layer rows
     int64_t ple_offset = 0;   // where embed_tokens_per_layer starts in it
-    Helper tok;
+    Helper tok;               // started when it is first needed
+    std::string tok_json;     // the tokenizer.json it reads
+    bool tok_tried = false;
+    std::string file;         // the model.safetensors that was read
+    int shared = 0;           // layers that share keys and values
     std::vector<int64_t> answer;  // tokens of the answer being printed
     size_t answer_prefix = 0, answer_read = 0;
 
@@ -566,6 +572,8 @@ bool load(Model &m, const std::string &arg, int max_pos) {
     int hd_local = num_or(tc, "head_dim", 256);
     int hd_global = num_or(tc, "global_head_dim", hd_local);
     int shared = num_or(tc, "num_kv_shared_layers", 0);
+    m.shared = shared;
+    m.file = file;
     const Json *types = tc.get("layer_types");
     auto flag = [&](const char *k) { const Json *v = tc.get(k); return v && v->kind == Json::Bool && v->b; };
     const Json *gkv = tc.get("num_global_key_value_heads");
@@ -631,7 +639,6 @@ bool load(Model &m, const std::string &arg, int max_pos) {
         m.ple_offset = 8 + (int64_t)hlen + (int64_t)off->arr[0].num;
     }
 
-    fprintf(stderr, "gemma4_mlx: %s\n", file.c_str());
     auto st = mx::load_safetensors(file, mx::default_stream(mx::Device::cpu));
     auto &w = st.first;
     bool ok = true;
@@ -739,11 +746,7 @@ bool load(Model &m, const std::string &arg, int max_pos) {
     mx::eval(caches);
     mx::clear_cache();
 
-    if (!m.tok.start(dir + "/tokenizer.json")) return false;
-    fprintf(stderr,
-            "gemma4_mlx: %d layers, hidden %d, %d heads, %d kv heads, %d shared; "
-            "%zu MB on the GPU, %d positions\n",
-            m.nl, m.h, m.nh, m.nkv, shared, mx::get_active_memory() >> 20, m.max_pos);
+    m.tok_json = dir + "/tokenizer.json";
     return true;
 }
 
@@ -867,6 +870,16 @@ std::vector<mx::array> cache_arrays(Model &m) {
     return c;
 }
 
+// The tokenizer's process, started at the first use: gemma4_mlx has its
+// own tokenizer (gemma4_fast.al) and never starts it.
+Helper *tokenizer(Model &m) {
+    if (!m.tok_tried) {
+        m.tok_tried = true;
+        if (!m.tok.start(m.tok_json)) return nullptr;
+    }
+    return &m.tok;
+}
+
 bool check_tokens(Model &m, const int64_t *ids, int64_t n, int64_t pos) {
     if (n < 1 || pos < 0 || pos + n > m.max_pos) {
         fprintf(stderr, "gemma4_mlx: positions %lld..%lld are outside the cache (%d)\n",
@@ -938,24 +951,45 @@ int64_t gm_forward(const int64_t *ids, int64_t n, int64_t pos) {
     }
 }
 
-int64_t gm_forward_all(const int64_t *ids, int64_t n, int64_t pos, int64_t *out, int64_t *top) {
+int64_t gm_forward_rows(const int64_t *ids, int64_t n, int64_t pos, int64_t first, int64_t *out,
+                        int64_t *top, float *last) {
     if (!g_model || !check_tokens(*g_model, ids, n, pos)) return -1;
+    if (first < 0 || first > n) {
+        fprintf(stderr, "gemma4_mlx: no token %lld in a block of %lld\n", (long long)first,
+                (long long)n);
+        return -1;
+    }
     Model &m = *g_model;
     try {
         for (int64_t done = 0; done < n;) {
             int T = (int)std::min<int64_t>(kChunk, n - done);
-            auto lg = logits(m, hidden(m, ids + done, T, (int)(pos + done)));
+            auto xn = hidden(m, ids + done, T, (int)(pos + done));
+            int64_t from = std::max<int64_t>(first, done);  // the rows wanted here
+            if (from >= done + T) {
+                mx::eval(cache_arrays(m));
+                done += T;
+                continue;
+            }
+            int lo = (int)(from - done);
+            auto lg = logits(m, mx::slice(xn, {lo, 0}, {T, m.h}));
             auto best = mx::argmax(lg, -1);
-            auto mx_ = mx::max(lg, -1);
+            auto big = mx::max(lg, -1);
             auto outs = cache_arrays(m);
             outs.push_back(best);
-            outs.push_back(mx_);
+            outs.push_back(big);
+            if (last && done + T == n) outs.push_back(lg);
             mx::eval(outs);
             const uint32_t *b = best.data<uint32_t>();
-            const float *t = mx_.data<float>();
-            for (int i = 0; i < T; i++) {
-                out[done + i] = b[i];
-                if (top) top[done + i] = (int64_t)std::llround((double)t[i] * 1e6);
+            const float *t = big.data<float>();
+            for (int i = 0; i < T - lo; i++) {
+                out[from + i] = b[i];
+                // as gemma4_fast: the f32 logit as a double, times 10^6, cut
+                if (top) top[from + i] = (int64_t)((double)t[i] * 1e6);
+            }
+            if (last && done + T == n) {
+                auto row = mx::slice(lg, {T - lo - 1, 0}, {T - lo, m.vocab});
+                row.eval();
+                memcpy(last, row.data<float>(), (size_t)m.vocab * sizeof(float));
             }
             done += T;
         }
@@ -965,6 +999,21 @@ int64_t gm_forward_all(const int64_t *ids, int64_t n, int64_t pos, int64_t *out,
         return -1;
     }
 }
+
+int64_t gm_forward_all(const int64_t *ids, int64_t n, int64_t pos, int64_t *out, int64_t *top) {
+    return gm_forward_rows(ids, n, pos, 0, out, top, nullptr);
+}
+
+int64_t gm_dims(int64_t *out) {
+    if (!g_model) return -1;
+    Model &m = *g_model;
+    int64_t d[8] = {m.nl, m.h, m.nh, m.nkv, m.vocab, m.shared, m.max_pos,
+                    (int64_t)(mx::get_active_memory() >> 20)};
+    memcpy(out, d, sizeof d);
+    return 0;
+}
+
+const char *gm_model_file(void) { return g_model ? g_model->file.c_str() : ""; }
 
 int64_t gm_is_stop(int64_t id) {
     if (!g_model) return 0;
@@ -976,7 +1025,8 @@ int64_t gm_is_stop(int64_t id) {
 int64_t gm_tokenize(const char *text, int64_t len, int64_t *out, int64_t max) {
     if (!g_model || len < 0 || len > 0x7fffffff) return -1;
     std::string reply;
-    if (!g_model->tok.call('e', text, (uint32_t)len, reply, 4)) return -1;
+    Helper *tok = tokenizer(*g_model);
+    if (!tok || !tok->call('e', text, (uint32_t)len, reply, 4)) return -1;
     int64_t n = (int64_t)(reply.size() / 4);
     for (int64_t i = 0; i < n && i < max; i++) {
         int32_t v;
@@ -989,7 +1039,8 @@ int64_t gm_tokenize(const char *text, int64_t len, int64_t *out, int64_t max) {
 int64_t gm_token_id(const char *text) {
     if (!g_model) return -1;
     std::string reply;
-    if (!g_model->tok.call('e', text, (uint32_t)strlen(text), reply, 4) || reply.size() != 4) return -1;
+    Helper *tok = tokenizer(*g_model);
+    if (!tok || !tok->call('e', text, (uint32_t)strlen(text), reply, 4) || reply.size() != 4) return -1;
     int32_t v;
     memcpy(&v, reply.data(), 4);
     return v;
@@ -1002,7 +1053,8 @@ namespace {
 // Decoded text of answer[from..to).
 bool decode(Model &m, size_t from, size_t to, std::string &text) {
     std::vector<int32_t> ids(m.answer.begin() + from, m.answer.begin() + to);
-    return m.tok.call('d', ids.data(), (uint32_t)(ids.size() * 4), text, 1);
+    Helper *tok = tokenizer(m);
+    return tok && tok->call('d', ids.data(), (uint32_t)(ids.size() * 4), text, 1);
 }
 
 int64_t print_bytes(const std::string &s) {

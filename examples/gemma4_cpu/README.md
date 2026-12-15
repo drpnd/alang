@@ -11,7 +11,8 @@ engine:
 | `legacy/` | the earliest engines (`gemma_cpu.cpp` in C++ under `gemma4_e2b.al`, `gemma4_alang.al` with C helpers), kept for history and no longer maintained | clang++ and the C bootstrap |
 
 The same models run on Apple's GPU in [`../gemma4_mlx`](../gemma4_mlx/README.md):
-a chat in alang over a C++ library that runs them with MLX.
+`gemma4_fast` built with its forward pass on a C++ library that runs it
+with MLX, so it takes the same command line.
 
 `fast/README.md` describes `gemma4_fast` in detail: how it is built,
 why it is fast, the tokenizer, the chat and its checks.
@@ -20,7 +21,9 @@ why it is fast, the tokenizer, the chat and its checks.
 
 - `fast/gemma4_fast.al`: the engine; `fast/build.sh` builds it.
   `fast/serve.al`: its HTTP server (`--serve`), with `lib/http.al` and
-  `lib/json.al`; `fast/serve_check.py` checks it.
+  `lib/json.al`; `fast/serve_check.py` checks it. `fast/gpu_none.al`:
+  its last import, which says there is no GPU (`../gemma4_mlx` puts its
+  `gpu_mlx.al` there).
 - `fast/test_mock.sh`, `fast/test_chat.sh`, `fast/test_e2e.sh`: its
   tests (mock models against a numpy reference, the tokenizer and chat
   against Hugging Face's `tokenizers`, the real models).

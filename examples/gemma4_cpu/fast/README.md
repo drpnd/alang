@@ -20,6 +20,14 @@ error. Options: `--chat` and `--serve` (below), `--tokens N`, `--prompt T,T,...`
 `--bf16`, `--alang-kernels`, `--batch B`, `--workers W`, `--block-kib K`,
 `--max-pos P`, `--shared S`, `--trace` (see the top of `gemma4_fast.al`).
 
+[`gemma4_mlx`](../../gemma4_mlx/README.md) is this program with the
+forward pass on Apple's GPU (MLX): the last line of `gemma4_fast.al`,
+`import "examples/gemma4_cpu/fast/gpu_none.al"`, gives `forward` its
+other way (`gpu_on`, `gpu_start`, `gpu_forward`; `gpu_none.al` has none,
+so `forward` is `forward_cpu`) and the program's name for its messages,
+and `examples/gemma4_mlx/build.sh` compiles the file with `gpu_mlx.al`
+in its place. Everything else, options included, is the same.
+
 ## Chat
 
 ```

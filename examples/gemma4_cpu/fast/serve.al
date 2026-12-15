@@ -103,10 +103,11 @@ fn srv_at(s: [u8], i: i64) (r: i64) {
     }
 }
 
-// "gemma4_fast: " and the texts a, b, c and d (0: none) on the standard
-// error, then the end of the program.
+// The program's name, ": " and the texts a, b, c and d (0: none) on the
+// standard error, then the end of the program.
 fn srv_fail(a: i64, b: i64, c: i64, d: i64) (r: i64) {
-    mut r = put_str(2, "gemma4_fast: ")
+    mut r = put_str(2, prog_name())
+    mut r = put_str(2, ": ")
     mut r = put_str(2, a)
     if b != 0 {
         mut r = put_str(2, b)
@@ -1640,7 +1641,8 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
         }
         let sfd: i64 = net_listen_at(h, __mem_load(h + 16), 128)
         if sfd < 0 {
-            mut r = put_str(2, "gemma4_fast: cannot listen on ")
+            mut r = put_str(2, prog_name())
+            mut r = put_str(2, ": cannot listen on ")
             mut r = srv_put_url(h)
             if g_net_step == 1 {
                 mut r = put_str(2, " (no socket of this kind)")

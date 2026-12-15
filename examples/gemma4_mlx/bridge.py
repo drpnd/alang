@@ -28,6 +28,7 @@ class Bridge:
             ("gm_is_stop", [_I64]),
             ("gm_tokenize", [ctypes.c_char_p, _I64, _P64, _I64]),
             ("gm_token_id", [ctypes.c_char_p]),
+            ("gm_dims", [_P64]),
             ("gm_print_token", [_I64]),
             ("gm_print_end", []),
         ]:
@@ -39,6 +40,18 @@ class Bridge:
         if self.lib.gm_load(model.encode(), max_pos) != 0:
             raise RuntimeError(f"gemma4_mlx could not load {model}")
         self.max_pos = self.lib.gm_max_pos()
+
+    def dims(self):
+        """layers, hidden, heads, kv_heads, vocab, shared, max_pos, gpu_mb"""
+        d = (ctypes.c_int64 * 8)()
+        self.lib.gm_dims(d)
+        return dict(zip(("layers", "hidden", "heads", "kv_heads", "vocab", "shared",
+                         "max_pos", "gpu_mb"), d))
+
+    def model_file(self):
+        f = self.lib.gm_model_file
+        f.restype = ctypes.c_char_p
+        return f().decode()
 
     def unload(self):
         self.lib.gm_unload()

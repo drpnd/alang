@@ -93,6 +93,11 @@
 // Built by the self-hosting compiler and the DFVM assembler
 // (examples/gemma4_cpu/fast/build.sh, from the top of the repository: the import
 // below names a path from there).
+//
+// gemma4_mlx (examples/gemma4_mlx) is this program with the forward pass
+// on Apple's GPU: its build.sh compiles this file with gpu_mlx.al in place
+// of gpu_none.al (the last import), which hands forward() to the MLX
+// bridge.  The options, the chat, the server and the output are the same.
 
 import "examples/kernels.al"
 
@@ -149,7 +154,15 @@ fn put_char(fd: i64, c: i64) (r: i64) {
 }
 
 fn fail(msg: i64) (r: i64) {
-    mut r = put_str(2, "gemma4_fast: ")
+    mut r = put_str(2, prog_name())
+    mut r = put_str(2, ": ")
+    mut r = put_str(2, msg)
+    mut r = put_char(2, 10)
+    __os_exit(1)
+}
+
+// msg and a newline on the standard error, then the end of the program.
+fn fail_bare(msg: i64) (r: i64) {
     mut r = put_str(2, msg)
     mut r = put_char(2, 10)
     __os_exit(1)
@@ -1524,6 +1537,7 @@ fn f32s(n: i64) (r: [f32]) {
 // with --trace and one otherwise).
 
 let g_bmax: i64 = 32    // the most tokens of a block (--batch)
+let g_bmax_set: i64 = 0 // 1 when --batch gave it
 let g_bn: i64 = 0       // the tokens of this block
 let g_bpos: i64 = 0     // the position of its first token
 let g_mnt: i64 = 1      // the vectors of the next mv or mv_gelu
@@ -1832,6 +1846,14 @@ let g_top: f64 = 0.0
 // logit times 10^6, for b from lf (the logits of the tokens before lf are
 // not computed).  Returns the token after the last one.
 fn forward(toks: [i64], pos: i64, lf: i64) (r: i64) {
+    if gpu_on() == 1 {
+        mut r = gpu_forward(toks, pos, lf)
+    } else {
+        mut r = forward_cpu(toks, pos, lf)
+    }
+}
+
+fn forward_cpu(toks: [i64], pos: i64, lf: i64) (r: i64) {
     mut g_bn = toks.len
     mut g_bpos = pos
     if g_bn < 1 || g_bn > g_bmax || lf < 0 || lf >= g_bn || g_bn - lf > g_lrows {
@@ -3271,6 +3293,97 @@ fn arg_num(a: i64) (r: i64) {
     mut r = read_num(cs(a), 0)
 }
 
+// Map MODEL, read its header, make the buffers (lrows vectors of logits),
+// start the workers and the 8-bit copies, and say so; returns the time it
+// was ready.
+fn cpu_start(model: i64, workers: i64, lrows: i64, t0: i64) (r: i64) {
+    if workers > 0 {
+        mut r = __par_set_workers(workers)
+    }
+    mut g_workers = __par_workers()
+    if workers == 0 {
+        // two processors stay for the rest of the system: a worker that
+        // the system stops while it holds rows holds up the whole matrix
+        if g_workers >= 8 {
+            mut g_workers = g_workers - 2
+        }
+    }
+
+    // map the file and read its header
+    let fd: i64 = __os_open(model, 0)
+    if fd < 0 {
+        mut r = put_str(2, model)
+        mut r = fail(": cannot open the file")
+    }
+    let size: i64 = __os_seek(fd, 0, 2)
+    let m: i64 = __os_map_file(fd, size)
+    if m < 0 {
+        mut r = fail("cannot map the file")
+    }
+    if m == 0 {
+        mut r = fail("cannot map the file")
+    }
+    mut r = __os_close(fd)
+    let hlen: i64 = __mem_load(m)
+    if hlen <= 0 {
+        mut r = fail("not a safetensors file")
+    }
+    if hlen > size - 8 {
+        mut r = fail("not a safetensors file")
+    }
+    mut g_data = m + 8 + hlen
+    mut r = parse_header(view([u8], m + 8, hlen))
+    mut r = setup_model()
+    let hf: f64 = g_h
+    mut g_embed_scale = __fsqrt(hf)
+    mut g_ple_proj_scale = 1.0 / __fsqrt(hf)
+    // local layers turn every pair of a head, global layers a quarter of
+    // the head (the first half / 4 pairs) at the frequencies of the whole
+    mut g_half_l = g_hd_local / 2
+    mut g_fh_l = g_hd_local / 2
+    mut g_fh_g = g_max_hd / 2
+    mut g_half_g = (g_max_hd / 4) / 2
+    mut r = alloc_buffers(lrows)
+    mut r = team_start()
+    let tq: i64 = __clock_ns()
+    if g_q8 == 1 {
+        mut r = weights_q8()
+    }
+    let t1: i64 = __clock_ns()
+
+    mut r = put_str(2, prog_name())
+    mut r = put_str(2, ": ")
+    mut r = put_num(2, g_nl)
+    mut r = put_str(2, " layers, hidden ")
+    mut r = put_num(2, g_h)
+    mut r = put_str(2, ", heads ")
+    mut r = put_num(2, g_nh)
+    mut r = put_str(2, "/")
+    mut r = put_num(2, g_nkv)
+    mut r = put_str(2, ", vocabulary ")
+    mut r = put_num(2, g_vocab)
+    mut r = put_str(2, ", ")
+    mut r = put_num(2, g_nshared)
+    mut r = put_str(2, " shared layers, ")
+    mut r = put_num(2, g_workers)
+    mut r = put_str(2, " workers; ready in ")
+    let ms: f64 = (t1 - t0) / 1000000.0
+    mut r = put_fixed1(2, ms)
+    mut r = put_str(2, " ms")
+    if g_q8 == 1 {
+        mut r = put_str(2, " (8-bit weights: ")
+        mut r = put_num(2, g_q8_bytes / 1048576)
+        mut r = put_str(2, " MiB in ")
+        let qms: f64 = (t1 - tq) / 1000000.0
+        mut r = put_fixed1(2, qms)
+        mut r = put_str(2, " ms)")
+    } else {
+        mut r = put_str(2, " (bf16 weights)")
+    }
+    mut r = put_char(2, 10)
+    mut r = t1
+}
+
 fn main(argc: i64, argv: i64) (r: i64) {
     mut g_out = __malloc(64)
     mut g_nm = make([u8], 512)
@@ -3315,6 +3428,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
         } else {
         if arg_is(a, "--batch") == 1 {
             mut g_bmax = arg_num(v)
+            mut g_bmax_set = 1
             mut i = i + 1
             if g_bmax < 1 {
                 mut r = fail("--batch takes a number from 1")
@@ -3433,7 +3547,10 @@ fn main(argc: i64, argv: i64) (r: i64) {
         mut ntok = 1
     }
     if model == 0 {
-        mut r = fail("usage: gemma4_fast MODEL.safetensors [--chat | --serve [--host H]... [--port P] [--allow NETS]... [--deny NETS]... [--api-key KEY] [--model-name NAME]] [--system TEXT] [--reply N] [--tokenizer FILE] [--tokens N] [--prompt T,T,...] [--workers W] [--bf16] [--block-kib K] [--max-pos P] [--shared S] [--trace]")
+        mut r = put_str(2, prog_name())
+        mut r = put_str(2, ": usage: ")
+        mut r = put_str(2, prog_name())
+        mut r = fail_bare(" MODEL.safetensors [--chat | --serve [--host H]... [--port P] [--allow NETS]... [--deny NETS]... [--api-key KEY] [--model-name NAME]] [--system TEXT] [--reply N] [--tokenizer FILE] [--tokens N] [--prompt T,T,...] [--workers W] [--bf16] [--block-kib K] [--max-pos P] [--shared S] [--trace]")
     }
     if np == 0 {
         mut r = fail("the prompt has no tokens")
@@ -3441,93 +3558,19 @@ fn main(argc: i64, argv: i64) (r: i64) {
     if np + ntok > g_max_pos {
         mut r = fail("prompt and tokens do not fit into --max-pos")
     }
-    if workers > 0 {
-        mut r = __par_set_workers(workers)
-    }
-    mut g_workers = __par_workers()
-    if workers == 0 {
-        // two processors stay for the rest of the system: a worker that
-        // the system stops while it holds rows holds up the whole matrix
-        if g_workers >= 8 {
-            mut g_workers = g_workers - 2
-        }
-    }
-
-    // map the file and read its header
-    let fd: i64 = __os_open(model, 0)
-    if fd < 0 {
-        mut r = put_str(2, model)
-        mut r = fail(": cannot open the file")
-    }
-    let size: i64 = __os_seek(fd, 0, 2)
-    let m: i64 = __os_map_file(fd, size)
-    if m < 0 {
-        mut r = fail("cannot map the file")
-    }
-    if m == 0 {
-        mut r = fail("cannot map the file")
-    }
-    mut r = __os_close(fd)
-    let hlen: i64 = __mem_load(m)
-    if hlen <= 0 {
-        mut r = fail("not a safetensors file")
-    }
-    if hlen > size - 8 {
-        mut r = fail("not a safetensors file")
-    }
-    mut g_data = m + 8 + hlen
-    mut r = parse_header(view([u8], m + 8, hlen))
-    mut r = setup_model()
-    let hf: f64 = g_h
-    mut g_embed_scale = __fsqrt(hf)
-    mut g_ple_proj_scale = 1.0 / __fsqrt(hf)
-    // local layers turn every pair of a head, global layers a quarter of
-    // the head (the first half / 4 pairs) at the frequencies of the whole
-    mut g_half_l = g_hd_local / 2
-    mut g_fh_l = g_hd_local / 2
-    mut g_fh_g = g_max_hd / 2
-    mut g_half_g = (g_max_hd / 4) / 2
     let lrows: i64 = 1
     if trace == 1 && chat_mode == 0 {
         mut lrows = g_bmax
     }
-    mut r = alloc_buffers(lrows)
-    mut r = team_start()
-    let tq: i64 = __clock_ns()
-    if g_q8 == 1 {
-        mut r = weights_q8()
-    }
-    let t1: i64 = __clock_ns()
-
-    mut r = put_str(2, "gemma4_fast: ")
-    mut r = put_num(2, g_nl)
-    mut r = put_str(2, " layers, hidden ")
-    mut r = put_num(2, g_h)
-    mut r = put_str(2, ", heads ")
-    mut r = put_num(2, g_nh)
-    mut r = put_str(2, "/")
-    mut r = put_num(2, g_nkv)
-    mut r = put_str(2, ", vocabulary ")
-    mut r = put_num(2, g_vocab)
-    mut r = put_str(2, ", ")
-    mut r = put_num(2, g_nshared)
-    mut r = put_str(2, " shared layers, ")
-    mut r = put_num(2, g_workers)
-    mut r = put_str(2, " workers; ready in ")
-    let ms: f64 = (t1 - t0) / 1000000.0
-    mut r = put_fixed1(2, ms)
-    mut r = put_str(2, " ms")
-    if g_q8 == 1 {
-        mut r = put_str(2, " (8-bit weights: ")
-        mut r = put_num(2, g_q8_bytes / 1048576)
-        mut r = put_str(2, " MiB in ")
-        let qms: f64 = (t1 - tq) / 1000000.0
-        mut r = put_fixed1(2, qms)
-        mut r = put_str(2, " ms)")
+    let t1: i64 = 0
+    if gpu_on() == 1 {
+        // the forward pass on the GPU (gpu_mlx.al); MODEL may be a folder
+        // or a Hugging Face id there, and is the file from here on
+        mut model = gpu_start(model, t0)
+        mut t1 = __clock_ns()
     } else {
-        mut r = put_str(2, " (bf16 weights)")
+        mut t1 = cpu_start(model, workers, lrows, t0)
     }
-    mut r = put_char(2, 10)
 
     if chat_mode == 1 {
         if tokenizer == 0 {
@@ -3666,3 +3709,8 @@ fn main(argc: i64, argv: i64) (r: i64) {
 // The server of --serve (an HTTP server with OpenAI's chat completions),
 // with the libraries it imports (lib/http.al, lib/json.al).
 import "examples/gemma4_cpu/fast/serve.al"
+
+// The forward pass on a GPU: none here.  examples/gemma4_mlx/build.sh
+// builds this file with examples/gemma4_mlx/gpu_mlx.al in place of this
+// line (it must stay as it is): prog_name, gpu_on, gpu_start, gpu_forward.
+import "examples/gemma4_cpu/fast/gpu_none.al"

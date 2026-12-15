@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A chat with Gemma 4 E2B or E4B on Apple's GPU, in Python.
 
-The chat of the alang program gemma4_mlx (gemma4_mlx.al) written in
-Python over the same library, for trying things out:
+A small chat over the MLX bridge (libgemma4_mlx.dylib), for trying the
+library out from Python; the program is gemma4_mlx --chat:
 
     python3 examples/gemma4_mlx/chat.py [MODEL] [--system TEXT] [--reply N]
                                         [--max-pos P] [--lib LIB]
@@ -29,9 +29,10 @@ DEFAULT_MODEL = "google/gemma-4-E4B-it"
 
 
 def turn_text(message, first, after_answer, system=None):
-    """The text of a user's turn in the format of Gemma 4, the same as
-    gemma4_mlx.al writes: <bos> and the system turn at the start of a
-    conversation, the end of the last answer (<turn|>\\n) after one."""
+    """The text of a user's turn in the format of Gemma 4, the tokens that
+    gemma4_fast --chat (and gemma4_mlx --chat) runs: <bos> and the system
+    turn at the start of a conversation, the end of the last answer
+    (<turn|>\\n) after one."""
     text = ""
     if first:
         text = "<bos>"
@@ -112,6 +113,9 @@ def main():
 
     bridge = Bridge(args.lib)
     bridge.load(args.model, args.max_pos)
+    d = bridge.dims()
+    print(f"{bridge.model_file()}: {d['layers']} layers, hidden {d['hidden']}, "
+          f"{d['gpu_mb']} MiB on the GPU, {d['max_pos']} positions", file=sys.stderr)
     chat = Chat(bridge, args.system, args.reply)
     tty = sys.stdin.isatty()
     if tty:

@@ -4,23 +4,29 @@
     python3 examples/gemma4_mlx/tests/test_bridge.py [-v]
 
 They need what build.sh makes (GEMMA4_MLX_BUILD, default /tmp/gemma4_mlx:
-the library and the program) and an instruction-tuned model: a Hugging
-Face id in the local cache or a folder (GEMMA4_MLX_MODEL, default
-google/gemma-4-E4B-it).  Without them the tests are skipped.  One model
-is loaded at a time (E4B takes about 9 GB of the GPU's memory).
+the library and the program), python3 with tokenizers, and an
+instruction-tuned model: a Hugging Face id in the local cache or a
+folder (GEMMA4_MLX_MODEL, default google/gemma-4-E4B-it).  Without them
+the tests are skipped.  One model is loaded at a time (E4B takes about
+9 GB of the GPU's memory).
 
-The answers are greedy, so they are the same on every run; the tests
-check only what any working model says ("Paris", "東京").
-gemma4_mlx's numbers are compared with the CPU engine by compare_fast.py.
+TestBridge checks the library (bridge.py), TestProgram that gemma4_mlx
+is gemma4_fast's program: its modes and output, the tokens of its chat,
+its tokenizer and its server; TestReference the library against
+reference_mlx.py.  The answers are greedy, so they are the same on
+every run; the tests check only what any working model says ("Paris",
+"東京").  compare_fast.py compares gemma4_mlx with gemma4_fast token by
+token, and examples/gemma4_cpu/fast/serve_check.py checks its server.
 """
+import json
 import os
-import pty
 import select
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -47,6 +53,8 @@ def model_dir():
 MODEL_DIR = model_dir()
 HAVE_LIB = os.path.exists(LIB)
 HAVE_MODEL = MODEL_DIR is not None and os.path.exists(os.path.join(MODEL_DIR, "config.json"))
+MODEL_FILE = os.path.join(MODEL_DIR or "", "model.safetensors")
+TOKENIZER = os.path.join(MODEL_DIR or "", "tokenizer.json")
 
 
 def capture_stdout(fn):
@@ -181,18 +189,64 @@ class TestBridge(unittest.TestCase):
         self.test_raw()                     # and it still works
 
 
-def run_program(args, stdin="", timeout=300):
-    return subprocess.run([PROGRAM, MODEL] + args, input=stdin.encode(), capture_output=True,
-                          timeout=timeout)
+def run_program(args, stdin="", timeout=300, model=None):
+    """gemma4_mlx MODEL args (no MODEL when model is False)."""
+    cmd = [PROGRAM] + ([] if model is False else [model or MODEL]) + args
+    return subprocess.run(cmd, input=stdin.encode(), capture_output=True, timeout=timeout)
+
+
+def library_ids(text):
+    """The ids of the tokenizers library for text (special tokens written
+    in it become their ids)."""
+    from tokenizers import Tokenizer
+    return Tokenizer.from_file(TOKENIZER).encode(text, add_special_tokens=False).ids
 
 
 @unittest.skipUnless(os.path.exists(PROGRAM) and HAVE_MODEL,
                      f"needs {PROGRAM} and the model {MODEL}")
 class TestProgram(unittest.TestCase):
-    """The alang program gemma4_mlx."""
+    """gemma4_mlx: gemma4_fast's command line with the forward pass on the GPU."""
+
+    def test_usage(self):
+        r = run_program([], model=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(r.stderr.startswith(b"gemma4_mlx: usage: gemma4_mlx MODEL.safetensors "),
+                        r.stderr)
+
+    def test_tokens(self):
+        """The tokens after "The capital of France is", as gemma4_fast
+        prints them, from MODEL as an id, a folder and a file."""
+        outs = []
+        for model in (MODEL, MODEL_DIR, MODEL_FILE):
+            r = run_program(["--tokens", "3"], model=model)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(b"18 shared layers, on the GPU", r.stderr)
+            self.assertIn(b"generation: 2 tokens", r.stderr)
+            outs.append(r.stdout)
+        self.assertEqual(outs[0], outs[1])
+        self.assertEqual(outs[0], outs[2])
+        tokens = [int(w) for w in outs[0].split()]
+        self.assertEqual(len(tokens), 3)
+        self.assertEqual(tokens[0], library_ids(" Paris")[0])
+
+    def test_trace(self):
+        r = run_program(["--tokens", "4", "--trace"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.decode().splitlines()
+        trace = [line.split() for line in lines[:-1]]
+        self.assertEqual(len(trace), 6 + 3)
+        prompt = [2, 818, 5279, 529, 7001, 563]
+        for p, w in enumerate(trace):
+            self.assertEqual((w[0], w[2], w[4], w[6]), ("pos", "in", "out", "top"))
+            self.assertEqual(int(w[1]), p)
+            if p < 6:
+                self.assertEqual(int(w[3]), prompt[p])
+            else:
+                self.assertEqual(int(w[3]), int(trace[p - 1][5]))  # the token before
+        self.assertEqual([int(x) for x in lines[-1].split()], [int(w[5]) for w in trace[5:]])
 
     def test_chat(self):
-        r = run_program(["--reply", "60", "--max-pos", "2048"],
+        r = run_program(["--chat", "--reply", "60"],
                         "What is the capital of France? Answer in one short sentence.\n"
                         "And of Japan?\n"
                         "日本の首都はどこですか？一文で答えてください。\n"
@@ -200,98 +254,84 @@ class TestProgram(unittest.TestCase):
                         "What is the capital of Italy? Answer in one short sentence.\n")
         out, err = r.stdout.decode(), r.stderr.decode()
         self.assertEqual(r.returncode, 0, err)
-        lines = [line for line in out.splitlines() if line]
-        self.assertEqual(len(lines), 4, out)
-        self.assertIn("Paris", lines[0])
-        self.assertIn("Tokyo", lines[1])
-        self.assertIn("東京", lines[2])
-        self.assertIn("Rome", lines[3])
-        self.assertIn("(a new conversation)", err)
-        self.assertEqual(err.count(" tokens/s]"), 4)
+        answers = [a for a in out.split("> ") if a.strip()]
+        self.assertEqual(len(answers), 4, out)
+        self.assertIn("Paris", answers[0])
+        self.assertIn("Tokyo", answers[1])
+        self.assertIn("東京", answers[2])
+        self.assertIn("Rome", answers[3])
+        self.assertIn("(the conversation starts over)", err)
+        self.assertEqual(err.count(" positions used]"), 4)
 
-    def test_prompt(self):
-        r = run_program(["--system", "Answer with a number only.", "What is 2 + 3?"])
-        self.assertEqual(r.returncode, 0, r.stderr.decode())
-        self.assertEqual(r.stdout.decode().strip(), "5")
+    def test_chat_tokens(self):
+        """The tokens a chat runs are those of the model's chat template
+        (test_turn_format checks turn_text against transformers)."""
+        msgs = ["Say hello.", "日本語で挨拶して。"]
+        r = run_program(["--chat", "--trace", "--reply", "30", "--system", "Be brief."],
+                        "\n".join(msgs) + "\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ran = [int(line.split()[1]) for line in r.stderr.decode().splitlines()
+               if line.startswith("in ")]
+        first = library_ids(turn_text(msgs[0], True, False, "Be brief."))
+        self.assertEqual(ran[:len(first)], first)
+        # the answer, then <turn|>\n and the next message
+        answer = ran[len(first):]
+        nxt = library_ids(turn_text(msgs[1], False, True))
+        k = answer.index(nxt[0])
+        self.assertEqual(answer[k:k + len(nxt)], nxt)
 
-    def test_raw(self):
-        r = run_program(["--raw", "The capital of France is", "--tokens", "4"])
-        self.assertEqual(r.returncode, 0, r.stderr.decode())
-        self.assertIn("Paris", r.stdout.decode())
-        self.assertIn("[4 tokens", r.stderr.decode())
+    def test_encode_decode(self):
+        texts = ["Hello, world!", "日本の首都は東京です。", "  spaces\n\nand lines  ", "🍣 𠮷野家"]
+        with tempfile.NamedTemporaryFile("wb") as f:
+            f.write(b"\0".join(t.encode() for t in texts))
+            f.flush()
+            r = run_program(["--tokenizer", TOKENIZER, "--encode", f.name], model=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ids = [[int(w) for w in line.split()] for line in r.stdout.decode().splitlines()]
+        self.assertEqual(ids, [library_ids(t) for t in texts])
+        # --decode: the text of each line of ids, each followed by a zero byte
+        r = run_program(["--tokenizer", TOKENIZER, "--decode"],
+                        "\n".join(" ".join(map(str, i)) for i in ids) + "\n", model=False)
+        self.assertEqual(r.stdout.split(b"\0")[:-1], [t.encode() for t in texts])
 
-    def test_reply_limit(self):
-        r = run_program(["--reply", "5", "Count from 1 to 100, separated by commas."])
-        self.assertEqual(r.returncode, 0, r.stderr.decode())
-        self.assertIn("[5 tokens", r.stderr.decode())
-
-    def test_too_long(self):
-        r = run_program(["--max-pos", "64", "--reply", "40"],
-                        "Write the word apple twenty times.\nAnd banana?\n")
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("/clear starts a new one", r.stderr.decode())
-
-    def test_usage(self):
-        for args in [[], ["--max-pos", "10"], ["--bogus"], ["a", "b", "c"]]:
-            r = subprocess.run([PROGRAM] + args, capture_output=True, timeout=30)
-            self.assertEqual(r.returncode, 2, args)
-            self.assertIn(b"usage:", r.stderr)
+    def test_serve(self):
+        """--serve: OpenAI's chat completions (serve_check.py of
+        examples/gemma4_cpu/fast checks all of it)."""
+        port = 18590
+        srv = subprocess.Popen([PROGRAM, MODEL_FILE, "--serve", "--port", str(port)],
+                               stderr=subprocess.PIPE)
+        try:
+            log = b""
+            end = time.time() + 120
+            while b"serving " not in log:
+                r, _, _ = select.select([srv.stderr], [], [], max(0, end - time.time()))
+                self.assertTrue(r, log)
+                part = os.read(srv.stderr.fileno(), 4096)
+                self.assertTrue(part, log)
+                log += part
+            base = f"http://127.0.0.1:{port}/v1"
+            with urllib.request.urlopen(base + "/models", timeout=60) as resp:
+                models = json.load(resp)
+            if not os.path.exists(MODEL):  # an id: the name the server gives it
+                self.assertEqual(models["data"][0]["id"], MODEL)
+            body = json.dumps({"model": models["data"][0]["id"], "temperature": 0, "max_tokens": 30,
+                               "messages": [{"role": "user", "content":
+                                             "What is the capital of France? Answer in one sentence."}]})
+            req = urllib.request.Request(base + "/chat/completions", data=body.encode(),
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                answer = json.load(resp)["choices"][0]["message"]["content"]
+            self.assertIn("Paris", answer)
+        finally:
+            srv.terminate()
+            srv.wait(timeout=30)
+            srv.stderr.close()
 
     def test_missing_model(self):
-        r = subprocess.run([PROGRAM, "/nonexistent/model", "hi"], capture_output=True, timeout=30)
+        r = run_program(["--tokens", "1"], model="/nonexistent/model.safetensors")
         self.assertEqual(r.returncode, 1)
+        self.assertIn(b"gemma4_mlx: ", r.stderr)
 
-    def test_ctrl_c(self):
-        """On a terminal, Ctrl-C stops an answer and the chat goes on
-        with the same conversation."""
-        pid, fd = pty.fork()
-        if pid == 0:
-            os.execv(PROGRAM, [PROGRAM, MODEL, "--max-pos", "2048"])
-        out = b""
-
-        def wait_for(pattern, start, timeout=120):
-            """The index of pattern in out after start, reading until it comes."""
-            nonlocal out
-            end = time.time() + timeout
-            while out.find(pattern, start) < 0:
-                r, _, _ = select.select([fd], [], [], max(0, end - time.time()))
-                if not r:
-                    raise TimeoutError(out.decode(errors="replace"))
-                try:
-                    data = os.read(fd, 4096)
-                except OSError:
-                    data = b""
-                if not data:
-                    raise EOFError(out.decode(errors="replace"))
-                out += data
-            return out.find(pattern, start)
-
-        try:
-            wait_for(b"> ", 0)
-            os.write(fd, b"Write a long story about a cat named Tama.\r")
-            # the editor ends the line with \r\n; then wait for some answer
-            mark = wait_for(b"\r\n", wait_for(b"Tama.", 0, 30), 30) + 2
-            wait_for(b" ", mark + 200, 60)
-            os.write(fd, b"\x03")
-            stats = wait_for(b" tokens/s]", mark, 30)
-            wait_for(b"> ", stats, 30)
-            self.assertNotIn(b"^C", out[mark:])
-            n = int(out[out.rindex(b"[", 0, stats) + 1:].split(b" ")[0])
-            self.assertLess(n, 400)   # cut: a long story is more
-            mark = len(out)
-            os.write(fd, b"What is the name of the cat? Answer with the name only.\r")
-            stats = wait_for(b" tokens/s]", mark, 60)
-            wait_for(b"> ", stats, 30)
-            self.assertIn(b"Tama", out[out.index(b"only.", mark):stats])
-            os.write(fd, b"/quit\r")
-            _, status = os.waitpid(pid, 0)
-            pid = 0
-            self.assertEqual(os.waitstatus_to_exitcode(status), 0)
-        finally:
-            os.close(fd)
-            if pid:
-                os.kill(pid, 9)
-                os.waitpid(pid, 0)
 
 @unittest.skipUnless(HAVE_LIB and HAVE_MODEL, f"needs {LIB} and the model {MODEL}")
 class TestReference(unittest.TestCase):
