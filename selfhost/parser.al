@@ -3224,9 +3224,38 @@ fn parse_graph() (r: i64)
     mut r = 0
 }
 
+// The paths imported so far (addresses of their strings), so that a
+// file imported a second time is skipped: libraries may import each
+// other.  The paths are compared as written.
+let g_imports: i64 = 0
+let g_import_n: i64 = 0
+
+// 1 when the path p was imported before; else notes it and gives 0.
+fn import_seen(p: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    if g_imports == 0 {
+        mut g_imports = malloc(8192)
+    }
+    while i < g_import_n {
+        if my_str_eq(__mem_load(g_imports + i * 8), p) == 1 {
+            mut r = 1
+        }
+        mut i = i + 1
+    }
+    if r == 0 {
+        if g_import_n < 1024 {
+            __mem_store(g_imports + g_import_n * 8, p)
+            mut g_import_n = g_import_n + 1
+        }
+    }
+}
+
 // Parse: import "filename"
 // Reads the file, lexes it, and parses its declarations into the current AST.
-// This is a textual inclusion mechanism (like C's #include).
+// This is a textual inclusion mechanism (like C's #include); a file is
+// read once, a later import of the same path is skipped.
 fn parse_import() (r: i64)
 {
     let saved_src: i64 = 0
@@ -3242,41 +3271,45 @@ fn parse_import() (r: i64)
     if cur_type() == 3 {
         mut imp_path = cur_val()
         mut r = advance()
-        mut imp_fp = fopen(imp_path, "r")
-        // See do_parse: a failed open is negative on Linux and a small
-        // positive error number on macOS, never 0.
-        if imp_fp < 3 {
-            mut r = parse_error("import: file not found")
-            mut r = 1
-        } else {
-            mut imp_src = malloc(1048576)
-            mut imp_size = fread(imp_src, 1, 1048575, imp_fp)
-            fclose(imp_fp)
-            mut saved_src = g_src
-            mut saved_size = g_size
-            mut saved_pos = g_pos
-            mut saved_tok_idx = g_tok_idx
-            let imp_tok_start: i64 = 0
-            mut imp_tok_start = g_tok_count
-            mut g_src = imp_src
-            mut g_size = imp_size
-            mut g_pos = 0
-            let saved_line: i64 = 0
-            mut saved_line = g_line
-            let saved_start_line: i64 = 0
-            mut saved_start_line = g_tok_start_line
-            mut g_line = 1
-            mut g_tok_start_line = 1
-            mut r = lex()
-            mut g_tok_idx = imp_tok_start
-            mut r = parse_program()
-            mut g_src = saved_src
-            mut g_size = saved_size
-            mut g_pos = saved_pos
-            mut g_tok_idx = saved_tok_idx
-            mut g_line = saved_line
-            mut g_tok_start_line = saved_start_line
+        if import_seen(imp_path) == 1 {
             mut r = 0
+        } else {
+            mut imp_fp = fopen(imp_path, "r")
+            // See do_parse: a failed open is negative on Linux and a small
+            // positive error number on macOS, never 0.
+            if imp_fp < 3 {
+                mut r = parse_error("import: file not found")
+                mut r = 1
+            } else {
+                mut imp_src = malloc(1048576)
+                mut imp_size = fread(imp_src, 1, 1048575, imp_fp)
+                fclose(imp_fp)
+                mut saved_src = g_src
+                mut saved_size = g_size
+                mut saved_pos = g_pos
+                mut saved_tok_idx = g_tok_idx
+                let imp_tok_start: i64 = 0
+                mut imp_tok_start = g_tok_count
+                mut g_src = imp_src
+                mut g_size = imp_size
+                mut g_pos = 0
+                let saved_line: i64 = 0
+                mut saved_line = g_line
+                let saved_start_line: i64 = 0
+                mut saved_start_line = g_tok_start_line
+                mut g_line = 1
+                mut g_tok_start_line = 1
+                mut r = lex()
+                mut g_tok_idx = imp_tok_start
+                mut r = parse_program()
+                mut g_src = saved_src
+                mut g_size = saved_size
+                mut g_pos = saved_pos
+                mut g_tok_idx = saved_tok_idx
+                mut g_line = saved_line
+                mut g_tok_start_line = saved_start_line
+                mut r = 0
+            }
         }
     } else {
         mut r = parse_error("import: expected string")
@@ -5799,6 +5832,7 @@ fn dfvm_builtin_name_vec(bid: i64) (r: i64)
     if bid == 121 { mut r = "vec_matvec_q8" }
     if bid == 141 { mut r = "f32_round" }
     if bid == 142 { mut r = "bounds_fail" }
+    if bid == 143 { mut r = "io_wait" }
 }
 
 // The number of the builtin from 100 on that the alang name sname calls
@@ -5809,6 +5843,7 @@ fn dfvm_builtin_bid_vec(sname: i64) (r: i64)
     if my_str_eq(sname, "__fsqrt") == 1 { mut r = 100 }
     if my_str_eq(sname, "__f32_round") == 1 { mut r = 141 }
     if my_str_eq(sname, "__bounds_fail") == 1 { mut r = 142 }
+    if my_str_eq(sname, "__io_wait") == 1 { mut r = 143 }
     if __byte_load(sname, 2) == 118 {
         if my_str_eq(sname, "__vec_dot_f32") == 1 { mut r = 101 }
         if my_str_eq(sname, "__vec_dot_bf16_f32") == 1 { mut r = 102 }
@@ -5849,6 +5884,7 @@ fn dfvm_builtin_arity_vec(bid: i64) (r: i64)
     if bid == 121 { mut r = 5 }
     if bid == 141 { mut r = 1 }
     if bid == 142 { mut r = 4 }
+    if bid == 143 { mut r = 2 }
 }
 
 // 1 when the builtin from 100 on gives a float: the square root, the sums
@@ -5910,6 +5946,7 @@ fn dfvm_builtin_name_os(bid: i64) (r: i64)
     if bid == 72 { mut r = "target_cpu" }
     if bid == 74 { mut r = "os_map_file" }
     if bid == 75 { mut r = "clock_ns" }
+    if bid == 76 { mut r = "socket_pair" }
 }
 
 // The number of the builtin that the alang name sname calls when it is
@@ -5946,6 +5983,7 @@ fn dfvm_builtin_bid_os(sname: i64) (r: i64)
     if my_str_eq(sname, "__target_cpu") == 1 { mut r = 72 }
     if my_str_eq(sname, "__os_map_file") == 1 { mut r = 74 }
     if my_str_eq(sname, "__clock_ns") == 1 { mut r = 75 }
+    if my_str_eq(sname, "__socket_pair") == 1 { mut r = 76 }
 }
 
 // The number of arguments of a builtin from 50 on.
@@ -5969,6 +6007,7 @@ fn dfvm_builtin_arity_os(bid: i64) (r: i64)
     if bid == 72 { mut r = 0 }
     if bid == 74 { mut r = 2 }
     if bid == 75 { mut r = 0 }
+    if bid == 76 { mut r = 4 }
 }
 
 // The builtins from 80 on: atomic memory, threads and the parallel loop

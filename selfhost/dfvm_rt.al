@@ -275,6 +275,8 @@ fn rt_chan_ready(co: i64) (r: i64)
     if __atomic_load(q + 48) != 0 {
         mut res = __atomic_add(q + 56, 1)
         mut res = __thread_wake(q + 56, 1)
+    } else {
+        mut res = rt_io_kick(q)
     }
     mut r = 0
 }
@@ -423,6 +425,91 @@ fn rt_chan_wait_recv(c: i64) (r: i64)
     }
     mut res = __atomic_add(c + 56, 0 - 1)
     mut r = k
+}
+
+// Waiting for descriptors.  io_wait(fd, events) waits until the
+// descriptor fd is ready for the events of poll(2) (1 data to read, 4
+// room to write) and gives the events that came (also 8 an error, 16 the
+// other end hung up, 32 not an open descriptor), or a negative error
+// number.  A pollfd is 8 bytes: the descriptor (4 bytes), the events (2)
+// and the events that came (2); as one word, fd | events << 32, and the
+// events that came are the word >> 48.
+//
+// In a coroutine io_wait is machine code (dfvm_as.al) that calls
+// rt_io_ready and yields 0 while that gives 0: the frame says why it
+// waits, +32 is 3 and +40 the word of the pollfd.  A scheduler keeps such
+// a coroutine in its list of descriptor waits and resumes it when poll
+// finds the descriptor ready (see "The scheduler"); a coroutine resumed by
+// hand looks again.  In a function io_wait is rt_io_wait, and the thread
+// waits in poll.
+
+// Look at the descriptor fd without waiting: the events that came, a
+// negative error number, or 0 when none came, and then the coroutine that
+// runs (if one does) is marked as waiting for them.
+fn rt_io_ready(fd: i64, ev: i64) (r: i64)
+{
+    let p: i64 = 0
+    let k: i64 = 0
+    let c: i64 = 0
+    let w: i64 = 0
+    mut w = (fd & 4294967295) | ((ev & 65535) << 32)
+    mut p = __alloca(16)
+    __mem_store(p, w)
+    mut k = __poll(p, 1, 0)
+    // EINTR: nothing came
+    if k == 0 - 4 {
+        mut k = 0
+    }
+    if k > 0 {
+        mut k = (__mem_load(p) >> 48) & 65535
+    }
+    if k == 0 {
+        mut c = __coro_self()
+        if c != 0 {
+            __mem_store(c + 32, 3)
+            __mem_store(c + 40, w)
+        }
+    }
+    // poll leaves a negative descriptor alone: EBADF
+    if fd < 0 {
+        mut k = 0 - 9
+    }
+    mut r = k
+}
+
+// Wait in poll until the descriptor fd is ready for the events ev; the
+// events that came, or a negative error number.
+fn rt_io_wait(fd: i64, ev: i64) (r: i64)
+{
+    let p: i64 = 0
+    let k: i64 = 0
+    mut p = __alloca(16)
+    mut k = 0 - 4
+    if fd < 0 {
+        mut k = 0 - 9
+    }
+    while k == 0 - 4 {
+        __mem_store(p, (fd & 4294967295) | ((ev & 65535) << 32))
+        mut k = __poll(p, 1, 0 - 1)
+    }
+    if k > 0 {
+        mut k = (__mem_load(p) >> 48) & 65535
+    }
+    mut r = k
+}
+
+// Wake the worker of the scheduler q that waits in poll, if one does:
+// a byte into the socket pair that it polls too (see "The scheduler").
+// The byte is written once until the poller has read it.
+fn rt_io_kick(q: i64) (r: i64)
+{
+    let res: i64 = 0
+    if __atomic_load(q + 2208) != 0 {
+        if __atomic_swap(q + 2216, 1) == 0 {
+            mut res = __os_write(__mem_load(q + 2232), q + 2280, 1)
+        }
+    }
+    mut r = 0
 }
 
 // Regions.  A region is memory from the kernel that is handed out piece
@@ -591,8 +678,9 @@ fn rt_slab_destroy(pool: i64) (r: i64)
 //   +8   the code address of the coroutine
 //   +16  1 when the coroutine has finished
 //   +24  the value of its last yield, or its result
-//   +32  why it waits: 0 it can run, 1 a full channel, 2 an empty one
-//   +40  the channel it waits for
+//   +32  why it waits: 0 it can run, 1 a full channel, 2 an empty one,
+//        3 a descriptor
+//   +40  the channel it waits for, or the pollfd word of the descriptor
 //   +48  two words for a scheduler, 0 here
 //   +64  the port of its last __yield_to
 //   +72  its slots, the parameters first, and its operand stack
@@ -676,7 +764,11 @@ fn rt_coro_port(c: i64) (r: i64)
 // runs the coroutines on w threads at once ("workers"): the calling
 // thread and w - 1 threads of __thread_spawn.  Then a coroutine that
 // waits for a channel is put on the waiting list of the channel and
-// resumed only after a value, room or the close came in.
+// resumed only after a value, room or the close came in.  A coroutine
+// that waits for a descriptor (io_wait) goes on the list of descriptor
+// waits of the scheduler, which polls them all at once; the first such
+// wait of a run on the calling thread turns the run into one of one
+// worker, so that the thread can wait in poll.
 //
 // The memory of a scheduler (4096 bytes from __malloc, 0 at the start):
 //   +0   the number of coroutines spawned that have not finished
@@ -693,6 +785,17 @@ fn rt_coro_port(c: i64) (r: i64)
 //   +80  the number of workers of the run
 //   +128 a queue for every worker (up to 64), 32 bytes each: +0 its
 //        lock, +8 first, +16 last, +24 count
+//   +2176 the lock of the descriptor waits, +2184 the first of them (a
+//        list through +56 of the frames), +2192 how many
+//   +2200 1 while a worker polls them (one worker at a time)
+//   +2208 1 while that worker may wait in poll; +2216 1 after a byte was
+//        written to wake it and not yet read
+//   +2224 the two ends of a socket pair, the one poll watches and the
+//        one a byte is written to (rt_io_kick); +2272 0 before the pair
+//        is made, 1 made, 2 when it could not be made
+//   +2240 the pollfds of a poll, +2248 how many fit, +2256 the
+//        coroutine of each
+//   +2264 the time (clock_ns) of the last poll; +2280 the byte to write
 // A coroutine of the scheduler holds the address of the scheduler at +48
 // of its frame and the next coroutine of its queue at +56.
 //
@@ -703,8 +806,17 @@ fn rt_coro_port(c: i64) (r: i64)
 // finished, it is counted off, and the last one ends the run; stopped
 // because a channel is full or empty (+32 and +40 of its frame), it goes
 // on the waiting list of the channel, unless the channel changed in the
-// meantime (rt_sched_park); otherwise it goes to the end of the worker's
-// own queue.
+// meantime (rt_sched_park); stopped because of a descriptor, it goes on
+// the list of descriptor waits; otherwise it goes to the end of the
+// worker's own queue.  A run of one worker has one queue, the shared
+// one, so that coroutines that come back from a wait take their turn.
+//
+// The descriptor waits are polled at once by one worker: without waiting
+// at least every millisecond while there is work, and waiting when the
+// worker has nothing to run.  A worker that waits in poll watches one end
+// of a socket pair as well, so that new work can wake it: a byte written
+// to the other end (rt_io_kick).  Every coroutine poll finds ready goes to
+// the shared queue.
 
 // A new scheduler.
 fn rt_sched_create() (r: i64)
@@ -737,13 +849,16 @@ fn rt_sched_lock(a: i64) (r: i64)
     mut r = rt_chan_spin(a)
 }
 
-// Wake a worker of the scheduler q that sleeps, if one does.
+// Wake a worker of the scheduler q that sleeps, if one does, or else
+// the one that waits in poll.
 fn rt_sched_kick(q: i64) (r: i64)
 {
     let res: i64 = 0
     if __atomic_load(q + 48) != 0 {
         mut res = __atomic_add(q + 56, 1)
         mut res = __thread_wake(q + 56, 1)
+    } else {
+        mut res = rt_io_kick(q)
     }
     mut r = 0
 }
@@ -914,6 +1029,175 @@ fn rt_sched_park(c: i64, co: i64) (r: i64)
     mut r = ready
 }
 
+// The coroutine c of the scheduler q waits for a descriptor: put it on
+// the list of descriptor waits, and wake the worker that waits in poll
+// without it.
+fn rt_sched_io_park(q: i64, c: i64) (r: i64)
+{
+    let res: i64 = 0
+    mut res = rt_sched_lock(q + 2176)
+    __mem_store(c + 56, __mem_load(q + 2184))
+    __mem_store(q + 2184, c)
+    __atomic_store(q + 2192, __mem_load(q + 2192) + 1)
+    __atomic_store(q + 2176, 0)
+    mut r = rt_io_kick(q)
+}
+
+// The socket pair that wakes a worker waiting in poll: 1 when it is
+// there, 2 when it could not be made.  Made when it is first needed, both
+// ends without blocking (AF_UNIX 1, SOCK_STREAM 1 on every system).
+fn rt_sched_io_pair(q: i64) (r: i64)
+{
+    let p: i64 = 0
+    let res: i64 = 0
+    if __mem_load(q + 2272) == 0 {
+        mut p = __alloca(16)
+        __mem_store(p, 0)
+        mut res = __socket_pair(1, 1, 0, p)
+        if res == 0 {
+            __mem_store(q + 2224, __mem_load(p) & 4294967295)
+            __mem_store(q + 2232, (__mem_load(p) >> 32) & 4294967295)
+            mut res = __fcntl_set_nonblock(__mem_load(q + 2224))
+            mut res = __fcntl_set_nonblock(__mem_load(q + 2232))
+            __mem_store(q + 2272, 1)
+        } else {
+            __mem_store(q + 2272, 2)
+        }
+    }
+    mut r = __mem_load(q + 2272)
+}
+
+// Poll the descriptor waits of q, waiting up to ms milliseconds (-1 no
+// limit) when ms is not 0, and put the coroutines whose descriptors are
+// ready into the shared queue.  How many; -1 when another worker polls.
+fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
+{
+    let n: i64 = 0
+    let m: i64 = 0
+    let cap: i64 = 0
+    let fds: i64 = 0
+    let cos: i64 = 0
+    let c: i64 = 0
+    let i: i64 = 0
+    let k: i64 = 0
+    let t: i64 = 0
+    let res: i64 = 0
+    let got: i64 = 0
+    let prev: i64 = 0
+    let nx: i64 = 0
+    let pair: i64 = 0
+    let buf: i64 = 0
+    mut got = 0 - 1
+    if __atomic_cas(q + 2200, 0, 1) == 0 {
+        mut got = 0
+        mut t = ms
+        mut pair = 0
+        if t != 0 {
+            mut pair = rt_sched_io_pair(q)
+            if pair != 1 {
+                // no way to be woken: look again after 10 ms at most
+                if t < 0 {
+                    mut t = 10
+                }
+                if t > 10 {
+                    mut t = 10
+                }
+            }
+        }
+        // the list, into the arrays, and the socket pair behind it
+        mut res = rt_sched_lock(q + 2176)
+        mut n = __mem_load(q + 2192)
+        if n + 1 > __mem_load(q + 2248) {
+            mut cap = (n + 1) * 2
+            if cap < 64 {
+                mut cap = 64
+            }
+            if __mem_load(q + 2248) > 0 {
+                mut res = __release(__mem_load(q + 2240), __mem_load(q + 2248) * 8)
+                mut res = __release(__mem_load(q + 2256), __mem_load(q + 2248) * 8)
+            }
+            __mem_store(q + 2240, __malloc(cap * 8))
+            __mem_store(q + 2256, __malloc(cap * 8))
+            __mem_store(q + 2248, cap)
+        }
+        mut fds = __mem_load(q + 2240)
+        mut cos = __mem_load(q + 2256)
+        mut c = __mem_load(q + 2184)
+        mut i = 0
+        while c != 0 {
+            __mem_store(fds + i * 8, __mem_load(c + 40) & 281474976710655)
+            __mem_store(cos + i * 8, c)
+            mut i = i + 1
+            mut c = __mem_load(c + 56)
+        }
+        __atomic_store(q + 2176, 0)
+        mut m = n
+        if pair == 1 {
+            __mem_store(fds + n * 8, __mem_load(q + 2224) | (1 << 32))
+            mut m = n + 1
+            // wait only while there is nothing to run and no new wait: a
+            // worker that adds either after this writes a byte
+            mut res = __atomic_swap(q + 2208, 1)
+            if rt_sched_idle(q) == 0 {
+                mut t = 0
+            }
+            if __atomic_load(q + 2192) != n {
+                mut t = 0
+            }
+        }
+        mut k = __poll(fds, m, t)
+        __atomic_store(q + 2208, 0)
+        if k > 0 {
+            if pair == 1 {
+                if (__mem_load(fds + n * 8) >> 48) != 0 {
+                    __atomic_store(q + 2216, 0)
+                    mut buf = __alloca(64)
+                    mut res = 1
+                    while res > 0 {
+                        mut res = __os_read(__mem_load(q + 2224), buf, 64)
+                    }
+                }
+            }
+            mut i = 0
+            while i < n {
+                if (__mem_load(fds + i * 8) >> 48) != 0 {
+                    __mem_store(__mem_load(cos + i * 8) + 32, 0)
+                }
+                mut i = i + 1
+            }
+            // the ready ones, from the list into the shared queue
+            mut res = rt_sched_lock(q + 2176)
+            mut prev = 0
+            mut c = __mem_load(q + 2184)
+            while c != 0 {
+                mut nx = __mem_load(c + 56)
+                if __mem_load(c + 32) == 0 {
+                    if prev == 0 {
+                        __mem_store(q + 2184, nx)
+                    } else {
+                        __mem_store(prev + 56, nx)
+                    }
+                    __atomic_store(q + 2192, __mem_load(q + 2192) - 1)
+                    mut res = rt_sched_lock(q + 16)
+                    mut res = rt_chan_put(q + 24, c)
+                    __atomic_store(q + 16, 0)
+                    mut got = got + 1
+                } else {
+                    mut prev = c
+                }
+                mut c = nx
+            }
+            __atomic_store(q + 2176, 0)
+            if got > 0 {
+                mut res = rt_sched_kick(q)
+            }
+        }
+        __mem_store(q + 2264, __clock_ns())
+        __atomic_store(q + 2200, 0)
+    }
+    mut r = got
+}
+
 // The work of worker k of the scheduler q, until the run is over.
 fn rt_sched_work(q: i64, k: i64) (r: i64)
 {
@@ -923,10 +1207,26 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
     let res: i64 = 0
     let go: i64 = 0
     let idle: i64 = 0
+    let tick: i64 = 0
+    let polled: i64 = 0
+    let kind: i64 = 0
     mut own = q + 128 + k * 32 + 8
+    if __mem_load(q + 80) == 1 {
+        mut own = q + 24
+    }
     mut idle = 0
+    mut tick = 0
     while __atomic_load(q + 64) == 0 {
-        mut c = rt_sched_pop(own)
+        // now and then the shared queue first, so that coroutines that
+        // come back from a wait are not held up by those of the own queue
+        mut tick = tick + 1
+        mut c = 0
+        if (tick & 31) == 0 {
+            mut c = rt_sched_pop(q + 24)
+        }
+        if c == 0 {
+            mut c = rt_sched_pop(own)
+        }
         if c == 0 {
             mut c = rt_sched_pop(q + 24)
         }
@@ -939,15 +1239,23 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
             // system calls
             mut idle = idle + 1
             if idle > 2000 {
-                // sleep: count itself first, then look once more, so that
-                // a coroutine queued meanwhile is not missed
                 mut idle = 0
-                mut res = __atomic_add(q + 48, 1)
-                mut s = __atomic_load(q + 56) & 4294967295
-                if rt_sched_idle(q) == 1 {
-                    mut res = __thread_wait(q + 56, s)
+                // wait in poll when coroutines wait for descriptors and
+                // no other worker polls them
+                mut polled = 0 - 1
+                if __atomic_load(q + 2192) > 0 {
+                    mut polled = rt_sched_io_poll(q, 0 - 1)
                 }
-                mut res = __atomic_add(q + 48, 0 - 1)
+                if polled < 0 {
+                    // sleep: count itself first, then look once more, so
+                    // that a coroutine queued meanwhile is not missed
+                    mut res = __atomic_add(q + 48, 1)
+                    mut s = __atomic_load(q + 56) & 4294967295
+                    if rt_sched_idle(q) == 1 {
+                        mut res = __thread_wait(q + 56, s)
+                    }
+                    mut res = __atomic_add(q + 48, 0 - 1)
+                }
             }
         } else {
             mut idle = 0
@@ -962,13 +1270,29 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                 }
             } else {
                 mut go = 1
-                if __mem_load(c + 32) != 0 {
+                mut kind = __mem_load(c + 32)
+                if kind == 3 {
+                    // the poller may take it at once: c is not touched
+                    // after this
+                    mut res = rt_sched_io_park(q, c)
+                    mut go = 0
+                }
+                if kind == 1 {
+                    mut go = rt_sched_park(__mem_load(c + 40), c)
+                }
+                if kind == 2 {
                     mut go = rt_sched_park(__mem_load(c + 40), c)
                 }
                 if go == 1 {
                     if rt_sched_push(own, c) >= 2 {
                         mut res = rt_sched_kick(q)
                     }
+                }
+            }
+            // the descriptor waits, at least every millisecond
+            if __atomic_load(q + 2192) > 0 {
+                if __clock_ns() - __mem_load(q + 2264) > 1000000 {
+                    mut res = rt_sched_io_poll(q, 0)
                 }
             }
         }
@@ -1004,7 +1328,8 @@ fn rt_sched_run(q: i64) (r: i64)
         mut w = 64
     }
     if w <= 1 {
-        // on this thread, in turn
+        // on this thread, in turn, until a coroutine waits for a
+        // descriptor: then the rest of the run is one of one worker
         while __atomic_load(q) > 0 {
             mut c = rt_sched_pop(q + 24)
             if c == 0 {
@@ -1016,7 +1341,17 @@ fn rt_sched_run(q: i64) (r: i64)
                 if __mem_load(c + 16) != 0 {
                     mut res = __atomic_add(q, 0 - 1)
                 } else {
-                    mut res = rt_sched_push(q + 24, c)
+                    if __mem_load(c + 32) == 3 {
+                        mut res = rt_sched_io_park(q, c)
+                        if __atomic_load(q) > 0 {
+                            __mem_store(q + 80, 1)
+                            __atomic_store(q + 64, 0)
+                            __atomic_store(q + 72, 1)
+                            mut res = rt_sched_work(q, 0)
+                        }
+                    } else {
+                        mut res = rt_sched_push(q + 24, c)
+                    }
                 }
             }
         }
