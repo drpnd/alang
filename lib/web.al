@@ -1,0 +1,124 @@
+// lib/web.al: the page of a web app, for programs made with
+// dfvm-as --target=web and started by web/page.js.
+//
+// An element of the page is a number, which web_find and web_new give; 0
+// is no element.  A handler is a function with one parameter, by name or
+// as a closure, which may keep variables of the function around it:
+//
+//   import "lib/web.al"
+//
+//   fn main() (r: i64)
+//   {
+//       let body: i64 = web_find("body")
+//       let button: i64 = web_new("button")
+//       web_set_text(button, "Hello")
+//       web_add(body, button)
+//       web_on(button, "click", |e| web_set_text(e, "Hello again"))
+//       mut r = 0
+//   }
+//
+// main ends when the page is set up; what comes later are calls of the
+// handlers, one at a time.  A handler that takes long holds up the page,
+// so long work goes in pieces through web_after or web_frame.
+//
+// These are functions of JavaScript in web/page.js.  A program declares
+// more `extern fn`s in the same way and gives them to start() there.
+//
+// Import it as import "lib/web.al".
+
+// --- elements ---
+
+// The first element that the CSS selector matches ("#board", "body").
+extern fn web_find(selector: string) (r: i64)
+
+// A new element, which web_add puts into the page as the last one in
+// parent.  An element that is in the page already moves there.
+extern fn web_new(tag: string) (r: i64)
+extern fn web_add(parent: i64, e: i64)
+
+// Take e, and everything in it, out of the page.  Their numbers are free
+// for new elements then.  web_clear takes out what is in e.
+extern fn web_remove(e: i64)
+extern fn web_clear(e: i64)
+
+// The text in e; it is never read as HTML.
+extern fn web_set_text(e: i64, text: string)
+extern fn web_text(e: i64) (r: string)
+
+// What the user wrote into or chose in a form element.  For a checkbox it
+// is "1" or "".
+extern fn web_set_value(e: i64, value: string)
+extern fn web_value(e: i64) (r: string)
+
+// Attributes, styles and classes: web_set(e, "title", "..."),
+// web_style(e, "color", "red"), web_class(e, "done", true).
+extern fn web_set(e: i64, name: string, value: string)
+extern fn web_get(e: i64, name: string) (r: string)
+extern fn web_unset(e: i64, name: string)
+extern fn web_style(e: i64, name: string, value: string)
+extern fn web_class(e: i64, name: string, on: bool)
+extern fn web_focus(e: i64)
+
+// --- events ---
+
+// Call f(e) whenever the event name ("click", "input", "keydown",
+// "pointermove", ...) comes to e.
+extern fn web_on(e: i64, name: string, f: i64)
+
+// The event that is being handled: the key ("a", "Enter", "ArrowLeft"),
+// the place of the pointer in e (in the pixels of the canvas when e is
+// one), and the buttons that are down (1 left, 2 right, 4 middle, added
+// up).  web_prevent keeps the browser from doing what it does by itself.
+extern fn web_key() (r: string)
+extern fn web_x() (r: f64)
+extern fn web_y() (r: f64)
+extern fn web_buttons() (r: i64)
+extern fn web_prevent()
+
+// --- time ---
+
+// Call f(t) once after ms milliseconds, every ms milliseconds, or before
+// the browser draws the next picture; t is the time in milliseconds since
+// the page was opened.  web_stop ends what one of them gave its number
+// for.
+extern fn web_after(ms: i64, f: i64) (r: i64)
+extern fn web_every(ms: i64, f: i64) (r: i64)
+extern fn web_frame(f: i64) (r: i64)
+extern fn web_stop(timer: i64)
+
+// --- drawing on a canvas element ---
+
+// The size of the picture in pixels; setting it clears the picture.
+extern fn web_canvas(e: i64, width: i64, height: i64)
+
+// The colors are CSS colors ("#204060", "rgb(0 0 0 / 50%)").
+extern fn web_fill_rect(e: i64, x: f64, y: f64, w: f64, h: f64, color: string)
+extern fn web_fill_circle(e: i64, x: f64, y: f64, radius: f64, color: string)
+extern fn web_line(e: i64, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, color: string)
+extern fn web_draw_text(e: i64, text: string, x: f64, y: f64, font: string, color: string)
+
+// The whole picture at once: 4 bytes for a pixel, red, green, blue and
+// opacity, row by row.
+extern fn web_pixels(e: i64, rgba: [u8])
+
+// --- data ---
+
+// Text that the browser keeps for this page under a name.  web_load
+// gives "" when there is none, web_save false when the browser keeps
+// nothing.
+extern fn web_load(name: string) (r: string)
+extern fn web_save(name: string, text: string) (r: bool)
+
+// Read the address url and call f(status) when the answer is there: the
+// status of HTTP (200, 404, ...), or 0 without an answer.  web_answer is
+// its text, in that call only.
+extern fn web_fetch(url: string, f: i64)
+extern fn web_answer() (r: string)
+
+// --- the way back ---
+
+// page.js calls every handler through this function.
+export fn web_call(f: i64, x: i64)
+{
+    let r: i64 = __call_fn(f, x)
+}

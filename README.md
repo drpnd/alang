@@ -27,6 +27,7 @@ It features:
 - **Self-hosting compiler** — written in alang, bootstrapped from C
 - **DFVM** — portable bytecode VM with interpreters in C, Swift, WASM, Rust
 - **No libc dependency** — direct syscalls (macOS, Linux, FreeBSD)
+- **Web apps** — WebAssembly modules that call JavaScript and are called by it, with a library for the page
 
 ## Quick Start
 
@@ -95,6 +96,43 @@ dfvm-as program.dfasm program.o --object
 dfvm-as program.dfasm --run
 ```
 
+### Make a Web App
+
+With `--target=web` the assembler writes a WebAssembly module. The
+library `lib/web.al` gives the program the page:
+
+```alang
+import "lib/web.al"
+
+fn main() (r: i64) {
+    let button: i64 = web_new("button")
+    web_set_text(button, "Hello")
+    web_add(web_find("body"), button)
+    web_on(button, "click", |e| web_set_text(e, "Hello, World!"))
+    mut r = 0
+}
+```
+
+```bash
+parser hello.al hello.dfasm
+dfvm-as hello.dfasm hello.wasm --exec --target=web
+```
+
+A page starts it with `web/page.js` and `web/alang.js` next to it:
+
+```html
+<body><script type="module">
+  import { start } from "./page.js";
+  start("hello.wasm");
+</script></body>
+```
+
+`bash examples/web/build.sh OUT` builds an app of some size, Conway's Game
+of Life; `python3 -m http.server -d OUT` serves it. `extern fn` and
+`export fn` connect a program with JavaScript of your own (see
+[SYNTAX.md](SYNTAX.md), "Functions of the host", and
+[dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md), "The web").
+
 `parser` and `dfvm-as` are the two programs that
 `selfhost/tests/run_fixed_point.sh WORKDIR` leaves in `WORKDIR/g1`.
 
@@ -135,6 +173,8 @@ alang/
 │   ├── dfvm_wasm.c     # WebAssembly interpreter
 │   ├── swift/          # Swift interpreter (iOS)
 │   └── rust/           # Rust interpreter
+├── lib/                # Libraries: buffers, JSON, sockets, HTTP, the page of a web app
+├── web/                # JavaScript that runs alang programs in a page
 ├── examples/           # 100+ example programs
 ├── DFIR.md             # DFIR specification
 ├── SYNTAX.md           # EBNF grammar
@@ -159,6 +199,7 @@ alang/
                                  ▼
                  DFVM assembler (selfhost/dfvm_as.al)
                     ├─► executable, no linker (--exec): Mach-O arm64, ELF aarch64/x86-64
+                    ├─► WebAssembly module (--exec --target=web) ──► browser
                     ├─► Mach-O/ELF object file (--object) ──► system linker
                     ├─► machine code in memory, run at once (--run)
                     └─► DFVM bytecode (--bytecode) ──► C / Swift / WASM / Rust interpreter
@@ -221,8 +262,8 @@ generation can.
 | Linux    | x86-64      | ✅ Full (QEMU verified + self-hosting) |
 | FreeBSD  | aarch64     | ✅ Self-hosting (FreeBSD 15.1 under QEMU) |
 | FreeBSD  | x86-64      | ✅ Self-hosting (FreeBSD 15.1 under QEMU) |
-| iOS      | aarch64     | ✅ Via DFVM (Swift interpreter) |
-| Browser  | WASM        | ✅ Via DFVM (WASM interpreter) |
+| Browser  | WebAssembly | ✅ Compiled (`--target=web`), one thread, no sockets |
+| iOS      | aarch64     | Bytecode in the Swift interpreter only; compiled apps are planned |
 
 ## Test Results
 

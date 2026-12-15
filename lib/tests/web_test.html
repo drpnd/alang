@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>lib/web.al test</title>
+</head>
+<body>
+<h1>lib/web.al test</h1>
+<main></main>
+<ul id="log"></ul>
+<p id="end">running</p>
+<script type="module">
+  import { start } from "./page.js";
+  const host = {
+    test_event(e, name, key, x, y, buttons) {
+      const element = this.page.element(e);
+      const box = element.getBoundingClientRect();
+      const event = Object.assign(new Event(name), { key, buttons, clientX: box.left + x, clientY: box.top + y });
+      element.dispatchEvent(event);
+    },
+  };
+  start("web_test.wasm", { host }).catch((e) => {
+    document.querySelector("#end").textContent = "FAIL: " + (e.stack || e);
+  });
+</script>
+</body>
+</html>
