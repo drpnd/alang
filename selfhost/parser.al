@@ -5947,6 +5947,7 @@ fn dfvm_builtin_name_os(bid: i64) (r: i64)
     if bid == 74 { mut r = "os_map_file" }
     if bid == 75 { mut r = "clock_ns" }
     if bid == 76 { mut r = "socket_pair" }
+    if bid == 77 { mut r = "socket_peername" }
 }
 
 // The number of the builtin that the alang name sname calls when it is
@@ -5984,6 +5985,7 @@ fn dfvm_builtin_bid_os(sname: i64) (r: i64)
     if my_str_eq(sname, "__os_map_file") == 1 { mut r = 74 }
     if my_str_eq(sname, "__clock_ns") == 1 { mut r = 75 }
     if my_str_eq(sname, "__socket_pair") == 1 { mut r = 76 }
+    if my_str_eq(sname, "__socket_peername") == 1 { mut r = 77 }
 }
 
 // The number of arguments of a builtin from 50 on.

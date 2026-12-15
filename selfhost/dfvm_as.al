@@ -954,6 +954,7 @@ fn builtin_id_os() (r: i64)
     if word_is("os_map_file") == 1 { mut r = 74 }
     if word_is("clock_ns") == 1 { mut r = 75 }
     if word_is("socket_pair") == 1 { mut r = 76 }
+    if word_is("socket_peername") == 1 { mut r = 77 }
     if r < 0 { mut r = builtin_id_par() }
 }
 
@@ -1602,6 +1603,7 @@ fn os_pick(macos: i64, linux_a64: i64, linux_x64: i64, freebsd: i64) (r: i64)
 //   32 clock_gettime (clock_ns on x86-64; aarch64 reads the counter of
 //      the processor and makes no system call; macOS has no such call)
 //   33 socketpair
+//   34 getpeername
 // Linux on aarch64 has no open, unlink and poll: the numbers there are
 // those of openat, unlinkat and ppoll, which take other arguments (see
 // os_call).  The Mach calls of macOS have negative numbers.  Exit (5)
@@ -1642,6 +1644,7 @@ fn os_nr(call: i64) (r: i64)
     if call == 31 { mut r = os_pick(121, 66, 20, 121) }
     if call == 32 { mut r = os_pick(0, 113, 228, 232) }
     if call == 33 { mut r = os_pick(135, 199, 53, 135) }
+    if call == 34 { mut r = os_pick(31, 205, 52, 31) }
 }
 
 // A value that the systems do not agree on:
@@ -1745,7 +1748,7 @@ fn oc_at() (r: i64)
 }
 
 // The system calls that DFVM assembly has by name: the builtins 50 to 67,
-// 74 and 76.
+// 74, 76 and 77.
 // Sets how builtin bid is made on the target (g_oc_*) and returns 1, or
 // returns 0 when bid is not one of them.  What each one does is in
 // dfvm/ASSEMBLY.md.
@@ -1838,6 +1841,9 @@ fn os_call(bid: i64) (r: i64)
     // socket_pair(family, kind, protocol, address of two 4-byte
     // descriptors): socketpair
     if bid == 76 { mut r = oc_plain(33, 4)  mut r = 1 }
+    // socket_peername(fd, address, address of its 4-byte size):
+    // getpeername
+    if bid == 77 { mut r = oc_plain(34, 3)  mut r = 1 }
     if bid >= 87 {
         if bid <= 89 {
             mut r = os_call_thread(bid)
