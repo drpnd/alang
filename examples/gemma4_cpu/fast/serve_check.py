@@ -220,8 +220,11 @@ try:
     # IPv6, and the client's address in the log
     c6 = openai.OpenAI(base_url='http://[::1]:%d/v1' % port, api_key=KEY, max_retries=0)
     r6 = c6.chat.completions.create(model=name, messages=[{'role': 'user', 'content': q}], temperature=0, max_tokens=8)
-    check('ipv6', c6.models.list().data[0].id == name and greedy.startswith(r6.choices[0].message.content)
-          and r6.usage.completion_tokens == 8, r6)
+    a6 = r6.choices[0]
+    # the start of the greedy answer: 8 tokens of it, or all of it when it is shorter
+    check('ipv6', c6.models.list().data[0].id == name and greedy.startswith(a6.message.content)
+          and ((a6.finish_reason == 'length' and r6.usage.completion_tokens == 8)
+               or (a6.finish_reason == 'stop' and a6.message.content == greedy)), r6)
     time.sleep(0.2)
     check('client addresses in the log', any(l.startswith('[serve] ::1 chat 200: ') for l in log)
           and any(l.startswith('[serve] 127.0.0.1 chat 200: ') for l in log), log[-5:])
