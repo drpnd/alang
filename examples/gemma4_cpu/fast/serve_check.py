@@ -3,14 +3,18 @@
 
     python3 examples/gemma4_cpu/fast/serve_check.py GEMMA4_FAST MODEL [PORT]
 
-Starts GEMMA4_FAST MODEL --serve on PORT (default 18490) with an API key,
-then checks: the models and the health; that the greedy answer
-(temperature 0) is the answer of --chat; that a stream gives the same
-text as a whole answer, with the usage at its end when asked; seed,
-stop strings and max_tokens; that the next message of a conversation
-finds its start in the cache; requests at once (they wait for the
-model); a client that goes away in the middle of a stream; the errors.
-Needs the openai package (pip install openai).
+Starts GEMMA4_FAST MODEL --serve on 127.0.0.1 and ::1, PORT (default
+18490), with an API key, then checks: the models and the health; that the
+greedy answer (temperature 0) is the answer of --chat; that a stream
+gives the same text as a whole answer, with the usage at its end when
+asked; seed, stop strings and max_tokens; that the next message of a
+conversation finds its start in the cache; requests at once (they wait
+for the model); a client that goes away in the middle of a stream; a
+client over IPv6 and the client's address in the log; the errors.  Then
+the options of addresses and access lists: wrong values end the program
+at once, and servers with --allow and --deny (on PORT + 1) answer the
+clients they keep out with 403.  Needs the openai package (pip install
+openai).
 """
 import json, socket, subprocess, sys, threading, time
 
@@ -28,9 +32,11 @@ def check(name, cond, info=''):
         fails.append(name)
 
 
-def raw(method, path, body=None, headers=None, key=KEY):
-    """One request over a new connection: (status, headers, body)."""
-    s = socket.create_connection(('127.0.0.1', port), timeout=600)
+def raw(method, path, body=None, headers=None, key=KEY, host='127.0.0.1', at=None, source=None):
+    """One request over a new connection to host and port at (default:
+    port), from the address source: (status, headers, body)."""
+    s = socket.create_connection((host, at or port), timeout=600,
+                                 source_address=(source, 0) if source else None)
     h = {'Host': 'x', 'Connection': 'close'}
     if key:
         h['Authorization'] = 'Bearer ' + key
@@ -65,17 +71,22 @@ def chat_answer(msg, reply):
     return out[2:].rsplit('\n> ', 1)[0]
 
 
-srv = subprocess.Popen([prog, model, '--serve', '--port', str(port), '--api-key', KEY],
-                       stderr=subprocess.PIPE)
-log = []
-threading.Thread(target=lambda: [log.append(l.decode()) for l in srv.stderr], daemon=True).start()
-for _ in range(600):
-    if any(l.startswith('serving ') for l in log):
-        break
-    if srv.poll() is not None:
-        print(''.join(log))
-        sys.exit('the server did not start')
-    time.sleep(0.1)
+def start(args):
+    """The server with args, and the lines of its log as they come."""
+    srv = subprocess.Popen([prog, model, '--serve'] + args, stderr=subprocess.PIPE)
+    log = []
+    threading.Thread(target=lambda: [log.append(l.decode()) for l in srv.stderr], daemon=True).start()
+    for _ in range(600):
+        if any(l.startswith('serving ') for l in log):
+            break
+        if srv.poll() is not None:
+            print(''.join(log))
+            sys.exit('the server did not start')
+        time.sleep(0.1)
+    return srv, log
+
+
+srv, log = start(['--host', '127.0.0.1', '--host', '::1', '--port', str(port), '--api-key', KEY])
 
 client = openai.OpenAI(base_url='http://127.0.0.1:%d/v1' % port, api_key=KEY, max_retries=0)
 try:
@@ -205,9 +216,78 @@ try:
         if what == 'too long':
             ok = ok and json.loads(b)['error']['code'] == 'context_length_exceeded'
         check('error: ' + what, ok and h.get('access-control-allow-origin') == '*', (st, b[:200]))
+
+    # IPv6, and the client's address in the log
+    c6 = openai.OpenAI(base_url='http://[::1]:%d/v1' % port, api_key=KEY, max_retries=0)
+    r6 = c6.chat.completions.create(model=name, messages=[{'role': 'user', 'content': q}], temperature=0, max_tokens=8)
+    check('ipv6', c6.models.list().data[0].id == name and greedy.startswith(r6.choices[0].message.content)
+          and r6.usage.completion_tokens == 8, r6)
+    time.sleep(0.2)
+    check('client addresses in the log', any(l.startswith('[serve] ::1 chat 200: ') for l in log)
+          and any(l.startswith('[serve] 127.0.0.1 chat 200: ') for l in log), log[-5:])
+    check('listening on both', any('http://127.0.0.1:%d/v1, http://[::1]:%d/v1 (' % (port, port) in l for l in log), log[:3])
 finally:
     srv.terminate()
     srv.wait(timeout=10)
 print(''.join(l for l in log if l.startswith('[serve]'))[-2000:])
+
+# wrong values of the options: the program ends at once, with a message
+for args, says in [(['--host', '1.2.3'], 'not an IP address'),
+                   (['--host', '127.0.0.1,'], 'not an IP address'),
+                   (['--host', '[::1'], 'not an IP address'),
+                   (['--host', '127.0.0.1:0'], 'not an IP address'),
+                   (['--host', '::1%lo0'], 'not an IP address'),
+                   (['--port', '65536'], 'not a port'),
+                   (['--allow', '10.0.0.0/33'], 'not a network'),
+                   (['--deny', '::1,,x'], 'not a network'),
+                   (['--allow'], 'needs a value')]:
+    p = subprocess.run([prog, model, '--serve'] + args, capture_output=True, timeout=60)
+    err = p.stderr.decode()
+    check('option ' + ' '.join(args), p.returncode == 1 and says in err and 'layers' not in err, err)
+
+
+def acl_case(args, want4, want6, more=None):
+    """A server with access rules args on PORT + 1: the status for a client
+    of 127.0.0.1 and of ::1 (and for more: [(source, status)])."""
+    at = port + 1
+    s, l = start(['--host', '127.0.0.1,::1', '--port', str(at)] + args)
+    try:
+        st4, h4, b4 = raw('GET', '/health', host='127.0.0.1', at=at)
+        st6, h6, b6 = raw('GET', '/health', host='::1', at=at)
+        ok = st4 == want4 and st6 == want6
+        for b, st in ((b4, st4), (b6, st6)):
+            if st == 403:
+                ok = ok and json.loads(b)['error']['code'] == 'access_denied'
+        got_more = []
+        for src, want in more or []:
+            st, h, b = raw('GET', '/health', host='127.0.0.1', at=at, source=src)
+            got_more.append(st)
+            ok = ok and st == want
+        if want4 == 403:
+            # the client of OpenAI raises PermissionDeniedError
+            c = openai.OpenAI(base_url='http://127.0.0.1:%d/v1' % at, api_key='x', max_retries=0)
+            try:
+                c.models.list()
+                ok = False
+            except openai.PermissionDeniedError as e:
+                ok = ok and e.status_code == 403
+        time.sleep(0.2)
+        denied = sum(1 for x in l if x.startswith('[serve] ') and x.endswith(' denied\n'))
+        want_denied = [want4, want6].count(403) + [w for _, w in more or []].count(403)
+        if want4 == 403:
+            want_denied += 1
+        check('access ' + ' '.join(args), ok and denied == want_denied and any(x.startswith('clients: ') for x in l),
+              (st4, st6, got_more, l[-6:]))
+    finally:
+        s.terminate()
+        s.wait(timeout=10)
+
+
+acl_case(['--allow', '::1', '--deny', 'all'], 403, 200)
+acl_case(['--deny', '127.0.0.0/8'], 403, 200)
+acl_case(['--allow', '::1/128,127.0.0.1', '--deny', '::/0'], 200, 200,
+         [('127.0.0.2', 403)] if sys.platform.startswith('linux') else [])
+acl_case(['--deny', '127.0.0.1', '--allow', '127.0.0.0/8'], 403, 403,
+         [('127.0.0.2', 200), ('127.1.2.3', 200)] if sys.platform.startswith('linux') else [])
 print('serve: %d failures' % len(fails))
 sys.exit(1 if fails else 0)

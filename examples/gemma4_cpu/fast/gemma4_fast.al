@@ -74,9 +74,13 @@
 //                 ends an answer after N tokens, default 2048)
 //   --serve       an HTTP server with OpenAI's chat completions
 //                 (POST /v1/chat/completions, GET /v1/models, see
-//                 serve.al): --host H (default 127.0.0.1) and --port P
-//                 (8080) where it listens, --api-key KEY the bearer token
-//                 that requests must have, --model-name NAME the model's
+//                 serve.al): --host H (default 127.0.0.1; IPv4 or IPv6,
+//                 [::1]:8081 with a port of its own; repeat it or write a
+//                 list, 127.0.0.1,::1) and --port P (8080) where it
+//                 listens, --allow NETS and --deny NETS the clients that
+//                 may come in (10.0.0.0/8, ::1, all; the first that holds
+//                 the client's address decides), --api-key KEY the bearer
+//                 token that requests must have, --model-name NAME the model's
 //                 id (default: from the path, google/gemma-4-E4B-it in
 //                 the cache of Hugging Face); --system TEXT when a request
 //                 has no system message, --reply N max_tokens when it gives
@@ -3429,7 +3433,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
         mut ntok = 1
     }
     if model == 0 {
-        mut r = fail("usage: gemma4_fast MODEL.safetensors [--chat | --serve [--host H] [--port P] [--api-key KEY] [--model-name NAME]] [--system TEXT] [--reply N] [--tokenizer FILE] [--tokens N] [--prompt T,T,...] [--workers W] [--bf16] [--block-kib K] [--max-pos P] [--shared S] [--trace]")
+        mut r = fail("usage: gemma4_fast MODEL.safetensors [--chat | --serve [--host H]... [--port P] [--allow NETS]... [--deny NETS]... [--api-key KEY] [--model-name NAME]] [--system TEXT] [--reply N] [--tokenizer FILE] [--tokens N] [--prompt T,T,...] [--workers W] [--bf16] [--block-kib K] [--max-pos P] [--shared S] [--trace]")
     }
     if np == 0 {
         mut r = fail("the prompt has no tokens")

@@ -1,7 +1,8 @@
 // === Serving: an HTTP server with OpenAI's chat completions ===
 //
-// gemma4_fast MODEL --serve [--host H] [--port P] [--api-key KEY]
-//             [--model-name NAME] [--max-pos P] [--reply N] [--system T]
+// gemma4_fast MODEL --serve [--host H]... [--port P] [--api-key KEY]
+//             [--allow NETS]... [--deny NETS]... [--model-name NAME]
+//             [--max-pos P] [--reply N] [--system T]
 //
 // serves the model over HTTP/1.1 with the API of OpenAI's chat
 // completions, so that its clients and the tools built on them work:
@@ -39,6 +40,23 @@
 // answer repeatable.  stop: up to 4 strings; text that may be the start
 // of one is held back until it is clear.
 //
+// Where it listens: every --host (each may be a list separated by
+// commas): an IPv4 or IPv6 address, with a port of its own when one is
+// written after it ("127.0.0.1:8081", "[::1]:8081"), else --port (8080).
+// "0.0.0.0" is every IPv4 address of the machine and "::" every IPv6
+// one (an IPv6 socket takes no IPv4 connections; give both for both).
+// Without --host: 127.0.0.1.
+//
+// Who may come in: --allow and --deny take networks ("10.0.0.0/8",
+// "fd00::/8", "192.0.2.7", "::1", "all"), separated by commas, and keep
+// the order of the command line.  The first rule whose network holds the
+// client's address decides; an address that no rule holds is allowed
+// when there is no --allow, and denied when there is one.  So "--allow
+// 10.0.0.0/8" lets in only 10.x.x.x, and "--deny 192.0.2.0/24" keeps out
+// only those.  A client that is denied gets 403 for every request, and
+// the connection is closed.  Each request is logged with the client's
+// address.
+//
 // Not supported, a 400 error: n other than 1, logprobs, tools and
 // functions, response_format other than text, messages with images or
 // audio, the tool role.  frequency_penalty and presence_penalty are read
@@ -50,8 +68,11 @@ import "lib/json.al"
 let g_srv_on: i64 = 0          // 1 with --serve
 let g_srv_name: i64 = 0        // the model's id in the API
 let g_srv_key: i64 = 0         // the API key, 0: none
-let g_srv_host: i64 = 0
+let g_srv_hosts: i64 = 0       // where to listen: 32 bytes each, the address
+                               // (16), the port or -1 for --port, the socket
+let g_srv_nhosts: i64 = 0
 let g_srv_port: i64 = 8080
+let g_srv_acl: i64 = 0         // --allow and --deny (net_acl_*)
 let g_srv_system: i64 = 0      // --system: when a request has no system message
 let g_srv_reply: i64 = 2048    // max_tokens when a request gives none
 let g_srv_temp: i64 = 1000000  // the defaults, times 10^6
@@ -82,6 +103,108 @@ fn srv_at(s: [u8], i: i64) (r: i64) {
     }
 }
 
+// "gemma4_fast: " and the texts a, b, c and d (0: none) on the standard
+// error, then the end of the program.
+fn srv_fail(a: i64, b: i64, c: i64, d: i64) (r: i64) {
+    mut r = put_str(2, "gemma4_fast: ")
+    mut r = put_str(2, a)
+    if b != 0 {
+        mut r = put_str(2, b)
+    }
+    if c != 0 {
+        mut r = put_str(2, c)
+    }
+    if d != 0 {
+        mut r = put_str(2, d)
+    }
+    mut r = put_char(2, 10)
+    __os_exit(1)
+}
+
+// A port in the text s: 1 to 65535, or -1.
+fn srv_port_num(s: [u8]) (r: i64) {
+    let i: i64 = 0
+    mut r = 0
+    if s.len == 0 || s.len > 5 {
+        mut r = 0 - 1
+    }
+    while i < s.len && r >= 0 {
+        if s[i] >= '0' && s[i] <= '9' {
+            mut r = r * 10 + s[i] - '0'
+        } else {
+            mut r = 0 - 1
+        }
+        mut i = i + 1
+    }
+    if r < 1 || r > 65535 {
+        mut r = 0 - 1
+    }
+}
+
+// One address of --host: "127.0.0.1", "::1", "127.0.0.1:8081",
+// "[::1]", "[::1]:8081".  1 when it is one (it is added), else 0.
+fn srv_host_add(t: [u8]) (r: i64) {
+    let a: [u8] = t
+    let port: i64 = 0 - 1
+    let colons: i64 = 0
+    let last: i64 = 0 - 1
+    let i: i64 = 0
+    mut r = 1
+    while i < t.len {
+        if t[i] == ':' {
+            mut colons = colons + 1
+            mut last = i
+        }
+        mut i = i + 1
+    }
+    if srv_at(t, 0) == '[' {
+        // [IPv6], and :port after it
+        let e: i64 = 1
+        while e < t.len && srv_at(t, e) != ']' {
+            mut e = e + 1
+        }
+        if e >= t.len {
+            mut r = 0
+        } else {
+            mut a = t[1..e]
+            if e + 1 < t.len {
+                if t[e + 1] != ':' {
+                    mut r = 0
+                } else {
+                    mut port = srv_port_num(t[e + 2..])
+                    if port < 0 {
+                        mut r = 0
+                    }
+                }
+            }
+        }
+    } else {
+        if colons == 1 {
+            // IPv4:port
+            mut a = t[..last]
+            mut port = srv_port_num(t[last + 1..])
+            if port < 0 {
+                mut r = 0
+            }
+        }
+    }
+    if g_srv_hosts == 0 {
+        mut g_srv_hosts = __malloc(32 * 64)
+    }
+    if g_srv_nhosts >= 64 {
+        mut r = 0
+    }
+    if r == 1 {
+        let h: i64 = g_srv_hosts + g_srv_nhosts * 32
+        if net_ip_parse(a, h) < 0 {
+            mut r = 0
+        } else {
+            __mem_store(h + 16, port)
+            mut g_srv_nhosts = g_srv_nhosts + 1
+        }
+    }
+}
+
 // One option of --serve: 0 when a is none, else how many arguments it
 // takes (1 alone, 2 with the value v).
 fn srv_option(a: i64, v: i64) (r: i64) {
@@ -90,25 +213,50 @@ fn srv_option(a: i64, v: i64) (r: i64) {
         mut g_srv_on = 1
         mut r = 1
     }
+    if arg_is(a, "--host") + arg_is(a, "--port") + arg_is(a, "--api-key") + arg_is(a, "--model-name") + arg_is(a, "--allow") + arg_is(a, "--deny") > 0 {
+        mut r = 2
+        if v == 0 {
+            mut r = srv_fail(a, ": needs a value", 0, 0)
+        }
+    }
     if arg_is(a, "--host") == 1 {
-        mut g_srv_host = v
+        // a list: one address after the other
+        let t: [u8] = cs(v)
+        let s: i64 = 0
+        let i: i64 = 0
+        while i <= t.len {
+            let c: i64 = srv_at(t, i)
+            if c == ',' || c < 0 {
+                if srv_host_add(t[s..i]) == 0 {
+                    mut r = srv_fail("--host: not an IP address (and a port): ", v, "\n  write 127.0.0.1, ::1, 0.0.0.0, ::, 127.0.0.1:8081 or [::1]:8081", 0)
+                }
+                mut s = i + 1
+            }
+            mut i = i + 1
+        }
         mut r = 2
     }
     if arg_is(a, "--port") == 1 {
-        mut g_srv_port = arg_num(v)
+        mut g_srv_port = srv_port_num(cs(v))
+        if g_srv_port < 0 {
+            mut r = srv_fail("--port: not a port (1 to 65535): ", v, 0, 0)
+        }
         mut r = 2
     }
     if arg_is(a, "--api-key") == 1 {
         mut g_srv_key = v
-        mut r = 2
     }
     if arg_is(a, "--model-name") == 1 {
         mut g_srv_name = v
-        mut r = 2
     }
-    if r == 2 && v == 0 {
-        mut r = put_str(2, a)
-        mut r = fail(": needs a value")
+    if arg_is(a, "--allow") + arg_is(a, "--deny") > 0 {
+        if g_srv_acl == 0 {
+            mut g_srv_acl = net_acl_new()
+        }
+        if net_acl_add(g_srv_acl, arg_is(a, "--allow"), cs(v)) < 1 {
+            mut r = srv_fail(a, ": not a network: ", v, "\n  write addresses (10.1.2.3, ::1), networks (10.0.0.0/8, fd00::/8) or all, separated by commas")
+        }
+        mut r = 2
     }
 }
 
@@ -776,9 +924,18 @@ fn srv_answer(c: i64, j: i64) (r: i64) {
     mut r = http_respond(c, 200, "application/json", buf_view(b), 0)
 }
 
-// A line on the standard error for a finished job.
-fn srv_log(j: i64, status: i64) (r: i64) {
-    mut r = put_str(2, "[serve] chat ")
+// "[serve] ADDRESS " at the start of a line of the log: the client's
+// address (peer, as srv_listener writes it).
+fn srv_log_peer(peer: i64) (r: i64) {
+    mut r = put_str(2, "[serve] ")
+    mut r = __os_write(2, peer + 32, __mem_load(peer + 24))
+    mut r = put_char(2, ' ')
+}
+
+// A line on the standard error for a finished job of the client at peer.
+fn srv_log(j: i64, status: i64, peer: i64) (r: i64) {
+    mut r = srv_log_peer(peer)
+    mut r = put_str(2, "chat ")
     mut r = put_num(2, status)
     mut r = put_str(2, ": ")
     mut r = put_num(2, __mem_load(j + 40))
@@ -1277,7 +1434,10 @@ fn srv_route(c: i64) (r: i64) {
 
 // === Coroutines ===
 
-coro srv_conn(c: i64) (r: stream<i32>) {
+// A connection of the client at peer: 96 bytes of its own (memory of
+// its own, released at the end), +0 the address (16 bytes), +16 1 when
+// the access list lets it in, +24 the length of its text, +32 the text.
+coro srv_conn(c: i64, peer: i64) (r: stream<i32>) {
     let fd: i64 = http_fd(c)
     let go: i64 = 1
     let k: i64 = 0
@@ -1306,10 +1466,19 @@ coro srv_conn(c: i64) (r: stream<i32>) {
         if k == 0 - 1 {
             mut go = 0
         } else {
-            if k < 0 {
-                mut e = srv_error(c, 0 - k, http_reason(0 - k), "invalid_request_error", 0, 0)
+            if __mem_load(peer + 16) == 0 {
+                // a client that the access list keeps out: 403, then the
+                // connection ends
+                mut e = http_last(c)
+                mut e = srv_error(c, 403, "Access denied for this client address.", "request_forbidden", 0, "access_denied")
+                mut e = srv_log_peer(peer)
+                mut e = put_str(2, "denied\n")
             } else {
-                mut j = srv_route(c)
+                if k < 0 {
+                    mut e = srv_error(c, 0 - k, http_reason(0 - k), "invalid_request_error", 0, 0)
+                } else {
+                    mut j = srv_route(c)
+                }
             }
         }
         if j != 0 {
@@ -1360,9 +1529,9 @@ coro srv_conn(c: i64) (r: stream<i32>) {
                 } else {
                     mut e = srv_answer(c, j)
                 }
-                mut e = srv_log(j, 200)
+                mut e = srv_log(j, 200, peer)
             } else {
-                mut e = srv_log(j, 499)
+                mut e = srv_log(j, 499, peer)
                 mut go = 0
             }
             mut e = srv_job_release(j)
@@ -1378,10 +1547,12 @@ coro srv_conn(c: i64) (r: stream<i32>) {
         }
     }
     mut e = http_close(c)
+    mut e = __release(peer, 96)
     mut g_srv_conns = g_srv_conns - 1
     yield 0
 }
 
+// The connections that come to the listening socket sfd.
 coro srv_listener(q: i64, sfd: i64) (r: stream<i32>) {
     let e: i64 = 0
     let fd: i64 = 0
@@ -1391,20 +1562,54 @@ coro srv_listener(q: i64, sfd: i64) (r: stream<i32>) {
         mut fd = net_accept(sfd)
         while fd >= 0 {
             mut c = 0
+            let peer: i64 = 0
             if g_srv_conns < g_srv_max_conns {
-                // requests of up to 16 MiB
-                mut c = http_open(fd, 16777216)
+                mut peer = __malloc(96)
+                if net_peer(fd, peer) < 0 {
+                    // gone already
+                    mut e = __release(peer, 96)
+                    mut peer = 0
+                } else {
+                    __mem_store(peer + 16, 1)
+                    if g_srv_acl != 0 {
+                        __mem_store(peer + 16, net_acl_allows(g_srv_acl, peer))
+                    }
+                    __mem_store(peer + 24, net_ip_text(peer, view([u8], peer + 32, 64)))
+                    // requests of up to 16 MiB
+                    mut c = http_open(fd, 16777216)
+                    if c == 0 {
+                        mut e = __release(peer, 96)
+                    }
+                }
             }
             if c == 0 {
                 mut e = net_close(fd)
             } else {
                 mut g_srv_conns = g_srv_conns + 1
-                __sched_spawn(q, __coro_create(srv_conn, c))
+                __sched_spawn(q, __coro_create(srv_conn, c, peer))
             }
             mut fd = net_accept(sfd)
         }
     }
     yield 0
+}
+
+// "http://ADDRESS:PORT/v1" of the listening address h (g_srv_hosts),
+// IPv6 addresses in brackets.
+fn srv_put_url(h: i64) (r: i64) {
+    let t: [u8] = make([u8], 64)
+    let n: i64 = net_ip_text(h, t)
+    mut r = put_str(2, "http://")
+    if net_ip_is4(h) == 0 {
+        mut r = put_char(2, '[')
+    }
+    mut r = __os_write(2, t.ptr, n)
+    if net_ip_is4(h) == 0 {
+        mut r = put_char(2, ']')
+    }
+    mut r = put_char(2, ':')
+    mut r = put_num(2, __mem_load(h + 16))
+    mut r = put_str(2, "/v1")
 }
 
 // Serve until the program is stopped.
@@ -1414,8 +1619,8 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
     if g_srv_name == 0 {
         mut g_srv_name = srv_default_name(model)
     }
-    if g_srv_host == 0 {
-        mut g_srv_host = "127.0.0.1"
+    if g_srv_nhosts == 0 {
+        mut r = srv_host_add(view([u8], "127.0.0.1", 9))
     }
     mut r = srv_read_config(model)
     mut g_tt = make([i64], 65536)
@@ -1426,28 +1631,41 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
     if g_id_turn < 0 {
         mut r = fail("the tokenizer has no turn tokens")
     }
-    let ip: i64 = net_ipv4(g_srv_host)
-    if ip < 0 {
-        mut r = put_str(2, g_srv_host)
-        mut r = fail(": not an IPv4 address")
-    }
-    let sfd: i64 = net_listen(ip, g_srv_port, 128)
-    if sfd < 0 {
-        mut r = put_str(2, "gemma4_fast: cannot ")
-        if g_net_step == 2 {
-            mut r = put_str(2, "bind to the port (is it in use?)")
-        } else {
-            mut r = put_str(2, "listen")
+    // the listening sockets, at +24 of each address
+    let i: i64 = 0
+    while i < g_srv_nhosts {
+        let h: i64 = g_srv_hosts + i * 32
+        if __mem_load(h + 16) < 0 {
+            __mem_store(h + 16, g_srv_port)
         }
-        mut r = fail("")
+        let sfd: i64 = net_listen_at(h, __mem_load(h + 16), 128)
+        if sfd < 0 {
+            mut r = put_str(2, "gemma4_fast: cannot listen on ")
+            mut r = srv_put_url(h)
+            if g_net_step == 1 {
+                mut r = put_str(2, " (no socket of this kind)")
+            }
+            if g_net_step == 2 {
+                mut r = put_str(2, " (is the port in use, or is the address not of this machine?)")
+            }
+            mut r = put_char(2, 10)
+            __os_exit(1)
+        }
+        __mem_store(h + 24, sfd)
+        mut i = i + 1
     }
     mut r = put_str(2, "serving ")
     mut r = put_str(2, g_srv_name)
-    mut r = put_str(2, " on http://")
-    mut r = put_str(2, g_srv_host)
-    mut r = put_str(2, ":")
-    mut r = put_num(2, g_srv_port)
-    mut r = put_str(2, "/v1 (temperature ")
+    mut r = put_str(2, " on ")
+    mut i = 0
+    while i < g_srv_nhosts {
+        if i > 0 {
+            mut r = put_str(2, ", ")
+        }
+        mut r = srv_put_url(g_srv_hosts + i * 32)
+        mut i = i + 1
+    }
+    mut r = put_str(2, " (temperature ")
     mut r = put_num(2, g_srv_temp / 1000000)
     mut r = put_str(2, ".")
     mut r = put_num(2, (g_srv_temp / 100000) % 10)
@@ -1458,9 +1676,34 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
     mut r = put_str(2, ", top_k ")
     mut r = put_num(2, g_srv_top_k)
     mut r = put_str(2, ")\n")
+    if g_srv_acl != 0 {
+        // the access list
+        let t: [u8] = make([u8], 80)
+        let k: i64 = 0
+        let n: i64 = net_acl_count(g_srv_acl)
+        let allows: i64 = 0
+        mut r = put_str(2, "clients: ")
+        while k < n {
+            if k > 0 {
+                mut r = put_str(2, ", ")
+            }
+            mut r = __os_write(2, t.ptr, net_acl_text(g_srv_acl, k, t))
+            mut allows = allows + net_acl_allow(g_srv_acl, k)
+            mut k = k + 1
+        }
+        if allows > 0 {
+            mut r = put_str(2, "; any other is denied\n")
+        } else {
+            mut r = put_str(2, "; any other is allowed\n")
+        }
+    }
     mut g_srv_jobs = __chan_create(256)
     mut g_srv_q = __sched_create()
-    __sched_spawn(g_srv_q, __coro_create(srv_listener, g_srv_q, sfd))
+    mut i = 0
+    while i < g_srv_nhosts {
+        __sched_spawn(g_srv_q, __coro_create(srv_listener, g_srv_q, __mem_load(g_srv_hosts + i * 32 + 24)))
+        mut i = i + 1
+    }
     __sched_spawn(g_srv_q, __coro_create(srv_model, 0))
     __sched_run(g_srv_q)
     mut r = 0
