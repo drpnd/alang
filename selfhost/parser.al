@@ -147,6 +147,14 @@ let g_is_coro: i64 = 0
 // 1 for every syntax node of a function declared with `kernel fn`: a byte
 // for each node (131072 of them).
 let g_kern_node: i64 = 0
+// The functions of the host that the program declares (extern fn), in a
+// list like g_func_list: each node is a function without a body.  See
+// dfvm_ext_node.  g_ext_used has a 1 for every node that the program
+// calls, and g_exp_node one for every function marked export.
+let g_ext_list: i64 = 0
+let g_ext_used: i64 = 0
+let g_exp_node: i64 = 0
+let g_exp_count: i64 = 0
 
 // Type table: maps type names to type IDs
 let g_type_name: i64 = 0
@@ -3406,28 +3414,63 @@ fn parse_package() (r: i64)
     mut r = 0
 }
 
+// `extern fn NAME(a: T, ...) (r: T)`: a function that the program calls
+// and that the host gives it: JavaScript on the web, another object file
+// on the other systems.  It has no body.  The declaration says how many
+// arguments a call has and their types, and it goes into the DFVM
+// assembly (".extern") when the program calls the function.
 fn parse_extern_decl() (r: i64)
 {
+    let name: i64 = 0
+    let params: i64 = 0
+    let rets: i64 = 0
+    let nd: i64 = 0
     mut r = advance()
     if is_kw(1) == 1 {
         mut r = advance()
-        if cur_type() == 1 { mut r = advance() }
-        if is_op(40) == 1 {
+        if cur_type() == 1 {
+            mut name = cur_val()
             mut r = advance()
-            while is_op(41) == 0 {
-                if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-            }
-            if is_op(41) == 1 { mut r = advance() }
+        }
+        mut g_bool_var_count = 0
+        if is_op(40) == 1 {
+            mut params = parse_params()
         }
         if is_op(40) == 1 {
-            mut r = advance()
-            while is_op(41) == 0 {
-                if cur_type() == 0 { mut r = 1 } else { mut r = advance() }
-            }
-            if is_op(41) == 1 { mut r = advance() }
+            mut rets = parse_params()
+        }
+        if name > 0 {
+            mut nd = emit_node(19, name, params, rets, 0)
+            mut g_ext_list = emit_stmtlist(nd, g_ext_list)
         }
     }
     mut r = 0
+}
+
+// `export fn NAME ...`: a function that the host may call by its name.
+// export is no keyword: only the name export in front of fn makes one.
+// Returns 1 when it read one.
+fn parse_export_fn() (r: i64)
+{
+    let nd: i64 = 0
+    mut r = 0
+    if cur_type() == 1 {
+        if my_str_eq(cur_val(), "export") == 1 {
+            if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 5 {
+                if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 1 {
+                    mut nd = advance()
+                    mut nd = parse_fn()
+                    if nd > 0 {
+                        if nd < 131072 {
+                            __byte_store(g_exp_node, nd, 1)
+                            mut g_exp_count = g_exp_count + 1
+                        }
+                    }
+                    mut r = 1
+                }
+            }
+        }
+    }
 }
 
 fn parse_struct_decl() (r: i64)
@@ -3713,6 +3756,7 @@ fn parse_program() (r: i64)
         if handled == 0 { if is_kw(25) == 1 { mut r = parse_route_extend() mut handled = 1 } }
         if handled == 0 { if is_kw(26) == 1 { mut r = parse_pipeline_decl() mut handled = 1 } }
         if handled == 0 { if parse_kernel_fn() == 1 { mut handled = 1 } }
+        if handled == 0 { if parse_export_fn() == 1 { mut handled = 1 } }
         if handled == 0 { mut r = advance() }
     }
 }
@@ -4748,6 +4792,8 @@ fn init_parser2() (r: i64)
     mut g_enum_tag = malloc(4096)
     mut g_enum_has_arg = malloc(4096)
     mut g_kern_node = malloc(131072)
+    mut g_ext_used = malloc(131072)
+    mut g_exp_node = malloc(131072)
     mut g_kfail = malloc(65536)
     mut g_kvl = malloc(8192)
     mut g_kvlo = malloc(2752)
@@ -5948,6 +5994,7 @@ fn dfvm_builtin_name_os(bid: i64) (r: i64)
     if bid == 75 { mut r = "clock_ns" }
     if bid == 76 { mut r = "socket_pair" }
     if bid == 77 { mut r = "socket_peername" }
+    if bid == 78 { mut r = "mem_grow" }
 }
 
 // The number of the builtin that the alang name sname calls when it is
@@ -5986,6 +6033,7 @@ fn dfvm_builtin_bid_os(sname: i64) (r: i64)
     if my_str_eq(sname, "__clock_ns") == 1 { mut r = 75 }
     if my_str_eq(sname, "__socket_pair") == 1 { mut r = 76 }
     if my_str_eq(sname, "__socket_peername") == 1 { mut r = 77 }
+    if my_str_eq(sname, "__mem_grow") == 1 { mut r = 78 }
 }
 
 // The number of arguments of a builtin from 50 on.
@@ -6010,6 +6058,7 @@ fn dfvm_builtin_arity_os(bid: i64) (r: i64)
     if bid == 74 { mut r = 2 }
     if bid == 75 { mut r = 0 }
     if bid == 76 { mut r = 4 }
+    if bid == 78 { mut r = 1 }
 }
 
 // The builtins from 80 on: atomic memory, threads and the parallel loop
@@ -6286,8 +6335,24 @@ fn dfvm_ins_call(fnidx: i64, nargs: i64) (r: i64)
 // and reports the name in every other case, so a program can be made of
 // several files that are compiled one by one.  Bytecode has no place for
 // such a call.
+//
+// A function declared with extern fn is called with as many arguments as
+// the declaration says, and its declaration goes into the assembly
+// (dfvm_host_decls).
 fn dfvm_ins_call_other_file(name: i64, nargs: i64) (r: i64)
 {
+    let nd: i64 = 0
+    let np: i64 = 0
+    mut nd = dfvm_ext_node(name)
+    if nd > 0 {
+        mut np = dfvm_fn_param_count(name)
+        if np >= 0 {
+            if np != nargs {
+                mut r = compile_error("wrong number of arguments", name)
+            }
+        }
+        if nd < 131072 { __byte_store(g_ext_used, nd, 1) }
+    }
     if g_dfvm_text == 1 {
         mut r = da_ins_start("call @")
         mut r = da_str(name)
@@ -8446,13 +8511,34 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
     mut r = 0
 }
 
+// The syntax node of the extern fn called name (the first one of that
+// name), 0 when the program declares none.
+fn dfvm_ext_node(name: i64) (r: i64)
+{
+    let list: i64 = 0
+    let nd: i64 = 0
+    mut r = 0
+    mut list = g_ext_list
+    while list > 0 {
+        mut nd = __mem_load(g_ast_a + list * 8)
+        if my_str_eq(__mem_load(g_ast_val + nd * 8), name) == 1 {
+            mut r = nd
+        }
+        mut list = __mem_load(g_ast_b + list * 8)
+    }
+}
+
 // The syntax node of the function called name, 0 when the program has no
-// function of that name at its top level or has two.
+// function of that name at its top level or has two.  For the name of an
+// extern fn that the program does not define itself it is the node of the
+// declaration.
 fn dfvm_fn_node(name: i64) (r: i64)
 {
     let h: i64 = 0
     let k: i64 = 0
+    let known: i64 = 0
     mut r = 0
+    mut known = 0
     if g_fnt_size > 0 {
         mut h = str_hash_raw(name) & (g_fnt_size - 1)
         mut k = __mem_load(g_fnt_key + h * 8)
@@ -8460,10 +8546,16 @@ fn dfvm_fn_node(name: i64) (r: i64)
             if my_str_eq(k, name) == 1 {
                 mut r = __mem_load(g_fnt_node + h * 8)
                 mut k = 0
+                mut known = 1
             } else {
                 mut h = (h + 1) & (g_fnt_size - 1)
                 mut k = __mem_load(g_fnt_key + h * 8)
             }
+        }
+    }
+    if known == 0 {
+        if g_ext_list > 0 {
+            mut r = dfvm_ext_node(name)
         }
     }
 }
@@ -9198,9 +9290,16 @@ fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
             mut g_dfvm_discard = 0
             mut g_dfvm_value_ret2 = 1
             if dfvm_value_call(v, ast_field(snd, g_ast_a)) == 0 {
-                mut r = error_at(ast_line(snd), "a slice can come from a call of a function of this program or of a closure only", v)
-                mut r = dfvm_ins_i64(0)
-                mut r = dfvm_ins_i64(0)
+                mut g_dfvm_value_ret2 = 0
+                if dfvm_ext_node(v) > 0 {
+                    // an extern fn that gives a slice
+                    mut r = dfvm_call(v, ast_field(snd, g_ast_a))
+                    mut r = dfvm_ins(86)
+                } else {
+                    mut r = error_at(ast_line(snd), "a slice can come from a call of a function of this program or of a closure only", v)
+                    mut r = dfvm_ins_i64(0)
+                    mut r = dfvm_ins_i64(0)
+                }
             }
         }
     } else {
@@ -12467,6 +12566,9 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
         mut r = dfvm_graph_main()
         mut r = dfvm_graph_nodes()
     }
+    if g_dfvm_text == 1 {
+        mut r = dfvm_host_decls()
+    }
     // Patch BR to jump to main
     let main_off: i64 = 0
     mut main_off = dfvm_fn_lookup(g_dfvm, "main")
@@ -12479,6 +12581,96 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
         mut r = dfvm_fix_calls()
     }
     mut r = 0
+}
+
+// The declarations of the functions that cross the border between the
+// program and its host, behind the functions of the program: one line
+// ".extern @NAME TYPE ... : TYPE" for every extern fn that the program
+// calls, and one line ".export @NAME TYPE ... : TYPE" for every export fn.
+// A function without a result has no ": TYPE".
+fn dfvm_host_decls() (r: i64)
+{
+    let list: i64 = 0
+    let nd: i64 = 0
+    let nm: i64 = 0
+    mut list = g_ext_list
+    while list > 0 {
+        mut nd = __mem_load(g_ast_a + list * 8)
+        if nd < 131072 {
+            if __byte_load(g_ext_used, nd) == 1 {
+                mut nm = __mem_load(g_ast_val + nd * 8)
+                // of two declarations of one name the first counts
+                if dfvm_ext_node(nm) == nd {
+                    mut r = dfvm_host_decl(".extern @", nd)
+                }
+            }
+        }
+        mut list = __mem_load(g_ast_b + list * 8)
+    }
+    if g_exp_count > 0 {
+        mut list = g_dfvm_funcs
+        while list > 0 {
+            mut nd = __mem_load(g_ast_a + list * 8)
+            if nd > 0 {
+                if nd < 131072 {
+                    if __byte_load(g_exp_node, nd) == 1 {
+                        mut r = dfvm_host_decl(".export @", nd)
+                    }
+                }
+            }
+            mut list = __mem_load(g_ast_b + list * 8)
+        }
+    }
+    mut r = 0
+}
+
+// One line of dfvm_host_decls for the function node nd.
+fn dfvm_host_decl(word: i64, nd: i64) (r: i64)
+{
+    let p: i64 = 0
+    mut r = da_str(word)
+    mut r = da_str(__mem_load(g_ast_val + nd * 8))
+    mut p = __mem_load(g_ast_a + nd * 8)
+    while p > 0 {
+        if extract_name(p) > 0 {
+            mut r = da_ch(32)
+            mut r = da_str(host_type(extract_type(p)))
+        }
+        mut p = extract_next(p)
+    }
+    mut p = __mem_load(g_ast_b + nd * 8)
+    if p > 0 {
+        if extract_name(p) > 0 {
+            mut r = da_str(" : ")
+            mut r = da_str(host_type(extract_type(p)))
+        }
+    }
+    mut r = da_ch(10)
+    mut r = 0
+}
+
+// The name that the host knows the type ty by: the whole numbers, bool,
+// the floats, string and the slices have their own; any other type (a
+// struct, an enum, a function value, a channel) is the 64-bit word that
+// alang keeps for it.
+fn host_type(ty: i64) (r: i64)
+{
+    mut r = "i64"
+    if ty > 0 {
+        if slice_code(ty) > 0 { mut r = ty }
+        if my_str_eq(ty, "i8") == 1 { mut r = ty }
+        if my_str_eq(ty, "u8") == 1 { mut r = ty }
+        if my_str_eq(ty, "i16") == 1 { mut r = ty }
+        if my_str_eq(ty, "u16") == 1 { mut r = ty }
+        if my_str_eq(ty, "i32") == 1 { mut r = ty }
+        if my_str_eq(ty, "u32") == 1 { mut r = ty }
+        if my_str_eq(ty, "u64") == 1 { mut r = ty }
+        if my_str_eq(ty, "f32") == 1 { mut r = ty }
+        if my_str_eq(ty, "f64") == 1 { mut r = ty }
+        if my_str_eq(ty, "bool") == 1 { mut r = ty }
+        if my_str_eq(ty, "string") == 1 { mut r = ty }
+        if my_str_eq(ty, "str") == 1 { mut r = "string" }
+    }
 }
 
 fn dfvm_update_offset(name: i64) (r: i64)

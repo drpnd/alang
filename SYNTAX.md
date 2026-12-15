@@ -347,7 +347,10 @@
             "graph" identifier [ funcargs ] [ "->" retval ] graphsuite
 
     fndef =
-            [ "kernel" ] "fn" identifier [ generic_params ] funcargs [ retval ] suite
+            [ "kernel" | "export" ] "fn" identifier [ generic_params ] funcargs [ retval ] suite
+
+    externdef =
+            "extern" "fn" identifier funcargs [ retval ]
 
     crdef =
             "coro" identifier [ generic_params ] funcargs [ retval ] suite
@@ -356,6 +359,7 @@
             nodedef
             | graphdef
             | fndef
+            | externdef
             | crdef
 
     top_level =
@@ -977,6 +981,48 @@ runs in (`import "lib/json.al"` from the root of the repository). A
 file is read once: a later `import` of the same path is skipped, so
 libraries may import what they need (`lib/http.al` imports
 `lib/buf.al`, and so may the program).
+
+## Functions of the host
+
+A program can call functions that it does not contain and that its host
+gives it: JavaScript for a program in a web page, another object file for
+one that a linker puts together. `extern fn` declares one, without a
+body. `export fn` is a function that the host may call by its name:
+
+    extern fn set_title(text: string)
+    extern fn measure(text: string, size: f64) (r: f64)
+
+    export fn on_resize(width: i64, height: i64)
+    {
+        set_title(__str_cat("Width ", __str_fmt_int(width)))
+    }
+
+A call of an `extern fn` is checked like any other: the number of the
+arguments, whole numbers that go into float parameters, slices. The
+parameters and the result may be whole numbers, floats, `bool`, `string`
+and slices. `export` and `extern` are names everywhere else.
+
+On the web (`dfvm-as --exec --target=web`, see "The web" in
+`dfvm/ASSEMBLY.md`) JavaScript gets and gives its own values: a string
+for a `string`, a typed array for a slice, `true` for a `bool`. An array
+that JavaScript passes to an `export fn` is lent for the time of the
+call; a string belongs to the program from then on, which may give it
+back with `__release(s, __str_len(s) + 1)`. A function value or a closure
+goes to JavaScript as a number; the program keeps an `export fn` by which
+it comes back:
+
+    extern fn after(ms: i64, f: i64)
+    export fn call(f: i64, x: i64) { let r: i64 = __call_fn(f, x) }
+
+    after(500, |t| set_title("half a second later"))
+
+`lib/web.al` has the functions for the page: elements, events, timers,
+drawing, storage, `fetch`.
+
+For the other targets a program with an `extern fn` goes through an
+object file (`dfvm-as --object`) and the linker. The symbol of a function
+`NAME` is `dfvm.NAME`, and its arguments are on the stack (see "The
+machine code" in `dfvm/ASSEMBLY.md`).
 
 ## Strings and characters
 

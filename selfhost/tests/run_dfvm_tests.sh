@@ -18,6 +18,10 @@
 # the assembler itself (--run, the just-in-time path) and must print the
 # same once more.
 #
+# With deno installed, every program that runs as native code also becomes
+# a WebAssembly module (--exec --target=web), which must print the same
+# (web_check).  run_web_tests.sh has the tests of what only the web has.
+#
 # Usage:
 #   ./selfhost/tests/run_dfvm_tests.sh
 #
@@ -27,6 +31,7 @@
 #                             (and with it the runs from memory)
 #   DFVM_RUN=0                leave out the runs from memory (--run)
 #   DFVM_EXEC=0               leave out the executable files (--exec)
+#   DFVM_WEB=0                leave out the WebAssembly modules
 #   DFVM_CROSS_AARCH64=1      on Linux x86-64 with aarch64-linux-gnu-ld and
 #                             qemu-aarch64: also link and run the programs
 #                             as aarch64 Linux objects and executable files
@@ -66,12 +71,54 @@ NATIVE_RUN=0
 NATIVE_SKIP=0
 MEMORY_RUN=0
 EXEC_RUN=0
+WEB_RUN=0
+WEB_SKIP=0
+command -v deno > /dev/null || DFVM_WEB=0
 
 # clean_text
 # Filters stdin the way the checks compare output: no NUL bytes, blanks or
 # newlines, at most 1000 bytes.
 clean_text() {
     tr -d '\000 \n' | head -c 1000
+}
+
+# web_check NAME DFASM WANT [ARG...]
+# Makes a WebAssembly module from the file DFASM, runs it with the ARGs
+# and compares its output and "[exit status]" with WANT.  Returns 0 when
+# they are right, and when the program is not one for the web: the
+# assembler says so, or it starts threads or uses sockets, poll and the
+# like, which fail in a module (counted in WEB_SKIP).  Prints the failure and returns 1
+# otherwise.
+web_check() {
+    local name="$1" asm_file="$2" want="$3"
+    shift 3
+    [ "${DFVM_WEB:-1}" = "0" ] && return 0
+    local wasm="$TMPDIR/${name}.wasm"
+    local log="$TMPDIR/${name}_web.log"
+    if grep -q -E 'call_builtin (socket_|os_poll|os_set_nonblock|os_mprotect|target_|thread_spawn|cpu_count)' "$asm_file"; then
+        WEB_SKIP=$((WEB_SKIP + 1))
+        return 0
+    fi
+    if ! "$DFVM_AS" "$asm_file" "$wasm" --exec --target=web > "$log" 2>&1; then
+        if grep -q "not available on the web" "$log"; then
+            WEB_SKIP=$((WEB_SKIP + 1))
+            return 0
+        fi
+        echo "FAIL: $name - the DFVM assembler could not write a WebAssembly module"
+        cat "$log"
+        return 1
+    fi
+    local got
+    got=$(perl -e 'alarm 60; exec @ARGV' deno run -A "$ROOT/selfhost/tests/web_run.js" \
+        "$wasm" "$@" 2> "$log" < /dev/null; echo "[$?]")
+    got=$(printf '%s\n' "$got" | clean_text)
+    if [ "$got" != "$want" ]; then
+        echo "FAIL: $name - as a WebAssembly module: expected '$want' (output and [exit status]), got '$got'"
+        cat "$log"
+        return 1
+    fi
+    WEB_RUN=$((WEB_RUN + 1))
+    return 0
 }
 
 # native_check NAME EXPECTED_OUTPUT
@@ -130,6 +177,10 @@ native_check() {
         fi
         EXEC_RUN=$((EXEC_RUN + 1))
     fi
+    # the exit status is that of the native program
+    got=$("$exe" 2>/dev/null; echo "[$?]")
+    got=$(printf '%s\n' "$got" | clean_text)
+    web_check "$name" "$asm_file" "$got" || return 1
     if [ "${DFVM_CROSS_AARCH64:-0}" = "1" ]; then
         if ! "$DFVM_AS" "$asm_file" "$obj" --object --target=linux --aarch64 > "$log" 2>&1 \
             || ! aarch64-linux-gnu-ld -o "$exe" "$obj" > "$log" 2>&1; then
@@ -402,6 +453,10 @@ object_run_check() {
             return 1
         fi
         EXEC_RUN=$((EXEC_RUN + 1))
+    fi
+    if [ ${#objs[@]} -eq 1 ] && ! web_check "$name" "$first" "$want" "$@"; then
+        FAIL=$((FAIL + 1))
+        return 1
     fi
     echo "PASS: $name"
     PASS=$((PASS + 1))
@@ -4591,6 +4646,10 @@ if [ "${DFVM_NATIVE:-1}" != "0" ]; then
     fi
     if [ "${DFVM_EXEC:-1}" != "0" ]; then
         echo "  As executable files too (--exec): $EXEC_RUN programs"
+    fi
+    if [ "${DFVM_WEB:-1}" != "0" ]; then
+        echo "  As WebAssembly modules too (--target=web): $WEB_RUN programs"
+        echo "  ($WEB_SKIP are not for the web)"
     fi
 fi
 echo "============================================"

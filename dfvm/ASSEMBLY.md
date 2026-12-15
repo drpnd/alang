@@ -7,6 +7,7 @@ it, and the DFVM assembler reads it:
 alang source ──► DFVM assembly ──► DFVM assembler ──► bytecode (.dfvm) ──► interpreter
    parser.al                        dfvm_as.al    ├──► object file (.o) ──► system linker ──► executable
                                                   ├──► executable file, no linker (--exec)
+                                                  ├──► WebAssembly module (--exec --target=web)
                                                   └──► machine code in memory, run at once (--run)
 ```
 
@@ -22,6 +23,8 @@ ld -o program program.o                            # link (Linux; for macOS see 
 
 dfvm-as program.dfasm program --exec               # assembler: a whole program, no linker
 ./program
+
+dfvm-as program.dfasm program.wasm --exec --target=web   # assembler: a module for a web page
 
 dfvm-as program.dfasm --run                        # assembler: translate into memory and run
 ```
@@ -118,6 +121,8 @@ a signed 64-bit integer.
 | `.coro @NAME` | Starts a coroutine: a function that `coro_create` makes into a coroutine (see "Coroutines in machine code"). Its bytecode is that of a `.func`. |
 | `.kernel @NAME` | Starts a kernel function: a leaf whose machine code keeps its values in registers and may use vectors (see "Kernel functions"). |
 | `.endfunc` | Ends the innermost open function or coroutine. |
+| `.extern @NAME TYPE ... : TYPE` | Declares a function that the host of the program has, JavaScript on the web, with the types of its parameters and of its result (see "The web"). |
+| `.export @NAME TYPE ... : TYPE` | Lets the host call the function `@NAME` of this file. |
 
 Globals may be declared anywhere outside or inside functions; the compiler
 writes them all at the top.
@@ -359,6 +364,7 @@ return). A builtin may also be given by its number.
 | | | | | 75 | `clock_ns` |
 | | | | | 76 | `socket_pair` |
 | | | | | 77 | `socket_peername` |
+| | | | | 78 | `mem_grow` |
 | 80 | `atomic_load` | 87 | `thread_wait` | 94 | `chan_close` |
 | 81 | `atomic_store` | 88 | `thread_wake` | 95 | `chan_can_recv` |
 | 82 | `atomic_add` | 89 | `thread_yield` | 96 | `chan_wait_recv` |
@@ -377,7 +383,8 @@ return). A builtin may also be given by its number.
 | 140 | `sched_set_workers` | 141 | `f32_round` | 142 | `bounds_fail` |
 | 143 | `io_wait` | | | | |
 
-The numbers 78 and 79 are kept for more system calls by name. The
+`mem_grow` is for the web only (see "The web"). The number 79 is kept for
+one more system call by name. The
 builtins from 80 to 99, 140 and 143 are threads, atomic memory, the
 parallel loop, the close of channels, the workers of a scheduler and
 waiting for descriptors (see "Threads and atomic memory"). The builtins from 100 to 139 are the
@@ -539,9 +546,9 @@ the few places where a program must know it:
 
 | Builtin | Result |
 |---|---|
-| `target_os` | 0 on macOS, 1 on Linux, 2 on FreeBSD |
+| `target_os` | 0 on macOS, 1 on Linux, 2 on FreeBSD, 3 on the web |
 | `clock_ns` | nanoseconds of a clock that never goes back (to measure time; its zero is not a date) |
-| `target_cpu` | 0 on aarch64, 1 on x86-64 |
+| `target_cpu` | 0 on aarch64, 1 on x86-64, 2 on the web |
 | `socket_inet` | the first two bytes of an IPv4 socket address as a number: 2 on Linux (the family), 528 on macOS and FreeBSD (the length 16 in the first byte, the family 2 in the second) |
 
 What the assembler writes for each system:
@@ -1328,6 +1335,128 @@ file. The code therefore starts at 312 and not at 232.
 The file depends on the input alone. The signing identifier of a Mach-O
 file is the fixed string `a.out` and its UUID is made from a hash of the
 file, so the same assembly gives the same bytes on every machine.
+
+## The web
+
+`--exec --target=web` writes a WebAssembly module, the form of a program
+that browsers run:
+
+```sh
+dfvm-as app.dfasm app.wasm --exec --target=web [--strip]
+```
+
+The assembly is the same as for the other targets. The processor is
+WebAssembly, so there is no processor option, and no `--object` and
+`--run`. `--strip` leaves out the names of the functions, which a browser
+shows in its messages and its profiler. `web/alang.js` runs a module in a
+page (or in deno, or in anything else with the `WebAssembly` object of
+JavaScript) and `lib/web.al` with `web/page.js` gives a program the page:
+elements, events, timers, a canvas, storage and `fetch`.
+`examples/web/` has an app.
+
+### Functions of the host
+
+```
+.extern @set_title string
+.extern @measure string f64 : f64
+.export @on_click i64
+```
+
+`.extern @NAME TYPE ... : TYPE` declares a function that the host, for
+the web JavaScript, gives the program: the types of its parameters and,
+behind the colon, of its result. `call @NAME N` calls it. `.export @NAME
+TYPE ... : TYPE` lets the host call the function `@NAME` of the file. The
+lines may stand anywhere outside functions; the compiler writes them
+behind the functions, for every `extern fn` that the program calls and
+every `export fn` (see "Functions of the host" in `SYNTAX.md`).
+
+| Type | In a slot of the program | In WebAssembly | In JavaScript (`web/alang.js`) |
+|---|---|---|---|
+| `i8` `u8` `i16` `u16` `i32` `u32` | the number | `i32` | a number |
+| `i64` `u64` | the number | `i64` | a number, or a BigInt above 2^53 |
+| `f32` `f64` | the bits of a double | `f32` `f64` | a number |
+| `bool` | 0 or 1 | `i32` | `true` or `false` |
+| `string` | the address | `i32` | a string (`null` for address 0) |
+| `[i8]` ... `[f64]` `[bf16]` | two slots, the address and the length | two `i32` (two results) | a typed array |
+
+The assembler writes the code that converts them: what comes from the
+host is cut to the type, so an `i8` is never 300. A slice counts as two
+arguments in `call`, and as a result it is what `ret2` gives. An
+`.extern` that is not there when a module calls the function is an error,
+as is an `.export` of a function that does not exist, has another number
+of parameters, or is a coroutine.
+
+For the other targets the two lines are checked and have no effect: an
+object file has the function as an undefined symbol, as without the line,
+and every function of the file can be called from another one.
+
+### What a module holds
+
+Only the functions that `main` and the exported functions use, with the
+functions of the runtime among them, are in the module, and only the
+strings of these. So an instruction or a builtin that the web does not
+have is an error only where the program can reach it.
+
+| | |
+|---|---|
+| Imports from `"alang"` | `os_read(file, address, bytes)`, `os_write`, `os_open(path, access)`, `os_create(path, mode)`, `os_close(file)`, `os_unlink(path)`, `os_seek(file, offset, from)`, `os_exit(status)` and `clock_ns()`, each when the program uses it. They work like the builtins of these names; the offsets and the clock are `i64`, everything else `i32`. Printing is `os_write`. |
+| Imports from `"host"` | the functions of the `.extern` lines that the program uses |
+| Exports | `memory`; `main(argc, argv) -> status`, all `i32`, when there is a function `main` (a file with `.export` lines needs none); the functions of the `.export` lines; and `alang.alloc(bytes)` and `alang.release(address, bytes)`, both `i64`, when a function between the program and the host has a string or a slice or `main` takes `argv` |
+| Section `alang` | the `.extern` and `.export` lines of the module as text, one a line, with `extern` and `export` in place of `.extern @` and `.export @`; `web/alang.js` reads the types there |
+| Section `name` | the names of the functions, without `--strip` |
+
+The memory starts with 4096 bytes that nothing uses, then come 1024 bytes
+of the runtime, the sizes of the frames of the coroutines, 1 MiB for
+`alloca` (each when the program needs it) and the strings. What `alloc`
+gives lies behind them, and the memory grows by pages of 64 KiB
+(builtin 78, `mem_grow`, in alang `__mem_grow(pages)`: the number of the
+first new page, or -1; it exists for the web only). An address is a whole
+number in a slot, as elsewhere, and WebAssembly uses its lower 32 bits.
+
+`alloc` and `release` are written in alang (`rt.web_alloc` and
+`rt.web_release` in `selfhost/dfvm_rt.al`): pieces of up to 32 KiB come
+in 40 sizes from chunks of 64 KiB, larger ones are whole pages, and what
+is released is used again. `release` needs the size that `alloc` was
+asked for.
+
+### What is different on the web
+
+- `target_os` gives 3 and `target_cpu` 2.
+- There is one thread. `thread_spawn` fails (a negative number),
+  `cpu_count` gives 1, `par_for` runs its parts one after the other and a
+  scheduler runs all its coroutines on that thread. The atomic builtins
+  work. `thread_wait` for a word that nobody can change any more stops
+  the program.
+- Sockets, `os_poll`, `os_set_nonblock` and `os_mprotect` fail with -38.
+  `os_map_file` reads the file into new memory.
+- `syscall`, the vector kernels (101 to 121) and `.kernel` are errors.
+- Nothing may wait for an event inside a call from the host: a program
+  gives the host a function to call instead.
+- A division by zero, -2^63 divided by -1, an address outside the memory
+  and the end of a function without `ret` stop the program with an
+  exception of WebAssembly.
+- The operand stack must have the same depth on every way to a label, and
+  no instruction may take more values than the function has put there;
+  both are errors of the assembler. Code of the compiler is always so.
+- Which NaN an invalid operation on floats gives is up to the browser.
+
+### How the code is made
+
+A function of DFVM is a function of WebAssembly, its slots are locals,
+and the operand stack is that of WebAssembly between two labels. Values
+that lie on it at a label or a branch go through locals. WebAssembly has
+blocks to leave and loops to repeat instead of branches to labels; the
+assembler puts them around the labels of the assembly. Where branches
+enter a loop in the middle, which the compiler never writes, the function
+becomes a loop around a table of its labels, and so does every coroutine,
+because a resumed coroutine starts behind its last `yield`. A coroutine
+keeps its slots and its operand stack in the frame that is described in
+"Coroutines in machine code"; +0 holds the number of the label where it
+goes on, +8 its function value. A function value is the number of the
+function in the table of the module, from 1 on.
+
+The compiler and the assembler run as modules themselves, and write the
+same files there, byte for byte (`selfhost/tests/run_web_tests.sh`).
 
 ## Running from memory
 

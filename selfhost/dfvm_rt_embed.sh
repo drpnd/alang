@@ -11,7 +11,8 @@
 # parts it uses: the coroutines and the scheduler (rt_coro_*, rt_sched_*),
 # the region and slab allocators (rt_region_*, rt_slab_*), the threads
 # (rt_thread_*, rt_par_*, rt_alloc_record), the message for an index
-# outside a slice (rt_bounds_*), and the rest.
+# outside a slice (rt_bounds_*), what only a WebAssembly module has
+# (rt_web_*), and the rest.
 #
 # Usage:
 #   selfhost/dfvm_rt_embed.sh           rewrite rt_text in dfvm_as.al
@@ -84,7 +85,8 @@ fi
             # uses coroutines (g_rtl_need 2 in dfvm_as.al), the allocators
             # only to one that uses them (g_rtl_mem), the threads only to
             # one that starts threads (g_rtl_par), the bounds message to
-            # one that checks indexes (g_rtl_bnd), and the rest to a
+            # one that checks indexes (g_rtl_bnd), those of the web only
+            # to a WebAssembly module (g_rtl_web), and the rest to a
             # program that calls one of the rest or uses coroutines.
             if (text ~ /^\.func @rt\.coro_/)
                 print "    if g_rtl_need >= 2 { mut r = rt(\"" text "\") }"
@@ -96,6 +98,8 @@ fi
                 print "    if g_rtl_par >= 1 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.bounds_/)
                 print "    if g_rtl_bnd >= 1 { mut r = rt(\"" text "\") }"
+            else if (text ~ /^\.func @rt\.web_/)
+                print "    if g_rtl_web >= 1 { mut r = rt(\"" text "\") }"
             else
                 print "    if g_rtl_need >= 1 { mut r = rt(\"" text "\") }"
             text = ""

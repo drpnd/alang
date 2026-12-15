@@ -7,12 +7,14 @@
 // (dfvm_as.al) carries the DFVM assembly of this file and adds it to a
 // program that calls one of them, in an object file or run from memory.
 // The bytecode interpreters have these builtins themselves and do not use
-// this file.
+// this file.  A WebAssembly module (--target=web) has more of them from
+// here, those that need no machine code of their own there: memory,
+// printing and str_eq (see "The web", at the end).
 //
 // After a change here run selfhost/dfvm_rt_embed.sh, which compiles this
 // file to DFVM assembly and writes it into dfvm_as.al.  A function rt_NAME
 // here becomes @rt.NAME there, a name no alang program can define, and
-// implements the builtin NAME.
+// implements the builtin NAME (rt_web_NAME does so for the web alone).
 //
 // Strings are addresses of bytes that end with a zero byte.  New strings
 // get their memory from the kernel (__malloc, the builtin alloc) and are
@@ -1798,4 +1800,392 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
     mut res = __os_write(2, buf, pos)
     mut res = __os_exit(101)
     mut r = 0
+}
+
+// === The web ===
+//
+// These functions belong to WebAssembly modules only (dfvm-as
+// --target=web).  A module has one memory, which starts with the data of
+// the program and grows at its end by pages of 64 KiB (__mem_grow), and
+// its host has no print routine.  So memory comes from an allocator here,
+// and the print builtins write through os_write.
+//
+// The data of the runtime (__rt_data()) is larger in a module, 1024
+// bytes, and the part behind the first 256 belongs to these functions:
+//   +256  the number of function values of the module (N)
+//   +264  small pieces: the next free byte of the chunk in use
+//   +272  the end of that chunk
+//   +280  the first free range of whole pages, 0 for none
+//   +320  40 lists of free small pieces, one for each size
+//   +704  32 bytes to write a number in
+//   +1024 for the function values 0 to N, 8 bytes each: the size of the
+//         frame when the function is a coroutine, else 0
+//
+// Pieces of up to 32768 bytes have one of 40 sizes: 16, 32, ..., 128, and
+// from there on four sizes up to each power of two (160, 192, 224, 256,
+// 320, ...).  They are cut from chunks of 64 KiB, and a piece given back
+// goes into the list of its size.  Larger pieces are whole pages; the
+// free ranges lie in a list in the order of their addresses, each with
+// the address of the next one at +0 and its bytes at +8, and neighbours
+// are joined.  A piece must be given back with the size it was asked for
+// with.
+
+// The number of the smallest size that holds n bytes (1 to 32768).
+fn rt_web_class(n: i64) (r: i64)
+{
+    let base: i64 = 0
+    let k: i64 = 0
+    if n <= 128 {
+        mut k = (n + 15) / 16 - 1
+    } else {
+        mut base = 128
+        mut k = 8
+        while n > base * 2 {
+            mut base = base * 2
+            mut k = k + 4
+        }
+        mut k = k + (n - base + base / 4 - 1) / (base / 4) - 1
+    }
+    mut r = k
+}
+
+// The bytes of a piece of size number k.
+fn rt_web_class_size(k: i64) (r: i64)
+{
+    let base: i64 = 0
+    if k < 8 {
+        mut r = (k + 1) * 16
+    } else {
+        mut base = 128 << ((k - 8) / 4)
+        mut r = base + ((k - 8) % 4 + 1) * (base / 4)
+    }
+}
+
+// Make the n bytes at p zero (n is a multiple of 16).
+fn rt_web_zero(p: i64, n: i64) (r: i64)
+{
+    let q: i64 = 0
+    let end: i64 = 0
+    mut q = p
+    mut end = p + n
+    while q < end {
+        __mem_store(q, 0)
+        __mem_store(q + 8, 0)
+        mut q = q + 16
+    }
+    mut r = 0
+}
+
+// n bytes of zeros (a multiple of 64 KiB): the first free range that is
+// large enough, or new memory at the end.  -12 (no memory) when the host
+// gives no more.
+fn rt_web_pages(n: i64) (r: i64)
+{
+    let link: i64 = 0
+    let p: i64 = 0
+    let q: i64 = 0
+    let have: i64 = 0
+    let res: i64 = 0
+    mut res = 0
+    mut link = __rt_data() + 280
+    mut p = __mem_load(link)
+    while p != 0 {
+        mut have = __mem_load(p + 8)
+        if have >= n {
+            if have == n {
+                __mem_store(link, __mem_load(p))
+            } else {
+                mut q = p + n
+                __mem_store(q, __mem_load(p))
+                __mem_store(q + 8, have - n)
+                __mem_store(link, q)
+            }
+            mut q = rt_web_zero(p, n)
+            mut res = p
+            mut p = 0
+        } else {
+            mut link = p
+            mut p = __mem_load(p)
+        }
+    }
+    if res == 0 {
+        mut p = __mem_grow(n / 65536)
+        if p < 0 {
+            mut res = 0 - 12
+        } else {
+            mut res = p * 65536
+        }
+    }
+    mut r = res
+}
+
+// The builtin alloc: n bytes of zeros at a multiple of 16, or a negative
+// number.
+fn rt_web_alloc(n: i64) (r: i64)
+{
+    let d: i64 = 0
+    let k: i64 = 0
+    let size: i64 = 0
+    let p: i64 = 0
+    let left: i64 = 0
+    let j: i64 = 0
+    mut d = __rt_data()
+    if n <= 0 {
+        mut p = 0 - 22
+    } else {
+    if n > 32768 {
+        mut p = rt_web_pages((n + 65535) / 65536 * 65536)
+    } else {
+        mut k = rt_web_class(n)
+        mut size = rt_web_class_size(k)
+        mut p = __mem_load(d + 320 + k * 8)
+        if p != 0 {
+            __mem_store(d + 320 + k * 8, __mem_load(p))
+            mut j = rt_web_zero(p, size)
+        } else {
+            mut p = __mem_load(d + 264)
+            mut left = __mem_load(d + 272) - p
+            if left < size {
+                // the rest of the chunk becomes free pieces
+                while left >= 16 {
+                    mut j = rt_web_class(left)
+                    if rt_web_class_size(j) > left {
+                        mut j = j - 1
+                    }
+                    __mem_store(p, __mem_load(d + 320 + j * 8))
+                    __mem_store(d + 320 + j * 8, p)
+                    mut p = p + rt_web_class_size(j)
+                    mut left = left - rt_web_class_size(j)
+                }
+                mut p = rt_web_pages(65536)
+                if p > 0 {
+                    __mem_store(d + 272, p + 65536)
+                } else {
+                    __mem_store(d + 272, 0)
+                }
+            }
+            if p > 0 {
+                __mem_store(d + 264, p + size)
+            } else {
+                __mem_store(d + 264, 0)
+            }
+        }
+    }
+    }
+    mut r = p
+}
+
+// The builtin release: the n bytes at p, which alloc(n) gave, are free
+// again.  0, or a negative number when p is no such address.
+fn rt_web_release(p: i64, n: i64) (r: i64)
+{
+    let d: i64 = 0
+    let k: i64 = 0
+    let size: i64 = 0
+    let prev: i64 = 0
+    let q: i64 = 0
+    let more: i64 = 0
+    mut d = __rt_data()
+    if (p < 4096) | (n <= 0) | ((p & 15) != 0) {
+        mut r = 0 - 22
+    } else {
+        if n <= 32768 {
+            mut k = d + 320 + rt_web_class(n) * 8
+            __mem_store(p, __mem_load(k))
+            __mem_store(k, p)
+        } else {
+            mut size = (n + 65535) / 65536 * 65536
+            // the free ranges before and behind p
+            mut prev = 0
+            mut q = __mem_load(d + 280)
+            mut more = 1
+            while more == 1 {
+                mut more = 0
+                if q != 0 {
+                    if q < p {
+                        mut prev = q
+                        mut q = __mem_load(q)
+                        mut more = 1
+                    }
+                }
+            }
+            if q != 0 {
+                if p + size == q {
+                    mut size = size + __mem_load(q + 8)
+                    mut q = __mem_load(q)
+                }
+            }
+            mut k = 0
+            if prev != 0 {
+                if prev + __mem_load(prev + 8) == p {
+                    mut k = 1
+                }
+            }
+            if k == 1 {
+                __mem_store(prev + 8, __mem_load(prev + 8) + size)
+                __mem_store(prev, q)
+            } else {
+                __mem_store(p, q)
+                __mem_store(p + 8, size)
+                if prev != 0 {
+                    __mem_store(prev, p)
+                } else {
+                    __mem_store(d + 280, p)
+                }
+            }
+        }
+        mut r = 0
+    }
+}
+
+// Write the number v in decimal, and a line end when nl is 1.
+fn rt_web_put_num(v: i64, nl: i64) (r: i64)
+{
+    let end: i64 = 0
+    let p: i64 = 0
+    let n: i64 = 0
+    let q: i64 = 0
+    mut end = __rt_data() + 736
+    mut p = end
+    if nl == 1 {
+        mut p = p - 1
+        __byte_store(p, 0, 10)
+    }
+    // on the negative side, which has the most negative number as well
+    mut n = v
+    if v > 0 {
+        mut n = 0 - v
+    }
+    mut q = n / 10
+    mut p = p - 1
+    __byte_store(p, 0, 48 + q * 10 - n)
+    mut n = q
+    while n != 0 {
+        mut q = n / 10
+        mut p = p - 1
+        __byte_store(p, 0, 48 + q * 10 - n)
+        mut n = q
+    }
+    if v < 0 {
+        mut p = p - 1
+        __byte_store(p, 0, 45)
+    }
+    mut p = __os_write(1, p, end - p)
+    mut r = 0
+}
+
+// Write the string s, and a line end when nl is 1.
+fn rt_web_put_str(s: i64, nl: i64) (r: i64)
+{
+    let n: i64 = 0
+    mut n = 0
+    while __byte_load(s, n) != 0 {
+        mut n = n + 1
+    }
+    if n > 0 {
+        mut n = __os_write(1, s, n)
+    }
+    if nl == 1 {
+        mut n = __rt_data() + 735
+        __byte_store(n, 0, 10)
+        mut n = __os_write(1, n, 1)
+    }
+    mut r = 0
+}
+
+// The print builtins.
+fn rt_web_println_i64(v: i64) (r: i64)
+{
+    mut r = rt_web_put_num(v, 1)
+}
+
+fn rt_web_print_i64(v: i64) (r: i64)
+{
+    mut r = rt_web_put_num(v, 0)
+}
+
+fn rt_web_println_str(s: i64) (r: i64)
+{
+    mut r = rt_web_put_str(s, 1)
+}
+
+fn rt_web_print_str(s: i64) (r: i64)
+{
+    mut r = rt_web_put_str(s, 0)
+}
+
+// The builtin str_eq: 1 when the strings a and b are the same, else 0.
+fn rt_web_str_eq(a: i64, b: i64) (r: i64)
+{
+    let i: i64 = 0
+    let c: i64 = 0
+    let res: i64 = 0
+    mut i = 0
+    mut c = 1
+    mut res = 1
+    while c != 0 {
+        mut c = __byte_load(a, i)
+        if c != __byte_load(b, i) {
+            mut res = 0
+            mut c = 0
+        }
+        mut i = i + 1
+    }
+    mut r = res
+}
+
+// The builtin os_map_file: a module cannot map a file, so this is new
+// memory with the first size bytes of the file.
+fn rt_web_os_map_file(fd: i64, size: i64) (r: i64)
+{
+    let p: i64 = 0
+    let n: i64 = 0
+    let k: i64 = 0
+    mut p = rt_web_alloc(size)
+    mut k = 0
+    if p > 0 {
+        mut k = __os_seek(fd, 0, 0)
+        mut k = 1
+        mut n = 0
+        while k > 0 {
+            mut k = __os_read(fd, p + n, size - n)
+            if k > 0 {
+                mut n = n + k
+            }
+            if n >= size {
+                mut k = 0
+            }
+        }
+        if k < 0 {
+            mut n = rt_web_release(p, size)
+            mut p = k
+        }
+    }
+    mut r = p
+}
+
+// A new coroutine for the function value f with n arguments, which the
+// code of coro_create stores behind this call: its frame, or 0 when f is
+// not a coroutine or has fewer parameters than n.
+fn rt_web_coro_create(f: i64, n: i64) (r: i64)
+{
+    let d: i64 = 0
+    let size: i64 = 0
+    let c: i64 = 0
+    mut d = __rt_data()
+    mut c = 0
+    if (f > 0) & (f <= __mem_load(d + 256)) {
+        mut size = __mem_load(d + 1024 + f * 8)
+        if size > 0 {
+            if 72 + n * 8 + 136 <= size {
+                mut c = rt_web_alloc(size)
+                if c > 0 {
+                    __mem_store(c + 8, f)
+                } else {
+                    mut c = 0
+                }
+            }
+        }
+    }
+    mut r = c
 }

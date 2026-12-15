@@ -69,8 +69,10 @@ let g_num_ok: i64 = 0       // 1 when scan_int found a number
 // Symbols: globals (kind 1, value = slot number), functions (kind 2,
 // value = code offset, g_sym_aux = number of the function), labels (kind
 // 3, value = code offset) and functions that an object file calls and
-// does not define (kind 4, value = external number).  A label belongs to
-// the function it stands in (g_sym_scope); the others have scope 0.
+// does not define (kind 4, value = external number), functions of the
+// host (kind 5, .extern) and exported names (kind 6, .export), both with
+// the number of the line.  A label belongs to the function it stands in
+// (g_sym_scope); the others have scope 0.
 // g_sym_hash maps a name to its index + 1.
 let g_sym_kind: i64 = 0
 let g_sym_scope: i64 = 0
@@ -293,7 +295,9 @@ let g_fn_kb2: i64 = 0
 // g_rtl_mem is 1 when it needs the region and slab allocators,
 // g_rtl_par when it needs the threads, g_rtl_sch when it needs the
 // scheduler (which needs the coroutines and the threads as well),
-// g_rtl_bnd when it checks indexes of slices (bounds_fail).
+// g_rtl_bnd when it checks indexes of slices (bounds_fail).  g_rtl_web is
+// 1 for a WebAssembly module, which gets all of the runtime and the
+// functions that are for the web only (rt.web_NAME).
 let g_rtl_len: i64 = 0
 let g_rtl_copy: i64 = 0
 let g_rtl_end: i64 = 0
@@ -303,6 +307,7 @@ let g_rtl_mem: i64 = 0
 let g_rtl_par: i64 = 0
 let g_rtl_sch: i64 = 0
 let g_rtl_bnd: i64 = 0
+let g_rtl_web: i64 = 0
 let g_rtl_sym: i64 = 0
 
 // The instruction written last in the function, 0 after a label: push_ret2
@@ -324,6 +329,151 @@ let g_osym_undef: i64 = 0   // the first symbol from another file
 let g_sh_link: i64 = 0
 let g_sh_info: i64 = 0
 let g_sh_ent: i64 = 0
+
+// WebAssembly (see "WebAssembly" below).
+//
+// The instructions of the functions being read, in phase 2: the
+// operation (an opcode, or a number from 500 on, see wa_pops), its
+// operands and its line.  Those of the innermost function start at
+// g_wi_base; g_wi_stack keeps the outer starts.  Phase 1 only counts
+// them, which gives every label its place.
+let g_wi_op: i64 = 0
+let g_wi_a: i64 = 0
+let g_wi_b: i64 = 0
+let g_wi_line: i64 = 0
+let g_wi_cap: i64 = 0
+let g_wi_n: i64 = 0
+let g_wi_base: i64 = 0
+let g_wi_stack: i64 = 0
+
+// By place in the function being written (wa_depths, wa_shape): the
+// depth of the operand stack (-1: never reached), 1 for a label that is
+// branched to, the depth there, the block that ends there (its start, or
+// -1), the loop that starts there (its end, or 0), the innermost loop
+// around it, the blocks that start there (a list through g_wp_next), and
+// the number of the label for br_table.
+let g_wp_dep: i64 = 0
+let g_wp_tgt: i64 = 0
+let g_wp_tdep: i64 = 0
+let g_wp_blk: i64 = 0
+let g_wp_loop: i64 = 0
+let g_wp_in: i64 = 0
+let g_wp_head: i64 = 0
+let g_wp_next: i64 = 0
+let g_wp_seg: i64 = 0
+let g_wp_cap: i64 = 0
+
+// The open blocks and loops: 1 for a loop, the label, the end.
+let g_ws_kind: i64 = 0
+let g_ws_lab: i64 = 0
+let g_ws_end: i64 = 0
+let g_ws_n: i64 = 0
+
+// The function being written: its greatest depth, the greatest depth at a
+// yield, 1 when it uses br_table, the label it is behind and the number of
+// labels, 1 when it is a coroutine, 1 when it uses alloca, 1 while the
+// operand stack waits in the stack locals, the depth, and the locals:
+// two for a moment, the stack locals, and three i32 (the label to go to,
+// the frame of the coroutine, the stack pointer at the start).
+let g_w_max: i64 = 0
+let g_w_ymax: i64 = 0
+let g_w_disp: i64 = 0
+let g_w_seg: i64 = 0
+let g_w_segs: i64 = 0
+let g_w_co: i64 = 0
+let g_w_al: i64 = 0
+let g_w_sp: i64 = 0
+let g_w_d: i64 = 0
+let g_w_t0: i64 = 0
+let g_w_t1: i64 = 0
+let g_w_s0: i64 = 0
+let g_w_pc: i64 = 0
+let g_w_fr: i64 = 0
+let g_w_sv: i64 = 0
+// The length of the body when its last byte widened a comparison to i64.
+let g_w_cmp: i64 = 0
+
+// Buffers (see wb_new): the body being written, all bodies, the types,
+// the module and a part of it.
+let g_w_body: i64 = 0
+let g_w_code: i64 = 0
+let g_w_types: i64 = 0
+let g_w_mod: i64 = 0
+let g_w_sec: i64 = 0
+let g_w_tmp: i64 = 0
+
+// The types of functions: where each one lies in g_w_types; by number of
+// parameters, the type plus 1 of the functions of the program.
+let g_wt_off: i64 = 0
+let g_wt_len: i64 = 0
+let g_wt_n: i64 = 0
+let g_wt_ar: i64 = 0
+
+// By function number: the symbol, its body in g_w_code, 1 when it can be
+// reached, its number in the module among the functions of the program,
+// and its function value (0: none).
+let g_wf_sym: i64 = 0
+let g_wf_off: i64 = 0
+let g_wf_len: i64 = 0
+let g_wf_live: i64 = 0
+let g_wf_num: i64 = 0
+let g_wf_tab: i64 = 0
+let g_wf_n: i64 = 0
+let g_wf_tabs: i64 = 0
+let g_wf_lives: i64 = 0
+
+// What the functions use, for wa_reach: lists by function number.  A use
+// is a function number, that plus 2^32 for a function value, -1 for
+// alloca, or -2 - h for the function h of the host.
+let g_we_head: i64 = 0
+let g_we_next: i64 = 0
+let g_we_to: i64 = 0
+let g_we_n: i64 = 0
+let g_we_cap: i64 = 0
+
+// The functions of the host: first those that the runtime needs (one for
+// each of the builtins in wa_host_init), then the .extern lines.  The
+// name and its length, the types (their place and number in g_wh_types),
+// the type of the result (0: none), the text of the declaration, and the
+// number of the import plus 1 when the program uses it.
+let g_wh_n: i64 = 0
+let g_wh_own: i64 = 0
+let g_wh_name: i64 = 0
+let g_wh_len: i64 = 0
+let g_wh_par: i64 = 0
+let g_wh_np: i64 = 0
+let g_wh_res: i64 = 0
+let g_wh_txt: i64 = 0
+let g_wh_imp: i64 = 0
+let g_wh_types: i64 = 0
+let g_wh_types_n: i64 = 0
+let g_wh_imps: i64 = 0
+// By builtin number: the function of the host that does it, plus 1.
+let g_wh_bid: i64 = 0
+
+// The .export lines: the symbol of the name, the types, the type of the
+// result, the text, and the function number.
+let g_wx_n: i64 = 0
+let g_wx_sym: i64 = 0
+let g_wx_par: i64 = 0
+let g_wx_np: i64 = 0
+let g_wx_res: i64 = 0
+let g_wx_txt: i64 = 0
+let g_wx_fn: i64 = 0
+
+// 1 in the first run of phase 2; 1 while a function that is left out is
+// read; 1 when the module needs alloca; the addresses of the frame sizes
+// of the coroutines, of the stack for alloca and of the strings; and 1 to
+// leave the names of the functions out (--strip).
+let g_w_dry: i64 = 0
+let g_w_drop: i64 = 0
+let g_w_alloca: i64 = 0
+let g_w_atab: i64 = 0
+let g_w_astk: i64 = 0
+let g_w_astr: i64 = 0
+let g_w_strip: i64 = 0
+// The type of the result that host_types has read.
+let g_hd_res: i64 = 0
 
 // === Runtime ===
 
@@ -955,6 +1105,7 @@ fn builtin_id_os() (r: i64)
     if word_is("clock_ns") == 1 { mut r = 75 }
     if word_is("socket_pair") == 1 { mut r = 76 }
     if word_is("socket_peername") == 1 { mut r = 77 }
+    if word_is("mem_grow") == 1 { mut r = 78 }
     if r < 0 { mut r = builtin_id_par() }
 }
 
@@ -1209,8 +1360,9 @@ fn ext_index(ptr: i64, len: i64) (r: i64)
 
 // The operand "@NAME" of call and push_fn.  Returns the code offset of
 // the function.  For a function this file does not define, g_ext is set
-// to its external number when an object file is written; for bytecode
-// that is an error.
+// to its external number when an object file is written, and to the
+// number of its .extern line for a WebAssembly module; for bytecode that
+// is an error.
 fn function_operand() (r: i64)
 {
     let idx: i64 = 0
@@ -1227,7 +1379,11 @@ fn function_operand() (r: i64)
                 if g_fmt == 2 {
                     mut g_ext = ext_index(g_ws, g_wl)
                 } else {
-                    mut r = fail_word("unknown function")
+                    if is_web() == 1 {
+                        mut g_ext = host_operand()
+                    } else {
+                        mut r = fail_word("unknown function")
+                    }
                 }
                 mut r = 0
             }
@@ -5398,18 +5554,12 @@ fn do_param(slot: i64) (r: i64)
         // A coroutine finds its arguments in its frame (a64_coro_entry).
         if g_fmt >= 2 {
             if g_kern == 1 {
-                if g_isa == 0 {
-                    mut r = a64_k_param(slot)
-                } else {
-                    mut r = x64_k_param(slot)
-                }
+                if g_isa == 0 { mut r = a64_k_param(slot) }
+                if g_isa == 1 { mut r = x64_k_param(slot) }
             } else {
             if is_coro() == 0 {
-                if g_isa == 0 {
-                    mut r = a64_param(slot)
-                } else {
-                    mut r = x64_param(slot)
-                }
+                if g_isa == 0 { mut r = a64_param(slot) }
+                if g_isa == 1 { mut r = x64_param(slot) }
             }
             }
         }
@@ -5473,7 +5623,7 @@ fn do_slot_decl(kind: i64) (r: i64)
             }
             if added == 1 {
                 if g_kern == 1 {
-                    mut r = kern_slot(vk)
+                    if g_isa != 2 { mut r = kern_slot(vk) }
                 }
                 if kind == 1 {
                     // the messages of do_param name the parameter
@@ -5527,11 +5677,8 @@ fn emit_ins(op: i64) (r: i64)
     }
     if g_kern == 1 {
         if g_fmt >= 2 {
-            if g_isa == 0 {
-                mut r = a64_k_ins(eop)
-            } else {
-                mut r = x64_k_ins(eop)
-            }
+            if g_isa == 0 { mut r = a64_k_ins(eop) }
+            if g_isa == 1 { mut r = x64_k_ins(eop) }
         }
     } else {
     if eop >= 400 {
@@ -5559,11 +5706,9 @@ fn emit_ins(op: i64) (r: i64)
                 }
             }
         }
-        if g_isa == 0 {
-            mut r = a64_ins(eop)
-        } else {
-            mut r = x64_ins(eop)
-        }
+        if g_isa == 0 { mut r = a64_ins(eop) }
+        if g_isa == 1 { mut r = x64_ins(eop) }
+        if g_isa == 2 { mut r = wa_ins(eop) }
     }
     }
     }
@@ -5624,7 +5769,7 @@ fn do_func(is_co: i64) (r: i64)
     // a nested function ends the parameters of the function around it
     mut g_par_open = 0
     if is_co == 1 {
-        if g_fmt >= 2 {
+        if (g_fmt >= 2) & (g_isa != 2) {
             // the frame size and "CORO" before the entry (see
             // "Coroutines"); the function gets number g_scope_next + 1
             mut n = 0
@@ -5684,7 +5829,13 @@ fn do_func(is_co: i64) (r: i64)
         if is_co == 2 {
             __mem_store(g_fn_coro + g_scope * 8, 0)
             __mem_store(g_fn_kern + g_scope * 8, 1)
-            mut r = kern_begin()
+            if is_web() == 1 {
+                mut r = wa_func_begin()
+                mut g_kern = 1
+                mut r = wa_unsupported("a .kernel is not available on the web")
+            } else {
+                mut r = kern_begin()
+            }
         } else {
         __mem_store(g_fn_coro + g_scope * 8, is_co)
         __mem_store(g_fn_kern + g_scope * 8, 0)
@@ -5692,10 +5843,12 @@ fn do_func(is_co: i64) (r: i64)
             if g_isa == 0 {
                 mut r = a64_func_begin()
                 if is_co == 1 { mut r = a64_coro_entry() }
-            } else {
+            }
+            if g_isa == 1 {
                 mut r = x64_func_begin()
                 if is_co == 1 { mut r = x64_coro_entry() }
             }
+            if g_isa == 2 { mut r = wa_func_begin() }
         }
         }
     }
@@ -5711,11 +5864,9 @@ fn do_endfunc() (r: i64)
         if g_fmt >= 2 {
             // Machine code must not run past the end of a function into
             // the next one: brk #1 / ud2 stop a function without "ret".
-            if g_isa == 0 {
-                mut r = a64(0xD4200020)
-            } else {
-                mut r = xb(2, 0x0F0B)
-            }
+            if g_isa == 0 { mut r = a64(0xD4200020) }
+            if g_isa == 1 { mut r = xb(2, 0x0F0B) }
+            if g_isa == 2 { mut r = wa_func_end() }
         }
         if g_phase == 1 {
             __mem_store(g_fn_slots + g_scope * 8, g_loc_n - g_loc_base)
@@ -5728,7 +5879,11 @@ fn do_endfunc() (r: i64)
     } else {
     if g_depth > 0 {
         if g_kern == 1 {
-            mut r = kern_end()
+            if g_isa == 2 {
+                mut g_kern = 0
+            } else {
+                mut r = kern_end()
+            }
         }
         mut g_depth = g_depth - 1
         mut g_loc_n = g_loc_base
@@ -5736,6 +5891,7 @@ fn do_endfunc() (r: i64)
         mut g_loc_base = __mem_load(g_loc_stack + g_depth * 8)
         mut g_par_n = __mem_load(g_par_stack + g_depth * 8)
         mut g_par_open = 0
+        if g_isa == 2 { mut r = wa_drop() }
     }
     }
     mut r = 0
@@ -5781,8 +5937,16 @@ fn do_line() (r: i64)
         if word_is(".endfunc") == 1 {
             mut r = do_endfunc()
         } else {
+        if word_is(".extern") == 1 {
+            mut r = do_extern()
+        } else {
+        if word_is(".export") == 1 {
+            mut r = do_export()
+        } else {
             mut r = fail_word("unknown directive")
             mut g_lp = g_le
+        }
+        }
         }
         }
         }
@@ -5792,16 +5956,19 @@ fn do_line() (r: i64)
         mut g_lp = g_lp + 1
         mut g_par_open = 0
         mut g_prev_op = 0
-        if g_kern == 1 {
+        if (g_kern == 1) & (g_isa != 2) {
             mut r = kern_label_sync()
         }
         if g_phase == 1 {
             mut idx = sym_add(3, g_scope, g_ws, g_wl)
             if idx >= 0 {
                 __mem_store(g_sym_val + idx * 8, g_code_pos)
+                if is_web() == 1 {
+                    __mem_store(g_sym_val + idx * 8, wa_here())
+                }
             }
         }
-        if g_kern == 1 {
+        if (g_kern == 1) & (g_isa != 2) {
             mut r = kern_label()
         }
     } else {
@@ -5856,6 +6023,8 @@ fn run_pass() (r: i64)
     mut g_loc_base = 0
     mut g_par_n = 0
     mut g_par_open = 0
+    mut g_wi_n = 0
+    mut g_wi_base = 0
     mut more = 1
     while more == 1 {
         while next_line() == 1 {
@@ -5942,7 +6111,7 @@ fn code_end() (r: i64)
     let idx: i64 = 0
     let np: i64 = 0
     let off: i64 = 0
-    if g_fmt >= 2 {
+    if (g_fmt >= 2) & (g_isa != 2) {
         mut g_entry_off = 0 - 1
         mut idx = main_symbol()
         if idx >= 0 {
@@ -10322,6 +10491,3030 @@ fn x64_kv_hadd() (r: i64)
     }
 }
 
+// === WebAssembly ===
+//
+// --target=web writes a WebAssembly module: the program for a browser (or
+// any other host that runs WebAssembly).  dfvm/ASSEMBLY.md, "The web",
+// describes the module from the outside.  How the code is made:
+//
+//   - A DFVM function is a WebAssembly function whose parameters and one
+//     result are i64.  Its slots are locals.  The operand stack of the
+//     DFVM is the stack of WebAssembly between two labels; what lies on it
+//     at a label or a branch waits in locals of its own (the stack
+//     locals, one for each depth), because a WebAssembly block cannot
+//     see the values below it.
+//   - A global is a mutable global of the module.  An address is a number
+//     of 32 bits: the upper half of the i64 is ignored.
+//   - A function value is the number of the function in the table of the
+//     module, from 1 on.
+//   - WebAssembly has no branch to a label, only out of a block (forward)
+//     and to the head of a loop (back).  wa_shape puts the blocks and
+//     loops around the labels.  Where a branch enters a loop from the
+//     side that is not possible; then, and in every coroutine, the code
+//     is a loop around a table of its labels (br_table), and a branch
+//     back sets the number of the label and goes round the loop.
+//   - A coroutine is a function without parameters.  Global number 1 of
+//     the module holds its frame, which is laid out as for machine code
+//     (see "Coroutines"), except that +0 is the number of the label where
+//     it goes on and +8 its function value.
+//   - A function of the host has a small function in front of it (a
+//     shim) that turns the 64-bit words of the DFVM into the types of the
+//     declaration, and an exported function has one for the other way.
+//
+// A module holds only the functions that can be reached from main and the
+// exported functions.  So phase 2 runs twice: the first run (g_w_dry 1)
+// notes which function uses which, the second writes the code.
+
+// 1 when the output is a WebAssembly module.
+fn is_web() (r: i64)
+{
+    mut r = 0
+    if g_isa == 2 {
+        if g_fmt >= 2 { mut r = 1 }
+    }
+}
+
+// --- buffers ---
+
+// A buffer that grows: its address, its length and its size in bytes.
+fn wb_new() (r: i64)
+{
+    let b: i64 = 0
+    mut b = alloc(24)
+    __mem_store(b, alloc(65536))
+    __mem_store(b + 8, 0)
+    __mem_store(b + 16, 65536)
+    mut r = b
+}
+
+// Make room for n more bytes in the buffer b.
+fn wb_room(b: i64, n: i64) (r: i64)
+{
+    let cap: i64 = 0
+    let len: i64 = 0
+    let old: i64 = 0
+    let new: i64 = 0
+    let i: i64 = 0
+    mut cap = __mem_load(b + 16)
+    mut len = __mem_load(b + 8)
+    if len + n > cap {
+        while len + n > cap {
+            mut cap = cap * 2
+        }
+        mut old = __mem_load(b)
+        mut new = alloc(cap)
+        mut i = 0
+        while i < len {
+            __byte_store(new, i, __byte_load(old, i))
+            mut i = i + 1
+        }
+        __mem_store(b, new)
+        __mem_store(b + 16, cap)
+    }
+    mut r = 0
+}
+
+fn wb8(b: i64, v: i64) (r: i64)
+{
+    let len: i64 = 0
+    mut len = __mem_load(b + 8)
+    if len >= __mem_load(b + 16) {
+        mut r = wb_room(b, 1)
+    }
+    __byte_store(__mem_load(b), len, v & 255)
+    __mem_store(b + 8, len + 1)
+    mut r = 0
+}
+
+// An unsigned number, 7 bits a byte (LEB128).
+fn wbu(b: i64, v: i64) (r: i64)
+{
+    let w: i64 = 0
+    mut w = v
+    while w >= 128 {
+        mut r = wb8(b, (w & 127) | 128)
+        mut w = w >> 7
+    }
+    mut r = wb8(b, w)
+}
+
+// A signed number, 7 bits a byte.
+fn wbs(b: i64, v: i64) (r: i64)
+{
+    let w: i64 = 0
+    let c: i64 = 0
+    let more: i64 = 0
+    mut w = v
+    mut more = 1
+    while more == 1 {
+        mut c = w & 127
+        mut w = w >> 7
+        if w == 0 {
+            if (c & 64) == 0 { mut more = 0 }
+        }
+        if w == 0 - 1 {
+            if (c & 64) != 0 { mut more = 0 }
+        }
+        if more == 1 { mut c = c | 128 }
+        mut r = wb8(b, c)
+    }
+    mut r = 0
+}
+
+// The n bytes at src.
+fn wb_copy(b: i64, src: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    let at: i64 = 0
+    mut r = wb_room(b, n)
+    mut at = __mem_load(b) + __mem_load(b + 8)
+    mut i = 0
+    while i < n {
+        __byte_store(at, i, __byte_load(src, i))
+        mut i = i + 1
+    }
+    __mem_store(b + 8, __mem_load(b + 8) + n)
+    mut r = 0
+}
+
+// The bytes of buffer c, with their number in front.
+fn wb_sized(b: i64, c: i64) (r: i64)
+{
+    mut r = wbu(b, __mem_load(c + 8))
+    mut r = wb_copy(b, __mem_load(c), __mem_load(c + 8))
+}
+
+// A name: its length and its bytes.
+fn wb_name(b: i64, p: i64, n: i64) (r: i64)
+{
+    mut r = wbu(b, n)
+    mut r = wb_copy(b, p, n)
+}
+
+// The body being written: one byte, an unsigned and a signed number.
+fn w8(v: i64) (r: i64)
+{
+    mut r = wb8(g_w_body, v)
+}
+
+fn wu(v: i64) (r: i64)
+{
+    mut r = wbu(g_w_body, v)
+}
+
+fn ws(v: i64) (r: i64)
+{
+    mut r = wbs(g_w_body, v)
+}
+
+// --- types of the host ---
+
+// The type named by the last word of a .extern or .export line: 1 i8,
+// 2 u8, 3 i16, 4 u16, 5 i32, 6 u32, 7 i64, 8 u64, 9 f32, 10 f64, 12 bool,
+// 13 string, and 16 + the number of T for a slice [T] (27 is [bf16]).  0
+// for any other word.
+fn host_type_word() (r: i64)
+{
+    mut r = 0
+    if word_is("i8") == 1 { mut r = 1 }
+    if word_is("u8") == 1 { mut r = 2 }
+    if word_is("i16") == 1 { mut r = 3 }
+    if word_is("u16") == 1 { mut r = 4 }
+    if word_is("i32") == 1 { mut r = 5 }
+    if word_is("u32") == 1 { mut r = 6 }
+    if word_is("i64") == 1 { mut r = 7 }
+    if word_is("u64") == 1 { mut r = 8 }
+    if word_is("f32") == 1 { mut r = 9 }
+    if word_is("f64") == 1 { mut r = 10 }
+    if word_is("bool") == 1 { mut r = 12 }
+    if word_is("string") == 1 { mut r = 13 }
+    if word_is("[i8]") == 1 { mut r = 17 }
+    if word_is("[u8]") == 1 { mut r = 18 }
+    if word_is("[i16]") == 1 { mut r = 19 }
+    if word_is("[u16]") == 1 { mut r = 20 }
+    if word_is("[i32]") == 1 { mut r = 21 }
+    if word_is("[u32]") == 1 { mut r = 22 }
+    if word_is("[i64]") == 1 { mut r = 23 }
+    if word_is("[u64]") == 1 { mut r = 24 }
+    if word_is("[f32]") == 1 { mut r = 25 }
+    if word_is("[f64]") == 1 { mut r = 26 }
+    if word_is("[bf16]") == 1 { mut r = 27 }
+}
+
+// The types of a declaration: they go into g_wh_types from place
+// g_wh_types_n on.  Returns how many there are and sets g_hd_res to the
+// type of the result, 0 without one.
+fn host_types() (r: i64)
+{
+    let n: i64 = 0
+    let t: i64 = 0
+    let more: i64 = 0
+    mut n = 0
+    mut g_hd_res = 0
+    mut more = 1
+    while more == 1 {
+        if scan_word() == 0 {
+            mut more = 0
+        } else {
+            mut t = host_type_word()
+            if t == 0 {
+                mut r = fail_word("unknown type of a function of the host")
+                mut more = 0
+            } else {
+                if n >= 64 {
+                    mut r = fail("a function of the host takes at most 64 parameters")
+                    mut more = 0
+                } else {
+                    __byte_store(g_wh_types, g_wh_types_n + n, t)
+                    mut n = n + 1
+                }
+            }
+        }
+    }
+    if skip_char(58) == 1 {
+        if scan_word() == 0 {
+            mut r = fail("expected the type of the result after ':'")
+        } else {
+            mut g_hd_res = host_type_word()
+            if g_hd_res == 0 {
+                mut r = fail_word("unknown type of a function of the host")
+            }
+        }
+    }
+    mut r = n
+}
+
+// The number of slots that the n types at place par take: a slice takes
+// two, its address and its length.
+fn host_slots(par: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    mut i = 0
+    while i < n {
+        mut r = r + 1
+        if __byte_load(g_wh_types, par + i) > 16 { mut r = r + 1 }
+        mut i = i + 1
+    }
+}
+
+// ".extern @NAME TYPE ... : TYPE": a function of the host.  A program for
+// another system finds it when its object files are linked, and the types
+// are not used there.
+fn do_extern() (r: i64)
+{
+    let idx: i64 = 0
+    let np: i64 = 0
+    let nl: i64 = 0
+    let n: i64 = 0
+    if scan_at_name() > 0 {
+        mut np = g_ws
+        mut nl = g_wl
+        mut n = host_types()
+        if g_phase == 1 {
+            mut idx = sym_add(5, 0, np, nl)
+            if idx >= 0 {
+                if g_wh_n >= 4096 {
+                    mut r = fail("too many functions of the host (limit 4096)")
+                } else {
+                    __mem_store(g_sym_val + idx * 8, g_wh_n)
+                    mut r = wa_host(g_src + np, nl, n, g_hd_res)
+                    __mem_store(g_wh_txt + (g_wh_n - 1) * 8, g_le - np)
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// One more function of the host; its n types are at the end of
+// g_wh_types.
+fn wa_host(name: i64, len: i64, n: i64, res: i64) (r: i64)
+{
+    __mem_store(g_wh_name + g_wh_n * 8, name)
+    __mem_store(g_wh_len + g_wh_n * 8, len)
+    __mem_store(g_wh_par + g_wh_n * 8, g_wh_types_n)
+    __mem_store(g_wh_np + g_wh_n * 8, n)
+    __mem_store(g_wh_res + g_wh_n * 8, res)
+    mut g_wh_types_n = g_wh_types_n + n
+    mut g_wh_n = g_wh_n + 1
+    mut r = 0
+}
+
+// ".export @NAME TYPE ... : TYPE": a function of the program that the
+// host may call.
+fn do_export() (r: i64)
+{
+    let idx: i64 = 0
+    let np: i64 = 0
+    let nl: i64 = 0
+    let n: i64 = 0
+    let f: i64 = 0
+    if scan_at_name() > 0 {
+        mut np = g_ws
+        mut nl = g_wl
+        mut n = host_types()
+        if g_phase == 1 {
+            mut idx = sym_add(6, 0, np, nl)
+            if idx >= 0 {
+                if g_wx_n >= 4096 {
+                    mut r = fail("too many exported functions (limit 4096)")
+                } else {
+                    __mem_store(g_wx_sym + g_wx_n * 8, idx)
+                    __mem_store(g_wx_par + g_wx_n * 8, g_wh_types_n)
+                    __mem_store(g_wx_np + g_wx_n * 8, n)
+                    __mem_store(g_wx_res + g_wx_n * 8, g_hd_res)
+                    __mem_store(g_wx_txt + g_wx_n * 8, g_le - np)
+                    __mem_store(g_sym_val + idx * 8, g_wx_n)
+                    mut g_wh_types_n = g_wh_types_n + n
+                    mut g_wx_n = g_wx_n + 1
+                }
+            }
+        } else {
+            mut f = sym_find(2, 0, np, nl)
+            if f < 0 {
+                mut r = fail_at("unknown function", np, nl)
+            } else {
+                mut f = __mem_load(g_sym_aux + f * 8)
+                mut idx = sym_find(6, 0, np, nl)
+                mut idx = __mem_load(g_sym_val + idx * 8)
+                __mem_store(g_wx_fn + idx * 8, f)
+                if __mem_load(g_fn_coro + f * 8) == 1 {
+                    mut r = fail_at("a coroutine cannot be exported", np, nl)
+                }
+                if host_slots(__mem_load(g_wx_par + idx * 8), n) != __mem_load(g_fn_params + f * 8) {
+                    mut r = fail_at("the types are not those of the parameters of the function", np, nl)
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// The number of the function of the host named by the last word, or -1
+// after an error.
+fn host_operand() (r: i64)
+{
+    let idx: i64 = 0
+    mut idx = sym_find(5, 0, g_ws, g_wl)
+    if idx < 0 {
+        mut r = fail_word("unknown function (one of the host needs an .extern line)")
+        mut r = 0 - 1
+    } else {
+        mut r = __mem_load(g_sym_val + idx * 8)
+    }
+}
+
+// The tables of the .extern and .export lines, for every target.
+fn host_init() (r: i64)
+{
+    mut g_wh_name = alloc(32768)
+    mut g_wh_len = alloc(32768)
+    mut g_wh_par = alloc(32768)
+    mut g_wh_np = alloc(32768)
+    mut g_wh_res = alloc(32768)
+    mut g_wh_txt = alloc(32768)
+    mut g_wh_imp = alloc(32768)
+    mut g_wh_types = alloc(524288)
+    mut g_wh_bid = alloc(2048)
+    mut g_wx_sym = alloc(32768)
+    mut g_wx_par = alloc(32768)
+    mut g_wx_np = alloc(32768)
+    mut g_wx_res = alloc(32768)
+    mut g_wx_txt = alloc(32768)
+    mut g_wx_fn = alloc(32768)
+    mut r = 0
+}
+
+// Builtin bid is the function name of the host, with the n types a, b, c
+// and the type res of the result.
+fn wa_host_own(bid: i64, name: i64, n: i64, a: i64, b: i64, c: i64, res: i64) (r: i64)
+{
+    __byte_store(g_wh_types, g_wh_types_n, a)
+    __byte_store(g_wh_types, g_wh_types_n + 1, b)
+    __byte_store(g_wh_types, g_wh_types_n + 2, c)
+    mut r = wa_host(name, str_len(name), n, res)
+    __mem_store(g_wh_bid + bid * 8, g_wh_n)
+    mut r = 0
+}
+
+// The functions of the host that the runtime needs, named like the
+// builtins.
+fn wa_host_init() (r: i64)
+{
+    mut r = wa_host_own(50, "os_read", 3, 5, 6, 6, 5)
+    mut r = wa_host_own(51, "os_write", 3, 5, 6, 6, 5)
+    mut r = wa_host_own(52, "os_open", 2, 6, 5, 0, 5)
+    mut r = wa_host_own(53, "os_create", 2, 6, 5, 0, 5)
+    mut r = wa_host_own(54, "os_close", 1, 5, 0, 0, 5)
+    mut r = wa_host_own(55, "os_unlink", 1, 6, 0, 0, 5)
+    mut r = wa_host_own(56, "os_exit", 1, 5, 0, 0, 0)
+    mut r = wa_host_own(58, "os_seek", 3, 5, 7, 5, 7)
+    mut r = wa_host_own(75, "clock_ns", 0, 0, 0, 0, 7)
+    mut g_wh_own = g_wh_n
+}
+
+// --- reading: from DFVM instructions to the list of a function ---
+
+// Report something that a WebAssembly module cannot do.  In a function
+// that the module does not hold it is no error.
+fn wa_unsupported(what: i64) (r: i64)
+{
+    if g_phase == 2 {
+        if g_w_dry == 0 {
+            if g_w_drop == 0 { mut r = fail(what) }
+        }
+    }
+    mut r = 0
+}
+
+// A copy of the n numbers at p in new memory for cap numbers.
+fn wa_grow(p: i64, n: i64, cap: i64) (r: i64)
+{
+    let q: i64 = 0
+    let i: i64 = 0
+    mut q = alloc(cap * 8)
+    mut i = 0
+    while i < n {
+        __mem_store(q + i * 8, __mem_load(p + i * 8))
+        mut i = i + 1
+    }
+    mut r = q
+}
+
+// Add an operation to the list of the function being read.
+fn wa_add(op: i64, a: i64, b: i64) (r: i64)
+{
+    if g_emit == 1 {
+        if g_wi_n >= g_wi_cap {
+            mut g_wi_op = wa_grow(g_wi_op, g_wi_n, g_wi_cap * 2)
+            mut g_wi_a = wa_grow(g_wi_a, g_wi_n, g_wi_cap * 2)
+            mut g_wi_b = wa_grow(g_wi_b, g_wi_n, g_wi_cap * 2)
+            mut g_wi_line = wa_grow(g_wi_line, g_wi_n, g_wi_cap * 2)
+            mut g_wi_cap = g_wi_cap * 2
+        }
+        __mem_store(g_wi_op + g_wi_n * 8, op)
+        __mem_store(g_wi_a + g_wi_n * 8, a)
+        __mem_store(g_wi_b + g_wi_n * 8, b)
+        __mem_store(g_wi_line + g_wi_n * 8, g_line)
+    }
+    mut g_wi_n = g_wi_n + 1
+    mut r = 0
+}
+
+// Note that the function being read uses what (see g_we_to).
+fn wa_use(what: i64) (r: i64)
+{
+    if g_w_dry == 1 {
+        if g_we_n >= g_we_cap {
+            mut g_we_to = wa_grow(g_we_to, g_we_n, g_we_cap * 2)
+            mut g_we_next = wa_grow(g_we_next, g_we_n, g_we_cap * 2)
+            mut g_we_cap = g_we_cap * 2
+        }
+        __mem_store(g_we_to + g_we_n * 8, what)
+        __mem_store(g_we_next + g_we_n * 8, __mem_load(g_we_head + g_scope * 8))
+        __mem_store(g_we_head + g_scope * 8, g_we_n + 1)
+        mut g_we_n = g_we_n + 1
+    }
+    mut r = 0
+}
+
+// The function number of the runtime's function for builtin bid (0 while
+// phase 1 counts).
+fn wa_rtl(bid: i64) (r: i64)
+{
+    let idx: i64 = 0
+    mut r = 0
+    if g_emit == 1 {
+        mut idx = __mem_load(g_rtl_sym + bid * 8)
+        if idx == 0 {
+            mut r = fail("internal: the runtime has no function for this builtin")
+            mut r = 0
+        } else {
+            mut r = __mem_load(g_sym_aux + (idx - 1) * 8)
+        }
+    }
+}
+
+// A call of function number f with n arguments.
+fn wa_call(f: i64, n: i64) (r: i64)
+{
+    mut r = wa_use(f)
+    mut r = wa_add(96, f, n)
+}
+
+// A call of the function h of the host.
+fn wa_call_host(h: i64, n: i64) (r: i64)
+{
+    mut r = wa_use(0 - 2 - h)
+    mut r = wa_add(500, h, n)
+}
+
+// Yield in the middle of a builtin: note why the coroutine waits (kind,
+// and the channel that lies b values below the top), suspend it, clear
+// the note and go back to the place top.
+fn wa_wait(kind: i64, b: i64, top: i64) (r: i64)
+{
+    mut r = wa_add(503, kind, b)
+    mut r = wa_add(504, 0, 0)
+    mut r = wa_add(505, 0, 0)
+    mut r = wa_add(80, top, 0)
+}
+
+// The place of the next operation in its function.
+fn wa_here() (r: i64)
+{
+    mut r = g_wi_n - g_wi_base
+}
+
+// The loop of chan_recv_b and chan_wait_recv in a coroutine, with the
+// channel on top: wait while rt.chan_can_recv gives -1.  It ends with the
+// channel and that result on the stack.
+fn wa_chan_poll() (r: i64)
+{
+    let top: i64 = 0
+    mut top = wa_here()
+    mut r = wa_add(501, 0, 0)
+    mut r = wa_call(wa_rtl(95), 1)
+    mut r = wa_add(501, 0, 0)
+    mut r = wa_add(1, 0 - 1, 0)
+    mut r = wa_add(33, 0, 0)
+    mut r = wa_add(81, top + 11, 0)
+    mut r = wa_add(68, 0, 0)
+    mut r = wa_wait(2, 0, top)
+}
+
+// The builtins of coroutines (see a64_coro_builtin), and alloca.  Returns
+// 1 when g_a is one of them.
+fn wa_coro_builtin() (r: i64)
+{
+    let done: i64 = 0
+    let top: i64 = 0
+    mut done = 0
+    if g_a == 32 {
+        if g_b != 0 { mut r = fail_count(0) }
+        mut r = wa_add(506, 0, 0)
+        mut done = 1
+    }
+    if g_a == 33 {
+        if g_b != 1 { mut r = fail_count(1) }
+        mut r = wa_add(507, 0, 0)
+        mut done = 1
+    }
+    if g_a == 34 {
+        if g_b != 2 { mut r = fail_count(2) }
+        if is_coro() == 1 {
+            mut r = wa_add(509, 0, 0)
+            mut r = wa_add(504, 0, 0)
+        } else {
+            mut r = wa_add(502, 1, 0)
+        }
+        mut done = 1
+    }
+    if g_a == 23 {
+        if g_b != 2 { mut r = fail_count(2) }
+        if is_coro() == 1 {
+            // chan_send_b(c, v): try chan_send until it works
+            mut top = wa_here()
+            mut r = wa_add(501, 1, 0)
+            mut r = wa_add(501, 1, 0)
+            mut r = wa_call(wa_rtl(18), 2)
+            mut r = wa_add(501, 0, 0)
+            mut r = wa_add(81, top + 10, 0)
+            mut r = wa_add(68, 0, 0)
+            mut r = wa_wait(1, 1, top)
+            mut r = wa_add(502, 2, 0)
+        } else {
+            mut r = wa_call(wa_rtl(18), 2)
+        }
+        mut done = 1
+    }
+    if g_a == 24 {
+        if g_b != 1 { mut r = fail_count(1) }
+        if is_coro() == 1 {
+            mut r = wa_chan_poll()
+            mut r = wa_add(68, 0, 0)
+        }
+        mut r = wa_call(wa_rtl(19), 1)
+        mut done = 1
+    }
+    if g_a == 96 {
+        if is_coro() == 1 {
+            if g_b != 1 { mut r = fail_count(1) }
+            mut r = wa_chan_poll()
+            mut r = wa_add(502, 1, 0)
+            mut done = 1
+        }
+    }
+    if g_a == 143 {
+        if is_coro() == 1 {
+            // io_wait(fd, events): rt.io_ready notes the wait itself
+            if g_b != 2 { mut r = fail_count(2) }
+            mut top = wa_here()
+            mut r = wa_add(501, 1, 0)
+            mut r = wa_add(501, 1, 0)
+            mut r = wa_call(wa_rtl(254), 2)
+            mut r = wa_add(501, 0, 0)
+            mut r = wa_add(81, top + 10, 0)
+            mut r = wa_add(68, 0, 0)
+            mut r = wa_add(510, 0, 0)
+            mut r = wa_add(504, 0, 0)
+            mut r = wa_add(505, 0, 0)
+            mut r = wa_add(80, top, 0)
+            mut r = wa_add(502, 2, 0)
+            mut done = 1
+        }
+    }
+    if g_a == 36 {
+        if g_b != 1 { mut r = fail_count(1) }
+        if is_coro() == 1 {
+            mut r = fail("alloca cannot be used in a coroutine")
+        }
+        mut r = wa_use(0 - 1)
+        mut r = wa_add(517, 0, 0)
+        mut done = 1
+    }
+    if g_a == 14 {
+        if g_b == 0 {
+            mut r = fail("coro_create takes the function of the coroutine and its arguments")
+            mut g_b = 1
+        }
+        mut top = wa_rtl(14)
+        mut r = wa_use(top)
+        mut r = wa_add(523, top, g_b)
+        mut done = 1
+    }
+    mut r = done
+}
+
+// The builtins that are one or two operations of WebAssembly: floats,
+// memory and atomic memory (a module has one thread).  Returns 1 when g_a
+// is one of them.
+fn wa_plain_builtin() (r: i64)
+{
+    let want: i64 = 0
+    mut want = 0 - 1
+    if g_a >= 6 {
+        if g_a <= 9 {
+            mut want = 2
+            mut r = wa_add(511, 0xA0 + g_a - 6, 0)
+        }
+    }
+    if g_a == 10 { mut want = 1  mut r = wa_add(512, 0, 0) }
+    if g_a == 11 { mut want = 1  mut r = wa_add(513, 0, 0) }
+    if g_a == 141 { mut want = 1  mut r = wa_add(514, 0, 0) }
+    if g_a == 100 { mut want = 1  mut r = wa_add(515, 0, 0) }
+    if g_a == 38 { mut want = 1  mut r = wa_add(516, 1, 0) }
+    if g_a == 47 { mut want = 1  mut r = wa_add(317, 0, 0) }
+    if g_a == 48 {
+        mut want = 2
+        mut r = wa_add(318, 0, 0)
+        mut r = wa_add(1, 0, 0)
+    }
+    if g_a == 49 { mut want = 1  mut r = wa_add(319, 0, 0) }
+    if g_a == 78 { mut want = 1  mut r = wa_add(522, 0, 0) }
+    if g_a == 80 { mut want = 1  mut r = wa_add(301, 0, 0) }
+    if g_a == 81 {
+        mut want = 2
+        mut r = wa_add(302, 0, 0)
+        mut r = wa_add(1, 0, 0)
+    }
+    if g_a == 82 { mut want = 2  mut r = wa_add(519, 0, 0) }
+    if g_a == 83 { mut want = 3  mut r = wa_add(520, 0, 0) }
+    if g_a == 84 { mut want = 2  mut r = wa_add(521, 0, 0) }
+    if g_a == 85 { mut want = 0  mut r = wa_add(1, 0, 0) }
+    // a module has one processor and one thread: a wait for another
+    // thread would never end, so it stops the program
+    if g_a == 87 { mut want = 2  mut r = wa_add(526, 0, 0) }
+    if g_a == 88 { mut want = 2  mut r = wa_add(516, 2, 0) }
+    if g_a == 89 { mut want = 0  mut r = wa_add(1, 0, 0) }
+    if g_a == 90 { mut want = 0  mut r = wa_add(1, 1, 0) }
+    if g_a == 98 { mut want = 1  mut r = wa_add(516, 1, 0 - 38) }
+    if g_a == 99 { mut want = 0  mut r = wa_add(1, 4096, 0) }
+    // the numbers of the target
+    if g_a == 68 { mut want = 0  mut r = wa_add(1, 2, 0) }
+    if g_a == 71 { mut want = 0  mut r = wa_add(1, 3, 0) }
+    if g_a == 72 { mut want = 0  mut r = wa_add(1, 2, 0) }
+    mut r = 0
+    if want >= 0 {
+        if g_b != want { mut r = fail_count(want) }
+        mut r = 1
+    }
+}
+
+// The system calls by name.  Some are functions of the host; the others
+// fail as a system call fails that a system does not have: their result
+// is -38.  Returns 1 when g_a is one of them.
+fn wa_os_builtin() (r: i64)
+{
+    let want: i64 = 0
+    let h: i64 = 0
+    mut want = 0 - 1
+    mut h = __mem_load(g_wh_bid + g_a * 8)
+    if h > 0 {
+        mut want = __mem_load(g_wh_np + (h - 1) * 8)
+        mut r = wa_call_host(h - 1, g_b)
+    } else {
+        if g_a == 57 { mut want = 3 }
+        if g_a == 59 { mut want = 3 }
+        if g_a == 60 { mut want = 3 }
+        if g_a == 61 { mut want = 2 }
+        if g_a == 62 { mut want = 1 }
+        if g_a == 63 { mut want = 3 }
+        if g_a == 64 { mut want = 4 }
+        if g_a == 65 { mut want = 4 }
+        if g_a == 66 { mut want = 5 }
+        if g_a == 67 { mut want = 5 }
+        if g_a == 69 { mut want = 3 }
+        if g_a == 70 { mut want = 1 }
+        if g_a == 76 { mut want = 4 }
+        if g_a == 77 { mut want = 3 }
+        if want >= 0 {
+            mut r = wa_add(516, g_b, 0 - 38)
+        }
+    }
+    mut r = 0
+    if want >= 0 {
+        if g_b != want { mut r = fail_count(want) }
+        mut r = 1
+    }
+}
+
+// call_builtin
+fn wa_builtin() (r: i64)
+{
+    let want: i64 = 0
+    if wa_coro_builtin() == 0 {
+        if wa_plain_builtin() == 0 {
+            if wa_os_builtin() == 0 {
+                // the rest is in the runtime written in alang
+                mut want = rtl_arity(g_a)
+                if g_a == 1 { mut want = 1 }
+                if g_a == 2 { mut want = 1 }
+                if g_a == 4 { mut want = 1 }
+                if g_a == 5 { mut want = 1 }
+                if g_a == 29 { mut want = 2 }
+                if g_a == 31 { mut want = 1 }
+                if g_a == 37 { mut want = 2 }
+                if g_a == 74 { mut want = 2 }
+                if want < 0 {
+                    mut r = wa_unsupported("this builtin is not available on the web")
+                    mut r = wa_add(518, g_b, 0)
+                } else {
+                    if g_b != want { mut r = fail_count(want) }
+                    mut r = wa_call(wa_rtl(g_a), g_b)
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// One DFVM instruction, with its operands read.
+fn wa_ins(op: i64) (r: i64)
+{
+    let f: i64 = 0
+    mut f = 0
+    if g_fn_idx >= 0 {
+        if g_emit == 1 {
+            mut f = __mem_load(g_sym_aux + g_fn_idx * 8)
+        }
+    }
+    if op == 97 {
+        mut r = wa_builtin()
+    } else {
+    if op == 96 {
+        if g_ext >= 0 {
+            if host_slots(__mem_load(g_wh_par + g_ext * 8), __mem_load(g_wh_np + g_ext * 8)) != g_b {
+                mut r = fail("the argument count is not that of the .extern line")
+            }
+            mut r = wa_call_host(g_ext, g_b)
+        } else {
+            mut r = wa_call(f, g_b)
+        }
+    } else {
+    if op == 300 {
+        if g_ext >= 0 {
+            mut r = wa_unsupported("a function of the host has no function value")
+        }
+        mut r = wa_use(f + 4294967296)
+        mut r = wa_add(300, f, 0)
+    } else {
+    if op == 3 {
+        mut r = wa_add(1, g_w_astr + g_a, 0)
+        // the strings of a function that is left out are left out too
+        if g_w_drop == 1 { mut g_strs_pos = g_a }
+    } else {
+    if op == 4 {
+        mut r = wa_add(1, 0, 0)
+    } else {
+    if op == 98 {
+        if g_b == 0 {
+            mut r = fail("call_ptr counts the function value, so its count is at least 1")
+            mut g_b = 1
+        }
+        mut r = wa_add(98, 0, g_b)
+    } else {
+    if op == 144 {
+        if is_coro() == 1 {
+            mut r = wa_add(508, 0, 0)
+            mut r = wa_add(504, 0, 0)
+        } else {
+            mut r = wa_add(68, 0, 0)
+        }
+    } else {
+    if op == 255 {
+        // the end of the program with status 0
+        mut r = wa_add(1, 0, 0)
+        mut r = wa_call_host(__mem_load(g_wh_bid + 56 * 8) - 1, 1)
+        mut r = wa_add(525, 0, 0)
+    } else {
+    if op == 99 {
+        mut r = wa_unsupported("syscall is not available on the web")
+    } else {
+        mut f = op
+        if op == 145 { mut f = 84 }
+        if f == 84 {
+            if is_coro() == 1 { mut f = 524 }
+        }
+        mut r = wa_add(f, g_a, 0)
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    mut r = 0
+}
+
+// --- the shape of a function ---
+
+// How many values operation op (with operands a and b) takes from the
+// operand stack.  The operations from 500 on are not DFVM instructions:
+//   500 a b  call function a of the host with b arguments
+//   501 a    push a copy of the value a places below the top
+//   502 a    take away the a values below the top
+//   503 a b  the coroutine waits: for a (1 a full channel, 2 an empty
+//            one), the channel b places below the top
+//   504      suspend the coroutine; it goes on behind this
+//   505      the coroutine waits no longer
+//   506      push the frame of the running coroutine
+//   507      run the coroutine on top until its next yield; 0
+//   508      the value on top is what the coroutine yields
+//   509      yield_to: the port and the value; the value stays
+//   510      the coroutine yields 0
+//   511 a    the float instruction a on two floats
+//   512 513 514 515   f2i, i2f, f32_round, fsqrt
+//   516 a b  drop a values and push the number b
+//   517      alloca
+//   518 a    stop the program (a arguments)
+//   519 520 521       atomic_add, atomic_cas, atomic_swap
+//   522      mem_grow
+//   523 a b  coro_create, with b arguments, by function a of the runtime
+//   524      the coroutine ends with the value on top
+//   525      the program never gets here
+//   526      thread_wait
+fn wa_pops(op: i64, a: i64, b: i64) (r: i64)
+{
+    mut r = 0
+    if op >= 16 {
+        if op <= 53 { mut r = 2 }
+    }
+    if op == 25 { mut r = 1 }
+    if op == 51 { mut r = 1 }
+    if op == 65 { mut r = 1 }
+    if op == 67 { mut r = 1 }
+    if op == 68 { mut r = 1 }
+    if op == 81 { mut r = 1 }
+    if op == 82 { mut r = 1 }
+    if op == 84 { mut r = 1 }
+    if op == 85 { mut r = 2 }
+    if op == 96 { mut r = b }
+    if op == 98 { mut r = b }
+    if op >= 301 {
+        if op <= 320 { mut r = 2 - (op & 1) }
+    }
+    if op >= 500 {
+        if op == 500 { mut r = b }
+        if op == 502 { mut r = a + 1 }
+        if op == 507 { mut r = 1 }
+        if op == 508 { mut r = 1 }
+        if op == 509 { mut r = 2 }
+        if op == 511 { mut r = 2 }
+        if op >= 512 {
+            if op <= 515 { mut r = 1 }
+        }
+        if op == 516 { mut r = a }
+        if op == 517 { mut r = 1 }
+        if op == 518 { mut r = a }
+        if op == 519 { mut r = 2 }
+        if op == 520 { mut r = 3 }
+        if op == 521 { mut r = 2 }
+        if op == 522 { mut r = 1 }
+        if op == 523 { mut r = b }
+        if op == 524 { mut r = 1 }
+        if op == 526 { mut r = 2 }
+    }
+}
+
+// How many values operation op puts on the operand stack: 0 or 1.
+fn wa_pushes(op: i64) (r: i64)
+{
+    mut r = 1
+    if op == 65 { mut r = 0 }
+    if op == 67 { mut r = 0 }
+    if op == 68 { mut r = 0 }
+    if op >= 80 {
+        if op <= 85 { mut r = 0 }
+    }
+    if op >= 301 {
+        if op <= 320 { mut r = op & 1 }
+    }
+    if op >= 503 {
+        if op <= 505 { mut r = 0 }
+    }
+    if op == 508 { mut r = 0 }
+    if op == 510 { mut r = 0 }
+    if op == 524 { mut r = 0 }
+    if op == 525 { mut r = 0 }
+}
+
+// 1 when the program does not go on behind operation op.
+fn wa_ends(op: i64) (r: i64)
+{
+    mut r = 0
+    if op == 80 { mut r = 1 }
+    if op == 84 { mut r = 1 }
+    if op == 85 { mut r = 1 }
+    if op == 504 { mut r = 1 }
+    if op == 524 { mut r = 1 }
+    if op == 525 { mut r = 1 }
+}
+
+// An error at operation i of the function being written.
+fn wa_fail(i: i64, msg: i64) (r: i64)
+{
+    let line: i64 = 0
+    mut line = g_line
+    mut g_line = __mem_load(g_wi_line + (g_wi_base + i) * 8)
+    mut r = fail(msg)
+    mut g_line = line
+    mut r = 0
+}
+
+// A branch to label p arrives there with depth d.  Returns 1, or 0 when
+// another branch arrives with another depth.
+fn wa_arrive(p: i64, d: i64) (r: i64)
+{
+    let t: i64 = 0
+    mut t = __mem_load(g_wp_tdep + p * 8)
+    mut r = 1
+    if t < 0 {
+        __mem_store(g_wp_tdep + p * 8, d)
+    } else {
+        if t != d { mut r = 0 }
+    }
+}
+
+// Follow the operand stack through the n operations of the function: the
+// depth at each of them and at the labels.
+fn wa_depths(n: i64) (r: i64)
+{
+    let i: i64 = 0
+    let op: i64 = 0
+    let a: i64 = 0
+    let again: i64 = 0
+    if n + 2 > g_wp_cap {
+        while n + 2 > g_wp_cap {
+            mut g_wp_cap = g_wp_cap * 2
+        }
+        mut g_wp_dep = alloc(g_wp_cap * 8)
+        mut g_wp_tgt = alloc(g_wp_cap * 8)
+        mut g_wp_tdep = alloc(g_wp_cap * 8)
+        mut g_wp_blk = alloc(g_wp_cap * 8)
+        mut g_wp_loop = alloc(g_wp_cap * 8)
+        mut g_wp_in = alloc(g_wp_cap * 8)
+        mut g_wp_head = alloc(g_wp_cap * 8)
+        mut g_wp_next = alloc(g_wp_cap * 8)
+        mut g_wp_seg = alloc(g_wp_cap * 8)
+        mut g_ws_kind = alloc(g_wp_cap * 16)
+        mut g_ws_lab = alloc(g_wp_cap * 16)
+        mut g_ws_end = alloc(g_wp_cap * 16)
+    }
+    mut i = 0
+    while i <= n {
+        __mem_store(g_wp_tgt + i * 8, 0)
+        __mem_store(g_wp_tdep + i * 8, 0 - 1)
+        __mem_store(g_wp_blk + i * 8, 0 - 1)
+        __mem_store(g_wp_loop + i * 8, 0)
+        __mem_store(g_wp_head + i * 8, 0 - 1)
+        mut i = i + 1
+    }
+    mut g_w_al = 0
+    mut i = 0
+    while i < n {
+        mut op = __mem_load(g_wi_op + (g_wi_base + i) * 8)
+        if op >= 80 {
+            if op <= 82 {
+                mut a = __mem_load(g_wi_a + (g_wi_base + i) * 8)
+                __mem_store(g_wp_tgt + a * 8, 1)
+            }
+            if op == 504 { __mem_store(g_wp_tgt + (i + 1) * 8, 1) }
+            if op == 517 { mut g_w_al = 1 }
+        }
+        mut i = i + 1
+    }
+    // Once from the top to the bottom, and again when a branch back has
+    // reached a label that nothing in front of it reaches.
+    mut again = 1
+    while again == 1 {
+        mut again = wa_follow(n)
+        if g_errors > 0 { mut again = 0 }
+    }
+    mut r = 0
+}
+
+// One run of wa_depths.  It ends at an error.  Returns 1 when another run
+// is needed.
+fn wa_follow(n: i64) (r: i64)
+{
+    let i: i64 = 0
+    let op: i64 = 0
+    let a: i64 = 0
+    let d: i64 = 0
+    let dead: i64 = 0
+    let k: i64 = 0
+    let back: i64 = 0
+    mut d = 0
+    mut dead = 0
+    mut back = 0
+    mut g_w_max = 0
+    mut g_w_ymax = 0
+    mut i = 0
+    while i <= n {
+        if __mem_load(g_wp_tgt + i * 8) == 1 {
+            if dead == 1 {
+                // only branches arrive here
+                mut k = __mem_load(g_wp_tdep + i * 8)
+                if k >= 0 {
+                    mut d = k
+                    mut dead = 0
+                }
+            } else {
+                if wa_arrive(i, d) == 0 {
+                    mut r = wa_fail(i - 1, "the operand stack has another depth here than at a branch to the next label")
+                    mut i = n + 1
+                }
+            }
+        }
+        if i <= n {
+            if dead == 1 {
+                __mem_store(g_wp_dep + i * 8, 0 - 1)
+            } else {
+                __mem_store(g_wp_dep + i * 8, d)
+            }
+        }
+        if (i < n) & (dead == 0) {
+            mut op = __mem_load(g_wi_op + (g_wi_base + i) * 8)
+            mut a = __mem_load(g_wi_a + (g_wi_base + i) * 8)
+            mut k = wa_pops(op, a, __mem_load(g_wi_b + (g_wi_base + i) * 8))
+            if op == 501 {
+                if a >= d { mut k = d + 1 }
+            }
+            if k > d {
+                mut r = wa_fail(i, "the operand stack holds fewer values than this instruction takes")
+                mut i = n + 1
+            } else {
+                mut d = d - k
+                if (op >= 80) & (op <= 82) {
+                    if a <= i {
+                        if __mem_load(g_wp_tdep + a * 8) < 0 { mut back = 1 }
+                    }
+                    if wa_arrive(a, d) == 0 {
+                        mut r = wa_fail(i, "the operand stack has another depth here than at the label")
+                        mut i = n + 1
+                    }
+                }
+                if op == 504 {
+                    mut k = wa_arrive(i + 1, d)
+                    if d > g_w_ymax { mut g_w_ymax = d }
+                    if d > 16 {
+                        mut r = wa_fail(i, "a coroutine keeps at most 16 values on its stack across a yield")
+                        mut i = n + 1
+                    }
+                }
+                mut d = d + wa_pushes(op)
+                if d > g_w_max { mut g_w_max = d }
+                mut dead = wa_ends(op)
+            }
+        }
+        mut i = i + 1
+    }
+    mut r = back
+}
+
+// Put blocks and loops around the labels of the function of n operations.
+// A label that is branched to from below is the head of a loop, which
+// ends behind the last of these branches; a label that is branched to
+// from above is the end of a block, which starts in front of the first
+// one, at a place where the stack is empty.  Blocks and loops must lie
+// inside each other, so some start earlier or end later than they need.
+// Returns 1, or 0 when a branch goes into a loop from outside.
+fn wa_shape(n: i64) (r: i64)
+{
+    let i: i64 = 0
+    let op: i64 = 0
+    let p: i64 = 0
+    let q: i64 = 0
+    let e: i64 = 0
+    let s: i64 = 0
+    let old: i64 = 0
+    let ep: i64 = 0
+    let ok: i64 = 0
+    mut ok = 1
+    // the branches: g_wp_blk the start, g_wp_loop the end they need
+    mut ep = 0
+    mut i = 0
+    while i < n {
+        if __mem_load(g_wp_dep + i * 8) >= 0 {
+            if __mem_load(g_wp_dep + i * 8) == 0 { mut ep = i }
+            if __mem_load(g_wp_tgt + i * 8) == 1 { mut ep = i }
+            mut op = __mem_load(g_wi_op + (g_wi_base + i) * 8)
+            if op >= 80 {
+                if op <= 82 {
+                    mut p = __mem_load(g_wi_a + (g_wi_base + i) * 8)
+                    if p > i {
+                        if __mem_load(g_wp_blk + p * 8) < 0 {
+                            __mem_store(g_wp_blk + p * 8, ep)
+                        }
+                    } else {
+                        __mem_store(g_wp_loop + p * 8, i + 1)
+                    }
+                }
+            }
+        }
+        mut i = i + 1
+    }
+    // a loop that starts inside another one ends inside it
+    mut i = n
+    while i > 0 {
+        mut i = i - 1
+        mut e = __mem_load(g_wp_loop + i * 8)
+        if e > 0 {
+            mut q = i + 1
+            while q < e {
+                if __mem_load(g_wp_loop + q * 8) > e {
+                    mut e = __mem_load(g_wp_loop + q * 8)
+                }
+                mut q = q + 1
+            }
+            __mem_store(g_wp_loop + i * 8, e)
+        }
+    }
+    // the innermost loop around each place, not counting one that starts
+    // there
+    mut q = 0 - 1
+    mut i = 0
+    while i <= n {
+        mut e = 1
+        while e == 1 {
+            mut e = 0
+            if q >= 0 {
+                if __mem_load(g_wp_loop + q * 8) <= i {
+                    mut q = __mem_load(g_wp_in + q * 8)
+                    mut e = 1
+                }
+            }
+        }
+        __mem_store(g_wp_in + i * 8, q)
+        if __mem_load(g_wp_loop + i * 8) > 0 { mut q = i }
+        mut i = i + 1
+    }
+    // the starts of the blocks
+    mut p = 1
+    while p <= n {
+        mut s = __mem_load(g_wp_blk + p * 8)
+        if s >= 0 {
+            mut old = 0 - 1
+            while old != s {
+                mut old = s
+                // a block that ends inside this one starts inside it
+                mut q = p - 1
+                while q > s {
+                    mut e = __mem_load(g_wp_blk + q * 8)
+                    if e >= 0 {
+                        if e < s { mut s = e }
+                    }
+                    mut q = q - 1
+                }
+                // and so does a loop
+                mut q = __mem_load(g_wp_in + s * 8)
+                mut e = 1
+                while e == 1 {
+                    mut e = 0
+                    if q >= 0 {
+                        if __mem_load(g_wp_loop + q * 8) <= p {
+                            mut s = q
+                            mut q = __mem_load(g_wp_in + q * 8)
+                            mut e = 1
+                        }
+                    }
+                }
+            }
+            if s < __mem_load(g_wp_in + p * 8) { mut ok = 0 }
+            __mem_store(g_wp_blk + p * 8, s)
+            __mem_store(g_wp_next + p * 8, __mem_load(g_wp_head + s * 8))
+            __mem_store(g_wp_head + s * 8, p)
+        }
+        mut p = p + 1
+    }
+    mut r = ok
+}
+
+// --- writing a function ---
+
+fn w_get(local: i64) (r: i64)
+{
+    mut r = w8(0x20)
+    mut r = wu(local)
+}
+
+fn w_set(local: i64) (r: i64)
+{
+    mut r = w8(0x21)
+    mut r = wu(local)
+}
+
+fn w_i64(v: i64) (r: i64)
+{
+    mut r = w8(0x42)
+    mut r = ws(v)
+}
+
+fn w_i32(v: i64) (r: i64)
+{
+    mut r = w8(0x41)
+    mut r = ws(v)
+}
+
+// i64.load and i64.store at an address (i32) plus off.
+fn w_load(off: i64) (r: i64)
+{
+    mut r = w8(0x29)
+    mut r = w8(3)
+    mut r = wu(off)
+}
+
+fn w_store(off: i64) (r: i64)
+{
+    mut r = w8(0x37)
+    mut r = w8(3)
+    mut r = wu(off)
+}
+
+// The word at off in the frame of the coroutine becomes the number v, or
+// the value of a local.
+fn w_frame_num(off: i64, v: i64) (r: i64)
+{
+    mut r = w_get(g_w_fr)
+    mut r = w_i64(v)
+    mut r = w_store(off)
+}
+
+fn w_frame_local(off: i64, local: i64) (r: i64)
+{
+    mut r = w_get(g_w_fr)
+    mut r = w_get(local)
+    mut r = w_store(off)
+}
+
+// The values from depth lo to depth hi go from the stack into the stack
+// locals, and back.
+fn w_spill(lo: i64, hi: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut k = hi
+    while k > lo {
+        mut k = k - 1
+        mut r = w_set(g_w_s0 + k)
+    }
+    mut r = 0
+}
+
+fn w_fill(lo: i64, hi: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut k = lo
+    while k < hi {
+        mut r = w_get(g_w_s0 + k)
+        mut k = k + 1
+    }
+    mut r = 0
+}
+
+// A comparison: its i32 result becomes an i64.  When the next operation
+// wants an i32 again (w_cond), the last byte is taken back.
+fn w_cmp_done() (r: i64)
+{
+    mut r = w8(0xAD)
+    mut g_w_cmp = __mem_load(g_w_body + 8)
+    mut r = 0
+}
+
+// The i64 on top becomes the i32 1 when it is not zero, else 0; with neg
+// 1 the other way round.
+fn w_cond(neg: i64) (r: i64)
+{
+    if __mem_load(g_w_body + 8) == g_w_cmp {
+        __mem_store(g_w_body + 8, g_w_cmp - 1)
+        if neg == 1 { mut r = w8(0x45) }
+    } else {
+        if neg == 1 {
+            mut r = w8(0x50)
+        } else {
+            mut r = w_i64(0)
+            mut r = w8(0x52)
+        }
+    }
+    mut g_w_cmp = 0
+    mut r = 0
+}
+
+// The distance from here to label p, which is further down (back 0) or
+// not (back 1), as br counts it.  With br_table it is the distance to the
+// place where the loop starts over.
+fn w_dist(p: i64, back: i64) (r: i64)
+{
+    let k: i64 = 0
+    if g_w_disp == 1 {
+        if back == 1 {
+            mut r = g_w_segs - 1 - g_w_seg + g_w_co
+        } else {
+            mut r = __mem_load(g_wp_seg + p * 8) - g_w_seg - 1
+        }
+    } else {
+        mut r = 0 - 1
+        mut k = g_ws_n
+        while k > 0 {
+            mut k = k - 1
+            if __mem_load(g_ws_lab + k * 8) == p {
+                if __mem_load(g_ws_kind + k * 8) == back {
+                    mut r = g_ws_n - 1 - k
+                    mut k = 0
+                }
+            }
+        }
+        if r < 0 {
+            mut r = fail("internal: no block around a branch")
+            mut r = 0
+        }
+    }
+}
+
+// The branch op (80 br, 81 br_if, 82 br_ifz) at place i to label p.
+fn w_branch(op: i64, i: i64, p: i64) (r: i64)
+{
+    let back: i64 = 0
+    let below: i64 = 0
+    mut back = 0
+    if p <= i { mut back = 1 }
+    if op == 80 {
+        mut r = w_spill(0, g_w_d)
+    } else {
+        mut below = g_w_d - 1
+        if below > 0 {
+            mut r = w_set(g_w_t0)
+            mut r = w_spill(0, below)
+            mut r = w_get(g_w_t0)
+            mut g_w_sp = 1
+        }
+        mut r = w_cond(op - 81)
+    }
+    if g_w_disp == 1 {
+        if back == 1 {
+            mut r = w_i32(__mem_load(g_wp_seg + p * 8))
+            mut r = w_set(g_w_pc)
+        }
+    }
+    if op == 80 {
+        mut r = w8(0x0C)
+    } else {
+        mut r = w8(0x0D)
+    }
+    mut r = wu(w_dist(p, back))
+}
+
+// The memory instructions (see a64_memory), with the offset off.
+fn w_memory(op: i64, off: i64) (r: i64)
+{
+    let ty: i64 = 0
+    let o: i64 = 0
+    mut ty = mem_type(op)
+    mut o = off
+    if (op & 1) == 0 {
+        mut r = w_set(g_w_t0)
+    }
+    if off < 0 {
+        mut r = w_i64(off)
+        mut r = w8(0x7C)
+        mut o = 0
+    }
+    mut r = w8(0xA7)
+    if (op & 1) == 1 {
+        if ty == 0 { mut r = w8(0x29)  mut r = w8(3) }
+        if ty == 10 { mut r = w8(0x31)  mut r = w8(0) }
+        if ty == 4 { mut r = w8(0x34)  mut r = w8(2) }
+        if ty == 8 { mut r = w8(0x35)  mut r = w8(2) }
+        if ty == 5 { mut r = w8(0x32)  mut r = w8(1) }
+        if ty == 9 { mut r = w8(0x33)  mut r = w8(1) }
+        if ty == 6 { mut r = w8(0x30)  mut r = w8(0) }
+        if ty == 11 { mut r = w8(0x2A)  mut r = w8(2) }
+        // i32.load16_u
+        if ty == 12 { mut r = w8(0x2F)  mut r = w8(1) }
+        mut r = wu(o)
+        if ty == 12 {
+            // the upper half of a float of 4 bytes: i32.shl by 16 ;
+            // f32.reinterpret_i32
+            mut r = w_i32(16)
+            mut r = w8(0x74)
+            mut r = w8(0xBE)
+        }
+        if ty >= 11 {
+            // f64.promote_f32 ; i64.reinterpret_f64
+            mut r = w8(0xBB)
+            mut r = w8(0xBD)
+        }
+    } else {
+        mut r = w_get(g_w_t0)
+        if ty >= 11 {
+            // f64.reinterpret_i64 ; f32.demote_f64
+            mut r = w8(0xBF)
+            mut r = w8(0xB6)
+        }
+        if ty == 12 {
+            // The upper half, rounded to nearest even; a NaN keeps its
+            // sign and becomes a quiet NaN.  With w the bits:
+            // (w >> 16) | 64 when (w & 0x7FFFFFFF) > 0x7F800000, else
+            // (((w >> 16) & 1) + w + 0x7FFF) >> 16
+            mut r = w8(0xBC)
+            mut r = w_set(g_w_pc)
+            mut r = w_get(g_w_pc)
+            mut r = w_i32(16)
+            mut r = w8(0x76)
+            mut r = w_i32(64)
+            mut r = w8(0x72)
+            mut r = w_get(g_w_pc)
+            mut r = w_i32(16)
+            mut r = w8(0x76)
+            mut r = w_i32(1)
+            mut r = w8(0x71)
+            mut r = w_get(g_w_pc)
+            mut r = w8(0x6A)
+            mut r = w_i32(32767)
+            mut r = w8(0x6A)
+            mut r = w_i32(16)
+            mut r = w8(0x76)
+            mut r = w_get(g_w_pc)
+            mut r = w_i32(2147483647)
+            mut r = w8(0x71)
+            mut r = w_i32(2139095040)
+            mut r = w8(0x4B)
+            mut r = w8(0x1B)
+        }
+        if ty == 0 { mut r = w8(0x37)  mut r = w8(3) }
+        if ty == 10 { mut r = w8(0x3C)  mut r = w8(0) }
+        if ty == 4 { mut r = w8(0x3E)  mut r = w8(2) }
+        if ty == 5 { mut r = w8(0x3D)  mut r = w8(1) }
+        if ty == 11 { mut r = w8(0x38)  mut r = w8(2) }
+        // i32.store16
+        if ty == 12 { mut r = w8(0x3B)  mut r = w8(1) }
+        mut r = wu(o)
+    }
+    mut r = 0
+}
+
+// The whole-number instructions: the opcode of WebAssembly.
+fn w_binary(op: i64) (r: i64)
+{
+    let c: i64 = 0
+    mut c = 0
+    if op == 16 { mut c = 0x7C }
+    if op == 17 { mut c = 0x7D }
+    if op == 18 { mut c = 0x7E }
+    if op == 19 { mut c = 0x7F }
+    if op == 20 { mut c = 0x81 }
+    if op == 48 { mut c = 0x83 }
+    if op == 49 { mut c = 0x84 }
+    if op == 50 { mut c = 0x85 }
+    if op == 52 { mut c = 0x86 }
+    if op == 53 { mut c = 0x87 }
+    if c > 0 {
+        mut r = w8(c)
+    } else {
+        if op == 32 { mut c = 0x51 }
+        if op == 33 { mut c = 0x52 }
+        if op == 34 { mut c = 0x53 }
+        if op == 35 { mut c = 0x57 }
+        if op == 36 { mut c = 0x55 }
+        if op == 37 { mut c = 0x59 }
+        if op == 38 { mut c = 0x54 }
+        if op == 39 { mut c = 0x58 }
+        if c > 0 {
+            mut r = w8(c)
+            mut r = w_cmp_done()
+        } else {
+            mut r = fail("internal: an instruction without WebAssembly code")
+        }
+    }
+    mut r = 0
+}
+
+// The operations from 500 on (see wa_pops).
+fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
+{
+    let d: i64 = 0
+    let k: i64 = 0
+    mut d = g_w_d
+    if op == 500 {
+        mut r = w8(0x10)
+        mut r = wu(g_wh_imps + __mem_load(g_wh_imp + a * 8) - 1)
+    }
+    if op == 501 {
+        mut k = d - 1 - a
+        mut r = w_spill(k, d)
+        mut r = w_fill(k, d)
+        mut r = w_get(g_w_s0 + k)
+    }
+    if op == 502 {
+        mut r = w_set(g_w_t0)
+        mut k = 0
+        while k < a {
+            mut r = w8(0x1A)
+            mut k = k + 1
+        }
+        mut r = w_get(g_w_t0)
+    }
+    if op == 503 {
+        mut k = d - 1 - b
+        mut r = w_spill(k, d)
+        mut r = w_fill(k, d)
+        mut r = w_frame_num(32, a)
+        mut r = w_frame_local(40, g_w_s0 + k)
+        mut r = w_frame_num(24, 0)
+    }
+    if op == 504 {
+        mut r = w_spill(0, d)
+        mut r = w_i32(__mem_load(g_wp_seg + (i + 1) * 8))
+        mut r = w_set(g_w_pc)
+        mut r = w8(0x0C)
+        mut r = wu(g_w_segs - 1 - g_w_seg)
+    }
+    if op == 505 {
+        mut r = w_frame_num(32, 0)
+        mut r = w_frame_num(40, 0)
+    }
+    if op == 506 {
+        mut r = w8(0x23)
+        mut r = w8(1)
+    }
+    if op == 507 {
+        // global 1 (the running coroutine) is the frame during the call
+        mut r = w_set(g_w_t0)
+        mut r = w8(0x23)
+        mut r = w8(1)
+        mut r = w_set(g_w_t1)
+        mut r = w_get(g_w_t0)
+        mut r = w8(0x24)
+        mut r = w8(1)
+        mut r = w_get(g_w_t0)
+        mut r = w8(0xA7)
+        mut r = w_load(8)
+        mut r = w8(0xA7)
+        mut r = w8(0x11)
+        mut r = wu(wt_arity(0))
+        mut r = w8(0)
+        mut r = w8(0x1A)
+        mut r = w_get(g_w_t1)
+        mut r = w8(0x24)
+        mut r = w8(1)
+        mut r = w_i64(0)
+    }
+    if op == 508 {
+        mut r = w_set(g_w_t0)
+        mut r = w_frame_local(24, g_w_t0)
+    }
+    if op == 509 {
+        mut r = w_set(g_w_t0)
+        mut r = w_set(g_w_t1)
+        mut r = w_frame_local(64, g_w_t1)
+        mut r = w_frame_local(24, g_w_t0)
+        mut r = w_get(g_w_t0)
+    }
+    if op == 510 { mut r = w_frame_num(24, 0) }
+    if op == 511 {
+        mut r = w_set(g_w_t0)
+        mut r = w8(0xBF)
+        mut r = w_get(g_w_t0)
+        mut r = w8(0xBF)
+        mut r = w8(a)
+        mut r = w8(0xBD)
+    }
+    if op == 512 {
+        // i64.trunc_sat_f64_s
+        mut r = w8(0xBF)
+        mut r = w8(0xFC)
+        mut r = w8(6)
+    }
+    if op == 513 {
+        mut r = w8(0xB9)
+        mut r = w8(0xBD)
+    }
+    if op == 514 {
+        mut r = w8(0xBF)
+        mut r = w8(0xB6)
+        mut r = w8(0xBB)
+        mut r = w8(0xBD)
+    }
+    if op == 515 {
+        mut r = w8(0xBF)
+        mut r = w8(0x9F)
+        mut r = w8(0xBD)
+    }
+    if op == 516 {
+        mut k = 0
+        while k < a {
+            mut r = w8(0x1A)
+            mut k = k + 1
+        }
+        mut r = w_i64(b)
+    }
+    if op == 518 {
+        mut r = w8(0)
+        mut r = w_i64(0)
+    }
+    if op == 517 {
+        // The size, rounded up to 16 bytes, must fit between the stack
+        // pointer (global 0) and the start of the stack.
+        mut r = w8(0xA7)
+        mut r = w_i32(15)
+        mut r = w8(0x6A)
+        mut r = w_i32(0 - 16)
+        mut r = w8(0x71)
+        mut r = w_set(g_w_pc)
+        mut r = w8(0x23)
+        mut r = w8(0)
+        mut r = w_i32(g_w_astk)
+        mut r = w8(0x6B)
+        mut r = w_get(g_w_pc)
+        mut r = w8(0x49)
+        mut r = w8(0x04)
+        mut r = w8(0x40)
+        mut r = w8(0)
+        mut r = w8(0x0B)
+        mut r = w8(0x23)
+        mut r = w8(0)
+        mut r = w_get(g_w_pc)
+        mut r = w8(0x6B)
+        mut r = w8(0x24)
+        mut r = w8(0)
+        mut r = w8(0x23)
+        mut r = w8(0)
+        mut r = w8(0xAD)
+    }
+    if op == 519 {
+        mut r = w_set(g_w_t0)
+        mut r = w_set(g_w_t1)
+        mut r = w_get(g_w_t1)
+        mut r = w8(0xA7)
+        mut r = w_load(0)
+        mut r = w_get(g_w_t1)
+        mut r = w8(0xA7)
+        mut r = w_get(g_w_t1)
+        mut r = w8(0xA7)
+        mut r = w_load(0)
+        mut r = w_get(g_w_t0)
+        mut r = w8(0x7C)
+        mut r = w_store(0)
+    }
+    if op == 520 {
+        // the address and the old value in stack locals
+        mut k = g_w_s0 + d - 3
+        mut r = w_set(g_w_t0)
+        mut r = w_set(g_w_t1)
+        mut r = w_set(k)
+        mut r = w_get(k)
+        mut r = w8(0xA7)
+        mut r = w_load(0)
+        mut r = w_set(k + 1)
+        mut r = w_get(k + 1)
+        mut r = w_get(g_w_t1)
+        mut r = w8(0x51)
+        mut r = w8(0x04)
+        mut r = w8(0x40)
+        mut r = w_get(k)
+        mut r = w8(0xA7)
+        mut r = w_get(g_w_t0)
+        mut r = w_store(0)
+        mut r = w8(0x0B)
+        mut r = w_get(k + 1)
+    }
+    if op == 521 {
+        mut r = w_set(g_w_t0)
+        mut r = w_set(g_w_t1)
+        mut r = w_get(g_w_t1)
+        mut r = w8(0xA7)
+        mut r = w_load(0)
+        mut r = w_get(g_w_t1)
+        mut r = w8(0xA7)
+        mut r = w_get(g_w_t0)
+        mut r = w_store(0)
+    }
+    if op == 522 {
+        mut r = w8(0xA7)
+        mut r = w8(0x40)
+        mut r = w8(0)
+        mut r = w8(0xAC)
+    }
+    if op == 523 {
+        // a makes the frame; the arguments go into its slots
+        mut r = w_spill(d - b, d)
+        mut r = w_get(g_w_s0 + d - b)
+        mut r = w_i64(b - 1)
+        mut r = w8(0x10)
+        mut r = wu(wa_index(a))
+        mut r = w_set(g_w_t0)
+        if b > 1 {
+            mut r = w_get(g_w_t0)
+            mut r = w_i64(0)
+            mut r = w8(0x52)
+            mut r = w8(0x04)
+            mut r = w8(0x40)
+            mut k = 0
+            while k < b - 1 {
+                mut r = w_get(g_w_t0)
+                mut r = w8(0xA7)
+                mut r = w_get(g_w_s0 + d - b + 1 + k)
+                mut r = w_store(72 + k * 8)
+                mut k = k + 1
+            }
+            mut r = w8(0x0B)
+        }
+        mut r = w_get(g_w_t0)
+    }
+    if op == 524 {
+        mut r = w_set(g_w_t0)
+        mut r = w_frame_local(24, g_w_t0)
+        mut r = w_frame_num(16, 1)
+        mut r = w_i64(0)
+        mut r = w8(0x0F)
+    }
+    if op == 525 { mut r = w8(0) }
+    if op == 526 {
+        // 0 when the word has another value already
+        mut r = w_set(g_w_t0)
+        mut r = w8(0xA7)
+        mut r = w_load(0)
+        mut r = w_get(g_w_t0)
+        mut r = w8(0x51)
+        mut r = w8(0x04)
+        mut r = w8(0x40)
+        mut r = w8(0)
+        mut r = w8(0x0B)
+        mut r = w_i64(0)
+    }
+    mut r = 0
+}
+
+// The number of function f in the module.
+fn wa_index(f: i64) (r: i64)
+{
+    mut r = g_wh_imps * 2 + __mem_load(g_wf_num + f * 8)
+}
+
+// Operation i of the function.
+fn w_op(i: i64) (r: i64)
+{
+    let op: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    mut op = __mem_load(g_wi_op + (g_wi_base + i) * 8)
+    mut a = __mem_load(g_wi_a + (g_wi_base + i) * 8)
+    mut b = __mem_load(g_wi_b + (g_wi_base + i) * 8)
+    if op >= 500 {
+        mut r = w_own(op, a, b, i)
+    } else {
+    if op >= 301 {
+        mut r = w_memory(op, a)
+    } else {
+    if op == 64 {
+        mut r = w_get(a)
+    } else {
+    if op == 65 {
+        mut r = w_set(a)
+    } else {
+    if op == 1 {
+        mut r = w_i64(a)
+    } else {
+    if op == 66 {
+        mut r = w8(0x23)
+        mut r = wu(3 + a)
+    } else {
+    if op == 67 {
+        mut r = w8(0x24)
+        mut r = wu(3 + a)
+    } else {
+    if op == 68 {
+        mut r = w8(0x1A)
+    } else {
+    if op == 96 {
+        mut r = w8(0x10)
+        mut r = wu(wa_index(a))
+    } else {
+    if op == 98 {
+        // the function value lies below its b - 1 arguments
+        if b > 1 {
+            mut r = w_spill(g_w_d - b, g_w_d)
+            mut r = w_fill(g_w_d - b + 1, g_w_d)
+            mut r = w_get(g_w_s0 + g_w_d - b)
+        }
+        mut r = w8(0xA7)
+        mut r = w8(0x11)
+        mut r = wu(wt_arity(b - 1))
+        mut r = w8(0)
+    } else {
+    if op == 300 {
+        mut r = w_i64(__mem_load(g_wf_tab + a * 8))
+    } else {
+    if op == 25 {
+        // times -1
+        mut r = w_i64(0 - 1)
+        mut r = w8(0x7E)
+    } else {
+    if op == 51 {
+        mut r = w_cond(1)
+        mut r = w_cmp_done()
+    } else {
+    if op == 86 {
+        mut r = w8(0x23)
+        mut r = w8(2)
+    } else {
+    if op == 84 {
+        if g_w_al == 1 {
+            mut r = w_get(g_w_sv)
+            mut r = w8(0x24)
+            mut r = w8(0)
+        }
+        mut r = w8(0x0F)
+    } else {
+    if op == 85 {
+        // ret2: the second result is in global 2
+        mut r = w8(0x24)
+        mut r = w8(2)
+        if g_w_al == 1 {
+            mut r = w_get(g_w_sv)
+            mut r = w8(0x24)
+            mut r = w8(0)
+        }
+        mut r = w8(0x0F)
+    } else {
+    if op >= 80 {
+        mut r = w_branch(op, i, a)
+    } else {
+        mut r = w_binary(op)
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    mut r = 0
+}
+
+// Open the block or the loop (kind 1) of label p, which ends at end.
+fn w_open(kind: i64, p: i64, end: i64) (r: i64)
+{
+    __mem_store(g_ws_kind + g_ws_n * 8, kind)
+    __mem_store(g_ws_lab + g_ws_n * 8, p)
+    __mem_store(g_ws_end + g_ws_n * 8, end)
+    mut g_ws_n = g_ws_n + 1
+    mut r = w8(2 + kind)
+    mut r = w8(0x40)
+}
+
+// The blocks and loops that end or start at place i.
+fn w_scopes(i: i64) (r: i64)
+{
+    let more: i64 = 0
+    let p: i64 = 0
+    let e: i64 = 0
+    mut more = 1
+    while more == 1 {
+        mut more = 0
+        if g_ws_n > 0 {
+            if __mem_load(g_ws_end + (g_ws_n - 1) * 8) == i {
+                mut r = w8(0x0B)
+                mut g_ws_n = g_ws_n - 1
+                mut more = 1
+            }
+        }
+    }
+    // what starts here, from the outermost: the list of blocks has the
+    // one that ends last in front
+    mut e = __mem_load(g_wp_loop + i * 8)
+    mut p = __mem_load(g_wp_head + i * 8)
+    while p >= 0 {
+        if e >= p {
+            mut r = w_open(1, i, e)
+            mut e = 0
+        }
+        mut r = w_open(0, p, p)
+        mut p = __mem_load(g_wp_next + p * 8)
+        if p == 0 { mut p = 0 - 1 }
+    }
+    if e > 0 {
+        mut r = w_open(1, i, e)
+    }
+    mut r = 0
+}
+
+// The number of every label for br_table; the start of the function is
+// number 0.  Returns how many there are.
+fn wa_segments(n: i64) (r: i64)
+{
+    let i: i64 = 0
+    let k: i64 = 0
+    mut k = 0
+    __mem_store(g_wp_seg, 0)
+    mut i = 1
+    while i <= n {
+        if __mem_load(g_wp_tgt + i * 8) == 1 {
+            mut k = k + 1
+            __mem_store(g_wp_seg + i * 8, k)
+        }
+        mut i = i + 1
+    }
+    mut r = k + 1
+}
+
+// The start of a function that uses br_table: a coroutine takes its slots
+// and its operand stack from the frame, then the loop, the blocks and the
+// table.
+fn w_disp_begin(slots: i64) (r: i64)
+{
+    let k: i64 = 0
+    if g_w_co == 1 {
+        mut r = w8(0x23)
+        mut r = w8(1)
+        mut r = w8(0xA7)
+        mut r = w_set(g_w_fr)
+        mut k = 0
+        while k < slots {
+            mut r = w_get(g_w_fr)
+            mut r = w_load(72 + k * 8)
+            mut r = w_set(k)
+            mut k = k + 1
+        }
+        mut k = 0
+        while k < g_w_ymax {
+            mut r = w_get(g_w_fr)
+            mut r = w_load(80 + (slots + k) * 8)
+            mut r = w_set(g_w_s0 + k)
+            mut k = k + 1
+        }
+        mut r = w_get(g_w_fr)
+        mut r = w_load(0)
+        mut r = w8(0xA7)
+        mut r = w_set(g_w_pc)
+    }
+    mut r = w8(3)
+    mut r = w8(0x40)
+    mut k = 0
+    while k < g_w_segs + g_w_co {
+        mut r = w8(2)
+        mut r = w8(0x40)
+        mut k = k + 1
+    }
+    mut r = w_get(g_w_pc)
+    mut r = w8(0x0E)
+    mut r = wu(g_w_segs - 1)
+    mut k = 0
+    while k < g_w_segs {
+        mut r = wu(k)
+        mut k = k + 1
+    }
+    mut r = w8(0x0B)
+}
+
+// The end of such a function: a coroutine is suspended here, with the
+// label where it goes on in g_w_pc.
+fn w_disp_end(slots: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut r = w8(0)
+    if g_w_co == 1 {
+        mut r = w8(0x0B)
+        mut r = w_get(g_w_fr)
+        mut r = w_get(g_w_pc)
+        mut r = w8(0xAD)
+        mut r = w_store(0)
+        mut k = 0
+        while k < slots {
+            mut r = w_frame_local(72 + k * 8, k)
+            mut k = k + 1
+        }
+        mut k = 0
+        while k < g_w_ymax {
+            mut r = w_frame_local(80 + (slots + k) * 8, g_w_s0 + k)
+            mut k = k + 1
+        }
+        mut r = w_i64(0)
+        mut r = w8(0x0F)
+    }
+    mut r = w8(0x0B)
+}
+
+// Write the function being read: its list of operations is complete.
+fn wa_function() (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let slots: i64 = 0
+    let params: i64 = 0
+    let d: i64 = 0
+    let live: i64 = 0
+    mut n = wa_here()
+    mut slots = g_loc_n - g_loc_base
+    mut params = g_par_n
+    mut g_w_co = is_coro()
+    if g_w_co == 1 { mut params = 0 }
+    mut r = wa_depths(n)
+    if g_errors == 0 {
+        mut g_w_disp = g_w_co
+        if g_w_co == 0 {
+            if wa_shape(n) == 0 { mut g_w_disp = 1 }
+        }
+        mut g_w_t0 = slots
+        mut g_w_t1 = slots + 1
+        mut g_w_s0 = slots + 2
+        mut g_w_pc = slots + 2 + g_w_max
+        mut g_w_fr = g_w_pc + 1
+        mut g_w_sv = g_w_pc + 2
+        __mem_store(g_w_body + 8, 0)
+        // the locals: i64 for the slots and the stack, three i32
+        mut r = w8(2)
+        mut r = wu(slots - params + 2 + g_w_max)
+        mut r = w8(0x7E)
+        mut r = w8(3)
+        mut r = w8(0x7F)
+        if g_w_al == 1 {
+            mut r = w8(0x23)
+            mut r = w8(0)
+            mut r = w_set(g_w_sv)
+        }
+        mut g_w_sp = 0
+        mut g_w_cmp = 0
+        mut g_ws_n = 0
+        mut g_w_seg = 0
+        if g_w_disp == 1 {
+            mut g_w_segs = wa_segments(n)
+            mut r = w_disp_begin(slots)
+        }
+        mut live = 1
+        mut i = 0
+        while i <= n {
+            mut d = __mem_load(g_wp_dep + i * 8)
+            if __mem_load(g_wp_tgt + i * 8) == 1 {
+                // the operand stack waits in the stack locals here
+                if live == 1 {
+                    if g_w_sp == 0 { mut r = w_spill(0, d) }
+                }
+                mut g_w_sp = 1
+                if g_w_disp == 1 {
+                    if i > 0 {
+                        mut r = w8(0x0B)
+                        mut g_w_seg = g_w_seg + 1
+                    }
+                }
+            }
+            if g_w_disp == 0 { mut r = w_scopes(i) }
+            mut live = 0
+            if d >= 0 {
+                mut live = 1
+                if i < n {
+                    if g_w_sp == 1 { mut r = w_fill(0, d) }
+                    mut g_w_sp = 0
+                    mut g_w_d = d
+                    mut r = w_op(i)
+                    mut live = 1 - wa_ends(__mem_load(g_wi_op + (g_wi_base + i) * 8))
+                }
+            }
+            mut i = i + 1
+        }
+        if g_w_disp == 1 {
+            mut r = w_disp_end(slots)
+        }
+        // nothing runs past the end of a function
+        mut r = w8(0)
+        mut r = w8(0x0B)
+        __mem_store(g_wf_off + g_scope * 8, __mem_load(g_w_code + 8))
+        mut r = wb_sized(g_w_code, g_w_body)
+        __mem_store(g_wf_len + g_scope * 8, __mem_load(g_w_code + 8) - __mem_load(g_wf_off + g_scope * 8))
+    }
+    mut r = 0
+}
+
+// The start and the end of a function in the text (called with g_depth
+// counting it).
+fn wa_func_begin() (r: i64)
+{
+    __mem_store(g_wi_stack + g_depth * 8, g_wi_base)
+    mut g_wi_base = g_wi_n
+    mut r = wa_drop()
+}
+
+fn wa_func_end() (r: i64)
+{
+    if g_phase == 2 {
+        if g_w_dry == 0 {
+            if g_w_drop + g_kern == 0 { mut r = wa_function() }
+        }
+    }
+    mut g_wi_n = g_wi_base
+    mut g_wi_base = __mem_load(g_wi_stack + g_depth * 8)
+    mut r = 0
+}
+
+// Set g_w_drop for the function g_scope.
+fn wa_drop() (r: i64)
+{
+    mut g_w_drop = 0
+    if g_phase == 2 {
+        if g_w_dry == 0 {
+            if g_scope > 0 {
+                mut g_w_drop = 1 - __mem_load(g_wf_live + g_scope * 8)
+            }
+        }
+    }
+    mut r = 0
+}
+
+// --- the module ---
+
+// The type whose bytes are in g_w_tmp: its number, the same for the same
+// bytes.
+fn wt_number() (r: i64)
+{
+    let i: i64 = 0
+    let j: i64 = 0
+    let n: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let found: i64 = 0
+    mut found = 0 - 1
+    mut n = __mem_load(g_w_tmp + 8)
+    mut a = __mem_load(g_w_tmp)
+    mut i = 0
+    while i < g_wt_n {
+        if found < 0 {
+            if __mem_load(g_wt_len + i * 8) == n {
+                mut b = __mem_load(g_w_types) + __mem_load(g_wt_off + i * 8)
+                mut found = i
+                mut j = 0
+                while j < n {
+                    if __byte_load(a, j) != __byte_load(b, j) {
+                        mut found = 0 - 1
+                        mut j = n
+                    }
+                    mut j = j + 1
+                }
+            }
+        }
+        mut i = i + 1
+    }
+    if found < 0 {
+        mut found = g_wt_n
+        __mem_store(g_wt_off + found * 8, __mem_load(g_w_types + 8))
+        __mem_store(g_wt_len + found * 8, n)
+        mut r = wb_copy(g_w_types, a, n)
+        mut g_wt_n = g_wt_n + 1
+    }
+    mut r = found
+}
+
+// The type of a function of the program with n parameters.
+fn wt_arity(n: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = __mem_load(g_wt_ar + n * 8) - 1
+    if r < 0 {
+        __mem_store(g_w_tmp + 8, 0)
+        mut r = wb8(g_w_tmp, 0x60)
+        mut r = wbu(g_w_tmp, n)
+        mut i = 0
+        while i < n {
+            mut r = wb8(g_w_tmp, 0x7E)
+            mut i = i + 1
+        }
+        mut r = wb8(g_w_tmp, 1)
+        mut r = wb8(g_w_tmp, 0x7E)
+        mut r = wt_number()
+        __mem_store(g_wt_ar + n * 8, r + 1)
+    }
+}
+
+// The type that type t of the host has in WebAssembly (an address and a
+// length are both i32).
+fn wt_value(t: i64) (r: i64)
+{
+    mut r = 0x7F
+    if t == 7 { mut r = 0x7E }
+    if t == 8 { mut r = 0x7E }
+    if t == 9 { mut r = 0x7D }
+    if t == 10 { mut r = 0x7C }
+}
+
+// The type of a function of the host (or an exported one) with the n
+// types at place par and the result res.
+fn wt_host(par: i64, n: i64, res: i64) (r: i64)
+{
+    let i: i64 = 0
+    let t: i64 = 0
+    __mem_store(g_w_tmp + 8, 0)
+    mut r = wb8(g_w_tmp, 0x60)
+    mut r = wbu(g_w_tmp, host_slots(par, n))
+    mut i = 0
+    while i < n {
+        mut t = __byte_load(g_wh_types, par + i)
+        mut r = wb8(g_w_tmp, wt_value(t))
+        if t > 16 { mut r = wb8(g_w_tmp, 0x7F) }
+        mut i = i + 1
+    }
+    if res == 0 {
+        mut r = wb8(g_w_tmp, 0)
+    } else {
+        if res > 16 {
+            mut r = wb8(g_w_tmp, 2)
+            mut r = wb8(g_w_tmp, 0x7F)
+            mut r = wb8(g_w_tmp, 0x7F)
+        } else {
+            mut r = wb8(g_w_tmp, 1)
+            mut r = wb8(g_w_tmp, wt_value(res))
+        }
+    }
+    mut r = wt_number()
+}
+
+// The word of the DFVM on top becomes a value of type t for the host.
+fn w_to_host(t: i64) (r: i64)
+{
+    mut r = 0
+    if t == 9 {
+        mut r = w8(0xBF)
+        mut r = w8(0xB6)
+    } else {
+        if t == 10 {
+            mut r = w8(0xBF)
+        } else {
+            if wt_value(t) == 0x7F { mut r = w8(0xA7) }
+        }
+    }
+    mut r = 0
+}
+
+// And a value of type t of the host becomes a word of the DFVM: numbers
+// of fewer bits are cut to their type, and any bool but 0 is 1.
+fn w_from_host(t: i64) (r: i64)
+{
+    if t == 1 { mut r = w8(0xC0) }
+    if t == 3 { mut r = w8(0xC1) }
+    if t == 2 {
+        mut r = w_i32(255)
+        mut r = w8(0x71)
+    }
+    if t == 4 {
+        mut r = w_i32(65535)
+        mut r = w8(0x71)
+    }
+    if t == 12 {
+        mut r = w_i32(0)
+        mut r = w8(0x47)
+    }
+    if t == 9 { mut r = w8(0xBB) }
+    if t == 9 { mut r = w8(0xBD) }
+    if t == 10 { mut r = w8(0xBD) }
+    if wt_value(t) == 0x7F {
+        mut r = 0xAD
+        if t == 1 { mut r = 0xAC }
+        if t == 3 { mut r = 0xAC }
+        if t == 5 { mut r = 0xAC }
+        mut r = w8(r)
+    }
+    mut r = 0
+}
+
+// The shim of function h of the host: parameters of 64 bits, the call of
+// the import, one result of 64 bits.
+fn wa_shim(h: i64) (r: i64)
+{
+    let i: i64 = 0
+    let n: i64 = 0
+    let par: i64 = 0
+    let slot: i64 = 0
+    let t: i64 = 0
+    let res: i64 = 0
+    __mem_store(g_w_body + 8, 0)
+    mut r = w8(0)
+    mut par = __mem_load(g_wh_par + h * 8)
+    mut n = __mem_load(g_wh_np + h * 8)
+    mut slot = 0
+    mut i = 0
+    while i < n {
+        mut t = __byte_load(g_wh_types, par + i)
+        mut r = w_get(slot)
+        mut r = w_to_host(t)
+        mut slot = slot + 1
+        if t > 16 {
+            mut r = w_get(slot)
+            mut r = w8(0xA7)
+            mut slot = slot + 1
+        }
+        mut i = i + 1
+    }
+    mut r = w8(0x10)
+    mut r = wu(__mem_load(g_wh_imp + h * 8) - 1)
+    mut res = __mem_load(g_wh_res + h * 8)
+    if res == 0 {
+        // os_exit does not return
+        if h + 1 == __mem_load(g_wh_bid + 56 * 8) { mut r = w8(0) }
+        mut r = w_i64(0)
+    } else {
+        if res > 16 {
+            // the length is the second result, in global 2
+            mut r = w8(0xAD)
+            mut r = w8(0x24)
+            mut r = w8(2)
+        }
+        mut r = w_from_host(res)
+    }
+    mut r = w8(0x0B)
+    mut r = wb_sized(g_w_sec, g_w_body)
+}
+
+// The function that the host calls for .export line x.
+fn wa_export(x: i64) (r: i64)
+{
+    let i: i64 = 0
+    let n: i64 = 0
+    let par: i64 = 0
+    let slot: i64 = 0
+    let t: i64 = 0
+    let res: i64 = 0
+    __mem_store(g_w_body + 8, 0)
+    mut r = w8(0)
+    mut par = __mem_load(g_wx_par + x * 8)
+    mut n = __mem_load(g_wx_np + x * 8)
+    mut slot = 0
+    mut i = 0
+    while i < n {
+        mut t = __byte_load(g_wh_types, par + i)
+        mut r = w_get(slot)
+        mut r = w_from_host(t)
+        mut slot = slot + 1
+        if t > 16 {
+            mut r = w_get(slot)
+            mut r = w8(0xAD)
+            mut slot = slot + 1
+        }
+        mut i = i + 1
+    }
+    mut r = w8(0x10)
+    mut r = wu(wa_index(__mem_load(g_wx_fn + x * 8)))
+    mut res = __mem_load(g_wx_res + x * 8)
+    if res == 0 {
+        mut r = w8(0x1A)
+    } else {
+        mut r = w_to_host(res)
+        if res > 16 {
+            mut r = w8(0x23)
+            mut r = w8(2)
+            mut r = w8(0xA7)
+        }
+    }
+    mut r = w8(0x0B)
+    mut r = wb_sized(g_w_sec, g_w_body)
+}
+
+// The function main(argc, argv) for the host: f is main of the program.
+fn wa_main(f: i64) (r: i64)
+{
+    let i: i64 = 0
+    __mem_store(g_w_body + 8, 0)
+    mut r = w8(0)
+    mut i = 0
+    while i < __mem_load(g_fn_params + f * 8) {
+        mut r = w_get(i)
+        mut r = w8(0xAD)
+        mut i = i + 1
+    }
+    mut r = w8(0x10)
+    mut r = wu(wa_index(f))
+    mut r = w8(0xA7)
+    mut r = w8(0x0B)
+    mut r = wb_sized(g_w_sec, g_w_body)
+}
+
+// Mark what function f uses, and the functions that these use.  work
+// holds the functions marked and not looked at yet.
+fn wa_reach(f: i64, work: i64) (r: i64)
+{
+    let n: i64 = 0
+    let g: i64 = 0
+    let e: i64 = 0
+    let t: i64 = 0
+    mut n = 0
+    if __mem_load(g_wf_live + f * 8) == 0 {
+        __mem_store(g_wf_live + f * 8, 1)
+        __mem_store(work, f)
+        mut n = 1
+    }
+    while n > 0 {
+        mut n = n - 1
+        mut g = __mem_load(work + n * 8)
+        mut e = __mem_load(g_we_head + g * 8)
+        while e > 0 {
+            mut t = __mem_load(g_we_to + (e - 1) * 8)
+            if t == 0 - 1 { mut g_w_alloca = 1 }
+            if t <= 0 - 2 { __mem_store(g_wh_imp + (0 - 2 - t) * 8, 1) }
+            if t >= 4294967296 {
+                mut t = t - 4294967296
+                __mem_store(g_wf_tab + t * 8, 1)
+            }
+            if t > 0 {
+                if __mem_load(g_wf_live + t * 8) == 0 {
+                    __mem_store(g_wf_live + t * 8, 1)
+                    __mem_store(work + n * 8, t)
+                    mut n = n + 1
+                }
+            }
+            mut e = __mem_load(g_we_next + (e - 1) * 8)
+        }
+    }
+    mut r = 0
+}
+
+// 1 when one of the functions of the host in use or an exported one has a
+// string or a slice in its declaration: the host needs memory for what it
+// passes.
+fn wa_host_memory() (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    mut i = g_wh_own
+    while i < g_wh_n {
+        if __mem_load(g_wh_imp + i * 8) > 0 {
+            if wa_has_memory(__mem_load(g_wh_par + i * 8), __mem_load(g_wh_np + i * 8), __mem_load(g_wh_res + i * 8)) == 1 { mut r = 1 }
+        }
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_wx_n {
+        if wa_has_memory(__mem_load(g_wx_par + i * 8), __mem_load(g_wx_np + i * 8), __mem_load(g_wx_res + i * 8)) == 1 { mut r = 1 }
+        mut i = i + 1
+    }
+}
+
+fn wa_has_memory(par: i64, n: i64, res: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    if res >= 13 { mut r = 1 }
+    mut i = 0
+    while i < n {
+        if __byte_load(g_wh_types, par + i) >= 13 { mut r = 1 }
+        mut i = i + 1
+    }
+}
+
+// What the module holds: the functions that can be reached from main (its
+// function number, or 0) and the exported functions, with their numbers,
+// the function values and the imports; and where the data lies.
+fn wa_plan(mainf: i64) (r: i64)
+{
+    let i: i64 = 0
+    let work: i64 = 0
+    let at: i64 = 0
+    let coros: i64 = 0
+    mut work = alloc((g_wf_n + 2) * 8)
+    mut g_w_alloca = 0
+    if mainf > 0 { mut r = wa_reach(mainf, work) }
+    mut i = 0
+    while i < g_wx_n {
+        mut r = wa_reach(__mem_load(g_wx_fn + i * 8), work)
+        mut i = i + 1
+    }
+    mut i = wa_host_memory()
+    if mainf > 0 {
+        if __mem_load(g_fn_params + mainf * 8) > 1 { mut i = 1 }
+    }
+    if i == 1 {
+        mut r = wa_reach(wa_rtl(31), work)
+        mut r = wa_reach(wa_rtl(37), work)
+    }
+    mut g_wf_lives = 0
+    mut g_wf_tabs = 0
+    mut coros = 0
+    mut i = 1
+    while i <= g_wf_n {
+        if __mem_load(g_wf_live + i * 8) == 1 {
+            __mem_store(g_wf_num + i * 8, g_wf_lives)
+            mut g_wf_lives = g_wf_lives + 1
+            if __mem_load(g_wf_tab + i * 8) == 1 {
+                mut g_wf_tabs = g_wf_tabs + 1
+                __mem_store(g_wf_tab + i * 8, g_wf_tabs)
+                if __mem_load(g_fn_coro + i * 8) == 1 { mut coros = 1 }
+            }
+        }
+        mut i = i + 1
+    }
+    mut g_wh_imps = 0
+    mut i = 0
+    while i < g_wh_n {
+        if __mem_load(g_wh_imp + i * 8) == 1 {
+            mut g_wh_imps = g_wh_imps + 1
+            __mem_store(g_wh_imp + i * 8, g_wh_imps)
+        }
+        mut i = i + 1
+    }
+    // The memory: 4096 bytes that nothing uses, 1024 bytes of the runtime,
+    // the frame sizes of the coroutines, the stack, the strings.
+    mut at = 4096 + 1024
+    mut g_w_atab = 0
+    if coros == 1 {
+        mut g_w_atab = at
+        mut at = at + ((g_wf_tabs + 2) / 2) * 16
+    }
+    mut g_w_astk = at
+    if g_w_alloca == 1 { mut at = at + 1048576 }
+    mut g_w_astr = at
+    mut r = 0
+}
+
+// Put the part of the module in g_w_sec into it, as section id.
+fn wa_section(id: i64) (r: i64)
+{
+    mut r = wb8(g_w_mod, id)
+    mut r = wb_sized(g_w_mod, g_w_sec)
+    __mem_store(g_w_sec + 8, 0)
+    mut r = 0
+}
+
+// A name given as a string literal.
+fn ws_lit(s: i64) (r: i64)
+{
+    mut r = wb_name(g_w_sec, s, str_len(s))
+}
+
+// The symbol idx as a name.
+fn ws_sym(idx: i64) (r: i64)
+{
+    mut r = wb_name(g_w_sec, g_src + __mem_load(g_sym_ptr + idx * 8), __mem_load(g_sym_len + idx * 8))
+}
+
+// One export: the name is written already; kind 0 a function, 2 the
+// memory, and the number.
+fn ws_export(kind: i64, n: i64) (r: i64)
+{
+    mut r = wb8(g_w_sec, kind)
+    mut r = wbu(g_w_sec, n)
+}
+
+// The start of a piece of data for address a, n bytes.
+fn ws_data(a: i64, n: i64) (r: i64)
+{
+    mut r = wb8(g_w_sec, 0)
+    mut r = wb8(g_w_sec, 0x41)
+    mut r = wbs(g_w_sec, a)
+    mut r = wb8(g_w_sec, 0x0B)
+    mut r = wbu(g_w_sec, n)
+}
+
+fn ws64(v: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = 0
+    while i < 8 {
+        mut r = wb8(g_w_sec, v >> (i * 8))
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// 1 when the export name idx (a symbol) is the string lit.
+fn wa_sym_is(idx: i64, lit: i64) (r: i64)
+{
+    mut g_ws = __mem_load(g_sym_ptr + idx * 8)
+    mut g_wl = __mem_load(g_sym_len + idx * 8)
+    mut r = word_is(lit)
+}
+
+// The section with the declarations of the functions between the program
+// and the host, for the host: its name is "alang", and it holds a line of
+// text for each one, "extern NAME TYPE ... : TYPE" and "export ...".
+fn wa_decls() (r: i64)
+{
+    let i: i64 = 0
+    let n: i64 = 0
+    mut n = 0
+    mut r = ws_lit("alang")
+    mut i = g_wh_own
+    while i < g_wh_n {
+        if __mem_load(g_wh_imp + i * 8) > 0 {
+            mut r = wb_copy(g_w_sec, "extern ", 7)
+            mut r = wb_copy(g_w_sec, __mem_load(g_wh_name + i * 8), __mem_load(g_wh_txt + i * 8))
+            mut r = wb8(g_w_sec, 10)
+            mut n = n + 1
+        }
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_wx_n {
+        mut r = wb_copy(g_w_sec, "export ", 7)
+        mut r = wb_copy(g_w_sec, g_src + __mem_load(g_sym_ptr + __mem_load(g_wx_sym + i * 8) * 8), __mem_load(g_wx_txt + i * 8))
+        mut r = wb8(g_w_sec, 10)
+        mut n = n + 1
+        mut i = i + 1
+    }
+    if n > 0 {
+        mut r = wa_section(0)
+    }
+    __mem_store(g_w_sec + 8, 0)
+    mut r = 0
+}
+
+// The section with the names of the functions, which a browser shows in
+// its messages.
+fn wa_names() (r: i64)
+{
+    let i: i64 = 0
+    let b: i64 = 0
+    let idx: i64 = 0
+    mut b = wb_new()
+    mut r = wbu(b, g_wh_imps + g_wf_lives)
+    mut i = 0
+    while i < g_wh_n {
+        if __mem_load(g_wh_imp + i * 8) > 0 {
+            mut r = wbu(b, __mem_load(g_wh_imp + i * 8) - 1)
+            mut r = wb_name(b, __mem_load(g_wh_name + i * 8), __mem_load(g_wh_len + i * 8))
+        }
+        mut i = i + 1
+    }
+    mut i = 1
+    while i <= g_wf_n {
+        if __mem_load(g_wf_live + i * 8) == 1 {
+            mut idx = __mem_load(g_wf_sym + i * 8)
+            mut r = wbu(b, wa_index(i))
+            mut r = wb_name(b, g_src + __mem_load(g_sym_ptr + idx * 8), __mem_load(g_sym_len + idx * 8))
+        }
+        mut i = i + 1
+    }
+    mut r = ws_lit("name")
+    mut r = wb8(g_w_sec, 1)
+    mut r = wb_sized(g_w_sec, b)
+    mut r = wa_section(0)
+}
+
+// Write the module: mainf is the function number of main, or 0.
+fn wa_module(path: i64, mainf: i64) (r: i64)
+{
+    let i: i64 = 0
+    let n: i64 = 0
+    let idx: i64 = 0
+    let own: i64 = 0
+    let end: i64 = 0
+    let allocs: i64 = 0
+    let funcs: i64 = 0
+    let imports: i64 = 0
+    // own: the first function behind those of the program
+    mut own = g_wh_imps * 2 + g_wf_lives
+    mut n = g_wh_imps + g_wf_lives + g_wx_n
+    if mainf > 0 { mut n = n + 1 }
+    // functions: their types (which fills the list of types)
+    mut r = wbu(g_w_sec, n)
+    mut i = 0
+    while i < g_wh_n {
+        if __mem_load(g_wh_imp + i * 8) > 0 {
+            mut r = wbu(g_w_sec, wt_arity(host_slots(__mem_load(g_wh_par + i * 8), __mem_load(g_wh_np + i * 8))))
+        }
+        mut i = i + 1
+    }
+    mut i = 1
+    while i <= g_wf_n {
+        if __mem_load(g_wf_live + i * 8) == 1 {
+            mut n = __mem_load(g_fn_params + i * 8)
+            if __mem_load(g_fn_coro + i * 8) == 1 { mut n = 0 }
+            mut r = wbu(g_w_sec, wt_arity(n))
+        }
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_wx_n {
+        mut r = wbu(g_w_sec, wt_host(__mem_load(g_wx_par + i * 8), __mem_load(g_wx_np + i * 8), __mem_load(g_wx_res + i * 8)))
+        mut i = i + 1
+    }
+    // main is (i32, i32) -> i32: types 5 in three places of g_wh_types
+    if mainf > 0 {
+        __byte_store(g_wh_types, g_wh_types_n, 5)
+        __byte_store(g_wh_types, g_wh_types_n + 1, 5)
+        mut r = wbu(g_w_sec, wt_host(g_wh_types_n, 2, 5))
+    }
+    mut funcs = g_w_sec
+    mut g_w_sec = wb_new()
+    // imports
+    mut r = wbu(g_w_sec, g_wh_imps)
+    mut i = 0
+    while i < g_wh_n {
+        if __mem_load(g_wh_imp + i * 8) > 0 {
+            if i < g_wh_own {
+                mut r = ws_lit("alang")
+            } else {
+                mut r = ws_lit("host")
+            }
+            mut r = wb_name(g_w_sec, __mem_load(g_wh_name + i * 8), __mem_load(g_wh_len + i * 8))
+            mut r = wb8(g_w_sec, 0)
+            mut r = wbu(g_w_sec, wt_host(__mem_load(g_wh_par + i * 8), __mem_load(g_wh_np + i * 8), __mem_load(g_wh_res + i * 8)))
+        }
+        mut i = i + 1
+    }
+    mut imports = g_w_sec
+    mut g_w_sec = wb_new()
+    // the header: \0asm, version 1
+    mut r = wb_copy(g_w_mod, "xasm", 4)
+    __byte_store(__mem_load(g_w_mod), 0, 0)
+    mut r = wb8(g_w_mod, 1)
+    mut r = wb8(g_w_mod, 0)
+    mut r = wb8(g_w_mod, 0)
+    mut r = wb8(g_w_mod, 0)
+    // 1 types, 2 imports, 3 functions
+    mut r = wbu(g_w_sec, g_wt_n)
+    mut r = wb_copy(g_w_sec, __mem_load(g_w_types), __mem_load(g_w_types + 8))
+    mut r = wa_section(1)
+    if g_wh_imps > 0 {
+        mut g_w_sec = imports
+        mut r = wa_section(2)
+    }
+    mut g_w_sec = funcs
+    mut r = wa_section(3)
+    // 4 the table of the function values; entry 0 stays empty
+    mut r = wb8(g_w_sec, 1)
+    mut r = wb8(g_w_sec, 0x70)
+    mut r = wb8(g_w_sec, 0)
+    mut r = wbu(g_w_sec, g_wf_tabs + 1)
+    mut r = wa_section(4)
+    // 5 the memory: the data, then whole pages
+    mut end = g_w_astr + g_strs_pos
+    mut r = wb8(g_w_sec, 1)
+    mut r = wb8(g_w_sec, 0)
+    mut r = wbu(g_w_sec, (end + 65535) / 65536)
+    mut r = wa_section(5)
+    // 6 globals: the stack pointer, the running coroutine, the second
+    // result, then those of the program
+    mut r = wbu(g_w_sec, 3 + g_glob_n)
+    mut r = wb8(g_w_sec, 0x7F)
+    mut r = wb8(g_w_sec, 1)
+    mut r = wb8(g_w_sec, 0x41)
+    mut r = wbs(g_w_sec, g_w_astr)
+    mut r = wb8(g_w_sec, 0x0B)
+    mut i = 0
+    while i < 2 + g_glob_n {
+        mut n = 0
+        if i >= 2 { mut n = __mem_load(g_glob_val + (i - 2) * 8) }
+        mut r = wb8(g_w_sec, 0x7E)
+        mut r = wb8(g_w_sec, 1)
+        mut r = wb8(g_w_sec, 0x42)
+        mut r = wbs(g_w_sec, n)
+        mut r = wb8(g_w_sec, 0x0B)
+        mut i = i + 1
+    }
+    mut r = wa_section(6)
+    // 7 exports
+    mut allocs = 0
+    if __mem_load(g_wf_live + wa_rtl(31) * 8) == 1 {
+        if __mem_load(g_wf_live + wa_rtl(37) * 8) == 1 { mut allocs = 2 }
+    }
+    mut n = 1 + allocs + g_wx_n
+    if mainf > 0 { mut n = n + 1 }
+    mut r = wbu(g_w_sec, n)
+    mut r = ws_lit("memory")
+    mut r = ws_export(2, 0)
+    if allocs == 2 {
+        mut r = ws_lit("alang.alloc")
+        mut r = ws_export(0, wa_index(wa_rtl(31)))
+        mut r = ws_lit("alang.release")
+        mut r = ws_export(0, wa_index(wa_rtl(37)))
+    }
+    mut i = 0
+    while i < g_wx_n {
+        mut idx = __mem_load(g_wx_sym + i * 8)
+        mut n = wa_sym_is(idx, "memory")
+        if mainf > 0 { mut n = n + wa_sym_is(idx, "main") }
+        if n > 0 {
+            mut r = fail_file("an exported function cannot be called memory or main")
+        }
+        mut r = ws_sym(idx)
+        mut r = ws_export(0, own + i)
+        mut i = i + 1
+    }
+    if mainf > 0 {
+        mut r = ws_lit("main")
+        mut r = ws_export(0, own + g_wx_n)
+    }
+    mut r = wa_section(7)
+    // 9 the function values 1, 2, ...
+    if g_wf_tabs > 0 {
+        mut r = wb8(g_w_sec, 1)
+        mut r = wb8(g_w_sec, 0)
+        mut r = wb8(g_w_sec, 0x41)
+        mut r = wb8(g_w_sec, 1)
+        mut r = wb8(g_w_sec, 0x0B)
+        mut r = wbu(g_w_sec, g_wf_tabs)
+        mut i = 1
+        while i <= g_wf_n {
+            if __mem_load(g_wf_tab + i * 8) > 0 {
+                mut r = wbu(g_w_sec, wa_index(i))
+            }
+            mut i = i + 1
+        }
+        mut r = wa_section(9)
+    }
+    // 10 the code, in the order of the types in section 3
+    mut n = g_wh_imps + g_wf_lives + g_wx_n
+    if mainf > 0 { mut n = n + 1 }
+    mut r = wbu(g_w_sec, n)
+    mut i = 0
+    while i < g_wh_n {
+        if __mem_load(g_wh_imp + i * 8) > 0 { mut r = wa_shim(i) }
+        mut i = i + 1
+    }
+    mut i = 1
+    while i <= g_wf_n {
+        if __mem_load(g_wf_live + i * 8) == 1 {
+            mut r = wb_copy(g_w_sec, __mem_load(g_w_code) + __mem_load(g_wf_off + i * 8), __mem_load(g_wf_len + i * 8))
+        }
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_wx_n {
+        mut r = wa_export(i)
+        mut i = i + 1
+    }
+    if mainf > 0 { mut r = wa_main(mainf) }
+    mut r = wa_section(10)
+    // 11 the data: for the coroutines the number of function values and
+    // the frame sizes, then the strings
+    mut n = 0
+    if g_w_atab > 0 { mut n = n + 2 }
+    if g_strs_pos > 0 { mut n = n + 1 }
+    if n > 0 {
+        mut r = wbu(g_w_sec, n)
+        if g_w_atab > 0 {
+            mut r = ws_data(4096 + 256, 8)
+            mut r = ws64(g_wf_tabs)
+            mut r = ws_data(g_w_atab, (g_wf_tabs + 1) * 8)
+            mut r = ws64(0)
+            mut i = 1
+            while i <= g_wf_n {
+                if __mem_load(g_wf_tab + i * 8) > 0 {
+                    mut n = 0
+                    if __mem_load(g_fn_coro + i * 8) == 1 {
+                        mut n = coro_frame_size(__mem_load(g_fn_slots + i * 8))
+                    }
+                    mut r = ws64(n)
+                }
+                mut i = i + 1
+            }
+        }
+        if g_strs_pos > 0 {
+            mut r = ws_data(g_w_astr, g_strs_pos)
+            mut r = wb_copy(g_w_sec, g_strs, g_strs_pos)
+        }
+        mut r = wa_section(11)
+    }
+    mut r = wa_decls()
+    if g_w_strip == 0 { mut r = wa_names() }
+    if g_errors == 0 {
+        mut r = write_file(path, __mem_load(g_w_mod), __mem_load(g_w_mod + 8))
+    } else {
+        mut r = 1
+    }
+}
+
+// The memory for all this, before phase 0.
+fn wa_init() (r: i64)
+{
+    mut g_wi_cap = 4096
+    mut g_wi_op = alloc(g_wi_cap * 8)
+    mut g_wi_a = alloc(g_wi_cap * 8)
+    mut g_wi_b = alloc(g_wi_cap * 8)
+    mut g_wi_line = alloc(g_wi_cap * 8)
+    mut g_wi_stack = alloc(1024)
+    mut g_wp_cap = 1
+    mut g_we_cap = 4096
+    mut g_we_to = alloc(g_we_cap * 8)
+    mut g_we_next = alloc(g_we_cap * 8)
+    mut g_w_body = wb_new()
+    mut g_w_code = wb_new()
+    mut g_w_types = wb_new()
+    mut g_w_mod = wb_new()
+    mut g_w_sec = wb_new()
+    mut g_w_tmp = wb_new()
+    mut g_wt_off = alloc(131072)
+    mut g_wt_len = alloc(131072)
+    mut g_wt_ar = alloc(4096)
+    mut g_w_dry = 0
+    mut r = wa_host_init()
+    // the runtime comes whole; what the program does not use is left out
+    // of the module
+    mut g_rtl_need = 2
+    mut g_rtl_mem = 1
+    mut g_rtl_par = 1
+    mut g_rtl_sch = 1
+    mut g_rtl_bnd = 1
+    mut g_rtl_web = 1
+    mut r = 0
+}
+
+// Phase 2 for a module, twice, and the module.  Returns 0, or 1 after an
+// error.
+fn wa_assemble(path: i64) (r: i64)
+{
+    let idx: i64 = 0
+    let mainf: i64 = 0
+    let i: i64 = 0
+    mut mainf = 0
+    mut idx = main_symbol()
+    if idx >= 0 {
+        mut mainf = __mem_load(g_sym_aux + idx * 8)
+        if __mem_load(g_fn_params + mainf * 8) > 2 {
+            mut r = fail_file("main takes at most 2 parameters (argc and argv)")
+        }
+        if __mem_load(g_fn_coro + mainf * 8) == 1 {
+            mut r = fail_file("main cannot be a coroutine")
+        }
+    } else {
+        if g_wx_n == 0 {
+            mut r = fail_file("no function named main and no exported function")
+        }
+    }
+    mut g_wf_n = g_scope_next
+    mut g_wf_sym = alloc((g_wf_n + 2) * 8)
+    mut g_wf_off = alloc((g_wf_n + 2) * 8)
+    mut g_wf_len = alloc((g_wf_n + 2) * 8)
+    mut g_wf_live = alloc((g_wf_n + 2) * 8)
+    mut g_wf_num = alloc((g_wf_n + 2) * 8)
+    mut g_wf_tab = alloc((g_wf_n + 2) * 8)
+    mut g_we_head = alloc((g_wf_n + 2) * 8)
+    mut i = 0
+    while i < g_sym_count {
+        if __mem_load(g_sym_kind + i * 8) == 2 {
+            __mem_store(g_wf_sym + __mem_load(g_sym_aux + i * 8) * 8, i)
+        }
+        mut i = i + 1
+    }
+    mut g_strs = alloc(g_strs_pos + 16)
+    mut g_phase = 2
+    mut g_emit = 1
+    if g_errors == 0 {
+        mut g_w_dry = 1
+        mut g_strs_pos = 0
+        mut r = run_pass()
+        mut g_w_dry = 0
+    }
+    if g_errors == 0 {
+        mut r = wa_plan(mainf)
+        mut g_strs_pos = 0
+        mut r = run_pass()
+    }
+    if g_errors == 0 {
+        mut r = wa_module(path, mainf)
+    } else {
+        mut r = 1
+    }
+}
+
 // === The runtime written in alang ===
 
 // The number of arguments of builtin bid when the runtime written in
@@ -10464,6 +13657,21 @@ fn rt_text() (r: i64)
     if g_rtl_bnd >= 1 { mut r = rt(".func @rt.bounds_put|param buf: i64|param pos: i64|param w: i64|param n: i64|ret r: i64|local k: i64|push_i64 0|pop_local k|push_i64 0|pop_local k|L250:|push_local k|push_local n|i64.lt|br_ifz L251|push_local buf|push_local pos|push_local k|i64.add|i64.add|push_local w|push_local k|push_i64 8|i64.mul|i64.shr|push_i64 255|i64.and|i64.store8|push_local k|push_i64 1|i64.add|pop_local k|br L250|L251:|push_local pos|push_local n|i64.add|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_bnd >= 1 { mut r = rt(".func @rt.bounds_num|param buf: i64|param pos: i64|param v: i64|ret r: i64|local n: i64|push_i64 0|pop_local n|local d: i64|push_i64 0|pop_local d|local k: i64|push_i64 0|pop_local k|push_local pos|pop_local r|push_local v|push_i64 0|i64.lt|br_ifz L252|push_local buf|push_local r|i64.add|push_i64 45|i64.store8|push_local r|push_i64 1|i64.add|pop_local r|L252:|push_local v|pop_local n|push_local n|push_i64 0|i64.gt|br_ifz L253|push_i64 0|push_local n|i64.sub|pop_local n|L253:|push_i64 1|pop_local d|push_local n|push_i64 10|i64.div|pop_local k|L254:|push_local k|push_i64 0|i64.ne|br_ifz L255|push_local d|push_i64 1|i64.add|pop_local d|push_local k|push_i64 10|i64.div|pop_local k|br L254|L255:|push_local d|pop_local k|L256:|push_local k|push_i64 0|i64.gt|br_ifz L257|push_local k|push_i64 1|i64.sub|pop_local k|push_local buf|push_local r|push_local k|i64.add|i64.add|push_i64 48|push_local n|push_i64 10|i64.rem|i64.sub|i64.store8|push_local n|push_i64 10|i64.div|pop_local n|br L256|L257:|push_local r|push_local d|i64.add|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_bnd >= 1 { mut r = rt(".func @rt.bounds_fail|param file: i64|param line: i64|param i: i64|param n: i64|ret r: i64|local buf: i64|push_i64 0|pop_local buf|local pos: i64|push_i64 0|pop_local pos|local len: i64|push_i64 0|pop_local len|local res: i64|push_i64 0|pop_local res|local kind: i64|push_i64 0|pop_local kind|push_local line|push_i64 32|i64.shr|pop_local kind|push_i64 0|pop_local len|L258:|push_local file|push_local len|i64.add|i64.load8_u|push_i64 0|i64.ne|br_ifz L259|push_local len|push_i64 1|i64.add|pop_local len|br L258|L259:|push_i64 2|push_local file|push_local len|call_builtin os_write 3|pop_local res|push_i64 128|call_builtin alloc 1|pop_local buf|push_local buf|push_i64 0|push_i64 58|push_i64 1|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_local line|push_i64 4294967295|i64.and|call @rt.bounds_num 3|pop_local pos|push_local buf|push_local pos|push_i64 8250|push_i64 2|call @rt.bounds_put 4|pop_local pos|push_local kind|push_i64 2|i64.eq|br_ifz L260|push_local buf|push_local pos|push_i64 8391086150620438898|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 2338600898515989089|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_local i|call @rt.bounds_num 3|pop_local pos|push_local buf|push_local pos|push_i64 7236832841298174496|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 139391475827|push_i64 5|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_local n|call @rt.bounds_num 3|pop_local pos|br L261|L260:|push_local kind|push_i64 1|i64.eq|br_ifz L262|push_local buf|push_local pos|push_i64 7954799936718922098|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 8292|push_i64 2|call @rt.bounds_put 4|pop_local pos|br L263|L262:|push_local buf|push_local pos|push_i64 35701469245033|push_i64 6|call @rt.bounds_put 4|pop_local pos|L263:|push_local buf|push_local pos|push_local i|call @rt.bounds_num 3|pop_local pos|push_local buf|push_local pos|push_i64 2334675642021670688|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 8027139005733560690|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 7526754601088589938|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 32|push_i64 1|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_local n|call @rt.bounds_num 3|pop_local pos|L261:|push_local buf|push_local pos|push_i64 10|push_i64 1|call @rt.bounds_put 4|pop_local pos|push_i64 2|push_local buf|push_local pos|call_builtin os_write 3|pop_local res|push_i64 101|call_builtin os_exit 1|pop_local res|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_class|param n: i64|ret r: i64|local base: i64|push_i64 0|pop_local base|local k: i64|push_i64 0|pop_local k|push_local n|push_i64 128|i64.le|br_ifz L264|push_local n|push_i64 15|i64.add|push_i64 16|i64.div|push_i64 1|i64.sub|pop_local k|br L265|L264:|push_i64 128|pop_local base|push_i64 8|pop_local k|L266:|push_local n|push_local base|push_i64 2|i64.mul|i64.gt|br_ifz L267|push_local base|push_i64 2|i64.mul|pop_local base|push_local k|push_i64 4|i64.add|pop_local k|br L266|L267:|push_local k|push_local n|push_local base|i64.sub|push_local base|push_i64 4|i64.div|i64.add|push_i64 1|i64.sub|push_local base|push_i64 4|i64.div|i64.div|i64.add|push_i64 1|i64.sub|pop_local k|L265:|push_local k|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_class_size|param k: i64|ret r: i64|local base: i64|push_i64 0|pop_local base|push_local k|push_i64 8|i64.lt|br_ifz L268|push_local k|push_i64 1|i64.add|push_i64 16|i64.mul|pop_local r|br L269|L268:|push_i64 128|push_local k|push_i64 8|i64.sub|push_i64 4|i64.div|i64.shl|pop_local base|push_local base|push_local k|push_i64 8|i64.sub|push_i64 4|i64.rem|push_i64 1|i64.add|push_local base|push_i64 4|i64.div|i64.mul|i64.add|pop_local r|L269:|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_zero|param p: i64|param n: i64|ret r: i64|local q: i64|push_i64 0|pop_local q|local end: i64|push_i64 0|pop_local end|push_local p|pop_local q|push_local p|push_local n|i64.add|pop_local end|L270:|push_local q|push_local end|i64.lt|br_ifz L271|push_local q|push_i64 0|i64.store|push_local q|push_i64 8|i64.add|push_i64 0|i64.store|push_local q|push_i64 16|i64.add|pop_local q|br L270|L271:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_pages|param n: i64|ret r: i64|local link: i64|push_i64 0|pop_local link|local p: i64|push_i64 0|pop_local p|local q: i64|push_i64 0|pop_local q|local have: i64|push_i64 0|pop_local have|local res: i64|push_i64 0|pop_local res|push_i64 0|pop_local res|call_builtin rt_data 0|push_i64 280|i64.add|pop_local link|push_local link|i64.load|pop_local p|L272:|push_local p|push_i64 0|i64.ne|br_ifz L273|push_local p|push_i64 8|i64.add|i64.load|pop_local have|push_local have|push_local n|i64.ge|br_ifz L274|push_local have|push_local n|i64.eq|br_ifz L275|push_local link|push_local p|i64.load|i64.store|br L276|L275:|push_local p|push_local n|i64.add|pop_local q|push_local q|push_local p|i64.load|i64.store|push_local q|push_i64 8|i64.add|push_local have|push_local n|i64.sub|i64.store|push_local link|push_local q|i64.store|L276:|push_local p|push_local n|call @rt.web_zero 2|pop_local q|push_local p|pop_local res|push_i64 0|pop_local p|br L277|L274:|push_local p|pop_local link|push_local p|i64.load|pop_local p|L277:|br L272|L273:|push_local res|push_i64 0|i64.eq|br_ifz L278|push_local n|push_i64 65536|i64.div|call_builtin mem_grow 1|pop_local p|push_local p|push_i64 0|i64.lt|br_ifz L279|push_i64 0|push_i64 12|i64.sub|pop_local res|br L280|L279:|push_local p|push_i64 65536|i64.mul|pop_local res|L280:|L278:|push_local res|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_alloc|param n: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local k: i64|push_i64 0|pop_local k|local size: i64|push_i64 0|pop_local size|local p: i64|push_i64 0|pop_local p|local left: i64|push_i64 0|pop_local left|local j: i64|push_i64 0|pop_local j|call_builtin rt_data 0|pop_local d|push_local n|push_i64 0|i64.le|br_ifz L281|push_i64 0|push_i64 22|i64.sub|pop_local p|br L282|L281:|push_local n|push_i64 32768|i64.gt|br_ifz L283|push_local n|push_i64 65535|i64.add|push_i64 65536|i64.div|push_i64 65536|i64.mul|call @rt.web_pages 1|pop_local p|br L284|L283:|push_local n|call @rt.web_class 1|pop_local k|push_local k|call @rt.web_class_size 1|pop_local size|push_local d|push_i64 320|i64.add|push_local k|push_i64 8|i64.mul|i64.add|i64.load|pop_local p|push_local p|push_i64 0|i64.ne|br_ifz L285|push_local d|push_i64 320|i64.add|push_local k|push_i64 8|i64.mul|i64.add|push_local p|i64.load|i64.store|push_local p|push_local size|call @rt.web_zero 2|pop_local j|br L286|L285:|push_local d|push_i64 264|i64.add|i64.load|pop_local p|push_local d|push_i64 272|i64.add|i64.load|push_local p|i64.sub|pop_local left|push_local left|push_local size|i64.lt|br_ifz L287|L288:|push_local left|push_i64 16|i64.ge|br_ifz L289|push_local left|call @rt.web_class 1|pop_local j|push_local j|call @rt.web_class_size 1|push_local left|i64.gt|br_ifz L290|push_local j|push_i64 1|i64.sub|pop_local j|L290:|push_local p|push_local d|push_i64 320|i64.add|push_local j|push_i64 8|i64.mul|i64.add|i64.load|i64.store|push_local d|push_i64 320|i64.add|push_local j|push_i64 8|i64.mul|i64.add|push_local p|i64.store|push_local p|push_local j|call @rt.web_class_size 1|i64.add|pop_local p|push_local left|push_local j|call @rt.web_class_size 1|i64.sub|pop_local left|br L288|L289:|push_i64 65536|call @rt.web_pages 1|pop_local p|push_local p|push_i64 0|i64.gt|br_ifz L291|push_local d|push_i64 272|i64.add|push_local p|push_i64 65536|i64.add|i64.store|br L292|L291:|push_local d|push_i64 272|i64.add|push_i64 0|i64.store|L292:|L287:|push_local p|push_i64 0|i64.gt|br_ifz L293|push_local d|push_i64 264|i64.add|push_local p|push_local size|i64.add|i64.store|br L294|L293:|push_local d|push_i64 264|i64.add|push_i64 0|i64.store|L294:|L286:|L284:|L282:|push_local p|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_release|param p: i64|param n: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local k: i64|push_i64 0|pop_local k|local size: i64|push_i64 0|pop_local size|local prev: i64|push_i64 0|pop_local prev|local q: i64|push_i64 0|pop_local q|local more: i64|push_i64 0|pop_local more|call_builtin rt_data 0|pop_local d|push_local p|push_i64 4096|i64.lt|push_local n|push_i64 0|i64.le|i64.or|push_local p|push_i64 15|i64.and|push_i64 0|i64.ne|i64.or|br_ifz L295|push_i64 0|push_i64 22|i64.sub|pop_local r|br L296|L295:|push_local n|push_i64 32768|i64.le|br_ifz L297|push_local d|push_i64 320|i64.add|push_local n|call @rt.web_class 1|push_i64 8|i64.mul|i64.add|pop_local k|push_local p|push_local k|i64.load|i64.store|push_local k|push_local p|i64.store|br L298|L297:|push_local n|push_i64 65535|i64.add|push_i64 65536|i64.div|push_i64 65536|i64.mul|pop_local size|push_i64 0|pop_local prev|push_local d|push_i64 280|i64.add|i64.load|pop_local q|push_i64 1|pop_local more|L299:|push_local more|push_i64 1|i64.eq|br_ifz L300|push_i64 0|pop_local more|push_local q|push_i64 0|i64.ne|br_ifz L301|push_local q|push_local p|i64.lt|br_ifz L302|push_local q|pop_local prev|push_local q|i64.load|pop_local q|push_i64 1|pop_local more|L302:|L301:|br L299|L300:|push_local q|push_i64 0|i64.ne|br_ifz L303|push_local p|push_local size|i64.add|push_local q|i64.eq|br_ifz L304|push_local size|push_local q|push_i64 8|i64.add|i64.load|i64.add|pop_local size|push_local q|i64.load|pop_local q|L304:|L303:|push_i64 0|pop_local k|push_local prev|push_i64 0|i64.ne|br_ifz L305|push_local prev|push_local prev|push_i64 8|i64.add|i64.load|i64.add|push_local p|i64.eq|br_ifz L306|push_i64 1|pop_local k|L306:|L305:|push_local k|push_i64 1|i64.eq|br_ifz L307|push_local prev|push_i64 8|i64.add|push_local prev|push_i64 8|i64.add|i64.load|push_local size|i64.add|i64.store|push_local prev|push_local q|i64.store|br L308|L307:|push_local p|push_local q|i64.store|push_local p|push_i64 8|i64.add|push_local size|i64.store|push_local prev|push_i64 0|i64.ne|br_ifz L309|push_local prev|push_local p|i64.store|br L310|L309:|push_local d|push_i64 280|i64.add|push_local p|i64.store|L310:|L308:|L298:|push_i64 0|pop_local r|L296:|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_put_num|param v: i64|param nl: i64|ret r: i64|local end: i64|push_i64 0|pop_local end|local p: i64|push_i64 0|pop_local p|local n: i64|push_i64 0|pop_local n|local q: i64|push_i64 0|pop_local q|call_builtin rt_data 0|push_i64 736|i64.add|pop_local end|push_local end|pop_local p|push_local nl|push_i64 1|i64.eq|br_ifz L311|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 10|i64.store8|L311:|push_local v|pop_local n|push_local v|push_i64 0|i64.gt|br_ifz L312|push_i64 0|push_local v|i64.sub|pop_local n|L312:|push_local n|push_i64 10|i64.div|pop_local q|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 48|push_local q|push_i64 10|i64.mul|i64.add|push_local n|i64.sub|i64.store8|push_local q|pop_local n|L313:|push_local n|push_i64 0|i64.ne|br_ifz L314|push_local n|push_i64 10|i64.div|pop_local q|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 48|push_local q|push_i64 10|i64.mul|i64.add|push_local n|i64.sub|i64.store8|push_local q|pop_local n|br L313|L314:|push_local v|push_i64 0|i64.lt|br_ifz L315|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 45|i64.store8|L315:|push_i64 1|push_local p|push_local end|push_local p|i64.sub|call_builtin os_write 3|pop_local p|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_put_str|param s: i64|param nl: i64|ret r: i64|local n: i64|push_i64 0|pop_local n|push_i64 0|pop_local n|L316:|push_local s|push_local n|i64.add|i64.load8_u|push_i64 0|i64.ne|br_ifz L317|push_local n|push_i64 1|i64.add|pop_local n|br L316|L317:|push_local n|push_i64 0|i64.gt|br_ifz L318|push_i64 1|push_local s|push_local n|call_builtin os_write 3|pop_local n|L318:|push_local nl|push_i64 1|i64.eq|br_ifz L319|call_builtin rt_data 0|push_i64 735|i64.add|pop_local n|push_local n|push_i64 0|i64.add|push_i64 10|i64.store8|push_i64 1|push_local n|push_i64 1|call_builtin os_write 3|pop_local n|L319:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_println_i64|param v: i64|ret r: i64|push_local v|push_i64 1|call @rt.web_put_num 2|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_print_i64|param v: i64|ret r: i64|push_local v|push_i64 0|call @rt.web_put_num 2|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_println_str|param s: i64|ret r: i64|push_local s|push_i64 1|call @rt.web_put_str 2|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_print_str|param s: i64|ret r: i64|push_local s|push_i64 0|call @rt.web_put_str 2|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_str_eq|param a: i64|param b: i64|ret r: i64|local i: i64|push_i64 0|pop_local i|local c: i64|push_i64 0|pop_local c|local res: i64|push_i64 0|pop_local res|push_i64 0|pop_local i|push_i64 1|pop_local c|push_i64 1|pop_local res|L320:|push_local c|push_i64 0|i64.ne|br_ifz L321|push_local a|push_local i|i64.add|i64.load8_u|pop_local c|push_local c|push_local b|push_local i|i64.add|i64.load8_u|i64.ne|br_ifz L322|push_i64 0|pop_local res|push_i64 0|pop_local c|L322:|push_local i|push_i64 1|i64.add|pop_local i|br L320|L321:|push_local res|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_os_map_file|param fd: i64|param size: i64|ret r: i64|local p: i64|push_i64 0|pop_local p|local n: i64|push_i64 0|pop_local n|local k: i64|push_i64 0|pop_local k|push_local size|call @rt.web_alloc 1|pop_local p|push_i64 0|pop_local k|push_local p|push_i64 0|i64.gt|br_ifz L323|push_local fd|push_i64 0|push_i64 0|call_builtin os_seek 3|pop_local k|push_i64 1|pop_local k|push_i64 0|pop_local n|L324:|push_local k|push_i64 0|i64.gt|br_ifz L325|push_local fd|push_local p|push_local n|i64.add|push_local size|push_local n|i64.sub|call_builtin os_read 3|pop_local k|push_local k|push_i64 0|i64.gt|br_ifz L326|push_local n|push_local k|i64.add|pop_local n|L326:|push_local n|push_local size|i64.ge|br_ifz L327|push_i64 0|pop_local k|L327:|br L324|L325:|push_local k|push_i64 0|i64.lt|br_ifz L328|push_local p|push_local size|call @rt.web_release 2|pop_local n|push_local k|pop_local p|L328:|L323:|push_local p|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_coro_create|param f: i64|param n: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local size: i64|push_i64 0|pop_local size|local c: i64|push_i64 0|pop_local c|call_builtin rt_data 0|pop_local d|push_i64 0|pop_local c|push_local f|push_i64 0|i64.gt|push_local f|push_local d|push_i64 256|i64.add|i64.load|i64.le|i64.and|br_ifz L329|push_local d|push_i64 1024|i64.add|push_local f|push_i64 8|i64.mul|i64.add|i64.load|pop_local size|push_local size|push_i64 0|i64.gt|br_ifz L330|push_i64 72|push_local n|push_i64 8|i64.mul|i64.add|push_i64 136|i64.add|push_local size|i64.le|br_ifz L331|push_local size|call @rt.web_alloc 1|pop_local c|push_local c|push_i64 0|i64.gt|br_ifz L332|push_local c|push_i64 8|i64.add|push_local f|i64.store|br L333|L332:|push_i64 0|pop_local c|L333:|L331:|L330:|L329:|push_local c|pop_local r|push_local r|ret|.endfunc") }
     mut r = 0
 }
 // <<< runtime text
@@ -10493,12 +13701,24 @@ fn rtl_load() (r: i64)
 
 // The function whose name was read last (symbol idx) belongs to the
 // runtime.  Its name is "rt." and then, when it implements a builtin, the
-// name of that builtin.
+// name of that builtin, with "web_" in front when it is for the web only.
 fn rtl_note(idx: i64) (r: i64)
 {
     let bid: i64 = 0
-    mut g_ws = g_ws + 3
-    mut g_wl = g_wl - 3
+    let skip: i64 = 0
+    mut skip = 3
+    if g_wl > 7 {
+        // "web_"
+        if __byte_load(g_src, g_ws + 3) == 119 {
+            if __byte_load(g_src, g_ws + 4) == 101 {
+                if __byte_load(g_src, g_ws + 5) == 98 {
+                    if __byte_load(g_src, g_ws + 6) == 95 { mut skip = 7 }
+                }
+            }
+        }
+    }
+    mut g_ws = g_ws + skip
+    mut g_wl = g_wl - skip
     mut bid = builtin_id()
     if word_is("thread_main") == 1 {
         mut bid = 255
@@ -10506,8 +13726,8 @@ fn rtl_note(idx: i64) (r: i64)
     if word_is("io_ready") == 1 {
         mut bid = 254
     }
-    mut g_ws = g_ws - 3
-    mut g_wl = g_wl + 3
+    mut g_ws = g_ws - skip
+    mut g_wl = g_wl + skip
     if bid > 0 {
         __mem_store(g_rtl_sym + bid * 8, idx + 1)
     }
@@ -12201,6 +15421,8 @@ fn usage() (r: i64)
     mut r = put_nl(2)
     mut r = put(2, "       dfvm-as INPUT OUTPUT --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=...]")
     mut r = put_nl(2)
+    mut r = put(2, "       dfvm-as INPUT OUTPUT --exec --target=web [--strip]")
+    mut r = put_nl(2)
     mut r = put(2, "       dfvm-as INPUT [--simd=...] --run [ARGUMENT...]")
     mut r = put_nl(2)
     mut r = put(2, "  INPUT       DFVM assembly text")
@@ -12215,7 +15437,11 @@ fn usage() (r: i64)
     mut r = put_nl(2)
     mut r = put(2, "  --exec      write a program that can be run, with no linker: a signed")
     mut r = put_nl(2)
-    mut r = put(2, "              Mach-O executable for macOS, an ELF executable for Linux and FreeBSD")
+    mut r = put(2, "              Mach-O executable for macOS, an ELF executable for Linux and FreeBSD,")
+    mut r = put_nl(2)
+    mut r = put(2, "              a WebAssembly module (.wasm) for the web; --strip leaves the names of")
+    mut r = put_nl(2)
+    mut r = put(2, "              its functions out")
     mut r = put_nl(2)
     mut r = put(2, "  --run       translate the program to machine code in memory and run it;")
     mut r = put_nl(2)
@@ -12285,12 +15511,14 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_rtl_par = 1
         mut g_rtl_sch = 1
         mut g_rtl_bnd = 1
+        mut g_rtl_web = 1
         mut r = rt_text()
         mut g_rtl_need = 0
         mut g_rtl_mem = 0
         mut g_rtl_par = 0
         mut g_rtl_sch = 0
         mut g_rtl_bnd = 0
+        mut g_rtl_web = 0
         mut g_rtl_len = g_rtl_end
         // a place for every builtin number up to 255
         mut g_rtl_sym = alloc(2048)
@@ -12306,6 +15534,8 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
             mut g_rel_kind = alloc(8388608)
             mut g_rel_sym = alloc(8388608)
         }
+        mut r = host_init()
+        if is_web() == 1 { mut r = wa_init() }
         // phase 0: the globals
         mut g_phase = 0
         mut g_emit = 0
@@ -12321,12 +15551,19 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_strs_size = g_strs_pos
         if g_errors == 0 {
             // Bytecode starts with a branch to main, and --run calls it.
-            if g_fmt != 2 {
+            if (g_fmt != 2) & (g_isa != 2) {
                 if main_symbol() < 0 {
                     mut r = fail_file("no function named main")
                 }
             }
         }
+        if is_web() == 1 {
+            if g_errors == 0 {
+                mut r = wa_assemble(out_path)
+            } else {
+                mut r = 1
+            }
+        } else {
         if g_errors == 0 {
             // phase 2: the code
             if g_fmt == 3 {
@@ -12380,6 +15617,7 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         } else {
             mut r = 1
         }
+        }
     }
 }
 
@@ -12432,6 +15670,14 @@ fn option(arg: i64) (r: i64)
     }
     if str_same(arg, "--target=freebsd") == 1 {
         mut g_os = 3
+        mut r = 1
+    }
+    if str_same(arg, "--target=web") == 1 {
+        mut g_os = 4
+        mut r = 1
+    }
+    if str_same(arg, "--strip") == 1 {
+        mut g_w_strip = 1
         mut r = 1
     }
     if str_same(arg, "--aarch64") == 1 {
@@ -12533,8 +15779,15 @@ fn main(argc: i32, argv: i64) (r: i32)
         if g_os == 0 {
             mut g_isa = 0
         }
+        if g_os == 3 {
+            mut g_isa = 2
+        }
     } else {
         mut g_isa = g_isa - 1
+        if g_os == 3 { mut bad = 1 }
+    }
+    if g_w_strip == 1 {
+        if g_os != 3 { mut bad = 1 }
     }
     if bad == 1 {
         mut r = usage()
@@ -12544,6 +15797,15 @@ fn main(argc: i32, argv: i64) (r: i32)
                 mut r = put(2, "dfvm-as: machine code for macOS on x86-64 is not supported")
                 mut r = put_nl(2)
                 mut bad = 1
+            }
+        }
+        if g_fmt >= 2 {
+            if g_os == 3 {
+                if g_fmt != 4 {
+                    mut r = put(2, "dfvm-as: for the web there is --exec only, not --object or --run")
+                    mut r = put_nl(2)
+                    mut bad = 1
+                }
             }
         }
         if bad == 1 {

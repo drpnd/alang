@@ -1,0 +1,306 @@
+#!/bin/bash
+# Tests of the web as a target (dfvm-as --exec --target=web): the
+# WebAssembly modules that the DFVM assembler writes and web/alang.js.
+#
+# Usage:
+#   ./selfhost/tests/run_web_tests.sh
+#
+# Environment:
+#   ALANG_COMPILER, DFVM_AS   see common.sh
+#   WEB_FUZZ=N                random programs of 200 functions to compare
+#                             with machine code (default 10)
+#
+# Needs deno, which runs the modules here, and Python 3.  The modules print
+# what the same programs print as machine code of this machine:
+#   - every program in examples/ that needs no network
+#   - random functions with every kind of branches (web_fuzz.py)
+#   - the memory allocator and files (web_rt.al)
+#   - the compiler and the assembler themselves: as modules they must write
+#     the same files, byte for byte, as they do as machine code
+# and the values between alang and JavaScript keep their types
+# (web_host_test.js).  run_dfvm_tests.sh runs its programs as modules too.
+# lib/tests/web_test.sh makes the test of lib/web.al, which needs a
+# browser.
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+TMPDIR="$(mktemp -d)"
+trap "rm -rf $TMPDIR" EXIT
+
+PASS=0
+FAIL=0
+
+. "$ROOT/selfhost/tests/common.sh"
+
+if ! command -v deno > /dev/null; then
+    echo "run_web_tests.sh needs deno (https://deno.com)"
+    exit 1
+fi
+if ! use_compiler || ! { cd "$ROOT" && use_dfvm_as "$TMPDIR"; }; then
+    echo "FAIL: could not build the compiler and the assembler"
+    exit 1
+fi
+
+pass() {
+    echo "PASS: $1"
+    PASS=$((PASS + 1))
+}
+
+fail() {
+    echo "FAIL: $1"
+    FAIL=$((FAIL + 1))
+}
+
+# web MODULE [ARG...]
+web() {
+    deno run -A "$ROOT/selfhost/tests/web_run.js" "$@"
+}
+
+# limit SECONDS COMMAND...
+# Ends the command after that time.
+limit() {
+    perl -e 'alarm shift; exec @ARGV' "$@"
+}
+
+# make_module NAME DFASM
+make_module() {
+    "$DFVM_AS" "$2" "$TMPDIR/$1.wasm" --exec --target=web > "$TMPDIR/$1.weblog" 2>&1
+}
+
+# same_test NAME DFASM [ARG...]
+# The program as machine code and as a module: the same output and status.
+same_test() {
+    local name="$1" asm="$2"
+    shift 2
+    if ! "$DFVM_AS" "$asm" "$TMPDIR/$name.exe" --exec $TARGET_FLAGS > "$TMPDIR/$name.log" 2>&1; then
+        fail "$name - no executable file: $(head -2 "$TMPDIR/$name.log")"
+        return
+    fi
+    if ! make_module "$name" "$asm"; then
+        if grep -q "not available on the web" "$TMPDIR/$name.weblog"; then
+            echo "(left out: $name - $(sed -e 's/.*error: //' -e q "$TMPDIR/$name.weblog"))"
+        else
+            fail "$name - no module: $(head -2 "$TMPDIR/$name.weblog")"
+        fi
+        return
+    fi
+    limit 60 "$TMPDIR/$name.exe" "$@" < /dev/null > "$TMPDIR/$name.out1" 2> /dev/null
+    local s1=$?
+    limit 60 deno run -A "$ROOT/selfhost/tests/web_run.js" "$TMPDIR/$name.wasm" "$@" \
+        < /dev/null > "$TMPDIR/$name.out2" 2> "$TMPDIR/$name.err"
+    local s2=$?
+    if [ $s1 -ne $s2 ]; then
+        fail "$name - exit status $s2, as machine code $s1 $(head -2 "$TMPDIR/$name.err")"
+    elif ! cmp -s "$TMPDIR/$name.out1" "$TMPDIR/$name.out2"; then
+        fail "$name - another output: $(diff "$TMPDIR/$name.out1" "$TMPDIR/$name.out2" | head -4)"
+    else
+        pass "$name"
+    fi
+}
+
+# error_test NAME DFASM_TEXT MESSAGE [OPTION...]
+# The assembler refuses the text with the message and writes no file.
+error_test() {
+    local name="$1" message="$3"
+    printf '%s\n' "$2" > "$TMPDIR/$name.dfasm"
+    shift 3
+    [ $# -eq 0 ] && set -- --exec --target=web
+    "$DFVM_AS" "$TMPDIR/$name.dfasm" "$TMPDIR/$name.wasm" "$@" > "$TMPDIR/$name.log" 2>&1
+    local rc=$?
+    if [ $rc -eq 0 ] || [ -e "$TMPDIR/$name.wasm" ]; then
+        fail "$name - the assembler accepted it"
+    elif ! grep -qF -- "$message" "$TMPDIR/$name.log"; then
+        fail "$name - expected '$message', got: $(head -3 "$TMPDIR/$name.log")"
+    else
+        pass "$name"
+    fi
+}
+
+echo "--- Values between alang and JavaScript ---"
+
+if compile_asm selfhost/tests/web_host.al "$TMPDIR/web_host.dfasm" "$TMPDIR/web_host.log" \
+    && make_module web_host "$TMPDIR/web_host.dfasm" \
+    && deno run -A selfhost/tests/web_host_test.js "$TMPDIR/web_host.wasm" > "$TMPDIR/web_host.out" 2>&1; then
+    pass "web_host ($(tail -1 "$TMPDIR/web_host.out"))"
+else
+    fail "web_host"
+    cat "$TMPDIR/web_host.log" "$TMPDIR/web_host.weblog" "$TMPDIR/web_host.out" 2> /dev/null
+fi
+
+echo "--- The runtime ---"
+
+if compile_asm selfhost/tests/web_rt.al "$TMPDIR/web_rt.dfasm" "$TMPDIR/web_rt.log"; then
+    same_test web_rt "$TMPDIR/web_rt.dfasm" "$TMPDIR/web_rt.file"
+else
+    fail "web_rt - $(cat "$TMPDIR/web_rt.log")"
+fi
+
+echo "--- Errors ---"
+
+MAIN='.func @main
+    push_i64 0
+    ret
+.endfunc'
+
+error_test object_file "$MAIN" "for the web there is --exec only" --object --target=web
+error_test no_main '.func @f
+    push_i64 0
+    ret
+.endfunc' "no function named main and no exported function"
+error_test no_extern '.func @main
+    push_i64 1
+    call @alert 1
+    ret
+.endfunc' ":3: error: unknown function (one of the host needs an .extern line): alert"
+error_test extern_count '.func @main
+    push_i64 1
+    call @alert 1
+    ret
+.endfunc
+.extern @alert [f32]' ":3: error: the argument count is not that of the .extern line"
+error_test extern_type "$MAIN
+.extern @alert text" ":5: error: unknown type of a function of the host: text"
+error_test extern_twice "$MAIN
+.extern @alert i32
+.extern @alert i32" ":6: error: defined twice: alert"
+error_test extern_value '.func @main
+    push_fn @alert
+    ret
+.endfunc
+.extern @alert i32' ":2: error: a function of the host has no function value"
+error_test export_unknown "$MAIN
+.export @f i32" ":5: error: unknown function: f"
+error_test export_count '.func @f
+    param a: i64
+    push_local a
+    ret
+.endfunc
+.export @f string string' ":6: error: the types are not those of the parameters of the function: f"
+error_test export_coroutine '.coro @f
+    push_i64 0
+    ret
+.endfunc
+.export @f' ":5: error: a coroutine cannot be exported: f"
+error_test stack_low '.func @main
+    push_i64 1
+    i64.add
+    ret
+.endfunc' ":3: error: the operand stack holds fewer values than this instruction takes"
+error_test stack_branch '.func @main
+L:
+    push_i64 1
+    push_i64 1
+    br_if L
+    ret
+.endfunc' ":5: error: the operand stack has another depth here than at the label"
+error_test stack_label '.func @main
+    push_i64 1
+    br_if L
+    push_i64 1
+L:
+    push_i64 1
+    ret
+.endfunc' ":4: error: the operand stack has another depth here than at a branch to the next label"
+error_test system_call '.func @main
+    push_i64 20
+    syscall 0
+    ret
+.endfunc' ":3: error: syscall is not available on the web"
+error_test vector_kernel '.func @main
+    push_i64 0
+    push_i64 0
+    push_i64 0
+    call_builtin vec_dot_f32 3
+    ret
+.endfunc' ":5: error: this builtin is not available on the web"
+error_test processor "$MAIN" "usage: dfvm-as" --exec --target=web --aarch64
+error_test strip_elsewhere "$MAIN" "usage: dfvm-as" --exec --target=linux --strip
+
+# What the web does not have is no error in a function that the program
+# does not use, and that function is not in the module.
+printf '%s\n' "$MAIN" '.func @unused
+    push_i64 20
+    syscall 0
+    ret
+.endfunc' > "$TMPDIR/unused.dfasm"
+if make_module unused "$TMPDIR/unused.dfasm" && web "$TMPDIR/unused.wasm" < /dev/null \
+    && ! grep -q unused "$TMPDIR/unused.wasm"; then
+    pass "unused"
+else
+    fail "unused - $(cat "$TMPDIR/unused.weblog")"
+fi
+
+# --strip leaves out the names of the functions
+if grep -q "web_alloc" "$TMPDIR/web_rt.wasm" \
+    && "$DFVM_AS" "$TMPDIR/web_rt.dfasm" "$TMPDIR/stripped.wasm" --exec --target=web --strip \
+    && ! grep -q "web_alloc" "$TMPDIR/stripped.wasm" \
+    && web "$TMPDIR/stripped.wasm" "$TMPDIR/web_rt.file" < /dev/null | cmp -s - "$TMPDIR/web_rt.out1"; then
+    pass "strip"
+else
+    fail "strip"
+fi
+
+echo "--- Random functions ---"
+
+for seed in $(seq 1 "${WEB_FUZZ:-10}"); do
+    python3 selfhost/tests/web_fuzz.py "$seed" 200 > "$TMPDIR/fuzz_$seed.dfasm"
+    same_test "fuzz_$seed" "$TMPDIR/fuzz_$seed.dfasm"
+done
+
+echo "--- Examples ---"
+
+for al_file in examples/*.al examples/web/*.al; do
+    name=$(basename "$al_file" .al)
+    case "$name" in
+        # no program of this compiler; the network; alloca of 3 bytes for
+        # 3 numbers (what is overwritten differs)
+        simple | http_server | tcp_* | array_test) continue ;;
+        # runs in a page only
+        life) continue ;;
+        # runs until it is stopped
+        test_hash) continue ;;
+    esac
+    if compile_asm "$(example_source "$al_file" "$TMPDIR")" "$TMPDIR/$name.dfasm" "$TMPDIR/$name.log"; then
+        same_test "$name" "$TMPDIR/$name.dfasm"
+    else
+        fail "$name - did not compile"
+    fi
+done
+
+echo "--- The compiler and the assembler as modules ---"
+
+# self_test NAME MODULE WANT ARG...
+# The module, run with the ARGs, writes a file like WANT.  The word OUT in
+# the ARGs stands for the name of that file.
+self_test() {
+    local name="$1" module="$2" want="$3" out="$TMPDIR/$1.self"
+    shift 3
+    rm -f "$out"
+    web "$TMPDIR/$module.wasm" "${@/#OUT/$out}" < /dev/null > "$TMPDIR/$name.log" 2>&1
+    if cmp -s "$out" "$want"; then
+        pass "$name ($(wc -c < "$want" | tr -d ' ') bytes)"
+    else
+        fail "$name - $(tail -3 "$TMPDIR/$name.log")"
+    fi
+}
+
+"$COMPILER" selfhost/parser.al "$TMPDIR/compiler.dfasm" > /dev/null 2>&1
+"$COMPILER" selfhost/dfvm_as.al "$TMPDIR/assembler.dfasm" > /dev/null 2>&1
+if make_module compiler "$TMPDIR/compiler.dfasm" && make_module assembler "$TMPDIR/assembler.dfasm" \
+    && "$DFVM_AS" "$TMPDIR/compiler.dfasm" "$TMPDIR/compiler.linux" --exec --target=linux --x86-64; then
+    self_test compiler_compiles_itself compiler "$TMPDIR/compiler.dfasm" selfhost/parser.al OUT
+    self_test compiler_compiles_assembler compiler "$TMPDIR/assembler.dfasm" selfhost/dfvm_as.al OUT
+    self_test assembler_makes_itself assembler "$TMPDIR/assembler.wasm" \
+        "$TMPDIR/assembler.dfasm" OUT --exec --target=web
+    self_test assembler_makes_compiler assembler "$TMPDIR/compiler.wasm" \
+        "$TMPDIR/compiler.dfasm" OUT --exec
+    self_test assembler_for_linux assembler "$TMPDIR/compiler.linux" \
+        "$TMPDIR/compiler.dfasm" OUT --exec --target=linux --x86-64
+else
+    fail "modules of the compiler and the assembler - $(cat "$TMPDIR/compiler.weblog" "$TMPDIR/assembler.weblog")"
+fi
+
+echo ""
+echo "============================================"
+echo "  Results: $PASS passed, $FAIL failed"
+echo "============================================"
+[ $FAIL -eq 0 ]
