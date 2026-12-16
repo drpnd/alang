@@ -3776,8 +3776,6 @@ fn gp_parse_args(name: i64) (r: i64)
 // Edges and nodes with |> between them.
 fn gp_parse_chain() (r: i64)
 {
-    let list: i64 = 0       // the edges of the item before this one: ports,
-    let cur: i64 = 0        //   and of this one
     let prev: i64 = 0       // the node before this item, or -1
     let nd: i64 = 0
     let more: i64 = 0
@@ -3789,7 +3787,8 @@ fn gp_parse_chain() (r: i64)
     mut prev = 0 - 1
     mut more = 1
     mut first = 1
-    // the list of edges of an item is kept at the end of the table of ports
+    // the edges of this item and of the item before it (their lists are
+    // kept at the end of the table of ports)
     let here: i64 = 0
     let before: i64 = 0
     mut here = malloc(16)
@@ -4393,7 +4392,6 @@ fn parse_import() (r: i64)
     let saved_size: i64 = 0
     let saved_pos: i64 = 0
     let saved_tok_idx: i64 = 0
-    let saved_tok_count: i64 = 0
     let imp_path: i64 = 0
     let imp_fp: i64 = 0
     let imp_src: i64 = 0
@@ -4452,7 +4450,6 @@ fn parse_import() (r: i64)
 fn parse_mod() (r: i64)
 {
     let mod_name: i64 = 0
-    let mod_path: i64 = 0
     let mod_fp: i64 = 0
     let mod_src: i64 = 0
     let mod_size: i64 = 0
@@ -4997,8 +4994,6 @@ let g_sl_p: i64 = 0
 let g_sl_n: i64 = 0
 let g_no_bounds: i64 = 0
 let g_src_name: i64 = 0
-// 1 while the arguments of a builtin are written: they cannot be slices.
-let g_dfvm_arg_builtin: i64 = 0
 // How many calls of a function value are open around the one being
 // written: each level keeps the value in a hidden local of its own.
 let g_dfvm_cv_depth: i64 = 0
@@ -6094,8 +6089,6 @@ fn check_stmt_types(nd: i64, fname: i64) (r: i64)
         mut r = 1
     }
 }
-// === DFVM Bytecode Emitter ===
-fn dfvm_nop() (r: i64) { mut r = 0 }
 // === Floats of the interpreter ===
 //
 // The float builtins of the interpreter (--run-dfvm) compute with whole
@@ -6642,7 +6635,6 @@ fn dfvm_byte(sg: i64, val: i64) (r: i64)
         mut code = dfvm_grow_code(sg, code, pos)
     }
     __byte_store(code, pos, sv & 255)
-    mut r = dfvm_nop()
     __mem_store(sg + 8, pos + 1)
     mut r = 0
 }
@@ -12548,7 +12540,6 @@ fn dfvm_kidx_split(idx: i64) (r: i64)
 fn dfvm_kindex(idx: i64, d: i64, nn: i64, lanes: i64, line: i64, safe: i64) (r: i64)
 {
     let iname: i64 = 0
-    let en: i64 = 0
     mut iname = 0
     mut g_kv_off = 0
     if safe == 1 {
@@ -13334,7 +13325,6 @@ fn dfvm_graph_source_node(bi: i64) (r: i64)
     let top: i64 = 0
     let inner: i64 = 0
     let done: i64 = 0
-    let full: i64 = 0
     let bsize: i64 = 0
     mut sbi = bi
     mut bsize = dfvm_node_batch(sbi)
@@ -15202,7 +15192,6 @@ fn dfvm_sched_run_fn(sg: i64) (r: i64)
     let done_val: i64 = 0
     let stk2: i64 = 0
     let sp2: i64 = 0
-    let fd: i64 = 0
     mut sp2 = __mem_load(sg + 16) - 1
     __mem_store(sg + 16, sp2)
     mut stk2 = __mem_load(sg + 40)

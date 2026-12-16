@@ -3675,7 +3675,6 @@ fn a64_syscall_ins() (r: i64)
 // Write one instruction as aarch64 code.
 fn a64_ins(op: i64) (r: i64)
 {
-    let d: i64 = 0
     let off: i64 = 0
     let done: i64 = 0
     let k: i64 = 0
@@ -7924,16 +7923,6 @@ fn kv_pop() (r: i64)
     }
 }
 
-fn kv_top() (r: i64)
-{
-    if g_kvd <= 0 {
-        mut r = fail("the vector stack of the .kernel is empty here")
-        mut r = 0
-    } else {
-        mut r = g_kvd - 1
-    }
-}
-
 // The entry of the label named by the last word in the labels of the
 // kernel, or -1.
 fn kern_label_find() (r: i64)
@@ -9528,7 +9517,6 @@ fn a64_kv_ins(op: i64) (r: i64)
     let h: i64 = 0
     let b: i64 = 0
     let s: i64 = 0
-    let base: i64 = 0
     if op == 400 {
         // f32x8.splat: fmov d30, x<t> ; fcvt s30, d30 ;
         // dup v<p>.4s, v30.s[0] ; mov v<p+1>, v<p>
