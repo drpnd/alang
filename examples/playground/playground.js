@@ -8,6 +8,7 @@ const PROGRAMS = {
     "primes.al": { title: "Prime numbers", args: "100" },
     "mandelbrot.al": { title: "Mandelbrot set" },
     "pipeline.al": { title: "Pipeline of coroutines" },
+    "graph.al": { title: "Dataflow graph", args: "10" },
     "words.al": { title: "Count words", stdin: "the quick brown fox\njumps over\nthe lazy dog\n" },
     "json.al": { title: "Use a library" },
     "endless.al": { title: "Run until stopped" },

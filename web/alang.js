@@ -335,8 +335,11 @@ export class App {
                 this.inputAt += bytes.length;
                 return bytes.length;
             },
-            os_write: (fd, p, n) =>
-                fd === 1 || fd === 2 ? this.output(fd, this.bytes(p, n)) : files.write(fd, this.bytes(p, n)),
+            os_write: (fd, p, n) => {
+                if (fd === 1 || fd === 2) return this.output(fd, this.bytes(p, n));
+                if (fd === 0 && this.options.link) return this.options.link(this.bytes(p, n).slice());
+                return files.write(fd, this.bytes(p, n));
+            },
             os_open: (path, access) => files.open(this.string(path), access),
             os_create: (path, mode) => files.create(this.string(path), mode),
             os_close: (fd) => files.close(fd),
@@ -353,6 +356,7 @@ export class App {
         for (const d of this.declarations.filter((d) => d.kind === "extern")) {
             const f = this.options.host && this.options.host[d.name];
             if (typeof f === "function") host[d.name] = this.hostFunction(d, f);
+            else if (this.options.stubs) host[d.name] = () => { throw new Error("this host has no function " + d.name); };
             else missing.push(d.name);
         }
         if (missing.length > 0) {
@@ -377,6 +381,10 @@ export class App {
 //   files   the files the program finds: { "name": text or bytes }
 //   fs      another object like MemoryFiles
 //   name    the first argument of main
+//   stubs   true: a function that host does not have ends the program when
+//           it is called, not before (a program for several hosts)
+//   link    link(bytes) gets what the program writes to descriptor 0, and
+//           gives how many bytes it took (for graph.js)
 //
 // Returns the App, whose run(...) runs main and whose exports are the
 // `export fn`s.

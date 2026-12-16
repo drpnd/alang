@@ -316,6 +316,22 @@
 
     graphsuite =
             "{" statement* "}"
+            | "{" graphline* "}"        (* a graph of coroutines *)
+
+    graphline =
+            graphedge | graphchain | "let" identifier ":" type "=" expression
+
+    graphedge =
+            identifier "=" "chan" "<" type ">" [ "(" expression ")" ]
+
+    graphchain =
+            graphitem ( "|>" graphitem )+
+
+    graphitem =
+            identifier                                      (* an edge *)
+            | "(" identifier ( "," identifier )* ")"        (* several edges *)
+            | [ "@" identifier "/" ] identifier
+              [ "[" expression "]" ] [ "(" [ expression ( "," expression )* ] ")" ]
 
     (* FUNCTION / COROUTINE *)
 
@@ -488,9 +504,108 @@ Coroutines run on several processors when their scheduler has more
 than one worker: `__sched_set_workers(q, 0)` before `__sched_run(q)`
 gives it one per processor. Without it a scheduler resumes its
 coroutines one after the other on one thread, as before. Each `graph`
-block runs its source, its stages and its sink as three coroutines on
-workers of their own, so reading, computing and writing overlap; the
-values keep their order.
+block from a `source` to a `sink` runs its source, its stages and its sink
+as three coroutines on workers of their own, so reading, computing and
+writing overlap; the values keep their order.
+
+A variable or a parameter of the type `chan<T>` is a channel whose values
+have the type `T`. In a coroutine `for v in c` takes its values one after
+the other, waits while there is none, and ends when the channel is closed
+and empty:
+
+    coro add(from: chan<i64>, to: chan<i64>) {
+        let sum: i64 = 0
+        for v in from { mut sum = sum + v }
+        let e: i64 = __chan_send_b(to, sum)
+    }
+
+Several coroutines may loop over one channel; each value goes to one of
+them. With `__chan_wait_recv` and `__chan_recv` that does not work, since
+another one may take the value in between. (The loop uses
+`__chan_take(c)`: 1 when it took a value, which then is in the word +40 of
+the coroutine's frame.) `__chan_len(c)` is how many values wait. A
+coroutine without a result is written without one, `coro add(...) { }`.
+
+### Graphs of coroutines
+
+A graph connects coroutines, its nodes, by channels, its edges. It is the
+main function of its program and needs `lib/graph.al`:
+
+    import "lib/graph.al"
+
+    coro numbers(out: chan<i64>, n: i64) {
+        for i in 0..n {
+            if __chan_send_b(out, i) != 1 { break }
+        }
+    }
+    coro square(from: chan<i64>, to: chan<i64>) {
+        for v in from { let e: i64 = __chan_send_b(to, v * v) }
+    }
+    coro print(from: chan<i64>) {
+        for v in from { println(v) }
+    }
+
+    graph main {
+        work = chan<i64>(8)
+        let n: i64 = graph_num(0, 100)
+
+        numbers(n) |> work
+        work |> @left/square[4] |> print
+    }
+
+- `NAME = chan<TYPE>(SIZE)` declares an edge. `SIZE` values fit into it
+  (8 when it is left out); a node that sends more waits until one is
+  taken. The type is a number, `bool`, or `msg` for a message of
+  `lib/msg.al`. Strings and slices are addresses, which mean nothing on
+  another host; their bytes go as a `msg`.
+- `A |> B` connects a node with the next one, or with an edge. Two nodes
+  side by side get an edge without a name. Several nodes may write an edge,
+  and several may read it: each value goes to one of them, to whichever
+  takes it first.
+- `(a, b) |> node |> (c, d)` gives a node several edges to read or to
+  write.
+- A node is `NAME(ARGUMENTS)` or just `NAME`. Its coroutine gets the
+  channels that it reads, then those that it writes, then the arguments.
+  `NAME[N]` runs N copies; `[0]` is one for each processor, and
+  `graph_copy()` in the arguments is the number of the copy.
+- A function of one value that gives one is a node, too, and at the end of
+  a chain one that gives nothing: `numbers(9) |> twice |> show`.
+- `@HOST/NODE` says on which host the node runs, the others run on `here`.
+  Started as a program, all nodes run in this process and the names do not
+  matter. A `dfvmd` runs them on other daemons and in pages
+  (`dfvm/daemon/DAEMON.md`, "Graphs over several hosts").
+- `let` gives a name to a value for the arguments and sizes. `graph_arg(i)`
+  is argument i of the program as a string (0 when there is none),
+  `graph_num(i, d)` as a number, and d without it.
+
+A node ends when its coroutine ends. An edge ends when all nodes that write
+it have ended and its values are taken; then the loops of its readers end.
+When all its readers have ended, `__chan_send_b` gives -1 and values are
+dropped. The graph ends with its last node, with status 0.
+`graph_fail(text)` in a node writes the text to the error output and stops
+the whole graph.
+
+The nodes run on as many threads as there are nodes, at most one per
+processor; `let w: i64 = graph_threads(1)` sets another number. Nodes on
+several threads may not change the same global variable. Nodes that wait
+for each other in a circle wait for ever, as with channels in general: for
+example a node that reads all of one edge before another, while their writer
+fills both in turn.
+
+    coro send(out: chan<msg>, text: string) {
+        let m: msg = msg_of(view([u8], text, __str_len(text)))
+        let e: i64 = __chan_send_b(out, m)      // out has it now
+    }
+    coro receive(from: chan<msg>) {
+        for m in from {
+            let e: i64 = __os_write(1, msg_bytes(m).ptr, msg_len(m))
+            mut e = msg_free(m)
+        }
+    }
+
+`msg_new(n)` gives a message of n bytes, and `msg_bytes(m)`, `msg_i64s(m)`,
+`msg_i32s(m)`, `msg_f64s(m)` and `msg_f32s(m)` its bytes as slices. Who has
+a message owns it: a send hands it over, and the last one calls `msg_free`.
 
 ### Waiting for descriptors
 
@@ -566,6 +681,9 @@ say "not now", and the coroutine waits and tries again. The libraries:
 - `lib/proc.al`: programs in processes of their own (`proc_start`), whose
   output and end a coroutine waits for with `__io_wait`.
 - `lib/sha256.al`: SHA-256.
+- `lib/msg.al`, `lib/graph.al`: messages and graphs of coroutines (above).
+- `lib/ws.al`: the server side of WebSocket on a connection of
+  `lib/http.al`.
 
 `examples/llm/serve.al` uses them for an HTTP server with
 OpenAI's chat completions, and `dfvm/daemon/dfvmd.al` for a daemon that
@@ -868,7 +986,7 @@ the address and the length:
 and the length of `s` are taken once before the loop, so setting the
 variable `s` in the block does not change the loop; `break` and
 `continue` work as in `for i in a..b`. A `for` over anything but a range
-`a..b` or a slice is an error.
+`a..b`, a slice or a channel ("Several processors") is an error.
 
     let total: f32 = 0.0
     for x in xs {

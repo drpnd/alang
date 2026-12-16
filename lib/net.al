@@ -170,6 +170,56 @@ fn net_accept(sfd: i64) (r: i64) {
     }
 }
 
+// Connect to the port of the address a (16 bytes, net_ip_parse): the
+// socket, which does not block, sends small writes at once and gives an
+// error in place of SIGPIPE; or a negative error number.  The connection
+// is not there yet: wait with __io_wait(fd, 4), and net_connected says
+// how it went.
+fn net_connect(a: i64, port: i64) (r: i64) {
+    let sa: i64 = __alloca(32)
+    let p: [u8] = view([u8], a, 16)
+    let n: i64 = 28
+    let k: i64 = 0
+    if net_ip_is4(a) == 1 {
+        mut n = 16
+        mut r = __socket_create(2, 1, 0)
+        mut k = net_sockaddr(sa, p[12] | (p[13] << 8) | (p[14] << 16) | (p[15] << 24), port)
+    } else {
+        mut r = __socket_create(net_af6(), 1, 0)
+        mut k = net_sockaddr6(sa, a, port)
+    }
+    if r >= 0 {
+        mut k = __fcntl_set_nonblock(r)
+        mut k = net_opt(r, 6, 1, 1)
+        if __target_os() == 0 {
+            mut k = net_opt(r, 65535, 4130, 1)
+        }
+        mut k = __socket_connect(r, sa, n)
+        // EINPROGRESS: 36 on macOS and FreeBSD, 115 on Linux
+        if k < 0 && k != 0 - 36 && k != 0 - 115 && net_again(k) == 0 {
+            mut r = __os_close(r)
+            mut r = k
+        }
+    }
+}
+
+// The socket fd of net_connect can be written to: 0 when it is connected,
+// or the error number, negative.
+fn net_connected(fd: i64) (r: i64) {
+    let a: i64 = __alloca(16)
+    __mem_store(a, 0)
+    __mem_store(a + 8, 4)
+    // SO_ERROR: 4 on Linux, 0x1007 on macOS and FreeBSD
+    if __target_os() == 1 {
+        mut r = __socket_getsockopt(fd, 1, 4, a, a + 8)
+    } else {
+        mut r = __socket_getsockopt(fd, 65535, 4103, a, a + 8)
+    }
+    if r >= 0 {
+        mut r = 0 - (__mem_load(a) & 4294967295)
+    }
+}
+
 // Read up to n bytes into address p: the bytes, 0 when the other end
 // closed, or a negative error number (net_again: nothing yet).
 fn net_recv(fd: i64, p: i64, n: i64) (r: i64) {

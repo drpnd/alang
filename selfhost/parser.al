@@ -157,9 +157,7 @@ let g_exp_node: i64 = 0
 let g_exp_count: i64 = 0
 
 // Type table: maps type names to type IDs
-let g_type_name: i64 = 0
-let g_type_elem: i64 = 0
-let g_type_count: i64 = 0
+let g_type_inner: i64 = 0       // T of the type X<T> read last, or 0
 
 // Indent for printing
 
@@ -1337,35 +1335,12 @@ fn emit_stmtlist(stmt: i64, next: i64) (r: i64)
     mut r = emit_node(20, 0, stmt, next, 0)
 }
 
-// Type table management
-fn type_init() (r: i64)
-{
-    let i: i64 = 0
-    mut g_type_name = malloc(8192)
-    mut g_type_elem = malloc(8192)
-    mut g_type_count = 0
-    mut r = 0
-}
-
-fn type_add(name: i64, elem_id: i64) (r: i64)
-{
-    let id: i64 = 0
-    mut id = g_type_count + 1
-    let th: i64 = 0
-    mut th = str_hash(name)
-    __mem_store(g_type_name + g_type_count * 8, th)
-    __mem_store(g_type_elem + g_type_count * 8, elem_id)
-    mut g_type_count = id
-    mut r = id
-}
-
-// Parse a type, including stream<T>
-// Returns: a type name string pointer (for simple types)
-//          or a stream type name pointer (for stream<T>)
-// The stream type is registered in the type table.
+// Parse a type.  Returns its name; that of X<T> is X (stream, chan), and
+// T is in g_type_inner, which is 0 after every other type.
 fn parse_type_ext() (r: i64)
 {
     let t: i64 = 0
+    mut g_type_inner = 0
     // Check for *T (pointer type)
     if is_op(42) == 1 {
         mut r = advance()
@@ -1389,13 +1364,7 @@ fn parse_type_ext() (r: i64)
             let elem: i64 = 0
             mut elem = parse_type_ext()
             if is_op(62) == 1 { mut r = advance() }
-            // Register stream type: name=base type name, elem=element type
-            // Just return the base type name for now — the stream info
-            // is recorded but codegen treats it as the element type
-            let id: i64 = 0
-            mut id = type_add(t, 0)
-        } else {
-            mut r = t
+            mut g_type_inner = elem
         }
     }
     }
@@ -1490,6 +1459,8 @@ fn slice_type_name(e: i64) (r: i64)
     }
 }
 
+// A parameter: its name and its type; T of a type X<T> is in field b
+// (parse_params).
 fn emit_param(name: i64, ty: i64) (r: i64)
 {
     mut r = emit_node(21, name, ty, 0, 0)
@@ -2434,9 +2405,12 @@ fn parse_params() (r: i64)
                     mut r = advance()
                     if is_op(58) == 1 { mut r = advance() }
                     mut pty = parse_type_ext()
+                    let pel: i64 = 0
+                    mut pel = g_type_inner
                     mut r = bool_var_set(pname, is_bool_type(pty))
+                    mut r = chan_var_set(pname, pty, pel)
                     let p: i64 = 0
-                    mut p = emit_param(pname, pty)
+                    mut p = emit_node(21, pname, pty, pel, 0)
                     let wrapper: i64 = 0
                     mut wrapper = emit_stmtlist(p, 0)
                     if first == 0 {
@@ -2558,6 +2532,7 @@ fn parse_let() (r: i64)
             if is_op(91) == 1 { mut ty = parse_type_ext() }
         }
     }
+    if is_decl == 1 && is_index == 0 { mut r = chan_var_set(name, ty, g_type_inner) }
     if is_op(61) == 1 {
         mut r = advance()
         mut init = parse_expr()
@@ -2684,6 +2659,85 @@ fn parse_yield() (r: i64)
     mut r = emit_yield(val)
 }
 
+// --- loops over a channel --------------------------------------------------
+//
+// for v in c, where c is declared as chan<T>, takes values out of the
+// channel until it is closed and empty.  It may stand in a coroutine only,
+// since it waits, and several coroutines may loop over one channel: each
+// value goes to one of them.
+
+let g_chan_var: i64 = 0     // the channels of the function: hash, type T
+let g_chan_var_n: i64 = 0
+
+// The variable name is declared with the type ty<el>.
+fn chan_var_set(name: i64, ty: i64, el: i64) (r: i64)
+{
+    let i: i64 = 0
+    let h: i64 = 0
+    let is: i64 = 0
+    if g_chan_var == 0 { mut g_chan_var = malloc(16384) }
+    if ty != 0 && el != 0 {
+        if my_str_eq(ty, "chan") == 1 { mut is = 1 }
+    }
+    if name != 0 {
+        mut h = str_hash(name)
+        // the same name again: the last declaration counts
+        while i < g_chan_var_n {
+            if __mem_load(g_chan_var + i * 16) == h { __mem_store(g_chan_var + i * 16, 0) }
+            mut i = i + 1
+        }
+        if is == 1 {
+            if g_chan_var_n < 1024 {
+                __mem_store(g_chan_var + g_chan_var_n * 16, h)
+                __mem_store(g_chan_var + g_chan_var_n * 16 + 8, el)
+                mut g_chan_var_n = g_chan_var_n + 1
+            } else {
+                mut r = error_at(cur_line(), "too many channels in one function (limit 1024)", 0)
+            }
+        }
+    }
+    mut r = 0
+}
+
+// The type of the values of the channel that the expression nd names, 0
+// when it is no such name.
+fn chan_var_elem(nd: i64) (r: i64)
+{
+    let i: i64 = 0
+    let h: i64 = 0
+    mut r = 0
+    if __mem_load(g_ast_kind + nd * 8) == 3 {
+        mut h = str_hash(__mem_load(g_ast_val + nd * 8))
+        while i < g_chan_var_n {
+            if __mem_load(g_chan_var + i * 16) == h { mut r = __mem_load(g_chan_var + i * 16 + 8) }
+            mut i = i + 1
+        }
+    }
+}
+
+// The loop over the channel ch, with values of type el:
+//   while __chan_wait_recv(ch) == 1 {
+//       if __chan_take(ch) == 1 { let v: T = (the word +40 of the frame)  body }
+//   }
+fn emit_for_chan(v: i64, ch: i64, el: i64, body: i64) (r: i64)
+{
+    let p: i64 = 0
+    let val: i64 = 0
+    let take: i64 = 0
+    mut p = emit_binop(43, emit_call("__coro_self", 0), emit_int(40))
+    if my_str_eq(el, "f64") == 1 || my_str_eq(el, "f32") == 1 {
+        // the bits of an f64
+        mut val = emit_index(emit_node(30, type_code("[f64]"), p, emit_int(1), 0), emit_int(0))
+    } else {
+        mut val = emit_call("__mem_load", emit_stmtlist(p, 0))
+    }
+    mut val = emit_stmtlist(emit_let(v, el, val), body)
+    mut take = emit_binop(15677, emit_call("__chan_take", emit_stmtlist(ch, 0)), emit_int(1))
+    mut take = emit_if(take, val, 0)
+    mut r = emit_binop(15677, emit_call("__chan_wait_recv", emit_stmtlist(ch, 0)), emit_int(1))
+    mut r = emit_while(r, emit_stmtlist(take, 0))
+}
+
 fn parse_for() (r: i64)
 {
     let var_name: i64 = 0
@@ -2709,12 +2763,22 @@ fn parse_for() (r: i64)
         mut r = advance()
         mut end_val = parse_expr()
     }
+    let el: i64 = 0
+    if end_val == 0 { mut el = chan_var_elem(start) }
     // The loop variable is an integer inside the body, whatever the name
     // meant outside.
-    if var_name != 0 { mut r = bool_var_set(var_name, 0) }
+    if var_name != 0 { mut r = bool_var_set(var_name, is_bool_type(el)) }
     mut body = parse_block()
     mut g_bool_var_count = saved_bool
-    mut r = emit_for(var_name, start, end_val, body)
+    if el != 0 {
+        if g_is_coro == 0 {
+            mut r = error_at(line, "a for over a channel waits for its values, so it must stand in a coroutine (coro)", __mem_load(g_ast_val + start * 8))
+        }
+        if var_name == 0 { mut var_name = "_" }
+        mut r = emit_for_chan(var_name, start, el, body)
+    } else {
+        mut r = emit_for(var_name, start, end_val, body)
+    }
     // the line of the word for, for the messages about the loop
     __mem_store(g_ast_line + r * 8, line)
 }
@@ -2884,6 +2948,7 @@ fn parse_fn() (r: i64)
         mut name = "_"
     }
     mut g_bool_var_count = 0
+    mut g_chan_var_n = 0
     // Skip generic type parameters <T> (type erasure: T becomes i64)
     if is_op(60) == 1 {
         mut r = advance()
@@ -3135,8 +3200,728 @@ fn fl_int_bits(v: i64, p: i64) (r: i64)
     }
 }
 
-// Parse: graph IDENT { source("...") |> func |> sink("...") }
+// === Graphs of coroutines ===
+//
+//   graph NAME {
+//       jobs = chan<i64>(8)                          an edge
+//       let n: i64 = graph_num(0, 100)               a value for the nodes
+//       rows(n) |> jobs |> @left/compute[4] |> done  nodes between edges
+//       (a, b) |> merge |> @page/draw
+//   }
+//
+// A graph whose first statement is not source("...") is of this form.
+// Its nodes are coroutines, its edges channels.  A node gets the channels
+// it reads, then those it writes, then the arguments in its parentheses.
+// @HOST/ names the host that runs it and [N] how many copies run there.
+// Between two nodes |> is an edge without a name.
+//
+// The whole graph becomes the function main: calls of lib/graph.al that
+// describe the edges and the nodes, and then a __coro_create for every
+// copy of a node that runs on this host (gp_lower).
+
+let g_gp_name: i64 = 0      // the name of the graph, 0 without one
+let g_gp_line: i64 = 0
+let g_gp_edge: i64 = 0      // edges of 48 bytes: the name (0: between two
+let g_gp_edges: i64 = 0     //   nodes), +8 the type of the values (0: not
+                            //   known yet), +16 the line, +24 the nodes
+                            //   that write it, +32 those that read it,
+                            //   +40 its size, an expression
+let g_gp_node: i64 = 0      // nodes of 64 bytes: the function, +8 the host
+let g_gp_nodes: i64 = 0     //   (0: here), +16 the line, +24 how many
+                            //   copies (0: one), +32 the arguments, +40
+                            //   and +48 the ports read and written
+let g_gp_port: i64 = 0      // ports of 16 bytes, the edge and the next
+let g_gp_ports: i64 = 1     //   port of the node; 0 ends a list
+let g_gp_code: i64 = 0      // the statements of main so far, and the last
+let g_gp_last: i64 = 0
+
+// One more statement of main.
+fn gp_stmt(s: i64) (r: i64)
+{
+    let w: i64 = 0
+    mut w = emit_stmtlist(s, 0)
+    if g_gp_code == 0 {
+        mut g_gp_code = w
+    } else {
+        __mem_store(g_ast_b + g_gp_last * 8, w)
+    }
+    mut g_gp_last = w
+    mut r = 0
+}
+
+// An argument list of up to three expressions; a and the rest are 0 when
+// there are fewer.
+fn gp_args(a: i64, b: i64, c: i64) (r: i64)
+{
+    mut r = 0
+    if c != 0 { mut r = emit_stmtlist(c, 0) }
+    if b != 0 { mut r = emit_stmtlist(b, r) }
+    if a != 0 { mut r = emit_stmtlist(a, r) }
+}
+
+// The edge with this name, or -1.
+fn gp_edge_find(name: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0 - 1
+    while i < g_gp_edges {
+        if __mem_load(g_gp_edge + i * 48) != 0 {
+            if my_str_eq(__mem_load(g_gp_edge + i * 48), name) == 1 { mut r = i }
+        }
+        mut i = i + 1
+    }
+}
+
+// One more edge, and its line in main.
+fn gp_edge_add(name: i64, el: i64, size: i64, line: i64) (r: i64)
+{
+    let e: i64 = 0
+    mut r = g_gp_edges
+    if g_gp_edges >= 1024 {
+        mut e = error_at(line, "too many edges in a graph (limit 1024)", 0)
+        mut r = 0
+    } else {
+        mut e = g_gp_edge + g_gp_edges * 48
+        __mem_store(e, name)
+        __mem_store(e + 8, el)
+        __mem_store(e + 16, line)
+        __mem_store(e + 40, size)
+        mut g_gp_edges = g_gp_edges + 1
+        // the type may become known later only: gp_edge_types fills it in
+        if name == 0 { mut name = "" }
+        mut e = gp_stmt(emit_call("graph_edge", gp_args(emit_str(name), emit_str(el), size)))
+    }
+}
+
+// The edge e behind the list of ports at address a (+40 or +48 of a node).
+fn gp_port_add(a: i64, e: i64) (r: i64)
+{
+    let p: i64 = 0
+    mut p = __mem_load(a)
+    if g_gp_ports >= 8192 {
+        mut r = error_at(cur_line(), "too many connections in a graph (limit 8191)", 0)
+    } else {
+        __mem_store(g_gp_port + g_gp_ports * 16, e)
+        __mem_store(g_gp_port + g_gp_ports * 16 + 8, 0)
+        if p == 0 {
+            __mem_store(a, g_gp_ports)
+        } else {
+            while __mem_load(g_gp_port + p * 16 + 8) != 0 { mut p = __mem_load(g_gp_port + p * 16 + 8) }
+            __mem_store(g_gp_port + p * 16 + 8, g_gp_ports)
+        }
+        mut g_gp_ports = g_gp_ports + 1
+    }
+    mut r = 0
+}
+
+// NAME = chan<T>(SIZE): the current token is NAME.
+fn gp_parse_edge() (r: i64)
+{
+    let name: i64 = 0
+    let line: i64 = 0
+    let ty: i64 = 0
+    let el: i64 = 0
+    let size: i64 = 0
+    let ok: i64 = 0
+    mut name = cur_val()
+    mut line = cur_line()
+    mut r = advance()
+    mut r = advance()
+    mut ty = parse_type_ext()
+    mut el = g_type_inner
+    if ty != 0 && el != 0 {
+        if my_str_eq(ty, "chan") == 1 { mut ok = 1 }
+    }
+    if ok == 0 {
+        mut r = error_at(line, "an edge is declared as NAME = chan<TYPE>(SIZE)", name)
+        mut el = "i64"
+    }
+    if gp_type_ok(el) == 0 {
+        mut r = error_at(line, "a value of this type cannot go through an edge (the number types and msg can)", el)
+    }
+    if is_op(40) == 1 && cur_line() == line {
+        mut r = advance()
+        mut size = parse_expr()
+        if is_op(41) == 1 { mut r = advance() }
+    }
+    if size == 0 { mut size = emit_int(8) }
+    if gp_edge_find(name) >= 0 { mut r = error_at(line, "this edge is declared twice", name) }
+    mut r = gp_edge_add(name, el, size, line)
+}
+
+// 1 when values of the type named t can go through an edge: they are 8
+// bytes that mean the same on every host, or a message of lib/msg.al.
+fn gp_type_ok(t: i64) (r: i64)
+{
+    mut r = 0
+    if my_str_eq(t, "msg") == 1 { mut r = 1 }
+    if my_str_eq(t, "bool") == 1 { mut r = 1 }
+    if my_str_eq(t, "i8") == 1 || my_str_eq(t, "i16") == 1 { mut r = 1 }
+    if my_str_eq(t, "i32") == 1 || my_str_eq(t, "i64") == 1 { mut r = 1 }
+    if my_str_eq(t, "u8") == 1 || my_str_eq(t, "u16") == 1 { mut r = 1 }
+    if my_str_eq(t, "u32") == 1 || my_str_eq(t, "u64") == 1 { mut r = 1 }
+    if my_str_eq(t, "f32") == 1 || my_str_eq(t, "f64") == 1 { mut r = 1 }
+}
+
+// [@HOST/]NAME[[COPIES]][(ARGUMENTS)]: its number, or -1 after an error.
+fn gp_parse_node() (r: i64)
+{
+    let host: i64 = 0
+    let name: i64 = 0
+    let line: i64 = 0
+    let nd: i64 = 0
+    let e: i64 = 0
+    let ok: i64 = 0
+    mut ok = 1
+    if is_op(64) == 1 {
+        mut e = advance()
+        mut ok = 0
+        if cur_type() == 1 {
+            mut host = cur_val()
+            mut e = advance()
+            if is_op(47) == 1 {
+                mut e = advance()
+                mut ok = 1
+            }
+        }
+        if ok == 0 { mut e = error_at(cur_line(), "a node on a host is written @HOST/NODE", host) }
+    }
+    if ok == 1 && cur_type() != 1 {
+        mut e = error_at(cur_line(), "expected a node or an edge of the graph (a name that is not a word of the language)", 0)
+        mut ok = 0
+    }
+    if g_gp_nodes >= 1024 {
+        mut e = error_at(cur_line(), "too many nodes in a graph (limit 1024)", 0)
+        mut ok = 0
+    }
+    mut r = 0 - 1
+    if ok == 1 {
+        mut name = cur_val()
+        mut line = cur_line()
+        mut e = advance()
+        if host != 0 {
+            if gp_edge_find(name) >= 0 { mut e = error_at(line, "an edge belongs to no host, only a node does", name) }
+        }
+        mut nd = g_gp_node + g_gp_nodes * 64
+        __mem_store(nd, name)
+        __mem_store(nd + 8, host)
+        __mem_store(nd + 16, line)
+        // on the same line: the next one may begin with a parenthesis
+        if is_op(91) == 1 && cur_line() == line {
+            mut e = advance()
+            __mem_store(nd + 24, parse_expr())
+            if is_op(93) == 1 {
+                mut e = advance()
+            } else {
+                mut e = error_at(line, "expected ] after the number of copies", name)
+            }
+        }
+        if is_op(40) == 1 && cur_line() == line {
+            __mem_store(nd + 32, gp_parse_args(name))
+        }
+        mut r = g_gp_nodes
+        mut g_gp_nodes = g_gp_nodes + 1
+    }
+}
+
+// The arguments in the parentheses, as a list of expressions.
+fn gp_parse_args(name: i64) (r: i64)
+{
+    let e: i64 = 0
+    let last: i64 = 0
+    let w: i64 = 0
+    let more: i64 = 0
+    mut e = advance()
+    mut r = 0
+    if is_op(41) == 0 { mut more = 1 }
+    while more == 1 {
+        mut w = emit_stmtlist(parse_expr(), 0)
+        if r == 0 {
+            mut r = w
+        } else {
+            __mem_store(g_ast_b + last * 8, w)
+        }
+        mut last = w
+        if is_op(44) == 1 {
+            mut e = advance()
+        } else {
+            mut more = 0
+        }
+    }
+    if is_op(41) == 1 {
+        mut e = advance()
+    } else {
+        mut e = error_at(cur_line(), "expected , or ) in the arguments of", name)
+    }
+}
+
+// Edges and nodes with |> between them.
+fn gp_parse_chain() (r: i64)
+{
+    let list: i64 = 0       // the edges of the item before this one: ports,
+    let cur: i64 = 0        //   and of this one
+    let prev: i64 = 0       // the node before this item, or -1
+    let nd: i64 = 0
+    let more: i64 = 0
+    let first: i64 = 0
+    let e: i64 = 0
+    let p: i64 = 0
+    let line: i64 = 0
+    let many: i64 = 0
+    mut prev = 0 - 1
+    mut more = 1
+    mut first = 1
+    // the list of edges of an item is kept at the end of the table of ports
+    let here: i64 = 0
+    let before: i64 = 0
+    mut here = malloc(16)
+    mut before = malloc(16)
+    while more == 1 {
+        mut line = cur_line()
+        mut nd = 0 - 1
+        __mem_store(here, 0)
+        mut many = is_op(40)
+        if many == 1 { mut r = advance() }
+        mut e = 0 - 1
+        if cur_type() == 1 { mut e = gp_edge_find(cur_val()) }
+        if many == 1 || e >= 0 {
+            mut p = 1
+            while p == 1 {
+                if e < 0 {
+                    if cur_type() == 1 {
+                        mut r = error_at(line, "there is no edge with this name (NAME = chan<TYPE>(SIZE) declares one)", cur_val())
+                    } else {
+                        mut r = error_at(line, "expected the name of an edge", 0)
+                    }
+                    mut more = 0
+                } else {
+                    mut r = gp_port_add(here, e)
+                }
+                mut r = advance()
+                mut p = 0
+                if many == 1 && is_op(44) == 1 && more == 1 {
+                    mut r = advance()
+                    mut p = 1
+                    mut e = 0 - 1
+                    if cur_type() == 1 { mut e = gp_edge_find(cur_val()) }
+                }
+            }
+            if many == 1 && more == 1 {
+                if is_op(41) == 1 {
+                    mut r = advance()
+                } else {
+                    mut r = error_at(line, "expected , or ) between the edges", 0)
+                    mut more = 0
+                }
+            }
+        } else {
+            mut nd = gp_parse_node()
+            if nd < 0 { mut more = 0 }
+        }
+        if more == 1 && first == 0 {
+            if nd >= 0 && prev >= 0 {
+                // an edge without a name, with the line of its reader
+                mut e = gp_edge_add(0, 0, emit_int(8), line)
+                mut r = gp_port_add(g_gp_node + prev * 64 + 48, e)
+                mut r = gp_port_add(g_gp_node + nd * 64 + 40, e)
+            }
+            if nd >= 0 && prev < 0 { __mem_store(g_gp_node + nd * 64 + 40, __mem_load(before)) }
+            if nd < 0 && prev >= 0 { __mem_store(g_gp_node + prev * 64 + 48, __mem_load(here)) }
+            if nd < 0 && prev < 0 {
+                mut r = error_at(line, "two edges follow each other: a node must stand between them", 0)
+            }
+        }
+        mut prev = nd
+        __mem_store(before, __mem_load(here))
+        if more == 1 {
+            if is_op(PIPE_CODE) == 1 {
+                mut r = advance()
+            } else {
+                mut more = 0
+                if first == 1 && prev < 0 {
+                    mut r = error_at(line, "an edge alone does nothing: connect it to a node with |>", 0)
+                }
+            }
+        } else {
+            // after an error: on to the next line
+            while cur_type() != 0 && is_op(125) == 0 && cur_line() == line { mut r = advance() }
+        }
+        mut first = 0
+    }
+    mut r = 0
+}
+
+// The statements between the braces of the graph named name.
+fn gp_parse(name: i64, line: i64) (r: i64)
+{
+    let at: i64 = 0
+    if g_gp_line != 0 {
+        mut r = error_at(line, "a program has one graph of coroutines", name)
+    }
+    mut g_gp_name = name
+    mut g_gp_line = line
+    if g_gp_edge == 0 {
+        mut g_gp_edge = malloc(49152)
+        mut g_gp_node = malloc(65536)
+        mut g_gp_port = malloc(131072)
+    }
+    while is_op(125) == 0 && cur_type() != 0 {
+        mut at = g_tok_idx
+        if is_kw(2) == 1 {
+            mut r = gp_stmt(parse_let())
+        } else {
+            if cur_type() == 1 && __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 4 && __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 61 {
+                mut r = gp_parse_edge()
+            } else {
+                mut r = gp_parse_chain()
+            }
+        }
+        if g_tok_idx == at { mut r = advance() }
+    }
+    if is_op(125) == 1 {
+        mut r = advance()
+    } else {
+        mut r = error_at(line, "the graph has no closing brace", name)
+    }
+}
+
+// The function named name, or 0.
+fn gp_function(name: i64) (r: i64)
+{
+    let l: i64 = 0
+    let nd: i64 = 0
+    mut l = g_func_list
+    mut r = 0
+    while l > 0 {
+        mut nd = __mem_load(g_ast_a + l * 8)
+        if my_str_eq(__mem_load(g_ast_val + nd * 8), name) == 1 { mut r = nd }
+        mut l = __mem_load(g_ast_b + l * 8)
+    }
+}
+
+// The length of a list of parameters or of arguments, or of ports.
+fn gp_count(l: i64) (r: i64)
+{
+    mut r = 0
+    while l > 0 {
+        mut r = r + 1
+        mut l = __mem_load(g_ast_b + l * 8)
+    }
+}
+fn gp_port_count(p: i64) (r: i64)
+{
+    mut r = 0
+    while p > 0 {
+        mut r = r + 1
+        mut p = __mem_load(g_gp_port + p * 16 + 8)
+    }
+}
+
+// Node nd uses the edge e with the type t (0: it does not say); way is 24
+// for writing, 32 for reading.
+fn gp_edge_use(nd: i64, e: i64, t: i64, way: i64) (r: i64)
+{
+    let p: i64 = 0
+    let have: i64 = 0
+    mut r = 0
+    mut p = g_gp_edge + e * 48
+    __mem_store(p + way, __mem_load(p + way) + 1)
+    mut have = __mem_load(p + 8)
+    if t != 0 {
+        if have == 0 {
+            __mem_store(p + 8, t)
+            if gp_type_ok(t) == 0 {
+                mut r = error_at(__mem_load(nd + 16), "a value of this type cannot go through an edge (the number types and msg can)", t)
+            }
+        } else {
+            if my_str_eq(have, t) == 0 {
+                mut r = error_at(__mem_load(nd + 16), "this node has another type for the values of an edge than the edge or its other end", __mem_load(nd))
+                mut r = err_puts("  the values are ")
+                mut r = err_puts(have)
+                mut r = err_puts(", the node has ")
+                mut r = err_puts(t)
+                mut r = err_newline()
+            }
+        }
+    }
+}
+
+// "NODE gets N of the edges it reads, N ... and has N parameters".
+fn gp_count_error(nd: i64, nin: i64, nout: i64, args: i64, params: i64) (r: i64)
+{
+    mut r = error_at(__mem_load(nd + 16), "the parameters of this node do not fit: first the channels it reads, then those it writes, then its arguments", __mem_load(nd))
+    mut r = err_puts("  it reads ")
+    mut r = err_num(nin)
+    mut r = err_puts(", writes ")
+    mut r = err_num(nout)
+    mut r = err_puts(" and has ")
+    mut r = err_num(args)
+    mut r = err_puts(" more, and the parameters are ")
+    mut r = err_num(params)
+    mut r = err_newline()
+}
+
+// Compare the node nd with its function f, and note what that says about
+// the types of its edges.
+fn gp_check_node(nd: i64, f: i64) (r: i64)
+{
+    let params: i64 = 0
+    let n: i64 = 0
+    let way: i64 = 0
+    let p: i64 = 0
+    let par: i64 = 0
+    let t: i64 = 0
+    let nin: i64 = 0
+    let nout: i64 = 0
+    mut params = __mem_load(g_ast_a + f * 8)
+    mut nin = gp_port_count(__mem_load(nd + 40))
+    mut nout = gp_port_count(__mem_load(nd + 48))
+    mut r = 0
+    if __mem_load(g_ast_kind + f * 8) == 24 {
+        mut n = gp_count(params)
+        if n != nin + nout + gp_count(__mem_load(nd + 32)) {
+            mut r = gp_count_error(nd, nin, nout, gp_count(__mem_load(nd + 32)), n)
+        } else {
+            mut way = 0
+            while way < 2 {
+                mut p = __mem_load(nd + 40 + way * 8)
+                while p > 0 {
+                    mut par = __mem_load(g_ast_a + params * 8)
+                    mut t = __mem_load(g_ast_b + par * 8)
+                    let ty: i64 = 0
+                    mut ty = __mem_load(g_ast_a + par * 8)
+                    let ok: i64 = 0
+                    mut ok = 0
+                    if ty != 0 {
+                        if my_str_eq(ty, "chan") == 1 || my_str_eq(ty, "i64") == 1 { mut ok = 1 }
+                    }
+                    if ok == 0 {
+                        mut r = error_at(__mem_load(nd + 16), "this parameter gets a channel of the graph, so its type is chan<TYPE>", __mem_load(g_ast_val + par * 8))
+                    }
+                    mut r = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), t, 32 - way * 8)
+                    mut params = __mem_load(g_ast_b + params * 8)
+                    mut p = __mem_load(g_gp_port + p * 16 + 8)
+                }
+                mut way = way + 1
+            }
+            // the rest are its arguments
+            while params != 0 {
+                mut par = __mem_load(g_ast_a + params * 8)
+                mut t = __mem_load(g_ast_a + par * 8)
+                if t != 0 {
+                    if my_str_eq(t, "chan") == 1 {
+                        mut r = error_at(__mem_load(nd + 16), "this parameter gets an argument of the node, not an edge: the edges come first", __mem_load(g_ast_val + par * 8))
+                    }
+                }
+                mut params = __mem_load(g_ast_b + params * 8)
+            }
+        }
+    } else {
+        // a function of one value; only the last node of a chain may be one
+        // that gives none
+        let rets: i64 = 0
+        mut rets = __mem_load(g_ast_b + f * 8)
+        if gp_count(params) != 1 || gp_count(rets) > 1 || gp_count(rets) < nout || nin != 1 || nout > 1 || __mem_load(nd + 32) != 0 {
+            mut r = error_at(__mem_load(nd + 16), "a node is a coroutine (coro), or a function that takes one value from an edge and gives one", __mem_load(nd))
+        } else {
+            mut par = __mem_load(g_ast_a + params * 8)
+            mut r = gp_edge_use(nd, __mem_load(g_gp_port + __mem_load(nd + 40) * 16), __mem_load(g_ast_a + par * 8), 32)
+            if nout == 1 {
+                mut par = __mem_load(g_ast_a + rets * 8)
+                mut r = gp_edge_use(nd, __mem_load(g_gp_port + __mem_load(nd + 48) * 16), __mem_load(g_ast_a + par * 8), 24)
+            }
+        }
+    }
+    mut r = 0
+}
+
+// Every edge needs nodes at both ends, and its type in the call of
+// graph_edge, which stands among the statements of main in the order of
+// the edges.
+fn gp_edge_types() (r: i64)
+{
+    let i: i64 = 0
+    let e: i64 = 0
+    let l: i64 = 0
+    let c: i64 = 0
+    mut l = g_gp_code
+    while i < g_gp_edges {
+        mut e = g_gp_edge + i * 48
+        if __mem_load(e + 8) == 0 { __mem_store(e + 8, "i64") }
+        if __mem_load(e + 24) == 0 {
+            mut r = error_at(__mem_load(e + 16), "no node writes this edge", __mem_load(e))
+        }
+        if __mem_load(e + 32) == 0 {
+            mut r = error_at(__mem_load(e + 16), "no node reads this edge", __mem_load(e))
+        }
+        mut c = 0
+        while c == 0 {
+            mut c = __mem_load(g_ast_a + l * 8)
+            mut l = __mem_load(g_ast_b + l * 8)
+            if __mem_load(g_ast_kind + c * 8) != 4 { mut c = 0 }
+        }
+        // graph_edge(NAME, TYPE, SIZE)
+        mut c = __mem_load(g_ast_b + __mem_load(g_ast_a + c * 8) * 8)
+        __mem_store(g_ast_a + c * 8, emit_str(__mem_load(e + 8)))
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The call NAME(node i, edge) for every port of the list p.
+fn gp_port_calls(name: i64, i: i64, p: i64) (r: i64)
+{
+    while p > 0 {
+        mut r = gp_stmt(emit_call(name, gp_args(emit_int(i), emit_int(__mem_load(g_gp_port + p * 16)), 0)))
+        mut p = __mem_load(g_gp_port + p * 16 + 8)
+    }
+    mut r = 0
+}
+
+// The arguments of __coro_create for the node nd with the function f: the
+// coroutine, its channels and its own arguments.
+fn gp_create(nd: i64, f: i64) (r: i64)
+{
+    let head: i64 = 0
+    let last: i64 = 0
+    let w: i64 = 0
+    let way: i64 = 0
+    let p: i64 = 0
+    let get: i64 = 0
+    let name: i64 = 0
+    mut name = __mem_load(nd)
+    if __mem_load(g_ast_kind + f * 8) != 24 {
+        mut name = "graph_map"
+        if __mem_load(nd + 48) == 0 { mut name = "graph_each" }
+    }
+    mut head = emit_stmtlist(emit_ident(name), 0)
+    mut last = head
+    mut get = "graph_reads"
+    while way < 2 {
+        mut p = __mem_load(nd + 40 + way * 8)
+        while p > 0 {
+            mut w = emit_stmtlist(emit_call(get, gp_args(emit_int(__mem_load(g_gp_port + p * 16)), 0, 0)), 0)
+            __mem_store(g_ast_b + last * 8, w)
+            mut last = w
+            mut p = __mem_load(g_gp_port + p * 16 + 8)
+        }
+        mut get = "graph_writes"
+        mut way = way + 1
+    }
+    if __mem_load(g_ast_kind + f * 8) != 24 {
+        mut w = emit_stmtlist(emit_ident(__mem_load(nd)), 0)
+    } else {
+        mut w = __mem_load(nd + 32)
+    }
+    __mem_store(g_ast_b + last * 8, w)
+    mut r = emit_call("__coro_create", head)
+    __mem_store(g_ast_line + r * 8, __mem_load(nd + 16))
+}
+
+// After the whole program is read: check the graph and write the function
+// main that describes and runs it.
+fn gp_lower() (r: i64)
+{
+    let i: i64 = 0
+    let nd: i64 = 0
+    let f: i64 = 0
+    let host: i64 = 0
+    let copies: i64 = 0
+    let params: i64 = 0
+    let bad: i64 = 0
+    mut bad = g_compile_errors
+    if gp_function("main") != 0 {
+        mut r = error_at(g_gp_line, "a program with a graph cannot have a function main", 0)
+    }
+    if gp_function("graph_run") == 0 {
+        mut r = error_at(g_gp_line, "a graph of coroutines needs the library: import \"lib/graph.al\"", g_gp_name)
+    }
+    if g_graph_block_count > 0 {
+        mut r = error_at(g_gp_line, "a program has either a graph of coroutines or graphs from source() to sink()", g_gp_name)
+    }
+    if g_gp_nodes == 0 && bad == 0 {
+        mut r = error_at(g_gp_line, "this graph has no nodes", g_gp_name)
+    }
+    while i < g_gp_nodes {
+        mut nd = g_gp_node + i * 64
+        mut f = gp_function(__mem_load(nd))
+        if f == 0 {
+            mut r = error_at(__mem_load(nd + 16), "there is no edge, coroutine or function with this name", __mem_load(nd))
+        } else {
+            mut r = gp_check_node(nd, f)
+        }
+        mut i = i + 1
+    }
+    if g_compile_errors == bad { mut r = gp_edge_types() }
+    if g_compile_errors == 0 {
+        mut i = 0
+        while i < g_gp_nodes {
+            mut nd = g_gp_node + i * 64
+            mut host = __mem_load(nd + 8)
+            if host == 0 { mut host = "here" }
+            mut copies = __mem_load(nd + 24)
+            if copies == 0 { mut copies = emit_int(1) }
+            mut r = gp_stmt(emit_call("graph_node", gp_args(emit_str(__mem_load(nd)), emit_str(host), copies)))
+            mut r = gp_port_calls("graph_in", i, __mem_load(nd + 40))
+            mut r = gp_port_calls("graph_out", i, __mem_load(nd + 48))
+            mut i = i + 1
+        }
+        mut r = gp_stmt(emit_call("graph_link", 0))
+        mut i = 0
+        while i < g_gp_nodes {
+            mut nd = g_gp_node + i * 64
+            mut f = gp_create(nd, gp_function(__mem_load(nd)))
+            mut f = emit_call("graph_start", gp_args(emit_int(i), f, 0))
+            mut copies = emit_binop(15677, emit_call("graph_more", gp_args(emit_int(i), 0, 0)), emit_int(1))
+            mut r = gp_stmt(emit_while(copies, emit_stmtlist(f, 0)))
+            mut i = i + 1
+        }
+        mut r = gp_stmt(emit_let("graph.r", 0, emit_call("graph_run", 0)))
+        // the first statement: the program's arguments
+        mut f = gp_args(emit_str(g_gp_name), emit_ident("graph.argc"), emit_ident("graph.argv"))
+        mut g_gp_code = emit_stmtlist(emit_call("graph_begin", f), g_gp_code)
+        mut params = gp_args(emit_param("graph.argc", "i64"), emit_param("graph.argv", "i64"), 0)
+        mut g_is_coro = 0
+        mut f = emit_func("main", params, gp_args(emit_param("graph.r", "i64"), 0, 0), g_gp_code)
+        mut g_func_list = emit_stmtlist(f, g_func_list)
+    }
+    mut r = 0
+}
+
+// graph IDENT { ... }: of the form source("...") |> func |> sink("..."),
+// or a graph of coroutines (gp_parse).
 fn parse_graph() (r: i64)
+{
+    let line: i64 = 0
+    let name: i64 = 0
+    let t: i64 = 0
+    let old: i64 = 0
+    mut line = cur_line()
+    mut t = g_tok_idx + 1
+    if __mem_load(g_tok_type + t * 8) == 1 {
+        mut name = __mem_load(g_tok_val + t * 8)
+        mut t = t + 1
+    }
+    // behind the brace: source ( "..."
+    if __mem_load(g_tok_type + (t + 1) * 8) == 1 && __mem_load(g_tok_type + (t + 2) * 8) == 4 && __mem_load(g_tok_type + (t + 3) * 8) == 3 {
+        if my_str_eq(__mem_load(g_tok_val + (t + 1) * 8), "source") == 1 { mut old = 1 }
+    }
+    if old == 1 {
+        mut r = parse_graph_uri()
+    } else {
+        if name == 0 { mut name = "main" }
+        mut g_tok_idx = t
+        if is_op(123) == 1 {
+            mut r = advance()
+            mut r = gp_parse(name, line)
+        } else {
+            mut r = error_at(line, "expected { after the name of the graph", name)
+        }
+    }
+}
+
+// graph IDENT { source("...") |> func |> sink("...") }
+fn parse_graph_uri() (r: i64)
 {
     let gname: i64 = 0
     let src_uri: i64 = 0
@@ -4843,7 +5628,6 @@ fn init_codegen() (r: i64)
     mut g_var_cap = malloc(16384)
     mut g_var_fret = malloc(16384)
     mut g_var_count = 0
-    mut r = type_init()
     mut r = 0
 }
 fn do_parse(arg1_ptr: i64) (r: i64)
@@ -4871,10 +5655,10 @@ fn do_parse(arg1_ptr: i64) (r: i64)
         mut g_size = fread(g_src, 1, 1048575, fp)
         fclose(fp)
         mut r = init_parser()
-        mut r = type_init()
         mut r = lex()
         mut g_tok_idx = 0
         mut r = parse_program()
+        if g_gp_line != 0 { mut r = gp_lower() }
         puts("PARSE DONE")
         mut r = type_check_pass(g_func_list)
         mut r = 0
@@ -5899,6 +6683,7 @@ fn dfvm_builtin_name_vec(bid: i64) (r: i64)
     if bid == 141 { mut r = "f32_round" }
     if bid == 142 { mut r = "bounds_fail" }
     if bid == 143 { mut r = "io_wait" }
+    if bid == 144 { mut r = "chan_take" }
 }
 
 // The number of the builtin from 100 on that the alang name sname calls
@@ -5910,6 +6695,7 @@ fn dfvm_builtin_bid_vec(sname: i64) (r: i64)
     if my_str_eq(sname, "__f32_round") == 1 { mut r = 141 }
     if my_str_eq(sname, "__bounds_fail") == 1 { mut r = 142 }
     if my_str_eq(sname, "__io_wait") == 1 { mut r = 143 }
+    if my_str_eq(sname, "__chan_take") == 1 { mut r = 144 }
     if __byte_load(sname, 2) == 118 {
         if my_str_eq(sname, "__vec_dot_f32") == 1 { mut r = 101 }
         if my_str_eq(sname, "__vec_dot_bf16_f32") == 1 { mut r = 102 }
@@ -5951,6 +6737,7 @@ fn dfvm_builtin_arity_vec(bid: i64) (r: i64)
     if bid == 141 { mut r = 1 }
     if bid == 142 { mut r = 4 }
     if bid == 143 { mut r = 2 }
+    if bid == 144 { mut r = 1 }
 }
 
 // 1 when the builtin from 100 on gives a float: the square root, the sums
@@ -6010,6 +6797,7 @@ fn dfvm_builtin_name_os(bid: i64) (r: i64)
     if bid == 70 { mut r = "os_set_nonblock" }
     if bid == 71 { mut r = "target_os" }
     if bid == 72 { mut r = "target_cpu" }
+    if bid == 73 { mut r = "chan_len" }
     if bid == 74 { mut r = "os_map_file" }
     if bid == 75 { mut r = "clock_ns" }
     if bid == 76 { mut r = "socket_pair" }
@@ -6049,6 +6837,7 @@ fn dfvm_builtin_bid_os(sname: i64) (r: i64)
     if my_str_eq(sname, "__fcntl_set_nonblock") == 1 { mut r = 70 }
     if my_str_eq(sname, "__target_os") == 1 { mut r = 71 }
     if my_str_eq(sname, "__target_cpu") == 1 { mut r = 72 }
+    if my_str_eq(sname, "__chan_len") == 1 { mut r = 73 }
     if my_str_eq(sname, "__os_map_file") == 1 { mut r = 74 }
     if my_str_eq(sname, "__clock_ns") == 1 { mut r = 75 }
     if my_str_eq(sname, "__socket_pair") == 1 { mut r = 76 }
@@ -6075,6 +6864,7 @@ fn dfvm_builtin_arity_os(bid: i64) (r: i64)
     if bid == 70 { mut r = 1 }
     if bid == 71 { mut r = 0 }
     if bid == 72 { mut r = 0 }
+    if bid == 73 { mut r = 1 }
     if bid == 74 { mut r = 2 }
     if bid == 75 { mut r = 0 }
     if bid == 76 { mut r = 4 }

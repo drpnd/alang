@@ -233,6 +233,29 @@ fn proc_end(pid: i64) (r: i64) {
     mut r = __syscall(proc_nr(7, 61, 260, 7), pid, 0, 0, 0)
 }
 
+// A timer: a process that writes 8 bytes into the socket fd (the second
+// one of proc_pair) after ms milliseconds and ends.  Its number, for
+// proc_end, or a negative error number.
+fn proc_timer(ms: i64, fd: i64) (r: i64) {
+    let me: i64 = proc_self()
+    let e: i64 = 0
+    let i: i64 = 0
+    let a: i64 = __alloca(16)
+    mut r = proc_fork()
+    if r >= 0 && proc_self() != me {
+        mut e = __syscall(proc_nr(147, 112, 157, 147))
+        mut e = proc_follow()
+        while i < 1024 {
+            if i != fd { mut e = __os_close(i) }
+            mut i = i + 1
+        }
+        mut e = __poll(0, 0, ms)
+        __mem_store(a, 0)
+        mut e = __os_write(fd, a, 8)
+        __os_exit(0)
+    }
+}
+
 // Wait ms milliseconds.  Every coroutine of the thread waits.
 fn proc_sleep(ms: i64) (r: i64) {
     mut r = __poll(0, 0, ms)

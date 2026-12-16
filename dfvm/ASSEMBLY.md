@@ -381,11 +381,11 @@ return). A builtin may also be given by its number.
 | 116 | `vec_exp_f32` | 118 | `vec_gelu_tanh_f32` | 120 | `vec_bf16_to_q8` |
 | 121 | `vec_matvec_q8` | | | | |
 | 140 | `sched_set_workers` | 141 | `f32_round` | 142 | `bounds_fail` |
-| 143 | `io_wait` | | | | |
+| 143 | `io_wait` | 144 | `chan_take` | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name. The
-builtins from 80 to 99, 140 and 143 are threads, atomic memory, the
+builtins from 80 to 99, 140, 143 and 144 are threads, atomic memory, the
 parallel loop, the close of channels, the workers of a scheduler and
 waiting for descriptors (see "Threads and atomic memory"). The builtins from 100 to 139 are the
 vector kernels (see "Vector kernels"); 122 to 139 are kept for more of
@@ -621,6 +621,7 @@ in front (`__atomic_add(p, 1)`, `__par_for(n, f, ctx)`).
 | `chan_close` | channel | 0; later sends fail, and receivers learn that no value will come after the waiting ones |
 | `chan_can_recv` | channel | 1 a value is waiting, 0 the channel is closed and empty, -1 it is empty and open |
 | `chan_wait_recv` | channel | waits until `chan_can_recv` is not -1 and gives it: 1 or 0 |
+| `chan_take` | channel | in a coroutine: 1 when it took the oldest value, which is in the word +40 of the coroutine's frame now, or 0 when the channel is empty |
 | `sched_set_workers` | scheduler, count | 0; `sched_run` runs the coroutines of the scheduler on that many threads (1 to 64; 0 one per processor, as `par_workers`) |
 | `io_wait` | descriptor, events | waits until the descriptor is ready for the events of `poll` (1 data to read, 4 room to write) and gives the events that came (also 8 an error, 16 the other end hung up, 32 not an open descriptor), or a negative error number |
 
@@ -676,7 +677,10 @@ workers and let every part take pieces of work from a counter of its own
 with `atomic_add`, until none is left.
 
 Channels may be used by several threads at once: every channel builtin
-takes the channel's lock. A thread that calls `chan_wait_recv` sleeps
+takes the channel's lock. When several coroutines receive from one
+channel, another one may take the value that `chan_wait_recv` has seen,
+and `chan_recv` gives 0 then, which may also be a value; `chan_take` says
+whether there was one. A thread that calls `chan_wait_recv` sleeps
 until a value or the close comes in; a coroutine yields instead (see
 "Coroutines in machine code"). `chan_send` gives -1 on a closed channel,
 and `chan_recv_b` in a coroutine stops waiting at the close and gives 0.
@@ -692,13 +696,20 @@ finished. Each worker has a queue of its own. It takes the first
 coroutine of it, or else the first of the scheduler's shared queue (the
 coroutines spawned, and those a channel lets go on), or else half of the
 queue of another worker ("work stealing"); with nothing to do it looks
-again 2000 times and then sleeps until there is work. A coroutine that
+again 2000 times and then sleeps until there is work (at once when it is
+the only worker and coroutines wait for descriptors). A coroutine that
 yields goes to the end of its worker's queue. One that stops in
 `chan_send_b`, `chan_recv_b` or `chan_wait_recv` because the channel is
 full or empty goes on the waiting list of the channel, under the
 channel's lock, unless the channel changed in the meantime; the send,
 receive or close that lets it go on puts it into the shared queue and
-wakes a sleeping worker. A scheduler has no limit of coroutines. Its
+wakes a sleeping worker. A coroutine can also wait until a channel is
+empty: it stores the channel at +40 and 4 at +32 of its frame
+(`coro_self`), yields, and stores 0 at +32 when it goes on; it goes on when
+a value is taken, so it looks at `chan_len` itself. A
+scheduler tells a program which coroutines have finished: their addresses
+go into the channel at +2288 of the scheduler, if a program has stored one
+there, as `lib/graph.al` does. A scheduler has no limit of coroutines. Its
 memory and the words +48 and +56 of a coroutine's frame are described in
 `selfhost/dfvm_rt.al` ("The scheduler").
 
@@ -1142,6 +1153,7 @@ functions written in alang, in `selfhost/dfvm_rt.al`:
 | `chan_create` | `@rt.chan_create` | A new, empty channel that holds up to the given number of values. |
 | `chan_send` | `@rt.chan_send` | Puts a value into the channel: 1; 0 when the channel is full, -1 when it is closed. |
 | `chan_recv` | `@rt.chan_recv` | Takes the oldest value out of the channel; 0 when it is empty. |
+| `chan_take` | `@rt.chan_take` | Takes the oldest value out of the channel into the frame of the coroutine that runs: 1; 0 when it is empty. |
 | `chan_len` | `@rt.chan_len` | The number of values waiting in the channel. |
 | `chan_close` | `@rt.chan_close` | Closes the channel. |
 | `chan_can_recv` | `@rt.chan_can_recv` | 1 a value is waiting, 0 closed and empty, -1 empty. |
@@ -1225,7 +1237,7 @@ The frame, 8 bytes a word:
 | +8 | the code address of the coroutine |
 | +16 | 1 when the coroutine has finished |
 | +24 | the value of its last `yield`, or its result |
-| +32 | why it waits: 0 it can run, 1 a full channel, 2 an empty channel, 3 a descriptor |
+| +32 | why it waits: 0 it can run, 1 a full channel, 2 an empty channel, 3 a descriptor, 4 a channel that is to become empty |
 | +40 | the channel it waits for; for a descriptor, the 8 bytes of its `pollfd` (descriptor, events, and the events that came) as one word |
 | +48, +56 | for a scheduler: its address, and the next coroutine in a queue or on a waiting list; `coro_create` sets them to 0 and the code of a coroutine never writes them |
 | +64 | the port of its last `yield_to` |
@@ -1394,7 +1406,10 @@ For the other targets the two lines are checked and have no effect: an
 object file has the function as an undefined symbol, as without the line,
 and every function of the file can be called from another one. With the
 C library (`--libc`, and on iOS) they are functions of C (see "Functions
-of C").
+of C"). With `--exec --host-stubs` the file gets a function for every
+`.extern` in it: it writes to the error output that this host does not
+have the function and ends the program with status 126. `dfvmd` uses it
+for programs that run in a page and on machines at once.
 
 ### What a module holds
 
@@ -1430,7 +1445,10 @@ asked for.
 - `target_os` gives 3 and `target_cpu` 2.
 - There is one thread. `thread_spawn` fails (a negative number),
   `cpu_count` gives 1, `par_for` runs its parts one after the other and a
-  scheduler runs all its coroutines on that thread. The atomic builtins
+  scheduler runs all its coroutines on that thread. `sched_run` also
+  returns when every coroutine waits for a channel; it gives the number of
+  coroutines that have not finished, and can be called again after a
+  function that the host calls has sent a value. The atomic builtins
   work. `thread_wait` for a word that nobody can change any more stops
   the program.
 - Sockets, `os_poll`, `os_set_nonblock` and `os_mprotect` fail with -38.

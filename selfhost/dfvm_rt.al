@@ -247,7 +247,7 @@ fn rt_chan_put(l: i64, co: i64) (r: i64)
 
 // Take the first coroutine out of the queue l (the caller holds its
 // lock); 0 when it is empty.
-fn rt_chan_take(l: i64) (r: i64)
+fn rt_chan_first(l: i64) (r: i64)
 {
     let co: i64 = 0
     let nx: i64 = 0
@@ -359,6 +359,39 @@ fn rt_chan_recv(c: i64) (r: i64)
     mut res = rt_chan_unlock(c)
     mut res = rt_chan_ready_all(wl)
     mut r = v
+}
+
+// Take the oldest value out of the channel c for the coroutine that runs:
+// 1, and the value is in the word +40 of its frame, or 0 when the channel
+// is empty.  When several coroutines receive from one channel, another
+// one may take the value that chan_wait_recv saw; a receive with
+// chan_recv would give 0 then, which may also be a value.
+fn rt_chan_take(c: i64) (r: i64)
+{
+    let tail: i64 = 0
+    let res: i64 = 0
+    let wl: i64 = 0
+    let co: i64 = 0
+    mut r = 0
+    mut co = __coro_self()
+    if co != 0 {
+        mut res = rt_chan_lock(c)
+        if __mem_load(c + 24) != 0 {
+            mut tail = __mem_load(c + 16)
+            __mem_store(co + 40, __mem_load(c + 80 + tail * 8))
+            mut tail = tail + 1
+            if tail >= __mem_load(c) {
+                mut tail = 0
+            }
+            __mem_store(c + 16, tail)
+            __mem_store(c + 24, __mem_load(c + 24) - 1)
+            mut wl = __mem_load(c + 72)
+            __mem_store(c + 72, 0)
+            mut r = 1
+        }
+        mut res = rt_chan_unlock(c)
+        mut res = rt_chan_ready_all(wl)
+    }
 }
 
 // The number of values waiting in the channel c.
@@ -798,6 +831,9 @@ fn rt_coro_port(c: i64) (r: i64)
 //   +2240 the pollfds of a poll, +2248 how many fit, +2256 the
 //        coroutine of each
 //   +2264 the time (clock_ns) of the last poll; +2280 the byte to write
+//   +2288 a channel, or 0: it gets the address of every coroutine that
+//        has finished (a program stores it there; when the channel is
+//        full, the address is dropped)
 // A coroutine of the scheduler holds the address of the scheduler at +48
 // of its frame and the next coroutine of its queue at +56.
 //
@@ -898,7 +934,7 @@ fn rt_sched_pop(l: i64) (r: i64)
     mut c = 0
     if __atomic_load(l + 16) > 0 {
         mut res = rt_sched_lock(l - 8)
-        mut c = rt_chan_take(l)
+        mut c = rt_chan_first(l)
         __atomic_store(l - 8, 0)
     }
     mut r = c
@@ -992,7 +1028,8 @@ fn rt_sched_idle(q: i64) (r: i64)
 }
 
 // The coroutine co of a worker stopped because the channel c is full
-// (+32 of its frame is 1) or empty (2).  Put it on the waiting list of
+// (+32 of its frame is 1) or empty (2), or because it has values that
+// somebody else is to take (4).  Put it on the waiting list of
 // the channel, under the lock of the channel, unless the channel has
 // room, a value or is closed by now: then the result is 1 and the
 // coroutine can go on at once.  A channel builtin that changes the
@@ -1015,6 +1052,11 @@ fn rt_sched_park(c: i64, co: i64) (r: i64)
         }
     } else {
         if __mem_load(c + 24) < __mem_load(c) {
+            if kind == 1 {
+                mut ready = 1
+            }
+        }
+        if __mem_load(c + 24) == 0 {
             mut ready = 1
         }
     }
@@ -1200,6 +1242,18 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
     mut r = got
 }
 
+// The coroutine c of the scheduler q has finished: tell the channel that
+// wants to know.
+fn rt_sched_ended(q: i64, c: i64) (r: i64)
+{
+    let ch: i64 = 0
+    mut ch = __mem_load(q + 2288)
+    mut r = 0
+    if ch != 0 {
+        mut r = rt_chan_send(ch, c)
+    }
+}
+
 // The work of worker k of the scheduler q, until the run is over.
 fn rt_sched_work(q: i64, k: i64) (r: i64)
 {
@@ -1240,6 +1294,18 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
             // comes within microseconds, and sleeping and waking cost
             // system calls
             mut idle = idle + 1
+            if __atomic_load(q + 2192) > 0 {
+                // what coroutines wait for may be there already.  A
+                // worker that is alone waits for it at once: no other one
+                // gives it work, and other threads wake it from poll.
+                if __mem_load(q + 80) == 1 {
+                    mut idle = 2001
+                } else {
+                    if (idle & 63) == 0 {
+                        mut res = rt_sched_io_poll(q, 0)
+                    }
+                }
+            }
             if idle > 2000 {
                 mut idle = 0
                 // wait in poll when coroutines wait for descriptors and
@@ -1265,6 +1331,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                 mut res = __coro_switch(c)
             }
             if __mem_load(c + 16) != 0 {
+                mut res = rt_sched_ended(q, c)
                 if __atomic_add(q, 0 - 1) == 1 {
                     __atomic_store(q + 64, 1)
                     mut res = __atomic_add(q + 56, 1)
@@ -1283,6 +1350,9 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                     mut go = rt_sched_park(__mem_load(c + 40), c)
                 }
                 if kind == 2 {
+                    mut go = rt_sched_park(__mem_load(c + 40), c)
+                }
+                if kind == 4 {
                     mut go = rt_sched_park(__mem_load(c + 40), c)
                 }
                 if go == 1 {
@@ -1341,6 +1411,7 @@ fn rt_sched_run(q: i64) (r: i64)
                     mut res = __coro_switch(c)
                 }
                 if __mem_load(c + 16) != 0 {
+                    mut res = rt_sched_ended(q, c)
                     mut res = __atomic_add(q, 0 - 1)
                 } else {
                     if __mem_load(c + 32) == 3 {
@@ -2188,4 +2259,63 @@ fn rt_web_coro_create(f: i64, n: i64) (r: i64)
         }
     }
     mut r = c
+}
+
+// 1 when the coroutine c stopped because of a channel that is still full
+// or still empty (or not empty yet): to resume it would change nothing.
+fn rt_web_stuck(c: i64) (r: i64)
+{
+    let kind: i64 = 0
+    let ch: i64 = 0
+    mut kind = __mem_load(c + 32)
+    mut r = 0
+    if (kind == 1) | (kind == 2) | (kind == 4) {
+        mut ch = __mem_load(c + 40)
+        if __mem_load(ch + 40) == 0 {
+            if kind == 1 {
+                if __mem_load(ch + 24) >= __mem_load(ch) { mut r = 1 }
+            }
+            if kind == 2 {
+                if __mem_load(ch + 24) == 0 { mut r = 1 }
+            }
+            if kind == 4 {
+                if __mem_load(ch + 24) > 0 { mut r = 1 }
+            }
+        }
+    }
+}
+
+// The builtin sched_run: as on one thread elsewhere, but it also returns
+// when every coroutine waits for a channel.  Nothing else runs meanwhile
+// that could let one go on: the host may, by a call into the program
+// that sends a value, and then calls sched_run again.  The result is how
+// many coroutines have not finished.
+fn rt_web_sched_run(q: i64) (r: i64)
+{
+    let c: i64 = 0
+    let res: i64 = 0
+    let waiting: i64 = 0    // coroutines in a row that cannot go on
+    mut waiting = 0
+    while (__mem_load(q) > 0) & (waiting <= __mem_load(q + 40)) {
+        mut c = rt_sched_pop(q + 24)
+        if c == 0 {
+            __mem_store(q, 0)
+        } else {
+            if rt_web_stuck(c) == 1 {
+                mut waiting = waiting + 1
+            } else {
+                mut waiting = 0
+                if __mem_load(c + 16) == 0 {
+                    mut res = __coro_switch(c)
+                }
+            }
+            if __mem_load(c + 16) != 0 {
+                mut res = rt_sched_ended(q, c)
+                __mem_store(q, __mem_load(q) - 1)
+            } else {
+                mut res = rt_sched_push(q + 24, c)
+            }
+        }
+    }
+    mut r = __mem_load(q)
 }
