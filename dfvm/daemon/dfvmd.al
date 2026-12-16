@@ -13,6 +13,7 @@
 //   GET    /v1/programs/ID          200 when the daemon has the program
 //   DELETE /v1/programs/ID          forget it
 //   POST   /v1/programs/ID/run      run it; the body is its input
+//   POST   /v1/programs/ID/graph    run it on several hosts (graph.al)
 //   GET    /v1/runs                 what runs now
 //   DELETE /v1/runs/N               stop a run
 //
@@ -30,6 +31,8 @@ import "lib/http.al"
 import "lib/proc.al"
 import "lib/sha256.al"
 import "lib/spawn.al"
+import "lib/ws.al"
+import "dfvm/daemon/graph.al"
 
 let g_hosts: i64 = 0        // the listening addresses: 32 bytes each, the
 let g_nhosts: i64 = 0       //   address, +16 the port (-1: g_port), +24 the socket
@@ -196,6 +199,13 @@ fn program_path(id: i64) (r: i64) {
     mut e = buf_free(b)
 }
 
+// Its text, which other hosts of a graph may need.
+fn program_text(id: i64) (r: i64) {
+    let path: i64 = program_path(id)
+    mut r = cat(path, ".dfasm", 0)
+    let e: i64 = cat_free(path)
+}
+
 // === Output as JSON ===
 
 // How many bytes of s are whole characters of UTF-8: s.len, fewer when
@@ -238,38 +248,6 @@ fn utf8_whole(s: [u8]) (r: i64) {
     }
 }
 
-fn base64_digit(v: i64) (r: i64) {
-    mut r = __byte_load("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", v)
-}
-
-fn put_base64(b: i64, s: [u8]) (r: i64) {
-    let i: i64 = 0
-    mut r = 0
-    while i < s.len {
-        let left: i64 = s.len - i
-        let v: i64 = s[i] << 16
-        if left > 1 {
-            mut v = v | (s[i + 1] << 8)
-        }
-        if left > 2 {
-            mut v = v | s[i + 2]
-        }
-        mut r = buf_byte(b, base64_digit(v >> 18))
-        mut r = buf_byte(b, base64_digit((v >> 12) & 63))
-        if left > 1 {
-            mut r = buf_byte(b, base64_digit((v >> 6) & 63))
-        } else {
-            mut r = buf_byte(b, '=')
-        }
-        if left > 2 {
-            mut r = buf_byte(b, base64_digit(v & 63))
-        } else {
-            mut r = buf_byte(b, '=')
-        }
-        mut i = i + 3
-    }
-}
-
 // One line of the answer to a run with the output s of descriptor fd:
 // {"out":TEXT}, {"err":TEXT}, or {"out64":...}, {"err64":...} with the
 // bytes in base64 when they are no text.
@@ -285,7 +263,7 @@ fn put_output(b: i64, fd: i64, s: [u8], text: i64) (r: i64) {
         mut r = json_put_str(b, s)
     } else {
         mut r = buf_str(b, "64\":\"")
-        mut r = put_base64(b, s)
+        mut r = ws_base64(b, s)
         mut r = buf_byte(b, 34)
     }
     mut r = buf_str(b, "}\n")
@@ -367,7 +345,7 @@ fn about(c: i64) (r: i64) {
 
 // === Runs ===
 //
-// The record of a run (128 bytes of the table g_runs):
+// The record of a run (160 bytes of the table g_runs):
 //   +0   its number, 0 when the record is free
 //   +8   the process (the guard of proc_start), 0 when it has ended
 //   +16  the connection
@@ -378,13 +356,14 @@ fn about(c: i64) (r: i64) {
 //   +40  when it started (clock_ns)
 //   +48  the id of the program (64 bytes)
 //   +112 how it ended, see proc_start
+//   +128 the graph when it runs on several hosts (graph.al), else 0
 
 fn run_find(no: i64) (r: i64) {
     let i: i64 = 0
     mut r = 0
     while i < g_max_runs {
-        if __mem_load(g_runs + i * 128) == no && r == 0 {
-            mut r = g_runs + i * 128
+        if __mem_load(g_runs + i * 160) == no && r == 0 {
+            mut r = g_runs + i * 160
         }
         mut i = i + 1
     }
@@ -397,7 +376,33 @@ fn run_stop(j: i64, why: i64) (r: i64) {
         if __mem_load(j + 8) > 0 {
             mut r = proc_stop(__mem_load(j + 8))
         }
+        if __mem_load(j + 128) != 0 {
+            mut r = hub_over(__mem_load(j + 128), "stopped by a request", 0)
+        }
     }
+}
+
+// A new run of the program id for the request of c; the caller has seen
+// that there is room.
+fn run_new(c: i64, id: i64) (r: i64) {
+    mut r = run_find(0)
+    mut g_run_no = g_run_no + 1
+    mut g_nruns = g_nruns + 1
+    __mem_store(r, g_run_no)
+    __mem_store(r + 8, 0)
+    __mem_store(r + 16, c)
+    __mem_store(r + 24, 0)
+    __mem_store(r + 32, 0)
+    __mem_store(r + 40, __clock_ns())
+    __mem_store(r + 112, 256 + 9)
+    __mem_store(r + 128, 0)
+    let e: i64 = buf_copy(r + 48, id, 64)
+}
+
+fn run_free(j: i64) (r: i64) {
+    __mem_store(j, 0)
+    mut g_nruns = g_nruns - 1
+    mut r = 0
 }
 
 // GET /v1/runs
@@ -408,7 +413,7 @@ fn list_runs(c: i64) (r: i64) {
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"runs\":[")
     while i < g_max_runs {
-        let j: i64 = g_runs + i * 128
+        let j: i64 = g_runs + i * 160
         if __mem_load(j) != 0 {
             if n > 0 {
                 mut r = buf_byte(b, ',')
@@ -634,7 +639,6 @@ fn run_start(c: i64, id: i64) (r: i64) {
         if in_fd < 0 {
             mut e = refuse(c, 500, "no room for the run (files or descriptors)")
         } else {
-            let j: i64 = run_find(0)
             __mem_store(fds, in_fd)
             mut k = 0
             while k < 3 {
@@ -656,16 +660,9 @@ fn run_start(c: i64, id: i64) (r: i64) {
                 }
                 mut e = refuse(c, 500, "no process for the run")
             } else {
-                mut g_run_no = g_run_no + 1
-                mut g_nruns = g_nruns + 1
-                __mem_store(j, g_run_no)
+                let j: i64 = run_new(c, id)
                 __mem_store(j + 8, pid)
-                __mem_store(j + 16, c)
                 __mem_store(j + 24, __chan_create(8))
-                __mem_store(j + 32, 0)
-                __mem_store(j + 40, __clock_ns())
-                __mem_store(j + 112, 256 + 9)
-                mut e = buf_copy(j + 48, id, 64)
                 // the answer ends with the connection
                 mut e = http_last(c)
                 mut e = http_head(c, 200, "application/x-ndjson", 0 - 1, "Cache-Control: no-store\r\n")
@@ -764,6 +761,11 @@ fn load_start(c: i64, id: i64) (r: i64) {
     mut r = 0
     mut e = cat_free(path)
     if there == 1 {
+        let text: i64 = program_text(id)
+        if file_there(text) == 0 {
+            mut e = write_file(text, s)
+        }
+        mut e = cat_free(text)
         mut e = load_answer(c, id, 200)
     } else {
         let source: i64 = temp_name()
@@ -781,7 +783,9 @@ fn load_start(c: i64, id: i64) (r: i64) {
                 __mem_store(args + 8, source)
                 __mem_store(args + 16, out)
                 __mem_store(args + 24, "--exec")
-                __mem_store(args + 32, 0)
+                // functions of a page end the program when it calls them
+                __mem_store(args + 32, "--host-stubs")
+                __mem_store(args + 40, 0)
                 mut pid = proc_start(g_as, args, g_tmp, fds, 60)
                 mut e = __os_close(null)
                 mut e = net_close(fd)
@@ -857,6 +861,9 @@ fn load_end(c: i64, t: i64, id: i64, peer: i64) (r: i64) {
     mut r = say("program ")
     mut r = __os_write(2, id, 12)
     if k == 0 && proc_rename(out, path) >= 0 {
+        let text: i64 = program_text(id)
+        mut r = proc_rename(source, text)
+        mut r = cat_free(text)
         mut r = say("\n")
         mut r = load_answer(c, id, 201)
     } else {
@@ -920,15 +927,18 @@ fn id_at(p: [u8], i: i64) (r: i64) {
 }
 
 // Answer the request of c.  0 when the answer is ready; 1 when a program
-// is to be translated and 2 when one is to be run, with its id in the 64
-// bytes at id (for 1 it is not known yet).
+// is to be translated, 2 when one is to be run, 3 when its graph is to be
+// run and 4 when one part of that, with the id of the program in the 64
+// bytes at id (for 1 it is not known yet); 5 when a page takes part in a
+// graph.
 fn request(c: i64, id: i64) (r: i64) {
     let p: [u8] = http_path(c)
     let get: i64 = http_method_is(c, "GET")
     let post: i64 = http_method_is(c, "POST")
     let del: i64 = http_method_is(c, "DELETE")
     let what: i64 = 0       // 1 /v1, 2 /v1/programs, 3 .../ID, 4 .../ID/run,
-                            // 5 /v1/runs, 6 /v1/runs/N
+                            // 5 /v1/runs, 6 /v1/runs/N, 7 .../ID/graph,
+                            // 8 .../ID/part, 9 /v1/graphs/KEY
     let e: i64 = 0
     mut r = 0
     if same(p, "/v1") == 1 { mut what = 1 }
@@ -939,7 +949,12 @@ fn request(c: i64, id: i64) (r: i64) {
             mut e = buf_copy(id, p.ptr + 13, 64)
             if p.len == 77 { mut what = 3 }
             if same(p[77..], "/run") == 1 { mut what = 4 }
+            if same(p[77..], "/graph") == 1 { mut what = 7 }
+            if same(p[77..], "/part") == 1 { mut what = 8 }
         }
+    }
+    if p.len > 11 {
+        if same(p[..11], "/v1/graphs/") == 1 { mut what = 9 }
     }
     if p.len > 9 {
         if same(p[..9], "/v1/runs/") == 1 && number(p[9..]) > 0 { mut what = 6 }
@@ -947,6 +962,19 @@ fn request(c: i64, id: i64) (r: i64) {
     if http_method_is(c, "OPTIONS") == 1 {
         // a page asks before it sends a request with a token
         mut e = http_respond(c, 204, 0, view([u8], "", 0), "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 86400\r\n")
+    } else {
+    if what == 9 {
+        // the key in the address is enough
+        let part: i64 = page_part(p)
+        if part == 0 || get == 0 {
+            mut e = refuse(c, 404, "no graph waits for a page with this key")
+        } else {
+            if ws_asked(c) == 1 && p.len == 43 {
+                mut r = 5
+            } else {
+                mut e = page_about(c, part)
+            }
+        }
     } else {
     if allowed(c) == 0 {
         mut e = refuse(c, 401, "the request needs the header Authorization: Bearer TOKEN, with the token of this daemon")
@@ -966,7 +994,10 @@ fn request(c: i64, id: i64) (r: i64) {
             mut e = refuse(c, 404, "no such program")
         } else {
             if del == 1 {
+                let text: i64 = program_text(id)
                 mut e = __os_unlink(path)
+                mut e = __os_unlink(text)
+                mut e = cat_free(text)
             }
             mut e = load_answer(c, id, 200)
         }
@@ -974,6 +1005,12 @@ fn request(c: i64, id: i64) (r: i64) {
     } else {
     if what == 4 && post == 1 {
         mut r = 2
+    } else {
+    if what == 7 && post == 1 {
+        mut r = 3
+    } else {
+    if what == 8 && post == 1 {
+        mut r = 4
     } else {
     if what == 5 && get == 1 {
         mut e = list_runs(c)
@@ -993,6 +1030,9 @@ fn request(c: i64, id: i64) (r: i64) {
         }
     } else {
         mut e = refuse(c, 405, "this address does not take this method")
+    }
+    }
+    }
     }
     }
     }
@@ -1088,9 +1128,87 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                         mut e = __chan_recv_b(__mem_load(j + 24))
                     }
                     mut e = __release(__mem_load(j + 24), 144)
-                    __mem_store(j, 0)
-                    mut g_nruns = g_nruns - 1
+                    mut e = run_free(j)
                 }
+            }
+            if todo == 3 {
+                // a graph: first the program describes it
+                let t: i64 = hub_ask(c, id)
+                if t != 0 {
+                    let done: i64 = 0
+                    while done == 0 {
+                        mut e = __io_wait(__mem_load(t + 8), 1)
+                        mut done = load_read(t)
+                    }
+                    let g: i64 = hub_start(c, t, id)
+                    if g != 0 {
+                        // the last line comes when nothing works for the
+                        // graph but the writer to this client
+                        while __mem_load(g + 72) < 2 || __mem_load(g + 24) > 1 {
+                            mut e = __chan_recv_b(__mem_load(g + 248))
+                        }
+                        mut e = hub_last(g, peer)
+                        while __mem_load(g + 24) > 0 {
+                            mut e = __chan_recv_b(__mem_load(g + 248))
+                        }
+                        mut e = proc_shutdown(fd)
+                        while __mem_load(g + 264) == 1 {
+                            mut e = __chan_recv_b(__mem_load(g + 248))
+                        }
+                        mut e = run_free(__mem_load(g))
+                        mut e = hub_free(g)
+                    }
+                }
+            }
+            if todo == 4 {
+                // a part of a graph for another daemon
+                let g: i64 = part_request(c, id)
+                if g != 0 {
+                    __mem_store(g + 264, 1)
+                    mut e = http_next(c)
+                    mut e = spawn(g_q, __coro_create(part_up, g))
+                    while __mem_load(g + 72) < 2 || __mem_load(g + 24) > 1 {
+                        mut e = __chan_recv_b(__mem_load(g + 248))
+                    }
+                    mut e = part_last(g, peer)
+                    mut e = writer_end(__mem_load(g + 144), 1)
+                    while __mem_load(g + 24) > 0 {
+                        mut e = __chan_recv_b(__mem_load(g + 248))
+                    }
+                    mut e = proc_shutdown(fd)
+                    while __mem_load(g + 264) == 1 {
+                        mut e = __chan_recv_b(__mem_load(g + 248))
+                    }
+                    mut e = run_free(__mem_load(g))
+                    mut e = hub_free(g)
+                }
+            }
+            if todo == 5 {
+                // a page takes part in a graph
+                let p: i64 = page_join(c)
+                let g: i64 = __mem_load(p)
+                let w: i64 = __mem_load(p + 40)
+                let more: i64 = 1
+                while more == 1 {
+                    mut more = page_take(c, p)
+                    if more == 1 {
+                        mut e = __io_wait(fd, 1)
+                        mut e = http_recv(c)
+                        if e == 0 || e < 0 - 1 {
+                            mut more = 0
+                        }
+                        while hub_behind(g) == 1 {
+                            mut e = __io_wait(http_fd(__mem_load(g + 16)), 4)
+                        }
+                    }
+                }
+                mut e = page_left(p)
+                while __mem_load(w + 40) < 3 {
+                    mut e = __chan_recv_b(__mem_load(w + 72))
+                }
+                // the graph may go on without this connection
+                __mem_store(w + 48, 0)
+                mut e = hub_less(g)
             }
             while http_send(c) == 0 {
                 mut e = __io_wait(fd, 4)
@@ -1425,7 +1543,7 @@ fn main(argc: i32, argv: i64) (r: i64) {
     if g_nhosts == 0 {
         mut r = host_add(cs("127.0.0.1"))
     }
-    mut g_runs = __malloc(g_max_runs * 128)
+    mut g_runs = __malloc(g_max_runs * 160)
     while i < g_nhosts {
         let h: i64 = g_hosts + i * 32
         if __mem_load(h + 16) < 0 {

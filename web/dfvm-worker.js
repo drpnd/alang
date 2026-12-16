@@ -2,7 +2,8 @@
 //
 // The worker gets one message: the module, the arguments, the input and
 // the files.  It answers with messages { fd, bytes } for the output and
-// with { result, files } at the end, and is not used again.
+// with { result, files } at the end, and is not used again.  With the
+// member graph the message is a part of a graph (graph.js).
 
 import { load, MemoryFiles } from "./alang.js";
 
@@ -40,6 +41,10 @@ function write(bytes, fd) {
 }
 
 onmessage = async ({ data }) => {
+    if (data.graph) {
+        return import("./graph.js").then((m) => m.workerPart(data.graph),
+            (e) => postMessage({ error: e.message, sent: 0, received: 0 }));
+    }
     const files = new MemoryFiles(data.files);
     const result = { status: null, reason: "crash" };
     let begin = performance.now();

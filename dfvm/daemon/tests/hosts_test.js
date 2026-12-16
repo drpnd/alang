@@ -124,15 +124,18 @@ for (const [h, host] of hosts) {
     }
     r = await run("crash");
     is("crash", r.status !== 0 && r.out.startsWith("before\n"), r);
-    r = await run("loop", [], { seconds: 1 });
-    is("time", r.reason === "time" && r.status === null && r.out === "begin\n" && r.ms > 900 && r.ms < 3000, r);
     const begun = Promise.withResolvers();
     const loop = programs.loop.run([], { print: begun.resolve });
     await begun.promise;
+    const from = Date.now();
     loop.stop();
     loop.stop();
     r = await loop.result;
-    is("stop", r.reason === "stopped" && r.status === null && r.ms < 3000, r);
+    is("stop", r.reason === "stopped" && r.status === null && Date.now() - from < 2000, r);
+    // behind the first start of the program, which may take macOS longer
+    // than this limit
+    r = await run("loop", [], { seconds: 1 });
+    is("time", r.reason === "time" && r.status === null && r.out === "begin\n" && r.ms > 900 && r.ms < 3000, r);
     const early = programs.loop.run();
     early.stop();
     is("stop_early", (await early.result).reason === "stopped");

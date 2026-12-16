@@ -13,6 +13,10 @@ be loaded and run while something else is running, in two places:
 `web/dfvm.js` is one JavaScript library for both. The same text gives the
 same output in both places.
 
+A program with a graph of coroutines can also run in several of these
+places at once: some nodes on one daemon, some on another and some in a
+page (see "Graphs over several hosts").
+
 ## The daemon
 
 ```sh
@@ -70,6 +74,7 @@ on.
 | `GET /v1/programs/ID` | 200 when the daemon has the program, or 404 |
 | `DELETE /v1/programs/ID` | forgets it |
 | `POST /v1/programs/ID/run?arg=A&arg=B&seconds=N` with the standard input as the body | runs it, see below; 503 when `--runs` programs run |
+| `POST /v1/programs/ID/graph` with `{"hosts":{...},"args":[...],"seconds":N}` | runs its graph on several hosts, see "Graphs over several hosts" |
 | `GET /v1/runs` | `{"runs":[{"run":7,"program":ID,"ms":1200}]}` |
 | `DELETE /v1/runs/N` | stops the run N |
 
@@ -108,9 +113,11 @@ Every run is a process of its own, so a crash ends that run and nothing
 else. The program gets the name `program` and the arguments, its input, an
 empty environment, no other open files, and the folder `DIR/files`.
 
-- It is stopped (`SIGKILL`) when its time is over, by
-  `DELETE /v1/runs/N`, and when the client closes the connection. The
-  processes that it has started end with it.
+- It is stopped by `SIGALRM` (signal 14) when its time is over, and by
+  `SIGKILL` on `DELETE /v1/runs/N` and when the client closes the
+  connection. The processes that it has started end with it. The time
+  includes the start of the process: the first one of a new program takes
+  macOS about 0.2 s, and more than a second when many new programs start.
 - When the client reads slowly, the program waits; the daemon keeps no
   more than some KiB of its output.
 - When the daemon itself is killed, its programs end at once on Linux, and
@@ -118,6 +125,109 @@ empty environment, no other open files, and the folder `DIR/files`.
 
 Not there yet: programs that go on without a client, input while a
 program runs, and calls of the `export fn`s of a program.
+
+### Graphs over several hosts
+
+In a graph of coroutines (`SYNTAX.md`, "Graphs of coroutines") `@NAME`
+says on which host a node runs:
+
+```
+graph main {
+    jobs = chan<i64>(8)
+    tiles = chan<msg>(8)
+    rows(graph_num(0, 480)) |> jobs
+    jobs |> @left/compute[0] |> tiles
+    jobs |> @right/compute[0] |> tiles
+    tiles |> @page/draw
+}
+```
+
+The names mean nothing to the program. The request that starts the graph
+says what they are:
+
+```sh
+curl -N -H "$T" http://127.0.0.1:3386/v1/programs/ID/graph -d '{
+    "hosts": {
+        "right": {"url": "http://192.0.2.7:3386", "token": "..."},
+        "page": "join"
+    },
+    "args": ["480"], "seconds": 60 }'
+```
+
+| A host is | |
+|---|---|
+| `"here"` | a process of this daemon; so is every host that is left out, and the nodes without `@` |
+| `{"url":URL,"token":TOKEN}` | another daemon, at an address with a port (`http://192.0.2.7:3386`, `http://[2001:db8::7]:3386`) |
+| a name | a daemon in the file `DIR/hosts`, which has the lines `NAME URL TOKEN`; so the tokens stay on the machine |
+| `"join"` | a page, which comes with a key |
+
+There is one program for all hosts. Each host runs it as one **part**, a
+process of its own (or a module in the page) with the nodes for this host;
+hosts that are the same place are one part. The daemon that got the
+request, the **hub**, starts the parts, sends the program to a daemon that
+does not have it, and passes on what goes over the edges between them. So
+only the hub must reach the other daemons, and the pages the hub; the
+daemons and the pages need no way to each other.
+
+The answer has a JSON object on each line, as for a run:
+
+```
+{"run":8,"join":{"page":KEY},"graph":{...}}
+{"host":"here+left","ready":1}
+{"started":true}
+{"host":"right","out":"some output\n"}
+{"host":"right","status":0}
+{"status":0,"ms":131,"edges":[{"edge":0,"name":"jobs","values":480,"bytes":3840}]}
+```
+
+The first line has the number of the run, the keys of the pages, and the
+nodes and edges of the graph. `edges` at the end has the edges that went
+over the hub. When the graph fails, the last line says why and on which
+host: `{"error":"ended by signal 11","host":"right","ms":40,"edges":[...]}`,
+with the `reason` `"time"` or `"stopped"` as for a run.
+
+**Edges.** The size of an edge, `chan<i64>(8)`, holds between hosts, too:
+its writers on one host may be that many values ahead of what the readers
+have got, and then they wait. So nothing is lost and no memory fills up
+when a reader is slow. When several hosts read an edge, each gets new
+values as it takes them, so a fast host does more of the work, and the size
+is divided among them. The values that one node writes reach one reader in
+their order.
+
+The size is also what makes a far host fast or slow. Values travel
+together, but a writer that is `size` values ahead waits for the answer of
+the other side. An edge moves at most about `size` values in the time of a
+round trip: with 240 ms between two machines, 100 values take 24 s with
+size 1, and a million take 10 s with size 65536. Between two daemons on one
+machine (M5 Max) a round trip takes 0.12 ms, a million numbers 0.4 s, and
+messages of 1 MiB go at 530 MB/s.
+
+**Failure.** A graph runs as a whole or not at all. When a part ends before
+its nodes have finished (a crash, `graph_fail`, `__os_exit`), when a daemon
+or a page goes away, when the time is over, on `DELETE /v1/runs/N` and when
+the client leaves, the hub stops all parts. Nothing is started again by
+itself.
+
+**Who may do what.** The request needs the token of the hub, and the hub
+the tokens of the other daemons. Whoever has the key of a page, 32 random
+digits, may take part in this graph, once, in the place of that page, and
+read the program and its arguments; nothing else. The connections are
+not encrypted: take `ssh -L` to reach a daemon on another machine, and give
+the hub the address of the tunnel.
+
+| Request | |
+|---|---|
+| `GET /v1/graphs/KEY` | `{"host":"page","args":["480"],"program":ID}`, without a token |
+| `GET /v1/graphs/KEY/program` | the program as DFVM assembly |
+| `GET /v1/graphs/KEY` as a WebSocket | take part; the messages are the frames that `lib/graph.al` describes |
+| `POST /v1/programs/ID/part` | used between daemons |
+
+Functions of a page (`extern fn`) that a node on a daemon calls end its
+part with status 126 and a message: they are there only in the page.
+
+All parts must see the same graph, so the program may not decide by its
+host which nodes and edges there are. The limits are 32 hosts, 1024 nodes
+and edges, 4096 copies of a node, and 256 MiB for a message.
 
 ### How it works
 
@@ -127,6 +237,11 @@ serves all connections, each in a coroutine (`lib/http.al`, `lib/net.al`).
 process next to each that waits for its end and writes the status into a
 socket, so that a coroutine can wait for it as for everything else.
 `lib/spawn.al` gives the memory of finished coroutines back.
+`graph.al` is the hub: it has a queue for every edge between hosts, and
+counts how many values each writer may still send and each reader still
+take. A part on the same machine is connected by a socket pair, another
+daemon by an HTTP connection that both use as a plain one after its first
+answer, a page by a WebSocket (`lib/ws.al`).
 
 `bash dfvm/daemon/tests/run.sh` tests it. It has run on macOS (aarch64)
 and Linux (x86-64); the numbers of the system calls for Linux on aarch64
@@ -135,7 +250,7 @@ and for FreeBSD are there, but nobody has tried them yet.
 ## The page
 
 A folder for a page gets `dfvm.js`, `dfvm-worker.js` and `alang.js` from
-`web/`, and the two tools as modules:
+`web/` (and `graph.js` for graphs), and the two tools as modules:
 
 ```sh
 parser selfhost/parser.al parser.dfasm
@@ -178,6 +293,45 @@ for (const host of [here, there]) {
 
 A program in the page has what a module has there: one thread, files in
 memory, no sockets, no vector kernels.
+
+### A page in a graph
+
+`web/graph.js` starts a graph on a daemon and takes part in it:
+
+```js
+import { runGraph, joinGraph } from "./graph.js";
+
+const program = await there.load(text);
+const run = runGraph(program, ["480"], {
+    hosts: { right: { url, token } },
+    join: { page: { tools }, helper: { tools, worker: true } },
+    print: (text, fd, host) => console.log(host, text),
+});
+const { status, detail, host, edges } = await run.result;
+```
+
+- `hosts` is that of the request. `join` has the hosts that this page is
+  itself: `tools` translates the program, `worker: true` runs the nodes in
+  a web worker, so that the page goes on while they compute, and `host` has
+  the functions of JavaScript that the nodes call. For `lib/web.al` they
+  come from `pageOptions()` of `page.js`: `join: { page: { tools,
+  ...pageOptions() } }`.
+- Another page gets the key (`runGraph` gives it to the option `key(host,
+  key)`) and calls `joinGraph(url, key, { tools })`. It needs no token.
+- `stop()` stops the graph. A part ends the whole graph when its page is
+  closed.
+- In the page, not in a worker, a node runs until it waits, and the page
+  stands still meanwhile. A handler of the page may send into a channel
+  and then calls `graph_go()`, which lets the nodes go on. (A graph that a
+  page runs alone, with no daemon, says with `graph_keep()` that it waits
+  for such values; otherwise it ends with an error when every node waits.)
+
+`bash examples/graph/build.sh OUT` builds an example, a picture of the
+Mandelbrot set that two daemons and a web worker compute together and the
+page draws; a click zooms in. The colors at the left show who has computed
+which rows.
+
+### The playground
 
 `bash examples/playground/build.sh OUT` builds a page on this library: an
 editor for alang programs that compiles them and runs them in the page or

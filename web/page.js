@@ -204,6 +204,20 @@ export class Page {
     }
 }
 
+// The functions of lib/web.al for a program that another file starts:
+// { host, ready }, two of the options of joinGraph in graph.js.  host may
+// have functions for `extern fn`s of the program's own.
+export function pageOptions(host = {}, doc = document) {
+    const page = new Page(doc);
+    return {
+        host: { ...page.functions(), ...host },
+        ready: (app) => {
+            page.app = app;
+            app.page = page;
+        },
+    };
+}
+
 // Load the program at source, run its main and return its App (see
 // alang.js).  The options are those of load(); host may have functions for
 // `extern fn`s of the program's own.

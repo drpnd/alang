@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One graph over several machines</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #0b1120; --panel: #111a2e; --line: #2a3850; --text: #e2e8f0; --quiet: #94a3b8; --bad: #fca5a5;
+    --left: #38bdf8; --right: #fb923c; --helper: #4ade80;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 1280px; margin: 0 auto; padding: 24px 16px; display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
+  h1 { margin: 0; font-size: 22px; font-weight: 600; grid-column: 1 / -1; }
+  canvas { display: block; width: 100%; aspect-ratio: 3 / 2; border-radius: 8px; background: var(--panel); outline: 1px solid var(--line); cursor: zoom-in; touch-action: manipulation; }
+  form { display: grid; gap: 16px; }
+  fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; min-width: 0; }
+  legend { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 0 8px; font-weight: 600; }
+  legend::before { content: ""; width: 12px; height: 12px; border-radius: 3px; background: var(--host); }
+  legend output { margin-left: auto; font-weight: 400; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  input, button { font: inherit; color: inherit; min-height: 40px; width: 100%; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+  input::placeholder { color: var(--quiet); }
+  input:disabled { color: var(--quiet); }
+  button { cursor: pointer; font-weight: 600; background: #0369a1; border-color: #0284c7; }
+  button:hover { background: #0284c7; }
+  button.stop { background: var(--panel); border-color: var(--bad); color: var(--bad); }
+  :focus-visible { outline: 2px solid var(--left); outline-offset: 2px; }
+  p { margin: 12px 0 0; color: var(--quiet); font-variant-numeric: tabular-nums; min-height: 24px; overflow-wrap: anywhere; }
+  p.bad { color: var(--bad); }
+  @media (max-width: 800px) { main { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>One graph over several machines</h1>
+  <div>
+    <canvas id="picture" width="960" height="640" aria-label="The Mandelbrot set. A click zooms in, a click with the right button zooms out."></canvas>
+    <p id="state" role="status"></p>
+  </div>
+  <form id="hosts">
+    <fieldset style="--host: var(--left)">
+      <legend>Daemon <output id="left"></output></legend>
+      <input id="url" type="url" value="http://127.0.0.1:3386" aria-label="Address of the daemon" required>
+      <input id="token" type="password" placeholder="Token, from ~/.dfvmd/token" aria-label="Token of the daemon" autocomplete="off" required>
+    </fieldset>
+    <fieldset style="--host: var(--right)">
+      <legend>Second daemon <output id="right"></output></legend>
+      <input id="url2" placeholder="Address, as the first one reaches it" aria-label="Address of the second daemon">
+      <input id="token2" type="password" placeholder="Token" aria-label="Token of the second daemon" autocomplete="off">
+    </fieldset>
+    <fieldset style="--host: var(--helper)">
+      <legend>This page <output id="helper"></output></legend>
+    </fieldset>
+    <button id="start">Start</button>
+  </form>
+</main>
+<script type="module">
+  import { Tools, connect } from "./dfvm.js";
+  import { runGraph } from "./graph.js";
+  import { pageOptions } from "./page.js";
+
+  const $ = (id) => document.getElementById(id);
+  const tools = new Tools();
+  let run = null;
+
+  function say(text, bad = false) {
+    $("state").textContent = text;
+    $("state").className = bad ? "bad" : "";
+  }
+  function running(on) {
+    $("start").textContent = on ? "Stop" : "Start";
+    $("start").className = on ? "stop" : "";
+    for (const input of document.querySelectorAll("input")) input.disabled = on;
+  }
+
+  async function start() {
+    const daemon = await connect($("url").value, $("token").value);
+    const program = await daemon.load(await (await fetch("mandel.dfasm")).text());
+    const second = $("url2").value.trim();
+    run = runGraph(program, new URLSearchParams(location.search).getAll("arg"), {
+      hosts: { right: second ? { url: second, token: $("token2").value.trim() } : "here" },
+      // the page draws, and one of its web workers computes
+      join: { page: { tools, ...pageOptions() }, helper: { tools, worker: true } },
+      print: (text) => say(text.trim()),
+      event: (m) => { if (m.started) say("Click into the picture to zoom in, with the right button to zoom out."); },
+    });
+    const { reason, detail, host } = await run.result;
+    if (reason === "stopped") say("Stopped.");
+    else if (reason !== "exit") say((host ? host + ": " : "") + detail, true);
+  }
+
+  $("hosts").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (run) return run.stop();
+    running(true);
+    say("The hosts start…");
+    try {
+      await start();
+    } catch (e) {
+      say(e.message, true);
+    }
+    run = null;
+    running(false);
+  });
+</script>
+</body>
+</html>

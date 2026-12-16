@@ -185,6 +185,31 @@ Whoever has the token can run programs on the machine of the daemon; read
 [dfvm/daemon/DAEMON.md](dfvm/daemon/DAEMON.md) before you let it listen on
 a network.
 
+### One Graph over Several Machines
+
+A graph of coroutines runs on one machine, or with each node where you
+want it: on daemons and in pages, connected by its edges.
+
+```
+graph main {
+    jobs = chan<msg>(16)
+    tiles = chan<msg>(16)
+    @page/view |> jobs
+    jobs |> @left/compute[0] |> tiles
+    jobs |> @right/compute[0] |> tiles
+    tiles |> @page/draw
+}
+```
+
+```bash
+bash examples/graph/build.sh OUT         # the Mandelbrot set from two daemons and a page
+python3 -m http.server -d OUT
+```
+
+See [SYNTAX.md](SYNTAX.md), "Graphs of coroutines", and
+[dfvm/daemon/DAEMON.md](dfvm/daemon/DAEMON.md), "Graphs over several
+hosts".
+
 ### Run the Test Suite
 
 ```bash
@@ -223,7 +248,7 @@ alang/
 │   ├── dfvm_wasm.c     # WebAssembly interpreter (older; web/dfvm.js runs compiled programs)
 │   ├── swift/          # Swift interpreter (iOS)
 │   └── rust/           # Rust interpreter
-├── lib/                # Libraries: buffers, JSON, sockets, HTTP, processes, the page of a web app, the screen of an iOS app
+├── lib/                # Libraries: buffers, JSON, sockets, HTTP, processes, graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/AlangKit/       # Swift package: the host of an alang program in an iOS app
 ├── examples/           # 100+ example programs
