@@ -69,9 +69,6 @@ run_test "large_num.al" 3000
 run_test "spill_test.al" 34
 run_test "spill_call_test.al" 127
 run_test "str_builtin_test.al" 6
-
-echo ""
-echo "=== Results: $PASS passed, $FAIL failed ==="
 run_test "if_test.al" 1
 run_test "if_else.al" 2
 run_test "while_test.al" 5
@@ -164,3 +161,7 @@ run_test "test_shift_right_sign.al" 42
 # __store_bf16, and every file in examples/ is built with it too).
 run_test "../bootstrap/tests/test_bf16_store.al" 42
 run_test "../bootstrap/tests/test_bf16_step.al" 42
+
+echo ""
+echo "=== Results: $PASS passed, $FAIL failed ==="
+[ "$FAIL" -eq 0 ]

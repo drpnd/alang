@@ -87,10 +87,6 @@ run_test "bitops.al" 8
 run_test "comparison.al" 1
 run_test "multi_var.al" 10
 run_test "large_num.al" 184
-
-echo ""
-echo "=== Results: $PASS passed, $FAIL failed ==="
-
 run_test "if_test.al" 1
 run_test "if_else.al" 2
 run_test "while_test.al" 5
@@ -135,5 +131,8 @@ run_test "test_shift_right_sign.al" 42
 # __store_bf16, and every file in examples/ is built with it too).
 run_test "../bootstrap/tests/test_bf16_store.al" 42
 run_test "../bootstrap/tests/test_bf16_step.al" 42
-
 rm -f "$RTLIB"
+
+echo ""
+echo "=== Results: $PASS passed, $FAIL failed ==="
+[ "$FAIL" -eq 0 ]
