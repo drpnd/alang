@@ -184,7 +184,7 @@ coro counter(n: i64) (r: i64)
 // Threads of alang started from a call of C.
 export fn a_threads(n: i64) (r: i64)
 {
-    let total: i64 = __alloc(8)
+    let total: i64 = __alloca(8)
     __mem_store(total, 0)
     par for i in 0..n {
         let old: i64 = __atomic_add(total, i)

@@ -5942,6 +5942,7 @@ fn init_parser() (r: i64)
 {
     mut r = init_parser1()
     mut r = init_parser2()
+    mut r = bi_init()
     mut g_ast_count = 0
     mut r = emit_node(0, 0, 0, 0, 0)
     mut g_str_pos = 0
@@ -6932,407 +6933,279 @@ fn dfvm_mnemonic(op: i64) (r: i64)
     if op == 255 { mut r = "halt" }
 }
 
-// The builtins from 37 on: memory given back to the kernel, prefetch, the
-// region and slab allocators and the floats of 4 and 2 bytes in memory.
-// They exist in machine code only.
-fn dfvm_builtin_name_mem(bid: i64) (r: i64)
+// === Builtins ===
+//
+// The builtins that DFVM assembly has (call_builtin; dfvm/ASSEMBLY.md),
+// in one table that bi_init fills, one line for each:
+//
+//   bi(N, NAME, ARGS, TYPE)   builtin N, called as NAME in alang; in DFVM
+//                             assembly it is NAME without the "__" in
+//                             front
+//   bi_asm(N, NAME, ARGS, TYPE)
+//                             builtin N, which is NAME in DFVM assembly;
+//                             an alang program calls it by the names that
+//                             bi_also gives it, or not at all (the
+//                             compiler writes it itself)
+//   bi_also(N, NAME)          NAME is one more alang name of builtin N
+//
+// ARGS is the number of arguments that a call must have, or -1 when it is
+// not checked (the builtins below 37).  TYPE is the type of the result:
+// 0 a whole number, 1 a float (f64), 2 an f32.  A builtin with no line
+// here is written as its number.
+//
+// Only whole names are compared: a name that starts with "__" and is in
+// no line of the table is an error (dfvm_call_other).
+
+let g_bi_names: i64 = 0     // by entry: an alang name
+let g_bi_ids: i64 = 0       // by entry: the number of its builtin
+let g_bi_count: i64 = 0
+let g_bi_asm: i64 = 0       // by number: the name in DFVM assembly, or 0
+let g_bi_args: i64 = 0      // by number: ARGS
+let g_bi_type: i64 = 0      // by number: TYPE
+let g_bi_fplace: i64 = 0    // by number: see bi_float_place
+
+// A builtin that DFVM assembly calls name (no alang name).
+fn bi_asm(id: i64, name: i64, args: i64, ty: i64) (r: i64)
 {
+    __mem_store(g_bi_asm + id * 8, name)
+    __mem_store(g_bi_args + id * 8, args)
+    __mem_store(g_bi_type + id * 8, ty)
     mut r = 0
-    if bid == 37 { mut r = "release" }
-    if bid == 38 { mut r = "prefetch" }
-    if bid == 39 { mut r = "region_create" }
-    if bid == 40 { mut r = "region_alloc" }
-    if bid == 41 { mut r = "region_reset" }
-    if bid == 42 { mut r = "region_destroy" }
-    if bid == 43 { mut r = "slab_create" }
-    if bid == 44 { mut r = "slab_alloc" }
-    if bid == 45 { mut r = "slab_free" }
-    if bid == 46 { mut r = "slab_destroy" }
-    if bid == 47 { mut r = "mem_load_f32" }
-    if bid == 48 { mut r = "mem_store_f32" }
-    if bid == 49 { mut r = "mem_load_bf16" }
 }
 
-// The number of the builtin from 37 on that the alang name sname calls
-// (the whole name is compared), or -1.
-fn dfvm_builtin_bid_mem(sname: i64) (r: i64)
+// One more alang name of builtin id.
+fn bi_also(id: i64, name: i64) (r: i64)
 {
-    mut r = 0 - 1
-    if my_str_eq(sname, "__release") == 1 { mut r = 37 }
-    if my_str_eq(sname, "__prefetch") == 1 { mut r = 38 }
-    if my_str_eq(sname, "__region_create") == 1 { mut r = 39 }
-    if my_str_eq(sname, "__region_alloc") == 1 { mut r = 40 }
-    if my_str_eq(sname, "__region_reset") == 1 { mut r = 41 }
-    if my_str_eq(sname, "__region_destroy") == 1 { mut r = 42 }
-    if my_str_eq(sname, "__slab_create") == 1 { mut r = 43 }
-    if my_str_eq(sname, "__slab_alloc") == 1 { mut r = 44 }
-    if my_str_eq(sname, "__slab_free") == 1 { mut r = 45 }
-    if my_str_eq(sname, "__slab_destroy") == 1 { mut r = 46 }
-    if my_str_eq(sname, "__mem_load_f32") == 1 { mut r = 47 }
-    if my_str_eq(sname, "__mem_store_f32") == 1 { mut r = 48 }
-    if my_str_eq(sname, "__mem_load_bf16") == 1 { mut r = 49 }
-}
-
-// The number of arguments of a builtin from 37 on.
-fn dfvm_builtin_arity_mem(bid: i64) (r: i64)
-{
-    mut r = 1
-    if bid == 37 { mut r = 2 }
-    if bid == 40 { mut r = 2 }
-    if bid == 43 { mut r = 3 }
-    if bid == 45 { mut r = 2 }
-    if bid == 48 { mut r = 2 }
-}
-
-// The builtins from 100 on: the square root of a float and the vector
-// kernels, which are loops over floats in memory that the DFVM assembler
-// writes with the vector instructions of the processor (dfvm/ASSEMBLY.md,
-// "Vector kernels").  In alang each is its name with __ in front.  They
-// exist in machine code only.
-fn dfvm_builtin_name_vec(bid: i64) (r: i64)
-{
+    __mem_store(g_bi_names + g_bi_count * 8, name)
+    __mem_store(g_bi_ids + g_bi_count * 8, id)
+    mut g_bi_count = g_bi_count + 1
     mut r = 0
-    if bid == 100 { mut r = "fsqrt" }
-    if bid == 101 { mut r = "vec_dot_f32" }
-    if bid == 102 { mut r = "vec_dot_bf16_f32" }
-    if bid == 103 { mut r = "vec_sum_f32" }
-    if bid == 104 { mut r = "vec_sumsq_f32" }
-    if bid == 105 { mut r = "vec_max_f32" }
-    if bid == 106 { mut r = "vec_argmax_f32" }
-    if bid == 107 { mut r = "vec_add_f32" }
-    if bid == 108 { mut r = "vec_sub_f32" }
-    if bid == 109 { mut r = "vec_mul_f32" }
-    if bid == 110 { mut r = "vec_scale_f32" }
-    if bid == 111 { mut r = "vec_axpy_f32" }
-    if bid == 112 { mut r = "vec_sqrt_f32" }
-    if bid == 113 { mut r = "vec_bf16_to_f32" }
-    if bid == 114 { mut r = "vec_fill_f32" }
-    if bid == 115 { mut r = "vec_matvec_bf16_f32" }
-    if bid == 116 { mut r = "vec_exp_f32" }
-    if bid == 117 { mut r = "vec_tanh_f32" }
-    if bid == 118 { mut r = "vec_gelu_tanh_f32" }
-    if bid == 119 { mut r = "vec_f32_to_q8" }
-    if bid == 120 { mut r = "vec_bf16_to_q8" }
-    if bid == 121 { mut r = "vec_matvec_q8" }
-    if bid == 141 { mut r = "f32_round" }
-    if bid == 142 { mut r = "bounds_fail" }
-    if bid == 143 { mut r = "io_wait" }
-    if bid == 144 { mut r = "chan_take" }
 }
 
-// The number of the builtin from 100 on that the alang name sname calls
-// (the whole name is compared), or -1.
-fn dfvm_builtin_bid_vec(sname: i64) (r: i64)
+// A builtin called name in alang and name without "__" in DFVM assembly.
+fn bi(id: i64, name: i64, args: i64, ty: i64) (r: i64)
 {
-    mut r = 0 - 1
-    if my_str_eq(sname, "__fsqrt") == 1 { mut r = 100 }
-    if my_str_eq(sname, "__f32_round") == 1 { mut r = 141 }
-    if my_str_eq(sname, "__bounds_fail") == 1 { mut r = 142 }
-    if my_str_eq(sname, "__io_wait") == 1 { mut r = 143 }
-    if my_str_eq(sname, "__chan_take") == 1 { mut r = 144 }
-    if __byte_load(sname, 2) == 118 {
-        if my_str_eq(sname, "__vec_dot_f32") == 1 { mut r = 101 }
-        if my_str_eq(sname, "__vec_dot_bf16_f32") == 1 { mut r = 102 }
-        if my_str_eq(sname, "__vec_sum_f32") == 1 { mut r = 103 }
-        if my_str_eq(sname, "__vec_sumsq_f32") == 1 { mut r = 104 }
-        if my_str_eq(sname, "__vec_max_f32") == 1 { mut r = 105 }
-        if my_str_eq(sname, "__vec_argmax_f32") == 1 { mut r = 106 }
-        if my_str_eq(sname, "__vec_add_f32") == 1 { mut r = 107 }
-        if my_str_eq(sname, "__vec_sub_f32") == 1 { mut r = 108 }
-        if my_str_eq(sname, "__vec_mul_f32") == 1 { mut r = 109 }
-        if my_str_eq(sname, "__vec_scale_f32") == 1 { mut r = 110 }
-        if my_str_eq(sname, "__vec_axpy_f32") == 1 { mut r = 111 }
-        if my_str_eq(sname, "__vec_sqrt_f32") == 1 { mut r = 112 }
-        if my_str_eq(sname, "__vec_bf16_to_f32") == 1 { mut r = 113 }
-        if my_str_eq(sname, "__vec_fill_f32") == 1 { mut r = 114 }
-        if my_str_eq(sname, "__vec_matvec_bf16_f32") == 1 { mut r = 115 }
-        if my_str_eq(sname, "__vec_exp_f32") == 1 { mut r = 116 }
-        if my_str_eq(sname, "__vec_tanh_f32") == 1 { mut r = 117 }
-        if my_str_eq(sname, "__vec_gelu_tanh_f32") == 1 { mut r = 118 }
-        if my_str_eq(sname, "__vec_f32_to_q8") == 1 { mut r = 119 }
-        if my_str_eq(sname, "__vec_bf16_to_q8") == 1 { mut r = 120 }
-        if my_str_eq(sname, "__vec_matvec_q8") == 1 { mut r = 121 }
-    }
+    mut r = bi_asm(id, name + 2, args, ty)
+    mut r = bi_also(id, name)
 }
 
-// The number of arguments of a builtin from 100 on.
-fn dfvm_builtin_arity_vec(bid: i64) (r: i64)
+fn bi_init() (r: i64)
 {
+    mut g_bi_names = malloc(2048)
+    mut g_bi_ids = malloc(2048)
+    mut g_bi_asm = malloc(2048)
+    mut g_bi_args = malloc(2048)
+    mut g_bi_type = malloc(2048)
+    mut g_bi_fplace = malloc(2048)
+    mut g_bi_count = 0
+    // Printing (print and println pick 1, 2, 4 or 5 by the type of their
+    // argument: dfvm_call_other), the floats, coroutines, channels, the
+    // scheduler, strings and memory.  3 is what the assembler cannot
+    // translate.
+    mut r = bi_asm(1, "println_i64", 0 - 1, 0)
+    mut r = bi_asm(2, "print_i64", 0 - 1, 0)
+    mut r = bi_asm(3, "unknown", 0 - 1, 0)
+    mut r = bi_asm(4, "println_str", 0 - 1, 0)
+    mut r = bi_also(4, "__print_str_ln")
+    mut r = bi(5, "__print_str", 0 - 1, 0)
+    mut r = bi(6, "__fadd", 0 - 1, 1)
+    mut r = bi(7, "__fsub", 0 - 1, 1)
+    mut r = bi(8, "__fmul", 0 - 1, 1)
+    mut r = bi(9, "__fdiv", 0 - 1, 1)
+    mut r = bi(10, "__f2i", 0 - 1, 0)
+    mut r = bi(11, "__i2f", 0 - 1, 1)
+    mut r = bi(12, "__fprint", 0 - 1, 0)
+    mut r = bi_asm(13, "make_f64", 0 - 1, 0)
+    mut r = bi(14, "__coro_create", 0 - 1, 0)
+    mut r = bi(15, "__coro_resume", 0 - 1, 0)
+    mut r = bi(16, "__coro_done", 0 - 1, 0)
+    mut r = bi(17, "__chan_create", 0 - 1, 0)
+    mut r = bi(18, "__chan_send", 0 - 1, 0)
+    mut r = bi(19, "__chan_recv", 0 - 1, 0)
+    mut r = bi(20, "__sched_create", 0 - 1, 0)
+    mut r = bi(21, "__sched_spawn", 0 - 1, 0)
+    mut r = bi(22, "__sched_run", 0 - 1, 0)
+    mut r = bi(23, "__chan_send_b", 0 - 1, 0)
+    mut r = bi(24, "__chan_recv_b", 0 - 1, 0)
+    mut r = bi(25, "__str_fmt_int", 0 - 1, 0)
+    mut r = bi(26, "__str_cat", 0 - 1, 0)
+    mut r = bi(27, "__str_cmp", 0 - 1, 0)
+    mut r = bi(28, "__str_len", 0 - 1, 0)
+    mut r = bi(29, "__str_eq", 0 - 1, 0)
+    mut r = bi(30, "__str_at", 0 - 1, 0)
+    // __os_alloc is alloc under a name that the C bootstrap does not know
+    mut r = bi_asm(31, "alloc", 0 - 1, 0)
+    mut r = bi_also(31, "__malloc")
+    mut r = bi_also(31, "__os_alloc")
+    // what the runtime of DFVM machine code (dfvm_rt.al) builds
+    // coroutines from; __coro_port(c) is the port of the last __yield_to
+    // of c
+    mut r = bi(32, "__coro_self", 0 - 1, 0)
+    mut r = bi(33, "__coro_switch", 0 - 1, 0)
+    mut r = bi(34, "__yield_to", 0 - 1, 0)
+    mut r = bi(35, "__coro_port", 0 - 1, 0)
+    // memory in the frame of the function
+    mut r = bi(36, "__alloca", 0 - 1, 0)
+    // From 37 on: memory given back to the kernel, prefetch, the region
+    // and slab allocators and the floats of 4 and 2 bytes in memory.
+    mut r = bi(37, "__release", 2, 0)
+    mut r = bi(38, "__prefetch", 1, 0)
+    mut r = bi(39, "__region_create", 1, 0)
+    mut r = bi(40, "__region_alloc", 2, 0)
+    mut r = bi(41, "__region_reset", 1, 0)
+    mut r = bi(42, "__region_destroy", 1, 0)
+    mut r = bi(43, "__slab_create", 3, 0)
+    mut r = bi(44, "__slab_alloc", 1, 0)
+    mut r = bi(45, "__slab_free", 2, 0)
+    mut r = bi(46, "__slab_destroy", 1, 0)
+    mut r = bi(47, "__mem_load_f32", 1, 1)
+    mut r = bi(48, "__mem_store_f32", 2, 0)
+    mut r = bi(49, "__mem_load_bf16", 1, 1)
+    // From 50 on: the system calls by name and the numbers of the target.
+    // The DFVM assembler knows how each system makes them
+    // (selfhost/dfvm_as.al, "The systems"); this compiler knows their
+    // names only, so the DFVM assembly of a program is the same for every
+    // system.
+    mut r = bi(50, "__os_read", 3, 0)
+    mut r = bi(51, "__os_write", 3, 0)
+    mut r = bi(52, "__os_open", 2, 0)
+    mut r = bi(53, "__os_create", 2, 0)
+    mut r = bi(54, "__os_close", 1, 0)
+    mut r = bi_also(54, "__socket_close")
+    mut r = bi(55, "__os_unlink", 1, 0)
+    mut r = bi(56, "__os_exit", 1, 0)
+    mut r = bi(57, "__os_mprotect", 3, 0)
+    mut r = bi(58, "__os_seek", 3, 0)
+    mut r = bi(59, "__socket_create", 3, 0)
+    mut r = bi(60, "__socket_bind", 3, 0)
+    mut r = bi(61, "__socket_listen", 2, 0)
+    mut r = bi(62, "__socket_accept", 1, 0)
+    mut r = bi(63, "__socket_connect", 3, 0)
+    mut r = bi(64, "__socket_send", 4, 0)
+    mut r = bi(65, "__socket_recv", 4, 0)
+    mut r = bi(66, "__socket_setsockopt", 5, 0)
+    mut r = bi(67, "__socket_getsockopt", 5, 0)
+    mut r = bi(68, "__socket_inet", 0, 0)
+    mut r = bi_asm(69, "os_poll", 3, 0)
+    mut r = bi_also(69, "__poll")
+    mut r = bi_asm(70, "os_set_nonblock", 1, 0)
+    mut r = bi_also(70, "__fcntl_set_nonblock")
+    mut r = bi(71, "__target_os", 0, 0)
+    mut r = bi(72, "__target_cpu", 0, 0)
+    mut r = bi(73, "__chan_len", 1, 0)
+    mut r = bi(74, "__os_map_file", 2, 0)
+    mut r = bi(75, "__clock_ns", 0, 0)
+    mut r = bi(76, "__socket_pair", 4, 0)
+    mut r = bi(77, "__socket_peername", 3, 0)
+    mut r = bi(78, "__mem_grow", 1, 0)
+    // From 80 on: atomic memory, threads and the parallel loop
+    // (dfvm/ASSEMBLY.md, "Threads and atomics").  __thread_start and
+    // __rt_data are for the runtime of DFVM machine code (dfvm_rt.al).
+    mut r = bi(80, "__atomic_load", 1, 0)
+    mut r = bi(81, "__atomic_store", 2, 0)
+    mut r = bi(82, "__atomic_add", 2, 0)
+    mut r = bi(83, "__atomic_cas", 3, 0)
+    mut r = bi(84, "__atomic_swap", 2, 0)
+    mut r = bi(85, "__fence", 0, 0)
+    mut r = bi(86, "__thread_spawn", 2, 0)
+    mut r = bi(87, "__thread_wait", 2, 0)
+    mut r = bi(88, "__thread_wake", 2, 0)
+    mut r = bi(89, "__thread_yield", 0, 0)
+    mut r = bi(90, "__cpu_count", 0, 0)
+    mut r = bi(91, "__par_for", 3, 0)
+    mut r = bi(92, "__par_workers", 0, 0)
+    mut r = bi(93, "__par_set_workers", 1, 0)
+    mut r = bi(94, "__chan_close", 1, 0)
+    mut r = bi(95, "__chan_can_recv", 1, 0)
+    mut r = bi(96, "__chan_wait_recv", 1, 0)
+    mut r = bi(97, "__alloc_record", 1, 0)
+    mut r = bi(98, "__thread_start", 1, 0)
+    mut r = bi(99, "__rt_data", 0, 0)
+    // From 100 on: the square root of a float and the vector kernels,
+    // which are loops over floats in memory that the DFVM assembler
+    // writes with the vector instructions of the processor
+    // (dfvm/ASSEMBLY.md, "Vector kernels").
+    mut r = bi(100, "__fsqrt", 1, 1)
+    mut r = bi(101, "__vec_dot_f32", 3, 1)
+    mut r = bi(102, "__vec_dot_bf16_f32", 3, 1)
+    mut r = bi(103, "__vec_sum_f32", 2, 1)
+    mut r = bi(104, "__vec_sumsq_f32", 2, 1)
+    mut r = bi(105, "__vec_max_f32", 2, 1)
+    mut r = bi(106, "__vec_argmax_f32", 2, 0)
+    mut r = bi(107, "__vec_add_f32", 4, 0)
+    mut r = bi(108, "__vec_sub_f32", 4, 0)
+    mut r = bi(109, "__vec_mul_f32", 4, 0)
+    mut r = bi(110, "__vec_scale_f32", 4, 0)
+    mut r = bi(111, "__vec_axpy_f32", 4, 0)
+    mut r = bi(112, "__vec_sqrt_f32", 3, 0)
+    mut r = bi(113, "__vec_bf16_to_f32", 3, 0)
+    mut r = bi(114, "__vec_fill_f32", 3, 0)
+    mut r = bi(115, "__vec_matvec_bf16_f32", 5, 0)
+    mut r = bi(116, "__vec_exp_f32", 3, 0)
+    mut r = bi(117, "__vec_tanh_f32", 3, 0)
+    mut r = bi(118, "__vec_gelu_tanh_f32", 3, 0)
+    mut r = bi(119, "__vec_f32_to_q8", 3, 0)
+    mut r = bi(120, "__vec_bf16_to_q8", 3, 0)
+    mut r = bi(121, "__vec_matvec_q8", 5, 0)
+    // 140: the workers of a scheduler; 141 to 144: rounding to f32, the
+    // message of a failed check of a slice index, waiting for a
+    // descriptor, a value from a channel if there is one
+    mut r = bi(140, "__sched_set_workers", 2, 0)
+    mut r = bi(141, "__f32_round", 1, 2)
+    mut r = bi(142, "__bounds_fail", 4, 0)
+    mut r = bi(143, "__io_wait", 2, 0)
+    mut r = bi(144, "__chan_take", 1, 0)
+    // The argument that is one float and not an address or a count (see
+    // bi_float_place)
+    __mem_store(g_bi_fplace + 100 * 8, 1)
+    __mem_store(g_bi_fplace + 110 * 8, 3)
+    __mem_store(g_bi_fplace + 111 * 8, 2)
+    __mem_store(g_bi_fplace + 114 * 8, 2)
+    __mem_store(g_bi_fplace + 141 * 8, 1)
+    mut r = 0
+}
+
+// The number of the builtin that the alang name sname calls, or 3
+// ("unknown") when it calls none.
+fn dfvm_builtin_bid(sname: i64) (r: i64)
+{
+    let i: i64 = 0
     mut r = 3
-    if bid == 100 { mut r = 1 }
-    if bid >= 103 {
-        if bid <= 106 { mut r = 2 }
+    while i < g_bi_count {
+        if my_str_eq(__mem_load(g_bi_names + i * 8), sname) == 1 {
+            mut r = __mem_load(g_bi_ids + i * 8)
+            mut i = g_bi_count
+        }
+        mut i = i + 1
     }
-    if bid >= 107 {
-        if bid <= 111 { mut r = 4 }
-    }
-    if bid == 115 { mut r = 5 }
-    if bid == 121 { mut r = 5 }
-    if bid == 141 { mut r = 1 }
-    if bid == 142 { mut r = 4 }
-    if bid == 143 { mut r = 2 }
-    if bid == 144 { mut r = 1 }
 }
 
-// 1 when the builtin from 100 on gives a float: the square root, the sums
-// and the maximum.  The others give a whole number.
-fn dfvm_builtin_float_vec(bid: i64) (r: i64)
-{
-    mut r = 0
-    if bid >= 100 {
-        if bid <= 105 { mut r = 1 }
-    }
-    if bid == 141 { mut r = 1 }
-}
-
-// The place of the argument of a builtin from 100 on that is one float
-// and not an address or a count (1 for the first argument), or 0: the
-// number whose root __fsqrt takes, the factor of __vec_scale_f32 and
-// __vec_axpy_f32, the value of __vec_fill_f32.  A whole number given
-// there becomes a float, as for the value of __mem_store_f32.
-fn dfvm_builtin_float_place_vec(bid: i64) (r: i64)
-{
-    mut r = 0
-    if bid == 100 { mut r = 1 }
-    if bid == 141 { mut r = 1 }
-    if bid == 110 { mut r = 3 }
-    if bid == 111 { mut r = 2 }
-    if bid == 114 { mut r = 2 }
-}
-
-// The builtins from 50 on: the system calls by name and the numbers of
-// the target.  The DFVM assembler knows how each system makes them
-// (selfhost/dfvm_as.al, "The systems"); this compiler knows their names
-// only, so the DFVM assembly of a program is the same for every system.
-// They exist in machine code only.
-fn dfvm_builtin_name_os(bid: i64) (r: i64)
-{
-    mut r = 0
-    if bid == 50 { mut r = "os_read" }
-    if bid == 51 { mut r = "os_write" }
-    if bid == 52 { mut r = "os_open" }
-    if bid == 53 { mut r = "os_create" }
-    if bid == 54 { mut r = "os_close" }
-    if bid == 55 { mut r = "os_unlink" }
-    if bid == 56 { mut r = "os_exit" }
-    if bid == 57 { mut r = "os_mprotect" }
-    if bid == 58 { mut r = "os_seek" }
-    if bid == 59 { mut r = "socket_create" }
-    if bid == 60 { mut r = "socket_bind" }
-    if bid == 61 { mut r = "socket_listen" }
-    if bid == 62 { mut r = "socket_accept" }
-    if bid == 63 { mut r = "socket_connect" }
-    if bid == 64 { mut r = "socket_send" }
-    if bid == 65 { mut r = "socket_recv" }
-    if bid == 66 { mut r = "socket_setsockopt" }
-    if bid == 67 { mut r = "socket_getsockopt" }
-    if bid == 68 { mut r = "socket_inet" }
-    if bid == 69 { mut r = "os_poll" }
-    if bid == 70 { mut r = "os_set_nonblock" }
-    if bid == 71 { mut r = "target_os" }
-    if bid == 72 { mut r = "target_cpu" }
-    if bid == 73 { mut r = "chan_len" }
-    if bid == 74 { mut r = "os_map_file" }
-    if bid == 75 { mut r = "clock_ns" }
-    if bid == 76 { mut r = "socket_pair" }
-    if bid == 77 { mut r = "socket_peername" }
-    if bid == 78 { mut r = "mem_grow" }
-}
-
-// The number of the builtin that the alang name sname calls when it is
-// one of the system (the whole name is compared), or -1.  __os_alloc is
-// the builtin alloc under a name that the C bootstrap does not know, and
-// __socket_close is os_close.
-fn dfvm_builtin_bid_os(sname: i64) (r: i64)
-{
-    mut r = 0 - 1
-    if my_str_eq(sname, "__os_read") == 1 { mut r = 50 }
-    if my_str_eq(sname, "__os_write") == 1 { mut r = 51 }
-    if my_str_eq(sname, "__os_open") == 1 { mut r = 52 }
-    if my_str_eq(sname, "__os_create") == 1 { mut r = 53 }
-    if my_str_eq(sname, "__os_close") == 1 { mut r = 54 }
-    if my_str_eq(sname, "__os_unlink") == 1 { mut r = 55 }
-    if my_str_eq(sname, "__os_exit") == 1 { mut r = 56 }
-    if my_str_eq(sname, "__os_mprotect") == 1 { mut r = 57 }
-    if my_str_eq(sname, "__os_seek") == 1 { mut r = 58 }
-    if my_str_eq(sname, "__os_alloc") == 1 { mut r = 31 }
-    if my_str_eq(sname, "__socket_create") == 1 { mut r = 59 }
-    if my_str_eq(sname, "__socket_bind") == 1 { mut r = 60 }
-    if my_str_eq(sname, "__socket_listen") == 1 { mut r = 61 }
-    if my_str_eq(sname, "__socket_accept") == 1 { mut r = 62 }
-    if my_str_eq(sname, "__socket_connect") == 1 { mut r = 63 }
-    if my_str_eq(sname, "__socket_send") == 1 { mut r = 64 }
-    if my_str_eq(sname, "__socket_recv") == 1 { mut r = 65 }
-    if my_str_eq(sname, "__socket_setsockopt") == 1 { mut r = 66 }
-    if my_str_eq(sname, "__socket_getsockopt") == 1 { mut r = 67 }
-    if my_str_eq(sname, "__socket_close") == 1 { mut r = 54 }
-    if my_str_eq(sname, "__socket_inet") == 1 { mut r = 68 }
-    if my_str_eq(sname, "__poll") == 1 { mut r = 69 }
-    if my_str_eq(sname, "__fcntl_set_nonblock") == 1 { mut r = 70 }
-    if my_str_eq(sname, "__target_os") == 1 { mut r = 71 }
-    if my_str_eq(sname, "__target_cpu") == 1 { mut r = 72 }
-    if my_str_eq(sname, "__chan_len") == 1 { mut r = 73 }
-    if my_str_eq(sname, "__os_map_file") == 1 { mut r = 74 }
-    if my_str_eq(sname, "__clock_ns") == 1 { mut r = 75 }
-    if my_str_eq(sname, "__socket_pair") == 1 { mut r = 76 }
-    if my_str_eq(sname, "__socket_peername") == 1 { mut r = 77 }
-    if my_str_eq(sname, "__mem_grow") == 1 { mut r = 78 }
-}
-
-// The number of arguments of a builtin from 50 on.
-fn dfvm_builtin_arity_os(bid: i64) (r: i64)
-{
-    mut r = 3
-    if bid == 52 { mut r = 2 }
-    if bid == 53 { mut r = 2 }
-    if bid == 54 { mut r = 1 }
-    if bid == 55 { mut r = 1 }
-    if bid == 56 { mut r = 1 }
-    if bid == 61 { mut r = 2 }
-    if bid == 62 { mut r = 1 }
-    if bid == 64 { mut r = 4 }
-    if bid == 65 { mut r = 4 }
-    if bid == 66 { mut r = 5 }
-    if bid == 67 { mut r = 5 }
-    if bid == 68 { mut r = 0 }
-    if bid == 70 { mut r = 1 }
-    if bid == 71 { mut r = 0 }
-    if bid == 72 { mut r = 0 }
-    if bid == 73 { mut r = 1 }
-    if bid == 74 { mut r = 2 }
-    if bid == 75 { mut r = 0 }
-    if bid == 76 { mut r = 4 }
-    if bid == 78 { mut r = 1 }
-}
-
-// The builtins from 80 on: atomic memory, threads and the parallel loop
-// (dfvm/ASSEMBLY.md, "Threads and atomics").  __thread_start and
-// __rt_data are for the runtime of DFVM machine code (dfvm_rt.al).  They
-// exist in machine code only.
-fn dfvm_builtin_name_par(bid: i64) (r: i64)
-{
-    mut r = 0
-    if bid == 80 { mut r = "atomic_load" }
-    if bid == 81 { mut r = "atomic_store" }
-    if bid == 82 { mut r = "atomic_add" }
-    if bid == 83 { mut r = "atomic_cas" }
-    if bid == 84 { mut r = "atomic_swap" }
-    if bid == 85 { mut r = "fence" }
-    if bid == 86 { mut r = "thread_spawn" }
-    if bid == 87 { mut r = "thread_wait" }
-    if bid == 88 { mut r = "thread_wake" }
-    if bid == 89 { mut r = "thread_yield" }
-    if bid == 90 { mut r = "cpu_count" }
-    if bid == 91 { mut r = "par_for" }
-    if bid == 92 { mut r = "par_workers" }
-    if bid == 93 { mut r = "par_set_workers" }
-    if bid == 94 { mut r = "chan_close" }
-    if bid == 95 { mut r = "chan_can_recv" }
-    if bid == 96 { mut r = "chan_wait_recv" }
-    if bid == 97 { mut r = "alloc_record" }
-    if bid == 98 { mut r = "thread_start" }
-    if bid == 99 { mut r = "rt_data" }
-    if bid == 140 { mut r = "sched_set_workers" }
-}
-
-// The number of the builtin from 80 on that the alang name sname calls
-// (the whole name is compared), or -1.
-fn dfvm_builtin_bid_par(sname: i64) (r: i64)
-{
-    mut r = 0 - 1
-    if my_str_eq(sname, "__atomic_load") == 1 { mut r = 80 }
-    if my_str_eq(sname, "__atomic_store") == 1 { mut r = 81 }
-    if my_str_eq(sname, "__atomic_add") == 1 { mut r = 82 }
-    if my_str_eq(sname, "__atomic_cas") == 1 { mut r = 83 }
-    if my_str_eq(sname, "__atomic_swap") == 1 { mut r = 84 }
-    if my_str_eq(sname, "__fence") == 1 { mut r = 85 }
-    if my_str_eq(sname, "__thread_spawn") == 1 { mut r = 86 }
-    if my_str_eq(sname, "__thread_wait") == 1 { mut r = 87 }
-    if my_str_eq(sname, "__thread_wake") == 1 { mut r = 88 }
-    if my_str_eq(sname, "__thread_yield") == 1 { mut r = 89 }
-    if my_str_eq(sname, "__cpu_count") == 1 { mut r = 90 }
-    if my_str_eq(sname, "__par_for") == 1 { mut r = 91 }
-    if my_str_eq(sname, "__par_workers") == 1 { mut r = 92 }
-    if my_str_eq(sname, "__par_set_workers") == 1 { mut r = 93 }
-    if my_str_eq(sname, "__chan_close") == 1 { mut r = 94 }
-    if my_str_eq(sname, "__chan_can_recv") == 1 { mut r = 95 }
-    if my_str_eq(sname, "__chan_wait_recv") == 1 { mut r = 96 }
-    if my_str_eq(sname, "__alloc_record") == 1 { mut r = 97 }
-    if my_str_eq(sname, "__thread_start") == 1 { mut r = 98 }
-    if my_str_eq(sname, "__rt_data") == 1 { mut r = 99 }
-    if my_str_eq(sname, "__sched_set_workers") == 1 { mut r = 140 }
-}
-
-// The number of arguments of a builtin from 80 on.
-fn dfvm_builtin_arity_par(bid: i64) (r: i64)
-{
-    mut r = 0
-    if bid == 80 { mut r = 1 }
-    if bid == 81 { mut r = 2 }
-    if bid == 82 { mut r = 2 }
-    if bid == 83 { mut r = 3 }
-    if bid == 84 { mut r = 2 }
-    if bid == 86 { mut r = 2 }
-    if bid == 87 { mut r = 2 }
-    if bid == 88 { mut r = 2 }
-    if bid == 91 { mut r = 3 }
-    if bid == 93 { mut r = 1 }
-    if bid == 94 { mut r = 1 }
-    if bid == 95 { mut r = 1 }
-    if bid == 96 { mut r = 1 }
-    if bid == 97 { mut r = 1 }
-    if bid == 98 { mut r = 1 }
-    if bid == 140 { mut r = 2 }
-}
-
-// The assembly name of a builtin (operand of call_builtin).  Builtins
-// without a name here are written as their number.
+// The name of builtin bid in DFVM assembly (the operand of call_builtin),
+// or 0 when it has none and is written as its number.
 fn dfvm_builtin_name(bid: i64) (r: i64)
 {
     mut r = 0
-    if bid == 1 { mut r = "println_i64" }
-    if bid == 2 { mut r = "print_i64" }
-    if bid == 3 { mut r = "unknown" }
-    if bid == 4 { mut r = "println_str" }
-    if bid == 5 { mut r = "print_str" }
-    if bid == 6 { mut r = "fadd" }
-    if bid == 7 { mut r = "fsub" }
-    if bid == 8 { mut r = "fmul" }
-    if bid == 9 { mut r = "fdiv" }
-    if bid == 10 { mut r = "f2i" }
-    if bid == 11 { mut r = "i2f" }
-    if bid == 12 { mut r = "fprint" }
-    if bid == 13 { mut r = "make_f64" }
-    if bid == 14 { mut r = "coro_create" }
-    if bid == 15 { mut r = "coro_resume" }
-    if bid == 16 { mut r = "coro_done" }
-    if bid == 17 { mut r = "chan_create" }
-    if bid == 18 { mut r = "chan_send" }
-    if bid == 19 { mut r = "chan_recv" }
-    if bid == 20 { mut r = "sched_create" }
-    if bid == 21 { mut r = "sched_spawn" }
-    if bid == 22 { mut r = "sched_run" }
-    if bid == 23 { mut r = "chan_send_b" }
-    if bid == 24 { mut r = "chan_recv_b" }
-    if bid == 25 { mut r = "str_fmt_int" }
-    if bid == 26 { mut r = "str_cat" }
-    if bid == 27 { mut r = "str_cmp" }
-    if bid == 28 { mut r = "str_len" }
-    if bid == 29 { mut r = "str_eq" }
-    if bid == 30 { mut r = "str_at" }
-    if bid == 31 { mut r = "alloc" }
-    if bid == 32 { mut r = "coro_self" }
-    if bid == 33 { mut r = "coro_switch" }
-    if bid == 34 { mut r = "yield_to" }
-    if bid == 35 { mut r = "coro_port" }
-    if bid == 36 { mut r = "alloca" }
-    if bid >= 37 { mut r = dfvm_builtin_name_mem(bid) }
-    if bid >= 50 { mut r = dfvm_builtin_name_os(bid) }
-    if bid >= 80 { mut r = dfvm_builtin_name_par(bid) }
-    if bid >= 100 {
-        if bid < 140 { mut r = dfvm_builtin_name_vec(bid) }
-        if bid > 140 { mut r = dfvm_builtin_name_vec(bid) }
+    if bid > 0 {
+        if bid < 256 { mut r = __mem_load(g_bi_asm + bid * 8) }
     }
+}
+
+// The type of the result of the builtin that the alang name sname calls:
+// 0 a whole number, 1 a float, 2 an f32.
+fn bi_type(sname: i64) (r: i64)
+{
+    mut r = __mem_load(g_bi_type + dfvm_builtin_bid(sname) * 8)
+}
+
+// The place of the argument of the builtin that the alang name sname
+// calls that is one float and not an address or a count (1 for the first
+// argument), or 0: the number whose root __fsqrt takes or that
+// __f32_round rounds, the factor of __vec_scale_f32 and __vec_axpy_f32,
+// the value of __vec_fill_f32.  A whole number given there becomes a
+// float, as for the value of __mem_store_f32.
+fn bi_float_place(sname: i64) (r: i64)
+{
+    mut r = __mem_load(g_bi_fplace + dfvm_builtin_bid(sname) * 8)
 }
 
 // Start an instruction line: four spaces and the name.
@@ -7920,10 +7793,8 @@ fn dfvm_name_type(name: i64) (r: i64)
 // literal is 3; a variable has the type it was declared with or started
 // with (dfvm_name_type); + - * / take the type of their sides
 // (dfvm_join); the negative has the type of its operand; a call has the
-// type of the function's result.  Of the builtins, __fadd, __fsub,
-// __fmul, __fdiv, __i2f, __mem_load_f32, __mem_load_bf16, __fsqrt and the
-// vector kernels that give a sum or a maximum (dfvm_builtin_float_vec)
-// give an f64, __f32_round an f32.
+// type of the function's result, that of a builtin is in its line of
+// bi_init.
 fn dfvm_type(nd: i64) (r: i64)
 {
     let snd: i64 = 0
@@ -7953,21 +7824,7 @@ fn dfvm_type(nd: i64) (r: i64)
             mut f = 0
             if __byte_load(v, 0) == 95 {
                 if __byte_load(v, 1) == 95 {
-                    if __byte_load(v, 2) == 102 {
-                        if __byte_load(v, 3) == 97 { mut f = 1 }
-                        if __byte_load(v, 3) == 115 { mut f = 1 }
-                        if __byte_load(v, 3) == 109 { mut f = 1 }
-                        if __byte_load(v, 3) == 100 { mut f = 1 }
-                    }
-                    if __byte_load(v, 2) == 105 {
-                        if __byte_load(v, 3) == 50 {
-                            if __byte_load(v, 4) == 102 { mut f = 1 }
-                        }
-                    }
-                    if my_str_eq(v, "__mem_load_f32") == 1 { mut f = 1 }
-                    if my_str_eq(v, "__mem_load_bf16") == 1 { mut f = 1 }
-                    if dfvm_builtin_float_vec(dfvm_builtin_bid_vec(v)) == 1 { mut f = 1 }
-                    if my_str_eq(v, "__f32_round") == 1 { mut f = 2 }
+                    mut f = bi_type(v)
                     if my_str_eq(v, "__call_fn") == 1 {
                         mut f = dfvm_value_fret(dfvm_arg_node(ast_field(snd, g_ast_a), 0))
                     }
@@ -9237,124 +9094,18 @@ fn dfvm_fn_offset(sg: i64, idx: i64) (r: i64)
     mut r = __mem_load(fns + idx * 16 + 8)
 }
 
-// Determine builtin ID from name.
-fn dfvm_builtin_bid(sname: i64) (r: i64)
-{
-    let b2: i64 = 0
-    mut r = 0 - 1
-    if __byte_load(sname, 0) != 95 { mut r = 0 - 1 } else {
-    if __byte_load(sname, 1) != 95 { mut r = 0 - 1 } else {
-    mut b2 = __byte_load(sname, 2)
-    if b2 == 102 {
-        if __byte_load(sname, 3) == 97 { mut r = 6 }
-        if __byte_load(sname, 3) == 115 { mut r = 7 }
-        if __byte_load(sname, 3) == 109 { mut r = 8 }
-        if __byte_load(sname, 3) == 100 { mut r = 9 }
-        if __byte_load(sname, 3) == 50 { mut r = 10 }
-        if __byte_load(sname, 3) == 105 { mut r = 11 }
-        if __byte_load(sname, 3) == 112 { mut r = 12 }
-    }
-    if b2 == 105 {
-        if __byte_load(sname, 3) == 50 { mut r = 11 }
-    }
-    if b2 == 99 {
-        if __byte_load(sname, 3) == 104 {
-            if __byte_load(sname, 7) == 99 { mut r = 17 }
-            if __byte_load(sname, 7) == 115 {
-                if __byte_load(sname, 12) == 98 { mut r = 23 } else { mut r = 18 }
-            }
-            if __byte_load(sname, 7) == 114 {
-                if __byte_load(sname, 12) == 98 { mut r = 24 } else { mut r = 19 }
-            }
-        }
-        if __byte_load(sname, 3) != 104 {
-            if __byte_load(sname, 7) == 99 { mut r = 14 }
-            if __byte_load(sname, 7) == 114 { mut r = 15 }
-            if __byte_load(sname, 7) == 100 { mut r = 16 }
-            // __coro_self() and __coro_switch(c): what the runtime of DFVM
-            // machine code (dfvm_rt.al) builds coroutines from.
-            // __coro_port(c): the port of the last __yield_to of c.
-            if __byte_load(sname, 3) == 111 {
-                if __byte_load(sname, 7) == 115 {
-                    if __byte_load(sname, 8) == 101 { mut r = 32 }
-                    if __byte_load(sname, 8) == 119 { mut r = 33 }
-                }
-                if __byte_load(sname, 7) == 112 { mut r = 35 }
-            }
-        }
-    }
-    if b2 == 115 {
-        if __byte_load(sname, 3) == 99 {
-            if __byte_load(sname, 8) == 99 { mut r = 20 }
-            if __byte_load(sname, 8) == 115 { mut r = 21 }
-            if __byte_load(sname, 8) == 114 { mut r = 22 }
-        }
-        if __byte_load(sname, 3) == 111 { mut r = 3 }
-        if __byte_load(sname, 3) == 116 {
-            if __byte_load(sname, 6) == 102 { mut r = 25 }
-            if __byte_load(sname, 6) == 99 {
-                if __byte_load(sname, 7) == 97 { mut r = 26 }
-                if __byte_load(sname, 7) == 109 { mut r = 27 }
-            }
-            if __byte_load(sname, 6) == 108 { mut r = 28 }
-            if __byte_load(sname, 6) == 101 { mut r = 29 }
-            if __byte_load(sname, 6) == 97 { mut r = 30 }
-        }
-    }
-    // __yield_to(port, v): yield v and note the port (machine code only)
-    if b2 == 121 {
-        if __byte_load(sname, 7) == 95 { mut r = 34 }
-    }
-    // __alloca(n): memory in the frame of the function (machine code only)
-    if b2 == 97 {
-        if __byte_load(sname, 3) == 108 {
-            if __byte_load(sname, 6) == 99 { mut r = 36 }
-        }
-    }
-    // __malloc(n): memory from the kernel (machine code only)
-    if b2 == 109 {
-        if __byte_load(sname, 3) == 97 {
-            if __byte_load(sname, 4) == 108 { mut r = 31 }
-        }
-    }
-    // __print_str(s) and __print_str_ln(s): the print builtins for strings
-    if b2 == 112 {
-        if __byte_load(sname, 3) == 114 {
-            if __byte_load(sname, 8) == 115 {
-                if __byte_load(sname, 11) == 95 { mut r = 4 } else { mut r = 5 }
-            }
-        }
-    }
-    } }
-    // The builtins from 37 on are known by their whole name, and so are
-    // the ones of the system.
-    mut b2 = dfvm_builtin_bid_mem(sname)
-    if b2 > 0 { mut r = b2 }
-    mut b2 = dfvm_builtin_bid_os(sname)
-    if b2 > 0 { mut r = b2 }
-    mut b2 = dfvm_builtin_bid_par(sname)
-    if b2 > 0 { mut r = b2 }
-    mut b2 = dfvm_builtin_bid_vec(sname)
-    if b2 > 0 { mut r = b2 }
-    if r == 0 - 1 { mut r = 3 }
-}
-
+// The call of the builtin that the alang name sname calls, whose nargs
+// arguments lie on the stack.
 fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
 {
     let bid: i64 = 0
     let want: i64 = 0
     mut bid = dfvm_builtin_bid(sname)
-    // The builtins from 37 on have their argument counts checked here.
-    mut want = nargs
-    if bid >= 37 { mut want = dfvm_builtin_arity_mem(bid) }
-    if bid >= 50 { mut want = dfvm_builtin_arity_os(bid) }
-    if bid >= 80 { mut want = dfvm_builtin_arity_par(bid) }
-    if bid >= 100 {
-        if bid < 140 { mut want = dfvm_builtin_arity_vec(bid) }
-        if bid > 140 { mut want = dfvm_builtin_arity_vec(bid) }
-    }
-    if nargs != want {
-        mut r = compile_error("wrong number of arguments", sname)
+    mut want = __mem_load(g_bi_args + bid * 8)
+    if want >= 0 {
+        if nargs != want {
+            mut r = compile_error("wrong number of arguments", sname)
+        }
     }
     mut r = dfvm_ins_builtin(bid, nargs)
     mut r = 0
@@ -9795,7 +9546,7 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
     // below.
     if __byte_load(sname, 0) == 95 {
         if dfvm_fn_lookup(g_dfvm, sname) < 0 {
-            mut g_dfvm_float_place = dfvm_builtin_float_place_vec(dfvm_builtin_bid_vec(sname))
+            mut g_dfvm_float_place = bi_float_place(sname)
         }
     }
     mut g_dfvm_arg_fn = dfvm_fn_node(sname)
@@ -9808,17 +9559,9 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
             mut r = dfvm_conv(1, dfvm_arg_node(sfa, 1))
         }
     }
-    // Check for __call_fn before function lookup
-    let is_callfn: i64 = 0
-    mut is_callfn = 0
-    if __byte_load(sname, 0) == 95 {
-        if __byte_load(sname, 2) == 99 {
-            if __byte_load(sname, 3) == 97 {
-                mut is_callfn = 1
-            }
-        }
-    }
-    if is_callfn == 1 {
+    // __call_fn(f, ...) calls the function value f; it comes before the
+    // functions of the program
+    if my_str_eq(sname, "__call_fn") == 1 {
         mut r = dfvm_ins_callptr(nargs)
     } else {
     mut fnidx = dfvm_fn_lookup(g_dfvm, sname)
