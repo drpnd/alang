@@ -6580,18 +6580,16 @@ fn dfvm_str_add(s: i64) (r: i64)
 {
     let off: i64 = 0
     let len: i64 = 0
-    let ss: i64 = 0
     let sbuf: i64 = 0
     let spos: i64 = 0
     let ch: i64 = 0
-    mut ss = s
     mut sbuf = g_dfvm_str_buf
     mut spos = g_dfvm_str_buf_pos
     mut len = 0
-    mut ch = __byte_load(ss, len)
+    mut ch = __byte_load(s, len)
     while ch != 0 {
         mut len = len + 1
-        mut ch = __byte_load(ss, len)
+        mut ch = __byte_load(s, len)
     }
     if spos + len + 1 > 1048576 {
         mut r = err_puts("error: DFVM string area is full (1 MiB)")
@@ -6600,12 +6598,12 @@ fn dfvm_str_add(s: i64) (r: i64)
     }
     mut off = spos
     mut len = 0
-    mut ch = __byte_load(ss, len)
+    mut ch = __byte_load(s, len)
     while ch != 0 {
         __byte_store(sbuf, spos, ch)
         mut spos = spos + 1
         mut len = len + 1
-        mut ch = __byte_load(ss, len)
+        mut ch = __byte_load(s, len)
     }
     __byte_store(sbuf, spos, 0)
     mut spos = spos + 1
@@ -6617,14 +6615,12 @@ fn dfvm_byte(sg: i64, val: i64) (r: i64)
 {
     let code: i64 = 0
     let pos: i64 = 0
-    let sv: i64 = 0
-    mut sv = val
     mut code = __mem_load(sg)
     mut pos = __mem_load(sg + 8)
     if pos >= g_dfvm_code_cap {
         mut code = dfvm_grow_code(sg, code, pos)
     }
-    __byte_store(code, pos, sv & 255)
+    __byte_store(code, pos, val & 255)
     __mem_store(sg + 8, pos + 1)
     mut r = 0
 }
@@ -6647,36 +6643,30 @@ fn dfvm_grow_code(sg: i64, code: i64, pos: i64) (r: i64)
 
 fn dfvm_u16(sg: i64, val: i64) (r: i64)
 {
-    let ssg: i64 = 0
-    mut ssg = sg
-    mut r = dfvm_byte(ssg, val & 255)
-    mut r = dfvm_byte(ssg, (val >> 8) & 255)
+    mut r = dfvm_byte(sg, val & 255)
+    mut r = dfvm_byte(sg, (val >> 8) & 255)
     mut r = 0
 }
 
 fn dfvm_u32(sg: i64, val: i64) (r: i64)
 {
-    let ssg: i64 = 0
-    mut ssg = sg
-    mut r = dfvm_byte(ssg, val & 255)
-    mut r = dfvm_byte(ssg, (val >> 8) & 255)
-    mut r = dfvm_byte(ssg, (val >> 16) & 255)
-    mut r = dfvm_byte(ssg, (val >> 24) & 255)
+    mut r = dfvm_byte(sg, val & 255)
+    mut r = dfvm_byte(sg, (val >> 8) & 255)
+    mut r = dfvm_byte(sg, (val >> 16) & 255)
+    mut r = dfvm_byte(sg, (val >> 24) & 255)
     mut r = 0
 }
 
 fn dfvm_i64(sg: i64, val: i64) (r: i64)
 {
-    let ssg: i64 = 0
-    mut ssg = sg
-    mut r = dfvm_byte(ssg, val & 255)
-    mut r = dfvm_byte(ssg, (val >> 8) & 255)
-    mut r = dfvm_byte(ssg, (val >> 16) & 255)
-    mut r = dfvm_byte(ssg, (val >> 24) & 255)
-    mut r = dfvm_byte(ssg, (val >> 32) & 255)
-    mut r = dfvm_byte(ssg, (val >> 40) & 255)
-    mut r = dfvm_byte(ssg, (val >> 48) & 255)
-    mut r = dfvm_byte(ssg, (val >> 56) & 255)
+    mut r = dfvm_byte(sg, val & 255)
+    mut r = dfvm_byte(sg, (val >> 8) & 255)
+    mut r = dfvm_byte(sg, (val >> 16) & 255)
+    mut r = dfvm_byte(sg, (val >> 24) & 255)
+    mut r = dfvm_byte(sg, (val >> 32) & 255)
+    mut r = dfvm_byte(sg, (val >> 40) & 255)
+    mut r = dfvm_byte(sg, (val >> 48) & 255)
+    mut r = dfvm_byte(sg, (val >> 56) & 255)
     mut r = 0
 }
 
@@ -6731,10 +6721,8 @@ fn dfvm_fn_add(sg: i64, name: i64) (r: i64)
 {
     let fns: i64 = 0
     let count: i64 = 0
-    let sn: i64 = 0
     let sp: i64 = 0
     let nc: i64 = 0
-    mut sn = name
     mut fns = __mem_load(sg + 72)
     mut count = __mem_load(sg + 80)
     if count >= 65536 {
@@ -6742,7 +6730,7 @@ fn dfvm_fn_add(sg: i64, name: i64) (r: i64)
         mut count = 65535
     }
     mut nc = count + 1
-    __mem_store(fns + count * 16, sn)
+    __mem_store(fns + count * 16, name)
     mut sp = dfvm_pos(sg)
     __mem_store(sg + 80, nc)
     __mem_store(fns + count * 16 + 8, sp)
@@ -7279,30 +7267,24 @@ fn dfvm_ins_slot_raw(op: i64, slot: i64, name: i64) (r: i64)
 // slot of that name only holds the value on its way into the record.)
 fn dfvm_ins_slot(op: i64, slot: i64, name: i64) (r: i64)
 {
-    let sop: i64 = 0
-    let sslot: i64 = 0
-    let sname: i64 = 0
     let cap: i64 = 0
-    mut sop = op
-    mut sslot = slot
-    mut sname = name
     mut cap = 0
     if g_dfvm_ncap > 0 {
-        if sop < 66 {
-            mut cap = var_cap_lookup(sname)
+        if op < 66 {
+            mut cap = var_cap_lookup(name)
         }
     }
     if cap == 0 {
-        mut r = dfvm_ins_slot_raw(sop, sslot, sname)
+        mut r = dfvm_ins_slot_raw(op, slot, name)
     } else {
-        if sop == 65 {
-            mut r = dfvm_ins_slot_raw(65, sslot, sname)
+        if op == 65 {
+            mut r = dfvm_ins_slot_raw(65, slot, name)
         }
         mut r = dfvm_ins_slot_raw(64, g_dfvm_env_off, "__dfvm_env")
         mut r = dfvm_ins_i64(cap)
         mut r = dfvm_ins(16)
-        if sop == 65 {
-            mut r = dfvm_ins_slot_raw(64, sslot, sname)
+        if op == 65 {
+            mut r = dfvm_ins_slot_raw(64, slot, name)
             mut r = dfvm_ins_mem(1, 0)
         } else {
             mut r = dfvm_ins_mem(0, 0)
@@ -7666,10 +7648,8 @@ fn dfvm_global_decl(name: i64, value: i64) (r: i64)
 // an earlier function left at the same place).
 fn dfvm_var_add(name: i64, off: i64) (r: i64)
 {
-    let sn: i64 = 0
-    mut sn = name
-    mut r = var_add(sn, off)
-    mut r = var_type_add(sn, 0)
+    mut r = var_add(name, off)
+    mut r = var_type_add(name, 0)
     mut r = 0
 }
 
@@ -7760,12 +7740,10 @@ fn dfvm_fn_table() (r: i64)
 fn dfvm_name_type(name: i64) (r: i64)
 {
     let f: i64 = 0
-    let sn: i64 = 0
-    mut sn = name
-    if var_lookup(sn) >= 0 {
-        mut f = var_type_lookup(sn)
+    if var_lookup(name) >= 0 {
+        mut f = var_type_lookup(name)
     } else {
-        mut f = glob_type(sn)
+        mut f = glob_type(name)
     }
     mut r = f
 }
@@ -7778,15 +7756,13 @@ fn dfvm_name_type(name: i64) (r: i64)
 // bi_init.
 fn dfvm_type(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
     let k: i64 = 0
     let v: i64 = 0
     let f: i64 = 0
-    mut snd = nd
     mut f = 0
-    if snd > 0 {
-        mut k = ast_field(snd, g_ast_kind)
-        mut v = ast_field(snd, g_ast_val)
+    if nd > 0 {
+        mut k = ast_field(nd, g_ast_kind)
+        mut v = ast_field(nd, g_ast_val)
         if k == 26 {
             mut f = 3
         }
@@ -7795,11 +7771,11 @@ fn dfvm_type(nd: i64) (r: i64)
         }
         if k == 5 {
             if dfvm_float_op(v) > 0 {
-                mut f = dfvm_join(dfvm_type(ast_field(snd, g_ast_a)), dfvm_type(ast_field(snd, g_ast_b)))
+                mut f = dfvm_join(dfvm_type(ast_field(nd, g_ast_a)), dfvm_type(ast_field(nd, g_ast_b)))
             }
         }
         if k == 4 {
-            mut f = dfvm_ktype(v, ast_field(snd, g_ast_a))
+            mut f = dfvm_ktype(v, ast_field(nd, g_ast_a))
         }
         if f < 0 {
             mut f = 0
@@ -7807,7 +7783,7 @@ fn dfvm_type(nd: i64) (r: i64)
                 if __byte_load(v, 1) == 95 {
                     mut f = bi_type(v)
                     if my_str_eq(v, "__call_fn") == 1 {
-                        mut f = dfvm_value_fret(dfvm_arg_node(ast_field(snd, g_ast_a), 0))
+                        mut f = dfvm_value_fret(dfvm_arg_node(ast_field(nd, g_ast_a), 0))
                     }
                 }
             } else {
@@ -7821,16 +7797,16 @@ fn dfvm_type(nd: i64) (r: i64)
         }
         if k == 6 {
             if v == 45 {
-                mut f = dfvm_type(ast_field(snd, g_ast_a))
+                mut f = dfvm_type(ast_field(nd, g_ast_a))
             }
         }
         // a slice field of a struct local
         if k == 7 {
-            mut f = dfvm_field_slice_code(snd)
+            mut f = dfvm_field_slice_code(nd)
         }
         // s[i] of a slice: the type of its elements as a value
         if k == 8 {
-            mut f = dfvm_type(ast_field(snd, g_ast_a))
+            mut f = dfvm_type(ast_field(nd, g_ast_a))
             if code_is_slice(f) == 1 {
                 mut f = slice_elem_code(f)
             } else {
@@ -7841,7 +7817,7 @@ fn dfvm_type(nd: i64) (r: i64)
         // part s[a..b] that of s
         if k == 29 { mut f = v }
         if k == 30 { mut f = v }
-        if k == 31 { mut f = dfvm_type(ast_field(snd, g_ast_a)) }
+        if k == 31 { mut f = dfvm_type(ast_field(nd, g_ast_a)) }
     }
     mut r = f
 }
@@ -7874,12 +7850,10 @@ fn dfvm_is_float(nd: i64) (r: i64)
 // float result (for `__call_fn(f, ...)`).
 fn dfvm_value_fret(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
-    mut snd = nd
     mut r = 0
-    if snd > 0 {
-        if ast_field(snd, g_ast_kind) == 3 {
-            mut r = var_fret_lookup(ast_field(snd, g_ast_val))
+    if nd > 0 {
+        if ast_field(nd, g_ast_kind) == 3 {
+            mut r = var_fret_lookup(ast_field(nd, g_ast_val))
         }
     }
 }
@@ -7938,19 +7912,17 @@ fn dfvm_expr_to(nd: i64, want: i64) (r: i64)
 
 fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
 {
-    let snd: i64 = 0
     let sw: i64 = 0
     let t: i64 = 0
     let k: i64 = 0
     let done: i64 = 0
-    mut snd = nd
     mut sw = want
-    mut t = dfvm_type(snd)
-    mut k = ast_field(snd, g_ast_kind)
+    mut t = dfvm_type(nd)
+    mut k = ast_field(nd, g_ast_kind)
     mut done = 0
     // a vector (in a kernel fn): a number goes into every lane
     if code_is_vec(sw) == 1 {
-        mut r = dfvm_vtop(snd, sw)
+        mut r = dfvm_vtop(nd, sw)
         mut done = 1
         mut sw = 0 - 1
         mut t = 0
@@ -7959,9 +7931,9 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
     // that is written by dfvm_slice_push
     if code_is_slice(t) + code_is_slice(sw) > 0 {
         if code_is_slice(t) == 1 {
-            mut r = error_at(ast_line(snd), "a slice is two words; use s.ptr or s.len here", 0)
+            mut r = error_at(ast_line(nd), "a slice is two words; use s.ptr or s.len here", 0)
         } else {
-            mut r = error_at(ast_line(snd), "expected a slice of type", slice_code_name(sw))
+            mut r = error_at(ast_line(nd), "expected a slice of type", slice_code_name(sw))
         }
         mut r = dfvm_ins_i64(0)
         mut done = 1
@@ -7971,19 +7943,19 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
     if sw == 2 {
         if t == 3 {
             if k == 26 {
-                if ast_field(snd, g_ast_a) == 0 - 1 {
-                    mut r = error_at(ast_line(snd), "a float literal too large for an f32", 0)
+                if ast_field(nd, g_ast_a) == 0 - 1 {
+                    mut r = error_at(ast_line(nd), "a float literal too large for an f32", 0)
                 }
-                mut r = dfvm_ins_i64(ast_field(snd, g_ast_a))
+                mut r = dfvm_ins_i64(ast_field(nd, g_ast_a))
                 mut done = 1
             }
             if k == 5 {
-                mut done = dfvm_float_arith(ast_field(snd, g_ast_val), ast_field(snd, g_ast_a), ast_field(snd, g_ast_b), 2)
+                mut done = dfvm_float_arith(ast_field(nd, g_ast_val), ast_field(nd, g_ast_a), ast_field(nd, g_ast_b), 2)
             }
             if k == 6 {
                 // the negative of an f32: 0.0 - x
                 mut r = dfvm_ins_i64(0)
-                mut r = dfvm_expr_to(ast_field(snd, g_ast_a), 2)
+                mut r = dfvm_expr_to(ast_field(nd, g_ast_a), 2)
                 mut r = dfvm_ins_builtin(7, 2)
                 mut done = 1
             }
@@ -7993,7 +7965,7 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
         }
     }
     if done == 0 {
-        mut r = dfvm_expr(snd)
+        mut r = dfvm_expr(nd)
         // alone, a literal float is an f64
         if t == 3 { mut t = 1 }
     }
@@ -8052,38 +8024,32 @@ fn dfvm_float_binop(op: i64, a: i64, b: i64) (r: i64)
 // of literals and whole numbers is an f32 operation when want is 2.
 fn dfvm_float_arith(op: i64, a: i64, b: i64, want: i64) (r: i64)
 {
-    let sop: i64 = 0
-    let sa: i64 = 0
-    let sb: i64 = 0
     let done: i64 = 0
     let ot: i64 = 0
-    mut sop = op
-    mut sa = a
-    mut sb = b
     mut done = 0
-    if dfvm_float_op(sop) + dfvm_float_cmp(sop) + dfvm_float_eq(sop) > 0 {
-        mut ot = dfvm_join(dfvm_type(sa), dfvm_type(sb))
+    if dfvm_float_op(op) + dfvm_float_cmp(op) + dfvm_float_eq(op) > 0 {
+        mut ot = dfvm_join(dfvm_type(a), dfvm_type(b))
         if ot == 3 {
             mut ot = 1
             if want == 2 {
-                if dfvm_float_op(sop) > 0 { mut ot = 2 }
+                if dfvm_float_op(op) > 0 { mut ot = 2 }
             }
         }
         if ot > 0 {
-            mut r = dfvm_expr_to(sa, ot)
-            mut r = dfvm_expr_to(sb, ot)
-            if dfvm_float_eq(sop) > 0 {
-                mut r = dfvm_ins(dfvm_float_eq(sop))
+            mut r = dfvm_expr_to(a, ot)
+            mut r = dfvm_expr_to(b, ot)
+            if dfvm_float_eq(op) > 0 {
+                mut r = dfvm_ins(dfvm_float_eq(op))
             } else {
-            if dfvm_float_op(sop) > 0 {
-                mut r = dfvm_ins_builtin(dfvm_float_op(sop), 2)
+            if dfvm_float_op(op) > 0 {
+                mut r = dfvm_ins_builtin(dfvm_float_op(op), 2)
                 if ot == 2 {
                     mut r = dfvm_ins_builtin(141, 1)
                 }
             } else {
                 mut r = dfvm_ins_builtin(7, 2)
                 mut r = dfvm_ins_i64(0)
-                mut r = dfvm_ins(dfvm_float_cmp(sop))
+                mut r = dfvm_ins(dfvm_float_cmp(op))
             }
             }
             mut done = 1
@@ -8163,17 +8129,15 @@ fn dfvm_outer_var(name: i64) (r: i64)
 // that the let around the closure is declaring, or a struct variable.
 fn dfvm_outer_error(name: i64) (r: i64)
 {
-    let sn: i64 = 0
     let own: i64 = 0
-    mut sn = name
     mut own = 0
     if g_dfvm_outer_self != 0 {
-        if my_str_eq(g_dfvm_outer_self, sn) == 1 { mut own = 1 }
+        if my_str_eq(g_dfvm_outer_self, name) == 1 { mut own = 1 }
     }
     if own == 1 {
-        mut r = compile_error("a closure cannot use the variable it is stored in (the variable has no value yet when the closure is made)", sn)
+        mut r = compile_error("a closure cannot use the variable it is stored in (the variable has no value yet when the closure is made)", name)
     } else {
-        mut r = compile_error("a closure cannot use a struct variable of the function around it", sn)
+        mut r = compile_error("a closure cannot use a struct variable of the function around it", name)
     }
     mut r = 0
 }
@@ -8182,19 +8146,17 @@ fn dfvm_outer_error(name: i64) (r: i64)
 // slots are "NAME.8", "NAME.16", ...).
 fn dfvm_var_is_struct(name: i64) (r: i64)
 {
-    let sn: i64 = 0
     let len: i64 = 0
     let buf: i64 = 0
     let i: i64 = 0
-    mut sn = name
     mut len = 0
-    while __byte_load(sn, len) != 0 {
+    while __byte_load(name, len) != 0 {
         mut len = len + 1
     }
     mut buf = malloc(len + 8)
     mut i = 0
     while i < len {
-        __byte_store(buf, i, __byte_load(sn, i))
+        __byte_store(buf, i, __byte_load(name, i))
         mut i = i + 1
     }
     __byte_store(buf, len, 46)
@@ -8213,35 +8175,25 @@ fn dfvm_var_is_struct(name: i64) (r: i64)
 // never given back.
 fn dfvm_closure_record(cname: i64, body_off: i64, ncap: i64, cap_name: i64, cap_off: i64) (r: i64)
 {
-    let scname: i64 = 0
-    let sbody: i64 = 0
-    let sn: i64 = 0
-    let snames: i64 = 0
-    let soffs: i64 = 0
     let t: i64 = 0
     let size: i64 = 0
     let i: i64 = 0
-    mut scname = cname
-    mut sbody = body_off
-    mut sn = ncap
-    mut snames = cap_name
-    mut soffs = cap_off
-    mut size = 8 + sn * 8
+    mut size = 8 + ncap * 8
     mut t = dfvm_temp("__dfvm_cl")
     mut r = dfvm_ins_i64(size)
     mut r = dfvm_ins_builtin(97, 1)
     mut r = dfvm_ins_slot(65, t, "__dfvm_cl")
     // the code
     mut r = dfvm_ins_slot(64, t, "__dfvm_cl")
-    mut r = dfvm_ins_fn(scname, sbody)
+    mut r = dfvm_ins_fn(cname, body_off)
     mut r = dfvm_ins_mem(1, 0)
     // the copies
     mut i = 0
-    while i < sn {
+    while i < ncap {
         mut r = dfvm_ins_slot(64, t, "__dfvm_cl")
         mut r = dfvm_ins_i64(8 + i * 8)
         mut r = dfvm_ins(16)
-        mut r = dfvm_ins_slot(64, __mem_load(soffs + i * 8), __mem_load(snames + i * 8))
+        mut r = dfvm_ins_slot(64, __mem_load(cap_off + i * 8), __mem_load(cap_name + i * 8))
         mut r = dfvm_ins_mem(1, 0)
         mut i = i + 1
     }
@@ -8315,22 +8267,18 @@ fn assigns_name(nd: i64, name: i64) (r: i64)
 // result variable is what the closure returns.
 fn dfvm_closure_block(rets: i64, body: i64) (r: i64)
 {
-    let srets: i64 = 0
-    let sbody: i64 = 0
     let res_name: i64 = 0
     let res_off: i64 = 0
     let last_nd: i64 = 0
-    mut srets = rets
-    mut sbody = body
-    if srets > 0 {
-        if sbody > 0 {
-            mut res_name = extract_name(srets)
+    if rets > 0 {
+        if body > 0 {
+            mut res_name = extract_name(rets)
             if res_name > 0 {
                 mut res_off = var_lookup(res_name)
-                mut last_nd = find_last_stmt(sbody)
+                mut last_nd = find_last_stmt(body)
                 if res_off >= 0 {
                     if last_nd > 0 {
-                        if dfvm_value_stmt(__mem_load(g_ast_kind + last_nd * 8)) - assigns_name(sbody, res_name) == 1 {
+                        if dfvm_value_stmt(__mem_load(g_ast_kind + last_nd * 8)) - assigns_name(body, res_name) == 1 {
                             mut g_dfvm_last = last_nd
                             mut g_dfvm_last_off = res_off
                             mut g_dfvm_last_name = res_name
@@ -8340,12 +8288,12 @@ fn dfvm_closure_block(rets: i64, body: i64) (r: i64)
             }
         }
     }
-    if sbody > 0 {
-        mut r = dfvm_stmt(sbody)
+    if body > 0 {
+        mut r = dfvm_stmt(body)
     }
     mut g_dfvm_last = 0
     mut res_name = 0
-    if srets > 0 { mut res_name = extract_name(srets) }
+    if rets > 0 { mut res_name = extract_name(rets) }
     if code_is_slice(g_dfvm_ret_code) == 1 {
         // both words of a slice result (the closure ends with ret2)
         if res_name > 0 {
@@ -8356,7 +8304,7 @@ fn dfvm_closure_block(rets: i64, body: i64) (r: i64)
             mut r = dfvm_ins_i64(0)
         }
     } else {
-        mut r = dfvm_retval(srets)
+        mut r = dfvm_retval(rets)
     }
     mut r = 0
 }
@@ -8379,7 +8327,6 @@ fn dfvm_closure_block(rets: i64, body: i64) (r: i64)
 // the variable that the let around the closure is declaring.
 fn dfvm_closure(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
     let params: i64 = 0
     let body: i64 = 0
     let extra: i64 = 0
@@ -8404,10 +8351,9 @@ fn dfvm_closure(nd: i64) (r: i64)
     let ok: i64 = 0
     let off: i64 = 0
     let env_off: i64 = 0
-    mut snd = nd
-    mut params = ast_field(snd, g_ast_a)
-    mut body = ast_field(snd, g_ast_b)
-    mut extra = ast_field(snd, g_ast_c)
+    mut params = ast_field(nd, g_ast_a)
+    mut body = ast_field(nd, g_ast_b)
+    mut extra = ast_field(nd, g_ast_c)
     if extra > 0 {
         mut is_block = ast_field(extra, g_ast_val)
         mut rets = ast_field(extra, g_ast_a)
@@ -8715,22 +8661,20 @@ fn dfvm_expr_s(nd: i64) (r: i64)
     let v: i64 = 0
     let a: i64 = 0
     let b: i64 = 0
-    let snd: i64 = 0
-    mut snd = nd
-    mut k = ast_field(snd, g_ast_kind)
-    mut v = ast_field(snd, g_ast_val)
-    mut a = ast_field(snd, g_ast_a)
-    mut b = ast_field(snd, g_ast_b)
+    mut k = ast_field(nd, g_ast_kind)
+    mut v = ast_field(nd, g_ast_val)
+    mut a = ast_field(nd, g_ast_a)
+    mut b = ast_field(nd, g_ast_b)
     // a slice where one word is wanted (dfvm_slice_push writes the two
     // words where a slice is wanted)
     if dfvm_slice_kind(k) == 1 {
-        if code_is_slice(dfvm_type(snd)) == 1 {
-            mut r = error_at(ast_line(snd), "a slice is two words; use s.ptr or s.len here", 0)
+        if code_is_slice(dfvm_type(nd)) == 1 {
+            mut r = error_at(ast_line(nd), "a slice is two words; use s.ptr or s.len here", 0)
             mut k = 1
             mut v = 0
         } else {
             if k == 31 {
-                mut r = error_at(ast_line(snd), "expected a slice", 0)
+                mut r = error_at(ast_line(nd), "expected a slice", 0)
                 mut k = 1
                 mut v = 0
             }
@@ -8828,22 +8772,22 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                                     mut r = dfvm_ins_i64(v)
                                 } else {
                                     if k == 27 {
-                                        mut r = dfvm_closure(snd)
+                                        mut r = dfvm_closure(nd)
                                     } else {
                                         if k == 8 {
                                             if dfvm_slice_base(a) == 1 {
-                                                mut r = dfvm_slice_index(snd, 0, 0)
+                                                mut r = dfvm_slice_index(nd, 0, 0)
                                             } else {
                                                 // a[i]: the 8 bytes at a + i * 8
-                                                mut r = dfvm_index_addr(snd)
+                                                mut r = dfvm_index_addr(nd)
                                                 mut r = dfvm_ins_mem(0, 0)
                                             }
                                         } else {
                                             if k == 7 {
                                                 if dfvm_slice_base(a) == 1 {
-                                                    mut r = dfvm_slice_field(snd)
+                                                    mut r = dfvm_slice_field(nd)
                                                 } else {
-                                                    mut r = dfvm_field_load(snd)
+                                                    mut r = dfvm_field_load(nd)
                                                 }
                                             } else {
                                                 if k == 25 {
@@ -9282,8 +9226,6 @@ fn dfvm_cv_name(n: i64) (r: i64)
 //     otherwise: code = the value; the arguments; call_ptr
 fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
 {
-    let sname: i64 = 0
-    let sfa: i64 = 0
     let kind: i64 = 0
     let off: i64 = 0
     let goff: i64 = 0
@@ -9295,46 +9237,44 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
     let b1: i64 = 0
     let b2: i64 = 0
     let ret2: i64 = 0
-    mut sname = name
-    mut sfa = first_arg
     // a slice result: push_ret2 right after each call_ptr
     mut ret2 = g_dfvm_value_ret2
     mut g_dfvm_value_ret2 = 0
     mut kind = 0
-    mut args = sfa
-    if my_str_eq(sname, "__call_fn") == 1 {
-        if sfa > 0 { mut kind = 1 }
+    mut args = first_arg
+    if my_str_eq(name, "__call_fn") == 1 {
+        if first_arg > 0 { mut kind = 1 }
     } else {
-        if dfvm_fn_lookup(g_dfvm, sname) < 0 {
-            mut off = var_lookup(sname)
+        if dfvm_fn_lookup(g_dfvm, name) < 0 {
+            mut off = var_lookup(name)
             if off >= 0 {
                 mut kind = 2
                 if g_dfvm_let_new != 0 {
-                    if my_str_eq(g_dfvm_let_new, sname) == 1 { mut kind = 0 }
+                    if my_str_eq(g_dfvm_let_new, name) == 1 { mut kind = 0 }
                 }
             } else {
-                mut goff = glob_lookup(sname)
+                mut goff = glob_lookup(name)
                 if goff >= 0 { mut kind = 3 }
             }
             if kind == 0 {
-                if dfvm_outer_var(sname) == 1 {
-                    mut r = dfvm_outer_error(sname)
+                if dfvm_outer_var(name) == 1 {
+                    mut r = dfvm_outer_error(name)
                 }
             }
         }
     }
     if kind > 0 {
         if kind == 1 {
-            if __mem_load(g_ast_kind + sfa * 8) == 20 {
-                mut r = dfvm_expr(__mem_load(g_ast_a + sfa * 8))
-                mut args = __mem_load(g_ast_b + sfa * 8)
+            if __mem_load(g_ast_kind + first_arg * 8) == 20 {
+                mut r = dfvm_expr(__mem_load(g_ast_a + first_arg * 8))
+                mut args = __mem_load(g_ast_b + first_arg * 8)
             } else {
-                mut r = dfvm_expr(sfa)
+                mut r = dfvm_expr(first_arg)
                 mut args = 0
             }
         }
-        if kind == 2 { mut r = dfvm_ins_slot(64, off, sname) }
-        if kind == 3 { mut r = dfvm_ins_slot(66, goff, sname) }
+        if kind == 2 { mut r = dfvm_ins_slot(64, off, name) }
+        if kind == 3 { mut r = dfvm_ins_slot(66, goff, name) }
         mut depth = g_dfvm_cv_depth
         mut tname = dfvm_cv_name(depth)
         mut t = dfvm_temp(tname)
@@ -9383,9 +9323,7 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
 {
     let want: i64 = 0
     let sname: i64 = 0
-    let sfa: i64 = 0
     mut sname = name
-    mut sfa = first_arg
     let multi: i64 = 0
     mut want = 1
     if g_dfvm_discard == 1 {
@@ -9397,7 +9335,7 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
     mut multi = g_dfvm_multi_call
     mut g_dfvm_multi_call = 0
     if g_dfvm_kern == 1 {
-        if dfvm_kcall(sname, sfa, want) == 1 {
+        if dfvm_kcall(sname, first_arg, want) == 1 {
             mut sname = 0
         }
     }
@@ -9405,17 +9343,17 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
         mut r = 0
     } else {
     if enum_lookup(sname) >= 0 {
-        mut r = dfvm_enum_new(sname, dfvm_eval_args(sfa))
+        mut r = dfvm_enum_new(sname, dfvm_eval_args(first_arg))
         mut g_dfvm_left = 1
     } else {
-        if dfvm_value_call(sname, sfa) == 1 {
+        if dfvm_value_call(sname, first_arg) == 1 {
             mut g_dfvm_left = 1
         } else {
-        if dfvm_mem_call(sname, sfa, want) == 0 {
+        if dfvm_mem_call(sname, first_arg, want) == 0 {
             if want == 1 && multi == 0 {
                 mut r = dfvm_multi_value_check(sname)
             }
-            mut r = dfvm_call_other(sname, sfa)
+            mut r = dfvm_call_other(sname, first_arg)
             mut g_dfvm_left = 1
         }
         }
@@ -9516,61 +9454,57 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
 {
     let nargs: i64 = 0
     let fnidx: i64 = 0
-    let sname: i64 = 0
-    let sfa: i64 = 0
-    mut sname = name
-    mut sfa = first_arg
     // A vector kernel that takes one float among its arguments: a whole
     // number given there becomes a float (see dfvm_eval_args).  A
     // function of the program with the name of a builtin comes first, as
     // below.
-    if __byte_load(sname, 0) == 95 {
-        if dfvm_fn_lookup(g_dfvm, sname) < 0 {
-            mut g_dfvm_float_place = bi_float_place(sname)
+    if __byte_load(name, 0) == 95 {
+        if dfvm_fn_lookup(g_dfvm, name) < 0 {
+            mut g_dfvm_float_place = bi_float_place(name)
         }
     }
-    mut g_dfvm_arg_fn = dfvm_fn_node(sname)
-    mut nargs = dfvm_eval_args(sfa)
+    mut g_dfvm_arg_fn = dfvm_fn_node(name)
+    mut nargs = dfvm_eval_args(first_arg)
     // __mem_store_f32(p, v) stores a float: a whole number as v becomes
     // one first, as in the bootstrap compiler.  v is the last argument,
     // so it lies on top of the stack here.
     if nargs == 2 {
-        if my_str_eq(sname, "__mem_store_f32") == 1 {
-            mut r = dfvm_conv(1, dfvm_arg_node(sfa, 1))
+        if my_str_eq(name, "__mem_store_f32") == 1 {
+            mut r = dfvm_conv(1, dfvm_arg_node(first_arg, 1))
         }
     }
     // __call_fn(f, ...) calls the function value f; it comes before the
     // functions of the program
-    if my_str_eq(sname, "__call_fn") == 1 {
+    if my_str_eq(name, "__call_fn") == 1 {
         mut r = dfvm_ins_callptr(nargs)
     } else {
-    mut fnidx = dfvm_fn_lookup(g_dfvm, sname)
+    mut fnidx = dfvm_fn_lookup(g_dfvm, name)
     if fnidx >= 0 {
         let np: i64 = 0
-        mut np = dfvm_fn_param_count(sname)
+        mut np = dfvm_fn_param_count(name)
         if np >= 0 {
             if np != nargs {
-                mut r = compile_error("wrong number of arguments", sname)
+                mut r = compile_error("wrong number of arguments", name)
             }
         }
         mut r = dfvm_ins_call(fnidx, nargs)
     } else {
-        if __byte_load(sname, 0) == 95 {
-            if dfvm_builtin_bid(sname) == 3 {
-                mut r = compile_error("unknown builtin function", sname)
+        if __byte_load(name, 0) == 95 {
+            if dfvm_builtin_bid(name) == 3 {
+                mut r = compile_error("unknown builtin function", name)
             }
-            mut r = dfvm_emit_builtin(sname, nargs)
+            mut r = dfvm_emit_builtin(name, nargs)
         } else {
         let pbid: i64 = 0
         let pkind: i64 = 0
         mut pbid = 3
-        mut pkind = dfvm_is_print_name(sname)
+        mut pkind = dfvm_is_print_name(name)
         if pkind == 0 {
-            mut r = dfvm_ins_call_other_file(sname, nargs)
+            mut r = dfvm_ins_call_other_file(name, nargs)
         } else {
             let arg_kind: i64 = 0
             let arg_nd: i64 = 0
-            mut arg_nd = sfa
+            mut arg_nd = first_arg
             mut arg_kind = 0
             if arg_nd > 0 {
                 mut arg_kind = __mem_load(g_ast_kind + arg_nd * 8)
@@ -9605,14 +9539,12 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
 fn dfvm_land(stack: i64, n: i64, base: i64) (r: i64)
 {
     let i: i64 = 0
-    let sb: i64 = 0
-    mut sb = base
     mut i = n
-    while i > sb {
+    while i > base {
         mut i = i - 1
         mut r = dfvm_br_here(__mem_load(stack + i * 8))
     }
-    mut r = sb
+    mut r = base
 }
 
 // break: a branch to the end of the innermost loop.
@@ -9658,13 +9590,11 @@ fn dfvm_continue() (r: i64)
 
 fn dfvm_while(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
     let ls: i64 = 0
     let brp: i64 = 0
     let saved_loop: i64 = 0
     let saved_head: i64 = 0
     let brk_base: i64 = 0
-    mut snd = nd
     mut saved_loop = g_dfvm_loop
     mut saved_head = g_dfvm_loop_head
     mut brk_base = g_dfvm_brk_n
@@ -9672,11 +9602,11 @@ fn dfvm_while(nd: i64) (r: i64)
     mut g_dfvm_loop = 1
     mut g_dfvm_loop_head = ls
     if g_dfvm_kern == 1 {
-        mut r = dfvm_kbce(__mem_load(g_ast_a + snd * 8), __mem_load(g_ast_b + snd * 8))
+        mut r = dfvm_kbce(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
     }
-    mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
+    mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
     mut brp = dfvm_br_fwd(82)
-    mut r = dfvm_stmt(__mem_load(g_ast_b + snd * 8))
+    mut r = dfvm_stmt(__mem_load(g_ast_b + nd * 8))
     mut r = dfvm_br_back(80, ls)
     mut r = dfvm_br_here(brp)
     mut g_dfvm_brk_n = dfvm_land(g_dfvm_brk, g_dfvm_brk_n, brk_base)
@@ -9697,7 +9627,6 @@ fn dfvm_while(nd: i64) (r: i64)
 // continue work as in a for over a range.
 fn dfvm_for_slice(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
     let name: i64 = 0
     let src: i64 = 0
     let c: i64 = 0
@@ -9712,9 +9641,8 @@ fn dfvm_for_slice(nd: i64) (r: i64)
     let saved_loop: i64 = 0
     let brk_base: i64 = 0
     let cont_base: i64 = 0
-    mut snd = nd
-    mut name = ast_field(snd, g_ast_val)
-    mut src = ast_field(snd, g_ast_a)
+    mut name = ast_field(nd, g_ast_val)
+    mut src = ast_field(nd, g_ast_a)
     mut c = dfvm_type(src)
     mut d = g_dfvm_for_depth
     mut g_dfvm_for_depth = d + 1
@@ -9756,7 +9684,7 @@ fn dfvm_for_slice(nd: i64) (r: i64)
     mut r = dfvm_ins(16)
     mut r = dfvm_ins_mem(0, slice_elem_mem(c, 0))
     mut r = dfvm_ins_slot(65, off, name)
-    mut r = dfvm_stmt(ast_field(snd, g_ast_c))
+    mut r = dfvm_stmt(ast_field(nd, g_ast_c))
     mut g_dfvm_cont_n = dfvm_land(g_dfvm_cont, g_dfvm_cont_n, cont_base)
     mut r = dfvm_push_name(iname)
     mut r = dfvm_ins_i64(1)
@@ -9791,7 +9719,6 @@ fn dfvm_for(nd: i64) (r: i64)
 // for i in a..b
 fn dfvm_for_range(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
     let name: i64 = 0
     let endv: i64 = 0
     let off: i64 = 0
@@ -9800,16 +9727,15 @@ fn dfvm_for_range(nd: i64) (r: i64)
     let saved_loop: i64 = 0
     let brk_base: i64 = 0
     let cont_base: i64 = 0
-    mut snd = nd
-    mut name = __mem_load(g_ast_val + snd * 8)
-    mut endv = __mem_load(g_ast_b + snd * 8)
+    mut name = __mem_load(g_ast_val + nd * 8)
+    mut endv = __mem_load(g_ast_b + nd * 8)
     mut off = var_lookup(name)
     if off < 0 {
         mut off = g_var_count
         mut r = dfvm_var_add(name, off)
         mut r = dfvm_slot_decl("local", name)
     }
-    mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
+    mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
     mut r = dfvm_ins_slot(65, off, name)
     mut saved_loop = g_dfvm_loop
     mut brk_base = g_dfvm_brk_n
@@ -9824,7 +9750,7 @@ fn dfvm_for_range(nd: i64) (r: i64)
     }
     mut r = dfvm_ins(34)
     mut brp = dfvm_br_fwd(82)
-    mut r = dfvm_stmt(__mem_load(g_ast_c + snd * 8))
+    mut r = dfvm_stmt(__mem_load(g_ast_c + nd * 8))
     mut g_dfvm_cont_n = dfvm_land(g_dfvm_cont, g_dfvm_cont_n, cont_base)
     mut r = dfvm_ins_slot(64, off, name)
     mut r = dfvm_ins_i64(1)
@@ -10145,28 +10071,26 @@ fn dfvm_sl_base(base: i64, d: i64) (r: i64)
 // type, or a value that is no slice, is an error.
 fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
 {
-    let snd: i64 = 0
     let t: i64 = 0
     let k: i64 = 0
     let v: i64 = 0
     let d: i64 = 0
     let tn: i64 = 0
     let sz: i64 = 0
-    mut snd = nd
-    mut t = dfvm_type(snd)
-    mut k = ast_field(snd, g_ast_kind)
-    mut v = ast_field(snd, g_ast_val)
+    mut t = dfvm_type(nd)
+    mut k = ast_field(nd, g_ast_kind)
+    mut v = ast_field(nd, g_ast_val)
     if code_is_slice(t) == 0 {
         if want > 0 {
-            mut r = error_at(ast_line(snd), "expected a slice of type", slice_code_name(want))
+            mut r = error_at(ast_line(nd), "expected a slice of type", slice_code_name(want))
         } else {
-            mut r = error_at(ast_line(snd), "expected a slice", 0)
+            mut r = error_at(ast_line(nd), "expected a slice", 0)
         }
         mut k = 0
     } else {
         if want > 0 {
             if t != want {
-                mut r = error_at(ast_line(snd), "the slice types differ; expected", slice_code_name(want))
+                mut r = error_at(ast_line(nd), "the slice types differ; expected", slice_code_name(want))
             }
         }
     }
@@ -10176,7 +10100,7 @@ fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
     } else {
     if k == 7 {
         // a slice field of a struct local: its two slots
-        if dfvm_field_slice_slots(snd) == 1 {
+        if dfvm_field_slice_slots(nd) == 1 {
             mut r = dfvm_push_name(g_sl_p)
             mut r = dfvm_push_name(g_sl_n)
         } else {
@@ -10188,20 +10112,20 @@ fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
         // a call of a function of the program that returns a slice
         if dfvm_fn_lookup(g_dfvm, v) >= 0 {
             mut g_dfvm_discard = 0
-            mut r = dfvm_call(v, ast_field(snd, g_ast_a))
+            mut r = dfvm_call(v, ast_field(nd, g_ast_a))
             mut r = dfvm_ins(86)
         } else {
             // a call of a closure that gives a slice (its type says so)
             mut g_dfvm_discard = 0
             mut g_dfvm_value_ret2 = 1
-            if dfvm_value_call(v, ast_field(snd, g_ast_a)) == 0 {
+            if dfvm_value_call(v, ast_field(nd, g_ast_a)) == 0 {
                 mut g_dfvm_value_ret2 = 0
                 if dfvm_ext_node(v) > 0 {
                     // an extern fn that gives a slice
-                    mut r = dfvm_call(v, ast_field(snd, g_ast_a))
+                    mut r = dfvm_call(v, ast_field(nd, g_ast_a))
                     mut r = dfvm_ins(86)
                 } else {
-                    mut r = error_at(ast_line(snd), "a slice can come from a call of a function of this program or of a closure only", v)
+                    mut r = error_at(ast_line(nd), "a slice can come from a call of a function of this program or of a closure only", v)
                     mut r = dfvm_ins_i64(0)
                     mut r = dfvm_ins_i64(0)
                 }
@@ -10214,7 +10138,7 @@ fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
         mut d = g_dfvm_sl_depth
         mut g_dfvm_sl_depth = d + 1
         mut tn = dfvm_sl_temp("__sl_m", d)
-        mut r = dfvm_expr_to(ast_field(snd, g_ast_a), 0)
+        mut r = dfvm_expr_to(ast_field(nd, g_ast_a), 0)
         mut r = dfvm_assign(tn)
         mut g_dfvm_sl_depth = d
         mut sz = slice_elem_size(t)
@@ -10232,15 +10156,15 @@ fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
         // view([T], address, n)
         mut d = g_dfvm_sl_depth
         mut g_dfvm_sl_depth = d + 1
-        mut r = dfvm_expr_to(ast_field(snd, g_ast_a), 0)
-        mut r = dfvm_expr_to(ast_field(snd, g_ast_b), 0)
+        mut r = dfvm_expr_to(ast_field(nd, g_ast_a), 0)
+        mut r = dfvm_expr_to(ast_field(nd, g_ast_b), 0)
         mut g_dfvm_sl_depth = d
     } else {
     if k == 31 {
-        mut r = dfvm_slice_range(snd)
+        mut r = dfvm_slice_range(nd)
     } else {
         if code_is_slice(t) == 1 {
-            mut r = error_at(ast_line(snd), "this slice cannot be used here yet; give it a name first", 0)
+            mut r = error_at(ast_line(nd), "this slice cannot be used here yet; give it a name first", 0)
         }
         mut r = dfvm_ins_i64(0)
         mut r = dfvm_ins_i64(0)
@@ -10257,7 +10181,6 @@ fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
 // elements a to b - 1, without a copy.  Checks b <= s.len and a <= b.
 fn dfvm_slice_range(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
     let c: i64 = 0
     let d: i64 = 0
     let lo: i64 = 0
@@ -10268,14 +10191,13 @@ fn dfvm_slice_range(nd: i64) (r: i64)
     let th: i64 = 0
     let sz: i64 = 0
     let line: i64 = 0
-    mut snd = nd
-    mut line = ast_line(snd)
-    mut c = dfvm_type(ast_field(snd, g_ast_a))
-    mut lo = ast_field(snd, g_ast_b)
-    mut hi = ast_field(snd, g_ast_c)
+    mut line = ast_line(nd)
+    mut c = dfvm_type(ast_field(nd, g_ast_a))
+    mut lo = ast_field(nd, g_ast_b)
+    mut hi = ast_field(nd, g_ast_c)
     mut d = g_dfvm_sl_depth
     mut g_dfvm_sl_depth = d + 1
-    mut r = dfvm_sl_base(ast_field(snd, g_ast_a), d)
+    mut r = dfvm_sl_base(ast_field(nd, g_ast_a), d)
     mut pn = g_sl_p
     mut nn = g_sl_n
     if lo > 0 {
@@ -10320,7 +10242,6 @@ fn dfvm_slice_range(nd: i64) (r: i64)
 // bf16, a whole number keeps its low bytes).
 fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
 {
-    let snd: i64 = 0
     let c: i64 = 0
     let d: i64 = 0
     let idx: i64 = 0
@@ -10331,10 +10252,9 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
     let line: i64 = 0
     let st: i64 = 0
     let e: i64 = 0
-    mut snd = nd
-    mut line = ast_line(snd)
-    mut c = dfvm_type(ast_field(snd, g_ast_a))
-    mut idx = ast_field(snd, g_ast_b)
+    mut line = ast_line(nd)
+    mut c = dfvm_type(ast_field(nd, g_ast_a))
+    mut idx = ast_field(nd, g_ast_b)
     mut d = g_dfvm_sl_depth
     mut g_dfvm_sl_depth = d + 1
     // in a kernel: the checks of the value stored before anything else,
@@ -10345,14 +10265,14 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
         if store == 1 {
             mut st = dfvm_vpre_begin(value)
         } else {
-            if g_kv_pre == 1 { mut e = dfvm_kvl_find(snd) }
+            if g_kv_pre == 1 { mut e = dfvm_kvl_find(nd) }
         }
     }
     if e >= 0 {
         mut pn = __mem_load(g_kvl + e * 24 + 8)
         mut iname = __mem_load(g_kvl + e * 24 + 16)
     } else {
-    mut r = dfvm_sl_base(ast_field(snd, g_ast_a), d)
+    mut r = dfvm_sl_base(ast_field(nd, g_ast_a), d)
     mut pn = g_sl_p
     mut nn = g_sl_n
     // the index: a variable of a whole number as it is, else in a hidden
@@ -10371,7 +10291,7 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
         mut r = dfvm_expr_to(idx, 0)
         mut r = dfvm_assign(iname)
     }
-    if g_dfvm_kern + __byte_load(g_kv_safe, snd) < 2 {
+    if g_dfvm_kern + __byte_load(g_kv_safe, nd) < 2 {
         mut r = dfvm_bounds_check(38, line, iname, nn)
     }
     }
@@ -10397,19 +10317,17 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
 // s.len or s.ptr (node kind 7 on a slice).
 fn dfvm_slice_field(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
     let base: i64 = 0
     let f: i64 = 0
     let tn: i64 = 0
     let d: i64 = 0
-    mut snd = nd
-    mut base = ast_field(snd, g_ast_a)
-    mut f = ast_field(snd, g_ast_val)
+    mut base = ast_field(nd, g_ast_a)
+    mut f = ast_field(nd, g_ast_val)
     mut d = 0
     if my_str_eq(f, "len") == 1 { mut d = 1 }
     if my_str_eq(f, "ptr") == 1 { mut d = 2 }
     if d == 0 {
-        mut r = error_at(ast_line(snd), "a slice has the fields len and ptr only", f)
+        mut r = error_at(ast_line(nd), "a slice has the fields len and ptr only", f)
         mut r = dfvm_ins_i64(0)
     } else {
         if ast_field(base, g_ast_kind) == 3 {
@@ -10444,10 +10362,8 @@ fn dfvm_slice_assign(name: i64, value: i64) (r: i64)
 // The address of the array element nd (kind 8), a[i]: a + i * 8.
 fn dfvm_index_addr(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
-    mut snd = nd
-    mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
-    mut r = dfvm_expr(__mem_load(g_ast_b + snd * 8))
+    mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
+    mut r = dfvm_expr(__mem_load(g_ast_b + nd * 8))
     mut r = dfvm_ins_i64(8)
     mut r = dfvm_ins(18)
     mut r = dfvm_ins(16)
@@ -10459,31 +10375,27 @@ fn dfvm_index_addr(nd: i64) (r: i64)
 fn dfvm_assign_place(target: i64, value: i64) (r: i64)
 {
     let tk: i64 = 0
-    let st: i64 = 0
-    let sv: i64 = 0
     let done: i64 = 0
-    mut st = target
-    mut sv = value
     mut done = 0
-    mut tk = __mem_load(g_ast_kind + st * 8)
+    mut tk = __mem_load(g_ast_kind + target * 8)
     if tk == 8 {
-        if dfvm_slice_base(ast_field(st, g_ast_a)) == 1 {
-            mut r = dfvm_slice_index(st, 1, sv)
+        if dfvm_slice_base(ast_field(target, g_ast_a)) == 1 {
+            mut r = dfvm_slice_index(target, 1, value)
         } else {
-            mut r = dfvm_index_addr(st)
-            mut r = dfvm_expr(sv)
+            mut r = dfvm_index_addr(target)
+            mut r = dfvm_expr(value)
             mut r = dfvm_ins_mem(1, 0)
         }
         mut done = 1
     }
     if tk == 7 {
-        if dfvm_slice_base(ast_field(st, g_ast_a)) == 1 {
-            mut r = error_at(ast_line(st), "the address and the length of a slice cannot be set; make a new slice with view", 0)
+        if dfvm_slice_base(ast_field(target, g_ast_a)) == 1 {
+            mut r = error_at(ast_line(target), "the address and the length of a slice cannot be set; make a new slice with view", 0)
         } else {
-        if code_is_slice(dfvm_type(st)) == 1 {
+        if code_is_slice(dfvm_type(target)) == 1 {
             // a slice field of a struct local: both of its slots
-            mut r = dfvm_slice_push(sv, dfvm_type(st))
-            if dfvm_field_slice_slots(st) == 1 {
+            mut r = dfvm_slice_push(value, dfvm_type(target))
+            if dfvm_field_slice_slots(target) == 1 {
                 mut r = dfvm_assign(g_sl_n)
                 mut r = dfvm_assign(g_sl_p)
             } else {
@@ -10491,8 +10403,8 @@ fn dfvm_assign_place(target: i64, value: i64) (r: i64)
                 mut r = dfvm_ins(68)
             }
         } else {
-            mut r = dfvm_expr(sv)
-            if dfvm_field_slot(65, st) == 0 {
+            mut r = dfvm_expr(value)
+            if dfvm_field_slot(65, target) == 0 {
                 // not the field of a local: nothing is stored
                 mut r = dfvm_ins(68)
             }
@@ -10514,10 +10426,6 @@ fn dfvm_struct_lit(list: i64, name: i64, off: i64) (r: i64)
     let foff: i64 = 0
     let soff: i64 = 0
     let sname: i64 = 0
-    let lname: i64 = 0
-    let loff: i64 = 0
-    mut lname = name
-    mut loff = off
     mut s = list
     while s > 0 {
         mut sk = __mem_load(g_ast_kind + s * 8)
@@ -10542,12 +10450,12 @@ fn dfvm_struct_lit(list: i64, name: i64, off: i64) (r: i64)
                         mut r = dfvm_ins_i64(0)
                         mut r = dfvm_ins_i64(0)
                     }
-                    mut sname = dfvm_field_slot_name(lname, foff + 8)
+                    mut sname = dfvm_field_slot_name(name, foff + 8)
                     mut soff = var_lookup(sname)
-                    if soff != loff + foff / 8 + 1 {
+                    if soff != off + foff / 8 + 1 {
                         mut r = compile_error("field outside its variable (declare the variable with its struct type)", __mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
-                        mut soff = loff
-                        mut sname = lname
+                        mut soff = off
+                        mut sname = name
                     }
                     mut r = dfvm_ins_slot(65, soff, sname)
                 } else {
@@ -10557,12 +10465,12 @@ fn dfvm_struct_lit(list: i64, name: i64, off: i64) (r: i64)
                         mut r = dfvm_ins_i64(0)
                     }
                 }
-                mut sname = dfvm_field_slot_name(lname, foff)
+                mut sname = dfvm_field_slot_name(name, foff)
                 mut soff = var_lookup(sname)
-                if soff != loff + foff / 8 {
+                if soff != off + foff / 8 {
                     mut r = compile_error("field outside its variable (declare the variable with its struct type)", __mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
-                    mut soff = loff
-                    mut sname = lname
+                    mut soff = off
+                    mut sname = name
                 }
                 mut r = dfvm_ins_slot(65, soff, sname)
             }
@@ -10635,7 +10543,6 @@ fn dfvm_enum_new(name: i64, nargs: i64) (r: i64)
 // that name.  A case whose pattern is no variant is left out.
 fn dfvm_match(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
     let cases: i64 = 0
     let c: i64 = 0
     let n: i64 = 0
@@ -10650,9 +10557,8 @@ fn dfvm_match(nd: i64) (r: i64)
     let mname: i64 = 0
     let moff: i64 = 0
     let boff: i64 = 0
-    mut snd = nd
     mut n = 0
-    mut cases = __mem_load(g_ast_b + snd * 8)
+    mut cases = __mem_load(g_ast_b + nd * 8)
     while cases > 0 {
         mut n = n + 1
         if __mem_load(g_ast_kind + cases * 8) == 20 {
@@ -10663,12 +10569,12 @@ fn dfvm_match(nd: i64) (r: i64)
     }
     mut ends = malloc(n * 8 + 8)
     mut ends_n = 0
-    mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
+    mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
     mut mname = dfvm_field_slot_name("__dfvm_m", g_dfvm_match_depth)
     mut moff = dfvm_temp(mname)
     mut r = dfvm_ins_slot(65, moff, mname)
     mut g_dfvm_match_depth = g_dfvm_match_depth + 1
-    mut cases = __mem_load(g_ast_b + snd * 8)
+    mut cases = __mem_load(g_ast_b + nd * 8)
     while cases > 0 {
         if __mem_load(g_ast_kind + cases * 8) == 20 {
             mut c = __mem_load(g_ast_a + cases * 8)
@@ -10717,19 +10623,17 @@ fn dfvm_assign(name: i64) (r: i64)
 {
     let off: i64 = 0
     let goff: i64 = 0
-    let sname: i64 = 0
-    mut sname = name
-    mut off = var_lookup(sname)
+    mut off = var_lookup(name)
     if off >= 0 {
-        mut r = dfvm_ins_slot(65, off, sname)
+        mut r = dfvm_ins_slot(65, off, name)
     } else {
-        mut goff = glob_lookup(sname)
+        mut goff = glob_lookup(name)
         if goff >= 0 {
-            mut r = dfvm_ins_slot(67, goff, sname)
+            mut r = dfvm_ins_slot(67, goff, name)
         } else {
             // nothing takes the value: drop it, or the stack would grow
             mut r = dfvm_ins(68)
-            mut r = compile_error("assignment to a variable that DFVM output does not know", sname)
+            mut r = compile_error("assignment to a variable that DFVM output does not know", name)
         }
     }
     mut r = 0
@@ -10787,36 +10691,32 @@ fn dfvm_last_stmt(nd: i64, k: i64) (r: i64)
 fn dfvm_stmt(nd: i64) (r: i64)
 {
     let k: i64 = 0
-    let snd: i64 = 0
     let is_last: i64 = 0
-    mut snd = nd
-    mut k = __mem_load(g_ast_kind + snd * 8)
+    mut k = __mem_load(g_ast_kind + nd * 8)
     // the line of the statement, for the messages about it
-    if k != 20 { mut g_dfvm_stmt_line = ast_line(snd) }
+    if k != 20 { mut g_dfvm_stmt_line = ast_line(nd) }
     mut is_last = 0
     if g_dfvm_last > 0 {
-        if snd == g_dfvm_last {
+        if nd == g_dfvm_last {
             mut is_last = 1
         }
     }
     if is_last == 1 {
-        mut r = dfvm_last_stmt(snd, k)
+        mut r = dfvm_last_stmt(nd, k)
     } else {
-        mut r = dfvm_stmt_plain(snd, k)
+        mut r = dfvm_stmt_plain(nd, k)
     }
     mut r = 0
 }
 
 fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
 {
-    let snd: i64 = 0
     let cur: i64 = 0
     let one: i64 = 0
-    mut snd = nd
     if k == 20 {
         // The statements of a block, one after the other.  (Going down the
         // list by recursion overflowed the stack at about 1,900 statements.)
-        mut cur = snd
+        mut cur = nd
         while cur > 0 {
             if __mem_load(g_ast_kind + cur * 8) == 20 {
                 mut one = __mem_load(g_ast_a + cur * 8)
@@ -10831,17 +10731,17 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
         }
     } else {
         if k == 10 {
-            mut g_dfvm_stmt_line = ast_line(snd)
-            mut r = dfvm_let_stmt(__mem_load(g_ast_val + snd * 8), __mem_load(g_ast_a + snd * 8), __mem_load(g_ast_b + snd * 8))
+            mut g_dfvm_stmt_line = ast_line(nd)
+            mut r = dfvm_let_stmt(__mem_load(g_ast_val + nd * 8), __mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
         } else {
             if k == 9 {
                 let a: i64 = 0
-                mut a = __mem_load(g_ast_a + snd * 8)
-                if dfvm_assign_place(a, __mem_load(g_ast_b + snd * 8)) == 0 {
+                mut a = __mem_load(g_ast_a + nd * 8)
+                if dfvm_assign_place(a, __mem_load(g_ast_b + nd * 8)) == 0 {
                     if code_is_slice(dfvm_name_type(__mem_load(g_ast_val + a * 8))) == 1 {
-                        mut r = dfvm_slice_assign(__mem_load(g_ast_val + a * 8), __mem_load(g_ast_b + snd * 8))
+                        mut r = dfvm_slice_assign(__mem_load(g_ast_val + a * 8), __mem_load(g_ast_b + nd * 8))
                     } else {
-                        mut r = dfvm_expr_to(__mem_load(g_ast_b + snd * 8), dfvm_name_type(__mem_load(g_ast_val + a * 8)))
+                        mut r = dfvm_expr_to(__mem_load(g_ast_b + nd * 8), dfvm_name_type(__mem_load(g_ast_val + a * 8)))
                         mut r = dfvm_assign(__mem_load(g_ast_val + a * 8))
                     }
                 }
@@ -10850,7 +10750,7 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
                     // a call statement: the value of the call is dropped (a
                     // store whose value nobody uses leaves none)
                     mut g_dfvm_discard = 1
-                    mut r = dfvm_call(__mem_load(g_ast_val + snd * 8), __mem_load(g_ast_a + snd * 8))
+                    mut r = dfvm_call(__mem_load(g_ast_val + nd * 8), __mem_load(g_ast_a + nd * 8))
                     if g_dfvm_left == 1 {
                         mut r = dfvm_ins(68)
                     }
@@ -10860,11 +10760,11 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
                         let eb: i64 = 0
                         let elb: i64 = 0
                         let bendp: i64 = 0
-                        mut r = dfvm_expr(__mem_load(g_ast_a + snd * 8))
+                        mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
                         mut brp = dfvm_br_fwd(82)
-                        mut eb = __mem_load(g_ast_b + snd * 8)
+                        mut eb = __mem_load(g_ast_b + nd * 8)
                         if eb > 0 { mut r = dfvm_stmt(eb) }
-                        mut elb = __mem_load(g_ast_c + snd * 8)
+                        mut elb = __mem_load(g_ast_c + nd * 8)
                         if elb > 0 {
                             mut bendp = dfvm_br_fwd(80)
                             mut r = dfvm_br_here(brp)
@@ -10874,7 +10774,7 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
                             mut r = dfvm_br_here(brp)
                         }
                     } else {
-                        mut r = dfvm_stmt_more(snd, k)
+                        mut r = dfvm_stmt_more(nd, k)
                     }
                 }
             }
@@ -10886,18 +10786,16 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
 // The second half of dfvm_stmt_plain: loops, return, yield, nested functions.
 fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
 {
-    let snd: i64 = 0
     let va: i64 = 0
-    mut snd = nd
     if k == 32 {
-        mut g_dfvm_stmt_line = ast_line(snd)
-        mut r = dfvm_multi_let(snd)
+        mut g_dfvm_stmt_line = ast_line(nd)
+        mut r = dfvm_multi_let(nd)
     } else {
     if k == 12 {
-        mut r = dfvm_while(snd)
+        mut r = dfvm_while(nd)
     } else {
         if k == 13 {
-            mut r = dfvm_for(snd)
+            mut r = dfvm_for(nd)
         } else {
             if k == 15 {
                 mut r = dfvm_break()
@@ -10906,10 +10804,10 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                     mut r = dfvm_continue()
                 } else {
                     if k == 14 {
-                        mut va = __mem_load(g_ast_a + snd * 8)
+                        mut va = __mem_load(g_ast_a + nd * 8)
                         if g_dfvm_multi > 0 {
                             if va > 0 {
-                                mut r = error_at(ast_line(snd), "a function with several results returns them with return alone, after it has set them", 0)
+                                mut r = error_at(ast_line(nd), "a function with several results returns them with return alone, after it has set them", 0)
                             }
                             mut r = dfvm_multi_ret()
                         } else {
@@ -10935,15 +10833,15 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                         }
                     } else {
                         if k == 23 {
-                            mut va = __mem_load(g_ast_a + snd * 8)
+                            mut va = __mem_load(g_ast_a + nd * 8)
                             if va > 0 { mut r = dfvm_expr(va) } else { mut r = dfvm_ins(4) }
                             mut r = dfvm_ins(144)
                         } else {
                             if k == 19 {
-                                mut r = dfvm_func_body(snd)
+                                mut r = dfvm_func_body(nd)
                             } else {
                                 if k == 17 {
-                                    mut r = dfvm_match(snd)
+                                    mut r = dfvm_match(nd)
                                 }
                             }
                         }
@@ -11233,51 +11131,47 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
 {
     let goff: i64 = 0
     let off: i64 = 0
-    let sv: i64 = 0
-    let sb: i64 = 0
     let n: i64 = 0
     let i: i64 = 0
     let hn: i64 = 0
     let isf: i64 = 0
-    mut sv = v
-    mut sb = b
-    mut goff = glob_lookup(sv)
+    mut goff = glob_lookup(v)
     if goff >= 0 {
-        if code_is_slice(glob_type(sv)) == 1 {
-            mut r = dfvm_let_slice(sv, sb)
+        if code_is_slice(glob_type(v)) == 1 {
+            mut r = dfvm_let_slice(v, b)
         } else {
-            if sb > 0 {
-                mut r = dfvm_expr_to(sb, glob_type(sv))
+            if b > 0 {
+                mut r = dfvm_expr_to(b, glob_type(v))
             } else {
                 mut r = dfvm_ins(4)
             }
-            mut r = dfvm_ins_slot(67, goff, sv)
+            mut r = dfvm_ins_slot(67, goff, v)
         }
     } else {
-        mut off = var_lookup(sv)
+        mut off = var_lookup(v)
         if off < 0 {
             mut off = g_var_count
-            mut r = dfvm_var_add(sv, off)
+            mut r = dfvm_var_add(v, off)
             // A local has the type it is declared with (type_code).
             // One without a type has the type of its first value; a
             // float literal alone is an f64.
             if ty > 0 {
                 mut isf = type_code(ty)
             } else {
-                mut isf = dfvm_type(sb)
+                mut isf = dfvm_type(b)
                 if isf == 3 { mut isf = 1 }
             }
             if code_is_vec(isf) == 1 {
                 if g_dfvm_kern == 0 {
-                    mut r = error_at(g_dfvm_stmt_line, "a vector is a local of a kernel fn only", sv)
+                    mut r = error_at(g_dfvm_stmt_line, "a vector is a local of a kernel fn only", v)
                     mut isf = 0
                 }
             }
-            mut r = dfvm_slot_decl_t("local", sv, isf)
+            mut r = dfvm_slot_decl_t("local", v, isf)
             // Until its first value is stored, the new name is not a
             // function value to call and not for a closure to take over.
-            mut g_dfvm_let_new = sv
-            mut r = var_type_add(sv, isf)
+            mut g_dfvm_let_new = v
+            mut r = var_type_add(v, isf)
             // A local of a struct type takes one slot for every 8 bytes
             // of the struct.  The slots after the first are "NAME.OFFSET".
             // Without a struct type, a struct literal as the first value
@@ -11285,9 +11179,9 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
             // takes two: its address and its length, "NAME.8".
             mut n = dfvm_type_slots(ty)
             if code_is_slice(isf) == 1 { mut n = 2 }
-            if sb > 0 {
-                if __mem_load(g_ast_kind + sb * 8) == 20 {
-                    mut i = struct_lit_slots(sb)
+            if b > 0 {
+                if __mem_load(g_ast_kind + b * 8) == 20 {
+                    mut i = struct_lit_slots(b)
                     if i > n {
                         mut n = i
                     }
@@ -11295,7 +11189,7 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
             }
             mut i = 1
             while i < n {
-                mut hn = dfvm_field_slot_name(sv, i * 8)
+                mut hn = dfvm_field_slot_name(v, i * 8)
                 mut r = dfvm_var_add(hn, g_var_count)
                 mut r = dfvm_slot_decl("local", hn)
                 mut i = i + 1
@@ -11306,51 +11200,51 @@ fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
             // here on (`mut NAME = VALUE` gives none and changes nothing).
             // A vector slot stays one, and so does a slot of 64 bits.
             if ty > 0 {
-                if code_is_vec(type_code(ty)) != code_is_vec(var_type_lookup(sv)) {
-                    mut r = error_at(g_dfvm_stmt_line, "a vector and a variable of 64 bits cannot share a name in a function", sv)
+                if code_is_vec(type_code(ty)) != code_is_vec(var_type_lookup(v)) {
+                    mut r = error_at(g_dfvm_stmt_line, "a vector and a variable of 64 bits cannot share a name in a function", v)
                 }
-                mut r = var_type_add(sv, type_code(ty))
+                mut r = var_type_add(v, type_code(ty))
                 if code_is_slice(type_code(ty)) == 1 {
-                    mut r = dfvm_temp(sl_len_name(sv))
+                    mut r = dfvm_temp(sl_len_name(v))
                 }
             }
         }
         mut n = 0
-        if sb > 0 {
-            if __mem_load(g_ast_kind + sb * 8) == 20 {
+        if b > 0 {
+            if __mem_load(g_ast_kind + b * 8) == 20 {
                 mut n = 1
             }
         }
-        if code_is_slice(var_type_lookup(sv)) == 1 {
+        if code_is_slice(var_type_lookup(v)) == 1 {
             mut n = 2
         }
         if n == 2 {
-            mut r = dfvm_let_slice(sv, sb)
+            mut r = dfvm_let_slice(v, b)
         } else {
         if n == 1 {
             // a struct literal: the first slot is set to 0, then every
             // field named in the literal is stored
             mut r = dfvm_ins_i64(0)
-            mut r = dfvm_ins_slot(65, off, sv)
-            mut r = dfvm_struct_lit(sb, sv, off)
+            mut r = dfvm_ins_slot(65, off, v)
+            mut r = dfvm_struct_lit(b, v, off)
         } else {
-            if sb > 0 {
-                mut r = dfvm_expr_to(sb, var_type_lookup(sv))
+            if b > 0 {
+                mut r = dfvm_expr_to(b, var_type_lookup(v))
             } else {
-                if code_is_vec(var_type_lookup(sv)) == 1 {
-                    mut r = dfvm_vsplat_zero(var_type_lookup(sv))
+                if code_is_vec(var_type_lookup(v)) == 1 {
+                    mut r = dfvm_vsplat_zero(var_type_lookup(v))
                 } else {
                     mut r = dfvm_ins(4)
                 }
             }
-            mut r = dfvm_ins_slot(65, off, sv)
+            mut r = dfvm_ins_slot(65, off, v)
             // A closure as the value: a call of the variable gives what
             // the closure gives, a float or not.
             mut i = 0
-            if sb > 0 {
-                if __mem_load(g_ast_kind + sb * 8) == 27 { mut i = g_dfvm_clo_fret }
+            if b > 0 {
+                if __mem_load(g_ast_kind + b * 8) == 27 { mut i = g_dfvm_clo_fret }
             }
-            mut r = var_fret_add(sv, i)
+            mut r = var_fret_add(v, i)
         }
         }
     }
@@ -11887,28 +11781,26 @@ fn dfvm_kbce_is(nd: i64, s: i64) (r: i64)
 // statement or expression nd (dfvm_kbce).
 fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
 {
-    let snd: i64 = 0
     let k: i64 = 0
     let fa: i64 = 0
     let off: i64 = 0
     let cur: i64 = 0
     let one: i64 = 0
-    mut snd = nd
     mut r = 0
-    if snd > 0 {
-        if snd < 131072 {
-            mut k = ast_field(snd, g_ast_kind)
+    if nd > 0 {
+        if nd < 131072 {
+            mut k = ast_field(nd, g_ast_kind)
             if k == 4 {
-                mut fa = ast_field(snd, g_ast_a)
-                if my_str_eq(ast_field(snd, g_ast_val), "load") == 1 {
+                mut fa = ast_field(nd, g_ast_a)
+                if my_str_eq(ast_field(nd, g_ast_val), "load") == 1 {
                     if dfvm_kbce_is(dfvm_arg_node(fa, 1), s) == 1 {
                         mut off = dfvm_kbce_off(dfvm_arg_node(fa, 2), v)
                         if off >= 0 {
-                            if off + dfvm_load_lanes(fa) <= c { __byte_store(g_kv_safe, snd, 1) }
+                            if off + dfvm_load_lanes(fa) <= c { __byte_store(g_kv_safe, nd, 1) }
                         }
                     }
                 }
-                if my_str_eq(ast_field(snd, g_ast_val), "store") == 1 {
+                if my_str_eq(ast_field(nd, g_ast_val), "store") == 1 {
                     if dfvm_kbce_is(dfvm_arg_node(fa, 0), s) == 1 {
                         mut off = dfvm_kbce_off(dfvm_arg_node(fa, 1), v)
                         if off >= 0 {
@@ -11933,36 +11825,36 @@ fn dfvm_kbce_mark(nd: i64, v: i64, s: i64, c: i64) (r: i64)
                 }
             }
             if k == 8 {
-                if dfvm_kbce_is(ast_field(snd, g_ast_a), s) == 1 {
-                    mut off = dfvm_kbce_off(ast_field(snd, g_ast_b), v)
+                if dfvm_kbce_is(ast_field(nd, g_ast_a), s) == 1 {
+                    mut off = dfvm_kbce_off(ast_field(nd, g_ast_b), v)
                     if off >= 0 {
-                        if off + 1 <= c { __byte_store(g_kv_safe, snd, 1) }
+                        if off + 1 <= c { __byte_store(g_kv_safe, nd, 1) }
                     }
                 }
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
             }
             if k == 20 {
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
             }
             if k == 5 {
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
             }
-            if k == 6 { mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c) }
+            if k == 6 { mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c) }
             if k == 9 {
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
             }
-            if k == 10 { mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c) }
+            if k == 10 { mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c) }
             if k == 11 {
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_c), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_c), v, s, c)
             }
             if k == 12 {
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_a), v, s, c)
-                mut r = dfvm_kbce_mark(ast_field(snd, g_ast_b), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_a), v, s, c)
+                mut r = dfvm_kbce_mark(ast_field(nd, g_ast_b), v, s, c)
             }
         }
     }
@@ -12007,18 +11899,16 @@ fn dfvm_vpre_end(started: i64) (r: i64)
 // expression evaluates them.
 fn dfvm_vchecks(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
     let k: i64 = 0
     let cur: i64 = 0
     let one: i64 = 0
-    mut snd = nd
-    if snd > 0 {
-        mut k = ast_field(snd, g_ast_kind)
+    if nd > 0 {
+        mut k = ast_field(nd, g_ast_kind)
         if k == 4 {
-            if my_str_eq(ast_field(snd, g_ast_val), "load") == 1 {
-                mut r = dfvm_vcheck_load(snd)
+            if my_str_eq(ast_field(nd, g_ast_val), "load") == 1 {
+                mut r = dfvm_vcheck_load(nd)
             } else {
-                mut cur = ast_field(snd, g_ast_a)
+                mut cur = ast_field(nd, g_ast_a)
                 while cur > 0 {
                     if ast_field(cur, g_ast_kind) == 20 {
                         mut one = ast_field(cur, g_ast_a)
@@ -12032,14 +11922,14 @@ fn dfvm_vchecks(nd: i64) (r: i64)
             }
         }
         if k == 5 {
-            mut r = dfvm_vchecks(ast_field(snd, g_ast_a))
-            mut r = dfvm_vchecks(ast_field(snd, g_ast_b))
+            mut r = dfvm_vchecks(ast_field(nd, g_ast_a))
+            mut r = dfvm_vchecks(ast_field(nd, g_ast_b))
         }
         if k == 6 {
-            mut r = dfvm_vchecks(ast_field(snd, g_ast_a))
+            mut r = dfvm_vchecks(ast_field(nd, g_ast_a))
         }
         if k == 8 {
-            mut r = dfvm_vcheck_index(snd)
+            mut r = dfvm_vcheck_index(nd)
         }
     }
     mut r = 0
@@ -12240,7 +12130,6 @@ fn dfvm_vconvert(nd: i64, vt: i64) (r: i64)
 // The value of the vector expression nd on the vector stack.
 fn dfvm_vexpr(nd: i64) (r: i64)
 {
-    let snd: i64 = 0
     let t: i64 = 0
     let k: i64 = 0
     let v: i64 = 0
@@ -12248,12 +12137,11 @@ fn dfvm_vexpr(nd: i64) (r: i64)
     let b: i64 = 0
     let done: i64 = 0
     let op: i64 = 0
-    mut snd = nd
-    mut t = dfvm_type(snd)
-    mut k = ast_field(snd, g_ast_kind)
-    mut v = ast_field(snd, g_ast_val)
-    mut a = ast_field(snd, g_ast_a)
-    mut b = ast_field(snd, g_ast_b)
+    mut t = dfvm_type(nd)
+    mut k = ast_field(nd, g_ast_kind)
+    mut v = ast_field(nd, g_ast_val)
+    mut a = ast_field(nd, g_ast_a)
+    mut b = ast_field(nd, g_ast_b)
     mut done = 0
     if k == 3 {
         mut r = dfvm_push_name(v)
@@ -12268,13 +12156,13 @@ fn dfvm_vexpr(nd: i64) (r: i64)
         if op != 0 {
             if t != 40 {
                 if t != 41 {
-                    mut r = error_at(ast_line(snd), "this vector type has no arithmetic", vec_code_name(t))
+                    mut r = error_at(ast_line(nd), "this vector type has no arithmetic", vec_code_name(t))
                 }
                 if v == 42 {
-                    mut r = error_at(ast_line(snd), "an i32x8 has + and - only", 0)
+                    mut r = error_at(ast_line(nd), "an i32x8 has + and - only", 0)
                 }
                 if v == 47 {
-                    mut r = error_at(ast_line(snd), "an i32x8 has + and - only", 0)
+                    mut r = error_at(ast_line(nd), "an i32x8 has + and - only", 0)
                 }
             }
             mut r = dfvm_vexpr_to(a, t)
@@ -12286,7 +12174,7 @@ fn dfvm_vexpr(nd: i64) (r: i64)
     if k == 6 {
         if v == 45 {
             if t > 41 {
-                mut r = error_at(ast_line(snd), "this vector type has no arithmetic", vec_code_name(t))
+                mut r = error_at(ast_line(nd), "this vector type has no arithmetic", vec_code_name(t))
             }
             mut r = dfvm_vsplat_zero(t)
             mut r = dfvm_vexpr_to(a, t)
@@ -12295,10 +12183,10 @@ fn dfvm_vexpr(nd: i64) (r: i64)
         }
     }
     if k == 4 {
-        mut done = dfvm_kvcall(snd, v, a, t)
+        mut done = dfvm_kvcall(nd, v, a, t)
     }
     if done == 0 {
-        mut r = error_at(ast_line(snd), "a vector has + - * / and the operations of a kernel fn only", 0)
+        mut r = error_at(ast_line(nd), "a vector has + - * / and the operations of a kernel fn only", 0)
         mut r = dfvm_vsplat_zero(t)
     }
     mut r = 0
@@ -12672,15 +12560,13 @@ fn dfvm_is_coro(name: i64) (r: i64)
 {
     let list: i64 = 0
     let nd: i64 = 0
-    let sn: i64 = 0
     let found: i64 = 0
-    mut sn = name
     mut found = 0
     mut list = g_dfvm_funcs
     while list > 0 {
         mut nd = __mem_load(g_ast_a + list * 8)
         if nd > 0 {
-            if my_str_eq(__mem_load(g_ast_val + nd * 8), sn) == 1 {
+            if my_str_eq(__mem_load(g_ast_val + nd * 8), name) == 1 {
                 if __mem_load(g_ast_kind + nd * 8) == 24 {
                     mut found = 1
                 }
@@ -12695,21 +12581,17 @@ fn dfvm_is_coro(name: i64) (r: i64)
 // is used first.
 fn dfvm_hl_push(name: i64) (r: i64)
 {
-    let sn: i64 = 0
     let t: i64 = 0
-    mut sn = name
-    mut t = dfvm_temp(sn)
-    mut r = dfvm_ins_slot(64, t, sn)
+    mut t = dfvm_temp(name)
+    mut r = dfvm_ins_slot(64, t, name)
     mut r = 0
 }
 
 fn dfvm_hl_pop(name: i64) (r: i64)
 {
-    let sn: i64 = 0
     let t: i64 = 0
-    mut sn = name
-    mut t = dfvm_temp(sn)
-    mut r = dfvm_ins_slot(65, t, sn)
+    mut t = dfvm_temp(name)
+    mut r = dfvm_ins_slot(65, t, name)
     mut r = 0
 }
 
@@ -12836,11 +12718,7 @@ fn dfvm_stage_name(n: i64) (r: i64)
 // port (high byte first) and the address follow them.
 fn dfvm_g_socket(port: i64, addr: i64) (r: i64)
 {
-    let sp: i64 = 0
-    let sa: i64 = 0
     let w: i64 = 0
-    mut sp = port
-    mut sa = addr
     mut r = dfvm_ins_i64(2)
     mut r = dfvm_ins_i64(1)
     mut r = dfvm_ins_i64(0)
@@ -12849,9 +12727,9 @@ fn dfvm_g_socket(port: i64, addr: i64) (r: i64)
     mut r = dfvm_hl_push("__g_buf")
     mut r = dfvm_ins_i64(16)
     mut r = dfvm_ins(16)
-    mut w = ((sp >> 8) & 255) << 16
-    mut w = w | ((sp & 255) << 24)
-    mut w = w | (sa << 32)
+    mut w = ((port >> 8) & 255) << 16
+    mut w = w | ((port & 255) << 24)
+    mut w = w | (addr << 32)
     mut r = dfvm_ins_builtin(68, 0)
     mut r = dfvm_ins_i64(w)
     mut r = dfvm_ins(49)
@@ -12863,14 +12741,12 @@ fn dfvm_g_socket(port: i64, addr: i64) (r: i64)
 // with the address at __g_buf + 16.  The result of the call is dropped.
 fn dfvm_g_addr_call(bid: i64) (r: i64)
 {
-    let sb: i64 = 0
-    mut sb = bid
     mut r = dfvm_hl_push("__g_t")
     mut r = dfvm_hl_push("__g_buf")
     mut r = dfvm_ins_i64(16)
     mut r = dfvm_ins(16)
     mut r = dfvm_ins_i64(16)
-    mut r = dfvm_ins_builtin(sb, 3)
+    mut r = dfvm_ins_builtin(bid, 3)
     mut r = dfvm_ins(68)
     mut r = 0
 }
@@ -12880,12 +12756,8 @@ fn dfvm_g_addr_call(bid: i64) (r: i64)
 // file descriptor is left on the stack.
 fn dfvm_g_open(path: i64, wr: i64) (r: i64)
 {
-    let sp: i64 = 0
-    let sw: i64 = 0
-    mut sp = path
-    mut sw = wr
-    mut r = dfvm_ins_str(sp)
-    if sw == 1 {
+    mut r = dfvm_ins_str(path)
+    if wr == 1 {
         mut r = dfvm_ins_i64(420)
         mut r = dfvm_ins_builtin(53, 2)
     } else {
@@ -12901,20 +12773,14 @@ fn dfvm_g_open(path: i64, wr: i64) (r: i64)
 // the stack.
 fn dfvm_g_transfer(bid: i64, fd: i64, file: i64) (r: i64)
 {
-    let sb: i64 = 0
-    let sfd: i64 = 0
-    let sfile: i64 = 0
-    mut sb = bid
-    mut sfd = fd
-    mut sfile = file
-    mut r = dfvm_hl_push(sfd)
+    mut r = dfvm_hl_push(fd)
     mut r = dfvm_hl_push("__g_buf")
     mut r = dfvm_ins_i64(8)
-    if sfile == 1 {
-        mut r = dfvm_ins_builtin(sb, 3)
+    if file == 1 {
+        mut r = dfvm_ins_builtin(bid, 3)
     } else {
         mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins_builtin(sb, 4)
+        mut r = dfvm_ins_builtin(bid, 4)
     }
     mut r = 0
 }
@@ -12923,18 +12789,16 @@ fn dfvm_g_transfer(bid: i64, fd: i64, file: i64) (r: i64)
 // 3 "file:PATH", 0 anything else.
 fn dfvm_uri_kind(uri: i64) (r: i64)
 {
-    let su: i64 = 0
     let kind: i64 = 0
-    mut su = uri
     mut kind = 0
-    if su != 0 {
-        if uri_starts_with(su, "tcp-listen:") == 1 {
+    if uri != 0 {
+        if uri_starts_with(uri, "tcp-listen:") == 1 {
             mut kind = 1
         } else {
-            if uri_starts_with(su, "tcp:") == 1 {
+            if uri_starts_with(uri, "tcp:") == 1 {
                 mut kind = 2
             } else {
-                if uri_starts_with(su, "file:") == 1 {
+                if uri_starts_with(uri, "file:") == 1 {
                     mut kind = 3
                 }
             }
@@ -12952,22 +12816,20 @@ fn dfvm_uri_kind(uri: i64) (r: i64)
 // source has no values.
 fn dfvm_graph_source(uri: i64) (r: i64)
 {
-    let su: i64 = 0
     let kind: i64 = 0
     let ready: i64 = 0
-    mut su = uri
-    mut kind = dfvm_uri_kind(su)
+    mut kind = dfvm_uri_kind(uri)
     if kind == 0 {
         mut r = dfvm_ins_i64(0)
     } else {
         mut r = dfvm_hl_push("__g_in")
         mut ready = dfvm_br_fwd(81)
         if kind == 3 {
-            mut r = dfvm_g_open(su + 5, 0)
+            mut r = dfvm_g_open(uri + 5, 0)
             mut r = dfvm_hl_pop("__g_in")
         } else {
             if kind == 1 {
-                mut r = dfvm_g_socket(uri_parse_port(su, 11), 0)
+                mut r = dfvm_g_socket(uri_parse_port(uri, 11), 0)
                 mut r = dfvm_g_addr_call(60)
                 // socket_listen(socket, 128)
                 mut r = dfvm_hl_push("__g_t")
@@ -12979,7 +12841,7 @@ fn dfvm_graph_source(uri: i64) (r: i64)
                 mut r = dfvm_ins_builtin(62, 1)
                 mut r = dfvm_hl_pop("__g_in")
             } else {
-                mut r = dfvm_g_socket(uri_parse_port(su, 4), 16777343)
+                mut r = dfvm_g_socket(uri_parse_port(uri, 4), 16777343)
                 mut r = dfvm_g_addr_call(63)
                 mut r = dfvm_hl_push("__g_t")
                 mut r = dfvm_hl_pop("__g_in")
@@ -13002,11 +12864,9 @@ fn dfvm_graph_source(uri: i64) (r: i64)
 // number on a line of its own.
 fn dfvm_graph_sink(uri: i64) (r: i64)
 {
-    let su: i64 = 0
     let kind: i64 = 0
     let ready: i64 = 0
-    mut su = uri
-    mut kind = dfvm_uri_kind(su)
+    mut kind = dfvm_uri_kind(uri)
     if kind == 1 {
         mut kind = 0
     }
@@ -13018,10 +12878,10 @@ fn dfvm_graph_sink(uri: i64) (r: i64)
         mut r = dfvm_hl_push("__g_out")
         mut ready = dfvm_br_fwd(81)
         if kind == 3 {
-            mut r = dfvm_g_open(su + 5, 1)
+            mut r = dfvm_g_open(uri + 5, 1)
             mut r = dfvm_hl_pop("__g_out")
         } else {
-            mut r = dfvm_g_socket(uri_parse_port(su, 4), 16777343)
+            mut r = dfvm_g_socket(uri_parse_port(uri, 4), 16777343)
             mut r = dfvm_g_addr_call(63)
             mut r = dfvm_hl_push("__g_t")
             mut r = dfvm_hl_pop("__g_out")
@@ -13053,17 +12913,13 @@ fn dfvm_graph_sink(uri: i64) (r: i64)
 // stage.
 fn dfvm_graph_stage(i: i64, k: i64, top: i64) (r: i64)
 {
-    let si: i64 = 0
-    let stop: i64 = 0
     let ttype: i64 = 0
     let tname: i64 = 0
     let slot: i64 = 0
     let fnidx: i64 = 0
-    mut si = i
-    mut stop = top
     mut slot = dfvm_stage_name(k)
-    mut ttype = __mem_load(g_graph_types + si * 8)
-    mut tname = __mem_load(g_graph_transforms + si * 8)
+    mut ttype = __mem_load(g_graph_types + i * 8)
+    mut tname = __mem_load(g_graph_transforms + i * 8)
     if ttype >= 4 {
         mut r = dfvm_hl_push(slot)
         mut r = dfvm_hl_push("__g_v")
@@ -13076,7 +12932,7 @@ fn dfvm_graph_stage(i: i64, k: i64, top: i64) (r: i64)
         } else {
             mut r = dfvm_ins_callptr(2)
             if ttype == 5 {
-                mut r = dfvm_br_back(82, stop)
+                mut r = dfvm_br_back(82, top)
             } else {
                 mut r = dfvm_hl_pop("__g_v")
             }
@@ -13088,7 +12944,7 @@ fn dfvm_graph_stage(i: i64, k: i64, top: i64) (r: i64)
             mut r = dfvm_hl_pop("__g_v")
             mut r = dfvm_hl_push(slot)
             mut r = dfvm_ins_builtin(16, 1)
-            mut r = dfvm_br_back(81, stop)
+            mut r = dfvm_br_back(81, top)
         } else {
             mut fnidx = 0 - 1
             if tname != 0 {
@@ -13107,7 +12963,7 @@ fn dfvm_graph_stage(i: i64, k: i64, top: i64) (r: i64)
                 } else {
                     mut r = dfvm_ins_call(fnidx, 1)
                     if ttype == 2 {
-                        mut r = dfvm_br_back(82, stop)
+                        mut r = dfvm_br_back(82, top)
                     } else {
                         mut r = dfvm_hl_pop("__g_v")
                     }
@@ -13133,25 +12989,19 @@ fn dfvm_node_name(kind: i64, bi: i64) (r: i64)
 // p1 and, unless it is 0, p2 (the channels it reads and writes).
 fn dfvm_node_begin(name: i64, p1: i64, p2: i64) (r: i64)
 {
-    let sn: i64 = 0
-    let sp1: i64 = 0
-    let sp2: i64 = 0
-    mut sn = name
-    mut sp1 = p1
-    mut sp2 = p2
     mut g_var_count = 0
     mut g_dfvm_last = 0
     mut g_dfvm_loop = 0
     mut g_dfvm_in_coro = 1
     mut g_dfvm_match_depth = 0
-    mut r = dfvm_update_offset(sn)
-    mut r = dfvm_coro_begin(sn)
-    mut r = dfvm_var_add(sp1, 0)
-    mut r = dfvm_slot_decl("param", sp1)
+    mut r = dfvm_update_offset(name)
+    mut r = dfvm_coro_begin(name)
+    mut r = dfvm_var_add(p1, 0)
+    mut r = dfvm_slot_decl("param", p1)
     mut g_var_count = 1
-    if sp2 != 0 {
-        mut r = dfvm_var_add(sp2, 1)
-        mut r = dfvm_slot_decl("param", sp2)
+    if p2 != 0 {
+        mut r = dfvm_var_add(p2, 1)
+        mut r = dfvm_slot_decl("param", p2)
         mut g_var_count = 2
     }
     mut r = 0
@@ -13161,10 +13011,8 @@ fn dfvm_node_begin(name: i64, p1: i64, p2: i64) (r: i64)
 // ch is 0) and finish.
 fn dfvm_node_end(ch: i64) (r: i64)
 {
-    let sc: i64 = 0
-    mut sc = ch
-    if sc != 0 {
-        mut r = dfvm_hl_push(sc)
+    if ch != 0 {
+        mut r = dfvm_hl_push(ch)
         mut r = dfvm_ins_builtin(94, 1)
         mut r = dfvm_ins(68)
     }
@@ -13179,12 +13027,8 @@ fn dfvm_node_end(ch: i64) (r: i64)
 // the result dropped: in a coroutine it waits while the channel is full.
 fn dfvm_node_send(ch: i64, v: i64) (r: i64)
 {
-    let sc: i64 = 0
-    let sv: i64 = 0
-    mut sc = ch
-    mut sv = v
-    mut r = dfvm_hl_push(sc)
-    mut r = dfvm_hl_push(sv)
+    mut r = dfvm_hl_push(ch)
+    mut r = dfvm_hl_push(v)
     mut r = dfvm_ins_builtin(23, 2)
     mut r = dfvm_ins(68)
     mut r = 0
@@ -13194,13 +13038,9 @@ fn dfvm_node_send(ch: i64, v: i64) (r: i64)
 // ch): in a coroutine it waits while the channel is empty.
 fn dfvm_node_take(ch: i64, b: i64) (r: i64)
 {
-    let sc: i64 = 0
-    let sb: i64 = 0
-    mut sc = ch
-    mut sb = b
-    mut r = dfvm_hl_push(sc)
+    mut r = dfvm_hl_push(ch)
     mut r = dfvm_ins_builtin(24, 1)
-    mut r = dfvm_hl_pop(sb)
+    mut r = dfvm_hl_pop(b)
     mut r = 0
 }
 
@@ -13208,12 +13048,8 @@ fn dfvm_node_take(ch: i64, b: i64) (r: i64)
 // hidden local b, on the stack: b + 8 + i * 8.
 fn dfvm_node_slot(b: i64, i: i64) (r: i64)
 {
-    let sb: i64 = 0
-    let si: i64 = 0
-    mut sb = b
-    mut si = i
-    mut r = dfvm_hl_push(sb)
-    mut r = dfvm_hl_push(si)
+    mut r = dfvm_hl_push(b)
+    mut r = dfvm_hl_push(i)
     mut r = dfvm_ins_i64(8)
     mut r = dfvm_ins(18)
     mut r = dfvm_ins(16)
@@ -13225,12 +13061,10 @@ fn dfvm_node_slot(b: i64, i: i64) (r: i64)
 // The hidden local i becomes i + 1.
 fn dfvm_node_inc(i: i64) (r: i64)
 {
-    let si: i64 = 0
-    mut si = i
-    mut r = dfvm_hl_push(si)
+    mut r = dfvm_hl_push(i)
     mut r = dfvm_ins_i64(1)
     mut r = dfvm_ins(16)
-    mut r = dfvm_hl_pop(si)
+    mut r = dfvm_hl_pop(i)
     mut r = 0
 }
 
@@ -13238,12 +13072,8 @@ fn dfvm_node_inc(i: i64) (r: i64)
 // b (its first word).
 fn dfvm_node_count(b: i64, n: i64) (r: i64)
 {
-    let sb: i64 = 0
-    let sn: i64 = 0
-    mut sb = b
-    mut sn = n
-    mut r = dfvm_hl_push(sb)
-    mut r = dfvm_hl_push(sn)
+    mut r = dfvm_hl_push(b)
+    mut r = dfvm_hl_push(n)
     mut r = dfvm_ins_mem(1, 0)
     mut r = 0
 }
@@ -13309,14 +13139,12 @@ fn dfvm_node_batch(bi: i64) (r: i64)
 // one, and closes out.
 fn dfvm_graph_source_node(bi: i64) (r: i64)
 {
-    let sbi: i64 = 0
     let top: i64 = 0
     let inner: i64 = 0
     let done: i64 = 0
     let bsize: i64 = 0
-    mut sbi = bi
-    mut bsize = dfvm_node_batch(sbi)
-    mut r = dfvm_node_begin(dfvm_node_name(105, sbi), "__g_cout", "__g_fout")
+    mut bsize = dfvm_node_batch(bi)
+    mut r = dfvm_node_begin(dfvm_node_name(105, bi), "__g_cout", "__g_fout")
     // The descriptor of the source and 32 bytes of memory: the value on
     // its way in, and behind it a socket address.
     mut r = dfvm_ins_i64(0)
@@ -13329,7 +13157,7 @@ fn dfvm_graph_source_node(bi: i64) (r: i64)
     mut r = dfvm_ins_i64(0)
     mut r = dfvm_hl_pop("__g_m")
     mut inner = dfvm_loop_head()
-    mut r = dfvm_graph_source(__mem_load(g_graph_src_uris + sbi * 8))
+    mut r = dfvm_graph_source(__mem_load(g_graph_src_uris + bi * 8))
     mut r = dfvm_ins_i64(0)
     mut r = dfvm_ins(35)
     mut done = dfvm_br_fwd(81)
@@ -13360,9 +13188,6 @@ fn dfvm_graph_source_node(bi: i64) (r: i64)
 // one value, the accumulator, once in is closed.  Then it closes out.
 fn dfvm_graph_stage_node(bi: i64, block_start: i64, block_end: i64) (r: i64)
 {
-    let sbi: i64 = 0
-    let bs: i64 = 0
-    let be: i64 = 0
     let i: i64 = 0
     let has_reduce: i64 = 0
     let first: i64 = 0
@@ -13373,10 +13198,7 @@ fn dfvm_graph_stage_node(bi: i64, block_start: i64, block_end: i64) (r: i64)
     let cl: i64 = 0
     let tname: i64 = 0
     let hd: i64 = 0
-    mut sbi = bi
-    mut bs = block_start
-    mut be = block_end
-    mut r = dfvm_node_begin(dfvm_node_name(102, sbi), "__g_cin", "__g_fin")
+    mut r = dfvm_node_begin(dfvm_node_name(102, bi), "__g_cin", "__g_fin")
     mut r = dfvm_var_add("__g_cout", 2)
     mut r = dfvm_slot_decl("param", "__g_cout")
     mut r = dfvm_var_add("__g_fout", 3)
@@ -13386,8 +13208,8 @@ fn dfvm_graph_stage_node(bi: i64, block_start: i64, block_end: i64) (r: i64)
     // reduce.
     mut has_reduce = 0
     mut first = 0
-    mut i = bs
-    while i < be {
+    mut i = block_start
+    while i < block_end {
         if graph_is_reduce(__mem_load(g_graph_types + i * 8)) == 1 {
             mut has_reduce = 1
             mut first = __mem_load(g_graph_reduces + i * 8)
@@ -13399,18 +13221,18 @@ fn dfvm_graph_stage_node(bi: i64, block_start: i64, block_end: i64) (r: i64)
         mut r = dfvm_hl_pop("__g_acc")
     }
     // The coroutines and the closures of the stages, once before the loop
-    mut i = bs
-    while i < be {
+    mut i = block_start
+    while i < block_end {
         if __mem_load(g_graph_types + i * 8) >= 4 {
             mut cl = __mem_load(g_graph_closures + i * 8)
             mut r = dfvm_closure(cl)
-            mut r = dfvm_hl_pop(dfvm_stage_name(i - bs))
+            mut r = dfvm_hl_pop(dfvm_stage_name(i - block_start))
         } else {
             mut tname = __mem_load(g_graph_transforms + i * 8)
             if dfvm_is_coro(tname) == 1 {
                 mut r = dfvm_ins_fn_name(tname)
                 mut r = dfvm_ins_builtin(14, 1)
-                mut r = dfvm_hl_pop(dfvm_stage_name(i - bs))
+                mut r = dfvm_hl_pop(dfvm_stage_name(i - block_start))
             }
         }
         mut i = i + 1
@@ -13427,9 +13249,9 @@ fn dfvm_graph_stage_node(bi: i64, block_start: i64, block_end: i64) (r: i64)
     }
     mut each = dfvm_node_each(hd)
     mut bdone = __mem_load(hd)
-    mut i = bs
-    while i < be {
-        mut r = dfvm_graph_stage(i, i - bs, each)
+    mut i = block_start
+    while i < block_end {
+        mut r = dfvm_graph_stage(i, i - block_start, each)
         mut i = i + 1
     }
     if has_reduce == 0 {
@@ -13467,14 +13289,12 @@ fn dfvm_graph_stage_node(bi: i64, block_start: i64, block_end: i64) (r: i64)
 // free, until in is closed.
 fn dfvm_graph_sink_node(bi: i64) (r: i64)
 {
-    let sbi: i64 = 0
     let top: i64 = 0
     let each: i64 = 0
     let done: i64 = 0
     let bdone: i64 = 0
     let hd: i64 = 0
-    mut sbi = bi
-    mut r = dfvm_node_begin(dfvm_node_name(111, sbi), "__g_cin", "__g_fin")
+    mut r = dfvm_node_begin(dfvm_node_name(111, bi), "__g_cin", "__g_fin")
     mut r = dfvm_ins_i64(0)
     mut r = dfvm_hl_pop("__g_out")
     mut r = dfvm_ins_i64(32)
@@ -13485,7 +13305,7 @@ fn dfvm_graph_sink_node(bi: i64) (r: i64)
     mut done = __mem_load(hd)
     mut each = dfvm_node_each(hd)
     mut bdone = __mem_load(hd)
-    mut r = dfvm_graph_sink(__mem_load(g_graph_sink_uris + sbi * 8))
+    mut r = dfvm_graph_sink(__mem_load(g_graph_sink_uris + bi * 8))
     mut r = dfvm_br_back(80, each)
     mut r = dfvm_br_here(bdone)
     mut r = dfvm_node_send("__g_fin", "__g_b")
@@ -13546,23 +13366,13 @@ fn dfvm_graph_nodes() (r: i64)
 // and c3 and c4 unless c3 is 0)), the result dropped.
 fn dfvm_node_spawn(name: i64, c1: i64, c2: i64, c3: i64, c4: i64) (r: i64)
 {
-    let sn: i64 = 0
-    let s1: i64 = 0
-    let s2: i64 = 0
-    let s3: i64 = 0
-    let s4: i64 = 0
-    mut sn = name
-    mut s1 = c1
-    mut s2 = c2
-    mut s3 = c3
-    mut s4 = c4
     mut r = dfvm_hl_push("__g_q")
-    mut r = dfvm_ins_fn_name(sn)
-    mut r = dfvm_hl_push(s1)
-    mut r = dfvm_hl_push(s2)
-    if s3 != 0 {
-        mut r = dfvm_hl_push(s3)
-        mut r = dfvm_hl_push(s4)
+    mut r = dfvm_ins_fn_name(name)
+    mut r = dfvm_hl_push(c1)
+    mut r = dfvm_hl_push(c2)
+    if c3 != 0 {
+        mut r = dfvm_hl_push(c3)
+        mut r = dfvm_hl_push(c4)
         mut r = dfvm_ins_builtin(14, 5)
     } else {
         mut r = dfvm_ins_builtin(14, 3)
@@ -13577,20 +13387,16 @@ fn dfvm_node_spawn(name: i64, c1: i64, c2: i64, c3: i64, c4: i64) (r: i64)
 // first to first + 7 of the memory in __g_pool.
 fn dfvm_node_edge(data: i64, free: i64, first: i64) (r: i64)
 {
-    let sd: i64 = 0
-    let sf: i64 = 0
     let k: i64 = 0
-    mut sd = data
-    mut sf = free
     mut r = dfvm_ins_i64(8)
     mut r = dfvm_ins_builtin(17, 1)
-    mut r = dfvm_hl_pop(sd)
+    mut r = dfvm_hl_pop(data)
     mut r = dfvm_ins_i64(8)
     mut r = dfvm_ins_builtin(17, 1)
-    mut r = dfvm_hl_pop(sf)
+    mut r = dfvm_hl_pop(free)
     mut k = 0
     while k < 8 {
-        mut r = dfvm_hl_push(sf)
+        mut r = dfvm_hl_push(free)
         mut r = dfvm_hl_push("__g_pool")
         mut r = dfvm_ins_i64((first + k) * 528)
         mut r = dfvm_ins(16)
@@ -13608,9 +13414,7 @@ fn dfvm_node_edge(data: i64, free: i64, first: i64) (r: i64)
 // nodes have finished.
 fn dfvm_graph_block(bi: i64, block_start: i64, block_end: i64) (r: i64)
 {
-    let sbi: i64 = 0
     let nodes: i64 = 0
-    mut sbi = bi
     mut nodes = 2
     if block_start < block_end {
         mut nodes = 3
@@ -13626,13 +13430,13 @@ fn dfvm_graph_block(bi: i64, block_start: i64, block_end: i64) (r: i64)
     mut r = dfvm_ins_builtin(31, 1)
     mut r = dfvm_hl_pop("__g_pool")
     mut r = dfvm_node_edge("__g_c1", "__g_f1", 0)
-    mut r = dfvm_node_spawn(dfvm_node_name(105, sbi), "__g_c1", "__g_f1", 0, 0)
+    mut r = dfvm_node_spawn(dfvm_node_name(105, bi), "__g_c1", "__g_f1", 0, 0)
     if nodes == 3 {
         mut r = dfvm_node_edge("__g_c2", "__g_f2", 8)
-        mut r = dfvm_node_spawn(dfvm_node_name(102, sbi), "__g_c1", "__g_f1", "__g_c2", "__g_f2")
-        mut r = dfvm_node_spawn(dfvm_node_name(111, sbi), "__g_c2", "__g_f2", 0, 0)
+        mut r = dfvm_node_spawn(dfvm_node_name(102, bi), "__g_c1", "__g_f1", "__g_c2", "__g_f2")
+        mut r = dfvm_node_spawn(dfvm_node_name(111, bi), "__g_c2", "__g_f2", 0, 0)
     } else {
-        mut r = dfvm_node_spawn(dfvm_node_name(111, sbi), "__g_c1", "__g_f1", 0, 0)
+        mut r = dfvm_node_spawn(dfvm_node_name(111, bi), "__g_c1", "__g_f1", 0, 0)
     }
     mut r = dfvm_hl_push("__g_q")
     mut r = dfvm_ins_builtin(22, 1)
@@ -13885,7 +13689,6 @@ fn dfvm_func_body(nd: i64) (r: i64)
 {
     let body: i64 = 0
     let name: i64 = 0
-    let snd: i64 = 0
     let params: i64 = 0
     let rets: i64 = 0
     let lvc: i64 = 0
@@ -13893,28 +13696,27 @@ fn dfvm_func_body(nd: i64) (r: i64)
     let pn: i64 = 0
     let p2: i64 = 0
     let rn: i64 = 0
-    mut snd = nd
-    mut name = __mem_load(g_ast_val + snd * 8)
-    mut params = __mem_load(g_ast_a + snd * 8)
-    mut rets = __mem_load(g_ast_b + snd * 8)
-    mut body = __mem_load(g_ast_c + snd * 8)
+    mut name = __mem_load(g_ast_val + nd * 8)
+    mut params = __mem_load(g_ast_a + nd * 8)
+    mut rets = __mem_load(g_ast_b + nd * 8)
+    mut body = __mem_load(g_ast_c + nd * 8)
     mut lvc = 0
     mut g_var_count = 0
     mut r = dfvm_update_offset(name)
     let saved_kern: i64 = 0
     mut saved_kern = g_dfvm_kern
-    mut g_dfvm_kern = is_kern_node(snd)
+    mut g_dfvm_kern = is_kern_node(nd)
     mut g_kfail_n = 0
     let saved_kfn: i64 = 0
     mut saved_kfn = g_kfn
-    if g_dfvm_kern == 1 { mut g_kfn = snd }
+    if g_dfvm_kern == 1 { mut g_kfn = nd }
     if g_dfvm_kern == 1 {
         if g_dfvm_text == 0 {
             mut r = compile_error("a kernel fn is machine code only: write DFVM assembly (no --dfvm), then an object or an executable with the DFVM assembler", name)
         }
         mut r = dfvm_kern_begin(name)
     } else {
-    if ast_field(snd, g_ast_kind) == 24 {
+    if ast_field(nd, g_ast_kind) == 24 {
         mut r = dfvm_coro_begin(name)
     } else {
         mut r = dfvm_func_begin(name)
@@ -13937,8 +13739,8 @@ fn dfvm_func_body(nd: i64) (r: i64)
     }
     mut rc = g_dfvm_ret_code
     if code_is_slice(rc) == 1 {
-        if ast_field(snd, g_ast_kind) == 24 {
-            mut r = error_at(ast_line(snd), "a coroutine cannot give a slice; give its address and its length", name)
+        if ast_field(nd, g_ast_kind) == 24 {
+            mut r = error_at(ast_line(nd), "a coroutine cannot give a slice; give its address and its length", name)
             mut rc = 0
             mut g_dfvm_ret_code = 0
         }
@@ -13960,10 +13762,10 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut saved_rets = g_dfvm_rets
     mut g_dfvm_multi = 0
     mut g_dfvm_rets = rets
-    if ast_field(snd, g_ast_kind) == 19 {
+    if ast_field(nd, g_ast_kind) == 19 {
         if extract_next(rets) > 0 {
             mut g_dfvm_multi = rets
-            mut r = dfvm_multi_check(snd)
+            mut r = dfvm_multi_check(nd)
         }
     }
     // When the function has a result and its last statement is an
@@ -13991,7 +13793,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut g_dfvm_last = 0
     mut g_dfvm_loop = 0
     mut g_dfvm_in_coro = 0
-    if ast_field(snd, g_ast_kind) == 24 {
+    if ast_field(nd, g_ast_kind) == 24 {
         mut g_dfvm_in_coro = 1
     }
     if rets > 0 && g_dfvm_multi == 0 {
@@ -14023,7 +13825,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut g_dfvm_in_coro = saved_coro
     mut g_dfvm_ret_code = saved_ret
     let fkind: i64 = 0
-    mut fkind = ast_field(snd, g_ast_kind)
+    mut fkind = ast_field(nd, g_ast_kind)
     if g_dfvm_multi > 0 {
         mut r = dfvm_multi_ret()
     } else {
@@ -14087,12 +13889,10 @@ fn dfvm_param_decl(name: i64, c: i64, lvc: i64, kind: i64) (r: i64)
 
 fn dfvm_retval(rets: i64) (r: i64)
 {
-    let p2: i64 = 0
     let rn: i64 = 0
     let roff: i64 = 0
-    mut p2 = rets
-    if p2 > 0 {
-        mut rn = extract_name(p2)
+    if rets > 0 {
+        mut rn = extract_name(rets)
         if rn > 0 {
             mut roff = var_lookup(rn)
             if roff >= 0 {
@@ -14293,12 +14093,10 @@ fn dfvm_push(val: i64) (r: i64)
     let stk: i64 = 0
     let sp: i64 = 0
     let sg: i64 = 0
-    let sv: i64 = 0
     mut sg = g_dfvm
-    mut sv = val
     mut stk = __mem_load(sg + 40)
     mut sp = __mem_load(sg + 16)
-    __mem_store(stk + sp * 8, sv)
+    __mem_store(stk + sp * 8, val)
     __mem_store(sg + 16, sp + 1)
     mut r = 0
 }

@@ -16534,17 +16534,15 @@ fn src_has(at: i64, p: i64) (r: i64)
 fn stub_function(at: i64, end: i64) (r: i64)
 {
     let i: i64 = 0
-    let name: i64 = 0
     let params: i64 = 0
     let result: i64 = 0     // 1 behind the colon
     let slots: i64 = 0
-    mut name = at
     mut i = at
     while i < end && __byte_load(g_src, i) > 32 { mut i = i + 1 }
     let len: i64 = 0
-    mut len = i - name
+    mut len = i - at
     mut r = stub_put(".func @")
-    mut r = stub_copy(name, len)
+    mut r = stub_copy(at, len)
     mut r = stub_put("\n")
     while i < end {
         let c: i64 = 0
@@ -16576,7 +16574,7 @@ fn stub_function(at: i64, end: i64) (r: i64)
         }
     }
     mut r = stub_put("ret r: i64\npush_i64 2\npush_str \"this host has no function ")
-    mut r = stub_copy(name, len)
+    mut r = stub_copy(at, len)
     mut r = stub_put("\\n\"\npush_i64 ")
     mut r = stub_num(27 + len)
     mut r = stub_put("\ncall_builtin os_write 3\npop\npush_i64 126\ncall_builtin os_exit 1\npop\npush_i64 0\n")
