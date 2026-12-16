@@ -19,8 +19,14 @@ bootstrap/lex.yy.d
 
 # Test binaries
 bootstrap/minica_test_*
+bootstrap/out
+bootstrap/out_x86
 bootstrap/out.o
 bootstrap/out_exe
+/x86-test
+
+# Tools built by make -C bootstrap tools (dfv, aldb)
+bootstrap/tools/
 
 # IDE / editor
 .vscode/

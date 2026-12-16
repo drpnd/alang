@@ -117,10 +117,12 @@ test_build: minica_test_build
 DFV_OBJS=compiler.o runtime.o optimize.o ir.o ir_debug.o y.tab.o lex.yy.o syntax.o syntax_debug.o arch.o $(LD_OBJS) $(ARCH_OBJS)
 
 tools/dfv: ../tools/dfv.c $(DFV_OBJS)
-	$(CC) -g -Wall -DBASEDIR="$(BASEDIR)" -o tools/dfv ../tools/dfv.c $(DFV_OBJS)
+	@mkdir -p tools
+	$(CC) -g -Wall -I. -DBASEDIR="$(BASEDIR)" -o tools/dfv ../tools/dfv.c $(DFV_OBJS)
 
 tools/aldb: ../tools/aldb.c ../tools/dfv.c $(DFV_OBJS)
-	$(CC) -g -Wall -DBASEDIR="$(BASEDIR)" -DALDB_NO_MAIN -o tools/aldb ../tools/aldb.c ../tools/dfv.c $(DFV_OBJS)
+	@mkdir -p tools
+	$(CC) -g -Wall -I. -DBASEDIR="$(BASEDIR)" -DALDB_NO_MAIN -o tools/aldb ../tools/aldb.c ../tools/dfv.c $(DFV_OBJS)
 
 tools: tools/dfv tools/aldb
 
