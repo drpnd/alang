@@ -2448,9 +2448,8 @@ fn parse_expr() (r: i64)
 
 // === Statements and blocks ===
 
-// A word of the language stands where a name is needed: what is the thing
-// that needs it.  (It was skipped, and the program then did something
-// else.)
+// A word of the language stands where a name is needed: an error that
+// names the thing that needs it (what), and the word is passed over.
 fn name_error(what: i64) (r: i64)
 {
     mut r = error_at(cur_line(), what, 0)
@@ -2887,8 +2886,8 @@ fn parse_return() (r: i64)
 
 // A result without a name, (T): parse_params reads T as the name of a
 // result without a type.  For a type of numbers, bool or string the result
-// also gets T as its type, so that (f64) is a float (it was a whole number,
-// and the float of the last expression came back as its bits).
+// also gets T as its type, so that (f64) is a float and the float of the
+// last expression does not come back as its bits.
 fn unnamed_result(rets: i64) (r: i64)
 {
     let p: i64 = 0
@@ -2951,8 +2950,8 @@ fn parse_yield() (r: i64)
     let done: i64 = 0
     mut r = advance()
     // yield PORT <- VALUE (SYNTAX.md): VALUE goes out on the result PORT
-    // of the coroutine, as __yield_to(number of PORT, VALUE) does.  It
-    // was read as yield PORT < -VALUE.
+    // of the coroutine, as __yield_to(number of PORT, VALUE) does.  <-
+    // is one token, so this is not yield PORT < -VALUE.
     if cur_type() == 1 {
         if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 4 {
             if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 15405 {
