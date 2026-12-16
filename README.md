@@ -28,6 +28,7 @@ It features:
 - **DFVM** — portable bytecode VM with interpreters in C, Swift, WASM, Rust
 - **No libc dependency** — direct syscalls (macOS, Linux, FreeBSD)
 - **Web apps** — WebAssembly modules that call JavaScript and are called by it, with a library for the page
+- **iOS apps** — object files for iPhone and the iOS simulator that call C and Swift and are called by them, with a Swift package that draws the screen
 
 ## Quick Start
 
@@ -133,6 +134,36 @@ of Life; `python3 -m http.server -d OUT` serves it. `extern fn` and
 [SYNTAX.md](SYNTAX.md), "Functions of the host", and
 [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md), "The web").
 
+### Make an iOS App
+
+With `--target=ios` (or `--target=ios-simulator`) the assembler writes an
+object file that goes into an app with Swift. The library `lib/ios.al`
+gives the program the screen, and the Swift package `ios/AlangKit` draws
+it with SwiftUI:
+
+```alang
+import "lib/ios.al"
+
+fn main() (r: i64) {
+    let button: i64 = ios_new("button")
+    ios_set_text(button, "Hello")
+    ios_add(ios_root(), button)
+    ios_on(button, "tap", |v| ios_set_text(v, "Hello, World!"))
+    mut r = 0
+}
+```
+
+```bash
+parser hello.al hello.dfasm
+dfvm-as hello.dfasm hello.o --object --target=ios-simulator
+```
+
+The app adds the package and the object file and starts the program with
+`Alang.start()`; its screen is `AlangScreen()`. `bash
+examples/ios/build.sh` builds Life for iOS without an Xcode project and
+starts it in the booted simulator. `extern fn` and `export fn` are
+functions of C there (see [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md), "iOS").
+
 `parser` and `dfvm-as` are the two programs that
 `selfhost/tests/run_fixed_point.sh WORKDIR` leaves in `WORKDIR/g1`.
 
@@ -192,8 +223,9 @@ alang/
 │   ├── dfvm_wasm.c     # WebAssembly interpreter (older; web/dfvm.js runs compiled programs)
 │   ├── swift/          # Swift interpreter (iOS)
 │   └── rust/           # Rust interpreter
-├── lib/                # Libraries: buffers, JSON, sockets, HTTP, processes, the page of a web app
+├── lib/                # Libraries: buffers, JSON, sockets, HTTP, processes, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
+├── ios/AlangKit/       # Swift package: the host of an alang program in an iOS app
 ├── examples/           # 100+ example programs
 ├── DFIR.md             # DFIR specification
 ├── SYNTAX.md           # EBNF grammar
@@ -220,6 +252,7 @@ alang/
                     ├─► executable, no linker (--exec): Mach-O arm64, ELF aarch64/x86-64
                     ├─► WebAssembly module (--exec --target=web) ──► browser
                     ├─► Mach-O/ELF object file (--object) ──► system linker
+                    ├─► Mach-O object file for iOS (--object --target=ios) ──► app with Swift
                     ├─► machine code in memory, run at once (--run)
                     └─► DFVM bytecode (--bytecode) ──► C / Swift / WASM / Rust interpreter
 ```
@@ -283,7 +316,7 @@ generation can.
 | FreeBSD  | aarch64     | ✅ Self-hosting (FreeBSD 15.1 under QEMU) |
 | FreeBSD  | x86-64      | ✅ Self-hosting (FreeBSD 15.1 under QEMU) |
 | Browser  | WebAssembly | ✅ Compiled (`--target=web`), one thread, no sockets |
-| iOS      | aarch64     | Bytecode in the Swift interpreter only; compiled apps are planned |
+| iOS      | aarch64     | ✅ Compiled (`--target=ios`, `--target=ios-simulator`), through the C library; the simulator verified, a device not yet |
 
 ## Test Results
 

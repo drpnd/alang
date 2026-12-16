@@ -1,0 +1,37 @@
+// swift-tools-version: 5.9
+//
+// AlangKit: the host of an alang program in an iOS app.  The program is an
+// object file that dfvm-as writes (--object --target=ios, or
+// --target=ios-simulator for the simulator); AlangKit has the functions of
+// lib/ios.al, which it draws with SwiftUI, and calls the program.
+//
+// In an Xcode project: add this package, add the object file of the
+// program to the app target ("Link Binary With Libraries", or
+// OTHER_LDFLAGS), and start the program in the app.  The object file is
+// for arm64 only: leave x86_64 out of the simulator's architectures
+// (EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64).
+//
+//   import SwiftUI
+//   import AlangKit
+//
+//   @main
+//   struct MyApp: App {
+//       init() { Alang.start() }
+//       var body: some Scene { WindowGroup { AlangScreen() } }
+//   }
+//
+// examples/ios/build.sh builds an app without Xcode's project files.
+import PackageDescription
+
+let package = Package(
+    name: "AlangKit",
+    platforms: [.iOS("18.0")],
+    products: [
+        .library(name: "AlangKit", targets: ["AlangKit"]),
+    ],
+    targets: [
+        // the functions that the program of alang gives (alang.h)
+        .target(name: "CAlang"),
+        .target(name: "AlangKit", dependencies: ["CAlang"]),
+    ]
+)
