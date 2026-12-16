@@ -14,8 +14,7 @@
 // (selfhost/bootstrap_os.al).
 
 // The output path: the second argument that is not a flag (the first is
-// the source file).  It used to be argv[2] whatever stood there, so a flag
-// in front of the file names made the compiler write over its own input.
+// the source file), wherever the flags stand.
 let g_out_arg: i64 = 0
 
 let g_route_name: i64 = 0
@@ -1873,9 +1872,8 @@ fn parse_closure() (r: i64)
     }
     mut r = advance()
     // Parameters are names separated by commas, up to the closing '|'.
-    // Any other token ends the list with an error.  The loop used to keep
-    // waiting for '|' without consuming such a token, so a missing '|'
-    // made the compiler run forever.
+    // Any other token ends the list with an error, so that a missing '|'
+    // cannot keep the loop waiting.
     while pdone == 0 {
         if is_op(124) == 1 {
             mut pdone = 1
@@ -3371,8 +3369,8 @@ fn const_eval(nd: i64) (r: i64)
 }
 
 // The initial value of the global gidx, named gname: the expression at the
-// current token.  A value that is not a constant used to be dropped without
-// a word (`-5` started as 0, `2 + 3` as 2); now it is an error.
+// current token, which must be a constant (const_eval); anything else is
+// an error.
 fn glob_init_value(gidx: i64, gname: i64) (r: i64)
 {
     let nd: i64 = 0
@@ -5542,13 +5540,12 @@ fn my_str_eq(s1: i64, s2: i64) (r: i64)
 }
 // === Name table ===
 // The variable, function, global, struct-field, enum and type tables store
-// and compare the value returned by str_hash(name).  That value used to be
-// the raw djb2 hash, so two different names with the same hash (x1/vs,
-// c1/as, ts/v1, u8/sz, set/sg2, dst/f32, ...) were treated as one
-// identifier.  str_hash now interns the name: the hash only picks the
-// starting bucket, the strings themselves are compared, and the result is
-// the address of the table's own copy of the name, which is the same for
-// equal names and different for different ones.
+// and compare the value returned by str_hash(name).  str_hash interns the
+// name: the hash only picks the starting bucket, the strings themselves
+// are compared, and the result is the address of the table's own copy of
+// the name, which is the same for equal names and different for different
+// ones.  (A hash alone is not enough: x1 and vs, c1 and as, u8 and sz
+// have the same djb2 hash.)
 let g_intern_tab: i64 = 0
 let g_intern_count: i64 = 0
 let g_intern_pool: i64 = 0
@@ -5611,7 +5608,6 @@ fn str_hash(s: i64) (r: i64)
     let found: i64 = 0
     mut found = 0
     if s == 0 {
-        // The old hash loop dereferenced the null pointer and crashed here.
         puts("error: internal: identifier lookup with a null name")
         sys_exit(1)
     }
@@ -6578,14 +6574,8 @@ fn dfvm_make_float(ip: i64, fv: i64, fd: i64) (r: i64)
 // Copies the string s to the end of the string area of the DFVM program
 // and returns its offset there.  The code generator calls it for string
 // constants, the interpreter for strings made while a program runs.
-//
-// It used to keep a table that was meant to hand out the same offset for
-// the same string again.  The table was searched by address, not by
-// text; its entries were two slots wide but written one slot apart, so
-// a hit on any entry but the last returned the address of the next
-// string as the offset; and it had no bound, so the 1024th string wrote
-// past its end.  Every string is simply added now, and the bound of the
-// area is checked.
+// Every string is added, also one that is there already, and the bound
+// of the area is checked.
 fn dfvm_str_add(s: i64) (r: i64)
 {
     let off: i64 = 0
@@ -7322,10 +7312,9 @@ fn dfvm_ins_slot(op: i64, slot: i64, name: i64) (r: i64)
 }
 
 // call @NAME NARGS.  In the bytecode the operand is the callee's code
-// offset, which is only known once the callee has been emitted, so the
-// place is remembered and filled in by dfvm_fix_calls.  (It used to be
-// written at once, and a call to a function defined further down the file
-// went to the first function instead.)
+// offset, which is only known once the callee has been emitted (it may be
+// defined further down the file), so the place is remembered and filled
+// in by dfvm_fix_calls.
 fn dfvm_ins_call(fnidx: i64, nargs: i64) (r: i64)
 {
     let fns: i64 = 0
@@ -8489,9 +8478,8 @@ fn dfvm_closure(nd: i64) (r: i64)
     }
     // Branch over the closure body
     mut br_pos = dfvm_br_fwd(80)
-    // Every closure gets its own name "__cl_N".  The name used to live in
-    // one shared buffer with a single digit, so the function table showed
-    // the last closure's name for all of them.
+    // Every closure gets a name of its own, "__cl_N", in a buffer of its
+    // own (dfvm_closure_name).
     let cn: i64 = 0
     mut cn = g_closure_counter
     mut cname = dfvm_closure_name(cn)
