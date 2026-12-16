@@ -113,6 +113,7 @@ All notable changes to alang are documented here. The format is based on
 - `selfhost/tests/run_vec_bench.sh` measures a matrix of bf16 weights times a vector with the loop of `gemma_inference.al` and with `__vec_dot_bf16_f32`
 
 ### Fixed
+- Self-hosting compiler: builtins are known by their whole name, from one table (`bi_init` in `selfhost/parser.al`). The builtins below 37 were known by a few letters at fixed places of the name, so a name that is no builtin but has those letters was taken for one (`__store_bf16` for `__str_eq`, `__alloc` for `__alloca`, `__fabsf` for `__fadd`, `__fseek` for `__fsub`, `__strlen` for `__str_len`, any `__ca...` for `__call_fn`) and is now `unknown builtin function`; and `__chan_recv` and `__chan_send` became `__chan_recv_b` and `__chan_send_b` when a byte past the end of the name, in the next string of the compiler, was a `b` (`lib/tests/graph_test.al` got `__chan_recv_b` in one place)
 - Self-hosting compiler: syntax that it took without a message and compiled to something else is an error with its line: `and` and `or` (the condition ended before the word: `if a == 2 and a < 2` tested `a == 2`), `fn f() -> T` and `fn f() T` (a call gave 0), `<-` outside `yield PORT <- VALUE` (`a<-1` was `a < -1`), words before the `{` of a block, and an unexpected token in a `struct`
 - Self-hosting compiler: `let p: *T = e` left `p` at 0, and a field of type `*T` in a `struct` made the compiler loop for ever; `*T` is an address, an `i64`
 - Self-hosting compiler: `else if` took the statements after the whole `if` into its last `else` branch
@@ -184,6 +185,7 @@ All notable changes to alang are documented here. The format is based on
 - Examples: `gemma_inference.al`, `stdlib.al` (files and standard streams), `tcp_client.al` and `tcp_echo_server.al` make their system calls by name and run on every target; `run_gemma_check.sh` no longer rewrites the numbers for Linux. The time and process functions of `stdlib.al` still call `__syscall` with the numbers of macOS
 
 ### Removed
+- `src/bootstrap`, the C compiler of 2020, which nothing built; copies of built programs (`bootstrap/tools/dfv`, `aldb`, `bootstrap/out`, `bootstrap/out_x86`, `x86-test`); the `ChangeLog` stub
 - Self-hosting compiler: the machine code generator for aarch64 and x86-64, its object file and executable writers (Mach-O, ELF) and its code signature. `--exec`, `--elf` and `--mach-o` report that `dfvm-as` does this now. `parser.al` went from 17,560 to 8,539 lines
 - `selfhost/tests/run_dfvm_fixed_point.sh` (its checks are in `run_fixed_point.sh`), `ALANG_LINK=dfvm` and `DFVM_LINK=exec` (the only path now)
 - FreeBSD programs from the machine code generator of the self-hosting compiler (the DFVM assembler writes them now, see Added). The bootstrap compiler is unchanged
