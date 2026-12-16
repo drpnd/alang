@@ -1,7 +1,8 @@
 // DFVM assembler
 //
 // Reads DFVM assembly text (described in dfvm/ASSEMBLY.md, written by
-// the compiler selfhost/parser.al or by hand) and does one of four things:
+// the compiler selfhost/parser.al or by hand) and does one of these
+// things (usage() has the whole list of options):
 //
 //   dfvm-as INPUT OUTPUT --bytecode
 //       DFVM bytecode, the .dfvm file that the DFVM interpreters run.
@@ -9,15 +10,22 @@
 //   dfvm-as INPUT OUTPUT --object [--target=macos|linux|freebsd] [--aarch64|--x86-64]
 //       An object file with machine code for the system linker: Mach-O
 //       for macOS (aarch64), ELF for Linux and FreeBSD (aarch64 or
-//       x86-64).
+//       x86-64).  --target=ios and --target=ios-simulator write Mach-O
+//       objects for iOS, whose code calls the C library (--libc does
+//       that on macOS too).
 //
 //   dfvm-as INPUT OUTPUT --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64]
 //       The same machine code as a whole program that can be run, with no
 //       linker: a signed Mach-O executable or an ELF executable.
+//       --target=web writes a WebAssembly module instead.
 //
 //   dfvm-as INPUT --run [ARGUMENT...]
 //       The just-in-time path: the same machine code, written into memory
 //       and run at once, with no file and no linker.
+//
+// --simd= picks the vector instructions of x86-64 code, --host-stubs
+// gives every .extern function a body, --strip leaves the names of the
+// functions out of a WebAssembly module.
 //
 // The builtins that are written in alang (selfhost/dfvm_rt.al: the string
 // builtins and the channels) are part of this file as DFVM assembly: see
@@ -15625,8 +15633,6 @@ fn macho_symbols(data_addr: i64) (r: i64)
     mut r = 0
 }
 
-// === Main ===
-
 // === Running the code from memory (--run) ===
 
 // Store the 32 bits of v at addr.
@@ -16064,7 +16070,7 @@ fn sha256(data: i64, len: i64, out: i64) (r: i64)
     mut r = 0
 }
 
-// --- Mach-O (macOS, arm64) ---
+// === Mach-O executables (macOS, arm64) ===
 //
 //   file offset 0      mach_header_64 and 13 load commands (808 bytes)
 //   file offset 1024   the code
@@ -16415,6 +16421,8 @@ fn write_macho_exec(path: i64) (r: i64)
     mut r = write_exec_file(path, g_out, total)
 }
 
+// === The command line ===
+
 fn usage() (r: i64)
 {
     mut r = put(2, "usage: dfvm-as INPUT OUTPUT --bytecode")
@@ -16473,6 +16481,8 @@ fn usage() (r: i64)
     mut r = put_nl(2)
     mut r = 2
 }
+
+// === Functions of the host as stubs (--host-stubs) ===
 
 // --host-stubs: 1 when the functions of the host get bodies here.
 let g_stubs: i64 = 0
@@ -16623,6 +16633,10 @@ fn host_stubs() (r: i64)
     mut g_src_len = g_stub_n
 }
 
+// === Main ===
+
+// Read the assembly at in_path and write what g_fmt asks for to out_path
+// (or run it, --run).
 fn assemble(in_path: i64, out_path: i64) (r: i64)
 {
     mut g_in_path = in_path
