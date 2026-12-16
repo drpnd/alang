@@ -1864,6 +1864,233 @@ compile_fails "error_unknown_vec_builtin" \
     "unknown builtin function: __vec_dot_f64"
 
 echo ""
+echo "--- Syntax that was taken in silence (design document 12, 2026-12-16) ---"
+
+# and and or are not operators (as in Rust): the condition ended before
+# the word and the rest was dropped, so the first if took a == 2 alone.
+compile_fails "error_and_is_no_operator" \
+    'fn main() (r: i64) { let a = 2 if a == 2 and a < 2 { println(1) } mut r = 0 }' \
+    "line 1: and is not an operator: write &&"
+compile_fails "error_or_is_no_operator" \
+    'fn main() (r: i64) { let a = 2
+    while a == 3 or a == 4 { mut a = 0 } mut r = 0 }' \
+    "line 2: or is not an operator: write ||"
+# A name and or or is still a name.
+compile_and_run "and_or_as_names" \
+    'fn and(x: i64) (r: i64) { mut r = x + 1 }
+fn main() (r: i64) { let or = 3 let x = and(or) println(x)
+    and(1) mut r = 0 }' \
+    "4" exact
+# Words before the { of a block were dropped.
+compile_fails "error_block_needs_its_brace" \
+    'fn main() (r: i64) { let a = 2 if a == 2 a < 2 { println(1) } mut r = 0 }' \
+    "line 1: expected { to open a block"
+
+# -> T after the parameters is not syntax: the function had no result,
+# and a call gave 0.
+compile_fails "error_result_with_arrow" \
+    'fn dbl(x: i64) -> i64 { x * 2 }
+fn main() (r: i64) { println(dbl(21)) mut r = 0 }' \
+    "line 1: a result is declared as (T) or (NAME: T) after the parameters, not with ->: dbl"
+compile_fails "error_result_without_parentheses" \
+    'fn dbl(x: i64) i64 { x * 2 }
+fn main() (r: i64) { println(dbl(21)) mut r = 0 }' \
+    "line 1: a result is declared as (T) or (NAME: T) after the parameters: dbl"
+
+# else if took the statements after the whole if into its else branch.
+compile_and_run "else_if_chain" \
+    'fn pick(x: i64) (r: i64) {
+    if x == 1 { mut r = 10 } else if x == 2 { mut r = 20 } else if x == 3 { mut r = 30 } else { mut r = 40 }
+    if x == 9 { mut r = 90 } else if x == 8 { mut r = 80 }
+    mut r = r + 1
+}
+fn main() (r: i64) { println(pick(1)) println(pick(2)) println(pick(3)) println(pick(4)) println(pick(8)) mut r = 0 }' \
+    "11
+21
+31
+41
+81" exact
+
+# let p: *T = e left p at 0 (the * was not read, nor what came after
+# it), and a field of type *T made the compiler loop for ever.
+compile_and_run "pointer_types" \
+    'struct Node { val: i64, next: *Node }
+let g: *u8 = 0
+fn first(p: *i64) (r: i64) { mut r = __mem_load(p) }
+fn main() (r: i64) {
+    let a = __malloc(64)
+    let p: *i64 = a
+    __mem_store(p, 7)
+    let q: *f64 = p
+    println(first(q))
+    let n: Node = Node { val: 5, next: a }
+    println(n.next == a)
+    mut g = a
+    println(g == p)
+    mut r = 0
+}' \
+    "7
+1
+1" exact
+compile_fails "error_struct_unexpected_token" \
+    'struct S { x: i64; y: i64 }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: a struct is { NAME: TYPE, ... }: unexpected token in it: S"
+
+# return alone gives the result variable (it gave 0), and a result
+# without a name, (f64), is a float (its bits came back as a whole number).
+compile_and_run "return_alone_and_unnamed_result" \
+    'fn find(a: i64, b: i64) (r: i64) { if a > 0 { mut r = a return } if b > 0 { mut r = b return } mut r = 0 }
+fn half(x: i64) (f64) { __i2f(x) * 0.5 }
+fn main() (r: i64) { println(find(5, 10) + find(0 - 1, 7) + find(0 - 1, 0 - 1)) println(__f2i(half(9) * 2.0)) mut r = 0 }' \
+    "12
+9" exact
+
+# yield PORT <- VALUE sends VALUE on the result PORT of the coroutine, as
+# __yield_to does; it was read as yield PORT < -VALUE.
+compile_and_run "yield_to_a_port" \
+    'coro split(n: i64) (even: i64, odd: i64) {
+    for i in 0..n { if i % 2 == 0 { yield even <- i } else { yield odd <- i * 10 } }
+}
+fn main() (r: i64) {
+    let c = __coro_create(split, 4)
+    for k in 0..4 { let v = __coro_resume(c) println(__coro_port(c) * 1000 + v) }
+    mut r = 0
+}' \
+    "0
+1010
+2
+1030" exact
+compile_fails "error_yield_to_unknown_port" \
+    'coro c(n: i64) (out: i64) { yield bad <- n }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: yield PORT <- VALUE: the port is a result of the coroutine"
+compile_fails "error_yield_to_port_in_a_function" \
+    'fn f(n: i64) (out: i64) { yield out <- n }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: yield PORT <- VALUE stands in a coroutine (coro)"
+# <- is one token, as in the bootstrap: a<-1 is no longer a < -1.
+compile_fails "error_arrow_outside_yield" \
+    'fn main() (r: i64) { let a = 2 if a<-1 { println(1) } mut r = 0 }' \
+    "line 1: <- stands only in yield PORT <- VALUE"
+compile_and_run "less_than_negative" \
+    'fn main() (r: i64) { let a = 0 - 2 if a < -1 { println(1) } mut r = 0 }' \
+    "1"
+
+# Several results: let (a, b) = f(...) takes them all (a call gave the
+# first alone).  Two words come back with ret2, 3 to 8 with retn.
+compile_and_run "several_results" \
+    'fn div_mod(a: i64, b: i64) (q: i64, rem: i64) { mut q = a / b mut rem = a % b }
+fn order(a: i64, b: i64) (lo: i64, hi: f64) {
+    if a < b { mut lo = a mut hi = __i2f(b) return }
+    mut lo = b
+    mut hi = __i2f(a)
+}
+fn check(x: i64) (ok: bool, v: i64) { mut ok = x > 0 mut v = x * 2 }
+fn three(a: i64) (x: i64, y: i64, z: i64) { mut x = a mut y = a * 10 mut z = a * 100 }
+fn squares(n: i64) (s: [i64], total: i64) {
+    mut s = make([i64], n)
+    mut total = 0
+    for i in 0..n { mut s[i] = i * i mut total += i * i }
+}
+fn eight() (a: i64, b: i64, c: i64, d: i64, e: i64, f: f64, g: i64, h: i64) {
+    mut a = 1 mut b = 2 mut c = 3 mut d = 4 mut e = 5 mut f = 6.5 mut g = 7 mut h = 8
+}
+fn two_slices(n: i64) (p: [i64], q: [i32]) { mut p = make([i64], n) mut q = make([i32], n + 1) mut p[0] = 42 mut q[n] = 7 }
+coro gen(n: i64) (r: i64) {
+    for i in 0..n { let (x, y, z) = three(i) yield x + y + z }
+    mut r = 0
+}
+fn main() (r: i64) {
+    let (q, rem) = div_mod(7, 2)
+    println(q * 10 + rem)
+    let (lo, hi) = order(9, 4)
+    println(lo * 10 + __f2i(hi))
+    mut (q, _) = div_mod(100, 7)
+    println(q)
+    let (ok, v) = check(5)
+    if !ok { println(0) } else { println(v) }
+    let (ok2, v2) = check(0 - 5)
+    if !ok2 { println(1) } else { println(v2) }
+    let (x, y, z) = three(3)
+    println(x + y + z)
+    let (s, t) = squares(5)
+    println(s.len * 1000 + s[4] * 10 + t)
+    let (a, b, c, d, e, f, g, h) = eight()
+    println(a + b + c + d + e + g + h + __f2i(f * 2.0))
+    let (sp, sq) = two_slices(3)
+    println(sp.len * 1000 + sq.len * 100 + sp[0] + sq[3])
+    let (_, _, w) = three(9)
+    println(w)
+    let co = __coro_create(gen, 3)
+    for k in 0..3 { println(__coro_resume(co)) }
+    div_mod(1, 1)
+    mut r = 0
+}' \
+    "31
+49
+14
+10
+1
+333
+5190
+43
+3449
+900
+0
+111
+222" exact
+compile_fails "error_several_results_as_one_value" \
+    'fn div_mod(a: i64, b: i64) (q: i64, rem: i64) { mut q = a / b mut rem = a % b }
+fn main() (r: i64) { println(div_mod(7, 2)) mut r = 0 }' \
+    "line 2: the function gives several results, not one value: take them with let (a, b) = f(...): div_mod"
+compile_fails "error_several_results_count" \
+    'fn div_mod(a: i64, b: i64) (q: i64, rem: i64) { mut q = a / b mut rem = a % b }
+fn main() (r: i64) { let (a, b, c) = div_mod(7, 2) mut r = 0 }' \
+    "line 2: the number of names is not the number of results of the function: div_mod"
+compile_fails "error_several_results_of_one" \
+    'fn one(a: i64) (r: i64) { mut r = a }
+fn main() (r: i64) { let (a, b) = one(7) mut r = 0 }' \
+    "line 2: the function gives one result: write let NAME = ...: one"
+compile_fails "error_several_results_without_names" \
+    'fn two(a: i64) (i64, i64) { a }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: a function with several results names each one with its type"
+compile_fails "error_several_results_return_value" \
+    'fn two(a: i64) (q: i64, rem: i64) { return a }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: a function with several results returns them with return alone"
+compile_fails "error_several_results_from_a_closure" \
+    'fn main() (r: i64) { let f = |x: i64| (a: i64, b: i64) { mut a = x mut b = x } mut r = 0 }' \
+    "a closure gives one result"
+compile_fails "error_several_results_of_a_value" \
+    'fn main() (r: i64) { let f = |x: i64| x let (a, b) = f(1) mut r = 0 }' \
+    "line 1: let (a, b) = CALL takes the results of a call of a function of the program by its name"
+# The bootstrap gave the first result alone: it reports a function with
+# several results instead (on macOS, where it is built).
+if [ -x "$ROOT/bootstrap/minica_test_build" ]; then
+    TOTAL=$((TOTAL + 1))
+    printf '%s\n' 'fn two(a: i64) (q: i64, rem: i64) { mut q = a mut rem = a }
+fn main() (r: i64) { mut r = two(1) }' > "$TMPDIR/bootstrap_two.al"
+    if "$ROOT/bootstrap/minica_test_build" "$TMPDIR/bootstrap_two.al" \
+        "$TMPDIR/bootstrap_two.o" --aarch64 --mach-o > "$TMPDIR/bootstrap_two.log" 2>&1; then
+        echo "FAIL: bootstrap_rejects_several_results - the bootstrap returned 0"
+        FAIL=$((FAIL + 1))
+    elif ! grep -q "a function with several results is not built in the bootstrap: two" \
+        "$TMPDIR/bootstrap_two.log"; then
+        echo "FAIL: bootstrap_rejects_several_results - no message"
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: bootstrap_rejects_several_results"
+        PASS=$((PASS + 1))
+    fi
+fi
+compile_fails "error_several_results_too_many_words" \
+    'fn nine() (a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64) { mut a = 1 }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: the results of a function take 8 words at most (a slice is 2): nine"
+
+echo ""
 echo "--- Literals, escapes and the last expression ---"
 
 # The escapes of design document 01 in a string: every byte is printed.

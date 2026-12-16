@@ -4620,6 +4620,13 @@ _func(dfir_compiler_t *c, func_t *fn)
     /* Bind return values */
     fb->has_ret = 0;
     fb->ret_ssa_id = 0;
+    if (fn->rets && fn->rets->head && fn->rets->head->next) {
+        /* A call gave the first result alone; the self-hosted compiler
+           takes them all with let (a, b) = f(...). */
+        fprintf(stderr, "error: a function with several results is not "
+                "built in the bootstrap: %s\n", fn->id);
+        c->error = 1;
+    }
     if (fn->rets) {
         arg_t *r = fn->rets->head;
         while (r) {

@@ -2837,6 +2837,121 @@ dfvm_object_test "obj_two_results" \
 .endfunc' \
     "11 40 -8" 0
 
+# Several results in the language: let (a, b) = f(...) takes them, two
+# words with ret2 and push_ret2, 3 to 8 with retn N and push_retn K (a
+# slice takes two words); _ drops one.
+dfvm_test "dfvm_several_results" \
+    'fn div_mod(a: i64, b: i64) (q: i64, rem: i64) { mut q = a / b mut rem = a % b }
+fn three(a: i64) (x: i64, y: f64, z: i64) { mut x = a mut y = __i2f(a) * 1.5 mut z = a * 100 }
+fn squares(n: i64) (s: [i64], total: i64) {
+    mut s = make([i64], n)
+    mut total = 0
+    for i in 0..n { mut s[i] = i * i mut total += i * i }
+}
+fn eight(k: i64) (a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) {
+    mut a = k mut b = k + 1 mut c = k + 2 mut d = k + 3 mut e = k + 4 mut f = k + 5 mut g = k + 6
+    mut h = k + 7
+    if k > 100 { return }
+    mut h = 0 - 1
+}
+fn main() (r: i64) {
+    let (q, rem) = div_mod(17, 5)
+    println(q * 10 + rem)
+    let (x, y, z) = three(4)
+    println(x + __f2i(y) + z)
+    let (s, t) = squares(4)
+    println(s.len * 1000 + s[3] * 10 + t)
+    let (a, b, c, d, e, f, g, h) = eight(1)
+    println(a + b + c + d + e + f + g + h)
+    let (_, _, _, _, _, _, _, h2) = eight(200)
+    println(h2)
+    mut (q, _) = div_mod(100, 7)
+    println(q)
+    mut r = 0
+}' \
+    "32 410 4104 27 207 14"
+
+# Three to eight words: retn N returns them, push_retn K pushes the word
+# K after the call (after push_retn K - 1), after call or call_ptr.
+dfvm_object_test "obj_several_results" \
+    '.func @three
+    param a: i64
+    ret r: i64
+    push_local a
+    push_local a
+    push_i64 10
+    i64.mul
+    push_local a
+    push_i64 100
+    i64.mul
+    retn 3
+.endfunc
+.func @eight
+    ret r: i64
+    push_i64 1
+    push_i64 2
+    push_i64 3
+    push_i64 4
+    push_i64 5
+    push_i64 6
+    push_i64 7
+    push_i64 8
+    retn 8
+.endfunc
+.func @main
+    param argc: i64
+    param argv: i64
+    ret r: i64
+    local x: i64
+    local y: i64
+    local z: i64
+    push_i64 7
+    call @three 1
+    push_retn 2
+    push_retn 3
+    pop_local z
+    pop_local y
+    pop_local x
+    push_local x
+    call_builtin println_i64 1
+    pop
+    push_local y
+    call_builtin println_i64 1
+    pop
+    push_local z
+    call_builtin println_i64 1
+    pop
+    call @eight 0
+    push_retn 2
+    push_retn 3
+    push_retn 4
+    push_retn 5
+    push_retn 6
+    push_retn 7
+    push_retn 8
+    i64.sub
+    i64.add
+    i64.add
+    i64.add
+    i64.add
+    i64.add
+    i64.add
+    call_builtin println_i64 1
+    pop
+    push_fn @three
+    push_i64 2
+    call_ptr 2
+    push_retn 2
+    push_retn 3
+    i64.sub
+    i64.add
+    call_builtin println_i64 1
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "7 70 700 20 -178" 0
+
 # bounds_fail: the message for an index outside a slice, on the standard
 # error, and the exit status 101.
 bounds_fail_test() {
@@ -4946,6 +5061,85 @@ L1:
     ret
 .endfunc' \
     ":11: error: push_ret2 must come right after call or call_ptr"
+
+# push_retn K takes the word K of the results of the call just made:
+# push_retn 2 right after the call, then 3, 4, ... in order.  retn
+# returns 3 to 8 words (ret2 two), and not from a coroutine.
+dfvm_asm_error_test "asm_err_push_retn_without_call" \
+    '.func @main
+    ret r: i64
+    push_i64 1
+    push_retn 2
+    ret
+.endfunc' \
+    ":4: error: push_retn must come right after call or call_ptr"
+
+dfvm_asm_error_test "asm_err_push_retn_first_word" \
+    '.func @f
+    ret r: i64
+    push_i64 1
+    push_i64 2
+    push_i64 3
+    retn 3
+.endfunc
+.func @main
+    ret r: i64
+    call @f 0
+    push_retn 3
+    ret
+.endfunc' \
+    ":11: error: push_retn 2 comes first after the call"
+
+dfvm_asm_error_test "asm_err_push_retn_order" \
+    '.func @f
+    ret r: i64
+    push_i64 1
+    push_i64 2
+    push_i64 3
+    push_i64 4
+    retn 4
+.endfunc
+.func @main
+    ret r: i64
+    call @f 0
+    push_retn 2
+    push_retn 4
+    ret
+.endfunc' \
+    ":13: error: push_retn takes the words in order: 2, 3, ..."
+
+dfvm_asm_error_test "asm_err_push_retn_word" \
+    '.func @main
+    ret r: i64
+    call @main 0
+    push_retn 9
+    ret
+.endfunc' \
+    ":4: error: push_retn takes the word 2 to 8 of the results"
+
+dfvm_asm_error_test "asm_err_retn_count" \
+    '.func @main
+    ret r: i64
+    push_i64 1
+    push_i64 2
+    retn 2
+.endfunc' \
+    ":5: error: retn returns 3 to 8 words (ret2 two)"
+
+dfvm_asm_error_test "asm_err_retn_in_coroutine" \
+    '.coro @c
+    ret r: i64
+    push_i64 1
+    push_i64 2
+    push_i64 3
+    retn 3
+.endfunc
+.func @main
+    push_i64 0
+    ret
+.endfunc' \
+    ":6: error: a coroutine has one result: retn is for a .func" \
+    --object
 
 dfvm_asm_error_test "asm_err_ret2_in_coroutine" \
     '.coro @c

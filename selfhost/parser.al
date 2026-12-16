@@ -1039,6 +1039,8 @@ fn lex_op(c: i32) (r: i64)
         }
         if c == 33 { if n == 61 { mut code = 8645 } }
         if c == 60 { if n == 61 { mut code = 15485 } }
+        // <- (SYNTAX.md): yield PORT <- VALUE.  a <- b was a < -b.
+        if c == 60 { if n == 45 { mut code = 15405 } }
         if c == 62 { if n == 61 { mut code = 15997 } }
         if c == 46 { if n == 46 { mut code = 11822 } }
         if c == 43 { if n == 61 { mut code = 11069 } }
@@ -1341,12 +1343,12 @@ fn parse_type_ext() (r: i64)
 {
     let t: i64 = 0
     mut g_type_inner = 0
-    // Check for *T (pointer type)
+    // *T: a pointer is an address, a whole number (i64), whatever T is
     if is_op(42) == 1 {
         mut r = advance()
         let inner: i64 = 0
         mut inner = parse_type_ext()
-        mut r = inner
+        mut t = "i64"
     } else {
     if is_op(91) == 1 {
         mut t = parse_slice_type()
@@ -1911,6 +1913,9 @@ fn parse_closure() (r: i64)
             if __mem_load(g_tok_type + (g_tok_idx + 2) * 8) == 4 {
                 if __mem_load(g_tok_val + (g_tok_idx + 2) * 8) == 58 {
                     mut rets = parse_params()
+                    if extract_next(rets) > 0 {
+                        mut r = parse_error("a closure gives one result; a function of the program may give several")
+                    }
                     mut is_block = 1
                     if is_op(123) == 0 {
                         mut r = parse_error("closure: expected '{' after the result declaration")
@@ -2305,6 +2310,7 @@ fn cmp_op() (r: i64)
 {
     mut r = 0
     if is_op(60) == 1 { mut r = 60 }
+    if is_op(15405) == 1 { mut r = 60 }
     if is_op(62) == 1 { mut r = 62 }
     if is_op(15485) == 1 { mut r = 15485 }
     if is_op(15997) == 1 { mut r = 15997 }
@@ -2318,8 +2324,15 @@ fn parse_cmp() (r: i64)
     mut nd = parse_bit_or()
     mut op = cmp_op()
     while op != 0 {
-        mut r = advance()
-        mut rhs = parse_bit_or()
+        if is_op(15405) == 1 {
+            // <- outside yield PORT <- VALUE: the program meant < -
+            mut r = error_at(cur_line(), "<- stands only in yield PORT <- VALUE; for less than a negative number write < -", 0)
+            mut r = advance()
+            mut rhs = emit_binop(45, emit_int(0), parse_bit_or())
+        } else {
+            mut r = advance()
+            mut rhs = parse_bit_or()
+        }
         mut nd = emit_binop(op, nd, rhs)
         mut op = cmp_op()
     }
@@ -2350,12 +2363,38 @@ fn parse_eq_ne() (r: i64)
     mut r = nd
 }
 
+// `and` and `or` are not operators (as in Rust; write && and ||).  The
+// word op (9798 for and, 31870 for or) right after an operand on the same
+// line is an error: the parser took it for the end of the expression and
+// dropped the rest, so `if a == 2 and a < 2` tested a == 2 alone.  Gives
+// 1 there, after the message, so that the caller reads the rest as the
+// operator's right operand and the error comes once.
+fn logic_word(op: i64) (r: i64)
+{
+    let w: i64 = 0
+    mut r = 0
+    if cur_type() == 1 && g_tok_idx > 0 {
+        if __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
+            if op == 9798 { mut w = my_str_eq(cur_val(), "and") }
+            if op == 31870 { mut w = my_str_eq(cur_val(), "or") }
+            if w == 1 {
+                if op == 9798 {
+                    mut r = error_at(cur_line(), "and is not an operator: write &&", 0)
+                } else {
+                    mut r = error_at(cur_line(), "or is not an operator: write ||", 0)
+                }
+                mut r = 1
+            }
+        }
+    }
+}
+
 fn parse_logic_and() (r: i64)
 {
     let nd: i64 = 0
     let rhs: i64 = 0
     mut nd = parse_eq_ne()
-    while is_op(9798) == 1 {
+    while is_op(9798) + logic_word(9798) > 0 {
         mut r = advance()
         mut rhs = parse_eq_ne()
         mut nd = emit_binop(9798, cond_check(nd), cond_check(rhs))
@@ -2368,7 +2407,7 @@ fn parse_expr() (r: i64)
     let nd: i64 = 0
     let rhs: i64 = 0
     mut nd = parse_logic_and()
-    while is_op(31870) == 1 {
+    while is_op(31870) + logic_word(31870) > 0 {
         mut r = advance()
         mut rhs = parse_logic_and()
         mut nd = emit_binop(31870, cond_check(nd), cond_check(rhs))
@@ -2445,7 +2484,13 @@ fn parse_block() (r: i64)
     let s: i64 = 0
     let wrapper: i64 = 0
     let blk_done: i64 = 0
-    if is_op(123) == 1 { mut r = advance() }
+    // Without the {, the statements up to the next } became the block
+    // and the words before them were dropped without a message.
+    if is_op(123) == 1 {
+        mut r = advance()
+    } else {
+        mut r = error_at(cur_line(), "expected { to open a block", 0)
+    }
     while blk_done == 0 {
         if is_op(125) == 1 {
             mut blk_done = 1
@@ -2468,7 +2513,156 @@ fn parse_block() (r: i64)
     mut r = first
 }
 
+// let (a, b) = f(...) and mut (a, b) = f(...) take the results of a
+// function that gives several (node kind 32: val 1 for let, a the list
+// of names, b the call).  The parser reads them here; dfvm_multi_let
+// checks the call and writes the code.
 fn parse_let() (r: i64)
+{
+    let t: i64 = 0
+    mut t = g_tok_idx + 1
+    if is_kw(2) == 1 {
+        if __mem_load(g_tok_type + t * 8) == 5 {
+            if __mem_load(g_tok_val + t * 8) == 3 { mut t = t + 1 }
+        }
+    }
+    if tok_is_op(t, 40) == 1 {
+        mut r = parse_let_results()
+    } else {
+        mut r = parse_let_one()
+    }
+}
+
+// A name of let (a, b) = f(...) is a bool when the result of f at its
+// place is one (for the ! operator).  f may come later in the file, so
+// the tokens are searched: fn f ... ( ... ) ( RESULTS ).
+fn result_is_bool(fname: i64, k: i64) (r: i64)
+{
+    let i: i64 = 0
+    let depth: i64 = 0
+    let n: i64 = 0
+    let found: i64 = 0
+    mut r = 0
+    mut i = 0
+    while __mem_load(g_tok_type + i * 8) != 0 && found == 0 {
+        if __mem_load(g_tok_type + i * 8) == 5 && __mem_load(g_tok_val + i * 8) == 1 {
+            if __mem_load(g_tok_type + (i + 1) * 8) == 1 {
+                if my_str_eq(__mem_load(g_tok_val + (i + 1) * 8), fname) == 1 {
+                    mut found = i + 2
+                }
+            }
+        }
+        mut i = i + 1
+    }
+    if found > 0 {
+        // the parameters: from the first ( to its )
+        mut i = found
+        while __mem_load(g_tok_type + i * 8) != 0 && tok_is_op(i, 40) == 0 { mut i = i + 1 }
+        mut depth = 0
+        mut found = 0
+        while __mem_load(g_tok_type + i * 8) != 0 && found == 0 {
+            if tok_is_op(i, 40) == 1 { mut depth = depth + 1 }
+            if tok_is_op(i, 41) == 1 {
+                mut depth = depth - 1
+                if depth == 0 { mut found = i + 1 }
+            }
+            mut i = i + 1
+        }
+    }
+    if found > 0 {
+        // the results: NAME : TYPE, ... at the place k
+        if tok_is_op(found, 40) == 1 {
+            mut i = found + 1
+            mut n = 0
+            while __mem_load(g_tok_type + i * 8) != 0 && tok_is_op(i, 41) == 0 {
+                if tok_is_op(i, 44) == 1 {
+                    mut n = n + 1
+                } else {
+                    if n == k && tok_is_op(i, 58) == 1 {
+                        if __mem_load(g_tok_type + (i + 1) * 8) == 1 {
+                            mut r = is_bool_type(__mem_load(g_tok_val + (i + 1) * 8))
+                        }
+                    }
+                }
+                mut i = i + 1
+            }
+        }
+    }
+}
+
+fn parse_let_results() (r: i64)
+{
+    let is_decl: i64 = 0
+    let line: i64 = 0
+    let first: i64 = 0
+    let last: i64 = 0
+    let w: i64 = 0
+    let init: i64 = 0
+    let done: i64 = 0
+    let n: i64 = 0
+    let fname: i64 = 0
+    let p: i64 = 0
+    mut line = cur_line()
+    mut is_decl = is_kw(2)
+    mut r = advance()
+    if is_kw(3) == 1 { mut r = advance() }
+    mut r = advance()
+    while done == 0 {
+        if cur_type() == 1 {
+            mut w = emit_stmtlist(emit_ident(cur_val()), 0)
+            if first == 0 { mut first = w } else { __mem_store(g_ast_b + last * 8, w) }
+            mut last = w
+            mut n = n + 1
+            mut r = advance()
+            if is_op(44) == 1 {
+                mut r = advance()
+            } else {
+                mut done = 1
+            }
+        } else {
+            if cur_type() == 5 {
+                mut r = name_error("a variable needs a name that is not a word of the language (such as in or loop)")
+            } else {
+                mut r = error_at(cur_line(), "let (NAME, NAME, ...) = CALL: expected a name", 0)
+                mut done = 1
+            }
+        }
+    }
+    if is_op(41) == 1 {
+        mut r = advance()
+    } else {
+        mut r = error_at(cur_line(), "expected ) after the names", 0)
+    }
+    if is_op(61) == 1 {
+        mut r = advance()
+        mut init = parse_expr()
+    } else {
+        mut r = error_at(cur_line(), "let (NAME, NAME, ...) = CALL: expected =", 0)
+    }
+    if n < 2 {
+        mut r = error_at(line, "let (NAME, NAME, ...) takes two results or more; for one write let NAME = ...", 0)
+    }
+    // the names are numbers, or bools where the function's results are
+    if init > 0 {
+        if __mem_load(g_ast_kind + init * 8) == 4 { mut fname = __mem_load(g_ast_val + init * 8) }
+    }
+    mut p = first
+    mut n = 0
+    while p > 0 {
+        mut w = __mem_load(g_ast_val + __mem_load(g_ast_a + p * 8) * 8)
+        if fname != 0 {
+            mut r = bool_var_set(w, result_is_bool(fname, n))
+        } else {
+            mut r = bool_var_set(w, 0)
+        }
+        mut n = n + 1
+        mut p = __mem_load(g_ast_b + p * 8)
+    }
+    mut r = emit_node(32, is_decl, first, init, 0)
+    __mem_store(g_ast_line + r * 8, line)
+}
+
+fn parse_let_one() (r: i64)
 {
     let name: i64 = 0
     let ty: i64 = 0
@@ -2530,6 +2724,11 @@ fn parse_let() (r: i64)
     } else {
         if had_colon == 1 {
             if is_op(91) == 1 { mut ty = parse_type_ext() }
+            if is_op(42) == 1 {
+                // *T, an address.  (The * was not read, so the = and the
+                // value after it were dropped and the variable stayed 0.)
+                mut ty = parse_type_ext()
+            }
         }
     }
     if is_decl == 1 && is_index == 0 { mut r = chan_var_set(name, ty, g_type_inner) }
@@ -2602,7 +2801,14 @@ fn parse_if() (r: i64)
     mut then_blk = parse_block()
     if is_kw(5) == 1 {
         mut r = advance()
-        mut else_blk = parse_block()
+        if is_kw(4) == 1 {
+            // else if: the if is the one statement of the else block.
+            // (parse_block, given no {, took the statements up to the
+            // end of the enclosing block into the else branch.)
+            mut else_blk = emit_stmtlist(parse_if(), 0)
+        } else {
+            mut else_blk = parse_block()
+        }
     }
     mut r = emit_if(cond, then_blk, else_blk)
 }
@@ -2646,10 +2852,99 @@ fn parse_return() (r: i64)
     mut r = emit_return(val)
 }
 
+// A result without a name, (T): parse_params reads T as the name of a
+// result without a type.  For a type of numbers, bool or string the result
+// also gets T as its type, so that (f64) is a float (it was a whole number,
+// and the float of the last expression came back as its bits).
+fn unnamed_result(rets: i64) (r: i64)
+{
+    let p: i64 = 0
+    let nm: i64 = 0
+    let inner: i64 = 0
+    mut r = 0
+    mut p = rets
+    while p > 0 {
+        if extract_type(p) == 0 {
+            mut nm = extract_name(p)
+            if nm != 0 {
+                if is_scalar_type(nm) == 1 {
+                    if __mem_load(g_ast_kind + p * 8) == 20 {
+                        mut inner = __mem_load(g_ast_a + p * 8)
+                        __mem_store(g_ast_a + inner * 8, nm)
+                    }
+                }
+            }
+        }
+        mut p = extract_next(p)
+    }
+}
+
+// 1 for the names of the types of numbers, bool and string.
+fn is_scalar_type(t: i64) (r: i64)
+{
+    mut r = 0
+    if my_str_eq(t, "i8") + my_str_eq(t, "u8") + my_str_eq(t, "i16") + my_str_eq(t, "u16") > 0 { mut r = 1 }
+    if my_str_eq(t, "i32") + my_str_eq(t, "u32") + my_str_eq(t, "i64") + my_str_eq(t, "u64") > 0 { mut r = 1 }
+    if my_str_eq(t, "f32") + my_str_eq(t, "f64") + my_str_eq(t, "bool") + my_str_eq(t, "string") > 0 { mut r = 1 }
+}
+
+// The results of the function being parsed (a list of kind-21 nodes), for
+// yield PORT <- VALUE: the ports of a coroutine are its results.
+let g_cur_rets: i64 = 0
+
+// The number of the port called name in the coroutine being parsed (its
+// place among the results, from 0), or -1.
+fn yield_port(name: i64) (r: i64)
+{
+    let p: i64 = 0
+    let i: i64 = 0
+    mut r = 0 - 1
+    mut p = g_cur_rets
+    while p > 0 {
+        if my_str_eq(extract_name(p), name) == 1 {
+            if r < 0 { mut r = i }
+        }
+        mut i = i + 1
+        mut p = extract_next(p)
+    }
+}
+
 fn parse_yield() (r: i64)
 {
     let val: i64 = 0
+    let port: i64 = 0
+    let pname: i64 = 0
+    let line: i64 = 0
+    let done: i64 = 0
     mut r = advance()
+    // yield PORT <- VALUE (SYNTAX.md): VALUE goes out on the result PORT
+    // of the coroutine, as __yield_to(number of PORT, VALUE) does.  It
+    // was read as yield PORT < -VALUE.
+    if cur_type() == 1 {
+        if __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 4 {
+            if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 15405 {
+                mut line = cur_line()
+                mut pname = cur_val()
+                mut r = advance()
+                mut r = advance()
+                mut val = parse_expr()
+                mut port = yield_port(pname)
+                if g_is_coro == 0 {
+                    mut r = error_at(line, "yield PORT <- VALUE stands in a coroutine (coro), whose results are its ports", pname)
+                } else {
+                    if port < 0 {
+                        mut r = error_at(line, "yield PORT <- VALUE: the port is a result of the coroutine, as in coro f() (out: i64, err: i64)", pname)
+                        mut port = 0
+                    }
+                }
+                mut done = emit_call("__yield_to", gp_args(emit_int(port), val, 0))
+                __mem_store(g_ast_line + done * 8, line)
+            }
+        }
+    }
+    if done > 0 {
+        mut r = done
+    } else {
     if is_op(125) == 0 {
         if cur_type() == 0 {
         } else {
@@ -2657,6 +2952,7 @@ fn parse_yield() (r: i64)
         }
     }
     mut r = emit_yield(val)
+    }
 }
 
 // --- loops over a channel --------------------------------------------------
@@ -2960,8 +3256,26 @@ fn parse_fn() (r: i64)
     mut params = parse_params()
     if is_op(40) == 1 {
         mut rets = parse_params()
+        mut r = unnamed_result(rets)
+    }
+    let saved_rets: i64 = 0
+    mut saved_rets = g_cur_rets
+    mut g_cur_rets = rets
+    if is_op(11582) == 1 {
+        // -> T is not syntax: the compiler took the function for one
+        // without a result, and a call gave 0.
+        mut r = error_at(cur_line(), "a result is declared as (T) or (NAME: T) after the parameters, not with ->", name)
+        mut r = advance()
+        if is_op(123) == 0 { mut r = parse_type_ext() }
+    } else {
+        if cur_type() == 1 {
+            // fn f() T { ... }: the same, without the arrow
+            mut r = error_at(cur_line(), "a result is declared as (T) or (NAME: T) after the parameters", name)
+            mut r = parse_type_ext()
+        }
     }
     mut body = parse_block()
+    mut g_cur_rets = saved_rets
     mut fnode = emit_func(name, params, rets, body)
     mut g_func_list = emit_stmtlist(fnode, g_func_list)
     mut g_is_coro = was_coro
@@ -3093,6 +3407,10 @@ fn parse_glob_decl() (r: i64)
         mut gname = cur_val()
         mut gidx = glob_add(gname)
         mut r = advance()
+    } else {
+        if is_op(40) == 1 {
+            mut r = error_at(cur_line(), "let (a, b) = CALL stands in a function; a global starts with a constant", 0)
+        }
     }
     if is_op(58) == 1 {
         mut r = advance()
@@ -4296,10 +4614,12 @@ fn parse_struct_decl() (r: i64)
         }
         if is_op(62) == 1 { mut r = advance() }
     }
+    let ti: i64 = 0
     mut foff = 0
     if is_op(123) == 1 { mut r = advance() }
     while is_op(125) == 0 {
         if cur_type() == 0 { mut r = 1 } else {
+            mut ti = g_tok_idx
             if cur_type() == 1 {
                 mut fname = cur_val()
                 mut r = advance()
@@ -4311,6 +4631,11 @@ fn parse_struct_decl() (r: i64)
                 mut foff = foff + 8
             }
             if is_op(58) == 1 { mut r = advance() }
+            if is_op(42) == 1 {
+                // *T: an address, one word.  (The * was not read, and the
+                // compiler looped for ever on it.)
+                mut r = parse_type_ext()
+            }
             if is_op(91) == 1 {
                 // a slice field takes two words, its address and its
                 // length (sf_add_slice)
@@ -4334,6 +4659,10 @@ fn parse_struct_decl() (r: i64)
                 }
             }
             if is_op(44) == 1 { mut r = advance() }
+            if g_tok_idx == ti {
+                mut r = error_at(cur_line(), "a struct is { NAME: TYPE, ... }: unexpected token in it", sname)
+                mut r = advance()
+            }
         }
     }
     if is_op(125) == 1 { mut r = advance() }
@@ -4656,6 +4985,9 @@ let g_dfvm_arg_fn: i64 = 0
 // The type code of the result of the function being written, for return
 // (type_code).
 let g_dfvm_ret_code: i64 = 0
+let g_dfvm_rets: i64 = 0        // the results of the function or closure being written, for return alone
+let g_dfvm_multi: i64 = 0       // the results of the function being written, when it gives several
+let g_dfvm_multi_call: i64 = 0  // 1 for the call of let (a, b) = f(...)
 // Slices: how deep the slice operations being written lie in each other
 // (each depth has hidden locals of its own, dfvm_sl_temp); 1 when the
 // indexes are not checked (--no-bounds-check); the name of the source
@@ -6593,6 +6925,8 @@ fn dfvm_mnemonic(op: i64) (r: i64)
     if op == 84 { mut r = "ret" }
     if op == 85 { mut r = "ret2" }
     if op == 86 { mut r = "push_ret2" }
+    if op == 87 { mut r = "retn" }
+    if op == 88 { mut r = "push_retn" }
     if op == 144 { mut r = "yield" }
     if op == 145 { mut r = "coro_ret" }
     if op == 255 { mut r = "halt" }
@@ -7017,6 +7351,20 @@ fn dfvm_ins(op: i64) (r: i64)
         mut r = da_ch(10)
     } else {
         mut r = dfvm_byte(g_dfvm, op)
+    }
+    mut r = 0
+}
+
+// retn N and push_retn K (bytecode 87 and 88 with one byte).
+fn dfvm_ins_n(op: i64, n: i64) (r: i64)
+{
+    if g_dfvm_text == 1 {
+        if op == 87 { mut r = da_ins_start("retn ") } else { mut r = da_ins_start("push_retn ") }
+        mut r = da_int(n)
+        mut r = da_ch(10)
+    } else {
+        mut r = dfvm_byte(g_dfvm, op)
+        mut r = dfvm_byte(g_dfvm, n)
     }
     mut r = 0
 }
@@ -8086,6 +8434,13 @@ fn assigns_name(nd: i64, name: i64) (r: i64)
             if k == 10 {
                 if my_str_eq(__mem_load(g_ast_val + s * 8), name) == 1 { mut found = 1 }
             }
+            if k == 32 {
+                mut t = __mem_load(g_ast_a + s * 8)
+                while t > 0 {
+                    if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + t * 8) * 8), name) == 1 { mut found = 1 }
+                    mut t = __mem_load(g_ast_b + t * 8)
+                }
+            }
             if k == 9 {
                 mut t = __mem_load(g_ast_a + s * 8)
                 if t > 0 {
@@ -8406,7 +8761,14 @@ fn dfvm_closure(nd: i64) (r: i64)
     // says it, without one the expression does (a literal float alone is
     // an f64).  A slice result is given with ret2, both words.
     let saved_ret: i64 = 0
+    let saved_multi: i64 = 0
     mut saved_ret = g_dfvm_ret_code
+    // a return in the closure is the closure's, which gives one result
+    let saved_rets: i64 = 0
+    mut saved_multi = g_dfvm_multi
+    mut saved_rets = g_dfvm_rets
+    mut g_dfvm_multi = 0
+    mut g_dfvm_rets = rets
     mut res_float = 0
     if is_block == 1 {
         if rets > 0 { mut res_float = type_code(extract_type(rets)) }
@@ -8424,6 +8786,8 @@ fn dfvm_closure(nd: i64) (r: i64)
         }
     }
     mut g_dfvm_ret_code = saved_ret
+    mut g_dfvm_multi = saved_multi
+    mut g_dfvm_rets = saved_rets
     mut g_dfvm_outer = saved_outer
     mut g_dfvm_outer_n = saved_outer_n
     mut g_dfvm_outer_self = saved_self
@@ -9291,11 +9655,16 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
     let sfa: i64 = 0
     mut sname = name
     mut sfa = first_arg
+    let multi: i64 = 0
     mut want = 1
     if g_dfvm_discard == 1 {
         mut want = 0
     }
     mut g_dfvm_discard = 0
+    // let (a, b) = f(...) takes every result of this call (not of the
+    // calls in its arguments)
+    mut multi = g_dfvm_multi_call
+    mut g_dfvm_multi_call = 0
     if g_dfvm_kern == 1 {
         if dfvm_kcall(sname, sfa, want) == 1 {
             mut sname = 0
@@ -9312,6 +9681,9 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
             mut g_dfvm_left = 1
         } else {
         if dfvm_mem_call(sname, sfa, want) == 0 {
+            if want == 1 && multi == 0 {
+                mut r = dfvm_multi_value_check(sname)
+            }
             mut r = dfvm_call_other(sname, sfa)
             mut g_dfvm_left = 1
         }
@@ -10645,6 +11017,7 @@ fn dfvm_assign(name: i64) (r: i64)
 fn dfvm_value_stmt(k: i64) (r: i64)
 {
     mut r = 1
+    if k == 32 { mut r = 0 }
     if k == 14 { mut r = 0 }
     if k == 10 { mut r = 0 }
     if k == 9 { mut r = 0 }
@@ -10695,6 +11068,8 @@ fn dfvm_stmt(nd: i64) (r: i64)
     let is_last: i64 = 0
     mut snd = nd
     mut k = __mem_load(g_ast_kind + snd * 8)
+    // the line of the statement, for the messages about it
+    if k != 20 { mut g_dfvm_stmt_line = ast_line(snd) }
     mut is_last = 0
     if g_dfvm_last > 0 {
         if snd == g_dfvm_last {
@@ -10791,6 +11166,10 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
     let snd: i64 = 0
     let va: i64 = 0
     mut snd = nd
+    if k == 32 {
+        mut g_dfvm_stmt_line = ast_line(snd)
+        mut r = dfvm_multi_let(snd)
+    } else {
     if k == 12 {
         mut r = dfvm_while(snd)
     } else {
@@ -10805,17 +11184,31 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                 } else {
                     if k == 14 {
                         mut va = __mem_load(g_ast_a + snd * 8)
+                        if g_dfvm_multi > 0 {
+                            if va > 0 {
+                                mut r = error_at(ast_line(snd), "a function with several results returns them with return alone, after it has set them", 0)
+                            }
+                            mut r = dfvm_multi_ret()
+                        } else {
+                        // return alone gives the result variable, as the end
+                        // of the function does (it gave 0)
                         if code_is_slice(g_dfvm_ret_code) == 1 {
                             if va > 0 {
                                 mut r = dfvm_slice_push(va, g_dfvm_ret_code)
                             } else {
-                                mut r = dfvm_ins_i64(0)
-                                mut r = dfvm_ins_i64(0)
+                                if extract_name(g_dfvm_rets) > 0 {
+                                    mut r = dfvm_push_name(extract_name(g_dfvm_rets))
+                                    mut r = dfvm_push_name(sl_len_name(extract_name(g_dfvm_rets)))
+                                } else {
+                                    mut r = dfvm_ins_i64(0)
+                                    mut r = dfvm_ins_i64(0)
+                                }
                             }
                             mut r = dfvm_ins(85)
                         } else {
-                            if va > 0 { mut r = dfvm_expr_to(va, g_dfvm_ret_code) } else { mut r = dfvm_ins(4) }
+                            if va > 0 { mut r = dfvm_expr_to(va, g_dfvm_ret_code) } else { mut r = dfvm_retval(g_dfvm_rets) }
                             mut r = dfvm_ins(84)
+                        }
                         }
                     } else {
                         if k == 23 {
@@ -10834,6 +11227,280 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                     }
                 }
             }
+        }
+    }
+    }
+    mut r = 0
+}
+
+// --- several results ------------------------------------------------------
+//
+// fn div_mod(a: i64, b: i64) (q: i64, rem: i64) gives two results, and
+// let (q, rem) = div_mod(7, 2) takes them (mut (q, rem) = ... assigns
+// variables that exist; _ drops a result).  The function pushes the words
+// of its result variables in order (a slice is two: its address and its
+// length) and returns them with ret2 when they are two words, with
+// retn N for 3 to 8 words.  The caller takes the first word as the value
+// of the call and the others with push_ret2 or push_retn K right after
+// it.  A call that wants one value of such a function is an error (it
+// gave the first result alone, without a message).
+
+// (g_dfvm_multi and g_dfvm_multi_call are declared with g_dfvm_ret_code.)
+
+// The number of results in the list rets.
+fn dfvm_res_count(rets: i64) (r: i64)
+{
+    let p: i64 = 0
+    mut r = 0
+    mut p = rets
+    while p > 0 {
+        mut r = r + 1
+        mut p = extract_next(p)
+    }
+}
+
+// The number of words the results in the list rets take: a slice two.
+fn dfvm_res_words(rets: i64) (r: i64)
+{
+    let p: i64 = 0
+    mut r = 0
+    mut p = rets
+    while p > 0 {
+        mut r = r + 1
+        if code_is_slice(type_code(extract_type(p))) == 1 { mut r = r + 1 }
+        mut p = extract_next(p)
+    }
+}
+
+// The function nd gives several results: each needs a name and a type,
+// and they fit in 8 words (2 in a kernel fn); an export fn gives one.
+fn dfvm_multi_check(nd: i64) (r: i64)
+{
+    let p: i64 = 0
+    let q: i64 = 0
+    let name: i64 = 0
+    let untyped: i64 = 0
+    mut name = ast_field(nd, g_ast_val)
+    mut p = ast_field(nd, g_ast_b)
+    if my_str_eq(name, "main") == 1 {
+        mut r = error_at(ast_line(nd), "main gives one result, the exit status", name)
+    }
+    while p > 0 {
+        // (i64, i64): the results have no names (unnamed_result gave each
+        // its name as its type), so nothing can set them
+        mut q = 1
+        if extract_type(p) != 0 {
+            if extract_name(p) != 0 { mut q = my_str_eq(extract_name(p), extract_type(p)) }
+        }
+        if q == 1 {
+            if untyped == 0 {
+                mut r = error_at(ast_line(nd), "a function with several results names each one with its type, as in (q: i64, rem: i64)", name)
+            }
+            mut untyped = 1
+        } else {
+            mut q = extract_next(p)
+            while q > 0 {
+                if my_str_eq(extract_name(q), extract_name(p)) == 1 {
+                    mut r = error_at(ast_line(nd), "two results of the same name", extract_name(p))
+                }
+                mut q = extract_next(q)
+            }
+        }
+        mut p = extract_next(p)
+    }
+    if dfvm_res_words(ast_field(nd, g_ast_b)) > 8 {
+        mut r = error_at(ast_line(nd), "the results of a function take 8 words at most (a slice is 2)", name)
+    }
+    if g_dfvm_kern == 1 {
+        if dfvm_res_words(ast_field(nd, g_ast_b)) > 2 {
+            mut r = error_at(ast_line(nd), "the results of a kernel fn take 2 words at most", name)
+        }
+    }
+    if nd < 131072 {
+        if __byte_load(g_exp_node, nd) == 1 {
+            mut r = error_at(ast_line(nd), "an export fn gives the host one result", name)
+        }
+    }
+    mut r = 0
+}
+
+// The end of a function with several results, and its return: every word
+// of the result variables, then ret2 or retn.
+fn dfvm_multi_ret() (r: i64)
+{
+    let p: i64 = 0
+    let w: i64 = 0
+    let rn: i64 = 0
+    mut p = g_dfvm_multi
+    while p > 0 {
+        mut rn = extract_name(p)
+        mut r = dfvm_push_name(rn)
+        mut w = w + 1
+        if code_is_slice(type_code(extract_type(p))) == 1 {
+            mut r = dfvm_push_name(sl_len_name(rn))
+            mut w = w + 1
+        }
+        mut p = extract_next(p)
+    }
+    if w == 2 {
+        mut r = dfvm_ins(85)
+    } else {
+        mut r = dfvm_ins_n(87, w)
+    }
+}
+
+// The callee of a call that wants one value: an error when it gives
+// several results.
+fn dfvm_multi_value_check(name: i64) (r: i64)
+{
+    let nd: i64 = 0
+    let n: i64 = 0
+    mut r = 0
+    if var_lookup(name) < 0 {
+        mut nd = dfvm_fn_node(name)
+        if nd > 0 {
+            if ast_field(nd, g_ast_kind) == 19 {
+                mut n = dfvm_res_count(ast_field(nd, g_ast_b))
+                if n > 1 {
+                    mut r = error_at(g_dfvm_stmt_line, "the function gives several results, not one value: take them with let (a, b) = f(...)", name)
+                }
+            }
+        }
+    }
+}
+
+// let (a, b) = f(...) or mut (a, b) = f(...) (node kind 32).
+fn dfvm_multi_let(nd: i64) (r: i64)
+{
+    let is_decl: i64 = 0
+    let names: i64 = 0
+    let init: i64 = 0
+    let line: i64 = 0
+    let fname: i64 = 0
+    let fnd: i64 = 0
+    let ok: i64 = 0
+    let rets: i64 = 0
+    let n: i64 = 0
+    let k: i64 = 0
+    let w: i64 = 0
+    let i: i64 = 0
+    let p: i64 = 0
+    let q: i64 = 0
+    let nm: i64 = 0
+    let c: i64 = 0
+    let vc: i64 = 0
+    let nms: i64 = 0
+    let rs: i64 = 0
+    mut is_decl = ast_field(nd, g_ast_val)
+    mut names = ast_field(nd, g_ast_a)
+    mut init = ast_field(nd, g_ast_b)
+    mut line = ast_line(nd)
+    mut ok = 1
+    if init > 0 {
+        if ast_field(init, g_ast_kind) == 4 {
+            mut fname = ast_field(init, g_ast_val)
+            if var_lookup(fname) < 0 {
+                mut fnd = dfvm_fn_node(fname)
+            }
+        }
+    }
+    if fnd == 0 {
+        mut ok = 0
+        mut r = error_at(line, "let (a, b) = CALL takes the results of a call of a function of the program by its name", 0)
+    } else {
+        if ast_field(fnd, g_ast_kind) != 19 || ast_field(fnd, g_ast_c) == 0 {
+            mut ok = 0
+            mut r = error_at(line, "let (a, b) = CALL takes the results of a function of the program (not of a coroutine or an extern fn)", fname)
+        }
+    }
+    if g_dfvm_kern == 1 {
+        mut ok = 0
+        mut r = error_at(line, "a kernel fn calls no function", fname)
+    }
+    mut p = names
+    while p > 0 {
+        mut n = n + 1
+        mut p = ast_field(p, g_ast_b)
+    }
+    if ok == 1 {
+        mut rets = ast_field(fnd, g_ast_b)
+        mut k = dfvm_res_count(rets)
+        if k != n {
+            mut ok = 0
+            if k < 2 {
+                mut r = error_at(line, "the function gives one result: write let NAME = ...", fname)
+            } else {
+                mut r = error_at(line, "the number of names is not the number of results of the function", fname)
+            }
+        }
+    }
+    // the names and the results, by place
+    mut nms = malloc(n * 8 + 8)
+    mut rs = malloc(n * 8 + 8)
+    mut p = names
+    mut q = rets
+    mut i = 0
+    while p > 0 {
+        __mem_store(nms + i * 8, ast_field(ast_field(p, g_ast_a), g_ast_val))
+        __mem_store(rs + i * 8, q)
+        if q > 0 { mut q = extract_next(q) }
+        mut i = i + 1
+        mut p = ast_field(p, g_ast_b)
+    }
+    // declare the new names: the type of each is that of its result
+    mut i = 0
+    while i < n {
+        mut nm = __mem_load(nms + i * 8)
+        if is_decl == 1 && my_str_eq(nm, "_") == 0 {
+            if ok == 1 {
+                mut r = dfvm_let_stmt(nm, extract_type(__mem_load(rs + i * 8)), 0)
+            } else {
+                mut r = dfvm_let_stmt(nm, 0, 0)
+            }
+        }
+        mut i = i + 1
+    }
+    if ok == 1 {
+        mut g_dfvm_discard = 0
+        mut g_dfvm_multi_call = 1
+        mut r = dfvm_call(fname, ast_field(init, g_ast_a))
+        mut w = dfvm_res_words(rets)
+        mut i = 2
+        while i <= w {
+            if w == 2 {
+                mut r = dfvm_ins(86)
+            } else {
+                mut r = dfvm_ins_n(88, i)
+            }
+            mut i = i + 1
+        }
+        // the words from the last one: the last name first
+        mut i = n - 1
+        while i >= 0 {
+            mut nm = __mem_load(nms + i * 8)
+            mut c = type_code(extract_type(__mem_load(rs + i * 8)))
+            if my_str_eq(nm, "_") == 1 {
+                mut r = dfvm_ins(68)
+                if code_is_slice(c) == 1 { mut r = dfvm_ins(68) }
+            } else {
+                mut vc = dfvm_name_type(nm)
+                if code_is_slice(c) == 1 {
+                    if vc != c {
+                        mut r = error_at(line, "the result is a slice of another type", nm)
+                    }
+                    mut r = dfvm_assign(sl_len_name(nm))
+                    mut r = dfvm_assign(nm)
+                } else {
+                    if code_is_slice(vc) == 1 {
+                        mut r = error_at(line, "the result is not a slice", nm)
+                        mut r = dfvm_ins(68)
+                    } else {
+                        mut r = dfvm_conv_code(vc, c)
+                        mut r = dfvm_assign(nm)
+                    }
+                }
+            }
+            mut i = i - 1
         }
     }
     mut r = 0
@@ -13564,6 +14231,20 @@ fn dfvm_func_body(nd: i64) (r: i64)
         mut p2 = extract_next(p2)
     }
     mut g_var_count = lvc
+    // Several results (not the ports of a coroutine): they are returned
+    // together, with ret2 or retn, and taken with let (a, b) = f(...).
+    let saved_multi: i64 = 0
+    let saved_rets: i64 = 0
+    mut saved_multi = g_dfvm_multi
+    mut saved_rets = g_dfvm_rets
+    mut g_dfvm_multi = 0
+    mut g_dfvm_rets = rets
+    if ast_field(snd, g_ast_kind) == 19 {
+        if extract_next(rets) > 0 {
+            mut g_dfvm_multi = rets
+            mut r = dfvm_multi_check(snd)
+        }
+    }
     // When the function has a result and its last statement is an
     // expression, the value of that expression becomes the result, as in
     // design document 05 (D2) -- but only when the function does not
@@ -13592,7 +14273,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     if ast_field(snd, g_ast_kind) == 24 {
         mut g_dfvm_in_coro = 1
     }
-    if rets > 0 {
+    if rets > 0 && g_dfvm_multi == 0 {
         if body > 0 {
             mut res_name = extract_name(rets)
             if res_name > 0 {
@@ -13622,6 +14303,9 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut g_dfvm_ret_code = saved_ret
     let fkind: i64 = 0
     mut fkind = ast_field(snd, g_ast_kind)
+    if g_dfvm_multi > 0 {
+        mut r = dfvm_multi_ret()
+    } else {
     if code_is_slice(rc) == 1 {
         // a slice result: both words, with ret2
         mut rn = extract_name(rets)
@@ -13641,6 +14325,9 @@ fn dfvm_func_body(nd: i64) (r: i64)
             mut r = dfvm_ins(84)
         }
     }
+    }
+    mut g_dfvm_multi = saved_multi
+    mut g_dfvm_rets = saved_rets
     if g_dfvm_kern == 1 {
         mut r = dfvm_kfail_blocks()
     }
@@ -15498,6 +16185,35 @@ fn dfvm_op_ret2() (r: i64)
     mut r = dfvm_op_ret(g_dfvm)
 }
 
+// retn N: the words 2 to N wait for push_retn K (word K in place K of
+// g_dfvm_retn), the first is returned as by ret.
+let g_dfvm_retn: i64 = 0
+
+fn dfvm_op_retn() (r: i64)
+{
+    let n: i64 = 0
+    let k: i64 = 0
+    if g_dfvm_retn == 0 { mut g_dfvm_retn = malloc(80) }
+    mut n = __byte_load(__mem_load(g_dfvm), __mem_load(g_dfvm + 8))
+    __mem_store(g_dfvm + 8, __mem_load(g_dfvm + 8) + 1)
+    mut k = n
+    while k >= 2 {
+        __mem_store(g_dfvm_retn + k * 8, dfvm_pop())
+        mut k = k - 1
+    }
+    mut g_dfvm_ret2_val = __mem_load(g_dfvm_retn + 16)
+    mut r = dfvm_op_ret(g_dfvm)
+}
+
+fn dfvm_op_push_retn() (r: i64)
+{
+    let k: i64 = 0
+    if g_dfvm_retn == 0 { mut g_dfvm_retn = malloc(80) }
+    mut k = __byte_load(__mem_load(g_dfvm), __mem_load(g_dfvm + 8))
+    __mem_store(g_dfvm + 8, __mem_load(g_dfvm + 8) + 1)
+    mut r = dfvm_push(__mem_load(g_dfvm_retn + (k & 15) * 8))
+}
+
 fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
 {
     mut r = dfvm_run_init(bc, stk, loc, glo, cs)
@@ -15538,6 +16254,8 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
         if op == 99 { mut r = dfvm_op_native_only() }
         if op == 85 { mut r = dfvm_op_ret2() }
         if op == 86 { mut r = dfvm_push(g_dfvm_ret2_val) }
+        if op == 87 { mut r = dfvm_op_retn() }
+        if op == 88 { mut r = dfvm_op_push_retn() }
         if op == 144 { mut r = dfvm_op_coro(op) }
         if op == 145 { mut r = dfvm_op_coro(op) }
         if op == 255 { __mem_store(g_dfvm + 32, 0) }

@@ -346,8 +346,9 @@ let g_rtl_web: i64 = 0
 let g_rtl_sym: i64 = 0
 
 // The instruction written last in the function, 0 after a label: push_ret2
-// must come right after a call.
+// must come right after a call.  g_prev_a is its operand (push_retn K).
 let g_prev_op: i64 = 0
+let g_prev_a: i64 = 0
 
 // The object file being built, the names of its symbols, and its symbol
 // table (see build_symbols).
@@ -1009,6 +1010,8 @@ fn mnemonic_op() (r: i64)
         if word_is("i64.le_u") == 1 { mut r = 39 }
         if word_is("ret2") == 1 { mut r = 85 }
         if word_is("push_ret2") == 1 { mut r = 86 }
+        if word_is("retn") == 1 { mut r = 87 }
+        if word_is("push_retn") == 1 { mut r = 88 }
     }
     if r < 0 {
         if word_is("yield") == 1 { mut r = 144 }
@@ -1510,6 +1513,20 @@ fn read_operands(op: i64) (r: i64)
         mut g_b = count_operand()
     }
     if op == 98 { mut g_b = count_operand() }
+    if op >= 87 {
+        if op <= 88 {
+            // retn N: N words, 3 to 8; push_retn K: the word K, 2 to 8
+            mut g_a = scan_int()
+            if g_a < 2 + (88 - op) || g_a > 8 {
+                if op == 87 {
+                    mut r = fail("retn returns 3 to 8 words (ret2 two)")
+                } else {
+                    mut r = fail("push_retn takes the word 2 to 8 of the results")
+                }
+                mut g_a = 8
+            }
+        }
+    }
     if op == 99 {
         // the number of arguments; the call number is below them
         mut g_b = count_operand()
@@ -1620,6 +1637,13 @@ fn bc_ins(op: i64) (r: i64)
         mut r = code8(99)
         mut r = code8(g_b)
         mut done = 1
+    }
+    if op >= 87 {
+        if op <= 88 {
+            mut r = code8(op)
+            mut r = code8(g_a)
+            mut done = 1
+        }
     }
     if mem_type(op) >= 0 {
         // LOAD_PTR or STORE_PTR, the type (see mem_type), the offset
@@ -3654,6 +3678,7 @@ fn a64_ins(op: i64) (r: i64)
     let d: i64 = 0
     let off: i64 = 0
     let done: i64 = 0
+    let k: i64 = 0
     mut done = 0
     if op == 1 {
         mut r = a64_imm(0, g_a)
@@ -3768,6 +3793,21 @@ fn a64_ins(op: i64) (r: i64)
         // push_ret2: the second result of the call just made.
         // str x1, [sp, #-16]!
         mut r = a64(0xF81F0FE1)
+        mut done = 1
+    }
+    if op == 87 {
+        // retn N: the words 1 to N in x0 to x(N-1); the end of the function
+        mut k = g_a - 1
+        while k >= 0 {
+            mut r = a64_pop(k)
+            mut k = k - 1
+        }
+        mut r = a64_epilogue()
+        mut done = 1
+    }
+    if op == 88 {
+        // push_retn K: str x(K-1), [sp, #-16]!
+        mut r = a64(0xF81F0FE0 | (g_a - 1))
         mut done = 1
     }
     if op == 96 {
@@ -5452,6 +5492,21 @@ fn x64_builtin() (r: i64)
     mut r = 0
 }
 
+// The register of word k of the results of retn (1 to 8): rax, rdx, rcx,
+// rsi, rdi, r8, r9, r10, by their numbers.  The end of a function and the
+// code behind a call change none of them.
+fn x64_retn_reg(k: i64) (r: i64)
+{
+    mut r = 0
+    if k == 2 { mut r = 2 }
+    if k == 3 { mut r = 1 }
+    if k == 4 { mut r = 6 }
+    if k == 5 { mut r = 7 }
+    if k == 6 { mut r = 8 }
+    if k == 7 { mut r = 9 }
+    if k == 8 { mut r = 10 }
+}
+
 // The end of a function: mov rbx, [rbp - 8] ; mov rsp, rbp ; pop rbp ;
 // ret
 fn x64_epilogue() (r: i64)
@@ -6033,6 +6088,7 @@ fn x64_ins(op: i64) (r: i64)
 // The second half of x64_ins: arithmetic, branches and calls.
 fn x64_ins2(op: i64) (r: i64)
 {
+    let k: i64 = 0
     // pop rcx, then the operation on the top of the stack
     if op == 16 { mut r = xb(5, 0x5948010C24) }
     if op == 17 { mut r = xb(5, 0x5948290C24) }
@@ -6110,6 +6166,22 @@ fn x64_ins2(op: i64) (r: i64)
     if op == 86 {
         // push_ret2: push rdx
         mut r = code8(0x52)
+    }
+    if op == 87 {
+        // retn N: the words 1 to N in rax, rdx, rcx, rsi, rdi, r8, r9, r10
+        // (x64_retn_reg); the end of the function
+        mut k = g_a
+        while k >= 1 {
+            if x64_retn_reg(k) >= 8 { mut r = code8(0x41) }
+            mut r = code8(0x58 + (x64_retn_reg(k) & 7))
+            mut k = k - 1
+        }
+        mut r = x64_epilogue()
+    }
+    if op == 88 {
+        // push_retn K: push the register of word K
+        if x64_retn_reg(g_a) >= 8 { mut r = code8(0x41) }
+        mut r = code8(0x50 + (x64_retn_reg(g_a) & 7))
     }
     if op == 96 {
         // call rel32 ; add rsp, 8 * arguments ; push rax
@@ -6456,10 +6528,16 @@ fn emit_ins(op: i64) (r: i64)
 {
     let want: i64 = 0
     let eop: i64 = 0
+    let after_call: i64 = 0
     mut r = read_operands(op)
     if op == 85 {
         if is_coro() == 1 {
             mut r = fail("a coroutine has one result: ret2 is for a .func")
+        }
+    }
+    if op == 87 {
+        if is_coro() == 1 {
+            mut r = fail("a coroutine has one result: retn is for a .func")
         }
     }
     if op == 86 {
@@ -6469,6 +6547,21 @@ fn emit_ins(op: i64) (r: i64)
             }
         }
     }
+    if op == 88 {
+        // push_retn 2, 3, ... right after a call, one after the other
+        if g_prev_op == 88 {
+            if g_a != g_prev_a + 1 { mut r = fail("push_retn takes the words in order: 2, 3, ...") }
+        } else {
+            if g_prev_op == 96 { mut after_call = 1 }
+            if g_prev_op == 98 { mut after_call = 1 }
+            if after_call == 0 {
+                mut r = fail("push_retn must come right after call or call_ptr")
+            } else {
+                if g_a != 2 { mut r = fail("push_retn 2 comes first after the call") }
+            }
+        }
+    }
+    mut g_prev_a = g_a
     mut g_prev_op = op
     mut eop = op
     if op == 305 {
@@ -12234,6 +12327,7 @@ fn wa_pops(op: i64, a: i64, b: i64) (r: i64)
     if op == 82 { mut r = 1 }
     if op == 84 { mut r = 1 }
     if op == 85 { mut r = 2 }
+    if op == 87 { mut r = a }
     if op == 96 { mut r = b }
     if op == 98 { mut r = b }
     if op >= 301 {
@@ -12272,6 +12366,7 @@ fn wa_pushes(op: i64) (r: i64)
     if op >= 80 {
         if op <= 85 { mut r = 0 }
     }
+    if op == 87 { mut r = 0 }
     if op >= 301 {
         if op <= 320 { mut r = op & 1 }
     }
@@ -12291,6 +12386,7 @@ fn wa_ends(op: i64) (r: i64)
     if op == 80 { mut r = 1 }
     if op == 84 { mut r = 1 }
     if op == 85 { mut r = 1 }
+    if op == 87 { mut r = 1 }
     if op == 504 { mut r = 1 }
     if op == 524 { mut r = 1 }
     if op == 525 { mut r = 1 }
@@ -13137,6 +13233,14 @@ fn wa_index(f: i64) (r: i64)
 }
 
 // Operation i of the function.
+// The global of a WebAssembly module that holds word k (2 to 8) of the
+// results of retn and ret2: global 2, then those behind the program's.
+fn w_ret_global(k: i64) (r: i64)
+{
+    mut r = 2
+    if k >= 3 { mut r = g_glob_n + k }
+}
+
 fn w_op(i: i64) (r: i64)
 {
     let op: i64 = 0
@@ -13222,10 +13326,32 @@ fn w_op(i: i64) (r: i64)
         }
         mut r = w8(0x0F)
     } else {
+    if op == 87 {
+        // retn a: the words a down to 2 go to their globals (w_ret_global)
+        mut b = a
+        while b >= 2 {
+            mut r = w8(0x24)
+            mut r = wu(w_ret_global(b))
+            mut b = b - 1
+        }
+        if g_w_al == 1 {
+            mut r = w_get(g_w_sv)
+            mut r = w8(0x24)
+            mut r = w8(0)
+        }
+        mut r = w8(0x0F)
+    } else {
+    if op == 88 {
+        // push_retn a
+        mut r = w8(0x23)
+        mut r = wu(w_ret_global(a))
+    } else {
     if op >= 80 {
         mut r = w_branch(op, i, a)
     } else {
         mut r = w_binary(op)
+    }
+    }
     }
     }
     }
@@ -14133,17 +14259,20 @@ fn wa_module(path: i64, mainf: i64) (r: i64)
     mut r = wbu(g_w_sec, (end + 65535) / 65536)
     mut r = wa_section(5)
     // 6 globals: the stack pointer, the running coroutine, the second
-    // result, then those of the program
-    mut r = wbu(g_w_sec, 3 + g_glob_n)
+    // result, then those of the program, then the words 3 to 8 of the
+    // results of retn (w_ret_global)
+    mut r = wbu(g_w_sec, 9 + g_glob_n)
     mut r = wb8(g_w_sec, 0x7F)
     mut r = wb8(g_w_sec, 1)
     mut r = wb8(g_w_sec, 0x41)
     mut r = wbs(g_w_sec, g_w_astr)
     mut r = wb8(g_w_sec, 0x0B)
     mut i = 0
-    while i < 2 + g_glob_n {
+    while i < 8 + g_glob_n {
         mut n = 0
-        if i >= 2 { mut n = __mem_load(g_glob_val + (i - 2) * 8) }
+        if i >= 2 {
+            if i < 2 + g_glob_n { mut n = __mem_load(g_glob_val + (i - 2) * 8) }
+        }
         mut r = wb8(g_w_sec, 0x7E)
         mut r = wb8(g_w_sec, 1)
         mut r = wb8(g_w_sec, 0x42)

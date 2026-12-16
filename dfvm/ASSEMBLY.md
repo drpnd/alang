@@ -221,6 +221,8 @@ stack and the values it leaves, with the top on the right.
 | `ret` | r → | return r to the caller; in `main`, stop the program | `54` |
 | `ret2` | r s → | return two results: r as the result of the call, s for `push_ret2` | `55` |
 | `push_ret2` | → s | right after `call` or `call_ptr`: the second result of the function called | `56` |
+| `retn N` | r w2 ... wN → | return N words, 3 to 8: r as the result of the call, the others for `push_retn` | `57` u8 |
+| `push_retn K` | → wK | the word K (2 to 8) of the results of the function called: `push_retn 2` right after `call` or `call_ptr`, then 3, 4, ... | `58` u8 |
 | `yield` | v → | in a coroutine: hand v to the resumer and pause; in machine code in a `.func`: drop v | `90` |
 | `coro_ret` | v → | in a coroutine: hand v to the resumer and finish; in machine code in a `.func`: return v | `91` |
 | `halt` | | stop the program | `FF` |
@@ -239,6 +241,17 @@ in the registers of a structure of two words in the C calling convention
 (x0 and x1, rax and rdx), so a C function that returns such a structure
 can be called this way too. A `.coro` has one result and cannot use
 `ret2`.
+
+`retn N` returns 3 to 8 words, the first pushed first: the first is the
+result of the call, and `push_retn 2`, `push_retn 3`, ... push the others,
+one after the other right after the `call` or `call_ptr`, in that order,
+with no label in between. The caller may stop before the last word; the
+words it does not take are lost. This is how a function with several
+results returns them (`SYNTAX.md`, "Several results"). In machine code
+the words are in x0 to x7 on aarch64 and in rax, rdx, rcx, rsi, rdi, r8,
+r9 and r10 on x86-64; in WebAssembly the second is where `ret2` puts it
+and the others in globals of their own. A `.coro` cannot use `retn`, and
+a kernel function cannot use `retn` or `push_retn`.
 
 ### Calls
 
@@ -313,8 +326,9 @@ The builtins `mem_load_f32`, `mem_store_f32` and `mem_load_bf16` work
 there too. `syscall` stops it with `the interpreter does not run system
 calls and the builtins of the machine; assemble the program to an object
 file`, and so do the vector kernels from 101 on.
-It runs `ret2` and `push_ret2`, and `i64.lt_u` and `i64.le_u`, so it
-runs the slices that the compiler writes.
+It runs `ret2` and `push_ret2`, `retn` and `push_retn`, and `i64.lt_u`
+and `i64.le_u`, so it runs the slices and the several results that the
+compiler writes.
 
 ### Strings
 

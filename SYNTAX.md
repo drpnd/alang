@@ -155,9 +155,17 @@
 
     declaration =
             "let" [ "mut" ] identifier [ ":" type ] "=" expression
+            | "let" [ "mut" ] results_names "=" p_expr  (* a call of a function *)
 
     reassign =
             "mut" identifier assign_op expression
+            | "mut" results_names "=" p_expr            (* a call of a function *)
+
+    results_names =
+            "(" result_name "," result_name ( "," result_name )* ")"
+
+    result_name =
+            identifier | "_"
 
     assign_op =
             "=" | "+=" | "-=" | "*=" | "/=" | "%="
@@ -343,7 +351,6 @@
 
     retval =
             "(" retval_named ( "," retval_named )* ")"
-            | type
 
     retval_named =
             [ identifier ":" ] type
@@ -459,6 +466,13 @@ Coroutines can have multiple named output ports. Use
     }
 
 Single-port coroutines use `yield value` (implicit port).
+
+The port is one of the results of the coroutine: `yield tcp <- p` is
+`__yield_to(0, p)` here, `yield other <- p` is `__yield_to(2, p)`, and
+the side that resumes the coroutine reads the port with `__coro_port(c)`.
+`yield PORT <- VALUE` stands in a `coro` only, and `PORT` must be one of
+its results. `<-` is one token: `a<-1` is an error, so a comparison with
+a negative number is written `a < -1`.
 
 ### Several processors
 
@@ -766,6 +780,10 @@ Heap allocation uses `Box<T>` (owned, future implementation).
 
 The bitwise operators `&`, `^` and `|` bind tighter than the comparisons,
 as in Rust and unlike C: `a & 6 == 2` means `(a & 6) == 2`.
+
+`and` and `or` are not operators, as in Rust: `if a == 2 and b < 3` is a
+compile error that says to write `&&` (and `||` for `or`). `and` and `or`
+are still names.
 
 ## The `!` operator
 
@@ -1096,6 +1114,44 @@ a statement: a call or a store at the end does not replace the result.
         mut r = 5
         log_value(r)                           // f gives 5
     }
+
+`return` alone ends the function with the value its result variable has
+then; `return e` gives `e`.
+
+The results are written in parentheses after the parameters, `(r: T)` or
+`(T)`. `fn f() -> T` and `fn f() T` are compile errors.
+
+### Several results
+
+A function may give several results. Each has a name and a type, and the
+caller takes them all with `let (a, b, ...) = f(...)`:
+
+    fn div_mod(a: i64, b: i64) (q: i64, rem: i64) {
+        mut q = a / b
+        mut rem = a % b
+    }
+
+    let (q, rem) = div_mod(7, 2)            // 3 and 1
+    mut (q, _) = div_mod(100, 7)            // q is 14; _ drops a result
+
+- `let (a, b) = ...` declares the names, with the types of the results;
+  `mut (a, b) = ...` assigns names declared before, and converts between
+  whole numbers and floats as `mut a = ...` does. `_` drops a result.
+- The right side is a call of a function of the program by its name, and
+  the names are as many as its results. A coroutine, an `extern fn`, a
+  closure or a function value cannot be called this way.
+- The function sets its result variables and ends at the end of its body
+  or with `return` alone; `return e` is an error there. The last
+  expression of the body is not a result.
+- A call of such a function where one value is wanted, as in
+  `println(div_mod(7, 2))`, is a compile error. A call as a statement,
+  whose results are dropped, is allowed.
+- The results take 8 words at most, a slice two (its address and its
+  length). A kernel fn may give 2 words, `main` and an `export fn` give
+  one result, and a closure gives one.
+
+In DFVM assembly two words return with `ret2` and `push_ret2`, three to
+eight with `retn N` and `push_retn K` (`dfvm/ASSEMBLY.md`).
 
 ## Imports
 
