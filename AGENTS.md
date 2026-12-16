@@ -1,57 +1,104 @@
-# AGENTS.md for alang compilers
+# AGENTS.md for alang
 
 ## Overview
 
-This repository implements a self-hosting compiler of a data flow processing language, named `alang`.
-It consists of two compilers; one is a bootstrap compiler written in C to compile the first stage with minimal fundamental features of alang, and the other is a self-hosting compiler implementing full features written in alang.
+alang is a data flow programming language with a self-hosting compiler.
+Two compilers are in this repository:
 
+- `bootstrap/`: the bootstrap compiler, written in C (flex and yacc). It
+  compiles alang through its own IR, DFIR (`DFIR.md`), to aarch64 and
+  x86-64 object files. Its main job is to build the first self-hosting
+  compiler and assembler; the older Gemma CPU engine in
+  `examples/gemma4_cpu/` is also built with it.
+- `selfhost/`: the self-hosting compiler and the DFVM assembler, written
+  in alang.
+  - `selfhost/parser.al`: the compiler. It reads alang and writes DFVM
+    assembly text (`dfvm/ASSEMBLY.md`), or DFVM bytecode with `--dfvm`;
+    `--run-dfvm` runs bytecode in its interpreter.
+  - `selfhost/dfvm_as.al`: the DFVM assembler. It writes executables
+    (`--exec`, no linker), object files (`--object`), WebAssembly
+    (`--exec --target=web`), DFVM bytecode (`--bytecode`), or runs the
+    program from memory (`--run`).
+  - `selfhost/dfvm_rt.al`: the builtins of DFVM machine code that are
+    written in alang. `selfhost/dfvm_rt_embed.sh` copies their DFVM
+    assembly into `dfvm_as.al` (function `rt_text`); run it after every
+    change to `dfvm_rt.al`.
+  - `selfhost/bootstrap_os.al`: the system calls by name as functions,
+    added to the copies of `parser.al` and `dfvm_as.al` that the
+    bootstrap compiles.
 
-## Language design
+Other directories: `lib/` (libraries in alang: buffers, JSON, sockets,
+HTTP, WebSocket, processes, graphs, the page of a web app, the screen of
+an iOS app), `dfvm/` (the DFVM format, interpreters in C, Rust and Swift,
+and the daemon `dfvmd` in `dfvm/daemon/`), `web/` (JavaScript for pages),
+`ios/AlangKit/` (Swift package), `examples/`, `tools/` (dfv and aldb, two
+tools on top of the bootstrap).
 
-The syntax and grammar in the Backus–Naur form (BNF) of alang are defined in `SYNTAX.md`.
+## Language
 
+The syntax and grammar are in `SYNTAX.md`. Operator precedence follows
+Rust; `!` is logical NOT on `bool` and bitwise NOT on integers (there is
+no `~`).
 
-## Implementation guidelines
+Targets: macOS (aarch64), Linux and FreeBSD (aarch64 and x86-64),
+WebAssembly, iOS. Object and executable formats: Mach-O, ELF, WebAssembly.
 
-THe directory structure is as follows:
-- `bootstrap`: Bootstrap minimal compiler source codes written in C.
-  - `bootstrap/arch`: ISA-specific code files.
-- `src`: Self-hosting compiler unsig the bootstrap compiler, written in alang.
-  - `src/compiler`: Compiler
-  - `src/linker`
+## Build
 
-The supported architectures are the following:
-- [aarch64](https://en.wikipedia.org/wiki/AArch64)
-- [x86-64](https://en.wikipedia.org/wiki/X86-64)
+```bash
+make -C bootstrap minica_test_build      # the bootstrap compiler
+./selfhost/tests/run_fixed_point.sh /tmp/alang-fp
+```
 
-The supported executable, object, and shared libraly binary formats are the followings:
-- [ELF](https://en.wikipedia.org/wiki/Executable_and_Linkable_Format)
-- [Mach-O](https://en.wikipedia.org/wiki/Mach-O)
+On macOS (arm64) `run_fixed_point.sh` builds L1 and A1 with the
+bootstrap, then three generations of the compiler and the assembler; the
+programs of generation 1 are `/tmp/alang-fp/g1/parser` and
+`/tmp/alang-fp/g1/dfvm-as`. On Linux and FreeBSD give it a compiler and
+an assembler that run there (`ALANG_COMPILER`, `DFVM_AS`), for example
+ones that `dfvm-as --exec --target=linux --x86-64` wrote.
 
-At this stage, we implement the bootstrap compiler in C in the `bootstrap` directory.
+A program is built in two steps:
 
-The implementation guidelines for the bootstrap compiler are following:
-- Use flex (`$(LEX)` for `Makefile`) as a lexical analyzer.
-- Use yacc (`$(YACC)` for `Makefile`) as a compiler-compiler.
+```bash
+parser prog.al prog.dfasm
+dfvm-as prog.dfasm prog --exec
+```
 
-Then, follow the following instructions for the implementation:
-- Create a `Makefile` for building and testing.
-- 
+## Tests
 
+The scripts in `selfhost/tests/` take the tools from `ALANG_COMPILER`
+and `DFVM_AS`; without them they build them with the bootstrap (macOS
+only). `selfhost/tests/common.sh` has the shared helpers.
 
-## Build and test commands
+- `run_fixed_point.sh`: the self-hosting fixed point (must hold after
+  every change to `parser.al`, `dfvm_as.al` or `dfvm_rt.al`)
+- `run_tests.sh`: language features (`ALANG_LINK=ld` links object files
+  with the system linker instead of `--exec`)
+- `run_dfvm_tests.sh`: DFVM assembly, bytecode, the interpreter, machine
+  code and WebAssembly; it also checks that `rt_text` is up to date
+- `run_examples.sh`, `run_cross_compile.sh`: every program in
+  `examples/`, here and for the other systems
+- `run_vec_tests.sh`, `run_kernel_tests.sh`: vector kernels and kernel
+  functions; `run_web_tests.sh` (needs deno); `run_ios_tests.sh` (macOS);
+  `run_gemma_check.sh`; `run_qemu_tests.sh`
+- `lib/tests/run.sh` (libraries), `dfvm/daemon/tests/run.sh` (dfvmd)
 
+The bootstrap has its own tests: `make -C bootstrap test test_ir
+test_dfir` and `bootstrap/tests/run_examples.sh` (macOS).
 
-## Code style guidelines
+## Code style
 
-- C language based on GNU coding standards.
-- alang's coding style to be defined later.
-
-## Testing instructions
-
-Tests to be defined later.
+- C (`bootstrap/`): GNU coding standards, 4-space indentation.
+- alang: 4-space indentation, `snake_case`. `parser.al` and `dfvm_as.al`
+  are compiled by the C bootstrap as well, so they use only what it
+  knows: `let` with a type and a value, `mut NAME = ...` for every
+  assignment, results named in the signature (`fn f(a: i64) (r: i64)`),
+  memory through `__mem_load`, `__mem_store`, `__byte_load`,
+  `__byte_store`.
+- Each part of `parser.al` and `dfvm_as.al` starts with a line
+  `// === NAME ===`; the comment at the top of each file lists them.
 
 ## Boundaries
 
-- Ues the `tmp` directory as a working directory when creating temporary files.
-
+- Use the `tmp` directory as a working directory when creating temporary
+  files.

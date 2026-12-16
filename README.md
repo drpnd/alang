@@ -46,12 +46,15 @@ fn main() (r: i32) {
 ```bash
 git clone https://github.com/yourname/alang.git
 cd alang
-cd bootstrap && make
+make -C bootstrap minica_test_build
 ```
 
-### Compile and Run
+### Compile and Run with the Bootstrap Compiler
 
 ```bash
+# The runtime of the programs that the bootstrap compiles (once)
+cc -c bootstrap/runtime.c -o bootstrap/runtime_lib.o
+
 # Compile
 ./bootstrap/minica_test_build examples/simple1.al out.o --aarch64 --mach-o
 
@@ -210,14 +213,31 @@ See [SYNTAX.md](SYNTAX.md), "Graphs of coroutines", and
 [dfvm/daemon/DAEMON.md](dfvm/daemon/DAEMON.md), "Graphs over several
 hosts".
 
-### Run the Test Suite
+### Run the Test Suites
+
+The suites of the self-hosting compiler and the assembler are in
+`selfhost/tests/`. On macOS they build the two programs with the
+bootstrap; elsewhere `ALANG_COMPILER` and `DFVM_AS` name a compiler and
+an assembler that run on the machine.
 
 ```bash
-cd bootstrap
-make test           # unit tests
-make test_ir        # IR tests (22 tests)
-make test_dfir      # DFIR tests (3 tests)
-sh tests/run_examples.sh   # example tests (59 tests)
+./selfhost/tests/run_fixed_point.sh /tmp/alang-fp   # the self-hosting fixed point
+./selfhost/tests/run_tests.sh          # language features
+./selfhost/tests/run_dfvm_tests.sh     # DFVM: assembly, bytecode, interpreter, machine code, WebAssembly
+./selfhost/tests/run_examples.sh       # every program in examples/
+./selfhost/tests/run_cross_compile.sh  # the same for macOS, Linux and FreeBSD, aarch64 and x86-64
+./selfhost/tests/run_kernel_tests.sh   # kernel functions (also run_vec_tests.sh: vector kernels)
+./selfhost/tests/run_web_tests.sh      # WebAssembly modules (needs deno)
+./selfhost/tests/run_ios_tests.sh      # calls between alang and C, the iOS simulator (macOS)
+bash lib/tests/run.sh                  # the libraries
+bash dfvm/daemon/tests/run.sh          # dfvmd and web/dfvm.js
+```
+
+The bootstrap compiler has tests of its own:
+
+```bash
+make -C bootstrap test test_ir test_dfir
+sh bootstrap/tests/run_examples.sh     # macOS
 ```
 
 ## Project Structure
@@ -251,10 +271,11 @@ alang/
 ├── lib/                # Libraries: buffers, JSON, sockets, HTTP, processes, graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/AlangKit/       # Swift package: the host of an alang program in an iOS app
-├── examples/           # 100+ example programs
+├── examples/           # 160+ example programs
+├── tools/              # dfv (DFIR as a graph) and aldb, built on the bootstrap
 ├── DFIR.md             # DFIR specification
 ├── SYNTAX.md           # EBNF grammar
-└── docs/               # Additional documentation
+└── docs/               # A summary of the x86-64 instruction set
 ```
 
 ## Architecture
@@ -323,12 +344,15 @@ generation can.
 
 ## Documentation
 
-- [Language Reference & Tutorial](docs/design/14-language-reference.md)
-- [DFIR Specification](DFIR.md)
 - [Syntax (EBNF)](SYNTAX.md)
+- [DFVM assembly](dfvm/ASSEMBLY.md) and [DFVM instructions](dfvm/Instruction.md)
+- [DFIR Specification](DFIR.md) (the IR of the bootstrap compiler)
 - [Running DFVM programs: the daemon and the page](dfvm/daemon/DAEMON.md)
-- [Implementation Status](docs/design/12-implementation-status.md)
-- [Design Documents](docs/design/)
+- [A library for LLM inference](examples/llm/README.md)
+- [Changes](CHANGELOG.md)
+
+The design documents (the language reference, the implementation status
+and the design of each part) are kept in a repository of their own.
 
 ## Supported Platforms
 
@@ -342,17 +366,6 @@ generation can.
 | FreeBSD  | x86-64      | ✅ Self-hosting (FreeBSD 15.1 under QEMU) |
 | Browser  | WebAssembly | ✅ Compiled (`--target=web`), one thread, no sockets |
 | iOS      | aarch64     | ✅ Compiled (`--target=ios`, `--target=ios-simulator`), through the C library; the simulator verified, a device not yet |
-
-## Test Results
-
-| Suite | Count | Status |
-|-------|-------|--------|
-| Unit tests | 120/120 | ✅ |
-| DFVM tests | 179/179 | ✅ |
-| Example tests | 59/59 | ✅ |
-| IR tests | 22/22 | ✅ |
-| QEMU tests | 55/55 | ✅ |
-| **Total** | **435/435** | ✅ |
 
 ## License
 

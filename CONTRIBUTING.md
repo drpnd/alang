@@ -5,9 +5,12 @@ everything you need to get started.
 
 ## Prerequisites
 
-- **macOS** with Xcode Command Line Tools (for aarch64/Mach-O)
+- **macOS** with Xcode Command Line Tools (for aarch64/Mach-O; the
+  bootstrap step runs there), or Linux or FreeBSD with a compiler and an
+  assembler that were built for them (see below)
 - **Python 3** (for test scripts and code generation helpers)
-- **QEMU** (optional, for x86-64 cross-architecture testing)
+- **QEMU** (optional, for cross-architecture testing)
+- **deno** (optional, for the WebAssembly tests)
 - **Rust** (optional, for DFVM Rust interpreter)
 - **Swift** (optional, for DFVM Swift interpreter)
 
@@ -18,10 +21,18 @@ everything you need to get started.
 ```bash
 git clone https://github.com/yourname/alang.git
 cd alang
-cd bootstrap && make
+make -C bootstrap minica_test_build
 ```
 
 ### 2. Run Tests
+
+The suites of the self-hosting compiler and the DFVM assembler are the
+scripts in `selfhost/tests/` (see README.md, "Run the Test Suites").  On
+Linux and FreeBSD, set `ALANG_COMPILER` and `DFVM_AS` to a compiler and
+an assembler that run there, for example ones that `dfvm-as --exec
+--target=linux --x86-64` wrote on another machine.
+
+The bootstrap compiler has tests of its own:
 
 ```bash
 cd bootstrap
@@ -113,7 +124,8 @@ Open a GitHub issue with the `enhancement` label. Describe:
 1. **Fork** the repository
 2. **Create a branch**: `git checkout -b my-feature`
 3. **Write code** following the style guidelines below
-4. **Add tests** in `bootstrap/tests/` or `examples/`
+4. **Add tests** in `selfhost/tests/` (`run_tests.sh`,
+   `run_dfvm_tests.sh`), `examples/` or `bootstrap/tests/`
 5. **Run all tests** — they must pass
 6. **Verify self-hosting fixed point** if you modified `parser.al`, `dfvm_as.al` or `dfvm_rt.al`
 7. **Commit** with a clear message (see format below)
@@ -154,14 +166,15 @@ Optimize: add inter-block constant propagation
 - 4-space indentation
 - `snake_case` for functions and variables
 - `let` for immutable bindings, `mut` for reassignment
-- No forward references — define functions before use
 - Keep nesting depth ≤ 12 levels (bootstrap compiler limit)
 - Never use `coro` as a variable name (it is a keyword)
 
 ### Test Code
 
-- Place example tests in `examples/`
-- Update `bootstrap/tests/run_examples.sh` with new test entries
+- Place example programs in `examples/`; `selfhost/tests/run_examples.sh`
+  builds and runs every one of them
+- A test for the bootstrap goes into the list of
+  `bootstrap/tests/run_examples.sh` with its exit status
 - Test programs should return 0 on success
 - Include expected output as a comment
 
@@ -172,21 +185,25 @@ Optimize: add inter-block constant propagation
 | `bootstrap/` | Bootstrap compiler in C (flex/bison) |
 | `bootstrap/arch/` | ISA-specific backends (aarch64, x86-64) |
 | `bootstrap/ld/` | Linkers (Mach-O, ELF) |
-| `bootstrap/tests/` | Test suite and test runner scripts |
-| `selfhost/` | Self-hosting compiler in alang |
-| `dfvm/` | DFVM interpreters (C, Swift, WASM, Rust) |
-| `examples/` | Example programs (100+) |
-| `docs/` | Documentation |
+| `bootstrap/tests/` | Tests of the bootstrap compiler |
+| `selfhost/` | Self-hosting compiler, DFVM assembler and its runtime, in alang |
+| `selfhost/tests/` | Test suites of the self-hosting compiler and the assembler |
+| `dfvm/` | DFVM format, interpreters (C, Swift, WASM, Rust), the daemon `dfvmd` |
+| `lib/` | Libraries in alang |
+| `web/`, `ios/` | Hosts of alang programs in a page and in an iOS app |
+| `examples/` | Example programs (160+) |
+| `tools/` | dfv and aldb, built on the bootstrap |
 
 ## Key Constraints
 
 1. **No libc dependency** — the self-hosting compiler uses direct syscalls,
    by name (`__os_write`, ...); the DFVM assembler writes the numbers of
-   the target (macOS, Linux, FreeBSD)
-2. **DFIR, not LLVM** — alang uses its own custom IR
-3. **No forward references** — functions must be defined before called
-4. **Nesting limit** — the bootstrap compiler has a ~12-level nesting limit
-5. **`coro` is a keyword** — never use it as an identifier
+   the target (macOS, Linux, FreeBSD).  Only iOS, and macOS with
+   `--libc`, go through the C library.
+2. **Own IR, not LLVM** — the bootstrap uses DFIR, the self-hosting
+   compiler DFVM assembly
+3. **Nesting limit** — the bootstrap compiler has a ~12-level nesting limit
+4. **`coro` is a keyword** — never use it as an identifier
 
 ## Communication
 
