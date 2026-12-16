@@ -45,6 +45,15 @@ let g_fmt: i64 = 0
 let g_isa: i64 = 0
 let g_os: i64 = 0
 
+// g_libc is 1 when the code calls the C library for what it asks of the
+// system, and the functions of .extern and .export lines with the C
+// calling convention (see "Calls through the C library"): --libc for
+// macOS, and always for iOS.  g_plat is the platform that a Mach-O file
+// names: 1 macOS, 2 iOS, 7 the iOS simulator.  iOS is g_os 0, an Apple
+// system like macOS.
+let g_libc: i64 = 0
+let g_plat: i64 = 1
+
 // --run: the argument count and the argument vector that the program's
 // main gets, and the offset of the data from the start of the code (both
 // lie in one piece of memory).
@@ -152,6 +161,32 @@ let g_rt_int_off: i64 = 0
 let g_rt_str_off: i64 = 0
 let g_rt_eq_off: i64 = 0
 let g_entry_off: i64 = 0
+
+// Calls through the C library (g_libc): the functions of C that the code
+// calls, by number (g_cx_ptr is the address of a name, g_cx_len its
+// length, without the underscore of Mach-O; g_cx_final its symbol), the
+// small routines that make each system call (g_os_use 1 by call number
+// of os_nr when one is needed, g_os_off its code offset), the number of
+// the .extern line of the function that call @NAME names (g_cext, -1 for
+// any other), and the code offset of the function of every .export line
+// (g_wx_off).
+let g_cx_n: i64 = 0
+let g_cx_ptr: i64 = 0
+let g_cx_len: i64 = 0
+let g_cx_final: i64 = 0
+let g_os_use: i64 = 0
+let g_os_off: i64 = 0
+let g_cext: i64 = 0
+let g_wx_off: i64 = 0
+// The places of the values of a call of C (cc_place): the next x
+// register, the next d register, the bytes on the stack so far, and the
+// place of the value placed last (a register, or -1 and its offset on
+// the stack).
+let g_cc_ngrn: i64 = 0
+let g_cc_nsrn: i64 = 0
+let g_cc_nsaa: i64 = 0
+let g_cc_reg: i64 = 0
+let g_cc_stk: i64 = 0
 
 // Coroutines in machine code are stackless (see "Coroutines" below): a
 // function written with .coro keeps everything that lives across a yield
@@ -1368,24 +1403,36 @@ fn function_operand() (r: i64)
     let idx: i64 = 0
     mut r = 0
     mut g_ext = 0 - 1
+    mut g_cext = 0 - 1
     mut g_fn_idx = 0 - 1
     if scan_at_name() > 0 {
-        mut idx = sym_find(2, 0, g_ws, g_wl)
-        if idx >= 0 {
-            mut g_fn_idx = idx
-            mut r = __mem_load(g_sym_val + idx * 8)
-        } else {
-            if g_emit == 1 {
-                if g_fmt == 2 {
-                    mut g_ext = ext_index(g_ws, g_wl)
-                } else {
-                    if is_web() == 1 {
-                        mut g_ext = host_operand()
+        // With the C library a function of an .extern line is one of C.
+        // The lines are read in phase 0 then, so that both phases agree
+        // (a call of C has another size).
+        if g_libc == 1 {
+            mut idx = sym_find(5, 0, g_ws, g_wl)
+            if idx >= 0 {
+                mut g_cext = __mem_load(g_sym_val + idx * 8)
+            }
+        }
+        if g_cext < 0 {
+            mut idx = sym_find(2, 0, g_ws, g_wl)
+            if idx >= 0 {
+                mut g_fn_idx = idx
+                mut r = __mem_load(g_sym_val + idx * 8)
+            } else {
+                if g_emit == 1 {
+                    if g_fmt == 2 {
+                        mut g_ext = ext_index(g_ws, g_wl)
                     } else {
-                        mut r = fail_word("unknown function")
+                        if is_web() == 1 {
+                            mut g_ext = host_operand()
+                        } else {
+                            mut r = fail_word("unknown function")
+                        }
                     }
+                    mut r = 0
                 }
-                mut r = 0
             }
         }
     }
@@ -3227,7 +3274,11 @@ fn a64_par_builtin() (r: i64)
             mut r = a64(0xD2800005)     // mov x5, #0
             mut r = a64_syscall(22)
             mut r = a64(0xB9400BE9)     // ldr w9, [sp, #8]
-            mut r = a64(0x54000043)     // b.cc good (no error)
+            if g_libc == 1 {
+                mut r = a64(0xB6F80040) // tbz x0, #63, good
+            } else {
+                mut r = a64(0x54000043) // b.cc good (no error)
+            }
             mut r = a64(0xD2800009)     // mov x9, #0
             mut r = a64(0xF100053F)     // good: cmp x9, #1
             mut r = a64(0x9A9FA520)     // csinc x0, x9, xzr, ge
@@ -3239,7 +3290,11 @@ fn a64_par_builtin() (r: i64)
     if g_a == 98 {
         if g_b != 1 { mut r = fail_count(1) }
         mut g_rt_thr = 1
-        if g_os == 0 { mut r = a64_thread_mac() }
+        if g_libc == 1 {
+            mut r = a64_thread_libc()
+        } else {
+            if g_os == 0 { mut r = a64_thread_mac() }
+        }
         if g_os == 1 { mut r = a64_thread_linux() }
         if g_os == 2 { mut r = a64_thread_freebsd() }
         mut done = 1
@@ -3578,7 +3633,11 @@ fn a64_syscall_ins() (r: i64)
         // svc #0
         mut r = a64(0xD4000001)
     }
-    mut r = a64_sys_error()
+    // also with the C library: this is the kernel's own call
+    if os_carry() == 1 {
+        // cneg x0, x0, cs
+        mut r = a64(0xDA803400)
+    }
     if g_b > 0 {
         // add sp, sp, #16 * N
         mut r = a64(0x910003FF | ((16 * g_b) << 10))
@@ -3622,6 +3681,9 @@ fn a64_ins(op: i64) (r: i64)
     if op == 300 {
         if g_ext >= 0 {
             mut r = nat_unsupported("push_fn of a function from another file")
+        }
+        if g_cext >= 0 {
+            mut r = nat_unsupported("push_fn of a function of C")
         }
         mut r = a64_code_addr(g_a)
         mut r = a64_push()
@@ -3708,6 +3770,9 @@ fn a64_ins(op: i64) (r: i64)
         mut done = 1
     }
     if op == 96 {
+        if g_cext >= 0 {
+            mut r = a64_ccall(g_cext)
+        } else {
         if g_ext >= 0 {
             mut r = reloc(1, g_ext)
             mut r = a64(0x94000000)
@@ -3717,6 +3782,7 @@ fn a64_ins(op: i64) (r: i64)
         // add sp, sp, #(16 * arguments) ; push the result
         mut r = a64(0x910003FF | ((g_b * 16) << 10))
         mut r = a64_push()
+        }
         mut done = 1
     }
     if op == 97 {
@@ -3795,6 +3861,14 @@ fn a64_syscall(call: i64) (r: i64)
 {
     let nr: i64 = 0
     mut nr = os_nr(call)
+    if g_libc == 1 {
+        // through the C library (see os_stub): str x30, [sp, #-16]! ;
+        // bl the routine ; ldr x30, [sp], #16
+        __mem_store(g_os_use + call * 8, 1)
+        mut r = a64(0xF81F0FFE)
+        mut r = a64_branch(0x94000000, __mem_load(g_os_off + call * 8))
+        mut r = a64(0xF84107FE)
+    } else {
     if g_os == 0 {
         // mov x16, #number (negative for the Mach calls) ; svc #0x80
         mut r = a64_imm(16, nr)
@@ -3803,6 +3877,7 @@ fn a64_syscall(call: i64) (r: i64)
         // mov x8, #number ; svc #0
         mut r = a64_imm(8, nr)
         mut r = a64(0xD4000001)
+    }
     }
     mut r = 0
 }
@@ -3813,7 +3888,9 @@ fn a64_syscall(call: i64) (r: i64)
 fn a64_sys_error() (r: i64)
 {
     if os_carry() == 1 {
-        mut r = a64(0xDA803400)
+        if g_libc == 0 {
+            mut r = a64(0xDA803400)
+        }
     }
     mut r = 0
 }
@@ -4018,12 +4095,745 @@ fn a64_runtime() (r: i64)
         // pointer at it (see "Threads and atomics"): no frame, no
         // coroutine, then rt.thread_main(b), which does not return.
         mut g_rt_thr_off = g_code_pos
+        if g_libc == 1 {
+            // started by pthread_create on a stack of its own: move to b
+            mut r = a64(0x9100001F) // mov sp, x0
+        }
         mut r = a64(0xD280001D)     // mov x29, #0
         mut r = a64(0xD280001E)     // mov x30, #0
         mut r = a64(0xD2800014)     // mov x20, #0
         mut r = a64_push()
         mut r = a64_branch(0x94000000, rtl_sym_off(255))
         mut r = a64(0x14000000)     // b .
+    }
+    if g_libc == 1 {
+        // the functions of the .export lines, then the routines of the
+        // system calls, which the code before them uses
+        mut r = a64_exports()
+        mut r = os_stubs()
+    }
+    mut r = 0
+}
+
+// === Calls through the C library ===
+//
+// With --libc (macOS) and for iOS (g_libc 1) the code makes no system
+// call itself.  Apple supports its C library, libSystem, as the only way
+// to the kernel, and an app for iOS has to go that way.  Each system call
+// of os_nr becomes a call of a function of C, made by a small routine at
+// the end of the code (os_stub), which the places that make the call
+// reach with
+//
+//   str x30, [sp, #-16]! ; bl the routine ; ldr x30, [sp], #16
+//
+// The routine keeps x1 to x17 (a system call changes only x0 and x1, and
+// the code around one may keep values in the others), calls the function
+// and turns a failure, -1 and errno, into the negative error number, as
+// the kernel gives it on Linux.  open and fcntl take a variable number of
+// arguments, and Apple's calling convention for arm64 has those on the
+// stack, 8 bytes each.  A thread starts with pthread_create and moves to
+// the stack that the runtime made for it (a64_runtime).
+//
+// The functions of the .extern lines are functions of C as well
+// (a64_ccall), and every .export line gives a function of C, NAME, that
+// calls the function of alang (a64_export).  The types of a line say how
+// each value goes (see "Functions of C" in dfvm/ASSEMBLY.md): whole
+// numbers and strings in x0 to x7, floats in d0 to d7 (s0 to s7 for an
+// f32), a slice as two whole numbers, the address and the length, the
+// rest on the stack at their own size, and a result in x0 or d0 (a slice
+// in x0 and x1).
+
+// The function of C that makes system call "call" of os_nr, or 0 for the
+// calls that os_stub writes in its own way.
+fn os_cname(call: i64) (r: i64)
+{
+    mut r = 0
+    if call == 1 { mut r = "read" }
+    if call == 2 { mut r = "write" }
+    if call == 3 { mut r = "open" }
+    if call == 4 { mut r = "close" }
+    if call == 5 { mut r = "_exit" }
+    if call == 6 { mut r = "unlink" }
+    if call == 7 { mut r = "mmap" }
+    if call == 8 { mut r = "munmap" }
+    if call == 9 { mut r = "mprotect" }
+    if call == 10 { mut r = "lseek" }
+    if call == 11 { mut r = "socket" }
+    if call == 12 { mut r = "bind" }
+    if call == 13 { mut r = "listen" }
+    if call == 14 { mut r = "accept" }
+    if call == 15 { mut r = "connect" }
+    if call == 16 { mut r = "sendto" }
+    if call == 17 { mut r = "recvfrom" }
+    if call == 18 { mut r = "setsockopt" }
+    if call == 19 { mut r = "getsockopt" }
+    if call == 20 { mut r = "poll" }
+    if call == 21 { mut r = "fcntl" }
+    if call == 22 { mut r = "sysctl" }
+    if call == 25 { mut r = "sched_yield" }
+    if call == 31 { mut r = "writev" }
+    if call == 33 { mut r = "socketpair" }
+    if call == 34 { mut r = "getpeername" }
+}
+
+// 1 when the function of C for system call "call" gives an int, 32 bits,
+// and 0 when it gives 64 bits (a size or an address).
+fn os_cint(call: i64) (r: i64)
+{
+    mut r = 1
+    if call == 1 { mut r = 0 }
+    if call == 2 { mut r = 0 }
+    if call == 7 { mut r = 0 }
+    if call == 10 { mut r = 0 }
+    if call == 16 { mut r = 0 }
+    if call == 17 { mut r = 0 }
+    if call == 31 { mut r = 0 }
+}
+
+// The number of the function of C named by len bytes at the address
+// name; the name is added on first use.
+fn cx_index(name: i64, len: i64) (r: i64)
+{
+    let i: i64 = 0
+    let j: i64 = 0
+    let same: i64 = 0
+    let p: i64 = 0
+    mut r = 0 - 1
+    mut i = 0
+    while i < g_cx_n {
+        if __mem_load(g_cx_len + i * 8) == len {
+            mut p = __mem_load(g_cx_ptr + i * 8)
+            mut same = 1
+            mut j = 0
+            while j < len {
+                if __byte_load(p, j) != __byte_load(name, j) {
+                    mut same = 0
+                }
+                mut j = j + 1
+            }
+            if same == 1 {
+                if r < 0 {
+                    mut r = i
+                }
+            }
+        }
+        mut i = i + 1
+    }
+    if r < 0 {
+        if g_cx_n >= 4096 {
+            mut r = fail("too many functions of C (limit 4096)")
+            mut r = 0
+        } else {
+            __mem_store(g_cx_ptr + g_cx_n * 8, name)
+            __mem_store(g_cx_len + g_cx_n * 8, len)
+            mut r = g_cx_n
+            mut g_cx_n = g_cx_n + 1
+        }
+    }
+}
+
+// bl to the function of C named by len bytes at the address name, or by
+// the string lit (a64_bl_c).
+fn a64_bl_cx(name: i64, len: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut k = cx_index(name, len)
+    mut r = reloc(4, k)
+    mut r = a64(0x94000000)
+}
+
+fn a64_bl_c(lit: i64) (r: i64)
+{
+    mut r = a64_bl_cx(lit, str_len(lit))
+}
+
+// stp (load 0) or ldp (load 1) of the registers a and b, x registers
+// (fp 0) or d registers (fp 1), at sp + off.
+fn a64_pair(load: i64, fp: i64, a: i64, b: i64, off: i64) (r: i64)
+{
+    let base: i64 = 0
+    mut base = 0xA9000000
+    if fp == 1 {
+        mut base = 0x6D000000
+    }
+    if load == 1 {
+        mut base = base | 0x400000
+    }
+    mut r = a64(base | (((off / 8) & 127) << 15) | (b << 10) | (31 << 5) | a)
+}
+
+// Keep (load 0) or restore (load 1) x1 to x17 in the frame of a routine
+// of os_stub: at sp + 16 to sp + 152.
+fn a64_stub_regs(load: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = 0
+    while i < 8 {
+        mut r = a64_pair(load, 0, 1 + 2 * i, 2 + 2 * i, 16 + 16 * i)
+        mut i = i + 1
+    }
+    if load == 1 {
+        // ldr x17, [sp, #144]
+        mut r = a64(0xF9404BF1)
+    } else {
+        // str x17, [sp, #144]
+        mut r = a64(0xF9004BF1)
+    }
+}
+
+// The routine that makes system call "call" through the C library, with
+// the arguments in x0 to x5 as for the kernel and the result in x0.
+fn os_stub(call: i64) (r: i64)
+{
+    let name: i64 = 0
+    let errno: i64 = 0
+    // stp x29, x30, [sp, #-160]! ; mov x29, sp ; keep x1 to x17
+    mut r = a64(0xA9B67BFD)
+    mut r = a64(0x910003FD)
+    mut r = a64_stub_regs(0)
+    mut errno = 1
+    if call == 23 {
+        // thread_wait: os_sync_wait_on_address(address, value, 4, 0) in
+        // place of ulock_wait(UL_COMPARE_AND_WAIT, address, value, 0).
+        // mov x0, x1 ; mov x1, x2 ; mov x2, #4 ; mov x3, #0
+        mut r = a64(0xAA0103E0)
+        mut r = a64(0xAA0203E1)
+        mut r = a64(0xD2800082)
+        mut r = a64(0xD2800003)
+        mut r = a64_bl_c("os_sync_wait_on_address")
+        // sxtw x0, w0
+        mut r = a64(0x93407C00)
+    }
+    if call == 24 {
+        // thread_wake: os_sync_wake_by_address_any(address, 4, 0), or
+        // _all when ulock_wake was asked to wake all (ULF_WAKE_ALL, 0x100,
+        // in x0).  mov x9, x0 ; mov x0, x1 ; mov x1, #4 ; mov x2, #0 ;
+        // tbnz x9, #8, all ; bl any ; b done ; all: bl all ; done:
+        // sxtw x0, w0
+        mut r = a64(0xAA0003E9)
+        mut r = a64(0xAA0103E0)
+        mut r = a64(0xD2800081)
+        mut r = a64(0xD2800002)
+        mut r = a64(0x37400069)
+        mut r = a64_bl_c("os_sync_wake_by_address_any")
+        mut r = a64(0x14000002)
+        mut r = a64_bl_c("os_sync_wake_by_address_all")
+        mut r = a64(0x93407C00)
+    }
+    if call == 26 {
+        // thread_start: pthread_create(x0 = where the thread is kept,
+        // 0, x2 = where it starts, x3 = its block), which gives 0 or the
+        // error number, then pthread_detach of the thread.
+        // str x0, [sp, #152] ; bl pthread_create ; sxtw x0, w0 ;
+        // neg x0, x0 ; cbnz x0, done ; ldr x0, [sp, #152] ; ldr x0, [x0] ;
+        // bl pthread_detach ; mov x0, #0 ; done:
+        mut r = a64(0xF9004FE0)
+        mut r = a64_bl_c("pthread_create")
+        mut r = a64(0x93407C00)
+        mut r = a64(0xCB0003E0)
+        mut r = a64(0xB50000A0)
+        mut r = a64(0xF9404FE0)
+        mut r = a64(0xF9400000)
+        mut r = a64_bl_c("pthread_detach")
+        mut r = a64(0xD2800000)
+        mut errno = 0
+    }
+    if call != 23 {
+        if call != 24 {
+            if call != 26 {
+                mut name = os_cname(call)
+                if name == 0 {
+                    mut r = fail("internal: this system call has no function of C")
+                    mut name = "abort"
+                }
+                if (call == 3) | (call == 21) {
+                    // the third argument is one of the variable part:
+                    // sub sp, sp, #16 ; str x2, [sp] ; bl ; add sp, sp, #16
+                    mut r = a64(0xD10043FF)
+                    mut r = a64(0xF90003E2)
+                    mut r = a64_bl_c(name)
+                    mut r = a64(0x910043FF)
+                } else {
+                    mut r = a64_bl_c(name)
+                }
+                if os_cint(call) == 1 {
+                    // sxtw x0, w0
+                    mut r = a64(0x93407C00)
+                }
+            }
+        }
+    }
+    if errno == 1 {
+        // cmn x0, #1 ; b.ne done ; bl __error ; ldrsw x0, [x0] ;
+        // neg x0, x0 ; done:
+        mut r = a64(0xB100041F)
+        mut r = a64(0x54000081)
+        mut r = a64_bl_c("__error")
+        mut r = a64(0xB9800000)
+        mut r = a64(0xCB0003E0)
+    }
+    // restore x1 to x17 ; ldp x29, x30, [sp], #160 ; ret
+    mut r = a64_stub_regs(1)
+    mut r = a64(0xA8CA7BFD)
+    mut r = a64(0xD65F03C0)
+}
+
+// The routines of os_stub that the code uses, at the end of the code.
+fn os_stubs() (r: i64)
+{
+    let i: i64 = 0
+    mut i = 1
+    while i < 40 {
+        if __mem_load(g_os_use + i * 8) == 1 {
+            __mem_store(g_os_off + i * 8, g_code_pos)
+            mut r = os_stub(i)
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// thread_start(b) with the C library: pthread_create(&thread, 0, where
+// threads start, b) and pthread_detach (os_stub 26).  The result is 0,
+// or the negative error number.
+fn a64_thread_libc() (r: i64)
+{
+    mut r = a64_code_addr(g_rt_thr_off)
+    mut r = a64(0xAA0003E2)     // mov x2, x0
+    mut r = a64(0xF94003E3)     // ldr x3, [sp]          b
+    mut r = a64(0xD10043FF)     // sub sp, sp, #16
+    mut r = a64(0x910003E0)     // mov x0, sp
+    mut r = a64(0xD2800001)     // mov x1, #0
+    mut r = a64_syscall(26)
+    mut r = a64(0x910043FF)     // add sp, sp, #16
+    mut r = a64(0xF90003E0)     // str x0, [sp]
+}
+
+// --- functions of C ---
+
+// How a type of an .extern or .export line goes in the C calling
+// convention: 1 in an x register (whole numbers, bool, string, and each
+// half of a slice as an i64), 2 in a d register (f64), 3 in an s register
+// (f32).
+fn ctype_class(t: i64) (r: i64)
+{
+    mut r = 1
+    if t == 10 { mut r = 2 }
+    if t == 9 { mut r = 3 }
+}
+
+// The size of a value of type t on the stack.
+fn ctype_size(t: i64) (r: i64)
+{
+    mut r = 8
+    if t == 1 { mut r = 1 }
+    if t == 2 { mut r = 1 }
+    if t == 12 { mut r = 1 }
+    if t == 3 { mut r = 2 }
+    if t == 4 { mut r = 2 }
+    if t == 5 { mut r = 4 }
+    if t == 6 { mut r = 4 }
+    if t == 9 { mut r = 4 }
+}
+
+// The place of the next value of type t (a whole number for each half of
+// a slice): g_cc_reg is its register, or -1 when it goes on the stack at
+// g_cc_stk.  Apple's arm64 convention puts a value on the stack at its
+// own size and alignment, not in 8 bytes.  cc_start begins a list.
+fn cc_start() (r: i64)
+{
+    mut g_cc_ngrn = 0
+    mut g_cc_nsrn = 0
+    mut g_cc_nsaa = 0
+    mut r = 0
+}
+
+fn cc_place(t: i64) (r: i64)
+{
+    let sz: i64 = 0
+    mut g_cc_reg = 0 - 1
+    if ctype_class(t) >= 2 {
+        if g_cc_nsrn < 8 {
+            mut g_cc_reg = g_cc_nsrn
+            mut g_cc_nsrn = g_cc_nsrn + 1
+        }
+    } else {
+        if g_cc_ngrn < 8 {
+            mut g_cc_reg = g_cc_ngrn
+            mut g_cc_ngrn = g_cc_ngrn + 1
+        }
+    }
+    if g_cc_reg < 0 {
+        mut sz = ctype_size(t)
+        mut g_cc_nsaa = ((g_cc_nsaa + sz - 1) / sz) * sz
+        mut g_cc_stk = g_cc_nsaa
+        mut g_cc_nsaa = g_cc_nsaa + sz
+    }
+    mut r = 0
+}
+
+// The type of part "part" of a value of type t: a slice is two i64.
+fn ctype_part(t: i64) (r: i64)
+{
+    mut r = t
+    if t > 16 { mut r = 7 }
+}
+
+// A whole number in w<rg> for C, cut to its type: Apple's convention has
+// the caller widen a value below 32 bits to 32, and a bool is 0 or 1.
+fn a64_cnarrow(t: i64, rg: i64) (r: i64)
+{
+    if t == 1 { mut r = a64(0x13001C00 | (rg << 5) | rg) }
+    if t == 2 { mut r = a64(0x53001C00 | (rg << 5) | rg) }
+    if t == 3 { mut r = a64(0x13003C00 | (rg << 5) | rg) }
+    if t == 4 { mut r = a64(0x53003C00 | (rg << 5) | rg) }
+    if t == 12 {
+        // cmp x<rg>, #0 ; cset w<rg>, ne
+        mut r = a64(0xF100001F | (rg << 5))
+        mut r = a64(0x1A9F07E0 | rg)
+    }
+    mut r = 0
+}
+
+// Store register rg (w or x, or s or d for a float), the argument of
+// type t, at sp + off among the arguments on the stack.
+fn a64_cstore(t: i64, rg: i64, off: i64) (r: i64)
+{
+    let sz: i64 = 0
+    mut sz = ctype_size(t)
+    if sz == 1 { mut r = a64(0x390003E0 | (off << 10) | rg) }
+    if sz == 2 { mut r = a64(0x790003E0 | ((off / 2) << 10) | rg) }
+    if sz == 4 {
+        if t == 9 {
+            mut r = a64(0xBD0003E0 | ((off / 4) << 10) | rg)
+        } else {
+            mut r = a64(0xB90003E0 | ((off / 4) << 10) | rg)
+        }
+    }
+    if sz == 8 {
+        if t == 10 {
+            mut r = a64(0xFD0003E0 | ((off / 8) << 10) | rg)
+        } else {
+            mut r = a64(0xF90003E0 | ((off / 8) << 10) | rg)
+        }
+    }
+    mut r = 0
+}
+
+// One argument of a call of C: the slot at sp + off, of type t, to the
+// place that cc_place gave it.  A value for the stack goes through x9 or
+// d16.
+fn a64_carg(t: i64, off: i64) (r: i64)
+{
+    let c: i64 = 0
+    let rg: i64 = 0
+    mut c = ctype_class(t)
+    mut rg = g_cc_reg
+    if rg < 0 {
+        mut rg = 9
+        if c >= 2 { mut rg = 16 }
+    }
+    if c >= 2 {
+        // ldr d<rg>, [sp, #off] ; for an f32: fcvt s<rg>, d<rg>
+        mut r = a64(0xFD4003E0 | ((off / 8) << 10) | rg)
+        if c == 3 {
+            mut r = a64(0x1E624000 | (rg << 5) | rg)
+        }
+    } else {
+        // ldr x<rg>, [sp, #off]
+        mut r = a64(0xF94003E0 | ((off / 8) << 10) | rg)
+        mut r = a64_cnarrow(t, rg)
+    }
+    if g_cc_reg < 0 {
+        mut r = a64_cstore(t, rg, g_cc_stk)
+    }
+    mut r = 0
+}
+
+// The string at x0, when it is not 0, copied into new memory of the
+// program (rt.str_cat with an empty string, a zero word on the stack).
+// cbz x0, done ; sub sp, sp, #48 ; str xzr, [sp, #32] ;
+// str x0, [sp, #16] ; add x9, sp, #32 ; str x9, [sp] ; bl rt.str_cat ;
+// add sp, sp, #48 ; done:
+fn a64_str_copy() (r: i64)
+{
+    mut r = a64(0xB4000100)
+    mut r = a64(0xD100C3FF)
+    mut r = a64(0xF90013FF)
+    mut r = a64(0xF9000BE0)
+    mut r = a64(0x910083E9)
+    mut r = a64(0xF90003E9)
+    mut r = a64_branch(0x94000000, rtl_function(26))
+    mut r = a64(0x9100C3FF)
+}
+
+// The result of a function of C, of type res, into x0 as a value of the
+// program: whole numbers widened from their size, a float as the bits of
+// a double, a string copied; a slice stays in x0 and x1 for push_ret2.
+fn a64_cres(res: i64) (r: i64)
+{
+    if res == 0 { mut r = a64(0xD2800000) }
+    if res == 1 { mut r = a64(0x93401C00) }
+    if res == 2 { mut r = a64(0x53001C00) }
+    if res == 3 { mut r = a64(0x93403C00) }
+    if res == 4 { mut r = a64(0x53003C00) }
+    if res == 5 { mut r = a64(0x93407C00) }
+    if res == 6 { mut r = a64(0x2A0003E0) }
+    if res == 9 {
+        // fcvt d0, s0 ; fmov x0, d0
+        mut r = a64(0x1E22C000)
+        mut r = a64(0x9E660000)
+    }
+    if res == 10 { mut r = a64(0x9E660000) }
+    if res == 12 {
+        // uxtb w0, w0 ; cmp x0, #0 ; cset x0, ne
+        mut r = a64(0x53001C00)
+        mut r = a64(0xF100001F)
+        mut r = a64(0x9A9F07E0)
+    }
+    if res == 13 { mut r = a64_str_copy() }
+    mut r = 0
+}
+
+// call @NAME N of the function of .extern line h: a call of the function
+// NAME of C.  The arguments are on the stack, the last one on top; room
+// for those that go on the stack for C is made below them.
+fn a64_ccall(h: i64) (r: i64)
+{
+    let par: i64 = 0
+    let np: i64 = 0
+    let i: i64 = 0
+    let t: i64 = 0
+    let j: i64 = 0
+    let part: i64 = 0
+    let parts: i64 = 0
+    let size: i64 = 0
+    mut par = __mem_load(g_wh_par + h * 8)
+    mut np = __mem_load(g_wh_np + h * 8)
+    if host_slots(par, np) != g_b {
+        mut r = fail("the call does not give the arguments of the .extern line")
+    }
+    mut r = cc_start()
+    mut i = 0
+    while i < np {
+        mut t = __byte_load(g_wh_types, par + i)
+        mut r = cc_place(ctype_part(t))
+        if t > 16 {
+            mut r = cc_place(7)
+        }
+        mut i = i + 1
+    }
+    mut size = ((g_cc_nsaa + 15) / 16) * 16
+    if size > 0 {
+        // sub sp, sp, #size
+        mut r = a64(0xD10003FF | (size << 10))
+    }
+    mut r = cc_start()
+    mut j = 0
+    mut i = 0
+    while i < np {
+        mut t = __byte_load(g_wh_types, par + i)
+        mut parts = 1
+        if t > 16 {
+            mut parts = 2
+        }
+        mut part = 0
+        while part < parts {
+            mut r = cc_place(ctype_part(t))
+            mut r = a64_carg(ctype_part(t), size + 16 * (g_b - 1 - j))
+            mut j = j + 1
+            mut part = part + 1
+        }
+        mut i = i + 1
+    }
+    mut r = a64_bl_cx(__mem_load(g_wh_name + h * 8), __mem_load(g_wh_len + h * 8))
+    if size > 0 {
+        // add sp, sp, #size
+        mut r = a64(0x910003FF | (size << 10))
+    }
+    mut r = a64_cres(__mem_load(g_wh_res + h * 8))
+    // add sp, sp, #(16 * arguments) ; push the result
+    mut r = a64(0x910003FF | ((g_b * 16) << 10))
+    mut r = a64_push()
+}
+
+// The value of type t that the C caller of a64_export gave at the place
+// of cc_place, into x9 as a value of the program.  The registers x0 to
+// x7 are kept at x29 + 160, d0 to d7 at x29 + 224, and the arguments on
+// the stack start at x29 + 288.
+fn a64_xarg(t: i64) (r: i64)
+{
+    let c: i64 = 0
+    let off: i64 = 0
+    let sz: i64 = 0
+    mut c = ctype_class(t)
+    if g_cc_reg >= 0 {
+        if c == 1 {
+            mut off = 160 + 8 * g_cc_reg
+        } else {
+            mut off = 224 + 8 * g_cc_reg
+        }
+        if c == 3 {
+            // ldr s16, [x29, #off]
+            mut r = a64(0xBD4003B0 | ((off / 4) << 10))
+        } else {
+            // ldr x9, [x29, #off]
+            mut r = a64(0xF94003A9 | ((off / 8) << 10))
+        }
+        // widen a whole number from its size
+        if t == 1 { mut r = a64(0x93401D29) }
+        if t == 2 { mut r = a64(0x53001D29) }
+        if t == 3 { mut r = a64(0x93403D29) }
+        if t == 4 { mut r = a64(0x53003D29) }
+        if t == 5 { mut r = a64(0x93407D29) }
+        if t == 6 { mut r = a64(0x2A0903E9) }
+    } else {
+        mut off = 288 + g_cc_stk
+        mut sz = ctype_size(t)
+        // ldrsb x9 (i8), ldrb w9 (u8, bool), ldrsh x9, ldrh w9, ldrsw x9,
+        // ldr w9, ldr s16 (f32) or ldr x9, at [x29, #off]
+        if t == 1 { mut r = a64(0x398003A9 | (off << 10)) }
+        if t == 2 { mut r = a64(0x394003A9 | (off << 10)) }
+        if t == 12 { mut r = a64(0x394003A9 | (off << 10)) }
+        if t == 3 { mut r = a64(0x798003A9 | ((off / 2) << 10)) }
+        if t == 4 { mut r = a64(0x794003A9 | ((off / 2) << 10)) }
+        if t == 5 { mut r = a64(0xB98003A9 | ((off / 4) << 10)) }
+        if t == 6 { mut r = a64(0xB94003A9 | ((off / 4) << 10)) }
+        if t == 9 { mut r = a64(0xBD4003B0 | ((off / 4) << 10)) }
+        if sz == 8 { mut r = a64(0xF94003A9 | ((off / 8) << 10)) }
+    }
+    if c == 3 {
+        // fcvt d16, s16 ; fmov x9, d16
+        mut r = a64(0x1E22C210)
+        mut r = a64(0x9E660209)
+    }
+    if t == 12 {
+        // tst w9, #0xff ; cset x9, ne
+        mut r = a64(0x72001D3F)
+        mut r = a64(0x9A9F07E9)
+    }
+    if t == 13 {
+        // mov x0, x9 ; copy the string ; mov x9, x0
+        mut r = a64(0xAA0903E0)
+        mut r = a64_str_copy()
+        mut r = a64(0xAA0003E9)
+    }
+    mut r = 0
+}
+
+// The result of the function of alang in x0, of type res, as C wants it.
+fn a64_xres(res: i64) (r: i64)
+{
+    if res == 1 { mut r = a64(0x13001C00) }
+    if res == 2 { mut r = a64(0x53001C00) }
+    if res == 3 { mut r = a64(0x13003C00) }
+    if res == 4 { mut r = a64(0x53003C00) }
+    if res == 9 {
+        // fmov d0, x0 ; fcvt s0, d0
+        mut r = a64(0x9E670000)
+        mut r = a64(0x1E624000)
+    }
+    if res == 10 { mut r = a64(0x9E670000) }
+    if res == 12 {
+        // cmp x0, #0 ; cset w0, ne
+        mut r = a64(0xF100001F)
+        mut r = a64(0x1A9F07E0)
+    }
+    mut r = 0
+}
+
+// Keep (load 0) or restore (load 1) what C wants kept in the frame of
+// a64_export: x19 to x28 at sp + 16, d8 to d15 at sp + 96.  With keep 2,
+// also x0 to x7 at sp + 160 and d0 to d7 at sp + 224, the arguments.
+fn a64_export_regs(load: i64, args: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = 0
+    while i < 5 {
+        mut r = a64_pair(load, 0, 19 + 2 * i, 20 + 2 * i, 16 + 16 * i)
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < 4 {
+        mut r = a64_pair(load, 1, 8 + 2 * i, 9 + 2 * i, 96 + 16 * i)
+        mut i = i + 1
+    }
+    if args == 1 {
+        mut i = 0
+        while i < 4 {
+            mut r = a64_pair(load, 0, 2 * i, 2 * i + 1, 160 + 16 * i)
+            mut r = a64_pair(load, 1, 2 * i, 2 * i + 1, 224 + 16 * i)
+            mut i = i + 1
+        }
+    }
+    mut r = 0
+}
+
+// The function NAME of C for .export line x: it keeps what C wants kept,
+// runs with no coroutine (x20 0), pushes the arguments as values of the
+// program, calls the function and gives its result back as C wants it.
+fn a64_export(x: i64) (r: i64)
+{
+    let par: i64 = 0
+    let np: i64 = 0
+    let i: i64 = 0
+    let t: i64 = 0
+    let part: i64 = 0
+    let parts: i64 = 0
+    let idx: i64 = 0
+    let f: i64 = 0
+    let target: i64 = 0
+    mut par = __mem_load(g_wx_par + x * 8)
+    mut np = __mem_load(g_wx_np + x * 8)
+    mut idx = __mem_load(g_wx_sym + x * 8)
+    mut f = sym_find(2, 0, __mem_load(g_sym_ptr + idx * 8), __mem_load(g_sym_len + idx * 8))
+    mut target = 0
+    if f >= 0 {
+        mut target = __mem_load(g_sym_val + f * 8)
+    }
+    // stp x29, x30, [sp, #-288]! ; mov x29, sp ; keep the registers ;
+    // mov x20, #0
+    mut r = a64(0xA9AE7BFD)
+    mut r = a64(0x910003FD)
+    mut r = a64_export_regs(0, 1)
+    mut r = a64(0xD2800014)
+    mut r = cc_start()
+    mut i = 0
+    while i < np {
+        mut t = __byte_load(g_wh_types, par + i)
+        mut parts = 1
+        if t > 16 {
+            mut parts = 2
+        }
+        mut part = 0
+        while part < parts {
+            mut r = cc_place(ctype_part(t))
+            mut r = a64_xarg(ctype_part(t))
+            // str x9, [sp, #-16]!
+            mut r = a64(0xF81F0FE9)
+            mut part = part + 1
+        }
+        mut i = i + 1
+    }
+    // bl the function ; mov sp, x29 ; the result
+    mut r = a64_branch(0x94000000, target)
+    mut r = a64(0x910003BF)
+    mut r = a64_xres(__mem_load(g_wx_res + x * 8))
+    // restore the registers ; ldp x29, x30, [sp], #288 ; ret
+    mut r = a64_export_regs(1, 0)
+    mut r = a64(0xA8D27BFD)
+    mut r = a64(0xD65F03C0)
+}
+
+// The functions of the .export lines, at the end of the code.
+fn a64_exports() (r: i64)
+{
+    let i: i64 = 0
+    mut i = 0
+    while i < g_wx_n {
+        __mem_store(g_wx_off + i * 8, g_code_pos)
+        mut r = a64_export(i)
+        mut i = i + 1
     }
     mut r = 0
 }
@@ -5923,6 +6733,14 @@ fn do_line() (r: i64)
     } else {
     if g_phase == 0 {
         mut handled = 0
+        // with the C library the .extern lines are read here (see
+        // function_operand)
+        if g_libc == 1 {
+            if word_is(".extern") == 1 {
+                mut r = do_extern()
+                mut handled = 1
+            }
+        }
     } else {
     if __byte_load(g_src, g_ws) == 46 {
         if word_is(".func") == 1 {
@@ -10760,18 +11578,29 @@ fn host_slots(par: i64, n: i64) (r: i64)
 
 // ".extern @NAME TYPE ... : TYPE": a function of the host.  A program for
 // another system finds it when its object files are linked, and the types
-// are not used there.
+// are not used there, except with the C library (g_libc), where they say
+// how the function of C is called.  The table is made in phase 1, or in
+// phase 0 with the C library.
 fn do_extern() (r: i64)
 {
     let idx: i64 = 0
     let np: i64 = 0
     let nl: i64 = 0
     let n: i64 = 0
+    let when: i64 = 0
+    mut when = 1
+    if g_libc == 1 {
+        mut when = 0
+    }
     if scan_at_name() > 0 {
         mut np = g_ws
         mut nl = g_wl
         mut n = host_types()
-        if g_phase == 1 {
+        if (g_libc == 1) & (g_hd_res == 13) {
+            // the string that C gives is copied (rt.str_cat)
+            if g_rtl_need < 1 { mut g_rtl_need = 1 }
+        }
+        if g_phase == when {
             mut idx = sym_add(5, 0, np, nl)
             if idx >= 0 {
                 if g_wh_n >= 4096 {
@@ -10810,10 +11639,21 @@ fn do_export() (r: i64)
     let nl: i64 = 0
     let n: i64 = 0
     let f: i64 = 0
+    let i: i64 = 0
     if scan_at_name() > 0 {
         mut np = g_ws
         mut nl = g_wl
         mut n = host_types()
+        if g_libc == 1 {
+            // a string from C is copied (rt.str_cat)
+            mut i = 0
+            while i < n {
+                if __byte_load(g_wh_types, g_wh_types_n + i) == 13 {
+                    if g_rtl_need < 1 { mut g_rtl_need = 1 }
+                }
+                mut i = i + 1
+            }
+        }
         if g_phase == 1 {
             mut idx = sym_add(6, 0, np, nl)
             if idx >= 0 {
@@ -10883,6 +11723,7 @@ fn host_init() (r: i64)
     mut g_wx_res = alloc(32768)
     mut g_wx_txt = alloc(32768)
     mut g_wx_fn = alloc(32768)
+    mut g_wx_off = alloc(32768)
     mut r = 0
 }
 
@@ -14159,8 +15000,8 @@ fn build_symbols() (r: i64)
     let pre: i64 = 0
     let name: i64 = 0
     let n: i64 = 0
-    mut n = g_ftop_n + g_ext_n + 8
-    mut g_snm = alloc(g_src_len + n * 16)
+    mut n = g_ftop_n + g_ext_n + g_wx_n + g_cx_n + 8
+    mut g_snm = alloc(g_src_len + n * 16 + g_cx_n * 64)
     mut g_osym_name = alloc(n * 8)
     mut g_osym_kind = alloc(n * 8)
     mut g_osym_val = alloc(n * 8)
@@ -14183,11 +15024,27 @@ fn build_symbols() (r: i64)
     }
     if g_entry_off >= 0 {
         if g_os == 0 {
-            mut name = snm_add("_main", 0, 0)
+            // for iOS _alang_main, so that an app, whose main is Swift's,
+            // can hold the program and call it
+            if g_plat == 1 {
+                mut name = snm_add("_main", 0, 0)
+            } else {
+                mut name = snm_add("_alang_main", 0, 0)
+            }
         } else {
             mut name = snm_add("_start", 0, 0)
         }
         mut r = osym_add(name, 2, g_entry_off)
+    }
+    if g_libc == 1 {
+        // the functions of C of the .export lines
+        mut i = 0
+        while i < g_wx_n {
+            mut idx = __mem_load(g_wx_sym + i * 8)
+            mut name = snm_add("_", __mem_load(g_sym_ptr + idx * 8), __mem_load(g_sym_len + idx * 8))
+            mut r = osym_add(name, 2, __mem_load(g_wx_off + i * 8))
+            mut i = i + 1
+        }
     }
     mut g_osym_undef = g_osym_n
     mut i = 0
@@ -14197,13 +15054,25 @@ fn build_symbols() (r: i64)
         mut r = osym_add(name, 3, i)
         mut i = i + 1
     }
+    // the functions of C that the code calls (kind 5); the name is not
+    // in the input, so its offset from the input is given to snm_add
+    mut i = 0
+    while i < g_cx_n {
+        mut name = snm_add("_", __mem_load(g_cx_ptr + i * 8) - g_src, __mem_load(g_cx_len + i * 8))
+        mut r = osym_add(name, 5, i)
+        mut i = i + 1
+    }
     if g_os == 0 {
         mut r = osym_sort(g_osym_def, g_osym_undef)
         mut r = osym_sort(g_osym_undef, g_osym_n)
     }
     mut i = g_osym_undef
     while i < g_osym_n {
-        __mem_store(g_ext_final + __mem_load(g_osym_val + i * 8) * 8, i)
+        if __mem_load(g_osym_kind + i * 8) == 5 {
+            __mem_store(g_cx_final + __mem_load(g_osym_val + i * 8) * 8, i)
+        } else {
+            __mem_store(g_ext_final + __mem_load(g_osym_val + i * 8) * 8, i)
+        }
         mut i = i + 1
     }
     mut r = 0
@@ -14534,12 +15403,18 @@ fn write_macho(path: i64) (r: i64)
     mut r = o64(0)
     mut r = o64(0)
     mut r = o64(0)
-    // LC_BUILD_VERSION: macOS 11.0
+    // LC_BUILD_VERSION: macOS 11.0, or iOS 18.0 (g_plat: 2 a device,
+    // 7 the simulator)
     mut r = o32(0x32)
     mut r = o32(24)
-    mut r = o32(1)
-    mut r = o32(0x000B0000)
-    mut r = o32(0x000B0000)
+    mut r = o32(g_plat)
+    if g_plat == 1 {
+        mut r = o32(0x000B0000)
+        mut r = o32(0x000B0000)
+    } else {
+        mut r = o32(0x00120000)
+        mut r = o32(0x00120000)
+    }
     mut r = o32(0)
     // LC_SYMTAB
     mut r = o32(2)
@@ -14589,6 +15464,10 @@ fn macho_relocs() (r: i64)
         if kind == 3 {
             mut r = o32(0x4C000000)
         }
+        if kind == 4 {
+            // a call of a function of C
+            mut r = o32(__mem_load(g_cx_final + __mem_load(g_rel_sym + i * 8) * 8) | 0x2D000000)
+        }
         mut i = i + 1
     }
     mut r = 0
@@ -14613,8 +15492,8 @@ fn macho_symbols(data_addr: i64) (r: i64)
             mut r = o32(0x010F)
             mut r = o64(__mem_load(g_osym_val + i * 8))
         }
-        if kind == 3 {
-            // external, not defined here
+        if kind >= 3 {
+            // external, not defined here (3 of alang, 5 of C)
             mut r = o32(0x0001)
             mut r = o64(0)
         }
@@ -15419,6 +16298,10 @@ fn usage() (r: i64)
     mut r = put_nl(2)
     mut r = put(2, "       dfvm-as INPUT OUTPUT --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=...]")
     mut r = put_nl(2)
+    mut r = put(2, "       dfvm-as INPUT OUTPUT --object --target=ios|ios-simulator")
+    mut r = put_nl(2)
+    mut r = put(2, "       dfvm-as INPUT OUTPUT --object --libc     (macOS)")
+    mut r = put_nl(2)
     mut r = put(2, "       dfvm-as INPUT OUTPUT --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=...]")
     mut r = put_nl(2)
     mut r = put(2, "       dfvm-as INPUT OUTPUT --exec --target=web [--strip]")
@@ -15434,6 +16317,14 @@ fn usage() (r: i64)
     mut r = put(2, "              (aarch64), ELF for Linux and FreeBSD (aarch64 or x86-64); for this machine")
     mut r = put_nl(2)
     mut r = put(2, "              unless --target or a processor is given")
+    mut r = put_nl(2)
+    mut r = put(2, "  --target=ios, --target=ios-simulator   an object file for an iPhone or iPad")
+    mut r = put_nl(2)
+    mut r = put(2, "              (arm64) or for the iOS simulator; the code calls libSystem")
+    mut r = put_nl(2)
+    mut r = put(2, "  --libc      macOS: call libSystem for what the system does, and the functions")
+    mut r = put_nl(2)
+    mut r = put(2, "              of .extern and .export lines with the C calling convention")
     mut r = put_nl(2)
     mut r = put(2, "  --exec      write a program that can be run, with no linker: a signed")
     mut r = put_nl(2)
@@ -15530,6 +16421,11 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_fn_kb2 = alloc(g_src_len + g_rtl_len + 128)
         if g_fmt >= 2 {
             mut g_ext_sym = alloc(2097152)
+            mut g_cx_ptr = alloc(32768)
+            mut g_cx_len = alloc(32768)
+            mut g_cx_final = alloc(32768)
+            mut g_os_use = alloc(512)
+            mut g_os_off = alloc(512)
             mut g_rel_off = alloc(8388608)
             mut g_rel_kind = alloc(8388608)
             mut g_rel_sym = alloc(8388608)
@@ -15676,6 +16572,22 @@ fn option(arg: i64) (r: i64)
         mut g_os = 4
         mut r = 1
     }
+    if str_same(arg, "--target=ios") == 1 {
+        mut g_os = 1
+        mut g_plat = 2
+        mut g_libc = 1
+        mut r = 1
+    }
+    if str_same(arg, "--target=ios-simulator") == 1 {
+        mut g_os = 1
+        mut g_plat = 7
+        mut g_libc = 1
+        mut r = 1
+    }
+    if str_same(arg, "--libc") == 1 {
+        mut g_libc = 1
+        mut r = 1
+    }
     if str_same(arg, "--strip") == 1 {
         mut g_w_strip = 1
         mut r = 1
@@ -15794,9 +16706,30 @@ fn main(argc: i32, argv: i64) (r: i32)
     } else {
         if g_os == 0 {
             if g_isa == 1 {
-                mut r = put(2, "dfvm-as: machine code for macOS on x86-64 is not supported")
+                if g_plat == 1 {
+                    mut r = put(2, "dfvm-as: machine code for macOS on x86-64 is not supported")
+                } else {
+                    mut r = put(2, "dfvm-as: iOS is aarch64 only")
+                }
                 mut r = put_nl(2)
                 mut bad = 1
+            }
+        }
+        if g_libc == 1 {
+            if g_os != 0 {
+                mut r = put(2, "dfvm-as: --libc is for macOS and iOS only")
+                mut r = put_nl(2)
+                mut bad = 1
+            } else {
+                if g_fmt != 2 {
+                    if g_plat == 1 {
+                        mut r = put(2, "dfvm-as: --libc needs the system linker: use it with --object")
+                    } else {
+                        mut r = put(2, "dfvm-as: for iOS there is --object only: link the object file with the iOS SDK")
+                    }
+                    mut r = put_nl(2)
+                    mut bad = 1
+                }
             }
         }
         if g_fmt >= 2 {

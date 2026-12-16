@@ -1030,6 +1030,16 @@ object file (`dfvm-as --object`) and the linker. The symbol of a function
 `NAME` is `dfvm.NAME`, and its arguments are on the stack (see "The
 machine code" in `dfvm/ASSEMBLY.md`).
 
+On iOS (`--target=ios`, `--target=ios-simulator`), and on macOS with
+`--libc`, `extern fn` and `export fn` are functions of C named `NAME`,
+with the types of C: `int64_t` for `i64`, `double` for `f64`, `bool`,
+`const char *` for a `string`, and a pointer and an `int64_t` length for
+a slice. A string that C gives the program is copied; one that the
+program gives C, and every slice, is lent. An app calls `main` as
+`alang_main(argc, argv)`. `lib/ios.al` has the screen of an app, which
+the Swift package `ios/AlangKit` draws with SwiftUI (see "iOS" and
+"Functions of C" in `dfvm/ASSEMBLY.md`).
+
 ## Strings and characters
 
 A string literal takes the escapes `\a \b \f \n \r \t \v \\ \' \"`,

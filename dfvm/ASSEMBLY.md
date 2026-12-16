@@ -631,7 +631,9 @@ address is a multiple of 8. `thread_wait` and `thread_wake` are
 `futex` on Linux, `_umtx_op` on FreeBSD and `__ulock_wait` /
 `__ulock_wake` on macOS; `thread_yield` is `sched_yield`, `sched_yield`
 (331) and `swtch_pri`; `cpu_count` is `sched_getaffinity` on Linux and
-`sysctl` on macOS (hw.activecpu) and FreeBSD (hw.ncpu).
+`sysctl` on macOS (hw.activecpu) and FreeBSD (hw.ncpu). Through the C
+library (`--libc`, iOS) they are functions of C instead (see "Through
+the C library").
 
 A thread gets 8 MiB of stack from `alloc`, with the lowest page made
 inaccessible. The 64 bytes at the top of the stack describe it: +0 the
@@ -1041,6 +1043,7 @@ dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch
 | Linux, x86-64 | ELF | `ld -o program program.o` |
 | Linux, aarch64 | ELF | `ld -o program program.o` (`aarch64-linux-gnu-ld` on another machine) |
 | FreeBSD, x86-64 or aarch64 | ELF, marked for FreeBSD | `ld -o program program.o` (`ld.lld` on another machine) |
+| iOS (`--target=ios`), the iOS simulator (`--target=ios-simulator`) | Mach-O, through the C library | an app with Swift (see "iOS") |
 
 Without `--target` the file is for the system the assembler runs on: an
 assembler asks `target_os` and `target_cpu` what it was built for itself.
@@ -1061,7 +1064,8 @@ stack.
 
 The program needs nothing but the kernel: the code calls no library. On
 macOS it is linked against `libSystem` only because the system requires
-that of every program.
+that of every program. `--libc` (macOS) makes the code call the C
+library instead of the kernel, as it must on iOS (see "iOS").
 
 ### What an object file holds
 
@@ -1388,7 +1392,9 @@ of parameters, or is a coroutine.
 
 For the other targets the two lines are checked and have no effect: an
 object file has the function as an undefined symbol, as without the line,
-and every function of the file can be called from another one.
+and every function of the file can be called from another one. With the
+C library (`--libc`, and on iOS) they are functions of C (see "Functions
+of C").
 
 ### What a module holds
 
@@ -1457,6 +1463,103 @@ function in the table of the module, from 1 on.
 
 The compiler and the assembler run as modules themselves, and write the
 same files there, byte for byte (`selfhost/tests/run_web_tests.sh`).
+
+## iOS
+
+`--target=ios` writes an object file for an iPhone or iPad, and
+`--target=ios-simulator` one for the iOS simulator on a Mac with Apple
+silicon:
+
+```sh
+dfvm-as app.dfasm app.o --object --target=ios-simulator
+```
+
+Both are arm64 only, and there is `--object` only: Apple's tools link the
+object file into an app, with the app's Swift or Objective-C. iOS has no
+`main` of its own for a program to own, so the entry point is the
+function of C `int alang_main(int argc, char **argv)`, which the app
+calls; it runs `main` and returns its result. Nothing ends the app when
+`main` returns: the program stays, and the app calls its exported
+functions later. `ios/AlangKit` is a Swift package that does all this for
+SwiftUI, `lib/ios.al` is its side in alang, and `examples/ios/` has an
+app (Life) with a script that builds it without an Xcode project and
+starts it in the simulator.
+
+The object file is a Mach-O file whose `LC_BUILD_VERSION` names the
+platform (2 iOS, 7 the iOS simulator), iOS 18.0 as the oldest system and
+18.0 as the SDK. A test program without an app runs in the simulator as
+it is: link it with `-e _alang_main` and start it with `xcrun simctl
+spawn`, which passes its output, its input and its exit status through.
+
+```sh
+ld -arch arm64 -platform_version ios-simulator 18.0 18.0 -o prog prog.o \
+    -lSystem -syslibroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -e _alang_main
+xcrun simctl spawn booted "$PWD/prog"
+```
+
+`selfhost/tests/run_ios_tests.sh` runs the calls between alang and C,
+every example that ends by itself and the test suite of DFVM in the
+simulator this way.
+
+### Through the C library
+
+On iOS the C library, `libSystem`, is the only way to the kernel. With
+`--libc`, on macOS, and always for iOS, the code makes no system call
+itself: each system call becomes a call of a function of C, through a
+small routine at the end of the code for each one the program uses.
+
+| Builtin | Function of C |
+|---|---|
+| `os_read`, `os_write`, `os_open`, `os_create`, `os_close`, `os_exit`, `os_unlink`, `os_seek` | `read`, `write`, `open`, `close`, `_exit`, `unlink`, `lseek` |
+| `os_mprotect`, `os_map_file`, the memory of `alloc` and of the threads | `mprotect`, `mmap`, `munmap` |
+| the builtins `socket_...`, `os_poll`, `os_set_nonblock` | `socket`, `bind`, `listen`, `accept`, `connect`, `sendto`, `recvfrom`, `setsockopt`, `getsockopt`, `socketpair`, `getpeername`, `poll`, `fcntl` |
+| `cpu_count` | `sysctl` |
+| `thread_spawn` | `pthread_create` and `pthread_detach`; the thread then moves to the stack that the runtime made for it |
+| `thread_wait`, `thread_wake` | `os_sync_wait_on_address`, `os_sync_wake_by_address_any` and `_all` (iOS 17.4 and macOS 14.4 on) |
+| `thread_yield` | `sched_yield` |
+| the printing builtins | `write`, `writev` |
+
+A routine keeps every register but `x0` and the return address, as a
+system call does, and turns a failure (-1 and `errno`, from `__error`)
+into the negative error number that the builtins give elsewhere.
+`target_os` gives 0, as on macOS. The builtin `syscall` stays a system
+call (`svc`), which iOS does not allow.
+
+### Functions of C
+
+With the C library, the `.extern` and `.export` lines (see "Functions of
+the host") are functions of C. `call @NAME N` of an `.extern` function
+calls the function `NAME` of C (`_NAME` in Mach-O) by the calling
+convention of C for arm64 on Apple's systems, and each `.export @NAME`
+line gives a function of C `NAME` that calls the function of alang:
+
+| Type | In C |
+|---|---|
+| `i8` `u8` `i16` `u16` `i32` `u32` `i64` `u64` | `int8_t` ... `uint64_t` |
+| `f32` `f64` | `float` `double` |
+| `bool` | `bool` |
+| `string` | `const char *`, ending with a zero byte |
+| `[T]` | two arguments, a pointer and an `int64_t` length; as a result, a struct of the two (`alang_slice` in `ios/AlangKit/Sources/CAlang/include/alang.h`) |
+
+Whole numbers and pointers go in `x0` to `x7`, floats in `d0` to `d7`
+(`s0` to `s7` for `f32`), and what follows on the stack, each at its own
+size and alignment, as Apple's convention has it. What comes from C is
+cut to the type and a `bool` to 0 or 1, as on the web.
+
+A string that C gives the program, as an argument of an exported
+function or the result of an `.extern` one, is copied into the memory of
+the program; one that the program gives C stays the program's. A slice is
+lent both ways, and a slice that an `.extern` function gives back is the
+memory of C, which the program uses as it is.
+
+An exported function runs like `main`: no coroutine is running, and a
+function value that the program gave C (a number) comes back to the
+program through an exported function that calls it with `__call_fn`. It
+keeps what C wants kept (`x19` to `x28`, `d8` to `d15`). C may call it
+on any thread, one call at a time for each thread, but not from inside a
+coroutine of the program. `push_fn` of an `.extern` function is an
+error. A program for iOS needs no `main` when the app only calls its
+exported functions.
 
 ## Running from memory
 

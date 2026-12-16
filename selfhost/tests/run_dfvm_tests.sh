@@ -32,6 +32,17 @@
 #   DFVM_RUN=0                leave out the runs from memory (--run)
 #   DFVM_EXEC=0               leave out the executable files (--exec)
 #   DFVM_WEB=0                leave out the WebAssembly modules
+#   DFVM_LIBC=1               macOS: the object files call libSystem
+#                             (--object --libc) instead of the kernel; the
+#                             runs from memory, the executable files and
+#                             the modules are left out, as they have no
+#                             such form
+#   DFVM_IOS_SIM=1            macOS: the object files are for the iOS
+#                             simulator (--target=ios-simulator), linked
+#                             with its SDK and run in the simulator that
+#                             DFVM_IOS_DEVICE names (default: the booted
+#                             one) with xcrun simctl spawn; the rest as
+#                             for DFVM_LIBC
 #   DFVM_CROSS_AARCH64=1      on Linux x86-64 with aarch64-linux-gnu-ld and
 #                             qemu-aarch64: also link and run the programs
 #                             as aarch64 Linux objects and executable files
@@ -74,6 +85,28 @@ EXEC_RUN=0
 WEB_RUN=0
 WEB_SKIP=0
 command -v deno > /dev/null || DFVM_WEB=0
+OBJ_FLAGS=""
+RUN_IN=()
+if [ "${DFVM_LIBC:-0}" = "1" ]; then
+    OBJ_FLAGS="--libc"
+fi
+if [ "${DFVM_IOS_SIM:-0}" = "1" ]; then
+    OBJ_FLAGS="--target=ios-simulator"
+    RUN_IN=(xcrun simctl spawn "${DFVM_IOS_DEVICE:-booted}")
+    IOS_SIM_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+    # the programs are for the simulator, linked with its SDK
+    link_object() {
+        local exe="$1"
+        shift
+        ld -arch arm64 -platform_version ios-simulator 18.0 18.0 -o "$exe" "$@" \
+            -l System -syslibroot "$IOS_SIM_SDK" -e _alang_main
+    }
+fi
+if [ -n "$OBJ_FLAGS" ]; then
+    DFVM_RUN=0
+    DFVM_EXEC=0
+    DFVM_WEB=0
+fi
 
 # clean_text
 # Filters stdin the way the checks compare output: no NUL bytes, blanks or
@@ -134,7 +167,7 @@ native_check() {
     local obj="$TMPDIR/${name}.o"
     local exe="$TMPDIR/${name}.exe"
     local log="$TMPDIR/${name}_obj.log"
-    if ! "$DFVM_AS" "$asm_file" "$obj" --object > "$log" 2>&1; then
+    if ! "$DFVM_AS" "$asm_file" "$obj" --object $OBJ_FLAGS > "$log" 2>&1; then
         if grep -q "is not supported in object files yet" "$log"; then
             NATIVE_SKIP=$((NATIVE_SKIP + 1))
             return 0
@@ -151,7 +184,7 @@ native_check() {
     local clean_expected
     clean_expected=$(printf '%s\n' "$expected" | tr -d ' \n')
     local got
-    got=$("$exe" 2>/dev/null | clean_text)
+    got=$("${RUN_IN[@]}" "$exe" 2>/dev/null | clean_text)
     if [ "$got" != "$clean_expected" ]; then
         echo "FAIL: $name - as native code it printed '$got', expected '$clean_expected'"
         return 1
@@ -178,7 +211,7 @@ native_check() {
         EXEC_RUN=$((EXEC_RUN + 1))
     fi
     # the exit status is that of the native program
-    got=$("$exe" 2>/dev/null; echo "[$?]")
+    got=$("${RUN_IN[@]}" "$exe" 2>/dev/null; echo "[$?]")
     got=$(printf '%s\n' "$got" | clean_text)
     web_check "$name" "$asm_file" "$got" || return 1
     if [ "${DFVM_CROSS_AARCH64:-0}" = "1" ]; then
@@ -400,7 +433,7 @@ object_run_check() {
     local first="$1"
     local objs=()
     while [ $# -gt 0 ] && [ "$1" != "--" ]; do
-        if ! "$DFVM_AS" "$1" "$1.o" --object > "$log" 2>&1; then
+        if ! "$DFVM_AS" "$1" "$1.o" --object $OBJ_FLAGS > "$log" 2>&1; then
             echo "FAIL: $name - the DFVM assembler could not write an object file"
             cat "$log"
             FAIL=$((FAIL + 1))
@@ -417,7 +450,7 @@ object_run_check() {
         return 1
     fi
     local got
-    got=$("$exe" "$@" 2>/dev/null; echo "[$?]")
+    got=$("${RUN_IN[@]}" "$exe" "$@" 2>/dev/null; echo "[$?]")
     got=$(printf '%s\n' "$got" | clean_text)
     local want
     want=$(printf '%s\n' "$expected[$status]" | tr -d ' \n')
@@ -2583,14 +2616,14 @@ bounds_fail_test() {
     local expected="$3"
     TOTAL=$((TOTAL + 1))
     printf '%s\n' "$text" > "$TMPDIR/${name}.dfasm"
-    if ! "$DFVM_AS" "$TMPDIR/${name}.dfasm" "$TMPDIR/${name}.o" --object > "$TMPDIR/${name}.log" 2>&1 \
+    if ! "$DFVM_AS" "$TMPDIR/${name}.dfasm" "$TMPDIR/${name}.o" --object $OBJ_FLAGS > "$TMPDIR/${name}.log" 2>&1 \
         || ! link_object "$TMPDIR/${name}.exe" "$TMPDIR/${name}.o" >> "$TMPDIR/${name}.log" 2>&1; then
         echo "FAIL: $name - could not assemble and link"
         cat "$TMPDIR/${name}.log"
         FAIL=$((FAIL + 1))
         return 1
     fi
-    "$TMPDIR/${name}.exe" > "$TMPDIR/${name}.out" 2> "$TMPDIR/${name}.err"
+    "${RUN_IN[@]}" "$TMPDIR/${name}.exe" > "$TMPDIR/${name}.out" 2> "$TMPDIR/${name}.err"
     local rc=$?
     if [ $rc -ne 101 ] || [ -s "$TMPDIR/${name}.out" ] \
         || [ "$(cat "$TMPDIR/${name}.err")" != "$expected" ]; then
