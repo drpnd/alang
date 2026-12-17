@@ -1062,11 +1062,13 @@ of parameters, results or globals:
 | Operation | Gives |
 |---|---|
 | `a + b`, `a - b`, `a * b`, `a / b` | `f32x8`: lane by lane, each lane rounded to f32 once (no fused multiply-add); a number on one side is in every lane |
-| `a + b`, `a - b` | `i32x8`: lane by lane, in 32 bits |
+| `a + b`, `a - b`, `a ^ b` | `i32x8`: lane by lane, in 32 bits |
+| `rotl(a, K)` | `i32x8`: the 32 bits of every lane turned left by `K`, a number from 1 to 31 |
 | `-a` | `0 - a` |
 | `load(f32x8, s, i)` | `s[i]` to `s[i + 7]` of an `[f32]`, or of a `[bf16]` made f32 |
+| `load(i32x8, s, i)` | `s[i]` to `s[i + 7]` of an `[i32]` or a `[u32]` |
 | `load(i8x32, s, i)` | `s[i]` to `s[i + 31]` of an `[i8]` |
-| `store(s, i, v)` | `v` into `s[i]` to `s[i + 7]` of an `[f32]` |
+| `store(s, i, v)` | `v` into `s[i]` to `s[i + 7]` of an `[f32]`, or an `i32x8` into an `[i32]` or a `[u32]` |
 | `min(a, b)`, `max(a, b)` | `a < b ? a : b` and `a > b ? a : b`, lane by lane (`f32x8`) |
 | `sqrt(a)` | lane by lane (`f32x8`) |
 | `sum(a)` | the lanes of an `f32x8` (an `f32`) or of an `i32x8` (in 32 bits) added in halves: lane `j` and lane `j + 4`, then `j + 2`, then `j + 1` |

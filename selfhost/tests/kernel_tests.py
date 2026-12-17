@@ -127,7 +127,7 @@ def ops_i8(L, R):
     for p in ["a", "b", "f", "o"]:
         e("    param %s: i64" % p)
     e("    ret r: i64")
-    e("    local u: i32x8\n    local w: i32x8\n    local x: i8x32")
+    e("    local u: i32x8\n    local w: i32x8\n    local x: i8x32\n    local y: i32x8")
     e("    push_local o\n    push_local a\n    i8x32.load\n    push_local b\n    i8x32.load\n"
       "    i8x32.dot4\n    i32x8.to_f32\n    f32x8.store")
     e("    push_local a\n    i8x32.load 32\n    pop_local x")
@@ -149,6 +149,16 @@ def ops_i8(L, R):
     e("    push_local o\n    push_local a\n    i8x32.load\n    push_local b\n    i8x32.load\n    i8x32.dot4\n"
       "    push_local a\n    i8x32.load 32\n    push_local b\n    i8x32.load 32\n    i8x32.dot4\n    i32x8.hadd\n"
       "    push_local u\n    i32x8.hadd\n    i32x8.to_f32\n    f32x8.store 304")
+    # xor, rotl (from a result, into the same local, by 16), load and store
+    e("    push_local o\n    push_local u\n    push_local w\n    i32x8.xor\n    i32x8.store 336")
+    e("    push_local o\n    push_local u\n    push_local w\n    i32x8.xor\n    i32x8.rotl 7\n    i32x8.store 368")
+    e("    push_local a\n    i32x8.load 32\n    i32x8.rotl 16\n    pop_local y")
+    e("    push_local y\n    i32x8.rotl 31\n    pop_local y")
+    e("    push_local o\n    push_local y\n    i32x8.store 400")
+    e("    push_local y\n    i32x8.rotl 16\n    pop_local y")
+    e("    push_local o\n    push_local y\n    i32x8.rotl 1\n    push_local y\n    i32x8.xor\n    i32x8.store 432")
+    e("    push_local w\n    push_local y\n    i32x8.xor\n    pop_local y")
+    e("    push_local o\n    push_local y\n    push_local y\n    i32x8.rotl 12\n    i32x8.add\n    i32x8.store 464")
     e("    push_i64 0\n    pop_local r\n    push_local r\n    ret")
     e(".endfunc")
 
@@ -177,6 +187,20 @@ def ops_i8(L, R):
         q = v & 0xffffffffffffffff
         out += [q & 0xffffffff, q >> 32]
     out += [bits(float(z)) for z in hadd(hadd(d0, d1), d1)]
+
+    def rotl(x, k):
+        return [(z << k | (z & 0xffffffff) >> (32 - k)) & 0xffffffff for z in x]
+
+    def xor(x, y):
+        return [(p ^ q) & 0xffffffff for p, q in zip(x, y)]
+
+    out += xor(d0, d1) + rotl(xor(d0, d1), 7)
+    y = rotl(rotl(struct.unpack('<8I', bytes(x & 255 for x in a8[32:])), 16), 31)
+    out += y
+    y = rotl(y, 16)
+    out += xor(rotl(y, 1), y)
+    y = xor(d0, y)
+    out += [(p + q) & 0xffffffff for p, q in zip(y, rotl(y, 12))]
     data = (bytes(x & 255 for x in a8), bytes(x & 255 for x in b8),
             b"".join(struct.pack('<f', x) for x in fl))
     return out, data

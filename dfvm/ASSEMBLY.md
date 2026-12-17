@@ -982,7 +982,10 @@ the vector stack; a vector local has no value before its first
 | `i8x32.load OFF` | an address | `i8x32` | the 32 bytes at address + OFF |
 | `i8x32.dot4` | `a`, `b` (`i8x32`) | `i32x8` | lane `k` is the sum of `a[i] * b[i]` for `i` from `4k` to `4k + 3` (signed bytes, exact) |
 | `i32x8.hadd` | `a`, `b` | `i32x8` | `a0 + a1`, `a2 + a3`, `a4 + a5`, `a6 + a7`, then the same of `b` |
-| `i32x8.add`, `i32x8.sub` | `i32x8`, `i32x8` | `i32x8` | lane by lane, in 32 bits |
+| `i32x8.load OFF` | an address | `i32x8` | the 32 bytes at address + OFF |
+| `i32x8.store OFF` | an address, `i32x8` | | the 32 bytes to address + OFF |
+| `i32x8.add`, `i32x8.sub`, `i32x8.xor` | `i32x8`, `i32x8` | `i32x8` | lane by lane, in 32 bits |
+| `i32x8.rotl K` | `i32x8` | `i32x8` | the bits of every lane turned left by K, 1 to 31 |
 | `i32x8.splat` | a whole number | `i32x8` | its low 32 bits in every lane |
 | `i32x8.sum` | `i32x8` | a whole number | the lanes added in 32 bits in the order of `f32x8.sum`, the sign extended |
 | `i32x8.to_f32` | `i32x8` | `f32x8` | to the nearest f32, to even on a tie |

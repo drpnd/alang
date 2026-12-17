@@ -7341,6 +7341,11 @@ fn dfvm_type(nd: i64) (r: i64)
             if dfvm_float_op(v) > 0 {
                 mut f = dfvm_join(dfvm_type(ast_field(nd, g_ast_a)), dfvm_type(ast_field(nd, g_ast_b)))
             }
+            if v == 94 && g_dfvm_kern == 1 {
+                // a ^ b of vectors
+                mut f = dfvm_join(dfvm_type(ast_field(nd, g_ast_a)), dfvm_type(ast_field(nd, g_ast_b)))
+                if code_is_vec(f) == 0 { mut f = 0 }
+            }
         }
         if k == 4 {
             mut f = dfvm_ktype(v, ast_field(nd, g_ast_a))
@@ -10843,12 +10848,16 @@ fn dfvm_let_slice(name: i64, value: i64) (r: i64)
 //   a + b, a - b, a * b, a / b   f32x8: lane by lane, each lane rounded to
 //                                f32 once; a number on one side is in
 //                                every lane (f32x8.splat)
-//   a + b, a - b                 i32x8: lane by lane, in 32 bits
+//   a + b, a - b, a ^ b          i32x8: lane by lane, in 32 bits
+//   rotl(a, K)                   i32x8: the bits of every lane turned
+//                                left by K, a number from 1 to 31
 //   -a                           0 - a
 //   load(f32x8, s, i)            s[i] .. s[i + 7] of a [f32], or of a
 //                                [bf16] widened to f32
 //   load(i8x32, s, i)            s[i] .. s[i + 31] of an [i8]
-//   store(s, i, v)               v into s[i] .. s[i + 7] of a [f32]
+//   load(i32x8, s, i)            s[i] .. s[i + 7] of an [i32] or [u32]
+//   store(s, i, v)               v into s[i] .. s[i + 7] of a [f32], or
+//                                of an [i32] or [u32] for an i32x8
 //   min(a, b), max(a, b)         a < b ? a : b and a > b ? a : b by lane
 //   sqrt(a)                      lane by lane
 //   sum(a), hmax(a)              the lanes added (max) in halves: lane j
@@ -11011,7 +11020,7 @@ fn dfvm_ktype(name: i64, fa: i64) (r: i64)
             }
         }
         if my_str_eq(name, "store") == 1 { mut r = 0 }
-        if my_str_eq(name, "dot4") + my_str_eq(name, "hadd") > 0 { mut r = 41 }
+        if my_str_eq(name, "dot4") + my_str_eq(name, "hadd") + my_str_eq(name, "rotl") > 0 { mut r = 41 }
         if my_str_eq(name, "sum") + my_str_eq(name, "hmax") > 0 {
             mut r = 2
             mut ta = dfvm_type(a0)
@@ -11050,7 +11059,7 @@ fn dfvm_kexpr(nd: i64) (r: i64)
     } else {
         if k == 5 {
             if code_is_vec(dfvm_type(ast_field(nd, g_ast_a))) + code_is_vec(dfvm_type(ast_field(nd, g_ast_b))) > 0 {
-                mut r = error_at(ast_line(nd), "vectors have + - * / only; compare them with min and max", 0)
+                mut r = error_at(ast_line(nd), "vectors have + - * / and ^ only; compare them with min and max", 0)
                 mut r = dfvm_ins_i64(0)
                 mut r = 1
             }
@@ -11526,6 +11535,9 @@ fn dfvm_vcheck_load(nd: i64) (r: i64)
             if c == 25 { mut ok = 1 }
             if c == 27 { mut ok = 1 }
         }
+        if t == 41 {
+            if c == 21 || c == 22 { mut ok = 1 }
+        }
         if t == 43 {
             if c == 17 { mut ok = 1 }
         }
@@ -11713,16 +11725,21 @@ fn dfvm_vexpr(nd: i64) (r: i64)
         if v == 45 { mut op = "sub" }
         if v == 42 { mut op = "mul" }
         if v == 47 { mut op = "div" }
+        if v == 94 { mut op = "xor" }
         if op != 0 {
             if t != 40 {
                 if t != 41 {
                     mut r = error_at(ast_line(nd), "this vector type has no arithmetic", vec_code_name(t))
                 }
                 if v == 42 {
-                    mut r = error_at(ast_line(nd), "an i32x8 has + and - only", 0)
+                    mut r = error_at(ast_line(nd), "an i32x8 has + - and ^ only", 0)
                 }
                 if v == 47 {
-                    mut r = error_at(ast_line(nd), "an i32x8 has + and - only", 0)
+                    mut r = error_at(ast_line(nd), "an i32x8 has + - and ^ only", 0)
+                }
+            } else {
+                if v == 94 {
+                    mut r = error_at(ast_line(nd), "an f32x8 has + - * / only", 0)
                 }
             }
             mut r = dfvm_vexpr_to(a, t)
@@ -11818,6 +11835,33 @@ fn dfvm_kvcall(nd: i64, name: i64, fa: i64, t: i64) (r: i64)
                 mut r = dfvm_vexpr_to(dfvm_arg_node(fa, 1), 41)
                 mut r = dfvm_vins(41, "hadd", 0)
             } else {
+                mut r = dfvm_vsplat_zero(t)
+            }
+            mut r = 1
+        }
+    }
+    if r == 0 {
+        if my_str_eq(name, "rotl") == 1 {
+            mut ok = 0
+            if dfvm_kargs(nd, fa, 2, name) == 1 {
+                let kn: i64 = 0
+                mut kn = dfvm_arg_node(fa, 1)
+                if ast_field(kn, g_ast_kind) == 1 {
+                    let bits: i64 = 0
+                    mut bits = ast_field(kn, g_ast_val)
+                    if bits >= 1 {
+                        if bits <= 31 {
+                            mut ok = 1
+                            mut r = dfvm_vexpr_to(a0, 41)
+                            mut r = dfvm_vins(41, "rotl", bits)
+                        }
+                    }
+                }
+                if ok == 0 {
+                    mut r = error_at(ast_line(nd), "rotl takes a vector and a number from 1 to 31", 0)
+                }
+            }
+            if ok == 0 {
                 mut r = dfvm_vsplat_zero(t)
             }
             mut r = 1
@@ -12027,6 +12071,12 @@ fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
             mut sz = 2
         }
     }
+    if t == 41 {
+        if c == 21 || c == 22 {
+            mut op = "load"
+            mut sz = 4
+        }
+    }
     if t == 43 {
         if c == 17 {
             mut op = "load"
@@ -12039,7 +12089,7 @@ fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
         mut k = dfvm_kvl_find(nd)
     }
     if op == 0 {
-        mut r = error_at(line, "load(f32x8, s, i) takes a [f32] or a [bf16], load(i8x32, s, i) an [i8]", 0)
+        mut r = error_at(line, "load(f32x8, s, i) takes a [f32] or a [bf16], load(i32x8, s, i) an [i32] or a [u32], load(i8x32, s, i) an [i8]", 0)
         mut r = dfvm_vsplat_zero(t)
     } else {
     if k >= 0 {
@@ -12069,7 +12119,8 @@ fn dfvm_vload(nd: i64, fa: i64, t: i64) (r: i64)
     mut r = 0
 }
 
-// store(s, i, v) with the arguments fa: v into s[i] .. of a [f32].
+// store(s, i, v) with the arguments fa: v into s[i] .. of a [f32], an
+// [i32] or a [u32].
 fn dfvm_vstore(fa: i64) (r: i64)
 {
     let sn: i64 = 0
@@ -12088,8 +12139,12 @@ fn dfvm_vstore(fa: i64) (r: i64)
         mut t = 40
         mut sz = 4
     }
+    if c == 21 || c == 22 {
+        mut t = 41
+        mut sz = 4
+    }
     if t == 0 {
-        mut r = error_at(line, "store(s, i, v) takes a [f32] and an f32x8", 0)
+        mut r = error_at(line, "store(s, i, v) takes a [f32] and an f32x8, or an [i32] or a [u32] and an i32x8", 0)
     } else {
         mut d = g_dfvm_sl_depth
         mut g_dfvm_sl_depth = d + 1
