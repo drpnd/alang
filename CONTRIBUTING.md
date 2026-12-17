@@ -49,7 +49,7 @@ make test_dfir
 # Example tests (compile, link, and run each example)
 sh tests/run_examples.sh
 
-# x86-64 tests via QEMU (if QEMU is installed)
+# The same on x86-64 (macOS, run with Rosetta 2)
 sh tests/run_examples_x86_64.sh
 ```
 

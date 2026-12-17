@@ -6,6 +6,14 @@ EXAMPLES_DIR="$BOOTDIR/../examples"
 PASS=0
 FAIL=0
 
+# The runtime of the programs (bootstrap/runtime.c) as arm64 code, built
+# here for this run, as run_examples_x86_64.sh builds its x86-64 one.
+RTLIB="/tmp/test_rt_$$.o"
+if ! cc -arch arm64 -c "$BOOTDIR/runtime.c" -o "$RTLIB" 2>/dev/null; then
+    echo "  [FAIL] cannot compile bootstrap/runtime.c for arm64"
+    exit 1
+fi
+
 run_test() {
     example="$1"
     expected="$2"
@@ -28,7 +36,7 @@ run_test() {
     fi
     
     # Link
-    ld -arch arm64 -o "$exe" "$obj" "$BOOTDIR/runtime_lib.o" -l System \
+    ld -arch arm64 -o "$exe" "$obj" "$RTLIB" -l System \
        -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk \
        -e _main 2>/dev/null
     if [ $? -ne 0 ]; then
@@ -161,6 +169,7 @@ run_test "test_shift_right_sign.al" 42
 # __store_bf16, and every file in examples/ is built with it too).
 run_test "../bootstrap/tests/test_bf16_store.al" 42
 run_test "../bootstrap/tests/test_bf16_step.al" 42
+rm -f "$RTLIB"
 
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed ==="

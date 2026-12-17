@@ -7,8 +7,8 @@ EXAMPLES_DIR="$BOOTDIR/../examples"
 PASS=0
 FAIL=0
 
-# The runtime as x86-64 code, built here.  bootstrap/runtime_lib.o is the
-# arm64 one that run_examples.sh links, so this list keeps its own file.
+# The runtime of the programs (bootstrap/runtime.c) as x86-64 code, built
+# here for this run (run_examples.sh builds its arm64 one the same way).
 RTLIB="/tmp/test_x86_rt_$$.o"
 if ! cc -arch x86_64 -c "$BOOTDIR/runtime.c" -o "$RTLIB" 2>/dev/null; then
     echo "  [FAIL] cannot compile bootstrap/runtime.c for x86-64"
