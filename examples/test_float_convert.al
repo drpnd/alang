@@ -35,23 +35,23 @@ fn main() (r: i64)
     // A whole number assigned to a float global: 3.0 * 2.5 = 7.5, 7
     mut g_f = k
     let h: f64 = g_f * 2.5
-    let n: i64 = h
+    let n: i64 = i64(h)
     mut ok = ok + n
 
     // A float assigned to an integer global: 5
-    mut g_n = x * 2.0
+    mut g_n = i64(x * 2.0)
     mut ok = ok + g_n
 
     // let without a type: the result of a function, 2.5 * 4.0 = 10
     let w = half(5.0)
     let d: f64 = w * 4.0
-    let e: i64 = d
+    let e: i64 = i64(d)
     mut ok = ok + e
 
     // let without a type: a float literal, 1.5 * 8.0 = 12
     let q = 1.5
     let s: f64 = q * 8.0
-    let t: i64 = s
+    let t: i64 = i64(s)
     mut ok = ok + t
 
     mut r = ok

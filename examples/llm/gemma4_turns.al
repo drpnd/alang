@@ -50,8 +50,8 @@ fn tpl_begin() (r: i64) {
 
 // <|turn>{role}\n{the text t}<turn|> and "\n"; the assistant's role is
 // "model".
-fn tpl_turn(role: i64, t: [u8]) (r: i64) {
-    let name: i64 = role
+fn tpl_turn(role: string, t: [u8]) (r: i64) {
+    let name: string = role
     if text_is(cs(role), "assistant") == 1 {
         mut name = "model"
     }

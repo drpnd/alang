@@ -24,7 +24,7 @@
 // === System calls ===
 // By name: the DFVM assembler writes the call of the system the program
 // is for, so this file is the same for macOS, Linux and FreeBSD.
-fn sys_write(fd: i64, buf: i64, len: i64) (r: i64) {
+fn sys_write(fd: i64, buf: string, len: i64) (r: i64) {
     mut r = __os_write(fd, buf, len)
 }
 fn sys_read(fd: i64, buf: i64, len: i64) (r: i64) {
@@ -38,7 +38,7 @@ fn sys_close(fd: i64) (r: i64) {
 }
 
 // === Print helpers ===
-fn print_str(s: i64) (r: i64) {
+fn print_str(s: string) (r: i64) {
     let len: i64 = 0
     mut len = 0
     while __byte_load(s, len) != 0 {
@@ -47,7 +47,7 @@ fn print_str(s: i64) (r: i64) {
     mut r = sys_write(1, s, len)
 }
 
-fn print_line(s: i64) (r: i64) {
+fn print_line(s: string) (r: i64) {
     mut r = print_str(s)
     let nl: i64 = 0
     mut nl = __malloc(2)

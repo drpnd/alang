@@ -161,7 +161,7 @@ fn fill(random: i64)
 
 // The pattern rows of s ('O' a live cell, '/' the next row) with its
 // first cell at (x, y).
-fn stamp(x: i64, y: i64, s: i64)
+fn stamp(x: i64, y: i64, s: string)
 {
     let i: i64 = 0
     let cx: i64 = x
@@ -224,7 +224,7 @@ fn save()
 fn restore() (r: i64)
 {
     let n: i64 = COLS * ROWS
-    let text: i64 = web_load("life")
+    let text: string = web_load("life")
     mut r = 0
     if __str_len(text) == n {
         for i in 0..n {
@@ -294,7 +294,7 @@ fn main() (r: i64)
     web_set_value(speed, "140")
     web_on(speed, "input", |e| {
         // "0" to "200": the fastest is one generation for each picture
-        let s: i64 = web_value(e)
+        let s: string = web_value(e)
         let v: i64 = 0
         let i: i64 = 0
         while __byte_load(s, i) != 0 {

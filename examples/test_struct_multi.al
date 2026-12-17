@@ -4,7 +4,7 @@ struct Point {
     y: i64
 }
 fn main() (r: i64) {
-    let p: Point = 0
+    let p: Point
     mut p.x = 10
     mut p.y = 32
     mut r = p.x + p.y

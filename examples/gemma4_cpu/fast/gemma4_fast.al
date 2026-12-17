@@ -135,25 +135,25 @@ fn lset(i: i64, f: i64, v: i64) (r: i64) {
 }
 
 // "model.language_model.layers.I.SUFFIX"
-fn nm_layer(i: i64, suffix: i64) (r: i64) {
+fn nm_layer(i: i64, suffix: string) (r: i64) {
     mut r = nm_start("model.language_model.layers.")
     mut r = nm_num(i)
     mut r = nm_add(".")
     mut r = nm_add(suffix)
 }
 
-fn layer_tensor(i: i64, suffix: i64, d0: i64, d1: i64) (r: i64) {
+fn layer_tensor(i: i64, suffix: string, d0: i64, d1: i64) (r: i64) {
     mut r = nm_layer(i, suffix)
     mut r = need(d0, d1)
 }
 
-fn layer_norm(i: i64, suffix: i64, n: i64) (r: i64) {
+fn layer_norm(i: i64, suffix: string, n: i64) (r: i64) {
     mut r = nm_layer(i, suffix)
     mut r = need_f32(n)
 }
 
 // The size of tensor SUFFIX of layer i (dimension k), or 0.
-fn layer_dim(i: i64, suffix: i64, k: i64) (r: i64) {
+fn layer_dim(i: i64, suffix: string, k: i64) (r: i64) {
     mut r = nm_layer(i, suffix)
     let t: i64 = find_tensor()
     mut r = 0
@@ -1373,7 +1373,7 @@ fn be_start(model: i64, lrows: i64, t0: i64) (r: i64) {
     mut r = model
 }
 
-fn be_name() (r: i64) {
+fn be_name() (r: string) {
     mut r = "gemma4_fast"
 }
 
@@ -1402,6 +1402,6 @@ fn be_option(a: i64, v: i64) (r: i64) {
     }
 }
 
-fn be_usage() (r: i64) {
+fn be_usage() (r: string) {
     mut r = " [--workers W] [--bf16] [--alang-kernels] [--block-kib K] [--shared S]"
 }

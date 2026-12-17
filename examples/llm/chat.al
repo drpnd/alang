@@ -89,7 +89,7 @@ fn tt_add(id: i64) (r: i64) {
     mut r = g_tt_n
 }
 
-fn seg_start(s: i64) (r: i64) {
+fn seg_start(s: string) (r: i64) {
     mut g_seg_n = mem_copy(g_seg, cs(s))
     mut r = g_seg_n
 }

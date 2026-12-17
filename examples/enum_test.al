@@ -1,4 +1,4 @@
-// Test enum: Color with Red=0, Green=1, Blue=2
+// Test enum: a value of Color, taken apart by match
 enum Color {
     Red,
     Green,
@@ -7,6 +7,10 @@ enum Color {
 
 fn main() (r: i32)
 {
-    let c = Red
-    mut r = c
+    let c: Color = Blue
+    mut r = match c {
+        Red => 0,
+        Green => 1,
+        Blue => 2
+    }
 }

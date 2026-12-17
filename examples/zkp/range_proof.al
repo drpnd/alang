@@ -227,7 +227,7 @@ fn range_verify(com: [u8], proof: [u8], n: i64) (r: i64) {
 
 // === The demo ===
 
-fn line(label: i64, p: [u8]) (r: i64) {
+fn line(label: string, p: [u8]) (r: i64) {
     let b: i64 = new_buf()
     mut r = buf_str(b, label)
     mut r = hex_add(b, p)
@@ -235,7 +235,7 @@ fn line(label: i64, p: [u8]) (r: i64) {
     mut r = buf_free(b)
 }
 
-fn verdict(label: i64, ok: i64) (r: i64) {
+fn verdict(label: string, ok: i64) (r: i64) {
     let b: i64 = new_buf()
     mut r = buf_str(b, label)
     if ok == 1 {

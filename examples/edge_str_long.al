@@ -1,11 +1,11 @@
 // Edge case: long string operations with __str_eq and __str_len
 fn main(argc: i32, argv: i64) (r: i32)
 {
-    let s1: i64 = 0
+    let s1: string = 0
     mut s1 = "hello world"
-    let s2: i64 = 0
+    let s2: string = 0
     mut s2 = "hello world"
-    let s3: i64 = 0
+    let s3: string = 0
     mut s3 = "goodbye world"
     let len1: i64 = 0
     mut len1 = __str_len(s1)

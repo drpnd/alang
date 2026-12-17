@@ -8,7 +8,7 @@ struct Rect {
     br: Point
 }
 fn main() (r: i64) {
-    let r1: Rect = 0
+    let r1: Rect
     mut r1.tl.x = 1
     mut r1.tl.y = 2
     mut r1.br.x = 3

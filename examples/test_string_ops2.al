@@ -1,5 +1,5 @@
 // Test string operations
-fn strlen(s: i64) (r: i64) {
+fn strlen(s: string) (r: i64) {
     mut r = 0
     while __byte_load(s, r) != 0 {
         mut r = r + 1

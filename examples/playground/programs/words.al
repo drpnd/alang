@@ -1,6 +1,6 @@
 // Counts the lines, words and bytes of the input (open "Input" below).
 
-fn say(name: i64, n: i64) (r: i64) {
+fn say(name: string, n: i64) (r: i64) {
     __print_str(name)
     println(n)
     mut r = n

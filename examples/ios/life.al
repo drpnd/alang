@@ -162,7 +162,7 @@ fn fill(random: i64)
 
 // The pattern rows of s ('O' a live cell, '/' the next row) with its
 // first cell at (x, y).
-fn stamp(x: i64, y: i64, s: i64)
+fn stamp(x: i64, y: i64, s: string)
 {
     let i: i64 = 0
     let cx: i64 = x
@@ -249,7 +249,7 @@ fn save()
 fn restore() (r: i64)
 {
     let n: i64 = COLS * ROWS
-    let text: i64 = ios_load("life")
+    let text: string = ios_load("life")
     mut r = 0
     if __str_len(text) == n {
         for i in 0..n {

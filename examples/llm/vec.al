@@ -82,7 +82,7 @@ fn sincos(a: f64) (r: i64) {
 // of a buffer stops the program with the name of the operation instead
 // of reading or writing the wrong memory.
 
-fn same_len(a: i64, b: i64, what: i64) (r: i64) {
+fn same_len(a: i64, b: i64, what: string) (r: i64) {
     if a != b {
         mut r = fail_about(what, ": the vectors differ in length")
     }

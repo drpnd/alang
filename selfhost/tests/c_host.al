@@ -24,17 +24,21 @@ extern fn c_call(f: i64, x: i64) (r: i64)
 extern fn c_nothing()
 
 let g_count: i64 = 0
-let g_kept: i64 = 0
+let g_kept: string = 0
 
 export fn a_ints() (r: string)
 {
-    mut r = c_ints(0 - 5, 250, 0 - 300, 65000, 0 - 70000, 4000000000, 9007199254740993, 0 - 1)
+    mut r = c_ints(0 - 5, 250, 0 - 300, 65000, 0 - 70000, 4000000000, 9007199254740993, u64(0 - 1))
 }
 
 // Values outside their types are cut before C sees them.
 export fn a_wrap() (r: string)
 {
-    mut r = c_ints(251, 0 - 6, 40000, 0 - 1, 2147483648, 0 - 1, 0, 0)
+    let a: i64 = 251
+    let b: i64 = 40000
+    let c: i64 = 2147483648
+    let d: i64 = 0 - 1
+    mut r = c_ints(a, d - 5, b, d, c, d, 0, 0)
 }
 
 // Two calls: the first string stays as it was, though C wrote the second
@@ -48,7 +52,7 @@ export fn a_two() (r: string)
 
 export fn a_many() (r: i64)
 {
-    mut r = c_many(1, 2, 3, 4, 5, 6, 7, 8, 0 - 9, 0 - 1000, 0 - 100000, 12345678901, 200, 1)
+    mut r = c_many(1, 2, 3, 4, 5, 6, 7, 8, 0 - 9, 0 - 1000, 0 - 100000, 12345678901, 200, true)
 }
 
 export fn a_floats(a: f32, b: f64) (r: f64)
@@ -100,7 +104,7 @@ export fn a_u64(a: u64) (r: u64)
 
 export fn a_emany(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i8, j: i16, k: i32, l: i64, m: u8, n: bool, x1: f64, x2: f64, x3: f64, x4: f64, x5: f64, x6: f64, x7: f64, x8: f64, y: f32, z: f64, s: string) (r: f64)
 {
-    let w: i64 = a + b + c + d + e + f + g + h + i + j + k + l + m + n
+    let w: i64 = a + b + c + d + e + f + g + h + i + j + k + l + m + i64(n)
     if __str_len(s) != 3 {
         mut w = 0
     }

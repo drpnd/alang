@@ -65,7 +65,7 @@ fn buf_view(b: i64) (r: [u8]) {
 
 // Copy n bytes from address s to address d (the two do not overlap, or
 // d is below s): eight at a time, then the rest.
-fn buf_copy(d: i64, s: i64, n: i64) (r: i64) {
+fn buf_copy(d: i64, s: string, n: i64) (r: i64) {
     let i: i64 = 0
     while i + 8 <= n {
         __mem_store(d + i, __mem_load(s + i))
@@ -110,7 +110,7 @@ fn buf_room(b: i64, n: i64) (r: i64) {
 }
 
 // n bytes from address p at the end.
-fn buf_bytes(b: i64, p: i64, n: i64) (r: i64) {
+fn buf_bytes(b: i64, p: string, n: i64) (r: i64) {
     mut r = 1
     if n > 0 {
         mut r = buf_room(b, n)
@@ -138,14 +138,14 @@ fn buf_byte(b: i64, c: i64) (r: i64) {
 }
 
 // The bytes of a string that ends with a zero byte (not the zero byte).
-fn buf_cstr_len(s: i64) (r: i64) {
+fn buf_cstr_len(s: string) (r: i64) {
     mut r = 0
     while __byte_load(s, r) != 0 {
         mut r = r + 1
     }
 }
 
-fn buf_str(b: i64, s: i64) (r: i64) {
+fn buf_str(b: i64, s: string) (r: i64) {
     mut r = buf_bytes(b, s, buf_cstr_len(s))
 }
 

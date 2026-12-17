@@ -487,11 +487,11 @@ echo "--- Integers and Floats Together ---"
 # by dropping the fraction.  The numbers of these tests are also what
 # the bootstrap gives for the same statements.
 compile_and_run "float_conv_assign" \
-    'fn main() (r: i32) { let n: i64 = 7 let nf: f64 = 0.0 mut nf = n let a: i64 = 0 mut a = nf * 1.5 println(a) mut a = 0.0 - 2.5 println(a) mut r = 0 }' \
+    'fn main() (r: i32) { let n: i64 = 7 let nf: f64 = 0.0 mut nf = n let a: i64 = 0 mut a = i64(nf * 1.5) println(a) mut a = i64(0.0 - 2.5) println(a) mut r = 0 }' \
     "10-2"
 
 compile_and_run "float_conv_let" \
-    'fn main() (r: i32) { let z: f64 = 3 let b: i64 = z / 2.0 * 10.0 println(b) let t: f32 = 4 let ti: i64 = t / 8.0 * 100.0 println(ti) mut r = 0 }' \
+    'fn main() (r: i32) { let z: f64 = 3 let b: i64 = i64(z / 2.0 * 10.0) println(b) let t: f32 = 4 let ti: i64 = i64(t / 8.0 * 100.0) println(ti) mut r = 0 }' \
     "1550"
 
 compile_and_run "float_conv_arithmetic" \
@@ -506,7 +506,7 @@ compile_and_run "float_conv_loop_sum" \
 # and a call of a function with a float result is a float.
 compile_and_run "float_conv_function_result" \
     'fn half(n: i64) (r: f64) { mut r = n mut r = r / 2 }
-fn twice(x: f64) (r: i64) { mut r = x * 2.0 }
+fn twice(x: f64) (r: i64) { mut r = i64(x * 2.0) }
 fn main() (r: i32) { let h: f64 = half(5) println(__f2i(h * 10.0)) println(__f2i(half(3) + 1)) println(twice(2.5)) mut r = 0 }' \
     "2525"
 
@@ -520,7 +520,7 @@ compile_and_run "float_conv_mem_store_f32" \
 
 compile_and_run "float_conv_match_arm" \
     'enum C { A, B }
-fn main() (r: i32) { let f: f64 = 0.0 let c: i64 = B match c { A => mut f = 1, B => mut f = 2 } println(__f2i(f * 1.5)) mut r = 0 }' \
+fn main() (r: i32) { let f: f64 = 0.0 let c: C = B match c { A => mut f = 1, B => mut f = 2 } println(__f2i(f * 1.5)) mut r = 0 }' \
     "3"
 
 # A whole number is converted in a comparison with a float as well, and
@@ -546,7 +546,7 @@ compile_and_run "float_conv_declared_again" \
 compile_and_run "float_conv_global" \
     'let H: f64 = 0.0
 let N: i64 = 0
-fn main() (r: i32) { mut H = 2.5 println(__f2i(H * 2.0)) let w: f64 = H println(__f2i(w * 4.0)) mut H = 7 println(__f2i(H * 2.0)) let k: i64 = 3 mut H = k println(__f2i(H + 0.5)) mut N = 3.9 println(N) println(__f2i(H + H)) mut r = 0 }' \
+fn main() (r: i32) { mut H = 2.5 println(__f2i(H * 2.0)) let w: f64 = H println(__f2i(w * 4.0)) mut H = 7 println(__f2i(H * 2.0)) let k: i64 = 3 mut H = k println(__f2i(H + 0.5)) mut N = i64(3.9) println(N) println(__f2i(H + H)) mut r = 0 }' \
     "51014336"
 
 # A float global starts with any float literal or constant whole number;
@@ -809,7 +809,7 @@ compile_and_run "chain_shift_and_or" \
     "131"
 
 compile_and_run "chain_compare" \
-    'fn main() (r: i64) { let a: i64 = 50 let b: i64 = 20 let c: i64 = 3 if a - b + c > 30 { println(1) } else { println(0) } if c <= 3 == 1 { println(1) } else { println(0) } if a != 50 == 0 { println(1) } else { println(0) } mut r = 0 }' \
+    'fn main() (r: i64) { let a: i64 = 50 let b: i64 = 20 let c: i64 = 3 if a - b + c > 30 { println(1) } else { println(0) } if c <= 3 == true { println(1) } else { println(0) } if a != 50 == false { println(1) } else { println(0) } mut r = 0 }' \
     "111"
 
 echo "--- Regressions: review fixes of December 2026 ---"
@@ -927,7 +927,7 @@ fn main() (r: i32) { mut r = f(1, 2, 3) }' \
 # An arm may be a block with any number of statements.
 compile_and_run "match_arm_block" \
     'enum Color { Red, Green }
-fn pick(c: i64) (r: i64) { mut r = 0 match c { Red => { let a = 1 mut r = a + 10 }, Green => mut r = 2 } }
+fn pick(c: Color) (r: i64) { mut r = 0 match c { Red => { let a = 1 mut r = a + 10 }, Green => mut r = 2 } }
 fn main() (r: i64) { println(pick(Red)) println(pick(Green)) mut r = 0 }' \
     "11 2"
 
@@ -1106,7 +1106,7 @@ compile_and_run "signed_div_negative_and_large" \
 # a & 6 == 2 is (a & 6) == 2.  The parser first had & | ^ << >> on one
 # level, then the C order with & ^ | below the comparisons.
 compile_and_run "precedence_bit_shift_compare" \
-    'fn main() (r: i32) { let a: i64 = 50 let b: i64 = 3 println(a & 6 == 2) println(a | 1 == 51) println(a ^ 1 < 60) println(b | 1 << 4) println(a >> 1 < 30) println(a ^ 1 & 3) println(1 | 2 ^ 3 & 4) println(a & 12 << 1) println(a + b << 1) println(b << 2 + 1) println(a - b + 2 & 12) println(a & 6 == 2 && b | 4 == 7) println(a == 50 & 1) println(a < b | 64) println(2 == 1 < 3) mut r = 0 }' \
+    'fn main() (r: i32) { let a: i64 = 50 let b: i64 = 3 println(a & 6 == 2) println(a | 1 == 51) println(a ^ 1 < 60) println(b | 1 << 4) println(a >> 1 < 30) println(a ^ 1 & 3) println(1 | 2 ^ 3 & 4) println(a & 12 << 1) println(a + b << 1) println(b << 2 + 1) println(a - b + 2 & 12) println(a & 6 == 2 && b | 4 == 7) println(a == 50 & 1) println(a < b | 64) println(false == 1 < 3) mut r = 0 }' \
     "111191513161062401010"
 
 # Unary !, as in Rust: the logical not of a bool and the bitwise not of an
@@ -1316,7 +1316,7 @@ fn main() (r: i64) {
     mut g_f = |x| x * g_step
     println(use_global(2))
     let c: i64 = 0
-    let next = || {
+    let next = || (r: i64) {
         mut c = c + 1
         mut r = c
     }
@@ -1373,7 +1373,7 @@ compile_and_run "closure_keeps_float_marks" \
 fn main() (r: i64) { println(__f2i(g(1.5) * 10.0)) mut r = 0 }' \
     "25"
 
-# The forms of SYNTAX.md, "Closures".  A block without a result gives 0.
+# The forms of SYNTAX.md, "Closures".  A block without a result gives none.
 compile_and_run "closure_forms" \
     'fn main() (r: i64) {
     let double = |x| x * 2
@@ -1388,8 +1388,8 @@ compile_and_run "closure_forms" \
     println(answer())
     println(clamp(7))
     println(clamp(700))
-    let none = |x| { let y: i64 = x }
-    println(none(5))
+    let none = |x| { println(x) }
+    none(0)
     mut r = 0
 }' \
     "42424271000"
@@ -1598,7 +1598,7 @@ compile_and_check "socket_send_is_a_named_call" \
 # read-only can still be read.
 compile_and_run "os_file_calls" \
     "fn main() (r: i64) {
-    let path: i64 = 0
+    let path: string = 0
     let fd: i64 = 0
     let buf: i64 = 0
     let buf2: i64 = 0
@@ -1916,12 +1916,12 @@ fn main() (r: i64) {
     let a = __malloc(64)
     let p: *i64 = a
     __mem_store(p, 7)
-    let q: *f64 = p
-    println(first(q))
+    let q: *f64 = i64(p)
+    println(first(i64(q)))
     let n: Node = Node { val: 5, next: a }
     println(n.next == a)
     mut g = a
-    println(g == p)
+    println(i64(g) == i64(p))
     mut r = 0
 }' \
     "7
@@ -2183,7 +2183,7 @@ fn main() (r: i64)
     let n: i64 = 7
     let i: f32 = n
     println(i)
-    let j: i64 = c * 100.0
+    let j: i64 = i64(c * 100.0)
     println(j)
     println(a < 0.1)
     println(a == 0.1)
@@ -2919,7 +2919,7 @@ fn main() (r: i64) {
     while p != 0 && __mem_load(p) > 0 { mut p = __mem_load(p) }
     let a = z == 0 || __mem_load(p) == 1
     if a { println(106) }
-    say(9, 0) == 0 && say(10, 1)
+    say(9, 0) == 0 && say(10, 1) == 1
     println(0)
     mut r = 0
 }' \
@@ -2951,7 +2951,7 @@ fn main() (r: i64) { let p = __alloca(8) __mem_store(p, 0)
     "1 1"
 compile_and_run "match_variants_with_wildcard" \
     'enum Op { Add(i64), Sub(i64), Nop, Halt }
-fn f(o: i64) (r: i64) { match o { Add(n) => mut r = n, Sub(_) => mut r = 5, _ => mut r = 7 } }
+fn f(o: Op) (r: i64) { match o { Add(n) => mut r = n, Sub(_) => mut r = 5, _ => mut r = 7 } }
 fn main() (r: i64) { println(f(Add(3))) println(f(Sub(4))) println(f(Nop)) println(f(Halt)) mut r = 0 }' \
     "3 5 7 7"
 compile_and_run "if_and_match_as_values" \
@@ -3186,7 +3186,7 @@ fn main() (r: i64) {
 compile_and_run "match_at_the_end_of_a_function" \
     'enum E { A(i64), B, C }
 fn g(x: i64) (r: i64) { match x { 1 => 5, 2 => { let y = x * 100 y }, _ => 6 } }
-fn h(e: i64) (r: i64) { match e { A(n) => n, B => 2, C => 3 } }
+fn h(e: E) (r: i64) { match e { A(n) => n, B => 2, C => 3 } }
 fn main() (r: i64) { println(g(1)) println(g(2)) println(g(3)) println(h(A(42))) println(h(B)) println(h(C)) mut r = 0 }' \
     "5 200 6 42 2 3"
 compile_and_run "return_an_if_or_a_match" \

@@ -61,7 +61,7 @@ let g_run_no: i64 = 0       // the number of the last run
 
 // === Small things ===
 
-fn cs(s: i64) (r: [u8]) {
+fn cs(s: string) (r: [u8]) {
     mut r = view([u8], s, buf_cstr_len(s))
 }
 
@@ -72,7 +72,7 @@ fn at(s: [u8], i: i64) (r: i64) {
     }
 }
 
-fn same(a: [u8], w: i64) (r: i64) {
+fn same(a: [u8], w: string) (r: i64) {
     let i: i64 = 0
     mut r = 0
     if a.len == buf_cstr_len(w) {
@@ -88,7 +88,7 @@ fn same(a: [u8], w: i64) (r: i64) {
 
 // The texts a, b and c (0: none) one after the other, as a string in
 // memory of its own (cat_free gives it back).
-fn cat(a: i64, b: i64, c: i64) (r: i64) {
+fn cat(a: string, b: string, c: string) (r: i64) {
     let n: i64 = buf_cstr_len(a)
     let m: i64 = 0
     let k: i64 = 0
@@ -108,7 +108,7 @@ fn cat_free(s: i64) (r: i64) {
     mut r = __release(s, buf_cstr_len(s) + 1)
 }
 
-fn say(s: i64) (r: i64) {
+fn say(s: string) (r: i64) {
     mut r = __os_write(2, s, buf_cstr_len(s))
 }
 
@@ -120,7 +120,7 @@ fn say_num(v: i64) (r: i64) {
     mut r = buf_free(b)
 }
 
-fn die(a: i64, b: i64, c: i64) (r: i64) {
+fn die(a: string, b: string, c: i64) (r: i64) {
     mut r = say("dfvmd: ")
     mut r = say(a)
     if b != 0 {
@@ -274,7 +274,7 @@ fn put_output(b: i64, fd: i64, s: [u8], text: i64) (r: i64) {
 }
 
 // "name":value, with a comma in front unless it is the first.
-fn put_num(b: i64, first: i64, name: i64, v: i64) (r: i64) {
+fn put_num(b: i64, first: i64, name: string, v: i64) (r: i64) {
     if first == 0 {
         mut r = buf_byte(b, ',')
     }
@@ -290,7 +290,7 @@ fn answer(c: i64, status: i64, b: i64) (r: i64) {
 }
 
 // {"error":MESSAGE}
-fn refuse(c: i64, status: i64, msg: i64) (r: i64) {
+fn refuse(c: i64, status: i64, msg: string) (r: i64) {
     let b: i64 = http_scratch(c)
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"error\":")
@@ -334,12 +334,12 @@ fn about(c: i64) (r: i64) {
     let b: i64 = http_scratch(c)
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"name\":\"dfvmd\",\"system\":")
-    let os: i64 = "macos"
+    let os: string = "macos"
     if __target_os() == 1 { mut os = "linux" }
     if __target_os() == 2 { mut os = "freebsd" }
     mut r = json_put_cstr(b, os)
     mut r = buf_str(b, ",\"processor\":")
-    let cpu: i64 = "aarch64"
+    let cpu: string = "aarch64"
     if __target_cpu() == 1 { mut cpu = "x86-64" }
     mut r = json_put_cstr(b, cpu)
     mut r = put_num(b, 0, "cpus", __cpu_count())
@@ -1099,7 +1099,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                 mut e = refuse(c, 403, "this client address may not come in")
             } else {
                 if k < 0 {
-                    let why: i64 = http_reason(0 - k)
+                    let why: string = http_reason(0 - k)
                     if k == 0 - 401 {
                         mut why = "this encrypted connection was made with another token"
                     }
@@ -1477,7 +1477,7 @@ fn default_as(argv: i64) (r: i64) {
 fn read_file(path: i64) (r: [u8]) {
     let fd: i64 = __os_open(path, 0)
     let n: i64 = 0
-    let p: i64 = ""
+    let p: string = ""
     if fd >= 0 {
         mut n = __os_seek(fd, 0, 2)
         if n > 0 {

@@ -153,7 +153,7 @@ fn http_lower(c: i64) (r: i64) {
 }
 
 // 1 when the n bytes at p are the zero-ended string w in any case.
-fn http_same(p: i64, n: i64, w: i64) (r: i64) {
+fn http_same(p: i64, n: i64, w: string) (r: i64) {
     let i: i64 = 0
     mut r = 1
     while i < n {
@@ -172,7 +172,7 @@ fn http_same(p: i64, n: i64, w: i64) (r: i64) {
 
 // 1 when the token w (lower case) stands in the comma list of n bytes at
 // p, in any case ("keep-alive, Upgrade").
-fn http_has_token(p: i64, n: i64, w: i64) (r: i64) {
+fn http_has_token(p: i64, n: i64, w: string) (r: i64) {
     let i: i64 = 0
     mut r = 0
     while i < n {
@@ -196,7 +196,7 @@ fn http_has_token(p: i64, n: i64, w: i64) (r: i64) {
 // The value of the header name (any case) of the request: where it
 // starts in the bytes received, its length in g_http_vlen (no spaces at
 // either end); -1 when the request has none.  The first of several.
-fn http_header(c: i64, name: i64) (r: i64) {
+fn http_header(c: i64, name: string) (r: i64) {
     let p: i64 = buf_ptr(c + 8)
     let i: i64 = __mem_load(c + 136)
     let end: i64 = __mem_load(c + 144)
@@ -233,7 +233,7 @@ fn http_header(c: i64, name: i64) (r: i64) {
 
 // 1 when the request has the header name and its value is the token w
 // or a comma list with w in it (any case).
-fn http_header_has(c: i64, name: i64, w: i64) (r: i64) {
+fn http_header_has(c: i64, name: string, w: string) (r: i64) {
     let v: i64 = http_header(c, name)
     mut r = 0
     if v >= 0 {
@@ -431,7 +431,7 @@ fn http_ready(c: i64) (r: i64) {
 }
 
 // 1 when the method of the request is m.
-fn http_method_is(c: i64, m: i64) (r: i64) {
+fn http_method_is(c: i64, m: string) (r: i64) {
     let p: i64 = buf_ptr(c + 8) + __mem_load(c + 104)
     let n: i64 = __mem_load(c + 112)
     let i: i64 = 0
@@ -540,7 +540,7 @@ fn http_next(c: i64) (r: i64) {
     mut r = 0
 }
 
-fn http_reason(status: i64) (r: i64) {
+fn http_reason(status: i64) (r: string) {
     mut r = "Unknown"
     if status == 200 { mut r = "OK" }
     if status == 204 { mut r = "No Content" }
@@ -563,7 +563,7 @@ fn http_reason(status: i64) (r: i64) {
 // the length of the body (-1: the body follows in chunks), whether the
 // connection stays open, CORS, and the lines of extra (each ending with
 // "\r\n"; 0: none).
-fn http_head(c: i64, status: i64, ctype: i64, len: i64, extra: i64) (r: i64) {
+fn http_head(c: i64, status: i64, ctype: string, len: i64, extra: string) (r: i64) {
     let b: i64 = c + 32
     mut r = buf_str(b, "HTTP/1.1 ")
     mut r = buf_num(b, status)
@@ -596,7 +596,7 @@ fn http_head(c: i64, status: i64, ctype: i64, len: i64, extra: i64) (r: i64) {
 }
 
 // A whole response with the body t.
-fn http_respond(c: i64, status: i64, ctype: i64, t: [u8], extra: i64) (r: i64) {
+fn http_respond(c: i64, status: i64, ctype: string, t: [u8], extra: string) (r: i64) {
     mut r = http_head(c, status, ctype, t.len, extra)
     mut r = buf_add(c + 32, t)
 }

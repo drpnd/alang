@@ -7,7 +7,7 @@
 // __malloc(size): allocate memory via mmap (region-based allocation)
 // This is a no-op free allocator - the OS reclaims memory on process exit
 // str_hash(s): djb2 hash function for strings
-fn str_hash(s: i64) (r: i64) {
+fn str_hash(s: string) (r: i64) {
     let h: i64 = 0
     let c: i64 = 0
     let i: i64 = 0
@@ -59,17 +59,17 @@ fn str_len(s: i64) (r: i64) {
 // === String utilities ===
 
 // strlen(s): returns length of null-terminated string
-fn strlen(s: i64) (r: i64) {
+fn strlen(s: string) (r: i64) {
     mut r = 0
     let c = __byte_load(s, r)
     while c != 0 {
         mut r = r + 1
-        let c = __byte_load(s, r)
+        mut c = __byte_load(s, r)
     }
 }
 
 // str_eq(s1, s2): returns 1 if strings are equal, 0 otherwise
-fn str_eq(s1: i64, s2: i64) (r: i64) {
+fn str_eq(s1: string, s2: string) (r: i64) {
     let i = 0
     let eq = 1
     let c1 = __byte_load(s1, i)
@@ -77,8 +77,8 @@ fn str_eq(s1: i64, s2: i64) (r: i64) {
     while c1 != 0 {
         if c1 != c2 { mut eq = 0 }
         mut i = i + 1
-        let c1 = __byte_load(s1, i)
-        let c2 = __byte_load(s2, i)
+        mut c1 = __byte_load(s1, i)
+        mut c2 = __byte_load(s2, i)
     }
     if c2 != 0 { mut eq = 0 }
     mut r = eq
@@ -91,7 +91,7 @@ fn str_cpy(dst: i64, src: i64) (r: i64) {
     while c != 0 {
         mut r = __byte_store(dst, i, c)
         mut i = i + 1
-        let c = __byte_load(src, i)
+        mut c = __byte_load(src, i)
     }
     mut r = __byte_store(dst, i, 0)
 }
@@ -183,7 +183,7 @@ fn arr_print(arr: i64, n: i64) (r: i64) {
 // === I/O utilities ===
 
 // println_str(s): print string with newline
-fn println_str(s: i64) (r: i64) {
+fn println_str(s: string) (r: i64) {
     mut r = __print_str_ln(s)
 }
 
@@ -299,7 +299,7 @@ fn binary_search(arr: i64, n: i64, val: i64) (r: i64) {
 // === Extended String Utilities ===
 
 // str_contains(haystack, needle): check if needle is in haystack
-fn str_contains(haystack: i64, needle: i64) (r: i64) {
+fn str_contains(haystack: string, needle: string) (r: i64) {
     let hl = strlen(haystack)
     let nl = strlen(needle)
     mut r = 0
@@ -329,7 +329,7 @@ fn str_contains(haystack: i64, needle: i64) (r: i64) {
 }
 
 // str_starts_with(s, prefix): check if s starts with prefix
-fn str_starts_with(s: i64, prefix: i64) (r: i64) {
+fn str_starts_with(s: string, prefix: string) (r: i64) {
     let sl = strlen(s)
     let pl = strlen(prefix)
     mut r = 1
@@ -343,7 +343,7 @@ fn str_starts_with(s: i64, prefix: i64) (r: i64) {
 }
 
 // str_ends_with(s, suffix): check if s ends with suffix
-fn str_ends_with(s: i64, suffix: i64) (r: i64) {
+fn str_ends_with(s: string, suffix: string) (r: i64) {
     let sl = strlen(s)
     let fl = strlen(suffix)
     mut r = 1
@@ -406,8 +406,8 @@ fn str_cmp(s1: i64, s2: i64) (r: i64) {
         if c1 > c2 { mut r = 1 }
         if c1 != c2 { mut c1 = 0 } else {
             mut i = i + 1
-            let c1 = __byte_load(s1, i)
-            let c2 = __byte_load(s2, i)
+            mut c1 = __byte_load(s1, i)
+            mut c2 = __byte_load(s2, i)
         }
     }
     if c2 != 0 { mut r = 0 - 1 }
@@ -422,7 +422,7 @@ fn str_cat(dst: i64, src: i64) (r: i64) {
     while c != 0 {
         __byte_store(dst, dlen + i, c)
         mut i = i + 1
-        let c = __byte_load(src, i)
+        mut c = __byte_load(src, i)
     }
     __byte_store(dst, dlen + i, 0)
     mut r = dst
@@ -1095,7 +1095,7 @@ fn str_dup(src: i64) (r: i64) {
 }
 
 // str_sub(dst, src, start, len): copy substring
-fn str_sub(dst: i64, src: i64, start: i64, len: i64) (r: i64) {
+fn str_sub(dst: i64, src: string, start: i64, len: i64) (r: i64) {
     let i: i64 = 0
     while i < len {
         __byte_store(dst, i, __byte_load(src, start + i))
@@ -1114,10 +1114,10 @@ fn str_chr(s: i64, c: i64) (r: i64) {
     while ch != 0 {
         if ch == c {
             mut r = i
-            let ch: i64 = 0
+            mut ch = 0
         } else {
             mut i = i + 1
-            let ch: i64 = __byte_load(s, i)
+            mut ch = __byte_load(s, i)
         }
     }
 }
@@ -1134,7 +1134,7 @@ fn str_rchr(s: i64, c: i64) (r: i64) {
             mut last = i
         }
         mut i = i + 1
-        let ch: i64 = __byte_load(s, i)
+        mut ch = __byte_load(s, i)
     }
     mut r = last
 }
@@ -1155,7 +1155,7 @@ fn str_to_int(s: i64) (r: i64) {
         if c <= 57 {
             mut result = result * 10 + (c - 48)
             mut i = i + 1
-            let c: i64 = __byte_load(s, i)
+            mut c = __byte_load(s, i)
         } else {
             mut c = 0
         }
@@ -1168,7 +1168,7 @@ fn str_to_int(s: i64) (r: i64) {
 
 // str_split(dst_arr, src, delim): split string by delimiter char
 // Returns number of segments. dst_arr is array of string pointers.
-fn str_split(dst_arr: i64, src: i64, delim: i64) (r: i64) {
+fn str_split(dst_arr: i64, src: string, delim: i64) (r: i64) {
     let count: i64 = 0
     let start: i64 = 0
     let i: i64 = 0
@@ -1186,7 +1186,7 @@ fn str_split(dst_arr: i64, src: i64, delim: i64) (r: i64) {
             mut start = i + 1
         }
         mut i = i + 1
-        let c: i64 = __byte_load(src, i)
+        mut c = __byte_load(src, i)
     }
     let len2: i64 = 0
     mut len2 = i - start
@@ -1210,7 +1210,7 @@ fn str_upper(s: i64) (r: i64) {
             }
         }
         mut i = i + 1
-        let c: i64 = __byte_load(s, i)
+        mut c = __byte_load(s, i)
     }
     mut r = s
 }
@@ -1227,7 +1227,7 @@ fn str_lower(s: i64) (r: i64) {
             }
         }
         mut i = i + 1
-        let c: i64 = __byte_load(s, i)
+        mut c = __byte_load(s, i)
     }
     mut r = s
 }
@@ -1248,7 +1248,7 @@ fn str_trim(s: i64) (r: i64) {
         }
         if c == 32 {
             mut start = start + 1
-            let c: i64 = __byte_load(s, start)
+            mut c = __byte_load(s, start)
         }
     }
     let end: i64 = 0
@@ -1259,15 +1259,15 @@ fn str_trim(s: i64) (r: i64) {
         while end > start {
             if ec == 32 {
                 mut end = end - 1
-                let ec: i64 = __byte_load(s, end)
+                mut ec = __byte_load(s, end)
             } else {
                 if ec == 10 {
                     mut end = end - 1
-                    let ec: i64 = __byte_load(s, end)
+                    mut ec = __byte_load(s, end)
                 } else {
                     if ec == 9 {
                         mut end = end - 1
-                        let ec: i64 = __byte_load(s, end)
+                        mut ec = __byte_load(s, end)
                     } else {
                         mut end = 0 - 1
                     }
@@ -1620,7 +1620,7 @@ fn arr_median(arr: i64, n: i64) (r: i64) {
 // Layout: [ptr:8, len:8] — 16 bytes
 
 // lstr_new(ptr): create a fat string from a null-terminated string
-fn lstr_new(ptr: i64) (r: i64) {
+fn lstr_new(ptr: string) (r: i64) {
     let s: i64 = 0
     mut s = __malloc(16)
     __mem_store(s + 0, ptr)
@@ -1629,7 +1629,7 @@ fn lstr_new(ptr: i64) (r: i64) {
 }
 
 // lstr_from_parts(ptr, len): create a fat string from ptr and length
-fn lstr_from_parts(ptr: i64, len: i64) (r: i64) {
+fn lstr_from_parts(ptr: string, len: i64) (r: i64) {
     let s: i64 = 0
     mut s = __malloc(16)
     __mem_store(s + 0, ptr)
@@ -1804,7 +1804,7 @@ fn json_skip_ws(s: i64, pos: i64) (r: i64) {
     mut c = __byte_load(s, p)
     while c == 32 {
         mut p = p + 1
-        let c: i64 = __byte_load(s, p)
+        mut c = __byte_load(s, p)
     }
     mut r = p
 }
@@ -1863,7 +1863,7 @@ fn json_parse_string(s: i64, pos: i64) (r: i64) {
             mut c = 34
         } else {
             mut p = p + 1
-            let c: i64 = __byte_load(s, p)
+            mut c = __byte_load(s, p)
         }
     }
     let len: i64 = 0
@@ -2000,7 +2000,7 @@ fn lsp_read_message() (r: i64) {
                         if nc <= 57 {
                             mut val = val * 10 + (nc - 48)
                             mut nstart = nstart + 1
-                            let nc: i64 = __byte_load(line, nstart)
+                            mut nc = __byte_load(line, nstart)
                         } else {
                             mut nc = 0
                         }
@@ -2470,7 +2470,7 @@ fn crc32_init_table() (r: i64) {
 }
 
 // crc32(data, len): compute CRC32 of data
-fn crc32(data: i64, len: i64) (r: i64) {
+fn crc32(data: string, len: i64) (r: i64) {
     let table = crc32_init_table()
     let crc = 4294967295
     let i = 0
@@ -2618,7 +2618,7 @@ fn strhashmap_new(cap: i64) (r: i64) {
     mut r = m
 }
 
-fn strhashmap_insert(m: i64, key: i64, val: i64) (r: i64) {
+fn strhashmap_insert(m: i64, key: string, val: i64) (r: i64) {
     let keys: i64 = 0
     let vals: i64 = 0
     let used: i64 = 0
@@ -2655,7 +2655,7 @@ fn strhashmap_insert(m: i64, key: i64, val: i64) (r: i64) {
     mut r = 0
 }
 
-fn strhashmap_get(m: i64, key: i64) (r: i64) {
+fn strhashmap_get(m: i64, key: string) (r: i64) {
     let keys: i64 = 0
     let vals: i64 = 0
     let used: i64 = 0
@@ -2863,7 +2863,7 @@ fn url_parse_scheme(url: i64, buf: i64) (r: i64) {
         } else {
             __byte_store(buf, i, c)
             mut i = i + 1
-            let c = __byte_load(url, i)
+            mut c = __byte_load(url, i)
         }
     }
     __byte_store(buf, i, 0)
@@ -2885,7 +2885,7 @@ fn url_parse_host(url: i64, start: i64, buf: i64) (r: i64) {
                 __byte_store(buf, pos, c)
                 mut pos = pos + 1
                 mut i = i + 1
-                let c = __byte_load(url, i)
+                mut c = __byte_load(url, i)
             }
         }
     }
@@ -2907,7 +2907,7 @@ fn url_parse_port(url: i64, start: i64) (r: i64) {
             if c2 <= 57 {
                 mut port = port * 10 + (c2 - 48)
                 mut i = i + 1
-                let c2 = __byte_load(url, i)
+                mut c2 = __byte_load(url, i)
             } else {
                 mut c2 = 0
             }
@@ -2925,7 +2925,7 @@ fn url_parse_path(url: i64, start: i64, buf: i64) (r: i64) {
         __byte_store(buf, pos, c)
         mut pos = pos + 1
         mut i = i + 1
-        let c = __byte_load(url, i)
+        mut c = __byte_load(url, i)
     }
     __byte_store(buf, pos, 0)
     mut r = pos

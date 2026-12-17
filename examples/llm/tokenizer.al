@@ -86,7 +86,7 @@ fn tk_find(t: [u8]) (r: i64) {
     }
 }
 
-fn tk_find_str(s: i64) (r: i64) {
+fn tk_find_str(s: string) (r: i64) {
     mut r = tk_find(cs(s))
 }
 
@@ -347,7 +347,7 @@ fn js_str(s: [u8], p: i64, dst: [u8]) (r: i64) {
 
 // The member of the object at p in s whose key is k: the place of its
 // value, or -1.
-fn js_member(s: [u8], p: i64, k: i64) (r: i64) {
+fn js_member(s: [u8], p: i64, k: string) (r: i64) {
     mut r = 0 - 1
     let q: i64 = js_ws(s, p + 1)
     while q < s.len {

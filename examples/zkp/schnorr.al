@@ -54,7 +54,7 @@ fn schnorr_check(xp: [i64], rp: [i64], c: [i64], s: [i64]) (r: i64) {
 // The prover and the verifier are coroutines that talk over two
 // channels; a message is the address of its 32 bytes.
 
-fn hex_line(label: i64, p: [u8]) (r: i64) {
+fn hex_line(label: string, p: [u8]) (r: i64) {
     let b: i64 = new_buf()
     mut r = buf_str(b, label)
     mut r = hex_add(b, p)
@@ -172,7 +172,7 @@ fn round(how: i64, x: [i64], xp: [i64], bits: i64) (r: i64) {
 }
 
 // How many of n rounds the verifier accepts, as a line of the demo.
-fn rounds(label: i64, how: i64, x: [i64], xp: [i64], bits: i64, n: i64) (r: i64) {
+fn rounds(label: string, how: i64, x: [i64], xp: [i64], bits: i64, n: i64) (r: i64) {
     let b: i64 = new_buf()
     let ok: i64 = 0
     for i in 0..n {
@@ -238,7 +238,7 @@ fn schnorr_verify(public: [u8], proof: [u8], msg: [u8]) (r: i64) {
 
 // === The demo ===
 
-fn verdict(label: i64, ok: i64) (r: i64) {
+fn verdict(label: string, ok: i64) (r: i64) {
     let b: i64 = new_buf()
     mut r = buf_str(b, label)
     if ok == 1 {

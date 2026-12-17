@@ -117,7 +117,7 @@ fn powers(v: [i64], x: [i64], n: i64) (r: i64) {
 
 // The generator NAME i (U is "U" 0): the point of the bytes of the text
 // "alang zkp bulletproofs: NAME" and of i (8 bytes).
-fn generator(p: [i64], name: i64, i: i64) (r: i64) {
+fn generator(p: [i64], name: string, i: i64) (r: i64) {
     let t: i64 = new_buf()
     mut r = buf_str(t, "alang zkp bulletproofs: ")
     mut r = buf_str(t, name)
@@ -569,7 +569,7 @@ fn verdict_add(b: i64, ok: i64) (r: i64) {
     }
 }
 
-fn verdict(label: i64, ok: i64) (r: i64) {
+fn verdict(label: string, ok: i64) (r: i64) {
     let b: i64 = new_buf()
     mut r = buf_str(b, label)
     mut r = verdict_add(b, ok)

@@ -19,5 +19,5 @@ fn main() (r: i64) {
     let l = 10 != 3  // 1
     
     // Sum: 13+7+30+3+1+8+14+6+1+1+1+1 = 86
-    mut r = a + b + c + d + e + f + g + h + i + j + k + l
+    mut r = a + b + c + d + e + f + g + h + i64(i) + i64(j) + i64(k) + i64(l)
 }

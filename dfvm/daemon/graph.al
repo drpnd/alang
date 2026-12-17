@@ -344,7 +344,7 @@ fn hub_host(g: i64, p: i64) (r: i64) {
 fn hub_text(g: i64, p: i64, which: i64, s: [u8]) (r: i64) {
     let b: i64 = hub_host(g, p)
     let whole: i64 = utf8_whole(s)
-    let name: i64 = "out"
+    let name: string = "out"
     if which == 88 {
         mut name = "err"
     }
@@ -363,7 +363,7 @@ fn hub_text(g: i64, p: i64, which: i64, s: [u8]) (r: i64) {
 }
 
 // {"host":NAME,"KEY":VALUE}
-fn hub_event(g: i64, p: i64, key: i64, v: i64) (r: i64) {
+fn hub_event(g: i64, p: i64, key: string, v: i64) (r: i64) {
     if __mem_load(g + 152) == 0 {
         let b: i64 = hub_host(g, p)
         mut r = put_num(b, 0, key, v)
@@ -378,7 +378,7 @@ fn hub_event(g: i64, p: i64, key: i64, v: i64) (r: i64) {
 // Everything that still works for the part q is stopped.  text is for a
 // page: why; good is 1 when all went well, 2 when the graph goes on
 // without this host of a group.
-fn part_stop(q: i64, good: i64, host: i64, text: i64) (r: i64) {
+fn part_stop(q: i64, good: i64, host: i64, text: string) (r: i64) {
     mut r = 0
     if __mem_load(q + 32) > 0 {
         mut r = proc_stop(__mem_load(q + 32))
@@ -397,14 +397,14 @@ fn part_stop(q: i64, good: i64, host: i64, text: i64) (r: i64) {
 
 // The graph is over: why is a text, 0 when all went well, and p the part
 // that failed, or 0.  Everything that still works for it is stopped.
-fn hub_over(g: i64, why: i64, p: i64) (r: i64) {
+fn hub_over(g: i64, why: string, p: i64) (r: i64) {
     let host: i64 = 0
     if p != 0 {
         mut host = __mem_load(p + 256)
     }
     mut r = hub_over_at(g, why, host)
 }
-fn hub_over_at(g: i64, why: i64, host: i64) (r: i64) {
+fn hub_over_at(g: i64, why: string, host: i64) (r: i64) {
     let i: i64 = 0
     mut r = 0
     if __mem_load(g + 72) < 2 {
@@ -415,7 +415,7 @@ fn hub_over_at(g: i64, why: i64, host: i64) (r: i64) {
             __mem_store(g + 88, host)
         }
         while i < __mem_load(g + 32) {
-            mut r = part_stop(hub_part(g, i), 1 - (why != 0), __mem_load(g + 88), __mem_load(g + 80))
+            mut r = part_stop(hub_part(g, i), i64(why == 0), __mem_load(g + 88), __mem_load(g + 80))
             mut i = i + 1
         }
         mut r = hub_look(g)
@@ -430,7 +430,7 @@ fn hub_over_at(g: i64, why: i64, host: i64) (r: i64) {
 // The part p is not there any more, for the reason "A B C": a lost host
 // of a group, or the end of the graph.  With forever 1 nobody needs to try
 // it again.
-fn hub_fail(p: i64, forever: i64, a: i64, b: i64, c: i64) (r: i64) {
+fn hub_fail(p: i64, forever: i64, a: string, b: string, c: string) (r: i64) {
     let s: i64 = cat(a, b, c)
     mut r = part_lost(p, s, forever)
     mut r = cat_free(s)
@@ -449,7 +449,7 @@ fn part_over(p: i64) (r: i64) {
     }
 }
 
-fn part_lost(p: i64, why: i64, forever: i64) (r: i64) {
+fn part_lost(p: i64, why: string, forever: i64) (r: i64) {
     let g: i64 = __mem_load(p)
     let bits: i64 = __mem_load(p + 64)
     let e: i64 = 0
@@ -2582,7 +2582,7 @@ fn hub_key(a: i64) (r: i64) {
 }
 
 // The answer {"error":TEXT NAME}.
-fn hub_refuse(c: i64, status: i64, text: i64, name: i64) (r: i64) {
+fn hub_refuse(c: i64, status: i64, text: string, name: i64) (r: i64) {
     let t: i64 = cat(text, name, 0)
     mut r = refuse(c, status, t)
     mut r = cat_free(t)
@@ -3062,7 +3062,7 @@ fn hub_last(g: i64, peer: i64) (r: i64) {
 // === A part for another daemon ===
 
 // The word NAME=VALUE of the query q as a string of its own, or 0.
-fn query_find(q: [u8], name: i64) (r: i64) {
+fn query_find(q: [u8], name: string) (r: i64) {
     let i: i64 = 0
     let from: i64 = 0
     let n: i64 = buf_cstr_len(name)
@@ -3295,7 +3295,7 @@ fn page_left(p: i64) (r: i64) {
 // Tell the page at the connection c that it is over, and why (a text and
 // the host, or 0), and close the connection.  It does not wait for the
 // page.
-fn page_bye(c: i64, good: i64, host: i64, why: i64) (r: i64) {
+fn page_bye(c: i64, good: i64, host: i64, why: string) (r: i64) {
     let b: i64 = __alloca(32)
     let n: i64 = 0
     mut r = buf_init(b, 256)

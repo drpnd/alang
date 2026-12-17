@@ -13,7 +13,7 @@ fn steps(cx: f64, cy: f64, most: i64) (r: i64) {
 }
 
 fn main() (r: i32) {
-    let shades: i64 = " .:-=+*#%@"
+    let shades: string = " .:-=+*#%@"
     let line: [u8] = make([u8], 71)
     for row in 0..29 {
         for col in 0..70 {

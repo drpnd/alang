@@ -6,7 +6,7 @@ struct Point {
 
 fn main() (r: i32)
 {
-    let p: Point = 0
+    let p: Point
     mut p.x = 42
     mut r = p.x
 }

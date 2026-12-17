@@ -888,7 +888,7 @@ fn secure_hmac(key: i64, a: [u8], last: i64, out: i64) (r: i64) {
 //   +400 the secret key of ML-KEM (2400 bytes) until the handshake is done
 
 // The digest of the handshake takes in n bytes at address p.
-fn secure_mix_hash(s: i64, p: i64, n: i64) (r: i64) {
+fn secure_mix_hash(s: i64, p: string, n: i64) (r: i64) {
     // n is at most 1200, the encrypted key of ML-KEM
     let m: i64 = __alloca(1232)
     mut r = buf_copy(m, s + 64, 32)
@@ -1130,7 +1130,7 @@ fn secure_free(s: i64) (r: i64) {
     }
 }
 
-fn secure_same(p: i64, q: i64, n: i64) (r: i64) {
+fn secure_same(p: i64, q: string, n: i64) (r: i64) {
     let i: i64 = 0
     mut r = 1
     while i < n {

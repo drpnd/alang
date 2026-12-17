@@ -1,7 +1,7 @@
 // Edge case: empty string operations
 fn main() (r: i32)
 {
-    let s: i64 = 0
+    let s: string = 0
     mut s = ""
     let len: i64 = 0
     mut len = __str_len(s)

@@ -50,7 +50,7 @@ fn net_again(k: i64) (r: i64) {
 
 // The four bytes of the IPv4 address in the string s ("127.0.0.1") as
 // they lie in memory, the first byte lowest; -1 when s is none.
-fn net_ipv4(s: i64) (r: i64) {
+fn net_ipv4(s: string) (r: i64) {
     let i: i64 = 0
     let part: i64 = 0
     let v: i64 = 0
@@ -914,7 +914,7 @@ fn net_acl_allows(acl: i64, a: i64) (r: i64) {
 fn net_acl_text(acl: i64, k: i64, out: [u8]) (r: i64) {
     let net: i64 = net_acl_net(acl, k)
     let n: i64 = net_acl_bits(acl, k)
-    let w: i64 = "deny "
+    let w: string = "deny "
     mut r = 0
     if net_acl_allow(acl, k) == 1 {
         mut w = "allow "

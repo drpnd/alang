@@ -100,7 +100,7 @@
 == enum_match 42
 == enum_match2 1
 == enum_match3 3
-== enum_test 0
+== enum_test 2
 == enum_tuple 1
 == error_handling 0
 | Ok: value is positive

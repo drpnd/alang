@@ -91,7 +91,7 @@
 import "lib/buf.al"
 import "lib/msg.al"
 
-let g_gr_name: i64 = 0      // the name of the graph
+let g_gr_name: string = 0      // the name of the graph
 let g_gr_argc: i64 = 0
 let g_gr_argv: i64 = 0
 let g_gr_part: i64 = 0      // the hosts of this part, "left+right", or 0:
@@ -220,7 +220,7 @@ fn graph_go() (r: i64) {
 
 // --- the description, written by the compiler ------------------------------
 
-fn graph_same(a: i64, b: i64) (r: i64) {
+fn graph_same(a: string, b: string) (r: i64) {
     let i: i64 = 0
     mut r = 1
     while r == 1 && __byte_load(a, i) != 0 {
@@ -231,7 +231,7 @@ fn graph_same(a: i64, b: i64) (r: i64) {
 }
 
 // 1 when the string s starts with w.
-fn graph_starts(s: i64, w: i64) (r: i64) {
+fn graph_starts(s: i64, w: string) (r: i64) {
     let i: i64 = 0
     mut r = 1
     while r == 1 && __byte_load(w, i) != 0 {
@@ -672,7 +672,7 @@ fn graph_ended(c: i64) (r: i64) {
 
 // A frame for an edge whose readers or writers have finished without the
 // daemon knowing it, or 0.
-fn graph_to_tell() (r: i64) {
+fn graph_to_tell() (r: msg) {
     let i: i64 = 0
     mut r = 0
     while i < g_gr_edges && r == 0 {
@@ -693,7 +693,7 @@ fn graph_to_tell() (r: i64) {
 
 // Waits for the coroutines to finish, and ends the edges.
 coro graph_ends() {
-    let e: i64 = 0
+    let e: msg = 0
     let s: i64 = 0
     while g_gr_left > 0 {
         if __chan_wait_recv(g_gr_end) == 1 {
@@ -962,7 +962,7 @@ coro graph_sender(i: i64) {
     let may: i64 = 0
     let open: i64 = 1
     let s: i64 = 0
-    let f: i64 = 0
+    let f: msg = 0
     while __chan_wait_recv(c) == 1 {
         while may == 0 && open == 1 {
             if __chan_wait_recv(more) == 1 {
@@ -1181,7 +1181,7 @@ fn graph_values(e: i64, p: i64, len: i64, count: i64) (r: i64) {
                 if at + n > len {
                     mut r = 1
                 } else {
-                    mut v = msg_new(n)
+                    mut v = i64(msg_new(n))
                     if v == 0 { mut s = graph_fail("not enough memory") }
                     mut s = msg_move(v + 16, p + at, n)
                     mut at = at + (n + 7) / 8 * 8

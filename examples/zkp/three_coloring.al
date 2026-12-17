@@ -277,7 +277,7 @@ fn coloring_verify(proof: [u8], e: [i64], m: i64, n: i64, t: i64) (r: i64) {
 
 // === The demo ===
 
-fn count_line(label: i64, ok: i64, all: i64) (r: i64) {
+fn count_line(label: string, ok: i64, all: i64) (r: i64) {
     let b: i64 = new_buf()
     mut r = buf_str(b, label)
     mut r = buf_num(b, ok)
@@ -288,7 +288,7 @@ fn count_line(label: i64, ok: i64, all: i64) (r: i64) {
     mut r = buf_free(b)
 }
 
-fn verdict(label: i64, ok: i64) (r: i64) {
+fn verdict(label: string, ok: i64) (r: i64) {
     let b: i64 = new_buf()
     mut r = buf_str(b, label)
     if ok == 1 {

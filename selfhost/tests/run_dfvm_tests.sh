@@ -1104,7 +1104,7 @@ dfvm_test "dfvm_long_block" "$(dfvm_long_block)" "4501500"
 # __print_str and __print_str_ln are the print builtins for strings.
 dfvm_test "dfvm_print_str_builtins" \
     'fn main() (r: i64) {
-    let s: i64 = 0
+    let s: string = 0
     mut s = "abc"
     __print_str(s)
     __print_str_ln("def")
@@ -1123,7 +1123,7 @@ dfvm_test "dfvm_struct_fields" \
     y: i64
 }
 fn main() (r: i64) {
-    let p: Point = 0
+    let p: Point
     let q: i64 = 5
     mut p.x = 10
     mut p.y = 32
@@ -1148,8 +1148,8 @@ fn area(w: i64, h: i64) (r: i64) {
     mut r = w * h
 }
 fn main() (r: i64) {
-    let a: Rect = 0
-    let b: Rect = 0
+    let a: Rect
+    let b: Rect
     mut a.tl.x = 1
     mut a.tl.y = 2
     mut a.br.x = 11
@@ -1200,23 +1200,8 @@ fn main() (r: i64) {
 }' \
     "5 106 11 22"
 
-# The field of a variable that is not declared with its struct type lies
-# in the slot of the variable itself when its offset is 0.
-dfvm_test "dfvm_struct_first_field_of_plain_local" \
-    'struct Point {
-    x: i64,
-    y: i64
-}
-fn main() (r: i64) {
-    let p: i64 = 0
-    mut p.x = 42
-    println(p.x)
-    println(p)
-    mut r = 0
-}' \
-    "42 42"
-
-dfvm_compile_error_test "dfvm_err_field_outside_variable" \
+# Only a variable of a struct type has fields.
+dfvm_compile_error_test "dfvm_err_field_of_a_number" \
     'struct Point {
     x: i64,
     y: i64
@@ -1226,7 +1211,7 @@ fn main() (r: i64) {
     mut p.y = 1
     mut r = 0
 }' \
-    "error: line 7: field outside its variable (declare the variable with its struct type)"
+    "error: line 7: a value of type i64 has no fields: y"
 
 if [ "${DFVM_NATIVE:-1}" = "0" ]; then
     echo "(left out: DFVM_NATIVE=0)"
@@ -1245,7 +1230,7 @@ enum Color {
     Green,
     Blue
 }
-fn area(s: i64) (r: i64) {
+fn area(s: Shape) (r: i64) {
     mut r = 0 - 1
     match s {
         Circle(rad) => mut r = 3 * rad * rad,
@@ -1253,14 +1238,14 @@ fn area(s: i64) (r: i64) {
         Empty => mut r = 0
     }
 }
-fn pick(n: i64) (r: i64) {
+fn pick(n: i64) (r: Shape) {
     mut r = Empty
     if n == 1 { mut r = Circle(n + 1) }
     if n == 2 { mut r = Square(n * 5) }
 }
 fn main() (r: i64) {
     let i: i64 = 0
-    let c: i64 = 0
+    let c: Color = Red
     let hits: i64 = 0
     println(area(Circle(2)))
     println(area(Square(7)))
@@ -1524,7 +1509,7 @@ dfvm_compile_error_test "dfvm_err_graph_and_main" \
     'fn inc(x: i64) (r: i64) { mut r = x + 1 }
 graph g { source("file:x") |> inc |> sink("stdout") }
 fn main() (r: i64) { mut r = 0 }' \
-    "error: a program with a graph cannot have a function main"
+    "line 3: a program with a graph cannot have a function main"
 
 # A loop over a channel waits, so only a coroutine can have one.
 dfvm_compile_error_test "dfvm_err_for_chan_in_fn" \
@@ -2451,7 +2436,7 @@ if [ "${DFVM_NATIVE:-1}" = "0" ]; then
 else
 
 dfvm_native_test "dfvm_mem_load" \
-    'fn sum_bytes(s: i64) (r: i64) {
+    'fn sum_bytes(s: string) (r: i64) {
     let i: i64 = 0
     let c: i64 = 0
     mut r = 0
@@ -3373,15 +3358,15 @@ fi
 # The interpreter has these builtins itself; machine code calls the
 # runtime.  Both must print the same.
 dfvm_test "dfvm_str_builtins" \
-    'fn show(s: i64) (r: i64) {
+    'fn show(s: string) (r: i64) {
     __print_str(s)
     __print_str(" ")
     mut r = 0
 }
 fn main() (r: i64) {
-    let a: i64 = 0
-    let b: i64 = 0
-    let c: i64 = 0
+    let a: string = 0
+    let b: string = 0
+    let c: string = 0
     mut a = "hello"
     mut b = ", world"
     mut c = __str_cat(a, b)

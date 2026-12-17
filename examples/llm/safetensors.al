@@ -146,12 +146,12 @@ fn parse_header(h: [u8]) (r: i64) {
     mut r = g_ntab
 }
 
-fn nm_start(s: i64) (r: i64) {
+fn nm_start(s: string) (r: i64) {
     mut g_nm_len = 0
     mut r = nm_add(s)
 }
 
-fn nm_add(s: i64) (r: i64) {
+fn nm_add(s: string) (r: i64) {
     for c in cs(s) {
         mut g_nm[g_nm_len] = c
         mut g_nm_len = g_nm_len + 1

@@ -70,7 +70,7 @@ import "lib/http.al"
 import "lib/json.al"
 
 let g_srv_on: i64 = 0          // 1 with --serve
-let g_srv_name: i64 = 0        // the model's id in the API
+let g_srv_name: string = 0        // the model's id in the API
 let g_srv_key: i64 = 0         // the API key, 0: none
 let g_srv_hosts: i64 = 0       // where to listen: 32 bytes each, the address
                                // (16), the port or -1 for --port, the socket
@@ -109,7 +109,7 @@ fn srv_at(s: [u8], i: i64) (r: i64) {
 
 // The program's name, ": " and the texts a, b, c and d (0: none) on the
 // standard error, then the end of the program.
-fn srv_fail(a: i64, b: i64, c: i64, d: i64) (r: i64) {
+fn srv_fail(a: string, b: string, c: string, d: string) (r: i64) {
     mut r = put_str(2, be_name())
     mut r = put_str(2, ": ")
     mut r = put_str(2, a)
@@ -268,7 +268,7 @@ fn srv_option(a: i64, v: i64) (r: i64) {
 // The model's name from its path: "google/gemma-4-E4B-it" for a file in
 // the cache of Hugging Face (.../models--google--gemma-4-E4B-it/...),
 // else the name of the file's folder, else "model".
-fn srv_default_name(model: i64) (r: i64) {
+fn srv_default_name(model: i64) (r: string) {
     let m: [u8] = cs(model)
     let b: i64 = __malloc(24)
     let ok: i64 = buf_init(b, 256)
@@ -799,7 +799,7 @@ coro srv_model(x: i64) (r: stream<i32>) {
 // === Requests ===
 
 // An error of the API: {"error": {...}} with the status.
-fn srv_error(c: i64, status: i64, msg: i64, kind: i64, param: i64, code: i64) (r: i64) {
+fn srv_error(c: i64, status: i64, msg: string, kind: string, param: string, code: string) (r: i64) {
     let b: i64 = http_scratch(c)
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"error\":{\"message\":")
@@ -822,7 +822,7 @@ fn srv_error(c: i64, status: i64, msg: i64, kind: i64, param: i64, code: i64) (r
     mut r = http_respond(c, status, "application/json", buf_view(b), 0)
 }
 
-fn srv_bad(c: i64, msg: i64, param: i64) (r: i64) {
+fn srv_bad(c: i64, msg: string, param: string) (r: i64) {
     mut r = srv_error(c, 400, msg, "invalid_request_error", param, 0)
 }
 
@@ -836,7 +836,7 @@ fn srv_put_model(b: i64) (r: i64) {
 }
 
 // The start of every object of an answer: id, object, created, model.
-fn srv_put_start(b: i64, j: i64, object: i64) (r: i64) {
+fn srv_put_start(b: i64, j: i64, object: string) (r: i64) {
     mut r = buf_str(b, "{\"id\":\"chatcmpl-")
     mut r = buf_hex(b, __mem_load(j + 288), 16)
     mut r = buf_str(b, "\",\"object\":\"")
@@ -860,7 +860,7 @@ fn srv_put_usage(b: i64, j: i64) (r: i64) {
     mut r = buf_str(b, "}}")
 }
 
-fn srv_finish_name(j: i64) (r: i64) {
+fn srv_finish_name(j: i64) (r: string) {
     mut r = "stop"
     if __mem_load(j + 240) == 2 {
         mut r = "length"
@@ -1012,7 +1012,7 @@ fn srv_content(c: i64, s: [u8], tape: [i64], v: i64, b: i64) (r: i64) {
 // A number member of the request within lo .. hi (times 10^6 for a
 // float); the default dflt when it is missing or null; -1 after an error
 // (sent).
-fn srv_param(c: i64, s: [u8], tape: [i64], name: i64, scale: i64, lo: i64, hi: i64, dflt: i64) (r: i64) {
+fn srv_param(c: i64, s: [u8], tape: [i64], name: string, scale: i64, lo: i64, hi: i64, dflt: i64) (r: i64) {
     let v: i64 = json_member(s, tape, 0, name)
     let kind: i64 = json_kind(tape, v)
     mut r = dflt
@@ -1238,7 +1238,7 @@ fn srv_chat(c: i64) (r: i64) {
         while i < nm && ok == 1 {
             let m: i64 = json_item(tape, msgs, i)
             let role: i64 = json_member(s, tape, m, "role")
-            let name: i64 = 0
+            let name: string = 0
             if json_str_is(s, tape, role, "system") == 1 || json_str_is(s, tape, role, "developer") == 1 {
                 mut name = "system"
             }
@@ -1319,7 +1319,7 @@ fn srv_chat(c: i64) (r: i64) {
 }
 
 // 1 when the path p is the zero-ended string w.
-fn srv_path_is(p: [u8], w: i64) (r: i64) {
+fn srv_path_is(p: [u8], w: string) (r: i64) {
     mut r = http_same(p.ptr, p.len, w)
 }
 

@@ -98,7 +98,7 @@ fn arg(argv: i64, i: i64) (r: [u8]) {
 }
 
 // 1 when the bytes s are the text t (a string).
-fn text_is(s: [u8], t: i64) (r: i64) {
+fn text_is(s: [u8], t: string) (r: i64) {
     mut r = 0
     if s.len == buf_cstr_len(t) {
         mut r = 1
@@ -271,7 +271,7 @@ fn fe_pow(h: [i64], f: [i64], e: [u8]) (r: i64) {
 }
 
 // A number from 64 hexadecimal digits, the lowest byte first.
-fn fe_hex(s: i64) (r: [i64]) {
+fn fe_hex(s: string) (r: [i64]) {
     let b: [u8] = make([u8], 32)
     mut r = make([i64], 10)
     let e: i64 = hex_read(b, view([u8], s, 64))
@@ -678,7 +678,7 @@ fn sc_random(s: [i64]) (r: i64) {
 // begin with the name of the proof.
 
 // A transcript that begins with the text label.
-fn tr_new(label: i64) (r: i64) {
+fn tr_new(label: string) (r: i64) {
     mut r = new_buf()
     let e: i64 = buf_str(r, label)
     mut e = buf_byte(r, 0)
@@ -754,7 +754,7 @@ fn pt_hash(p: [i64], label: [u8]) (r: i64) {
 }
 
 // The same for the text label (a string).
-fn pt_from_label(p: [i64], label: i64) (r: i64) {
+fn pt_from_label(p: [i64], label: string) (r: i64) {
     mut r = pt_hash(p, view([u8], label, buf_cstr_len(label)))
 }
 

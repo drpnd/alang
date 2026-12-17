@@ -349,7 +349,7 @@ let g_fn_kb2: i64 = 0
 let g_pl_lvl: i64 = 1
 let g_pl_rep: i64 = 0
 let g_pl_ok: i64 = 0
-let g_pl_why: i64 = 0
+let g_pl_why: string = 0
 let g_pl_lp: i64 = 0
 let g_pl_ll: i64 = 0
 let g_pl_ss: i64 = 0
@@ -575,7 +575,7 @@ let g_hd_res: i64 = 0
 
 // === Runtime ===
 
-fn sys_write(fd: i64, buf: i64, len: i64) (r: i64)
+fn sys_write(fd: i64, buf: string, len: i64) (r: i64)
 {
     mut r = __os_write(fd, buf, len)
 }
@@ -596,7 +596,7 @@ fn alloc(size: i64) (r: i64)
     mut r = __os_alloc(size)
 }
 
-fn str_len(s: i64) (r: i64)
+fn str_len(s: string) (r: i64)
 {
     let n: i64 = 0
     mut n = 0
@@ -606,7 +606,7 @@ fn str_len(s: i64) (r: i64)
     mut r = n
 }
 
-fn put(fd: i64, s: i64) (r: i64)
+fn put(fd: i64, s: string) (r: i64)
 {
     mut r = sys_write(fd, s, str_len(s))
     mut r = 0
@@ -647,7 +647,7 @@ fn put_num(fd: i64, n: i64) (r: i64)
 
 // Report an error at the current line.  detail_len bytes at detail (an
 // offset into the input) are shown after the message when detail_len > 0.
-fn fail_at(msg: i64, detail: i64, detail_len: i64) (r: i64)
+fn fail_at(msg: string, detail: i64, detail_len: i64) (r: i64)
 {
     mut g_errors = g_errors + 1
     if g_kb_mute == 1 {
@@ -657,7 +657,7 @@ fn fail_at(msg: i64, detail: i64, detail_len: i64) (r: i64)
     }
 }
 
-fn fail_print(msg: i64, detail: i64, detail_len: i64) (r: i64)
+fn fail_print(msg: string, detail: i64, detail_len: i64) (r: i64)
 {
     mut r = put(2, g_in_path)
     mut r = put(2, ":")
@@ -672,13 +672,13 @@ fn fail_print(msg: i64, detail: i64, detail_len: i64) (r: i64)
     mut r = 0
 }
 
-fn fail(msg: i64) (r: i64)
+fn fail(msg: string) (r: i64)
 {
     mut r = fail_at(msg, 0, 0)
 }
 
 // An error about the word scan_word found last.
-fn fail_word(msg: i64) (r: i64)
+fn fail_word(msg: string) (r: i64)
 {
     mut r = fail_at(msg, g_ws, g_wl)
 }
@@ -809,7 +809,7 @@ fn scan_word() (r: i64)
 }
 
 // 1 when the last word equals the NUL-terminated string lit.
-fn word_is(lit: i64) (r: i64)
+fn word_is(lit: string) (r: i64)
 {
     let i: i64 = 0
     let same: i64 = 0
@@ -1830,7 +1830,7 @@ fn param_count() (r: i64)
 }
 
 // Report an instruction the object back end cannot translate yet.
-fn nat_unsupported(what: i64) (r: i64)
+fn nat_unsupported(what: string) (r: i64)
 {
     mut r = put(2, g_in_path)
     mut r = put(2, ":")
@@ -4254,7 +4254,7 @@ fn a64_runtime() (r: i64)
 
 // The function of C that makes system call "call" of os_nr, or 0 for the
 // calls that os_stub writes in its own way.
-fn os_cname(call: i64) (r: i64)
+fn os_cname(call: i64) (r: string)
 {
     mut r = 0
     if call == 1 { mut r = "read" }
@@ -4301,7 +4301,7 @@ fn os_cint(call: i64) (r: i64)
 
 // The number of the function of C named by len bytes at the address
 // name; the name is added on first use.
-fn cx_index(name: i64, len: i64) (r: i64)
+fn cx_index(name: string, len: i64) (r: i64)
 {
     let i: i64 = 0
     let j: i64 = 0
@@ -4343,7 +4343,7 @@ fn cx_index(name: i64, len: i64) (r: i64)
 
 // bl to the function of C named by len bytes at the address name, or by
 // the string lit (a64_bl_c).
-fn a64_bl_cx(name: i64, len: i64) (r: i64)
+fn a64_bl_cx(name: string, len: i64) (r: i64)
 {
     let k: i64 = 0
     mut k = cx_index(name, len)
@@ -4351,7 +4351,7 @@ fn a64_bl_cx(name: i64, len: i64) (r: i64)
     mut r = a64(0x94000000)
 }
 
-fn a64_bl_c(lit: i64) (r: i64)
+fn a64_bl_c(lit: string) (r: i64)
 {
     mut r = a64_bl_cx(lit, str_len(lit))
 }
@@ -4394,7 +4394,7 @@ fn a64_stub_regs(load: i64) (r: i64)
 // the arguments in x0 to x5 as for the kernel and the result in x0.
 fn os_stub(call: i64) (r: i64)
 {
-    let name: i64 = 0
+    let name: string = 0
     let errno: i64 = 0
     // stp x29, x30, [sp, #-160]! ; mov x29, sp ; keep x1 to x17
     mut r = a64(0xA9B67BFD)
@@ -6484,7 +6484,7 @@ fn x64_runtime() (r: i64)
 // === Declarations and lines ===
 
 // An error that belongs to the whole file, not to a line.
-fn fail_file(msg: i64) (r: i64)
+fn fail_file(msg: string) (r: i64)
 {
     mut g_errors = g_errors + 1
     mut r = put(2, g_in_path)
@@ -7232,7 +7232,7 @@ fn vk_word_off() (r: i64)
 }
 
 // Append the bytes that the text gives as hexadecimal digits.
-fn vk_put(text: i64) (r: i64)
+fn vk_put(text: string) (r: i64)
 {
     let i: i64 = 0
     mut i = 0
@@ -7244,7 +7244,7 @@ fn vk_put(text: i64) (r: i64)
 }
 
 // >>> kernel code (written by selfhost/dfvm_vk_embed.sh from dfvm_vk_a64.s and dfvm_vk_x64.s; do not edit)
-fn vk_text(form: i64, id: i64) (r: i64)
+fn vk_text(form: i64, id: i64) (r: string)
 {
     mut r = 0
     if form == 0 {
@@ -7435,7 +7435,7 @@ fn x64_vk_builtin() (r: i64)
 fn x64_vk_routine(id: i64) (r: i64)
 {
     let word: i64 = 0
-    let sse: i64 = 0
+    let sse: string = 0
     if g_simd == 1 {
         mut r = vk_put(vk_text(1, id))
     }
@@ -11623,7 +11623,7 @@ fn x64_kv_hadd() (r: i64)
 
 // Give up: no counted loop, for the reason why (--loops prints the first
 // one).
-fn pl_no(why: i64) (r: i64)
+fn pl_no(why: string) (r: i64)
 {
     if g_pl_ok == 1 { mut g_pl_why = why }
     mut g_pl_ok = 0
@@ -14334,7 +14334,7 @@ fn wbs(b: i64, v: i64) (r: i64)
 }
 
 // The n bytes at src.
-fn wb_copy(b: i64, src: i64, n: i64) (r: i64)
+fn wb_copy(b: i64, src: string, n: i64) (r: i64)
 {
     let i: i64 = 0
     let at: i64 = 0
@@ -14357,7 +14357,7 @@ fn wb_sized(b: i64, c: i64) (r: i64)
 }
 
 // A name: its length and its bytes.
-fn wb_name(b: i64, p: i64, n: i64) (r: i64)
+fn wb_name(b: i64, p: string, n: i64) (r: i64)
 {
     mut r = wbu(b, n)
     mut r = wb_copy(b, p, n)
@@ -14512,7 +14512,7 @@ fn do_extern() (r: i64)
 
 // One more function of the host; its n types are at the end of
 // g_wh_types.
-fn wa_host(name: i64, len: i64, n: i64, res: i64) (r: i64)
+fn wa_host(name: string, len: i64, n: i64, res: i64) (r: i64)
 {
     __mem_store(g_wh_name + g_wh_n * 8, name)
     __mem_store(g_wh_len + g_wh_n * 8, len)
@@ -14623,7 +14623,7 @@ fn host_init() (r: i64)
 
 // Builtin bid is the function name of the host, with the n types a, b, c
 // and the type res of the result.
-fn wa_host_own(bid: i64, name: i64, n: i64, a: i64, b: i64, c: i64, res: i64) (r: i64)
+fn wa_host_own(bid: i64, name: string, n: i64, a: i64, b: i64, c: i64, res: i64) (r: i64)
 {
     __byte_store(g_wh_types, g_wh_types_n, a)
     __byte_store(g_wh_types, g_wh_types_n + 1, b)
@@ -14653,7 +14653,7 @@ fn wa_host_init() (r: i64)
 
 // Report something that a WebAssembly module cannot do.  In a function
 // that the module does not hold it is no error.
-fn wa_unsupported(what: i64) (r: i64)
+fn wa_unsupported(what: string) (r: i64)
 {
     if g_phase == 2 {
         if g_w_dry == 0 {
@@ -15193,7 +15193,7 @@ fn wa_ends(op: i64) (r: i64)
 }
 
 // An error at operation i of the function being written.
-fn wa_fail(i: i64, msg: i64) (r: i64)
+fn wa_fail(i: i64, msg: string) (r: i64)
 {
     let line: i64 = 0
     mut line = g_line
@@ -16851,7 +16851,7 @@ fn wa_section(id: i64) (r: i64)
 }
 
 // A name given as a string literal.
-fn ws_lit(s: i64) (r: i64)
+fn ws_lit(s: string) (r: i64)
 {
     mut r = wb_name(g_w_sec, s, str_len(s))
 }
@@ -16892,7 +16892,7 @@ fn ws64(v: i64) (r: i64)
 }
 
 // 1 when the export name idx (a symbol) is the string lit.
-fn wa_sym_is(idx: i64, lit: i64) (r: i64)
+fn wa_sym_is(idx: i64, lit: string) (r: i64)
 {
     mut g_ws = __mem_load(g_sym_ptr + idx * 8)
     mut g_wl = __mem_load(g_sym_len + idx * 8)
@@ -17336,7 +17336,7 @@ fn rtl_arity(bid: i64) (r: i64)
 // stands for the line end (a string literal of alang cannot hold one).
 // The first run over rt_text measures the text (g_rtl_copy 0), the second
 // writes it behind the input.
-fn rt(text: i64) (r: i64)
+fn rt(text: string) (r: i64)
 {
     let i: i64 = 0
     let c: i64 = 0
@@ -17738,7 +17738,7 @@ fn o_align(a: i64) (r: i64)
     mut r = 0
 }
 
-fn o_copy(src: i64, n: i64) (r: i64)
+fn o_copy(src: string, n: i64) (r: i64)
 {
     let i: i64 = 0
     mut i = 0
@@ -17751,13 +17751,13 @@ fn o_copy(src: i64, n: i64) (r: i64)
 }
 
 // The string lit and the zero that ends it.
-fn o_strz(lit: i64) (r: i64)
+fn o_strz(lit: string) (r: i64)
 {
     mut r = o_copy(lit, str_len(lit) + 1)
 }
 
 // The string lit in a field of 16 bytes (Mach-O segment and section names).
-fn o_name16(lit: i64) (r: i64)
+fn o_name16(lit: string) (r: i64)
 {
     let n: i64 = 0
     mut n = str_len(lit)
@@ -17819,7 +17819,7 @@ fn write_bytecode(path: i64) (r: i64)
 
 // Append a name to the symbol names: the string prefix, then len bytes
 // of the input at ptr, then a zero.  Returns the offset of the name.
-fn snm_add(prefix: i64, ptr: i64, len: i64) (r: i64)
+fn snm_add(prefix: string, ptr: i64, len: i64) (r: i64)
 {
     let start: i64 = 0
     let i: i64 = 0
@@ -17932,7 +17932,7 @@ fn build_symbols() (r: i64)
 {
     let i: i64 = 0
     let idx: i64 = 0
-    let pre: i64 = 0
+    let pre: string = 0
     let name: i64 = 0
     let n: i64 = 0
     mut n = g_ftop_n + g_ext_n + g_wx_n + g_cx_n + 8
@@ -18913,7 +18913,7 @@ fn o32be(v: i64) (r: i64)
 }
 
 // The string lit in a field of n bytes.
-fn o_name(lit: i64, n: i64) (r: i64)
+fn o_name(lit: string, n: i64) (r: i64)
 {
     let len: i64 = 0
     mut len = str_len(lit)
@@ -18937,7 +18937,7 @@ fn mx_layout() (r: i64)
 }
 
 // LC_SEGMENT_64 (72 bytes) with the header of nsects sections to follow.
-fn mx_segment(name: i64, addr: i64, size: i64, off: i64, prot: i64, nsects: i64) (r: i64)
+fn mx_segment(name: string, addr: i64, size: i64, off: i64, prot: i64, nsects: i64) (r: i64)
 {
     let fsize: i64 = 0
     mut fsize = size
@@ -18960,7 +18960,7 @@ fn mx_segment(name: i64, addr: i64, size: i64, off: i64, prot: i64, nsects: i64)
 
 // section_64 (80 bytes): no relocations.  The code is aligned to 4 bytes
 // and marked as instructions, the data is aligned to 8 bytes.
-fn mx_section(sect: i64, seg: i64, addr: i64, size: i64, off: i64, code: i64) (r: i64)
+fn mx_section(sect: string, seg: string, addr: i64, size: i64, off: i64, code: i64) (r: i64)
 {
     mut r = o_name16(sect)
     mut r = o_name16(seg)
@@ -19302,7 +19302,7 @@ let g_stub_buf: i64 = 0
 let g_stub_n: i64 = 0
 
 // Put the zero-terminated string p behind the text of the stubs.
-fn stub_put(p: i64) (r: i64)
+fn stub_put(p: string) (r: i64)
 {
     let i: i64 = 0
     while __byte_load(p, i) != 0 {
@@ -19335,7 +19335,7 @@ fn stub_copy(from: i64, len: i64) (r: i64)
 }
 
 // 1 when the source has the zero-terminated string p at place at.
-fn src_has(at: i64, p: i64) (r: i64)
+fn src_has(at: i64, p: string) (r: i64)
 {
     let i: i64 = 0
     mut r = 1
@@ -19635,7 +19635,7 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
 }
 
 // 1 when the zero-terminated strings a and b are the same.
-fn str_same(a: i64, b: i64) (r: i64)
+fn str_same(a: i64, b: string) (r: i64)
 {
     let i: i64 = 0
     let more: i64 = 0

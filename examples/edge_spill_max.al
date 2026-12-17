@@ -31,8 +31,8 @@ fn main() (r: i32)
     let a27: i32 = 28
     let a28: i32 = 29
     let a29: i32 = 30
-    let a30: i31 = 31
+    let a30: i32 = 31
     let a31: i32 = 32
-    let a32: i33 = 33
+    let a32: i32 = 33
     mut r = a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + a17 + a18 + a19 + a20 + a21 + a22 + a23 + a24 + a25 + a26 + a27 + a28 + a29 + a30 + a31 + a32
 }

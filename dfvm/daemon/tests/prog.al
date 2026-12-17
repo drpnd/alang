@@ -5,11 +5,11 @@ import "lib/buf.al"
 import "lib/net.al"
 import "lib/proc.al"
 
-fn is(a: i64, w: i64) (r: i64) {
+fn is(a: string, w: string) (r: i64) {
     mut r = __str_eq(a, w)
 }
 
-fn out(s: i64) (r: i64) {
+fn out(s: string) (r: i64) {
     mut r = __os_write(1, s, buf_cstr_len(s))
 }
 
@@ -23,7 +23,7 @@ fn num(s: i64) (r: i64) {
 }
 
 fn main(argc: i32, argv: i64) (r: i64) {
-    let w: i64 = "args"
+    let w: string = "args"
     let v: i64 = 0
     let i: i64 = 0
     let n: i64 = 0

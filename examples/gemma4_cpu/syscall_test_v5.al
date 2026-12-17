@@ -856,7 +856,7 @@ fn test_str_cat() {
     let name: i64 = mkstr(115, 116, 114, 99, 97, 116, 0)// "strcat"
     let s1: i64 = mkstr(102, 111, 111, 0, 0, 0, 0)// "foo"
     let s2: i64 = mkstr(98, 97, 114, 0, 0, 0, 0)// "bar"
-    let cat: i64 = __str_cat(s1, s2)
+    let cat: string = __str_cat(s1, s2)
     // Check "foobar"
     let b0: i64 = __byte_load(cat, 0)
     let b1: i64 = __byte_load(cat, 1)
@@ -872,7 +872,7 @@ fn test_str_cat() {
 }
 fn test_str_fmt_int() {
     let name: i64 = mkstr(102, 109, 116, 105, 110, 116, 0)// "fmtint"
-    let s: i64 = __str_fmt_int(12345)
+    let s: string = __str_fmt_int(12345)
     // Check "12345"
     let b0: i64 = __byte_load(s, 0)
     let b1: i64 = __byte_load(s, 1)
@@ -886,7 +886,7 @@ fn test_str_fmt_int() {
 }
 fn test_str_fmt_neg() {
     let name: i64 = mkstr(102, 109, 116, 110, 101, 103, 0)// "fmtneg"
-    let s: i64 = __str_fmt_int(0 - 42)
+    let s: string = __str_fmt_int(0 - 42)
     // Check "-42"
     let b0: i64 = __byte_load(s, 0)
     let b1: i64 = __byte_load(s, 1)
@@ -899,7 +899,7 @@ fn test_str_fmt_neg() {
 }
 fn test_str_fmt_zero() {
     let name: i64 = mkstr(102, 109, 116, 122, 114, 111, 0)// "fmtzro"
-    let s: i64 = __str_fmt_int(0)
+    let s: string = __str_fmt_int(0)
     let b0: i64 = __byte_load(s, 0)
     let b1: i64 = __byte_load(s, 1)
     if b0 == 48 { if b1 == 0 { print_pass(name); return } }

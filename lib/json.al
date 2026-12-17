@@ -203,7 +203,7 @@ fn json_num_end(s: [u8], p: i64) (r: i64) {
 }
 
 // The word w (a string of n bytes) at p: where it ends, or -1.
-fn json_word(s: [u8], p: i64, w: i64, n: i64) (r: i64) {
+fn json_word(s: [u8], p: i64, w: string, n: i64) (r: i64) {
     mut r = p + n
     if p + n > s.len {
         mut r = 0 - 1
@@ -404,7 +404,7 @@ fn json_item(tape: [i64], n: i64, i: i64) (r: i64) {
 
 // The value of the member named name (a zero-ended string) of the
 // object n, or -1.  The last of equal names counts, as in most readers.
-fn json_member(s: [u8], tape: [i64], n: i64, name: i64) (r: i64) {
+fn json_member(s: [u8], tape: [i64], n: i64, name: string) (r: i64) {
     mut r = 0 - 1
     if json_kind(tape, n) == 7 {
         let k: i64 = n + 1
@@ -516,7 +516,7 @@ fn json_str_max(tape: [i64], n: i64) (r: i64) {
 }
 
 // 1 when the string node n is the zero-ended string w.
-fn json_str_is(s: [u8], tape: [i64], n: i64, w: i64) (r: i64) {
+fn json_str_is(s: [u8], tape: [i64], n: i64, w: string) (r: i64) {
     mut r = 0
     if json_kind(tape, n) == 5 {
         let a: i64 = tape[n * 4 + 1]
@@ -730,12 +730,12 @@ fn json_put_str(b: i64, t: [u8]) (r: i64) {
 }
 
 // A zero-ended string as a JSON string.
-fn json_put_cstr(b: i64, s: i64) (r: i64) {
+fn json_put_cstr(b: i64, s: string) (r: i64) {
     mut r = json_put_str(b, view([u8], s, buf_cstr_len(s)))
 }
 
 // "name": (a name that needs no escape).
-fn json_put_key(b: i64, name: i64) (r: i64) {
+fn json_put_key(b: i64, name: string) (r: i64) {
     mut r = buf_byte(b, 34)
     mut r = buf_str(b, name)
     mut r = buf_bytes(b, "\":", 2)

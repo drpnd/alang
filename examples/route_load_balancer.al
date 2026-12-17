@@ -30,7 +30,7 @@ route PriorityRouter {
     _ => route_p0
 }
 
-fn backend_name(id: i64) (r: i64) {
+fn backend_name(id: i64) (r: string) {
     mut r = "Rejected"
     if id == 10 { mut r = "Backend-A" }
     if id == 20 { mut r = "Backend-B" }
