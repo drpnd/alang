@@ -120,6 +120,7 @@ a signed 64-bit integer.
 | `.func @NAME` | Starts a function. |
 | `.coro @NAME` | Starts a coroutine: a function that `coro_create` makes into a coroutine (see "Coroutines in machine code"). Its bytecode is that of a `.func`. |
 | `.kernel @NAME` | Starts a kernel function: a leaf whose machine code keeps its values in registers and may use vectors (see "Kernel functions"). |
+| `.loop LABEL`, `.bound LOCAL C le LIMIT` (or `lt`) | In a `.kernel`, in front of the label of a loop: how many turns it takes (see "Loops of a kernel"). They change no result. |
 | `.endfunc` | Ends the innermost open function or coroutine. |
 | `.extern @NAME TYPE ... : TYPE` | Declares a function that the host of the program has, JavaScript on the web, with the types of its parameters and of its result (see "The web"). |
 | `.export @NAME TYPE ... : TYPE` | Lets the host call the function `@NAME` of this file. |
@@ -1030,6 +1031,91 @@ odd bytes of each word (a shift right by 8) and of the even ones (a
 shift left and right by 8), added: no instruction crosses the halves of
 128 bits.
 
+### Loops of a kernel
+
+Two directives in front of the label of a loop tell the assembler how
+many turns the loop takes, so that it can schedule them (the compiler
+writes them for the `while` loops of a `kernel fn`):
+
+```
+    .loop L91
+    .bound p 256 le wb.8
+    .bound j 8 le ws.8
+L91:
+    ...                  the condition: to L92 when a bound does not hold
+    br_ifz L92
+    ...                  the body
+    br L91
+L92:
+```
+
+`.loop LABEL` announces the loop at `LABEL`. Each `.bound V C le LIMIT`
+says `V + C <= LIMIT`, and `.bound V C lt LIMIT` says `V + C < LIMIT`
+(signed), with a local `V`, a constant `C` and a local `LIMIT`: the loop
+takes its next turn when all of them hold, and only then. The
+instructions between the label and the `br_ifz` must compute just that;
+the assembler does not compare the two. The directives belong in a
+`.kernel` and change no result: without them, or with `--pipeline=0`,
+the loop is assembled as it is written.
+
+From the bounds and the steps of the locals the assembler knows the
+number of turns before the first one, and it writes a **counted loop** in
+front of the loop. The counted loop has one pointer for every address
+that moves, no condition but a count down to 0, and computes what is the
+same in every turn (a `splat`) once. The loop as it is written stays
+behind it, with its label. It takes the turns that are left, and all of
+them when the counted loop cannot run.
+
+| Option | Loops with `.loop` |
+|---|---|
+| `--pipeline=0` | as they are written |
+| `--pipeline=1` (the default) | a counted loop, one turn at a time, in the order of the text |
+| `--pipeline=2` | a counted loop whose turns overlap (software pipelining) |
+
+With `--loops` the assembler prints a line for every such loop: what it
+became, or why it stays as it is written.
+
+A loop gets a counted loop when
+
+- its body is straight code of `f32x8`, `i32x8` and `i8x32`
+  instructions, and all whole numbers in it are sums of locals times
+  constants (no branch, no load or store of a single number, no `sum`);
+- the whole numbers that live from turn to turn grow by a constant, the
+  `V` of a bound by a power of two, and no limit changes;
+- every address is a sum of at most 4 locals times powers of two, and at
+  most 8 of them (6 on x86-64) differ in more than a constant;
+- no vector local gets the value that another one had a turn before;
+- the values fit into 14 vector registers (pairs on aarch64);
+- on x86-64, the body is the AVX2 one; the SSE2 body has too few
+  registers.
+
+Results are the same bits in every mode, and a load or store touches no
+byte that the loop as it is written would not touch. The order of loads
+and stores is that of the text with `--pipeline=1`. With `--pipeline=2`
+it may change, so the code compares the addresses first: every address
+that is stored through must lie beside all others for the turns of the
+counted loop, or start at the same place and move by the same distance.
+Otherwise the loop runs as it is written.
+
+`--pipeline=2` is modulo scheduling. A turn is cut into at most 4 stages
+of `II` cycles each, and a new turn starts every `II` cycles while the
+turns before it are in their later stages. A prologue starts the first
+turns and an epilogue ends the last ones. `II` is the least number of
+cycles for which a schedule and registers are found, starting from what
+the units of the processor and the values carried from turn to turn
+allow. A value that lives longer than `II` cycles gets 2, 4 or 8
+registers in turn, and the loop is written that many times (modulo
+variable expansion).
+
+Which mode is faster depends on the processor. One that runs
+instructions out of order overlaps the turns by itself: on an Apple M5
+Max and an AMD Zen 3 the counted loop is what helps, and
+`--pipeline=2` gives about the same speed, sometimes less. It is meant
+for small processors that run instructions in the order of the code. So
+far that is only a simulation: for the loops of `examples/kernels.al`
+`llvm-mca` counts 7 to 54 % fewer cycles with `--pipeline=2` than with
+`--pipeline=1` on a Cortex-A55 and a Cortex-A510.
+
 ## Errors
 
 The assembler reports an error as `FILE:LINE: error: MESSAGE`, for example
@@ -1062,7 +1148,7 @@ in an object file).
 `--object` writes machine code in an object file for the system linker:
 
 ```sh
-dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2]
+dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2]
 ```
 
 | Target | File | Link with |
@@ -1078,7 +1164,9 @@ assembler asks `target_os` and `target_cpu` what it was built for itself.
 Without a processor option it is aarch64 for macOS and, for Linux and
 FreeBSD, the processor the assembler runs on. Any target can be written
 on any machine. macOS on x86-64 is not supported. `--simd` chooses the
-instructions of the vector kernels for x86-64 (see "Vector kernels").
+instructions of the vector kernels for x86-64 (see "Vector kernels"),
+`--pipeline` how the loops of kernel functions are scheduled (see "Loops
+of a kernel").
 
 An object file for FreeBSD has 9 in byte 7 of the file, where one for
 Linux has 0, and one more section, `.note.tag`. It holds the note of 24
@@ -1332,7 +1420,7 @@ the linker does for an object file, so no linker, SDK or C library is
 involved.
 
 ```sh
-dfvm-as program.dfasm program --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2]
+dfvm-as program.dfasm program --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2]
 ./program
 ```
 
@@ -1603,7 +1691,7 @@ machine code as it does for an object file, but into memory, and runs it
 at once. No file is written and no linker is involved.
 
 ```sh
-dfvm-as program.dfasm [--simd=auto|sse2|avx2] --run [ARGUMENT...]
+dfvm-as program.dfasm [--simd=auto|sse2|avx2] [--pipeline=0|1|2] --run [ARGUMENT...]
 ```
 
 Everything behind `--run` belongs to the program, also words that look

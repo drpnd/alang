@@ -1098,6 +1098,15 @@ A vector expression holds at most 3 vectors at a time and an expression
 of numbers at most 6 numbers; a deeper expression is an error, so give a
 part of it a name. The locals that loops use most get the registers.
 
+A `while` loop is fastest when its condition is made only of `V + C <=
+LIMIT` (or `<`, `>=`, `>`) joined by `&&`, where `V` is an `i64` local
+that grows by a power of two each turn, `C` a constant and `LIMIT` a
+local or the length of a slice, and when its body is only vector
+operations, `load` and `store`. The assembler then knows the number of
+turns before the first one and writes a loop without checks and with
+moving pointers (`dfvm/ASSEMBLY.md`, "Loops of a kernel"). The first loop
+of `dot` above is one, its second is not.
+
 `examples/kernels.al` writes the f32, bf16 and q8 kernels of the
 assembler (`__vec_dot_f32`, `__vec_matvec_q8` and others) as kernel
 functions with their order of operations, and

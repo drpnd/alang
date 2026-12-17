@@ -3,7 +3,11 @@ dfvm/ASSEMBLY.md, "Kernel functions"); run_kernel_tests.sh runs them.
 
     kernel_tests.py ops DIR          writes DIR/ops.dfasm and DIR/ops.expect
     kernel_tests.py random SEED DIR  writes DIR/random.dfasm
-    kernel_tests.py pairs FILE       checks the output of random.dfasm
+    kernel_tests.py loops SEED DIR   writes DIR/loops.dfasm
+    kernel_tests.py pairs FILE       checks the output of random.dfasm or
+                                     loops.dfasm
+    kernel_tests.py counted FILE N   checks the report of --loops for
+                                     loops.dfasm with --pipeline=N
 
 ops: every vector instruction on fixed data, with the bits that each
 result must have (computed here: an operation of f32 numbers done with
@@ -16,7 +20,13 @@ loops and float builtins, each written twice with the same body: as a
 .func (the stack machine, the oracle) and as a .kernel.  main runs both
 on the same arguments and on two copies of a buffer, and prints the two
 results and the hashes of the two buffers; pairs checks that they are
-equal, line by line, and that there were some."""
+equal, line by line, and that there were some.
+
+loops: random kernels with loops of vector instructions, each written
+twice: as it is (the oracle) and with .loop and .bound in front of its
+loops, so that the assembler may write counted loops for them.  The
+loops carry values from turn to turn, load and store through addresses
+that may overlap, and take from 0 to 40 turns."""
 import math
 import random
 import struct
@@ -521,6 +531,361 @@ def rand(seed, d, nfn=40):
         f.write("\n".join(L) + "\n")
 
 
+# === loops ===
+
+LBUF = 32768
+
+
+class LoopGen:
+    """One kernel: params a0 .. (addresses), n, m (the limits), i0, j0
+    (the first values of the counters), x (a number for splats), o (where
+    the vector locals go behind the loop)."""
+
+    def __init__(self, R):
+        self.R = R
+
+    def e(self, *lines):
+        for s in lines:
+            self.out.append("    " + s)
+
+    def address(self, k):
+        """The address of stream k in this turn, in one of many forms."""
+        R = self.R
+        base, cnt, scale = self.streams[k]
+        c = R.choice([0, 0, 0, 1, 2, 5]) if scale < 64 else 0
+        idx = ["push_local %s" % cnt]
+        if c:
+            idx += ["push_i64 %d" % c, "i64.add"]
+        if scale != 1 or R.random() < 0.3:
+            if R.random() < 0.3:
+                idx += ["push_i64 %d" % (scale.bit_length() - 1), "i64.shl"]
+            elif R.random() < 0.2:
+                idx = ["push_i64 %d" % scale] + idx + ["i64.mul"]
+            else:
+                idx += ["push_i64 %d" % scale, "i64.mul"]
+        if R.random() < 0.2:
+            a = idx + ["push_local %s" % base, "i64.add"]
+        else:
+            a = ["push_local %s" % base] + idx + ["i64.add"]
+        return a
+
+    def load(self, ty, depth):
+        R = self.R
+        k = R.randrange(len(self.streams))
+        a = self.address(k)
+        if ty == "f":
+            if depth < 2 and R.random() < 0.3:
+                # any 16 bits may be a NaN: a < b ? a : b makes it b
+                off = R.randrange(-64, 96, 2)
+                return a + ["f32x8.load_bf16 %d" % off] + self.clamp()
+            off = R.choice([0, 0, 32, 64, R.randrange(-64, 96, 4)])
+            return a + ["f32x8.load %d" % off]
+        off = R.choice([0, 0, 32, 64, 96, R.randrange(-64, 96)])
+        return a + ["%s.load %d" % ("i32x8" if ty == "i" else "i8x32", off)]
+
+    def clamp(self):
+        return ["push_i64 %d" % fb(100.0), "f32x8.splat", "f32x8.min",
+                "push_i64 %d" % fb(-100.0), "f32x8.splat", "f32x8.max"]
+
+    def expr(self, ty, depth, budget):
+        """Lines that leave a vector of type ty on the vector stack, which
+        has depth vectors before (3 is the most it may have)."""
+        R = self.R
+        have = [v for v, t in self.vecs if t == ty]
+        k = R.random()
+        if budget <= 0 or depth >= 2 or k < 0.25:
+            if have and R.random() < 0.6:
+                return ["push_local %s" % R.choice(have)]
+            return self.load(ty, depth)
+        if ty == "f":
+            if k < 0.80:
+                op = R.choice(["add", "add", "sub", "mul", "min", "max"])
+                return self.expr("f", depth, budget - 1) + self.expr("f", depth + 1, budget - 1) + ["f32x8." + op]
+            if k < 0.86:
+                return self.expr("f", depth, budget - 1) + ["push_i64 %d" % fb(R.choice([0.5, 3.0, -1.25])), "f32x8.splat",
+                                                            "f32x8." + R.choice(["div", "mul", "add"])]
+            if k < 0.90:
+                return self.expr("f", depth, budget - 1) + ["push_i64 0", "f32x8.splat", "f32x8.max", "f32x8.sqrt"]
+            if k < 0.95:
+                return ["push_local x", "call_builtin i2f 1", "f32x8.splat"] if R.random() < 0.2 else \
+                    ["push_local y", "f32x8.splat"]
+            return self.clamped(depth, budget) + ["f32x8.to_i32", "i32x8.to_f32"]
+        if ty == "i":
+            if k < 0.60:
+                op = R.choice(["add", "sub", "xor", "hadd"])
+                return self.expr("i", depth, budget - 1) + self.expr("i", depth + 1, budget - 1) + ["i32x8." + op]
+            if k < 0.75:
+                return self.expr("i", depth, budget - 1) + ["i32x8.rotl %d" % R.randint(1, 31)]
+            if k < 0.80:
+                return ["push_local x", "i32x8.splat"]
+            return self.expr("b", depth, budget - 1) + self.expr("b", depth + 1, budget - 1) + ["i8x32.dot4"]
+        return self.load("b", depth)
+
+    def clamped(self, depth, budget):
+        return self.expr("f", min(depth, 2), budget - 1) + self.clamp()
+
+    def vec_type(self):
+        if self.world == "f":
+            return "f"
+        return self.R.choice(["i", "i", "i", "b"])
+
+    def stmt(self):
+        R = self.R
+        if R.random() < 0.3:
+            # a store
+            k = R.randrange(len(self.streams))
+            self.e(*self.address(k))
+            if self.world == "f":
+                self.e(*self.clamped(0, 3))
+                self.e("f32x8.store %d" % R.choice([0, 0, 32, 64, R.randrange(-64, 96, 4)]))
+            else:
+                if R.random() < 0.15:
+                    self.e(*(self.expr("i", 0, 3) + ["i32x8.to_f32", "f32x8.store %d" % R.randrange(-64, 96)]))
+                else:
+                    self.e(*self.expr("i", 0, 3))
+                    self.e("i32x8.store %d" % R.choice([0, 0, 32, 64, R.randrange(-64, 96)]))
+            return
+        v, t = R.choice(self.vecs)
+        if t == "f":
+            # v may be in it: a sum or a product that grows
+            if R.random() < 0.5:
+                self.e("push_local %s" % v, *(self.expr("f", 1, 2) + ["f32x8.add", "pop_local %s" % v]))
+            else:
+                self.e(*self.clamped(0, 3))
+                self.e("pop_local %s" % v)
+        else:
+            self.e(*self.expr(t, 0, 4))
+            self.e("pop_local %s" % v)
+
+    def step(self, c):
+        self.e("push_local %s" % c, "push_i64 %d" % self.steps[c], "i64.add", "pop_local %s" % c)
+
+    def loop(self, label, n):
+        R = self.R
+        bounds = []
+        for c, lim in (("i", "n"), ("j", "m")):
+            if c == "j" and not self.two:
+                continue
+            bounds.append((c, self.consts[c], self.rel[c], lim))
+        self.out.append("    .loop H%d" % label)
+        for b in bounds:
+            self.out.append("    .bound %s %d %s %s" % b)
+        self.out.append("H%d:" % label)
+        for k, (c, v, rel, lim) in enumerate(bounds):
+            self.e("push_local %s" % c)
+            if v:
+                self.e("push_i64 %d" % v, "i64.add")
+            self.e("push_local %s" % lim, "i64.%s" % rel)
+            if k:
+                self.e("i64.and")
+        self.e("br_ifz E%d" % label)
+        body = R.randint(1, n)
+        early = R.randrange(body) if R.random() < 0.2 else -1
+        for k in range(body):
+            self.stmt()
+            if k == early:
+                self.step("j")
+        if early < 0:
+            self.step("j")
+        self.step("i")
+        self.e("br H%d" % label)
+        self.out.append("E%d:" % label)
+
+    def function(self):
+        R = self.R
+        self.out = []
+        self.world = R.choice(["f", "i"])
+        self.two = R.random() < 0.4
+        self.steps = {"i": R.choice([1, 2, 4, 8, 8, 16, 32]), "j": R.choice([1, 2, 4, 8, 32])}
+        if not self.two and R.random() < 0.2:
+            self.steps["j"] = R.choice([3, 5, 12])
+        self.rel = {c: R.choice(["le", "lt"]) for c in "ij"}
+        self.consts = {c: R.choice([0, self.steps[c], self.steps[c], R.randint(-9, 40)]) for c in "ij"}
+        self.streams = []
+        for k in range(R.choice([1, 2, 2, 3, 3, 4, 5, 6, 8])):
+            c = R.choice("iiij")
+            stride = R.choice([32, 32, 32, 64, 16, 4, 128])
+            scale = 1
+            while self.steps[c] * scale < stride:
+                scale *= 2
+            if self.world == "f" and self.steps[c] * scale % 4:
+                scale *= 4
+            self.streams.append(("a%d" % k, c, scale))
+        nv = R.choice([1, 2, 3, 4, 5, 6, 8, 14])
+        self.vecs = [("v%d" % k, self.vec_type()) for k in range(nv)]
+        for k in range(8):
+            self.e("param a%d: i64" % k)
+        for p in ["n", "m", "i0", "j0", "x", "o"]:
+            self.e("param %s: i64" % p)
+        self.e("ret r: i64", "local i: i64", "local j: i64", "local y: i64", "local w: i64", "local t: i64")
+        for v, t in self.vecs:
+            self.e("local %s: %s" % (v, {"f": "f32x8", "i": "i32x8", "b": "i8x32"}[t]))
+        busy = R.random() < 0.3
+        if busy:
+            # 14 more locals that need a register more than the others
+            for k in range(14):
+                self.e("local q%d: i64" % k)
+            self.e("push_i64 0", "pop_local w")
+            self.out.append("B1:")
+            self.out.append("B2:")
+            self.out.append("B3:")
+            for k in range(14):
+                self.e("push_local q%d" % k, "push_local w", "i64.add", "push_i64 %d" % k, "i64.add", "pop_local q%d" % k)
+            self.e("push_local w", "push_i64 1", "i64.add", "pop_local w")
+            for k in (3, 2, 1):
+                self.e("push_local w", "push_i64 %d" % (4 * k), "i64.rem", "br_if B%d" % k)
+        self.e("push_local i0", "pop_local i", "push_local j0", "pop_local j")
+        self.e("push_local x", "push_i64 1023", "i64.and", "call_builtin i2f 1", "push_i64 %d" % fb(64.0),
+               "call_builtin fdiv 2", "pop_local y")
+        for v, t in self.vecs:
+            if t == "b":
+                self.e("push_local o", "i8x32.load %d" % R.randrange(0, 64), "pop_local %s" % v)
+            elif t == "i":
+                self.e("push_local x", "push_i64 %d" % R.randint(1, 1 << 20), "i64.mul", "i32x8.splat", "pop_local %s" % v)
+            else:
+                self.e("push_i64 %d" % fb(R.randint(-40, 40) / 4.0), "f32x8.splat", "pop_local %s" % v)
+        n = R.choice([3, 5, 8, 16])
+        k = R.random()
+        if k < 0.6:
+            self.loop(1, n)
+        elif k < 0.8:
+            # the next loop goes on where this one ended
+            self.loop(1, n)
+            self.e("push_local n", "push_i64 %d" % (self.steps["i"] * 5), "i64.add", "pop_local n")
+            self.e("push_local m", "push_i64 %d" % (self.steps["j"] * 6), "i64.add", "pop_local m")
+            self.loop(2, n)
+        else:
+            # a loop around it
+            self.e("push_i64 0", "pop_local t")
+            self.out.append("O1:")
+            self.loop(1, n)
+            self.e("push_local n", "push_i64 %d" % (self.steps["i"] * 7), "i64.add", "pop_local n")
+            self.e("push_local m", "push_i64 %d" % (self.steps["j"] * 4), "i64.add", "pop_local m")
+            self.e("push_local t", "push_i64 1", "i64.add", "pop_local t")
+            self.e("push_local t", "push_i64 3", "i64.lt", "br_if O1")
+        at = 0
+        for v, t in self.vecs:
+            if R.random() < 0.8:
+                self.e("push_local o", "push_local %s" % v)
+                if t == "b":
+                    self.e("push_local %s" % v, "i8x32.dot4")
+                self.e("%s.store %d" % ("f32x8" if t == "f" else "i32x8", at))
+            at += 32
+        self.e("push_local i", "push_i64 31", "i64.mul", "push_local j", "i64.xor")
+        if busy:
+            for k in range(14):
+                self.e("push_i64 31", "i64.mul", "push_local q%d" % k, "i64.xor")
+        self.e("ret")
+        return self.out
+
+    def case(self):
+        """The arguments, the addresses as offsets into the buffer."""
+        R = self.R
+        big = R.random() < 0.2
+        start = {"i": R.choice([0, 0, 8, -16, 100]), "j": R.choice([0, 0, 3, -7])}
+        if big:
+            start = {"i": (1 << 40) + 24, "j": -(1 << 33) + 1}
+        lim = {}
+        for c in "ij":
+            t = R.choice([0, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 20, 40])
+            if c == "j" and R.random() < 0.5:
+                t = 40
+            st = self.steps[c]
+            last = start[c] + self.consts[c] + (t - 1) * st
+            lim[c] = last + R.randrange(st) + (1 if self.rel[c] == "lt" else 0)
+        args = []
+        mid = R.randrange(2048, 4096, 4)
+        for k in range(8):
+            if k >= len(self.streams):
+                args.append(R.randrange(1000))
+                continue
+            _, c, scale = self.streams[k]
+            p = R.random()
+            if p < 0.25:
+                at = mid
+            elif p < 0.5:
+                at = mid + R.randrange(-300, 300, 4)
+            else:
+                at = 1024 + 1600 * R.randrange(6) + R.randrange(0, 64, 4)
+            if self.world == "i" and R.random() < 0.2:
+                at += R.randrange(4)
+            args.append(("b", at - start[c] * scale))
+        return args + [lim["i"], lim["j"], start["i"], start["j"], R.randrange(1 << 20), ("b", LBUF - 512)]
+
+
+def loops(seed, d, nfn=80, ncase=8):
+    R = random.Random(1000 + seed)
+    g = LoopGen(R)
+    L = []
+    e = L.append
+    calls = []
+    for n in range(nfn):
+        body = g.function()
+        e(".kernel @f%d" % n)
+        L.extend(s for s in body if not s.startswith("    .loop") and not s.startswith("    .bound"))
+        e(".endfunc")
+        e(".kernel @k%d" % n)
+        L.extend(body)
+        e(".endfunc")
+        for _ in range(ncase):
+            calls.append((n, g.case()))
+    # words that are f32 of k / 8, |k| < 512
+    e(".func @fill")
+    e("    param b: i64\n    param s: i64\n    ret r: i64\n    local i: i64")
+    e("F1:\n    push_local i\n    push_i64 %d\n    i64.lt\n    br_ifz F2" % (LBUF // 4))
+    e("    push_local s\n    push_i64 6364136223846793005\n    i64.mul\n    push_i64 1442695040888963407\n"
+      "    i64.add\n    pop_local s")
+    e("    push_local b\n    push_local i\n    push_i64 4\n    i64.mul\n    i64.add")
+    e("    push_local s\n    push_i64 33\n    i64.shr\n    push_i64 1023\n    i64.and\n    push_i64 512\n    i64.sub\n"
+      "    call_builtin i2f 1\n    push_i64 %d\n    call_builtin fdiv 2\n    f32.store" % fb(8.0))
+    e("    push_local i\n    push_i64 1\n    i64.add\n    pop_local i\n    br F1")
+    e("F2:\n    push_i64 0\n    ret\n.endfunc")
+    e(".func @hash")
+    e("    param b: i64\n    ret r: i64\n    local i: i64\n    local h: i64")
+    e("G1:\n    push_local i\n    push_i64 %d\n    i64.lt\n    br_ifz G2" % (LBUF // 8))
+    e("    push_local h\n    push_i64 1000003\n    i64.mul\n    push_local b\n    push_local i\n    push_i64 8\n"
+      "    i64.mul\n    i64.add\n    i64.load\n    i64.xor\n    pop_local h")
+    e("    push_local i\n    push_i64 1\n    i64.add\n    pop_local i\n    br G1")
+    e("G2:\n    push_local h\n    ret\n.endfunc")
+    e(".func @main")
+    e("    ret r: i64\n    local b1: i64\n    local b2: i64")
+    for b in ("b1", "b2"):
+        e("    push_i64 %d\n    call_builtin alloc 1\n    pop_local %s" % (LBUF, b))
+    for c, (n, args) in enumerate(calls):
+        for nm, b in (("f", "b1"), ("k", "b2")):
+            e("    push_local %s\n    push_i64 %d\n    call @fill 2\n    pop" % (b, c + 1))
+            for a in args:
+                if isinstance(a, tuple):
+                    e("    push_local %s\n    push_i64 %d\n    i64.add" % (b, a[1]))
+                else:
+                    e("    push_i64 %d" % a)
+            e("    call @%s%d 14\n    call_builtin println_i64 1\n    pop" % (nm, n))
+        for b in ("b1", "b2"):
+            e("    push_local %s\n    call @hash 1\n    call_builtin println_i64 1\n    pop" % b)
+    e("    push_i64 0\n    pop_local r\n    push_local r\n    ret")
+    e(".endfunc")
+    with open(d + "/loops.dfasm", "w") as f:
+        f.write("\n".join(L) + "\n")
+
+
+def counted(path, level):
+    """Enough loops of loops.dfasm must have become counted loops, with
+    --pipeline=2 most of them of two stages or more."""
+    lines = [s for s in open(path) if "loop" in s]
+    one = sum("one turn at a time" in s for s in lines)
+    many = sum("stages of" in s for s in lines)
+    ok = len(lines) > 0
+    if level == "0":
+        ok = len(lines) == 0
+    if level == "1":
+        ok = ok and many == 0 and one * 2 >= len(lines)
+    if level == "2":
+        ok = ok and many * 3 >= len(lines)
+    if not ok:
+        print("%d loops, %d counted, %d of them with more than one stage" % (len(lines), one + many, many))
+    return 0 if ok else 1
+
+
 def pairs(path):
     v = open(path).read().split()
     calls = len(v) // 4
@@ -536,5 +901,9 @@ if __name__ == "__main__":
         ops(sys.argv[2])
     elif sys.argv[1] == "random":
         rand(int(sys.argv[2]), sys.argv[3])
+    elif sys.argv[1] == "loops":
+        loops(int(sys.argv[2]), sys.argv[3])
+    elif sys.argv[1] == "counted":
+        sys.exit(counted(sys.argv[2], sys.argv[3]))
     else:
         sys.exit(pairs(sys.argv[2]))

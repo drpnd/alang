@@ -5124,6 +5124,9 @@ let g_kv_lvl: i64 = 0
 // syntax node of the kernel being written.
 let g_kv_safe: i64 = 0
 let g_kfn: i64 = 0
+// the g_knn_n locals that dfvm_knonneg is looking at, the outer ones first
+let g_knn: i64 = 0
+let g_knn_n: i64 = 0
 let g_kvl: i64 = 0
 let g_kvl_n: i64 = 0
 // the offset in elements of the index of every entry of g_kvl (a safe
@@ -6013,6 +6016,7 @@ fn init_parser2() (r: i64)
     mut g_kvl = malloc(8192)
     mut g_kvlo = malloc(2752)
     mut g_kv_safe = malloc(131072)
+    mut g_knn = malloc(64)
     mut r = 0
 }
 
@@ -9199,6 +9203,9 @@ fn dfvm_while(nd: i64) (r: i64)
     mut saved_loop = g_dfvm_loop
     mut saved_head = g_dfvm_loop_head
     mut brk_base = g_dfvm_brk_n
+    if g_dfvm_kern == 1 {
+        mut r = dfvm_loop_hint(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
+    }
     mut ls = dfvm_loop_head()
     mut g_dfvm_loop = 1
     mut g_dfvm_loop_head = ls
@@ -11109,6 +11116,155 @@ fn dfvm_kexpr(nd: i64) (r: i64)
     }
 }
 
+// What the assembler needs to know to schedule a while loop of a kernel
+// (dfvm/ASSEMBLY.md, "Loops of a kernel"), in front of the label of its
+// head: ".loop LABEL", then a line ".bound V C le LIMIT" (or lt) for each
+// comparison of the condition, V + C <= LIMIT (or <) with a local V of
+// a whole number, a whole number C and a local LIMIT.  They are written
+// when the condition is such comparisons joined by && and nothing else,
+// and the body is a list of let, assignments and store.  Both are hints:
+// the code of the loop follows as always.
+fn dfvm_loop_hint(cond: i64, body: i64) (r: i64)
+{
+    if g_dfvm_text == 1 {
+        if dfvm_hint_cond(cond, 0) == 1 {
+            if dfvm_hint_body(body) == 1 {
+                mut r = da_str("    .loop L")
+                mut r = da_int(g_da_labels + 1)
+                mut r = da_ch(10)
+                mut r = dfvm_hint_cond(cond, 1)
+            }
+        }
+    }
+    mut r = 0
+}
+
+// 1 when every statement of nd is a let, an assignment or a call.
+fn dfvm_hint_body(nd: i64) (r: i64)
+{
+    let s: i64 = 0
+    let k: i64 = 0
+    mut r = 1
+    mut s = nd
+    while s > 0 {
+        mut k = ast_field(s, g_ast_kind)
+        if k == 20 {
+            if dfvm_hint_body(ast_field(s, g_ast_a)) == 0 { mut r = 0 }
+            mut s = ast_field(s, g_ast_b)
+        } else {
+            if k != 4 {
+                if k < 9 { mut r = 0 }
+                if k > 10 { mut r = 0 }
+            }
+            mut s = 0
+        }
+    }
+}
+
+// 1 when the condition cond is comparisons that .bound can name, joined
+// by &&; with put 1 their lines are written.
+fn dfvm_hint_cond(cond: i64, put: i64) (r: i64)
+{
+    let k: i64 = 0
+    let op: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let v: i64 = 0
+    let c: i64 = 0
+    let lim: i64 = 0
+    let lt: i64 = 0
+    mut r = 0
+    if cond > 0 {
+        if ast_field(cond, g_ast_kind) == 5 {
+            mut op = ast_field(cond, g_ast_val)
+            mut a = ast_field(cond, g_ast_a)
+            mut b = ast_field(cond, g_ast_b)
+            if op == 9798 {
+                mut r = dfvm_hint_cond(a, put)
+                if r == 1 { mut r = dfvm_hint_cond(b, put) }
+            } else {
+                // a < b, a <= b, b > a and b >= a
+                mut lt = 0 - 1
+                if op == 15485 { mut lt = 0 }
+                if op == 60 { mut lt = 1 }
+                if op == 15997 || op == 62 {
+                    mut lt = 0
+                    if op == 62 { mut lt = 1 }
+                    mut k = a
+                    mut a = b
+                    mut b = k
+                }
+                if lt >= 0 {
+                    mut c = 0
+                    if ast_field(a, g_ast_kind) == 5 {
+                        if ast_field(a, g_ast_val) == 43 {
+                            mut k = ast_field(a, g_ast_b)
+                            if ast_field(k, g_ast_kind) == 1 {
+                                mut c = ast_field(k, g_ast_val)
+                                mut a = ast_field(a, g_ast_a)
+                            }
+                        }
+                    }
+                    mut v = dfvm_hint_local(a)
+                    mut lim = dfvm_hint_local(b)
+                    if v != 0 {
+                        if lim != 0 {
+                            if c >= 0 {
+                                if c < 1048576 { mut r = 1 }
+                            }
+                        }
+                    }
+                    if r == 1 {
+                        if put == 1 {
+                            mut r = da_str("    .bound ")
+                            mut r = da_str(v)
+                            mut r = da_ch(32)
+                            mut r = da_int(c)
+                            if lt == 1 {
+                                mut r = da_str(" lt ")
+                            } else {
+                                mut r = da_str(" le ")
+                            }
+                            mut r = da_str(lim)
+                            mut r = da_ch(10)
+                            mut r = 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The name of the slot that holds the value of the expression nd: a
+// local or a parameter of a whole number, or S.len of a slice S; 0 for
+// any other expression.
+fn dfvm_hint_local(nd: i64) (r: i64)
+{
+    let s: i64 = 0
+    let t: i64 = 0
+    mut r = 0
+    if nd > 0 {
+        if ast_field(nd, g_ast_kind) == 3 {
+            mut s = ast_field(nd, g_ast_val)
+            if var_lookup(s) >= 0 {
+                if dfvm_name_type(s) == 0 { mut r = s }
+            }
+        }
+        if ast_field(nd, g_ast_kind) == 7 {
+            if my_str_eq(ast_field(nd, g_ast_val), "len") == 1 {
+                mut t = ast_field(nd, g_ast_a)
+                if ast_field(t, g_ast_kind) == 3 {
+                    mut s = ast_field(t, g_ast_val)
+                    if var_lookup(s) >= 0 {
+                        if code_is_slice(dfvm_name_type(s)) == 1 { mut r = sl_len_name(s) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Checks that a while loop of a kernel makes needless.  Its condition
 // cond (with &&) may say V + C <= S.len (or <, >=, >), where V is a
 // local of a whole number that is never below 0 (dfvm_knonneg), C a
@@ -11297,16 +11453,85 @@ fn dfvm_knonneg(nd: i64, v: i64) (r: i64)
     }
 }
 
-// 1 when the value nd given to v is a whole number from 0, or v plus
-// such a number.
+// name when it is a local of a whole number that a let further down in
+// the kernel declares, else 0.
+fn dfvm_knn_later(name: i64) (r: i64)
+{
+    mut r = 0
+    if var_lookup(name) < 0 {
+        if glob_lookup(name) < 0 {
+            if dfvm_klet(__mem_load(g_ast_c + g_kfn * 8), name) == 1 { mut r = name }
+        }
+    }
+}
+
+// 1 when the statements nd have a let of name with the type of a whole
+// number.
+fn dfvm_klet(nd: i64, name: i64) (r: i64)
+{
+    let s: i64 = 0
+    let k: i64 = 0
+    mut r = 0
+    mut s = nd
+    while s > 0 {
+        mut k = ast_field(s, g_ast_kind)
+        if k == 20 {
+            if dfvm_klet(ast_field(s, g_ast_a), name) == 1 { mut r = 1 }
+            mut s = ast_field(s, g_ast_b)
+        } else {
+            if k == 10 {
+                if my_str_eq(ast_field(s, g_ast_val), name) == 1 {
+                    if ast_field(s, g_ast_a) > 0 {
+                        if type_code(ast_field(s, g_ast_a)) == 0 { mut r = 1 }
+                    }
+                }
+            }
+            if k == 11 {
+                if dfvm_klet(ast_field(s, g_ast_b), name) == 1 { mut r = 1 }
+                if dfvm_klet(ast_field(s, g_ast_c), name) == 1 { mut r = 1 }
+            }
+            if k == 12 {
+                if dfvm_klet(ast_field(s, g_ast_b), name) == 1 { mut r = 1 }
+            }
+            mut s = 0
+        }
+    }
+}
+
+// 1 when the value nd given to v is a whole number from 0, v plus such a
+// number, or another local that is never below 0.  Two locals may be
+// given each other's value: a local that is being looked at (g_knn)
+// counts as never below 0, since the first value below 0 would need
+// another one before it.
 fn dfvm_knonneg_val(nd: i64, v: i64) (r: i64)
 {
     let a: i64 = 0
     let b: i64 = 0
+    let i: i64 = 0
     mut r = 0
     if nd > 0 {
         if ast_field(nd, g_ast_kind) == 1 {
             if ast_field(nd, g_ast_val) >= 0 { mut r = 1 }
+        }
+        if ast_field(nd, g_ast_kind) == 3 {
+            mut a = dfvm_kbce_var(nd)
+            if a == 0 { mut a = dfvm_knn_later(ast_field(nd, g_ast_val)) }
+            if a != 0 {
+                if my_str_eq(a, v) == 1 { mut r = 1 }
+                mut i = 0
+                while i < g_knn_n {
+                    if my_str_eq(a, __mem_load(g_knn + i * 8)) == 1 { mut r = 1 }
+                    mut i = i + 1
+                }
+                if r == 0 {
+                    if g_knn_n < 8 {
+                        __mem_store(g_knn + g_knn_n * 8, v)
+                        mut g_knn_n = g_knn_n + 1
+                        mut r = dfvm_knonneg(__mem_load(g_ast_c + g_kfn * 8), a)
+                        mut g_knn_n = g_knn_n - 1
+                    }
+                }
+            }
         }
         if ast_field(nd, g_ast_kind) == 5 {
             if ast_field(nd, g_ast_val) == 43 {
