@@ -2,12 +2,14 @@
 # Tests of the libraries in lib/: lib/json.al against Python's json module
 # (json_check.py), the addresses and access lists of lib/net.al against
 # Python's ipaddress module (net_check.py), lib/sha256.al against hashlib
-# (sha256_check.py), lib/graph.al and lib/msg.al as machine code and, with
+# (sha256_check.py), lib/secure.al against the published vectors and a
+# second implementation in Python (secure_check.py, noise.py), lib/graph.al and lib/msg.al as machine code and, with
 # deno, as WebAssembly (graph_check.py), and lib/http.al with a server of
 # its own (http_check.py).  dfvm/daemon/tests/run.sh tests lib/proc.al,
 # lib/spawn.al, lib/ws.al, and lib/graph.al over several hosts.
 #
-#   bash lib/tests/run.sh [PORT]        (PORT: 18480, for the HTTP test)
+#   bash lib/tests/run.sh [PORT]        (PORT: 18480, for the HTTP test; the
+#                                        one above it for lib/secure.al)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built on macOS
@@ -29,7 +31,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json net sha256 graph http; do
+for t in json net sha256 secure graph http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -44,6 +46,8 @@ for t in json net sha256 graph http; do
         python3 "$ROOT/lib/tests/net_check.py" "$WORK/net_test" "$WORK" || fails=$((fails + 1))
     elif [ "$t" = sha256 ]; then
         python3 "$ROOT/lib/tests/sha256_check.py" "$WORK/sha256_test" || fails=$((fails + 1))
+    elif [ "$t" = secure ]; then
+        python3 "$ROOT/lib/tests/secure_check.py" "$WORK/secure_test" "$((PORT + 1))" || fails=$((fails + 1))
     elif [ "$t" = graph ]; then
         web=()
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/graph.dfasm" "$WORK/graph.wasm" --exec --target=web --host-stubs; then
