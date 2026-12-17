@@ -279,6 +279,8 @@ try:
     m0, m1 = rounds(40), rounds(80)
     check('descriptors', m1[0] <= m0[0] + 1 and m1[2] <= m0[2] + 1, (m0, m1))
     check('memory', m1[1] - m0[1] < 2048 and m1[3] - m0[3] < 2048, (m0, m1))
+    # the clock of the links ends with its next tick, a second after the last link
+    time.sleep(2)
     check('no_zombies', not any(subprocess.run(['pgrep', '-P', str(d.p.pid)], capture_output=True).stdout for d in (a, b)))
 
     if len(sys.argv) > 7:

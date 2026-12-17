@@ -208,8 +208,9 @@ together, but a writer that is `size` values ahead waits for the answer of
 the other side. An edge moves at most about `size` values in the time of a
 round trip: with 240 ms between two machines, 100 values take 24 s with
 size 1, and a million take 10 s with size 65536. Between two daemons on one
-machine (M5 Max) a round trip takes 0.12 ms, a million numbers 0.4 s, and
-messages of 1 MiB go at 530 MB/s.
+machine (M5 Max) a round trip takes 0.11 ms, a million numbers 0.4 s, and
+messages of 1 MiB go at 310 MB/s; before the connections were encrypted it
+was 530 MB/s.
 
 **Failure.** When a part ends before its nodes have finished (a crash,
 `graph_fail`, `__os_exit`), when the time is over, on `DELETE /v1/runs/N`
