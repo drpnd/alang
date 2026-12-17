@@ -23,6 +23,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TMPDIR="$(mktemp -d)"
 trap "rm -rf $TMPDIR" EXIT
 
+ALANG_CPU_LIMIT=unlimited      # the engine runs on all processors for long
 . "$ROOT/selfhost/tests/common.sh"
 
 ROWS="${1:-6144}"

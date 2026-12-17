@@ -1,0 +1,441 @@
+# What the programs of examples/ do (run_examples.sh): "== NAME STATUS" and
+# the lines of the standard output behind "| " ("|- " is a last line without
+# a line end).  The status is "runs" for a server, which has to run still
+# after a second, and "any" for a program that depends on the network: then
+# only a crash is a failure.  A library (no main) is built with an empty
+# main and gives 0.
+== arith 13
+== array_sum 0
+| Sum of squares 0-9: 285
+== array_test 60
+== benchmark 55
+== bitops 8
+== break_test 10
+== channel_basic 0
+| 10
+| 20
+| 30
+== channel_capacity 0
+| 1
+| 1
+| 1
+| 0
+| 1
+| 2
+| 3
+| 0
+== channel_coro_pipeline 0
+| 2
+| 4
+| 6
+| 8
+== channel_coro_producer 0
+| 0
+| 1
+| 4
+| 9
+| 16
+== channel_producer_consumer 0
+| 1
+| 1
+| 1
+| 1
+| 1
+| 0
+| 1
+| 4
+| 9
+| 16
+== channel_ring 0
+| 100
+| 110
+| 120
+| 130
+| 140
+== closure_demo 0
+| 42
+| 42
+| 42
+| 123
+| 25
+| 100
+== collatz 111
+== comparison 1
+== continue_test 9
+== coro_main 42
+== coro_pipeline 0
+| 1
+| 11
+| 21
+| 31
+| 41
+== coro_ret 7
+== coro_simple 1
+== demo_dataflow 120
+== demo_features 90
+== demo_stdlib 55
+== div_mod 5
+== early_return 5
+== edge_alloca 126
+== edge_byte_ops 177
+== edge_deep_recursion 10
+== edge_enum_many 99
+== edge_enum_nested 30
+== edge_enum_no_match 42
+== edge_large_const 0
+== edge_many_args 36
+== edge_mem_ops 88
+== edge_neg_zero 213
+== edge_nested_if 1
+== edge_print_neg 0
+| -1-42
+| 0-2147483648
+== edge_spill_call_mix 52
+== edge_spill_max 49
+== edge_spill_reuse 156
+== edge_str_empty 1
+== edge_str_long 25
+== edge_while_complex 40
+== enum_extract 42
+== enum_match 42
+== enum_match2 1
+== enum_match3 3
+== enum_test 0
+== enum_tuple 1
+== error_handling 0
+| Ok: value is positive
+| Err: value is negative
+| Err: division by zero
+== factorial 120
+== fibonacci 0
+| 0: 0
+| 1: 1
+| 2: 1
+| 3: 2
+| 4: 3
+| 5: 5
+| 6: 8
+| 7: 13
+| 8: 21
+| 9: 34
+| 10: 55
+| 11: 89
+| 12: 144
+| 13: 233
+| 14: 377
+| 15: 610
+| 16: 987
+| 17: 1597
+| 18: 2584
+| 19: 4181
+== file_pipeline_test 0
+== fizzbuzz 0
+| 1
+| 2
+| Fizz
+| 4
+| Buzz
+| Fizz
+| 7
+| 8
+| Fizz
+| Buzz
+| 11
+| Fizz
+| 13
+| 14
+| FizzBuzz
+== float_add 6
+== float_arith 32
+== float_compare 1
+== for_nested 6
+== for_test 10
+== func_call 7
+== func_call2 14
+== func_if 7
+== gcd 6
+== gemma_inference 1
+| Gemma-4-E4B Inference Engine (alang)
+| Usage: gemma_inf <weights.bin> [prompt] [trace]
+| Mock: python3 gemma_mock_weights.py --output /tmp/gemma_mock.bin
+== gemma_inference_vec 1
+| Gemma-4-E4B Inference Engine (alang, vector kernels)
+| Usage: gemma_vec <weights.bin> [prompt] [trace]
+| Mock: python3 gemma_mock_weights.py --output /tmp/gemma_mock.bin
+== graph_closure 0
+== http_server any
+== if_else 2
+== if_test 1
+== import_test 0
+| 42
+| 49
+| 8
+== kernels 0
+== kernels_check 0
+| every kernel gives the bits of its builtin
+== large_num 184
+== linked_list 0
+| List contents:
+| 10
+| 20
+| 30
+| 40
+| 50
+| Sum: 150
+== map_filter_reduce 0
+| drop: 2
+| drop: 4
+| keep: 6
+| keep: 8
+| keep: 10
+| sum: 24
+== multi_var 10
+== multiply 42
+== negate 214
+== packet_classifier 0
+| IPv4 packet -> class 100
+| IPv6 packet -> class 200
+| ARP packet -> class 300
+| Unknown packet -> class 0
+| QoS(250) = priority 3
+| QoS(75) = priority 2
+| QoS(10) = priority 1
+| packet classifier test passed
+== packet_parser 61
+== pipeline 0
+== power 0
+== primes 0
+| 2
+| 3
+| 5
+| 7
+| 11
+| 13
+| 17
+| 19
+| 23
+| 29
+| 31
+| 37
+| 41
+| 43
+| 47
+| Found 15 primes
+== print_combined 0
+| Hello, World!!
+| 42
+== print_expr 0
+| 7
+== print_int 0
+| 42
+== print_mixed 0
+| 30
+| 42
+== print_test 0
+|- Hello, World!
+== recursive_fib 55
+== recursive_fib_ret 55
+== route_firewall 0
+| Port 80: ALLOW
+| Port 443: ALLOW
+| Port 53: ALLOW
+| Port 22: LOG+DROP
+| Port 8080: DROP
+| ---
+| Score 50: LOW
+| Score 150: MEDIUM
+| Score 550: HIGH
+| Score 950: CRITICAL
+| firewall test passed
+== route_load_balancer 0
+| === Load Balancer ===
+| Static    -> Cache
+| API       -> Backend-A
+| WebSocket -> Backend-B
+| Streaming -> Backend-C
+| Unknown   -> Rejected
+| === Priority Router ===
+| Priority   50 -> P0
+| Priority  200 -> P1
+| Priority  700 -> P2
+| Priority 1500 -> P3
+| load balancer test passed
+== scheduler_basic 0
+| 100
+| 200
+| 300
+| 999
+== scheduler_blocking_chan 0
+| 1
+| 4
+| 9
+| 16
+| 25
+== simple 0
+| abcd"
+| 
+| 4
+| 4671
+| 1235
+== simple1 3
+== spill_call_test 127
+== spill_test 34
+== stdlib 0
+== stdlib_demo 0
+| abs(-5) = 5
+| max(3, 7) = 7
+| min(3, 7) = 3
+| pow(2, 10) = 1024
+| gcd(48, 18) = 6
+| sum = 14
+| max = 5
+| strlen of Hello = 5
+| Using stdlib println_str!
+| 42
+== stdlib_extended 0
+| min = 1
+| max = 9
+| sum = 26
+| contains 8: 1
+| contains 7: 0
+| index of 8: 2
+| sorted: 1 3 5 8 9 
+| binary_search(8) = 3
+| binary_search(7) = -1
+| reversed: 9 8 5 3 1 
+| contains 'ell' in 'hello': 1
+| starts_with 'hel': 1
+| ends_with 'llo': 1
+| clamp(15, 0, 10) = 10
+| clamp(-5, 0, 10) = 0
+| factorial(5) = 120
+| isqrt(16) = 4
+| isqrt(17) = 4
+| stdlib extended test passed
+== str_builtin_test 6
+== stream_types 0
+| 1
+| 2
+| 3
+| 4
+| 20
+| 30
+| 40
+== struct_test 42
+== struct_test2 30
+== subtract 7
+== sum_digits 15
+== tcp_client any
+== tcp_echo_graph runs
+== tcp_echo_server runs
+== tcp_pipeline runs
+== test_arith_ops 86
+== test_bf16_load_loop 42
+== test_bitwise 28
+== test_builtin_alias 42
+== test_builtin_aliases 42
+== test_closure2 82
+== test_compound_assign 6
+== test_const_fold 14
+== test_const_fold2 45
+== test_continue 100
+== test_control_flow 73
+== test_early_return 3
+== test_early_return2 12
+== test_edge_cases 48
+== test_enum_match 10
+== test_enum_match2 3
+== test_expr_return 21
+== test_float_arith 10
+== test_float_convert 42
+== test_forward_ref 63
+== test_generics 0
+| identity(42) = 42
+| max(10, 20) = 20
+| add(15, 27) = 42
+| generics test passed
+== test_global_init 42
+== test_globals 39
+== test_hash 101
+| 6385723493
+== test_inline_const 42
+== test_integration 65
+== test_memory 0
+| region buf1=42
+| region buf2=99
+| region buf3=7
+| region after reset=55
+| slab obj1=10
+| slab obj2=20
+| slab obj3=30
+| slab after free/alloc=40
+| memory test passed
+== test_nested_loops 36
+== test_nested_struct 10
+== test_pipeline 0
+| mac = 42
+| port = 1
+| pipeline test passed
+== test_prefetch 0
+| prefetch test passed
+== test_print_output 0
+| hello
+| ab
+| 42
+| 789
+| -3
+| 0123
+| 1000000000000000
+| -1000000000000000
+| 1000000000000000 end
+| 4615626668101337088
+| 4609434218613702656
+== test_recursion 126
+== test_route 0
+| ipv4_handler: 1
+| ipv6_handler: 2
+| drop_handler: 0
+| route test passed
+== test_route_dispatch 0
+| dispatch(4) = 4
+| dispatch(6) = 6
+| dispatch(99) = 0
+| route dispatch test passed
+== test_route_ops 0
+| PacketSize(5) = 1
+| PacketSize(50) = 2
+| PacketSize(200) = 3
+| route ops test passed
+== test_shift_ops 72
+== test_shift_right_sign 42
+== test_store8_fresh_page 90
+== test_string_ops 6
+== test_string_ops2 11
+== test_struct_literal 42
+== test_struct_literal_init 42
+== test_struct_multi 42
+== test_unary_not 63
+== test_vec 42
+== test_while_break 45
+== text_processor 0
+| odd: 15
+| even: 8
+| odd: 23
+| even: 42
+| odd: 7
+| even count: 2
+| odd count: 3
+| even sum: 50
+| odd sum: 45
+| total: 95
+== try_operator 0
+| Test 1: Ok
+| Test 2: Err
+| Test 3: Ok
+== while_break 5
+== while_test 5
+== word_count 0
+| chars: 23
+| words: 5
+| lines: 1
+== zero 0

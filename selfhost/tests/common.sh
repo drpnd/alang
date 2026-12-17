@@ -14,6 +14,20 @@
 
 ALANG_SDK="${ALANG_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}"
 
+# No process of a test runs forever, not even one whose parent is gone: the
+# system stops it after this many seconds of processor time.  A script that
+# needs more sets ALANG_CPU_LIMIT before it sources this file.
+ulimit -S -t "${ALANG_CPU_LIMIT:-600}" 2> /dev/null || true
+
+# within SECONDS COMMAND...
+# The command with a lower limit: it ends with a status above 128 when it
+# takes more processor time.
+within() {
+    local seconds="$1"
+    shift
+    ( ulimit -S -t "$seconds"; exec "$@" )
+}
+
 # The options that make the assembler write for this machine.  An
 # assembler built for this machine has them as its defaults; an assembler
 # given in DFVM_AS may be another one (A1 under an emulator), so the
@@ -138,7 +152,7 @@ link_object() {
 # The compiler alone: SRC to the DFVM assembly ASM; its output goes to LOG.
 compile_asm() {
     rm -f "$2"
-    "$COMPILER" "$1" "$2" > "$3" 2>&1 || return 1
+    within 60 "$COMPILER" "$1" "$2" > "$3" 2>&1 || return 1
     [ -s "$2" ]
 }
 

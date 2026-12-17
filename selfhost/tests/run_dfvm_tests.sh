@@ -318,7 +318,7 @@ run_and_check() {
 
     # Run DFVM bytecode
     local output
-    output=$({ $COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true; } | tr -d "\000")
+    output=$({ $COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true; })
     local rc=$?
 
     if [ $rc -ne 0 ]; then
@@ -328,9 +328,9 @@ run_and_check() {
         return 1
     fi
 
-    # Check output (strip DFVM RUN / DFVM DONE markers)
+    # Check output
     local clean_output
-    clean_output=$(printf '%s\n' "$output" | tr -d "\000" | sed "s/DFVM RUN//g; s/DFVM DONE//g" | tr -d " \n" | head -c 1000)
+    clean_output=$(printf '%s\n' "$output" | tr -d " \n" | head -c 1000)
 
     local clean_expected
     clean_expected=$(printf '%s\n' "$expected" | tr -d ' \n')
@@ -574,7 +574,7 @@ dfvm_compile_error_test() {
     local out_file="$TMPDIR/${name}.dfasm"
     printf '%s\n' "$src" > "$al_file"
     rm -f "$out_file"
-    $COMPILER "$al_file" "$out_file" --emit-dfvm-asm > "$TMPDIR/${name}_compile.log" 2>&1
+    within 10 $COMPILER "$al_file" "$out_file" --emit-dfvm-asm > "$TMPDIR/${name}_compile.log" 2>&1
     local rc=$?
     if [ $rc -ne 1 ]; then
         echo "FAIL: $name - expected exit status 1, got $rc"
@@ -613,10 +613,10 @@ dfvm_test_known_fail() {
     fi
 
     local output
-    output=$({ $COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true; } | tr -d "\000")
+    output=$({ $COMPILER "$dfvm_file" /dev/null --run-dfvm 2>"$TMPDIR/${name}_run.log" || true; })
 
     local clean_output
-    clean_output=$(printf '%s\n' "$output" | tr -d "\000" | sed "s/DFVM RUN//g; s/DFVM DONE//g" | tr -d " \n" | head -c 1000)
+    clean_output=$(printf '%s\n' "$output" | tr -d " \n" | head -c 1000)
 
     local clean_expected
     clean_expected=$(printf '%s\n' "$expected" | tr -d " \n")
@@ -638,7 +638,7 @@ echo ""
 
 echo "--- Basic Programs ---"
 dfvm_test "dfvm_minimal" \
-    'fn main() { mut r = 0 }' \
+    'fn main() (r: i64) { mut r = 0 }' \
     ""
 
 dfvm_test "dfvm_println_int" \
@@ -682,23 +682,23 @@ dfvm_test "dfvm_precedence" \
 echo ""
 echo "--- Function Calls ---"
 dfvm_test "dfvm_two_fns" \
-    'fn helper() { mut r = 1 }
+    'fn helper() (r: i64) { mut r = 1 }
 fn main() { println(42) }' \
     "42"
 
 dfvm_test "dfvm_fn_no_args" \
-    'fn foo() { mut r = 42 }
+    'fn foo() (r: i64) { mut r = 42 }
 fn main() { let x = foo() println(x) }' \
     "42"
 
 dfvm_test "dfvm_fn_with_args" \
-    'fn add(a, b) { mut r = a + b }
+    'fn add(a, b) (r: i64) { mut r = a + b }
 fn main() { let x = add(3, 4) println(x) }' \
     "7"
 
 dfvm_test "dfvm_fn_nested" \
-    'fn inc(x) { mut r = x + 1 }
-fn add(a, b) { mut r = a + b }
+    'fn inc(x) (r: i64) { mut r = x + 1 }
+fn add(a, b) (r: i64) { mut r = a + b }
 fn main() { let x = add(inc(5), inc(10)) println(x) }' \
     "17"
 
@@ -723,12 +723,12 @@ dfvm_test "dfvm_while_sum" \
 echo ""
 echo "--- Recursion ---"
 dfvm_test "dfvm_fib10" \
-    'fn fib(n) { if n < 2 { mut r = n } else { mut r = fib(n - 1) + fib(n - 2) } }
+    'fn fib(n) (r: i64) { if n < 2 { mut r = n } else { mut r = fib(n - 1) + fib(n - 2) } }
 fn main() { let x = fib(10) println(x) }' \
     "55"
 
 dfvm_test "dfvm_factorial" \
-    'fn fact(n) { if n <= 1 { mut r = 1 } else { mut r = n * fact(n - 1) } }
+    'fn fact(n) (r: i64) { if n <= 1 { mut r = 1 } else { mut r = n * fact(n - 1) } }
 fn main() { let x = fact(5) println(x) }' \
     "120"
 
@@ -1226,7 +1226,7 @@ fn main() (r: i64) {
     mut p.y = 1
     mut r = 0
 }' \
-    "error: field outside its variable (declare the variable with its struct type)"
+    "error: line 7: field outside its variable (declare the variable with its struct type)"
 
 if [ "${DFVM_NATIVE:-1}" = "0" ]; then
     echo "(left out: DFVM_NATIVE=0)"
@@ -1452,7 +1452,7 @@ else
     $COMPILER "$TMPDIR/interp_bounds.dfvm" /dev/null --run-dfvm > "$TMPDIR/interp_bounds.out" 2> "$TMPDIR/interp_bounds.err"
     ib_rc=$?
     ib_err=$(cat "$TMPDIR/interp_bounds.err")
-    ib_out=$(tr -d '\000' < "$TMPDIR/interp_bounds.out" | sed "s/DFVM RUN//g" | tr -d ' \n')
+    ib_out=$(tr -d ' \n' < "$TMPDIR/interp_bounds.out")
     if [ $ib_rc -eq 101 ] && [ "$ib_out" = "3" ] \
         && [ "$ib_err" = "$TMPDIR/interp_bounds.al:4: range end 5 out of range for length 3" ]; then
         echo "PASS: interpreter_bounds_fail"
@@ -1499,14 +1499,14 @@ dfvm_compile_error_test "dfvm_err_break_outside_loop" \
     break
     mut r = 0
 }' \
-    "error: break outside of a loop"
+    "error: line 2: break outside of a loop"
 
 dfvm_compile_error_test "dfvm_err_continue_outside_loop" \
     'fn main() (r: i64) {
     continue
     mut r = 0
 }' \
-    "error: continue outside of a loop"
+    "error: line 2: continue outside of a loop"
 
 dfvm_compile_error_test "dfvm_err_route_handler" \
     'route R { p if p == 1 => missing }
@@ -1514,7 +1514,7 @@ fn main() (r: i64) {
     println(R(1))
     mut r = 0
 }' \
-    "error: the handler of a route is not a function of the program: missing"
+    "error: line 4: the handler of a route is not a function of the program: missing"
 
 dfvm_compile_error_test "dfvm_err_graph_stage" \
     'graph main { source("file:x") |> missing |> sink("stdout") }' \
@@ -1797,7 +1797,7 @@ dfvm_compile_error_test "dfvm_err_memory_arguments" \
     println(__mem_load(1, 2))
     mut r = 0
 }' \
-    "error: wrong number of arguments: __mem_load"
+    "error: line 2: wrong number of arguments: __mem_load"
 
 echo "--- DFVM assembly written by hand ---"
 
@@ -2165,7 +2165,23 @@ if [ $mem_rc -eq 1 ] && grep -qF "error: the interpreter loads and stores only i
     PASS=$((PASS + 1))
 else
     echo "FAIL: interpreter_refuses_memory_outside_alloc - exit status $mem_rc, output:"
-    tr -d '\000' < "$TMPDIR/mem_run.log"
+    cat "$TMPDIR/mem_run.log"
+    FAIL=$((FAIL + 1))
+fi
+
+# The output of the interpreter is the output of the program, byte by byte.
+TOTAL=$((TOTAL + 1))
+echo 'fn main() (r: i64) { println(5) println(-17) print(0) println(1234) println("x") mut r = 0 }' > "$TMPDIR/ip_bytes.al"
+"$COMPILER" --dfvm "$TMPDIR/ip_bytes.al" "$TMPDIR/ip_bytes.dfvm" > "$TMPDIR/ip_bytes.log" 2>&1
+"$COMPILER" --run-dfvm "$TMPDIR/ip_bytes.dfvm" > "$TMPDIR/ip_bytes.out" 2>> "$TMPDIR/ip_bytes.log"
+printf '5\n-17\n01234\nx\n' > "$TMPDIR/ip_bytes.want"
+if cmp -s "$TMPDIR/ip_bytes.out" "$TMPDIR/ip_bytes.want"; then
+    echo "PASS: interpreter_output_bytes"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: interpreter_output_bytes"
+    od -c "$TMPDIR/ip_bytes.out"
+    cat "$TMPDIR/ip_bytes.log"
     FAIL=$((FAIL + 1))
 fi
 
@@ -2179,7 +2195,7 @@ if [ $sys_rc -eq 1 ] && grep -qF "error: the interpreter does not run system cal
     PASS=$((PASS + 1))
 else
     echo "FAIL: interpreter_refuses_system_calls - exit status $sys_rc, output:"
-    tr -d '\000' < "$TMPDIR/sys_run.log"
+    cat "$TMPDIR/sys_run.log"
     FAIL=$((FAIL + 1))
 fi
 

@@ -186,8 +186,10 @@ export fn a_threads(n: i64) (r: i64)
 {
     let total: i64 = __alloca(8)
     __mem_store(total, 0)
-    par for i in 0..n {
-        let old: i64 = __atomic_add(total, i)
-    }
+    __par_for(n, |from, to, sum| {
+        let mine: i64 = 0
+        for i in from..to { mut mine = mine + i }
+        __atomic_add(sum, mine)
+    }, total)
     mut r = __mem_load(total)
 }

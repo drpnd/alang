@@ -251,13 +251,10 @@ echo "--- Examples ---"
 for al_file in examples/*.al examples/web/*.al; do
     name=$(basename "$al_file" .al)
     case "$name" in
-        # no program of this compiler; the network; alloca of 3 bytes for
-        # 3 numbers (what is overwritten differs)
-        simple | http_server | tcp_* | array_test) continue ;;
+        # the network
+        http_server | tcp_*) continue ;;
         # runs in a page only
         life) continue ;;
-        # runs until it is stopped
-        test_hash) continue ;;
     esac
     if compile_asm "$(example_source "$al_file" "$TMPDIR")" "$TMPDIR/$name.dfasm" "$TMPDIR/$name.log"; then
         same_test "$name" "$TMPDIR/$name.dfasm"

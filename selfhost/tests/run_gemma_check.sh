@@ -23,6 +23,7 @@ trap "rm -rf $TMPDIR" EXIT
 PASS=0
 FAIL=0
 
+ALANG_CPU_LIMIT=unlimited      # the engine runs on all processors for long
 . "$ROOT/selfhost/tests/common.sh"
 
 if ! command -v python3 > /dev/null 2>&1; then

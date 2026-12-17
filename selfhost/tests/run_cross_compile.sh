@@ -69,7 +69,6 @@ build_for() {
 
 for f in "$EXAMPLES_DIR"/*.al; do
     name=$(basename "$f" .al)
-    [ "$name" = "simple" ] && continue  # simple.al uses unsupported syntax
 
     # a library is built with an empty main (example_source in common.sh)
     src=$(example_source "$f" "$WORK")

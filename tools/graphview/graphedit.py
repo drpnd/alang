@@ -115,10 +115,15 @@ class Program:
                         f.write(texts[p] if p in texts else self.read(p))
                 prog = place(self.prog)
             try:
-                r = subprocess.run([self.compiler, '--emit-graph', prog, out], cwd=cwd,
-                                   capture_output=True, timeout=120)
+                # the system stops a compiler that does not end, also when
+                # this server is gone by then
+                r = subprocess.run(['/bin/sh', '-c', 'ulimit -t 30; exec "$@"', 'sh',
+                                    self.compiler, '--emit-graph', prog, out], cwd=cwd,
+                                   capture_output=True, timeout=45)
             except (OSError, subprocess.TimeoutExpired) as e:
                 return None, 'the compiler did not run: %s' % e
+            if r.returncode < 0 or r.returncode > 128:
+                return None, 'the compiler was stopped (status %d)' % r.returncode
             text = (r.stdout + r.stderr).decode('utf-8', 'replace')
             if r.returncode != 0 or not os.path.exists(out):
                 text = re.sub(r'[A-Z][A-Z ]* DONE', '\n', text)   # the steps the compiler reports

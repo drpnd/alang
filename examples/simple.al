@@ -1,26 +1,30 @@
-package main
+// The first forms of the language: a function, a coroutine, literals.
 
-coroutine cr0000(x i32, y i32) (z i32)
+// x + y, as a coroutine that gives its value when it is resumed
+coro add_later(x: i32, y: i32) (z: i32)
 {
-    z := x + y
+    yield x + y
+    mut z = 0
 }
 
-fn add(x i32, y i32) (z i32)
+fn add(x: i32, y: i32) (z: i32)
 {
-    a fp64 := 16.0
-    b fp64 := .123
-    c fp64 := 2.
-    d i32 := 0x1234
-    e i32 := 01234
-    f i32 := 1234
-    g string := "abcd\"\012\x0a"
-    z := x + y
+    mut z = x + y
 }
 
-//
-// Main coroutine
-//
-coroutine main() (r i32)
+fn main() (r: i32)
 {
-    r := 0
+    let a: f64 = 16.0
+    let b: f64 = .125
+    let c: f64 = 2.
+    let d: i32 = 0x1234
+    let e: i32 = 0b1011
+    let f: i32 = 1234
+    let g: string = "abcd\"\012\x0a"
+    __print_str(g)
+    __fprint(a * b + c)         // the whole part: 4
+    println(add(d, e))          // 4671
+    let later = __coro_create(add_later, f, 1)
+    println(__coro_resume(later))   // 1235
+    mut r = 0
 }

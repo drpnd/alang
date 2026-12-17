@@ -1829,17 +1829,17 @@ fn json_parse_number(s: i64, pos: i64) (r: i64) {
     let val: i64 = 0
     let neg: i64 = 0
     mut p = pos
-    mut c = __byte_load(s, p)
+    let c: i64 = __byte_load(s, p)
     if c == 45 {
         mut neg = 1
         mut p = p + 1
-        let c: i64 = __byte_load(s, p)
+        mut c = __byte_load(s, p)
     }
     while c >= 48 {
         if c <= 57 {
             mut val = val * 10 + (c - 48)
             mut p = p + 1
-            let c: i64 = __byte_load(s, p)
+            mut c = __byte_load(s, p)
         } else {
             mut c = 0
         }

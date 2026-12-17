@@ -1,8 +1,8 @@
-// Test array: store and retrieve elements
+// Test array: store and retrieve elements (arr[i] is the word at arr + i * 8)
 fn main() (r: i32)
 {
     let arr: i64 = 0
-    mut arr = __alloca(3)
+    mut arr = __alloca(24)
 
     let idx0: i32 = 0
     mut idx0 = 0

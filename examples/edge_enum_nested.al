@@ -14,13 +14,9 @@ fn main() (r: i32)
         Circle(r2) => match t {
             Square(s2) => mut r = r2 + s2,
             Triangle(t2) => mut r = t2,
-            Square => mut r = 0,
-            Circle => mut r = 0
+            Circle(_) => mut r = 0
         },
         Square(v) => mut r = v,
-        Triangle(v) => mut r = v,
-        Square => mut r = 0,
-        Circle => mut r = 0,
-        Triangle => mut r = 0
+        Triangle(v) => mut r = v
     }
 }

@@ -151,7 +151,6 @@ if [ -n "$DEVICE" ]; then
     echo "============================================"
     for al_file in "$ROOT"/examples/*.al; do
         name=$(basename "$al_file" .al)
-        [ "$name" = "simple" ] && continue
         src=$(example_source "$al_file" "$TMPDIR")
         compile_asm "$src" "$TMPDIR/$name.dfasm" "$TMPDIR/$name.log" || continue
         "$DFVM_AS" "$TMPDIR/$name.dfasm" "$TMPDIR/$name.mac" --exec > "$TMPDIR/$name.log" 2>&1 \

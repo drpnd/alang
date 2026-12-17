@@ -245,14 +245,6 @@ compile_only "while_loop" \
 
 echo ""
 
-echo "--- Logical Operators ---"
-compile_and_check "logic_or" \
-    "$HEADER let a: i64 = 0 let b: i64 = 5 let c: i64 = 0 mut c = a || b $FOOTER" \
-    "i64.or"
-compile_and_check "logic_and" \
-    "$HEADER let a: i64 = 5 let b: i64 = 3 let c: i64 = 0 mut c = a && b $FOOTER" \
-    "i64.and"
-
 echo "--- Enum Constructors ---"
 compile_only "enum_construct" \
     'enum Opt { Some(i32), None }
@@ -379,8 +371,8 @@ compile_and_run() {
 }
 
 # compile_fails NAME SOURCE MESSAGE
-# The compiler must stop with a non-zero status, print MESSAGE and write
-# no output file.
+# The compiler must stop with status 1 (not with a signal, and not after
+# more than 10 seconds), print MESSAGE and write no output file.
 compile_fails() {
     local name="$1"
     local src="$2"
@@ -392,8 +384,10 @@ compile_fails() {
 
     printf '%s\n' "$src" > "$al_file"
 
-    if $COMPILER "$al_file" "$o_file" > "$TMPDIR/${name}.log" 2>&1; then
-        echo "FAIL: $name - the compiler returned 0"
+    local rc=0
+    within 10 "$COMPILER" "$al_file" "$o_file" > "$TMPDIR/${name}.log" 2>&1 || rc=$?
+    if [ $rc -ne 1 ]; then
+        echo "FAIL: $name - the compiler ended with status $rc, not 1"
         FAIL=$((FAIL + 1))
     elif ! grep -a -q "$msg" "$TMPDIR/${name}.log"; then
         echo "FAIL: $name - message '$msg' not printed"
@@ -930,11 +924,12 @@ fn main() (r: i32) { mut r = f(1, 2, 3) }' \
     "wrong number of arguments: f"
 
 # A match arm with a block used to parse into a match that did nothing.
-compile_fails "error_match_arm_block" \
+# An arm may be a block with any number of statements.
+compile_and_run "match_arm_block" \
     'enum Color { Red, Green }
-fn pick(c: i64) (r: i64) { mut r = 0 match c { Red => { mut r = 1 }, Green => mut r = 2 } }
-fn main() (r: i32) { mut r = pick(Red) }' \
-    "a match arm takes one expression"
+fn pick(c: i64) (r: i64) { mut r = 0 match c { Red => { let a = 1 mut r = a + 10 }, Green => mut r = 2 } }
+fn main() (r: i64) { println(pick(Red)) println(pick(Green)) mut r = 0 }' \
+    "11 2"
 
 # A name that starts like __mem_load or __mem_store used to be compiled as
 # that builtin (__mem_load_bf16, __mem_load_f32 and __mem_store_f32 were,
@@ -1935,7 +1930,7 @@ fn main() (r: i64) {
 compile_fails "error_struct_unexpected_token" \
     'struct S { x: i64; y: i64 }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 1: a struct is { NAME: TYPE, ... }: unexpected token in it: S"
+    "line 1: expected , or } after a field, not: ;"
 
 # return alone gives the result variable (it gave 0), and a result
 # without a name, (f64), is a float (its bits came back as a whole number).
@@ -2908,6 +2903,357 @@ compile_and_run "print_str_ln" \
     "Hello
 World" exact
 
+echo "--- Logical operators ---"
+# && and || look at the right side only when the left one does not decide;
+# otherwise the value is the one of the side looked at last.
+compile_and_run "logic_stops_early" \
+    'fn say(n: i64, v: i64) (r: i64) { print(n) mut r = v }
+fn main() (r: i64) {
+    if say(1, 0) != 0 && say(2, 1) != 0 { println(100) }
+    if say(3, 1) != 0 || say(4, 1) != 0 { println(101) }
+    if say(5, 1) != 0 && say(6, 1) != 0 { println(102) }
+    if say(7, 0) != 0 || say(8, 0) != 0 { println(103) } else { println(104) }
+    let z: i64 = 0
+    if z != 0 && 10 / z > 1 { println(105) }
+    let p: i64 = 0
+    while p != 0 && __mem_load(p) > 0 { mut p = __mem_load(p) }
+    let a = z == 0 || __mem_load(p) == 1
+    if a { println(106) }
+    say(9, 0) == 0 && say(10, 1)
+    println(0)
+    mut r = 0
+}' \
+    "1 3 101 5 6 102 7 8 104 106 9 10 0"
+
+
+echo "--- match on values ---"
+compile_and_run "match_numbers" \
+    'fn f(x: i64) (r: i64) {
+    match x {
+        0 => mut r = 100,
+        -1 => mut r = 200,
+        0xff => { let y = x * 2 mut r = y },
+        _ => mut r = 300
+    }
+}
+fn main() (r: i64) { println(f(0)) println(f(0 - 1)) println(f(255)) println(f(7)) mut r = 0 }' \
+    "100 200 510 300"
+compile_and_run "match_strings_and_bools" \
+    'fn f(s: string) (r: i64) { match s { "add" => mut r = 1, "sub" => mut r = 2, "" => mut r = 3, _ => mut r = 9 } }
+fn g(b: bool) (r: i64) { match b { true => mut r = 1, false => mut r = 0 } }
+fn main() (r: i64) { println(f("add")) println(f("sub")) println(f("")) println(f("addd")) println(g(3 > 2)) println(g(2 > 3)) mut r = 0 }' \
+    "1 2 3 9 1 0"
+compile_and_run "match_first_arm_wins_and_is_read_once" \
+    'fn next(p: i64) (r: i64) { mut r = __mem_load(p) + 1 __mem_store(p, r) }
+fn main() (r: i64) { let p = __alloca(8) __mem_store(p, 0)
+    match next(p) { 2 => println(2), 1 => println(1), _ => println(9) }
+    println(__mem_load(p)) mut r = 0 }' \
+    "1 1"
+compile_and_run "match_variants_with_wildcard" \
+    'enum Op { Add(i64), Sub(i64), Nop, Halt }
+fn f(o: i64) (r: i64) { match o { Add(n) => mut r = n, Sub(_) => mut r = 5, _ => mut r = 7 } }
+fn main() (r: i64) { println(f(Add(3))) println(f(Sub(4))) println(f(Nop)) println(f(Halt)) mut r = 0 }' \
+    "3 5 7 7"
+compile_and_run "if_and_match_as_values" \
+    'fn f(x: i64) (r: i64) {
+    let a = if x > 10 { 1 } else if x > 5 { 2 } else { let t = x * 10 t }
+    let b: i64 = match a { 1 => 100, 2 => 200, _ => a }
+    mut r = if b == 100 { 0 } else { b }
+    mut r = r + 1
+}
+fn main() (r: i64) { println(f(11)) println(f(6)) println(f(3)) mut r = 0 }' \
+    "1 201 31"
+compile_and_run "ranges_and_assignment_operators" \
+    'fn main() (r: i64) {
+    let s: i64 = 0
+    for i in 1..=4 { mut s += i }
+    println(s)
+    for i in 1..4 { mut s <<= 1 }
+    println(s) mut s >>= 2 println(s) mut s |= 3 println(s) mut s &= 22 println(s) mut s ^= 0b101 println(s)
+    mut r = 0
+}' \
+    "10 80 20 23 22 19"
+
+compile_fails "error_match_not_exhaustive" \
+    'fn main() (r: i64) { let x = 3 let y = match x { 1 => 10, 2 => 20 } mut r = y }' \
+    "line 1: "
+compile_fails "error_match_unknown_variant" \
+    'enum Color { Red, Green }
+fn main() (r: i64) { let c = Red match c { Red => println(1), Blue => println(2) } mut r = 0 }' \
+    "line 2: "
+compile_fails "error_match_mixed_patterns" \
+    'enum Color { Red, Green }
+fn main() (r: i64) { let c = Red match c { Red => println(1), 3 => println(2) } mut r = 0 }' \
+    "line 2: "
+
+echo "--- Programs that must not compile ---"
+# Source that is no alang, which the compiler used to skip or to read as
+# something else.
+compile_fails "error_assignment_without_mut" \
+    'fn main() (r: i64) {
+    let x = 1
+    x = 2
+    mut r = x
+}' \
+    "line 3: an assignment begins with mut"
+compile_fails "error_assignment_operator_without_mut" \
+    'fn main() (r: i64) { let x = 1
+    x += 2
+    mut r = x }' \
+    "line 2: an assignment begins with mut"
+compile_fails "error_yield_in_a_function" \
+    'fn f() (r: i64) {
+    yield 1
+    mut r = 0 }
+fn main() (r: i64) { mut r = f() }' \
+    "line 2: yield stands in a coroutine"
+compile_fails "error_value_not_used" \
+    'fn main() (r: i64) { let x = 1
+    x == 2
+    mut r = x }' \
+    "line 2: nothing uses the value of this expression"
+compile_fails "error_value_not_used_in_loop" \
+    'fn main() (r: i64) { let x = 1
+    while x < 3 {
+        mut x = x + 1
+        x
+    }
+    mut r = x }' \
+    "line 4: nothing uses the value of this expression"
+compile_fails "error_question_mark" \
+    'fn f() (r: i64) { mut r = 1 }
+fn main() (r: i64) { let x = f()? mut r = x }' \
+    "line 2: "
+compile_fails "error_missing_parenthesis" \
+    'fn main() (r: i64) {
+    println((1 + 2)
+    mut r = 0
+}' \
+    "line 3: expected"
+compile_fails "error_missing_brace" \
+    'fn main() (r: i64) {
+    if 1 == 1 { println(1)
+    mut r = 0
+}' \
+    "has no } at its end"
+compile_fails "error_block_without_brace" \
+    'fn main() (r: i64) {
+    if 1 == 1 println(1)
+    mut r = 0
+}' \
+    "line 2: expected { to open a block"
+compile_fails "error_missing_operand" \
+    'fn main() (r: i64) { let x = 1 + mut r = x }' \
+    "line 1: expected an expression"
+compile_fails "error_junk_at_the_top" \
+    'fn main() (r: i64) { mut r = 0 }
+main()' \
+    "line 2: "
+compile_fails "error_brace_at_the_top" \
+    'fn main() (r: i64) { mut r = 0 }
+}' \
+    "line 2: "
+compile_fails "error_let_without_type_and_value" \
+    'fn main() (r: i64) { let x mut r = 0 }' \
+    "line 1: a new variable needs a type or a value: let NAME: TYPE = VALUE: x"
+compile_fails "error_type_missing" \
+    'fn f(a: ) (r: i64) { mut r = a }
+fn main() (r: i64) { mut r = f(1) }' \
+    "line 1: expected a type"
+compile_fails "error_parameter_without_comma" \
+    'fn f(a: i64 b: i64) (r: i64) { mut r = a + b }
+fn main() (r: i64) { mut r = f(1, 2) }' \
+    "line 1: expected , or ) after a parameter, not: b"
+compile_fails "error_closure_parameter_without_comma" \
+    'fn main() (r: i64) { let f = |a b| a + b mut r = f(1, 2) }' \
+    "line 1: expected , or | after a parameter of the closure, not: b"
+compile_fails "error_closure_in_call_without_comma" \
+    'fn f(a: i64, b: i64) (r: i64) { mut r = a + b }
+fn main() (r: i64) { mut r = f(1 2) }' \
+    "line 2: "
+compile_fails "error_route_extend" \
+    'fn f(p: i64) (r: i64) { mut r = p }
+route R { p if p == 1 => f }
+route extend R { p if p == 2 => f }
+fn main() (r: i64) { mut r = R(1) }' \
+    "line 3: "
+compile_fails "error_pipeline" \
+    'fn main() (r: i64) { mut r = 0 }
+pipeline P { a |> b }' \
+    "line 2: "
+compile_fails "error_variant_twice" \
+    'enum A { X, Y }
+enum B { Y, Z }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: there is a variant of this name already"
+compile_fails "error_number_too_large" \
+    'fn main() (r: i64) { let x = 18446744073709551616 mut r = 0 }' \
+    "line 1: a whole number has at most 64 bits"
+compile_fails "error_hex_number_too_large" \
+    'fn main() (r: i64) { let x = 0x10000000000000000 mut r = 0 }' \
+    "line 1: a whole number has at most 64 bits"
+compile_fails "error_letters_after_a_number" \
+    'fn main() (r: i64) { let x = 12abc mut r = 0 }' \
+    "line 1: a number ends before a letter"
+compile_fails "error_parallel_for" \
+    'fn main() (r: i64) {
+    par for i in 0..4 { println(i) }
+    mut r = 0 }' \
+    "line 2: nothing uses the value"
+for bad in 'f(1)' 'map(f, 1)' 'filter()' 'reduce(f)' 'reduce(f, 1) |> f' 'map(|a, b| a)' '3' '|> f'; do
+    compile_fails "error_graph_stage: $bad" \
+        'fn f(x: i64) (r: i64) { mut r = x }
+graph g { source("file:x") |> '"$bad"' |> sink("stdout") }' \
+        "error: line 2: "
+done
+compile_fails "error_graph_source_uri" \
+    'graph g { source("x") |> sink("stdout") }' \
+    "line 1: a source is file:PATH, tcp-listen:PORT or tcp:PORT: x"
+compile_fails "error_graph_sink_uri" \
+    'graph g { source("file:x") |> sink("out") }' \
+    "line 1: a sink is stdout, file:PATH or tcp:PORT: out"
+compile_fails "error_graph_without_sink" \
+    'graph g { source("file:x") }' \
+    "line 1: expected |> and a stage or sink"
+
+# A stage whose name begins with s was taken for a source or a sink and
+# left out.
+printf '\003\000\000\000\000\000\000\000' > "$TMPDIR/graph_square.bin"
+compile_and_run "graph_stage_named_square" \
+    'fn square(x: i64) (r: i64) { mut r = x * x }
+graph g { source("file:'"$TMPDIR"'/graph_square.bin") |> square |> sink("stdout") }' \
+    "9"
+compile_and_run "graph_reduce_from_a_constant" \
+    'let START: i64 = 40
+fn add(x: i64, acc: i64) (r: i64) { mut r = x + acc }
+graph g { source("file:'"$TMPDIR"'/graph_square.bin") |> reduce(add, -START - 2) |> sink("stdout") }' \
+    "-39"
+
+# The error names the file when it is not the one given to the compiler.
+printf 'fn broken() (r: i64) {\n    let x = 1\n    x = 2\n    mut r = x\n}\n' > "$TMPDIR/broken_part.al"
+compile_fails "error_in_an_imported_file" \
+    'import "'"$TMPDIR"'/broken_part.al"
+fn main() (r: i64) { mut r = broken() }' \
+    "error: $TMPDIR/broken_part.al: line 3: an assignment begins with mut"
+compile_fails "error_after_an_import_names_its_own_line" \
+    'import "lib/buf.al"
+fn main() (r: i64) {
+    nothing_there(1)
+    mut r = 0 }' \
+    "error: line 3: unknown function: nothing_there"
+
+# A parameter list that ends at a brace kept the parser waiting for its ).
+compile_fails "error_parameters_without_end" \
+    'fn main() (r: i64) { mut r = 0 }
+fn broken( {' \
+    "line 2: expected a parameter, NAME: TYPE, or ), not: {"
+
+# Programs with tokens left out, doubled and changed: the compiler ends,
+# with a message when it writes nothing (parser_fuzz.py).
+TOTAL=$((TOTAL + 1))
+if python3 selfhost/tests/parser_fuzz.py "$COMPILER" "$TMPDIR/parser_fuzz" \
+    "${PARSER_FUZZ_SEED:-1}" "${PARSER_FUZZ:-300}" > "$TMPDIR/parser_fuzz.log" 2>&1; then
+    echo "PASS: damaged_programs"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: damaged_programs"
+    tail -20 "$TMPDIR/parser_fuzz.log"
+    FAIL=$((FAIL + 1))
+fi
+
+# Several errors of one program are reported in one run.
+compile_fails "error_second_of_two" \
+    'fn main() (r: i64) {
+    let x = 1
+    x = 2
+    let y = 1 +
+    mut r = x
+}' \
+    "line 5: expected an expression"
+
+echo "--- if and match that give a value ---"
+compile_and_run "if_at_the_end_of_a_function" \
+    'fn f(x: i64) (r: i64) { if x > 1 { 5 } else if x == 1 { return 7 } else { 6 } }
+fn half(x: i64) (r: f64) { if x > 10 { x / 4.0 } else { 1 } }
+fn tail(xs: [i64]) (r: [i64]) { if xs.len > 1 { xs[1..] } else { xs } }
+fn set(x: i64) (r: i64) { mut r = 9 if x > 1 { 5 } else { 6 } }
+fn main() (r: i64) {
+    let xs: [i64] = make([i64], 5)
+    println(f(3)) println(f(1)) println(f(0)) __fprint(half(14) * 10)
+    println(tail(xs).len) println(tail(xs[..1]).len) println(set(3)) mut r = 0
+}' \
+    "5 7 6 35 4 1 9"
+compile_and_run "match_at_the_end_of_a_function" \
+    'enum E { A(i64), B, C }
+fn g(x: i64) (r: i64) { match x { 1 => 5, 2 => { let y = x * 100 y }, _ => 6 } }
+fn h(e: i64) (r: i64) { match e { A(n) => n, B => 2, C => 3 } }
+fn main() (r: i64) { println(g(1)) println(g(2)) println(g(3)) println(h(A(42))) println(h(B)) println(h(C)) mut r = 0 }' \
+    "5 200 6 42 2 3"
+compile_and_run "return_an_if_or_a_match" \
+    'fn f(x: i64) (r: i64) { return if x > 1 { 5 } else { 6 } }
+fn g(x: i64) (r: i64) { if x == 9 { return match x { 9 => 1, _ => 2 } } mut r = 3 }
+fn main() (r: i64) { println(f(3)) println(f(0)) println(g(9)) println(g(8)) mut r = 0 }' \
+    "5 6 1 3"
+compile_fails "error_if_as_an_argument" \
+    'fn main() (r: i64) {
+    println(if 1 == 1 { 3 } else { 4 }) mut r = 0 }' \
+    "line 2: if and match give a value only behind"
+compile_fails "error_pattern_twice" \
+    'fn main() (r: i64) { let x = 3
+    match x { 1 => println(1),
+              1 => println(2), _ => println(3) } mut r = 0 }' \
+    "line 3: this arm never runs"
+
+echo "--- Names that are missing or there twice ---"
+compile_fails "error_mut_of_an_unknown_name" \
+    'fn main() (r: i64) { let count = 1
+    mut cuont = 2 mut r = count }' \
+    "line 2: mut changes a variable, and there is none of this name here (let makes a new one): cuont"
+compile_fails "error_mut_of_an_unknown_name_in_a_closure" \
+    'fn main() (r: i64) {
+    let c = |x: i64| (r: i64) { mut z = 3 mut r = x } println(c(1)) mut r = 0 }' \
+    "line 2: mut changes a variable"
+compile_fails "error_field_of_no_struct" \
+    'struct P { x: i64 }
+let G: i64 = 0
+fn main() (r: i64) { mut G.x = 3
+    mut r = 0 }' \
+    "line 3: only a field of a struct variable of this function can be set: x"
+compile_fails "error_reading_a_field_of_no_struct" \
+    'struct P { x: i64 }
+let G: i64 = 0
+fn main() (r: i64) { println(G.x) mut r = 0 }' \
+    "line 3: only a struct variable of this function has fields that can be read: x"
+compile_fails "error_global_twice" \
+    'let G: i64 = 1
+let G: i64 = 2
+fn main() (r: i64) { println(G) mut r = 0 }' \
+    "line 2: there is a global of this name already: G"
+compile_fails "error_struct_twice" \
+    'struct P { x: i64 }
+struct P { y: i64 }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: there is a struct of this name already: P"
+compile_fails "error_field_twice" \
+    'struct P { x: i64, x: i64 }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: there is a field of this name already: x"
+compile_fails "error_parameter_twice" \
+    'fn f(a: i64, a: i64) (r: i64) { mut r = a }
+fn main() (r: i64) { println(f(1, 2)) mut r = 0 }' \
+    "line 1: there is a parameter or a result of this name already: a"
+
+echo "--- Functions that are missing or there twice ---"
+compile_fails "error_undefined_function" \
+    'fn main() (r: i64) { let a: i64 = 3
+    println(no_such_fn(a)) mut r = 0 }' \
+    "line 2: unknown function: no_such_fn"
+compile_fails "error_function_defined_twice" \
+    'fn f() (r: i64) { mut r = 1 }
+fn f() (r: i64) { mut r = 2 }
+fn main() (r: i64) { println(f()) mut r = 0 }' \
+    "line 2: defined twice: f"
+
 echo "--- Object File Output ---"
 compile_only "valid_object" "$HEADER $FOOTER"
 
@@ -2946,11 +3292,12 @@ else
     FAIL=$((FAIL + 1))
 fi
 
-# A call of a function that the file does not define is left to the
+# A call of a function that the file declares with extern fn is left to the
 # linker in an object file, so that a program can be compiled file by
 # file.  With ALANG_LINK=ld the two object files are linked and run too.
 TOTAL=$((TOTAL + 1))
-echo 'fn main() (r: i64) { println(lib_add(40, 2)) mut r = 0 }' > "$TMPDIR/two_main.al"
+echo 'extern fn lib_add(a: i64, b: i64) (r: i64)
+fn main() (r: i64) { println(lib_add(40, 2)) mut r = 0 }' > "$TMPDIR/two_main.al"
 echo 'fn lib_add(a: i64, b: i64) (r: i64) { mut r = a + b }' > "$TMPDIR/two_lib.al"
 two_result=""
 for part in two_main two_lib; do
@@ -3034,43 +3381,6 @@ else
     FAIL=$((FAIL + 1))
 fi
 
-# A call of a function that no file defines: the assembler reports it when
-# it writes an executable, and writes no file.
-TOTAL=$((TOTAL + 1))
-echo 'fn main() (r: i64) { let a: i64 = 3 println(no_such_fn(a)) mut r = 0 }' > "$TMPDIR/undef_fn.al"
-rm -f "$TMPDIR/undef_fn"
-if exec_build "$TMPDIR/undef_fn.al" "$TMPDIR/undef_fn"; then
-    echo "FAIL: error_undefined_function - the compiler and the assembler returned 0"
-    FAIL=$((FAIL + 1))
-elif ! grep -a -q "unknown function: no_such_fn" "$TMPDIR/undef_fn.log"; then
-    echo "FAIL: error_undefined_function - message 'unknown function: no_such_fn' not printed"
-    FAIL=$((FAIL + 1))
-elif [ -e "$TMPDIR/undef_fn" ]; then
-    echo "FAIL: error_undefined_function - an executable was written despite the error"
-    FAIL=$((FAIL + 1))
-else
-    echo "PASS: error_undefined_function"
-    PASS=$((PASS + 1))
-fi
-
-# A function defined twice: the assembler reports the second one and
-# writes no file.
-TOTAL=$((TOTAL + 1))
-printf 'fn f() (r: i64) { mut r = 1 }\nfn f() (r: i64) { mut r = 2 }\nfn main() (r: i64) { println(f()) mut r = 0 }\n' > "$TMPDIR/twice_fn.al"
-rm -f "$TMPDIR/twice_fn"
-if exec_build "$TMPDIR/twice_fn.al" "$TMPDIR/twice_fn"; then
-    echo "FAIL: error_function_defined_twice - the compiler and the assembler returned 0"
-    FAIL=$((FAIL + 1))
-elif ! grep -a -q "defined twice: f" "$TMPDIR/twice_fn.log"; then
-    echo "FAIL: error_function_defined_twice - message 'defined twice: f' not printed"
-    FAIL=$((FAIL + 1))
-elif [ -e "$TMPDIR/twice_fn" ]; then
-    echo "FAIL: error_function_defined_twice - an executable was written despite the error"
-    FAIL=$((FAIL + 1))
-else
-    echo "PASS: error_function_defined_twice"
-    PASS=$((PASS + 1))
-fi
 set -e
 
 echo ""
