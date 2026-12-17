@@ -2,8 +2,10 @@
 // page: one graph of coroutines over daemons and pages.
 //
 // The node view writes the jobs of a picture, a few rows each.  The
-// compute nodes on three hosts take them, each as many as it can, and draw
-// paints what comes back.  A click into the picture starts the next one.
+// compute nodes on the hosts of the group workers take them, each as many
+// as it can, and draw paints what comes back.  A click into the picture
+// starts the next one.  When a host is lost, the others compute its rows,
+// and when it is back it takes part again.
 //
 //   bash examples/graph/build.sh OUT        (and see index.html)
 //
@@ -182,10 +184,11 @@ fn paint(t: i64) (r: i64) {
     mut r = __release(b, 24)
 }
 
+// The hosts in the order of index.html.
 fn host_name(i: i64) (r: string) {
-    mut r = "#left"
-    if i == 1 { mut r = "#right" }
-    if i == 2 { mut r = "#helper" }
+    mut r = "#first"
+    if i == 1 { mut r = "#page" }
+    if i == 2 { mut r = "#second" }
 }
 
 coro draw(tiles: chan<msg>, pictures: i64) {
@@ -232,12 +235,12 @@ fn tile(m: msg) (r: i64) {
             mut blue = wave(v * 2 + 70, 60, 250)
         }
         if i % WIDTH < STRIP {
-            // the host: blue, orange, green, as in index.html
+            // the host: blue, green, orange, as in index.html
             mut red = 56
             mut green = 189
             mut blue = 248
-            if host == 1 { mut red = 251 mut green = 146 mut blue = 60 }
-            if host == 2 { mut red = 74 mut green = 222 mut blue = 128 }
+            if host == 1 { mut red = 74 mut green = 222 mut blue = 128 }
+            if host == 2 { mut red = 251 mut green = 146 mut blue = 60 }
         }
         mut g_pixels[to + i * 4] = red
         mut g_pixels[to + i * 4 + 1] = green
@@ -272,8 +275,6 @@ graph mandel {
     jobs = chan<msg>(16)
     tiles = chan<msg>(16)
     @page/view |> jobs
-    jobs |> @left/compute[0](0) |> tiles
-    jobs |> @right/compute[0](1) |> tiles
-    jobs |> @helper/compute[1](2) |> tiles
+    jobs |> @workers[]/compute[0](graph_place()) |> tiles
     tiles |> @page/draw(graph_num(0, 0))
 }

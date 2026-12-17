@@ -8,7 +8,7 @@
   :root {
     color-scheme: dark;
     --page: #0b1120; --panel: #111a2e; --line: #2a3850; --text: #e2e8f0; --quiet: #94a3b8; --bad: #fca5a5;
-    --left: #38bdf8; --right: #fb923c; --helper: #4ade80;
+    --first: #38bdf8; --second: #fb923c; --helper: #4ade80;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
@@ -20,13 +20,16 @@
   legend { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 0 8px; font-weight: 600; }
   legend::before { content: ""; width: 12px; height: 12px; border-radius: 3px; background: var(--host); }
   legend output { margin-left: auto; font-weight: 400; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  fieldset.lost legend::before { background: none; outline: 2px solid var(--host); outline-offset: -2px; }
+  fieldset.lost output { display: none; }
+  fieldset.lost legend::after { content: "lost"; margin-left: auto; font-weight: 400; color: var(--bad); }
   input, button { font: inherit; color: inherit; min-height: 40px; width: 100%; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
   input::placeholder { color: var(--quiet); }
   input:disabled { color: var(--quiet); }
   button { cursor: pointer; font-weight: 600; background: #0369a1; border-color: #0284c7; }
   button:hover { background: #0284c7; }
   button.stop { background: var(--panel); border-color: var(--bad); color: var(--bad); }
-  :focus-visible { outline: 2px solid var(--left); outline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--first); outline-offset: 2px; }
   p { margin: 12px 0 0; color: var(--quiet); font-variant-numeric: tabular-nums; min-height: 24px; overflow-wrap: anywhere; }
   p.bad { color: var(--bad); }
   @media (max-width: 800px) { main { grid-template-columns: minmax(0, 1fr); } }
@@ -40,18 +43,18 @@
     <p id="state" role="status"></p>
   </div>
   <form id="hosts">
-    <fieldset style="--host: var(--left)">
-      <legend>Daemon <output id="left"></output></legend>
+    <fieldset style="--host: var(--first)">
+      <legend>Daemon <output id="first"></output></legend>
       <input id="url" type="url" value="http://127.0.0.1:3386" aria-label="Address of the daemon" required>
       <input id="token" type="password" placeholder="Token, from ~/.dfvmd/token" aria-label="Token of the daemon" autocomplete="off" required>
     </fieldset>
-    <fieldset style="--host: var(--right)">
-      <legend>Second daemon <output id="right"></output></legend>
+    <fieldset style="--host: var(--second)">
+      <legend>Second daemon <output id="second"></output></legend>
       <input id="url2" placeholder="Address, as the first one reaches it" aria-label="Address of the second daemon">
       <input id="token2" type="password" placeholder="Token" aria-label="Token of the second daemon" autocomplete="off">
     </fieldset>
     <fieldset style="--host: var(--helper)">
-      <legend>This page <output id="helper"></output></legend>
+      <legend>This page <output id="page"></output></legend>
     </fieldset>
     <button id="start">Start</button>
   </form>
@@ -79,12 +82,25 @@
     const daemon = await connect($("url").value, $("token").value);
     const program = await daemon.load(await (await fetch("mandel.dfasm")).text());
     const second = $("url2").value.trim();
+    // the group workers, in the order of host_name in mandel.al
+    const hosts = ["first", "page", "second"].map((id) => $(id).closest("fieldset"));
+    const workers = ["here", "join"];
+    if (second) workers.push({ url: second, token: $("token2").value.trim() });
+    for (const host of hosts) host.className = "";
     run = runGraph(program, new URLSearchParams(location.search).getAll("arg"), {
-      hosts: { right: second ? { url: second, token: $("token2").value.trim() } : "here" },
+      hosts: { workers },
       // the page draws, and one of its web workers computes
-      join: { page: { tools, ...pageOptions() }, helper: { tools, worker: true } },
+      join: { page: { tools, ...pageOptions() }, workers: { tools, worker: true } },
       print: (text) => say(text.trim()),
-      event: (m) => { if (m.started) say("Click into the picture to zoom in, with the right button to zoom out."); },
+      event: (m) => {
+        if (m.started) say("Click into the picture to zoom in, with the right button to zoom out.");
+        const [, i] = /^workers\[(\d)\]$/.exec(m.host) ?? [];
+        if (i && "lost" in m) {
+          hosts[i].className = "lost";
+          say(m.lost + ". The others go on with its rows.", true);
+        }
+        if (i && m.ready) hosts[i].className = "";
+      },
     });
     const { reason, detail, host } = await run.result;
     if (reason === "stopped") say("Stopped.");
