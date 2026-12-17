@@ -1,12 +1,15 @@
 # graphview: the graph of an alang program
 
-A read-only viewer of the graph that the compiler writes
-(`parser --emit-graph`, [FORMAT.md](FORMAT.md)): phase 1 of the graph
-editor of `docs/design/26-graph-editor.md` in the design documents. It
-draws the processes of a program (the main thread, coroutines and
-threads) with the channels between them, the calls inside every
-function, the `graph` blocks and the routes, and it keeps where you move
-the cards in a file beside the source.
+A viewer and editor of the graph that the compiler writes
+(`parser --emit-graph`, [FORMAT.md](FORMAT.md)): phases 1 and 2 of the
+graph editor of `docs/design/26-graph-editor.md` in the design
+documents. It draws the processes of a program (the main thread,
+coroutines and threads) with the channels between them, the calls
+inside every function, the `graph` blocks and the routes, and it keeps
+where you move the cards in a file beside the source. With
+`graphview.sh --edit` it also edits the `graph` block and the
+capacities of channels, and writes the edits to the source
+([Editing](#editing)).
 
 ```bash
 ALANG_COMPILER=/tmp/alang-fp/g1/parser tools/graphview/graphview.sh examples/gemma4_cpu/fast/gemma4_fast.al
@@ -81,15 +84,71 @@ has them.
 A view is `processes` (one card a process), `processes:calls`,
 `fn:NAME`, `graph:NAME` or `route:NAME`; a card is named by its path in
 the program: `PROCESS/FUNCTION` in the processes, `FUNCTION/CALLEE#K`
-(the K-th call of CALLEE) in a function, `GRAPH/NODE#K` in a graph
-(K: the place of the node in the block, from 0).
+(the K-th call of CALLEE) in a function, `GRAPH/FN#K` in a graph (the
+K-th node of the block that runs FN, from 1).
+
+## Editing
+
+```bash
+ALANG_COMPILER=/tmp/alang-fp/g1/parser tools/graphview/graphview.sh --edit examples/graph/mandel.al --open
+```
+
+`graphview.sh --edit PROG.al [--port N] [--open]` (or `graphedit.py`)
+serves the page on 127.0.0.1 and prints its address, with a key in it
+that every request needs. Run it where you compile the program: the
+paths of imports are relative to that directory. Then:
+
+- **A node** of a graph block (click it): its host (`@HOST/`, or a group
+  of hosts, `@HOST[]/`), its copies, its arguments, and the edge that
+  each of its channels reads or writes (of the same type). **Remove
+  the node**: a node with one edge in and one out of the same type
+  leaves its place to the edge in; else what only lived through it (the
+  edges it alone wrote or read, and the nodes that would be left
+  without an edge) goes too, and the page asks first, with the list.
+- **An edge** (click its label): its name, type and capacity; an edge
+  without a name (`A |> B`) gets one and a declaration. **Insert a node
+  on the edge**: a function of one channel in and one out, or a new
+  coroutine, which is written before the block (it passes on what it
+  reads).
+- **Nothing chosen**: add a node that reads and writes edges that are
+  there, of a function or a new coroutine.
+- **A channel made by `__chan_create`**, in any view (click it): its
+  capacity, at each place that makes it.
+- **Undo** and **Redo** in the bar, for the edits made here.
+
+Every edit is a change of the text at the places the compiler gave
+([FORMAT.md](FORMAT.md), "Places in the source"). The page makes it
+(`graphview.js`, "Editing") and refuses one that would leave an edge
+without a node that writes it or one that reads it, or a node without
+its channels, as the compiler does. The server applies it to a copy of
+the files, compiles the copy (`--emit-graph`), and writes the files only
+when it compiles; else the page shows the errors and nothing changes.
+A statement of the block whose nodes change is written again, one node
+or chain of nodes a line (a comment inside it is lost; one after it on
+its line stays). The positions of the cards are written to
+`PROG.layout.json` as you move them, and stay after an edit. The page
+asks every two seconds whether a file changed on disk: an edit in a
+text editor shows in the graph, and while the program does not compile
+the page shows the errors and the last graph that compiled, and edits
+wait.
+
+Not edited here: a stream graph (`source |> f |> sink`), the code of
+functions, and the processes view beyond capacities (the topology there
+is code: decision E1). A coroutine that a removed node ran stays in the
+source. The language has one graph block a program and no graph inside
+another, so nodes cannot be grouped into a subgraph yet (E6, declared
+topology, is phase 3).
 
 ## Files
 
-- `graphview.sh`: writes the page.
+- `graphview.sh`: writes the page, or serves it to edit (`--edit`).
 - `graphview.html`: the page, its styles and the key.
-- `graphview.js`: the model and the views (no DOM: `test.js` runs them
-  in deno), then the page.
-- `test.js`: tests of the views (`selfhost/tests/run_graph_tests.sh`
-  runs them with the other tests of the graph).
+- `graphview.js`: the model, the views and the edits (no DOM: `test.js`
+  and `test_edit.js` run them in deno), then the page.
+- `graphedit.py`: the server that writes the edits (python3, nothing
+  else).
+- `test.js`, `test_edit.js`, `test_server.py`: tests of the views, of
+  the edits (each compiles, and the edited programs run) and of the
+  server (`selfhost/tests/run_graph_tests.sh` runs them with the other
+  tests of the graph).
 - `FORMAT.md`: the JSON of `--emit-graph`.

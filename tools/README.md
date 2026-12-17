@@ -6,6 +6,8 @@
 the graph that the self-hosting compiler writes with `--emit-graph`: the
 processes of the program (main, coroutines, threads) and the channels
 between them, the calls of every function, `graph` blocks and routes.
+`graphview.sh --edit PROG.al` serves it to edit the `graph` block and
+the capacities of channels, and writes the edits to the source.
 See [graphview/README.md](graphview/README.md), and
 [graphview/FORMAT.md](graphview/FORMAT.md) for the JSON. dfv and aldb
 below are tools of the C bootstrap.

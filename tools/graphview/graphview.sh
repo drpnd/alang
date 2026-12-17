@@ -1,11 +1,15 @@
 #!/bin/sh
 # graphview.sh PROG.al [OUT.html]
+# graphview.sh --edit PROG.al [--port N] [--open]
 # Writes one HTML page that draws the graph of an alang program: the
 # compiler writes the graph (--emit-graph), and the page gets it, the
 # source files it names and the layout of PROG.layout.json beside the
 # source (when there is one). The page works from disk, with no server
 # and nothing from the network. OUT.html is PROG.html in the current
 # directory when it is left out.
+#
+# With --edit it serves the page on 127.0.0.1 instead (graphedit.py), and
+# the edits of the graph in the page are written to the source.
 #
 # Environment:
 #   ALANG_COMPILER   the compiler (selfhost/parser.al built); else
@@ -16,8 +20,12 @@
 
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+if [ "${1:-}" = "--edit" ]; then
+    shift
+    exec python3 "$here/graphedit.py" "$@"
+fi
 if [ $# -lt 1 ] || [ $# -gt 2 ]; then
-    echo "usage: graphview.sh PROG.al [OUT.html]" >&2
+    echo "usage: graphview.sh PROG.al [OUT.html] | --edit PROG.al [--port N] [--open]" >&2
     exit 2
 fi
 prog=$1

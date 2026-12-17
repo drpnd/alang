@@ -33,8 +33,8 @@ HTTP, WebSocket, encrypted connections, processes, graphs, the page of a
 web app, the screen of an iOS app), `dfvm/` (the DFVM format, interpreters
 in C, Rust and Swift, and the daemon `dfvmd` in `dfvm/daemon/`), `web/`
 (JavaScript for pages), `ios/AlangKit/` (Swift package), `examples/`,
-`tools/` (graphview, the viewer of the graph of a program; dfv and aldb,
-two tools on top of the bootstrap).
+`tools/` (graphview, the viewer and editor of the graph of a program;
+dfv and aldb, two tools on top of the bootstrap).
 
 ## Language
 
@@ -80,8 +80,9 @@ only). `selfhost/tests/common.sh` has the shared helpers.
   code and WebAssembly; it also checks that `rt_text` is up to date
 - `run_examples.sh`, `run_cross_compile.sh`: every program in
   `examples/`, here and for the other systems
-- `run_graph_tests.sh`: the graph of a program (`--emit-graph`) and its
-  viewer, `tools/graphview` (the viewer's tests need deno)
+- `run_graph_tests.sh`: the graph of a program (`--emit-graph`), its
+  viewer and its editor, `tools/graphview` (the tests of the viewer and
+  of the edits need deno)
 - `run_vec_tests.sh`, `run_kernel_tests.sh`: vector kernels and kernel
   functions; `run_web_tests.sh` (needs deno); `run_ios_tests.sh` (macOS);
   `run_gemma_check.sh`; `run_qemu_tests.sh`

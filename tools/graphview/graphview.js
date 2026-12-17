@@ -689,12 +689,15 @@ function gvGraphScene(M, g) {
                 lb: i < ids.length - 1 ? '|>' : ''});
         return S;
     }
+    // a node is GRAPH/FN#K, the K-th node of function FN
+    const nth = new Map();
     const nodes = g.nodes.map((n, i) => {
         const T = M.fn.get(n.fn), l = [];
+        nth.set(n.fn, (nth.get(n.fn) || 0) + 1);
         if (n.host != null) l.push('on ' + n.host + (n.group ? ', a group of hosts' : ''));
         if (n.copies != null) l.push('copies: ' + (n.copies == '0' ? 'one a host' : n.copies));
         if (n.args) l.push('args: ' + n.args);
-        return gvCard(g.name + '/' + n.fn + '#' + i, T ? gvFnK(T) : 'coro', n.fn,
+        return gvCard(g.name + '/' + n.fn + '#' + nth.get(n.fn), T ? gvFnK(T) : 'coro', n.fn,
             n.host != null ? '@' + n.host : 'node', l,
             {go: T ? n.fn : null, many: !!(n.group || (n.copies != null && n.copies != '1')),
                 gnode: i, graph: g.name, line: n.line});
@@ -901,8 +904,8 @@ function gvRender(S, R, sel) {
         }
         gs += '</g>';
     }
-    const hiNode = sel && sel[0] != 'e' ? sel : null, labs = [];
-    const isHi = (e, i) => sel == 'e' + i || (hiNode && (e.f == hiNode || e.t == hiNode));
+    const hiNode = sel && sel[0] != '#' ? sel : null, labs = [];
+    const isHi = (e, i) => sel == '#' + i || (hiNode && (e.f == hiNode || e.t == hiNode));
     for (const g of gvGeometry(S, R, (e, i) => e.k != 'data' || e.near || isHi(e, i))) {
         const e = g.e, hi = isHi(e, g.i);
         const mk = hi ? 'ah' : e.k == 'chan' ? 'ac' : e.k == 'call' ? 'ai' : 'as';
@@ -946,6 +949,526 @@ function gvRender(S, R, sel) {
     return {svg: GV_DEFS + gs + es + ns + ls, w: Math.ceil(W), h: Math.ceil(H)};
 }
 
+// === Editing ===
+//
+// An edit of the graph is a list of changes of the text, each one
+// {file, start, end, old, text}: the bytes start to end of the file, which
+// hold old, become text (the places are those of --emit-graph, in bytes of
+// the file). The server applies them, compiles the program and keeps the
+// change only when it compiles (graphedit.py). Every edit here keeps the
+// graph whole: each edge has a node that writes it and one that reads it,
+// and each node has as many edges as its coroutine has channels.
+//
+// A statement of a graph block whose nodes change is written again with
+// one statement a node, `(ins) |> NODE |> (outs)`, with named edges: an
+// edge without a name in it gets one and a declaration.
+
+const GV_ENC = new TextEncoder(), GV_DEC = new TextDecoder();
+const GV_WORDS = new Set(['fn', 'let', 'mut', 'if', 'else', 'while', 'for', 'match',
+    'return', 'break', 'continue', 'struct', 'enum', 'extern', 'graph', 'coro',
+    'yield', 'await', 'import', 'pub', 'use', 'mod', 'package', 'route', 'extend',
+    'pipeline', 'in', 'loop', 'true', 'false', 'here', 'chan', 'stream', 'kernel',
+    'export', 'source', 'sink', 'map', 'filter', 'reduce']);
+const GV_TYPES = ['i64', 'i32', 'i16', 'i8', 'u64', 'u32', 'u16', 'u8', 'f64', 'f32', 'bool', 'msg'];
+
+// The bytes of a source file of the bundle D.
+function gvBytes(D, path) {
+    D.bytes = D.bytes || {};
+    if (!D.bytes[path]) {
+        if (!D.sources || D.sources[path] == null) throw new Error('no source of ' + path);
+        D.bytes[path] = GV_ENC.encode(D.sources[path]);
+    }
+    return D.bytes[path];
+}
+const gvCut = (b, s, e) => GV_DEC.decode(b.subarray(s, e));
+const gvLineStart = (b, p) => { while (p > 0 && b[p - 1] != 10) p--; return p; };
+const gvLineEnd = (b, p) => { while (p < b.length && b[p] != 10) p++; return p; };
+const gvBlank = (b, s, e) => { for (let p = s; p < e; p++) if (b[p] != 32 && b[p] != 9 && b[p] != 13) return false; return true; };
+const gvIdent = s => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) && !GV_WORDS.has(s);
+
+// The type T of chan<T>, or null.
+const gvChanType = t => { const m = /^chan<\s*(\w+)\s*>$/.exec(t || ''); return m ? m[1] : null; };
+
+// The channels a function takes as a node of a graph: the types of those
+// it reads and of those it writes (a node gets the channels it reads, then
+// those it writes, then its arguments), and its other parameters. A
+// function that is no coroutine is a node of one value: it reads its
+// parameter and writes its result, if it has one. g: a graph where the
+// function is a node already, whose counts win.
+function gvPorts(M, name, g) {
+    const F = M.fn.get(name);
+    if (!F) return null;
+    if (F.kind != 'coro') {
+        if (F.params.length != 1) return null;
+        return {ins: [F.params[0].type], outs: F.results.length ? [F.results[0].type] : [], args: [], fn: false};
+    }
+    const ch = [], args = [];
+    for (const p of F.params) {
+        const t = gvChanType(p.type);
+        if (t != null && !args.length) ch.push({name: p.name, type: t}); else args.push(p);
+    }
+    // what the body does with each channel
+    const rd = new Set(), wr = new Set();
+    const walk = steps => {
+        for (const s of steps) {
+            const u = (s.use || [])[0];
+            if (s.op == 'recv' && u) rd.add(u);
+            if ((s.op == 'send' || s.op == 'close') && u) wr.add(u);
+            if (s.loop && /^in \w+$/.test(s.loop)) rd.add(s.loop.slice(3));
+            if (s.body) walk(s.body);
+            for (const a of s.arms || []) walk(a);
+        }
+    };
+    walk(F.body);
+    let n = ch.length;
+    const node = g && g.nodes.find(x => x.fn == name);
+    if (node) n = (node.reads || []).length;
+    else {
+        // the reads come first: up to the first channel that is only written
+        n = ch.findIndex(c => wr.has(c.name) && !rd.has(c.name));
+        if (n < 0) n = ch.length && !ch.some(c => rd.has(c.name)) ? ch.length - 1 : ch.length;
+    }
+    return {ins: ch.slice(0, n).map(c => c.type), outs: ch.slice(n).map(c => c.type),
+        inNames: ch.slice(0, n).map(c => c.name), outNames: ch.slice(n).map(c => c.name), args, fn: true};
+}
+
+// The parts of a node as written: host, group, name, copies, arguments.
+function gvNodeParts(b, n) {
+    const a = n.at, cut = p => p ? gvCut(b, p[0], p[1]) : '';
+    const h = cut(a.host), c = cut(a.copies), x = cut(a.args);
+    return {host: h ? h.replace(/^@\s*/, '').replace(/\s*(\[\s*\])?\s*\/$/, '') : '',
+        group: /\[\s*\]\s*\/$/.test(h), name: cut(a.name),
+        copies: c ? c.replace(/^\[/, '').replace(/\]$/, '') : '',
+        args: x ? x.replace(/^\(/, '').replace(/\)$/, '') : ''};
+}
+// A host as it may be typed: left, @left, @left/ or @left[]/.
+const gvHost = h => String(h || '').trim().replace(/^@/, '').replace(/\s*(\[\s*\])?\s*\/?$/, '');
+function gvNodeText(p) {
+    return (p.host ? '@' + p.host + (p.group ? '[]' : '') + '/' : '') + p.name +
+        (p.copies !== '' && p.copies != null ? '[' + p.copies + ']' : '') +
+        (p.args !== '' && p.args != null ? '(' + p.args + ')' : '');
+}
+
+// What an edit of graph block g needs to know: its file, statements,
+// nodes and edges, and the names taken.
+function gvEditDoc(D, M, g) {
+    if (!g.at) throw new Error('the graph has no places: write it again with a newer compiler');
+    const file = M.G.files[g.file], b = gvBytes(D, file);
+    const GD = {D, M, g, file, b, stmts: g.at.stmts.map(([k, s, e], i) => ({i, k, s, e})),
+        nodes: [], edges: new Map(), names: new Set(M.fn.keys())};
+    g.nodes.forEach((n, i) => GD.nodes.push({i, fn: n.fn, at: n.at, stmt: n.at.stmt,
+        reads: (n.reads || []).slice(), writes: (n.writes || []).slice(),
+        text: gvCut(b, n.at.span[0], n.at.span[1])}));
+    for (const id of g.edges) {
+        const c = M.chan.get(id);
+        GD.edges.set(id, {id, name: c.name, type: c.type || 'i64', cap: c.cap, at: c.at || {uses: []},
+            anon: !c.name, writers: [], readers: []});
+        if (c.name) GD.names.add(c.name);
+    }
+    for (const n of GD.nodes) {
+        for (const e of n.reads) GD.edges.get(e).readers.push(n.i);
+        for (const e of n.writes) GD.edges.get(e).writers.push(n.i);
+    }
+    for (const s of GD.stmts) {
+        const m = s.k == 'let' && /^let\s+([A-Za-z_]\w*)/.exec(gvCut(b, s.s, s.e));
+        if (m) GD.names.add(m[1]);
+    }
+    const first = GD.stmts[0];
+    GD.indent = first ? gvCut(b, gvLineStart(b, first.s), first.s) : '    ';
+    if (!/^[ \t]*$/.test(GD.indent)) GD.indent = '    ';
+    return GD;
+}
+
+// A name for a new edge, from base.
+function gvFresh(GD, base) {
+    base = String(base || 'edge').replace(/[^A-Za-z0-9_]/g, '_').replace(/^([0-9])/, '_$1') || 'edge';
+    let n = base, k = 2;
+    while (GV_WORDS.has(n) || GD.names.has(n)) n = base + k++;
+    GD.names.add(n);
+    return n;
+}
+
+const gvEdit = (GD, file, s, e, text) => ({file: file || GD.file, start: s, end: e,
+    old: gvCut(GD.file == (file || GD.file) ? GD.b : gvBytes(GD.D, file), s, e), text});
+
+// The changes of the text, sorted, with insertions at one place joined.
+function gvEdits(list) {
+    list = list.filter(x => x.text != x.old);
+    const out = [];
+    for (const x of list.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.start - b.start || a.end - b.end)) {
+        const p = out[out.length - 1];
+        if (p && p.file == x.file && p.start == p.end && x.start == x.end && p.start == x.start) { p.text += x.text; continue; }
+        if (p && p.file == x.file && x.start < p.end) throw new Error('two changes of the text overlap');
+        out.push(Object.assign({}, x));
+    }
+    return out;
+}
+
+// Removes the statement s: its line when nothing else is on it.
+function gvDropStmt(GD, s) {
+    const b = GD.b, ls = gvLineStart(b, s.s), le = gvLineEnd(b, s.e);
+    if (gvBlank(b, ls, s.s) && gvBlank(b, s.e, le)) return gvEdit(GD, null, ls, Math.min(b.length, le + 1), '');
+    return gvEdit(GD, null, s.s, s.e, '');
+}
+
+// Writes the graph again after a plan:
+//   nodes  Map: node -> {reads, writes, text} or {gone: true}
+//   add    [{reads, writes, text, stmt, key}]: new nodes, in statement
+//          stmt before the nodes whose number is above key, or on a line
+//          of their own at the end of the block
+//   fresh  Map: key -> {name, type, cap, anon}: new edges, named by the
+//          key in reads and writes; one with anon gets a name only when
+//          it cannot stand between two nodes of a chain
+//   drop   Set of edges that go
+//   names  [[edge, name]]: an edge without a name that gets one; decl
+//          [[edge, {type, cap}]]: its declaration
+//   touch  statements written again even when no node of them changes
+//   stub   the text of a new coroutine, before the block
+// Checks that every edge keeps a writer and a reader. The statements
+// written again are chains again where an edge goes from one node to the
+// next and no other node uses it.
+function gvApplyPlan(GD, plan) {
+    const nodes = plan.nodes || new Map(), add = plan.add || [], fresh = plan.fresh || new Map();
+    const drop = plan.drop || new Set(), nameOf = new Map(plan.names || []), decl = new Map(plan.decl || []);
+    const fin = GD.nodes.map(n => Object.assign({}, n, nodes.get(n.i) || {}, {key: n.i}));
+    const added = add.map((x, k) => Object.assign({key: 1e9 + k, stmt: null, added: true}, x));
+    const all = fin.concat(added).filter(n => !n.gone);
+    if (!all.length) throw new Error('a graph needs a node');
+    // every edge keeps its ends
+    const W = new Map(), R = new Map();
+    const put = (m, e, n) => { if (!m.has(e)) m.set(e, []); m.get(e).push(n); };
+    for (const n of all) {
+        for (const e of n.reads) put(R, e, n);
+        for (const e of n.writes) put(W, e, n);
+    }
+    const label = e => fresh.has(e) ? fresh.get(e).name || 'the new edge' : GD.edges.get(e).name || 'the edge from ' +
+        GD.edges.get(e).writers.map(i => GD.nodes[i].fn).join(', ') + ' to ' + GD.edges.get(e).readers.map(i => GD.nodes[i].fn).join(', ');
+    for (const e of [...GD.edges.keys(), ...fresh.keys()]) {
+        const w = (W.get(e) || []).length, r = (R.get(e) || []).length;
+        if (drop.has(e)) {
+            if (w || r) throw new Error('the edge ' + label(e) + ' is still in use');
+            continue;
+        }
+        if (!w && !r) throw new Error('nothing would use ' + label(e) + ' any more');
+        if (!w) throw new Error('no node would write ' + label(e));
+        if (!r) throw new Error('no node would read ' + label(e));
+    }
+    // the statements written again: those of nodes that change or come
+    // in, and those of the ends of an edge without a name that they use
+    const touched = new Set(plan.touch || []);
+    for (const i of nodes.keys()) touched.add(GD.nodes[i].stmt);
+    for (const n of added) if (n.stmt != null) touched.add(n.stmt);
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const n of all.filter(x => x.added || touched.has(x.stmt)))
+            for (const e of n.reads.concat(n.writes)) {
+                const E = GD.edges.get(e);
+                if (!E || !E.anon) continue;
+                for (const k of E.writers.concat(E.readers))
+                    if (!touched.has(GD.nodes[k].stmt)) { touched.add(GD.nodes[k].stmt); grew = true; }
+            }
+    }
+    for (const i of nodes.keys()) if (nodes.get(i).gone) touched.add(GD.nodes[i].stmt);
+    // chains: X |> Y when X writes only e, Y reads only e, and no other
+    // node uses e, which has no name
+    const anonish = e => GD.edges.has(e) ? GD.edges.get(e).anon && !nameOf.has(e) : fresh.has(e) && !!fresh.get(e).anon;
+    const next = new Map(), linked = new Set(), into = new Set();
+    for (const s of touched) {
+        const L = all.filter(n => n.stmt == s);
+        for (const X of L) {
+            if (X.writes.length != 1) continue;
+            const e = X.writes[0], ws = W.get(e) || [], rs = R.get(e) || [];
+            if (!anonish(e) || ws.length != 1 || rs.length != 1) continue;
+            const Y = rs[0];
+            if (Y == X || Y.stmt != s || Y.reads.length != 1 || into.has(Y)) continue;
+            next.set(X, Y);
+            into.add(Y);
+            linked.add(e);
+        }
+    }
+    // names and declarations of the edges that need them
+    const emitted = all.filter(n => touched.has(n.stmt) || (n.added && n.stmt == null));
+    const decls = [], named = new Set();
+    const need = e => {
+        if (linked.has(e) || named.has(e) || drop.has(e)) return;
+        named.add(e);
+        if (GD.edges.has(e)) {
+            const E = GD.edges.get(e);
+            if (!E.anon) return;
+            if (!nameOf.has(e)) {
+                const w = (W.get(e) || [])[0], r = (R.get(e) || [])[0];
+                nameOf.set(e, gvFresh(GD, (w ? w.fn || 'from' : 'from') + '_' + (r ? r.fn || 'to' : 'to')));
+            }
+            const d = decl.get(e) || {};
+            decls.push({name: nameOf.get(e), type: d.type || E.type, cap: d.cap != null ? d.cap : null});
+        } else {
+            const f = fresh.get(e);
+            if (!f.name) f.name = gvFresh(GD, f.base || 'edge');
+            decls.push(f);
+        }
+    };
+    for (const n of emitted) for (const e of n.reads.concat(n.writes)) need(e);
+    // a named edge declared after a statement that now uses it is
+    // declared with the new ones
+    const hoist = new Set();
+    for (const n of emitted)
+        for (const e of n.reads.concat(n.writes)) {
+            const E = GD.edges.get(e);
+            if (!E || E.anon || drop.has(e) || hoist.has(e) || E.at.stmt == null || E.at.stmt < 0) continue;
+            if (n.stmt == null || E.at.stmt > n.stmt) {
+                if (n.stmt == null) continue;   // at the end of the block
+                hoist.add(e);
+                decls.push({text: gvCut(GD.b, GD.stmts[E.at.stmt].s, GD.stmts[E.at.stmt].e)});
+            }
+        }
+    const name = e => fresh.has(e) ? fresh.get(e).name : nameOf.has(e) ? nameOf.get(e) : GD.edges.get(e).name;
+    const side = l => l.length == 1 ? name(l[0]) : '(' + l.map(name).join(', ') + ')';
+    const chain = X => {
+        let t = (X.reads.length ? side(X.reads) + ' |> ' : '') + X.text;
+        const seen = new Set([X]);
+        while (next.has(X) && !seen.has(next.get(X))) { X = next.get(X); seen.add(X); t += ' |> ' + X.text; }
+        return t + (X.writes.length ? ' |> ' + side(X.writes) : '');
+    };
+    const out = [];
+    const edgeOf = s => [...GD.edges.values()].find(E => E.at.stmt == s.i);
+    for (const s of GD.stmts) {
+        if (s.k == 'edge') {
+            const e = edgeOf(s);
+            if (e && (drop.has(e.id) || hoist.has(e.id))) out.push(gvDropStmt(GD, s));
+            continue;
+        }
+        if (!touched.has(s.i) || s.k != 'chain') continue;
+        const ls = all.filter(n => n.stmt == s.i && !into.has(n)).sort((a, b) => a.key - b.key).map(chain);
+        out.push(ls.length ? gvEdit(GD, null, s.s, s.e, ls.join('\n' + GD.indent)) : gvDropStmt(GD, s));
+    }
+    const b = GD.b, at = GD.g.at;
+    if (decls.length) {
+        const text = d => d.text || d.name + ' = chan<' + d.type + '>' + (d.cap != null && d.cap !== '' ? '(' + d.cap + ')' : '');
+        const first = Math.min(Infinity, ...[...touched].filter(i => GD.stmts[i] && GD.stmts[i].k == 'chain'));
+        const last = GD.stmts.filter(s => s.k == 'edge' && s.i < first && !(edgeOf(s) && (drop.has(edgeOf(s).id) || hoist.has(edgeOf(s).id)))).pop();
+        if (last) {
+            const p = gvLineEnd(b, last.e);
+            out.push(gvEdit(GD, null, p, p, decls.map(d => '\n' + GD.indent + text(d)).join('')));
+        } else {
+            const s = GD.stmts[first];
+            const p = gvLineStart(b, s ? s.s : at.close);
+            out.push(gvEdit(GD, null, p, p, decls.map(d => GD.indent + text(d) + '\n').join('')));
+        }
+    }
+    const tail = added.filter(n => n.stmt == null && !into.has(n));
+    if (tail.length) {
+        const ls = gvLineStart(b, at.close);
+        if (gvBlank(b, ls, at.close)) out.push(gvEdit(GD, null, ls, ls, tail.map(n => GD.indent + chain(n) + '\n').join('')));
+        else out.push(gvEdit(GD, null, at.close, at.close, tail.map(n => '\n' + GD.indent + chain(n)).join('') + '\n'));
+    }
+    if (plan.stub) {
+        const p = gvLineStart(b, at.span[0]);
+        out.push(gvEdit(GD, null, p, p, plan.stub + '\n'));
+    }
+    return gvEdits(out);
+}
+
+// The text of a new coroutine with channels of these types: it hands the
+// values of its first input to its first output of the same type.
+function gvStub(name, ins, outs) {
+    const nm = (l, w) => l.map((t, k) => l.length == 1 ? w : w + (k + 1));
+    const iN = nm(ins, 'from'), oN = nm(outs, 'to');
+    const ps = ins.map((t, k) => iN[k] + ': chan<' + t + '>').concat(outs.map((t, k) => oN[k] + ': chan<' + t + '>'));
+    let s = 'coro ' + name + '(' + ps.join(', ') + ') {\n';
+    if (ins.length) {
+        const o = outs.findIndex(t => t == ins[0]);
+        s += '    for v in ' + iN[0] + ' {\n';
+        if (o >= 0) s += '        let e: i64 = __chan_send_b(' + oN[o] + ', v)\n';
+        else s += '        // a value of ' + iN[0] + ' (' + ins[0] + ')\n';
+        s += '    }\n';
+        for (let k = 1; k < ins.length; k++) s += '    for v in ' + iN[k] + ' {\n    }\n';
+    } else if (outs.length) s += '    // send values: __chan_send_b(' + oN[0] + ', v)\n';
+    return s + '}\n';
+}
+
+// --- the edits ---
+
+// The node i with other parts or other edges: p has fn, host, group,
+// copies, args (as written), reads and writes (edges).
+function gvEdNode(GD, i, p) {
+    const n = GD.nodes[i], old = gvNodeParts(GD.b, n);
+    const parts = Object.assign({}, old, {name: p.fn != null ? p.fn : old.name});
+    for (const k of ['host', 'group', 'copies', 'args']) if (p[k] != null) parts[k] = p[k];
+    if (/\[\s*\]/.test(p.host || '')) parts.group = true;
+    parts.host = gvHost(parts.host);
+    if (parts.host && !gvIdent(parts.host)) throw new Error('a host is a name: ' + parts.host);
+    if (!gvIdent(parts.name)) throw new Error('not a name: ' + parts.name);
+    const text = gvNodeText(parts);
+    const reads = p.reads || n.reads, writes = p.writes || n.writes;
+    const same = (a, b) => a.length == b.length && a.every((x, k) => x == b[k]);
+    if (same(reads, n.reads) && same(writes, n.writes)) {
+        if (text == n.text) return [];
+        return gvEdits([gvEdit(GD, null, n.at.span[0], n.at.span[1], text)]);
+    }
+    return gvApplyPlan(GD, {nodes: new Map([[i, {reads, writes, text}]])});
+}
+
+// Removes node i. A node with one edge in and one out of the same type
+// leaves its place to the edge in: the readers of its output read its
+// input. Else the nodes and edges that only lived through it go too
+// (more lists them).
+function gvEdRemove(GD, i) {
+    const n = GD.nodes[i];
+    if (n.reads.length == 1 && n.writes.length == 1) {
+        const a = GD.edges.get(n.reads[0]), b = GD.edges.get(n.writes[0]);
+        if (a.id != b.id && a.type == b.type && b.writers.length == 1) {
+            const nodes = new Map([[i, {gone: true}]]);
+            if (a.anon && !b.anon) {
+                // the writer of a writes b, which keeps its name
+                for (const k of a.writers)
+                    nodes.set(k, {reads: GD.nodes[k].reads, writes: GD.nodes[k].writes.map(e => e == a.id ? b.id : e)});
+                return {edits: gvApplyPlan(GD, {nodes, drop: new Set([a.id])}), more: [], edges: []};
+            }
+            for (const k of b.readers)
+                nodes.set(k, {reads: GD.nodes[k].reads.map(e => e == b.id ? a.id : e), writes: GD.nodes[k].writes});
+            return {edits: gvApplyPlan(GD, {nodes, drop: new Set([b.id])}), more: [], edges: b.anon ? [] : [b.name]};
+        }
+    }
+    const gone = new Set([i]), dead = new Set();
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const E of GD.edges.values()) {
+            if (dead.has(E.id)) continue;
+            const ends = E.writers.concat(E.readers);
+            if (!ends.some(k => gone.has(k))) continue;
+            if (E.writers.every(k => gone.has(k)) || E.readers.every(k => gone.has(k))) {
+                dead.add(E.id);
+                grew = true;
+                for (const k of ends) gone.add(k);
+            }
+        }
+    }
+    const nodes = new Map();
+    for (const k of gone) nodes.set(k, {gone: true});
+    return {edits: gvApplyPlan(GD, {nodes, drop: dead}),
+        more: [...gone].filter(k => k != i).map(k => GD.nodes[k].fn),
+        edges: [...dead].filter(e => !GD.edges.get(e).anon).map(e => GD.edges.get(e).name)};
+}
+
+// The edge id with another name, type or capacity (p.name, p.type, p.cap).
+function gvEdEdge(GD, id, p) {
+    const E = GD.edges.get(id);
+    if (p.type != null && !GV_TYPES.includes(p.type)) throw new Error('an edge carries a number type, bool or msg, not ' + p.type);
+    if (p.name != null && p.name !== E.name) {
+        if (!gvIdent(p.name)) throw new Error('not a name: ' + p.name);
+        if (GD.names.has(p.name)) throw new Error('the name ' + p.name + ' is taken');
+    }
+    if (E.anon) {
+        // nothing to change: it keeps having no name
+        if (!p.name && (p.type == null || p.type == E.type) && (p.cap == null || p.cap === '' || p.cap == (E.cap || '8'))) return [];
+        const name = p.name || gvFresh(GD, GD.nodes[E.writers[0]].fn + '_' + GD.nodes[E.readers[0]].fn);
+        return gvApplyPlan(GD, {names: [[id, name]], decl: [[id, {type: p.type || E.type, cap: p.cap != null && p.cap !== '8' ? p.cap : null}]],
+            touch: [GD.nodes[E.writers[0]].stmt]});
+    }
+    const out = [], a = E.at;
+    if (p.name != null && p.name !== E.name) {
+        out.push(gvEdit(GD, null, a.name[0], a.name[1], p.name));
+        for (const u of a.uses) out.push(gvEdit(GD, null, u[0], u[1], p.name));
+    }
+    if (p.type != null && a.type) out.push(gvEdit(GD, null, a.type[0], a.type[1], p.type));
+    if (p.cap != null && p.cap !== '') {
+        if (a.size) out.push(gvEdit(GD, null, a.size[0], a.size[1], p.cap));
+        else if (p.cap != (E.cap || '8')) out.push(gvEdit(GD, null, a.after, a.after, '(' + p.cap + ')'));
+    }
+    return gvEdits(out);
+}
+
+// The ports a new node of function fn has, with a new coroutine when
+// p.stub: it gets the types of the edges it is given.
+function gvNewNode(GD, p, ins, outs) {
+    const parts = {host: gvHost(p.host), group: !!p.group || /\[\s*\]/.test(p.host || ''), name: p.fn, copies: p.copies || '', args: p.args || ''};
+    if (!gvIdent(p.fn)) throw new Error('not a name: ' + p.fn);
+    if (parts.host && !gvIdent(parts.host)) throw new Error('a host is a name: ' + parts.host);
+    let stub = null;
+    if (p.stub) {
+        if (GD.M.fn.has(p.fn) || GD.names.has(p.fn)) throw new Error('the name ' + p.fn + ' is taken');
+        stub = gvStub(p.fn, ins, outs);
+    } else {
+        const P = gvPorts(GD.M, p.fn, GD.g);
+        if (!P) throw new Error(p.fn + ' cannot be a node: a node is a coroutine, or a function of one value');
+        if (P.ins.length != ins.length || P.outs.length != outs.length)
+            throw new Error(p.fn + ' reads ' + P.ins.length + ' and writes ' + P.outs.length + ' channels');
+        P.ins.forEach((t, k) => { if (t != ins[k]) throw new Error(p.fn + ' reads ' + t + ', the edge carries ' + ins[k]); });
+    }
+    return {text: gvNodeText(parts), stub};
+}
+
+// A new node on edge id: it reads the edge, and the readers of the edge
+// read what it writes.
+function gvEdInsert(GD, id, p) {
+    const E = GD.edges.get(id);
+    let out = E.type;
+    if (!p.stub) {
+        const P = gvPorts(GD.M, p.fn, GD.g);
+        if (!P || P.ins.length != 1 || P.outs.length != 1) throw new Error(p.fn + ' does not read one channel and write one');
+        out = P.outs[0];
+    }
+    const N = gvNewNode(GD, p, [E.type], [out]);
+    const key = 'new', nodes = new Map();
+    for (const k of E.readers) {
+        const n = GD.nodes[k];
+        nodes.set(k, {reads: n.reads.map(e => e == id ? key : e), writes: n.writes});
+    }
+    // in the chain of its reader when it has one reader
+    const Y = E.readers.length == 1 ? GD.nodes[E.readers[0]] : null;
+    const at = Y && Y.reads.length == 1 ? {stmt: Y.stmt, key: Y.i - 0.5} : {};
+    const fresh = new Map([[key, {base: p.fn + '_out', type: out, cap: p.cap || null, anon: !p.cap}]]);
+    return gvApplyPlan(GD, {nodes, add: [Object.assign({reads: [id], writes: [key], text: N.text, fn: p.fn}, at)],
+        fresh, stub: N.stub});
+}
+
+// A new node that reads the edges reads and writes the edges writes.
+function gvEdAdd(GD, p, reads, writes) {
+    const t = e => GD.edges.get(e).type;
+    const N = gvNewNode(GD, p, reads.map(t), writes.map(t));
+    return gvApplyPlan(GD, {add: [{reads, writes, text: N.text, fn: p.fn}], stub: N.stub});
+}
+
+// The places that make channel id with __chan_create, and the capacity
+// each gives it.
+function gvChanMakers(M, id) {
+    const c = M.chan.get(id);
+    if (!c) return [];
+    return c.makers.filter(x => x.s.cap_at).map(m => ({fn: m.fn, s: m.s, file: M.G.files[M.fn.get(m.fn).file]}));
+}
+// The capacity that the k-th of them gives.
+function gvEdCap(D, M, id, text, k) {
+    const m = gvChanMakers(M, id)[k || 0];
+    if (!m) throw new Error('the place of its capacity is not known');
+    if (!/\S/.test(text)) throw new Error('a capacity is an expression');
+    const b = gvBytes(D, m.file), [s, e] = m.s.cap_at;
+    return gvEdits([{file: m.file, start: s, end: e, old: gvCut(b, s, e), text}]);
+}
+
+// Applies edits to the sources of a bundle (the tests; the server does it
+// to the files).
+function gvApplyEdits(D, edits) {
+    const by = new Map();
+    for (const x of edits) { if (!by.has(x.file)) by.set(x.file, []); by.get(x.file).push(x); }
+    for (const [file, l] of by) {
+        let b = gvBytes(D, file);
+        // from the end, and at one place the change of the text after the
+        // insertion
+        for (const x of l.slice().sort((p, q) => q.start - p.start || q.end - p.end)) {
+            if (gvCut(b, x.start, x.end) != x.old) throw new Error('the text of ' + file + ' changed');
+            const t = GV_ENC.encode(x.text), n = new Uint8Array(b.length - (x.end - x.start) + t.length);
+            n.set(b.subarray(0, x.start));
+            n.set(t, x.start);
+            n.set(b.subarray(x.end), x.start + t.length);
+            b = n;
+        }
+        D.bytes[file] = b;
+        D.sources[file] = GV_DEC.decode(b);
+    }
+}
+
 // === The page ===
 
 function gvStart() {
@@ -953,6 +1476,9 @@ function gvStart() {
     const svg = $('g'), canvas = $('canvas'), info = $('info'), list = $('list');
     let D = null, M = null, S = null, R = null, sel = null, zoom = 1, layout = {}, key = '';
     const lines = new Map();
+    // Editing, when graphedit.py serves the page: its key, the version of
+    // the files the page has, and whether a request is out.
+    let EDIT = null, busy = false;
 
     const fileOf = i => (M.G.files || [])[i];
     const src = (file, from, to, at) => {
@@ -1073,7 +1599,7 @@ function gvStart() {
     function show() {
         let h = '';
         if (sel == null) h = overview();
-        else if (sel[0] == 'e') {
+        else if (sel[0] == '#') {
             const e = S.edges[+sel.slice(1)];
             if (e && e.sel && e.sel.chan != null) h = showChan(e.sel.chan);
             else if (e && e.sel && e.sel.proc != null) h = showProc(e.sel.proc);
@@ -1109,8 +1635,10 @@ function gvStart() {
                     src(F.file, g.line - 1, g.line + 1, g.line);
             } else h = overview();
         }
+        if (EDIT) h = editBanner() + h + editPanel();
         info.innerHTML = h;
         info.scrollTop = 0;
+        if (EDIT) fillPorts();
     }
 
     function draw() {
@@ -1130,6 +1658,7 @@ function gvStart() {
         requestAnimationFrame(() => { pending = false; draw(); });
     };
     function save() {
+        if (EDIT) return;
         try { localStorage.setItem(key, JSON.stringify(layout)); } catch (e) { /* no storage */ }
     }
     function scene() {
@@ -1148,11 +1677,13 @@ function gvStart() {
         gvApply(s, layout[s.id]);
         return s;
     }
-    function route() {
+    function route(keep) {
         if (!M) return;
         const old = S && S.id;
         S = scene();
-        sel = null;
+        // after an edit a card stays chosen (an edge is a number, which
+        // changes)
+        if (!(keep && sel != null && sel[0] != '#' && (S.nodes.some(n => n.id == sel) || S.groups.some(g => g.id == sel)))) sel = null;
         const procs = S.id.startsWith('processes');
         $('view').textContent = procs ? 'Processes' : S.id.replace(/^(\w+):/, '$1 ');
         for (const a of list.querySelectorAll('a'))
@@ -1166,6 +1697,7 @@ function gvStart() {
         show();
         if (old != S.id) { canvas.scrollLeft = 0; canvas.scrollTop = 0; }
     }
+    window.addEventListener('hashchange', () => route());
 
     function fill() {
         let h = '<p class="sh">Views</p><a href="#processes" data-v="processes">Processes</a>';
@@ -1183,25 +1715,35 @@ function gvStart() {
         }
         list.innerHTML = h;
     }
-    function load(data) {
+    function load(data, again) {
         D = data && data.alang_graph ? {graph: data, sources: {}, layout: null} : data;
         if (!D || !D.graph || !D.graph.alang_graph) throw new Error('not a graph of --emit-graph');
         M = gvModel(D.graph);
         lines.clear();
         key = 'alang-graphview:' + (D.graph.program || '');
         layout = D.layout && D.layout.views ? JSON.parse(JSON.stringify(D.layout.views)) : {};
-        try {
+        EDIT = D.edit || null;
+        // the layout file is what an editor keeps; a page from disk keeps
+        // the positions in the browser
+        if (!EDIT) try {
             const l = JSON.parse(localStorage.getItem(key) || 'null');
             if (l) layout = l;
         } catch (e) { /* no storage */ }
-        $('globals').checked = gvSharedGlobals(M).length <= 8;
-        $('calls').checked = M.procs.reduce((a, P) => a + P.shown.size, 0) <= 40;
+        if (!again) {
+            $('globals').checked = gvSharedGlobals(M).length <= 8;
+            $('calls').checked = M.procs.reduce((a, P) => a + P.shown.size, 0) <= 40;
+        }
         $('prog').textContent = D.graph.program || '';
         document.title = (D.graph.program || 'alang') + ' · graph';
         $('welcome').hidden = true;
+        document.body.classList.toggle('editing', !!EDIT);
+        if (EDIT) {
+            $('undo').disabled = !EDIT.undo;
+            $('redo').disabled = !EDIT.redo;
+        }
         fill();
-        S = null;
-        route();
+        if (!again) S = null;
+        route(again);
     }
 
     // Moving cards and boxes, panning, selecting.
@@ -1223,7 +1765,7 @@ function gvStart() {
         if (!S || ev.button != 0) return;
         const nd = ev.target.closest('.nd'), gh = ev.target.closest('.gh'), lb = ev.target.closest('.lb');
         const p = pt(ev);
-        if (lb) { sel = 'e' + lb.dataset.e; draw(); show(); return; }
+        if (lb) { sel = '#' + lb.dataset.e; draw(); show(); return; }
         let ns = null, id = null;
         if (nd) { id = nd.dataset.id; ns = [S.nodes.find(n => n.id == id)]; }
         else if (gh) { id = gh.parentNode.dataset.g; ns = members(id); }
@@ -1263,6 +1805,7 @@ function gvStart() {
             for (const m of d.ns) v[m.n.id] = [m.n.x, m.n.y];
             save();
             draw();
+            if (EDIT) saveLayout();
             return;
         }
         // A second click on the same card soon after opens it. (The
@@ -1321,6 +1864,7 @@ function gvStart() {
             layout[S.id] = JSON.parse(JSON.stringify(D.layout.views[S.id]));
         else delete layout[S.id];
         save();
+        if (EDIT) saveLayout();
         const id = S.id;
         S = scene();
         if (S.id == id) { draw(); show(); }
@@ -1351,14 +1895,311 @@ function gvStart() {
     document.addEventListener('dragover', ev => ev.preventDefault());
     document.addEventListener('drop', ev => {
         ev.preventDefault();
-        if (ev.dataTransfer.files[0]) open(ev.dataTransfer.files[0]);
+        if (ev.dataTransfer.files[0] && !EDIT) open(ev.dataTransfer.files[0]);
     });
-    window.addEventListener('hashchange', route);
+
+    // === Editing, with graphedit.py ===
+
+    let token = '';
+    const api = async (path, body) => {
+        const r = await fetch(path, {method: body ? 'POST' : 'GET', cache: 'no-store',
+            headers: {'X-Graphview-Key': token, 'Content-Type': 'application/json'},
+            body: body ? JSON.stringify(body) : undefined});
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'the server said ' + r.status);
+        return r.json();
+    };
+    function startEditing(k) {
+        token = k;
+        api('/bundle').then(b => { load(b); if (!location.hash) location.hash = firstView(); })
+            .catch(e => { $('err').textContent = e.message; });
+        // a change of the files on disk shows in the graph
+        setInterval(() => {
+            if (busy || !EDIT || document.hidden) return;
+            api('/version').then(v => {
+                if (v.version != EDIT.version && !busy) return api('/bundle').then(b => { reload(b); note('The files changed on disk: read again.'); });
+            }).catch(() => note('The server does not answer.', true));
+        }, 2000);
+    }
+    // the graph block when there is one
+    const firstView = () => {
+        const g = (M.G.graphs || []).find(x => x.kind == 'coro');
+        return g ? '#graph/' + encodeURIComponent(g.name) : '#processes';
+    };
+    function note(text, bad) {
+        const m = $('msg');
+        m.textContent = text;
+        m.className = bad ? 'bad' : '';
+        clearTimeout(note.t);
+        if (!bad) note.t = setTimeout(() => { m.textContent = ''; }, 5000);
+    }
+    function editBanner() {
+        return EDIT.error ? `<div class="ed bad"><p><b>The program does not compile as it is</b>, so the graph is the last one that did, and editing waits until it compiles again:</p><pre>${gvEsc(EDIT.error)}</pre></div>` : '';
+    }
+    let saving = null;
+    function saveLayout() {
+        clearTimeout(saving);
+        saving = setTimeout(() => {
+            api('/layout', {views: layout}).then(r => { EDIT.version = r.version; D.layout = {alang_layout: 1, views: JSON.parse(JSON.stringify(layout))}; })
+                .catch(e => note('The layout was not saved: ' + e.message, true));
+        }, 400);
+    }
+
+    // A node of a graph block, so that it keeps its place when the block
+    // is written again: its function, its text and its edges.
+    const sigs = (g) => {
+        const out = new Map(), nth = new Map();
+        const en = id => { const c = M.chan.get(id); return c && c.name ? c.name : '~'; };
+        for (const n of g.nodes) {
+            nth.set(n.fn, (nth.get(n.fn) || 0) + 1);
+            out.set(g.name + '/' + n.fn + '#' + nth.get(n.fn),
+                [n.fn, n.host || '', n.copies || '', n.args || '', (n.reads || []).map(en).join(','), (n.writes || []).map(en).join(',')].join('|'));
+        }
+        return out;
+    };
+    // After an edit: the bundle, the positions of the nodes that stayed,
+    // and new nodes where the edit was made. Once a card of a graph block
+    // was moved by hand, all its cards keep their places.
+    function reload(b, at) {
+        const old = new Map(), cur = new Map();
+        for (const g of (M && M.G.graphs) || []) if (g.kind == 'coro') old.set(g.name, sigs(g));
+        if (S) for (const n of S.nodes) cur.set(n.id, [Math.round(n.x), Math.round(n.y)]);
+        const was_ = S && S.id;
+        load(b, true);
+        for (const g of M.G.graphs || []) {
+            if (g.kind != 'coro' || !old.has(g.name)) continue;
+            const id_ = 'graph:' + g.name, v = layout[id_];
+            if (!v || !Object.keys(v).length) continue;   // all of it laid out as it comes
+            const here = was_ == id_, was = old.get(g.name), now = sigs(g), pos = {}, used = new Set(), left = [];
+            const put = (id, from) => {
+                const p = here && cur.has(from) ? cur.get(from) : v[from];
+                if (p) pos[id] = p;
+                used.add(from);
+            };
+            // the same node: the same function, arguments and edges, else
+            // the same name in the block
+            for (const [id, sg] of now) {
+                let from = was.get(id) == sg ? id : null;
+                if (!from) for (const [o, os] of was) if (os == sg && !used.has(o) && !now.has(o)) { from = o; break; }
+                if (from && !used.has(from)) put(id, from); else left.push(id);
+            }
+            for (const id of left) {
+                if (was.has(id) && !used.has(id)) put(id, id);
+                else if (at && here) pos[id] = [Math.max(0, Math.round(at.x)), Math.max(12, Math.round(at.y))];
+            }
+            for (const n of S.groups || []) if (v[n.id]) pos[n.id] = v[n.id];
+            layout[id_] = pos;
+            if (S.id == id_) { gvApply(S, pos); draw(); }
+            saveLayout();
+        }
+    }
+    async function send(edits, what, at) {
+        if (busy) return;
+        if (!edits.length) { note('Nothing to change.'); return; }
+        busy = true;
+        note('Compiling…');
+        try {
+            const r = await api('/edit', {version: EDIT.version, edits});
+            if (r.ok) { reload(r.bundle, at); note(what); }
+            else {
+                if (r.bundle && r.bundle.edit.version != EDIT.version) reload(r.bundle);
+                note('Not changed: ' + r.error, true);
+                showError(r.error);
+            }
+        } catch (e) { note(e.message, true); }
+        busy = false;
+    }
+    let form = null;   // the form sent last
+    function showError(t) {
+        const m = (form && form.isConnected ? form : info).querySelector('.msg');
+        if (m) { m.textContent = t; m.className = 'msg bad'; }
+    }
+    $('undo').onclick = $('redo').onclick = async ev => {
+        if (busy) return;
+        busy = true;
+        const u = ev.currentTarget.id;
+        try {
+            const r = await api('/' + u, {});
+            if (r.ok) { reload(r.bundle); note(u == 'undo' ? 'Undone.' : 'Done again.'); }
+            else note(r.error, true);
+        } catch (e) { note(e.message, true); }
+        busy = false;
+    };
+
+    // --- the forms ---
+
+    const graphOf = name => (M.G.graphs || []).find(x => x.name == name && x.kind == 'coro');
+    const edgeName = (g, id) => {
+        const c = M.chan.get(id);
+        if (c && c.name) return c.name;
+        const w = g.nodes.filter(n => (n.writes || []).includes(id)).map(n => n.fn);
+        const r = g.nodes.filter(n => (n.reads || []).includes(id)).map(n => n.fn);
+        return w.join(', ') + ' → ' + r.join(', ');
+    };
+    const edgeOpts = (g, type, cur, none) => (none ? '<option value="">none</option>' : '') +
+        g.edges.filter(id => type == null || (M.chan.get(id).type || 'i64') == type)
+            .map(id => `<option value="${id}"${id == cur ? ' selected' : ''}>${gvEsc(edgeName(g, id))} (${gvEsc(M.chan.get(id).type || 'i64')})</option>`).join('');
+    // the functions that can be a node: the coroutines, and the functions
+    // of one value in the file of the graph
+    const nodeFns = (g, want) => [...M.fn.values()].filter(F => {
+        if (F.kind != 'coro' && !(F.kind == 'fn' && F.file == g.file && F.params.length == 1)) return false;
+        const P = gvPorts(M, F.name, g);
+        return P && (!want || want(P));
+    }).map(F => F.name).sort();
+    const field = (label, name, value, ph) => `<label>${label}<input name="${name}" value="${gvEsc(value || '')}" placeholder="${gvEsc(ph || '')}" autocomplete="off"></label>`;
+    const placeFields = p => field('Host', 'host', p.host, 'here') +
+        `<label class="ck"><input type="checkbox" name="group"${p.group ? ' checked' : ''}> on a group of hosts (@HOST[]/)</label>` +
+        field('Copies', 'copies', p.copies, '1') + field('Arguments', 'args', p.args, 'none');
+    // those of the file of the graph first
+    const fnSelect = (g, want, cur) => {
+        const l = nodeFns(g, want), here = l.filter(n => M.fn.get(n).file == g.file), other = l.filter(n => M.fn.get(n).file != g.file);
+        const opt = n => `<option${n == cur ? ' selected' : ''}>${gvEsc(n)}</option>`;
+        return `<label>Function<select name="fn">` + here.map(opt).join('') +
+            `<option value="">a new coroutine…</option>` +
+            (other.length ? `<optgroup label="from other files">${other.map(opt).join('')}</optgroup>` : '') +
+            `</select></label>` + field('Its name', 'newfn', '', 'a new coroutine');
+    };
+
+    function editPanel() {
+        if (!S) return '';
+        let h = '';
+        const kind = S.id.split(':')[0];
+        if (kind == 'graph') {
+            const g = graphOf(S.name);
+            if (!g) return '';
+            const n = sel && sel[0] != '#' ? S.nodes.find(x => x.id == sel) : null;
+            const e = sel && sel[0] == '#' ? S.edges[+sel.slice(1)] : null;
+            if (n && n.gnode != null) h = nodeForm(g, n.gnode);
+            else if (e && e.sel && e.sel.chan != null) h = edgeForm(g, e.sel.chan);
+            else if (!sel) h = addForm(g);
+        } else {
+            const c = sel && sel[0] == '#' ? S.edges[+sel.slice(1)] : null;
+            const n = sel && sel[0] != '#' ? S.nodes.find(x => x.id == sel) : null;
+            const id = c && c.sel && c.sel.chan != null ? c.sel.chan : n && n.chan != null ? n.chan : null;
+            if (id != null && gvChanMakers(M, id).length) h = capForm(id);
+        }
+        return h ? '<hr>' + h : '';
+    }
+    function nodeForm(g, i) {
+        const GD = gvEditDoc(D, M, g), N = GD.nodes[i], p = gvNodeParts(GD.b, N), P = gvPorts(M, N.fn, g) || {};
+        const port = (side, l, names) => l.map((id, k) => `<label>${side} ${gvEsc(names ? names[k] : side == 'reads' ? 'its value' : 'its result')}<select name="${side[0]}${k}">${edgeOpts(g, M.chan.get(id).type || 'i64', id)}</select></label>`).join('');
+        return `<form class="ed" data-op="node" data-i="${i}"><p class="kd">edit the node</p>` + placeFields(p) +
+            port('reads', N.reads, P.inNames) + port('writes', N.writes, P.outNames) +
+            `<div class="row"><button type="submit">Apply</button><button type="button" data-act="remove">Remove the node</button></div><p class="msg"></p></form>`;
+    }
+    function edgeForm(g, id) {
+        const c = M.chan.get(id), type = c.type || 'i64';
+        const GD = gvEditDoc(D, M, g), E = GD.edges.get(id);
+        const size = E.at.size ? gvCut(GD.b, E.at.size[0], E.at.size[1]) : '8';
+        return `<form class="ed" data-op="edge" data-e="${id}"><p class="kd">edit the edge</p>` +
+            field('Name', 'name', c.name, 'none: between two nodes') +
+            `<label>Type<select name="type">${GV_TYPES.map(t => `<option${t == type ? ' selected' : ''}>${t}</option>`).join('')}</select></label>` +
+            field('Capacity', 'cap', size, '8') +
+            `<div class="row"><button type="submit">Apply</button></div><p class="msg"></p></form>` +
+            `<form class="ed" data-op="insert" data-e="${id}"><p class="kd">insert a node on the edge</p>` +
+            fnSelect(g, P => P.ins.length == 1 && P.outs.length == 1 && P.ins[0] == type) + placeFields({}) +
+            `<div class="row"><button type="submit">Insert</button></div><p class="msg"></p></form>`;
+    }
+    function addForm(g) {
+        return `<form class="ed" data-op="add"><p class="kd">add a node</p><p class="none">It reads and writes edges that are there; to put a node between two others, click the edge.</p>` +
+            fnSelect(g, null) + '<div class="ports"></div>' + placeFields({}) +
+            `<div class="row"><button type="submit">Add</button></div><p class="msg"></p></form>`;
+    }
+    function capForm(id) {
+        const ms = gvChanMakers(M, id);
+        return `<form class="ed" data-op="cap" data-c="${id}"><p class="kd">edit the channel</p>` +
+            ms.map((m, k) => field('Capacity' + (ms.length > 1 ? ' in ' + gvEsc(m.fn) + ', line ' + m.s.line : ''), 'cap' + k,
+                gvCut(gvBytes(D, m.file), m.s.cap_at[0], m.s.cap_at[1]), '') +
+                `<p class="none">made in ${gvEsc(m.fn)}, ${gvEsc(m.file)}:${m.s.line}</p>`).join('') +
+            `<div class="row"><button type="submit">Apply</button></div><p class="msg"></p></form>`;
+    }
+    // The ports of the function chosen in the form to add a node.
+    function fillPorts() {
+        for (const x of info.querySelectorAll('form.ed'))
+            if (x.elements.fn && x.elements.newfn) x.elements.newfn.parentNode.hidden = x.elements.fn.value != '';
+        const f = info.querySelector('form[data-op="add"]');
+        if (!f) return;
+        const g = graphOf(S.name), fn = f.elements.fn.value, box = f.querySelector('.ports');
+        if (fn == '') {
+            box.innerHTML = `<label>reads<select name="r0">${edgeOpts(g, null, null, true)}</select></label>` +
+                `<label>writes<select name="w0">${edgeOpts(g, null, null, true)}</select></label>`;
+            return;
+        }
+        const P = gvPorts(M, fn, g);
+        box.innerHTML = P.ins.map((t, k) => `<label>reads ${gvEsc(P.inNames ? P.inNames[k] : 'its value')}<select name="r${k}">${edgeOpts(g, t, null)}</select></label>`).join('') +
+            P.outs.map((t, k) => `<label>writes ${gvEsc(P.outNames ? P.outNames[k] : 'its result')}<select name="w${k}">${edgeOpts(g, t, null)}</select></label>`).join('') +
+            (P.args.length ? `<p class="none">arguments: ${gvEsc(P.args.map(a => a.name + ': ' + a.type).join(', '))}</p>` : '');
+    }
+    info.addEventListener('change', ev => {
+        const f = ev.target.closest('form.ed');
+        if (!f) return;
+        if (ev.target.name == 'fn') fillPorts();
+    });
+    const val = (f, n) => f.elements[n] ? f.elements[n].value.trim() : '';
+    const ports = (f, l) => l.map((x, k) => f.elements[l.side + k] ? +f.elements[l.side + k].value : x);
+    info.addEventListener('click', ev => {
+        const b = ev.target.closest('button[data-act="remove"]');
+        if (!b) return;
+        const f = b.closest('form.ed'), g = graphOf(S.name);
+        form = f;
+        try {
+            const GD = gvEditDoc(D, M, g), i = +f.dataset.i, r = gvEdRemove(GD, i);
+            if (r.more.length && !confirm('Removing ' + GD.nodes[i].fn + ' also removes what only lives through it: the nodes ' +
+                r.more.join(', ') + (r.edges.length ? ' and the edges ' + r.edges.join(', ') : '') + '. Remove them all?')) return;
+            sel = null;
+            send(r.edits, 'Removed ' + GD.nodes[i].fn + (r.more.length ? ' and ' + r.more.length + ' more' : '') + '.');
+        } catch (e) { showError(e.message); }
+    });
+    info.addEventListener('submit', ev => {
+        const f = ev.target.closest('form.ed');
+        if (!f) return;
+        ev.preventDefault();
+        form = f;
+        if (!EDIT || EDIT.error) { showError('The program has to compile first.'); return; }
+        const g = S && graphOf(S.name);
+        const place = () => ({host: val(f, 'host'), group: f.elements.group && f.elements.group.checked,
+            copies: val(f, 'copies'), args: val(f, 'args')});
+        const fnOf = () => val(f, 'fn') ? {fn: val(f, 'fn')} : {fn: val(f, 'newfn'), stub: true};
+        let at = null;
+        if (sel && sel[0] == '#') {
+            const lb = svg.querySelector(`.lb[data-e="${sel.slice(1)}"] rect`);
+            if (lb) at = {x: +lb.getAttribute('x'), y: +lb.getAttribute('y') + 30};
+        } else if (S) at = {x: 40, y: Math.max(60, ...S.nodes.map(n => n.y + n.h + 40))};
+        try {
+            const op = f.dataset.op;
+            if (op == 'cap') {
+                const id = +f.dataset.c, ms = gvChanMakers(M, id), edits = [];
+                ms.forEach((m, k) => { edits.push(...gvEdCap(D, M, id, val(f, 'cap' + k), k)); });
+                return send(gvEdits(edits), 'Changed the capacity.');
+            }
+            const GD = gvEditDoc(D, M, g);
+            if (op == 'node') {
+                const i = +f.dataset.i, N = GD.nodes[i];
+                const r = Object.assign([], N.reads, {side: 'r'}), w = Object.assign([], N.writes, {side: 'w'});
+                return send(gvEdNode(GD, i, Object.assign(place(), {reads: ports(f, r), writes: ports(f, w)})), 'Changed ' + N.fn + '.');
+            }
+            if (op == 'edge') {
+                const id = +f.dataset.e, E = GD.edges.get(id), name = val(f, 'name');
+                return send(gvEdEdge(GD, id, {name: name || (E.anon ? null : E.name), type: val(f, 'type'), cap: val(f, 'cap')}), 'Changed the edge.');
+            }
+            if (op == 'insert') {
+                const p = Object.assign(place(), fnOf());
+                return send(gvEdInsert(GD, +f.dataset.e, p), 'Inserted ' + p.fn + '.', at);
+            }
+            if (op == 'add') {
+                const p = Object.assign(place(), fnOf());
+                const pick = side => [...f.querySelectorAll(`select[name^="${side}"]`)].map(x => x.value).filter(x => x !== '').map(Number);
+                return send(gvEdAdd(GD, p, pick('r'), pick('w')), 'Added ' + p.fn + '.', at);
+            }
+        } catch (e) { showError(e.message); }
+    });
 
     const t = ($('gv-data').textContent || '').trim();
     if (t && t != 'null') {
-        try { load(JSON.parse(t)); }
-        catch (e) { $('err').textContent = e.message; }
+        try {
+            const d = JSON.parse(t);
+            if (d.edit && d.edit.load) startEditing(d.edit.token);
+            else load(d);
+        } catch (e) { $('err').textContent = e.message; }
     }
 }
 

@@ -7,7 +7,8 @@
 <!-- The viewer of the graph of an alang program (README.md). Opened as
      it is, it reads a graph that `parser --emit-graph` wrote (Open graph,
      or drop the file on the page); graphview.sh writes a copy with the
-     graph, the sources and the layout in it. -->
+     graph, the sources and the layout in it; graphedit.py serves it with
+     editing, which writes back to the source. -->
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#e9edf1);--slate:light-dark(#566170,#9ba7b5);--card:light-dark(#ffffff,#171d24);--mem:light-dark(#eef1f4,#1f262e);--grp:light-dark(#f5f6f8,#151b21);--line:light-dark(#d4dae1,#2d3640);--hot:light-dark(#ffd84a,#3a310b);--hotink:light-dark(#101418,#ffd84a);--hi:light-dark(#b07800,#ffd84a)}
 *{box-sizing:border-box;min-width:0}
@@ -107,6 +108,24 @@ button:focus-visible,.btn:focus-visible,a:focus-visible,.nd:focus-visible{outlin
 .lb.mem text,.lb.spawn text,.lb.data text{fill:var(--slate)}
 .lb.data text{font-size:11px}
 .lb.hi text{fill:var(--hi);font-weight:700}
+#bar .ed-only,#msg{display:none}
+.editing #bar .ed-only{display:inline-flex}
+.editing #bar .view-only{display:none}
+.editing #msg{display:inline;font-size:13px;color:var(--slate);max-width:30ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#msg.bad{color:#c0392b;font-weight:600}
+#bar button:disabled{opacity:.45;cursor:default}
+form.ed{display:grid;gap:8px;margin:0 0 18px}
+form.ed label{display:grid;gap:2px;font-size:13px;color:var(--slate)}
+form.ed label.ck{display:flex;gap:6px;align-items:center}
+form.ed label[hidden]{display:none}
+form.ed input:not([type=checkbox]),form.ed select{font:14px system-ui,sans-serif;padding:5px 8px;border:1.5px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink);width:100%}
+form.ed .row{display:flex;gap:8px;flex-wrap:wrap}
+form.ed button{min-height:32px;padding:0 13px;border:1.5px solid var(--line);border-radius:16px;font:600 13.5px system-ui,sans-serif;color:var(--ink);background:var(--bg);cursor:pointer}
+form.ed button[type=submit]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+form.ed .msg:empty{display:none}
+form.ed .msg.bad,.ed.bad{color:#c0392b;white-space:pre-wrap;font-size:13px}
+.ed.bad pre{white-space:pre-wrap;overflow-wrap:anywhere}
+form.ed .ports{display:grid;gap:8px}
 </style>
 </head>
 <body>
@@ -118,8 +137,11 @@ button:focus-visible,.btn:focus-visible,a:focus-visible,.nd:focus-visible{outlin
 <button id="zout" type="button" aria-label="Zoom out">−</button><span id="zl">100%</span><button id="zin" type="button" aria-label="Zoom in">+</button>
 <button id="zfit" type="button">Fit</button>
 <button id="reset" type="button" title="Put the cards of this view back">Reset layout</button>
-<button id="export" type="button" title="Save the positions as PROG.layout.json, to keep beside the source">Export layout</button>
-<label class="btn">Open graph<input type="file" id="open" accept=".json,application/json" hidden></label>
+<button id="export" class="view-only" type="button" title="Save the positions as PROG.layout.json, to keep beside the source">Export layout</button>
+<label class="btn view-only">Open graph<input type="file" id="open" accept=".json,application/json" hidden></label>
+<span id="msg" role="status" aria-live="polite"></span>
+<button id="undo" class="ed-only" type="button" title="Undo the last edit of the source">Undo</button>
+<button id="redo" class="ed-only" type="button" title="Do the edit again">Redo</button>
 </header>
 <nav id="side" aria-label="Views and functions">
 <input id="q" type="search" placeholder="Find a function" aria-label="Find a function">

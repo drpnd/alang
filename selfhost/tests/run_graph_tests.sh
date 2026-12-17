@@ -14,10 +14,17 @@
 #     the server of Gemma 4 as docs/design/26-graph-editor.md does
 #     (tools/graphview/test.js, with deno; left out without it);
 #   - graphview.sh writes one page with the graph, the sources and the
-#     layout beside the source in it.
+#     layout beside the source in it;
+#   - the edits of the graph (tools/graphview/test_edit.js, with deno):
+#     each one keeps the program compiling and makes the graph it says,
+#     and the edited programs run as they should (with the assembler);
+#   - graphedit.py writes an edit that compiles, refuses one that does
+#     not, undoes and redoes, keeps the layout, sees a change on disk and
+#     answers only requests with its key (tools/graphview/test_server.py).
 #
 # Environment:
 #   ALANG_COMPILER   see common.sh
+#   DFVM_AS          see common.sh (built when it is not given)
 #
 # Needs python3.
 
@@ -152,6 +159,30 @@ then
 else
     fail "graphview.sh"
     sed 's/^/    /' "$TMPDIR/log" | tail -5
+fi
+
+# Editing.
+if command -v deno > /dev/null 2>&1; then
+    mkdir -p "$TMPDIR/edit"
+    if use_dfvm_as "$TMPDIR"; then as="$DFVM_AS"; else as=""; fi
+    if deno run --allow-read --allow-write --allow-run "$ROOT/tools/graphview/test_edit.js" \
+        "$COMPILER" "$TMPDIR/edit" $as > "$TMPDIR/log" 2>&1; then
+        pass "the edits of the graph: $(tail -1 "$TMPDIR/log")${as:+, and the programs run}"
+    else
+        fail "the edits of the graph"
+        sed 's/^/    /' "$TMPDIR/log" | tail -30
+    fi
+else
+    SKIP=$((SKIP + 1))
+    echo "  SKIP: the edits of the graph (no deno)"
+fi
+mkdir -p "$TMPDIR/server"
+if python3 "$ROOT/tools/graphview/test_server.py" "$COMPILER" "$TMPDIR/server" \
+    > "$TMPDIR/log" 2>&1; then
+    pass "graphedit.py: $(tail -1 "$TMPDIR/log")"
+else
+    fail "graphedit.py"
+    sed 's/^/    /' "$TMPDIR/log" | tail -20
 fi
 
 echo ""
