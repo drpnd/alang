@@ -1762,6 +1762,483 @@ fn rt_alloc_record(size: i64) (r: i64)
     mut r = p
 }
 
+// === The text of numbers ===
+//
+// print and println of a u64, an f64 or an f32 (the builtin print_num),
+// and the text of one as a string (str_fmt_u64, str_fmt_f64,
+// str_fmt_f32).  A float has the fewest digits that give the same float
+// back when they are read, and of those the nearest to it, so 0.1 is
+// "0.1" and 1.0 / 3.0 is "0.3333333333333333".  A float always has a
+// point or an exponent: 2.0 is "2.0", 1e300 is "1e300".  The exponent is
+// used from 1e16 on and below 1e-5.
+//
+// The digits come from whole numbers of any size (Steele and White,
+// "How to Print Floating-Point Numbers Accurately"; Dybvig and Burger).
+// Such a number is a piece of memory: the number of its 32-bit parts,
+// then the parts, the lowest first, 8 bytes each.
+//
+// The part between the two lines of ">>>" and "<<<" is copied into
+// selfhost/parser.al, whose interpreter prints the same, by
+// selfhost/dfvm_rt_embed.sh.  The C bootstrap compiles it there.
+
+// >>> the text of numbers
+// p = v, a number without a sign.
+fn rt_num_set(p: i64, v: i64) (r: i64)
+{
+    __mem_store(p, 2)
+    __mem_store(p + 8, v & 4294967295)
+    __mem_store(p + 16, (v >> 32) & 4294967295)
+    mut r = 0
+}
+
+// p = p * k, k below 2^31.
+fn rt_num_mul(p: i64, k: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let c: i64 = 0
+    mut n = __mem_load(p)
+    mut i = 1
+    while i <= n {
+        mut c = c + __mem_load(p + i * 8) * k
+        __mem_store(p + i * 8, c & 4294967295)
+        mut c = c >> 32
+        mut i = i + 1
+    }
+    if c != 0 {
+        __mem_store(p + i * 8, c)
+        __mem_store(p, n + 1)
+    }
+    mut r = 0
+}
+
+// p = p * 10^k
+fn rt_num_pow10(p: i64, k: i64) (r: i64)
+{
+    while k >= 9 {
+        mut r = rt_num_mul(p, 1000000000)
+        mut k = k - 9
+    }
+    while k > 0 {
+        mut r = rt_num_mul(p, 10)
+        mut k = k - 1
+    }
+    mut r = 0
+}
+
+// p = p * 2^k
+fn rt_num_shl(p: i64, k: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let w: i64 = 0
+    mut w = k >> 5
+    if w > 0 {
+        mut n = __mem_load(p)
+        mut i = n
+        while i > 0 {
+            __mem_store(p + (i + w) * 8, __mem_load(p + i * 8))
+            mut i = i - 1
+        }
+        while i < w {
+            mut i = i + 1
+            __mem_store(p + i * 8, 0)
+        }
+        __mem_store(p, n + w)
+    }
+    if (k & 31) > 0 {
+        mut w = k & 31
+        if w > 30 {
+            mut r = rt_num_mul(p, 2)
+            mut w = w - 1
+        }
+        mut r = rt_num_mul(p, 1 << w)
+    }
+    mut r = 0
+}
+
+// a + m compared with b (m may be 0, for a alone): -1, 0 or 1.
+fn rt_num_cmp(a: i64, m: i64, b: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let c: i64 = 0
+    let d: i64 = 0
+    mut n = __mem_load(b)
+    if __mem_load(a) > n { mut n = __mem_load(a) }
+    if m != 0 {
+        if __mem_load(m) > n { mut n = __mem_load(m) }
+    }
+    mut r = 0
+    mut i = 1
+    // from the lowest part up: the last difference decides, and c is
+    // what the sum carries into the next part
+    while i <= n {
+        mut d = c
+        if i <= __mem_load(a) { mut d = d + __mem_load(a + i * 8) }
+        if m != 0 {
+            if i <= __mem_load(m) { mut d = d + __mem_load(m + i * 8) }
+        }
+        mut c = d >> 32
+        mut d = d & 4294967295
+        if i <= __mem_load(b) { mut d = d - __mem_load(b + i * 8) }
+        if d < 0 { mut r = 0 - 1 }
+        if d > 0 { mut r = 1 }
+        mut i = i + 1
+    }
+    if c > 0 { mut r = 1 }
+}
+
+// a = a - b, where b is not larger.
+fn rt_num_sub(a: i64, b: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let c: i64 = 0
+    mut n = __mem_load(a)
+    mut i = 1
+    while i <= n {
+        mut c = c + __mem_load(a + i * 8)
+        if i <= __mem_load(b) { mut c = c - __mem_load(b + i * 8) }
+        __mem_store(a + i * 8, c & 4294967295)
+        mut c = c >> 32
+        mut i = i + 1
+    }
+    while n > 1 && __mem_load(a + n * 8) == 0 {
+        mut n = n - 1
+    }
+    __mem_store(a, n)
+    mut r = 0
+}
+
+// The digits of the number v without a sign, in decimal, at p.  Returns
+// how many they are.
+fn rt_num_whole(p: i64, v: i64) (r: i64)
+{
+    let n: i64 = 0
+    let q: i64 = 0
+    let i: i64 = 0
+    // v / 10 without a sign is (v / 2) / 5
+    mut n = 1
+    mut q = ((v >> 1) & 9223372036854775807) / 5
+    while q != 0 {
+        mut n = n + 1
+        mut q = q / 10
+    }
+    mut i = n
+    while i > 0 {
+        mut i = i - 1
+        mut q = ((v >> 1) & 9223372036854775807) / 5
+        __byte_store(p, i, 48 + v - q * 10)
+        mut v = q
+    }
+    mut r = n
+}
+
+// The shortest digits of the float m * 2^e (m > 0) at p, where the next
+// float below is half as far away as the one above when near is 1.  w is
+// memory for the numbers.  Returns how many digits there are, and their
+// exponent k in the first word of w: the float is 0.DIGITS * 10^k.
+fn rt_num_digits(p: i64, w: i64, m: i64, e: i64, near: i64) (r: i64)
+{
+    let a: i64 = 0
+    let s: i64 = 0
+    let up: i64 = 0
+    let dn: i64 = 0
+    let k: i64 = 0
+    let n: i64 = 0
+    let d: i64 = 0
+    let even: i64 = 0
+    let lo: i64 = 0
+    let hi: i64 = 0
+    let b: i64 = 0
+    mut a = w + 8
+    mut s = w + 352
+    mut up = w + 696
+    mut dn = w + 1040
+    // the float is a / s, and everything between a - dn and a + up (with
+    // its ends when m is even) is read as this float
+    mut r = rt_num_set(a, m)
+    mut r = rt_num_set(s, 1)
+    mut r = rt_num_set(up, 1)
+    mut r = rt_num_set(dn, 1)
+    if e >= 0 {
+        mut r = rt_num_shl(a, e + 1 + near)
+        mut r = rt_num_shl(s, 1 + near)
+        mut r = rt_num_shl(up, e + near)
+        mut r = rt_num_shl(dn, e)
+    } else {
+        mut r = rt_num_shl(a, 1 + near)
+        mut r = rt_num_shl(s, 1 + near - e)
+        mut r = rt_num_shl(up, near)
+    }
+    mut even = 1 - (m & 1)
+    // the logarithm of the float, or one less: b bits are in m, and
+    // 1233 / 4096 is a little less than the logarithm of 2
+    mut b = 0
+    mut k = m
+    while k > 0 {
+        mut b = b + 1
+        mut k = k >> 1
+    }
+    mut k = ((e + b - 1) * 1233) >> 12
+    if k >= 0 {
+        mut r = rt_num_pow10(s, k)
+    } else {
+        mut r = rt_num_pow10(a, 0 - k)
+        mut r = rt_num_pow10(up, 0 - k)
+        mut r = rt_num_pow10(dn, 0 - k)
+    }
+    // the first digit has to stand right behind the point
+    while rt_num_cmp(a, up, s) + even > 0 {
+        mut r = rt_num_mul(s, 10)
+        mut k = k + 1
+    }
+    mut n = 0
+    mut lo = 0
+    mut hi = 0
+    while lo + hi == 0 {
+        mut r = rt_num_mul(a, 10)
+        mut r = rt_num_mul(up, 10)
+        mut r = rt_num_mul(dn, 10)
+        mut d = 0
+        while rt_num_cmp(a, 0, s) >= 0 {
+            mut r = rt_num_sub(a, s)
+            mut d = d + 1
+        }
+        if rt_num_cmp(a, 0, dn) < even { mut lo = 1 }
+        if rt_num_cmp(a, up, s) + even > 0 { mut hi = 1 }
+        if hi == 1 {
+            if lo == 1 {
+                // both d and d + 1 will do: the nearer one, and the
+                // even one of two that are as near
+                if rt_num_cmp(a, a, s) + (d & 1) > 0 { mut d = d + 1 }
+            } else {
+                mut d = d + 1
+            }
+        }
+        __byte_store(p, n, 48 + d)
+        mut n = n + 1
+    }
+    __mem_store(w, k)
+    mut r = n
+}
+
+// The text of v at buf: of the number without a sign (kind 0), of the f64
+// with these bits (1), or of the f32 whose value this f64 has (2).
+// Returns its length.  buf has 1456 bytes, of which the text needs 32 at
+// most.
+fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
+{
+    let p: i64 = 0
+    let m: i64 = 0
+    let e: i64 = 0
+    let t: i64 = 0
+    let n: i64 = 0
+    let k: i64 = 0
+    let i: i64 = 0
+    let low: i64 = 0
+    let near: i64 = 0
+    if kind == 0 {
+        mut r = rt_num_whole(buf, v)
+    } else {
+        mut p = buf
+        if v < 0 {
+            __byte_store(p, 0, 45)
+            mut p = p + 1
+        }
+        mut m = v & 4503599627370495
+        mut e = (v >> 52) & 2047
+        if e == 2047 {
+            if m == 0 {
+                // inf
+                __byte_store(p, 0, 105)
+                __byte_store(p, 1, 110)
+                __byte_store(p, 2, 102)
+            } else {
+                // NaN, which has no sign
+                mut p = buf
+                __byte_store(p, 0, 78)
+                __byte_store(p, 1, 97)
+                __byte_store(p, 2, 78)
+            }
+            mut p = p + 3
+        } else {
+            if e == 0 {
+                mut e = 1
+            } else {
+                mut m = m | 4503599627370496
+            }
+            mut e = e - 1075
+            // the lowest exponent, and the bits of m in an f32
+            mut low = 0 - 1074
+            mut n = 52
+            if kind == 2 {
+                mut low = 0 - 149
+                mut n = 23
+            }
+            if m == 0 {
+                mut e = low
+            }
+            while e < low || m >= (1 << (n + 1)) {
+                mut m = m >> 1
+                mut e = e + 1
+            }
+            if m == (1 << n) && e > low { mut near = 1 }
+            // the digits at t, 0.DIGITS * 10^k
+            mut t = buf + 32
+            if e <= 0 && e >= 0 - 52 && (m & ((1 << (0 - e)) - 1)) == 0 {
+                // a whole number that fits: all its digits
+                mut n = rt_num_whole(t, m >> (0 - e))
+                mut k = n
+                while n > 1 && __byte_load(t, n - 1) == 48 {
+                    mut n = n - 1
+                }
+            } else {
+                if m == 0 {
+                    __byte_store(t, 0, 48)
+                    mut n = 1
+                    mut k = 1
+                } else {
+                    mut n = rt_num_digits(t, buf + 64, m, e, near)
+                    mut k = __mem_load(buf + 64)
+                }
+            }
+            if k > 0 - 5 && k <= 16 {
+                // 0.000DIGITS, DIG.ITS or DIGITS000.0
+                mut i = k
+                if i <= 0 {
+                    __byte_store(p, 0, 48)
+                    __byte_store(p, 1, 46)
+                    mut p = p + 2
+                    while i < 0 {
+                        __byte_store(p, 0, 48)
+                        mut p = p + 1
+                        mut i = i + 1
+                    }
+                    mut k = 0 - 1
+                }
+                mut i = 0
+                while i < n || i < k {
+                    if i == k {
+                        __byte_store(p, 0, 46)
+                        mut p = p + 1
+                    }
+                    if i < n {
+                        __byte_store(p, 0, __byte_load(t, i))
+                    } else {
+                        __byte_store(p, 0, 48)
+                    }
+                    mut p = p + 1
+                    mut i = i + 1
+                }
+                if k >= n {
+                    __byte_store(p, 0, 46)
+                    __byte_store(p, 1, 48)
+                    mut p = p + 2
+                }
+            } else {
+                // D.IGITSeK
+                mut i = 0
+                while i < n {
+                    if i == 1 {
+                        __byte_store(p, 0, 46)
+                        mut p = p + 1
+                    }
+                    __byte_store(p, 0, __byte_load(t, i))
+                    mut p = p + 1
+                    mut i = i + 1
+                }
+                __byte_store(p, 0, 101)
+                mut p = p + 1
+                mut k = k - 1
+                if k < 0 {
+                    __byte_store(p, 0, 45)
+                    mut p = p + 1
+                    mut k = 0 - k
+                }
+                mut p = p + rt_num_whole(p, k)
+            }
+        }
+        mut r = p - buf
+    }
+}
+// <<< the text of numbers
+
+// Write the text of v (kind as in rt_num_text), and a line end when kind
+// has 4 added to it.
+fn rt_print_num(v: i64, kind: i64) (r: i64)
+{
+    let buf: i64 = 0
+    let n: i64 = 0
+    mut buf = __alloca(1456)
+    mut n = rt_num_text(buf, v, kind & 3)
+    if kind >= 4 {
+        __byte_store(buf, n, 10)
+        mut n = n + 1
+    }
+    mut n = __os_write(1, buf, n)
+    mut r = 0
+}
+
+// The text of v as a new string.
+fn rt_num_str(v: i64, kind: i64) (r: i64)
+{
+    let buf: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    mut buf = __alloca(1456)
+    mut n = rt_num_text(buf, v, kind)
+    mut r = __malloc(n + 1)
+    while i < n {
+        __byte_store(r, i, __byte_load(buf, i))
+        mut i = i + 1
+    }
+}
+
+fn rt_str_fmt_u64(v: i64) (r: i64)
+{
+    mut r = rt_num_str(v, 0)
+}
+
+fn rt_str_fmt_f64(v: i64) (r: i64)
+{
+    mut r = rt_num_str(v, 1)
+}
+
+fn rt_str_fmt_f32(v: i64) (r: i64)
+{
+    mut r = rt_num_str(v, 2)
+}
+
+// The float of a number without a sign, rounded to the nearest one: half
+// of a number from 2^63 on, with the bit that is lost kept in the lowest
+// one, has the same rounding.
+fn rt_u2f(v: i64) (r: f64)
+{
+    if v >= 0 {
+        mut r = __i2f(v)
+    } else {
+        mut r = __i2f(((v >> 1) & 9223372036854775807) | (v & 1))
+        mut r = r + r
+    }
+}
+
+// The whole number without a sign of a float, toward zero: 0 for a
+// negative float and NaN, 2^64 - 1 for a float that is too large.
+fn rt_f2u(x: f64) (r: i64)
+{
+    let half: f64 = 0.0
+    mut half = 9223372036854775808.0
+    mut r = 0
+    if x >= half {
+        mut r = 0 - 1
+        if x < half * 2.0 { mut r = __f2i(x - half) ^ (1 << 63) }
+    } else {
+        if x > 0.0 { mut r = __f2i(x) }
+    }
+}
+
 // === Slices ===
 
 // An index outside a slice.  The compiler checks s[i] with one unsigned
@@ -1842,6 +2319,11 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
     mut pos = rt_bounds_put(buf, 0, 58, 1)
     mut pos = rt_bounds_num(buf, pos, line & 4294967295)
     mut pos = rt_bounds_put(buf, pos, 8250, 2)
+    if kind == 3 {
+        // "division by zero"
+        mut pos = rt_bounds_put(buf, pos, 7957695010998479204, 8)
+        mut pos = rt_bounds_put(buf, pos, 8030592660760257056, 8)
+    } else {
     if kind == 2 {
         // "range starts at " A " but ends at " B
         mut pos = rt_bounds_put(buf, pos, 8391086150620438898, 8)
@@ -1866,6 +2348,7 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
         mut pos = rt_bounds_put(buf, pos, 7526754601088589938, 8)
         mut pos = rt_bounds_put(buf, pos, 32, 1)
         mut pos = rt_bounds_num(buf, pos, n)
+    }
     }
     mut pos = rt_bounds_put(buf, pos, 10, 1)
     mut res = __os_write(2, buf, pos)
@@ -2186,6 +2669,7 @@ fn rt_web_print_str(s: i64) (r: i64)
 }
 
 // The builtin str_eq: 1 when the strings a and b are the same, else 0.
+// 0, the address of no string, is the same as 0 only.
 fn rt_web_str_eq(a: i64, b: i64) (r: i64)
 {
     let i: i64 = 0
@@ -2194,6 +2678,11 @@ fn rt_web_str_eq(a: i64, b: i64) (r: i64)
     mut i = 0
     mut c = 1
     mut res = 1
+    if a == b { mut c = 0 }
+    if c == 1 && (a == 0 || b == 0) {
+        mut res = 0
+        mut c = 0
+    }
     while c != 0 {
         mut c = __byte_load(a, i)
         if c != __byte_load(b, i) {

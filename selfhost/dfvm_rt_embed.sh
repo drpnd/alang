@@ -12,7 +12,11 @@
 # the region and slab allocators (rt_region_*, rt_slab_*), the threads
 # (rt_thread_*, rt_par_*, rt_alloc_record), the message for an index
 # outside a slice (rt_bounds_*), what only a WebAssembly module has
-# (rt_web_*), and the rest.
+# (rt_web_*), the text of numbers (rt_num_* and the builtins around it),
+# and the rest.
+#
+# The functions of the text of numbers are also copied, as they are, into
+# selfhost/parser.al, whose interpreter prints numbers the same way.
 #
 # Usage:
 #   selfhost/dfvm_rt_embed.sh           rewrite rt_text in dfvm_as.al
@@ -45,7 +49,7 @@ fi
 SRC="$ROOT/selfhost/dfvm_rt.al"
 AS="$ROOT/selfhost/dfvm_as.al"
 
-if ! "$COMPILER" "$SRC" "$WORK/rt.dfasm" > "$WORK/compile.log" 2>&1 \
+if ! "$COMPILER" "$SRC" "$WORK/rt.dfasm" --no-div-check > "$WORK/compile.log" 2>&1 \
     || [ ! -s "$WORK/rt.dfasm" ]; then
     echo "dfvm_rt_embed.sh: could not compile $SRC" >&2
     cat "$WORK/compile.log" >&2
@@ -85,9 +89,10 @@ fi
             # uses coroutines (g_rtl_need 2 in dfvm_as.al), the allocators
             # only to one that uses them (g_rtl_mem), the threads only to
             # one that starts threads (g_rtl_par), the bounds message to
-            # one that checks indexes (g_rtl_bnd), those of the web only
-            # to a WebAssembly module (g_rtl_web), and the rest to a
-            # program that calls one of the rest or uses coroutines.
+            # one that checks indexes (g_rtl_bnd), the text of numbers to
+            # one that prints a float or a u64 (g_rtl_num), those of the
+            # web only to a WebAssembly module (g_rtl_web), and the rest
+            # to a program that calls one of the rest or uses coroutines.
             if (text ~ /^\.func @rt\.coro_/)
                 print "    if g_rtl_need >= 2 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.sched_/)
@@ -98,6 +103,8 @@ fi
                 print "    if g_rtl_par >= 1 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.bounds_/)
                 print "    if g_rtl_bnd >= 1 { mut r = rt(\"" text "\") }"
+            else if (text ~ /^\.func @rt\.(num_|print_num|str_fmt_u|str_fmt_f|u2f|f2u)/)
+                print "    if g_rtl_num >= 1 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.web_/)
                 print "    if g_rtl_web >= 1 { mut r = rt(\"" text "\") }"
             else
@@ -133,13 +140,38 @@ awk -v block="$WORK/block" '
     skip != 1 { print }
 ' "$AS" > "$WORK/dfvm_as.al"
 
-if cmp -s "$WORK/dfvm_as.al" "$AS"; then
+# The part of dfvm_rt.al that the interpreter in parser.al has as well,
+# copied as it is.
+PARSER="$ROOT/selfhost/parser.al"
+for f in "$SRC" "$PARSER"; do
+    if [ "$(grep -c '^// >>> the text of numbers' "$f")" != 1 ] \
+        || [ "$(grep -c '^// <<< the text of numbers' "$f")" != 1 ]; then
+        echo "dfvm_rt_embed.sh: the marker lines of the text of numbers are missing in $f" >&2
+        exit 1
+    fi
+done
+awk -v src="$SRC" '
+    /^\/\/ >>> the text of numbers/ {
+        while ((getline line < src) > 0) {
+            if (line ~ /^\/\/ >>> the text of numbers/) copy = 1
+            if (line ~ /^\/\/ <<< the text of numbers/) copy = 0
+            if (copy == 1) print line
+        }
+        skip = 1
+        next
+    }
+    /^\/\/ <<< the text of numbers/ { skip = 0 }
+    skip != 1 { print }
+' "$PARSER" > "$WORK/parser.al"
+
+if cmp -s "$WORK/dfvm_as.al" "$AS" && cmp -s "$WORK/parser.al" "$PARSER"; then
     echo "rt_text in selfhost/dfvm_as.al is up to date"
     exit 0
 fi
 if [ "${1:-}" = "--check" ]; then
-    echo "rt_text in selfhost/dfvm_as.al is not what selfhost/dfvm_rt.al compiles to: run selfhost/dfvm_rt_embed.sh" >&2
+    echo "rt_text in selfhost/dfvm_as.al or the text of numbers in selfhost/parser.al is not what selfhost/dfvm_rt.al has: run selfhost/dfvm_rt_embed.sh" >&2
     exit 1
 fi
 cp "$WORK/dfvm_as.al" "$AS"
+cp "$WORK/parser.al" "$PARSER"
 echo "wrote rt_text in selfhost/dfvm_as.al ($(wc -l < "$WORK/lines" | tr -d ' ') lines)"

@@ -2169,45 +2169,45 @@ fn main() (r: i64)
     let a: f32 = 0.1
     let b: f32 = 0.2
     let c: f32 = a + b
-    println(c)
+    println(__f64_bits(c))
     let d: f32 = a * 3
-    println(d)
+    println(__f64_bits(d))
     let e: f32 = 1.0 / 3.0
-    println(e)
+    println(__f64_bits(e))
     let f: f64 = a + 0.1
-    println(f)
+    println(__f64_bits(f))
     let g: f64 = a
-    println(g)
+    println(__f64_bits(g))
     let h: f32 = g * 1.1
-    println(h)
+    println(__f64_bits(h))
     let n: i64 = 7
     let i: f32 = n
-    println(i)
+    println(__f64_bits(i))
     let j: i64 = i64(c * 100.0)
     println(j)
     println(a < 0.1)
     println(a == 0.1)
     println(H == 0.1)
     let big: f32 = 16777217
-    println(big)
+    println(__f64_bits(big))
     let s: f32 = 0.0
     let k: i64 = 0
     while k < 10 {
         mut s = s + 0.1
         mut k = k + 1
     }
-    println(s)
-    println(third(1))
-    println(lit())
-    println(last(a))
-    println(G * G)
-    println(-a)
+    println(__f64_bits(s))
+    println(__f64_bits(third(1)))
+    println(__f64_bits(lit()))
+    println(__f64_bits(last(a)))
+    println(__f64_bits(G * G))
+    println(__f64_bits(-a))
     let x: f64 = 0.3
-    println(a + x)
-    println(wide(a))
-    println(wide(2))
+    println(__f64_bits(a + x))
+    println(__f64_bits(wide(a)))
+    println(__f64_bits(wide(2)))
     let m: f32 = 0.1 * 0.1 + 1
-    println(m)
+    println(__f64_bits(m))
     mut r = 0
 }' \
     '4599075939685498880
@@ -2303,13 +2303,13 @@ compile_and_run "slice_element_types" \
 65535
 -1294967296
 4294967295
--7
-4591870180174331904
-4591870180066957722
-4596373779748015309
-4599688147545096192
-4591877216941375488
-4609434218613702656
+18446744073709551609
+0.1
+0.1
+0.20000000149011612
+0.33398438
+0.100097656
+1.5
 8
 1036831949" exact
 
@@ -2430,14 +2430,14 @@ fn main() (r: i64) {
     println(m[1])
     mut r = 0
 }' \
-    "4599075939685498880
-4615288897914535936
+    "0.3
+3.6
 3
-4615063718147915776
+3.5
 2
-4599075939685498880
+0.3
 4
-4612811918334230528
+2.5
 10
 50
 6
@@ -3380,6 +3380,207 @@ else
     echo "FAIL: exec_rebuild_in_place - got '$output'"
     FAIL=$((FAIL + 1))
 fi
+
+# The names and the types of a program are checked before anything is
+# written (parser.al, "Names and types").  type_error NAME STATEMENTS
+# MESSAGE: the statements, on line 3 of a program, are an error.
+echo ""
+echo "--- Types: what does not fit ---"
+type_error() {
+    compile_fails "type_$1" "enum E { A, B(i64) } enum F { C, D } fn nothing() { }
+fn takes(x: i64) (r: i64) { mut r = x } coro gen(n: i64) (r: stream<i64>) { yield n } fn main() (r: i64) {
+$2
+mut r = 0 }" "line 3: $3"
+}
+type_error number_too_large_for_u8 'let x: u8 = 256' \
+    'this number does not fit in the type u8'
+type_error number_too_large_for_i8 'let x: i8 = 128' \
+    'this number does not fit in the type i8'
+type_error negative_u64 'let x: u64 = 0 - 1' \
+    'a u64 is never negative'
+type_error float_to_int 'let x: i64 = 1.5' \
+    'expected i64, and this is'
+type_error float_var_to_int 'let f = 1.5 let x: i64 = f' \
+    'expected i64, and this is f64'
+type_error int_to_bool 'let b: bool = 1' \
+    'expected bool, and this is'
+type_error string_to_int 'let x: i64 = "a"' \
+    'expected i64, and this is string'
+type_error int_to_string 'let s: string = 5' \
+    'expected string, and this is'
+type_error float_to_string 'let s: string = 1.5' \
+    'expected string, and this is'
+type_error condition_int 'if 1 { }' \
+    'expected bool, and this is'
+type_error condition_while 'let n = 3 while n { }' \
+    'expected bool, and this is i64'
+type_error and_int 'let n = 3 if n > 1 && n { }' \
+    'expected bool, and this is i64'
+type_error not_string 'println(!"a")' \
+    'expected'
+type_error let_twice 'let a = 1 let a = 2' \
+    'there is a variable of this name in this block already'
+type_error let_around 'let a = 1 if a > 0 { let a = 2 }' \
+    'there is a variable of this name around this block already'
+type_error after_block 'if 1 > 0 { let a = 2 } println(a)' \
+    'this variable was declared in a block that has ended'
+type_error no_value 'let a = nothing()' \
+    'this call gives no value'
+type_error undefined 'println(zz)' \
+    'undefined variable or function'
+type_error float_shift 'let f = 1.5 println(f << 1)' \
+    'floats have + - \* / and comparisons only'
+type_error bool_plus 'println(true + 1)' \
+    'expected i64, and this is bool'
+type_error bool_equals_int 'println((1 < 2) == 1)' \
+    'expected bool, and this is'
+type_error u64_mixed 'let u: u64 = 5 let n = 0 - 3 println(u / n)' \
+    'expected u64, and this is i64'
+type_error u64_below_zero 'let u: u64 = 5 println(u > 0 - 1)' \
+    'expected u64'
+type_error string_order 'println("a" < "b")' \
+    'two strings have == and != only'
+type_error string_equals_int 'println("a" == 5)' \
+    'expected string, and this is'
+type_error enum_equals 'let e: E = A println(e == A)' \
+    'the value of an enum is taken apart by match, not compared'
+type_error negative_bool 'println(-true)' \
+    'expected i64, and this is bool'
+type_error string_element 'let s = "abc" println(s[0])' \
+    'a string has no elements'
+type_error string_field 'let s = "abc" println(s.n)' \
+    'a value of type string has no fields'
+type_error argument_type 'println(takes("a"))' \
+    'expected i64, and this is string: takes'
+type_error argument_count 'println(takes(1, 2))' \
+    'wrong number of arguments: takes'
+type_error coro_argument 'let c = __coro_create(gen, 1.5)' \
+    'expected i64, and this is'
+type_error coro_argument_count 'let c = __coro_create(gen, 1, 2)' \
+    'wrong number of arguments for the function'
+type_error call_fn_count 'println(__call_fn(takes))' \
+    'wrong number of arguments for the function'
+type_error bool_of_number 'println(bool(1))' \
+    'a bool of a number is a comparison'
+type_error convert_two 'println(i64(1, 2))' \
+    'TYPE(x) takes one value'
+type_error convert_string 'println(f64("a"))' \
+    'expected f64, and this is string'
+type_error println_enum 'let e: E = A println(e)' \
+    'println writes numbers and strings, and this is E'
+type_error println_function 'println(takes)' \
+    'println writes numbers and strings, and this is a function value'
+type_error chan_value 'let c: chan<i64> = __chan_create(1) let e = __chan_send(c, "a")' \
+    'expected i64, and this is string'
+type_error match_other_enum 'let e: E = A match e { C => println(1), _ => println(2) }' \
+    'expected E, and this is F'
+type_error match_string 'let n = 1.5 match n { "a" => println(1), _ => println(2) }' \
+    'expected f64, and this is string'
+type_error payload_type 'let e: E = B("a")' \
+    'expected i64, and this is string: B'
+type_error str_len_number 'println(__str_len(1.5))' \
+    'expected string, and this is'
+compile_fails type_result "fn f() (r: i64) { mut r = \"a\" }
+fn main() (r: i64) { mut r = f() }" "line 1: expected i64, and this is string"
+compile_fails type_last_value "fn f() (r: string) { 1.5 }
+fn main() (r: i64) { println(f()) mut r = 0 }" "line 1: expected string, and this is"
+compile_fails type_return_value "fn f() (r: i64) { return \"a\" }
+fn main() (r: i64) { mut r = f() }" "line 1: expected i64, and this is string"
+compile_fails type_return_without_result "fn f() { return 1 }
+fn main() (r: i64) { f() mut r = 0 }" "line 1: this function declares no result"
+compile_fails type_unknown "fn main() (r: i64) { let x: i31 = 0 mut r = 0 }" \
+    "line 1: there is no type of this name: i31"
+compile_fails type_struct_field "struct P { x: i64 }
+fn main() (r: i64) { let p: P = P { x: 1, y: 2 } mut r = 0 }" "line 2: the struct P has no such field: y"
+compile_fails type_struct_value "struct P { x: i64 }
+fn main() (r: i64) { let p: P = P { x: \"a\" } mut r = 0 }" "line 2: expected i64, and this is string: x"
+compile_fails type_struct_read "struct P { x: i64 }
+fn main() (r: i64) { let p: P = P { x: 1 } println(p.z) mut r = 0 }" "line 2: the struct P has no such field: z"
+compile_fails type_struct_unknown "fn main() (r: i64) { let p = Q { x: 1 } mut r = 0 }" \
+    "line 1: there is no struct of this name: Q"
+compile_fails type_slice_payload "enum E { A([f32]) }
+fn main() (r: i64) { mut r = 0 }" "line 1: a variant holds one word, and a slice has two"
+compile_fails type_yield "coro g() (r: stream<i64>) { yield \"a\" }
+fn main() (r: i64) { mut r = 0 }" "line 1: expected i64, and this is string"
+compile_fails type_yield_port "coro g() (a: stream<i64>, b: stream<string>) { yield b <- 2.5 }
+fn main() (r: i64) { mut r = 0 }" "line 1: expected string, and this is"
+
+# Division by zero ends the program with the file and the line, like an
+# index outside a slice: / and %, with and without a sign, in functions
+# and in kernels, also when slices are not checked.
+echo ""
+echo "--- Division by zero ---"
+div_zero() {
+    local name="$1" opts="$3"
+    TOTAL=$((TOTAL + 1))
+    printf '%s\n' "$2" > "$TMPDIR/$name.al"
+    local rc=0
+    $COMPILER "$TMPDIR/$name.al" "$TMPDIR/$name.dfasm" $opts > "$TMPDIR/$name.log" 2>&1 \
+        && "$DFVM_AS" "$TMPDIR/$name.dfasm" "$TMPDIR/$name" --exec >> "$TMPDIR/$name.log" 2>&1 \
+        && { within 10 "$TMPDIR/$name" > "$TMPDIR/$name.out" 2> "$TMPDIR/$name.err" || rc=$?; }
+    if [ "$rc" = 101 ] && [ "$(cat "$TMPDIR/$name.out")" = "before" ] \
+        && [ "$(cat "$TMPDIR/$name.err")" = "$TMPDIR/$name.al:3: division by zero" ]; then
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: $name - status $rc, printed '$(cat "$TMPDIR/$name.out" "$TMPDIR/$name.err" "$TMPDIR/$name.log" 2>/dev/null)'"
+        FAIL=$((FAIL + 1))
+    fi
+}
+for op in / %; do
+    for ty in i64 u64; do
+        n="div_zero_$ty"; [ "$op" = % ] && n="rem_zero_$ty"
+        div_zero "$n" "let G: $ty = 0
+fn main() (r: i64) { let a: $ty = 7 println(\"before\")
+println(a $op G)
+println(\"after\") }"
+    done
+done
+div_zero div_zero_local "fn f(d: i64) (r: i64) { println(\"before\")
+mut r = 1
+mut r = 5 / d }
+fn main() (r: i64) { println(f(0)) }"
+div_zero div_zero_no_bounds_check "fn f(d: i64) (r: i64) { println(\"before\")
+mut r = 1
+mut r = 5 / (d - 1) }
+fn main() (r: i64) { println(f(1)) }" --no-bounds-check
+div_zero div_zero_kernel "kernel fn f(a: i64, d: i64) (r: i64) {
+mut r = 1
+mut r = a % d }
+fn main() (r: i64) { println(\"before\") println(f(9, 0)) }"
+compile_and_run "div_by_number" "fn f(d: i64) (r: i64) { mut r = 100 / d + 100 % d }
+kernel fn k(a: i64, d: i64) (r: i64) { mut r = a / d * 1000 + a % d }
+kernel fn kd(a: i64, d: i64) (r: i64) { mut r = a / d }
+kernel fn ku(a: u64, d: u64) (r: u64) { if a > d { mut r = a / d } else { mut r = a % d } }
+kernel fn cmp(a: f64, b: f64) (r: i64) {
+    if a < b { mut r = r + 1 }
+    if a <= b { mut r = r + 2 }
+    if a > b { mut r = r + 4 }
+    if a >= b { mut r = r + 8 }
+    if a == b { mut r = r + 16 }
+    if a != b { mut r = r + 32 }
+}
+fn main() (r: i64) {
+    println(f(7)) println(f(-7)) println(k(-100, 7)) println(kd(1 << 63, -1))
+    println(ku(18446744073709551615, 10)) println(ku(5, 18446744073709551615))
+    let z: f64 = 0
+    println(cmp(1, 2)) println(cmp(2, 1)) println(cmp(2, 2)) println(cmp(z, -z))
+    println(cmp(z / z, 1)) println(cmp(1, z / z)) println(cmp(z / z, z / z)) println(cmp(1 / z, 1 / z))
+    mut r = 0
+}" "16
+-12
+-14002
+-9223372036854775808
+1844674407370955161
+5
+35
+44
+26
+26
+32
+32
+32
+26" exact
 
 set -e
 

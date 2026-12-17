@@ -3768,6 +3768,7 @@ fn emit_for_chan(v: string, ch: i64, el: i64, body: i64) (r: i64)
         mut val = emit_index(emit_node(30, 16 + TY_F64, p, emit_int(1), 0), emit_int(0))
     } else {
         mut val = emit_call("__mem_load", emit_stmtlist(p, 0))
+        if el == TY_BOOL { mut val = emit_binop(8645, val, emit_int(0)) }
     }
     mut val = emit_stmtlist(emit_let(v, el, val), body)
     mut take = emit_binop(15677, emit_call("__chan_take", emit_stmtlist(ch, 0)), emit_int(1))
@@ -5872,6 +5873,10 @@ fn parse_enum_decl() (r: i64)
                 if is_op(41) == 0 {
                     mut en_has_arg = 1
                     mut en_ty = need_type()
+                    if code_is_slice(en_ty) == 1 {
+                        mut r = error_at(cur_line(), "a variant holds one word, and a slice has two (hold the address of a struct with the slice)", en_name)
+                        mut en_ty = 0
+                    }
                     if is_op(44) == 1 {
                         mut r = unexpected("a variant holds one value; expected )")
                         mut r = skip_list()
@@ -6213,6 +6218,8 @@ let g_dfvm_sl_depth: i64 = 0
 let g_sl_p: string = 0
 let g_sl_n: string = 0
 let g_no_bounds: i64 = 0
+// 1: the divisors of / and % are not checked (--no-div-check)
+let g_no_div: i64 = 0
 let g_src_name: string = 0
 // How many calls of a function value are open around the one being
 // written: each level keeps the value in a hidden local of its own.
@@ -7585,6 +7592,8 @@ fn dfvm_mnemonic(op: i64) (r: string)
     if op == 19 { mut r = "i64.div" }
     if op == 20 { mut r = "i64.rem" }
     if op == 25 { mut r = "i64.neg" }
+    if op == 26 { mut r = "i64.div_u" }
+    if op == 27 { mut r = "i64.rem_u" }
     if op == 32 { mut r = "i64.eq" }
     if op == 33 { mut r = "i64.ne" }
     if op == 34 { mut r = "i64.lt" }
@@ -7599,6 +7608,7 @@ fn dfvm_mnemonic(op: i64) (r: string)
     if op == 51 { mut r = "i64.eqz" }
     if op == 52 { mut r = "i64.shl" }
     if op == 53 { mut r = "i64.shr" }
+    if op == 54 { mut r = "i64.shr_u" }
     if op == 64 { mut r = "push_local" }
     if op == 65 { mut r = "pop_local" }
     if op == 66 { mut r = "push_global" }
@@ -7839,6 +7849,24 @@ fn bi_init() (r: i64)
     mut r = bi(142, "__bounds_fail", 4, 0)
     mut r = bi(143, "__io_wait", 2, 0)
     mut r = bi(144, "__chan_take", 1, 0)
+    // 145 and 146: a u64 to a float and back; 147: print and println of
+    // a float or a u64, with what it is (dfvm_print_kind); 148 to 150:
+    // the text of one as a string
+    mut r = bi_asm(145, "u2f", 1, 1)
+    mut r = bi_asm(146, "f2u", 1, 0)
+    mut r = bi_asm(147, "print_num", 2, 0)
+    mut r = bi(148, "__str_fmt_u64", 1, 0)
+    mut r = bi(149, "__str_fmt_f64", 1, 0)
+    mut r = bi(150, "__str_fmt_f32", 1, 0)
+    // the comparisons of floats: 1 or 0
+    mut r = bi_asm(151, "flt", 2, 0)
+    mut r = bi_asm(152, "fle", 2, 0)
+    mut r = bi_asm(153, "fgt", 2, 0)
+    mut r = bi_asm(154, "fge", 2, 0)
+    mut r = bi_asm(155, "feq", 2, 0)
+    // no code: the bits of an f64, and the f64 with these bits
+    mut r = bi(156, "__f64_bits", 1, 0)
+    mut r = bi(157, "__f64_from_bits", 1, 1)
     // The argument that is one float and not an address or a count (see
     // bi_float_place)
     __mem_store(g_bi_fplace + 100 * 8, 1)
@@ -7846,6 +7874,9 @@ fn bi_init() (r: i64)
     __mem_store(g_bi_fplace + 111 * 8, 2)
     __mem_store(g_bi_fplace + 114 * 8, 2)
     __mem_store(g_bi_fplace + 141 * 8, 1)
+    __mem_store(g_bi_fplace + 149 * 8, 1)
+    __mem_store(g_bi_fplace + 150 * 8, 1)
+    __mem_store(g_bi_fplace + 156 * 8, 1)
     mut r = 0
 }
 
@@ -8009,6 +8040,22 @@ fn dfvm_ins_slot(op: i64, slot: i64, name: string) (r: i64)
     mut r = 0
 }
 
+// The next 4 bytes of the bytecode are the code offset of function fnidx,
+// for dfvm_fix_calls.
+fn dfvm_fix_add(fnidx: i64) (r: i64)
+{
+    let n: i64 = 0
+    mut n = g_dfvm_fix_count
+    if n >= 65536 {
+        mut r = compile_error("too many calls for DFVM bytecode (limit 65536)", 0)
+    } else {
+        __mem_store(g_dfvm_fix + n * 16, dfvm_pos(g_dfvm))
+        __mem_store(g_dfvm_fix + n * 16 + 8, fnidx)
+        mut g_dfvm_fix_count = n + 1
+    }
+    mut r = 0
+}
+
 // call @NAME NARGS.  In the bytecode the operand is the callee's code
 // offset, which is only known once the callee has been emitted (it may be
 // defined further down the file), so the place is remembered and filled
@@ -8016,7 +8063,6 @@ fn dfvm_ins_slot(op: i64, slot: i64, name: string) (r: i64)
 fn dfvm_ins_call(fnidx: i64, nargs: i64) (r: i64)
 {
     let fns: i64 = 0
-    let n: i64 = 0
     if g_dfvm_text == 1 {
         mut fns = __mem_load(g_dfvm + 72)
         mut r = da_ins_start("call @")
@@ -8026,14 +8072,7 @@ fn dfvm_ins_call(fnidx: i64, nargs: i64) (r: i64)
         mut r = da_ch(10)
     } else {
         mut r = dfvm_byte(g_dfvm, 96)
-        mut n = g_dfvm_fix_count
-        if n >= 65536 {
-            mut r = compile_error("too many calls for DFVM bytecode (limit 65536)", 0)
-        } else {
-            __mem_store(g_dfvm_fix + n * 16, dfvm_pos(g_dfvm))
-            __mem_store(g_dfvm_fix + n * 16 + 8, fnidx)
-            mut g_dfvm_fix_count = n + 1
-        }
+        mut r = dfvm_fix_add(fnidx)
         mut r = dfvm_u32(g_dfvm, dfvm_fn_offset(g_dfvm, fnidx))
         mut r = dfvm_byte(g_dfvm, nargs)
     }
@@ -8189,12 +8228,10 @@ fn dfvm_ins_syscall(nargs: i64) (r: i64)
     mut r = 0
 }
 
-// push_fn_name @NAME: a function named as a value, which is how
-// __coro_create gets the function of a coroutine.  The bytecode has the
-// name as a string and looks the function up when the coroutine is made;
-// machine code has the address of the function.  A name that is not a
-// variable is written this way; dfvm_expr reports one that is not a
-// function either.
+// push_fn_name @NAME: a function named as a value.  Like push_fn it is
+// the code offset of the function in bytecode, which dfvm_fix_calls fills
+// in, and its address in machine code.  A name that is not a variable is
+// written this way; dfvm_expr reports one that is not a function either.
 fn dfvm_ins_fn_name(name: i64) (r: i64)
 {
     if g_dfvm_text == 1 {
@@ -8202,7 +8239,10 @@ fn dfvm_ins_fn_name(name: i64) (r: i64)
         mut r = da_str(name)
         mut r = da_ch(10)
     } else {
-        mut r = dfvm_ins_str(name)
+        mut r = dfvm_byte(g_dfvm, 1)
+        mut r = dfvm_fn_lookup(g_dfvm, name)
+        if r >= 0 { mut r = dfvm_fix_add(r) }
+        mut r = dfvm_i64(g_dfvm, 0)
     }
     mut r = 0
 }
@@ -8601,7 +8641,25 @@ fn dfvm_value_fret(nd: i64) (r: i64)
 // the point (f2i).  A value that goes into an f32 is rounded to f32.
 fn dfvm_conv(dst: i64, value: i64) (r: i64)
 {
-    mut r = dfvm_conv_code(dst, dfvm_type(value))
+    mut r = dfvm_conv_code(dst, dfvm_u2f(dst, value, dfvm_type(value)))
+}
+
+// The value of the expression nd, of type code t, lies on the stack and
+// goes into a place of type code dst.  A u64 that becomes a float is
+// converted here, as a number without a sign.  Returns the type code of
+// the value then.
+fn dfvm_u2f(dst: i64, nd: i64, t: i64) (r: i64)
+{
+    mut r = t
+    if (dst == 1 || dst == 2) && t == 0 {
+        if ty_at(nd) == TY_U64 {
+            if g_dfvm_kern == 1 {
+                mut r = error_at(ast_line(nd), "a kernel fn does not convert a u64 to a float (i64(x) is a number that it can convert)", 0)
+            }
+            mut r = dfvm_ins_builtin(145, 1)
+            mut r = 1
+        }
+    }
 }
 
 // The conversion of a value of type code t on the stack to type code dst.
@@ -8688,10 +8746,8 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
                 mut done = dfvm_float_arith(ast_field(nd, g_ast_val), ast_field(nd, g_ast_a), ast_field(nd, g_ast_b), 2)
             }
             if k == 6 {
-                // the negative of an f32: 0.0 - x
-                mut r = dfvm_ins_i64(0)
                 mut r = dfvm_expr_to(ast_field(nd, g_ast_a), 2)
-                mut r = dfvm_ins_builtin(7, 2)
+                mut r = dfvm_fneg()
                 mut done = 1
             }
             if done == 1 {
@@ -8703,11 +8759,19 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
         mut r = dfvm_expr(nd)
         // alone, a literal float is an f64
         if t == 3 { mut t = 1 }
+        mut t = dfvm_u2f(sw, nd, t)
     }
     if sw >= 0 {
         mut r = dfvm_conv_code(sw, t)
     }
     mut r = 0
+}
+
+// The negative of the float on the stack: its other sign.
+fn dfvm_fneg() (r: i64)
+{
+    mut r = dfvm_ins_i64(1 << 63)
+    mut r = dfvm_ins(50)
 }
 
 // The float builtin for the operator op (+ - * /), 0 for any other
@@ -8721,30 +8785,21 @@ fn dfvm_float_op(op: i64) (r: i64)
     if op == 47 { mut r = 9 }
 }
 
-// The integer comparison for the float comparison op (< > <= >=), 0 for
-// any other operator: a < b is decided by comparing the bits of a - b
-// with 0, which is right for negative numbers too.
+// The builtin for the float comparison op (a != b is the opposite of
+// a == b), 0 for any other operator.
 fn dfvm_float_cmp(op: i64) (r: i64)
 {
     mut r = 0
-    if op == 60 { mut r = 34 }
-    if op == 62 { mut r = 36 }
-    if op == 15485 { mut r = 35 }
-    if op == 15997 { mut r = 37 }
-}
-
-// The integer comparison of the bits for == and != of two floats, 0 for
-// any other operator.
-fn dfvm_float_eq(op: i64) (r: i64)
-{
-    mut r = 0
-    if op == 15677 { mut r = 32 }
-    if op == 8645 { mut r = 33 }
+    if op == 60 { mut r = 151 }
+    if op == 15485 { mut r = 152 }
+    if op == 62 { mut r = 153 }
+    if op == 15997 { mut r = 154 }
+    if op == 15677 || op == 8645 { mut r = 155 }
 }
 
 // An operator with a float on one side at least: the float builtin for
-// + - * /, a - b compared with 0 for < > <= >=, and the bits compared for
-// == and !=.  Both sides are brought to the type of the operation (the
+// + - * / and for the comparisons.  Both sides are brought to the type of
+// the operation (the
 // join of their types, dfvm_join): a whole number becomes a float (i2f),
 // an f32 next to an f64 is used as it is (its double is exact), a literal
 // next to an f32 is an f32.  + - * / of f32 values are rounded to f32.
@@ -8762,7 +8817,7 @@ fn dfvm_float_arith(op: i64, a: i64, b: i64, want: i64) (r: i64)
     let done: i64 = 0
     let ot: i64 = 0
     mut done = 0
-    if dfvm_float_op(op) + dfvm_float_cmp(op) + dfvm_float_eq(op) > 0 {
+    if dfvm_float_op(op) + dfvm_float_cmp(op) > 0 {
         mut ot = dfvm_join(dfvm_type(a), dfvm_type(b))
         if ot == 3 {
             mut ot = 1
@@ -8773,19 +8828,14 @@ fn dfvm_float_arith(op: i64, a: i64, b: i64, want: i64) (r: i64)
         if ot > 0 {
             mut r = dfvm_expr_to(a, ot)
             mut r = dfvm_expr_to(b, ot)
-            if dfvm_float_eq(op) > 0 {
-                mut r = dfvm_ins(dfvm_float_eq(op))
-            } else {
             if dfvm_float_op(op) > 0 {
                 mut r = dfvm_ins_builtin(dfvm_float_op(op), 2)
                 if ot == 2 {
                     mut r = dfvm_ins_builtin(141, 1)
                 }
             } else {
-                mut r = dfvm_ins_builtin(7, 2)
-                mut r = dfvm_ins_i64(0)
-                mut r = dfvm_ins(dfvm_float_cmp(op))
-            }
+                mut r = dfvm_ins_builtin(dfvm_float_cmp(op), 2)
+                if op == 8645 { mut r = dfvm_ins(51) }
             }
             mut done = 1
         }
@@ -8825,11 +8875,13 @@ let g_ck_frame: i64 = 0     // the first variable of this function
 let g_ck_block: i64 = 0     // the first variable of this block
 let g_ck_fresh: i64 = 0     // numbers the new names of ck_slot
 let g_ck_fns: i64 = 0       // by name: the node of a function, coroutine
+let g_ck_taken: i64 = 0     // the nodes of the functions used as values
 let g_ck_globs: i64 = 0     //   or extern fn; the number of a global; of
 let g_ck_vars: i64 = 0      //   a variant of an enum
 let g_ck_ret: i64 = 0       // the type of its one result, TY_NONE without
 let g_ck_par: i64 = 0       // 1 while the parameters are declared
 let g_ck_coro: i64 = 0      // 1 in a coroutine
+let g_ck_rets: i64 = 0      // the results of the coroutine, its ports
 let g_ck_kern: i64 = 0      // 1 in a kernel fn
 let g_ck_res: i64 = 0       // its result variable, or -1
 let g_ck_put: i64 = 0       // 1 once the function has set that variable
@@ -9109,6 +9161,17 @@ fn ck_conv(e: i64, t: i64, name: i64) (r: i64)
     mut r = e
     if cut == 1 && ty_bits(t) < 64 && g_ck_kern == 0 {
         if ck_fits(e, t) == 0 { mut r = ck_change(e, t) }
+    }
+}
+
+// ck_conv for a value that leaves the function as one word whose type the
+// code generator does not know (into a channel, a yield): a number on its
+// way to a float is changed here.
+fn ck_word(e: i64, t: i64, name: i64) (r: i64)
+{
+    mut r = ck_conv(e, t, name)
+    if ty_is_float(t) == 1 && ty_at(r) != t {
+        if ty_is_int(ty_at(r)) + ty_is_float(ty_at(r)) > 0 { mut r = ck_change(r, t) }
     }
 }
 
@@ -9392,7 +9455,10 @@ fn ck_ident(nd: i64) (r: i64)
         mut g = eg_mget(g_ck_fns, h)
         if g >= 0 {
             mut r = TY_FN
-            if g > 0 { mut r = ty_make(TYK_FN, g, "a function value") }
+            if g > 0 {
+                mut r = eg_mput(g_ck_taken, g, 1)
+                mut r = ty_make(TYK_FN, g, "a function value")
+            }
         } else {
             mut r = ck_unknown(name, ast_line(nd), "undefined variable or function")
             mut r = TY_ANY
@@ -9463,7 +9529,7 @@ fn ck_binop(nd: i64) (r: i64)
             if ta == tb && (v == 38 || v == 124 || v == 94) {
                 mut r = TY_BOOL
             } else {
-                mut r = ck_mismatch(line, ta, tb, 0)
+                mut r = ck_mismatch(line, TY_I64, TY_BOOL, 0)
                 mut r = TY_I64
             }
         } else {
@@ -9881,6 +9947,10 @@ fn ck_closure(nd: i64) (r: i64)
     mut r = ty_make(TYK_FN, nd, "a function value")
 }
 
+// 1 while the arguments of the call of a function value are next: each
+// goes as a word of the type of its parameter (ck_word).
+let g_ck_words: i64 = 0
+
 // The arguments in the list args for the parameters params of fname; when
 // params is -1, for anything.
 fn ck_args(args: i64, params: i64, fname: i64, line: i64) (r: i64)
@@ -9889,7 +9959,10 @@ fn ck_args(args: i64, params: i64, fname: i64, line: i64) (r: i64)
     let n: i64 = 0
     let np: i64 = 0
     let t: i64 = 0
+    let words: i64 = 0
     mut p = params
+    mut words = g_ck_words
+    mut g_ck_words = 0
     while args > 0 {
         mut t = TY_ANY
         if params >= 0 {
@@ -9899,7 +9972,11 @@ fn ck_args(args: i64, params: i64, fname: i64, line: i64) (r: i64)
                 mut p = extract_next(p)
             }
         }
-        put_a(args, ck_to(ast_field(args, g_ast_a), t, fname))
+        if words == 1 {
+            put_a(args, ck_word(ck_value(ast_field(args, g_ast_a)), t, fname))
+        } else {
+            put_a(args, ck_to(ast_field(args, g_ast_a), t, fname))
+        }
         mut n = n + 1
         mut args = ast_field(args, g_ast_b)
     }
@@ -9942,6 +10019,7 @@ fn ck_call(nd: i64) (r: i64)
             mut t = __mem_load(g_sy_type + s * 8)
             put_name(nd, __mem_load(g_sy_slot + s * 8))
             if ty_kind(t) == TYK_FN {
+                mut g_ck_words = 1
                 mut r = ck_call_node(ty_of(t), args, name, line)
             } else {
                 mut r = ck_args(args, -1, name, line)
@@ -9977,9 +10055,16 @@ fn ck_call(nd: i64) (r: i64)
         mut r = ck_args(args, -1, name, line)
         mut r = TY_ANY
         if __byte_load(name, 0) == 95 && __byte_load(name, 1) == 95 {
+            mut r = ck_builtin_args(name, args)
             mut r = ck_builtin(name, args)
         } else {
-            if dfvm_is_print_name(name) > 0 { mut r = TY_NONE }
+            if dfvm_is_print_name(name) > 0 {
+                mut r = TY_NONE
+                if args > 0 { mut t = ty_at(ast_field(args, g_ast_a)) }
+                if t == TY_MSG || ty_kind(t) >= TYK_STRUCT && ty_kind(t) <= TYK_FN {
+                    mut s = error_at(line, str_join(name, str_join(" writes numbers and strings, and this is ", ty_name(t))), 0)
+                }
+            }
         }
     }
 }
@@ -10028,6 +10113,60 @@ fn ck_call_node(f: i64, args: i64, name: i64, line: i64) (r: i64)
     }
 }
 
+// The arguments of a builtin whose types are known: strings, and the value
+// that goes into a channel.
+fn ck_builtin_args(name: i64, args: i64) (r: i64)
+{
+    let n: i64 = 0
+    let t: i64 = 0
+    let next: i64 = 0
+    if args > 0 { mut next = ast_field(args, g_ast_b) }
+    if my_str_eq(name, "__str_len") + my_str_eq(name, "__str_at") > 0 { mut n = 1 }
+    if my_str_eq(name, "__str_cat") + my_str_eq(name, "__str_eq") + my_str_eq(name, "__str_cmp") > 0 { mut n = 2 }
+    while n > 0 && args > 0 {
+        put_a(args, ck_conv(ast_field(args, g_ast_a), TY_STR, name))
+        mut args = ast_field(args, g_ast_b)
+        mut n = n - 1
+    }
+    if next > 0 && my_str_eq(name, "__chan_send") + my_str_eq(name, "__chan_send_b") > 0 {
+        mut t = ty_at(ast_field(args, g_ast_a))
+        if ty_kind(t) == TYK_CHAN {
+            put_a(next, ck_word(ast_field(next, g_ast_a), ty_of(t), name))
+        }
+    }
+    // the arguments for the parameters of the function
+    if args > 0 && my_str_eq(name, "__coro_create") + my_str_eq(name, "__call_fn") > 0 {
+        mut t = ty_at(ast_field(args, g_ast_a))
+        if ty_kind(t) == TYK_FN {
+            mut t = ast_field(ty_of(t), g_ast_a)
+            while next > 0 && t > 0 {
+                put_a(next, ck_word(ast_field(next, g_ast_a), extract_type(t), name))
+                mut t = extract_next(t)
+                mut next = ast_field(next, g_ast_b)
+            }
+            if next > 0 || t > 0 { mut r = error_at(ast_line(args), "wrong number of arguments for the function", name) }
+        }
+        mut next = 0
+    }
+    // yield PORT <- VALUE: the port is the number of a result
+    if next > 0 && g_ck_rets > 0 && my_str_eq(name, "__yield_to") == 1 {
+        if ck_const(ast_field(args, g_ast_a)) == 1 {
+            mut n = g_ck_cv
+            mut t = g_ck_rets
+            while n > 0 && t > 0 {
+                mut t = extract_next(t)
+                mut n = n - 1
+            }
+            if t > 0 {
+                mut t = extract_type(t)
+                if ty_kind(t) == TYK_STREAM { mut t = ty_of(t) }
+                put_a(next, ck_word(ast_field(next, g_ast_a), t, 0))
+            }
+        }
+    }
+    mut r = 0
+}
+
 // The type that the builtin name gives.
 fn ck_builtin(name: i64, args: i64) (r: i64)
 {
@@ -10040,6 +10179,8 @@ fn ck_builtin(name: i64, args: i64) (r: i64)
     if args > 0 { mut a0 = ast_field(args, g_ast_a) }
     if my_str_eq(name, "__str_cat") == 1 { mut r = TY_STR }
     if my_str_eq(name, "__str_fmt_int") == 1 { mut r = TY_STR }
+    if my_str_eq(name, "__str_fmt_u64") == 1 { mut r = TY_STR }
+    if my_str_eq(name, "__str_fmt_f64") + my_str_eq(name, "__str_fmt_f32") > 0 { mut r = TY_STR }
     if my_str_eq(name, "__chan_recv") + my_str_eq(name, "__chan_recv_b") > 0 {
         if ty_kind(ty_at(a0)) == TYK_CHAN { mut r = ty_of(ty_at(a0)) }
     }
@@ -10241,7 +10382,7 @@ fn ck_stmt(nd: i64) (r: i64)
     } else {
     if k == 23 {
         if last == 1 { mut g_ck_last = 0 }
-        if a > 0 { put_a(nd, ck_to(a, g_ck_ret, 0)) }
+        if a > 0 { put_a(nd, ck_word(ck_expr(a), g_ck_ret, 0)) }
     } else {
     if k == 32 {
         mut r2 = ck_multi(nd)
@@ -10477,7 +10618,11 @@ fn ck_func(nd: i64) (r: i64)
     mut g_ck_hoist = -1
     mut g_ck_kern = is_kern_node(nd)
     mut g_ck_coro = 0
-    if ast_field(nd, g_ast_kind) == 24 { mut g_ck_coro = 1 }
+    mut g_ck_rets = 0
+    if ast_field(nd, g_ast_kind) == 24 {
+        mut g_ck_coro = 1
+        mut g_ck_rets = rets
+    }
     mut g_ck_ret = ck_ret_type(rets)
     mut g_ck_put = 0
     mut g_ck_new = 0
@@ -10512,6 +10657,7 @@ fn ck_program() (r: i64)
     mut g_ck_slots = malloc(1048576)
     mut g_ck_fns = eg_mnew()
     mut g_ck_globs = eg_mnew()
+    mut g_ck_taken = eg_mnew()
     mut g_ck_vars = eg_mnew()
     while i < g_glob_count {
         mut r = eg_mput(g_ck_globs, __mem_load(g_glob_name + i * 8), i)
@@ -11051,6 +11197,7 @@ fn dfvm_closure(nd: i64) (r: i64)
     mut g_dfvm_loop = 0
     mut g_dfvm_match_depth = 0
     mut g_dfvm_in_coro = 0
+    mut r = dfvm_params_cut(params)
     // The type code of the result: with a result declaration its type
     // says it, without one the expression does (a literal float alone is
     // an f64).  A slice result is given with ret2, both words.
@@ -11167,29 +11314,63 @@ fn dfvm_expr(nd: i64) (r: i64)
     mut r = 0
 }
 
-// dfvm_expr for an expression that is no vector.
 // The value a as one of type t.  A whole number is cut to the bits of a
 // narrow type: its low bits, with the sign of the highest of them when t
 // has a sign.
 fn dfvm_change(a: i64, t: i64) (r: i64)
 {
-    let n: i64 = 0
-    mut n = 64 - ty_bits(t)
-    mut r = dfvm_expr_to(a, type_code(t))
-    if n > 0 && ck_fits(a, t) == 0 {
-        if ty_unsigned(t) == 1 {
-            mut r = dfvm_ins_i64((1 << (64 - n)) - 1)
-            mut r = dfvm_ins(48)
-        } else {
-            mut r = dfvm_ins_i64(n)
-            mut r = dfvm_ins(52)
-            mut r = dfvm_ins_i64(n)
-            mut r = dfvm_ins(53)
+    if t == TY_U64 && dfvm_is_float(a) == 1 {
+        mut r = dfvm_expr_to(a, 1)
+        if g_dfvm_kern == 1 {
+            mut r = error_at(ast_line(a), "a kernel fn does not convert a float to a u64 (i64(x) is a number that it can make)", 0)
         }
+        mut r = dfvm_ins_builtin(146, 1)
+    } else {
+        mut r = dfvm_expr_to(a, type_code(t))
+    }
+    if ty_bits(t) < 64 && ck_fits(a, t) == 0 { mut r = dfvm_cut(t) }
+    mut r = 0
+}
+
+// The parameters of a function value come as the caller has them, which
+// may not know their types: every narrow one is cut to its type, at the
+// start of the function.
+fn dfvm_params_cut(params: i64) (r: i64)
+{
+    let p: i64 = 0
+    let t: i64 = 0
+    let name: i64 = 0
+    mut p = params
+    while p > 0 {
+        mut t = extract_type(p)
+        mut name = extract_name(p)
+        if name > 0 && ty_bits(t) < 64 {
+            mut r = dfvm_push_name(name)
+            mut r = dfvm_cut(t)
+            mut r = dfvm_assign(name)
+        }
+        mut p = extract_next(p)
     }
     mut r = 0
 }
 
+// The value on the stack cut to the narrow type t of whole numbers.
+fn dfvm_cut(t: i64) (r: i64)
+{
+    let n: i64 = 0
+    mut n = 64 - ty_bits(t)
+    if ty_unsigned(t) == 1 {
+        mut r = dfvm_ins_i64((1 << (64 - n)) - 1)
+        mut r = dfvm_ins(48)
+    } else {
+        mut r = dfvm_ins_i64(n)
+        mut r = dfvm_ins(52)
+        mut r = dfvm_ins_i64(n)
+        mut r = dfvm_ins(53)
+    }
+}
+
+// dfvm_expr for an expression that is no vector.
 fn dfvm_expr_s(nd: i64) (r: i64)
 {
     let k: i64 = 0
@@ -11259,9 +11440,17 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                         mut r = dfvm_short_circuit(sv, sa, sb)
                     } else {
                     if dfvm_float_binop(sv, sa, sb) == 0 {
-                        mut r = dfvm_expr(sa)
-                        mut r = dfvm_expr(sb)
-                        mut r = dfvm_binop(sv)
+                        if sv == 47 || sv == 37 {
+                            mut r = dfvm_divide(nd, sa, sb)
+                        } else {
+                            mut r = dfvm_expr(sa)
+                            mut r = dfvm_expr(sb)
+                            if dfvm_string_eq(sv, sa, sb) == 0 {
+                                if dfvm_unsigned_op(sv, nd, sa, sb) == 0 {
+                                    mut r = dfvm_binop(sv)
+                                }
+                            }
+                        }
                     }
                     }
                 } else {
@@ -11275,11 +11464,8 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                                 mut fneg = dfvm_is_float(a)
                             }
                             if fneg == 1 {
-                                // the negative of a float: 0.0 - x (the
-                                // bits of 0.0 are 0)
-                                mut r = dfvm_ins_i64(0)
                                 mut r = dfvm_expr(a)
-                                mut r = dfvm_ins_builtin(7, 2)
+                                mut r = dfvm_fneg()
                             } else {
                                 mut r = dfvm_expr(a)
                                 mut r = dfvm_unop(v)
@@ -11409,6 +11595,86 @@ fn dfvm_short_circuit(op: i64, a: i64, b: i64) (r: i64)
     mut r = dfvm_br_here(out)
     mut r = dfvm_ins_slot(64, t, "__dfvm_sc")
     mut r = 0
+}
+
+// a / b and a % b of whole numbers.  A divisor that may be 0 is checked:
+// the program ends with a message that has the file and the line, as it
+// does when the index of a slice is wrong, and on every processor alike.
+// The runtime (dfvm_rt.al) is compiled without the check, as it cannot
+// have the name of a file: its divisors are never 0.
+fn dfvm_divide(nd: i64, a: i64, b: i64) (r: i64)
+{
+    let op: i64 = 0
+    let name: string = 0
+    let br: i64 = 0
+    let line: i64 = 0
+    mut op = 19
+    if ast_field(nd, g_ast_val) == 37 { mut op = 20 }
+    if ty_at(nd) == TY_U64 { mut op = op + 7 }
+    mut line = ast_line(nd) + (3 << 40)
+    mut r = dfvm_expr(a)
+    if g_no_div == 1 || (ck_const(b) == 1 && g_ck_cv != 0) {
+        mut r = dfvm_expr(b)
+    } else {
+        // a local is loaded twice, any other divisor waits in a hidden one
+        if ast_field(b, g_ast_kind) == 3 {
+            if var_lookup(ast_field(b, g_ast_val)) >= 0 && var_cap_lookup(ast_field(b, g_ast_val)) == 0 {
+                mut name = ast_field(b, g_ast_val)
+            }
+        }
+        if name == 0 {
+            mut r = dfvm_expr(b)
+            mut name = "__dfvm_dv"
+            mut r = dfvm_temp(name)
+            mut r = dfvm_ins_slot(65, r, name)
+        }
+        mut r = dfvm_push_name(name)
+        if g_dfvm_kern == 1 {
+            mut br = dfvm_br_fwd(82)
+            mut r = dfvm_kfail_add(br, line, name, name, 0)
+        } else {
+            mut br = dfvm_br_fwd(81)
+            mut r = dfvm_bounds_fail(line, name, name)
+            mut r = dfvm_br_here(br)
+        }
+        mut r = dfvm_push_name(name)
+    }
+    mut r = dfvm_ins(op)
+}
+
+// a == b and a != b of two strings compare their bytes.  Both lie on the
+// stack.  Returns 0 without writing anything for everything else.
+fn dfvm_string_eq(op: i64, a: i64, b: i64) (r: i64)
+{
+    let done: i64 = 0
+    if ty_at(a) == TY_STR && ty_at(b) == TY_STR {
+        if op == 15677 || op == 8645 {
+            mut r = dfvm_ins_builtin(29, 2)
+            if op == 8645 { mut r = dfvm_ins(51) }
+            mut done = 1
+        }
+    }
+    mut r = done
+}
+
+// >> and the comparisons of u64 values, which lie on the stack.  Returns
+// 0 without writing anything for everything else.
+fn dfvm_unsigned_op(op: i64, nd: i64, a: i64, b: i64) (r: i64)
+{
+    let done: i64 = 0
+    if op == 15854 && ty_at(a) == TY_U64 {
+        mut r = dfvm_ins(54)
+        mut done = 1
+    }
+    if ty_at(a) == TY_U64 || ty_at(b) == TY_U64 {
+        if op == 60 || op == 15485 || op == 62 || op == 15997 {
+            mut done = 1
+            // a < b, a <= b; a > b is the opposite of a <= b
+            if op == 60 || op == 15997 { mut r = dfvm_ins(38) } else { mut r = dfvm_ins(39) }
+            if op == 62 || op == 15997 { mut r = dfvm_ins(51) }
+        }
+    }
+    mut r = done
 }
 
 fn dfvm_binop(op: i64) (r: i64)
@@ -11599,7 +11865,7 @@ fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
             mut r = compile_error("wrong number of arguments", sname)
         }
     }
-    mut r = dfvm_ins_builtin(bid, nargs)
+    if bid != 156 && bid != 157 { mut r = dfvm_ins_builtin(bid, nargs) }
     mut r = 0
 }
 
@@ -12070,31 +12336,32 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
         if pkind == 0 {
             mut r = dfvm_ins_call_other_file(name, nargs)
         } else {
-            let arg_kind: i64 = 0
-            let arg_nd: i64 = 0
-            mut arg_nd = first_arg
-            mut arg_kind = 0
-            if arg_nd > 0 {
-                mut arg_kind = __mem_load(g_ast_kind + arg_nd * 8)
-                if arg_kind == 20 {
-                    mut arg_nd = __mem_load(g_ast_a + arg_nd * 8)
-                    mut arg_kind = __mem_load(g_ast_kind + arg_nd * 8)
-                }
-            }
-            if arg_kind == 2 {
-                if pkind == 2 {
-                    mut pbid = 4
-                } else {
-                    mut pbid = 5
-                }
+            // by the type of the value: a string, a number without a
+            // sign (0), an f64 (1), an f32 (2), or any other number
+            let arg_ty: i64 = 0
+            mut arg_ty = dfvm_arg_node(first_arg, 0)
+            if ast_field(arg_ty, g_ast_kind) == 1 && ast_field(arg_ty, g_ast_val) < 0 {
+                // a number from 2^63 on
+                mut arg_ty = TY_U64
             } else {
-                if pkind == 2 {
+                mut arg_ty = ty_at(arg_ty)
+            }
+            if arg_ty == TY_STR {
+                if pkind == 2 { mut pbid = 4 } else { mut pbid = 5 }
+                mut r = dfvm_ins_builtin(pbid, nargs)
+            } else {
+                if arg_ty == TY_U64 || ty_is_float(arg_ty) == 1 {
                     mut pbid = 1
+                    if arg_ty == TY_U64 { mut pbid = 0 }
+                    if arg_ty == TY_F32 { mut pbid = 2 }
+                    if pkind == 2 { mut pbid = pbid + 4 }
+                    mut r = dfvm_ins_i64(pbid)
+                    mut r = dfvm_ins_builtin(147, nargs + 1)
                 } else {
-                    mut pbid = 2
+                    if pkind == 2 { mut pbid = 1 } else { mut pbid = 2 }
+                    mut r = dfvm_ins_builtin(pbid, nargs)
                 }
             }
-            mut r = dfvm_ins_builtin(pbid, nargs)
         }
     }
         }
@@ -16710,6 +16977,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
         mut p2 = extract_next(p2)
     }
     mut g_var_count = lvc
+    if eg_mget(g_ck_taken, nd) == 1 && g_dfvm_kern == 0 { mut r = dfvm_params_cut(params) }
     // Several results (not the ports of a coroutine): they are returned
     // together, with ret2 or retn, and taken with let (a, b) = f(...).
     let saved_multi: i64 = 0
@@ -16843,6 +17111,8 @@ fn dfvm_param_decl(name: i64, c: i64, lvc: i64, kind: string) (r: i64)
     }
 }
 
+// The value that a function returns: its result variable, or 0 when it
+// declares no result.
 fn dfvm_retval(rets: i64) (r: i64)
 {
     let rn: i64 = 0
@@ -16860,12 +17130,7 @@ fn dfvm_retval(rets: i64) (r: i64)
             mut r = dfvm_ins(4)
         }
     } else {
-        mut roff = var_lookup("r")
-        if roff >= 0 {
-            mut r = dfvm_ins_slot(64, roff, "r")
-        } else {
-            mut r = dfvm_ins(4)
-        }
+        mut r = dfvm_ins(4)
     }
     mut r = 0
 }
@@ -17630,7 +17895,22 @@ fn dfvm_ri64() (r: i64)
     mut r = v
 }
 
-// Handle arithmetic opcodes (16-25)
+// a / b without a sign, for b > 0 or b from 2^63 on.
+fn dfvm_div_u(a: i64, b: i64) (r: i64)
+{
+    let low: i64 = 0
+    mut low = 1 << 63
+    if b < 0 {
+        mut r = 0
+        if (a ^ low) >= (b ^ low) { mut r = 1 }
+    } else {
+        // twice half the number, and the rest
+        mut r = (((a >> 1) & 9223372036854775807) / b) << 1
+        if ((a - r * b) ^ low) >= (b ^ low) { mut r = r + 1 }
+    }
+}
+
+// Handle arithmetic opcodes (16-27)
 fn dfvm_op_arith(op: i64) (r: i64)
 {
     let b: i64 = 0
@@ -17646,6 +17926,8 @@ fn dfvm_op_arith(op: i64) (r: i64)
         if op == 18 { mut r = dfvm_push(a * b) }
         if op == 19 { mut r = dfvm_push(a / b) }
         if op == 20 { mut r = dfvm_push(a % b) }
+        if op == 26 { mut r = dfvm_push(dfvm_div_u(a, b)) }
+        if op == 27 { mut r = dfvm_push(a - dfvm_div_u(a, b) * b) }
     }
     mut r = 0
 }
@@ -17674,7 +17956,7 @@ fn dfvm_op_cmp(op: i64) (r: i64)
     mut r = 0
 }
 
-// Handle logic opcodes (48-53)
+// Handle logic opcodes (48-54)
 fn dfvm_op_logic(op: i64) (r: i64)
 {
     let b: i64 = 0
@@ -17690,6 +17972,12 @@ fn dfvm_op_logic(op: i64) (r: i64)
         if op == 50 { mut r = dfvm_push(a ^ b) }
         if op == 52 { mut r = dfvm_push(a << b) }
         if op == 53 { mut r = dfvm_push(a >> b) }
+        if op == 54 {
+            mut b = b & 63
+            mut a = a >> b
+            if b > 0 { mut a = a & ((1 << (64 - b)) - 1) }
+            mut r = dfvm_push(a)
+        }
     }
     mut r = 0
 }
@@ -17935,50 +18223,6 @@ fn dfvm_coro_resume_fn(sg: i64) (r: i64)
     mut r = 0
 }
 
-fn dfvm_coro_fn_lookup(sg: i64, fnoff: i64) (r: i64)
-{
-    let sptr: i64 = 0
-    let fno: i64 = 0
-    let ftp: i64 = 0
-    let fdn: i64 = 0
-    let fpp: i64 = 0
-    let nl2: i64 = 0
-    let mm: i64 = 0
-    let ii: i64 = 0
-    let fo: i64 = 0
-    mut sptr = __mem_load(sg + 72)
-    if sptr > 0 {
-        mut fno = sptr + fnoff
-        mut ftp = __mem_load(sg + 80)
-        if ftp > 0 {
-            mut fdn = 0
-            mut fpp = ftp
-            while fdn == 0 {
-                mut nl2 = __byte_load(fpp, 0)
-                if nl2 == 0 { mut fdn = 1 }
-                if nl2 > 0 {
-                    mut mm = 1
-                    mut ii = 0
-                    while ii < nl2 {
-                        if __byte_load(fno, ii) != __byte_load(fpp, 1 + ii) { mut mm = 0 }
-                        mut ii = ii + 1
-                    }
-                    if mm == 1 {
-                        mut fo = __byte_load(fpp, 1 + nl2)
-                        mut fo = fo | (__byte_load(fpp, 2 + nl2) << 8)
-                        mut fo = fo | (__byte_load(fpp, 3 + nl2) << 16)
-                        mut fo = fo | (__byte_load(fpp, 4 + nl2) << 24)
-                        mut fnoff = fo
-                        mut fdn = 1
-                    }
-                    mut fpp = fpp + 1 + nl2 + 4
-                }
-            }
-        }
-    }
-    mut r = fnoff
-}
-
 fn dfvm_coro_create_fn(sg: i64, na: i64) (r: i64)
 {
     let fd: i64 = 0
@@ -18012,7 +18256,6 @@ fn dfvm_coro_create_fn(sg: i64, na: i64) (r: i64)
     mut sp2 = __mem_load(sg + 16) - 1
     __mem_store(sg + 16, sp2)
     mut fnoff = __mem_load(stk2 + sp2 * 8)
-    mut fnoff = dfvm_coro_fn_lookup(sg, fnoff)
     __mem_store(fd + 80, fnoff)
     mut sp2 = __mem_load(sg + 16)
     __mem_store(stk2 + sp2 * 8, fd)
@@ -18709,6 +18952,11 @@ fn dfvm_op_str_builtin(sg: i64, bid: i64) (r: i64)
         mut result = 1
         mut done = 0
         mut i = 0
+        // 0 is no string and the same as 0 only
+        if s1 == 0 || s2 == 0 {
+            if s1 != s2 { mut result = 0 }
+            mut done = 1
+        }
         while done == 0 {
             mut c1 = __byte_load(p1, i)
             mut c2 = __byte_load(p2, i)
@@ -18726,6 +18974,475 @@ fn dfvm_op_str_builtin(sg: i64, bid: i64) (r: i64)
     }
     mut r = 0
 }
+
+// The place of the float with the bits v among all floats, smallest first
+// (0.0 and -0.0 have the same one).
+fn dfvm_f_place(v: i64) (r: i64)
+{
+    mut r = v
+    if v < 0 { mut r = (1 << 63) - v }
+}
+
+// flt, fle, fgt, fge and feq (151 to 155).
+fn dfvm_op_fcmp(bid: i64) (r: i64)
+{
+    let a: i64 = 0
+    let b: i64 = 0
+    let top: i64 = 0
+    let c: i64 = 0
+    mut b = dfvm_f_place(dfvm_pop())
+    mut a = dfvm_f_place(dfvm_pop())
+    if bid == 151 && a < b { mut c = 1 }
+    if bid == 152 && a <= b { mut c = 1 }
+    if bid == 153 && a > b { mut c = 1 }
+    if bid == 154 && a >= b { mut c = 1 }
+    if bid == 155 && a == b { mut c = 1 }
+    // beyond the places of the infinities: NaN
+    mut top = 9218868437227405312
+    if a > top || b > top || a < 0 - top || b < 0 - top { mut c = 0 }
+    mut r = dfvm_push(c)
+}
+
+// The builtins from 145 on: a u64 to a float and back, the text of a
+// float or a u64 (rt_num_text, copied from the runtime of machine code),
+// made in g_dfvm_num.
+let g_dfvm_num: i64 = 0
+
+fn dfvm_op_num(bid: i64) (r: i64)
+{
+    let v: i64 = 0
+    let kind: i64 = 0
+    let buf: i64 = 0
+    let n: i64 = 0
+    if bid > 150 {
+        if bid > 155 { mut r = dfvm_op_native_only() } else { mut r = dfvm_op_fcmp(bid) }
+    } else {
+    if bid == 147 { mut kind = dfvm_pop() }
+    mut v = dfvm_pop()
+    if bid == 145 {
+        if v < 0 {
+            mut v = dfvm_i2f(((v >> 1) & 9223372036854775807) | (v & 1))
+            mut v = dfvm_fadd(v, v)
+        } else {
+            mut v = dfvm_i2f(v)
+        }
+    }
+    if bid == 146 {
+        // 2^63 is 0x43E0000000000000, infinity 0x7FF0000000000000
+        if v >= 4890909195324358656 {
+            if v < 4895412794951729152 {
+                mut v = dfvm_f2i(v - (1 << 52)) << 1
+            } else {
+                if v > 9218868437227405312 { mut v = 0 } else { mut v = 0 - 1 }
+            }
+        } else {
+            if v < 0 { mut v = 0 } else { mut v = dfvm_f2i(v) }
+        }
+    }
+    if bid >= 147 {
+        if bid > 147 { mut kind = bid - 148 }
+        if g_dfvm_num == 0 { mut g_dfvm_num = malloc(1456) }
+        mut buf = g_dfvm_num
+        mut n = rt_num_text(buf, v, kind & 3)
+        if kind >= 4 {
+            __byte_store(buf, n, 10)
+            mut n = n + 1
+        }
+        __byte_store(buf, n, 0)
+        mut v = 0
+        if bid == 147 {
+            mut r = sys_write(1, buf, n)
+        } else {
+            mut v = dfvm_str_add(buf)
+        }
+    }
+    mut r = dfvm_push(v)
+    }
+}
+
+// >>> the text of numbers
+// p = v, a number without a sign.
+fn rt_num_set(p: i64, v: i64) (r: i64)
+{
+    __mem_store(p, 2)
+    __mem_store(p + 8, v & 4294967295)
+    __mem_store(p + 16, (v >> 32) & 4294967295)
+    mut r = 0
+}
+
+// p = p * k, k below 2^31.
+fn rt_num_mul(p: i64, k: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let c: i64 = 0
+    mut n = __mem_load(p)
+    mut i = 1
+    while i <= n {
+        mut c = c + __mem_load(p + i * 8) * k
+        __mem_store(p + i * 8, c & 4294967295)
+        mut c = c >> 32
+        mut i = i + 1
+    }
+    if c != 0 {
+        __mem_store(p + i * 8, c)
+        __mem_store(p, n + 1)
+    }
+    mut r = 0
+}
+
+// p = p * 10^k
+fn rt_num_pow10(p: i64, k: i64) (r: i64)
+{
+    while k >= 9 {
+        mut r = rt_num_mul(p, 1000000000)
+        mut k = k - 9
+    }
+    while k > 0 {
+        mut r = rt_num_mul(p, 10)
+        mut k = k - 1
+    }
+    mut r = 0
+}
+
+// p = p * 2^k
+fn rt_num_shl(p: i64, k: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let w: i64 = 0
+    mut w = k >> 5
+    if w > 0 {
+        mut n = __mem_load(p)
+        mut i = n
+        while i > 0 {
+            __mem_store(p + (i + w) * 8, __mem_load(p + i * 8))
+            mut i = i - 1
+        }
+        while i < w {
+            mut i = i + 1
+            __mem_store(p + i * 8, 0)
+        }
+        __mem_store(p, n + w)
+    }
+    if (k & 31) > 0 {
+        mut w = k & 31
+        if w > 30 {
+            mut r = rt_num_mul(p, 2)
+            mut w = w - 1
+        }
+        mut r = rt_num_mul(p, 1 << w)
+    }
+    mut r = 0
+}
+
+// a + m compared with b (m may be 0, for a alone): -1, 0 or 1.
+fn rt_num_cmp(a: i64, m: i64, b: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let c: i64 = 0
+    let d: i64 = 0
+    mut n = __mem_load(b)
+    if __mem_load(a) > n { mut n = __mem_load(a) }
+    if m != 0 {
+        if __mem_load(m) > n { mut n = __mem_load(m) }
+    }
+    mut r = 0
+    mut i = 1
+    // from the lowest part up: the last difference decides, and c is
+    // what the sum carries into the next part
+    while i <= n {
+        mut d = c
+        if i <= __mem_load(a) { mut d = d + __mem_load(a + i * 8) }
+        if m != 0 {
+            if i <= __mem_load(m) { mut d = d + __mem_load(m + i * 8) }
+        }
+        mut c = d >> 32
+        mut d = d & 4294967295
+        if i <= __mem_load(b) { mut d = d - __mem_load(b + i * 8) }
+        if d < 0 { mut r = 0 - 1 }
+        if d > 0 { mut r = 1 }
+        mut i = i + 1
+    }
+    if c > 0 { mut r = 1 }
+}
+
+// a = a - b, where b is not larger.
+fn rt_num_sub(a: i64, b: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let c: i64 = 0
+    mut n = __mem_load(a)
+    mut i = 1
+    while i <= n {
+        mut c = c + __mem_load(a + i * 8)
+        if i <= __mem_load(b) { mut c = c - __mem_load(b + i * 8) }
+        __mem_store(a + i * 8, c & 4294967295)
+        mut c = c >> 32
+        mut i = i + 1
+    }
+    while n > 1 && __mem_load(a + n * 8) == 0 {
+        mut n = n - 1
+    }
+    __mem_store(a, n)
+    mut r = 0
+}
+
+// The digits of the number v without a sign, in decimal, at p.  Returns
+// how many they are.
+fn rt_num_whole(p: i64, v: i64) (r: i64)
+{
+    let n: i64 = 0
+    let q: i64 = 0
+    let i: i64 = 0
+    // v / 10 without a sign is (v / 2) / 5
+    mut n = 1
+    mut q = ((v >> 1) & 9223372036854775807) / 5
+    while q != 0 {
+        mut n = n + 1
+        mut q = q / 10
+    }
+    mut i = n
+    while i > 0 {
+        mut i = i - 1
+        mut q = ((v >> 1) & 9223372036854775807) / 5
+        __byte_store(p, i, 48 + v - q * 10)
+        mut v = q
+    }
+    mut r = n
+}
+
+// The shortest digits of the float m * 2^e (m > 0) at p, where the next
+// float below is half as far away as the one above when near is 1.  w is
+// memory for the numbers.  Returns how many digits there are, and their
+// exponent k in the first word of w: the float is 0.DIGITS * 10^k.
+fn rt_num_digits(p: i64, w: i64, m: i64, e: i64, near: i64) (r: i64)
+{
+    let a: i64 = 0
+    let s: i64 = 0
+    let up: i64 = 0
+    let dn: i64 = 0
+    let k: i64 = 0
+    let n: i64 = 0
+    let d: i64 = 0
+    let even: i64 = 0
+    let lo: i64 = 0
+    let hi: i64 = 0
+    let b: i64 = 0
+    mut a = w + 8
+    mut s = w + 352
+    mut up = w + 696
+    mut dn = w + 1040
+    // the float is a / s, and everything between a - dn and a + up (with
+    // its ends when m is even) is read as this float
+    mut r = rt_num_set(a, m)
+    mut r = rt_num_set(s, 1)
+    mut r = rt_num_set(up, 1)
+    mut r = rt_num_set(dn, 1)
+    if e >= 0 {
+        mut r = rt_num_shl(a, e + 1 + near)
+        mut r = rt_num_shl(s, 1 + near)
+        mut r = rt_num_shl(up, e + near)
+        mut r = rt_num_shl(dn, e)
+    } else {
+        mut r = rt_num_shl(a, 1 + near)
+        mut r = rt_num_shl(s, 1 + near - e)
+        mut r = rt_num_shl(up, near)
+    }
+    mut even = 1 - (m & 1)
+    // the logarithm of the float, or one less: b bits are in m, and
+    // 1233 / 4096 is a little less than the logarithm of 2
+    mut b = 0
+    mut k = m
+    while k > 0 {
+        mut b = b + 1
+        mut k = k >> 1
+    }
+    mut k = ((e + b - 1) * 1233) >> 12
+    if k >= 0 {
+        mut r = rt_num_pow10(s, k)
+    } else {
+        mut r = rt_num_pow10(a, 0 - k)
+        mut r = rt_num_pow10(up, 0 - k)
+        mut r = rt_num_pow10(dn, 0 - k)
+    }
+    // the first digit has to stand right behind the point
+    while rt_num_cmp(a, up, s) + even > 0 {
+        mut r = rt_num_mul(s, 10)
+        mut k = k + 1
+    }
+    mut n = 0
+    mut lo = 0
+    mut hi = 0
+    while lo + hi == 0 {
+        mut r = rt_num_mul(a, 10)
+        mut r = rt_num_mul(up, 10)
+        mut r = rt_num_mul(dn, 10)
+        mut d = 0
+        while rt_num_cmp(a, 0, s) >= 0 {
+            mut r = rt_num_sub(a, s)
+            mut d = d + 1
+        }
+        if rt_num_cmp(a, 0, dn) < even { mut lo = 1 }
+        if rt_num_cmp(a, up, s) + even > 0 { mut hi = 1 }
+        if hi == 1 {
+            if lo == 1 {
+                // both d and d + 1 will do: the nearer one, and the
+                // even one of two that are as near
+                if rt_num_cmp(a, a, s) + (d & 1) > 0 { mut d = d + 1 }
+            } else {
+                mut d = d + 1
+            }
+        }
+        __byte_store(p, n, 48 + d)
+        mut n = n + 1
+    }
+    __mem_store(w, k)
+    mut r = n
+}
+
+// The text of v at buf: of the number without a sign (kind 0), of the f64
+// with these bits (1), or of the f32 whose value this f64 has (2).
+// Returns its length.  buf has 1456 bytes, of which the text needs 32 at
+// most.
+fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
+{
+    let p: i64 = 0
+    let m: i64 = 0
+    let e: i64 = 0
+    let t: i64 = 0
+    let n: i64 = 0
+    let k: i64 = 0
+    let i: i64 = 0
+    let low: i64 = 0
+    let near: i64 = 0
+    if kind == 0 {
+        mut r = rt_num_whole(buf, v)
+    } else {
+        mut p = buf
+        if v < 0 {
+            __byte_store(p, 0, 45)
+            mut p = p + 1
+        }
+        mut m = v & 4503599627370495
+        mut e = (v >> 52) & 2047
+        if e == 2047 {
+            if m == 0 {
+                // inf
+                __byte_store(p, 0, 105)
+                __byte_store(p, 1, 110)
+                __byte_store(p, 2, 102)
+            } else {
+                // NaN, which has no sign
+                mut p = buf
+                __byte_store(p, 0, 78)
+                __byte_store(p, 1, 97)
+                __byte_store(p, 2, 78)
+            }
+            mut p = p + 3
+        } else {
+            if e == 0 {
+                mut e = 1
+            } else {
+                mut m = m | 4503599627370496
+            }
+            mut e = e - 1075
+            // the lowest exponent, and the bits of m in an f32
+            mut low = 0 - 1074
+            mut n = 52
+            if kind == 2 {
+                mut low = 0 - 149
+                mut n = 23
+            }
+            if m == 0 {
+                mut e = low
+            }
+            while e < low || m >= (1 << (n + 1)) {
+                mut m = m >> 1
+                mut e = e + 1
+            }
+            if m == (1 << n) && e > low { mut near = 1 }
+            // the digits at t, 0.DIGITS * 10^k
+            mut t = buf + 32
+            if e <= 0 && e >= 0 - 52 && (m & ((1 << (0 - e)) - 1)) == 0 {
+                // a whole number that fits: all its digits
+                mut n = rt_num_whole(t, m >> (0 - e))
+                mut k = n
+                while n > 1 && __byte_load(t, n - 1) == 48 {
+                    mut n = n - 1
+                }
+            } else {
+                if m == 0 {
+                    __byte_store(t, 0, 48)
+                    mut n = 1
+                    mut k = 1
+                } else {
+                    mut n = rt_num_digits(t, buf + 64, m, e, near)
+                    mut k = __mem_load(buf + 64)
+                }
+            }
+            if k > 0 - 5 && k <= 16 {
+                // 0.000DIGITS, DIG.ITS or DIGITS000.0
+                mut i = k
+                if i <= 0 {
+                    __byte_store(p, 0, 48)
+                    __byte_store(p, 1, 46)
+                    mut p = p + 2
+                    while i < 0 {
+                        __byte_store(p, 0, 48)
+                        mut p = p + 1
+                        mut i = i + 1
+                    }
+                    mut k = 0 - 1
+                }
+                mut i = 0
+                while i < n || i < k {
+                    if i == k {
+                        __byte_store(p, 0, 46)
+                        mut p = p + 1
+                    }
+                    if i < n {
+                        __byte_store(p, 0, __byte_load(t, i))
+                    } else {
+                        __byte_store(p, 0, 48)
+                    }
+                    mut p = p + 1
+                    mut i = i + 1
+                }
+                if k >= n {
+                    __byte_store(p, 0, 46)
+                    __byte_store(p, 1, 48)
+                    mut p = p + 2
+                }
+            } else {
+                // D.IGITSeK
+                mut i = 0
+                while i < n {
+                    if i == 1 {
+                        __byte_store(p, 0, 46)
+                        mut p = p + 1
+                    }
+                    __byte_store(p, 0, __byte_load(t, i))
+                    mut p = p + 1
+                    mut i = i + 1
+                }
+                __byte_store(p, 0, 101)
+                mut p = p + 1
+                mut k = k - 1
+                if k < 0 {
+                    __byte_store(p, 0, 45)
+                    mut p = p + 1
+                    mut k = 0 - k
+                }
+                mut p = p + rt_num_whole(p, k)
+            }
+        }
+        mut r = p - buf
+    }
+}
+// <<< the text of numbers
 
 fn dfvm_op_call_builtin(sg: i64) (r: i64)
 {
@@ -18760,7 +19477,9 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
                             if bid <= 49 { mut r = dfvm_op_mem_float(bid) }
                         }
                         if bid < 47 { mut r = dfvm_op_native_only() }
-                        if bid > 49 { mut r = dfvm_op_native_only() }
+                        if bid > 49 {
+                            if bid >= 145 { mut r = dfvm_op_num(bid) } else { mut r = dfvm_op_native_only() }
+                        }
                     }
                 }
             }
@@ -19148,6 +19867,9 @@ fn dfvm_op_bounds_fail() (r: i64)
     mut r = err_puts(":")
     mut r = err_num(line & 4294967295)
     mut r = err_puts(": ")
+    if kind == 3 {
+        mut r = err_puts("division by zero")
+    } else {
     if kind == 2 {
         mut r = err_puts("range starts at ")
         mut r = err_num(i)
@@ -19162,6 +19884,7 @@ fn dfvm_op_bounds_fail() (r: i64)
         mut r = err_num(i)
         mut r = err_puts(" out of range for length ")
         mut r = err_num(n)
+    }
     }
     mut r = err_newline()
     mut r = sys_exit(101)
@@ -19220,13 +19943,13 @@ fn dfvm_run(bc: i64, stk: i64, loc: i64, glo: i64, cs: i64) (r: i64)
             mut r = dfvm_push(0)
         }
         if op >= 16 {
-            if op <= 25 { mut r = dfvm_op_arith(op) }
+            if op <= 27 { mut r = dfvm_op_arith(op) }
         }
         if op >= 32 {
             if op <= 39 { mut r = dfvm_op_cmp(op) }
         }
         if op >= 48 {
-            if op <= 53 { mut r = dfvm_op_logic(op) }
+            if op <= 54 { mut r = dfvm_op_logic(op) }
         }
         if op >= 64 {
             if op <= 68 { mut r = dfvm_op_mem(op) }
@@ -21953,7 +22676,8 @@ fn do_dfvm_codegen(func_list: i64) (r: i64)
     __mem_store(g_dfvm + 80, 0)
     mut g_dfvm_fn_map = eg_mnew()
     mut g_dfvm_str_buf = malloc(1048576)
-    mut g_dfvm_str_buf_pos = 0
+    // the first byte belongs to no string, so that 0 is the place of none
+    mut g_dfvm_str_buf_pos = 1
     mut g_dfvm_fix = malloc(1048576)
     mut g_dfvm_fix_count = 0
     mut g_dfvm_brk = malloc(8192)
@@ -22037,7 +22761,12 @@ fn compiler_option(arg: i64) (r: i64)
         mut g_emit_graph = 1
         mut known = 1
     }
-    // Indexes of slices are checked unless this is given.
+    // Divisors and the indexes of slices are checked unless these are
+    // given.
+    if my_str_eq(arg, "--no-div-check") == 1 {
+        mut g_no_div = 1
+        mut known = 1
+    }
     if my_str_eq(arg, "--no-bounds-check") == 1 {
         mut g_no_bounds = 1
         mut known = 1
