@@ -1,10 +1,11 @@
 #!/bin/bash
 # Tests of the daemon dfvmd (check.py; graph_check.py for graphs over
-# several hosts) and, with deno, of web/dfvm.js, which runs the same
+# several hosts, link_check.py for the encrypted connections between
+# daemons; daemons.py is what they share) and, with deno, of web/dfvm.js, which runs the same
 # programs in this process as WebAssembly and on the daemon as machine code
 # (hosts_test.js), and of web/graph.js (graph_test.js).
 #
-#   bash dfvm/daemon/tests/run.sh [PORT]        (PORT, PORT + 1: 18486)
+#   bash dfvm/daemon/tests/run.sh [PORT]        (PORT to PORT + 2: 18486)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built on macOS
@@ -35,6 +36,8 @@ fails=0
 python3 dfvm/daemon/tests/check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/prog.dfasm" "$WORK/parser.dfasm" "$PORT" || fails=1
 python3 dfvm/daemon/tests/graph_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
+    "$WORK/graph.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
+python3 dfvm/daemon/tests/link_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/graph.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
 
 if command -v deno > /dev/null; then

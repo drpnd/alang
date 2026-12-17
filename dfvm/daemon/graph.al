@@ -41,7 +41,7 @@ let g_graphs: i64 = 0       // the graphs that run, a list through +8
 //   connection of lib/http.al whose buffer is sent instead, or 0, +56 1:
 //   the buffer goes as a message of a WebSocket, +64 the graph, +72 a
 //   channel that gets 1 when it has ended, +80 how much of the buffer is
-//   sent
+//   sent, +88 the record of an encrypted connection (lib/secure.al), or 0
 
 fn writer_new(g: i64, fd: i64, c: i64, ws: i64) (r: i64) {
     mut r = __malloc(96)
@@ -71,6 +71,9 @@ fn writer_left(w: i64) (r: i64) {
     if __mem_load(w + 48) != 0 {
         mut r = r + buf_len(__mem_load(w + 48) + 32) - __mem_load(__mem_load(w + 48) + 56)
     }
+    if __mem_load(w + 88) != 0 {
+        mut r = r + secure_left(__mem_load(w + 88))
+    }
 }
 
 // The coroutine ends: how is 1 after all is sent, 2 now.
@@ -96,16 +99,28 @@ fn writer_push(w: i64) (r: i64) {
             mut e = ws_put(c + 32, 2, buf_view(b))
             mut e = buf_clear(b)
         }
-        mut r = http_send(c)
+        mut r = conn_send(c)
     } else {
         let at: i64 = __mem_load(w + 80)
+        let s: i64 = __mem_load(w + 88)
         while at < buf_len(b) && e > 0 {
-            mut e = net_send(__mem_load(w), buf_ptr(b) + at, buf_len(b) - at)
+            if s == 0 {
+                mut e = net_send(__mem_load(w), buf_ptr(b) + at, buf_len(b) - at)
+            } else {
+                mut e = secure_send(s, __mem_load(w), buf_ptr(b) + at, buf_len(b) - at)
+            }
             if e > 0 {
                 mut at = at + e
             } else {
-                mut r = net_again(e) - 1
+                if s == 0 {
+                    mut r = net_again(e) - 1
+                } else {
+                    mut r = e + 1
+                }
             }
+        }
+        if s != 0 && r == 1 {
+            mut r = secure_push(s, __mem_load(w))
         }
         // what is sent goes when it is most of the buffer
         if at * 2 > buf_len(b) {
@@ -197,7 +212,9 @@ fn writer_free(w: i64) (r: i64) {
 //   +160 a buffer for what comes from the link
 //   +184 the sockets of the pairs: the link, the output, the error output
 //        and the end (16 bytes, two pairs of lib/proc.al each 8)
-//   +216 the socket of another daemon
+//   +216 the socket of another daemon, +224 the encrypted connection on it
+//        (lib/secure.al), +232 its link
+//   +240 a page: its link
 //
 // An edge (128 bytes):
 //   +0   its name, +8 1 for messages, +16 its size
@@ -1146,8 +1163,8 @@ fn far_request(p: i64, step: i64) (r: i64) {
             mut args = args + 8
         }
     }
-    mut r = buf_str(b, " HTTP/1.1\r\nHost: dfvmd\r\nAuthorization: Bearer ")
-    mut r = buf_bytes(b, __mem_load(p + 136), __mem_load(p + 144))
+    // the token is not sent: the handshake has shown that this side has it
+    mut r = buf_str(b, " HTTP/1.1\r\nHost: dfvmd")
     if step == 1 {
         let path: i64 = program_text(g + 160)
         mut body = read_file(path)
@@ -1210,16 +1227,53 @@ fn far_refused(p: i64, status: i64) (r: i64) {
     mut r = __release(text.ptr, text.len)
 }
 
+// The connection of the part p has ended: why, for the client.
+fn far_gone(p: i64) (r: i64) {
+    let g: i64 = __mem_load(p)
+    let s: i64 = __mem_load(p + 224)
+    let url: i64 = __mem_load(p + 152)
+    mut r = 0
+    if (__mem_load(p + 64) & 8) == 0 {
+        if link_silent(__mem_load(p + 232)) == 1 {
+            if secure_ready(s) == 1 {
+                mut r = hub_fail(g, p, "no sign of life from ", url, 0)
+            } else {
+                mut r = hub_fail(g, p, "no daemon answers at ", url, 0)
+            }
+        } else {
+            if secure_refused(s) == 1 {
+                // "HTTP/1.1 401": a daemon of this kind, see conn_ready
+                let a: [u8] = buf_view(s + 296)
+                mut r = 0 - 1
+                if a.len >= 12 {
+                    if http_same(a.ptr, 12, "http/1.1 401") == 1 {
+                        mut r = hub_fail(g, p, url, " has another token", 0)
+                    }
+                }
+                if r == 0 - 1 {
+                    mut r = hub_fail(g, p, url, ": no daemon of this version answers there", 0)
+                }
+            } else {
+                mut r = hub_fail(g, p, "the connection to ", url, " is gone")
+            }
+        }
+    }
+}
+
 coro part_far(p: i64) {
     let g: i64 = __mem_load(p)
     let fd: i64 = __mem_load(p + 216)
     let cfd: i64 = http_fd(__mem_load(g + 16))
     let b: i64 = p + 160
-    let step: i64 = 0       // the request; 3: frames come
+    let step: i64 = 0 - 1   // -1 the handshake, then the request; 3: frames come
     let go: i64 = 1
     let k: i64 = 0
+    let l: i64 = link_new(3, fd, 0)
+    let s: i64 = 0
     let e: i64 = __io_wait(fd, 4)
-    if net_connected(fd) < 0 {
+    mut k = link_silent(l)
+    mut e = link_drop(l)
+    if net_connected(fd) < 0 || k == 1 {
         mut e = hub_fail(g, p, "cannot connect to ", __mem_load(p + 152), 0)
         mut go = 0
     }
@@ -1227,15 +1281,28 @@ coro part_far(p: i64) {
         mut go = 0
     }
     if go == 1 {
-        __mem_store(p + 40, writer_new(g, fd, 0, 0))
-        mut e = far_request(p, 0)
+        mut s = secure_new(1, view([u8], __mem_load(p + 136), __mem_load(p + 144)))
+        if s == 0 {
+            mut e = hub_over(g, "no random numbers for an encrypted connection", p)
+            mut go = 0
+        } else {
+            mut l = link_new(1, fd, s)
+            __mem_store(p + 224, s)
+            __mem_store(p + 232, l)
+            mut e = secure_push(s, fd)
+            __mem_store(p + 40, writer_new(g, fd, 0, 0))
+            __mem_store(__mem_load(p + 40) + 88, s)
+        }
     }
     while go == 1 {
+        mut e = link_reads(l, 1)
         mut e = __io_wait(fd, 1)
-        mut e = buf_room(b, 131072)
-        mut e = net_recv(fd, buf_ptr(b) + buf_len(b), 131072)
+        mut e = secure_recv(s, fd, b)
+        if step < 0 && secure_ready(s) == 1 {
+            mut step = 0
+            mut k = far_request(p, 0)
+        }
         if e > 0 {
-            __mem_store(b + 8, buf_len(b) + e)
             if step < 3 {
                 mut k = far_answer(b)
                 if k < 0 {
@@ -1269,15 +1336,14 @@ coro part_far(p: i64) {
             if step == 3 {
                 mut e = hub_frames(p, b)
                 while hub_behind(g) == 1 {
+                    mut e = link_reads(l, 0)
                     mut e = __io_wait(cfd, 4)
                 }
             }
         } else {
-            if e == 0 || net_again(e) == 0 {
+            if e != 0 - 1 {
                 mut go = 0
-                if (__mem_load(p + 64) & 8) == 0 {
-                    mut e = hub_fail(g, p, "the connection to ", __mem_load(p + 152), " is gone")
-                }
+                mut e = far_gone(p)
             }
         }
         if __mem_load(g + 72) == 2 {
@@ -1354,6 +1420,8 @@ fn hub_free(g: i64) (r: i64) {
             mut k = k + 1
         }
         if __mem_load(p + 24) == 2 && __mem_load(p + 216) > 0 {
+            mut r = link_drop(__mem_load(p + 232))
+            mut r = secure_free(__mem_load(p + 224))
             mut r = net_close(__mem_load(p + 216))
         }
         mut r = writer_free(__mem_load(p + 40))
@@ -2187,6 +2255,9 @@ fn part_request(c: i64, id: i64) (r: i64) {
     if http_header_has(c, "upgrade", "dfvm-part") == 0 || hosts == 0 {
         mut e = refuse(c, 400, "this address is for other daemons (Upgrade: dfvm-part)")
     } else {
+    if __mem_load(c + 200) == 0 {
+        mut e = refuse(c, 403, "a part of a graph needs an encrypted connection (DAEMON.md)")
+    } else {
     if seconds < 0 {
         mut e = refuse(c, 400, "seconds: not a number of seconds that this daemon allows")
     } else {
@@ -2203,6 +2274,7 @@ fn part_request(c: i64, id: i64) (r: i64) {
         __mem_store(e + 128, r)
         mut e = http_last(c)
         __mem_store(r + 144, writer_new(r, http_fd(c), 0, 0))
+        __mem_store(__mem_load(r + 144) + 88, __mem_load(c + 200))
         mut e = buf_str(__mem_load(r + 144) + 8, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: dfvm-part\r\n\r\n")
         let part: i64 = hub_part_new(r, hosts, 1)
         if part_start(part) == 0 {
@@ -2210,6 +2282,7 @@ fn part_request(c: i64, id: i64) (r: i64) {
             mut e = hub_head(__mem_load(r + 144) + 8, 81, 0, 127, 0)
             mut e = hub_over(r, 0, 0)
         }
+    }
     }
     }
     }
@@ -2255,13 +2328,18 @@ coro part_up(g: i64) {
             mut e = writer_add(w, buf_ptr(c + 8), buf_len(c + 8))
             mut e = buf_clear(c + 8)
         }
+        mut e = link_reads(__mem_load(c + 208), 1)
         mut e = __io_wait(fd, 1)
-        mut e = http_recv(c)
+        mut e = conn_recv(c)
         if e == 0 || e < 0 - 1 {
             mut go = 0
         }
     }
-    mut e = hub_over(g, "the other daemon went away", 0)
+    if link_silent(__mem_load(c + 208)) == 1 {
+        mut e = hub_over(g, "no sign of life from the other daemon", 0)
+    } else {
+        mut e = hub_over(g, "the other daemon went away", 0)
+    }
     __mem_store(g + 264, 0)
     mut e = hub_wake(g)
 }
@@ -2339,6 +2417,7 @@ fn page_join(c: i64) (r: i64) {
     mut e = http_next(c)
     __mem_store(r + 64, __mem_load(r + 64) | 16)
     __mem_store(r + 40, writer_new(g, http_fd(c), c, 1))
+    __mem_store(r + 240, link_new(2, http_fd(c), __mem_load(r + 40)))
     __mem_store(g + 24, __mem_load(g + 24) + 1)
     mut e = writer_wake(__mem_load(r + 40))
 }
@@ -2347,7 +2426,11 @@ fn page_join(c: i64) (r: i64) {
 fn page_left(p: i64) (r: i64) {
     mut r = 0
     if (__mem_load(p + 64) & 8) == 0 {
-        mut r = hub_over(__mem_load(p), "the page went away", p)
+        if link_silent(__mem_load(p + 240)) == 1 {
+            mut r = hub_over(__mem_load(p), "no sign of life from the page", p)
+        } else {
+            mut r = hub_over(__mem_load(p), "the page went away", p)
+        }
     }
     mut r = writer_end(__mem_load(p + 40), 2)
 }
@@ -2381,7 +2464,7 @@ fn page_bye(g: i64, c: i64) (r: i64) {
         }
     }
     mut r = ws_put(c + 32, 8, buf_view(b))
-    mut r = http_send(c)
+    mut r = conn_send(c)
     mut r = buf_free(b)
     mut r = proc_shutdown(http_fd(c))
 }

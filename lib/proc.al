@@ -237,6 +237,17 @@ fn proc_end(pid: i64) (r: i64) {
 // one of proc_pair) after ms milliseconds and ends.  Its number, for
 // proc_end, or a negative error number.
 fn proc_timer(ms: i64, fd: i64) (r: i64) {
+    mut r = proc_clock(ms, fd, 1)
+}
+
+// The same every ms milliseconds, until proc_end or until nobody has the
+// other end of the pair any more.
+fn proc_ticker(ms: i64, fd: i64) (r: i64) {
+    mut r = proc_clock(ms, fd, 0 - 1)
+}
+
+// n times, -1: without an end.
+fn proc_clock(ms: i64, fd: i64, n: i64) (r: i64) {
     let me: i64 = proc_self()
     let e: i64 = 0
     let i: i64 = 0
@@ -249,9 +260,13 @@ fn proc_timer(ms: i64, fd: i64) (r: i64) {
             if i != fd { mut e = __os_close(i) }
             mut i = i + 1
         }
-        mut e = __poll(0, 0, ms)
         __mem_store(a, 0)
-        mut e = __os_write(fd, a, 8)
+        mut e = 0
+        while n != 0 && e >= 0 {
+            mut e = __poll(0, 0, ms)
+            mut e = __os_write(fd, a, 8)
+            mut n = n - 1
+        }
         __os_exit(0)
     }
 }

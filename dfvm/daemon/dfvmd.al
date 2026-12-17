@@ -2,6 +2,7 @@
 //
 //   dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 //         [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
+//         [--silence N]
 //
 // A client sends a program as DFVM assembly, the text that the compiler
 // writes.  The DFVM assembler makes an executable of it for this machine,
@@ -17,7 +18,8 @@
 //   GET    /v1/runs                 what runs now
 //   DELETE /v1/runs/N               stop a run
 //
-// Every request needs the token in the file DIR/token.  A program can do
+// Every request needs the token in the file DIR/token; a connection from
+// another daemon is encrypted with it (link.al).  A program can do
 // whatever the user of the daemon can do: there is no sandbox.
 //
 // One thread serves all connections, a coroutine each.  A run has four
@@ -29,9 +31,11 @@ import "lib/json.al"
 import "lib/net.al"
 import "lib/http.al"
 import "lib/proc.al"
+import "lib/secure.al"
 import "lib/sha256.al"
 import "lib/spawn.al"
 import "lib/ws.al"
+import "dfvm/daemon/link.al"
 import "dfvm/daemon/graph.al"
 
 let g_hosts: i64 = 0        // the listening addresses: 32 bytes each, the
@@ -305,6 +309,10 @@ fn refuse(c: i64, status: i64, msg: i64) (r: i64) {
 fn allowed(c: i64) (r: i64) {
     let v: i64 = http_header(c, "authorization")
     mut r = 0
+    if __mem_load(c + 200) != 0 {
+        // the handshake has shown that the client has it
+        mut r = 1
+    }
     if v >= 0 && g_http_vlen == g_token.len + 7 {
         let p: [u8] = view([u8], buf_ptr(c + 8) + v, g_http_vlen)
         if http_same(p.ptr, 7, "bearer ") == 1 {
@@ -486,7 +494,7 @@ coro pump(j: i64, fd: i64, which: i64) (r: stream<i32>) {
         if buf_len(line) > 0 && http_broken(c) == 0 {
             mut e = http_chunk(c, buf_view(line))
             // the program waits when the client does not read
-            while http_send(c) == 0 {
+            while conn_send(c) == 0 {
                 mut e = __io_wait(cfd, 4)
             }
         }
@@ -1059,20 +1067,22 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
     let k: i64 = 0
     let e: i64 = 0
     while go == 1 {
-        mut k = http_ready(c)
+        mut k = conn_ready(c, __mem_load(peer + 16))
         while k == 0 {
-            while http_send(c) == 0 {
+            while conn_send(c) == 0 {
                 mut e = __io_wait(fd, 4)
             }
+            mut e = link_reads(__mem_load(c + 208), 1)
             mut e = __io_wait(fd, 1)
-            mut e = http_recv(c)
+            mut e = conn_recv(c)
+            mut k = link_reads(__mem_load(c + 208), 0)
             if e == 0 || e == 0 - 2 {
                 mut k = 0 - 1
             } else {
                 if e == 0 - 3 {
                     mut k = 0 - 413
                 } else {
-                    mut k = http_ready(c)
+                    mut k = conn_ready(c, __mem_load(peer + 16))
                 }
             }
         }
@@ -1085,10 +1095,20 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                 mut e = refuse(c, 403, "this client address may not come in")
             } else {
                 if k < 0 {
+                    let why: i64 = http_reason(0 - k)
+                    if k == 0 - 401 {
+                        mut why = "this encrypted connection was made with another token"
+                    }
                     mut e = http_last(c)
-                    mut e = refuse(c, 0 - k, http_reason(0 - k))
+                    mut e = refuse(c, 0 - k, why)
                 } else {
                     mut todo = request(c, id)
+                    if __mem_load(c + 200) != 0 && (todo == 2 || todo == 3 || todo == 5) {
+                        // they look at the connection itself, not at what
+                        // comes over it
+                        mut todo = 0
+                        mut e = refuse(c, 400, "an encrypted connection takes programs and parts of graphs only")
+                    }
                 }
             }
             if todo == 1 {
@@ -1107,7 +1127,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                 if j != 0 {
                     let streams: i64 = 3
                     let watched: i64 = 1
-                    while http_send(c) == 0 {
+                    while conn_send(c) == 0 {
                         mut e = __io_wait(fd, 4)
                     }
                     while streams > 0 {
@@ -1119,7 +1139,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                         }
                     }
                     mut e = run_end(j, peer)
-                    while http_send(c) == 0 {
+                    while conn_send(c) == 0 {
                         mut e = __io_wait(fd, 4)
                     }
                     // this also ends the wait of watch
@@ -1192,17 +1212,24 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                 while more == 1 {
                     mut more = page_take(c, p)
                     if more == 1 {
+                        mut e = link_reads(__mem_load(p + 240), 1)
                         mut e = __io_wait(fd, 1)
-                        mut e = http_recv(c)
+                        mut e = conn_recv(c)
                         if e == 0 || e < 0 - 1 {
                             mut more = 0
                         }
+                        if e > 0 {
+                            mut e = link_heard(__mem_load(p + 240))
+                        }
+                        mut e = link_reads(__mem_load(p + 240), 0)
                         while hub_behind(g) == 1 {
                             mut e = __io_wait(http_fd(__mem_load(g + 16)), 4)
                         }
                     }
                 }
                 mut e = page_left(p)
+                mut e = link_drop(__mem_load(p + 240))
+                __mem_store(p + 240, 0)
                 while __mem_load(w + 40) < 3 {
                     mut e = __chan_recv_b(__mem_load(w + 72))
                 }
@@ -1210,7 +1237,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                 __mem_store(w + 48, 0)
                 mut e = hub_less(g)
             }
-            while http_send(c) == 0 {
+            while conn_send(c) == 0 {
                 mut e = __io_wait(fd, 4)
             }
             if http_keep(c) == 0 || http_broken(c) == 1 {
@@ -1219,7 +1246,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
             mut e = http_next(c)
         }
     }
-    mut e = http_close(c)
+    mut e = conn_close(c)
     mut e = __release(id, 64)
     mut e = __release(peer, 96)
     mut g_conns = g_conns - 1
@@ -1338,9 +1365,10 @@ fn options(argc: i64, argv: i64) (r: i64) {
         if i + 1 < argc {
             mut v = __mem_load(argv + i * 8 + 8)
         }
-        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") == 0 {
+        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") == 0 {
             mut e = say("usage: dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]\n")
             mut e = say("             [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]\n")
+            mut e = say("             [--silence N]\n")
             mut e = say("  --host      an address to listen on (127.0.0.1), also ADDRESS:PORT\n")
             mut e = say("  --port      the port (3386)\n")
             mut e = say("  --allow, --deny   networks of clients, such as 10.0.0.0/8 or all; the first\n")
@@ -1350,6 +1378,8 @@ fn options(argc: i64, argv: i64) (r: i64) {
             mut e = say("  --dfvm-as   the DFVM assembler (dfvm-as next to this program)\n")
             mut e = say("  --runs      how many programs may run at once (8)\n")
             mut e = say("  --seconds   how long a program may run (600; 0: as long as it wants)\n")
+            mut e = say("  --silence   after how many seconds without a sign of life another host of a\n")
+            mut e = say("              graph is lost (20)\n")
             mut e = say("Whoever has the token can do on this machine what its user can do.\n")
             __os_exit(2)
         }
@@ -1391,6 +1421,12 @@ fn options(argc: i64, argv: i64) (r: i64) {
             mut g_max_seconds = number(cs(v))
             if g_max_seconds < 0 {
                 mut e = die("--seconds: not a number: ", v, 0)
+            }
+        }
+        if same(o, "--silence") == 1 {
+            mut g_silence = number(cs(v))
+            if g_silence < 3 || g_silence > 3600 {
+                mut e = die("--silence: not a number from 3 to 3600: ", v, 0)
             }
         }
         mut i = i + 2
