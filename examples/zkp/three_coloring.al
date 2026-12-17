@@ -207,7 +207,7 @@ fn round(e: [i64], m: i64, col: [u8], n: i64, i: i64, seen: [u8]) (r: i64) {
 // The hash of the graph and of the commitments of all t rounds of the
 // proof, from which the edges come.
 fn fs_hash(out: [u8], proof: [u8], e: [i64], m: i64, n: i64, t: i64) (r: i64) {
-    let b: i64 = tr_new("alang zkp: 3-coloring")
+    let b = tr_new("alang zkp: 3-coloring")
     let step: i64 = 32 * n + 66
     mut r = tr_number(b, n)
     mut r = tr_number(b, m)
@@ -220,7 +220,7 @@ fn fs_hash(out: [u8], proof: [u8], e: [i64], m: i64, n: i64, t: i64) (r: i64) {
     }
     mut r = sha256(buf_view(b), out)
     mut r = buf_free(b)
-    mut r = __release(b, 24)
+    free(b)
 }
 
 // The edge of round j: the first 7 bytes of SHA-256(hash, j) modulo m.
@@ -278,7 +278,7 @@ fn coloring_verify(proof: [u8], e: [i64], m: i64, n: i64, t: i64) (r: i64) {
 // === The demo ===
 
 fn count_line(label: string, ok: i64, all: i64) (r: i64) {
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = buf_str(b, label)
     mut r = buf_num(b, ok)
     mut r = buf_str(b, " of ")
@@ -289,7 +289,7 @@ fn count_line(label: string, ok: i64, all: i64) (r: i64) {
 }
 
 fn verdict(label: string, ok: i64) (r: i64) {
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = buf_str(b, label)
     if ok == 1 {
         mut r = buf_str(b, "valid")
@@ -308,7 +308,7 @@ fn demo() (r: i64) {
     let col: [u8] = make([u8], n)
     let bad: [u8] = make([u8], n)
     let seen: [u8] = make([u8], 2)
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = parse_colors(view([u8], "0101210221", 10), col, n)
     // the same colors with vertex 5 recolored: edge 0-5 has two ends of color 0
     mut r = parse_colors(view([u8], "0101200221", 10), bad, n)
@@ -394,7 +394,7 @@ fn demo() (r: i64) {
 // The proof on the standard input (hex digits, and a line end) into
 // proof: 1, or 0 when it is not proof.len bytes.
 fn read_proof(proof: [u8]) (r: i64) {
-    let b: i64 = new_buf()
+    let b = new_buf()
     let go: i64 = 1
     while go == 1 {
         mut r = buf_room(b, 65536)
@@ -425,7 +425,7 @@ fn read_proof(proof: [u8]) (r: i64) {
 fn main(argc: i32, argv: i64) (r: i32) {
     let e: i64 = group_setup()
     let argn: i64 = argc
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = 2
     if argn >= 2 {
         let what: [u8] = arg(argv, 1)

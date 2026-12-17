@@ -237,14 +237,14 @@ fn event_seen(g: i64, n: i64) (r: i64) {
 // === The lines for the client ===
 
 // A line that is not part of another event: the text in the buffer b.
-fn hub_say(g: i64, b: i64) (r: i64) {
+fn hub_say(g: i64, b: *Buf) (r: i64) {
     let top: i64 = event_begin(g, 84, 0, 0, buf_view(b))
     mut r = hub_line(g, b)
     mut r = event_end(g, top)
 }
 
 // The line in the buffer b, with its end.
-fn lines_add(g: i64, b: i64) (r: i64) {
+fn lines_add(g: i64, b: *Buf) (r: i64) {
     mut r = buf_add(g + 440, buf_view(b))
     __mem_store(g + 640, __mem_load(g + 640) + 1)
 }
@@ -856,7 +856,7 @@ fn stand_frame(q: i64, kind: i64, n: i64) (r: i64) {
 // address, or no bytes when there is none, for the reason why.
 fn stand_tell(g: i64, url: [u8], why: string) (r: i64) {
     let top: i64 = event_begin(g, 72, 0, 0, url)
-    let b: i64 = hub_scratch(g)
+    let b = hub_scratch(g)
     let i: i64 = 0
     if __mem_load(g + 680) != 0 {
         mut r = cat_free(__mem_load(g + 680))
@@ -1191,7 +1191,7 @@ fn stand_event(f: i64, kind: i64, i: i64, n: i64, s: [u8]) (r: i64) {
             mut e = hub_over_at(g, why, host)
         }
         if kind == 84 {
-            let b: i64 = hub_scratch(g)
+            let b = hub_scratch(g)
             mut e = buf_clear(b)
             mut e = buf_add(b, s)
             mut e = hub_say(g, b)
@@ -1237,7 +1237,7 @@ fn stand_take(g: i64) (r: i64) {
     let now: i64 = __clock_ns()
     let i: i64 = 0
     let why: string = "the daemon that ran the graph is gone"
-    let b: i64 = hub_scratch(g)
+    let b = hub_scratch(g)
     mut r = stand_drop(f, 1)
     __mem_store(g + 632, 0)
     __mem_store(g + 432, 0)
@@ -1568,7 +1568,7 @@ fn get_cell(cell: i64) (r: i64) {
 // A graph from the state s, for the record f: it follows another daemon.
 // 0 when the state makes no sense.
 fn stand_get(f: i64, s: [u8]) (r: i64) {
-    let c: i64 = http_open(0 - 1, 65536)
+    let c: i64 = i64(http_open(0 - 1, 65536))
     let n: i64 = 0
     let i: i64 = 0
     let k: i64 = 0

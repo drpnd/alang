@@ -237,10 +237,10 @@ def facts(d):
     g.expect('main resumes generator in a loop',
              any(loop for s, loop in g.steps('main', op='resume', fn='generator')))
 
-    # The server of Gemma 4: a global channel, a channel in memory, a
-    # listener that spawns connections, a team of threads.
+    # The server of Gemma 4: a global channel, a channel in a field of a
+    # struct, a listener that spawns connections, a team of threads.
     g = Graph(d + '/gemma4_fast.json')
-    jobs, news = g.chan('g_srv_jobs'), g.chan('+24')
+    jobs, news = g.chan('g_srv_jobs'), g.chan('.news')
     if jobs:
         g.expect('g_srv_jobs: global, capacity 256, made in srv_serve',
                  jobs['via'] == 'global' and jobs.get('cap') == '256'
@@ -251,12 +251,12 @@ def facts(d):
                  any(jobs['id'] in s.get('chan', []) and loop
                      for s, loop in g.steps('srv_model', op='recv')))
     if news:
-        g.expect('+24: in memory, capacity 1, made in srv_job_new',
-                 news['via'] == 'memory' and news.get('cap') == '1'
+        g.expect('.news: a field, capacity 1, made in srv_job_new',
+                 news['via'] == 'field' and news.get('cap') == '1'
                  and news.get('fn') == 'srv_job_new')
-        g.expect('srv_notify sends to +24',
+        g.expect('srv_notify sends to .news',
                  any(news['id'] in s.get('chan', []) for s, _ in g.steps('srv_notify', op='send')))
-        g.expect('srv_conn receives from +24',
+        g.expect('srv_conn receives from .news',
                  any(news['id'] in s.get('chan', []) for s, _ in g.steps('srv_conn', op='recv')))
     g.expect('srv_listener spawns srv_conn on the scheduler, in a loop',
              any(loop and s.get('sched') == 1

@@ -8,13 +8,13 @@
 //       let e: i64 = ws_accept(c)            // answers 101
 //       mut e = http_next(c)                 // the request is done
 //       ...
-//       mut k = ws_take(c + 8)               // a message came: its kind
-//       ... g_ws_at, g_ws_len: where it lies in the buffer c + 8 ...
-//       mut e = ws_drop(c + 8)               // done with it
-//       mut e = ws_put(c + 32, 2, bytes)     // a message to send
+//       mut k = ws_take(&c.got, max)         // a message came: its kind
+//       ... g_ws_at, g_ws_len: where it lies in c.got ...
+//       mut e = ws_drop(&c.got)              // done with it
+//       mut e = ws_put(&c.out, 2, bytes)     // a message to send
 //   }
 //
-// c + 8 and c + 32 are the buffers of the connection for what came and
+// c.got and c.out are the buffers of the connection for what came and
 // what is to be sent; http_recv and http_send move the bytes.
 //
 // Import it as import "lib/ws.al".
@@ -119,7 +119,7 @@ fn ws_digit(v: i64) (r: i64) {
 }
 
 // The bytes s in base64 at the end of the buffer b.
-fn ws_base64(b: i64, s: [u8]) (r: i64) {
+fn ws_base64(b: *Buf, s: [u8]) (r: i64) {
     let i: i64 = 0
     mut r = 0
     while i < s.len {
@@ -138,7 +138,7 @@ fn ws_base64(b: i64, s: [u8]) (r: i64) {
 // --- the handshake ---
 
 // 1 when the request of c asks for a WebSocket.
-fn ws_asked(c: i64) (r: i64) {
+fn ws_asked(c: *Http) (r: i64) {
     mut r = 0
     if http_method_is(c, "GET") == 1 && http_header_has(c, "upgrade", "websocket") == 1 {
         if http_header(c, "sec-websocket-key") >= 0 { mut r = 1 }
@@ -147,20 +147,19 @@ fn ws_asked(c: i64) (r: i64) {
 
 // Answer the request with 101: what follows on the connection are
 // messages.
-fn ws_accept(c: i64) (r: i64) {
+fn ws_accept(c: *Http) (r: i64) {
     let at: i64 = http_header(c, "sec-websocket-key")
-    let b: i64 = __malloc(24)
+    let b = make(Buf)
     let d: [u8] = make([u8], 20)
-    mut r = buf_init(b, 256)
-    mut r = buf_bytes(b, buf_ptr(c + 8) + at, g_http_vlen)
+    mut r = buf_bytes(b, c.got.ptr + at, g_http_vlen)
     mut r = buf_str(b, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
     mut r = ws_sha1(buf_view(b), d)
     mut r = http_last(c)
-    mut r = buf_str(c + 32, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ")
-    mut r = ws_base64(c + 32, d)
-    mut r = buf_str(c + 32, "\r\n\r\n")
+    mut r = buf_str(&c.out, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ")
+    mut r = ws_base64(&c.out, d)
+    mut r = buf_str(&c.out, "\r\n\r\n")
     mut r = buf_free(b)
-    mut r = __release(b, 24)
+    free(b)
     mut r = __release(d.ptr, 20)
 }
 
@@ -171,7 +170,7 @@ fn ws_accept(c: i64) (r: i64) {
 // g_ws_at and g_ws_len say where it lies; -1 when the bytes are not right
 // or the message is longer than max.  A message that comes in several
 // frames is refused (browsers send one).
-fn ws_take(b: i64, max: i64) (r: i64) {
+fn ws_take(b: *Buf, max: i64) (r: i64) {
     let s: [u8] = buf_view(b)
     let head: i64 = 2
     let n: i64 = 0
@@ -214,12 +213,12 @@ fn ws_take(b: i64, max: i64) (r: i64) {
 }
 
 // Done with the message that ws_take found.
-fn ws_drop(b: i64) (r: i64) {
+fn ws_drop(b: *Buf) (r: i64) {
     mut r = buf_drop(b, g_ws_end)
 }
 
 // Add a message of the kind (1, 2, 8, 9, 10) to the buffer b.
-fn ws_put(b: i64, kind: i64, t: [u8]) (r: i64) {
+fn ws_put(b: *Buf, kind: i64, t: [u8]) (r: i64) {
     mut r = buf_byte(b, 128 | kind)
     if t.len < 126 {
         mut r = buf_byte(b, t.len)

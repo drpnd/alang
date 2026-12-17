@@ -1,66 +1,66 @@
 // lib/buf.al: byte buffers that grow.
 //
-// A buffer is three words at an address b that the caller owns (a
-// record of its own, or three words inside a bigger record): the address
-// of the bytes, how many are used, how many fit.  The bytes come from the
-// kernel (__malloc) and are given back by buf_free; a buffer that is full
-// gets twice the room (a new block, the bytes copied, the old block given
-// back).  Every function that adds bytes gives 1, or 0 when the kernel
-// had no memory (then nothing was added).
+// The caller owns the struct Buf and gives its address: one of its own
+// (make(Buf)), or a field of a bigger struct (&c.out).  The bytes come from
+// the kernel (__malloc) and are given back by buf_free; a buffer that is
+// full gets twice the room (a new block, the bytes copied, the old block
+// given back).  A Buf of zeros is an empty buffer, and buf_init gives it
+// room from the start.  Every function that adds bytes gives 1, or 0 when
+// the kernel had no memory (then nothing was added).
 //
-//   let b: i64 = __malloc(24)
-//   let ok: i64 = buf_init(b, 4096)
-//   mut ok = buf_str(b, "tokens: ")
-//   mut ok = buf_num(b, 42)
-//   let t: [u8] = buf_view(b)          // the 10 bytes so far
-//   mut ok = buf_free(b)
+//   let b = make(Buf)
+//   buf_init(b, 4096)
+//   buf_str(b, "tokens: ")
+//   buf_num(b, 42)
+//   let t = buf_view(b)                // the 10 bytes so far
+//   buf_free(b)                        // the bytes
+//   free(b)                            // and the Buf
 //
 // Import it as import "lib/buf.al" (from the top of the repository, as
 // every import names a path from the directory the compiler runs in).
 
+struct Buf {
+    ptr: i64,       // the address of the bytes
+    len: i64,       // how many are used
+    cap: i64        // how many fit
+}
+
 // A new buffer at b with room for cap bytes; 1, or 0 without memory.
-fn buf_init(b: i64, cap: i64) (r: i64) {
-    let p: i64 = 0
-    let n: i64 = cap
+fn buf_init(b: *Buf, cap: i64) (r: i64) {
+    let n = cap
     if n < 64 {
         mut n = 64
     }
-    mut p = __malloc(n)
-    __mem_store(b + 8, 0)
+    let p = __malloc(n)
     mut r = 1
     if p < 4096 {
-        __mem_store(b, 0)
-        __mem_store(b + 16, 0)
+        mut p = 0
+        mut n = 0
         mut r = 0
-    } else {
-        __mem_store(b, p)
-        __mem_store(b + 16, n)
     }
+    mut *b = Buf { ptr: p, len: 0, cap: n }
 }
 
 // Give the bytes of b back; b is empty afterwards.
-fn buf_free(b: i64) (r: i64) {
-    mut r = 0
-    if __mem_load(b + 16) > 0 {
-        mut r = __release(__mem_load(b), __mem_load(b + 16))
+fn buf_free(b: *Buf) (r: i64) {
+    if b.cap > 0 {
+        __release(b.ptr, b.cap)
     }
-    __mem_store(b, 0)
-    __mem_store(b + 8, 0)
-    __mem_store(b + 16, 0)
+    mut *b = Buf { len: 0 }
     mut r = 0
 }
 
-fn buf_ptr(b: i64) (r: i64) {
-    mut r = __mem_load(b)
+fn buf_ptr(b: *Buf) (r: i64) {
+    mut r = b.ptr
 }
 
-fn buf_len(b: i64) (r: i64) {
-    mut r = __mem_load(b + 8)
+fn buf_len(b: *Buf) (r: i64) {
+    mut r = b.len
 }
 
 // The bytes used, as a slice (valid until the buffer grows).
-fn buf_view(b: i64) (r: [u8]) {
-    mut r = view([u8], __mem_load(b), __mem_load(b + 8))
+fn buf_view(b: *Buf) (r: [u8]) {
+    mut r = view([u8], b.ptr, b.len)
 }
 
 // Copy n bytes from address s to address d (the two do not overlap, or
@@ -79,61 +79,53 @@ fn buf_copy(d: i64, s: string, n: i64) (r: i64) {
 }
 
 // Room for n more bytes; 1, or 0 when the kernel had no memory.
-fn buf_room(b: i64, n: i64) (r: i64) {
-    let len: i64 = __mem_load(b + 8)
-    let cap: i64 = __mem_load(b + 16)
-    let p: i64 = 0
+fn buf_room(b: *Buf, n: i64) (r: i64) {
     mut r = 1
-    if len + n > cap {
-        let nc: i64 = cap * 2
-        if nc < 64 {
-            mut nc = 64
+    if b.len + n > b.cap {
+        let cap = b.cap * 2
+        if cap < 64 {
+            mut cap = 64
         }
-        while nc < len + n {
-            mut nc = nc * 2
+        while cap < b.len + n {
+            mut cap = cap * 2
         }
-        mut p = __malloc(nc)
+        let p = __malloc(cap)
         if p < 4096 {
             mut r = 0
         } else {
-            if len > 0 {
-                mut r = buf_copy(p, __mem_load(b), len)
+            if b.len > 0 {
+                buf_copy(p, b.ptr, b.len)
             }
-            if cap > 0 {
-                mut r = __release(__mem_load(b), cap)
+            if b.cap > 0 {
+                __release(b.ptr, b.cap)
             }
-            __mem_store(b, p)
-            __mem_store(b + 16, nc)
-            mut r = 1
+            mut b.ptr = p
+            mut b.cap = cap
         }
     }
 }
 
 // n bytes from address p at the end.
-fn buf_bytes(b: i64, p: string, n: i64) (r: i64) {
+fn buf_bytes(b: *Buf, p: string, n: i64) (r: i64) {
     mut r = 1
     if n > 0 {
         mut r = buf_room(b, n)
         if r == 1 {
-            let len: i64 = __mem_load(b + 8)
-            mut r = buf_copy(__mem_load(b) + len, p, n)
-            __mem_store(b + 8, len + n)
-            mut r = 1
+            buf_copy(b.ptr + b.len, p, n)
+            mut b.len += n
         }
     }
 }
 
-fn buf_add(b: i64, t: [u8]) (r: i64) {
+fn buf_add(b: *Buf, t: [u8]) (r: i64) {
     mut r = buf_bytes(b, t.ptr, t.len)
 }
 
-fn buf_byte(b: i64, c: i64) (r: i64) {
+fn buf_byte(b: *Buf, c: i64) (r: i64) {
     mut r = buf_room(b, 1)
     if r == 1 {
-        let len: i64 = __mem_load(b + 8)
-        __byte_store(__mem_load(b), len, c)
-        __mem_store(b + 8, len + 1)
-        mut r = 1
+        __byte_store(b.ptr, b.len, c)
+        mut b.len += 1
     }
 }
 
@@ -145,12 +137,12 @@ fn buf_cstr_len(s: string) (r: i64) {
     }
 }
 
-fn buf_str(b: i64, s: string) (r: i64) {
+fn buf_str(b: *Buf, s: string) (r: i64) {
     mut r = buf_bytes(b, s, buf_cstr_len(s))
 }
 
 // v in decimal, with "-" in front of a negative number.
-fn buf_num(b: i64, v: i64) (r: i64) {
+fn buf_num(b: *Buf, v: i64) (r: i64) {
     let t: i64 = __alloca(32)
     let i: i64 = 31
     let n: i64 = v
@@ -174,7 +166,7 @@ fn buf_num(b: i64, v: i64) (r: i64) {
 }
 
 // v in lower-case hexadecimal, at least digits digits (v >= 0).
-fn buf_hex(b: i64, v: i64, digits: i64) (r: i64) {
+fn buf_hex(b: *Buf, v: i64, digits: i64) (r: i64) {
     let t: i64 = __alloca(32)
     let i: i64 = 31
     let n: i64 = v
@@ -194,29 +186,27 @@ fn buf_hex(b: i64, v: i64, digits: i64) (r: i64) {
 }
 
 // Drop the first n bytes: the rest moves to the front.
-fn buf_drop(b: i64, n: i64) (r: i64) {
-    let len: i64 = __mem_load(b + 8)
-    mut r = 0
-    if n >= len {
-        __mem_store(b + 8, 0)
+fn buf_drop(b: *Buf, n: i64) (r: i64) {
+    if n >= b.len {
+        mut b.len = 0
     } else {
         if n > 0 {
-            mut r = buf_copy(__mem_load(b), __mem_load(b) + n, len - n)
-            __mem_store(b + 8, len - n)
+            buf_copy(b.ptr, b.ptr + n, b.len - n)
+            mut b.len -= n
         }
     }
     mut r = 0
 }
 
 // Keep the first n bytes.
-fn buf_cut(b: i64, n: i64) (r: i64) {
-    if n < __mem_load(b + 8) {
-        __mem_store(b + 8, n)
+fn buf_cut(b: *Buf, n: i64) (r: i64) {
+    if n < b.len {
+        mut b.len = n
     }
     mut r = 0
 }
 
-fn buf_clear(b: i64) (r: i64) {
-    __mem_store(b + 8, 0)
+fn buf_clear(b: *Buf) (r: i64) {
+    mut b.len = 0
     mut r = 0
 }

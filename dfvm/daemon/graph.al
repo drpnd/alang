@@ -351,7 +351,7 @@ fn hub_look(g: i64) (r: i64) {
 
 // === Lines for the client ===
 
-fn hub_line(g: i64, b: i64) (r: i64) {
+fn hub_line(g: i64, b: *Buf) (r: i64) {
     let c: i64 = __mem_load(g + 16)
     mut r = buf_byte(b, 10)
     if __mem_load(g + 320) == 1 {
@@ -364,12 +364,12 @@ fn hub_line(g: i64, b: i64) (r: i64) {
 
 // The buffer in which a line is made.  A graph with a standby has a
 // connection without a socket for that.
-fn hub_scratch(g: i64) (r: i64) {
+fn hub_scratch(g: i64) (r: *Buf) {
     mut r = http_scratch(__mem_load(g + 16))
 }
 
 // {"host":NAME, and the rest of the line follows
-fn hub_host(g: i64, p: i64) (r: i64) {
+fn hub_host(g: i64, p: i64) (r: *Buf) {
     mut r = hub_scratch(g)
     let e: i64 = buf_clear(r)
     mut e = buf_str(r, "{\"host\":")
@@ -378,7 +378,7 @@ fn hub_host(g: i64, p: i64) (r: i64) {
 
 // Output of the part p: which is 79 or 88.
 fn hub_text(g: i64, p: i64, which: i64, s: [u8]) (r: i64) {
-    let b: i64 = hub_host(g, p)
+    let b = hub_host(g, p)
     let whole: i64 = utf8_whole(s)
     let name: string = "out"
     if which == 88 {
@@ -401,7 +401,7 @@ fn hub_text(g: i64, p: i64, which: i64, s: [u8]) (r: i64) {
 // {"host":NAME,"KEY":VALUE}
 fn hub_event(g: i64, p: i64, key: string, v: i64) (r: i64) {
     if __mem_load(g + 152) == 0 {
-        let b: i64 = hub_host(g, p)
+        let b = hub_host(g, p)
         mut r = put_num(b, 0, key, v)
         mut r = buf_byte(b, '}')
         mut r = hub_line(g, b)
@@ -595,7 +595,7 @@ fn part_miss(p: i64, why: string, moved: i64) (r: i64) {
         mut r = say(why)
         mut r = say("\n")
     }
-    let b: i64 = hub_host(g, p)
+    let b = hub_host(g, p)
     mut r = buf_str(b, ",\"lost\":")
     mut r = json_put_cstr(b, why)
     if moved >= 0 {
@@ -1379,7 +1379,7 @@ fn hub_go(g: i64) (r: i64) {
     let i: i64 = 0
     let e: i64 = 0
     let edges: i64 = __mem_load(g + 48)
-    let b: i64 = hub_scratch(g)
+    let b = hub_scratch(g)
     __mem_store(g + 72, 1)
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"started\":true}")
@@ -2173,7 +2173,7 @@ coro part_far(p: i64) {
         mut go = 0
     }
     if go == 1 {
-        mut s = secure_new(1, view([u8], __mem_load(p + 136), __mem_load(p + 144)))
+        mut s = i64(secure_new(1, view([u8], __mem_load(p + 136), __mem_load(p + 144))))
         if s == 0 {
             mut e = hub_fail(p, 1, "no random numbers for an encrypted connection", 0, 0)
             mut go = 0
@@ -3306,7 +3306,7 @@ fn hub_start(c: i64, t: i64, id: i64) (r: i64) {
 // The first lines of the answer: the run, the keys for pages, and the
 // graph.
 fn hub_first(g: i64) (r: i64) {
-    let b: i64 = hub_scratch(g)
+    let b = hub_scratch(g)
     let i: i64 = 0
     let n: i64 = 0
     let open: i64 = 0       // the group whose list of keys is open
@@ -3438,7 +3438,7 @@ coro hub_owner(g: i64) {
 fn hub_last(g: i64, peer: i64) (r: i64) {
     let c: i64 = __mem_load(g + 16)
     let j: i64 = __mem_load(g)
-    let b: i64 = hub_scratch(g)
+    let b = hub_scratch(g)
     let ms: i64 = (__clock_ns() - __mem_load(j + 40)) / 1000000
     let i: i64 = 0
     let n: i64 = 0
@@ -3693,7 +3693,7 @@ fn page_about(c: i64, p: i64) (r: i64) {
         }
         mut r = cat_free(path)
     } else {
-        let b: i64 = http_scratch(c)
+        let b = http_scratch(c)
         let a: i64 = __mem_load(g + 128) + 16
         let n: i64 = 0
         mut r = buf_clear(b)

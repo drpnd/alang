@@ -118,13 +118,13 @@ fn powers(v: [i64], x: [i64], n: i64) (r: i64) {
 // The generator NAME i (U is "U" 0): the point of the bytes of the text
 // "alang zkp bulletproofs: NAME" and of i (8 bytes).
 fn generator(p: [i64], name: string, i: i64) (r: i64) {
-    let t: i64 = new_buf()
+    let t = new_buf()
     mut r = buf_str(t, "alang zkp bulletproofs: ")
     mut r = buf_str(t, name)
     mut r = tr_number(t, i)
     mut r = pt_hash(p, buf_view(t))
     mut r = buf_free(t)
-    mut r = __release(t, 24)
+    free(t)
 }
 
 // The generators for up to n bits, the first time.
@@ -163,7 +163,7 @@ fn bp_size(n: i64) (r: i64) {
 // The proof that P = <a, g> + <b, h> + <a, b> q for the vectors a, b of n
 // scalars, into out: L and R of each round, then a and b.  It folds a,
 // b, g and h in place.
-fn ipa_prove(out: [u8], tr: i64, g: [i64], h: [i64], q: [i64], a: [i64], b: [i64], n: i64) (r: i64) {
+fn ipa_prove(out: [u8], tr: *Buf, g: [i64], h: [i64], q: [i64], a: [i64], b: [i64], n: i64) (r: i64) {
     let m: i64 = __alloca(1120)
     let lp: [i64] = view([i64], m, 40)
     let rp: [i64] = view([i64], m + 320, 40)
@@ -234,7 +234,7 @@ fn fold(p: [i64], q: [i64], s: [i64], t: [i64]) (r: i64) {
 
 // 1 when the bytes out of ipa_prove show that p = <a, g> + <b, h> +
 // <a, b> q for some a and b.  It changes p, g and h.
-fn ipa_verify(proof: [u8], tr: i64, g: [i64], h: [i64], q: [i64], p: [i64], n: i64) (r: i64) {
+fn ipa_verify(proof: [u8], tr: *Buf, g: [i64], h: [i64], q: [i64], p: [i64], n: i64) (r: i64) {
     let m: i64 = __alloca(960)
     let lp: [i64] = view([i64], m, 40)
     let rp: [i64] = view([i64], m + 320, 40)
@@ -357,7 +357,7 @@ fn bp_prove(proof: [u8], com: [u8], blind: [i64], v: i64, n: i64) (r: i64) {
     mut r = pt_add(ps, ps, pt)
     mut r = pt_bytes(proof[0..32], pa)
     mut r = pt_bytes(proof[32..64], ps)
-    let tr: i64 = tr_new("alang zkp: bulletproofs")
+    let tr = tr_new("alang zkp: bulletproofs")
     mut r = tr_number(tr, n)
     mut r = buf_add(tr, com)
     mut r = buf_add(tr, proof[0..64])
@@ -422,7 +422,7 @@ fn bp_prove(proof: [u8], com: [u8], blind: [i64], v: i64, n: i64) (r: i64) {
     }
     mut r = ipa_prove(proof[224..224 + 64 * k + 64], tr, gs, hs, pq, al, ar, n)
     mut r = buf_free(tr)
-    mut r = __release(tr, 24)
+    free(tr)
 }
 
 // 1 when proof shows that the commitment com (32 bytes) is to a number
@@ -472,7 +472,7 @@ fn bp_verify(com: [u8], proof: [u8], n: i64) (r: i64) {
     }
     if r == 1 {
         let f: i64 = bp_setup(n)
-        let tr: i64 = tr_new("alang zkp: bulletproofs")
+        let tr = tr_new("alang zkp: bulletproofs")
         mut f = tr_number(tr, n)
         mut f = buf_add(tr, com)
         mut f = buf_add(tr, proof[0..64])
@@ -542,7 +542,7 @@ fn bp_verify(com: [u8], proof: [u8], n: i64) (r: i64) {
             mut g_why = 3
         }
         mut f = buf_free(tr)
-        mut f = __release(tr, 24)
+        free(tr)
     }
     if r == 1 {
         mut g_why = 0
@@ -552,7 +552,7 @@ fn bp_verify(com: [u8], proof: [u8], n: i64) (r: i64) {
 // === The demo ===
 
 // "valid", or "invalid" and why, at the end of the buffer b.
-fn verdict_add(b: i64, ok: i64) (r: i64) {
+fn verdict_add(b: *Buf, ok: i64) (r: i64) {
     if ok == 1 {
         mut r = buf_str(b, "valid")
     } else {
@@ -570,7 +570,7 @@ fn verdict_add(b: i64, ok: i64) (r: i64) {
 }
 
 fn verdict(label: string, ok: i64) (r: i64) {
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = buf_str(b, label)
     mut r = verdict_add(b, ok)
     mut r = say(b)
@@ -579,7 +579,7 @@ fn verdict(label: string, ok: i64) (r: i64) {
 
 // Prove v in n bits (forge or not) and check it, as a line.
 fn try_line(v: i64, n: i64, com: [u8], proof: [u8]) (r: i64) {
-    let b: i64 = new_buf()
+    let b = new_buf()
     let blind: [i64] = sc_new()
     mut r = bp_prove(proof, com, blind, v, n)
     mut r = buf_str(b, "   v = ")
@@ -657,7 +657,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
     let argn: i64 = argc
     let com: [u8] = make([u8], 32)
     let blind: [i64] = sc_new()
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = 2
     if argn >= 2 {
         let what: [u8] = arg(argv, 1)

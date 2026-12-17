@@ -15,7 +15,7 @@ import "lib/net.al"
 import "lib/buf.al"
 
 // The 16 bytes at a in hex.
-fn put_hex16(b: i64, a: i64) (r: i64) {
+fn put_hex16(b: *Buf, a: i64) (r: i64) {
     let i: i64 = 0
     while i < 16 {
         mut r = buf_hex(b, __byte_load(a, i), 2)
@@ -32,7 +32,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
         mut m = view([u8], __os_map_file(fd, size), size)
     }
     mut r = __os_close(fd)
-    let b: i64 = __malloc(24)
+    let b = make(Buf)
     mut r = buf_init(b, 4096)
     let a: i64 = __malloc(16)
     let txt: [u8] = make([u8], 64)
@@ -65,7 +65,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
                 while sp > 4 && t[sp] != ' ' {
                     mut sp = sp - 1
                 }
-                let acl: i64 = net_acl_new()
+                let acl = net_acl_new()
                 let ok: i64 = 1
                 let j: i64 = 4
                 let st: i64 = 4

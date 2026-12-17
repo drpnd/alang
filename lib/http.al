@@ -20,29 +20,13 @@
 //   }
 //   mut k = http_next(c)
 //
+// c is the address of a struct Http, below.
+//
 // Requests may come one after the other on a connection (keep-alive,
 // and pipelined).  A body needs Content-Length (a chunked request is
 // refused with 411).  A response has Content-Length, or is sent in chunks
 // (http_head with the length -1, then http_chunk and http_chunk_end), as
 // for server-sent events.  Every response allows any origin (CORS).
-//
-// The record (512 bytes from __malloc):
-//   +0   the socket
-//   +8   the bytes received: a buffer of lib/buf.al (three words)
-//   +32  the bytes to send (a buffer), +56 how many of them were sent
-//   +64  a buffer for the caller (an event before it becomes a chunk)
-//   +88  0 until the head of the request is read; then where its body
-//        starts in the bytes received
-//   +96  the length of the body
-//   +104 where the method starts, +112 its length
-//   +120 where the target starts, +128 its length
-//   +136 where the header lines start, +144 where they end
-//   +152 1 when the connection stays open after the response
-//   +160 how far the end of the head was looked for
-//   +168 1 when the other end closed, 2 when sending failed
-//   +176 the most bytes a request may have
-//   +184 1 after "100 Continue" was sent for the request
-//   +192 1 while the response goes in chunks
 //
 // Import it as import "lib/http.al" (it imports lib/buf.al and
 // lib/net.al).
@@ -50,55 +34,74 @@
 import "lib/buf.al"
 import "lib/net.al"
 
+struct Http {
+    fd: i64,            // the socket
+    got: Buf,           // the bytes received
+    out: Buf,           // the bytes to send
+    sent: i64,          // how many of them were sent
+    scratch: Buf,       // for the caller (an event before it becomes a chunk)
+    head: i64,          // 0 until the head of the request is read; then where
+                        // its body starts in the bytes received
+    body_len: i64,      // the length of the body
+    method: i64,        // where the method starts in the bytes received
+    method_len: i64,
+    target: i64,        // where the target starts
+    target_len: i64,
+    lines: i64,         // where the header lines start
+    lines_end: i64,
+    keep: i64,          // 1 when the connection stays open after the response
+    looked: i64,        // how far the end of the head was looked for
+    broken: i64,        // 1 when the other end closed, 2 when sending failed
+    max: i64,           // the most bytes a request may have
+    continued: i64,     // 1 after "100 Continue" was sent for the request
+    chunks: i64,        // 1 while the response goes in chunks
+    mine: i64,          // two words for the caller, 0 at the start
+    mine2: i64
+}
+
 let g_http_vlen: i64 = 0    // the length of the value http_header found
 
 // A connection on the socket fd, for requests of up to max bytes (head
 // and body); 0 without memory.
-fn http_open(fd: i64, max: i64) (r: i64) {
-    let c: i64 = __malloc(512)
-    mut r = 0
-    if c >= 4096 {
-        __mem_store(c, fd)
-        __mem_store(c + 176, max)
-        let ok: i64 = buf_init(c + 8, 16384)
-        if ok == 1 {
-            mut ok = buf_init(c + 32, 16384)
-        }
-        if ok == 1 {
-            mut ok = buf_init(c + 64, 4096)
-        }
-        if ok == 1 {
+fn http_open(fd: i64, max: i64) (r: *Http) {
+    let c = make(Http)
+    if c != 0 {
+        mut c.fd = fd
+        mut c.max = max
+        if buf_init(&c.got, 16384) == 1 && buf_init(&c.out, 16384) == 1 && buf_init(&c.scratch, 4096) == 1 {
             mut r = c
         } else {
-            mut ok = buf_free(c + 8)
-            mut ok = buf_free(c + 32)
-            mut ok = __release(c, 512)
+            http_free(c)
         }
     }
 }
 
+fn http_free(c: *Http) {
+    buf_free(&c.got)
+    buf_free(&c.out)
+    buf_free(&c.scratch)
+    free(c)
+}
+
 // Close the socket and give the memory back.
-fn http_close(c: i64) (r: i64) {
-    mut r = net_close(__mem_load(c))
-    mut r = buf_free(c + 8)
-    mut r = buf_free(c + 32)
-    mut r = buf_free(c + 64)
-    mut r = __release(c, 512)
+fn http_close(c: *Http) (r: i64) {
+    mut r = net_close(c.fd)
+    http_free(c)
 }
 
-fn http_fd(c: i64) (r: i64) {
-    mut r = __mem_load(c)
+fn http_fd(c: *Http) (r: i64) {
+    mut r = c.fd
 }
 
-// The buffer for the caller (see the record).
-fn http_scratch(c: i64) (r: i64) {
-    mut r = c + 64
+// The buffer for the caller.
+fn http_scratch(c: *Http) (r: *Buf) {
+    mut r = &c.scratch
 }
 
 // 1 when the other end closed or a send failed.
-fn http_broken(c: i64) (r: i64) {
+fn http_broken(c: *Http) (r: i64) {
     mut r = 0
-    if __mem_load(c + 168) != 0 {
+    if c.broken != 0 {
         mut r = 1
     }
 }
@@ -106,37 +109,37 @@ fn http_broken(c: i64) (r: i64) {
 // Read what came: the bytes read; 0 when the other end closed; -1 when
 // nothing came yet (wait for data); -2 on an error; -3 when the request
 // is longer than allowed.
-fn http_recv(c: i64) (r: i64) {
-    let b: i64 = c + 8
+fn http_recv(c: *Http) (r: i64) {
+    let b = &c.got
     let len: i64 = buf_len(b)
-    let room: i64 = __mem_load(b + 16) - len
+    let room: i64 = b.cap - len
     mut r = 0
     if room < 4096 + 64 {
-        if len >= __mem_load(c + 176) + 65536 {
+        if len >= c.max + 65536 {
             mut r = 0 - 3
         } else {
             if buf_room(b, 16384) == 0 {
                 mut r = 0 - 2
             }
-            mut room = __mem_load(b + 16) - len
+            mut room = b.cap - len
         }
     }
     if r == 0 {
         // 64 bytes stay free behind the bytes received, so that a look
         // one byte or a name too far reads memory of the buffer
-        let k: i64 = net_recv(__mem_load(c), buf_ptr(b) + len, room - 64)
+        let k: i64 = net_recv(c.fd, buf_ptr(b) + len, room - 64)
         if k > 0 {
-            __mem_store(b + 8, len + k)
+            mut b.len = len + k
             mut r = k
         } else {
             if k == 0 {
-                __mem_store(c + 168, 1)
+                mut c.broken = 1
                 mut r = 0
             } else {
                 if net_again(k) == 1 {
                     mut r = 0 - 1
                 } else {
-                    __mem_store(c + 168, 1)
+                    mut c.broken = 1
                     mut r = 0 - 2
                 }
             }
@@ -196,10 +199,10 @@ fn http_has_token(p: i64, n: i64, w: string) (r: i64) {
 // The value of the header name (any case) of the request: where it
 // starts in the bytes received, its length in g_http_vlen (no spaces at
 // either end); -1 when the request has none.  The first of several.
-fn http_header(c: i64, name: string) (r: i64) {
-    let p: i64 = buf_ptr(c + 8)
-    let i: i64 = __mem_load(c + 136)
-    let end: i64 = __mem_load(c + 144)
+fn http_header(c: *Http, name: string) (r: i64) {
+    let p: i64 = c.got.ptr
+    let i: i64 = c.lines
+    let end: i64 = c.lines_end
     let nl: i64 = buf_cstr_len(name)
     mut r = 0 - 1
     mut g_http_vlen = 0
@@ -233,11 +236,11 @@ fn http_header(c: i64, name: string) (r: i64) {
 
 // 1 when the request has the header name and its value is the token w
 // or a comma list with w in it (any case).
-fn http_header_has(c: i64, name: string, w: string) (r: i64) {
+fn http_header_has(c: *Http, name: string, w: string) (r: i64) {
     let v: i64 = http_header(c, name)
     mut r = 0
     if v >= 0 {
-        mut r = http_has_token(buf_ptr(c + 8) + v, g_http_vlen, w)
+        mut r = http_has_token(c.got.ptr + v, g_http_vlen, w)
     }
 }
 
@@ -257,8 +260,8 @@ fn http_tchar(c: i64) (r: i64) {
 
 // Read the head that ends at he (the body starts there): the request
 // line and the header lines.  0, or the status of the error.
-fn http_parse_head(c: i64, he: i64) (r: i64) {
-    let p: i64 = buf_ptr(c + 8)
+fn http_parse_head(c: *Http, he: i64) (r: i64) {
+    let p: i64 = c.got.ptr
     let i: i64 = 0
     mut r = 0
     // empty lines before the request line are allowed
@@ -269,8 +272,8 @@ fn http_parse_head(c: i64, he: i64) (r: i64) {
     while i < he && http_tchar(__byte_load(p, i)) == 1 {
         mut i = i + 1
     }
-    __mem_store(c + 104, m)
-    __mem_store(c + 112, i - m)
+    mut c.method = m
+    mut c.method_len = i - m
     if i == m || i >= he || __byte_load(p, i) != ' ' {
         mut r = 400
     } else {
@@ -279,8 +282,8 @@ fn http_parse_head(c: i64, he: i64) (r: i64) {
         while i < he && __byte_load(p, i) > ' ' && __byte_load(p, i) < 127 {
             mut i = i + 1
         }
-        __mem_store(c + 120, t)
-        __mem_store(c + 128, i - t)
+        mut c.target = t
+        mut c.target_len = i - t
         if i == t || i + 9 > he || __byte_load(p, i) != ' ' {
             mut r = 400
         } else {
@@ -295,9 +298,9 @@ fn http_parse_head(c: i64, he: i64) (r: i64) {
                 if major != '1' {
                     mut r = 505
                 }
-                __mem_store(c + 152, 1)
+                mut c.keep = 1
                 if minor == '0' {
-                    __mem_store(c + 152, 0)
+                    mut c.keep = 0
                 }
                 mut i = i + 8
                 if __byte_load(p, i) == 13 {
@@ -310,9 +313,9 @@ fn http_parse_head(c: i64, he: i64) (r: i64) {
             }
         }
     }
-    __mem_store(c + 136, i)
-    __mem_store(c + 144, he)
-    __mem_store(c + 96, 0)
+    mut c.lines = i
+    mut c.lines_end = he
+    mut c.body_len = 0
     if r == 0 {
         // every header line: a name of token characters and a colon (a
         // line that starts with a space is an old way to continue a line,
@@ -359,15 +362,15 @@ fn http_parse_head(c: i64, he: i64) (r: i64) {
                 mut n = n * 10 + d - '0'
                 mut k = k + 1
             }
-            __mem_store(c + 96, n)
+            mut c.body_len = n
         }
         if http_header_has(c, "connection", "close") == 1 {
-            __mem_store(c + 152, 0)
+            mut c.keep = 0
         }
         if http_header_has(c, "connection", "keep-alive") == 1 {
-            __mem_store(c + 152, 1)
+            mut c.keep = 1
         }
-        if r == 0 && he + __mem_load(c + 96) > __mem_load(c + 176) {
+        if r == 0 && he + c.body_len > c.max {
             mut r = 413
         }
     }
@@ -376,13 +379,13 @@ fn http_parse_head(c: i64, he: i64) (r: i64) {
 // 1 when a whole request is in; 0 when more must come; or the status of
 // an error, negative (-400, -411, -413, -431, -505).  After an error the
 // connection should be closed after the response.
-fn http_ready(c: i64) (r: i64) {
-    let p: i64 = buf_ptr(c + 8)
-    let len: i64 = buf_len(c + 8)
+fn http_ready(c: *Http) (r: i64) {
+    let p: i64 = c.got.ptr
+    let len: i64 = c.got.len
     mut r = 0
-    if __mem_load(c + 88) == 0 {
+    if c.head == 0 {
         // the end of the head: an empty line
-        let i: i64 = __mem_load(c + 160)
+        let i: i64 = c.looked
         let he: i64 = 0
         while i < len && he == 0 {
             if __byte_load(p, i) == 10 {
@@ -395,7 +398,7 @@ fn http_ready(c: i64) (r: i64) {
             }
             mut i = i + 1
         }
-        __mem_store(c + 160, i)
+        mut c.looked = i
         if he == 0 {
             if len > 65536 {
                 mut r = 0 - 431
@@ -408,22 +411,22 @@ fn http_ready(c: i64) (r: i64) {
                 if r != 0 {
                     mut r = 0 - r
                 } else {
-                    __mem_store(c + 88, he)
+                    mut c.head = he
                 }
             }
         }
         if r < 0 {
-            __mem_store(c + 152, 0)
+            mut c.keep = 0
         }
     }
-    let he2: i64 = __mem_load(c + 88)
+    let he2: i64 = c.head
     if r == 0 && he2 > 0 {
-        if len >= he2 + __mem_load(c + 96) {
+        if len >= he2 + c.body_len {
             mut r = 1
         } else {
-            if __mem_load(c + 184) == 0 && http_header_has(c, "expect", "100-continue") == 1 {
-                mut r = buf_str(c + 32, "HTTP/1.1 100 Continue\r\n\r\n")
-                __mem_store(c + 184, 1)
+            if c.continued == 0 && http_header_has(c, "expect", "100-continue") == 1 {
+                mut r = buf_str(&c.out, "HTTP/1.1 100 Continue\r\n\r\n")
+                mut c.continued = 1
             }
             mut r = 0
         }
@@ -431,9 +434,9 @@ fn http_ready(c: i64) (r: i64) {
 }
 
 // 1 when the method of the request is m.
-fn http_method_is(c: i64, m: string) (r: i64) {
-    let p: i64 = buf_ptr(c + 8) + __mem_load(c + 104)
-    let n: i64 = __mem_load(c + 112)
+fn http_method_is(c: *Http, m: string) (r: i64) {
+    let p: i64 = c.got.ptr + c.method
+    let n: i64 = c.method_len
     let i: i64 = 0
     mut r = 1
     while i < n {
@@ -449,12 +452,12 @@ fn http_method_is(c: i64, m: string) (r: i64) {
 
 // The target of the request ("/v1/models?x=1"), as a slice of the bytes
 // received (valid until http_next).
-fn http_target(c: i64) (r: [u8]) {
-    mut r = view([u8], buf_ptr(c + 8) + __mem_load(c + 120), __mem_load(c + 128))
+fn http_target(c: *Http) (r: [u8]) {
+    mut r = view([u8], c.got.ptr + c.target, c.target_len)
 }
 
 // The path of the target: without "?" and what follows.
-fn http_path(c: i64) (r: [u8]) {
+fn http_path(c: *Http) (r: [u8]) {
     let t: [u8] = http_target(c)
     let i: i64 = 0
     while i < t.len {
@@ -509,34 +512,34 @@ fn http_unescape(s: [u8], out: [u8]) (r: i64) {
 }
 
 // The body of the request (valid until http_next).
-fn http_body(c: i64) (r: [u8]) {
-    mut r = view([u8], buf_ptr(c + 8) + __mem_load(c + 88), __mem_load(c + 96))
+fn http_body(c: *Http) (r: [u8]) {
+    mut r = view([u8], c.got.ptr + c.head, c.body_len)
 }
 
 // 1 when the connection stays open after the response.
-fn http_keep(c: i64) (r: i64) {
-    mut r = __mem_load(c + 152)
+fn http_keep(c: *Http) (r: i64) {
+    mut r = c.keep
 }
 
 // The connection ends after the response that comes next: it says
 // "Connection: close", and http_keep is 0.
-fn http_last(c: i64) (r: i64) {
-    __mem_store(c + 152, 0)
+fn http_last(c: *Http) (r: i64) {
+    mut c.keep = 0
     mut r = 0
 }
 
 // Done with the request: its bytes go, the next one may follow.
-fn http_next(c: i64) (r: i64) {
-    let n: i64 = __mem_load(c + 88) + __mem_load(c + 96)
+fn http_next(c: *Http) (r: i64) {
+    let n: i64 = c.head + c.body_len
     mut r = 0
-    if __mem_load(c + 88) > 0 {
-        mut r = buf_drop(c + 8, n)
+    if c.head > 0 {
+        mut r = buf_drop(&c.got, n)
     }
-    __mem_store(c + 88, 0)
-    __mem_store(c + 96, 0)
-    __mem_store(c + 160, 0)
-    __mem_store(c + 184, 0)
-    __mem_store(c + 192, 0)
+    mut c.head = 0
+    mut c.body_len = 0
+    mut c.looked = 0
+    mut c.continued = 0
+    mut c.chunks = 0
     mut r = 0
 }
 
@@ -563,8 +566,8 @@ fn http_reason(status: i64) (r: string) {
 // the length of the body (-1: the body follows in chunks), whether the
 // connection stays open, CORS, and the lines of extra (each ending with
 // "\r\n"; 0: none).
-fn http_head(c: i64, status: i64, ctype: string, len: i64, extra: string) (r: i64) {
-    let b: i64 = c + 32
+fn http_head(c: *Http, status: i64, ctype: string, len: i64, extra: string) (r: i64) {
+    let b = &c.out
     mut r = buf_str(b, "HTTP/1.1 ")
     mut r = buf_num(b, status)
     mut r = buf_byte(b, ' ')
@@ -581,9 +584,9 @@ fn http_head(c: i64, status: i64, ctype: string, len: i64, extra: string) (r: i6
         mut r = buf_str(b, "\r\n")
     } else {
         mut r = buf_str(b, "Transfer-Encoding: chunked\r\n")
-        __mem_store(c + 192, 1)
+        mut c.chunks = 1
     }
-    if __mem_load(c + 152) == 1 {
+    if c.keep == 1 {
         mut r = buf_str(b, "Connection: keep-alive\r\n")
     } else {
         mut r = buf_str(b, "Connection: close\r\n")
@@ -596,42 +599,42 @@ fn http_head(c: i64, status: i64, ctype: string, len: i64, extra: string) (r: i6
 }
 
 // A whole response with the body t.
-fn http_respond(c: i64, status: i64, ctype: string, t: [u8], extra: string) (r: i64) {
+fn http_respond(c: *Http, status: i64, ctype: string, t: [u8], extra: string) (r: i64) {
     mut r = http_head(c, status, ctype, t.len, extra)
-    mut r = buf_add(c + 32, t)
+    mut r = buf_add(&c.out, t)
 }
 
 // One chunk of a body that goes in chunks (nothing for no bytes).
-fn http_chunk(c: i64, t: [u8]) (r: i64) {
+fn http_chunk(c: *Http, t: [u8]) (r: i64) {
     mut r = 1
     if t.len > 0 {
-        mut r = buf_hex(c + 32, t.len, 1)
-        mut r = buf_str(c + 32, "\r\n")
-        mut r = buf_add(c + 32, t)
-        mut r = buf_str(c + 32, "\r\n")
+        mut r = buf_hex(&c.out, t.len, 1)
+        mut r = buf_str(&c.out, "\r\n")
+        mut r = buf_add(&c.out, t)
+        mut r = buf_str(&c.out, "\r\n")
     }
 }
 
 // The end of a body in chunks.
-fn http_chunk_end(c: i64) (r: i64) {
-    mut r = buf_str(c + 32, "0\r\n\r\n")
-    __mem_store(c + 192, 0)
+fn http_chunk_end(c: *Http) (r: i64) {
+    mut r = buf_str(&c.out, "0\r\n\r\n")
+    mut c.chunks = 0
 }
 
 // Send what is to send: 1 when all is sent, 0 when the rest must wait
 // for room, -1 when sending failed (the connection is broken).
-fn http_send(c: i64) (r: i64) {
-    let b: i64 = c + 32
-    let sent: i64 = __mem_load(c + 56)
+fn http_send(c: *Http) (r: i64) {
+    let b = &c.out
+    let sent: i64 = c.sent
     let len: i64 = buf_len(b)
     mut r = 1
     let go: i64 = 1
-    if __mem_load(c + 168) == 2 {
+    if c.broken == 2 {
         mut r = 0 - 1
         mut go = 0
     }
     while go == 1 && sent < len {
-        let k: i64 = net_send(__mem_load(c), buf_ptr(b) + sent, len - sent)
+        let k: i64 = net_send(c.fd, buf_ptr(b) + sent, len - sent)
         if k > 0 {
             mut sent = sent + k
         } else {
@@ -639,26 +642,26 @@ fn http_send(c: i64) (r: i64) {
             if net_again(k) == 1 {
                 mut r = 0
             } else {
-                __mem_store(c + 168, 2)
+                mut c.broken = 2
                 mut r = 0 - 1
             }
         }
     }
-    __mem_store(c + 56, sent)
+    mut c.sent = sent
     if sent >= len {
         mut r = buf_clear(b)
-        __mem_store(c + 56, 0)
+        mut c.sent = 0
         mut r = 1
-        if __mem_load(c + 168) == 2 {
+        if c.broken == 2 {
             mut r = 0 - 1
         }
     }
 }
 
 // Bytes are waiting to be sent.
-fn http_pending(c: i64) (r: i64) {
+fn http_pending(c: *Http) (r: i64) {
     mut r = 0
-    if buf_len(c + 32) > __mem_load(c + 56) {
+    if c.out.len > c.sent {
         mut r = 1
     }
 }

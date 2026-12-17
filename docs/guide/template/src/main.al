@@ -29,7 +29,7 @@ fn main() (r: i64) {
         mut r = 1
         return
     }
-    let out: i64 = __malloc(24)
+    let out = make(Buf)
     let e: i64 = buf_init(out, 256)
     mut e = buf_str(out, "{")
     mut e = json_put_key(out, "lines")

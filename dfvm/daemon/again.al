@@ -389,7 +389,7 @@ fn again_trim(g: i64) (r: i64) {
                 mut r = again_tail(g, most, 88, 1)
                 mut r = again_free(g, most)
                 __mem_store(most + 320, 2)
-                let b: i64 = hub_host(g, most)
+                let b = hub_host(g, most)
                 mut r = buf_str(b, ",\"unprotected\":")
                 mut r = json_put_cstr(b, again_long())
                 mut r = buf_byte(b, '}')

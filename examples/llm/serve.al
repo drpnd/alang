@@ -69,21 +69,32 @@
 import "lib/http.al"
 import "lib/json.al"
 
+struct SrvHost {
+    ip: NetIp,
+    port: i64,                 // -1 for --port
+    sock: i64
+}
+
+// The client of a connection.
+struct SrvPeer {
+    ip: NetIp,
+    allowed: i64               // 0 when the access list keeps it out
+}
+
 let g_srv_on: i64 = 0          // 1 with --serve
 let g_srv_name: string = 0        // the model's id in the API
 let g_srv_key: i64 = 0         // the API key, 0: none
-let g_srv_hosts: i64 = 0       // where to listen: 32 bytes each, the address
-                               // (16), the port or -1 for --port, the socket
+let g_srv_hosts: [SrvHost]     // where to listen, g_srv_nhosts of them
 let g_srv_nhosts: i64 = 0
 let g_srv_port: i64 = 8080
-let g_srv_acl: i64 = 0         // --allow and --deny (net_acl_*)
+let g_srv_acl: *NetAcl = 0     // --allow and --deny (net_acl_*)
 let g_srv_system: i64 = 0      // --system: when a request has no system message
 let g_srv_reply: i64 = 2048    // max_tokens when a request gives none
 let g_srv_temp: i64 = 1000000  // the defaults, times 10^6
 let g_srv_top_p: i64 = 950000
 let g_srv_top_k: i64 = 64
 let g_srv_q: i64 = 0           // the scheduler
-let g_srv_jobs: i64 = 0        // the channel of jobs to the model
+let g_srv_jobs: chan<*SrvJob> = 0  // the channel of jobs to the model
 let g_srv_waiting: i64 = 0     // jobs queued and not started
 let g_srv_max_wait: i64 = 32
 let g_srv_conns: i64 = 0
@@ -193,18 +204,18 @@ fn srv_host_add(t: [u8]) (r: i64) {
             }
         }
     }
-    if g_srv_hosts == 0 {
-        mut g_srv_hosts = __malloc(32 * 64)
+    if g_srv_hosts.len == 0 {
+        mut g_srv_hosts = make([SrvHost], 64)
     }
     if g_srv_nhosts >= 64 {
         mut r = 0
     }
     if r == 1 {
-        let h: i64 = g_srv_hosts + g_srv_nhosts * 32
-        if net_ip_parse(a, h) < 0 {
+        let h = &g_srv_hosts[g_srv_nhosts]
+        if net_ip_parse(a, &h.ip) < 0 {
             mut r = 0
         } else {
-            __mem_store(h + 16, port)
+            mut h.port = port
             mut g_srv_nhosts = g_srv_nhosts + 1
         }
     }
@@ -270,7 +281,7 @@ fn srv_option(a: i64, v: i64) (r: i64) {
 // else the name of the file's folder, else "model".
 fn srv_default_name(model: i64) (r: string) {
     let m: [u8] = cs(model)
-    let b: i64 = __malloc(24)
+    let b = make(Buf)
     let ok: i64 = buf_init(b, 256)
     let k: i64 = find_text(m, 0, "models--")
     mut r = "model"
@@ -348,52 +359,58 @@ fn srv_read_config(model: i64) (r: i64) {
 
 // === Jobs ===
 //
-// A job is what a connection asks of the model, in 512 bytes from
-// __malloc:
-//   +0   references: the connection and the model; the last one frees it
-//   +8   0 waiting, 1 running, 2 finished
-//   +16  1 when the connection is gone
-//   +24  a channel of one value: the model sends 1 when there is news
-//   +32  the tokens of the prompt (memory of their own), +40 how many
-//   +56  max_tokens, +64 temperature and +72 top_p (times 10^6), +80 top_k
-//   +88  the state of the random numbers
-//   +96  the stop strings: four times address and length; +160 how many,
-//        +168 the memory they lie in (+176 its size)
-//   +184 the text of the answer so far: a buffer of lib/buf.al
-//   +208 how much of the text may go out (no start of a stop string at
-//        its end)
-//   +216 the tokens of the answer, +224 the tokens of the prompt, +232
-//        those found in the cache
-//   +240 why it ended: 1 stop, 2 length
-//   +248 1 for a stream, +256 1 to send the usage at its end
-//   +264 when it was queued, +272 when the prompt was read, +280 when it
-//        ended (clock_ns)
-//   +288 the number in its id, +296 when it was made (seconds since 1970)
+// A job is what a connection asks of the model.
 
-fn srv_job_new() (r: i64) {
-    let j: i64 = __malloc(512)
-    mut r = 0
-    if j >= 4096 {
-        __mem_store(j, 2)
-        __mem_store(j + 24, __chan_create(1))
-        let ok: i64 = buf_init(j + 184, 4096)
+struct SrvJob {
+    refs: i64,          // the connection and the model; the last one frees it
+    state: i64,         // 0 waiting, 1 running, 2 finished
+    gone: i64,          // 1 when the connection is gone
+    news: chan<i64>,    // of one value: the model sends 1 when there is news
+    prompt: [i64],      // its tokens (memory of their own)
+    max_tokens: i64,
+    temp: i64,          // temperature and top_p, times 10^6
+    top_p: i64,
+    top_k: i64,
+    rng: i64,           // the state of the random numbers
+    stops: [[u8]],      // the stop strings, at most four
+    stop_mem: [u8],     // the memory they and the slice lie in
+    text: Buf,          // the text of the answer so far
+    safe: i64,          // how much of it may go out (no start of a stop
+                        // string at its end)
+    tokens: i64,        // the tokens of the answer
+    cached: i64,        // the tokens of the prompt found in the cache
+    why: i64,           // why it ended: 1 stop, 2 length
+    stream: i64,        // 1 for a stream
+    usage: i64,         // 1 to send the usage at its end
+    queued: i64,        // when it was queued, when the prompt was read and
+    started: i64,       // when it ended (clock_ns)
+    ended: i64,
+    id: i64,            // the number in its id
+    created: i64        // when it was made (seconds since 1970)
+}
+
+fn srv_job_new() (r: *SrvJob) {
+    let j = make(SrvJob)
+    if j != 0 {
+        mut j.refs = 2
+        mut j.news = __chan_create(1)
+        buf_init(&j.text, 4096)
         mut r = j
     }
 }
 
 // Give the job back when the other side is done with it too.
-fn srv_job_release(j: i64) (r: i64) {
-    mut r = 0
-    if __atomic_add(j, 0 - 1) == 1 {
-        if __mem_load(j + 48) > 0 {
-            mut r = __release(__mem_load(j + 32), __mem_load(j + 48))
+fn srv_job_release(j: *SrvJob) (r: i64) {
+    if __atomic_add(&j.refs, 0 - 1) == 1 {
+        if j.prompt.len > 0 {
+            __release(j.prompt.ptr, j.prompt.len * 8)
         }
-        if __mem_load(j + 176) > 0 {
-            mut r = __release(__mem_load(j + 168), __mem_load(j + 176))
+        if j.stop_mem.len > 0 {
+            __release(j.stop_mem.ptr, j.stop_mem.len)
         }
-        mut r = buf_free(j + 184)
-        mut r = __release(__mem_load(j + 24), 88)
-        mut r = __release(j, 512)
+        buf_free(&j.text)
+        __release(i64(j.news), 88)
+        free(j)
     }
     mut r = 0
 }
@@ -401,17 +418,17 @@ fn srv_job_release(j: i64) (r: i64) {
 // === Sampling ===
 
 // The next random number (xorshift64*): 64 bits.
-fn srv_rand(j: i64) (r: i64) {
-    let x: i64 = __mem_load(j + 88)
+fn srv_rand(j: *SrvJob) (r: i64) {
+    let x: i64 = j.rng
     mut x = x ^ ((x >> 12) & 4503599627370495)
     mut x = x ^ (x << 25)
     mut x = x ^ ((x >> 27) & 137438953471)
-    __mem_store(j + 88, x)
+    mut j.rng = x
     mut r = x * 2685821657736338717
 }
 
 // A random float in [0, 1).
-fn srv_rand01(j: i64) (r: f64) {
+fn srv_rand01(j: *SrvJob) (r: f64) {
     let k: i64 = (srv_rand(j) >> 11) & 9007199254740991
     let f: f64 = k
     mut r = f / 9007199254740992.0
@@ -469,9 +486,9 @@ fn srv_heap_put(n: i64, cap: i64, id: i64, v: f64) (r: i64) {
 // The next token of the job j from the logits of the last pass:
 // temperature, then the top_k largest, then the smallest set of them
 // whose probability reaches top_p.  Greedy (g_next) for temperature 0.
-fn srv_sample(j: i64) (r: i64) {
-    let tm: i64 = __mem_load(j + 64)
-    let k: i64 = __mem_load(j + 80)
+fn srv_sample(j: *SrvJob) (r: i64) {
+    let tm: i64 = j.temp
+    let k: i64 = j.top_k
     mut r = g_next
     if tm > 0 && k != 1 {
         if g_srv_hid.len == 0 {
@@ -549,7 +566,7 @@ fn srv_sample(j: i64) (r: i64) {
             mut sum = sum + p
             mut i = i + 1
         }
-        let tp: f64 = __mem_load(j + 72)
+        let tp: f64 = j.top_p
         mut tp = tp / 1000000.0
         let keep: i64 = n
         let acc: f64 = 0.0
@@ -585,15 +602,15 @@ fn srv_sample(j: i64) (r: i64) {
 // === The text of an answer ===
 
 // The bytes of byte tokens that wait (see out_token): into the text.
-fn srv_text_flush(j: i64) (r: i64) {
+fn srv_text_flush(j: *SrvJob) (r: i64) {
     mut r = 0
     if g_pend_n > 0 {
         if utf8_ok(g_pend[..g_pend_n]) == 1 {
-            mut r = buf_add(j + 184, g_pend[..g_pend_n])
+            mut r = buf_add(&j.text, g_pend[..g_pend_n])
         } else {
             let i: i64 = 0
             while i < g_pend_n {
-                mut r = buf_str(j + 184, "\xef\xbf\xbd")
+                mut r = buf_str(&j.text, "\xef\xbf\xbd")
                 mut i = i + 1
             }
         }
@@ -602,7 +619,7 @@ fn srv_text_flush(j: i64) (r: i64) {
 }
 
 // The text of token id at the end of the answer (see out_token).
-fn srv_text_token(j: i64, id: i64) (r: i64) {
+fn srv_text_token(j: *SrvJob, id: i64) (r: i64) {
     mut r = 0
     if g_pend.len == 0 {
         mut g_pend = make([u8], 4096)
@@ -618,7 +635,7 @@ fn srv_text_token(j: i64, id: i64) (r: i64) {
             let k: i64 = tk_piece(id, g_piece)
             if k > 0 {
                 mut r = srv_text_flush(j)
-                mut r = buf_add(j + 184, g_piece[..k])
+                mut r = buf_add(&j.text, g_piece[..k])
             }
         }
     }
@@ -628,16 +645,15 @@ fn srv_text_token(j: i64, id: i64) (r: i64) {
 // stop string is in it now, and then the text ends before it.  Else
 // how much of the text may go out is set: all but an end that is the
 // start of a stop string.
-fn srv_stop_check(j: i64, from: i64) (r: i64) {
-    let t: [u8] = buf_view(j + 184)
-    let ns: i64 = __mem_load(j + 160)
+fn srv_stop_check(j: *SrvJob, from: i64) (r: i64) {
+    let t: [u8] = buf_view(&j.text)
     let hold: i64 = 0
     let cut: i64 = 0 - 1
     let k: i64 = 0
     mut r = 0
-    while k < ns {
-        let sp: i64 = __mem_load(j + 96 + k * 16)
-        let sl: i64 = __mem_load(j + 104 + k * 16)
+    while k < j.stops.len {
+        let stop = j.stops[k]
+        let sl = stop.len
         // a whole stop string that ends in the new text
         let i: i64 = from - sl + 1
         if i < 0 {
@@ -647,7 +663,7 @@ fn srv_stop_check(j: i64, from: i64) (r: i64) {
             let m: i64 = 1
             let q: i64 = 0
             while q < sl {
-                if t[i + q] != __byte_load(sp, q) {
+                if t[i + q] != stop[q] {
                     mut m = 0
                     mut q = sl
                 }
@@ -667,7 +683,7 @@ fn srv_stop_check(j: i64, from: i64) (r: i64) {
             let m: i64 = 1
             let q: i64 = 0
             while q < h {
-                if t[t.len - h + q] != __byte_load(sp, q) {
+                if t[t.len - h + q] != stop[q] {
                     mut m = 0
                     mut q = h
                 }
@@ -681,11 +697,11 @@ fn srv_stop_check(j: i64, from: i64) (r: i64) {
         mut k = k + 1
     }
     if cut >= 0 {
-        mut r = buf_cut(j + 184, cut)
-        __mem_store(j + 208, cut)
+        mut r = buf_cut(&j.text, cut)
+        mut j.safe = cut
         mut r = 1
     } else {
-        __mem_store(j + 208, t.len - hold)
+        mut j.safe = t.len - hold
     }
 }
 
@@ -693,8 +709,8 @@ fn srv_stop_check(j: i64, from: i64) (r: i64) {
 
 // The tokens the cache and the prompt of j share from the start, at most
 // all but the last of the prompt (a pass is needed for the logits).
-fn srv_prefix(j: i64) (r: i64) {
-    let p: [i64] = view([i64], __mem_load(j + 32), __mem_load(j + 40))
+fn srv_prefix(j: *SrvJob) (r: i64) {
+    let p: [i64] = j.prompt
     let n: i64 = g_pos
     if n > p.len - 1 {
         mut n = p.len - 1
@@ -707,25 +723,25 @@ fn srv_prefix(j: i64) (r: i64) {
 
 // Tell the connection of j that there is news (a full channel already
 // has news).
-fn srv_notify(j: i64) (r: i64) {
-    mut r = __chan_send(__mem_load(j + 24), 1)
+fn srv_notify(j: *SrvJob) (r: i64) {
+    mut r = __chan_send(j.news, 1)
     mut r = 0
 }
 
 coro srv_model(x: i64) (r: stream<i32>) {
-    let j: i64 = 0
+    let j: *SrvJob = 0
     let e: i64 = 0
     while 1 == 1 {
         mut j = __chan_recv_b(g_srv_jobs)
         mut g_srv_waiting = g_srv_waiting - 1
-        __mem_store(j + 8, 1)
-        let n: i64 = __mem_load(j + 40)
-        let p: [i64] = view([i64], __mem_load(j + 32), n)
+        mut j.state = 1
+        let n: i64 = j.prompt.len
+        let p: [i64] = j.prompt
         // the prompt: what the cache does not have yet, in blocks
         let i: i64 = srv_prefix(j)
-        __mem_store(j + 232, i)
+        mut j.cached = i
         mut g_pos = i
-        while i < n && __mem_load(j + 16) == 0 {
+        while i < n && j.gone == 0 {
             let m: i64 = n - i
             if m > g_bmax {
                 mut m = g_bmax
@@ -740,32 +756,32 @@ coro srv_model(x: i64) (r: stream<i32>) {
             mut i = i + m
             yield 0
         }
-        __mem_store(j + 272, __clock_ns())
+        mut j.started = __clock_ns()
         // the answer, one token at a time
         let count: i64 = 0
         let go: i64 = 1
         mut g_pend_n = 0
-        if __mem_load(j + 16) != 0 {
+        if j.gone != 0 {
             mut go = 0
         }
         while go == 1 {
             let tok: i64 = srv_sample(j)
             if tpl_stop(tok) == 1 {
-                __mem_store(j + 240, 1)
+                mut j.why = 1
                 mut go = 0
             } else {
-                if count >= __mem_load(j + 56) || g_pos + 2 >= g_max_pos {
-                    __mem_store(j + 240, 2)
+                if count >= j.max_tokens || g_pos + 2 >= g_max_pos {
+                    mut j.why = 2
                     mut go = 0
                 }
             }
             if go == 1 {
-                let from: i64 = buf_len(j + 184)
+                let from: i64 = j.text.len
                 mut e = srv_text_token(j, tok)
                 mut count = count + 1
-                __mem_store(j + 216, count)
+                mut j.tokens = count
                 if srv_stop_check(j, from) == 1 {
-                    __mem_store(j + 240, 1)
+                    mut j.why = 1
                     mut go = 0
                 } else {
                     // every token written is also run, so the cache holds it
@@ -773,23 +789,23 @@ coro srv_model(x: i64) (r: stream<i32>) {
                     mut e = step(tok)
                     mut e = srv_notify(j)
                     yield 0
-                    if __mem_load(j + 16) != 0 {
+                    if j.gone != 0 {
                         mut go = 0
                     }
                 }
             }
         }
-        if __mem_load(j + 240) != 0 {
+        if j.why != 0 {
             // the bytes that wait, and a last look for stop strings
-            let from: i64 = buf_len(j + 184)
+            let from: i64 = j.text.len
             mut e = srv_text_flush(j)
             if srv_stop_check(j, from) == 1 {
-                __mem_store(j + 240, 1)
+                mut j.why = 1
             }
-            __mem_store(j + 208, buf_len(j + 184))
+            mut j.safe = j.text.len
         }
-        __mem_store(j + 280, __clock_ns())
-        __mem_store(j + 8, 2)
+        mut j.ended = __clock_ns()
+        mut j.state = 2
         mut e = srv_notify(j)
         mut e = srv_job_release(j)
     }
@@ -799,8 +815,8 @@ coro srv_model(x: i64) (r: stream<i32>) {
 // === Requests ===
 
 // An error of the API: {"error": {...}} with the status.
-fn srv_error(c: i64, status: i64, msg: string, kind: string, param: string, code: string) (r: i64) {
-    let b: i64 = http_scratch(c)
+fn srv_error(c: *Http, status: i64, msg: string, kind: string, param: string, code: string) (r: i64) {
+    let b = http_scratch(c)
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"error\":{\"message\":")
     mut r = json_put_cstr(b, msg)
@@ -822,12 +838,12 @@ fn srv_error(c: i64, status: i64, msg: string, kind: string, param: string, code
     mut r = http_respond(c, status, "application/json", buf_view(b), 0)
 }
 
-fn srv_bad(c: i64, msg: string, param: string) (r: i64) {
+fn srv_bad(c: *Http, msg: string, param: string) (r: i64) {
     mut r = srv_error(c, 400, msg, "invalid_request_error", param, 0)
 }
 
 // The model as an object of the list of models.
-fn srv_put_model(b: i64) (r: i64) {
+fn srv_put_model(b: *Buf) (r: i64) {
     mut r = buf_str(b, "{\"id\":")
     mut r = json_put_cstr(b, g_srv_name)
     mut r = buf_str(b, ",\"object\":\"model\",\"created\":")
@@ -836,41 +852,41 @@ fn srv_put_model(b: i64) (r: i64) {
 }
 
 // The start of every object of an answer: id, object, created, model.
-fn srv_put_start(b: i64, j: i64, object: string) (r: i64) {
+fn srv_put_start(b: *Buf, j: *SrvJob, object: string) (r: i64) {
     mut r = buf_str(b, "{\"id\":\"chatcmpl-")
-    mut r = buf_hex(b, __mem_load(j + 288), 16)
+    mut r = buf_hex(b, j.id, 16)
     mut r = buf_str(b, "\",\"object\":\"")
     mut r = buf_str(b, object)
     mut r = buf_str(b, "\",\"created\":")
-    mut r = buf_num(b, __mem_load(j + 296))
+    mut r = buf_num(b, j.created)
     mut r = buf_str(b, ",\"model\":")
     mut r = json_put_cstr(b, g_srv_name)
     mut r = buf_str(b, ",\"system_fingerprint\":null")
 }
 
-fn srv_put_usage(b: i64, j: i64) (r: i64) {
+fn srv_put_usage(b: *Buf, j: *SrvJob) (r: i64) {
     mut r = buf_str(b, "\"usage\":{\"prompt_tokens\":")
-    mut r = buf_num(b, __mem_load(j + 40))
+    mut r = buf_num(b, j.prompt.len)
     mut r = buf_str(b, ",\"completion_tokens\":")
-    mut r = buf_num(b, __mem_load(j + 216))
+    mut r = buf_num(b, j.tokens)
     mut r = buf_str(b, ",\"total_tokens\":")
-    mut r = buf_num(b, __mem_load(j + 40) + __mem_load(j + 216))
+    mut r = buf_num(b, j.prompt.len + j.tokens)
     mut r = buf_str(b, ",\"prompt_tokens_details\":{\"cached_tokens\":")
-    mut r = buf_num(b, __mem_load(j + 232))
+    mut r = buf_num(b, j.cached)
     mut r = buf_str(b, "}}")
 }
 
-fn srv_finish_name(j: i64) (r: string) {
+fn srv_finish_name(j: *SrvJob) (r: string) {
     mut r = "stop"
-    if __mem_load(j + 240) == 2 {
+    if j.why == 2 {
         mut r = "length"
     }
 }
 
 // One event of a stream into the scratch buffer of c, then as a chunk:
 // a delta with the text t (role: with the role), or the end (finish 1).
-fn srv_event(c: i64, j: i64, t: [u8], role: i64, finish: i64) (r: i64) {
-    let b: i64 = http_scratch(c)
+fn srv_event(c: *Http, j: *SrvJob, t: [u8], role: i64, finish: i64) (r: i64) {
+    let b = http_scratch(c)
     mut r = buf_clear(b)
     mut r = buf_str(b, "data: ")
     mut r = srv_put_start(b, j, "chat.completion.chunk")
@@ -891,7 +907,7 @@ fn srv_event(c: i64, j: i64, t: [u8], role: i64, finish: i64) (r: i64) {
         mut r = buf_str(b, "null")
     }
     mut r = buf_str(b, "}]")
-    if __mem_load(j + 256) == 1 {
+    if j.usage == 1 {
         mut r = buf_str(b, ",\"usage\":null")
     }
     mut r = buf_str(b, "}\n\n")
@@ -899,10 +915,10 @@ fn srv_event(c: i64, j: i64, t: [u8], role: i64, finish: i64) (r: i64) {
 }
 
 // The last events of a stream: the usage (when asked for) and [DONE].
-fn srv_event_end(c: i64, j: i64) (r: i64) {
-    let b: i64 = http_scratch(c)
+fn srv_event_end(c: *Http, j: *SrvJob) (r: i64) {
+    let b = http_scratch(c)
     mut r = buf_clear(b)
-    if __mem_load(j + 256) == 1 {
+    if j.usage == 1 {
         mut r = buf_str(b, "data: ")
         mut r = srv_put_start(b, j, "chat.completion.chunk")
         mut r = buf_str(b, ",\"choices\":[],")
@@ -915,12 +931,12 @@ fn srv_event_end(c: i64, j: i64) (r: i64) {
 }
 
 // The whole answer of a job that is not a stream.
-fn srv_answer(c: i64, j: i64) (r: i64) {
-    let b: i64 = http_scratch(c)
+fn srv_answer(c: *Http, j: *SrvJob) (r: i64) {
+    let b = http_scratch(c)
     mut r = buf_clear(b)
     mut r = srv_put_start(b, j, "chat.completion")
     mut r = buf_str(b, ",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":")
-    mut r = json_put_str(b, buf_view(j + 184))
+    mut r = json_put_str(b, buf_view(&j.text))
     mut r = buf_str(b, ",\"refusal\":null},\"logprobs\":null,\"finish_reason\":\"")
     mut r = buf_str(b, srv_finish_name(j))
     mut r = buf_str(b, "\"}],")
@@ -931,38 +947,39 @@ fn srv_answer(c: i64, j: i64) (r: i64) {
 
 // "[serve] ADDRESS " at the start of a line of the log: the client's
 // address (peer, as srv_listener writes it).
-fn srv_log_peer(peer: i64) (r: i64) {
+fn srv_log_peer(peer: *SrvPeer) (r: i64) {
     mut r = put_str(2, "[serve] ")
-    mut r = __os_write(2, peer + 32, __mem_load(peer + 24))
+    let t = view([u8], __alloca(64), 64)
+    mut r = __os_write(2, t.ptr, net_ip_text(&peer.ip, t))
     mut r = put_char(2, ' ')
 }
 
 // A line on the standard error for a finished job of the client at peer.
-fn srv_log(j: i64, status: i64, peer: i64) (r: i64) {
+fn srv_log(j: *SrvJob, status: i64, peer: *SrvPeer) (r: i64) {
     mut r = srv_log_peer(peer)
     mut r = put_str(2, "chat ")
     mut r = put_num(2, status)
     mut r = put_str(2, ": ")
-    mut r = put_num(2, __mem_load(j + 40))
+    mut r = put_num(2, j.prompt.len)
     mut r = put_str(2, " tokens in (")
-    mut r = put_num(2, __mem_load(j + 232))
+    mut r = put_num(2, j.cached)
     mut r = put_str(2, " cached), ")
-    mut r = put_num(2, __mem_load(j + 216))
+    mut r = put_num(2, j.tokens)
     mut r = put_str(2, " out")
-    if __mem_load(j + 280) > 0 {
-        let wait: f64 = (__mem_load(j + 272) - __mem_load(j + 264)) / 1000000.0
-        let gen: f64 = (__mem_load(j + 280) - __mem_load(j + 272)) / 1000000.0
+    if j.ended > 0 {
+        let wait: f64 = (j.started - j.queued) / 1000000.0
+        let gen: f64 = (j.ended - j.started) / 1000000.0
         mut r = put_str(2, "; first token after ")
         mut r = put_fixed1(2, wait / 1000.0)
         mut r = put_str(2, " s")
-        if __mem_load(j + 216) > 1 && gen > 0.0 {
-            let cf: f64 = __mem_load(j + 216) - 1
+        if j.tokens > 1 && gen > 0.0 {
+            let cf: f64 = j.tokens - 1
             mut r = put_str(2, ", ")
             mut r = put_fixed1(2, cf * 1000.0 / gen)
             mut r = put_str(2, " tokens/s")
         }
     }
-    if __mem_load(j + 16) != 0 {
+    if j.gone != 0 {
         mut r = put_str(2, " (the client went away)")
     }
     mut r = put_char(2, 10)
@@ -971,14 +988,14 @@ fn srv_log(j: i64, status: i64, peer: i64) (r: i64) {
 // The text of the content of a message (a string, or parts of type
 // "text") decoded into the buffer b, trimmed as the chat template does;
 // 1, or 0 when the content is something else (the error is sent).
-fn srv_content(c: i64, s: [u8], tape: [i64], v: i64, b: i64) (r: i64) {
+fn srv_content(c: *Http, s: [u8], tape: [i64], v: i64, b: *Buf) (r: i64) {
     let kind: i64 = json_kind(tape, v)
     mut r = buf_clear(b)
     mut r = 1
     if kind == 5 {
         mut r = buf_room(b, json_str_max(tape, v))
         let k: i64 = json_str(s, tape, v, view([u8], buf_ptr(b), json_str_max(tape, v)))
-        __mem_store(b + 8, k)
+        mut b.len = k
         mut r = 1
     } else {
         if kind == 6 {
@@ -992,7 +1009,7 @@ fn srv_content(c: i64, s: [u8], tape: [i64], v: i64, b: i64) (r: i64) {
                     let len: i64 = buf_len(b)
                     mut r = buf_room(b, json_str_max(tape, tx))
                     let k: i64 = json_str(s, tape, tx, view([u8], buf_ptr(b) + len, json_str_max(tape, tx)))
-                    __mem_store(b + 8, len + k)
+                    mut b.len = len + k
                     mut r = 1
                 } else {
                     mut r = srv_bad(c, "only parts of type text are supported", "messages")
@@ -1012,7 +1029,7 @@ fn srv_content(c: i64, s: [u8], tape: [i64], v: i64, b: i64) (r: i64) {
 // A number member of the request within lo .. hi (times 10^6 for a
 // float); the default dflt when it is missing or null; -1 after an error
 // (sent).
-fn srv_param(c: i64, s: [u8], tape: [i64], name: string, scale: i64, lo: i64, hi: i64, dflt: i64) (r: i64) {
+fn srv_param(c: *Http, s: [u8], tape: [i64], name: string, scale: i64, lo: i64, hi: i64, dflt: i64) (r: i64) {
     let v: i64 = json_member(s, tape, 0, name)
     let kind: i64 = json_kind(tape, v)
     mut r = dflt
@@ -1036,13 +1053,13 @@ fn srv_param(c: i64, s: [u8], tape: [i64], name: string, scale: i64, lo: i64, hi
 
 // The request of c to the chat completions: a new job, queued for the
 // model; or 0 when an error was sent.
-fn srv_chat(c: i64) (r: i64) {
+fn srv_chat(c: *Http) (r: *SrvJob) {
     let s: [u8] = http_body(c)
     let words: i64 = json_tape_words(s.len)
     let tape: [i64] = view([i64], __malloc(words * 8), words)
-    let text: i64 = __malloc(24)
+    let text = make(Buf)
     let ok: i64 = buf_init(text, 4096)
-    let j: i64 = 0
+    let j: *SrvJob = 0
     let n: i64 = json_parse(s, tape)
     mut r = 0
     if n < 0 || json_kind(tape, 0) != 7 {
@@ -1107,44 +1124,44 @@ fn srv_chat(c: i64) (r: i64) {
         if mt == 0 - 2 {
             mut mt = srv_param(c, s, tape, "max_tokens", 1, 1, 1000000000, g_srv_reply)
         }
-        __mem_store(j + 56, mt)
+        mut j.max_tokens = mt
         let t: i64 = 0 - 1
         if mt >= 0 {
             mut t = srv_param(c, s, tape, "temperature", 0, 0, 2000000, g_srv_temp)
         }
-        __mem_store(j + 64, t)
+        mut j.temp = t
         let tp: i64 = 0 - 1
         if t >= 0 {
             mut tp = srv_param(c, s, tape, "top_p", 0, 1, 1000000, g_srv_top_p)
         }
-        __mem_store(j + 72, tp)
+        mut j.top_p = tp
         let tk: i64 = 0 - 1
         if tp >= 0 {
             mut tk = srv_param(c, s, tape, "top_k", 1, 0, 1000000000, g_srv_top_k)
         }
-        __mem_store(j + 80, tk)
+        mut j.top_k = tk
         if tk < 0 {
             mut ok = 0
         }
         let seed: i64 = json_member(s, tape, 0, "seed")
         mut g_srv_seq = g_srv_seq + 1
         let x: i64 = (__clock_ns() ^ (g_srv_seq * 7046029254386353131)) * 2685821657736338717
-        __mem_store(j + 288, x & 9223372036854775807)
+        mut j.id = x & 9223372036854775807
         if json_kind(tape, seed) == 4 {
             mut x = json_int(s, tape, seed) * 7046029254386353131 + 1442695040888963407
         }
         if x == 0 {
             mut x = 1
         }
-        __mem_store(j + 88, x)
-        __mem_store(j + 296, net_time())
+        mut j.rng = x
+        mut j.created = net_time()
         // stream and its options
         mut v = json_member(s, tape, 0, "stream")
         if json_bool(tape, v) == 1 {
-            __mem_store(j + 248, 1)
+            mut j.stream = 1
             let so: i64 = json_member(s, tape, 0, "stream_options")
             if json_bool(tape, json_member(s, tape, so, "include_usage")) == 1 {
-                __mem_store(j + 256, 1)
+                mut j.usage = 1
             }
         }
     }
@@ -1182,25 +1199,24 @@ fn srv_chat(c: i64) (r: i64) {
                 mut ok = srv_bad(c, "stop must be a string or an array of strings", "stop")
                 mut ok = 0
             } else {
-                let mem: i64 = __malloc(size + 64)
-                __mem_store(j + 168, mem)
-                __mem_store(j + 176, size + 64)
-                let at: i64 = 0
+                // four slices, then the bytes of the strings
+                mut j.stop_mem = make([u8], size + 4 * __size_of([u8]))
+                mut j.stops = view([[u8]], j.stop_mem.ptr, 4)
+                let at: i64 = 4 * __size_of([u8])
                 let kept: i64 = 0
                 mut k = 0
                 mut e = first
                 while k < ns {
-                    let len: i64 = json_str(s, tape, e, view([u8], mem + at, json_str_max(tape, e)))
+                    let len: i64 = json_str(s, tape, e, j.stop_mem[at..at + json_str_max(tape, e)])
                     if len > 0 {
-                        __mem_store(j + 96 + kept * 16, mem + at)
-                        __mem_store(j + 104 + kept * 16, len)
+                        mut j.stops[kept] = j.stop_mem[at..at + len]
                         mut kept = kept + 1
                     }
                     mut at = at + len
                     mut e = json_next(tape, e)
                     mut k = k + 1
                 }
-                __mem_store(j + 160, kept)
+                mut j.stops = j.stops[..kept]
             }
         }
     }
@@ -1268,7 +1284,7 @@ fn srv_chat(c: i64) (r: i64) {
             mut ok = tpl_reply()
             mut ok = 1
             if g_tt_n + 1 > g_max_pos {
-                let b: i64 = http_scratch(c)
+                let b = http_scratch(c)
                 mut ok = buf_clear(b)
                 mut ok = buf_str(b, "This model's maximum context length is ")
                 mut ok = buf_num(b, g_max_pos)
@@ -1285,16 +1301,8 @@ fn srv_chat(c: i64) (r: i64) {
             }
         }
         if ok == 1 {
-            let bytes: i64 = g_tt_n * 8
-            let mem: i64 = __malloc(bytes)
-            let k: i64 = 0
-            while k < g_tt_n {
-                __mem_store(mem + k * 8, g_tt[k])
-                mut k = k + 1
-            }
-            __mem_store(j + 32, mem)
-            __mem_store(j + 40, g_tt_n)
-            __mem_store(j + 48, bytes)
+            mut j.prompt = make([i64], g_tt_n)
+            for k in 0..g_tt_n { mut j.prompt[k] = g_tt[k] }
         }
     }
     if ok == 1 && g_srv_waiting >= g_srv_max_wait {
@@ -1302,7 +1310,7 @@ fn srv_chat(c: i64) (r: i64) {
         mut ok = 0
     }
     if ok == 1 {
-        __mem_store(j + 264, __clock_ns())
+        mut j.queued = __clock_ns()
         mut g_srv_waiting = g_srv_waiting + 1
         mut ok = __chan_send(g_srv_jobs, j)
         mut r = j
@@ -1315,7 +1323,7 @@ fn srv_chat(c: i64) (r: i64) {
     }
     mut ok = __release(tape.ptr, words * 8)
     mut ok = buf_free(text)
-    mut ok = __release(text, 24)
+    free(text)
 }
 
 // 1 when the path p is the zero-ended string w.
@@ -1346,14 +1354,14 @@ fn srv_model_is(p: [u8], k: i64) (r: i64) {
 
 // 1 when the request may go on: no API key is set, or it is the bearer
 // token of the request (else the error is sent).
-fn srv_auth(c: i64) (r: i64) {
+fn srv_auth(c: *Http) (r: i64) {
     mut r = 1
     if g_srv_key != 0 {
         mut r = 0
         let v: i64 = http_header(c, "authorization")
         let kl: i64 = str_len(g_srv_key)
         if v >= 0 && g_http_vlen == kl + 7 {
-            let p: i64 = buf_ptr(c + 8) + v
+            let p: i64 = c.got.ptr + v
             if http_same(p, 7, "bearer ") == 1 {
                 mut r = 1
                 let i: i64 = 0
@@ -1373,7 +1381,7 @@ fn srv_auth(c: i64) (r: i64) {
 
 // Answer the request of c, or start a job for it (the result; 0 when the
 // response is ready to send).
-fn srv_route(c: i64) (r: i64) {
+fn srv_route(c: *Http) (r: *SrvJob) {
     let p: [u8] = http_path(c)
     let get: i64 = http_method_is(c, "GET")
     let post: i64 = http_method_is(c, "POST")
@@ -1407,7 +1415,7 @@ fn srv_route(c: i64) (r: i64) {
                 } else {
                     if models + one > 0 {
                         if srv_auth(c) == 1 {
-                            let b: i64 = http_scratch(c)
+                            let b = http_scratch(c)
                             mut e = buf_clear(b)
                             if models == 1 {
                                 mut e = buf_str(b, "{\"object\":\"list\",\"data\":[")
@@ -1438,12 +1446,12 @@ fn srv_route(c: i64) (r: i64) {
 // A connection of the client at peer: 96 bytes of its own (memory of
 // its own, released at the end), +0 the address (16 bytes), +16 1 when
 // the access list lets it in, +24 the length of its text, +32 the text.
-coro srv_conn(c: i64, peer: i64) (r: stream<i32>) {
+coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
     let fd: i64 = http_fd(c)
     let go: i64 = 1
     let k: i64 = 0
     let e: i64 = 0
-    let j: i64 = 0
+    let j: *SrvJob = 0
     while go == 1 {
         // a request
         mut k = http_ready(c)
@@ -1467,7 +1475,7 @@ coro srv_conn(c: i64, peer: i64) (r: stream<i32>) {
         if k == 0 - 1 {
             mut go = 0
         } else {
-            if __mem_load(peer + 16) == 0 {
+            if peer.allowed == 0 {
                 // a client that the access list keeps out: 403, then the
                 // connection ends
                 mut e = http_last(c)
@@ -1485,43 +1493,43 @@ coro srv_conn(c: i64, peer: i64) (r: stream<i32>) {
         if j != 0 {
             // the answer, as the model writes it
             let sent: i64 = 0
-            let strm: i64 = __mem_load(j + 248)
+            let strm: i64 = j.stream
             if strm == 1 {
                 mut e = http_head(c, 200, "text/event-stream", 0 - 1, "Cache-Control: no-cache\r\n")
                 mut e = srv_event(c, j, view([u8], "", 0), 1, 0)
             }
-            while __mem_load(j + 8) != 2 && __mem_load(j + 16) == 0 {
+            while j.state != 2 && j.gone == 0 {
                 if strm == 1 {
                     while http_send(c) == 0 {
                         mut e = __io_wait(fd, 4)
                     }
                     if http_broken(c) == 1 {
-                        __mem_store(j + 16, 1)
+                        mut j.gone = 1
                     }
                 }
-                if __mem_load(j + 16) == 0 {
-                    mut e = __chan_recv_b(__mem_load(j + 24))
+                if j.gone == 0 {
+                    mut e = __chan_recv_b(j.news)
                     if strm == 1 {
-                        let safe: i64 = __mem_load(j + 208)
-                        if __mem_load(j + 8) == 2 {
-                            mut safe = buf_len(j + 184)
+                        let safe: i64 = j.safe
+                        if j.state == 2 {
+                            mut safe = j.text.len
                         }
                         if safe > sent {
-                            let txt: [u8] = buf_view(j + 184)
+                            let txt: [u8] = buf_view(&j.text)
                             mut e = srv_event(c, j, txt[sent..safe], 0, 0)
                             mut sent = safe
                         }
                     } else {
                         if net_gone(fd) == 1 {
-                            __mem_store(j + 16, 1)
+                            mut j.gone = 1
                         }
                     }
                 }
             }
-            if __mem_load(j + 16) == 0 {
+            if j.gone == 0 {
                 if strm == 1 {
                     // what came after the last event, then the end
-                    let txt: [u8] = buf_view(j + 184)
+                    let txt: [u8] = buf_view(&j.text)
                     if txt.len > sent {
                         mut e = srv_event(c, j, txt[sent..], 0, 0)
                     }
@@ -1548,7 +1556,7 @@ coro srv_conn(c: i64, peer: i64) (r: stream<i32>) {
         }
     }
     mut e = http_close(c)
-    mut e = __release(peer, 96)
+    free(peer)
     mut g_srv_conns = g_srv_conns - 1
     yield 0
 }
@@ -1557,29 +1565,28 @@ coro srv_conn(c: i64, peer: i64) (r: stream<i32>) {
 coro srv_listener(q: i64, sfd: i64) (r: stream<i32>) {
     let e: i64 = 0
     let fd: i64 = 0
-    let c: i64 = 0
+    let c: *Http = 0
     while 1 == 1 {
         mut e = __io_wait(sfd, 1)
         mut fd = net_accept(sfd)
         while fd >= 0 {
             mut c = 0
-            let peer: i64 = 0
+            let peer: *SrvPeer = 0
             if g_srv_conns < g_srv_max_conns {
-                mut peer = __malloc(96)
-                if net_peer(fd, peer) < 0 {
+                mut peer = make(SrvPeer)
+                if net_peer(fd, &peer.ip) < 0 {
                     // gone already
-                    mut e = __release(peer, 96)
+                    free(peer)
                     mut peer = 0
                 } else {
-                    __mem_store(peer + 16, 1)
+                    mut peer.allowed = 1
                     if g_srv_acl != 0 {
-                        __mem_store(peer + 16, net_acl_allows(g_srv_acl, peer))
+                        mut peer.allowed = net_acl_allows(g_srv_acl, &peer.ip)
                     }
-                    __mem_store(peer + 24, net_ip_text(peer, view([u8], peer + 32, 64)))
                     // requests of up to 16 MiB
                     mut c = http_open(fd, 16777216)
                     if c == 0 {
-                        mut e = __release(peer, 96)
+                        free(peer)
                     }
                 }
             }
@@ -1597,19 +1604,19 @@ coro srv_listener(q: i64, sfd: i64) (r: stream<i32>) {
 
 // "http://ADDRESS:PORT/v1" of the listening address h (g_srv_hosts),
 // IPv6 addresses in brackets.
-fn srv_put_url(h: i64) (r: i64) {
+fn srv_put_url(h: *SrvHost) (r: i64) {
     let t: [u8] = make([u8], 64)
-    let n: i64 = net_ip_text(h, t)
+    let n: i64 = net_ip_text(&h.ip, t)
     mut r = put_str(2, "http://")
-    if net_ip_is4(h) == 0 {
+    if net_ip_is4(&h.ip) == 0 {
         mut r = put_char(2, '[')
     }
     mut r = __os_write(2, t.ptr, n)
-    if net_ip_is4(h) == 0 {
+    if net_ip_is4(&h.ip) == 0 {
         mut r = put_char(2, ']')
     }
     mut r = put_char(2, ':')
-    mut r = put_num(2, __mem_load(h + 16))
+    mut r = put_num(2, h.port)
     mut r = put_str(2, "/v1")
 }
 
@@ -1632,14 +1639,14 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
     if tpl_ready() == 0 {
         mut r = fail("the tokenizer has no turn tokens")
     }
-    // the listening sockets, at +24 of each address
+    // the listening sockets
     let i: i64 = 0
     while i < g_srv_nhosts {
-        let h: i64 = g_srv_hosts + i * 32
-        if __mem_load(h + 16) < 0 {
-            __mem_store(h + 16, g_srv_port)
+        let h = &g_srv_hosts[i]
+        if h.port < 0 {
+            mut h.port = g_srv_port
         }
-        let sfd: i64 = net_listen_at(h, __mem_load(h + 16), 128)
+        let sfd: i64 = net_listen_at(&h.ip, h.port, 128)
         if sfd < 0 {
             mut r = put_str(2, be_name())
             mut r = put_str(2, ": cannot listen on ")
@@ -1653,7 +1660,7 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
             mut r = put_char(2, 10)
             __os_exit(1)
         }
-        __mem_store(h + 24, sfd)
+        mut h.sock = sfd
         mut i = i + 1
     }
     mut r = put_str(2, "serving ")
@@ -1664,7 +1671,7 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
         if i > 0 {
             mut r = put_str(2, ", ")
         }
-        mut r = srv_put_url(g_srv_hosts + i * 32)
+        mut r = srv_put_url(&g_srv_hosts[i])
         mut i = i + 1
     }
     mut r = put_str(2, " (temperature ")
@@ -1703,7 +1710,7 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
     mut g_srv_q = __sched_create()
     mut i = 0
     while i < g_srv_nhosts {
-        __sched_spawn(g_srv_q, __coro_create(srv_listener, g_srv_q, __mem_load(g_srv_hosts + i * 32 + 24)))
+        __sched_spawn(g_srv_q, __coro_create(srv_listener, g_srv_q, g_srv_hosts[i].sock))
         mut i = i + 1
     }
     __sched_spawn(g_srv_q, __coro_create(srv_model, 0))

@@ -68,7 +68,7 @@ for (const ent of Deno.readDirSync(dir)) {
     const jobs = edge(S, 'srv_conn/srv_chat', 'srv_model/srv_model', 'chan');
     expect('a channel from srv_chat to srv_model: chan(256) g_srv_jobs', jobs && jobs.lb == 'chan(256) g_srv_jobs');
     const news = edge(S, 'srv_model/srv_notify', 'srv_conn/srv_conn', 'chan');
-    expect('a channel from srv_notify to srv_conn: chan(1) +24', news && news.lb == 'chan(1) +24');
+    expect('a channel from srv_notify to srv_conn: chan(1) .news', news && news.lb == 'chan(1) .news');
     const sp = edge(S, 'srv_listener/srv_listener', 'p:srv_conn', 'spawn');
     expect('srv_listener spawns srv_conn ×N', sp && sp.lb == 'spawn ×N');
     expect('srv_serve spawns srv_listener and srv_model',

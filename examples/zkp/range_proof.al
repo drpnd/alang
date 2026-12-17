@@ -106,7 +106,7 @@ fn range_prove(proof: [u8], com: [u8], blind: [i64], v: i64, n: i64) (r: i64) {
     }
     mut r = sc_add(acc, acc, acc)
     mut r = sc_sub(rs[0..8], blind, acc)
-    let tr: i64 = tr_new("alang zkp: range")
+    let tr = tr_new("alang zkp: range")
     mut r = tr_number(tr, n)
     mut r = buf_add(tr, com)
     for j in 0..n {
@@ -198,7 +198,7 @@ fn range_verify(com: [u8], proof: [u8], n: i64) (r: i64) {
     }
     if r == 1 {
         // the challenge, from the bytes as they are
-        let tr: i64 = tr_new("alang zkp: range")
+        let tr = tr_new("alang zkp: range")
         let e: i64 = tr_number(tr, n)
         mut e = buf_add(tr, com)
         for j in 0..n {
@@ -228,7 +228,7 @@ fn range_verify(com: [u8], proof: [u8], n: i64) (r: i64) {
 // === The demo ===
 
 fn line(label: string, p: [u8]) (r: i64) {
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = buf_str(b, label)
     mut r = hex_add(b, p)
     mut r = say(b)
@@ -236,7 +236,7 @@ fn line(label: string, p: [u8]) (r: i64) {
 }
 
 fn verdict(label: string, ok: i64) (r: i64) {
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = buf_str(b, label)
     if ok == 1 {
         mut r = buf_str(b, "valid")
@@ -317,7 +317,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
     let argn: i64 = argc
     let com: [u8] = make([u8], 32)
     let blind: [i64] = sc_new()
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = 2
     if argn >= 2 {
         let what: [u8] = arg(argv, 1)

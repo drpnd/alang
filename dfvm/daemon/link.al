@@ -241,7 +241,7 @@ fn conn_ready(c: i64, may: i64) (r: i64) {
             mut r = 0 - 403
         }
         if is == 1 && may == 1 {
-            mut s = secure_new(0, g_token)
+            mut s = i64(secure_new(0, g_token))
             if s != 0 {
                 __mem_store(c + 200, s)
                 __mem_store(c + 208, link_new(1, http_fd(c), s))

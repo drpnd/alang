@@ -694,7 +694,7 @@ fn json_bool(tape: [i64], n: i64) (r: i64) {
 // t as a JSON string, in quotes: the quote, the backslash and the bytes
 // below 32 are escaped, every other byte is written as it is (UTF-8 stays
 // UTF-8).
-fn json_put_str(b: i64, t: [u8]) (r: i64) {
+fn json_put_str(b: *Buf, t: [u8]) (r: i64) {
     let i: i64 = 0
     let run: i64 = 0
     mut r = buf_byte(b, 34)
@@ -730,12 +730,12 @@ fn json_put_str(b: i64, t: [u8]) (r: i64) {
 }
 
 // A zero-ended string as a JSON string.
-fn json_put_cstr(b: i64, s: string) (r: i64) {
+fn json_put_cstr(b: *Buf, s: string) (r: i64) {
     mut r = json_put_str(b, view([u8], s, buf_cstr_len(s)))
 }
 
 // "name": (a name that needs no escape).
-fn json_put_key(b: i64, name: string) (r: i64) {
+fn json_put_key(b: *Buf, name: string) (r: i64) {
     mut r = buf_byte(b, 34)
     mut r = buf_str(b, name)
     mut r = buf_bytes(b, "\":", 2)
@@ -743,7 +743,7 @@ fn json_put_key(b: i64, name: string) (r: i64) {
 
 // The node n of s written again into b: names and strings decoded and
 // escaped again, numbers as they stand, no spaces.  The node behind n.
-fn json_put_node(b: i64, s: [u8], tape: [i64], n: i64) (r: i64) {
+fn json_put_node(b: *Buf, s: [u8], tape: [i64], n: i64) (r: i64) {
     let kind: i64 = json_kind(tape, n)
     mut r = json_next(tape, n)
     if kind == 1 {

@@ -39,14 +39,16 @@ Contents: [Buffers and text](#buffers-and-text) · [JSON](#json) ·
 
 ## Buffers and text
 
-A buffer is three words that you own (`__malloc(24)`, or three words in a
-record of yours): the address of its bytes, how many are used, how many
-fit. It doubles when it is full. Every function that adds gives 1, or 0
-when there was no memory.
+A buffer is a struct `Buf` that you own: one of its own (`make(Buf)`), or
+a field of a struct of yours (`&c.out`). Its fields are `ptr`, the address
+of its bytes, `len`, how many are used, and `cap`, how many fit. It
+doubles when it is full, and one whose fields are 0 is an empty buffer.
+The functions take its address, a `*Buf`. Every function that adds gives
+1, or 0 when there was no memory.
 
 | Call | |
 |---|---|
-| `buf_init(b, cap)`, `buf_free(b)` | start with room for `cap` bytes; give the bytes back |
+| `buf_init(b, cap)`, `buf_free(b)` | start with room for `cap` bytes; give the bytes back (and `free(b)` the `Buf` of `make`) |
 | `buf_str(b, s)`, `buf_add(b, t)`, `buf_bytes(b, p, n)`, `buf_byte(b, c)` | add a C string, a `[u8]`, `n` bytes at `p`, one byte |
 | `buf_num(b, v)`, `buf_hex(b, v, digits)` | add a number in decimal or hexadecimal |
 | `buf_ptr(b)`, `buf_len(b)`, `buf_view(b)` | the bytes, their number, a `[u8]` of them (valid until the buffer grows) |
@@ -100,7 +102,7 @@ fn main() (r: i64) {
     println(json_bool(tape, json_member(s, tape, 0, "fast")))
     println(json_member(s, tape, 0, "missing"))
 
-    let b: i64 = __malloc(24)
+    let b = make(Buf)
     mut e = buf_init(b, 256)
     mut e = buf_str(b, "{")
     mut e = json_put_key(b, "total")
@@ -111,6 +113,7 @@ fn main() (r: i64) {
     mut e = buf_str(b, "}\n")
     mut e = __os_write(1, buf_ptr(b), buf_len(b))
     mut e = buf_free(b)
+    free(b)
     mut r = 0
 }
 ```
@@ -134,16 +137,16 @@ tries again.
 | Call | |
 |---|---|
 | `net_listen(ip, port, backlog)` | a listening socket on an IPv4 address (`net_ipv4("127.0.0.1")`) |
-| `net_ip_parse(t, a)`, `net_listen_at(a, port, backlog)` | IPv4 or IPv6 text to 16 bytes at `a`; listen there |
+| `net_ip_parse(t, a)`, `net_listen_at(a, port, backlog)` | IPv4 or IPv6 text to the 16 bytes of the address `a`, a `*NetIp` (`make(NetIp)`); listen there |
 | `net_accept(sfd)` | a new connection, or a negative number |
-| `net_connect(a, port)`, `net_connected(fd)` | start a connection to the 16-byte address `a`; whether it is up |
+| `net_connect(a, port)`, `net_connected(fd)` | start a connection to the address `a`; whether it is up |
 | `net_recv(fd, p, n)`, `net_send(fd, p, n)` | bytes; 0 from `net_recv` at the end |
 | `net_close(fd)`, `net_gone(fd)` | close; whether the other end has gone |
 | `net_peer(fd, a)`, `net_ip_text(a, out)` | the address of the other end; as text |
-| `net_acl_new()`, `net_acl_add(acl, allow, "10.0.0.0/8,fd00::/8")`, `net_acl_allows(acl, a)` | access lists |
+| `net_acl_new()`, `net_acl_add(acl, allow, "10.0.0.0/8,fd00::/8")`, `net_acl_allows(acl, a)` | access lists (`*NetAcl`) |
 
 `lib/http.al` is the server side of HTTP/1.1 on top of it: a connection
-record (`http_open(fd, max)`) collects a request with `http_recv` until
+(`http_open(fd, max)`, a `*Http`) collects a request with `http_recv` until
 `http_ready`, gives its method, path, headers and body
 (`http_method_is`, `http_path`, `http_header`, `http_body`), and sends
 an answer with `http_respond(c, status, type, body, extra)` and
@@ -249,7 +252,7 @@ machine and [distributed](distributed.md) over several.
 | `sha256(data, d)`, `sha256_hex(data, h)` | the 32 bytes of the digest; 64 hex digits (`h` has room for 65) |
 | `sha3_256(data, d)`, `sha3_512(data, d)`, `shake256(data, out)` | SHA-3, SHAKE |
 | `mlkem_keys`, `mlkem_wrap`, `mlkem_unwrap` | ML-KEM-768 (FIPS 203) |
-| `secure_new(connects, secret)`, `secure_recv`, `secure_send`, ... | an encrypted connection over a socket for two sides that share a secret of 32 random bytes |
+| `secure_new(connects, secret)`, `secure_recv`, `secure_send`, ... | an encrypted connection (a `*Secure`) over a socket for two sides that share a secret of 32 random bytes |
 
 <!-- check: run -->
 ```alang

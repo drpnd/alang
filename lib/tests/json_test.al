@@ -15,7 +15,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
         mut m = view([u8], __os_map_file(fd, size), size)
     }
     mut r = __os_close(fd)
-    let b: i64 = __malloc(24)
+    let b = make(Buf)
     mut r = buf_init(b, 4096)
     let tape: [i64] = make([i64], json_tape_words(size))
     let s: i64 = 0

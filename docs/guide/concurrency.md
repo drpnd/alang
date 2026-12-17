@@ -263,11 +263,11 @@ import "lib/spawn.al"
 let g_hits: i64 = 0
 
 // Answer one request of the connection c.
-fn answer(c: i64) (r: i64) {
+fn answer(c: *Http) (r: i64) {
     let path: [u8] = http_path(c)
     if http_same(path.ptr, path.len, "/hello") == 1 {
         mut g_hits = g_hits + 1
-        let b: i64 = http_scratch(c)          // a buffer of lib/buf.al
+        let b = http_scratch(c)               // a buffer of lib/buf.al
         mut r = buf_clear(b)
         mut r = buf_str(b, "{\"hello\": \"world\", \"hits\": ")
         mut r = buf_num(b, g_hits)
@@ -279,7 +279,7 @@ fn answer(c: i64) (r: i64) {
 }
 
 // One connection: read a request, answer it, until the client leaves.
-coro conn(c: i64) {
+coro conn(c: *Http) {
     let fd: i64 = http_fd(c)
     let go: i64 = 1
     let e: i64 = 0
@@ -315,7 +315,7 @@ coro listener(q: i64, sfd: i64) {
         let e: i64 = __io_wait(sfd, 1)
         let fd: i64 = net_accept(sfd)
         while fd >= 0 {
-            let c: i64 = http_open(fd, 65536)
+            let c = http_open(fd, 65536)
             if c == 0 {
                 mut e = net_close(fd)
             } else {

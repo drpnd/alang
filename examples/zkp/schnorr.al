@@ -55,7 +55,7 @@ fn schnorr_check(xp: [i64], rp: [i64], c: [i64], s: [i64]) (r: i64) {
 // channels; a message is the address of its 32 bytes.
 
 fn hex_line(label: string, p: [u8]) (r: i64) {
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = buf_str(b, label)
     mut r = hex_add(b, p)
     mut r = say(b)
@@ -173,7 +173,7 @@ fn round(how: i64, x: [i64], xp: [i64], bits: i64) (r: i64) {
 
 // How many of n rounds the verifier accepts, as a line of the demo.
 fn rounds(label: string, how: i64, x: [i64], xp: [i64], bits: i64, n: i64) (r: i64) {
-    let b: i64 = new_buf()
+    let b = new_buf()
     let ok: i64 = 0
     for i in 0..n {
         mut ok = ok + round(how, x, xp, bits)
@@ -192,7 +192,7 @@ fn rounds(label: string, how: i64, x: [i64], xp: [i64], bits: i64, n: i64) (r: i
 
 // The challenge of a proof: the hash of X, R and the message.
 fn fs_challenge(c: [i64], public: [u8], rb: [u8], msg: [u8]) (r: i64) {
-    let t: i64 = tr_new("alang zkp: schnorr")
+    let t = tr_new("alang zkp: schnorr")
     mut r = buf_add(t, public)
     mut r = buf_add(t, rb)
     mut r = buf_add(t, msg)
@@ -239,7 +239,7 @@ fn schnorr_verify(public: [u8], proof: [u8], msg: [u8]) (r: i64) {
 // === The demo ===
 
 fn verdict(label: string, ok: i64) (r: i64) {
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = buf_str(b, label)
     if ok == 1 {
         mut r = buf_str(b, "valid")
@@ -322,7 +322,7 @@ fn demo() (r: i64) {
         mut r = pt_sub(rp, rp, t)
         mut ok = ok + schnorr_check(xp, rp, c1, s1)
     }
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = buf_str(b, "   simulated transcripts: ")
     mut r = buf_num(b, ok)
     mut r = buf_str(b, " of 50 accepted")
@@ -353,7 +353,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
     let x: [i64] = sc_new()
     let public: [u8] = make([u8], 32)
     let proof: [u8] = make([u8], 64)
-    let b: i64 = new_buf()
+    let b = new_buf()
     mut r = 2
     if n >= 2 {
         let what: [u8] = arg(argv, 1)

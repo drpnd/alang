@@ -12,7 +12,7 @@ let g_quit: i64 = 0
 let g_sfd: i64 = 0
 
 // Send all that waits; 0 when the connection broke.
-coro conn(c: i64) (r: stream<i32>) {
+coro conn(c: *Http) (r: stream<i32>) {
     let fd: i64 = http_fd(c)
     let go: i64 = 1
     let k: i64 = 0
@@ -55,7 +55,7 @@ coro conn(c: i64) (r: stream<i32>) {
                             mut e = http_head(c, 200, "text/event-stream", 0 - 1, "Cache-Control: no-cache\r\n")
                             let i: i64 = 0
                             while i < 5 {
-                                let b: i64 = http_scratch(c)
+                                let b = http_scratch(c)
                                 mut e = buf_clear(b)
                                 mut e = buf_str(b, "data: chunk ")
                                 mut e = buf_num(b, i)
@@ -101,7 +101,7 @@ coro conn(c: i64) (r: stream<i32>) {
 coro listener(q: i64, sfd: i64) (r: stream<i32>) {
     let e: i64 = 0
     let fd: i64 = 0
-    let c: i64 = 0
+    let c: *Http = 0
     while g_quit == 0 {
         mut e = __io_wait(sfd, 1)
         mut fd = net_accept(sfd)

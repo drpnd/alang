@@ -67,7 +67,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
     let (q, rem) = div_mod(17, 5)
     let k: i64 = 2
     let scale = |v: i64| v * k              // copies k
-    let b: i64 = __malloc(24)
+    let b = make(Buf)
     let e: i64 = buf_init(b, 64)
     mut e = buf_str(b, "p.x=")
     mut e = buf_num(b, p.x)

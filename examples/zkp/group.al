@@ -70,7 +70,7 @@ fn hex_read(out: [u8], s: [u8]) (r: i64) {
 }
 
 // The bytes p as hexadecimal digits at the end of the buffer b.
-fn hex_add(b: i64, p: [u8]) (r: i64) {
+fn hex_add(b: *Buf, p: [u8]) (r: i64) {
     mut r = buf_room(b, p.len * 2)
     for i in 0..p.len {
         mut r = buf_hex(b, p[i], 2)
@@ -78,17 +78,17 @@ fn hex_add(b: i64, p: [u8]) (r: i64) {
 }
 
 // Write the buffer b and a line end to the standard output, and empty b.
-fn say(b: i64) (r: i64) {
+fn say(b: *Buf) (r: i64) {
     mut r = buf_byte(b, 10)
     mut r = __os_write(1, buf_ptr(b), buf_len(b))
     mut r = buf_clear(b)
 }
 
-// A new buffer (lib/buf.al) at 24 bytes of its own: buf_free(b) gives
-// back its bytes, __release(b, 24) the 24.
-fn new_buf() (r: i64) {
-    mut r = __malloc(24)
-    let e: i64 = buf_init(r, 256)
+// A new buffer (lib/buf.al): buf_free(b) gives back its bytes, free(b)
+// the buffer.
+fn new_buf() (r: *Buf) {
+    mut r = make(Buf)
+    buf_init(r, 256)
 }
 
 // Argument i of the program.
@@ -678,14 +678,14 @@ fn sc_random(s: [i64]) (r: i64) {
 // begin with the name of the proof.
 
 // A transcript that begins with the text label.
-fn tr_new(label: string) (r: i64) {
+fn tr_new(label: string) (r: *Buf) {
     mut r = new_buf()
     let e: i64 = buf_str(r, label)
     mut e = buf_byte(r, 0)
 }
 
 // The number v as 8 bytes at the end of the transcript t.
-fn tr_number(t: i64, v: i64) (r: i64) {
+fn tr_number(t: *Buf, v: i64) (r: i64) {
     let b: [u8] = view([u8], __alloca(8), 8)
     for i in 0..8 {
         mut b[i] = (v >> (8 * i)) & 255
@@ -696,7 +696,7 @@ fn tr_number(t: i64, v: i64) (r: i64) {
 // The challenge of the transcript t so far: the 64 bytes SHA-256(0, t)
 // SHA-256(1, t) modulo l.  Its 32 bytes go at the end of t, so that the
 // next challenge depends on it.
-fn tr_draw(c: [i64], t: i64) (r: i64) {
+fn tr_draw(c: [i64], t: *Buf) (r: i64) {
     let n: i64 = buf_len(t)
     let w: [u8] = view([u8], __alloca(64), 64)
     let m: i64 = __malloc(n + 1)
@@ -711,17 +711,17 @@ fn tr_draw(c: [i64], t: i64) (r: i64) {
 }
 
 // The 32 bytes of the scalar s at the end of the transcript t.
-fn tr_scalar(t: i64, s: [i64]) (r: i64) {
+fn tr_scalar(t: *Buf, s: [i64]) (r: i64) {
     let b: [u8] = view([u8], __alloca(32), 32)
     mut r = sc_bytes(b, s)
     mut r = buf_add(t, b)
 }
 
 // The challenge of the transcript t, which is given back.
-fn tr_challenge(c: [i64], t: i64) (r: i64) {
+fn tr_challenge(c: [i64], t: *Buf) (r: i64) {
     mut r = tr_draw(c, t)
     mut r = buf_free(t)
-    mut r = __release(t, 24)
+    free(t)
 }
 
 // A point of the group of which nobody knows the discrete logarithm: y
@@ -735,12 +735,12 @@ fn pt_hash(p: [i64], label: [u8]) (r: i64) {
     let go: i64 = 1
     mut r = sc_set(eight, 8)
     while go == 1 {
-        let t: i64 = new_buf()
+        let t = new_buf()
         mut r = buf_add(t, label)
         mut r = buf_byte(t, k)
         mut r = sha256(buf_view(t), y)
         mut r = buf_free(t)
-        mut r = __release(t, 24)
+        free(t)
         mut y[31] = y[31] & 127
         if pt_read_curve(p, y) == 1 {
             mut r = pt_mul(p, p, eight)

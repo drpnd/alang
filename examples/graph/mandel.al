@@ -171,7 +171,7 @@ fn wave(v: i64, low: i64, high: i64) (r: i64) {
 fn paint(t: i64) (r: i64) {
     mut g_wait = 0
     web_pixels(g_canvas, g_pixels)
-    let b: i64 = __malloc(24)
+    let b = make(Buf)
     mut r = buf_init(b, 128)
     let i: i64 = 0
     while i < 3 {
@@ -182,7 +182,7 @@ fn paint(t: i64) (r: i64) {
         mut i = i + 1
     }
     mut r = buf_free(b)
-    mut r = __release(b, 24)
+    free(b)
 }
 
 // The hosts in the order of index.html.
@@ -254,7 +254,7 @@ fn tile(m: msg) (r: i64) {
 
 // "picture 0: 120 ms, rows 320 + 240 + 80"
 fn print_time() (r: i64) {
-    let b: i64 = __malloc(24)
+    let b = make(Buf)
     mut r = buf_init(b, 128)
     mut r = buf_str(b, "picture ")
     mut r = buf_num(b, g_picture)
@@ -269,7 +269,7 @@ fn print_time() (r: i64) {
     mut r = buf_byte(b, 10)
     mut r = __os_write(1, buf_ptr(b), buf_len(b))
     mut r = buf_free(b)
-    mut r = __release(b, 24)
+    free(b)
 }
 
 graph mandel {

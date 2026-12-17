@@ -45,7 +45,7 @@ import "dfvm/daemon/standby.al"
 let g_hosts: i64 = 0        // the listening addresses: 32 bytes each, the
 let g_nhosts: i64 = 0       //   address, +16 the port (-1: g_port), +24 the socket
 let g_port: i64 = 3386      // "DFVM" on the keys of a phone
-let g_acl: i64 = 0          // the access list, 0 without one
+let g_acl: *NetAcl = 0       // the access list, 0 without one
 let g_dir: i64 = 0          // the folder of the daemon
 let g_as: i64 = 0           // the path of dfvm-as
 let g_max_runs: i64 = 8
@@ -279,7 +279,7 @@ fn put_output(b: i64, fd: i64, s: [u8], text: i64) (r: i64) {
 }
 
 // "name":value, with a comma in front unless it is the first.
-fn put_num(b: i64, first: i64, name: string, v: i64) (r: i64) {
+fn put_num(b: *Buf, first: i64, name: string, v: i64) (r: i64) {
     if first == 0 {
         mut r = buf_byte(b, ',')
     }
@@ -289,14 +289,14 @@ fn put_num(b: i64, first: i64, name: string, v: i64) (r: i64) {
 
 // === Answers ===
 
-fn answer(c: i64, status: i64, b: i64) (r: i64) {
+fn answer(c: i64, status: i64, b: *Buf) (r: i64) {
     mut r = buf_byte(b, 10)
     mut r = http_respond(c, status, "application/json", buf_view(b), 0)
 }
 
 // {"error":MESSAGE}
 fn refuse(c: i64, status: i64, msg: string) (r: i64) {
-    let b: i64 = http_scratch(c)
+    let b = http_scratch(c)
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"error\":")
     mut r = json_put_cstr(b, msg)
@@ -336,7 +336,7 @@ fn allowed(c: i64) (r: i64) {
 
 // GET /v1
 fn about(c: i64) (r: i64) {
-    let b: i64 = http_scratch(c)
+    let b = http_scratch(c)
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"name\":\"dfvmd\",\"system\":")
     let os: string = "macos"
@@ -425,7 +425,7 @@ fn run_free(j: i64) (r: i64) {
 
 // GET /v1/runs
 fn list_runs(c: i64) (r: i64) {
-    let b: i64 = http_scratch(c)
+    let b = http_scratch(c)
     let i: i64 = 0
     let n: i64 = 0
     mut r = buf_clear(b)
@@ -684,7 +684,7 @@ fn run_start(c: i64, id: i64) (r: i64) {
                 // the answer ends with the connection
                 mut e = http_last(c)
                 mut e = http_head(c, 200, "application/x-ndjson", 0 - 1, "Cache-Control: no-store\r\n")
-                let b: i64 = http_scratch(c)
+                let b = http_scratch(c)
                 mut e = buf_clear(b)
                 mut e = buf_str(b, "{\"run\":")
                 mut e = buf_num(b, g_run_no)
@@ -714,7 +714,7 @@ fn run_start(c: i64, id: i64) (r: i64) {
 // the answer says how.
 fn run_end(j: i64, peer: i64) (r: i64) {
     let c: i64 = __mem_load(j + 16)
-    let b: i64 = http_scratch(c)
+    let b = http_scratch(c)
     let k: i64 = __mem_load(j + 112)
     let why: i64 = __mem_load(j + 32)
     let ms: i64 = (__clock_ns() - __mem_load(j + 40)) / 1000000
@@ -830,7 +830,7 @@ fn load_start(c: i64, id: i64) (r: i64) {
 
 // {"id":ID}: 200 when the daemon had the program, 201 when it is new.
 fn load_answer(c: i64, id: i64, status: i64) (r: i64) {
-    let b: i64 = http_scratch(c)
+    let b = http_scratch(c)
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"id\":")
     mut r = json_put_str(b, view([u8], id, 64))
@@ -867,7 +867,7 @@ fn load_end(c: i64, t: i64, id: i64, peer: i64) (r: i64) {
     let source: i64 = __mem_load(t + 16)
     let out: i64 = __mem_load(t + 24)
     let path: i64 = program_path(id)
-    let b: i64 = http_scratch(c)
+    let b = http_scratch(c)
     let k: i64 = 0 - 1
     mut r = proc_end(__mem_load(t))
     mut r = net_close(__mem_load(t + 8))
@@ -996,7 +996,7 @@ fn request(c: i64, id: i64) (r: i64) {
             mut e = refuse(c, 404, "no such graph: it has ended, or this daemon does not follow it")
         } else {
             mut e = run_stop(__mem_load(g), 1)
-            let b: i64 = http_scratch(c)
+            let b = http_scratch(c)
             mut e = buf_clear(b)
             mut e = buf_str(b, "{\"stopped\":true}")
             mut e = answer(c, 200, b)
@@ -1067,7 +1067,7 @@ fn request(c: i64, id: i64) (r: i64) {
             mut e = refuse(c, 404, "no such run")
         } else {
             mut e = run_stop(j, 1)
-            let b: i64 = http_scratch(c)
+            let b = http_scratch(c)
             mut e = buf_clear(b)
             mut e = buf_byte(b, '{')
             mut e = put_num(b, 1, "run", __mem_load(j))
@@ -1391,7 +1391,7 @@ coro listen(sfd: i64) (r: stream<i32>) {
                         mut most = 16384
                     }
                     __mem_store(peer + 24, net_ip_text(peer, view([u8], peer + 32, 64)))
-                    mut c = http_open(fd, most)
+                    mut c = i64(http_open(fd, most))
                 }
                 if c == 0 {
                     mut e = __release(peer, 96)

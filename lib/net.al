@@ -19,7 +19,7 @@
 // signal SIGPIPE (MSG_NOSIGNAL on Linux and FreeBSD, SO_NOSIGPIPE on
 // macOS).
 //
-// Addresses are IPv4 and IPv6, as 16 bytes in network order: an IPv4
+// Addresses are IPv4 and IPv6, as 16 bytes in network order (NetIp): an IPv4
 // address is an IPv4-mapped one (::ffff:192.0.2.1), so that one test
 // serves both.  net_ip_parse reads the text of one, net_ip_text writes
 // it, net_listen_at listens on one and net_peer gives the address of the
@@ -27,6 +27,9 @@
 // and access lists of them (net_acl_*) decide which clients may come in.
 //
 // Import it as import "lib/net.al".
+
+// An address: 16 bytes in network order.
+struct NetIp { a: i64, b: i64 }
 
 let g_net_step: i64 = 0     // what net_listen did last: 1 socket, 2 bind, 3 listen
 
@@ -175,7 +178,7 @@ fn net_accept(sfd: i64) (r: i64) {
 // error in place of SIGPIPE; or a negative error number.  The connection
 // is not there yet: wait with __io_wait(fd, 4), and net_connected says
 // how it went.
-fn net_connect(a: i64, port: i64) (r: i64) {
+fn net_connect(a: *NetIp, port: i64) (r: i64) {
     let sa: i64 = __alloca(32)
     let p: [u8] = view([u8], a, 16)
     let n: i64 = 28
@@ -333,7 +336,7 @@ fn net_af6() (r: i64) {
 }
 
 // 1 when the 16 bytes at a are an IPv4 address (::ffff:a.b.c.d).
-fn net_ip_is4(a: i64) (r: i64) {
+fn net_ip_is4(a: *NetIp) (r: i64) {
     let p: [u8] = view([u8], a, 16)
     let i: i64 = 0
     mut r = 1
@@ -500,7 +503,7 @@ fn net_ip6_bytes(s: [u8], p: [u8]) (r: i64) {
 // The address in the text s, IPv4 ("192.0.2.1") or IPv6 ("2001:db8::1",
 // "::ffff:192.0.2.1"), into the 16 bytes at a: 4 or 6, or -1 when s is
 // neither (the 16 bytes are 0 then).
-fn net_ip_parse(s: [u8], a: i64) (r: i64) {
+fn net_ip_parse(s: [u8], a: *NetIp) (r: i64) {
     let p: [u8] = view([u8], a, 16)
     let colon: i64 = 0
     let k: i64 = 0
@@ -558,7 +561,7 @@ fn net_put_num(out: [u8], k: i64, v: i64, base: i64) (r: i64) {
 // bytes.  An IPv4 address is written a.b.c.d; an IPv6 address as RFC
 // 5952 says: lower case, no leading zeros, the longest run of two or more
 // zero groups (the first of equal ones) as "::".
-fn net_ip_text(a: i64, out: [u8]) (r: i64) {
+fn net_ip_text(a: *NetIp, out: [u8]) (r: i64) {
     let p: [u8] = view([u8], a, 16)
     let i: i64 = 0
     mut r = 0
@@ -615,7 +618,7 @@ fn net_ip_text(a: i64, out: [u8]) (r: i64) {
 // The socket address (28 bytes, at sa) of the IPv6 address at a and the
 // port.  The first two bytes differ: the family in two bytes on Linux,
 // the length and the family in one byte each on macOS and FreeBSD.
-fn net_sockaddr6(sa: i64, a: i64, port: i64) (r: i64) {
+fn net_sockaddr6(sa: i64, a: *NetIp, port: i64) (r: i64) {
     let s: [u8] = view([u8], sa, 28)
     let p: [u8] = view([u8], a, 16)
     let k: i64 = 0
@@ -642,7 +645,7 @@ fn net_sockaddr6(sa: i64, a: i64, port: i64) (r: i64) {
 // A socket that listens on the address at a (16 bytes, IPv4 or IPv6) and
 // the port, as net_listen does.  An IPv6 socket takes IPv6 connections
 // only (IPV6_V6ONLY), so that "::" and "0.0.0.0" can listen side by side.
-fn net_listen_at(a: i64, port: i64, backlog: i64) (r: i64) {
+fn net_listen_at(a: *NetIp, port: i64, backlog: i64) (r: i64) {
     let p: [u8] = view([u8], a, 16)
     let sa: i64 = __alloca(32)
     let k: i64 = 0
@@ -666,7 +669,7 @@ fn net_listen_at(a: i64, port: i64, backlog: i64) (r: i64) {
 
 // The address of the other end of the connection fd into the 16 bytes at
 // a (getpeername): 4 or 6, or a negative error number.
-fn net_peer(fd: i64, a: i64) (r: i64) {
+fn net_peer(fd: i64, a: *NetIp) (r: i64) {
     let sa: [u8] = view([u8], __alloca(136), 128)
     let size: i64 = __alloca(16)
     let p: [u8] = view([u8], a, 16)
@@ -714,7 +717,7 @@ fn net_peer(fd: i64, a: i64) (r: i64) {
 // "all".  The address goes to the 16 bytes at a with the other bits
 // cleared; the result is the number of bits that count of the 128 (96 + n
 // for an IPv4 network of n bits), or -1 when s is none of these.
-fn net_cidr_parse(s: [u8], a: i64) (r: i64) {
+fn net_cidr_parse(s: [u8], a: *NetIp) (r: i64) {
     let k: i64 = 0 - 1
     let i: i64 = 0
     let kind: i64 = 0
@@ -779,7 +782,7 @@ fn net_cidr_parse(s: [u8], a: i64) (r: i64) {
 }
 
 // 1 when the first n bits of the 16 bytes at a are those at net.
-fn net_cidr_has(net: i64, n: i64, a: i64) (r: i64) {
+fn net_cidr_has(net: *NetIp, n: i64, a: *NetIp) (r: i64) {
     let x: [u8] = view([u8], net, 16)
     let y: [u8] = view([u8], a, 16)
     let i: i64 = 0
@@ -801,18 +804,26 @@ fn net_cidr_has(net: i64, n: i64, a: i64) (r: i64) {
 // that no rule holds is allowed when the list has no allow rule (a list
 // that only denies) and denied when it has one (a list of who may come
 // in).  An empty list allows every address.
-//   +0 how many rules, +8 room for how many, +16 the rules (memory of
-//   their own; 32 bytes each: the network, 16 bytes, the bits that count,
-//   1 allow or 0 deny), +24 how many allow
-fn net_acl_new() (r: i64) {
-    mut r = __malloc(32)
+struct NetAcl {
+    count: i64,         // how many rules
+    room: i64,          // room for how many
+    rules: *NetRule,    // the rules, in memory of their own
+    allows: i64         // how many of them allow
 }
+
+struct NetRule {
+    net: NetIp,         // the network
+    bits: i64,          // how many of its bits count
+    allow: i64          // 1 allow, 0 deny
+}
+
+fn net_acl_new() (r: *NetAcl) { make(NetAcl) }
 
 // Add a rule for each network of the list s (separated by commas or
 // spaces): allow 1 or deny 0.  How many, or -1 when one of them is no
 // network (none is added then).
-fn net_acl_add(acl: i64, allow: i64, s: [u8]) (r: i64) {
-    let a: i64 = __alloca(16)
+fn net_acl_add(acl: *NetAcl, allow: i64, s: [u8]) (r: i64) {
+    let a: *NetIp = __alloca(16)
     let pass: i64 = 0
     let bad: i64 = 0
     mut r = 0
@@ -845,65 +856,47 @@ fn net_acl_add(acl: i64, allow: i64, s: [u8]) (r: i64) {
 }
 
 // One rule more at the end of the list.
-fn net_acl_put(acl: i64, net: i64, n: i64, allow: i64) (r: i64) {
-    let count: i64 = __mem_load(acl)
-    let room: i64 = __mem_load(acl + 8)
-    if count == room {
-        let more: i64 = room * 2 + 8
-        let m: i64 = __malloc(more * 32)
+fn net_acl_put(acl: *NetAcl, net: *NetIp, n: i64, allow: i64) (r: i64) {
+    if acl.count == acl.room {
+        let room = acl.room * 2 + 8
+        let m = make([NetRule], room)
         let k: i64 = 0
-        while k < count * 4 {
-            __mem_store(m + k * 8, __mem_load(__mem_load(acl + 16) + k * 8))
+        while k < acl.count {
+            mut m[k] = acl.rules[k]
             mut k = k + 1
         }
-        if room > 0 {
-            mut k = __release(__mem_load(acl + 16), room * 32)
+        if acl.room > 0 {
+            __release(i64(acl.rules), acl.room * __size_of(NetRule))
         }
-        __mem_store(acl + 16, m)
-        __mem_store(acl + 8, more)
+        mut acl.rules = m.ptr
+        mut acl.room = room
     }
-    let e: i64 = __mem_load(acl + 16) + count * 32
-    __mem_store(e, __mem_load(net))
-    __mem_store(e + 8, __mem_load(net + 8))
-    __mem_store(e + 16, n)
-    __mem_store(e + 24, allow)
-    __mem_store(acl, count + 1)
-    __mem_store(acl + 24, __mem_load(acl + 24) + allow)
+    mut acl.rules[acl.count] = NetRule { net: *net, bits: n, allow: allow }
+    mut acl.count += 1
+    mut acl.allows += allow
     mut r = 0
 }
 
-// The number of rules of the list, and rule k: the address of its
-// network (16 bytes), its bits and 1 for allow (net_acl_bits,
+// The number of rules of the list, and rule k: its network, its bits and 1 for allow (net_acl_bits,
 // net_acl_allow).
-fn net_acl_count(acl: i64) (r: i64) {
-    mut r = __mem_load(acl)
-}
+fn net_acl_count(acl: *NetAcl) (r: i64) { acl.count }
 
-fn net_acl_net(acl: i64, k: i64) (r: i64) {
-    mut r = __mem_load(acl + 16) + k * 32
-}
+fn net_acl_net(acl: *NetAcl, k: i64) (r: *NetIp) { &acl.rules[k].net }
 
-fn net_acl_bits(acl: i64, k: i64) (r: i64) {
-    mut r = __mem_load(__mem_load(acl + 16) + k * 32 + 16)
-}
+fn net_acl_bits(acl: *NetAcl, k: i64) (r: i64) { acl.rules[k].bits }
 
-fn net_acl_allow(acl: i64, k: i64) (r: i64) {
-    mut r = __mem_load(__mem_load(acl + 16) + k * 32 + 24)
-}
+fn net_acl_allow(acl: *NetAcl, k: i64) (r: i64) { acl.rules[k].allow }
 
 // 1 when the list allows the address at a (16 bytes), else 0.
-fn net_acl_allows(acl: i64, a: i64) (r: i64) {
+fn net_acl_allows(acl: *NetAcl, a: *NetIp) (r: i64) {
     let k: i64 = 0
-    let n: i64 = __mem_load(acl)
     mut r = 1
-    if __mem_load(acl + 24) > 0 {
+    if acl.allows > 0 {
         mut r = 0
     }
-    while k < n {
-        let e: i64 = __mem_load(acl + 16) + k * 32
-        if net_cidr_has(e, __mem_load(e + 16), a) == 1 {
-            mut r = __mem_load(e + 24)
-            mut k = n
+    while k < acl.count {
+        if net_cidr_has(net_acl_net(acl, k), acl.rules[k].bits, a) == 1 {
+            return acl.rules[k].allow
         }
         mut k = k + 1
     }
@@ -911,8 +904,8 @@ fn net_acl_allows(acl: i64, a: i64) (r: i64) {
 
 // The text of rule k into out (64 bytes are enough): "allow 10.0.0.0/8",
 // "deny ::1/128", "allow all".  How many bytes.
-fn net_acl_text(acl: i64, k: i64, out: [u8]) (r: i64) {
-    let net: i64 = net_acl_net(acl, k)
+fn net_acl_text(acl: *NetAcl, k: i64, out: [u8]) (r: i64) {
+    let net = net_acl_net(acl, k)
     let n: i64 = net_acl_bits(acl, k)
     let w: string = "deny "
     mut r = 0

@@ -11,7 +11,7 @@
 import "lib/secure.al"
 
 fn hex_line(p: i64, n: i64) (r: i64) {
-    let b: i64 = __alloca(24)
+    let b: *Buf = __alloca(24)
     mut r = buf_init(b, 4096)
     for i in 0..n {
         mut r = buf_hex(b, __byte_load(p, i), 2)
@@ -134,7 +134,7 @@ fn kem() (r: i64) {
 }
 
 // Send all n bytes at address p.
-fn send_all(s: i64, fd: i64, p: i64, n: i64) (r: i64) {
+fn send_all(s: *Secure, fd: i64, p: i64, n: i64) (r: i64) {
     let at: i64 = 0
     let e: i64 = 0
     mut r = 0
@@ -159,11 +159,11 @@ fn send_all(s: i64, fd: i64, p: i64, n: i64) (r: i64) {
 }
 
 fn listen(port: i64, secret: [u8]) (r: i64) {
-    let b: i64 = __alloca(24)
+    let b: *Buf = __alloca(24)
     let sfd: i64 = net_listen(net_ipv4("127.0.0.1"), port, 8)
     let e: i64 = __io_wait(sfd, 1)
     let fd: i64 = net_accept(sfd)
-    let s: i64 = secure_new(0, secret)
+    let s = secure_new(0, secret)
     let n: i64 = 1
     mut e = buf_init(b, 4096)
     while n != 0 && n != 0 - 2 {
@@ -188,11 +188,11 @@ fn listen(port: i64, secret: [u8]) (r: i64) {
 
 fn connect(port: i64, secret: [u8], total: i64) (r: i64) {
     let ip: i64 = __alloca(16)
-    let b: i64 = __alloca(24)
+    let b: *Buf = __alloca(24)
     let data: [u8] = make([u8], 100000)
     let e: i64 = net_ip_parse(view([u8], "127.0.0.1", 9), ip)
     let fd: i64 = net_connect(ip, port)
-    let s: i64 = secure_new(1, secret)
+    let s = secure_new(1, secret)
     let sent: i64 = 0
     let got: i64 = 0
     let ok: i64 = 1

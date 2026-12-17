@@ -12,9 +12,8 @@
 //
 // Import it as import "lib/spawn.al".
 
-let g_spawn_list: i64 = 0   // the coroutines that may still run
-let g_spawn_n: i64 = 0
-let g_spawn_cap: i64 = 0
+let g_spawn_list: [i64]     // the coroutines that may still run, the first
+let g_spawn_n: i64 = 0      // g_spawn_n; the rest is room
 
 // The size of the frame of c stands before the code of the coroutine
 // ("Coroutines" in selfhost/dfvm_rt.al).
@@ -25,18 +24,14 @@ fn spawn_release(c: i64) (r: i64) {
 
 // Give back what has finished.  How many coroutines of spawn still run.
 fn spawn_sweep() (r: i64) {
-    let i: i64 = 0
-    let e: i64 = 0
     mut r = 0
-    while i < g_spawn_n {
-        let c: i64 = __mem_load(g_spawn_list + i * 8)
+    for c in g_spawn_list[..g_spawn_n] {
         if __coro_done(c) == 1 {
-            mut e = spawn_release(c)
+            spawn_release(c)
         } else {
-            __mem_store(g_spawn_list + r * 8, c)
+            mut g_spawn_list[r] = c
             mut r = r + 1
         }
-        mut i = i + 1
     }
     mut g_spawn_n = r
 }
@@ -46,22 +41,16 @@ fn spawn_sweep() (r: i64) {
 fn spawn(q: i64, c: i64) (r: i64) {
     mut r = 0
     if c != 0 {
-        let e: i64 = spawn_sweep()
-        if g_spawn_n == g_spawn_cap {
-            let cap: i64 = g_spawn_cap * 2 + 64
-            let list: i64 = __malloc(cap * 8)
-            let i: i64 = 0
-            while i < g_spawn_n {
-                __mem_store(list + i * 8, __mem_load(g_spawn_list + i * 8))
-                mut i = i + 1
-            }
-            if g_spawn_cap > 0 {
-                mut e = __release(g_spawn_list, g_spawn_cap * 8)
+        spawn_sweep()
+        if g_spawn_n == g_spawn_list.len {
+            let list = make([i64], g_spawn_n * 2 + 64)
+            for i in 0..g_spawn_n { mut list[i] = g_spawn_list[i] }
+            if g_spawn_n > 0 {
+                __release(g_spawn_list.ptr, g_spawn_n * 8)
             }
             mut g_spawn_list = list
-            mut g_spawn_cap = cap
         }
-        __mem_store(g_spawn_list + g_spawn_n * 8, c)
+        mut g_spawn_list[g_spawn_n] = c
         mut g_spawn_n = g_spawn_n + 1
         __sched_spawn(q, c)
         mut r = 1

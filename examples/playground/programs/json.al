@@ -5,7 +5,7 @@ import "lib/buf.al"
 import "lib/json.al"
 
 fn main() (r: i32) {
-    let b: i64 = __malloc(32)
+    let b = make(Buf)
     let e: i64 = buf_init(b, 256)
     mut e = buf_byte(b, '{')
     mut e = json_put_key(b, "language")

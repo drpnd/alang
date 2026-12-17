@@ -31,7 +31,7 @@ let g_seed: i64 = 88172645463325252
 let g_board: i64 = 0        // views
 let g_play: i64 = 0
 let g_status: i64 = 0
-let g_text: i64 = 0         // a buffer (lib/buf.al) for the text in g_status
+let g_text: *Buf = 0        // a buffer (lib/buf.al) for the text in g_status
 
 // The cell at (x, y); the board has no edges, the left side follows the
 // right one.
@@ -276,7 +276,7 @@ fn main() (r: i64)
     mut g_age = make([u8], COLS * ROWS)
     mut g_rgba = make([u8], COLS * ROWS * 4)
     mut g_seed = g_seed ^ __clock_ns()
-    mut g_text = __malloc(24)
+    mut g_text = make(Buf)
     buf_init(g_text, 64)
 
     let screen: i64 = ios_root()
