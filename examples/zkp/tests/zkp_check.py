@@ -3,9 +3,9 @@
 implementation (zkp_ref.py): honest proofs verify on both sides, and
 proofs that were forged or changed do not.
 
-    zkp_check.py SCHNORR RANGE_PROOF THREE_COLORING
+    zkp_check.py SCHNORR RANGE_PROOF THREE_COLORING BULLETPROOFS
 
-(the three programs, built from examples/zkp/*.al)."""
+(the four programs, built from examples/zkp/*.al)."""
 
 import os
 import random
@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import zkp_ref as z  # noqa: E402
 
-SCHNORR, RANGE, COLORING = sys.argv[1:4]
+SCHNORR, RANGE, COLORING, BULLET = sys.argv[1:5]
 fails = 0
 checks = 0
 
@@ -316,9 +316,88 @@ def test_coloring():
         check(not coloring_verify_alang(e, t, q), f'three_coloring: alang refuses {what}')
 
 
+# --- Bulletproofs ---
+
+def bp_verify_alang(n, com, proof):
+    out, rc = run(BULLET, 'verify', str(n), com.hex(), proof.hex())
+    if (rc, out.strip()) not in ((0, 'valid'), (1, 'invalid')):
+        check(False, f'bulletproofs verify said {out!r} with status {rc}')
+    return rc == 0
+
+
+def bp_prove_alang(cmd, v, n):
+    out, rc = run(BULLET, cmd, str(v), str(n))
+    check(rc == 0, f'bulletproofs {cmd} {v} {n} exits with 0 ({rc})')
+    return [bytes.fromhex(t) for t in out.split()]
+
+
+def test_bulletproofs():
+    demo_lines(BULLET, [
+        (r'v = 200 in 8 bits, (\d+) bytes .*: (\w+)$', lambda b, v: b == '480' and v == 'valid'),
+        (r'v = 40000 in 16 bits, (\d+) bytes .*: (\w+)$', lambda b, v: b == '544' and v == 'valid'),
+        (r'v = 9000000000000000000 in 64 bits, (\d+) bytes .*: (\w+)$', lambda b, v: b == '672' and v == 'valid'),
+        (r'v = 3000000000 in 32 bits, (\d+) bytes .*: (\w+)$', lambda b, v: b == '608' and v == 'valid'),
+        (r'v = 256 in 8 bits, .*: (.+)$', lambda v: v == 'invalid (check 1, of t, fails)'),
+        (r'v = 4294967301 in 32 bits, .*: (.+)$', lambda v: v == 'invalid (check 1, of t, fails)'),
+        (r'   unchanged: (.+)$', lambda v: v == 'valid'),
+        (r'a bit of t changed: (.+)$', lambda v: v == 'invalid (check 1, of t, fails)'),
+        (r'a bit of mu changed: (.+)$', lambda v: v == 'invalid (check 2, of the inner products, fails)'),
+        (r'L and R of the first round swapped: (.+)$', lambda v: v == 'invalid (check 2, of the inner products, fails)'),
+        (r'a bit of the last a changed: (.+)$', lambda v: v == 'invalid (check 2, of the inner products, fails)'),
+        (r'unchanged again: (.+)$', lambda v: v == 'valid'),
+        (r'for V \+ B, a commitment to v \+ 1: (.+)$', lambda v: v == 'invalid (check 1, of t, fails)'),
+        (r'checked as a proof of 16 bits: (.+)$', lambda v: v == 'invalid (not a proof)'),
+    ])
+    keep = None
+    for v, n in ((0, 1), (1, 1), (2, 2), (5, 4), (0, 8), (255, 8), (random.randrange(1 << 16), 16),
+                 ((1 << 32) - 1, 32), ((1 << 63) - 1, 64), (random.randrange(1 << 63), 64)):
+        com, blind, proof = bp_prove_alang('prove', v, n)
+        check(len(proof) == z.bp_size(n), f'bulletproofs: {z.bp_size(n)} bytes for {n} bits')
+        check(opens(com, v, blind), f'bulletproofs: V = {v} B + gamma H')
+        check(z.bp_verify(n, com, proof), f'bulletproofs: Python accepts the proof of {v} in {n} bits')
+        check(bp_verify_alang(n, com, proof), f'bulletproofs: alang accepts the proof of {v} in {n} bits')
+        if n == 8 and v == 255:
+            keep = (com, proof)
+    for v, n in ((77, 8), ((1 << 40) + 3, 64)):
+        com, proof = z.bp_prove(v, n, random.randrange(z.L))
+        check(bp_verify_alang(n, com, proof), f'bulletproofs: alang accepts a proof of Python of {v} in {n} bits')
+    out, rc = run(BULLET, 'prove', '256', '8')
+    check(rc == 1, 'bulletproofs prove 256 8 refuses')
+    out, rc = run(BULLET, 'prove', '5', '3')
+    check(rc == 2, 'bulletproofs prove 5 3 refuses 3 bits')
+
+    # provers that cheat: a digit 2, or the bits of v modulo 2^n
+    for v, n in ((16, 4), (256, 8), ((1 << 32) + 5, 32)):
+        com, blind, proof = bp_prove_alang('forge', v, n)
+        check(opens(com, v, blind), f'bulletproofs forge: V = {v} B + gamma H')
+        check(not z.bp_verify(n, com, proof), f'bulletproofs: Python refuses the forged proof of {v} in {n} bits')
+        check(not bp_verify_alang(n, com, proof), f'bulletproofs: alang refuses the forged proof of {v} in {n} bits')
+    com, proof = z.bp_prove(300, 8, random.randrange(z.L), [(300 >> i) & 1 for i in range(8)])
+    check(not z.bp_verify(8, com, proof), 'bulletproofs: Python refuses the bits of 300 modulo 256')
+    check(not bp_verify_alang(8, com, proof), 'bulletproofs: alang refuses the bits of 300 modulo 256')
+
+    # changed proofs: each part of a proof of 8 bits (A, S, T1, T2, tau_x,
+    # mu, t, L and R of 3 rounds, a, b)
+    com, proof = keep
+    names = ['A', 'S', 'T1', 'T2', 'tau_x', 'mu', 't', 'L1', 'R1', 'L2', 'R2', 'L3', 'R3', 'a', 'b']
+    changed = {}
+    for i, name in enumerate(names):
+        changed[f'{name} changed'] = (8, com, flip(proof, 32 * i + 5, 2))
+    changed['L1 and R1 swapped'] = (8, com, proof[:224] + proof[256:288] + proof[224:256] + proof[288:])
+    changed['the rounds in another order'] = (8, com, proof[:224] + proof[288:352] + proof[224:288] + proof[352:])
+    changed['tau_x + l, written otherwise'] = (8, com, proof[:128] + (int.from_bytes(proof[128:160], 'little') + z.L).to_bytes(32, 'little') + proof[160:])
+    changed['another commitment'] = (8, z.encode(z.add(z.decode(com), z.H)), proof)
+    changed['checked as 16 bits'] = (16, com, proof + bytes(64))
+    changed['one byte less'] = (8, com, proof[:-1])
+    for what, (n, c, q) in changed.items():
+        check(not z.bp_verify(n, c, q), f'bulletproofs: Python refuses {what}')
+        check(not bp_verify_alang(n, c, q), f'bulletproofs: alang refuses {what}')
+
+
 test_schnorr()
 test_range()
 test_coloring()
+test_bulletproofs()
 if fails:
     print(f'zkp: {fails} of {checks} checks failed')
     sys.exit(1)

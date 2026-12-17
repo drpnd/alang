@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tests of the zero-knowledge proofs in examples/zkp: builds schnorr.al,
-# range_proof.al and three_coloring.al and checks them with zkp_check.py
-# against a second implementation in Python (zkp_ref.py).  Honest proofs
+# range_proof.al, three_coloring.al and bulletproofs.al and checks them
+# with zkp_check.py against a second implementation in Python
+# (zkp_ref.py).  Honest proofs
 # must pass on both sides, in both directions where Python also proves;
 # forged and changed proofs must fail.
 #
@@ -25,7 +26,7 @@ case "$COMPILER" in
     *) COMPILER="$PWD/$COMPILER" ;;
 esac
 
-for t in schnorr range_proof three_coloring; do
+for t in schnorr range_proof three_coloring bulletproofs; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "examples/zkp/$t.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -34,4 +35,4 @@ for t in schnorr range_proof three_coloring; do
         exit 1
     fi
 done
-python3 "$ROOT/examples/zkp/tests/zkp_check.py" "$WORK/schnorr" "$WORK/range_proof" "$WORK/three_coloring"
+python3 "$ROOT/examples/zkp/tests/zkp_check.py" "$WORK/schnorr" "$WORK/range_proof" "$WORK/three_coloring" "$WORK/bulletproofs"

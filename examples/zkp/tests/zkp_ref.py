@@ -4,6 +4,7 @@ challenges of the Fiat-Shamir transform, and the three proofs.  It shares
 no code with the alang programs; it follows the same descriptions."""
 
 import hashlib
+import os
 
 P = 2**255 - 19
 L = 2**252 + 27742317777372353535851937790883648493
@@ -204,3 +205,146 @@ def coloring_verify(n, edges, rounds, proof):
         if color_commit(nv, cv) != q[32 * v:32 * v + 32]:
             return False
     return True
+
+
+# --- Bulletproofs (examples/zkp/bulletproofs.al) ---
+
+def bp_generators(n):
+    g = [from_label(b'alang zkp bulletproofs: G' + i.to_bytes(8, 'little')) for i in range(n)]
+    h = [from_label(b'alang zkp bulletproofs: H' + i.to_bytes(8, 'little')) for i in range(n)]
+    return g, h, from_label(b'alang zkp bulletproofs: U' + bytes(8))
+
+
+class Transcript:
+    """Challenges from a transcript that grows: each one goes into it."""
+
+    def __init__(self, label):
+        self.t = label + b'\0'
+
+    def add(self, b):
+        self.t += b
+
+    def draw(self):
+        c = challenge(self.t)
+        self.t += sbytes(c)
+        return c
+
+
+def msm(scalars, points):
+    acc = ZERO
+    for s, p in zip(scalars, points):
+        acc = add(acc, mul(s % L, p))
+    return acc
+
+
+def inv(a):
+    return pow(a, L - 2, L)
+
+
+def bp_size(bits):
+    return 32 * (2 * (bits.bit_length() - 1) + 9)
+
+
+def bp_prove(v, bits, gamma, digits=None):
+    """V and a proof, as bulletproofs.al makes them (with digits other than
+    the bits of v, a proof that cheats)."""
+    n = bits
+    g, h, u = bp_generators(n)
+    rnd = lambda: int.from_bytes(os.urandom(64), 'little') % L
+    al = digits if digits is not None else [(v >> i) & 1 for i in range(n)]
+    ar = [(a - 1) % L for a in al]
+    sl, sr = [rnd() for _ in range(n)], [rnd() for _ in range(n)]
+    alpha, rho, tau1, tau2 = rnd(), rnd(), rnd(), rnd()
+    com = encode(add(mul(v, B), mul(gamma, H)))
+    pa = add(mul(alpha, H), add(msm(al, g), msm(ar, h)))
+    ps = add(mul(rho, H), add(msm(sl, g), msm(sr, h)))
+    tr = Transcript(b'alang zkp: bulletproofs')
+    tr.add(n.to_bytes(8, 'little') + com + encode(pa) + encode(ps))
+    y, z = tr.draw(), tr.draw()
+    yn = [pow(y, i, L) for i in range(n)]
+    l0 = [(a - z) % L for a in al]
+    r0 = [(yn[i] * (ar[i] + z) + z * z * 2**i) % L for i in range(n)]
+    r1 = [yn[i] * sr[i] % L for i in range(n)]
+    ip = lambda a, b: sum(x * y for x, y in zip(a, b)) % L
+    t1, t2 = (ip(l0, r1) + ip(sl, r0)) % L, ip(sl, r1)
+    pt1, pt2 = add(mul(t1, B), mul(tau1, H)), add(mul(t2, B), mul(tau2, H))
+    tr.add(encode(pt1) + encode(pt2))
+    x = tr.draw()
+    lv = [(l0[i] + sl[i] * x) % L for i in range(n)]
+    rv = [(r0[i] + r1[i] * x) % L for i in range(n)]
+    th = ip(lv, rv)
+    taux = (tau2 * x * x + tau1 * x + z * z * gamma) % L
+    mu = (alpha + rho * x) % L
+    proof = encode(pa) + encode(ps) + encode(pt1) + encode(pt2) + sbytes(taux) + sbytes(mu) + sbytes(th)
+    tr.add(proof[128:])
+    q = mul(tr.draw(), u)
+    yi = inv(y)
+    hp = [mul(pow(yi, i, L), h[i]) for i in range(n)]
+    a, b, gs = lv, rv, g
+    while len(a) > 1:
+        k = len(a) // 2
+        cl, cr = ip(a[:k], b[k:]), ip(a[k:], b[:k])
+        pl = add(add(msm(a[:k], gs[k:]), msm(b[k:], hp[:k])), mul(cl, q))
+        pr = add(add(msm(a[k:], gs[:k]), msm(b[:k], hp[k:])), mul(cr, q))
+        tr.add(encode(pl) + encode(pr))
+        proof += encode(pl) + encode(pr)
+        w = tr.draw()
+        wi = inv(w)
+        a = [(a[i] * w + a[k + i] * wi) % L for i in range(k)]
+        b = [(b[i] * wi + b[k + i] * w) % L for i in range(k)]
+        gs = [add(mul(wi, gs[i]), mul(w, gs[k + i])) for i in range(k)]
+        hp = [add(mul(w, hp[i]), mul(wi, hp[k + i])) for i in range(k)]
+    return com, proof + sbytes(a[0]) + sbytes(b[0])
+
+
+def bp_verify(bits, com, proof):
+    """The check of a proof of bulletproofs.al, written as one sum of
+    points (the folded generators are sums of the G_i and H_i)."""
+    n = bits
+    if n not in (1, 2, 4, 8, 16, 32, 64) or len(com) != 32 or len(proof) != bp_size(n):
+        return False
+    k = n.bit_length() - 1
+    pts = [decode(com)] + [decode(proof[32 * i:32 * i + 32]) for i in range(4)]
+    sc = [scalar(proof[32 * i:32 * i + 32]) for i in range(4, 7)]
+    lr = [decode(proof[224 + 32 * i:256 + 32 * i]) for i in range(2 * k)]
+    ab = [scalar(proof[224 + 64 * k:256 + 64 * k]), scalar(proof[256 + 64 * k:])]
+    if None in pts + sc + lr + ab:
+        return False
+    v, pa, ps, pt1, pt2 = pts
+    taux, mu, th = sc
+    a, b = ab
+    g, h, u = bp_generators(n)
+    tr = Transcript(b'alang zkp: bulletproofs')
+    tr.add(n.to_bytes(8, 'little') + com + proof[:64])
+    y, z = tr.draw(), tr.draw()
+    tr.add(proof[64:128])
+    x = tr.draw()
+    tr.add(proof[128:224])
+    q = mul(tr.draw(), u)
+    us = []
+    for j in range(k):
+        tr.add(proof[224 + 64 * j:288 + 64 * j])
+        us.append(tr.draw())
+    yn = [pow(y, i, L) for i in range(n)]
+    delta = ((z - z * z) * sum(yn) - z**3 * (2**n - 1)) % L
+    left = add(mul(th, B), mul(taux, H))
+    right = add(add(mul(z * z % L, v), mul(delta, B)), add(mul(x, pt1), mul(x * x % L, pt2)))
+    if not eq(left, right):
+        return False
+    yi = inv(y)
+    s = []
+    for i in range(n):
+        si = 1
+        for j in range(k):
+            si = si * (us[j] if (i >> (k - 1 - j)) & 1 else inv(us[j])) % L
+        s.append(si)
+    p = add(pa, mul(x, ps))
+    p = add(p, msm([-z] * n, g))
+    p = add(p, msm([z + z * z * 2**i * pow(yi, i, L) for i in range(n)], h))
+    p = add(p, neg(mul(mu, H)))
+    p = add(p, mul(th, q))
+    for j in range(k):
+        p = add(p, add(mul(us[j] * us[j], lr[2 * j]), mul(inv(us[j] * us[j] % L), lr[2 * j + 1])))
+    want = add(msm([a * si for si in s], g), msm([b * inv(si) * pow(yi, i, L) for i, si in enumerate(s)], h))
+    want = add(want, mul(a * b, q))
+    return eq(p, want)

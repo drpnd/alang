@@ -693,9 +693,10 @@ fn tr_number(t: i64, v: i64) (r: i64) {
     mut r = buf_add(t, b)
 }
 
-// The challenge of the transcript t, which is given back: the 64 bytes
-// SHA-256(0, t) SHA-256(1, t) modulo l.
-fn tr_challenge(c: [i64], t: i64) (r: i64) {
+// The challenge of the transcript t so far: the 64 bytes SHA-256(0, t)
+// SHA-256(1, t) modulo l.  Its 32 bytes go at the end of t, so that the
+// next challenge depends on it.
+fn tr_draw(c: [i64], t: i64) (r: i64) {
     let n: i64 = buf_len(t)
     let w: [u8] = view([u8], __alloca(64), 64)
     let m: i64 = __malloc(n + 1)
@@ -705,16 +706,29 @@ fn tr_challenge(c: [i64], t: i64) (r: i64) {
     __byte_store(m, 0, 1)
     mut r = sha256(view([u8], m, n + 1), w[32..64])
     mut r = __release(m, n + 1)
+    mut r = sc_from_bytes(c, w)
+    mut r = tr_scalar(t, c)
+}
+
+// The 32 bytes of the scalar s at the end of the transcript t.
+fn tr_scalar(t: i64, s: [i64]) (r: i64) {
+    let b: [u8] = view([u8], __alloca(32), 32)
+    mut r = sc_bytes(b, s)
+    mut r = buf_add(t, b)
+}
+
+// The challenge of the transcript t, which is given back.
+fn tr_challenge(c: [i64], t: i64) (r: i64) {
+    mut r = tr_draw(c, t)
     mut r = buf_free(t)
     mut r = __release(t, 24)
-    mut r = sc_from_bytes(c, w)
 }
 
 // A point of the group of which nobody knows the discrete logarithm: y
-// is SHA-256 of the text label and a counter, x the even root, and the
+// is SHA-256 of the bytes label and a counter, x the even root, and the
 // point times 8 is in the group.  The first counter from 0 for which
 // this gives a point other than 0.
-fn pt_from_label(p: [i64], label: i64) (r: i64) {
+fn pt_hash(p: [i64], label: [u8]) (r: i64) {
     let y: [u8] = view([u8], __alloca(32), 32)
     let eight: [i64] = view([i64], __alloca(64), 8)
     let k: i64 = 0
@@ -722,7 +736,7 @@ fn pt_from_label(p: [i64], label: i64) (r: i64) {
     mut r = sc_set(eight, 8)
     while go == 1 {
         let t: i64 = new_buf()
-        mut r = buf_str(t, label)
+        mut r = buf_add(t, label)
         mut r = buf_byte(t, k)
         mut r = sha256(buf_view(t), y)
         mut r = buf_free(t)
@@ -737,6 +751,11 @@ fn pt_from_label(p: [i64], label: i64) (r: i64) {
         mut k = k + 1
     }
     mut r = k - 1
+}
+
+// The same for the text label (a string).
+fn pt_from_label(p: [i64], label: i64) (r: i64) {
+    mut r = pt_hash(p, view([u8], label, buf_cstr_len(label)))
 }
 
 // === Setup ===
