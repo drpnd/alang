@@ -1,11 +1,12 @@
 // Graphs over daemons and pages, with web/graph.js in this process:
 //
-//   deno run -A graph_test.js FOLDER GRAPH.dfasm URL TOKEN URL TOKEN
+//   deno run -A graph_test.js FOLDER GRAPH.dfasm GROUP_WEB.dfasm URL TOKEN URL TOKEN
 //
-// FOLDER has the files of web/ with parser.wasm and dfvm-as.wasm,
-// GRAPH.dfasm is the DFVM assembly of graph.al; the two daemons run.
+// FOLDER has the files of web/ with parser.wasm and dfvm-as.wasm, the next
+// two are the DFVM assembly of graph.al and of lib/tests/group_test.al with
+// group_web.al; the two daemons run.
 
-const [folder, graph, url, token, url2, token2] = Deno.args;
+const [folder, graph, group, url, token, url2, token2] = Deno.args;
 const web = "file://" + await Deno.realPath(folder);
 const { Tools, connect } = await import(web + "/dfvm.js");
 const { runGraph, joinGraph } = await import(web + "/graph.js");
@@ -29,20 +30,21 @@ const want = (n) => {
     for (let i = 0; i < n; i++) s += i * i;
     return n + "\n" + s + "\n";
 };
-async function go(args, options) {
-    const run = runGraph(program, args, { seconds: 20, ...options });
+async function go(args, options, what = program) {
+    const run = runGraph(what, args, { seconds: 20, ...options });
     const r = await run.result;
     r.parts = {};
     for (const [host, p] of Object.entries(run.parts)) {
-        r.parts[host] = await p.result.catch((e) => ({ error: e.message }));
+        const ends = await Promise.all([p].flat().map((p) => p.result.catch((e) => ({ error: e.message }))));
+        r.parts[host] = Array.isArray(p) ? ends : ends[0];
     }
     return r;
 }
 const page = { tools }, worker = { tools, worker: true };
 
-const wrong = async (name, args, options, text, more = () => true) => {
+const wrong = async (name, args, options, text, more = () => true, what = program) => {
     const t = performance.now();
-    const r = await go(args, options);
+    const r = await go(args, options, what);
     check(name, r.status === null && r.detail?.includes(text) && performance.now() - t < 5000 && more(r), r);
 };
 
@@ -115,6 +117,54 @@ for (const [name, at, key, text] of [["wrong key", url, "0".repeat(32), "no"], [
 for (const [name, options, text] of [["unknown host", { hosts: { lefd: "here" } }, "lefd"], ["unknown place", { hosts: { left: "nowhere" } }, "left"]]) {
     const e = await runGraph(program, [], options).result.then(() => null, (e) => e);
     check(name, e instanceof Error && e.message.includes(text), e?.message);
+}
+// groups of hosts: pages among them
+{
+    const moving = await daemon.load(await Deno.readTextFile(group));
+    const right = (n) => {
+        let s = 0;
+        for (let i = 0; i < n; i++) s += i % 4;
+        return n + "\n" + s + "\n0\n0\n";
+    };
+    for (const [name, options] of Object.entries({
+        "here": {},
+        "a page": { join: { workers: page } },
+        "two pages": { join: { workers: [page, worker], more: worker } },
+        "all kinds": { hosts: { workers: ["here", there, "join", "join"], more: [there, "join"] }, join: { workers: [page, worker], more: page } },
+    })) {
+        for (const args of [[100], [0], [300, 2, 2, 1, 5]]) {
+            const r = await go(args, options, moving);
+            check(`group ${name} ${args}`, r.status === 0 && r.out === right(args[0]) && Object.values(r.parts).flat().every((p) => p.sent > 0 || p.away), r);
+        }
+    }
+    // its connection is gone: it comes back and goes on
+    const lose = async (kind, args, options) => {
+        const events = [], lost = [];
+        let drop = null;
+        const run = runGraph(moving, args, { seconds: 30, event: (m) => {
+            events.push(m);
+            if (m.ready && m.host === "workers[0]") setTimeout(() => drop(), 300);
+        }, ...options(() => lost.push(1)) });
+        drop = () => { if (lost.length < 2) kind(run); };
+        const r = await run.result;
+        return { ...r, lost: lost.length, gone: events.filter((m) => m.lost), back: events.filter((m) => m.ready && m.host === "workers[0]").length };
+    };
+    const close = (run) => [run.parts.workers].flat()[0].socket.close(3001);
+    for (const [name, options] of Object.entries({
+        "with others": (lost) => ({ hosts: { workers: ["join", "here"] }, join: { workers: { ...page, lost } } }),
+        "alone": (lost) => ({ join: { workers: { ...page, lost } } }),
+    })) {
+        const r = await lose(close, [1000, 4, 2, 5], options);
+        check("a page comes back " + name, r.status === 0 && r.out === right(1000) && r.lost === 2 && r.back === 3
+            && r.gone.length === 2 && r.gone[0].lost === "the page went away", r);
+    }
+    // it leaves for good
+    const run = runGraph(moving, [400, 4, 2, 5], { seconds: 20, hosts: { workers: ["join", "here"] }, join: { workers: worker },
+        event: (m) => { if (m.ready && m.host === "workers[0]") setTimeout(() => run.parts.workers[0].stop(), 200); } });
+    const r = await run.result;
+    check("a page leaves a group", r.status === 0 && r.out === right(400), r);
+    await wrong("a page of a group fails", [100, 4, 2, 1, 0, 1, 20], { join: { workers: page } }, "ended with status 3", (r) => r.host === "workers[0]", moving);
+    await wrong("a page of a group gives up", [100, 4, 2, 1, 0, 4, 20], { hosts: { workers: ["join", "here"], more: there }, join: { workers: worker } }, "", (r) => r.err.includes("not wanted"), moving);
 }
 // a daemon that has lost the program gets it again
 await daemon.ask("DELETE", "/v1/programs/" + program.id).then((a) => a.body?.cancel());

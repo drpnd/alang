@@ -166,7 +166,7 @@ try:
     p = Page(a, key)
     check('page_about', p.about == {'host': 'far', 'args': ['200', '8'], 'program': id}, p.about)
     check('page_accept', p.status == 101 and p.accepted)
-    check('page_key_used', a.ask('GET', '/v1/graphs/' + key, token='')[0] == 404 and Page(a, key).status == 404)
+    check('page_key_used', a.ask('GET', '/v1/graphs/' + key, token='')[0] == 409 and Page(a, key).status == 409)
     th = threading.Thread(target=p.square, args=(g,))
     th.start()
     g.all()

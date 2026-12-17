@@ -6,7 +6,7 @@
 //   2  copies of the node on workers, for each host
 //   3  how many milliseconds a number takes there
 //   4  words that each message is longer than it must be
-//   5  what goes wrong there (broken below)
+//   5  what goes wrong there (the function broken)
 //   6  with which number
 //   7  after how many numbers a copy finishes, 0: at the end
 //
@@ -30,7 +30,12 @@ fn broken(how: i64) (r: i64) {
     if how == 4 { mut r = graph_fail("this number is not wanted") }
     if how == 5 { __os_exit(0) }
     if how == 6 { println("a line of a worker") }
-    if how == 9 { println(graph_copy()) }
+    if how == 9 { println(graph_copy()) println(graph_place()) }
+    if how == 10 {
+        // this thread may go on for a moment
+        mut r = proc_stop(proc_self())
+        while 1 == 1 { mut r = proc_sleep(50) }
+    }
 }
 
 fn pause(ms: i64) (r: i64) {

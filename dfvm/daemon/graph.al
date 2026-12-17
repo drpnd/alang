@@ -30,8 +30,20 @@
 //
 // Any failure stops the whole graph: a part that ends too early, a lost
 // connection, the time limit, or the client that goes away.
+//
+// Only the hosts of a group may be lost (nodes @HOST[]/NODE).  Each of
+// them is a part of its own, and the hub keeps every value that it gave to
+// such a part until the part says that the work on it is done; the results
+// come with that word, all at once.  When the part is lost, its values go
+// back to the front of the queue, for the others, and what it has sent
+// before counts.  The hub tries again and again to reach a lost host; when
+// it is back, it gets work like any other.
+
+import "lib/msg.al"
 
 let g_graphs: i64 = 0       // the graphs that run, a list through +8
+let g_group_wait: i64 = 60  // how many seconds a graph waits for a host of
+                            // a group that has none left
 
 // === What is to be sent ===
 //
@@ -41,19 +53,20 @@ let g_graphs: i64 = 0       // the graphs that run, a list through +8
 //   connection of lib/http.al whose buffer is sent instead, or 0, +56 1:
 //   the buffer goes as a message of a WebSocket, +64 the graph, +72 a
 //   channel that gets 1 when it has ended, +80 how much of the buffer is
-//   sent, +88 the record of an encrypted connection (lib/secure.al), or 0
+//   sent, +88 the record of an encrypted connection (lib/secure.al), or 0,
+//   +96 the part that it belongs to, or 0: to the client
 
-fn writer_new(g: i64, fd: i64, c: i64, ws: i64) (r: i64) {
-    mut r = __malloc(96)
+fn writer_new(g: i64, p: i64, fd: i64, c: i64, ws: i64) (r: i64) {
+    mut r = __malloc(104)
     __mem_store(r, fd)
     __mem_store(r + 32, __chan_create(1))
     __mem_store(r + 48, c)
     __mem_store(r + 56, ws)
     __mem_store(r + 64, g)
     __mem_store(r + 72, __chan_create(1))
+    __mem_store(r + 96, p)
     let e: i64 = buf_init(r + 8, 16384)
-    __mem_store(g + 24, __mem_load(g + 24) + 1)
-    mut e = spawn(g_q, __coro_create(writer_run, r))
+    mut e = part_spawn(g, p, __coro_create(writer_run, r))
 }
 
 fn writer_wake(w: i64) (r: i64) {
@@ -154,7 +167,7 @@ coro writer_run(w: i64) {
     }
     __mem_store(w + 40, 3)
     mut e = __chan_send(__mem_load(w + 72), 1)
-    mut e = hub_less(__mem_load(w + 64))
+    mut e = part_end(__mem_load(w + 64), __mem_load(w + 96))
 }
 
 fn writer_free(w: i64) (r: i64) {
@@ -162,14 +175,14 @@ fn writer_free(w: i64) (r: i64) {
         mut r = buf_free(w + 8)
         mut r = __release(__mem_load(w + 32), 88)
         mut r = __release(__mem_load(w + 72), 88)
-        mut r = __release(w, 96)
+        mut r = __release(w, 104)
     }
     mut r = 0
 }
 
 // === Graphs ===
 //
-// The record of a graph (320 bytes):
+// The record of a graph (320 bytes; +280 and the rest are for groups):
 //   +0   its run (the table g_runs)
 //   +8   the next graph
 //   +16  the connection of the client
@@ -191,11 +204,16 @@ fn writer_free(w: i64) (r: i64) {
 //   +224 the process of the timer, +232 its socket pair, +240 the
 //        coroutine of the timer runs
 //   +248 a channel that wakes the coroutine of the client
-//   +256 how many parts are ready
 //   +264 1 while somebody looks whether the client is still there
 //   +272 1 when its time was over
+//   +280 a list of what nodes on groups do, 24 bytes each: the group, an
+//        edge that the node writes (-1: the entry is for the one it
+//        reads alone), the edge that it reads; +288 how many
+//   +296 a channel that wakes hub_groups
+//   +304 1 while hub_edge works, +312 how many edges it has to look at
+//        again
 //
-// A part (256 bytes):
+// A part (320 bytes):
 //   +0   the graph
 //   +8   its number
 //   +16  its hosts, a text: "left+right"
@@ -205,7 +223,8 @@ fn writer_free(w: i64) (r: i64) {
 //   +48  how many of its streams are open (a process)
 //   +56  how it ended (a process; see proc_start)
 //   +64  bits: 1 it has sent its description, 2 it is ready, 4 its nodes
-//        have finished, 8 it has ended, 16 a page has joined
+//        have finished, 8 it has ended, 16 a page has joined, 32 it is
+//        lost, 64 for good
 //   +72  a page: its key, 32 digits and a zero byte
 //   +112 a daemon: its address, +128 its port
 //   +136 its token, +144 the length, +152 its address as a text
@@ -215,6 +234,14 @@ fn writer_free(w: i64) (r: i64) {
 //   +216 the socket of another daemon, +224 the encrypted connection on it
 //        (lib/secure.al), +232 its link
 //   +240 a page: its link
+//   +248 the group that it belongs to (the number of the first part of the
+//        group, from 1), or 0
+//   +256 its name for the client: "workers[1]", or its hosts
+//   +264 how many coroutines work for it
+//   +272 when to try again, +280 how often it was lost in a row, +288
+//        since when it is ready (__clock_ns)
+//   +296 why it was lost, a text, or 0
+//   +304 the first part of a group: since when no host of it is ready
 //
 // An edge (128 bytes):
 //   +0   its name, +8 1 for messages, +16 its size
@@ -226,24 +253,34 @@ fn writer_free(w: i64) (r: i64) {
 //   +72  the part that got the last value
 //   +80  how many values went over it, +88 how many bytes
 //   +96  1 when the writers know that nobody reads
+//   +104 1 when it has ended: the readers know that no more comes
+//   +112 1 when nodes on a group write it, 2 when their work waits until
+//        there is room in the queue
+//   +120 1 when hub_edge has to look at it again
 //
-// A cell (64 bytes):
-//   +0   1 the part writes the edge: 1 it may, 2 it has finished
+// A cell (96 bytes):
+//   +0   1 the part writes the edge: 1 it may, 2 it has finished, 3 it
+//        would, but this host of a group is not there
 //   +8   the part reads the edge: 1 it does, 2 its nodes have finished and
 //        values may come back, 3 nothing comes back any more, 4 it knows
-//        that no more values come
+//        that no more values come, 5 it would, but is not there
 //   +16  how many values it can take
 //   +24  how many values it may send
 //   +32  how many of its values left the queue, and it does not know yet
 //   +40  how many values it may have that its nodes have not taken
 //   +48  how many of its nodes read the edge
+//   a part of a group:
+//   +56  the values that it works on: a list of messages (lib/msg.al)
+//        with the words next, number, how often the host that had it was
+//        lost << 40 | length, and the value as in the queue; +64 the last
+//   +72  the number of the next one
 
 fn hub_cell(g: i64, e: i64, i: i64) (r: i64) {
-    mut r = __mem_load(g + 64) + (e * 32 + i) * 64
+    mut r = __mem_load(g + 64) + (e * 32 + i) * 96
 }
 
 fn hub_part(g: i64, i: i64) (r: i64) {
-    mut r = __mem_load(g + 40) + i * 256
+    mut r = __mem_load(g + 40) + i * 320
 }
 
 fn hub_wake(g: i64) (r: i64) {
@@ -262,6 +299,30 @@ fn hub_spawn(g: i64, c: i64) (r: i64) {
     mut r = spawn(g_q, c)
 }
 
+// Start the coroutine c for the part p of the graph g, or for the client
+// (p is 0); it calls part_end at its end.
+fn part_spawn(g: i64, p: i64, c: i64) (r: i64) {
+    if p != 0 {
+        __mem_store(p + 264, __mem_load(p + 264) + 1)
+    }
+    mut r = hub_spawn(g, c)
+}
+fn part_end(g: i64, p: i64) (r: i64) {
+    if p != 0 {
+        __mem_store(p + 264, __mem_load(p + 264) - 1)
+        mut r = hub_look(g)
+    }
+    mut r = hub_less(g)
+}
+
+// Wake hub_groups.
+fn hub_look(g: i64) (r: i64) {
+    mut r = 0
+    if __mem_load(g + 296) != 0 {
+        mut r = __chan_send(__mem_load(g + 296), 1)
+    }
+}
+
 // === Lines for the client ===
 
 fn hub_line(g: i64, b: i64) (r: i64) {
@@ -276,7 +337,7 @@ fn hub_host(g: i64, p: i64) (r: i64) {
     mut r = http_scratch(__mem_load(g + 16))
     let e: i64 = buf_clear(r)
     mut e = buf_str(r, "{\"host\":")
-    mut e = json_put_cstr(r, __mem_load(p + 16))
+    mut e = json_put_cstr(r, __mem_load(p + 256))
 }
 
 // Output of the part p: which is 79 or 88.
@@ -314,9 +375,36 @@ fn hub_event(g: i64, p: i64, key: i64, v: i64) (r: i64) {
 
 // === The end of a graph ===
 
+// Everything that still works for the part q is stopped.  text is for a
+// page: why; good is 1 when all went well, 2 when the graph goes on
+// without this host of a group.
+fn part_stop(q: i64, good: i64, host: i64, text: i64) (r: i64) {
+    mut r = 0
+    if __mem_load(q + 32) > 0 {
+        mut r = proc_stop(__mem_load(q + 32))
+    }
+    if __mem_load(q + 40) != 0 {
+        mut r = writer_end(__mem_load(q + 40), 2)
+        if __mem_load(q + 24) == 3 && __mem_load(__mem_load(q + 40) + 48) != 0 {
+            mut r = page_bye(__mem_load(__mem_load(q + 40) + 48), good, host, text)
+        }
+    }
+    if __mem_load(q + 24) == 2 && __mem_load(q + 216) > 0 {
+        // this also ends a connection that is not there yet
+        mut r = proc_shutdown(__mem_load(q + 216))
+    }
+}
+
 // The graph is over: why is a text, 0 when all went well, and p the part
 // that failed, or 0.  Everything that still works for it is stopped.
 fn hub_over(g: i64, why: i64, p: i64) (r: i64) {
+    let host: i64 = 0
+    if p != 0 {
+        mut host = __mem_load(p + 256)
+    }
+    mut r = hub_over_at(g, why, host)
+}
+fn hub_over_at(g: i64, why: i64, host: i64) (r: i64) {
     let i: i64 = 0
     mut r = 0
     if __mem_load(g + 72) < 2 {
@@ -324,27 +412,13 @@ fn hub_over(g: i64, why: i64, p: i64) (r: i64) {
         if why != 0 {
             // a copy: the text may belong to a buffer
             __mem_store(g + 80, cat(why, 0, 0))
-            if p != 0 {
-                __mem_store(g + 88, __mem_load(p + 16))
-            }
+            __mem_store(g + 88, host)
         }
         while i < __mem_load(g + 32) {
-            let q: i64 = hub_part(g, i)
-            if __mem_load(q + 32) > 0 {
-                mut r = proc_stop(__mem_load(q + 32))
-            }
-            if __mem_load(q + 40) != 0 {
-                mut r = writer_end(__mem_load(q + 40), 2)
-                if __mem_load(q + 24) == 3 && __mem_load(__mem_load(q + 40) + 48) != 0 {
-                    mut r = page_bye(g, __mem_load(__mem_load(q + 40) + 48))
-                }
-            }
-            if __mem_load(q + 24) == 2 && __mem_load(q + 216) > 0 {
-                // this also ends a connection that is not there yet
-                mut r = proc_shutdown(__mem_load(q + 216))
-            }
+            mut r = part_stop(hub_part(g, i), 1 - (why != 0), __mem_load(g + 88), __mem_load(g + 80))
             mut i = i + 1
         }
+        mut r = hub_look(g)
         if __mem_load(g + 224) > 0 {
             mut r = proc_stop(__mem_load(g + 224))
         }
@@ -353,11 +427,107 @@ fn hub_over(g: i64, why: i64, p: i64) (r: i64) {
     mut r = 0
 }
 
-// "A B C" as the reason.
-fn hub_fail(g: i64, p: i64, a: i64, b: i64, c: i64) (r: i64) {
+// The part p is not there any more, for the reason "A B C": a lost host
+// of a group, or the end of the graph.  With forever 1 nobody needs to try
+// it again.
+fn hub_fail(p: i64, forever: i64, a: i64, b: i64, c: i64) (r: i64) {
     let s: i64 = cat(a, b, c)
-    mut r = hub_over(g, s, p)
+    mut r = part_lost(p, s, forever)
     mut r = cat_free(s)
+}
+
+// The part p has done its work: after the last one the graph is over.
+fn part_over(p: i64) (r: i64) {
+    let g: i64 = __mem_load(p)
+    mut r = 0
+    if (__mem_load(p + 64) & 8) == 0 {
+        __mem_store(p + 64, __mem_load(p + 64) | 8)
+        __mem_store(g + 120, __mem_load(g + 120) + 1)
+        if __mem_load(g + 120) == __mem_load(g + 32) {
+            mut r = hub_over(g, 0, 0)
+        }
+    }
+}
+
+fn part_lost(p: i64, why: i64, forever: i64) (r: i64) {
+    let g: i64 = __mem_load(p)
+    let bits: i64 = __mem_load(p + 64)
+    let e: i64 = 0
+    let moved: i64 = 0
+    let often: i64 = 0
+    mut r = 0
+    if __mem_load(g + 72) < 2 && (bits & 40) == 0 {
+        if __mem_load(p + 248) == 0 {
+            mut r = hub_over(g, why, p)
+        } else {
+        if (bits & 4) != 0 {
+            // its work was done
+            mut r = part_stop(p, 1, 0, 0)
+            mut r = part_over(p)
+        } else {
+            __mem_store(p + 64, bits | 32 | (forever * 64))
+            while e < __mem_load(g + 48) {
+                let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
+                if __mem_load(cell) > 0 {
+                    __mem_store(cell, 3)
+                }
+                if __mem_load(cell + 8) > 0 {
+                    mut r = hub_back(g, e, __mem_load(p + 8), 1)
+                    mut moved = moved + (r & 4294967295)
+                    if (r >> 32) > often {
+                        mut often = r >> 32
+                    }
+                    __mem_store(cell + 8, 5)
+                }
+                __mem_store(cell + 16, 0)
+                __mem_store(cell + 24, 0)
+                __mem_store(cell + 32, 0)
+                __mem_store(cell + 40, 0)
+                __mem_store(cell + 48, 0)
+                __mem_store(cell + 72, 0)
+                mut e = e + 1
+            }
+            if __mem_load(p + 296) != 0 {
+                mut r = cat_free(__mem_load(p + 296))
+            }
+            __mem_store(p + 296, cat(why, 0, 0))
+            mut r = say("graph ")
+            mut r = say_num(__mem_load(__mem_load(g)))
+            mut r = say(": ")
+            mut r = say(__mem_load(p + 256))
+            mut r = say(" is lost: ")
+            mut r = say(why)
+            mut r = say("\n")
+            let b: i64 = hub_host(g, p)
+            mut r = buf_str(b, ",\"lost\":")
+            mut r = json_put_cstr(b, why)
+            mut r = put_num(b, 0, "moved", moved)
+            mut r = buf_byte(b, '}')
+            mut r = hub_line(g, b)
+            mut r = part_stop(p, 2, 0, why)
+            // 1, 2, 4, ... 30 seconds; from 1 again when it was there for
+            // a while
+            let now: i64 = __clock_ns()
+            if __mem_load(p + 288) != 0 && now - __mem_load(p + 288) > 30000000000 {
+                __mem_store(p + 280, 0)
+            }
+            let wait: i64 = 1 << __mem_load(p + 280)
+            if wait >= 30 {
+                mut wait = 30
+            } else {
+                __mem_store(p + 280, __mem_load(p + 280) + 1)
+            }
+            __mem_store(p + 288, 0)
+            __mem_store(p + 272, now + wait * 1000000000)
+            if often >= 5 {
+                mut r = hub_over(g, "one value was on 5 hosts that were lost: the work on it may be the reason", p)
+            }
+            mut r = hub_edges_of(g, p)
+            mut r = hub_spare(g)
+            mut r = hub_look(g)
+        }
+        }
+    }
 }
 
 // The part p has ended with the status k; text is what a page says.
@@ -367,14 +537,23 @@ fn hub_ended(g: i64, p: i64, k: i64, text: [u8]) (r: i64) {
     let n: i64 = 0
     mut r = 0
     if (bits & 8) == 0 && __mem_load(g + 72) < 2 {
-        __mem_store(p + 64, bits | 8)
         if k == 0 && (bits & 4) != 0 {
             mut r = hub_event(g, p, "status", 0)
             mut r = writer_end(__mem_load(p + 40), 2)
-            __mem_store(g + 120, __mem_load(g + 120) + 1)
-            if __mem_load(g + 120) == __mem_load(g + 32) {
-                mut r = hub_over(g, 0, 0)
-            }
+            mut r = part_over(p)
+        } else {
+        // SIGHUP, SIGINT, SIGKILL and SIGTERM come from outside: the
+        // machine goes down, or has too little memory
+        if __mem_load(p + 248) != 0 && (k == 257 || k == 258 || k == 265 || k == 271) {
+            mut r = buf_init(b, 32)
+            mut r = buf_str(b, "ended by signal ")
+            mut r = buf_num(b, k - 256)
+            mut r = buf_byte(b, 0)
+            mut r = part_lost(p, buf_ptr(b), 0)
+            mut r = buf_free(b)
+        } else {
+        if __mem_load(p + 248) != 0 && k == 127 && (bits & 1) == 0 && text.len == 0 {
+            mut r = part_lost(p, "the program cannot start", 1)
         } else {
             mut r = buf_init(b, 256)
             if k < 256 {
@@ -407,6 +586,8 @@ fn hub_ended(g: i64, p: i64, k: i64, text: [u8]) (r: i64) {
             mut r = buf_byte(b, 0)
             mut r = hub_over(g, buf_ptr(b), p)
             mut r = buf_free(b)
+        }
+        }
         }
     }
     mut r = 0
@@ -461,7 +642,7 @@ fn hub_pop(g: i64, e: i64, b: i64) (r: i64) {
         mut at = 0
     }
     __mem_store(x + 48, at)
-    // 255: it came back from a reader, and its writer had this already
+    // 255: it came from a group, or back from a reader, and its writer had this already
     if from < 32 {
         let cell: i64 = hub_cell(g, e, from)
         __mem_store(cell + 32, __mem_load(cell + 32) + 1)
@@ -478,8 +659,12 @@ fn hub_pass(g: i64, e: i64, i: i64, n: i64) (r: i64) {
     if w != 0 {
         let b: i64 = w + 8
         let from: i64 = buf_len(b)
+        let group: i64 = __mem_load(hub_part(g, i) + 248)
         mut r = hub_head(b, 68, e, 0, 0)
         while k < n && buf_len(b) - from < 262144 {
+            if group != 0 {
+                mut r = hub_keep(x, cell)
+            }
             mut r = hub_pop(g, e, b)
             mut k = k + 1
         }
@@ -493,8 +678,264 @@ fn hub_pass(g: i64, e: i64, i: i64, n: i64) (r: i64) {
     mut r = k
 }
 
-// Pass on what can go over edge e, and tell its ends what is new.
+// Keep a copy of the first value in the queue of the edge x, which goes
+// to a part of a group, the one of the cell.
+fn hub_keep(x: i64, cell: i64) (r: i64) {
+    let a: i64 = buf_ptr(x + 24) + __mem_load(x + 48)
+    let h: i64 = __mem_load(a)
+    let len: i64 = 8
+    if __mem_load(x + 8) == 1 {
+        mut len = ((h & 4294967295) + 7) / 8 * 8
+    }
+    let m: msg = msg_new(24 + len)
+    __mem_store(m + 16, 0)
+    __mem_store(m + 24, __mem_load(cell + 72))
+    __mem_store(m + 32, h)
+    mut r = msg_move(m + 40, a + 8, len)
+    __mem_store(cell + 72, __mem_load(cell + 72) + 1)
+    if __mem_load(cell + 56) == 0 {
+        __mem_store(cell + 56, m)
+    } else {
+        __mem_store(__mem_load(cell + 64) + 16, m)
+    }
+    __mem_store(cell + 64, m)
+}
+
+// The values on which the part i works go back to the front of the queue
+// of the edge e, and lost (1 or 0) is added to the number of hosts that
+// were lost with them: how many values | the largest such number << 32.
+fn hub_back(g: i64, e: i64, i: i64, lost: i64) (r: i64) {
+    let x: i64 = __mem_load(g + 56) + e * 128
+    let cell: i64 = hub_cell(g, e, i)
+    let m: i64 = __mem_load(cell + 56)
+    let b: i64 = __alloca(32)
+    let k: i64 = 0
+    let most: i64 = 0
+    mut r = 0
+    if m != 0 {
+        mut r = buf_init(b, 4096)
+        while m != 0 {
+            let h: i64 = __mem_load(m + 32)
+            let n: i64 = (h >> 40) + lost
+            let next: i64 = __mem_load(m + 16)
+            if n > most {
+                mut most = n
+            }
+            __mem_store(m + 32, (h & 4294967295) | (255 << 32) | (n << 40))
+            mut r = buf_bytes(b, m + 32, msg_len(m) - 16)
+            __mem_store(x + 88, __mem_load(x + 88) - (msg_len(m) - 24))
+            mut r = msg_free(m)
+            mut k = k + 1
+            mut m = next
+        }
+        let q: [u8] = buf_view(x + 24)
+        mut r = buf_add(b, q[__mem_load(x + 48)..])
+        mut r = buf_free(x + 24)
+        mut r = buf_copy(x + 24, b, 24)
+        __mem_store(x + 48, 0)
+        __mem_store(x + 56, __mem_load(x + 56) + k)
+        __mem_store(x + 80, __mem_load(x + 80) - k)
+        __mem_store(cell + 56, 0)
+        __mem_store(cell + 64, 0)
+        mut r = k | (most << 32)
+    }
+}
+
+// The part p of a group has done the value of the edge e that s names,
+// and s has the count results too.  1, or 0 when this is not right.
+fn hub_commit(g: i64, p: i64, e: i64, s: [u8], count: i64) (r: i64) {
+    let i: i64 = __mem_load(p + 8)
+    let cell: i64 = hub_cell(g, e, i)
+    let at: i64 = 8
+    let k: i64 = 0
+    let last: i64 = 0 - 1
+    let v: i64 = 0
+    mut r = 0
+    if s.len >= 8 {
+        // the value is among the first ones that it has
+        let before: i64 = 0
+        let m: i64 = __mem_load(cell + 56)
+        let go: i64 = 1
+        while go == 1 {
+            mut go = 0
+            if m != 0 {
+                if __mem_load(m + 24) != __mem_load(s.ptr) {
+                    mut before = m
+                    mut m = __mem_load(m + 16)
+                    mut go = 1
+                }
+            }
+        }
+        if m != 0 {
+            if before == 0 {
+                __mem_store(cell + 56, __mem_load(m + 16))
+            } else {
+                __mem_store(before + 16, __mem_load(m + 16))
+            }
+            if __mem_load(cell + 64) == m {
+                __mem_store(cell + 64, before)
+            }
+            mut v = msg_free(m)
+            __mem_store(cell + 16, __mem_load(cell + 16) + 1)
+            mut r = 1
+        }
+    }
+    while k < count && r == 1 {
+        let n: i64 = 8
+        let to: i64 = 0 - 1
+        if at + 16 <= s.len {
+            mut to = __mem_load(s.ptr + at)
+            mut at = at + 8
+        }
+        mut r = 0
+        if to >= 0 && to < __mem_load(g + 48) {
+            let x: i64 = __mem_load(g + 56) + to * 128
+            if __mem_load(hub_cell(g, to, i)) == 1 {
+                if __mem_load(x + 8) == 1 {
+                    mut n = 8 + ((__mem_load(s.ptr + at) & 4294967295) + 7) / 8 * 8
+                }
+                if at + n <= s.len {
+                    mut r = 1
+                    if to != last && last >= 0 {
+                        mut v = hub_edge(g, last)
+                    }
+                    mut last = to
+                    if __mem_load(x + 96) == 0 {
+                        mut r = hub_values(g, to, 255, s[at..at + n], 1)
+                    }
+                    mut at = at + n
+                }
+            }
+        }
+        mut k = k + 1
+    }
+    if at != s.len {
+        mut r = 0
+    }
+    if last >= 0 {
+        mut v = hub_edge(g, last)
+    }
+}
+
+// 1 while the group has work to do, or may get some: an edge that its
+// nodes read (for e: only those that write the edge e) has not ended.
+fn hub_needs(g: i64, group: i64, e: i64) (r: i64) {
+    let d: i64 = __mem_load(g + 280)
+    let i: i64 = 0
+    mut r = 0
+    while i < __mem_load(g + 288) {
+        if __mem_load(d) == group && (__mem_load(d + 8) == e || e < 0) {
+            let x: i64 = __mem_load(g + 56) + __mem_load(d + 16) * 128
+            if __mem_load(x + 104) + __mem_load(x + 96) == 0 {
+                mut r = 1
+            }
+        }
+        mut d = d + 24
+        mut i = i + 1
+    }
+}
+
+// 1 when there is room for the results of the edge e that nodes of the
+// group read.
+fn hub_room(g: i64, group: i64, e: i64) (r: i64) {
+    let d: i64 = __mem_load(g + 280)
+    let i: i64 = 0
+    mut r = 1
+    while i < __mem_load(g + 288) {
+        if __mem_load(d) == group && __mem_load(d + 16) == e && __mem_load(d + 8) >= 0 {
+            let x: i64 = __mem_load(g + 56) + __mem_load(d + 8) * 128
+            if __mem_load(x + 56) >= __mem_load(x + 16) && __mem_load(x + 96) == 0 {
+                __mem_store(x + 112, 2)
+                mut r = 0
+            }
+        }
+        mut d = d + 24
+        mut i = i + 1
+    }
+}
+
+// hub_edge is to look at the edge e again.
+fn hub_again(g: i64, e: i64) (r: i64) {
+    let x: i64 = __mem_load(g + 56) + e * 128
+    mut r = 0
+    if __mem_load(x + 120) == 0 {
+        __mem_store(x + 120, 1)
+        __mem_store(g + 312, __mem_load(g + 312) + 1)
+    }
+}
+
+// The same for the edges that nodes on groups read when they write the
+// edge e (way 8), or that they write when they read it (way 16).
+fn hub_again_for(g: i64, e: i64, way: i64) (r: i64) {
+    let d: i64 = __mem_load(g + 280)
+    let i: i64 = 0
+    mut r = 0
+    while i < __mem_load(g + 288) {
+        if __mem_load(d + way) == e && __mem_load(d + 24 - way) >= 0 {
+            mut r = hub_again(g, __mem_load(d + 24 - way))
+        }
+        mut d = d + 24
+        mut i = i + 1
+    }
+}
+
+// Something is new about the edge e: pass on what can go, and tell its
+// ends.
 fn hub_edge(g: i64, e: i64) (r: i64) {
+    let i: i64 = 0
+    if __mem_load(g + 304) == 1 {
+        mut r = hub_again(g, e)
+    } else {
+        __mem_store(g + 304, 1)
+        mut r = hub_edge_now(g, e)
+        while __mem_load(g + 312) > 0 {
+            mut i = 0
+            while i < __mem_load(g + 48) {
+                let x: i64 = __mem_load(g + 56) + i * 128
+                if __mem_load(x + 120) == 1 {
+                    __mem_store(x + 120, 0)
+                    __mem_store(g + 312, __mem_load(g + 312) - 1)
+                    mut r = hub_edge_now(g, i)
+                }
+                mut i = i + 1
+            }
+        }
+        __mem_store(g + 304, 0)
+    }
+}
+
+// All edges of the part p.
+fn hub_edges_of(g: i64, p: i64) (r: i64) {
+    let e: i64 = 0
+    mut r = 0
+    while e < __mem_load(g + 48) && __mem_load(g + 72) == 1 {
+        let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
+        if __mem_load(cell) + __mem_load(cell + 8) > 0 {
+            mut r = hub_edge(g, e)
+        }
+        mut e = e + 1
+    }
+}
+
+// The hosts of groups that are not there and have nothing to do any more
+// have ended.
+fn hub_spare(g: i64) (r: i64) {
+    let i: i64 = 0
+    mut r = 0
+    while i < __mem_load(g + 32) && __mem_load(g + 72) == 1 {
+        let p: i64 = hub_part(g, i)
+        let bits: i64 = __mem_load(p + 64)
+        if __mem_load(p + 248) != 0 && (bits & 8) == 0 && ((bits & 2) == 0 || (bits & 32) != 0) {
+            if hub_needs(g, __mem_load(p + 248), 0 - 1) == 0 {
+                mut r = part_stop(p, 1, 0, 0)
+                mut r = part_over(p)
+            }
+        }
+        mut i = i + 1
+    }
+}
+
+fn hub_edge_now(g: i64, e: i64) (r: i64) {
     let x: i64 = __mem_load(g + 56) + e * 128
     let parts: i64 = __mem_load(g + 32)
     let i: i64 = 0
@@ -503,7 +944,10 @@ fn hub_edge(g: i64, e: i64) (r: i64) {
     let reading: i64 = 0    // parts that read
     let leaving: i64 = 0    // parts from which values may come back
     let holding: i64 = 0    // parts with values that no node has taken yet
+    let working: i64 = 0    // parts of groups with values that are not done
+    let away: i64 = 0       // hosts of groups that would read, but are lost
     let cell: i64 = 0
+    let group: i64 = 0
     mut r = 0
     while go == 1 {
         // the readers that can take something, and the next one of them
@@ -515,9 +959,15 @@ fn hub_edge(g: i64, e: i64) (r: i64) {
             let k: i64 = (__mem_load(x + 72) + i) % parts
             mut cell = hub_cell(g, e, k)
             if __mem_load(cell + 8) == 1 && __mem_load(cell + 16) > 0 {
-                mut ready = ready + 1
-                if next < 0 {
-                    mut next = k
+                mut group = __mem_load(hub_part(g, k) + 248)
+                if group != 0 {
+                    mut group = 1 - hub_room(g, group, e)
+                }
+                if group == 0 {
+                    mut ready = ready + 1
+                    if next < 0 {
+                        mut next = k
+                    }
                 }
             }
             mut i = i + 1
@@ -540,16 +990,40 @@ fn hub_edge(g: i64, e: i64) (r: i64) {
     while i < parts {
         mut cell = hub_cell(g, e, i)
         if __mem_load(cell) == 1 { mut writing = writing + 1 }
+        if __mem_load(cell) == 3 {
+            mut writing = writing + hub_needs(g, __mem_load(hub_part(g, i) + 248), e)
+        }
         if __mem_load(cell + 8) == 1 {
             mut reading = reading + 1
             if __mem_load(cell + 16) < __mem_load(cell + 40) { mut holding = holding + 1 }
         }
+        if __mem_load(cell + 56) != 0 { mut working = working + 1 }
         if __mem_load(cell + 8) == 2 { mut leaving = leaving + 1 }
+        if __mem_load(cell + 8) == 5 {
+            // it counts while no other host of its group has finished
+            // early
+            mut group = __mem_load(hub_part(g, i) + 248)
+            let k: i64 = 0
+            let early: i64 = 0
+            while k < parts {
+                if __mem_load(hub_part(g, k) + 248) == group && __mem_load(hub_cell(g, e, k) + 8) == 3 {
+                    mut early = 1
+                }
+                mut k = k + 1
+            }
+            if early == 0 {
+                mut away = away + 1
+            }
+        }
         mut i = i + 1
     }
+    let readers: i64 = reading + away
     // nobody reads it any more: the writers learn it, the values go
-    if reading == 0 && __mem_load(x + 96) == 0 {
+    if readers == 0 && __mem_load(x + 96) == 0 {
         __mem_store(x + 96, 1)
+        mut r = hub_again_for(g, e, 8)
+        mut r = hub_again_for(g, e, 16)
+        mut reading = 0
         mut i = 0
         while i < parts {
             if __mem_load(hub_cell(g, e, i)) == 1 {
@@ -558,14 +1032,18 @@ fn hub_edge(g: i64, e: i64) (r: i64) {
             mut i = i + 1
         }
     }
-    if reading == 0 {
+    if readers == 0 {
         while __mem_load(x + 56) > 0 {
             mut r = hub_pop(g, e, 0)
         }
     }
     // the end: with several readers only when all values are taken, as one
     // may still finish early and leave its values to the others
-    if writing == 0 && leaving == 0 && __mem_load(x + 56) == 0 && (reading == 1 || holding == 0) {
+    if writing == 0 && leaving == 0 && working == 0 && __mem_load(x + 56) == 0 && (readers == 1 || holding == 0) {
+        if __mem_load(x + 104) == 0 {
+            __mem_store(x + 104, 1)
+            mut r = hub_again_for(g, e, 16)
+        }
         mut i = 0
         while i < parts {
             mut cell = hub_cell(g, e, i)
@@ -583,12 +1061,20 @@ fn hub_edge(g: i64, e: i64) (r: i64) {
         let owed: i64 = __mem_load(cell + 32)
         if owed > 0 {
             __mem_store(cell + 32, 0)
-            if __mem_load(cell) == 1 && reading > 0 {
+            if __mem_load(cell) == 1 && readers > 0 {
                 __mem_store(cell + 24, __mem_load(cell + 24) + owed)
                 mut r = hub_send(g, i, 67, e, owed)
             }
         }
         mut i = i + 1
+    }
+    // work that waits for room here goes on
+    if __mem_load(x + 112) == 2 && (__mem_load(x + 56) < __mem_load(x + 16) || readers == 0) {
+        __mem_store(x + 112, 1)
+        mut r = hub_again_for(g, e, 8)
+    }
+    if __mem_load(x + 104) + __mem_load(x + 96) > 0 {
+        mut r = hub_spare(g)
     }
     mut r = 0
 }
@@ -636,8 +1122,8 @@ fn hub_values(g: i64, e: i64, from: i64, s: [u8], count: i64) (r: i64) {
 // === Frames ===
 
 // How many values of the edge e each part may have that its nodes have
-// not taken.
-fn hub_share(g: i64, e: i64) (r: i64) {
+// not taken; only: for this part alone, -1: for all.
+fn hub_share(g: i64, e: i64, only: i64) (r: i64) {
     let size: i64 = __mem_load(__mem_load(g + 56) + e * 128 + 16)
     let parts: i64 = __mem_load(g + 32)
     let i: i64 = 0
@@ -655,12 +1141,51 @@ fn hub_share(g: i64, e: i64) (r: i64) {
             mut n = size * nodes / all
             if n <= nodes { mut n = nodes + 1 }
             if n > size { mut n = size }
+            if __mem_load(hub_part(g, i) + 248) != 0 {
+                // a host of a group keeps a value until it is done
+                mut n = n + nodes
+            }
         }
-        __mem_store(cell + 16, n)
-        __mem_store(cell + 40, n)
+        if i == only || only < 0 {
+            __mem_store(cell + 16, n)
+            __mem_store(cell + 40, n)
+        }
         mut i = i + 1
     }
     mut r = 0
+}
+
+// 1 when the part p is there: ready, and neither lost nor at its end.
+fn part_there(p: i64) (r: i64) {
+    mut r = 0
+    if (__mem_load(p + 64) & 42) == 2 {
+        mut r = 1
+    }
+}
+
+// 1 when all parts are ready, or, of a group, one.
+fn hub_all_there(g: i64) (r: i64) {
+    let i: i64 = 0
+    let k: i64 = 0
+    mut r = 1
+    while i < __mem_load(g + 32) {
+        let p: i64 = hub_part(g, i)
+        let group: i64 = __mem_load(p + 248)
+        let there: i64 = part_there(p)
+        if group == i + 1 {
+            mut k = 0
+            while k < __mem_load(g + 32) {
+                if __mem_load(hub_part(g, k) + 248) == group {
+                    mut there = there + part_there(hub_part(g, k))
+                }
+                mut k = k + 1
+            }
+        }
+        if there == 0 && (group == 0 || group == i + 1) {
+            mut r = 0
+        }
+        mut i = i + 1
+    }
 }
 
 // All parts are ready: the nodes may run.
@@ -674,30 +1199,65 @@ fn hub_go(g: i64) (r: i64) {
     mut r = buf_str(b, "{\"started\":true}")
     mut r = hub_line(g, b)
     while e < edges {
-        mut r = hub_share(g, e)
+        mut r = hub_share(g, e, 0 - 1)
         mut e = e + 1
     }
     while i < __mem_load(g + 32) {
-        let w: i64 = __mem_load(hub_part(g, i) + 40)
-        mut r = hub_head(w + 8, 83, 0, 0, edges * 8)
-        mut e = 0
-        while e < edges {
-            mut r = buf_bytes(w + 8, hub_cell(g, e, i) + 40, 8)
-            mut e = e + 1
+        if part_there(hub_part(g, i)) == 1 {
+            mut r = part_go(g, i)
         }
-        mut e = 0
-        while e < edges {
-            let x: i64 = __mem_load(g + 56) + e * 128
-            let cell: i64 = hub_cell(g, e, i)
-            if __mem_load(x + 64) == 1 && __mem_load(cell) == 1 {
-                __mem_store(cell + 24, __mem_load(x + 16))
-                mut r = hub_head(w + 8, 67, e, __mem_load(x + 16), 0)
-            }
-            mut e = e + 1
-        }
-        mut r = writer_wake(w)
         mut i = i + 1
     }
+}
+
+// The nodes of part i may run.
+fn part_go(g: i64, i: i64) (r: i64) {
+    let edges: i64 = __mem_load(g + 48)
+    let w: i64 = __mem_load(hub_part(g, i) + 40)
+    let group: i64 = __mem_load(hub_part(g, i) + 248)
+    let e: i64 = 0
+    mut r = hub_head(w + 8, 83, 0, 0, edges * 8)
+    while e < edges {
+        mut r = buf_bytes(w + 8, hub_cell(g, e, i) + 40, 8)
+        mut e = e + 1
+    }
+    mut e = 0
+    while e < edges {
+        let x: i64 = __mem_load(g + 56) + e * 128
+        let cell: i64 = hub_cell(g, e, i)
+        if __mem_load(x + 64) == 1 && __mem_load(cell) == 1 && group == 0 {
+            __mem_store(cell + 24, __mem_load(x + 16))
+            mut r = hub_head(w + 8, 67, e, __mem_load(x + 16), 0)
+        }
+        if group != 0 {
+            if __mem_load(cell) == 3 {
+                __mem_store(cell, 1)
+                if __mem_load(x + 96) == 1 {
+                    mut r = hub_head(w + 8, 75, e, 0, 0)
+                }
+            }
+            if __mem_load(cell + 8) == 5 {
+                __mem_store(cell + 8, 1)
+                if __mem_load(x + 96) + __mem_load(x + 104) > 0 {
+                    __mem_store(cell + 8, 4)
+                    mut r = hub_head(w + 8, 69, e, 0, 0)
+                }
+            }
+        }
+        mut e = e + 1
+    }
+    mut r = writer_wake(w)
+}
+
+// A host of a group is ready while the graph runs.
+fn part_join(g: i64, p: i64) (r: i64) {
+    let e: i64 = 0
+    while e < __mem_load(g + 48) {
+        mut r = hub_share(g, e, __mem_load(p + 8))
+        mut e = e + 1
+    }
+    mut r = part_go(g, __mem_load(p + 8))
+    mut r = hub_edges_of(g, p)
 }
 
 fn hub_same(a: [u8], b: [u8]) (r: i64) {
@@ -723,7 +1283,29 @@ fn hub_about_edge(g: i64, p: i64, kind: i64, e: i64, count: i64, s: [u8]) (r: i6
         let cell: i64 = hub_cell(g, e, i)
         let writes: i64 = __mem_load(cell)
         let reads: i64 = __mem_load(cell + 8)
-        if __mem_load(x + 64) == 1 {
+        let group: i64 = __mem_load(p + 248)
+        if group != 0 {
+            if kind == 86 && reads == 1 {
+                mut r = hub_commit(g, p, e, s, count)
+            }
+            if kind == 69 && writes == 1 {
+                __mem_store(cell, 2)
+                mut r = 1
+            }
+            if kind == 75 && reads > 0 {
+                mut r = 1
+                if reads == 1 {
+                    // it has finished early; what it did not do is for
+                    // others
+                    let b: i64 = hub_back(g, e, i, 0)
+                    __mem_store(cell + 8, 3)
+                }
+            }
+            if r == 1 {
+                let b: i64 = hub_edge(g, e)
+            }
+        }
+        if __mem_load(x + 64) == 1 && group == 0 {
             if kind == 68 && writes == 1 {
                 mut r = 1
                 // nobody reads: the part does not know it yet
@@ -785,6 +1367,10 @@ fn hub_nodes(g: i64, p: i64, s: [u8]) (r: i64) {
         if n < 0 || n > 1048576 {
             mut n = 1
         }
+        if __mem_load(p + 248) != 0 && n < 1 {
+            // such a part may have at least one value
+            mut n = 1
+        }
         if __mem_load(cell + 8) == 0 {
             mut n = 0
         }
@@ -829,7 +1415,7 @@ fn hub_frame(p: i64, f: i64, n: i64) (r: i64) {
             mut r = hub_over(g, 0, 0)
         }
     } else {
-    if __mem_load(g + 72) < 2 && (bits & 8) == 0 {
+    if __mem_load(g + 72) < 2 && (bits & 40) == 0 {
         if kind == 79 || kind == 88 {
             mut r = hub_text(g, p, kind, s)
             mut ok = 1
@@ -849,10 +1435,14 @@ fn hub_frame(p: i64, f: i64, n: i64) (r: i64) {
             mut ok = 1
             mut r = hub_nodes(g, p, s)
             __mem_store(p + 64, bits | 2)
-            __mem_store(g + 256, __mem_load(g + 256) + 1)
+            __mem_store(p + 288, __clock_ns())
             mut r = hub_event(g, p, "ready", 1)
-            if __mem_load(g + 256) == __mem_load(g + 32) {
-                mut r = hub_go(g)
+            if __mem_load(g + 72) == 1 {
+                mut r = part_join(g, p)
+            } else {
+                if hub_all_there(g) == 1 {
+                    mut r = hub_go(g)
+                }
             }
         }
         if kind == 90 && (bits & 6) == 2 && hub_done(g, p) == 1 {
@@ -1006,7 +1596,7 @@ fn part_less(p: i64) (r: i64) {
         mut r = hub_frame(p, f, 16)
         mut r = writer_end(__mem_load(p + 40), 2)
     }
-    mut r = hub_less(__mem_load(p))
+    mut r = part_end(__mem_load(p), p)
 }
 
 // Start the process of the part p: 1, or 0 when there is no room.
@@ -1016,7 +1606,7 @@ fn part_start(p: i64) (r: i64) {
     let fds: i64 = __alloca(32)
     let path: i64 = program_path(g + 160)
     let args: i64 = __mem_load(g + 128) + 8
-    let name: i64 = cat("part:", __mem_load(p + 16), 0)
+    let name: i64 = cat("part:", __mem_load(p + 256), 0)
     let k: i64 = 0
     let e: i64 = 0
     mut r = 1
@@ -1066,11 +1656,11 @@ fn part_start(p: i64) (r: i64) {
     }
     if r == 1 {
         __mem_store(p + 48, 4)
-        __mem_store(p + 40, writer_new(g, proc_pair_fd(pairs, 0), 0, 0))
-        mut e = hub_spawn(g, __coro_create(part_link, p))
-        mut e = hub_spawn(g, __coro_create(part_text, p, proc_pair_fd(pairs + 8, 0), 79))
-        mut e = hub_spawn(g, __coro_create(part_text, p, proc_pair_fd(pairs + 16, 0), 88))
-        mut e = hub_spawn(g, __coro_create(part_exit, p))
+        __mem_store(p + 40, writer_new(g, p, proc_pair_fd(pairs, 0), 0, 0))
+        mut e = part_spawn(g, p, __coro_create(part_link, p))
+        mut e = part_spawn(g, p, __coro_create(part_text, p, proc_pair_fd(pairs + 8, 0), 79))
+        mut e = part_spawn(g, p, __coro_create(part_text, p, proc_pair_fd(pairs + 16, 0), 88))
+        mut e = part_spawn(g, p, __coro_create(part_exit, p))
     }
     mut e = cat_free(name)
     mut e = cat_free(path)
@@ -1154,7 +1744,7 @@ fn far_request(p: i64, step: i64) (r: i64) {
         mut r = buf_byte(b, '/')
         mut r = buf_bytes(b, g + 160, 64)
         mut r = buf_str(b, "/part?hosts=")
-        mut r = far_word(b, __mem_load(p + 16))
+        mut r = far_word(b, __mem_load(p + 256))
         mut r = buf_str(b, "&seconds=")
         mut r = buf_num(b, __mem_load(g + 136))
         while __mem_load(args) != 0 {
@@ -1204,13 +1794,18 @@ fn far_word(b: i64, s: i64) (r: i64) {
     mut r = 0
 }
 
-// Why the other daemon refused: the member "error" of its answer.
+// Why the other daemon refused: the member "error" of its answer.  503
+// is a matter of time; the rest would come again.
 fn far_refused(p: i64, status: i64) (r: i64) {
     let b: i64 = p + 160
     let s: [u8] = view([u8], buf_ptr(b) + g_ans_at, g_ans_len)
     let tape: [i64] = make([i64], json_tape_words(s.len))
     let text: [u8] = make([u8], s.len + 1)
     let n: i64 = 0 - 1
+    let forever: i64 = 1
+    if status >= 500 {
+        mut forever = 0
+    }
     if json_parse(s, tape) > 0 {
         mut n = json_member(s, tape, 0, "error")
         if n >= 0 {
@@ -1219,9 +1814,9 @@ fn far_refused(p: i64, status: i64) (r: i64) {
     }
     if n > 0 {
         mut text[n] = 0
-        mut r = hub_fail(__mem_load(p), p, __mem_load(p + 152), ": ", text.ptr)
+        mut r = hub_fail(p, forever, __mem_load(p + 152), ": ", text.ptr)
     } else {
-        mut r = hub_fail(__mem_load(p), p, __mem_load(p + 152), ": no daemon of this kind answers there", 0)
+        mut r = hub_fail(p, 0, __mem_load(p + 152), ": no daemon of this kind answers there", 0)
     }
     mut r = __release(tape.ptr, tape.len * 8)
     mut r = __release(text.ptr, text.len)
@@ -1229,16 +1824,15 @@ fn far_refused(p: i64, status: i64) (r: i64) {
 
 // The connection of the part p has ended: why, for the client.
 fn far_gone(p: i64) (r: i64) {
-    let g: i64 = __mem_load(p)
     let s: i64 = __mem_load(p + 224)
     let url: i64 = __mem_load(p + 152)
     mut r = 0
     if (__mem_load(p + 64) & 8) == 0 {
         if link_silent(__mem_load(p + 232)) == 1 {
             if secure_ready(s) == 1 {
-                mut r = hub_fail(g, p, "no sign of life from ", url, 0)
+                mut r = hub_fail(p, 0, "no sign of life from ", url, 0)
             } else {
-                mut r = hub_fail(g, p, "no daemon answers at ", url, 0)
+                mut r = hub_fail(p, 0, "no daemon answers at ", url, 0)
             }
         } else {
             if secure_refused(s) == 1 {
@@ -1247,14 +1841,14 @@ fn far_gone(p: i64) (r: i64) {
                 mut r = 0 - 1
                 if a.len >= 12 {
                     if http_same(a.ptr, 12, "http/1.1 401") == 1 {
-                        mut r = hub_fail(g, p, url, " has another token", 0)
+                        mut r = hub_fail(p, 1, url, " has another token", 0)
                     }
                 }
                 if r == 0 - 1 {
-                    mut r = hub_fail(g, p, url, ": no daemon of this version answers there", 0)
+                    mut r = hub_fail(p, 1, url, ": no daemon of this version answers there", 0)
                 }
             } else {
-                mut r = hub_fail(g, p, "the connection to ", url, " is gone")
+                mut r = hub_fail(p, 0, "the connection to ", url, " is gone")
             }
         }
     }
@@ -1274,10 +1868,10 @@ coro part_far(p: i64) {
     mut k = link_silent(l)
     mut e = link_drop(l)
     if net_connected(fd) < 0 || k == 1 {
-        mut e = hub_fail(g, p, "cannot connect to ", __mem_load(p + 152), 0)
+        mut e = hub_fail(p, 0, "cannot connect to ", __mem_load(p + 152), 0)
         mut go = 0
     }
-    if __mem_load(g + 72) == 2 {
+    if __mem_load(g + 72) == 2 || (__mem_load(p + 64) & 40) != 0 {
         mut go = 0
     }
     if go == 1 {
@@ -1290,7 +1884,7 @@ coro part_far(p: i64) {
             __mem_store(p + 224, s)
             __mem_store(p + 232, l)
             mut e = secure_push(s, fd)
-            __mem_store(p + 40, writer_new(g, fd, 0, 0))
+            __mem_store(p + 40, writer_new(g, p, fd, 0, 0))
             __mem_store(__mem_load(p + 40) + 88, s)
         }
     }
@@ -1306,7 +1900,7 @@ coro part_far(p: i64) {
             if step < 3 {
                 mut k = far_answer(b)
                 if k < 0 {
-                    mut e = hub_fail(g, p, __mem_load(p + 152), ": no daemon of this kind answers there", 0)
+                    mut e = hub_fail(p, 0, __mem_load(p + 152), ": no daemon of this kind answers there", 0)
                 }
                 if k > 0 {
                     mut e = 0
@@ -1346,10 +1940,155 @@ coro part_far(p: i64) {
                 mut e = far_gone(p)
             }
         }
-        if __mem_load(g + 72) == 2 {
+        if __mem_load(g + 72) == 2 || (__mem_load(p + 64) & 40) != 0 {
             mut go = 0
         }
     }
+    mut e = part_end(g, p)
+}
+
+// === Hosts of groups ===
+
+// Every coroutine of the part p has ended: give back what they used.
+fn part_clear(p: i64) (r: i64) {
+    let k: i64 = 0
+    mut r = 0
+    while k < 4 && __mem_load(p + 24) == 1 {
+        mut r = part_close(p + 184 + k * 8, 0)
+        mut r = part_close(p + 184 + k * 8, 1)
+        mut k = k + 1
+    }
+    if __mem_load(p + 24) == 2 && __mem_load(p + 216) > 0 {
+        mut r = link_drop(__mem_load(p + 232))
+        mut r = secure_free(__mem_load(p + 224))
+        mut r = net_close(__mem_load(p + 216))
+        __mem_store(p + 216, 0)
+        __mem_store(p + 224, 0)
+        __mem_store(p + 232, 0)
+    }
+    mut r = writer_free(__mem_load(p + 40))
+    __mem_store(p + 40, 0)
+}
+
+// Start the part p: its process, or the connection to the other daemon.
+fn part_begin(p: i64) (r: i64) {
+    let g: i64 = __mem_load(p)
+    mut r = 0
+    if __mem_load(p + 24) == 1 {
+        if part_start(p) == 0 {
+            mut r = hub_fail(p, 0, "no process for this host", 0, 0)
+        }
+    }
+    if __mem_load(p + 24) == 2 {
+        let fd: i64 = net_connect(p + 112, __mem_load(p + 128))
+        if fd < 0 {
+            mut r = hub_fail(p, 0, "cannot connect to ", __mem_load(p + 152), 0)
+        } else {
+            __mem_store(p + 216, fd)
+            mut r = part_spawn(g, p, __coro_create(part_far, p))
+        }
+    }
+}
+
+// The part p of a group, at the time now: a lost one starts again.
+fn group_part(p: i64, now: i64) (r: i64) {
+    let bits: i64 = __mem_load(p + 64)
+    mut r = 0
+    if (bits & 32) != 0 && (bits & 72) == 0 && __mem_load(p + 264) == 0 {
+        // the key of a page is good again at once
+        if now >= __mem_load(p + 272) || __mem_load(p + 24) == 3 {
+            mut r = part_clear(p)
+            mut r = buf_clear(p + 160)
+            __mem_store(p + 64, 0)
+            mut r = part_begin(p)
+        }
+    }
+}
+
+// The group whose first part is p, at the time now: the graph is over when
+// no host of it is there for too long.
+fn group_look(p: i64, now: i64) (r: i64) {
+    let g: i64 = __mem_load(p)
+    let group: i64 = __mem_load(p + 248)
+    let i: i64 = 0
+    let there: i64 = 0      // hosts that are ready, or have done their work
+    let open: i64 = 0       // places that a page may take
+    let maybe: i64 = 0      // hosts that are not lost for good
+    let fresh: i64 = 0      // hosts that were not lost yet
+    let why: i64 = 0
+    mut r = 0
+    while i < __mem_load(g + 32) {
+        let q: i64 = hub_part(g, i)
+        if __mem_load(q + 248) == group {
+            let bits: i64 = __mem_load(q + 64)
+            if part_there(q) == 1 || (bits & 8) != 0 {
+                mut there = there + 1
+            }
+            if __mem_load(q + 24) == 3 {
+                mut open = open + 1
+            }
+            if (bits & 64) == 0 {
+                mut maybe = maybe + 1
+            }
+            if __mem_load(q + 296) == 0 {
+                mut fresh = fresh + 1
+            } else {
+                mut why = __mem_load(q + 296)
+            }
+        }
+        mut i = i + 1
+    }
+    if there > 0 {
+        __mem_store(p + 304, 0)
+    } else {
+        if __mem_load(p + 304) == 0 {
+            __mem_store(p + 304, now)
+        }
+        let over: i64 = 0
+        if __mem_load(g + 72) == 0 {
+            // before the start: every host was tried once
+            if open == 0 && fresh == 0 {
+                mut over = 1
+            }
+        } else {
+            if now - __mem_load(p + 304) > g_group_wait * 1000000000 || maybe == 0 {
+                mut over = 1
+            }
+        }
+        if over == 1 && why != 0 {
+            let s: i64 = cat("no host of this group is left: ", why, 0)
+            mut r = hub_over_at(g, s, __mem_load(p + 16))
+            mut r = cat_free(s)
+        }
+    }
+}
+
+// Looks after the groups of the graph g, every second and when something
+// happens.
+coro hub_groups(g: i64) {
+    let l: i64 = link_new(4, 0, __mem_load(g + 296))
+    let i: i64 = 0
+    let e: i64 = 0
+    while __mem_load(g + 72) < 2 {
+        let now: i64 = __clock_ns()
+        mut i = 0
+        while i < __mem_load(g + 32) && __mem_load(g + 72) < 2 {
+            let p: i64 = hub_part(g, i)
+            if __mem_load(p + 248) != 0 {
+                mut e = group_part(p, now)
+            }
+            if __mem_load(p + 248) == i + 1 {
+                mut e = group_look(p, now)
+            }
+            mut i = i + 1
+        }
+        if __mem_load(g + 72) < 2 {
+            if __chan_wait_recv(__mem_load(g + 296)) == 1 {
+                mut e = __chan_recv(__mem_load(g + 296))
+            }
+        }
+    }
+    mut e = link_drop(l)
     mut e = hub_less(g)
 }
 
@@ -1384,7 +2123,7 @@ coro hub_watch(g: i64, cfd: i64) {
 fn hub_new(c: i64, id: i64, args: i64, seconds: i64) (r: i64) {
     mut r = __malloc(320)
     __mem_store(r + 16, c)
-    __mem_store(r + 40, __malloc(32 * 256))
+    __mem_store(r + 40, __malloc(32 * 320))
     __mem_store(r + 128, args)
     __mem_store(r + 136, seconds)
     __mem_store(r + 248, __chan_create(1))
@@ -1413,20 +2152,25 @@ fn hub_free(g: i64) (r: i64) {
     }
     while i < __mem_load(g + 32) {
         let p: i64 = hub_part(g, i)
+        mut r = part_clear(p)
+        mut r = buf_free(p + 160)
+        if __mem_load(p + 256) != __mem_load(p + 16) {
+            mut r = cat_free(__mem_load(p + 256))
+        }
+        mut r = cat_free(__mem_load(p + 16))
+        if __mem_load(p + 296) != 0 {
+            mut r = cat_free(__mem_load(p + 296))
+        }
         mut k = 0
-        while k < 4 && __mem_load(p + 24) == 1 {
-            mut r = part_close(p + 184 + k * 8, 0)
-            mut r = part_close(p + 184 + k * 8, 1)
+        while k < __mem_load(g + 48) {
+            let m: i64 = __mem_load(hub_cell(g, k, i) + 56)
+            while m != 0 {
+                let next: i64 = __mem_load(m + 16)
+                mut r = msg_free(m)
+                mut m = next
+            }
             mut k = k + 1
         }
-        if __mem_load(p + 24) == 2 && __mem_load(p + 216) > 0 {
-            mut r = link_drop(__mem_load(p + 232))
-            mut r = secure_free(__mem_load(p + 224))
-            mut r = net_close(__mem_load(p + 216))
-        }
-        mut r = writer_free(__mem_load(p + 40))
-        mut r = buf_free(p + 160)
-        mut r = cat_free(__mem_load(p + 16))
         if __mem_load(p + 152) != 0 {
             mut r = cat_free(__mem_load(p + 152))
             mut r = cat_free(__mem_load(p + 136))
@@ -1441,11 +2185,17 @@ fn hub_free(g: i64) (r: i64) {
     }
     if __mem_load(g + 48) > 0 {
         mut r = __release(__mem_load(g + 56), __mem_load(g + 48) * 128)
-        mut r = __release(__mem_load(g + 64), __mem_load(g + 48) * 32 * 64)
+        mut r = __release(__mem_load(g + 64), __mem_load(g + 48) * 32 * 96)
+    }
+    if __mem_load(g + 280) != 0 {
+        mut r = __release(__mem_load(g + 280), g_dep_room * 24)
+    }
+    if __mem_load(g + 296) != 0 {
+        mut r = __release(__mem_load(g + 296), 88)
     }
     mut r = part_close(g + 232, 0)
     mut r = part_close(g + 232, 1)
-    mut r = __release(__mem_load(g + 40), 32 * 256)
+    mut r = __release(__mem_load(g + 40), 32 * 320)
     mut r = __release(__mem_load(g + 128), __mem_load(__mem_load(g + 128)))
     mut r = __release(__mem_load(g + 248), 88)
     if __mem_load(g + 80) != 0 {
@@ -1530,6 +2280,7 @@ fn hub_part_new(g: i64, name: i64, kind: i64) (r: i64) {
         __mem_store(r, g)
         __mem_store(r + 8, n)
         __mem_store(r + 16, cat(name, 0, 0))
+        __mem_store(r + 256, __mem_load(r + 16))
         __mem_store(r + 24, kind)
         let k: i64 = 0
         while k < 4 {
@@ -1545,6 +2296,7 @@ fn hub_part_new(g: i64, name: i64, kind: i64) (r: i64) {
 fn hub_part_more(p: i64, name: i64) (r: i64) {
     let old: i64 = __mem_load(p + 16)
     __mem_store(p + 16, cat(old, "+", name))
+    __mem_store(p + 256, __mem_load(p + 16))
     mut r = cat_free(old)
 }
 
@@ -1578,13 +2330,13 @@ fn hub_find_host(g: i64, name: [u8]) (r: i64) {
 }
 
 // The part of the kind with the address text url (0: of this daemon), or
-// 0.
+// 0.  A host of a group shares its part with no other one.
 fn hub_find_kind(g: i64, kind: i64, url: i64) (r: i64) {
     let i: i64 = 0
     mut r = 0
     while i < __mem_load(g + 32) {
         let p: i64 = hub_part(g, i)
-        if __mem_load(p + 24) == kind && r == 0 {
+        if __mem_load(p + 24) == kind && __mem_load(p + 248) == 0 && r == 0 {
             if url == 0 {
                 mut r = p
             } else {
@@ -1685,9 +2437,52 @@ fn hub_copy(w: [u8]) (r: i64) {
     __byte_store(r, w.len, 0)
 }
 
+// The group named name runs on the hosts that the list v of the request s
+// names: one part for each.  It may be one place without a list, or
+// nothing (-1): here.  1, or 0 after an error.
+fn hub_places(g: i64, c: i64, name: i64, s: [u8], tape: [i64], v: i64) (r: i64) {
+    let first: i64 = __mem_load(g + 32) + 1
+    let n: i64 = 1
+    let i: i64 = 0
+    let list: i64 = 0
+    let b: i64 = __alloca(32)
+    let e: i64 = 0
+    if v >= 0 {
+        if json_kind(tape, v) == 6 {
+            mut list = 1
+            mut n = json_count(tape, v)
+        }
+    }
+    mut r = 1
+    if n < 1 {
+        mut r = 0
+        mut e = hub_refuse(c, 400, "hosts: the list of places is empty: ", name)
+    }
+    while i < n && r == 1 {
+        let o: i64 = v
+        if list == 1 {
+            mut o = json_item(tape, v, i)
+        }
+        mut r = hub_place(g, c, name, s, tape, o, first)
+        if r == 1 {
+            let p: i64 = hub_part(g, first - 1 + i)
+            mut e = buf_init(b, 64)
+            mut e = buf_str(b, name)
+            mut e = buf_byte(b, '[')
+            mut e = buf_num(b, i)
+            mut e = buf_str(b, "]")
+            mut e = buf_byte(b, 0)
+            __mem_store(p + 256, cat(buf_ptr(b), 0, 0))
+            mut e = buf_free(b)
+        }
+        mut i = i + 1
+    }
+}
+
 // The host named name runs where the node v of the request s says (-1:
-// nothing is said, so here).  1, or 0 after the answer for c: an error.
-fn hub_place(g: i64, c: i64, name: i64, s: [u8], tape: [i64], v: i64) (r: i64) {
+// nothing is said, so here); group is that of the part, or 0.  1, or 0
+// after the answer for c: an error.
+fn hub_place(g: i64, c: i64, name: i64, s: [u8], tape: [i64], v: i64, group: i64) (r: i64) {
     let p: i64 = 0
     let kind: i64 = 0
     let url: i64 = 0
@@ -1725,9 +2520,9 @@ fn hub_place(g: i64, c: i64, name: i64, s: [u8], tape: [i64], v: i64) (r: i64) {
     }
     mut r = 0
     if kind == 0 {
-        mut e = hub_refuse(c, 400, "hosts: a host is \"here\", \"join\", the name of a daemon in the file hosts, or {\"url\":...,\"token\":...}: ", name)
+        mut e = hub_refuse(c, 400, "hosts: a host is \"here\", \"join\", the name of a daemon in the file hosts, or {\"url\":...,\"token\":...}, and for a group a list of them: ", name)
     } else {
-        if kind != 3 {
+        if kind != 3 && group == 0 {
             mut p = hub_find_kind(g, kind, url)
         }
         if p != 0 {
@@ -1739,6 +2534,7 @@ fn hub_place(g: i64, c: i64, name: i64, s: [u8], tape: [i64], v: i64) (r: i64) {
                 mut e = hub_refuse(c, 400, "more than 32 hosts in a graph", 0)
             } else {
                 mut r = 1
+                __mem_store(p + 248, group)
                 if kind == 2 {
                     __mem_store(p + 152, cat(url, 0, 0))
                     __mem_store(p + 136, cat(token, 0, 0))
@@ -1792,6 +2588,24 @@ fn hub_refuse(c: i64, status: i64, text: i64, name: i64) (r: i64) {
     mut r = cat_free(t)
 }
 
+// One more entry of the list at +280: 1, or 0 when it is full.
+let g_dep_room: i64 = 8192
+fn hub_dep(g: i64, group: i64, writes: i64, reads: i64) (r: i64) {
+    let n: i64 = __mem_load(g + 288)
+    mut r = 0
+    if __mem_load(g + 280) == 0 {
+        __mem_store(g + 280, __malloc(g_dep_room * 24))
+    }
+    if n < g_dep_room {
+        let d: i64 = __mem_load(g + 280) + n * 24
+        __mem_store(d, group)
+        __mem_store(d + 8, writes)
+        __mem_store(d + 16, reads)
+        __mem_store(g + 288, n + 1)
+        mut r = 1
+    }
+}
+
 // The edges of the description d and the nodes at their ends, as cells.
 // Every host has its part.  0 when the description is none.
 fn hub_edges(g: i64, d: [u8], tape: [i64]) (r: i64) {
@@ -1808,7 +2622,7 @@ fn hub_edges(g: i64, d: [u8], tape: [i64]) (r: i64) {
     if n > 0 {
         __mem_store(g + 48, n)
         __mem_store(g + 56, __malloc(n * 128))
-        __mem_store(g + 64, __malloc(n * 32 * 64))
+        __mem_store(g + 64, __malloc(n * 32 * 96))
     }
     while i < n {
         let x: i64 = __mem_load(g + 56) + i * 128
@@ -1828,6 +2642,21 @@ fn hub_edges(g: i64, d: [u8], tape: [i64]) (r: i64) {
         let host: i64 = hub_string(d, tape, json_member(d, tape, o, "host"))
         let part: i64 = hub_find_host(g, cs(host))
         let way: i64 = 0
+        let group: i64 = 0
+        let reads: i64 = 0 - 1
+        if part >= 0 {
+            mut group = __mem_load(hub_part(g, part) + 248)
+        }
+        if group != 0 {
+            mut k = json_member(d, tape, o, "reads")
+            if json_count(tape, k) == 1 {
+                mut reads = json_int(d, tape, json_item(tape, k, 0))
+            }
+            if reads < 0 || reads >= n || hub_dep(g, group, 0 - 1, reads) == 0 {
+                mut r = 0
+                mut group = 0
+            }
+        }
         while way < 2 {
             let list: i64 = json_member(d, tape, o, "writes")
             if way == 1 {
@@ -1839,7 +2668,25 @@ fn hub_edges(g: i64, d: [u8], tape: [i64]) (r: i64) {
                 if e < 0 || e >= n || part < 0 {
                     mut r = 0
                 } else {
-                    __mem_store(hub_cell(g, e, part) + way * 8, 1)
+                    if group == 0 {
+                        __mem_store(hub_cell(g, e, part) + way * 8, 1)
+                    } else {
+                        // for every host of the group: it is not there yet
+                        let q: i64 = 0
+                        while q < __mem_load(g + 32) {
+                            if __mem_load(hub_part(g, q) + 248) == group {
+                                __mem_store(hub_cell(g, e, q) + way * 8, 3 + way * 2)
+                            }
+                            mut q = q + 1
+                        }
+                        __mem_store(__mem_load(g + 56) + e * 128 + 64, 1)
+                        if way == 0 {
+                            __mem_store(__mem_load(g + 56) + e * 128 + 112, 1)
+                            if hub_dep(g, group, e, reads) == 0 {
+                                mut r = 0
+                            }
+                        }
+                    }
                 }
                 mut k = k + 1
             }
@@ -1987,7 +2834,7 @@ fn hub_start(c: i64, t: i64, id: i64) (r: i64) {
     mut e = json_parse(s, tape)
     let hosts: i64 = json_member(s, tape, 0, "hosts")
     let nodes: i64 = 0 - 1
-    let version: i64 = 1
+    let version: i64 = 2
     mut r = 0
     if k == 0 {
         if json_parse(d, desc) > 0 {
@@ -2011,19 +2858,24 @@ fn hub_start(c: i64, t: i64, id: i64) (r: i64) {
     } else {
         mut e = buf_add(g + 96, d)
         mut ok = 1
-        if version != 1 {
+        if version != 2 {
             mut ok = 0
             mut e = refuse(c, 400, "lib/graph.al of this program and this daemon are not of the same version")
         }
         // a part for every host, in the order of the nodes
         while i < json_count(desc, nodes) && ok == 1 {
             let name: i64 = hub_string(d, desc, json_member(d, desc, json_item(desc, nodes, i), "host"))
+            let group: i64 = json_member(d, desc, json_item(desc, nodes, i), "group")
             if hub_find_host(g, cs(name)) < 0 {
                 let v: i64 = 0 - 1
                 if hosts >= 0 {
                     mut v = json_member(s, tape, hosts, name)
                 }
-                mut ok = hub_place(g, c, name, s, tape, v)
+                if group >= 0 {
+                    mut ok = hub_places(g, c, name, s, tape, v)
+                } else {
+                    mut ok = hub_place(g, c, name, s, tape, v, 0)
+                }
             }
             mut e = cat_free(name)
             mut i = i + 1
@@ -2061,7 +2913,7 @@ fn hub_start(c: i64, t: i64, id: i64) (r: i64) {
         __mem_store(e + 128, g)
         mut e = http_last(c)
         mut e = http_head(c, 200, "application/x-ndjson", 0 - 1, "Cache-Control: no-store\r\n")
-        __mem_store(g + 144, writer_new(g, http_fd(c), c, 0))
+        __mem_store(g + 144, writer_new(g, 0, http_fd(c), c, 0))
         mut e = hub_first(g)
         mut e = hub_launch(g)
     } else {
@@ -2075,20 +2927,28 @@ fn hub_first(g: i64) (r: i64) {
     let b: i64 = http_scratch(__mem_load(g + 16))
     let i: i64 = 0
     let n: i64 = 0
+    let open: i64 = 0       // the group whose list of keys is open
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"run\":")
     mut r = buf_num(b, __mem_load(__mem_load(g)))
     while i < __mem_load(g + 32) {
         let p: i64 = hub_part(g, i)
         if __mem_load(p + 24) == 3 {
+            let group: i64 = __mem_load(p + 248)
+            if open != 0 && open != group { mut r = buf_byte(b, ']') }
             if n == 0 { mut r = buf_str(b, ",\"join\":{") } else { mut r = buf_byte(b, ',') }
-            mut r = json_put_cstr(b, __mem_load(p + 16))
-            mut r = buf_byte(b, ':')
+            if group == 0 || group != open {
+                mut r = json_put_cstr(b, __mem_load(p + 16))
+                mut r = buf_byte(b, ':')
+                if group != 0 { mut r = buf_byte(b, '[') }
+            }
+            mut open = group
             mut r = json_put_cstr(b, p + 72)
             mut n = n + 1
         }
         mut i = i + 1
     }
+    if open != 0 { mut r = buf_byte(b, ']') }
     if n > 0 {
         mut r = buf_byte(b, '}')
     }
@@ -2121,22 +2981,12 @@ fn hub_launch(g: i64) (r: i64) {
     } else {
         __mem_store(g + 232, 0 - 1)
     }
+    if __mem_load(g + 288) > 0 {
+        __mem_store(g + 296, __chan_create(1))
+        mut r = hub_spawn(g, __coro_create(hub_groups, g))
+    }
     while i < __mem_load(g + 32) && __mem_load(g + 72) < 2 {
-        let p: i64 = hub_part(g, i)
-        if __mem_load(p + 24) == 1 {
-            if part_start(p) == 0 {
-                mut r = hub_over(g, "no process for this host", p)
-            }
-        }
-        if __mem_load(p + 24) == 2 {
-            let fd: i64 = net_connect(p + 112, __mem_load(p + 128))
-            if fd < 0 {
-                mut r = hub_fail(g, p, "cannot connect to ", __mem_load(p + 152), 0)
-            } else {
-                __mem_store(p + 216, fd)
-                mut r = hub_spawn(g, __coro_create(part_far, p))
-            }
-        }
+        mut r = part_begin(hub_part(g, i))
         mut i = i + 1
     }
 }
@@ -2273,7 +3123,7 @@ fn part_request(c: i64, id: i64) (r: i64) {
         __mem_store(r, e)
         __mem_store(e + 128, r)
         mut e = http_last(c)
-        __mem_store(r + 144, writer_new(r, http_fd(c), 0, 0))
+        __mem_store(r + 144, writer_new(r, 0, http_fd(c), 0, 0))
         __mem_store(__mem_load(r + 144) + 88, __mem_load(c + 200))
         mut e = buf_str(__mem_load(r + 144) + 8, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: dfvm-part\r\n\r\n")
         let part: i64 = hub_part_new(r, hosts, 1)
@@ -2347,7 +3197,7 @@ coro part_up(g: i64) {
 // === Pages ===
 
 // The part that waits for the page with the key at the end of the path p,
-// or 0.
+// or 0; 1 when another page has this part now, or had it a moment ago.
 fn page_part(p: [u8]) (r: i64) {
     let g: i64 = g_graphs
     mut r = 0
@@ -2360,9 +3210,12 @@ fn page_part(p: [u8]) (r: i64) {
             let i: i64 = 0
             while i < __mem_load(g + 32) {
                 let q: i64 = hub_part(g, i)
-                if __mem_load(q + 24) == 3 && (__mem_load(q + 64) & 16) == 0 && __mem_load(g + 72) < 2 {
+                if __mem_load(q + 24) == 3 && (__mem_load(q + 64) & 8) == 0 && __mem_load(g + 72) < 2 {
                     if hub_same(cs(q + 72), key) == 1 {
                         mut r = q
+                        if (__mem_load(q + 64) & 16) != 0 {
+                            mut r = 1
+                        }
                     }
                 }
                 mut i = i + 1
@@ -2392,7 +3245,10 @@ fn page_about(c: i64, p: i64) (r: i64) {
         let n: i64 = 0
         mut r = buf_clear(b)
         mut r = buf_str(b, "{\"host\":")
-        mut r = json_put_cstr(b, __mem_load(p + 16))
+        mut r = json_put_cstr(b, __mem_load(p + 256))
+        if __mem_load(p + 248) != 0 {
+            mut r = buf_str(b, ",\"group\":true")
+        }
         mut r = buf_str(b, ",\"args\":[")
         while __mem_load(a) != 0 {
             if n > 0 {
@@ -2416,9 +3272,10 @@ fn page_join(c: i64) (r: i64) {
     let e: i64 = ws_accept(c)
     mut e = http_next(c)
     __mem_store(r + 64, __mem_load(r + 64) | 16)
-    __mem_store(r + 40, writer_new(g, http_fd(c), c, 1))
+    __mem_store(r + 40, writer_new(g, r, http_fd(c), c, 1))
     __mem_store(r + 240, link_new(2, http_fd(c), __mem_load(r + 40)))
     __mem_store(g + 24, __mem_load(g + 24) + 1)
+    __mem_store(r + 264, __mem_load(r + 264) + 1)
     mut e = writer_wake(__mem_load(r + 40))
 }
 
@@ -2427,31 +3284,32 @@ fn page_left(p: i64) (r: i64) {
     mut r = 0
     if (__mem_load(p + 64) & 8) == 0 {
         if link_silent(__mem_load(p + 240)) == 1 {
-            mut r = hub_over(__mem_load(p), "no sign of life from the page", p)
+            mut r = part_lost(p, "no sign of life from the page", 0)
         } else {
-            mut r = hub_over(__mem_load(p), "the page went away", p)
+            mut r = part_lost(p, "the page went away", 0)
         }
     }
     mut r = writer_end(__mem_load(p + 40), 2)
 }
 
-// Tell the page at the connection c that the graph g is over, and why,
-// and close the connection.  It does not wait for the page.
-fn page_bye(g: i64, c: i64) (r: i64) {
+// Tell the page at the connection c that it is over, and why (a text and
+// the host, or 0), and close the connection.  It does not wait for the
+// page.
+fn page_bye(c: i64, good: i64, host: i64, why: i64) (r: i64) {
     let b: i64 = __alloca(32)
-    let why: i64 = __mem_load(g + 80)
     let n: i64 = 0
     mut r = buf_init(b, 256)
-    if why == 0 {
+    if good == 1 {
         // 1000: all is well
         mut r = buf_byte(b, 3)
         mut r = buf_byte(b, 232)
     } else {
-        // 4000: it failed; a reason has at most 123 bytes
+        // 4000: it failed, 4001: the page may come again; a reason has at
+        // most 123 bytes
         mut r = buf_byte(b, 15)
-        mut r = buf_byte(b, 160)
-        if __mem_load(g + 88) != 0 {
-            mut r = buf_str(b, __mem_load(g + 88))
+        mut r = buf_byte(b, 160 + good / 2)
+        if host != 0 {
+            mut r = buf_str(b, host)
             mut r = buf_str(b, ": ")
         }
         mut r = buf_str(b, why)

@@ -35,12 +35,14 @@
 // the first one is lost, so every result comes once.  A node on a group
 // must not keep anything from one value for the next one, and when it
 // sends something before the first value or after the last one, the graph
-// fails.  graph_copy() counts the copies of each host.
+// fails.  graph_copy() counts the copies of each host, and graph_place()
+// says which host of the group this is.
 //
 // Parts.  Started by its user, a program runs every node itself, whatever
 // host it is for.  A daemon or a page (dfvm/daemon/DAEMON.md, "Graphs")
 // starts it with the name part:HOST or part:HOST+HOST..., and then it runs
-// the nodes of these hosts only.  Descriptor 0 is its link to the daemon,
+// the nodes of these hosts only; part:HOST[K] is number K of the hosts of a
+// group.  Descriptor 0 is its link to the daemon,
 // and the edges that have an end on another host go through it as frames:
 //
 //   4 bytes  length of the payload
@@ -316,11 +318,28 @@ fn graph_here(host: i64) (r: i64) {
         while more == 1 {
             if graph_starts(p, host) == 1 {
                 let c: i64 = __byte_load(p, buf_cstr_len(host))
-                if c == 0 || c == 43 { mut r = 1 }
+                if c == 0 || c == 43 || c == 91 { mut r = 1 }
             }
             while __byte_load(p, 0) != 0 && __byte_load(p, 0) != 43 { mut p = p + 1 }
             if __byte_load(p, 0) == 0 { mut more = 0 }
             mut p = p + 1
+        }
+    }
+}
+
+// For the program: which host of its group this is, counted from 0 in the
+// order in which the graph was started with them; 0 without a group.
+fn graph_place() (r: i64) {
+    let p: i64 = g_gr_part
+    mut r = 0
+    if p != 0 {
+        while __byte_load(p, 0) != 0 && __byte_load(p, 0) != 91 { mut p = p + 1 }
+        if __byte_load(p, 0) == 91 {
+            mut p = p + 1
+            while __byte_load(p, 0) >= 48 && __byte_load(p, 0) <= 57 {
+                mut r = r * 10 + __byte_load(p, 0) - 48
+                mut p = p + 1
+            }
         }
     }
 }
@@ -748,7 +767,7 @@ fn graph_results(w: i64) (r: i64) {
                 mut r = graph_fail("a node on a group of hosts may send only while it works on a value")
             }
             if __mem_load(e + 24) == 1 { mut n = graph_item_size(msg_len(v)) }
-            if buf_len(b) + n > 1 << 30 { mut r = graph_fail("the results of one value are too large") }
+            if buf_len(b) + n > 268430000 { mut r = graph_fail("the results of one value are too large") }
             if buf_room(b, 8 + n) == 0 { mut r = graph_fail("not enough memory") }
             let p: i64 = buf_ptr(b) + buf_len(b)
             __mem_store(p, __mem_load(at))

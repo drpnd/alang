@@ -2,7 +2,7 @@
 //
 //   dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 //         [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
-//         [--silence N]
+//         [--silence N] [--wait N]
 //
 // A client sends a program as DFVM assembly, the text that the compiler
 // writes.  The DFVM assembler makes an executable of it for this machine,
@@ -977,11 +977,15 @@ fn request(c: i64, id: i64) (r: i64) {
         if part == 0 || get == 0 {
             mut e = refuse(c, 404, "no graph waits for a page with this key")
         } else {
+        if part == 1 {
+            mut e = refuse(c, 409, "a page has taken this part of the graph already")
+        } else {
             if ws_asked(c) == 1 && p.len == 43 {
                 mut r = 5
             } else {
                 mut e = page_about(c, part)
             }
+        }
         }
     } else {
     if allowed(c) == 0 {
@@ -1235,7 +1239,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                 }
                 // the graph may go on without this connection
                 __mem_store(w + 48, 0)
-                mut e = hub_less(g)
+                mut e = part_end(g, p)
             }
             while conn_send(c) == 0 {
                 mut e = __io_wait(fd, 4)
@@ -1365,10 +1369,10 @@ fn options(argc: i64, argv: i64) (r: i64) {
         if i + 1 < argc {
             mut v = __mem_load(argv + i * 8 + 8)
         }
-        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") == 0 {
+        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") + same(o, "--wait") == 0 {
             mut e = say("usage: dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]\n")
             mut e = say("             [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]\n")
-            mut e = say("             [--silence N]\n")
+            mut e = say("             [--silence N] [--wait N]\n")
             mut e = say("  --host      an address to listen on (127.0.0.1), also ADDRESS:PORT\n")
             mut e = say("  --port      the port (3386)\n")
             mut e = say("  --allow, --deny   networks of clients, such as 10.0.0.0/8 or all; the first\n")
@@ -1380,6 +1384,8 @@ fn options(argc: i64, argv: i64) (r: i64) {
             mut e = say("  --seconds   how long a program may run (600; 0: as long as it wants)\n")
             mut e = say("  --silence   after how many seconds without a sign of life another host of a\n")
             mut e = say("              graph is lost (20)\n")
+            mut e = say("  --wait      for how many seconds a graph waits for a host of a group when it\n")
+            mut e = say("              has none left (60)\n")
             mut e = say("Whoever has the token can do on this machine what its user can do.\n")
             __os_exit(2)
         }
@@ -1427,6 +1433,12 @@ fn options(argc: i64, argv: i64) (r: i64) {
             mut g_silence = number(cs(v))
             if g_silence < 3 || g_silence > 3600 {
                 mut e = die("--silence: not a number from 3 to 3600: ", v, 0)
+            }
+        }
+        if same(o, "--wait") == 1 {
+            mut g_group_wait = number(cs(v))
+            if g_group_wait < 1 || g_group_wait > 86400 {
+                mut e = die("--wait: not a number from 1 to 86400: ", v, 0)
             }
         }
         mut i = i + 2

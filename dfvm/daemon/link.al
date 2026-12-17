@@ -25,9 +25,9 @@ let g_tick: i64 = 0         // 1 while link_ticks runs
 // The record of a link (72 bytes):
 //   +0   the next one
 //   +8   1 an encrypted connection, 2 a page, 3 a connection that is not
-//        there yet
+//        there yet, 4 no connection: a channel that gets 1 every second
 //   +16  the socket
-//   +24  the record of lib/secure.al, or the writer to the page
+//   +24  the record of lib/secure.al, the writer to the page, the channel
 //   +32  when the connection or the handshake must be done (__clock_ns)
 //   +40  1 while somebody reads from it: only then silence counts
 //   +48  1 when link_ticks has ended it
@@ -157,6 +157,9 @@ fn link_tick(l: i64, now: i64) (r: i64) {
         if __mem_load(l + 40) == 1 && now - __mem_load(l + 56) > silence {
             mut lost = 1
         }
+    }
+    if kind == 4 {
+        mut r = __chan_send(s, 1)
     }
     if lost == 1 && __mem_load(l + 48) == 0 {
         __mem_store(l + 48, 1)

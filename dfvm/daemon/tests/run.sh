@@ -1,9 +1,10 @@
 #!/bin/bash
 # Tests of the daemon dfvmd (check.py; graph_check.py for graphs over
 # several hosts, link_check.py for the encrypted connections between
-# daemons; daemons.py is what they share) and, with deno, of web/dfvm.js, which runs the same
-# programs in this process as WebAssembly and on the daemon as machine code
-# (hosts_test.js), and of web/graph.js (graph_test.js).
+# daemons, move_check.py for hosts that are lost while a graph runs;
+# daemons.py is what they share) and, with deno, of web/dfvm.js, which runs
+# the same programs in this process as WebAssembly and on the daemon as
+# machine code (hosts_test.js), and of web/graph.js (graph_test.js).
 #
 #   bash dfvm/daemon/tests/run.sh [PORT]        (PORT to PORT + 2: 18486)
 #
@@ -27,10 +28,14 @@ export ALANG_COMPILER="$COMPILER" DFVM_AS
 
 bash dfvm/daemon/build.sh "$WORK/bin" > "$WORK/log" 2>&1 \
     || { cat "$WORK/log"; echo "FAIL: dfvmd does not build"; exit 1; }
-for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph selfhost/parser selfhost/dfvm_as; do
+for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph lib/tests/group_test selfhost/parser selfhost/dfvm_as; do
     compile_asm "$t.al" "$WORK/$(basename "$t").dfasm" "$WORK/log" \
         || { cat "$WORK/log"; echo "FAIL: $t.al does not compile"; exit 1; }
 done
+# a page has no processes
+sed 's|^import "lib/proc.al"|import "lib/tests/group_web.al"|' lib/tests/group_test.al > "$WORK/group_web.al"
+compile_asm "$WORK/group_web.al" "$WORK/group_web.dfasm" "$WORK/log" \
+    || { cat "$WORK/log"; echo "FAIL: group_web.al does not compile"; exit 1; }
 
 fails=0
 python3 dfvm/daemon/tests/check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
@@ -39,6 +44,8 @@ python3 dfvm/daemon/tests/graph_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/graph.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
 python3 dfvm/daemon/tests/link_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/graph.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
+python3 dfvm/daemon/tests/move_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
+    "$WORK/group_test.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
 
 if command -v deno > /dev/null; then
     mkdir "$WORK/web"
@@ -57,7 +64,7 @@ if command -v deno > /dev/null; then
     one=("http://127.0.0.1:$PORT" "$(cat "$WORK/home0/token")")
     two=("http://127.0.0.1:$((PORT + 1))" "$(cat "$WORK/home1/token")")
     deno run --no-config -A dfvm/daemon/tests/hosts_test.js "$WORK/web" "${one[@]}" || fails=1
-    deno run --no-config -A dfvm/daemon/tests/graph_test.js "$WORK/web" "$WORK/graph.dfasm" "${one[@]}" "${two[@]}" || fails=1
+    deno run --no-config -A dfvm/daemon/tests/graph_test.js "$WORK/web" "$WORK/graph.dfasm" "$WORK/group_web.dfasm" "${one[@]}" "${two[@]}" || fails=1
 else
     echo "SKIP: hosts_test.js, graph_test.js (no deno)"
 fi

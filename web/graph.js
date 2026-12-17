@@ -17,18 +17,23 @@
 // process of the daemon that gets the program ("here", also for names that
 // are left out), another daemon (its name in the file hosts of the first
 // one, or { url, token }, as the first one reaches it), or a page
-// ("join").  dfvm/daemon/DAEMON.md, "Graphs", has the rules.
+// ("join").  A group of hosts, @NAME[], has a list of such places, and any
+// of them may go away and come back while the graph runs.
+// dfvm/daemon/DAEMON.md, "Graphs", has the rules.
 //
 // The option join has the pages that this page is itself: for a host name
-// the options of joinGraph.  For any other host that is "join", the page
-// that is to take part needs the key, which comes with the option
-// key(host, key), and calls
+// the options of joinGraph (or a list of them, for several places of a
+// group).  For any other host that is "join", the page that is to take part
+// needs the key, which comes with the option key(host, key), and calls
 //
 //   const part = joinGraph(url, key, { tools });
 //   await part.result;
 
 import { load } from "./alang.js";
 import { Run, settings } from "./dfvm.js";
+
+// How long, in seconds, a page tries to get back into a graph.
+const AGAIN = 600;
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 
@@ -68,24 +73,31 @@ class Part {
         this.sent = 0;
         this.received = 0;
         this.why = null;
+        this.joined = false;    // it was connected
         this.result = new Promise((resolve, reject) => {
             this.resolve = resolve;
             this.reject = reject;
         });
-        this.begin(daemon.replace(/\/+$/, "").replace(/\/v1$/, ""), key).catch((e) => this.fail(e));
+        this.daemon = daemon.replace(/\/+$/, "").replace(/\/v1$/, "");
+        this.key = key;
+        this.begin(options.about).catch((e) => this.fail(e));
     }
 
-    async begin(daemon, key) {
-        let about = this.options.about;
-        if (!about) {
-            const answer = await fetch(daemon + "/v1/graphs/" + key, { cache: "no-store", credentials: "omit" });
-            about = await answer.json().catch(() => ({}));
-            if (!answer.ok) throw new Error(about.error || "the daemon answered with status " + answer.status);
-        }
+    // What the daemon says about this part: an error when it has none.
+    async about() {
+        const answer = await fetch(this.daemon + "/v1/graphs/" + this.key, { cache: "no-store", credentials: "omit" });
+        const about = await answer.json().catch(() => ({}));
+        if (answer.ok) return about;
+        throw Object.assign(new Error(about.error || "the daemon answered with status " + answer.status), { status: answer.status });
+    }
+
+    async begin(about) {
+        const { daemon, key } = this;
+        about ??= await this.about();
         this.host = about.host;
         const module = this.options.module || await assemble(about, this.options, daemon, key);
         if (this.over) return;
-        if (this.options.worker) return this.inWorker(daemon, key, about, module);
+        if (this.options.worker) return this.inWorker(about, module);
         this.app = await load(module, {
             host: this.options.host || {}, stubs: true, files: this.options.files, name: "part:" + about.host,
             link: (bytes) => this.send(bytes),
@@ -97,15 +109,47 @@ class Part {
         this.options.ready?.(this.app);
         const socket = this.socket = new WebSocket(daemon.replace(/^http/, "ws") + "/v1/graphs/" + key);
         socket.binaryType = "arraybuffer";
-        socket.onopen = () => this.step(() => this.app.run(...about.args));
+        socket.onopen = () => {
+            this.join();
+            this.step(() => this.app.run(...about.args));
+        };
         socket.onmessage = ({ data }) => {
             this.received += data.byteLength;
             this.step(() => this.app.exports.graph_page_in(new Uint8Array(data)));
         };
         socket.onclose = ({ code, reason }) => {
-            if (code === 1000) this.finish();
-            else this.fail(new Error(reason || "the connection to the daemon is gone"));
+            if (code === 1000) return this.finish();
+            const error = new Error(reason || "the connection to the daemon is gone");
+            // 4000: the graph is over.  The place of a host of a group
+            // waits for it.
+            if (code !== 4000 && about.group && this.why === null && !this.over) this.again(error);
+            else this.fail(error);
         };
+    }
+
+    join() {
+        this.joined = true;
+        this.options.joined?.();
+    }
+
+    // The connection is gone, but the graph may go on: come back, with a new
+    // start of the program.
+    async again(error) {
+        this.options.lost?.(error);
+        const end = performance.now() + AGAIN * 1000;
+        for (let wait = 500; performance.now() < end; wait = Math.min(wait * 2, 30000)) {
+            await new Promise((f) => setTimeout(f, wait));
+            if (this.over) return;
+            let about = null;
+            try {
+                about = await this.about();
+            } catch (e) {
+                // 409: the daemon does not know yet that this page is gone
+                if (e.status === 404) return this.finish(true);
+            }
+            if (about) return this.begin(about).catch((e) => this.fail(e));
+        }
+        this.fail(error);
     }
 
     // Run f, a call into the program; say when that ends the program.
@@ -126,20 +170,24 @@ class Part {
 
     send(bytes) {
         this.sent += bytes.length;
-        if (this.socket.readyState === 1) this.socket.send(bytes);
+        if (this.socket?.readyState === 1) this.socket.send(bytes);
         return bytes.length;
     }
 
     // The same in a web worker of its own, for nodes that compute.
-    inWorker(daemon, key, about, module) {
-        const { tools, host, ready, print, worker, ...options } = this.options;
+    inWorker(about, module) {
+        const { daemon, key } = this;
+        const { tools, host, ready, print, lost, worker, ...options } = this.options;
         this.worker = settings.worker();
         this.worker.onmessage = ({ data }) => {
             if ("text" in data) return print?.(data.text, data.fd);
+            if ("lost" in data) return lost?.(new Error(data.lost));
+            if (data.joined) return this.join();
             this.sent = data.sent;
             this.received = data.received;
+            this.host = data.host;
             if (data.error) this.fail(new Error(data.error));
-            else this.finish();
+            else this.finish(data.away);
         };
         this.worker.onerror = (e) => {
             e.preventDefault?.();
@@ -148,11 +196,11 @@ class Part {
         this.worker.postMessage({ graph: { daemon, key, options: { ...options, module, about } } });
     }
 
-    finish() {
+    finish(away = false) {
         if (this.over) return;
         this.over = true;
         this.worker?.terminate();
-        this.resolve({ host: this.host, sent: this.sent, received: this.received });
+        this.resolve({ host: this.host, sent: this.sent, received: this.received, away });
     }
     fail(error) {
         if (this.over) return;
@@ -162,8 +210,12 @@ class Part {
         this.reject(error);
     }
 
-    // Leave: that ends the whole graph.
-    stop() { this.fail(new Error("stopped")); }
+    // Leave: that ends the whole graph, or, when this is a host of a group,
+    // leaves the work to the others.
+    stop() {
+        this.left = true;
+        this.fail(new Error("stopped"));
+    }
 }
 
 // Take part in a graph of the daemon at the address url with the key that
@@ -180,19 +232,27 @@ class Part {
 //   print    print(text, fd) gets the output of this part; the client that
 //            started the graph gets it in any case
 //   files    the files that the program finds
+//   lost     lost(error): the connection is gone, and this part, a host of
+//            a group, will come back when it can; until then others do its
+//            work.  ready comes again then.
 //
-// `result` of what it gives is a promise: { host, sent, received } with the
-// bytes over the connection when the graph has ended well, an error
-// otherwise.  stop() leaves the graph, and that ends it for all.
+// `result` of what it gives is a promise: { host, sent, received, away }
+// with the bytes over the connection when the graph has ended well, an error
+// otherwise.  away is true for a host of a group that was not connected when
+// the graph ended or had no more work for it: how it ended is not known
+// then.  stop() leaves the graph, and that ends it for all, if this is not a
+// host of a group.
 export function joinGraph(url, key, options = {}) {
     return new Part(url, key, options);
 }
 
 // For dfvm-worker.js.
 export function workerPart({ daemon, key, options }) {
-    const part = new Part(daemon, key, { ...options, print: (text, fd) => postMessage({ text, fd }) });
-    const end = (error) => postMessage({ error, sent: part.sent, received: part.received });
-    part.result.then(() => end(null), (e) => end(e.message || String(e)));
+    const part = new Part(daemon, key, { ...options,
+        print: (text, fd) => postMessage({ text, fd }), joined: () => postMessage({ joined: true }),
+        lost: (e) => postMessage({ lost: e.message }) });
+    const end = (error, away) => postMessage({ error, away, host: part.host, sent: part.sent, received: part.received });
+    part.result.then(({ away }) => end(null, away), (e) => end(e.message || String(e)));
 }
 
 // One run of a graph.  `result` is a promise of
@@ -208,7 +268,7 @@ class GraphRun extends Run {
         super(options);
         this.daemon = program.daemon;
         this.abort = new AbortController();
-        this.parts = {};
+        this.parts = {};        // by the names of their hosts; of a group: a list
         this.follow(program, args, options).catch((e) => {
             this.leave();
             if (this.why !== null) this.end({});
@@ -219,7 +279,9 @@ class GraphRun extends Run {
     async follow(program, args, options) {
         const body = { hosts: options.hosts || {}, args: args.map(String) };
         if (options.seconds) body.seconds = Math.ceil(options.seconds);
-        for (const name of Object.keys(options.join || {})) body.hosts = { [name]: "join", ...body.hosts };
+        for (const [name, mine] of Object.entries(options.join || {})) {
+            body.hosts = { [name]: Array.isArray(mine) ? mine.map(() => "join") : "join", ...body.hosts };
+        }
         const start = () => this.daemon.ask("POST", "/v1/programs/" + program.id + "/graph", JSON.stringify(body), this.abort.signal);
         let answer = await start();
         if (answer.status === 404) {
@@ -244,20 +306,13 @@ class GraphRun extends Run {
             this.number = m.run;
             this.graph = m.graph;
             if (this.why !== null) this.kill();
-            for (const [host, key] of Object.entries(m.join || {})) {
-                const mine = this.options.join?.[host];
-                if (mine) {
-                    const part = this.parts[host] = joinGraph(this.daemon.url, key, mine);
-                    // the daemon says why the graph ended; but a part that
-                    // never began is not known there
-                    part.result.catch((e) => {
-                        if (this.why !== null || this.ended) return;
-                        this.trouble ??= { detail: e.message || String(e), host };
-                        if (part.sent === 0) this.halt("failed");
-                    });
-                } else {
+            for (const [host, keys] of Object.entries(m.join || {})) {
+                const mine = [this.options.join?.[host] ?? []].flat();
+                const parts = [keys].flat().map((key, i) => {
+                    if (mine[i]) return this.take(host, key, mine[i], Array.isArray(keys));
                     this.options.key?.(host, key);
-                }
+                }).filter((part) => part);
+                if (parts.length) this.parts[host] = Array.isArray(keys) ? parts : parts[0];
             }
         }
         for (const [name, fd] of [["out", 1], ["err", 2]]) {
@@ -274,6 +329,19 @@ class GraphRun extends Run {
         return true;
     }
 
+    // This page is the host, or one of a group.
+    take(host, key, options, group) {
+        const part = joinGraph(this.daemon.url, key, options);
+        // the daemon says why the graph ended; but a part that never began
+        // is not known there
+        part.result.catch((e) => {
+            if (this.why !== null || this.ended) return;
+            this.trouble ??= { detail: e.message || String(e), host };
+            if (!part.joined && !(group && part.left)) this.halt("failed");
+        });
+        return part;
+    }
+
     put(fd, text, host) {
         if (this.ended || this.why === "output") return;
         this.room -= text.length;
@@ -286,7 +354,7 @@ class GraphRun extends Run {
     // The graph is over: the parts on this page hear it from the daemon,
     // but not one that has not come that far.
     leave() {
-        const all = Object.values(this.parts);
+        const all = Object.values(this.parts).flat();
         for (const part of all) if (!part.socket && !part.worker) part.stop();
         setTimeout(() => { for (const part of all) part.stop(); }, 1000);
     }
@@ -314,11 +382,15 @@ class GraphRun extends Run {
 // dfvm.js and
 //
 //   hosts    where the hosts are: { NAME: "here", "join", the name of a
-//            daemon or { url, token } }
-//   join     the hosts that are this page: { NAME: options of joinGraph }
+//            daemon or { url, token }, or a list of these for a group }
+//   join     the hosts that are this page: { NAME: options of joinGraph, or
+//            a list of them for a group }; they take the first places that
+//            are "join"
 //   key      key(host, key) gets the keys for other pages
 //   print    print(text, fd, host) gets the output of all hosts
-//   event    event(message) gets every line of the answer of the daemon
+//   event    event(message) gets every line of the answer of the daemon:
+//            { host, lost: why, moved: how many values go to other hosts }
+//            and { host, ready: 1 } when it is back
 export function runGraph(program, args = [], options = {}) {
     return new GraphRun(program, args, options);
 }
