@@ -86,6 +86,8 @@ only). `selfhost/tests/common.sh` has the shared helpers.
   functions; `run_web_tests.sh` (needs deno); `run_ios_tests.sh` (macOS);
   `run_gemma_check.sh`; `run_qemu_tests.sh`
 - `lib/tests/run.sh` (libraries), `dfvm/daemon/tests/run.sh` (dfvmd)
+- `examples/zkp/tests/run.sh`: the zero-knowledge proofs of `examples/zkp`
+  against a second implementation in Python
 
 The bootstrap has its own tests: `make -C bootstrap test test_ir
 test_dfir` and `bootstrap/tests/run_examples.sh` (macOS).
