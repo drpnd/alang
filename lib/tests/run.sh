@@ -6,8 +6,8 @@
 # the published vectors and a second implementation in Python
 # (secure_check.py, noise.py; with deno, mlkem_check.js compares that with
 # the one of WebCrypto), lib/graph.al and lib/msg.al as machine code and,
-# with deno, as WebAssembly (graph_check.py), and lib/http.al with a server
-# of its own (http_check.py).  dfvm/daemon/tests/run.sh tests lib/proc.al,
+# with deno, as WebAssembly (graph_check.py; group_check.py for a host of a
+# group), and lib/http.al with a server of its own (http_check.py).  dfvm/daemon/tests/run.sh tests lib/proc.al,
 # lib/spawn.al, lib/ws.al, and lib/graph.al over several hosts.
 #
 #   bash lib/tests/run.sh [PORT]        (PORT: 18480, for the HTTP test; the
@@ -33,7 +33,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json net sha256 secure graph http; do
+for t in json net sha256 secure graph group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -59,6 +59,8 @@ for t in json net sha256 secure graph http; do
             web=("$WORK/graph.wasm" "$ROOT/selfhost/tests/web_run.js")
         fi
         python3 "$ROOT/lib/tests/graph_check.py" "$WORK/graph_test" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
+    elif [ "$t" = group ]; then
+        python3 "$ROOT/lib/tests/group_check.py" "$WORK/group_test" || fails=$((fails + 1))
     else
         python3 "$ROOT/lib/tests/http_check.py" "$WORK/http_test" "$PORT" || fails=$((fails + 1))
     fi

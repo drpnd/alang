@@ -3567,8 +3567,9 @@ fn fl_int_bits(v: i64, p: i64) (r: i64)
 // A graph whose first statement is not source("...") is of this form.
 // Its nodes are coroutines, its edges channels.  A node gets the channels
 // it reads, then those it writes, then the arguments in its parentheses.
-// @HOST/ names the host that runs it and [N] how many copies run there.
-// Between two nodes |> is an edge without a name.
+// @HOST/ names the host that runs it and [N] how many copies run there;
+// @HOST[]/ names a group of hosts, which all run the node, and which may
+// come and go.  Between two nodes |> is an edge without a name.
 //
 // The whole graph becomes the function main: calls of lib/graph.al that
 // describe the edges and the nodes, and then a __coro_create for every
@@ -3584,7 +3585,8 @@ let g_gp_edges: i64 = 0     //   nodes), +8 the type of the values (0: not
 let g_gp_node: i64 = 0      // nodes of 64 bytes: the function, +8 the host
 let g_gp_nodes: i64 = 0     //   (0: here), +16 the line, +24 how many
                             //   copies (0: one), +32 the arguments, +40
-                            //   and +48 the ports read and written
+                            //   and +48 the ports read and written, +56
+                            //   1 when the host is a group
 let g_gp_port: i64 = 0      // ports of 16 bytes, the edge and the next
 let g_gp_ports: i64 = 1     //   port of the node; 0 ends a list
 let g_gp_code: i64 = 0      // the statements of main so far, and the last
@@ -3718,6 +3720,31 @@ fn gp_type_ok(t: i64) (r: i64)
     if my_str_eq(t, "f32") == 1 || my_str_eq(t, "f64") == 1 { mut r = 1 }
 }
 
+// The host is a group in all nodes of a graph or in none.
+fn gp_check_group(nd: i64, host: i64, group: i64) (r: i64)
+{
+    let i: i64 = 0
+    let p: i64 = 0
+    mut r = 0
+    while i < g_gp_nodes {
+        mut p = g_gp_node + i * 64
+        if __mem_load(p + 8) != 0 && r == 0 {
+            if my_str_eq(__mem_load(p + 8), host) == 1 {
+                if __mem_load(p + 56) != group {
+                    mut r = error_at(__mem_load(nd + 16), "a host is a group (@HOST[]/) in all nodes or in none", host)
+                    mut r = 1
+                }
+            }
+        }
+        mut i = i + 1
+    }
+    if group == 1 {
+        if my_str_eq(host, "here") == 1 {
+            mut r = error_at(__mem_load(nd + 16), "here is one host, not a group", 0)
+        }
+    }
+}
+
 // [@HOST/]NAME[[COPIES]][(ARGUMENTS)]: its number, or -1 after an error.
 fn gp_parse_node() (r: i64)
 {
@@ -3727,19 +3754,28 @@ fn gp_parse_node() (r: i64)
     let nd: i64 = 0
     let e: i64 = 0
     let ok: i64 = 0
+    let group: i64 = 0
     mut ok = 1
+    mut group = 0
     if is_op(64) == 1 {
         mut e = advance()
         mut ok = 0
         if cur_type() == 1 {
             mut host = cur_val()
             mut e = advance()
+            if is_op(91) == 1 {
+                mut e = advance()
+                if is_op(93) == 1 {
+                    mut e = advance()
+                    mut group = 1
+                }
+            }
             if is_op(47) == 1 {
                 mut e = advance()
                 mut ok = 1
             }
         }
-        if ok == 0 { mut e = error_at(cur_line(), "a node on a host is written @HOST/NODE", host) }
+        if ok == 0 { mut e = error_at(cur_line(), "a node on a host is written @HOST/NODE, on a group of hosts @HOST[]/NODE", host) }
     }
     if ok == 1 && cur_type() != 1 {
         mut e = error_at(cur_line(), "expected a node or an edge of the graph (a name that is not a word of the language)", 0)
@@ -3761,6 +3797,8 @@ fn gp_parse_node() (r: i64)
         __mem_store(nd, name)
         __mem_store(nd + 8, host)
         __mem_store(nd + 16, line)
+        __mem_store(nd + 56, group)
+        if host != 0 { mut e = gp_check_group(nd, host, group) }
         // on the same line: the next one may begin with a parenthesis
         if is_op(91) == 1 && cur_line() == line {
             mut e = advance()
@@ -4030,6 +4068,9 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
     mut params = __mem_load(g_ast_a + f * 8)
     mut nin = gp_port_count(__mem_load(nd + 40))
     mut nout = gp_port_count(__mem_load(nd + 48))
+    if __mem_load(nd + 56) == 1 && nin != 1 {
+        mut r = error_at(__mem_load(nd + 16), "a node on a group of hosts reads one edge, whose values are the work that the hosts share", __mem_load(nd))
+    }
     mut r = 0
     if __mem_load(g_ast_kind + f * 8) == 24 {
         mut n = gp_count(params)
@@ -4216,6 +4257,7 @@ fn gp_lower() (r: i64)
             mut copies = __mem_load(nd + 24)
             if copies == 0 { mut copies = emit_int(1) }
             mut r = gp_stmt(emit_call("graph_node", gp_args(emit_str(__mem_load(nd)), emit_str(host), copies)))
+            if __mem_load(nd + 56) == 1 { mut r = gp_stmt(emit_call("graph_group", gp_args(emit_int(i), 0, 0))) }
             mut r = gp_port_calls("graph_in", i, __mem_load(nd + 40))
             mut r = gp_port_calls("graph_out", i, __mem_load(nd + 48))
             mut i = i + 1

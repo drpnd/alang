@@ -63,7 +63,7 @@ if 'web' in hosts:
 
 s, out, err = run(hosts['native'], '--graph', 7, 2)
 d = json.loads(out) if s == 0 else {}
-check('description', d.get('graph') == 'all' and d['version'] == 1
+check('description', d.get('graph') == 'all' and d['version'] == 2
       and d['edges'][0] == {'name': 'work', 'type': 'i64', 'size': 2} and d['edges'][2]['type'] == 'f64'
       and d['nodes'][2] == {'name': 'words', 'host': 'left', 'copies': 3, 'reads': [0], 'writes': [1]}
       and {n['host'] for n in d['nodes']} == {'here', 'left', 'right'}, (s, out, err))

@@ -1,10 +1,10 @@
 // lib/secure.al: an encrypted connection between two programs that share
 // a secret.
 //
-// The handshake is one of the Noise Protocol Framework (revision 34, and
-// its extension for hybrid forward secrecy),
-// Noise_NNpsk0+hfs_25519+MLKEM768_ChaChaPoly_SHA256: for this connection
-// alone, each side makes a key pair of X25519 (RFC 7748), and the side
+// The handshake is Noise_NNpsk0+hfs_25519+MLKEM768_ChaChaPoly_SHA256, that
+// is NNpsk0 of the Noise Protocol Framework (revision 34) with the
+// modifier hfs of the draft for hybrid forward secrecy: for this
+// connection alone, each side makes a key pair of X25519 (RFC 7748), and the side
 // that connects one of ML-KEM-768 (FIPS 203), with which the other side
 // wraps a secret.  Each proves with its first bytes that it knows the
 // shared secret.  Then both send records that are encrypted and

@@ -27,6 +27,16 @@
 // the graph, graph_copy() in the arguments of a node is the number of the
 // copy, and graph_fail(text) stops the whole graph.
 //
+// Groups.  A node @HOST[]/NODE runs on every host of a group, and the
+// hosts of a group may come and go while the graph runs.  Each value of
+// the one edge that such a node reads is a piece of work: what the node
+// sends before it asks for the next value belongs to it.  The daemon keeps
+// the value until this work is done, and gives it to another host when
+// the first one is lost, so every result comes once.  A node on a group
+// must not keep anything from one value for the next one, and when it
+// sends something before the first value or after the last one, the graph
+// fails.  graph_copy() counts the copies of each host.
+//
 // Parts.  Started by its user, a program runs every node itself, whatever
 // host it is for.  A daemon or a page (dfvm/daemon/DAEMON.md, "Graphs")
 // starts it with the name part:HOST or part:HOST+HOST..., and then it runs
@@ -53,6 +63,9 @@
 //   B   count values that came too late, for other readers
 //   F   no more of these come
 //   Z   the part has finished
+//   V   one value of this edge is done; the payload is the number of the
+//       value, 8 bytes, and for each of the count results the number of
+//       its edge, 8 bytes, and the result as in D
 //
 // and from it:
 //
@@ -65,6 +78,10 @@
 //
 // The payload of D and B are the values: 8 bytes each, or for messages 4
 // bytes length, 4 bytes 0, and the bytes with zeros up to a multiple of 8.
+//
+// The part of a host of a group sends G, R, V, K, E and Z only.  The
+// values that come for an edge are counted from 0: this is their number
+// in V, which takes the place of C too.
 //
 // Import it as import "lib/graph.al" (it imports lib/msg.al and
 // lib/buf.al).
@@ -86,13 +103,17 @@ let g_gr_edge: i64 = 0      // the edges, 128 bytes each:
                             //   +80 what came in, for graph_receiver
                             //   +88 how much may go out, for graph_sender
                             //   +96 1 when the readers here have finished
-                            //   +104 1 when the daemon is to hear of it
+                            //   +104 1 when the daemon is to hear of it,
+                            //   +2 when the writers here have finished
+                            //   and it does not know it otherwise
                             //   +112 how many values may be here at once
+                            //   +120 how many have come for a group
 let g_gr_edges: i64 = 0
 let g_gr_node: i64 = 0      // the nodes, 64 bytes each:
                             //   +0 name, +8 host, +16 copies, 0: one per
                             //   processor, +24 copies here, +32 started
                             //   +40 and +48 the ports read and written
+                            //   +56 1 on a group of hosts
 let g_gr_nodes: i64 = 0
 let g_gr_port: i64 = 0      // 16 bytes each: the edge, the next port
 let g_gr_ports: i64 = 1
@@ -109,6 +130,10 @@ let g_gr_run: i64 = 0       // 1 when the daemon has said S
 let g_gr_busy: i64 = 0      // 1 while the scheduler runs (on a page)
 let g_gr_keep: i64 = 0      // 1 when the page sends values later
 let g_gr_show: i64 = 0      // 1 to print the description (--graph)
+let g_gr_group: i64 = 0     // 1 when this part is a host of a group
+let g_gr_work: i64 = 0      // the record of the copy that starts, for
+                            // graph_reads and graph_writes: see
+                            // graph_worker
 
 // --- for the program -------------------------------------------------------
 
@@ -257,6 +282,12 @@ fn graph_node(name: string, host: string, copies: i64) (r: i64) {
     mut r = 0
 }
 
+// The host of node i is a group.
+fn graph_group(i: i64) (r: i64) {
+    __mem_store(g_gr_node + i * 64 + 56, 1)
+    mut r = 0
+}
+
 // The edge e at the end of the list of ports at address a.
 fn graph_port(a: i64, e: i64) (r: i64) {
     let p: i64 = g_gr_port + g_gr_ports * 16
@@ -311,7 +342,7 @@ fn graph_json(b: i64) (r: i64) {
     mut r = buf_str(b, "{\"graph\":\"")
     mut r = buf_str(b, g_gr_name)
     // the version of the frames; a daemon refuses another one
-    mut r = buf_str(b, "\",\"version\":1,\"edges\":[")
+    mut r = buf_str(b, "\",\"version\":2,\"edges\":[")
     while i < g_gr_edges {
         let e: i64 = g_gr_edge + i * 128
         if i > 0 { mut r = buf_byte(b, 44) }
@@ -335,6 +366,7 @@ fn graph_json(b: i64) (r: i64) {
         mut r = buf_str(b, __mem_load(n + 8))
         mut r = buf_str(b, "\",\"copies\":")
         mut r = buf_num(b, __mem_load(n + 16))
+        if __mem_load(n + 56) == 1 { mut r = buf_str(b, ",\"group\":true") }
         mut r = buf_str(b, ",\"reads\":[")
         mut r = graph_json_ports(b, __mem_load(n + 40))
         mut r = buf_str(b, "],\"writes\":[")
@@ -382,6 +414,7 @@ fn graph_link() (r: i64) {
             mut copies = __mem_load(n + 16)
             if copies == 0 { mut copies = __cpu_count() }
             if copies < 1 { mut copies = 1 }
+            if __mem_load(n + 56) == 1 && g_gr_part != 0 { mut g_gr_group = 1 }
         }
         __mem_store(n + 24, copies)
         mut g_gr_left = g_gr_left + copies
@@ -402,15 +435,21 @@ fn graph_link() (r: i64) {
     while i < g_gr_edges {
         mut e = g_gr_edge + i * 128
         let size: i64 = __mem_load(e + 16)
-        if __mem_load(e + 48) + __mem_load(e + 56) == 0 {
+        if g_gr_group == 1 {
+            // all edges go through the daemon, which has at most so many
+            // values in work here
+            if __mem_load(e + 40) > 0 { __mem_store(e + 64, __chan_create(size + __mem_load(e + 40))) }
+        }
+        if g_gr_group == 1 { mut size = 0 }
+        if __mem_load(e + 48) + __mem_load(e + 56) == 0 && size > 0 {
             __mem_store(e + 64, __chan_create(size))
             __mem_store(e + 72, __mem_load(e + 64))
         } else {
-            if __mem_load(e + 32) > 0 {
+            if __mem_load(e + 32) > 0 && size > 0 {
                 __mem_store(e + 72, __chan_create(size))
                 __mem_store(e + 88, __chan_create(size))
             }
-            if __mem_load(e + 40) > 0 {
+            if __mem_load(e + 40) > 0 && size > 0 {
                 __mem_store(e + 64, __chan_create(size))
                 __mem_store(e + 80, __chan_create(size))
             }
@@ -437,12 +476,19 @@ fn graph_link() (r: i64) {
     mut r = 0
 }
 
-// The channels of the edge e for a node here.
+// The channels of the edge e for a node here.  On a host of a group they
+// are those of the copy alone.
 fn graph_reads(e: i64) (r: i64) {
     mut r = __mem_load(g_gr_edge + e * 128 + 64)
+    if g_gr_group == 1 { mut r = __mem_load(g_gr_work + 8) }
 }
 fn graph_writes(e: i64) (r: i64) {
     mut r = __mem_load(g_gr_edge + e * 128 + 72)
+    if g_gr_group == 1 {
+        let p: i64 = g_gr_work + 64
+        while __mem_load(p) != e { mut p = p + 16 }
+        mut r = __mem_load(p + 8)
+    }
 }
 
 // 1 while copies of node i are to be started here.
@@ -450,13 +496,21 @@ fn graph_more(i: i64) (r: i64) {
     let n: i64 = g_gr_node + i * 64
     mut r = 0
     mut g_gr_copy = __mem_load(n + 32)
-    if __mem_load(n + 32) < __mem_load(n + 24) { mut r = 1 }
+    if __mem_load(n + 32) < __mem_load(n + 24) {
+        mut r = 1
+        if g_gr_group == 1 { mut g_gr_work = graph_work(n) }
+    }
 }
 
 // The coroutine c is the next copy of node i.
 fn graph_start(i: i64, c: i64) (r: i64) {
     let n: i64 = g_gr_node + i * 64
     if c == 0 { mut r = graph_fail("a node cannot start: not enough memory, or too many arguments") }
+    if g_gr_group == 1 {
+        __mem_store(g_gr_work, c)
+        mut c = __coro_create(graph_worker, g_gr_work)
+        if c == 0 { mut r = graph_fail("not enough memory") }
+    }
     __mem_store(n + 32, __mem_load(n + 32) + 1)
     __mem_store(g_gr_co + g_gr_cos * 16, c)
     __mem_store(g_gr_co + g_gr_cos * 16 + 8, i)
@@ -485,7 +539,7 @@ fn graph_run() (r: i64) {
         mut g_gr_out = __chan_create(64)
         while i < g_gr_edges {
             mut e = g_gr_edge + i * 128
-            if __mem_load(e + 48) + __mem_load(e + 56) > 0 {
+            if __mem_load(e + 48) + __mem_load(e + 56) > 0 && g_gr_group == 0 {
                 if __mem_load(e + 32) > 0 {
                     mut r = graph_help(__coro_create(graph_sender, i))
                     mut g_gr_left = g_gr_left + 1
@@ -542,15 +596,21 @@ fn graph_run() (r: i64) {
 
 // No node here writes the edge e any more, or reads it.
 fn graph_no_writer(e: i64) (r: i64) {
-    mut r = __chan_close(__mem_load(e + 72))
+    if g_gr_group == 1 {
+        __mem_store(e + 104, __mem_load(e + 104) | 2)
+        mut r = 0
+    } else {
+        mut r = __chan_close(__mem_load(e + 72))
+    }
 }
 fn graph_no_reader(e: i64) (r: i64) {
     let c: i64 = __mem_load(e + 64)
     let v: i64 = 0
-    if __mem_load(e + 80) != 0 {
-        // graph_receiver gives back what is left
+    if __mem_load(e + 80) != 0 || g_gr_group == 1 {
+        // graph_receiver gives back what is left; the daemon has a copy
+        // of what it gave to a host of a group
         __atomic_store(e + 96, 1)
-        __mem_store(e + 104, 1)
+        __mem_store(e + 104, __mem_load(e + 104) | 1)
         mut r = __chan_close(c)
     } else {
         mut r = __chan_close(c)
@@ -591,15 +651,22 @@ fn graph_ended(c: i64) (r: i64) {
     mut r = 0
 }
 
-// The next edge whose readers have finished without the daemon knowing
-// it, or -1.
+// A frame for an edge whose readers or writers have finished without the
+// daemon knowing it, or 0.
 fn graph_to_tell() (r: i64) {
     let i: i64 = 0
-    mut r = 0 - 1
-    while i < g_gr_edges && r < 0 {
-        if __mem_load(g_gr_edge + i * 128 + 104) == 1 {
-            __mem_store(g_gr_edge + i * 128 + 104, 0)
-            mut r = i
+    mut r = 0
+    while i < g_gr_edges && r == 0 {
+        let e: i64 = g_gr_edge + i * 128
+        let k: i64 = __mem_load(e + 104)
+        if (k & 1) == 1 {
+            __mem_store(e + 104, k - 1)
+            mut r = graph_frame(75, i, 0, 0)
+        } else {
+            if k == 2 {
+                __mem_store(e + 104, 0)
+                mut r = graph_frame(69, i, 0, 0)
+            }
         }
         mut i = i + 1
     }
@@ -613,8 +680,8 @@ coro graph_ends() {
         if __chan_wait_recv(g_gr_end) == 1 {
             mut s = graph_ended(__chan_recv(g_gr_end))
             mut e = graph_to_tell()
-            while e >= 0 {
-                mut s = __chan_send_b(g_gr_out, graph_frame(75, e, 0, 0))
+            while e != 0 {
+                mut s = __chan_send_b(g_gr_out, e)
                 mut e = graph_to_tell()
             }
         }
@@ -622,6 +689,141 @@ coro graph_ends() {
     if g_gr_part != 0 {
         mut s = __chan_send_b(g_gr_out, graph_frame(90, 0, 0, 0))
         mut s = __chan_close(g_gr_out)
+    }
+}
+
+// --- nodes on a group of hosts ---------------------------------------------
+//
+// Every copy has channels of its own, and a coroutine here, graph_worker,
+// runs it: it gives the copy one value, lets it run until it asks for the
+// next one, and sends what it has sent meanwhile in one frame.  The
+// record of a copy:
+//   +0   the coroutine of the copy
+//   +8   the channel that it reads
+//   +16  the edge that it reads, a number
+//   +24  the number of the value that it works on, -1: none
+//   +32  a buffer: the results so far
+//   +56  how many there are
+//   +64  16 bytes for each edge that it writes: its number, the channel;
+//        then -1
+
+fn graph_work(n: i64) (r: i64) {
+    let p: i64 = __mem_load(n + 48)
+    let k: i64 = 0
+    while p != 0 {
+        mut k = k + 1
+        mut p = __mem_load(g_gr_port + p * 16 + 8)
+    }
+    mut r = __malloc(80 + k * 16)
+    if r == 0 { let s: i64 = graph_fail("not enough memory") }
+    __mem_store(r + 8, __chan_create(1))
+    __mem_store(r + 16, __mem_load(g_gr_port + __mem_load(n + 40) * 16))
+    __mem_store(r + 24, 0 - 1)
+    __mem_store(r + 56, 0)
+    if buf_init(r + 32, 256) == 0 { let s: i64 = graph_fail("not enough memory") }
+    let at: i64 = r + 64
+    mut p = __mem_load(n + 48)
+    while p != 0 {
+        __mem_store(at, __mem_load(g_gr_port + p * 16))
+        __mem_store(at + 8, __chan_create(16))
+        mut at = at + 16
+        mut p = __mem_load(g_gr_port + p * 16 + 8)
+    }
+    __mem_store(at, 0 - 1)
+}
+
+// What the copy w has sent goes behind its results.  Nobody may read an
+// edge any more: then the copy hears that when it sends the next time.
+fn graph_results(w: i64) (r: i64) {
+    let at: i64 = w + 64
+    let b: i64 = w + 32
+    mut r = 0
+    while __mem_load(at) >= 0 {
+        let e: i64 = g_gr_edge + __mem_load(at) * 128
+        let c: i64 = __mem_load(at + 8)
+        while __chan_len(c) > 0 {
+            let v: i64 = __chan_recv(c)
+            let n: i64 = 8
+            if __mem_load(w + 24) < 0 {
+                mut r = graph_fail("a node on a group of hosts may send only while it works on a value")
+            }
+            if __mem_load(e + 24) == 1 { mut n = graph_item_size(msg_len(v)) }
+            if buf_len(b) + n > 1 << 30 { mut r = graph_fail("the results of one value are too large") }
+            if buf_room(b, 8 + n) == 0 { mut r = graph_fail("not enough memory") }
+            let p: i64 = buf_ptr(b) + buf_len(b)
+            __mem_store(p, __mem_load(at))
+            if __mem_load(e + 24) == 1 { mut r = graph_item_put(p + 8, v) } else { __mem_store(p + 8, v) }
+            __mem_store(b + 8, buf_len(b) + 8 + n)
+            __mem_store(w + 56, __mem_load(w + 56) + 1)
+        }
+        if __atomic_load(e + 88) == 1 { mut r = __chan_close(c) }
+        mut at = at + 16
+    }
+    mut r = 0
+}
+
+// The value that the copy w had is done: the frame that says so.
+fn graph_done(w: i64) (r: msg) {
+    let b: i64 = w + 32
+    mut r = graph_frame(86, __mem_load(w + 16), __mem_load(w + 56), 8 + buf_len(b))
+    __mem_store(r + 32, __mem_load(w + 24))
+    let s: i64 = msg_move(r + 40, buf_ptr(b), buf_len(b))
+    mut s = buf_clear(b)
+    __mem_store(w + 24, 0 - 1)
+    __mem_store(w + 56, 0)
+}
+
+coro graph_worker(w: i64) (r: stream<i32>) {
+    let me: i64 = __coro_self()
+    let c: i64 = __mem_load(w)
+    let in_c: i64 = __mem_load(w + 8)
+    let tasks: i64 = __mem_load(g_gr_edge + __mem_load(w + 16) * 128 + 64)
+    let s: i64 = 0
+    let t: i64 = 0
+    let why: i64 = 0
+    let open: i64 = 1
+    while __coro_done(c) == 0 {
+        mut s = __coro_resume(c)
+        mut s = graph_results(w)
+        mut why = __mem_load(c + 32)
+        if __coro_done(c) == 0 {
+            if why == 2 && __mem_load(c + 40) == in_c && __chan_len(in_c) == 0 {
+                // it asks for the next value
+                if __mem_load(w + 24) >= 0 { mut s = __chan_send_b(g_gr_out, graph_done(w)) }
+                mut t = 0
+                while t == 0 && open == 1 {
+                    // another copy may take the value that was there
+                    if __chan_wait_recv(tasks) == 1 { mut t = __chan_recv(tasks) } else { mut open = 0 }
+                }
+                if t != 0 {
+                    __mem_store(w + 24, __mem_load(t + 16))
+                    mut s = __chan_send(in_c, __mem_load(t + 24))
+                    mut s = msg_free(t)
+                } else {
+                    mut s = __chan_close(in_c)
+                }
+            } else {
+                if why != 1 || graph_mine(w, __mem_load(c + 40)) == 0 {
+                    // it waits for something else, or lets others run
+                    __mem_store(me + 32, why)
+                    __mem_store(me + 40, __mem_load(c + 40))
+                    yield 0
+                    __mem_store(me + 32, 0)
+                    __mem_store(me + 40, 0)
+                }
+            }
+        }
+    }
+    if __mem_load(w + 24) >= 0 { mut s = __chan_send_b(g_gr_out, graph_done(w)) }
+}
+
+// 1 when c is a channel of an edge that the copy w writes.
+fn graph_mine(w: i64, c: i64) (r: i64) {
+    let at: i64 = w + 64
+    mut r = 0
+    while __mem_load(at) >= 0 {
+        if __mem_load(at + 8) == c { mut r = 1 }
+        mut at = at + 16
     }
 }
 
@@ -917,6 +1119,15 @@ fn graph_got(p: i64, len: i64) (r: i64) {
     if e != 0 {
         let came: i64 = __mem_load(e + 80)
         let more: i64 = __mem_load(e + 88)
+        if g_gr_group == 1 {
+            // the values go to graph_worker at once
+            mut came = __mem_load(e + 64)
+            mut more = 0
+            if kind == 75 && __mem_load(e + 32) > 0 {
+                __atomic_store(e + 88, 1)
+                mut more = 1
+            }
+        }
         if kind == 68 || kind == 69 { if came == 0 { mut bad = 1 } }
         if kind == 67 || kind == 75 { if more == 0 { mut bad = 1 } }
         if kind < 67 || kind > 75 { mut bad = 1 }
@@ -924,7 +1135,7 @@ fn graph_got(p: i64, len: i64) (r: i64) {
             if kind == 68 { mut bad = graph_values(e, p + 16, len, count) }
             if kind == 69 { mut r = __chan_close(came) }
             if kind == 67 { if __chan_send(more, count) != 1 { mut bad = 1 } }
-            if kind == 75 { mut r = __chan_close(more) }
+            if kind == 75 && g_gr_group == 0 { mut r = __chan_close(more) }
         }
     }
     if bad == 1 { mut r = graph_fail("the daemon sent something that does not fit this graph") }
@@ -957,8 +1168,17 @@ fn graph_values(e: i64, p: i64, len: i64, count: i64) (r: i64) {
                     mut at = at + (n + 7) / 8 * 8
                 }
             }
-            if r == 0 {
+            if r == 0 && g_gr_group == 0 {
                 if __chan_send(__mem_load(e + 80), v) != 1 { mut r = 1 }
+            }
+            if r == 0 && g_gr_group == 1 {
+                let t: msg = msg_new(16)
+                if t == 0 { mut s = graph_fail("not enough memory") }
+                __mem_store(t + 16, __mem_load(e + 120))
+                __mem_store(t + 24, v)
+                __mem_store(e + 120, __mem_load(e + 120) + 1)
+                // the copies may have finished: the daemon knows it soon
+                mut s = __chan_send(__mem_load(e + 64), t)
             }
         }
         mut k = k + 1
