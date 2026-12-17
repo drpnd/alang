@@ -1,0 +1,596 @@
+# Installing and configuring the toolchain and dfvmd
+
+This chapter installs the three programs that every alang project uses,
+and sets up `dfvmd`, the daemon that runs DFVM programs sent to it over
+HTTP and runs graphs over several machines.
+
+| Program | Source | What it does |
+|---|---|---|
+| `parser` | `selfhost/parser.al` | the compiler: alang to DFVM assembly (`.dfasm`) |
+| `dfvm-as` | `selfhost/dfvm_as.al` | the assembler: DFVM assembly to an executable, an object file, WebAssembly, or a run from memory |
+| `dfvmd` | `dfvm/daemon/dfvmd.al` | the daemon: takes DFVM assembly over HTTP, assembles it and runs it |
+
+All three are alang programs. They are built from the source of the
+repository, so the tools always match the libraries in `lib/` next to them.
+
+Contents: [Requirements](#requirements) ·
+[Install on macOS](#install-on-macos) ·
+[Install on Linux or FreeBSD](#install-on-linux-or-freebsd) ·
+[What the script does](#what-the-script-does) ·
+[Updating](#updating) · [Checking an install](#checking-an-install) ·
+[dfvmd: first start](#dfvmd-first-start) ·
+[dfvmd: options and the folder](#dfvmd-options-and-the-folder) ·
+[dfvmd: who may use it](#dfvmd-who-may-use-it) ·
+[dfvmd: other daemons and groups](#dfvmd-other-daemons-and-groups) ·
+[dfvmd: pages and TLS](#dfvmd-pages-and-tls) ·
+[dfvmd as a service](#dfvmd-as-a-service) ·
+[dfvmd: when something fails](#dfvmd-when-something-fails)
+
+## Requirements
+
+| | macOS (arm64) | Linux, FreeBSD (aarch64, x86-64) |
+|---|---|---|
+| build the first tools | Xcode Command Line Tools (`cc`, `yacc`, `flex`, `ld`) | not possible: the C bootstrap runs on macOS only; bring tools that a Mac wrote |
+| build with existing tools | nothing else | nothing else |
+| tests of the repository | `python3`; `deno` for the web tests | `python3` |
+| web programs | `deno` (command line) or a browser | the same |
+| iOS programs | Xcode with a simulator | not possible |
+
+The programs that the tools write need nothing: an executable for macOS,
+Linux or FreeBSD is one static file without a C library (unless you ask
+for one with `--libc`, see [build and run](build-and-run.md)).
+
+The toolchain has been run on macOS (arm64), Linux (x86-64, Ubuntu) and
+Linux aarch64 in QEMU. Executables for FreeBSD are written and their
+format is checked by the tests, but nobody has run `dfvmd` on FreeBSD yet.
+
+## Install on macOS
+
+From a clone of the repository:
+
+```bash
+cd ~/projects/alang
+bash docs/guide/install.sh            # into ~/.alang; about a minute
+. ~/.alang/env.sh
+```
+
+`install.sh` builds the C bootstrap, checks the self-hosting fixed point
+with `selfhost/tests/run_fixed_point.sh`, and builds the three programs
+again with the self-hosting tools. It writes:
+
+```
+~/.alang/bin/parser       the compiler
+~/.alang/bin/dfvm-as      the assembler
+~/.alang/bin/dfvmd        the daemon (it uses the dfvm-as next to it)
+~/.alang/env.sh           ALANG_HOME, ALANG_COMPILER, DFVM_AS, PATH
+~/.alang/VERSION          the commit the tools come from
+~/.alang/build/           logs and intermediate files
+```
+
+`env.sh` sets:
+
+| Variable | Value | Used by |
+|---|---|---|
+| `ALANG_HOME` | the repository (`~/projects/alang`) | projects: `lib/` is `$ALANG_HOME/lib` |
+| `ALANG_COMPILER` | `~/.alang/bin/parser` | the test scripts of the repository, `check_samples.py`, project build scripts |
+| `DFVM_AS` | `~/.alang/bin/dfvm-as` | the same |
+| `PATH` | `~/.alang/bin` in front | the shell |
+
+Add the line `. ~/.alang/env.sh` to `~/.zshrc` (or `~/.bashrc`) to have
+them in every shell. Another folder works as well:
+`bash docs/guide/install.sh /opt/alang`.
+
+## Install on Linux or FreeBSD
+
+The C bootstrap needs macOS, so the first tools for another system come
+from a Mac. On the Mac:
+
+```bash
+bash docs/guide/install.sh ~/alang-linux --target=linux --x86-64
+# or --target=linux --aarch64, --target=freebsd --x86-64, --target=freebsd --aarch64
+```
+
+`~/alang-linux/bin` now has `parser`, `dfvm-as` and `dfvmd` as static ELF
+files for that system. Copy them and the repository to the other machine
+(`git clone`, or `git bundle` when it has no access to the remote), then
+there:
+
+```bash
+cd ~/alang
+ALANG_COMPILER=~/alang-linux/bin/parser DFVM_AS=~/alang-linux/bin/dfvm-as \
+    bash docs/guide/install.sh ~/.alang
+. ~/.alang/env.sh
+```
+
+With `ALANG_COMPILER` and `DFVM_AS` set, the script builds the tools twice
+on that machine, the second time with the tools of the first round, and
+fails unless the compiler compiles itself to the same text both times.
+The result is byte for byte the same as what the Mac writes for that
+system, because the DFVM assembly is the same for every system and only
+the assembler's options pick one.
+
+## What the script does
+
+The same by hand, on macOS:
+
+```bash
+make -C bootstrap minica_test_build                 # the C bootstrap
+./selfhost/tests/run_fixed_point.sh /tmp/alang-fp   # tools of generation 1, 2, 3
+F=/tmp/alang-fp/g1
+$F/parser selfhost/parser.al parser.dfasm     && $F/dfvm-as parser.dfasm parser --exec
+$F/parser selfhost/dfvm_as.al dfvm_as.dfasm   && $F/dfvm-as dfvm_as.dfasm dfvm-as --exec
+$F/parser dfvm/daemon/dfvmd.al dfvmd.dfasm    && $F/dfvm-as dfvmd.dfasm dfvmd --exec
+```
+
+Run the compiler from the root of the repository: imports are relative to
+the folder it runs in. `bash dfvm/daemon/build.sh OUT [--target=...]`
+builds only `dfvmd` and its `dfvm-as`.
+
+## Updating
+
+The tools do not follow the source: after a `git pull`, run
+`bash docs/guide/install.sh` again. `cat ~/.alang/VERSION` says which
+commit the installed tools come from, and
+
+```bash
+git -C "$ALANG_HOME" log --oneline "$(cut -d' ' -f1 ~/.alang/VERSION)"..HEAD -- selfhost lib dfvm/daemon
+```
+
+lists the commits since then that touch them. A program that was built
+with older tools keeps working; rebuild it to get fixes of the compiler and
+of `lib/`. A running `dfvmd` keeps the assembler it started with until it
+is started again, and assembles every program again when the assembler
+has changed (its programs are kept per digest of the assembler).
+
+## Checking an install
+
+```bash
+cd "$(mktemp -d)"
+cat > hello.al <<'EOF'
+fn main() (r: i64) {
+    println("hello, alang")
+    mut r = 0
+}
+EOF
+parser hello.al hello.dfasm > /dev/null && dfvm-as hello.dfasm hello --exec && ./hello
+```
+
+It prints `hello, alang`. The compiler writes `PARSE DONE`, `DFVM GEN DONE`
+and `DFVM assembly written` to its standard output without line ends;
+send that to `/dev/null` and look at its status and its standard error.
+
+For more, the test scripts of the repository take the installed tools from
+`ALANG_COMPILER` and `DFVM_AS`:
+
+```bash
+cd ~/projects/alang
+bash selfhost/tests/run_tests.sh          # the language, a few minutes
+bash lib/tests/run.sh                     # the libraries
+bash dfvm/daemon/tests/run.sh             # dfvmd, about 20 s
+python3 docs/guide/check_samples.py       # every sample of this guide
+```
+
+## dfvmd: first start
+
+```bash
+~/.alang/bin/dfvmd
+```
+
+```
+dfvmd: http://127.0.0.1:3386/v1
+dfvmd: the token is in /Users/you/.dfvmd/token
+```
+
+The daemon runs in the foreground and writes a line to its standard error
+for every program and run; stop it with Ctrl-C. At its first start it makes
+the folder `~/.dfvmd` and a token of 64 hex digits in `~/.dfvmd/token`.
+Every request needs the token, also from the same machine.
+
+Start it by its path, not by its name alone: it looks for `dfvm-as` in the
+folder of the path it was started by, so `dfvmd` found through `PATH` looks
+in the current folder and stops with `cannot read the assembler
+(--dfvm-as)`. `"$(command -v dfvmd)"` or `--dfvm-as ~/.alang/bin/dfvm-as`
+work as well.
+
+In another shell:
+
+```bash
+T="Authorization: Bearer $(cat ~/.dfvmd/token)"
+curl -s -H "$T" http://127.0.0.1:3386/v1
+```
+
+```
+{"name":"dfvmd","system":"macos","processor":"aarch64","cpus":18,"runs":0,"max_runs":8,"max_seconds":600,"max_bytes":16777216}
+```
+
+Send a program, then run it with arguments:
+
+```bash
+cat > args.al <<'EOF'
+fn main(argc: i64, argv: i64) (r: i64) {
+    for i in 1..argc {
+        __print_str_ln(__mem_load(argv + i * 8))
+    }
+    mut r = argc
+}
+EOF
+parser args.al args.dfasm > /dev/null
+ID=$(curl -s -H "$T" --data-binary @args.dfasm http://127.0.0.1:3386/v1/programs | sed 's/.*"id":"\([0-9a-f]*\)".*/\1/')
+curl -s -N -H "$T" -X POST "http://127.0.0.1:3386/v1/programs/$ID/run?arg=one&arg=two"
+```
+
+```
+{"run":1}
+{"out":"one\ntwo\n"}
+{"status":3,"ms":92}
+```
+
+The ID is the SHA-256 of the text; the daemon keeps the program, also
+after a restart, and a second `POST /v1/programs` of the same text is 200
+instead of 201. The first run of a new program on macOS takes up to 0.2 s
+more (92 ms here, 1 ms for the second run): the system checks every new
+executable once. All requests and their
+answers are in `dfvm/daemon/DAEMON.md`, "Requests". From a program, the
+same is `web/dfvm.js` (`connect(url, token)`) in JavaScript; see
+[distributed graphs](distributed.md).
+
+## dfvmd: options and the folder
+
+```
+dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
+      [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
+      [--silence N] [--wait N]
+```
+
+| Option | Default | |
+|---|---|---|
+| `--host` | `127.0.0.1` | an address to listen on: `0.0.0.0`, `::`, `192.0.2.7`, `192.0.2.7:4000`, `[2001:db8::7]:4000`; give it again for more addresses. IP addresses only, no names |
+| `--port` | 3386 | the port of every `--host` without one |
+| `--allow`, `--deny` | everyone | networks of clients, separated by commas: `10.0.0.0/8,fd00::/8`, `192.0.2.7`, `all`; see below |
+| `--dir` | `~/.dfvmd` | the folder of the daemon; needed when there is no `HOME` (a service) |
+| `--dfvm-as` | `dfvm-as` next to `dfvmd` | the assembler |
+| `--runs` | 8 | programs that may run at once (1 to 100); one more gets 503 |
+| `--seconds` | 600 | the longest run; 0 is no limit; a request may ask for less (`?seconds=N`) |
+| `--silence` | 20 | seconds without a sign of life after which another host of a graph is lost (3 to 3600) |
+| `--wait` | 60 | seconds a graph waits for a host of a group when it has none left (1 to 86400) |
+
+The folder:
+
+| Path | |
+|---|---|
+| `DIR/token` | the token, made at the first start; only the user of the daemon can read it |
+| `DIR/hosts` | other daemons by name (you write it, see below) |
+| `DIR/programs-DIGEST/` | the programs, assembled, per digest of the assembler |
+| `DIR/files/` | the working folder of every run |
+| `DIR/tmp/` | files of the assembler while it works |
+
+Every run is a process of its own with the arguments of the request, the
+body of the request as its standard input, an empty environment, and
+`DIR/files` as its working folder. It runs as the user of the daemon, with
+everything that user may do.
+
+## dfvmd: who may use it
+
+**Whoever has the token can do on the machine what the user of the daemon
+can do.** There is no sandbox. Keep to these rules:
+
+1. Run the daemon as a user of its own with little to lose, or in a
+   container or a virtual machine, when it runs programs that you did not
+   write.
+2. Leave `--host` at `127.0.0.1` unless other machines must reach it.
+   Requests are plain HTTP and carry the token: from another machine,
+   use an SSH tunnel or a web server with TLS in front (next sections).
+3. When it listens on a network, say who may come in:
+   `--allow 10.0.0.0/8 --deny all`. The first rule (in the order of the
+   options) whose network holds the address of the client decides; an
+   address that no rule holds may come in only when there is no
+   `--allow`. A client that may not come in gets 403
+   `{"error":"this client address may not come in"}`.
+4. To change the token, delete `DIR/token` (a new one is made) or write
+   one of 16 characters or more into it, and start the daemon again.
+   Update the `hosts` files of the daemons that use this one.
+
+An SSH tunnel needs no configuration on the daemon:
+
+```bash
+ssh -N -L 3386:127.0.0.1:3386 user@server     # then use http://127.0.0.1:3386 here
+```
+
+## dfvmd: other daemons and groups
+
+A graph of coroutines (see [concurrency](concurrency.md#graphs-of-coroutines))
+can run its nodes on several daemons. The daemon that gets the request,
+the hub, starts a part of the program on every other daemon and passes
+the values between them. Only the hub needs to reach the others.
+
+Give other daemons names in `DIR/hosts` of the hub, one line per daemon,
+three words: the name, the address and the token of that daemon.
+
+```
+right  http://192.0.2.7:3386  9f2c...the token of that daemon...
+gpu1   http://[2001:db8::7]:3386  41aa...
+```
+
+- The address is `http://`, an IP address (or `localhost`) and a port. No
+  host names, and no `https://`: the connection between daemons is
+  encrypted by the daemons themselves (Noise `NNpsk0` with X25519 and
+  ML-KEM-768, the token as the shared secret). There is nothing to set up
+  for it, but all daemons of a graph need the same version of the daemon,
+  and they must reach each other directly, not through an HTTP proxy.
+- Keep the file readable by the user of the daemon only
+  (`chmod 600 ~/.dfvmd/hosts`): it holds tokens. The daemon reads it at
+  each request, so a change needs no restart.
+- The request that starts the graph names the hosts of its `@NAME`s:
+  `"here"`, a name of this file, `{"url":...,"token":...}`, `"join"` for a
+  page, or a list of these for a group `@NAME[]`.
+
+```bash
+curl -N -H "$T" http://127.0.0.1:3386/v1/programs/$ID/graph \
+     -d '{"hosts":{"workers":["here","right","gpu1"]},"args":["480"],"seconds":60}'
+```
+
+A host of a group (`@workers[]/node`) may be lost while the graph runs: its
+work goes to the other hosts and comes back to it when it is there again.
+The hub itself and hosts outside of groups are not protected: when one of
+them is lost, the graph ends. There are no standby daemons that take over
+from a hub in this version.
+
+Checked for this guide: two daemons on one Mac, a group of both (`"here"`
+and a name of `hosts`), a wrong token in `hosts`, a host name and an
+`https://` address (both refused), and `--allow 10.0.0.0/8` refusing
+`127.0.0.1`.
+
+## dfvmd: pages and TLS
+
+A web page can use a daemon with `web/dfvm.js` (`connect(url, token)`) and
+take part in a graph with `web/graph.js` ([distributed](distributed.md)).
+The daemon answers the preflight requests of browsers and allows every
+origin (`Access-Control-Allow-Origin: *`), because the token protects it.
+
+A page served over `https://` may not talk to `http://` or `ws://` on
+another machine, so put a web server with TLS in front of the daemon and
+give pages its `https://` address; `web/dfvm.js` and `web/graph.js` turn
+it into `wss://` for graphs. What the web server must do:
+
+- pass every path to the daemon, WebSockets included (`/v1/graphs/KEY`
+  is a WebSocket);
+- pass answers on as they come, without collecting them first (a run
+  answers one JSON line per event while the program runs);
+- allow request bodies up to 16 MiB (`max_bytes`) and connections that
+  stay open as long as the longest run.
+
+Keep the daemon on `127.0.0.1` behind the web server; it then sees every
+client as `127.0.0.1`, so restrict clients in the web server, not with
+`--allow`. Daemons of a graph still reach each other directly (previous
+section), not through the web server.
+
+Caddy (gets a certificate by itself for a public name):
+
+```
+dfvmd.example.org {
+    reverse_proxy 127.0.0.1:3386 {
+        flush_interval -1
+    }
+}
+```
+
+nginx:
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+server {
+    listen 443 ssl;
+    server_name dfvmd.example.org;
+    ssl_certificate     /etc/letsencrypt/live/dfvmd.example.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/dfvmd.example.org/privkey.pem;
+    client_max_body_size 16m;
+    location / {
+        proxy_pass http://127.0.0.1:3386;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+}
+```
+
+These two were written from the manuals of Caddy and nginx and were not
+run for this guide (neither is installed on the Mac it was written on).
+Try `curl https://dfvmd.example.org/v1` with the token, a run (the lines
+must come one by one), and `examples/graph` (a page in a graph) before you
+rely on them.
+
+For a page on `http://localhost`, no TLS is needed: browsers allow
+`http://127.0.0.1:3386` from there.
+
+## dfvmd as a service
+
+The daemon stays in the foreground, writes its log to its standard error,
+and ends on `SIGTERM`. When it ends, its runs end at once on Linux, and at
+the end of their time (`--seconds`) on macOS and FreeBSD. It does not
+start again by itself; the service manager does that. Always give `--dir`
+in a service.
+
+### macOS: launchd
+
+As an agent of your user, which runs while you are logged in. Save as
+`~/Library/LaunchAgents/org.alang.dfvmd.plist`, with your user name in the
+paths:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>org.alang.dfvmd</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/you/.alang/bin/dfvmd</string>
+        <string>--dir</string>
+        <string>/Users/you/.dfvmd</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+    <key>StandardErrorPath</key>
+    <string>/Users/you/.dfvmd/dfvmd.log</string>
+</dict>
+</plist>
+```
+
+```bash
+mkdir -p ~/.dfvmd                                   # the log goes there
+plutil -lint ~/Library/LaunchAgents/org.alang.dfvmd.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.alang.dfvmd.plist
+launchctl print gui/$(id -u)/org.alang.dfvmd | grep state
+launchctl kickstart -k gui/$(id -u)/org.alang.dfvmd # restart, after an update
+launchctl bootout gui/$(id -u)/org.alang.dfvmd      # stop and unload
+```
+
+For a machine where nobody logs in, put the file into
+`/Library/LaunchDaemons/` (owned by root, mode 644), add the keys
+`UserName` (a user of its own) and use `system` instead of `gui/$(id -u)`
+with `sudo`. The log grows without end; rotate it with `newsyslog`
+(`/etc/newsyslog.d/`). The file above passes `plutil -lint`; it was not
+loaded for this guide.
+
+### Linux: systemd
+
+As a system service with a user of its own. On the server:
+
+```bash
+sudo useradd --system --home-dir /var/lib/dfvmd --shell /usr/sbin/nologin dfvmd
+sudo install -d /opt/alang/bin
+sudo install -m 755 ~/.alang/bin/dfvmd ~/.alang/bin/dfvm-as /opt/alang/bin/
+```
+
+`/etc/systemd/system/dfvmd.service`:
+
+```ini
+[Unit]
+Description=dfvmd, the daemon that runs DFVM programs
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=dfvmd
+Group=dfvmd
+StateDirectory=dfvmd
+StateDirectoryMode=0700
+ExecStart=/opt/alang/bin/dfvmd --dir /var/lib/dfvmd --host 127.0.0.1
+Restart=on-failure
+RestartSec=2
+# fences around what the programs of the daemon may do
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/dfvmd
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now dfvmd
+journalctl -u dfvmd -f                       # the log
+sudo cat /var/lib/dfvmd/token                # the token
+sudo systemctl restart dfvmd                 # after an update
+```
+
+`systemctl stop` ends the daemon and every run with it (the runs are in
+its control group). The lines under "fences" keep the programs from
+writing anywhere but `/var/lib/dfvmd`; remove them if your programs must
+write elsewhere. As a user service instead, put the file without `User`,
+`Group` and the fences into `~/.config/systemd/user/`, with
+`--dir %h/.dfvmd`, and use `systemctl --user` (and `loginctl
+enable-linger` to keep it running after you log out). A user service gets
+no fences: the systemd of a user may leave them out without a word.
+
+Checked for this guide on Ubuntu 26.04 (x86-64, systemd 259): the unit
+passes `systemd-analyze verify`, and the daemon, built on the Mac with
+`--target=linux --x86-64`, ran as a unit of `systemd-run --user`,
+answered `/v1`, ran a program, wrote its log to the journal and ended
+with `systemctl stop`. The system service with its own user (and so the
+fences) was not tried, for want of root on that machine.
+
+### FreeBSD: rc.d
+
+`/usr/local/etc/rc.d/dfvmd`, mode 755:
+
+```sh
+#!/bin/sh
+# PROVIDE: dfvmd
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name=dfvmd
+rcvar=dfvmd_enable
+load_rc_config $name
+
+: ${dfvmd_enable:="NO"}
+: ${dfvmd_user:="dfvmd"}
+: ${dfvmd_dir:="/var/db/dfvmd"}
+: ${dfvmd_args:="--host 127.0.0.1"}
+
+pidfile="/var/run/${name}.pid"
+procname="/usr/local/alang/bin/dfvmd"
+command="/usr/sbin/daemon"
+command_args="-p ${pidfile} -T ${name} -u ${dfvmd_user} ${procname} --dir ${dfvmd_dir} ${dfvmd_args}"
+start_precmd="dfvmd_prestart"
+
+dfvmd_prestart()
+{
+    install -d -o ${dfvmd_user} -m 700 ${dfvmd_dir}
+}
+
+run_rc_command "$1"
+```
+
+```bash
+pw useradd dfvmd -d /var/db/dfvmd -s /usr/sbin/nologin -c "dfvmd"
+sysrc dfvmd_enable=YES
+service dfvmd start          # the log goes to syslog, /var/log/messages
+```
+
+The options are in `dfvmd_args`, not `dfvmd_flags` (rc.subr would give
+those to `daemon(8)`). This script follows the manuals of `rc.subr(8)` and
+`daemon(8)` and was not run: there was no FreeBSD machine, and `dfvmd`
+itself has not run on FreeBSD yet.
+
+## dfvmd: when something fails
+
+| Message | Meaning |
+|---|---|
+| `dfvmd: cannot listen on http://...` | another program has the port, or the address is not one of this machine |
+| `there is no HOME; say --dir` | a service without `HOME`: give `--dir` |
+| `cannot read the assembler (--dfvm-as): PATH` | `dfvm-as` is not next to `dfvmd`; copy both, or give `--dfvm-as` |
+| `cannot read the assembler (--dfvm-as)` with the current folder in it | `dfvmd` was started by its name through `PATH`: start it by its path |
+| 401 `the request needs the header Authorization: Bearer TOKEN` | no token or a wrong one |
+| 403 `this client address may not come in` | `--allow`/`--deny` refuse the client |
+| 400 `the assembler refused the program` | `messages` has the lines of the assembler, such as `program:1: error: unknown instruction: garbage` |
+| 404 `no such program` on a run | the daemon does not have the program (it was deleted, or the assembler is another one): send the text again |
+| 503 | `--runs` programs run already |
+| `{"signal":14,"reason":"time"}` | the run took longer than `--seconds` or `?seconds=` |
+| `no daemon of this version` | the other daemon of a graph is older; update all daemons of a graph together |
+| `http://... has another token` | the line of `DIR/hosts` (or the request) has a wrong token for that daemon |
+| `no host of this group is left` | every host of a group is lost or could not be reached |
+| `hosts: not an address like http://192.0.2.1:3386` | a host name or `https://` in a graph request or in `hosts` |
+
+`bash dfvm/daemon/tests/run.sh` tests the daemon, also with two daemons, a
+page (with `deno`) and hosts that are lost. `dfvm/daemon/DAEMON.md` is the
+full description of the daemon, its requests and its graphs.

@@ -1,0 +1,511 @@
+# Coroutines, channels, threads and graphs
+
+alang is a data flow language: a program is meant to be coroutines that
+pass values through channels. This chapter covers what is built, from
+the bottom up: coroutines, channels, the scheduler, waiting for sockets,
+threads, and graphs of coroutines, which put it all together. Everything
+here runs in machine code (`dfvm-as --exec`, `--object`, `--run`); the
+web has coroutines and channels but no threads ([web, iOS and C](hosts.md)).
+
+Contents: [Coroutines](#coroutines) · [Channels and the scheduler](#channels-and-the-scheduler) ·
+[Waiting for sockets](#waiting-for-sockets-and-pipes) · [Threads](#threads-and-atomic-memory) ·
+[Graphs of coroutines](#graphs-of-coroutines) · [Stream pipelines](#stream-pipelines) ·
+[Which to use](#which-to-use)
+
+## Coroutines
+
+A `coro` is a function that can stop at `yield` and go on later. It is
+made with `__coro_create(name, args...)` and run with
+`__coro_resume(c)`, which gives the value of the next `yield`, or the
+result when the coroutine ends. `__coro_done(c)` is 1 after the resume
+that ran past the last `yield`.
+
+```alang
+coro counter(start: i64) (r: i64) {
+    let i = start
+    while i < start + 3 {
+        yield i
+        mut i = i + 1
+    }
+    mut r = 99
+}
+
+fn main() (r: i64) {
+    let c = __coro_create(counter, 5)
+    while __coro_done(c) == 0 {
+        println(__coro_resume(c))
+    }
+    mut r = 0
+}
+```
+
+```output
+5
+6
+7
+99
+```
+
+Coroutines are **stackless**: what they keep across a `yield` is in a
+frame on the heap, and thousands of them are cheap. The price is that
+**only the coroutine's own body can wait**. `yield`, the blocking channel
+calls, `for v in channel` and `__io_wait` must stand in the `coro`
+itself; a function that it calls runs to its end without stopping (a
+`__io_wait` there makes the whole thread wait). Write helpers as
+functions that do not wait, and wait in the coroutine. A coroutine cannot
+be called like a function, and `__alloca` in one is an error. `yield` in a
+function is not reported; it does nothing useful.
+
+`await c` in a coroutine resumes `c` until it ends, passes each value that
+`c` yields on to its own resumer, and gives the result of `c`:
+
+```alang
+coro inner() (r: i64) {
+    yield 1
+    yield 2
+    mut r = 3
+}
+
+coro outer() (r: i64) {
+    let v = await __coro_create(inner)
+    yield v * 10
+}
+
+fn main() (r: i64) {
+    let c = __coro_create(outer)
+    for i in 0..3 { println(__coro_resume(c)) }
+    mut r = 0
+}
+```
+
+```output
+1
+2
+30
+```
+
+A coroutine with several results has **ports**: `yield PORT <- value`
+sends on the result named `PORT`, and the resumer reads the port of the
+last value with `__coro_port(c)` (0 for the first result). A plain
+`yield v` in such a coroutine goes to the last port used; name the port.
+
+```alang
+coro split(n: i64) (even: i64, odd: i64) {
+    for i in 0..n {
+        if i % 2 == 0 { yield even <- i } else { yield odd <- i }
+    }
+}
+
+fn main() (r: i64) {
+    let c = __coro_create(split, 4)
+    for k in 0..4 {
+        let v = __coro_resume(c)
+        println(__coro_port(c) * 100 + v)
+    }
+    mut r = 0
+}
+```
+
+```output
+0
+101
+2
+103
+```
+
+A coroutine may have no result: `coro worker(x: i64) { ... }`.
+
+## Channels and the scheduler
+
+A channel is a queue of whole numbers (an address is a number, so it can
+carry anything) with a capacity. `__chan_send(c, v)` gives 1 when the
+value went in, 0 when the channel is full and -1 when it is closed;
+`__chan_recv(c)` takes a value (0 when there is none). These two never
+wait.
+
+A **scheduler** runs coroutines. In a coroutine that it runs,
+`__chan_send_b` and `__chan_recv_b` wait: they yield while the channel is
+full or empty, and the scheduler runs another coroutine meanwhile.
+`__chan_close(c)` ends a channel: what is in it can still be taken, then
+the readers learn that nothing more comes.
+
+A parameter of type `chan<T>` is a channel of values of `T`, and
+`for v in c` in a coroutine takes its values until it is closed and
+empty. Several coroutines may read one channel this way; each value goes
+to one of them.
+
+```alang
+coro produce(out: chan<i64>, n: i64) {
+    for i in 1..n + 1 {
+        let e: i64 = __chan_send_b(out, i)
+    }
+    let e: i64 = __chan_close(out)
+}
+
+coro work(from: chan<i64>, total: i64) {
+    for v in from {
+        let old: i64 = __atomic_add(total, v * v)
+    }
+}
+
+fn main() (r: i64) {
+    let ch = __chan_create(16)
+    let total = __malloc(8)
+    let q = __sched_create()
+    __sched_set_workers(q, 0)          // one thread per processor
+    __sched_spawn(q, __coro_create(produce, ch, 1000))
+    for k in 0..4 {
+        __sched_spawn(q, __coro_create(work, ch, total))
+    }
+    __sched_run(q)                     // returns when all have ended
+    println(__atomic_load(total))
+    mut r = 0
+}
+```
+
+```output
+333833500
+```
+
+- Without `__sched_set_workers` a scheduler runs its coroutines one after
+  the other on the calling thread. With `w` workers (0: one per
+  processor) they run on several threads at once, with work stealing;
+  then the coroutines share memory like threads do (`__atomic_add` above).
+- `__chan_wait_recv(c)` waits for a value (1) or the close (0), and
+  `__chan_len(c)` is how many values wait. `__chan_wait_recv` followed by
+  `__chan_recv` is a race when several coroutines read the channel; use
+  `for v in c`.
+- The scheduler keeps the frame of a finished coroutine (4 to 16 KiB). A
+  program that starts a coroutine per request should start it with
+  `spawn(q, c)` of `lib/spawn.al`, which gives the frame back (one worker
+  only).
+- In a function (not a coroutine), `__chan_send_b` and `__chan_recv_b`
+  do not wait: they are `__chan_send` and `__chan_recv`.
+
+## Waiting for sockets and pipes
+
+`__io_wait(fd, events)` in a coroutine waits until a descriptor is ready:
+1 for data to read (or a connection to accept), 4 for room to write. The
+scheduler polls all waiting descriptors at once and sleeps when nothing
+can run, so one thread serves many connections. The sockets of
+`lib/net.al` do not block: a call that cannot go on now gives a negative
+number for which `net_again(k)` is 1, and the coroutine waits and tries
+again.
+
+This is a whole HTTP server on `lib/http.al`: one coroutine per
+connection, keep-alive, JSON answers.
+
+<!-- check: serve port=18321 get="/hello /hello /nothing" -->
+```alang
+import "lib/http.al"
+import "lib/spawn.al"
+
+let g_hits: i64 = 0
+
+// Answer one request of the connection c.
+fn answer(c: i64) (r: i64) {
+    let path: [u8] = http_path(c)
+    if http_same(path.ptr, path.len, "/hello") == 1 {
+        mut g_hits = g_hits + 1
+        let b: i64 = http_scratch(c)          // a buffer of lib/buf.al
+        mut r = buf_clear(b)
+        mut r = buf_str(b, "{\"hello\": \"world\", \"hits\": ")
+        mut r = buf_num(b, g_hits)
+        mut r = buf_str(b, "}\n")
+        mut r = http_respond(c, 200, "application/json", buf_view(b), 0)
+    } else {
+        mut r = http_respond(c, 404, "text/plain", view([u8], "not found\n", 10), 0)
+    }
+}
+
+// One connection: read a request, answer it, until the client leaves.
+coro conn(c: i64) {
+    let fd: i64 = http_fd(c)
+    let go: i64 = 1
+    let e: i64 = 0
+    while go == 1 {
+        let k: i64 = http_ready(c)
+        while k == 0 {
+            mut e = __io_wait(fd, 1)          // wait for bytes
+            let n: i64 = http_recv(c)
+            if n == 0 || n == -2 {
+                mut k = -1                    // closed or broken
+            } else {
+                mut k = http_ready(c)         // 1: a whole request is in
+            }
+        }
+        if k < 0 {
+            mut go = 0
+        } else {
+            mut e = answer(c)
+            while http_send(c) == 0 {
+                mut e = __io_wait(fd, 4)      // wait for room to send
+            }
+            if http_keep(c) == 0 || http_broken(c) == 1 {
+                mut go = 0
+            }
+            mut e = http_next(c)
+        }
+    }
+    mut e = http_close(c)
+}
+
+coro listener(q: i64, sfd: i64) {
+    while 1 == 1 {
+        let e: i64 = __io_wait(sfd, 1)
+        let fd: i64 = net_accept(sfd)
+        while fd >= 0 {
+            let c: i64 = http_open(fd, 65536)
+            if c == 0 {
+                mut e = net_close(fd)
+            } else {
+                mut e = spawn(q, __coro_create(conn, c))
+            }
+            mut fd = net_accept(sfd)
+        }
+    }
+}
+
+fn main() (r: i64) {
+    let sfd: i64 = net_listen(net_ipv4("127.0.0.1"), 18321, 128)
+    if sfd < 0 {
+        __print_str_ln("cannot listen on 127.0.0.1:18321")
+        mut r = 1
+        return
+    }
+    let q: i64 = __sched_create()
+    __sched_spawn(q, __coro_create(listener, q, sfd))
+    __sched_run(q)
+    mut r = 0
+}
+```
+
+```output
+{"hello": "world", "hits": 1}
+{"hello": "world", "hits": 2}
+not found
+```
+
+`curl http://127.0.0.1:18321/hello` talks to it. `http_ready` gives a
+negative status for a bad request (such as -413 for one that is too
+large); `lib/tests/http_test.al` answers those, streams server-sent
+events with `http_head(c, 200, type, -1, extra)` and `http_chunk`, and
+stops cleanly. `examples/llm/serve.al` is a full server (an OpenAI-style
+API with JSON bodies, listening addresses and access lists) and
+`dfvm/daemon/dfvmd.al` another one, with processes and WebSockets.
+
+## Threads and atomic memory
+
+Threads come straight from the kernel. There are no keywords for them;
+they are builtins:
+
+| Builtin | |
+|---|---|
+| `__par_for(n, f, ctx)` | call `f(start, end, ctx)` for parts of `0..n` on `__par_workers()` threads and wait for all; `f` may be a closure |
+| `__par_workers()`, `__par_set_workers(w)` | the number of parts (the number of processors unless set) |
+| `__thread_spawn(f, arg)` | run `f(arg)` on a new thread (8 MiB of stack); it never ends before the program |
+| `__thread_wait(p, v)`, `__thread_wake(p, n)` | sleep while the word at `p` is `v`; wake `n` sleepers of `p` |
+| `__thread_yield()`, `__cpu_count()` | give the processor away; the number of processors |
+| `__atomic_load(p)`, `__atomic_store(p, v)` | 8 bytes, atomically |
+| `__atomic_add(p, v)`, `__atomic_swap(p, v)`, `__atomic_cas(p, old, new)` | change 8 bytes atomically; each gives the value before |
+| `__fence()` | no memory access moves across it |
+
+```alang
+fn part(start: i64, end: i64, out: i64) (r: i64) {
+    let s: i64 = 0
+    for i in start..end { mut s = s + i * i }
+    let old: i64 = __atomic_add(out, s)
+    mut r = 0
+}
+
+fn signal(p: i64) (r: i64) {
+    let old: i64 = __atomic_store(p, 1)
+    mut r = __thread_wake(p, 1)
+}
+
+fn main() (r: i64) {
+    let out = __malloc(8)
+    __par_for(1000000, part, out)
+    println(__atomic_load(out))
+
+    let count = __malloc(8)
+    __par_for(100, |s: i64, e: i64, c: i64| (r: i64) {
+        let o: i64 = __atomic_add(c, e - s)
+        mut r = 0
+    }, count)
+    println(__atomic_load(count))
+
+    let flag = __malloc(8)
+    let t: i64 = __thread_spawn(signal, flag)
+    while __atomic_load(flag) == 0 {
+        let w: i64 = __thread_wait(flag, 0)   // sleeps while the word is 0
+    }
+    println(__atomic_load(flag))
+    mut r = 0
+}
+```
+
+```output
+333332833333500000
+100
+1
+```
+
+Safe from several threads at once: `__malloc`, the string builtins,
+channels, `__par_for`, closures, schedulers, `lib/msg.al` and printing
+(each line is one write). **Not safe**: the program's own globals and
+memory (use the atomics), the region and slab allocators, and resuming
+one coroutine from two threads.
+
+## Graphs of coroutines
+
+A `graph` block wires coroutines, its **nodes**, together with channels,
+its **edges**. It replaces `main`, needs `lib/graph.al`, and runs every
+node as a coroutine on a scheduler with as many threads as there are
+nodes (at most one per processor).
+
+```alang
+import "lib/graph.al"
+
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 0..n {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+
+coro square(from: chan<i64>, to: chan<i64>) {
+    for v in from {
+        let e: i64 = __chan_send_b(to, v * v)
+    }
+}
+
+coro total(from: chan<i64>) {
+    let s: i64 = 0
+    for v in from { mut s = s + v }
+    println(s)
+}
+
+graph main {
+    work = chan<i64>(8)
+    let n: i64 = graph_num(0, 100)
+    numbers(n) |> work |> square[4] |> total
+}
+```
+
+```output
+328350
+```
+
+(Run with the argument `10` it prints 285.)
+
+- `NAME = chan<TYPE>(SIZE)` declares an edge that holds `SIZE` values (8
+  when left out). The type is a number type, `bool`, or `msg`.
+- `A |> B` joins a node to the next node or to an edge; two nodes side by
+  side get an edge without a name. `(a, b) |> node |> (c, d)` gives a node
+  several edges. Several nodes may write an edge and several may read it.
+- A node is `NAME(ARGS)` or `NAME`. Its coroutine gets the channels it
+  reads, then those it writes, then the arguments. `NAME[N]` runs N
+  copies, `NAME[0]` one per processor, and `graph_copy()` in the
+  arguments is the number of the copy. A function of one value that gives
+  one value is a node too.
+- `let` names a value; `graph_arg(i)` is argument `i` of the program as a
+  string (0 when missing) and `graph_num(i, default)` as a number.
+- An edge ends when every node that writes it has ended and it is empty;
+  then the `for` loops of its readers end. A node that sends to an edge
+  whose readers have all ended gets -1. The graph ends with its last node.
+  `graph_fail(text)` stops the whole graph with a message.
+- `@HOST/NODE` and `@HOST[]/NODE` put nodes on other machines when a
+  `dfvmd` runs the graph ([distributed graphs](distributed.md)). Run as
+  a program, every node runs here.
+- The compiler checks that every edge has a writer and a reader and that
+  the types of the channels fit. A program has one graph block.
+
+Strings and slices are addresses and mean nothing on another machine.
+Values of more than one word go as **messages** of `lib/msg.al`, which
+`lib/graph.al` imports: `msg_new(n)` makes one of `n` bytes, `msg_bytes`,
+`msg_i64s`, `msg_f32s` (and others) view it as a slice, `msg_of(bytes)`
+copies a slice into a new one, and `msg_free(m)` gives it back. Whoever
+has a message owns it: a send hands it over.
+
+```alang
+import "lib/graph.al"
+
+coro numbers(out: chan<msg>, n: i64) {
+    for i in 0..n {
+        let m: msg = msg_new(8)
+        let w: [i64] = msg_i64s(m)
+        mut w[0] = i
+        if __chan_send_b(out, m) != 1 { break }
+    }
+}
+
+coro describe(from: chan<msg>, to: chan<msg>) {
+    for m in from {
+        let v: i64 = msg_i64s(m)[0]
+        let e: i64 = msg_free(m)
+        let t: string = __str_cat("item ", __str_fmt_int(v))
+        mut e = __chan_send_b(to, msg_of(view([u8], t, __str_len(t))))
+    }
+}
+
+coro show(from: chan<msg>) {
+    let longest: i64 = 0
+    for m in from {
+        if msg_len(m) > longest { mut longest = msg_len(m) }
+        let e: i64 = msg_free(m)
+    }
+    println(longest)
+}
+
+graph main {
+    raw = chan<msg>(4)
+    text = chan<msg>(4)
+    numbers(graph_num(0, 12)) |> raw |> describe[2] |> text |> show
+}
+```
+
+```output
+7
+```
+
+Nodes that wait for each other in a circle wait for ever, as with any
+channels. Nodes on several threads must not change the same global.
+`graph_threads(n)` sets the number of threads.
+
+`parser --emit-graph` and `tools/graphview` draw a program's coroutines,
+channels and graph block, and edit the block ([debugging and
+tools](debugging.md#seeing-the-graph-of-a-program)).
+
+## Stream pipelines
+
+The older form of `graph` runs a pipeline from a source to a sink:
+`source("file:PATH")` reads 8-byte values from a file, `"tcp-listen:PORT"`
+and `"tcp:PORT"` from a connection; the stages are functions, `map(f)`,
+`filter(f)` and `reduce(f, first)`, also closures; `sink("stdout")`
+prints each value, `"file:PATH"` and `"tcp:PORT"` write 8 bytes each. Each
+block is up to three coroutines (read, compute, write) on threads of their
+own.
+
+<!-- check: compile -->
+```alang
+fn double(x: i64) (r: i64) { mut r = x * 2 }
+
+graph main {
+    source("file:numbers.bin") |> double |> filter(|x| x > 3) |> sink("stdout")
+}
+```
+
+A program has either such pipelines or one graph of coroutines. New code
+should use graphs of coroutines.
+
+## Which to use
+
+| You need | Use |
+|---|---|
+| a generator, a state machine | a `coro` and `__coro_resume` |
+| stages that hand values on, on one machine | a `graph` block of coroutines and `chan<T>` edges |
+| the same stages over several machines or pages | the same `graph` with `@HOST/` nodes and `dfvmd` |
+| a server with many connections | one scheduler, a coroutine per connection, `__io_wait`, `lib/http.al` |
+| a loop over a big array on every core | `__par_for` with a closure or function |
+| long-lived workers with your own queue | `__thread_spawn` and atomics (as `examples/gemma4_cpu/fast` does) |
+| arithmetic on vectors | kernel functions ([kernels](kernels.md)) |

@@ -1,0 +1,946 @@
+# The language as it is built
+
+This chapter describes what the self-hosting compiler (`selfhost/parser.al`)
+accepts today and what the programs it compiles do. `SYNTAX.md` has the
+grammar, and the design documents describe more than is built; where they
+and the compiler differ, this chapter follows the compiler. Every program
+below is compiled and run by `check_samples.py`, and the `output` block
+under it is what it printed.
+
+Write programs for the self-hosting compiler only. The C bootstrap in
+`bootstrap/` exists to build the first compiler; it lacks slices, closures,
+kernel functions, several results and more.
+
+Contents: [A program](#a-program) · [Variables](#variables) ·
+[Whole numbers](#whole-numbers) · [Booleans and operators](#booleans-and-operators) ·
+[Strings and characters](#strings-and-characters) · [Floats](#floats) ·
+[Control flow](#control-flow) · [Functions](#functions) ·
+[Structs](#structs) · [Enums and match](#enums-and-match) ·
+[Memory and pointers](#memory-and-pointers) · [Slices](#slices) ·
+[Globals](#globals) · [Closures](#closures) · [Imports](#imports) ·
+[Routes](#routes) · [Errors](#errors) ·
+[What the compiler reports](#what-the-compiler-reports)
+
+## A program
+
+A program is a file of functions, coroutines, structs, enums and globals,
+in any order: a function may be called above its definition. `main` is
+where it starts, and the value of its result is the exit status.
+
+```alang
+fn main() (r: i64) {
+    println("Hello, World!")
+    mut r = 0
+}
+```
+
+```output
+Hello, World!
+```
+
+`main` may take the argument count and the argument vector. Each argument
+is the address of a C string (bytes that end with a zero byte); the first
+is the program's path.
+
+<!-- check: run args="one two" exit=3 -->
+```alang
+fn main(argc: i64, argv: i64) (r: i64) {
+    for i in 1..argc {
+        __print_str_ln(__mem_load(argv + i * 8))
+    }
+    mut r = argc
+}
+```
+
+```output
+one
+two
+```
+
+Comments are `// to the end of the line` and `/* between these */`.
+Statements end at the end of the line; there are no semicolons.
+
+## Variables
+
+`let` declares a variable and `mut` gives it a new value. Every assignment
+needs `mut`, also the compound ones.
+
+```alang
+fn main() (r: i64) {
+    let x: i64 = 10      // with a type
+    let y = 32           // the type comes from the value
+    mut x = x + y
+    mut x += 1
+    mut x *= 2
+    println(x)
+    let mut z: i64 = 0   // the same as let z: i64 = 0
+    mut z = 7
+    println(z)
+    mut r = 0
+}
+```
+
+```output
+86
+7
+```
+
+Three things about variables are not what other languages do, and the
+compiler says nothing about them:
+
+- **A bare `x = 2` does nothing.** Without `mut` the line is dropped with
+  no message. The same holds for elements: `a[i] = v` stores nothing,
+  `mut a[i] = v` does.
+- **There is no shadowing.** A second `let x` in the same function is the
+  same variable and just assigns it, also inside a nested block.
+- **A variable lives in its whole function.** One that a block declares can
+  be used after the block.
+- **Only `+=`, `-=`, `*=`, `/=` and `%=` work.** `&=`, `^=`, `<<=` and
+  `>>=` compile and set the variable to 0, and `|=` is a parse error.
+  Write `mut x = x << 1`.
+
+```alang
+fn main() (r: i64) {
+    let x = 1
+    x = 2                // dropped: no mut
+    println(x)
+    if x == 1 {
+        let x = 5        // the same x, now 5
+        let inner = 7
+    }
+    println(x)
+    println(inner)       // still there
+    mut r = 0
+}
+```
+
+```output
+1
+5
+7
+```
+
+Words of the language cannot be names of variables, parameters or
+functions: `in`, `loop`, `route`, `node`, `graph`, `use`, `mod`, `match`,
+`type`, `pipeline`, `source`, `sink` and the others in `SYNTAX.md`. The
+compiler says so:
+
+<!-- check: error -->
+```alang
+fn main() (r: i64) {
+    let loop = 1
+    mut r = 0
+}
+```
+
+```output
+a variable needs a name that is not a word of the language
+```
+
+## Whole numbers
+
+The types are `i8 u8 i16 u16 i32 u32 i64 u64`. **A variable is always 64
+bits**, whatever its type says: an `i32` does not wrap at 2^31 and a `u8`
+holds 300. The width matters only where memory has it: the elements of a
+slice (see [Slices](#slices)). Comparisons are signed, also for `u64`;
+`/` rounds toward zero, `%` has the sign of the left side, and `>>` keeps
+the sign.
+
+```alang
+fn main() (r: i64) {
+    let a: i32 = 2147483647
+    mut a = a + 1
+    println(a)                  // no wrap
+    let b: u8 = 300
+    println(b)
+    let c: u64 = 0xFFFFFFFFFFFFFFFF
+    println(c > 0)              // signed: c is -1
+    println(-7 / 2)
+    println(-7 % 2)
+    println(-8 >> 1)
+    println(1 << 62)
+    mut r = 0
+}
+```
+
+```output
+2147483648
+300
+0
+-3
+-1
+-4
+4611686018427387904
+```
+
+Literals are decimal (`42`) or hexadecimal (`0xFF`). `0b101` and digit
+separators (`1_000`) are not read.
+
+## Booleans and operators
+
+`bool` has `true` and `false`, which are the numbers 1 and 0. The
+precedence follows Rust: `* / %`, then `+ -`, then `<< >>`, `&`, `^`, `|`,
+the comparisons, `==` and `!=`, `&&`, `||`. `a & 6 == 2` is
+`(a & 6) == 2`.
+
+**`&&` and `||` do not short-circuit.** Both sides are always evaluated,
+and they combine their values bit by bit (`2 && 1` is 0). Compare first,
+so that both sides are 0 or 1, and never let the right side depend on the
+left one being true: an index that the left side checks is read anyway.
+
+```alang
+fn noisy(x: i64) (r: i64) {
+    println(x)
+    mut r = 1
+}
+
+fn main() (r: i64) {
+    if 1 == 2 && noisy(7) == 1 {
+        println(0)
+    }
+    println(2 && 1)
+    println(2 != 0 && 1 != 0)
+    mut r = 0
+}
+```
+
+```output
+7
+0
+1
+```
+
+Write a check that guards a read as nested `if`s, or as a loop with a flag:
+
+```alang
+fn leading(s: [u8], c: i64) (r: i64) {
+    let go: i64 = 1
+    mut r = 0
+    while go == 1 {
+        mut go = 0
+        if r < s.len {
+            if s[r] == c {
+                mut r = r + 1
+                mut go = 1
+            }
+        }
+    }
+}
+
+fn main() (r: i64) {
+    let t: string = "aaab"
+    println(leading(view([u8], t, 4), 'a'))
+    println(leading(view([u8], t, 3), 'a'))
+    mut r = 0
+}
+```
+
+```output
+3
+3
+```
+
+`while r < s.len && s[r] == c` would read `s[3]` of the second slice and
+stop the program (see [Slices](#slices)).
+
+`!` is the logical not of a `bool` and the bitwise not of a whole number
+(`!5` is `-6`). There is no `~`, and `and`, `or` are not operators. The
+compiler has no type checker; it decides from the form of an expression
+whether it is a `bool` (a comparison, `true`, a variable or function
+declared `bool`, ...). `!` of something it takes for a whole number
+cannot be a condition:
+
+<!-- check: error -->
+```alang
+fn main() (r: i64) {
+    let n = 3
+    if !n { println(1) }
+    mut r = 0
+}
+```
+
+```output
+! of an integer is the bitwise not and cannot be a condition
+```
+
+## Strings and characters
+
+A `string` is the address of bytes that end with a zero byte. A literal
+takes the escapes `\n \t \r \\ \" \' \a \b \f \v`, `\xHH`, `\NNN` (octal)
+and `\uXXXX`, `\UXXXXXXXX` (written as UTF-8); a zero byte cannot be in
+one. A character literal (`'a'`, `'\n'`, `'é'`) is the number of its code
+point.
+
+**`println` prints a string literal as text, but a string in a variable or
+from a call as its address.** Use `__print_str_ln` (with a line end) or
+`__print_str` (without) for those.
+
+```alang
+fn main() (r: i64) {
+    let s: string = __str_cat("Hello, ", "alang")
+    __print_str_ln(s)
+    println(__str_len(s))
+    println(__str_eq(s, "Hello, alang"))     // 1 or 0
+    println(__str_cmp("abc", "abd"))         // -1, 0 or 1
+    println(__str_at(s, 7))                  // a byte: 'a'
+    __print_str("n = ")
+    __print_str_ln(__str_fmt_int(-42))
+    println('é')
+    mut r = 0
+}
+```
+
+```output
+Hello, alang
+12
+1
+-1
+97
+n = -42
+233
+```
+
+`__str_cat` and `__str_fmt_int` take new memory each time and never give
+it back. For text that is built in a loop, or that a server makes for
+every request, use a buffer of `lib/buf.al` ([libraries](libraries.md)).
+To work on the bytes, view the string as a slice:
+`view([u8], s, __str_len(s))`.
+
+## Floats
+
+`f64` is a double. `f32` is a float of 4 bytes: every `+ - * /` of `f32`
+values is rounded to f32, so the results are the bits that C `float` or
+`numpy.float32` give (no fused multiply-add). An operation with an `f64`
+on one side is `f64`; a float literal alone is an `f64`, and next to an
+`f32` it is the nearest f32.
+
+A whole number next to a float becomes a float, and a value that goes into
+a variable, a parameter, a result or a global takes the type of that
+place: a float that goes into a whole number loses its fraction. Elements
+of `[i64]` slices and struct fields are not converted; `__i2f` and
+`__f2i` convert by hand.
+
+**`println` of a float prints its bits as a whole number, and `__fprint`
+prints only its whole part.** For digits after the point, format them
+yourself:
+
+```alang
+fn print_fixed(x: f64, digits: i64) (r: i64) {
+    let scale: i64 = 1
+    for i in 0..digits { mut scale = scale * 10 }
+    let neg: i64 = 0
+    if x < 0.0 {
+        mut neg = 1
+        mut x = 0.0 - x
+    }
+    let t: i64 = x * scale + 0.5           // rounded, then whole
+    if neg == 1 { __print_str("-") }
+    __print_str(__str_fmt_int(t / scale))
+    if digits > 0 {
+        __print_str(".")
+        let f: string = __str_fmt_int(t % scale + scale)
+        __print_str_ln(f + 1)              // drop the leading 1
+    } else {
+        __print_str_ln("")
+    }
+    mut r = 0
+}
+
+fn main() (r: i64) {
+    let a: f64 = 1.5
+    let b: f32 = 0.1
+    let n: i64 = 7
+    let half: f64 = n / 2                  // whole-number division first
+    println(a)                             // the bits
+    __fprint(a)                            // the whole part
+    let e: i64 = print_fixed(a * 3, 2)
+    mut e = print_fixed(b * 3, 7)          // f32 arithmetic
+    mut e = print_fixed(half, 1)
+    mut e = print_fixed(__fsqrt(2.0), 4)
+    mut e = print_fixed(-0.25, 2)
+    let k: i64 = 2.9
+    println(k)
+    mut r = 0
+}
+```
+
+```output
+4609434218613702656
+1
+4.50
+0.3000000
+3.0
+1.4142
+-0.25
+2
+```
+
+`bf16` is the element type of a `[bf16]` slice only: reading gives an
+`f32`, storing rounds to the nearest bf16.
+
+## Control flow
+
+`if`, `else if`, `else`, `while`, `loop`, `for`, `break` and `continue`
+work as in Rust, with two differences: **`if` and `match` are statements,
+not expressions**, and **a range is `a..b` only** (`..=` is not read).
+
+```alang
+fn main() (r: i64) {
+    let x = 5
+    let size: i64 = 0
+    if x > 10 {
+        mut size = 2
+    } else if x > 3 {
+        mut size = 1
+    }
+    println(size)
+    for i in 0..5 {
+        if i == 1 { continue }
+        if i == 4 { break }
+        print(i)
+    }
+    println(9)
+    let n = 0
+    loop {
+        mut n += 1
+        if n == 3 { break }
+    }
+    while n < 6 { mut n = n + 1 }
+    println(n)
+    mut r = 0
+}
+```
+
+```output
+1
+0239
+6
+```
+
+`print` writes a whole number or a string literal without a line end.
+
+**`let v = if c { 1 } else { 2 }` and `let v = match ...` compile without
+an error and break the function**: `v` becomes 0 and the statements after
+it are lost. Set a variable in each branch instead, as above. An `if` as
+the last statement of a function does not give the function's result
+either.
+
+`for i in a..b` counts from `a` while `i < b`. `for x in s` runs over the
+elements of a slice, and in a coroutine `for v in c` takes the values of a
+channel ([concurrency](concurrency.md)). `for` over anything else is an
+error.
+
+## Functions
+
+A function names its parameters and its results. The result is a variable
+that the body assigns; `return` alone ends the function with it, `return
+e` gives `e`.
+
+```alang
+fn clamp(x: i64, lo: i64, hi: i64) (r: i64) {
+    mut r = x
+    if x < lo { return lo }
+    if x > hi { mut r = hi }
+}
+
+fn square(x: i64) (r: i64) { x * x }     // the last expression is the result
+
+fn div_mod(a: i64, b: i64) (q: i64, rem: i64) {
+    mut q = a / b
+    mut rem = a % b
+}
+
+fn fib(n: i64) (r: i64) {
+    mut r = n
+    if n >= 2 { mut r = fib(n - 1) + fib(n - 2) }
+}
+
+fn main() (r: i64) {
+    println(clamp(-5, 0, 10))
+    println(clamp(50, 0, 10))
+    println(square(12))
+    let (q, rem) = div_mod(17, 5)
+    println(q * 10 + rem)
+    mut (q, _) = div_mod(100, 7)      // _ drops a result
+    println(q)
+    println(fib(20))
+    mut r = 0
+}
+```
+
+```output
+0
+10
+144
+32
+14
+6765
+```
+
+The rules for the result:
+
+- The value of the last statement is the result **only when the function
+  never assigns its result variable**, and only when that statement is an
+  expression (not an `if`). When the function assigns it anywhere, a call
+  at the end is just a call.
+- The results are written `(r: T)` or `(T)` after the parameters. `-> T`
+  is an error.
+- A function with several results is called as `let (a, b) = f(...)` or
+  `mut (a, b) = f(...)`, never where one value is wanted. It ends at its
+  end or with `return` alone. The results take 8 words at most (a slice
+  takes two).
+- A function without results is written `fn f(x: i64) { ... }`.
+- `main`, an `export fn` and a closure give one result.
+
+Parameters are copies. A struct parameter is a copy of the struct, but a
+**struct result gives only its first 8 bytes**: return the fields as
+several results, or fill memory that the caller passes. Recursion is fine;
+a thread has 8 MiB of stack, so about 100,000 calls deep, and a deeper
+recursion ends with a segmentation fault.
+
+`fn f<T>(x: T) (r: T)` is read and the type is taken as `i64`: there are
+no generics beyond that.
+
+## Structs
+
+A struct is a value: a local of a struct type takes 8 bytes for each field
+(two for a slice field), and assignment and parameters copy it.
+
+```alang
+struct Point { x: i64, y: i64 }
+struct Rect { tl: Point, br: Point }
+struct Buf { id: i64, data: [f32] }
+
+fn width(tl: Point, br: Point) (w: i64) {
+    mut w = br.x - tl.x
+}
+
+fn main() (r: i64) {
+    let p: Point = Point { x: 3, y: 4 }
+    let q: Point = p                  // a copy
+    mut q.x = 10
+    println(p.x)
+    println(q.x)
+    let box: Rect = 0                 // every field 0
+    mut box.br.x = 7
+    mut box.br.y = 2
+    println(width(box.tl, box.br))
+    let b: Buf = Buf { id: 1, data: make([f32], 4) }
+    mut b.data[2] = 2.5
+    println(b.data.len)
+    mut r = 0
+}
+```
+
+```output
+3
+10
+7
+4
+```
+
+Declare a struct variable with its type (`let p: Point = ...`). Fields
+exist only on such locals and parameters, and a parameter has one level
+of them: `r.br.x` of a parameter `r: Rect` is an error ("field outside
+its variable"), so pass the inner structs. A field through a pointer
+(`let p: *Point`) is an error too, and a struct inside memory is read with the memory builtins
+([Memory and pointers](#memory-and-pointers)). A closure cannot take over
+a struct variable; copy the fields into variables first.
+
+## Enums and match
+
+An enum has variants, and a variant may carry one value. A value of an
+enum is the address of 16 new bytes (the variant's number and its value);
+`match` compares the variant and takes the value out.
+
+```alang
+enum Shape { Circle(i64), Square(i64), Empty }
+
+fn area(s: i64) (r: i64) {
+    match s {
+        Circle(rad) => mut r = 3 * rad * rad,
+        Square(side) => mut r = side * side,
+        Empty => mut r = 0
+    }
+}
+
+fn main() (r: i64) {
+    println(area(Circle(2)))
+    let s = Square(5)
+    println(area(s))
+    println(area(Empty))
+    mut r = 0
+}
+```
+
+```output
+12
+25
+0
+```
+
+Each arm is one statement (a block is an error). Variants are written
+alone, `Circle(2)`, not `Shape::Circle(2)`.
+
+**`match` works on variants only.** Arms with numbers, strings or `_` are
+left out without a message, so a `match` on a whole number does nothing:
+
+```alang
+fn main() (r: i64) {
+    let n = 1
+    let word: i64 = 0
+    match n {
+        0 => mut word = 100,
+        1 => mut word = 101,
+        _ => mut word = 199
+    }
+    println(word)          // 0: no arm ran
+    mut r = 0
+}
+```
+
+```output
+0
+```
+
+Use `if` and `else if` for numbers. Every enum value takes 16 bytes that
+are never given back; do not make them in a long loop.
+
+## Memory and pointers
+
+Memory is bytes at addresses, and an address is an `i64`. `*T` is an
+`i64` too (`let p: *u8 = buf`): the type is not used.
+
+| Builtin | |
+|---|---|
+| `__malloc(n)` | `n` new bytes, all 0 (from the kernel, page by page) |
+| `__release(p, n)` | give the `n` bytes at `p` from `__malloc` back |
+| `__mem_load(p)`, `__mem_store(p, v)` | 8 bytes |
+| `__byte_load(p, i)`, `__byte_store(p, i, v)` | the byte at `p + i` |
+| `__mem_load_f32(p)`, `__mem_store_f32(p, x)`, `__mem_load_bf16(p)` | floats of 4 and 2 bytes |
+| `__alloca(n)` | `n` bytes in the frame of the function (not in a coroutine) |
+
+Other widths are read through a slice over the memory, `view([u32], p,
+n)` ([Slices](#slices)). An array is memory and an index:
+
+```alang
+fn main() (r: i64) {
+    let n: i64 = 10
+    let a: i64 = __malloc(n * 8)
+    for i in 0..n {
+        __mem_store(a + i * 8, i * i)
+    }
+    mut a[3] = 1000                 // a[i] is the word at a + i * 8
+    let sum: i64 = 0
+    for i in 0..n { mut sum = sum + a[i] }
+    println(sum)
+    let bytes: i64 = __malloc(4)
+    __byte_store(bytes, 0, 'h')
+    __byte_store(bytes, 1, 'i')
+    __print_str_ln(bytes)
+    let e: i64 = __release(a, n * 8)
+    mut r = 0
+}
+```
+
+```output
+1276
+hi
+```
+
+`__malloc` asks the kernel for whole pages each time, so it costs a system
+call and at least 4 KiB (16 KiB on macOS): allocate big blocks and cut
+them up, or use the slab and region allocators ([builtins](builtins.md)).
+`a[i]` is checked by nothing; a wrong address ends the program with a
+segmentation fault (exit status 139).
+
+## Slices
+
+A slice `[T]` is two words: the address of its first element and its
+length. The element types are `i8 u8 i16 u16 i32 u32 i64 u64 f32 f64
+bf16`. Elements are read and written with their size: a store keeps the
+low bytes, a read of `i8`, `i16`, `i32` extends the sign.
+
+```alang
+fn total(xs: [i64]) (r: i64) {
+    for x in xs { mut r = r + x }
+}
+
+fn tail(xs: [i64]) (r: [i64]) { xs[1..] }
+
+fn main() (r: i64) {
+    let xs: [i64] = make([i64], 5)        // new memory, all 0
+    for i in 0..xs.len { mut xs[i] = i * 10 }
+    println(total(xs))
+    println(total(xs[1..3]))              // elements 1 and 2, no copy
+    println(tail(xs).len)
+    let bytes: [u8] = make([u8], 4)
+    mut bytes[0] = 300                    // 300 & 0xFF
+    println(bytes[0])
+    let signed: [i8] = view([i8], bytes.ptr, 4)
+    mut signed[1] = 200
+    println(signed[1])
+    let text: string = "hello"
+    let t: [u8] = view([u8], text, __str_len(text))
+    println(t[1])
+    mut r = 0
+}
+```
+
+```output
+100
+30
+4
+44
+-56
+101
+```
+
+- `make([T], n)` takes new memory that is **never given back**. In a
+  program that runs for long, take the memory with `__malloc`, look at it
+  with `view([T], p, n)` and give it back with `__release(p, bytes)`.
+- `view([T], p, n)` looks at memory the program has: from `__malloc`, a
+  string, a mapped file, another slice's `.ptr`. A slice owns nothing.
+- `s.len` and `s.ptr` are its two words, `s[a..b]`, `s[a..]`, `s[..b]`
+  parts that share the memory.
+- Where one word is wanted (`println(s)`, arithmetic, a builtin) a slice
+  is an error; pass `s.ptr` and `s.len`.
+- Slices cannot be compared.
+
+Every index and part is checked. A failed check prints the place and stops
+the program with exit status 101:
+
+<!-- check: run exit=101 file=demo.al -->
+```alang
+fn main() (r: i64) {
+    let xs: [i64] = make([i64], 5)
+    println(xs[7])
+    mut r = 0
+}
+```
+
+```output
+demo.al:3: index 7 out of range for length 5
+```
+
+`parser --no-bounds-check` leaves the checks out.
+
+## Globals
+
+A global is declared at the top level with a type and a constant value.
+Functions read it by name and change it with `mut`.
+
+```alang
+let g_count: i64 = 0
+let g_rate: f64 = 2.5
+let g_name: string = 0          // a string global starts as 0
+let g_data: [u8]                // a slice global starts empty
+
+fn bump() (r: i64) {
+    mut g_count = g_count + 1
+    mut r = g_count
+}
+
+fn main() (r: i64) {
+    let a: i64 = bump()
+    mut a = bump()
+    println(g_count)
+    mut g_name = "set in main"
+    __print_str_ln(g_name)
+    mut g_data = make([u8], 16)
+    println(g_data.len)
+    mut r = 0
+}
+```
+
+```output
+2
+set in main
+16
+```
+
+The value of a global must be a constant: a number, a float literal, 0.
+`let g: string = "text"` is an error ("the initial value of a global must
+be a constant"); set such globals at the start of `main`. Globals are not
+safe to change from several threads at once (use `__atomic_*`).
+
+## Closures
+
+A closure is a function without a name: `|x| x * 2`, `|a: i64, b: i64|
+a + b`, `|| 42`, or with a block and a result, `|x: i64| (r: i64) { ... }`.
+It is a value (a number) that can be stored, passed and returned, and it
+is called by the name of its variable or with `__call_fn(f, args...)`.
+A function's name is a value as well.
+
+A closure **copies** the variables of the function around it when it is
+made (like a `move` closure in Rust). Later changes on either side do not
+reach the other, and the copy stays from call to call.
+
+```alang
+fn make_counter() (r: i64) {
+    let count: i64 = 0
+    mut r = |x: i64| (r: i64) {
+        mut count = count + x
+        mut r = count
+    }
+}
+
+fn apply(f: i64, v: i64) (r: i64) { mut r = f(v) }
+
+fn twice(x: i64) (r: i64) { mut r = x * 2 }
+
+fn main() (r: i64) {
+    let c: i64 = make_counter()
+    println(c(10) + c(20) + c(12))        // 10 + 30 + 42
+    let k = 3
+    let add_k = |x: i64| x + k
+    mut k = 100                           // add_k keeps 3
+    println(apply(add_k, 1))
+    println(apply(twice, 21))             // a function as a value
+    println(__call_fn(add_k, 4))
+    let half = |x: f64| x / 2.0
+    let h: f64 = half(9.0)
+    __fprint(h * 10)
+    mut r = 0
+}
+```
+
+```output
+82
+4
+42
+7
+45
+```
+
+Limits:
+
+- The result of calling a function value counts as a whole number, unless
+  the variable got a closure with a float or slice result where it was
+  declared (as `half` above).
+- A closure cannot use the variable it is being stored in (no recursion
+  through itself) or a struct variable.
+- A closure that copied variables takes a few bytes that are never given
+  back, and it cannot be a coroutine for `__coro_create`.
+
+## Imports
+
+`import "path"` puts the text of another file in its place. **The path is
+relative to the folder the compiler runs in**, not to the file that
+imports, and an absolute path is not found. A file is read once, so
+libraries import what they need. There are no namespaces: every library
+puts a prefix on its names (`json_`, `net_`, `http_`).
+
+So run the compiler from the top of your project, and make the libraries
+of the alang repository visible there, for example with a link `lib ->
+$ALANG_HOME/lib` ([build and run](build-and-run.md#a-project-of-your-own)):
+
+```alang
+import "lib/json.al"
+
+fn main() (r: i64) {
+    let text: string = "{\"name\": \"alang\", \"tags\": [1, 2, 3]}"
+    let s: [u8] = view([u8], text, __str_len(text))
+    let tape: [i64] = make([i64], json_tape_words(s.len))
+    let n: i64 = json_parse(s, tape)
+    let tags: i64 = json_member(s, tape, 0, "tags")
+    println(n)
+    println(json_count(tape, tags))
+    println(json_int(s, tape, json_item(tape, tags, 2)))
+    mut r = 0
+}
+```
+
+```output
+8
+3
+3
+```
+
+`use "path"` is the same as `import`; `pub`, `package` and `version` are
+read and do nothing.
+
+## Routes
+
+A `route` is a function of one value that calls the first handler whose
+condition holds (0 when none does):
+
+```alang
+route Classify {
+    p if p < 10 => low,
+    p if p == 80 => web,
+    _ => other
+}
+
+fn low(p: i64) (r: i64) { mut r = 1 }
+fn web(p: i64) (r: i64) { mut r = 2 }
+fn other(p: i64) (r: i64) { mut r = 3 }
+
+fn main() (r: i64) {
+    println(Classify(3) * 100 + Classify(80) * 10 + Classify(50))
+    mut r = 0
+}
+```
+
+```output
+123
+```
+
+## Errors
+
+There are no exceptions, and **the `?` operator is not built: `f(x)?` is
+read as `f(x)`** and an error goes on as a value. The libraries give a
+negative number for a failure (the system calls give `-errno`: `-2` for a
+file that is not there), 0 or more for success, and the programs check by
+hand:
+
+<!-- check: run exit=1 -->
+```alang
+fn read_file(path: string, buf: i64, max: i64) (r: i64) {
+    let fd: i64 = __os_open(path, 0)
+    mut r = fd
+    if fd >= 0 {
+        mut r = __os_read(fd, buf, max)
+        let c: i64 = __os_close(fd)
+    }
+}
+
+fn main() (r: i64) {
+    let buf: i64 = __malloc(4096)
+    let n: i64 = read_file("no/such/file", buf, 4096)
+    if n < 0 {
+        __print_str("error ")
+        println(n)
+        mut r = 1
+        return
+    }
+    mut r = 0
+}
+```
+
+```output
+error -2
+```
+
+The program ends with status 1. To stop at
+once from anywhere, call `__os_exit(status)`.
+
+## What the compiler reports
+
+It stops with a message (and writes no file) for: parse errors, an
+unknown variable or function name, a wrong number of arguments (also to
+builtins), an unknown `__` builtin, a word of the language as a name, `~`,
+`and`/`or`, `-> T`, `!` of a whole number as a condition, a slice where
+one word is wanted, a several-results call where one value is wanted, a
+global whose value is not a constant, a field through a pointer, `break`
+outside a loop, and faults in a `graph` block.
+
+The **assembler** (`dfvm-as`) reports a function that is defined twice
+and a call of a function that no file defines (`unknown function`).
+
+It says **nothing** about: a bare `x = v` or `a[i] = v` (dropped), `let v
+= if ...` and `let v = match ...` (broken), `match` arms that are not
+variants (left out), `?` (dropped), a second `let` of the same name
+(assigns), `yield` outside a coroutine, the declared width of a whole
+number, and mixing up strings, addresses and numbers (there are no type
+checks). [Pitfalls](pitfalls.md) has them all in one list.

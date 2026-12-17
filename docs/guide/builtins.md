@@ -1,0 +1,278 @@
+# Builtins
+
+A builtin is a service of the virtual machine that a program calls like a
+function. In alang each is `__NAME(...)`; the compiler knows them by their
+whole names and checks the number of arguments. Every builtin gives one
+whole number (0 when it has nothing to give) unless the table says it
+gives a float. All system calls give a negative number when they fail: the
+error number with a minus sign (`-2` no such file, `-13` no permission,
+`-35` or `-11` try again for a non-blocking descriptor on macOS or Linux).
+
+`dfvm/ASSEMBLY.md`, "Builtins", has the numbers and every detail; this
+chapter is the list a program needs. Almost all builtins work in machine
+code only, not in the interpreter of `parser --run-dfvm`.
+
+Contents: [Printing](#printing) · [Memory](#memory) · [Strings](#strings) ·
+[Floats](#floats) · [Files and the system](#files-and-the-system) ·
+[Sockets](#sockets) · [Time and the target](#time-and-the-target) ·
+[Coroutines and channels](#coroutines-and-channels) ·
+[Threads and atomic memory](#threads-and-atomic-memory) ·
+[Vectors](#vectors) · [Not builtins](#not-builtins)
+
+## Printing
+
+| Call | |
+|---|---|
+| `print(x)`, `println(x)` | a whole number, a string literal or `string` known as such, a `bool`; `println` adds a line end |
+| `__print_str(s)`, `__print_str_ln(s)` | the C string at address `s` (any `i64`) |
+| `__fprint(x)` | the whole part of a float and a line end |
+
+`println` of an `f64` prints its bits, and `println` of a string held in
+an `i64` prints the address: use `__print_str_ln`. See
+[language](language.md#strings-and-characters) and
+[floats](language.md#floats) for printing numbers with a fraction. A line
+is written with one system call, so lines of two threads never mix.
+
+## Memory
+
+| Call | Result |
+|---|---|
+| `__malloc(n)` (also `__os_alloc`) | the address of `n` new bytes, all 0, from the kernel (`mmap`); 0 when there is none |
+| `__release(p, n)` | gives back the `n` bytes at `p` that `__malloc(n)` gave |
+| `__alloca(n)` | `n` bytes in the frame of the function, gone when it returns; call it as `let p: i64 = __alloca(n)` with nothing else on the stack |
+| `__mem_load(p)`, `__mem_store(p, v)` | 8 bytes at `p` |
+| `__byte_load(p, i)`, `__byte_store(p, i, v)` | the byte at `p + i` (0 to 255) |
+| `__mem_load_f32(p)`, `__mem_store_f32(p, x)` | a float of 4 bytes at `p`, as a float of 8 |
+| `__mem_load_bf16(p)` | a bf16 (the upper 2 bytes of an f32) at `p`, as a float |
+| `__prefetch(p)` | asks the processor to fetch the memory at `p` early |
+| `__region_create(n)` | a region of `n` bytes |
+| `__region_alloc(g, n)` | `n` bytes (rounded up to 8) from region `g`, or 0 when it is full |
+| `__region_reset(g)`, `__region_destroy(g)` | hand everything out again; give the memory back |
+| `__slab_create(size, count, align)` | a pool of `count` objects of `size` bytes |
+| `__slab_alloc(s)`, `__slab_free(s, p)`, `__slab_destroy(s)` | take an object (0 when all are taken), put one back, give the pool back |
+
+Every `__malloc` is a system call that takes whole pages, so a program
+that takes many small pieces should take a large block once, or use a
+region or a slab. Regions and slabs are not safe across threads.
+
+<!-- check: run -->
+```alang
+fn main() (r: i64) {
+    // a region: many small pieces, given back all at once
+    let reg: i64 = __region_create(4096)
+    let a: i64 = __region_alloc(reg, 10)
+    let b: i64 = __region_alloc(reg, 10)
+    println(b - a)                              // 10 rounded up
+    println(__region_alloc(reg, 5000))          // 0: no room
+    let e: i64 = __region_reset(reg)
+    println(__region_alloc(reg, 8) == a)        // from the start again
+    mut e = __region_destroy(reg)
+
+    // a slab: objects of one size
+    let slab: i64 = __slab_create(24, 3, 8)
+    let x: i64 = __slab_alloc(slab)
+    let y: i64 = __slab_alloc(slab)
+    let z: i64 = __slab_alloc(slab)
+    println(__slab_alloc(slab))                 // 0: all three taken
+    mut e = __slab_free(slab, y)
+    println(__slab_alloc(slab) == y)            // the one put back
+    mut e = __slab_destroy(slab)
+    mut r = 0
+}
+```
+
+```output
+16
+0
+1
+0
+1
+```
+
+## Strings
+
+A string is the address of bytes that end with a zero byte.
+
+| Call | Result |
+|---|---|
+| `__str_len(s)` | the bytes before the zero |
+| `__str_eq(a, b)` | 1 when equal, else 0 |
+| `__str_cmp(a, b)` | -1, 0 or 1 in byte order |
+| `__str_at(s, i)` | byte `i` |
+| `__str_cat(a, b)` | a new string, `a` then `b` |
+| `__str_fmt_int(n)` | a new string with the digits of `n` |
+
+`__str_cat` and `__str_fmt_int` take new memory every time and never give
+it back. For text that is built often, use `lib/buf.al`
+([libraries](libraries.md#buffers-and-text)).
+
+## Floats
+
+The operators `+ - * /` and comparisons of `f64` and `f32` values are
+what programs use ([language](language.md#floats)). These are the same
+operations as calls, and a few more:
+
+| Call | Result |
+|---|---|
+| `__fadd(a, b)`, `__fsub`, `__fmul`, `__fdiv` | a float |
+| `__i2f(n)` | the float of a whole number |
+| `__f2i(x)` | the whole number of a float, toward zero |
+| `__fsqrt(x)` | the square root, a float (a whole number is made a float first) |
+| `__f32_round(x)` | `x` rounded to the nearest f32, as a float of 8 bytes |
+
+## Files and the system
+
+| Call | Result | |
+|---|---|---|
+| `__os_open(path, access)` | descriptor | access: 0 read, 1 write, 2 both |
+| `__os_create(path, mode)` | descriptor | creates or empties the file for writing; mode 420 is `0644` |
+| `__os_read(fd, p, n)` | bytes read, 0 at the end | |
+| `__os_write(fd, p, n)` | bytes written | |
+| `__os_seek(fd, offset, from)` | the new offset | from: 0 start, 1 here, 2 end (`__os_seek(fd, 0, 2)` is the size) |
+| `__os_close(fd)` (also `__socket_close`) | 0 | |
+| `__os_unlink(path)` | 0 | |
+| `__os_map_file(fd, n)` | the address of the file's bytes, read-only | the memory stays after `__os_close`; the system reads pages as they are used |
+| `__os_mprotect(p, n, prot)` | 0 | prot: 1 read, 2 write, 4 execute |
+| `__os_exit(status)` | does not return | ends every thread |
+| `__poll(fds, count, ms)` | how many are ready | `struct pollfd` entries of 8 bytes |
+| `__fcntl_set_nonblock(fd)` | 0 | makes reads and writes not wait |
+| `__syscall(nr, args...)` | what the kernel returns | the numbers of one system; the program then runs only there |
+
+There is no builtin for the working folder, the environment, processes,
+or folders. The environment follows the argument vector
+([build and run](build-and-run.md#arguments-input-output-and-status));
+`lib/proc.al` starts processes, makes folders and finds the working folder
+with `__syscall` for each system ([libraries](libraries.md)).
+
+<!-- check: run -->
+```alang
+fn main() (r: i64) {
+    let path: string = "tmp-notes.txt"
+    let fd: i64 = __os_create(path, 420)            // 420 = 0644
+    let n: i64 = __os_write(fd, "one\ntwo\n", 8)
+    let e: i64 = __os_close(fd)
+
+    mut fd = __os_open(path, 0)
+    let size: i64 = __os_seek(fd, 0, 2)             // the end: the size
+    let p: i64 = __os_map_file(fd, size)            // the bytes, read-only
+    mut e = __os_close(fd)
+    println(size)
+    __os_write(1, p + 4, 4)
+
+    mut fd = __os_open(path, 2)                     // read and write
+    mut n = __os_write(fd, "ONE", 3)                // over the first bytes
+    mut e = __os_close(fd)
+    let buf: i64 = __malloc(16)
+    mut fd = __os_open(path, 0)
+    mut n = __os_read(fd, buf, 16)
+    mut e = __os_close(fd)
+    __os_write(1, buf, n)
+    println(__os_unlink(path))
+    println(__os_open(path, 0))                     // -2: no such file
+    mut r = 0
+}
+```
+
+```output
+8
+two
+ONE
+two
+0
+-2
+```
+
+## Sockets
+
+| Call | Result |
+|---|---|
+| `__socket_create(family, kind, protocol)` | a socket |
+| `__socket_bind(s, addr, len)`, `__socket_connect(s, addr, len)` | 0 |
+| `__socket_listen(s, backlog)` | 0 |
+| `__socket_accept(s)` | a new socket |
+| `__socket_send(s, p, n, flags)`, `__socket_recv(s, p, n, flags)` | bytes |
+| `__socket_setsockopt(s, level, opt, p, len)`, `__socket_getsockopt(s, level, opt, p, plen)` | 0 |
+| `__socket_pair(family, kind, protocol, p)` | 0; two 4-byte descriptors at `p` |
+| `__socket_peername(s, p, plen)` | 0; the address of the other end |
+| `__socket_inet()` | the first two bytes of an IPv4 socket address for this system |
+
+The numbers of families, kinds and options and the layout of addresses
+differ between systems. Use `lib/net.al`, which has them for every system
+and gives listening, connecting, IPv6 and non-blocking sockets in a few
+calls ([libraries](libraries.md#networks)).
+
+## Time and the target
+
+| Call | Result |
+|---|---|
+| `__clock_ns()` | nanoseconds of a clock that never goes back (its zero is no date) |
+| `__target_os()` | 0 macOS, 1 Linux, 2 FreeBSD, 3 web |
+| `__target_cpu()` | 0 aarch64, 1 x86-64, 2 web |
+| `__cpu_count()` | the processors the program may use |
+
+There is no wall-clock time; a program that needs the date reads it with
+`__syscall` (`gettimeofday`) for its system, or gets it from its host.
+
+## Coroutines and channels
+
+[Concurrency](concurrency.md) shows them at work.
+
+| Call | Result |
+|---|---|
+| `__coro_create(f, args...)` | a coroutine of the `coro` named `f` |
+| `__coro_resume(c)` | runs it to its next `yield`; that value, or its result at the end |
+| `__coro_done(c)` | 1 when it has ended |
+| `__coro_port(c)` | the port of its last `yield PORT <- v` |
+| `__coro_self()` | the running coroutine, 0 outside of all |
+| `__chan_create(size)` | a channel that holds `size` values |
+| `__chan_send(c, v)`, `__chan_recv(c)` | never wait: 1 or 0 for a send (-1 when closed); the value, or 0 when empty |
+| `__chan_send_b(c, v)`, `__chan_recv_b(c)` | in a coroutine: wait while full or empty (in a function, as the two above) |
+| `__chan_close(c)` | 0; then receivers get what is left, then the end |
+| `__chan_len(c)` | values waiting |
+| `__chan_can_recv(c)` | 1 a value waits, 0 closed and empty, -1 empty and open |
+| `__chan_wait_recv(c)` | waits until that is not -1, then gives it |
+| `__chan_take(c)` | in a coroutine: 1 when it took a value (then in the word +40 of its frame) |
+| `__sched_create()` | a scheduler |
+| `__sched_spawn(q, c)` | adds a coroutine |
+| `__sched_set_workers(q, n)` | runs it on `n` threads (0: one per processor) |
+| `__sched_run(q)` | runs until all coroutines have ended |
+| `__io_wait(fd, events)` | in a coroutine: waits until `fd` is ready (1 read, 4 write); the events that came |
+
+## Threads and atomic memory
+
+| Call | Result |
+|---|---|
+| `__thread_spawn(f, arg)` | 1 when a thread runs `f(arg)` |
+| `__thread_wait(p, v)` | sleeps while the 4 bytes at `p` hold `v` (may return early) |
+| `__thread_wake(p, n)` | wakes up to `n` threads waiting at `p` |
+| `__thread_yield()` | lets another thread run |
+| `__par_for(n, f, ctx)` | runs `f(start, end, ctx)` over parts of `0..n` on all workers; returns when all are done |
+| `__par_workers()`, `__par_set_workers(n)` | the number of parts (`__cpu_count()`, at most 64; 1 is no threads) |
+| `__atomic_load(p)`, `__atomic_store(p, v)` | 8 bytes, sequentially consistent |
+| `__atomic_add(p, v)`, `__atomic_swap(p, v)` | the value before |
+| `__atomic_cas(p, expected, new)` | the value before; `new` stored when it was `expected` |
+| `__fence()` | no memory access moves across it |
+
+Addresses of atomic operations are multiples of 8. Threads never end;
+one whose function has returned waits for the next `__thread_spawn`.
+Safe from several threads: `__malloc`, strings, channels, printing,
+closure records, schedulers. Not safe: your own globals and memory,
+regions, slabs.
+
+## Vectors
+
+`__vec_*` are loops over f32 vectors in memory that the assembler writes
+with the vector instructions of the processor; [kernels](kernels.md) lists
+them with kernel functions, which let a program write its own.
+
+## Not builtins
+
+Calls that look like builtins but are instructions or forms of the
+language:
+
+| Call | |
+|---|---|
+| `__call_fn(f, args...)` | calls the function or closure in the variable `f` |
+| `view([T], p, n)`, `make([T], n)` | slices ([language](language.md#slices)) |
+| `__alloc_record`, `__thread_start`, `__rt_data`, `__coro_switch`, `__bounds_fail` | used by the runtime and the compiler; not for programs |
+| `__mem_grow(pages)` | the web only: more memory for the module; the runtime of the web uses it for `__malloc` |

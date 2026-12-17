@@ -277,7 +277,7 @@ alang/
 ├── tools/              # dfv (DFIR as a graph) and aldb, built on the bootstrap
 ├── DFIR.md             # DFIR specification
 ├── SYNTAX.md           # EBNF grammar
-└── docs/               # A summary of the x86-64 instruction set
+└── docs/               # The developer guide (docs/guide/) and a summary of the x86-64 instruction set
 ```
 
 ## Architecture
@@ -346,6 +346,10 @@ generation can.
 
 ## Documentation
 
+- [Developer guide](docs/guide/README.md): installing the tools and
+  `dfvmd`, the language as it is built, the libraries, every target,
+  pitfalls, and a template for a new project; every program in it is
+  checked ([quick reference](docs/guide/quickref.md))
 - [Syntax (EBNF)](SYNTAX.md)
 - [DFVM assembly](dfvm/ASSEMBLY.md) and [DFVM instructions](dfvm/Instruction.md)
 - [DFIR Specification](DFIR.md) (the IR of the bootstrap compiler)

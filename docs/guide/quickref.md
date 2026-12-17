@@ -1,0 +1,172 @@
+# alang quick reference
+
+Load this page first. It is the language and the tools on one page, as
+the compiler of this repository builds them; the other chapters of
+`docs/guide/` have the details and checked samples.
+
+## Tools
+
+```bash
+. ~/.alang/env.sh                       # ALANG_HOME, ALANG_COMPILER, DFVM_AS, PATH
+parser src/main.al build/app.dfasm      # alang -> DFVM assembly (run from the project top)
+dfvm-as build/app.dfasm build/app --exec                        # this machine
+dfvm-as build/app.dfasm build/app --exec --target=linux --x86-64   # Linux; also --aarch64, --target=freebsd
+dfvm-as build/app.dfasm app.wasm --exec --target=web            # WebAssembly
+dfvm-as build/app.dfasm --run ARGS...   # run from memory, no file
+```
+
+- Install or update the tools: `bash $ALANG_HOME/docs/guide/install.sh`
+  ([install](install.md)).
+- Imports are relative to the folder the compiler runs in. A project has
+  a link `lib -> $ALANG_HOME/lib` and builds from its top.
+- The compiler prints `PARSE DONE...` without line ends even when it
+  fails: test its exit status. Errors: `error: line N: ...` (compiler),
+  `FILE.dfasm:N: error: ...` (assembler: `unknown function`,
+  `defined twice`).
+- A failed slice check prints `FILE:LINE: index I out of range for length
+  N` and exits 101. Crash locations: [debugging](debugging.md#crashes).
+
+## A program
+
+<!-- check: run -->
+```alang
+import "lib/buf.al"
+
+struct Point { x: i64, y: i64 }
+enum Shape { Circle(i64), Square(i64), Empty }
+
+let g_calls: i64 = 0                       // a global: a constant value
+
+fn area(s: i64) (r: i64) {                 // an enum value is an i64
+    match s {
+        Circle(rad) => mut r = 3 * rad * rad,
+        Square(side) => mut r = side * side,
+        Empty => mut r = 0
+    }
+}
+
+fn div_mod(a: i64, b: i64) (q: i64, rem: i64) {   // two results
+    mut q = a / b
+    mut rem = a % b
+}
+
+fn sum(xs: [i64]) (r: i64) {
+    mut g_calls = g_calls + 1
+    mut r = 0
+    for x in xs {
+        mut r = r + x
+    }
+}
+
+fn main(argc: i64, argv: i64) (r: i64) {
+    let p: Point = Point { x: 3, y: 4 }
+    mut p.x = p.x * 10
+    let xs: [i64] = make([i64], 5)
+    for i in 0..xs.len {
+        mut xs[i] = i * i
+    }
+    let (q, rem) = div_mod(17, 5)
+    let k: i64 = 2
+    let scale = |v: i64| v * k              // copies k
+    let b: i64 = __malloc(24)
+    let e: i64 = buf_init(b, 64)
+    mut e = buf_str(b, "p.x=")
+    mut e = buf_num(b, p.x)
+    mut e = buf_str(b, " sum=")
+    mut e = buf_num(b, sum(xs[1..4]))
+    mut e = buf_str(b, "\n")
+    mut e = __os_write(1, buf_ptr(b), buf_len(b))
+    println(area(Circle(2)) + area(Square(3)))
+    println(q * 10 + rem)
+    println(scale(21))
+    if p.y > 3 && argc == 1 {
+        println("one argument")
+    } else {
+        println("other")
+    }
+    let i: i64 = 0
+    while i < 3 {
+        mut i = i + 1
+    }
+    println(i + g_calls)
+    mut r = 0
+}
+```
+
+```output
+p.x=30 sum=14
+21
+32
+42
+one argument
+4
+```
+
+## The language in brief
+
+| | |
+|---|---|
+| declare | `let x: i64 = 0` (type optional: `let x = 0`) |
+| assign | `mut x = x + 1`, `mut a[i] = v`, `mut p.x = v`; also `+= -= *= /= %=` with `mut` |
+| types | `i64` (all whole numbers are 64 bits: `i8`...`u64` are names only), `f64`, `f32`, `bool`, `string` (a C string's address), `[T]` slices, `chan<T>`, `msg`, structs, enums, `*T` (an address) |
+| functions | `fn f(a: i64, b: f64) (r: i64) { ...; mut r = ... }`; `(q: i64, rem: i64)` for two results, `let (a, b) = f()`; `return` alone ends |
+| control | `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in slice { }`, `break`, `continue` |
+| structs | `struct P { x: i64, y: i64 }`, `let p: P = P { x: 1, y: 2 }`, `let q: P = 0` (all 0); copies on assignment and calls |
+| enums | `enum E { A(i64), B }`, `match e { A(v) => stmt, B => stmt }` (variants only, one statement per arm) |
+| slices | `make([T], n)` (zeroed, never freed), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
+| closures | `\|x: i64\| x * k`, `\|x: i64\| (r: i64) { ... }`; capture by copy; call `f(x)` or `__call_fn(f, x)` |
+| memory | `__malloc(n)`, `__release(p, n)`, `__mem_load(p)`, `__mem_store(p, v)`, `__byte_load(p, i)`, `__byte_store(p, i, v)` |
+| print | `println(n)`, `println("literal")`, `__print_str_ln(s)` for a string variable, `__fprint(x)` (whole part of a float) |
+| strings | `__str_len`, `__str_eq`, `__str_cmp`, `__str_at`, `__str_cat`, `__str_fmt_int` (the last two leak) |
+| imports | `import "lib/json.al"`, `import "src/util.al"` (from the build folder) |
+| coroutines | `coro f(n: i64) (r: i64) { ... yield v ... }`, `__coro_create(f, args)`, `__coro_resume(c)`, `__coro_done(c)` |
+| channels | `__chan_create(n)`, `__chan_send_b(c, v)` / `__chan_recv_b(c)` (wait in a coro), `for v in c` (in a coro), `__chan_close(c)` |
+| scheduler | `__sched_create()`, `__sched_spawn(q, c)`, `__sched_set_workers(q, 0)`, `__sched_run(q)`; `__io_wait(fd, 1 or 4)` in a coro |
+| threads | `__par_for(n, f, ctx)` with `f(start, end, ctx)`, `__thread_spawn(f, arg)`, `__atomic_add(p, v)`, ... |
+| graphs | `import "lib/graph.al"`, `graph main { e = chan<i64>(8)  a(n) \|> e \|> b[4] \|> c }`, `@host/node`, `@group[]/node` |
+| kernels | `kernel fn dot(a: [f32], b: [f32]) (r: f32) { let acc: f32x8 = 0.0 ... load(f32x8, a, i) ... sum(acc) }` |
+| host | `extern fn name(x: i64) (r: i64)`, `export fn name(...)` (web, iOS, C) |
+
+## The ten things that go wrong most
+
+1. `x = v` without `mut` is dropped silently; so is `a[i] = v`.
+2. `&&` and `||` evaluate both sides and are bitwise: no
+   `i < s.len && s[i] ...` guards; `2 && 1` is 0.
+3. `let v = if ...` / `let v = match ...` break the function; set the
+   variable in each branch.
+4. `match` works on enum variants only; number arms are ignored.
+5. `?` does nothing; check results by hand (negative = error).
+6. `println(stringVariable)` prints an address; `println(float)` prints
+   bits.
+7. `&=`, `^=`, `<<=`, `>>=` set 0; use `mut x = x & m`.
+8. Whole numbers are always 64-bit and comparisons signed: `u8` holds 300.
+9. A struct result returns only its first field; use several results.
+10. Imports are relative to the folder the compiler runs in; absolute
+    paths fail.
+
+[Pitfalls](pitfalls.md) has the whole list.
+
+## Libraries (`lib/`)
+
+`buf` (growing buffers), `json` (parse to a tape, write), `net` (TCP for
+coroutines, IPv6, access lists), `http` (server), `ws` (WebSocket server),
+`proc` (start programs), `spawn` (coroutines that free their memory),
+`msg` and `graph` (graphs), `sha256`, `sha3`, `mlkem`, `secure`
+(encrypted connections), `web` (page), `ios` (screen). No HTTP client, no
+TLS, no hash map, no float formatting: [libraries](libraries.md).
+
+## Where to look
+
+| Need | Chapter |
+|---|---|
+| install, update, dfvmd setup and services | [install](install.md) |
+| build per target, project layout, arguments, environment | [build and run](build-and-run.md) |
+| every construct with a sample | [language](language.md) |
+| coroutines, channels, sockets, threads, graphs | [concurrency](concurrency.md) |
+| every builtin | [builtins](builtins.md) |
+| libraries | [libraries](libraries.md) |
+| SIMD and fast loops | [kernels](kernels.md) |
+| web pages, iOS apps, C | [hosts](hosts.md) |
+| graphs over machines, dfvmd from programs | [distributed](distributed.md) |
+| errors, crashes, tests, timing | [debugging](debugging.md) |
+| grammar, DFVM, daemon in full | `SYNTAX.md`, `dfvm/ASSEMBLY.md`, `dfvm/daemon/DAEMON.md` |

@@ -1,0 +1,202 @@
+# Distributed graphs and dfvmd
+
+A `graph` block ([concurrency](concurrency.md#graphs-of-coroutines)) can
+put its nodes on other machines and in web pages. The program stays one
+program: `@NAME/node` says which host runs a node, and the request that
+starts the graph says what `NAME` is. `dfvmd` (the daemon,
+[install](install.md#dfvmd-first-start)) runs such graphs; `web/dfvm.js`
+and `web/graph.js` run them from JavaScript and let pages take part.
+
+`dfvm/daemon/DAEMON.md` is the full description. This chapter is how to
+write and start such a program.
+
+Contents: [A graph for several hosts](#a-graph-for-several-hosts) ·
+[Starting it on a daemon](#starting-it-on-a-daemon) ·
+[From JavaScript](#from-javascript) · [Pages in a graph](#pages-in-a-graph) ·
+[Groups and lost hosts](#groups-and-lost-hosts) · [Speed](#speed) ·
+[Limits](#limits)
+
+## A graph for several hosts
+
+<!-- check: run -->
+```alang
+import "lib/graph.al"
+
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 0..n {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+
+coro square(from: chan<i64>, to: chan<i64>) {
+    for v in from {
+        let e: i64 = __chan_send_b(to, v * v)
+    }
+}
+
+coro total(from: chan<i64>) {
+    let s: i64 = 0
+    for v in from { mut s = s + v }
+    println(s)
+}
+
+graph main {
+    work = chan<i64>(8)
+    let n: i64 = graph_num(0, 100)
+    numbers(n) |> work |> @workers[]/square[2] |> total
+}
+```
+
+```output
+328350
+```
+
+Run as a program, every node runs here and `@workers[]` means nothing; it
+prints 328350 (36748880 with the argument 480). Run by a daemon, the
+nodes `square` run on every host of the group `workers`, two copies on
+each, and `numbers` and `total` on the daemon that got the request.
+
+- `@NAME/node` is one host; `@NAME[]/node` is a group of hosts, any of
+  which may be lost while the graph runs. A node without `@` runs on the
+  daemon that got the request, the **hub**.
+- Values between hosts are numbers, `bool`, or `msg` (`lib/msg.al`):
+  the bytes of a message travel, an address does not. A node may not
+  send a pointer to memory of its own to another host.
+- Every host runs the same program and must see the same graph: the
+  nodes and edges may not depend on which host runs.
+- `graph_arg(i)` and `graph_num(i, default)` read the arguments of the
+  request on every host; `graph_copy()` is the number of a copy,
+  `graph_place()` the number of the host in its group.
+- `graph_fail(text)` stops the whole graph with a message.
+
+## Starting it on a daemon
+
+Send the DFVM assembly, then start the graph with the hosts of its names:
+
+```bash
+T="Authorization: Bearer $(cat ~/.dfvmd/token)"
+parser dist.al dist.dfasm > /dev/null
+ID=$(curl -s -H "$T" --data-binary @dist.dfasm http://127.0.0.1:3386/v1/programs | sed 's/.*"id":"\([0-9a-f]*\)".*/\1/')
+curl -s -N -H "$T" http://127.0.0.1:3386/v1/programs/$ID/graph \
+     -d '{"hosts":{"workers":["here","right"]},"args":["480"],"seconds":60}'
+```
+
+```
+{"run":4,"graph":{"graph":"main","edges":[...],"nodes":[...]}}
+{"host":"workers[0]","ready":1}
+{"host":"here","ready":1}
+{"started":true}
+{"host":"here","out":"36748880\n"}
+{"host":"workers[0]","status":0}
+{"host":"here","status":0}
+{"status":0,"ms":10,"edges":[{"edge":0,"name":"work","values":480,"bytes":3840},...]}
+```
+
+A host in `hosts` is `"here"` (a process of this daemon), a name of the
+file `~/.dfvmd/hosts` (`right` above: `NAME URL TOKEN` per line),
+`{"url":"http://192.0.2.7:3386","token":"..."}`, `"join"` for a page, or
+a list of these for a group. Every line of the answer is JSON: `ready`,
+`started`, output of each host (`out`, `err`), `lost` and `moved` for
+hosts of groups, and at the end `status` (or `error` with the host) and
+the traffic of each edge. Setting up the hosts and their tokens is in
+[install](install.md#dfvmd-other-daemons-and-groups).
+
+Checked for this guide: this program on two daemons of one Mac, with the
+group `["here","right"]`.
+
+## From JavaScript
+
+`web/dfvm.js` runs programs on a daemon, or in the page itself with the
+compiler and assembler as WebAssembly modules:
+
+```js
+import { connect } from "./dfvm.js";
+
+const daemon = await connect("http://127.0.0.1:3386", token);
+console.log(daemon.info.system, daemon.info.processor);   // "macos" "aarch64"
+const program = await daemon.load(dfasmText);               // throws ProgramError with messages
+const { status, out, ms } = await program.run(["480"]).result;
+```
+
+Checked with deno against a daemon: it printed `macos aarch64`, then
+status 0 and `36748880`. `run(args, options)` takes `stdin`,
+`print(text, fd)`, `seconds`; its `stop()` ends the run, and `result`
+gives `{ status, reason, detail, ms, out, err }`.
+
+In a page, `new Tools()` loads `parser.wasm` and `dfvm-as.wasm` (built
+with `--target=web`, see `DAEMON.md`, "The page"): `tools.compile(source)`
+gives the DFVM assembly of alang source, and `local(tools)` is a host
+like a daemon that runs programs in web workers. The same text gives the
+same output in both places.
+
+## Pages in a graph
+
+`web/graph.js` starts a graph on a daemon and makes the page one of its
+hosts:
+
+```js
+import { runGraph } from "./graph.js";
+import { pageOptions } from "./page.js";
+
+const program = await daemon.load(text);
+const run = runGraph(program, ["480"], {
+    hosts: { right: "right", page: "join" },
+    join: { page: { tools, ...pageOptions() } },   // nodes @page/... run here
+    print: (text, fd, host) => console.log(host, text),
+});
+const { status, detail, host, edges } = await run.result;
+```
+
+- `join` has the hosts that this page is; `worker: true` runs their nodes
+  in a web worker so the page stays responsive. Nodes on a page may call
+  `lib/web.al` (`pageOptions()` gives its functions).
+- Another page takes part with the key that `runGraph` gives to the
+  option `key(host, key)`: `joinGraph(url, key, { tools })`, with no
+  token.
+- A page served over `https://` needs the daemon behind a TLS front end
+  ([install](install.md#dfvmd-pages-and-tls)).
+
+`bash examples/graph/build.sh OUT` builds a whole example: the Mandelbrot
+set computed by two daemons and a web worker as a group and drawn by the
+page. `bash examples/playground/build.sh OUT` builds an editor page that
+compiles alang and runs it in the page or on a daemon.
+
+## Groups and lost hosts
+
+A host of a group may be lost (its connection ends, it gives no sign of
+life for `--silence` seconds, it is killed) and the graph goes on: the
+values it had not finished go to the other hosts of the group. Each value
+has its results on the edges once, however often hosts are lost. A node
+of a group must therefore:
+
+- read one edge, and may write any number of edges;
+- keep nothing from one value for the next (the next may go to another
+  host, and a value may come again);
+- send only while it works on a value it has read.
+
+What a node does besides sending (printing, writing a file, calling
+another server) may happen twice. The hub and hosts outside groups are
+not protected: when one is lost, the graph ends. There is no standby hub.
+
+## Speed
+
+Values travel through the hub (a star): only the hub must reach the other
+daemons. An edge of size `N` lets its writers be `N` values ahead of its
+readers, also between hosts, and moves at most about `N` values per round
+trip. Between two daemons on one Mac a round trip is 0.11 ms; across 240
+ms of network, 100 values take 24 s with size 1 and a million take 10 s
+with size 65536. So give edges to far hosts a large size, and send work in
+pieces big enough to be worth a round trip (rows of a picture, not
+pixels). Connections between daemons are encrypted; messages of 1 MiB go
+at about 310 MB/s between two daemons of one M5 Max.
+
+## Limits
+
+- 32 hosts, 1024 nodes and edges, 4096 copies of a node, 256 MiB for a
+  message.
+- A run that outlives its client, input while a program runs, and calls
+  of `export fn`s on a daemon are not there yet.
+- Nodes on a daemon cannot call functions of a page (`extern fn`): the
+  part ends with status 126.
+- Programs run with all rights of the daemon's user: no sandbox
+  ([install](install.md#dfvmd-who-may-use-it)).

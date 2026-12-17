@@ -34,7 +34,9 @@ web app, the screen of an iOS app), `dfvm/` (the DFVM format, interpreters
 in C, Rust and Swift, and the daemon `dfvmd` in `dfvm/daemon/`), `web/`
 (JavaScript for pages), `ios/AlangKit/` (Swift package), `examples/`,
 `tools/` (graphview, the viewer and editor of the graph of a program;
-dfv and aldb, two tools on top of the bootstrap).
+dfv and aldb, two tools on top of the bootstrap), `docs/guide/` (the
+guide for programs in alang outside this repository, with
+`check_samples.py`, `install.sh` and a project template).
 
 ## Language
 
@@ -89,6 +91,9 @@ only). `selfhost/tests/common.sh` has the shared helpers.
 - `lib/tests/run.sh` (libraries), `dfvm/daemon/tests/run.sh` (dfvmd)
 - `examples/zkp/tests/run.sh`: the zero-knowledge proofs of `examples/zkp`
   against a second implementation in Python
+- `docs/guide/check_samples.py`: every program of the developer guide
+  (`docs/guide/`); a change of the language, the builtins or `lib/` that
+  makes one fail also updates the guide
 
 The bootstrap has its own tests: `make -C bootstrap test test_ir
 test_dfir` and `bootstrap/tests/run_examples.sh` (macOS).
