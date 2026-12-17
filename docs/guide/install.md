@@ -208,7 +208,8 @@ Send a program, then run it with arguments:
 cat > args.al <<'EOF'
 fn main(argc: i64, argv: i64) (r: i64) {
     for i in 1..argc {
-        __print_str_ln(__mem_load(argv + i * 8))
+        let a: string = __mem_load(argv + i * 8)
+        println(a)
     }
     mut r = argc
 }

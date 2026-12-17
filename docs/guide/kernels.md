@@ -98,25 +98,25 @@ fn main() (r: i64) {
         mut a[i] = i
         mut b[i] = 1
     }
-    println(__f2i(dot(a, b)))
+    println(dot(a, b))
     let e: i64 = scale(a, 2.5)
-    println(__f2i(dot(a, b)))
+    println(dot(a, b))
     // the builtins on the same memory
-    println(__f2i(__vec_dot_f32(a.ptr, b.ptr, 20)))
-    println(__f2i(__vec_max_f32(a.ptr, 20)))
+    println(__vec_dot_f32(a.ptr, b.ptr, 20))
+    println(__vec_max_f32(a.ptr, 20))
     println(__vec_argmax_f32(a.ptr, 20))
-    println(__f2i(__fsqrt(2) * 1000.0))
+    println(__fsqrt(2))
     mut r = 0
 }
 ```
 
 ```output
-190
-475
-475
-47
+190.0
+475.0
+475.0
+47.5
 19
-1414
+1.4142135623730951
 ```
 
 Rules (the compiler reports a break of them):
@@ -230,17 +230,17 @@ fn main() (r: i64) {
         mut x[j] = 1
     }
     let e: i64 = matvec(out, w, x, rows, cols)
-    println(__f2i(out[0]))
-    println(__f2i(out[999]))
-    println(__f2i(__vec_sum_f32(out.ptr, rows)))
+    println(out[0])
+    println(out[999])
+    println(__vec_sum_f32(out.ptr, rows))
     mut r = 0
 }
 ```
 
 ```output
-762
-765
-767994
+762.0
+765.0
+767994.0
 ```
 
 `__par_for` costs a few microseconds per call, so it pays for work of

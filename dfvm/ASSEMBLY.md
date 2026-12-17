@@ -184,8 +184,8 @@ stack and the values it leaves, with the top on the right.
 | `push_i64 N` | → n | constant | `01` i64 |
 | `push_str "TEXT"` | → s | string constant (its offset in the string table) | `03` u32 |
 | `push_null` | → 0 | zero | `04` |
-| `push_fn @NAME` | → f | function value, for `call_ptr` | `01` i64 (code offset) |
-| `push_fn_name @NAME` | → f | a function named as a value, for `coro_create` | `03` u32 (the name as a string) |
+| `push_fn @NAME` | → f | function value, for `call_ptr` and `coro_create` | `01` i64 (code offset) |
+| `push_fn_name @NAME` | → f | the same | `01` i64 (code offset) |
 | `push_local NAME` | → v | value of a slot | `40` u16 |
 | `pop_local NAME` | v → | store into a slot | `41` u16 |
 | `push_global @NAME` | → v | value of a global | `42` u16 |
@@ -193,6 +193,7 @@ stack and the values it leaves, with the top on the right.
 | `pop` | v → | drop the top value | `44` |
 | `i64.add` `i64.sub` `i64.mul` | a b → r | a + b, a - b, a * b | `10` `11` `12` |
 | `i64.div` `i64.rem` | a b → r | signed division, rounding toward zero, and its remainder | `13` `14` |
+| `i64.div_u` `i64.rem_u` | a b → r | the same for numbers without a sign | `1A` `1B` |
 | `i64.neg` | a → r | 0 - a | `19` |
 | `i64.eq` `i64.ne` | a b → r | 1 if true, else 0 | `20` `21` |
 | `i64.lt` `i64.le` `i64.gt` `i64.ge` | a b → r | signed comparison of a with b, 1 or 0 | `22` `23` `24` `25` |
@@ -200,6 +201,7 @@ stack and the values it leaves, with the top on the right.
 | `i64.and` `i64.or` `i64.xor` | a b → r | bit operations | `30` `31` `32` |
 | `i64.eqz` | a → r | 1 if a is 0, else 0 (the `!` of a bool in alang) | `33` |
 | `i64.shl` `i64.shr` | a b → r | a shifted left, or right with the sign kept, by b bits | `34` `35` |
+| `i64.shr_u` | a b → r | a shifted right by b bits, with zeros from the left | `36` |
 | `i64.load [OFF]` | a → v | the 64 bits in memory at address a + OFF | `46` `00` i32 |
 | `i64.load8_u [OFF]` | a → v | the byte at address a + OFF, as a number from 0 to 255 | `46` `0A` i32 |
 | `i64.store [OFF]` | a v → | store the 64 bits of v at address a + OFF | `47` `00` i32 |
@@ -230,6 +232,11 @@ stack and the values it leaves, with the top on the right.
 
 Bytecode numbers are hexadecimal; operands are little-endian. Branch and
 call operands in bytecode are offsets from the start of the code.
+
+A division by 0 is up to the processor (0 on aarch64, the end of the
+program on x86-64 and in WebAssembly): the compiler writes a test of the
+divisor in front of it, with a call of `bounds_fail`. The lowest number of
+64 bits divided by -1 is itself on every processor, and the remainder 0.
 
 `ret` at the start of a line is the declaration when a name follows it and
 the instruction when nothing follows.
@@ -327,9 +334,8 @@ The builtins `mem_load_f32`, `mem_store_f32` and `mem_load_bf16` work
 there too. `syscall` stops it with `the interpreter does not run system
 calls and the builtins of the machine; assemble the program to an object
 file`, and so do the vector kernels from 101 on.
-It runs `ret2` and `push_ret2`, `retn` and `push_retn`, and `i64.lt_u`
-and `i64.le_u`, so it runs the slices and the several results that the
-compiler writes.
+It runs all other instructions of functions and coroutines, also those
+without a sign and those of several results.
 
 ### Strings
 
@@ -396,7 +402,11 @@ return). A builtin may also be given by its number.
 | 116 | `vec_exp_f32` | 118 | `vec_gelu_tanh_f32` | 120 | `vec_bf16_to_q8` |
 | 121 | `vec_matvec_q8` | | | | |
 | 140 | `sched_set_workers` | 141 | `f32_round` | 142 | `bounds_fail` |
-| 143 | `io_wait` | 144 | `chan_take` | | |
+| 143 | `io_wait` | 144 | `chan_take` | 145 | `u2f` |
+| 146 | `f2u` | 147 | `print_num` | 148 | `str_fmt_u64` |
+| 149 | `str_fmt_f64` | 150 | `str_fmt_f32` | 151 | `flt` |
+| 152 | `fle` | 153 | `fgt` | 154 | `fge` |
+| 155 | `feq` | | | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name. The
@@ -413,9 +423,10 @@ two numbers, writes one line on the standard error and stops the program
 with status 101; the compiler calls it when a check of a slice fails.
 The upper 32 bits of the line say which line: 0 `FILE:LINE: index I out
 of range for length N`, 1 `FILE:LINE: range end I out of range for
-length N`, 2 `FILE:LINE: range starts at I but ends at N`. The
-interpreter in `parser.al` runs both, and `alloc` (from a block of its
-own); the other builtins from 31 on are machine code only.
+length N`, 2 `FILE:LINE: range starts at I but ends at N`, 3 `FILE:LINE:
+division by zero`. The interpreter in `parser.al` runs both, `fsqrt`,
+`alloc` (from a block of its own) and the builtins from 145 on; the other
+builtins from 31 on are machine code only.
 
 `chan_len` gives the number of values waiting in a channel. It is what a
 coroutine that waits for an empty channel asks (see "Coroutines in
@@ -424,7 +435,27 @@ machine code") and works in machine code only.
 A float is the 64 bits of a double in a stack slot, like any other
 value. `fadd`, `fsub`, `fmul` and `fdiv` take two floats and give one;
 `f2i` gives the whole number of a float, rounded toward zero; `i2f`
-gives the float of a whole number; `fprint` prints the whole part of a
+gives the float of a whole number, `u2f` that of one without a sign, and
+`f2u` the number without a sign of a float (0 for a negative one). `flt`,
+`fle`, `fgt`, `fge` and `feq` compare two floats and give 1 or 0: a NaN is
+not less, not greater and not equal, and 0.0 equals -0.0. (The negative of
+a float is its highest bit changed, with `i64.xor`.)
+
+`print_num` takes a value and a number that says what it is: 0 a number
+without a sign, 1 a double, 2 a double that holds an f32, and 4 more for a
+line end behind it. `str_fmt_u64`, `str_fmt_f64` and `str_fmt_f32` give the
+same text as a new string, as `str_fmt_int` does for a number with a sign.
+A float is written with the fewest digits that give the same double (or
+f32) back, and of those the nearest to it, with a point or an exponent:
+`0.1`, `2.0`, `1e16`, `1.5e-7`; from 1e16 on and below 0.00001 with the
+exponent; `inf`, `-inf`, `NaN`, `-0.0`. These builtins are functions of the
+runtime, which compute with whole numbers only, so the text is the same on
+every processor, and the interpreter has a copy of them.
+
+`str_eq` compares the bytes of two strings. 0, the address of no string,
+is the same as 0 only.
+
+`fprint` prints the whole part of a
 float and a line end. `make_f64` builds the float of a literal from
 three numbers, its whole part, the digits behind the point as a number,
 and how many digits these are: `3.25` is `push_i64 3`, `push_i64 25`,
@@ -440,7 +471,7 @@ processors differ, the interpreter does as aarch64: an invalid operation
 negative number) gives the NaN `0x7FF8000000000000` (x86-64:
 `0xFFF8000000000000`), a NaN operand comes out made quiet, and `f2i` of
 a NaN is 0 and of a float out of range the nearest whole number of 64
-bits (x86-64: -2^63 for all of these).
+bits.
 
 `alloc` takes a number of bytes and returns the address of that much new
 memory, filled with zeros, which the program gets from the kernel (one
@@ -448,13 +479,11 @@ memory, filled with zeros, which the program gets from the kernel (one
 block of 64 MiB of its own, and loads and stores only there.
 
 `coro_create` takes the function of the coroutine, followed by the
-coroutine's arguments. The function is written `push_fn_name @counter`.
-In bytecode that is the name as a string, exactly what `push_str
-"counter"` gives, and the interpreter looks the name up in the function
-table of the bytecode file. In machine code it is the address of the
-function, as for `push_fn`, and a name that is not a function of the file
-is an error. The compiler writes `push_fn_name` for every name that is
-not a variable.
+coroutine's arguments. The function is written `push_fn_name @counter`,
+which is another name of `push_fn`: in bytecode the code offset of the
+function, in machine code its address. A name that is not a function of
+the file is an error. The compiler writes `push_fn_name` for every name
+that is not a variable.
 
 `coro_self` and `coro_switch` work in machine code only, like `alloc`.
 They are what the runtime builds coroutines from (see "Coroutines in
@@ -945,8 +974,9 @@ one for every `kernel fn` of alang (`SYNTAX.md`, "Kernel functions").
 A kernel function is a leaf:
 
 - it calls no function, makes no system call and is no coroutine; the
-  builtins it may call are `fadd`, `fsub`, `fmul`, `fdiv`, `f2i`,
-  `i2f`, `f32_round`, `fsqrt` and `bounds_fail`;
+  builtins it may call are `fadd`, `fsub`, `fmul`, `fdiv`, `flt`, `fle`,
+  `fgt`, `fge`, `feq`, `f2i`, `i2f`, `f32_round`, `fsqrt` and
+  `bounds_fail`;
 - it stands outside every other function and holds none;
 - it is machine code only (`--object`, `--exec`, `--run`), not bytecode.
 
@@ -1140,7 +1170,7 @@ in an object file).
 |---|---|
 | Header, 32 bytes | `DFVM` and four zero bytes; offset of the code (32); offset of the string table; offset of the function table. Each offset takes 8 bytes. |
 | Code | For every global whose first value is not 0: `push_i64 VALUE`, `pop_global`. Then `br` to `main`. Then the functions in the order of the text. |
-| String table | The strings of `push_str` in the order of the text, each followed by a zero byte. |
+| String table | A zero byte, so that 0 is the place of no string, then the strings of `push_str` in the order of the text, each followed by a zero byte. |
 | Function table | For every function: the length of its name in one byte, the name, its code offset in 4 bytes. Functions at the top level come first, nested ones after them. |
 
 ## Object files
@@ -1784,22 +1814,32 @@ library have other names and take their arguments another way, so a
 program cannot call them. Bytecode has no such call, and `--dfvm` reports
 `undefined function`.
 
+The compiler knows the type of every expression (`SYNTAX.md`, "Types")
+and chooses the instruction by it:
+
+- Whole numbers of every width are 64 bits in their slots. A value that
+  goes into a narrower place and may be too large is cut on the way:
+  `i64.and` for a type without a sign, `i64.shl` and `i64.shr` for one with
+  it. A function that is used as a value cuts its narrow parameters itself,
+  at its start, since its caller may not know them.
+- With a `u64`, `/`, `%`, `>>`, `<`, `<=` are `i64.div_u`, `i64.rem_u`,
+  `i64.shr_u`, `i64.lt_u` and `i64.le_u` (`a > b` is the `i64.eqz` of
+  `a <= b`).
+- `==` and `!=` of two strings call `str_eq`.
+- `/` and `%` by anything but a number in the source test the divisor first
+  and call `bounds_fail` with the kind 3 when it is 0 (`--no-div-check`
+  leaves that out; the runtime is compiled so).
+- `println` is `println_i64`, `println_str`, or `print_num` for a float or
+  a `u64`.
+- Floats have `fadd`, `fsub`, `fmul`, `fdiv`, and `flt`, `fle`, `fgt`,
+  `fge` and `feq` for the comparisons.
+
+Two variables of one function may have the same name in blocks of their
+own. They share a slot when they hold the same kind of value; otherwise
+the second is called `NAME.v1`, and so on.
+
 A float literal is `push_i64` with the bits of the nearest double, which
-the compiler finds itself (or of the nearest f32, see below), and
-`__fadd`, `__fsub`, `__fmul`, `__fdiv`, `__f2i`, `__i2f` and `__fprint`
-are the float builtins. An expression is a float when it is a float
-literal; a local, a parameter, a result variable or a global declared
-`f64` or `f32`; a local without a type whose first value is a float; an
-element of a `[f32]`, `[f64]` or `[bf16]` slice; a call of a function
-whose result is declared as a float, or of `__fadd`, `__fsub`, `__fmul`,
-`__fdiv`, `__i2f`, `__mem_load_f32`, `__mem_load_bf16`, `__fsqrt`,
-`__f32_round` or a vector kernel that gives a sum or a maximum; `+`,
-`-`, `*`, `/` with a float on one side; or the negative of a float
-(written as `fsub` from 0). For the four operators with a float on one
-side the compiler writes the float builtin. `<`, `>`, `<=` and `>=` with
-a float on one side compare the bits of the difference (`fsub`) with 0,
-which is right for negative numbers as well; `==` and `!=` compare the
-bits of the two values.
+the compiler finds itself (or of the nearest f32, see below).
 
 A float has one of two types. An `f64` is a double. An `f32` is the
 double of a float of 4 bytes: after every `fadd`, `fsub`, `fmul` and
@@ -1811,24 +1851,13 @@ is an `f32`; a float literal on the other side of an `f32`, or where an
 goes into an `f32` place is rounded with `f32_round` unless it is an
 `f32` already.
 
-The compiler converts between whole numbers and floats where the C
-bootstrap does. A value that goes into a place of the other kind is
-converted (`i2f` for a whole number that goes into a float, `f2i`, which
-drops the fraction, for a float that goes into a whole number): in
-`mut v = e`, in a `let` with a type, for the result variable of a
-function, for `return` and the last expression of a function, and for
-a global. The whole-number side of `+`, `-`, `*`, `/` and of a
-comparison next to a float becomes a float, and so does a whole number
-given to `__mem_store_f32` or as the one float argument of `__fsqrt`,
-`__vec_scale_f32`, `__vec_axpy_f32` and `__vec_fill_f32`, and an
-argument of a function of the program whose parameter is a float (it is
-converted to the type of the parameter). The elements of arrays and
-structs and the arguments of other calls are not converted. A `let`
-without a type is a float when its first value is one, and a name that a
-function declares a second time with a type has that type from there
-on. `examples/test_float_convert.al` gives the same result from both
-compilers. The initial value of a float global is a float literal or a
-constant whole number, whose bits the compiler computes.
+A whole number becomes a float (`i2f`, or `u2f` for a `u64`) next to a
+float in `+`, `-`, `*`, `/` and comparisons, and where it goes into a place
+that is a float: a variable, a field, an element, a global, a result, an
+argument, what a coroutine yields and what goes into a channel. `i64(x)`
+of a float is `f2i`, `u64(x)` is `f2u`. The first value of a global is a
+number in the source or computed from such numbers, whose bits the compiler
+computes.
 
 A slice `[T]` is two words, the address of its first element and its
 length. A local or a global of a slice type `NAME` has two slots or
@@ -1841,7 +1870,8 @@ loads or stores with the instruction of the element type (`i64.load8_s`,
 checks the index with `i64.lt_u` against the length and a part `s[a..b]`
 with two `i64.le_u`, and calls `bounds_fail` when a check fails; the
 line it passes holds the kind of the message in its upper half (0 an
-index, 1 the end of a range, 2 a range that starts behind its end).
+index, 1 the end of a range, 2 a range that starts behind its end, 3 a
+division by zero).
 Values used twice live in hidden locals `__sl_i`, `__sl_p`, `__sl_n`,
 `__sl_lo`, `__sl_hi`, ..., with `.1`, `.2` behind the name for slices
 inside slices. `--no-bounds-check` leaves the checks out.

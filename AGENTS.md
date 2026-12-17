@@ -109,13 +109,24 @@ test_dfir` and `bootstrap/tests/run_examples.sh` (macOS).
   knows: `let` with a type and a value, `mut NAME = ...` for every
   assignment, results named in the signature (`fn f(a: i64) (r: i64)`),
   memory through `__mem_load`, `__mem_store`, `__byte_load`,
-  `__byte_store`.
+  `__byte_store`. The self-hosting compiler checks their types: a
+  parameter that is a text is a `string`, and `s + 0` is its address (the
+  bootstrap has no `i64(s)`). The bootstrap has no block scope, so a
+  name has one meaning in a function. Text is compared with `__str_eq`
+  or by its bytes, not with `==`, which the bootstrap does on addresses.
 - Each part of `parser.al` and `dfvm_as.al` starts with a line
   `// === NAME ===`; the comment at the top of each file lists them.
 
 - Never let the compiler skip what it does not know: every part of the
   parser ends in `unexpected` or `expect_op`. New syntax gets a test that it
   works and one for the message when it is wrong.
+- Types are found in one pass over the nodes, `=== Names and types ===`
+  (`ck_program`), before anything is written; the part that writes DFVM
+  asks `ty_at(node)`. A new kind of node gets its case in both.
+- `__mem_store(g_ast_X + node * 8, f())` is wrong when `f` can add nodes,
+  since the table may move: use `put_val`, `put_a`, `put_b`, ...
+- The text of numbers is in `dfvm_rt.al` between two marks;
+  `dfvm_rt_embed.sh` copies it into `parser.al` for the interpreter.
 - A global that is used above its part is declared at the top of
   `parser.al`: the C bootstrap wants it declared before its first use.
 

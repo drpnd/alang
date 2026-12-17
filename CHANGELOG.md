@@ -7,6 +7,13 @@ All notable changes to alang are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- Self-hosting compiler: types (`SYNTAX.md`, "Types"). The compiler finds the type of every expression, and a value that does not fit its place is an error with its line: a string where a number goes, a float where a whole number goes, a number as a condition, a name that is no type, a field that a struct does not have, the wrong arguments of a coroutine or a function value, a call without a result used as a value. The list of messages is in `selfhost/tests/run_tests.sh` ("Types: what does not fit")
+- `TYPE(x)`: a value as another type, `i64(x)`, `u8(n)`, `f64(n)`, `i64(s)` (the address of a string). `__f64_bits(x)` and `__f64_from_bits(n)`: the bits of a float
+- `println` and `print` write floats, with the fewest digits that give the same float back (`0.1`, `1e16`, `NaN`), strings in variables, and `u64` without a sign. `__str_fmt_u64`, `__str_fmt_f64` and `__str_fmt_f32` give the same text as a string. 100,000 random values print as Python prints them
+- `==` and `!=` of two strings compare their bytes
+- A division by zero ends the program with the file, the line and status 101 on every processor (aarch64 gave 0, x86-64 a signal, WebAssembly a trap). `--no-div-check` leaves the check out
+- DFVM: `i64.div_u`, `i64.rem_u` and `i64.shr_u`; builtins 145 to 155 (`u2f`, `f2u`, `print_num`, `str_fmt_u64`, `str_fmt_f64`, `str_fmt_f32`, and `flt`, `fle`, `fgt`, `fge`, `feq` for floats)
+- `examples/test_numbers.al`: the widths, `u64`, floats, text and channels, with the same output on every target
 - Self-hosting compiler: `match` takes whole numbers, characters, `true` and `false`, strings and `_` besides the variants of an enum, and an arm may be a block (`SYNTAX.md`, "if and match"). Arms with anything but a variant were left out without a message
 - Self-hosting compiler: `if` and `match` give a value behind `let x =`, `mut x =` and `return`, and as the last statement of a function that does not assign its result. Before, `let x = if ...` set `x` to 0 and lost the rest of the function
 - Self-hosting compiler: `&=`, `|=`, `^=`, `<<=`, `>>=`, `for i in a..=b`, `0b101`, and imports by absolute paths
@@ -124,6 +131,11 @@ All notable changes to alang are documented here. The format is based on
 - `selfhost/tests/run_vec_bench.sh` measures a matrix of bf16 weights times a vector with the loop of `gemma_inference.al` and with `__vec_dot_bf16_f32`
 
 ### Fixed
+- Self-hosting compiler: a `u64` was divided, compared, shifted, converted and printed as a number with a sign; a narrow variable kept all 64 bits (`let b: u8 = 300` was 300); `println` of a string in a variable wrote its address
+- Comparisons of floats: a NaN was less than everything, `0.0 == -0.0` was false, and infinity was not equal to itself; `-x` of 0.0 was 0.0
+- x86-64: `f2i` of a float out of range gives the nearest whole number and of NaN 0, as on the other processors
+- Interpreter: a function of the program passed as a value ran another function. Function values in bytecode are code offsets, for coroutines as well (`push_fn_name` is another name of `push_fn`)
+- A function without a declared result gave the value of a hidden variable `r`
 - Bootstrap tests: `bootstrap/tests/run_examples.sh` linked every program with `bootstrap/runtime_lib.o`, which nothing builds and git does not hold, so on a fresh checkout all 102 programs failed with a link error. The script builds the runtime from `runtime.c` for its run, as `run_examples_x86_64.sh` does
 - Self-hosting compiler: builtins are known by their whole name, from one table (`bi_init` in `selfhost/parser.al`). The builtins below 37 were known by a few letters at fixed places of the name, so a name that is no builtin but has those letters was taken for one (`__store_bf16` for `__str_eq`, `__alloc` for `__alloca`, `__fabsf` for `__fadd`, `__fseek` for `__fsub`, `__strlen` for `__str_len`, any `__ca...` for `__call_fn`) and is now `unknown builtin function`; and `__chan_recv` and `__chan_send` became `__chan_recv_b` and `__chan_send_b` when a byte past the end of the name, in the next string of the compiler, was a `b` (`lib/tests/graph_test.al` got `__chan_recv_b` in one place)
 - Self-hosting compiler: syntax that it took without a message and compiled to something else is an error with its line: `and` and `or` (the condition ended before the word: `if a == 2 and a < 2` tested `a == 2`), `fn f() -> T` and `fn f() T` (a call gave 0), `<-` outside `yield PORT <- VALUE` (`a<-1` was `a < -1`), words before the `{` of a block, and an unexpected token in a `struct`
@@ -169,6 +181,8 @@ All notable changes to alang are documented here. The format is based on
 - DFVM output: no `.dfasm` or `.dfvm` file is written after a compile error
 
 ### Changed
+- Programs may need changes for the types. Declare a text as `string` (parameters, variables, results); write `i64(x)` for a float that goes into a whole number, and `n != 0` for a number as a condition; a struct that starts with zeros is `let p: P` without `= 0`; `mut x = ...` in place of a second `let x`, and a variable that is used behind its block is declared before it; `println(x)` of a float prints the number, and `println(__f64_bits(x))` what it printed before; a `u64` and an `i64` are not compared or divided without `u64(n)` or `i64(u)`
+- Self-hosting compiler: a variable lives in its block. Two blocks may have variables of the same name and of different types
 - Self-hosting compiler: `a && b` and `a || b` compute `b` only when `a` does not decide, so `i < s.len && s[i] > 0` is safe. Both sides were computed and combined bit by bit (`2 && 1` was 0). In a `kernel fn` both sides are computed as before
 - Self-hosting compiler: what it does not know is an error (`SYNTAX.md`, "What the compiler rejects"). These compiled to something else or to nothing, without a message: `x = 1` and `a[i] = v` without `mut`, `mut` of a name that is no variable, `f(x)?`, a missing operand or parenthesis, tokens between declarations, a value that nothing uses, `yield` in a `fn`, letters behind a number, numbers of more than 64 bits, fields of anything but a struct variable, unknown stages, sources and sinks of a graph, a `match` arm that never runs, and globals, structs, fields and parameters that are there twice
 - Self-hosting compiler: errors and warnings go to the standard error, all with a line, and with the name of the file for an imported one (`error: lib/json.al: line 12: ...`). One run shows the errors of several places. The compiler writes nothing else (`PARSE DONE` and the other lines are gone), and neither does the interpreter (`DFVM RUN`, a zero byte before every number)

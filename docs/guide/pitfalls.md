@@ -1,10 +1,9 @@
 # Pitfalls
 
 Everything in this list was tried with the compiler and assembler of this
-repository. The compiler rejects what it does not know, with the file and
-the line, but it does not check types yet. So read the first list before
-writing alang, and look here first when a number is off. The chapter named
-in each entry shows it in a program.
+repository. The compiler rejects what it does not know and what does not
+fit, with the file and the line. Look here first when a number is off. The
+chapter named in each entry shows it in a program.
 
 ## Silent mistakes
 
@@ -12,14 +11,13 @@ The compiler accepts these and says nothing:
 
 | Written | What happens | Write instead |
 |---|---|---|
-| a second `let x` in a function | assigns the same `x`; no shadowing, also in nested blocks | distinct names |
-| a variable declared in a block | visible after the block too | (it is one variable per function) |
 | a call or store as the last statement of a function that never sets its result | its value becomes the result | end with `mut r = ...` |
 | an `if` or `match` as the last statement where one branch gives no value | no branch sets the result, which is 0 | a value in every branch |
 | `match n { 1 => ..., 2 => ... }` with another `n` | no arm runs | add the arm `_` |
-| `5 && 2` with whole numbers | the value of the side computed last, 2 | compare: `(a != 0) && (b != 0)` |
-| widths: `let b: u8 = 300` | holds 300: every whole number is 64 bits, nothing wraps | mask: `& 255` |
-| `u > 0` with `u: u64 = 0 - 1` | 0: comparisons are signed | compare the halves, or keep values below 2^63 |
+| `let b: u8 = n` with `n` 300 | `b` is 44: a value is cut when it is stored, also in fields, elements, arguments and results | a wider type, or a check before |
+| `a + 1 > 0` with `a: i32` at its largest value | holds: arithmetic has 64 bits, and only the store cuts | store it in an `i32` first when you want the wrap |
+| `f(x)` with a function value in an `i64` | the arguments are not checked or converted, and the result prints as a number, also for a float | `__f64_bits(x)`, `__f64_from_bits(f(...))` |
+| `println(__mem_load(p))` where a text is | prints the address | `let s: string = __mem_load(p)` |
 | `fn f(...) (r: S)` returning a struct | only the first field comes back; a struct literal there is an error | several results `(a: i64, b: i64)`, or fill memory the caller passes |
 
 <!-- check: run -->
@@ -32,15 +30,17 @@ fn make_pair() (r: Pair) {
 }
 
 fn main() (r: i64) {
-    let x: i64 = 1
-    if x == 1 {
-        let x: i64 = 2             // the same x
-    }
-    println(x)
-    let big: u8 = 300
-    println(big)                   // no wrapping
-    let u: u64 = 0 - 1
-    println(u > 0)                 // comparisons are signed
+    let x: i64 = 2
+    let n = 300
+    let b: u8 = n
+    println(b)                     // the low 8 bits
+    let a: i32 = 2147483647
+    println(a + 1 > 0)             // computed in 64 bits
+    mut a = a + 1
+    println(a > 0)                 // stored in 32
+    let half: i64 = |v: f64| v / 2
+    println(half(__f64_bits(3)))   // the bits of a float
+    println(__f64_from_bits(half(__f64_bits(3))))
     let p: Pair = make_pair()
     println(p.a)
     println(p.b)                   // only the first word came back
@@ -55,9 +55,11 @@ fn main() (r: i64) {
 ```
 
 ```output
-2
-300
+44
+1
 0
+4609434218613702656
+1.5
 1
 0
 0
@@ -73,6 +75,15 @@ each is an error with its line:
 | `x = 2`, `a[i] = v`, `p.x = v` | `mut x = 2`, `mut a[i] = v`, `mut p.x = v` |
 | `mut cuont = 2` with no variable `cuont` | the right name; a new variable starts with `let` |
 | `x + 1` or `x == 2` as a statement | `mut x = x + 1`, `mut x = 2` |
+| `let n: i64 = x` with a float `x` | `i64(x)` |
+| `if n`, `while n`, `n && m` with numbers | `n != 0` |
+| `let ok: bool = n` | `n != 0` |
+| `let s: i64 = "text"` | `string`, or `i64("text")` for the address |
+| `let b: u8 = 300` | a wider type |
+| `let x = 2` in a block where `x` is there already | `mut x = 2`, or another name |
+| a variable of a block behind the block | declare it before the block |
+| `u < n` with `u: u64` and `n: i64` | `i64(u) < n` or `u < u64(n)` |
+| `s[0]` of a string | `__byte_load(s, 0)`, or `view([u8], s, __str_len(s))` |
 | `f(x)?` | check the result: `if n < 0 { ... }` ([language](language.md#errors)) |
 | `println(if c { 1 } else { 2 })` | `let v = if c { 1 } else { 2 }`, then `println(v)` |
 | `yield` in a `fn` | `coro` |
@@ -84,11 +95,13 @@ each is an error with its line:
 
 - `/` truncates toward zero and `%` takes the sign of the dividend:
   `-7 / 2` is -3, `-7 % 2` is -1. `>>` keeps the sign: `-8 >> 1` is -4.
-- `println(s)` of a string held in a variable prints its address: use
-  `__print_str_ln(s)`. `print` and `println` of a string literal work.
-- `println(x)` of an `f64` prints its bits; `__fprint(x)` prints the whole
-  part. To print `3.25`, see `print_fixed` in
-  [language](language.md#floats).
+- A division by 0 ends the program: `FILE:LINE: division by zero`, status
+  101. A float divided by 0.0 is `inf` or `NaN`.
+- `println(x)` of a float writes as many digits as it needs. For a fixed
+  number of them, see `print_fixed` in [language](language.md#floats).
+- A `NaN` is not equal to itself: `x != x` finds it.
+- A `string` of 0 is no string. It is not equal to `""`, and
+  `__str_len(0)` ends the program with a segmentation fault.
 - `let h: f64 = n / 2` with `n: i64` divides whole numbers first: write
   `let h: f64 = n` and then `mut h = h / 2.0`.
 - `__str_cat` and `__str_fmt_int` take new memory every time and never give

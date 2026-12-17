@@ -15,6 +15,7 @@ Contents: [Messages of the tools](#messages-of-the-tools) ·
 | the compiler | `warning: line N: MESSAGE`; the output is written | `warning: line 9: unreachable code after return, break or continue` |
 | the assembler | `FILE.dfasm:N: error: MESSAGE`, status 1, no output file | `unknown function: nothere` (an `extern fn` that nobody defines) |
 | a program | `FILE.al:N: index I out of range for length N` on standard error, status 101 | a failed slice check |
+| a program | `FILE.al:N: division by zero` on standard error, status 101 | `/` or `%` by 0 |
 | the system | a signal: status 139 (11, a wrong address), 138 (10), 132 (4, an illegal instruction) | a null pointer, a stack overflow |
 
 The compiler goes on after an error and shows the errors of several places
@@ -30,11 +31,12 @@ compiler reports and what it does not.
 Some mistakes compile and run, with a wrong result. Check these first when
 a number is off ([pitfalls](pitfalls.md) has the whole list):
 
-- Types are not checked: a string, a float or an address goes into an
-  `i64`, and a `u8` variable holds 300.
-- A second `let x` in a function assigns the first one, also in a block.
+- What is kept in an `i64` has no type that can be checked: an address, a
+  word from `__mem_load`, a function value.
+- Arithmetic has 64 bits, and a value is cut when it goes into a narrower
+  variable, element or field.
 - A `match` without `_` runs no arm for a value that has none.
-- `println` of a string variable prints its address, of a float its bits.
+- `println` of a string that is kept in an `i64` prints the address.
 - A struct result keeps only its first field.
 
 ## Slice checks
@@ -99,12 +101,10 @@ Common causes:
 
 ## Printing
 
-`println(n)` for numbers, `__print_str_ln(s)` for strings, and for the
-standard error `__os_write(2, "text\n", 5)` or a buffer of `lib/buf.al`.
-A line is one system call and goes out at once, so the last line before a
-crash is printed. `print` and `println` of floats print bits: use
-`__fprint(x)` (the whole part) or `print_fixed` of
-[language](language.md#floats).
+`println(x)` for numbers, floats and strings, and for the standard error
+`__os_write(2, "text\n", 5)` or a buffer of `lib/buf.al`. A line is one
+system call and goes out at once, so the last line before a crash is
+printed.
 
 ## Reading the DFVM assembly
 

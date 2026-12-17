@@ -23,7 +23,7 @@ dfvm-as build/app.dfasm --run ARGS...   # run from memory, no file
   the file that is compiled, `error: FILE: line N: ...` for an imported
   one. What the compiler does not know is an error, never a guess.
 - A failed slice check prints `FILE:LINE: index I out of range for length
-  N` and exits 101. Crash locations: [debugging](debugging.md#crashes).
+  N` and exits 101, a division by 0 `FILE:LINE: division by zero`. Crash locations: [debugging](debugging.md#crashes).
 
 ## A program
 
@@ -36,7 +36,7 @@ enum Shape { Circle(i64), Square(i64), Empty }
 
 let g_calls: i64 = 0                       // a global: a constant value
 
-fn area(s: i64) (r: i64) {                 // an enum value is an i64
+fn area(s: Shape) (r: i64) {
     match s {
         Circle(rad) => mut r = 3 * rad * rad,
         Square(side) => mut r = side * side,
@@ -108,19 +108,21 @@ one argument
 | declare | `let x: i64 = 0` (type optional: `let x = 0`) |
 | assign | `mut x = x + 1`, `mut a[i] = v`, `mut p.x = v`; also `+= -= *= /= %= &= \|= ^= <<= >>=` with `mut` |
 | numbers | `42`, `-7`, `0xff`, `0b101`, `'a'`, `1.5`, `2e-3`; no `1_000` |
-| types | `i64` (all whole numbers are 64 bits: `i8`...`u64` are names only), `f64`, `f32`, `bool`, `string` (a C string's address), `[T]` slices, `chan<T>`, `msg`, structs, enums, `*T` (an address) |
+| types | `i8`...`i64`, `u8`...`u64` (arithmetic in 64 bits, cut when stored), `f64`, `f32`, `bool`, `string` (a C string's address), `[T]` slices, `chan<T>`, `msg`, structs, enums, `*T` (an address) |
+| conversions | by themselves: between whole numbers, whole number to float, `f64` to `f32`, `bool` to a number, `i64` to an address or `string`; written: `i64(x)` of a float, a string, an address, an enum; `u8(x)`, `f64(n)`, ...; `n != 0` for a `bool` |
+| scope | a variable lives in its block; no shadowing: a `let` of a name that is there is an error |
 | functions | `fn f(a: i64, b: f64) (r: i64) { ...; mut r = ... }`; `(q: i64, rem: i64)` for two results, `let (a, b) = f()`; `return` alone ends |
 | control | `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for i in 0..=n { }`, `for x in slice { }`, `loop { }`, `break`, `continue` |
 | conditions | `&& \|\| !` on `bool`s; `a && b` computes `b` only when `a` holds, `a \|\| b` only when it does not |
 | match | `match v { 0 => stmt, -1 => { ... }, _ => stmt }` on numbers, characters, strings, `bool`s, enum variants |
 | values | `let v = if c { 1 } else { 2 }`, `mut v = match n { 0 => 5, _ => 6 }`, `return if ...`; also as the last statement of a function |
-| structs | `struct P { x: i64, y: i64 }`, `let p: P = P { x: 1, y: 2 }`, `let q: P = 0` (all 0); copies on assignment and calls |
+| structs | `struct P { x: i64, y: i64 }`, `let p: P = P { x: 1, y: 2 }`, `let q: P` (all 0); copies on assignment and calls |
 | enums | `enum E { A(i64), B }`, `match e { A(v) => stmt, B => { ... } }`; a variant holds at most one value |
 | slices | `make([T], n)` (zeroed, never freed), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
 | closures | `\|x: i64\| x * k`, `\|x: i64\| (r: i64) { ... }`; capture by copy; call `f(x)` or `__call_fn(f, x)` |
 | memory | `__malloc(n)`, `__release(p, n)`, `__mem_load(p)`, `__mem_store(p, v)`, `__byte_load(p, i)`, `__byte_store(p, i, v)` |
-| print | `println(n)`, `println("literal")`, `__print_str_ln(s)` for a string variable, `__fprint(x)` (whole part of a float) |
-| strings | `__str_len`, `__str_eq`, `__str_cmp`, `__str_at`, `__str_cat`, `__str_fmt_int` (the last two leak) |
+| print | `println(x)`, `print(x)` of numbers, floats (shortest exact digits), `bool` and strings; `__print_str_ln(p)` for a text at an `i64` address |
+| strings | `a == b`, `__str_len`, `__str_cmp`, `__str_at`, `__str_cat`, `__str_fmt_int`, `__str_fmt_f64` (the last three leak) |
 | imports | `import "lib/json.al"`, `import "src/util.al"` (from the build folder) |
 | coroutines | `coro f(n: i64) (r: i64) { ... yield v ... }`, `__coro_create(f, args)`, `__coro_resume(c)`, `__coro_done(c)` |
 | channels | `__chan_create(n)`, `__chan_send_b(c, v)` / `__chan_recv_b(c)` (wait in a coro), `for v in c` (in a coro), `__chan_close(c)` |
@@ -132,12 +134,12 @@ one argument
 
 ## The things that go wrong most
 
-1. Types are not checked: a `string` or an `f64` goes into an `i64`
-   without a message, and whole numbers are always 64-bit with signed
-   comparisons: `u8` holds 300.
-2. `println(stringVariable)` prints an address; `println(float)` prints
-   bits.
-3. A second `let x` in a function is the same `x`, also in a nested block.
+1. Types are checked, but not what is kept in an `i64`: an address, a word
+   from `__mem_load`, a function value.
+2. A float goes into a whole number only with `i64(x)`, and conditions are
+   `bool`s: `if n != 0`.
+3. A `let` in a block is gone behind the block: declare the variable before
+   it and assign it with `mut`.
 4. A struct result returns only its first field; use several results.
 5. There are no exceptions and no `?`: check results by hand (negative =
    error).
@@ -155,7 +157,7 @@ coroutines, IPv6, access lists), `http` (server), `ws` (WebSocket server),
 `proc` (start programs), `spawn` (coroutines that free their memory),
 `msg` and `graph` (graphs), `sha256`, `sha3`, `mlkem`, `secure`
 (encrypted connections), `web` (page), `ios` (screen). No HTTP client, no
-TLS, no hash map, no float formatting: [libraries](libraries.md).
+TLS, no hash map, no fixed number of digits for floats: [libraries](libraries.md).
 
 ## Where to look
 

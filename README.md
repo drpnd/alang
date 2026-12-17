@@ -25,6 +25,7 @@ It features:
 - **Channels** — buffered, ring-buffer based, with cooperative scheduler
 - **Enums & pattern matching** — `match` on variants, numbers, characters and strings, as a statement or for its value
 - **A strict compiler** — what it does not know is an error with the file and the line, never a guess
+- **Checked types** — whole numbers of 8 to 64 bits with and without a sign, `f32`, `f64`, `bool`, `string`, slices, channels; a division by zero or an index outside a slice ends the program with the file and the line, on every target
 - **Self-hosting compiler** — written in alang, bootstrapped from C
 - **DFVM** — portable bytecode VM with interpreters in C, Swift, WASM, Rust
 - **No libc dependency** — direct syscalls (macOS, Linux, FreeBSD)

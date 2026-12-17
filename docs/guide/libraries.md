@@ -173,7 +173,7 @@ import "lib/net.al"
 import "lib/proc.al"
 
 // Run a program; print its output and give its status.
-fn run(path: i64, argv: i64) (r: i64) {
+fn run(path: string, argv: i64) (r: i64) {
     let p: i64 = __malloc(16)
     let e: i64 = proc_pair(p)                 // for the output
     mut e = proc_pair(p + 8)                  // for the status

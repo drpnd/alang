@@ -269,7 +269,7 @@ coro listener(q: i64, sfd: i64) {
 fn main() (r: i64) {
     let sfd: i64 = net_listen(net_ipv4("127.0.0.1"), 18321, 128)
     if sfd < 0 {
-        __print_str_ln("cannot listen on 127.0.0.1:18321")
+        println("cannot listen on 127.0.0.1:18321")
         mut r = 1
         return
     }

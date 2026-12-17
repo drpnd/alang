@@ -419,29 +419,22 @@ They are marked `(* planned *)`, and the compiler rejects them.
 
 ### Pre-defined types
 
-Unsigned and signed integers:
-- i8: signed 8-bit integer
-- u8: unsigned 8-bit integer
-- i16: signed 16-bit integer
-- u16: unsigned 16-bit integer
-- i32: signed 32-bit integer
-- u32: unsigned 32-bit integer
-- i64: signed 64-bit integer
-- u64: unsigned 64-bit integer
+| Type | Values |
+|---|---|
+| `i8` `i16` `i32` `i64` | whole numbers with a sign |
+| `u8` `u16` `u32` `u64` | whole numbers without a sign |
+| `f32` `f64` | floats of 32 and 64 bits (IEEE 754) |
+| `bool` | `true` and `false` |
+| `string` | a text: the address of its bytes, which end with a zero byte |
+| `[T]` | a slice ("Slices") |
+| `*T` | the address of a value of type `T` |
+| `chan<T>` | a channel whose values are `T` |
+| `stream<T>` | what a coroutine yields |
+| `msg` | a piece of memory that goes from node to node of a graph |
 
-Floating points:
-- f16: 16-bit half-precision float (IEEE 754 binary16)
-- f32: 32-bit floating point (IEEE 754 binary32)
-- f64: 64-bit floating point (IEEE 754 binary64)
-- fp4: 4-bit low-precision float (E2M1)
-- fp8: 8-bit low-precision float (E4M3 / E5M2)
-
-String:
-- string: string
-
-Boolean
-- bool: boolean
-
+`f16`, `fp4` and `fp8` are names of types that are not built yet, and
+`bf16` is a type of slice elements only. A name that is no type is an
+error. "Types" below says what goes together.
 
 ### User-defined types
 
@@ -466,12 +459,99 @@ the `=` vs `==` bug class. `mut` of a name that no `let`, parameter or
 result has made is an error as well, so a mistyped name does not become a
 new variable.
 
+A variable lives from its `let` to the end of the block the `let` stands
+in: the body of an `if`, a loop, an arm or a function. Using it behind that
+block is an error; declare it before the block instead. Two blocks side by
+side may each have a variable of the same name, also of another type. A
+`let` of a name that can be seen already, in the same block or in one
+around it, is an error: `mut` changes the variable that is there. A
+variable may have the name of a global or of a function, and a parameter
+of a closure the name of a variable around it.
+
 ### Whole numbers
 
 A whole number is written in decimal, in hexadecimal (`0xff`) or in binary
 (`0b101`), with at most 64 bits. A letter or another digit right after it is
 an error (`12ab`, `0b102`, `1_000`).
 
+### Types
+
+The compiler finds the type of every expression before it writes anything.
+A value that does not fit the place it goes to is an error:
+
+    error: line 7: expected i64, and this is string: takes
+
+A place is a variable or a global with a type, an argument, a result, a
+field, the value of a variant, what a coroutine yields and what goes into
+a channel. Without a type, `let y = x` gives `y` the type of `x`, except
+that a whole number becomes an `i64` (a `u64` stays a `u64`), and a float
+written in the source an `f64`.
+
+| From | To | |
+|---|---|---|
+| a whole number | another type of whole numbers | keeps its low bits: 300 as a `u8` is 44, 200 as an `i8` is -56 |
+| a number written in the source | a type it is too large for | an error (`let x: u8 = 256`) |
+| a whole number | `f32`, `f64` | the nearest float |
+| `f64` | `f32` | the nearest `f32` |
+| a float | a whole number | an error; `i64(x)` drops what is behind the point |
+| `bool` | a whole number | 0 or 1 |
+| a whole number | `bool` | an error; write `x != 0` |
+| `i64` | `string`, `*T`, `chan<T>`, `msg`, an enum, a function value | taken as the address; of the numbers in the source only 0 is one, the address of nothing |
+| one of those | `i64` | an error, except for a function value; `i64(x)` is the address |
+
+`TYPE(x)` is `x` as a value of that type, for the types in the first five
+rows of "Pre-defined types": `u8(x)` cuts, `f64(n)` converts, `i64(s)` is
+the address of a string. A float that becomes a whole number is cut toward
+zero; one that is too large gives the nearest number of 64 bits, and NaN
+gives 0.
+
+Operators:
+
+- `+ - * /` `%` `&` `|` `^` `<<` `>>` of whole numbers compute with 64 bits,
+  whatever the widths of their sides, and the result is cut when it is
+  stored: with `a: u8 = 250`, `a + 10` is 260 and `mut a = a + 10` makes
+  `a` 4.
+- When one side is a `u64`, the numbers have no sign: `/`, `%`, `<`, `<=`,
+  `>`, `>=`, and `>>` for a `u64` on its left. The other side of those
+  (except `>>`) must not be a variable of a type with a sign, since the
+  answer would be wrong for a negative number: write `u64(n)` or `i64(u)`.
+- Floats have `+ - * /` and the comparisons. `<`, `<=`, `>`, `>=` and `==`
+  are false when a side is NaN, and `!=` is true; `0.0 == -0.0` is true.
+- The condition of `if` and `while` and the sides of `&&` and `||` are
+  `bool`s. `&`, `|` and `^` of two `bool`s give a `bool`. A `bool` has no
+  other operators, and is not compared with a number.
+- `==` and `!=` of two strings compare their bytes. `__str_cmp(a, b)`
+  gives their order. A string compared with 0 says whether there is one:
+  0 is equal to no string, not even to `""`.
+- An address (`*T`, `chan<T>`, `msg`) is compared with one of the same
+  type, or with 0. A value of an enum is taken apart by `match` and not
+  compared.
+- A string or an address plus or minus a whole number is an `i64`.
+
+A call of a function that declares no result gives no value, and using one
+is an error.
+
+Not checked is what the program hides in an `i64`: an address that it
+loads with `__mem_load`, or a function value that it keeps as a number.
+
+### Printing
+
+`println(x)` writes a value and the end of the line, `print(x)` the value
+alone: a string as its text, a whole number in decimal, a `bool` as 1 or
+0, and a float with the fewest digits that give the same float back when
+they are read:
+
+    println(0.1)                  // 0.1
+    println(0.1 + 0.2)            // 0.30000000000000004
+    println(f32(1) / 3)           // 0.33333334
+    println(2.0)                  // 2.0
+    println(1e16)                 // 1e16; also below 0.00001: 1.5e-7
+    println(1.0 / 0.0)            // inf, -inf or NaN
+
+`__str_fmt_int(n)`, `__str_fmt_u64(n)`, `__str_fmt_f64(x)` and
+`__str_fmt_f32(x)` give the same text as a string. Other values have no
+text: `println` of a struct, an enum, a channel or a function value is an
+error.
 
 ## Advanced features
 
@@ -789,6 +869,18 @@ Heap allocation will use `Box<T>`.
     let q = x / y
     let r = x % y
 
+A quotient of whole numbers is cut toward zero, and the rest has the sign
+of `x`: `-7 / 2` is -3 and `-7 % 2` is -1. When `y` is 0 the program writes
+the place on the standard error and stops with exit status 101, on every
+processor:
+
+    model.al:42: division by zero
+
+The compiler leaves the check out when `y` is a number in the source. The
+option `--no-div-check` leaves out all of them; what a division by 0 gives
+then depends on the processor. The lowest `i64` divided by -1 is itself,
+with the rest 0. A float divided by 0.0 is an infinity or NaN.
+
 A function that gives both has two results ("Several results").
 
 ## if and match
@@ -882,10 +974,9 @@ as in Rust and unlike C: `a & 6 == 2` means `(a & 6) == 2`.
 `&&` and `||` stop early: `a && b` does not compute `b` when `a` is
 `false`, and `a || b` does not when `a` is `true`. So
 `i < s.len && s[i] > 0` is safe, and `ok && send(x)` as a statement calls
-`send` only when `ok` holds. Both sides are `bool`s. Of whole numbers, 0
-counts as `false` and the value is that of the side computed last. `&` and
-`|` always compute both sides, and in a `kernel fn` so do `&&` and `||`,
-which there work on the bits of two comparisons.
+`send` only when `ok` holds. Both sides are `bool`s. `&` and `|` always
+compute both sides, and in a `kernel fn` so do `&&` and `||`, which there
+work on the bits of two comparisons.
 
 `and` and `or` are not operators, as in Rust: `if a == 2 and b < 3` is a
 compile error that says to write `&&` (and `||` for `or`). `and` and `or`
@@ -898,22 +989,6 @@ are still names.
 - On a `bool`, `!x` is the logical not: `!true` is `false`.
 - On an integer, `!x` is the bitwise not, every bit flipped: `!0` is `-1`
   and `!5` is `-6`.
-
-The compilers have no type checker yet, so they go by what the source
-declares. An expression is a `bool` when it is one of these:
-
-- `true` or `false`;
-- a comparison (`==` `!=` `<` `<=` `>` `>=`), an `&&` or an `||`;
-- a `!` applied to a `bool`;
-- a name declared with the type `bool`: a local variable, a parameter, a
-  result variable or a global;
-- a variable from a `let` without a type whose value is a `bool`
-  (`let ok = a < b`);
-- a call of a function whose result is declared `bool`.
-
-Everything else counts as an integer. That includes a struct field, an
-array element and the result of an indirect call, whatever type they were
-declared with.
 
 The `!` of an integer is an integer, so it cannot be a condition: `if !n`,
 `while !n` and `!n` as an operand of `&&` or `||` are compile errors when
@@ -936,7 +1011,7 @@ The parameters stand between two `|`, with or without a type; `||` is a
 closure without parameters. The body is one expression, or a block. With
 a block the closure is written like a function: it may declare its result
 in parentheses before the block, and what it gives is that result
-variable (without a declaration: the variable `r`, or 0).
+variable. Without one it gives nothing.
 
 A function value is called like a function, by the name of the variable
 that holds it, or with `__call_fn`:
@@ -994,12 +1069,13 @@ programs made by `dfvm-as` (machine code); the bytecode interpreter
 can be called, kept and passed on like any function value, but it is not
 a function for `coro_create`, the scheduler or a graph stage.
 
-The result of a call of a function value counts as a whole number, since
-the compiler does not know which function it will be. One case is known:
-a variable that got a closure as its value where it is declared or
-assigned (`let half = |x: f64| x / 2.0`). A call of that variable is a
-float when the closure's result is one. Elsewhere `__fadd(f(x), 0.0)`
-says that the result is a float.
+The compiler knows the function behind a variable that got a closure or
+the name of a function as its value (`let half = |x: f64| x / 2.0`): the
+arguments of its calls are checked, and the call has the type of the
+result. A function value that is a parameter, or was kept as an `i64`,
+could be any function. Its arguments are passed as they are, a whole
+number where the function wants a float included, and its result has no
+type that is checked; `__f64_from_bits(f(x))` is the float that it gives.
 
 The bootstrap compiler has no closures.
 
@@ -1014,8 +1090,7 @@ type `f32` is rounded to f32 when it is done. The results are those of
     let a: f32 = 0.1          // the f32 nearest to 0.1
     let b: f32 = a + a * 3    // a * 3 and the sum are each rounded to f32
     let c: f64 = a + 0.1      // f64: a is exact as a double
-    let n: i64 = b * 100.0    // 40: a float becomes a whole number by
-                              // dropping the fraction
+    let n: i64 = i64(b * 100.0)   // 40: the fraction is dropped
 
 The type of `+ - * /` and of a comparison is `f64` when one side is an
 `f64`, else `f32` when one side is an `f32`. A float literal next to an
@@ -1023,12 +1098,10 @@ The type of `+ - * /` and of a comparison is `f64` when one side is an
 nearest double rounded again); a float literal alone is an `f64`. A whole
 number next to a float becomes a float.
 
-A value goes into a variable, a parameter, a result or a global with the
-type of that place: a whole number becomes a float, a float a whole
-number, and a value that goes into an `f32` is rounded to f32. This holds
-for `let` with a type, `mut`, `return`, the last expression of a function,
-and an argument of a function of the program whose parameter is a float
-(an argument used to keep its bits).
+A value that goes into an `f32` is rounded to f32, and a whole number that
+goes into a float becomes one ("Types"). `__f64_bits(x)` is the 64 bits of
+a float as a whole number, and `__f64_from_bits(n)` the float with these
+bits.
 
 Float literals: `1.5`, `2.`, `.5`, `1e-6`, `2.5E3`. The compiler finds
 the nearest double and the nearest f32 of a literal itself, with ties to
@@ -1233,7 +1306,9 @@ a statement: a call or a store at the end does not replace the result.
     }
 
 `return` alone ends the function with the value its result variable has
-then; `return e` gives `e`.
+then; `return e` gives `e`. A function that declares no result gives
+nothing: `return e` in it is an error, and so is a use of its call as a
+value.
 
 An `if` or a `match` as the last statement gives a value in the same way
 when all its branches do ("Their value").
@@ -1362,6 +1437,10 @@ does not have, these are errors:
   struct variable of the function;
 - an expression as a statement whose value nothing uses, such as `x + 1`
   or `x == 2`. A call may drop its result;
+- a value of one type where another one goes ("Types"), a number in the
+  source that is too large for its type, and a name that is no type;
+- a variable that is used behind its block, and a `let` of a name that is
+  there already ("Variables");
 - `let NAME` without a type and without a value;
 - a pattern of a `match` that can never be reached;
 - `break` and `continue` outside of a loop, and `yield` in a `fn`.

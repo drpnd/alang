@@ -73,7 +73,7 @@ fn proc_pair_fd(p: i64, i: i64) (r: i64) {
 }
 
 // A folder for its owner alone (nothing happens when it is there).
-fn proc_mkdir(path: i64) (r: i64) {
+fn proc_mkdir(path: string) (r: i64) {
     if __target_os() == 1 && __target_cpu() == 0 {
         // mkdirat, from the working folder (AT_FDCWD -100)
         mut r = __syscall(34, 0 - 100, path, 448)
@@ -82,7 +82,7 @@ fn proc_mkdir(path: i64) (r: i64) {
     }
 }
 
-fn proc_rename(from: i64, to: i64) (r: i64) {
+fn proc_rename(from: string, to: string) (r: i64) {
     if __target_os() == 1 && __target_cpu() == 0 {
         mut r = __syscall(38, 0 - 100, from, 0 - 100, to)
     } else {
@@ -145,7 +145,7 @@ fn proc_follow() (r: i64) {
 // it also ends when the process that started it ends.
 // The number of the guard's process, or a negative error number.  A
 // program that cannot be started ends with status 127.
-fn proc_start(path: i64, argv: i64, dir: i64, fds: i64, seconds: i64) (r: i64) {
+fn proc_start(path: string, argv: i64, dir: string, fds: i64, seconds: i64) (r: i64) {
     let env: i64 = __alloca(16)
     let timer: i64 = __alloca(32)
     let copy: i64 = __alloca(32)

@@ -23,12 +23,14 @@ Contents: [Printing](#printing) · [Memory](#memory) · [Strings](#strings) ·
 
 | Call | |
 |---|---|
-| `print(x)`, `println(x)` | a whole number, a string literal or `string` known as such, a `bool`; `println` adds a line end |
+| `print(x)`, `println(x)` | a whole number, a `bool` (1 or 0), a float, a `string`; `println` adds a line end |
 | `__print_str(s)`, `__print_str_ln(s)` | the C string at address `s` (any `i64`) |
 | `__fprint(x)` | the whole part of a float and a line end |
 
-`println` of an `f64` prints its bits, and `println` of a string held in
-an `i64` prints the address: use `__print_str_ln`. See
+A float is written with the fewest digits that give the same float back:
+`0.1`, `2.0`, `1e16`, `inf`, `NaN`. What is in an `i64` is printed as a
+number, also when it is the address of a string: `__print_str_ln`, or a
+variable of type `string`, prints the text. See
 [language](language.md#strings-and-characters) and
 [floats](language.md#floats) for printing numbers with a fraction. A line
 is written with one system call, so lines of two threads never mix.
@@ -96,13 +98,14 @@ A string is the address of bytes that end with a zero byte.
 | Call | Result |
 |---|---|
 | `__str_len(s)` | the bytes before the zero |
-| `__str_eq(a, b)` | 1 when equal, else 0 |
+| `__str_eq(a, b)` | 1 when equal, else 0; `a == b` is the same for two `string`s |
 | `__str_cmp(a, b)` | -1, 0 or 1 in byte order |
 | `__str_at(s, i)` | byte `i` |
 | `__str_cat(a, b)` | a new string, `a` then `b` |
 | `__str_fmt_int(n)` | a new string with the digits of `n` |
+| `__str_fmt_u64(n)`, `__str_fmt_f64(x)`, `__str_fmt_f32(x)` | a new string with what `print` writes for a value of that type |
 
-`__str_cat` and `__str_fmt_int` take new memory every time and never give
+`__str_cat` and `__str_fmt_...` take new memory every time and never give
 it back. For text that is built often, use `lib/buf.al`
 ([libraries](libraries.md#buffers-and-text)).
 
@@ -115,8 +118,9 @@ operations as calls, and a few more:
 | Call | Result |
 |---|---|
 | `__fadd(a, b)`, `__fsub`, `__fmul`, `__fdiv` | a float |
-| `__i2f(n)` | the float of a whole number |
-| `__f2i(x)` | the whole number of a float, toward zero |
+| `__i2f(n)` | the float of a whole number, as `f64(n)` |
+| `__f2i(x)` | the whole number of a float, toward zero, as `i64(x)` |
+| `__f64_bits(x)`, `__f64_from_bits(n)` | the 64 bits of a float as a whole number, and back |
 | `__fsqrt(x)` | the square root, a float (a whole number is made a float first) |
 | `__f32_round(x)` | `x` rounded to the nearest f32, as a float of 8 bytes |
 

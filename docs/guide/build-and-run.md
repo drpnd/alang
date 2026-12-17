@@ -30,6 +30,7 @@ parser [OPTIONS] INPUT.al OUTPUT.dfasm
 |---|---|
 | (none) | write DFVM assembly (`dfvm/ASSEMBLY.md`) |
 | `--no-bounds-check` | leave out the checks of slice indexes |
+| `--no-div-check` | leave out the checks for a division by zero |
 | `--emit-graph` | write the graph of the program as JSON instead (`tools/graphview/FORMAT.md`, [debugging](debugging.md#seeing-the-graph-of-a-program)) |
 | `--dfvm` | write DFVM bytecode instead of text |
 | `--run-dfvm` | run a bytecode file in the interpreter: `parser --run-dfvm prog.dfvm` |
@@ -172,19 +173,19 @@ argument vector and its zero, `NAME=VALUE` each, up to another zero.
 <!-- check: run args="--verbose" env="GREETING=hello" -->
 ```alang
 // The value of the variable name of the environment, or 0.
-fn env_get(argc: i64, argv: i64, name: i64) (r: i64) {
+fn env_get(argc: i64, argv: i64, name: string) (r: string) {
     let n: i64 = __str_len(name)
     let p: i64 = argv + (argc + 1) * 8
     mut r = 0
     while __mem_load(p) != 0 && r == 0 {
-        let s: i64 = __mem_load(p)
-        let same: i64 = 1
+        let s: string = __mem_load(p)
+        let same = true
         for i in 0..n {
             if __byte_load(s, i) != __byte_load(name, i) {
-                mut same = 0
+                mut same = false
             }
         }
-        if same == 1 && __byte_load(s, n) == '=' {
+        if same && __byte_load(s, n) == '=' {
             mut r = s + n + 1
         }
         mut p = p + 8
@@ -194,10 +195,11 @@ fn env_get(argc: i64, argv: i64, name: i64) (r: i64) {
 fn main(argc: i64, argv: i64) (r: i64) {
     print("arguments: ")
     println(argc - 1)
-    __print_str_ln(__mem_load(argv + 8))
-    let v: i64 = env_get(argc, argv, "GREETING")
+    let first: string = __mem_load(argv + 8)
+    println(first)
+    let v: string = env_get(argc, argv, "GREETING")
     if v != 0 {
-        __print_str_ln(v)
+        println(v)
     }
     mut r = 0
 }

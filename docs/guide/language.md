@@ -104,32 +104,47 @@ fn main() (r: i64) {
 error: line 3: an assignment begins with mut, as in mut x = 1
 ```
 
-Two things about variables are not what other languages do, and the
-compiler says nothing about them:
-
-- **There is no shadowing.** A second `let x` in the same function is the
-  same variable and just assigns it, also inside a nested block.
-- **A variable lives in its whole function.** One that a block declares can
-  be used after the block.
+A variable lives in its block: from the `let` to the `}` that ends the
+block around it. Two blocks side by side may use the same name for
+different variables, also of different types. **There is no shadowing**: a
+`let` of a name that is there already, in this block or in one around it,
+is an error, and so is the use of a variable behind its block.
 
 ```alang
 fn main() (r: i64) {
     let x = 1
-    println(x)
     if x == 1 {
-        let x = 5        // the same x, now 5
         let inner = 7
+        mut x = inner        // the x above
+    } else {
+        let inner = "none"   // another variable
+        println(inner)
     }
     println(x)
-    println(inner)       // still there
     mut r = 0
 }
 ```
 
 ```output
-1
-5
 7
+```
+
+<!-- check: error -->
+```alang
+fn main() (r: i64) {
+    let x = 1
+    if x == 1 {
+        let x = 5
+        let inner = 7
+    }
+    println(inner)
+    mut r = 0
+}
+```
+
+```output
+error: line 4: there is a variable of this name around this block already (mut NAME = VALUE changes it): x
+error: line 7: this variable was declared in a block that has ended (declare it before the block): inner
 ```
 
 Words of the language cannot be names of variables, parameters or
@@ -151,38 +166,70 @@ a variable needs a name that is not a word of the language
 
 ## Whole numbers
 
-The types are `i8 u8 i16 u16 i32 u32 i64 u64`. **A variable is always 64
-bits**, whatever its type says: an `i32` does not wrap at 2^31 and a `u8`
-holds 300. The width matters only where memory has it: the elements of a
-slice (see [Slices](#slices)). Comparisons are signed, also for `u64`;
-`/` rounds toward zero, `%` has the sign of the left side, and `>>` keeps
-the sign.
+The types are `i8 u8 i16 u16 i32 u32 i64 u64`. Arithmetic is done in 64
+bits, whatever the types of the operands, and the value is cut to the width
+of the variable, the element or the field when it is stored. A number in
+the source that does not fit its type is an error.
+
+`/` rounds toward zero and `%` has the sign of the left side. `>>` keeps
+the sign, except for a `u64`, whose `/`, `%`, `>>` and comparisons have no
+sign.
 
 ```alang
 fn main() (r: i64) {
     let a: i32 = 2147483647
-    mut a = a + 1
-    println(a)                  // no wrap
-    let b: u8 = 300
+    println(a + 1)              // computed in 64 bits
+    mut a = a + 1               // stored in 32
+    println(a)
+    let n = 300
+    let b: u8 = n               // the low 8 bits
     println(b)
     let c: u64 = 0xFFFFFFFFFFFFFFFF
-    println(c > 0)              // signed: c is -1
+    println(c)
+    println(c / 10)
+    println(c > 5)
     println(-7 / 2)
     println(-7 % 2)
     println(-8 >> 1)
-    println(1 << 62)
+    println(i8(200))            // TYPE(x): x as a value of the type
     mut r = 0
 }
 ```
 
 ```output
 2147483648
-300
-0
+-2147483648
+44
+18446744073709551615
+1844674407370955161
+1
 -3
 -1
 -4
-4611686018427387904
+-56
+```
+
+A `u64` does not go together with a variable of a type with a sign in `/`,
+`%` and the comparisons `<`, `<=`, `>`, `>=`, where a negative number would
+give a wrong answer. Write which one you mean, `u64(n)` or `i64(u)`.
+
+A division by zero ends the program with the place on the standard error
+and exit status 101:
+
+<!-- check: run exit=101 file=demo.al -->
+```alang
+fn mean(sum: i64, n: i64) (r: i64) { sum / n }
+
+fn main() (r: i64) {
+    println(mean(10, 4))
+    println(mean(10, 0))
+    mut r = 0
+}
+```
+
+```output
+2
+demo.al:1: division by zero
 ```
 
 Literals are decimal (`42`), hexadecimal (`0xFF`) or binary (`0b101`), with
@@ -190,7 +237,7 @@ at most 64 bits. Digit separators (`1_000`) are an error.
 
 ## Booleans and operators
 
-`bool` has `true` and `false`, which are the numbers 1 and 0. The
+`bool` has `true` and `false`, which print as 1 and 0. The
 precedence follows Rust: `* / %`, then `+ -`, then `<< >>`, `&`, `^`, `|`,
 the comparisons, `==` and `!=`, `&&`, `||`. `a & 6 == 2` is
 `(a & 6) == 2`.
@@ -224,17 +271,13 @@ fn main() (r: i64) {
 3
 ```
 
-Both sides are meant to be `bool`s. The compiler does not check that yet:
-of whole numbers, 0 is false, and the value of `5 && 2` is 2, that of the
-side computed last. `&` and `|` always compute both sides, and so do `&&`
-and `||` in a `kernel fn`.
+Both sides are `bool`s, and so are the conditions of `if` and `while`; a
+number is an error there: write `n != 0`. `&` and `|` always compute both
+sides, and so do `&&` and `||` in a `kernel fn`.
 
 `!` is the logical not of a `bool` and the bitwise not of a whole number
-(`!5` is `-6`). There is no `~`, and `and`, `or` are not operators. The
-compiler has no type checker; it decides from the form of an expression
-whether it is a `bool` (a comparison, `true`, a variable or function
-declared `bool`, ...). `!` of something it takes for a whole number
-cannot be a condition:
+(`!5` is `-6`). There is no `~`, and `and`, `or` are not operators. `!` of a
+whole number cannot be a condition:
 
 <!-- check: error -->
 ```alang
@@ -257,21 +300,22 @@ and `\uXXXX`, `\UXXXXXXXX` (written as UTF-8); a zero byte cannot be in
 one. A character literal (`'a'`, `'\n'`, `'é'`) is the number of its code
 point.
 
-**`println` prints a string literal as text, but a string in a variable or
-from a call as its address.** Use `__print_str_ln` (with a line end) or
-`__print_str` (without) for those.
+`println` writes a string and a line end, `print` the string alone. `==` and
+`!=` compare the bytes of two strings:
 
 ```alang
 fn main() (r: i64) {
     let s: string = __str_cat("Hello, ", "alang")
-    __print_str_ln(s)
+    println(s)
     println(__str_len(s))
-    println(__str_eq(s, "Hello, alang"))     // 1 or 0
-    println(__str_cmp("abc", "abd"))         // -1, 0 or 1
+    println(s == "Hello, alang")             // 1 or 0
+    println(__str_cmp("abc", "abd"))         // the order: -1, 0 or 1
     println(__str_at(s, 7))                  // a byte: 'a'
-    __print_str("n = ")
-    __print_str_ln(__str_fmt_int(-42))
+    print("n = ")
+    println(-42)
     println('é')
+    let none: string = 0                     // no string
+    println(none == 0)
     mut r = 0
 }
 ```
@@ -284,7 +328,11 @@ Hello, alang
 97
 n = -42
 233
+1
 ```
+
+A string is not a number: `i64(s)` is its address, and an `i64` that holds
+the address of a text goes into a `string` as it is (`let s: string = p`).
 
 `__str_cat` and `__str_fmt_int` take new memory each time and never give
 it back. For text that is built in a loop, or that a server makes for
@@ -300,36 +348,27 @@ values is rounded to f32, so the results are the bits that C `float` or
 on one side is `f64`; a float literal alone is an `f64`, and next to an
 `f32` it is the nearest f32.
 
-A whole number next to a float becomes a float, and a value that goes into
-a variable, a parameter, a result or a global takes the type of that
-place: a float that goes into a whole number loses its fraction. Elements
-of `[i64]` slices and struct fields are not converted; `__i2f` and
-`__f2i` convert by hand.
+A whole number next to a float becomes a float, and so does one that goes
+into a float. **A float does not become a whole number by itself**:
+`i64(x)` drops what is behind the point, and `let n: i64 = x` is an error.
 
-**`println` of a float prints its bits as a whole number, and `__fprint`
-prints only its whole part.** For digits after the point, format them
-yourself:
+`println` writes a float with the fewest digits that give the same float
+back. For a fixed number of digits, format it yourself:
 
 ```alang
-fn print_fixed(x: f64, digits: i64) (r: i64) {
+fn print_fixed(x: f64, digits: i64) {
     let scale: i64 = 1
     for i in 0..digits { mut scale = scale * 10 }
-    let neg: i64 = 0
-    if x < 0.0 {
-        mut neg = 1
-        mut x = 0.0 - x
-    }
-    let t: i64 = x * scale + 0.5           // rounded, then whole
-    if neg == 1 { __print_str("-") }
-    __print_str(__str_fmt_int(t / scale))
+    let a = if x < 0.0 { -x } else { x }
+    let t = i64(a * scale + 0.5)           // rounded, then whole
+    if x < 0.0 { print("-") }
+    print(t / scale)
     if digits > 0 {
-        __print_str(".")
-        let f: string = __str_fmt_int(t % scale + scale)
-        __print_str_ln(f + 1)              // drop the leading 1
-    } else {
-        __print_str_ln("")
+        print(".")
+        let f: string = __str_fmt_int(t % scale + scale) + 1
+        print(f)                           // without the leading 1
     }
-    mut r = 0
+    println("")
 }
 
 fn main() (r: i64) {
@@ -337,28 +376,35 @@ fn main() (r: i64) {
     let b: f32 = 0.1
     let n: i64 = 7
     let half: f64 = n / 2                  // whole-number division first
-    println(a)                             // the bits
-    __fprint(a)                            // the whole part
-    let e: i64 = print_fixed(a * 3, 2)
-    mut e = print_fixed(b * 3, 7)          // f32 arithmetic
-    mut e = print_fixed(half, 1)
-    mut e = print_fixed(__fsqrt(2.0), 4)
-    mut e = print_fixed(-0.25, 2)
-    let k: i64 = 2.9
-    println(k)
+    println(a)
+    println(half)
+    println(0.1 + 0.2)
+    println(b)
+    println(b * 3)                         // f32 arithmetic
+    println(1.0 / 3)
+    println(1e300 * 1e10)
+    print_fixed(a * 3, 2)
+    print_fixed(__fsqrt(2.0), 4)
+    print_fixed(-0.25, 2)
+    println(i64(2.9))
+    println(__str_cat("a = ", __str_fmt_f64(a)))
     mut r = 0
 }
 ```
 
 ```output
-4609434218613702656
-1
-4.50
-0.3000000
+1.5
 3.0
+0.30000000000000004
+0.1
+0.3
+0.3333333333333333
+inf
+4.50
 1.4142
 -0.25
 2
+a = 1.5
 ```
 
 `bf16` is the element type of a `[bf16]` slice only: reading gives an
@@ -403,7 +449,7 @@ fn main() (r: i64) {
 6
 ```
 
-`print` writes a whole number or a string literal without a line end.
+`print` writes a value without a line end.
 
 `if` and `match` give a value in four places: behind `let v =`, behind
 `mut v =`, behind `return`, and as the last statement of a function that
@@ -537,7 +583,7 @@ fn main() (r: i64) {
     mut q.x = 10
     println(p.x)
     println(q.x)
-    let box: Rect = 0                 // every field 0
+    let box: Rect                     // every field 0
     mut box.br.x = 7
     mut box.br.y = 2
     println(width(box.tl, box.br))
@@ -572,7 +618,7 @@ enum is the address of 16 new bytes (the variant's number and its value);
 ```alang
 enum Shape { Circle(i64), Square(i64), Empty }
 
-fn area(s: i64) (r: i64) {
+fn area(s: Shape) (r: i64) {
     match s {
         Circle(rad) => 3 * rad * rad,
         Square(side) => {
@@ -657,7 +703,8 @@ them in a long loop.
 ## Memory and pointers
 
 Memory is bytes at addresses, and an address is an `i64`. `*T` is an
-`i64` too (`let p: *u8 = buf`): the type is not used.
+address with a type (`let p: *u8 = buf`): an `i64` goes into it, and
+another kind of pointer does not. `i64(p)` is the number.
 
 | Builtin | |
 |---|---|
@@ -685,7 +732,8 @@ fn main() (r: i64) {
     let bytes: i64 = __malloc(4)
     __byte_store(bytes, 0, 'h')
     __byte_store(bytes, 1, 'i')
-    __print_str_ln(bytes)
+    let text: string = bytes        // the address of a text is a string
+    println(text)
     let e: i64 = __release(a, n * 8)
     mut r = 0
 }
@@ -794,7 +842,7 @@ fn main() (r: i64) {
     mut a = bump()
     println(g_count)
     mut g_name = "set in main"
-    __print_str_ln(g_name)
+    println(g_name)
     mut g_data = make([u8], 16)
     println(g_data.len)
     mut r = 0
@@ -847,8 +895,7 @@ fn main() (r: i64) {
     println(apply(twice, 21))             // a function as a value
     println(__call_fn(add_k, 4))
     let half = |x: f64| x / 2.0
-    let h: f64 = half(9.0)
-    __fprint(h * 10)
+    println(half(9))
     mut r = 0
 }
 ```
@@ -858,7 +905,7 @@ fn main() (r: i64) {
 4
 42
 7
-45
+4.5
 ```
 
 Limits:
@@ -956,7 +1003,7 @@ fn main() (r: i64) {
     let buf: i64 = __malloc(4096)
     let n: i64 = read_file("no/such/file", buf, 4096)
     if n < 0 {
-        __print_str("error ")
+        print("error ")
         println(n)
         mut r = 1
         return
@@ -999,6 +1046,7 @@ outside a loop, `yield` outside a coroutine, and faults in a `graph` block.
 A statement behind `return`, `break` or `continue` never runs; that is a
 warning, and the program is written.
 
-It says **nothing** about a second `let` of the same name (it assigns), the
-declared width of a whole number, and a mix-up of strings, addresses,
-floats and numbers: there are no type checks yet. [Pitfalls](pitfalls.md)
+Types are checked too: a value of one type where another one goes, a
+number in the source that does not fit, a float that goes into a whole
+number, a number as a condition. What the program hides in an `i64` cannot
+be checked: an address, or a word that `__mem_load` gives. [Pitfalls](pitfalls.md)
