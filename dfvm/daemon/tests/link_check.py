@@ -123,24 +123,31 @@ try:
     rnd = random.Random(5)
     sizes = [len(x) for x in m.seen]
     m.close()
+    changed = []
     for way in (0, 1):
         hand = (1256, 1152)[way]
-        for at in [8 * (1 - way), hand - 1, hand, hand + 1, hand + 2, hand + 30] + [rnd.randrange(hand, sizes[way] // 2) for _ in range(12)]:
+        for at in [8 * (1 - way), hand - 1, hand, hand + 1, hand + 2, hand + 30] + [rnd.randrange(hand, hand + max(50, (sizes[way] - hand) // 2)) for _ in range(12)]:
             def change(w, p, data):
                 if w == way and p <= at < p + len(data):
                     data = bytearray(data)
                     data[at - p] ^= 1 << rnd.randrange(8)
+                    changed.append((way, at))
                 return bytes(data)
             m = Between(b, change)
             t0 = time.time()
             g = Graph(a, id, {'far': m.place}, [3000, 8], seconds=20).all()
             # the length of a record that has become larger: it never
-            # comes to its end, so the silence ends the connection
-            check(f'changed_{way}_{at}', 'error' in g.end and g.end.get('host') == 'far' and time.time() - t0 < 12, (g.end, time.time() - t0))
+            # comes to its end, so the silence ends the connection.  How much
+            # work the far host gets differs: so many bytes may not come.
+            if (way, at) in changed:
+                check(f'changed_{way}_{at}', 'error' in g.end and g.end.get('host') == 'far' and time.time() - t0 < 12, (g.end, time.time() - t0))
+            else:
+                check(f'unchanged_{way}_{at}', g.out == want(3000), g.end)
             m.close()
+    check('changed', len(changed) > 25, changed)
     # a record that is lost, two that are turned around
     def lose(way, at, data):
-        return data[:0] if way == 0 and at > 60000 and not done.append(1) and len(done) == 1 else data
+        return data[:0] if way == 0 and at > 4000 and not done.append(1) and len(done) == 1 else data
     done = []
     m = Between(b, lose)
     g = Graph(a, id, {'far': m.place}, [30000, 8]).all()
