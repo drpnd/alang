@@ -282,24 +282,28 @@ let g_eg_ncap: i64 = 0          //   bytes each: the expression, its place
 // These are used above the parts they belong to, and the C bootstrap wants
 // a global declared before its first use:
 let g_err_place: i64 = 0        // the place of the last error (unexpected)
+let g_par_depth: i64 = 0        // the open ( and [ of the block being read
 let g_dfvm_stmt_line: i64 = 0   // the line of the statement being written
 let g_enum_n: i64 = 0           // the number of enums (parse_enum_decl)
 let g_en_name: i64 = 0          // their names, from 1
 let g_kv_safe: i64 = 0          // see "Kernel functions"
 
-// The fields of all structs: the struct, the name, the offset in bytes.
-let g_sf_struct: i64 = 0
+// The fields of all structs, those of one struct one after the other: the
+// name, the type and the offset in bytes (st_size finds it).
 let g_sf_field: i64 = 0
+let g_sf_ty: i64 = 0
 let g_sf_off: i64 = 0
-let g_sf_type: i64 = 0    // the type code of a field: a slice, or 0
-let g_sf_ty: i64 = 0      // the type of a field
 let g_sf_count: i64 = 0
 let g_sf_cap: i64 = 8192       // room in the tables (sf_add)
-// The size of every struct in bytes, nested structs included, as
-// parse_struct_decl counted its field offsets (hash of the name, size).
+// The structs: the name, the number of the first field, the number of
+// fields, the line and the size in bytes (st_size; -1 not known yet).
 let g_st_name: i64 = 0
+let g_st_first: i64 = 0
+let g_st_n: i64 = 0
+let g_st_line: i64 = 0
 let g_st_size: i64 = 0
 let g_st_count: i64 = 0
+let g_glob_init: i64 = 0       // the value of a global of a struct type
 
 // Token types: 0=EOF 1=IDENT 2=INT 3=STR 4=OP 5=KW
 // Keyword numbers: see check_keyword.
@@ -1406,6 +1410,10 @@ fn cur_line() (r: i64)
 // On to the next token; the end of the file (type 0) is not passed over.
 fn advance() (r: i64)
 {
+    if cur_type() == 4 {
+        if cur_val() == 40 || cur_val() == 91 { mut g_par_depth = g_par_depth + 1 }
+        if cur_val() == 41 || cur_val() == 93 { mut g_par_depth = g_par_depth - 1 }
+    }
     if __mem_load(g_tok_type + g_tok_idx * 8) != 0 { mut g_tok_idx = g_tok_idx + 1 }
     mut r = 0
 }
@@ -1698,6 +1706,7 @@ let TYK_CHAN: i64 = 5       // chan<T>: T
 let TYK_STREAM: i64 = 6     // stream<T>: T
 let TYK_FN: i64 = 7         // a function or a closure: its syntax node
 let TYK_PARAM: i64 = 8      // a type parameter of a generic declaration
+let TYK_SLICE: i64 = 9      // [T]: T, when T is none of the numbers above
 
 // The kind of the type t, 0 for one that is the same in every program.
 fn ty_kind(t: i64) (r: i64)
@@ -1706,7 +1715,8 @@ fn ty_kind(t: i64) (r: i64)
     if t >= 64 { mut r = __mem_load(g_ty_kind + t * 8) }
 }
 
-// What the type t is made of (T of chan<T>, the number of a struct, ...).
+// What the type t is made of (T of chan<T> and of [T], the number of a
+// struct, ...).
 fn ty_of(t: i64) (r: i64)
 {
     mut r = 0
@@ -1932,31 +1942,39 @@ fn parse_type_ext() (r: i64)
 // A slice type, [T]: an address and a length of elements of type T.
 fn parse_slice_type() (r: i64)
 {
-    let e: i64 = 0
     let line: i64 = 0
     let r2: i64 = 0
+    let bf: i64 = 0
     mut line = cur_line()
     mut r = advance()
-    mut e = 0
-    if cur_type() == 1 {
-        mut e = cur_val()
+    if cur_type() == 1 { mut bf = my_str_eq(cur_val(), "bf16") }
+    if bf == 1 {
         mut r = advance()
-    }
-    mut r = 0
-    if e != 0 {
-        mut r = ty_basic(e)
-        if my_str_eq(e, "bf16") == 1 { mut r = TY_BF16 }
-    }
-    if r >= TY_I8 && r <= TY_BF16 {
-        mut r = 16 + r
+        mut r = TY_BF16
     } else {
-        mut r = error_at(line, "the elements of a slice are one of i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 bf16", e)
-        mut r = 16 + TY_I64
+        mut r = need_type()
     }
+    if code_is_vec(r) == 1 {
+        mut r2 = error_at(line, "a vector is a local of a kernel fn only, not an element of a slice", ty_name(r))
+        mut r = TY_I64
+    }
+    mut r = ty_slice(r)
     if is_op(93) == 1 {
         mut r2 = advance()
     } else {
         mut r2 = error_at(line, "expected ] after the element type of a slice", 0)
+    }
+}
+
+// The type [T] of the type t.
+fn ty_slice(t: i64) (r: i64)
+{
+    let s: string = 0
+    if t >= TY_I8 && t <= TY_BF16 {
+        mut r = 16 + t
+    } else {
+        mut s = str_join("[", ty_name(t))
+        mut r = ty_make(TYK_SLICE, t, str_join(s, "]"))
     }
 }
 
@@ -2177,20 +2195,6 @@ fn is_bool_node(nd: i64) (r: i64)
     if k == 6 {
         if v == 33 { mut r = 1 }
     }
-}
-
-// A condition, or an operand of && or ||.  The ! of an integer is an
-// integer: it is 0 only for -1, so as a condition it is almost always a
-// mistake, and Rust rejects it.  It is an error here too, in place of a
-// guess at what was meant.
-fn cond_check(nd: i64) (r: i64)
-{
-    if __mem_load(g_ast_kind + nd * 8) == 6 {
-        if __mem_load(g_ast_val + nd * 8) == 126 {
-            mut r = parse_error("! of an integer is the bitwise not and cannot be a condition: compare with == 0, or declare the value as bool")
-        }
-    }
-    mut r = nd
 }
 
 fn tok_is_op(i: i64, code: i64) (r: i64)
@@ -2510,6 +2514,79 @@ fn is_assign_op() (r: i64)
     }
 }
 
+// NAME { FIELD: VALUE, ... }, a value of the struct name (node kind 37:
+// the name and the list of fields, each an assignment).  The { is next.
+fn parse_struct_value(name: i64) (r: i64)
+{
+    let first: i64 = 0
+    let last: i64 = 0
+    let w: i64 = 0
+    let fname: i64 = 0
+    let line: i64 = 0
+    mut line = cur_line()
+    mut r = advance()
+    while is_op(125) == 0 && cur_type() == 1 {
+        mut fname = cur_val()
+        mut r = advance()
+        mut r = expect_op(58, "expected : after the name of a field")
+        mut w = parse_expr()
+        mut w = emit_stmtlist(emit_assign(emit_ident(fname), w), 0)
+        if first == 0 {
+            mut first = w
+        } else {
+            __mem_store(g_ast_b + last * 8, w)
+        }
+        mut last = w
+        if is_op(44) == 1 {
+            mut r = advance()
+        } else {
+            if is_op(125) == 0 && cur_type() == 1 {
+                if __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() { mut r = unexpected("expected , or } after the value of a field") }
+            }
+        }
+    }
+    mut r = expect_op(125, "expected a field or } in a struct value")
+    mut r = emit_node(37, str_hash(name), first, 0, 0)
+    __mem_store(g_ast_line + r * 8, line)
+}
+
+// 1 when name( begins make(T) or __size_of(T).  A program that has a
+// function make of its own calls that one, as it does for every builtin.
+fn is_type_form(name: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = my_str_eq(name, "__size_of")
+    if my_str_eq(name, "make") == 1 {
+        mut r = 1
+        while i + 1 < g_tok_count {
+            if __mem_load(g_tok_type + i * 8) == 5 && __mem_load(g_tok_type + i * 8 + 8) == 1 {
+                if __mem_load(g_tok_val + i * 8) == 1 {
+                    if my_str_eq(__mem_load(g_tok_val + i * 8 + 8), "make") == 1 { mut r = 0 }
+                }
+            }
+            mut i = i + 1
+        }
+    }
+}
+
+// make(T): the address of a new T in memory, all 0 (node kind 36, the
+// type), and __size_of(T): the bytes that a T takes there (node kind 38).
+// The ( is read.
+fn parse_type_form(name: i64) (r: i64)
+{
+    let t: i64 = 0
+    let k: i64 = 0
+    mut k = 36
+    if my_str_eq(name, "__size_of") == 1 { mut k = 38 }
+    mut t = need_type()
+    if k == 36 && is_op(44) == 1 {
+        mut r = unexpected("make(T) makes one T and gives its address, and make([T], n) a slice of n; expected )")
+        mut r = skip_list()
+    }
+    mut r = expect_op(41, "expected ) after the type")
+    mut r = emit_node(k, t, 0, 0, 0)
+}
+
 fn parse_primary() (r: i64)
 {
     let t: i64 = 0
@@ -2546,9 +2623,14 @@ fn parse_primary() (r: i64)
                 mut r = advance()
                 if is_op(40) == 1 {
                     mut r = advance()
-                    if is_op(91) == 1 {
+                    if is_op(91) == 1 && my_str_eq(name, "__size_of") == 0 {
                         if slice_form(name) > 0 {
                             mut nd = parse_slice_form(slice_form(name))
+                            mut first_arg = 0 - 1
+                        }
+                    } else {
+                        if is_type_form(name) == 1 {
+                            mut nd = parse_type_form(name)
                             mut first_arg = 0 - 1
                         }
                     }
@@ -2592,40 +2674,9 @@ fn parse_primary() (r: i64)
                         }
                     }
                     if is_sl == 1 {
-                                        mut r = advance()
-                        let sl_first: i64 = 0
-                        let sl_last: i64 = 0
-                        while is_op(125) == 0 && cur_type() == 1 {
-                            let fname: i64 = 0
-                            mut fname = cur_val()
-                            mut r = advance()
-                            mut r = expect_op(58, "expected : after the name of a field")
-                            let fval: i64 = 0
-                            mut fval = parse_expr()
-                            let field_assign: i64 = 0
-                            mut field_assign = emit_assign(emit_ident(fname), fval)
-                            let wrapper: i64 = 0
-                            mut wrapper = emit_stmtlist(field_assign, 0)
-                            if sl_first == 0 {
-                                mut sl_first = wrapper
-                            } else {
-                                __mem_store(g_ast_b + sl_last * 8, wrapper)
-                            }
-                            mut sl_last = wrapper
-                            if is_op(44) == 1 {
-                                mut r = advance()
-                            } else {
-                                if is_op(125) == 0 && cur_type() == 1 {
-                                    if __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() { mut r = unexpected("expected , or } after the value of a field") }
-                                }
-                            }
-                        }
-                        mut r = expect_op(125, "expected a field or } in a struct value")
-                        // the name of the struct is in the first node
-                        __mem_store(g_ast_val + sl_first * 8, str_hash(name))
-                        mut nd = sl_first
+                        mut nd = parse_struct_value(name)
                     } else {
-                                        mut nd = emit_name(name)
+                        mut nd = emit_name(name)
                     }
                 }
             } else {
@@ -2750,7 +2801,17 @@ fn parse_unary() (r: i64)
                     mut operand = parse_unary()
                     mut nd = emit_await(operand)
                 } else {
-                    mut nd = parse_postfix()
+                    if is_op(42) + is_op(38) > 0 {
+                        // *p: the value at the address p (node kind 34);
+                        // &x: the address of the place x (node kind 35)
+                        mut operand = 34
+                        if is_op(38) == 1 { mut operand = 35 }
+                        mut r = advance()
+                        mut nd = parse_unary()
+                        mut nd = emit_node(operand, 0, nd, 0, 0)
+                    } else {
+                        mut nd = parse_postfix()
+                    }
                 }
             }
         }
@@ -2762,10 +2823,23 @@ fn parse_unary() (r: i64)
 // (a - b) + c.  Each of the *_op functions returns the operator at the
 // current token when it belongs to the level, and 0 otherwise.
 
+// 1 when the current token is the first one of its line, outside of ( )
+// and [ ].  A * or a & there begins a new expression (*p, &x): it does
+// not go on with the one of the line before.
+fn at_line_start() (r: i64)
+{
+    mut r = 0
+    if g_par_depth == 0 && g_tok_idx > 0 {
+        if __mem_load(g_tok_line + (g_tok_idx - 1) * 8) != cur_line() { mut r = 1 }
+    }
+}
+
 fn mul_op() (r: i64)
 {
     mut r = 0
-    if is_op(42) == 1 { mut r = 42 }
+    if is_op(42) == 1 {
+        if at_line_start() == 0 { mut r = 42 }
+    }
     if is_op(47) == 1 { mut r = 47 }
     if is_op(37) == 1 { mut r = 37 }
 }
@@ -2844,7 +2918,7 @@ fn parse_bit_and() (r: i64)
     let nd: i64 = 0
     let rhs: i64 = 0
     mut nd = parse_shift()
-    while is_op(38) == 1 {
+    while is_op(38) == 1 && at_line_start() == 0 {
         mut r = advance()
         mut rhs = parse_shift()
         mut nd = emit_binop(38, nd, rhs)
@@ -2972,7 +3046,7 @@ fn parse_logic_and() (r: i64)
     while is_op(9798) + logic_word(9798) > 0 {
         mut r = advance()
         mut rhs = parse_eq_ne()
-        mut nd = emit_binop(9798, cond_check(nd), cond_check(rhs))
+        mut nd = emit_binop(9798, nd, rhs)
     }
     mut r = nd
 }
@@ -2985,7 +3059,7 @@ fn parse_expr() (r: i64)
     while is_op(31870) + logic_word(31870) > 0 {
         mut r = advance()
         mut rhs = parse_logic_and()
-        mut nd = emit_binop(31870, cond_check(nd), cond_check(rhs))
+        mut nd = emit_binop(31870, nd, rhs)
     }
     mut r = nd
 }
@@ -3116,6 +3190,7 @@ fn check_used(s: i64, line: i64) (r: i64)
     mut v = __mem_load(g_ast_val + s * 8)
     mut r = 0
     if k == 1 || k == 2 || k == 3 || k == 6 || k == 7 || k == 8 || k == 26 || k == 27 { mut r = 1 }
+    if k >= 34 && k <= 38 { mut r = 1 }
     // a && f() calls f only when a is true: a statement
     if k == 5 && v != 9798 && v != 31870 { mut r = 1 }
     if r == 1 {
@@ -3155,9 +3230,12 @@ fn parse_block() (r: i64)
     let line2: i64 = 0
     let k: i64 = 0
     let ended: i64 = 0
+    let depth: i64 = 0
     // Without the {, the statements up to the next } became the block
     // and the words before them were dropped without a message.
     mut line = cur_line()
+    mut depth = g_par_depth
+    mut g_par_depth = 0
     if is_op(123) == 1 {
         mut r = advance()
     } else {
@@ -3196,6 +3274,7 @@ fn parse_block() (r: i64)
         }
     }
     if is_op(125) == 1 { mut r = advance() }
+    mut g_par_depth = depth
     mut r = first
 }
 
@@ -3369,20 +3448,28 @@ fn parse_let_one() (r: i64)
         mut r = advance()
     }
     mut name = "_"
-    if cur_type() == 1 {
-        mut name = cur_val()
+    mut more = 1
+    if is_op(42) == 1 {
+        // mut *p = v: the value at the address p
+        mut is_index = 1
+        mut more = 0
         mut r = advance()
+        mut target = emit_node(34, 0, parse_unary(), 0, 0)
     } else {
-        if cur_type() == 5 {
-            mut r = name_error("a variable needs a name that is not a word of the language (such as in or loop)")
+        if cur_type() == 1 {
+            mut name = cur_val()
+            mut r = advance()
         } else {
-            mut r = unexpected("expected the name of a variable")
+            if cur_type() == 5 {
+                mut r = name_error("a variable needs a name that is not a word of the language (such as in or loop)")
+            } else {
+                mut r = unexpected("expected the name of a variable")
+            }
         }
+        mut target = emit_ident(name)
     }
-    mut target = emit_ident(name)
     // the place: NAME, then indexes and fields in any order
     // (`mut xs[i] = v`, `mut p.x = v`, `mut b.data[i] = v`)
-    mut more = 1
     while more == 1 {
         if is_op(91) == 1 {
             mut is_index = 1
@@ -3494,6 +3581,13 @@ fn parse_value_branches(is_decl: i64, name: string, ty: i64, target: i64, is_ind
     if is_decl == 1 && is_index == 0 { __mem_store(g_ast_val + r * 8, name) }
 }
 
+// 1 for the kinds of node that are expressions with a value.
+fn is_value_kind(k: i64) (r: i64)
+{
+    mut r = 0
+    if k >= 1 && k <= 8 || k >= 25 && k <= 31 || k >= 33 && k <= 38 { mut r = 1 }
+}
+
 // The statement s is the value of the place (0: there is none): returns the
 // statement that sets the place instead.
 fn value_to_place(s: i64, is_decl: i64, name: string, ty: i64, target: i64, is_index: i64) (r: i64)
@@ -3535,7 +3629,7 @@ fn value_to_place(s: i64, is_decl: i64, name: string, ty: i64, target: i64, is_i
         // return, break and continue leave without a value
         mut r = s
     } else {
-    if k >= 1 && k <= 8 || k >= 25 && k <= 31 {
+    if is_value_kind(k) == 1 {
         mut r = set_place(is_decl, name, ty, target, is_index, s)
         __mem_store(g_ast_line + r * 8, ast_line(s))
         // field c: 2 for the let of a branch, whose variable is declared
@@ -3557,7 +3651,7 @@ fn parse_if() (r: i64)
     let then_blk: i64 = 0
     let else_blk: i64 = 0
     mut r = advance()
-    mut cond = cond_check(parse_expr())
+    mut cond = parse_expr()
     mut then_blk = parse_block()
     if is_kw(5) == 1 {
         mut r = advance()
@@ -3579,7 +3673,7 @@ fn parse_while() (r: i64)
     let body: i64 = 0
     let saved_bool: i64 = 0
     mut r = advance()
-    mut cond = cond_check(parse_expr())
+    mut cond = parse_expr()
     mut saved_bool = g_bool_var_count
     mut body = parse_body()
     mut g_bool_var_count = saved_bool
@@ -4120,7 +4214,7 @@ fn gives_value(s: i64) (r: i64)
     mut r = 0
     if s > 0 { mut k = __mem_load(g_ast_kind + s * 8) }
     if k == 20 { mut r = gives_value(find_last_stmt(s)) }
-    if k >= 1 && k <= 8 || k >= 25 && k <= 31 { mut r = 1 }
+    if is_value_kind(k) == 1 { mut r = 1 }
     if k == 14 || k == 15 || k == 16 { mut r = 2 }
     if k == 11 {
         mut a = gives_value(__mem_load(g_ast_b + s * 8))
@@ -4371,19 +4465,18 @@ fn parse_glob_decl() (r: i64)
         if ty > 0 { mut code = type_code(ty) }
         __mem_store(g_glob_float + gidx * 8, code)
         __mem_store(g_glob_ty + gidx * 8, ty)
-        // a global slice is two globals: its address and, as NAME.8, its
-        // length
-        if code_is_slice(code) == 1 {
-            if gname != 0 {
-                mut r = glob_add(dfvm_field_slot_name(gname, 8))
-            }
-        }
     }
     if is_op(61) == 1 {
         mut r = advance()
         if code_is_slice(code) == 1 {
             mut r = error_at(cur_line(), "a global slice starts empty (address 0, length 0); give it its value in a function", gname)
             mut r = parse_expr()
+        } else {
+        if cur_type() == 1 && tok_is_op(g_tok_idx + 1, 123) == 1 && code == 0 {
+            // NAME { ... }: glob_words works its fields out
+            if ty == 0 { __mem_store(g_glob_ty + gidx * 8, ty_named(cur_val(), cur_line())) }
+            mut r = parse_primary()
+            __mem_store(g_glob_init + gidx * 8, r)
         } else {
         if code == 1 {
             mut r = glob_float_init(gidx, gname, 53)
@@ -4393,6 +4486,7 @@ fn parse_glob_decl() (r: i64)
             } else {
                 mut r = glob_init_value(gidx, gname)
             }
+        }
         }
         }
     } else {
@@ -4436,6 +4530,97 @@ fn glob_float_init(gidx: i64, gname: i64, p: i64) (r: i64)
         __mem_store(g_glob_val + gidx * 8, bits)
     }
     mut r = 0
+}
+
+// After the whole program is read: a global NAME of a slice or a struct
+// type is a global for every word, NAME, NAME.8, ..., and a struct value
+// NAME { ... } gives them their initial values.
+fn glob_words() (r: i64)
+{
+    let n: i64 = 0
+    let g: i64 = 0
+    let t: i64 = 0
+    let i: i64 = 0
+    let w: i64 = 0
+    let nd: i64 = 0
+    mut n = g_glob_count
+    while g < n {
+        mut t = __mem_load(g_glob_ty + g * 8)
+        mut nd = __mem_load(g_glob_init + g * 8)
+        if code_is_wide(t) == 1 {
+            __mem_store(g_glob_float + g * 8, type_code(t))
+            mut w = type_words(t)
+            mut i = 1
+            while i < w {
+                mut r = glob_add(dfvm_field_slot_name(__mem_load(g_glob_name + g * 8), i * 8))
+                mut i = i + 1
+            }
+        }
+        if nd > 0 {
+            mut g_dfvm_stmt_line = ast_line(nd)
+            mut g_const_limit = g
+            mut nd = ck_to(nd, t, __mem_load(g_glob_name + g * 8))
+            if code_is_struct(t) == 1 && ty_at(nd) == t { mut r = glob_struct_init(__mem_load(g_glob_name + g * 8), 0, nd) }
+        }
+        mut g = g + 1
+    }
+    mut r = 0
+}
+
+// The fields of the struct value nd as the initial values of the words of
+// the global name from byte off on.
+fn glob_struct_init(name: i64, off: i64, nd: i64) (r: i64)
+{
+    let w: i64 = 0
+    let st: i64 = 0
+    let f: i64 = 0
+    let v: i64 = 0
+    let t: i64 = 0
+    let x: i64 = 0
+    mut st = ty_of(ty_at(nd))
+    mut w = ast_field(nd, g_ast_a)
+    while w > 0 {
+        mut v = ast_field(ast_field(w, g_ast_a), g_ast_b)
+        mut f = ck_sf(st, ast_field(ast_field(ast_field(w, g_ast_a), g_ast_a), g_ast_val))
+        mut w = ast_field(w, g_ast_b)
+        if f >= 0 {
+            mut t = __mem_load(g_sf_ty + f * 8)
+            mut x = __mem_load(g_sf_off + f * 8) + off
+            if ast_field(v, g_ast_kind) == 37 {
+                mut r = glob_struct_init(name, x, v)
+            } else {
+                mut r = glob_lookup(dfvm_field_slot_name(name, x))
+                if r >= 0 { __mem_store(g_glob_val + r * 8, glob_word(v, t, name)) }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// The constant v as the word of a field of type t of the global name.
+fn glob_word(v: i64, t: i64, name: i64) (r: i64)
+{
+    let r2: i64 = 0
+    let p: i64 = 0
+    if ast_field(v, g_ast_kind) == 33 { mut v = ast_field(v, g_ast_a) }
+    if ty_is_float(t) == 1 {
+        mut p = 53
+        if t == TY_F32 { mut p = 24 }
+        if ast_field(v, g_ast_kind) == 26 {
+            mut r = ast_field(v, g_ast_val)
+            if p == 24 { mut r = ast_field(v, g_ast_a) }
+        } else {
+            mut g_const_bad = 0
+            mut r = fl_int_bits(const_eval(v), p)
+            if g_const_bad > 0 { mut r2 = error_at(ast_line(v), "the initial value of a float field of a global must be a number", name) }
+        }
+    } else {
+        mut g_const_bad = 0
+        mut r = const_eval(v)
+        if g_const_bad == 2 { mut r2 = error_at(ast_line(v), "the initial value of a global divides by zero", name) }
+        if g_const_bad == 1 || g_const_bad == 3 { mut r2 = error_at(ast_line(v), "the initial value of a global must be a constant", name) }
+        if g_const_bad == 0 && ck_in_range(r, t) == 0 { mut r2 = error_at(ast_line(v), str_join("this number does not fit in the type ", ty_name(t)), name) }
+    }
 }
 
 // The bits of the float of p bits nearest to the whole number v.
@@ -5774,8 +5959,6 @@ fn parse_struct_decl() (r: i64)
     let sname: string = 0
     let fname: i64 = 0
     let ftype: i64 = 0
-    let foff: i64 = 0
-    let fsize: i64 = 0
     let line: i64 = 0
     mut line = cur_line()
     mut r = advance()
@@ -5809,20 +5992,13 @@ fn parse_struct_decl() (r: i64)
                 }
             }
             mut r = advance()
-            mut r = sf_add(sname, fname, foff)
             mut r = expect_op(58, "expected : and a type after the name of a field")
             mut ftype = need_type()
-            __mem_store(g_sf_ty + (g_sf_count - 1) * 8, ftype)
-            if code_is_slice(type_code(ftype)) == 1 {
-                // a slice field takes two words, its address and its
-                // length (sf_add_slice)
-                mut r = sf_add_slice(sname, type_code(ftype), foff + 8)
-                mut foff = foff + 8
-            } else {
-                mut fsize = struct_size_lookup(ftype)
-                if fsize > 0 { mut foff = foff + fsize - 8 }
+            if code_is_vec(ftype) == 1 {
+                mut r = error_at(cur_line(), "a vector is a local of a kernel fn only, not a field", fname)
+                mut ftype = TY_I64
             }
-            mut foff = foff + 8
+            mut r = sf_add(fname, ftype)
             if is_op(44) == 1 {
                 mut r = advance()
             } else {
@@ -5840,7 +6016,7 @@ fn parse_struct_decl() (r: i64)
     } else {
         mut r = error_at(line, "this struct has no } at its end", sname)
     }
-    mut r = st_add(sname, foff)
+    mut r = st_add(sname, first, line)
     mut r = 0
 }
 
@@ -5873,10 +6049,6 @@ fn parse_enum_decl() (r: i64)
                 if is_op(41) == 0 {
                     mut en_has_arg = 1
                     mut en_ty = need_type()
-                    if code_is_slice(en_ty) == 1 {
-                        mut r = error_at(cur_line(), "a variant holds one word, and a slice has two (hold the address of a struct with the slice)", en_name)
-                        mut en_ty = 0
-                    }
                     if is_op(44) == 1 {
                         mut r = unexpected("a variant holds one value; expected )")
                         mut r = skip_list()
@@ -6181,9 +6353,9 @@ let g_dfvm_clo_fret: i64 = 0
 // 1 while the arguments of a call of a function value are written
 // (dfvm_eval_args takes it)
 let g_dfvm_args_value: i64 = 0
-// 1 when the call of a function value about to be written gives a slice
-// (dfvm_value_call takes it)
-let g_dfvm_value_ret2: i64 = 0
+// The words of the result of the call of a function value that is about to
+// be written (dfvm_value_call takes it)
+let g_dfvm_value_words: i64 = 1
 // How deep the loops `for x in s` being written lie in each other
 let g_dfvm_for_depth: i64 = 0
 // The memory of the interpreter (--run-dfvm): alloc hands out pieces of
@@ -6217,6 +6389,16 @@ let g_dfvm_multi_call: i64 = 0  // 1 for the call of let (a, b) = f(...)
 let g_dfvm_sl_depth: i64 = 0
 let g_sl_p: string = 0
 let g_sl_n: string = 0
+// Where the words of a place lie, as dfvm_place found them: in the slots of
+// the variable g_pl_name, g_pl_off bytes behind its first one (g_pl_tmp 1:
+// a hidden variable with a value that was just made), or in memory,
+// g_pl_off bytes behind the address on the stack.
+let g_pl_name: string = 0
+let g_pl_off: i64 = 0
+let g_pl_tmp: i64 = 0
+// How many stores and struct values are open around the expression being
+// written: each has hidden locals of its own.
+let g_pl_depth: i64 = 0
 let g_no_bounds: i64 = 0
 // 1: the divisors of / and % are not checked (--no-div-check)
 let g_no_div: i64 = 0
@@ -6433,11 +6615,17 @@ fn var_fret_lookup(name: string) (r: i64)
 //      a float literal, or + - * / of such floats and whole numbers.  It
 //      is an f32 next to an f32 or where an f32 is wanted, else an f64.
 //   16 + e  a slice [T], e the number of T: two words, the address of the
-//      first element and the number of elements.  A variable of a slice
-//      type NAME has a second slot "NAME.8" for the length.
+//      first element and the number of elements
+//   from 64 on, the number of the type: a struct, or a slice of elements
+//      that are no plain numbers
+// A value of a slice or a struct type has several words; see "Values of
+// several words".
 fn type_code(ty: i64) (r: i64)
 {
     mut r = 0
+    if ty >= 64 {
+        if ty_kind(ty) == TYK_STRUCT || ty_kind(ty) == TYK_SLICE { mut r = ty }
+    }
     if ty == TY_F64 { mut r = 1 }
     if ty == TY_F32 { mut r = 2 }
     if ty == TY_FLOAT { mut r = 3 }
@@ -6498,21 +6686,42 @@ fn slice_code_name(c: i64) (r: string)
     if c == 25 { mut r = "[f32]" }
     if c == 26 { mut r = "[f64]" }
     if c == 27 { mut r = "[bf16]" }
+    if c >= 64 { mut r = ty_name(c) }
 }
 
-// 1 when the type code t is a slice.
+// 1 when the type code t (or the type t) is a slice.
 fn code_is_slice(t: i64) (r: i64)
 {
     mut r = 0
     if t >= 17 {
         if t <= 27 { mut r = 1 }
+        if t >= 64 {
+            if __mem_load(g_ty_kind + t * 8) == TYK_SLICE { mut r = 1 }
+        }
     }
+}
+
+// 1 when the type code t (or the type t) is a struct.
+fn code_is_struct(t: i64) (r: i64)
+{
+    mut r = 0
+    if t >= 64 {
+        if __mem_load(g_ty_kind + t * 8) == TYK_STRUCT { mut r = 1 }
+    }
+}
+
+// 1 when a value of the type code t is written word by word: a slice or a
+// struct.
+fn code_is_wide(t: i64) (r: i64)
+{
+    mut r = code_is_slice(t) + code_is_struct(t)
 }
 
 // The bytes of one element of the slice type c.
 fn slice_elem_size(c: i64) (r: i64)
 {
     mut r = 8
+    if c >= 64 { mut r = type_words(ty_of(c)) * 8 }
     if c <= 18 { mut r = 1 }
     if c >= 19 {
         if c <= 20 { mut r = 2 }
@@ -6554,6 +6763,7 @@ fn slice_elem_mem(c: i64, store: i64) (r: i64)
 fn slice_elem_code(c: i64) (r: i64)
 {
     mut r = 0
+    if c >= 64 { mut r = type_code(ty_of(c)) }
     if c == 25 { mut r = 2 }
     if c == 26 { mut r = 1 }
     if c == 27 { mut r = 2 }
@@ -6585,108 +6795,74 @@ fn extract_type(p: i64) (r: i64)
     mut r = result
 }
 
-fn sf_add(struct_name: string, field_name: string, offset: i64) (r: i64)
+// A field of the struct that is being read (parse_struct_decl).
+fn sf_add(field_name: string, ty: i64) (r: i64)
 {
-    let sh: i64 = 0
-    let fh: i64 = 0
-    mut sh = str_hash(struct_name)
-    mut fh = str_hash(field_name)
     if g_sf_count >= g_sf_cap {
-        mut g_sf_struct = grow_table(g_sf_struct, g_sf_cap * 8)
         mut g_sf_field = grow_table(g_sf_field, g_sf_cap * 8)
         mut g_sf_off = grow_table(g_sf_off, g_sf_cap * 8)
-        mut g_sf_type = grow_table(g_sf_type, g_sf_cap * 8)
         mut g_sf_ty = grow_table(g_sf_ty, g_sf_cap * 8)
         mut g_sf_cap = g_sf_cap * 2
     }
-    __mem_store(g_sf_struct + g_sf_count * 8, sh)
-    __mem_store(g_sf_field + g_sf_count * 8, fh)
-    __mem_store(g_sf_off + g_sf_count * 8, offset)
-    __mem_store(g_sf_type + g_sf_count * 8, 0)
+    __mem_store(g_sf_field + g_sf_count * 8, str_hash(field_name))
+    __mem_store(g_sf_off + g_sf_count * 8, 0)
+    __mem_store(g_sf_ty + g_sf_count * 8, ty)
     mut g_sf_count = g_sf_count + 1
     mut r = 0
 }
 
-// The field added last is a slice of type code c: its length lies at
-// offset off of the struct, in an entry of its own (under a name that no
-// field can have), so that the struct counts its 16 bytes.
-fn sf_add_slice(struct_name: string, c: i64, off: i64) (r: i64)
+// The struct struct_name, whose fields are those from number first on.
+fn st_add(struct_name: string, first: i64, line: i64) (r: i64)
 {
-    __mem_store(g_sf_type + (g_sf_count - 1) * 8, c)
-    mut r = sf_add(struct_name, "[slice length]", off)
-}
-
-// The type code of the field called field_name (of the first struct that
-// has one, as sf_lookup_by_field): a slice, or 0 for any other field.
-fn sf_type_by_field(field_name: i64) (r: i64)
-{
-    let i: i64 = 0
-    let fh: i64 = 0
-    mut fh = str_hash(field_name)
-    mut r = 0
-    mut i = 0
-    while i < g_sf_count {
-        if __mem_load(g_sf_field + i * 8) == fh {
-            mut r = __mem_load(g_sf_type + i * 8)
-            mut i = g_sf_count
-        }
-        mut i = i + 1
-    }
-}
-
-fn st_add(struct_name: string, size: i64) (r: i64)
-{
-    let sh: i64 = 0
     if g_st_count < 8192 {
-        mut sh = str_hash(struct_name)
-        __mem_store(g_st_name + g_st_count * 8, sh)
-        __mem_store(g_st_size + g_st_count * 8, size)
+        __mem_store(g_st_name + g_st_count * 8, str_hash(struct_name))
+        __mem_store(g_st_first + g_st_count * 8, first)
+        __mem_store(g_st_n + g_st_count * 8, g_sf_count - first)
+        __mem_store(g_st_line + g_st_count * 8, line)
+        __mem_store(g_st_size + g_st_count * 8, -1)
         mut g_st_count = g_st_count + 1
     } else {
-        mut r = error_at(cur_line(), "too many structs (limit 8192)", struct_name)
+        mut r = error_at(line, "too many structs (limit 8192)", struct_name)
     }
     mut r = 0
 }
 
-fn sf_lookup_by_field(field_name: i64) (r: i64)
+// The size of the struct number st in bytes: 8 for every word of its
+// fields (type_words), and 8 for a struct without fields.  The first
+// question for it gives every field its offset; that is after the whole
+// program is read, so the structs may come in any order.
+fn st_size(st: i64) (r: i64)
 {
     let i: i64 = 0
-    let fh: i64 = 0
-    mut fh = str_hash(field_name)
-    mut r = 0
-    mut i = 0
-    while i < g_sf_count {
-        if __mem_load(g_sf_field + i * 8) == fh {
-            mut r = __mem_load(g_sf_off + i * 8)
-            mut i = g_sf_count
+    let n: i64 = 0
+    let off: i64 = 0
+    mut r = __mem_load(g_st_size + st * 8)
+    if r == -2 {
+        mut r = error_at(__mem_load(g_st_line + st * 8), "a struct cannot hold itself (a field of type *NAME holds its address)", __mem_load(g_st_name + st * 8))
+        mut r = 8
+    }
+    if r == -1 {
+        __mem_store(g_st_size + st * 8, -2)
+        mut i = __mem_load(g_st_first + st * 8)
+        mut n = i + __mem_load(g_st_n + st * 8)
+        while i < n {
+            __mem_store(g_sf_off + i * 8, off)
+            mut off = off + type_words(__mem_load(g_sf_ty + i * 8)) * 8
+            mut i = i + 1
         }
-        mut i = i + 1
+        mut r = off
+        if r == 0 { mut r = 8 }
+        __mem_store(g_st_size + st * 8, r)
     }
 }
 
-fn struct_size_lookup(ty: i64) (r: i64)
-{
-    let i: i64 = 0
-    let sh: i64 = 0
-    let count: i64 = 0
-    mut sh = ty_struct_name(ty)
-    mut r = 0
-    mut i = 0
-    while i < g_sf_count {
-        if __mem_load(g_sf_struct + i * 8) == sh {
-            mut count = count + 1
-        }
-        mut i = i + 1
-    }
-    mut r = count * 8
-}
-
-// The (interned) name of the struct type ty, 1 when it is none.
-fn ty_struct_name(ty: i64) (r: i64)
+// The number of 8-byte words of a value of the type t: two for a slice,
+// the words of the fields for a struct, 1 for every other type.
+fn type_words(t: i64) (r: i64)
 {
     mut r = 1
-    if ty_kind(ty) == TYK_NAME { mut r = ty_of(ty) }
-    if ty_kind(ty) == TYK_STRUCT { mut r = __mem_load(g_st_name + ty_of(ty) * 8) }
+    if code_is_slice(t) == 1 { mut r = 2 }
+    if code_is_struct(t) == 1 { mut r = st_size(ty_of(t)) / 8 }
 }
 
 fn glob_add(name: string) (r: i64)
@@ -6699,9 +6875,12 @@ fn glob_add(name: string) (r: i64)
         mut g_glob_float = grow_table(g_glob_float, g_glob_cap * 8)
         mut g_glob_where = grow_table(g_glob_where, g_glob_cap * 8)
         mut g_glob_ty = grow_table(g_glob_ty, g_glob_cap * 8)
+        mut g_glob_init = grow_table(g_glob_init, g_glob_cap * 8)
         mut g_glob_cap = g_glob_cap * 2
     }
     mut h = str_hash(name)
+    __mem_store(g_glob_init + g_glob_count * 8, 0)
+    __mem_store(g_glob_ty + g_glob_count * 8, 0)
     __mem_store(g_glob_name + g_glob_count * 8, h)
     __mem_store(g_glob_off + g_glob_count * 8, g_glob_count)
     __mem_store(g_glob_val + g_glob_count * 8, 0)
@@ -6905,6 +7084,19 @@ fn enum_lookup(name: i64) (r: i64)
     }
 }
 
+// The type of the value that the variant name holds, 0 when it holds none.
+fn enum_ty_lookup(name: i64) (r: i64)
+{
+    let i: i64 = 0
+    let h: i64 = 0
+    mut h = str_hash(name)
+    mut r = 0
+    while i < g_enum_count {
+        if __mem_load(g_enum_name + i * 8) == h { mut r = __mem_load(g_enum_ty + i * 8) }
+        mut i = i + 1
+    }
+}
+
 fn enum_has_arg_lookup(name: i64) (r: i64)
 {
     let i: i64 = 0
@@ -6921,63 +7113,18 @@ fn enum_has_arg_lookup(name: i64) (r: i64)
     }
 }
 
-fn field_total_off(nd: i64) (r: i64)
-{
-    let k: i64 = 0
-    let inner: i64 = 0
-    let foff: i64 = 0
-    mut r = 0
-    mut k = __mem_load(g_ast_kind + nd * 8)
-    if k == 7 {
-        mut foff = sf_lookup_by_field(__mem_load(g_ast_val + nd * 8))
-        mut inner = __mem_load(g_ast_a + nd * 8)
-        mut r = field_total_off(inner) + foff
-    }
-}
-
+// The name of the variable whose field or field of a field the place nd
+// is (x of x.a.b), or that nd is itself; 0 when nd lies in memory.
 fn field_base_var(nd: i64) (r: i64)
 {
     let k: i64 = 0
-    mut r = nd
+    let a: i64 = 0
+    mut r = 0
     mut k = __mem_load(g_ast_kind + nd * 8)
+    if k == 3 { mut r = __mem_load(g_ast_val + nd * 8) }
     if k == 7 {
-        mut r = field_base_var(__mem_load(g_ast_a + nd * 8))
-    }
-}
-
-// The number of 8-byte slots a struct literal fills: up to the last field
-// that it sets.
-fn struct_lit_slots(stmtlist: i64) (r: i64)
-{
-    let s: i64 = 0
-    let stmt: i64 = 0
-    let foff: i64 = 0
-    let sk: i64 = 0
-    mut r = 1
-    mut s = stmtlist
-    while s > 0 {
-        mut sk = __mem_load(g_ast_kind + s * 8)
-        if sk == 20 {
-            mut stmt = __mem_load(g_ast_a + s * 8)
-        } else {
-            mut stmt = s
-        }
-        if stmt > 0 {
-            if __mem_load(g_ast_kind + stmt * 8) == 9 {
-                mut foff = sf_lookup_by_field(__mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
-                if code_is_slice(sf_type_by_field(__mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))) == 1 {
-                    mut foff = foff + 8
-                }
-                if foff / 8 + 1 > r {
-                    mut r = foff / 8 + 1
-                }
-            }
-        }
-        if sk == 20 {
-            mut s = __mem_load(g_ast_b + s * 8)
-        } else {
-            mut s = 0
-        }
+        mut a = __mem_load(g_ast_a + nd * 8)
+        if ty_kind(ty_at(a)) != TYK_PTR { mut r = field_base_var(a) }
     }
 }
 
@@ -7097,10 +7244,8 @@ fn init_parser1() (r: i64)
     mut g_ast_line = malloc(1048576)
     mut g_ast_ty = malloc(1048576)
     mut g_ast_val = malloc(1048576)
-    mut g_sf_struct = malloc(65536)
     mut g_sf_field = malloc(65536)
     mut g_sf_off = malloc(65536)
-    mut g_sf_type = malloc(65536)
     mut g_sf_ty = malloc(65536)
     mut g_en_name = malloc(65536)
     mut g_ty_kind = malloc(65536)
@@ -7109,6 +7254,9 @@ fn init_parser1() (r: i64)
     mut g_ty_use = malloc(65536)
     mut g_tp = malloc(512)
     mut g_st_name = malloc(65536)
+    mut g_st_first = malloc(65536)
+    mut g_st_n = malloc(65536)
+    mut g_st_line = malloc(65536)
     mut g_st_size = malloc(65536)
     mut g_glob_name = malloc(4096)
     mut g_glob_off = malloc(4096)
@@ -7126,6 +7274,7 @@ fn init_parser1() (r: i64)
     mut g_fn_where = malloc(1048576)
     mut g_glob_where = malloc(4096)
     mut g_glob_ty = malloc(4096)
+    mut g_glob_init = malloc(4096)
     mut g_graph_block_names = malloc(256)
     mut g_graph_block_where = malloc(256)
     mut g_route_where = malloc(1024)
@@ -8573,10 +8722,6 @@ fn dfvm_type(nd: i64) (r: i64)
                 mut f = dfvm_type(ast_field(nd, g_ast_a))
             }
         }
-        // a slice field of a struct local
-        if k == 7 {
-            mut f = dfvm_field_slice_code(nd)
-        }
         // s[i] of a slice: the type of its elements as a value
         if k == 8 {
             mut f = dfvm_type(ast_field(nd, g_ast_a))
@@ -8720,11 +8865,11 @@ fn dfvm_expr_to_s(nd: i64, want: i64) (r: i64)
         mut sw = 0 - 1
         mut t = 0
     }
-    // a slice is two words: it goes only where a slice is wanted, and
-    // that is written by dfvm_slice_push
-    if code_is_slice(t) + code_is_slice(sw) > 0 {
-        if code_is_slice(t) == 1 {
-            mut r = error_at(ast_line(nd), "a slice is two words; use s.ptr or s.len here", 0)
+    // a slice or a struct goes only where one is wanted, and that is
+    // written by dfvm_wide_push
+    if code_is_wide(t) + code_is_wide(sw) > 0 {
+        if code_is_wide(t) == 1 {
+            mut r = dfvm_wide_error(nd, t)
         } else {
             mut r = error_at(ast_line(nd), "expected a slice of type", slice_code_name(sw))
         }
@@ -9152,8 +9297,10 @@ fn ck_conv(e: i64, t: i64, name: i64) (r: i64)
                 if ty_kind(f) == TYK_FN || f == TY_FN { mut ok = 1 }
             }
         }
-        // the code generator checks slices and vectors
-        if code_is_slice(t) + code_is_slice(f) + code_is_vec(t) + code_is_vec(f) > 0 { mut ok = 1 }
+        // the code generator checks vectors, and one word for a slice
+        if code_is_slice(t) + code_is_slice(f) == 1 || code_is_vec(t) + code_is_vec(f) > 0 {
+            if code_is_struct(t) + code_is_struct(f) == 0 { mut ok = 1 }
+        }
     } else {
         if f == TY_ANY { mut cut = 1 }
     }
@@ -9192,7 +9339,6 @@ fn ck_class(t: i64) (r: i64)
 {
     mut r = type_code(t)
     if r == 3 { mut r = 1 }
-    if ty_kind(t) == TYK_STRUCT { mut r = 1000 + ty_of(t) }
 }
 
 // The variable of this name that can be seen here, -1 when there is none.
@@ -9386,7 +9532,16 @@ fn ck_expr(nd: i64) (r: i64)
         if k == 6 { mut t = ck_unop(nd) }
         if k == 7 { mut t = ck_field(nd) }
         if k == 8 { mut t = ck_index(nd) }
-        if k == 20 { mut t = ck_struct(nd) }
+        if k == 34 { mut t = ck_deref(nd) }
+        if k == 35 { mut t = ck_addr(nd) }
+        if k == 36 { mut t = ty_make(TYK_PTR, v, str_join("*", ty_name(v))) }
+        if k == 37 { mut t = ck_struct(nd) }
+        if k == 38 {
+            // __size_of(T) is a number from here on
+            __mem_store(g_ast_kind + nd * 8, 1)
+            put_val(nd, ty_size(v))
+            mut t = TY_INT
+        }
         if k == 25 { put_a(nd, ck_value(a)) }
         if k == 26 { mut t = TY_FLOAT }
         if k == 27 { mut t = ck_closure(nd) }
@@ -9404,6 +9559,10 @@ fn ck_expr(nd: i64) (r: i64)
             put_b(nd, ck_to(ast_field(nd, g_ast_b), TY_I64, 0))
             put_c(nd, ck_to(ast_field(nd, g_ast_c), TY_I64, 0))
             mut t = ty_at(ast_field(nd, g_ast_a))
+            if code_is_slice(t) == 0 && ty_is_any(t) == 0 {
+                mut r = error_at(ast_line(nd), "expected a slice, and this is", ty_name(t))
+                mut t = TY_ANY
+            }
         }
         if k == 9 {
             mut r = ck_stmt(nd)
@@ -9533,8 +9692,13 @@ fn ck_binop(nd: i64) (r: i64)
                 mut r = TY_I64
             }
         } else {
-        if code_is_slice(ta) + code_is_slice(tb) > 0 || ty_kind(ta) == TYK_STRUCT || ty_kind(tb) == TYK_STRUCT {
-            mut r = ck_mismatch(line, ta, tb, 0)
+        if code_is_wide(ta) + code_is_wide(tb) > 0 {
+            if ta == tb {
+                mut r = error_at(line, "an operator takes numbers, and these are values of the type", ty_name(ta))
+            } else {
+                mut r = ck_mismatch(line, ta, tb, 0)
+            }
+            mut r = TY_ANY
         } else {
             // whole numbers: i64, or u64 when one of them is
             mut r = TY_I64
@@ -9616,7 +9780,11 @@ fn ck_compare(line: i64, v: i64, a: i64, b: i64) (r: i64)
                 if ta != tb { mut r = ck_mismatch(line, ta, tb, 0) }
             } else {
                 if ty_is_int(ta) + ty_is_float(ta) == 0 || ty_is_int(tb) + ty_is_float(tb) == 0 {
-                    mut r = ck_mismatch(line, ta, tb, 0)
+                    if ta == tb {
+                        mut r = error_at(line, "values of this type are not compared as a whole; compare their fields or elements", ty_name(ta))
+                    } else {
+                        mut r = ck_mismatch(line, ta, tb, 0)
+                    }
                 } else {
                     if eq == 0 && (ta == TY_U64 || tb == TY_U64) { mut r = ck_mixed(line, a, b) }
                 }
@@ -9640,7 +9808,13 @@ fn ck_cond_type(nd: i64) (r: i64)
     let t: i64 = 0
     mut t = ty_at(nd)
     if t != TY_BOOL && ty_is_any(t) == 0 {
-        mut r = ck_mismatch(ast_line(nd), TY_BOOL, t, 0)
+        mut r = 0
+        if ast_field(nd, g_ast_kind) == 6 { mut r = ast_field(nd, g_ast_val) }
+        if r == 126 {
+            mut r = error_at(ast_line(nd), "! of an integer is the bitwise not and cannot be a condition: compare with == 0, or declare the value as bool", 0)
+        } else {
+            mut r = ck_mismatch(ast_line(nd), TY_BOOL, t, 0)
+        }
     }
     mut r = 0
 }
@@ -9695,19 +9869,20 @@ fn ck_unop(nd: i64) (r: i64)
 fn ck_sf(st: i64, name: i64) (r: i64)
 {
     let i: i64 = 0
-    let sh: i64 = 0
-    let fh: i64 = 0
-    mut sh = __mem_load(g_st_name + st * 8)
-    mut fh = str_hash(name)
+    let n: i64 = 0
+    let h: i64 = 0
+    mut h = str_hash(name)
+    mut i = __mem_load(g_st_first + st * 8)
+    mut n = i + __mem_load(g_st_n + st * 8)
     mut r = -1
-    while i < g_sf_count {
-        if __mem_load(g_sf_struct + i * 8) == sh {
-            if __mem_load(g_sf_field + i * 8) == fh { mut r = i }
-        }
+    while i < n {
+        if __mem_load(g_sf_field + i * 8) == h { mut r = i }
         mut i = i + 1
     }
 }
 
+// x.f: the type of the field f of the struct x, or of the struct at the
+// address x; s.len and s.ptr of a slice.
 fn ck_field(nd: i64) (r: i64)
 {
     let a: i64 = 0
@@ -9715,6 +9890,7 @@ fn ck_field(nd: i64) (r: i64)
     let name: i64 = 0
     let i: i64 = 0
     let st: i64 = 0
+    let s: string = 0
     mut name = ast_field(nd, g_ast_val)
     mut a = ck_value(ast_field(nd, g_ast_a))
     put_a(nd, a)
@@ -9724,6 +9900,10 @@ fn ck_field(nd: i64) (r: i64)
     if ty_kind(t) == TYK_PTR { mut st = ty_of(t) }
     if code_is_slice(t) == 1 {
         mut r = TY_I64
+        if my_str_eq(name, "len") + my_str_eq(name, "ptr") == 0 {
+            mut r = error_at(ast_line(nd), "a slice has the fields len and ptr only", name)
+            mut r = TY_ANY
+        }
     } else {
         if ty_kind(st) == TYK_STRUCT {
             mut i = ck_sf(ty_of(st), name)
@@ -9734,14 +9914,22 @@ fn ck_field(nd: i64) (r: i64)
                 mut r = __mem_load(g_sf_ty + i * 8)
             }
         } else {
-            if ty_is_any(t) == 0 {
-                mut r = error_at(ast_line(nd), str_join(str_join("a value of type ", ty_name(t)), " has no fields"), name)
+            if ty_is_any(t) == 1 {
+                if g_compile_errors == 0 {
+                    mut r = error_at(ast_line(nd), "the type of this value is not known here, so it has no fields; declare it, as in x: NAME", name)
+                }
+            } else {
+                mut s = str_join(str_join("a value of type ", ty_name(t)), " has no fields")
+                if t == TY_I64 { mut s = str_join(s, " (the address of a struct NAME has the type *NAME)") }
+                mut r = error_at(ast_line(nd), s, name)
             }
-            mut r = sf_type_by_field(name)
+            mut r = TY_ANY
         }
     }
 }
 
+// a[i]: an element of a slice, the value i places behind the address a of
+// a value (*T), or the word i of the memory at the address a, an i64.
 fn ck_index(nd: i64) (r: i64)
 {
     let a: i64 = 0
@@ -9753,7 +9941,7 @@ fn ck_index(nd: i64) (r: i64)
     put_b(nd, b)
     mut t = ty_at(a)
     mut r = TY_I64
-    if code_is_slice(t) == 1 {
+    if code_is_slice(t) == 1 || ty_kind(t) == TYK_PTR {
         mut r = ty_of(t)
         if r == TY_BF16 { mut r = TY_F32 }
     } else {
@@ -9761,16 +9949,89 @@ fn ck_index(nd: i64) (r: i64)
             mut r = error_at(ast_line(nd), "a string has no elements; __byte_load(s, i) gives a byte of it", 0)
         } else {
             // a[i] of an address: the word at a + i * 8
-            if t != TY_I64 && ty_kind(t) != TYK_PTR && ty_is_any(t) == 0 { mut r = error_at(ast_line(nd), "[] takes an element of a slice, or a word at an address (an i64)", 0) }
+            if t != TY_I64 && ty_is_any(t) == 0 { mut r = error_at(ast_line(nd), "[] takes an element of a slice, or a word at an address (an i64)", 0) }
         }
         mut r = TY_I64
     }
 }
 
-// The value NAME { FIELD: VALUE, ... } of a struct.
+// *p: the value at the address p.
+fn ck_deref(nd: i64) (r: i64)
+{
+    let a: i64 = 0
+    let t: i64 = 0
+    mut a = ck_value(ast_field(nd, g_ast_a))
+    put_a(nd, a)
+    mut t = ty_at(a)
+    mut r = TY_ANY
+    if ty_kind(t) == TYK_PTR {
+        mut r = ty_of(t)
+        if r == TY_BF16 { mut r = TY_F32 }
+    } else {
+        mut r = error_at(ast_line(nd), "* gives the value at an address of the type *T, and this is", ty_name(t))
+        mut r = TY_ANY
+    }
+}
+
+// 1 when the place nd lies in memory, and not in a variable.
+fn ck_in_memory(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let a: i64 = 0
+    mut r = 0
+    mut k = ast_field(nd, g_ast_kind)
+    mut a = ast_field(nd, g_ast_a)
+    if k == 8 || k == 34 { mut r = 1 }
+    if k == 7 {
+        if ty_kind(ty_at(a)) == TYK_PTR {
+            mut r = 1
+        } else {
+            if code_is_slice(ty_at(a)) == 0 { mut r = ck_in_memory(a) }
+        }
+    }
+}
+
+// &x: the address of the place x in memory.
+fn ck_addr(nd: i64) (r: i64)
+{
+    let a: i64 = 0
+    let t: i64 = 0
+    let k: i64 = 0
+    mut a = ck_value(ast_field(nd, g_ast_a))
+    put_a(nd, a)
+    mut t = ty_at(a)
+    mut k = ast_field(a, g_ast_kind)
+    if ck_in_memory(a) == 0 {
+        mut r = error_at(ast_line(nd), "& takes a place in memory: p.x, *p, s[i] (a variable has no address; make(T) makes a T in memory)", 0)
+        mut t = TY_ANY
+    } else {
+        if k == 8 {
+            // the elements as they lie there
+            mut a = ty_at(ast_field(a, g_ast_a))
+            if code_is_slice(a) == 1 { mut t = ty_of(a) }
+        }
+        if k == 7 && (ty_bits(t) < 64 || t == TY_F32) {
+            mut r = error_at(ast_line(nd), "a field of this type takes a word of 8 bytes in its struct, so it has no address of the type", str_join("*", ty_name(t)))
+            mut t = TY_ANY
+        }
+    }
+    mut r = ty_make(TYK_PTR, t, str_join("*", ty_name(t)))
+}
+
+// The bytes that a value of the type t takes in memory, as an element of
+// a slice and behind an address.
+fn ty_size(t: i64) (r: i64)
+{
+    mut r = type_words(t) * 8
+    if t >= TY_I8 && t <= TY_BF16 { mut r = slice_elem_size(16 + t) }
+}
+
+// The value NAME { FIELD: VALUE, ... } of a struct.  A field that is not
+// named is 0.
 fn ck_struct(nd: i64) (r: i64)
 {
     let w: i64 = 0
+    let q: i64 = 0
     let s: i64 = 0
     let f: i64 = 0
     let st: i64 = 0
@@ -9790,7 +10051,7 @@ fn ck_struct(nd: i64) (r: i64)
     } else {
         mut r = ty_make(TYK_STRUCT, st, name)
     }
-    mut w = nd
+    mut w = ast_field(nd, g_ast_a)
     while w > 0 {
         mut s = ast_field(w, g_ast_a)
         mut f = ast_field(ast_field(s, g_ast_a), g_ast_val)
@@ -9803,6 +10064,13 @@ fn ck_struct(nd: i64) (r: i64)
             } else {
                 mut t = __mem_load(g_sf_ty + i * 8)
             }
+        }
+        mut q = ast_field(nd, g_ast_a)
+        while q != w {
+            if my_str_eq(ast_field(ast_field(ast_field(q, g_ast_a), g_ast_a), g_ast_val), f) == 1 {
+                mut i = error_at(ast_line(s), "this field has a value already", f)
+            }
+            mut q = ast_field(q, g_ast_b)
         }
         put_b(s, ck_to(ast_field(s, g_ast_b), t, f))
         mut w = ast_field(w, g_ast_b)
@@ -10032,8 +10300,7 @@ fn ck_call(nd: i64) (r: i64)
         if f > 0 {
             mut r = ck_call_node(f, args, name, line)
         } else {
-            mut r = ck_args(args, -1, name, line)
-            mut r = TY_ANY
+            mut r = ck_call_route(args, name, line)
         }
     }
     if done == 0 {
@@ -10047,7 +10314,13 @@ fn ck_call(nd: i64) (r: i64)
         mut g = eg_mget(g_ck_vars, h)
         if g >= 0 {
             mut done = 1
-            if args > 0 { put_a(args, ck_to(ast_field(args, g_ast_a), __mem_load(g_enum_ty + g * 8), name)) }
+            if args > 0 {
+                put_a(args, ck_to(ast_field(args, g_ast_a), __mem_load(g_enum_ty + g * 8), name))
+                if ast_field(args, g_ast_b) > 0 { mut r = error_at(line, "a variant holds one value", name) }
+                if __mem_load(g_enum_has_arg + g * 8) == 0 { mut r = error_at(line, "this variant holds no value", name) }
+            } else {
+                if __mem_load(g_enum_has_arg + g * 8) == 1 { mut r = error_at(line, "this variant holds a value: NAME(VALUE)", name) }
+            }
             mut r = ty_enum(__mem_load(g_enum_of + g * 8))
         }
     }
@@ -10067,6 +10340,24 @@ fn ck_call(nd: i64) (r: i64)
             }
         }
     }
+}
+
+// A call of the route name: it takes the value that its handlers take, and
+// gives what they give.
+fn ck_call_route(args: i64, name: i64, line: i64) (r: i64)
+{
+    let i: i64 = 0
+    let t: i64 = 0
+    while i < g_route_count {
+        if my_str_eq(__mem_load(g_route_state + i * 40 + 32), name) == 1 { mut t = ck_route_type(i, 0) }
+        mut i = i + 1
+    }
+    if ck_args(args, -1, name, line) != 1 {
+        mut r = error_at(line, "a route takes one value", name)
+    } else {
+        put_a(args, ck_conv(ast_field(args, g_ast_a), t, name))
+    }
+    mut r = TY_I64
 }
 
 // T(x): the value x as one of type t.  The call nd becomes a node of
@@ -10345,8 +10636,18 @@ fn ck_stmt(nd: i64) (r: i64)
         }
         mut a = ck_expr(a)
         mut t = ty_at(a)
-        // an element of a slice is cut when it is stored
-        if ast_field(a, g_ast_kind) == 8 && ty_is_int(t) == 1 { mut t = TY_I64 }
+        if ast_field(a, g_ast_kind) == 7 {
+            // mut r.x = v sets a part of the result r
+            mut s = field_base_var(a)
+            if s != 0 && g_ck_res >= 0 {
+                if my_str_eq(s, __mem_load(g_sy_slot + g_ck_res * 8)) == 1 { mut g_ck_put = 1 }
+            }
+            if code_is_slice(ty_at(ast_field(a, g_ast_a))) == 1 {
+                mut r2 = error_at(line, "the address and the length of a slice cannot be set; make a new slice with view", 0)
+            }
+        }
+        // a store in memory cuts the value to the bits of the element
+        if (ast_field(a, g_ast_kind) == 8 || ast_field(a, g_ast_kind) == 34) && ty_is_int(t) == 1 { mut t = TY_I64 }
         put_b(nd, ck_to(b, t, 0))
     } else {
     if k == 11 {
@@ -10598,6 +10899,85 @@ fn ck_multi(nd: i64) (r: i64)
     mut r = 0
 }
 
+// The parameters and results of the function nd that the host knows, or
+// of a kernel fn: no struct crosses there.
+fn ck_host(nd: i64, what: string) (r: i64)
+{
+    let p: i64 = 0
+    let i: i64 = 0
+    let t: i64 = 0
+    while i < 2 {
+        mut p = ast_field(nd, g_ast_a)
+        if i == 1 { mut p = ast_field(nd, g_ast_b) }
+        while p > 0 {
+            mut t = extract_type(p)
+            if t >= 64 && code_is_wide(t) == 1 {
+                mut r = error_at(ast_line(nd), str_join(what, " fn takes and gives words and slices of numbers; give the fields of a struct, or its address (*NAME)"), extract_name(p))
+            }
+            mut p = extract_next(p)
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The results of the function nd: one gives a value of 8 words at most (2
+// in a kernel fn), and of several each has a name and a type.
+fn ck_results(nd: i64) (r: i64)
+{
+    let p: i64 = 0
+    let q: i64 = 0
+    let name: i64 = 0
+    let untyped: i64 = 0
+    let words: i64 = 0
+    let line: i64 = 0
+    mut name = ast_field(nd, g_ast_val)
+    mut p = ast_field(nd, g_ast_b)
+    mut line = ast_line(nd)
+    mut words = dfvm_res_words(p)
+    if words > 8 && ast_field(nd, g_ast_kind) != 24 {
+        mut r = error_at(line, "the results of a function take 8 words at most (a slice is 2, a struct the words of its fields)", name)
+    }
+    if p > 0 { mut q = extract_next(p) }
+    if q > 0 && ast_field(nd, g_ast_kind) != 24 {
+        if my_str_eq(name, "main") == 1 {
+            mut r = error_at(line, "main gives one result, the exit status", name)
+        }
+        if g_ck_kern == 1 && words > 2 {
+            mut r = error_at(line, "the results of a kernel fn take 2 words at most", name)
+        }
+        if nd < g_ast_cap {
+            if __byte_load(g_exp_node, nd) == 1 {
+                mut r = error_at(line, "an export fn gives the host one result", name)
+            }
+        }
+        while p > 0 {
+            // (i64, i64): the results have no names (unnamed_result gave
+            // each its name as its type), so nothing can set them
+            mut q = 1
+            if extract_type(p) != 0 {
+                if extract_name(p) != 0 { mut q = my_str_eq(extract_name(p), ty_name(extract_type(p))) }
+            }
+            if q == 1 {
+                if untyped == 0 {
+                    mut r = error_at(line, "a function with several results names each one with its type, as in (q: i64, rem: i64)", name)
+                }
+                mut untyped = 1
+            } else {
+                mut q = extract_next(p)
+                while q > 0 {
+                    if my_str_eq(extract_name(q), extract_name(p)) == 1 {
+                        mut r = error_at(line, "two results of the same name", extract_name(p))
+                    }
+                    mut q = extract_next(q)
+                }
+            }
+            mut p = extract_next(p)
+        }
+    }
+    mut r = 0
+}
+
 // A function, a coroutine or a kernel fn.
 fn ck_func(nd: i64) (r: i64)
 {
@@ -10617,6 +10997,10 @@ fn ck_func(nd: i64) (r: i64)
     mut g_ck_block = 0
     mut g_ck_hoist = -1
     mut g_ck_kern = is_kern_node(nd)
+    if g_ck_kern == 1 { mut r = ck_host(nd, "a kernel") }
+    if nd < g_ast_cap {
+        if __byte_load(g_exp_node, nd) == 1 { mut r = ck_host(nd, "an export") }
+    }
     mut g_ck_coro = 0
     mut g_ck_rets = 0
     if ast_field(nd, g_ast_kind) == 24 {
@@ -10627,14 +11011,56 @@ fn ck_func(nd: i64) (r: i64)
     mut g_ck_put = 0
     mut g_ck_new = 0
     mut g_ck_res = -1
-    mut r = ck_params(ast_field(nd, g_ast_a), line)
-    mut s = g_sy_n
-    mut r = ck_params(rets, line)
-    if g_sy_n == s + 1 { mut g_ck_res = s }
-    mut g_ck_last = ck_last_value(body, rets)
-    if body > 0 { put_c(nd, ck_stmt(body)) }
-    // for dfvm_func_body: the statement whose value is the result
-    mut r = ck_set(nd, g_ck_last)
+    mut s = g_compile_errors
+    mut r = ck_results(nd)
+    if g_compile_errors == s {
+        mut r = ck_params(ast_field(nd, g_ast_a), line)
+        mut s = g_sy_n
+        mut r = ck_params(rets, line)
+        if g_sy_n == s + 1 { mut g_ck_res = s }
+        mut g_ck_last = ck_last_value(body, rets)
+        if body > 0 { put_c(nd, ck_stmt(body)) }
+        // for dfvm_func_body: the statement whose value is the result
+        mut r = ck_set(nd, g_ck_last)
+    }
+}
+
+// The type of the value of the route number i: that of the parameter of its
+// handlers (check 1: they all take one, of one type, and give a word).
+fn ck_route_type(i: i64, check: i64) (r: i64)
+{
+    let base: i64 = 0
+    let hands: i64 = 0
+    let n: i64 = 0
+    let j: i64 = 0
+    let h: i64 = 0
+    let f: i64 = 0
+    let t: i64 = 0
+    let r2: i64 = 0
+    mut base = g_route_state + i * 40
+    mut hands = __mem_load(base + 48)
+    mut n = __mem_load(base + 64)
+    mut r = TY_ANY
+    while j < n {
+        mut h = __mem_load(hands + j * 8)
+        mut f = 0
+        if h != 0 { mut f = eg_mget(g_ck_fns, str_hash(h)) }
+        if f > 0 {
+            mut t = TY_ANY
+            if ast_field(f, g_ast_a) > 0 { mut t = extract_type(ast_field(f, g_ast_a)) }
+            if check == 1 {
+                if ast_field(f, g_ast_a) == 0 || extract_next(ast_field(f, g_ast_a)) > 0 {
+                    mut r2 = error_at(ast_line(f), "the handler of a route takes one parameter, the value of the route", h)
+                }
+                if code_is_wide(ck_ret_type(ast_field(f, g_ast_b))) == 1 {
+                    mut r2 = error_at(ast_line(f), "the handler of a route gives one word, not a slice or a struct", h)
+                }
+                if r != TY_ANY && t != r { mut r2 = error_at(ast_line(f), str_join("the handlers of a route take values of one type; an arm before takes ", ty_name(r)), h) }
+            }
+            if r == TY_ANY { mut r = t }
+        }
+        mut j = j + 1
+    }
 }
 
 // The names of the program, then every function, route and closure of a
@@ -10685,6 +11111,19 @@ fn ck_program() (r: i64)
         if nd > 0 { mut r = eg_mput(g_ck_fns, str_hash(ast_field(nd, g_ast_val)), nd) }
         mut list = ast_field(list, g_ast_b)
     }
+    mut i = 0
+    while i < g_st_count {
+        mut r = st_size(i)
+        mut i = i + 1
+    }
+    mut g_ck_hoist = -1
+    mut g_ck_res = -1
+    mut r = glob_words()
+    mut list = g_ext_list
+    while list > 0 {
+        mut r = ck_host(ast_field(list, g_ast_a), "an extern")
+        mut list = ast_field(list, g_ast_b)
+    }
     // the list starts with the last function of the program
     mut n = 0
     mut list = g_func_list
@@ -10714,12 +11153,13 @@ fn ck_program() (r: i64)
         mut base = g_route_state + i * 40
         mut conds = __mem_load(base + 40)
         mut n = __mem_load(base + 64)
+        mut list = ck_route_type(i, 1)
         mut j = 0
         while j < n {
             mut g_sy_n = 0
             mut g_ck_nslot = 0
             if __mem_load(conds + 512 + j * 8) != 0 {
-                mut s = ck_declare(__mem_load(conds + 512 + j * 8), TY_ANY, 0)
+                mut s = ck_declare(__mem_load(conds + 512 + j * 8), list, 0)
             }
             if __mem_load(conds + j * 8) > 0 { __mem_store(conds + j * 8, ck_cond(__mem_load(conds + j * 8))) }
             mut j = j + 1
@@ -10783,44 +11223,11 @@ fn dfvm_outer_var(name: i64) (r: i64)
 }
 
 // The error for a name that a closure uses and cannot have: the variable
-// that the let around the closure is declaring, or a struct variable.
+// that the let around the closure is declaring.
 fn dfvm_outer_error(name: i64) (r: i64)
 {
-    let own: i64 = 0
-    mut own = 0
-    if g_dfvm_outer_self != 0 {
-        if my_str_eq(g_dfvm_outer_self, name) == 1 { mut own = 1 }
-    }
-    if own == 1 {
-        mut r = compile_error("a closure cannot use the variable it is stored in (the variable has no value yet when the closure is made)", name)
-    } else {
-        mut r = compile_error("a closure cannot use a struct variable of the function around it", name)
-    }
+    mut r = compile_error("a closure cannot use the variable it is stored in (the variable has no value yet when the closure is made)", name)
     mut r = 0
-}
-
-// 1 when the local name takes more than one slot (a struct: its further
-// slots are "NAME.8", "NAME.16", ...).
-fn dfvm_var_is_struct(name: string) (r: i64)
-{
-    let len: i64 = 0
-    let buf: i64 = 0
-    let i: i64 = 0
-    mut len = 0
-    while __byte_load(name, len) != 0 {
-        mut len = len + 1
-    }
-    mut buf = malloc(len + 8)
-    mut i = 0
-    while i < len {
-        __byte_store(buf, i, __byte_load(name, i))
-        mut i = i + 1
-    }
-    __byte_store(buf, len, 46)
-    __byte_store(buf, len + 1, 56)
-    __byte_store(buf, len + 2, 0)
-    mut r = 0
-    if var_lookup(buf) >= 0 { mut r = 1 }
 }
 
 // The value of a closure that took over ncap variables: a record of
@@ -10949,20 +11356,7 @@ fn dfvm_closure_block(extra: i64, rets: i64, body: i64) (r: i64)
         mut r = dfvm_stmt(body)
     }
     mut g_dfvm_last = 0
-    mut res_name = 0
-    if rets > 0 { mut res_name = extract_name(rets) }
-    if code_is_slice(g_dfvm_ret_code) == 1 {
-        // both words of a slice result (the closure ends with ret2)
-        if res_name > 0 {
-            mut r = dfvm_push_name(res_name)
-            mut r = dfvm_push_name(sl_len_name(res_name))
-        } else {
-            mut r = dfvm_ins_i64(0)
-            mut r = dfvm_ins_i64(0)
-        }
-    } else {
-        mut r = dfvm_retval(rets)
-    }
+    mut r = dfvm_retval(rets, code_words(g_dfvm_ret_code))
     mut r = 0
 }
 
@@ -10980,8 +11374,9 @@ fn dfvm_closure_block(extra: i64, rets: i64, body: i64) (r: i64)
 //
 // Which variables: the names the parser found in the closure
 // (clo_free_names) that are variables of the function around it now.
-// Not the hidden locals of the compiler, not a struct variable, and not
-// the variable that the let around the closure is declaring.
+// Not the hidden locals of the compiler, and not the variable that the let
+// around the closure is declaring.  Of a slice or a struct every word is
+// taken over.
 fn dfvm_closure(nd: i64) (r: i64)
 {
     let params: i64 = 0
@@ -11006,7 +11401,6 @@ fn dfvm_closure(nd: i64) (r: i64)
     let q: i64 = 0
     let fnm: string = 0
     let ok: i64 = 0
-    let off: i64 = 0
     let env_off: i64 = 0
     mut params = ast_field(nd, g_ast_a)
     mut body = ast_field(nd, g_ast_b)
@@ -11026,12 +11420,21 @@ fn dfvm_closure(nd: i64) (r: i64)
             mut q = __mem_load(g_ast_b + q * 8)
         }
     }
+    let w: i64 = 0
+    let wn: i64 = 0
     if ncap > 0 {
-        // a slice takes two places
-        mut cap_name = malloc(ncap * 16)
-        mut cap_off = malloc(ncap * 16)
-        mut cap_type = malloc(ncap * 16)
-        mut cap_fret = malloc(ncap * 16)
+        // the words of all variables
+        mut q = free
+        mut ncap = 0
+        while q > 0 {
+            mut fnm = __mem_load(g_ast_val + __mem_load(g_ast_a + q * 8) * 8)
+            if var_lookup(fnm) >= 0 { mut ncap = ncap + code_words(var_type_lookup(fnm)) }
+            mut q = __mem_load(g_ast_b + q * 8)
+        }
+        mut cap_name = malloc(ncap * 8 + 8)
+        mut cap_off = malloc(ncap * 8 + 8)
+        mut cap_type = malloc(ncap * 8 + 8)
+        mut cap_fret = malloc(ncap * 8 + 8)
         mut ncap = 0
         mut q = free
         while q > 0 {
@@ -11041,8 +11444,7 @@ fn dfvm_closure(nd: i64) (r: i64)
                 if __byte_load(fnm, 1) == 95 { mut ok = 0 }
             }
             if ok == 1 {
-                mut off = var_lookup(fnm)
-                if off < 0 { mut ok = 0 }
+                if var_lookup(fnm) < 0 { mut ok = 0 }
             }
             if ok == 1 {
                 if g_dfvm_let_new != 0 {
@@ -11050,33 +11452,26 @@ fn dfvm_closure(nd: i64) (r: i64)
                 }
             }
             if ok == 1 {
-                if code_is_slice(var_type_lookup(fnm)) == 1 {
-                    // a slice: its address and its length, NAME.8
-                    mut ok = 2
-                } else {
-                    if dfvm_var_is_struct(fnm) == 1 { mut ok = 0 }
+                mut wn = code_words(var_type_lookup(fnm))
+                mut w = 0
+                while w < wn {
+                    __mem_store(cap_name + ncap * 8, dfvm_field_slot_name(fnm, w * 8))
+                    __mem_store(cap_off + ncap * 8, var_lookup(dfvm_field_slot_name(fnm, w * 8)))
+                    __mem_store(cap_type + ncap * 8, 0)
+                    __mem_store(cap_fret + ncap * 8, 0)
+                    if w == 0 {
+                        __mem_store(cap_type + ncap * 8, var_type_lookup(fnm))
+                        __mem_store(cap_fret + ncap * 8, var_fret_lookup(fnm))
+                    }
+                    mut ncap = ncap + 1
+                    mut w = w + 1
                 }
-            }
-            if ok >= 1 {
-                __mem_store(cap_name + ncap * 8, fnm)
-                __mem_store(cap_off + ncap * 8, off)
-                __mem_store(cap_type + ncap * 8, var_type_lookup(fnm))
-                __mem_store(cap_fret + ncap * 8, var_fret_lookup(fnm))
-                mut ncap = ncap + 1
-            }
-            if ok == 2 {
-                mut fnm = sl_len_name(fnm)
-                __mem_store(cap_name + ncap * 8, fnm)
-                __mem_store(cap_off + ncap * 8, var_lookup(fnm))
-                __mem_store(cap_type + ncap * 8, 0)
-                __mem_store(cap_fret + ncap * 8, 0)
-                mut ncap = ncap + 1
             }
             mut q = __mem_load(g_ast_b + q * 8)
         }
     }
     if ncap > 250 {
-        mut r = compile_error("a closure uses too many variables of the function around it (limit 250)", 0)
+        mut r = compile_error("a closure uses too many variables of the function around it (limit 250 words)", 0)
         mut ncap = 250
     }
     // Branch over the closure body
@@ -11122,8 +11517,8 @@ fn dfvm_closure(nd: i64) (r: i64)
     // its result variables, and one local for every variable taken over.
     mut g_var_count = 0
     mut lvc = 0
-    // (a slice parameter or result takes two slots, NAME and NAME.8, as
-    // in a function: dfvm_param_decl)
+    // (a slice or a struct takes a slot for every word, as in a function:
+    // dfvm_param_decl)
     mut p = params
     while p > 0 {
         mut pn = extract_name(p)
@@ -11219,11 +11614,7 @@ fn dfvm_closure(nd: i64) (r: i64)
         if body > 0 {
             mut res_float = dfvm_type(body)
             if res_float == 3 { mut res_float = 1 }
-            if code_is_slice(res_float) == 1 {
-                mut r = dfvm_slice_push(body, res_float)
-            } else {
-                mut r = dfvm_expr_to(body, res_float)
-            }
+            mut r = dfvm_value(body, res_float)
         }
     }
     mut g_dfvm_ret_code = saved_ret
@@ -11242,12 +11633,7 @@ fn dfvm_closure(nd: i64) (r: i64)
     mut g_dfvm_loop = saved_loop
     mut g_dfvm_match_depth = saved_match
     mut g_dfvm_in_coro = saved_coro
-    // RET, or RET2 for a slice
-    if code_is_slice(res_float) == 1 {
-        mut r = dfvm_ins(85)
-    } else {
-        mut r = dfvm_ins(84)
-    }
+    mut r = dfvm_ret(code_words(res_float))
     mut r = dfvm_func_end()
     // The skip branch lands here (after closure body)
     mut r = dfvm_br_here(br_pos)
@@ -11276,19 +11662,6 @@ fn dfvm_closure(nd: i64) (r: i64)
 }
 
 // === Expressions in the output ===
-
-// 1 for the kinds of expression that can be a slice: a name, a call,
-// make, view and a part s[a..b].
-fn dfvm_slice_kind(k: i64) (r: i64)
-{
-    mut r = 0
-    if k == 3 { mut r = 1 }
-    if k == 4 { mut r = 1 }
-    if k == 7 { mut r = 1 }
-    if k >= 29 {
-        if k <= 31 { mut r = 1 }
-    }
-}
 
 // 1 when s[i] and s.f on the expression nd are those of a slice: nd is
 // a slice, or a part s[a..b] (which reports when s is none).
@@ -11381,20 +11754,19 @@ fn dfvm_expr_s(nd: i64) (r: i64)
     mut v = ast_field(nd, g_ast_val)
     mut a = ast_field(nd, g_ast_a)
     mut b = ast_field(nd, g_ast_b)
-    // a slice where one word is wanted (dfvm_slice_push writes the two
-    // words where a slice is wanted)
-    if dfvm_slice_kind(k) == 1 {
-        if code_is_slice(dfvm_type(nd)) == 1 {
-            mut r = error_at(ast_line(nd), "a slice is two words; use s.ptr or s.len here", 0)
+    // a slice or a struct where one word is wanted (dfvm_wide_push writes
+    // all words where one is wanted)
+    if ty_at(nd) >= 17 {
+        if code_is_wide(dfvm_type(nd)) == 1 {
+            mut r = dfvm_wide_error(nd, dfvm_type(nd))
             mut k = 1
             mut v = 0
-        } else {
-            if k == 31 {
-                mut r = error_at(ast_line(nd), "expected a slice", 0)
-                mut k = 1
-                mut v = 0
-            }
         }
+    }
+    if k == 31 {
+        mut r = error_at(ast_line(nd), "expected a slice", 0)
+        mut k = 1
+        mut v = 0
     }
     if k == 1 {
         mut r = dfvm_ins_i64(v)
@@ -11472,24 +11844,7 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                             }
                         } else {
                             if k == 9 {
-                                if dfvm_assign_place(a, b) == 0 {
-                                if code_is_slice(dfvm_name_type(__mem_load(g_ast_val + a * 8))) == 1 {
-                                    mut r = dfvm_slice_assign(__mem_load(g_ast_val + a * 8), b)
-                                } else {
-                                mut r = dfvm_expr_to(b, dfvm_name_type(__mem_load(g_ast_val + a * 8)))
-                                let off2: i64 = 0
-                                mut off2 = var_lookup(__mem_load(g_ast_val + a * 8))
-                                if off2 >= 0 {
-                                    mut r = dfvm_ins_slot(65, off2, __mem_load(g_ast_val + a * 8))
-                                } else {
-                                    let goff2: i64 = 0
-                                    mut goff2 = glob_lookup(__mem_load(g_ast_val + a * 8))
-                                    if goff2 >= 0 {
-                                        mut r = dfvm_ins_slot(67, goff2, __mem_load(g_ast_val + a * 8))
-                                    }
-                                }
-                                }
-                                }
+                                mut r = dfvm_set(a, b)
                             } else {
                                 if k == 26 {
                                     // the bits of the nearest f64, found
@@ -11503,17 +11858,11 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                                             if dfvm_slice_base(a) == 1 {
                                                 mut r = dfvm_slice_index(nd, 0, 0)
                                             } else {
-                                                // a[i]: the 8 bytes at a + i * 8
-                                                mut r = dfvm_index_addr(nd)
-                                                mut r = dfvm_ins_mem(0, 0)
+                                                mut r = dfvm_load(nd)
                                             }
                                         } else {
-                                            if k == 7 {
-                                                if dfvm_slice_base(a) == 1 {
-                                                    mut r = dfvm_slice_field(nd)
-                                                } else {
-                                                    mut r = dfvm_field_load(nd)
-                                                }
+                                            if k == 7 || k == 34 {
+                                                mut r = dfvm_load(nd)
                                             } else {
                                                 if k == 25 {
                                                     mut r = dfvm_await(a)
@@ -11521,7 +11870,15 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                                                     if k == 33 {
                                                         mut r = dfvm_change(a, v)
                                                     } else {
-                                                        mut r = dfvm_ins(4)
+                                                        if k == 35 {
+                                                            mut r = dfvm_place_addr(a)
+                                                        } else {
+                                                            if k == 36 {
+                                                                mut r = dfvm_make(v)
+                                                            } else {
+                                                                mut r = dfvm_ins(4)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -11748,8 +12105,8 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
     mut g_dfvm_float_place = 0
     mut afn = g_dfvm_arg_fn
     mut g_dfvm_arg_fn = 0
-    // 1 for the arguments of a call of a function value: a slice is
-    // passed as its two words
+    // 1 for the arguments of a call of a function value: a slice or a
+    // struct is passed as its words
     let avalue: i64 = 0
     mut avalue = g_dfvm_args_value
     mut g_dfvm_args_value = 0
@@ -11769,22 +12126,17 @@ fn dfvm_eval_args(first_arg: i64) (r: i64)
         }
         // An argument for a float parameter of a function of the program
         // is converted to its type; others are passed as they are.  A
-        // slice parameter takes two words, the address and the length.
+        // slice or a struct takes an argument for each of its words.
         mut pt = 0 - 1
         if afn > 0 {
             mut pt = dfvm_param_type(afn, pi)
-            if code_is_float(pt) + code_is_slice(pt) == 0 { mut pt = 0 - 1 }
+            if code_is_float(pt) + code_is_wide(pt) == 0 { mut pt = 0 - 1 }
         }
         if avalue == 1 {
-            if code_is_slice(dfvm_type(actual)) == 1 { mut pt = dfvm_type(actual) }
+            if code_is_wide(dfvm_type(actual)) == 1 { mut pt = dfvm_type(actual) }
         }
-        if code_is_slice(pt) == 1 {
-            mut r = dfvm_slice_push(actual, pt)
-            mut count = count + 2
-        } else {
-            mut r = dfvm_expr_to(actual, pt)
-            mut count = count + 1
-        }
+        mut r = dfvm_value(actual, pt)
+        mut count = count + code_words(pt)
         mut pi = pi + 1
         if count == farg {
             mut r = dfvm_conv(1, actual)
@@ -12070,10 +12422,11 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
     let tname: i64 = 0
     let b1: i64 = 0
     let b2: i64 = 0
-    let ret2: i64 = 0
-    // a slice result: push_ret2 right after each call_ptr
-    mut ret2 = g_dfvm_value_ret2
-    mut g_dfvm_value_ret2 = 0
+    let words: i64 = 0
+    // a result of several words: push_ret2 or push_retn right after each
+    // call_ptr
+    mut words = g_dfvm_value_words
+    mut g_dfvm_value_words = 1
     mut kind = 0
     mut args = first_arg
     if my_str_eq(name, "__call_fn") == 1 {
@@ -12126,7 +12479,7 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
         mut r = dfvm_br_here(b1)
         mut r = dfvm_ins_slot(64, t, tname)
         mut r = dfvm_br_here(b2)
-        // the arguments (a slice is two: its address and its length)
+        // the arguments (every word of a slice or a struct is one)
         mut g_dfvm_cv_depth = depth + 1
         mut g_dfvm_args_value = 1
         mut n = dfvm_eval_args(args)
@@ -12140,11 +12493,11 @@ fn dfvm_value_call(name: i64, first_arg: i64) (r: i64)
         mut r = dfvm_ins_slot(64, t, tname)
         mut r = dfvm_ins(17)
         mut r = dfvm_ins_callptr(n + 2)
-        if ret2 == 1 { mut r = dfvm_ins(86) }
+        mut r = dfvm_results(words)
         mut b2 = dfvm_br_fwd(80)
         mut r = dfvm_br_here(b1)
         mut r = dfvm_ins_callptr(n + 1)
-        if ret2 == 1 { mut r = dfvm_ins(86) }
+        mut r = dfvm_results(words)
         mut r = dfvm_br_here(b2)
         mut kind = 1
     }
@@ -12177,7 +12530,12 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
         mut r = 0
     } else {
     if enum_lookup(sname) >= 0 {
-        mut r = dfvm_enum_new(sname, dfvm_eval_args(first_arg))
+        mut r = 0
+        if first_arg > 0 {
+            mut r = enum_ty_lookup(sname)
+            mut r = dfvm_variant_value(dfvm_arg(first_arg, 0), r)
+        }
+        mut r = dfvm_enum_new(sname, r)
         mut g_dfvm_left = 1
     } else {
         if dfvm_value_call(sname, first_arg) == 1 {
@@ -12259,11 +12617,7 @@ fn dfvm_fn_param_count(name: i64) (r: i64)
         mut p = __mem_load(g_ast_a + nd * 8)
         while p > 0 {
             if extract_name(p) > 0 {
-                mut n = n + 1
-                // a slice is two words
-                if code_is_slice(type_code(extract_type(p))) == 1 {
-                    mut n = n + 1
-                }
+                mut n = n + type_words(extract_type(p))
             }
             mut p = extract_next(p)
         }
@@ -12298,6 +12652,8 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
         }
     }
     mut g_dfvm_arg_fn = dfvm_fn_node(name)
+    // a route has no node of its own: its argument is passed as it is
+    if g_dfvm_arg_fn == 0 && dfvm_fn_lookup(g_dfvm, name) >= 0 { mut g_dfvm_args_value = 1 }
     mut nargs = dfvm_eval_args(first_arg)
     // __mem_store_f32(p, v) stores a float: a whole number as v becomes
     // one first, as in the bootstrap compiler.  v is the last argument,
@@ -12492,17 +12848,12 @@ fn dfvm_for_slice(nd: i64) (r: i64)
     mut r = dfvm_temp(pn)
     mut r = dfvm_temp(nn)
     mut r = dfvm_temp(iname)
-    mut r = dfvm_slice_push(src, 0)
+    mut r = dfvm_wide_push(src, 0)
     mut r = dfvm_assign(nn)
     mut r = dfvm_assign(pn)
     mut r = dfvm_ins_i64(0)
     mut r = dfvm_assign(iname)
-    mut off = var_lookup(name)
-    if off < 0 {
-        mut off = g_var_count
-        mut r = dfvm_var_add(name, off)
-        mut r = dfvm_slot_decl("local", name)
-    }
+    mut r = dfvm_words_decl(name, code_words(slice_elem_code(c)))
     mut r = var_type_add(name, slice_elem_code(c))
     mut saved_loop = g_dfvm_loop
     mut brk_base = g_dfvm_brk_n
@@ -12522,8 +12873,9 @@ fn dfvm_for_slice(nd: i64) (r: i64)
         mut r = dfvm_ins(18)
     }
     mut r = dfvm_ins(16)
-    mut r = dfvm_ins_mem(0, slice_elem_mem(c, 0))
-    mut r = dfvm_ins_slot(65, off, name)
+    mut g_pl_off = 0
+    mut r = dfvm_mem_push(code_words(slice_elem_code(c)), slice_elem_mem(c, 0))
+    mut r = dfvm_words_pop(name, 0, code_words(slice_elem_code(c)))
     mut r = dfvm_stmt(ast_field(nd, g_ast_c))
     mut g_dfvm_cont_n = dfvm_land(g_dfvm_cont, g_dfvm_cont_n, cont_base)
     mut r = dfvm_push_name(iname)
@@ -12603,18 +12955,22 @@ fn dfvm_for_range(nd: i64) (r: i64)
     mut r = 0
 }
 
-// === Structs in the output ===
+// === Values of several words ===
+//
+// A slice [T] is two words: the address of its first element and the
+// number of elements.  A struct is the words of its fields, one after the
+// other.  A variable NAME of such a type has a slot for every word, NAME,
+// NAME.8, NAME.16, ... (a global, as many globals); an argument takes an
+// argument for every word; a function returns them with ret2 or retn, and
+// the caller takes all but the first with push_ret2 or push_retn.  On the
+// operand stack the first word lies lowest.  In memory a struct is its
+// words, 8 bytes each, whatever the types of its fields.
 
-// Store the value on the stack into the variable called name.
-// The number of slots a local of type ty takes: one for every 8 bytes of
-// a struct, and 1 for every other type.
-fn dfvm_type_slots(ty: i64) (r: i64)
+// The number of words of a value of the type code c.
+fn code_words(c: i64) (r: i64)
 {
     mut r = 1
-    if ty_kind(ty) == TYK_STRUCT {
-        mut r = __mem_load(g_st_size + ty_of(ty) * 8) / 8
-        if r < 1 { mut r = 1 }
-    }
+    if c >= 17 { mut r = type_words(c) }
 }
 
 // The name of the slot that lies off bytes into the local base: the
@@ -12663,101 +13019,456 @@ fn dfvm_field_slot_name(base: string, off: i64) (r: string)
     mut r = buf
 }
 
-// The field access nd (kind 7) when it is the field of a local: writes
-// instruction op (64 push_local, 65 pop_local) for the slot of the field
-// and returns 1.  Returns 0, and writes nothing, when the field is not
-// one of a local.  The slot of a field lies its offset / 8 slots after
-// the first slot of the local.  A field that lies outside the slots of
-// its local is an error.
-fn dfvm_field_slot(op: i64, nd: i64) (r: i64)
+// The slots NAME, NAME.8, ... for the n words of the local name, declared
+// at their first use in the function.
+fn dfvm_words_decl(name: string, n: i64) (r: i64)
 {
-    let base: i64 = 0
-    let total: i64 = 0
-    let voff: i64 = 0
-    let soff: i64 = 0
-    let bname: i64 = 0
-    let sname: string = 0
-    let done: i64 = 0
-    mut done = 0
-    mut base = field_base_var(nd)
-    if __mem_load(g_ast_kind + base * 8) == 3 {
-        mut bname = __mem_load(g_ast_val + base * 8)
-        mut voff = var_lookup(bname)
-        if voff >= 0 {
-            mut total = field_total_off(nd)
-            mut sname = dfvm_field_slot_name(bname, total)
-            mut soff = var_lookup(sname)
-            if soff != voff + total / 8 {
-                mut r = compile_error("field outside its variable (declare the variable with its struct type)", __mem_load(g_ast_val + nd * 8))
-                mut soff = voff
-                mut sname = bname
-            }
-            mut r = dfvm_ins_slot(op, soff, sname)
-            mut done = 1
-        }
+    let i: i64 = 0
+    while i < n {
+        mut r = dfvm_temp(dfvm_field_slot_name(name, i * 8))
+        mut i = i + 1
     }
-    mut r = done
+    mut r = 0
 }
 
-// The type code of the field access nd when it is a slice field of a
-// struct local (also of a struct in a struct), else 0.  Not .len and .ptr
-// of a slice: there the expression in front is a slice.
-fn dfvm_field_slice_code(nd: i64) (r: i64)
+// Push n words of the variable name, from byte off of it on.
+fn dfvm_words_push(name: string, off: i64, n: i64) (r: i64)
 {
-    let base: i64 = 0
-    let bname: i64 = 0
+    let i: i64 = 0
+    while i < n {
+        mut r = dfvm_push_name(dfvm_field_slot_name(name, off + i * 8))
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The n words on the stack into the variable name, from byte off of it on.
+fn dfvm_words_pop(name: string, off: i64, n: i64) (r: i64)
+{
+    while n > 0 {
+        mut n = n - 1
+        mut r = dfvm_assign(dfvm_field_slot_name(name, off + n * 8))
+    }
+    mut r = 0
+}
+
+// 0 into n words of the variable name, from byte off of it on.
+fn dfvm_words_zero(name: string, off: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    while i < n {
+        mut r = dfvm_ins_i64(0)
+        mut r = dfvm_assign(dfvm_field_slot_name(name, off + i * 8))
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// Push the n words that lie in memory g_pl_off bytes behind the address on
+// the stack.  ty is the type number of the load when it is one word
+// (dfvm_mem_name; 0 for 8 bytes).
+fn dfvm_mem_push(n: i64, ty: i64) (r: i64)
+{
+    let i: i64 = 0
+    let t: i64 = 0
+    if n == 1 {
+        mut r = dfvm_add_off(g_pl_off)
+        mut r = dfvm_ins_mem(0, ty)
+    } else {
+        mut t = dfvm_temp("__pl")
+        mut r = dfvm_ins_slot(65, t, "__pl")
+        while i < n {
+            mut r = dfvm_ins_slot(64, t, "__pl")
+            mut r = dfvm_add_off(g_pl_off + i * 8)
+            mut r = dfvm_ins_mem(0, 0)
+            mut i = i + 1
+        }
+    }
+    mut r = 0
+}
+
+// The n words on the stack into memory, off bytes behind the address in the
+// local at.
+fn dfvm_mem_pop(at: string, off: i64, n: i64) (r: i64)
+{
+    let t: i64 = 0
+    mut t = dfvm_temp("__pv")
+    while n > 0 {
+        mut n = n - 1
+        mut r = dfvm_ins_slot(65, t, "__pv")
+        mut r = dfvm_push_name(at)
+        mut r = dfvm_add_off(off + n * 8)
+        mut r = dfvm_ins_slot(64, t, "__pv")
+        mut r = dfvm_ins_mem(1, 0)
+    }
+    mut r = 0
+}
+
+// The address on the stack, off bytes on.
+fn dfvm_add_off(off: i64) (r: i64)
+{
+    if off != 0 {
+        mut r = dfvm_ins_i64(off)
+        mut r = dfvm_ins(16)
+    }
+    mut r = 0
+}
+
+// Right after a call whose result has n words: push all but the first.
+fn dfvm_results(n: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = 2
+    while i <= n {
+        if n == 2 {
+            mut r = dfvm_ins(86)
+        } else {
+            mut r = dfvm_ins_n(88, i)
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The return of a function whose result, of n words, lies on the stack.
+fn dfvm_ret(n: i64) (r: i64)
+{
+    if n == 1 { mut r = dfvm_ins(84) }
+    if n == 2 { mut r = dfvm_ins(85) }
+    if n > 2 { mut r = dfvm_ins_n(87, n) }
+    mut r = 0
+}
+
+// The value nd, of the type code t, stands where one word is wanted.
+fn dfvm_wide_error(nd: i64, t: i64) (r: i64)
+{
+    if code_is_slice(t) == 1 {
+        mut r = error_at(ast_line(nd), "a slice is two words; use s.ptr or s.len here", 0)
+    } else {
+        mut r = error_at(ast_line(nd), "a value of this struct cannot stand here; use its fields, or an address of it (*NAME)", ty_name(t))
+    }
+    mut r = 0
+}
+
+// The value of the expression nd for a place of the type code want (-1: as
+// it is): one word, converted as dfvm_expr_to does, or all words of a
+// slice or a struct.
+fn dfvm_value(nd: i64, want: i64) (r: i64)
+{
+    if code_is_wide(want) == 1 {
+        mut r = dfvm_wide_push(nd, want)
+    } else {
+        mut r = dfvm_expr_to(nd, want)
+    }
+    mut r = 0
+}
+
+// name = value for a variable of any type.
+fn dfvm_name_set(name: i64, value: i64) (r: i64)
+{
     let c: i64 = 0
+    mut c = dfvm_name_type(name)
+    mut r = dfvm_value(value, c)
+    mut r = dfvm_words_pop(name, 0, code_words(c))
+}
+
+// === Places ===
+//
+// A place is a variable or a part of one (p, p.a, p.a.b), or it lies in
+// memory: s[i] of a slice, *p and p[i] of an address p, p.x where p is
+// the address of a struct, and the parts of these.
+
+// Finds the place nd.  Returns 1 when it lies in the slots of a variable
+// (g_pl_name, g_pl_off) and 2 when it lies in memory: then the address is
+// on the stack, and the place g_pl_off bytes behind it.  0, and nothing is
+// written, when nd is a value and no place.
+fn dfvm_place(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let v: i64 = 0
+    let a: i64 = 0
+    let t: i64 = 0
+    let off: i64 = 0
+    mut k = ast_field(nd, g_ast_kind)
+    mut v = ast_field(nd, g_ast_val)
+    mut a = ast_field(nd, g_ast_a)
     mut r = 0
-    if ast_field(nd, g_ast_kind) == 7 {
-        mut base = field_base_var(nd)
-        if ast_field(base, g_ast_kind) == 3 {
-            mut bname = ast_field(base, g_ast_val)
-            if var_lookup(bname) >= 0 {
-                if code_is_slice(var_type_lookup(bname)) == 0 {
-                    mut c = sf_type_by_field(ast_field(nd, g_ast_val))
-                    if code_is_slice(c) == 1 {
-                        if code_is_slice(dfvm_type(ast_field(nd, g_ast_a))) == 0 {
-                            mut r = c
-                        }
-                    }
-                }
+    if k == 3 {
+        if enum_lookup(v) < 0 {
+            if var_lookup(v) >= 0 || glob_lookup(v) >= 0 {
+                mut g_pl_name = v
+                mut g_pl_off = 0
+                mut g_pl_tmp = 0
+                mut r = 1
             }
         }
     }
-}
-
-// The two slots of the slice field nd of a struct local: their names go
-// to g_sl_p (the address) and g_sl_n (the length).  Returns 1, or 0 when
-// the field lies outside the slots of its local (an error).
-fn dfvm_field_slice_slots(nd: i64) (r: i64)
-{
-    let bname: i64 = 0
-    let voff: i64 = 0
-    let total: i64 = 0
-    mut r = 0
-    mut bname = ast_field(field_base_var(nd), g_ast_val)
-    mut voff = var_lookup(bname)
-    mut total = field_total_off(nd)
-    mut g_sl_p = dfvm_field_slot_name(bname, total)
-    mut g_sl_n = dfvm_field_slot_name(bname, total + 8)
-    if var_lookup(g_sl_p) == voff + total / 8 {
-        if var_lookup(g_sl_n) == voff + total / 8 + 1 {
-            mut r = 1
+    if k == 7 {
+        mut t = ty_at(a)
+        if ty_kind(t) == TYK_PTR {
+            mut r = dfvm_expr(a)
+            mut g_pl_off = dfvm_field_off(ty_of(t), v)
+            mut r = 2
+        } else {
+            mut off = dfvm_field_off(t, v)
+            mut r = dfvm_place(a)
+            if r == 0 { mut r = dfvm_place_value(a) }
+            mut g_pl_off = g_pl_off + off
         }
     }
-    if r == 0 {
-        mut r = compile_error("field outside its variable (declare the variable with its struct type)", ast_field(nd, g_ast_val))
-        mut r = 0
+    if k == 8 {
+        if dfvm_slice_base(a) == 1 {
+            mut r = dfvm_slice_index(nd, 2, 0)
+        } else {
+            mut r = dfvm_index_addr(nd)
+        }
+        mut g_pl_off = 0
+        mut r = 2
+    }
+    if k == 34 {
+        mut r = dfvm_expr(a)
+        mut g_pl_off = 0
+        mut r = 2
     }
 }
 
-// The value of the field access nd.  Only a struct variable of the
-// function has fields.
-fn dfvm_field_load(nd: i64) (r: i64)
+// The bytes before the field name in a value of the type t: a struct, or a
+// slice (ptr, then len).
+fn dfvm_field_off(t: i64, name: i64) (r: i64)
 {
-    if dfvm_field_slot(64, nd) == 0 {
-        mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
-        mut r = error_at(ast_line(nd), "only a struct variable of this function has fields that can be read", __mem_load(g_ast_val + nd * 8))
+    let i: i64 = 0
+    mut r = 0
+    if code_is_struct(t) == 1 {
+        mut i = ck_sf(ty_of(t), name)
+        if i >= 0 { mut r = __mem_load(g_sf_off + i * 8) }
+    }
+    if code_is_slice(t) == 1 {
+        if my_str_eq(name, "len") == 1 { mut r = 8 }
+    }
+}
+
+// A field of a value that is no place, such as f(x).a: the value goes into
+// the slots of a hidden variable.  Returns 1, as dfvm_place does.
+fn dfvm_place_value(nd: i64) (r: i64)
+{
+    let n: i64 = 0
+    mut n = code_words(dfvm_type(nd))
+    mut r = dfvm_words_decl("__st", n)
+    mut r = dfvm_value(nd, dfvm_type(nd))
+    mut r = dfvm_words_pop("__st", 0, n)
+    mut g_pl_name = "__st"
+    mut g_pl_off = 0
+    mut g_pl_tmp = 1
+    mut r = 1
+}
+
+// The type number of the load (store 0) or the store (store 1) of the place
+// nd in memory, when it is one word (dfvm_mem_name): an element or a value
+// behind an address takes the bytes of its type, a field takes 8.
+fn dfvm_place_mem(nd: i64, store: i64) (r: i64)
+{
+    let k: i64 = 0
+    let t: i64 = 0
+    mut r = 0
+    mut k = ast_field(nd, g_ast_kind)
+    if k == 8 || k == 34 {
+        mut t = ty_at(ast_field(nd, g_ast_a))
+        if code_is_slice(t) == 1 || ty_kind(t) == TYK_PTR {
+            mut t = ty_of(t)
+            if t >= TY_I8 && t <= TY_BF16 { mut r = slice_elem_mem(16 + t, store) }
+        }
+    }
+}
+
+// The value of the place nd, which is one word.
+fn dfvm_load(nd: i64) (r: i64)
+{
+    mut r = dfvm_place(nd)
+    if r == 1 { mut r = dfvm_words_push(g_pl_name, g_pl_off, 1) }
+    if r == 2 { mut r = dfvm_mem_push(1, dfvm_place_mem(nd, 0)) }
+    mut r = 0
+}
+
+// The address of the place nd, which lies in memory.
+fn dfvm_place_addr(nd: i64) (r: i64)
+{
+    mut r = dfvm_place(nd)
+    if r == 2 {
+        mut r = dfvm_add_off(g_pl_off)
+    } else {
+        // an error before (ck_addr)
+        mut r = dfvm_ins_i64(0)
+    }
+}
+
+// make(T): the address of new memory for a T, all 0.
+fn dfvm_make(t: i64) (r: i64)
+{
+    mut r = dfvm_ins_i64(type_words(t) * 8)
+    mut r = dfvm_ins_builtin(97, 1)
+}
+
+// The address a + i * SIZE of the place a[i] (node nd, kind 8) behind an
+// address: SIZE is that of the type T of a *T, and 8 for an i64.
+fn dfvm_index_addr(nd: i64) (r: i64)
+{
+    let t: i64 = 0
+    let n: i64 = 0
+    mut t = ty_at(ast_field(nd, g_ast_a))
+    mut n = 8
+    if ty_kind(t) == TYK_PTR { mut n = ty_size(ty_of(t)) }
+    mut r = dfvm_expr(ast_field(nd, g_ast_a))
+    mut r = dfvm_expr(ast_field(nd, g_ast_b))
+    if n > 1 {
+        mut r = dfvm_ins_i64(n)
+        mut r = dfvm_ins(18)
+    }
+    mut r = dfvm_ins(16)
+    mut r = 0
+}
+
+// target = value, for a variable and for any other place.
+fn dfvm_set(target: i64, value: i64) (r: i64)
+{
+    if ast_field(target, g_ast_kind) == 3 {
+        mut r = dfvm_name_set(ast_field(target, g_ast_val), value)
+    } else {
+        mut r = dfvm_place_set(target, value)
+    }
+}
+
+fn dfvm_place_set(target: i64, value: i64) (r: i64)
+{
+    let c: i64 = 0
+    let n: i64 = 0
+    let p: i64 = 0
+    let d: i64 = 0
+    let off: i64 = 0
+    let name: string = 0
+    let one: i64 = 0
+    mut c = dfvm_type(target)
+    mut n = code_words(c)
+    if ast_field(target, g_ast_kind) == 8 && code_is_wide(c) == 0 {
+        mut one = dfvm_slice_base(ast_field(target, g_ast_a))
+    }
+    if one == 1 {
+        mut r = dfvm_slice_index(target, 1, value)
+    } else {
+        mut p = dfvm_place(target)
+        mut off = g_pl_off
+        mut name = g_pl_name
+        if p == 1 {
+            if g_pl_tmp == 1 {
+                mut r = error_at(ast_line(target), "this sets a field of a value that no variable holds", 0)
+            }
+            mut r = dfvm_value(value, c)
+            mut r = dfvm_words_pop(name, off, n)
+        }
+        if p == 2 && n == 1 {
+            mut r = dfvm_add_off(off)
+            mut r = dfvm_value(value, c)
+            mut r = dfvm_ins_mem(1, dfvm_place_mem(target, 1))
+        }
+        if p == 2 && n > 1 {
+            // the address waits in a hidden local until all words are made
+            mut d = g_pl_depth
+            mut g_pl_depth = d + 1
+            mut name = dfvm_sl_temp("__pa", d)
+            mut r = dfvm_assign(name)
+            mut r = dfvm_value(value, c)
+            mut r = dfvm_mem_pop(name, off, n)
+            mut g_pl_depth = d
+        }
+    }
+    mut r = 0
+}
+
+// --- struct values ------------------------------------------------------------
+
+// 1 when the struct value nd (kind 37) gives every field of the struct
+// number st a value, in the order of the struct.
+fn dfvm_lit_whole(nd: i64, st: i64) (r: i64)
+{
+    let i: i64 = 0
+    let n: i64 = 0
+    let w: i64 = 0
+    mut i = __mem_load(g_st_first + st * 8)
+    mut n = i + __mem_load(g_st_n + st * 8)
+    mut w = ast_field(nd, g_ast_a)
+    mut r = 1
+    while w > 0 {
+        if ck_sf(st, ast_field(ast_field(ast_field(w, g_ast_a), g_ast_a), g_ast_val)) != i { mut r = 0 }
+        mut i = i + 1
+        mut w = ast_field(w, g_ast_b)
+    }
+    if i != n { mut r = 0 }
+}
+
+// Push the words of the struct value nd of the type t.
+fn dfvm_lit_push(nd: i64, t: i64) (r: i64)
+{
+    let w: i64 = 0
+    let i: i64 = 0
+    let d: i64 = 0
+    let name: string = 0
+    if dfvm_lit_whole(nd, ty_of(t)) == 1 {
+        mut i = __mem_load(g_st_first + ty_of(t) * 8)
+        mut w = ast_field(nd, g_ast_a)
+        while w > 0 {
+            mut r = dfvm_value(ast_field(ast_field(w, g_ast_a), g_ast_b), type_code(__mem_load(g_sf_ty + i * 8)))
+            mut i = i + 1
+            mut w = ast_field(w, g_ast_b)
+        }
+    } else {
+        mut d = g_pl_depth
+        mut g_pl_depth = d + 1
+        mut name = str_join("__sv", int_text(d))
+        mut r = dfvm_words_decl(name, type_words(t))
+        mut r = dfvm_lit_fill(nd, t, name, 0)
+        mut r = dfvm_words_push(name, 0, type_words(t))
+        mut g_pl_depth = d
+    }
+    mut r = 0
+}
+
+// The struct value nd of the type t into the variable name, from byte off of
+// it on: the fields in the order of the value, and before them 0 into the
+// fields that it does not name.
+fn dfvm_lit_fill(nd: i64, t: i64, name: string, off: i64) (r: i64)
+{
+    let w: i64 = 0
+    let i: i64 = 0
+    let n: i64 = 0
+    let v: i64 = 0
+    let st: i64 = 0
+    let ft: i64 = 0
+    mut st = ty_of(t)
+    mut i = __mem_load(g_st_first + st * 8)
+    mut n = i + __mem_load(g_st_n + st * 8)
+    while i < n {
+        mut v = 0
+        mut w = ast_field(nd, g_ast_a)
+        while w > 0 {
+            if str_hash(ast_field(ast_field(ast_field(w, g_ast_a), g_ast_a), g_ast_val)) == __mem_load(g_sf_field + i * 8) { mut v = 1 }
+            mut w = ast_field(w, g_ast_b)
+        }
+        if v == 0 { mut r = dfvm_words_zero(name, off + __mem_load(g_sf_off + i * 8), type_words(__mem_load(g_sf_ty + i * 8))) }
+        mut i = i + 1
+    }
+    mut w = ast_field(nd, g_ast_a)
+    while w > 0 {
+        mut v = ast_field(ast_field(w, g_ast_a), g_ast_b)
+        mut i = ck_sf(st, ast_field(ast_field(ast_field(w, g_ast_a), g_ast_a), g_ast_val))
+        mut w = ast_field(w, g_ast_b)
+        if i >= 0 {
+            mut ft = __mem_load(g_sf_ty + i * 8)
+            if ast_field(v, g_ast_kind) == 37 {
+                mut r = dfvm_lit_fill(v, ft, name, off + __mem_load(g_sf_off + i * 8))
+            } else {
+                mut r = dfvm_value(v, type_code(ft))
+                mut r = dfvm_words_pop(name, off + __mem_load(g_sf_off + i * 8), type_words(ft))
+            }
+        }
     }
     mut r = 0
 }
@@ -12765,10 +13476,10 @@ fn dfvm_field_load(nd: i64) (r: i64)
 // === Slices ===
 //
 // A slice [T] is two words: the address of its first element and the
-// number of elements.  A variable NAME of a slice type has two slots,
-// NAME and NAME.8 (a global, two globals); an argument takes two
-// arguments; a function returns one with ret2 (the caller takes the
-// second word with push_ret2).  s[i] checks 0 <= i < s.len with one
+// number of elements (see "Values of several words").  The elements lie
+// one after the other: 1, 2, 4 or 8 bytes for a number, 8 for any other
+// type of one word, and all words of a struct or a slice.  s[i] checks
+// 0 <= i < s.len with one
 // comparison without the sign and calls bounds_fail when it fails, then
 // loads or stores the element with the instruction of its type.
 
@@ -12854,110 +13565,101 @@ fn dfvm_bounds_check(op: i64, line: i64, a: string, b: string) (r: i64)
 }
 
 // The two words of the slice that the expression base gives, for an
-// operation at depth d: for a variable its two slots, else the value
-// written into two hidden locals.  Leaves the names of the address and
-// the length in g_sl_p and g_sl_n.
+// operation at depth d: for a variable or a field of one its two slots,
+// else the value written into two hidden locals.  Leaves the names of the
+// address and the length in g_sl_p and g_sl_n.
 fn dfvm_sl_base(base: i64, d: i64) (r: i64)
 {
-    let v: i64 = 0
+    let p: i64 = 0
     let tp: string = 0
     let tn: string = 0
-    mut v = 0
-    if ast_field(base, g_ast_kind) == 3 {
-        mut v = ast_field(base, g_ast_val)
-        if var_lookup(v) < 0 {
-            if glob_lookup(v) < 0 { mut v = 0 }
-        }
-        if code_is_slice(dfvm_type(base)) == 0 { mut v = 0 }
+    mut p = 0
+    if code_is_slice(dfvm_type(base)) == 1 {
+        mut p = dfvm_place(base)
     }
-    // a slice field of a struct local: its two slots
-    let fld: i64 = 0
-    if v == 0 {
-        if dfvm_field_slice_code(base) > 0 {
-            mut fld = dfvm_field_slice_slots(base)
-        }
-    }
-    if fld == 1 {
-        mut r = 0
-    } else {
-    if v != 0 {
-        mut g_sl_p = v
-        mut g_sl_n = sl_len_name(v)
+    if p == 1 && g_pl_tmp == 0 {
+        mut tp = dfvm_field_slot_name(g_pl_name, g_pl_off)
+        mut tn = dfvm_field_slot_name(g_pl_name, g_pl_off + 8)
     } else {
         mut tp = dfvm_sl_temp("__sl_p", d)
         mut tn = dfvm_sl_temp("__sl_n", d)
-        mut r = dfvm_slice_push(base, 0)
+        if p == 0 { mut r = dfvm_wide_push(base, 0) }
+        if p == 1 { mut r = dfvm_words_push(g_pl_name, g_pl_off, 2) }
+        if p == 2 { mut r = dfvm_mem_push(2, 0) }
         mut r = dfvm_assign(tn)
         mut r = dfvm_assign(tp)
-        mut g_sl_p = tp
-        mut g_sl_n = tn
     }
-    }
+    mut g_sl_p = tp
+    mut g_sl_n = tn
     mut r = 0
 }
 
-// Push the two words of the slice expression nd: the address, then the
-// length.  want is the slice type expected there (0 for any); another
-// type, or a value that is no slice, is an error.
-fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
+// Push the words of the slice or struct nd, the first one lowest.  want is
+// the type code of the place it goes to (0 for any slice); another type, or
+// a value of one word, is an error.
+fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
 {
     let t: i64 = 0
     let k: i64 = 0
     let v: i64 = 0
     let d: i64 = 0
+    let p: i64 = 0
+    let n: i64 = 0
     let tn: string = 0
     let sz: i64 = 0
     mut t = dfvm_type(nd)
     mut k = ast_field(nd, g_ast_kind)
     mut v = ast_field(nd, g_ast_val)
-    if code_is_slice(t) == 0 {
+    mut n = code_words(t)
+    if code_is_wide(t) == 0 || want == 0 && code_is_slice(t) == 0 {
         if want > 0 {
-            mut r = error_at(ast_line(nd), "expected a slice of type", slice_code_name(want))
+            if code_is_slice(want) == 1 {
+                mut r = error_at(ast_line(nd), "expected a slice of type", slice_code_name(want))
+            } else {
+                mut r = error_at(ast_line(nd), "expected a value of the struct", ty_name(want))
+            }
         } else {
             mut r = error_at(ast_line(nd), "expected a slice", 0)
         }
         mut k = 0
+        if want > 0 { mut n = code_words(want) } else { mut n = 2 }
     } else {
-        if want > 0 {
-            if t != want {
-                mut r = error_at(ast_line(nd), "the slice types differ; expected", slice_code_name(want))
-            }
+        if want > 0 && t != want {
+            mut r = error_at(ast_line(nd), "the types differ; expected", slice_code_name(want))
         }
     }
-    if k == 3 {
-        mut r = dfvm_push_name(v)
-        mut r = dfvm_push_name(sl_len_name(v))
+    if k == 3 || k == 7 || k == 8 || k == 34 {
+        mut p = dfvm_place(nd)
+        if p == 0 { mut r = compile_error("undefined variable", v) }
+        if p == 1 { mut r = dfvm_words_push(g_pl_name, g_pl_off, n) }
+        if p == 2 { mut r = dfvm_mem_push(n, 0) }
     } else {
-    if k == 7 {
-        // a slice field of a struct local: its two slots
-        if dfvm_field_slice_slots(nd) == 1 {
-            mut r = dfvm_push_name(g_sl_p)
-            mut r = dfvm_push_name(g_sl_n)
-        } else {
-            mut r = dfvm_ins_i64(0)
-            mut r = dfvm_ins_i64(0)
-        }
+    if k == 37 {
+        mut r = dfvm_lit_push(nd, t)
     } else {
     if k == 4 {
-        // a call of a function of the program that returns a slice
+        // a call of a function of the program that gives a slice or a
+        // struct
         if dfvm_fn_lookup(g_dfvm, v) >= 0 {
             mut g_dfvm_discard = 0
             mut r = dfvm_call(v, ast_field(nd, g_ast_a))
-            mut r = dfvm_ins(86)
+            mut r = dfvm_results(n)
         } else {
-            // a call of a closure that gives a slice (its type says so)
+            // a call of a closure that gives one (its type says so)
             mut g_dfvm_discard = 0
-            mut g_dfvm_value_ret2 = 1
+            mut g_dfvm_value_words = n
             if dfvm_value_call(v, ast_field(nd, g_ast_a)) == 0 {
-                mut g_dfvm_value_ret2 = 0
+                mut g_dfvm_value_words = 1
                 if dfvm_ext_node(v) > 0 {
                     // an extern fn that gives a slice
                     mut r = dfvm_call(v, ast_field(nd, g_ast_a))
-                    mut r = dfvm_ins(86)
+                    mut r = dfvm_results(n)
                 } else {
                     mut r = error_at(ast_line(nd), "a slice can come from a call of a function of this program or of a closure only", v)
-                    mut r = dfvm_ins_i64(0)
-                    mut r = dfvm_ins_i64(0)
+                    while n > 0 {
+                        mut r = dfvm_ins_i64(0)
+                        mut n = n - 1
+                    }
                 }
             }
         }
@@ -12993,11 +13695,13 @@ fn dfvm_slice_push(nd: i64, want: i64) (r: i64)
     if k == 31 {
         mut r = dfvm_slice_range(nd)
     } else {
-        if code_is_slice(t) == 1 {
-            mut r = error_at(ast_line(nd), "this slice cannot be used here yet; give it a name first", 0)
+        if k > 0 && code_is_wide(t) == 1 {
+            mut r = error_at(ast_line(nd), "a value of this type cannot come from here; give it a name first", ty_name(t))
         }
-        mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins_i64(0)
+        while n > 0 {
+            mut r = dfvm_ins_i64(0)
+            mut n = n - 1
+        }
     }
     }
     }
@@ -13066,7 +13770,8 @@ fn dfvm_slice_range(nd: i64) (r: i64)
     mut r = 0
 }
 
-// s[i] (node kind 8 on a slice): its value (store 0), or, for store 1,
+// s[i] (node kind 8 on a slice): its value (store 0), its address (store
+// 2), or, for store 1,
 // the value of the expression value stored there, converted to the type
 // of the elements (an f32 element is rounded to f32, a bf16 element to
 // bf16, a whole number keeps its low bytes).
@@ -13136,182 +13841,14 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
     if store == 1 {
         mut r = dfvm_expr_to(value, slice_elem_code(c))
         mut r = dfvm_ins_mem(1, slice_elem_mem(c, 1))
-    } else {
-        mut r = dfvm_ins_mem(0, slice_elem_mem(c, 0))
     }
+    if store == 0 { mut r = dfvm_ins_mem(0, slice_elem_mem(c, 0)) }
     mut r = dfvm_vpre_end(st)
     mut g_dfvm_sl_depth = d
     mut r = 0
 }
 
-// s.len or s.ptr (node kind 7 on a slice).
-fn dfvm_slice_field(nd: i64) (r: i64)
-{
-    let base: i64 = 0
-    let f: i64 = 0
-    let tn: string = 0
-    let d: i64 = 0
-    mut base = ast_field(nd, g_ast_a)
-    mut f = ast_field(nd, g_ast_val)
-    mut d = 0
-    if my_str_eq(f, "len") == 1 { mut d = 1 }
-    if my_str_eq(f, "ptr") == 1 { mut d = 2 }
-    if d == 0 {
-        mut r = error_at(ast_line(nd), "a slice has the fields len and ptr only", f)
-        mut r = dfvm_ins_i64(0)
-    } else {
-        if ast_field(base, g_ast_kind) == 3 {
-            if d == 1 {
-                mut r = dfvm_push_name(sl_len_name(ast_field(base, g_ast_val)))
-            } else {
-                mut r = dfvm_push_name(ast_field(base, g_ast_val))
-            }
-        } else {
-            mut r = dfvm_slice_push(base, 0)
-            if d == 1 {
-                mut tn = dfvm_sl_temp("__sl_f", g_dfvm_sl_depth)
-                mut r = dfvm_assign(tn)
-                mut r = dfvm_ins(68)
-                mut r = dfvm_push_name(tn)
-            } else {
-                mut r = dfvm_ins(68)
-            }
-        }
-    }
-    mut r = 0
-}
-
-// name = value for a slice variable name: both of its words.
-fn dfvm_slice_assign(name: i64, value: i64) (r: i64)
-{
-    mut r = dfvm_slice_push(value, dfvm_name_type(name))
-    mut r = dfvm_assign(sl_len_name(name))
-    mut r = dfvm_assign(name)
-}
-
-// === Places, struct literals, enums and match ===
-
-// The address of the array element nd (kind 8), a[i]: a + i * 8.
-fn dfvm_index_addr(nd: i64) (r: i64)
-{
-    mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
-    mut r = dfvm_expr(__mem_load(g_ast_b + nd * 8))
-    mut r = dfvm_ins_i64(8)
-    mut r = dfvm_ins(18)
-    mut r = dfvm_ins(16)
-    mut r = 0
-}
-
-// An assignment whose target is an array element or a field: writes it
-// and returns 1.  Returns 0, and writes nothing, for a variable.
-fn dfvm_assign_place(target: i64, value: i64) (r: i64)
-{
-    let tk: i64 = 0
-    let done: i64 = 0
-    mut done = 0
-    mut tk = __mem_load(g_ast_kind + target * 8)
-    if tk == 8 {
-        if dfvm_slice_base(ast_field(target, g_ast_a)) == 1 {
-            mut r = dfvm_slice_index(target, 1, value)
-        } else {
-            mut r = dfvm_index_addr(target)
-            mut r = dfvm_expr(value)
-            mut r = dfvm_ins_mem(1, 0)
-        }
-        mut done = 1
-    }
-    if tk == 7 {
-        if dfvm_slice_base(ast_field(target, g_ast_a)) == 1 {
-            mut r = error_at(ast_line(target), "the address and the length of a slice cannot be set; make a new slice with view", 0)
-        } else {
-        if code_is_slice(dfvm_type(target)) == 1 {
-            // a slice field of a struct local: both of its slots
-            mut r = dfvm_slice_push(value, dfvm_type(target))
-            if dfvm_field_slice_slots(target) == 1 {
-                mut r = dfvm_assign(g_sl_n)
-                mut r = dfvm_assign(g_sl_p)
-            } else {
-                mut r = dfvm_ins(68)
-                mut r = dfvm_ins(68)
-                mut r = error_at(ast_line(target), "only a field of a struct variable of this function can be set", __mem_load(g_ast_val + target * 8))
-            }
-        } else {
-            mut r = dfvm_expr(value)
-            if dfvm_field_slot(65, target) == 0 {
-                // not the field of a local: there is no place for it
-                mut r = dfvm_ins(68)
-                mut r = error_at(ast_line(target), "only a field of a struct variable of this function can be set", __mem_load(g_ast_val + target * 8))
-            }
-        }
-        }
-        mut done = 1
-    }
-    mut r = done
-}
-
-// The fields of a struct literal, which initialises the local name at
-// slot off: every "FIELD: VALUE" is stored into the slot of the field.
-fn dfvm_struct_lit(list: i64, name: i64, off: i64) (r: i64)
-{
-    let s: i64 = 0
-    let stmt: i64 = 0
-    let sk: i64 = 0
-    let fval: i64 = 0
-    let foff: i64 = 0
-    let soff: i64 = 0
-    let sname: string = 0
-    mut s = list
-    while s > 0 {
-        mut sk = __mem_load(g_ast_kind + s * 8)
-        if sk == 20 {
-            mut stmt = __mem_load(g_ast_a + s * 8)
-            mut s = __mem_load(g_ast_b + s * 8)
-        } else {
-            mut stmt = s
-            mut s = 0
-        }
-        if stmt > 0 {
-            if __mem_load(g_ast_kind + stmt * 8) == 9 {
-                mut foff = sf_lookup_by_field(__mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
-                mut fval = __mem_load(g_ast_b + stmt * 8)
-                let fcode: i64 = 0
-                mut fcode = sf_type_by_field(__mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
-                if code_is_slice(fcode) == 1 {
-                    // both words of a slice field, the length first
-                    if fval > 0 {
-                        mut r = dfvm_slice_push(fval, fcode)
-                    } else {
-                        mut r = dfvm_ins_i64(0)
-                        mut r = dfvm_ins_i64(0)
-                    }
-                    mut sname = dfvm_field_slot_name(name, foff + 8)
-                    mut soff = var_lookup(sname)
-                    if soff != off + foff / 8 + 1 {
-                        mut r = compile_error("field outside its variable (declare the variable with its struct type)", __mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
-                        mut soff = off
-                        mut sname = name
-                    }
-                    mut r = dfvm_ins_slot(65, soff, sname)
-                } else {
-                    if fval > 0 {
-                        mut r = dfvm_expr(fval)
-                    } else {
-                        mut r = dfvm_ins_i64(0)
-                    }
-                }
-                mut sname = dfvm_field_slot_name(name, foff)
-                mut soff = var_lookup(sname)
-                if soff != off + foff / 8 {
-                    mut r = compile_error("field outside its variable (declare the variable with its struct type)", __mem_load(g_ast_val + __mem_load(g_ast_a + stmt * 8) * 8))
-                    mut soff = off
-                    mut sname = name
-                }
-                mut r = dfvm_ins_slot(65, soff, sname)
-            }
-        }
-    }
-    mut r = 0
-}
+// === Enums and match ===
 
 // The slot of the hidden local name, which is declared at its first use
 // in a function.
@@ -13327,46 +13864,29 @@ fn dfvm_temp(name: string) (r: i64)
     mut r = off
 }
 
-// A new value of the enum variant name, with nargs arguments of the
-// constructor on the stack.  The value is the address of 16 new bytes: the
-// number of the variant, and the argument when the variant has one (the
-// last one, if there are more; the others are dropped).
+// Push the value nd that a variant of the type t holds.  Returns its words.
+fn dfvm_variant_value(nd: i64, t: i64) (r: i64)
+{
+    mut r = -1
+    if ty_is_any(t) == 0 { mut r = type_code(t) }
+    mut r = dfvm_value(nd, r)
+    mut r = type_words(t)
+}
+
+// A new value of the enum variant name, with the value of nargs words that it
+// holds on the stack.  The result is the address of new memory: the number
+// of the variant, then the words of its value.
 fn dfvm_enum_new(name: i64, nargs: i64) (r: i64)
 {
-    let tag: i64 = 0
-    let has_arg: i64 = 0
-    let n: i64 = 0
     let e: i64 = 0
-    let a: i64 = 0
-    mut n = nargs
-    mut tag = enum_lookup(name)
-    mut has_arg = enum_has_arg_lookup(name)
-    if n == 0 {
-        mut has_arg = 0
-    }
-    if has_arg == 1 {
-        mut a = dfvm_temp("__dfvm_a")
-        mut r = dfvm_ins_slot(65, a, "__dfvm_a")
-        mut n = n - 1
-    }
-    while n > 0 {
-        mut r = dfvm_ins(68)
-        mut n = n - 1
-    }
     mut e = dfvm_temp("__dfvm_e")
-    mut r = dfvm_ins_i64(16)
-    mut r = dfvm_ins_builtin(31, 1)
+    mut r = dfvm_ins_i64(8 + nargs * 8)
+    mut r = dfvm_ins_builtin(97, 1)
     mut r = dfvm_ins_slot(65, e, "__dfvm_e")
+    mut r = dfvm_mem_pop("__dfvm_e", 8, nargs)
     mut r = dfvm_ins_slot(64, e, "__dfvm_e")
-    mut r = dfvm_ins_i64(tag)
+    mut r = dfvm_ins_i64(enum_lookup(name))
     mut r = dfvm_ins_mem(1, 0)
-    if has_arg == 1 {
-        mut r = dfvm_ins_slot(64, e, "__dfvm_e")
-        mut r = dfvm_ins_i64(8)
-        mut r = dfvm_ins(16)
-        mut r = dfvm_ins_slot(64, a, "__dfvm_a")
-        mut r = dfvm_ins_mem(1, 0)
-    }
     mut r = dfvm_ins_slot(64, e, "__dfvm_e")
     mut r = 0
 }
@@ -13510,7 +14030,6 @@ fn dfvm_match(nd: i64) (r: i64)
     let what: i64 = 0
     let mname: string = 0
     let moff: i64 = 0
-    let boff: i64 = 0
     mut r = dfvm_match_check(nd, __mem_load(g_ast_c + nd * 8))
     mut cases = __mem_load(g_ast_b + nd * 8)
     while cases > 0 {
@@ -13539,13 +14058,13 @@ fn dfvm_match(nd: i64) (r: i64)
             mut r = dfvm_ins(32)
             mut nextp = dfvm_br_fwd(82)
             if bind > 0 {
+                mut n = type_words(ty_at(c))
                 mut r = dfvm_ins_slot(64, moff, mname)
-                mut r = dfvm_ins_i64(8)
-                mut r = dfvm_ins(16)
-                mut r = dfvm_ins_mem(0, 0)
-                mut boff = dfvm_temp(bind)
+                mut g_pl_off = 8
+                mut r = dfvm_mem_push(n, 0)
+                mut r = dfvm_words_decl(bind, n)
                 mut r = var_type_add(bind, type_code(ty_at(c)))
-                mut r = dfvm_ins_slot(65, boff, bind)
+                mut r = dfvm_words_pop(bind, 0, n)
             }
         }
         if what > 0 {
@@ -13626,11 +14145,11 @@ fn dfvm_last_stmt(nd: i64, k: i64) (r: i64)
     if k == 20 { mut plain = 1 }
     if k == 23 { mut plain = 1 }
     if k == 19 { mut plain = 1 }
-    if code_is_slice(var_type_lookup(name)) == 1 {
+    if code_is_wide(var_type_lookup(name)) == 1 {
         if plain == 1 {
             mut r = dfvm_stmt_plain(nd, k)
         } else {
-            mut r = dfvm_slice_assign(name, nd)
+            mut r = dfvm_name_set(name, nd)
         }
     } else {
         if plain == 1 {
@@ -13696,16 +14215,7 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
             mut r = dfvm_let_stmt(__mem_load(g_ast_val + nd * 8), __mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
         } else {
             if k == 9 {
-                let a: i64 = 0
-                mut a = __mem_load(g_ast_a + nd * 8)
-                if dfvm_assign_place(a, __mem_load(g_ast_b + nd * 8)) == 0 {
-                    if code_is_slice(dfvm_name_type(__mem_load(g_ast_val + a * 8))) == 1 {
-                        mut r = dfvm_slice_assign(__mem_load(g_ast_val + a * 8), __mem_load(g_ast_b + nd * 8))
-                    } else {
-                        mut r = dfvm_expr_to(__mem_load(g_ast_b + nd * 8), dfvm_name_type(__mem_load(g_ast_val + a * 8)))
-                        mut r = dfvm_assign(__mem_load(g_ast_val + a * 8))
-                    }
-                }
+                mut r = dfvm_set(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
             } else {
                 if k == 4 {
                     // a call statement: the value of the call is dropped (a
@@ -13774,23 +14284,12 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                         } else {
                         // return alone gives the result variable, as the end
                         // of the function does (it gave 0)
-                        if code_is_slice(g_dfvm_ret_code) == 1 {
-                            if va > 0 {
-                                mut r = dfvm_slice_push(va, g_dfvm_ret_code)
-                            } else {
-                                if extract_name(g_dfvm_rets) > 0 {
-                                    mut r = dfvm_push_name(extract_name(g_dfvm_rets))
-                                    mut r = dfvm_push_name(sl_len_name(extract_name(g_dfvm_rets)))
-                                } else {
-                                    mut r = dfvm_ins_i64(0)
-                                    mut r = dfvm_ins_i64(0)
-                                }
-                            }
-                            mut r = dfvm_ins(85)
+                        if va > 0 {
+                            mut r = dfvm_value(va, g_dfvm_ret_code)
                         } else {
-                            if va > 0 { mut r = dfvm_expr_to(va, g_dfvm_ret_code) } else { mut r = dfvm_retval(g_dfvm_rets) }
-                            mut r = dfvm_ins(84)
+                            mut r = dfvm_retval(g_dfvm_rets, code_words(g_dfvm_ret_code))
                         }
+                        mut r = dfvm_ret(code_words(g_dfvm_ret_code))
                         }
                     } else {
                         if k == 23 {
@@ -13846,69 +14345,16 @@ fn dfvm_res_count(rets: i64) (r: i64)
     }
 }
 
-// The number of words the results in the list rets take: a slice two.
+// The number of words the results in the list rets take.
 fn dfvm_res_words(rets: i64) (r: i64)
 {
     let p: i64 = 0
     mut r = 0
     mut p = rets
     while p > 0 {
-        mut r = r + 1
-        if code_is_slice(type_code(extract_type(p))) == 1 { mut r = r + 1 }
+        mut r = r + type_words(extract_type(p))
         mut p = extract_next(p)
     }
-}
-
-// The function nd gives several results: each needs a name and a type,
-// and they fit in 8 words (2 in a kernel fn); an export fn gives one.
-fn dfvm_multi_check(nd: i64) (r: i64)
-{
-    let p: i64 = 0
-    let q: i64 = 0
-    let name: i64 = 0
-    let untyped: i64 = 0
-    mut name = ast_field(nd, g_ast_val)
-    mut p = ast_field(nd, g_ast_b)
-    if my_str_eq(name, "main") == 1 {
-        mut r = error_at(ast_line(nd), "main gives one result, the exit status", name)
-    }
-    while p > 0 {
-        // (i64, i64): the results have no names (unnamed_result gave each
-        // its name as its type), so nothing can set them
-        mut q = 1
-        if extract_type(p) != 0 {
-            if extract_name(p) != 0 { mut q = my_str_eq(extract_name(p), ty_name(extract_type(p))) }
-        }
-        if q == 1 {
-            if untyped == 0 {
-                mut r = error_at(ast_line(nd), "a function with several results names each one with its type, as in (q: i64, rem: i64)", name)
-            }
-            mut untyped = 1
-        } else {
-            mut q = extract_next(p)
-            while q > 0 {
-                if my_str_eq(extract_name(q), extract_name(p)) == 1 {
-                    mut r = error_at(ast_line(nd), "two results of the same name", extract_name(p))
-                }
-                mut q = extract_next(q)
-            }
-        }
-        mut p = extract_next(p)
-    }
-    if dfvm_res_words(ast_field(nd, g_ast_b)) > 8 {
-        mut r = error_at(ast_line(nd), "the results of a function take 8 words at most (a slice is 2)", name)
-    }
-    if g_dfvm_kern == 1 {
-        if dfvm_res_words(ast_field(nd, g_ast_b)) > 2 {
-            mut r = error_at(ast_line(nd), "the results of a kernel fn take 2 words at most", name)
-        }
-    }
-    if nd < g_ast_cap {
-        if __byte_load(g_exp_node, nd) == 1 {
-            mut r = error_at(ast_line(nd), "an export fn gives the host one result", name)
-        }
-    }
-    mut r = 0
 }
 
 // The end of a function with several results, and its return: every word
@@ -13921,19 +14367,11 @@ fn dfvm_multi_ret() (r: i64)
     mut p = g_dfvm_multi
     while p > 0 {
         mut rn = extract_name(p)
-        mut r = dfvm_push_name(rn)
-        mut w = w + 1
-        if code_is_slice(type_code(extract_type(p))) == 1 {
-            mut r = dfvm_push_name(sl_len_name(rn))
-            mut w = w + 1
-        }
+        mut r = dfvm_words_push(rn, 0, type_words(extract_type(p)))
+        mut w = w + type_words(extract_type(p))
         mut p = extract_next(p)
     }
-    if w == 2 {
-        mut r = dfvm_ins(85)
-    } else {
-        mut r = dfvm_ins_n(87, w)
-    }
+    mut r = dfvm_ret(w)
 }
 
 // The callee of a call that wants one value: an error when it gives
@@ -14051,35 +14489,38 @@ fn dfvm_multi_let(nd: i64) (r: i64)
         mut g_dfvm_discard = 0
         mut g_dfvm_multi_call = 1
         mut r = dfvm_call(fname, ast_field(init, g_ast_a))
-        mut w = dfvm_res_words(rets)
-        mut i = 2
-        while i <= w {
-            if w == 2 {
-                mut r = dfvm_ins(86)
-            } else {
-                mut r = dfvm_ins_n(88, i)
-            }
-            mut i = i + 1
-        }
+        mut r = dfvm_results(dfvm_res_words(rets))
         // the words from the last one: the last name first
         mut i = n - 1
         while i >= 0 {
             mut nm = __mem_load(nms + i * 8)
             mut c = type_code(extract_type(__mem_load(rs + i * 8)))
             if my_str_eq(nm, "_") == 1 {
-                mut r = dfvm_ins(68)
-                if code_is_slice(c) == 1 { mut r = dfvm_ins(68) }
+                mut w = code_words(c)
+                while w > 0 {
+                    mut r = dfvm_ins(68)
+                    mut w = w - 1
+                }
             } else {
                 mut vc = dfvm_name_type(nm)
-                if code_is_slice(c) == 1 {
+                if code_is_wide(c) == 1 {
                     if vc != c {
-                        mut r = error_at(line, "the result is a slice of another type", nm)
+                        if code_is_slice(c) == 1 {
+                            mut r = error_at(line, "the result is a slice of another type", nm)
+                        } else {
+                            mut r = error_at(line, "the result has another type than the variable", nm)
+                        }
+                        mut w = code_words(c)
+                        while w > 0 {
+                            mut r = dfvm_ins(68)
+                            mut w = w - 1
+                        }
+                    } else {
+                        mut r = dfvm_words_pop(nm, 0, code_words(c))
                     }
-                    mut r = dfvm_assign(sl_len_name(nm))
-                    mut r = dfvm_assign(nm)
                 } else {
-                    if code_is_slice(vc) == 1 {
-                        mut r = error_at(line, "the result is not a slice", nm)
+                    if code_is_wide(vc) == 1 {
+                        mut r = error_at(line, "the result is one word and the variable is not", nm)
                         mut r = dfvm_ins(68)
                     } else {
                         mut r = dfvm_conv_code(vc, c)
@@ -14093,144 +14534,68 @@ fn dfvm_multi_let(nd: i64) (r: i64)
     mut r = 0
 }
 
+// let v: ty = b (b 0: no value), and mut v = b (ty 0).
 fn dfvm_let_stmt(v: i64, ty: i64, b: i64) (r: i64)
 {
-    let goff: i64 = 0
-    let off: i64 = 0
-    let n: i64 = 0
-    let i: i64 = 0
-    let hn: string = 0
-    let isf: i64 = 0
-    mut goff = glob_lookup(v)
-    if goff >= 0 {
-        if code_is_slice(glob_type(v)) == 1 {
-            mut r = dfvm_let_slice(v, b)
+    let c: i64 = 0
+    let new: i64 = 0
+    let fret: i64 = 0
+    if var_lookup(v) < 0 && glob_lookup(v) < 0 {
+        // A local has the type it is declared with (type_code).  One
+        // without a type has the type of its first value; a float literal
+        // alone is an f64.
+        if ty > 0 {
+            mut c = type_code(ty)
         } else {
-            if b > 0 {
-                mut r = dfvm_expr_to(b, glob_type(v))
-            } else {
-                mut r = dfvm_ins(4)
+            mut c = dfvm_type(b)
+            if c == 3 { mut c = 1 }
+        }
+        if code_is_vec(c) == 1 && g_dfvm_kern == 0 {
+            mut r = error_at(g_dfvm_stmt_line, "a vector is a local of a kernel fn only", v)
+            mut c = 0
+        }
+        mut r = g_var_count
+        mut new = dfvm_var_add(v, r)
+        mut r = dfvm_slot_decl_t("local", v, c)
+        mut r = var_type_add(v, c)
+        mut r = dfvm_words_decl(v, code_words(c))
+        // Until its first value is stored, the new name is not a function
+        // value to call and not for a closure to take over.
+        mut g_dfvm_let_new = v
+        mut new = 1
+    } else {
+        // The name is declared again in the same function: the slots are
+        // the same ones, and a type given here is the type from here on.
+        // A vector slot stays one, and so does a slot of 64 bits.
+        if ty > 0 && var_lookup(v) >= 0 {
+            if code_is_vec(type_code(ty)) != code_is_vec(var_type_lookup(v)) {
+                mut r = error_at(g_dfvm_stmt_line, "a vector and a variable of 64 bits cannot share a name in a function", v)
             }
-            mut r = dfvm_ins_slot(67, goff, v)
+            mut r = var_type_add(v, type_code(ty))
+            mut r = dfvm_words_decl(v, code_words(type_code(ty)))
+        }
+        mut c = dfvm_name_type(v)
+    }
+    if b == 0 {
+        if code_is_vec(c) == 1 {
+            mut r = dfvm_vsplat_zero(c)
+            mut r = dfvm_assign(v)
+        } else {
+            mut r = dfvm_words_zero(v, 0, code_words(c))
         }
     } else {
-        mut off = var_lookup(v)
-        if off < 0 {
-            mut off = g_var_count
-            mut r = dfvm_var_add(v, off)
-            // A local has the type it is declared with (type_code).
-            // One without a type has the type of its first value; a
-            // float literal alone is an f64.
-            if ty > 0 {
-                mut isf = type_code(ty)
-            } else {
-                mut isf = dfvm_type(b)
-                if isf == 3 { mut isf = 1 }
-            }
-            if code_is_vec(isf) == 1 {
-                if g_dfvm_kern == 0 {
-                    mut r = error_at(g_dfvm_stmt_line, "a vector is a local of a kernel fn only", v)
-                    mut isf = 0
-                }
-            }
-            mut r = dfvm_slot_decl_t("local", v, isf)
-            // Until its first value is stored, the new name is not a
-            // function value to call and not for a closure to take over.
-            mut g_dfvm_let_new = v
-            mut r = var_type_add(v, isf)
-            // A local of a struct type takes one slot for every 8 bytes
-            // of the struct.  The slots after the first are "NAME.OFFSET".
-            // Without a struct type, a struct literal as the first value
-            // takes the slots up to the last field it sets.  A slice
-            // takes two: its address and its length, "NAME.8".
-            mut n = dfvm_type_slots(ty)
-            if code_is_slice(isf) == 1 { mut n = 2 }
-            if b > 0 {
-                if __mem_load(g_ast_kind + b * 8) == 20 {
-                    mut i = struct_lit_slots(b)
-                    if i > n {
-                        mut n = i
-                    }
-                }
-            }
-            mut i = 1
-            while i < n {
-                mut hn = dfvm_field_slot_name(v, i * 8)
-                mut r = dfvm_var_add(hn, g_var_count)
-                mut r = dfvm_slot_decl("local", hn)
-                mut i = i + 1
-            }
+        if new == 1 && ast_field(b, g_ast_kind) == 37 && ty_at(b) == c {
+            // a struct value goes straight into its slots
+            mut r = dfvm_lit_fill(b, c, v, 0)
         } else {
-            // The name is declared again in the same function: the slot
-            // is the same one, and a type given here is the type from
-            // here on (`mut NAME = VALUE` gives none and changes nothing).
-            // A vector slot stays one, and so does a slot of 64 bits.
-            if ty > 0 {
-                if code_is_vec(type_code(ty)) != code_is_vec(var_type_lookup(v)) {
-                    mut r = error_at(g_dfvm_stmt_line, "a vector and a variable of 64 bits cannot share a name in a function", v)
-                }
-                mut r = var_type_add(v, type_code(ty))
-                if code_is_slice(type_code(ty)) == 1 {
-                    mut r = dfvm_temp(sl_len_name(v))
-                }
-            }
+            mut r = dfvm_name_set(v, b)
         }
-        mut n = 0
-        if b > 0 {
-            if __mem_load(g_ast_kind + b * 8) == 20 {
-                mut n = 1
-            }
-        }
-        if code_is_slice(var_type_lookup(v)) == 1 {
-            mut n = 2
-        }
-        if n == 2 {
-            mut r = dfvm_let_slice(v, b)
-        } else {
-        if n == 1 {
-            // a struct literal: the first slot is set to 0, then every
-            // field named in the literal is stored
-            mut r = dfvm_ins_i64(0)
-            mut r = dfvm_ins_slot(65, off, v)
-            mut r = dfvm_struct_lit(b, v, off)
-        } else {
-            if b > 0 {
-                mut r = dfvm_expr_to(b, var_type_lookup(v))
-            } else {
-                if code_is_vec(var_type_lookup(v)) == 1 {
-                    mut r = dfvm_vsplat_zero(var_type_lookup(v))
-                } else {
-                    mut r = dfvm_ins(4)
-                }
-            }
-            mut r = dfvm_ins_slot(65, off, v)
-            // A closure as the value: a call of the variable gives what
-            // the closure gives, a float or not.
-            mut i = 0
-            if b > 0 {
-                if __mem_load(g_ast_kind + b * 8) == 27 { mut i = g_dfvm_clo_fret }
-            }
-            mut r = var_fret_add(v, i)
-        }
-        }
+        // A closure as the value: a call of the variable gives what the
+        // closure gives, a float or not.
+        if ast_field(b, g_ast_kind) == 27 { mut fret = g_dfvm_clo_fret }
     }
+    if var_lookup(v) >= 0 { mut r = var_fret_add(v, fret) }
     mut g_dfvm_let_new = 0
-    mut r = 0
-}
-
-// The first value of the slice variable name (a local or a global): the
-// two words of the expression value, or an empty slice (address 0,
-// length 0) without one.
-fn dfvm_let_slice(name: i64, value: i64) (r: i64)
-{
-    if value > 0 {
-        mut r = dfvm_slice_assign(name, value)
-    } else {
-        mut r = dfvm_ins_i64(0)
-        mut r = dfvm_assign(name)
-        mut r = dfvm_ins_i64(0)
-        mut r = dfvm_assign(sl_len_name(name))
-    }
     mut r = 0
 }
 
@@ -15862,7 +16227,7 @@ fn dfvm_route_body(i: i64) (r: i64)
     let fnidx: i64 = 0
     let next: i64 = 0
     let av: i64 = 0
-    let t: i64 = 0
+    let code: i64 = 0
     mut base = i * 40
     mut name = __mem_load(g_route_state + base + 32)
     mut conds = __mem_load(g_route_state + base + 40)
@@ -15890,9 +16255,8 @@ fn dfvm_route_body(i: i64) (r: i64)
     mut g_dfvm_match_depth = 0
     mut r = dfvm_update_offset(name)
     mut r = dfvm_func_begin(name)
-    mut r = dfvm_var_add(bind, 0)
-    mut r = dfvm_slot_decl("param", bind)
-    mut g_var_count = 1
+    mut code = type_code(ck_route_type(i, 0))
+    mut g_var_count = dfvm_param_decl(bind + 0, code, 0, "param")
     mut j = 0
     while j < n {
         mut cond = __mem_load(conds + j * 8)
@@ -15911,16 +16275,17 @@ fn dfvm_route_body(i: i64) (r: i64)
                 mut av = __mem_load(conds + 512 + j * 8)
                 if dfvm_route_var(av) == 1 {
                     if my_str_eq(av, bind) == 0 {
-                        mut t = dfvm_temp(av)
-                        mut r = dfvm_ins_slot(64, 0, bind)
-                        mut r = dfvm_ins_slot(65, t, av)
+                        mut r = dfvm_words_decl(av, code_words(code))
+                        mut r = var_type_add(av, code)
+                        mut r = dfvm_words_push(bind, 0, code_words(code))
+                        mut r = dfvm_words_pop(av, 0, code_words(code))
                     }
                 }
                 mut r = dfvm_expr(cond)
                 mut next = dfvm_br_fwd(82)
             }
-            mut r = dfvm_ins_slot(64, 0, bind)
-            mut r = dfvm_ins_call(fnidx, 1)
+            mut r = dfvm_words_push(bind, 0, code_words(code))
+            mut r = dfvm_ins_call(fnidx, code_words(code))
             mut r = dfvm_ins(84)
             if cond > 0 {
                 mut r = dfvm_br_here(next)
@@ -16961,7 +17326,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
         mut g_dfvm_ret_code = type_code(extract_type(rets))
     }
     mut rc = g_dfvm_ret_code
-    if code_is_slice(rc) == 1 {
+    if code_is_wide(rc) == 1 {
         if ast_field(nd, g_ast_kind) == 24 {
             mut r = error_at(ast_line(nd), "a coroutine cannot give a slice; give its address and its length", name)
             mut rc = 0
@@ -16989,7 +17354,6 @@ fn dfvm_func_body(nd: i64) (r: i64)
     if ast_field(nd, g_ast_kind) == 19 {
         if extract_next(rets) > 0 {
             mut g_dfvm_multi = rets
-            mut r = dfvm_multi_check(nd)
         }
     }
     // When the function has a result and its last statement is an
@@ -17053,24 +17417,11 @@ fn dfvm_func_body(nd: i64) (r: i64)
     if g_dfvm_multi > 0 {
         mut r = dfvm_multi_ret()
     } else {
-    if code_is_slice(rc) == 1 {
-        // a slice result: both words, with ret2
-        mut rn = extract_name(rets)
-        if rn > 0 {
-            mut r = dfvm_push_name(rn)
-            mut r = dfvm_push_name(sl_len_name(rn))
-        } else {
-            mut r = dfvm_ins_i64(0)
-            mut r = dfvm_ins_i64(0)
-        }
-        mut r = dfvm_ins(85)
+    mut r = dfvm_retval(rets, code_words(rc))
+    if fkind == 24 {
+        mut r = dfvm_ins(145)
     } else {
-        mut r = dfvm_retval(rets)
-        if fkind == 24 {
-            mut r = dfvm_ins(145)
-        } else {
-            mut r = dfvm_ins(84)
-        }
+        mut r = dfvm_ret(code_words(rc))
     }
     }
     mut g_dfvm_multi = saved_multi
@@ -17084,53 +17435,49 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut r = 0
 }
 
-// The slot (or, for a slice, the two slots) of the parameter or result
-// variable name of type code c, from slot lvc on, declared as kind
-// ("param" or "ret"; the length of a slice result is a "local").
-// Returns the next free slot.
+// The slots of the parameter or result variable name of type code c, one
+// for every word, from slot lvc on, declared as kind ("param" or "ret";
+// all but the first word of a result are a "local").  Returns the next
+// free slot.
 fn dfvm_param_decl(name: i64, c: i64, lvc: i64, kind: string) (r: i64)
 {
     let hn: string = 0
+    let i: i64 = 0
     if code_is_vec(c) == 1 {
         mut r = compile_error("a vector is a local of a kernel fn, not a parameter or a result", name)
         mut c = 0
     }
-    mut r = dfvm_var_add(name, lvc)
-    mut r = var_type_add(name, c)
-    mut r = dfvm_slot_decl(kind, name)
-    mut r = lvc + 1
-    if code_is_slice(c) == 1 {
-        mut hn = sl_len_name(name)
-        mut r = dfvm_var_add(hn, lvc + 1)
-        if my_str_eq(kind, "param") == 1 {
-            mut r = dfvm_slot_decl("param", hn)
+    while i < code_words(c) {
+        mut hn = dfvm_field_slot_name(name, i * 8)
+        mut r = dfvm_var_add(hn, lvc + i)
+        if i == 0 || my_str_eq(kind, "param") == 1 {
+            mut r = dfvm_slot_decl(kind, hn)
         } else {
             mut r = dfvm_slot_decl("local", hn)
         }
-        mut r = lvc + 2
+        mut i = i + 1
     }
+    mut r = var_type_add(name, c)
+    mut r = lvc + i
 }
 
-// The value that a function returns: its result variable, or 0 when it
-// declares no result.
-fn dfvm_retval(rets: i64) (r: i64)
+// Push the n words of the value that a function returns: those of its
+// result variable, or 0 when it declares no result.
+fn dfvm_retval(rets: i64, n: i64) (r: i64)
 {
-    let rn: i64 = 0
-    let roff: i64 = 0
-    if rets > 0 {
-        mut rn = extract_name(rets)
-        if rn > 0 {
-            mut roff = var_lookup(rn)
-            if roff >= 0 {
-                mut r = dfvm_ins_slot(64, roff, rn)
-            } else {
-                mut r = dfvm_ins(4)
-            }
-        } else {
-            mut r = dfvm_ins(4)
-        }
+    let name: i64 = 0
+    if rets > 0 { mut name = extract_name(rets) }
+    if name > 0 {
+        if var_lookup(name) < 0 { mut name = 0 }
+    }
+    if name > 0 {
+        mut r = dfvm_words_push(name, 0, n)
     } else {
         mut r = dfvm_ins(4)
+        while n > 1 {
+            mut r = dfvm_ins_i64(0)
+            mut n = n - 1
+        }
     }
     mut r = 0
 }
@@ -22701,8 +23048,12 @@ fn do_dfvm_codegen(func_list: i64) (r: i64)
 fn do_codegen() (r: i64)
 {
     mut r = ck_program()
-    mut r = init_codegen()
-    mut r = do_dfvm_codegen(g_func_list)
+    // The code of a program with an error is not made: it would give a
+    // second message for most mistakes.
+    if g_compile_errors == 0 {
+        mut r = init_codegen()
+        mut r = do_dfvm_codegen(g_func_list)
+    }
     if g_out_arg == 0 {
         mut r = compile_error("no output file", 0)
     }
@@ -22724,8 +23075,10 @@ fn do_graph(path: i64) (r: i64)
 {
     mut r = eg_build(path)
     mut r = ck_program()
-    mut r = init_codegen()
-    mut r = do_dfvm_codegen(g_func_list)
+    if g_compile_errors == 0 {
+        mut r = init_codegen()
+        mut r = do_dfvm_codegen(g_func_list)
+    }
     if g_out_arg == 0 {
         mut r = compile_error("no output file", 0)
     }

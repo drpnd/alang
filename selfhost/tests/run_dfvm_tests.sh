@@ -1211,7 +1211,7 @@ fn main() (r: i64) {
     mut p.y = 1
     mut r = 0
 }' \
-    "error: line 7: a value of type i64 has no fields: y"
+    "error: line 7: a value of type i64 has no fields (the address of a struct NAME has the type *NAME): y"
 
 if [ "${DFVM_NATIVE:-1}" = "0" ]; then
     echo "(left out: DFVM_NATIVE=0)"

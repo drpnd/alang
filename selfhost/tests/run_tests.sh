@@ -1415,10 +1415,11 @@ compile_fails "error_closure_uses_its_own_variable" \
     'fn main() (r: i64) { let f = |n| f(n - 1) println(f(3)) mut r = 0 }' \
     "a closure cannot use the variable it is stored in (the variable has no value yet when the closure is made): f"
 
-compile_fails "error_closure_uses_struct_variable" \
+# Every word of a struct variable is taken over.
+compile_and_run "closure_uses_struct_variable" \
     'struct Point { x: i64, y: i64 }
-fn main() (r: i64) { let p: Point = Point { x: 1, y: 2 } let f = |n| n + p.y println(f(3)) mut r = 0 }' \
-    "a closure cannot use a struct variable of the function around it: p"
+fn main() (r: i64) { let p: Point = Point { x: 1, y: 2 } let f = |n| n + p.y mut p.y = 50 println(f(3)) mut r = 0 }' \
+    "5"
 
 compile_fails "error_closure_result_without_block" \
     'fn main() (r: i64) { let g = |x: i64| (r: i64) x + 1 mut r = 0 }' \
@@ -2083,7 +2084,7 @@ fi
 compile_fails "error_several_results_too_many_words" \
     'fn nine() (a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64) { mut a = 1 }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 1: the results of a function take 8 words at most (a slice is 2): nine"
+    "line 1: the results of a function take 8 words at most (a slice is 2, a struct the words of its fields): nine"
 
 echo ""
 echo "--- Literals, escapes and the last expression ---"
@@ -2723,7 +2724,7 @@ compile_fails "error_slice_types_differ" \
 fn main() (r: i64) {
     let xs: [f32] = make([f32], 3)
     mut r = f(xs)
-}' "line 4: the slice types differ; expected: \[f64\]"
+}' "line 4: expected \[f64\], and this is \[f32\]: f"
 
 compile_fails "error_slice_expected" \
     'fn f(xs: [f32]) (r: i64) { mut r = xs.len }
@@ -2745,7 +2746,7 @@ compile_fails "error_slice_set_length" \
 
 compile_fails "error_slice_element_type" \
     'fn main() (r: i64) { let xs: [f16] = make([f16], 3) mut r = 0 }' \
-    "the elements of a slice are one of i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 bf16: f16"
+    "this type is not built yet: f16"
 
 compile_fails "error_slice_global_value" \
     'let G: [i64] = 5
@@ -3218,12 +3219,12 @@ compile_fails "error_field_of_no_struct" \
 let G: i64 = 0
 fn main() (r: i64) { mut G.x = 3
     mut r = 0 }' \
-    "line 3: only a field of a struct variable of this function can be set: x"
+    "line 3: a value of type i64 has no fields"
 compile_fails "error_reading_a_field_of_no_struct" \
     'struct P { x: i64 }
 let G: i64 = 0
 fn main() (r: i64) { println(G.x) mut r = 0 }' \
-    "line 3: only a struct variable of this function has fields that can be read: x"
+    "line 3: a value of type i64 has no fields"
 compile_fails "error_global_twice" \
     'let G: i64 = 1
 let G: i64 = 2
@@ -3498,12 +3499,305 @@ compile_fails type_struct_read "struct P { x: i64 }
 fn main() (r: i64) { let p: P = P { x: 1 } println(p.z) mut r = 0 }" "line 2: the struct P has no such field: z"
 compile_fails type_struct_unknown "fn main() (r: i64) { let p = Q { x: 1 } mut r = 0 }" \
     "line 1: there is no struct of this name: Q"
-compile_fails type_slice_payload "enum E { A([f32]) }
-fn main() (r: i64) { mut r = 0 }" "line 1: a variant holds one word, and a slice has two"
 compile_fails type_yield "coro g() (r: stream<i64>) { yield \"a\" }
 fn main() (r: i64) { mut r = 0 }" "line 1: expected i64, and this is string"
 compile_fails type_yield_port "coro g() (a: stream<i64>, b: stream<string>) { yield b <- 2.5 }
 fn main() (r: i64) { mut r = 0 }" "line 1: expected string, and this is"
+
+# A struct is a value like a number: it is copied as a whole, it is a
+# parameter, a result, a field and an element, and it has an address when
+# it lies in memory (parser.al, "Values of several words" and "Places").
+echo ""
+echo "--- Structs ---"
+PT='struct Point { x: i64, y: i64 }
+struct Rect { tl: Point, br: Point, name: string }
+fn show(p: Point) { print(p.x) print(",") println(p.y) }
+fn add(a: Point, b: Point) (r: Point) { Point { x: a.x + b.x, y: a.y + b.y } }
+'
+# a copy is a value of its own; its fields may be given in any order, and
+# one that is not given is 0
+compile_and_run "struct_copy" "$PT"'fn main() (r: i64) {
+    let a = Point { y: 2, x: 1 }
+    let b = a
+    mut b.x = 10
+    show(a)
+    show(b)
+    mut b = Point { x: b.y, y: b.x }
+    show(b)
+    let c: Point
+    show(c)
+    let d = Rect { br: a, name: "d" }
+    show(d.tl)
+    show(d.br)
+    println(d.name)
+    mut d.tl = d.br
+    mut d.tl.x += 5
+    show(d.tl)
+    mut r = 0
+}' "1,2 10,2 2,10 0,0 0,0 1,2 d 6,2"
+compile_and_run "struct_parameters_and_results" "$PT"'fn mk(a: i64, b: i64) (r: Rect) {
+    mut r.tl = Point { x: a, y: b }
+    mut r.br.x = a * 10
+    mut r.br.y = b * 10
+    mut r.name = "rect"
+}
+fn area(r: Rect) (a: i64) { (r.br.x - r.tl.x) * (r.br.y - r.tl.y) }
+fn turn(p: Point) (q: Point, n: i64) { mut q = Point { x: p.y, y: p.x } mut n = p.x + p.y }
+fn early(n: i64) (r: Point) { if n > 5 { return Point { x: n, y: 1 } } mut r.y = 7 }
+fn main() (r: i64) {
+    show(add(add(Point { x: 1, y: 2 }, Point { x: 10, y: 20 }), Point { x: 100, y: 200 }))
+    println(add(Point { x: 1 }, Point { x: 2 }).x)
+    let q = mk(2, 3)
+    show(q.br)
+    println(area(q))
+    println(area(mk(1, 1)))
+    println(mk(4, 5).br.y)
+    let (t, n) = turn(q.tl)
+    show(t)
+    println(n)
+    show(early(9))
+    show(early(1))
+    mk(1, 2)
+    mut r = 0
+}' "111,222 3 20,30 486 81 50 3,2 5 9,1 0,7"
+# 24 words: more than the registers of the arguments take
+compile_and_run "struct_parameters_on_the_stack" 'struct Eight { a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64 }
+fn sum(x: Eight) (r: i64) { x.a + x.b * 2 + x.c * 3 + x.d * 4 + x.e * 5 + x.f * 6 + x.g * 7 + x.h * 8 }
+fn three(x: Eight, y: Eight, z: Eight) (r: i64) { sum(x) + sum(y) * 1000 + sum(z) * 1000000 }
+fn step(x: Eight) (r: Eight) { mut r = x mut r.a = x.h mut r.h = x.a }
+fn main() (r: i64) {
+    let e = Eight { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 }
+    println(sum(e))
+    println(three(e, step(e), step(step(e))))
+    mut r = 0
+}' "204 204155204"
+compile_and_run "struct_conversions_of_fields" 'struct V { f: f64, s: f32, w: i32, b: bool, u: u8 }
+fn main() (r: i64) {
+    let n = 3
+    let big = 1 << 40 | 300
+    let v = V { f: n, s: 1.1, w: big, b: n > 2, u: big }
+    println(v.f)
+    println(v.s)
+    println(v.w)
+    println(v.u)
+    if v.b { println("yes") }
+    mut v.f = n + 1
+    println(v.f / 8)
+    mut r = 0
+}' "3.0 1.1 300 44 yes 0.5"
+compile_and_run "struct_globals" "$PT"'let g_p: Point = Point { x: 3, y: -4 }
+let g_r = Rect { tl: Point { y: 7, x: 6 }, br: Point { x: 1 } }
+let g_q: Point
+fn main() (r: i64) {
+    show(g_p)
+    show(g_r.tl)
+    show(g_r.br)
+    println(g_r.name == 0)
+    mut g_p = add(g_p, g_r.tl)
+    mut g_p.y += 5
+    mut g_r.br = g_p
+    show(g_r.br)
+    show(g_q)
+    mut r = 0
+}' "3,-4 6,7 1,0 1 9,8 0,0"
+# make(T), the fields behind an address, *p and &place
+compile_and_run "struct_addresses" 'struct Point { x: i64, y: i64 }
+struct Node { val: i64, next: *Node, at: Point }
+fn push(head: *Node, v: i64) (r: *Node) { mut r = make(Node) mut r.val = v mut r.next = head }
+fn bump(p: *Point) { mut p.x += 1 }
+fn main() (r: i64) {
+    let list: *Node = 0
+    for i in 1..5 { mut list = push(list, i * i) }
+    let n = list
+    let sum = 0
+    while n != 0 { mut sum = sum * 100 + n.val mut n = n.next }
+    println(sum)
+    mut list.next.at.y = 77
+    println(list.next.at.y + list.next.next.val)
+    let p = &list.next.at
+    bump(p)
+    bump(p)
+    mut *p = Point { x: p.y, y: p.x }
+    println(list.next.at.x)
+    println((*p).y)
+    let y = &p.y
+    mut *y += 100
+    println(*y + p.y)
+    let copy = *p
+    mut p.x = 0
+    println(copy.x)
+    println(__size_of(Node))
+    mut r = 0
+}' "16090401 81 77 2 204 77 32"
+compile_and_run "addresses_of_numbers" 'struct S { f: f32, w: i32, b: u8 }
+fn main() (r: i64) {
+    let big = 1 << 40 | 258
+    let a = make(i32)
+    mut *a = big
+    println(*a)
+    let bytes = make([u8], 4)
+    let b = &bytes[1]
+    mut *b = big
+    mut b[1] = 7
+    println(bytes[0] * 100 + bytes[1] * 10 + bytes[2])
+    let f = make(f32)
+    mut *f = 0.1
+    println(*f)
+    println(__size_of(u16) + __size_of(S) * 100 + __size_of([i64]) * 10000)
+    mut r = 0
+}' "258 27 0.1 162402"
+# a line that begins with * or & is a statement of its own
+compile_and_run "address_at_the_start_of_a_line" 'struct P { x: i64 }
+fn get(p: *P) (r: P) {
+    let n = 2
+    *p
+}
+fn main() (r: i64) {
+    let p = make(P)
+    mut p.x = 5
+    println(get(p).x)
+    println((2
+        * 3))
+    mut r = 0
+}' "5 6"
+compile_and_run "slices_of_structs" "$PT"'fn sum(xs: [Point]) (r: i64) { for p in xs { mut r += p.x * p.y } }
+fn main() (r: i64) {
+    let ps = make([Point], 4)
+    for i in 0..4 { mut ps[i] = Point { x: i, y: i + 1 } }
+    mut ps[2].y = 50
+    println(sum(ps))
+    println(sum(ps[1..3]))
+    let e = &ps[3]
+    mut e.x = 1000
+    show(ps[3])
+    println(ps[ps[1].x].y)
+    let rs = make([Rect], 2)
+    mut rs[1].br.y = 9
+    mut rs[1].tl = ps[2]
+    mut rs[0] = rs[1]
+    println(rs[0].tl.y + rs[0].br.y)
+    println(rs[0].name == 0)
+    mut r = 0
+}' "114 102 1000,4 2 59 1"
+compile_and_run "slices_of_slices_and_strings" 'fn main() (r: i64) {
+    let names = make([string], 2)
+    mut names[0] = "zero"
+    mut names[1] = "one"
+    for s in names { println(s) }
+    let grid = make([[i64]], 3)
+    for i in 0..3 { mut grid[i] = make([i64], i + 1) }
+    mut grid[2][1] = 8
+    println(grid[2][1] + grid[1].len)
+    for row in grid { print(row.len) }
+    let cut = grid[1..3]
+    println(cut[1][1..3][0])
+    mut r = 0
+}' "zero one 10 123 8"
+compile_fails "slice_of_structs_bounds" "$PT"'fn main() (r: i64) { let ps = make([Point], 2) mut ps[1].z = 1 mut r = 0 }' \
+    "line 5: the struct Point has no such field: z"
+compile_and_run "struct_closures" "$PT"'fn each(f: i64, n: i64) (r: i64) { mut r = f(n) }
+fn main() (r: i64) {
+    let a = Point { x: 1, y: 2 }
+    let d = Rect { br: a, name: "box" }
+    let f = |k: i64| d.br.y * k + a.x
+    mut a.x = 1000
+    println(f(3))
+    println(each(f, 4))
+    let h = |p: Point| (o: Point) { mut o = add(p, d.br) }
+    show(h(Point { x: 5, y: 5 }))
+    let g = |p: Point| add(p, p)
+    show(g(d.br))
+    println(g(a).x)
+    mut r = 0
+}' "7 9 6,7 2,4 2000"
+compile_and_run "struct_in_enum_match_and_if" "$PT"'enum Shape { Dot(Point), Box(Rect), Line([i64]), None }
+fn size(s: Shape) (r: i64) {
+    match s {
+        Dot(p) => p.x + p.y
+        Box(b) => b.br.x - b.tl.x
+        Line(xs) => xs.len
+        None => -1
+    }
+}
+fn main() (r: i64) {
+    let a = Point { x: 1, y: 2 }
+    println(size(Dot(a)))
+    println(size(Box(Rect { tl: a, br: Point { x: 30 } })))
+    println(size(Line(make([i64], 5))))
+    println(size(None))
+    let c = if a.x == 1 { Point { x: 8, y: 9 } } else { a }
+    show(c)
+    let m = match a.y { 1 => a, 2 => Point { x: a.y, y: 0 }, _ => Point { x: 0 } }
+    show(m)
+    mut r = 0
+}' "3 29 5 -1 8,9 2,0"
+compile_and_run "struct_route" "$PT"'fn left(p: Point) (r: i64) { p.x }
+fn right(p: Point) (r: i64) { p.y * 100 }
+route side { p if p.x < 0 => left, q if q.y > 5 => right, _ => left }
+fn main() (r: i64) {
+    println(side(Point { x: -3, y: 9 }))
+    println(side(Point { x: 3, y: 9 }))
+    println(side(Point { x: 3, y: 2 }))
+    mut r = 0
+}' "-3 900 3"
+# a program that has a function make of its own calls that one
+compile_and_run "own_function_make" 'fn make(n: i64) (r: i64) { mut r = n + 1 }
+fn main() (r: i64) { let n = 4 println(make(n)) println(make([i64], n).len) mut r = 0 }' "54"
+
+# struct_error NAME STATEMENTS MESSAGE: the statements, on line 6 of a
+# program, are an error
+struct_error() {
+    compile_fails "struct_$1" "struct Point { x: i64, y: i64 }
+struct Other { x: i64, y: i64 }
+struct W { w: i32, p: Point }
+fn f(p: Point) (r: i64) { p.x } fn g() (r: Point) { }
+fn main() (r: i64) { let p = Point { x: 1, y: 2 } let w = make(W)
+$2
+mut r = 0 }" "line 6: $3"
+}
+struct_error print 'println(p)' 'println writes numbers and strings, and this is Point'
+struct_error plus 'println(p.x + p)' 'expected i64, and this is Point'
+struct_error compare 'let q = p if p == q { }' \
+    'values of this type are not compared as a whole; compare their fields or elements: Point'
+struct_error let_type 'let q: Other = p' 'expected Other, and this is Point: q'
+struct_error argument 'f(Other { x: 1 })' 'expected Point, and this is Other: f'
+struct_error argument_number 'f(5)' 'expected Point, and this is a whole number: f'
+struct_error element 'let q = make([Point], 2) mut q[0] = 5' 'expected Point, and this is a whole number'
+struct_error field_twice 'let q = Point { x: 1, x: 2 }' 'this field has a value already: x'
+struct_error condition 'if p { }' 'expected bool, and this is Point'
+struct_error float_field 'let q = Point { x: 1.5 }' 'expected i64, and this is a float: x'
+struct_error field_of_field 'println(w.p.z)' 'the struct Point has no such field: z'
+struct_error field_of_number 'mut p.x.y = 5' 'a value of type i64 has no fields'
+struct_error address_of_variable 'let a = &p' '& takes a place in memory'
+struct_error address_of_narrow_field 'let a = &w.w' 'a field of this type takes a word of 8 bytes in its struct'
+struct_error deref_number 'println(*p.x)' '\* gives the value at an address of the type \*T, and this is: i64'
+struct_error make_count 'let q = make(Point, 3)' 'make(T) makes one T and gives its address'
+struct_error other_address 'let q: *Other = make(Point)' 'expected \*Other, and this is \*Point: q'
+struct_error raw_store '__mem_store(p, 5)' 'a value of this struct cannot stand here; use its fields'
+struct_error set_of_call 'mut g().x = 5' 'expected = or an operator such as += after the place that mut changes'
+struct_error part_of_number 'println(p.x[0..1].len)' 'expected a slice, and this is: i64'
+compile_fails "struct_holds_itself" 'struct L { v: i64, next: L }
+fn main() (r: i64) { mut r = 0 }' "line 1: a struct cannot hold itself"
+compile_fails "struct_holds_itself_through_another" 'struct A { b: B }
+struct B { v: i64, a: A }
+fn main() (r: i64) { mut r = 0 }' "a struct cannot hold itself"
+compile_fails "struct_vector_field" 'struct V { v: f32x8 }
+fn main() (r: i64) { mut r = 0 }' "line 1: a vector is a local of a kernel fn only, not a field: v"
+compile_fails "struct_in_extern" 'struct P { x: i64 }
+extern fn draw(p: P) (r: i64)
+fn main() (r: i64) { mut r = 0 }' "line 2: an extern fn takes and gives words and slices of numbers"
+compile_fails "struct_in_export" 'struct P { x: i64 }
+export fn draw(p: P) (r: i64) { p.x }
+fn main() (r: i64) { mut r = 0 }' "line 2: an export fn takes and gives words and slices of numbers"
+compile_fails "struct_route_result" 'struct P { x: i64 }
+fn same(p: P) (r: P) { p }
+route one { _ => same }
+fn main() (r: i64) { mut r = 0 }' "line 2: the handler of a route gives one word"
+compile_fails "struct_route_types" 'struct P { x: i64 }
+fn a(p: P) (r: i64) { p.x }
+fn b(n: i64) (r: i64) { n }
+route one { p if p.x > 1 => a, _ => b }
+fn main() (r: i64) { mut r = 0 }' "line 3: the handlers of a route take values of one type; an arm before takes P: b"
 
 # Division by zero ends the program with the file and the line, like an
 # index outside a slice: / and %, with and without a sign, in functions

@@ -525,10 +525,10 @@
 | 1.5
 == test_recursion 126
 == test_route 0
-| ipv4_handler: 1
-| ipv6_handler: 2
-| drop_handler: 0
-| route test passed
+| ipv4, length 60
+| ipv6, length 1280
+| dropped
+| 120
 == test_route_dispatch 0
 | dispatch(4) = 4
 | dispatch(6) = 6

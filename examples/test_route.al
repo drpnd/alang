@@ -1,16 +1,20 @@
-// Test route construct: content-based dispatch
-// Routes are parsed and compiled — currently just skips the declaration
-// but allows route syntax in programs
+// A route calls one of several functions, its handlers, by what a value is.
+// The value has the type of the parameter that the handlers take.
 
-fn ipv4_handler(pkt: i64) (r: i64) {
+struct Packet { ethertype: i64, len: i64 }
+
+fn ipv4_handler(pkt: Packet) (r: i64) {
+    println(__str_cat("ipv4, length ", __str_fmt_int(pkt.len)))
     mut r = 1
 }
 
-fn ipv6_handler(pkt: i64) (r: i64) {
+fn ipv6_handler(pkt: Packet) (r: i64) {
+    println(__str_cat("ipv6, length ", __str_fmt_int(pkt.len)))
     mut r = 2
 }
 
-fn drop_handler(pkt: i64) (r: i64) {
+fn drop_handler(pkt: Packet) (r: i64) {
+    println("dropped")
     mut r = 0
 }
 
@@ -20,16 +24,10 @@ route PacketClassifier {
     _ => drop_handler
 }
 
-fn main() (r: i32) {
-    // Test that functions work
-    let v1 = ipv4_handler(0)
-    let v2 = ipv6_handler(0)
-    let v3 = drop_handler(0)
-    
-    __print_str_ln(__str_cat("ipv4_handler: ", __str_fmt_int(v1)))
-    __print_str_ln(__str_cat("ipv6_handler: ", __str_fmt_int(v2)))
-    __print_str_ln(__str_cat("drop_handler: ", __str_fmt_int(v3)))
-    
-    __print_str_ln("route test passed")
+fn main() (r: i64) {
+    let v1 = PacketClassifier(Packet { ethertype: 0x0800, len: 60 })
+    let v2 = PacketClassifier(Packet { ethertype: 0x86DD, len: 1280 })
+    let v3 = PacketClassifier(Packet { ethertype: 1, len: 5 })
+    println(v1 * 100 + v2 * 10 + v3)
     mut r = 0
 }
