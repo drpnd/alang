@@ -133,6 +133,11 @@ main(int argc, const char *const argv[])
         else if (strcmp(argv[i], "--mach-o") == 0) loader = ARCH_LD_MACH_O;
         else if (strcmp(argv[i], "--elf") == 0) loader = ARCH_LD_ELF;
         else if (strcmp(argv[i], "--exec") == 0) { loader = ARCH_LD_ELF; exec_mode = 1; }
+        else if (strncmp(argv[i], "--", 2) == 0) {
+            /* It became the name of the output file */
+            fprintf(stderr, "Unknown option: %s\n", argv[i]);
+            usage(argv[0]);
+        }
         else if (!infile) infile = argv[i];
         else outfile = argv[i];
     }
