@@ -23,7 +23,8 @@ It features:
 - **Data flow pipelines** — `source |> map |> filter |> reduce |> sink`
 - **Closures** — `|x| x * 2`, callable via `__call_fn`
 - **Channels** — buffered, ring-buffer based, with cooperative scheduler
-- **Enums & pattern matching** — algebraic data types with tuple variants
+- **Enums & pattern matching** — `match` on variants, numbers, characters and strings, as a statement or for its value
+- **A strict compiler** — what it does not know is an error with the file and the line, never a guess
 - **Self-hosting compiler** — written in alang, bootstrapped from C
 - **DFVM** — portable bytecode VM with interpreters in C, Swift, WASM, Rust
 - **No libc dependency** — direct syscalls (macOS, Linux, FreeBSD)
@@ -226,7 +227,7 @@ an assembler that run on the machine.
 ./selfhost/tests/run_fixed_point.sh /tmp/alang-fp   # the self-hosting fixed point
 ./selfhost/tests/run_tests.sh          # language features
 ./selfhost/tests/run_dfvm_tests.sh     # DFVM: assembly, bytecode, interpreter, machine code, WebAssembly
-./selfhost/tests/run_examples.sh       # every program in examples/
+./selfhost/tests/run_examples.sh       # every program in examples/, its status and its output
 ./selfhost/tests/run_cross_compile.sh  # the same for macOS, Linux and FreeBSD, aarch64 and x86-64
 ./selfhost/tests/run_kernel_tests.sh   # kernel functions (also run_vec_tests.sh: vector kernels)
 ./selfhost/tests/run_web_tests.sh      # WebAssembly modules (needs deno)

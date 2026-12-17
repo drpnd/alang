@@ -1774,10 +1774,11 @@ builtin function`; among them `__sched_wake`, `__prefetch`, the
 bootstrap compiler) and a name that is neither a variable nor a function
 (`undefined variable or function`).
 
-A call of a function that the file does not define is written as a call
-all the same (`call @NAME N`), so that a program can be compiled file by
-file: in an object file the assembler leaves such a call to the linker
-(see "Object files"), and everywhere else it reports `unknown function`.
+A call of a function that neither the file nor an import defines is an
+error (`unknown function`), unless `extern fn NAME(...)` declares it. Such
+a call is written as `call @NAME N`, so that a program can be compiled file
+by file: in an object file the assembler leaves it to the linker (see
+"Object files"), and everywhere else it reports `unknown function`.
 The other file must come from DFVM assembly too: the functions of a C
 library have other names and take their arguments another way, so a
 program cannot call them. Bytecode has no such call, and `--dfvm` reports
@@ -1949,10 +1950,11 @@ that runs it and needs machine code.
 An enum value is the address of 16 new bytes from `alloc`: the number of
 the variant and, at offset 8, the argument of a variant that has one.
 `match` keeps the value in a hidden local (`__dfvm_m`, and `__dfvm_m.1`
-and so on for a match inside a match), compares the number of the
-variant case by case, and stores the argument in the local a case names
-in parentheses. A case whose pattern is not a variant is left out, and
-when no case fits nothing happens.
+and so on for a match inside a match) and compares it case by case: the
+number of the variant, the value itself for numbers (`i64.eq`), or the text
+for strings (`str_eq`). It stores the argument of a variant in the local a
+case names in parentheses. The code of the case `_` follows without a
+comparison. When no case fits nothing happens.
 
 An array element `a[i]` is the 8 bytes at `a + i * 8`, read with
 `i64.load` and written with `i64.store`, so it needs machine code like
@@ -1970,14 +1972,13 @@ literal sets. A field is found its offset / 8 slots after the first
 slot of the local. A field that lies outside the slots of
 its local is an error (`field outside its variable`); this happens when a
 local that is not declared with its struct type gets a field the literal
-did not set. The field of anything else than a local
-has the value of what stands in front of the last name, and storing to it
-stores nothing.
+did not set. A field of anything else than a local is an error.
 
 Where the language leaves a choice, the DFVM output does this:
 
-- `&&` and `||` are `i64.and` and `i64.or`: both sides are always
-  evaluated.
+- `a && b` and `a || b` keep the value of `a` in a hidden local
+  (`__dfvm_sc`) and branch around the code of `b` when it decides. In a
+  `kernel fn` they are `i64.and` and `i64.or`: both sides are computed.
 - `>>` keeps the sign (`i64.shr`).
 - `!x` of a bool is `i64.eqz`. `!x` of an integer, the bitwise not, has
   no instruction of its own and is written as `push_i64 -1`, `i64.xor`.
@@ -1985,9 +1986,11 @@ Where the language leaves a choice, the DFVM output does this:
   `push_i64 1` and `push_i64 0`.
 - `for i in a..b` counts while `i < b`; `continue` goes to the step that
   adds 1.
-- A function with a result variable whose last statement is a call or
-  another expression returns the value of that statement. So
-  `fn f() -> (r: i64) { g() }` returns what `g` returns.
+- A function that never assigns its result variable and whose last
+  statement is a call or another expression returns the value of that
+  statement. So `fn f() (r: i64) { g() }` returns what `g` returns. An `if`
+  or a `match` there, behind `let x =`, `mut x =` and `return` becomes a
+  statement whose branches store into the variable or return.
 - `__mem_store` and `__byte_store` have the stored value as their value.
 
 The compiler and the assembler make their own system calls by name

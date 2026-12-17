@@ -11,18 +11,16 @@ Contents: [Messages of the tools](#messages-of-the-tools) ·
 
 | Who | Form | Examples |
 |---|---|---|
-| the compiler | `error: line N: MESSAGE` or `error: MESSAGE` on its standard output, status 1 | `error: undefined variable or function: y`, `error: line 18: a kernel fn calls no function: helper` |
-| the assembler | `FILE.dfasm:N: error: MESSAGE`, status 1, no output file | `unknown function: nothere`, `defined twice: twice` |
+| the compiler | `error: line N: MESSAGE`, for an imported file `error: FILE: line N: MESSAGE`, on standard error; status 1, no output file | `error: line 3: undefined variable or function: y`, `error: src/util.al: line 18: unknown function: helper` |
+| the compiler | `warning: line N: MESSAGE`; the output is written | `warning: line 9: unreachable code after return, break or continue` |
+| the assembler | `FILE.dfasm:N: error: MESSAGE`, status 1, no output file | `unknown function: nothere` (an `extern fn` that nobody defines) |
 | a program | `FILE.al:N: index I out of range for length N` on standard error, status 101 | a failed slice check |
 | the system | a signal: status 139 (11, a wrong address), 138 (10), 132 (4, an illegal instruction) | a null pointer, a stack overflow |
 
-Not every compiler error has a line (`undefined variable or function`
-has none: search for the name). The line of an error counts in the file
-where the mistake is, but the message does not name the file: with
-imports, look in each file at that line. The assembler's lines are lines
-of the `.dfasm` file: search it for the name in the message to find the
-alang function. Always look at the status of both tools in scripts: the
-compiler writes `PARSE DONE...` even when it fails.
+The compiler goes on after an error and shows the errors of several places
+in one run; the first one is the one to trust, since a later one may only
+follow from it. The assembler's lines are lines of the `.dfasm` file:
+search it for the name in the message to find the alang function.
 
 [Language](language.md#what-the-compiler-reports) lists what the
 compiler reports and what it does not.
@@ -32,12 +30,10 @@ compiler reports and what it does not.
 Some mistakes compile and run, with a wrong result. Check these first when
 a number is off ([pitfalls](pitfalls.md) has the whole list):
 
-- `x = 1` without `mut` does nothing; `mut x &= 1` (and `^=`, `<<=`,
-  `>>=`) sets 0.
-- `&&` and `||` evaluate both sides, as bitwise operators: `2 && 1` is 0,
-  and `while p < s.len && s[p] == c` reads `s[s.len]`.
-- `let v = if ...` and `let v = match ...` break the rest of the function.
-- `?` is ignored; `match` on numbers does nothing.
+- Types are not checked: a string, a float or an address goes into an
+  `i64`, and a `u8` variable holds 300.
+- A second `let x` in a function assigns the first one, also in a block.
+- A `match` without `_` runs no arm for a value that has none.
 - `println` of a string variable prints its address, of a float its bits.
 - A struct result keeps only its first field.
 
@@ -76,7 +72,7 @@ see where a program crashes on macOS, build it as an object file with the
 C library and run it under `lldb`:
 
 ```bash
-parser prog.al prog.dfasm > /dev/null
+parser prog.al prog.dfasm
 dfvm-as prog.dfasm prog.o --object --libc && cc prog.o -o prog_dbg
 lldb --batch -o run -k bt -k quit ./prog_dbg
 ```
@@ -117,13 +113,13 @@ The `.dfasm` file is text, one instruction per line, a function between
 what the compiler made of a line:
 
 ```bash
-parser prog.al prog.dfasm > /dev/null
+parser prog.al prog.dfasm
 grep -n '^\.func\|^\.coro\|^\.kernel' prog.dfasm      # the functions
 sed -n '/^\.func @walk/,/^\.endfunc/p' prog.dfasm      # one of them
 ```
 
-When a statement seems to do nothing, look for it there: a statement that
-the compiler dropped is missing from the text. `dfvm/ASSEMBLY.md` describes
+When a statement seems to do something else, look at it there.
+`dfvm/ASSEMBLY.md` describes
 every instruction. To try a change quickly, `dfvm-as prog.dfasm --run`
 runs the text without writing a file.
 

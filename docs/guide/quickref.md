@@ -19,10 +19,9 @@ dfvm-as build/app.dfasm --run ARGS...   # run from memory, no file
   ([install](install.md)).
 - Imports are relative to the folder the compiler runs in. A project has
   a link `lib -> $ALANG_HOME/lib` and builds from its top.
-- The compiler prints `PARSE DONE...` without line ends even when it
-  fails: test its exit status. Errors: `error: line N: ...` (compiler),
-  `FILE.dfasm:N: error: ...` (assembler: `unknown function`,
-  `defined twice`).
+- Errors go to the standard error with status 1: `error: line N: ...` for
+  the file that is compiled, `error: FILE: line N: ...` for an imported
+  one. What the compiler does not know is an error, never a guess.
 - A failed slice check prints `FILE:LINE: index I out of range for length
   N` and exits 101. Crash locations: [debugging](debugging.md#crashes).
 
@@ -107,12 +106,16 @@ one argument
 | | |
 |---|---|
 | declare | `let x: i64 = 0` (type optional: `let x = 0`) |
-| assign | `mut x = x + 1`, `mut a[i] = v`, `mut p.x = v`; also `+= -= *= /= %=` with `mut` |
+| assign | `mut x = x + 1`, `mut a[i] = v`, `mut p.x = v`; also `+= -= *= /= %= &= \|= ^= <<= >>=` with `mut` |
+| numbers | `42`, `-7`, `0xff`, `0b101`, `'a'`, `1.5`, `2e-3`; no `1_000` |
 | types | `i64` (all whole numbers are 64 bits: `i8`...`u64` are names only), `f64`, `f32`, `bool`, `string` (a C string's address), `[T]` slices, `chan<T>`, `msg`, structs, enums, `*T` (an address) |
 | functions | `fn f(a: i64, b: f64) (r: i64) { ...; mut r = ... }`; `(q: i64, rem: i64)` for two results, `let (a, b) = f()`; `return` alone ends |
-| control | `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in slice { }`, `break`, `continue` |
+| control | `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for i in 0..=n { }`, `for x in slice { }`, `loop { }`, `break`, `continue` |
+| conditions | `&& \|\| !` on `bool`s; `a && b` computes `b` only when `a` holds, `a \|\| b` only when it does not |
+| match | `match v { 0 => stmt, -1 => { ... }, _ => stmt }` on numbers, characters, strings, `bool`s, enum variants |
+| values | `let v = if c { 1 } else { 2 }`, `mut v = match n { 0 => 5, _ => 6 }`, `return if ...`; also as the last statement of a function |
 | structs | `struct P { x: i64, y: i64 }`, `let p: P = P { x: 1, y: 2 }`, `let q: P = 0` (all 0); copies on assignment and calls |
-| enums | `enum E { A(i64), B }`, `match e { A(v) => stmt, B => stmt }` (variants only, one statement per arm) |
+| enums | `enum E { A(i64), B }`, `match e { A(v) => stmt, B => { ... } }`; a variant holds at most one value |
 | slices | `make([T], n)` (zeroed, never freed), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
 | closures | `\|x: i64\| x * k`, `\|x: i64\| (r: i64) { ... }`; capture by copy; call `f(x)` or `__call_fn(f, x)` |
 | memory | `__malloc(n)`, `__release(p, n)`, `__mem_load(p)`, `__mem_store(p, v)`, `__byte_load(p, i)`, `__byte_store(p, i, v)` |
@@ -127,22 +130,21 @@ one argument
 | kernels | `kernel fn dot(a: [f32], b: [f32]) (r: f32) { let acc: f32x8 = 0.0 ... load(f32x8, a, i) ... sum(acc) }` |
 | host | `extern fn name(x: i64) (r: i64)`, `export fn name(...)` (web, iOS, C) |
 
-## The ten things that go wrong most
+## The things that go wrong most
 
-1. `x = v` without `mut` is dropped silently; so is `a[i] = v`.
-2. `&&` and `||` evaluate both sides and are bitwise: no
-   `i < s.len && s[i] ...` guards; `2 && 1` is 0.
-3. `let v = if ...` / `let v = match ...` break the function; set the
-   variable in each branch.
-4. `match` works on enum variants only; number arms are ignored.
-5. `?` does nothing; check results by hand (negative = error).
-6. `println(stringVariable)` prints an address; `println(float)` prints
+1. Types are not checked: a `string` or an `f64` goes into an `i64`
+   without a message, and whole numbers are always 64-bit with signed
+   comparisons: `u8` holds 300.
+2. `println(stringVariable)` prints an address; `println(float)` prints
    bits.
-7. `&=`, `^=`, `<<=`, `>>=` set 0; use `mut x = x & m`.
-8. Whole numbers are always 64-bit and comparisons signed: `u8` holds 300.
-9. A struct result returns only its first field; use several results.
-10. Imports are relative to the folder the compiler runs in; absolute
-    paths fail.
+3. A second `let x` in a function is the same `x`, also in a nested block.
+4. A struct result returns only its first field; use several results.
+5. There are no exceptions and no `?`: check results by hand (negative =
+   error).
+6. `if` and `match` give a value only behind `let v =`, `mut v =` and
+   `return`, and at the end of a function; not as an argument.
+7. Nothing is freed for you; `__str_cat` in a loop leaks.
+8. Imports are relative to the folder the compiler runs in.
 
 [Pitfalls](pitfalls.md) has the whole list.
 

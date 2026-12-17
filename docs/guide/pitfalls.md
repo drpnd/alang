@@ -1,9 +1,10 @@
 # Pitfalls
 
 Everything in this list was tried with the compiler and assembler of this
-repository. Most of it compiles without a message and gives a wrong
-result, so read the list before writing alang, and look here first when a
-number is off. The chapter named in each entry shows it in a program.
+repository. The compiler rejects what it does not know, with the file and
+the line, but it does not check types yet. So read the first list before
+writing alang, and look here first when a number is off. The chapter named
+in each entry shows it in a program.
 
 ## Silent mistakes
 
@@ -11,21 +12,12 @@ The compiler accepts these and says nothing:
 
 | Written | What happens | Write instead |
 |---|---|---|
-| `x = 2` | dropped | `mut x = 2` |
-| `a[i] = v`, `p.x = v` | dropped | `mut a[i] = v`, `mut p.x = v` |
-| `mut x &= m`, `^=`, `<<=`, `>>=` | `x` becomes 0 (`\|=` is a parse error) | `mut x = x & m` ([language](language.md#variables)) |
-| `a && b`, `a \|\| b` | both sides run; bitwise on the values: `2 && 1` is 0 | nested `if`s, or compare to get 0/1 first: `(a != 0) && (b != 0)` |
-| `while i < s.len && s[i] != c` | reads `s[s.len]`: slice check fails (status 101) | a flag: `while go == 1 { if i >= s.len { mut go = 0 } else { ... } }` |
-| `let v = if c { 1 } else { 2 }` | `v` is 0 and the rest of the function is lost | `let v: i64 = 2` then `if c { mut v = 1 }` |
-| `let v = match e { ... }` | the same | set a variable in each arm |
-| `match n { 0 => ..., _ => ... }` on a number | no arm runs | `if`/`else if` chains; `match` only on enum variants |
-| `f(x)?` | read as `f(x)`: the error goes on as a value | check the result: `if n < 0 { ... }` ([language](language.md#errors)) |
 | a second `let x` in a function | assigns the same `x`; no shadowing, also in nested blocks | distinct names |
 | a variable declared in a block | visible after the block too | (it is one variable per function) |
-| `if` as the last statement, meant as the result | the result is 0 | `mut r = ...` in each branch |
 | a call or store as the last statement of a function that never sets its result | its value becomes the result | end with `mut r = ...` |
-| `yield` in a `fn` | compiles; is not a coroutine | `coro` |
-| `mut r = x +` (operator, then `}`) | compiles, the missing operand is dropped | finish the expression |
+| an `if` or `match` as the last statement where one branch gives no value | no branch sets the result, which is 0 | a value in every branch |
+| `match n { 1 => ..., 2 => ... }` with another `n` | no arm runs | add the arm `_` |
+| `5 && 2` with whole numbers | the value of the side computed last, 2 | compare: `(a != 0) && (b != 0)` |
 | widths: `let b: u8 = 300` | holds 300: every whole number is 64 bits, nothing wraps | mask: `& 255` |
 | `u > 0` with `u: u64 = 0 - 1` | 0: comparisons are signed | compare the halves, or keep values below 2^63 |
 | `fn f(...) (r: S)` returning a struct | only the first field comes back; a struct literal there is an error | several results `(a: i64, b: i64)`, or fill memory the caller passes |
@@ -41,12 +33,10 @@ fn make_pair() (r: Pair) {
 
 fn main() (r: i64) {
     let x: i64 = 1
-    x = 2                          // no mut: dropped
+    if x == 1 {
+        let x: i64 = 2             // the same x
+    }
     println(x)
-    println(2 && 1)                // bitwise
-    let y: i64 = 6
-    mut y &= 3                     // sets 0
-    println(y)
     let big: u8 = 300
     println(big)                   // no wrapping
     let u: u64 = 0 - 1
@@ -54,11 +44,10 @@ fn main() (r: i64) {
     let p: Pair = make_pair()
     println(p.a)
     println(p.b)                   // only the first word came back
-    let n: i64 = 1
     let w: i64 = 0
-    match n {
-        1 => mut w = 1,
-        _ => mut w = 2
+    match x {
+        0 => mut w = 1,
+        1 => mut w = 2
     }
     println(w)                     // no arm ran
     mut r = 0
@@ -66,9 +55,7 @@ fn main() (r: i64) {
 ```
 
 ```output
-1
-0
-0
+2
 300
 0
 1
@@ -76,11 +63,27 @@ fn main() (r: i64) {
 0
 ```
 
+## What the compiler stops
+
+These compiled silently in older versions, or do in other languages. Now
+each is an error with its line:
+
+| Written | Write instead |
+|---|---|
+| `x = 2`, `a[i] = v`, `p.x = v` | `mut x = 2`, `mut a[i] = v`, `mut p.x = v` |
+| `mut cuont = 2` with no variable `cuont` | the right name; a new variable starts with `let` |
+| `x + 1` or `x == 2` as a statement | `mut x = x + 1`, `mut x = 2` |
+| `f(x)?` | check the result: `if n < 0 { ... }` ([language](language.md#errors)) |
+| `println(if c { 1 } else { 2 })` | `let v = if c { 1 } else { 2 }`, then `println(v)` |
+| `yield` in a `fn` | `coro` |
+| `1_000`, `0b102`, `x as i32`, `&x`, `+x` | the language has none of them |
+| a misspelled call | the message is `unknown function: NAME`; `extern fn` declares one of another object file |
+| the same function, global, struct, field or parameter twice | one of them |
+
 ## Numbers and text
 
 - `/` truncates toward zero and `%` takes the sign of the dividend:
   `-7 / 2` is -3, `-7 % 2` is -1. `>>` keeps the sign: `-8 >> 1` is -4.
-- No `0b101`, no `1_000`, no `for i in 0..=n` (write `0..n + 1`).
 - `println(s)` of a string held in a variable prints its address: use
   `__print_str_ln(s)`. `print` and `println` of a string literal work.
 - `println(x)` of an `f64` prints its bits; `__fprint(x)` prints the whole
@@ -108,10 +111,8 @@ fn main() (r: i64) {
   139).
 - No generics: `fn f<T>` takes `T` as `i64`. No methods, no traits, no
   `impl`.
-- Words of the language cannot be names (`in`, `loop`, `route`, `node`,
-  `graph`, `type`, `match`, `source`, `sink`, ...): an error says so.
-- A function defined twice is reported by the assembler (`defined twice`),
-  a misspelled call too (`unknown function`), not by the compiler.
+- Words of the language cannot be names (`in`, `loop`, `route`, `graph`,
+  `match`, `use`, `package`, ...): an error says so.
 
 ## Memory
 
@@ -145,13 +146,10 @@ fn main() (r: i64) {
 ## Imports and building
 
 - Imports are relative to the folder the compiler runs in, not to the
-  importing file; an absolute path is "file not found". Build from the top
-  of the project with a `lib` link to `$ALANG_HOME/lib`
-  ([build and run](build-and-run.md#a-project-of-your-own)).
-- The compiler prints progress (`PARSE DONE...`) to standard output even
-  when it fails: check its exit status, not its output.
-- Some compiler errors have no line (`undefined variable or function`);
-  errors in imported files give the line in that file without its name.
+  importing file. Build from the top of the project with a `lib` link to
+  `$ALANG_HOME/lib` ([build and run](build-and-run.md#a-project-of-your-own)).
+- The compiler writes errors and warnings to the standard error and ends
+  with status 1 when there was an error; it then writes no output file.
 - `dfvmd` started by its name through `PATH` cannot find its `dfvm-as`:
   start it by its path ([install](install.md#dfvmd-first-start)).
 - The tools do not follow the source: after a `git pull` of the alang
@@ -161,9 +159,8 @@ fn main() (r: i64) {
 
 ## Interpreter and targets
 
-- `parser --run-dfvm` (the interpreter) prints `DFVM RUN`/`DFVM DONE` and
-  numbers in another form, and runs no system calls, threads, sockets or
-  vector kernels. Programs are run as machine code (`--exec`, `--run`).
+- `parser --run-dfvm` (the interpreter) runs no system calls, threads,
+  sockets or vector kernels. Programs are run as machine code (`--exec`, `--run`).
 - The web has one thread, no sockets, no `__syscall`, no vector builtins
   or `kernel fn`, and files in memory ([hosts](hosts.md#the-web)).
 - `--libc` is macOS only; iOS always uses it. `__syscall` numbers belong to

@@ -51,7 +51,6 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-NOISE = ["PARSE DONE", "DFVM GEN DONE", "DFVM assembly written", "graph written"]
 MAIN_STUB = "\nfn main() (r: i64) { mut r = 0 }\n"
 
 
@@ -129,8 +128,6 @@ def read_samples(md):
 
 
 def clean(text, work):
-    for n in NOISE:
-        text = text.replace(n, "")
     return text.replace(work + "/", "")
 
 

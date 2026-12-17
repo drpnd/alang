@@ -40,11 +40,10 @@ parser [OPTIONS] INPUT.al OUTPUT.dfasm
 - `import "PATH"` is relative to the folder the compiler runs in, not to
   the file that imports. Run it from the top of your project (see
   [A project of your own](#a-project-of-your-own)).
-- It writes `PARSE DONE`, `DFVM GEN DONE` and `DFVM assembly written` to
-  its standard output without line ends, and its errors as
-  `error: line N: MESSAGE` lines. Its status is 1 after an error, 0
-  otherwise. Some mistakes are found only by the assembler (a function
-  defined twice, an unknown function); see
+- It writes nothing when all is well. Errors go to the standard error as
+  `error: line N: MESSAGE`, or `error: FILE: line N: MESSAGE` for an
+  imported file, with status 1 and no output file. A `warning:` does not
+  change the status. See
   [what the compiler reports](language.md#what-the-compiler-reports).
 - `--exec`, `--target=...` and the processor options belong to the
   assembler; the compiler says so when it gets them.
@@ -76,10 +75,10 @@ dfvm-as INPUT.dfasm --run [ARGUMENT...]
 | `--loops` | print what became of every loop of a kernel function |
 
 Errors are `FILE:LINE: error: MESSAGE`, with the line of the `.dfasm`
-file. The two that come from mistakes in alang source are
-`error: unknown function: NAME` (a call of a function that no file
-defines) and `error: defined twice: NAME`. The output file is written only
-when there is no error.
+file. A file that the compiler wrote gives none of them, but for one: with
+`--exec` and `--run`, `error: unknown function: NAME` is a call of an
+`extern fn` that nobody defines. The output file is written only when there
+is no error.
 
 ## Targets
 
@@ -137,9 +136,8 @@ myapp/
   build/           what build.sh writes (not in git)
 ```
 
-- Imports are relative to the folder the compiler runs in, and an
-  absolute path does not work. So build from the top of the project and
-  write every import from there: `import "src/util.al"`,
+- Imports are relative to the folder the compiler runs in. So build from
+  the top of the project and write every import from there: `import "src/util.al"`,
   `import "lib/http.al"`. The link `lib` makes the libraries of the
   repository appear there: `ln -s "$ALANG_HOME/lib" lib`.
 - Each file is imported once, however often it is named; the program is
@@ -159,8 +157,7 @@ cd "$(dirname "$0")"
 : "${ALANG_COMPILER:=parser}" "${DFVM_AS:=dfvm-as}"
 [ -e lib ] || ln -s "${ALANG_HOME:?run . ~/.alang/env.sh}/lib" lib
 mkdir -p build
-"$ALANG_COMPILER" src/main.al build/myapp.dfasm > build/compile.log 2>&1 \
-    || { grep -v '^PARSE DONE' build/compile.log >&2; exit 1; }
+"$ALANG_COMPILER" src/main.al build/myapp.dfasm
 "$DFVM_AS" build/myapp.dfasm build/myapp --exec "$@"
 ```
 
@@ -291,8 +288,7 @@ parser --dfvm prog.al prog.dfvm      # or: dfvm-as prog.dfasm prog.dfvm --byteco
 parser --run-dfvm prog.dfvm
 ```
 
-It prints `DFVM RUN` and `DFVM DONE` around the output of the program,
-and prints numbers in another form. It runs integers, floats, strings,
+It runs integers, floats, strings,
 structs, coroutines and `alloc`; most builtins from 31 on, threads,
 sockets and vector kernels are machine code only. Use it to look at a
 compiler problem, not to run programs. `dfvm/dfvm.c`, `dfvm/rust` and

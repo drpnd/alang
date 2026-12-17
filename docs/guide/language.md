@@ -58,7 +58,8 @@ two
 ```
 
 Comments are `// to the end of the line` and `/* between these */`.
-Statements end at the end of the line; there are no semicolons.
+Statements end at the end of the line. A `;` between two statements on one
+line is allowed and not needed.
 
 ## Variables
 
@@ -85,24 +86,35 @@ fn main() (r: i64) {
 7
 ```
 
-Three things about variables are not what other languages do, and the
+The compound assignments are `+= -= *= /= %= &= |= ^= <<= >>=`. They work
+on elements (`mut a[i] += 1`) and fields (`mut p.x += 1`) too. `mut`
+changes only what is there: a name that no `let`, parameter or result has
+made is an error, and so is an assignment without `mut`:
+
+<!-- check: error -->
+```alang
+fn main() (r: i64) {
+    let count = 1
+    count = 2
+    mut r = count
+}
+```
+
+```output
+error: line 3: an assignment begins with mut, as in mut x = 1
+```
+
+Two things about variables are not what other languages do, and the
 compiler says nothing about them:
 
-- **A bare `x = 2` does nothing.** Without `mut` the line is dropped with
-  no message. The same holds for elements: `a[i] = v` stores nothing,
-  `mut a[i] = v` does.
 - **There is no shadowing.** A second `let x` in the same function is the
   same variable and just assigns it, also inside a nested block.
 - **A variable lives in its whole function.** One that a block declares can
   be used after the block.
-- **Only `+=`, `-=`, `*=`, `/=` and `%=` work.** `&=`, `^=`, `<<=` and
-  `>>=` compile and set the variable to 0, and `|=` is a parse error.
-  Write `mut x = x << 1`.
 
 ```alang
 fn main() (r: i64) {
     let x = 1
-    x = 2                // dropped: no mut
     println(x)
     if x == 1 {
         let x = 5        // the same x, now 5
@@ -121,9 +133,9 @@ fn main() (r: i64) {
 ```
 
 Words of the language cannot be names of variables, parameters or
-functions: `in`, `loop`, `route`, `node`, `graph`, `use`, `mod`, `match`,
-`type`, `pipeline`, `source`, `sink` and the others in `SYNTAX.md`. The
-compiler says so:
+functions. They are `fn coro let mut if else while for in loop match return
+break continue yield await struct enum extern graph route extend pipeline
+import use mod package pub`. The compiler says so:
 
 <!-- check: error -->
 ```alang
@@ -173,8 +185,8 @@ fn main() (r: i64) {
 4611686018427387904
 ```
 
-Literals are decimal (`42`) or hexadecimal (`0xFF`). `0b101` and digit
-separators (`1_000`) are not read.
+Literals are decimal (`42`), hexadecimal (`0xFF`) or binary (`0b101`), with
+at most 64 bits. Digit separators (`1_000`) are an error.
 
 ## Booleans and operators
 
@@ -183,10 +195,8 @@ precedence follows Rust: `* / %`, then `+ -`, then `<< >>`, `&`, `^`, `|`,
 the comparisons, `==` and `!=`, `&&`, `||`. `a & 6 == 2` is
 `(a & 6) == 2`.
 
-**`&&` and `||` do not short-circuit.** Both sides are always evaluated,
-and they combine their values bit by bit (`2 && 1` is 0). Compare first,
-so that both sides are 0 or 1, and never let the right side depend on the
-left one being true: an index that the left side checks is read anyway.
+`a && b` computes `b` only when `a` holds, and `a || b` computes `b` only
+when `a` does not. So the left side can guard the right one:
 
 ```alang
 fn noisy(x: i64) (r: i64) {
@@ -194,54 +204,30 @@ fn noisy(x: i64) (r: i64) {
     mut r = 1
 }
 
-fn main() (r: i64) {
-    if 1 == 2 && noisy(7) == 1 {
-        println(0)
-    }
-    println(2 && 1)
-    println(2 != 0 && 1 != 0)
-    mut r = 0
-}
-```
-
-```output
-7
-0
-1
-```
-
-Write a check that guards a read as nested `if`s, or as a loop with a flag:
-
-```alang
 fn leading(s: [u8], c: i64) (r: i64) {
-    let go: i64 = 1
-    mut r = 0
-    while go == 1 {
-        mut go = 0
-        if r < s.len {
-            if s[r] == c {
-                mut r = r + 1
-                mut go = 1
-            }
-        }
-    }
+    while r < s.len && s[r] == c { mut r += 1 }
 }
 
 fn main() (r: i64) {
+    if 1 == 2 && noisy(7) == 1 { println(0) }     // noisy is not called
+    if 1 == 1 || noisy(8) == 1 { println(1) }     // nor here
     let t: string = "aaab"
     println(leading(view([u8], t, 4), 'a'))
-    println(leading(view([u8], t, 3), 'a'))
+    println(leading(view([u8], t, 3), 'a'))       // never reads t[3]
     mut r = 0
 }
 ```
 
 ```output
+1
 3
 3
 ```
 
-`while r < s.len && s[r] == c` would read `s[3]` of the second slice and
-stop the program (see [Slices](#slices)).
+Both sides are meant to be `bool`s. The compiler does not check that yet:
+of whole numbers, 0 is false, and the value of `5 && 2` is 2, that of the
+side computed last. `&` and `|` always compute both sides, and so do `&&`
+and `||` in a `kernel fn`.
 
 `!` is the logical not of a `bool` and the bitwise not of a whole number
 (`!5` is `-6`). There is no `~`, and `and`, `or` are not operators. The
@@ -381,8 +367,7 @@ fn main() (r: i64) {
 ## Control flow
 
 `if`, `else if`, `else`, `while`, `loop`, `for`, `break` and `continue`
-work as in Rust, with two differences: **`if` and `match` are statements,
-not expressions**, and **a range is `a..b` only** (`..=` is not read).
+work as in Rust. A range is `a..b` (without `b`) or `a..=b` (with it).
 
 ```alang
 fn main() (r: i64) {
@@ -399,7 +384,8 @@ fn main() (r: i64) {
         if i == 4 { break }
         print(i)
     }
-    println(9)
+    for i in 7..=9 { print(i) }
+    println(0)
     let n = 0
     loop {
         mut n += 1
@@ -413,17 +399,47 @@ fn main() (r: i64) {
 
 ```output
 1
-0239
+0237890
 6
 ```
 
 `print` writes a whole number or a string literal without a line end.
 
-**`let v = if c { 1 } else { 2 }` and `let v = match ...` compile without
-an error and break the function**: `v` becomes 0 and the statements after
-it are lost. Set a variable in each branch instead, as above. An `if` as
-the last statement of a function does not give the function's result
-either.
+`if` and `match` give a value in four places: behind `let v =`, behind
+`mut v =`, behind `return`, and as the last statement of a function that
+never assigns its result. The value is the last expression of the branch
+that runs. Every branch must end with one, or leave with `return`, `break`
+or `continue`; an `if` needs its `else`.
+
+```alang
+fn sign(n: i64) (r: i64) {
+    if n < 0 { -1 } else if n == 0 { 0 } else { 1 }
+}
+
+fn main() (r: i64) {
+    let a = if sign(-8) == -1 { 10 } else { 20 }
+    println(a)
+    let b: i64 = match a {
+        10 => {
+            let t = a * a
+            t + 1
+        }
+        _ => 0
+    }
+    println(b)
+    println(sign(b))
+    mut r = 0
+}
+```
+
+```output
+10
+101
+1
+```
+
+Anywhere else, as in `println(if ...)`, they are an error: give the value a
+name first.
 
 `for i in a..b` counts from `a` while `i < b`. `for x in s` runs over the
 elements of a slice, and in a coroutine `for v in c` takes the values of a
@@ -480,9 +496,9 @@ fn main() (r: i64) {
 The rules for the result:
 
 - The value of the last statement is the result **only when the function
-  never assigns its result variable**, and only when that statement is an
-  expression (not an `if`). When the function assigns it anywhere, a call
-  at the end is just a call.
+  never assigns its result variable**. The statement is an expression, or
+  an `if` or `match` whose branches all give a value. When the function
+  assigns its result anywhere, a call at the end is just a call.
 - The results are written `(r: T)` or `(T)` after the parameters. `-> T`
   is an error.
 - A function with several results is called as `let (a, b) = f(...)` or
@@ -551,16 +567,19 @@ a struct variable; copy the fields into variables first.
 
 An enum has variants, and a variant may carry one value. A value of an
 enum is the address of 16 new bytes (the variant's number and its value);
-`match` compares the variant and takes the value out.
+`match` finds the variant and takes the value out.
 
 ```alang
 enum Shape { Circle(i64), Square(i64), Empty }
 
 fn area(s: i64) (r: i64) {
     match s {
-        Circle(rad) => mut r = 3 * rad * rad,
-        Square(side) => mut r = side * side,
-        Empty => mut r = 0
+        Circle(rad) => 3 * rad * rad,
+        Square(side) => {
+            let a = side * side
+            a
+        }
+        Empty => 0
     }
 }
 
@@ -579,32 +598,61 @@ fn main() (r: i64) {
 0
 ```
 
-Each arm is one statement (a block is an error). Variants are written
-alone, `Circle(2)`, not `Shape::Circle(2)`.
+An arm is one statement or a block, and arms are separated by a comma or a
+new line. Variants are written alone, `Circle(2)`, not `Shape::Circle(2)`.
+`Circle(_)` takes the variant without its value.
 
-**`match` works on variants only.** Arms with numbers, strings or `_` are
-left out without a message, so a `match` on a whole number does nothing:
+`match` compares whole numbers, characters, `bool`s and strings as well,
+from the first arm to the last. `_` takes everything else:
 
 ```alang
-fn main() (r: i64) {
-    let n = 1
-    let word: i64 = 0
-    match n {
-        0 => mut word = 100,
-        1 => mut word = 101,
-        _ => mut word = 199
+fn code(op: string) (r: i64) {
+    match op {
+        "add" => 1,
+        "sub" => 2,
+        _ => 0
     }
-    println(word)          // 0: no arm ran
+}
+
+fn main() (r: i64) {
+    for n in -1..=2 {
+        match n {
+            -1 => println("minus one"),
+            0 => println("zero"),
+            1 => {
+                print("one ")
+                println(n)
+            }
+            _ => println("many"),
+        }
+    }
+    println(code("sub"))
+    println(code("mul"))
+    println(match_char('b'))
     mut r = 0
 }
+
+fn match_char(c: i64) (r: i64) { match c { 'a' => 1, 'b' => 2, _ => 3 } }
 ```
 
 ```output
+minus one
+zero
+one 1
+many
+2
 0
+2
 ```
 
-Use `if` and `else if` for numbers. Every enum value takes 16 bytes that
-are never given back; do not make them in a long loop.
+When the `match` gives a value it needs an arm for every variant, or `_`.
+When it does not, a value without an arm runs no arm. The patterns of one
+`match` are all variants of one enum, all numbers or all strings. An arm
+that can never run is an error. There are no ranges (`1..5 =>`), no
+alternatives (`1 | 2 =>`) and no conditions (`n if n > 2 =>`) in patterns.
+
+Every enum value takes 16 bytes that are never given back; do not make
+them in a long loop.
 
 ## Memory and pointers
 
@@ -827,7 +875,7 @@ Limits:
 
 `import "path"` puts the text of another file in its place. **The path is
 relative to the folder the compiler runs in**, not to the file that
-imports, and an absolute path is not found. A file is read once, so
+imports. A file is read once, so
 libraries import what they need. There are no namespaces: every library
 puts a prefix on its names (`json_`, `net_`, `http_`).
 
@@ -857,8 +905,8 @@ fn main() (r: i64) {
 3
 ```
 
-`use "path"` is the same as `import`; `pub`, `package` and `version` are
-read and do nothing.
+`use "path"` is the same as `import`. `pub` in front of a declaration and
+`package "name"` are read and do nothing.
 
 ## Routes
 
@@ -888,9 +936,8 @@ fn main() (r: i64) {
 
 ## Errors
 
-There are no exceptions, and **the `?` operator is not built: `f(x)?` is
-read as `f(x)`** and an error goes on as a value. The libraries give a
-negative number for a failure (the system calls give `-errno`: `-2` for a
+There are no exceptions, and there is no `?` operator (`f(x)?` is an
+error). The libraries give a negative number for a failure (the system calls give `-errno`: `-2` for a
 file that is not there), 0 or more for success, and the programs check by
 hand:
 
@@ -927,20 +974,31 @@ once from anywhere, call `__os_exit(status)`.
 
 ## What the compiler reports
 
-It stops with a message (and writes no file) for: parse errors, an
-unknown variable or function name, a wrong number of arguments (also to
-builtins), an unknown `__` builtin, a word of the language as a name, `~`,
-`and`/`or`, `-> T`, `!` of a whole number as a condition, a slice where
-one word is wanted, a several-results call where one value is wanted, a
-global whose value is not a constant, a field through a pointer, `break`
-outside a loop, and faults in a `graph` block.
+Errors and warnings go to the standard error, with the line, and with the
+name of the file when it is an imported one:
 
-The **assembler** (`dfvm-as`) reports a function that is defined twice
-and a call of a function that no file defines (`unknown function`).
+```text
+error: line 12: unknown function: prnt
+error: src/util.al: line 7: expected ) at the end of the expression, not: }
+```
 
-It says **nothing** about: a bare `x = v` or `a[i] = v` (dropped), `let v
-= if ...` and `let v = match ...` (broken), `match` arms that are not
-variants (left out), `?` (dropped), a second `let` of the same name
-(assigns), `yield` outside a coroutine, the declared width of a whole
-number, and mixing up strings, addresses and numbers (there are no type
-checks). [Pitfalls](pitfalls.md) has them all in one list.
+After an error the compiler goes on, so one run shows the errors of several
+places. It then ends with status 1 and writes no file.
+
+Everything the compiler does not know is an error. Besides wrong syntax
+that is: an unknown variable or function, a wrong number of arguments (also
+to builtins), an unknown `__` builtin, a name that is declared twice (a
+function, a global, a struct, a field, a parameter), a word of the language
+as a name, an assignment without `mut`, `mut` of a name that is no
+variable, an expression whose value nothing uses, `!` of a whole number as
+a condition, a slice where one word is wanted, a several-results call where
+one value is wanted, a global whose value is not a constant, a field of
+anything but a struct variable, a `match` arm that can never run, `break`
+outside a loop, `yield` outside a coroutine, and faults in a `graph` block.
+
+A statement behind `return`, `break` or `continue` never runs; that is a
+warning, and the program is written.
+
+It says **nothing** about a second `let` of the same name (it assigns), the
+declared width of a whole number, and a mix-up of strings, addresses,
+floats and numbers: there are no type checks yet. [Pitfalls](pitfalls.md)

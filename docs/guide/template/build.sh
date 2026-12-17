@@ -22,8 +22,7 @@ mkdir -p build
 build() {
     local src="$1" out="$2"
     shift 2
-    if ! "$COMPILER" "$src" "$out.dfasm" > "$out.log" 2>&1; then
-        sed 's/PARSE DONE//; s/DFVM GEN DONE//' "$out.log" >&2
+    if ! "$COMPILER" "$src" "$out.dfasm"; then
         echo "build.sh: $src did not compile" >&2
         return 1
     fi

@@ -152,12 +152,11 @@ fn main() (r: i64) {
     mut r = 0
 }
 EOF
-parser hello.al hello.dfasm > /dev/null && dfvm-as hello.dfasm hello --exec && ./hello
+parser hello.al hello.dfasm && dfvm-as hello.dfasm hello --exec && ./hello
 ```
 
-It prints `hello, alang`. The compiler writes `PARSE DONE`, `DFVM GEN DONE`
-and `DFVM assembly written` to its standard output without line ends;
-send that to `/dev/null` and look at its status and its standard error.
+It prints `hello, alang`. The compiler itself writes nothing unless there
+is an error or a warning, which go to the standard error.
 
 For more, the test scripts of the repository take the installed tools from
 `ALANG_COMPILER` and `DFVM_AS`:
@@ -214,7 +213,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
     mut r = argc
 }
 EOF
-parser args.al args.dfasm > /dev/null
+parser args.al args.dfasm
 ID=$(curl -s -H "$T" --data-binary @args.dfasm http://127.0.0.1:3386/v1/programs | sed 's/.*"id":"\([0-9a-f]*\)".*/\1/')
 curl -s -N -H "$T" -X POST "http://127.0.0.1:3386/v1/programs/$ID/run?arg=one&arg=two"
 ```

@@ -38,9 +38,8 @@ bash tests/run.sh                        # every tests/*.al against tests/*.out
   `$ALANG_HOME/lib` that `build.sh` makes; it is not in git.
 - A test is `tests/NAME.al` with its expected output `tests/NAME.out`
   (and input `tests/NAME.in`). Add one for every function you write.
-- The compiler prints `PARSE DONE...` even when it fails: trust the exit
-  status. Assembler errors (`unknown function`, `defined twice`) name a
-  line of the `.dfasm` file in `build/`.
+- The compiler's errors have the line, and the file when it is an imported
+  one: `error: src/count.al: line 12: ...`. It writes nothing else.
 
 ## Code style
 
@@ -53,6 +52,8 @@ bash tests/run.sh                        # every tests/*.al against tests/*.out
 - Results are named in the signature, `fn f(a: i64) (r: i64)`, and set
   with `mut r = ...`; several results `(a: i64, b: i64)` instead of
   returning a struct.
-- No `&&`/`||` as guards (both sides run); nested `if`s instead.
+- `if` and `match` give a value only behind `let`, `mut` and `return` and
+  at the end of a function. Types are not checked: a `string` in an `i64`
+  is an address.
 - Errors are negative numbers, checked by hand; there is no `?`.
 - Text output goes through a buffer (`lib/buf.al`) and one `__os_write`.

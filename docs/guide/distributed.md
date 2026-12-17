@@ -75,7 +75,7 @@ Send the DFVM assembly, then start the graph with the hosts of its names:
 
 ```bash
 T="Authorization: Bearer $(cat ~/.dfvmd/token)"
-parser dist.al dist.dfasm > /dev/null
+parser dist.al dist.dfasm
 ID=$(curl -s -H "$T" --data-binary @dist.dfasm http://127.0.0.1:3386/v1/programs | sed 's/.*"id":"\([0-9a-f]*\)".*/\1/')
 curl -s -N -H "$T" http://127.0.0.1:3386/v1/programs/$ID/graph \
      -d '{"hosts":{"workers":["here","right"]},"args":["480"],"seconds":60}'

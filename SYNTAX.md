@@ -1,5 +1,10 @@
 # Syntax
 
+The compiler reads a program strictly: what it does not know is an error
+with the file and the line, never a guess or a silent 0 ("What the compiler
+rejects"). The grammar holds a few forms that are planned and not built yet.
+They are marked `(* planned *)`, and the compiler rejects them.
+
 ## EBNF Grammar (ISO/IEC 14977)
 
     token =
@@ -51,16 +56,17 @@
             "'" ( <character except for ' and \> | escapeseq ) "'"
 
     binint =
-            0b ("0" | "1")*
+            "0b" ("0" | "1")+
 
     hexint =
-            0x (digit | "a"..."f" | "A"..."F")*
+            "0x" (digit | "a"..."f" | "A"..."F")+
 
     decint =
-            digit*
+            digit+
 
     integer =
-            hexint | decint
+            binint | hexint | decint
+            (* at most 64 bits; no letter or digit may follow *)
 
     float =
             ( digit+ "." digit* | "." digit+ ) [ exponent ]
@@ -107,7 +113,7 @@
     chan_type =
             "chan" "<" type ">"
 
-    reference_type =
+    reference_type =                     (* planned *)
             "&" [ "mut" ] type
 
     slice_type =
@@ -125,11 +131,8 @@
     field =
             [ "mut" ] identifier ":" type
 
-    member =
-            field [ ";" ]
-
     member_list =
-            member ( "," member )*
+            field ( ( "," | NEWLINE ) field )* [ "," ]
 
     struct_def =
             struct_type "{" member_list "}"
@@ -139,8 +142,9 @@
 
     enum_variant =
             identifier
-            | identifier "(" [ type_list ] ")"
-            | identifier "{" member_list "}"
+            | identifier "(" type ")"
+            | identifier "(" type_list ")"          (* planned *)
+            | identifier "{" member_list "}"        (* planned *)
 
     enum_variant_list =
             enum_variant ( "," enum_variant )* [ "," ]
@@ -148,18 +152,29 @@
     enum_def =
             enum_type "{" [ enum_variant_list ] "}"
 
-    type_alias =
+    type_alias =                         (* planned *)
             "type" identifier "=" type
 
     (* PRIMITIVES *)
 
     declaration =
-            "let" [ "mut" ] identifier [ ":" type ] "=" expression
+            "let" [ "mut" ] identifier [ ":" type ] "=" value
+            | "let" [ "mut" ] identifier ":" type       (* starts with 0 *)
             | "let" [ "mut" ] results_names "=" p_expr  (* a call of a function *)
 
     reassign =
-            "mut" identifier assign_op expression
+            "mut" place assign_op expression
+            | "mut" place "=" value
             | "mut" results_names "=" p_expr            (* a call of a function *)
+
+    place =
+            identifier
+            | identifier ( "." identifier )+            (* a field of a struct *)
+            | p_expr "[" expression "]"                 (* an element *)
+
+    value =
+            expression
+            | if_stmt | match_stmt       (* each branch ends with an expression *)
 
     results_names =
             "(" result_name "," result_name ( "," result_name )* ")"
@@ -202,13 +217,10 @@
                       | "(" expression_list ")" )*
 
     u_expr =
-            p_expr | "*" u_expr | "-" u_expr | "+" u_expr  | "!" u_expr
-
-    cast_expr =
-            u_expr ( "as" type )*
+            p_expr | "-" u_expr | "!" u_expr
 
     m_expr =
-            cast_expr ( ( "*" | "/" | "%" ) cast_expr )*
+            u_expr ( ( "*" | "/" | "%" ) u_expr )*
 
     a_expr =
             m_expr ( ( "+" | "-" ) m_expr )*
@@ -237,77 +249,67 @@
     or_test =
             and_test ( "||" and_test )*
 
-    assign_expr =
-            reassign | or_test
-
-    else_block =
-            "else" block
-            | "else" if_expr
-
-    if_expr =
-            "if" expression block [ else_block ]
-
-    match_arm =
-            pattern [ "if" expression ] "=>" expression
-
-    match_expr =
-            "match" expression "{" match_arm ( "," match_arm )* [ "," ] "}"
-
-    yield_expr =
-            "yield" expression
-            | "yield" identifier "<-" expression
-
-    control_expr =
-            if_expr
-            | match_expr
-            | yield_expr
-            | assign_expr
-
     expression =
-            control_expr
+            or_test
 
     expression_list =
             expression ( "," expression )*
 
     range =
-            expression ( ".." | "..=" | "!.." | "!..=" ) expression
-            | expression ".."
-            | ".." expression
-            | ".."
+            expression ( ".." | "..=" ) expression
 
     (* PATTERNS *)
 
     pattern =
-            literal | identifier | "_"
-            | "(" pattern_list ")"
-            | "[" pattern_list "]"
-
-    pattern_list =
-            [ pattern ( "," pattern )* ]
+            [ "-" ] integer | char | string | "true" | "false"
+            | identifier                                (* a variant *)
+            | identifier "(" ( identifier | "_" ) ")"   (* and its value *)
+            | "_"                                       (* everything else *)
 
     (* STATEMENTS *)
 
-    return_stmt =
-            "return" expression
-            | "return" ";"
+    else_block =
+            "else" block
+            | "else" if_stmt
 
-    while_expr =
+    if_stmt =
+            "if" expression block [ else_block ]
+
+    match_arm =
+            pattern "=>" ( block | statement )
+
+    match_stmt =
+            "match" expression "{"
+            [ match_arm ( ( "," | NEWLINE ) match_arm )* [ "," ] ] "}"
+
+    yield_stmt =
+            "yield" expression
+            | "yield" identifier "<-" expression
+
+    return_stmt =
+            "return" [ value ]
+
+    while_stmt =
             "while" expression block
 
-    for_expr =
-            "for" pattern "in" ( range | expression ) block
+    for_stmt =
+            "for" identifier "in" ( range | expression ) block
 
-    loop_expr =
+    loop_stmt =
             "loop" block
 
     statement =
             declaration
             | reassign
-            | expression_list
+            | expression                 (* a call, or the last expression *)
+            | if_stmt
+            | match_stmt
             | return_stmt
-            | while_expr
-            | for_expr
-            | loop_expr
+            | yield_stmt
+            | while_stmt
+            | for_stmt
+            | loop_stmt
+            | "break" | "continue"
             | fndef
             | crdef
 
@@ -317,14 +319,21 @@
     (* BLOCKS *)
 
     block =
-            "{" statement* [ expression ] "}"
+            "{" ( statement [ ";" ] )* "}"
 
     suite =
             block
 
     graphsuite =
-            "{" statement* "}"
-            | "{" graphline* "}"        (* a graph of coroutines *)
+            "{" graphline* "}"          (* a graph of coroutines *)
+            | "{" "source" "(" string ")" ( "|>" stage )*
+              "|>" "sink" "(" string ")" "}"
+
+    stage =
+            identifier
+            | "map" "(" ( identifier | closure ) ")"
+            | "filter" "(" ( identifier | closure ) ")"
+            | "reduce" "(" ( identifier | closure ) "," expression ")"
 
     graphline =
             graphedge | graphchain | "let" identifier ":" type "=" expression
@@ -363,7 +372,7 @@
 
     (* Top-level declaration *)
 
-    nodedef =
+    nodedef =                            (* planned *)
             "node" identifier funcargs [ "->" retval ] suite
 
     graphdef =
@@ -378,12 +387,22 @@
     crdef =
             "coro" identifier [ generic_params ] funcargs [ retval ] suite
 
+    globaldef =
+            "let" [ "mut" ] identifier [ ":" type ] [ "=" expression ]
+            (* the expression is a constant *)
+
+    importdef =
+            "import" string
+
     top_level_decl =
-            nodedef
-            | graphdef
+            graphdef
             | fndef
             | externdef
             | crdef
+            | struct_def
+            | enum_def
+            | globaldef
+            | importdef
 
     top_level =
             top_level_decl*
@@ -439,8 +458,19 @@ The type of a variable is annotated following a `:`.
     mut y = 2
     mut y += 1
 
+`mut` takes `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and
+`>>=`, for a variable, an element `a[i]` and a field of a struct variable.
+
 Bare `=` (without `let` or `mut`) is a compile error, eliminating
-the `=` vs `==` bug class.
+the `=` vs `==` bug class. `mut` of a name that no `let`, parameter or
+result has made is an error as well, so a mistyped name does not become a
+new variable.
+
+### Whole numbers
+
+A whole number is written in decimal, in hexadecimal (`0xff`) or in binary
+(`0b101`), with at most 64 bits. A letter or another digit right after it is
+an error (`12ab`, `0b102`, `1_000`).
 
 
 ## Advanced features
@@ -709,6 +739,26 @@ say "not now", and the coroutine waits and tries again. The libraries:
 OpenAI's chat completions, and `dfvm/daemon/dfvmd.al` for a daemon that
 runs programs.
 
+### Graphs from a source to a sink
+
+The older form of `graph` is one chain from a source of numbers to a sink:
+
+    graph main {
+        source("file:numbers.bin") |> double |> filter(|x| x > 3) |> sink("stdout")
+    }
+
+- The source is `file:PATH`, `tcp-listen:PORT` or `tcp:PORT` and gives
+  values of 8 bytes. The sink is `stdout`, which prints each value, or
+  `file:PATH` or `tcp:PORT`, which take 8 bytes for each.
+- A stage is the name of a function of one value, `map(F)`, `filter(F)`
+  (drops the values for which `F` gives 0) or `reduce(F, FIRST)`, where `F`
+  is a function or a closure and `FIRST` a constant. `reduce` gives one
+  value at the end, so it stands right before the sink.
+
+Any other source, sink or stage is an error, and so is anything behind the
+sink. A program has up to 32 such blocks with 512 stages in all; they run
+one after the other.
+
 ### Standard library operations
 
 - `split(p)`: Split a stream into two by predicate
@@ -719,7 +769,9 @@ runs programs.
 
 ## References and Pointers
 
-The language uses Rust-style references for borrowed values. Raw
+Planned and not built yet: the compiler rejects `&x`, `*r` and `x as T`.
+
+The language will use Rust-style references for borrowed values. Raw
 pointers (C-style `*T`) are not supported (no `unsafe` mode, no FFI).
 
     let x: i32 = 0
@@ -730,44 +782,84 @@ pointers (C-style `*T`) are not supported (no `unsafe` mode, no FFI).
     let r: &mut i32 = &mut w  // mutable reference
     mut *r = 42               // dereference and assign
 
-Heap allocation uses `Box<T>` (owned, future implementation).
+Heap allocation will use `Box<T>`.
 
 ## Div/Mod operation
 
     let q = x / y
     let r = x % y
-    let q, r = x / y
-    let _, r = x / y
 
-## List expression
+A function that gives both has two results ("Several results").
 
-    let a, b = x + y, x + z
+## if and match
 
-## if-else and match expressions
+`if C { ... } else if D { ... } else { ... }` runs one block. `match`
+compares a value with its patterns, from the first, and runs the arm of the
+first one that fits:
 
-    let r = if condition { true } else { false }
+    match n {
+        0 => println("zero"),
+        -1 => println("minus one"),
+        10 => {
+            println("ten")
+            mut tens += 1
+        }
+        _ => println("many"),
+    }
 
-    let r = match x {
+- A pattern is a whole number, a character, `true` or `false`, a string
+  (compared by its bytes), or a variant of an enum: `Circle`, or
+  `Square(side)`, which gives the value of the variant the name `side` in
+  the arm. `Square(_)` leaves the value out. `_` takes everything else.
+- The patterns of one `match` are all numbers, all strings, or all variants
+  of one enum.
+- An arm is one statement or a block. Arms are separated by `,` or a new
+  line.
+- An arm that can never run is an error: one after `_`, or one with the
+  pattern of an earlier arm. A value without an arm runs none.
+
+### Their value
+
+`if` and `match` give a value behind `let NAME =`, `mut PLACE =` and
+`return`, and as the last statement of a function that does not assign its
+result. The value is the last expression of the branch that ran:
+
+    let sign = if n < 0 { -1 } else if n == 0 { 0 } else { 1 }
+
+    let text: string = match n {
         0 => "zero",
         1 => "one",
         _ => "many",
     }
 
+    fn area(s: Shape) (r: i64) {
+        match s {
+            Circle(d) => d * d * 3 / 4,
+            Square(side) => {
+                let a = side * side
+                a
+            }
+        }
+    }
+
+Every branch gives a value or leaves with `return`, `break` or `continue`.
+The `if` needs an `else`; the `match` needs an arm for every variant, or
+`_`. Elsewhere, such as in an argument or an operand, `if` and `match` are
+errors.
+
 ## Range operators
 
-    0..10       # [0, 10)  half-open (default)
-    0..=10      # [0, 10]  inclusive
-    0!..10      # (0, 10)  open
-    0!..=10     # (0, 10]  half-open-left
-    0..         # [0, inf)
-    ..10        # (-inf, 10)
-    ..          # (-inf, inf)
+    0..10       // 0 to 9
+    0..=10      // 0 to 10
+
+A range stands in `for i in a..b`. A part of a slice is `s[a..b]`, `s[a..]`,
+`s[..b]` or `s[..]`. The forms that leave out the first number (`0!..10`,
+`0!..=10`) are planned.
 
 ## Precedence of operators
 
 1. `()`, `[]`, `.`
-1. `!`, unary `+` `-`
-1. `as` (type cast)
+1. `!`, unary `-`
 1. `*`, `/`, `%`
 1. `+` `-`
 1. `<<` `>>`
@@ -778,7 +870,7 @@ Heap allocation uses `Box<T>` (owned, future implementation).
 1. `==` `!=`
 1. `&&`
 1. `||`
-1. range (`..` `..=` `!..` `!..=`; non-associative)
+1. range (`..` `..=`; non-associative)
 1. pipe `|>` (left-associative)
 1. `return` / `yield` / keyword constructs
 1. `let` / `mut`
@@ -786,6 +878,14 @@ Heap allocation uses `Box<T>` (owned, future implementation).
 
 The bitwise operators `&`, `^` and `|` bind tighter than the comparisons,
 as in Rust and unlike C: `a & 6 == 2` means `(a & 6) == 2`.
+
+`&&` and `||` stop early: `a && b` does not compute `b` when `a` is
+`false`, and `a || b` does not when `a` is `true`. So
+`i < s.len && s[i] > 0` is safe, and `ok && send(x)` as a statement calls
+`send` only when `ok` holds. Both sides are `bool`s. Of whole numbers, 0
+counts as `false` and the value is that of the side computed last. `&` and
+`|` always compute both sides, and in a `kernel fn` so do `&&` and `||`,
+which there work on the bits of two comparisons.
 
 `and` and `or` are not operators, as in Rust: `if a == 2 and b < 3` is a
 compile error that says to write `&&` (and `||` for `or`). `and` and `or`
@@ -1135,6 +1235,9 @@ a statement: a call or a store at the end does not replace the result.
 `return` alone ends the function with the value its result variable has
 then; `return e` gives `e`.
 
+An `if` or a `match` as the last statement gives a value in the same way
+when all its branches do ("Their value").
+
 The results are written in parentheses after the parameters, `(r: T)` or
 `(T)`. `fn f() -> T` and `fn f() T` are compile errors.
 
@@ -1174,8 +1277,8 @@ eight with `retn N` and `push_retn K` (`dfvm/ASSEMBLY.md`).
 
 `import "path"` at the top level reads another file in its place, as if
 its text stood there. The path is relative to the folder the compiler
-runs in (`import "lib/json.al"` from the root of the repository). A
-file is read once: a later `import` of the same path is skipped, so
+runs in (`import "lib/json.al"` from the root of the repository), or
+begins with `/`. A file is read once: a later `import` of the same path is skipped, so
 libraries may import what they need (`lib/http.al` imports
 `lib/buf.al`, and so may the program).
 
@@ -1238,5 +1341,32 @@ A string literal takes the escapes `\a \b \f \n \r \t \v \\ \' \"`,
 code point, written as UTF-8). A string cannot hold a zero byte. A
 character literal `'a'`, `'\n'`, `'é'` is the whole number of its code
 point.
+
+## What the compiler rejects
+
+The compiler writes messages on the standard error, ends with status 1 and
+writes no output file when there is an error:
+
+    error: line 12: expected an expression, not: )
+    error: lib/shapes.al: line 7: unknown function: are
+
+The second one is about an imported file. After an error it goes on, so one
+run shows the errors of several places. Besides syntax that this document
+does not have, these are errors:
+
+- a call of a function that neither the file nor an imported one has. A
+  function of another object file is declared with `extern fn`;
+- a function, a global or a struct, or a field, parameter or result of one
+  of them, that is there twice;
+- `mut` of a name that is no variable, or of a field of anything but a
+  struct variable of the function;
+- an expression as a statement whose value nothing uses, such as `x + 1`
+  or `x == 2`. A call may drop its result;
+- `let NAME` without a type and without a value;
+- a pattern of a `match` that can never be reached;
+- `break` and `continue` outside of a loop, and `yield` in a `fn`.
+
+Statements behind `return`, `break` or `continue` in the same block never
+run; that is a warning, and the program compiles.
 
 ## Grammar (EBNF)

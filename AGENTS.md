@@ -76,12 +76,15 @@ only). `selfhost/tests/common.sh` has the shared helpers.
 
 - `run_fixed_point.sh`: the self-hosting fixed point (must hold after
   every change to `parser.al`, `dfvm_as.al` or `dfvm_rt.al`)
-- `run_tests.sh`: language features (`ALANG_LINK=ld` links object files
-  with the system linker instead of `--exec`)
+- `run_tests.sh`: language features, programs that must not compile and
+  their messages, and damaged programs (`parser_fuzz.py`; `PARSER_FUZZ` and
+  `PARSER_FUZZ_SEED` set how many and which). `ALANG_LINK=ld` links object
+  files with the system linker instead of `--exec`
 - `run_dfvm_tests.sh`: DFVM assembly, bytecode, the interpreter, machine
   code and WebAssembly; it also checks that `rt_text` is up to date
 - `run_examples.sh`, `run_cross_compile.sh`: every program in
-  `examples/`, here and for the other systems
+  `examples/`, here and for the other systems. `examples.expect` has the
+  exit status and the output of each; a new example needs its line there
 - `run_graph_tests.sh`: the graph of a program (`--emit-graph`), its
   viewer and its editor, `tools/graphview` (the tests of the viewer and
   of the edits need deno)
@@ -109,6 +112,12 @@ test_dfir` and `bootstrap/tests/run_examples.sh` (macOS).
   `__byte_store`.
 - Each part of `parser.al` and `dfvm_as.al` starts with a line
   `// === NAME ===`; the comment at the top of each file lists them.
+
+- Never let the compiler skip what it does not know: every part of the
+  parser ends in `unexpected` or `expect_op`. New syntax gets a test that it
+  works and one for the message when it is wrong.
+- A global that is used above its part is declared at the top of
+  `parser.al`: the C bootstrap wants it declared before its first use.
 
 ## Boundaries
 
