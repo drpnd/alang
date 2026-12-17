@@ -85,19 +85,28 @@
     // the group workers, in the order of host_name in mandel.al
     const hosts = ["first", "page", "second"].map((id) => $(id).closest("fieldset"));
     const workers = ["here", "join"];
-    if (second) workers.push({ url: second, token: $("token2").value.trim() });
+    // with two daemons, each can go on with the graph when the other is
+    // lost: then "here" is another one, so the first one has its address
+    const standby = [];
+    if (second) {
+      workers[0] = { url: $("url").value.trim().replace(/\/$/, ""), token: $("token").value.trim() };
+      workers.push({ url: second, token: $("token2").value.trim() });
+      standby.push(workers[0], workers[2]);
+    }
     for (const host of hosts) host.className = "";
     run = runGraph(program, new URLSearchParams(location.search).getAll("arg"), {
       hosts: { workers },
+      standby: standby.length ? standby : undefined,
       // the page draws, and one of its web workers computes
       join: { page: { tools, ...pageOptions() }, workers: { tools, worker: true } },
       print: (text) => say(text.trim()),
       event: (m) => {
         if (m.started) say("Click into the picture to zoom in, with the right button to zoom out.");
+        if (m.takeover) say("The daemon that ran the graph is gone. The other one goes on with it.", true);
         const [, i] = /^workers\[(\d)\]$/.exec(m.host) ?? [];
         if (i && "lost" in m) {
           hosts[i].className = "lost";
-          say(m.lost + ". The others go on with its rows.", true);
+          if (!m.lost.includes("that ran the graph")) say(m.lost + ". The others go on with its rows.", true);
         }
         if (i && m.ready) hosts[i].className = "";
       },

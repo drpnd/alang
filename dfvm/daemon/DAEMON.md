@@ -32,7 +32,7 @@ where its token is, and a line for every program and run.
 ```
 dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
       [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
-      [--silence N] [--wait N]
+      [--silence N] [--wait N] [--record MIB]
 ```
 
 | Option | Default | |
@@ -45,7 +45,8 @@ dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 | `--runs` | 8 | how many programs may run at once (up to 100) |
 | `--seconds` | 600 | how long one may run; 0 is as long as it wants |
 | `--silence` | 20 | after how many seconds without a sign of life another host of a graph is lost (3 to 3600) |
-| `--wait` | 60 | for how many seconds a graph waits for a host of a group when it has none left |
+| `--wait` | 60 | for how many seconds a graph waits for a host of a group when it has none left; with a standby also for a host outside a group and for the client |
+| `--record` | 256 | how many MiB a graph with a standby may keep of what its hosts outside groups got, see "A graph that outlives its daemon" |
 
 ### Who may use it
 
@@ -79,7 +80,8 @@ on.
 | `GET /v1/programs/ID` | 200 when the daemon has the program, or 404 |
 | `DELETE /v1/programs/ID` | forgets it |
 | `POST /v1/programs/ID/run?arg=A&arg=B&seconds=N` with the standard input as the body | runs it, see below; 503 when `--runs` programs run |
-| `POST /v1/programs/ID/graph` with `{"hosts":{...},"args":[...],"seconds":N}` | runs its graph on several hosts, see "Graphs over several hosts" |
+| `POST /v1/programs/ID/graph` with `{"hosts":{...},"args":[...],"seconds":N,"standby":[...]}` | runs its graph on several hosts, see "Graphs over several hosts" |
+| `GET /v1/graphs/KEY/lines?from=N`, `DELETE /v1/graphs/KEY` | for a graph with a standby: goes on with its answer, and stops it; see "A graph that outlives its daemon" |
 | `GET /v1/runs` | `{"runs":[{"run":7,"program":ID,"ms":1200}]}` |
 | `DELETE /v1/runs/N` | stops the run N |
 
@@ -215,8 +217,8 @@ was 530 MB/s.
 **Failure.** When a part ends before its nodes have finished (a crash,
 `graph_fail`, `__os_exit`), when the time is over, on `DELETE /v1/runs/N`
 and when the client leaves, the hub stops all parts. So it does when a
-daemon or a page is lost, unless it is a host of a group. Lost is a host
-whose connection ends, or that gives no sign of life for 20 seconds
+daemon or a page is lost, unless it is a host of a group or the graph has a
+standby. Lost is a host whose connection ends, or that gives no sign of life for 20 seconds
 (`--silence`): daemons and pages say every few seconds that they are there,
 also when the graph has nothing to send.
 
@@ -231,7 +233,7 @@ time, and, outside of a group, once.
 | `GET /v1/graphs/KEY` | `{"host":"page","args":["480"],"program":ID}`, without a token; 409 while another page has this place, 404 when no graph waits for one |
 | `GET /v1/graphs/KEY/program` | the program as DFVM assembly |
 | `GET /v1/graphs/KEY` as a WebSocket | take part; the messages are the frames that `lib/graph.al` describes |
-| `POST /v1/programs/ID/part` | used between daemons, over an encrypted connection only |
+| `POST /v1/programs/ID/part`, `POST /v1/programs/ID/standby` | used between daemons, over an encrypted connection only |
 
 Functions of a page (`extern fn`) that a node on a daemon calls end its
 part with status 126 and a message: they are there only in the page.
@@ -288,9 +290,10 @@ back gets work like any other.
 | Lost, and the graph goes on | the connection of a daemon or a page ends; 20 seconds without a sign of life (`--silence`); a daemon that cannot be reached; a process that is ended from outside, by `SIGKILL` (also when the system has no memory left), `SIGTERM`, `SIGINT` or `SIGHUP` |
 | The graph stops | the program itself fails (another signal, a status, `graph_fail`); one value was on 5 hosts that were lost, so that it may be the reason; a group has had no host for a minute (`--wait`), or none of its hosts can be reached at the start; the time is over |
 
-Not protected are the hub, with which the graph ends, and the hosts outside
-of groups: nobody else has what their nodes know. A node that hangs on a
-host that is fine is not noticed before the time is over.
+Not protected by this are the hub, with which the graph ends, and the hosts
+outside of groups: nobody else has what their nodes know. For them there is
+the standby, the next section. A node that hangs on a host that is fine is
+not noticed before the time is over.
 
 What a node on a group must keep to:
 
@@ -306,6 +309,126 @@ What a node on a group must keep to:
 size of the edge and one value for each copy at a time; for hosts far away
 a larger size keeps them busy, but more has to be done again when they are
 lost.
+
+### A graph that outlives its daemon
+
+With `"standby"` in the request, the graph goes on when the daemon that
+started it is lost, and when a host outside of the groups is:
+
+```json
+{"hosts": {"left": "gpu1", "workers": ["here", "gpu1", "gpu2"]},
+ "standby": ["gpu1", "gpu2", {"url": "http://192.0.2.5:3386", "token": "..."}]}
+```
+
+The list has up to 8 daemons, each a name of the file `hosts` or an address
+and its token. One of them, the **standby**, follows the graph: the hub
+sends it the state once and then everything that happens, and it does the
+same steps. The others are asked when this one is lost. The client, and not
+the standby, decides when the hub is lost, since only one daemon may run the
+graph. So the client has to do something for it; `web/graph.js` does all of
+this by itself.
+
+1. The first line of the answer has the key of the graph, and a line says
+   where the standby is, as soon as it has the state:
+
+   ```
+   {"run":8,"key":"5c0e...","graph":{...}}
+   {"standby":"http://192.0.2.7:3386"}
+   ```
+
+   `{"standby":null,"lost":WHY}` says that there is none just now. An
+   empty line comes at least every 5 seconds.
+2. When the connection ends before the last line, or is silent for longer
+   than the client likes to wait, it asks the hub again and then the
+   standby, with the number of lines that it has (empty ones do not count):
+
+   ```sh
+   curl -N "http://192.0.2.7:3386/v1/graphs/KEY/lines?from=12"
+   ```
+
+   The hub goes on with line 12. **The standby takes the graph over with
+   this request**, and then goes on with line 12. 404 says that this daemon
+   does not know the graph, 409 that it does not have line 12 (it is not the
+   standby of the last moment; ask the other one again).
+3. The new hub says so, and looks for a standby of its own in the same
+   list:
+
+   ```
+   {"takeover":true,"run":3}
+   {"host":"here","lost":"the daemon that ran the graph is gone"}
+   {"host":"here","ready":1}
+   {"standby":"http://192.0.2.5:3386"}
+   ```
+
+`DELETE /v1/graphs/KEY` stops the graph. Neither request needs a token:
+whoever has the key of a graph may read its output and stop it, and nothing
+else. A client that is away for longer than `--wait` ends the graph.
+
+Put the daemon that starts the graph in the list too. It is no standby for
+itself, but when it is back, it can be the standby of the daemon that took
+over, and so on for as long as there are two. When none of the list
+answers, the hub asks again after 2 seconds, then less often, and at least
+every 30 seconds; until one follows, the loss of the hub ends the graph.
+
+**What is the same, and what is not.** Every value is counted once on the
+edges, and every line of the output comes once, however many daemons are
+lost one after the other. `"here"` is then the new hub; a daemon that is to
+take part in a group again when it is back needs its name or address there,
+also when it starts the graph. Hosts of groups do the work again that was
+not done. A host outside of a group starts again
+from its beginning, with all the values that it got before, which the hub
+has kept; what it sends and prints is compared with what is known and left
+out until it has caught up. So:
+
+- A node outside of a group must **do the same again when it gets the same
+  values**. It may not depend on the time, on chance or on a file that
+  changes. When it sends or prints something else, the graph ends with the
+  error `this host started again and did not do the same as before`, and
+  never with a wrong result. Several copies of a node may take their values
+  in another order.
+- What a node does besides, such as writing a file or asking another
+  server, it does again.
+- The values that it got are kept in memory, on the hub and on the standby,
+  for as long as the graph runs. With more than `--record` MiB for one
+  host, `{"host":"left","unprotected":WHY}` says that the graph ends when
+  this host is lost. Nodes with much data belong on a group, which needs
+  nothing of this.
+- The output of hosts outside of groups comes in whole lines.
+
+The same holds when such a host is lost and the hub is not: its process is
+killed, or its daemon is gone and comes back. The hub tries again after 1,
+2, 4 seconds and so on, at most a quarter of `--wait`.
+
+A page outside of a group does not start again, since what it shows is
+there. It comes back to the hub or to the standby and goes on where it was:
+both sides count the bytes and send again what the other one does not have.
+`{"host":"page","away":1}` says that it is away, and `"away":0` that it is
+back.
+
+| | |
+|---|---|
+| The graph goes on | the hub or the standby is killed, its machine is gone, or it is silent; a daemon or a process of any host is; the connection of the client or of a page is; also one after the other, and several at once as long as the hub or the standby is left |
+| The graph stops | the hub and the standby are lost before another one follows (some milliseconds, or longer when there is much to send); a page outside of a group is closed or loaded again; a host outside of a group is away for longer than `--wait`, or was lost 5 times without getting any further; the program itself fails; the time of the graph is over, which the standby counts on |
+
+**What it needs.** The standby has to reach the daemons of the graph, as it
+may be the hub one day, and the client and the pages have to reach the
+standby at the address of the list: `127.0.0.1` there is right for daemons
+on one machine only. The hub sends it the tokens of the other daemons, over
+the encrypted connection. It has to have the program, which the hub sends,
+and all daemons need this version. A graph that a daemon follows counts for
+its `--runs`.
+
+**What it costs.** The client and pages outside of groups see a line or a
+value only after the standby has it, one round trip later, and everything
+that goes over the hub goes to the standby as well. On an M5 Max, with
+three daemons on this machine, 2000 round trips between two hosts take 0.31
+instead of 0.26 s, a million numbers 0.54 instead of 0.43 s, and 1000
+messages of 1 MiB 7.0 instead of 3.4 s. Without a standby nothing is
+slower than before.
+
+Two daemons never run the same graph for a client: a hub that has lost its
+standby shows nothing more to the client and to pages before it knows
+whether the standby has taken over, and stops when it has.
 
 ### Between daemons
 
@@ -350,7 +473,11 @@ take, and which values the hosts of a group have not done yet. A part on
 the same machine is connected by a socket pair, another daemon by an
 encrypted connection (`lib/secure.al`) with an HTTP request that both use as
 a plain one after its first answer, a page by a WebSocket (`lib/ws.al`).
-`link.al` says and hears the signs of life.
+`link.al` says and hears the signs of life. With a standby, `standby.al`
+makes every frame from a part, every loss and the end an event with a
+number, which the standby gets and does the same steps with; `again.al`
+has the record of the hosts outside of groups and compares what they do
+when they start again.
 
 `bash dfvm/daemon/tests/run.sh` tests it. It has run on macOS (aarch64)
 and Linux (x86-64); the numbers of the system calls for Linux on aarch64
@@ -433,6 +560,13 @@ const { status, detail, host, edges } = await run.result;
   back by itself when its connection was gone, with a new start of the
   program; `lost(error)` hears of it. The option `event(message)` gets the
   lines `lost` and `ready` of all hosts.
+- `standby` is that of the request ("A graph that outlives its daemon").
+  The client and the parts of the page then go to the standby by
+  themselves when the daemon is lost, a part outside of a group without a
+  new start. `event` gets the lines `standby`, `takeover` and `away` too.
+  A daemon that says nothing for `settings.silent` seconds (20, from
+  `dfvm.js`) counts as lost. The last line, and so `result`, is the same as
+  ever; when neither daemon answers for a minute, it is an error.
 - `stop()` stops the graph. When a page is closed, its part ends the whole
   graph, or, when it is a host of a group, leaves its work to the others.
 - In the page, not in a worker, a node runs until it waits, and the page
@@ -445,7 +579,8 @@ const { status, detail, host, edges } = await run.result;
 Mandelbrot set that two daemons and a web worker, a group, compute together
 and the page draws; a click zooms in. The colors at the left show who has
 computed which rows. Stop the second daemon while it runs, and the others
-compute its rows; start it again, and it takes part again.
+compute its rows; start it again, and it takes part again. Stop the first
+one, and the second one runs the graph from then on.
 
 ### The playground
 

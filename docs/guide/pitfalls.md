@@ -155,6 +155,9 @@ each is an error with its line:
   neither. Channels, `__malloc`, strings and printing are.
 - Threads never end; a thread whose function returned waits for the next
   `__thread_spawn`.
+- In a graph with a standby, a node outside a group may start again with
+  the same values and must send and print the same: no clock, no random
+  numbers ([distributed](distributed.md#a-graph-that-outlives-its-daemon)).
 
 ## Imports and building
 

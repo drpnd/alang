@@ -204,7 +204,9 @@ graph main {
 ```
 
 `@workers[]` is a group of hosts. When one of them is lost, the others do
-its work, and when it is back it takes part again. What goes from daemon to
+its work, and when it is back it takes part again. A graph can also have a
+standby, another daemon that takes it over when the one that started it is
+lost: every result still comes once. What goes from daemon to
 daemon is encrypted, with ML-KEM next to X25519 as a guard against quantum
 computers.
 

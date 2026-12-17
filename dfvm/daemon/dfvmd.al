@@ -2,7 +2,7 @@
 //
 //   dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 //         [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
-//         [--silence N] [--wait N]
+//         [--silence N] [--wait N] [--record MIB]
 //
 // A client sends a program as DFVM assembly, the text that the compiler
 // writes.  The DFVM assembler makes an executable of it for this machine,
@@ -15,6 +15,8 @@
 //   DELETE /v1/programs/ID          forget it
 //   POST   /v1/programs/ID/run      run it; the body is its input
 //   POST   /v1/programs/ID/graph    run it on several hosts (graph.al)
+//   GET    /v1/graphs/KEY/lines     go on with the answer of a graph that
+//                                   has a standby (standby.al)
 //   GET    /v1/runs                 what runs now
 //   DELETE /v1/runs/N               stop a run
 //
@@ -37,6 +39,8 @@ import "lib/spawn.al"
 import "lib/ws.al"
 import "dfvm/daemon/link.al"
 import "dfvm/daemon/graph.al"
+import "dfvm/daemon/again.al"
+import "dfvm/daemon/standby.al"
 
 let g_hosts: i64 = 0        // the listening addresses: 32 bytes each, the
 let g_nhosts: i64 = 0       //   address, +16 the port (-1: g_port), +24 the socket
@@ -58,6 +62,7 @@ let g_conns: i64 = 0        // how many connections are open
 let g_runs: i64 = 0         // the table of runs: g_max_runs records, 0 is free
 let g_nruns: i64 = 0        // how many run
 let g_run_no: i64 = 0       // the number of the last run
+let g_kept: i64 = 0         // a new graph with a standby, for serve
 
 // === Small things ===
 
@@ -385,7 +390,12 @@ fn run_stop(j: i64, why: i64) (r: i64) {
             mut r = proc_stop(__mem_load(j + 8))
         }
         if __mem_load(j + 128) != 0 {
-            mut r = hub_over(__mem_load(j + 128), "stopped by a request", 0)
+            if __mem_load(__mem_load(j + 128) + 432) == 1 {
+                // this daemon only follows the graph: not any more
+                mut r = stand_drop(__mem_load(__mem_load(j + 128) + 632), 2)
+            } else {
+                mut r = hub_over(__mem_load(j + 128), "stopped by a request", 0)
+            }
         }
     }
 }
@@ -938,7 +948,8 @@ fn id_at(p: [u8], i: i64) (r: i64) {
 // is to be translated, 2 when one is to be run, 3 when its graph is to be
 // run and 4 when one part of that, with the id of the program in the 64
 // bytes at id (for 1 it is not known yet); 5 when a page takes part in a
-// graph.
+// graph, 6 when this daemon is to follow a graph of another one, and 7 when
+// the client of a graph comes back.
 fn request(c: i64, id: i64) (r: i64) {
     let p: [u8] = http_path(c)
     let get: i64 = http_method_is(c, "GET")
@@ -946,7 +957,8 @@ fn request(c: i64, id: i64) (r: i64) {
     let del: i64 = http_method_is(c, "DELETE")
     let what: i64 = 0       // 1 /v1, 2 /v1/programs, 3 .../ID, 4 .../ID/run,
                             // 5 /v1/runs, 6 /v1/runs/N, 7 .../ID/graph,
-                            // 8 .../ID/part, 9 /v1/graphs/KEY
+                            // 8 .../ID/part, 9 /v1/graphs/KEY,
+                            // 10 .../ID/standby, 11 /v1/graphs/KEY/lines
     let e: i64 = 0
     mut r = 0
     if same(p, "/v1") == 1 { mut what = 1 }
@@ -959,10 +971,14 @@ fn request(c: i64, id: i64) (r: i64) {
             if same(p[77..], "/run") == 1 { mut what = 4 }
             if same(p[77..], "/graph") == 1 { mut what = 7 }
             if same(p[77..], "/part") == 1 { mut what = 8 }
+            if same(p[77..], "/standby") == 1 { mut what = 10 }
         }
     }
     if p.len > 11 {
         if same(p[..11], "/v1/graphs/") == 1 { mut what = 9 }
+        if p.len == 49 && what == 9 {
+            if same(p[43..], "/lines") == 1 { mut what = 11 }
+        }
     }
     if p.len > 9 {
         if same(p[..9], "/v1/runs/") == 1 && number(p[9..]) > 0 { mut what = 6 }
@@ -971,14 +987,29 @@ fn request(c: i64, id: i64) (r: i64) {
         // a page asks before it sends a request with a token
         mut e = http_respond(c, 204, 0, view([u8], "", 0), "Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 86400\r\n")
     } else {
-    if what == 9 {
+    if what == 11 && get == 1 {
+        mut r = 7
+    } else {
+    if what == 9 && del == 1 && p.len == 43 {
+        let g: i64 = graph_find(p)
+        if g == 0 {
+            mut e = refuse(c, 404, "no such graph: it has ended, or this daemon does not follow it")
+        } else {
+            mut e = run_stop(__mem_load(g), 1)
+            let b: i64 = http_scratch(c)
+            mut e = buf_clear(b)
+            mut e = buf_str(b, "{\"stopped\":true}")
+            mut e = answer(c, 200, b)
+        }
+    } else {
+    if what == 9 || what == 11 {
         // the key in the address is enough
         let part: i64 = page_part(p)
         if part == 0 || get == 0 {
             mut e = refuse(c, 404, "no graph waits for a page with this key")
         } else {
         if part == 1 {
-            mut e = refuse(c, 409, "a page has taken this part of the graph already")
+            mut e = refuse(c, 409, "a page has taken this part of the graph already, or this daemon only follows the graph")
         } else {
             if ws_asked(c) == 1 && p.len == 43 {
                 mut r = 5
@@ -1024,6 +1055,9 @@ fn request(c: i64, id: i64) (r: i64) {
     if what == 8 && post == 1 {
         mut r = 4
     } else {
+    if what == 10 && post == 1 {
+        mut r = 6
+    } else {
     if what == 5 && get == 1 {
         mut e = list_runs(c)
     } else {
@@ -1042,6 +1076,9 @@ fn request(c: i64, id: i64) (r: i64) {
         }
     } else {
         mut e = refuse(c, 405, "this address does not take this method")
+    }
+    }
+    }
     }
     }
     }
@@ -1107,7 +1144,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                     mut e = refuse(c, 0 - k, why)
                 } else {
                     mut todo = request(c, id)
-                    if __mem_load(c + 200) != 0 && (todo == 2 || todo == 3 || todo == 5) {
+                    if __mem_load(c + 200) != 0 && (todo == 2 || todo == 3 || todo == 5 || todo == 7) {
                         // they look at the connection itself, not at what
                         // comes over it
                         mut todo = 0
@@ -1166,6 +1203,15 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                     }
                     let g: i64 = hub_start(c, t, id)
                     if g != 0 {
+                        if __mem_load(g + 320) == 1 {
+                            // it may go on without this connection
+                            mut g_from = 0
+                            mut g_kept = g
+                            mut todo = 7
+                            mut g = 0
+                        }
+                    }
+                    if g != 0 {
                         // the last line comes when nothing works for the
                         // graph but the writer to this client
                         while __mem_load(g + 72) < 2 || __mem_load(g + 24) > 1 {
@@ -1182,6 +1228,71 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                         mut e = run_free(__mem_load(g))
                         mut e = hub_free(g)
                     }
+                }
+            }
+            if todo == 7 {
+                // the answer about a graph with a standby: all of it, or
+                // what a client that comes back does not have
+                let g: i64 = g_kept
+                mut g_kept = 0
+                if g == 0 {
+                    mut g = client_request(c)
+                }
+                if g != 0 {
+                    let a: i64 = client_new(g, c, g_from)
+                    while __mem_load(a + 64) == 0 {
+                        mut e = __chan_recv_b(__mem_load(a + 272))
+                    }
+                    while __mem_load(__mem_load(a + 40) + 40) < 3 {
+                        mut e = __chan_recv_b(__mem_load(a + 272))
+                    }
+                    // this also ends the wait of client_watch
+                    mut e = proc_shutdown(fd)
+                    while __mem_load(a + 264) > 0 {
+                        mut e = __chan_recv_b(__mem_load(a + 272))
+                    }
+                    mut e = client_free(a)
+                }
+            }
+            if todo == 6 {
+                // follow a graph of another daemon
+                let f: i64 = stand_request(c, id)
+                if f != 0 {
+                    let l: i64 = __mem_load(c + 208)
+                    let more: i64 = 1
+                    mut e = http_next(c)
+                    while more == 1 {
+                        if buf_len(c + 8) > 0 {
+                            mut more = stand_frames(f, c)
+                        }
+                        while conn_send(c) == 0 {
+                            mut e = __io_wait(fd, 4)
+                        }
+                        if more == 1 && __mem_load(f + 72) == 0 {
+                            mut e = link_reads(l, 1)
+                            mut e = __io_wait(fd, 1)
+                            mut e = conn_recv(c)
+                            mut more = link_reads(l, 0)
+                            mut more = 1
+                            if e == 0 || e < 0 - 1 {
+                                mut more = 0
+                            }
+                        } else {
+                            mut more = 0
+                        }
+                    }
+                    mut e = proc_shutdown(fd)
+                    __mem_store(f + 16, 0)
+                    if __mem_load(f) != 0 && __mem_load(f + 72) == 0 {
+                        // the client may come now
+                        let t: i64 = link_new(4, 0, __mem_load(f + 80))
+                        let end: i64 = __clock_ns() + g_group_wait * 1000000000
+                        while __mem_load(f + 72) == 0 && __clock_ns() < end {
+                            mut e = __chan_recv_b(__mem_load(f + 80))
+                        }
+                        mut e = link_drop(t)
+                    }
+                    mut e = stand_end(f)
                 }
             }
             if todo == 4 {
@@ -1227,11 +1338,12 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                         }
                         mut e = link_reads(__mem_load(p + 240), 0)
                         while hub_behind(g) == 1 {
-                            mut e = __io_wait(http_fd(__mem_load(g + 16)), 4)
+                            mut e = __chan_recv_b(__mem_load(g + 608))
                         }
+                        mut e = hub_next(g)
                     }
                 }
-                mut e = page_left(p)
+                mut e = page_left(p, g_page_said)
                 mut e = link_drop(__mem_load(p + 240))
                 __mem_store(p + 240, 0)
                 while __mem_load(w + 40) < 3 {
@@ -1369,10 +1481,10 @@ fn options(argc: i64, argv: i64) (r: i64) {
         if i + 1 < argc {
             mut v = __mem_load(argv + i * 8 + 8)
         }
-        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") + same(o, "--wait") == 0 {
+        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") + same(o, "--wait") + same(o, "--record") == 0 {
             mut e = say("usage: dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]\n")
             mut e = say("             [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]\n")
-            mut e = say("             [--silence N] [--wait N]\n")
+            mut e = say("             [--silence N] [--wait N] [--record MIB]\n")
             mut e = say("  --host      an address to listen on (127.0.0.1), also ADDRESS:PORT\n")
             mut e = say("  --port      the port (3386)\n")
             mut e = say("  --allow, --deny   networks of clients, such as 10.0.0.0/8 or all; the first\n")
@@ -1386,6 +1498,8 @@ fn options(argc: i64, argv: i64) (r: i64) {
             mut e = say("              graph is lost (20)\n")
             mut e = say("  --wait      for how many seconds a graph waits for a host of a group when it\n")
             mut e = say("              has none left (60)\n")
+            mut e = say("  --record    how many MiB a graph with a standby may keep of what hosts\n")
+            mut e = say("              outside groups got, to start them again (256)\n")
             mut e = say("Whoever has the token can do on this machine what its user can do.\n")
             __os_exit(2)
         }
@@ -1439,6 +1553,12 @@ fn options(argc: i64, argv: i64) (r: i64) {
             mut g_group_wait = number(cs(v))
             if g_group_wait < 1 || g_group_wait > 86400 {
                 mut e = die("--wait: not a number from 1 to 86400: ", v, 0)
+            }
+        }
+        if same(o, "--record") == 1 {
+            mut g_record = number(cs(v)) * 1048576
+            if g_record < 0 {
+                mut e = die("--record: not a number: ", v, 0)
             }
         }
         mut i = i + 2

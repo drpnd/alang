@@ -704,6 +704,10 @@ main function of its program and needs `lib/graph.al`:
   for the next, and sends only while it works on a value ("Groups of hosts"
   in the same file). `graph_place()` is the number of the host in its
   group. A host is a group in all nodes of a graph or in none.
+- When a graph has a standby, also the other hosts and the daemon that
+  started it may be lost ("A graph that outlives its daemon" in the same
+  file). Their nodes start again from the beginning with the same values,
+  and must then send and print the same as before.
 - `let` gives a name to a value for the arguments and sizes. `graph_arg(i)`
   is argument i of the program as a string (0 when there is none),
   `graph_num(i, d)` as a number, and d without it.

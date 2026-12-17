@@ -176,7 +176,57 @@ of a group must therefore:
 
 What a node does besides sending (printing, writing a file, calling
 another server) may happen twice. The hub and hosts outside groups are
-not protected: when one is lost, the graph ends. There is no standby hub.
+not protected by groups: when one is lost, the graph ends, unless it has a
+standby.
+
+## A graph that outlives its daemon
+
+`"standby"` in the request names daemons that may take the graph over
+when the one that started it (the hub) is lost:
+
+```bash
+curl -s -N -H "$T" http://127.0.0.1:3386/v1/programs/$ID/graph \
+     -d '{"hosts":{"workers":["here","right"]},"args":["480"],"seconds":60,"standby":["right","third"]}'
+```
+
+```
+{"run":4,"key":"5c0e...","graph":{...}}
+{"standby":"http://192.0.2.7:3386"}
+```
+
+One of them follows every step of the graph. From JavaScript nothing else
+is to do: with `standby: ["right", "third"]` in the options of `runGraph`,
+the client and the parts in pages go to the standby by themselves, and
+`run.result` is the same as without a loss. Another client keeps the key
+and the number of lines that it has got (empty lines are signs of life and
+do not count). When its connection ends or is silent, it asks the same
+daemon and then the standby for the rest; asking the standby makes it the
+hub:
+
+```bash
+curl -s -N "http://192.0.2.7:3386/v1/graphs/5c0e.../lines?from=12"
+```
+
+Every value and every line of the output still comes once. What the
+program has to keep to:
+
+- A node outside a group starts again from its beginning when its host or
+  the hub is lost, with the same values. It must do the same again: no
+  clock, no random numbers, no files that change. If it does not, the
+  graph ends with an error, never with a wrong result.
+- What a node does besides sending and printing happens again.
+- Nodes with much data belong on a group: what hosts outside groups get is
+  kept in memory for the whole run (`--record`, 256 MiB).
+- A page outside a group may lose its connection, but when it is closed or
+  loaded again, the graph ends.
+
+`"here"` is the daemon that runs the graph, so after a loss another one. In
+a group, give the first daemon by its name too (`"workers":["left","right"]`),
+and it takes part again when it is back.
+
+`DAEMON.md`, "A graph that outlives its daemon", has every line of the
+answer, what is still lost and what it costs; setting it up is in
+[install](install.md#dfvmd-a-standby).
 
 ## Speed
 
@@ -194,7 +244,8 @@ at about 310 MB/s between two daemons of one M5 Max.
 
 - 32 hosts, 1024 nodes and edges, 4096 copies of a node, 256 MiB for a
   message.
-- A run that outlives its client, input while a program runs, and calls
+- A run that outlives its client (a graph with a standby waits `--wait`
+  seconds for it), input while a program runs, and calls
   of `export fn`s on a daemon are not there yet.
 - Nodes on a daemon cannot call functions of a page (`extern fn`): the
   part ends with status 126.

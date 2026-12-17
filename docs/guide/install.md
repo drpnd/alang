@@ -22,6 +22,7 @@ Contents: [Requirements](#requirements) ·
 [dfvmd: options and the folder](#dfvmd-options-and-the-folder) ·
 [dfvmd: who may use it](#dfvmd-who-may-use-it) ·
 [dfvmd: other daemons and groups](#dfvmd-other-daemons-and-groups) ·
+[dfvmd: a standby](#dfvmd-a-standby) ·
 [dfvmd: pages and TLS](#dfvmd-pages-and-tls) ·
 [dfvmd as a service](#dfvmd-as-a-service) ·
 [dfvmd: when something fails](#dfvmd-when-something-fails)
@@ -239,7 +240,7 @@ same is `web/dfvm.js` (`connect(url, token)`) in JavaScript; see
 ```
 dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
       [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
-      [--silence N] [--wait N]
+      [--silence N] [--wait N] [--record MIB]
 ```
 
 | Option | Default | |
@@ -252,7 +253,8 @@ dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 | `--runs` | 8 | programs that may run at once (1 to 100); one more gets 503 |
 | `--seconds` | 600 | the longest run; 0 is no limit; a request may ask for less (`?seconds=N`) |
 | `--silence` | 20 | seconds without a sign of life after which another host of a graph is lost (3 to 3600) |
-| `--wait` | 60 | seconds a graph waits for a host of a group when it has none left (1 to 86400) |
+| `--wait` | 60 | seconds a graph waits for a host of a group when it has none left (1 to 86400); with a standby also for other hosts and the client |
+| `--record` | 256 | MiB that a graph with a standby may keep of what a host outside groups got |
 
 The folder:
 
@@ -331,14 +333,61 @@ curl -N -H "$T" http://127.0.0.1:3386/v1/programs/$ID/graph \
 
 A host of a group (`@workers[]/node`) may be lost while the graph runs: its
 work goes to the other hosts and comes back to it when it is there again.
-The hub itself and hosts outside of groups are not protected: when one of
-them is lost, the graph ends. There are no standby daemons that take over
-from a hub in this version.
+The hub itself and hosts outside of groups are protected only when the
+graph has a standby (next section): otherwise the graph ends when one of
+them is lost.
 
 Checked for this guide: two daemons on one Mac, a group of both (`"here"`
 and a name of `hosts`), a wrong token in `hosts`, a host name and an
 `https://` address (both refused), and `--allow 10.0.0.0/8` refusing
 `127.0.0.1`.
+
+## dfvmd: a standby
+
+A graph can go on when the daemon that started it is lost, if its request
+names other daemons as its standby
+([distributed](distributed.md#a-graph-that-outlives-its-daemon)). There is
+no option to turn on; what the machines need is:
+
+1. Three daemons of the same version, or two when one loss is enough. Each
+   has the lines of the others in its `DIR/hosts`, as above, and a line for
+   itself:
+
+   ```
+   left   http://192.0.2.6:3386  30ab...
+   right  http://192.0.2.7:3386  9f2c...
+   third  http://192.0.2.8:3386  77d0...
+   ```
+
+   With the same file on all of them, the same request works on each.
+2. Every daemon listens on an address that the others, the client and the
+   pages reach (`--host 192.0.2.7 --allow 192.0.2.0/24 --deny all`).
+   `127.0.0.1` is right only for daemons on one machine. What the client and
+   pages send and get is plain HTTP, as for any request: keep it inside a
+   network that you trust.
+3. The request has all of them: `"standby": ["left", "right", "third"]`.
+   The daemon that starts the graph is no standby for itself, but it may be
+   one later for the daemon that took over, when it is back.
+4. A service manager that starts a lost daemon again (next sections), so
+   that there is a standby again.
+
+To try it on one machine, start three daemons with a folder and a port
+each, kill the first one while a graph runs, and ask the second one for
+the rest:
+
+```bash
+for i in 1 2 3; do ~/.alang/bin/dfvmd --dir /tmp/d$i --port 340$i & done
+sleep 1
+for d in 1 2 3; do for i in 1 2 3; do
+    echo "d$i http://127.0.0.1:340$i $(cat /tmp/d$i/token)"
+done > /tmp/d$d/hosts; done
+```
+
+Options that matter: `--silence` is how long a daemon that hangs counts as
+alive (one whose process or machine is gone is noticed at once, or when
+its connection fails), `--wait` is how long a graph waits for the client to
+come back, `--record` how much memory a graph may take, on the hub and on
+the standby, and a graph that a daemon follows counts for its `--runs`.
 
 ## dfvmd: pages and TLS
 
@@ -589,6 +638,9 @@ itself has not run on FreeBSD yet.
 | `no daemon of this version` | the other daemon of a graph is older; update all daemons of a graph together |
 | `http://... has another token` | the line of `DIR/hosts` (or the request) has a wrong token for that daemon |
 | `no host of this group is left` | every host of a group is lost or could not be reached |
+| `{"standby":null,"lost":...}` | no daemon of `"standby"` follows the graph just now, and why; the hub asks again |
+| `this host started again and did not do the same as before` | a node outside a group depends on the time, on chance or on a file: see [distributed](distributed.md#a-graph-that-outlives-its-daemon) |
+| 409 `this daemon does not have the line that comes next` | this is not the standby of the last moment: ask the hub, or the daemon of the last line `standby` |
 | `hosts: not an address like http://192.0.2.1:3386` | a host name or `https://` in a graph request or in `hosts` |
 
 `bash dfvm/daemon/tests/run.sh` tests the daemon, also with two daemons, a

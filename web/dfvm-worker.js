@@ -41,6 +41,7 @@ function write(bytes, fd) {
 }
 
 onmessage = async ({ data }) => {
+    if (data.places) return;        // for the part of a graph
     if (data.graph) {
         return import("./graph.js").then((m) => m.workerPart(data.graph),
             (e) => postMessage({ error: e.message, sent: 0, received: 0 }));

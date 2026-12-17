@@ -1,6 +1,7 @@
 """What the tests of graphs over several hosts share (graph_check.py,
-link_check.py, move_check.py): the daemons, a graph that runs, and a page,
-the other end of a WebSocket, by hand.  The scripts begin with
+link_check.py, move_check.py, standby_check.py): the daemons, a graph that
+runs, and a page, the other end of a WebSocket, by hand.  The scripts begin
+with
 
   DFVMD DFVM_AS GRAPH.dfasm PROG.dfasm PORT
 """
@@ -20,7 +21,7 @@ def check(name, cond, info=''):
     count += 1
     if not cond:
         fails.append(name)
-        print('FAIL', name, str(info)[:600])
+        print('FAIL', name, str(info)[:int(os.environ.get('INFO', 600))])
 
 class Daemon:
     def __init__(self, name, port, *options):
@@ -224,9 +225,36 @@ def wait_for(f, seconds=5):
         time.sleep(0.02)
     return False
 
-def parts():
+def ours(pid, known={}):
+    """does the process run a program of these daemons?  Other daemons on
+    this machine have processes with the same names."""
+    if pid not in known:
+        try:
+            files = os.readlink(f'/proc/{pid}/exe') if os.path.isdir('/proc/self') else \
+                subprocess.run(['lsof', '-a', '-p', str(pid), '-d', 'txt', '-Fn'], capture_output=True, text=True).stdout
+        except OSError:
+            files = ''
+        if not files:
+            return False        # it has just ended
+        known[pid] = os.path.basename(work) + '/' in files
+    return known[pid]
+
+def processes(host=''):
+    """the processes of graphs, or those of one host (which may share its
+    process with others)"""
     o = subprocess.run(['ps', '-axo', 'pid=,stat=,command='], capture_output=True, text=True).stdout
-    return [l for l in o.splitlines() if re.match(r'\s*\d+\s+[^Z]\S*\s+part:', l)]
+    rows = [l.split(None, 2) for l in o.splitlines()]
+    return [int(r[0]) for r in rows if len(r) == 3 and r[1][0] != 'Z'
+            and re.match(r'part:(\S*\+)?' + host, r[2]) and ours(int(r[0]))]
+
+def kill(pid, sig=signal.SIGKILL):
+    try:
+        os.kill(pid, sig)
+    except ProcessLookupError:
+        pass
+
+def parts():
+    return processes()
 
 def descriptors(pid):
     if os.path.isdir(f'/proc/{pid}/fd'):

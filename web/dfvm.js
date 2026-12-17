@@ -115,10 +115,13 @@ export class Run {
 
 // --- here: WebAssembly in a web worker ---
 
-// What to start the workers with.  A page that has all its scripts in one
-// file sets another function.
+// What to start the workers with: a page that has all its scripts in one
+// file sets another function.  And for graph.js: a daemon that runs a graph
+// with a standby says something every few seconds, and after so many without
+// a word it is taken for lost.
 export const settings = {
     worker: () => new Worker(new URL("./dfvm-worker.js", import.meta.url), { type: "module" }),
+    silent: 20,
 };
 
 class WorkerRun extends Run {

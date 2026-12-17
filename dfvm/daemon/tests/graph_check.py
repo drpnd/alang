@@ -143,7 +143,7 @@ try:
     check('daemon_dies', 'is gone' in g.end['error'] and g.end['host'] == 'far' and time.time() - t0 < 3, g.end)
     b.start()
     g = hang({'far': a.place, 'sink': b.place})
-    os.kill(int([l for l in parts() if 'part:sink' in l][0].split()[0]), signal.SIGKILL)
+    kill(processes('sink')[0])
     g.all()
     check('part_dies', 'signal 9' in g.end['error'] and g.end['host'] == 'sink', g.end)
 

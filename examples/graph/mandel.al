@@ -5,7 +5,8 @@
 // compute nodes on the hosts of the group workers take them, each as many
 // as it can, and draw paints what comes back.  A click into the picture
 // starts the next one.  When a host is lost, the others compute its rows,
-// and when it is back it takes part again.
+// and when it is back it takes part again.  With two daemons that goes for
+// the one that started the graph, too: the other one takes it over.
 //
 //   bash examples/graph/build.sh OUT        (and see index.html)
 //

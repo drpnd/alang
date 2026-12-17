@@ -5,7 +5,7 @@ every value is worked on, and every result comes once.
 
   python3 move_check.py DFVMD DFVM_AS GROUP_TEST.dfasm PROG.dfasm PORT
 
-The environment variable SECONDS is how long the random part takes (20),
+The environment variable CHANCE is how long the random part takes (20),
 and SEED what it starts from."""
 from daemons import *
 
@@ -33,18 +33,6 @@ class Moving(Graph):
 
     def ready(self, host):
         return sum(1 for l in self.lines if l.get('ready') and l['host'] == host)
-
-def processes(host):
-    """the programs (not their guards) of the parts of a host"""
-    o = subprocess.run(['ps', '-axo', 'pid=,ppid=,command='], capture_output=True, text=True).stdout
-    rows = [l.split(None, 2) for l in o.splitlines()]
-    return [int(r[0]) for r in rows if len(r) == 3 and r[2].startswith('part:' + host)]
-
-def kill(pid, sig=signal.SIGKILL):
-    try:
-        os.kill(pid, sig)
-    except ProcessLookupError:
-        pass
 
 def quiet(what):
     """nothing is left of a graph"""
@@ -311,7 +299,7 @@ try:
     Moving([b.place, c.place, 'here'], [b.place, 'here'], (200, 3, 2, 1)).all()
     quiet('before the graphs by chance')
     before = descriptors(a.p.pid), memory(a.p.pid)
-    end, runs, losses, moved = time.time() + float(os.environ.get('SECONDS', 20)), 0, 0, 0
+    end, runs, losses, moved = time.time() + float(os.environ.get('CHANCE', 20)), 0, 0, 0
     while time.time() < end and len(fails) < 5:
         places = [['here', b.place, c.place][rnd.randrange(3)] for _ in range(rnd.randrange(1, 6))]
         others = [['here', b.place, c.place][rnd.randrange(3)] for _ in range(rnd.randrange(1, 4))]
