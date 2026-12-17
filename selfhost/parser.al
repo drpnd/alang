@@ -25,11 +25,13 @@
 //   enums); start-up and parsing;
 //   DFVM output: strings, bytecode and the function table; DFVM assembly
 //   text; builtins; instructions; functions, slots and globals; types of
-//   expressions; closures; expressions; calls; branches and loops;
-//   structs; slices; places, struct literals, enums and match;
-//   statements; kernel functions; routes and graphs; the program;
-//   the output file; the interpreter (--run-dfvm) and its floats; the
-//   graph of the program (--emit-graph); the command line.
+//   expressions; names and types, the pass that checks the program;
+//   closures; expressions; calls; branches and loops; values of several
+//   words (slices and structs) and their way through the heap; places
+//   (variables, fields, elements, addresses) and struct values; slices;
+//   enums and match; statements; kernel functions; routes and graphs; the
+//   program; the output file; the interpreter (--run-dfvm) and its
+//   floats; the graph of the program (--emit-graph); the command line.
 
 // === Globals of the command line and of routes ===
 
@@ -9595,9 +9597,9 @@ fn ck_expr(nd: i64) (r: i64)
             mut t = TY_NONE
         }
         mut r = ck_set(nd, t)
-        if k == 40 && code_is_wide(v) == 0 {
+        if k == 40 {
             // nothing to do for one word
-            mut r = ast_field(nd, g_ast_a)
+            if code_is_wide(v) == 0 { mut r = ast_field(nd, g_ast_a) }
         }
         if ast_field(nd, g_ast_kind) == 4 && g_ck_kern == 0 { mut r = ck_chan_call(nd, t) }
     }

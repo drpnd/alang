@@ -99,13 +99,13 @@ They are marked `(* planned *)`, and the compiler rejects them.
             identifier
 
     struct_type =
-            "struct" struct_name
+            struct_name
 
     enum_name =
             identifier
 
     enum_type =
-            "enum" enum_name
+            enum_name
 
     stream_type =
             "stream" "<" type ">"
@@ -113,11 +113,11 @@ They are marked `(* planned *)`, and the compiler rejects them.
     chan_type =
             "chan" "<" type ">"
 
-    reference_type =                     (* planned *)
-            "&" [ "mut" ] type
+    address_type =
+            "*" type
 
     slice_type =
-            "[" ( integer_type | "f32" | "f64" | "bf16" ) "]"
+            "[" ( type | "bf16" ) "]"
 
     vector_type =
             "f32x8" | "i32x8" | "i16x16" | "i8x32"
@@ -126,7 +126,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
     type =
             integer_type | fp_type | string_type | boolean_type
             | struct_type | enum_type | stream_type | chan_type
-            | reference_type | slice_type | vector_type
+            | address_type | slice_type | vector_type
 
     field =
             [ "mut" ] identifier ":" type
@@ -135,7 +135,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             field ( ( "," | NEWLINE ) field )* [ "," ]
 
     struct_def =
-            struct_type "{" member_list "}"
+            "struct" struct_name "{" member_list "}"
 
     type_list =
             type ( "," type )*
@@ -150,7 +150,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             enum_variant ( "," enum_variant )* [ "," ]
 
     enum_def =
-            enum_type "{" [ enum_variant_list ] "}"
+            "enum" enum_name "{" [ enum_variant_list ] "}"
 
     type_alias =                         (* planned *)
             "type" identifier "=" type
@@ -169,8 +169,9 @@ They are marked `(* planned *)`, and the compiler rejects them.
 
     place =
             identifier
-            | identifier ( "." identifier )+            (* a field of a struct *)
+            | p_expr "." identifier                     (* a field *)
             | p_expr "[" expression "]"                 (* an element *)
+            | "*" u_expr                                (* what lies at an address *)
 
     value =
             expression
@@ -190,11 +191,17 @@ They are marked `(* planned *)`, and the compiler rejects them.
             literal | identifier
 
     primary =
-            atom | "(" expression_list ")" | closure | slice_form
+            atom | "(" expression_list ")" | closure | struct_value | memory_form
 
-    slice_form =
-            "make" "(" slice_type "," expression ")"
+    struct_value =
+            struct_name "{" identifier ":" expression
+                            ( "," identifier ":" expression )* [ "," ] "}"
+
+    memory_form =
+            "make" "(" type ")"                         (* one T: its address *)
+            | "make" "(" slice_type "," expression ")"
             | "view" "(" slice_type "," expression "," expression ")"
+            | "__size_of" "(" type ")"
 
     closure =
             "|" [ closure_param ( "," closure_param )* ] "|" closure_body
@@ -217,7 +224,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
                       | "(" expression_list ")" )*
 
     u_expr =
-            p_expr | "-" u_expr | "!" u_expr
+            p_expr | "-" u_expr | "!" u_expr | "*" u_expr | "&" place
 
     m_expr =
             u_expr ( ( "*" | "/" | "%" ) u_expr )*
@@ -427,19 +434,51 @@ They are marked `(* planned *)`, and the compiler rejects them.
 | `bool` | `true` and `false` |
 | `string` | a text: the address of its bytes, which end with a zero byte |
 | `[T]` | a slice ("Slices") |
-| `*T` | the address of a value of type `T` |
+| `*T` | the address of a value of type `T` ("Addresses") |
+| the name of a `struct` or an `enum` | "Structs", "if and match" |
 | `chan<T>` | a channel whose values are `T` |
 | `stream<T>` | what a coroutine yields |
 | `msg` | a piece of memory that goes from node to node of a graph |
 
 `f16`, `fp4` and `fp8` are names of types that are not built yet, and
-`bf16` is a type of slice elements only. A name that is no type is an
+`bf16` is a type of slice elements and of values behind an address only. A name that is no type is an
 error. "Types" below says what goes together.
 
-### User-defined types
+### Structs
 
-In addition to the pre-defined types, custom types can be defined.
+A struct is a value made of fields:
 
+    struct Point { x: i64, y: i64 }
+    struct Line { from: Point, to: Point, name: string }
+
+    let a = Point { x: 1, y: 2 }
+    let l = Line { to: a, name: "first" }      // l.from is 0, 0
+    let b: Point                               // every field 0
+    mut b = a                                  // a copy of all fields
+    mut b.x = 10                               // a.x is still 1
+    mut l.from = Point { x: b.x, y: 7 }
+    println(l.from.x + l.to.y)
+
+- `NAME { field: value, ... }` is a value. The fields may come in any
+  order, and one that is left out is 0. A value of another type than the
+  field's is an error, as everywhere ("Types").
+- A field has any type but a vector: a number, a text, a slice, another
+  struct, the address of one. A struct cannot hold itself, but it can hold
+  an address of its own type (`next: *Node`). The order of the
+  declarations in the file does not matter.
+- A struct is copied as a whole: by `let` and `mut`, as a parameter, as a
+  result, into a field, an element or the value of a variant, into a
+  closure and through a channel. A change of the copy does not reach the
+  original. To change the original, pass its address ("Addresses").
+- The fields of a value can be read right away: `add(a, b).x`.
+- A global may be a struct, with constants for its fields: `let origin:
+  Point = Point { x: 3, y: -4 }`.
+- Structs have no operators. `a == b` is an error; compare the fields.
+
+In memory every field takes 8 bytes, whatever its type, and a slice or a
+struct in a struct takes 8 for each of its words. The fields lie in the
+order of the declaration. `__size_of(T)` is the number of bytes of a `T`:
+32 for `struct Node { val: i64, next: *Node, at: Point }`, 2 for `u16`.
 
 ### Variables
 
@@ -452,7 +491,8 @@ The type of a variable is annotated following a `:`.
     mut y += 1
 
 `mut` takes `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and
-`>>=`, for a variable, an element `a[i]` and a field of a struct variable.
+`>>=`, for a variable, an element `a[i]`, a field `p.x` and the value at an
+address `*p`. `=` takes a value of any type, the others a number.
 
 Bare `=` (without `let` or `mut`) is a compile error, eliminating
 the `=` vs `==` bug class. `mut` of a name that no `let`, parameter or
@@ -643,6 +683,30 @@ and empty:
         let e: i64 = __chan_send_b(to, sum)
     }
 
+A struct or a slice goes through a channel as a whole: the sender may
+change or drop its own right after `__chan_send_b`. (It travels as the
+address of a copy on the heap, which the receiver gives back. The elements
+of a slice are shared, as always.) Raw builtins have no types: a
+`__chan_recv(c)` on a `c` that is declared `i64` gives that address.
+
+    coro sum(from: chan<Point>) {
+        let s: Point
+        for p in from { mut s.x += p.x  mut s.y += p.y }
+        println(s.x)
+    }
+
+A coroutine yields a struct in the same way. `__coro_resume(c)` then gives
+the address of the copy, and who resumes frees it:
+
+    coro corners(a: Point, b: Point) (r: stream<Point>) {
+        yield a
+        yield Point { x: b.x, y: a.y }
+    }
+    let c = __coro_create(corners, p, q)
+    let k: *Point = __coro_resume(c)
+    println(k.x)
+    free(k)
+
 Several coroutines may loop over one channel; each value goes to one of
 them. With `__chan_wait_recv` and `__chan_recv` that does not work, since
 another one may take the value in between. (The loop uses
@@ -680,8 +744,8 @@ main function of its program and needs `lib/graph.al`:
 - `NAME = chan<TYPE>(SIZE)` declares an edge. `SIZE` values fit into it
   (8 when it is left out); a node that sends more waits until one is
   taken. The type is a number, `bool`, or `msg` for a message of
-  `lib/msg.al`. Strings and slices are addresses, which mean nothing on
-  another host; their bytes go as a `msg`.
+  `lib/msg.al`. Strings, slices and structs are or hold addresses, which
+  mean nothing on another host; their bytes go as a `msg`.
 - `A |> B` connects a node with the next one, or with an edge. Two nodes
   side by side get an edge without a name. Several nodes may write an edge,
   and several may read it: each value goes to one of them, to whichever
@@ -851,22 +915,54 @@ one after the other.
 - `merge(...)`: Merge multiple streams into one
 
 
-## References and Pointers
+## Addresses
 
-Planned and not built yet: the compiler rejects `&x`, `*r` and `x as T`.
+`*T` is the type of an address of a value of type `T` in memory. `make(T)`
+makes one, all 0, and gives its address:
 
-The language will use Rust-style references for borrowed values. Raw
-pointers (C-style `*T`) are not supported (no `unsafe` mode, no FFI).
+    struct Node { val: i64, next: *Node, at: Point }
 
-    let x: i32 = 0
-    let y: &i32 = &x          // shared reference (borrow)
-    let z: i32 = *y           // dereference
+    let n = make(Node)            // a *Node
+    mut n.val = 5                 // a field of the struct at the address
+    mut n.next = make(Node)
+    mut n.next.at.y = 7           // from address to address
+    let copy = *n                 // the whole struct
+    mut *n = Node { val: 6 }
+    let y = &n.at.y               // a *i64: the address of one field
+    mut *y += 1
+    free(n)
 
-    let mut w: i32 = 0
-    let r: &mut i32 = &mut w  // mutable reference
-    mut *r = 42               // dereference and assign
+| | |
+|---|---|
+| `make(T)` | new memory for a `T`, all 0; `T` is any type |
+| `p.x` | the field `x` of the struct at the address `p` |
+| `*p` | the value at the address `p` |
+| `p[i]` | the `T` that lies `i` times the size of a `T` behind `p`, without a check |
+| `&PLACE` | the address of a place in memory: `&p.x` and `&p.x.y` of an address `p`, `&s[i]` of a slice, `&*p` |
+| `free(p)` | gives the memory of `make(T)` back; nothing for the address 0 |
 
-Heap allocation will use `Box<T>`.
+- A variable has no address: `&x` is an error, and so is `&a.x` for a
+  struct variable `a`. A value that others change through its address is
+  made with `make(T)`, or is an element of a slice.
+- `&p.w` is an error for a field of a type smaller than 8 bytes (`i32`,
+  `bool`, `f32`, ...), which takes a whole word in its struct.
+- `*p` and `p[i]` read and write with the size of the type: 4 bytes for a
+  `*i32`, as an element of a `[i32]`.
+- 0 is the address of nothing: `while n != 0 { mut n = n.next }`. An
+  address is compared with another one of its type. Reading or writing at
+  the address 0 ends the program with a signal.
+- Nothing checks how long an address is good. After `free(p)`, `p` must not
+  be used, and an address from anywhere but `make(T)` must not be given to
+  `free`. Memory that is never given back stays until the program ends.
+- A `*` or `&` at the start of a line begins a new statement or
+  expression, so `*p` may be the last line of a function. An expression
+  that goes on in the next line ends its line with the operator, or stands
+  in parentheses. (A `-` at the start of a line does go on with the line
+  before it.)
+
+Any thread may make and free memory. There are no references that the
+compiler checks (`&mut`, as in Rust), and `x as T` is not built: `TYPE(x)`
+converts ("Types").
 
 ## Div/Mod operation
 
@@ -907,6 +1003,8 @@ first one that fits:
   (compared by its bytes), or a variant of an enum: `Circle`, or
   `Square(side)`, which gives the value of the variant the name `side` in
   the arm. `Square(_)` leaves the value out. `_` takes everything else.
+  A variant holds at most one value, of any type: a number, a struct, a
+  slice (`enum Shape { Dot(Point), Outline([Point]), None }`).
 - The patterns of one `match` are all numbers, all strings, or all variants
   of one enum.
 - An arm is one statement or a block. Arms are separated by `,` or a new
@@ -1058,19 +1156,14 @@ Every call of `make_counter` gives a counter of its own. A closure in a
 closure takes over variables of the outer closure and, through it, of
 the function.
 
-What a closure cannot take over is a compile error that names the
-variable:
-
-- the variable the closure is being stored in (`let f = |n| f(n - 1)`):
-  it has no value yet when the copy would be made. A closure that must
-  call itself gets itself as an argument, or is written as a function;
-- a struct variable. Copy the fields it needs into variables first.
+A slice or a struct is taken over as a whole. A closure cannot use the
+variable it is being stored in (`let f = |n| f(n - 1)`): it has no value
+yet when the copy would be made, and that is an error with its name. A
+closure that must call itself gets itself as an argument, or is written as
+a function.
 
 A closure that took variables over lives in memory that the program never
-gives back, a few bytes for each closure that is made. It works in
-programs made by `dfvm-as` (machine code); the bytecode interpreter
-(`--run-dfvm`) runs only closures that take nothing over. Such a closure
-can be called, kept and passed on like any function value, but it is not
+gives back, a few bytes for each closure that is made. It can be called, kept and passed on like any function value, but it is not
 a function for `coro_create`, the scheduler or a graph stage.
 
 The compiler knows the function behind a variable that got a closure or
@@ -1120,8 +1213,8 @@ even (a NaN stays a NaN).
 
 A slice `[T]` is a view of `n` elements of type `T` that lie one after
 the other in memory: two words, the address of the first element and the
-number of elements. The element types are `i8 u8 i16 u16 i32 u32 i64 u64
-f32 f64 bf16`.
+number of elements. The elements have any type but a vector: numbers
+(`bf16` among them), texts, structs, slices, addresses.
 
     let xs: [f32] = make([f32], 1024)   // new memory, all 0
     let w: [bf16] = view([bf16], p, n)  // the n elements at address p
@@ -1141,7 +1234,16 @@ share the elements of `a`.
 An element is read and written with the size of its type. A whole number
 stored into a smaller element keeps its low bytes; reading `i8`, `i16`,
 `i32` extends the sign, reading `u8`, `u16`, `u32` does not. `[f32]` and
-`[bf16]` elements are f32 values, `[f64]` elements f64 values.
+`[bf16]` elements are f32 values, `[f64]` elements f64 values. An element
+of any other type takes 8 bytes for each of its words:
+
+    let ps = make([Point], 4)
+    mut ps[2] = Point { x: 5, y: 6 }    // a whole struct
+    mut ps[2].x += 1                    // one field of it
+    let p = &ps[2]                      // its address, a *Point
+    for q in ps { println(q.x) }        // q is a copy
+    let rows = make([[i64]], 3)         // slices of different lengths
+    mut rows[0] = make([i64], 10)
 
 `xs[i]` checks that `0 <= i < xs.len`, and `xs[a..b]` that `a <= b <=
 xs.len`. When a check fails the program writes the place and the numbers
@@ -1164,10 +1266,11 @@ it can take and give slices like a function:
     let head = |s: [f32]| s[..2]
     let t: [f32] = tail(xs, 3)
 
-A slice argument of a call of a function value is its two words, so the
-closure must declare that parameter as a slice. A call gives a slice when
-the variable got a closure with a slice result where it was declared
-(`let tail = |...| (o: [f32]) ...`), as for a float result.
+A slice argument of a call of a function value is its two words, and a
+struct argument the words of its fields, so the closure must declare that
+parameter with its type. A call gives a slice or a struct when the
+variable got a closure with such a result where it was declared (`let tail
+= |...| (o: [f32]) ...`), as for a float result.
 
 A field of a struct can be a slice; it takes two words of the struct,
 the address and the length:
@@ -1345,12 +1448,15 @@ caller takes them all with `let (a, b, ...) = f(...)`:
 - A call of such a function where one value is wanted, as in
   `println(div_mod(7, 2))`, is a compile error. A call as a statement,
   whose results are dropped, is allowed.
-- The results take 8 words at most, a slice two (its address and its
-  length). A kernel fn may give 2 words, `main` and an `export fn` give
-  one result, and a closure gives one.
+- Several results take 8 words at most: a slice is two (its address and
+  its length), a struct the words of its fields. One result alone may be a
+  struct of any size. A kernel fn may give 2 words, `main` and an `export
+  fn` give one result, and a closure gives one.
 
 In DFVM assembly two words return with `ret2` and `push_ret2`, three to
-eight with `retn N` and `push_retn K` (`dfvm/ASSEMBLY.md`).
+eight with `retn N` and `push_retn K` (`dfvm/ASSEMBLY.md`). A struct of
+more than 8 words returns as the address of a copy on the heap, which the
+caller gives back.
 
 ## Imports
 
@@ -1379,7 +1485,8 @@ body. `export fn` is a function that the host may call by its name:
 A call of an `extern fn` is checked like any other: the number of the
 arguments, whole numbers that go into float parameters, slices. The
 parameters and the result may be whole numbers, floats, `bool`, `string`
-and slices. `export` and `extern` are names everywhere else.
+and slices of numbers; of a struct give the fields, or its address (`*T`).
+`export` and `extern` are names everywhere else.
 
 On the web (`dfvm-as --exec --target=web`, see "The web" in
 `dfvm/ASSEMBLY.md`) JavaScript gets and gives its own values: a string
@@ -1437,8 +1544,10 @@ does not have, these are errors:
   function of another object file is declared with `extern fn`;
 - a function, a global or a struct, or a field, parameter or result of one
   of them, that is there twice;
-- `mut` of a name that is no variable, or of a field of anything but a
-  struct variable of the function;
+- `mut` of a name that is no variable, or of something that is no place,
+  such as a field of the result of a call;
+- a field that a struct does not have, a field given twice in a struct
+  value, a struct that holds itself, and the address of a variable;
 - an expression as a statement whose value nothing uses, such as `x + 1`
   or `x == 2`. A call may drop its result;
 - a value of one type where another one goes ("Types"), a number in the

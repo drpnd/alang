@@ -18,16 +18,13 @@ The compiler accepts these and says nothing:
 | `a + 1 > 0` with `a: i32` at its largest value | holds: arithmetic has 64 bits, and only the store cuts | store it in an `i32` first when you want the wrap |
 | `f(x)` with a function value in an `i64` | the arguments are not checked or converted, and the result prints as a number, also for a float | `__f64_bits(x)`, `__f64_from_bits(f(...))` |
 | `println(__mem_load(p))` where a text is | prints the address | `let s: string = __mem_load(p)` |
-| `fn f(...) (r: S)` returning a struct | only the first field comes back; a struct literal there is an error | several results `(a: i64, b: i64)`, or fill memory the caller passes |
+| `let a = s[0]`, then `mut a.x = 1`, with `s: [Point]` | changes the copy `a`, not the element | `mut s[0].x = 1`, or `let a = &s[0]` |
+| `free(p)`, then `p.x` | reads memory that is free, or somebody else's by now | `free` as the last use |
+| `let a = 5` with a line `-1` behind it | `a` is 4: a `-` goes on with the expression above (`*` and `&` begin a new one) | keep an expression on one line |
 
 <!-- check: run -->
 ```alang
 struct Pair { a: i64, b: i64 }
-
-fn make_pair() (r: Pair) {
-    let p: Pair = Pair { a: 1, b: 2 }
-    mut r = p
-}
 
 fn main() (r: i64) {
     let x: i64 = 2
@@ -41,9 +38,16 @@ fn main() (r: i64) {
     let half: i64 = |v: f64| v / 2
     println(half(__f64_bits(3)))   // the bits of a float
     println(__f64_from_bits(half(__f64_bits(3))))
-    let p: Pair = make_pair()
-    println(p.a)
-    println(p.b)                   // only the first word came back
+    let ps = make([Pair], 2)
+    let p = ps[0]
+    mut p.a = 7
+    println(ps[0].a)               // p is a copy
+    let q = &ps[0]
+    mut q.a = 7
+    println(ps[0].a)               // q is the address
+    let five = 5
+    -1
+    println(five)
     let w: i64 = 0
     match x {
         0 => mut w = 1,
@@ -60,8 +64,9 @@ fn main() (r: i64) {
 0
 4609434218613702656
 1.5
-1
 0
+7
+4
 0
 ```
 
@@ -87,7 +92,10 @@ each is an error with its line:
 | `f(x)?` | check the result: `if n < 0 { ... }` ([language](language.md#errors)) |
 | `println(if c { 1 } else { 2 })` | `let v = if c { 1 } else { 2 }`, then `println(v)` |
 | `yield` in a `fn` | `coro` |
-| `1_000`, `0b102`, `x as i32`, `&x`, `+x` | the language has none of them |
+| `1_000`, `0b102`, `x as i32`, `+x` | the language has none of them |
+| `&x` of a variable | a value made with `make(T)`, or a result |
+| `p.z` with no field `z`, a field twice in `P { ... }` | the right name |
+| `if p == q` with structs | `p.x == q.x && p.y == q.y` |
 | a misspelled call | the message is `unknown function: NAME`; `extern fn` declares one of another object file |
 | the same function, global, struct, field or parameter twice | one of them |
 
@@ -111,13 +119,14 @@ each is an error with its line:
 
 ## Functions, structs and closures
 
-- Struct parameters are copies; nested fields of a struct parameter
-  (`r.br.x`) are an error, so pass the inner structs. A field through a
-  pointer (`*Point`) is an error: use `__mem_load(p + 8)`.
+- Structs are copied when they are assigned, passed and returned. To change
+  the caller's struct, take its address (`p: *Point`) or give a new one
+  back.
+- `&s[i]` and `p.x` behind an address stay good only as long as the memory
+  is there. Nothing checks it.
 - Closures capture by copy, when they are made: a later change of the
   variable is not seen, and a closure that assigns a captured local
-  changes only its copy (globals are shared). A closure cannot capture a
-  struct variable.
+  changes only its copy (globals are shared).
 - Several results `let (a, b) = f()` must be called as such; a use of one
   of them in one-value context is an error.
 - Recursion deeper than about 100 000 calls overflows the stack (status

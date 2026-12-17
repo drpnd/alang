@@ -323,7 +323,7 @@ virtual machine's own calls. Code that a compiler can be written in needs
 addresses of the real machine and the calls of the real kernel.
 
 The interpreter in `parser.al` (`--run-dfvm`) runs the loads and stores
-in memory that `alloc` gave: it hands out pieces of one block of 64 MiB
+in memory that `alloc` and the heap gave: it hands out pieces of one block of 64 MiB
 of its own, and a load or store anywhere else (a string, which the
 interpreter keeps as an offset into its own buffer, or an address from
 outside) stops it with `the interpreter loads and stores only in memory
@@ -406,7 +406,7 @@ return). A builtin may also be given by its number.
 | 146 | `f2u` | 147 | `print_num` | 148 | `str_fmt_u64` |
 | 149 | `str_fmt_f64` | 150 | `str_fmt_f32` | 151 | `flt` |
 | 152 | `fle` | 153 | `fgt` | 154 | `fge` |
-| 155 | `feq` | | | | |
+| 155 | `feq` | 158 | `heap_alloc` | 159 | `heap_free` |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name. The
@@ -425,8 +425,9 @@ The upper 32 bits of the line say which line: 0 `FILE:LINE: index I out
 of range for length N`, 1 `FILE:LINE: range end I out of range for
 length N`, 2 `FILE:LINE: range starts at I but ends at N`, 3 `FILE:LINE:
 division by zero`. The interpreter in `parser.al` runs both, `fsqrt`,
-`alloc` (from a block of its own) and the builtins from 145 on; the other
-builtins from 31 on are machine code only.
+`alloc` and `alloc_record` (from a block of its own) and the builtins from
+145 on; the other builtins from 31 on are machine code only. The numbers
+156 and 157 are not used.
 
 `chan_len` gives the number of values waiting in a channel. It is what a
 coroutine that waits for an empty channel asks (see "Coroutines in
@@ -477,6 +478,17 @@ bits.
 memory, filled with zeros, which the program gets from the kernel (one
 `mmap` per call). The interpreter in `parser.al` gives pieces of one
 block of 64 MiB of its own, and loads and stores only there.
+
+`heap_alloc` takes a number of bytes and gives memory for them, filled
+with zeros, at an address that 16 divides, or 0 when there is none.
+`heap_free` takes the address and the number of bytes asked for, and the
+memory is used again for the next piece of about that size; its result is
+0, and the address 0 is allowed. Both work in every thread. Up to 32,768
+bytes a piece comes in one of 40 sizes, four to each power of two, cut
+from chunks of 64 KiB that stay with the program; a larger piece is an
+`alloc` and a `release` of its own. The compiler uses them for `make(T)`
+and `free`, and for structs on their way through a channel. In alang they
+are `__heap_alloc(n)` and `__heap_free(p, n)`.
 
 `coro_create` takes the function of the coroutine, followed by the
 coroutine's arguments. The function is written `push_fn_name @counter`,
@@ -694,11 +706,13 @@ A thread whose function has returned waits as an idle thread, and the
 next `thread_spawn` gives it the next function. `os_exit` and the end of
 `main` end the whole program with every thread.
 
-`rt_data` (machine code) gives the address of 256 bytes of the file's
+`rt_data` (machine code) gives the address of 1024 bytes of the file's
 data, after the globals and the strings, that the runtime keeps for
 itself: the lock and the list of idle threads, the lock and the place of
-closure records, the number of workers. A program that uses no thread,
-`par_for` or closure record does not get them. `alloc_record` takes a
+closure records, the number of workers, the lock of the heap (+48), the
+chunk it cuts pieces from (+264, +272) and its lists of free pieces (+320,
+one for each size). A program that uses no thread, `par_for`, closure
+record or heap does not get them. `alloc_record` takes a
 number of bytes and gives that much memory for a closure record, cut
 under a lock from pieces of 65,536 bytes.
 
@@ -926,7 +940,7 @@ SSE2 body, which runs on every x86-64 processor, and an AVX2 body, and
 | `--simd=avx2` | the AVX2 body | stops with an illegal instruction |
 
 With `auto` the data of the file ends with one more word (behind the
-256 bytes of `rt_data` where a program has them): 0 at first, then 1 for
+1024 bytes of `rt_data` where a program has them): 0 at first, then 1 for
 SSE2 or 2 for AVX2. A routine reads the word; while it is 0,
 the routine asks the processor first and stores the answer. The question
 is `CPUID` leaf 1 (the processor has AVX and the system uses `XSAVE`),
@@ -1314,6 +1328,8 @@ functions written in alang, in `selfhost/dfvm_rt.al`:
 | `par_workers` | `@rt.par_workers` | The number of parts of `par_for`. |
 | `par_set_workers` | `@rt.par_set_workers` | Sets that number. |
 | `alloc_record` | `@rt.alloc_record` | Memory for a closure record. |
+| `heap_alloc` | `@rt.heap_alloc` | A piece of the heap, filled with zeros (with `@rt.heap_class`, `@rt.heap_class_size` and `@rt.heap_zero`). |
+| `heap_free` | `@rt.heap_free` | Puts a piece of the heap on the list of its size. |
 | `bounds_fail` | `@rt.bounds_fail` | Writes the message for an index outside a slice and stops the program with status 101 (with the helpers `@rt.bounds_put` and `@rt.bounds_num`). |
 
 A channel is a ring of 8-byte values in memory from `alloc`: the
@@ -1338,7 +1354,7 @@ with it, and the `call_builtin` becomes an ordinary call of the function.
 A program that calls none of them gets none of it. The text has six
 parts, and a program gets only the parts it uses: the functions of
 coroutines, the scheduler (with the coroutines and the threads), the
-region and slab allocators, the threads and the parallel loop, the
+region and slab allocators, the threads, the parallel loop and the heap, the
 message for an index outside a slice, and the rest (which a program
 with coroutines gets too). The functions are not
 symbols of the object file: every object file that needs them has its
@@ -1571,8 +1587,8 @@ number in a slot, as elsewhere, and WebAssembly uses its lower 32 bits.
 
 `alloc` and `release` are written in alang (`rt.web_alloc` and
 `rt.web_release` in `selfhost/dfvm_rt.al`): pieces of up to 32 KiB come
-in 40 sizes from chunks of 64 KiB, larger ones are whole pages, and what
-is released is used again. `release` needs the size that `alloc` was
+from the heap (`heap_alloc`), larger ones are whole pages, and what is
+released is used again. `release` needs the size that `alloc` was
 asked for.
 
 ### What is different on the web
@@ -1977,8 +1993,9 @@ which the compiler writes with the numbers of its target, as for the
 socket builtins, so a program with a graph is compiled for the system
 that runs it and needs machine code.
 
-An enum value is the address of 16 new bytes from `alloc`: the number of
-the variant and, at offset 8, the argument of a variant that has one.
+An enum value is the address of new memory from `alloc_record`: the number
+of the variant and, from offset 8 on, the words of the value of a variant
+that has one. It is never given back.
 `match` keeps the value in a hidden local (`__dfvm_m`, and `__dfvm_m.1`
 and so on for a match inside a match) and compares it case by case: the
 number of the variant, the value itself for numbers (`i64.eq`), or the text
@@ -1986,23 +2003,35 @@ for strings (`str_eq`). It stores the argument of a variant in the local a
 case names in parentheses. The code of the case `_` follows without a
 comparison. When no case fits nothing happens.
 
-An array element `a[i]` is the 8 bytes at `a + i * 8`, read with
-`i64.load` and written with `i64.store`, so it needs machine code like
-the memory builtins.
+An element `a[i]` of an `a` that is an `i64` is the 8 bytes at `a + i * 8`,
+read with `i64.load` and written with `i64.store`. `p[i]` of a `p: *T` steps
+by the size of a `T`.
 
-A local declared with a struct type takes one slot for every 8 bytes of
-the struct. The first slot has the name of the local and the others the
-name, a dot and the offset in bytes: `let r: Rect = 0` with two points of
-two numbers each declares `r`, `r.8`, `r.16` and `r.24`, and `r.br.y` is
-the slot `r.24`. A struct literal (`Point { x: 1, y: 2 }`) as the first
-value of a local sets its first slot to 0 and stores the fields it names.
-A local without a struct type whose first value is a struct literal
-(`let p = Point { x: 1, y: 2 }`) takes the slots up to the last field the
-literal sets. A field is found its offset / 8 slots after the first
-slot of the local. A field that lies outside the slots of
-its local is an error (`field outside its variable`); this happens when a
-local that is not declared with its struct type gets a field the literal
-did not set. A field of anything else than a local is an error.
+A struct is one word of 8 bytes for each field, a slice two (the address
+and the length), and a struct in a struct its words. In memory the words
+lie one after the other; on the stack the last word is on top.
+
+- A local, a parameter and a global of such a type takes a slot for every
+  word. The first has the name and the others the name, a dot and the
+  offset in bytes: `let r: Rect` with two points of two numbers each
+  declares `r`, `r.8`, `r.16` and `r.24`, and `r.br.y` is the slot `r.24`.
+- A copy pushes all words and stores them, from the last to the first, so
+  `mut p = Point { x: p.y, y: p.x }` exchanges the two. A struct value that
+  is stored at once into a variable or memory goes there field by field
+  when it does not read it.
+- An argument is its words, and the count of a `call` is the count of the
+  words.
+- A result of 2 words returns with `ret2`, one of 3 to 8 with `retn N`. A
+  larger one returns as the address of a piece of the heap with the words;
+  the caller takes them out and gives the piece back.
+- A value behind an address (`*p`, `p.x`, `s[i]`) is read and written with
+  the loads and stores of its type. The address goes through a hidden
+  local, `__pl`, when there is more than one word.
+- A channel has one word for a value. A struct or a slice travels as the
+  address of a piece of the heap with its words (`heap_alloc`), which
+  `chan_send`, `chan_send_b` and `yield` pass on. The receiver takes the
+  words out and gives the piece back (`heap_free`), and so does the sender
+  when `chan_send` finds no room. The local for the address is `__bx`.
 
 Where the language leaves a choice, the DFVM output does this:
 
@@ -2046,7 +2075,7 @@ A closure that uses some gets a copy of each when it is made (SYNTAX.md,
 | Offset | Content |
 |---|---|
 | 0 | the address of the code of `@__cl_N` |
-| 8, 16, ... | the copies, one word for each variable taken over |
+| 8, 16, ... | the copies, one word for each variable taken over, all words of a slice or a struct |
 
 The value of such a closure is the address of its record with a minus
 sign. Addresses and code offsets are positive, so the sign tells the two
@@ -2088,8 +2117,7 @@ as the value (`push_i64 0`, `push_local __dfvm_cl`, `i64.sub`). The
 room comes from the builtin `alloc_record` (`push_i64 SIZE`,
 `call_builtin alloc_record 1`), which cuts records from pieces of 65,536
 bytes from `alloc` under a lock, so threads may make closures at once. A
-record is never given back. Because of `alloc_record` these closures are
-for machine code; the interpreter of `--run-dfvm` stops at it.
+record is never given back.
 
 A call of a function value, `v(a, b)` with a variable `v` or
 `__call_fn(f, a, b)`, serves both kinds. The value goes into a hidden

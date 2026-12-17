@@ -41,6 +41,9 @@ is written with one system call, so lines of two threads never mix.
 |---|---|
 | `__malloc(n)` (also `__os_alloc`) | the address of `n` new bytes, all 0, from the kernel (`mmap`); 0 when there is none |
 | `__release(p, n)` | gives back the `n` bytes at `p` that `__malloc(n)` gave |
+| `make(T)`, `free(p)` | one `T`, all 0, from the heap, as a `*T`; gives it back ([language](language.md#addresses)) |
+| `__heap_alloc(n)` | `n` new bytes from the heap, all 0, at a multiple of 16; 0 when there is none |
+| `__heap_free(p, n)` | gives back the `n` bytes at `p` that `__heap_alloc(n)` gave; the same `n` |
 | `__alloca(n)` | `n` bytes in the frame of the function, gone when it returns; call it as `let p: i64 = __alloca(n)` with nothing else on the stack |
 | `__mem_load(p)`, `__mem_store(p, v)` | 8 bytes at `p` |
 | `__byte_load(p, i)`, `__byte_store(p, i, v)` | the byte at `p + i` (0 to 255) |
@@ -53,9 +56,10 @@ is written with one system call, so lines of two threads never mix.
 | `__slab_create(size, count, align)` | a pool of `count` objects of `size` bytes |
 | `__slab_alloc(s)`, `__slab_free(s, p)`, `__slab_destroy(s)` | take an object (0 when all are taken), put one back, give the pool back |
 
-Every `__malloc` is a system call that takes whole pages, so a program
-that takes many small pieces should take a large block once, or use a
-region or a slab. Regions and slabs are not safe across threads.
+Every `__malloc` is a system call that takes whole pages: use it for large
+blocks, and the heap for small pieces. The heap keeps what is freed for
+the next piece of about the same size and works in every thread. Regions
+and slabs are not safe across threads.
 
 <!-- check: run -->
 ```alang
@@ -278,5 +282,6 @@ language:
 |---|---|
 | `__call_fn(f, args...)` | calls the function or closure in the variable `f` |
 | `view([T], p, n)`, `make([T], n)` | slices ([language](language.md#slices)) |
+| `make(T)`, `free(p)`, `__size_of(T)` | a `T` in memory, and the bytes of one ([language](language.md#addresses)) |
 | `__alloc_record`, `__thread_start`, `__rt_data`, `__coro_switch`, `__bounds_fail` | used by the runtime and the compiler; not for programs |
 | `__mem_grow(pages)` | the web only: more memory for the module; the runtime of the web uses it for `__malloc` |

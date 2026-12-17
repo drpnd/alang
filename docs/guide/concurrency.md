@@ -53,8 +53,8 @@ calls, `for v in channel` and `__io_wait` must stand in the `coro`
 itself; a function that it calls runs to its end without stopping (a
 `__io_wait` there makes the whole thread wait). Write helpers as
 functions that do not wait, and wait in the coroutine. A coroutine cannot
-be called like a function, and `__alloca` in one is an error. `yield` in a
-function is not reported; it does nothing useful.
+be called like a function, and `__alloca` in one is an error, as is
+`yield` in a function.
 
 `await c` in a coroutine resumes `c` until it ends, passes each value that
 `c` yields on to its own resumer, and gives the result of `c`:
@@ -117,8 +117,7 @@ A coroutine may have no result: `coro worker(x: i64) { ... }`.
 
 ## Channels and the scheduler
 
-A channel is a queue of whole numbers (an address is a number, so it can
-carry anything) with a capacity. `__chan_send(c, v)` gives 1 when the
+A channel is a queue of values of one type, `chan<T>`, with a capacity. `__chan_send(c, v)` gives 1 when the
 value went in, 0 when the channel is full and -1 when it is closed;
 `__chan_recv(c)` takes a value (0 when there is none). These two never
 wait.
@@ -166,6 +165,67 @@ fn main() (r: i64) {
 ```output
 333833500
 ```
+
+The values may be structs and slices as well. A struct goes through the
+channel as a whole, so the sender may go on with its own; the elements of
+a slice are shared, so the sender leaves them alone afterwards:
+
+```alang
+struct Job { id: i64, data: [f64] }
+struct Done { id: i64, sum: f64 }
+
+coro make_jobs(out: chan<Job>, n: i64) {
+    let j: Job
+    for i in 0..n {
+        mut j.id = i
+        mut j.data = make([f64], 4)
+        for k in 0..4 { mut j.data[k] = f64(i) / 4 }
+        __chan_send_b(out, j)          // a copy of j
+    }
+    __chan_close(out)
+}
+
+coro add_up(from: chan<Job>, to: chan<Done>) {
+    for j in from {
+        let d = Done { id: j.id }
+        for x in j.data { mut d.sum += x }
+        __chan_send_b(to, d)
+    }
+    __chan_close(to)
+}
+
+coro show(from: chan<Done>) {
+    for d in from {
+        print(d.id)
+        print(" ")
+        println(d.sum)
+    }
+}
+
+fn main() (r: i64) {
+    let jobs: chan<Job> = __chan_create(8)
+    let results: chan<Done> = __chan_create(8)
+    let q = __sched_create()
+    __sched_spawn(q, __coro_create(make_jobs, jobs, 3))
+    __sched_spawn(q, __coro_create(add_up, jobs, results))
+    __sched_spawn(q, __coro_create(show, results))
+    __sched_run(q)
+    mut r = 0
+}
+```
+
+```output
+0 0.0
+1 1.0
+2 2.0
+```
+
+Such a value takes a piece of the heap on its way, which the receiver
+gives back, so a channel of structs is about half as fast as one of
+numbers. A coroutine yields a struct in the same way, and a resumer by
+hand gets its address: `let p: *Done = __coro_resume(c)`, then `*p` and
+`free(p)`. Declare the channel with its type where it is made; a `c`
+without a type carries whole numbers.
 
 - Without `__sched_set_workers` a scheduler runs its coroutines one after
   the other on the calling thread. With `w` workers (0: one per

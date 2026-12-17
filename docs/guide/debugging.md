@@ -37,7 +37,10 @@ a number is off ([pitfalls](pitfalls.md) has the whole list):
   variable, element or field.
 - A `match` without `_` runs no arm for a value that has none.
 - `println` of a string that is kept in an `i64` prints the address.
-- A struct result keeps only its first field.
+- A struct that was taken out of a slice or from behind an address is a
+  copy: a change of it does not reach the original.
+- An address that is used after `free`, or freed twice. Leave the `free`
+  out to see whether the mistake goes away.
 
 ## Slice checks
 

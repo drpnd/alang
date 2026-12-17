@@ -21,6 +21,7 @@ It features:
 - **Functions** — typed parameters, multiple returns, recursion
 - **Coroutines** — stackless (state in a frame on the heap), with `yield`/`await` and multi-port support
 - **Data flow pipelines** — `source |> map |> filter |> reduce |> sink`
+- **Structs** — values that are copied as a whole, in variables, slices, enum variants and channels; `*T`, `make(T)` and `free(p)` for lists and trees
 - **Closures** — `|x| x * 2`, callable via `__call_fn`
 - **Channels** — buffered, ring-buffer based, with cooperative scheduler
 - **Enums & pattern matching** — `match` on variants, numbers, characters and strings, as a statement or for its value

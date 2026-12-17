@@ -16,7 +16,7 @@ Contents: [A program](#a-program) · [Variables](#variables) ·
 [Strings and characters](#strings-and-characters) · [Floats](#floats) ·
 [Control flow](#control-flow) · [Functions](#functions) ·
 [Structs](#structs) · [Enums and match](#enums-and-match) ·
-[Memory and pointers](#memory-and-pointers) · [Slices](#slices) ·
+[Addresses](#addresses) · [Memory](#memory) · [Slices](#slices) ·
 [Globals](#globals) · [Closures](#closures) · [Imports](#imports) ·
 [Routes](#routes) · [Errors](#errors) ·
 [What the compiler reports](#what-the-compiler-reports)
@@ -550,13 +550,12 @@ The rules for the result:
 - A function with several results is called as `let (a, b) = f(...)` or
   `mut (a, b) = f(...)`, never where one value is wanted. It ends at its
   end or with `return` alone. The results take 8 words at most (a slice
-  takes two).
+  takes two, a struct one for each field).
 - A function without results is written `fn f(x: i64) { ... }`.
 - `main`, an `export fn` and a closure give one result.
 
-Parameters are copies. A struct parameter is a copy of the struct, but a
-**struct result gives only its first 8 bytes**: return the fields as
-several results, or fill memory that the caller passes. Recursion is fine;
+Parameters are copies, also of structs, and a result can be a struct of any
+size ([Structs](#structs)). Recursion is fine;
 a thread has 8 MiB of stack, so about 100,000 calls deep, and a deeper
 recursion ends with a segmentation fault.
 
@@ -565,55 +564,87 @@ no generics beyond that.
 
 ## Structs
 
-A struct is a value: a local of a struct type takes 8 bytes for each field
-(two for a slice field), and assignment and parameters copy it.
+A struct is a value: assignments, parameters, results, elements of slices,
+values of enum variants, closures and channels copy it as a whole.
 
 ```alang
 struct Point { x: i64, y: i64 }
-struct Rect { tl: Point, br: Point }
+struct Rect { tl: Point, br: Point, name: string }
 struct Buf { id: i64, data: [f32] }
 
-fn width(tl: Point, br: Point) (w: i64) {
-    mut w = br.x - tl.x
+let g_unit: Point = Point { x: 1, y: 1 }       // a global: constants only
+
+fn add(a: Point, b: Point) (r: Point) { Point { x: a.x + b.x, y: a.y + b.y } }
+
+fn width(r: Rect) (w: i64) { r.br.x - r.tl.x }
+
+fn moved(r: Rect, by: Point) (o: Rect) {
+    mut o = r                         // a copy; the caller keeps its own
+    mut o.tl = add(r.tl, by)
+    mut o.br = add(r.br, by)
 }
 
 fn main() (r: i64) {
-    let p: Point = Point { x: 3, y: 4 }
-    let q: Point = p                  // a copy
+    let p = Point { x: 3, y: 4 }
+    let q = p                         // a copy
     mut q.x = 10
     println(p.x)
-    println(q.x)
-    let box: Rect                     // every field 0
-    mut box.br.x = 7
-    mut box.br.y = 2
-    println(width(box.tl, box.br))
-    let b: Buf = Buf { id: 1, data: make([f32], 4) }
+    println(add(p, q).x)              // a field of a result
+    let box = Rect { br: Point { x: 7, y: 2 }, name: "box" }  // tl is 0, 0
+    let there = moved(box, g_unit)
+    println(width(there))
+    println(there.br.y)
+    println(there.name)
+    let none: Point                   // every field 0
+    println(none.y)
+    let b = Buf { id: 1, data: make([f32], 4) }
     mut b.data[2] = 2.5
     println(b.data.len)
+
+    let ps = make([Point], 3)         // three structs in a row
+    for i in 0..ps.len { mut ps[i] = Point { x: i, y: i * i } }
+    mut ps[2].y += 1
+    let sum: Point
+    for e in ps { mut sum = add(sum, e) }
+    println(sum.y)
+
+    let shift = |a: Point| (r: Point) { mut r = add(a, q) }   // q goes along
+    println(shift(p).x)
     mut r = 0
 }
 ```
 
 ```output
 3
-10
+13
 7
+3
+box
+0
 4
+6
+13
 ```
 
-Declare a struct variable with its type (`let p: Point = ...`). Fields
-exist only on such locals and parameters, and a parameter has one level
-of them: `r.br.x` of a parameter `r: Rect` is an error ("field outside
-its variable"), so pass the inner structs. A field through a pointer
-(`let p: *Point`) is an error too, and a struct inside memory is read with the memory builtins
-([Memory and pointers](#memory-and-pointers)). A closure cannot take over
-a struct variable; copy the fields into variables first.
+- `NAME { field: value, ... }` takes the fields in any order, and a field
+  that is left out is 0. A field that the struct does not have, a field
+  given twice and a value of another type are errors.
+- A struct has no operators: compare the fields, not `a == b`. `println`
+  of a struct is an error.
+- A function that should change the caller's struct gives a new one back
+  (`mut p = moved(p, d)`) or takes its [address](#addresses).
+- Every field takes 8 bytes, whatever its type; a slice field takes 16 and
+  a struct field as much as its struct. `__size_of(Point)` is 16.
+- A struct of a few words costs as much as the words in variables of their
+  own. A struct of more than 8 words goes through memory when it is the
+  result of a function; pass its address in a loop that has to be fast.
 
 ## Enums and match
 
-An enum has variants, and a variant may carry one value. A value of an
-enum is the address of 16 new bytes (the variant's number and its value);
-`match` finds the variant and takes the value out.
+An enum has variants, and a variant may carry one value of any type; for
+several, use a struct (`Line(Segment)`). A value of an enum is the address
+of new memory with the variant's number and its value; `match` finds the
+variant and takes the value out.
 
 ```alang
 enum Shape { Circle(i64), Square(i64), Empty }
@@ -697,19 +728,115 @@ When it does not, a value without an arm runs no arm. The patterns of one
 that can never run is an error. There are no ranges (`1..5 =>`), no
 alternatives (`1 | 2 =>`) and no conditions (`n if n > 2 =>`) in patterns.
 
-Every enum value takes 16 bytes that are never given back; do not make
-them in a long loop.
+Every enum value takes 16 bytes or more that are never given back; do not
+make them in a long loop.
 
-## Memory and pointers
+## Addresses
 
-Memory is bytes at addresses, and an address is an `i64`. `*T` is an
-address with a type (`let p: *u8 = buf`): an `i64` goes into it, and
-another kind of pointer does not. `i64(p)` is the number.
+`*T` is the address of a `T` in memory. `make(T)` makes one, all 0, and
+`free(p)` gives it back. Lists, trees and everything that several places
+change is built with them:
+
+```alang
+struct Node { key: i64, left: *Node, right: *Node }
+
+fn insert(t: *Node, key: i64) (r: *Node) {
+    if t == 0 {
+        let n = make(Node)
+        mut n.key = key                 // a field through the address
+        return n
+    }
+    if key < t.key {
+        mut t.left = insert(t.left, key)
+    } else {
+        mut t.right = insert(t.right, key)
+    }
+    mut r = t
+}
+
+fn show(t: *Node) {
+    if t != 0 {
+        show(t.left)
+        println(t.key)
+        show(t.right)
+        free(t)                         // t is not used behind this
+    }
+}
+
+fn double(x: *i64) { mut *x *= 2 }
+
+struct Account { owner: string, cents: i64 }
+
+fn main() (r: i64) {
+    let root: *Node = 0                 // the address of nothing
+    for k in view([i64], keys(), 5) { mut root = insert(root, k) }
+    println(root.left.key)
+    show(root)
+
+    let as = make([Account], 2)
+    mut as[1] = Account { owner: "Ada", cents: 250 }
+    let a = &as[1]                      // the address of an element
+    double(&a.cents)                    // and of a field
+    println(as[1].cents)
+    let copy = *a                       // the whole struct
+    mut *a = Account { owner: "Bob" }
+    println(copy.owner)
+    println(as[1].owner)
+    mut r = 0
+}
+
+fn keys() (p: i64) {
+    let a = make([i64], 5)
+    mut a[0] = 50
+    mut a[1] = 20
+    mut a[2] = 70
+    mut a[3] = 10
+    mut a[4] = 60
+    mut p = a.ptr
+}
+```
+
+```output
+20
+10
+20
+50
+60
+70
+500
+Ada
+Bob
+```
+
+- `&` takes the address of something in memory: `&p.x` behind an address,
+  `&s[i]` of a slice. A variable has none, so `&x` is an error; make the
+  value with `make(T)` when others should change it.
+- `p[i]` is the `T` that lies `i` elements behind `p`. Nothing checks it;
+  a slice checks its index.
+- 0 is the address of nothing. A read or write there ends the program with
+  a segmentation fault (status 139).
+- Nothing checks that an address is still good: do not use `p` after
+  `free(p)`, do not free it twice, and free only what `make(T)` gave. What
+  you do not free stays until the program ends, which is fine for a short
+  program.
+- `free(0)` does nothing. A slice from `make([T], n)` cannot be freed yet:
+  use `__malloc`, `view` and `__release` for large blocks that come and go.
+- A `*` or `&` at the start of a line begins a new statement. Leave an
+  operator at the end of the line when an expression goes on in the next.
+
+`make(T)` takes its memory from a heap with lists of free pieces, in any
+thread, and costs about as much as a few function calls, not a system call.
+
+## Memory
+
+Below the types, memory is bytes at addresses, and an address is an `i64`.
+An `i64` goes into a `*T` and into a `string`; `i64(p)` is the number.
 
 | Builtin | |
 |---|---|
 | `__malloc(n)` | `n` new bytes, all 0 (from the kernel, page by page) |
 | `__release(p, n)` | give the `n` bytes at `p` from `__malloc` back |
+| `__heap_alloc(n)`, `__heap_free(p, n)` | the same from the heap of `make(T)`, for small pieces |
 | `__mem_load(p)`, `__mem_store(p, v)` | 8 bytes |
 | `__byte_load(p, i)`, `__byte_store(p, i, v)` | the byte at `p + i` |
 | `__mem_load_f32(p)`, `__mem_store_f32(p, x)`, `__mem_load_bf16(p)` | floats of 4 and 2 bytes |
@@ -745,17 +872,18 @@ hi
 ```
 
 `__malloc` asks the kernel for whole pages each time, so it costs a system
-call and at least 4 KiB (16 KiB on macOS): allocate big blocks and cut
-them up, or use the slab and region allocators ([builtins](builtins.md)).
+call and at least 4 KiB (16 KiB on macOS): take small pieces with `make(T)`
+or `__heap_alloc`, or cut them from a region ([builtins](builtins.md)).
 `a[i]` is checked by nothing; a wrong address ends the program with a
 segmentation fault (exit status 139).
 
 ## Slices
 
 A slice `[T]` is two words: the address of its first element and its
-length. The element types are `i8 u8 i16 u16 i32 u32 i64 u64 f32 f64
-bf16`. Elements are read and written with their size: a store keeps the
-low bytes, a read of `i8`, `i16`, `i32` extends the sign.
+length. The elements are numbers (`i8` to `u64`, `f32`, `f64`, `bf16`),
+strings, structs, slices or addresses. Numbers are read and written with
+their size: a store keeps the low bytes, a read of `i8`, `i16`, `i32`
+extends the sign. Everything else takes 8 bytes for each word.
 
 ```alang
 fn total(xs: [i64]) (r: i64) {
@@ -914,7 +1042,7 @@ Limits:
   the variable got a closure with a float or slice result where it was
   declared (as `half` above).
 - A closure cannot use the variable it is being stored in (no recursion
-  through itself) or a struct variable.
+  through itself).
 - A closure that copied variables takes a few bytes that are never given
   back, and it cannot be a coroutine for `__coro_create`.
 
@@ -1039,8 +1167,8 @@ function, a global, a struct, a field, a parameter), a word of the language
 as a name, an assignment without `mut`, `mut` of a name that is no
 variable, an expression whose value nothing uses, `!` of a whole number as
 a condition, a slice where one word is wanted, a several-results call where
-one value is wanted, a global whose value is not a constant, a field of
-anything but a struct variable, a `match` arm that can never run, `break`
+one value is wanted, a global whose value is not a constant, a field that a
+struct does not have, the address of a variable, a `match` arm that can never run, `break`
 outside a loop, `yield` outside a coroutine, and faults in a `graph` block.
 
 A statement behind `return`, `break` or `continue` never runs; that is a

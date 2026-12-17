@@ -3,7 +3,8 @@
 // The builtins of the DFVM that are written in alang instead of machine
 // code: float literals and printing, the string builtins, the channels,
 // the region and slab allocators, the coroutines and the scheduler, the
-// threads, and the message for an index outside a slice.  The DFVM assembler
+// threads, the heap, the text of numbers, and the message for an index
+// outside a slice.  The DFVM assembler
 // (dfvm_as.al) carries the DFVM assembly of this file and adds it to a
 // program that calls one of them, in an object file or run from memory.
 // The bytecode interpreters have these builtins themselves and do not use

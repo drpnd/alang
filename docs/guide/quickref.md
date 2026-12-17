@@ -116,9 +116,10 @@ one argument
 | conditions | `&& \|\| !` on `bool`s; `a && b` computes `b` only when `a` holds, `a \|\| b` only when it does not |
 | match | `match v { 0 => stmt, -1 => { ... }, _ => stmt }` on numbers, characters, strings, `bool`s, enum variants |
 | values | `let v = if c { 1 } else { 2 }`, `mut v = match n { 0 => 5, _ => 6 }`, `return if ...`; also as the last statement of a function |
-| structs | `struct P { x: i64, y: i64 }`, `let p: P = P { x: 1, y: 2 }`, `let q: P` (all 0); copies on assignment and calls |
-| enums | `enum E { A(i64), B }`, `match e { A(v) => stmt, B => { ... } }`; a variant holds at most one value |
-| slices | `make([T], n)` (zeroed, never freed), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
+| structs | `struct P { x: i64, y: i64 }`, `let p: P = P { x: 1, y: 2 }`, `let q: P` (all 0), `P { x: 1 }.x`; values: copied by assignments, calls, results, closures and channels; `[P]`, `g: P = P { ... }`; no `==` |
+| addresses | `let n = make(Node)` (a `*Node`, all 0), `n.next.val`, `*n`, `mut *n = v`, `&s[i]`, `&n.val`, `n == 0`, `free(n)`, `__size_of(T)`; no `&x` of a variable |
+| enums | `enum E { A(i64), B }`, `match e { A(v) => stmt, B => { ... } }`; a variant holds at most one value, also a struct or a slice |
+| slices | of any type; `make([T], n)` (zeroed, never freed), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
 | closures | `\|x: i64\| x * k`, `\|x: i64\| (r: i64) { ... }`; capture by copy; call `f(x)` or `__call_fn(f, x)` |
 | memory | `__malloc(n)`, `__release(p, n)`, `__mem_load(p)`, `__mem_store(p, v)`, `__byte_load(p, i)`, `__byte_store(p, i, v)` |
 | print | `println(x)`, `print(x)` of numbers, floats (shortest exact digits), `bool` and strings; `__print_str_ln(p)` for a text at an `i64` address |
@@ -140,12 +141,14 @@ one argument
    `bool`s: `if n != 0`.
 3. A `let` in a block is gone behind the block: declare the variable before
    it and assign it with `mut`.
-4. A struct result returns only its first field; use several results.
+4. Structs are copies: `let a = s[0]` and `mut a.x = 1` leave `s[0]` as it
+   was; write `mut s[0].x = 1`, or take the address `&s[0]`.
 5. There are no exceptions and no `?`: check results by hand (negative =
    error).
 6. `if` and `match` give a value only behind `let v =`, `mut v =` and
    `return`, and at the end of a function; not as an argument.
-7. Nothing is freed for you; `__str_cat` in a loop leaks.
+7. Nothing is freed for you: `make(T)` needs a `free(p)`, and `__str_cat`
+   in a loop leaks.
 8. Imports are relative to the folder the compiler runs in.
 
 [Pitfalls](pitfalls.md) has the whole list.
