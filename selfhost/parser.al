@@ -131,6 +131,11 @@ let g_tok_count: i64 = 0
 let g_tok_idx: i64 = 0
 let g_tok_line: i64 = 0
 let g_tok_start_line: i64 = 1
+// Where each token is in its file, in bytes: its first byte and the byte
+// after it (for --emit-graph, whose editor changes the text there).
+let g_tok_pos: i64 = 0
+let g_tok_end: i64 = 0
+let g_tok_start_pos: i64 = 0
 let g_compile_errors: i64 = 0
 
 // What the source declares as bool, for the ! operator (see is_bool_node).
@@ -220,6 +225,8 @@ let g_graph_block_where: i64 = 0
 let g_route_where: i64 = 0
 let g_gp_where: i64 = 0
 let g_emit_graph: i64 = 0       // 1 with --emit-graph
+let g_eg_caps: i64 = 0          // the capacities of __chan_create, 24
+let g_eg_ncap: i64 = 0          //   bytes each: the expression, its place
 
 // Token types: 0=EOF 1=IDENT 2=INT 3=STR 4=OP 5=KW
 // Keyword numbers: see check_keyword.
@@ -303,6 +310,8 @@ fn emit_tok(t: i64, v: i64) (r: i64)
     __mem_store(g_tok_type + g_tok_count * 8, t)
     __mem_store(g_tok_val + g_tok_count * 8, v)
     __mem_store(g_tok_line + g_tok_count * 8, g_tok_start_line)
+    __mem_store(g_tok_pos + g_tok_count * 8, g_tok_start_pos)
+    __mem_store(g_tok_end + g_tok_count * 8, g_pos)
     mut g_tok_count = g_tok_count + 1
     mut r = 0
 }
@@ -1110,10 +1119,13 @@ fn lex_op(c: i32) (r: i64)
 fn lex() (r: i64)
 {
     let c: i32 = 0
+    let ntok: i64 = 0
     mut c = __byte_load(g_src, g_pos)
     mut c = skip_ws(c)
     while g_pos < g_size {
         mut g_tok_start_line = g_line
+        mut g_tok_start_pos = g_pos
+        mut ntok = g_tok_count
         if is_alpha(c) == 1 {
             mut c = lex_ident(c)
         } else {
@@ -1172,9 +1184,12 @@ fn lex() (r: i64)
                 }
             }
         }
+        // the token ends where the next character is
+        if g_tok_count > ntok { __mem_store(g_tok_end + (g_tok_count - 1) * 8, g_pos) }
         mut c = skip_ws(c)
     }
     mut g_tok_start_line = g_line
+    mut g_tok_start_pos = g_pos
     mut r = emit_tok(0, 0)
 }
 
@@ -2031,7 +2046,10 @@ fn parse_primary() (r: i64)
                         mut first_arg = 0
                     } else {
                     if is_op(41) == 0 {
+                        let a0: i64 = 0
+                        mut a0 = g_tok_idx
                         mut first_arg = parse_expr()
+                        if g_emit_graph == 1 { mut r = eg_cap_note(name, first_arg, a0) }
                         let arg_last: i64 = 0
                         mut arg_last = emit_stmtlist(first_arg, 0)
                         mut first_arg = arg_last
@@ -3616,6 +3634,31 @@ let g_gp_ports: i64 = 1     //   port of the node; 0 ends a list
 let g_gp_code: i64 = 0      // the statements of main so far, and the last
 let g_gp_last: i64 = 0
 
+// Where the parts of the graph are in its file, for --emit-graph: a place
+// is two words, its first byte and the byte after it, both 0 when the
+// part is left out.
+let g_gp_kw: i64 = 0        // the token of the word graph
+let g_gp_open: i64 = 0      // the byte after { and the first byte of }
+let g_gp_close: i64 = 0
+let g_gp_st: i64 = 0        // statements, 24 bytes each: the kind (1 let,
+let g_gp_nst: i64 = 0       //   2 edge, 3 chain) and its place
+let g_gp_nat: i64 = 0       // nodes, 88 bytes each: the statement, the
+                            //   node, @HOST/, the name, [COPIES] and
+                            //   (ARGUMENTS)
+let g_gp_eat: i64 = 0       // edges, 64 bytes each: the statement (-1:
+                            //   none), the name, the type in < >, the size
+                            //   in ( ), the byte after >
+let g_gp_use: i64 = 0       // names of edges in chains, 24 bytes each:
+let g_gp_nuse: i64 = 0      //   the edge and the place
+
+// The place of the tokens t0 to t1 (both in it) at address a.
+fn gp_span(a: i64, t0: i64, t1: i64) (r: i64)
+{
+    __mem_store(a, __mem_load(g_tok_pos + t0 * 8))
+    __mem_store(a + 8, __mem_load(g_tok_end + t1 * 8))
+    mut r = 0
+}
+
 // One more statement of main.
 fn gp_stmt(s: i64) (r: i64)
 {
@@ -3667,6 +3710,15 @@ fn gp_edge_add(name: i64, el: i64, size: i64, line: i64) (r: i64)
         __mem_store(e + 8, el)
         __mem_store(e + 16, line)
         __mem_store(e + 40, size)
+        mut e = g_gp_eat + g_gp_edges * 64
+        __mem_store(e, 0 - 1)
+        __mem_store(e + 8, 0)
+        __mem_store(e + 16, 0)
+        __mem_store(e + 24, 0)
+        __mem_store(e + 32, 0)
+        __mem_store(e + 40, 0)
+        __mem_store(e + 48, 0)
+        __mem_store(e + 56, 0)
         mut g_gp_edges = g_gp_edges + 1
         // the type may become known later only: gp_edge_types fills it in
         if name == 0 { mut name = "" }
@@ -3704,10 +3756,16 @@ fn gp_parse_edge() (r: i64)
     let el: i64 = 0
     let size: i64 = 0
     let ok: i64 = 0
+    let tn: i64 = 0
+    let tt: i64 = 0
+    let ts: i64 = 0
+    let te: i64 = 0
     mut name = cur_val()
     mut line = cur_line()
+    mut tn = g_tok_idx
     mut r = advance()
     mut r = advance()
+    mut tt = g_tok_idx
     mut ty = parse_type_ext()
     mut el = g_type_inner
     if ty != 0 && el != 0 {
@@ -3720,14 +3778,27 @@ fn gp_parse_edge() (r: i64)
     if gp_type_ok(el) == 0 {
         mut r = error_at(line, "a value of this type cannot go through an edge (the number types and msg can)", el)
     }
+    mut te = g_tok_idx - 1
     if is_op(40) == 1 && cur_line() == line {
         mut r = advance()
+        mut ts = g_tok_idx
         mut size = parse_expr()
+        if g_tok_idx > ts { mut ts = (ts << 20) + g_tok_idx - 1 } else { mut ts = 0 }
         if is_op(41) == 1 { mut r = advance() }
     }
     if size == 0 { mut size = emit_int(8) }
     if gp_edge_find(name) >= 0 { mut r = error_at(line, "this edge is declared twice", name) }
+    mut ok = g_gp_edges
     mut r = gp_edge_add(name, el, size, line)
+    if g_gp_edges > ok {
+        // where it is: chan < TYPE > are the tokens tt to te
+        mut ok = g_gp_eat + ok * 64
+        __mem_store(ok, g_gp_nst)
+        mut r = gp_span(ok + 8, tn, tn)
+        if te >= tt + 3 { mut r = gp_span(ok + 24, tt + 2, te - 1) }
+        if ts != 0 { mut r = gp_span(ok + 40, ts >> 20, ts & 1048575) }
+        __mem_store(ok + 56, __mem_load(g_tok_end + te * 8))
+    }
 }
 
 // 1 when values of the type named t can go through an edge: they are 8
@@ -3779,8 +3850,15 @@ fn gp_parse_node() (r: i64)
     let e: i64 = 0
     let ok: i64 = 0
     let group: i64 = 0
+    let t0: i64 = 0
+    let tn: i64 = 0
+    let tc: i64 = 0
+    let ta: i64 = 0
     mut ok = 1
     mut group = 0
+    mut t0 = g_tok_idx
+    mut tc = 0 - 1
+    mut ta = 0 - 1
     if is_op(64) == 1 {
         mut e = advance()
         mut ok = 0
@@ -3813,6 +3891,7 @@ fn gp_parse_node() (r: i64)
     if ok == 1 {
         mut name = cur_val()
         mut line = cur_line()
+        mut tn = g_tok_idx
         mut e = advance()
         if host != 0 {
             if gp_edge_find(name) >= 0 { mut e = error_at(line, "an edge belongs to no host, only a node does", name) }
@@ -3825,6 +3904,7 @@ fn gp_parse_node() (r: i64)
         if host != 0 { mut e = gp_check_group(nd, host, group) }
         // on the same line: the next one may begin with a parenthesis
         if is_op(91) == 1 && cur_line() == line {
+            mut tc = g_tok_idx
             mut e = advance()
             __mem_store(nd + 24, parse_expr())
             if is_op(93) == 1 {
@@ -3833,9 +3913,25 @@ fn gp_parse_node() (r: i64)
                 mut e = error_at(line, "expected ] after the number of copies", name)
             }
         }
+        if tc >= 0 { mut tc = (tc << 20) + g_tok_idx - 1 }
         if is_op(40) == 1 && cur_line() == line {
+            mut ta = g_tok_idx
             __mem_store(nd + 32, gp_parse_args(name))
+            mut ta = (ta << 20) + g_tok_idx - 1
         }
+        // where it is
+        mut nd = g_gp_nat + g_gp_nodes * 88
+        mut e = 8
+        while e < 88 {
+            __mem_store(nd + e, 0)
+            mut e = e + 8
+        }
+        __mem_store(nd, g_gp_nst)
+        mut r = gp_span(nd + 8, t0, g_tok_idx - 1)
+        if tn > t0 { mut r = gp_span(nd + 24, t0, tn - 1) }
+        mut r = gp_span(nd + 40, tn, tn)
+        if tc >= 0 { mut r = gp_span(nd + 56, tc >> 20, tc & 1048575) }
+        if ta >= 0 { mut r = gp_span(nd + 72, ta >> 20, ta & 1048575) }
         mut r = g_gp_nodes
         mut g_gp_nodes = g_gp_nodes + 1
     }
@@ -3912,6 +4008,11 @@ fn gp_parse_chain() (r: i64)
                     mut more = 0
                 } else {
                     mut r = gp_port_add(here, e)
+                    if g_gp_nuse < 8192 {
+                        __mem_store(g_gp_use + g_gp_nuse * 24, e)
+                        mut r = gp_span(g_gp_use + g_gp_nuse * 24 + 8, g_tok_idx, g_tok_idx)
+                        mut g_gp_nuse = g_gp_nuse + 1
+                    }
                 }
                 mut r = advance()
                 mut p = 0
@@ -3981,20 +4082,38 @@ fn gp_parse(name: i64, line: i64) (r: i64)
         mut g_gp_edge = malloc(49152)
         mut g_gp_node = malloc(65536)
         mut g_gp_port = malloc(131072)
+        mut g_gp_st = malloc(24576)
+        mut g_gp_nat = malloc(90112)
+        mut g_gp_eat = malloc(65536)
+        mut g_gp_use = malloc(196608)
     }
+    mut g_gp_open = __mem_load(g_tok_end + (g_tok_idx - 1) * 8)
+    let kind: i64 = 0
     while is_op(125) == 0 && cur_type() != 0 {
         mut at = g_tok_idx
         if is_kw(2) == 1 {
+            mut kind = 1
             mut r = gp_stmt(parse_let())
         } else {
             if cur_type() == 1 && __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 4 && __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 61 {
+                mut kind = 2
                 mut r = gp_parse_edge()
             } else {
+                mut kind = 3
                 mut r = gp_parse_chain()
             }
         }
-        if g_tok_idx == at { mut r = advance() }
+        if g_tok_idx == at {
+            mut r = advance()
+        } else {
+            if g_gp_nst < 1024 {
+                __mem_store(g_gp_st + g_gp_nst * 24, kind)
+                mut r = gp_span(g_gp_st + g_gp_nst * 24 + 8, at, g_tok_idx - 1)
+                mut g_gp_nst = g_gp_nst + 1
+            }
+        }
     }
+    mut g_gp_close = __mem_load(g_tok_pos + g_tok_idx * 8)
     if is_op(125) == 1 {
         mut r = advance()
     } else {
@@ -4332,6 +4451,7 @@ fn parse_graph() (r: i64)
         mut r = parse_graph_uri()
     } else {
         if name == 0 { mut name = "main" }
+        mut g_gp_kw = g_tok_idx
         mut g_tok_idx = t
         if is_op(123) == 1 {
             mut r = advance()
@@ -5975,6 +6095,8 @@ fn init_parser1() (r: i64)
     mut g_tok_type = malloc(2097152)
     mut g_tok_val = malloc(2097152)
     mut g_tok_line = malloc(2097152)
+    mut g_tok_pos = malloc(2097152)
+    mut g_tok_end = malloc(2097152)
     mut g_bool_fn = malloc(65536)
     mut g_bool_glob = malloc(65536)
     mut g_bool_var = malloc(65536)
@@ -16851,6 +16973,23 @@ fn eg_op(name: i64) (r: i64)
     }
 }
 
+// Where the capacity nd of a __chan_create is, from the token t0 to the
+// one before the current token (parse_primary, with --emit-graph).
+fn eg_cap_note(name: i64, nd: i64, t0: i64) (r: i64)
+{
+    let a: i64 = 0
+    mut r = 0
+    if my_str_eq(name, "__chan_create") == 1 {
+        if g_eg_caps == 0 { mut g_eg_caps = malloc(98304) }
+        if g_eg_ncap < 4096 && g_tok_idx > t0 {
+            mut a = g_eg_caps + g_eg_ncap * 24
+            __mem_store(a, nd)
+            mut r = gp_span(a + 8, t0, g_tok_idx - 1)
+            mut g_eg_ncap = g_eg_ncap + 1
+        }
+    }
+}
+
 // The kinds of steps of builtins: 1 chan (made), 2 send, 3 recv, 4 close,
 // 5 coro (made), 6 spawn (onto a scheduler), 7 run (the scheduler),
 // 8 resume, 9 yield, 10 thread, 11 par, 12 wait, 13 wake, 14 io.
@@ -17779,6 +17918,14 @@ fn eg_b_step(e: i64, fi: i64, set: i64, op: i64, sched: i64) (r: i64)
         if eg_nth(a, 0) > 0 {
             mut r = eg_field("cap")
             mut r = eg_text(eg_nth(a, 0))
+            mut n = 0
+            while n < g_eg_ncap {
+                if __mem_load(g_eg_caps + n * 24) == eg_nth(a, 0) {
+                    mut r = eg_b_place("cap_at", g_eg_caps + n * 24 + 8)
+                }
+                mut n = n + 1
+            }
+            mut n = 0
         }
     }
     if op == 12 || op == 13 || op == 14 {
@@ -18500,7 +18647,115 @@ fn eg_b_chan(c: i64) (r: i64)
         mut r = eg_field_num("file", g_gp_where >> 24)
         mut r = eg_field_num("line", __mem_load(g_gp_edge + e * 48 + 16))
         if __mem_load(g_gp_edge + e * 48 + 8) != 0 { mut r = eg_field_str("type", __mem_load(g_gp_edge + e * 48 + 8)) }
+        mut r = eg_b_edge_at(e)
     }
+    mut r = eg_ch(125)
+}
+
+// ,"KEY":[FIRST,AFTER]: the place at address a (bytes of its file), unless
+// it is left out.
+fn eg_b_place(key: i64, a: i64) (r: i64)
+{
+    mut r = 0
+    if __mem_load(a + 8) != 0 {
+        mut r = eg_field(key)
+        mut r = eg_ch(91)
+        mut r = eg_num(__mem_load(a))
+        mut r = eg_ch(44)
+        mut r = eg_num(__mem_load(a + 8))
+        mut r = eg_ch(93)
+    }
+}
+
+// ,"at":{...}: where the edge e of the graph of coroutines is: the names
+// of it in chains, and for an edge with a name its statement, its name,
+// the type in < >, the size in ( ) and the byte after >.
+fn eg_b_edge_at(e: i64) (r: i64)
+{
+    let a: i64 = 0
+    let i: i64 = 0
+    let first: i64 = 1
+    mut a = g_gp_eat + e * 64
+    mut r = eg_field("at")
+    mut r = eg_raw("{")
+    mut r = eg_str("uses")
+    mut r = eg_raw(":[")
+    while i < g_gp_nuse {
+        if __mem_load(g_gp_use + i * 24) == e {
+            if first == 0 { mut r = eg_ch(44) }
+            mut first = 0
+            mut r = eg_ch(91)
+            mut r = eg_num(__mem_load(g_gp_use + i * 24 + 8))
+            mut r = eg_ch(44)
+            mut r = eg_num(__mem_load(g_gp_use + i * 24 + 16))
+            mut r = eg_ch(93)
+        }
+        mut i = i + 1
+    }
+    mut r = eg_ch(93)
+    if __mem_load(a) >= 0 {
+        mut r = eg_field_num("stmt", __mem_load(a))
+        mut r = eg_b_place("name", a + 8)
+        mut r = eg_b_place("type", a + 24)
+        mut r = eg_b_place("size", a + 40)
+        mut r = eg_field_num("after", __mem_load(a + 56))
+    }
+    mut r = eg_ch(125)
+}
+
+// ,"at":{...}: where the graph of coroutines is: the whole of it, the byte
+// after its { and the first byte of its }, and its statements as
+// [KIND,FIRST,AFTER].
+fn eg_b_graph_at() (r: i64)
+{
+    let i: i64 = 0
+    let k: i64 = 0
+    mut r = eg_field("at")
+    mut r = eg_raw("{")
+    mut r = eg_str("span")
+    mut r = eg_raw(":[")
+    mut r = eg_num(__mem_load(g_tok_pos + g_gp_kw * 8))
+    mut r = eg_ch(44)
+    mut r = eg_num(g_gp_close + 1)
+    mut r = eg_ch(93)
+    mut r = eg_field_num("open", g_gp_open)
+    mut r = eg_field_num("close", g_gp_close)
+    mut r = eg_field("stmts")
+    mut r = eg_ch(91)
+    while i < g_gp_nst {
+        if i > 0 { mut r = eg_ch(44) }
+        mut k = __mem_load(g_gp_st + i * 24)
+        mut r = eg_ch(91)
+        if k == 1 { mut r = eg_str("let") }
+        if k == 2 { mut r = eg_str("edge") }
+        if k == 3 { mut r = eg_str("chain") }
+        mut r = eg_ch(44)
+        mut r = eg_num(__mem_load(g_gp_st + i * 24 + 8))
+        mut r = eg_ch(44)
+        mut r = eg_num(__mem_load(g_gp_st + i * 24 + 16))
+        mut r = eg_ch(93)
+        mut i = i + 1
+    }
+    mut r = eg_raw("]}")
+}
+
+// ,"at":{...}: where the node i of the graph of coroutines is: its
+// statement, the whole node, and its parts @HOST/, NAME, [COPIES] and
+// (ARGUMENTS).
+fn eg_b_node_at(i: i64) (r: i64)
+{
+    let a: i64 = 0
+    mut a = g_gp_nat + i * 88
+    mut r = eg_field("at")
+    mut r = eg_raw("{")
+    mut r = eg_str("stmt")
+    mut r = eg_ch(58)
+    mut r = eg_num(__mem_load(a))
+    mut r = eg_b_place("span", a + 8)
+    mut r = eg_b_place("host", a + 24)
+    mut r = eg_b_place("name", a + 40)
+    mut r = eg_b_place("copies", a + 56)
+    mut r = eg_b_place("args", a + 72)
     mut r = eg_ch(125)
 }
 
@@ -18537,6 +18792,7 @@ fn eg_b_graphs() (r: i64)
         mut r = eg_str(g_gp_name)
         mut r = eg_field_str("kind", "coro")
         mut r = eg_where(g_gp_where)
+        mut r = eg_b_graph_at()
         mut r = eg_field("edges")
         mut r = eg_ch(91)
         while i < g_gp_edges {
@@ -18573,6 +18829,7 @@ fn eg_b_graphs() (r: i64)
             mut r = eg_b_ports(__mem_load(nd + 40))
             mut r = eg_field("writes")
             mut r = eg_b_ports(__mem_load(nd + 48))
+            mut r = eg_b_node_at(i)
             mut r = eg_ch(125)
             mut i = i + 1
         }

@@ -80,7 +80,8 @@ Calls and builtins can have:
 - `chan`: the channels (ids into `channels`) of a send, a receive, a
   close, or of `__chan_create`; a list, since a channel can come from
   more than one place;
-- `cap`: the capacity given to `__chan_create`, as text;
+- `cap`: the capacity given to `__chan_create`, as text; `cap_at`: its
+  place in the file of the function (see "Places in the source");
 - `fn`: the function a coroutine, a thread or `__par_for` runs, or the
   coroutine that `__coro_resume`, `__sched_spawn` or `await` works on,
   when the compiler can tell;
@@ -178,6 +179,65 @@ A route:
 ```
 
 An arm without `when` is the default (`_`).
+
+## Places in the source
+
+So that a tool can change the source of what it shows (the editor of
+`tools/graphview`), the parts of a `graph` block of coroutines and the
+capacities of `__chan_create` have their places in their file:
+`[START, END]`, the bytes START to END (not included) from the start of
+the file. They count bytes of UTF-8, not characters.
+
+For this block, at byte 356 of its file:
+
+```
+graph main {
+    work = chan<i64>(8)
+    let n: i64 = graph_num(0, 5)
+
+    numbers(n) |> twice |> work
+    work |> @left/square[2] |> print
+}
+```
+
+the graph has `"at"`:
+
+```
+"at": {"span": [356, 497],          from `graph` to its `}`
+       "open": 368,                  the byte after `{`
+       "close": 496,                 the byte of `}`
+       "stmts": [["edge", 373, 392], ["let", 397, 425],
+                 ["chain", 431, 458], ["chain", 463, 495]]}
+```
+
+`stmts` are its statements in order: an edge (`NAME = chan<T>(SIZE)`),
+a `let` or a chain of nodes and edges (`A |> B |> C`), from their first
+byte to the end of their last token.
+
+A node has `"at"`; that of `square`:
+
+```
+"at": {"stmt": 3, "span": [471, 486], "host": [471, 477],
+       "name": [477, 483], "copies": [483, 486]}
+```
+
+`stmt`: the statement it is in (an index into `stmts`); `span`: all of
+it, `@left/square[2]`; `host`: `@left/` (or `@left[]/`); `name`: the
+function; `copies`: `[2]`; `args`: its arguments with their parentheses,
+`(n)`. A part the node does not have is left out.
+
+An edge (a channel `via` `edge`) has `"at"`; that of `work`:
+
+```
+"at": {"uses": [[454, 458], [463, 467]], "stmt": 0,
+       "name": [373, 377], "type": [385, 388], "size": [390, 391],
+       "after": 389}
+```
+
+`uses`: the names of the edge in the chains; `stmt`: its declaration;
+`name`, `type` (inside `<>`) and `size` (inside `()`) in it; `after`:
+the byte after `>`, where a size goes when it has none. An edge without
+a name (`A |> B`) has only `"uses": []`.
 
 ## Text of expressions
 

@@ -107,6 +107,85 @@ def form(path):
         for a in r['arms']:
             if a['to'] not in names:
                 fail(where, 'route %s: handler %r' % (r['name'], a['to']))
+    places(g, where)
+
+
+def places(g, where):
+    """The places in the files (bytes from the start) of the parts of a
+    graph block and of the capacities of __chan_create hold what they say.
+    The files are read relative to this directory."""
+    texts = {}
+
+    def text(i):
+        if i not in texts:
+            try:
+                with open(g['files'][i], 'rb') as f:
+                    texts[i] = f.read()
+            except OSError:
+                texts[i] = None
+        return texts[i]
+
+    def cut(b, p):
+        if not (isinstance(p, list) and len(p) == 2 and 0 <= p[0] <= p[1] <= len(b)):
+            return None
+        return b[p[0]:p[1]].decode('utf-8', 'replace')
+    for gr in g['graphs']:
+        at = gr.get('at')
+        if gr.get('kind') != 'coro' or not at:
+            continue
+        gw = '%s: graph %s' % (where, gr['name'])
+        b = text(gr['file'])
+        if b is None:
+            continue
+        span = cut(b, at['span'])
+        if not span or not span.startswith('graph') or not span.endswith('}') \
+                or b[at['open'] - 1:at['open']] != b'{' or b[at['close']:at['close'] + 1] != b'}':
+            fail(gw, 'the places of the block')
+            continue
+        for k, st in enumerate(at['stmts']):
+            if st[0] not in ('edge', 'let', 'chain') or not at['open'] <= st[1] < st[2] <= at['close']:
+                fail(gw, 'statement %d: %r' % (k, st))
+        for n in gr['nodes']:
+            a = n.get('at')
+            if not a:
+                fail(gw, 'node %s has no places' % n['fn'])
+                continue
+            st = at['stmts'][a['stmt']] if 0 <= a.get('stmt', -1) < len(at['stmts']) else None
+            if not st or st[0] != 'chain' or not st[1] <= a['span'][0] <= a['span'][1] <= st[2]:
+                fail(gw, 'node %s: not in its statement' % n['fn'])
+            if cut(b, a['name']) != n['fn']:
+                fail(gw, 'node %s: its name is %r' % (n['fn'], cut(b, a['name'])))
+            for key, first, last in (('host', '@', '/'), ('copies', '[', ']'), ('args', '(', ')')):
+                if key in a:
+                    t = cut(b, a[key]) or ''
+                    if not (t.startswith(first) and t.endswith(last)):
+                        fail(gw, 'node %s: its %s is %r' % (n['fn'], key, t))
+    for c in g['channels']:
+        a = c.get('at')
+        if c.get('via') != 'edge' or not a:
+            continue
+        b = text(c['file'])
+        if b is None:
+            continue
+        cw = '%s: edge %s' % (where, c['name'] or c['id'])
+        for u in a.get('uses', []):
+            if cut(b, u) != c['name']:
+                fail(cw, 'a use is %r' % cut(b, u))
+        if 'name' in a:
+            if cut(b, a['name']) != c['name'] or cut(b, a['type']) != c['type'] \
+                    or b[a['after'] - 1:a['after']] != b'>':
+                fail(cw, 'its declaration: %r %r' % (cut(b, a['name']), cut(b, a['type'])))
+            if 'size' in a and cut(b, a['size']) != c['cap']:
+                fail(cw, 'its size is %r' % cut(b, a['size']))
+    for f in g['functions']:
+        for s, _ in steps_of(f.get('body', [])):
+            if 'cap_at' not in s:
+                continue
+            b = text(f['file'])
+            t = cut(b, s['cap_at']) if b is not None else ''
+            cap = s.get('cap', '')
+            if b is not None and (not t or not t.strip() or (cap.isdigit() and t != cap)):
+                fail('%s: %s' % (where, f['name']), 'the capacity at line %d is %r' % (s['line'], t))
 
 
 class Graph:
