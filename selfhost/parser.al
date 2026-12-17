@@ -3,7 +3,8 @@
 // or DFVM bytecode with --dfvm.  Machine code, object files and
 // executables are made from the assembly by the DFVM assembler
 // (selfhost/dfvm_as.al).  --run-dfvm runs a bytecode file in the
-// interpreter at the end of this file.
+// interpreter at the end of this file.  --emit-graph writes the graph of
+// the program as JSON instead (tools/graphview/FORMAT.md).
 //
 // The program has no libc and holds no system call number: it reads,
 // writes and allocates with the system calls that DFVM assembly has by

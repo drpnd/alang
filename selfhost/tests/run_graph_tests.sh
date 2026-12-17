@@ -1,0 +1,159 @@
+#!/bin/bash
+# The graph of a program (parser --emit-graph, tools/graphview/FORMAT.md)
+# and the viewer that draws it (tools/graphview):
+#   - the graphs of some examples hold what their code does
+#     (graph_check.py facts): channels with their capacity, where they are
+#     made and who sends and receives; coroutines and threads with where
+#     they start; waits and wakes; a graph block on hosts; a stream graph;
+#     routes;
+#   - the graph of every program in examples/ that compiles, and of the
+#     compiler, the assembler and dfvmd, is well formed (graph_check.py
+#     form);
+#   - a program with an error gets no graph, and the compiler fails;
+#   - the viewer builds and draws every view of those graphs, and draws
+#     the server of Gemma 4 as docs/design/26-graph-editor.md does
+#     (tools/graphview/test.js, with deno; left out without it);
+#   - graphview.sh writes one page with the graph, the sources and the
+#     layout beside the source in it.
+#
+# Environment:
+#   ALANG_COMPILER   see common.sh
+#
+# Needs python3.
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+TMPDIR="$(mktemp -d)"
+trap "rm -rf $TMPDIR" EXIT
+
+PASS=0
+FAIL=0
+SKIP=0
+
+. "$ROOT/selfhost/tests/common.sh"
+
+if ! command -v python3 > /dev/null 2>&1; then
+    echo "SKIP: python3 not found (graph_check.py checks the graphs)"
+    exit 0
+fi
+if ! use_compiler; then
+    echo "FAIL: could not build L1 with the bootstrap compiler"
+    exit 1
+fi
+cd "$ROOT"
+
+pass() { PASS=$((PASS + 1)); echo "  PASS: $1"; }
+fail() { FAIL=$((FAIL + 1)); echo "  FAIL: $1"; }
+
+echo "============================================"
+echo "  The graph of a program (--emit-graph)"
+echo "============================================"
+echo ""
+
+CHECK="python3 $ROOT/selfhost/tests/graph_check.py"
+mkdir -p "$TMPDIR/facts" "$TMPDIR/all"
+
+# The examples whose graphs graph_check.py and test.js know.
+ok=1
+for p in examples/channel_coro_pipeline.al \
+         examples/gemma4_cpu/fast/gemma4_fast.al \
+         examples/graph/mandel.al examples/pipeline.al \
+         examples/route_firewall.al; do
+    out="$TMPDIR/facts/$(basename "$p" .al).json"
+    if ! "$COMPILER" --emit-graph "$p" "$out" > "$TMPDIR/log" 2>&1 \
+        || [ ! -s "$out" ]; then
+        fail "the graph of $p"
+        sed 's/^/    /' "$TMPDIR/log" | tail -5
+        ok=0
+    fi
+done
+if [ $ok = 1 ]; then
+    if $CHECK facts "$TMPDIR/facts" > "$TMPDIR/log" 2>&1; then
+        pass "the graphs of 5 examples hold what their code does"
+    else
+        fail "the graphs of the examples"
+        sed 's/^/    /' "$TMPDIR/log"
+    fi
+fi
+
+# Every program that compiles has a graph.
+n=0
+bad=""
+for p in examples/*.al examples/graph/*.al selfhost/parser.al \
+         selfhost/dfvm_as.al dfvm/daemon/dfvmd.al; do
+    name=$(echo "$p" | tr '/' '_')
+    if ! "$COMPILER" "$p" "$TMPDIR/a.dfasm" > /dev/null 2>&1; then
+        continue
+    fi
+    n=$((n + 1))
+    if ! "$COMPILER" --emit-graph "$p" "$TMPDIR/all/$name.json" \
+        > /dev/null 2>&1 || [ ! -s "$TMPDIR/all/$name.json" ]; then
+        bad="$bad $p"
+    fi
+done
+if [ -z "$bad" ]; then
+    pass "$n programs that compile have graphs"
+else
+    fail "no graph of:$bad"
+fi
+if $CHECK form "$TMPDIR"/all/*.json > "$TMPDIR/log" 2>&1; then
+    pass "their graphs are well formed"
+else
+    fail "graphs that are not well formed"
+    head -20 "$TMPDIR/log" | sed 's/^/    /'
+fi
+# A program with an error gets no graph.
+printf 'fn main() (r: i32) {\n    mut r = nothing_here\n}\n' > "$TMPDIR/bad.al"
+if "$COMPILER" --emit-graph "$TMPDIR/bad.al" "$TMPDIR/bad.json" \
+    > "$TMPDIR/log" 2>&1; then
+    fail "a program with an error: the compiler did not fail"
+elif [ -e "$TMPDIR/bad.json" ]; then
+    fail "a program with an error: a graph was written"
+else
+    pass "a program with an error gets no graph"
+fi
+
+# The viewer.
+if command -v deno > /dev/null 2>&1; then
+    cp "$TMPDIR/all/dfvm_daemon_dfvmd.al.json" "$TMPDIR/all/selfhost_parser.al.json" \
+        "$TMPDIR/facts/" 2> /dev/null
+    if deno run --allow-read "$ROOT/tools/graphview/test.js" "$TMPDIR/facts" \
+        > "$TMPDIR/log" 2>&1; then
+        pass "the viewer: $(tail -1 "$TMPDIR/log")"
+    else
+        fail "the viewer"
+        sed 's/^/    /' "$TMPDIR/log" | tail -20
+    fi
+else
+    SKIP=$((SKIP + 1))
+    echo "  SKIP: the viewer (no deno)"
+fi
+
+# graphview.sh: one page with everything in it.
+mkdir -p "$TMPDIR/src"
+cp examples/channel_coro_pipeline.al "$TMPDIR/src/ccp.al"
+printf '{"alang_layout":1,"views":{"processes:calls":{"main/main":[7,9]}}}\n' \
+    > "$TMPDIR/src/ccp.layout.json"
+if (cd "$TMPDIR/src" && ALANG_COMPILER="$COMPILER" \
+        "$ROOT/tools/graphview/graphview.sh" ccp.al "$TMPDIR/ccp.html" \
+        > "$TMPDIR/log" 2>&1) \
+    && python3 - "$TMPDIR/ccp.html" << 'EOF'
+import json, re, sys
+page = open(sys.argv[1], encoding='utf-8').read()
+m = re.search(r'<script id="gv-data" type="application/json">(.*?)</script>',
+              page, re.S)
+d = json.loads(m.group(1))
+assert d['graph']['alang_graph'] == 1 and d['graph']['program'] == 'ccp.al'
+assert 'coro generator(' in d['sources']['ccp.al']
+assert d['layout']['views']['processes:calls']['main/main'] == [7, 9]
+assert 'function gvStart()' in page and 'src="graphview.js"' not in page
+EOF
+then
+    pass "graphview.sh writes a page with the graph, the source and the layout"
+else
+    fail "graphview.sh"
+    sed 's/^/    /' "$TMPDIR/log" | tail -5
+fi
+
+echo ""
+echo "Graph: $PASS passed, $FAIL failed, $SKIP skipped"
+[ $FAIL -eq 0 ]

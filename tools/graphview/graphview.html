@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>alang · graph</title>
+<!-- The viewer of the graph of an alang program (README.md). Opened as
+     it is, it reads a graph that `parser --emit-graph` wrote (Open graph,
+     or drop the file on the page); graphview.sh writes a copy with the
+     graph, the sources and the layout in it. -->
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#e9edf1);--slate:light-dark(#566170,#9ba7b5);--card:light-dark(#ffffff,#171d24);--mem:light-dark(#eef1f4,#1f262e);--grp:light-dark(#f5f6f8,#151b21);--line:light-dark(#d4dae1,#2d3640);--hot:light-dark(#ffd84a,#3a310b);--hotink:light-dark(#101418,#ffd84a);--hi:light-dark(#b07800,#ffd84a)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+code,pre{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
+a{color:inherit}
+#gv{display:grid;grid-template-columns:250px minmax(0,1fr) 360px;grid-template-rows:auto minmax(0,1fr);height:100vh}
+#bar{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--line)}
+#bar strong{font-size:16px;margin-right:6px}
+#view{color:var(--slate);font-weight:600;margin-right:auto}
+#bar button,.btn{display:inline-flex;align-items:center;min-height:34px;padding:0 13px;border:1.5px solid var(--line);border-radius:17px;font:600 14px system-ui,sans-serif;color:var(--ink);background:var(--bg);cursor:pointer;text-decoration:none}
+#bar label{font-size:14px;color:var(--slate);display:inline-flex;gap:5px;align-items:center}
+#zl{font-size:13px;color:var(--slate);min-width:3.2em;text-align:center}
+button:focus-visible,.btn:focus-visible,a:focus-visible,.nd:focus-visible{outline:3px solid #ffd84a;outline-offset:2px}
+#side{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+#q{margin:10px;padding:7px 10px;border:1.5px solid var(--line);border-radius:8px;font:14px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+#list{overflow:auto;padding:0 6px 20px}
+#list a{display:flex;justify-content:space-between;gap:6px;padding:2px 8px;border-radius:6px;text-decoration:none;font-size:13.5px;overflow-wrap:anywhere}
+#list a:hover{background:var(--grp)}
+#list a.cur{background:var(--ink);color:var(--bg)}
+#list a.cur small{color:var(--bg)}
+#list a[hidden]{display:none}
+#list small{color:var(--slate);font-size:11.5px;white-space:nowrap}
+#list .sh{margin:12px 8px 3px;font-size:12px;font-weight:700;color:var(--slate);overflow-wrap:anywhere}
+#canvas{overflow:auto;position:relative;background:var(--bg)}
+#g{display:block;user-select:none;-webkit-user-select:none;touch-action:none}
+#welcome{position:absolute;inset:0;padding:40px;max-width:70ch}
+#welcome h1{font-size:28px;line-height:1.15;margin:0 0 12px}
+#err{color:#c0392b;font-weight:600}
+#info{border-left:1px solid var(--line);overflow:auto;padding:12px 18px 30px}
+#info h3{font-size:19px;line-height:1.2;margin:2px 0 6px;overflow-wrap:anywhere}
+#info .kd{color:var(--slate);font-size:13px;font-weight:600;margin:0}
+#info .where{margin:0 0 8px;color:var(--slate)}
+#info dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 12px;font-size:14px;margin:10px 0}
+#info dt{color:var(--slate)}
+#info dd{margin:0;overflow-wrap:anywhere}
+#info .none{color:var(--slate)}
+#info hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+#info p{margin:0 0 10px}
+.src{background:var(--grp);border-radius:8px;padding:8px 0;overflow:auto;max-height:420px;margin:8px 0}
+.src span{display:block;padding:0 10px 0 0;white-space:pre}
+.src span.at{background:var(--hot);color:var(--hotink)}
+.src i{display:inline-block;width:4.2em;padding-right:10px;text-align:right;color:var(--slate);font-style:normal}
+.key{display:grid;grid-template-columns:64px minmax(0,1fr);gap:6px 12px;align-items:center;font-size:13.5px;margin-top:16px}
+.key svg{width:64px;height:22px;overflow:visible}
+.key b{grid-column:1/-1;font-size:13px;color:var(--slate);font-weight:600}
+@media(max-width:900px){#gv{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 30vh minmax(0,1fr) 40vh}#side,#info{border:0;border-top:1px solid var(--line)}}
+/* the graph: the visual grammar of docs/design/26-graph-editor.md */
+.nd{cursor:grab}
+.nd .bx{fill:var(--card);stroke:var(--ink);stroke-width:1.4}
+.k-io .bx{stroke-dasharray:6 4}
+.k-mem .bx{fill:var(--mem);stroke:var(--slate)}
+.k-param .bx{fill:var(--mem);stroke:var(--slate)}
+.k-chan .bx{stroke-width:2.8}
+.k-spawn .bx{stroke:var(--slate);stroke-dasharray:2 4;stroke-width:2;stroke-linecap:round}
+.k-op .bx{fill:var(--mem);stroke:var(--line)}
+.k-extern .bx{stroke:var(--slate)}
+.k-coro .bx{stroke-width:1.4}
+.nd .stk{fill:var(--card);stroke:var(--slate);stroke-width:1.2}
+.nd.sel .bx{stroke-width:3.4;stroke:var(--hi)}
+.nd .hd{stroke:var(--line);stroke-width:1}
+.tt{font-size:13px;font-weight:700;fill:var(--ink)}
+.go .tt{text-decoration:underline;text-decoration-color:var(--line)}
+.kd2{font-size:11px;font-weight:600;fill:var(--slate)}
+.bl{font-size:11.5px;fill:var(--slate)}
+.pt{fill:var(--card);stroke:var(--ink);stroke-width:1.3}
+.pt.hi{stroke:var(--hi)}
+.gr .gb{fill:var(--grp);stroke:var(--line)}
+.gr .gs{fill:var(--grp);stroke:var(--line)}
+.gr .gh{fill:transparent;cursor:grab}
+.gr.k-thr .gb{stroke:var(--ink);stroke-width:2.4}
+.gr.hot .gb,.gr.hot .gs{fill:var(--hot);stroke:none}
+.gr.hot .gs{opacity:.55}
+.gr.k-loop .gb{fill:var(--grp);stroke:var(--line)}
+.gr.k-closure .gb{fill:none;stroke:var(--slate);stroke-dasharray:3 3}
+.gr.k-branch .gb{fill:none;stroke:var(--line);stroke-width:1.5;stroke-dasharray:7 4}
+.gr.k-arm .gb{fill:none;stroke:var(--line)}
+.gr.sel .gb{stroke:var(--hi);stroke-width:2.6}
+.gl{font-size:12.5px;font-weight:700;fill:var(--slate)}
+.k-arm .gl{font-size:11.5px;font-weight:600}
+.hot .gl{fill:var(--hotink)}
+.nt{font-size:13px;fill:var(--slate);font-weight:600}
+.e{fill:none;stroke:var(--ink);stroke-width:1.5}
+.e.chan{stroke-width:3.4}
+.e.mem{stroke:var(--slate);stroke-dasharray:5 4}
+.e.spawn{stroke:var(--slate);stroke-dasharray:1.5 4.5;stroke-width:2;stroke-linecap:round}
+.e.data{stroke:var(--slate);stroke-width:1.2;opacity:.45}
+.e.back{stroke:var(--slate);stroke-width:1.6}
+.e.hi{stroke:var(--hi);opacity:1;stroke-width:2.4}
+.e.chan.hi{stroke-width:4}
+.mi{fill:var(--ink)}.ms{fill:var(--slate)}.mh{fill:var(--hi)}
+.lb{cursor:pointer}
+.lb rect{fill:var(--bg);opacity:.94}
+.lb text{font-size:11.5px;fill:var(--ink)}
+.lb.chan text{font-weight:800;font-size:12px}
+.lb.mem text,.lb.spawn text,.lb.data text{fill:var(--slate)}
+.lb.data text{font-size:11px}
+.lb.hi text{fill:var(--hi);font-weight:700}
+</style>
+</head>
+<body>
+<div id="gv">
+<header id="bar">
+<strong id="prog">alang</strong><span id="view"></span>
+<label title="The functions inside each process, on the way to its channels and spawns"><input type="checkbox" id="calls"> Functions</label>
+<label title="Globals that one process writes and another uses"><input type="checkbox" id="globals"> Shared globals</label>
+<button id="zout" type="button" aria-label="Zoom out">−</button><span id="zl">100%</span><button id="zin" type="button" aria-label="Zoom in">+</button>
+<button id="zfit" type="button">Fit</button>
+<button id="reset" type="button" title="Put the cards of this view back">Reset layout</button>
+<button id="export" type="button" title="Save the positions as PROG.layout.json, to keep beside the source">Export layout</button>
+<label class="btn">Open graph<input type="file" id="open" accept=".json,application/json" hidden></label>
+</header>
+<nav id="side" aria-label="Views and functions">
+<input id="q" type="search" placeholder="Find a function" aria-label="Find a function">
+<div id="list"></div>
+</nav>
+<main id="canvas">
+<div id="welcome">
+<h1>The graph of an alang program</h1>
+<p>Write the graph with the compiler and open it here (Open graph, or drop the file on this page):</p>
+<pre>parser --emit-graph prog.al prog.graph.json</pre>
+<p><code>tools/graphview/graphview.sh prog.al</code> writes one page with the graph, the sources and the layout in it.</p>
+<p id="err"></p>
+</div>
+<svg id="g" role="img" aria-label="The graph of the program"></svg>
+</main>
+<aside id="info" aria-live="polite"></aside>
+</div>
+<template id="key-t">
+<div class="key">
+<b>How to read it</b>
+<svg viewBox="0 0 64 22" aria-hidden="true"><path class="e" d="M2,11 H54"/><path class="mi" d="M54,6 L63,11 L54,16 z"/></svg><span>a call inside one process</span>
+<svg viewBox="0 0 64 22" aria-hidden="true"><path class="e chan" d="M2,11 H52"/><path class="mi" d="M51,4 L63,11 L51,18 z"/></svg><span>a channel and its capacity</span>
+<svg viewBox="0 0 64 22" aria-hidden="true"><path class="e spawn" d="M2,11 H54"/><path class="ms" d="M54,6 L63,11 L54,16 z"/></svg><span>starts, resumes or wakes</span>
+<svg viewBox="0 0 64 22" aria-hidden="true"><path class="e mem" d="M2,11 H54"/><path class="ms" d="M54,6 L63,11 L54,16 z"/></svg><span>a global: written here, read there</span>
+<svg viewBox="0 0 64 22" aria-hidden="true"><path class="e data" style="opacity:1" d="M2,11 H54"/><path class="ms" d="M54,6 L63,11 L54,16 z"/></svg><span>a variable from one call to the next</span>
+<svg viewBox="0 0 64 22" aria-hidden="true"><rect x="2" y="2" width="60" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2.4"/></svg><span>threads</span>
+<svg viewBox="0 0 64 22" aria-hidden="true"><rect x="8" y="-2" width="54" height="16" rx="5" fill="none" stroke="currentColor" opacity=".5"/><rect x="2" y="4" width="54" height="16" rx="5" fill="var(--bg)" stroke="currentColor"/></svg><span>×N: many instances</span>
+<svg viewBox="0 0 64 22" aria-hidden="true"><rect x="2" y="2" width="60" height="18" rx="5" fill="#ffd84a"/></svg><span>one coroutine that many send to</span>
+<svg viewBox="0 0 64 22" aria-hidden="true"><rect x="2" y="2" width="60" height="18" rx="5" fill="none" stroke="currentColor" stroke-dasharray="6 4"/></svg><span>input and output</span>
+</div>
+</template>
+<script id="gv-data" type="application/json">null</script>
+<script src="graphview.js"></script>
+</body>
+</html>

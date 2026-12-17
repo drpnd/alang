@@ -14,7 +14,8 @@ Two compilers are in this repository:
   in alang.
   - `selfhost/parser.al`: the compiler. It reads alang and writes DFVM
     assembly text (`dfvm/ASSEMBLY.md`), or DFVM bytecode with `--dfvm`;
-    `--run-dfvm` runs bytecode in its interpreter.
+    `--run-dfvm` runs bytecode in its interpreter; `--emit-graph` writes
+    the graph of the program as JSON (`tools/graphview/FORMAT.md`).
   - `selfhost/dfvm_as.al`: the DFVM assembler. It writes executables
     (`--exec`, no linker), object files (`--object`), WebAssembly
     (`--exec --target=web`), DFVM bytecode (`--bytecode`), or runs the
@@ -32,7 +33,8 @@ HTTP, WebSocket, encrypted connections, processes, graphs, the page of a
 web app, the screen of an iOS app), `dfvm/` (the DFVM format, interpreters
 in C, Rust and Swift, and the daemon `dfvmd` in `dfvm/daemon/`), `web/`
 (JavaScript for pages), `ios/AlangKit/` (Swift package), `examples/`,
-`tools/` (dfv and aldb, two tools on top of the bootstrap).
+`tools/` (graphview, the viewer of the graph of a program; dfv and aldb,
+two tools on top of the bootstrap).
 
 ## Language
 
@@ -78,6 +80,8 @@ only). `selfhost/tests/common.sh` has the shared helpers.
   code and WebAssembly; it also checks that `rt_text` is up to date
 - `run_examples.sh`, `run_cross_compile.sh`: every program in
   `examples/`, here and for the other systems
+- `run_graph_tests.sh`: the graph of a program (`--emit-graph`) and its
+  viewer, `tools/graphview` (the viewer's tests need deno)
 - `run_vec_tests.sh`, `run_kernel_tests.sh`: vector kernels and kernel
   functions; `run_web_tests.sh` (needs deno); `run_ios_tests.sh` (macOS);
   `run_gemma_check.sh`; `run_qemu_tests.sh`

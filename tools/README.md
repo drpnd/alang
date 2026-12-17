@@ -1,5 +1,15 @@
 # alang Tools
 
+## The graph of a program (graphview)
+
+`tools/graphview/graphview.sh PROG.al` writes one HTML page that draws
+the graph that the self-hosting compiler writes with `--emit-graph`: the
+processes of the program (main, coroutines, threads) and the channels
+between them, the calls of every function, `graph` blocks and routes.
+See [graphview/README.md](graphview/README.md), and
+[graphview/FORMAT.md](graphview/FORMAT.md) for the JSON. dfv and aldb
+below are tools of the C bootstrap.
+
 ## Data Flow Visualizer (dfv)
 
 Generates Graphviz DOT output from alang DFIR (Data Flow IR).
