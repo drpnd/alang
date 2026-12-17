@@ -1194,12 +1194,17 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
         if k > 0 {
             if pair == 1 {
                 if (__mem_load(fds + n * 8) >> 48) != 0 {
-                    __atomic_store(q + 2216, 0)
+                    // first the byte, then the mark: the other way round a
+                    // byte written in between is read here too, its mark
+                    // stays, and nobody ever writes one again.  What is
+                    // added before the mark is gone is found by the next
+                    // look at the queues, as this worker is awake.
                     mut buf = __alloca(64)
                     mut res = 1
                     while res > 0 {
                         mut res = __os_read(__mem_load(q + 2224), buf, 64)
                     }
+                    mut res = __atomic_swap(q + 2216, 0)
                 }
             }
             mut i = 0

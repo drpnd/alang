@@ -131,6 +131,7 @@ All notable changes to alang are documented here. The format is based on
 - `selfhost/tests/run_vec_bench.sh` measures a matrix of bf16 weights times a vector with the loop of `gemma_inference.al` and with `__vec_dot_bf16_f32`
 
 ### Fixed
+- DFVM runtime: a program whose scheduler has more than one worker could stop for good when coroutines waited for descriptors. Two of them that began to wait at the same moment as the worker in `poll` woke up could leave a mark that a byte was on its way to it when there was none, and from then on it heard of no new wait. A graph between two daemons with messages of 1 MiB stopped this way once in about 500 runs. `lib/tests/waits_test.al`
 - Self-hosting compiler: a `u64` was divided, compared, shifted, converted and printed as a number with a sign; a narrow variable kept all 64 bits (`let b: u8 = 300` was 300); `println` of a string in a variable wrote its address
 - Comparisons of floats: a NaN was less than everything, `0.0 == -0.0` was false, and infinity was not equal to itself; `-x` of 0.0 was 0.0
 - x86-64: `f2i` of a float out of range gives the nearest whole number and of NaN 0, as on the other processors
