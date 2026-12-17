@@ -225,8 +225,19 @@ let g_ext_used: i64 = 0
 let g_exp_node: i64 = 0
 let g_exp_count: i64 = 0
 
-// Types
-let g_type_inner: i64 = 0       // T of the type X<T> read last, or 0
+// The types that the program writes down, by their numbers (see "Types"):
+// the kind of each, what it is made of, its name; and the places that
+// name a struct or an enum, 16 bytes each, for ty_resolve.
+let g_ty_kind: i64 = 0
+let g_ty_a: i64 = 0
+let g_ty_name: i64 = 0
+let g_ty_n: i64 = 64
+let g_ty_cap: i64 = 8192        // room in the tables (ty_new)
+let g_ty_use: i64 = 0
+let g_ty_use_n: i64 = 0
+let g_ty_use_cap: i64 = 4096
+let g_tp: i64 = 0               // the type parameters <T, U> of the
+let g_tp_n: i64 = 0             //   declaration being read
 
 // Syntax tree nodes (parallel arrays, indexed by the number of the node)
 // Node kinds: 1=INT 2=STR 3=IDENT 4=CALL 5=BINOP 6=UNOP 7=FIELD
@@ -271,6 +282,7 @@ let g_eg_ncap: i64 = 0          //   bytes each: the expression, its place
 let g_err_place: i64 = 0        // the place of the last error (unexpected)
 let g_dfvm_stmt_line: i64 = 0   // the line of the statement being written
 let g_enum_n: i64 = 0           // the number of enums (parse_enum_decl)
+let g_en_name: i64 = 0          // their names, from 1
 let g_kv_safe: i64 = 0          // see "Kernel functions"
 
 // The fields of all structs: the struct, the name, the offset in bytes.
@@ -1647,54 +1659,267 @@ fn emit_stmtlist(stmt: i64, next: i64) (r: i64)
     mut r = emit_node(20, 0, stmt, next, 0)
 }
 
-// === Types and slices ===
+// === Types ===
+//
+// A type is a number.  The small ones are the same in every program:
+let TY_ANY: i64 = 0         // not known, and not checked
+let TY_I8: i64 = 1
+let TY_U8: i64 = 2
+let TY_I16: i64 = 3
+let TY_U16: i64 = 4
+let TY_I32: i64 = 5
+let TY_U32: i64 = 6
+let TY_I64: i64 = 7
+let TY_U64: i64 = 8
+let TY_F32: i64 = 9
+let TY_F64: i64 = 10
+let TY_BF16: i64 = 11       // an element of a slice only
+let TY_BOOL: i64 = 12
+let TY_STR: i64 = 13
+let TY_INT: i64 = 14        // a whole number written in the source
+let TY_FLOAT: i64 = 15      // a float written in the source
+let TY_NONE: i64 = 16       // a call of a function without a result
+// 16 + T, so 17 to 27: the slice [T]
+let TY_MSG: i64 = 28        // a message of lib/msg.al
+let TY_FN: i64 = 29         // a function value
+// 40 f32x8, 41 i32x8, 42 i16x16, 43 i8x32 (vec_code)
+//
+// From 64 on are the types that the program makes, each with a kind in
+// g_ty_kind and what it is made of in g_ty_a:
+let TYK_NAME: i64 = 1       // a name that ty_resolve has not looked up
+let TYK_STRUCT: i64 = 2     // a struct: its number
+let TYK_ENUM: i64 = 3       // an enum: its number
+let TYK_PTR: i64 = 4        // *T: T
+let TYK_CHAN: i64 = 5       // chan<T>: T
+let TYK_STREAM: i64 = 6     // stream<T>: T
+let TYK_FN: i64 = 7         // a function or a closure: its syntax node
+let TYK_PARAM: i64 = 8      // a type parameter of a generic declaration
 
-// Parse a type.  Returns its name; that of X<T> is X (stream, chan), and
-// T is in g_type_inner, which is 0 after every other type.
-fn parse_type_ext() (r: i64)
+// The kind of the type t, 0 for one that is the same in every program.
+fn ty_kind(t: i64) (r: i64)
 {
-    let t: i64 = 0
-    mut g_type_inner = 0
-    // *T: a pointer is an address, a whole number (i64), whatever T is
-    if is_op(42) == 1 {
-        mut r = advance()
-        let inner: i64 = 0
-        mut inner = need_type()
-        mut g_type_inner = 0
-        mut t = "i64"
-    } else {
-    if is_op(91) == 1 {
-        mut t = parse_slice_type()
-    } else {
-    if cur_type() == 1 {
-        mut t = cur_val()
-        if my_str_eq(t, "bf16") == 1 {
-            mut r = error_at(cur_line(), "bf16 is a type of slice elements only ([bf16]); a bf16 value is read as an f32", 0)
-        }
-        mut r = advance()
-        // Check for stream<T>
-        if is_op(60) == 1 {
-            // stream< ... >
-            mut r = advance()
-            let elem: i64 = 0
-            mut elem = need_type()
-            while is_op(44) == 1 {
-                // X<T, U>: the types of a generic struct are not kept
-                mut r = advance()
-                mut r = need_type()
-            }
-            mut r = expect_op(62, "expected > after the type")
-            mut g_type_inner = elem
-        }
-    }
-    }
-    }
-    mut r = t
+    mut r = 0
+    if t >= 64 { mut r = __mem_load(g_ty_kind + t * 8) }
 }
 
-// A slice type, [T]: an address and a length of elements of type T, one
-// of the numbers below.  Returns the name of the type ("[f32]"), whose
-// type code is 16 + the number of T (type_code).
+// What the type t is made of (T of chan<T>, the number of a struct, ...).
+fn ty_of(t: i64) (r: i64)
+{
+    mut r = 0
+    if t >= 64 { mut r = __mem_load(g_ty_a + t * 8) }
+    if t >= 17 && t <= 27 { mut r = t - 16 }
+}
+
+// A new type.
+fn ty_new(kind: i64, a: i64, name: i64) (r: i64)
+{
+    if g_ty_n >= g_ty_cap {
+        mut g_ty_kind = grow_table(g_ty_kind, g_ty_cap * 8)
+        mut g_ty_a = grow_table(g_ty_a, g_ty_cap * 8)
+        mut g_ty_name = grow_table(g_ty_name, g_ty_cap * 8)
+        mut g_ty_cap = g_ty_cap * 2
+    }
+    mut r = g_ty_n
+    __mem_store(g_ty_kind + r * 8, kind)
+    __mem_store(g_ty_a + r * 8, a)
+    __mem_store(g_ty_name + r * 8, name)
+    mut g_ty_n = g_ty_n + 1
+}
+
+// The type of the kind made of a, a new one when there is none yet.
+fn ty_make(kind: i64, a: i64, name: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    mut i = 64
+    while i < g_ty_n {
+        if __mem_load(g_ty_kind + i * 8) == kind {
+            if __mem_load(g_ty_a + i * 8) == a { mut r = i }
+        }
+        mut i = i + 1
+    }
+    if r == 0 { mut r = ty_new(kind, a, name) }
+}
+
+// The type that every program knows by this name, 0 for any other name.
+fn ty_basic(name: i64) (r: i64)
+{
+    mut r = 0
+    if my_str_eq(name, "i64") == 1 { mut r = TY_I64 }
+    if my_str_eq(name, "i32") == 1 { mut r = TY_I32 }
+    if my_str_eq(name, "i16") == 1 { mut r = TY_I16 }
+    if my_str_eq(name, "i8") == 1 { mut r = TY_I8 }
+    if my_str_eq(name, "u64") == 1 { mut r = TY_U64 }
+    if my_str_eq(name, "u32") == 1 { mut r = TY_U32 }
+    if my_str_eq(name, "u16") == 1 { mut r = TY_U16 }
+    if my_str_eq(name, "u8") == 1 { mut r = TY_U8 }
+    if my_str_eq(name, "f64") == 1 { mut r = TY_F64 }
+    if my_str_eq(name, "f32") == 1 { mut r = TY_F32 }
+    if my_str_eq(name, "bool") == 1 { mut r = TY_BOOL }
+    if my_str_eq(name, "string") == 1 { mut r = TY_STR }
+    if my_str_eq(name, "str") == 1 { mut r = TY_STR }
+    if my_str_eq(name, "msg") == 1 { mut r = TY_MSG }
+    if r == 0 { mut r = vec_code(name) }
+}
+
+// The name of the type t, for messages and for the graph of the program.
+fn ty_name(t: i64) (r: i64)
+{
+    mut r = "i64"
+    if t == TY_I8 { mut r = "i8" }
+    if t == TY_U8 { mut r = "u8" }
+    if t == TY_I16 { mut r = "i16" }
+    if t == TY_U16 { mut r = "u16" }
+    if t == TY_I32 { mut r = "i32" }
+    if t == TY_U32 { mut r = "u32" }
+    if t == TY_U64 { mut r = "u64" }
+    if t == TY_F32 { mut r = "f32" }
+    if t == TY_F64 { mut r = "f64" }
+    if t == TY_BF16 { mut r = "bf16" }
+    if t == TY_BOOL { mut r = "bool" }
+    if t == TY_STR { mut r = "string" }
+    if t == TY_INT { mut r = "a whole number" }
+    if t == TY_FLOAT { mut r = "a float" }
+    if t == TY_NONE { mut r = "nothing" }
+    if t == TY_MSG { mut r = "msg" }
+    if t == TY_FN { mut r = "a function value" }
+    if t >= 17 && t <= 27 { mut r = slice_code_name(t) }
+    if t >= 40 && t <= 43 { mut r = vec_code_name(t) }
+    if t >= 64 { mut r = __mem_load(g_ty_name + t * 8) }
+}
+
+// The type named name at the current place: one that every program knows,
+// a type parameter, or the struct or enum of that name, which may come
+// later in the file (ty_resolve).
+fn ty_named(name: i64, line: i64) (r: i64)
+{
+    let i: i64 = 0
+    let h: i64 = 0
+    let r2: i64 = 0
+    mut r = ty_basic(name)
+    if r == 0 {
+        mut h = str_hash(name)
+        while i < g_tp_n {
+            if __mem_load(g_tp + i * 8) == h { mut r = ty_make(TYK_PARAM, h, h) }
+            mut i = i + 1
+        }
+    }
+    if r == 0 {
+        if my_str_eq(name, "f16") + my_str_eq(name, "fp8") + my_str_eq(name, "fp4") > 0 {
+            mut r2 = error_at(line, "this type is not built yet", name)
+            mut r = TY_F32
+        }
+        if my_str_eq(name, "bf16") == 1 {
+            mut r2 = error_at(line, "bf16 is a type of slice elements only ([bf16]); a bf16 value is read as an f32", 0)
+            mut r = TY_F32
+        }
+        if my_str_eq(name, "chan") + my_str_eq(name, "stream") > 0 {
+            mut r2 = error_at(line, "this type names the type of its values, as in chan<i64>", name)
+            mut r = TY_I64
+        }
+    }
+    if r == 0 {
+        mut r = ty_make(TYK_NAME, h, h)
+        if g_ty_use_n >= g_ty_use_cap {
+            mut g_ty_use = grow_table(g_ty_use, g_ty_use_cap * 16)
+            mut g_ty_use_cap = g_ty_use_cap * 2
+        }
+        __mem_store(g_ty_use + g_ty_use_n * 16, r)
+        __mem_store(g_ty_use + g_ty_use_n * 16 + 8, line)
+        mut g_ty_use_n = g_ty_use_n + 1
+    }
+}
+
+// After the whole program is read: what each name of a type means.  A
+// name that is no struct and no enum is an error where it stands.
+fn ty_resolve() (r: i64)
+{
+    let i: i64 = 0
+    let t: i64 = 0
+    let h: i64 = 0
+    let k: i64 = 0
+    mut i = 64
+    while i < g_ty_n {
+        if __mem_load(g_ty_kind + i * 8) == TYK_NAME {
+            mut h = __mem_load(g_ty_a + i * 8)
+            mut k = 0
+            while k < g_st_count {
+                if __mem_load(g_st_name + k * 8) == h {
+                    __mem_store(g_ty_kind + i * 8, TYK_STRUCT)
+                    __mem_store(g_ty_a + i * 8, k)
+                }
+                mut k = k + 1
+            }
+            mut k = 1
+            while k <= g_enum_n {
+                if __mem_load(g_en_name + k * 8) == h {
+                    __mem_store(g_ty_kind + i * 8, TYK_ENUM)
+                    __mem_store(g_ty_a + i * 8, k)
+                }
+                mut k = k + 1
+            }
+        }
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_ty_use_n {
+        mut t = __mem_load(g_ty_use + i * 16)
+        if ty_kind(t) == TYK_NAME {
+            mut r = error_at(__mem_load(g_ty_use + i * 16 + 8), "there is no type of this name", ty_name(t))
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// X<T>
+fn ty_join(x: i64, t: i64) (r: i64)
+{
+    mut r = str_join(x, "<")
+    mut r = str_join(r, ty_name(t))
+    mut r = str_join(r, ">")
+}
+
+// Parse a type.  Returns its number, 0 when no type stands here.
+fn parse_type_ext() (r: i64)
+{
+    let name: i64 = 0
+    let line: i64 = 0
+    let el: i64 = 0
+    let r2: i64 = 0
+    mut r = 0
+    if is_op(42) == 1 {
+        // *T: the address of a T
+        mut r2 = advance()
+        mut el = need_type()
+        mut r = ty_make(TYK_PTR, el, str_join("*", ty_name(el)))
+    } else {
+    if is_op(91) == 1 {
+        mut r = parse_slice_type()
+    } else {
+    if cur_type() == 1 {
+        mut name = cur_val()
+        mut line = cur_line()
+        mut r2 = advance()
+        if is_op(60) == 1 {
+            mut r2 = advance()
+            mut el = need_type()
+            while is_op(44) == 1 {
+                // X<T, U>: the types of a generic struct are not kept
+                mut r2 = advance()
+                mut r2 = need_type()
+            }
+            mut r2 = expect_op(62, "expected > after the type")
+            if my_str_eq(name, "chan") == 1 { mut r = ty_make(TYK_CHAN, el, ty_join("chan", el)) }
+            if my_str_eq(name, "stream") == 1 { mut r = ty_make(TYK_STREAM, el, ty_join("stream", el)) }
+        }
+        if r == 0 { mut r = ty_named(name, line) }
+    }
+    }
+    }
+}
+
+// A slice type, [T]: an address and a length of elements of type T.
 fn parse_slice_type() (r: i64)
 {
     let e: i64 = 0
@@ -1707,10 +1932,16 @@ fn parse_slice_type() (r: i64)
         mut e = cur_val()
         mut r = advance()
     }
-    mut r = slice_type_name(e)
-    if r == 0 {
+    mut r = 0
+    if e != 0 {
+        mut r = ty_basic(e)
+        if my_str_eq(e, "bf16") == 1 { mut r = TY_BF16 }
+    }
+    if r >= TY_I8 && r <= TY_BF16 {
+        mut r = 16 + r
+    } else {
         mut r = error_at(line, "the elements of a slice are one of i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 bf16", e)
-        mut r = "[i64]"
+        mut r = 16 + TY_I64
     }
     if is_op(93) == 1 {
         mut r2 = advance()
@@ -1759,28 +1990,7 @@ fn parse_slice_form(form: i64) (r: i64)
     mut r = emit_node(28 + form, type_code(ty), a, b, 0)
 }
 
-// The name of the slice type with elements of the type named e, 0 when e
-// cannot be the element of a slice.
-fn slice_type_name(e: i64) (r: i64)
-{
-    mut r = 0
-    if e > 0 {
-        if my_str_eq(e, "i8") == 1 { mut r = "[i8]" }
-        if my_str_eq(e, "u8") == 1 { mut r = "[u8]" }
-        if my_str_eq(e, "i16") == 1 { mut r = "[i16]" }
-        if my_str_eq(e, "u16") == 1 { mut r = "[u16]" }
-        if my_str_eq(e, "i32") == 1 { mut r = "[i32]" }
-        if my_str_eq(e, "u32") == 1 { mut r = "[u32]" }
-        if my_str_eq(e, "i64") == 1 { mut r = "[i64]" }
-        if my_str_eq(e, "u64") == 1 { mut r = "[u64]" }
-        if my_str_eq(e, "f32") == 1 { mut r = "[f32]" }
-        if my_str_eq(e, "f64") == 1 { mut r = "[f64]" }
-        if my_str_eq(e, "bf16") == 1 { mut r = "[bf16]" }
-    }
-}
-
-// A parameter: its name and its type; T of a type X<T> is in field b
-// (parse_params).
+// A parameter: its name and its type.
 fn emit_param(name: i64, ty: i64) (r: i64)
 {
     mut r = emit_node(21, name, ty, 0, 0)
@@ -1806,19 +2016,13 @@ fn emit_param(name: i64, ty: i64) (r: i64)
 fn is_bool_type(ty: i64) (r: i64)
 {
     mut r = 0
-    if ty > 0 {
-        if __byte_load(ty, 0) == 98 {
-            if __byte_load(ty, 1) == 111 {
-                if __byte_load(ty, 2) == 111 {
-                    if __byte_load(ty, 3) == 108 {
-                        if __byte_load(ty, 4) == 0 {
-                            mut r = 1
-                        }
-                    }
-                }
-            }
-        }
-    }
+    if ty == TY_BOOL { mut r = 1 }
+}
+
+// 1 when the name ty of a type is bool.
+fn is_bool_name(ty: i64) (r: i64)
+{
+    mut r = my_str_eq(ty, "bool")
 }
 
 // 1 for the name true, 0 for false, -1 for any other name.
@@ -2040,7 +2244,7 @@ fn bool_prescan_fn(start: i64) (r: i64)
             mut i = i + 1
             if tok_is_op(i, 58) == 1 { mut i = i + 1 }
             if __mem_load(g_tok_type + i * 8) == 1 {
-                if is_bool_type(__mem_load(g_tok_val + i * 8)) == 1 {
+                if is_bool_name(__mem_load(g_tok_val + i * 8)) == 1 {
                     mut r = bool_fn_add(name)
                 }
             }
@@ -2055,7 +2259,7 @@ fn bool_prescan_glob(start: i64) (r: i64)
     if __mem_load(g_tok_type + (start + 1) * 8) == 1 {
         if tok_is_op(start + 2, 58) == 1 {
             if __mem_load(g_tok_type + (start + 3) * 8) == 1 {
-                if is_bool_type(__mem_load(g_tok_val + (start + 3) * 8)) == 1 {
+                if is_bool_name(__mem_load(g_tok_val + (start + 3) * 8)) == 1 {
                     mut r = bool_glob_add(__mem_load(g_tok_val + (start + 1) * 8))
                 }
             }
@@ -2790,7 +2994,6 @@ fn parse_params() (r: i64)
 {
     let pname: i64 = 0
     let pty: i64 = 0
-    let pel: i64 = 0
     let p: i64 = 0
     let wrapper: i64 = 0
     let first: i64 = 0
@@ -2802,6 +3005,7 @@ fn parse_params() (r: i64)
             mut params_done = 1
         } else {
             mut pname = 0
+            mut pty = 0
             if is_kw(3) == 1 { mut r = advance() }
             if cur_type() == 5 && tok_is_op(g_tok_idx + 1, 58) == 1 {
                 mut r = name_error("a parameter needs a name that is not a word of the language (such as in or loop)")
@@ -2813,7 +3017,8 @@ fn parse_params() (r: i64)
                 } else {
                     if is_op(91) + is_op(42) > 0 {
                         // a result without a name: ([f32])
-                        mut pname = parse_type_ext()
+                        mut pty = parse_type_ext()
+                        mut pname = ty_name(pty)
                     }
                 }
             }
@@ -2823,15 +3028,12 @@ fn parse_params() (r: i64)
                 // at a brace: the list has no )
                 if is_op(44) == 0 { mut params_done = 1 }
             } else {
-                mut pty = 0
-                mut pel = 0
                 if is_op(58) == 1 {
                     mut r = advance()
                     mut pty = need_type()
-                    mut pel = g_type_inner
                 }
                 mut r = bool_var_set(pname, is_bool_type(pty))
-                mut r = chan_var_set(pname, pty, pel)
+                mut r = chan_var_set(pname, pty)
                 mut wrapper = first
                 while wrapper > 0 {
                     if my_str_eq(extract_name(wrapper), pname) == 1 && pty != 0 {
@@ -2839,7 +3041,7 @@ fn parse_params() (r: i64)
                     }
                     mut wrapper = __mem_load(g_ast_b + wrapper * 8)
                 }
-                mut p = emit_node(21, pname, pty, pel, 0)
+                mut p = emit_param(pname, pty)
                 mut wrapper = emit_stmtlist(p, 0)
                 if first == 0 {
                     mut first = wrapper
@@ -2879,16 +3081,15 @@ fn skip_list_item() (r: i64)
     mut r = 0
 }
 
-// A type has to stand here: its name, as parse_type_ext gives it.
+// A type has to stand here: its number, as parse_type_ext gives it.
 fn need_type() (r: i64)
 {
     let r2: i64 = 0
     if cur_type() == 1 || is_op(91) == 1 || is_op(42) == 1 {
         mut r = parse_type_ext()
     } else {
-        mut g_type_inner = 0
         mut r2 = unexpected("expected a type")
-        mut r = "i64"
+        mut r = TY_I64
     }
 }
 
@@ -3053,7 +3254,7 @@ fn result_is_bool(fname: i64, k: i64) (r: i64)
                 } else {
                     if n == k && tok_is_op(i, 58) == 1 {
                         if __mem_load(g_tok_type + (i + 1) * 8) == 1 {
-                            mut r = is_bool_type(__mem_load(g_tok_val + (i + 1) * 8))
+                            mut r = is_bool_name(__mem_load(g_tok_val + (i + 1) * 8))
                         }
                     }
                 }
@@ -3139,7 +3340,6 @@ fn parse_let_one() (r: i64)
 {
     let name: i64 = 0
     let ty: i64 = 0
-    let el: i64 = 0
     let init: i64 = 0
     let target: i64 = 0
     let idx: i64 = 0
@@ -3201,9 +3401,8 @@ fn parse_let_one() (r: i64)
     if is_op(58) == 1 {
         mut r = advance()
         mut ty = need_type()
-        mut el = g_type_inner
     }
-    if is_decl == 1 && is_index == 0 { mut r = chan_var_set(name, ty, el) }
+    if is_decl == 1 && is_index == 0 { mut r = chan_var_set(name, ty) }
     mut op = is_assign_op()
     if op != 0 {
         // mut a += b is mut a = a + b
@@ -3401,39 +3600,22 @@ fn parse_return() (r: i64)
 }
 
 // A result without a name, (T): parse_params reads T as the name of a
-// result without a type.  For a type of numbers, bool or string the result
-// also gets T as its type, so that (f64) is a float and the float of the
-// last expression does not come back as its bits.
-fn unnamed_result(rets: i64) (r: i64)
+// result without a type.  Its type is T.
+fn unnamed_result(rets: i64, line: i64) (r: i64)
 {
     let p: i64 = 0
     let nm: i64 = 0
-    let inner: i64 = 0
     mut r = 0
     mut p = rets
     while p > 0 {
         if extract_type(p) == 0 {
             mut nm = extract_name(p)
             if nm != 0 {
-                if is_scalar_type(nm) == 1 {
-                    if __mem_load(g_ast_kind + p * 8) == 20 {
-                        mut inner = __mem_load(g_ast_a + p * 8)
-                        __mem_store(g_ast_a + inner * 8, nm)
-                    }
-                }
+                __mem_store(g_ast_a + __mem_load(g_ast_a + p * 8) * 8, ty_named(nm, line))
             }
         }
         mut p = extract_next(p)
     }
-}
-
-// 1 for the names of the types of numbers, bool and string.
-fn is_scalar_type(t: i64) (r: i64)
-{
-    mut r = 0
-    if my_str_eq(t, "i8") + my_str_eq(t, "u8") + my_str_eq(t, "i16") + my_str_eq(t, "u16") > 0 { mut r = 1 }
-    if my_str_eq(t, "i32") + my_str_eq(t, "u32") + my_str_eq(t, "i64") + my_str_eq(t, "u64") > 0 { mut r = 1 }
-    if my_str_eq(t, "f32") + my_str_eq(t, "f64") + my_str_eq(t, "bool") + my_str_eq(t, "string") > 0 { mut r = 1 }
 }
 
 // The results of the function being parsed (a list of kind-21 nodes), for
@@ -3511,16 +3693,14 @@ fn parse_yield() (r: i64)
 let g_chan_var: i64 = 0     // the channels of the function: hash, type T
 let g_chan_var_n: i64 = 0
 
-// The variable name is declared with the type ty<el>.
-fn chan_var_set(name: i64, ty: i64, el: i64) (r: i64)
+// The variable name is declared with the type ty.
+fn chan_var_set(name: i64, ty: i64) (r: i64)
 {
     let i: i64 = 0
     let h: i64 = 0
     let is: i64 = 0
     if g_chan_var == 0 { mut g_chan_var = malloc(16384) }
-    if ty != 0 && el != 0 {
-        if my_str_eq(ty, "chan") == 1 { mut is = 1 }
-    }
+    if ty_kind(ty) == TYK_CHAN { mut is = 1 }
     if name != 0 {
         mut h = str_hash(name)
         // the same name again: the last declaration counts
@@ -3531,7 +3711,7 @@ fn chan_var_set(name: i64, ty: i64, el: i64) (r: i64)
         if is == 1 {
             if g_chan_var_n < 1024 {
                 __mem_store(g_chan_var + g_chan_var_n * 16, h)
-                __mem_store(g_chan_var + g_chan_var_n * 16 + 8, el)
+                __mem_store(g_chan_var + g_chan_var_n * 16 + 8, ty_of(ty))
                 mut g_chan_var_n = g_chan_var_n + 1
             } else {
                 mut r = error_at(cur_line(), "too many channels in one function (limit 1024)", 0)
@@ -3567,9 +3747,9 @@ fn emit_for_chan(v: i64, ch: i64, el: i64, body: i64) (r: i64)
     let val: i64 = 0
     let take: i64 = 0
     mut p = emit_binop(43, emit_call("__coro_self", 0), emit_int(40))
-    if my_str_eq(el, "f64") == 1 || my_str_eq(el, "f32") == 1 {
+    if el == TY_F64 || el == TY_F32 {
         // the bits of an f64
-        mut val = emit_index(emit_node(30, type_code("[f64]"), p, emit_int(1), 0), emit_int(0))
+        mut val = emit_index(emit_node(30, 16 + TY_F64, p, emit_int(1), 0), emit_int(0))
     } else {
         mut val = emit_call("__mem_load", emit_stmtlist(p, 0))
     }
@@ -3886,13 +4066,19 @@ fn is_kern_node(nd: i64) (r: i64)
     }
 }
 
-// <T, U> after the name of a function or a struct: the names are read and
-// not kept (type erasure: T is an i64).
-fn skip_type_params() (r: i64)
+// <T, U> after the name of a function or a struct: the names are types in
+// this declaration (ty_named), whose values are not checked and take 64
+// bits each (type erasure).
+fn type_params() (r: i64)
 {
+    mut g_tp_n = 0
     if is_op(60) == 1 {
         mut r = advance()
         while is_op(62) == 0 && cur_type() == 1 {
+            if g_tp_n < 64 {
+                __mem_store(g_tp + g_tp_n * 8, str_hash(cur_val()))
+                mut g_tp_n = g_tp_n + 1
+            }
             mut r = advance()
             if is_op(44) == 1 {
                 mut r = advance()
@@ -3986,12 +4172,11 @@ fn parse_fn() (r: i64)
     }
     mut g_bool_var_count = 0
     mut g_chan_var_n = 0
-    // Skip generic type parameters <T> (type erasure: T becomes i64)
-    mut r = skip_type_params()
+    mut r = type_params()
     mut params = parse_params()
     if is_op(40) == 1 {
         mut rets = parse_params()
-        mut r = unnamed_result(rets)
+        mut r = unnamed_result(rets, where0)
     }
     let saved_rets: i64 = 0
     mut saved_rets = g_cur_rets
@@ -4399,7 +4584,7 @@ fn gp_edge_add(name: i64, el: i64, size: i64, line: i64) (r: i64)
         mut g_gp_edges = g_gp_edges + 1
         // the type may become known later only: gp_edge_types fills it in
         if name == 0 { mut name = "" }
-        mut e = gp_stmt(emit_call("graph_edge", gp_args(emit_str(name), emit_str(el), size)))
+        mut e = gp_stmt(emit_call("graph_edge", gp_args(emit_str(name), emit_str(ty_name(el)), size)))
     }
 }
 
@@ -4444,16 +4629,14 @@ fn gp_parse_edge() (r: i64)
     mut r = advance()
     mut tt = g_tok_idx
     mut ty = parse_type_ext()
-    mut el = g_type_inner
-    if ty != 0 && el != 0 {
-        if my_str_eq(ty, "chan") == 1 { mut ok = 1 }
-    }
+    if ty_kind(ty) == TYK_CHAN { mut ok = 1 }
+    mut el = ty_of(ty)
     if ok == 0 {
         mut r = error_at(line, "an edge is declared as NAME = chan<TYPE>(SIZE)", name)
-        mut el = "i64"
+        mut el = TY_I64
     }
     if gp_type_ok(el) == 0 {
-        mut r = error_at(line, "a value of this type cannot go through an edge (the number types and msg can)", el)
+        mut r = error_at(line, "a value of this type cannot go through an edge (the number types and msg can)", ty_name(el))
     }
     mut te = g_tok_idx - 1
     if is_op(40) == 1 && cur_line() == line {
@@ -4483,13 +4666,8 @@ fn gp_parse_edge() (r: i64)
 fn gp_type_ok(t: i64) (r: i64)
 {
     mut r = 0
-    if my_str_eq(t, "msg") == 1 { mut r = 1 }
-    if my_str_eq(t, "bool") == 1 { mut r = 1 }
-    if my_str_eq(t, "i8") == 1 || my_str_eq(t, "i16") == 1 { mut r = 1 }
-    if my_str_eq(t, "i32") == 1 || my_str_eq(t, "i64") == 1 { mut r = 1 }
-    if my_str_eq(t, "u8") == 1 || my_str_eq(t, "u16") == 1 { mut r = 1 }
-    if my_str_eq(t, "u32") == 1 || my_str_eq(t, "u64") == 1 { mut r = 1 }
-    if my_str_eq(t, "f32") == 1 || my_str_eq(t, "f64") == 1 { mut r = 1 }
+    if t == TY_MSG || t == TY_BOOL { mut r = 1 }
+    if t >= TY_I8 && t <= TY_F64 { mut r = 1 }
 }
 
 // The host is a group in all nodes of a graph or in none.
@@ -4844,15 +5022,15 @@ fn gp_edge_use(nd: i64, e: i64, t: i64, way: i64) (r: i64)
         if have == 0 {
             __mem_store(p + 8, t)
             if gp_type_ok(t) == 0 {
-                mut r = error_at(__mem_load(nd + 16), "a value of this type cannot go through an edge (the number types and msg can)", t)
+                mut r = error_at(__mem_load(nd + 16), "a value of this type cannot go through an edge (the number types and msg can)", ty_name(t))
             }
         } else {
-            if my_str_eq(have, t) == 0 {
+            if have != t {
                 mut r = error_at(__mem_load(nd + 16), "this node has another type for the values of an edge than the edge or its other end", __mem_load(nd))
                 mut r = err_puts("  the values are ")
-                mut r = err_puts(have)
+                mut r = err_puts(ty_name(have))
                 mut r = err_puts(", the node has ")
-                mut r = err_puts(t)
+                mut r = err_puts(ty_name(t))
                 mut r = err_newline()
             }
         }
@@ -4903,13 +5081,15 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
                 mut p = __mem_load(nd + 40 + way * 8)
                 while p > 0 {
                     mut par = __mem_load(g_ast_a + params * 8)
-                    mut t = __mem_load(g_ast_b + par * 8)
                     let ty: i64 = 0
                     mut ty = __mem_load(g_ast_a + par * 8)
                     let ok: i64 = 0
                     mut ok = 0
-                    if ty != 0 {
-                        if my_str_eq(ty, "chan") == 1 || my_str_eq(ty, "i64") == 1 { mut ok = 1 }
+                    mut t = 0
+                    if ty == TY_I64 { mut ok = 1 }
+                    if ty_kind(ty) == TYK_CHAN {
+                        mut ok = 1
+                        mut t = ty_of(ty)
                     }
                     if ok == 0 {
                         mut r = error_at(__mem_load(nd + 16), "this parameter gets a channel of the graph, so its type is chan<TYPE>", __mem_load(g_ast_val + par * 8))
@@ -4924,10 +5104,8 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
             while params != 0 {
                 mut par = __mem_load(g_ast_a + params * 8)
                 mut t = __mem_load(g_ast_a + par * 8)
-                if t != 0 {
-                    if my_str_eq(t, "chan") == 1 {
-                        mut r = error_at(__mem_load(nd + 16), "this parameter gets an argument of the node, not an edge: the edges come first", __mem_load(g_ast_val + par * 8))
-                    }
+                if ty_kind(t) == TYK_CHAN {
+                    mut r = error_at(__mem_load(nd + 16), "this parameter gets an argument of the node, not an edge: the edges come first", __mem_load(g_ast_val + par * 8))
                 }
                 mut params = __mem_load(g_ast_b + params * 8)
             }
@@ -4964,7 +5142,7 @@ fn gp_edge_types() (r: i64)
     mut l = g_gp_code
     while i < g_gp_edges {
         mut e = g_gp_edge + i * 48
-        if __mem_load(e + 8) == 0 { __mem_store(e + 8, "i64") }
+        if __mem_load(e + 8) == 0 { __mem_store(e + 8, TY_I64) }
         if __mem_load(e + 24) == 0 {
             mut r = error_at(__mem_load(e + 16), "no node writes this edge", __mem_load(e))
         }
@@ -4979,7 +5157,7 @@ fn gp_edge_types() (r: i64)
         }
         // graph_edge(NAME, TYPE, SIZE)
         mut c = __mem_load(g_ast_b + __mem_load(g_ast_a + c * 8) * 8)
-        mut t = emit_str(__mem_load(e + 8))
+        mut t = emit_str(ty_name(__mem_load(e + 8)))
         __mem_store(g_ast_a + c * 8, t)
         mut i = i + 1
     }
@@ -5099,9 +5277,9 @@ fn gp_lower() (r: i64)
         // the first statement: the program's arguments
         mut f = gp_args(emit_str(g_gp_name), emit_ident("graph.argc"), emit_ident("graph.argv"))
         mut g_gp_code = emit_stmtlist(emit_call("graph_begin", f), g_gp_code)
-        mut params = gp_args(emit_param("graph.argc", "i64"), emit_param("graph.argv", "i64"), 0)
+        mut params = gp_args(emit_param("graph.argc", TY_I64), emit_param("graph.argv", TY_I64), 0)
         mut g_is_coro = 0
-        mut f = emit_func("main", params, gp_args(emit_param("graph.r", "i64"), 0, 0), g_gp_code)
+        mut f = emit_func("main", params, gp_args(emit_param("graph.r", TY_I64), 0, 0), g_gp_code)
         if f < g_ast_cap { __mem_store(g_fn_where + f * 8, g_gp_where) }
         mut g_func_list = emit_stmtlist(f, g_func_list)
     }
@@ -5598,7 +5776,7 @@ fn parse_struct_decl() (r: i64)
         mut i = i + 1
     }
     mut first = g_sf_count
-    mut r = skip_type_params()
+    mut r = type_params()
     mut r = expect_op(123, "expected { after the name of the struct")
     while is_op(125) == 0 && cur_type() != 0 {
         if is_kw(3) == 1 { mut r = advance() }
@@ -5653,14 +5831,15 @@ fn parse_enum_decl() (r: i64)
     let en_has_arg: i64 = 0
     let line: i64 = 0
     mut line = cur_line()
-    mut g_enum_n = g_enum_n + 1
+    if g_enum_n < 8191 { mut g_enum_n = g_enum_n + 1 }
     mut r = advance()
     if cur_type() == 1 {
+        __mem_store(g_en_name + g_enum_n * 8, str_hash(cur_val()))
         mut r = advance()
     } else {
         mut r = unexpected("expected the name of the enum")
     }
-    mut r = skip_type_params()
+    mut r = type_params()
     mut r = expect_op(123, "expected { after the name of the enum")
     while is_op(125) == 0 && cur_type() != 0 {
         if cur_type() == 1 {
@@ -5873,6 +6052,7 @@ fn parse_program() (r: i64)
     mut r = bool_prescan()
     while cur_type() != 0 {
         mut handled = 0
+        mut g_tp_n = 0
         if is_kw(20) == 1 { mut r = advance() mut handled = 1 }
         if handled == 0 { if is_kw(21) == 1 { mut r = parse_import() mut handled = 1 } }
         if handled == 0 { if is_kw(14) == 1 { mut r = parse_extern_decl() mut handled = 1 } }
@@ -6213,23 +6393,7 @@ fn var_fret_lookup(name: i64) (r: i64)
     }
 }
 
-fn is_f64_type(ty: i64) (r: i64)
-{
-    mut r = 0
-    if ty > 0 {
-        if __byte_load(ty, 0) == 102 {
-            if __byte_load(ty, 1) == 54 {
-                if __byte_load(ty, 2) == 52 {
-                    if __byte_load(ty, 3) == 0 {
-                        mut r = 1
-                    }
-                }
-            }
-        }
-    }
-}
-
-// The type code of the type name ty.  The code generator keeps the type
+// The type code of the type ty.  The code generator keeps the type
 // of a variable, a global, a function result and an expression as one of
 // these numbers:
 //   0  anything else: a whole number, a bool, an address, a string, ...
@@ -6239,20 +6403,17 @@ fn is_f64_type(ty: i64) (r: i64)
 //   3  (expressions only) a float that takes the type of what it meets:
 //      a float literal, or + - * / of such floats and whole numbers.  It
 //      is an f32 next to an f32 or where an f32 is wanted, else an f64.
-//   16 + e  a slice [T] (see slice_code): two words, the address of the
+//   16 + e  a slice [T], e the number of T: two words, the address of the
 //      first element and the number of elements.  A variable of a slice
 //      type NAME has a second slot "NAME.8" for the length.
 fn type_code(ty: i64) (r: i64)
 {
     mut r = 0
-    if is_f64_type(ty) == 1 { mut r = 1 }
-    if r == 0 {
-        if ty > 0 {
-            if my_str_eq(ty, "f32") == 1 { mut r = 2 }
-            if __byte_load(ty, 0) == 91 { mut r = slice_code(ty) }
-            if r == 0 { mut r = vec_code(ty) }
-        }
-    }
+    if ty == TY_F64 { mut r = 1 }
+    if ty == TY_F32 { mut r = 2 }
+    if ty == TY_FLOAT { mut r = 3 }
+    if ty >= 17 && ty <= 27 { mut r = ty }
+    if ty >= 40 && ty <= 43 { mut r = ty }
 }
 
 // The type code of the vector type named ty, 0 for any other name: 40
@@ -6291,25 +6452,6 @@ fn code_is_vec(t: i64) (r: i64)
     if t >= 40 {
         if t <= 43 { mut r = 1 }
     }
-}
-
-// The type code of the slice type named ty ("[f32]"): 16 + the number of
-// its element type, 1 i8, 2 u8, 3 i16, 4 u16, 5 i32, 6 u32, 7 i64, 8 u64,
-// 9 f32, 10 f64, 11 bf16.
-fn slice_code(ty: i64) (r: i64)
-{
-    mut r = 0
-    if my_str_eq(ty, "[i8]") == 1 { mut r = 17 }
-    if my_str_eq(ty, "[u8]") == 1 { mut r = 18 }
-    if my_str_eq(ty, "[i16]") == 1 { mut r = 19 }
-    if my_str_eq(ty, "[u16]") == 1 { mut r = 20 }
-    if my_str_eq(ty, "[i32]") == 1 { mut r = 21 }
-    if my_str_eq(ty, "[u32]") == 1 { mut r = 22 }
-    if my_str_eq(ty, "[i64]") == 1 { mut r = 23 }
-    if my_str_eq(ty, "[u64]") == 1 { mut r = 24 }
-    if my_str_eq(ty, "[f32]") == 1 { mut r = 25 }
-    if my_str_eq(ty, "[f64]") == 1 { mut r = 26 }
-    if my_str_eq(ty, "[bf16]") == 1 { mut r = 27 }
 }
 
 // The name of the slice type of type code c, for messages.
@@ -6492,12 +6634,12 @@ fn sf_lookup_by_field(field_name: i64) (r: i64)
     }
 }
 
-fn struct_size_lookup(struct_name: i64) (r: i64)
+fn struct_size_lookup(ty: i64) (r: i64)
 {
     let i: i64 = 0
     let sh: i64 = 0
     let count: i64 = 0
-    mut sh = str_hash(struct_name)
+    mut sh = ty_struct_name(ty)
     mut r = 0
     mut i = 0
     while i < g_sf_count {
@@ -6507,6 +6649,14 @@ fn struct_size_lookup(struct_name: i64) (r: i64)
         mut i = i + 1
     }
     mut r = count * 8
+}
+
+// The (interned) name of the struct type ty, 1 when it is none.
+fn ty_struct_name(ty: i64) (r: i64)
+{
+    mut r = 1
+    if ty_kind(ty) == TYK_NAME { mut r = ty_of(ty) }
+    if ty_kind(ty) == TYK_STRUCT { mut r = __mem_load(g_st_name + ty_of(ty) * 8) }
 }
 
 fn glob_add(name: i64) (r: i64)
@@ -6918,6 +7068,12 @@ fn init_parser1() (r: i64)
     mut g_sf_field = malloc(65536)
     mut g_sf_off = malloc(65536)
     mut g_sf_type = malloc(65536)
+    mut g_en_name = malloc(65536)
+    mut g_ty_kind = malloc(65536)
+    mut g_ty_a = malloc(65536)
+    mut g_ty_name = malloc(65536)
+    mut g_ty_use = malloc(65536)
+    mut g_tp = malloc(512)
     mut g_st_name = malloc(65536)
     mut g_st_size = malloc(65536)
     mut g_glob_name = malloc(4096)
@@ -7081,6 +7237,7 @@ fn do_parse(arg1_ptr: i64) (r: i64)
         mut g_tok_idx = 0
         mut g_reading = 1
         mut r = parse_program()
+        mut r = ty_resolve()
         if g_gp_line != 0 { mut r = gp_lower() }
         mut g_reading = 0
         mut r = 0
@@ -10328,25 +10485,11 @@ fn dfvm_for_range(nd: i64) (r: i64)
 // a struct, and 1 for every other type.
 fn dfvm_type_slots(ty: i64) (r: i64)
 {
-    let i: i64 = 0
-    let h: i64 = 0
-    let n: i64 = 0
-    mut n = 1
-    if ty > 0 {
-        mut h = str_hash(ty)
-        mut i = 0
-        while i < g_st_count {
-            if __mem_load(g_st_name + i * 8) == h {
-                mut n = __mem_load(g_st_size + i * 8) / 8
-                mut i = g_st_count
-            }
-            mut i = i + 1
-        }
+    mut r = 1
+    if ty_kind(ty) == TYK_STRUCT {
+        mut r = __mem_load(g_st_size + ty_of(ty) * 8) / 8
+        if r < 1 { mut r = 1 }
     }
-    if n < 1 {
-        mut n = 1
-    }
-    mut r = n
 }
 
 // The name of the slot that lies off bytes into the local base: the
@@ -11608,7 +11751,7 @@ fn dfvm_multi_check(nd: i64) (r: i64)
         // its name as its type), so nothing can set them
         mut q = 1
         if extract_type(p) != 0 {
-            if extract_name(p) != 0 { mut q = my_str_eq(extract_name(p), extract_type(p)) }
+            if extract_name(p) != 0 { mut q = my_str_eq(extract_name(p), ty_name(extract_type(p))) }
         }
         if q == 1 {
             if untyped == 0 {
@@ -14625,21 +14768,8 @@ fn dfvm_host_decl(word: i64, nd: i64) (r: i64)
 fn host_type(ty: i64) (r: i64)
 {
     mut r = "i64"
-    if ty > 0 {
-        if slice_code(ty) > 0 { mut r = ty }
-        if my_str_eq(ty, "i8") == 1 { mut r = ty }
-        if my_str_eq(ty, "u8") == 1 { mut r = ty }
-        if my_str_eq(ty, "i16") == 1 { mut r = ty }
-        if my_str_eq(ty, "u16") == 1 { mut r = ty }
-        if my_str_eq(ty, "i32") == 1 { mut r = ty }
-        if my_str_eq(ty, "u32") == 1 { mut r = ty }
-        if my_str_eq(ty, "u64") == 1 { mut r = ty }
-        if my_str_eq(ty, "f32") == 1 { mut r = ty }
-        if my_str_eq(ty, "f64") == 1 { mut r = ty }
-        if my_str_eq(ty, "bool") == 1 { mut r = ty }
-        if my_str_eq(ty, "string") == 1 { mut r = ty }
-        if my_str_eq(ty, "str") == 1 { mut r = "string" }
-    }
+    if ty >= TY_I8 && ty <= TY_STR { mut r = ty_name(ty) }
+    if ty >= 17 && ty <= 27 { mut r = ty_name(ty) }
 }
 
 fn dfvm_update_offset(name: i64) (r: i64)
@@ -19290,32 +19420,12 @@ fn eg_b_stmt(s: i64, fi: i64) (r: i64)
 fn eg_b_param(p: i64) (r: i64)
 {
     let t: i64 = 0
-    let el: i64 = 0
-    let i: i64 = 0
     mut r = eg_raw("{")
     mut r = eg_str("name")
     mut r = eg_ch(58)
     mut r = eg_str(__mem_load(g_ast_val + p * 8))
     mut t = __mem_load(g_ast_a + p * 8)
-    mut el = __mem_load(g_ast_b + p * 8)
-    if t != 0 {
-        mut r = eg_field("type")
-        mut r = eg_ch(34)
-        while __byte_load(t, i) != 0 {
-            mut r = eg_jch(__byte_load(t, i))
-            mut i = i + 1
-        }
-        if el != 0 {
-            mut r = eg_ch(60)
-            mut i = 0
-            while __byte_load(el, i) != 0 {
-                mut r = eg_jch(__byte_load(el, i))
-                mut i = i + 1
-            }
-            mut r = eg_ch(62)
-        }
-        mut r = eg_ch(34)
-    }
+    if t != 0 { mut r = eg_field_str("type", ty_name(t)) }
     mut r = eg_ch(125)
 }
 
@@ -19534,7 +19644,7 @@ fn eg_b_chan(c: i64) (r: i64)
         mut r = eg_field_str("graph", g_gp_name)
         mut r = eg_field_num("file", g_gp_where >> 24)
         mut r = eg_field_num("line", __mem_load(g_gp_edge + e * 48 + 16))
-        if __mem_load(g_gp_edge + e * 48 + 8) != 0 { mut r = eg_field_str("type", __mem_load(g_gp_edge + e * 48 + 8)) }
+        if __mem_load(g_gp_edge + e * 48 + 8) != 0 { mut r = eg_field_str("type", ty_name(__mem_load(g_gp_edge + e * 48 + 8))) }
         mut r = eg_b_edge_at(e)
     }
     mut r = eg_ch(125)
@@ -19833,7 +19943,7 @@ fn eg_b_globals() (r: i64)
             mut r = eg_str("name")
             mut r = eg_ch(58)
             mut r = eg_str(name)
-            if __mem_load(g_glob_ty + i * 8) != 0 { mut r = eg_field_str("type", __mem_load(g_glob_ty + i * 8)) }
+            if __mem_load(g_glob_ty + i * 8) != 0 { mut r = eg_field_str("type", ty_name(__mem_load(g_glob_ty + i * 8))) }
             mut r = eg_where(__mem_load(g_glob_where + i * 8))
             mut r = eg_ch(125)
         }
