@@ -32,6 +32,7 @@ where its token is, and a line for every program and run.
 ```
 dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
       [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
+      [--silence N] [--wait N]
 ```
 
 | Option | Default | |
@@ -43,6 +44,8 @@ dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 | `--dfvm-as` | `dfvm-as` next to `dfvmd` | the assembler |
 | `--runs` | 8 | how many programs may run at once (up to 100) |
 | `--seconds` | 600 | how long one may run; 0 is as long as it wants |
+| `--silence` | 20 | after how many seconds without a sign of life another host of a graph is lost (3 to 3600) |
+| `--wait` | 60 | for how many seconds a graph waits for a host of a group when it has none left |
 
 ### Who may use it
 
@@ -56,9 +59,11 @@ sandbox around it. So:
   and keeps it in `DIR/token`, which only its user can read. To change
   it, delete or edit the file and start the daemon again.
 - The daemon listens on this machine alone unless `--host` says
-  otherwise. HTTP is not encrypted, the token included. To reach it from
-  elsewhere, use a tunnel, `ssh -L 3386:127.0.0.1:3386 HOST`, or a proxy
-  with TLS.
+  otherwise. The requests of `curl` and of pages are HTTP, which is not
+  encrypted, the token included. To send them from elsewhere, use a
+  tunnel, `ssh -L 3386:127.0.0.1:3386 HOST`, or a web server with TLS in
+  front; `https://` addresses work in `web/dfvm.js` and `web/graph.js`.
+  What one daemon sends to another is encrypted ("Between daemons").
 - For programs that you do not trust, run the daemon as a user that may do
   little, or in a container or a virtual machine.
 
@@ -142,6 +147,9 @@ graph main {
 }
 ```
 
+`@NAME[]` is a group of hosts, any of which may be lost while the graph
+runs; "Groups of hosts" is about them.
+
 The names mean nothing to the program. The request that starts the graph
 says what they are:
 
@@ -160,6 +168,7 @@ curl -N -H "$T" http://127.0.0.1:3386/v1/programs/ID/graph -d '{
 | `{"url":URL,"token":TOKEN}` | another daemon, at an address with a port (`http://192.0.2.7:3386`, `http://[2001:db8::7]:3386`) |
 | a name | a daemon in the file `DIR/hosts`, which has the lines `NAME URL TOKEN`; so the tokens stay on the machine |
 | `"join"` | a page, which comes with a key |
+| a list of these | for a group: one host for each place |
 
 There is one program for all hosts. Each host runs it as one **part**, a
 process of its own (or a module in the page) with the nodes for this host;
@@ -202,25 +211,26 @@ size 1, and a million take 10 s with size 65536. Between two daemons on one
 machine (M5 Max) a round trip takes 0.12 ms, a million numbers 0.4 s, and
 messages of 1 MiB go at 530 MB/s.
 
-**Failure.** A graph runs as a whole or not at all. When a part ends before
-its nodes have finished (a crash, `graph_fail`, `__os_exit`), when a daemon
-or a page goes away, when the time is over, on `DELETE /v1/runs/N` and when
-the client leaves, the hub stops all parts. Nothing is started again by
-itself.
+**Failure.** When a part ends before its nodes have finished (a crash,
+`graph_fail`, `__os_exit`), when the time is over, on `DELETE /v1/runs/N`
+and when the client leaves, the hub stops all parts. So it does when a
+daemon or a page is lost, unless it is a host of a group. Lost is a host
+whose connection ends, or that gives no sign of life for 20 seconds
+(`--silence`): daemons and pages say every few seconds that they are there,
+also when the graph has nothing to send.
 
 **Who may do what.** The request needs the token of the hub, and the hub
 the tokens of the other daemons. Whoever has the key of a page, 32 random
-digits, may take part in this graph, once, in the place of that page, and
-read the program and its arguments; nothing else. The connections are
-not encrypted: take `ssh -L` to reach a daemon on another machine, and give
-the hub the address of the tunnel.
+digits, may take part in this graph in the place of that page, and read the
+program and its arguments; nothing else. The key is good for one page at a
+time, and, outside of a group, once.
 
 | Request | |
 |---|---|
-| `GET /v1/graphs/KEY` | `{"host":"page","args":["480"],"program":ID}`, without a token |
+| `GET /v1/graphs/KEY` | `{"host":"page","args":["480"],"program":ID}`, without a token; 409 while another page has this place, 404 when no graph waits for one |
 | `GET /v1/graphs/KEY/program` | the program as DFVM assembly |
 | `GET /v1/graphs/KEY` as a WebSocket | take part; the messages are the frames that `lib/graph.al` describes |
-| `POST /v1/programs/ID/part` | used between daemons |
+| `POST /v1/programs/ID/part` | used between daemons, over an encrypted connection only |
 
 Functions of a page (`extern fn`) that a node on a daemon calls end its
 part with status 126 and a message: they are there only in the page.
@@ -228,6 +238,102 @@ part with status 126 and a message: they are there only in the page.
 All parts must see the same graph, so the program may not decide by its
 host which nodes and edges there are. The limits are 32 hosts, 1024 nodes
 and edges, 4096 copies of a node, and 256 MiB for a message.
+
+### Groups of hosts
+
+```
+graph main {
+    jobs = chan<i64>(8)
+    tiles = chan<msg>(8)
+    rows(graph_num(0, 480)) |> jobs |> @workers[]/compute[0] |> tiles |> draw
+}
+```
+
+`@workers[]/compute` runs on every host of the group `workers`, and the
+request has a list of places for it:
+
+```json
+{"hosts": {"workers": ["here", "gpu1", {"url": "http://192.0.2.7:3386", "token": "..."}, "join"]}}
+```
+
+Without a list there is one host, `here`. Each place is a part of its own,
+also when the same place is there twice, and the answer calls them
+`workers[0]`, `workers[1]` and so on. The graph starts when all other hosts
+and one of each group are ready; the rest joins when it can.
+
+Every value of the edge that such a node reads is a piece of work. What the
+node sends before it asks for the next value is the result, and it goes to
+the hub together with the word that the work is done, in one step. Until
+then the hub keeps the value. When the host is lost, the hub gives the
+values that were not done to the other hosts, before all that wait. So each
+value has its results **once** on the edges, no matter how often hosts are
+lost. What a node does besides (a line that it prints, a file, a request to
+another server) may happen twice.
+
+The answer says what happens:
+
+```
+{"host":"workers[2]","lost":"no sign of life from http://192.0.2.7:3386","moved":6}
+{"host":"workers[2]","ready":1}
+```
+
+`moved` is the number of values that go to other hosts. The hub tries a
+lost host again after 1, 2, 4 and up to 30 seconds (a try that fails is
+another line `lost`), and a page may come back with its key. A host that is
+back gets work like any other.
+
+| | |
+|---|---|
+| Lost, and the graph goes on | the connection of a daemon or a page ends; 20 seconds without a sign of life (`--silence`); a daemon that cannot be reached; a process that is ended from outside, by `SIGKILL` (also when the system has no memory left), `SIGTERM`, `SIGINT` or `SIGHUP` |
+| The graph stops | the program itself fails (another signal, a status, `graph_fail`); one value was on 5 hosts that were lost, so that it may be the reason; a group has had no host for a minute (`--wait`), or none of its hosts can be reached at the start; the time is over |
+
+Not protected are the hub, with which the graph ends, and the hosts outside
+of groups: nobody else has what their nodes know. A node that hangs on a
+host that is fine is not noticed before the time is over.
+
+What a node on a group must keep to:
+
+- It reads one edge. It may write any number of edges, and send any number
+  of values for each one that it reads.
+- It keeps nothing from one value for the next: the next may go to another
+  host, and the last may come again.
+- It sends only while it works on a value. When it sends before it has got
+  the first value, or after the end of the edge, the graph fails.
+
+`graph_copy()` in its arguments is the number of the copy on its host, and
+`graph_place()` the number of the host in the list. A host has at most the
+size of the edge and one value for each copy at a time; for hosts far away
+a larger size keeps them busy, but more has to be done again when they are
+lost.
+
+### Between daemons
+
+The connection of the hub to another daemon is encrypted, and both sides
+show that they have the token of that daemon without sending it. Who
+listens sees how much is sent and when, but neither the program nor the
+values, and who changes, repeats or leaves out a byte ends the connection.
+There is nothing to set up, and no certificate: the token that the hub has
+for a daemon anyway is the secret.
+
+It is a Noise handshake, `NNpsk0` with X25519, ChaCha20-Poly1305 and
+SHA-256, and with ML-KEM-768 (FIPS 203) for quantum computers: the keys
+depend on both exchanges and on the token, so that who records the traffic
+must break X25519 and ML-KEM, and know the token as well. New keys are made
+for every connection, so a token that is stolen later does not open what
+was recorded. The order of the two exchanges is that of the draft of Noise
+for hybrid handshakes; it is no standard yet. `lib/secure.al` and
+`lib/mlkem.al` are in alang, and nobody outside of this project has
+reviewed them. For a network where that matters, put a tunnel (`ssh`,
+WireGuard) around the connection as well.
+
+The hub speaks this way to every daemon, and a daemon takes parts of graphs
+in no other one, so all daemons of a graph need a version that has it. A
+daemon with an older one is "no daemon of this version". A wrong token
+gives `has another token`.
+
+Pages are not encrypted by themselves: a browser gives a page `wss://` when
+a web server with TLS stands in front of the daemon. Any one that passes on
+WebSockets will do.
 
 ### How it works
 
@@ -239,9 +345,11 @@ socket, so that a coroutine can wait for it as for everything else.
 `lib/spawn.al` gives the memory of finished coroutines back.
 `graph.al` is the hub: it has a queue for every edge between hosts, and
 counts how many values each writer may still send and each reader still
-take. A part on the same machine is connected by a socket pair, another
-daemon by an HTTP connection that both use as a plain one after its first
-answer, a page by a WebSocket (`lib/ws.al`).
+take, and which values the hosts of a group have not done yet. A part on
+the same machine is connected by a socket pair, another daemon by an
+encrypted connection (`lib/secure.al`) with an HTTP request that both use as
+a plain one after its first answer, a page by a WebSocket (`lib/ws.al`).
+`link.al` says and hears the signs of life.
 
 `bash dfvm/daemon/tests/run.sh` tests it. It has run on macOS (aarch64)
 and Linux (x86-64); the numbers of the system calls for Linux on aarch64
@@ -318,8 +426,14 @@ const { status, detail, host, edges } = await run.result;
   ...pageOptions() } }`.
 - Another page gets the key (`runGraph` gives it to the option `key(host,
   key)`) and calls `joinGraph(url, key, { tools })`. It needs no token.
-- `stop()` stops the graph. A part ends the whole graph when its page is
-  closed.
+- For a group, `hosts` has a list of places, and `join` the options of this
+  page, or a list of them for several places: `hosts: { workers: ["here",
+  "join"] }, join: { workers: { tools, worker: true } }`. Such a part comes
+  back by itself when its connection was gone, with a new start of the
+  program; `lost(error)` hears of it. The option `event(message)` gets the
+  lines `lost` and `ready` of all hosts.
+- `stop()` stops the graph. When a page is closed, its part ends the whole
+  graph, or, when it is a host of a group, leaves its work to the others.
 - In the page, not in a worker, a node runs until it waits, and the page
   stands still meanwhile. A handler of the page may send into a channel
   and then calls `graph_go()`, which lets the nodes go on. (A graph that a
@@ -327,9 +441,10 @@ const { status, detail, host, edges } = await run.result;
   for such values; otherwise it ends with an error when every node waits.)
 
 `bash examples/graph/build.sh OUT` builds an example, a picture of the
-Mandelbrot set that two daemons and a web worker compute together and the
-page draws; a click zooms in. The colors at the left show who has computed
-which rows.
+Mandelbrot set that two daemons and a web worker, a group, compute together
+and the page draws; a click zooms in. The colors at the left show who has
+computed which rows. Stop the second daemon while it runs, and the others
+compute its rows; start it again, and it takes part again.
 
 ### The playground
 

@@ -197,12 +197,14 @@ want it: on daemons and in pages, connected by its edges.
 graph main {
     jobs = chan<msg>(16)
     tiles = chan<msg>(16)
-    @page/view |> jobs
-    jobs |> @left/compute[0] |> tiles
-    jobs |> @right/compute[0] |> tiles
-    tiles |> @page/draw
+    @page/view |> jobs |> @workers[]/compute[0] |> tiles |> @page/draw
 }
 ```
+
+`@workers[]` is a group of hosts. When one of them is lost, the others do
+its work, and when it is back it takes part again. What goes from daemon to
+daemon is encrypted, with ML-KEM next to X25519 as a guard against quantum
+computers.
 
 ```bash
 bash examples/graph/build.sh OUT         # the Mandelbrot set from two daemons and a page
@@ -268,7 +270,7 @@ alang/
 │   ├── dfvm_wasm.c     # WebAssembly interpreter (older; web/dfvm.js runs compiled programs)
 │   ├── swift/          # Swift interpreter (iOS)
 │   └── rust/           # Rust interpreter
-├── lib/                # Libraries: buffers, JSON, sockets, HTTP, processes, graphs, the page of a web app, the screen of an iOS app
+├── lib/                # Libraries: buffers, JSON, sockets, HTTP, encrypted connections, processes, graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/AlangKit/       # Swift package: the host of an alang program in an iOS app
 ├── examples/           # 160+ example programs

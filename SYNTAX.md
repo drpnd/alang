@@ -588,6 +588,12 @@ main function of its program and needs `lib/graph.al`:
   Started as a program, all nodes run in this process and the names do not
   matter. A `dfvmd` runs them on other daemons and in pages
   (`dfvm/daemon/DAEMON.md`, "Graphs over several hosts").
+- `@HOST[]/NODE` runs the node on every host of a group, and any of them may
+  be lost while the graph runs: the others do its work, and each result
+  comes once. Such a node reads one edge; it keeps nothing from one value
+  for the next, and sends only while it works on a value ("Groups of hosts"
+  in the same file). `graph_place()` is the number of the host in its
+  group. A host is a group in all nodes of a graph or in none.
 - `let` gives a name to a value for the arguments and sizes. `graph_arg(i)`
   is argument i of the program as a string (0 when there is none),
   `graph_num(i, d)` as a number, and d without it.

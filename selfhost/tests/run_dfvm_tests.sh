@@ -1656,7 +1656,44 @@ coro print(a: chan<i64>) { for v in a { println(v) } }
 graph main {
     from(3) |> @left print
 }' \
-    "error: line 5: a node on a host is written @HOST/NODE: left"
+    "error: line 5: a node on a host is written @HOST/NODE, on a group of hosts @HOST[]/NODE: left"
+
+dfvm_compile_error_test "dfvm_err_graph_group_form" \
+    'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph main {
+    from(3) |> @left[2]/print
+}' \
+    "error: line 5: a node on a host is written @HOST/NODE, on a group of hosts @HOST[]/NODE: left"
+
+dfvm_compile_error_test "dfvm_err_graph_group_mixed" \
+    'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph main {
+    from(3) |> @left[]/over |> @left/print
+}' \
+    "error: line 5: a host is a group (@HOST[]/) in all nodes or in none: left"
+
+dfvm_compile_error_test "dfvm_err_graph_group_here" \
+    'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph main {
+    from(3) |> @here[]/print
+}' \
+    "error: line 5: here is one host, not a group"
+
+dfvm_compile_error_test "dfvm_err_graph_group_source" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph main {
+    @left[]/from(3) |> print
+}' \
+    "error: line 6: a node on a group of hosts reads one edge, whose values are the work that the hosts share: from"
 
 dfvm_compile_error_test "dfvm_err_graph_copies" \
     'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }

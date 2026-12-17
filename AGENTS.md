@@ -28,11 +28,11 @@ Two compilers are in this repository:
     bootstrap compiles.
 
 Other directories: `lib/` (libraries in alang: buffers, JSON, sockets,
-HTTP, WebSocket, processes, graphs, the page of a web app, the screen of
-an iOS app), `dfvm/` (the DFVM format, interpreters in C, Rust and Swift,
-and the daemon `dfvmd` in `dfvm/daemon/`), `web/` (JavaScript for pages),
-`ios/AlangKit/` (Swift package), `examples/`, `tools/` (dfv and aldb, two
-tools on top of the bootstrap).
+HTTP, WebSocket, encrypted connections, processes, graphs, the page of a
+web app, the screen of an iOS app), `dfvm/` (the DFVM format, interpreters
+in C, Rust and Swift, and the daemon `dfvmd` in `dfvm/daemon/`), `web/`
+(JavaScript for pages), `ios/AlangKit/` (Swift package), `examples/`,
+`tools/` (dfv and aldb, two tools on top of the bootstrap).
 
 ## Language
 
