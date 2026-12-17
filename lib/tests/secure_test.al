@@ -2,6 +2,7 @@
 //
 //   secure_test vectors            results of X25519 and of the encryption
 //                                  for a pattern
+//   secure_test kem                the same of SHA-3 and ML-KEM
 //   secure_test listen PORT SECRET    an echo server for one connection
 //   secure_test connect PORT SECRET N  sends N bytes of the pattern and
 //                                  checks that they come back
@@ -81,6 +82,54 @@ fn vectors() (r: i64) {
         println(ok)
         mut k = k + 1
     }
+    mut r = 0
+}
+
+fn kem() (r: i64) {
+    let data: [u8] = make([u8], 300)
+    let out: [u8] = make([u8], 1024)
+    let h: [u8] = make([u8], 65)
+    let keys: [u8] = make([u8], 1184 + 2400)
+    let text: [u8] = make([u8], 1088 + 32)
+    let seed: [u8] = make([u8], 64)
+    for i in 0..data.len {
+        mut data[i] = pattern(i)
+    }
+    for k in 0..300 {
+        mut r = sha3_256(data[..k], out)
+        mut r = sha3_512(data[..k], out[32..])
+        mut r = shake128(data[..k], out[96..97 + k])
+        mut r = shake256(data[..k], out[97 + k..98 + 2 * k])
+        mut r = sha256_hex(out[..98 + 2 * k], h)
+        __print_str_ln(h.ptr)
+    }
+    let ek: [u8] = keys[..1184]
+    let dk: [u8] = keys[1184..]
+    for i in 0..20 {
+        mut r = buf_copy(seed.ptr, digest_of(4 * i).ptr, 32)
+        mut r = buf_copy(seed.ptr + 32, digest_of(4 * i + 1).ptr, 32)
+        mut r = mlkem_keys(seed, ek, dk)
+        mut r = sha256_hex(keys, h)
+        __print_str_ln(h.ptr)
+        mut r = mlkem_wrap(ek, digest_of(4 * i + 2), text[..1088], text[1088..])
+        mut r = sha256_hex(text, h)
+        __print_str_ln(h.ptr)
+        mut r = mlkem_unwrap(dk, text[..1088], out[..32])
+        mut r = hex_line(out.ptr, 32)
+        mut text[i * 57] = text[i * 57] ^ (1 << (i & 7))
+        mut r = mlkem_unwrap(dk, text[..1088], out[..32])
+        mut r = hex_line(out.ptr, 32)
+    }
+    // a number of the key that is 3329 or more
+    mut ek[0] = 1
+    mut ek[1] = (ek[1] & 240) | 13
+    println(mlkem_wrap(ek, digest_of(0), text[..1088], text[1088..]))
+    mut ek[0] = 255
+    mut ek[1] = 255
+    println(mlkem_wrap(ek, digest_of(0), text[..1088], text[1088..]))
+    mut ek[0] = 0
+    mut ek[1] = (ek[1] & 240) | 13
+    println(mlkem_wrap(ek, digest_of(0), text[..1088], text[1088..]))
     mut r = 0
 }
 
@@ -232,6 +281,9 @@ fn main(argc: i32, argv: i64) (r: i32) {
         let what: i64 = arg(argv, 1)[0]
         if what == 'v' {
             mut e = vectors()
+        }
+        if what == 'k' {
+            mut e = kem()
         }
         if what == 's' {
             mut e = speed()

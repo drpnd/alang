@@ -1,22 +1,31 @@
 // lib/secure.al: an encrypted connection between two programs that share
 // a secret.
 //
-// The handshake is Noise_NNpsk0_25519_ChaChaPoly_SHA256 of the Noise
-// Protocol Framework (revision 34): each side makes a key pair for this
-// connection alone (X25519, RFC 7748) and proves with its first bytes that
-// it knows the shared secret.  Then both send records that are encrypted
-// and authenticated with ChaCha20-Poly1305 (RFC 8439).  Who listens learns
-// how much is sent and when; who does not know the secret can neither read
-// nor change anything, nor take the place of one side.  What was recorded
-// stays secret when the shared secret becomes known later.
+// The handshake is one of the Noise Protocol Framework (revision 34, and
+// its extension for hybrid forward secrecy),
+// Noise_NNpsk0+hfs_25519+MLKEM768_ChaChaPoly_SHA256: for this connection
+// alone, each side makes a key pair of X25519 (RFC 7748), and the side
+// that connects one of ML-KEM-768 (FIPS 203), with which the other side
+// wraps a secret.  Each proves with its first bytes that it knows the
+// shared secret.  Then both send records that are encrypted and
+// authenticated with ChaCha20-Poly1305 (RFC 8439).
+//
+// Who listens learns how much is sent and when; who does not know the
+// shared secret can neither read nor change anything, nor take the place
+// of one side.  What was recorded stays secret when the shared secret
+// becomes known later, as long as one of the two key exchanges holds:
+// X25519, which a large quantum computer would break, or ML-KEM, which is
+// young.
 //
 // The shared secret must be one that nobody can guess, such as 32 random
 // bytes: a word that somebody has thought up can be found by trying words
 // on a recorded first message.
 //
 // On the wire: the side that connects sends the 8 bytes "dfvm-n1\n" and
-// the first message of the handshake (48 bytes), the other side answers
-// with the second (48 bytes).  A record is its length in 2 bytes, the
+// the first message of the handshake (1248 bytes: its key of X25519, its
+// key of ML-KEM with 16 bytes that authenticate it, and 16 more), the
+// other side answers with the second (1152 bytes: its key, the wrapped
+// secret and 16, and 16).  A record is its length in 2 bytes, the
 // higher first, and as many bytes: the encrypted text, at most 65519
 // bytes, and 16 bytes that authenticate it.  A record without text says
 // only that the other side is still there.
@@ -31,11 +40,12 @@
 // Nothing here waits: the sockets are without blocking (lib/net.al).  The
 // kernels below are machine code, so this library is not for the web.
 //
-// Import it as import "lib/secure.al" (it imports lib/buf.al, lib/net.al
-// and lib/sha256.al).
+// Import it as import "lib/secure.al" (it imports lib/buf.al, lib/net.al,
+// lib/mlkem.al, lib/sha3.al and lib/sha256.al).
 
 import "lib/buf.al"
 import "lib/net.al"
+import "lib/mlkem.al"
 import "lib/sha256.al"
 
 // === X25519 ===
@@ -860,10 +870,11 @@ fn secure_hmac(key: i64, a: [u8], last: i64, out: i64) (r: i64) {
 
 // === The handshake ===
 //
-// The record of a connection (400 bytes):
+// The record of a connection (408 bytes):
 //   +0   1: this side connects, 0: the other one does
 //   +8   0 this side waits for the first message of the handshake, or, if
-//        it connects, for the second; 1 records go; 2 it is broken
+//        it connects, for the second; 1 records go; 2 it is broken; 3 the
+//        handshake has failed
 //   +16  how many records were sent, +24 how many have come
 //   +32  the chaining key, +64 the digest of the handshake, +96 the key of
 //        the handshake, +128 how often it was used
@@ -873,10 +884,13 @@ fn secure_hmac(key: i64, a: [u8], last: i64, out: i64) (r: i64) {
 //   +296 what came and is not read yet, a buffer
 //   +320 what is to be sent, a buffer, +344 how much of it is sent
 //   +352 when the last record came, and +360 was sent (__clock_ns)
+//   +368 the public key of the other side (on the side that is called)
+//   +400 the secret key of ML-KEM (2400 bytes) until the handshake is done
 
 // The digest of the handshake takes in n bytes at address p.
 fn secure_mix_hash(s: i64, p: i64, n: i64) (r: i64) {
-    let m: i64 = __alloca(112)
+    // n is at most 1200, the encrypted key of ML-KEM
+    let m: i64 = __alloca(1232)
     mut r = buf_copy(m, s + 64, 32)
     mut r = buf_copy(m + 32, p, n)
     mut r = sha256(view([u8], m, 32 + n), view([u8], s + 64, 32))
@@ -899,41 +913,102 @@ fn secure_mix_key(s: i64, p: i64, psk: i64) (r: i64) {
     __mem_store(s + 128, 0)
 }
 
-// A message of the handshake: the public key of this side, and what shows
-// that this side has computed the same as the other one.
-fn secure_say(s: i64) (r: i64) {
-    let m: i64 = __alloca(48)
-    let u: i64 = __alloca(32)
-    mut r = buf_copy(m, s + 168, 32)
-    mut r = secure_mix_hash(s, m, 32)
-    mut r = secure_mix_key(s, m, 0)
-    if __mem_load(s) == 0 {
-        // the second message: both keys are known, and make a secret
-        mut r = x25519(view([u8], u, 32), view([u8], s + 136, 32), view([u8], s + 368, 32))
-        mut r = secure_mix_key(s, u, 0)
-    }
-    mut r = secure_seal(s + 96, __mem_load(s + 128), view([u8], s + 64, 32), m, 0, m + 32)
-    mut r = secure_mix_hash(s, m + 32, 16)
-    mut r = buf_bytes(s + 320, m, 48)
+// n bytes at address p, encrypted for the handshake, into the n + 16
+// bytes at address to.
+fn secure_hide(s: i64, p: i64, n: i64, to: i64) (r: i64) {
+    mut r = secure_seal(s + 96, __mem_load(s + 128), view([u8], s + 64, 32), p, n, to)
+    __mem_store(s + 128, __mem_load(s + 128) + 1)
+    mut r = secure_mix_hash(s, to, n + 16)
 }
 
-// The message of 48 bytes at address m came: 1, or 0 when the other side
-// does not have the shared secret.
-fn secure_hear(s: i64, m: i64) (r: i64) {
+// And back: the n + 16 bytes at address p into the n bytes at address to.
+// 1, or 0 when they are not right.
+fn secure_show(s: i64, p: i64, n: i64, to: i64) (r: i64) {
+    mut r = secure_open(s + 96, __mem_load(s + 128), view([u8], s + 64, 32), p, n + 16, to)
+    __mem_store(s + 128, __mem_load(s + 128) + 1)
+    let e: i64 = secure_mix_hash(s, p, n + 16)
+}
+
+// How long the message of the handshake is that this side waits for.
+fn secure_want(s: i64) (r: i64) {
+    mut r = 8 + 32 + 1184 + 16 + 16
+    if __mem_load(s) == 1 {
+        mut r = 32 + 1088 + 16 + 16
+    }
+}
+
+// A message of the handshake: the keys of this side, and what shows that
+// this side has computed the same as the other one.  kem is the public
+// key of ML-KEM (1184 bytes at an address), for the first message that of
+// this side, for the second one that of the other side, with the secret
+// of 32 bytes for it behind it.  1, or 0 when that is no key.
+fn secure_say(s: i64, kem: i64) (r: i64) {
+    let m: i64 = __malloc(2400)
     let u: i64 = __alloca(32)
+    let n: i64 = 1184
+    let e: i64 = buf_copy(m, s + 168, 32)
+    mut r = 1
+    mut e = secure_mix_hash(s, m, 32)
+    mut e = secure_mix_key(s, m, 0)
+    if __mem_load(s) == 1 {
+        mut e = secure_hide(s, kem, n, m + 32)
+    } else {
+        mut n = 1088
+        mut e = x25519(view([u8], u, 32), view([u8], s + 136, 32), view([u8], s + 368, 32))
+        mut e = secure_mix_key(s, u, 0)
+        let text: i64 = m + 1200
+        mut r = mlkem_wrap(view([u8], kem, 1184), view([u8], kem + 1184, 32), view([u8], text, n), view([u8], u, 32))
+        mut e = secure_hide(s, text, n, m + 32)
+        mut e = secure_mix_key(s, u, 0)
+    }
+    mut e = secure_hide(s, m, 0, m + 48 + n)
+    mut e = buf_bytes(s + 320, m, n + 64)
+    mut e = secure_wipe(u, 32)
+    mut e = __release(m, 2400)
+}
+
+// The message of the handshake at address m came: 1, or 0 when the other
+// side does not have the shared secret.  The key of ML-KEM in the first
+// one goes to address kem.
+fn secure_hear(s: i64, m: i64, kem: i64) (r: i64) {
+    let u: i64 = __alloca(32)
+    let n: i64 = 1184
     let e: i64 = secure_mix_hash(s, m, 32)
     mut e = secure_mix_key(s, m, 0)
     mut r = 1
     if __mem_load(s) == 1 {
+        mut n = 1088
         mut r = x25519(view([u8], u, 32), view([u8], s + 136, 32), view([u8], m, 32))
         mut e = secure_mix_key(s, u, 0)
+        let text: i64 = __malloc(n)
+        if secure_show(s, m + 32, n, text) == 0 {
+            mut r = 0
+        }
+        if r == 1 {
+            mut e = mlkem_unwrap(view([u8], __mem_load(s + 400), 2400), view([u8], text, n), view([u8], u, 32))
+            mut e = secure_mix_key(s, u, 0)
+        }
+        mut e = __release(text, n)
     } else {
         mut e = buf_copy(s + 368, m, 32)
+        if secure_show(s, m + 32, n, kem) == 0 {
+            mut r = 0
+        }
     }
-    if secure_open(s + 96, __mem_load(s + 128), view([u8], s + 64, 32), m + 32, 16, u) == 0 {
+    if secure_show(s, m + 48 + n, 0, u) == 0 {
         mut r = 0
     }
-    mut e = secure_mix_hash(s, m + 32, 16)
+    mut e = secure_wipe(u, 32)
+}
+
+// Zeros over the n bytes at address p, which were a secret.
+fn secure_wipe(p: i64, n: i64) (r: i64) {
+    let i: i64 = 0
+    while i < n {
+        __mem_store(p + i, 0)
+        mut i = i + 8
+    }
+    mut r = 0
 }
 
 // The keys for the records, after the handshake.
@@ -941,7 +1016,6 @@ fn secure_split(s: i64) (r: i64) {
     let t: i64 = __alloca(32)
     let mine: i64 = s + 200
     let other: i64 = s + 232
-    let i: i64 = 0
     if __mem_load(s) == 0 {
         mut mine = s + 232
         mut other = s + 200
@@ -950,15 +1024,9 @@ fn secure_split(s: i64) (r: i64) {
     mut r = secure_hmac(t, view([u8], t, 0), 1, mine)
     mut r = secure_hmac(t, view([u8], mine, 32), 2, other)
     // nothing of the handshake is needed any more
-    while i < 21 {
-        __mem_store(s + 32 + i * 8, 0)
-        mut i = i + 1
-    }
-    mut i = 0
-    while i < 4 {
-        __mem_store(s + 264 + i * 8, 0)
-        mut i = i + 1
-    }
+    mut r = secure_wipe(s + 32, 168)
+    mut r = secure_wipe(s + 264, 32)
+    mut r = secure_kem_drop(s)
     __mem_store(s + 8, 1)
     __mem_store(s + 352, __clock_ns())
     __mem_store(s + 360, __clock_ns())
@@ -968,73 +1036,119 @@ fn secure_split(s: i64) (r: i64) {
 // A connection for the shared secret: connects is 1 on the side that has
 // connected.  0 without memory or random bytes.
 fn secure_new(connects: i64, secret: [u8]) (r: i64) {
-    let fd: i64 = __os_open("/dev/urandom", 0)
-    let n: i64 = 0
-    let nine: i64 = __alloca(32)
     let e: i64 = 0
-    mut r = __malloc(400)
+    mut r = __malloc(408)
     __mem_store(r, connects)
     __mem_store(r + 8, 0)
     __mem_store(r + 16, 0)
     __mem_store(r + 24, 0)
     __mem_store(r + 344, 0)
+    __mem_store(r + 400, 0)
     mut e = buf_init(r + 296, 4096)
     mut e = buf_init(r + 320, 4096)
-    if fd >= 0 {
-        mut n = __os_read(fd, r + 136, 32)
-        mut e = __os_close(fd)
-    }
-    if n != 32 {
+    mut e = sha256(secret, view([u8], r + 264, 32))
+    if secure_begin(r) == 0 {
         mut e = secure_free(r)
         mut r = 0
-    } else {
-        __mem_store(nine, 9)
-        __mem_store(nine + 8, 0)
-        __mem_store(nine + 16, 0)
-        __mem_store(nine + 24, 0)
-        mut e = x25519(view([u8], r + 168, 32), view([u8], r + 136, 32), view([u8], nine, 32))
-        mut e = sha256(secret, view([u8], r + 264, 32))
-        mut e = secure_begin(r)
     }
 }
 
-// The keys are there: what both sides know, and the first message.
+// The secret key of ML-KEM is not needed any more.
+fn secure_kem_drop(s: i64) (r: i64) {
+    mut r = 0
+    if __mem_load(s + 400) != 0 {
+        mut r = secure_wipe(__mem_load(s + 400), 2400)
+        mut r = __release(__mem_load(s + 400), 2400)
+        __mem_store(s + 400, 0)
+    }
+}
+
+// n random bytes to address p: 1, or 0 when there are none.
+fn secure_random(p: i64, n: i64) (r: i64) {
+    let fd: i64 = __os_open("/dev/urandom", 0)
+    mut r = 0
+    if fd >= 0 {
+        if __os_read(fd, p, n) == n {
+            mut r = 1
+        }
+        let e: i64 = __os_close(fd)
+    }
+}
+
+// A key pair of X25519 for this connection: 1, or 0 without random bytes.
+fn secure_keys(s: i64) (r: i64) {
+    let nine: i64 = __alloca(32)
+    let ok: i64 = secure_random(s + 136, 32)
+    __mem_store(nine, 9)
+    __mem_store(nine + 8, 0)
+    __mem_store(nine + 16, 0)
+    __mem_store(nine + 24, 0)
+    mut r = x25519(view([u8], s + 168, 32), view([u8], s + 136, 32), view([u8], nine, 32))
+    if ok == 0 {
+        mut r = 0
+    }
+}
+
+// What both sides know, and the first message of the side that connects:
+// 1, or 0 without random bytes.
 fn secure_begin(s: i64) (r: i64) {
-    mut r = sha256(view([u8], "Noise_NNpsk0_25519_ChaChaPoly_SHA256", 36), view([u8], s + 64, 32))
+    mut r = sha256(view([u8], "Noise_NNpsk0+hfs_25519+MLKEM768_ChaChaPoly_SHA256", 49), view([u8], s + 64, 32))
     mut r = buf_copy(s + 32, s + 64, 32)
     mut r = secure_mix_hash(s, "dfvm-n1\n", 8)
     mut r = secure_mix_key(s, s + 264, 1)
     if __mem_load(s) == 1 {
         mut r = buf_str(s + 320, "dfvm-n1\n")
-        mut r = secure_say(s)
+        mut r = secure_keys(s)
+        let seed: i64 = __alloca(64)
+        if secure_random(seed, 64) == 0 {
+            mut r = 0
+        }
+        if r == 1 {
+            let ek: i64 = __malloc(1184)
+            let dk: i64 = __malloc(2400)
+            __mem_store(s + 400, dk)
+            mut r = mlkem_keys(view([u8], seed, 64), view([u8], ek, 1184), view([u8], dk, 2400))
+            mut r = secure_wipe(seed, 64)
+            mut r = secure_say(s, ek)
+            let e: i64 = __release(ek, 1184)
+        }
+    } else {
+        // its keys come with its message: they cost time, and the other
+        // side has not shown yet that it has the secret
+        mut r = 1
     }
 }
 
 fn secure_free(s: i64) (r: i64) {
-    let i: i64 = 0
     mut r = 0
     if s != 0 {
         mut r = buf_free(s + 296)
         mut r = buf_free(s + 320)
-        while i < 50 {
-            __mem_store(s + i * 8, 0)
-            mut i = i + 1
+        mut r = secure_kem_drop(s)
+        mut r = secure_wipe(s, 408)
+        mut r = __release(s, 408)
+    }
+}
+
+fn secure_same(p: i64, q: i64, n: i64) (r: i64) {
+    let i: i64 = 0
+    mut r = 1
+    while i < n {
+        if __byte_load(p, i) != __byte_load(q, i) {
+            mut r = 0
         }
-        mut r = __release(s, 400)
+        mut i = i + 1
     }
 }
 
 // 1 when the n bytes at address p may be the begin of an encrypted
 // connection.
 fn secure_greeting(p: i64, n: i64) (r: i64) {
-    let i: i64 = 0
-    mut r = 1
-    while i < n && i < 8 {
-        if __byte_load(p, i) != __byte_load("dfvm-n1\n", i) {
-            mut r = 0
-        }
-        mut i = i + 1
+    let k: i64 = n
+    if k > 8 {
+        mut k = 8
     }
+    mut r = secure_same(p, "dfvm-n1\n", k)
 }
 
 // === Records ===
@@ -1045,6 +1159,12 @@ fn secure_ready(s: i64) (r: i64) {
     if __mem_load(s + 8) == 1 {
         mut r = 1
     }
+}
+
+// 1 when the handshake has failed: the other side has another secret, or
+// does not talk this way.  What it has sent is in the buffer at s + 296.
+fn secure_refused(s: i64) (r: i64) {
+    mut r = __mem_load(s + 8) / 3
 }
 
 // How many bytes wait to be sent.
@@ -1095,7 +1215,7 @@ fn secure_record(s: i64, p: i64, n: i64) (r: i64) {
 fn secure_send(s: i64, fd: i64, p: i64, n: i64) (r: i64) {
     let k: i64 = secure_push(s, fd)
     mut r = 0
-    if k < 0 || __mem_load(s + 8) == 2 {
+    if k < 0 || __mem_load(s + 8) >= 2 {
         mut r = 0 - 2
     } else {
         if k == 0 || __mem_load(s + 8) == 0 {
@@ -1156,17 +1276,38 @@ fn secure_read(s: i64, fd: i64, out: i64) (r: i64) {
                 if secure_greeting(p, n) == 0 {
                     mut r = 0 - 2
                 }
+            } else {
+                // an answer of HTTP: the other side does not talk this
+                // way, or has another secret (a message of the handshake
+                // begins like this once in 2^72 times)
+                if n >= 12 {
+                    if secure_same(p, "HTTP/1.1 ", 9) == 1 {
+                        mut r = 0 - 2
+                    }
+                }
             }
-            if n >= skip + 48 && r == 0 {
-                if secure_hear(s, p + skip) == 0 {
+            if n >= secure_want(s) && r == 0 {
+                // the key of ML-KEM from the other side, and a secret for it
+                let kem: i64 = __malloc(1216)
+                if secure_hear(s, p + skip, kem) == 0 {
                     mut r = 0 - 2
-                } else {
-                    if skip > 0 {
-                        mut e = secure_say(s)
+                }
+                if skip > 0 && r == 0 {
+                    mut e = secure_keys(s) + secure_random(kem + 1184, 32)
+                    if e == 2 {
+                        mut e = e + secure_say(s, kem)
+                    }
+                    if e < 3 {
+                        mut r = 0 - 2
+                    } else {
                         mut e = secure_push(s, fd)
                     }
+                }
+                mut e = secure_wipe(kem, 1216)
+                mut e = __release(kem, 1216)
+                if r == 0 {
+                    mut at = at + secure_want(s)
                     mut e = secure_split(s)
-                    mut at = at + skip + 48
                     mut go = 1
                 }
             }
@@ -1200,7 +1341,7 @@ fn secure_read(s: i64, fd: i64, out: i64) (r: i64) {
         mut e = buf_drop(b, at)
     }
     if r < 0 {
-        __mem_store(s + 8, 2)
+        __mem_store(s + 8, 3 - __mem_load(s + 8))
     }
 }
 

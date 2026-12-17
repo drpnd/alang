@@ -2,10 +2,12 @@
 # Tests of the libraries in lib/: lib/json.al against Python's json module
 # (json_check.py), the addresses and access lists of lib/net.al against
 # Python's ipaddress module (net_check.py), lib/sha256.al against hashlib
-# (sha256_check.py), lib/secure.al against the published vectors and a
-# second implementation in Python (secure_check.py, noise.py), lib/graph.al and lib/msg.al as machine code and, with
-# deno, as WebAssembly (graph_check.py), and lib/http.al with a server of
-# its own (http_check.py).  dfvm/daemon/tests/run.sh tests lib/proc.al,
+# (sha256_check.py), lib/secure.al, lib/mlkem.al and lib/sha3.al against
+# the published vectors and a second implementation in Python
+# (secure_check.py, noise.py; with deno, mlkem_check.js compares that with
+# the one of WebCrypto), lib/graph.al and lib/msg.al as machine code and,
+# with deno, as WebAssembly (graph_check.py), and lib/http.al with a server
+# of its own (http_check.py).  dfvm/daemon/tests/run.sh tests lib/proc.al,
 # lib/spawn.al, lib/ws.al, and lib/graph.al over several hosts.
 #
 #   bash lib/tests/run.sh [PORT]        (PORT: 18480, for the HTTP test; the
@@ -48,6 +50,9 @@ for t in json net sha256 secure graph http; do
         python3 "$ROOT/lib/tests/sha256_check.py" "$WORK/sha256_test" || fails=$((fails + 1))
     elif [ "$t" = secure ]; then
         python3 "$ROOT/lib/tests/secure_check.py" "$WORK/secure_test" "$((PORT + 1))" || fails=$((fails + 1))
+        if command -v deno > /dev/null; then
+            deno run --no-config -A "$ROOT/lib/tests/mlkem_check.js" || fails=$((fails + 1))
+        fi
     elif [ "$t" = graph ]; then
         web=()
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/graph.dfasm" "$WORK/graph.wasm" --exec --target=web --host-stubs; then

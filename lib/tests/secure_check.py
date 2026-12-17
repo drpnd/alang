@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Check lib/secure.al against lib/tests/noise.py, which is checked against
-the vectors of RFC 7748, RFC 8439 and the Noise vectors of cacophony:
-secure_check.py PROGRAM PORT"""
+"""Check lib/secure.al, lib/mlkem.al and lib/sha3.al against
+lib/tests/noise.py, which is checked against the vectors of RFC 7748, RFC
+8439 and the Noise vectors of cacophony, and against the ML-KEM of deno
+(mlkem_check.js), and against hashlib: secure_check.py PROGRAM PORT"""
 import hashlib, socket, struct, subprocess, sys, time
 import noise
 
@@ -33,6 +34,23 @@ for k in range(330):
     want = hashlib.sha256(noise.seal(digest(k), k * 4294967297, data[:k % 40], data[:n])).hexdigest()
     check(f'a text of {n} bytes', got[40 + 2 * k:41 + 2 * k] == [want])
     check(f'reading a text of {n} bytes, and refusing changed ones', got[41 + 2 * k:42 + 2 * k] == ['1'])
+
+
+got = subprocess.run([prog, 'kem'], capture_output=True, text=True).stdout.split()
+for k in range(300):
+    want = hashlib.sha3_256(data[:k]).digest() + hashlib.sha3_512(data[:k]).digest() \
+        + hashlib.shake_128(data[:k]).digest(k + 1) + hashlib.shake_256(data[:k]).digest(k + 1)
+    check(f'SHA-3 of {k} bytes', got[k:k + 1] == [hashlib.sha256(want).hexdigest()])
+for i in range(20):
+    ek, dk = noise.kem_keys(digest(4 * i) + digest(4 * i + 1))
+    c, key = noise.kem_wrap(ek, digest(4 * i + 2))
+    check(f'keys of ML-KEM number {i}', got[300 + 4 * i:301 + 4 * i] == [hashlib.sha256(ek + dk).hexdigest()])
+    check(f'a wrapped secret {i}', got[301 + 4 * i:302 + 4 * i] == [hashlib.sha256(c + key).hexdigest()])
+    check(f'an unwrapped secret {i}', got[302 + 4 * i:303 + 4 * i] == [key.hex()])
+    bad = bytearray(c)
+    bad[i * 57] ^= 1 << (i & 7)
+    check(f'a changed wrapped secret {i}', got[303 + 4 * i:304 + 4 * i] == [noise.kem_unwrap(dk, bytes(bad)).hex()] != [key.hex()])
+check('a wrong key of ML-KEM', got[380:] == ['0', '0', '1'])
 
 
 def start(*args):
@@ -86,7 +104,7 @@ def refused(name, talk):
 
 def replayed(s):
     s.sendall(first)
-    s.recv(48, socket.MSG_WAITALL)
+    s.recv(1152, socket.MSG_WAITALL)
     s.sendall(later)
 
 
@@ -130,6 +148,12 @@ class Tap:
         return self.s.recv(n)
 
 
+def flipped(b, i):
+    b = bytearray(b)
+    b[i] ^= 1
+    return bytes(b)
+
+
 def greeting(token, hello=noise.HELLO):
     return hello + noise.Noise(1, noise.sha256(token), hello).write()
 
@@ -137,7 +161,9 @@ def greeting(token, hello=noise.HELLO):
 refused('another token', lambda s: s.sendall(greeting(token + b'x')))
 refused('no greeting', lambda s: s.sendall(b'GET / HTTP/1.1\r\n\r\n' + bytes(60)))
 refused('a greeting of another version', lambda s: s.sendall(greeting(token, b'dfvm-n2\n')))
-refused('the key 0', lambda s: s.sendall(noise.HELLO + bytes(48)))
+refused('the key 0', lambda s: s.sendall(noise.HELLO + bytes(1248)))
+for i in (0, 31, 32, 700, 1215, 1216, 1231, 1232, 1247):
+    refused(f'a greeting with byte {i} changed', lambda s: s.sendall(flipped(greeting(token), 8 + i)))
 for i in (0, 1, 2, 10, 19, 34):
     refused(f'a record with byte {i} changed', changed(i))
 refused('a record twice', twice)
@@ -170,10 +196,29 @@ for name, mine in (('a client', token), ('a client and another token', token[::-
                 left -= len(text)
     except (ValueError, EOFError, ConnectionError):
         # an answer that another secret has made
-        s.sendall(noise.Noise(1, noise.sha256(mine)).write())
+        s.sendall(noise.Noise(1, noise.sha256(mine)).write()[:1152])
     check(name, p.communicate(timeout=60)[0] == ('ok\n' if mine == token else 'refused\n'))
     s.close()
     server.close()
+
+
+def answer(change):
+    """What the side that connects says to an answer that was changed."""
+    server = socket.create_server(('127.0.0.1', port))
+    p = start('connect', port, token.decode(), 1)
+    s = server.accept()[0]
+    n = noise.Noise(0, noise.sha256(token))
+    n.read(s.recv(1256, socket.MSG_WAITALL)[8:])
+    s.sendall(change(n.write()))
+    out = p.communicate(timeout=20)[0]
+    s.close()
+    server.close()
+    return out
+
+
+for i in (0, 31, 32, 500, 1119, 1120, 1135, 1136, 1151):
+    check(f'an answer with byte {i} changed', answer(lambda b: flipped(b, i)) == 'refused\n')
+check('an answer of HTTP', answer(lambda b: b'HTTP/1.1 401 Unauthorized\r\n\r\n') == 'refused\n')
 
 # both sides in alang, 64 MB there and back
 p = start('listen', port, token.decode())
