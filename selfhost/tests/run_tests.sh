@@ -2084,7 +2084,7 @@ fi
 compile_fails "error_several_results_too_many_words" \
     'fn nine() (a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64) { mut a = 1 }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 1: the results of a function take 8 words at most (a slice is 2, a struct the words of its fields): nine"
+    "line 1: several results of a function take 8 words at most (a slice is 2, a struct the words of its fields): nine"
 
 echo ""
 echo "--- Literals, escapes and the last expression ---"
@@ -3744,6 +3744,147 @@ fn main() (r: i64) {
 compile_and_run "own_function_make" 'fn make(n: i64) (r: i64) { mut r = n + 1 }
 fn main() (r: i64) { let n = 4 println(make(n)) println(make([i64], n).len) mut r = 0 }' "54"
 
+# A result of more than 8 words goes through the heap, also one that a
+# closure gives and one that nobody uses.
+compile_and_run "struct_result_of_many_words" "$PT"'struct Big { a: Point, b: Point, c: Point, d: Point, e: i64, name: string }
+fn big(n: i64) (r: Big) { mut r.a.x = n mut r.e = n * 2 mut r.d = Point { x: n, y: n + 1 } mut r.name = "big" }
+fn same(b: Big) (r: Big) { if b.e > 100 { return b } big(b.e) }
+fn main() (r: i64) {
+    let b = big(5)
+    println(b.e)
+    show(b.d)
+    println(b.name)
+    println(big(7).d.y)
+    big(8)
+    println(same(b).e)
+    println(same(big(51)).e)
+    let g = |n: i64| big(n + 1)
+    show(g(1).d)
+    show(__call_fn(g, 2).d)
+    let k = big
+    show(k(9).d)
+    let first = i64(make(Point))
+    for i in 0..1000 { let c = big(i) big(i) }
+    println(i64(make(Point)) - first)
+    mut r = 0
+}' "10 5,6 big 8 20 102 2,3 3,4 9,10 16"
+# Structs and slices go through channels and out of coroutines as copies on
+# the heap, which the receiver gives back.
+compile_and_run "struct_channels" "$PT"'coro produce(out: chan<Point>, from: Point, n: i64) {
+    for i in 0..n { __chan_send_b(out, Point { x: from.x + i, y: from.y }) }
+    __chan_close(out)
+}
+coro consume(from: chan<Point>, out: chan<[i64]>) {
+    let s = Point { x: 0 }
+    for p in from { mut s = add(s, p) }
+    let xs = make([i64], 2)
+    mut xs[0] = s.x
+    mut xs[1] = s.y
+    __chan_send_b(out, xs)
+    __chan_close(out)
+}
+coro last(from: chan<[i64]>) { for xs in from { println(xs.len) println(xs[0] + xs[1]) } }
+fn main() (r: i64) {
+    let c: chan<Point> = __chan_create(2)
+    println(__chan_send(c, Point { x: 1, y: 2 }))
+    println(__chan_send(c, Point { x: 3, y: 4 }))
+    println(__chan_send(c, Point { x: 5, y: 6 }))
+    let p = __chan_recv(c)
+    show(p)
+    println(__chan_recv(c).x)
+    show(__chan_recv(c))
+    __chan_send(c, p)
+    __chan_recv(c)
+    __chan_close(c)
+    println(__chan_send(c, p))
+    let q = __sched_create()
+    let c1: chan<Point> = __chan_create(3)
+    let c2: chan<[i64]> = __chan_create(3)
+    __sched_spawn(q, __coro_create(produce, c1, Point { x: 10, y: 1 }, 1000))
+    __sched_spawn(q, __coro_create(consume, c1, c2))
+    __sched_spawn(q, __coro_create(last, c2))
+    __sched_set_workers(q, 3)
+    __sched_run(q)
+    mut r = 0
+}' "1 1 0 1,2 3 0,0 -1 2 510500"
+compile_and_run "struct_yield" "$PT"'coro points(n: i64, by: Point) (r: stream<Point>) {
+    for i in 0..n { yield Point { x: i * by.x, y: i * by.y } }
+}
+coro split(n: i64) (a: stream<Point>, b: stream<i64>) {
+    yield a <- Point { x: n, y: 0 }
+    yield b <- n
+}
+fn main() (r: i64) {
+    let co = __coro_create(points, 3, Point { x: 2, y: 5 })
+    let go = true
+    while go {
+        let q: *Point = __coro_resume(co)
+        if __coro_done(co) != 0 { mut go = false } else { show(*q) free(q) }
+    }
+    let s = __coro_create(split, 8)
+    let a: *Point = __coro_resume(s)
+    show(*a)
+    println(__coro_port(s))
+    println(__coro_resume(s))
+    mut r = 0
+}' "0,0 2,5 4,10 8,0 0 8"
+# make and free: a piece is used again and is 0 again; nothing happens for
+# the address 0; pieces of 16 bytes to more than 32768, from many threads
+compile_and_run "heap_make_and_free" 'struct P { x: i64, y: i64 }
+fn main() (r: i64) {
+    let a = make(P)
+    mut a.y = 9
+    let was = i64(a)
+    free(a)
+    let b = make(P)
+    println(i64(b) == was)
+    println(b.y)
+    let z: *P = 0
+    free(z)
+    let bad = 0
+    let size = 1
+    while size < 200000 {
+        let p: i64 = __heap_alloc(size)
+        if p % 16 != 0 { mut bad += 1 }
+        let words = (size + 7) / 8
+        for i in 0..words { if p[i] != 0 { mut bad += 1 } mut p[i] = -1 }
+        if size % 3 != 0 { __heap_free(p, size) }
+        mut size += size / 5 + 1
+    }
+    println(bad)
+    mut r = 0
+}' "1 0 0"
+compile_and_run "heap_from_many_threads" 'struct Node { next: *Node, v: i64, w: i64 }
+fn work(start: i64, end: i64, out: i64) (r: i64) {
+    let keep: *Node = 0
+    let sum = 0
+    for i in start..end {
+        let n = make(Node)
+        if n.v != 0 || n.w != 0 { __atomic_add(out + 8, 1) }
+        mut *n = Node { next: keep, v: i, w: -i }
+        mut keep = n
+        if i % 4 == 3 {
+            while keep != 0 {
+                let k = keep
+                mut keep = k.next
+                mut sum += k.v
+                if k.v + k.w != 0 { __atomic_add(out + 8, 1) }
+                free(k)
+            }
+        }
+    }
+    while keep != 0 { mut sum += keep.v mut keep = keep.next }
+    __atomic_add(out, sum)
+    mut r = 0
+}
+fn main() (r: i64) {
+    let out = __malloc(16)
+    __par_for(400000, work, out)
+    println(__atomic_load(out))
+    println(__atomic_load(out + 8))
+    mut r = 0
+}' "79999800000 0"
+
 # struct_error NAME STATEMENTS MESSAGE: the statements, on line 6 of a
 # program, are an error
 struct_error() {
@@ -3775,7 +3916,17 @@ struct_error make_count 'let q = make(Point, 3)' 'make(T) makes one T and gives 
 struct_error other_address 'let q: *Other = make(Point)' 'expected \*Other, and this is \*Point: q'
 struct_error raw_store '__mem_store(p, 5)' 'a value of this struct cannot stand here; use its fields'
 struct_error set_of_call 'mut g().x = 5' 'expected = or an operator such as += after the place that mut changes'
+struct_error free_number 'free(p.x)' 'free takes the address that make(T) gave (\*T), and this is: i64'
+struct_error free_two 'free(w, 8)' 'free takes one address, which make(T) gave'
+struct_error channel_type 'let c: chan<Point> = __chan_create(1) __chan_send(c, Other { x: 1 })' 'expected Point, and this is Other: __chan_send'
+struct_error channel_number 'let c: chan<i64> = __chan_create(1) __chan_send(c, p)' 'expected i64, and this is Point: __chan_send'
 struct_error part_of_number 'println(p.x[0..1].len)' 'expected a slice, and this is: i64'
+compile_fails "struct_result_of_a_coroutine" 'struct P { x: i64, y: i64 }
+coro c() (r: P) { mut r.x = 1 }
+fn main() (r: i64) { mut r = 0 }' "line 2: a coroutine cannot give a slice or a struct as its result; it can yield one (stream<T>): c"
+compile_fails "struct_yield_type" 'struct P { x: i64, y: i64 }
+coro c() (r: stream<P>) { yield 5 }
+fn main() (r: i64) { mut r = 0 }' "line 2: expected P, and this is a whole number"
 compile_fails "struct_holds_itself" 'struct L { v: i64, next: L }
 fn main() (r: i64) { mut r = 0 }' "line 1: a struct cannot hold itself"
 compile_fails "struct_holds_itself_through_another" 'struct A { b: B }

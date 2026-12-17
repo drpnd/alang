@@ -1477,12 +1477,13 @@ fn rt_sched_run(q: i64) (r: i64)
 // Threads are never ended.  A thread whose function has returned puts
 // itself on the list of idle threads, and __thread_spawn gives it the
 // next function.  The list is in the data of the runtime (__rt_data(),
-// 256 bytes that are 0 at the start):
+// 1024 bytes that are 0 at the start):
 //   +0   a lock of the list (0 free, 1 taken)
 //   +8   the first idle thread
 //   +16  a lock of the memory of records (rt_alloc_record)
 //   +24  the next free byte of that memory  +32  the end of it
 //   +40  the number of workers of __par_for (0: not set yet)
+//   +48, +264 to +640  the heap (see "The heap")
 
 // Take the lock at address a: wait while another thread holds it (as
 // rt_chan_spin, which programs without channels do not have).
@@ -1765,6 +1766,150 @@ fn rt_alloc_record(size: i64) (r: i64)
     __mem_store(d + 24, p + n)
     mut res = rt_par_unlock(d + 16)
     mut r = p
+}
+
+// === The heap ===
+//
+// The builtins heap_alloc and heap_free: memory for small things, such as
+// one struct (make(T)) or a struct on its way through a channel.  Any
+// thread may ask for a piece and any other one give it back.
+//
+// Pieces of up to 32768 bytes have one of 40 sizes: 16, 32, ..., 128, and
+// from there on four sizes up to each power of two (160, 192, 224, 256,
+// 320, ...).  They are cut from chunks of 64 KiB, and a piece given back
+// goes into the list of its size, the first word of a free piece being
+// the address of the next one.  Larger pieces come from __malloc.  A piece
+// has no header: it is given back with the size it was asked for with.
+// The data is in that of the runtime (__rt_data()):
+//   +48   the lock of the heap
+//   +264  the next free byte of the chunk in use
+//   +272  the end of that chunk
+//   +320  40 lists of free pieces, one for each size
+
+// The number of the smallest size that holds n bytes (1 to 32768).
+fn rt_heap_class(n: i64) (r: i64)
+{
+    let base: i64 = 0
+    let k: i64 = 0
+    if n <= 128 {
+        mut k = (n + 15) / 16 - 1
+    } else {
+        mut base = 128
+        mut k = 8
+        while n > base * 2 {
+            mut base = base * 2
+            mut k = k + 4
+        }
+        mut k = k + (n - base + base / 4 - 1) / (base / 4) - 1
+    }
+    mut r = k
+}
+
+// The bytes of a piece of size number k.
+fn rt_heap_class_size(k: i64) (r: i64)
+{
+    let base: i64 = 0
+    if k < 8 {
+        mut r = (k + 1) * 16
+    } else {
+        mut base = 128 << ((k - 8) / 4)
+        mut r = base + ((k - 8) % 4 + 1) * (base / 4)
+    }
+}
+
+// Make the n bytes at p zero (n is a multiple of 16).
+fn rt_heap_zero(p: i64, n: i64) (r: i64)
+{
+    let q: i64 = 0
+    let end: i64 = 0
+    mut q = p
+    mut end = p + n
+    while q < end {
+        __mem_store(q, 0)
+        __mem_store(q + 8, 0)
+        mut q = q + 16
+    }
+    mut r = 0
+}
+
+// The builtin heap_alloc: n bytes of zeros at a multiple of 16, 0 when
+// there is no memory.
+fn rt_heap_alloc(n: i64) (r: i64)
+{
+    let d: i64 = 0
+    let k: i64 = 0
+    let size: i64 = 0
+    let p: i64 = 0
+    let left: i64 = 0
+    let j: i64 = 0
+    mut d = __rt_data()
+    if n <= 0 { mut n = 1 }
+    if n > 32768 {
+        mut p = __malloc(n)
+    } else {
+        mut k = rt_heap_class(n)
+        mut size = rt_heap_class_size(k)
+        mut j = rt_par_lock(d + 48)
+        mut p = __mem_load(d + 320 + k * 8)
+        if p != 0 {
+            __mem_store(d + 320 + k * 8, __mem_load(p))
+            mut j = rt_par_unlock(d + 48)
+            mut j = rt_heap_zero(p, size)
+        } else {
+            mut p = __mem_load(d + 264)
+            mut left = __mem_load(d + 272) - p
+            if left < size {
+                // the rest of the chunk becomes free pieces
+                while left >= 16 {
+                    mut j = rt_heap_class(left)
+                    if rt_heap_class_size(j) > left {
+                        mut j = j - 1
+                    }
+                    __mem_store(p, __mem_load(d + 320 + j * 8))
+                    __mem_store(d + 320 + j * 8, p)
+                    mut p = p + rt_heap_class_size(j)
+                    mut left = left - rt_heap_class_size(j)
+                }
+                mut p = __malloc(65536)
+                if p > 0 {
+                    __mem_store(d + 272, p + 65536)
+                } else {
+                    __mem_store(d + 272, 0)
+                }
+            }
+            if p > 0 {
+                __mem_store(d + 264, p + size)
+            } else {
+                __mem_store(d + 264, 0)
+            }
+            mut j = rt_par_unlock(d + 48)
+        }
+    }
+    if p < 0 { mut p = 0 }
+    mut r = p
+}
+
+// The builtin heap_free: the piece p of n bytes, which heap_alloc(n) gave,
+// is free again.  The address 0 is taken and nothing happens.
+fn rt_heap_free(p: i64, n: i64) (r: i64)
+{
+    let d: i64 = 0
+    let k: i64 = 0
+    let j: i64 = 0
+    if p != 0 {
+        if n <= 0 { mut n = 1 }
+        if n > 32768 {
+            mut j = __release(p, n)
+        } else {
+            mut d = __rt_data()
+            mut k = d + 320 + rt_heap_class(n) * 8
+            mut j = rt_par_lock(d + 48)
+            __mem_store(p, __mem_load(k))
+            __mem_store(k, p)
+            mut j = rt_par_unlock(d + 48)
+        }
+    }
+    mut r = 0
 }
 
 // === The text of numbers ===
@@ -2372,68 +2517,17 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
 // The data of the runtime (__rt_data()) is larger in a module, 1024
 // bytes, and the part behind the first 256 belongs to these functions:
 //   +256  the number of function values of the module (N)
-//   +264  small pieces: the next free byte of the chunk in use
-//   +272  the end of that chunk
 //   +280  the first free range of whole pages, 0 for none
-//   +320  40 lists of free small pieces, one for each size
 //   +704  32 bytes to write a number in
 //   +1024 for the function values 0 to N, 8 bytes each: the size of the
 //         frame when the function is a coroutine, else 0
 //
-// Pieces of up to 32768 bytes have one of 40 sizes: 16, 32, ..., 128, and
-// from there on four sizes up to each power of two (160, 192, 224, 256,
-// 320, ...).  They are cut from chunks of 64 KiB, and a piece given back
-// goes into the list of its size.  Larger pieces are whole pages; the
-// free ranges lie in a list in the order of their addresses, each with
+// Pieces of up to 32768 bytes come from the heap (see "The heap"), whose
+// chunks are whole pages of the module.  Larger pieces are whole pages;
+// the free ranges lie in a list in the order of their addresses, each with
 // the address of the next one at +0 and its bytes at +8, and neighbours
 // are joined.  A piece must be given back with the size it was asked for
 // with.
-
-// The number of the smallest size that holds n bytes (1 to 32768).
-fn rt_web_class(n: i64) (r: i64)
-{
-    let base: i64 = 0
-    let k: i64 = 0
-    if n <= 128 {
-        mut k = (n + 15) / 16 - 1
-    } else {
-        mut base = 128
-        mut k = 8
-        while n > base * 2 {
-            mut base = base * 2
-            mut k = k + 4
-        }
-        mut k = k + (n - base + base / 4 - 1) / (base / 4) - 1
-    }
-    mut r = k
-}
-
-// The bytes of a piece of size number k.
-fn rt_web_class_size(k: i64) (r: i64)
-{
-    let base: i64 = 0
-    if k < 8 {
-        mut r = (k + 1) * 16
-    } else {
-        mut base = 128 << ((k - 8) / 4)
-        mut r = base + ((k - 8) % 4 + 1) * (base / 4)
-    }
-}
-
-// Make the n bytes at p zero (n is a multiple of 16).
-fn rt_web_zero(p: i64, n: i64) (r: i64)
-{
-    let q: i64 = 0
-    let end: i64 = 0
-    mut q = p
-    mut end = p + n
-    while q < end {
-        __mem_store(q, 0)
-        __mem_store(q + 8, 0)
-        mut q = q + 16
-    }
-    mut r = 0
-}
 
 // n bytes of zeros (a multiple of 64 KiB): the first free range that is
 // large enough, or new memory at the end.  -12 (no memory) when the host
@@ -2459,7 +2553,7 @@ fn rt_web_pages(n: i64) (r: i64)
                 __mem_store(q + 8, have - n)
                 __mem_store(link, q)
             }
-            mut q = rt_web_zero(p, n)
+            mut q = rt_heap_zero(p, n)
             mut res = p
             mut p = 0
         } else {
@@ -2482,56 +2576,16 @@ fn rt_web_pages(n: i64) (r: i64)
 // number.
 fn rt_web_alloc(n: i64) (r: i64)
 {
-    let d: i64 = 0
-    let k: i64 = 0
-    let size: i64 = 0
-    let p: i64 = 0
-    let left: i64 = 0
-    let j: i64 = 0
-    mut d = __rt_data()
     if n <= 0 {
-        mut p = 0 - 22
+        mut r = 0 - 22
     } else {
-    if n > 32768 {
-        mut p = rt_web_pages((n + 65535) / 65536 * 65536)
-    } else {
-        mut k = rt_web_class(n)
-        mut size = rt_web_class_size(k)
-        mut p = __mem_load(d + 320 + k * 8)
-        if p != 0 {
-            __mem_store(d + 320 + k * 8, __mem_load(p))
-            mut j = rt_web_zero(p, size)
+        if n > 32768 {
+            mut r = rt_web_pages((n + 65535) / 65536 * 65536)
         } else {
-            mut p = __mem_load(d + 264)
-            mut left = __mem_load(d + 272) - p
-            if left < size {
-                // the rest of the chunk becomes free pieces
-                while left >= 16 {
-                    mut j = rt_web_class(left)
-                    if rt_web_class_size(j) > left {
-                        mut j = j - 1
-                    }
-                    __mem_store(p, __mem_load(d + 320 + j * 8))
-                    __mem_store(d + 320 + j * 8, p)
-                    mut p = p + rt_web_class_size(j)
-                    mut left = left - rt_web_class_size(j)
-                }
-                mut p = rt_web_pages(65536)
-                if p > 0 {
-                    __mem_store(d + 272, p + 65536)
-                } else {
-                    __mem_store(d + 272, 0)
-                }
-            }
-            if p > 0 {
-                __mem_store(d + 264, p + size)
-            } else {
-                __mem_store(d + 264, 0)
-            }
+            mut r = rt_heap_alloc(n)
+            if r == 0 { mut r = 0 - 12 }
         }
     }
-    }
-    mut r = p
 }
 
 // The builtin release: the n bytes at p, which alloc(n) gave, are free
@@ -2549,9 +2603,7 @@ fn rt_web_release(p: i64, n: i64) (r: i64)
         mut r = 0 - 22
     } else {
         if n <= 32768 {
-            mut k = d + 320 + rt_web_class(n) * 8
-            __mem_store(p, __mem_load(k))
-            __mem_store(k, p)
+            mut k = rt_heap_free(p, n)
         } else {
             mut size = (n + 65535) / 65536 * 65536
             // the free ranges before and behind p

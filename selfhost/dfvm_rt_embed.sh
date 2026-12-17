@@ -10,8 +10,8 @@
 # the part of the runtime they belong to, so that a program gets only the
 # parts it uses: the coroutines and the scheduler (rt_coro_*, rt_sched_*),
 # the region and slab allocators (rt_region_*, rt_slab_*), the threads
-# (rt_thread_*, rt_par_*, rt_alloc_record), the message for an index
-# outside a slice (rt_bounds_*), what only a WebAssembly module has
+# (rt_thread_*, rt_par_*, rt_alloc_record) with the heap (rt_heap_*), the
+# message for an index outside a slice (rt_bounds_*), what only a WebAssembly module has
 # (rt_web_*), the text of numbers (rt_num_* and the builtins around it),
 # and the rest.
 #
@@ -99,7 +99,7 @@ fi
                 print "    if g_rtl_sch >= 1 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.(region_|slab_)/)
                 print "    if g_rtl_mem >= 1 { mut r = rt(\"" text "\") }"
-            else if (text ~ /^\.func @rt\.(thread_|par_|alloc_record)/)
+            else if (text ~ /^\.func @rt\.(thread_|par_|alloc_record|heap_)/)
                 print "    if g_rtl_par >= 1 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.bounds_/)
                 print "    if g_rtl_bnd >= 1 { mut r = rt(\"" text "\") }"

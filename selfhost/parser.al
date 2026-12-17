@@ -3585,7 +3585,7 @@ fn parse_value_branches(is_decl: i64, name: string, ty: i64, target: i64, is_ind
 fn is_value_kind(k: i64) (r: i64)
 {
     mut r = 0
-    if k >= 1 && k <= 8 || k >= 25 && k <= 31 || k >= 33 && k <= 38 { mut r = 1 }
+    if k >= 1 && k <= 8 || k >= 25 && k <= 31 || k >= 33 && k <= 40 { mut r = 1 }
 }
 
 // The statement s is the value of the place (0: there is none): returns the
@@ -3862,7 +3862,11 @@ fn emit_for_chan(v: string, ch: i64, el: i64, body: i64) (r: i64)
         mut val = emit_index(emit_node(30, 16 + TY_F64, p, emit_int(1), 0), emit_int(0))
     } else {
         mut val = emit_call("__mem_load", emit_stmtlist(p, 0))
-        if el == TY_BOOL { mut val = emit_binop(8645, val, emit_int(0)) }
+        if el == TY_BOOL {
+            mut val = emit_binop(8645, val, emit_int(0))
+        } else {
+            mut val = emit_node(40, el, val, 0, 0)
+        }
     }
     mut val = emit_stmtlist(emit_let(v, el, val), body)
     mut take = emit_binop(15677, emit_call("__chan_take", emit_stmtlist(ch, 0)), emit_int(1))
@@ -7998,6 +8002,9 @@ fn bi_init() (r: i64)
     mut r = bi(142, "__bounds_fail", 4, 0)
     mut r = bi(143, "__io_wait", 2, 0)
     mut r = bi(144, "__chan_take", 1, 0)
+    // memory for one small thing (dfvm_rt.al, "The heap")
+    mut r = bi(158, "__heap_alloc", 1, 0)
+    mut r = bi(159, "__heap_free", 2, 0)
     // 145 and 146: a u64 to a float and back; 147: print and println of
     // a float or a u64, with what it is (dfvm_print_kind); 148 to 150:
     // the text of one as a string
@@ -9322,6 +9329,19 @@ fn ck_word(e: i64, t: i64, name: i64) (r: i64)
     }
 }
 
+// The same for a value that goes into a channel or to the one who resumed
+// the coroutine: a slice or a struct goes as the address of a copy on the
+// heap (node kind 39).
+fn ck_item(e: i64, t: i64, name: i64) (r: i64)
+{
+    mut r = ck_word(e, t, name)
+    if code_is_wide(t) == 1 {
+        mut r = emit_node(39, 0, r, 0, 0)
+        __mem_store(g_ast_line + r * 8, ast_line(e))
+        mut r = ck_set(r, TY_I64)
+    }
+}
+
 // The node that changes the value e to one of type t.
 fn ck_change(e: i64, t: i64) (r: i64)
 {
@@ -9554,6 +9574,12 @@ fn ck_expr(nd: i64) (r: i64)
             put_b(nd, ck_to(ast_field(nd, g_ast_b), TY_I64, 0))
             mut t = v
         }
+        if k == 39 { mut t = TY_I64 }
+        if k == 40 {
+            // a value of the type v that came as one word
+            put_a(nd, ck_value(a))
+            mut t = v
+        }
         if k == 31 {
             put_a(nd, ck_value(a))
             put_b(nd, ck_to(ast_field(nd, g_ast_b), TY_I64, 0))
@@ -9569,6 +9595,41 @@ fn ck_expr(nd: i64) (r: i64)
             mut t = TY_NONE
         }
         mut r = ck_set(nd, t)
+        if k == 40 && code_is_wide(v) == 0 {
+            // nothing to do for one word
+            mut r = ast_field(nd, g_ast_a)
+        }
+        if ast_field(nd, g_ast_kind) == 4 && g_ck_kern == 0 { mut r = ck_chan_call(nd, t) }
+    }
+}
+
+// A call nd, which gives a value of the type t, when it sends or receives a
+// slice or a struct: those go through a channel as the address of a copy
+// on the heap, which the receiver gives back.  __chan_recv becomes the node
+// 40 (the value at the address, which is free from then on), a send the
+// node 41 (the copy is given back when the channel does not take it).
+fn ck_chan_call(nd: i64, t: i64) (r: i64)
+{
+    let name: i64 = 0
+    let args: i64 = 0
+    mut r = nd
+    mut name = ast_field(nd, g_ast_val)
+    mut args = ast_field(nd, g_ast_a)
+    if code_is_wide(t) == 1 && my_str_eq(name, "__chan_recv") + my_str_eq(name, "__chan_recv_b") > 0 {
+        mut r = ck_set(nd, TY_I64)
+        mut r = emit_node(40, t, nd, 0, 0)
+        __mem_store(g_ast_line + r * 8, ast_line(nd))
+        mut r = ck_set(r, t)
+    }
+    if args > 0 && my_str_eq(name, "__chan_send") + my_str_eq(name, "__chan_send_b") > 0 {
+        mut args = ast_field(args, g_ast_b)
+        if args > 0 {
+            if ast_field(ast_field(args, g_ast_a), g_ast_kind) == 39 {
+                mut r = emit_node(41, 0, nd, 0, 0)
+                __mem_store(g_ast_line + r * 8, ast_line(nd))
+                mut r = ck_set(r, TY_I64)
+            }
+        }
     }
 }
 
@@ -10331,6 +10392,7 @@ fn ck_call(nd: i64) (r: i64)
             mut r = ck_builtin_args(name, args)
             mut r = ck_builtin(name, args)
         } else {
+            if my_str_eq(name, "free") == 1 { mut r = ck_free(nd, args, line) }
             if dfvm_is_print_name(name) > 0 {
                 mut r = TY_NONE
                 if args > 0 { mut t = ty_at(ast_field(args, g_ast_a)) }
@@ -10338,6 +10400,32 @@ fn ck_call(nd: i64) (r: i64)
                     mut s = error_at(line, str_join(name, str_join(" writes numbers and strings, and this is ", ty_name(t))), 0)
                 }
             }
+        }
+    }
+}
+
+// free(p): gives the memory of make(T) back, whose address p of type *T is.
+// The call becomes one of the builtin heap_free with the size of a T.
+fn ck_free(nd: i64, args: i64, line: i64) (r: i64)
+{
+    let t: i64 = 0
+    let n: i64 = 0
+    mut r = TY_I64
+    if args > 0 {
+        mut t = ty_at(ast_field(args, g_ast_a))
+        if ast_field(args, g_ast_b) > 0 { mut args = 0 }
+    }
+    if args == 0 {
+        mut r = error_at(line, "free takes one address, which make(T) gave", 0)
+        mut r = TY_I64
+    } else {
+        if ty_kind(t) == TYK_PTR {
+            mut n = ck_expr(emit_int(type_words(ty_of(t)) * 8))
+            put_b(args, emit_stmtlist(n, 0))
+            put_name(nd, "__heap_free")
+        } else {
+            mut r = error_at(line, "free takes the address that make(T) gave (*T), and this is", ty_name(t))
+            mut r = TY_I64
         }
     }
 }
@@ -10422,7 +10510,7 @@ fn ck_builtin_args(name: i64, args: i64) (r: i64)
     if next > 0 && my_str_eq(name, "__chan_send") + my_str_eq(name, "__chan_send_b") > 0 {
         mut t = ty_at(ast_field(args, g_ast_a))
         if ty_kind(t) == TYK_CHAN {
-            put_a(next, ck_word(ast_field(next, g_ast_a), ty_of(t), name))
+            put_a(next, ck_item(ast_field(next, g_ast_a), ty_of(t), name))
         }
     }
     // the arguments for the parameters of the function
@@ -10451,7 +10539,7 @@ fn ck_builtin_args(name: i64, args: i64) (r: i64)
             if t > 0 {
                 mut t = extract_type(t)
                 if ty_kind(t) == TYK_STREAM { mut t = ty_of(t) }
-                put_a(next, ck_word(ast_field(next, g_ast_a), t, 0))
+                put_a(next, ck_item(ast_field(next, g_ast_a), t, 0))
             }
         }
     }
@@ -10683,7 +10771,7 @@ fn ck_stmt(nd: i64) (r: i64)
     } else {
     if k == 23 {
         if last == 1 { mut g_ck_last = 0 }
-        if a > 0 { put_a(nd, ck_word(ck_expr(a), g_ck_ret, 0)) }
+        if a > 0 { put_a(nd, ck_item(ck_expr(a), g_ck_ret, 0)) }
     } else {
     if k == 32 {
         mut r2 = ck_multi(nd)
@@ -10921,8 +11009,8 @@ fn ck_host(nd: i64, what: string) (r: i64)
     mut r = 0
 }
 
-// The results of the function nd: one gives a value of 8 words at most (2
-// in a kernel fn), and of several each has a name and a type.
+// The results of the function nd: of several each has a name and a type,
+// and all of them take 8 words at most (2 in a kernel fn).
 fn ck_results(nd: i64) (r: i64)
 {
     let p: i64 = 0
@@ -10935,11 +11023,11 @@ fn ck_results(nd: i64) (r: i64)
     mut p = ast_field(nd, g_ast_b)
     mut line = ast_line(nd)
     mut words = dfvm_res_words(p)
-    if words > 8 && ast_field(nd, g_ast_kind) != 24 {
-        mut r = error_at(line, "the results of a function take 8 words at most (a slice is 2, a struct the words of its fields)", name)
-    }
     if p > 0 { mut q = extract_next(p) }
     if q > 0 && ast_field(nd, g_ast_kind) != 24 {
+        if words > 8 {
+            mut r = error_at(line, "several results of a function take 8 words at most (a slice is 2, a struct the words of its fields)", name)
+        }
         if my_str_eq(name, "main") == 1 {
             mut r = error_at(line, "main gives one result, the exit status", name)
         }
@@ -11876,7 +11964,16 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                                                             if k == 36 {
                                                                 mut r = dfvm_make(v)
                                                             } else {
-                                                                mut r = dfvm_ins(4)
+                                                                if k == 39 {
+                                                                    mut r = dfvm_wide_push(a, ty_at(a))
+                                                                    mut r = dfvm_box(code_words(ty_at(a)))
+                                                                } else {
+                                                                    if k == 41 {
+                                                                        mut r = dfvm_send(a)
+                                                                    } else {
+                                                                        mut r = dfvm_ins(4)
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -12654,6 +12751,8 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
     mut g_dfvm_arg_fn = dfvm_fn_node(name)
     // a route has no node of its own: its argument is passed as it is
     if g_dfvm_arg_fn == 0 && dfvm_fn_lookup(g_dfvm, name) >= 0 { mut g_dfvm_args_value = 1 }
+    // so are the arguments of these two, for the function they are given
+    if my_str_eq(name, "__coro_create") + my_str_eq(name, "__call_fn") > 0 { mut g_dfvm_args_value = 1 }
     mut nargs = dfvm_eval_args(first_arg)
     // __mem_store_f32(p, v) stores a float: a whole number as v becomes
     // one first, as in the bootstrap compiler.  v is the last argument,
@@ -13119,6 +13218,10 @@ fn dfvm_results(n: i64) (r: i64)
 {
     let i: i64 = 0
     mut i = 2
+    if n > 8 {
+        mut r = dfvm_unbox(n)
+        mut i = n + 1
+    }
     while i <= n {
         if n == 2 {
             mut r = dfvm_ins(86)
@@ -13131,11 +13234,28 @@ fn dfvm_results(n: i64) (r: i64)
 }
 
 // The return of a function whose result, of n words, lies on the stack.
+// More than 8 words go through the heap.
 fn dfvm_ret(n: i64) (r: i64)
 {
     if n == 1 { mut r = dfvm_ins(84) }
     if n == 2 { mut r = dfvm_ins(85) }
-    if n > 2 { mut r = dfvm_ins_n(87, n) }
+    if n > 2 && n <= 8 { mut r = dfvm_ins_n(87, n) }
+    if n > 8 {
+        mut r = dfvm_box(n)
+        mut r = dfvm_ins(84)
+    }
+    mut r = 0
+}
+
+// The result of n words that a call just gave is not used: its first word
+// is on the stack, or the address of them all when they are more than 8.
+fn dfvm_drop(n: i64) (r: i64)
+{
+    if n > 8 {
+        mut r = dfvm_box_free(n)
+    } else {
+        mut r = dfvm_ins(68)
+    }
     mut r = 0
 }
 
@@ -13305,7 +13425,88 @@ fn dfvm_place_addr(nd: i64) (r: i64)
 fn dfvm_make(t: i64) (r: i64)
 {
     mut r = dfvm_ins_i64(type_words(t) * 8)
-    mut r = dfvm_ins_builtin(97, 1)
+    mut r = dfvm_ins_builtin(158, 1)
+}
+
+// The n words on the stack go to the heap; their address is left.
+fn dfvm_box(n: i64) (r: i64)
+{
+    let t: i64 = 0
+    mut t = dfvm_temp("__bx")
+    mut r = dfvm_ins_i64(n * 8)
+    mut r = dfvm_ins_builtin(158, 1)
+    mut r = dfvm_ins_slot(65, t, "__bx")
+    mut r = dfvm_mem_pop("__bx", 0, n)
+    mut r = dfvm_ins_slot(64, t, "__bx")
+}
+
+// The other way: for the address of n words on the heap the words are left,
+// and their memory is free.  The address 0 (nothing came out of a channel)
+// gives n words of 0.
+fn dfvm_unbox(n: i64) (r: i64)
+{
+    let t: i64 = 0
+    let br: i64 = 0
+    mut t = dfvm_temp("__bx")
+    mut r = dfvm_ins_slot(65, t, "__bx")
+    mut r = dfvm_ins_slot(64, t, "__bx")
+    mut br = dfvm_br_fwd(81)
+    mut r = dfvm_ins_i64(n * 8)
+    mut r = dfvm_ins_builtin(158, 1)
+    mut r = dfvm_ins_slot(65, t, "__bx")
+    mut r = dfvm_br_here(br)
+    mut r = dfvm_ins_slot(64, t, "__bx")
+    mut g_pl_off = 0
+    mut r = dfvm_mem_push(n, 0)
+    mut r = dfvm_ins_slot(64, t, "__bx")
+    mut r = dfvm_box_free(n)
+}
+
+// The n words on the heap whose address is on the stack are free.
+fn dfvm_box_free(n: i64) (r: i64)
+{
+    mut r = dfvm_ins_i64(n * 8)
+    mut r = dfvm_ins_builtin(159, 2)
+    mut r = dfvm_ins(68)
+    mut r = 0
+}
+
+// __chan_send(c, v) and __chan_send_b(c, v) for a slice or a struct v (node
+// kind 41 around the call nd): when the channel did not take the copy (it
+// is full, or closed), it goes back to the heap.
+fn dfvm_send(nd: i64) (r: i64)
+{
+    let args: i64 = 0
+    let v: i64 = 0
+    let d: i64 = 0
+    let box: string = 0
+    let res: string = 0
+    let br: i64 = 0
+    mut args = ast_field(nd, g_ast_a)
+    mut v = ast_field(ast_field(args, g_ast_b), g_ast_a)
+    mut d = g_pl_depth
+    mut g_pl_depth = d + 1
+    mut box = dfvm_sl_temp("__bs", d)
+    mut res = dfvm_sl_temp("__br", d)
+    mut r = dfvm_expr(ast_field(args, g_ast_a))
+    mut r = dfvm_expr(v)
+    mut r = dfvm_assign(box)
+    mut r = dfvm_push_name(box)
+    if my_str_eq(ast_field(nd, g_ast_val), "__chan_send") == 1 {
+        mut r = dfvm_ins_builtin(18, 2)
+    } else {
+        mut r = dfvm_ins_builtin(23, 2)
+    }
+    mut r = dfvm_assign(res)
+    mut r = dfvm_push_name(res)
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_ins(36)
+    mut br = dfvm_br_fwd(81)
+    mut r = dfvm_push_name(box)
+    mut r = dfvm_box_free(code_words(ty_at(ast_field(v, g_ast_a))))
+    mut r = dfvm_br_here(br)
+    mut r = dfvm_push_name(res)
+    mut g_pl_depth = d
 }
 
 // The address a + i * SIZE of the place a[i] (node nd, kind 8) behind an
@@ -13634,13 +13835,18 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
         if p == 1 { mut r = dfvm_words_push(g_pl_name, g_pl_off, n) }
         if p == 2 { mut r = dfvm_mem_push(n, 0) }
     } else {
-    if k == 37 {
-        mut r = dfvm_lit_push(nd, t)
+    if k == 37 || k == 40 {
+        if k == 37 {
+            mut r = dfvm_lit_push(nd, t)
+        } else {
+            mut r = dfvm_expr(ast_field(nd, g_ast_a))
+            mut r = dfvm_unbox(n)
+        }
     } else {
     if k == 4 {
         // a call of a function of the program that gives a slice or a
         // struct
-        if dfvm_fn_lookup(g_dfvm, v) >= 0 {
+        if dfvm_fn_lookup(g_dfvm, v) >= 0 || my_str_eq(v, "__call_fn") == 1 {
             mut g_dfvm_discard = 0
             mut r = dfvm_call(v, ast_field(nd, g_ast_a))
             mut r = dfvm_results(n)
@@ -14222,9 +14428,7 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
                     // store whose value nobody uses leaves none)
                     mut g_dfvm_discard = 1
                     mut r = dfvm_call(__mem_load(g_ast_val + nd * 8), __mem_load(g_ast_a + nd * 8))
-                    if g_dfvm_left == 1 {
-                        mut r = dfvm_ins(68)
-                    }
+                    if g_dfvm_left == 1 { mut r = dfvm_drop(code_words(ty_at(nd))) }
                 } else {
                     if k == 11 {
                         let brp: i64 = 0
@@ -14305,8 +14509,14 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                                 } else {
                                     // any other expression, such as
                                     // a && f(): its value is dropped
-                                    mut r = dfvm_expr(nd)
-                                    mut r = dfvm_ins(68)
+                                    if k == 40 {
+                                        // __chan_recv(c) of a struct
+                                        mut r = dfvm_expr(ast_field(nd, g_ast_a))
+                                        mut r = dfvm_box_free(code_words(ty_at(nd)))
+                                    } else {
+                                        mut r = dfvm_expr(nd)
+                                        mut r = dfvm_ins(68)
+                                    }
                                 }
                             }
                         }
@@ -17328,7 +17538,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut rc = g_dfvm_ret_code
     if code_is_wide(rc) == 1 {
         if ast_field(nd, g_ast_kind) == 24 {
-            mut r = error_at(ast_line(nd), "a coroutine cannot give a slice; give its address and its length", name)
+            mut r = error_at(ast_line(nd), "a coroutine cannot give a slice or a struct as its result; it can yield one (stream<T>)", name)
             mut rc = 0
             mut g_dfvm_ret_code = 0
         }
@@ -19808,9 +20018,15 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
         // memory of alloc, bounds_fail stops as in machine code;
         // coro_self, coro_switch, the vector kernels and the rest work on
         // the machine: only machine code has them
-        if bid == 31 {
+        if bid == 31 || bid == 97 || bid == 158 {
             mut r = dfvm_op_alloc()
         } else {
+            if bid == 159 {
+                // heap_free: the interpreter keeps the memory
+                mut r = dfvm_pop()
+                mut r = dfvm_pop()
+                mut r = dfvm_push(0)
+            } else {
             if bid == 141 {
                 mut r = dfvm_push(dfvm_f32_to_f64(dfvm_f64_to_f32(dfvm_pop())))
             } else {
@@ -19829,6 +20045,7 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
                         }
                     }
                 }
+            }
             }
         }
         mut bid = 999
@@ -20716,6 +20933,29 @@ fn eg_tx(nd: i64) (r: i64)
             mut r = eg_tch(41)
         }
         if k == 30 { mut r = eg_ts("view(...)") }
+        if k == 34 || k == 35 {
+            if k == 34 { mut r = eg_tch(42) } else { mut r = eg_tch(38) }
+            mut r = eg_tsub(a)
+        }
+        if k == 36 || k == 38 {
+            if k == 36 { mut r = eg_ts("make(") } else { mut r = eg_ts("__size_of(") }
+            mut r = eg_ts(ty_name(v))
+            mut r = eg_tch(41)
+        }
+        if k == 37 {
+            mut r = eg_ts(v)
+            mut r = eg_ts(" { ")
+            while a > 0 {
+                mut b = ast_field(a, g_ast_a)
+                mut r = eg_tx(ast_field(b, g_ast_a))
+                mut r = eg_ts(": ")
+                mut r = eg_tx(ast_field(b, g_ast_b))
+                mut a = ast_field(a, g_ast_b)
+                if a > 0 { mut r = eg_ts(", ") }
+            }
+            mut r = eg_ts(" }")
+        }
+        if k == 40 { mut r = eg_tx(a) }
         if k == 31 {
             mut r = eg_tx(a)
             mut r = eg_tch(91)
@@ -21486,6 +21726,14 @@ fn eg_a_expr(e: i64, fi: i64, home: i64) (r: i64)
             mut r = eg_a_expr(b, fi, -1)
         }
         if k == 6 || k == 7 || k == 25 || k == 29 { mut r = eg_a_expr(a, fi, -1) }
+        if k == 34 || k == 35 || k == 40 { mut r = eg_a_expr(a, fi, -1) }
+        if k == 37 {
+            mut l = a
+            while l > 0 {
+                mut r = eg_a_expr(ast_field(ast_field(l, g_ast_a), g_ast_b), fi, -1)
+                mut l = ast_field(l, g_ast_b)
+            }
+        }
         if k == 31 {
             mut r = eg_a_expr(a, fi, -1)
             mut r = eg_a_expr(b, fi, -1)
@@ -21772,6 +22020,14 @@ fn eg_b_uses(e: i64, fi: i64) (r: i64)
             mut r = eg_b_uses(__mem_load(g_ast_b + e * 8), fi)
         }
         if k == 6 || k == 7 || k == 29 { mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi) }
+        if k == 34 || k == 35 || k == 40 { mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi) }
+        if k == 37 {
+            mut l = __mem_load(g_ast_a + e * 8)
+            while l > 0 {
+                mut r = eg_b_uses(ast_field(ast_field(l, g_ast_a), g_ast_b), fi)
+                mut l = ast_field(l, g_ast_b)
+            }
+        }
         if k == 31 {
             mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi)
             mut r = eg_b_uses(__mem_load(g_ast_b + e * 8), fi)
@@ -21998,6 +22254,7 @@ fn eg_b_expr(e: i64, fi: i64, set: i64) (r: i64)
     let a: i64 = 0
     let b: i64 = 0
     let x: i64 = 0
+    let l: i64 = 0
     mut r = 0
     if e > 0 {
         mut k = __mem_load(g_ast_kind + e * 8)
@@ -22010,6 +22267,14 @@ fn eg_b_expr(e: i64, fi: i64, set: i64) (r: i64)
             mut r = eg_b_expr(b, fi, set)
         }
         if k == 6 || k == 7 || k == 29 { mut r = eg_b_expr(a, fi, set) }
+        if k == 34 || k == 35 || k == 40 { mut r = eg_b_expr(a, fi, set) }
+        if k == 37 {
+            mut l = a
+            while l > 0 {
+                mut r = eg_b_expr(ast_field(ast_field(l, g_ast_a), g_ast_b), fi, set)
+                mut l = ast_field(l, g_ast_b)
+            }
+        }
         if k == 8 || k == 30 {
             mut r = eg_b_expr(a, fi, set)
             mut r = eg_b_expr(b, fi, 0)
