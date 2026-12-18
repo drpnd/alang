@@ -164,6 +164,11 @@ each is an error with its line:
   neither. Channels, `__malloc`, strings and printing are.
 - Threads never end; a thread whose function returned waits for the next
   `__thread_spawn`.
+- Two nodes of a graph that print, two `sink("stdout")` for example, print
+  in any order, and so do the copies of a node. For one order bring the
+  edges together with `concat`, or print in one node.
+- A source of numbers reads 8 bytes for each, not text: `echo 5 |
+  ./program` gives it no number. Text comes over an edge of `msg`.
 - In a graph with a standby, a node outside a group may start again with
   the same values and must send and print the same: no clock, no random
   numbers ([distributed](distributed.md#a-graph-that-outlives-its-daemon)).

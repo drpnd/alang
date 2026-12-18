@@ -336,7 +336,8 @@ echo "  alang Pipeline (Data Flow Graph) Tests"
 echo "============================================"
 echo ""
 
-# Pipeline test: checks console output for "0 2 4 6 8" pattern
+# Pipeline test: a graph with parts of lib/graph.al prints 0 2 4 ... 18 on
+# the console
 run_pipeline_qemu_test() {
     local name="$1"
     local isa="$2"  # "aarch64" or "x86-64"
@@ -381,13 +382,21 @@ run_pipeline_qemu_test() {
     fi
 }
 
-PIPELINE_SRC='fn double(x: i32) (r: i32)
+PIPELINE_SRC='import "lib/graph.al"
+
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 0..n {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+
+fn double(x: i64) (r: i64)
 {
     mut r = x + x
 }
 
 graph main {
-    source("file:input") |> double |> sink("stdout")
+    numbers(10) |> double |> sink("stdout")
 }'
 
 echo ""

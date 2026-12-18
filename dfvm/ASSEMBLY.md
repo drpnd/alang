@@ -2065,66 +2065,57 @@ it, and an arm that uses another name gets a local of that name. The
 condition is an expression like any other. A handler that is not a
 function of the program is an error.
 
-The graphs of a program are its `main` function, so a program with a
-graph cannot define `main` itself. The blocks run one after the other:
+A `graph` block is a function, and `lib/graph.al` runs it (`SYNTAX.md`,
+"Graphs"). The function of the graph `main` is `main.graph`: it describes
+the edges and nodes of the graph to the library, which makes the channels
+and the coroutines when the whole description is there. For
 
 ```
-graph main { source("file:numbers.bin") |> inc |> filter(|x| x > 3) |> sink("stdout") }
+graph main {
+    let k: i64 = 3
+    work = chan<i64>(8)
+    numbers(10) |> work |> double |> map(|x| x + k) |> size |> sink("stdout")
+}
 ```
 
-Each block is up to three coroutines, its nodes, which a scheduler with
-one worker per node runs at the same time, so that reading, computing
-and writing overlap on several processors:
+it does, in the words of alang,
 
-- `__gi_N(out, free)` reads values of 8 bytes from the source until it
-  has no more bytes, and closes `out` at the end;
-- `__gf_N(in, free_in, out, free_out)`, when the block has stages, runs
-  every stage on every value, one value after the other, as one loop;
-- `__go_N(in, free)` gives every value to the sink.
+```
+let k: i64 = 3
+let graph.e0: i64 = graph_edge("work", "i64", 8)     // name, type, size
+let graph.e1: i64 = graph_edge("", "i64", 8)         // between double and map
+...
+let graph.n0: i64 = graph_node("numbers", "", 1)     // name, host, copies
+graph_out(graph.n0, graph.e0)                        // graph_in for an edge it reads
+graph_made(graph.n0, || __coro_create(numbers, graph_writes(graph.e0), 10))
+...
+```
 
-N is the number of the block. Values go from node to node in batches:
-528 bytes from `alloc`, the number of values and up to 64 values. Every
-edge between two nodes has a channel of full batches and a channel of
-empty ones, eight batches each, which `main` makes; a node takes an
-empty batch, fills it, sends it on, and the next node gives it back
-when it has taken the values out. A batch holds one value when the
-source is a TCP connection, so that every value goes on at once. The
-values keep their order, so the sink gets what the single loop of
-before gave it. A node finishes when its input is closed and empty. The
-hidden locals are `__g_in` and `__g_out` (the descriptors of the source
-and the sink, opened when the first value is read or written),
-`__g_buf` (32 bytes from `alloc`: the value on its way in or out, and a
-socket address behind it), `__g_v` (the value), `__g_acc` (the
-accumulator of `reduce`), `__gs_K` for stage K of the block (its
-closure or its coroutine), `__g_b`, `__g_ob`, `__g_i` and `__g_m` (the
-batches and the places in them), and in `main` `__g_q`, `__g_pool` and
-the channels `__g_c1`, `__g_f1`, `__g_c2`, `__g_f2`.
+The closure of a node makes the coroutine of one copy of it; the library
+calls it once for each copy, on the host where the copy runs.
+`graph_reads(e)` and `graph_writes(e)` give the channel of an edge for
+that copy. What the closure makes depends on what the node is:
 
-| Source | |
+| Node | The closure gives |
 |---|---|
-| `"file:PATH"` | reads the file |
-| `"tcp-listen:PORT"` | waits for one connection on the port and reads from it |
-| `"tcp:PORT"` | connects to the port on this machine and reads from the connection |
-| anything else | has no values |
+| a coroutine | `__coro_create(NAME, the channels it reads, those it writes, its arguments)` |
+| a function that gives a value | `graph_part(3, graph.nI, NAME, 0)`: it is `map(NAME)` |
+| a function that gives none | `__coro_create(graph_each, the channel, NAME)` |
+| `source(PLACE)`, `sink(PLACE)` | `graph_io(1, graph.nI, PLACE)`, and 2 for a sink |
+| `map(F)`, `filter(F)`, `reduce(F, FIRST)`, `broadcast`, `merge`, `concat`, `split(F)`, `route(F)` | `graph_part(KIND, graph.nI, F, FIRST)`, with the kinds 3 to 10 in this order and 0 for what a part does not have; `FIRST` is one word, the bits of a float |
+| a route `R` of the program | `__coro_create(R.node, ...)` with one edge to write and `R.arms` with one for each arm: a coroutine that the compiler writes for the route, a loop over the edge it reads with the arms as a chain of `if` |
+| a graph `G` with parameters | no closure: `graph_enter("G", host, copy)`, the call `G.graph(the numbers of its edges, its arguments)` and `graph_leave()` for every copy |
 
-| Sink | |
-|---|---|
-| `"file:PATH"` | writes the 8 bytes of every value to a new file |
-| `"tcp:PORT"` | connects to the port on this machine and sends the 8 bytes of every value |
-| anything else | prints every value as a number on a line of its own |
+`graph_part` and `graph_io` find the channels of the node themselves and
+give the coroutine of the part. A closure that a part gets is checked like
+any closure; a parameter without a type has the type of its edge.
 
-| Stage | |
-|---|---|
-| `f` or `map(f)` | the value becomes `f(value)` |
-| `filter(f)` | a value with `f(value) == 0` is dropped: the stages go on with the next value |
-| `reduce(f, FIRST)` | the accumulator, FIRST at the beginning, becomes `f(value, accumulator)`; the sink gets the accumulator once, when the source has no more values |
-| a coroutine | the value becomes what the coroutine yields next, and the value of the source is not used; values are dropped once the coroutine has finished |
-
-In place of `f` a stage may have a closure (`map(|x| x * 2)`,
-`reduce(|x, acc| x + acc, 0)`). The files and sockets are system calls
-which the compiler writes with the numbers of its target, as for the
-socket builtins, so a program with a graph is compiled for the system
-that runs it and needs machine code.
+The `main` of a program with a graph is `graph_begin("main", argc, argv)`,
+`main.graph()` and `graph_run()`, whose result is the status of the
+program. Such a program cannot define `main` itself. The files and sockets
+of `source` and `sink` are the system calls by name (`os_open`,
+`os_create`, `os_read`, `os_write`) and the socket builtins, so the same
+assembly runs on every system.
 
 An enum value is the address of new memory from `alloc_record`: the number
 of the variant and, from offset 8 on, the words of the value of a variant
@@ -2291,7 +2282,8 @@ L4:
 The value of a closure with a record is not an address of code: it
 cannot be given to `coro_create` or to the scheduler builtins, and a
 `call_ptr` that the program writes itself must do what the lines above
-do. The stages of a graph are closures without a record.
+do. `__call_fn` does it, and `lib/graph.al` calls the closures of a graph
+and of its parts with that.
 
 ## Self-hosting
 

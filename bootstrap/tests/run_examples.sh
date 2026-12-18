@@ -18,6 +18,9 @@ run_test() {
     example="$1"
     expected="$2"
     src="$EXAMPLES_DIR/$example"
+    # a program in a form that only the bootstrap compiles lies beside
+    # this script (pipeline.al: a graph without lib/graph.al)
+    [ -f "$BOOTDIR/tests/$example" ] && src="$BOOTDIR/tests/$example"
     
     if [ ! -f "$src" ]; then
         echo "  [SKIP] $example (file not found)"

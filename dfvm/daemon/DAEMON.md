@@ -135,7 +135,7 @@ program runs, and calls of the `export fn`s of a program.
 
 ### Graphs over several hosts
 
-In a graph of coroutines (`SYNTAX.md`, "Graphs of coroutines") `@NAME`
+In a graph (`SYNTAX.md`, "Graphs") `@NAME`
 says on which host a node runs:
 
 ```
@@ -151,6 +151,14 @@ graph main {
 
 `@NAME[]` is a group of hosts, any of which may be lost while the graph
 runs; "Groups of hosts" is about them.
+
+The parts of `lib/graph.al` and the routes of the program are nodes like
+any other and run on the host that they name: `@left/map(square)`,
+`@workers[]/filter(even)`, `@page/sink("stdout")`. What a part prints is
+the output of its host. A source or a sink opens its file or its
+connection on the host where it runs; `source("stdin")` is not there in
+such a graph, since the standard input of a part is its link to the
+daemon, and a page has no files and no sockets.
 
 The names mean nothing to the program. The request that starts the graph
 says what they are:

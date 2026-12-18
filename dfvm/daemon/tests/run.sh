@@ -1,6 +1,7 @@
 #!/bin/bash
 # Tests of the daemon dfvmd (check.py; graph_check.py for graphs over
-# several hosts, link_check.py for the encrypted connections between
+# several hosts, parts_check.py for the parts of lib/graph.al and a route
+# on hosts and groups, link_check.py for the encrypted connections between
 # daemons, move_check.py for hosts that are lost while a graph runs,
 # standby_check.py for graphs that outlive the daemon that started them;
 # daemons.py is what they share) and, with deno, of web/dfvm.js, which runs
@@ -30,7 +31,7 @@ export ALANG_COMPILER="$COMPILER" DFVM_AS
 
 bash dfvm/daemon/build.sh "$WORK/bin" > "$WORK/log" 2>&1 \
     || { cat "$WORK/log"; echo "FAIL: dfvmd does not build"; exit 1; }
-for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph dfvm/daemon/tests/keep lib/tests/group_test selfhost/parser selfhost/dfvm_as; do
+for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph dfvm/daemon/tests/parts dfvm/daemon/tests/keep lib/tests/group_test selfhost/parser selfhost/dfvm_as; do
     compile_asm "$t.al" "$WORK/$(basename "$t").dfasm" "$WORK/log" \
         || { cat "$WORK/log"; echo "FAIL: $t.al does not compile"; exit 1; }
 done
@@ -47,6 +48,8 @@ python3 dfvm/daemon/tests/check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/prog.dfasm" "$WORK/parser.dfasm" "$PORT" || fails=1
 python3 dfvm/daemon/tests/graph_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/graph.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
+python3 dfvm/daemon/tests/parts_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
+    "$WORK/parts.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
 python3 dfvm/daemon/tests/link_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/graph.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
 python3 dfvm/daemon/tests/move_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \

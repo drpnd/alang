@@ -144,7 +144,7 @@ its own, `via` `param` or `local`, with no `cap`.
 
 ## Graphs and routes
 
-A `graph` block of coroutines (`SYNTAX.md`, "Graphs of coroutines"):
+A `graph` block (`SYNTAX.md`, "Graphs"):
 
 ```
 {"name": "mandel", "kind": "coro", "file": 0, "line": 274,
@@ -156,19 +156,17 @@ A `graph` block of coroutines (`SYNTAX.md`, "Graphs of coroutines"):
 
 `edges` are channels (`via` `edge`); a node `reads` and `writes` them.
 `host` is the `@HOST` of a node, `group` 1 for `@HOST[]`, `copies` the
-text of its count, `args` the text of its other arguments.
-
-A graph from a source to a sink:
+text of its count, `args` the text of its other arguments. `fn` is a
+coroutine, a function or a graph of the program; with `"kind": "part"` it
+is a part of `lib/graph.al` (`source`, `sink`, `map`, `filter`, `reduce`,
+`broadcast`, `merge`, `concat`, `split`, `route`), whose `args` are its
+place or its function, and with `"kind": "route"` a route of the program
+(`routes` below):
 
 ```
-{"name": "main", "kind": "stream", "file": 0, "line": 7,
- "source": "file:input", "sink": "stdout",
- "stages": [{"how": "call", "fn": "double"},
-            {"how": "map", "closure": 1}]}
+{"fn": "source", "kind": "part", "line": 16, "args": "\"stdin\"",
+ "reads": [], "writes": [0]}
 ```
-
-`how` is `call`, `map`, `filter` or `reduce`; a stage is a function
-(`fn`) or a closure.
 
 A route:
 

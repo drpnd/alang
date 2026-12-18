@@ -752,23 +752,27 @@ compile_and_run "closure_multiple_calls"     'fn main() (r: i32) { let double = 
 compile_and_run "closure_address_nonzero"     'fn main() (r: i32) { let f = |x| x + 1; let addr = f; if addr > 0 { println(1) } else { println(0) }; mut r = 0 }'     "1"
 
 echo "--- Graph Pipeline Closures ---"
-# Graph closure tests require input files
+# The parts of lib/graph.al with closures; the numbers come from a file
 printf '\001\000\000\000\000\000\000\000\002\000\000\000\000\000\000\000\003\000\000\000\000\000\000\000' > "$TMPDIR/graph_cl_input.bin"
 
 compile_and_run "graph_closure_identity" \
-    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x) |> sink("stdout") }' \
+    'import "lib/graph.al"
+graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x) |> sink("stdout") }' \
     "123"
 
 compile_and_run "graph_closure_double" \
-    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> sink("stdout") }' \
+    'import "lib/graph.al"
+graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> sink("stdout") }' \
     "246"
 
 compile_and_run "graph_closure_add1" \
-    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x + 1) |> sink("stdout") }' \
+    'import "lib/graph.al"
+graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x + 1) |> sink("stdout") }' \
     "234"
 
 compile_and_run "graph_closure_filter" \
-    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> filter(|x| x > 1) |> sink("stdout") }' \
+    'import "lib/graph.al"
+graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> filter(|x| x > 1) |> sink("stdout") }' \
     "23"
 
 # A file sink replaces the file.  It was opened with the Linux flag value
@@ -776,7 +780,8 @@ compile_and_run "graph_closure_filter" \
 # its tail.  The input is 24 bytes, the old output file 40.
 printf '%s' "0123456789012345678901234567890123456789" > "$TMPDIR/graph_sink_out.bin"
 compile_and_run "graph_file_sink_runs" \
-    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> sink("file:'"$TMPDIR"'/graph_sink_out.bin") }' \
+    'import "lib/graph.al"
+graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> sink("file:'"$TMPDIR"'/graph_sink_out.bin") }' \
     ""
 TOTAL=$((TOTAL + 1))
 SINK_SIZE=$(wc -c < "$TMPDIR/graph_sink_out.bin" | tr -d ' ')
@@ -789,7 +794,8 @@ else
 fi
 
 compile_and_run "graph_closure_reduce" \
-    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> reduce(|x, acc| x + acc, 0) |> sink("stdout") }' \
+    'import "lib/graph.al"
+graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> reduce(|x, acc| x + acc, 0) |> sink("stdout") }' \
     "6"
 
 echo "--- Operator Chains ---"
@@ -817,28 +823,33 @@ echo "--- Regressions: review fixes of December 2026 ---"
 # Every closure stage used to share the slot fp-160, so a graph with two
 # closures called the last one for both stages (printed 201 202 203).
 compile_and_run "graph_closure_two_stages" \
-    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> map(|y| y + 100) |> sink("stdout") }' \
+    'import "lib/graph.al"
+graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> map(|y| y + 100) |> sink("stdout") }' \
     "102104106"
 
 compile_and_run "graph_closure_three_stages" \
-    'graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> filter(|y| y > 2) |> map(|z| z + 100) |> sink("stdout") }' \
+    'import "lib/graph.al"
+graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> map(|x| x * 2) |> filter(|y| y > 2) |> map(|z| z + 100) |> sink("stdout") }' \
     "104106"
 
-# Every coroutine stage used to keep its handle in x21.
+# Coroutines between the parts.  Every coroutine stage used to keep its
+# handle in x21, and a stage after a coroutine was ignored by the sink.
 compile_and_run "graph_coro_two_stages" \
-    'coro gen() (r: i64) { yield 10; yield 20; yield 30; yield 40 }
-coro gen2() (r: i64) { yield 7; yield 8; yield 9; yield 6 }
+    'import "lib/graph.al"
+coro gen(from: chan<i64>, to: chan<i64>) { for v in from { __chan_send_b(to, v * 10) } }
+coro gen2(from: chan<i64>, to: chan<i64>) { for v in from { __chan_send_b(to, v / 10 + 6) } }
 graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> gen |> gen2 |> sink("stdout") }' \
     "789"
 
-# A stage after a coroutine used to be ignored by the sink.
 compile_and_run "graph_coro_then_closure" \
-    'coro gen() (r: i64) { yield 10; yield 20; yield 30; yield 40 }
+    'import "lib/graph.al"
+coro gen(from: chan<i64>, to: chan<i64>) { for v in from { __chan_send_b(to, v * 10) } }
 graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> gen |> map(|x| x + 1) |> sink("stdout") }' \
     "112131"
 
 compile_and_run "graph_coro_then_fn" \
-    'coro gen() (r: i64) { yield 10; yield 20; yield 30; yield 40 }
+    'import "lib/graph.al"
+coro gen(from: chan<i64>, to: chan<i64>) { for v in from { __chan_send_b(to, v * 10) } }
 fn inc(x: i64) (r: i64) { mut r = x + 5 }
 graph main { source("file:'"$TMPDIR"'/graph_cl_input.bin") |> gen |> inc |> sink("stdout") }' \
     "152535"
@@ -3103,29 +3114,35 @@ compile_fails "error_parallel_for" \
     "line 2: nothing uses the value"
 for bad in 'f(1)' 'map(f, 1)' 'filter()' 'reduce(f)' 'reduce(f, 1) |> f' 'map(|a, b| a)' '3' '|> f'; do
     compile_fails "error_graph_stage: $bad" \
-        'fn f(x: i64) (r: i64) { mut r = x }
+        'import "lib/graph.al"
+fn f(x: i64) (r: i64) { mut r = x }
 graph g { source("file:x") |> '"$bad"' |> sink("stdout") }' \
-        "error: line 2: "
+        "error: line 3: "
 done
 compile_fails "error_graph_source_uri" \
-    'graph g { source("x") |> sink("stdout") }' \
-    "line 1: a source is file:PATH, tcp-listen:PORT or tcp:PORT: x"
+    'import "lib/graph.al"
+graph g { source("x") |> sink("stdout") }' \
+    "line 2: a source is file:PATH, tcp-listen:PORT, tcp:PORT or stdin: x"
 compile_fails "error_graph_sink_uri" \
-    'graph g { source("file:x") |> sink("out") }' \
-    "line 1: a sink is stdout, file:PATH or tcp:PORT: out"
+    'import "lib/graph.al"
+graph g { source("file:x") |> sink("out") }' \
+    "line 2: a sink is stdout, file:PATH or tcp:PORT: out"
 compile_fails "error_graph_without_sink" \
-    'graph g { source("file:x") }' \
-    "line 1: expected |> and a stage or sink"
+    'import "lib/graph.al"
+graph g { source("file:x") }' \
+    "line 2: a source reads no edge and writes one"
 
 # A stage whose name begins with s was taken for a source or a sink and
 # left out.
 printf '\003\000\000\000\000\000\000\000' > "$TMPDIR/graph_square.bin"
 compile_and_run "graph_stage_named_square" \
-    'fn square(x: i64) (r: i64) { mut r = x * x }
+    'import "lib/graph.al"
+fn square(x: i64) (r: i64) { mut r = x * x }
 graph g { source("file:'"$TMPDIR"'/graph_square.bin") |> square |> sink("stdout") }' \
     "9"
 compile_and_run "graph_reduce_from_a_constant" \
-    'let START: i64 = 40
+    'import "lib/graph.al"
+let START: i64 = 40
 fn add(x: i64, acc: i64) (r: i64) { mut r = x + acc }
 graph g { source("file:'"$TMPDIR"'/graph_square.bin") |> reduce(add, -START - 2) |> sink("stdout") }' \
     "-39"

@@ -3,14 +3,14 @@
 alang is a data flow language: a program is meant to be coroutines that
 pass values through channels. This chapter covers what is built, from
 the bottom up: coroutines, channels, the scheduler, waiting for sockets,
-threads, and graphs of coroutines, which put it all together. Everything
+threads, and graphs, which put it all together. Everything
 here runs in machine code (`dfvm-as --exec`, `--object`, `--run`); the
 web has coroutines and channels but no threads ([web, iOS and C](hosts.md)).
 
 Contents: [Coroutines](#coroutines) · [Channels and the scheduler](#channels-and-the-scheduler) ·
 [Waiting for sockets](#waiting-for-sockets-and-pipes) · [Threads](#threads-and-atomic-memory) ·
-[Graphs of coroutines](#graphs-of-coroutines) · [Stream pipelines](#stream-pipelines) ·
-[Which to use](#which-to-use)
+[Graphs](#graphs) ([parts of the library](#parts-of-the-library),
+[a route as a node](#a-route-as-a-node)) · [Which to use](#which-to-use)
 
 ## Coroutines
 
@@ -423,10 +423,11 @@ channels, `__par_for`, closures, schedulers, `lib/msg.al` and printing
 memory (use the atomics), the region and slab allocators, and resuming
 one coroutine from two threads.
 
-## Graphs of coroutines
+## Graphs
 
-A `graph` block wires its **nodes**, which are coroutines, functions and
-other graphs, together with channels, its **edges**. It replaces `main`,
+A `graph` block wires its **nodes** together with channels, its **edges**.
+A node is a coroutine, a function, a route, another graph, or a part of
+`lib/graph.al` such as `source("stdin")` or `map(F)`. It replaces `main`,
 needs `lib/graph.al`, and runs every
 node as a coroutine on a scheduler with up to as many threads as there
 are nodes (at most one per processor): nodes that only pass values on
@@ -641,38 +642,168 @@ graph main {
 - A graph cannot stand in itself. An imported file may have graphs with
   parameters; they run only as nodes of the graph of the program.
 
-`parser --emit-graph` and `tools/graphview` draw a program's coroutines,
-channels and graph block, and edit the block ([debugging and
-tools](debugging.md#seeing-the-graph-of-a-program)).
+### Parts of the library
 
-## Stream pipelines
+`lib/graph.al` has the nodes that most graphs need, so a program writes
+only its own steps:
 
-The older form of `graph` runs a pipeline from a source to a sink:
-`source("file:PATH")` reads 8-byte values from a file, `"tcp-listen:PORT"`
-and `"tcp:PORT"` from a connection; the stages are functions, `map(f)`,
-`filter(f)` and `reduce(f, first)`, also closures; `sink("stdout")`
-prints each value, `"file:PATH"` and `"tcp:PORT"` write 8 bytes each. Each
-block is up to three coroutines (read, compute, write) on threads of their
-own.
+| Part | Reads | Writes | What it does |
+|---|---|---|---|
+| `source(PLACE)` | | 1 | gives the values of a file, a connection or the standard input |
+| `sink(PLACE)` | 1 | | prints the values, or writes them to a file or a connection |
+| `map(F)` | 1 | 1 | `F(v)` for every value |
+| `filter(F)` | 1 | 1 | the values for which `F(v)` is true |
+| `reduce(F, FIRST)` | 1 | 1 | one value at the end: `r = F(v, r)` for every value, from `FIRST` |
+| `broadcast` | 1 | 1 or more | every value to each of its edges |
+| `merge` | 1 or more | 1 | the values of all its edges, as they come |
+| `concat` | 1 or more | 1 | all of its first edge, then all of the second, and so on |
+| `split(F)` | 1 | 2 | the values for which `F(v)` is true to the first edge, the others to the second |
+| `route(F)` | 1 | 1 or more | each value to edge number `F(v)`, from 0; -1 drops it |
 
-<!-- check: compile -->
 ```alang
-fn double(x: i64) (r: i64) { mut r = x * 2 }
+import "lib/graph.al"
+
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 0..n {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+
+fn square(x: i64) (r: i64) { mut r = x * x }
 
 graph main {
-    source("file:numbers.bin") |> double |> filter(|x| x > 3) |> sink("stdout")
+    let least: i64 = graph_num(0, 50)
+    small = chan<i64>(8)
+    large = chan<i64>(8)
+    first = chan<i64>(1)
+    second = chan<i64>(1)
+
+    numbers(10) |> map(square) |> split(|x| x < least) |> (small, large)
+    small |> reduce(|v, sum| v + sum, 0) |> first
+    large |> filter(|x| x % 2 == 1) |> reduce(|v, sum| v + sum, 0) |> second
+    (first, second) |> concat |> sink("stdout")
 }
 ```
 
-A program has either such pipelines or one graph of coroutines. New code
-should use graphs of coroutines.
+```output
+140
+81
+```
+
+- `F` is the name of a function or a closure, and a closure may use the
+  `let`s and parameters of its graph (`least` above). The compiler checks
+  it against the edges: one parameter (two for `reduce`: the value, and
+  what the calls before gave), the types, and what it gives: a value for
+  the next edge (`map`, `reduce`), a `bool` or a whole number (`filter`,
+  `split`), a whole number (`route`). A closure parameter without a type
+  gets the type of its edge.
+- `filter`, `broadcast`, `merge`, `concat`, `split` and `route` pass
+  values on, so all their edges carry one type. `map` may change it.
+- A part has copies and hosts like any node: `map[4](F)`,
+  `@left/filter(F)`, `@workers[]/map(F)`. Copies change the order of the
+  values. `reduce` does not run on a group of hosts.
+- Parts hand values on in batches of up to 64, so a chain of small steps
+  is fast: 10 million numbers from a file through two `map`s and a
+  `reduce` take about half a second on a laptop.
+- Your own names come first: a program with a coroutine `merge` gets that
+  one in its graphs.
+
+A **source** is `"file:PATH"`, `"stdin"`, `"tcp-listen:PORT"` (waits on
+that port of this machine for one connection) or `"tcp:PORT"` (connects
+to it). A **sink** is `"stdout"`, `"file:PATH"` (replaces the file) or
+`"tcp:PORT"`. Numbers travel as 8 bytes each, and `sink("stdout")` prints
+each on a line, as `println` does. On an edge of `msg` a source gives the
+bytes as they come, in messages of up to 64 KiB, and a sink writes the
+bytes of each message and frees it:
+
+<!-- check: run stdin="a graph of parts\n" -->
+```alang
+import "lib/graph.al"
+
+// Every small letter becomes a capital.
+fn upper(m: msg) (r: msg) {
+    let b: [u8] = msg_bytes(m)
+    for i in 0..b.len {
+        if b[i] >= 97 && b[i] <= 122 { mut b[i] = b[i] - 32 }
+    }
+    mut r = m
+}
+
+graph main {
+    source("stdin") |> upper |> sink("stdout")
+}
+```
+
+```output
+A GRAPH OF PARTS
+```
+
+The place may be any expression that gives a string, such as
+`graph_arg(0)`; one written as a string is checked by the compiler. A
+part that cannot go on stops the graph with a message, for example
+`graph main: source: cannot open the file numbers.bin`. A page has no
+files and no sockets, so `source` and sinks to files and connections stop
+the graph there; the other parts and `sink("stdout")` work.
+
+### A route as a node
+
+A [route](language.md#routes) of the program is a node that reads one
+edge. With an edge for each arm, a value goes to the edge of the first arm
+whose condition holds, and the edge gets what the handler of the arm gives:
+
+```alang
+import "lib/graph.al"
+
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 0..n {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+
+fn small(x: i64) (r: i64) { mut r = x }
+fn large(x: i64) (r: i64) { mut r = x / 100 }
+
+route size {
+    v if v < 100 => small,
+    _ => large
+}
+
+graph main {
+    few = chan<i64>(8)
+    many = chan<i64>(8)
+    first = chan<i64>(1)
+    second = chan<i64>(1)
+
+    numbers(1000) |> size |> (few, many)
+    few |> reduce(|v, sum| v + sum, 0) |> first
+    many |> reduce(|v, sum| v + sum, 0) |> second
+    (first, second) |> concat |> sink("stdout")
+}
+```
+
+```output
+4950
+4500
+```
+
+- With one edge, `numbers(1000) |> size |> show`, that edge gets what the
+  handlers give.
+- A value that no arm takes is dropped (a route without `_`).
+- The handlers are functions of one value that give one; their types are
+  those of the edges.
+- `route(F)` of the library is the other way: the values pass as they
+  are, and a function gives the number of the edge.
+
+`parser --emit-graph` and `tools/graphview` draw a program's coroutines,
+channels and graph block, and edit the block ([debugging and
+tools](debugging.md#seeing-the-graph-of-a-program)).
 
 ## Which to use
 
 | You need | Use |
 |---|---|
 | a generator, a state machine | a `coro` and `__coro_resume` |
-| stages that hand values on, on one machine | a `graph` block of coroutines and `chan<T>` edges |
+| stages that hand values on, on one machine | a `graph` block: your coroutines and functions, the parts of `lib/graph.al`, and `chan<T>` edges |
 | the same stages over several machines or pages | the same `graph` with `@HOST/` nodes and `dfvmd` |
 | a server with many connections | one scheduler, a coroutine per connection, `__io_wait`, `lib/http.al` |
 | a loop over a big array on every core | `__par_for` with a closure or function |

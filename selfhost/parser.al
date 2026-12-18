@@ -19,7 +19,7 @@
 //   memory, output; globals; lexer; float literals;
 //   tokens; syntax tree nodes; types and slices; bools; closures;
 //   expressions; statements and blocks; functions; constants and
-//   globals; graphs of coroutines; imports, modules, extern and export,
+//   globals; graphs; imports, modules, extern and export,
 //   structs and enums; errors; routes, pipelines and the program;
 //   tables of the program (variables, types, structs, globals, names,
 //   enums); start-up and parsing;
@@ -29,7 +29,7 @@
 //   closures; expressions; calls; branches and loops; values of several
 //   words (slices and structs) and their way through the heap; places
 //   (variables, fields, elements, addresses) and struct values; slices;
-//   enums and match; statements; kernel functions; routes and graphs; the
+//   enums and match; statements; kernel functions; routes; the
 //   program; the output file; the interpreter (--run-dfvm) and its
 //   floats; the graph of the program (--emit-graph); the command line.
 
@@ -42,6 +42,8 @@ let g_out_arg: string = 0
 let g_route_name: string = 0
 let g_route_count: i64 = 0
 let g_route_state: i64 = 0
+let g_route_tok: i64 = 0    // for every route 64 words: the first token of
+                            //   the condition of each arm, 0 without one
 
 // === The system: files, memory, output ===
 //
@@ -203,17 +205,8 @@ let g_glob_cap: i64 = 512      // room in the tables of globals (glob_add)
 let g_const_bad: i64 = 0
 // const_eval: globals with an index below this one may be used
 let g_const_limit: i64 = 0
-let g_graph_transforms: i64 = 0
-let g_graph_count: i64 = 0
-let g_graph_types: i64 = 0
-let g_graph_reduces: i64 = 0
-let g_graph_closures: i64 = 0
 let g_closure_counter: i64 = 0
 let PIPE_CODE: i64 = 31862
-let g_graph_block_count: i64 = 0
-let g_graph_src_uris: i64 = 0
-let g_graph_sink_uris: i64 = 0
-let g_graph_block_starts: i64 = 0
 let g_is_coro: i64 = 0
 // 1 for every syntax node of a function declared with `kernel fn`: a byte
 // for each node.
@@ -273,8 +266,6 @@ let g_cur_file: i64 = 0
 let g_fn_where: i64 = 0
 let g_glob_where: i64 = 0
 let g_glob_ty: i64 = 0
-let g_graph_block_names: i64 = 0
-let g_graph_block_where: i64 = 0
 let g_route_where: i64 = 0
 let g_gp_where: i64 = 0
 let g_emit_graph: i64 = 0       // 1 with --emit-graph
@@ -4672,7 +4663,7 @@ fn fl_int_bits(v: i64, p: i64) (r: i64)
     }
 }
 
-// === Graphs of coroutines ===
+// === Graphs ===
 //
 //   graph NAME {
 //       jobs = chan<i64>(8)                          an edge
@@ -4681,10 +4672,10 @@ fn fl_int_bits(v: i64, p: i64) (r: i64)
 //       (a, b) |> merge |> @page/draw
 //   }
 //
-// A graph whose first statement is not source("...") is of this form.
-// Its nodes are coroutines, functions and other graphs, its edges
-// channels.  A node gets the channels it reads, then those it writes, then
-// the arguments in its parentheses.  @HOST/ names the host that runs it and
+// Its nodes are coroutines, functions, routes, other graphs and the parts
+// of lib/graph.al (source, sink, map, ...), its edges channels.  A
+// coroutine gets the channels it reads, then those it writes, then the
+// arguments in its parentheses.  @HOST/ names the host that runs it and
 // [N] how many copies run there; @HOST[]/ names a group of hosts, which all
 // run the node, and which may come and go.  Between two nodes |> is an edge
 // without a name.
@@ -4709,14 +4700,18 @@ let g_gp_edges: i64 = 0     //   nodes), +8 the type of the values (0: not
                             //   that write it, +32 those that read it,
                             //   +40 its size, an expression; 0 for a
                             //   parameter of the graph
-let g_gp_node: i64 = 0      // nodes of 80 bytes: the name, +8 the host
+let g_gp_node: i64 = 0      // nodes of 96 bytes: the name, +8 the host
 let g_gp_nodes: i64 = 0     //   (0: none), +16 the line, +24 how many
                             //   copies (0: one), +32 the arguments, +40
                             //   and +48 the ports read and written, +56
                             //   1 when the host is a group, +64 the
                             //   names in the arguments (clo_free_names),
                             //   +72 the graph that the node is, plus 1
-                            //   (0: a coroutine or a function)
+                            //   (0: none), +80 the part of the library
+                            //   that it is (gp_part_kind), 11 for a route
+                            //   of the program, 0 for a coroutine, a
+                            //   function or a graph, +88 the number of
+                            //   that route
 let g_gp_port: i64 = 0      // ports of 16 bytes, the edge and the next
 let g_gp_ports: i64 = 1     //   port of the node; 0 ends a list.  One
                             //   table for all graphs
@@ -4725,6 +4720,13 @@ let g_gp_last: i64 = 0      //   the last
 let g_gp_ecall: i64 = 0     // for every edge the call of graph_edge that
                             //   describes it (0 for a parameter)
 let g_gp_params: i64 = 0    // the parameters of the graph (parse_params)
+let g_gp_pck: i64 = 0       // the closures of parts, 48 bytes each: the
+let g_gp_pcks: i64 = 0      //   call of graph_part, the closure, the kind
+let g_gp_pck_cap: i64 = 0   //   of the part, the types of the edges it
+                            //   reads and writes, the line (gp_ck_part)
+let g_gp_rcoro: i64 = 0     // for every route two words: 1 when its
+                            //   coroutine as a node is written, with one
+                            //   edge and with one for each arm
 
 // A program may have several graphs.  The variables above and the places
 // below are those of one of them, the open one; the others wait in records
@@ -4843,7 +4845,7 @@ fn gp_new(name: string, line: i64) (r: i64)
     mut g_gp_where = line
     mut g_gp_edge = malloc(49152)
     mut g_gp_edges = 0
-    mut g_gp_node = malloc(81920)
+    mut g_gp_node = malloc(98304)
     mut g_gp_nodes = 0
     mut g_gp_st = malloc(24576)
     mut g_gp_nst = 0
@@ -5064,7 +5066,7 @@ fn gp_group_differs(at: i64, n: i64, host: i64, group: i64) (r: i64)
     let p: i64 = 0
     mut r = 0
     while i < n {
-        mut p = at + i * 80
+        mut p = at + i * 96
         if __mem_load(p + 8) != 0 && r == 0 {
             if my_str_eq(__mem_load(p + 8), host) == 1 {
                 if __mem_load(p + 56) != group { mut r = 1 }
@@ -5136,7 +5138,7 @@ fn gp_parse_node() (r: i64)
         }
         if ok == 0 { mut e = error_at(cur_line(), "a node on a host is written @HOST/NODE, on a group of hosts @HOST[]/NODE", host) }
     }
-    if ok == 1 && cur_type() != 1 {
+    if ok == 1 && cur_type() != 1 && is_kw(24) == 0 {
         mut e = error_at(cur_line(), "expected a node or an edge of the graph (a name that is not a word of the language)", 0)
         mut ok = 0
     }
@@ -5147,13 +5149,15 @@ fn gp_parse_node() (r: i64)
     mut r = 0 - 1
     if ok == 1 {
         mut name = cur_val()
+        // route(F), the part of the library
+        if is_kw(24) == 1 { mut name = "route" + 0 }
         mut line = cur_line()
         mut tn = g_tok_idx
         mut e = advance()
         if host != 0 {
             if gp_edge_find(name) >= 0 { mut e = error_at(line, "an edge belongs to no host, only a node does", name) }
         }
-        mut nd = g_gp_node + g_gp_nodes * 80
+        mut nd = g_gp_node + g_gp_nodes * 96
         __mem_store(nd, name)
         __mem_store(nd + 8, host)
         __mem_store(nd + 16, line)
@@ -5297,11 +5301,11 @@ fn gp_parse_chain() (r: i64)
             if nd >= 0 && prev >= 0 {
                 // an edge without a name, with the line of its reader
                 mut e = gp_edge_add(0, 0, emit_int(8), line)
-                mut r = gp_port_add(g_gp_node + prev * 80 + 48, e)
-                mut r = gp_port_add(g_gp_node + nd * 80 + 40, e)
+                mut r = gp_port_add(g_gp_node + prev * 96 + 48, e)
+                mut r = gp_port_add(g_gp_node + nd * 96 + 40, e)
             }
-            if nd >= 0 && prev < 0 { __mem_store(g_gp_node + nd * 80 + 40, __mem_load(before)) }
-            if nd < 0 && prev >= 0 { __mem_store(g_gp_node + prev * 80 + 48, __mem_load(here)) }
+            if nd >= 0 && prev < 0 { __mem_store(g_gp_node + nd * 96 + 40, __mem_load(before)) }
+            if nd < 0 && prev >= 0 { __mem_store(g_gp_node + prev * 96 + 48, __mem_load(here)) }
             if nd < 0 && prev < 0 {
                 mut r = error_at(line, "two edges follow each other: a node must stand between them", 0)
             }
@@ -5335,7 +5339,7 @@ fn gp_directions() (r: i64)
     let p: i64 = 0
     let e: i64 = 0
     while i < g_gp_nodes {
-        mut nd = g_gp_node + i * 80
+        mut nd = g_gp_node + i * 96
         mut p = __mem_load(nd + 40)
         while p > 0 {
             mut e = g_gp_edge + __mem_load(g_gp_port + p * 16) * 48
@@ -5694,12 +5698,13 @@ fn gp_check(before: i64) (r: i64)
     let e: i64 = 0
     let wrote: i64 = 0
     let bad: i64 = 0
+    let k: i64 = 0
     mut bad = g_compile_errors
     if g_gp_nodes == 0 && before == 0 {
         mut r = error_at(g_gp_line, "this graph has no nodes", g_gp_name)
     }
     while i < g_gp_nodes {
-        mut nd = g_gp_node + i * 80
+        mut nd = g_gp_node + i * 96
         mut f = gp_function(__mem_load(nd))
         mut g = gp_find(__mem_load(nd))
         if f != 0 {
@@ -5711,7 +5716,20 @@ fn gp_check(before: i64) (r: i64)
                 __mem_store(e + 200, __mem_load(e + 200) + 1)
                 mut r = gp_check_use(nd, g)
             } else {
-                mut r = error_at(__mem_load(nd + 16), "there is no edge, coroutine, function or graph with this name", __mem_load(nd))
+                mut k = eg_route_find(__mem_load(nd))
+                if k >= 0 {
+                    __mem_store(nd + 80, 11)
+                    __mem_store(nd + 88, k)
+                    mut r = gp_check_route(nd, k)
+                } else {
+                    mut k = gp_part_kind(__mem_load(nd))
+                    if k > 0 {
+                        __mem_store(nd + 80, k)
+                        mut r = gp_check_part(nd, k)
+                    } else {
+                        mut r = error_at(__mem_load(nd + 16), "there is no edge, coroutine, function, route, graph or part of the library with this name", __mem_load(nd))
+                    }
+                }
             }
         }
         mut i = i + 1
@@ -5737,7 +5755,9 @@ fn gp_check(before: i64) (r: i64)
         }
         mut i = i + 1
     }
+    mut r = gp_part_types()
     if g_compile_errors == bad { mut r = gp_edge_types() }
+    if g_compile_errors == bad { mut r = gp_part_done() }
     mut r = 0
 }
 
@@ -5752,7 +5772,7 @@ fn gp_walk(g: i64) (r: i64)
     mut rec = g_gp_graph + g * 256
     __mem_store(rec + 208, 1)
     while i < __mem_load(rec + 48) {
-        mut nd = __mem_load(rec + 40) + i * 80
+        mut nd = __mem_load(rec + 40) + i * 96
         mut h = __mem_load(nd + 72) - 1
         if h >= 0 {
             if __mem_load(g_gp_graph + h * 256 + 208) == 1 {
@@ -5793,12 +5813,13 @@ fn gp_free_add(l: i64, name: string) (r: i64)
     if have == 0 { mut r = emit_stmtlist(emit_ident(name), l) }
 }
 
-// The closure that makes the coroutine of a copy of the node nd with the
-// function f: || __coro_create(f, its channels, its arguments).  A function
-// of one value is run by a coroutine of the library.  The closure takes
+// The closure that makes the coroutine of a copy of the node nd, which is
+// the coroutine named name: || __coro_create(name, its channels, its
+// arguments).  With co 0 the node is a function of one value that gives
+// nothing, which a coroutine of the library calls.  The closure takes
 // over the variables of its arguments and those with the numbers of its
 // edges (as parse_closure notes them).
-fn gp_closure(nd: i64, f: i64) (r: i64)
+fn gp_closure(nd: i64, name: string, co: i64) (r: i64)
 {
     let head: i64 = 0
     let last: i64 = 0
@@ -5808,12 +5829,7 @@ fn gp_closure(nd: i64, f: i64) (r: i64)
     let fr: i64 = 0
     let ev: string = 0
     let get: string = 0
-    let name: string = 0
-    mut name = __mem_load(nd)
-    if __mem_load(g_ast_kind + f * 8) != 24 {
-        mut name = "graph_map"
-        if __mem_load(nd + 48) == 0 { mut name = "graph_each" }
-    }
+    if co == 0 { mut name = "graph_each" }
     mut fr = __mem_load(nd + 64)
     mut head = emit_stmtlist(emit_ident(name), 0)
     mut last = head
@@ -5831,18 +5847,880 @@ fn gp_closure(nd: i64, f: i64) (r: i64)
         mut get = "graph_writes"
         mut way = way + 1
     }
-    if __mem_load(g_ast_kind + f * 8) != 24 {
+    if co == 0 {
         mut w = emit_stmtlist(emit_ident(__mem_load(nd)), 0)
     } else {
         mut w = __mem_load(nd + 32)
     }
     __mem_store(g_ast_b + last * 8, w)
     mut w = emit_call("__coro_create", head)
-    __mem_store(g_ast_line + w * 8, __mem_load(nd + 16))
-    mut fr = emit_node(28, 0, 0, fr, 0)
-    mut r = emit_node(27, 0, 0, w, fr)
+    mut r = gp_closure_of(nd, w, fr)
+}
+
+// --- parts of the library and routes as nodes ---
+//
+// A node whose name is no function, coroutine or graph of the program is a
+// route of the program, or a part of lib/graph.al:
+//   source(URI) sink(URI) map(F) filter(F) reduce(F, FIRST) broadcast
+//   merge concat split(F) route(F)
+// F is the name of a function, a closure, or any other value that is a
+// function.  A part gets the closure || graph_part(KIND, its node, F,
+// FIRST), a source or a sink || graph_io(KIND, its node, URI): the library
+// has the coroutines.  A route gets a coroutine that the compiler writes
+// (gp_route_coro).
+
+// The kind of the part with this name, or 0.
+fn gp_part_kind(name: string) (r: i64)
+{
+    mut r = 0
+    if my_str_eq(name, "source") == 1 { mut r = 1 }
+    if my_str_eq(name, "sink") == 1 { mut r = 2 }
+    if my_str_eq(name, "map") == 1 { mut r = 3 }
+    if my_str_eq(name, "filter") == 1 { mut r = 4 }
+    if my_str_eq(name, "reduce") == 1 { mut r = 5 }
+    if my_str_eq(name, "broadcast") == 1 { mut r = 6 }
+    if my_str_eq(name, "merge") == 1 { mut r = 7 }
+    if my_str_eq(name, "concat") == 1 { mut r = 8 }
+    if my_str_eq(name, "split") == 1 { mut r = 9 }
+    if my_str_eq(name, "route") == 1 { mut r = 10 }
+}
+
+// How a part is written, and what it reads and writes, for messages.
+fn gp_part_form(kind: i64) (r: string)
+{
+    mut r = "source(URI)"
+    if kind == 2 { mut r = "sink(URI)" }
+    if kind == 3 { mut r = "map(F)" }
+    if kind == 4 { mut r = "filter(F)" }
+    if kind == 5 { mut r = "reduce(F, FIRST)" }
+    if kind == 6 { mut r = "broadcast" }
+    if kind == 7 { mut r = "merge" }
+    if kind == 8 { mut r = "concat" }
+    if kind == 9 { mut r = "split(F)" }
+    if kind == 10 { mut r = "route(F)" }
+}
+fn gp_part_rule(kind: i64) (r: string)
+{
+    mut r = "a source reads no edge and writes one"
+    if kind == 2 { mut r = "a sink reads one edge and writes none" }
+    if kind == 3 { mut r = "map reads one edge and writes one" }
+    if kind == 4 { mut r = "filter reads one edge and writes one" }
+    if kind == 5 { mut r = "reduce reads one edge and writes one" }
+    if kind == 6 { mut r = "broadcast reads one edge and writes one or more" }
+    if kind == 7 { mut r = "merge reads one or more edges and writes one" }
+    if kind == 8 { mut r = "concat reads one or more edges and writes one" }
+    if kind == 9 { mut r = "split reads one edge and writes two: the first for the values that fit" }
+    if kind == 10 { mut r = "route reads one edge and writes one or more" }
+}
+
+// What a URI that is written as a string names: 1 tcp-listen:PORT,
+// 2 tcp:PORT, 3 file:PATH, 4 stdin, 5 stdout, 0 nothing.  -1 when the
+// port is none, or the path is empty.
+fn gp_uri_kind(uri: string) (r: i64)
+{
+    let at: i64 = 0
+    let i: i64 = 0
+    let c: i64 = 0
+    let port: i64 = 0
+    mut r = 0
+    if uri_starts_with(uri, "tcp-listen:") == 1 {
+        mut r = 1
+        mut at = 11
+    }
+    if uri_starts_with(uri, "tcp:") == 1 {
+        mut r = 2
+        mut at = 4
+    }
+    if uri_starts_with(uri, "file:") == 1 {
+        mut r = 3
+        if __byte_load(uri, 5) == 0 { mut r = 0 - 1 }
+    }
+    if my_str_eq(uri, "stdin") == 1 { mut r = 4 }
+    if my_str_eq(uri, "stdout") == 1 { mut r = 5 }
+    if at > 0 {
+        mut c = __byte_load(uri, at)
+        if c == 0 { mut r = 0 - 1 }
+        while c != 0 {
+            if c < 48 || c > 57 || i > 5 {
+                mut r = 0 - 1
+            } else {
+                mut port = port * 10 + c - 48
+            }
+            mut i = i + 1
+            mut c = __byte_load(uri, at + i)
+        }
+        if port > 65535 { mut r = 0 - 1 }
+    }
+}
+
+// 1 when name is a parameter of the open graph or a let of it.
+fn gp_local(name: string) (r: i64)
+{
+    let p: i64 = 0
+    let s: i64 = 0
+    mut r = 0
+    mut p = g_gp_params
+    while p > 0 {
+        if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + p * 8) * 8), name) == 1 { mut r = 1 }
+        mut p = __mem_load(g_ast_b + p * 8)
+    }
+    mut p = g_gp_code
+    while p > 0 {
+        mut s = __mem_load(g_ast_a + p * 8)
+        if __mem_load(g_ast_kind + s * 8) == 10 {
+            if my_str_eq(__mem_load(g_ast_val + s * 8), name) == 1 { mut r = 1 }
+        }
+        mut p = __mem_load(g_ast_b + p * 8)
+    }
+}
+
+// The function of the program that the expression e names, or 0: e is a
+// closure, or any other value.
+fn gp_named_fn(e: i64) (r: i64)
+{
+    mut r = 0
+    if e > 0 {
+        if __mem_load(g_ast_kind + e * 8) == 3 {
+            mut r = gp_function(__mem_load(g_ast_val + e * 8))
+            if r != 0 {
+                if gp_local(__mem_load(g_ast_val + e * 8)) == 1 { mut r = 0 }
+            }
+        }
+    }
+}
+
+// The type of the first parameter of the list l (or of its first result),
+// 0 when it says none; and of the second.
+fn gp_type_1(l: i64) (r: i64)
+{
+    mut r = 0
+    if l > 0 { mut r = __mem_load(g_ast_a + __mem_load(g_ast_a + l * 8) * 8) }
+}
+fn gp_type_2(l: i64) (r: i64)
+{
+    mut r = 0
+    if l > 0 { mut r = gp_type_1(__mem_load(g_ast_b + l * 8)) }
+}
+
+// The first edge of the node nd that it reads (way 0) or writes (1), -1
+// when there is none.
+fn gp_first_edge(nd: i64, way: i64) (r: i64)
+{
+    let p: i64 = 0
+    mut r = 0 - 1
+    mut p = __mem_load(nd + 40 + way * 8)
+    if p > 0 { mut r = __mem_load(g_gp_port + p * 16) }
+}
+
+// 1 when t is a type of whole numbers, 2 when it is bool, 0 otherwise.
+fn gp_whole(t: i64) (r: i64)
+{
+    mut r = 0
+    if t >= TY_I8 && t <= TY_U64 { mut r = 1 }
+    if t == TY_INT { mut r = 1 }
+    if t == TY_BOOL { mut r = 2 }
+}
+
+// The function or closure e of the part nd, which reads the edge ein and
+// writes eout: what it takes and gives says what the edges carry.
+fn gp_check_f(nd: i64, kind: i64, e: i64, ein: i64, eout: i64) (r: i64)
+{
+    let f: i64 = 0
+    let want: i64 = 0
+    let params: i64 = 0
+    let rets: i64 = 0
+    let t: i64 = 0
+    let line: i64 = 0
+    let form: string = 0
+    mut line = __mem_load(nd + 16)
+    mut form = gp_part_form(kind)
+    mut want = 1
+    if kind == 5 { mut want = 2 }
+    mut r = 0
+    if __mem_load(g_ast_kind + e * 8) == 27 {
+        if __mem_load(g_ast_val + e * 8) != want {
+            if kind == 5 {
+                mut r = error_at(line, "the closure of reduce takes two parameters, the value and what the calls before gave", 0)
+            } else {
+                mut r = error_at(line, "the closure of a part takes one parameter, the value", form)
+            }
+        } else {
+            mut params = __mem_load(g_ast_a + e * 8)
+            mut rets = __mem_load(g_ast_a + __mem_load(g_ast_c + e * 8) * 8)
+            mut r = gp_edge_use(nd, ein, gp_type_1(params))
+            if kind == 5 { mut r = gp_edge_use(nd, eout, gp_type_2(params)) }
+            if kind == 3 || kind == 5 {
+                if rets > 0 { mut r = gp_edge_use(nd, eout, gp_type_1(rets)) }
+            }
+        }
+    } else {
+        mut f = gp_named_fn(e)
+        if f != 0 {
+            mut params = __mem_load(g_ast_a + f * 8)
+            mut rets = __mem_load(g_ast_b + f * 8)
+            if __mem_load(g_ast_kind + f * 8) == 24 {
+                mut r = error_at(line, "F is a function or a closure, and this is a coroutine", __mem_load(g_ast_val + f * 8))
+                mut f = 0
+            }
+        }
+        if f != 0 {
+            if gp_count(params) != want || gp_count(rets) != 1 {
+                if kind == 5 {
+                    mut r = error_at(line, "the function of reduce takes two values, the value and what the calls before gave, and gives one", __mem_load(g_ast_val + f * 8))
+                } else {
+                    mut r = error_at(line, str_join("the function of a part takes one value and gives one; the part is ", form), __mem_load(g_ast_val + f * 8))
+                }
+            } else {
+                mut t = gp_type_1(rets)
+                mut r = gp_edge_use(nd, ein, gp_type_1(params))
+                if kind == 3 { mut r = gp_edge_use(nd, eout, t) }
+                if kind == 5 {
+                    mut r = gp_edge_use(nd, eout, gp_type_2(params))
+                    if t != gp_type_2(params) {
+                        mut r = error_at(line, "the function of reduce gives what its second parameter takes: what the calls before gave", __mem_load(g_ast_val + f * 8))
+                    }
+                }
+                if kind == 4 || kind == 9 {
+                    if gp_whole(t) == 0 {
+                        mut r = error_at(line, str_join(str_join("the function of ", form), " says yes or no: it gives a bool or a whole number, and this one gives"), ty_name(t))
+                    }
+                }
+                if kind == 10 {
+                    if gp_whole(t) != 1 {
+                        mut r = error_at(line, "the function of route(F) gives the number of an edge, a whole number, and this one gives", ty_name(t))
+                    }
+                }
+            }
+        }
+    }
+    mut r = 0
+}
+
+// The node nd is a part of the library of this kind: its edges and its
+// arguments.
+fn gp_check_part(nd: i64, kind: i64) (r: i64)
+{
+    let nin: i64 = 0
+    let nout: i64 = 0
+    let args: i64 = 0
+    let want: i64 = 0
+    let ok: i64 = 0
+    let line: i64 = 0
+    let a: i64 = 0
+    let k: i64 = 0
+    mut line = __mem_load(nd + 16)
+    mut nin = gp_port_count(__mem_load(nd + 40))
+    mut nout = gp_port_count(__mem_load(nd + 48))
+    mut args = __mem_load(nd + 32)
+    if kind == 1 && nin == 0 && nout == 1 { mut ok = 1 }
+    if kind == 2 && nin == 1 && nout == 0 { mut ok = 1 }
+    if kind >= 3 && kind <= 5 && nin == 1 && nout == 1 { mut ok = 1 }
+    if kind == 6 && nin == 1 && nout >= 1 { mut ok = 1 }
+    if (kind == 7 || kind == 8) && nin >= 1 && nout == 1 { mut ok = 1 }
+    if kind == 9 && nin == 1 && nout == 2 { mut ok = 1 }
+    if kind == 10 && nin == 1 && nout >= 1 { mut ok = 1 }
+    if ok == 0 {
+        mut r = error_at(line, gp_part_rule(kind), 0)
+        mut r = err_puts("  here it reads ")
+        mut r = err_num(nin)
+        mut r = err_puts(" and writes ")
+        mut r = err_num(nout)
+        mut r = err_newline()
+    }
+    if __mem_load(nd + 56) == 1 {
+        if nin != 1 {
+            mut r = error_at(line, "a node on a group of hosts reads one edge, whose values are the work that the hosts share", __mem_load(nd))
+            mut ok = 0
+        }
+        if kind == 5 {
+            mut r = error_at(line, "reduce keeps what it has from one value to the next, so it does not run on a group of hosts", 0)
+            mut ok = 0
+        }
+    }
+    mut want = 1
+    if kind == 5 { mut want = 2 }
+    if kind >= 6 && kind <= 8 { mut want = 0 }
+    if gp_count(args) != want {
+        mut r = error_at(line, "the arguments of this part do not fit: it is written", gp_part_form(kind))
+        mut ok = 0
+    }
+    if ok == 1 && want > 0 {
+        mut a = __mem_load(g_ast_a + args * 8)
+        if kind <= 2 {
+            if __mem_load(g_ast_kind + a * 8) == 2 {
+                mut k = gp_uri_kind(__mem_load(g_ast_val + a * 8))
+                if k < 0 {
+                    mut r = error_at(line, "tcp-listen: and tcp: need a port (a number up to 65535), and file: a path", __mem_load(g_ast_val + a * 8))
+                } else {
+                    if kind == 1 && (k < 1 || k > 4) {
+                        mut r = error_at(line, "a source is file:PATH, tcp-listen:PORT, tcp:PORT or stdin", __mem_load(g_ast_val + a * 8))
+                    }
+                    if kind == 2 && k != 2 && k != 3 && k != 5 {
+                        mut r = error_at(line, "a sink is stdout, file:PATH or tcp:PORT", __mem_load(g_ast_val + a * 8))
+                    }
+                }
+            }
+            if __mem_load(g_ast_kind + a * 8) == 1 || __mem_load(g_ast_kind + a * 8) == 26 {
+                mut r = error_at(line, "the place of a source or a sink is a string, as in", "source(\"file:PATH\")")
+            }
+        } else {
+            mut r = gp_check_f(nd, kind, a, gp_first_edge(nd, 0), gp_first_edge(nd, 1))
+        }
+    }
+    mut r = 0
+}
+
+// The node nd is the route number rt of the program: it reads one edge
+// and writes one, or one for each arm.  The handlers say what the edges
+// carry.
+fn gp_check_route(nd: i64, rt: i64) (r: i64)
+{
+    let hands: i64 = 0
+    let n: i64 = 0
+    let nin: i64 = 0
+    let nout: i64 = 0
+    let line: i64 = 0
+    let j: i64 = 0
+    let h: i64 = 0
+    let f: i64 = 0
+    let p: i64 = 0
+    mut line = __mem_load(nd + 16)
+    mut hands = __mem_load(g_route_state + rt * 40 + 48)
+    mut n = __mem_load(g_route_state + rt * 40 + 64)
+    mut nin = gp_port_count(__mem_load(nd + 40))
+    mut nout = gp_port_count(__mem_load(nd + 48))
+    if __mem_load(nd + 32) != 0 {
+        mut r = error_at(line, "a route as a node has no arguments", __mem_load(nd))
+    }
+    if nin != 1 || (nout != 1 && nout != n) {
+        mut r = error_at(line, "a route as a node reads one edge, and writes one edge or one for each of its arms", __mem_load(nd))
+        mut r = err_puts("  here it reads ")
+        mut r = err_num(nin)
+        mut r = err_puts(" and writes ")
+        mut r = err_num(nout)
+        mut r = err_puts(", and the route has ")
+        mut r = err_num(n)
+        mut r = err_puts(" arms")
+        mut r = err_newline()
+    } else {
+        mut p = __mem_load(nd + 48)
+        while j < n {
+            mut h = __mem_load(hands + j * 8)
+            mut f = 0
+            if h != 0 { mut f = gp_function(h) }
+            if f != 0 {
+                if __mem_load(g_ast_kind + f * 8) == 24 { mut f = 0 }
+            }
+            if f == 0 {
+                mut r = error_at(line, "the handler of a route is not a function of the program", h)
+            } else {
+                // every handler takes the same (ck_route_type)
+                if gp_count(__mem_load(g_ast_a + f * 8)) == 1 && j == 0 {
+                    mut r = gp_edge_use(nd, gp_first_edge(nd, 0), gp_type_1(__mem_load(g_ast_a + f * 8)))
+                }
+                if gp_count(__mem_load(g_ast_b + f * 8)) != 1 {
+                    mut r = error_at(line, "as a node a route sends on what its handlers give, and this handler does not give one value", h)
+                } else {
+                    mut r = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), gp_type_1(__mem_load(g_ast_b + f * 8)))
+                }
+            }
+            if nout != 1 { mut p = __mem_load(g_gp_port + p * 16 + 8) }
+            mut j = j + 1
+        }
+    }
+    mut r = 0
+}
+
+// The first type that an edge of the node nd has, or 0.
+fn gp_part_type(nd: i64) (r: i64)
+{
+    let way: i64 = 0
+    let p: i64 = 0
+    let t: i64 = 0
+    mut r = 0
+    while way < 2 {
+        mut p = __mem_load(nd + 40 + way * 8)
+        while p > 0 {
+            mut t = __mem_load(g_gp_edge + __mem_load(g_gp_port + p * 16) * 48 + 8)
+            if r == 0 { mut r = t }
+            mut p = __mem_load(g_gp_port + p * 16 + 8)
+        }
+        mut way = way + 1
+    }
+}
+
+// The edges of the node nd that have no type yet get t: 1 when one did.
+fn gp_part_spread(nd: i64, t: i64) (r: i64)
+{
+    let way: i64 = 0
+    let p: i64 = 0
+    let e: i64 = 0
+    mut r = 0
+    while way < 2 {
+        mut p = __mem_load(nd + 40 + way * 8)
+        while p > 0 {
+            mut e = g_gp_edge + __mem_load(g_gp_port + p * 16) * 48
+            if __mem_load(e + 8) == 0 {
+                __mem_store(e + 8, t)
+                mut r = 1
+            }
+            mut p = __mem_load(g_gp_port + p * 16 + 8)
+        }
+        mut way = way + 1
+    }
+}
+
+// 1 when all edges of a part of this kind carry one type.
+fn gp_one_type(kind: i64) (r: i64)
+{
+    mut r = 0
+    if kind == 4 { mut r = 1 }
+    if kind >= 6 && kind <= 10 { mut r = 1 }
+}
+
+// The types of the edges that only parts use.  A part that passes values
+// on has one type on all its edges.  map and reduce have the types that
+// their function says; where it says none, what they read and what they
+// write is of one type.
+fn gp_part_types() (r: i64)
+{
+    let again: i64 = 0
+    let i: i64 = 0
+    let nd: i64 = 0
+    let kind: i64 = 0
+    let t: i64 = 0
+    mut again = 1
+    while again == 1 {
+        mut again = 0
+        mut i = 0
+        while i < g_gp_nodes {
+            mut nd = g_gp_node + i * 96
+            if gp_one_type(__mem_load(nd + 80)) == 1 {
+                mut t = gp_part_type(nd)
+                if t != 0 {
+                    if gp_part_spread(nd, t) == 1 { mut again = 1 }
+                }
+            }
+            mut i = i + 1
+        }
+        mut i = 0
+        while i < g_gp_nodes && again == 0 {
+            mut nd = g_gp_node + i * 96
+            mut kind = __mem_load(nd + 80)
+            if kind == 3 || kind == 5 {
+                mut t = gp_part_type(nd)
+                if t != 0 {
+                    if gp_part_spread(nd, t) == 1 { mut again = 1 }
+                }
+            }
+            mut i = i + 1
+        }
+    }
+    mut r = 0
+}
+
+// The types of all edges are known.  A part that passes values on has one
+// type on all its edges, and a parameter of the closure of a part that
+// names no type has the type of the values.
+fn gp_part_done() (r: i64)
+{
+    let i: i64 = 0
+    let nd: i64 = 0
+    let kind: i64 = 0
+    let way: i64 = 0
+    let p: i64 = 0
+    let t: i64 = 0
+    let t0: i64 = 0
+    let bad: i64 = 0
+    let a: i64 = 0
+    let par: i64 = 0
+    while i < g_gp_nodes {
+        mut nd = g_gp_node + i * 96
+        mut kind = __mem_load(nd + 80)
+        if gp_one_type(kind) == 1 {
+            mut t0 = 0
+            mut bad = 0
+            mut way = 0
+            while way < 2 {
+                mut p = __mem_load(nd + 40 + way * 8)
+                while p > 0 {
+                    mut t = __mem_load(g_gp_edge + __mem_load(g_gp_port + p * 16) * 48 + 8)
+                    if t0 == 0 { mut t0 = t }
+                    if t != t0 { mut bad = t }
+                    mut p = __mem_load(g_gp_port + p * 16 + 8)
+                }
+                mut way = way + 1
+            }
+            if bad != 0 {
+                mut r = error_at(__mem_load(nd + 16), "this part passes values on, so all its edges carry one type", __mem_load(nd))
+                mut r = err_puts("  one carries ")
+                mut r = err_puts(ty_name(t0))
+                mut r = err_puts(", another ")
+                mut r = err_puts(ty_name(bad))
+                mut r = err_newline()
+            }
+        }
+        if kind >= 3 && kind <= 10 && __mem_load(nd + 32) != 0 {
+            mut a = __mem_load(g_ast_a + __mem_load(nd + 32) * 8)
+            if __mem_load(g_ast_kind + a * 8) == 27 {
+                mut p = __mem_load(g_ast_a + a * 8)
+                if p > 0 && gp_first_edge(nd, 0) >= 0 {
+                    mut par = __mem_load(g_ast_a + p * 8)
+                    if __mem_load(g_ast_a + par * 8) == 0 {
+                        __mem_store(g_ast_a + par * 8, __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8))
+                    }
+                    mut p = __mem_load(g_ast_b + p * 8)
+                }
+                if kind == 5 && p > 0 && gp_first_edge(nd, 1) >= 0 {
+                    mut par = __mem_load(g_ast_a + p * 8)
+                    if __mem_load(g_ast_a + par * 8) == 0 {
+                        __mem_store(g_ast_a + par * 8, __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8))
+                    }
+                }
+            }
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The closure of the call c for the node nd, which takes over the
+// variables in the list fr.
+fn gp_closure_of(nd: i64, c: i64, fr: i64) (r: i64)
+{
+    let x: i64 = 0
+    __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
+    mut x = emit_node(28, 0, 0, fr, 0)
+    mut r = emit_node(27, 0, 0, c, x)
     __mem_store(g_ast_line + r * 8, __mem_load(nd + 16))
     mut r = r + 0
+}
+
+// The closure that makes the coroutine of a copy of the node number i,
+// a part of the library:
+//   || graph_io(KIND, graph.nI, URI)         a source or a sink
+//   || graph_part(KIND, graph.nI, F, FIRST)  the others, with 0 for what
+//                                            they do not have
+// FIRST goes as the word that an edge carries for it.  The closure of a
+// part is noted for gp_ck_part.
+fn gp_part_closure(i: i64) (r: i64)
+{
+    let nd: i64 = 0
+    let kind: i64 = 0
+    let nv: string = 0
+    let fr: i64 = 0
+    let args: i64 = 0
+    let a0: i64 = 0
+    let a1: i64 = 0
+    let c: i64 = 0
+    let tin: i64 = 0
+    let tout: i64 = 0
+    let p: i64 = 0
+    mut nd = g_gp_node + i * 96
+    mut kind = __mem_load(nd + 80)
+    mut nv = gp_node_var(i)
+    mut fr = gp_free_add(__mem_load(nd + 64), nv)
+    mut args = __mem_load(nd + 32)
+    if args > 0 {
+        mut a0 = __mem_load(g_ast_a + args * 8)
+        if __mem_load(g_ast_b + args * 8) > 0 { mut a1 = __mem_load(g_ast_a + __mem_load(g_ast_b + args * 8) * 8) }
+    }
+    if gp_first_edge(nd, 0) >= 0 { mut tin = __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8) }
+    if gp_first_edge(nd, 1) >= 0 { mut tout = __mem_load(g_gp_edge + gp_first_edge(nd, 1) * 48 + 8) }
+    if kind <= 2 {
+        mut c = emit_call("graph_io", gp_args(emit_int(kind), emit_ident(nv), a0))
+    } else {
+        if a0 == 0 { mut a0 = emit_int(0) }
+        if a1 == 0 {
+            mut a1 = emit_int(0)
+        } else {
+            if tout == TY_F64 || tout == TY_F32 {
+                mut a1 = emit_call("f64", gp_args(a1, 0, 0))
+                __mem_store(g_ast_line + a1 * 8, __mem_load(nd + 16))
+                mut a1 = emit_call("__f64_bits", gp_args(a1, 0, 0))
+            }
+            if tout == TY_MSG { mut a1 = emit_call("i64", gp_args(a1, 0, 0)) }
+            __mem_store(g_ast_line + a1 * 8, __mem_load(nd + 16))
+        }
+        mut c = emit_stmtlist(emit_int(kind), gp_args(emit_ident(nv), a0, a1))
+        mut c = emit_call("graph_part", c)
+        if __mem_load(g_ast_kind + a0 * 8) == 27 {
+            if g_gp_pcks >= g_gp_pck_cap {
+                if g_gp_pck_cap == 0 {
+                    mut g_gp_pck_cap = 256
+                    mut g_gp_pck = malloc(256 * 48)
+                } else {
+                    mut g_gp_pck = grow_table(g_gp_pck, g_gp_pck_cap * 48)
+                    mut g_gp_pck_cap = g_gp_pck_cap * 2
+                }
+            }
+            mut p = g_gp_pck + g_gp_pcks * 48
+            __mem_store(p, c)
+            __mem_store(p + 8, a0)
+            __mem_store(p + 16, kind)
+            __mem_store(p + 24, tin)
+            __mem_store(p + 32, tout)
+            __mem_store(p + 40, __mem_load(nd + 16))
+            mut g_gp_pcks = g_gp_pcks + 1
+        }
+    }
+    mut r = gp_closure_of(nd, c, fr)
+}
+
+// The closure that makes the coroutine of a copy of node i, a function of
+// one value that gives one: the part map with that function,
+// || graph_part(3, graph.nI, NAME, 0).
+fn gp_fn_closure(i: i64) (r: i64)
+{
+    let nd: i64 = 0
+    let nv: string = 0
+    let fr: i64 = 0
+    let c: i64 = 0
+    mut nd = g_gp_node + i * 96
+    mut nv = gp_node_var(i)
+    mut fr = gp_free_add(__mem_load(nd + 64), nv)
+    mut c = emit_stmtlist(emit_int(3), gp_args(emit_ident(nv), emit_ident(__mem_load(nd)), emit_int(0)))
+    mut c = emit_call("graph_part", c)
+    __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
+    mut r = gp_closure_of(nd, c, fr)
+}
+
+// When the types are known (ck_call): c is a call of graph_part.  What
+// the closure of a part gives must fit the part: map and reduce give a
+// value for the edge they write, filter and split say yes or no, route
+// gives the number of an edge.
+fn gp_ck_part(c: i64) (r: i64)
+{
+    let i: i64 = 0
+    let p: i64 = 0
+    let kind: i64 = 0
+    let t: i64 = 0
+    let want: i64 = 0
+    let ok: i64 = 0
+    mut r = 0
+    while i < g_gp_pcks {
+        mut p = g_gp_pck + i * 48
+        if __mem_load(p) == c {
+            mut kind = __mem_load(p + 16)
+            mut want = __mem_load(p + 32)
+            mut t = ty_at(__mem_load(g_ast_c + __mem_load(p + 8) * 8))
+            mut ok = 0
+            if t < 0 { mut t = TY_ANY }
+            if t == TY_ANY { mut ok = 1 }
+            if kind == 3 || kind == 5 {
+                if t == want { mut ok = 1 }
+                if gp_whole(t) == 1 && gp_whole(want) == 1 { mut ok = 1 }
+                if t == TY_FLOAT && (want == TY_F64 || want == TY_F32) { mut ok = 1 }
+                if ok == 0 {
+                    mut r = error_at(__mem_load(p + 40), str_join(str_join("the closure of ", gp_part_form(kind)), " gives a value for the edge that the part writes"), 0)
+                    mut r = err_puts("  the closure gives ")
+                    mut r = err_puts(ty_name(t))
+                    mut r = err_puts(", and the edge carries ")
+                    mut r = err_puts(ty_name(want))
+                    mut r = err_newline()
+                }
+            }
+            if kind == 4 || kind == 9 {
+                if gp_whole(t) > 0 { mut ok = 1 }
+                if ok == 0 {
+                    mut r = error_at(__mem_load(p + 40), str_join(str_join("the closure of ", gp_part_form(kind)), " says yes or no: it gives a bool or a whole number, and this one gives"), ty_name(t))
+                }
+            }
+            if kind == 10 {
+                if gp_whole(t) == 1 { mut ok = 1 }
+                if ok == 0 {
+                    mut r = error_at(__mem_load(p + 40), "the closure of route(F) gives the number of an edge, a whole number, and this one gives", ty_name(t))
+                }
+            }
+            mut i = g_gp_pcks
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// What a message about an argument of the call of name says in place of
+// the name: the compiler wrote the calls of graph_io and graph_part.
+fn gp_ck_name(name: i64) (r: i64)
+{
+    mut r = name
+    if g_gp_graphs > 0 {
+        if my_str_eq(name, "graph_io") == 1 { mut r = "the place of a source or a sink" + 0 }
+        if my_str_eq(name, "graph_part") == 1 { mut r = "an argument of a part of a graph" + 0 }
+    }
+}
+
+// The type chan<t>.
+fn gp_chan_type(t: i64) (r: i64)
+{
+    mut r = ty_make(TYK_CHAN, t, ty_join("chan", t))
+}
+
+// One more item behind the list whose first and last items are at address
+// l: the list is l[0].
+fn gp_list_add(l: i64, x: i64) (r: i64)
+{
+    let w: i64 = 0
+    mut w = emit_stmtlist(x, 0)
+    if __mem_load(l) == 0 {
+        __mem_store(l, w)
+    } else {
+        __mem_store(g_ast_b + __mem_load(l + 8) * 8, w)
+    }
+    __mem_store(l + 8, w)
+    mut r = 0
+}
+
+// The coroutine of the route number rt as a node, which the compiler
+// writes: its name.  With many 0 the node writes one edge, with many 1 one
+// for each arm.
+//   coro NAME.node(graph.from: chan<T>, graph.to0: chan<R>, ...) {
+//       let graph.open: i64 = 1           how many of its edges are read
+//       let graph.d0: i64 = 0             1 when nobody reads the edge
+//       for p in graph.from {
+//           if CONDITION {
+//               if graph.d0 == 0 {
+//                   if __chan_send_b(graph.to0, HANDLER(p)) != 1 {
+//                       mut graph.d0 = 1   mut graph.open = graph.open - 1
+//                   }
+//               }
+//           } else { the next arm }
+//           if graph.open == 0 { break }
+//       }
+//   }
+// The conditions are read once more from the tokens of the route, since
+// a part of the syntax tree belongs to one function.
+fn gp_route_coro(rt: i64, many: i64) (r: string)
+{
+    let base: i64 = 0
+    let conds: i64 = 0
+    let hands: i64 = 0
+    let n: i64 = 0
+    let j: i64 = 0
+    let k: i64 = 0
+    let h: i64 = 0
+    let f: i64 = 0
+    let e: i64 = 0
+    let tin: i64 = 0
+    let t: i64 = 0
+    let bind: string = 0
+    let av: i64 = 0
+    let saved: i64 = 0
+    let chain: i64 = 0
+    let st: i64 = 0
+    let c: i64 = 0
+    let dead: i64 = 0
+    let tok: i64 = 0
+    let body: i64 = 0
+    let l: i64 = 0
+    let nout: i64 = 0
+    let tov: string = 0
+    let dv: string = 0
+    let was: i64 = 0
+    mut base = g_route_state + rt * 40
+    mut conds = __mem_load(base + 40)
+    mut hands = __mem_load(base + 48)
+    mut n = __mem_load(base + 64)
+    mut r = str_join(__mem_load(base + 32), ".node")
+    if many == 1 { mut r = str_join(__mem_load(base + 32), ".arms") }
+    if g_gp_rcoro == 0 { mut g_gp_rcoro = malloc(128 * 16) }
+    if __mem_load(g_gp_rcoro + rt * 16 + many * 8) == 0 {
+        __mem_store(g_gp_rcoro + rt * 16 + many * 8, 1)
+        mut nout = 1
+        if many == 1 { mut nout = n }
+        // the value has the name of the first variable an arm names
+        mut tin = TY_I64
+        mut j = n - 1
+        while j >= 0 {
+            mut av = __mem_load(conds + 512 + j * 8)
+            if dfvm_route_var(av) == 1 { mut bind = av }
+            mut h = __mem_load(hands + j * 8)
+            mut f = gp_function(h)
+            if f != 0 {
+                if gp_type_1(__mem_load(g_ast_a + f * 8)) != 0 { mut tin = gp_type_1(__mem_load(g_ast_a + f * 8)) }
+            }
+            mut j = j - 1
+        }
+        if bind == 0 { mut bind = "graph.v" }
+        // the arms, from the last one
+        mut saved = g_tok_idx
+        mut j = n - 1
+        while j >= 0 {
+            mut h = __mem_load(hands + j * 8)
+            mut e = 0
+            if many == 1 { mut e = j }
+            mut tov = str_join("graph.to", int_text(e))
+            mut dv = str_join("graph.d", int_text(e))
+            mut c = emit_call(h, gp_args(emit_ident(bind), 0, 0))
+            mut c = emit_call("__chan_send_b", gp_args(emit_ident(tov), c, 0))
+            mut dead = emit_stmtlist(gp_set("graph.open", emit_binop(45, emit_ident("graph.open"), emit_int(1))), 0)
+            mut dead = emit_stmtlist(gp_set(dv, emit_int(1)), dead)
+            mut st = emit_if(emit_binop(8645, c, emit_int(1)), dead, 0)
+            mut st = emit_if(emit_binop(15677, emit_ident(dv), emit_int(0)), emit_stmtlist(st, 0), 0)
+            mut tok = __mem_load(g_route_tok + rt * 512 + j * 8)
+            if tok > 0 {
+                mut g_tok_idx = tok
+                mut c = parse_expr()
+                mut chain = emit_stmtlist(emit_if(c, emit_stmtlist(st, 0), chain), 0)
+            } else {
+                mut chain = emit_stmtlist(st, 0)
+            }
+            mut j = j - 1
+        }
+        mut g_tok_idx = saved
+        // the body of the loop: the other names of the value, the arms,
+        // and the end when nobody reads any more
+        mut l = malloc(16)
+        mut j = 0
+        while j < n {
+            mut av = __mem_load(conds + 512 + j * 8)
+            if dfvm_route_var(av) == 1 {
+                mut c = 0
+                if my_str_eq(av, bind) == 1 { mut c = 1 }
+                mut k = 0
+                while k < j {
+                    if dfvm_route_var(__mem_load(conds + 512 + k * 8)) == 1 {
+                        if my_str_eq(__mem_load(conds + 512 + k * 8), av) == 1 { mut c = 1 }
+                    }
+                    mut k = k + 1
+                }
+                if c == 0 { mut c = gp_list_add(l, emit_let(av, tin, emit_ident(bind))) }
+            }
+            mut j = j + 1
+        }
+        if chain > 0 { mut c = gp_list_add(l, __mem_load(g_ast_a + chain * 8)) }
+        mut st = emit_if(emit_binop(15677, emit_ident("graph.open"), emit_int(0)), emit_stmtlist(emit_break(), 0), 0)
+        mut c = gp_list_add(l, st)
+        mut body = __mem_load(l)
+        // the function: its variables, the loop
+        __mem_store(l, 0)
+        mut c = gp_list_add(l, emit_let("graph.open", TY_I64, emit_int(nout)))
+        mut j = 0
+        while j < nout {
+            mut c = gp_list_add(l, emit_let(str_join("graph.d", int_text(j)), TY_I64, emit_int(0)))
+            mut j = j + 1
+        }
+        mut c = gp_list_add(l, emit_for_chan(bind, emit_ident("graph.from"), tin, body))
+        mut body = __mem_load(l)
+        __mem_store(l, 0)
+        mut c = gp_list_add(l, emit_param("graph.from", gp_chan_type(tin)))
+        mut j = 0
+        while j < nout {
+            mut t = TY_I64
+            mut f = gp_function(__mem_load(hands + j * 8))
+            if f != 0 {
+                if gp_type_1(__mem_load(g_ast_b + f * 8)) != 0 { mut t = gp_type_1(__mem_load(g_ast_b + f * 8)) }
+            }
+            mut c = gp_list_add(l, emit_param(str_join("graph.to", int_text(j)), gp_chan_type(t)))
+            mut j = j + 1
+        }
+        mut was = g_is_coro
+        mut g_is_coro = 1
+        mut f = emit_func(r, __mem_load(l), 0, body)
+        mut g_is_coro = was
+        if f < g_ast_cap { __mem_store(g_fn_where + f * 8, __mem_load(g_route_where + rt * 8)) }
+        mut g_func_list = emit_stmtlist(f, g_func_list)
+    }
 }
 
 // The node i of the open graph is a graph: the call of its function for
@@ -5871,7 +6749,7 @@ fn gp_write_use(i: i64) (r: i64)
     let cv: string = 0
     let mv: string = 0
     let xv: string = 0
-    mut nd = g_gp_node + i * 80
+    mut nd = g_gp_node + i * 96
     mut name = __mem_load(nd)
     mut host = __mem_load(nd + 8)
     if host == 0 { mut host = "" }
@@ -5943,7 +6821,7 @@ fn gp_write() (r: i64)
     let ty: i64 = 0
     let w: i64 = 0
     while i < g_gp_nodes {
-        mut nd = g_gp_node + i * 80
+        mut nd = g_gp_node + i * 96
         if __mem_load(nd + 72) != 0 {
             mut r = gp_write_use(i)
         } else {
@@ -5958,7 +6836,25 @@ fn gp_write() (r: i64)
             }
             mut r = gp_port_calls("graph_in", i, __mem_load(nd + 40))
             mut r = gp_port_calls("graph_out", i, __mem_load(nd + 48))
-            mut f = gp_closure(nd, gp_function(__mem_load(nd)))
+            mut f = gp_function(__mem_load(nd))
+            if __mem_load(nd + 80) == 0 {
+                mut w = 0
+                if __mem_load(g_ast_kind + f * 8) == 24 { mut w = 1 }
+                if w == 0 && __mem_load(nd + 48) != 0 {
+                    // a function that gives a value is map(F)
+                    mut f = gp_fn_closure(i)
+                } else {
+                    mut f = gp_closure(nd, __mem_load(nd), w)
+                }
+            } else {
+                if __mem_load(nd + 80) == 11 {
+                    mut w = 0
+                    if gp_port_count(__mem_load(nd + 48)) != 1 { mut w = 1 }
+                    mut f = gp_closure(nd, gp_route_coro(__mem_load(nd + 88), w), 1)
+                } else {
+                    mut f = gp_part_closure(i)
+                }
+            }
             mut r = gp_stmt(emit_call("graph_made", gp_args(emit_ident(gp_node_var(i)), f, 0)))
         }
         mut i = i + 1
@@ -6031,9 +6927,6 @@ fn gp_lower() (r: i64)
     if gp_function("graph_run") == 0 {
         mut r = error_at(__mem_load(g_gp_graph + 8), "a graph needs the library: import \"lib/graph.al\"", __mem_load(g_gp_graph))
     }
-    if g_graph_block_count > 0 {
-        mut r = error_at(__mem_load(g_gp_graph + 8), "a program has either a graph of coroutines or graphs from source() to sink()", __mem_load(g_gp_graph))
-    }
     while g < g_gp_graphs {
         mut r = gp_open(g)
         if gp_function(g_gp_name) != 0 {
@@ -6102,14 +6995,12 @@ fn gp_lower() (r: i64)
     mut r = 0
 }
 
-// graph IDENT { ... }: of the form source("...") |> func |> sink("..."),
-// or a graph of coroutines (gp_parse).
+// graph [NAME] [(PARAMETERS)] { ... }
 fn parse_graph() (r: i64)
 {
     let line: i64 = 0
     let name: string = 0
     let t: i64 = 0
-    let old: i64 = 0
     let kw: i64 = 0
     let params: i64 = 0
     mut line = cur_line()
@@ -6118,196 +7009,18 @@ fn parse_graph() (r: i64)
         mut name = __mem_load(g_tok_val + t * 8)
         mut t = t + 1
     }
-    // behind the brace: source ( "..."
-    if __mem_load(g_tok_type + (t + 1) * 8) == 1 && __mem_load(g_tok_type + (t + 2) * 8) == 4 && __mem_load(g_tok_type + (t + 3) * 8) == 3 {
-        if my_str_eq(__mem_load(g_tok_val + (t + 1) * 8), "source") == 1 { mut old = 1 }
-    }
-    if old == 1 {
-        mut r = parse_graph_uri()
-    } else {
-        if name == 0 { mut name = "main" }
-        mut kw = g_tok_idx
-        mut g_tok_idx = t
-        mut g_bool_var_count = 0
-        mut g_chan_var_n = 0
-        if is_op(40) == 1 { mut params = parse_params() }
-        if is_op(123) == 1 {
-            mut r = advance()
-            mut r = gp_parse(name, line, params, kw)
-        } else {
-            mut r = error_at(line, "expected { after the name of the graph or its parameters", name)
-        }
-    }
-}
-
-// The text in the parentheses of source("...") or sink("..."); the
-// current token is the word before them.
-fn graph_uri(what: string) (r: i64)
-{
-    let e: i64 = 0
-    mut e = advance()
-    mut r = 0
-    mut e = expect_op(40, str_join("expected ( after ", what))
-    if cur_type() == 3 {
-        mut r = cur_val()
-        mut e = advance()
-    } else {
-        mut e = unexpected(str_join(str_join("expected a string in ", what), "(...)"))
-        mut e = skip_list_item()
-        mut e = skip_list()
-    }
-    mut e = expect_op(41, str_join(str_join("expected ) after the string of ", what), "(...)"))
-}
-
-// One stage between source() and sink(): NAME, map(F), filter(F) or
-// reduce(F, FIRST), where F is the name of a function or a closure and
-// FIRST a constant.
-fn graph_stage() (r: i64)
-{
-    let name: i64 = 0
-    let how: i64 = 0
-    let cl: i64 = 0
-    let first: i64 = 0
-    let want: i64 = 0
-    let line: i64 = 0
-    mut name = cur_val()
-    mut line = cur_line()
-    mut r = advance()
-    if is_op(40) == 1 {
-        if my_str_eq(name, "map") == 1 { mut how = 1 }
-        if my_str_eq(name, "filter") == 1 { mut how = 2 }
-        if my_str_eq(name, "reduce") == 1 { mut how = 3 }
-        if how == 0 {
-            mut r = error_at(line, "a stage is NAME, map(F), filter(F) or reduce(F, FIRST), not a call", name)
-        }
+    if name == 0 { mut name = "main" }
+    mut kw = g_tok_idx
+    mut g_tok_idx = t
+    mut g_bool_var_count = 0
+    mut g_chan_var_n = 0
+    if is_op(40) == 1 { mut params = parse_params() }
+    if is_op(123) == 1 {
         mut r = advance()
-        if is_op(124) + is_op(31870) > 0 {
-            mut cl = parse_closure()
-            mut want = 1
-            if how == 3 { mut want = 2 }
-            if how > 0 && __mem_load(g_ast_val + cl * 8) != want {
-                if how == 3 {
-                    mut r = error_at(line, "the closure takes two parameters, the value and what the calls before gave", name)
-                } else {
-                    mut r = error_at(line, "the closure takes one parameter, the value", name)
-                }
-            }
-            if how > 0 { mut how = how + 3 }
-        } else {
-            if cur_type() == 1 {
-                mut name = cur_val()
-                mut r = advance()
-            } else {
-                mut r = unexpected("expected the name of a function or a closure")
-                mut r = skip_list_item()
-                mut r = skip_list()
-            }
-        }
-        if graph_is_reduce(how) == 1 {
-            mut r = expect_op(44, "expected , and the first value after the function of reduce")
-            mut g_const_bad = 0
-            mut g_const_limit = g_glob_count
-            mut first = const_eval(parse_expr())
-            if g_const_bad != 0 {
-                mut r = error_at(line, "the first value of reduce must be a constant whole number", 0)
-            }
-        }
-        if is_op(41) == 0 {
-            mut r = unexpected("expected ) at the end of the stage")
-            mut r = skip_list_item()
-            mut r = skip_list()
-        }
-        if is_op(41) == 1 { mut r = advance() }
-    }
-    if g_graph_count >= 512 {
-        mut r = error_at(line, "too many stages in the graphs (limit 512)", name)
+        mut r = gp_parse(name, line, params, kw)
     } else {
-        __mem_store(g_graph_types + g_graph_count * 8, how)
-        __mem_store(g_graph_transforms + g_graph_count * 8, name)
-        __mem_store(g_graph_closures + g_graph_count * 8, cl)
-        __mem_store(g_graph_reduces + g_graph_count * 8, first)
-        mut g_graph_count = g_graph_count + 1
+        mut r = error_at(line, "expected { after the name of the graph or its parameters", name)
     }
-    mut r = graph_is_reduce(how)
-}
-
-// graph NAME { source("...") |> STAGE |> ... |> sink("...") }
-fn parse_graph_uri() (r: i64)
-{
-    let gname: i64 = 0
-    let src_uri: i64 = 0
-    let sink_uri: i64 = 0
-    let more: i64 = 0
-    let reduced: i64 = 0
-    let b: i64 = 0
-    let line: i64 = 0
-    mut b = g_graph_block_count
-    mut line = cur_line()
-    if b >= 32 {
-        mut r = error_at(line, "too many graphs from source() to sink() (limit 32)", 0)
-        mut b = 31
-    }
-    __mem_store(g_graph_block_starts + b * 8, g_graph_count)
-    __mem_store(g_graph_block_where + b * 8, where_now())
-    mut r = advance()
-    if cur_type() == 1 {
-        mut gname = cur_val()
-        mut r = advance()
-    }
-    __mem_store(g_graph_block_names + b * 8, gname)
-    // the brace: parse_graph has seen it, and the word source
-    mut r = advance()
-    mut line = cur_line()
-    mut src_uri = graph_uri("source")
-    if src_uri != 0 && dfvm_uri_kind(src_uri) == 0 {
-        mut r = error_at(line, "a source is file:PATH, tcp-listen:PORT or tcp:PORT", src_uri)
-    }
-    mut more = 1
-    while more == 1 {
-        mut line = cur_line()
-        if is_op(PIPE_CODE) == 1 {
-            mut r = advance()
-            if cur_type() == 1 && __mem_load(g_tok_type + (g_tok_idx + 1) * 8) == 4 && __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 40 {
-                if my_str_eq(cur_val(), "sink") == 1 { mut more = 2 }
-            }
-            if more == 2 {
-                mut line = cur_line()
-                mut sink_uri = graph_uri("sink")
-                mut more = 0
-                if sink_uri != 0 && dfvm_uri_kind(sink_uri) < 2 {
-                    if my_str_eq(sink_uri, "stdout") == 0 {
-                        mut r = error_at(line, "a sink is stdout, file:PATH or tcp:PORT", sink_uri)
-                    }
-                }
-            } else {
-                if cur_type() == 1 {
-                    if reduced == 1 {
-                        mut r = error_at(line, "reduce is the last stage: only a sink takes its result", cur_val())
-                    }
-                    mut reduced = graph_stage()
-                } else {
-                    mut r = unexpected("expected a stage (NAME, map(F), filter(F) or reduce(F, FIRST)) or sink(...)")
-                    mut more = 0
-                }
-            }
-        } else {
-            mut r = unexpected("expected |> and a stage or sink(...)")
-            mut more = 0
-        }
-    }
-    if is_op(125) == 0 && cur_type() != 0 {
-        mut r = unexpected("expected } after the sink of the graph")
-        while is_op(125) == 0 && cur_type() != 0 { mut r = advance() }
-    }
-    if is_op(125) == 1 {
-        mut r = advance()
-    } else {
-        mut r = error_at(line, "the graph has no closing brace", gname)
-    }
-    __mem_store(g_graph_src_uris + b * 8, src_uri)
-    __mem_store(g_graph_sink_uris + b * 8, sink_uri)
-    mut g_graph_block_count = b + 1
-    mut r = 0
 }
 
 // === Imports, modules, extern and export, structs and enums ===
@@ -6768,6 +7481,8 @@ fn parse_route_decl() (r: i64)
     let handler_name: i64 = 0
     let save_base: i64 = 0
     let line: i64 = 0
+    let cond_tok: i64 = 0
+    let arm: i64 = 0
     mut line = cur_line()
     mut r = advance()
     if cur_type() == 1 {
@@ -6786,6 +7501,7 @@ fn parse_route_decl() (r: i64)
     while is_op(125) == 0 && cur_type() != 0 {
         mut cond_node = 0
         mut bind_var = 0
+        mut cond_tok = 0
         if cur_type() == 1 {
             mut bind_var = cur_val()
             mut r = advance()
@@ -6793,6 +7509,7 @@ fn parse_route_decl() (r: i64)
                 mut r = route_set_bind_var(bind_var)
                 if is_kw(4) == 1 {
                     mut r = advance()
+                    mut cond_tok = g_tok_idx
                     mut cond_node = parse_expr()
                 } else {
                     mut r = unexpected("expected if and a condition after the name of the value")
@@ -6816,6 +7533,10 @@ fn parse_route_decl() (r: i64)
             mut r = advance()
             if cur_type() == 1 { mut r = advance() }
             mut r = expect_op(41, "a handler takes the value of the route alone; expected )")
+        }
+        mut arm = __mem_load(g_route_state + 24)
+        if arm < 64 && g_route_count > 0 {
+            __mem_store(g_route_tok + (g_route_count - 1) * 512 + arm * 8, cond_tok)
         }
         mut r = route_arm_add(cond_node, handler_name)
         if is_op(44) == 1 {
@@ -7803,9 +8524,8 @@ fn find_last_stmt(nd: i64) (r: i64)
     mut r = last
 }
 
-// Generate code for graph main { source |> f |> sink }
-// Check if a URI starts with a given prefix.
-fn uri_starts_with(uri: i64, prefix: string) (r: i64)
+// 1 when the text uri starts with prefix.
+fn uri_starts_with(uri: string, prefix: string) (r: i64)
 {
     let i: i64 = 0
     mut r = 1
@@ -7816,32 +8536,6 @@ fn uri_starts_with(uri: i64, prefix: string) (r: i64)
         }
         mut i = i + 1
     }
-}
-
-// Parse port number from a URI string starting at the given offset.
-fn uri_parse_port(uri: i64, start: i64) (r: i64)
-{
-    let port: i64 = 0
-    mut port = 0
-    let c: i64 = 0
-    mut c = __byte_load(uri, start)
-    while c >= 48 {
-        if c <= 57 {
-            mut port = port * 10 + (c - 48)
-            mut start = start + 1
-            mut c = __byte_load(uri, start)
-        } else {
-            mut c = 0
-        }
-    }
-    mut r = port
-}
-
-fn graph_is_reduce(tt: i64) (r: i64)
-{
-    mut r = 0
-    if tt == 3 { mut r = 1 }
-    if tt == 6 { mut r = 1 }
 }
 
 // === Start-up and parsing ===
@@ -7879,21 +8573,13 @@ fn init_parser1() (r: i64)
     mut g_glob_off = malloc(4096)
     mut g_glob_val = malloc(4096)
     mut g_glob_float = malloc(4096)
-    mut g_graph_transforms = malloc(4096)
-    mut g_graph_types = malloc(4096)
-    mut g_graph_reduces = malloc(4096)
-    mut g_graph_closures = malloc(4096)
-    mut g_graph_src_uris = malloc(256)
-    mut g_graph_sink_uris = malloc(256)
-    mut g_graph_block_starts = malloc(256)
     mut g_route_state = malloc(8192)
+    mut g_route_tok = malloc(65536)
     mut g_files = malloc(8192)
     mut g_fn_where = malloc(1048576)
     mut g_glob_where = malloc(4096)
     mut g_glob_ty = malloc(4096)
     mut g_glob_init = malloc(4096)
-    mut g_graph_block_names = malloc(256)
-    mut g_graph_block_where = malloc(256)
     mut g_route_where = malloc(1024)
     mut r = 0
 }
@@ -10974,7 +11660,7 @@ fn ck_call(nd: i64) (r: i64)
     if done == 0 && f >= 0 {
         mut done = 1
         if f > 0 {
-            mut r = ck_call_node(f, args, name, line)
+            mut r = ck_call_node(f, args, gp_ck_name(name), line)
         } else {
             mut r = ck_call_route(args, name, line)
         }
@@ -11016,6 +11702,9 @@ fn ck_call(nd: i64) (r: i64)
                 }
             }
         }
+    }
+    if g_gp_pcks > 0 {
+        if my_str_eq(name, "graph_part") == 1 { mut s = gp_ck_part(nd) }
     }
 }
 
@@ -11870,11 +12559,6 @@ fn ck_program() (r: i64)
         mut i = i + 1
     }
     mut g_sy_n = 0
-    mut i = 0
-    while i < g_graph_count {
-        if __mem_load(g_graph_closures + i * 8) > 0 { mut r = ck_expr(__mem_load(g_graph_closures + i * 8)) }
-        mut i = i + 1
-    }
     mut r = 0
 }
 
@@ -16977,7 +17661,7 @@ fn dfvm_vstore(fa: i64) (r: i64)
     mut r = 0
 }
 
-// === Routes and graphs in DFVM output ===
+// === Routes in DFVM output ===
 
 // 1 when name is a coroutine of the program.
 fn dfvm_is_coro(name: i64) (r: i64)
@@ -17124,778 +17808,6 @@ fn dfvm_route_body(i: i64) (r: i64)
     mut r = 0
 }
 
-// The name "__gs_N" of the hidden local of stage n of a graph block: the
-// closure or the coroutine of the stage.
-fn dfvm_stage_name(n: i64) (r: i64)
-{
-    let buf: i64 = 0
-    mut buf = dfvm_closure_name(n)
-    __byte_store(buf, 2, 103)
-    __byte_store(buf, 3, 115)
-    mut r = buf
-}
-
-// A new TCP socket in the hidden local __g_t, and the address for it at
-// __g_buf + 16: the first 8 bytes of a sockaddr_in for the port and the
-// address (0, or 16777343 for 127.0.0.1).  The first two bytes differ
-// between the systems, so they come from the builtin socket_inet; the
-// port (high byte first) and the address follow them.
-fn dfvm_g_socket(port: i64, addr: i64) (r: i64)
-{
-    let w: i64 = 0
-    mut r = dfvm_ins_i64(2)
-    mut r = dfvm_ins_i64(1)
-    mut r = dfvm_ins_i64(0)
-    mut r = dfvm_ins_builtin(59, 3)
-    mut r = dfvm_hl_pop("__g_t")
-    mut r = dfvm_hl_push("__g_buf")
-    mut r = dfvm_ins_i64(16)
-    mut r = dfvm_ins(16)
-    mut w = ((port >> 8) & 255) << 16
-    mut w = w | ((port & 255) << 24)
-    mut w = w | (addr << 32)
-    mut r = dfvm_ins_builtin(68, 0)
-    mut r = dfvm_ins_i64(w)
-    mut r = dfvm_ins(49)
-    mut r = dfvm_ins_mem(1, 0)
-    mut r = 0
-}
-
-// socket_bind (builtin 60) or socket_connect (63) of the socket __g_t
-// with the address at __g_buf + 16.  The result of the call is dropped.
-fn dfvm_g_addr_call(bid: i64) (r: i64)
-{
-    mut r = dfvm_hl_push("__g_t")
-    mut r = dfvm_hl_push("__g_buf")
-    mut r = dfvm_ins_i64(16)
-    mut r = dfvm_ins(16)
-    mut r = dfvm_ins_i64(16)
-    mut r = dfvm_ins_builtin(bid, 3)
-    mut r = dfvm_ins(68)
-    mut r = 0
-}
-
-// Open the file path for reading (wr 0: os_open) or make it as a new
-// file for writing with the permissions 0644 (wr 1: os_create).  The
-// file descriptor is left on the stack.
-fn dfvm_g_open(path: i64, wr: i64) (r: i64)
-{
-    mut r = dfvm_ins_str(path)
-    if wr == 1 {
-        mut r = dfvm_ins_i64(420)
-        mut r = dfvm_ins_builtin(53, 2)
-    } else {
-        mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins_builtin(52, 2)
-    }
-    mut r = 0
-}
-
-// os_read or os_write (builtin 50 or 51, file 1), socket_recv or
-// socket_send (65 or 64, file 0) of the 8 bytes at __g_buf, with the
-// descriptor in the hidden local fd.  The result of the call is left on
-// the stack.
-fn dfvm_g_transfer(bid: i64, fd: string, file: i64) (r: i64)
-{
-    mut r = dfvm_hl_push(fd)
-    mut r = dfvm_hl_push("__g_buf")
-    mut r = dfvm_ins_i64(8)
-    if file == 1 {
-        mut r = dfvm_ins_builtin(bid, 3)
-    } else {
-        mut r = dfvm_ins_i64(0)
-        mut r = dfvm_ins_builtin(bid, 4)
-    }
-    mut r = 0
-}
-
-// What a source or sink URI names: 1 "tcp-listen:PORT", 2 "tcp:PORT",
-// 3 "file:PATH", 0 anything else.
-fn dfvm_uri_kind(uri: i64) (r: i64)
-{
-    let kind: i64 = 0
-    mut kind = 0
-    if uri != 0 {
-        if uri_starts_with(uri, "tcp-listen:") == 1 {
-            mut kind = 1
-        } else {
-            if uri_starts_with(uri, "tcp:") == 1 {
-                mut kind = 2
-            } else {
-                if uri_starts_with(uri, "file:") == 1 {
-                    mut kind = 3
-                }
-            }
-        }
-    }
-    mut r = kind
-}
-
-// The source of a graph block: reads the next value, 8 bytes, to __g_buf
-// and leaves the number of bytes on the stack (0 or less: the source is
-// exhausted).  The file or the connection is opened when the first value
-// is read and kept in __g_in.  "file:PATH" reads a file.
-// "tcp-listen:PORT" waits for one connection on the port and reads from
-// it; "tcp:PORT" connects to the port on this machine.  Any other
-// source has no values.
-fn dfvm_graph_source(uri: i64) (r: i64)
-{
-    let kind: i64 = 0
-    let ready: i64 = 0
-    mut kind = dfvm_uri_kind(uri)
-    if kind == 0 {
-        mut r = dfvm_ins_i64(0)
-    } else {
-        mut r = dfvm_hl_push("__g_in")
-        mut ready = dfvm_br_fwd(81)
-        if kind == 3 {
-            mut r = dfvm_g_open(uri + 5, 0)
-            mut r = dfvm_hl_pop("__g_in")
-        } else {
-            if kind == 1 {
-                mut r = dfvm_g_socket(uri_parse_port(uri, 11), 0)
-                mut r = dfvm_g_addr_call(60)
-                // socket_listen(socket, 128)
-                mut r = dfvm_hl_push("__g_t")
-                mut r = dfvm_ins_i64(128)
-                mut r = dfvm_ins_builtin(61, 2)
-                mut r = dfvm_ins(68)
-                // socket_accept(socket)
-                mut r = dfvm_hl_push("__g_t")
-                mut r = dfvm_ins_builtin(62, 1)
-                mut r = dfvm_hl_pop("__g_in")
-            } else {
-                mut r = dfvm_g_socket(uri_parse_port(uri, 4), 16777343)
-                mut r = dfvm_g_addr_call(63)
-                mut r = dfvm_hl_push("__g_t")
-                mut r = dfvm_hl_pop("__g_in")
-            }
-        }
-        mut r = dfvm_br_here(ready)
-        if kind == 3 {
-            mut r = dfvm_g_transfer(50, "__g_in", 1)
-        } else {
-            mut r = dfvm_g_transfer(65, "__g_in", 0)
-        }
-    }
-    mut r = 0
-}
-
-// The sink of a graph block takes the value in __g_v.  "file:PATH"
-// writes its 8 bytes to a new file and "tcp:PORT" sends them to the port
-// on this machine; the file or the connection is opened for the first
-// value and kept in __g_out.  Any other sink prints the value as a
-// number on a line of its own.
-fn dfvm_graph_sink(uri: i64) (r: i64)
-{
-    let kind: i64 = 0
-    let ready: i64 = 0
-    mut kind = dfvm_uri_kind(uri)
-    if kind == 1 {
-        mut kind = 0
-    }
-    if kind == 0 {
-        mut r = dfvm_hl_push("__g_v")
-        mut r = dfvm_ins_builtin(1, 1)
-        mut r = dfvm_ins(68)
-    } else {
-        mut r = dfvm_hl_push("__g_out")
-        mut ready = dfvm_br_fwd(81)
-        if kind == 3 {
-            mut r = dfvm_g_open(uri + 5, 1)
-            mut r = dfvm_hl_pop("__g_out")
-        } else {
-            mut r = dfvm_g_socket(uri_parse_port(uri, 4), 16777343)
-            mut r = dfvm_g_addr_call(63)
-            mut r = dfvm_hl_push("__g_t")
-            mut r = dfvm_hl_pop("__g_out")
-        }
-        mut r = dfvm_br_here(ready)
-        mut r = dfvm_hl_push("__g_buf")
-        mut r = dfvm_hl_push("__g_v")
-        mut r = dfvm_ins_mem(1, 0)
-        if kind == 3 {
-            mut r = dfvm_g_transfer(51, "__g_out", 1)
-        } else {
-            mut r = dfvm_g_transfer(64, "__g_out", 0)
-        }
-        mut r = dfvm_ins(68)
-    }
-    mut r = 0
-}
-
-// One stage of a graph block: stage number i of the program, k of its
-// block.  The value is in __g_v; top is the head of the block's loop,
-// where a stage goes when it has no value for the stages after it.
-//   function or map(f)     the value becomes f(value)
-//   filter(f)              f(value) == 0: the value is dropped
-//   reduce(f, first)       __g_acc becomes f(value, __g_acc), which is
-//                          also the value for the stages that follow
-//   a coroutine            the value becomes what the coroutine yields
-//                          next; dropped once the coroutine has finished
-// A closure in place of f is called through the hidden local of the
-// stage.
-fn dfvm_graph_stage(i: i64, k: i64, top: i64) (r: i64)
-{
-    let ttype: i64 = 0
-    let tname: i64 = 0
-    let slot: i64 = 0
-    let fnidx: i64 = 0
-    mut slot = dfvm_stage_name(k)
-    mut ttype = __mem_load(g_graph_types + i * 8)
-    mut tname = __mem_load(g_graph_transforms + i * 8)
-    if ttype >= 4 {
-        mut r = dfvm_hl_push(slot)
-        mut r = dfvm_hl_push("__g_v")
-        if ttype == 6 {
-            mut r = dfvm_hl_push("__g_acc")
-            mut r = dfvm_ins_callptr(3)
-            mut r = dfvm_hl_pop("__g_acc")
-            mut r = dfvm_hl_push("__g_acc")
-            mut r = dfvm_hl_pop("__g_v")
-        } else {
-            mut r = dfvm_ins_callptr(2)
-            if ttype == 5 {
-                mut r = dfvm_br_back(82, top)
-            } else {
-                mut r = dfvm_hl_pop("__g_v")
-            }
-        }
-    } else {
-        if dfvm_is_coro(tname) == 1 {
-            mut r = dfvm_hl_push(slot)
-            mut r = dfvm_ins_builtin(15, 1)
-            mut r = dfvm_hl_pop("__g_v")
-            mut r = dfvm_hl_push(slot)
-            mut r = dfvm_ins_builtin(16, 1)
-            mut r = dfvm_br_back(81, top)
-        } else {
-            mut fnidx = 0 - 1
-            if tname != 0 {
-                mut fnidx = dfvm_fn_lookup(g_dfvm, tname)
-            }
-            if fnidx < 0 {
-                mut r = compile_error("the stage of a graph is not a function of the program", tname)
-            } else {
-                mut r = dfvm_hl_push("__g_v")
-                if ttype == 3 {
-                    mut r = dfvm_hl_push("__g_acc")
-                    mut r = dfvm_ins_call(fnidx, 2)
-                    mut r = dfvm_hl_pop("__g_acc")
-                    mut r = dfvm_hl_push("__g_acc")
-                    mut r = dfvm_hl_pop("__g_v")
-                } else {
-                    mut r = dfvm_ins_call(fnidx, 1)
-                    if ttype == 2 {
-                        mut r = dfvm_br_back(82, top)
-                    } else {
-                        mut r = dfvm_hl_pop("__g_v")
-                    }
-                }
-            }
-        }
-    }
-    mut r = 0
-}
-
-// The name of a node of graph block bi, a coroutine: kind 105 "__gi_N"
-// (the source), 102 "__gf_N" (the stages), 111 "__go_N" (the sink).
-fn dfvm_node_name(kind: i64, bi: i64) (r: i64)
-{
-    let buf: i64 = 0
-    mut buf = dfvm_closure_name(bi)
-    __byte_store(buf, 2, 103)
-    __byte_store(buf, 3, kind)
-    mut r = buf
-}
-
-// The start of a node of a graph block: a coroutine with the parameters
-// p1 and, unless it is 0, p2 (the channels it reads and writes).
-fn dfvm_node_begin(name: i64, p1: string, p2: string) (r: i64)
-{
-    mut g_var_count = 0
-    mut g_dfvm_last = 0
-    mut g_dfvm_loop = 0
-    mut g_dfvm_in_coro = 1
-    mut g_dfvm_match_depth = 0
-    mut r = dfvm_update_offset(name)
-    mut r = dfvm_coro_begin(name)
-    mut r = dfvm_var_add(p1, 0)
-    mut r = dfvm_slot_decl("param", p1)
-    mut g_var_count = 1
-    if p2 != 0 {
-        mut r = dfvm_var_add(p2, 1)
-        mut r = dfvm_slot_decl("param", p2)
-        mut g_var_count = 2
-    }
-    mut r = 0
-}
-
-// The end of a node: close the channel in the hidden local ch (none when
-// ch is 0) and finish.
-fn dfvm_node_end(ch: string) (r: i64)
-{
-    if ch != 0 {
-        mut r = dfvm_hl_push(ch)
-        mut r = dfvm_ins_builtin(94, 1)
-        mut r = dfvm_ins(68)
-    }
-    mut r = dfvm_ins_i64(0)
-    mut r = dfvm_ins(145)
-    mut r = dfvm_func_end()
-    mut g_dfvm_in_coro = 0
-    mut r = 0
-}
-
-// chan_send_b(the channel in the hidden local ch, the hidden local v),
-// the result dropped: in a coroutine it waits while the channel is full.
-fn dfvm_node_send(ch: string, v: string) (r: i64)
-{
-    mut r = dfvm_hl_push(ch)
-    mut r = dfvm_hl_push(v)
-    mut r = dfvm_ins_builtin(23, 2)
-    mut r = dfvm_ins(68)
-    mut r = 0
-}
-
-// The hidden local b becomes chan_recv_b(the channel in the hidden local
-// ch): in a coroutine it waits while the channel is empty.
-fn dfvm_node_take(ch: string, b: string) (r: i64)
-{
-    mut r = dfvm_hl_push(ch)
-    mut r = dfvm_ins_builtin(24, 1)
-    mut r = dfvm_hl_pop(b)
-    mut r = 0
-}
-
-// The address of value number i (a hidden local) of the batch in the
-// hidden local b, on the stack: b + 8 + i * 8.
-fn dfvm_node_slot(b: string, i: string) (r: i64)
-{
-    mut r = dfvm_hl_push(b)
-    mut r = dfvm_hl_push(i)
-    mut r = dfvm_ins_i64(8)
-    mut r = dfvm_ins(18)
-    mut r = dfvm_ins(16)
-    mut r = dfvm_ins_i64(8)
-    mut r = dfvm_ins(16)
-    mut r = 0
-}
-
-// The hidden local i becomes i + 1.
-fn dfvm_node_inc(i: string) (r: i64)
-{
-    mut r = dfvm_hl_push(i)
-    mut r = dfvm_ins_i64(1)
-    mut r = dfvm_ins(16)
-    mut r = dfvm_hl_pop(i)
-    mut r = 0
-}
-
-// Store the hidden local n as the count of the batch in the hidden local
-// b (its first word).
-fn dfvm_node_count(b: string, n: string) (r: i64)
-{
-    mut r = dfvm_hl_push(b)
-    mut r = dfvm_hl_push(n)
-    mut r = dfvm_ins_mem(1, 0)
-    mut r = 0
-}
-
-// The head of the loop over the values of the batch in __g_b: leave it
-// through the handle *done after the last one, else take the next value
-// into __g_v.  Returns the head of the loop.
-fn dfvm_node_each(done: i64) (r: i64)
-{
-    let top: i64 = 0
-    mut top = dfvm_loop_head()
-    mut r = dfvm_hl_push("__g_b")
-    mut r = dfvm_ins_mem(0, 0)
-    mut r = dfvm_hl_push("__g_i")
-    mut r = dfvm_ins(35)
-    __mem_store(done, dfvm_br_fwd(81))
-    mut r = dfvm_node_slot("__g_b", "__g_i")
-    mut r = dfvm_ins_mem(0, 0)
-    mut r = dfvm_hl_pop("__g_v")
-    mut r = dfvm_node_inc("__g_i")
-    mut r = top
-}
-
-// The head of the loop of a node over the batches that come through the
-// channel in __g_cin: wait for one (chan_wait_recv), leave the loop
-// through the handle *done once the channel is closed and empty, and take
-// the batch into __g_b with __g_i at 0.  Returns the head of the loop.
-fn dfvm_node_recv(done: i64) (r: i64)
-{
-    let top: i64 = 0
-    mut top = dfvm_loop_head()
-    mut r = dfvm_hl_push("__g_cin")
-    mut r = dfvm_ins_builtin(96, 1)
-    __mem_store(done, dfvm_br_fwd(82))
-    mut r = dfvm_hl_push("__g_cin")
-    mut r = dfvm_ins_builtin(19, 1)
-    mut r = dfvm_hl_pop("__g_b")
-    mut r = dfvm_ins_i64(0)
-    mut r = dfvm_hl_pop("__g_i")
-    mut r = top
-}
-
-// The number of values in a batch of graph block bi: 1 when its source
-// is a TCP connection, whose values must go on at once; else 64.
-fn dfvm_node_batch(bi: i64) (r: i64)
-{
-    let kind: i64 = 0
-    mut kind = dfvm_uri_kind(__mem_load(g_graph_src_uris + bi * 8))
-    mut r = 64
-    if kind == 1 { mut r = 1 }
-    if kind == 2 { mut r = 1 }
-}
-
-// Values go from node to node in batches: memory of 8 + 64 * 8 bytes,
-// the number of values and then the values.  Every edge between two
-// nodes has a channel of full batches and a channel of empty ones
-// (eight batches each, made by main), so a batch is used again and again
-// and a channel operation moves many values at once.
-
-// The source of graph block bi as a coroutine __gi_N(out, free): it reads
-// the values into empty batches from free and sends the full ones to out;
-// once the source is exhausted it sends the last batch, even an empty
-// one, and closes out.
-fn dfvm_graph_source_node(bi: i64) (r: i64)
-{
-    let top: i64 = 0
-    let inner: i64 = 0
-    let done: i64 = 0
-    let bsize: i64 = 0
-    mut bsize = dfvm_node_batch(bi)
-    mut r = dfvm_node_begin(dfvm_node_name(105, bi), "__g_cout", "__g_fout")
-    // The descriptor of the source and 32 bytes of memory: the value on
-    // its way in, and behind it a socket address.
-    mut r = dfvm_ins_i64(0)
-    mut r = dfvm_hl_pop("__g_in")
-    mut r = dfvm_ins_i64(32)
-    mut r = dfvm_ins_builtin(31, 1)
-    mut r = dfvm_hl_pop("__g_buf")
-    mut top = dfvm_loop_head()
-    mut r = dfvm_node_take("__g_fout", "__g_ob")
-    mut r = dfvm_ins_i64(0)
-    mut r = dfvm_hl_pop("__g_m")
-    mut inner = dfvm_loop_head()
-    mut r = dfvm_graph_source(__mem_load(g_graph_src_uris + bi * 8))
-    mut r = dfvm_ins_i64(0)
-    mut r = dfvm_ins(35)
-    mut done = dfvm_br_fwd(81)
-    mut r = dfvm_node_slot("__g_ob", "__g_m")
-    mut r = dfvm_hl_push("__g_buf")
-    mut r = dfvm_ins_mem(0, 0)
-    mut r = dfvm_ins_mem(1, 0)
-    mut r = dfvm_node_inc("__g_m")
-    // the next value into the same batch until it is full
-    mut r = dfvm_hl_push("__g_m")
-    mut r = dfvm_ins_i64(bsize)
-    mut r = dfvm_ins(34)
-    mut r = dfvm_br_back(81, inner)
-    mut r = dfvm_node_count("__g_ob", "__g_m")
-    mut r = dfvm_node_send("__g_cout", "__g_ob")
-    mut r = dfvm_br_back(80, top)
-    mut r = dfvm_br_here(done)
-    mut r = dfvm_node_count("__g_ob", "__g_m")
-    mut r = dfvm_node_send("__g_cout", "__g_ob")
-    mut r = dfvm_node_end("__g_cout")
-}
-
-// The stages of graph block bi (block_start to block_end, not included)
-// as a coroutine __gf_N(in, free_in, out, free_out): for every batch of
-// in it runs the stages, one value after the other, puts what comes out
-// of them into an empty batch from free_out and sends that to out, and
-// gives the batch of in back to free_in.  A block with a reduce sends
-// one value, the accumulator, once in is closed.  Then it closes out.
-fn dfvm_graph_stage_node(bi: i64, block_start: i64, block_end: i64) (r: i64)
-{
-    let i: i64 = 0
-    let has_reduce: i64 = 0
-    let first: i64 = 0
-    let top: i64 = 0
-    let each: i64 = 0
-    let done: i64 = 0
-    let bdone: i64 = 0
-    let cl: i64 = 0
-    let tname: i64 = 0
-    let hd: i64 = 0
-    mut r = dfvm_node_begin(dfvm_node_name(102, bi), "__g_cin", "__g_fin")
-    mut r = dfvm_var_add("__g_cout", 2)
-    mut r = dfvm_slot_decl("param", "__g_cout")
-    mut r = dfvm_var_add("__g_fout", 3)
-    mut r = dfvm_slot_decl("param", "__g_fout")
-    mut g_var_count = 4
-    // The first value of the accumulator is that of the block's last
-    // reduce.
-    mut has_reduce = 0
-    mut first = 0
-    mut i = block_start
-    while i < block_end {
-        if graph_is_reduce(__mem_load(g_graph_types + i * 8)) == 1 {
-            mut has_reduce = 1
-            mut first = __mem_load(g_graph_reduces + i * 8)
-        }
-        mut i = i + 1
-    }
-    if has_reduce == 1 {
-        mut r = dfvm_ins_i64(first)
-        mut r = dfvm_hl_pop("__g_acc")
-    }
-    // The coroutines and the closures of the stages, once before the loop
-    mut i = block_start
-    while i < block_end {
-        if __mem_load(g_graph_types + i * 8) >= 4 {
-            mut cl = __mem_load(g_graph_closures + i * 8)
-            mut r = dfvm_closure(cl)
-            mut r = dfvm_hl_pop(dfvm_stage_name(i - block_start))
-        } else {
-            mut tname = __mem_load(g_graph_transforms + i * 8)
-            if dfvm_is_coro(tname) == 1 {
-                mut r = dfvm_ins_fn_name(tname)
-                mut r = dfvm_ins_builtin(14, 1)
-                mut r = dfvm_hl_pop(dfvm_stage_name(i - block_start))
-            }
-        }
-        mut i = i + 1
-    }
-    // One turn of the outer loop for every batch, of the inner loop for
-    // every value
-    mut hd = malloc(8)
-    mut top = dfvm_node_recv(hd)
-    mut done = __mem_load(hd)
-    if has_reduce == 0 {
-        mut r = dfvm_node_take("__g_fout", "__g_ob")
-        mut r = dfvm_ins_i64(0)
-        mut r = dfvm_hl_pop("__g_m")
-    }
-    mut each = dfvm_node_each(hd)
-    mut bdone = __mem_load(hd)
-    mut i = block_start
-    while i < block_end {
-        mut r = dfvm_graph_stage(i, i - block_start, each)
-        mut i = i + 1
-    }
-    if has_reduce == 0 {
-        mut r = dfvm_node_slot("__g_ob", "__g_m")
-        mut r = dfvm_hl_push("__g_v")
-        mut r = dfvm_ins_mem(1, 0)
-        mut r = dfvm_node_inc("__g_m")
-    }
-    mut r = dfvm_br_back(80, each)
-    mut r = dfvm_br_here(bdone)
-    mut r = dfvm_node_send("__g_fin", "__g_b")
-    if has_reduce == 0 {
-        mut r = dfvm_node_count("__g_ob", "__g_m")
-        mut r = dfvm_node_send("__g_cout", "__g_ob")
-    }
-    mut r = dfvm_br_back(80, top)
-    mut r = dfvm_br_here(done)
-    if has_reduce == 1 {
-        mut r = dfvm_node_take("__g_fout", "__g_ob")
-        mut r = dfvm_hl_push("__g_ob")
-        mut r = dfvm_ins_i64(1)
-        mut r = dfvm_ins_mem(1, 0)
-        mut r = dfvm_hl_push("__g_ob")
-        mut r = dfvm_ins_i64(8)
-        mut r = dfvm_ins(16)
-        mut r = dfvm_hl_push("__g_acc")
-        mut r = dfvm_ins_mem(1, 0)
-        mut r = dfvm_node_send("__g_cout", "__g_ob")
-    }
-    mut r = dfvm_node_end("__g_cout")
-}
-
-// The sink of graph block bi as a coroutine __go_N(in, free): it gives
-// every value of the batches of in to the sink and the batches back to
-// free, until in is closed.
-fn dfvm_graph_sink_node(bi: i64) (r: i64)
-{
-    let top: i64 = 0
-    let each: i64 = 0
-    let done: i64 = 0
-    let bdone: i64 = 0
-    let hd: i64 = 0
-    mut r = dfvm_node_begin(dfvm_node_name(111, bi), "__g_cin", "__g_fin")
-    mut r = dfvm_ins_i64(0)
-    mut r = dfvm_hl_pop("__g_out")
-    mut r = dfvm_ins_i64(32)
-    mut r = dfvm_ins_builtin(31, 1)
-    mut r = dfvm_hl_pop("__g_buf")
-    mut hd = malloc(8)
-    mut top = dfvm_node_recv(hd)
-    mut done = __mem_load(hd)
-    mut each = dfvm_node_each(hd)
-    mut bdone = __mem_load(hd)
-    mut r = dfvm_graph_sink(__mem_load(g_graph_sink_uris + bi * 8))
-    mut r = dfvm_br_back(80, each)
-    mut r = dfvm_br_here(bdone)
-    mut r = dfvm_node_send("__g_fin", "__g_b")
-    mut r = dfvm_br_back(80, top)
-    mut r = dfvm_br_here(done)
-    mut r = dfvm_node_end(0)
-}
-
-// The stages of graph block bi run from bs to be (not included).
-fn dfvm_graph_block_end(bi: i64) (r: i64)
-{
-    mut r = g_graph_count
-    if bi + 1 < g_graph_block_count {
-        mut r = __mem_load(g_graph_block_starts + (bi + 1) * 8)
-    }
-}
-
-// Register the nodes of every graph block in the function table, after
-// main and in the order of the text, as the assembler does: the
-// functions of the text, then the closures within them.
-fn dfvm_graph_node_names() (r: i64)
-{
-    let bi: i64 = 0
-    mut bi = 0
-    while bi < g_graph_block_count {
-        mut r = dfvm_fn_add(g_dfvm, dfvm_node_name(105, bi))
-        if __mem_load(g_graph_block_starts + bi * 8) < dfvm_graph_block_end(bi) {
-            mut r = dfvm_fn_add(g_dfvm, dfvm_node_name(102, bi))
-        }
-        mut r = dfvm_fn_add(g_dfvm, dfvm_node_name(111, bi))
-        mut bi = bi + 1
-    }
-    mut r = 0
-}
-
-// The nodes of every graph block, coroutines that main starts; they
-// follow main.
-fn dfvm_graph_nodes() (r: i64)
-{
-    let bi: i64 = 0
-    let bs: i64 = 0
-    let be: i64 = 0
-    mut bi = 0
-    while bi < g_graph_block_count {
-        mut bs = __mem_load(g_graph_block_starts + bi * 8)
-        mut be = dfvm_graph_block_end(bi)
-        mut r = dfvm_graph_source_node(bi)
-        if bs < be {
-            mut r = dfvm_graph_stage_node(bi, bs, be)
-        }
-        mut r = dfvm_graph_sink_node(bi)
-        mut bi = bi + 1
-    }
-    mut r = 0
-}
-
-// __sched_spawn(__g_q, __coro_create(name, the hidden locals c1 and c2,
-// and c3 and c4 unless c3 is 0)), the result dropped.
-fn dfvm_node_spawn(name: i64, c1: string, c2: string, c3: string, c4: string) (r: i64)
-{
-    mut r = dfvm_hl_push("__g_q")
-    mut r = dfvm_ins_fn_name(name)
-    mut r = dfvm_hl_push(c1)
-    mut r = dfvm_hl_push(c2)
-    if c3 != 0 {
-        mut r = dfvm_hl_push(c3)
-        mut r = dfvm_hl_push(c4)
-        mut r = dfvm_ins_builtin(14, 5)
-    } else {
-        mut r = dfvm_ins_builtin(14, 3)
-    }
-    mut r = dfvm_ins_builtin(21, 2)
-    mut r = dfvm_ins(68)
-    mut r = 0
-}
-
-// An edge of a graph block: a new channel of eight batches in the hidden
-// local data, and one in free that holds eight empty batches, numbers
-// first to first + 7 of the memory in __g_pool.
-fn dfvm_node_edge(data: string, free: string, first: i64) (r: i64)
-{
-    let k: i64 = 0
-    mut r = dfvm_ins_i64(8)
-    mut r = dfvm_ins_builtin(17, 1)
-    mut r = dfvm_hl_pop(data)
-    mut r = dfvm_ins_i64(8)
-    mut r = dfvm_ins_builtin(17, 1)
-    mut r = dfvm_hl_pop(free)
-    mut k = 0
-    while k < 8 {
-        mut r = dfvm_hl_push(free)
-        mut r = dfvm_hl_push("__g_pool")
-        mut r = dfvm_ins_i64((first + k) * 528)
-        mut r = dfvm_ins(16)
-        mut r = dfvm_ins_builtin(18, 2)
-        mut r = dfvm_ins(68)
-        mut k = k + 1
-    }
-    mut r = 0
-}
-
-// One graph block, number bi, in main: its nodes (the source, the stages
-// when it has any, the sink) are coroutines joined by channels, which a
-// scheduler runs on a worker each, so that reading, computing and
-// writing overlap.  The values keep their order.  main goes on when all
-// nodes have finished.
-fn dfvm_graph_block(bi: i64, block_start: i64, block_end: i64) (r: i64)
-{
-    let nodes: i64 = 0
-    mut nodes = 2
-    if block_start < block_end {
-        mut nodes = 3
-    }
-    mut r = dfvm_ins_builtin(20, 0)
-    mut r = dfvm_hl_pop("__g_q")
-    mut r = dfvm_hl_push("__g_q")
-    mut r = dfvm_ins_i64(nodes)
-    mut r = dfvm_ins_builtin(140, 2)
-    mut r = dfvm_ins(68)
-    // the batches: 528 bytes each, eight for every edge
-    mut r = dfvm_ins_i64((nodes - 1) * 8 * 528)
-    mut r = dfvm_ins_builtin(31, 1)
-    mut r = dfvm_hl_pop("__g_pool")
-    mut r = dfvm_node_edge("__g_c1", "__g_f1", 0)
-    mut r = dfvm_node_spawn(dfvm_node_name(105, bi), "__g_c1", "__g_f1", 0, 0)
-    if nodes == 3 {
-        mut r = dfvm_node_edge("__g_c2", "__g_f2", 8)
-        mut r = dfvm_node_spawn(dfvm_node_name(102, bi), "__g_c1", "__g_f1", "__g_c2", "__g_f2")
-        mut r = dfvm_node_spawn(dfvm_node_name(111, bi), "__g_c2", "__g_f2", 0, 0)
-    } else {
-        mut r = dfvm_node_spawn(dfvm_node_name(111, bi), "__g_c1", "__g_f1", 0, 0)
-    }
-    mut r = dfvm_hl_push("__g_q")
-    mut r = dfvm_ins_builtin(22, 1)
-    mut r = dfvm_ins(68)
-    mut r = 0
-}
-
-// The graphs of a program are its main function: the blocks run one
-// after the other, each until its source is exhausted and its sink has
-// taken every value.
-fn dfvm_graph_main() (r: i64)
-{
-    let bi: i64 = 0
-    let bs: i64 = 0
-    let be: i64 = 0
-    mut g_var_count = 0
-    mut g_dfvm_last = 0
-    mut g_dfvm_loop = 0
-    mut g_dfvm_in_coro = 0
-    mut g_dfvm_match_depth = 0
-    mut r = dfvm_update_offset("main")
-    mut r = dfvm_func_begin("main")
-    mut bi = 0
-    while bi < g_graph_block_count {
-        mut bs = __mem_load(g_graph_block_starts + bi * 8)
-        mut be = dfvm_graph_block_end(bi)
-        mut r = dfvm_graph_block(bi, bs, be)
-        mut bi = bi + 1
-    }
-    mut r = dfvm_ins_i64(0)
-    mut r = dfvm_ins(84)
-    mut r = dfvm_func_end()
-    mut r = 0
-}
-
 // === The program in the output ===
 
 fn dfvm_all_funcs(func_list: i64) (r: i64)
@@ -17957,23 +17869,12 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
         }
         mut list = __mem_load(g_ast_b + list * 8)
     }
-    // The routes are functions too, and the graphs are the main function
+    // The routes are functions too
     let ri: i64 = 0
-    let graph_main: i64 = 0
     mut ri = 0
     while ri < g_route_count {
         mut r = dfvm_fn_add(g_dfvm, __mem_load(g_route_state + ri * 40 + 32))
         mut ri = ri + 1
-    }
-    mut graph_main = 0
-    if g_graph_block_count > 0 {
-        if dfvm_fn_lookup(g_dfvm, "main") >= 0 {
-            mut r = compile_error("a program with a graph cannot have a function main", 0)
-        } else {
-            mut r = dfvm_fn_add(g_dfvm, "main")
-            mut graph_main = 1
-            mut r = dfvm_graph_node_names()
-        }
     }
     // Reset list for pass 2
     mut list = prev
@@ -17989,10 +17890,6 @@ fn dfvm_all_funcs(func_list: i64) (r: i64)
     while ri < g_route_count {
         mut r = dfvm_route_body(ri)
         mut ri = ri + 1
-    }
-    if graph_main == 1 {
-        mut r = dfvm_graph_main()
-        mut r = dfvm_graph_nodes()
     }
     if g_dfvm_text == 1 {
         mut r = dfvm_host_decls()
@@ -21183,9 +21080,9 @@ fn dfvm_run_file(path: i64) (r: i64)
 // as the calls it makes in order, inside its loops and branches; the
 // channels: where each is made and with what capacity, and which calls
 // send to it and receive from it; the coroutines and threads that are
-// started and by whom; the graph of coroutines, the graphs from source()
-// to sink() and the routes.  The program is compiled all the same, and an
-// error leaves no file: a graph is always that of a program that compiles.
+// started and by whom; the graph of the program (its block graph) and the
+// routes.  The program is compiled all the same, and an error leaves no
+// file: a graph is always that of a program that compiles.
 //
 // A channel is a value like any other, so the compiler follows it: from
 // __chan_create to where it is kept (a global, a field, the word +K of a
@@ -23651,12 +23548,17 @@ fn eg_b_graphs() (r: i64)
         mut r = eg_ch(91)
         mut i = 0
         while i < g_gp_nodes {
-            mut nd = g_gp_node + i * 80
+            mut nd = g_gp_node + i * 96
             if i > 0 { mut r = eg_ch(44) }
             mut r = eg_raw("{")
             mut r = eg_str("fn")
             mut r = eg_ch(58)
             mut r = eg_str(__mem_load(nd))
+            if __mem_load(nd + 80) == 11 {
+                mut r = eg_field_str("kind", "route")
+            } else {
+                if __mem_load(nd + 80) != 0 { mut r = eg_field_str("kind", "part") }
+            }
             mut r = eg_field_num("line", __mem_load(nd + 16))
             if __mem_load(nd + 8) != 0 { mut r = eg_field_str("host", __mem_load(nd + 8)) }
             if __mem_load(nd + 56) == 1 { mut r = eg_field_num("group", 1) }
@@ -23680,50 +23582,6 @@ fn eg_b_graphs() (r: i64)
             mut i = i + 1
         }
         mut r = eg_raw("]}")
-    }
-    // graphs from source() to sink()
-    mut b = 0
-    while b < g_graph_block_count && b < 32 {
-        mut r = eg_item()
-        mut r = eg_raw("{")
-        mut r = eg_str("name")
-        mut r = eg_ch(58)
-        mut r = eg_str(__mem_load(g_graph_block_names + b * 8))
-        mut r = eg_field_str("kind", "stream")
-        mut r = eg_where(__mem_load(g_graph_block_where + b * 8))
-        mut r = eg_field_str("source", __mem_load(g_graph_src_uris + b * 8))
-        mut r = eg_field_str("sink", __mem_load(g_graph_sink_uris + b * 8))
-        mut r = eg_field("stages")
-        mut r = eg_ch(91)
-        mut s = __mem_load(g_graph_block_starts + b * 8)
-        mut end = g_graph_count
-        if b + 1 < g_graph_block_count { mut end = __mem_load(g_graph_block_starts + (b + 1) * 8) }
-        mut i = s
-        while i < end {
-            if i > s { mut r = eg_ch(44) }
-            mut ty = __mem_load(g_graph_types + i * 8)
-            mut r = eg_raw("{")
-            mut r = eg_str("how")
-            mut r = eg_ch(58)
-            if ty == 0 { mut r = eg_str("call") }
-            if ty == 1 { mut r = eg_str("map") }
-            if ty == 2 { mut r = eg_str("filter") }
-            if ty == 3 { mut r = eg_str("reduce") }
-            if ty == 4 { mut r = eg_str("map") }
-            if ty == 5 { mut r = eg_str("filter") }
-            if ty == 6 { mut r = eg_str("reduce") }
-            if ty < 4 {
-                if __mem_load(g_graph_transforms + i * 8) != 0 {
-                    mut r = eg_field_str("fn", __mem_load(g_graph_transforms + i * 8))
-                }
-            } else {
-                mut r = eg_field_num("closure", 1)
-            }
-            mut r = eg_ch(125)
-            mut i = i + 1
-        }
-        mut r = eg_raw("]}")
-        mut b = b + 1
     }
     mut r = 0
 }

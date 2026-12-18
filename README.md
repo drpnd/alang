@@ -20,7 +20,7 @@ It features:
 
 - **Functions** — typed parameters, multiple returns, recursion
 - **Coroutines** — stackless (state in a frame on the heap), with `yield`/`await` and multi-port support
-- **Data flow pipelines** — `source |> map |> filter |> reduce |> sink`
+- **Graphs** — `graph main { source("stdin") |> parse |> filter(|x| x > 3) |> sink("stdout") }`: coroutines, functions, routes and the parts of `lib/graph.al` as nodes, channels as edges, graphs inside graphs
 - **Structs** — values that are copied as a whole, in variables, slices, enum variants and channels; `*T`, `make(T)` and `free(p)` for lists and trees
 - **Closures** — `|x| x * 2`, callable via `__call_fn`
 - **Channels** — buffered, ring-buffer based, with cooperative scheduler
@@ -193,7 +193,7 @@ a network.
 
 ### One Graph over Several Machines
 
-A graph of coroutines runs on one machine, or with each node where you
+A graph runs on one machine, or with each node where you
 want it: on daemons and in pages, connected by its edges.
 
 ```
@@ -216,7 +216,7 @@ bash examples/graph/build.sh OUT         # the Mandelbrot set from two daemons a
 python3 -m http.server -d OUT
 ```
 
-See [SYNTAX.md](SYNTAX.md), "Graphs of coroutines", and
+See [SYNTAX.md](SYNTAX.md), "Graphs", and
 [dfvm/daemon/DAEMON.md](dfvm/daemon/DAEMON.md), "Graphs over several
 hosts".
 

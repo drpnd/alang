@@ -129,6 +129,16 @@
 | 18: 2584
 | 19: 4181
 == file_pipeline_test 0
+| 0
+| 2
+| 4
+| 6
+| 8
+| 10
+| 12
+| 14
+| 16
+| 18
 == fizzbuzz 0
 | 1
 | 2
@@ -163,6 +173,7 @@
 | Usage: gemma_vec <weights.bin> [prompt] [trace]
 | Mock: python3 gemma_mock_weights.py --output /tmp/gemma_mock.bin
 == graph_closure 0
+| 84
 == http_server any
 == if_else 2
 == if_test 1

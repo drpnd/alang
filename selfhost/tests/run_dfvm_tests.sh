@@ -1502,14 +1502,16 @@ fn main() (r: i64) {
     "error: line 4: the handler of a route is not a function of the program: missing"
 
 dfvm_compile_error_test "dfvm_err_graph_stage" \
-    'graph main { source("file:x") |> missing |> sink("stdout") }' \
-    "error: the stage of a graph is not a function of the program: missing"
+    'import "lib/graph.al"
+graph main { source("file:x") |> missing |> sink("stdout") }' \
+    "error: line 2: there is no edge, coroutine, function, route, graph or part of the library with this name: missing"
 
 dfvm_compile_error_test "dfvm_err_graph_and_main" \
-    'fn inc(x: i64) (r: i64) { mut r = x + 1 }
+    'import "lib/graph.al"
+fn inc(x: i64) (r: i64) { mut r = x + 1 }
 graph g { source("file:x") |> inc |> sink("stdout") }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 3: a program with a graph cannot have a function main"
+    "error: line 3: a program with a graph that runs (one without parameters) cannot have a function main: g"
 
 # A loop over a channel waits, so only a coroutine can have one.
 dfvm_compile_error_test "dfvm_err_for_chan_in_fn" \
@@ -1538,7 +1540,7 @@ coro print(a: chan<i64>) { for v in a { println(v) } }
 graph main {
     from(3) |> printt
 }' \
-    "error: line 5: there is no edge, coroutine, function or graph with this name: printt"
+    "error: line 5: there is no edge, coroutine, function, route, graph or part of the library with this name: printt"
 
 dfvm_compile_error_test "dfvm_err_graph_unknown_edge" \
     'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
@@ -1753,15 +1755,6 @@ graph a { from(3) |> print }
 graph b { from(3) |> print }' \
     "error: line 5: a program has one graph that runs: the one without parameters that no graph uses as a node: b"
 
-dfvm_compile_error_test "dfvm_err_graph_two_forms" \
-    'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
-coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
-coro print(a: chan<i64>) { for v in a { println(v) } }
-fn inc(x: i64) (r: i64) { mut r = x + 1 }
-graph a { from(3) |> print }
-graph b { source("file:x") |> inc |> sink("stdout") }' \
-    "error: line 5: a program has either a graph of coroutines or graphs from source() to sink(): a"
-
 dfvm_compile_error_test "dfvm_err_graph_coroutines_and_main" \
     'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
 coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
@@ -1932,6 +1925,210 @@ coro print(a: chan<i64>) { for v in a { println(v) } }
 graph a(x: chan<i64>, y: chan<i64>) x |> over |> y }
 graph main { from(3) |> print }' \
     "error: line 5: expected { after the name of the graph or its parameters: a"
+
+# The parts of lib/graph.al (source, sink, map, filter, reduce, broadcast,
+# merge, concat, split, route) and routes of the program as nodes: what
+# the compiler says when their edges, arguments and types do not fit.
+PARTS_TOP='import "lib/graph.al"
+fn inc(x: i64) (r: i64) { mut r = x + 1 }
+fn half(x: f64) (r: f64) { mut r = x * 0.5 }
+fn add(v: i64, r: i64) (s: i64) { mut s = v + r }
+coro gen(out: chan<i64>) { __chan_send_b(out, 1) }
+coro genf(out: chan<f64>) { __chan_send_b(out, 1.5) }
+coro eat(from: chan<i64>) { for v in from { println(v) } }'
+
+dfvm_compile_error_test "dfvm_err_part_source_reads" \
+    "$PARTS_TOP"'
+graph main { gen |> source("file:x") |> sink("stdout") }' \
+    'error: line 8: a source reads no edge and writes one'
+
+dfvm_compile_error_test "dfvm_err_part_sink_writes" \
+    "$PARTS_TOP"'
+graph main { gen |> sink("stdout") |> eat }' \
+    'error: line 8: a sink reads one edge and writes none'
+
+dfvm_compile_error_test "dfvm_err_part_split_edges" \
+    "$PARTS_TOP"'
+graph main { a = chan<i64>(1)
+ b = chan<i64>(1)
+ c = chan<i64>(1)
+ gen |> split(inc) |> (a, b, c)
+ (a, b, c) |> merge |> eat }' \
+    'error: line 11: split reads one edge and writes two: the first for the values that fit'
+
+dfvm_compile_error_test "dfvm_err_part_no_arguments" \
+    "$PARTS_TOP"'
+graph main { gen |> map |> eat }' \
+    'error: line 8: the arguments of this part do not fit: it is written: map(F)'
+
+dfvm_compile_error_test "dfvm_err_part_arguments" \
+    "$PARTS_TOP"'
+graph main { gen |> merge(inc) |> eat }' \
+    'error: line 8: the arguments of this part do not fit: it is written: merge'
+
+dfvm_compile_error_test "dfvm_err_part_reduce_first" \
+    "$PARTS_TOP"'
+graph main { gen |> reduce(add) |> eat }' \
+    'error: line 8: the arguments of this part do not fit: it is written: reduce(F, FIRST)'
+
+dfvm_compile_error_test "dfvm_err_part_route_function" \
+    "$PARTS_TOP"'
+graph main { gen |> route |> eat }' \
+    'error: line 8: the arguments of this part do not fit: it is written: route(F)'
+
+dfvm_compile_error_test "dfvm_err_part_source_place" \
+    "$PARTS_TOP"'
+graph main { source("x") |> eat }' \
+    'error: line 8: a source is file:PATH, tcp-listen:PORT, tcp:PORT or stdin: x'
+
+dfvm_compile_error_test "dfvm_err_part_sink_place" \
+    "$PARTS_TOP"'
+graph main { gen |> sink("stdin") }' \
+    'error: line 8: a sink is stdout, file:PATH or tcp:PORT: stdin'
+
+dfvm_compile_error_test "dfvm_err_part_port" \
+    "$PARTS_TOP"'
+graph main { gen |> sink("tcp:http") }' \
+    'error: line 8: tcp-listen: and tcp: need a port (a number up to 65535), and file: a path: tcp:http'
+
+dfvm_compile_error_test "dfvm_err_part_port_high" \
+    "$PARTS_TOP"'
+graph main { source("tcp-listen:65536") |> eat }' \
+    'error: line 8: tcp-listen: and tcp: need a port (a number up to 65535), and file: a path: tcp-listen:65536'
+
+dfvm_compile_error_test "dfvm_err_part_path" \
+    "$PARTS_TOP"'
+graph main { source("file:") |> eat }' \
+    'error: line 8: tcp-listen: and tcp: need a port (a number up to 65535), and file: a path: file:'
+
+dfvm_compile_error_test "dfvm_err_part_place_number" \
+    "$PARTS_TOP"'
+graph main { gen |> sink(5) }' \
+    'error: line 8: the place of a source or a sink is a string, as in: source("file:PATH")'
+
+dfvm_compile_error_test "dfvm_err_part_coroutine" \
+    "$PARTS_TOP"'
+graph main { gen |> map(eat) |> eat }' \
+    'error: line 8: F is a function or a closure, and this is a coroutine: eat'
+
+dfvm_compile_error_test "dfvm_err_part_function_values" \
+    "$PARTS_TOP"'
+graph main { gen |> map(add) |> eat }' \
+    'error: line 8: the function of a part takes one value and gives one; the part is map(F): add'
+
+dfvm_compile_error_test "dfvm_err_part_reduce_function" \
+    "$PARTS_TOP"'
+graph main { gen |> reduce(inc, 0) |> eat }' \
+    'error: line 8: the function of reduce takes two values, the value and what the calls before gave, and gives one: inc'
+
+dfvm_compile_error_test "dfvm_err_part_filter_function" \
+    "$PARTS_TOP"'
+graph main { genf |> filter(half) |> sink("stdout") }' \
+    'error: line 8: the function of filter(F) says yes or no: it gives a bool or a whole number, and this one gives: f64'
+
+dfvm_compile_error_test "dfvm_err_part_route_number" \
+    "$PARTS_TOP"'
+fn where(x: i64) (r: bool) { mut r = x > 1 }
+graph main { gen |> route(where) |> eat }' \
+    'error: line 9: the function of route(F) gives the number of an edge, a whole number, and this one gives: bool'
+
+dfvm_compile_error_test "dfvm_err_part_function_type" \
+    "$PARTS_TOP"'
+graph main { gen |> map(half) |> sink("stdout") }' \
+    'error: line 8: this node has another type for the values of an edge than the edge or its other end: map'
+
+dfvm_compile_error_test "dfvm_err_part_closure_parameters" \
+    "$PARTS_TOP"'
+graph main { gen |> map(|a, b| a + b) |> eat }' \
+    'error: line 8: the closure of a part takes one parameter, the value: map(F)'
+
+dfvm_compile_error_test "dfvm_err_part_reduce_closure" \
+    "$PARTS_TOP"'
+graph main { gen |> reduce(|a| a, 0) |> eat }' \
+    'error: line 8: the closure of reduce takes two parameters, the value and what the calls before gave'
+
+dfvm_compile_error_test "dfvm_err_part_closure_type" \
+    "$PARTS_TOP"'
+graph main { gen |> map(|x: f64| x * 0.5) |> sink("stdout") }' \
+    'error: line 8: this node has another type for the values of an edge than the edge or its other end: map'
+
+dfvm_compile_error_test "dfvm_err_part_closure_gives" \
+    "$PARTS_TOP"'
+graph main { gen |> map(|x| x > 3) |> eat }' \
+    'the closure gives bool, and the edge carries i64'
+
+dfvm_compile_error_test "dfvm_err_part_closure_gives_nothing" \
+    "$PARTS_TOP"'
+graph main { gen |> map(|x| { println(x) }) |> eat }' \
+    'the closure gives nothing, and the edge carries i64'
+
+dfvm_compile_error_test "dfvm_err_part_filter_closure" \
+    "$PARTS_TOP"'
+graph main { genf |> filter(|x| x * 0.5) |> sink("stdout") }' \
+    'error: line 8: the closure of filter(F) says yes or no: it gives a bool or a whole number, and this one gives: f64'
+
+dfvm_compile_error_test "dfvm_err_part_route_closure" \
+    "$PARTS_TOP"'
+graph main { gen |> route(|x| x > 2) |> eat }' \
+    'error: line 8: the closure of route(F) gives the number of an edge, a whole number, and this one gives: bool'
+
+dfvm_compile_error_test "dfvm_err_part_one_type" \
+    "$PARTS_TOP"'
+graph main { f = chan<f64>(1)
+ gen |> filter(|x| x > 2) |> f |> sink("stdout") }' \
+    'error: line 9: this part passes values on, so all its edges carry one type: filter'
+
+dfvm_compile_error_test "dfvm_err_part_merge_types" \
+    "$PARTS_TOP"'
+graph main { a = chan<i64>(1)
+ b = chan<f64>(1)
+ gen |> a
+ genf |> b
+ (a, b) |> merge |> sink("stdout") }' \
+    'error: line 12: this part passes values on, so all its edges carry one type: merge'
+
+dfvm_compile_error_test "dfvm_err_part_first_type" \
+    "$PARTS_TOP"'
+graph main { gen |> reduce(|v, r| v + r, 1.5) |> eat }' \
+    'error: line 8: expected i64, and this is a float: an argument of a part of a graph'
+
+dfvm_compile_error_test "dfvm_err_part_reduce_on_a_group" \
+    "$PARTS_TOP"'
+graph main { gen |> @far[]/reduce(add, 0) |> eat }' \
+    'error: line 8: reduce keeps what it has from one value to the next, so it does not run on a group of hosts'
+
+dfvm_compile_error_test "dfvm_err_part_source_on_a_group" \
+    "$PARTS_TOP"'
+graph main { @far[]/source("stdin") |> eat }' \
+    'error: line 8: a node on a group of hosts reads one edge, whose values are the work that the hosts share: source'
+
+dfvm_compile_error_test "dfvm_err_route_node_arguments" \
+    "$PARTS_TOP"'
+route pick { v if v > 1 => inc, _ => inc }
+graph main { gen |> pick(3) |> eat }' \
+    'error: line 9: a route as a node has no arguments: pick'
+
+dfvm_compile_error_test "dfvm_err_route_node_edges" \
+    "$PARTS_TOP"'
+route pick { v if v > 1 => inc, _ => inc, v if v > 5 => inc }
+graph main { a = chan<i64>(1)
+ b = chan<i64>(1)
+ gen |> pick |> (a, b)
+ (a, b) |> merge |> eat }' \
+    'error: line 11: a route as a node reads one edge, and writes one edge or one for each of its arms: pick'
+
+dfvm_compile_error_test "dfvm_err_route_node_type" \
+    "$PARTS_TOP"'
+route pick { v if v > 1 => inc, _ => inc }
+graph main { genf |> pick |> eat }' \
+    'error: line 9: this node has another type for the values of an edge than the edge or its other end: pick'
+
+dfvm_compile_error_test "dfvm_err_route_node_handler" \
+    "$PARTS_TOP"'
+fn say(x: i64) { println(x) }
+route pick { v if v > 1 => say, _ => inc }
+graph main { gen |> pick |> eat }' \
+    'error: line 10: as a node a route sends on what its handlers give, and this handler does not give one value: say'
 
 dfvm_compile_error_test "dfvm_err_memory_arguments" \
     'fn main() (r: i64) {
@@ -3598,38 +3795,53 @@ fn main() (r: i64) {
 }' \
     "1 2 0"
 
-# A graph is the main function of its program: a loop that reads 8-byte
-# values from the source, hands each one from stage to stage and gives it
-# to the sink.  The source and the sink of a file are system calls by
-# name (os_open, os_create, os_read, os_write).
+# The parts of lib/graph.al: a source that reads 8-byte values from a
+# file, a function, closures that filter and map, and a sink that prints.
+# The source and the sink of a file are system calls by name (os_open,
+# os_create, os_read, os_write).
 printf '\001\0\0\0\0\0\0\0\002\0\0\0\0\0\0\0\003\0\0\0\0\0\0\0\004\0\0\0\0\0\0\0\005\0\0\0\0\0\0\0\006\0\0\0\0\0\0\0' \
     > "$TMPDIR/graph_in.bin"
 
-# A function, a closure that filters and a closure that maps; in the
-# second graph a coroutine, whose values replace those of the source
-# until it has finished, and a function behind it.
 dfvm_host_test "dfvm_graph_stages" \
-    "fn inc(x: i64) (r: i64) { mut r = x + 1 }
-coro gen() (r: i64) { yield 10; yield 20; yield 30; yield 40 }
-graph main { source(\"file:$TMPDIR/graph_in.bin\") |> inc |> filter(|x| x != 4) |> map(|x| x * 10) |> sink(\"stdout\") }
-graph second { source(\"file:$TMPDIR/graph_in.bin\") |> gen |> inc |> sink(\"stdout\") }" \
-    "20 30 50 60 70 11 21 31 41" 0
+    "import \"lib/graph.al\"
+fn inc(x: i64) (r: i64) { mut r = x + 1 }
+graph main { source(\"file:$TMPDIR/graph_in.bin\") |> inc |> filter(|x| x != 4) |> map(|x| x * 10) |> sink(\"stdout\") }" \
+    "20 30 50 60 70" 0
 
-# reduce gives one value at the end of its graph; a file as sink, which
-# the next graph reads without any stage; a function that filters and a
-# function that reduces.
-dfvm_host_test "dfvm_graph_reduce_and_files" \
-    "fn odd(x: i64) (r: i64) { mut r = x & 1 }
+# A coroutine between the parts, and a function behind it.
+dfvm_host_test "dfvm_graph_coroutine_and_parts" \
+    "import \"lib/graph.al\"
+fn inc(x: i64) (r: i64) { mut r = x + 1 }
+coro tens(from: chan<i64>, to: chan<i64>) { for v in from { let e: i64 = __chan_send_b(to, v * 10) } }
+graph main { source(\"file:$TMPDIR/graph_in.bin\") |> tens |> inc |> sink(\"stdout\") }" \
+    "11 21 31 41 51 61" 0
+
+# reduce gives one value when its edge ends; a file as sink, which the
+# next program reads without any node between source and sink; a function
+# that filters and a function that reduces.
+dfvm_host_test "dfvm_graph_reduce_to_a_file" \
+    "import \"lib/graph.al\"
+graph main { source(\"file:$TMPDIR/graph_in.bin\") |> reduce(|x, acc| x + acc, 100) |> sink(\"file:$TMPDIR/graph_out.bin\") }" \
+    "" 0
+dfvm_host_test "dfvm_graph_source_to_sink" \
+    "import \"lib/graph.al\"
+graph main { source(\"file:$TMPDIR/graph_out.bin\") |> sink(\"stdout\") }" \
+    "121" 0
+dfvm_host_test "dfvm_graph_reduce_and_functions" \
+    "import \"lib/graph.al\"
+fn odd(x: i64) (r: i64) { mut r = x & 1 }
 fn add(x: i64, acc: i64) (r: i64) { mut r = x + acc }
-graph main { source(\"file:$TMPDIR/graph_in.bin\") |> reduce(|x, acc| x + acc, 100) |> sink(\"file:$TMPDIR/graph_out.bin\") }
-graph second { source(\"file:$TMPDIR/graph_out.bin\") |> sink(\"stdout\") }
-graph third { source(\"file:$TMPDIR/graph_in.bin\") |> filter(odd) |> reduce(add, 7) |> sink(\"stdout\") }
-graph fourth { source(\"file:$TMPDIR/graph_missing.bin\") |> sink(\"stdout\") }" \
-    "121 16" 0
+graph main { source(\"file:$TMPDIR/graph_in.bin\") |> filter(odd) |> reduce(add, 7) |> sink(\"stdout\") }" \
+    "16" 0
+# A source whose file is not there stops the graph.
+dfvm_host_test "dfvm_graph_no_file" \
+    "import \"lib/graph.al\"
+graph main { source(\"file:$TMPDIR/graph_missing.bin\") |> sink(\"stdout\") }" \
+    "" 1
 
-# More values than one batch: values go from node to node in batches of
-# 64, and the nodes run on workers of their own.  1000 values (0 to 999)
-# through a map, a filter and a reduce; then the last nine in order.
+# More values than one batch: the parts take up to 64 values from an edge
+# at a time, and the nodes run on workers of their own.  1000 values (0 to
+# 999) through a map, a filter and a reduce; then the last nine in order.
 gk_i=0
 : > "$TMPDIR/graph_k.bin"
 while [ $gk_i -lt 1000 ]; do
@@ -3637,9 +3849,13 @@ while [ $gk_i -lt 1000 ]; do
     gk_i=$((gk_i + 1))
 done
 dfvm_host_test "dfvm_graph_batches" \
-    "graph main { source(\"file:$TMPDIR/graph_k.bin\") |> map(|x| x * 2) |> filter(|x| x % 3 != 0) |> reduce(|x, acc| x + acc, 0) |> sink(\"stdout\") }
-graph second { source(\"file:$TMPDIR/graph_k.bin\") |> filter(|x| x > 990) |> sink(\"stdout\") }" \
-    "665334 991 992 993 994 995 996 997 998 999" 0
+    "import \"lib/graph.al\"
+graph main { source(\"file:$TMPDIR/graph_k.bin\") |> map(|x| x * 2) |> filter(|x| x % 3 != 0) |> reduce(|x, acc| x + acc, 0) |> sink(\"stdout\") }" \
+    "665334" 0
+dfvm_host_test "dfvm_graph_batches_in_order" \
+    "import \"lib/graph.al\"
+graph main { source(\"file:$TMPDIR/graph_k.bin\") |> filter(|x| x > 990) |> sink(\"stdout\") }" \
+    "991 992 993 994 995 996 997 998 999" 0
 
 fi
 fi

@@ -1,6 +1,6 @@
 # Distributed graphs and dfvmd
 
-A `graph` block ([concurrency](concurrency.md#graphs-of-coroutines)) can
+A `graph` block ([concurrency](concurrency.md#graphs)) can
 put its nodes on other machines and in web pages. The program stays one
 program: `@NAME/node` says which host runs a node, and the request that
 starts the graph says what `NAME` is. `dfvmd` (the daemon,

@@ -17,7 +17,7 @@ that before you use one.
 | `lib/proc.al` | start programs, wait for them, stop them; folders, timers | net |
 | `lib/spawn.al` | coroutines whose memory is given back at their end | |
 | `lib/msg.al` | messages: blocks of bytes for channels (`chan<msg>`) | |
-| `lib/graph.al` | runs a `graph` block, here or over several hosts | buf, msg |
+| `lib/graph.al` | runs a `graph` block, here or over several hosts; the parts of a graph (`source`, `map`, `merge`, ...) | buf, msg |
 | `lib/sha256.al`, `lib/sha3.al` | SHA-256; SHA-3 and SHAKE | |
 | `lib/mlkem.al` | ML-KEM-768 key exchange | sha3 |
 | `lib/secure.al` | encrypted connections (Noise, X25519, ML-KEM, ChaCha20-Poly1305) | buf, net, mlkem, sha256 |
@@ -242,11 +242,14 @@ message owns it; a send hands it over, and the last holder frees it. Between
 hosts of a graph the bytes travel and the other side gets its own copy.
 
 `lib/graph.al` runs `graph` blocks; a program with a graph imports it.
-For the program it has `graph_arg(i)` and `graph_num(i, default)` (the
+It has the parts that a graph uses as nodes, `source`, `sink`, `map`,
+`filter`, `reduce`, `broadcast`, `merge`, `concat`, `split` and `route`
+([concurrency](concurrency.md#parts-of-the-library)). For the program it
+has `graph_arg(i)` and `graph_num(i, default)` (the
 arguments), `graph_copy()` and `graph_place()` (which copy, which host of
 a group), `graph_threads(n)`, `graph_fail(text)`, and `graph_keep()` for a
 graph that gets values from outside its nodes.
-[Concurrency](concurrency.md#graphs-of-coroutines) shows graphs on one
+[Concurrency](concurrency.md#graphs) shows graphs on one
 machine and [distributed](distributed.md) over several.
 
 ## Hashes and encryption

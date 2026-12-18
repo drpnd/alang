@@ -55,7 +55,8 @@ function by typing part of its name.
   parameter is at the top, one of the results at the bottom.
 - **A graph block** (`#graph/NAME`): its nodes on their hosts, a stack
   for a group of hosts or copies, the channels between them with their
-  type and capacity; a stream graph from its source to its sink.
+  type and capacity. The parts of `lib/graph.al` (`source`, `map`, ...)
+  and routes are nodes like the others.
 - **A route** (`#route/NAME`): its handlers and their conditions.
 
 Click a card for what it is on the right: where it is in the source and
@@ -132,7 +133,7 @@ text editor shows in the graph, and while the program does not compile
 the page shows the errors and the last graph that compiled, and edits
 wait.
 
-Not edited here: a stream graph (`source |> f |> sink`), the code of
+Not edited here: the code of
 functions, and the processes view beyond capacities (the topology there
 is code: decision E1). A coroutine that a removed node ran stays in the
 source. The language has one graph block a program and no graph inside

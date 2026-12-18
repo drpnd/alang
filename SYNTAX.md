@@ -11,7 +11,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             "true" | "false"
              | "fn" | "coro" | "return" | "break"
              | "if" | "else" | "while" | "for" | "loop" | "match" | "in"
-             | "let" | "mut" | "yield" | "await" | "node" | "source" | "sink" | "graph"
+             | "let" | "mut" | "yield" | "await" | "node" | "graph" | "route"
              | "struct" | "enum" | "type" | "as"
              | "pub" | "mod" | "use" (* reserved for future module system *)
              | "-" | "+" | "*" | "/" | "%" | "&" | "|" | "^"
@@ -332,15 +332,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             block
 
     graphsuite =
-            "{" graphline* "}"          (* a graph of coroutines *)
-            | "{" "source" "(" string ")" ( "|>" stage )*
-              "|>" "sink" "(" string ")" "}"
-
-    stage =
-            identifier
-            | "map" "(" ( identifier | closure ) ")"
-            | "filter" "(" ( identifier | closure ) ")"
-            | "reduce" "(" ( identifier | closure ) "," expression ")"
+            "{" graphline* "}"
 
     graphline =
             graphedge | graphchain | "let" identifier ":" type "=" expression
@@ -354,8 +346,10 @@ They are marked `(* planned *)`, and the compiler rejects them.
     graphitem =
             identifier                                      (* an edge *)
             | "(" identifier ( "," identifier )* ")"        (* several edges *)
-            | [ "@" identifier "/" ] identifier
+            | [ "@" identifier [ "[" "]" ] "/" ] ( identifier | "route" )
               [ "[" expression "]" ] [ "(" [ expression ( "," expression )* ] ")" ]
+              (* a node: a coroutine, a function, a route, a graph or a
+                 part of lib/graph.al, of which route(F) is one *)
 
     (* FUNCTION / COROUTINE *)
 
@@ -667,10 +661,8 @@ value (1) or the close (0):
 Coroutines run on several processors when their scheduler has more
 than one worker: `__sched_set_workers(q, 0)` before `__sched_run(q)`
 gives it one per processor. Without it a scheduler resumes its
-coroutines one after the other on one thread, as before. Each `graph`
-block from a `source` to a `sink` runs its source, its stages and its sink
-as three coroutines on workers of their own, so reading, computing and
-writing overlap; the values keep their order.
+coroutines one after the other on one thread, as before. The nodes of a
+`graph` run on workers of their own ("Graphs" below).
 
 A variable or a parameter of the type `chan<T>` is a channel whose values
 have the type `T`. In a coroutine `for v in c` takes its values one after
@@ -719,10 +711,11 @@ up to `n` values into the memory at `p` and gives how many (0 when it is
 empty). Neither waits. A
 coroutine without a result is written without one, `coro add(...) { }`.
 
-### Graphs of coroutines
+### Graphs
 
-A graph connects its nodes, which are coroutines, functions and other
-graphs, by channels, its edges. The graph of a program is the one without
+A graph connects its nodes by channels, its edges. A node is a coroutine,
+a function, a route, another graph, or a part of `lib/graph.al` such as
+`source("stdin")` or `map(F)`. The graph of a program is the one without
 parameters that no graph uses as a node. It is what runs: such a program
 has no function `main`. A graph needs `lib/graph.al`:
 
@@ -765,7 +758,13 @@ has no function `main`. A graph needs `lib/graph.al`:
   `graph_copy()` in the arguments is the number of the copy.
 - A function of one value that gives one is a node, too, and at the end of
   a chain one that gives nothing: `numbers(9) |> twice |> show`.
-- A graph with parameters is a node, too ("Graphs in graphs" below).
+- A graph with parameters is a node, too ("Graphs in graphs" below), and
+  so are the parts of the library ("Parts of the library") and the routes
+  of the program ("A route as a node").
+- What the name of a node means is looked up in this order: an edge of the
+  graph, a function or coroutine of the program, a graph, a route, a part
+  of the library. So a program with a coroutine `merge` of its own has that
+  one in its graphs.
 - `@HOST/NODE` says on which host the node runs, the others run on `here`.
   Started as a program, all nodes run in this process and the names do not
   matter. A `dfvmd` runs them on other daemons and in pages
@@ -871,6 +870,126 @@ and edges to `lib/graph.al`; the function of the graph `stage` is
 `stage.graph`. A message about an argument of a node that is a graph names
 this function.
 
+#### Parts of the library
+
+`lib/graph.al` has the nodes that most graphs need, so that a program
+writes only its own steps:
+
+    import "lib/graph.al"
+
+    fn double(x: i64) (r: i64) { mut r = x + x }
+
+    graph main {
+        source("file:numbers.bin") |> double |> filter(|x| x > 3) |> sink("stdout")
+    }
+
+| part | reads | writes | what it does |
+|---|---|---|---|
+| `source(PLACE)` | | 1 | gives the values of a file, of a connection or of the standard input |
+| `sink(PLACE)` | 1 | | prints the values, or writes them to a file or a connection |
+| `map(F)` | 1 | 1 | `F(v)` for every value `v` |
+| `filter(F)` | 1 | 1 | the values for which `F(v)` is true (not 0) |
+| `reduce(F, FIRST)` | 1 | 1 | one value when its edge has ended: `r = F(v, r)` for every value, from `r = FIRST` |
+| `broadcast` | 1 | 1 or more | every value to each of its edges |
+| `merge` | 1 or more | 1 | the values of all its edges, as they come |
+| `concat` | 1 or more | 1 | all values of its first edge, then all of the second, and so on |
+| `split(F)` | 1 | 2 | the values for which `F(v)` is true to the first edge, the others to the second |
+| `route(F)` | 1 | 1 or more | every value to the edge with the number `F(v)`, counted from 0; -1 drops it |
+
+    graph main {
+        let least: i64 = graph_num(0, 4)
+        small = chan<i64>(8)
+        large = chan<i64>(8)
+
+        numbers(100) |> split(|x| x < least) |> (small, large)
+        small |> reduce(|v, sum| v + sum, 0) |> sink("stdout")
+        large |> map[4](square) |> sink("file:squares.bin")
+    }
+
+- `F` is a function of the program by its name or a closure. A closure may
+  use the `let`s and the parameters of its graph. The compiler checks both:
+  one parameter (two for `reduce`: the value, and what the calls before
+  gave), their types against the edges, and what `F` gives: a value for the
+  edge that the part writes (`map`, `reduce`), a `bool` or a whole number
+  (`filter`, `split`), a whole number (`route`). A parameter of a closure
+  that has no type gets the type of its edge. `F` may also be any other
+  expression that gives a function, such as a parameter of the graph; that
+  one is not checked.
+- The types of the edges around a part follow from `F` and from the nodes
+  at their other ends, as for any node. `filter`, `broadcast`, `merge`,
+  `concat`, `split` and `route` pass values on, so all their edges carry
+  one type. `map` may change the type: `map(|x: i64| (r: f64) { mut r =
+  f64(x) * 0.5 })`.
+- `PLACE` is a string. For a source it is `"file:PATH"`, `"stdin"`,
+  `"tcp-listen:PORT"`, which waits on that port of this machine
+  (127.0.0.1) for one connection, or `"tcp:PORT"`, which connects to it.
+  For a sink it is `"stdout"`, `"file:PATH"`, which replaces the file, or
+  `"tcp:PORT"`. The compiler checks a place that is written as a string;
+  any other expression, such as `graph_arg(0)`, is checked when the graph
+  starts.
+- A source takes 8 bytes for each number, as the value lies in memory (an
+  `f64` is its 8 bytes), and drops bytes at the end that are no whole
+  value. On an edge of `msg` it gives the bytes as they come, in messages
+  of up to 64 KiB that end anywhere.
+- A sink to `"stdout"` prints each number on a line of its own, as
+  `println` does, and the bytes of a message as they are. A file or a
+  connection gets 8 bytes for each number, and of a message its bytes. A
+  sink frees the messages that it gets, and `broadcast` gives each of its
+  edges a message of its own.
+- A part that cannot go on stops the graph, as `graph_fail` does: `graph
+  main: source: cannot open the file numbers.bin`. So do a port where
+  nobody listens and a `route(F)` whose number is no edge. When the other
+  side of a sink is gone (a connection or a pipe that is closed), the sink
+  ends, and with it the nodes that write to it.
+- A part has copies and a host like any node: `map[4](F)`, `@left/map(F)`.
+  With copies the values leave in another order. `map`, `filter`, `split`,
+  `route` and `broadcast` also run on a group of hosts (`@HOST[]/`);
+  `reduce` keeps what it has from one value to the next and does not.
+- The parts hand the values on in batches of up to 64, so a chain of parts
+  is fast even when each step is small.
+- A page has no files and no sockets: `source` and a sink to a file or a
+  connection stop the graph there. In a graph that a daemon runs on
+  several hosts, `source("stdin")` is not there either: the standard input
+  of such a part is its link to the daemon.
+
+#### A route as a node
+
+A route of the program is a node that reads one edge:
+
+    fn small(x: i64) (r: i64) { mut r = x }
+    fn middle(x: i64) (r: i64) { mut r = x / 10 }
+    fn large(x: i64) (r: i64) { mut r = x / 100 }
+
+    route size {
+        v if v < 10 => small,
+        v if v < 100 => middle,
+        _ => large
+    }
+
+    graph main {
+        few = chan<i64>(8)
+        some = chan<i64>(8)
+        many = chan<i64>(8)
+        numbers(1000) |> size |> (few, some, many)
+        ...
+    }
+
+- With an edge for each arm, a value goes to the edge of the first arm
+  whose condition holds: the edge gets what the handler of that arm gives
+  for it, here `small(v)`.
+- With one edge, `numbers(1000) |> size |> show`, that edge gets what the
+  handlers give.
+- A value that no arm takes is dropped (a route without `_`).
+- Its handlers are functions of one value that give one. The edge that the
+  route reads has the type of their parameter, and each edge that it writes
+  the type of what its handler gives.
+- A route as a node has no arguments. It has copies and a host like any
+  node, and runs on a group of hosts.
+
+`route(F)` of the library sends the values on as they are, to the edge
+whose number a function gives; a route of the program names its edges by
+conditions and changes the values with its handlers.
+
 ### Waiting for descriptors
 
 A coroutine waits for a socket, a pipe or a terminal with
@@ -945,41 +1064,13 @@ say "not now", and the coroutine waits and tries again. The libraries:
 - `lib/proc.al`: programs in processes of their own (`proc_start`), whose
   output and end a coroutine waits for with `__io_wait`.
 - `lib/sha256.al`: SHA-256.
-- `lib/msg.al`, `lib/graph.al`: messages and graphs of coroutines (above).
+- `lib/msg.al`, `lib/graph.al`: messages and graphs (above).
 - `lib/ws.al`: the server side of WebSocket on a connection of
   `lib/http.al`.
 
 `examples/llm/serve.al` uses them for an HTTP server with
 OpenAI's chat completions, and `dfvm/daemon/dfvmd.al` for a daemon that
 runs programs.
-
-### Graphs from a source to a sink
-
-The older form of `graph` is one chain from a source of numbers to a sink:
-
-    graph main {
-        source("file:numbers.bin") |> double |> filter(|x| x > 3) |> sink("stdout")
-    }
-
-- The source is `file:PATH`, `tcp-listen:PORT` or `tcp:PORT` and gives
-  values of 8 bytes. The sink is `stdout`, which prints each value, or
-  `file:PATH` or `tcp:PORT`, which take 8 bytes for each.
-- A stage is the name of a function of one value, `map(F)`, `filter(F)`
-  (drops the values for which `F` gives 0) or `reduce(F, FIRST)`, where `F`
-  is a function or a closure and `FIRST` a constant. `reduce` gives one
-  value at the end, so it stands right before the sink.
-
-Any other source, sink or stage is an error, and so is anything behind the
-sink. A program has up to 32 such blocks with 512 stages in all; they run
-one after the other.
-
-### Standard library operations
-
-- `split(p)`: Split a stream into two by predicate
-- `route(f, n)`: Route to N output streams by index function
-- `broadcast(n)`: Duplicate data to N output streams
-- `merge(...)`: Merge multiple streams into one
-
 
 ## Addresses
 
@@ -1229,8 +1320,10 @@ closure that must call itself gets itself as an argument, or is written as
 a function.
 
 A closure that took variables over lives in memory that the program never
-gives back, a few bytes for each closure that is made. It can be called, kept and passed on like any function value, but it is not
-a function for `coro_create`, the scheduler or a graph stage.
+gives back, a few bytes for each closure that is made. It can be called,
+kept and passed on like any function value, and a part of a graph takes
+one (`map(|x| x + k)`), but it is not a function for `coro_create` or the
+scheduler.
 
 The compiler knows the function behind a variable that got a closure or
 the name of a function as its value (`let half = |x: f64| x / 2.0`): the

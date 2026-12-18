@@ -115,7 +115,7 @@ for (const ent of Deno.readDirSync(dir)) {
         edge(P, 'view/view', 'compute/compute', 'chan'));
 }
 
-// Coroutines that main makes and resumes; a stream graph; routes.
+// Coroutines that main makes and resumes; parts of the library; routes.
 {
     const M = api.gvModel(read('channel_coro_pipeline.json'));
     expect('channel_coro_pipeline: main, generator, doubler', M.procs.map(p => p.id).join(' ') == 'main generator doubler');
@@ -123,7 +123,7 @@ for (const ent of Deno.readDirSync(dir)) {
     expect('channel_coro_pipeline: main resumes generator', (edge(S, 'main/main', 'p:generator', 'spawn') || {}).lb != null
         && S.edges.some(e => e.f == 'main/main' && e.t == 'p:generator' && e.lb == 'resume'));
     const G = read('pipeline.json'), N = api.gvModel(G), T = api.gvGraphScene(N, G.graphs[0]);
-    expect('pipeline: source, double, sink', T.nodes.map(n => n.t).join(' ') == 'file:input double stdout');
+    expect('pipeline: source, double, sink', T.nodes.map(n => n.t).join(' ') == 'source double sink');
     const H = read('route_firewall.json'), Q = api.gvModel(H), U = api.gvRouteScene(Q, H.routes[0]);
     expect('route_firewall: Firewall to five handlers', U.nodes.length == 6 && U.edges.map(e => e.lb).join('|')
         == 'pkt == 80|pkt == 443|pkt == 53|pkt == 22|otherwise');

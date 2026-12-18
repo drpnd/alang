@@ -300,7 +300,7 @@ ssh -N -L 3386:127.0.0.1:3386 user@server     # then use http://127.0.0.1:3386 h
 
 ## dfvmd: other daemons and groups
 
-A graph of coroutines (see [concurrency](concurrency.md#graphs-of-coroutines))
+A graph (see [concurrency](concurrency.md#graphs))
 can run its nodes on several daemons. The daemon that gets the request,
 the hub, starts a part of the program on every other daemon and passes
 the values between them. Only the hub needs to reach the others.

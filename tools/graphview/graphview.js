@@ -667,28 +667,6 @@ function gvFunctionScene(M, name) {
 
 function gvGraphScene(M, g) {
     const S = gvScene('graph:' + g.name, g.name, 'h');
-    if (g.kind == 'stream') {
-        const ids = [];
-        const add = c => { S.nodes.push(c); ids.push(c.id); };
-        add(gvCard(g.name + '/source', 'io', g.source || 'source', 'source', [], {}));
-        (g.stages || []).forEach((st, i) => {
-            const T = st.fn != null ? M.fn.get(st.fn) : null;
-            add(gvCard(g.name + '/' + (st.fn || 'closure') + '#' + i, T ? gvFnK(T) : 'fn',
-                st.fn || 'closure', st.how, [], {go: T ? st.fn : null, line: T ? T.line : g.line}));
-        });
-        add(gvCard(g.name + '/sink', 'io', g.sink || 'sink', 'sink', [], {}));
-        let x = 40;
-        for (const id of ids) {
-            const c = S.nodes.find(n => n.id == id);
-            c.x = x;
-            c.y = 60;
-            x += c.w + 70;
-        }
-        for (let i = 1; i < ids.length; i++)
-            S.edges.push({f: ids[i - 1], t: ids[i], k: 'call',
-                lb: i < ids.length - 1 ? '|>' : ''});
-        return S;
-    }
     // a node is GRAPH/FN#K, the K-th node of function FN
     const nth = new Map();
     const nodes = g.nodes.map((n, i) => {
@@ -1702,7 +1680,7 @@ function gvStart() {
     function fill() {
         let h = '<p class="sh">Views</p><a href="#processes" data-v="processes">Processes</a>';
         for (const g of M.G.graphs || [])
-            h += `<a href="#graph/${encodeURIComponent(g.name)}">graph ${gvEsc(g.name)}<small>${g.kind == 'stream' ? 'stream' : g.nodes.length + ' nodes'}</small></a>`;
+            h += `<a href="#graph/${encodeURIComponent(g.name)}">graph ${gvEsc(g.name)}<small>${g.nodes.length} nodes</small></a>`;
         for (const r of M.G.routes || [])
             h += `<a href="#route/${encodeURIComponent(r.name)}">route ${gvEsc(r.name)}<small>${(r.arms || []).length} arms</small></a>`;
         let file = -1;

@@ -129,7 +129,7 @@ one argument
 | channels | `__chan_create(n)`, `__chan_send_b(c, v)` / `__chan_recv_b(c)` (wait in a coro), `for v in c` (in a coro), `__chan_close(c)` |
 | scheduler | `__sched_create()`, `__sched_spawn(q, c)`, `__sched_set_workers(q, 0)`, `__sched_run(q)`; `__io_wait(fd, 1 or 4)` in a coro |
 | threads | `__par_for(n, f, ctx)` with `f(start, end, ctx)`, `__thread_spawn(f, arg)`, `__atomic_add(p, v)`, ... |
-| graphs | `import "lib/graph.al"`, `graph main { e = chan<i64>(8)  a(n) \|> e \|> b[4] \|> c }`, `@host/node`, `@group[]/node`; a graph as a node: `graph part(from: chan<i64>, to: chan<i64>, k: i64) { from \|> b(k) \|> to }`, `a(n) \|> part(3) \|> c` |
+| graphs | `import "lib/graph.al"`, `graph main { e = chan<i64>(8)  a(n) \|> e \|> b[4] \|> c }`, `@host/node`, `@group[]/node`; a graph as a node: `graph part(from: chan<i64>, to: chan<i64>, k: i64) { from \|> b(k) \|> to }`, `a(n) \|> part(3) \|> c`; parts of the library: `source("stdin")`, `sink("stdout")`, `map(F)`, `filter(F)`, `reduce(F, FIRST)`, `broadcast`, `merge`, `concat`, `split(F)`, `route(F)`; a `route` of the program as a node |
 | kernels | `kernel fn dot(a: [f32], b: [f32]) (r: f32) { let acc: f32x8 = 0.0 ... load(f32x8, a, i) ... sum(acc) }` |
 | host | `extern fn name(x: i64) (r: i64)`, `export fn name(...)` (web, iOS, C) |
 

@@ -16,6 +16,8 @@ STEP_KINDS = ('call', 'op', 'loop', 'branch', 'closure')
 OPS = {'chan', 'send', 'recv', 'close', 'coro', 'spawn', 'run', 'resume',
        'yield', 'thread', 'par', 'wait', 'wake', 'io', 'await'}
 VIAS = {'global', 'memory', 'field', 'local', 'edge', 'param', 'result'}
+PARTS = {'source', 'sink', 'map', 'filter', 'reduce', 'broadcast', 'merge',
+         'concat', 'split', 'route'}
 FAILS = []
 
 
@@ -93,7 +95,13 @@ def form(path):
     for gr in g['graphs']:
         if gr.get('kind') == 'coro':
             for n in gr['nodes']:
-                if n['fn'] not in names:
+                if n.get('kind') == 'part':
+                    if n['fn'] not in PARTS:
+                        fail(where, 'graph %s: part %r' % (gr['name'], n['fn']))
+                elif n.get('kind') == 'route':
+                    if n['fn'] not in [r['name'] for r in g['routes']]:
+                        fail(where, 'graph %s: route %r' % (gr['name'], n['fn']))
+                elif n['fn'] not in names:
                     fail(where, 'graph %s: node %r' % (gr['name'], n['fn']))
                 for c in n.get('reads', []) + n.get('writes', []):
                     if c not in gr['edges']:
@@ -101,7 +109,7 @@ def form(path):
             for c in gr['edges']:
                 if not 0 <= c < nchan or g['channels'][c].get('via') != 'edge':
                     fail(where, 'graph %s: edge %r' % (gr['name'], c))
-        elif gr.get('kind') != 'stream':
+        else:
             fail(where, 'graph kind %r' % gr.get('kind'))
     for r in g['routes']:
         for a in r['arms']:
@@ -304,12 +312,13 @@ def facts(d):
             g.expect('the loop of compute is over jobs',
                      any(s['loop'] == 'in jobs' for s, _ in g.steps('compute') if 'loop' in s))
 
-    # A stream graph and routes.
+    # A graph of parts of the library, and routes.
     g = Graph(d + '/pipeline.json')
-    g.expect('a stream from file:input through double to stdout',
-             [(x['kind'], x.get('source'), x.get('sink'), x.get('stages'))
+    g.expect('a graph from the part source through double to the part sink',
+             [[(n['fn'], n.get('kind'), n.get('args'), n['reads'], n['writes']) for n in x['nodes']]
               for x in g.g['graphs']]
-             == [('stream', 'file:input', 'stdout', [{'how': 'call', 'fn': 'double'}])])
+             == [[('source', 'part', '"stdin"', [], [0]), ('double', None, None, [0], [1]),
+                  ('sink', 'part', '"stdout"', [1], [])]])
     g = Graph(d + '/route_firewall.json')
     r = {x['name']: x for x in g.g['routes']}
     g.expect('routes Firewall and ThreatLevel', set(r) == {'Firewall', 'ThreatLevel'})

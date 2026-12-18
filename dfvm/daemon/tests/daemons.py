@@ -1,7 +1,7 @@
 """What the tests of graphs over several hosts share (graph_check.py,
-link_check.py, move_check.py, standby_check.py): the daemons, a graph that
-runs, and a page, the other end of a WebSocket, by hand.  The scripts begin
-with
+parts_check.py, link_check.py, move_check.py, standby_check.py): the
+daemons, a graph that runs, and a page, the other end of a WebSocket, by
+hand.  The scripts begin with
 
   DFVMD DFVM_AS GRAPH.dfasm PROG.dfasm PORT
 """
