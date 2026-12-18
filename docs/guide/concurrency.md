@@ -859,7 +859,8 @@ graph main {
   are, and a function gives the number of the edge.
 
 `parser --emit-graph` and `tools/graphview` draw a program's coroutines,
-channels and graph block, and edit the block ([debugging and
+channels and graphs, and edit the graphs: nodes, edges, parts, and
+nodes moved into a graph of their own ([debugging and
 tools](debugging.md#seeing-the-graph-of-a-program)).
 
 ## Which to use

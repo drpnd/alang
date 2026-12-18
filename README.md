@@ -20,7 +20,8 @@ It features:
 
 - **Functions** — typed parameters, multiple returns, recursion
 - **Coroutines** — stackless (state in a frame on the heap), with `yield`/`await` and multi-port support
-- **Graphs** — `graph main { source("stdin") |> parse |> filter(|x| x > 3) |> sink("stdout") }`: coroutines, functions, routes and the parts of `lib/graph.al` as nodes, channels as edges, graphs inside graphs
+- **Graphs** — `graph main { source("stdin") |> parse |> filter(|x| x > 3) |> sink("stdout") }`: coroutines, functions, routes and the parts of `lib/graph.al` as nodes, channels of any type as edges (numbers, strings, structs, slices), graphs inside graphs
+- **A graph viewer and editor** — `tools/graphview` draws the graphs, coroutines and channels of a program in a browser, and writes edits of the graphs back into the source
 - **Structs** — values that are copied as a whole, in variables, slices, enum variants and channels; `*T`, `make(T)` and `free(p)` for lists and trees
 - **Closures** — `|x| x * 2`, callable via `__call_fn`
 - **Channels** — buffered, ring-buffer based, with cooperative scheduler
@@ -220,6 +221,21 @@ See [SYNTAX.md](SYNTAX.md), "Graphs", and
 [dfvm/daemon/DAEMON.md](dfvm/daemon/DAEMON.md), "Graphs over several
 hosts".
 
+### See and Edit the Graph of a Program
+
+```bash
+tools/graphview/graphview.sh prog.al prog.html           # a page to look at
+tools/graphview/graphview.sh --edit prog.al --open       # a page that edits prog.al
+```
+
+The page shows every `graph` block with its nodes, edges and hosts, the
+coroutines and threads of the program with the channels between them, and
+the calls of each function. With `--edit` you add, connect and remove
+nodes, put parts of the library on edges, and move chosen nodes into a
+graph of their own; each edit is written to the source when the program
+still compiles with it. See
+[tools/graphview/README.md](tools/graphview/README.md).
+
 ### Run the Test Suites
 
 The suites of the self-hosting compiler and the assembler are in
@@ -279,7 +295,7 @@ alang/
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/AlangKit/       # Swift package: the host of an alang program in an iOS app
 ├── examples/           # 160+ example programs
-├── tools/              # dfv (DFIR as a graph) and aldb, built on the bootstrap
+├── tools/              # graphview (the graph of a program: viewer and editor); dfv (DFIR as a graph) and aldb, built on the bootstrap
 ├── DFIR.md             # DFIR specification
 ├── SYNTAX.md           # EBNF grammar
 └── docs/               # The developer guide (docs/guide/) and a summary of the x86-64 instruction set

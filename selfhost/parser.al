@@ -4734,7 +4734,7 @@ let g_gp_rcoro: i64 = 0     // for every route two words: 1 when its
 //   +0 name, +8 line, +16 where, +24 edge, +32 edges, +40 node, +48 nodes,
 //   +56 st, +64 nst, +72 nat, +80 eat, +88 use, +96 nuse, +104 kw,
 //   +112 open, +120 close, +128 code, +136 last, +144 params, +152 ecall,
-//   +200 how many nodes of graphs it is,
+//   +160 pat, +168 npat, +200 how many nodes of graphs it is,
 //   +208 for gp_walk: 1 while its nodes are looked at, 2 afterwards
 let g_gp_graph: i64 = 0
 let g_gp_graphs: i64 = 0
@@ -4757,6 +4757,8 @@ let g_gp_eat: i64 = 0       // edges, 64 bytes each: the statement (-1:
                             //   in ( ), the byte after >
 let g_gp_use: i64 = 0       // names of edges in chains, 24 bytes each:
 let g_gp_nuse: i64 = 0      //   the edge and the place
+let g_gp_pat: i64 = 0       // the names of the parameters, a place each
+let g_gp_npat: i64 = 0      //   (the first 64)
 
 // The place of the tokens t0 to t1 (both in it) at address a.
 fn gp_span(a: i64, t0: i64, t1: i64) (r: i64)
@@ -4792,6 +4794,8 @@ fn gp_keep() (r: i64)
         __mem_store(p + 136, g_gp_last)
         __mem_store(p + 144, g_gp_params)
         __mem_store(p + 152, g_gp_ecall)
+        __mem_store(p + 160, g_gp_pat)
+        __mem_store(p + 168, g_gp_npat)
     }
     mut r = 0
 }
@@ -4799,8 +4803,15 @@ fn gp_keep() (r: i64)
 // The graph g becomes the open one.
 fn gp_open(g: i64) (r: i64)
 {
-    let p: i64 = 0
     mut r = gp_keep()
+    mut r = gp_load(g)
+}
+
+// The variables get what the record of the graph g says, and the open
+// graph is not kept first (--emit-graph, which only reads them).
+fn gp_load(g: i64) (r: i64)
+{
+    let p: i64 = 0
     mut p = g_gp_graph + g * 256
     mut g_gp_cur = g
     mut g_gp_name = __mem_load(p)
@@ -4823,6 +4834,8 @@ fn gp_open(g: i64) (r: i64)
     mut g_gp_last = __mem_load(p + 136)
     mut g_gp_params = __mem_load(p + 144)
     mut g_gp_ecall = __mem_load(p + 152)
+    mut g_gp_pat = __mem_load(p + 160)
+    mut g_gp_npat = __mem_load(p + 168)
     mut r = 0
 }
 
@@ -4854,6 +4867,8 @@ fn gp_new(name: string, line: i64) (r: i64)
     mut g_gp_use = malloc(196608)
     mut g_gp_nuse = 0
     mut g_gp_ecall = malloc(8192)
+    mut g_gp_pat = malloc(1024)
+    mut g_gp_npat = 0
     mut g_gp_kw = 0
     mut g_gp_open = 0
     mut g_gp_close = 0
@@ -5456,6 +5471,44 @@ fn gp_parse_params(params: i64, line: i64) (r: i64)
     mut r = 0
 }
 
+// The places of the names of the parameters of the open graph, for
+// --emit-graph: after the word graph (the token kw) and the name comes
+// ( NAME: TYPE, NAME: TYPE ), and a name is what follows ( or a comma
+// that is in no other parentheses.
+fn gp_param_places(kw: i64) (r: i64)
+{
+    let t: i64 = 0
+    let depth: i64 = 0
+    let first: i64 = 1
+    let ty: i64 = 0
+    let v: i64 = 0
+    mut t = kw + 1
+    if __mem_load(g_tok_type + t * 8) == 1 { mut t = t + 1 }
+    if __mem_load(g_tok_type + t * 8) == 4 {
+        if __mem_load(g_tok_val + t * 8) == 40 { mut depth = 1 }
+    }
+    mut t = t + 1
+    while depth > 0 {
+        mut ty = __mem_load(g_tok_type + t * 8)
+        mut v = __mem_load(g_tok_val + t * 8)
+        if ty == 0 { mut depth = 0 }
+        if ty == 4 {
+            if v == 40 || v == 91 { mut depth = depth + 1 }
+            if v == 41 || v == 93 { mut depth = depth - 1 }
+            if v == 44 && depth == 1 { mut first = 1 }
+        }
+        if ty == 1 && depth == 1 {
+            if first == 1 && g_gp_npat < 64 {
+                mut r = gp_span(g_gp_pat + g_gp_npat * 16, t, t)
+                mut g_gp_npat = g_gp_npat + 1
+            }
+            mut first = 0
+        }
+        mut t = t + 1
+    }
+    mut r = 0
+}
+
 // The statements between the braces of the graph named name, whose word
 // graph is the token kw.
 fn gp_parse(name: string, line: i64, params: i64, kw: i64) (r: i64)
@@ -5466,6 +5519,7 @@ fn gp_parse(name: string, line: i64, params: i64, kw: i64) (r: i64)
     }
     mut r = gp_new(name, line)
     mut g_gp_kw = kw
+    mut r = gp_param_places(kw)
     mut r = gp_parse_params(params, line)
     mut g_gp_open = __mem_load(g_tok_end + (g_tok_idx - 1) * 8)
     let kind: i64 = 0
@@ -7592,18 +7646,9 @@ fn gp_lower() (r: i64)
             mut g_func_list = emit_stmtlist(f, g_func_list)
         }
     }
-    // for --emit-graph: the graph of the program is the open one, or none
-    if g_gp_main > 0 {
-        mut r = gp_open(g_gp_main - 1)
-    } else {
-        mut r = gp_keep()
-        mut g_gp_line = 0
-        mut g_gp_edges = 0
-        mut g_gp_nodes = 0
-        mut g_gp_nst = 0
-        mut g_gp_nuse = 0
-    }
-    mut r = 0
+    // the graph of the program is the open one, when there is one
+    if g_gp_main > 0 { mut r = gp_open(g_gp_main - 1) }
+    mut r = gp_keep()
 }
 
 // graph [NAME] [(PARAMETERS)] { ... }
@@ -21758,6 +21803,8 @@ let g_eg_wr: i64 = 0
 let g_eg_nwr: i64 = 0
 let g_eg_use: i64 = 0       // the variables that one call uses
 let g_eg_nuse: i64 = 0
+let g_eg_gfn: i64 = 0       // by function: the graph whose function it
+                            //   is, -1 for none, -2 when not looked up
 
 // --- the text ---------------------------------------------------------------
 
@@ -22362,7 +22409,7 @@ fn eg_route_find(name: i64) (r: i64)
 //
 // A key is a place that may hold a channel: 1 the global a, 2 the word +a
 // of a block of memory, 3 the field named a, 4 the channel made by the
-// call node a, 5 the edge a of the graph of coroutines, 6 the parameter b
+// call node a, 5 the edge a of the graph number b, 6 the parameter b
 // of the function a, 7 the result of the function a, 8 the local b of the
 // function a.  Names are interned (str_hash), so equal names are equal
 // words.
@@ -22546,9 +22593,29 @@ fn eg_defs(nd: i64, v: i64, ret: i64) (r: i64)
     }
 }
 
+// The graph whose function (NAME.graph) is the function fi, or -1.
+fn eg_graph_of_fn(fi: i64) (r: i64)
+{
+    let g: i64 = 0
+    let name: i64 = 0
+    mut r = __mem_load(g_eg_gfn + fi * 8)
+    if r == 0 - 2 {
+        mut r = 0 - 1
+        mut name = eg_fn_name(fi)
+        while g < g_gp_graphs {
+            if my_str_eq(name, gp_fn_name(__mem_load(g_gp_graph + g * 256))) == 1 { mut r = g }
+            mut g = g + 1
+        }
+        __mem_store(g_eg_gfn + fi * 8, r)
+    }
+    mut r = r + 0
+}
+
 // The key of the place the channel e comes from in the function fi, or -1.
 fn eg_key(e: i64, fi: i64) (r: i64)
 {
+    let gi: i64 = 0
+    let en: i64 = 0
     let k: i64 = 0
     let v: i64 = 0
     let p: i64 = 0
@@ -22596,14 +22663,21 @@ fn eg_key(e: i64, fi: i64) (r: i64)
                     mut r = eg_mem_key(eg_nth(__mem_load(g_ast_a + e * 8), 0))
                 } else {
                     if my_str_eq(v, "graph_reads") == 1 || my_str_eq(v, "graph_writes") == 1 {
-                        // the edge of the graph of the program whose
-                        // number the variable has
+                        // the edge whose number the variable has, in the
+                        // graph whose function this is: graph.eN, or a
+                        // parameter of the graph by its name
                         mut p = eg_nth(__mem_load(g_ast_a + e * 8), 0)
-                        if __mem_load(g_ast_kind + p * 8) == 3 && g_gp_main > 0 {
-                            mut p = gp_edge_of_var(__mem_load(g_ast_val + p * 8))
-                            if p >= 0 && p < g_gp_edges {
-                                if my_str_eq(eg_fn_name(fi), gp_fn_name(g_gp_name)) == 1 { mut r = eg_key_of(5, p, 0) }
+                        mut gi = eg_graph_of_fn(fi)
+                        if __mem_load(g_ast_kind + p * 8) == 3 && gi >= 0 {
+                            mut en = gp_load(gi)
+                            mut en = gp_edge_of_var(__mem_load(g_ast_val + p * 8))
+                            if en < 0 {
+                                mut en = gp_edge_find(__mem_load(g_ast_val + p * 8))
+                                if en >= 0 {
+                                    if __mem_load(g_gp_edge + en * 48 + 40) != 0 { mut en = 0 - 1 }
+                                }
                             }
+                            if en >= 0 && en < g_gp_edges { mut r = eg_key_of(5, en, gi) }
                         }
                     } else {
                         mut g = eg_fn_find(v)
@@ -23897,6 +23971,7 @@ fn eg_b_chan_name(c: i64) (r: i64)
         if up != 0 { mut r = eg_raw(up) } else { mut r = eg_raw("chan") }
     }
     if kind == 5 {
+        mut p = gp_load(b)
         mut p = g_gp_edge + a * 48
         if __mem_load(p) != 0 { mut r = eg_raw(__mem_load(p)) }
     }
@@ -23998,7 +24073,9 @@ fn eg_b_chan(c: i64) (r: i64)
     }
     mut e = __mem_load(p + 40)
     if e >= 0 {
+        mut r = gp_load(eg_key_b(__mem_load(p)))
         mut r = eg_field_str("graph", g_gp_name)
+        if __mem_load(g_gp_edge + e * 48 + 40) == 0 { mut r = eg_field_num("param", gp_param_index(__mem_load(g_gp_edge + e * 48))) }
         mut r = eg_field_num("file", g_gp_where >> 24)
         mut r = eg_field_num("line", __mem_load(g_gp_edge + e * 48 + 16))
         if __mem_load(g_gp_edge + e * 48 + 8) != 0 { mut r = eg_field_str("type", ty_name(__mem_load(g_gp_edge + e * 48 + 8))) }
@@ -24022,9 +24099,10 @@ fn eg_b_place(key: string, a: i64) (r: i64)
     }
 }
 
-// ,"at":{...}: where the edge e of the graph of coroutines is: the names
-// of it in chains, and for an edge with a name its statement, its name,
-// the type in < >, the size in ( ) and the byte after >.
+// ,"at":{...}: where the edge e of the open graph is: the names of it in
+// chains, and for an edge with a name its statement, its name, the type
+// in < >, the size in ( ) and the byte after >.  (An edge that is a
+// parameter has no statement: its name is at the parameter.)
 fn eg_b_edge_at(e: i64) (r: i64)
 {
     let a: i64 = 0
@@ -24058,7 +24136,7 @@ fn eg_b_edge_at(e: i64) (r: i64)
     mut r = eg_ch(125)
 }
 
-// ,"at":{...}: where the graph of coroutines is: the whole of it, the byte
+// ,"at":{...}: where the open graph is: the whole of it, the byte
 // after its { and the first byte of its }, and its statements as
 // [KIND,FIRST,AFTER].
 fn eg_b_graph_at() (r: i64)
@@ -24094,7 +24172,7 @@ fn eg_b_graph_at() (r: i64)
     mut r = eg_raw("]}")
 }
 
-// ,"at":{...}: where the node i of the graph of coroutines is: its
+// ,"at":{...}: where the node i of the open graph is: its
 // statement, the whole node, and its parts @HOST/, NAME, [COPIES] and
 // (ARGUMENTS).
 fn eg_b_node_at(i: i64) (r: i64)
@@ -24114,7 +24192,7 @@ fn eg_b_node_at(i: i64) (r: i64)
     mut r = eg_ch(125)
 }
 
-// The ports of a node of the graph of coroutines: [channels].
+// The ports of a node of the open graph: [channels].
 fn eg_b_ports(p: i64) (r: i64)
 {
     let first: i64 = 1
@@ -24123,36 +24201,100 @@ fn eg_b_ports(p: i64) (r: i64)
     while p > 0 {
         if first == 0 { mut r = eg_ch(44) }
         mut first = 0
-        mut key = eg_key_of(5, __mem_load(g_gp_port + p * 16), 0)
+        mut key = eg_key_of(5, __mem_load(g_gp_port + p * 16), g_gp_cur)
         mut r = eg_num(eg_chan_of_key(key))
         mut p = __mem_load(g_gp_port + p * 16 + 8)
     }
     mut r = eg_ch(93)
 }
 
+// The place among the parameters of the open graph of the one named name,
+// or -1.
+fn gp_param_index(name: string) (r: i64)
+{
+    let p: i64 = 0
+    let k: i64 = 0
+    mut r = 0 - 1
+    mut p = g_gp_params
+    while p > 0 {
+        if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + p * 8) * 8), name) == 1 {
+            if r < 0 { mut r = k }
+        }
+        mut k = k + 1
+        mut p = __mem_load(g_ast_b + p * 8)
+    }
+}
+
+// ,"params":[...] of the open graph: the name and the type of each, where
+// the name is, and for an edge its channel and whether the graph reads it
+// ("in") or writes it ("out").
+fn eg_b_gparams() (r: i64)
+{
+    let p: i64 = 0
+    let par: i64 = 0
+    let ty: i64 = 0
+    let k: i64 = 0
+    let e: i64 = 0
+    mut r = eg_field("params")
+    mut r = eg_ch(91)
+    mut p = g_gp_params
+    while p > 0 {
+        mut par = __mem_load(g_ast_a + p * 8)
+        mut ty = __mem_load(g_ast_a + par * 8)
+        if k > 0 { mut r = eg_ch(44) }
+        mut r = eg_raw("{")
+        mut r = eg_str("name")
+        mut r = eg_ch(58)
+        mut r = eg_str(__mem_load(g_ast_val + par * 8))
+        if ty != 0 {
+            mut r = eg_field_str("type", ty_name(ty))
+            if ty_kind(ty) == TYK_CHAN {
+                mut e = gp_edge_find(__mem_load(g_ast_val + par * 8))
+                if e >= 0 {
+                    mut r = eg_field_num("edge", eg_chan_of_key(eg_key_of(5, e, g_gp_cur)))
+                    if __mem_load(g_gp_edge + e * 48 + 32) > 0 {
+                        mut r = eg_field_str("way", "in")
+                    } else {
+                        mut r = eg_field_str("way", "out")
+                    }
+                }
+            }
+        }
+        if k < g_gp_npat { mut r = eg_b_place("at", g_gp_pat + k * 16) }
+        mut r = eg_ch(125)
+        mut k = k + 1
+        mut p = __mem_load(g_ast_b + p * 8)
+    }
+    mut r = eg_ch(93)
+}
+
+// Every graph of the program: its parameters, its edges and its nodes,
+// and of a node what it is: a coroutine, a function, a part of the
+// library, a route or a graph.
 fn eg_b_graphs() (r: i64)
 {
+    let g: i64 = 0
     let i: i64 = 0
     let nd: i64 = 0
-    let b: i64 = 0
-    let s: i64 = 0
-    let end: i64 = 0
-    let ty: i64 = 0
+    let f: i64 = 0
     mut g_eg_first = 1
-    if g_gp_line != 0 {
+    while g < g_gp_graphs {
+        mut r = gp_load(g)
         mut r = eg_item()
         mut r = eg_raw("{")
         mut r = eg_str("name")
         mut r = eg_ch(58)
         mut r = eg_str(g_gp_name)
-        mut r = eg_field_str("kind", "coro")
+        if g + 1 == g_gp_main { mut r = eg_field_num("main", 1) }
         mut r = eg_where(g_gp_where)
+        if g_gp_params != 0 { mut r = eg_b_gparams() }
         mut r = eg_b_graph_at()
         mut r = eg_field("edges")
         mut r = eg_ch(91)
+        mut i = 0
         while i < g_gp_edges {
             if i > 0 { mut r = eg_ch(44) }
-            mut r = eg_num(eg_chan_of_key(eg_key_of(5, i, 0)))
+            mut r = eg_num(eg_chan_of_key(eg_key_of(5, i, g)))
             mut i = i + 1
         }
         mut r = eg_ch(93)
@@ -24169,7 +24311,20 @@ fn eg_b_graphs() (r: i64)
             if __mem_load(nd + 80) == 11 {
                 mut r = eg_field_str("kind", "route")
             } else {
-                if __mem_load(nd + 80) != 0 { mut r = eg_field_str("kind", "part") }
+                if __mem_load(nd + 80) != 0 {
+                    mut r = eg_field_str("kind", "part")
+                } else {
+                    if __mem_load(nd + 72) != 0 {
+                        mut r = eg_field_str("kind", "graph")
+                    } else {
+                        mut f = gp_function(__mem_load(nd))
+                        if __mem_load(g_ast_kind + f * 8) == 24 {
+                            mut r = eg_field_str("kind", "coro")
+                        } else {
+                            mut r = eg_field_str("kind", "fn")
+                        }
+                    }
+                }
             }
             mut r = eg_field_num("line", __mem_load(nd + 16))
             if __mem_load(nd + 8) != 0 { mut r = eg_field_str("host", __mem_load(nd + 8)) }
@@ -24194,6 +24349,8 @@ fn eg_b_graphs() (r: i64)
             mut i = i + 1
         }
         mut r = eg_raw("]}")
+        mut r = eg_ch(10)
+        mut g = g + 1
     }
     mut r = 0
 }
@@ -24308,17 +24465,30 @@ fn eg_init() (r: i64)
         mut i = i + 1
     }
     mut r = eg_fns_collect()
+    mut g_eg_gfn = malloc(g_eg_nfn * 8 + 8)
+    mut i = 0
+    while i < g_eg_nfn {
+        __mem_store(g_eg_gfn + i * 8, 0 - 2)
+        mut i = i + 1
+    }
+    mut r = 0
 }
 
 // Build the JSON of the graph in g_eg_buf.
 fn eg_build(path: i64) (r: i64)
 {
     let i: i64 = 0
+    let g: i64 = 0
     mut r = eg_init()
-    // the edges of the graph of coroutines are its first channels
-    while i < g_gp_edges {
-        mut r = eg_ch_add(eg_key_of(5, i, 0), __mem_load(g_gp_edge + i * 48 + 40), -1, __mem_load(g_gp_edge + i * 48 + 16), 0, i)
-        mut i = i + 1
+    // the edges of the graphs are the first channels
+    while g < g_gp_graphs {
+        mut r = gp_load(g)
+        mut i = 0
+        while i < g_gp_edges {
+            mut r = eg_ch_add(eg_key_of(5, i, g), __mem_load(g_gp_edge + i * 48 + 40), -1, __mem_load(g_gp_edge + i * 48 + 16), 0, i)
+            mut i = i + 1
+        }
+        mut g = g + 1
     }
     mut i = 0
     while i < g_eg_nfn {
@@ -24328,7 +24498,7 @@ fn eg_build(path: i64) (r: i64)
     mut r = eg_resolve()
     mut r = eg_raw("{")
     mut r = eg_str("alang_graph")
-    mut r = eg_raw(":1")
+    mut r = eg_raw(":2")
     mut r = eg_field_str("program", path)
     mut r = eg_field("files")
     mut r = eg_ch(91)

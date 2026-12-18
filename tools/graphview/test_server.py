@@ -102,7 +102,7 @@ try:
     st, _ = req('GET', '/bundle', host='evil.example')
     expect('a request for another host is refused', st == 403, st)
     st, b = req('GET', '/bundle')
-    expect('the bundle: graph, sources, edit', st == 200 and b['graph']['alang_graph'] == 1
+    expect('the bundle: graph, sources, edit', st == 200 and b['graph']['alang_graph'] == 2
            and b['sources'][prog] == SRC and b['edit']['version'] and not b['edit']['error'], st)
 
     # an edit as the page makes it: the capacity of work

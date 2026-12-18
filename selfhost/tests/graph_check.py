@@ -42,8 +42,8 @@ def form(path):
     with open(path, encoding='utf-8') as f:
         g = json.load(f)
     where = path
-    if g.get('alang_graph') != 1:
-        fail(where, 'no "alang_graph": 1')
+    if g.get('alang_graph') != 2:
+        fail(where, 'no "alang_graph": 2')
         return
     for k in ('program', 'files', 'functions', 'globals', 'graphs', 'routes',
               'channels'):
@@ -92,25 +92,66 @@ def form(path):
                    for s, _ in steps_of(f.get('body', [])) if 'fn' in s]:
         if s_name not in names:
             fail(where, 'a step runs %r, which is not a function' % s_name)
+    kinds = {f['name']: f['kind'] for f in g['functions']}
+    with_params = {gr['name'] for gr in g['graphs'] if gr.get('params')}
+    if sum(1 for gr in g['graphs'] if gr.get('main')) > 1:
+        fail(where, 'more than one graph of the program')
     for gr in g['graphs']:
-        if gr.get('kind') == 'coro':
-            for n in gr['nodes']:
-                if n.get('kind') == 'part':
-                    if n['fn'] not in PARTS:
-                        fail(where, 'graph %s: part %r' % (gr['name'], n['fn']))
-                elif n.get('kind') == 'route':
-                    if n['fn'] not in [r['name'] for r in g['routes']]:
-                        fail(where, 'graph %s: route %r' % (gr['name'], n['fn']))
-                elif n['fn'] not in names:
-                    fail(where, 'graph %s: node %r' % (gr['name'], n['fn']))
-                for c in n.get('reads', []) + n.get('writes', []):
-                    if c not in gr['edges']:
-                        fail(where, 'graph %s: port %r' % (gr['name'], c))
-            for c in gr['edges']:
-                if not 0 <= c < nchan or g['channels'][c].get('via') != 'edge':
-                    fail(where, 'graph %s: edge %r' % (gr['name'], c))
-        else:
-            fail(where, 'graph kind %r' % gr.get('kind'))
+        gw = '%s: graph %s' % (where, gr.get('name'))
+        if 'kind' in gr:
+            fail(gw, 'a kind: %r' % gr['kind'])
+        if gr.get('main') and gr.get('params'):
+            fail(gw, 'the graph of the program has parameters')
+        for n in gr['nodes']:
+            k = n.get('kind')
+            if k == 'part':
+                if n['fn'] not in PARTS:
+                    fail(gw, 'part %r' % n['fn'])
+            elif k == 'route':
+                if n['fn'] not in [r['name'] for r in g['routes']]:
+                    fail(gw, 'route %r' % n['fn'])
+            elif k == 'graph':
+                if n['fn'] not in with_params:
+                    fail(gw, 'node %r is no graph with parameters' % n['fn'])
+            elif k in ('coro', 'fn'):
+                if kinds.get(n['fn']) != k:
+                    fail(gw, 'node %r is a %s, not a %r' % (n['fn'], k, kinds.get(n['fn'])))
+            else:
+                fail(gw, 'node %r of kind %r' % (n['fn'], k))
+            for c in n.get('reads', []) + n.get('writes', []):
+                if c not in gr['edges']:
+                    fail(gw, 'port %r' % c)
+        for c in gr['edges']:
+            if not 0 <= c < nchan or g['channels'][c].get('via') != 'edge' \
+                    or g['channels'][c].get('graph') != gr['name']:
+                fail(gw, 'edge %r' % c)
+        read = {c for n in gr['nodes'] for c in n.get('reads', [])}
+        written = {c for n in gr['nodes'] for c in n.get('writes', [])}
+        seen_out = False
+        for k, p in enumerate(gr.get('params', [])):
+            if 'name' not in p or 'type' not in p:
+                fail(gw, 'parameter %d: %r' % (k, p))
+                continue
+            if p['type'].startswith('chan<'):
+                c = p.get('edge')
+                if c not in gr['edges'] or g['channels'][c].get('param') != k \
+                        or g['channels'][c]['name'] != p['name'] or 'cap' in g['channels'][c]:
+                    fail(gw, 'parameter %s: its edge %r' % (p['name'], c))
+                    continue
+                if p.get('way') == 'in':
+                    if c not in read or c in written or seen_out:
+                        fail(gw, 'parameter %s is read' % p['name'])
+                elif p.get('way') == 'out':
+                    seen_out = True
+                    if c not in written or c in read:
+                        fail(gw, 'parameter %s is written' % p['name'])
+                else:
+                    fail(gw, 'parameter %s: way %r' % (p['name'], p.get('way')))
+            elif 'edge' in p or 'way' in p:
+                fail(gw, 'parameter %s is no edge' % p['name'])
+        for c in gr['edges']:
+            if 'param' in g['channels'][c] and not any(p.get('edge') == c for p in gr.get('params', [])):
+                fail(gw, 'edge %r says that it is a parameter' % c)
     for r in g['routes']:
         for a in r['arms']:
             if a['to'] not in names:
@@ -139,12 +180,16 @@ def places(g, where):
         return b[p[0]:p[1]].decode('utf-8', 'replace')
     for gr in g['graphs']:
         at = gr.get('at')
-        if gr.get('kind') != 'coro' or not at:
-            continue
         gw = '%s: graph %s' % (where, gr['name'])
+        if not at:
+            fail(gw, 'no places')
+            continue
         b = text(gr['file'])
         if b is None:
             continue
+        for p in gr.get('params', []):
+            if cut(b, p.get('at')) != p['name'] or not at['span'][0] < p['at'][0] < at['open']:
+                fail(gw, 'parameter %s: its place holds %r' % (p['name'], cut(b, p.get('at'))))
         span = cut(b, at['span'])
         if not span or not span.startswith('graph') or not span.endswith('}') \
                 or b[at['open'] - 1:at['open']] != b'{' or b[at['close']:at['close'] + 1] != b'}':
@@ -317,8 +362,50 @@ def facts(d):
     g.expect('a graph from the part source through double to the part sink',
              [[(n['fn'], n.get('kind'), n.get('args'), n['reads'], n['writes']) for n in x['nodes']]
               for x in g.g['graphs']]
-             == [[('source', 'part', '"stdin"', [], [0]), ('double', None, None, [0], [1]),
+             == [[('source', 'part', '"stdin"', [], [0]), ('double', 'fn', None, [0], [1]),
                   ('sink', 'part', '"stdout"', [1], [])]])
+    g.expect('it is the graph of the program',
+             [x.get('main') for x in g.g['graphs']] == [1])
+    # Graphs with parameters, which are nodes of other graphs.
+    g = Graph(d + '/graph_nest_test.json')
+    by = {x['name']: x for x in g.g['graphs']}
+    g.expect('six graphs, and nest is the one that runs',
+             list(by) == ['stage', 'feed', 'lane', 'report', 'risk', 'nest']
+             and [x['name'] for x in g.g['graphs'] if x.get('main')] == ['nest'])
+    if 'stage' in by and 'nest' in by and 'feed' in by:
+        st = by['stage']
+        g.expect('stage(from, to, k) reads from and writes to',
+                 [(p['name'], p['type'], p.get('way')) for p in st['params']]
+                 == [('from', 'chan<i64>', 'in'), ('to', 'chan<i64>', 'out'), ('k', 'i64', None)])
+        g.expect('stage: square is a function, scale a coroutine with the argument k',
+                 [(n['fn'], n['kind'], n.get('args')) for n in st['nodes']]
+                 == [('square', 'fn', None), ('scale', 'coro', 'k')])
+        if len(st['params']) == 3 and len(st['nodes']) == 2:
+            g.expect('stage: square reads the parameter from, scale writes the parameter to',
+                     st['nodes'][0]['reads'] == [st['params'][0]['edge']]
+                     and st['nodes'][1]['writes'] == [st['params'][1]['edge']])
+            g.expect('scale sends to the parameter to of stage',
+                     any(st['params'][1]['edge'] in s.get('chan', []) for s, _ in g.steps('scale', op='send')))
+        g.expect('feed: numbers, then the graph stage with the argument 2',
+                 [(n['fn'], n['kind'], n.get('args')) for n in by['feed']['nodes']]
+                 == [('numbers', 'coro', 'n'), ('stage', 'graph', '2')])
+        g.expect('nest: four nodes that are graphs, feed on the host left, copies of lane',
+                 [(n['fn'], n['kind']) for n in by['nest']['nodes']]
+                 == [('feed', 'graph'), ('lane', 'graph'), ('report', 'graph'), ('risk', 'graph')]
+                 and by['nest']['nodes'][0].get('host') == 'left'
+                 and by['nest']['nodes'][1].get('copies') == 'lanes')
+
+    # Structs on edges, a route of the program as a node.
+    g = Graph(d + '/graph_records.json')
+    gr = g.g['graphs'][0] if g.g['graphs'] else {'nodes': [], 'edges': []}
+    g.expect('graph_records: orders, filter, bill, the route price, merge, reduce, describe, sink',
+             [(n['fn'], n['kind']) for n in gr['nodes']]
+             == [('orders', 'coro'), ('filter', 'part'), ('bill', 'fn'), ('price', 'route'),
+                 ('merge', 'part'), ('reduce', 'part'), ('describe', 'fn'), ('sink', 'part')])
+    g.expect('graph_records: its edges carry Order, Line, f64, Total and string',
+             {g.g['channels'][e].get('type') for e in gr['edges']}
+             == {'Order', 'Line', 'f64', 'Total', 'string'})
+
     g = Graph(d + '/route_firewall.json')
     r = {x['name']: x for x in g.g['routes']}
     g.expect('routes Firewall and ThreatLevel', set(r) == {'Firewall', 'ThreatLevel'})

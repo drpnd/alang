@@ -146,11 +146,32 @@ open build/main.html
 
 The views show the processes (main, every coroutine, thread and worker of
 `__par_for`) with the channels between them, each function's calls with
-loops and branches, and each `graph` block with its hosts. With
-`graphview.sh --edit` the viewer edits the `graph` block and the
-capacities of channels and writes them back into the source
-(`tools/graphview/README.md`). Run `graphview.sh` from the folder that
-the imports of the program are relative to.
+loops and branches, and every `graph` block: its nodes on their hosts
+(coroutines, functions, parts of the library, routes and other graphs),
+its edges with their types, and its parameters. Double-click a node that
+is a graph to open that graph.
+
+With `graphview.sh --edit` the viewer also edits the `graph` blocks and
+the capacities of channels, and writes each edit back into the source
+when the program still compiles with it (`tools/graphview/README.md`):
+
+```bash
+bash "$ALANG_HOME/tools/graphview/graphview.sh" --edit src/main.al --open
+```
+
+- Click a node to change its host, copies, arguments and edges, or to
+  remove it; click the label of an edge to change its name, type and
+  capacity, or to insert a node on it.
+- A new node is a coroutine or a function of the program, a new
+  coroutine, a part of the library with its function or place (`filter`
+  with `|x| x > 2`, `sink` with `"stdout"`), a route, or a graph with
+  parameters.
+- Shift and a click choose several nodes; **Move** puts them into a new
+  graph with parameters and leaves that graph in their place as one
+  node. This is the way to split a graph that has grown.
+
+Run `graphview.sh` from the folder that the imports of the program are
+relative to.
 
 ## Timing
 

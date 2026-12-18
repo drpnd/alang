@@ -12,7 +12,8 @@
 //              functions on the way to their channels, spawns and waits
 //   fn:NAME    the calls of one function, top to bottom, with the
 //              variables that go from one call to the next
-//   graph:NAME a graph block: its nodes on their hosts and its channels
+//   graph:NAME a graph block: its nodes on their hosts and its channels,
+//              and the edges that are its parameters
 //   route:NAME a route and its handlers
 
 // === The model ===
@@ -34,7 +35,9 @@ function gvClip(t, n) {
 // channels with their senders and receivers, and the processes.
 function gvModel(G) {
     const M = {G, fn: new Map(), chan: new Map(), glob: new Map(), procs: [],
-        procOf: new Map()};
+        procOf: new Map(), graph: new Map(), route: new Map()};
+    for (const g of G.graphs || []) M.graph.set(g.name, g);
+    for (const r of G.routes || []) M.route.set(r.name, r);
     for (const c of G.channels || [])
         M.chan.set(c.id, Object.assign({}, c,
             {senders: [], receivers: [], closers: [], makers: []}));
@@ -665,31 +668,93 @@ function gvFunctionScene(M, name) {
 
 // === Graph blocks and routes ===
 
+// The parts of lib/graph.al: how many edges each reads and writes ('n':
+// one or more), whether all its edges carry one type (same), what stands
+// in its parentheses, and what it does.
+const GV_PARTS = {
+    source: {ins: 0, outs: 1, args: 'PLACE', says: 'gives the values of a file, of a connection or of the standard input'},
+    sink: {ins: 1, outs: 0, args: 'PLACE', says: 'prints the values, or writes them to a file or a connection'},
+    map: {ins: 1, outs: 1, args: 'F', says: 'F(v) for every value v'},
+    filter: {ins: 1, outs: 1, same: true, args: 'F', says: 'the values for which F(v) is true'},
+    reduce: {ins: 1, outs: 1, args: 'F, FIRST', says: 'one value when its edge has ended: r = F(v, r) for every value, from r = FIRST'},
+    broadcast: {ins: 1, outs: 'n', same: true, says: 'every value to each of its edges'},
+    merge: {ins: 'n', outs: 1, same: true, says: 'the values of all its edges, as they come'},
+    concat: {ins: 'n', outs: 1, same: true, says: 'all values of its first edge, then all of the second, and so on'},
+    split: {ins: 1, outs: 2, same: true, args: 'F', says: 'the values for which F(v) is true to the first edge, the others to the second'},
+    route: {ins: 1, outs: 'n', same: true, args: 'F', says: 'every value to the edge with the number F(v), counted from 0'}
+};
+
+// A graph block that can be drawn and edited (the graphs of version 1
+// say that they are of coroutines).
+const gvIsBlock = g => !!g && (g.kind == null || g.kind == 'coro');
+
+// What a node of a graph is: coro, fn, part, route or graph. A name is
+// looked up in this order: a function or a coroutine of the program, a
+// graph, a route, a part of the library.
+function gvNodeKind(M, n) {
+    if (n.kind) return n.kind;
+    const F = M.fn.get(n.fn);
+    if (F) return F.kind == 'coro' ? 'coro' : 'fn';
+    const g = M.graph.get(n.fn);
+    if (g && (g.params || []).length) return 'graph';
+    if (M.route.has(n.fn)) return 'route';
+    return GV_PARTS[n.fn] ? 'part' : 'coro';
+}
+
+// The function of the program that the arguments of a part name first:
+// map(square), reduce(add, 0).
+function gvPartFn(M, args) {
+    const m = /^\s*([A-Za-z_]\w*)\s*(,|$)/.exec(args || '');
+    return m && M.fn.has(m[1]) ? m[1] : null;
+}
+
+// The edges that are parameters of the graph g: {name, type, edge, way}.
+const gvGraphPorts = g => (g.params || []).filter(p => p.edge != null);
+// The graphs that have the graph named name as a node.
+const gvGraphUsers = (M, name) => (M.G.graphs || []).filter(g => g.nodes.some(n => n.fn == name && gvNodeKind(M, n) == 'graph'));
+
 function gvGraphScene(M, g) {
     const S = gvScene('graph:' + g.name, g.name, 'h');
     // a node is GRAPH/FN#K, the K-th node of function FN
     const nth = new Map();
     const nodes = g.nodes.map((n, i) => {
-        const T = M.fn.get(n.fn), l = [];
+        const T = M.fn.get(n.fn), l = [], kind = gvNodeKind(M, n);
         nth.set(n.fn, (nth.get(n.fn) || 0) + 1);
         if (n.host != null) l.push('on ' + n.host + (n.group ? ', a group of hosts' : ''));
         if (n.copies != null) l.push('copies: ' + (n.copies == '0' ? 'one a host' : n.copies));
-        if (n.args) l.push('args: ' + n.args);
-        return gvCard(g.name + '/' + n.fn + '#' + nth.get(n.fn), T ? gvFnK(T) : 'coro', n.fn,
-            n.host != null ? '@' + n.host : 'node', l,
-            {go: T ? n.fn : null, many: !!(n.group || (n.copies != null && n.copies != '1')),
-                gnode: i, graph: g.name, line: n.line});
+        if (n.args) l.push((kind == 'part' ? '' : 'args: ') + n.args);
+        const extra = {many: !!(n.group || (n.copies != null && n.copies != '1')),
+            gnode: i, graph: g.name, line: n.line};
+        const id = g.name + '/' + n.fn + '#' + nth.get(n.fn), tag = n.host != null ? '@' + n.host : null;
+        if (kind == 'part')
+            return gvCard(id, 'part', n.fn, tag || 'part', l, Object.assign(extra, {go: gvPartFn(M, n.args)}));
+        if (kind == 'route')
+            return gvCard(id, 'route', n.fn, tag || 'route', l, Object.assign(extra, {goRoute: n.fn}));
+        if (kind == 'graph')
+            return gvCard(id, 'graphn', n.fn, tag || 'graph', l, Object.assign(extra, {goGraph: n.fn}));
+        return gvCard(id, T ? gvFnK(T) : 'coro', n.fn, tag || 'node', l, Object.assign(extra, {go: T ? n.fn : null}));
     });
-    const col = nodes.map(() => 0);
-    for (let k = 0; k < nodes.length; k++)
+    // the edges that are parameters stand at the two ends: one that the
+    // graph reads is written from outside, one that it writes is read there
+    const items = g.nodes.map((n, i) => ({card: nodes[i], reads: n.reads || [], writes: n.writes || []}));
+    for (const p of gvGraphPorts(g)) {
+        const c = gvCard(g.name + '/:' + p.name, 'port', p.name, p.way == 'out' ? 'out' : 'in',
+            [(p.type || '').replace(/^chan<(.*)>$/, '$1')], {chan: p.edge, port: p.name, graph: g.name, line: g.line});
+        items.push(p.way == 'out' ? {card: c, reads: [p.edge], writes: [], port: 1} : {card: c, reads: [], writes: [p.edge], port: 1});
+    }
+    const col = items.map(() => 0);
+    for (let k = 0; k < items.length; k++)
         for (const e of g.edges)
-            g.nodes.forEach((a, i) => {
-                if (!(a.writes || []).includes(e)) return;
-                g.nodes.forEach((b, j) => {
-                    if (i != j && (b.reads || []).includes(e) && col[j] < col[i] + 1 && col[i] + 1 < nodes.length)
+            items.forEach((a, i) => {
+                if (!a.writes.includes(e)) return;
+                items.forEach((b, j) => {
+                    if (i != j && b.reads.includes(e) && col[j] < col[i] + 1 && col[i] + 1 < items.length)
                         col[j] = col[i] + 1;
                 });
             });
+    // what the graph writes stands after all its nodes
+    const lastc = Math.max(0, ...col.filter((c, i) => !items[i].port));
+    items.forEach((it, i) => { if (it.port && it.reads.length) col[i] = Math.max(col[i], lastc + 1); });
     const colx = [], rowy = [];
     let x = 40, gap = 110;
     for (const e of g.edges) {
@@ -698,9 +763,10 @@ function gvGraphScene(M, g) {
     }
     for (let c = 0; c <= Math.max(0, ...col); c++) {
         colx[c] = x;
-        x += Math.max(0, ...nodes.filter((n, i) => col[i] == c).map(n => n.w)) + gap;
+        x += Math.max(0, ...items.filter((n, i) => col[i] == c).map(n => n.card.w)) + gap;
     }
-    nodes.forEach((n, i) => {
+    items.forEach((it, i) => {
+        const n = it.card;
         n.x = colx[col[i]];
         n.y = rowy[col[i]] || 60;
         rowy[col[i]] = n.y + n.h + 50;
@@ -710,10 +776,10 @@ function gvGraphScene(M, g) {
         const c = M.chan.get(e);
         const lb = c ? c.name + (c.type ? ': ' + c.type : '') + (c.cap != null ? ' (' + gvClip(c.cap, 12) + ')' : '')
             : 'edge ' + e;
-        g.nodes.forEach((a, i) => {
-            if (!(a.writes || []).includes(e)) return;
-            g.nodes.forEach((b, j) => {
-                if ((b.reads || []).includes(e)) S.edges.push({f: nodes[i].id, t: nodes[j].id, k: 'chan', lb, sel: {chan: e}});
+        items.forEach(a => {
+            if (!a.writes.includes(e)) return;
+            items.forEach(b => {
+                if (b.reads.includes(e)) S.edges.push({f: a.card.id, t: b.card.id, k: 'chan', lb, sel: {chan: e}});
             });
         });
     }
@@ -855,9 +921,10 @@ const GV_DEFS = '<defs>' +
     '</defs>';
 
 // The SVG of a scene: boxes, edges, cards, then the labels of the edges.
-// sel is the id of the selected card or box, or 'e' and the index of an
-// edge.
-function gvRender(S, R, sel) {
+// sel is the id of the selected card or box, or '#' and the index of an
+// edge; picked is a set of cards chosen besides (the nodes of a graph
+// that an edit takes together).
+function gvRender(S, R, sel, picked) {
     const parent = new Map();
     for (const g of S.groups) for (const m of g.members) parent.set(m, g.id);
     const depth = id => { let d = 0; for (let p = parent.get(id); p; p = parent.get(p)) d++; return d; };
@@ -908,7 +975,7 @@ function gvRender(S, R, sel) {
     }
     for (const n of S.nodes) {
         grow({x: n.x, y: n.y - (n.many ? 9 : 0), w: n.w + (n.many ? 9 : 0), h: n.h + 9});
-        let s = `<g class="nd k-${n.k}${sel == n.id ? ' sel' : ''}${n.go || n.goRoute ? ' go' : ''}" data-id="${gvEsc(n.id)}" transform="translate(${n.x},${n.y})" tabindex="0" role="button" aria-label="${gvEsc(n.t)}">`;
+        let s = `<g class="nd k-${n.k}${sel == n.id ? ' sel' : ''}${picked && picked.has(n.id) ? ' pk' : ''}${n.go || n.goRoute || n.goGraph ? ' go' : ''}" data-id="${gvEsc(n.id)}" transform="translate(${n.x},${n.y})" tabindex="0" role="button" aria-label="${gvEsc(n.t)}">`;
         if (n.many)
             s += `<rect class="stk" x="9" y="-9" width="${n.w}" height="${n.h}" rx="9"/><rect class="stk" x="4.5" y="-4.5" width="${n.w}" height="${n.h}" rx="9"/>`;
         s += `<rect class="bx" width="${n.w}" height="${n.h}" rx="9"/>`;
@@ -946,8 +1013,11 @@ const GV_WORDS = new Set(['fn', 'let', 'mut', 'if', 'else', 'while', 'for', 'mat
     'return', 'break', 'continue', 'struct', 'enum', 'extern', 'graph', 'coro',
     'yield', 'await', 'import', 'pub', 'use', 'mod', 'package', 'route', 'extend',
     'pipeline', 'in', 'loop', 'true', 'false', 'here', 'chan', 'stream', 'kernel',
-    'export', 'source', 'sink', 'map', 'filter', 'reduce']);
-const GV_TYPES = ['i64', 'i32', 'i16', 'i8', 'u64', 'u32', 'u16', 'u8', 'f64', 'f32', 'bool', 'msg'];
+    'export']);
+const GV_TYPES = ['i64', 'i32', 'i16', 'i8', 'u64', 'u32', 'u16', 'u8', 'f64', 'f32', 'bool', 'msg', 'string'];
+// What may stand in chan<...>: one of those, a struct or an enum by its
+// name, a slice [T] or an address *T. The compiler says whether it is one.
+const gvIsType = t => /^(\[\s*)*(\*\s*)*[A-Za-z_]\w*(\s*\])*$/.test(String(t).trim());
 
 // The bytes of a source file of the bundle D.
 function gvBytes(D, path) {
@@ -965,7 +1035,7 @@ const gvBlank = (b, s, e) => { for (let p = s; p < e; p++) if (b[p] != 32 && b[p
 const gvIdent = s => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) && !GV_WORDS.has(s);
 
 // The type T of chan<T>, or null.
-const gvChanType = t => { const m = /^chan<\s*(\w+)\s*>$/.exec(t || ''); return m ? m[1] : null; };
+const gvChanType = t => { const m = /^chan<\s*(.+?)\s*>$/.exec(t || ''); return m ? m[1] : null; };
 
 // The channels a function takes as a node of a graph: the types of those
 // it reads and of those it writes (a node gets the channels it reads, then
@@ -975,7 +1045,7 @@ const gvChanType = t => { const m = /^chan<\s*(\w+)\s*>$/.exec(t || ''); return 
 // function is a node already, whose counts win.
 function gvPorts(M, name, g) {
     const F = M.fn.get(name);
-    if (!F) return null;
+    if (!F) return gvOtherPorts(M, name);
     if (F.kind != 'coro') {
         if (F.params.length != 1) return null;
         return {ins: [F.params[0].type], outs: F.results.length ? [F.results[0].type] : [], args: [], fn: false};
@@ -1010,6 +1080,61 @@ function gvPorts(M, name, g) {
         inNames: ch.slice(0, n).map(c => c.name), outNames: ch.slice(n).map(c => c.name), args, fn: true};
 }
 
+// The same for a node that is no function of the program: a graph with
+// parameters, a route, or a part of the library. A type that the node
+// does not fix is null. manyIn, manyOut: one edge or more on that side;
+// one: it may also write one edge (a route: what its handlers give);
+// same: all its edges carry one type; needs: what its arguments are.
+function gvOtherPorts(M, name) {
+    const G = M.graph.get(name);
+    if (G && (G.params || []).length) {
+        const e = gvGraphPorts(G), t = p => gvChanType(p.type);
+        const i = e.filter(p => p.way != 'out'), o = e.filter(p => p.way == 'out');
+        return {kind: 'graph', ins: i.map(t), outs: o.map(t), inNames: i.map(p => p.name), outNames: o.map(p => p.name),
+            args: G.params.filter(p => p.edge == null), fn: true};
+    }
+    const R = M.route.get(name);
+    if (R) {
+        const hs = (R.arms || []).map(a => M.fn.get(a.to));
+        const tin = hs[0] && hs[0].params.length ? hs[0].params[0].type : null;
+        return {kind: 'route', ins: [tin], outs: hs.map(h => h && h.results.length ? h.results[0].type : null),
+            inNames: ['its value'], outNames: (R.arms || []).map(a => a.to), args: [], fn: true, one: true};
+    }
+    const P = GV_PARTS[name];
+    if (!P) return null;
+    const side = n => n == 'n' ? [null] : Array(n).fill(null);
+    return {kind: 'part', ins: side(P.ins), outs: side(P.outs), manyIn: P.ins == 'n', manyOut: P.outs == 'n',
+        same: !!P.same, needs: P.args || '', args: [], fn: true};
+}
+
+// Whether a node with the ports P can read edges of the types ins and
+// write edges of the types outs: throws what is in the way.
+function gvFits(P, name, ins, outs) {
+    const n = (want, many, got) => many ? got.length >= 1 : want.length == got.length;
+    if (!n(P.ins, P.manyIn, ins) || !(n(P.outs, P.manyOut, outs) || (P.one && outs.length == 1)))
+        throw new Error(name + ' reads ' + (P.manyIn ? 'one edge or more' : P.ins.length) + ' and writes ' +
+            (P.manyOut ? 'one edge or more' : P.outs.length + (P.one && P.outs.length != 1 ? ' (or one)' : '')) + ' channels');
+    if (!P.manyIn) P.ins.forEach((t, k) => { if (t != null && t != ins[k]) throw new Error(name + ' reads ' + t + ', the edge carries ' + ins[k]); });
+    if (P.same) {
+        const all = [...new Set(ins.concat(outs))];
+        if (all.length > 1) throw new Error(name + ' passes values on, so its edges carry one type, not ' + all.join(' and '));
+    }
+}
+
+// The type of the edge that a node with one edge in and one out writes
+// when it reads an edge of tin. p: the node as asked for (fn, args).
+function gvOutType(M, P, p, tin) {
+    if (P.kind == 'route') return P.outs.find(t => t != null) || tin;
+    if (P.kind != 'part') return P.outs[0] != null ? P.outs[0] : tin;
+    if (P.same) return tin;
+    // map(F), reduce(F, FIRST): what F gives; a closure says it as
+    // |v| (r: TYPE) { ... }, else it keeps the type
+    const f = gvPartFn(M, p.args);
+    if (f) return M.fn.get(f).results.length ? M.fn.get(f).results[0].type : tin;
+    const m = /^\s*\|[^|]*\|\s*\(\s*\w+\s*:\s*([^)]+?)\s*\)/.exec(p.args || '');
+    return m ? m[1] : tin;
+}
+
 // The parts of a node as written: host, group, name, copies, arguments.
 function gvNodeParts(b, n) {
     const a = n.at, cut = p => p ? gvCut(b, p[0], p[1]) : '';
@@ -1033,14 +1158,19 @@ function gvEditDoc(D, M, g) {
     if (!g.at) throw new Error('the graph has no places: write it again with a newer compiler');
     const file = M.G.files[g.file], b = gvBytes(D, file);
     const GD = {D, M, g, file, b, stmts: g.at.stmts.map(([k, s, e], i) => ({i, k, s, e})),
-        nodes: [], edges: new Map(), names: new Set(M.fn.keys())};
+        nodes: [], edges: new Map(), names: new Set([...M.fn.keys(), ...M.graph.keys(), ...M.route.keys()])};
+    // the edges that are parameters of the graph: it reads them (in) or
+    // writes them (out), and their other end is outside
+    const ports = new Map(gvGraphPorts(g).map(p => [p.edge, p]));
+    for (const p of g.params || []) GD.names.add(p.name);
     g.nodes.forEach((n, i) => GD.nodes.push({i, fn: n.fn, at: n.at, stmt: n.at.stmt,
         reads: (n.reads || []).slice(), writes: (n.writes || []).slice(),
         text: gvCut(b, n.at.span[0], n.at.span[1])}));
     for (const id of g.edges) {
         const c = M.chan.get(id);
+        const P = ports.get(id);
         GD.edges.set(id, {id, name: c.name, type: c.type || 'i64', cap: c.cap, at: c.at || {uses: []},
-            anon: !c.name, writers: [], readers: []});
+            anon: !c.name, writers: [], readers: [], param: !!P, way: P ? P.way || 'in' : null, pat: P ? P.at : null});
         if (c.name) GD.names.add(c.name);
     }
     for (const n of GD.nodes) {
@@ -1061,7 +1191,7 @@ function gvEditDoc(D, M, g) {
 function gvFresh(GD, base) {
     base = String(base || 'edge').replace(/[^A-Za-z0-9_]/g, '_').replace(/^([0-9])/, '_$1') || 'edge';
     let n = base, k = 2;
-    while (GV_WORDS.has(n) || GD.names.has(n)) n = base + k++;
+    while (GV_WORDS.has(n) || GD.names.has(n) || GV_PARTS[n]) n = base + k++;
     GD.names.add(n);
     return n;
 }
@@ -1123,6 +1253,13 @@ function gvApplyPlan(GD, plan) {
         GD.edges.get(e).writers.map(i => GD.nodes[i].fn).join(', ') + ' to ' + GD.edges.get(e).readers.map(i => GD.nodes[i].fn).join(', ');
     for (const e of [...GD.edges.keys(), ...fresh.keys()]) {
         const w = (W.get(e) || []).length, r = (R.get(e) || []).length;
+        if (GD.edges.has(e) && GD.edges.get(e).param) {
+            // its other end is outside of the graph
+            const E = GD.edges.get(e);
+            if (drop.has(e) || (!w && !r)) throw new Error('the graph would not use its parameter ' + E.name + ' any more');
+            if (E.way == 'out' ? r : w) throw new Error('the graph ' + (E.way == 'out' ? 'writes' : 'reads') + ' its parameter ' + E.name + ': no node of it can ' + (E.way == 'out' ? 'read' : 'write') + ' it');
+            continue;
+        }
         if (drop.has(e)) {
             if (w || r) throw new Error('the edge ' + label(e) + ' is still in use');
             continue;
@@ -1297,15 +1434,18 @@ function gvEdRemove(GD, i) {
         const a = GD.edges.get(n.reads[0]), b = GD.edges.get(n.writes[0]);
         if (a.id != b.id && a.type == b.type && b.writers.length == 1) {
             const nodes = new Map([[i, {gone: true}]]);
-            if (a.anon && !b.anon) {
-                // the writer of a writes b, which keeps its name
+            if (!a.param && ((a.anon && !b.anon) || (b.param && a.readers.length == 1))) {
+                // the writer of a writes b, which keeps its name (b may be
+                // a parameter of the graph, which stays)
                 for (const k of a.writers)
                     nodes.set(k, {reads: GD.nodes[k].reads, writes: GD.nodes[k].writes.map(e => e == a.id ? b.id : e)});
-                return {edits: gvApplyPlan(GD, {nodes, drop: new Set([a.id])}), more: [], edges: []};
+                return {edits: gvApplyPlan(GD, {nodes, drop: new Set([a.id])}), more: [], edges: a.anon ? [] : [a.name]};
             }
-            for (const k of b.readers)
-                nodes.set(k, {reads: GD.nodes[k].reads.map(e => e == b.id ? a.id : e), writes: GD.nodes[k].writes});
-            return {edits: gvApplyPlan(GD, {nodes, drop: new Set([b.id])}), more: [], edges: b.anon ? [] : [b.name]};
+            if (!b.param) {
+                for (const k of b.readers)
+                    nodes.set(k, {reads: GD.nodes[k].reads.map(e => e == b.id ? a.id : e), writes: GD.nodes[k].writes});
+                return {edits: gvApplyPlan(GD, {nodes, drop: new Set([b.id])}), more: [], edges: b.anon ? [] : [b.name]};
+            }
         }
     }
     const gone = new Set([i]), dead = new Set();
@@ -1313,7 +1453,8 @@ function gvEdRemove(GD, i) {
     while (grew) {
         grew = false;
         for (const E of GD.edges.values()) {
-            if (dead.has(E.id)) continue;
+            // a parameter stays: the plan says so when nothing uses it
+            if (dead.has(E.id) || E.param) continue;
             const ends = E.writers.concat(E.readers);
             if (!ends.some(k => gone.has(k))) continue;
             if (E.writers.every(k => gone.has(k)) || E.readers.every(k => gone.has(k))) {
@@ -1333,10 +1474,19 @@ function gvEdRemove(GD, i) {
 // The edge id with another name, type or capacity (p.name, p.type, p.cap).
 function gvEdEdge(GD, id, p) {
     const E = GD.edges.get(id);
-    if (p.type != null && !GV_TYPES.includes(p.type)) throw new Error('an edge carries a number type, bool or msg, not ' + p.type);
+    if (p.type != null && !gvIsType(p.type)) throw new Error('not a type: ' + p.type);
     if (p.name != null && p.name !== E.name) {
         if (!gvIdent(p.name)) throw new Error('not a name: ' + p.name);
-        if (GD.names.has(p.name)) throw new Error('the name ' + p.name + ' is taken');
+        if (GD.names.has(p.name) || GV_PARTS[p.name]) throw new Error('the name ' + p.name + ' is taken');
+    }
+    if (E.param) {
+        // a parameter of the graph: its name, here and where the graph
+        // uses it; its type is that of the edges it is given
+        if ((p.type != null && p.type != E.type) || (p.cap != null && p.cap !== '' && p.cap != (E.cap || '8')))
+            throw new Error(E.name + ' is a parameter of the graph: it has the type and the capacity of the edge that the graph is given');
+        if (p.name == null || p.name === E.name) return [];
+        if (!E.pat) throw new Error('the place of the parameter ' + E.name + ' is not known');
+        return gvEdits([gvEdit(GD, null, E.pat[0], E.pat[1], p.name)].concat(E.at.uses.map(u => gvEdit(GD, null, u[0], u[1], p.name))));
     }
     if (E.anon) {
         // nothing to change: it keeps having no name
@@ -1366,30 +1516,43 @@ function gvNewNode(GD, p, ins, outs) {
     if (parts.host && !gvIdent(parts.host)) throw new Error('a host is a name: ' + parts.host);
     let stub = null;
     if (p.stub) {
-        if (GD.M.fn.has(p.fn) || GD.names.has(p.fn)) throw new Error('the name ' + p.fn + ' is taken');
+        if (GD.M.fn.has(p.fn) || GD.names.has(p.fn) || GV_PARTS[p.fn]) throw new Error('the name ' + p.fn + ' is taken');
         stub = gvStub(p.fn, ins, outs);
     } else {
         const P = gvPorts(GD.M, p.fn, GD.g);
-        if (!P) throw new Error(p.fn + ' cannot be a node: a node is a coroutine, or a function of one value');
-        if (P.ins.length != ins.length || P.outs.length != outs.length)
-            throw new Error(p.fn + ' reads ' + P.ins.length + ' and writes ' + P.outs.length + ' channels');
-        P.ins.forEach((t, k) => { if (t != ins[k]) throw new Error(p.fn + ' reads ' + t + ', the edge carries ' + ins[k]); });
+        if (!P) throw new Error(p.fn + ' cannot be a node: a node is a coroutine, a function of one value, a graph with parameters, a route or a part of the library');
+        if (P.needs && !/\S/.test(parts.args)) throw new Error(p.fn + ' needs its arguments: ' + p.fn + '(' + P.needs + ')');
+        gvFits(P, p.fn, ins, outs);
     }
     return {text: gvNodeText(parts), stub};
 }
 
 // A new node on edge id: it reads the edge, and the readers of the edge
-// read what it writes.
+// read what it writes. On an edge that the graph writes as its parameter
+// the node writes the edge, and reads what its writers wrote.
 function gvEdInsert(GD, id, p) {
     const E = GD.edges.get(id);
     let out = E.type;
     if (!p.stub) {
         const P = gvPorts(GD.M, p.fn, GD.g);
-        if (!P || P.ins.length != 1 || P.outs.length != 1) throw new Error(p.fn + ' does not read one channel and write one');
-        out = P.outs[0];
+        if (!P || P.ins.length != 1 || P.manyIn || !(P.outs.length == 1 || P.one)) throw new Error(p.fn + ' does not read one channel and write one');
+        out = gvOutType(GD.M, P, p, E.type);
+    }
+    const key = 'new', nodes = new Map();
+    if (E.param && E.way == 'out') {
+        const N = gvNewNode(GD, p, [E.type], [E.type]);
+        for (const k of E.writers) {
+            const n = GD.nodes[k];
+            nodes.set(k, {reads: n.reads, writes: n.writes.map(e => e == id ? key : e)});
+        }
+        // in the chain of its writer when it has one
+        const X = E.writers.length == 1 ? GD.nodes[E.writers[0]] : null;
+        const at = X && X.writes.length == 1 ? {stmt: X.stmt, key: X.i + 0.5} : {};
+        const fresh = new Map([[key, {base: p.fn + '_in', type: E.type, cap: p.cap || null, anon: !p.cap}]]);
+        return gvApplyPlan(GD, {nodes, add: [Object.assign({reads: [key], writes: [id], text: N.text, fn: p.fn}, at)],
+            fresh, stub: N.stub});
     }
     const N = gvNewNode(GD, p, [E.type], [out]);
-    const key = 'new', nodes = new Map();
     for (const k of E.readers) {
         const n = GD.nodes[k];
         nodes.set(k, {reads: n.reads.map(e => e == id ? key : e), writes: n.writes});
@@ -1407,6 +1570,93 @@ function gvEdAdd(GD, p, reads, writes) {
     const t = e => GD.edges.get(e).type;
     const N = gvNewNode(GD, p, reads.map(t), writes.map(t));
     return gvApplyPlan(GD, {add: [{reads, writes, text: N.text, fn: p.fn}], stub: N.stub});
+}
+
+// Moves the nodes ids into a new graph named name, which takes their
+// place as one node. The edges that only they use go with them. An edge
+// that other nodes use too becomes a parameter of the new graph, and so
+// does a let or a parameter of this graph that their text names.
+function gvEdExtract(GD, ids, name) {
+    const b = GD.b, X = new Set(ids);
+    if (!gvIdent(name)) throw new Error('not a name: ' + name);
+    if (GD.names.has(name) || GV_PARTS[name]) throw new Error('the name ' + name + ' is taken');
+    if (!X.size) throw new Error('choose the nodes that move');
+    const moved = [...X].sort((p, q) => p - q).map(k => GD.nodes[k]);
+    const ends = E => (E.writers.length ? GD.nodes[E.writers[0]].fn : 'from') + '_' + (E.readers.length ? GD.nodes[E.readers[0]].fn : 'to');
+    const label = E => E.name || 'from ' + E.writers.map(i => GD.nodes[i].fn).join(', ') + ' to ' + E.readers.map(i => GD.nodes[i].fn).join(', ');
+    const ins = [], outs = [], inner = new Set();
+    for (const E of GD.edges.values()) {
+        const wi = E.writers.some(k => X.has(k)), ri = E.readers.some(k => X.has(k));
+        if (!wi && !ri) continue;
+        if (!E.param && E.writers.every(k => X.has(k)) && E.readers.every(k => X.has(k))) { inner.add(E.id); continue; }
+        if (wi && ri) throw new Error('the chosen nodes read and write the edge ' + label(E) + ', which other nodes use too: a graph reads a parameter or writes it, not both');
+        (ri ? ins : outs).push(E);
+    }
+    if (!ins.length && !outs.length) throw new Error('the chosen nodes share no edge with the others: a graph that is a node has an edge to read or to write');
+    // the values that their text names: lets of the block and parameters
+    // of the graph
+    const lets = new Map();
+    for (const s of GD.stmts) {
+        const m = s.k == 'let' && /^let\s+([A-Za-z_]\w*)\s*(?::\s*([^=]*?))?\s*=/.exec(gvCut(b, s.s, s.e));
+        if (m) lets.set(m[1], m[2] || null);
+    }
+    for (const p of GD.g.params || []) if (p.edge == null) lets.set(p.name, p.type);
+    const decl = E => gvCut(b, GD.stmts[E.at.stmt].s, GD.stmts[E.at.stmt].e);
+    const named = [...inner].map(e => GD.edges.get(e)).filter(E => !E.anon);
+    const vals = [];
+    for (const t of moved.map(n => n.text).concat(named.map(decl)))
+        for (const m of t.replace(/"(\\.|[^"\\])*"/g, '""').matchAll(/(?<![\w.])[A-Za-z_]\w*/g))
+            if (lets.has(m[0]) && !vals.includes(m[0])) vals.push(m[0]);
+    for (const v of vals)
+        if (!lets.get(v)) throw new Error('the let ' + v + ' has no type: write let ' + v + ': TYPE = ..., so that it can be a parameter of the new graph');
+    // the names in the new graph
+    const taken = new Set([...GD.M.fn.keys(), ...GD.M.graph.keys(), ...GD.M.route.keys(), name, ...vals]);
+    const fresh = base => { let n = base, k = 2; while (taken.has(n) || GV_WORDS.has(n) || !gvIdent(n)) n = base + k++; taken.add(n); return n; };
+    const nm = new Map();
+    for (const E of named.concat(ins, outs)) if (!E.anon) { nm.set(E.id, E.name); taken.add(E.name); }
+    for (const E of ins) if (E.anon) nm.set(E.id, fresh('from'));
+    for (const E of outs) if (E.anon) nm.set(E.id, fresh('to'));
+    const params = ins.concat(outs).map(E => nm.get(E.id) + ': chan<' + E.type + '>').concat(vals.map(v => v + ': ' + lets.get(v)));
+    // chains: X |> Y through an edge without a name that only they use
+    const next = new Map(), into = new Set();
+    for (const A of moved) {
+        if (A.writes.length != 1) continue;
+        const E = GD.edges.get(A.writes[0]);
+        if (!inner.has(E.id) || !E.anon || E.writers.length != 1 || E.readers.length != 1) continue;
+        const B = GD.nodes[E.readers[0]];
+        if (B == A || B.reads.length != 1 || into.has(B)) continue;
+        next.set(A, B);
+        into.add(B);
+    }
+    // a ring of them has no first node: it is cut
+    for (const A of moved) {
+        let B = next.get(A), k = 0;
+        while (B && B != A && k++ < moved.length) B = next.get(B);
+        if (B == A) { into.delete(next.get(A)); next.delete(A); }
+    }
+    const decls = named.map(decl);
+    const en = id => {
+        if (!nm.has(id)) {
+            const E = GD.edges.get(id);
+            nm.set(id, fresh(ends(E)));
+            decls.push(nm.get(id) + ' = chan<' + E.type + '>');
+        }
+        return nm.get(id);
+    };
+    const side = l => l.length == 1 ? en(l[0]) : '(' + l.map(en).join(', ') + ')';
+    const chain = A => {
+        let t = (A.reads.length ? side(A.reads) + ' |> ' : '') + A.text;
+        while (next.has(A)) { A = next.get(A); t += ' |> ' + A.text; }
+        return t + (A.writes.length ? ' |> ' + side(A.writes) : '');
+    };
+    const lines = moved.filter(n => !into.has(n)).map(chain);
+    const text = 'graph ' + name + '(' + params.join(', ') + ') {\n' + decls.map(d => '    ' + d + '\n').join('') +
+        (decls.length ? '\n' : '') + lines.map(l => '    ' + l + '\n').join('') + '}\n';
+    const nodes = new Map();
+    for (const k of X) nodes.set(k, {gone: true});
+    return gvApplyPlan(GD, {nodes, drop: inner, stub: text,
+        add: [{reads: ins.map(E => E.id), writes: outs.map(E => E.id), fn: name, stmt: moved[0].stmt, key: moved[0].i - 0.5,
+            text: name + (vals.length ? '(' + vals.join(', ') + ')' : '')}]});
 }
 
 // The places that make channel id with __chan_create, and the capacity
@@ -1453,6 +1703,8 @@ function gvStart() {
     const $ = id => document.getElementById(id);
     const svg = $('g'), canvas = $('canvas'), info = $('info'), list = $('list');
     let D = null, M = null, S = null, R = null, sel = null, zoom = 1, layout = {}, key = '';
+    // the nodes of a graph block chosen besides, with Shift (editing)
+    const picked = new Set();
     const lines = new Map();
     // Editing, when graphedit.py serves the page: its key, the version of
     // the files the page has, and whether a request is out.
@@ -1477,6 +1729,7 @@ function gvStart() {
     const links = (l, f) => l.length ? l.map(f).join(', ') : '<span class="none">none</span>';
     const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
     const chanLink = id => `<a href="#" data-chan="${id}">${gvEsc(gvChanLabel(M, id))}</a>`;
+    const graphLink = n => `<a href="#graph/${encodeURIComponent(n)}">${gvEsc(n)}</a>`;
 
     function showFn(name, step) {
         const F = M.fn.get(name);
@@ -1523,9 +1776,9 @@ function gvStart() {
         const c = M.chan.get(id);
         if (!c) return '';
         const ends = l => links([...new Set(l.map(e => e.fn))], fnLink);
-        let h = `<p class="kd">channel · ${gvEsc(c.via)}</p><h3>${gvEsc(c.name)}</h3>` +
+        let h = `<p class="kd">channel · ${gvEsc(c.param != null ? 'a parameter of the graph' : c.via)}</p><h3>${gvEsc(c.name)}</h3>` +
             where(c.file, c.line) + '<dl>' +
-            row('capacity', c.cap != null ? `<code>${gvEsc(c.cap)}</code>` : '<span class="none">not known</span>');
+            row('capacity', c.cap != null ? `<code>${gvEsc(c.cap)}</code>` : `<span class="none">${c.param != null ? 'that of the edge the graph is given' : 'not known'}</span>`);
         if (c.type) h += row('type', gvEsc(c.type));
         if (c.fn) h += row('made in', fnLink(c.fn));
         if (c.graph) h += row('graph', `<a href="#graph/${encodeURIComponent(c.graph)}">${gvEsc(c.graph)}</a>`);
@@ -1565,10 +1818,21 @@ function gvStart() {
         const cap = {
             processes: 'Each box is a process: the main thread, a coroutine or a thread, with the functions on the way from its start to a channel, a spawn, a wait or an I/O wait. Thick arrows are channels with their capacity; dotted arrows start or wake a process (×N: started in a loop, one each time).',
             fn: 'The calls of the function from top to bottom. Loops are boxes with an arrow back, branches have a box for each arm. Grey arrows carry a variable from the call that sets it to the calls that use it. Click a call to see it; double-click to open it.',
-            graph: 'A graph block: its nodes, the coroutines on their hosts, and the channels between them with their type and capacity.',
+            graph: 'A graph block: its nodes on their hosts, and the channels between them with their type and capacity. A node is a coroutine, a function, a part of the library, a route or another graph; the edges that are parameters of the graph stand at its two ends.',
             route: 'A route: the handler that each condition sends to.'
         }[S.id.split(':')[0]];
-        return `<p class="kd">program</p><h3>${gvEsc(G.program || '')}</h3><p>${cap}</p><dl>` +
+        let gh = '';
+        if (S.id.startsWith('graph:')) {
+            const g = M.graph.get(S.name);
+            if (g) {
+                const users = gvGraphUsers(M, g.name), ps = g.params || [];
+                gh = `<p class="kd">graph${g.main ? ' · the graph of the program' : ''}</p><h3>${gvEsc(g.name)}</h3>` + where(g.file, g.line) + '<dl>' +
+                    (ps.length ? row('parameters', gvEsc(ps.map(p => p.name + ': ' + p.type).join(', '))) : '') +
+                    row('nodes', g.nodes.length) + row('edges', g.edges.length) +
+                    (ps.length || users.length ? row('a node of', links(users.map(u => u.name), graphLink)) : '') + '</dl><hr>';
+            }
+        }
+        return gh + `<p class="kd">program</p><h3>${gvEsc(G.program || '')}</h3><p>${cap}</p><dl>` +
             row('functions', M.fn.size) + row('files', (G.files || []).length) +
             row('coroutines started', coros) + row('threads started', thr) +
             row('channels', nchan) + row('graph blocks', (G.graphs || []).length) +
@@ -1576,7 +1840,10 @@ function gvStart() {
     }
     function show() {
         let h = '';
-        if (sel == null) h = overview();
+        if (sel == null && picked.size) {
+            const ns = S.nodes.filter(n => picked.has(n.id));
+            h = `<p class="kd">chosen</p><h3>${ns.length} node${ns.length == 1 ? '' : 's'}</h3><p>${gvEsc(ns.map(n => n.t).join(', '))}</p>`;
+        } else if (sel == null) h = overview();
         else if (sel[0] == '#') {
             const e = S.edges[+sel.slice(1)];
             if (e && e.sel && e.sel.chan != null) h = showChan(e.sel.chan);
@@ -1595,14 +1862,24 @@ function gvStart() {
                 const r = M.G.routes.find(x => x.name == n.route);
                 h = `<p class="kd">route</p><h3>${gvEsc(r.name)}</h3>` + where(r.file, r.line) + src(r.file, r.line, r.line + 12, r.line);
             } else if (n && n.gnode != null) {
-                const gr = M.G.graphs.find(x => x.name == n.graph), gn = gr.nodes[n.gnode];
-                h = `<p class="kd">node of graph ${gvEsc(gr.name)}</p><h3>${gvEsc(gn.fn)}</h3>` +
-                    where(gr.file, gn.line) + src(gr.file, gn.line, gn.line, gn.line) + '<dl>' +
+                const gr = M.G.graphs.find(x => x.name == n.graph), gn = gr.nodes[n.gnode], kind = gvNodeKind(M, gn);
+                const word = {part: 'part of lib/graph.al', route: 'route', graph: 'graph', fn: 'function', coro: 'coroutine'}[kind];
+                h = `<p class="kd">${word} · node of graph ${gvEsc(gr.name)}</p><h3>${gvEsc(gn.fn)}</h3>` +
+                    where(gr.file, gn.line) + src(gr.file, gn.line, gn.line, gn.line) +
+                    (kind == 'part' && GV_PARTS[gn.fn] ? `<p>${gvEsc(gn.fn + (GV_PARTS[gn.fn].args ? '(' + GV_PARTS[gn.fn].args + ')' : '') + ': ' + GV_PARTS[gn.fn].says)}.</p>` : '') + '<dl>' +
                     row('host', gn.host != null ? gvEsc(gn.host) + (gn.group ? ' (a group of hosts)' : '') : '<span class="none">here</span>') +
                     (gn.copies != null ? row('copies', gvEsc(gn.copies)) : '') +
                     (gn.args ? row('args', `<code>${gvEsc(gn.args)}</code>`) : '') +
-                    row('reads', links(gn.reads || [], chanLink)) + row('writes', links(gn.writes || [], chanLink)) + '</dl>' +
-                    (M.fn.has(gn.fn) ? '<hr>' + showFn(gn.fn) : '');
+                    row('reads', links(gn.reads || [], chanLink)) + row('writes', links(gn.writes || [], chanLink)) + '</dl>';
+                if (kind == 'graph') h += `<p><a class="btn" href="#graph/${encodeURIComponent(gn.fn)}">Open the graph ${gvEsc(gn.fn)}</a></p>`;
+                else if (kind == 'route') {
+                    const r = M.route.get(gn.fn);
+                    h += `<p><a class="btn" href="#route/${encodeURIComponent(gn.fn)}">Open the route ${gvEsc(gn.fn)}</a></p>` +
+                        (r ? src(r.file, r.line, r.line + 12, r.line) : '');
+                } else {
+                    const f = kind == 'part' ? gvPartFn(M, gn.args) : gn.fn;
+                    if (f != null && M.fn.has(f)) h += '<hr>' + showFn(f);
+                }
             } else if (n && n.fn) h = showFn(n.fn);
             else if (n && n.go) h = showFn(n.go);
             else if (n) h = `<h3>${gvEsc(n.t)}</h3>`;
@@ -1621,7 +1898,7 @@ function gvStart() {
 
     function draw() {
         R = gvBounds(S);
-        const r = gvRender(S, R, sel);
+        const r = gvRender(S, R, sel, picked);
         svg.innerHTML = r.svg;
         svg.setAttribute('viewBox', `0 0 ${r.w} ${r.h}`);
         svg.setAttribute('width', Math.round(r.w * zoom));
@@ -1662,6 +1939,7 @@ function gvStart() {
         // after an edit a card stays chosen (an edge is a number, which
         // changes)
         if (!(keep && sel != null && sel[0] != '#' && (S.nodes.some(n => n.id == sel) || S.groups.some(g => g.id == sel)))) sel = null;
+        for (const id of [...picked]) if (!keep || !S.nodes.some(n => n.id == id)) picked.delete(id);
         const procs = S.id.startsWith('processes');
         $('view').textContent = procs ? 'Processes' : S.id.replace(/^(\w+):/, '$1 ');
         for (const a of list.querySelectorAll('a'))
@@ -1680,7 +1958,7 @@ function gvStart() {
     function fill() {
         let h = '<p class="sh">Views</p><a href="#processes" data-v="processes">Processes</a>';
         for (const g of M.G.graphs || [])
-            h += `<a href="#graph/${encodeURIComponent(g.name)}">graph ${gvEsc(g.name)}<small>${g.nodes.length} nodes</small></a>`;
+            h += `<a href="#graph/${encodeURIComponent(g.name)}">graph ${gvEsc(g.name)}<small>${g.main ? 'runs · ' : ''}${g.nodes.length} nodes</small></a>`;
         for (const r of M.G.routes || [])
             h += `<a href="#route/${encodeURIComponent(r.name)}">route ${gvEsc(r.name)}<small>${(r.arms || []).length} arms</small></a>`;
         let file = -1;
@@ -1729,6 +2007,7 @@ function gvStart() {
     let drag = null;
     // Where a card opens: the calls of its function, or its route.
     const target = n => n.goRoute ? '#route/' + encodeURIComponent(n.goRoute)
+        : n.goGraph ? '#graph/' + encodeURIComponent(n.goGraph)
         : n.go && !(S.fn == n.go && n.head) ? '#fn/' + encodeURIComponent(n.go) : null;
     const members = id => {
         const g = S.groups.find(x => x.id == id), out = [];
@@ -1747,7 +2026,7 @@ function gvStart() {
         let ns = null, id = null;
         if (nd) { id = nd.dataset.id; ns = [S.nodes.find(n => n.id == id)]; }
         else if (gh) { id = gh.parentNode.dataset.g; ns = members(id); }
-        if (ns) drag = {id, ns: ns.map(n => ({n, x: n.x, y: n.y})), x: p.x, y: p.y, moved: false};
+        if (ns) drag = {id, ns: ns.map(n => ({n, x: n.x, y: n.y})), x: p.x, y: p.y, moved: false, shift: ev.shiftKey};
         else drag = {pan: true, x: ev.clientX, y: ev.clientY, sx: canvas.scrollLeft, sy: canvas.scrollTop, moved: false};
         svg.setPointerCapture(ev.pointerId);
         ev.preventDefault();
@@ -1775,7 +2054,7 @@ function gvStart() {
         const d = drag;
         drag = null;
         if (d.pan) {
-            if (!d.moved && sel != null) { sel = null; draw(); show(); }
+            if (!d.moved && (sel != null || picked.size)) { sel = null; picked.clear(); draw(); show(); }
             return;
         }
         if (d.moved) {
@@ -1786,6 +2065,19 @@ function gvStart() {
             if (EDIT) saveLayout();
             return;
         }
+        // Shift and a click choose a node of a graph block besides those
+        // chosen, for an edit of several nodes; the card chosen before is
+        // the first of them.
+        if (d.shift && EDIT && d.ns.length == 1 && d.ns[0].n.gnode != null) {
+            const was = sel != null && sel[0] != '#' ? S.nodes.find(x => x.id == sel) : null;
+            if (was && was.gnode != null && was.id != d.id) picked.add(was.id);
+            if (picked.has(d.id)) picked.delete(d.id); else picked.add(d.id);
+            sel = null;
+            draw();
+            show();
+            return;
+        }
+        picked.clear();
         // A second click on the same card soon after opens it. (The
         // cards are drawn again after each click, so the browser's
         // dblclick does not come.)
@@ -1900,7 +2192,7 @@ function gvStart() {
     }
     // the graph block when there is one
     const firstView = () => {
-        const g = (M.G.graphs || []).find(x => x.kind == 'coro');
+        const gs = (M.G.graphs || []).filter(gvIsBlock), g = gs.find(x => x.main) || gs[0];
         return g ? '#graph/' + encodeURIComponent(g.name) : '#processes';
     };
     function note(text, bad) {
@@ -1939,12 +2231,12 @@ function gvStart() {
     // was moved by hand, all its cards keep their places.
     function reload(b, at) {
         const old = new Map(), cur = new Map();
-        for (const g of (M && M.G.graphs) || []) if (g.kind == 'coro') old.set(g.name, sigs(g));
+        for (const g of (M && M.G.graphs) || []) if (gvIsBlock(g)) old.set(g.name, sigs(g));
         if (S) for (const n of S.nodes) cur.set(n.id, [Math.round(n.x), Math.round(n.y)]);
         const was_ = S && S.id;
         load(b, true);
         for (const g of M.G.graphs || []) {
-            if (g.kind != 'coro' || !old.has(g.name)) continue;
+            if (!gvIsBlock(g) || !old.has(g.name)) continue;
             const id_ = 'graph:' + g.name, v = layout[id_];
             if (!v || !Object.keys(v).length) continue;   // all of it laid out as it comes
             const here = was_ == id_, was = old.get(g.name), now = sigs(g), pos = {}, used = new Set(), left = [];
@@ -2005,7 +2297,7 @@ function gvStart() {
 
     // --- the forms ---
 
-    const graphOf = name => (M.G.graphs || []).find(x => x.name == name && x.kind == 'coro');
+    const graphOf = name => (M.G.graphs || []).find(x => x.name == name && gvIsBlock(x) && x.at);
     const edgeName = (g, id) => {
         const c = M.chan.get(id);
         if (c && c.name) return c.name;
@@ -2017,12 +2309,24 @@ function gvStart() {
         g.edges.filter(id => type == null || (M.chan.get(id).type || 'i64') == type)
             .map(id => `<option value="${id}"${id == cur ? ' selected' : ''}>${gvEsc(edgeName(g, id))} (${gvEsc(M.chan.get(id).type || 'i64')})</option>`).join('');
     // the functions that can be a node: the coroutines, and the functions
-    // of one value in the file of the graph
+    // of one value in the file of the graph (a name with a dot is a
+    // function that the compiler wrote, of a graph or of a route)
     const nodeFns = (g, want) => [...M.fn.values()].filter(F => {
+        if (F.name.includes('.')) return false;
         if (F.kind != 'coro' && !(F.kind == 'fn' && F.file == g.file && F.params.length == 1)) return false;
         const P = gvPorts(M, F.name, g);
         return P && (!want || want(P));
     }).map(F => F.name).sort();
+    // the other things that can be one: the graphs with parameters, the
+    // routes, and the parts of the library whose names the program has
+    // not taken
+    const nodeOthers = (g, want) => {
+        const ok = n => { if (M.fn.has(n)) return false; const P = gvPorts(M, n, g); return P && (!want || want(P)); };
+        const gs = (M.G.graphs || []).filter(x => x.name != g.name && (x.params || []).length).map(x => x.name).filter(ok);
+        const rs = (M.G.routes || []).map(r => r.name).filter(n => !M.graph.has(n)).filter(ok);
+        const ps = Object.keys(GV_PARTS).filter(n => !M.graph.has(n) && !M.route.has(n)).filter(ok);
+        return {graphs: gs, routes: rs, parts: ps};
+    };
     const field = (label, name, value, ph) => `<label>${label}<input name="${name}" value="${gvEsc(value || '')}" placeholder="${gvEsc(ph || '')}" autocomplete="off"></label>`;
     const placeFields = p => field('Host', 'host', p.host, 'here') +
         `<label class="ck"><input type="checkbox" name="group"${p.group ? ' checked' : ''}> on a group of hosts (@HOST[]/)</label>` +
@@ -2030,11 +2334,13 @@ function gvStart() {
     // those of the file of the graph first
     const fnSelect = (g, want, cur) => {
         const l = nodeFns(g, want), here = l.filter(n => M.fn.get(n).file == g.file), other = l.filter(n => M.fn.get(n).file != g.file);
+        const o = nodeOthers(g, want);
         const opt = n => `<option${n == cur ? ' selected' : ''}>${gvEsc(n)}</option>`;
+        const grp = (label, ns) => ns.length ? `<optgroup label="${label}">${ns.map(opt).join('')}</optgroup>` : '';
         return `<label>Function<select name="fn">` + here.map(opt).join('') +
             `<option value="">a new coroutine…</option>` +
-            (other.length ? `<optgroup label="from other files">${other.map(opt).join('')}</optgroup>` : '') +
-            `</select></label>` + field('Its name', 'newfn', '', 'a new coroutine');
+            grp('from other files', other) + grp('graphs', o.graphs) + grp('routes', o.routes) + grp('parts of the library', o.parts) +
+            `</select></label><p class="none hint"></p>` + field('Its name', 'newfn', '', 'a new coroutine');
     };
 
     function editPanel() {
@@ -2046,7 +2352,9 @@ function gvStart() {
             if (!g) return '';
             const n = sel && sel[0] != '#' ? S.nodes.find(x => x.id == sel) : null;
             const e = sel && sel[0] == '#' ? S.edges[+sel.slice(1)] : null;
-            if (n && n.gnode != null) h = nodeForm(g, n.gnode);
+            if (!sel && picked.size) h = extractForm(g);
+            else if (n && n.gnode != null) h = nodeForm(g, n.gnode);
+            else if (n && n.port != null) h = edgeForm(g, n.chan);
             else if (e && e.sel && e.sel.chan != null) h = edgeForm(g, e.sel.chan);
             else if (!sel) h = addForm(g);
         } else {
@@ -2068,19 +2376,38 @@ function gvStart() {
         const c = M.chan.get(id), type = c.type || 'i64';
         const GD = gvEditDoc(D, M, g), E = GD.edges.get(id);
         const size = E.at.size ? gvCut(GD.b, E.at.size[0], E.at.size[1]) : '8';
+        // the types to choose from: the number types, and what the edges
+        // of the program and the functions in the file of the graph carry
+        const seen = [];
+        for (const x of M.chan.values()) if (x.via == 'edge' && x.type) seen.push(x.type);
+        for (const F of M.fn.values()) {
+            if (F.file != g.file) continue;
+            for (const q of (F.params || []).concat(F.results || [])) if (q.type && gvChanType(q.type) == null && gvIsType(q.type)) seen.push(q.type);
+        }
+        const types = [...new Set(GV_TYPES.concat(seen.sort()))];
+        const fits = P => P.ins.length == 1 && !P.manyIn && (P.outs.length == 1 || P.one) && (P.ins[0] == null || P.ins[0] == type);
         return `<form class="ed" data-op="edge" data-e="${id}"><p class="kd">edit the edge</p>` +
-            field('Name', 'name', c.name, 'none: between two nodes') +
-            `<label>Type<select name="type">${GV_TYPES.map(t => `<option${t == type ? ' selected' : ''}>${t}</option>`).join('')}</select></label>` +
-            field('Capacity', 'cap', size, '8') +
+            (E.param ? `<p class="none">A parameter of the graph, which it ${E.way == 'out' ? 'writes' : 'reads'}: it has the type and the capacity of the edge that the graph is given.</p>` + field('Name', 'name', c.name, '')
+                : field('Name', 'name', c.name, 'none: between two nodes') +
+                `<label>Type<input name="type" value="${gvEsc(type)}" list="gv-types" autocomplete="off"></label>` +
+                `<datalist id="gv-types">${types.map(t => `<option value="${gvEsc(t)}">`).join('')}</datalist>` +
+                field('Capacity', 'cap', size, '8')) +
             `<div class="row"><button type="submit">Apply</button></div><p class="msg"></p></form>` +
             `<form class="ed" data-op="insert" data-e="${id}"><p class="kd">insert a node on the edge</p>` +
-            fnSelect(g, P => P.ins.length == 1 && P.outs.length == 1 && P.ins[0] == type) + placeFields({}) +
+            fnSelect(g, fits) + placeFields({}) +
             `<div class="row"><button type="submit">Insert</button></div><p class="msg"></p></form>`;
     }
     function addForm(g) {
-        return `<form class="ed" data-op="add"><p class="kd">add a node</p><p class="none">It reads and writes edges that are there; to put a node between two others, click the edge.</p>` +
+        return `<form class="ed" data-op="add"><p class="kd">add a node</p><p class="none">It reads and writes edges that are there; to put a node between two others, click the edge. Shift and a click choose nodes to move into a new graph.</p>` +
             fnSelect(g, null) + '<div class="ports"></div>' + placeFields({}) +
             `<div class="row"><button type="submit">Add</button></div><p class="msg"></p></form>`;
+    }
+    function extractForm(g) {
+        const ns = S.nodes.filter(n => picked.has(n.id) && n.gnode != null);
+        return `<form class="ed" data-op="extract"><p class="kd">move ${ns.length == 1 ? 'the node' : 'the ' + ns.length + ' nodes'} into a new graph</p>` +
+            `<p class="none">The new graph takes their place as one node of ${gvEsc(g.name)}. The edges that only they use go with them, and the edges to the other nodes become its parameters. Shift and a click choose more nodes.</p>` +
+            field('Name of the graph', 'name', '', 'a new graph') +
+            `<div class="row"><button type="submit">Move</button></div><p class="msg"></p></form>`;
     }
     function capForm(id) {
         const ms = gvChanMakers(M, id);
@@ -2090,22 +2417,44 @@ function gvStart() {
                 `<p class="none">made in ${gvEsc(m.fn)}, ${gvEsc(m.file)}:${m.s.line}</p>`).join('') +
             `<div class="row"><button type="submit">Apply</button></div><p class="msg"></p></form>`;
     }
-    // The ports of the function chosen in the form to add a node.
+    // The ports of the function chosen in the form to add a node, and
+    // what a part of the library is, in both forms.
     function fillPorts() {
-        for (const x of info.querySelectorAll('form.ed'))
-            if (x.elements.fn && x.elements.newfn) x.elements.newfn.parentNode.hidden = x.elements.fn.value != '';
+        for (const x of info.querySelectorAll('form.ed')) {
+            if (!x.elements.fn || !x.elements.newfn) continue;
+            const fn = x.elements.fn.value, P = GV_PARTS[fn] && !M.fn.has(fn) && !M.graph.has(fn) && !M.route.has(fn) ? GV_PARTS[fn] : null;
+            x.elements.newfn.parentNode.hidden = fn != '';
+            const O = !P && !M.fn.has(fn) ? gvOtherPorts(M, fn) : null;
+            let hint = '', ph = 'none';
+            if (P) {
+                hint = fn + (P.args ? '(' + P.args + ')' : '') + ': ' + P.says + '.' + (P.args ? ' Its arguments: ' + P.args + '.' : '');
+                ph = P.args || 'none';
+            } else if (O && O.kind == 'graph') {
+                const as = O.args.map(a => a.name + ': ' + a.type).join(', ');
+                hint = 'The graph ' + fn + (O.inNames.length ? ' reads ' + O.inNames.join(', ') : ' reads no edge') +
+                    (O.outNames.length ? ' and writes ' + O.outNames.join(', ') : ' and writes no edge') + '.' + (as ? ' Its arguments: ' + as + '.' : '');
+                ph = as || 'none';
+            } else if (O && O.kind == 'route') {
+                hint = 'The route ' + fn + ' gives each value to one of ' + O.outNames.join(', ') + '. It writes one edge for all of them, or an edge for each.';
+            }
+            x.querySelector('.hint').textContent = hint;
+            if (x.elements.args) x.elements.args.placeholder = ph;
+        }
         const f = info.querySelector('form[data-op="add"]');
         if (!f) return;
         const g = graphOf(S.name), fn = f.elements.fn.value, box = f.querySelector('.ports');
+        const one = (name, label, t, none) => `<label>${gvEsc(label)}<select name="${name}">${edgeOpts(g, t, null, none)}</select></label>`;
         if (fn == '') {
-            box.innerHTML = `<label>reads<select name="r0">${edgeOpts(g, null, null, true)}</select></label>` +
-                `<label>writes<select name="w0">${edgeOpts(g, null, null, true)}</select></label>`;
+            box.innerHTML = one('r0', 'reads', null, true) + one('w0', 'writes', null, true);
             return;
         }
         const P = gvPorts(M, fn, g);
-        box.innerHTML = P.ins.map((t, k) => `<label>reads ${gvEsc(P.inNames ? P.inNames[k] : 'its value')}<select name="r${k}">${edgeOpts(g, t, null)}</select></label>`).join('') +
-            P.outs.map((t, k) => `<label>writes ${gvEsc(P.outNames ? P.outNames[k] : 'its result')}<select name="w${k}">${edgeOpts(g, t, null)}</select></label>`).join('') +
-            (P.args.length ? `<p class="none">arguments: ${gvEsc(P.args.map(a => a.name + ': ' + a.type).join(', '))}</p>` : '');
+        let h = '';
+        if (P.manyIn) for (let k = 0; k < 4; k++) h += one('r' + k, k ? 'and reads' : 'reads', null, k > 0);
+        else P.ins.forEach((t, k) => { h += one('r' + k, 'reads ' + (P.inNames ? P.inNames[k] : 'its value'), t, false); });
+        if (P.manyOut) for (let k = 0; k < 4; k++) h += one('w' + k, k ? 'and writes' : 'writes', null, k > 0);
+        else P.outs.forEach((t, k) => { h += one('w' + k, 'writes ' + (P.outNames ? P.outNames[k] : 'its result'), t, !!P.one && k > 0); });
+        box.innerHTML = h + (P.args.length ? `<p class="none">arguments: ${gvEsc(P.args.map(a => a.name + ': ' + a.type).join(', '))}</p>` : '');
     }
     info.addEventListener('change', ev => {
         const f = ev.target.closest('form.ed');
@@ -2157,7 +2506,15 @@ function gvStart() {
             }
             if (op == 'edge') {
                 const id = +f.dataset.e, E = GD.edges.get(id), name = val(f, 'name');
-                return send(gvEdEdge(GD, id, {name: name || (E.anon ? null : E.name), type: val(f, 'type'), cap: val(f, 'cap')}), 'Changed the edge.');
+                return send(gvEdEdge(GD, id, {name: name || (E.anon ? null : E.name),
+                    type: f.elements.type ? val(f, 'type') : null, cap: f.elements.cap ? val(f, 'cap') : null}), 'Changed the edge.');
+            }
+            if (op == 'extract') {
+                const ns = S.nodes.filter(n => picked.has(n.id) && n.gnode != null), name = val(f, 'name');
+                const edits = gvEdExtract(GD, ns.map(n => n.gnode), name);
+                at = {x: Math.min(...ns.map(n => n.x)), y: Math.min(...ns.map(n => n.y))};
+                picked.clear();
+                return send(edits, 'Moved ' + (ns.length == 1 ? 'the node' : ns.length + ' nodes') + ' into the graph ' + name + '.', at);
             }
             if (op == 'insert') {
                 const p = Object.assign(place(), fnOf());

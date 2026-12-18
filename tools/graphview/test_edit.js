@@ -10,7 +10,7 @@
 const here = new URL('.', import.meta.url).pathname;
 const api = new Function(Deno.readTextFileSync(here + 'graphview.js') +
     '\nreturn {gvModel, gvEditDoc, gvPorts, gvEdNode, gvEdRemove, gvEdEdge, gvEdInsert,' +
-    ' gvEdAdd, gvEdCap, gvApplyEdits, gvChanMakers};')();
+    ' gvEdAdd, gvEdExtract, gvEdCap, gvApplyEdits, gvChanMakers};')();
 const [compiler, dir, dfvmAs] = Deno.args;
 let fails = 0, checks = 0;
 const expect = (what, ok, more) => {
@@ -23,15 +23,16 @@ const run = (cmd, args) => {
     return {ok: r.success, out: d.decode(r.stdout), err: d.decode(r.stderr)};
 };
 
-// The graph of a program, and what an edit needs of it.
-function open(path) {
+// The graph of a program, and what an edit needs of it: of the graph block
+// named gname, else of the one that runs.
+function open(path, gname) {
     const out = dir + '/graph.json';
     try { Deno.removeSync(out); } catch (e) { /* none */ }
     const r = run(compiler, ['--emit-graph', path, out]);
     if (!r.ok) return {error: (r.out + r.err).replace(/[A-Z][A-Z ]* DONE/g, '\n').trim()};
     const G = JSON.parse(Deno.readTextFileSync(out)), D = {graph: G, sources: {}};
     for (const f of G.files) D.sources[f] = Deno.readTextFileSync(f);
-    const M = api.gvModel(G), g = G.graphs.find(x => x.kind == 'coro');
+    const M = api.gvModel(G), g = gname ? G.graphs.find(x => x.name == gname) : G.graphs.find(x => x.main) || G.graphs[0];
     return {G, D, M, g, GD: g && api.gvEditDoc(D, M, g)};
 }
 // The graph block as a list: FN(reads > writes) by the names of the edges,
@@ -47,11 +48,12 @@ const anonOf = (P, w, r) => [...P.GD.edges.values()].find(e => e.anon &&
     e.writers.some(i => P.GD.nodes[i].fn == w) && e.readers.some(i => P.GD.nodes[i].fn == r)).id;
 
 // Writes the program, makes the edit (f gets its graph and gives the
-// changes of the text), and checks the program that comes out.
-function check(name, text, f, want) {
+// changes of the text), and checks the program that comes out. gname: the
+// graph block that is edited, when it is not the one that runs.
+function check(name, text, f, want, gname) {
     const path = dir + '/' + name.replace(/[^A-Za-z0-9_]+/g, '_') + '.al';
     Deno.writeTextFileSync(path, text);
-    const P = open(path);
+    const P = open(path, gname);
     if (P.error) { expect(name + ': the program before the edit compiles', false, P.error); return null; }
     let edits;
     try { edits = f(P); }
@@ -67,8 +69,9 @@ function check(name, text, f, want) {
         expect(name + ': a change holds the old text', new TextDecoder().decode(P.D.bytes[x.file].subarray(x.start, x.end)) == x.old);
     api.gvApplyEdits(P.D, edits);
     for (const [file, t] of Object.entries(P.D.sources)) Deno.writeTextFileSync(file, t);
-    const Q = open(path);
+    const Q = open(path, gname);
     if (Q.error) { expect(name + ': the edited program compiles', false, Q.error + '\n' + P.D.sources[path]); return null; }
+    if (want.graphs) expect(name + ': the graphs ' + want.graphs, Q.G.graphs.map(g => g.name).join(' ') == want.graphs, Q.G.graphs.map(g => g.name).join(' '));
     if (want.shape) expect(name + ': ' + want.shape, shape(Q) == want.shape, shape(Q) + '\n' + P.D.sources[path]);
     if (want.text) for (const t of [].concat(want.text))
         expect(name + ': the source has ' + JSON.stringify(t), P.D.sources[path].includes(t), P.D.sources[path]);
@@ -162,7 +165,7 @@ check('an edge without a name stays so', PIPE, P => {
 check('a host as typed', PIPE, P => api.gvEdNode(P.GD, nodeOf(P, 'square'), {host: '@left/'}),
     {text: 'work |> @left/square |> print'});
 check('a name that is taken', PIPE, P => api.gvEdEdge(P.GD, anonOf(P, 'square', 'print'), {name: 'square'}), {throws: 'is taken'});
-check('not a type', PIPE, P => api.gvEdEdge(P.GD, edgeOf(P, 'work'), {type: 'str'}), {throws: 'number type'});
+check('not a type', PIPE, P => api.gvEdEdge(P.GD, edgeOf(P, 'work'), {type: 'a b'}), {throws: 'not a type'});
 
 // inserting a node on an edge
 check('insert on a named edge', PIPE, P => api.gvEdInsert(P.GD, edgeOf(P, 'work'), {fn: 'plus', args: '1'}),
@@ -205,6 +208,116 @@ check('rewire', PIPE.replace('    work |> square |> print\n', '    work |> squar
 check('rewire and keep every edge', PIPE.replace('    work |> square |> print\n', '    work |> square |> print\n    work |> print\n    other = chan<i64>(2)\n    numbers(2) |> other\n    other |> print\n'),
     P => api.gvEdNode(P.GD, nodeOf(P, 'square'), {reads: [edgeOf(P, 'other')]}),
     {text: ['other = chan<i64>(2)\n    let n', 'other |> square |> print']});
+
+// parts of the library as nodes
+check('insert a part on a named edge', PIPE, P => api.gvEdInsert(P.GD, edgeOf(P, 'work'), {fn: 'filter', args: '|x| x > 2'}),
+    {shape: 'numbers(>~) twice(~>work) filter(work>~) square(~>~) print(~>)', text: 'work |> filter(|x| x > 2) |> square |> print',
+        prints: ['16', '36']});
+check('insert a part with a function', PIPE, P => api.gvEdInsert(P.GD, anonOf(P, 'square', 'print'), {fn: 'map', args: 'twice', copies: '2'}),
+    {text: 'work |> square |> map[2](twice) |> print'});
+check('a part needs its arguments', PIPE, P => api.gvEdInsert(P.GD, edgeOf(P, 'work'), {fn: 'filter'}), {throws: 'needs its arguments: filter(F)'});
+check('a part that does not fit an edge', PIPE, P => api.gvEdInsert(P.GD, edgeOf(P, 'work'), {fn: 'merge'}), {throws: 'does not read one channel'});
+check('add a sink', PIPE, P => api.gvEdAdd(P.GD, {fn: 'sink', args: '"stdout"'}, [edgeOf(P, 'work')], []),
+    {shape: S0 + ' sink(work>)', text: '    work |> sink("stdout")\n}'});
+check('add a part of two edges in', PIPE.replace('    work |> square |> print\n', '    work |> square |> print\n    more = chan<i64>\n    numbers(2) |> more\n    more |> print\n'),
+    P => api.gvEdAdd(P.GD, {fn: 'concat'}, [edgeOf(P, 'work'), edgeOf(P, 'more')], [anonOf(P, 'square', 'print')]),
+    {text: ['(work, more) |> concat |> square_print']});
+check('a part reads what it is made for', PIPE, P => api.gvEdAdd(P.GD, {fn: 'split', args: '|x| x > 2'}, [edgeOf(P, 'work')], [anonOf(P, 'square', 'print')]),
+    {throws: 'split reads 1 and writes 2 channels'});
+{
+    Deno.writeTextFileSync(dir + '/parts.al', PIPE);
+    const P = open(dir + '/parts.al');
+    const p = fn => { const x = api.gvPorts(P.M, fn, P.g); return x && x.kind + ' ' + x.ins.length + (x.manyIn ? '+' : '') + '>' + x.outs.length + (x.manyOut ? '+' : ''); };
+    expect('ports of the parts', ['source', 'sink', 'map', 'filter', 'reduce', 'broadcast', 'merge', 'concat', 'split', 'route'].map(p).join(' | ')
+        == 'part 0>1 | part 1>0 | part 1>1 | part 1>1 | part 1>1 | part 1>1+ | part 1+>1 | part 1+>1 | part 1>2 | part 1>1+',
+        ['source', 'sink', 'map', 'filter', 'reduce', 'broadcast', 'merge', 'concat', 'split', 'route'].map(p).join(' | '));
+    expect('a coroutine of the program comes before a part of its name: join is no part', p('join') == 'undefined 2>1', p('join'));
+}
+
+// a graph with parameters: its edges that are parameters stay, and their
+// other ends are outside of it
+const NEST = `import "lib/graph.al"
+
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 1..n + 1 {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+coro plus(from: chan<i64>, to: chan<i64>, k: i64) {
+    for v in from { let e: i64 = __chan_send_b(to, v + k) }
+}
+coro print(from: chan<i64>) {
+    for v in from { println(v) }
+}
+fn twice(v: i64) (r: i64) { mut r = v * 2 }
+fn square(v: i64) (r: i64) { mut r = v * v }
+
+graph stage(from: chan<i64>, to: chan<i64>, k: i64) {
+    from |> twice |> plus(k) |> to
+}
+
+graph main {
+    numbers(3) |> stage(10) |> print
+}
+`;
+const T0 = 'twice(from>~) plus(~>to)';
+check('a graph with parameters: unchanged', NEST, P => [], {shape: T0, prints: ['12', '14', '16'], graphs: 'stage main'}, 'stage');
+check('insert on a parameter that the graph reads', NEST, P => api.gvEdInsert(P.GD, edgeOf(P, 'from'), {fn: 'square'}),
+    {shape: 'square(from>~) twice(~>~) plus(~>to)', text: 'from |> square |> twice |> plus(k) |> to', prints: ['12', '18', '28']}, 'stage');
+check('insert on a parameter that the graph writes', NEST, P => api.gvEdInsert(P.GD, edgeOf(P, 'to'), {fn: 'square'}),
+    {shape: 'twice(from>~) plus(~>~) square(~>to)', text: 'from |> twice |> plus(k) |> square |> to', prints: ['144', '196', '256']}, 'stage');
+check('remove the node at a parameter that is read', NEST, P => api.gvEdRemove(P.GD, nodeOf(P, 'twice')),
+    {shape: 'plus(from>to)', text: 'from |> plus(k) |> to', prints: ['11', '12', '13']}, 'stage');
+check('remove the node at a parameter that is written', NEST, P => api.gvEdRemove(P.GD, nodeOf(P, 'plus')),
+    {shape: 'twice(from>to)', text: 'from |> twice |> to', prints: ['2', '4', '6']}, 'stage');
+check('rename a parameter', NEST, P => api.gvEdEdge(P.GD, edgeOf(P, 'from'), {name: 'input'}),
+    {shape: 'twice(input>~) plus(~>to)', text: ['graph stage(input: chan<i64>, to: chan<i64>, k: i64)', 'input |> twice'], prints: ['12', '14', '16']}, 'stage');
+check('the type of a parameter', NEST, P => api.gvEdEdge(P.GD, edgeOf(P, 'from'), {type: 'f64'}), {throws: 'is a parameter of the graph'}, 'stage');
+check('a parameter that nothing would use', NEST.replace('from |> twice |> plus(k) |> to', 'from |> twice |> to'),
+    P => api.gvEdRemove(P.GD, nodeOf(P, 'twice')), {throws: 'a graph needs a node'}, 'stage');
+check('no node writes a parameter that the graph reads', NEST, P => api.gvEdNode(P.GD, nodeOf(P, 'plus'), {writes: [edgeOf(P, 'from')]}),
+    {throws: 'no node of it can write it'}, 'stage');
+check('a graph as a new node', NEST, P => api.gvEdInsert(P.GD, anonOf(P, 'numbers', 'stage'), {fn: 'stage', args: '1'}),
+    {shape: 'numbers(>~) stage(~>~) stage(~>~) print(~>)', text: 'numbers(3) |> stage(1) |> stage(10) |> print', prints: ['16', '20', '24']});
+check('a graph needs its edges', NEST, P => api.gvEdAdd(P.GD, {fn: 'stage', args: '1'}, [], [anonOf(P, 'stage', 'print')]),
+    {throws: 'stage reads 1 and writes 1 channels'});
+{
+    Deno.writeTextFileSync(dir + '/nestports.al', NEST);
+    const P = open(dir + '/nestports.al');
+    const x = api.gvPorts(P.M, 'stage', P.g);
+    expect('ports of a graph: its parameters', x && x.kind == 'graph' && x.ins.join() == 'i64' && x.outs.join() == 'i64'
+        && x.inNames.join() == 'from' && x.outNames.join() == 'to' && x.args.map(a => a.name).join() == 'k', JSON.stringify(x));
+}
+
+// moving nodes into a new graph
+check('move two nodes into a new graph', PIPE, P => api.gvEdExtract(P.GD, [nodeOf(P, 'twice'), nodeOf(P, 'square')], 'mid'),
+    {shape: 'numbers(>~) mid(~>mid_print) print(mid_print>)', graphs: 'mid main', prints: ['4', '16', '36'],
+        text: ['graph mid(from: chan<i64>, to: chan<i64>) {\n    work = chan<i64>(8)\n\n    from |> twice |> work\n    work |> square |> to\n}\n',
+            'numbers(n) |> mid |> mid_print', 'mid_print |> print'],
+        not: 'work = chan<i64>(8)\n    let n'});
+check('move a node that uses a let', PIPE, P => api.gvEdExtract(P.GD, [nodeOf(P, 'numbers')], 'first'),
+    {shape: 'first(>~) twice(~>work) square(work>~) print(~>)', prints: ['4', '16', '36'],
+        text: ['graph first(to: chan<i64>, n: i64) {\n    numbers(n) |> to\n}\n', 'first(n) |> twice |> work']});
+check('move a chain into a new graph', PIPE.replace('    numbers(n) |> twice |> work\n    work |> square |> print\n', '    numbers(n) |> twice |> square |> plus(n) |> print\n').replace('    work = chan<i64>(8)\n', ''),
+    P => api.gvEdExtract(P.GD, [nodeOf(P, 'square'), nodeOf(P, 'twice'), nodeOf(P, 'plus')], 'body'),
+    {shape: 'numbers(>~) body(~>~) print(~>)', prints: ['7', '19', '39'],
+        text: ['graph body(from: chan<i64>, to: chan<i64>, n: i64) {\n    from |> twice |> square |> plus(n) |> to\n}\n', 'numbers(n) |> body(n) |> print']});
+check('move a node with a host and copies', PIPE.replace('work |> square |> print', 'work |> @left/square[2] |> print'),
+    P => api.gvEdExtract(P.GD, [nodeOf(P, 'square')], 'sq'),
+    {text: ['graph sq(work: chan<i64>, to: chan<i64>) {\n    work |> @left/square[2] |> to\n}\n', 'work |> sq |> print']});
+check('a let without a type cannot be a parameter', PIPE.replace('let n: i64 = graph_num(0, 3)', 'let n = graph_num(0, 3)'),
+    P => api.gvEdExtract(P.GD, [nodeOf(P, 'numbers')], 'first'), {throws: 'the let n has no type'});
+check('all nodes cannot move', PIPE, P => api.gvEdExtract(P.GD, P.GD.nodes.map(n => n.i), 'all'), {throws: 'share no edge with the others'});
+check('nodes that read and write an edge of others', PIPE.replace('    work |> square |> print\n', '    work |> square |> print\n    work |> print\n'),
+    P => api.gvEdExtract(P.GD, [nodeOf(P, 'twice'), nodeOf(P, 'square')], 'mid'), {throws: 'read and write the edge work'});
+check('a new graph needs a new name', PIPE, P => api.gvEdExtract(P.GD, [nodeOf(P, 'twice')], 'square'), {throws: 'is taken'});
+check('a new graph cannot have the name of a part', PIPE, P => api.gvEdExtract(P.GD, [nodeOf(P, 'twice')], 'merge'), {throws: 'is taken'});
+check('move a node of a graph with parameters', NEST, P => api.gvEdExtract(P.GD, [nodeOf(P, 'twice')], 'pre'),
+    {shape: 'pre(from>~) plus(~>to)', graphs: 'pre stage main', prints: ['12', '14', '16'],
+        text: ['graph pre(from: chan<i64>, to: chan<i64>) {\n    from |> twice |> to\n}\n', 'from |> pre |> plus(k) |> to']}, 'stage');
+check('move a node that uses a parameter of its graph', NEST, P => api.gvEdExtract(P.GD, [nodeOf(P, 'plus')], 'post'),
+    {shape: 'twice(from>~) post(~>to)', prints: ['12', '14', '16'],
+        text: ['graph post(from: chan<i64>, to: chan<i64>, k: i64) {\n    from |> plus(k) |> to\n}\n', 'from |> twice |> post(k) |> to']}, 'stage');
 
 // the capacity of a channel made in code
 check('capacity of __chan_create', `fn main() (r: i32) {

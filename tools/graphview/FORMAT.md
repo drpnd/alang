@@ -10,13 +10,13 @@ has an error, so a graph is always that of a program that compiles
 (decision E2 of `docs/design/26-graph-editor.md` in the design
 documents). `tools/graphview` draws it; this file is for other tools.
 
-The file is one JSON object. Its version is `"alang_graph": 1`: a field
+The file is one JSON object. Its version is `"alang_graph": 2`: a field
 may be added without a new version, a field that changes its meaning
-gets one. A field that has nothing to say is left out, unless it is a
-list (`[]`).
+gets one ("Versions" at the end). A field that has nothing to say is
+left out, unless it is a list (`[]`).
 
 ```
-{"alang_graph": 1,
+{"alang_graph": 2,
  "program": "examples/graph/mandel.al",   the file given to the compiler
  "files": [PATH, ...],                     every file read, in order
  "functions": [FUNCTION, ...],
@@ -131,7 +131,14 @@ coroutines included.
   parameter, whose making the compiler did not find), or `edge` (an
   edge of a graph block, `graph`).
 - `cap`, `fn`, `file`, `line`: the capacity as text and where it is
-  made; `type`: the type of an edge of a graph block.
+  made; `type`: the type of an edge of a graph block, as it is written
+  in `chan<...>` (`i64`, `Point`, `[f64]`, `string`).
+- `param`: on an edge that is a parameter of its graph, the place of the
+  parameter among the parameters (from 0). Such an edge has no `cap`: it
+  is the edge that the graph is given where it is a node.
+
+The sends and receives of a coroutine that is a node have the edges of
+its graph as their channels, in every graph of the program.
 
 A send or a receive whose channel cannot be followed gets a channel of
 its own, `via` `param` or `local`, with no `cap`.
@@ -144,29 +151,51 @@ its own, `via` `param` or `local`, with no `cap`.
 
 ## Graphs and routes
 
-A `graph` block (`SYNTAX.md`, "Graphs"):
+Every `graph` block of the program (`SYNTAX.md`, "Graphs"), in the order
+of the source:
 
 ```
-{"name": "mandel", "kind": "coro", "file": 0, "line": 274,
- "edges": [0, 1],
- "nodes": [{"fn": "compute", "line": 278, "host": "workers", "group": 1,
-            "copies": "0", "args": "graph_place()",
-            "reads": [0], "writes": [1]}, ...]}
+{"name": "stage", "file": 0, "line": 54,
+ "params": [{"name": "from", "type": "chan<i64>", "edge": 0, "way": "in"},
+            {"name": "to", "type": "chan<i64>", "edge": 1, "way": "out"},
+            {"name": "k", "type": "i64"}],
+ "edges": [0, 1, 2],
+ "nodes": [{"fn": "square", "kind": "fn", "line": 57,
+            "reads": [0], "writes": [2]},
+           {"fn": "scale", "kind": "coro", "line": 57, "args": "k",
+            "reads": [2], "writes": [1]}]}
 ```
 
-`edges` are channels (`via` `edge`); a node `reads` and `writes` them.
-`host` is the `@HOST` of a node, `group` 1 for `@HOST[]`, `copies` the
-text of its count, `args` the text of its other arguments. `fn` is a
-coroutine, a function or a graph of the program; with `"kind": "part"` it
-is a part of `lib/graph.al` (`source`, `sink`, `map`, `filter`, `reduce`,
-`broadcast`, `merge`, `concat`, `split`, `route`), whose `args` are its
-place or its function, and with `"kind": "route"` a route of the program
-(`routes` below):
+- `main`: 1 on the graph that is the program (the one without
+  parameters when the program has no `main`); at most one has it.
+- `params`: the parameters of a graph that is a node of other graphs. A
+  parameter that is an edge has `edge`, its channel, and `way`: `in`
+  when the nodes of the graph read it, `out` when they write it. The
+  others are values, with their `type`.
+- `edges` are channels (`via` `edge`), those that are parameters first;
+  a node `reads` and `writes` them.
+- A node: `host` is its `@HOST`, `group` 1 for `@HOST[]`, `copies` the
+  text of its count, `args` the text of its other arguments. `kind`
+  says what `fn` names:
+
+| `kind` | `fn` |
+|---|---|
+| `coro` | a coroutine of the program |
+| `fn` | a function of one value |
+| `graph` | another graph of the program, with parameters: its edges that are parameters are the `reads` and `writes` of the node, in their order |
+| `route` | a route of the program (`routes` below) |
+| `part` | a part of `lib/graph.al` (`source`, `sink`, `map`, `filter`, `reduce`, `broadcast`, `merge`, `concat`, `split`, `route`); its `args` are its place or its function |
 
 ```
 {"fn": "source", "kind": "part", "line": 16, "args": "\"stdin\"",
  "reads": [], "writes": [0]}
+{"fn": "stage", "kind": "graph", "line": 62, "args": "2",
+ "reads": [4], "writes": [3]}
 ```
+
+For every graph the compiler writes a coroutine `NAME.graph`, and for a
+route that is a node `NAME.node`; both are in `functions`, as is the
+`main` that it writes for the graph that is the program.
 
 A route:
 
@@ -181,7 +210,7 @@ An arm without `when` is the default (`_`).
 ## Places in the source
 
 So that a tool can change the source of what it shows (the editor of
-`tools/graphview`), the parts of a `graph` block of coroutines and the
+`tools/graphview`), the parts of every `graph` block and the
 capacities of `__chan_create` have their places in their file:
 `[START, END]`, the bytes START to END (not included) from the start of
 the file. They count bytes of UTF-8, not characters.
@@ -212,6 +241,10 @@ the graph has `"at"`:
 a `let` or a chain of nodes and edges (`A |> B |> C`), from their first
 byte to the end of their last token.
 
+A parameter of a graph has `"at"`, the place of its name between the
+parentheses: `"at": [1455, 1459]` for `from` of `graph stage(from:
+chan<i64>, ...)`.
+
 A node has `"at"`; that of `square`:
 
 ```
@@ -235,10 +268,21 @@ An edge (a channel `via` `edge`) has `"at"`; that of `work`:
 `uses`: the names of the edge in the chains; `stmt`: its declaration;
 `name`, `type` (inside `<>`) and `size` (inside `()`) in it; `after`:
 the byte after `>`, where a size goes when it has none. An edge without
-a name (`A |> B`) has only `"uses": []`.
+a name (`A |> B`) has only `"uses": []`, and an edge that is a parameter
+only its `uses`: its name is at the parameter of the graph.
 
 ## Text of expressions
 
 Conditions, capacities and arguments are written back as alang text with
 parentheses around inner operations (`(i < n) && (__mem_load(j + 16) ==
 0)`); a text longer than 60 characters ends in `…`.
+
+## Versions
+
+- **2**: `graphs` has every graph block of the program, not only the one
+  that runs, which now has `"main": 1`. A graph has `params`, and no
+  `kind` any more (version 1 had `"kind": "coro"` on its one graph). A
+  node always has a `kind`: `coro`, `fn` and `graph` are new beside
+  `part` and `route`. An edge that is a parameter has `param`. The type
+  of an edge is any type that a channel carries.
+- **1**: the first version.

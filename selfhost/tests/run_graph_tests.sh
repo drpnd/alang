@@ -4,11 +4,11 @@
 #   - the graphs of some examples hold what their code does
 #     (graph_check.py facts): channels with their capacity, where they are
 #     made and who sends and receives; coroutines and threads with where
-#     they start; waits and wakes; a graph block on hosts; a stream graph;
-#     routes;
-#   - the graph of every program in examples/ that compiles, and of the
-#     compiler, the assembler and dfvmd, is well formed (graph_check.py
-#     form);
+#     they start; waits and wakes; a graph block on hosts; parts of the
+#     library, routes, graphs with parameters and graphs as nodes;
+#   - the graph of every program in examples/ that compiles, of the
+#     compiler, the assembler and dfvmd, and of the tests of lib/graph.al
+#     and of the daemon, is well formed (graph_check.py form);
 #   - a program with an error gets no graph, and the compiler fails;
 #   - the viewer builds and draws every view of those graphs, and draws
 #     the server of Gemma 4 as docs/design/26-graph-editor.md does
@@ -64,7 +64,8 @@ ok=1
 for p in examples/channel_coro_pipeline.al \
          examples/gemma4_cpu/fast/gemma4_fast.al \
          examples/graph/mandel.al examples/pipeline.al \
-         examples/route_firewall.al; do
+         examples/route_firewall.al examples/graph_records.al \
+         lib/tests/graph_nest_test.al; do
     out="$TMPDIR/facts/$(basename "$p" .al).json"
     if ! "$COMPILER" --emit-graph "$p" "$out" > "$TMPDIR/log" 2>&1 \
         || [ ! -s "$out" ]; then
@@ -75,7 +76,7 @@ for p in examples/channel_coro_pipeline.al \
 done
 if [ $ok = 1 ]; then
     if $CHECK facts "$TMPDIR/facts" > "$TMPDIR/log" 2>&1; then
-        pass "the graphs of 5 examples hold what their code does"
+        pass "the graphs of 7 programs hold what their code does"
     else
         fail "the graphs of the examples"
         sed 's/^/    /' "$TMPDIR/log"
@@ -86,7 +87,8 @@ fi
 n=0
 bad=""
 for p in examples/*.al examples/graph/*.al selfhost/parser.al \
-         selfhost/dfvm_as.al dfvm/daemon/dfvmd.al; do
+         selfhost/dfvm_as.al dfvm/daemon/dfvmd.al lib/tests/graph*_test.al \
+         dfvm/daemon/tests/*.al; do
     name=$(echo "$p" | tr '/' '_')
     if ! "$COMPILER" "$p" "$TMPDIR/a.dfasm" > /dev/null 2>&1; then
         continue
@@ -149,7 +151,7 @@ page = open(sys.argv[1], encoding='utf-8').read()
 m = re.search(r'<script id="gv-data" type="application/json">(.*?)</script>',
               page, re.S)
 d = json.loads(m.group(1))
-assert d['graph']['alang_graph'] == 1 and d['graph']['program'] == 'ccp.al'
+assert d['graph']['alang_graph'] == 2 and d['graph']['program'] == 'ccp.al'
 assert 'coro generator(' in d['sources']['ccp.al']
 assert d['layout']['views']['processes:calls']['main/main'] == [7, 9]
 assert 'function gvStart()' in page and 'src="graphview.js"' not in page

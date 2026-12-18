@@ -68,6 +68,11 @@ button:focus-visible,.btn:focus-visible,a:focus-visible,.nd:focus-visible{outlin
 .k-op .bx{fill:var(--mem);stroke:var(--line)}
 .k-extern .bx{stroke:var(--slate)}
 .k-coro .bx{stroke-width:1.4}
+.k-part .bx{stroke:var(--slate);stroke-width:2}
+.k-route .bx{stroke-dasharray:9 3}
+.k-graphn .bx{stroke-width:2.8;fill:var(--grp)}
+.k-port .bx{fill:var(--mem);stroke:var(--slate);stroke-dasharray:2 3}
+.nd.pk .bx{stroke:var(--hi);stroke-width:2.6;stroke-dasharray:6 3}
 .nd .stk{fill:var(--card);stroke:var(--slate);stroke-width:1.2}
 .nd.sel .bx{stroke-width:3.4;stroke:var(--hi)}
 .nd .hd{stroke:var(--line);stroke-width:1}
@@ -171,6 +176,8 @@ form.ed .ports{display:grid;gap:8px}
 <svg viewBox="0 0 64 22" aria-hidden="true"><rect x="8" y="-2" width="54" height="16" rx="5" fill="none" stroke="currentColor" opacity=".5"/><rect x="2" y="4" width="54" height="16" rx="5" fill="var(--bg)" stroke="currentColor"/></svg><span>×N: many instances</span>
 <svg viewBox="0 0 64 22" aria-hidden="true"><rect x="2" y="2" width="60" height="18" rx="5" fill="#ffd84a"/></svg><span>one coroutine that many send to</span>
 <svg viewBox="0 0 64 22" aria-hidden="true"><rect x="2" y="2" width="60" height="18" rx="5" fill="none" stroke="currentColor" stroke-dasharray="6 4"/></svg><span>input and output</span>
+<svg viewBox="0 0 64 22" aria-hidden="true"><rect x="2" y="2" width="60" height="18" rx="5" fill="var(--grp)" stroke="currentColor" stroke-width="2.8"/></svg><span>in a graph: a node that is a graph</span>
+<svg viewBox="0 0 64 22" aria-hidden="true"><rect x="2" y="2" width="60" height="18" rx="5" fill="var(--mem)" stroke="currentColor" stroke-dasharray="2 3"/></svg><span>in a graph: an edge that is its parameter</span>
 </div>
 </template>
 <script id="gv-data" type="application/json">null</script>

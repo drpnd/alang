@@ -7,7 +7,7 @@ documents. It draws the processes of a program (the main thread,
 coroutines and threads) with the channels between them, the calls
 inside every function, the `graph` blocks and the routes, and it keeps
 where you move the cards in a file beside the source. With
-`graphview.sh --edit` it also edits the `graph` block and the
+`graphview.sh --edit` it also edits the `graph` blocks and the
 capacities of channels, and writes the edits to the source
 ([Editing](#editing)).
 
@@ -53,17 +53,25 @@ function by typing part of its name.
   arrow carries a variable from the call that sets it to the next call
   that uses it; click a call to see all of its variables. A card of a
   parameter is at the top, one of the results at the bottom.
-- **A graph block** (`#graph/NAME`): its nodes on their hosts, a stack
-  for a group of hosts or copies, the channels between them with their
-  type and capacity. The parts of `lib/graph.al` (`source`, `map`, ...)
-  and routes are nodes like the others.
+- **A graph block** (`#graph/NAME`), one view for every graph of the
+  program (the list says which one runs): its nodes on their hosts, a
+  stack for a group of hosts or copies, the channels between them with
+  their type and capacity. A node is a coroutine, a function, a part of
+  `lib/graph.al` (`source`, `map`, ...; its card shows its place or its
+  function), a route or another graph, each drawn in its own way. The
+  edges that are parameters of the graph are cards with a dotted border
+  at its two ends: those it reads on the left, those it writes on the
+  right.
 - **A route** (`#route/NAME`): its handlers and their conditions.
 
 Click a card for what it is on the right: where it is in the source and
 the lines, its parameters and results, who calls it and what it calls,
 its channels and globals. Double-click it (or press Enter on it twice)
-to open the calls of its function, or the route it calls. Click the label of an
-arrow for its channel. The browser's back button goes back.
+to open the calls of its function, the route it calls, or the graph
+that a node is (and the function of a part: `map(double)` opens
+`double`). The graph block of a graph says which graphs it is a node
+of. Click the label of an arrow for its channel. The browser's back
+button goes back.
 
 ## Layout
 
@@ -86,7 +94,8 @@ A view is `processes` (one card a process), `processes:calls`,
 `fn:NAME`, `graph:NAME` or `route:NAME`; a card is named by its path in
 the program: `PROCESS/FUNCTION` in the processes, `FUNCTION/CALLEE#K`
 (the K-th call of CALLEE) in a function, `GRAPH/FN#K` in a graph (the
-K-th node of the block that runs FN, from 1).
+K-th node of the block that runs FN, from 1) and `GRAPH/:NAME` for the
+edge NAME that is a parameter of it.
 
 ## Editing
 
@@ -106,13 +115,33 @@ paths of imports are relative to that directory. Then:
   leaves its place to the edge in; else what only lived through it (the
   edges it alone wrote or read, and the nodes that would be left
   without an edge) goes too, and the page asks first, with the list.
-- **An edge** (click its label): its name, type and capacity; an edge
-  without a name (`A |> B`) gets one and a declaration. **Insert a node
-  on the edge**: a function of one channel in and one out, or a new
-  coroutine, which is written before the block (it passes on what it
-  reads).
+- **An edge** (click its label): its name, its type (any type a channel
+  carries: the page offers the number types and the types that the
+  program's edges and functions use) and its capacity; an edge without
+  a name (`A |> B`) gets one and a declaration. An edge that is a
+  parameter of the graph has only its name, which changes at the
+  parameter and in the chains. **Insert a node on the edge**: anything
+  that reads one edge and writes one, or a new coroutine, which is
+  written before the block (it passes on what it reads).
 - **Nothing chosen**: add a node that reads and writes edges that are
-  there, of a function or a new coroutine.
+  there.
+- **What a node can be**, in both forms: a coroutine or a function of
+  one value, a new coroutine, another graph with parameters (it reads
+  and writes its edges that are parameters, and takes its other
+  parameters as arguments), a route (one edge for all its arms, or one
+  for each) and a part of `lib/graph.al`, with its function or place as
+  its arguments: `filter` with `|x| x > 2`, `sink` with `"stdout"`. A
+  part of several edges (`merge`, `concat`, `broadcast`) takes up to
+  four here; the text takes more.
+- **Nodes into a graph of their own.** Shift and a click choose nodes
+  (the chosen ones have a heavy border); with a name, **Move** writes a
+  new graph before the block and puts it in their place as one node.
+  The edges that only they use go with them; the edges to the other
+  nodes become its parameters (`from` and `to` for edges without a
+  name), and so does every `let` and parameter of the block that their
+  text names. Refused: all nodes of the block (the new graph would have
+  no edge to the rest), nodes that both read and write an edge of
+  others, and a `let` without a type.
 - **A channel made by `__chan_create`**, in any view (click it): its
   capacity, at each place that makes it.
 - **Undo** and **Redo** in the bar, for the edits made here.
@@ -133,12 +162,17 @@ text editor shows in the graph, and while the program does not compile
 the page shows the errors and the last graph that compiled, and edits
 wait.
 
-Not edited here: the code of
-functions, and the processes view beyond capacities (the topology there
-is code: decision E1). A coroutine that a removed node ran stays in the
-source. The language has one graph block a program and no graph inside
-another, so nodes cannot be grouped into a subgraph yet (E6, declared
-topology, is phase 3).
+A graph with parameters is edited like the one that runs. Its edges
+that are parameters stay: the page refuses an edit after which no node
+would use one, or a node would write one that the graph reads (to add
+or take away a parameter, change the text: the nodes that use the graph
+change with it).
+
+Not edited here: the code of functions, the arms of a route, the
+parameters of a graph, and the processes view beyond capacities (the
+topology there is code: decision E1). A coroutine that a removed node
+ran stays in the source, and so does a graph that no node uses any
+more.
 
 ## Files
 

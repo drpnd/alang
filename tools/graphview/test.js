@@ -1,13 +1,14 @@
 // Tests of the scenes of graphview.js, in deno:
 //   deno run --allow-read tools/graphview/test.js DIR
 // DIR holds the graphs (parser --emit-graph) of gemma4_fast, mandel,
-// channel_coro_pipeline, pipeline and route_firewall as NAME.json, and any
-// other graphs: of every one, every view is built and drawn.
+// channel_coro_pipeline, pipeline, route_firewall, graph_records and
+// graph_nest_test as NAME.json, and any other graphs: of every one, every
+// view is built and drawn.
 
 const here = new URL('.', import.meta.url).pathname;
 const api = new Function(Deno.readTextFileSync(here + 'graphview.js') +
     '\nreturn {gvModel, gvProcessScene, gvFunctionScene, gvGraphScene, gvRouteScene,' +
-    ' gvApply, gvBounds, gvRender, gvSharedGlobals};')();
+    ' gvApply, gvBounds, gvRender, gvSharedGlobals, gvPorts};')();
 const dir = Deno.args[0];
 let fails = 0, checks = 0;
 const expect = (what, ok) => {
@@ -124,11 +125,58 @@ for (const ent of Deno.readDirSync(dir)) {
         && S.edges.some(e => e.f == 'main/main' && e.t == 'p:generator' && e.lb == 'resume'));
     const G = read('pipeline.json'), N = api.gvModel(G), T = api.gvGraphScene(N, G.graphs[0]);
     expect('pipeline: source, double, sink', T.nodes.map(n => n.t).join(' ') == 'source double sink');
+    expect('pipeline: the parts are cards of their own kind, with their place',
+        T.nodes.map(n => n.k + ':' + n.tag).join(' ') == 'part:part fn:node part:part' && T.nodes[0].l[0] == '"stdin"');
+    expect('pipeline: double opens the function', T.nodes[1].go == 'double' && !T.nodes[0].go);
     const H = read('route_firewall.json'), Q = api.gvModel(H), U = api.gvRouteScene(Q, H.routes[0]);
     expect('route_firewall: Firewall to five handlers', U.nodes.length == 6 && U.edges.map(e => e.lb).join('|')
         == 'pkt == 80|pkt == 443|pkt == 53|pkt == 22|otherwise');
     const V = api.gvFunctionScene(Q, 'main');
     expect('route_firewall: main calls the route Firewall', V.nodes.some(n => n.goRoute == 'Firewall'));
+}
+
+// Graphs with parameters: the edges that are parameters stand at the two
+// ends, and a node that is a graph opens that graph.
+{
+    const G = read('graph_nest_test.json'), M = api.gvModel(G);
+    const by = Object.fromEntries(G.graphs.map(g => [g.name, api.gvGraphScene(M, g)]));
+    const S = by.stage, card = t => S.nodes.find(n => n.t == t);
+    expect('stage: the cards square and scale, and the ports from and to',
+        S.nodes.map(n => n.t + ':' + n.k).join(' ') == 'square:fn scale:coro from:port to:port');
+    expect('stage: from is read (in), to is written (out), of i64',
+        card('from').tag == 'in' && card('to').tag == 'out' && card('from').l[0] == 'i64');
+    expect('stage: from > square > mid > scale > to',
+        (edge(S, card('from').id, card('square').id, 'chan') || {}).lb == 'from: i64'
+        && (edge(S, card('square').id, card('scale').id, 'chan') || {}).lb == 'mid: i64 (size)'
+        && (edge(S, card('scale').id, card('to').id, 'chan') || {}).lb == 'to: i64');
+    expect('stage: left to right, the port that is written last',
+        card('from').x < card('square').x && card('square').x < card('scale').x && card('scale').x < card('to').x);
+    const F = by.feed, st = F.nodes.find(n => n.t == 'stage');
+    expect('feed: the node stage is a graph and opens it', st && st.k == 'graphn' && st.goGraph == 'stage' && st.tag == 'graph');
+    const N = by.nest;
+    expect('nest: four nodes that are graphs, no ports',
+        N.nodes.map(n => n.k).join(' ') == 'graphn graphn graphn graphn' && N.nodes[0].tag == '@left' && N.nodes[1].many);
+    expect('a picked card is drawn so', api.gvRender(S, api.gvBounds(S), null, new Set([card('scale').id])).svg.includes(' pk'));
+    const P = n => { const x = api.gvPorts(M, n, G.graphs[0]); return x && x.kind + ' ' + x.ins.join(',') + '>' + x.outs.join(',') + '/' + x.args.length; };
+    expect('the ports of the graph stage: one in, one out, one argument', P('stage') == 'graph i64>i64/1', P('stage'));
+    expect('the ports of the graph report: two in', P('report') == 'graph i64,i64>/0', P('report'));
+}
+
+// A route of the program and parts with structs on their edges.
+{
+    const G = read('graph_records.json'), M = api.gvModel(G), S = api.gvGraphScene(M, G.graphs[0]);
+    const card = t => S.nodes.find(n => n.t == t);
+    expect('graph_records: the route price is a card that opens the route',
+        card('price') && card('price').k == 'route' && card('price').goRoute == 'price');
+    expect('graph_records: reduce(add, ...) opens add', card('reduce') && card('reduce').go == 'add');
+    expect('graph_records: the edge from orders to filter carries Order',
+        (edge(S, card('orders').id, card('filter').id, 'chan') || {}).lb == ': Order (8)');
+    const x = api.gvPorts(M, 'price', G.graphs[0]);
+    expect('the ports of the route price: a Line in, an f64 from each arm, or one edge',
+        x && x.kind == 'route' && x.ins.join() == 'Line' && x.outs.join() == 'f64,f64' && x.one);
+    const m = api.gvPorts(M, 'merge', G.graphs[0]), f = api.gvPorts(M, 'filter', G.graphs[0]);
+    expect('the ports of merge: one edge or more in, one out, of one type', m && m.kind == 'part' && m.manyIn && !m.manyOut && m.same);
+    expect('the ports of filter: one in, one out, needs F', f && f.ins.length == 1 && f.outs.length == 1 && f.needs == 'F');
 }
 
 console.log(`${checks - fails} of ${checks} checks of the viewer passed`);
