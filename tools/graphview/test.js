@@ -1,14 +1,14 @@
 // Tests of the scenes of graphview.js, in deno:
 //   deno run --allow-read tools/graphview/test.js DIR
 // DIR holds the graphs (parser --emit-graph) of gemma4_fast, mandel,
-// channel_coro_pipeline, pipeline, route_firewall, graph_records and
-// graph_nest_test as NAME.json, and any other graphs: of every one, every
-// view is built and drawn.
+// channel_coro_pipeline, pipeline, route_firewall, graph_records,
+// graph_nest_test and graph_yields as NAME.json, and any other graphs: of
+// every one, every view is built and drawn.
 
 const here = new URL('.', import.meta.url).pathname;
 const api = new Function(Deno.readTextFileSync(here + 'graphview.js') +
     '\nreturn {gvModel, gvProcessScene, gvFunctionScene, gvGraphScene, gvRouteScene,' +
-    ' gvApply, gvBounds, gvRender, gvSharedGlobals, gvPorts};')();
+    ' gvApply, gvBounds, gvRender, gvSharedGlobals, gvPorts, gvInLibGraph};')();
 const dir = Deno.args[0];
 let fails = 0, checks = 0;
 const expect = (what, ok) => {
@@ -177,6 +177,30 @@ for (const ent of Deno.readDirSync(dir)) {
     const m = api.gvPorts(M, 'merge', G.graphs[0]), f = api.gvPorts(M, 'filter', G.graphs[0]);
     expect('the ports of merge: one edge or more in, one out, of one type', m && m.kind == 'part' && m.manyIn && !m.manyOut && m.same);
     expect('the ports of filter: one in, one out, needs F', f && f.ins.length == 1 && f.outs.length == 1 && f.needs == 'F');
+    // with the sources, the cards have the arguments as written: the
+    // closure and the float that the compiler writes as |...| ... and (float)
+    const path = G.files[G.graphs[0].file];
+    M.D = {graph: G, sources: {[path]: Deno.readTextFileSync(here + '../../' + path)}};
+    const W = api.gvGraphScene(M, G.graphs[0]), wcard = t => W.nodes.find(n => n.t == t);
+    expect('graph_records: filter shows its closure, reduce its float',
+        wcard('filter').l[0] == '|o| o.items > 0' && wcard('reduce').l[0] == 'add, Total { lines: 0, cost: 0.0 }',
+        wcard('filter').l[0] + ' / ' + wcard('reduce').l[0]);
+    expect('graph_records: without the sources, as the compiler wrote them', card('filter').l[0] == '|...| ...');
+}
+
+// Coroutines that yield are nodes: their cards say so, and their
+// results are the edges they write (examples/graph_yields.al).
+{
+    const G = read('graph_yields.json'), M = api.gvModel(G), S = api.gvGraphScene(M, G.graphs[0]);
+    const card = t => S.nodes.find(n => n.t == t);
+    expect('graph_yields: upto, collatz, sizes and tally yield; the parts do not',
+        S.nodes.map(n => n.t + ':' + n.tag).join(' ')
+        == 'upto:yields collatz:yields sizes:yields tally:yields reduce:part reduce:part concat:part sink:part');
+    expect('graph_yields: the coroutines of lib/graph.al are not offered as nodes, those of the program are',
+        api.gvInLibGraph(M, M.fn.get('graph_worker')) && api.gvInLibGraph(M, M.fn.get('graph_yields'))
+        && !api.gvInLibGraph(M, M.fn.get('sizes')));
+    expect('graph_yields: sizes writes small and big',
+        ['small', 'big'].every(b => S.edges.some(e => e.f == card('sizes').id && e.k == 'chan' && (e.lb || '').startsWith(b + ':'))));
 }
 
 console.log(`${checks - fails} of ${checks} checks of the viewer passed`);

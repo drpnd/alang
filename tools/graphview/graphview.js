@@ -708,6 +708,28 @@ function gvPartFn(M, args) {
     return m && M.fn.has(m[1]) ? m[1] : null;
 }
 
+// A coroutine that yields: its results are all stream<TYPE>, and a node
+// of it writes them as edges.
+const gvYields = F => !!F && F.kind == 'coro' && F.results.length > 0
+    && F.results.every(r => gvStreamType(r.type) != null);
+
+// The arguments of node n of graph g as the source has them, when the
+// model has the sources (M.D, the bundle of the page); else as the
+// compiler wrote them, which puts |...| ... for a closure.
+function gvArgs(M, g, n) {
+    if (!n.args || !M.D || !n.at || !n.at.args) return n.args;
+    try {
+        const t = gvCut(gvBytes(M.D, M.G.files[g.file]), n.at.args[0], n.at.args[1]);
+        return t.replace(/^\(/, '').replace(/\)$/, '').replace(/\s+/g, ' ').trim() || n.args;
+    } catch (e) {
+        return n.args;
+    }
+}
+
+// A function of lib/graph.al: the coroutines that run the parts of a
+// graph (graph_worker, graph_yields, ...) are no nodes of their own.
+const gvInLibGraph = (M, F) => /(^|\/)lib\/graph\.al$/.test((M.G.files || [])[F.file] || '');
+
 // The edges that are parameters of the graph g: {name, type, edge, way}.
 const gvGraphPorts = g => (g.params || []).filter(p => p.edge != null);
 // The graphs that have the graph named name as a node.
@@ -722,7 +744,7 @@ function gvGraphScene(M, g) {
         nth.set(n.fn, (nth.get(n.fn) || 0) + 1);
         if (n.host != null) l.push('on ' + n.host + (n.group ? ', a group of hosts' : ''));
         if (n.copies != null) l.push('copies: ' + (n.copies == '0' ? 'one a host' : n.copies));
-        if (n.args) l.push((kind == 'part' ? '' : 'args: ') + n.args);
+        if (n.args) l.push((kind == 'part' ? '' : 'args: ') + gvArgs(M, g, n));
         const extra = {many: !!(n.group || (n.copies != null && n.copies != '1')),
             gnode: i, graph: g.name, line: n.line};
         const id = g.name + '/' + n.fn + '#' + nth.get(n.fn), tag = n.host != null ? '@' + n.host : null;
@@ -732,7 +754,7 @@ function gvGraphScene(M, g) {
             return gvCard(id, 'route', n.fn, tag || 'route', l, Object.assign(extra, {goRoute: n.fn}));
         if (kind == 'graph')
             return gvCard(id, 'graphn', n.fn, tag || 'graph', l, Object.assign(extra, {goGraph: n.fn}));
-        return gvCard(id, T ? gvFnK(T) : 'coro', n.fn, tag || 'node', l, Object.assign(extra, {go: T ? n.fn : null}));
+        return gvCard(id, T ? gvFnK(T) : 'coro', n.fn, tag || (gvYields(T) ? 'yields' : 'node'), l, Object.assign(extra, {go: T ? n.fn : null}));
     });
     // the edges that are parameters stand at the two ends: one that the
     // graph reads is written from outside, one that it writes is read there
@@ -1796,7 +1818,17 @@ function gvStart() {
         if (c.type) h += row('type', gvEsc(c.type));
         if (c.fn) h += row('made in', fnLink(c.fn));
         if (c.graph) h += row('graph', `<a href="#graph/${encodeURIComponent(c.graph)}">${gvEsc(c.graph)}</a>`);
-        h += row('sent by', ends(c.senders)) + row('received by', ends(c.receivers));
+        // an edge of a graph: the nodes that write and read it (the code
+        // of a node sends on a channel that the graph gives it, which the
+        // compiler does not follow)
+        const gr = c.graph != null && M.graph.get(c.graph);
+        if (gr) {
+            const node = n => gvNodeKind(M, n) == 'graph' ? graphLink(n.fn) : fnLink(n.fn);
+            const who = way => links([...new Map(gr.nodes.filter(n => (n[way] || []).includes(id)).map(n => [n.fn, n])).values()], node);
+            h += row('written by', who('writes')) + row('read by', who('reads'));
+        }
+        if (!gr || c.senders.length || c.receivers.length)
+            h += row('sent by', ends(c.senders)) + row('received by', ends(c.receivers));
         if (c.closers.length) h += row('closed by', ends(c.closers));
         h += '</dl>';
         if (c.file != null && c.line) h += src(c.file, c.line - 2, c.line + 2, c.line);
@@ -1877,13 +1909,16 @@ function gvStart() {
                 h = `<p class="kd">route</p><h3>${gvEsc(r.name)}</h3>` + where(r.file, r.line) + src(r.file, r.line, r.line + 12, r.line);
             } else if (n && n.gnode != null) {
                 const gr = M.G.graphs.find(x => x.name == n.graph), gn = gr.nodes[n.gnode], kind = gvNodeKind(M, gn);
-                const word = {part: 'part of lib/graph.al', route: 'route', graph: 'graph', fn: 'function', coro: 'coroutine'}[kind];
+                const GF = M.fn.get(gn.fn), yields = kind == 'coro' && gvYields(GF);
+                const each = yields && !GF.params.some(p => gvChanType(p.type) != null) && (gn.reads || []).length == 1;
+                const word = yields ? (each ? 'coroutine that yields one value for each it reads' : 'coroutine that yields')
+                    : {part: 'part of lib/graph.al', route: 'route', graph: 'graph', fn: 'function', coro: 'coroutine'}[kind];
                 h = `<p class="kd">${word} · node of graph ${gvEsc(gr.name)}</p><h3>${gvEsc(gn.fn)}</h3>` +
                     where(gr.file, gn.line) + src(gr.file, gn.line, gn.line, gn.line) +
                     (kind == 'part' && GV_PARTS[gn.fn] ? `<p>${gvEsc(gn.fn + (GV_PARTS[gn.fn].args ? '(' + GV_PARTS[gn.fn].args + ')' : '') + ': ' + GV_PARTS[gn.fn].says)}.</p>` : '') + '<dl>' +
                     row('host', gn.host != null ? gvEsc(gn.host) + (gn.group ? ' (a group of hosts)' : '') : '<span class="none">here</span>') +
                     (gn.copies != null ? row('copies', gvEsc(gn.copies)) : '') +
-                    (gn.args ? row('args', `<code>${gvEsc(gn.args)}</code>`) : '') +
+                    (gn.args ? row('args', `<code>${gvEsc(gvArgs(M, gr, gn))}</code>`) : '') +
                     row('reads', links(gn.reads || [], chanLink)) + row('writes', links(gn.writes || [], chanLink)) + '</dl>';
                 if (kind == 'graph') h += `<p><a class="btn" href="#graph/${encodeURIComponent(gn.fn)}">Open the graph ${gvEsc(gn.fn)}</a></p>`;
                 else if (kind == 'route') {
@@ -1989,6 +2024,7 @@ function gvStart() {
         D = data && data.alang_graph ? {graph: data, sources: {}, layout: null} : data;
         if (!D || !D.graph || !D.graph.alang_graph) throw new Error('not a graph of --emit-graph');
         M = gvModel(D.graph);
+        M.D = D;
         lines.clear();
         key = 'alang-graphview:' + (D.graph.program || '');
         layout = D.layout && D.layout.views ? JSON.parse(JSON.stringify(D.layout.views)) : {};
@@ -2326,7 +2362,7 @@ function gvStart() {
     // of one value in the file of the graph (a name with a dot is a
     // function that the compiler wrote, of a graph or of a route)
     const nodeFns = (g, want) => [...M.fn.values()].filter(F => {
-        if (F.name.includes('.')) return false;
+        if (F.name.includes('.') || gvInLibGraph(M, F)) return false;
         if (F.kind != 'coro' && !(F.kind == 'fn' && F.file == g.file && F.params.length == 1)) return false;
         const P = gvPorts(M, F.name, g);
         return P && (!want || want(P));

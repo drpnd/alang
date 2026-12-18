@@ -149,8 +149,9 @@ open build/main.html
 The views show the processes (main, every coroutine, thread and worker of
 `__par_for`) with the channels between them, each function's calls with
 loops and branches, and every `graph` block: its nodes on their hosts
-(coroutines, functions, parts of the library, routes and other graphs),
-its edges with their types, and its parameters. Double-click a node that
+(coroutines, functions, parts of the library, routes and other graphs;
+a coroutine that yields says `yields`), its edges with their types, and
+its parameters. Double-click a node that
 is a graph to open that graph.
 
 With `graphview.sh --edit` the viewer also edits the `graph` blocks and

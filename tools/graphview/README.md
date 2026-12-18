@@ -58,7 +58,9 @@ function by typing part of its name.
   stack for a group of hosts or copies, the channels between them with
   their type and capacity. A node is a coroutine, a function, a part of
   `lib/graph.al` (`source`, `map`, ...; its card shows its place or its
-  function), a route or another graph, each drawn in its own way. The
+  function), a route or another graph, each drawn in its own way. A
+  coroutine that yields (its results are `stream<TYPE>`, the edges it
+  writes) says `yields` on its card. The
   edges that are parameters of the graph are cards with a dotted border
   at its two ends: those it reads on the left, those it writes on the
   right.
@@ -70,8 +72,10 @@ its channels and globals. Double-click it (or press Enter on it twice)
 to open the calls of its function, the route it calls, or the graph
 that a node is (and the function of a part: `map(double)` opens
 `double`). The graph block of a graph says which graphs it is a node
-of. Click the label of an arrow for its channel. The browser's back
-button goes back.
+of. Click the label of an arrow for its channel; for an edge of a
+graph block that is the nodes that write it and those that read it. The
+cards and the panel show the arguments of a node as the source has them
+(a closure too). The browser's back button goes back.
 
 ## Layout
 
@@ -126,7 +130,8 @@ paths of imports are relative to that directory. Then:
 - **Nothing chosen**: add a node that reads and writes edges that are
   there.
 - **What a node can be**, in both forms: a coroutine or a function of
-  one value (a coroutine that yields writes the edges of its results
+  one value (not the coroutines of `lib/graph.al` that run the parts; a
+  coroutine that yields writes the edges of its results
   `stream<TYPE>`; one without a channel may read one edge and yield one
   value for each), a new coroutine, another graph with parameters (it reads
   and writes its edges that are parameters, and takes its other
