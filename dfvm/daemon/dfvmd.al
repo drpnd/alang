@@ -47,8 +47,8 @@ import "dfvm/daemon/graph.al"
 import "dfvm/daemon/again.al"
 import "dfvm/daemon/standby.al"
 
-let g_hosts: i64 = 0        // the listening addresses: 32 bytes each, the
-let g_nhosts: i64 = 0       //   address, +16 the port (-1: g_port), +24 the socket
+let g_hosts: [Host]         // the listening addresses (64 places)
+let g_nhosts: i64 = 0       // how many there are
 let g_port: i64 = 3386      // "DFVM" on the keys of a phone
 let g_acl: *NetAcl = 0       // the access list, 0 without one
 let g_dir: i64 = 0          // the folder of the daemon
@@ -69,10 +69,10 @@ let g_files: i64 = 0        // the folder that programs run in
 let g_serial: i64 = 0       // the last number of a temporary file
 let g_q: i64 = 0            // the scheduler
 let g_conns: i64 = 0        // how many connections are open
-let g_runs: i64 = 0         // the table of runs: g_max_runs records, 0 is free
+let g_runs: [Run]           // the table of runs: g_max_runs records, no 0 is free
 let g_nruns: i64 = 0        // how many run
 let g_run_no: i64 = 0       // the number of the last run
-let g_kept: i64 = 0         // a new graph with a standby, for serve
+let g_kept: *Graph = 0      // a new graph with a standby, for serve
 
 // Connections from one address that have not shown the token; an IPv6
 // address counts as its network /64.
@@ -307,13 +307,13 @@ fn put_num(b: *Buf, first: i64, name: string, v: i64) (r: i64) {
 
 // === Answers ===
 
-fn answer(c: i64, status: i64, b: *Buf) (r: i64) {
+fn answer(c: *Http, status: i64, b: *Buf) (r: i64) {
     mut r = buf_byte(b, 10)
     mut r = http_respond(c, status, "application/json", buf_view(b), 0)
 }
 
 // {"error":MESSAGE}
-fn refuse(c: i64, status: i64, msg: string) (r: i64) {
+fn refuse(c: *Http, status: i64, msg: string) (r: i64) {
     let b = http_scratch(c)
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"error\":")
@@ -329,15 +329,15 @@ fn refuse(c: i64, status: i64, msg: string) (r: i64) {
 
 // 1 when the request has the token.  Every byte is compared, so the time
 // it takes says nothing about the token.
-fn allowed(c: i64) (r: i64) {
+fn allowed(c: *Http) (r: i64) {
     let v: i64 = http_header(c, "authorization")
     mut r = 0
-    if __mem_load(c + 200) != 0 {
+    if conn_secure(c) != 0 {
         // the handshake has shown that the client has it
         mut r = 1
     }
     if v >= 0 && g_http_vlen == g_token.len + 7 {
-        let p: [u8] = view([u8], buf_ptr(c + 8) + v, g_http_vlen)
+        let p: [u8] = view([u8], buf_ptr(&c.got) + v, g_http_vlen)
         if http_same(p.ptr, 7, "bearer ") == 1 {
             let diff: i64 = 0
             let i: i64 = 0
@@ -353,7 +353,7 @@ fn allowed(c: i64) (r: i64) {
 }
 
 // GET /v1
-fn about(c: i64) (r: i64) {
+fn about(c: *Http) (r: i64) {
     let b = http_scratch(c)
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"name\":\"dfvmd\",\"system\":")
@@ -376,43 +376,59 @@ fn about(c: i64) (r: i64) {
 
 // === Runs ===
 //
-// The record of a run (160 bytes of the table g_runs):
-//   +0   its number, 0 when the record is free
-//   +8   the process (the guard of proc_start), 0 when it has ended
-//   +16  the connection
-//   +24  a channel: 1 when a stream of the program ended, 2 when the
-//        client is not looked after any more
-//   +32  why it was stopped: 0 it was not, 1 by a request, 2 the client
-//        went away
-//   +40  when it started (clock_ns)
-//   +48  the id of the program (64 bytes)
-//   +112 how it ended, see proc_start
-//   +128 the graph when it runs on several hosts (graph.al), else 0
+// A listening address.
+struct Host {
+    ip: NetIp,
+    port: i64,              // -1: g_port
+    sock: i64               // the socket
+}
 
-fn run_find(no: i64) (r: i64) {
+// A run, in the table g_runs.
+struct Run {
+    no: i64,            // its number, 0 when the record is free
+    proc: i64,          // the process (the guard of proc_start), 0
+                        // when it has ended
+    conn: *Http,        // the connection
+    chan: i64,          // a channel: 1 when a stream of the program
+                        // ended, 2 when the client is not looked after
+                        // any more
+    why: i64,           // why it was stopped: 0 it was not, 1 by a
+                        // request, 2 the client went away
+    started: i64,       // when it started (__clock_ns)
+    id: Id64,           // the id of the program
+    how: i64,           // how it ended, see proc_start
+    spare1: i64,
+    gr: *Graph,         // the graph when it runs on several hosts
+                        // (graph.al), else 0
+    spare2: i64,
+    spare3: i64,
+    spare4: i64
+}
+
+fn run_find(no: i64) (r: *Run) {
     let i: i64 = 0
     mut r = 0
     while i < g_max_runs {
-        if __mem_load(g_runs + i * 160) == no && r == 0 {
-            mut r = g_runs + i * 160
+        if g_runs[i].no == no && r == 0 {
+            mut r = &g_runs[i]
         }
         mut i = i + 1
     }
 }
 
-fn run_stop(j: i64, why: i64) (r: i64) {
+fn run_stop(j: *Run, why: i64) (r: i64) {
     mut r = 0
-    if __mem_load(j + 32) == 0 {
-        __mem_store(j + 32, why)
-        if __mem_load(j + 8) > 0 {
-            mut r = proc_stop(__mem_load(j + 8))
+    if j.why == 0 {
+        mut j.why = why
+        if j.proc > 0 {
+            mut r = proc_stop(j.proc)
         }
-        if __mem_load(j + 128) != 0 {
-            if __mem_load(__mem_load(j + 128) + 432) == 1 {
+        if j.gr != 0 {
+            if j.gr.follows == 1 {
                 // this daemon only follows the graph: not any more
-                mut r = stand_drop(__mem_load(__mem_load(j + 128) + 632), 2)
+                mut r = stand_drop(j.gr.follow, 2)
             } else {
-                mut r = hub_over(__mem_load(j + 128), "stopped by a request", 0)
+                mut r = hub_over(j.gr, "stopped by a request", 0)
             }
         }
     }
@@ -420,45 +436,45 @@ fn run_stop(j: i64, why: i64) (r: i64) {
 
 // A new run of the program id for the request of c; the caller has seen
 // that there is room.
-fn run_new(c: i64, id: i64) (r: i64) {
+fn run_new(c: *Http, id: i64) (r: *Run) {
     mut r = run_find(0)
     mut g_run_no = g_run_no + 1
     mut g_nruns = g_nruns + 1
-    __mem_store(r, g_run_no)
-    __mem_store(r + 8, 0)
-    __mem_store(r + 16, c)
-    __mem_store(r + 24, 0)
-    __mem_store(r + 32, 0)
-    __mem_store(r + 40, __clock_ns())
-    __mem_store(r + 112, 256 + 9)
-    __mem_store(r + 128, 0)
-    let e: i64 = buf_copy(r + 48, id, 64)
+    mut r.no = g_run_no
+    mut r.proc = 0
+    mut r.conn = c
+    mut r.chan = 0
+    mut r.why = 0
+    mut r.started = __clock_ns()
+    mut r.how = 256 + 9
+    mut r.gr = 0
+    let e: i64 = buf_copy(i64(&r.id), id, 64)
 }
 
-fn run_free(j: i64) (r: i64) {
-    __mem_store(j, 0)
+fn run_free(j: *Run) (r: i64) {
+    mut j.no = 0
     mut g_nruns = g_nruns - 1
     mut r = 0
 }
 
 // GET /v1/runs
-fn list_runs(c: i64) (r: i64) {
+fn list_runs(c: *Http) (r: i64) {
     let b = http_scratch(c)
     let i: i64 = 0
     let n: i64 = 0
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"runs\":[")
     while i < g_max_runs {
-        let j: i64 = g_runs + i * 160
-        if __mem_load(j) != 0 {
+        let j: *Run = &g_runs[i]
+        if j.no != 0 {
             if n > 0 {
                 mut r = buf_byte(b, ',')
             }
             mut r = buf_byte(b, '{')
-            mut r = put_num(b, 1, "run", __mem_load(j))
+            mut r = put_num(b, 1, "run", j.no)
             mut r = buf_str(b, ",\"program\":")
-            mut r = json_put_str(b, view([u8], j + 48, 64))
-            mut r = put_num(b, 0, "ms", (__clock_ns() - __mem_load(j + 40)) / 1000000)
+            mut r = json_put_str(b, view([u8], i64(&j.id), 64))
+            mut r = put_num(b, 0, "ms", (__clock_ns() - j.started) / 1000000)
             mut r = buf_byte(b, '}')
             mut n = n + 1
         }
@@ -469,25 +485,25 @@ fn list_runs(c: i64) (r: i64) {
 }
 
 // Wait for the end of the program of the run j, which comes at fd.
-coro wait_end(j: i64, fd: i64) (r: stream<i32>) {
+coro wait_end(j: *Run, fd: i64) (r: stream<i32>) {
     let e: i64 = __io_wait(fd, 1)
-    mut e = net_recv(fd, j + 112, 8)
+    mut e = net_recv(fd, i64(&j.how), 8)
     while net_again(e) == 1 {
         mut e = __io_wait(fd, 1)
-        mut e = net_recv(fd, j + 112, 8)
+        mut e = net_recv(fd, i64(&j.how), 8)
     }
     // also the processes that it has started: they would hold its output
-    mut e = proc_end(__mem_load(j + 8))
-    __mem_store(j + 8, 0)
+    mut e = proc_end(j.proc)
+    mut j.proc = 0
     mut e = net_close(fd)
-    mut e = __chan_send(__mem_load(j + 24), 1)
+    mut e = __chan_send(j.chan, 1)
     yield 0
 }
 
 // Pass what comes from the program at fd (its descriptor which: 1 or 2)
 // on to the client of the run j.
-coro pump(j: i64, fd: i64, which: i64) (r: stream<i32>) {
-    let c: i64 = __mem_load(j + 16)
+coro pump(j: *Run, fd: i64, which: i64) (r: stream<i32>) {
+    let c: *Http = j.conn
     let cfd: i64 = http_fd(c)
     let buf: i64 = __malloc(16384)
     let line: i64 = __malloc(32)
@@ -534,17 +550,17 @@ coro pump(j: i64, fd: i64, which: i64) (r: stream<i32>) {
     mut e = buf_free(line)
     mut e = __release(line, 32)
     mut e = __release(buf, 16384)
-    mut e = __chan_send(__mem_load(j + 24), 1)
+    mut e = __chan_send(j.chan, 1)
     yield 0
 }
 
 // Stop the run j when its client goes away.
-coro watch(j: i64, cfd: i64) (r: stream<i32>) {
+coro watch(j: *Run, cfd: i64) (r: stream<i32>) {
     let e: i64 = __io_wait(cfd, 1)
     if net_gone(cfd) == 1 {
         mut e = run_stop(j, 2)
     }
-    mut e = __chan_send(__mem_load(j + 24), 2)
+    mut e = __chan_send(j.chan, 2)
     yield 0
 }
 
@@ -624,7 +640,7 @@ fn run_seconds(q: [u8]) (r: i64) {
 
 // POST /v1/programs/ID/run: start the program id (64 digits) for the
 // request of c.  The record of the run, or 0 when the answer is an error.
-fn run_start(c: i64, id: i64) (r: i64) {
+fn run_start(c: *Http, id: i64) (r: *Run) {
     let t: [u8] = http_target(c)
     let p: [u8] = http_path(c)
     let q: [u8] = t[p.len..]
@@ -696,9 +712,9 @@ fn run_start(c: i64, id: i64) (r: i64) {
                 }
                 mut e = refuse(c, 500, "no process for the run")
             } else {
-                let j: i64 = run_new(c, id)
-                __mem_store(j + 8, pid)
-                __mem_store(j + 24, __chan_create(8))
+                let j: *Run = run_new(c, id)
+                mut j.proc = pid
+                mut j.chan = __chan_create(8)
                 // the answer ends with the connection
                 mut e = http_last(c)
                 mut e = http_head(c, 200, "application/x-ndjson", 0 - 1, "Cache-Control: no-store\r\n")
@@ -730,12 +746,12 @@ fn run_start(c: i64, id: i64) (r: i64) {
 
 // The run j has ended, and all of its output is sent: the last line of
 // the answer says how.
-fn run_end(j: i64, peer: *Peer) (r: i64) {
-    let c: i64 = __mem_load(j + 16)
+fn run_end(j: *Run, peer: *Peer) (r: i64) {
+    let c: *Http = j.conn
     let b = http_scratch(c)
-    let k: i64 = __mem_load(j + 112)
-    let why: i64 = __mem_load(j + 32)
-    let ms: i64 = (__clock_ns() - __mem_load(j + 40)) / 1000000
+    let k: i64 = j.how
+    let why: i64 = j.why
+    let ms: i64 = (__clock_ns() - j.started) / 1000000
     mut r = buf_clear(b)
     if k < 256 {
         mut r = buf_str(b, "{\"status\":")
@@ -756,9 +772,9 @@ fn run_end(j: i64, peer: *Peer) (r: i64) {
     mut r = http_chunk_end(c)
     mut r = log_peer(peer)
     mut r = say("run ")
-    mut r = say_num(__mem_load(j))
+    mut r = say_num(j.no)
     mut r = say(" of ")
-    mut r = __os_write(2, j + 48, 12)
+    mut r = __os_write(2, i64(&j.id), 12)
     if k < 256 {
         mut r = say(": status ")
         mut r = say_num(k)
@@ -779,14 +795,22 @@ fn run_end(j: i64, peer: *Peer) (r: i64) {
 
 // === Programs ===
 //
-// A translation is a record of 64 bytes:
-//   +0 the process, +8 the socket of its output, +16 the source, a file,
-//   +24 the executable it makes, +32 a buffer for the output, whose last
-//   8 bytes are how it ended
+// A translation, also of a program that describes its graph (hub_ask).
+struct Load {
+    proc: i64,          // the process
+    fd: i64,            // the socket of its output
+    source: i64,        // the source, a file; for a graph (hub_ask):
+                        // its arguments
+    out: i64,           // the executable it makes; for a graph: its
+                        // seconds
+    got: Buf,           // the output, whose last 8 bytes are the
+                        // status
+    spare: i64
+}
 
 // POST /v1/programs: the record of the translation, or 0 when the answer
 // is ready.  The id goes into the 64 bytes at id.
-fn load_start(c: i64, id: i64) (r: i64) {
+fn load_start(c: *Http, id: i64) (r: *Load) {
     let s: [u8] = http_body(c)
     let pair: i64 = __alloca(16)
     let fds: i64 = __alloca(32)
@@ -836,18 +860,18 @@ fn load_start(c: i64, id: i64) (r: i64) {
             mut e = cat_free(source)
             mut e = cat_free(out)
         } else {
-            mut r = __malloc(64)
-            __mem_store(r, pid)
-            __mem_store(r + 8, proc_pair_fd(pair, 0))
-            __mem_store(r + 16, source)
-            __mem_store(r + 24, out)
-            mut e = buf_init(r + 32, 4096)
+            mut r = __malloc(__size_of(Load))
+            mut r.proc = pid
+            mut r.fd = proc_pair_fd(pair, 0)
+            mut r.source = source
+            mut r.out = out
+            mut e = buf_init(&r.got, 4096)
         }
     }
 }
 
 // {"id":ID}: 200 when the daemon had the program, 201 when it is new.
-fn load_answer(c: i64, id: i64, status: i64) (r: i64) {
+fn load_answer(c: *Http, id: i64, status: i64) (r: i64) {
     let b = http_scratch(c)
     mut r = buf_clear(b)
     mut r = buf_str(b, "{\"id\":")
@@ -857,8 +881,8 @@ fn load_answer(c: i64, id: i64, status: i64) (r: i64) {
 }
 
 // Read what the assembler says: 1 when it has ended.
-fn load_read(t: i64) (r: i64) {
-    let b: i64 = t + 32
+fn load_read(t: *Load) (r: i64) {
+    let b: *Buf = &t.got
     let n: i64 = 1
     mut r = 0
     while n > 0 {
@@ -868,7 +892,7 @@ fn load_read(t: i64) (r: i64) {
             mut n = buf_cut(b, 65536 + 8)
         }
         mut n = buf_room(b, 4096)
-        mut n = net_recv(__mem_load(t + 8), buf_ptr(b) + buf_len(b), 4096)
+        mut n = net_recv(t.fd, buf_ptr(b) + buf_len(b), 4096)
         if n > 0 {
             __mem_store(b + 8, buf_len(b) + n)
         } else {
@@ -881,17 +905,17 @@ fn load_read(t: i64) (r: i64) {
 
 // The translation t is done: keep the program, or say what is wrong with
 // it.
-fn load_end(c: i64, t: i64, id: i64, peer: *Peer) (r: i64) {
-    let source: i64 = __mem_load(t + 16)
-    let out: i64 = __mem_load(t + 24)
+fn load_end(c: *Http, t: *Load, id: i64, peer: *Peer) (r: i64) {
+    let source: i64 = t.source
+    let out: i64 = t.out
     let path: i64 = program_path(id)
     let b = http_scratch(c)
     let k: i64 = 0 - 1
-    mut r = proc_end(__mem_load(t))
-    mut r = net_close(__mem_load(t + 8))
-    if buf_len(t + 32) >= 8 {
-        mut r = buf_cut(t + 32, buf_len(t + 32) - 8)
-        mut k = __mem_load(buf_ptr(t + 32) + buf_len(t + 32))
+    mut r = proc_end(t.proc)
+    mut r = net_close(t.fd)
+    if buf_len(&t.got) >= 8 {
+        mut r = buf_cut(&t.got, buf_len(&t.got) - 8)
+        mut k = __mem_load(buf_ptr(&t.got) + buf_len(&t.got))
     }
     mut r = log_peer(peer)
     mut r = say("program ")
@@ -908,7 +932,7 @@ fn load_end(c: i64, t: i64, id: i64, peer: *Peer) (r: i64) {
         if k == 1 {
             // the messages of the assembler, with "program" for the name
             // of the file
-            let m: [u8] = buf_view(t + 32)
+            let m: [u8] = buf_view(&t.got)
             let n: i64 = buf_cstr_len(source)
             let msg: i64 = __alloca(32)
             let i: i64 = 0
@@ -940,8 +964,8 @@ fn load_end(c: i64, t: i64, id: i64, peer: *Peer) (r: i64) {
     mut r = cat_free(source)
     mut r = cat_free(out)
     mut r = cat_free(path)
-    mut r = buf_free(t + 32)
-    mut r = __release(t, 64)
+    mut r = buf_free(&t.got)
+    mut r = __release(t, __size_of(Load))
 }
 
 // === Requests ===
@@ -968,7 +992,7 @@ fn id_at(p: [u8], i: i64) (r: i64) {
 // bytes at id (for 1 it is not known yet); 5 when a page takes part in a
 // graph, 6 when this daemon is to follow a graph of another one, and 7 when
 // the client of a graph comes back.
-fn request(c: i64, id: i64) (r: i64) {
+fn request(c: *Http, id: i64) (r: i64) {
     let p: [u8] = http_path(c)
     let get: i64 = http_method_is(c, "GET")
     let post: i64 = http_method_is(c, "POST")
@@ -1009,11 +1033,11 @@ fn request(c: i64, id: i64) (r: i64) {
         mut r = 7
     } else {
     if what == 9 && del == 1 && p.len == 43 {
-        let g: i64 = graph_find(p)
+        let g: *Graph = graph_find(p)
         if g == 0 {
             mut e = refuse(c, 404, "no such graph: it has ended, or this daemon does not follow it")
         } else {
-            mut e = run_stop(__mem_load(g), 1)
+            mut e = run_stop(g.run, 1)
             let b = http_scratch(c)
             mut e = buf_clear(b)
             mut e = buf_str(b, "{\"stopped\":true}")
@@ -1080,7 +1104,7 @@ fn request(c: i64, id: i64) (r: i64) {
         mut e = list_runs(c)
     } else {
     if what == 6 && del == 1 {
-        let j: i64 = run_find(number(p[9..]))
+        let j: *Run = run_find(number(p[9..]))
         if j == 0 {
             mut e = refuse(c, 404, "no such run")
         } else {
@@ -1088,7 +1112,7 @@ fn request(c: i64, id: i64) (r: i64) {
             let b = http_scratch(c)
             mut e = buf_clear(b)
             mut e = buf_byte(b, '{')
-            mut e = put_num(b, 1, "run", __mem_load(j))
+            mut e = put_num(b, 1, "run", j.no)
             mut e = buf_byte(b, '}')
             mut e = answer(c, 200, b)
         }
@@ -1112,7 +1136,7 @@ fn request(c: i64, id: i64) (r: i64) {
 }
 
 fn log_peer(peer: *Peer) (r: i64) {
-    let t: i64 = __alloca(64)
+    let t: *Load = __alloca(__size_of(Load))
     let n: i64 = net_ip_text(&peer.ip, view([u8], t, 64))
     mut r = __os_write(2, t, n)
     mut r = say(" ")
@@ -1157,9 +1181,9 @@ fn client_count(p: *Peer, add: i64) (r: i64) {
 // not read the request to its end yet would lose it if the connection
 // were closed now; so the daemon ends sending and drops what still comes,
 // for two seconds at most (the link rl).
-fn last_words(c: i64, rl: *Link) (r: i64) {
+fn last_words(c: *Http, rl: *Link) (r: i64) {
     mut r = 0
-    if __mem_load(c + 200) == 0 && http_broken(c) == 0 {
+    if conn_secure(c) == 0 && http_broken(c) == 0 {
         mut r = proc_shutdown_send(http_fd(c))
         mut rl.due = __clock_ns() + 2000000000
         mut rl.reads = 1
@@ -1168,7 +1192,7 @@ fn last_words(c: i64, rl: *Link) (r: i64) {
 }
 
 // A connection of the client p.
-coro serve(c: i64, p: *Peer) (r: stream<i32>) {
+coro serve(c: *Http, p: *Peer) (r: stream<i32>) {
     let fd: i64 = http_fd(c)
     let id: i64 = __malloc(64)
     let rl = link_new(5, fd, 0)
@@ -1203,10 +1227,10 @@ coro serve(c: i64, p: *Peer) (r: stream<i32>) {
                 while conn_send(c) == 0 {
                     mut e = __io_wait(fd, 4)
                 }
-                mut e = link_reads(__mem_load(c + 208), 1)
+                mut e = link_reads(conn_link(c), 1)
                 mut e = __io_wait(fd, 1)
                 mut e = conn_recv(c)
-                mut k = link_reads(__mem_load(c + 208), 0)
+                mut k = link_reads(conn_link(c), 0)
                 if e == 0 || e == 0 - 2 {
                     mut k = 0 - 1
                 } else {
@@ -1244,7 +1268,7 @@ coro serve(c: i64, p: *Peer) (r: stream<i32>) {
                     mut e = refuse(c, 0 - k, why)
                 } else {
                     mut todo = request(c, id)
-                    if __mem_load(c + 200) != 0 && (todo == 2 || todo == 3 || todo == 5 || todo == 7) {
+                    if conn_secure(c) != 0 && (todo == 2 || todo == 3 || todo == 5 || todo == 7) {
                         // they look at the connection itself, not at what
                         // comes over it
                         mut todo = 0
@@ -1254,18 +1278,18 @@ coro serve(c: i64, p: *Peer) (r: stream<i32>) {
                 }
             }
             if todo == 1 {
-                let t: i64 = load_start(c, id)
+                let t: *Load = load_start(c, id)
                 if t != 0 {
                     let done: i64 = 0
                     while done == 0 {
-                        mut e = __io_wait(__mem_load(t + 8), 1)
+                        mut e = __io_wait(t.fd, 1)
                         mut done = load_read(t)
                     }
                     mut e = load_end(c, t, id, p)
                 }
             }
             if todo == 2 {
-                let j: i64 = run_start(c, id)
+                let j: *Run = run_start(c, id)
                 if j != 0 {
                     let streams: i64 = 3
                     let watched: i64 = 1
@@ -1273,7 +1297,7 @@ coro serve(c: i64, p: *Peer) (r: stream<i32>) {
                         mut e = __io_wait(fd, 4)
                     }
                     while streams > 0 {
-                        mut e = __chan_recv_b(__mem_load(j + 24))
+                        mut e = __chan_recv_b(j.chan)
                         if e == 1 {
                             mut streams = streams - 1
                         } else {
@@ -1287,24 +1311,24 @@ coro serve(c: i64, p: *Peer) (r: stream<i32>) {
                     // this also ends the wait of watch
                     mut e = proc_shutdown(fd)
                     if watched == 1 {
-                        mut e = __chan_recv_b(__mem_load(j + 24))
+                        mut e = __chan_recv_b(j.chan)
                     }
-                    mut e = __release(__mem_load(j + 24), 144)
+                    mut e = __release(j.chan, 144)
                     mut e = run_free(j)
                 }
             }
             if todo == 3 {
                 // a graph: first the program describes it
-                let t: i64 = hub_ask(c, id)
+                let t: *Load = hub_ask(c, id)
                 if t != 0 {
                     let done: i64 = 0
                     while done == 0 {
-                        mut e = __io_wait(__mem_load(t + 8), 1)
+                        mut e = __io_wait(t.fd, 1)
                         mut done = load_read(t)
                     }
-                    let g: i64 = hub_start(c, t, id)
+                    let g: *Graph = hub_start(c, t, id)
                     if g != 0 {
-                        if __mem_load(g + 320) == 1 {
+                        if g.standby == 1 {
                             // it may go on without this connection
                             mut g_from = 0
                             mut g_kept = g
@@ -1315,18 +1339,18 @@ coro serve(c: i64, p: *Peer) (r: stream<i32>) {
                     if g != 0 {
                         // the last line comes when nothing works for the
                         // graph but the writer to this client
-                        while __mem_load(g + 72) < 2 || __mem_load(g + 24) > 1 {
-                            mut e = __chan_recv_b(__mem_load(g + 248))
+                        while g.state < 2 || g.coros > 1 {
+                            mut e = __chan_recv_b(g.wake)
                         }
                         mut e = hub_last(g, p)
-                        while __mem_load(g + 24) > 0 {
-                            mut e = __chan_recv_b(__mem_load(g + 248))
+                        while g.coros > 0 {
+                            mut e = __chan_recv_b(g.wake)
                         }
                         mut e = proc_shutdown(fd)
-                        while __mem_load(g + 264) == 1 {
-                            mut e = __chan_recv_b(__mem_load(g + 248))
+                        while g.looked == 1 {
+                            mut e = __chan_recv_b(g.wake)
                         }
-                        mut e = run_free(__mem_load(g))
+                        mut e = run_free(g.run)
                         mut e = hub_free(g)
                     }
                 }
@@ -1334,42 +1358,42 @@ coro serve(c: i64, p: *Peer) (r: stream<i32>) {
             if todo == 7 {
                 // the answer about a graph with a standby: all of it, or
                 // what a client that comes back does not have
-                let g: i64 = g_kept
+                let g: *Graph = g_kept
                 mut g_kept = 0
                 if g == 0 {
                     mut g = client_request(c)
                 }
                 if g != 0 {
-                    let a: i64 = client_new(g, c, g_from)
-                    while __mem_load(a + 64) == 0 {
-                        mut e = __chan_recv_b(__mem_load(a + 272))
+                    let a: *Part = client_new(g, c, g_from)
+                    while a.bits == 0 {
+                        mut e = __chan_recv_b(a.retry_at)
                     }
-                    while __mem_load(__mem_load(a + 40) + 40) < 3 {
-                        mut e = __chan_recv_b(__mem_load(a + 272))
+                    while a.writer.state < 3 {
+                        mut e = __chan_recv_b(a.retry_at)
                     }
                     // this also ends the wait of client_watch
                     mut e = proc_shutdown(fd)
-                    while __mem_load(a + 264) > 0 {
-                        mut e = __chan_recv_b(__mem_load(a + 272))
+                    while a.coros > 0 {
+                        mut e = __chan_recv_b(a.retry_at)
                     }
                     mut e = client_free(a)
                 }
             }
             if todo == 6 {
                 // follow a graph of another daemon
-                let f: i64 = stand_request(c, id)
+                let f: *Follow = stand_request(c, id)
                 if f != 0 {
-                    let l: i64 = __mem_load(c + 208)
+                    let l: *Link = conn_link(c)
                     let more: i64 = 1
                     mut e = http_next(c)
                     while more == 1 {
-                        if buf_len(c + 8) > 0 {
+                        if buf_len(&c.got) > 0 {
                             mut more = stand_frames(f, c)
                         }
                         while conn_send(c) == 0 {
                             mut e = __io_wait(fd, 4)
                         }
-                        if more == 1 && __mem_load(f + 72) == 0 {
+                        if more == 1 && f.mode == 0 {
                             mut e = link_reads(l, 1)
                             mut e = __io_wait(fd, 1)
                             mut e = conn_recv(c)
@@ -1383,13 +1407,13 @@ coro serve(c: i64, p: *Peer) (r: stream<i32>) {
                         }
                     }
                     mut e = proc_shutdown(fd)
-                    __mem_store(f + 16, 0)
-                    if __mem_load(f) != 0 && __mem_load(f + 72) == 0 {
+                    mut f.conn = 0
+                    if f.gr != 0 && f.mode == 0 {
                         // the client may come now
-                        let t = link_new(4, 0, __mem_load(f + 80))
+                        let t = link_new(4, 0, f.wake)
                         let end: i64 = __clock_ns() + g_group_wait * 1000000000
-                        while __mem_load(f + 72) == 0 && __clock_ns() < end {
-                            mut e = __chan_recv_b(__mem_load(f + 80))
+                        while f.mode == 0 && __clock_ns() < end {
+                            mut e = __chan_recv_b(f.wake)
                         }
                         mut e = link_drop(t)
                     }
@@ -1398,60 +1422,60 @@ coro serve(c: i64, p: *Peer) (r: stream<i32>) {
             }
             if todo == 4 {
                 // a part of a graph for another daemon
-                let g: i64 = part_request(c, id)
+                let g: *Graph = part_request(c, id)
                 if g != 0 {
-                    __mem_store(g + 264, 1)
+                    mut g.looked = 1
                     mut e = http_next(c)
                     mut e = spawn(g_q, __coro_create(part_up, g))
-                    while __mem_load(g + 72) < 2 || __mem_load(g + 24) > 1 {
-                        mut e = __chan_recv_b(__mem_load(g + 248))
+                    while g.state < 2 || g.coros > 1 {
+                        mut e = __chan_recv_b(g.wake)
                     }
                     mut e = part_last(g, p)
-                    mut e = writer_end(__mem_load(g + 144), 1)
-                    while __mem_load(g + 24) > 0 {
-                        mut e = __chan_recv_b(__mem_load(g + 248))
+                    mut e = writer_end(g.writer, 1)
+                    while g.coros > 0 {
+                        mut e = __chan_recv_b(g.wake)
                     }
                     mut e = proc_shutdown(fd)
-                    while __mem_load(g + 264) == 1 {
-                        mut e = __chan_recv_b(__mem_load(g + 248))
+                    while g.looked == 1 {
+                        mut e = __chan_recv_b(g.wake)
                     }
-                    mut e = run_free(__mem_load(g))
+                    mut e = run_free(g.run)
                     mut e = hub_free(g)
                 }
             }
             if todo == 5 {
                 // a page takes part in a graph
-                let pg: i64 = page_join(c)
-                let g: i64 = __mem_load(pg)
-                let w: i64 = __mem_load(pg + 40)
+                let pg: *Part = page_join(c)
+                let g: *Graph = pg.gr
+                let w: *Writer = pg.writer
                 let more: i64 = 1
                 while more == 1 {
                     mut more = page_take(c, pg)
                     if more == 1 {
-                        mut e = link_reads(__mem_load(pg + 240), 1)
+                        mut e = link_reads(pg.page_link, 1)
                         mut e = __io_wait(fd, 1)
                         mut e = conn_recv(c)
                         if e == 0 || e < 0 - 1 {
                             mut more = 0
                         }
                         if e > 0 {
-                            mut e = link_heard(__mem_load(pg + 240))
+                            mut e = link_heard(pg.page_link)
                         }
-                        mut e = link_reads(__mem_load(pg + 240), 0)
+                        mut e = link_reads(pg.page_link, 0)
                         while hub_behind(g) == 1 {
-                            mut e = __chan_recv_b(__mem_load(g + 608))
+                            mut e = __chan_recv_b(g.behind_wake)
                         }
                         mut e = hub_next(g)
                     }
                 }
                 mut e = page_left(pg, g_page_said)
-                mut e = link_drop(__mem_load(pg + 240))
-                __mem_store(pg + 240, 0)
-                while __mem_load(w + 40) < 3 {
-                    mut e = __chan_recv_b(__mem_load(w + 72))
+                mut e = link_drop(pg.page_link)
+                mut pg.page_link = 0
+                while w.state < 3 {
+                    mut e = __chan_recv_b(w.ended)
                 }
                 // the graph may go on without this connection
-                __mem_store(w + 48, 0)
+                mut w.conn = 0
                 mut e = part_end(g, pg)
             }
             while conn_send(c) == 0 {
@@ -1467,7 +1491,7 @@ coro serve(c: i64, p: *Peer) (r: stream<i32>) {
         mut k = 1
         while k != 0 && k != 0 - 2 {
             mut e = __io_wait(fd, 1)
-            mut e = buf_clear(c + 8)
+            mut e = buf_clear(&c.got)
             mut k = http_recv(c)
         }
     }
@@ -1578,18 +1602,18 @@ fn host_add(t: [u8]) (r: i64) {
             }
         }
     }
-    if g_hosts == 0 {
-        mut g_hosts = __malloc(32 * 64)
+    if g_hosts.len == 0 {
+        mut g_hosts = make([Host], 64)
     }
     if g_nhosts >= 64 {
         mut r = 0
     }
     if r == 1 {
-        let h: i64 = g_hosts + g_nhosts * 32
-        if net_ip_parse(a, h) < 0 {
+        let h: *Host = &g_hosts[g_nhosts]
+        if net_ip_parse(a, i64(&h.ip)) < 0 {
             mut r = 0
         } else {
-            __mem_store(h + 16, port)
+            mut h.port = port
             mut g_nhosts = g_nhosts + 1
         }
     }
@@ -1829,19 +1853,19 @@ fn setup() (r: i64) {
     mut g_token = t[..n]
 }
 
-fn say_url(h: i64) (r: i64) {
-    let t: [u8] = make([u8], 64)
-    let n: i64 = net_ip_text(h, t)
+fn say_url(h: *Host) (r: i64) {
+    let t: [u8] = view([u8], __alloca(64), 64)
+    let n: i64 = net_ip_text(&h.ip, t)
     mut r = say("http://")
-    if net_ip_is4(h) == 0 {
+    if net_ip_is4(&h.ip) == 0 {
         mut r = say("[")
     }
     mut r = __os_write(2, t.ptr, n)
-    if net_ip_is4(h) == 0 {
+    if net_ip_is4(&h.ip) == 0 {
         mut r = say("]")
     }
     mut r = say(":")
-    mut r = say_num(__mem_load(h + 16))
+    mut r = say_num(h.port)
 }
 
 fn main(argc: i32, argv: i64) (r: i64) {
@@ -1860,30 +1884,30 @@ fn main(argc: i32, argv: i64) (r: i64) {
     if g_nhosts == 0 {
         mut r = host_add(cs("127.0.0.1"))
     }
-    mut g_runs = __malloc(g_max_runs * 160)
+    mut g_runs = make([Run], g_max_runs)
     mut g_clients = make([Client], g_max_conns)
     while i < g_nhosts {
-        let h: i64 = g_hosts + i * 32
-        if __mem_load(h + 16) < 0 {
-            __mem_store(h + 16, g_port)
+        let h: *Host = &g_hosts[i]
+        if h.port < 0 {
+            mut h.port = g_port
         }
-        let sfd: i64 = net_listen_at(h, __mem_load(h + 16), 128)
+        let sfd: i64 = net_listen_at(&h.ip, h.port, 128)
         if sfd < 0 {
             mut r = say("dfvmd: cannot listen on ")
             mut r = say_url(h)
             mut r = say("\n")
             __os_exit(1)
         }
-        __mem_store(h + 24, sfd)
+        mut h.sock = sfd
         mut i = i + 1
     }
     mut g_q = __sched_create()
     mut i = 0
     while i < g_nhosts {
         mut r = say("dfvmd: ")
-        mut r = say_url(g_hosts + i * 32)
+        mut r = say_url(&g_hosts[i])
         mut r = say("/v1\n")
-        mut r = spawn(g_q, __coro_create(listen, __mem_load(g_hosts + i * 32 + 24)))
+        mut r = spawn(g_q, __coro_create(listen, g_hosts[i].sock))
         mut i = i + 1
     }
     mut r = say("dfvmd: the token is in ")

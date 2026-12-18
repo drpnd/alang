@@ -30,32 +30,47 @@
 
 // === What is known ===
 //
-// What came from a part over one edge, or its output (136 bytes):
-//   +0   1 when it comes again in the same order
-//   +8   how many units (values or lines) are known, +16 their digest
-//   +24  how many came since the part started the last time, +32 the digest
-//   +40  how many of the known ones have not come again yet
-//   +48  with any order: the table of the known ones, 16 bytes each: the
-//        hash (0: free), how often it is known | how often it has not come
-//        again yet << 32; +56 how many fit, +64 how many are there
-//   +72  a buffer: new units that wait until all known ones have come,
-//        +96 how many
-//   +104 output: a buffer with the line that has only begun
-
-fn echo_new(order: i64) (r: i64) {
-    mut r = __malloc(136)
-    __mem_store(r, order)
+// What came from a part over one edge, or its output.
+struct Echo {
+    order: i64,         // 1 when it comes again in the same order
+    known: i64,         // how many units (values or lines) are known
+    digest: i64,        // their digest
+    came: i64,          // how many came since the part started the
+                        // last time
+    came_digest: i64,   // their digest
+    missing: i64,       // how many of the known ones have not come
+                        // again yet
+    table: *Seen,       // with any order: the table of the known ones
+    table_size: i64,    // how many fit
+    table_used: i64,    // how many are there
+    waiting: Buf,       // new units that wait until all known ones
+                        // have come
+    nwaiting: i64,      // how many
+    line: Buf,          // output: the line that has only begun
+    spare: i64
 }
 
-fn echo_free(k: i64) (r: i64) {
+// A unit in the table of an echo.
+struct Seen {
+    hash: i64,          // 0: the place is free
+    counts: i64         // how often it is known | how often it has not
+                        // come again yet << 32
+}
+
+fn echo_new(order: i64) (r: *Echo) {
+    mut r = __malloc(__size_of(Echo))
+    mut r.order = order
+}
+
+fn echo_free(k: *Echo) (r: i64) {
     mut r = 0
     if k != 0 {
-        if __mem_load(k + 56) > 0 {
-            mut r = __release(__mem_load(k + 48), __mem_load(k + 56) * 16)
+        if k.table_size > 0 {
+            mut r = __release(k.table, k.table_size * __size_of(Seen))
         }
-        mut r = buf_free(k + 72)
-        mut r = buf_free(k + 104)
-        mut r = __release(k, 136)
+        mut r = buf_free(&k.waiting)
+        mut r = buf_free(&k.line)
+        mut r = __release(k, __size_of(Echo))
     }
 }
 
@@ -87,140 +102,116 @@ fn echo_mix(d: i64, h: i64) (r: i64) {
 }
 
 // The place of the hash h in the table: its entry, or a free one.
-fn echo_find(k: i64, h: i64) (r: i64) {
-    let mask: i64 = __mem_load(k + 56) - 1
-    let t: i64 = __mem_load(k + 48)
+fn echo_find(k: *Echo, h: i64) (r: *Seen) {
+    let mask: i64 = k.table_size - 1
+    let t: *Seen = k.table
     let i: i64 = (h >> 7) & mask
-    while __mem_load(t + i * 16) != 0 && __mem_load(t + i * 16) != h {
+    while t[i].hash != 0 && t[i].hash != h {
         mut i = (i + 1) & mask
     }
-    mut r = t + i * 16
+    mut r = &t[i]
 }
 
 // Room for one more entry in the table.
-fn echo_room(k: i64) (r: i64) {
-    let cap: i64 = __mem_load(k + 56)
-    let old: i64 = __mem_load(k + 48)
+fn echo_room(k: *Echo) (r: i64) {
+    let cap: i64 = k.table_size
+    let old: *Seen = k.table
     let i: i64 = 0
     mut r = 0
-    if __mem_load(k + 64) * 2 >= cap {
+    if k.table_used * 2 >= cap {
         let more: i64 = cap * 2
         if more == 0 {
             mut more = 1024
         }
-        __mem_store(k + 48, __malloc(more * 16))
-        __mem_store(k + 56, more)
+        mut k.table = __malloc(more * __size_of(Seen))
+        mut k.table_size = more
         while i < cap {
-            let h: i64 = __mem_load(old + i * 16)
+            let h: i64 = old[i].hash
             if h != 0 {
-                let a: i64 = echo_find(k, h)
-                __mem_store(a, h)
-                __mem_store(a + 8, __mem_load(old + i * 16 + 8))
+                let a: *Seen = echo_find(k, h)
+                mut a.hash = h
+                mut a.counts = old[i].counts
             }
             mut i = i + 1
         }
         if cap > 0 {
-            mut r = __release(old, cap * 16)
+            mut r = __release(old, cap * __size_of(Seen))
         }
     }
 }
 
 // A unit with the hash h is new, and known from now on.
-fn echo_add(k: i64, h: i64) (r: i64) {
+fn echo_add(k: *Echo, h: i64) (r: i64) {
     mut r = 0
-    __mem_store(k + 8, __mem_load(k + 8) + 1)
-    __mem_store(k + 24, __mem_load(k + 24) + 1)
-    if __mem_load(k) == 1 {
-        __mem_store(k + 16, echo_mix(__mem_load(k + 16), h))
-        __mem_store(k + 32, __mem_load(k + 16))
+    mut k.known = k.known + 1
+    mut k.came = k.came + 1
+    if k.order == 1 {
+        mut k.digest = echo_mix(k.digest, h)
+        mut k.came_digest = k.digest
     } else {
         mut r = echo_room(k)
-        let a: i64 = echo_find(k, h)
-        if __mem_load(a) == 0 {
-            __mem_store(a, h)
-            __mem_store(k + 64, __mem_load(k + 64) + 1)
+        let a: *Seen = echo_find(k, h)
+        if a.hash == 0 {
+            mut a.hash = h
+            mut k.table_used = k.table_used + 1
         }
-        __mem_store(a + 8, __mem_load(a + 8) + 1)
+        mut a.counts = a.counts + 1
     }
 }
 
 // The part starts again: everything that is known has to come again.
-fn echo_again(k: i64) (r: i64) {
+fn echo_again(k: *Echo) (r: i64) {
     let i: i64 = 0
     mut r = 0
     if k != 0 {
-        __mem_store(k + 24, 0)
-        __mem_store(k + 32, 0)
-        __mem_store(k + 40, __mem_load(k + 8))
-        while i < __mem_load(k + 56) {
-            let a: i64 = __mem_load(k + 48) + i * 16 + 8
-            let n: i64 = __mem_load(a) & 4294967295
-            __mem_store(a, n | (n << 32))
+        mut k.came = 0
+        mut k.came_digest = 0
+        mut k.missing = k.known
+        while i < k.table_size {
+            let a: *Seen = &k.table[i]
+            let n: i64 = a.counts & 4294967295
+            mut a.counts = n | (n << 32)
             mut i = i + 1
         }
-        mut r = buf_free(k + 72)
-        __mem_store(k + 96, 0)
-        mut r = buf_free(k + 104)
+        mut r = buf_free(&k.waiting)
+        mut k.nwaiting = 0
+        mut r = buf_free(&k.line)
     }
 }
 
 // While known units are missing, one with the hash h comes: 1 it is one of
 // them, 0 it is new, -1 this is not what came the first time.
-fn echo_test(k: i64, h: i64) (r: i64) {
+fn echo_test(k: *Echo, h: i64) (r: i64) {
     mut r = 0
-    if __mem_load(k) == 1 {
+    if k.order == 1 {
         mut r = 1
-        __mem_store(k + 32, echo_mix(__mem_load(k + 32), h))
-        if __mem_load(k + 40) == 1 && __mem_load(k + 32) != __mem_load(k + 16) {
+        mut k.came_digest = echo_mix(k.came_digest, h)
+        if k.missing == 1 && k.came_digest != k.digest {
             mut r = 0 - 1
         }
     } else {
-        let a: i64 = echo_find(k, h)
-        if __mem_load(a) == h && (__mem_load(a + 8) >> 32) > 0 {
-            __mem_store(a + 8, __mem_load(a + 8) - 4294967296)
+        let a: *Seen = echo_find(k, h)
+        if a.hash == h && (a.counts >> 32) > 0 {
+            mut a.counts = a.counts - 4294967296
             mut r = 1
         }
     }
     if r == 1 {
-        __mem_store(k + 24, __mem_load(k + 24) + 1)
-        __mem_store(k + 40, __mem_load(k + 40) - 1)
+        mut k.came = k.came + 1
+        mut k.missing = k.missing - 1
     }
 }
 
 // How many known units are missing.
-fn echo_left(k: i64) (r: i64) {
-    mut r = __mem_load(k + 40)
+fn echo_left(k: *Echo) (r: i64) {
+    mut r = k.missing
 }
 
 // === The record of a part ===
 //
-// The fields of a part for this (graph.al has the first 320 bytes):
-//   +320 1: there is a record; 2: it was too long; 3: a page that can go on
-//        where it was (standby.al); 0: none of this
-//   +416 what is known of its output, +424 of its error output
-//   +432 1 when it has started once
-//   +440 1 while its nodes run (the frame S was sent)
-//   +448 1 when everything comes again in the same order
-//   +456 how many bytes the record takes, about
-//   +480 how many values and lines were known when it was lost, +488 how
-//        often it was lost since then and no more was known
-//
-// of a cell (the first 80 bytes are there):
-//   +80  how many values the part may send in all
-//   +88  0, or 1 + how many had come from it when nobody read the edge any
-//        more (K)
-//   +96  what is known of the values that it sent, +104 of those that it
-//        gave back
-//   +112 a buffer: the values that it got, as in the frame D; +136 how many
-//   +144 how much of that it has got since it started the last time, +152
-//        how many values
-//   +160 bits, since it started the last time: 1 it knows K, 2 it knows E,
-//        4 it has said K
-//   +168 how many values it was told that it may send, since it started the
-//        last time
-//
-// and of the graph:
-//   +544 how many bytes all records take, +552 how many they may take
+// The fields of a part for this are those of the struct Part (graph.al)
+// from again on (not those of a page), those of a cell from send_all on,
+// and record_bytes and record_most of the graph.
 
 let g_record: i64 = 268435456   // --record: the longest record of a graph
 
@@ -230,32 +221,32 @@ fn again_why() (r: string) {
 
 // The parts of the new graph g that start again get their records.  d is
 // the description of the graph.
-fn again_setup(g: i64, d: [u8], tape: [i64]) (r: i64) {
+fn again_setup(g: *Graph, d: [u8], tape: [i64]) (r: i64) {
     let i: i64 = 0
     let e: i64 = 0
     mut r = 0
-    while i < __mem_load(g + 32) {
-        let p: i64 = hub_part(g, i)
-        if __mem_load(p + 248) == 0 && __mem_load(p + 24) < 3 {
+    while i < g.nparts {
+        let p: *Part = hub_part(g, i)
+        if p.group == 0 && p.kind < 3 {
             let nodes: i64 = again_order(g, p, d, tape)
-            __mem_store(p + 320, 1)
-            __mem_store(p + 448, (nodes >> 32) & 1)
+            mut p.again = 1
+            mut p.same_order = (nodes >> 32) & 1
             // the lines of one node come in the same order
             let one: i64 = 0
             if nodes == 4294967297 {
                 mut one = 1
             }
-            __mem_store(p + 416, echo_new(one))
-            __mem_store(p + 424, echo_new(one))
+            mut p.echo_out = echo_new(one)
+            mut p.echo_err = echo_new(one)
             mut e = 0
-            while e < __mem_load(g + 48) {
-                let cell: i64 = hub_cell(g, e, i)
-                if __mem_load(__mem_load(g + 56) + e * 128 + 64) == 1 {
-                    if __mem_load(cell) > 0 {
-                        __mem_store(cell + 96, echo_new(__mem_load(p + 448)))
+            while e < g.nedges {
+                let cell: *Cell = hub_cell(g, e, i)
+                if edge_of(g, e).hub == 1 {
+                    if cell.writes > 0 {
+                        mut cell.echo_sent = echo_new(p.same_order)
                     }
-                    if __mem_load(cell + 8) > 0 {
-                        __mem_store(cell + 104, echo_new(0))
+                    if cell.reads > 0 {
+                        mut cell.echo_back = echo_new(0)
                     }
                 }
                 mut e = e + 1
@@ -267,9 +258,9 @@ fn again_setup(g: i64, d: [u8], tape: [i64]) (r: i64) {
 
 // How many nodes the part p has, | 1 << 32 when each of them is one
 // coroutine and each edge has at most one of them at each end.
-fn again_order(g: i64, p: i64, d: [u8], tape: [i64]) (r: i64) {
+fn again_order(g: *Graph, p: *Part, d: [u8], tape: [i64]) (r: i64) {
     let nodes: i64 = json_member(d, tape, 0, "nodes")
-    let edges: i64 = __mem_load(g + 48)
+    let edges: i64 = g.nedges
     let used: i64 = __malloc(edges * 2 + 8)
     let i: i64 = 0
     let n: i64 = 0
@@ -309,52 +300,52 @@ fn again_order(g: i64, p: i64, d: [u8], tape: [i64]) (r: i64) {
 }
 
 // The record of the part p is n bytes longer.
-fn again_more(g: i64, p: i64, n: i64) (r: i64) {
-    __mem_store(p + 456, __mem_load(p + 456) + n)
-    __mem_store(g + 544, __mem_load(g + 544) + n)
+fn again_more(g: *Graph, p: *Part, n: i64) (r: i64) {
+    mut p.record_bytes = p.record_bytes + n
+    mut g.record_bytes = g.record_bytes + n
     mut r = 0
 }
 
 // Give the record of the part p back.
-fn again_free(g: i64, p: i64) (r: i64) {
+fn again_free(g: *Graph, p: *Part) (r: i64) {
     let e: i64 = 0
     mut r = 0
-    while e < __mem_load(g + 48) {
-        let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
-        mut r = echo_free(__mem_load(cell + 96))
-        mut r = echo_free(__mem_load(cell + 104))
-        mut r = buf_free(cell + 112)
-        __mem_store(cell + 96, 0)
-        __mem_store(cell + 104, 0)
+    while e < g.nedges {
+        let cell: *Cell = hub_cell(g, e, p.no)
+        mut r = echo_free(cell.echo_sent)
+        mut r = echo_free(cell.echo_back)
+        mut r = buf_free(&cell.got)
+        mut cell.echo_sent = 0
+        mut cell.echo_back = 0
         mut e = e + 1
     }
-    mut r = echo_free(__mem_load(p + 416))
-    mut r = echo_free(__mem_load(p + 424))
-    __mem_store(p + 416, 0)
-    __mem_store(p + 424, 0)
+    mut r = echo_free(p.echo_out)
+    mut r = echo_free(p.echo_err)
+    mut p.echo_out = 0
+    mut p.echo_err = 0
 }
 
 // 1 when the part p runs and has caught up.
-fn again_there(g: i64, p: i64) (r: i64) {
+fn again_there(g: *Graph, p: *Part) (r: i64) {
     let e: i64 = 0
-    mut r = __mem_load(p + 440)
+    mut r = p.running
     if r == 1 {
-        if echo_left(__mem_load(p + 416)) + echo_left(__mem_load(p + 424)) > 0 {
+        if echo_left(p.echo_out) + echo_left(p.echo_err) > 0 {
             mut r = 0
         }
     }
-    while e < __mem_load(g + 48) && r == 1 {
-        let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
-        if __mem_load(cell + 136) != __mem_load(cell + 152) {
+    while e < g.nedges && r == 1 {
+        let cell: *Cell = hub_cell(g, e, p.no)
+        if cell.ngot != cell.got_values {
             mut r = 0
         }
-        if __mem_load(cell + 96) != 0 {
-            if echo_left(__mem_load(cell + 96)) > 0 {
+        if cell.echo_sent != 0 {
+            if echo_left(cell.echo_sent) > 0 {
                 mut r = 0
             }
         }
-        if __mem_load(cell + 104) != 0 {
-            if echo_left(__mem_load(cell + 104)) > 0 {
+        if cell.echo_back != 0 {
+            if echo_left(cell.echo_back) > 0 {
                 mut r = 0
             }
         }
@@ -364,18 +355,18 @@ fn again_there(g: i64, p: i64) (r: i64) {
 
 // The records are too long: the part with the longest one goes on without
 // it, as soon as it has caught up.
-fn again_trim(g: i64) (r: i64) {
+fn again_trim(g: *Graph) (r: i64) {
     let i: i64 = 0
-    let most: i64 = 0
+    let most: *Part = 0
     mut r = 0
-    if __mem_load(g + 544) > __mem_load(g + 552) && __mem_load(g + 72) == 1 {
-        while i < __mem_load(g + 32) {
-            let q: i64 = hub_part(g, i)
-            if __mem_load(q + 320) == 1 {
+    if g.record_bytes > g.record_most && g.state == 1 {
+        while i < g.nparts {
+            let q: *Part = hub_part(g, i)
+            if q.again == 1 {
                 if most == 0 {
                     mut most = q
                 } else {
-                    if __mem_load(q + 456) > __mem_load(most + 456) {
+                    if q.record_bytes > most.record_bytes {
                         mut most = q
                     }
                 }
@@ -383,12 +374,12 @@ fn again_trim(g: i64) (r: i64) {
             mut i = i + 1
         }
         if most != 0 {
-            if again_there(g, most) == 1 && (__mem_load(most + 64) & 8) == 0 {
-                mut r = again_more(g, most, 0 - __mem_load(most + 456))
+            if again_there(g, most) == 1 && (most.bits & 8) == 0 {
+                mut r = again_more(g, most, 0 - most.record_bytes)
                 mut r = again_tail(g, most, 79, 1)
                 mut r = again_tail(g, most, 88, 1)
                 mut r = again_free(g, most)
-                __mem_store(most + 320, 2)
+                mut most.again = 2
                 let b = hub_host(g, most)
                 mut r = buf_str(b, ",\"unprotected\":")
                 mut r = json_put_cstr(b, again_long())
@@ -416,19 +407,19 @@ fn again_size(msg: i64, a: i64) (r: i64) {
 
 // The count values s of the edge e come from the part p, one that writes
 // it.  1, or 0 when they are not right.
-fn again_values(g: i64, p: i64, e: i64, s: [u8], count: i64) (r: i64) {
-    let i: i64 = __mem_load(p + 8)
-    let x: i64 = __mem_load(g + 56) + e * 128
-    let cell: i64 = hub_cell(g, e, i)
-    let k: i64 = __mem_load(cell + 96)
-    let msg: i64 = __mem_load(x + 8)
+fn again_values(g: *Graph, p: *Part, e: i64, s: [u8], count: i64) (r: i64) {
+    let i: i64 = p.no
+    let x: *Edge = edge_of(g, e)
+    let cell: *Cell = hub_cell(g, e, i)
+    let k: *Echo = cell.echo_sent
+    let msg: i64 = x.msgs
     let at: i64 = 0
     let n: i64 = 0
     let v: i64 = 0
     mut r = 1
-    if __mem_load(x + 96) == 1 {
+    if x.unread == 1 {
         // nobody reads it: they only count
-        __mem_store(k + 24, __mem_load(k + 24) + count)
+        mut k.came = k.came + count
     } else {
         while n < count && r == 1 {
             let size: i64 = 8
@@ -445,9 +436,9 @@ fn again_values(g: i64, p: i64, e: i64, s: [u8], count: i64) (r: i64) {
                     if known == 0 {
                         // it waits, and so that nothing stops in the
                         // meantime the part may send one more
-                        mut v = again_buf(k + 72)
-                        mut v = buf_add(k + 72, s[at..at + size])
-                        __mem_store(k + 96, __mem_load(k + 96) + 1)
+                        mut v = again_buf(&k.waiting)
+                        mut v = buf_add(&k.waiting, s[at..at + size])
+                        mut k.nwaiting = k.nwaiting + 1
                         mut known = 2
                     }
                     if known == 0 - 1 {
@@ -459,8 +450,8 @@ fn again_values(g: i64, p: i64, e: i64, s: [u8], count: i64) (r: i64) {
                     }
                 }
                 if known == 0 {
-                    __mem_store(cell + 24, __mem_load(cell + 24) - 1)
-                    if __mem_load(cell + 24) < 0 || __mem_load(cell) != 1 {
+                    mut cell.may_send = cell.may_send - 1
+                    if cell.may_send < 0 || cell.writes != 1 {
                         mut r = 0
                     } else {
                         mut v = again_known(g, p, k, h)
@@ -477,51 +468,51 @@ fn again_values(g: i64, p: i64, e: i64, s: [u8], count: i64) (r: i64) {
 }
 
 // A buffer that may not be there yet.
-fn again_buf(b: i64) (r: i64) {
+fn again_buf(b: *Buf) (r: i64) {
     mut r = 1
-    if __mem_load(b + 16) == 0 {
+    if b.cap == 0 {
         mut r = buf_init(b, 4096)
     }
 }
 
 // One more known unit of the part p.
-fn again_known(g: i64, p: i64, k: i64, h: i64) (r: i64) {
-    let had: i64 = __mem_load(k + 56)
+fn again_known(g: *Graph, p: *Part, k: *Echo, h: i64) (r: i64) {
+    let had: i64 = k.table_size
     mut r = echo_add(k, h)
-    if __mem_load(k + 56) != had {
-        mut r = again_more(g, p, (__mem_load(k + 56) - had) * 16)
+    if k.table_size != had {
+        mut r = again_more(g, p, (k.table_size - had) * 16)
     }
 }
 
 // All known values of the edge e have come again: what had to wait goes
 // on.
-fn again_release(g: i64, p: i64, e: i64) (r: i64) {
-    let x: i64 = __mem_load(g + 56) + e * 128
-    let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
-    let k: i64 = __mem_load(cell + 96)
-    let n: i64 = __mem_load(k + 96)
-    let s: [u8] = buf_view(k + 72)
+fn again_release(g: *Graph, p: *Part, e: i64) (r: i64) {
+    let x: *Edge = edge_of(g, e)
+    let cell: *Cell = hub_cell(g, e, p.no)
+    let k: *Echo = cell.echo_sent
+    let n: i64 = k.nwaiting
+    let s: [u8] = buf_view(&k.waiting)
     let at: i64 = 0
     mut r = 0
     if n > 0 {
         while at < s.len {
-            let size: i64 = again_size(__mem_load(x + 8), s.ptr + at)
+            let size: i64 = again_size(x.msgs, s.ptr + at)
             mut r = again_known(g, p, k, echo_hash(s.ptr + at, size))
             mut at = at + size
         }
         // the part may send as many more: it was told that already
-        __mem_store(cell + 80, __mem_load(cell + 80) + n)
+        mut cell.send_all = cell.send_all + n
         mut r = hub_values(g, e, 255, s, n)
-        mut r = buf_free(k + 72)
-        __mem_store(k + 96, 0)
+        mut r = buf_free(&k.waiting)
+        mut k.nwaiting = 0
     }
 }
 
 // The count values s of the edge e come back from the part p, which has
 // finished early: those that it gave back before are in the queue, or were.
-fn again_back(g: i64, p: i64, e: i64, s: [u8], count: i64) (r: i64) {
-    let x: i64 = __mem_load(g + 56) + e * 128
-    let k: i64 = __mem_load(hub_cell(g, e, __mem_load(p + 8)) + 104)
+fn again_back(g: *Graph, p: *Part, e: i64, s: [u8], count: i64) (r: i64) {
+    let x: *Edge = edge_of(g, e)
+    let k: *Echo = hub_cell(g, e, p.no).echo_back
     let at: i64 = 0
     let n: i64 = 0
     let v: i64 = 0
@@ -529,7 +520,7 @@ fn again_back(g: i64, p: i64, e: i64, s: [u8], count: i64) (r: i64) {
     while n < count && r == 1 {
         let size: i64 = 8
         if at + 8 <= s.len {
-            mut size = again_size(__mem_load(x + 8), s.ptr + at)
+            mut size = again_size(x.msgs, s.ptr + at)
         }
         if at + size > s.len {
             mut r = 0
@@ -552,17 +543,17 @@ fn again_back(g: i64, p: i64, e: i64, s: [u8], count: i64) (r: i64) {
 // Tell the part p how many values of the edge e it may send.  It has room
 // for as many frames as the edge has for values: the next one goes when it
 // has used enough of what it was told.
-fn again_credit(g: i64, p: i64, e: i64) (r: i64) {
-    let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
-    let k: i64 = __mem_load(cell + 96)
-    let told: i64 = __mem_load(cell + 168)
+fn again_credit(g: *Graph, p: *Part, e: i64) (r: i64) {
+    let cell: *Cell = hub_cell(g, e, p.no)
+    let k: *Echo = cell.echo_sent
+    let told: i64 = cell.told_may
     // a value that waits has its own one more
-    let more: i64 = __mem_load(cell + 80) + __mem_load(k + 96) - told
-    let came: i64 = __mem_load(k + 24) + __mem_load(k + 96)
+    let more: i64 = cell.send_all + k.nwaiting - told
+    let came: i64 = k.came + k.nwaiting
     mut r = 0
-    if __mem_load(p + 440) == 1 && (__mem_load(cell + 160) & 1) == 0 && more > 0 {
-        if told - came < __mem_load(__mem_load(g + 56) + e * 128 + 16) {
-            __mem_store(cell + 168, told + more)
+    if p.running == 1 && (cell.bits & 1) == 0 && more > 0 {
+        if told - came < edge_of(g, e).size {
+            mut cell.told_may = told + more
             mut r = hub_head(part_out(p), 67, e, more, 0)
             mut r = part_wake(p)
         }
@@ -572,13 +563,13 @@ fn again_credit(g: i64, p: i64, e: i64) (r: i64) {
 // Tell the part p that nobody reads the edge e, but not before it has sent
 // as many values as it had sent when that was known the first time: it
 // may depend on it how many values it sends.
-fn again_closed(g: i64, p: i64, e: i64) (r: i64) {
-    let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
-    let bits: i64 = __mem_load(cell + 160)
+fn again_closed(g: *Graph, p: *Part, e: i64) (r: i64) {
+    let cell: *Cell = hub_cell(g, e, p.no)
+    let bits: i64 = cell.bits
     mut r = 0
-    if __mem_load(cell + 88) > 0 && (bits & 1) == 0 && __mem_load(p + 440) == 1 {
-        if __mem_load(__mem_load(cell + 96) + 24) >= __mem_load(cell + 88) - 1 {
-            __mem_store(cell + 160, bits | 1)
+    if cell.k > 0 && (bits & 1) == 0 && p.running == 1 {
+        if cell.echo_sent.came >= cell.k - 1 {
+            mut cell.bits = bits | 1
             mut r = hub_head(part_out(p), 75, e, 0, 0)
             mut r = part_wake(p)
         }
@@ -587,50 +578,50 @@ fn again_closed(g: i64, p: i64, e: i64) (r: i64) {
 
 // Send the part p what it has not got of the edge e since it started, as
 // much as it can take, and say when no more comes.
-fn again_feed(g: i64, p: i64, e: i64) (r: i64) {
-    let x: i64 = __mem_load(g + 56) + e * 128
-    let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
-    let msg: i64 = __mem_load(x + 8)
-    let n: i64 = __mem_load(cell + 136)
-    let reads: i64 = __mem_load(cell + 8)
+fn again_feed(g: *Graph, p: *Part, e: i64) (r: i64) {
+    let x: *Edge = edge_of(g, e)
+    let cell: *Cell = hub_cell(g, e, p.no)
+    let msg: i64 = x.msgs
+    let n: i64 = cell.ngot
+    let reads: i64 = cell.reads
     mut r = 0
-    if __mem_load(p + 440) == 1 && reads > 0 {
-        if (__mem_load(cell + 160) & 4) == 0 {
-            let can: i64 = __mem_load(cell + 16) + n - __mem_load(cell + 152)
-            while __mem_load(cell + 152) < n && can > 0 {
+    if p.running == 1 && reads > 0 {
+        if (cell.bits & 4) == 0 {
+            let can: i64 = cell.can_take + n - cell.got_values
+            while cell.got_values < n && can > 0 {
                 // a frame of about 256 KiB at most
-                let b: i64 = part_out(p)
-                let from: i64 = __mem_load(cell + 144)
+                let b = part_out(p)
+                let from: i64 = cell.got_since
                 let at: i64 = from
                 let k: i64 = 0
-                while __mem_load(cell + 152) + k < n && k < can && at - from < 262144 {
-                    mut at = at + again_size(msg, buf_ptr(cell + 112) + at)
+                while cell.got_values + k < n && k < can && at - from < 262144 {
+                    mut at = at + again_size(msg, buf_ptr(&cell.got) + at)
                     mut k = k + 1
                 }
                 mut r = hub_head(b, 68, e, k, at - from)
-                mut r = buf_bytes(b, buf_ptr(cell + 112) + from, at - from)
+                mut r = buf_bytes(b, buf_ptr(&cell.got) + from, at - from)
                 mut r = part_wake(p)
                 mut can = can - k
-                __mem_store(cell + 144, at)
-                __mem_store(cell + 152, __mem_load(cell + 152) + k)
+                mut cell.got_since = at
+                mut cell.got_values = cell.got_values + k
             }
         } else {
             // it has finished early; the first time it had more values by
             // then than now: they are for others, too
-            if __mem_load(cell + 152) < n {
+            if cell.got_values < n {
                 if reads == 2 {
-                    let s: [u8] = buf_view(cell + 112)
-                    mut r = again_back(g, p, e, s[__mem_load(cell + 144)..], n - __mem_load(cell + 152))
+                    let s: [u8] = buf_view(&cell.got)
+                    mut r = again_back(g, p, e, s[cell.got_since..], n - cell.got_values)
                 }
-                __mem_store(cell + 144, buf_len(cell + 112))
-                __mem_store(cell + 152, n)
+                mut cell.got_since = buf_len(&cell.got)
+                mut cell.got_values = n
             }
         }
         // the end of the edge; a part that finished early the first time
         // says that again before
-        let early: i64 = __mem_load(cell + 160) & 4
-        if __mem_load(cell + 152) == n && (reads == 4 || (reads != 1 && early != 0)) && (__mem_load(cell + 160) & 2) == 0 {
-            __mem_store(cell + 160, __mem_load(cell + 160) | 2)
+        let early: i64 = cell.bits & 4
+        if cell.got_values == n && (reads == 4 || (reads != 1 && early != 0)) && (cell.bits & 2) == 0 {
+            mut cell.bits = cell.bits | 2
             mut r = hub_head(part_out(p), 69, e, 0, 0)
             mut r = part_wake(p)
         }
@@ -638,15 +629,15 @@ fn again_feed(g: i64, p: i64, e: i64) (r: i64) {
 }
 
 // The same for a frame without values that the hub has for the part p.
-fn again_send(g: i64, p: i64, kind: i64, e: i64, count: i64) (r: i64) {
-    let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
+fn again_send(g: *Graph, p: *Part, kind: i64, e: i64, count: i64) (r: i64) {
+    let cell: *Cell = hub_cell(g, e, p.no)
     mut r = 0
     if kind == 67 {
-        __mem_store(cell + 80, __mem_load(cell + 80) + count)
+        mut cell.send_all = cell.send_all + count
         mut r = again_credit(g, p, e)
     }
     if kind == 75 {
-        __mem_store(cell + 88, __mem_load(__mem_load(cell + 96) + 8) + 1)
+        mut cell.k = cell.echo_sent.known + 1
         mut r = again_closed(g, p, e)
     }
     if kind == 69 {
@@ -656,11 +647,11 @@ fn again_send(g: i64, p: i64, kind: i64, e: i64, count: i64) (r: i64) {
 
 // A frame about the edge e from the part p, which has a record: 1, or 0
 // when it is not right.  See hub_about_edge.
-fn again_about(g: i64, p: i64, kind: i64, e: i64, count: i64, s: [u8]) (r: i64) {
-    let x: i64 = __mem_load(g + 56) + e * 128
-    let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
-    let writes: i64 = __mem_load(cell)
-    let reads: i64 = __mem_load(cell + 8)
+fn again_about(g: *Graph, p: *Part, kind: i64, e: i64, count: i64, s: [u8]) (r: i64) {
+    let x: *Edge = edge_of(g, e)
+    let cell: *Cell = hub_cell(g, e, p.no)
+    let writes: i64 = cell.writes
+    let reads: i64 = cell.reads
     let v: i64 = 0
     mut r = 0
     if kind == 68 && writes > 0 {
@@ -668,23 +659,23 @@ fn again_about(g: i64, p: i64, kind: i64, e: i64, count: i64, s: [u8]) (r: i64) 
     }
     if kind == 69 && writes > 0 {
         mut r = 1
-        if echo_left(__mem_load(cell + 96)) > 0 && __mem_load(x + 96) == 0 {
+        if echo_left(cell.echo_sent) > 0 && x.unread == 0 {
             mut v = hub_over(g, again_why(), p)
         }
-        __mem_store(cell, 2)
+        mut cell.writes = 2
     }
     if kind == 67 && reads > 0 {
-        __mem_store(cell + 16, __mem_load(cell + 16) + count)
-        if __mem_load(cell + 16) <= __mem_load(cell + 40) {
+        mut cell.can_take = cell.can_take + count
+        if cell.can_take <= cell.untaken {
             mut r = 1
         }
         mut v = again_feed(g, p, e)
     }
     if kind == 75 && reads > 0 {
         mut r = 1
-        __mem_store(cell + 160, __mem_load(cell + 160) | 4)
+        mut cell.bits = cell.bits | 4
         if reads == 1 {
-            __mem_store(cell + 8, 2)
+            mut cell.reads = 2
         }
         mut v = again_feed(g, p, e)
     }
@@ -697,8 +688,8 @@ fn again_about(g: i64, p: i64, kind: i64, e: i64, count: i64, s: [u8]) (r: i64) 
     if kind == 70 && reads > 0 {
         mut r = 1
         if reads == 2 {
-            __mem_store(cell + 8, 3)
-            if echo_left(__mem_load(cell + 104)) > 0 {
+            mut cell.reads = 3
+            if echo_left(cell.echo_back) > 0 {
                 mut v = hub_over(g, again_why(), p)
             }
         }
@@ -724,18 +715,18 @@ fn again_unit(s: [u8], i: i64) (r: i64) {
 }
 
 // The output s of the part p: which is 79 or 88.
-fn again_text(g: i64, p: i64, which: i64, s: [u8]) (r: i64) {
-    let k: i64 = __mem_load(p + 416)
+fn again_text(g: *Graph, p: *Part, which: i64, s: [u8]) (r: i64) {
+    let k: *Echo = p.echo_out
     if which == 88 {
-        mut k = __mem_load(p + 424)
+        mut k = p.echo_err
     }
-    mut r = again_buf(k + 104)
-    mut r = buf_add(k + 104, s)
-    let t: [u8] = buf_view(k + 104)
+    mut r = again_buf(&k.line)
+    mut r = buf_add(&k.line, s)
+    let t: [u8] = buf_view(&k.line)
     let from: i64 = 0       // what is new and not shown yet begins there
     let at: i64 = 0
     let end: i64 = again_unit(t, 0)
-    while end > 0 && __mem_load(g + 72) < 2 {
+    while end > 0 && g.state < 2 {
         mut r = again_line(g, p, which, k, t[at..end])
         if r != 0 {
             mut from = end
@@ -746,12 +737,12 @@ fn again_text(g: i64, p: i64, which: i64, s: [u8]) (r: i64) {
     if at > from {
         mut r = hub_text(g, p, which, t[from..at])
     }
-    mut r = buf_drop(k + 104, at)
+    mut r = buf_drop(&k.line, at)
 }
 
 // One unit t of it: 0 when it is new and may be shown, 1 when it is not to
 // be shown.
-fn again_line(g: i64, p: i64, which: i64, k: i64, t: [u8]) (r: i64) {
+fn again_line(g: *Graph, p: *Part, which: i64, k: *Echo, t: [u8]) (r: i64) {
     let h: i64 = echo_hash(t.ptr, t.len)
     let v: i64 = 0
     mut r = 0
@@ -759,9 +750,9 @@ fn again_line(g: i64, p: i64, which: i64, k: i64, t: [u8]) (r: i64) {
         mut v = echo_test(k, h)
         mut r = 1
         if v == 0 {
-            mut v = again_buf(k + 72)
-            mut v = buf_add(k + 72, t)
-            if buf_len(k + 72) > 16777216 {
+            mut v = again_buf(&k.waiting)
+            mut v = buf_add(&k.waiting, t)
+            if buf_len(&k.waiting) > 16777216 {
                 mut v = hub_over(g, again_why(), p)
             }
             mut v = 0
@@ -769,9 +760,9 @@ fn again_line(g: i64, p: i64, which: i64, k: i64, t: [u8]) (r: i64) {
         if v == 0 - 1 {
             mut v = hub_over(g, again_why(), p)
         }
-        if v == 1 && echo_left(k) == 0 && buf_len(k + 72) > 0 {
+        if v == 1 && echo_left(k) == 0 && buf_len(&k.waiting) > 0 {
             // all known lines have come: those that had to wait
-            let s: [u8] = buf_view(k + 72)
+            let s: [u8] = buf_view(&k.waiting)
             let at: i64 = 0
             while at < s.len {
                 let end: i64 = again_unit(s, at)
@@ -782,7 +773,7 @@ fn again_line(g: i64, p: i64, which: i64, k: i64, t: [u8]) (r: i64) {
                 mut at = end
             }
             mut v = hub_text(g, p, which, s)
-            mut v = buf_free(k + 72)
+            mut v = buf_free(&k.waiting)
         }
     } else {
         mut v = again_known(g, p, k, h)
@@ -791,12 +782,12 @@ fn again_line(g: i64, p: i64, which: i64, k: i64, t: [u8]) (r: i64) {
 
 // No more output comes: the line without an end.  When all is well (good is
 // 1) all known lines must have come.
-fn again_tail(g: i64, p: i64, which: i64, good: i64) (r: i64) {
-    let k: i64 = __mem_load(p + 416)
+fn again_tail(g: *Graph, p: *Part, which: i64, good: i64) (r: i64) {
+    let k: *Echo = p.echo_out
     if which == 88 {
-        mut k = __mem_load(p + 424)
+        mut k = p.echo_err
     }
-    let t: [u8] = buf_view(k + 104)
+    let t: [u8] = buf_view(&k.line)
     mut r = 0
     if good == 1 {
         if t.len > 0 {
@@ -809,79 +800,79 @@ fn again_tail(g: i64, p: i64, which: i64, good: i64) (r: i64) {
         }
     } else {
         // it failed: what it said may tell why
-        if buf_len(k + 72) > 0 {
-            mut r = hub_text(g, p, which, buf_view(k + 72))
+        if buf_len(&k.waiting) > 0 {
+            mut r = hub_text(g, p, which, buf_view(&k.waiting))
         }
         if t.len > 0 {
             mut r = hub_text(g, p, which, t)
         }
     }
-    mut r = buf_free(k + 72)
-    mut r = buf_free(k + 104)
+    mut r = buf_free(&k.waiting)
+    mut r = buf_free(&k.line)
 }
 
 // === Lost, and there again ===
 
 // 1 when more is known of the part p than when it was lost the last time.
-fn again_new(g: i64, p: i64) (r: i64) {
-    let n: i64 = __mem_load(__mem_load(p + 416) + 8) + __mem_load(__mem_load(p + 424) + 8)
+fn again_new(g: *Graph, p: *Part) (r: i64) {
+    let n: i64 = p.echo_out.known + p.echo_err.known
     let e: i64 = 0
-    while e < __mem_load(g + 48) {
-        let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
-        mut n = n + __mem_load(cell + 136)
-        if __mem_load(cell + 96) != 0 {
-            mut n = n + __mem_load(__mem_load(cell + 96) + 8)
+    while e < g.nedges {
+        let cell: *Cell = hub_cell(g, e, p.no)
+        mut n = n + cell.ngot
+        if cell.echo_sent != 0 {
+            mut n = n + cell.echo_sent.known
         }
         mut e = e + 1
     }
-    mut r = n > __mem_load(p + 480)
-    __mem_store(p + 480, n)
+    mut r = n > p.known_when_lost
+    mut p.known_when_lost = n
 }
 
 // The part p is lost: from its next start on it does everything again.
-fn again_lost(g: i64, p: i64) (r: i64) {
+fn again_lost(g: *Graph, p: *Part) (r: i64) {
     let e: i64 = 0
     mut r = 0
-    while e < __mem_load(g + 48) {
-        let cell: i64 = hub_cell(g, e, __mem_load(p + 8))
-        mut r = echo_again(__mem_load(cell + 96))
-        mut r = echo_again(__mem_load(cell + 104))
-        __mem_store(cell + 144, 0)
-        __mem_store(cell + 152, 0)
-        __mem_store(cell + 160, 0)
-        __mem_store(cell + 168, 0)
+    while e < g.nedges {
+        let cell: *Cell = hub_cell(g, e, p.no)
+        mut r = echo_again(cell.echo_sent)
+        mut r = echo_again(cell.echo_back)
+        mut cell.got_since = 0
+        mut cell.got_values = 0
+        mut cell.bits = 0
+        mut cell.told_may = 0
         mut e = e + 1
     }
-    mut r = echo_again(__mem_load(p + 416))
-    mut r = echo_again(__mem_load(p + 424))
-    __mem_store(p + 440, 0)
+    mut r = echo_again(p.echo_out)
+    mut r = echo_again(p.echo_err)
+    mut p.running = 0
 }
 
 // The nodes of the part p run, the first time or again: what is to be
 // sent behind the frame S.
-fn again_go(g: i64, p: i64) (r: i64) {
-    let i: i64 = __mem_load(p + 8)
-    let first: i64 = 1 - __mem_load(p + 432)
+fn again_go(g: *Graph, p: *Part) (r: i64) {
+    let i: i64 = p.no
+    let first: i64 = 1 - p.started_once
     let e: i64 = 0
     mut r = 0
-    __mem_store(p + 432, 1)
-    __mem_store(p + 440, 1)
-    while e < __mem_load(g + 48) {
-        let x: i64 = __mem_load(g + 56) + e * 128
-        let cell: i64 = hub_cell(g, e, i)
-        if __mem_load(x + 64) == 1 {
-            if __mem_load(cell) > 0 {
+    mut p.started_once = 1
+    mut p.running = 1
+    while e < g.nedges {
+        let x: *Edge = edge_of(g, e)
+        let cell: *Cell = hub_cell(g, e, i)
+        if x.hub == 1 {
+            if cell.writes > 0 {
                 if first == 1 {
-                    __mem_store(cell + 24, __mem_load(x + 16))
-                    __mem_store(cell + 80, __mem_load(x + 16))
+                    mut cell.may_send = x.size
+                    mut cell.send_all = x.size
                 }
                 mut r = again_credit(g, p, e)
                 mut r = again_closed(g, p, e)
             }
-            if __mem_load(cell + 8) > 0 {
+            if cell.reads > 0 {
                 if first == 0 {
                     // nothing of what it had is taken yet
-                    __mem_store(cell + 16, __mem_load(cell + 40) - __mem_load(cell + 136))
+                    mut cell.can_take = cell.untaken - cell.ngot
                 }
                 mut r = again_feed(g, p, e)
             }

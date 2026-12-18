@@ -540,6 +540,13 @@ number, which the standby gets and does the same steps with; `again.al`
 has the record of the hosts outside of groups and compares what they do
 when they start again.
 
+Its records are structs, with a comment on each field: a run and a
+translation (`Run`, `Load`) in `dfvmd.al`; a graph with its parts, edges
+and cells (`Graph`, `Part`, `Edge`, `Cell`) and a writer of frames
+(`Writer`) in `graph.al`; a link (`Link`) in `link.al`; the graph that a
+standby follows (`Follow`) in `standby.al`, and what came from a host
+(`Echo`) in `again.al`.
+
 `bash dfvm/daemon/tests/run.sh` tests it. It has run on macOS (aarch64)
 and Linux (x86-64); the numbers of the system calls for Linux on aarch64
 and for FreeBSD are there, but nobody has tried them yet.

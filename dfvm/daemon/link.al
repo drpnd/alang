@@ -7,8 +7,8 @@
 // the same requests and answers as HTTP, and then the frames of a graph.
 //
 // A connection of lib/http.al has two words more here:
-//   +200 its record of lib/secure.al, 0: it is not encrypted
-//   +208 its record as a link, below
+//   mine  its record of lib/secure.al, 0: it is not encrypted (conn_secure)
+//   mine2 its record as a link, below (conn_link)
 //
 // Each side of an encrypted connection sends something at least every
 // second, if only a record without text.  A side that hears nothing for
@@ -264,13 +264,13 @@ coro link_ticks(fd: i64, pid: i64) {
 // http_recv, http_ready, http_send and http_close of lib/http.al for a
 // connection that may be encrypted.
 
-fn conn_recv(c: i64) (r: i64) {
-    let s: i64 = __mem_load(c + 200)
+fn conn_recv(c: *Http) (r: i64) {
+    let s: i64 = conn_secure(c)
     if s == 0 {
         mut r = http_recv(c)
     } else {
-        let b: i64 = c + 8
-        if buf_len(b) >= __mem_load(c + 176) + 65536 {
+        let b: *Buf = &c.got
+        if buf_len(b) >= c.max + 65536 {
             mut r = 0 - 3
         } else {
             mut r = secure_recv(s, http_fd(c), b)
@@ -279,7 +279,7 @@ fn conn_recv(c: i64) (r: i64) {
                 mut r = 1
             }
             if r == 0 || r == 0 - 2 {
-                __mem_store(c + 168, 1)
+                mut c.broken = 1
             }
             // http_ready may look a few bytes too far
             if r > 0 {
@@ -294,9 +294,9 @@ fn conn_recv(c: i64) (r: i64) {
 // The same as http_ready.  A connection that begins as an encrypted one
 // becomes one, unless the client may not come in (may is 0: -403); -401
 // when it has another token.
-fn conn_ready(c: i64, may: i64) (r: i64) {
-    let b: i64 = c + 8
-    let s: i64 = __mem_load(c + 200)
+fn conn_ready(c: *Http, may: i64) (r: i64) {
+    let b: *Buf = &c.got
+    let s: i64 = conn_secure(c)
     let e: i64 = 0
     mut r = 0
     if s == 0 && buf_len(b) >= 8 {
@@ -307,11 +307,11 @@ fn conn_ready(c: i64, may: i64) (r: i64) {
         if is == 1 && may == 1 {
             mut s = i64(secure_new(0, g_token))
             if s != 0 {
-                __mem_store(c + 200, s)
-                __mem_store(c + 208, link_new(1, http_fd(c), s))
+                mut c.mine = s
+                mut c.mine2 = i64(link_new(1, http_fd(c), s))
                 mut e = buf_add(s + 296, buf_view(b))
                 mut e = buf_clear(b)
-                __mem_store(c + 160, 0)
+                mut c.looked = 0
                 mut e = secure_read(s, http_fd(c), b)
             }
         }
@@ -329,20 +329,31 @@ fn conn_ready(c: i64, may: i64) (r: i64) {
     }
 }
 
-fn conn_plain(c: i64) (r: i64) {
-    mut r = link_drop(__mem_load(c + 208))
-    mut r = secure_free(__mem_load(c + 200))
-    __mem_store(c + 200, 0)
-    __mem_store(c + 208, 0)
+// The record of lib/secure.al of the connection c, 0 when it is not
+// encrypted (the field mine of lib/http.al).
+fn conn_secure(c: *Http) (r: i64) {
+    mut r = c.mine
 }
 
-fn conn_send(c: i64) (r: i64) {
-    let s: i64 = __mem_load(c + 200)
+// The link of the connection c, or 0 (the field mine2).
+fn conn_link(c: *Http) (r: *Link) {
+    mut r = c.mine2
+}
+
+fn conn_plain(c: *Http) (r: i64) {
+    mut r = link_drop(conn_link(c))
+    mut r = secure_free(conn_secure(c))
+    mut c.mine = 0
+    mut c.mine2 = 0
+}
+
+fn conn_send(c: *Http) (r: i64) {
+    let s: i64 = conn_secure(c)
     if s == 0 {
         mut r = http_send(c)
     } else {
-        let b: i64 = c + 32
-        let at: i64 = __mem_load(c + 56)
+        let b: *Buf = &c.out
+        let at: i64 = c.sent
         let e: i64 = 1
         mut r = secure_push(s, http_fd(c))
         while r == 1 && at < buf_len(b) {
@@ -360,15 +371,15 @@ fn conn_send(c: i64) (r: i64) {
                 mut r = 0
             }
         }
-        __mem_store(c + 56, at)
-        if r < 0 || __mem_load(c + 168) == 2 {
-            __mem_store(c + 168, 2)
+        mut c.sent = at
+        if r < 0 || c.broken == 2 {
+            mut c.broken = 2
             mut r = 0 - 1
         }
     }
 }
 
-fn conn_close(c: i64) (r: i64) {
+fn conn_close(c: *Http) (r: i64) {
     mut r = conn_plain(c)
     mut r = http_close(c)
 }

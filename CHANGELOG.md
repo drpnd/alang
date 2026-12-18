@@ -203,6 +203,7 @@ All notable changes to alang are documented here. The format is based on
 - DFVM output: no `.dfasm` or `.dfvm` file is written after a compile error
 
 ### Changed
+- `dfvmd` keeps its records in structs (`Graph`, `Part`, `Edge`, `Cell`, `Run`, `Load`, `Writer`, `Link`, `Follow`, `Echo`, and small ones for the table of an echo, the standbys of a graph and the listening addresses) in place of words at raw offsets, so the compiler checks what goes where; what the daemon does is the same
 - DFVM runtime: every worker of a scheduler has lists of free pieces of the heap of its own, for the five smallest sizes (up to 80 bytes), so that coroutines on several threads that hand each other structs do not wait for the one lock of the heap. 20 chains of nodes with structs on their edges, 300,000 values each: 3.5 s before (41 s of processor time), 0.17 s now on the M5 Max (`dfvm/ASSEMBLY.md`, `heap_alloc`)
 - There is one form of `graph`. A graph from `source(...)` to `sink(...)` is a graph like any other and needs `import "lib/graph.al"`; a program has one graph that runs, not several blocks one after the other. A source whose file is not there stops the graph with a message (it gave no values), `"stdin"` is a source, a `sink("stdout")` prints floats and `u64` as `println` does, and a place may be any expression that gives a string. The compiler has 1,067 lines less for it
 - A function as a node of a graph is `map` with that function, so it takes its values in batches as well
