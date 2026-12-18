@@ -1523,15 +1523,35 @@ fn main() (r: i64) { mut r = f(__chan_create(1)) }' \
     "error: line 3: a for over a channel waits for its values"
 
 # Graphs of coroutines: what the compiler says about nodes and edges that
-# do not fit.  (Without lib/graph.al there is one more error.)
-dfvm_compile_error_test "dfvm_err_graph_no_library" \
-    'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
-coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+# do not fit.  A program with a graph has lib/graph.al without importing
+# it, from the folder the compiler runs in; in a folder without it the
+# compiler says so.
+TOTAL=$((TOTAL + 1))
+mkdir -p "$TMPDIR/nolib"
+printf '%s\n' 'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
 coro print(a: chan<i64>) { for v in a { println(v) } }
 graph main {
     from(3) |> print
-}' \
-    "error: line 4: a graph needs the library: import "
+}' > "$TMPDIR/nolib/g.al"
+cp "$TMPDIR/nolib/g.al" "$TMPDIR/graph_no_import.al"
+case "$COMPILER" in
+    /*) compiler_abs="$COMPILER" ;;
+    *) compiler_abs="$ROOT/$COMPILER" ;;
+esac
+(cd "$TMPDIR/nolib" && within 10 "$compiler_abs" g.al g.dfasm) > "$TMPDIR/graph_no_library.log" 2>&1
+rc=$?
+if [ $rc -eq 1 ] && [ ! -e "$TMPDIR/nolib/g.dfasm" ] \
+    && grep -qF "error: line 3: a graph needs lib/graph.al, which the compiler takes from the folder it runs in, and it is not there" "$TMPDIR/graph_no_library.log" \
+    && within 10 $COMPILER "$TMPDIR/graph_no_import.al" "$TMPDIR/graph_no_import.dfasm" > /dev/null 2>&1 \
+    && within 30 "$DFVM_AS" "$TMPDIR/graph_no_import.dfasm" "$TMPDIR/graph_no_import" --exec > /dev/null 2>&1 \
+    && [ "$(within 10 "$TMPDIR/graph_no_import" | tr '\n' ' ')" = "0 1 2 " ]; then
+    echo "PASS: dfvm_err_graph_no_library"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: dfvm_err_graph_no_library - exit status $rc:"
+    cat "$TMPDIR/graph_no_library.log"
+    FAIL=$((FAIL + 1))
+fi
 
 dfvm_compile_error_test "dfvm_err_graph_unknown_node" \
     'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
@@ -1916,6 +1936,25 @@ coro print(a: chan<i64>) { for v in a { println(v) } }
 graph over(x: chan<i64>, y: chan<i64>) { x |> print }
 graph main { from(3) |> print }' \
     "error: line 5: a graph and a function or coroutine of the program have the same name: over"
+
+# Coroutines that yield as nodes: their results are the edges they write.
+dfvm_compile_error_test "dfvm_err_graph_yield_results" \
+    'coro two(n: i64) (a: stream<i64>, b: stream<i64>) { for i in 0..n { yield a <- i } }
+graph main { two(3) |> sink("stdout") }' \
+    "this one has 2 results"
+
+dfvm_compile_error_test "dfvm_err_graph_yield_edges_first" \
+    'coro f(from: chan<i64>, n: i64, c: chan<i64>) (r: stream<i64>) { for v in from { yield v + n } }
+coro src(n: i64) (r: stream<i64>) { for i in 0..n { yield i } }
+graph main { src(3) |> f(2, __chan_create(1)) |> sink("stdout") }' \
+    "error: line 3: this parameter gets an argument of the node, not an edge: the edges come first: c"
+
+dfvm_compile_error_test "dfvm_err_graph_yield_type" \
+    'struct Pt { x: i64, y: i64 }
+coro gen(n: i64) (r: stream<i64>) { for i in 0..n { yield i } }
+fn show(p: Pt) (s: string) { mut s = __str_fmt_int(p.x) }
+graph main { gen(3) |> show |> sink("stdout") }' \
+    "error: line 4: this node has another type for the values of an edge than the edge or its other end: show"
 
 dfvm_compile_error_test "dfvm_err_graph_no_brace" \
     'import "lib/graph.al"

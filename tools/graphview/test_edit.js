@@ -331,6 +331,53 @@ check('capacity of __chan_create', `fn main() (r: i32) {
     return api.gvEdCap(P.D, P.M, id, '64');
 }, {text: '__chan_create(64)', prints: ['7']});
 
+// coroutines that yield: their results are the edges they write; one
+// without a channel may read one edge and yield a value for each value of
+// it. No import: a program with a graph has lib/graph.al.
+const YIELDS = `coro count(n: i64) (r: stream<i64>) {
+    for i in 1..n + 1 { yield i }
+}
+coro parity(from: chan<i64>) (even: stream<i64>, odd: stream<i64>) {
+    for v in from {
+        if v % 2 == 0 { yield even <- v } else { yield odd <- v * 10 }
+    }
+}
+coro stamps() (r: stream<i64>) {
+    let i: i64 = 100
+    loop {
+        yield i
+        mut i = i + 1
+    }
+}
+coro print(from: chan<i64>) {
+    for v in from { println(v) }
+}
+fn twice(v: i64) (r: i64) { mut r = v * 2 }
+
+graph main {
+    e = chan<i64>(8)
+    o = chan<i64>(8)
+    w = chan<i64>(8)
+    count(3) |> parity |> (e, o)
+    o |> twice |> w
+    (e, w) |> concat |> print
+}
+`;
+{
+    Deno.writeTextFileSync(dir + '/yieldports.al', YIELDS);
+    const P = open(dir + '/yieldports.al');
+    const x = P.error ? null : api.gvPorts(P.M, 'parity', P.g);
+    expect('ports of a coroutine that yields: its channel and its results', x && x.yields && x.ins.join() == 'i64' && x.outs.join() == 'i64,i64'
+        && x.inNames.join() == 'from' && x.outNames.join() == 'even,odd', JSON.stringify(x) + (P.error || ''));
+    const y = P.error ? null : api.gvPorts(P.M, 'count', P.g);
+    expect('ports of a coroutine that yields: a source', y && y.ins.length == 0 && y.outs.join() == 'i64' && y.args.map(a => a.name).join() == 'n',
+        JSON.stringify(y));
+}
+check('a coroutine that yields, on an edge', YIELDS, P => api.gvEdInsert(P.GD, edgeOf(P, 'o'), {fn: 'stamps'}),
+    {shape: 'count(>~) parity(~>e,o) stamps(o>~) twice(~>w) concat(e,w>~) print(~>)', text: 'o |> stamps |> twice |> w', prints: ['2', '200', '202']});
+check('a coroutine that yields, as a new node', YIELDS, P => api.gvEdAdd(P.GD, {fn: 'parity'}, [edgeOf(P, 'o')], []),
+    {throws: 'parity reads 1 and writes 2 channels'});
+
 // a bigger graph: lib/tests/graph_test.al
 {
     const big = Deno.readTextFileSync('lib/tests/graph_test.al');

@@ -1036,6 +1036,7 @@ const gvIdent = s => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) && !GV_WORDS.has(s);
 
 // The type T of chan<T>, or null.
 const gvChanType = t => { const m = /^chan<\s*(.+?)\s*>$/.exec(t || ''); return m ? m[1] : null; };
+const gvStreamType = t => { const m = /^stream<\s*(.+?)\s*>$/.exec(t || ''); return m ? m[1] : null; };
 
 // The channels a function takes as a node of a graph: the types of those
 // it reads and of those it writes (a node gets the channels it reads, then
@@ -1054,6 +1055,16 @@ function gvPorts(M, name, g) {
     for (const p of F.params) {
         const t = gvChanType(p.type);
         if (t != null && !args.length) ch.push({name: p.name, type: t}); else args.push(p);
+    }
+    // a coroutine that yields: its results stream<TYPE> are the edges it
+    // writes, its channels those it reads. Without a channel it may also
+    // read one edge (each: for each value, the next value it yields).
+    const st = F.results.map(r => gvStreamType(r.type));
+    if (st.length && st.every(t => t != null)) {
+        const node = g && g.nodes.find(x => x.fn == name);
+        const each = !ch.length && node && (node.reads || []).length == 1;
+        return {ins: each ? [null] : ch.map(c => c.type), outs: st, inNames: each ? ['each value'] : ch.map(c => c.name),
+            outNames: F.results.map(r => r.name), args, fn: true, yields: true, each: !ch.length};
     }
     // what the body does with each channel
     const rd = new Set(), wr = new Set();
@@ -1111,6 +1122,9 @@ function gvOtherPorts(M, name) {
 // write edges of the types outs: throws what is in the way.
 function gvFits(P, name, ins, outs) {
     const n = (want, many, got) => many ? got.length >= 1 : want.length == got.length;
+    // a coroutine that yields without a channel: a source, or a node that
+    // yields one value for each value of the one edge it reads
+    if (P.each && ins.length == 1) P = Object.assign({}, P, {ins: [null], inNames: ['each value']});
     if (!n(P.ins, P.manyIn, ins) || !(n(P.outs, P.manyOut, outs) || (P.one && outs.length == 1)))
         throw new Error(name + ' reads ' + (P.manyIn ? 'one edge or more' : P.ins.length) + ' and writes ' +
             (P.manyOut ? 'one edge or more' : P.outs.length + (P.one && P.outs.length != 1 ? ' (or one)' : '')) + ' channels');
@@ -1535,7 +1549,7 @@ function gvEdInsert(GD, id, p) {
     let out = E.type;
     if (!p.stub) {
         const P = gvPorts(GD.M, p.fn, GD.g);
-        if (!P || P.ins.length != 1 || P.manyIn || !(P.outs.length == 1 || P.one)) throw new Error(p.fn + ' does not read one channel and write one');
+        if (!P || !(P.ins.length == 1 || P.each) || P.manyIn || !(P.outs.length == 1 || P.one)) throw new Error(p.fn + ' does not read one channel and write one');
         out = gvOutType(GD.M, P, p, E.type);
     }
     const key = 'new', nodes = new Map();
@@ -2385,7 +2399,7 @@ function gvStart() {
             for (const q of (F.params || []).concat(F.results || [])) if (q.type && gvChanType(q.type) == null && gvIsType(q.type)) seen.push(q.type);
         }
         const types = [...new Set(GV_TYPES.concat(seen.sort()))];
-        const fits = P => P.ins.length == 1 && !P.manyIn && (P.outs.length == 1 || P.one) && (P.ins[0] == null || P.ins[0] == type);
+        const fits = P => (P.ins.length == 1 || P.each) && !P.manyIn && (P.outs.length == 1 || P.one) && (P.ins[0] == null || P.ins[0] == type);
         return `<form class="ed" data-op="edge" data-e="${id}"><p class="kd">edit the edge</p>` +
             (E.param ? `<p class="none">A parameter of the graph, which it ${E.way == 'out' ? 'writes' : 'reads'}: it has the type and the capacity of the edge that the graph is given.</p>` + field('Name', 'name', c.name, '')
                 : field('Name', 'name', c.name, 'none: between two nodes') +
@@ -2451,6 +2465,7 @@ function gvStart() {
         const P = gvPorts(M, fn, g);
         let h = '';
         if (P.manyIn) for (let k = 0; k < 4; k++) h += one('r' + k, k ? 'and reads' : 'reads', null, k > 0);
+        else if (P.each) h += one('r0', 'reads (one value yielded for each)', null, true);
         else P.ins.forEach((t, k) => { h += one('r' + k, 'reads ' + (P.inNames ? P.inNames[k] : 'its value'), t, false); });
         if (P.manyOut) for (let k = 0; k < 4; k++) h += one('w' + k, k ? 'and writes' : 'writes', null, k > 0);
         else P.outs.forEach((t, k) => { h += one('w' + k, 'writes ' + (P.outNames ? P.outNames[k] : 'its result'), t, !!P.one && k > 0); });

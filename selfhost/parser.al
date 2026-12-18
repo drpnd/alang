@@ -5671,6 +5671,94 @@ fn gp_count_error(nd: i64, nin: i64, nout: i64, args: i64, params: i64) (r: i64)
     mut r = err_newline()
 }
 
+// --- coroutines that yield as nodes ---
+//
+// A coroutine whose results are streams, stream<T> each, is a node whose
+// results are the edges it writes, in their order: what it yields goes on
+// the edge of its result (yield PORT <- v); a plain yield goes on that
+// of the port it used last (the first one before).  Form 1: its parameters are the channels it reads, then
+// its arguments.  Form 2: no channel among its parameters, and it reads
+// one edge: for each value of that edge it yields one value, which takes
+// the place of the value that came.  lib/graph.al resumes it
+// (graph_part(11, ...), graph_yields) and closes the edges when it ends.
+
+// The form of the node nd, the coroutine f with n parameters, that reads
+// nin edges and writes nout: 0 when its results are not the edges it
+// writes.
+fn gp_yield_form(nd: i64, f: i64, n: i64, nin: i64, nout: i64) (r: i64)
+{
+    let rets: i64 = 0
+    let l: i64 = 0
+    let par: i64 = 0
+    let ty: i64 = 0
+    let nargs: i64 = 0
+    let ok: i64 = 0
+    mut r = 0
+    mut nargs = gp_count(__mem_load(nd + 32))
+    mut rets = __mem_load(g_ast_b + f * 8)
+    mut ok = 0
+    if nout > 0 && gp_count(rets) == nout && n != nin + nout + nargs { mut ok = 1 }
+    mut l = rets
+    while l > 0 && ok == 1 {
+        mut par = __mem_load(g_ast_a + l * 8)
+        mut ty = __mem_load(g_ast_a + par * 8)
+        if ty_kind(ty) != TYK_STREAM { mut ok = 0 }
+        mut l = __mem_load(g_ast_b + l * 8)
+    }
+    if ok == 1 {
+        if n == nin + nargs { mut r = 1 }
+        if n == nargs && nin == 1 { mut r = 2 }
+    }
+}
+
+// The node nd is the coroutine f that yields, in form 1 or 2: its
+// parameters and its results against the edges.
+fn gp_check_yields(nd: i64, f: i64, form: i64) (r: i64)
+{
+    let params: i64 = 0
+    let p: i64 = 0
+    let par: i64 = 0
+    let ty: i64 = 0
+    let t: i64 = 0
+    let l: i64 = 0
+    mut r = 0
+    mut params = __mem_load(g_ast_a + f * 8)
+    if form == 1 {
+        mut p = __mem_load(nd + 40)
+        while p > 0 {
+            mut par = __mem_load(g_ast_a + params * 8)
+            mut ty = __mem_load(g_ast_a + par * 8)
+            mut t = 0
+            if ty_kind(ty) == TYK_CHAN {
+                mut t = ty_of(ty)
+            } else {
+                if ty != TY_I64 {
+                    mut r = error_at(__mem_load(nd + 16), "this parameter gets a channel of the graph, so its type is chan<TYPE>", __mem_load(g_ast_val + par * 8))
+                }
+            }
+            mut r = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), t)
+            mut params = __mem_load(g_ast_b + params * 8)
+            mut p = __mem_load(g_gp_port + p * 16 + 8)
+        }
+    }
+    while params != 0 {
+        mut par = __mem_load(g_ast_a + params * 8)
+        if ty_kind(__mem_load(g_ast_a + par * 8)) == TYK_CHAN {
+            mut r = error_at(__mem_load(nd + 16), "this parameter gets an argument of the node, not an edge: the edges come first", __mem_load(g_ast_val + par * 8))
+        }
+        mut params = __mem_load(g_ast_b + params * 8)
+    }
+    mut p = __mem_load(nd + 48)
+    mut l = __mem_load(g_ast_b + f * 8)
+    while p > 0 && l > 0 {
+        mut par = __mem_load(g_ast_a + l * 8)
+        mut r = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), ty_of(__mem_load(g_ast_a + par * 8)))
+        mut l = __mem_load(g_ast_b + l * 8)
+        mut p = __mem_load(g_gp_port + p * 16 + 8)
+    }
+    mut r = 0
+}
+
 // Compare the node nd with its function f, and note what that says about
 // the types of its edges.
 fn gp_check_node(nd: i64, f: i64) (r: i64)
@@ -5683,6 +5771,7 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
     let t: i64 = 0
     let nin: i64 = 0
     let nout: i64 = 0
+    let form: i64 = 0
     mut params = __mem_load(g_ast_a + f * 8)
     mut nin = gp_port_count(__mem_load(nd + 40))
     mut nout = gp_port_count(__mem_load(nd + 48))
@@ -5692,9 +5781,21 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
     mut r = 0
     if __mem_load(g_ast_kind + f * 8) == 24 {
         mut n = gp_count(params)
-        if n != nin + nout + gp_count(__mem_load(nd + 32)) {
+        // a coroutine that yields: its results are the edges it writes
+        mut form = gp_yield_form(nd, f, n, nin, nout)
+        __mem_store(nd + 88, form)
+        if form > 0 {
+            mut r = gp_check_yields(nd, f, form)
+        }
+        if form == 0 && n != nin + nout + gp_count(__mem_load(nd + 32)) {
             mut r = gp_count_error(nd, nin, nout, gp_count(__mem_load(nd + 32)), n)
-        } else {
+            if gp_count(__mem_load(g_ast_b + f * 8)) > 0 {
+                mut r = err_puts("  a coroutine that yields reads the channels among its parameters and writes one edge for each of its results stream<TYPE>, or, with no channel among its parameters, yields one value for each value of the one edge it reads; this one has ")
+                mut r = err_num(gp_count(__mem_load(g_ast_b + f * 8)))
+                mut r = err_puts(" results\n")
+            }
+        }
+        if form == 0 && n == nin + nout + gp_count(__mem_load(nd + 32)) {
             mut way = 0
             while way < 2 {
                 mut p = __mem_load(nd + 40 + way * 8)
@@ -6233,6 +6334,44 @@ fn gp_closure(nd: i64, name: string, co: i64) (r: i64)
     __mem_store(g_ast_b + last * 8, w)
     mut w = emit_call("__coro_create", head)
     mut r = gp_closure_of(nd, w, fr)
+}
+
+// The closure that makes the coroutine of a copy of node i, a coroutine
+// that yields (gp_yield_form): || graph_part(11, graph.nI,
+// __coro_create(NAME, the channels it reads, its arguments), FORM - 1),
+// the channels in form 1 only.
+fn gp_yield_closure(i: i64) (r: i64)
+{
+    let nd: i64 = 0
+    let head: i64 = 0
+    let last: i64 = 0
+    let w: i64 = 0
+    let p: i64 = 0
+    let fr: i64 = 0
+    let c: i64 = 0
+    let nv: string = 0
+    let ev: string = 0
+    mut nd = g_gp_node + i * 96
+    mut nv = gp_node_var(i)
+    mut fr = gp_free_add(__mem_load(nd + 64), nv)
+    mut head = emit_stmtlist(emit_ident(__mem_load(nd)), 0)
+    mut last = head
+    if __mem_load(nd + 88) == 1 {
+        mut p = __mem_load(nd + 40)
+        while p > 0 {
+            mut ev = gp_edge_var(__mem_load(g_gp_port + p * 16))
+            mut fr = gp_free_add(fr, ev)
+            mut w = emit_stmtlist(emit_call("graph_reads", gp_args(emit_ident(ev), 0, 0)), 0)
+            __mem_store(g_ast_b + last * 8, w)
+            mut last = w
+            mut p = __mem_load(g_gp_port + p * 16 + 8)
+        }
+    }
+    __mem_store(g_ast_b + last * 8, __mem_load(nd + 32))
+    mut c = emit_call("__coro_create", head)
+    __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
+    mut c = emit_call("graph_part", emit_stmtlist(emit_int(11), gp_args(emit_ident(nv), c, emit_int(__mem_load(nd + 88) - 1))))
+    mut r = gp_closure_of(nd, c, fr)
 }
 
 // --- parts of the library and routes as nodes ---
@@ -7549,7 +7688,11 @@ fn gp_write() (r: i64)
                     if ty > 0 {
                         mut f = gp_wide_closure(i, 12, __mem_load(nd), 0, 0, __mem_load(g_gp_edge + gp_first_edge(nd, 0) * 48 + 8), TY_I64)
                     } else {
-                        mut f = gp_closure(nd, __mem_load(nd), w)
+                        if w == 1 && __mem_load(nd + 88) > 0 {
+                            mut f = gp_yield_closure(i)
+                        } else {
+                            mut f = gp_closure(nd, __mem_load(nd), w)
+                        }
                     }
                 }
             } else {
@@ -7631,7 +7774,7 @@ fn gp_lower() (r: i64)
     mut r = gp_keep()
     mut bad = g_compile_errors
     if gp_function("graph_run") == 0 {
-        mut r = error_at(__mem_load(g_gp_graph + 8), "a graph needs the library: import \"lib/graph.al\"", __mem_load(g_gp_graph))
+        mut r = error_at(__mem_load(g_gp_graph + 8), "a graph needs lib/graph.al, which the compiler takes from the folder it runs in, and it is not there (a link lib to the folder lib of alang will do)", 0)
     }
     while g < g_gp_graphs {
         mut r = gp_open(g)
@@ -7756,64 +7899,74 @@ fn import_seen(p: i64) (r: i64)
 // read once, a later import of the same path is skipped.
 fn parse_import() (r: i64)
 {
-    let saved_src: i64 = 0
-    let saved_size: i64 = 0
-    let saved_pos: i64 = 0
-    let saved_tok_idx: i64 = 0
     let imp_path: i64 = 0
-    let imp_fp: i64 = 0
-    let imp_src: i64 = 0
-    let imp_size: i64 = 0
     mut r = advance()
     if cur_type() == 3 {
         mut imp_path = cur_val()
         mut r = advance()
-        if import_seen(imp_path) == 1 {
-            mut r = 0
-        } else {
-            mut imp_fp = fopen(imp_path, "r")
-            // See do_parse: a failed open is negative on Linux and a small
-            // positive error number on macOS, never 0.
-            if imp_fp < 3 {
-                mut r = parse_error("import: file not found")
-                mut r = 1
-            } else {
-                mut imp_src = read_whole(imp_fp)
-                mut imp_size = g_read_size
-                fclose(imp_fp)
-                mut saved_src = g_src
-                mut saved_size = g_size
-                mut saved_pos = g_pos
-                mut saved_tok_idx = g_tok_idx
-                let imp_tok_start: i64 = 0
-                mut imp_tok_start = g_tok_count
-                mut g_src = imp_src
-                mut g_size = imp_size
-                mut g_pos = 0
-                let saved_line: i64 = 0
-                mut saved_line = g_line
-                let saved_start_line: i64 = 0
-                mut saved_start_line = g_tok_start_line
-                mut g_line = 1
-                mut g_tok_start_line = 1
-                let saved_file: i64 = 0
-                mut saved_file = file_add(imp_path)
-                mut r = lex()
-                mut g_tok_idx = imp_tok_start
-                mut r = parse_program()
-                mut g_cur_file = saved_file
-                mut g_src = saved_src
-                mut g_size = saved_size
-                mut g_pos = saved_pos
-                mut g_tok_idx = saved_tok_idx
-                mut g_line = saved_line
-                mut g_tok_start_line = saved_start_line
-                mut r = 0
-            }
+        if import_file(imp_path) == 2 {
+            mut r = parse_error("import: file not found")
+            mut r = 1
         }
     } else {
         mut r = parse_error("import: expected string")
         mut r = 1
+    }
+}
+
+// The declarations of the file at imp_path (relative to the folder the
+// compiler runs in) go into the program, unless it is in already: 0, or 2
+// when there is no such file.  The tokens of the file go behind those
+// there are; parse_import and do_parse (lib/graph.al for a graph) use it.
+fn import_file(imp_path: i64) (r: i64)
+{
+    let saved_src: i64 = 0
+    let saved_size: i64 = 0
+    let saved_pos: i64 = 0
+    let saved_tok_idx: i64 = 0
+    let imp_fp: i64 = 0
+    let imp_src: i64 = 0
+    let imp_size: i64 = 0
+    mut r = 0
+    if import_seen(imp_path) == 0 {
+        mut imp_fp = fopen(imp_path, "r")
+        // See do_parse: a failed open is negative on Linux and a small
+        // positive error number on macOS, never 0.
+        if imp_fp < 3 {
+            mut r = 2
+        } else {
+            mut imp_src = read_whole(imp_fp)
+            mut imp_size = g_read_size
+            fclose(imp_fp)
+            mut saved_src = g_src
+            mut saved_size = g_size
+            mut saved_pos = g_pos
+            mut saved_tok_idx = g_tok_idx
+            let imp_tok_start: i64 = 0
+            mut imp_tok_start = g_tok_count
+            mut g_src = imp_src
+            mut g_size = imp_size
+            mut g_pos = 0
+            let saved_line: i64 = 0
+            mut saved_line = g_line
+            let saved_start_line: i64 = 0
+            mut saved_start_line = g_tok_start_line
+            mut g_line = 1
+            mut g_tok_start_line = 1
+            let saved_file: i64 = 0
+            mut saved_file = file_add(imp_path)
+            mut r = lex()
+            mut g_tok_idx = imp_tok_start
+            mut r = parse_program()
+            mut g_cur_file = saved_file
+            mut g_src = saved_src
+            mut g_size = saved_size
+            mut g_pos = saved_pos
+            mut g_tok_idx = saved_tok_idx
+            mut g_line = saved_line
+            mut g_tok_start_line = saved_start_line
+            mut r = 0
+        }
     }
 }
 
@@ -9400,6 +9553,7 @@ fn init_codegen() (r: i64)
 fn do_parse(arg1_ptr: string) (r: i64)
 {
     let fp: i64 = 0
+    let lib: string = "lib/graph.al"
     mut g_src_name = arg1_ptr
     mut fp = -1
     if arg1_ptr == 0 {
@@ -9427,6 +9581,10 @@ fn do_parse(arg1_ptr: string) (r: i64)
         mut g_tok_idx = 0
         mut g_reading = 1
         mut r = parse_program()
+        // a program with a graph has lib/graph.al without importing it
+        if g_gp_graphs > 0 && gp_function("graph_run") == 0 {
+            mut r = import_file(lib + 0)
+        }
         mut r = ty_resolve()
         if g_gp_graphs > 0 { mut r = gp_lower() }
         mut g_reading = 0
