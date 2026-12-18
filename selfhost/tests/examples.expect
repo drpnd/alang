@@ -176,6 +176,8 @@
 | 84
 == graph_records 0
 | 800 lines, 2997
+== graph_stages 0
+| 16 readings, 3390
 == http_server any
 == if_else 2
 == if_test 1
