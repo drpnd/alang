@@ -489,7 +489,11 @@ slower than before.
 
 Two daemons never run the same graph for a client: a hub that has lost its
 standby shows nothing more to the client and to pages before it knows
-whether the standby has taken over, and stops when it has.
+whether the standby has taken over, and stops when it has. A hub that was
+silent for a while may come back after its standby took over, without
+knowing it, and the new hub may call it as its own standby: of two daemons
+that have the graph, the one that has taken it over more often goes on
+with it, as the client came to that one later, and the other one stops.
 
 ### Between daemons
 

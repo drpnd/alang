@@ -283,6 +283,19 @@ try:
     is_right(g, 'after a silent daemon')
     quiet('after a silent daemon')
 
+    # the same, and the daemon that took over calls the silent one as its
+    # standby: the one that took the graph over goes on with it
+    g = keeping(3000, ms=4, hosts={'near': 'here', 'far': d.place, 'workers': [c.place, 'here']}, standby=[b.place, a.place])
+    g.follows()
+    a.p.send_signal(signal.SIGSTOP)
+    g.until(lambda l: l.get('takeover'))
+    time.sleep(1)
+    a.p.send_signal(signal.SIGCONT)
+    l = g.until(lambda l: l.get('standby'))
+    check('the silent daemon follows the one that took over', l and l['standby'] == url(a) and g.at is b, g.lines[-4:])
+    is_right(g, 'after a silent daemon that was called')
+    quiet('after a silent daemon that was called')
+
     # --- the client ---
     g = keeping(900, ms=4)
     for i in range(8):

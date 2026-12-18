@@ -304,9 +304,11 @@ struct Graph {
     me: Key40,          // 32 digits and a zero byte by chance, to know
                         // this daemon when it calls itself as a
                         // standby
-    taken_over: i64,    // 1 when the graph was taken over: hosts may
-                        // be away for a while also before it has
-                        // started
+    taken_over: i64,    // how many times the graph was taken over:
+                        // when it was, hosts may be away for a while
+                        // also before it has started. Of two daemons
+                        // that have the graph, the one with the larger
+                        // number goes on with it
     looked_at: i64,     // when stand_look looked the last time
     pages_heard: i64,   // when the pages heard of this daemon
     me_no: i64,         // 1 + the number of this daemon in the list,
@@ -2215,6 +2217,8 @@ fn far_request(p: *Part, step: i64) (r: i64) {
         mut r = buf_str(b, i64(&g.me))
         mut r = buf_str(b, "&seconds=")
         mut r = buf_num(b, g.seconds)
+        mut r = buf_str(b, "&takeovers=")
+        mut r = buf_num(b, g.taken_over)
     }
     if step != 1 && p.kind != 4 {
         let args: i64 = g.args + 16
@@ -2293,7 +2297,7 @@ fn far_refused(p: *Part, status: i64) (r: i64) {
     }
     if status == 409 && p.kind == 4 {
         // the standby was the hub when this daemon called it again
-        mut r = stand_taken(p.gr)
+        mut r = stand_taken(p.gr, "the daemon that it called runs it now")
     }
     if n > 0 {
         mut text[n] = 0

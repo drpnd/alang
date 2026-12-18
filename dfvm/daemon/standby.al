@@ -803,7 +803,7 @@ fn stand_frame(q: *Part, kind: i64, n: i64) (r: i64) {
         mut r = event_seen(g, n)
     }
     if kind == 84 {
-        mut r = stand_taken(g)
+        mut r = stand_taken(g, "the standby runs it now")
     }
 }
 
@@ -904,9 +904,9 @@ fn say_graph(g: *Graph) (r: i64) {
     mut r = say(": ")
 }
 
-// The standby runs the graph now: everything here stops, and nobody hears
-// of an end.
-fn stand_taken(g: *Graph) (r: i64) {
+// Another daemon runs the graph now (why, for the log): everything here
+// stops, and nobody hears of an end.
+fn stand_taken(g: *Graph, why: string) (r: i64) {
     let a: *Part = g.client_part
     mut r = 0
     if g.handed_over == 0 {
@@ -914,7 +914,8 @@ fn stand_taken(g: *Graph) (r: i64) {
         mut g.standby_state = 0
         mut g.in_event = 1
         mut r = say_graph(g)
-        mut r = say("the standby runs it now\n")
+        mut r = say(why)
+        mut r = say("\n")
         mut r = hub_over_at(g, "another daemon runs the graph now", 0)
         if a != 0 {
             mut r = client_stop(a)
@@ -966,8 +967,15 @@ struct Follow {
     spare2: i64
 }
 
-// POST /v1/programs/ID/standby?key=KEY&seconds=N&hub=DIGITS: the record, or
-// 0 when the answer is an error.
+// POST /v1/programs/ID/standby?key=KEY&seconds=N&hub=DIGITS&takeovers=N: the
+// record, or 0 when the answer is an error.
+//
+// A daemon that was silent for a while may find that its standby has taken
+// the graph over, and the two may call each other.  The one whose graph
+// was taken over more often goes on with it: the client has come to that
+// one later.  A daemon that has run the graph or followed it for another
+// one with fewer takeovers lets it go, and one with more says no (409), so
+// that the caller lets it go.
 fn stand_request(c: *Http, id: i64) (r: *Follow) {
     let t: [u8] = http_target(c)
     let p: [u8] = http_path(c)
@@ -983,6 +991,13 @@ fn stand_request(c: *Http, id: i64) (r: *Follow) {
     let seconds: i64 = run_seconds(q)
     let key: i64 = query_find(q, "key")
     let hub: i64 = query_find(q, "hub")
+    let more: i64 = query_find(q, "takeovers")
+    let takeovers: i64 = 0
+    let newer: i64 = 0
+    if more != 0 {
+        mut takeovers = number(cs(more))
+        mut e = cat_free(more)
+    }
     if key != 0 && hub != 0 {
         mut g = graph_key(cs(key), 0)
         mut here = stand_ended(cs(key))
@@ -990,6 +1005,13 @@ fn stand_request(c: *Http, id: i64) (r: *Follow) {
     if g != 0 {
         if g.follows == 0 {
             mut here = 1 + hub_same(cs(i64(&g.me)), cs(hub))
+        }
+        if here != 2 && g.taken_over < takeovers {
+            mut newer = 1
+            mut here = 0
+        }
+        if here == 0 && g.taken_over > takeovers {
+            mut here = 3
         }
     }
     if file_there(path) == 0 {
@@ -1004,6 +1026,14 @@ fn stand_request(c: *Http, id: i64) (r: *Follow) {
     if here == 1 {
         mut e = refuse(c, 409, "this daemon runs the graph now, or has run it to its end")
     } else {
+    if here == 3 {
+        mut e = refuse(c, 409, "this daemon follows the graph for a daemon that took it over later")
+    } else {
+    if newer == 1 && g.follows == 0 {
+        // the caller took it over after this daemon had it
+        mut e = stand_taken(g, "a daemon that took it over later runs it now")
+        mut e = refuse(c, 503, "this daemon ran the graph until another one took it over: ask again")
+    } else {
     if here == 2 {
         mut e = refuse(c, 400, "a daemon is no standby for itself")
     } else {
@@ -1013,6 +1043,10 @@ fn stand_request(c: *Http, id: i64) (r: *Follow) {
     if g_nruns >= g_max_runs {
         mut e = refuse(c, 503, "as many programs run as this daemon allows")
     } else {
+        if newer == 1 {
+            // what it followed is behind
+            mut e = stand_drop(g.follow, 2)
+        }
         mut r = __malloc(__size_of(Follow))
         mut r.run = run_new(c, id)
         mut r.conn = c
@@ -1021,6 +1055,8 @@ fn stand_request(c: *Http, id: i64) (r: *Follow) {
         mut r.wake = __chan_create(1)
         mut e = http_last(c)
         mut e = buf_str(&c.out, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: dfvm-standby\r\n\r\n")
+    }
+    }
     }
     }
     }
@@ -1205,7 +1241,7 @@ fn stand_take(g: *Graph) (r: i64) {
     mut r = stand_drop(f, 1)
     mut g.follow = 0
     mut g.follows = 0
-    mut g.taken_over = 1
+    mut g.taken_over = g.taken_over + 1
     mut g.client_away = now
     mut g.client_told = now
     if g.standby_url != 0 {
