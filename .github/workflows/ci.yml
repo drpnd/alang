@@ -9,6 +9,10 @@
 # fixed point there and to run the suites.
 #
 # The seed is built from a tag, so push the tags too (git push --tags).
+#
+# .github/ci-step.sh runs each suite and turns its result into an
+# annotation of the run (the counts, or the FAIL lines and the end of the
+# output), which can be read without signing in to GitHub.
 
 name: CI
 
@@ -40,35 +44,37 @@ jobs:
         with:
           deno-version: v2.x
       - name: The seed
-        run: selfhost/seed.sh
+        run: .github/ci-step.sh "The seed" selfhost/seed.sh
       - name: The fixed point
         run: |
-          selfhost/tests/run_fixed_point.sh "$RUNNER_TEMP/fp" | tee "$RUNNER_TEMP/fp.log"
+          .github/ci-step.sh "The fixed point" selfhost/tests/run_fixed_point.sh "$RUNNER_TEMP/fp" | tee "$RUNNER_TEMP/fp.log"
           grep -q '^PASS: fixed point' "$RUNNER_TEMP/fp.log"
           echo "ALANG_COMPILER=$RUNNER_TEMP/fp/g1/parser" >> "$GITHUB_ENV"
           echo "DFVM_AS=$RUNNER_TEMP/fp/g1/dfvm-as" >> "$GITHUB_ENV"
       - name: The language
-        run: selfhost/tests/run_tests.sh
+        run: .github/ci-step.sh "The language" selfhost/tests/run_tests.sh
       - name: DFVM
-        run: selfhost/tests/run_dfvm_tests.sh
+        run: .github/ci-step.sh "DFVM" selfhost/tests/run_dfvm_tests.sh
       - name: The examples
-        run: selfhost/tests/run_examples.sh
+        run: .github/ci-step.sh "The examples" selfhost/tests/run_examples.sh
       - name: The examples for the other systems
-        run: selfhost/tests/run_cross_compile.sh
+        run: .github/ci-step.sh "The examples for the other systems" selfhost/tests/run_cross_compile.sh
       - name: Kernels
-        run: selfhost/tests/run_kernel_tests.sh && selfhost/tests/run_vec_tests.sh
+        run: .github/ci-step.sh "Kernels" selfhost/tests/run_kernel_tests.sh
+      - name: Vector kernels
+        run: .github/ci-step.sh "Vector kernels" selfhost/tests/run_vec_tests.sh
       - name: Pages (WebAssembly)
-        run: selfhost/tests/run_web_tests.sh
+        run: .github/ci-step.sh "Pages (WebAssembly)" selfhost/tests/run_web_tests.sh
       - name: The graph of a program
-        run: selfhost/tests/run_graph_tests.sh
+        run: .github/ci-step.sh "The graph of a program" selfhost/tests/run_graph_tests.sh
       - name: The libraries
-        run: lib/tests/run.sh
+        run: .github/ci-step.sh "The libraries" lib/tests/run.sh
       - name: dfvmd
-        run: dfvm/daemon/tests/run.sh
+        run: .github/ci-step.sh "dfvmd" dfvm/daemon/tests/run.sh
       - name: The proofs
-        run: examples/zkp/tests/run.sh
+        run: .github/ci-step.sh "The proofs" examples/zkp/tests/run.sh
       - name: The programs of the guide
-        run: python3 docs/guide/check_samples.py
+        run: .github/ci-step.sh "The programs of the guide" python3 docs/guide/check_samples.py
       - name: The tools for Linux
         run: |
           mkdir -p linux
@@ -95,19 +101,19 @@ jobs:
         run: |
           chmod +x "$RUNNER_TEMP/tools/parser" "$RUNNER_TEMP/tools/dfvm-as"
           ALANG_COMPILER="$RUNNER_TEMP/tools/parser" DFVM_AS="$RUNNER_TEMP/tools/dfvm-as" \
-            selfhost/tests/run_fixed_point.sh "$RUNNER_TEMP/fp" | tee "$RUNNER_TEMP/fp.log"
+            .github/ci-step.sh "The fixed point" selfhost/tests/run_fixed_point.sh "$RUNNER_TEMP/fp" | tee "$RUNNER_TEMP/fp.log"
           grep -q '^PASS: fixed point' "$RUNNER_TEMP/fp.log"
           echo "ALANG_COMPILER=$RUNNER_TEMP/fp/g1/parser" >> "$GITHUB_ENV"
           echo "DFVM_AS=$RUNNER_TEMP/fp/g1/dfvm-as" >> "$GITHUB_ENV"
       - name: The language
-        run: selfhost/tests/run_tests.sh
+        run: .github/ci-step.sh "The language" selfhost/tests/run_tests.sh
       - name: DFVM
-        run: selfhost/tests/run_dfvm_tests.sh
+        run: .github/ci-step.sh "DFVM" selfhost/tests/run_dfvm_tests.sh
       - name: The examples
-        run: selfhost/tests/run_examples.sh
+        run: .github/ci-step.sh "The examples" selfhost/tests/run_examples.sh
       - name: Kernels
-        run: selfhost/tests/run_kernel_tests.sh
+        run: .github/ci-step.sh "Kernels" selfhost/tests/run_kernel_tests.sh
       - name: The libraries
-        run: lib/tests/run.sh
+        run: .github/ci-step.sh "The libraries" lib/tests/run.sh
       - name: dfvmd
-        run: dfvm/daemon/tests/run.sh
+        run: .github/ci-step.sh "dfvmd" dfvm/daemon/tests/run.sh

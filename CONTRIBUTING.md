@@ -40,7 +40,11 @@ wrote on another machine.
 
 All tests should pass before submitting a PR. CI
 (`.github/workflows/ci.yml`) runs the fixed point and the main suites on
-every push and pull request, on macOS and Linux.
+every push and pull request, on macOS and Linux. Each suite runs through
+`.github/ci-step.sh`, which puts its counts, or its FAIL lines and the
+end of its output, in an annotation of the run: the page of the run shows
+them also to those who are not signed in to GitHub, who cannot see the
+logs.
 
 ### 3. Verify Self-Hosting Fixed Point
 
