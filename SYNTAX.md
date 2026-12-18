@@ -947,10 +947,11 @@ writes only its own steps:
   `reduce` keeps what it has from one value to the next and does not.
 - The parts hand the values on in batches of up to 64, so a chain of parts
   is fast even when each step is small.
-- A page has no files and no sockets: `source` and a sink to a file or a
-  connection stop the graph there. In a graph that a daemon runs on
-  several hosts, `source("stdin")` is not there either: the standard input
-  of such a part is its link to the daemon.
+- A page has the files and the input that it was given (`web/alang.js`),
+  and no sockets: a source or a sink with `tcp:` or `tcp-listen:` stops
+  the graph there. In a graph that a daemon runs on several hosts,
+  `source("stdin")` is not there: the standard input of such a part is its
+  link to the daemon.
 
 #### A route as a node
 

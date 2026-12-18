@@ -84,6 +84,9 @@ print("waits_test: ok")' "$WORK/waits_test" || fails=$((fails + 1))
         web=()
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/graph_parts.dfasm" "$WORK/graph_parts.wasm" --exec --target=web --host-stubs; then
             web=("$WORK/graph_parts.wasm" "$ROOT/selfhost/tests/web_run.js")
+            if "$DFVM_AS" "$WORK/graph_io.dfasm" "$WORK/graph_io.wasm" --exec --target=web --host-stubs; then
+                web+=("$WORK/graph_io.wasm")
+            fi
         fi
         mkdir -p "$WORK/files"
         python3 "$ROOT/lib/tests/graph_parts_check.py" "$WORK/graph_parts_test" "$WORK/graph_io_test" "$WORK/files" \

@@ -741,9 +741,9 @@ A GRAPH OF PARTS
 The place may be any expression that gives a string, such as
 `graph_arg(0)`; one written as a string is checked by the compiler. A
 part that cannot go on stops the graph with a message, for example
-`graph main: source: cannot open the file numbers.bin`. A page has no
-files and no sockets, so `source` and sinks to files and connections stop
-the graph there; the other parts and `sink("stdout")` work.
+`graph main: source: cannot open the file numbers.bin`. A page has the
+files and the input that it was given and no sockets, so a source or a
+sink with `tcp:` or `tcp-listen:` stops the graph there.
 
 ### A route as a node
 

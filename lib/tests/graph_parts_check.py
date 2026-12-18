@@ -2,11 +2,12 @@
 """Check the parts of lib/graph.al with the programs of graph_parts_test.al
 and graph_io_test.al:
 
-  python3 graph_parts_check.py PARTS IO DIR PORT [WASM WEB_RUN]
+  python3 graph_parts_check.py PARTS IO DIR PORT [WASM WEB_RUN IO_WASM]
 
 DIR is a directory for files, PORT and PORT + 1 are free TCP ports of this
-machine.  WASM is the program PARTS as a WebAssembly module, which deno
-runs with the script WEB_RUN (selfhost/tests/web_run.js).
+machine.  WASM and IO_WASM are the programs PARTS and IO as WebAssembly
+modules, which deno runs with the script WEB_RUN
+(selfhost/tests/web_run.js).
 """
 import os, socket, struct, subprocess, sys, threading
 
@@ -124,6 +125,26 @@ check('messages from the standard input', (s, err) == (0, '') and out == shifted
       (s, out[:100], err))
 s, out, err = run([io], 'file:' + path('none'), 'file:' + path('out'), 'stdin', 'stdout')
 check('nothing on the standard input', (s, out, err) == (0, b'', ''), (s, out[:100], err))
+
+# a page has the files and the input that it was given, and no sockets
+if len(sys.argv) > 7:
+    web = ['deno', 'run', '-A', sys.argv[6], sys.argv[7]]
+    s, out, err = run(web, 'file:' + path('odd'), 'file:' + path('out'), 'file:' + path('text'), 'file:' + path('old'))
+    check('web: files', (s, out, err) == (0, b'', '') and read('out') == doubled(read('odd')) and read('old') == shifted(text),
+          (s, out[:100], err, len(read('out')), len(read('old'))))
+    s, out, err = run(web, 'stdin', 'stdout', 'file:' + path('text'), 'file:' + path('out'), stdin=numbers(300))
+    check('web: numbers from the standard input', (s, err) == (0, '')
+          and out.decode().split() == [str(2 * x) for x in range(300)] and read('out') == shifted(text), (s, out[:100], err))
+    # what a page prints is text, so the bytes go to a file
+    s, out, err = run(web, 'file:' + path('numbers'), 'file:' + path('out'), 'stdin', 'file:' + path('old'), stdin=text)
+    check('web: messages from the standard input', (s, out, err) == (0, b'', '') and read('old') == shifted(text)
+          and read('out') == doubled(numbers(1000)), (s, out[:100], err))
+    for name, args in (('source', ['tcp:%d' % port, 'stdout', 'stdin', 'stdout']),
+                       ('source', ['tcp-listen:%d' % port, 'stdout', 'stdin', 'stdout']),
+                       ('sink', ['stdin', 'tcp:%d' % port, 'stdin', 'stdout'])):
+        s, out, err = run(web, *args)
+        check('web: no sockets, ' + args[0 if name == 'source' else 1].split(':')[0],
+              s == 1 and f'graph io: {name}: a page has no sockets' in err, (s, out[:100], err))
 
 # what goes wrong
 for name, args, text_ in (

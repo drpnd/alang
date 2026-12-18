@@ -1587,7 +1587,9 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
     let fd: i64 = 0 - 1
     let s: i64 = 0
     let waits: i64 = 1
-    if __target_os() == 3 { mut s = graph_part_fail(p, "a page has no", "source") }
+    let web: i64 = 0
+    if __target_os() == 3 { mut web = 1 }
+    if web == 1 && (kind == 1 || kind == 2) { mut s = graph_part_fail(p, "a page has no", "sockets") }
     if kind == 3 {
         mut fd = __os_open(uri + 5, 0)
         mut waits = 0
@@ -1595,6 +1597,8 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
     }
     if kind == 4 {
         mut fd = 0
+        // a page has its input whole
+        if web == 1 { mut waits = 0 }
         if g_gr_part != 0 { mut s = graph_part_fail(p, "the standard input of a part of a graph is the link to its daemon", "") }
     }
     if kind == 1 {
@@ -1736,7 +1740,6 @@ coro graph_sink(p: *GraphPart) {
     mut s = buf_init(b, 2048)
     if kind == 5 { mut fd = 1 }
     if kind == 3 {
-        if __target_os() == 3 { mut s = graph_part_fail(p, "a page has no", "files") }
         mut fd = __os_create(uri + 5, 420)
         if fd < 0 { mut s = graph_part_fail(p, "cannot write the file", uri + 5) }
     }
