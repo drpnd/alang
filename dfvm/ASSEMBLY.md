@@ -491,6 +491,18 @@ from chunks of 64 KiB that stay with the program; a larger piece is an
 and `free`, and for structs on their way through a channel. In alang they
 are `__heap_alloc(n)` and `__heap_free(p, n)`.
 
+The lists of free pieces have one lock. A struct on its way through a
+channel is a piece that one coroutine asks for and another gives back,
+for every value, so every worker of a scheduler (see "The scheduler")
+has lists of its own for the five smallest sizes, up to 80 bytes, in its
+record (+40: the first piece and the number of pieces of each size). A
+coroutine that a worker runs takes from there and gives back to there
+without the lock; an empty list gets 16 pieces at once, a list with more
+than 48 gives 32 back, and all go back when the run of the worker ends.
+With 20 chains of nodes that hand each other structs, 300,000 values
+each took 3.5 s before (41 s of processor time, most of it waiting for
+the lock) and take 0.17 s now (M5 Max).
+
 `coro_create` takes the function of the coroutine, followed by the
 coroutine's arguments. The function is written `push_fn_name @counter`,
 which is another name of `push_fn`: in bytecode the code offset of the

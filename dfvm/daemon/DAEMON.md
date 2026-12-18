@@ -205,6 +205,14 @@ over the hub. When the graph fails, the last line says why and on which
 host: `{"error":"ended by signal 11","host":"right","ms":40,"edges":[...]}`,
 with the `reason` `"time"` or `"stopped"` as for a run.
 
+**Values.** What goes from one host to another are numbers, `bool`,
+messages (`msg`) and structs of those; the compiler refuses a graph in
+which a string, a slice, an address or a struct that holds one would
+(`SYNTAX.md`, "Types on the edges"). A struct travels as its bytes, 8 for
+each number in it, and the first line shows its edge as
+`{"type":"msg","of":"Point"}`: to the daemons it is a message of that
+many bytes.
+
 **Edges.** The size of an edge, `chan<i64>(8)`, holds between hosts, too:
 its writers on one host may be that many values ahead of what the readers
 have got, and then they wait. So nothing is lost and no memory fills up

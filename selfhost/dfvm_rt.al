@@ -1061,7 +1061,8 @@ fn rt_coro_port(c: i64) (r: i64)
 //        two workers never write the same line of a cache: +0 the lock
 //        of its queue, +8 first, +16 last, +24 count, +32 a count of
 //        what the worker does (every coroutine it takes and every
-//        channel builtin of the coroutines it runs)
+//        channel builtin of the coroutines it runs), +40 to +119 the
+//        pieces of the heap that it holds (see "The heap")
 // A coroutine of the scheduler holds the address of the scheduler at +48
 // of its frame.  The word +56 is the next coroutine of the queue or the
 // waiting list it is in, and the record of its worker while it runs.
@@ -1804,6 +1805,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
     if on == 1 {
         mut res = __atomic_add(q + 104, 0 - 1)
     }
+    mut res = rt_heap_flush(rec + 40)
     // the worker that waits in poll is to see the end too
     mut res = rt_io_kick(q)
     if __atomic_add(q + 72, 0 - 1) == 1 {
@@ -2216,6 +2218,67 @@ fn rt_alloc_record(size: i64) (r: i64)
 //   +264  the next free byte of the chunk in use
 //   +272  the end of that chunk
 //   +320  40 lists of free pieces, one for each size
+//
+// A struct on its way through a channel is a piece that one coroutine
+// asks for and another gives back, for every value.  So that the workers
+// of a scheduler do not all wait for the one lock, each has lists of its
+// own for the five smallest sizes (up to 80 bytes), in its record (+40:
+// for each size the first piece and how many there are).  A coroutine
+// that a worker runs takes from there and gives back to there without the
+// lock.  A list that is empty gets 16 pieces from the heap at once, one
+// with more than 48 gives 32 back, and all go back when the run of the
+// worker ends (rt_heap_flush).
+
+// The lists of the worker that runs this coroutine: the address of the
+// one for the size number k, or 0 when no worker does or the size has
+// none.
+fn rt_heap_own(k: i64) (r: i64)
+{
+    let co: i64 = 0
+    let w: i64 = 0
+    mut r = 0
+    if k < 5 {
+        // as rt_chan_worker, which a program without channels does not
+        // have
+        mut co = __coro_self()
+        if co != 0 {
+            mut w = __mem_load(co + 56) - __mem_load(co + 48)
+            if w >= 4096 {
+                if w < 12288 {
+                    mut r = __mem_load(co + 56) + 40 + k * 16
+                }
+            }
+        }
+    }
+}
+
+// The pieces in the lists at l, those of a worker, go back to the heap.
+fn rt_heap_flush(l: i64) (r: i64)
+{
+    let d: i64 = 0
+    let k: i64 = 0
+    let first: i64 = 0
+    let last: i64 = 0
+    let j: i64 = 0
+    mut d = __rt_data()
+    while k < 5 {
+        mut first = __mem_load(l + k * 16)
+        if first != 0 {
+            mut last = first
+            while __mem_load(last) != 0 {
+                mut last = __mem_load(last)
+            }
+            mut j = rt_par_lock(d + 48)
+            __mem_store(last, __mem_load(d + 320 + k * 8))
+            __mem_store(d + 320 + k * 8, first)
+            mut j = rt_par_unlock(d + 48)
+            __mem_store(l + k * 16, 0)
+            __mem_store(l + k * 16 + 8, 0)
+        }
+        mut k = k + 1
+    }
+    mut r = 0
+}
 
 // The number of the smallest size that holds n bytes (1 to 32768).
 fn rt_heap_class(n: i64) (r: i64)
@@ -2273,6 +2336,8 @@ fn rt_heap_alloc(n: i64) (r: i64)
     let p: i64 = 0
     let left: i64 = 0
     let j: i64 = 0
+    let own: i64 = 0
+    let q: i64 = 0
     mut d = __rt_data()
     if n <= 0 { mut n = 1 }
     if n > 32768 {
@@ -2280,6 +2345,44 @@ fn rt_heap_alloc(n: i64) (r: i64)
     } else {
         mut k = rt_heap_class(n)
         mut size = rt_heap_class_size(k)
+        mut own = rt_heap_own(k)
+        if own != 0 {
+            if __mem_load(own) == 0 {
+                // 16 pieces at once: free ones, then from the chunk in use
+                mut j = rt_par_lock(d + 48)
+                mut left = 16
+                while left > 0 {
+                    mut q = __mem_load(d + 320 + k * 8)
+                    if q != 0 {
+                        __mem_store(d + 320 + k * 8, __mem_load(q))
+                    } else {
+                        mut q = __mem_load(d + 264)
+                        if __mem_load(d + 272) - q >= size {
+                            __mem_store(d + 264, q + size)
+                        } else {
+                            mut q = 0
+                        }
+                    }
+                    if q != 0 {
+                        __mem_store(q, __mem_load(own))
+                        __mem_store(own, q)
+                        __mem_store(own + 8, __mem_load(own + 8) + 1)
+                        mut left = left - 1
+                    } else {
+                        mut left = 0
+                    }
+                }
+                mut j = rt_par_unlock(d + 48)
+            }
+            mut p = __mem_load(own)
+            if p != 0 {
+                __mem_store(own, __mem_load(p))
+                __mem_store(own + 8, __mem_load(own + 8) - 1)
+                mut j = rt_heap_zero(p, size)
+            }
+        }
+    }
+    if (n <= 32768) & (p == 0) {
         mut j = rt_par_lock(d + 48)
         mut p = __mem_load(d + 320 + k * 8)
         if p != 0 {
@@ -2327,17 +2430,43 @@ fn rt_heap_free(p: i64, n: i64) (r: i64)
     let d: i64 = 0
     let k: i64 = 0
     let j: i64 = 0
+    let own: i64 = 0
+    let last: i64 = 0
+    let c: i64 = 0
     if p != 0 {
         if n <= 0 { mut n = 1 }
         if n > 32768 {
             mut j = __release(p, n)
         } else {
             mut d = __rt_data()
+            mut own = rt_heap_own(rt_heap_class(n))
             mut k = d + 320 + rt_heap_class(n) * 8
-            mut j = rt_par_lock(d + 48)
-            __mem_store(p, __mem_load(k))
-            __mem_store(k, p)
-            mut j = rt_par_unlock(d + 48)
+            if own != 0 {
+                __mem_store(p, __mem_load(own))
+                __mem_store(own, p)
+                mut c = __mem_load(own + 8) + 1
+                __mem_store(own + 8, c)
+                if c > 48 {
+                    // the 32 that came last go back to the heap
+                    mut last = p
+                    mut j = 1
+                    while j < 32 {
+                        mut last = __mem_load(last)
+                        mut j = j + 1
+                    }
+                    __mem_store(own, __mem_load(last))
+                    __mem_store(own + 8, c - 32)
+                    mut j = rt_par_lock(d + 48)
+                    __mem_store(last, __mem_load(k))
+                    __mem_store(k, p)
+                    mut j = rt_par_unlock(d + 48)
+                }
+            } else {
+                mut j = rt_par_lock(d + 48)
+                __mem_store(p, __mem_load(k))
+                __mem_store(k, p)
+                mut j = rt_par_unlock(d + 48)
+            }
         }
     }
     mut r = 0

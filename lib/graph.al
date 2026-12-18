@@ -101,6 +101,9 @@ struct GraphEdge {
     type: string,       // the type of its values
     size: i64,          // how many values fit
     is_msg: i64,        // 1 when its values are messages
+    box: i64,           // for a struct or a slice the bytes of a value: it
+                        // goes through the channel as the address of a
+                        // copy on the heap.  0: a value is one word
     writers: i64,       // how many copies of nodes here write it
     readers: i64,       // and read it
     far_writers: i64,   // 1 when nodes of other hosts write it
@@ -391,7 +394,7 @@ fn graph_uses(n: i64) (r: i64) {
 }
 
 // One more edge: its number.
-fn graph_edge(name: string, type: string, size: i64) (r: i64) {
+fn graph_edge(name: string, type: string, size: i64, box: i64) (r: i64) {
     if size < 1 { mut r = graph_fail("the size of an edge is at least 1") }
     if size > 1048576 { mut r = graph_fail("the size of an edge is at most 1048576") }
     if g_gr_edges >= 65535 { mut r = graph_fail("a graph has at most 65535 edges") }
@@ -401,7 +404,7 @@ fn graph_edge(name: string, type: string, size: i64) (r: i64) {
         mut g_gr_edge_room = room
     }
     let e = &g_gr_edge[g_gr_edges]
-    mut *e = GraphEdge { name: graph_full(name), type: type, size: size, is_msg: graph_same(type, "msg") }
+    mut *e = GraphEdge { name: graph_full(name), type: type, size: size, is_msg: graph_same(type, "msg"), box: box }
     mut r = g_gr_edges
     mut g_gr_edges = g_gr_edges + 1
 }
@@ -538,6 +541,8 @@ fn graph_json(b: *Buf) (r: i64) {
         mut r = buf_str(b, "{\"name\":\"")
         mut r = buf_str(b, e.name)
         mut r = buf_str(b, "\",\"type\":\"")
+        // between hosts a struct is a message of its bytes
+        if e.box > 0 { mut r = buf_str(b, "msg\",\"of\":\"") }
         mut r = buf_str(b, e.type)
         mut r = buf_str(b, "\",\"size\":")
         mut r = buf_num(b, e.size)
@@ -941,6 +946,43 @@ fn graph_stuck() (r: i64) {
     mut r = __os_exit(1)
 }
 
+// --- values that are more than a word ---------------------------------------
+
+// The value v of the edge e is not needed any more.
+fn graph_free(e: *GraphEdge, v: i64) (r: i64) {
+    mut r = 0
+    if v != 0 {
+        if e.is_msg == 1 { mut r = msg_free(v) }
+        if e.box > 0 { mut r = __heap_free(v, e.box) }
+    }
+}
+
+// 1 when a value of the edge e goes to another host as a message: it is
+// one, or a struct, which goes as its bytes.
+fn graph_wide(e: *GraphEdge) (r: i64) {
+    mut r = e.is_msg
+    if e.box > 0 { mut r = 1 }
+}
+
+// The value v of the edge e as it goes to another host.
+fn graph_far(e: *GraphEdge, v: i64) (r: i64) {
+    mut r = v
+    if e.box > 0 {
+        let m: msg = msg_new(e.box)
+        if m == 0 { let f: i64 = graph_fail("not enough memory") }
+        let s: i64 = msg_move(i64(m) + 16, v, e.box)
+        mut s = __heap_free(v, e.box)
+        mut r = i64(m)
+    }
+}
+
+// A copy of n bytes at address v on the heap.
+fn graph_box(v: i64, n: i64) (r: i64) {
+    mut r = __heap_alloc(n)
+    if r == 0 { let f: i64 = graph_fail("not enough memory") }
+    let s: i64 = msg_move(r, v, n)
+}
+
 // --- the end of nodes and edges --------------------------------------------
 
 // No node here writes the edge e any more, or reads it.
@@ -965,7 +1007,7 @@ fn graph_no_reader(e: *GraphEdge) (r: i64) {
         mut r = __chan_close(c)
         while __chan_len(c) > 0 {
             mut v = __chan_recv(c)
-            if e.is_msg == 1 { mut r = msg_free(v) }
+            mut r = graph_free(e, v)
         }
     }
     mut r = 0
@@ -1092,17 +1134,17 @@ fn graph_results(w: *GraphWork) (r: i64) {
         let e = &g_gr_edge[o.edge]
         let c: i64 = o.ch
         while __chan_len(c) > 0 {
-            let v: i64 = __chan_recv(c)
+            let v: i64 = graph_far(e, __chan_recv(c))
             let n: i64 = 8
             if w.value < 0 {
                 mut r = graph_fail("a node on a group of hosts may send only while it works on a value")
             }
-            if e.is_msg == 1 { mut n = graph_item_size(msg_len(v)) }
+            if graph_wide(e) == 1 { mut n = graph_item_size(msg_len(v)) }
             if buf_len(b) + n > 268430000 { mut r = graph_fail("the results of one value are too large") }
             if buf_room(b, 8 + n) == 0 { mut r = graph_fail("not enough memory") }
             let p: i64 = buf_ptr(b) + buf_len(b)
             __mem_store(p, o.edge)
-            if e.is_msg == 1 { mut r = graph_item_put(p + 8, v) } else { __mem_store(p + 8, v) }
+            if graph_wide(e) == 1 { mut r = graph_item_put(p + 8, v) } else { __mem_store(p + 8, v) }
             mut b.len = buf_len(b) + 8 + n
             mut w.count = w.count + 1
         }
@@ -1206,8 +1248,11 @@ coro graph_each(from: chan<i64>, f: i64) {
 //
 // The compiler writes graph_part(KIND, NODE, F, X) into the closure of such
 // a node, which gives the coroutine of a copy.  A value is one word here,
-// whatever its type.  The parts take what an edge has with one call, up to
-// 64 values, and hand it on with one call.
+// whatever its type: a number, the bits of a float, a message, an address,
+// and for a struct or a slice the address of its copy on the heap, as the
+// channel has it.  For those the compiler wraps F, so that F gets the
+// struct and the part the word.  The parts take what an edge has with one
+// call, up to 64 values, and hand it on with one call.
 
 struct GraphPart {
     kind: i64,          // 1 source, 2 sink, 3 map, 4 filter, 5 reduce,
@@ -1224,6 +1269,8 @@ struct GraphPart {
     open: i64,          // how many of them are read
     in_msg: i64,        // 1 when it reads messages
     out_msg: i64,       // 1 when it writes them
+    in_box: i64,        // the bytes of a struct or a slice that it reads
+    out_box: i64,       // and writes; 0: one word
     type: string,       // the type of the values of its first edge
     buf: i64,           // 64 values that came, and behind them 64 for
                         // every edge it writes
@@ -1282,12 +1329,14 @@ fn graph_part(kind: i64, i: i64, f: i64, x: i64) (r: i64) {
         let port = &g_gr_port[n.writes]
         let e = &g_gr_edge[port.edge]
         mut p.out_msg = e.is_msg
+        mut p.out_box = e.box
         mut p.type = e.type
     }
     if n.reads != 0 {
         let port = &g_gr_port[n.reads]
         let e = &g_gr_edge[port.edge]
         mut p.in_msg = e.is_msg
+        mut p.in_box = e.box
         mut p.type = e.type
     }
     mut r = 0
@@ -1327,10 +1376,21 @@ fn graph_io(kind: i64, i: i64, uri: string) (r: i64) {
     mut r = graph_part(kind, i, 0, i64(uri))
 }
 
-// The value v is dropped.
+// The value v, which the part read, is dropped; and one that it would
+// have written.
 fn graph_drop(p: *GraphPart, v: i64) (r: i64) {
     mut r = 0
-    if p.in_msg == 1 && v != 0 { mut r = msg_free(v) }
+    if v != 0 {
+        if p.in_msg == 1 { mut r = msg_free(v) }
+        if p.in_box > 0 { mut r = __heap_free(v, p.in_box) }
+    }
+}
+fn graph_drop_out(p: *GraphPart, v: i64) (r: i64) {
+    mut r = 0
+    if v != 0 {
+        if p.out_msg == 1 { mut r = msg_free(v) }
+        if p.out_box > 0 { mut r = __heap_free(v, p.out_box) }
+    }
 }
 
 // The value v is for the edge number j that the part writes.
@@ -1338,7 +1398,7 @@ fn graph_put(p: *GraphPart, j: i64, v: i64) (r: i64) {
     let k: i64 = __mem_load(p.count + j * 8)
     mut r = 0
     if __mem_load(p.dead + j * 8) == 1 {
-        if p.out_msg == 1 && v != 0 { mut r = msg_free(v) }
+        mut r = graph_drop_out(p, v)
     } else {
         __mem_store(p.buf + (j + 1) * 512 + k * 8, v)
         __mem_store(p.count + j * 8, k + 1)
@@ -1378,6 +1438,7 @@ fn graph_step(p: *GraphPart, m: i64) (r: i64) {
                 if __mem_load(p.dead + j * 8) == 0 {
                     let c: i64 = v
                     if p.in_msg == 1 && v != 0 { mut c = i64(msg_of(msg_bytes(v))) }
+                    if p.in_box > 0 && v != 0 { mut c = graph_box(v, p.in_box) }
                     mut r = graph_put(p, j, c)
                 }
             }
@@ -1426,11 +1487,8 @@ fn graph_step(p: *GraphPart, m: i64) (r: i64) {
 fn graph_unsent(p: *GraphPart, j: i64, at: i64, k: i64) (r: i64) {
     __mem_store(p.dead + j * 8, 1)
     mut p.open = p.open - 1
-    if p.out_msg == 1 {
-        for i in 0..k {
-            let v: i64 = __mem_load(at + i * 8)
-            if v != 0 { mut r = msg_free(v) }
-        }
+    if p.out_msg == 1 || p.out_box > 0 {
+        for i in 0..k { mut r = graph_drop_out(p, __mem_load(at + i * 8)) }
     }
     mut r = 0
 }
@@ -1492,7 +1550,7 @@ coro graph_reduce(p: *GraphPart) {
         let m: i64 = __chan_recv_n(from, p.buf, 64)
         for i in 0..m { mut acc = __call_fn(f, __mem_load(p.buf + i * 8), acc) }
     }
-    let s: i64 = __chan_send_b(__mem_load(p.outs), acc)
+    if __chan_send_b(__mem_load(p.outs), acc) != 1 { let s: i64 = graph_drop_out(p, acc) }
 }
 
 // "NODE: TEXT NAME" stops the graph.
@@ -1576,9 +1634,9 @@ fn graph_uri_kind(uri: i64) (r: i64) {
 // source(URI): the bytes of a file ("file:PATH"), of one connection to a
 // port of this machine ("tcp-listen:PORT") or of a connection to one
 // ("tcp:PORT"), or of the standard input ("stdin").  For an edge of
-// numbers 8 bytes are a value, lowest byte first, and what is left at the
-// end is dropped; for an edge of messages every piece that is read, of up
-// to 64 KiB, is a message.
+// numbers 8 bytes are a value, lowest byte first, for an edge of structs
+// the bytes of one, and what is left at the end is dropped; for an edge of
+// messages every piece that is read, of up to 64 KiB, is a message.
 coro graph_source(p: *GraphPart) (r: stream<i32>) {
     let me: i64 = __coro_self()
     let uri: i64 = p.x
@@ -1619,22 +1677,32 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
     let open: i64 = 1
     let have: i64 = 0
     let m: msg = 0
+    // the bytes come to raw, and the words that go on are at p.buf: the
+    // numbers themselves, a message, or the addresses of structs
     let at: i64 = p.buf
+    let raw: i64 = p.buf
     let size: i64 = 512
+    let vs: i64 = 8
+    if p.out_box > 0 {
+        mut vs = p.out_box
+        mut size = vs * 64
+        mut raw = __malloc(size)
+        if raw == 0 { mut s = graph_fail("not enough memory") }
+    }
     while open == 1 {
         if p.out_msg == 1 {
             mut m = msg_new(65536)
             if m == 0 { mut s = graph_fail("not enough memory") }
-            mut at = i64(m) + 16
+            mut raw = i64(m) + 16
             mut size = 65536
             mut have = 0
         }
         if waits == 1 { mut s = __io_wait(fd, 1) }
         let n: i64 = 0
         if kind == 3 || kind == 4 {
-            mut n = __os_read(fd, at + have, size - have)
+            mut n = __os_read(fd, raw + have, size - have)
         } else {
-            mut n = __socket_recv(fd, at + have, size - have, 0)
+            mut n = __socket_recv(fd, raw + have, size - have, 0)
         }
         if n == 0 - 4 { mut n = 0 - 1 } else {
             if n <= 0 { mut open = 0 }
@@ -1643,15 +1711,17 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
         if p.out_msg == 1 {
             if n > 0 {
                 mut s = msg_cut(m, n)
-                __mem_store(p.buf, i64(m))
+                __mem_store(at, i64(m))
                 mut k = 1
             } else {
                 mut s = msg_free(m)
             }
-            mut at = p.buf
         } else {
             if n > 0 { mut have = have + n }
-            mut k = have / 8
+            mut k = have / vs
+            if p.out_box > 0 {
+                for i in 0..k { __mem_store(at + i * 8, graph_box(raw + i * vs, vs)) }
+            }
         }
         let sent: i64 = 0
         while sent < k {
@@ -1660,7 +1730,7 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
                 mut sent = sent + w
             } else {
                 if w < 0 {
-                    if p.out_msg == 1 { mut s = msg_free(__mem_load(at + sent * 8)) }
+                    for i in sent..k { mut s = graph_drop_out(p, __mem_load(at + i * 8)) }
                     mut open = 0
                     mut sent = k
                 } else {
@@ -1673,8 +1743,8 @@ coro graph_source(p: *GraphPart) (r: stream<i32>) {
         }
         if p.out_msg == 0 && k > 0 {
             // the bytes of a value that is not whole yet
-            __mem_store(at, __mem_load(at + k * 8))
-            mut have = have - k * 8
+            mut have = have - k * vs
+            if have > 0 { mut s = msg_move(raw, raw + k * vs, have) }
         }
     }
     if kind != 4 { mut s = __os_close(fd) }
@@ -1726,8 +1796,9 @@ fn graph_text(b: *Buf, type: string, v: i64) (r: i64) {
 // sink(URI): "stdout" prints every value on a line of its own, as println
 // does, and writes the bytes of a message as they are.  "file:PATH", a
 // new file, and "tcp:PORT", a connection to a port of this machine, get
-// the 8 bytes of every number, lowest byte first, and the bytes of every
-// message.
+// the 8 bytes of every number, lowest byte first, the bytes of every
+// struct and of every message.  A string goes as its text and a newline,
+// wherever it goes.
 coro graph_sink(p: *GraphPart) {
     let uri: i64 = p.x
     let kind: i64 = graph_uri_kind(uri)
@@ -1751,12 +1822,19 @@ coro graph_sink(p: *GraphPart) {
         if fd < 0 { mut s = graph_part_fail(p, "cannot connect to", uri + 4) }
     }
     if fd < 0 { mut s = graph_part_fail(p, "a sink is stdout, file:PATH or tcp:PORT, not", uri) }
+    // 1: the values go as println writes them, 2: they are strings
+    let text: i64 = 0
+    if kind == 5 { mut text = 1 }
+    if graph_same(p.type, "string") == 1 { mut text = 2 }
+    if kind == 5 && p.in_box > 0 {
+        mut s = graph_part_fail(p, "a struct does not print; a function at the end of the chain can print its fields. The edge carries", p.type)
+    }
     let open: i64 = 1
     while open == 1 && __chan_wait_recv(from) == 1 {
         let m: i64 = __chan_recv_n(from, p.buf, 64)
         let at: i64 = p.buf
         let n: i64 = m * 8
-        if p.in_msg == 1 || kind == 5 {
+        if p.in_msg == 1 || p.in_box > 0 || text > 0 {
             mut s = buf_clear(b)
             for i in 0..m {
                 let v: i64 = __mem_load(p.buf + i * 8)
@@ -1766,7 +1844,19 @@ coro graph_sink(p: *GraphPart) {
                         mut s = msg_free(v)
                     }
                 } else {
-                    mut s = graph_text(b, p.type, v)
+                    if p.in_box > 0 {
+                        if buf_room(b, p.in_box) == 0 { mut s = graph_fail("not enough memory") }
+                        mut s = msg_move(buf_ptr(b) + buf_len(b), v, p.in_box)
+                        mut b.len = buf_len(b) + p.in_box
+                        mut s = __heap_free(v, p.in_box)
+                    } else {
+                        if text == 2 {
+                            if v != 0 { mut s = buf_str(b, v) }
+                            mut s = buf_byte(b, 10)
+                        } else {
+                            mut s = graph_text(b, p.type, v)
+                        }
+                    }
                 }
             }
             mut at = buf_ptr(b)
@@ -1834,7 +1924,7 @@ fn graph_batch(kind: i64, i: i64, c: i64, max: i64) (r: msg) {
     let k: i64 = 0
     let p: i64 = 0
     if n > max { mut n = max }
-    if e.is_msg == 0 {
+    if graph_wide(e) == 0 {
         if n > 8192 { mut n = 8192 }
         mut r = graph_frame(kind, i, n, n * 8)
         while k < n {
@@ -1847,7 +1937,7 @@ fn graph_batch(kind: i64, i: i64, c: i64, max: i64) (r: msg) {
         let list: i64 = __alloca(512)
         let size: i64 = 0
         while k < n {
-            mut p = __chan_recv(c)
+            mut p = graph_far(e, __chan_recv(c))
             __mem_store(list + k * 8, p)
             mut size = size + graph_item_size(msg_len(p))
             mut k = k + 1
@@ -1866,12 +1956,13 @@ fn graph_batch(kind: i64, i: i64, c: i64, max: i64) (r: msg) {
 // One value as a frame.
 fn graph_one(kind: i64, i: i64, v: i64) (r: msg) {
     let e = &g_gr_edge[i]
-    if e.is_msg == 0 {
+    if graph_wide(e) == 0 {
         mut r = graph_frame(kind, i, 1, 8)
         __mem_store(r + 32, v)
     } else {
-        mut r = graph_frame(kind, i, 1, graph_item_size(msg_len(v)))
-        let n: i64 = graph_item_put(r + 32, v)
+        let m: i64 = graph_far(e, v)
+        mut r = graph_frame(kind, i, 1, graph_item_size(msg_len(m)))
+        let n: i64 = graph_item_put(r + 32, m)
     }
 }
 
@@ -1899,8 +1990,7 @@ coro graph_sender(i: i64) {
             mut may = may - (__mem_load(f + 24) & 4294967295)
             mut s = __chan_send_b(g_gr_out, f)
         } else {
-            mut s = __chan_recv(c)
-            if e.is_msg == 1 { mut s = msg_free(s) }
+            mut s = graph_free(e, __chan_recv(c))
         }
     }
     mut s = __chan_send_b(g_gr_out, graph_frame(69, i, 0, 0))
@@ -2098,14 +2188,19 @@ fn graph_values(e: *GraphEdge, p: i64, len: i64, count: i64) (r: i64) {
         } else {
             mut v = __mem_load(p + at)
             mut at = at + 8
-            if e.is_msg == 1 {
+            if graph_wide(e) == 1 {
                 mut n = v & 4294967295
-                if at + n > len {
+                if at + n > len || (e.box > 0 && n != e.box) {
                     mut r = 1
                 } else {
-                    mut v = i64(msg_new(n))
-                    if v == 0 { mut s = graph_fail("not enough memory") }
-                    mut s = msg_move(v + 16, p + at, n)
+                    if e.box > 0 {
+                        // a struct came as its bytes
+                        mut v = graph_box(p + at, n)
+                    } else {
+                        mut v = i64(msg_new(n))
+                        if v == 0 { mut s = graph_fail("not enough memory") }
+                        mut s = msg_move(v + 16, p + at, n)
+                    }
                     mut at = at + (n + 7) / 8 * 8
                 }
             }

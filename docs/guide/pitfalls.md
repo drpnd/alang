@@ -169,6 +169,14 @@ each is an error with its line:
   edges together with `concat`, or print in one node.
 - A source of numbers reads 8 bytes for each, not text: `echo 5 |
   ./program` gives it no number. Text comes over an edge of `msg`.
+- A struct on an edge is a copy and costs nothing to give back. A slice
+  on an edge is an address: a node that makes one for every value with
+  `make([T], n)` takes a page of memory each time, which stays. Put the
+  numbers into a struct, or take the memory with `__heap_alloc` and let
+  the node that gets it call `__heap_free`.
+- A string, a slice, an address or an enum does not go from one host to
+  another, and neither does a struct that holds one: the compiler says
+  which field is in the way. Send a struct of numbers, or a `msg`.
 - In a graph with a standby, a node outside a group may start again with
   the same values and must send and print the same: no clock, no random
   numbers ([distributed](distributed.md#a-graph-that-outlives-its-daemon)).

@@ -743,9 +743,10 @@ has no function `main`. A graph needs `lib/graph.al`:
 
 - `NAME = chan<TYPE>(SIZE)` declares an edge. `SIZE` values fit into it
   (8 when it is left out); a node that sends more waits until one is
-  taken. The type is a number, `bool`, or `msg` for a message of
-  `lib/msg.al`. Strings, slices and structs are or hold addresses, which
-  mean nothing on another host; their bytes go as a `msg`.
+  taken. The type is any type that a channel carries: a number, `bool`, a
+  string, a struct, a slice, an address, an enum, or `msg` for a message
+  of `lib/msg.al`. Not all of them go from one host to another ("Types on
+  the edges" below).
 - `A |> B` connects a node with the next one, or with an edge. Two nodes
   side by side get an edge without a name. Several nodes may write an edge,
   and several may read it: each value goes to one of them, to whichever
@@ -825,6 +826,59 @@ from a thread that a node has started, says so with
 `msg_new(n)` gives a message of n bytes, and `msg_bytes(m)`, `msg_i64s(m)`,
 `msg_i32s(m)`, `msg_f64s(m)` and `msg_f32s(m)` its bytes as slices. Who has
 a message owns it: a send hands it over, and the last one calls `msg_free`.
+
+#### Types on the edges
+
+An edge carries values of every type but the vectors of a `kernel fn`:
+
+    struct Point { x: i64, y: i64 }
+    struct Sum { n: i64, x: i64, y: i64 }
+
+    coro points(out: chan<Point>, n: i64) {
+        for i in 0..n {
+            if __chan_send_b(out, Point { x: i, y: i * i }) != 1 { break }
+        }
+    }
+    fn swap(p: Point) (r: Point) { mut r = Point { x: p.y, y: p.x } }
+    fn add(p: Point, s: Sum) (r: Sum) {
+        mut r = Sum { n: s.n + 1, x: s.x + p.x, y: s.y + p.y }
+    }
+    fn show(s: Sum) {
+        println(s.n)
+        println(s.x)
+    }
+
+    graph main {
+        points(1000) |> swap |> filter(|p| p.x > 10)
+            |> reduce(add, Sum { n: 0, x: 0, y: 0 }) |> show
+    }
+
+- Coroutines, functions, closures, routes, graphs in graphs and all parts
+  of the library ("Parts of the library" below) take and give them.
+- A struct goes through an edge as a copy: the node that takes it has a
+  value of its own, and there is nothing to free. A slice goes as its
+  address and its length, so both nodes have the same elements; a string
+  and a `*T` are addresses.
+- A closure of a part that gives another type than it takes says so:
+  `map(|p| (r: i64) { mut r = p.x + p.y })`. With a struct or a slice on
+  its edges, `F` is the name of a function or a closure.
+- In one process an edge carries all these types. From one host to
+  another go the values that mean the same there: numbers, `bool`, `msg`,
+  and structs of those (also with such structs in them). A string, a
+  slice, an address, an enum, and a struct that holds one of them, stay on
+  their host, and the compiler says so:
+
+      error: line 21: this edge goes from one host to another, and what it carries cannot (numbers, bool, msg and structs of numbers can)
+        it carries Line, whose field name is of the type string
+        name is on the host of the program, and show is on the host right
+
+  The hosts are those that the program names: a node without one is on
+  the host of the graph it stands in, and a node on a group of hosts
+  (`@NAME[]/`) is always on another one. This is checked for every
+  program, also one that will run in a single process.
+- Between hosts, in a file and through a connection a struct is its
+  bytes: 8 for each number and `bool` in it, in the order of its fields,
+  lowest byte first.
 
 #### Graphs in graphs
 
@@ -928,14 +982,19 @@ writes only its own steps:
   any other expression, such as `graph_arg(0)`, is checked when the graph
   starts.
 - A source takes 8 bytes for each number, as the value lies in memory (an
-  `f64` is its 8 bytes), and drops bytes at the end that are no whole
-  value. On an edge of `msg` it gives the bytes as they come, in messages
-  of up to 64 KiB that end anywhere.
-- A sink to `"stdout"` prints each number on a line of its own, as
-  `println` does, and the bytes of a message as they are. A file or a
-  connection gets 8 bytes for each number, and of a message its bytes. A
-  sink frees the messages that it gets, and `broadcast` gives each of its
-  edges a message of its own.
+  `f64` is its 8 bytes), for a struct the bytes of its fields ("Types on
+  the edges"), and drops bytes at the end that are no whole value. On an
+  edge of `msg` it gives the bytes as they come, in messages of up to
+  64 KiB that end anywhere. Strings, slices, addresses and enums do not
+  come from a source.
+- A sink to `"stdout"` prints each number and each string on a line of
+  its own, as `println` does, and the bytes of a message as they are. A
+  struct does not print: a function at the end of the chain prints its
+  fields. A file or a connection gets 8 bytes for each number, the bytes
+  of a struct, the text of a string and a new line, and of a message its
+  bytes. Slices, addresses and enums do not go into a sink. A sink frees
+  the messages that it gets, and `broadcast` gives each of its edges a
+  message and a struct of its own.
 - A part that cannot go on stops the graph, as `graph_fail` does: `graph
   main: source: cannot open the file numbers.bin`. So do a port where
   nobody listens and a `route(F)` whose number is no edge. When the other
@@ -982,8 +1041,9 @@ A route of the program is a node that reads one edge:
   handlers give.
 - A value that no arm takes is dropped (a route without `_`).
 - Its handlers are functions of one value that give one. The edge that the
-  route reads has the type of their parameter, and each edge that it writes
-  the type of what its handler gives.
+  route reads has the type of their parameter, which may be a struct or a
+  slice, and each edge that it writes the type of what its handler gives:
+  one word, so no struct and no slice.
 - A route as a node has no arguments. It has copies and a host like any
   node, and runs on a group of hosts.
 

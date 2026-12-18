@@ -59,9 +59,11 @@ each, and `numbers` and `total` on the daemon that got the request.
 - `@NAME/node` is one host; `@NAME[]/node` is a group of hosts, any of
   which may be lost while the graph runs. A node without `@` runs on the
   daemon that got the request, the **hub**.
-- Values between hosts are numbers, `bool`, or `msg` (`lib/msg.al`):
-  the bytes of a message travel, an address does not. A node may not
-  send a pointer to memory of its own to another host.
+- Values between hosts are numbers, `bool`, `msg` (`lib/msg.al`) and
+  structs of numbers: their bytes travel, an address does not. The
+  compiler refuses an edge that would take a string, a slice, an address
+  or a struct that holds one from a host to another
+  ([types on edges](concurrency.md#structs-and-other-types-on-edges)).
 - Every host runs the same program and must see the same graph: the
   nodes and edges may not depend on which host runs.
 - `graph_arg(i)` and `graph_num(i, default)` read the arguments of the

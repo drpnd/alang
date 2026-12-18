@@ -1577,10 +1577,10 @@ dfvm_compile_error_test "dfvm_err_graph_edge_type" \
 coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
 coro print(a: chan<i64>) { for v in a { println(v) } }
 graph main {
-    a = chan<string>(1)
+    a = chan<f32x8>(1)
     from(3) |> a |> print
 }' \
-    "error: line 5: a value of this type cannot go through an edge"
+    "error: line 5: a vector cannot go through an edge: it is a local of a kernel fn: f32x8"
 
 dfvm_compile_error_test "dfvm_err_graph_edge_alone" \
     'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
@@ -1894,9 +1894,9 @@ dfvm_compile_error_test "dfvm_err_graph_param_edge_type" \
 coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
 coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
 coro print(a: chan<i64>) { for v in a { println(v) } }
-graph a(x: chan<string>, y: chan<i64>) { from(1) |> y }
+graph a(x: chan<f32x8>, y: chan<i64>) { from(1) |> y }
 graph main { from(3) |> print }' \
-    "error: line 5: a value of this type cannot go through an edge (the number types and msg can): string"
+    "error: line 5: a vector cannot go through an edge: it is a local of a kernel fn: f32x8"
 
 dfvm_compile_error_test "dfvm_err_graph_name_twice" \
     'import "lib/graph.al"
@@ -2129,6 +2129,99 @@ fn say(x: i64) { println(x) }
 route pick { v if v > 1 => say, _ => inc }
 graph main { gen |> pick |> eat }' \
     'error: line 10: as a node a route sends on what its handlers give, and this handler does not give one value: say'
+
+# structs and other types on edges: what stays on one host, and what a
+# file takes
+TYPES_TOP='import "lib/graph.al"
+struct Point { x: i64, y: i64 }
+struct Line { name: string, at: Point }
+struct Deep { id: i64, line: Line }
+coro points(out: chan<Point>) { __chan_send_b(out, Point { x: 1, y: 2 }) }
+coro lines(out: chan<Line>) { __chan_send_b(out, Line { name: "a", at: Point { x: 1, y: 2 } }) }
+fn name(p: Point) (r: Line) { mut r = Line { name: "n", at: p } }
+fn deep(l: Line) (r: Deep) { mut r = Deep { id: 1, line: l } }
+fn show(l: Line) { println(l.name) }
+fn showd(d: Deep) { println(d.id) }
+fn showp(p: Point) { println(p.x) }
+fn tags(p: Point) (r: [i64]) { mut r = make([i64], 2) }
+fn pick(k: i64) (r: i64) { mut r = k }'
+
+dfvm_compile_error_test "dfvm_err_edge_types_hosts" \
+    "$TYPES_TOP"'
+graph main { points |> name |> @right/show }' \
+    'error: line 14: this edge goes from one host to another, and what it carries cannot (numbers, bool, msg and structs of numbers can)'
+
+dfvm_compile_error_test "dfvm_err_edge_types_hosts_why" \
+    "$TYPES_TOP"'
+graph main { points |> name |> @right/show }' \
+    '  it carries Line, whose field name is of the type string'
+
+dfvm_compile_error_test "dfvm_err_edge_types_hosts_where" \
+    "$TYPES_TOP"'
+graph main { points |> name |> @right/show }' \
+    '  name is on the host of the program, and show is on the host right'
+
+dfvm_compile_error_test "dfvm_err_edge_types_two_hosts" \
+    "$TYPES_TOP"'
+graph main { points |> @left/name |> @right/deep |> @right/showd }' \
+    '  name is on the host left, and deep is on the host right'
+
+dfvm_compile_error_test "dfvm_err_edge_types_group" \
+    "$TYPES_TOP"'
+graph main { points |> name |> deep |> @workers[]/showd }' \
+    '  showd is on the group of hosts workers'
+
+dfvm_compile_error_test "dfvm_err_edge_types_field_in_field" \
+    "$TYPES_TOP"'
+graph main { points |> name |> deep |> @workers[]/showd }' \
+    '  it carries Deep, whose field line.name is of the type string'
+
+dfvm_compile_error_test "dfvm_err_edge_types_graph_in_graph" \
+    "$TYPES_TOP"'
+graph inner(from: chan<Line>) { from |> @far/show }
+graph main { l = chan<Line>(2)
+ lines |> l
+ l |> inner }' \
+    '  lines is on the host of the program, and show is on the host far'
+
+dfvm_compile_error_test "dfvm_err_edge_types_graph_in_graph_edge" \
+    "$TYPES_TOP"'
+graph inner(from: chan<Line>) { from |> @far/show }
+graph main { l = chan<Line>(2)
+ lines |> l
+ l |> inner }' \
+    'error: line 15: this edge goes from one host to another, and what it carries cannot (numbers, bool, msg and structs of numbers can): l'
+
+dfvm_compile_error_test "dfvm_err_edge_types_slice_hosts" \
+    "$TYPES_TOP"'
+fn total(t: [i64]) { println(t[0]) }
+graph main { points |> tags |> @far/total }' \
+    '  it carries [i64]'
+
+dfvm_compile_error_test "dfvm_err_edge_types_sink_stdout" \
+    "$TYPES_TOP"'
+graph main { points |> sink("stdout") }' \
+    'error: line 14: a struct does not print: a function at the end of the chain can print its fields, and a file or a connection takes its bytes: Point'
+
+dfvm_compile_error_test "dfvm_err_edge_types_source" \
+    "$TYPES_TOP"'
+graph main { source("stdin") |> show }' \
+    'error: line 14: a source gives numbers, bool, msg and structs of numbers: they are the bytes of a file or a connection'
+
+dfvm_compile_error_test "dfvm_err_edge_types_sink" \
+    "$TYPES_TOP"'
+graph main { points |> tags |> sink("file:x") }' \
+    'error: line 14: a sink takes numbers, bool, string, msg and structs of numbers'
+
+dfvm_compile_error_test "dfvm_err_edge_types_function" \
+    "$TYPES_TOP"'
+graph main { points |> map(pick(1)) |> showp }' \
+    'error: line 14: with a struct or a slice on its edges, F is the name of a function or a closure: map(F)'
+
+dfvm_compile_error_test "dfvm_err_edge_types_closure_gives" \
+    "$TYPES_TOP"'
+graph main { points |> map(|p| p.x + p.y) |> showp }' \
+    'the closure gives i64, and the edge carries Point'
 
 dfvm_compile_error_test "dfvm_err_memory_arguments" \
     'fn main() (r: i64) {

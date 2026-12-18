@@ -468,7 +468,9 @@ graph main {
 (Run with the argument `10` it prints 285.)
 
 - `NAME = chan<TYPE>(SIZE)` declares an edge that holds `SIZE` values (8
-  when left out). The type is a number type, `bool`, or `msg`.
+  when left out). The type is any type a channel carries: numbers,
+  `bool`, strings, structs, slices, addresses, enums and `msg`
+  ([below](#structs-and-other-types-on-edges)).
 - `A |> B` joins a node to the next node or to an edge; two nodes side by
   side get an edge without a name. `(a, b) |> node |> (c, d)` gives a node
   several edges. Several nodes may write an edge and several may read it.
@@ -491,12 +493,12 @@ graph main {
   parameters: the one that runs. Graphs with parameters are nodes of
   other graphs ([below](#graphs-in-graphs)).
 
-Strings and slices are addresses and mean nothing on another machine.
-Values of more than one word go as **messages** of `lib/msg.al`, which
-`lib/graph.al` imports: `msg_new(n)` makes one of `n` bytes, `msg_bytes`,
-`msg_i64s`, `msg_f32s` (and others) view it as a slice, `msg_of(bytes)`
-copies a slice into a new one, and `msg_free(m)` gives it back. Whoever
-has a message owns it: a send hands it over.
+Bytes of any length go as **messages** of `lib/msg.al`, which
+`lib/graph.al` imports, also from one machine to another: `msg_new(n)`
+makes one of `n` bytes, `msg_bytes`, `msg_i64s`, `msg_f32s` (and others)
+view it as a slice, `msg_of(bytes)` copies a slice into a new one, and
+`msg_free(m)` gives it back. Whoever has a message owns it: a send hands
+it over.
 
 ```alang
 import "lib/graph.al"
@@ -541,6 +543,68 @@ graph main {
 
 Nodes on several threads must not change the same global.
 `graph_threads(n)` sets the number of threads.
+
+### Structs and other types on edges
+
+An edge carries structs, slices, strings, addresses and enums as it
+carries numbers. Coroutines, functions, closures, routes, graphs in
+graphs and the [parts of the library](#parts-of-the-library) take and
+give them:
+
+```alang
+import "lib/graph.al"
+
+struct Order { id: i64, items: i64, price: f64 }
+struct Total { orders: i64, items: i64, sum: f64 }
+
+coro orders(out: chan<Order>, n: i64) {
+    for i in 0..n {
+        let o = Order { id: i, items: i % 4 + 1, price: 2.5 }
+        if __chan_send_b(out, o) != 1 { break }
+    }
+}
+
+fn add(o: Order, t: Total) (r: Total) {
+    mut r = Total { orders: t.orders + 1, items: t.items + o.items,
+                    sum: t.sum + f64(o.items) * o.price }
+}
+
+fn show(t: Total) {
+    println(t.orders)
+    println(t.items)
+    println(t.sum)
+}
+
+graph main {
+    orders(graph_num(0, 100)) |> filter(|o| o.items > 1)
+        |> map(|o| Order { id: o.id, items: o.items, price: o.price * 2.0 })
+        |> reduce(add, Total { orders: 0, items: 0, sum: 0.0 })
+        |> show
+}
+```
+
+```output
+75
+225
+1125.0
+```
+
+- A struct goes through an edge as a copy, and there is nothing to free.
+  A slice goes as its address and length (both nodes have the same
+  elements), a string and a `*T` as their address.
+- A closure that gives another type than it takes says so:
+  `map(|o| (r: f64) { mut r = o.price })`.
+- **Between hosts** go the values that mean the same there: numbers,
+  `bool`, `msg`, and structs of those, such as `Order` and `Total` above.
+  A string, a slice, an address, an enum, or a struct that holds one,
+  stays on its host; the compiler refuses an edge that takes one from a
+  host to another and says which field is in the way. This holds for the
+  hosts that the program names (`@left/`), also when it runs in one
+  process.
+- A `source` reads structs of numbers from a file or a connection and a
+  `sink` writes them: 8 bytes for each number and `bool`, in the order of
+  the fields. `sink("stdout")` prints numbers and strings; a struct does
+  not print, so a function at the end of the chain prints its fields.
 
 ### A graph that cannot go on
 
