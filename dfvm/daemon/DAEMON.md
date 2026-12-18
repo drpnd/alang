@@ -595,7 +595,8 @@ The older interpreter for DFVM bytecode in a page (`dfvm/dfvm.js`,
 
 That depends on the program. WebAssembly goes through the optimizing
 compiler of the browser; the machine code of the daemon comes straight
-from the DFVM instructions, without an optimizer, but has threads and the
-vector kernels. On an M5 Max, `fib(38)` by recursion takes 65 ms in V8 and
-365 ms on the daemon. Loading a small program takes less than 10 ms in
+from the DFVM instructions, without an optimizer but with the values of
+a function in registers (`dfvm/ASSEMBLY.md`, "Register functions"), and
+has threads and the vector kernels. On an M5 Max, `fib(38)` by recursion
+takes 65 ms in V8 and 168 ms on the daemon. Loading a small program takes less than 10 ms in
 both places.

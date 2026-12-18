@@ -88,9 +88,11 @@ only). `selfhost/tests/common.sh` has the shared helpers.
 - `run_graph_tests.sh`: the graph of a program (`--emit-graph`), its
   viewer and its editor, `tools/graphview` (the tests of the viewer and
   of the edits need deno)
-- `run_vec_tests.sh`, `run_kernel_tests.sh`: vector kernels and kernel
-  functions; `run_web_tests.sh` (needs deno); `run_ios_tests.sh` (macOS);
-  `run_gemma_check.sh`; `run_qemu_tests.sh`
+- `run_vec_tests.sh`, `run_kernel_tests.sh`: vector kernels, kernel
+  functions and register functions (the machine code of a `.func` with
+  its values in registers, against `--registers=0`); `run_web_tests.sh`
+  (needs deno); `run_ios_tests.sh` (macOS); `run_gemma_check.sh`;
+  `run_qemu_tests.sh`
 - `lib/tests/run.sh` (libraries), `dfvm/daemon/tests/run.sh` (dfvmd)
 - `examples/zkp/tests/run.sh`: the zero-knowledge proofs of `examples/zkp`
   against a second implementation in Python

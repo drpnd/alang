@@ -233,7 +233,7 @@ an assembler that run on the machine.
 ./selfhost/tests/run_dfvm_tests.sh     # DFVM: assembly, bytecode, interpreter, machine code, WebAssembly
 ./selfhost/tests/run_examples.sh       # every program in examples/, its status and its output
 ./selfhost/tests/run_cross_compile.sh  # the same for macOS, Linux and FreeBSD, aarch64 and x86-64
-./selfhost/tests/run_kernel_tests.sh   # kernel functions (also run_vec_tests.sh: vector kernels)
+./selfhost/tests/run_kernel_tests.sh   # kernel functions and register functions (also run_vec_tests.sh: vector kernels)
 ./selfhost/tests/run_web_tests.sh      # WebAssembly modules (needs deno)
 ./selfhost/tests/run_ios_tests.sh      # calls between alang and C, the iOS simulator (macOS)
 bash lib/tests/run.sh                  # the libraries

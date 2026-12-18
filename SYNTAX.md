@@ -1310,9 +1310,12 @@ code only.
 
 ## Kernel functions
 
-`kernel fn` declares a kernel function: a function whose machine code
-keeps its values in registers and which may compute with vectors of 256
-bits. It is called like any other function.
+`kernel fn` declares a kernel function: a function which may compute
+with vectors of 256 bits. It is called like any other function. The
+machine code of every function keeps its values in registers where it
+can (`dfvm/ASSEMBLY.md`, "Register functions"); a kernel function has
+more registers for its locals, and the assembler counts the turns of its
+loops.
 
     kernel fn dot(a: [f32], b: [f32]) (r: f32)
     {

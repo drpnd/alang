@@ -1192,7 +1192,7 @@ in an object file).
 `--object` writes machine code in an object file for the system linker:
 
 ```sh
-dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2]
+dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1]
 ```
 
 | Target | File | Link with |
@@ -1210,7 +1210,9 @@ FreeBSD, the processor the assembler runs on. Any target can be written
 on any machine. macOS on x86-64 is not supported. `--simd` chooses the
 instructions of the vector kernels for x86-64 (see "Vector kernels"),
 `--pipeline` how the loops of kernel functions are scheduled (see "Loops
-of a kernel").
+of a kernel"). `--registers=0` writes every function with its values on
+the machine stack, and `--functions` prints which functions are written
+so (see "Register functions").
 
 An object file for FreeBSD has 9 in byte 7 of the file, where one for
 Linux has 0, and one more section, `.note.tag`. It holds the note of 24
@@ -1256,31 +1258,126 @@ status of the program. `halt` ends the program with status 0.
 
 ### The machine code
 
-The code keeps the DFVM stack on the machine stack and translates each
-instruction on its own, without keeping values in registers from one
-instruction to the next.
+Every function is called the same way. The caller pushes the arguments
+onto the machine stack from first to last (16 bytes each on aarch64, so
+that the stack pointer stays aligned, 8 bytes on x86-64) and calls. The
+function saves the frame pointer, the return address and the data
+register of its caller, loads the address of its own file's data, makes
+room for its slots and sets them to zero. Each `param` line copies one
+argument from the caller's part of the stack into its slot. `ret`
+returns with the result in the result register, and the caller removes
+the arguments. A function value (`push_fn`, `push_fn_name`) is the
+address of the function's code.
 
 | | aarch64 | x86-64 |
 |---|---|---|
-| A value on the stack | 16 bytes (the stack pointer stays aligned) | 8 bytes |
-| Operands | `x0`, `x1` | `rax`, `rcx` |
 | Frame pointer | `x29` | `rbp` |
 | Address of the data | `x19` | `rbx` |
-| Slot n | at `x29 - 8 * (n + 1)` | at `rbp - 16 - 8 * n` |
+| The coroutine that runs | `x20` | `r12` |
 | Result of a call | `x0` | `rax` |
+| Kept by every function for its caller | `x19` to `x28` | `rbx`, `r12` to `r15` |
 
-A call pushes the arguments from first to last and calls the function.
-The function saves the frame pointer, the return address and the data
-register of its caller, loads the address of its own file's data, makes
-room for its slots and sets them to zero. Each `param` line copies one
-argument from the caller's part of the stack into its slot. `ret` takes
-the result from the stack into the result register and returns; the
-caller then removes the arguments and pushes the result. A function value
-(`push_fn`, `push_fn_name`) is the address of the function's code.
+Inside a function there are two ways to write the code. A `.func` that
+can be one is a register function, with its values in registers (see
+"Register functions"). A coroutine and every other `.func` keep the DFVM
+stack on the machine stack, and each instruction is translated on its
+own, without a value in a register from one instruction to the next:
+
+| | aarch64 | x86-64 |
+|---|---|---|
+| A value on the stack | 16 bytes | 8 bytes |
+| Operands | `x0`, `x1` | `rax`, `rcx` |
+| Slot n | at `x29 - 8 * (n + 1)` | at `rbp - 16 - 8 * n` |
 
 `x18` is never used: macOS reserves it. A function that reaches
 `.endfunc` without `ret` stops the program with a trap instruction instead
 of running into the next function.
+
+### Register functions
+
+A register function is a `.func` whose code keeps its values in
+registers, as a kernel function does (see "Kernel functions"; the same
+part of the assembler writes both). Nothing changes for the program: a
+register function takes its arguments and gives its results like every
+function, the results are the same, and one file may hold functions of
+both kinds. The assembler decides for each function. A `.func` is a
+register function when
+
+- it holds no other function and no directive (the function around a
+  closure is none, the closure itself may be one);
+- it has no `yield`, `coro_ret` or `halt`, and no local that is a
+  vector;
+- the number of values on the stack is known at every line: every label
+  is reached with the same number from everywhere, and no instruction
+  takes a value that is not there. After `br`, `ret`, `ret2` and `retn`
+  a label has the number of the branches to it that stand above it, 0
+  when there is none;
+- it has at most 4,000 slots and 4,096 labels, and at most 250 values on
+  the stack.
+
+Every function the compiler writes for a `fn` without a closure inside
+is one: all 855 functions of the compiler itself and all 621 of the
+assembler.
+
+| | aarch64 | x86-64 |
+|---|---|---|
+| The first 8 values of the stack | `x0` to `x7` | `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r8`, `r9`, `r10` |
+| The values above them | on the machine stack, 16 bytes each | on the machine stack, 8 bytes each |
+| The slots that are used most | `x21` to `x28` | `r13` to `r15` |
+| The other slots: slot j of them | at `x29 - 8 * (j + 1)` | at `rbp - 16 - 8 * j` |
+| Scratch | `x8`, `x16`, `x17` | `r11` |
+
+The slots are ranked as the locals of a kernel function are: a use
+counts 8 for every loop around it. A register function saves the
+registers of its slots when it starts and gives them back when it
+returns. As in a kernel function, a value is written to a register only
+when it has to be: `push_local` of a slot in a register and `push_i64`
+make no code by themselves, the instruction that takes the value uses
+the slot's register or the constant, and a comparison that a branch
+takes is one compare and one branch.
+
+At a call the arguments go to the machine stack, where the called
+function reads them. A value of the stack that lies below the arguments
+in one of the 8 registers goes to a place of its own in the frame for
+the time of the call, since the called function uses the same
+registers; a value that is a slot or a constant stays where it is. The
+words of a result (`push_ret2`, `push_retn`) are taken from the result
+registers. A builtin whose machine code is written by hand, a system
+call, a call of a function of C, and an instruction whose operands lie
+on the machine stack are written as in a function of the other kind,
+with the operands pushed first and the result taken back into a
+register.
+
+`--registers=0` writes every function the other way, with its values on
+the machine stack; the programs print the same.
+`selfhost/tests/run_kernel_tests.sh` compares the two on random
+functions. With `--functions` the assembler prints a line for every
+`.func` that is no register function, with the reason and the line where
+it was found, and then the count:
+
+```
+prog.dfasm:14: outer has its values on the machine stack: it holds another function
+prog.dfasm: 44 of 46 functions have their values in registers
+```
+
+Measured on an M5 Max (aarch64, macOS) and on a Zen 3 (x86-64, Linux):
+the processor time of the best of 7 runs, in milliseconds, of the same
+program assembled with `--registers=0` and without it.
+
+| | aarch64, stack | aarch64, registers | x86-64, stack | x86-64, registers |
+|---|---|---|---|---|
+| The compiler compiles itself | 172 | 39 | 325 | 102 |
+| The assembler assembles itself | 601 | 112 | 768 | 221 |
+| `fib(38)`, recursive | 378 | 168 | 1,329 | 359 |
+| The primes up to 100,000,000 with a sieve | 1,753 | 393 | 2,426 | 723 |
+| The product of two matrices of 600 × 600 `f64` | 3,086 | 179 | 3,744 | 625 |
+| Quicksort of 10,000,000 numbers | 3,269 | 697 | 3,654 | 1,498 |
+| `examples/zkp/bulletproofs.al demo` | 4,547 | 2,523 | 9,005 | 6,757 |
+
+The last one does most of its arithmetic in kernel functions, which had
+registers before. The programs are smaller too: the compiler for macOS
+has 379,986 bytes (792,786 with `--registers=0`), the assembler 462,546
+(825,810).
 
 ### The runtime written in alang
 
@@ -1466,7 +1563,7 @@ the linker does for an object file, so no linker, SDK or C library is
 involved.
 
 ```sh
-dfvm-as program.dfasm program --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2]
+dfvm-as program.dfasm program --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1]
 ./program
 ```
 
@@ -1737,7 +1834,7 @@ machine code as it does for an object file, but into memory, and runs it
 at once. No file is written and no linker is involved.
 
 ```sh
-dfvm-as program.dfasm [--simd=auto|sse2|avx2] [--pipeline=0|1|2] --run [ARGUMENT...]
+dfvm-as program.dfasm [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1] --run [ARGUMENT...]
 ```
 
 Everything behind `--run` belongs to the program, also words that look

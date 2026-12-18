@@ -126,6 +126,11 @@ When a statement seems to do something else, look at it there.
 every instruction. To try a change quickly, `dfvm-as prog.dfasm --run`
 runs the text without writing a file.
 
+`dfvm-as --registers=0` writes the machine code of every function the
+simpler way, with all values on the machine stack. A program must do the
+same both ways. When it does not, the fault is in the assembler and not
+in your program: keep the `.dfasm` file and report it.
+
 ## Seeing the graph of a program
 
 `parser --emit-graph prog.al prog.json` writes the program as a graph:

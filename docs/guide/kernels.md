@@ -1,13 +1,16 @@
 # Vector kernels and fast loops
 
-The assembler has no optimizer: a loop in alang runs one DFVM instruction
-after the other, each through memory. Arithmetic on many numbers gets its
-speed three ways, which combine:
+A function in alang keeps its values in registers: the locals it uses
+most and the values of an expression (`--registers` in
+[build and run](build-and-run.md#the-assembler)). Beyond that the
+assembler has no optimizer: it writes what the program says, one
+operation after the other, a number at a time. Arithmetic on many
+numbers gets its speed three ways, which combine:
 
 | Way | What | Where |
 |---|---|---|
 | vector builtins (`__vec_*`) | ready loops over f32 vectors in memory: dot products, sums, matrix times vector, exp, GELU, 8-bit weights | [below](#vector-builtins) |
-| kernel functions (`kernel fn`) | your own loops, with values in registers and vectors of 8 floats | [below](#kernel-functions) |
+| kernel functions (`kernel fn`) | your own loops, with vectors of 8 floats, more locals in registers and loops without checks | [below](#kernel-functions) |
 | threads (`__par_for`) | the same loop on every core | [concurrency](concurrency.md#threads-and-atomic-memory) |
 
 The vector builtins and kernel functions are machine code only: the
@@ -53,9 +56,8 @@ the sum of a loop in alang, which adds doubles one by one.
 
 ## Kernel functions
 
-A `kernel fn` is a function whose machine code keeps its values in
-registers and may compute with vectors of 256 bits. It is called like
-any function.
+A `kernel fn` is a function that may compute with vectors of 256 bits.
+It is called like any function.
 
 <!-- check: run -->
 ```alang

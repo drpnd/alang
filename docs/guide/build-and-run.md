@@ -74,6 +74,8 @@ dfvm-as INPUT.dfasm --run [ARGUMENT...]
 | `--simd=auto\|sse2\|avx2` | x86-64: the instructions of vector kernels; `auto` writes both and picks at run time ([kernels](kernels.md)) |
 | `--pipeline=0\|1\|2` | how loops of kernel functions are scheduled ([kernels](kernels.md)) |
 | `--loops` | print what became of every loop of a kernel function |
+| `--registers=0\|1` | `1` (the default): a function keeps its values in registers where it can; `0`: every function keeps them on the machine stack, as before. The program prints the same, several times slower with `0` |
+| `--functions` | print every function that keeps its values on the machine stack, and why |
 
 Errors are `FILE:LINE: error: MESSAGE`, with the line of the `.dfasm`
 file. A file that the compiler wrote gives none of them, but for one: with
@@ -299,12 +301,22 @@ instructions.
 
 ## Speed and size
 
-The assembler translates each DFVM instruction to machine code without an
-optimizer. Recursive `fib(38)` takes 365 ms as machine code on an M5 Max,
-and 65 ms as WebAssembly in V8, which optimizes. Where speed matters, use
-kernel functions and vector builtins ([kernels](kernels.md)) and threads
-([concurrency](concurrency.md)): the Gemma engine in
-`examples/gemma4_cpu/fast` reaches its speed that way.
+The assembler has no optimizer, but it keeps the values of a function in
+registers: the locals that are used most, and the values of an
+expression (`dfvm/ASSEMBLY.md`, "Register functions"). Recursive
+`fib(38)` takes 168 ms as machine code on an M5 Max and 359 ms on a
+Zen 3 (x86-64), and 65 ms as WebAssembly in V8, which optimizes. The
+compiler compiles its own 23,480 lines in 39 ms.
+
+- The body of a coroutine and a function that holds a closure are
+  written the older way, with every value in memory, which is several
+  times slower. Put a loop that must be fast into a function of its own,
+  without a closure inside. `dfvm-as --functions` prints the functions
+  that are written the older way, and why.
+- Where speed matters most, use kernel functions and vector builtins
+  ([kernels](kernels.md)) and threads ([concurrency](concurrency.md)):
+  the Gemma engine in `examples/gemma4_cpu/fast` reaches its speed that
+  way.
 
 A small executable is about 33 KiB: the runtime written in alang
 (allocators, coroutines, strings) comes with every program.
