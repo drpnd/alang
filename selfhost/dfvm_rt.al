@@ -3224,7 +3224,9 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
         mut len = len + 1
     }
     mut res = __os_write(2, file, len)
-    mut buf = __malloc(128)
+    // pages of the kernel, not the heap: a kernel fn calls this with its
+    // own values in the register that finds the data of the runtime
+    mut buf = __os_alloc(4096)
     // ":" LINE ": "
     mut pos = rt_bounds_put(buf, 0, 58, 1)
     mut pos = rt_bounds_num(buf, pos, line & 4294967295)
