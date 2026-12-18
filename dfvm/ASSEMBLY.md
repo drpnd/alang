@@ -407,6 +407,7 @@ return). A builtin may also be given by its number.
 | 149 | `str_fmt_f64` | 150 | `str_fmt_f32` | 151 | `flt` |
 | 152 | `fle` | 153 | `fgt` | 154 | `fge` |
 | 155 | `feq` | 158 | `heap_alloc` | 159 | `heap_free` |
+| 160 | `chan_send_n` | 161 | `chan_recv_n` | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name. The
@@ -678,7 +679,9 @@ in front (`__atomic_add(p, 1)`, `__par_for(n, f, ctx)`).
 | `chan_can_recv` | channel | 1 a value is waiting, 0 the channel is closed and empty, -1 it is empty and open |
 | `chan_wait_recv` | channel | waits until `chan_can_recv` is not -1 and gives it: 1 or 0 |
 | `chan_take` | channel | in a coroutine: 1 when it took the oldest value, which is in the word +40 of the coroutine's frame now, or 0 when the channel is empty |
-| `sched_set_workers` | scheduler, count | 0; `sched_run` runs the coroutines of the scheduler on that many threads (1 to 64; 0 one per processor, as `par_workers`) |
+| `chan_send_n` | channel, address, count | puts up to count values, 8 bytes each from the address on, into the channel under one lock: how many went in, 0 when it is full, -1 when it is closed |
+| `chan_recv_n` | channel, address, count | takes up to count of the oldest values out of the channel into the memory at the address: how many, 0 when it is empty |
+| `sched_set_workers` | scheduler, count | 0; `sched_run` runs the coroutines of the scheduler on up to that many threads (1 to 64; 0 one per processor, as `par_workers`) |
 | `io_wait` | descriptor, events | waits until the descriptor is ready for the events of `poll` (1 data to read, 4 room to write) and gives the events that came (also 8 an error, 16 the other end hung up, 32 not an open descriptor), or a negative error number |
 
 Every atomic builtin is sequentially consistent: `ldar`, `stlr` and
@@ -748,26 +751,56 @@ other in the order they were spawned, unless `sched_set_workers` gave it
 more workers: by default the order is what it always was, and programs
 that count on it (one coroutine fills a channel before the next one
 reads it with `chan_recv`, which does not wait) print what they printed.
-With w workers `sched_run` runs the coroutines on the calling thread and
-w - 1 threads of `thread_spawn` at once, and returns when all have
-finished. Each worker has a queue of its own. It takes the first
-coroutine of it, or else the first of the scheduler's shared queue (the
-coroutines spawned, and those a channel lets go on), or else half of the
-queue of another worker ("work stealing"); with nothing to do it looks
-again 2000 times and then sleeps until there is work (at once when it is
-the only worker and coroutines wait for descriptors). A coroutine that
-yields goes to the end of its worker's queue. One that stops in
+With w workers `sched_run` runs the coroutines on up to w threads at
+once, the calling thread and threads of `thread_spawn`, and returns when
+all have finished. Each worker has a queue of its own. It takes the
+first coroutine of it, or else the first of the scheduler's shared queue
+(the coroutines spawned, and those a descriptor lets go on). A coroutine
+that yields goes to the end of its worker's queue. One that stops in
 `chan_send_b`, `chan_recv_b` or `chan_wait_recv` because the channel is
 full or empty goes on the waiting list of the channel, under the
-channel's lock, unless the channel changed in the meantime; the send,
-receive or close that lets it go on puts it into the shared queue and
-wakes a sleeping worker. A coroutine can also wait until a channel is
+channel's lock, unless the channel changed in the meantime.
+
+The send, receive or close that lets a waiting coroutine go on puts it
+at the end of the queue of the worker that did it, and wakes no thread:
+coroutines that hand each other values stay on one worker, whose cache
+has the values. (When no coroutine of the same scheduler did it, a
+function on another thread for example, the coroutine goes to the shared
+queue and a worker is woken.) A worker with nothing to run looks at the
+other workers. It takes coroutines from one only when that worker is
+behind: coroutines wait in its queue, and for about two microseconds it
+has neither taken one nor has the coroutine it runs called a channel
+builtin, so it is in a long computation. Then the worker that looks
+takes the first half of that queue ("work stealing"). A worker that goes
+through its queue is left alone.
+
+A worker that has found nothing 2000 times stops looking. One worker at
+a time waits in `poll` (see below); while other workers run coroutines
+it waits a millisecond at most and then looks at their queues again. The
+other workers without work sleep. A run begins with the calling thread
+alone. When the last worker that looks for work finds some, it wakes a
+sleeper, or starts the next thread when none sleeps and the run may have
+more: a run has as many threads as had work at the same time, and a
+chain of cheap coroutines has two, the one that runs it and the one that
+looks every millisecond.
+
+A coroutine can also wait until a channel is
 empty: it stores the channel at +40 and 4 at +32 of its frame
 (`coro_self`), yields, and stores 0 at +32 when it goes on; it goes on when
-a value is taken, so it looks at `chan_len` itself. A
+a value is taken, so it looks at `chan_len` itself. In the same way a
+coroutine written in alang waits for room (1 at +32) or for a value (2)
+around `chan_send_n` and `chan_recv_n`, which do not wait. A
 scheduler tells a program which coroutines have finished: their addresses
 go into the channel at +2288 of the scheduler, if a program has stored one
-there, as `lib/graph.al` does. A scheduler has no limit of coroutines. Its
+there, as `lib/graph.al` does. A program that stores 1 at +88 of a
+scheduler gets its run ended when every coroutine waits for a channel and
+no worker can let one go on (no coroutine runs, none waits for a
+descriptor, all queues are empty, three times a millisecond apart):
+`sched_run` then gives the number of coroutines that have not finished,
+and +96 of the scheduler is 1. Such a run has workers of the kind above
+also when it has one. A program whose other threads send to the channels
+of its coroutines leaves +88 at 0. Without it `sched_run` gives 0. A
+scheduler has no limit of coroutines. Its
 memory and the words +48 and +56 of a coroutine's frame are described in
 `selfhost/dfvm_rt.al` ("The scheduler").
 
@@ -775,10 +808,10 @@ A coroutine that stops in `io_wait` because its descriptor is not
 ready goes on the scheduler's list of descriptor waits. One worker at a
 time polls the whole list with one `poll`: without waiting at least
 every millisecond while there is other work, and waiting as long as it
-takes when it has nothing to run. Every coroutine whose descriptor is
-ready goes to the shared queue. The waiting worker also polls one end of
-a socket pair (`socket_pair`, made at the first wait), so that a
-coroutine spawned or let go on by a channel in the meantime wakes it: a
+takes when no worker runs a coroutine. Every coroutine whose descriptor
+is ready goes to the shared queue. The waiting worker also polls one end
+of a socket pair (`socket_pair`, made at the first wait), so that a
+coroutine that comes into the shared queue in the meantime wakes it: a
 byte is written to the other end. On the calling thread alone (one
 worker), the first descriptor wait turns the run into a run of the
 workers' kind with one worker, so that the thread can wait in `poll`. A
@@ -1400,6 +1433,8 @@ functions written in alang, in `selfhost/dfvm_rt.al`:
 | `chan_send` | `@rt.chan_send` | Puts a value into the channel: 1; 0 when the channel is full, -1 when it is closed. |
 | `chan_recv` | `@rt.chan_recv` | Takes the oldest value out of the channel; 0 when it is empty. |
 | `chan_take` | `@rt.chan_take` | Takes the oldest value out of the channel into the frame of the coroutine that runs: 1; 0 when it is empty. |
+| `chan_send_n` | `@rt.chan_send_n` | Puts up to a number of values from memory into the channel under one lock: how many; 0 when it is full, -1 when it is closed. |
+| `chan_recv_n` | `@rt.chan_recv_n` | Takes up to a number of the oldest values out of the channel into memory under one lock: how many; 0 when it is empty. |
 | `chan_len` | `@rt.chan_len` | The number of values waiting in the channel. |
 | `chan_close` | `@rt.chan_close` | Closes the channel. |
 | `chan_can_recv` | `@rt.chan_can_recv` | 1 a value is waiting, 0 closed and empty, -1 empty. |
@@ -1409,7 +1444,7 @@ functions written in alang, in `selfhost/dfvm_rt.al`:
 | `coro_done` | `@rt.coro_done` | 1 when the coroutine has finished. |
 | `sched_create` | `@rt.sched_create` | A new scheduler, with one worker. |
 | `sched_spawn` | `@rt.sched_spawn` | Adds a coroutine to the scheduler. |
-| `sched_run` | `@rt.sched_run` | Resumes the coroutines of the scheduler until all have finished: in turn on this thread, or on its workers. |
+| `sched_run` | `@rt.sched_run` | Resumes the coroutines of the scheduler until all have finished: in turn on this thread, or on its workers. The number of coroutines that have not finished: 0, unless the scheduler ends a run in which every coroutine waits (+88). |
 | `sched_set_workers` | `@rt.sched_set_workers` | Sets the number of workers of the scheduler. |
 | `coro_port` | `@rt.coro_port` | The port of the coroutine's last `yield_to`. |
 | `region_create` | `@rt.region_create` | A new region with room for the given number of bytes, or 0. |
@@ -1694,9 +1729,10 @@ asked for.
 - There is one thread. `thread_spawn` fails (a negative number),
   `cpu_count` gives 1, `par_for` runs its parts one after the other and a
   scheduler runs all its coroutines on that thread. `sched_run` also
-  returns when every coroutine waits for a channel; it gives the number of
-  coroutines that have not finished, and can be called again after a
-  function that the host calls has sent a value. The atomic builtins
+  returns when every coroutine waits for a channel, whatever +88 of the
+  scheduler is; it gives the number of coroutines that have not finished
+  (+96 is 1 then), and can be called again after a function that the host
+  calls has sent a value. The atomic builtins
   work. `thread_wait` for a word that nobody can change any more stops
   the program.
 - Sockets, `os_poll`, `os_set_nonblock` and `os_mprotect` fail with -38.

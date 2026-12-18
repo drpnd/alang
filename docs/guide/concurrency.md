@@ -229,8 +229,14 @@ without a type carries whole numbers.
 
 - Without `__sched_set_workers` a scheduler runs its coroutines one after
   the other on the calling thread. With `w` workers (0: one per
-  processor) they run on several threads at once, with work stealing;
-  then the coroutines share memory like threads do (`__atomic_add` above).
+  processor) they run on up to `w` threads at once; then the coroutines
+  share memory like threads do (`__atomic_add` above).
+- With workers, a coroutine that a channel lets go on runs on the thread
+  of the coroutine that sent or received, so coroutines that hand each
+  other values stay on one thread and are fast. A coroutine in a long
+  computation (about two microseconds or more without a channel builtin)
+  keeps its thread, and the coroutines that wait behind it move to
+  another one. A run has as many threads as had work at the same time.
 - `__chan_wait_recv(c)` waits for a value (1) or the close (0), and
   `__chan_len(c)` is how many values wait. `__chan_wait_recv` followed by
   `__chan_recv` is a race when several coroutines read the channel; use
@@ -421,8 +427,9 @@ one coroutine from two threads.
 
 A `graph` block wires coroutines, its **nodes**, together with channels,
 its **edges**. It replaces `main`, needs `lib/graph.al`, and runs every
-node as a coroutine on a scheduler with as many threads as there are
-nodes (at most one per processor).
+node as a coroutine on a scheduler with up to as many threads as there
+are nodes (at most one per processor): nodes that only pass values on
+share a thread, a node that computes for long gets one of its own.
 
 ```alang
 import "lib/graph.al"

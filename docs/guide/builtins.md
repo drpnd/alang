@@ -240,10 +240,11 @@ There is no wall-clock time; a program that needs the date reads it with
 | `__chan_can_recv(c)` | 1 a value waits, 0 closed and empty, -1 empty and open |
 | `__chan_wait_recv(c)` | waits until that is not -1, then gives it |
 | `__chan_take(c)` | in a coroutine: 1 when it took a value (then in the word +40 of its frame) |
+| `__chan_send_n(c, p, n)`, `__chan_recv_n(c, p, n)` | never wait: up to `n` values, 8 bytes each at the address `p`, with one call; how many went in (0 full, -1 closed) or came out (0 empty) |
 | `__sched_create()` | a scheduler |
 | `__sched_spawn(q, c)` | adds a coroutine |
-| `__sched_set_workers(q, n)` | runs it on `n` threads (0: one per processor) |
-| `__sched_run(q)` | runs until all coroutines have ended |
+| `__sched_set_workers(q, n)` | runs it on up to `n` threads (0: one per processor) |
+| `__sched_run(q)` | runs until all coroutines have ended; gives 0 |
 | `__io_wait(fd, events)` | in a coroutine: waits until `fd` is ready (1 read, 4 write); the events that came |
 
 ## Threads and atomic memory

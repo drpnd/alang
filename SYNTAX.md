@@ -711,7 +711,12 @@ Several coroutines may loop over one channel; each value goes to one of
 them. With `__chan_wait_recv` and `__chan_recv` that does not work, since
 another one may take the value in between. (The loop uses
 `__chan_take(c)`: 1 when it took a value, which then is in the word +40 of
-the coroutine's frame.) `__chan_len(c)` is how many values wait. A
+the coroutine's frame.) `__chan_len(c)` is how many values wait.
+`__chan_send_n(c, p, n)` puts up to `n` values, 8 bytes each from the
+address `p` on, into the channel with one call and gives how many went in
+(0 when it is full, -1 when it is closed); `__chan_recv_n(c, p, n)` takes
+up to `n` values into the memory at `p` and gives how many (0 when it is
+empty). Neither waits. A
 coroutine without a result is written without one, `coro add(...) { }`.
 
 ### Graphs of coroutines

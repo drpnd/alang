@@ -264,22 +264,52 @@ fn rt_chan_first(l: i64) (r: i64)
     mut r = co
 }
 
-// The coroutine co waited for a channel and can go on: put it into the
-// shared queue of its scheduler (the word +48 of its frame) and wake a
-// worker of the scheduler that sleeps.
+// The coroutine co waited for a channel and can go on.  When a coroutine
+// of the same scheduler does this on a worker, co goes to the end of that
+// worker's own queue: it runs on the thread whose cache has its values,
+// and no thread is woken for it (see "The scheduler").  Otherwise it goes
+// into the shared queue of its scheduler (the word +48 of its frame), and
+// a worker that waits is woken.
 fn rt_chan_ready(co: i64) (r: i64)
 {
     let q: i64 = 0
     let res: i64 = 0
+    let me: i64 = 0
+    let w: i64 = 0
     mut q = __mem_load(co + 48)
-    mut res = rt_chan_spin(q + 16)
-    mut res = rt_chan_put(q + 24, co)
-    __atomic_store(q + 16, 0)
-    if __atomic_load(q + 48) != 0 {
-        mut res = __atomic_add(q + 56, 1)
-        mut res = __thread_wake(q + 56, 1)
+    mut w = 0
+    mut me = __coro_self()
+    if me != 0 {
+        if __mem_load(me + 48) == q {
+            // the record of the worker that runs me, when one does
+            mut w = __mem_load(me + 56) - q
+            if w < 4096 {
+                mut w = 0
+            }
+            if w >= 12288 {
+                mut w = 0
+            }
+        }
+    }
+    if w != 0 {
+        mut w = w + q
+        if __atomic_swap(w, 1) != 0 {
+            mut res = rt_chan_spin(w)
+        }
+        mut res = rt_chan_put(w + 8, co)
+        __atomic_store(w, 0)
     } else {
-        mut res = rt_io_kick(q)
+        mut res = rt_chan_spin(q + 16)
+        mut res = rt_chan_put(q + 24, co)
+        __atomic_store(q + 16, 0)
+        if __atomic_load(q + 2208) != 0 {
+            mut res = rt_io_kick(q)
+        } else {
+            if __atomic_load(q + 48) != 0 {
+                mut res = __atomic_add(q + 56, 1)
+                mut res = __thread_wake(q + 56, 1)
+            }
+        }
     }
     mut r = 0
 }
@@ -299,6 +329,25 @@ fn rt_chan_ready_all(co: i64) (r: i64)
     mut r = 0
 }
 
+// A coroutine that a worker of a scheduler runs has the record of that
+// worker at +56 of its frame, 4096 to 12287 bytes above its scheduler
+// (+48).  Every channel builtin counts itself in the word +32 of the
+// record, so that other workers see that this one gets on (see "The
+// scheduler").  The address of that word for the coroutine co, or 0.
+fn rt_chan_worker(co: i64) (r: i64)
+{
+    let w: i64 = 0
+    mut r = 0
+    if co != 0 {
+        mut w = __mem_load(co + 56) - __mem_load(co + 48)
+        if w >= 4096 {
+            if w < 12288 {
+                mut r = __mem_load(co + 56) + 32
+            }
+        }
+    }
+}
+
 // Put v into the channel c.  1; 0 when the channel is full, -1 when it
 // is closed.
 fn rt_chan_send(c: i64, v: i64) (r: i64)
@@ -308,8 +357,23 @@ fn rt_chan_send(c: i64, v: i64) (r: i64)
     let done: i64 = 0
     let res: i64 = 0
     let wl: i64 = 0
+    let co: i64 = 0
+    let w: i64 = 0
     mut done = 0
-    mut res = rt_chan_lock(c)
+    mut wl = 0
+    mut co = __coro_self()
+    if co != 0 {
+        mut w = __mem_load(co + 56) - __mem_load(co + 48)
+        if w >= 4096 {
+            if w < 12288 {
+                mut w = __mem_load(co + 56)
+                __mem_store(w + 32, __mem_load(w + 32) + 1)
+            }
+        }
+    }
+    if __atomic_swap(c + 32, 1) != 0 {
+        mut res = rt_chan_spin(c + 32)
+    }
     if __mem_load(c + 40) != 0 {
         mut done = 0 - 1
     } else {
@@ -328,10 +392,74 @@ fn rt_chan_send(c: i64, v: i64) (r: i64)
             __mem_store(c + 64, 0)
         }
     }
-    mut res = rt_chan_unlock(c)
+    __atomic_store(c + 32, 0)
     if done == 1 {
-        mut res = rt_chan_wake(c)
-        mut res = rt_chan_ready_all(wl)
+        if __atomic_load(c + 56) != 0 {
+            mut res = rt_chan_wake(c)
+        }
+        if wl != 0 {
+            mut res = rt_chan_ready_all(wl)
+        }
+    }
+    mut r = done
+}
+
+// Put up to n values, 8 bytes each from the address p on, into the
+// channel c under one lock.  How many went in: 0 when the channel is
+// full; -1 when it is closed.
+fn rt_chan_send_n(c: i64, p: i64, n: i64) (r: i64)
+{
+    let cap: i64 = 0
+    let head: i64 = 0
+    let done: i64 = 0
+    let res: i64 = 0
+    let wl: i64 = 0
+    let w: i64 = 0
+    let k: i64 = 0
+    let i: i64 = 0
+    mut done = 0
+    mut wl = 0
+    mut w = rt_chan_worker(__coro_self())
+    if w != 0 {
+        __mem_store(w, __mem_load(w) + 1)
+    }
+    if __atomic_swap(c + 32, 1) != 0 {
+        mut res = rt_chan_spin(c + 32)
+    }
+    if __mem_load(c + 40) != 0 {
+        mut done = 0 - 1
+    } else {
+        mut cap = __mem_load(c)
+        mut k = cap - __mem_load(c + 24)
+        if k > n {
+            mut k = n
+        }
+        if k > 0 {
+            mut head = __mem_load(c + 8)
+            mut i = 0
+            while i < k {
+                __mem_store(c + 80 + head * 8, __mem_load(p + i * 8))
+                mut head = head + 1
+                if head >= cap {
+                    mut head = 0
+                }
+                mut i = i + 1
+            }
+            __mem_store(c + 8, head)
+            __mem_store(c + 24, __mem_load(c + 24) + k)
+            mut done = k
+            mut wl = __mem_load(c + 64)
+            __mem_store(c + 64, 0)
+        }
+    }
+    __atomic_store(c + 32, 0)
+    if done > 0 {
+        if __atomic_load(c + 56) != 0 {
+            mut res = rt_chan_wake(c)
+        }
+        if wl != 0 {
+            mut res = rt_chan_ready_all(wl)
+        }
     }
     mut r = done
 }
@@ -343,8 +471,23 @@ fn rt_chan_recv(c: i64) (r: i64)
     let v: i64 = 0
     let res: i64 = 0
     let wl: i64 = 0
+    let co: i64 = 0
+    let w: i64 = 0
     mut v = 0
-    mut res = rt_chan_lock(c)
+    mut wl = 0
+    mut co = __coro_self()
+    if co != 0 {
+        mut w = __mem_load(co + 56) - __mem_load(co + 48)
+        if w >= 4096 {
+            if w < 12288 {
+                mut w = __mem_load(co + 56)
+                __mem_store(w + 32, __mem_load(w + 32) + 1)
+            }
+        }
+    }
+    if __atomic_swap(c + 32, 1) != 0 {
+        mut res = rt_chan_spin(c + 32)
+    }
     if __mem_load(c + 24) != 0 {
         mut tail = __mem_load(c + 16)
         mut v = __mem_load(c + 80 + tail * 8)
@@ -357,9 +500,61 @@ fn rt_chan_recv(c: i64) (r: i64)
         mut wl = __mem_load(c + 72)
         __mem_store(c + 72, 0)
     }
-    mut res = rt_chan_unlock(c)
-    mut res = rt_chan_ready_all(wl)
+    __atomic_store(c + 32, 0)
+    if wl != 0 {
+        mut res = rt_chan_ready_all(wl)
+    }
     mut r = v
+}
+
+// Take up to n of the oldest values out of the channel c under one lock,
+// into the memory from the address p on, 8 bytes each.  How many: 0 when
+// the channel is empty (chan_can_recv says whether it is closed too).
+fn rt_chan_recv_n(c: i64, p: i64, n: i64) (r: i64)
+{
+    let tail: i64 = 0
+    let cap: i64 = 0
+    let res: i64 = 0
+    let wl: i64 = 0
+    let w: i64 = 0
+    let k: i64 = 0
+    let i: i64 = 0
+    mut wl = 0
+    mut w = rt_chan_worker(__coro_self())
+    if w != 0 {
+        __mem_store(w, __mem_load(w) + 1)
+    }
+    if __atomic_swap(c + 32, 1) != 0 {
+        mut res = rt_chan_spin(c + 32)
+    }
+    mut k = __mem_load(c + 24)
+    if k > n {
+        mut k = n
+    }
+    if k > 0 {
+        mut cap = __mem_load(c)
+        mut tail = __mem_load(c + 16)
+        mut i = 0
+        while i < k {
+            __mem_store(p + i * 8, __mem_load(c + 80 + tail * 8))
+            mut tail = tail + 1
+            if tail >= cap {
+                mut tail = 0
+            }
+            mut i = i + 1
+        }
+        __mem_store(c + 16, tail)
+        __mem_store(c + 24, __mem_load(c + 24) - k)
+        mut wl = __mem_load(c + 72)
+        __mem_store(c + 72, 0)
+    } else {
+        mut k = 0
+    }
+    __atomic_store(c + 32, 0)
+    if wl != 0 {
+        mut res = rt_chan_ready_all(wl)
+    }
+    mut r = k
 }
 
 // Take the oldest value out of the channel c for the coroutine that runs:
@@ -373,25 +568,41 @@ fn rt_chan_take(c: i64) (r: i64)
     let res: i64 = 0
     let wl: i64 = 0
     let co: i64 = 0
+    let w: i64 = 0
     mut r = 0
+    mut wl = 0
     mut co = __coro_self()
     if co != 0 {
-        mut res = rt_chan_lock(c)
-        if __mem_load(c + 24) != 0 {
-            mut tail = __mem_load(c + 16)
-            __mem_store(co + 40, __mem_load(c + 80 + tail * 8))
-            mut tail = tail + 1
-            if tail >= __mem_load(c) {
-                mut tail = 0
+        mut w = __mem_load(co + 56) - __mem_load(co + 48)
+        if w >= 4096 {
+            if w < 12288 {
+                mut w = __mem_load(co + 56)
+                __mem_store(w + 32, __mem_load(w + 32) + 1)
             }
-            __mem_store(c + 16, tail)
-            __mem_store(c + 24, __mem_load(c + 24) - 1)
-            mut wl = __mem_load(c + 72)
-            __mem_store(c + 72, 0)
-            mut r = 1
         }
-        mut res = rt_chan_unlock(c)
-        mut res = rt_chan_ready_all(wl)
+        // an empty channel needs no lock: the caller waits for a value
+        if __atomic_load(c + 24) != 0 {
+            if __atomic_swap(c + 32, 1) != 0 {
+                mut res = rt_chan_spin(c + 32)
+            }
+            if __mem_load(c + 24) != 0 {
+                mut tail = __mem_load(c + 16)
+                __mem_store(co + 40, __mem_load(c + 80 + tail * 8))
+                mut tail = tail + 1
+                if tail >= __mem_load(c) {
+                    mut tail = 0
+                }
+                __mem_store(c + 16, tail)
+                __mem_store(c + 24, __mem_load(c + 24) - 1)
+                mut wl = __mem_load(c + 72)
+                __mem_store(c + 72, 0)
+                mut r = 1
+            }
+            __atomic_store(c + 32, 0)
+            if wl != 0 {
+                mut res = rt_chan_ready_all(wl)
+            }
+        }
     }
 }
 
@@ -797,8 +1008,8 @@ fn rt_coro_port(c: i64) (r: i64)
 // other in the order they were spawned, as many rounds as needed; a
 // coroutine that waits for a channel is resumed and looks again.  With
 // __sched_set_workers(q, w) (0: one worker per processor) __sched_run
-// runs the coroutines on w threads at once ("workers"): the calling
-// thread and w - 1 threads of __thread_spawn.  Then a coroutine that
+// runs the coroutines on up to w threads at once ("workers"): the
+// calling thread and threads of __thread_spawn.  Then a coroutine that
 // waits for a channel is put on the waiting list of the channel and
 // resumed only after a value, room or the close came in.  A coroutine
 // that waits for a descriptor (io_wait) goes on the list of descriptor
@@ -806,26 +1017,37 @@ fn rt_coro_port(c: i64) (r: i64)
 // wait of a run on the calling thread turns the run into one of one
 // worker, so that the thread can wait in poll.
 //
-// The memory of a scheduler (4096 bytes from __malloc, 0 at the start):
+// The memory of a scheduler (12288 bytes from __malloc, 0 at the start):
 //   +0   the number of coroutines spawned that have not finished
-//   +8   how many workers __sched_run uses (1 unless set; 0 one per
+//   +8   how many workers __sched_run may use (1 unless set; 0 one per
 //        processor)
 //   +16  the lock of the shared queue
 //   +24  the shared queue (first, last, count; see rt_chan_put): the
-//        coroutines spawned, and those a channel lets go on
+//        coroutines spawned, those that a descriptor lets go on, and
+//        those that a channel lets go on when no worker of this scheduler
+//        did it
 //   +48  the number of workers that sleep, or are about to
 //   +56  a word that changes when there is new work for sleeping workers
 //        (they sleep on its low 4 bytes)
 //   +64  1 when the run is over
 //   +72  the number of workers still in the run
-//   +80  the number of workers of the run
-//   +128 a queue for every worker (up to 64), 32 bytes each: +0 its
-//        lock, +8 first, +16 last, +24 count
+//   +80  the number of workers the run may have
+//   +88  set by a program: 1 when the run is to end when every coroutine
+//        waits for a channel and no worker can let one go on (a program
+//        whose other threads send to these channels leaves it 0)
+//   +96  1 when the run ended that way; __sched_run then gives the
+//        number of coroutines that have not finished
+//   +104 the number of workers that run coroutines
+//   +112 the number of workers that have started, +120 a lock for
+//        starting the next one
+//   +1024 for every worker 16 bytes: the scheduler and its number (what
+//        its thread is started with)
 //   +2176 the lock of the descriptor waits, +2184 the first of them (a
 //        list through +56 of the frames), +2192 how many
 //   +2200 1 while a worker polls them (one worker at a time)
-//   +2208 1 while that worker may wait in poll; +2216 1 after a byte was
-//        written to wake it and not yet read
+//   +2208 not 0 while that worker may wait in poll: 1 without a limit, 2
+//        for a millisecond; +2216 1 after a byte was written to wake it
+//        and not yet read
 //   +2224 the two ends of a socket pair, the one poll watches and the
 //        one a byte is written to (rt_io_kick); +2272 0 before the pair
 //        is made, 1 made, 2 when it could not be made
@@ -835,33 +1057,56 @@ fn rt_coro_port(c: i64) (r: i64)
 //   +2288 a channel, or 0: it gets the address of every coroutine that
 //        has finished (a program stores it there; when the channel is
 //        full, the address is dropped)
+//   +4096 a record for every worker (up to 64), 128 bytes each, so that
+//        two workers never write the same line of a cache: +0 the lock
+//        of its queue, +8 first, +16 last, +24 count, +32 a count of
+//        what the worker does (every coroutine it takes and every
+//        channel builtin of the coroutines it runs)
 // A coroutine of the scheduler holds the address of the scheduler at +48
-// of its frame and the next coroutine of its queue at +56.
+// of its frame.  The word +56 is the next coroutine of the queue or the
+// waiting list it is in, and the record of its worker while it runs.
 //
 // A worker takes the first coroutine of its own queue; when that is
-// empty, the first of the shared queue; when that is empty too, half of
-// the queue of another worker ("work stealing"); when there is nothing,
-// it sleeps.  After the coroutine has stopped, the worker looks at it:
-// finished, it is counted off, and the last one ends the run; stopped
-// because a channel is full or empty (+32 and +40 of its frame), it goes
-// on the waiting list of the channel, unless the channel changed in the
-// meantime (rt_sched_park); stopped because of a descriptor, it goes on
-// the list of descriptor waits; otherwise it goes to the end of the
-// worker's own queue.  A run of one worker has one queue, the shared
-// one, so that coroutines that come back from a wait take their turn.
+// empty, the first of the shared queue; when that is empty too, it looks
+// at the other workers.  After the coroutine has stopped, the worker
+// looks at it: finished, it is counted off, and the last one ends the
+// run; stopped because a channel is full or empty (+32 and +40 of its
+// frame), it goes on the waiting list of the channel, unless the channel
+// changed in the meantime (rt_sched_park); stopped because of a
+// descriptor, it goes on the list of descriptor waits; otherwise it goes
+// to the end of the worker's own queue.
+//
+// Who runs what.  A coroutine that a channel lets go on is queued on the
+// worker whose coroutine sent, received or closed (rt_chan_ready): a
+// chain of coroutines that hand each other values stays on one worker,
+// and no thread is woken for a value.  A worker without work takes
+// coroutines from another worker only when that one is behind: it has
+// coroutines in its queue, and the count of its record has not changed
+// for about two microseconds, so it is in a long computation (or its
+// thread does not run).  Then the other worker takes half of the queue
+// (rt_sched_take).  A worker that goes through its queue is left alone,
+// however long the queue is.
+//
+// A worker that has found nothing 2000 times stops looking.  One worker
+// at a time waits in poll: for the descriptor waits, for a byte that
+// tells it of new work in the shared queue (rt_io_kick), and, while
+// other workers run coroutines, for a millisecond at most, after which
+// it looks at their queues again.  The other workers without work sleep
+// on the word +56.  When the last worker that looks finds work, it wakes
+// a sleeper, or starts the next thread when none sleeps and the run may
+// have more workers: the run begins with the calling thread alone, and
+// has as many threads as had work at the same time.
 //
 // The descriptor waits are polled at once by one worker: without waiting
 // at least every millisecond while there is work, and waiting when the
-// worker has nothing to run.  A worker that waits in poll watches one end
-// of a socket pair as well, so that new work can wake it: a byte written
-// to the other end (rt_io_kick).  Every coroutine poll finds ready goes to
+// worker has nothing to run.  Every coroutine poll finds ready goes to
 // the shared queue.
 
 // A new scheduler.
 fn rt_sched_create() (r: i64)
 {
     let q: i64 = 0
-    mut q = __malloc(4096)
+    mut q = __malloc(12288)
     __mem_store(q + 8, 1)
     mut r = q
 }
@@ -888,16 +1133,19 @@ fn rt_sched_lock(a: i64) (r: i64)
     mut r = rt_chan_spin(a)
 }
 
-// Wake a worker of the scheduler q that sleeps, if one does, or else
-// the one that waits in poll.
+// There is a coroutine in the shared queue of the scheduler q: wake the
+// worker that waits in poll, or else one that sleeps.  A worker that
+// looks for work finds it by itself.
 fn rt_sched_kick(q: i64) (r: i64)
 {
     let res: i64 = 0
-    if __atomic_load(q + 48) != 0 {
-        mut res = __atomic_add(q + 56, 1)
-        mut res = __thread_wake(q + 56, 1)
-    } else {
+    if __atomic_load(q + 2208) != 0 {
         mut res = rt_io_kick(q)
+    } else {
+        if __atomic_load(q + 48) != 0 {
+            mut res = __atomic_add(q + 56, 1)
+            mut res = __thread_wake(q + 56, 1)
+        }
     }
     mut r = 0
 }
@@ -921,7 +1169,9 @@ fn rt_sched_spawn(q: i64, c: i64) (r: i64)
 fn rt_sched_push(l: i64, c: i64) (r: i64)
 {
     let res: i64 = 0
-    mut res = rt_sched_lock(l - 8)
+    if __atomic_swap(l - 8, 1) != 0 {
+        mut res = rt_sched_lock(l - 8)
+    }
     mut res = rt_chan_put(l, c)
     __atomic_store(l - 8, 0)
     mut r = __mem_load(l + 16)
@@ -934,21 +1184,30 @@ fn rt_sched_pop(l: i64) (r: i64)
     let res: i64 = 0
     mut c = 0
     if __atomic_load(l + 16) > 0 {
-        mut res = rt_sched_lock(l - 8)
+        if __atomic_swap(l - 8, 1) != 0 {
+            mut res = rt_sched_lock(l - 8)
+        }
         mut c = rt_chan_first(l)
         __atomic_store(l - 8, 0)
     }
     mut r = c
 }
 
-// Worker k of q steals half of the queue of another worker: it runs the
-// first of them (the result; 0 when no worker had one) and puts the rest
-// into its own queue.
-fn rt_sched_steal(q: i64, k: i64) (r: i64)
+// Worker k of q looks at the other workers once.  seen holds what it saw
+// of each before, 16 bytes a worker: the count of its record, and for how
+// many looks in a row that count has been the same while coroutines
+// waited in its queue.  After looks such looks (about two microseconds)
+// the other worker is behind: it is in a long computation, or its thread
+// does not run.  Then worker k takes the first half of its queue: it
+// runs the first of them (the result; 0 when it took nothing) and puts
+// the rest into its own queue.
+fn rt_sched_take(q: i64, k: i64, seen: i64, looks: i64) (r: i64)
 {
     let n: i64 = 0
     let j: i64 = 0
     let v: i64 = 0
+    let e: i64 = 0
+    let o: i64 = 0
     let m: i64 = 0
     let half: i64 = 0
     let c: i64 = 0
@@ -957,58 +1216,67 @@ fn rt_sched_steal(q: i64, k: i64) (r: i64)
     let nx: i64 = 0
     let res: i64 = 0
     let own: i64 = 0
-    mut n = __mem_load(q + 80)
-    mut own = q + 128 + k * 32 + 8
+    mut n = __atomic_load(q + 112)
+    mut own = q + 4096 + k * 128 + 8
     mut c = 0
-    mut j = 1
+    mut j = 0
     while j < n {
-        if c == 0 {
-            mut v = q + 128 + ((k + j) % n) * 32
+        if (c == 0) & (j != k) {
+            mut v = q + 4096 + j * 128
+            mut e = seen + j * 16
             if __atomic_load(v + 24) > 0 {
-                mut res = rt_sched_lock(v)
-                mut m = __mem_load(v + 24)
-                if m > 0 {
-                    // the first half (rounded up) of the queue, as a chain
-                    mut half = (m + 1) / 2
-                    mut c = __mem_load(v + 8)
-                    mut t = c
-                    mut i = 1
-                    while i < half {
-                        mut t = __mem_load(t + 56)
-                        mut i = i + 1
-                    }
-                    __mem_store(v + 8, __mem_load(t + 56))
-                    if __mem_load(v + 8) == 0 {
-                        __mem_store(v + 16, 0)
-                    }
-                    __atomic_store(v + 24, m - half)
-                    __mem_store(t + 56, 0)
+                mut o = __mem_load(v + 32)
+                if o != __mem_load(e) {
+                    __mem_store(e, o)
+                    __mem_store(e + 8, 0)
+                } else {
+                    __mem_store(e + 8, __mem_load(e + 8) + 1)
                 }
-                __atomic_store(v, 0)
+                if __mem_load(e + 8) >= looks {
+                    __mem_store(e + 8, 0)
+                    mut res = rt_sched_lock(v)
+                    mut m = __mem_load(v + 24)
+                    if m > 0 {
+                        // the first half (rounded up) of the queue, as a chain
+                        mut half = (m + 1) / 2
+                        mut c = __mem_load(v + 8)
+                        mut t = c
+                        mut i = 1
+                        while i < half {
+                            mut t = __mem_load(t + 56)
+                            mut i = i + 1
+                        }
+                        __mem_store(v + 8, __mem_load(t + 56))
+                        if __mem_load(v + 8) == 0 {
+                            __mem_store(v + 16, 0)
+                        }
+                        __atomic_store(v + 24, m - half)
+                        __mem_store(t + 56, 0)
+                    }
+                    __atomic_store(v, 0)
+                }
+            } else {
+                __mem_store(e + 8, 0)
             }
         }
         mut j = j + 1
     }
     if c != 0 {
         mut t = __mem_load(c + 56)
-        if t != 0 {
-            while t != 0 {
-                mut nx = __mem_load(t + 56)
-                mut res = rt_sched_push(own, t)
-                mut t = nx
-            }
-            mut res = rt_sched_kick(q)
+        while t != 0 {
+            mut nx = __mem_load(t + 56)
+            mut res = rt_sched_push(own, t)
+            mut t = nx
         }
     }
     mut r = c
 }
 
-// 1 when there is no coroutine in any queue of q and the run is not
-// over: a worker may sleep.
+// 1 when there is no coroutine in the shared queue of q and the run is
+// not over: a worker without work may sleep.  The queue of another worker
+// is no reason to stay awake (see rt_sched_take).
 fn rt_sched_idle(q: i64) (r: i64)
 {
-    let k: i64 = 0
-    let n: i64 = 0
     let idle: i64 = 0
     mut idle = 1
     if __atomic_load(q + 64) != 0 {
@@ -1017,15 +1285,59 @@ fn rt_sched_idle(q: i64) (r: i64)
     if __atomic_load(q + 40) != 0 {
         mut idle = 0
     }
-    mut n = __mem_load(q + 80)
+    mut r = idle
+}
+
+// 1 when no queue of q holds a coroutine.
+fn rt_sched_empty(q: i64) (r: i64)
+{
+    let k: i64 = 0
+    let n: i64 = 0
+    let empty: i64 = 0
+    mut empty = 1
+    if __atomic_load(q + 40) != 0 {
+        mut empty = 0
+    }
+    mut n = __atomic_load(q + 112)
     mut k = 0
     while k < n {
-        if __atomic_load(q + 128 + k * 32 + 24) != 0 {
-            mut idle = 0
+        if __atomic_load(q + 4096 + k * 128 + 24) != 0 {
+            mut empty = 0
         }
         mut k = k + 1
     }
-    mut r = idle
+    mut r = empty
+}
+
+// Start the next worker of the run of q on a thread of its own, when
+// the run may have one more.  1 when a thread was started.
+fn rt_sched_more(q: i64) (r: i64)
+{
+    let s: i64 = 0
+    let j: i64 = 0
+    let res: i64 = 0
+    mut r = 0
+    if __atomic_load(q + 112) < __mem_load(q + 80) {
+        mut res = rt_sched_lock(q + 120)
+        mut s = __mem_load(q + 112)
+        if (s < __mem_load(q + 80)) & (__atomic_load(q + 64) == 0) {
+            mut j = q + 1024 + s * 16
+            __mem_store(j, q)
+            __mem_store(j + 8, s)
+            mut res = __atomic_add(q + 72, 1)
+            __atomic_store(q + 112, s + 1)
+            mut res = rt_thread_spawn(rt_sched_worker, j)
+            if res < 0 {
+                // no thread: the run has the workers that it has
+                mut res = __atomic_add(q + 72, 0 - 1)
+                __atomic_store(q + 112, s)
+                __mem_store(q + 80, s)
+            } else {
+                mut r = 1
+            }
+        }
+        __atomic_store(q + 120, 0)
+    }
 }
 
 // The coroutine co of a worker stopped because the channel c is full
@@ -1180,14 +1492,26 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
         if pair == 1 {
             __mem_store(fds + n * 8, __mem_load(q + 2224) | (1 << 32))
             mut m = n + 1
-            // wait only while there is nothing to run and no new wait: a
-            // worker that adds either after this writes a byte
-            mut res = __atomic_swap(q + 2208, 1)
+            // wait only while the shared queue is empty and there is no
+            // new wait: a worker that adds either after this writes a byte
+            mut res = 2
+            if t < 0 {
+                mut res = 1
+            }
+            mut res = __atomic_swap(q + 2208, res)
             if rt_sched_idle(q) == 0 {
                 mut t = 0
             }
             if __atomic_load(q + 2192) != n {
                 mut t = 0
+            }
+            // while workers run coroutines, look at their queues again
+            // after a millisecond; a worker that begins to run one after
+            // this writes a byte
+            if t < 0 {
+                if __atomic_load(q + 104) > 0 {
+                    mut t = 1
+                }
             }
         }
         mut k = __poll(fds, m, t)
@@ -1263,6 +1587,7 @@ fn rt_sched_ended(q: i64, c: i64) (r: i64)
 // The work of worker k of the scheduler q, until the run is over.
 fn rt_sched_work(q: i64, k: i64) (r: i64)
 {
+    let rec: i64 = 0
     let own: i64 = 0
     let c: i64 = 0
     let s: i64 = 0
@@ -1272,15 +1597,32 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
     let tick: i64 = 0
     let polled: i64 = 0
     let kind: i64 = 0
-    mut own = q + 128 + k * 32 + 8
-    if __mem_load(q + 80) == 1 {
-        mut own = q + 24
+    let seen: i64 = 0
+    let i: i64 = 0
+    let on: i64 = 0
+    let t: i64 = 0
+    let quiet: i64 = 0
+    let looks: i64 = 0
+    let among: i64 = 0
+    let cal: i64 = 0
+    mut looks = 128
+    mut among = 0
+    mut cal = 0
+    mut rec = q + 4096 + k * 128
+    mut own = rec + 8
+    mut seen = __alloca(1024)
+    mut i = 0
+    while i < 128 {
+        __mem_store(seen + i * 8, 0)
+        mut i = i + 1
     }
     mut idle = 0
     mut tick = 0
+    mut on = 0
+    mut quiet = 0
     while __atomic_load(q + 64) == 0 {
         // now and then the shared queue first, so that coroutines that
-        // come back from a wait are not held up by those of the own queue
+        // wait there are not held up by those of the own queue
         mut tick = tick + 1
         mut c = 0
         if (tick & 31) == 0 {
@@ -1293,13 +1635,39 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
             mut c = rt_sched_pop(q + 24)
         }
         if c == 0 {
-            mut c = rt_sched_steal(q, k)
+            mut c = rt_sched_take(q, k, seen, looks)
         }
         if c == 0 {
+            if on == 1 {
+                mut on = 0
+                mut res = __atomic_add(q + 104, 0 - 1)
+            }
             // look again a number of times before sleeping: work often
             // comes within microseconds, and sleeping and waking cost
             // system calls
             mut idle = idle + 1
+            // how many looks take two microseconds: measured over 512
+            // of them, the fastest run counts, and a run with another
+            // number of workers starts anew
+            if idle == 64 {
+                mut cal = __clock_ns()
+            }
+            if idle == 576 {
+                mut cal = __clock_ns() - cal
+                if cal > 0 {
+                    mut cal = 1024000 / cal
+                    if cal < 16 {
+                        mut cal = 16
+                    }
+                    if cal > 4096 {
+                        mut cal = 4096
+                    }
+                    if (cal > looks) | (__atomic_load(q + 112) != among) {
+                        mut looks = cal
+                        mut among = __atomic_load(q + 112)
+                    }
+                }
+            }
             if __atomic_load(q + 2192) > 0 {
                 // what coroutines wait for may be there already.  A
                 // worker that is alone waits for it at once: no other one
@@ -1314,26 +1682,85 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
             }
             if idle > 2000 {
                 mut idle = 0
-                // wait in poll when coroutines wait for descriptors and
-                // no other worker polls them
-                mut polled = 0 - 1
-                if __atomic_load(q + 2192) > 0 {
-                    mut polled = rt_sched_io_poll(q, 0 - 1)
-                }
-                if polled < 0 {
-                    // sleep: count itself first, then look once more, so
-                    // that a coroutine queued meanwhile is not missed
-                    mut res = __atomic_add(q + 48, 1)
-                    mut s = __atomic_load(q + 56) & 4294967295
-                    if rt_sched_idle(q) == 1 {
-                        mut res = __thread_wait(q + 56, s)
+                // How long to wait in poll, when no other worker does:
+                // without a limit when no worker runs a coroutine, else a
+                // millisecond.
+                mut t = 0 - 1
+                if __atomic_load(q + 104) > 0 {
+                    mut t = 1
+                    mut quiet = 0
+                } else {
+                    mut s = 0
+                    if __mem_load(q + 88) != 0 {
+                        if __atomic_load(q + 2192) == 0 {
+                            // Nothing runs and nothing waits for a
+                            // descriptor.  When all other workers sleep
+                            // and all queues are empty, no coroutine can
+                            // go on any more; the run ends when that is so
+                            // three times, a millisecond apart.
+                            mut t = 1
+                            if __atomic_load(q + 48) + 1 >= __atomic_load(q + 112) {
+                                mut s = rt_sched_empty(q)
+                            }
+                        }
                     }
-                    mut res = __atomic_add(q + 48, 0 - 1)
+                    if s == 1 {
+                        mut quiet = quiet + 1
+                    } else {
+                        mut quiet = 0
+                    }
+                }
+                if quiet >= 3 {
+                    __atomic_store(q + 96, 1)
+                    __atomic_store(q + 64, 1)
+                    mut res = __atomic_add(q + 56, 1)
+                    mut res = __thread_wake(q + 56, 2147483647)
+                } else {
+                    mut polled = rt_sched_io_poll(q, t)
+                    if polled < 0 {
+                        // another worker waits in poll.  Sleep: count
+                        // itself first, then look once more, so that a
+                        // coroutine queued meanwhile is not missed
+                        mut quiet = 0
+                        mut res = __atomic_add(q + 48, 1)
+                        mut s = __atomic_load(q + 56) & 4294967295
+                        if rt_sched_idle(q) == 1 {
+                            mut res = __thread_wait(q + 56, s)
+                        }
+                        mut res = __atomic_add(q + 48, 0 - 1)
+                    } else {
+                        if t > 0 {
+                            // after a millisecond: a short look at the
+                            // other workers is enough
+                            mut idle = 1400
+                        }
+                    }
                 }
             }
         } else {
+            if on == 0 {
+                mut on = 1
+                mut res = __atomic_add(q + 104, 1)
+                // When no other worker looks for work now, let one: a
+                // sleeper, or a new thread.  The worker that waits in
+                // poll without a limit learns that one runs.
+                if __atomic_load(q + 2208) == 1 {
+                    mut res = rt_io_kick(q)
+                }
+                if __atomic_load(q + 104) + __atomic_load(q + 48) >= __atomic_load(q + 112) {
+                    if __atomic_load(q + 48) != 0 {
+                        mut res = __atomic_add(q + 56, 1)
+                        mut res = __thread_wake(q + 56, 1)
+                    } else {
+                        mut res = rt_sched_more(q)
+                    }
+                }
+            }
             mut idle = 0
+            mut quiet = 0
+            __mem_store(rec + 32, __mem_load(rec + 32) + 1)
             if __mem_load(c + 16) == 0 {
+                __mem_store(c + 56, rec)
                 mut res = __coro_switch(c)
             }
             if __mem_load(c + 16) != 0 {
@@ -1342,6 +1769,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                     __atomic_store(q + 64, 1)
                     mut res = __atomic_add(q + 56, 1)
                     mut res = __thread_wake(q + 56, 2147483647)
+                    mut res = rt_io_kick(q)
                 }
             } else {
                 mut go = 1
@@ -1362,9 +1790,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                     mut go = rt_sched_park(__mem_load(c + 40), c)
                 }
                 if go == 1 {
-                    if rt_sched_push(own, c) >= 2 {
-                        mut res = rt_sched_kick(q)
-                    }
+                    mut res = rt_sched_push(own, c)
                 }
             }
             // the descriptor waits, at least every millisecond
@@ -1375,6 +1801,11 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
             }
         }
     }
+    if on == 1 {
+        mut res = __atomic_add(q + 104, 0 - 1)
+    }
+    // the worker that waits in poll is to see the end too
+    mut res = rt_io_kick(q)
     if __atomic_add(q + 72, 0 - 1) == 1 {
         mut res = __thread_wake(q + 72, 1)
     }
@@ -1388,15 +1819,34 @@ fn rt_sched_worker(j: i64) (r: i64)
     mut r = rt_sched_work(__mem_load(j), __mem_load(j + 8))
 }
 
-// Resume the coroutines of the scheduler q until all have finished.
+// The run of q with up to w workers: the calling thread is the first,
+// and the others start when there is work for them (rt_sched_more).
+fn rt_sched_workers(q: i64, w: i64) (r: i64)
+{
+    let v: i64 = 0
+    let res: i64 = 0
+    __mem_store(q + 80, w)
+    __atomic_store(q + 64, 0)
+    __atomic_store(q + 96, 0)
+    __atomic_store(q + 104, 0)
+    __atomic_store(q + 72, 1)
+    __atomic_store(q + 112, 1)
+    mut res = rt_sched_work(q, 0)
+    mut v = __atomic_load(q + 72)
+    while v != 0 {
+        mut res = __thread_wait(q + 72, v)
+        mut v = __atomic_load(q + 72)
+    }
+    mut r = 0
+}
+
+// Resume the coroutines of the scheduler q until all have finished.  The
+// number of coroutines that have not: 0, unless the run ended because
+// every coroutine waits (+88 of the scheduler).
 fn rt_sched_run(q: i64) (r: i64)
 {
     let w: i64 = 0
     let c: i64 = 0
-    let k: i64 = 0
-    let j: i64 = 0
-    let v: i64 = 0
-    let jobs: i64 = 0
     let res: i64 = 0
     mut w = __mem_load(q + 8)
     if w <= 0 {
@@ -1405,7 +1855,10 @@ fn rt_sched_run(q: i64) (r: i64)
     if w > 64 {
         mut w = 64
     }
-    if w <= 1 {
+    if w < 1 {
+        mut w = 1
+    }
+    if (w == 1) & (__mem_load(q + 88) == 0) {
         // on this thread, in turn, until a coroutine waits for a
         // descriptor: then the rest of the run is one of one worker
         while __atomic_load(q) > 0 {
@@ -1423,10 +1876,7 @@ fn rt_sched_run(q: i64) (r: i64)
                     if __mem_load(c + 32) == 3 {
                         mut res = rt_sched_io_park(q, c)
                         if __atomic_load(q) > 0 {
-                            __mem_store(q + 80, 1)
-                            __atomic_store(q + 64, 0)
-                            __atomic_store(q + 72, 1)
-                            mut res = rt_sched_work(q, 0)
+                            mut res = rt_sched_workers(q, 1)
                         }
                     } else {
                         mut res = rt_sched_push(q + 24, c)
@@ -1436,30 +1886,10 @@ fn rt_sched_run(q: i64) (r: i64)
         }
     } else {
         if __atomic_load(q) > 0 {
-            __mem_store(q + 80, w)
-            __atomic_store(q + 64, 0)
-            __atomic_store(q + 72, w)
-            mut jobs = __alloca(w * 16)
-            mut k = 1
-            while k < w {
-                mut j = jobs + k * 16
-                __mem_store(j, q)
-                __mem_store(j + 8, k)
-                mut res = rt_thread_spawn(rt_sched_worker, j)
-                if res < 0 {
-                    mut res = __atomic_add(q + 72, 0 - 1)
-                }
-                mut k = k + 1
-            }
-            mut res = rt_sched_work(q, 0)
-            mut v = __atomic_load(q + 72)
-            while v != 0 {
-                mut res = __thread_wait(q + 72, v)
-                mut v = __atomic_load(q + 72)
-            }
+            mut res = rt_sched_workers(q, w)
         }
     }
-    mut r = 0
+    mut r = __atomic_load(q)
 }
 
 // === Threads ===
@@ -2864,5 +3294,9 @@ fn rt_web_sched_run(q: i64) (r: i64)
             }
         }
     }
+    // as a run that ended because every coroutine waits (+96)
+    mut res = 0
+    if __mem_load(q) > 0 { mut res = 1 }
+    __mem_store(q + 96, res)
     mut r = __mem_load(q)
 }

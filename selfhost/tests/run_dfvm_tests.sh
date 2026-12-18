@@ -3293,6 +3293,155 @@ fn main() (r: i64) {
 }' \
     "0 1 1 2 1 7 1 -8 0 0"
 
+# __chan_send_n and __chan_recv_n move several values under one lock: as
+# many as fit, or as there are.
+dfvm_native_test "dfvm_chan_send_recv_n" \
+    'fn main() (r: i64) {
+    let c: i64 = __chan_create(4)
+    let p: i64 = __malloc(64)
+    let o: i64 = __malloc(64)
+    for i in 0..6 { __mem_store(p + i * 8, 10 + i) }
+    println(__chan_recv_n(c, o, 4))
+    println(__chan_send_n(c, p, 6))
+    println(__chan_send_n(c, p, 6))
+    println(__chan_len(c))
+    println(__chan_recv(c))
+    println(__chan_send_n(c, p + 32, 2))
+    println(__chan_recv_n(c, o, 3))
+    println(__mem_load(o) + __mem_load(o + 8) * 100 + __mem_load(o + 16) * 10000)
+    println(__chan_recv_n(c, o, 8))
+    println(__mem_load(o))
+    __chan_close(c)
+    println(__chan_send_n(c, p, 1))
+    println(__chan_recv_n(c, o, 1))
+    mut r = 0
+}' \
+    "0 4 0 4 10 1 3 131211 1 14 -1 0"
+
+# A coroutine that waits for several values takes them with one call.
+dfvm_native_test "dfvm_chan_n_coroutines" \
+    'coro give(c: chan<i64>, n: i64) (r: stream<i32>) {
+    let p: i64 = __malloc(64)
+    let i: i64 = 0
+    while i < n {
+        let k: i64 = 0
+        while k < 8 && i + k < n { __mem_store(p + k * 8, i + k)  mut k = k + 1 }
+        let sent: i64 = 0
+        while sent < k {
+            let m: i64 = __chan_send_n(c, p + sent * 8, k - sent)
+            if m > 0 { mut sent = sent + m } else {
+                let me: i64 = __coro_self()
+                __mem_store(me + 40, c)
+                __mem_store(me + 32, 1)
+                yield 0
+                __mem_store(me + 32, 0)
+            }
+        }
+        mut i = i + k
+    }
+    __chan_close(c)
+}
+coro sum(c: chan<i64>) {
+    let p: i64 = __malloc(64)
+    let s: i64 = 0
+    while __chan_wait_recv(c) == 1 {
+        let m: i64 = __chan_recv_n(c, p, 8)
+        for i in 0..m { mut s = s + __mem_load(p + i * 8) }
+    }
+    println(s)
+}
+fn run(w: i64) (r: i64) {
+    let q: i64 = __sched_create()
+    let c: i64 = __chan_create(5)
+    __sched_spawn(q, __coro_create(sum, c))
+    __sched_spawn(q, __coro_create(give, c, 10000))
+    __sched_set_workers(q, w)
+    mut r = __sched_run(q)
+}
+fn main() (r: i64) {
+    println(run(1))
+    println(run(4))
+    mut r = 0
+}' \
+    "49995000 0 49995000 0"
+
+# A scheduler whose word +88 is 1 ends its run when every coroutine waits
+# for a channel and no worker can let one go on: sched_run gives how many
+# have not finished, and +96 is 1.  The coroutines that can finish do.
+dfvm_native_test "dfvm_sched_every_coroutine_waits" \
+    'coro a(x: chan<i64>, y: chan<i64>) { let v: i64 = __chan_recv_b(x)  let e: i64 = __chan_send_b(y, v) }
+coro b(x: chan<i64>, y: chan<i64>) { let v: i64 = __chan_recv_b(y)  let e: i64 = __chan_send_b(x, v) }
+coro give(x: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(x, i) }  let e: i64 = __chan_close(x) }
+coro sum(x: chan<i64>) { let s: i64 = 0  for v in x { mut s = s + v }  println(s) }
+fn run(w: i64, both: i64) (r: i64) {
+    let q: i64 = __sched_create()
+    let x: chan<i64> = __chan_create(4)
+    let y: chan<i64> = __chan_create(4)
+    let z: chan<i64> = __chan_create(4)
+    __sched_spawn(q, __coro_create(a, x, y))
+    if both == 1 { __sched_spawn(q, __coro_create(b, x, y)) }
+    __sched_spawn(q, __coro_create(give, z, 1000))
+    __sched_spawn(q, __coro_create(sum, z))
+    __mem_store(q + 88, 1)
+    __sched_set_workers(q, w)
+    println(__sched_run(q))
+    println(__mem_load(q + 96))
+    mut r = 0
+}
+fn fine(w: i64) (r: i64) {
+    let q: i64 = __sched_create()
+    let z: chan<i64> = __chan_create(4)
+    __sched_spawn(q, __coro_create(give, z, 1000))
+    __sched_spawn(q, __coro_create(sum, z))
+    __mem_store(q + 88, 1)
+    __sched_set_workers(q, w)
+    println(__sched_run(q))
+    println(__mem_load(q + 96))
+    mut r = 0
+}
+fn main() (r: i64) {
+    mut r = run(1, 1)
+    mut r = run(2, 1)
+    mut r = run(8, 0)
+    mut r = fine(1)
+    mut r = fine(3)
+    mut r = 0
+}' \
+    "499500 2 1 499500 2 1 499500 1 1 499500 0 0 499500 0 0"
+
+# A coroutine that a channel lets go on waits in the queue of the worker
+# that did it.  When that worker is in a long computation, another worker
+# takes the coroutine from its queue.
+dfvm_native_test "dfvm_sched_worker_behind" \
+    'coro long(c: chan<i64>, flag: i64) {
+    let e: i64 = __chan_send_b(c, 1)
+    let t: i64 = __clock_ns()
+    while __atomic_load(flag) == 0 && __clock_ns() - t < 20000000000 { mut e = e + 1 }
+    println(__atomic_load(flag) + 1)
+}
+coro other(c: chan<i64>, flag: i64) {
+    let v: i64 = __chan_recv_b(c)
+    println(v)
+    __atomic_store(flag, 1)
+}
+fn main() (r: i64) {
+    let q: i64 = __sched_create()
+    let c: chan<i64> = __chan_create(1)
+    let flag: i64 = __malloc(8)
+    if __cpu_count() < 2 {
+        println(1)
+        println(2)
+        println(0)
+    } else {
+        __sched_spawn(q, __coro_create(other, c, flag))
+        __sched_spawn(q, __coro_create(long, c, flag))
+        __sched_set_workers(q, 2)
+        println(__sched_run(q))
+    }
+    mut r = 0
+}' \
+    "1 2 0"
+
 # A graph is the main function of its program: a loop that reads 8-byte
 # values from the source, hands each one from stage to stage and gives it
 # to the sink.  The source and the sink of a file are system calls by

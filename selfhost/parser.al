@@ -3850,14 +3850,18 @@ fn chan_var_elem(nd: i64) (r: i64)
 }
 
 // The loop over the channel ch, with values of type el:
-//   while __chan_wait_recv(ch) == 1 {
+//   while 1 == 1 {
 //       if __chan_take(ch) == 1 { let v: T = (the word +40 of the frame)  body }
+//       else { if __chan_wait_recv(ch) != 1 { break } }
 //   }
+// A value that is there costs one call; the wait comes only when the
+// channel is empty.
 fn emit_for_chan(v: string, ch: i64, el: i64, body: i64) (r: i64)
 {
     let p: i64 = 0
     let val: i64 = 0
     let take: i64 = 0
+    let wait: i64 = 0
     mut p = emit_binop(43, emit_call("__coro_self", 0), emit_int(40))
     if el == TY_F64 || el == TY_F32 {
         // the bits of an f64
@@ -3871,10 +3875,11 @@ fn emit_for_chan(v: string, ch: i64, el: i64, body: i64) (r: i64)
         }
     }
     mut val = emit_stmtlist(emit_let(v, el, val), body)
+    mut wait = emit_binop(8645, emit_call("__chan_wait_recv", emit_stmtlist(ch, 0)), emit_int(1))
+    mut wait = emit_if(wait, emit_stmtlist(emit_break(), 0), 0)
     mut take = emit_binop(15677, emit_call("__chan_take", emit_stmtlist(ch, 0)), emit_int(1))
-    mut take = emit_if(take, val, 0)
-    mut r = emit_binop(15677, emit_call("__chan_wait_recv", emit_stmtlist(ch, 0)), emit_int(1))
-    mut r = emit_while(r, emit_stmtlist(take, 0))
+    mut take = emit_if(take, val, emit_stmtlist(wait, 0))
+    mut r = emit_while(emit_binop(15677, emit_int(1), emit_int(1)), emit_stmtlist(take, 0))
 }
 
 fn parse_for() (r: i64)
@@ -8004,6 +8009,8 @@ fn bi_init() (r: i64)
     mut r = bi(142, "__bounds_fail", 4, 0)
     mut r = bi(143, "__io_wait", 2, 0)
     mut r = bi(144, "__chan_take", 1, 0)
+    mut r = bi(160, "__chan_send_n", 3, 0)
+    mut r = bi(161, "__chan_recv_n", 3, 0)
     // memory for one small thing (dfvm_rt.al, "The heap")
     mut r = bi(158, "__heap_alloc", 1, 0)
     mut r = bi(159, "__heap_free", 2, 0)
@@ -22346,8 +22353,43 @@ fn eg_b_closure(e: i64, fi: i64) (r: i64)
     mut r = eg_b_group("closure", 0, "closure", ast_num(e), 0, __mem_load(g_ast_b + e * 8), fi)
 }
 
+// The call NAME(...) on the left of the comparison nd, or 0.
+fn eg_call_in(nd: i64, name: string) (r: i64)
+{
+    let c: i64 = 0
+    mut r = 0
+    if nd > 0 {
+        if __mem_load(g_ast_kind + nd * 8) == 5 {
+            mut c = __mem_load(g_ast_a + nd * 8)
+            if __mem_load(g_ast_kind + c * 8) == 4 {
+                if my_str_eq(__mem_load(g_ast_val + c * 8), name) == 1 { mut r = c }
+            }
+        }
+    }
+}
+
+// For the while s that emit_for_chan made of a loop over a channel: its
+// one statement, if __chan_take(CH) == 1 { ... } else { ... }; else 0.
+fn eg_for_chan(s: i64) (r: i64)
+{
+    let c: i64 = 0
+    let b: i64 = 0
+    mut r = 0
+    mut c = __mem_load(g_ast_a + s * 8)
+    mut b = __mem_load(g_ast_b + s * 8)
+    if __mem_load(g_ast_kind + c * 8) == 5 && b > 0 {
+        if __mem_load(g_ast_kind + __mem_load(g_ast_a + c * 8) * 8) == 1 {
+            mut b = __mem_load(g_ast_a + b * 8)
+            if __mem_load(g_ast_kind + b * 8) == 11 {
+                if eg_call_in(__mem_load(g_ast_a + b * 8), "__chan_take") != 0 { mut r = b }
+            }
+        }
+    }
+}
+
 // A loop.  for v in a..b (a .. b), for v in s, while c; a loop over a
-// channel (emit_for_chan) is a while whose condition waits for it.
+// channel (emit_for_chan) is a while that takes a value or waits for one:
+// its steps are the wait and what its body does.
 fn eg_b_loop(s: i64, fi: i64) (r: i64)
 {
     let k: i64 = 0
@@ -22355,6 +22397,7 @@ fn eg_b_loop(s: i64, fi: i64) (r: i64)
     let first: i64 = 0
     let c: i64 = 0
     let b: i64 = 0
+    let one: i64 = 0
     mut k = __mem_load(g_ast_kind + s * 8)
     mut pos = g_eg_pos
     mut first = g_eg_first
@@ -22362,28 +22405,26 @@ fn eg_b_loop(s: i64, fi: i64) (r: i64)
     mut r = eg_raw("{")
     mut r = eg_str("loop")
     mut r = eg_ch(58)
+    if k == 12 { mut one = eg_for_chan(s) }
+    if one > 0 {
+        mut b = eg_call_in(__mem_load(g_ast_a + one * 8), "__chan_take")
+        mut g_eg_tlen = 0
+        mut r = eg_ch(34)
+        mut r = eg_ts("in ")
+        mut r = eg_tx(eg_nth(__mem_load(g_ast_a + b * 8), 0))
+        mut r = eg_ch(34)
+        // the wait: the condition of the if in the other arm
+        mut c = __mem_load(g_ast_a + __mem_load(g_ast_c + one * 8) * 8)
+        mut c = __mem_load(g_ast_a + c * 8)
+        mut b = __mem_load(g_ast_b + one * 8)
+        mut k = 13
+    }
     if k == 12 {
         mut c = __mem_load(g_ast_a + s * 8)
-        mut b = c
-        if __mem_load(g_ast_kind + c * 8) == 5 {
-            mut b = __mem_load(g_ast_a + c * 8)
-        }
-        // (&& does not stop early: the name is read only from a call)
-        if __mem_load(g_ast_kind + b * 8) != 4 { mut b = 0 }
-        if b > 0 {
-            if my_str_eq(__mem_load(g_ast_val + b * 8), "__chan_wait_recv") == 1 {
-                mut g_eg_tlen = 0
-                mut r = eg_ch(34)
-                mut r = eg_ts("in ")
-                mut r = eg_tx(eg_nth(__mem_load(g_ast_a + b * 8), 0))
-                mut r = eg_ch(34)
-                mut c = 0
-            }
-        }
-        if c != 0 { mut r = eg_text(c) }
-        mut c = __mem_load(g_ast_a + s * 8)
+        mut r = eg_text(c)
         mut b = __mem_load(g_ast_b + s * 8)
-    } else {
+    }
+    if k != 12 && one == 0 {
         mut g_eg_tlen = 0
         mut r = eg_ch(34)
         mut r = eg_ts(__mem_load(g_ast_val + s * 8))
