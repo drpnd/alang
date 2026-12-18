@@ -119,14 +119,23 @@ try:
         check(f'again_{cut}', not b.runs(), b.runs())
         s.close()
 
-    # a byte that is changed on the way
+    # a byte that is changed on the way.  Every copy of the node takes a
+    # millisecond for a number here (how 8), so that the far host gets its
+    # share of them, and both ways have more bytes than the places below:
+    # of the last bytes to a host that has done its work, a changed one
+    # hurts nobody.
     rnd = random.Random(5)
+    slow, most = [600, 8, 2, 1, 0, 8], 1200
+    m.close()
+    m = Between(b)
+    g = Graph(a, id, {'far': m.place}, slow).all()
     sizes = [len(x) for x in m.seen]
+    check('long_enough', g.out == want(600) and sizes[0] > 1256 + 2 * most and sizes[1] > 1152 + 2 * most, (sizes, g.end))
     m.close()
     changed = []
     for way in (0, 1):
         hand = (1256, 1152)[way]
-        for at in [8 * (1 - way), hand - 1, hand, hand + 1, hand + 2, hand + 30] + [rnd.randrange(hand, hand + max(50, (sizes[way] - hand) // 2)) for _ in range(12)]:
+        for at in [8 * (1 - way), hand - 1, hand, hand + 1, hand + 2, hand + 30] + [rnd.randrange(hand, hand + most) for _ in range(12)]:
             def change(w, p, data):
                 if w == way and p <= at < p + len(data):
                     data = bytearray(data)
@@ -135,16 +144,16 @@ try:
                 return bytes(data)
             m = Between(b, change)
             t0 = time.time()
-            g = Graph(a, id, {'far': m.place}, [3000, 8], seconds=20).all()
+            g = Graph(a, id, {'far': m.place}, slow, seconds=20).all()
             # the length of a record that has become larger: it never
-            # comes to its end, so the silence ends the connection.  How much
-            # work the far host gets differs: so many bytes may not come.
+            # comes to its end, so the silence ends the connection
             if (way, at) in changed:
-                check(f'changed_{way}_{at}', 'error' in g.end and g.end.get('host') == 'far' and time.time() - t0 < 12, (g.end, time.time() - t0))
+                check(f'changed_{way}_{at}', 'error' in g.end and g.end.get('host') == 'far' and time.time() - t0 < 12,
+                      (g.end, time.time() - t0, [len(x) for x in m.seen]))
             else:
-                check(f'unchanged_{way}_{at}', g.out == want(3000), g.end)
+                check(f'unchanged_{way}_{at}', g.out == want(600), g.end)
             m.close()
-    check('changed', len(changed) > 25, changed)
+    check('changed', len(changed) >= 36, changed)
     # a record that is lost, two that are turned around
     def lose(way, at, data):
         return data[:0] if way == 0 and at > 4000 and not done.append(1) and len(done) == 1 else data

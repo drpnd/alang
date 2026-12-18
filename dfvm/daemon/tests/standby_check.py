@@ -250,6 +250,9 @@ try:
     # the standby is killed, then the first daemon, then the next one
     g = keeping(1500, ms=3, standby=[b.place, c.place, d.place])
     g.follows()
+    # b is the host far too: a host that is lost before the graph runs
+    # ends it
+    g.until(lambda l: 'out' in l)
     b.stop(signal.SIGKILL)
     l = g.until(lambda l: 'standby' in l)
     check('the standby is killed', l and l['standby'] is None, g.lines[-3:])
