@@ -428,14 +428,13 @@ one coroutine from two threads.
 A `graph` block wires its **nodes** together with channels, its **edges**.
 A node is a coroutine, a function, a route, another graph, or a part of
 `lib/graph.al` such as `source("stdin")` or `map(F)`. It replaces `main`,
-needs `lib/graph.al`, and runs every
+comes with `lib/graph.al` (the compiler adds it, from the folder it runs
+in: build from the top of the project, where the link `lib` is), and runs every
 node as a coroutine on a scheduler with up to as many threads as there
 are nodes (at most one per processor): nodes that only pass values on
 share a thread, a node that computes for long gets one of its own.
 
 ```alang
-import "lib/graph.al"
-
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
         if __chan_send_b(out, i) != 1 { break }
@@ -478,7 +477,9 @@ graph main {
   reads, then those it writes, then the arguments. `NAME[N]` runs N
   copies, `NAME[0]` one per processor, and `graph_copy()` in the
   arguments is the number of the copy. A function of one value that gives
-  one value is a node too.
+  one value is a node too, and so is a coroutine whose results are
+  `stream<TYPE>`: it writes its edges with `yield`
+  ([below](#coroutines-that-yield)).
 - `let` names a value; `graph_arg(i)` is argument `i` of the program as a
   string (0 when missing) and `graph_num(i, default)` as a number.
 - An edge ends when every node that writes it has ended and it is empty;
@@ -501,8 +502,6 @@ view it as a slice, `msg_of(bytes)` copies a slice into a new one, and
 it over.
 
 ```alang
-import "lib/graph.al"
-
 coro numbers(out: chan<msg>, n: i64) {
     for i in 0..n {
         let m: msg = msg_new(8)
@@ -544,6 +543,74 @@ graph main {
 Nodes on several threads must not change the same global.
 `graph_threads(n)` sets the number of threads.
 
+### Coroutines that yield
+
+A coroutine whose results are all `stream<TYPE>` is a node whose results
+are the edges it writes, in their order: `yield v` puts `v` on its edge,
+`yield PORT <- v` on the edge of the result `PORT`, and a plain `yield v`
+on that of the port used last. Its parameters are the channels it reads,
+then its arguments. One without a channel among its parameters may also
+read one edge: then it yields one value for each value of the edge, in
+its place (it does not see the value), and ends with the edge.
+
+```alang
+struct Point { x: i64, y: i64 }
+
+coro count(n: i64) (r: stream<i64>) {
+    for i in 0..n { yield i }
+}
+
+// two edges out, of two types
+coro classify(from: chan<i64>, half: i64) (small: stream<i64>, big: stream<Point>) {
+    for v in from {
+        if v < half {
+            yield small <- v
+        } else {
+            yield big <- Point { x: v, y: v * v }
+        }
+    }
+}
+
+// no channel: one value for each value of the edge it reads
+coro stamps() (r: stream<i64>) {
+    let i: i64 = 1
+    loop {
+        yield i * 100
+        mut i = i + 1
+    }
+}
+
+fn plus(v: i64, s: i64) (r: i64) { mut r = v + s }
+fn volume(p: Point) (r: i64) { mut r = p.x * p.y }
+
+graph main {
+    small = chan<i64>(8)
+    big = chan<Point>(8)
+    s = chan<i64>(1)
+    b = chan<i64>(1)
+    count(10) |> classify(5) |> (small, big)
+    small |> stamps |> reduce(plus, 0) |> s
+    big |> volume |> reduce(plus, 0) |> b
+    (s, b) |> concat |> sink("stdout")
+}
+```
+
+```output
+1500
+1925
+```
+
+- The node keeps up to 64 values of each edge and sends them when it has
+  64, when the coroutine waits (for a channel or a descriptor) or ends,
+  and, in the form that yields one value for each, when it has yielded for
+  all the values that came.
+- What it yields to an edge that nobody reads any more is dropped; when
+  nobody reads any of its edges, it ends. So `loop { yield i }` is a
+  source that ends when its readers do.
+- A coroutine of channels (`coro square(from: chan<i64>, to: chan<i64>)`)
+  sends each value itself and so is the one to write when a value must go
+  at once.
+
 ### Structs and other types on edges
 
 An edge carries structs, slices, strings, addresses and enums as it
@@ -552,8 +619,6 @@ graphs and the [parts of the library](#parts-of-the-library) take and
 give them:
 
 ```alang
-import "lib/graph.al"
-
 struct Order { id: i64, items: i64, price: f64 }
 struct Total { orders: i64, items: i64, sum: f64 }
 
@@ -616,8 +681,6 @@ outside the region, or is a number, since the compiler does not let
 memory of the region into a channel:
 
 ```alang
-import "lib/graph.al"
-
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
         if __chan_send_b(out, i) != 1 { break }
@@ -659,8 +722,6 @@ before it looks at `right`, and `feed` fills both in turn:
 
 <!-- check: run exit=1 -->
 ```alang
-import "lib/graph.al"
-
 coro feed(left: chan<i64>, right: chan<i64>, n: i64) {
     for i in 0..n {
         let e: i64 = __chan_send_b(left, i)
@@ -701,8 +762,6 @@ for a coroutine, the edges it reads, then those it writes, then its
 arguments:
 
 ```alang
-import "lib/graph.al"
-
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
         if __chan_send_b(out, i) != 1 { break }
@@ -770,8 +829,6 @@ only its own steps:
 | `route(F)` | 1 | 1 or more | each value to edge number `F(v)`, from 0; -1 drops it |
 
 ```alang
-import "lib/graph.al"
-
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
         if __chan_send_b(out, i) != 1 { break }
@@ -827,8 +884,6 @@ bytes of each message and frees it:
 
 <!-- check: run stdin="a graph of parts\n" -->
 ```alang
-import "lib/graph.al"
-
 // Every small letter becomes a capital.
 fn upper(m: msg) (r: msg) {
     let b: [u8] = msg_bytes(m)
@@ -861,8 +916,6 @@ edge. With an edge for each arm, a value goes to the edge of the first arm
 whose condition holds, and the edge gets what the handler of the arm gives:
 
 ```alang
-import "lib/graph.al"
-
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
         if __chan_send_b(out, i) != 1 { break }

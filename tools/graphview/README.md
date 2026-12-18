@@ -126,7 +126,9 @@ paths of imports are relative to that directory. Then:
 - **Nothing chosen**: add a node that reads and writes edges that are
   there.
 - **What a node can be**, in both forms: a coroutine or a function of
-  one value, a new coroutine, another graph with parameters (it reads
+  one value (a coroutine that yields writes the edges of its results
+  `stream<TYPE>`; one without a channel may read one edge and yield one
+  value for each), a new coroutine, another graph with parameters (it reads
   and writes its edges that are parameters, and takes its other
   parameters as arguments), a route (one edge for all its arms, or one
   for each) and a part of `lib/graph.al`, with its function or place as

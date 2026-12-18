@@ -20,7 +20,7 @@ It features:
 
 - **Functions** — typed parameters, multiple returns, recursion
 - **Coroutines** — stackless (state in a frame on the heap), with `yield`/`await` and multi-port support
-- **Graphs** — `graph main { source("stdin") |> parse |> filter(|x| x > 3) |> sink("stdout") }`: coroutines, functions, routes and the parts of `lib/graph.al` as nodes, channels of any type as edges (numbers, strings, structs, slices), graphs inside graphs
+- **Graphs** — `graph main { source("stdin") |> parse |> filter(|x| x > 3) |> sink("stdout") }`: coroutines (with channels, or with `yield` and results `stream<T>`), functions, routes and the parts of `lib/graph.al` as nodes, channels of any type as edges (numbers, strings, structs, slices), graphs inside graphs
 - **A graph viewer and editor** — `tools/graphview` draws the graphs, coroutines and channels of a program in a browser, and writes edits of the graphs back into the source
 - **Structs** — values that are copied as a whole, in variables, slices, enum variants and channels; `*T`, `make(T)` and `free(p)` for lists and trees
 - **Regions** — `region { ... }` gives back all that was made in it at its end; the compiler checks that none of it leaves the block

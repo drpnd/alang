@@ -178,6 +178,12 @@ each is an error with its line:
 - Two nodes of a graph that print, two `sink("stdout")` for example, print
   in any order, and so do the copies of a node. For one order bring the
   edges together with `concat`, or print in one node.
+- A graph takes `lib/graph.al` from the folder the compiler runs in. In a
+  folder without `lib`, the compiler says that a graph needs it: build
+  from the top of the project, next to the link `lib`.
+- A coroutine that yields as a node keeps up to 64 values before it sends
+  them, until it waits or ends. When each value must go at once, write the
+  node with channels and `__chan_send_b`.
 - A source of numbers reads 8 bytes for each, not text: `echo 5 |
   ./program` gives it no number. Text comes over an edge of `msg`.
 - A struct on an edge is a copy and costs nothing to give back. A slice

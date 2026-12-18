@@ -20,8 +20,6 @@ Contents: [A graph for several hosts](#a-graph-for-several-hosts) ·
 
 <!-- check: run -->
 ```alang
-import "lib/graph.al"
-
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
         if __chan_send_b(out, i) != 1 { break }

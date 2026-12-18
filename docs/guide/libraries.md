@@ -247,7 +247,8 @@ through a `chan<msg>`: `msg_new(n)`, `msg_bytes(m)` (or `msg_f32s`,
 message owns it; a send hands it over, and the last holder frees it. Between
 hosts of a graph the bytes travel and the other side gets its own copy.
 
-`lib/graph.al` runs `graph` blocks; a program with a graph imports it.
+`lib/graph.al` runs `graph` blocks; a program with a graph has it without
+importing it (the compiler adds it, from the folder it runs in).
 It has the parts that a graph uses as nodes, `source`, `sink`, `map`,
 `filter`, `reduce`, `broadcast`, `merge`, `concat`, `split` and `route`
 ([concurrency](concurrency.md#parts-of-the-library)). For the program it

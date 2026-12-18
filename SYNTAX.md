@@ -613,7 +613,9 @@ Coroutines can have multiple named output ports. Use
         }
     }
 
-Single-port coroutines use `yield value` (implicit port).
+Single-port coroutines use `yield value` (implicit port). In a graph such a
+coroutine is a node whose results are the edges it writes ("Coroutines
+that yield" under "Graphs").
 
 The port is one of the results of the coroutine: `yield tcp <- p` is
 `__yield_to(0, p)` here, `yield other <- p` is `__yield_to(2, p)`, and
@@ -721,9 +723,11 @@ A graph connects its nodes by channels, its edges. A node is a coroutine,
 a function, a route, another graph, or a part of `lib/graph.al` such as
 `source("stdin")` or `map(F)`. The graph of a program is the one without
 parameters that no graph uses as a node. It is what runs: such a program
-has no function `main`. A graph needs `lib/graph.al`:
-
-    import "lib/graph.al"
+has no function `main`. A program with a graph has `lib/graph.al` without
+importing it: the compiler takes it from the folder it runs in (the top of
+the repository, or a folder with a link `lib` to the folder `lib` of
+alang), and says so when it is not there. An `import "lib/graph.al"` of
+the program's own changes nothing.
 
     coro numbers(out: chan<i64>, n: i64) {
         for i in 0..n {
@@ -763,6 +767,8 @@ has no function `main`. A graph needs `lib/graph.al`:
   `graph_copy()` in the arguments is the number of the copy.
 - A function of one value that gives one is a node, too, and at the end of
   a chain one that gives nothing: `numbers(9) |> twice |> show`.
+- A coroutine whose results are `stream<TYPE>` writes its edges with
+  `yield` ("Coroutines that yield" below).
 - A graph with parameters is a node, too ("Graphs in graphs" below), and
   so are the parts of the library ("Parts of the library") and the routes
   of the program ("A route as a node").
@@ -884,6 +890,66 @@ An edge carries values of every type but the vectors of a `kernel fn`:
   bytes: 8 for each number and `bool` in it, in the order of its fields,
   lowest byte first.
 
+#### Coroutines that yield
+
+A coroutine whose results are all `stream<TYPE>` is a node whose results
+are the edges it writes, one for each result in their order. `yield v`
+puts v on the edge, `yield PORT <- v` on the edge of the result PORT, and
+a plain `yield v` on the edge of the port used last (the first one before
+any). Its parameters are the channels it reads, then its arguments:
+
+    struct Point { x: i64, y: i64 }
+
+    coro count(n: i64) (r: stream<i64>) {
+        for i in 0..n { yield i }
+    }
+    coro classify(from: chan<i64>, half: i64) (small: stream<i64>, big: stream<Point>) {
+        for v in from {
+            if v < half {
+                yield small <- v
+            } else {
+                yield big <- Point { x: v, y: v * 2 }
+            }
+        }
+    }
+    fn show(p: Point) (s: string) { mut s = __str_fmt_int(p.x + p.y) }
+
+    graph main {
+        small = chan<i64>(8)
+        big = chan<Point>(8)
+        count(10) |> classify(5) |> (small, big)
+        small |> sink("stdout")
+        big |> show |> sink("stdout")
+    }
+
+A coroutine that yields and has no channel among its parameters may also
+read one edge. Then it yields one value for each value of that edge,
+which takes the place of the value that came (the coroutine does not see
+it), and it ends when the edge ends or when it ends itself:
+
+    coro stamps() (r: stream<i64>) {
+        let i: i64 = 1
+        loop {
+            yield i
+            mut i = i + 1
+        }
+    }
+
+    count(5) |> stamps |> sink("stdout")        // 1 2 3 4 5
+
+- Such a node keeps up to 64 values of each edge before it sends them. It
+  sends what it has when it is full, when its coroutine waits for a
+  channel or a descriptor, when it ends, and, when it yields one value for
+  each, when it has yielded for every value that came. So a coroutine that
+  computes for a long time between two values keeps the first ones until
+  then.
+- A coroutine that ends ends the node: its edges end as for any node.
+  What it yields to an edge that no node reads any more is dropped, and
+  when that is so for all its edges, the node ends the next time it
+  sends: a coroutine that yields for ever (`loop { yield i }`) is a source
+  that ends when its readers do.
+- Its results may be of any type that an edge carries, each one its own.
+
 #### Graphs in graphs
 
 A graph with parameters is a node of other graphs:
@@ -932,8 +998,6 @@ this function.
 
 `lib/graph.al` has the nodes that most graphs need, so that a program
 writes only its own steps:
-
-    import "lib/graph.al"
 
     fn double(x: i64) (r: i64) { mut r = x + x }
 

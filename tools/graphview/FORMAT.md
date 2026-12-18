@@ -180,7 +180,7 @@ of the source:
 
 | `kind` | `fn` |
 |---|---|
-| `coro` | a coroutine of the program |
+| `coro` | a coroutine of the program; one whose results are `stream<TYPE>` writes its results (`writes` in their order), and one of them without a channel among its parameters may read one edge, for each of whose values it yields one |
 | `fn` | a function of one value |
 | `graph` | another graph of the program, with parameters: its edges that are parameters are the `reads` and `writes` of the node, in their order |
 | `route` | a route of the program (`routes` below) |
