@@ -564,8 +564,8 @@ size ([Structs](#structs)). Recursion is fine;
 a thread has 8 MiB of stack, so about 100,000 calls deep, and a deeper
 recursion ends with a segmentation fault.
 
-`fn f<T>(x: T) (r: T)` is read and the type is taken as `i64`: there are
-no generics beyond that.
+`fn f<T>(x: T) (r: T)` and `enum E<T> { A(T) }` are read and the type is
+taken as `i64`: there are no generics beyond that.
 
 ## Structs
 
@@ -1199,10 +1199,77 @@ fn main() (r: i64) {
 
 ## Errors
 
-There are no exceptions, and there is no `?` operator (`f(x)?` is an
-error). The libraries give a negative number for a failure (the system calls give `-errno`: `-2` for a
-file that is not there), 0 or more for success, and the programs check by
-hand:
+There are no exceptions. A function that can fail gives a Result, an enum
+whose variants are `Ok` and `Err`, and `?` passes an error on: `f(x)?` is
+the value that `Ok` holds, and when `f(x)` is `Err` the function returns
+that `Err` at once.
+
+```alang
+enum Result<T, E> { Ok(T), Err(E) }
+
+fn parse_number(s: string) (r: Result) {
+    if __str_len(s) == 0 { return Err("empty") }
+    let v = 0
+    for i in 0..__str_len(s) {
+        let c = __byte_load(s, i)
+        if c < '0' || c > '9' { return Err(__str_cat("not a number: ", s)) }
+        mut v = v * 10 + c - '0'
+    }
+    Ok(v)
+}
+
+fn area(w: string, h: string) (r: Result) {
+    let a: i64 = parse_number(w)?
+    Ok(a * parse_number(h)?)
+}
+
+fn show(res: Result) {
+    match res {
+        Ok(v) => println(v),
+        Err(e) => {
+            let text: string = e
+            println(text)
+        }
+    }
+}
+
+fn main() (r: i64) {
+    show(area("3", "5"))
+    show(area("3", "x5"))
+    show(area("3", ""))
+    mut r = 0
+}
+```
+
+```output
+15
+not a number: x5
+empty
+```
+
+- The Result is the enum whose variants are `Ok` and `Err` and no others.
+  The names of variants differ in a program, so there is one: with type
+  parameters, `enum Result<T, E> { Ok(T), Err(E) }`, for values of any
+  type, or with types of its own, `enum Result { Ok(Config), Err(string) }`.
+- The type parameters are taken as `i64` ([Functions](#functions)): the
+  value of `e?` has the type that `Ok` declares, and with a parameter it
+  is not checked, so give it its type where it goes, `let n: i64 =
+  parse(s)?`, and use the variable. A generic `Ok` holds one word, so a
+  struct goes into it as an address (`*T`, [Addresses](#addresses)).
+- `?` stands behind any expression that is a Result: a call, a variable,
+  `parse(s)?.width`, `read(p)?[0]`, an argument `f(a, g(b)?)`. When `Ok`
+  holds no value (`enum Result { Ok, Err(string) }`), `check(x)?` is a
+  statement.
+- The function around the `?` returns the `Err` as it is, so its one
+  result is the Result. In `main`, a coroutine, a kernel fn, or a function
+  with no result or with several, `?` is an error: take the Result apart
+  with `match` there, as `show` does above.
+- In a `region`, the region gives its memory back before the function
+  returns, and an `Err` made of the region's memory cannot leave it.
+
+The libraries give a negative number for a failure (the system calls give
+`-errno`: `-2` for a file that is not there), 0 or more for success, and
+the programs check those by hand:
 
 <!-- check: run exit=1 -->
 ```alang

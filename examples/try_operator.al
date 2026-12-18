@@ -1,43 +1,50 @@
-// Test the ? operator for error propagation
-// When ? is applied to a Result enum, if it's Err, the function returns early
+// The ? operator: e? is the value that Ok holds when the Result e is Ok,
+// and when e is Err the function returns e at once.  The Result is the
+// enum whose variants are Ok and Err; its type parameters are erased, so
+// the value of a ? gets its type where it is named (let x: i64 = ...).
 
-enum Result {
-    Ok,
-    Err,
+enum Result<T, E> { Ok(T), Err(E) }
+
+// The number written in s, or an error.
+fn parse_number(s: string) (r: Result) {
+    let n = __str_len(s)
+    if n == 0 { return Err("empty") }
+    let v = 0
+    for i in 0..n {
+        let c = __byte_load(s, i)
+        if c < '0' || c > '9' { return Err(__str_cat("not a number: ", s)) }
+        mut v = v * 10 + c - '0'
+    }
+    Ok(v)
 }
 
-fn might_fail(n: i64) (r: i64) {
-    if n < 0 {
-        mut r = 1
-    } else {
-        mut r = 0
+fn checked_div(a: i64, b: i64) (r: Result) {
+    if b == 0 { return Err("division by zero") }
+    Ok(a / b)
+}
+
+// Each ? returns the first error, so the rest does not run.
+fn ratio(a: string, b: string) (r: Result) {
+    let x: i64 = parse_number(a)?
+    let y: i64 = parse_number(b)?
+    Ok(checked_div(x * 100, y)?)
+}
+
+fn report(r: Result) {
+    match r {
+        Ok(v) => println(v),
+        Err(e) => {
+            let text: string = e
+            print("error: ")
+            println(text)
+        }
     }
 }
 
-fn main() (r: i32) {
-    // Test 1: positive number returns Ok (tag 0)
-    let x = might_fail(5)
-    if x == 0 {
-        __print_str_ln("Test 1: Ok")
-    } else {
-        __print_str_ln("Test 1: Err")
-    }
-
-    // Test 2: negative number returns Err (tag 1)
-    let y = might_fail(-3)
-    if y == 0 {
-        __print_str_ln("Test 2: Ok")
-    } else {
-        __print_str_ln("Test 2: Err")
-    }
-
-    // Test 3: zero returns Ok
-    let z = might_fail(0)
-    if z == 0 {
-        __print_str_ln("Test 3: Ok")
-    } else {
-        __print_str_ln("Test 3: Err")
-    }
-
+fn main() (r: i64) {
+    report(ratio("3", "4"))
+    report(ratio("3", "x4"))
+    report(ratio("", "4"))
+    report(ratio("7", "0"))
     mut r = 0
 }

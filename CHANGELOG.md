@@ -7,6 +7,7 @@ All notable changes to alang are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- The `?` operator (`SYNTAX.md`, "Errors: Result and `?`"; `docs/guide/language.md`, "Errors"): `e?` takes a Result apart, a value of the enum whose variants are `Ok` and `Err` (`enum Result<T, E> { Ok(T), Err(E) }`, or with types of its own). When `e` is `Ok`, `e?` is the value that `Ok` holds; when it is `Err`, the function returns `e` at once, so its one result is the Result. It stands behind any expression (`f(x)?`, `parse(s)?.width`, `read(p)?[0]`, an argument, a condition), also with a struct or a slice in `Ok`, as a statement when `Ok` holds nothing, in a closure that gives the Result, and in a `region`, which it leaves as `return` does. A `?` behind a value that is no Result, and one in `main`, a coroutine, a kernel fn or a function with another result, no result or several, is a compile error with its line (before, every `?` was one). The value is kept in a hidden local and returned with `ret`; nothing new in DFVM. `examples/try_operator.al` and `examples/error_handling.al` now use it
 - Coroutines that yield as nodes of a graph (`SYNTAX.md`, "Coroutines that yield"; `docs/guide/concurrency.md`): a coroutine whose results are `stream<TYPE>` writes one edge for each result, with `yield v`, `yield PORT <- v` and a plain `yield v` to the port used last; its parameters are the channels it reads and its arguments. One without a channel may also read one edge and yields one value for each of its values (`count(n) |> stamps |> sink("stdout")`). `lib/graph.al` resumes the coroutine and sends what it yields in blocks of up to 16 (`graph_part(11, ...)`, `graph_yields`); a coroutine that waits for a channel parks its node. Each value costs a resume of the coroutine: 1 million numbers through three such nodes (two million after the second) take 0.40 s on the M5 Max, 0.20 s with coroutines of channels; 10 million from such a source through `map`, `filter` and `reduce` 0.87 s, 0.50 s (on a Zen 3 0.69 and 0.44 s, 1.61 and 1.15 s). `examples/graph_yields.al` (Collatz steps, no import); `lib/tests/graph_yield_check.py` (13 chains: sources, several results of several types, ports by name and the last one, edges of one value, copies, graphs with parameters, strings, slices, floats, a source that does not end; natively and on a page), `dfvm/daemon/tests/yields.al` with `parts_check.py` (on three daemons and a group of hosts); the editor of `tools/graphview` reads their ports from their results
 - A program with a graph has `lib/graph.al` without `import "lib/graph.al"`: the compiler adds it from the folder it runs in, as an import would, and says `a graph needs lib/graph.al, which the compiler takes from the folder it runs in, and it is not there` when there is none. An import of the program's own changes nothing
 - The seed (`selfhost/seed.sh`, `selfhost/SEED`; `dfvm/ASSEMBLY.md`, "Self-hosting"): the compiler and the assembler of the commit at the tag that `SEED` names build the first compiler and assembler of the source. A commit's seed is built by that commit's own fixed point from its own seed, back to the tag `c-bootstrap`, the last commit with the C bootstrap, where the C compiler builds them (macOS on arm64; about 6 s on the M5 Max). `seed.sh` keeps a seed in `~/.cache/alang/seed` (`ALANG_SEED_DIR`), and `seed.sh --target=linux --x86-64` (and the other systems) writes one for another machine, to be copied there. The compiler may now use what the seed's compiler knows; a newer feature needs a new tag in `SEED` first
@@ -107,7 +108,6 @@ All notable changes to alang are documented here. The format is based on
 - Graphs: each block runs its source, its stages and its sink as coroutines on workers of their own, joined by channels that carry batches of 64 values (one value for a TCP source)
 - DFVM: channels work across threads (a lock in every channel) and can be closed: `chan_close`, `chan_can_recv`, `chan_wait_recv` (a thread sleeps, a coroutine yields); `chan_send` gives -1 on a closed channel and `chan_recv_b` stops waiting at the close
 - Language reference and tutorial (`docs/design/14-language-reference.md`)
-- Error handling: `?` operator for Result enum error propagation
 - DFVM string builtins: `__str_fmt_int`, `__str_cat`, `__str_cmp`, `__str_len`, `__str_eq`, `__str_at`
 - Optimizer: inter-block constant propagation pass
 - Optimizer: algebraic simplification pass (x+0, x*1, x-x, etc.)
@@ -298,7 +298,7 @@ All notable changes to alang are documented here. The format is based on
 ### Known Limitations
 - No garbage collection (malloc only, free is no-op)
 - No generic types (only `stream<T>` syntax)
-- No try/catch blocks (use `?` operator or manual checking)
+- No try/catch blocks and no `?` operator (results were checked by hand)
 - No traits/interfaces
 - No debug info (DWARF)
 - DFVM string ops limited to print/println (now fixed in unreleased)

@@ -103,9 +103,11 @@
 == enum_test 2
 == enum_tuple 1
 == error_handling 0
-| Ok: value is positive
-| Err: value is negative
-| Err: division by zero
+| ok: 307200
+| error: no x in the size
+| error: not a digit in 64ox480
+| error: a side of 0
+| error: too large
 == factorial 120
 == fibonacci 0
 | 0: 0
@@ -594,9 +596,10 @@
 | odd sum: 45
 | total: 95
 == try_operator 0
-| Test 1: Ok
-| Test 2: Err
-| Test 3: Ok
+| 75
+| error: not a number: x4
+| error: empty
+| error: division by zero
 == while_break 5
 == while_test 5
 == word_count 0

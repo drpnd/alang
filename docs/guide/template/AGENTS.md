@@ -55,5 +55,7 @@ bash tests/run.sh                        # every tests/*.al against tests/*.out
 - `if` and `match` give a value only behind `let`, `mut` and `return` and
   at the end of a function. Types are not checked: a `string` in an `i64`
   is an address.
-- Errors are negative numbers, checked by hand; there is no `?`.
+- Errors: a function that can fail gives a Result (`enum Result<T, E> {
+  Ok(T), Err(E) }`), and `f(x)?` passes the `Err` on; the libraries give
+  negative numbers, checked by hand.
 - Text output goes through a buffer (`lib/buf.al`) and one `__os_write`.

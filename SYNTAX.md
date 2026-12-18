@@ -15,7 +15,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
              | "struct" | "enum" | "type" | "as"
              | "pub" | "mod" | "use" (* reserved for future module system *)
              | "-" | "+" | "*" | "/" | "%" | "&" | "|" | "^"
-             | "," | "." | "!" | "!="
+             | "," | "." | "!" | "!=" | "?"
              | "<" | "<<" | "<=" | ">" | ">>" | ">=" | "=" | "==" 
              | "<-" (* channel receive *)
              | "->" | "=>" | "|>"
@@ -150,7 +150,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             enum_variant ( "," enum_variant )* [ "," ]
 
     enum_def =
-            "enum" enum_name "{" [ enum_variant_list ] "}"
+            "enum" enum_name [ generic_params ] "{" [ enum_variant_list ] "}"
 
     type_alias =                         (* planned *)
             "type" identifier "=" type
@@ -221,7 +221,8 @@ They are marked `(* planned *)`, and the compiler rejects them.
             | p_expr ( "." identifier
                       | "[" expression_list "]"
                       | "[" [ expression ] ".." [ expression ] "]"
-                      | "(" expression_list ")" )*
+                      | "(" expression_list ")"
+                      | "?" )*                  (* what Ok holds, or return *)
 
     u_expr =
             p_expr | "-" u_expr | "!" u_expr | "*" u_expr | "&" place
@@ -1398,7 +1399,7 @@ A range stands in `for i in a..b`. A part of a slice is `s[a..b]`, `s[a..]`,
 
 ## Precedence of operators
 
-1. `()`, `[]`, `.`
+1. `()`, `[]`, `.`, `?`
 1. `!`, unary `-`
 1. `*`, `/`, `%`
 1. `+` `-`
@@ -1808,6 +1809,58 @@ eight with `retn N` and `push_retn K` (`dfvm/ASSEMBLY.md`). A struct of
 more than 8 words returns as the address of a copy on the heap, which the
 caller gives back.
 
+## Errors: Result and `?`
+
+A function that can fail gives a Result: a value of the enum whose
+variants are `Ok` and `Err`. `e?` takes the Result `e` apart: when it is
+`Ok`, `e?` is the value that `Ok` holds; when it is `Err`, the function
+around the `?` returns `e` at once, and nothing after the `?` runs.
+
+    enum Result<T, E> { Ok(T), Err(E) }
+
+    fn digit(c: i64) (r: Result) {
+        if c < '0' || c > '9' { return Err("not a digit") }
+        Ok(c - '0')
+    }
+
+    fn two_digits(s: string) (r: Result) {
+        let tens: i64 = digit(__byte_load(s, 0))?
+        Ok(tens * 10 + digit(__byte_load(s, 1))?)
+    }
+
+`two_digits("42")` is `Ok(42)`, `two_digits("4x")` is the `Err("not a
+digit")` that `digit('x')` gave.
+
+- The Result is the enum whose variants are `Ok` and `Err`, and no others;
+  its name does not matter. The names of variants differ in a program,
+  so a program has one Result. `Ok` and `Err` hold a value each, or none
+  (`enum Result { Ok, Err(string) }`).
+- With type parameters (`enum Result<T, E>`), the types are taken as
+  `i64`, as everywhere: `Ok` and `Err` hold one word (a number, a `bool`,
+  a string, an address), and the value of `e?` is not checked. Give it its
+  type where it goes: `let n: i64 = parse(s)?`. Without parameters
+  (`enum Result { Ok(Config), Err(string) }`) the values have the
+  declared types, and `Ok` may hold a struct or a slice.
+- `?` binds as `.`, `[]` and a call do, after the expression before it:
+  `f(x)?`, `r?` of a variable, `parse(s)?.width`, `read(p)?[0]`,
+  `-f(x)?` (the negative of the value). It stands where an expression does, also in an argument,
+  a condition or a branch that gives a value. A `?` whose `Ok` holds no
+  value is a statement: `check(x)?`.
+- The function around the `?` returns the `Err` as it is, so its one
+  result is the Result. A `?` in `main` (whose result is the exit status),
+  in a coroutine, in a kernel fn, in a function with no result or with
+  several results, and behind a value that is no Result, is a compile
+  error; take the Result apart with `match` there. A closure that
+  declares the Result as its result returns from the closure.
+- As `return` does, a `?` in a `region` gives the region's memory back
+  before it returns, and an `Err` that may be memory of the region cannot
+  leave it ("Regions").
+
+In DFVM assembly `e?` is the value in a hidden local `__dfvm_q`, a
+comparison of the number of its variant, and a `ret` of it; values of the
+expression around it may still lie on the operand stack, which `ret`
+leaves behind. What `Ok` holds is loaded from 8 bytes behind its address.
+
 ## Imports
 
 `import "path"` at the top level reads another file in its place, as if
@@ -1908,7 +1961,10 @@ does not have, these are errors:
 - a pattern of a `match` that can never be reached;
 - `break` and `continue` outside of a loop, and `yield` in a `fn`;
 - a value that may be memory of a region going where it would outlive
-  the region ("Regions"), and a region in a kernel fn.
+  the region ("Regions"), and a region in a kernel fn;
+- a `?` behind a value that is no Result, and a `?` in a function whose
+  one result is not that Result: `main`, a coroutine, a kernel fn, a
+  function with no result or with several ("Errors: Result and `?`").
 
 Statements behind `return`, `break` or `continue` in the same block never
 run; that is a warning, and the program compiles.

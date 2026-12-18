@@ -3022,7 +3022,7 @@ compile_fails "error_value_not_used_in_loop" \
 compile_fails "error_question_mark" \
     'fn f() (r: i64) { mut r = 1 }
 fn main() (r: i64) { let x = f()? mut r = x }' \
-    "line 2: "
+    "line 2: ? takes a Result, a value of an enum whose variants are Ok and Err; this is: i64"
 compile_fails "error_missing_parenthesis" \
     'fn main() (r: i64) {
     println((1 + 2)
@@ -3744,6 +3744,192 @@ fn main() (r: i64) {
     println(side(Point { x: 3, y: 2 }))
     mut r = 0
 }' "-3 900 3"
+# e? takes a Result apart: the value that Ok holds, or the function
+# returns e at once when it is Err.  The Result is the enum whose variants
+# are Ok and Err; its type parameters are erased, so a value is one word.
+compile_and_run "try_result" 'enum Result<T, E> { Ok(T), Err(E) }
+fn digit(s: string) (r: Result) {
+    if __str_len(s) != 1 { return Err("not one character") }
+    let c = __byte_load(s, 0)
+    if c < 48 || c > 57 { return Err(__str_cat("not a digit: ", s)) }
+    Ok(c - 48)
+}
+fn sum3(a: i64, b: i64, c: i64) (r: i64) { a * 100 + b * 10 + c }
+fn number(a: string, b: string) (r: Result) {
+    let x: i64 = digit(a)?
+    Ok(sum3(x, digit(b)?, digit(a)? + digit(b)?))
+}
+fn twice(s: string) (r: Result) {
+    let first = digit(s)
+    Ok(first? * 2)
+}
+fn show(r: Result) {
+    match r {
+        Ok(v) => println(v),
+        Err(e) => { let text: string = e
+                    println(text) }
+    }
+}
+fn main() (r: i64) {
+    show(number("3", "4"))
+    show(number("3", "x"))
+    show(number("", "4"))
+    show(twice("8"))
+    mut r = 0
+}' "347 not a digit: x not one character 16"
+
+# A value of several words (a struct, a slice) in Ok, its fields and
+# elements right after the ?, and a ? in a closure whose result is the
+# Result.
+compile_and_run "try_struct_and_closure" "$PT"'enum Result { Ok(Point), Err(string) }
+fn at(x: i64, y: i64) (r: Result) {
+    if x < 0 { return Err("x < 0") }
+    Ok(Point { x: x, y: y })
+}
+fn moved(x: i64) (r: Result) {
+    let p = at(x, 7)?
+    let q: Point = at(x + 1, 8)?
+    Ok(Point { x: p.x + q.x, y: at(x, 9)?.y + p.y })
+}
+fn out(r: Result) {
+    match r {
+        Ok(p) => show(p),
+        Err(e) => println(e),
+    }
+}
+fn main() (r: i64) {
+    out(moved(1))
+    out(moved(-1))
+    let f = |x: i64| (o: Result) { let p = at(x, x)? mut o = Ok(Point { x: p.y * 2 }) }
+    out(f(21))
+    out(f(-3))
+    mut r = 0
+}' "3,16 x<0 42,0 x<0"
+compile_and_run "try_slice" 'enum Result { Ok([i64]), Err(i64) }
+fn squares(n: i64) (r: Result) {
+    if n > 100 { return Err(n) }
+    let s = make([i64], n)
+    for i in 0..n { mut s[i] = i * i }
+    Ok(s)
+}
+fn total(n: i64) (r: Result) {
+    let t = make([i64], 1)
+    for v in squares(n)? { mut t[0] += v }
+    mut t[0] += squares(n)?[n - 1] * 100 + squares(n)?.len * 1000
+    Ok(t)
+}
+fn main() (r: i64) {
+    match total(4) { Ok(s) => println(s[0]), Err(e) => println(e) }
+    match total(200) { Ok(s) => println(s[0]), Err(e) => println(0 - e) }
+    mut r = 0
+}' "4914 -200"
+
+# An Ok without a value: e? is a statement.  A ? in a region gives the
+# memory of the region back before it returns.
+compile_and_run "try_ok_without_value" 'enum Result { Ok, Err(string) }
+fn check(n: i64) (r: Result) {
+    if n % 2 == 1 { return Err(__str_cat("odd: ", __str_fmt_int(n))) }
+    Ok
+}
+fn all_even(a: i64, b: i64) (r: Result) {
+    check(a)?
+    region {
+        let s = __str_cat("even ", __str_fmt_int(a))
+        check(b)?
+        println(s)
+    }
+    Ok
+}
+fn show(r: Result) { match r { Ok => println("ok"), Err(e) => println(e) } }
+fn main() (r: i64) {
+    show(all_even(2, 4))
+    show(all_even(3, 4))
+    show(all_even(2, 5))
+    mut r = 0
+}' "even2 ok odd:3 odd:5"
+
+# ? in conditions, loops, branches that give a value, and around ?.
+compile_and_run "try_in_statements" 'enum Result { Ok(i64), Err(i64) }
+fn half(n: i64) (r: Result) {
+    if n % 2 != 0 { return Err(n) }
+    Ok(n / 2)
+}
+fn walk(n: i64) (r: Result) {
+    let c: i64 = if n > 10 { half(n)? } else { 0 }
+    let m = match half(n)? { 1 => "one", 2 => "two", _ => "more" }
+    println(m)
+    let s = 0
+    for i in 0..half(n)? { mut s += half(i * 2)? }
+    while s > half(n)? { mut s -= 1 }
+    if half(half(n)?)? > 2 { mut s += 1000 }
+    Ok(c + s)
+}
+fn show(r: Result) { match r { Ok(v) => println(v), Err(e) => println(0 - e) } }
+fn main() (r: i64) {
+    show(walk(12))
+    show(walk(4))
+    show(walk(6))
+    show(walk(5))
+    mut r = 0
+}' "more 1012 two 1 more -3 -5"
+compile_fails "try_needs_a_result" 'enum Shape { Circle(i64), Square }
+fn f(s: Shape) (r: Shape) { let x = s? mut r = s }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: ? takes a Result, a value of an enum whose variants are Ok and Err; this is: Shape"
+compile_fails "try_result_with_more_variants" 'enum Result { Ok(i64), Err(string), Pending }
+fn f(n: i64) (r: Result) { Ok(n) }
+fn g(n: i64) (r: Result) { let x = f(n)? mut r = f(x) }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 3: ? takes a Result, whose enum has the variants Ok and Err and no others; this one has more: Result"
+compile_fails "try_in_function_of_other_result" 'enum Result { Ok(i64), Err(string) }
+fn f(n: i64) (r: Result) { Ok(n) }
+fn g(n: i64) (r: i64) { let x = f(n)? mut r = x }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 3: ? returns the Err as the result of the function, so its result is Result, not i64"
+compile_fails "try_in_function_without_result" 'enum Result { Ok(i64), Err(string) }
+fn f(n: i64) (r: Result) { Ok(n) }
+fn g(n: i64) { let x = f(n)? println(x) }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 3: ? returns the Err as the result of the function, which declares none; give it the result (r: Result)"
+compile_fails "try_in_function_of_several_results" 'enum Result { Ok(i64), Err(string) }
+fn f(n: i64) (r: Result) { Ok(n) }
+fn g(n: i64) (a: Result, b: i64) { let x = f(n)? mut b = x }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 3: ? returns the Err as the one result of the function, and this function gives several"
+compile_fails "try_in_main" 'enum Result { Ok(i64), Err(string) }
+fn f(n: i64) (r: Result) { Ok(n) }
+fn main() (r: i64) { let x = f(1)? mut r = x }' \
+    "line 3: ? cannot return from main"
+compile_fails "try_in_coroutine" 'enum Result { Ok(i64), Err(string) }
+fn f(n: i64) (r: Result) { Ok(n) }
+coro c(n: i64) (out: stream<i64>) { yield f(n)? }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 3: ? returns from a function, and a coroutine yields its values"
+compile_fails "try_in_kernel" 'enum Result { Ok(i64), Err(i64) }
+fn f(n: i64) (r: Result) { Ok(n) }
+kernel fn k(n: i64) (r: Result) { let x = f(n)? mut r = f(x) }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 3: a kernel fn has no ?"
+compile_fails "try_ok_without_value_as_value" 'enum Result { Ok, Err(string) }
+fn f(n: i64) (r: Result) { Ok }
+fn g(n: i64) (r: Result) { println(f(n)?) mut r = Ok }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 3: this ? gives no value: the variant Ok of its Result holds none"
+compile_fails "try_value_of_a_region" 'enum Result { Ok, Err(string) }
+fn g(n: i64) (r: Result) {
+    region {
+        let e = Err(__str_cat("a", "b"))
+        e?
+    }
+    mut r = Ok
+}
+fn main() (r: i64) { mut r = 0 }' \
+    "line 5: this value may be memory of the region around it, which goes back at the end of the region, so ? cannot return it from the function"
+compile_fails "try_without_result_enum" 'fn f(n: i64) (r: i64) { mut r = n }
+fn g(h: i64) (r: i64) { let x = __call_fn(h, 1)? mut r = x }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: ? takes a Result, and no enum of this program has the variants Ok and Err"
+
 # a program that has a function make of its own calls that one
 compile_and_run "own_function_make" 'fn make(n: i64) (r: i64) { mut r = n + 1 }
 fn main() (r: i64) { let n = 4 println(make(n)) println(make([i64], n).len) mut r = 0 }' "54"

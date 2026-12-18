@@ -1178,6 +1178,40 @@ fn main() (r: i64) {
 }' \
     "106 0 4"
 
+# e? returns from the function when e is Err, with values of the caller
+# still on the operand stack (the arguments before it), and gives what Ok
+# holds otherwise, also the fields of a struct.
+dfvm_test "dfvm_try_operator" \
+    'struct Pair {
+    a: i64,
+    b: i64
+}
+enum Result { Ok(Pair), Err(i64) }
+fn pair(n: i64) (r: Result) {
+    if n < 0 { return Err(n) }
+    Ok(Pair { a: n, b: n * 2 })
+}
+fn sum3(x: i64, y: i64, z: i64) (r: i64) { x * 100 + y * 10 + z }
+fn combine(n: i64, m: i64) (r: Result) {
+    let p = pair(n)?
+    let s = sum3(p.a, pair(m)?.b, pair(n + m)?.a)
+    Ok(Pair { a: s, b: 0 })
+}
+fn show(r: Result) {
+    match r {
+        Ok(p) => println(p.a),
+        Err(e) => println(e)
+    }
+}
+fn main() (r: i64) {
+    show(combine(1, 2))
+    show(combine(-1, 2))
+    show(combine(1, -3))
+    show(combine(3, -1))
+    mut r = 0
+}' \
+    "143 -1 -3 -1"
+
 # A local without a struct type that starts with a struct literal takes
 # the slots up to the last field the literal sets, so the local declared
 # next does not share them.

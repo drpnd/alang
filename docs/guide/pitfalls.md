@@ -89,7 +89,7 @@ each is an error with its line:
 | a variable of a block behind the block | declare it before the block |
 | `u < n` with `u: u64` and `n: i64` | `i64(u) < n` or `u < u64(n)` |
 | `s[0]` of a string | `__byte_load(s, 0)`, or `view([u8], s, __str_len(s))` |
-| `f(x)?` | check the result: `if n < 0 { ... }` ([language](language.md#errors)) |
+| `f(x)?` where `f` gives a number, or in `main` | a Result, or a check by hand: `if n < 0 { ... }` ([language](language.md#errors)) |
 | `println(if c { 1 } else { 2 })` | `let v = if c { 1 } else { 2 }`, then `println(v)` |
 | `yield` in a `fn` | `coro` |
 | `1_000`, `0b102`, `x as i32`, `+x` | the language has none of them |
@@ -132,7 +132,9 @@ each is an error with its line:
   of them in one-value context is an error.
 - Recursion deeper than about 100 000 calls overflows the stack (status
   139).
-- No generics: `fn f<T>` takes `T` as `i64`. No methods, no traits, no
+- No generics: `fn f<T>` and `enum Result<T, E>` take `T` as `i64`, so
+  `!parse(s)?` with a `bool` in a generic `Ok` is the `!` of a number;
+  write `let ok: bool = parse(s)?` first. No methods, no traits, no
   `impl`.
 - Words of the language cannot be names (`in`, `loop`, `route`, `graph`,
   `match`, `use`, `package`, ...): an error says so.

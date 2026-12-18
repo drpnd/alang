@@ -119,6 +119,7 @@ one argument
 | structs | `struct P { x: i64, y: i64 }`, `let p: P = P { x: 1, y: 2 }`, `let q: P` (all 0), `P { x: 1 }.x`; values: copied by assignments, calls, results, closures and channels; `[P]`, `g: P = P { ... }`; no `==` |
 | addresses | `let n = make(Node)` (a `*Node`, all 0), `n.next.val`, `*n`, `mut *n = v`, `&s[i]`, `&n.val`, `n == 0`, `free(n)`, `__size_of(T)`; no `&x` of a variable |
 | enums | `enum E { A(i64), B }`, `match e { A(v) => stmt, B => { ... } }`; a variant holds at most one value, also a struct or a slice |
+| errors | `enum Result<T, E> { Ok(T), Err(E) }`, `fn f() (r: Result) { let n: i64 = g()? Ok(n + 1) }`: `g()?` is what `Ok` holds, or `f` returns the `Err` |
 | slices | of any type; `make([T], n)` (zeroed; `free(s)` gives it back), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
 | closures | `\|x: i64\| x * k`, `\|x: i64\| (r: i64) { ... }`; capture by copy; call `f(x)` or `__call_fn(f, x)` |
 | memory | `__malloc(n)`, `__release(p, n)`, `__mem_load(p)`, `__mem_store(p, v)`, `__byte_load(p, i)`, `__byte_store(p, i, v)` |
@@ -144,8 +145,9 @@ one argument
    it and assign it with `mut`.
 4. Structs are copies: `let a = s[0]` and `mut a.x = 1` leave `s[0]` as it
    was; write `mut s[0].x = 1`, or take the address `&s[0]`.
-5. There are no exceptions and no `?`: check results by hand (negative =
-   error).
+5. There are no exceptions: a function that can fail gives a Result (`enum
+   Result<T, E> { Ok(T), Err(E) }`) and `f(x)?` passes its `Err` on; the
+   libraries give negative numbers, checked by hand.
 6. `if` and `match` give a value only behind `let v =`, `mut v =` and
    `return`, and at the end of a function; not as an argument.
 7. Nothing is freed for you: `make(T)` and `make([T], n)` need a `free`,

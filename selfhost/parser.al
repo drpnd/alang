@@ -2744,8 +2744,10 @@ fn parse_postfix() (r: i64)
                 }
             } else {
                 if is_op(63) == 1 {
-                    mut r = unexpected("alang has no ? operator yet: test the result with match or if")
+                    // e? (node 43): the value that Ok holds, or the
+                    // function returns e when it is Err (ck_try)
                     mut r = advance()
+                    mut nd = emit_node(43, 0, nd, 0, 0)
                 } else {
                     mut done = 1
                 }
@@ -3583,7 +3585,7 @@ fn parse_value_branches(is_decl: i64, name: string, ty: i64, target: i64, is_ind
 fn is_value_kind(k: i64) (r: i64)
 {
     mut r = 0
-    if k >= 1 && k <= 8 || k >= 25 && k <= 31 || k >= 33 && k <= 40 { mut r = 1 }
+    if k >= 1 && k <= 8 || k >= 25 && k <= 31 || k >= 33 && k <= 40 || k == 43 { mut r = 1 }
 }
 
 // The statement s is the value of the place (0: there is none): returns the
@@ -11209,6 +11211,7 @@ let g_ck_par: i64 = 0       // 1 while the parameters are declared
 let g_ck_coro: i64 = 0      // 1 in a coroutine
 let g_ck_rets: i64 = 0      // the results of the coroutine, its ports
 let g_ck_kern: i64 = 0      // 1 in a kernel fn
+let g_ck_main: i64 = 0      // 1 in main (not in a closure in it)
 let g_ck_res: i64 = 0       // its result variable, or -1
 let g_ck_put: i64 = 0       // 1 once the function has set that variable
 let g_ck_last: i64 = 0      // the last statement, whose value is the
@@ -11692,7 +11695,11 @@ fn ck_value(nd: i64) (r: i64)
             if ast_field(r, g_ast_kind) == 4 {
                 mut r = error_at(ast_line(nd), "this call gives no value (the function declares no result)", ast_field(nd, g_ast_val))
             } else {
-                mut r = error_at(ast_line(nd), "expected a value", 0)
+                if ast_field(r, g_ast_kind) == 43 {
+                    mut r = error_at(ast_line(nd), "this ? gives no value: the variant Ok of its Result holds none", 0)
+                } else {
+                    mut r = error_at(ast_line(nd), "expected a value", 0)
+                }
             }
             mut r = ck_set(nd, TY_ANY)
         }
@@ -11762,6 +11769,7 @@ fn ck_expr(nd: i64) (r: i64)
             mut t = v
         }
         if k == 39 { mut t = TY_I64 }
+        if k == 43 { mut t = ck_try(nd) }
         if k == 40 {
             // a value of the type v that came as one word
             put_a(nd, ck_value(a))
@@ -12112,6 +12120,93 @@ fn ck_unop(nd: i64) (r: i64)
     }
 }
 
+// e? (node 43).  e is a Result: a value of the enum whose variants are
+// Ok and Err and no others.  The names of variants differ in a program,
+// so it has one such enum; a value whose type is not known (a type
+// parameter) is taken for one of it.  When e is Err, the function around
+// returns e as it is: its one result is that enum, and it is no
+// coroutine, kernel fn or main.  The value of e? is what Ok holds,
+// nothing when Ok holds none.  The number of the variant Err goes into
+// the node for dfvm_try.
+fn ck_try(nd: i64) (r: i64)
+{
+    let a: i64 = 0
+    let t: i64 = 0
+    let en: i64 = 0
+    let i: i64 = 0
+    let h: i64 = 0
+    let ok: i64 = 0
+    let err: i64 = 0
+    let other: i64 = 0
+    let line: i64 = 0
+    let msg: string = 0
+    let r2: i64 = 0
+    mut line = ast_line(nd)
+    mut a = ck_value(ast_field(nd, g_ast_a))
+    put_a(nd, a)
+    mut t = ty_at(a)
+    mut ok = 0 - 1
+    mut err = 0 - 1
+    if ty_kind(t) == TYK_ENUM { mut en = ty_of(t) }
+    if ty_is_any(t) == 1 { mut en = enum_of_variant("Err" + 0) }
+    if en > 0 {
+        while i < g_enum_count {
+            if __mem_load(g_enum_of + i * 8) == en {
+                mut h = __mem_load(g_enum_name + i * 8)
+                if h == str_hash("Ok") {
+                    mut ok = i
+                } else {
+                    if h == str_hash("Err") { mut err = i } else { mut other = 1 }
+                }
+            }
+            mut i = i + 1
+        }
+    }
+    mut r = TY_ANY
+    if ok < 0 || err < 0 || other == 1 {
+        if ok >= 0 && err >= 0 {
+            mut r2 = error_at(line, "? takes a Result, whose enum has the variants Ok and Err and no others; this one has more", ty_name(ty_enum(en)))
+        } else {
+            if ty_is_any(t) == 1 {
+                mut r2 = error_at(line, "? takes a Result, and no enum of this program has the variants Ok and Err", 0)
+            } else {
+                mut r2 = error_at(line, "? takes a Result, a value of an enum whose variants are Ok and Err; this is", ty_name(t))
+            }
+        }
+    } else {
+        mut t = ty_enum(en)
+        if g_ck_coro == 1 {
+            mut r2 = error_at(line, "? returns from a function, and a coroutine yields its values: take the Result apart with match", 0)
+        } else {
+        if g_ck_kern == 1 {
+            mut r2 = error_at(line, "a kernel fn has no ?", 0)
+        } else {
+        if g_ck_main == 1 {
+            mut r2 = error_at(line, "? cannot return from main, whose result is the exit status: take the Result apart with match", 0)
+        } else {
+        if ty_kind(g_ck_ret) != TYK_ENUM || ty_of(g_ck_ret) != en {
+            if g_ck_ret == TY_NONE {
+                mut msg = str_join(str_join("? returns the Err as the result of the function, which declares none; give it the result (r: ", ty_name(t)), ")")
+            } else {
+                if g_ck_ret == TY_ANY {
+                    mut msg = "? returns the Err as the one result of the function, and this function gives several"
+                } else {
+                    mut msg = str_join(str_join(str_join("? returns the Err as the result of the function, so its result is ", ty_name(t)), ", not "), ty_name(g_ck_ret))
+                }
+            }
+            mut r2 = error_at(line, msg, 0)
+        } else {
+            mut r2 = ck_rcheck(a, g_ck_floor, line, "this value may be memory of the region around it, which goes back at the end of the region, so ? cannot return it from the function")
+        }
+        }
+        }
+        }
+        put_val(nd, __mem_load(g_enum_tag + err * 8))
+        mut r = TY_NONE
+        if __mem_load(g_enum_has_arg + ok * 8) == 1 { mut r = __mem_load(g_enum_ty + ok * 8) }
+    }
+}
+
 // The number of the field name of the struct number st in the tables of
 // fields, -1 when there is none.
 fn ck_sf(st: i64, name: i64) (r: i64)
@@ -12388,6 +12483,7 @@ fn ck_closure(nd: i64) (r: i64)
     let s_res: i64 = 0
     let s_put: i64 = 0
     let s_floor: i64 = 0
+    let s_main: i64 = 0
     let base: i64 = 0
     let extra: i64 = 0
     let body: i64 = 0
@@ -12422,6 +12518,8 @@ fn ck_closure(nd: i64) (r: i64)
     mut s_res = g_ck_res
     mut s_put = g_ck_put
     mut s_floor = g_ck_floor
+    mut s_main = g_ck_main
+    mut g_ck_main = 0
     mut g_ck_floor = g_ck_rgn
     mut base = g_sy_n
     mut g_ck_frame = g_sy_n
@@ -12464,6 +12562,7 @@ fn ck_closure(nd: i64) (r: i64)
     mut g_ck_res = s_res
     mut g_ck_put = s_put
     mut g_ck_floor = s_floor
+    mut g_ck_main = s_main
     mut r = ty_make(TYK_FN, nd, "a function value")
 }
 
@@ -13128,7 +13227,7 @@ fn ck_rof(e: i64) (r: i64)
             if k == 4 { mut r = ck_rof_call(e) }
             if k == 27 { mut r = ck_rof_closure(e) }
             if k == 5 || k == 8 { mut r = ck_rmax(ck_rof(a), ck_rof(ast_field(e, g_ast_b))) }
-            if k == 6 || k == 7 || k == 25 || k == 30 || k == 31 || k == 33 { mut r = ck_rof(a) }
+            if k == 6 || k == 7 || k == 25 || k == 30 || k == 31 || k == 33 || k == 43 { mut r = ck_rof(a) }
             if k == 34 || k == 35 || k == 40 || k == 41 { mut r = ck_rof(a) }
             if k == 37 {
                 mut w = a
@@ -13670,6 +13769,7 @@ fn ck_func(nd: i64) (r: i64)
     mut g_ck_floor = 0
     mut g_ck_kern = is_kern_node(nd)
     if g_ck_kern == 1 { mut r = ck_host(nd, "a kernel") }
+    mut g_ck_main = my_str_eq(ast_field(nd, g_ast_val), "main")
     if nd < g_ast_cap {
         if __byte_load(g_exp_node, nd) == 1 { mut r = ck_host(nd, "an export") }
     }
@@ -14564,7 +14664,11 @@ fn dfvm_expr_s(nd: i64) (r: i64)
                                                                     if k == 41 {
                                                                         mut r = dfvm_send(a)
                                                                     } else {
-                                                                        mut r = dfvm_ins(4)
+                                                                        if k == 43 {
+                                                                            mut r = dfvm_load(nd)
+                                                                        } else {
+                                                                            mut r = dfvm_ins(4)
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -15997,6 +16101,13 @@ fn dfvm_place(nd: i64) (r: i64)
         mut g_pl_off = 0
         mut r = 2
     }
+    if k == 43 {
+        // e?: what Ok holds, in the memory of the Result
+        mut r = dfvm_try(nd)
+        mut r = dfvm_push_name("__dfvm_q")
+        mut g_pl_off = 8
+        mut r = 2
+    }
 }
 
 // The bytes before the field name in a value of the type t: a struct, or a
@@ -16521,7 +16632,7 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
             mut r = error_at(ast_line(nd), "the types differ; expected", slice_code_name(want))
         }
     }
-    if k == 3 || k == 7 || k == 8 || k == 34 {
+    if k == 3 || k == 7 || k == 8 || k == 34 || k == 43 {
         mut p = dfvm_place(nd)
         if p == 0 { mut r = compile_error("undefined variable", v) }
         if p == 1 { mut r = dfvm_words_push(g_pl_name, g_pl_off, n) }
@@ -16792,6 +16903,30 @@ fn dfvm_enum_new(name: i64, nargs: i64) (r: i64)
     mut r = dfvm_ins_i64(enum_lookup(name))
     mut r = dfvm_ins_mem(1, 0)
     mut r = dfvm_ins_slot(64, e, "__dfvm_e")
+    mut r = 0
+}
+
+// e? (node 43; ck_try): the Result e goes into the hidden local
+// __dfvm_q, and when it is Err (the number of the variant is the value of
+// the node) the function returns it, as return e does.  Nothing is left on
+// the stack; what Ok holds lies 8 bytes behind the address in __dfvm_q.
+// A ? inside e is done with __dfvm_q before this one sets it.
+fn dfvm_try(nd: i64) (r: i64)
+{
+    let q: i64 = 0
+    let h: i64 = 0
+    mut r = dfvm_expr(ast_field(nd, g_ast_a))
+    mut q = dfvm_temp("__dfvm_q")
+    mut r = dfvm_ins_slot(65, q, "__dfvm_q")
+    mut r = dfvm_ins_slot(64, q, "__dfvm_q")
+    mut r = dfvm_ins_mem(0, 0)
+    mut r = dfvm_ins_i64(ast_field(nd, g_ast_val))
+    mut r = dfvm_ins(32)
+    mut h = dfvm_br_fwd(82)
+    mut r = dfvm_ins_slot(64, q, "__dfvm_q")
+    mut r = dfvm_rgn_free(0)
+    mut r = dfvm_ret(1)
+    mut r = dfvm_br_here(h)
     mut r = 0
 }
 
@@ -17220,8 +17355,13 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                                         mut r = dfvm_expr(ast_field(nd, g_ast_a))
                                         mut r = dfvm_box_free(code_words(ty_at(nd)))
                                     } else {
-                                        mut r = dfvm_expr(nd)
-                                        mut r = dfvm_ins(68)
+                                        if k == 43 {
+                                            // e? whose value is dropped
+                                            mut r = dfvm_try(nd)
+                                        } else {
+                                            mut r = dfvm_expr(nd)
+                                            mut r = dfvm_ins(68)
+                                        }
                                     }
                                 }
                             }
@@ -22918,6 +23058,10 @@ fn eg_tx(nd: i64) (r: i64)
             mut r = eg_ts(" }")
         }
         if k == 40 { mut r = eg_tx(a) }
+        if k == 43 {
+            mut r = eg_tx(a)
+            mut r = eg_tch(63)
+        }
         if k == 31 {
             mut r = eg_tx(a)
             mut r = eg_tch(91)
@@ -23724,7 +23868,7 @@ fn eg_a_expr(e: i64, fi: i64, home: i64) (r: i64)
             mut r = eg_a_expr(a, fi, -1)
             mut r = eg_a_expr(b, fi, -1)
         }
-        if k == 6 || k == 7 || k == 25 || k == 29 { mut r = eg_a_expr(a, fi, -1) }
+        if k == 6 || k == 7 || k == 25 || k == 29 || k == 43 { mut r = eg_a_expr(a, fi, -1) }
         if k == 34 || k == 35 || k == 40 { mut r = eg_a_expr(a, fi, -1) }
         if k == 37 {
             mut l = a
@@ -24018,7 +24162,7 @@ fn eg_b_uses(e: i64, fi: i64) (r: i64)
             mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi)
             mut r = eg_b_uses(__mem_load(g_ast_b + e * 8), fi)
         }
-        if k == 6 || k == 7 || k == 29 { mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi) }
+        if k == 6 || k == 7 || k == 29 || k == 43 { mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi) }
         if k == 34 || k == 35 || k == 40 { mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi) }
         if k == 37 {
             mut l = __mem_load(g_ast_a + e * 8)
@@ -24265,7 +24409,7 @@ fn eg_b_expr(e: i64, fi: i64, set: i64) (r: i64)
             mut r = eg_b_expr(a, fi, set)
             mut r = eg_b_expr(b, fi, set)
         }
-        if k == 6 || k == 7 || k == 29 { mut r = eg_b_expr(a, fi, set) }
+        if k == 6 || k == 7 || k == 29 || k == 43 { mut r = eg_b_expr(a, fi, set) }
         if k == 34 || k == 35 || k == 40 { mut r = eg_b_expr(a, fi, set) }
         if k == 37 {
             mut l = a
