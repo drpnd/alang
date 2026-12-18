@@ -209,8 +209,10 @@ hub:
 curl -s -N "http://192.0.2.7:3386/v1/graphs/5c0e.../lines?from=12"
 ```
 
-Every value and every line of the output still comes once. What the
-program has to keep to:
+Every value and every line of the output still comes once, also when a
+daemon that hung comes back after the standby took the graph over: of two
+daemons that have the graph, the one that took it over later goes on, and
+the other one lets it go. What the program has to keep to:
 
 - A node outside a group starts again from its beginning when its host or
   the hub is lost, with the same values. It must do the same again: no
