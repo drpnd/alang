@@ -600,8 +600,8 @@ graph main {
 1925
 ```
 
-- The node keeps up to 64 values of each edge and sends them when it has
-  64, when the coroutine waits (for a channel or a descriptor) or ends,
+- The node keeps up to 16 values of each edge and sends them when it has
+  16, when the coroutine waits (for a channel or a descriptor) or ends,
   and, in the form that yields one value for each, when it has yielded for
   all the values that came.
 - What it yields to an edge that nobody reads any more is dropped; when

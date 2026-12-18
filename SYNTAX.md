@@ -937,7 +937,7 @@ it), and it ends when the edge ends or when it ends itself:
 
     count(5) |> stamps |> sink("stdout")        // 1 2 3 4 5
 
-- Such a node keeps up to 64 values of each edge before it sends them. It
+- Such a node keeps up to 16 values of each edge before it sends them. It
   sends what it has when it is full, when its coroutine waits for a
   channel or a descriptor, when it ends, and, when it yields one value for
   each, when it has yielded for every value that came. So a coroutine that

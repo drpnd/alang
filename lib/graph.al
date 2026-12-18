@@ -1561,8 +1561,12 @@ coro graph_reduce(p: *GraphPart) {
 
 // A coroutine of the program that yields as a node (graph_part(11, NODE, C,
 // X), written by the compiler): what C yields goes to the edge of its
-// result, __coro_port(C), up to 64 values at a time, which leave when C
-// waits or ends, and before the node waits for values.  With X 1 the node
+// result, __coro_port(C), up to 16 values at a time, which leave when C
+// waits or ends, and before the node waits for values.  Not 64 as for
+// the parts: the node resumes C for each value, and 64 of them took long
+// enough (2 to 3 microseconds) that other workers took the coroutines of
+// this one, and every value then crossed threads (twice the time and up to
+// four times the processor time, on the M5 Max and on a Zen 3).  With X 1 the node
 // reads one edge, and C yields once for each value of it, which is
 // dropped.  When C waits for a channel or a descriptor (the note at +32
 // and +40 of its frame), the node waits for the same, so that the
@@ -1650,7 +1654,7 @@ coro graph_yields(p: *GraphPart) (r: stream<i32>) {
                             let j: i64 = __coro_port(c)
                             if j < 0 || j >= nout { mut j = nout - 1 }
                             let s: i64 = graph_put(p, j, v)
-                            if __mem_load(p.count + j * 8) >= 64 { mut full = 1 }
+                            if __mem_load(p.count + j * 8) >= 16 { mut full = 1 }
                             mut held = held + 1
                             if pace == 1 { mut left = left - 1 }
                             if p.open == 0 { mut go = 0 }
