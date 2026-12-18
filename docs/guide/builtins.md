@@ -39,8 +39,9 @@ is written with one system call, so lines of two threads never mix.
 
 | Call | Result |
 |---|---|
-| `__malloc(n)` (also `__os_alloc`) | the address of `n` new bytes, all 0, from the kernel (`mmap`); 0 when there is none |
-| `__release(p, n)` | gives back the `n` bytes at `p` that `__malloc(n)` gave |
+| `__malloc(n)` | the address of `n` new bytes, all 0, at a multiple of 16: up to 32768 a piece of the heap, more whole pages from the kernel; 0 or less when there is none |
+| `__release(p, n)` | gives back the `n` bytes at `p` that `__malloc(n)` gave; the same `n` (a joined string of `k` bytes is `__release(s, k + 1)`) |
+| `__os_alloc(n)`, `__os_release(p, n)` | whole pages from the kernel (`mmap`, `munmap`), for `__os_mprotect`; `__os_release` also unmaps a file of `__os_map_file` |
 | `make(T)`, `free(p)` | one `T`, all 0, from the heap, as a `*T`; gives it back ([language](language.md#addresses)) |
 | `__heap_alloc(n)` | `n` new bytes from the heap, all 0, at a multiple of 16; 0 when there is none |
 | `__heap_free(p, n)` | gives back the `n` bytes at `p` that `__heap_alloc(n)` gave; the same `n` |
@@ -56,10 +57,16 @@ is written with one system call, so lines of two threads never mix.
 | `__slab_create(size, count, align)` | a pool of `count` objects of `size` bytes |
 | `__slab_alloc(s)`, `__slab_free(s, p)`, `__slab_destroy(s)` | take an object (0 when all are taken), put one back, give the pool back |
 
-Every `__malloc` is a system call that takes whole pages: use it for large
-blocks, and the heap for small pieces. The heap keeps what is freed for
-the next piece of about the same size and works in every thread. Regions
-and slabs are not safe across threads.
+`__malloc`, `make` and the strings share one heap, which keeps what is
+freed for the next piece of about the same size and works in every
+thread; only more than 32768 bytes is a system call. A piece has no
+header: give it back with the size it was asked for. Regions and slabs
+are not safe across threads. These regions of a fixed size are the
+runtime's: the `region { }` block of the language grows as it needs,
+gives everything back at its end, and the compiler checks that nothing
+leaves it ([language](language.md#regions)). It uses `__arena_new()`,
+`__arena_take(a, n)`, `__arena_free(a)` and `__arena_str(s, a)`, which
+a program does not need to call.
 
 <!-- check: run -->
 ```alang
@@ -139,7 +146,7 @@ operations as calls, and a few more:
 | `__os_seek(fd, offset, from)` | the new offset | from: 0 start, 1 here, 2 end (`__os_seek(fd, 0, 2)` is the size) |
 | `__os_close(fd)` (also `__socket_close`) | 0 | |
 | `__os_unlink(path)` | 0 | |
-| `__os_map_file(fd, n)` | the address of the file's bytes, read-only | the memory stays after `__os_close`; the system reads pages as they are used |
+| `__os_map_file(fd, n)` | the address of the file's bytes, read-only | the memory stays after `__os_close` until `__os_release(p, n)`; the system reads pages as they are used |
 | `__os_mprotect(p, n, prot)` | 0 | prot: 1 read, 2 write, 4 execute |
 | `__os_exit(status)` | does not return | ends every thread |
 | `__poll(fds, count, ms)` | how many are ready | `struct pollfd` entries of 8 bytes |

@@ -23,6 +23,7 @@ It features:
 - **Graphs** — `graph main { source("stdin") |> parse |> filter(|x| x > 3) |> sink("stdout") }`: coroutines, functions, routes and the parts of `lib/graph.al` as nodes, channels of any type as edges (numbers, strings, structs, slices), graphs inside graphs
 - **A graph viewer and editor** — `tools/graphview` draws the graphs, coroutines and channels of a program in a browser, and writes edits of the graphs back into the source
 - **Structs** — values that are copied as a whole, in variables, slices, enum variants and channels; `*T`, `make(T)` and `free(p)` for lists and trees
+- **Regions** — `region { ... }` gives back all that was made in it at its end; the compiler checks that none of it leaves the block
 - **Closures** — `|x| x * 2`, callable via `__call_fn`
 - **Channels** — buffered, ring-buffer based, with cooperative scheduler
 - **Enums & pattern matching** — `match` on variants, numbers, characters and strings, as a statement or for its value

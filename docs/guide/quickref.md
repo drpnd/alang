@@ -119,11 +119,12 @@ one argument
 | structs | `struct P { x: i64, y: i64 }`, `let p: P = P { x: 1, y: 2 }`, `let q: P` (all 0), `P { x: 1 }.x`; values: copied by assignments, calls, results, closures and channels; `[P]`, `g: P = P { ... }`; no `==` |
 | addresses | `let n = make(Node)` (a `*Node`, all 0), `n.next.val`, `*n`, `mut *n = v`, `&s[i]`, `&n.val`, `n == 0`, `free(n)`, `__size_of(T)`; no `&x` of a variable |
 | enums | `enum E { A(i64), B }`, `match e { A(v) => stmt, B => { ... } }`; a variant holds at most one value, also a struct or a slice |
-| slices | of any type; `make([T], n)` (zeroed, never freed), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
+| slices | of any type; `make([T], n)` (zeroed; `free(s)` gives it back), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
 | closures | `\|x: i64\| x * k`, `\|x: i64\| (r: i64) { ... }`; capture by copy; call `f(x)` or `__call_fn(f, x)` |
 | memory | `__malloc(n)`, `__release(p, n)`, `__mem_load(p)`, `__mem_store(p, v)`, `__byte_load(p, i)`, `__byte_store(p, i, v)` |
+| regions | `region { ... }`: `make` and new strings in the block go back at its end (also at `return`, `break`, `continue`); what may be its memory cannot leave it, numbers can |
 | print | `println(x)`, `print(x)` of numbers, floats (shortest exact digits), `bool` and strings; `__print_str_ln(p)` for a text at an `i64` address |
-| strings | `a == b`, `__str_len`, `__str_cmp`, `__str_at`, `__str_cat`, `__str_fmt_int`, `__str_fmt_f64` (the last three leak) |
+| strings | `a == b`, `__str_len`, `__str_cmp`, `__str_at`, `__str_cat`, `__str_fmt_int`, `__str_fmt_f64` (the last three make a string, given back with `__release(s, __str_len(s) + 1)`) |
 | imports | `import "lib/json.al"`, `import "src/util.al"` (from the build folder) |
 | coroutines | `coro f(n: i64) (r: i64) { ... yield v ... }`, `__coro_create(f, args)`, `__coro_resume(c)`, `__coro_done(c)` |
 | channels | `__chan_create(n)`, `__chan_send_b(c, v)` / `__chan_recv_b(c)` (wait in a coro), `for v in c` (in a coro), `__chan_close(c)` |
@@ -147,8 +148,9 @@ one argument
    error).
 6. `if` and `match` give a value only behind `let v =`, `mut v =` and
    `return`, and at the end of a function; not as an argument.
-7. Nothing is freed for you: `make(T)` needs a `free(p)`, and `__str_cat`
-   in a loop leaks.
+7. Nothing is freed for you: `make(T)` and `make([T], n)` need a `free`,
+   and a `__str_cat` in a loop a `__release(s, __str_len(s) + 1)`, unless
+   they are made in a `region { }`, which gives them all back at its end.
 8. Imports are relative to the folder the compiler runs in.
 
 [Pitfalls](pitfalls.md) has the whole list.

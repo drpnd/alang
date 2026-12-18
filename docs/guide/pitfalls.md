@@ -113,7 +113,8 @@ each is an error with its line:
 - `let h: f64 = n / 2` with `n: i64` divides whole numbers first: write
   `let h: f64 = n` and then `mut h = h / 2.0`.
 - `__str_cat` and `__str_fmt_int` take new memory every time and never give
-  it back: in loops and servers, use a buffer of `lib/buf.al`.
+  it back by themselves: in loops and servers, put the work in a
+  `region { }`, or use a buffer of `lib/buf.al`.
 - A global of a string needs a constant: `let g: string = "x"` at the top
   level is an error; declare it `0` and set it in `main`.
 
@@ -138,11 +139,21 @@ each is an error with its line:
 
 ## Memory
 
-- Nothing is freed for you. `make([T], n)` and `__malloc` stay until the
-  program ends; `__release(p, n)` gives `__malloc` memory back. Enum values
-  with fields take 16 bytes each, never freed.
-- Every `__malloc` is a system call taking whole pages: take a big block
-  once, or use a region (`__region_*`) or slab (`__slab_*`).
+- Nothing is freed for you outside a `region { }`. `make(T)`,
+  `make([T], n)`, `__malloc` and joined strings stay until the program
+  ends; `free(p)`, `free(xs)` and `__release(p, n)` give them back. Enum
+  values with fields take 16 bytes each, never freed.
+- What is made in a `region { }` goes at its end, so it cannot leave:
+  a string or slice of the region cannot go into a variable from before
+  it, out with `return`, into a channel or to `free`; the compiler says
+  so. Hand out numbers, or copy text into a buffer made before the
+  region. A function the region calls takes the heap, not the region.
+- `__region_create` and its friends are fixed-size regions of the
+  runtime, unrelated to `region { }`, and not safe across threads.
+- `__release(p, n)` needs the `n` that `__malloc(n)` had: with another
+  size the piece goes to the wrong list of the heap and is handed out
+  twice later. A mapped file goes back with `__os_release`, not
+  `__release`.
 - `__mem_load(0)` and other wrong addresses crash (status 139); slices are
   checked, raw memory is not. `view([T], p, n)` trusts `n`.
 - Addresses of atomic operations must be multiples of 8.
@@ -171,9 +182,8 @@ each is an error with its line:
   ./program` gives it no number. Text comes over an edge of `msg`.
 - A struct on an edge is a copy and costs nothing to give back. A slice
   on an edge is an address: a node that makes one for every value with
-  `make([T], n)` takes a page of memory each time, which stays. Put the
-  numbers into a struct, or take the memory with `__heap_alloc` and let
-  the node that gets it call `__heap_free`.
+  `make([T], n)` takes heap memory each time, which stays. Put the
+  numbers into a struct, or let the node that gets it call `free(xs)`.
 - A string, a slice, an address or an enum does not go from one host to
   another, and neither does a struct that holds one: the compiler says
   which field is in the way. Send a struct of numbers, or a `msg`.

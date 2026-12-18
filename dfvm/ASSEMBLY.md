@@ -407,7 +407,9 @@ return). A builtin may also be given by its number.
 | 149 | `str_fmt_f64` | 150 | `str_fmt_f32` | 151 | `flt` |
 | 152 | `fle` | 153 | `fgt` | 154 | `fge` |
 | 155 | `feq` | 158 | `heap_alloc` | 159 | `heap_free` |
-| 160 | `chan_send_n` | 161 | `chan_recv_n` | | |
+| 160 | `chan_send_n` | 161 | `chan_recv_n` | 162 | `os_alloc` |
+| 163 | `os_release` | 164 | `arena_new` | 165 | `arena_take` |
+| 166 | `arena_free` | 167 | `arena_str` | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name. The
@@ -426,8 +428,10 @@ The upper 32 bits of the line say which line: 0 `FILE:LINE: index I out
 of range for length N`, 1 `FILE:LINE: range end I out of range for
 length N`, 2 `FILE:LINE: range starts at I but ends at N`, 3 `FILE:LINE:
 division by zero`. The interpreter in `parser.al` runs both, `fsqrt`,
-`alloc` and `alloc_record` (from a block of its own) and the builtins from
-145 on; the other builtins from 31 on are machine code only. The numbers
+`alloc`, `os_alloc`, `heap_alloc`, `alloc_record` and the arenas (from a
+block of its own; `release`, `os_release`, `heap_free` and `arena_free`
+keep the memory) and the builtins from 145 on; the other builtins from
+31 on are machine code only. The numbers
 156 and 157 are not used.
 
 `chan_len` gives the number of values waiting in a channel. It is what a
@@ -476,32 +480,75 @@ a NaN is 0 and of a float out of range the nearest whole number of 64
 bits.
 
 `alloc` takes a number of bytes and returns the address of that much new
-memory, filled with zeros, which the program gets from the kernel (one
-`mmap` per call). The interpreter in `parser.al` gives pieces of one
-block of 64 MiB of its own, and loads and stores only there.
+memory, filled with zeros, or 0 or a negative number when there is none;
+`release` takes the address and the same number of bytes and gives the
+memory back, with the result 0, or a negative number when it is no
+memory of `alloc`. From 1 to 32,768 bytes the memory is a piece of the
+heap at an address that 16 divides (see below), which the next `alloc`
+of about that size gets again; a larger one is whole pages from the
+kernel, which `release` gives back (`os_alloc`, `os_release`). So is
+what `release` gets with 0 bytes or fewer, or with an address below 4096
+or one that 16 does not divide: the kernel refuses it. Both work in
+every thread. A piece has no header, and `release` must have the number
+of bytes that `alloc` had: with another number the piece would go to
+the list of another size. `alloc` and `release` are machine code calls
+of `@rt.alloc` and `@rt.release` in the runtime; in alang they are
+`__malloc(n)` and `__release(p, n)`.
+
+`os_alloc` takes a number of bytes and gives that many bytes of zeros as
+whole pages from the kernel (one `mmap`), at an address that the size
+of a page divides, or a negative number; `os_release` takes the address
+and the number of bytes and gives the pages back (`munmap`), with the
+result of the system call. They are the memory that `mprotect` may
+change, a stack of a thread, a chunk of the heap, and what `release`
+does not take. In alang they are `__os_alloc(n)` and `__os_release(p,
+n)`, under names that the C bootstrap compiles as well.
 
 `heap_alloc` takes a number of bytes and gives memory for them, filled
-with zeros, at an address that 16 divides, or 0 when there is none.
-`heap_free` takes the address and the number of bytes asked for, and the
-memory is used again for the next piece of about that size; its result is
-0, and the address 0 is allowed. Both work in every thread. Up to 32,768
-bytes a piece comes in one of 40 sizes, four to each power of two, cut
-from chunks of 64 KiB that stay with the program; a larger piece is an
-`alloc` and a `release` of its own. The compiler uses them for `make(T)`
-and `free`, and for structs on their way through a channel. In alang they
-are `__heap_alloc(n)` and `__heap_free(p, n)`.
+with zeros, at an address that 16 divides, or 0 when there is none: as
+`alloc`, but 0 bytes get a piece of 16. `heap_free` takes the address
+and the number of bytes asked for; its result is 0, and the address 0 is
+allowed. The compiler uses them for `make(T)` and `free(p)`, and for
+structs on their way through a channel; `make([T], n)` is an `alloc` of
+`n` times the size of a `T` (1 byte for `n` = 0) and `free(xs)` the
+`release` of those bytes. In alang they are `__heap_alloc(n)` and
+`__heap_free(p, n)`.
 
-The lists of free pieces have one lock. A struct on its way through a
-channel is a piece that one coroutine asks for and another gives back,
-for every value, so every worker of a scheduler (see "The scheduler")
-has lists of its own for the five smallest sizes, up to 80 bytes, in its
-record (+40: the first piece and the number of pieces of each size). A
-coroutine that a worker runs takes from there and gives back to there
-without the lock; an empty list gets 16 pieces at once, a list with more
-than 48 gives 32 back, and all go back when the run of the worker ends.
-With 20 chains of nodes that hand each other structs, 300,000 values
-each took 3.5 s before (41 s of processor time, most of it waiting for
-the lock) and take 0.17 s now (M5 Max).
+`arena_new`, `arena_take`, `arena_free` and `arena_str` are the memory of
+a `region { ... }` block of alang. `arena_new` takes nothing and gives a
+new arena, or 0. `arena_take` takes an arena and a number of bytes and
+gives that many bytes of zeros from it, at an address that 16 divides,
+or 0 when there is no memory; nothing gives such a piece back alone.
+`arena_free` takes an arena and gives all of its memory back, the arena
+too, with the result 0 (the arena 0 is allowed). `arena_str` takes a
+string that a builtin of strings has just made (a piece of `n + 1`
+bytes of the heap) and an arena, and gives the same string as a piece of
+the arena; the piece of the heap goes back. The compiler writes
+`arena_new` at the start of the block, keeps the arena in a local of the
+function, writes `arena_take` for `make(T)` and `make([T], n)` in the
+block (the arena first, then the bytes), `arena_str` behind
+`str_cat`, `str_fmt_int`, `str_fmt_u64`, `str_fmt_f64` and
+`str_fmt_f32` (the string first, then the arena), and `arena_free` at its
+end and before every `return`, `break` and `continue` that leaves it.
+An arena belongs to one call of a function and has no lock.
+
+Up to 32,768 bytes a piece comes in one of 40 sizes, four to each power
+of two (16, 32, ..., 128, 160, 192, 224, 256, 320, ...), cut from chunks
+of 64 KiB from `os_alloc` that stay with the program. The lists of free
+pieces have one lock. A struct on its way through a channel is a piece
+that one coroutine asks for and another gives back, for every value, and
+so is every string a coroutine joins; so every worker of a scheduler
+(see "The scheduler") has lists of its own for the 28 sizes up to 4,096
+bytes, in the memory of the scheduler. A coroutine that a worker runs
+takes from there and gives back to there without the lock; an empty list
+gets a batch of pieces at once (16, or about 8 KiB of the sizes above
+512 bytes), a list with more than three batches gives two back, and all
+go back when the run of the worker ends. With 20 chains of nodes that
+hand each other structs, 300,000 values each took 3.5 s before (41 s of
+processor time, most of it waiting for the lock) and take 0.17 s now (M5
+Max). A million strings that four coroutines join and give back took
+1.3 s when each was a `mmap` and a `munmap`, and take 32 ms (9 ms on
+four workers).
 
 `coro_create` takes the function of the coroutine, followed by the
 coroutine's arguments. The function is written `push_fn_name @counter`,
@@ -510,7 +557,7 @@ function, in machine code its address. A name that is not a function of
 the file is an error. The compiler writes `push_fn_name` for every name
 that is not a variable.
 
-`coro_self` and `coro_switch` work in machine code only, like `alloc`.
+`coro_self` and `coro_switch` work in machine code only, like `os_release`.
 They are what the runtime builds coroutines from (see "Coroutines in
 machine code"): `coro_self` gives the coroutine that is running, 0
 outside of every coroutine, and `coro_switch` takes a coroutine and runs
@@ -534,11 +581,8 @@ returns. Values that lie on the stack when `alloca` runs end up above
 the new memory and are lost for the instructions after it, so a program
 calls it with nothing else on the stack: `mut p = __alloca(n)` in alang.
 
-The builtins from 37 on work in machine code only as well; in alang
-each is its name with `__` in front. `release` takes an address from
-`alloc` and the number of bytes asked for there and gives the memory
-back to the kernel (`munmap`); its result is that of the system call, 0
-or a negative number. `prefetch` takes an address and asks the processor
+The builtins from 38 on work in machine code only as well; in alang
+each is its name with `__` in front. `prefetch` takes an address and asks the processor
 to fetch the memory there before the program uses it (`prfm pldl1keep`,
 `prefetcht0`); nothing else changes and the result is 0.
 
@@ -638,14 +682,15 @@ What the assembler writes for each system:
 | The number in | `x16`, then `svc #0x80` | `x8`, then `svc #0` | `rax`, then `syscall` | `x8` and `svc #0`, or `rax` and `syscall` |
 | A failure is | the carry flag | a negative result | a negative result | the carry flag |
 
-`mmap` and `munmap` are the calls of the builtins `alloc` and
-`release`, which have the same table behind them.
+`mmap` and `munmap` are the calls of the builtins `os_alloc` and
+`os_release`, which have the same table behind them.
 
 A mapped file is read through the memory of the address `os_map_file`
 gives: the system reads a page of the file when the program first
 touches it, and keeps it in its cache of files, so a second run reads
 no disk. The program may close the file after the call; the memory
-stays until the program ends. A file of many gigabytes needs no memory
+stays until the program ends, or until `os_release` of the address and
+the size (`release` would take it for a piece of the heap). A file of many gigabytes needs no memory
 of the program's own, only addresses.
 
 `clock_ns` on aarch64 reads the counter of the processor
@@ -657,8 +702,8 @@ the time built on the stack.
 In alang each of these builtins is its name with `__` in front
 (`__os_read`, `__socket_bind`, `__target_os()`), with four exceptions:
 `os_poll` is `__poll`, `os_set_nonblock` is `__fcntl_set_nonblock`,
-`__socket_close` is `os_close`, and `__os_alloc` is the builtin `alloc`
-(as `__malloc` is). The compiler knows them by their whole names and
+and `__socket_close` is `os_close`; `__malloc` is the builtin `alloc`.
+The compiler knows them by their whole names and
 checks the number of arguments (`__os_close takes 1 argument`).
 
 They work in machine code only, like `syscall`: the bytecode holds the
@@ -668,7 +713,7 @@ interpreter does not run system calls and the builtins of the machine`.
 ### Threads and atomic memory
 
 The builtins from 80 to 99 let a program use several processors. They work
-in machine code only, like `alloc`; in alang each is its name with `__`
+in machine code only, like `os_release`; in alang each is its name with `__`
 in front (`__atomic_add(p, 1)`, `__par_for(n, f, ctx)`).
 
 | Builtin | Arguments | Result |
@@ -707,7 +752,7 @@ address is a multiple of 8. `thread_wait` and `thread_wake` are
 library (`--libc`, iOS) they are functions of C instead (see "Through
 the C library").
 
-A thread gets 8 MiB of stack from `alloc`, with the lowest page made
+A thread gets 8 MiB of stack from `os_alloc`, with the lowest page made
 inaccessible. The 64 bytes at the top of the stack describe it: +0 the
 function, +8 its argument, +16 a word that is 1 while the thread has
 work, +24 the next idle thread, +40 the start of the stack, +48 its
@@ -727,7 +772,7 @@ itself: the lock and the list of idle threads, the lock and the place of
 closure records, the number of workers, the lock of the heap (+48), the
 chunk it cuts pieces from (+264, +272) and its lists of free pieces (+320,
 one for each size). A program that uses no thread, `par_for`, closure
-record or heap does not get them. `alloc_record` takes a
+record, memory of `alloc` or other part of the runtime does not get them. `alloc_record` takes a
 number of bytes and gives that much memory for a closure record, cut
 under a lock from pieces of 65,536 bytes.
 
@@ -1427,10 +1472,10 @@ has 379,986 bytes (792,786 with `--registers=0`), the assembler 462,546
 ### The runtime written in alang
 
 Not every builtin is machine code written by hand in the assembler. The
-printing builtins, the float operations, `str_eq` and `alloc` are.
-`make_f64`, `fprint`, the other string builtins, the channels, the
-region and slab allocators, the coroutines and the scheduler are
-functions written in alang, in `selfhost/dfvm_rt.al`:
+printing builtins, the float operations, `str_eq` and `os_alloc` are.
+`make_f64`, `fprint`, the other string builtins, the channels, `alloc`
+and the heap, the region and slab allocators, the coroutines and the
+scheduler are functions written in alang, in `selfhost/dfvm_rt.al`:
 
 | Builtin | Function | Result |
 |---|---|---|
@@ -1472,11 +1517,18 @@ functions written in alang, in `selfhost/dfvm_rt.al`:
 | `par_workers` | `@rt.par_workers` | The number of parts of `par_for`. |
 | `par_set_workers` | `@rt.par_set_workers` | Sets that number. |
 | `alloc_record` | `@rt.alloc_record` | Memory for a closure record. |
-| `heap_alloc` | `@rt.heap_alloc` | A piece of the heap, filled with zeros (with `@rt.heap_class`, `@rt.heap_class_size` and `@rt.heap_zero`). |
-| `heap_free` | `@rt.heap_free` | Puts a piece of the heap on the list of its size. |
+| `alloc` | `@rt.alloc` | A piece of the heap (`@rt.heap_alloc`) for 1 to 32,768 bytes, else `os_alloc`. |
+| `release` | `@rt.release` | Gives a piece back to the heap (`@rt.heap_free`), else `os_release`. |
+| `heap_alloc` | `@rt.heap_alloc` | A piece of the heap, filled with zeros (with `@rt.heap_own`, `@rt.heap_batch`, `@rt.heap_class`, `@rt.heap_class_size` and `@rt.heap_zero`). |
+| `heap_free` | `@rt.heap_free` | Puts a piece of the heap on the list of its size (`@rt.heap_flush` gives the lists of a worker back at its end). |
+| `arena_new` | `@rt.arena_new` | A new arena: 256 bytes of the heap. |
+| `arena_take` | `@rt.arena_take` | The next piece of the arena, or a new chunk for it (`@rt.arena_chunk`). |
+| `arena_free` | `@rt.arena_free` | Gives every chunk of the arena back (`release`), then the arena. |
+| `arena_str` | `@rt.arena_str` | Copies a new string into the arena and gives its piece of the heap back. |
 | `bounds_fail` | `@rt.bounds_fail` | Writes the message for an index outside a slice and stops the program with status 101 (with the helpers `@rt.bounds_put` and `@rt.bounds_num`). |
 
-A channel is a ring of 8-byte values in memory from `alloc`: the
+A channel is a ring of 8-byte values in memory from `alloc` (a piece of
+the heap up to 4,086 values): the
 capacity, the place of the next value to write, the place of the next
 value to read, the number of values waiting (+0 to +24), a lock (+32), 1
 once it is closed (+40), a word that threads waiting for a value sleep on
@@ -1486,7 +1538,15 @@ value.
 
 A region is memory from `alloc` that starts with 24 bytes: the address
 of the first piece, the address of the next piece to hand out, and the
-end. A slab starts with 32 bytes: the bytes of one object, the number of
+end. It has the size it was made with; an arena (`arena_new`) grows
+instead. An arena is 256 bytes of the heap that start with the next free
+byte of the chunk in use (+0), the end of that chunk (+8), the list of
+its other chunks (+16) and the size of the last one (+24); its own
+pieces start at +32. A chunk starts with the address of the next one and
+its size. A new chunk is twice the size of the last, or more until the
+piece fits, up to 64 KiB, from `alloc`; a piece of more than 16 KiB gets
+a chunk of its own. No byte is handed out twice, so the pieces are zeros
+as the heap gave them. A slab starts with 32 bytes: the bytes of one object, the number of
 objects, the number of the first free object (-1 when none is free) and
 the address of object 0; a free object holds the number of the next free
 one in its first 8 bytes.
@@ -1495,15 +1555,17 @@ The assembler carries the DFVM assembly of that file as text (`rt_text` in
 `dfvm_as.al`). When a program calls one of these builtins in machine
 code, the assembler adds the text behind the program and assembles it
 with it, and the `call_builtin` becomes an ordinary call of the function.
-A program that calls none of them gets none of it. The text has six
-parts, and a program gets only the parts it uses: the functions of
-coroutines, the scheduler (with the coroutines and the threads), the
-region and slab allocators, the threads, the parallel loop and the heap, the
-message for an index outside a slice, and the rest (which a program
-with coroutines gets too). The functions are not
-symbols of the object file: every object file that needs them has its
-own copy. New strings get their memory from `alloc` and are never given
-back.
+A program that calls none of them gets none of it. The text has eight
+parts, and a program gets only the parts it uses: the heap (with
+`alloc` and `release`, which every other part uses as well, and the
+arenas), the
+functions of coroutines, the scheduler (with the coroutines and the
+threads), the region and slab allocators, the threads and the parallel
+loop, the message for an index outside a slice, the text of numbers,
+and the rest (which a program with coroutines gets too). The functions
+are not symbols of the object file: every object file that needs them
+has its own copy. A new string of `n` bytes is a piece of `n + 1` bytes
+of the heap, which `release` takes back.
 
 After a change to `dfvm_rt.al`, `selfhost/dfvm_rt_embed.sh` compiles it
 and writes `rt_text` again; `selfhost/dfvm_rt_embed.sh --check` (which
@@ -1729,11 +1791,14 @@ gives lies behind them, and the memory grows by pages of 64 KiB
 first new page, or -1; it exists for the web only). An address is a whole
 number in a slot, as elsewhere, and WebAssembly uses its lower 32 bits.
 
-`alloc` and `release` are written in alang (`rt.web_alloc` and
-`rt.web_release` in `selfhost/dfvm_rt.al`): pieces of up to 32 KiB come
-from the heap (`heap_alloc`), larger ones are whole pages, and what is
-released is used again. `release` needs the size that `alloc` was
-asked for.
+`alloc` and `release` are those of machine code (`@rt.alloc` and
+`@rt.release`): pieces of up to 32 KiB come from the heap, larger ones
+are whole pages, and what is released is used again. `release` needs
+the size that `alloc` was asked for. The pages come from `os_alloc` and
+go back with `os_release`, which are written in alang here
+(`rt.web_os_alloc` and `rt.web_os_release` in `selfhost/dfvm_rt.al`):
+pages of 64 KiB of the memory of the module, which a list of free
+ranges keeps for the next `os_alloc`.
 
 ### What is different on the web
 
@@ -1748,7 +1813,7 @@ asked for.
   work. `thread_wait` for a word that nobody can change any more stops
   the program.
 - Sockets, `os_poll`, `os_set_nonblock` and `os_mprotect` fail with -38.
-  `os_map_file` reads the file into new memory.
+  `os_map_file` reads the file into new memory of `os_alloc`.
 - `syscall`, the vector kernels (101 to 121) and `.kernel` are errors.
 - Nothing may wait for an event inside a call from the host: a program
   gives the host a function to call instead.
@@ -1825,7 +1890,7 @@ small routine at the end of the code for each one the program uses.
 | Builtin | Function of C |
 |---|---|
 | `os_read`, `os_write`, `os_open`, `os_create`, `os_close`, `os_exit`, `os_unlink`, `os_seek` | `read`, `write`, `open`, `close`, `_exit`, `unlink`, `lseek` |
-| `os_mprotect`, `os_map_file`, the memory of `alloc` and of the threads | `mprotect`, `mmap`, `munmap` |
+| `os_mprotect`, `os_map_file`, `os_alloc`, `os_release` (the pages of the heap and of the threads) | `mprotect`, `mmap`, `munmap` |
 | the builtins `socket_...`, `os_poll`, `os_set_nonblock` | `socket`, `bind`, `listen`, `accept`, `connect`, `sendto`, `recvfrom`, `setsockopt`, `getsockopt`, `socketpair`, `getpeername`, `poll`, `fcntl` |
 | `cpu_count` | `sysctl` |
 | `thread_spawn` | `pthread_create` and `pthread_detach`; the thread then moves to the stack that the runtime made for it |
@@ -1941,8 +2006,8 @@ calls, closures (see "Closures" below), coroutines with `yield` and
 system builtins (`__mem_load`, `__mem_store`, `__byte_load`,
 `__byte_store`, `__syscall`, `__malloc` as the builtin `alloc`,
 `__alloca` as `alloca`, `__print_str` and `__print_str_ln` as `print_str`
-and `println_str`, and the builtins from 37 on: `__release`,
-`__prefetch`, the region and slab allocators, `__mem_load_f32`,
+and `println_str`, `__release` as `release`, and the builtins from 38
+on: `__prefetch`, the region and slab allocators, `__mem_load_f32`,
 `__mem_store_f32` and `__mem_load_bf16`), the system calls by name (the
 file and memory calls `__os_...`, the socket builtins, `__poll`,
 `__fcntl_set_nonblock`, `__target_os`, `__target_cpu` and
@@ -2190,7 +2255,8 @@ Where the language leaves a choice, the DFVM output does this:
 
 The compiler and the assembler make their own system calls by name
 (`__os_read`, `__os_write`, `__os_open`, `__os_create`, `__os_close`,
-`__os_unlink`, `__os_exit`, `__os_mprotect`, `__os_alloc`). This is how
+`__os_unlink`, `__os_exit`, `__os_mprotect`, `__os_alloc`, which is the
+builtin `os_alloc` there). This is how
 one source of each serves macOS, Linux and FreeBSD: their DFVM assembly
 is the same everywhere, and the assembler that turns it into a program
 decides with `--target` which system that program runs on. An assembler
@@ -2252,7 +2318,7 @@ variable into the next words, and the record's address with a minus sign
 as the value (`push_i64 0`, `push_local __dfvm_cl`, `i64.sub`). The
 room comes from the builtin `alloc_record` (`push_i64 SIZE`,
 `call_builtin alloc_record 1`), which cuts records from pieces of 65,536
-bytes from `alloc` under a lock, so threads may make closures at once. A
+bytes from `os_alloc` under a lock, so threads may make closures at once. A
 record is never given back.
 
 A call of a function value, `v(a, b)` with a variable `v` or

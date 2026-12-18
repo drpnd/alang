@@ -334,9 +334,13 @@ n = -42
 A string is not a number: `i64(s)` is its address, and an `i64` that holds
 the address of a text goes into a `string` as it is (`let s: string = p`).
 
-`__str_cat` and `__str_fmt_int` take new memory each time and never give
-it back. For text that is built in a loop, or that a server makes for
-every request, use a buffer of `lib/buf.al` ([libraries](libraries.md)).
+`__str_cat` and `__str_fmt_int` take new memory from the heap each time,
+`__str_len(s) + 1` bytes, which `__release(s, __str_len(s) + 1)` gives
+back; nothing gives it back for you. Strings made for one piece of work
+go back together at the end of a `region { }` block
+([Regions](#regions)). For text that is built in a loop, or that a server
+makes for every request, a buffer of `lib/buf.al`
+([libraries](libraries.md)) is simpler.
 To work on the bytes, view the string as a slice:
 `view([u8], s, __str_len(s))`.
 
@@ -819,13 +823,95 @@ Bob
   `free(p)`, do not free it twice, and free only what `make(T)` gave. What
   you do not free stays until the program ends, which is fine for a short
   program.
-- `free(0)` does nothing. A slice from `make([T], n)` cannot be freed yet:
-  use `__malloc`, `view` and `__release` for large blocks that come and go.
+- `free(0)` does nothing. `free(xs)` gives back a slice that
+  `make([T], n)` gave, whole (not a part `xs[a..b]`, not a `view`).
 - A `*` or `&` at the start of a line begins a new statement. Leave an
   operator at the end of the line when an expression goes on in the next.
 
-`make(T)` takes its memory from a heap with lists of free pieces, in any
-thread, and costs about as much as a few function calls, not a system call.
+`make(T)`, `make([T], n)`, `__malloc` and every string the program joins
+take their memory from one heap with lists of free pieces, in any thread:
+up to 32768 bytes a piece costs about as much as a few function calls,
+not a system call, and what is freed is used again. Larger memory is
+whole pages from the kernel.
+
+### Regions
+
+`region { ... }` gives back everything that was made in it at its end,
+at once. In the block, `make(T)`, `make([T], n)` and the strings that
+`__str_cat` and `__str_fmt_int` (and `__str_fmt_u64`, `__str_fmt_f64`,
+`__str_fmt_f32`) make come from an arena of the block, and no `free` is
+needed. It ends at its `}`, and also when `return`, `break` or `continue`
+leaves it. This is the way to handle one item at a time:
+
+```alang
+struct Word { text: string, next: *Word }
+
+fn main() (r: i64) {
+    let total: i64 = 0
+    for line in 0..100000 {
+        region {
+            let head: *Word = 0
+            for i in 0..5 {
+                let w = make(Word)
+                mut w.text = __str_cat("w", __str_fmt_int(line * 5 + i))
+                mut w.next = head
+                mut head = w
+            }
+            while head != 0 {
+                mut total = total + __str_len(head.text)
+                mut head = head.next
+            }
+        }                               // the words and the strings go here
+    }
+    println(total)
+    mut r = 0
+}
+```
+
+```output
+3388890
+```
+
+The 500,000 words and their strings take a few kilobytes at any time,
+not tens of megabytes; and a region is faster than a `make` and a `free`
+for each (in a test of 10 million small structs, 4.7 times).
+
+The compiler sees to it that nothing that may lie in the arena outlives
+the block. A string, a slice, an address, a channel, a function value or
+a struct with one of them, made in the region or read from one of its
+variables, cannot go into a variable from before the block, be returned
+or yielded, go into a channel or to another coroutine or thread, or be
+given to `free`. It may go into memory that a `make` of the same region
+gave (a field of `w` above), but not into a slice or struct from before
+the block. Numbers and `bool` leave freely, so the block hands out what it
+found as numbers (a count, a total, an index), or copies text into a
+buffer that was made before it (`lib/buf.al`). A call that is given a
+value of the region may give it back, so its result counts as one too.
+
+<!-- check: error -->
+```alang
+fn main() (r: i64) {
+    let last = ""
+    for i in 0..3 {
+        region {
+            let name = __str_cat("item ", __str_fmt_int(i))
+            println(name)
+            mut last = name
+        }
+    }
+    mut r = 0
+}
+```
+
+```output
+error: line 7: this value may be memory of the region around it, which goes back at the end of the region, so it cannot go into a variable from outside the region
+```
+
+What a function called from the block makes comes from the heap, as
+outside: only the code written in the block takes the arena. Regions may
+be nested; each gives back its own. The check does not follow an address
+that went through an `i64`, or what a function keeps of an address that
+it was given: as with `free`, that is yours to get right.
 
 ## Memory
 
@@ -834,9 +920,10 @@ An `i64` goes into a `*T` and into a `string`; `i64(p)` is the number.
 
 | Builtin | |
 |---|---|
-| `__malloc(n)` | `n` new bytes, all 0 (from the kernel, page by page) |
-| `__release(p, n)` | give the `n` bytes at `p` from `__malloc` back |
-| `__heap_alloc(n)`, `__heap_free(p, n)` | the same from the heap of `make(T)`, for small pieces |
+| `__malloc(n)` | `n` new bytes, all 0 (from the heap; more than 32768 from the kernel) |
+| `__release(p, n)` | give the `n` bytes at `p` from `__malloc` back, with the same `n` |
+| `__os_alloc(n)`, `__os_release(p, n)` | whole pages from the kernel and back (for `__os_mprotect`) |
+| `__heap_alloc(n)`, `__heap_free(p, n)` | what `make(T)` and `free(p)` call |
 | `__mem_load(p)`, `__mem_store(p, v)` | 8 bytes |
 | `__byte_load(p, i)`, `__byte_store(p, i, v)` | the byte at `p + i` |
 | `__mem_load_f32(p)`, `__mem_store_f32(p, x)`, `__mem_load_bf16(p)` | floats of 4 and 2 bytes |
@@ -871,11 +958,11 @@ fn main() (r: i64) {
 hi
 ```
 
-`__malloc` asks the kernel for whole pages each time, so it costs a system
-call and at least 4 KiB (16 KiB on macOS): take small pieces with `make(T)`
-or `__heap_alloc`, or cut them from a region ([builtins](builtins.md)).
-`a[i]` is checked by nothing; a wrong address ends the program with a
-segmentation fault (exit status 139).
+`__malloc` gives a piece of the heap up to 32768 bytes and whole pages of
+the kernel above that; `__release` needs the same number of bytes, or the
+piece goes to the list of another size. `a[i]` is checked by nothing; a
+wrong address ends the program with a segmentation fault (exit status
+139).
 
 ## Slices
 
@@ -920,9 +1007,9 @@ fn main() (r: i64) {
 101
 ```
 
-- `make([T], n)` takes new memory that is **never given back**. In a
-  program that runs for long, take the memory with `__malloc`, look at it
-  with `view([T], p, n)` and give it back with `__release(p, bytes)`.
+- `make([T], n)` takes new memory, all 0, which `free(xs)` gives back.
+  Memory from `__malloc` is looked at with `view([T], p, n)` and given
+  back with `__release(p, bytes)`, with the bytes it was asked for.
 - `view([T], p, n)` looks at memory the program has: from `__malloc`, a
   string, a mapped file, another slice's `.ptr`. A slice owns nothing.
 - `s.len` and `s.ptr` are its two words, `s[a..b]`, `s[a..]`, `s[..b]`

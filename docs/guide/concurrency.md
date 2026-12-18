@@ -606,6 +606,51 @@ graph main {
   the fields. `sink("stdout")` prints numbers and strings; a struct does
   not print, so a function at the end of the chain prints its fields.
 
+### Memory for one value
+
+A node that makes strings, slices or structs for each value it gets puts
+that work in a `region { }` ([language](language.md#regions)): what it
+made goes back when the value is done, and the node stays at the same
+memory however many values come. What goes on to the next node is made
+outside the region, or is a number, since the compiler does not let
+memory of the region into a channel:
+
+```alang
+import "lib/graph.al"
+
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 0..n {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+
+coro label(from: chan<i64>, to: chan<i64>) {
+    for v in from {
+        region {
+            let parts = make([string], 3)
+            mut parts[0] = __str_fmt_int(v)
+            mut parts[1] = __str_cat("item-", parts[0])
+            mut parts[2] = __str_cat(parts[1], "-done")
+            let e: i64 = __chan_send_b(to, __str_len(parts[2]))
+        }
+    }
+}
+
+coro total(from: chan<i64>) {
+    let s: i64 = 0
+    for v in from { mut s = s + v }
+    println(s)
+}
+
+graph main {
+    numbers(graph_num(0, 10000)) |> label[4] |> total
+}
+```
+
+```output
+138890
+```
+
 ### A graph that cannot go on
 
 When every node waits for a channel and nothing can come, the graph stops

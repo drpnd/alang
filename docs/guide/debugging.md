@@ -100,7 +100,9 @@ Common causes:
   0 until `main` sets it), a closed channel or a failed `__malloc`.
 - Recursion deeper than about 100 000 calls overflows the stack (status
   139). Use a loop, or a thread, which gets 8 MiB of stack.
-- Memory given back with `__release` and used again.
+- Memory given back with `__release` or `free` and used again, or given
+  back with another size than it was asked for (the piece then goes out
+  twice).
 
 ## Printing
 

@@ -56,8 +56,8 @@ The functions take its address, a `*Buf`. Every function that adds gives
 | `buf_copy(d, s, n)`, `buf_cstr_len(s)` | copy bytes; the length of a C string |
 
 Build output in a buffer and write it with one `__os_write(1,
-buf_ptr(b), buf_len(b))`: that is faster than many `print` calls and
-does not leak memory as `__str_cat` does.
+buf_ptr(b), buf_len(b))`: that is faster than many `print` calls, and
+the strings of `__str_cat` need not be given back one by one.
 
 ## JSON
 

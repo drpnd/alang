@@ -305,6 +305,9 @@ They are marked `(* planned *)`, and the compiler rejects them.
     loop_stmt =
             "loop" block
 
+    region_stmt =
+            "region" block      (* "region" is a name anywhere else *)
+
     statement =
             declaration
             | reassign
@@ -316,6 +319,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             | while_stmt
             | for_stmt
             | loop_stmt
+            | region_stmt
             | "break" | "continue"
             | fndef
             | crdef
@@ -1158,6 +1162,7 @@ makes one, all 0, and gives its address:
 | `p[i]` | the `T` that lies `i` times the size of a `T` behind `p`, without a check |
 | `&PLACE` | the address of a place in memory: `&p.x` and `&p.x.y` of an address `p`, `&s[i]` of a slice, `&*p` |
 | `free(p)` | gives the memory of `make(T)` back; nothing for the address 0 |
+| `free(s)` | gives the memory of the slice `s` of `make([T], n)` back, whole |
 
 - A variable has no address: `&x` is an error, and so is `&a.x` for a
   struct variable `a`. A value that others change through its address is
@@ -1171,7 +1176,13 @@ makes one, all 0, and gives its address:
   the address 0 ends the program with a signal.
 - Nothing checks how long an address is good. After `free(p)`, `p` must not
   be used, and an address from anywhere but `make(T)` must not be given to
-  `free`. Memory that is never given back stays until the program ends.
+  `free`; nor a slice from anywhere but `make([T], n)`, or a part of one.
+  Memory that is never given back stays until the program ends.
+- `make(T)`, `make([T], n)`, `__malloc(n)` and the strings that the
+  program joins or writes (`__str_cat`, `__str_fmt_int`, ...) take their
+  memory from one heap: up to 32768 bytes a piece of 16 bytes or more,
+  larger ones whole pages of the kernel. What `free` gives back is used
+  again for the next memory of that size.
 - A `*` or `&` at the start of a line begins a new statement or
   expression, so `*p` may be the last line of a function. An expression
   that goes on in the next line ends its line with the operator, or stands
@@ -1181,6 +1192,59 @@ makes one, all 0, and gives its address:
 Any thread may make and free memory. There are no references that the
 compiler checks (`&mut`, as in Rust), and `x as T` is not built: `TYPE(x)`
 converts ("Types").
+
+### Regions
+
+`region { ... }` is a block whose memory goes back as a whole at its end.
+In it, `make(T)`, `make([T], n)` and the strings that the program joins
+or writes (`__str_cat`, `__str_fmt_int`, `__str_fmt_u64`,
+`__str_fmt_f64`, `__str_fmt_f32`) take their memory from an arena of the
+block, and nothing gives it back one by one. The block ends at its `}`,
+and also when `return`, `break` or `continue` leaves it; then the arena
+goes back, with everything in it.
+
+    for line in lines {
+        region {
+            let words = make([string], 8)
+            let key = __str_cat("k:", __str_fmt_int(n))
+            mut words[0] = key
+            ...
+            mut total = total + count(words)    // a number leaves
+        }
+    }
+
+A region suits the work on one value at a time: what is made for it goes
+when the value is done. The compiler sees to it that nothing that may lie
+in the arena outlives the block. A value that holds an address (a string,
+a slice, a `*T`, a struct with one of those, a channel, a function value)
+and that may come from the region cannot
+
+- go into a variable from outside the region (`mut x = ...` where `x` was
+  declared before the block, a global, or a result of the function);
+- be the value of `return`, `yield` or the last line of the function;
+- go into memory that does not surely belong to the region: a field or an
+  element of `p` is fine only when `p` is a variable of the region that
+  `make` there gave and that no `mut` changes;
+- go to a channel, a new coroutine or a thread (`__chan_send`,
+  `__coro_create`, `__thread_spawn`, ...), which may use it later;
+- be given to `free`.
+
+A value may come from the region when it is made there, read from a
+variable of the region, or given back by a call that one of those went
+into (the compiler does not look into the function: it may give back
+what it got). Numbers, `bool` and structs of them leave the region
+freely. The check does not follow an address that went through a number
+(`i64(p)`, `.ptr`) or `__mem_store`, nor what a function keeps of an
+address that it was given; those are the program's to get right, as with
+`free`. A function that the block calls takes its memory as before, from
+the heap, and so does a closure: only what is written in the block itself
+comes from the arena. Regions may be nested, and each one goes back at
+its own end. A kernel fn has no region.
+
+What must outlive the region is made before it, or copied out byte by
+byte, for example into a buffer of `lib/buf.al` made before the region.
+An arena starts with 256 bytes and grows by chunks that double up to
+64 KiB; a piece of more than 16 KiB gets its own.
 
 ## Div/Mod operation
 
@@ -1445,11 +1509,12 @@ number of elements. The elements have any type but a vector: numbers
     let part = xs[2..10]                // elements 2 to 9, the same memory
     let rest = xs[2..]                  // also xs[..10], xs[..]
 
-`make([T], n)` takes memory from the kernel (it is never given back);
-`view([T], address, n)` looks at memory the program has already: from
-`__malloc`, a mapped file (`__os_map_file`), or another slice's `ptr`. A
-slice owns nothing and copies nothing: `mut b = a` and a part `a[i..j]`
-share the elements of `a`.
+`make([T], n)` takes new memory, which `free(xs)` gives back (see
+"Addresses"); `view([T], address, n)` looks at memory the program has
+already: from `__malloc`, a mapped file (`__os_map_file`), or another
+slice's `ptr`. A slice owns nothing and copies nothing: `mut b = a` and a
+part `a[i..j]` share the elements of `a`, and after `free(a)` neither may
+be used.
 
 An element is read and written with the size of its type. A whole number
 stored into a smaller element keeps its low bytes; reading `i8`, `i16`,
@@ -1779,7 +1844,9 @@ does not have, these are errors:
   there already ("Variables");
 - `let NAME` without a type and without a value;
 - a pattern of a `match` that can never be reached;
-- `break` and `continue` outside of a loop, and `yield` in a `fn`.
+- `break` and `continue` outside of a loop, and `yield` in a `fn`;
+- a value that may be memory of a region going where it would outlive
+  the region ("Regions"), and a region in a kernel fn.
 
 Statements behind `return`, `break` or `continue` in the same block never
 run; that is a warning, and the program compiles.
