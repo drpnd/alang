@@ -13,7 +13,14 @@
 #   - the vector loops of examples/kernels.al are counted loops;
 #   - wrong .loop and .bound lines are refused;
 #   - the kernels of examples/kernels.al, written in alang, give the bits
-#     of the assembler's kernels (examples/kernels_check.al).
+#     of the assembler's kernels (examples/kernels_check.al);
+#   - register functions (dfvm/ASSEMBLY.md, "Register functions"): random
+#     functions print the same with their values in registers
+#     (--registers=1) and on the machine stack (--registers=0), every
+#     function that can be one is a register function (--functions), and
+#     the random .func and .kernel pairs agree with --registers=0 too,
+#     where the .func is written value by value on the machine stack
+#     (kernel_tests.py regs).
 # Every program is built for the machine the script runs on, as an
 # executable file (--exec) and run from memory (--run); on x86-64 with
 # --simd=auto, --simd=sse2 and --simd=avx2 (left out on a processor
@@ -60,6 +67,7 @@ for seed in $SEEDS; do
     mkdir -p "$TMPDIR/r$seed"
     python3 "$PY" random "$seed" "$TMPDIR/r$seed" || exit 1
     python3 "$PY" loops "$seed" "$TMPDIR/r$seed" || exit 1
+    python3 "$PY" regs "$seed" "$TMPDIR/r$seed" || exit 1
 done
 if ! compile_asm "$ROOT/examples/kernels_check.al" "$TMPDIR/kernels_check.dfasm" "$TMPDIR/compile.log"; then
     echo "FAIL: examples/kernels_check.al was not compiled"
@@ -89,6 +97,7 @@ verdict() {
 # run_all LABEL SIMD_OPTION
 run_all() {
     run_files "$1" "$2" "$TMPDIR/ops.dfasm" "$TMPDIR"/r*/random.dfasm
+    run_files "$1 --registers=0" "$2 --registers=0" "$TMPDIR"/r*/random.dfasm
     local level
     for level in 0 1 2; do
         run_files "$1 --pipeline=$level" "$2 --pipeline=$level" "$TMPDIR/kernels_check.dfasm"
@@ -158,6 +167,55 @@ run_files() {
     done
 }
 
+# run_regs LABEL: regs.dfasm of every seed prints the same with
+# --registers=1 (as an executable file and run from memory) and with
+# --registers=0, and --functions counts the register functions that
+# regs.expect names
+run_regs() {
+    local asm dir name ok
+    for asm in "$TMPDIR"/r*/regs.dfasm; do
+        dir="${asm%/regs.dfasm}"
+        name="register functions, seed ${dir#$TMPDIR/r}, $1"
+        ok=1
+        "$DFVM_AS" "$asm" "$dir/regs1.x" --exec $TARGET_FLAGS --functions > "$dir/regs1.log" 2>&1 || ok=0
+        "$DFVM_AS" "$asm" "$dir/regs0.x" --exec $TARGET_FLAGS --registers=0 > "$dir/regs0.log" 2>&1 || ok=0
+        if [ $ok -eq 1 ]; then
+            "$dir/regs1.x" > "$dir/regs1.out" 2>&1 || ok=0
+            "$dir/regs0.x" > "$dir/regs0.out" 2>&1 || ok=0
+        fi
+        if [ $ok -eq 1 ] && [ -s "$dir/regs1.out" ] && cmp -s "$dir/regs1.out" "$dir/regs0.out"; then
+            echo "PASS: $name: the same in registers and on the machine stack (--exec)"
+            PASS=$((PASS + 1))
+        else
+            echo "FAIL: $name: not the same in registers and on the machine stack (--exec)"
+            tail -2 "$dir/regs1.log" "$dir/regs0.log"
+            cmp "$dir/regs1.out" "$dir/regs0.out"
+            FAIL=$((FAIL + 1))
+        fi
+        if tail -1 "$dir/regs1.log" | sed 's/^.*dfasm: //' | cmp -s - "$dir/regs.expect" &&
+            grep -q ": outer has its values on the machine stack: it holds another function" "$dir/regs1.log" &&
+            grep -q ": drop has its values on the machine stack: yield, coro_ret, halt or an unknown instruction" "$dir/regs1.log"; then
+            echo "PASS: $name: every function that can be one is a register function"
+            PASS=$((PASS + 1))
+        else
+            echo "FAIL: $name: --functions does not end with: $(cat "$dir/regs.expect")"
+            tail -3 "$dir/regs1.log"
+            FAIL=$((FAIL + 1))
+        fi
+        if [ "${DFVM_RUN:-1}" != "0" ]; then
+            "$DFVM_AS" "$asm" --run > "$dir/regs1.run" 2>&1
+            if cmp -s "$dir/regs1.run" "$dir/regs0.out"; then
+                echo "PASS: $name: the same in registers and on the machine stack (--run)"
+                PASS=$((PASS + 1))
+            else
+                echo "FAIL: $name: not the same in registers and on the machine stack (--run)"
+                tail -2 "$dir/regs1.run"
+                FAIL=$((FAIL + 1))
+            fi
+        fi
+    done
+}
+
 # check_error NAME MESSAGE: the program on standard input is refused with
 # the message
 check_error() {
@@ -222,6 +280,99 @@ case "$(uname -m)" in
         run_all "aarch64" ""
         ;;
 esac
+run_regs "$(uname -m)"
+
+# check_report NAME MESSAGE STATUS: --functions says of the program on
+# standard input what MESSAGE says, and the program ends with STATUS
+check_report() {
+    cat > "$TMPDIR/report.dfasm"
+    rm -f "$TMPDIR/report.x"
+    "$DFVM_AS" "$TMPDIR/report.dfasm" "$TMPDIR/report.x" --exec $TARGET_FLAGS --functions > "$TMPDIR/report.log" 2>&1
+    local st=-1
+    if [ -x "$TMPDIR/report.x" ]; then
+        "$TMPDIR/report.x" > /dev/null 2>&1
+        st=$?
+    fi
+    if grep -q "$2" "$TMPDIR/report.log" && [ "$st" = "$3" ]; then
+        echo "PASS: $1"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: $1 (status $st)"
+        tail -3 "$TMPDIR/report.log"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+check_report "a label reached with two depths: values on the machine stack" \
+    "dfasm:6: main has its values on the machine stack: a label is reached with two depths of the operand stack" 3 << 'END'
+.func @main
+    ret r: i64
+    push_i64 0
+    br_if L1
+    push_i64 7
+L1:
+    push_i64 3
+    ret
+.endfunc
+END
+check_report "a value taken from an empty stack: values on the machine stack" \
+    "dfasm:3: f has its values on the machine stack: a value is taken from an empty operand stack" 4 << 'END'
+.func @f
+    ret r: i64
+    pop
+    push_i64 1
+    ret
+.endfunc
+.func @main
+    ret r: i64
+    push_i64 4
+    ret
+.endfunc
+END
+check_report "a register function: nothing to report" \
+    "dfasm: 2 of 2 functions have their values in registers" 9 << 'END'
+.func @sq
+    param a: i64
+    ret r: i64
+    push_local a
+    push_local a
+    i64.mul
+    ret
+.endfunc
+.func @main
+    ret r: i64
+    push_i64 3
+    call @sq 1
+    ret
+.endfunc
+END
+check_report "a file of one function: 1 of 1 has its values in registers" \
+    "dfasm: 1 of 1 functions have their values in registers" 5 << 'END'
+.func @main
+    ret r: i64
+    push_i64 5
+    ret
+.endfunc
+END
+"$DFVM_AS" "$TMPDIR/report.dfasm" "$TMPDIR/report.x" --exec $TARGET_FLAGS --registers=0 --functions > "$TMPDIR/report.log" 2>&1
+if grep -q "dfasm:1: main has its values on the machine stack: --registers=0" "$TMPDIR/report.log" &&
+    grep -q "dfasm: 0 of 1 functions have their values in registers" "$TMPDIR/report.log"; then
+    echo "PASS: --registers=0: every function has its values on the machine stack"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: --registers=0: every function has its values on the machine stack"
+    tail -3 "$TMPDIR/report.log"
+    FAIL=$((FAIL + 1))
+fi
+rm -f "$TMPDIR/report.x"
+if "$DFVM_AS" "$TMPDIR/report.dfasm" "$TMPDIR/report.x" --exec $TARGET_FLAGS --registers=2 > "$TMPDIR/report.log" 2>&1 ||
+    [ -e "$TMPDIR/report.x" ] || ! grep -q -- "--registers=0|1" "$TMPDIR/report.log"; then
+    echo "FAIL: --registers=2 is not refused with the usage"
+    FAIL=$((FAIL + 1))
+else
+    echo "PASS: --registers=2 is refused with the usage"
+    PASS=$((PASS + 1))
+fi
 
 echo ""
 echo "============================================"

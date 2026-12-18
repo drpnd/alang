@@ -4,6 +4,7 @@ dfvm/ASSEMBLY.md, "Kernel functions"); run_kernel_tests.sh runs them.
     kernel_tests.py ops DIR          writes DIR/ops.dfasm and DIR/ops.expect
     kernel_tests.py random SEED DIR  writes DIR/random.dfasm
     kernel_tests.py loops SEED DIR   writes DIR/loops.dfasm
+    kernel_tests.py regs SEED DIR    writes DIR/regs.dfasm and DIR/regs.expect
     kernel_tests.py pairs FILE       checks the output of random.dfasm or
                                      loops.dfasm
     kernel_tests.py counted FILE N   checks the report of --loops for
@@ -26,8 +27,21 @@ loops: random kernels with loops of vector instructions, each written
 twice: as it is (the oracle) and with .loop and .bound in front of its
 loops, so that the assembler may write counted loops for them.  The
 loops carry values from turn to turn, load and store through addresses
-that may overlap, and take from 0 to 40 turns."""
+that may overlap, and take from 0 to 40 turns.
+
+regs: random functions for the code writer of the register functions
+(dfvm/ASSEMBLY.md, "Register functions"): more locals than registers, an
+operand stack deeper than its registers, calls with up to 12 arguments,
+results of 2 to 8 words, function values, builtins, globals, strings,
+alloca, a system call and returns in the middle.  Some functions cannot
+be register functions (one holds another function, one yields), and a
+coroutine calls register functions.  The program prints the results and
+the hashes of the memory the functions wrote; run_kernel_tests.sh runs
+it with --registers=1 and with --registers=0, which must print the same.
+regs.expect is the last line of --functions: how many of the functions
+have their values in registers."""
 import math
+import platform
 import random
 import struct
 import sys
@@ -270,6 +284,8 @@ BUF = 128
 
 
 class Gen:
+    maxdepth = 5
+
     def __init__(self, R):
         self.R = R
         self.out = []
@@ -299,7 +315,7 @@ class Gen:
     def expr(self, depth, budget):
         R = self.R
         k = R.random()
-        if budget <= 0 or depth >= 5 or k < 0.25:
+        if budget <= 0 or depth >= self.maxdepth or k < 0.25:
             return self.leaf()
         if k < 0.55:
             op = R.choice(["i64.add", "i64.sub", "i64.mul", "i64.and", "i64.or", "i64.xor"])
@@ -353,9 +369,9 @@ class Gen:
                           ("f32.load", 4), ("bf16.load", 2)])
         off = R.randrange(0, BUF - 8, sz)
         if R.random() < 0.5:
-            return ["push_local p", "%s %d" % (t, off)]
+            return ["push_local %s" % self.addr(), "%s %d" % (t, off)]
         # p + i * size with an index from a local
-        return ["push_local p", "push_local %s" % R.choice(self.names), "push_i64 %d" % (BUF // sz - 8),
+        return ["push_local %s" % self.addr(), "push_local %s" % R.choice(self.names), "push_i64 %d" % (BUF // sz - 8),
                 "i64.and", "push_i64 %d" % sz, "i64.mul", "i64.add", t]
 
     def flt(self, depth, budget):
@@ -374,6 +390,14 @@ class Gen:
         elif k < 0.85:
             return a + ["call_builtin f32_round 1"]
         return a + ["call_builtin f2i 1"]
+
+    # the local with the address of the memory of a load or a store
+    def addr(self):
+        return "p"
+
+    # a kernel has 6 registers for its operand stack
+    def fits(self, code):
+        return self.depth_of(code) <= 6
 
     def depth_of(self, code):
         d = 0
@@ -400,7 +424,7 @@ class Gen:
         if k < 0.45 or depth_budget <= 0:
             while True:
                 c = self.expr(0, 4)
-                if self.depth_of(c) <= 6:
+                if self.fits(c):
                     break
             for x in c:
                 self.e(x)
@@ -413,9 +437,9 @@ class Gen:
                 c = self.expr(1, 3)
                 if t in ("f32.store", "bf16.store") and R.random() < 0.5:
                     c = self.flt(1, 2)
-                if self.depth_of(["push_local p"] + c) <= 6:
+                if self.fits(["push_local p"] + c):
                     break
-            self.e("push_local p")
+            self.e("push_local %s" % self.addr())
             for x in c:
                 self.e(x)
             self.e("%s %d" % (t, off))
@@ -424,7 +448,7 @@ class Gen:
             en = self.newlabel()
             while True:
                 c = self.cond(0, 3)
-                if self.depth_of(c) <= 6:
+                if self.fits(c):
                     break
             for x in c:
                 self.e(x)
@@ -529,6 +553,386 @@ def rand(seed, d, nfn=40):
     e(".endfunc")
     with open(d + "/random.dfasm", "w") as f:
         f.write("\n".join(L) + "\n")
+
+
+# === register functions ===
+
+RSTR = ["", "a", "register", "values in registers and on the machine stack"]
+FOLD = ["i64.add", "i64.xor", "i64.sub"]
+
+
+def write_nr():
+    """The number of the system call write on the machine that runs the
+    tests, None when it is not known here."""
+    if platform.system() in ("Darwin", "FreeBSD"):
+        return 4
+    if platform.system() == "Linux":
+        return 1 if platform.machine() in ("x86_64", "amd64") else 64
+    return None
+
+
+class RegGen(Gen):
+    """The functions of regs.dfasm.  self.funcs has what can be called:
+    (name, number of parameters, number of results, level).  A function
+    calls random functions at 3 places at most, and one of level 1 only
+    outside of its loops, so that no run takes long; there is no level
+    above 2."""
+    maxdepth = 12
+
+    def __init__(self, R):
+        Gen.__init__(self, R)
+        self.funcs = []
+        self.nr = write_nr()
+
+    def fits(self, code):
+        return True
+
+    def addr(self):
+        if self.hasq and self.R.random() < 0.4:
+            return "q"
+        return "p"
+
+    def expr(self, depth, budget):
+        R = self.R
+        if budget > 0 and depth < self.maxdepth:
+            k = R.random()
+            if k < 0.12:
+                return self.call(depth, budget - 1)
+            if k < 0.20:
+                return self.other(depth, budget - 1)
+        return Gen.expr(self, depth, budget)
+
+    # the lines after a call that take the words of its result and make
+    # one value of them
+    def words(self, nres):
+        R = self.R
+        c = []
+        if nres == 2:
+            c = ["push_ret2", R.choice(FOLD)]
+        if nres > 2:
+            m = R.randint(1, nres)
+            c = ["push_retn %d" % k for k in range(2, m + 1)]
+            c += [R.choice(FOLD) for _ in range(m - 1)]
+        return c
+
+    def call(self, depth, budget):
+        R = self.R
+        cands = [f for f in self.funcs
+                 if not f[0].startswith("@f") or (self.sites < 3 and (f[3] == 0 or (f[3] == 1 and self.top)))]
+        name, npar, nres, level = R.choice(cands)
+        if name.startswith("@f"):
+            self.sites += 1
+        self.level = max(self.level, level + 1)
+        ptr = R.random() < 0.25
+        c = ["push_fn %s" % name] if ptr else []
+        d = depth + len(c)
+        for i in range(npar):
+            if name.startswith("@f") and i == npar - 1:
+                c += ["push_local p"]
+            else:
+                c += self.expr(d + i, min(budget, 1))
+        c += ["call_ptr %d" % (npar + 1)] if ptr else ["call %s %d" % (name, npar)]
+        return c + self.words(nres)
+
+    def other(self, depth, budget):
+        R = self.R
+        k = R.randrange(10)
+        if k == 0:
+            return ["push_global @g%d" % R.randrange(4)]
+        if k == 1:
+            return ["push_null"]
+        if k == 2:
+            s = R.choice(RSTR[1:])
+            return ['push_str "%s"' % s, "i64.load8_u %d" % R.randint(0, len(s))]
+        if k == 3:
+            return ['push_str "%s"' % R.choice(RSTR), "call_builtin str_len 1"]
+        if k == 4:
+            return ['push_str "%s"' % R.choice(RSTR), 'push_str "%s"' % R.choice(RSTR), "call_builtin str_eq 2"]
+        if k == 5:
+            return ["call_builtin target_os 0", "call_builtin target_cpu 0", "i64.add"]
+        if k == 6:
+            op = R.choice(["i64.div_u", "i64.rem_u"])
+            a = self.expr(depth, budget)
+            b = self.expr(depth + 1, budget)
+            return a + b + ["push_i64 65535", "i64.and", "push_i64 1", "i64.or", op]
+        if k == 7:
+            return self.expr(depth, budget) + ["push_i64 %d" % R.randint(0, 63), "i64.shr_u"]
+        if k == 8:
+            # nothing is written: the result is 0
+            if self.nr is None or R.random() < 0.5:
+                return ["push_i64 1", "push_local p", "push_i64 0", "call_builtin os_write 3"]
+            return ["push_i64 %d" % self.nr, "push_i64 1", "push_local p", "push_i64 0", "syscall 3"]
+        return ["push_i64 16", "call_builtin alloc 1", "i64.load"]
+
+    # the lines that return from the function, first the words
+    def ret_code(self, first):
+        R = self.R
+        c = list(first)
+        for i in range(1, self.nres):
+            c += self.expr(i, 1)
+        return c + [["ret"], ["ret2"]][self.nres - 1] if self.nres <= 2 else c + ["retn %d" % self.nres]
+
+    def stmt(self, depth_budget):
+        top = self.top
+        self.top = depth_budget == 2
+        self.stmt1(depth_budget)
+        self.top = top
+
+    def stmt1(self, depth_budget):
+        R = self.R
+        k = R.random()
+        if k < 0.08 and depth_budget > 0 and self.base < 12:
+            # statements with n values below them on the operand stack
+            n = R.randint(2, 11)
+            for i in range(n):
+                for x in self.expr(i, 1):
+                    self.e(x)
+            self.base += n
+            for _ in range(R.randint(1, 3)):
+                self.stmt(depth_budget - 1)
+            self.base -= n
+            for i in range(n - 1):
+                self.e(R.choice(FOLD))
+            self.e("pop_local %s" % R.choice(self.locals))
+        elif k < 0.12:
+            for x in self.expr(0, 3):
+                self.e(x)
+            self.e("pop_global @g%d" % R.randrange(4))
+        elif k < 0.15:
+            for x in self.expr(0, 3):
+                self.e(x)
+            self.e("pop")
+        elif k < 0.19 and depth_budget > 0:
+            # a return in the middle, and lines that never run behind it
+            lk = self.newlabel()
+            for x in self.cond(0, 2):
+                self.e(x)
+            self.e(R.choice(["br_ifz", "br_if"]) + " " + lk)
+            for x in self.ret_code(self.expr(0, 2)):
+                self.e(x)
+            if R.random() < 0.5:
+                self.e("push_i64 %d" % self.const())
+                self.e("pop_local %s" % R.choice(self.locals))
+            self.out.append(lk + ":")
+        else:
+            Gen.stmt(self, depth_budget)
+
+    def function(self, name):
+        R = self.R
+        self.out = []
+        self.base = 0
+        self.level = 0
+        self.sites = 0
+        self.top = True
+        npar = R.randint(0, 9)
+        nloc = R.choice([R.randint(2, 18), R.randint(2, 18), R.randint(30, 70)])
+        self.nres = R.choice([1, 1, 1, 2, 2, 3, 4, 5, 8])
+        self.hasq = R.random() < 0.3
+        pars = ["x%d" % i for i in range(npar)]
+        self.locals = ["l%d" % i for i in range(nloc)]
+        self.names = pars + self.locals
+        self.counters = ["c%d" % i for i in range(4)]
+        for p in pars + ["p"]:
+            self.e("param %s: i64" % p)
+        self.e("ret r: i64")
+        for nm in self.locals + self.counters:
+            self.e("local %s: i64" % nm)
+        if self.hasq:
+            # memory on the stack, with every word written
+            self.e("local q: i64")
+            self.e("push_i64 %d\n    call_builtin alloca 1\n    pop_local q" % BUF)
+            for i in range(0, BUF, 8):
+                self.e("push_local q\n    push_i64 %d\n    i64.store %d" % (R.randint(-99, 99), i))
+        for _ in range(R.randint(4, 14)):
+            self.stmt(2)
+        # the result: a mix of every local
+        mix = ["push_i64 0"]
+        for nm in self.names:
+            mix += ["push_i64 31", "i64.mul", "push_local %s" % nm, "i64.xor"]
+        for x in self.ret_code(mix):
+            self.e(x)
+        self.funcs.append((name, npar + 1, self.nres, self.level))
+        return self.out
+
+
+# the functions of regs.dfasm that are the same for every seed: @w12
+# takes more arguments than the operand stack has registers; @outer holds
+# another function and @drop yields, so neither is a register function;
+# @drive resumes the coroutine @gen, which calls @w12, until it is done;
+# @big (regs_big) has 600 locals, a frame of more than 4096 bytes.
+REGS_FIXED = """.func @w12
+%s
+    ret r: i64
+    push_i64 0
+%s
+    ret
+.endfunc
+.func @outer
+    param a: i64
+    param b: i64
+    ret r: i64
+    br L1
+.func @inner
+    param a: i64
+    ret r: i64
+    push_local a
+    push_i64 3
+    i64.mul
+    ret
+.endfunc
+L1:
+    push_local a
+    call @inner 1
+    push_local b
+    i64.add
+    ret
+.endfunc
+.func @drop
+    param a: i64
+    ret r: i64
+    push_local a
+    yield
+    push_local a
+    push_i64 1
+    i64.add
+    ret
+.endfunc
+.coro @gen
+    param n: i64
+    param b: i64
+    ret r: i64
+    local i: i64
+L1:
+    push_local i
+    push_local n
+    i64.lt
+    br_ifz L2
+%s
+    call @w12 12
+    yield
+    push_local i
+    push_i64 1
+    i64.add
+    pop_local i
+    br L1
+L2:
+    push_local b
+    push_local i
+    call @outer 2
+    coro_ret
+.endfunc
+.func @drive
+    param n: i64
+    param b: i64
+    ret r: i64
+    local c: i64
+    local keep: i64
+    push_local n
+    push_i64 7
+    i64.and
+    pop_local n
+    push_fn @gen
+    push_local n
+    push_local b
+    call_builtin coro_create 3
+    pop_local c
+    push_local n
+    push_i64 7
+    i64.mul
+    pop_local keep
+L1:
+    push_local r
+    push_i64 31
+    i64.mul
+    push_local keep
+    push_local c
+    call_builtin coro_resume 1
+    i64.add
+    i64.xor
+    pop_local r
+    push_local c
+    call_builtin coro_done 1
+    br_ifz L1
+    push_local r
+    push_local keep
+    call @drop 1
+    i64.add
+    ret
+.endfunc
+"""
+
+
+def regs_big():
+    L = [".func @big", "    param a: i64", "    ret r: i64"]
+    L += ["    local v%d: i64" % i for i in range(600)]
+    used = list(range(0, 600, 7)) + [599]
+    for i in used:
+        L += ["    push_local a", "    push_i64 %d" % (i * i + 1), "    i64.mul", "    pop_local v%d" % i]
+    # v1 was never written: it is 0
+    L += ["    push_local v1"]
+    for i in used:
+        L += ["    push_i64 31", "    i64.mul", "    push_local v%d" % i, "    i64.xor"]
+    L += ["    push_local v%d" % used[-1 - i] for i in range(12)]
+    L += ["    call @w12 12", "    i64.add", "    ret", ".endfunc"]
+    return L
+
+
+def regs(seed, d, nfn=40):
+    R = random.Random(seed)
+    g = RegGen(R)
+    L = [".global @g%d: i64 = %d" % (i, v) for i, v in enumerate([0, 5, -77, 1 << 40])]
+    L.append((REGS_FIXED % ("\n".join("    param a%d: i64" % i for i in range(12)),
+                            "\n".join("    push_i64 %d\n    i64.mul\n    push_local a%d\n    i64.add" % (i + 3, i)
+                                       for i in range(12)),
+                            "\n".join("    push_local %s" % "inb"[i % 3] for i in range(12)))).rstrip())
+    L += regs_big()
+    g.funcs += [("@w12", 12, 1, 0), ("@outer", 2, 1, 0), ("@drop", 1, 1, 0), ("@drive", 2, 1, 0),
+                ("@big", 1, 1, 0)]
+    for n in range(nfn):
+        L.append(".func @f%d" % n)
+        L += g.function("@f%d" % n)
+        L.append(".endfunc")
+    cases = []
+    for _ in range(4):
+        cases.append(([g.const() for _ in range(9)], bytes(R.randrange(256) for _ in range(BUF))))
+    e = L.append
+    e(".func @main")
+    e("    ret r: i64\n    local b: i64\n    local h: i64")
+    e("    push_i64 %d\n    call_builtin alloc 1\n    pop_local b" % BUF)
+    for name, npar, nres, level in g.funcs:
+        if not name.startswith("@f"):
+            continue
+        for xs, buf in cases:
+            for i in range(0, BUF, 8):
+                e("    push_local b\n    push_i64 %d\n    i64.store %d" % (struct.unpack('<q', buf[i:i + 8])[0], i))
+            for x in xs[:npar - 1]:
+                e("    push_i64 %d" % x)
+            e("    push_local b\n    call %s %d" % (name, npar))
+            if nres == 2:
+                e("    push_ret2")
+            for k in range(2, nres + 1 if nres > 2 else 0):
+                e("    push_retn %d" % k)
+            for k in range(nres - 1):
+                e("    push_i64 31\n    i64.mul\n    i64.add")
+            e("    call_builtin println_i64 1\n    pop")
+            e("    push_i64 0\n    pop_local h")
+            for i in range(0, BUF, 8):
+                e("    push_local h\n    push_i64 1000003\n    i64.mul\n    push_local b\n    i64.load %d\n"
+                  "    i64.xor\n    pop_local h" % i)
+            e("    push_local h\n    call_builtin println_i64 1\n    pop")
+    for n in (0, 1, 5):
+        e("    push_i64 %d\n    push_i64 %d\n    call @drive 2\n    call_builtin println_i64 1\n    pop" % (n, 1000 - n))
+        e("    push_i64 %d\n    call @big 1\n    call_builtin println_i64 1\n    pop" % (n * 1000003 - 7))
+    for i in range(4):
+        e("    push_global @g%d\n    call_builtin println_i64 1\n    pop" % i)
+    e("    push_i64 0\n    pop_local r\n    push_local r\n    ret")
+    e(".endfunc")
+    with open(d + "/regs.dfasm", "w") as f:
+        f.write("\n".join(L) + "\n")
+    # every function but @outer and @drop: @w12, @inner, @drive, @big,
+    # the random ones and main, of all but the coroutine
+    with open(d + "/regs.expect", "w") as f:
+        f.write("%d of %d functions have their values in registers\n" % (nfn + 5, nfn + 7))
 
 
 # === loops ===
@@ -903,6 +1307,8 @@ if __name__ == "__main__":
         rand(int(sys.argv[2]), sys.argv[3])
     elif sys.argv[1] == "loops":
         loops(int(sys.argv[2]), sys.argv[3])
+    elif sys.argv[1] == "regs":
+        regs(int(sys.argv[2]), sys.argv[3])
     elif sys.argv[1] == "counted":
         sys.exit(counted(sys.argv[2], sys.argv[3]))
     else:
