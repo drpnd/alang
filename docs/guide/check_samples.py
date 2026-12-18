@@ -3,11 +3,12 @@
 
     python3 docs/guide/check_samples.py [FILE.md ...] [-k WORD] [-v]
 
-Without files it checks every .md file of docs/guide.  The compiler and
-the assembler are ALANG_COMPILER and DFVM_AS (as for the tests in
-selfhost/tests), else `parser` and `dfvm-as` on the PATH.  The programs
-are compiled in the top folder of the repository, where `import "lib/..."`
-finds the libraries.
+Without files it checks every .md file of docs/guide, and builds and
+tests the project template (template/tests/run.sh) in a copy outside the
+repository.  The compiler and the assembler are ALANG_COMPILER and
+DFVM_AS (as for the tests in selfhost/tests), else `parser` and
+`dfvm-as` on the PATH.  The programs are compiled in the top folder of
+the repository, where `import "lib/..."` finds the libraries.
 
 A sample is a fenced block whose info string is `alang`.  What is checked
 is said by an HTML comment on the line before the block, which Markdown
@@ -246,6 +247,26 @@ def check(s, work):
     return None
 
 
+def check_template():
+    """The project template, as a new project gets it: a copy outside the
+    repository, with ALANG_HOME for its link to lib/, builds and passes
+    its own tests (tests/run.sh)."""
+    work = tempfile.mkdtemp(prefix="alang-template-")
+    try:
+        proj = os.path.join(work, "app")
+        shutil.copytree(os.path.join(HERE, "template"), proj, symlinks=True,
+                        ignore=shutil.ignore_patterns("build", "lib"))
+        env = dict(os.environ, ALANG_HOME=ROOT, ALANG_COMPILER=PARSER, DFVM_AS=DFVM_AS)
+        p = subprocess.run(["bash", "tests/run.sh"], cwd=proj, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=300, env=env)
+        out = clean(p.stdout.decode("utf-8", "replace"), proj)
+        if p.returncode != 0:
+            return f"exit status {p.returncode}; it wrote\n{out}"
+        return None
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     argv = sys.argv[1:]
     verbose = "-v" in argv
@@ -254,6 +275,7 @@ def main():
         word = argv[argv.index("-k") + 1]
         argv = [a for a in argv if a != word]
     files = [a for a in argv if not a.startswith("-")]
+    whole = not files and word is None
     if not files:
         files = sorted(os.path.join(HERE, f) for f in os.listdir(HERE) if f.endswith(".md"))
         tpl = os.path.join(HERE, "template")
@@ -264,6 +286,14 @@ def main():
         samples = [s for s in samples if word in s.code or word in s.where()]
     failed = 0
     counts = {}
+    if whole:
+        err = check_template()
+        counts["template"] = 1
+        if err:
+            failed += 1
+            print(f"FAIL docs/guide/template (tests/run.sh): {err}")
+        elif verbose:
+            print("ok   docs/guide/template (tests/run.sh)")
     for s in samples:
         work = tempfile.mkdtemp(prefix="alang-guide-")
         try:
@@ -280,7 +310,8 @@ def main():
         elif verbose:
             print(f"ok   {s.where()} ({mode})")
     kinds = ", ".join(f"{n} {m}" for m, n in sorted(counts.items()))
-    print(f"{len(samples) - failed} of {len(samples)} samples pass ({kinds})")
+    total = sum(counts.values())
+    print(f"{total - failed} of {total} samples pass ({kinds})")
     sys.exit(1 if failed else 0)
 
 

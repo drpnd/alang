@@ -99,7 +99,7 @@ every push.
 - `examples/zkp/tests/run.sh`: the zero-knowledge proofs of `examples/zkp`
   against a second implementation in Python
 - `docs/guide/check_samples.py`: every program of the developer guide
-  (`docs/guide/`); a change of the language, the builtins or `lib/` that
+  (`docs/guide/`) and the tests of its project template; a change of the language, the builtins or `lib/` that
   makes one fail also updates the guide
 
 ## Code style

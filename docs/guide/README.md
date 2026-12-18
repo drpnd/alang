@@ -62,7 +62,8 @@ python3 docs/guide/check_samples.py docs/guide/kernels.md -v
 It takes the tools from `ALANG_COMPILER` and `DFVM_AS` (or the `PATH`),
 compiles each ```` ```alang ```` block from the top of the repository,
 runs it, and compares what it prints with the ```` ```output ```` block
-under it. An HTML comment before a block says how to check it:
+under it. Without files it also copies `template/` out of the repository,
+as a new project gets it, and runs its `tests/run.sh`. An HTML comment before a block says how to check it:
 
 ```
 <!-- check: MODE [args="A B"] [stdin="TEXT"] [env="K=V"] [exit=N] [file=NAME] [port=N] [get="/a /b"] [timeout=S] -->

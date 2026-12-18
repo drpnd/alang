@@ -2,7 +2,7 @@
 import "src/count.al"
 
 fn show(text: string) (r: i64) {
-    let (l, w, i) = count_text(text, __str_len(text), 0)
+    let (l, w, i) = count_text(i64(text), __str_len(text), 0)
     print(l)
     print(" ")
     print(w)
@@ -17,8 +17,8 @@ fn main() (r: i64) {
     mut e = show("one two\n")
     mut e = show("  spaced   out  \n\nthree\n")
     // a word cut between two calls counts once
-    let (l1, w1, i1) = count_text("hel", 3, 0)
-    let (l2, w2, i2) = count_text("lo world\n", 9, i1)
+    let (l1, w1, i1) = count_text(i64("hel"), 3, 0)
+    let (l2, w2, i2) = count_text(i64("lo world\n"), 9, i1)
     println(w1 + w2)
     mut r = 0
 }
