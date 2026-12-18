@@ -161,6 +161,7 @@ export class Page {
                 const b = brush(e);
                 b.strokeStyle = color;
                 b.lineWidth = width;
+                b.lineCap = "round";
                 b.beginPath();
                 b.moveTo(x1, y1);
                 b.lineTo(x2, y2);

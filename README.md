@@ -139,7 +139,9 @@ of Life; `python3 -m http.server -d OUT` serves it. `extern fn` and
 With `--target=ios` (or `--target=ios-simulator`) the assembler writes an
 object file that goes into an app with Swift. The library `lib/ios.al`
 gives the program the screen, and the Swift package `ios/AlangKit` draws
-it with SwiftUI:
+it with the controls of SwiftUI (lists, fields, switches, pickers,
+screens, alerts, and a canvas for drawing), so VoiceOver and dark mode
+work as in any app:
 
 ```alang
 import "lib/ios.al"
@@ -154,15 +156,18 @@ fn main() (r: i64) {
 ```
 
 ```bash
-parser hello.al hello.dfasm
-dfvm-as hello.dfasm hello.o --object --target=ios-simulator
+ios/alang-app.sh hello.al out                  # out/Hello.app, for the simulator
+xcrun simctl install booted out/Hello.app && xcrun simctl launch booted org.alang.hello
+python3 ios/alang-xcode.py --team TEAM . hello.al   # Hello.xcodeproj, for an iPhone
 ```
 
-The app adds the package and the object file and starts the program with
-`Alang.start()`; its screen is `AlangScreen()`. `bash
-examples/ios/build.sh` builds Life for iOS without an Xcode project and
-starts it in the booted simulator. `extern fn` and `export fn` are
-functions of C there (see [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md), "iOS").
+The Xcode project compiles the program, links it with the package and
+is signed by Xcode with your team (a free Personal Team is enough for
+your own iPhone). `bash examples/ios/build.sh --app gallery` starts the
+example Gallery in the booted simulator (`--device`: on the connected
+iPhone). `extern fn` and `export fn` are functions of C there (see
+[dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md), "iOS", and
+[docs/guide/hosts.md](docs/guide/hosts.md#ios)).
 
 `parser` and `dfvm-as` are the two programs that
 `selfhost/tests/run_fixed_point.sh WORKDIR` leaves in `WORKDIR/g1`.
@@ -265,7 +270,7 @@ alang/
 │   └── daemon/         # dfvmd: runs DFVM programs that come over HTTP
 ├── lib/                # Libraries: buffers, JSON, sockets, HTTP, encrypted connections, processes, graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
-├── ios/AlangKit/       # Swift package: the host of an alang program in an iOS app
+├── ios/                # AlangKit (Swift package: the host of an alang program in an iOS app), scripts that build apps and Xcode projects
 ├── examples/           # 160+ example programs
 ├── tools/              # graphview (the graph of a program: viewer and editor)
 ├── .github/workflows/  # CI: the fixed point and the suites on macOS and Linux
@@ -364,7 +369,7 @@ and the design of each part) are kept in a repository of their own.
 | FreeBSD  | aarch64     | ✅ Self-hosting (FreeBSD 15.1 under QEMU) |
 | FreeBSD  | x86-64      | ✅ Self-hosting (FreeBSD 15.1 under QEMU) |
 | Browser  | WebAssembly | ✅ Compiled (`--target=web`), one thread, no sockets |
-| iOS      | aarch64     | ✅ Compiled (`--target=ios`, `--target=ios-simulator`), through the C library; the simulator verified, a device not yet |
+| iOS      | aarch64     | ✅ Compiled (`--target=ios`, `--target=ios-simulator`), through the C library; the simulator verified, signed device builds made, not yet run on a device |
 
 ## License
 

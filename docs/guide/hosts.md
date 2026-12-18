@@ -190,8 +190,10 @@ has `run(...args)`, `exports`, `status`, and `bytes`, `string`,
 
 `--target=ios-simulator` (or `--target=ios` for a device) writes an
 object file for an app. `lib/ios.al` gives the program the screen, which
-the Swift package `ios/AlangKit` draws with SwiftUI. It is `lib/web.al`
-for iOS:
+the Swift package `ios/AlangKit` draws with the controls of SwiftUI: a
+list is a list of iOS, a switch a switch, so VoiceOver, Dynamic Type and
+dark mode work as in any other app. A canvas draws what controls do not.
+It is `lib/web.al` for iOS:
 
 <!-- check: ios -->
 ```alang
@@ -199,25 +201,47 @@ import "lib/ios.al"
 
 let g_count: i64 = 0
 let g_label: i64 = 0
+let g_step: i64 = 0
+
+fn add(parent: i64, kind: string, text: string) (r: i64) {
+    mut r = ios_new(kind)
+    ios_set_text(r, text)
+    ios_add(parent, r)
+}
 
 fn main() (r: i64) {
-    let col: i64 = ios_new("column")
-    mut g_label = ios_new("title")
-    ios_set_text(g_label, "0")
-    let button: i64 = ios_new("button")
-    ios_set_text(button, "Add one")
+    ios_set_title("Counter")
+    let screen = ios_root()
+    ios_style(screen, "padding", "0")
+    let list = add(screen, "list", "")
+    let top = add(list, "section", "Count")
+    mut g_label = add(top, "title", "0")
+    let button = add(top, "button", "Add")
     ios_on(button, "tap", |v| {
-        mut g_count = g_count + 1
+        mut g_count = g_count + i64(ios_value(g_step))
         ios_set_text(g_label, __str_fmt_int(g_count))
     })
-    ios_add(col, g_label)
-    ios_add(col, button)
-    ios_add(ios_root(), col)
+    let more = add(list, "section", "More")
+    mut g_step = add(more, "stepper", "Step 1")
+    ios_set_range(g_step, 1.0, 10.0)
+    ios_set_value(g_step, 1.0)
+    ios_on(g_step, "change", |v| {
+        ios_set_text(v, __str_cat("Step ", __str_fmt_int(i64(ios_value(v)))))
+    })
+    let reset = add(more, "button", "Start again")
+    ios_on(reset, "tap", |v| ios_alert("Start again?", "The count goes back to 0.", |ok| {
+        if ok == 1 {
+            mut g_count = 0
+            ios_set_text(g_label, "0")
+        }
+    }))
     mut r = 0
 }
 ```
 
-The app around it, in Swift:
+`ios/app/AlangApp.swift` is the app around any such program: it starts
+`main` once and shows the screen (`AlangScreen`). An app with more to do
+in Swift writes its own:
 
 ```swift
 import SwiftUI
@@ -230,26 +254,101 @@ struct CounterApp: App {
 }
 ```
 
-- In Xcode: add the package `ios/AlangKit`, add the object file to the
-  app target (Link Binary With Libraries), and exclude x86_64 from the
-  simulator's architectures (`EXCLUDED_ARCHS[sdk=iphonesimulator*] =
-  x86_64`): the object file is arm64 only.
-- Without Xcode's project files: `examples/ios/build.sh` compiles the
-  program, links it with `swiftc`, the sources of AlangKit and the app's
-  Swift file, signs the app and starts it in the booted simulator. Copy it
-  for your app; `--device` builds for an iPhone with your signing identity.
-- Views (`ios_new`): `column`, `row`, `text`, `title`, `button`,
-  `slider`, `toggle`, `field`, `canvas`, `spacer`. Events (`ios_on`):
-  `tap`, `change`, `touchdown`, `touchmove`, `touchup`. Also
-  `ios_style(v, "color", "#204060")`, timers (`ios_after`, `ios_every`,
-  `ios_frame`), `ios_pixels`, `ios_load`/`ios_save`, `ios_log`.
+### Build and run
+
+In the simulator, without an Xcode project:
+
+```bash
+$ALANG_HOME/ios/alang-app.sh counter.al out       # out/Counter.app
+xcrun simctl install booted out/Counter.app
+xcrun simctl launch booted org.alang.counter
+```
+
+`alang-app.sh` compiles the program in the current directory (where
+`lib/` is) with the tools of `~/.alang/env.sh` (or `ALANG_COMPILER` and
+`DFVM_AS`), and links it with `swiftc`, the sources of AlangKit and
+`AlangApp.swift` (or the Swift files given after `out`).
+
+On an iPhone or iPad, with Xcode, which signs the app:
+
+```bash
+python3 $ALANG_HOME/ios/alang-xcode.py --team TEAM . counter.al:Counter:com.example.counter
+open Counter.xcodeproj
+```
+
+- The project compiles the program before the Swift sources (a Run
+  Script phase that calls `ios/alang-object.sh`, for the simulator or a
+  device as Xcode builds), links it with the package AlangKit, and runs
+  on iOS 18 and later.
+- Signing is automatic. `TEAM` is the team ID of your Apple ID (Xcode,
+  Settings, Accounts); without `--team`, choose it in Xcode under Signing
+  & Capabilities. The free Personal Team of an Apple ID is enough for
+  your own devices. TestFlight, the App Store and devices of other people
+  need a paid membership of the Apple Developer Program.
+- A bundle ID (`com.example.counter`) belongs to the first team that
+  registers it: take one of your own domain.
+- The first time on a device: turn on Developer Mode (Settings, Privacy
+  & Security), and for a Personal Team trust the developer (Settings,
+  General, VPN & Device Management).
+- `examples/ios/build.sh` builds the examples `life.al` and `gallery.al`
+  (`--app gallery`) these ways: in the simulator, with `--xcode`, and on
+  the connected device with `--device` (`IOS_TEAM`, `IOS_BUNDLE_ID`).
+
+### Views, events and screens
+
+| `ios_new(kind)` | what it is |
+|---|---|
+| `column`, `row`, `scroll` | views below each other or side by side; a column that scrolls |
+| `list`, `section` | a list of rows as in Settings; a group of rows with its text as heading |
+| `text`, `title`, `image` | a line of text, a large one, a symbol of SF Symbols (`"star.fill"`) |
+| `button` | a button |
+| `field`, `secure`, `editor` | a line to write in, a password, several lines |
+| `toggle`, `slider`, `stepper`, `picker`, `progress` | a value: 0 or 1, a range, - and +, a choice (`ios_set_options`), a bar or a spinner |
+| `canvas` | a picture (below) |
+| `divider`, `spacer` | a line; room that pushes views apart |
+
+- `ios_set_text`, `ios_set_value`, `ios_set_range`, `ios_set_step`,
+  `ios_set_options("A\nB\nC")`, `ios_set_enabled`; `ios_text` and
+  `ios_value` read what the user changed; `ios_count`, `ios_child`,
+  `ios_remove`, `ios_clear`.
+- `ios_set_label(v, text)`: what VoiceOver says for an image or a canvas,
+  and the gray text of an empty field.
+- Events (`ios_on(v, name, f)`): `tap` (a button, or any view: a row
+  becomes a button), `change`, `submit` (return in a field), `touchdown`,
+  `touchmove`, `touchup` (a canvas, `ios_x()` and `ios_y()` in its
+  units), `close` (a screen that goes), and `delete` of a list, which
+  gives f the row the user swiped away: the program removes it.
+- Screens: `ios_set_title` (no title, no bar), `ios_push(v, title)` shows
+  v as a screen with a button back, `ios_pop()`, and `ios_alert(title,
+  message, f)` with OK, or OK and Cancel (`f(1)`, `f(0)`).
+- Styles (`ios_style`): `color`, `background` (the colors of the web:
+  `#204060`, `rgb(32 64 96 / 50%)`, `teal`), `font` (`largetitle`,
+  `title`, `headline`, `body`, `caption`, `mono`, ...), `padding`,
+  `corner`, `width`, `height`, `align`, `spacing`, `picker`
+  (`segmented`, `wheel`, ...), `list` (`plain`, `grouped`), and `scheme`
+  (`dark`, `light`) of `ios_root()`. The root has a padding of 16.
+- Also timers (`ios_after`, `ios_every`, `ios_frame`, `ios_stop`),
+  `ios_load`/`ios_save` (text the app keeps), `ios_log`.
+
+### Drawing
+
+`ios_canvas(v, w, h)` sets the size of the picture in units; the screen
+shows it as large as it fits. Then, as on a canvas of a web page:
+`ios_fill_rect`, `ios_fill_circle`, `ios_line` (round ends),
+`ios_draw_text(v, text, x, y, "bold 16px", color)` with y at the base
+line, and `ios_pixels(v, rgba)` for the whole picture at once (it stays
+sharp). A rectangle of one color over the whole canvas begins a new
+picture, so a program draws everything again when something changes.
+
 - More functions of Swift: declare them with `extern fn` in alang and
   write them in Swift with `@_cdecl("NAME")`.
 - Handlers run on the main thread of the app, one at a time; long work
   goes in pieces or to threads.
 
 The checks of this guide only assemble the iOS sample;
-`bash selfhost/tests/run_ios_tests.sh` runs programs in the simulator.
+`bash selfhost/tests/run_ios_tests.sh` builds the examples and the Xcode
+project, and runs the test of `lib/ios.al` (`lib/tests/ios_test.al`) and
+programs in the simulator.
 
 ## C on macOS
 

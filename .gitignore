@@ -16,3 +16,8 @@ a.out
 # Python
 __pycache__/
 *.pyc
+
+# Xcode
+xcuserdata/
+.swiftpm/
+*.xcodeproj/project.xcworkspace/

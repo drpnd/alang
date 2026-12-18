@@ -95,7 +95,7 @@ assemble for each target. Any target can be written on any machine.
 | Linux, aarch64 | `dfvm-as p.dfasm p --exec --target=linux --aarch64` | static ELF | `./p` on Linux |
 | FreeBSD | `dfvm-as p.dfasm p --exec --target=freebsd --x86-64` (or `--aarch64`) | static ELF, FreeBSD note | `./p` on FreeBSD |
 | web | `dfvm-as p.dfasm p.wasm --exec --target=web` | WebAssembly module | a page with `web/alang.js`, or `deno` ([hosts](hosts.md#the-web)) |
-| iOS | `dfvm-as p.dfasm p.o --object --target=ios-simulator` (or `ios`) | Mach-O object | an app with `ios/AlangKit` ([hosts](hosts.md#ios)) |
+| iOS | `dfvm-as p.dfasm p.o --object --target=ios-simulator` (or `ios`) | Mach-O object | an app with `ios/AlangKit`: `ios/alang-app.sh` for the simulator, `ios/alang-xcode.py` for an Xcode project ([hosts](hosts.md#ios)) |
 | macOS with C | `dfvm-as p.dfasm p.o --object --libc` | Mach-O object | `cc p.o host.c -o p` ([hosts](hosts.md#c-on-macos)) |
 | a daemon | `curl --data-binary @p.dfasm ...` | the daemon assembles it | `dfvmd` ([install](install.md#dfvmd-first-start)) |
 

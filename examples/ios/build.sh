@@ -1,109 +1,163 @@
 #!/bin/bash
-# Build the example iOS app Life (life.al) and start it in the simulator.
+# Build an example iOS app (life.al or gallery.al) and start it, in the
+# simulator or on an iPhone or iPad.
 #
-#   bash examples/ios/build.sh [OPTIONS] [OUT]     (OUT: /tmp/alang_life_ios)
+#   bash examples/ios/build.sh [--app life|gallery] [OPTIONS] [OUT]
 #
-# OUT gets Life.app.  The program life.al becomes an object file
-# (dfvm-as --object --target=ios-simulator), and swiftc links it with
-# LifeApp.swift and the Swift sources of ios/AlangKit into the app.
-# Without --no-run the app is installed in the booted simulator (or in
-# IOS_DEVICE, a name or UDID that xcrun simctl knows) and started.
+# OUT (default /tmp/alang_ios) gets the app.  Without options the app is
+# built without Xcode's project (ios/alang-app.sh) for the simulator,
+# installed in the booted one (or in IOS_DEVICE, a name or UDID that
+# xcrun simctl knows) and started.
 #
 # Options:
+#   --app NAME  life (Conway's Game of Life, the default) or gallery (the
+#               controls of lib/ios.al, a to-do list and drawing)
 #   --no-run    build the app only
-#   --device    build for an iPhone or iPad (--target=ios and the iphoneos
-#               SDK) instead of the simulator.  An app for a device must be
-#               signed: IOS_SIGN_IDENTITY names the certificate
-#               ("Apple Development: ..."), IOS_PROFILE the provisioning
-#               profile (a .mobileprovision file) and IOS_BUNDLE_ID the
-#               bundle identifier that the profile is for.  Install it with
-#               xcrun devicectl device install app --device DEVICE OUT/Life.app
+#   --xcode     build with the Xcode project Examples.xcodeproj instead,
+#               for the simulator
+#   --device    build with Examples.xcodeproj for an iPhone or iPad, signed
+#               by Xcode (automatic signing, which may register the app's
+#               bundle ID and the device with the team), and install and
+#               start it on the device that is connected (by USB, or on
+#               the same network once it was paired).  IOS_TEAM names the
+#               team (default: the first one that Xcode knows, a paid one
+#               before a Personal Team); IOS_BUNDLE_ID the bundle ID
+#               (default org.alang.life, org.alang.gallery: a bundle ID is
+#               taken by the first team that registers it, so give your
+#               own, like com.example.life, when that one is taken);
+#               IOS_PHONE the device (a name or UDID of xcrun devicectl
+#               list devices; default: the first one connected)
+#   --project   write Examples.xcodeproj again (ios/alang-xcode.py)
 #
-# ALANG_COMPILER and DFVM_AS name the self-hosting tools; without them the
-# script builds them with the seed (selfhost/tests/common.sh).
+# ALANG_COMPILER and DFVM_AS name the tools of alang; without them
+# ios/alang-object.sh finds them (see there).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$ROOT/examples/ios"
+APP=life
 RUN=1
-DEVICE_BUILD=0
-OUT=/tmp/alang_life_ios
-for arg in "$@"; do
-    case "$arg" in
+MODE=sim
+OUT=/tmp/alang_ios
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --app) APP="${2:-}"; shift ;;
         --no-run) RUN=0 ;;
-        --device) DEVICE_BUILD=1; RUN=0 ;;
-        -*) echo "build.sh: unknown option $arg" >&2; exit 2 ;;
-        *) OUT="$arg" ;;
+        --xcode) MODE=xcode ;;
+        --device) MODE=device ;;
+        --project)
+            exec python3 "$ROOT/ios/alang-xcode.py" --project Examples --root "$ROOT" "$HERE" \
+                "$HERE/life.al" "$HERE/gallery.al" ;;
+        -*) echo "build.sh: unknown option $1" >&2; exit 2 ;;
+        *) OUT="$1" ;;
     esac
+    shift
 done
-mkdir -p "$OUT" || exit 1
-OUT="$(cd "$OUT" && pwd)"
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-
-. "$ROOT/selfhost/tests/common.sh"
 
 fail() {
     echo "build.sh: $*" >&2
     exit 1
 }
 
-if [ $DEVICE_BUILD -eq 1 ]; then
-    TARGET=ios
-    SDK_NAME=iphoneos
-    SWIFT_TARGET=arm64-apple-ios18.0
-    [ -n "${IOS_SIGN_IDENTITY:-}" ] && [ -n "${IOS_PROFILE:-}" ] && [ -n "${IOS_BUNDLE_ID:-}" ] \
-        || fail "--device needs IOS_SIGN_IDENTITY, IOS_PROFILE and IOS_BUNDLE_ID"
-else
-    TARGET=ios-simulator
-    SDK_NAME=iphonesimulator
-    SWIFT_TARGET=arm64-apple-ios18.0-simulator
-fi
-SDK="$(xcrun --sdk $SDK_NAME --show-sdk-path 2> /dev/null)"
-[ -n "$SDK" ] || fail "no $SDK_NAME SDK: install Xcode and its iOS platform"
+case "$APP" in
+    life) NAME=Life ;;
+    gallery) NAME=Gallery ;;
+    *) fail "--app is life or gallery" ;;
+esac
+mkdir -p "$OUT" || exit 1
+OUT="$(cd "$OUT" && pwd)"
 
-use_compiler || fail "could not build the compiler with the seed"
-# the program's imports are named from the top of the repository
-cd "$ROOT" || exit 1
-use_dfvm_as "$WORK" || fail "could not build the DFVM assembler"
+# the tools for Xcode's Run Script phase, when they are given here
+TOOLS=()
+[ -n "${ALANG_COMPILER:-}" ] && TOOLS+=("ALANG_COMPILER=$ALANG_COMPILER")
+[ -n "${DFVM_AS:-}" ] && TOOLS+=("DFVM_AS=$DFVM_AS")
 
-compile_asm examples/ios/life.al "$WORK/life.dfasm" "$WORK/life.log" \
-    || { cat "$WORK/life.log" >&2; fail "life.al did not compile"; }
-"$DFVM_AS" "$WORK/life.dfasm" "$WORK/life.o" --object --target=$TARGET \
-    || fail "the assembler failed"
+# The first team of Xcode's accounts, a paid one before a Personal Team.
+xcode_team() {
+    defaults export com.apple.dt.Xcode - 2> /dev/null | python3 -c '
+import plistlib, sys
+try:
+    d = plistlib.loads(sys.stdin.buffer.read()).get("IDEProvisioningTeamByIdentifier", {})
+except Exception:
+    d = {}
+teams = sorted((t.get("isFreeProvisioningTeam", False), t["teamID"]) for ts in d.values() for t in ts)
+print(teams[0][1] if teams else "")'
+}
 
-APP="$OUT/Life.app"
-rm -rf "$APP"
-mkdir -p "$APP" || exit 1
-# AlangKit's sources go into the app's own module here: alang.h, given as
-# the bridging header, stands for the module CAlang of the package
-xcrun -sdk $SDK_NAME swiftc -target $SWIFT_TARGET -sdk "$SDK" -swift-version 5 \
-    -parse-as-library -O -module-name Life \
-    -import-objc-header ios/AlangKit/Sources/CAlang/include/alang.h \
-    ios/AlangKit/Sources/AlangKit/*.swift examples/ios/LifeApp.swift \
-    "$WORK/life.o" -o "$APP/Life" \
-    || fail "swiftc failed"
-cp examples/ios/Info.plist "$APP/" || exit 1
+# The device to install on: IOS_PHONE, or the first one connected.
+phone() {
+    local json
+    json="$(mktemp)"
+    xcrun devicectl list devices --json-output "$json" > /dev/null 2>&1
+    python3 - "$json" "${IOS_PHONE:-}" << 'EOF'
+import json, sys
+want = sys.argv[2]
+try:
+    devices = json.load(open(sys.argv[1]))["result"]["devices"]
+except Exception:
+    devices = []
+for d in devices:
+    hw = d.get("hardwareProperties", {})
+    name = d.get("deviceProperties", {}).get("name", "")
+    if hw.get("reality") != "physical":
+        continue
+    if want:
+        if want in (name, hw.get("udid"), d.get("identifier")):
+            print(d["identifier"], hw.get("udid"))
+            break
+    elif d.get("connectionProperties", {}).get("tunnelState") == "connected":
+        print(d["identifier"], hw.get("udid"))
+        break
+EOF
+    rm -f "$json"
+}
 
-if [ $DEVICE_BUILD -eq 1 ]; then
-    plutil -replace CFBundleIdentifier -string "$IOS_BUNDLE_ID" "$APP/Info.plist" || exit 1
-    cp "$IOS_PROFILE" "$APP/embedded.mobileprovision" || exit 1
-    # the entitlements of the profile, which the signature must carry
-    security cms -D -i "$IOS_PROFILE" > "$WORK/profile.plist" || fail "could not read $IOS_PROFILE"
-    plutil -extract Entitlements xml1 -o "$WORK/entitlements.plist" "$WORK/profile.plist" || exit 1
-    codesign --force --sign "$IOS_SIGN_IDENTITY" --entitlements "$WORK/entitlements.plist" \
-        "$APP" || fail "codesign failed"
-    echo "$APP: for a device; install it with"
-    echo "  xcrun devicectl device install app --device DEVICE $APP"
-    exit 0
-fi
-
-codesign --force --sign - "$APP" || fail "codesign failed"
-echo "$APP"
+case "$MODE" in
+    sim)
+        "$ROOT/ios/alang-app.sh" --name "$NAME" --root "$ROOT" "$HERE/$APP.al" "$OUT" > /dev/null \
+            || exit 1
+        BUNDLE="$OUT/$NAME.app"
+        ID="org.alang.$APP"
+        ;;
+    xcode)
+        xcodebuild -project "$HERE/Examples.xcodeproj" -scheme "$NAME" \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath "$OUT/xcode" \
+            -quiet build ${TOOLS[@]+"${TOOLS[@]}"} || fail "xcodebuild failed"
+        BUNDLE="$OUT/xcode/Build/Products/Debug-iphonesimulator/$NAME.app"
+        ID="org.alang.$APP"
+        ;;
+    device)
+        TEAM="${IOS_TEAM:-$(xcode_team)}"
+        [ -n "$TEAM" ] || fail "no team: add your Apple ID in Xcode (Settings, Accounts) or set IOS_TEAM"
+        ID="${IOS_BUNDLE_ID:-org.alang.$APP}"
+        # with the device connected, Xcode adds it to the team's devices
+        DEST="generic/platform=iOS"
+        DEV=""
+        if [ $RUN -eq 1 ]; then
+            read -r DEV UDID <<< "$(phone)"
+            [ -n "$DEV" ] || fail "no iPhone or iPad is connected: connect one, unlock it and run this again (or build only, with --no-run)"
+            DEST="platform=iOS,id=$UDID"
+        fi
+        echo "Signing with team $TEAM, bundle ID $ID"
+        xcodebuild -project "$HERE/Examples.xcodeproj" -scheme "$NAME" \
+            -destination "$DEST" -derivedDataPath "$OUT/xcode" \
+            -allowProvisioningUpdates -allowProvisioningDeviceRegistration -quiet build \
+            DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="$ID" ${TOOLS[@]+"${TOOLS[@]}"} \
+            || fail "xcodebuild failed"
+        BUNDLE="$OUT/xcode/Build/Products/Debug-iphoneos/$NAME.app"
+        ;;
+esac
+echo "$BUNDLE ($ID)"
 [ $RUN -eq 1 ] || exit 0
 
-DEVICE="${IOS_DEVICE:-booted}"
-if [ "$DEVICE" = booted ] && ! xcrun simctl list devices booted | grep -q Booted; then
-    fail "no simulator is booted: boot one (xcrun simctl boot 'iPhone 18 Pro') or set IOS_DEVICE"
+if [ "$MODE" = device ]; then
+    xcrun devicectl device install app --device "$DEV" "$BUNDLE" || exit 1
+    # A Personal Team's app starts only once the device trusts the
+    # developer: Settings, General, VPN & Device Management.
+    xcrun devicectl device process launch --device "$DEV" "$ID" \
+        || fail "installed, but it did not start: on the device, trust the developer in Settings, General, VPN & Device Management, then start $NAME"
+else
+    SIM="${IOS_DEVICE:-booted}"
+    xcrun simctl install "$SIM" "$BUNDLE" || fail "no simulator is booted (xcrun simctl boot 'iPhone 18 Pro', or open Simulator.app)"
+    xcrun simctl launch --terminate-running-process "$SIM" "$ID"
 fi
-xcrun simctl install "$DEVICE" "$APP" || fail "could not install the app"
-xcrun simctl launch "$DEVICE" org.alang.life || fail "could not start the app"

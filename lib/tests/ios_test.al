@@ -1,0 +1,376 @@
+// A test of lib/ios.al and AlangKit (ios/AlangKit) in the iOS simulator.
+// The app checks what each function does to the views, the screens, the
+// canvas and the timers, prints a line for each check that fails and
+// "N of N checks passed", and ends with status 0 when all passed.
+// selfhost/tests/run_ios_tests.sh builds and runs it:
+//
+//   ios/alang-app.sh lib/tests/ios_test.al OUT ios/app/AlangApp.swift \
+//       lib/tests/ios_test.swift
+//   xcrun simctl install booted OUT/Ios_test.app
+//   xcrun simctl launch --console-pty booted org.alang.ios_test
+
+import "lib/ios.al"
+
+// the hooks of ios_test.swift
+extern fn test_describe(v: i64) (r: string)
+extern fn test_event(v: i64, name: string, x: f64, y: f64, arg: i64)
+extern fn test_color(text: string) (r: string)
+extern fn test_font(text: string) (r: string)
+
+let g_checks: i64 = 0
+let g_failed: i64 = 0
+let g_waiting: i64 = 0
+
+fn check(name: string, ok: bool)
+{
+    mut g_checks = g_checks + 1
+    if !ok {
+        mut g_failed = g_failed + 1
+        println(__str_cat("FAIL: ", name))
+    }
+}
+
+// The same text, or a line with both.
+fn same(name: string, got: string, want: string)
+{
+    let ok = __str_eq(got, want) == 1
+    check(name, ok)
+    if !ok {
+        println(__str_cat("  got:  ", got))
+        println(__str_cat("  want: ", want))
+    }
+}
+
+fn finish()
+{
+    if g_waiting == 0 {
+        print(g_checks - g_failed)
+        print(" of ")
+        print(g_checks)
+        println(" checks passed")
+        if g_failed > 0 {
+            __os_exit(1)
+        }
+        __os_exit(0)
+    }
+}
+
+fn done()
+{
+    mut g_waiting = g_waiting - 1
+    finish()
+}
+
+// --- views ---
+
+fn test_views()
+{
+    let root = ios_root()
+    check("the root is 0", root == 0)
+    let a = ios_new("column")
+    let b = ios_new("text")
+    let c = ios_new("button")
+    check("new views have numbers", a > 0 && b > a && c > b)
+    ios_add(root, a)
+    ios_add(a, b)
+    ios_add(a, c)
+    check("count", ios_count(a) == 2)
+    check("first child", ios_child(a, 0) == b)
+    check("second child", ios_child(a, 1) == c)
+    check("no third child", ios_child(a, 2) == 0)
+    check("no child -1", ios_child(a, 0 - 1) == 0)
+    check("a text has no children", ios_count(b) == 0)
+    check("an unknown view has none", ios_count(9999) == 0)
+
+    // a view is in one place: adding it again moves it
+    ios_add(a, b)
+    check("moved to the end", ios_child(a, 1) == b && ios_count(a) == 2)
+    let d = ios_new("row")
+    ios_add(a, d)
+    ios_add(d, c)
+    check("moved into another", ios_count(a) == 2 && ios_child(d, 0) == c)
+    // a view cannot go into itself or into one inside it
+    ios_add(c, a)
+    check("not into one inside it", ios_count(c) == 0 && ios_count(a) == 2)
+    ios_add(a, a)
+    check("not into itself", ios_count(a) == 2)
+    ios_add(a, root)
+    check("the root goes nowhere", ios_count(a) == 2)
+
+    ios_remove(d)
+    check("removed", ios_count(a) == 1 && ios_child(a, 0) == b)
+    check("its children are gone too", ios_count(d) == 0)
+    ios_set_text(c, "gone")
+    same("a removed view keeps no text", ios_text(c), "")
+    ios_clear(a)
+    check("cleared", ios_count(a) == 0)
+    ios_remove(a)
+    check("the root is empty again", ios_count(root) == 0)
+
+    // texts
+    let t = ios_new("text")
+    same("no text yet", ios_text(t), "")
+    ios_set_text(t, "Grüße, 世界 🌸")
+    same("text comes back", ios_text(t), "Grüße, 世界 🌸")
+    ios_set_text(t, "")
+    same("empty text", ios_text(t), "")
+    ios_remove(t)
+}
+
+fn test_values()
+{
+    let s = ios_new("slider")
+    same("a slider goes from 0 to 100", test_describe(s), "slider value=0 range=0..100")
+    ios_set_value(s, 42.5)
+    check("value", ios_value(s) == 42.5)
+    ios_set_range(s, 10.0, 20.0)
+    ios_set_range(s, 5.0, 5.0)
+    ios_set_range(s, 9.0, 1.0)
+    ios_set_step(s, 0.5)
+    ios_set_step(s, 0.0 - 1.0)
+    same("range and step", test_describe(s), "slider value=42.5 range=10..20 step=0.5")
+
+    let st = ios_new("stepper")
+    same("a stepper counts by 1 to 100", test_describe(st), "stepper value=0 range=0..100 step=1")
+
+    let p = ios_new("picker")
+    ios_set_text(p, "Size")
+    ios_set_options(p, "S\nM\n\nL")
+    ios_set_value(p, 1.0)
+    same("options", test_describe(p), "picker \"Size\" value=1 options=S|M||L")
+    ios_set_options(p, "")
+    same("no options", test_describe(p), "picker \"Size\" value=1")
+
+    let b = ios_new("button")
+    ios_set_text(b, "Go")
+    ios_set_label(b, "Go on")
+    ios_set_enabled(b, false)
+    ios_style(b, "font", "headline")
+    ios_style(b, "color", "red")
+    same("label, off, styles", test_describe(b),
+        "button \"Go\" label=\"Go on\" disabled color=red font=headline")
+    ios_set_enabled(b, true)
+    ios_style(b, "color", "blue")
+    same("on again", test_describe(b), "button \"Go\" label=\"Go on\" color=blue font=headline")
+
+    let list = ios_new("list")
+    let sec = ios_new("section")
+    ios_set_text(sec, "Things")
+    ios_add(list, sec)
+    let tog = ios_new("toggle")
+    ios_set_text(tog, "On")
+    ios_set_value(tog, 1.0)
+    ios_add(sec, tog)
+    same("a list", test_describe(list), "list\n  section \"Things\"\n    toggle \"On\" value=1")
+    ios_remove(list)
+    check("the toggle went with it", ios_count(sec) == 0)
+    ios_remove(s)
+    ios_remove(st)
+    ios_remove(p)
+    ios_remove(b)
+}
+
+// --- events ---
+
+let g_taps: i64 = 0
+let g_last: i64 = 0
+
+fn test_events()
+{
+    let b = ios_new("button")
+    let n = 5
+    ios_on(b, "tap", |v| {
+        mut g_taps = g_taps + n
+        mut g_last = v
+    })
+    same("a handler", test_describe(b), "button on=tap")
+    test_event(b, "tap", 0.0, 0.0, 0)
+    check("tap: the closure ran with what it took", g_taps == 5)
+    check("tap: it was given the view", g_last == b)
+    test_event(b, "change", 0.0, 0.0, 0)
+    check("no handler, nothing", g_taps == 5)
+    ios_on(b, "tap", 0)
+    same("no handler", test_describe(b), "button")
+    test_event(b, "tap", 0.0, 0.0, 0)
+    check("a handler that is gone", g_taps == 5)
+
+    // a list that deletes is given the row
+    let list = ios_new("list")
+    let row = ios_new("text")
+    ios_add(list, row)
+    ios_on(list, "delete", |r| {
+        mut g_last = r
+        ios_remove(r)
+    })
+    test_event(list, "delete", 0.0, 0.0, row)
+    check("delete: the row", g_last == row && ios_count(list) == 0)
+
+    // touches on a canvas
+    let c = ios_new("canvas")
+    ios_on(c, "touchmove", |v| {
+        mut g_taps = i64(ios_x() * 10.0 + ios_y())
+    })
+    test_event(c, "touchmove", 3.5, 4.0, 0)
+    check("touch: x and y", g_taps == 39)
+    ios_remove(list)
+    ios_remove(b)
+    ios_remove(c)
+}
+
+// --- screens ---
+
+let g_closed: i64 = 0
+let g_answer: i64 = 0 - 1
+
+fn test_screens()
+{
+    let root = ios_root()
+    same("the root", test_describe(root), "column padding=16")
+    ios_set_title("Test")
+    let s = ios_new("column")
+    ios_on(s, "close", |v| {
+        mut g_closed = g_closed + 1
+    })
+    ios_push(s, "Second")
+    ios_push(s, "Again")
+    same("pushed once", test_describe(root), "title \"Test\"\npush \"Second\"\ncolumn padding=16")
+    ios_alert("Sure?", "Really", |ok| {
+        mut g_answer = ok
+    })
+    same("an alert", test_describe(root),
+        "title \"Test\"\npush \"Second\"\nalert \"Sure?\" \"Really\"\ncolumn padding=16")
+    let s2 = ios_new("column")
+    ios_push(s2, "Third")
+    ios_remove(s)
+    same("removing a screen takes those above it", test_describe(root),
+        "title \"Test\"\nalert \"Sure?\" \"Really\"\ncolumn padding=16")
+    ios_pop()
+
+    // a screen that goes away gets close, once the screen shows it
+    let s3 = ios_new("column")
+    ios_on(s3, "close", |v| {
+        mut g_closed = g_closed + 10
+    })
+    ios_push(s3, "Fourth")
+    mut g_waiting = g_waiting + 1
+    ios_after(800, |t| {
+        ios_pop()
+        ios_after(800, |t2| {
+            check("close after pop", g_closed == 10)
+            same("no screens", test_describe(0), "title \"Test\"\nalert \"Sure?\" \"Really\"\ncolumn padding=16")
+            done()
+        })
+    })
+}
+
+// --- canvas ---
+
+fn test_canvas()
+{
+    let c = ios_new("canvas")
+    ios_fill_rect(c, 0.0, 0.0, 10.0, 10.0, "red")
+    same("no drawing before its size", test_describe(c), "canvas")
+    ios_canvas(c, 100, 50)
+    ios_fill_rect(c, 10.0, 10.0, 20.0, 20.0, "red")
+    ios_fill_circle(c, 50.0, 25.0, 5.0, "#00ff00")
+    ios_line(c, 0.0, 0.0, 100.0, 50.0, 2.0, "rgb(0 0 255 / 50%)")
+    ios_draw_text(c, "hi", 5.0, 40.0, "bold 12px", "white")
+    ios_line(c, 0.0, 0.0, 1.0, 1.0, 1.0, "no such color")
+    same("four shapes", test_describe(c), "canvas canvas=100x50 drawing=4")
+    ios_fill_rect(c, 0.0, 0.0, 100.0, 50.0, "rgba(0,0,0,0.5)")
+    same("a rect that lets through adds", test_describe(c), "canvas canvas=100x50 drawing=5")
+    ios_fill_rect(c, 0.0 - 1.0, 0.0, 120.0, 60.0, "black")
+    same("a rect over all clears", test_describe(c), "canvas canvas=100x50 drawing=1")
+    let px = make([u8], 100 * 50 * 4)
+    ios_pixels(c, px)
+    same("pixels clear the shapes", test_describe(c), "canvas canvas=100x50 pixels")
+    ios_fill_circle(c, 1.0, 1.0, 1.0, "white")
+    same("shapes over pixels", test_describe(c), "canvas canvas=100x50 pixels drawing=1")
+    let small = make([u8], 16)
+    ios_canvas(c, 4, 4)
+    ios_pixels(c, small)
+    ios_pixels(c, px)
+    same("pixels of a smaller size, too many is fine", test_describe(c), "canvas canvas=4x4 pixels")
+    ios_canvas(c, 2, 2)
+    ios_pixels(c, small)
+    ios_canvas(c, 4, 4)
+    ios_pixels(c, make([u8], 8))
+    same("too few pixels do nothing", test_describe(c), "canvas canvas=4x4")
+    ios_remove(c)
+
+    same("#rgb", test_color("#f00"), "255 0 0 1")
+    same("#rrggbbaa", test_color("#336699cc"), "51 102 153 0.8")
+    same("rgb with commas", test_color("rgb(10, 20, 30)"), "10 20 30 1")
+    same("rgb with a slash", test_color("rgb(56 189 248 / 60%)"), "56 189 248 0.6")
+    same("rgba", test_color("rgba(0,0,0,0.5)"), "0 0 0 0.5")
+    same("a name", test_color("Teal"), "0 128 128 1")
+    same("transparent", test_color("transparent"), "0 0 0 0")
+    same("not a color", test_color("nonsense"), "none")
+    same("not a number", test_color("#12345g"), "none")
+
+    same("a size", test_font("bold 12px"), "12 bold upright default")
+    same("the default", test_font(""), "16 regular upright default")
+    same("mono", test_font("italic 20pt mono"), "20 regular italic monospaced")
+    same("700", test_font("700 9px serif"), "9 bold upright serif")
+}
+
+// --- time ---
+
+let g_ticks: i64 = 0
+let g_every: i64 = 0
+
+fn test_time()
+{
+    mut g_waiting = g_waiting + 3
+    let t = ios_after(100, |now| {
+        check("after: later than asked", now >= 100)
+        done()
+    })
+    let gone = ios_after(50, |now| {
+        check("a stopped timer does not run", false)
+    })
+    ios_stop(gone)
+    check("timers have numbers", t > 0 && gone > t)
+    mut g_every = ios_every(30, |now| {
+        mut g_ticks = g_ticks + 1
+        if g_ticks == 3 {
+            ios_stop(g_every)
+            ios_after(200, |n| {
+                check("every: stopped at 3", g_ticks == 3)
+                done()
+            })
+        }
+    })
+    ios_frame(|now| {
+        check("frame: a time", now > 0)
+        done()
+    })
+}
+
+fn test_data()
+{
+    check("save", ios_save("test", "line 1\nline 2 ü"))
+    same("load", ios_load("test"), "line 1\nline 2 ü")
+    same("nothing saved", ios_load("no such name"), "")
+    ios_save("test", "")
+    same("saved empty", ios_load("test"), "")
+}
+
+fn main() (r: i64)
+{
+    test_views()
+    test_values()
+    test_events()
+    test_screens()
+    test_canvas()
+    test_time()
+    test_data()
+    // a test that never ends fails
+    ios_after(10000, |t| {
+        println("FAIL: still waiting after 10 seconds")
+        __os_exit(2)
+    })
+    mut g_waiting = g_waiting + 1
+    ios_after(0, |t| done())
+    mut r = 0
+}

@@ -5,8 +5,13 @@
 #   1. The calls between alang and C (c_host.al with c_host_test.c): with
 #      the C library on macOS (--object --libc), then in the simulator
 #      (--object --target=ios-simulator).
-#   2. The example app (examples/ios/build.sh --no-run) builds: life.al,
-#      lib/ios.al and the Swift package ios/AlangKit for the simulator.
+#   2. The apps: the examples Life and Gallery build for the simulator
+#      (examples/ios/build.sh --no-run, which uses ios/alang-app.sh), and
+#      so does the Xcode project examples/ios/Examples.xcodeproj
+#      (xcodebuild), which is what ios/alang-xcode.py writes.  The test app
+#      of lib/ios.al and AlangKit (lib/tests/ios_test.al) runs in the
+#      simulator and passes its checks.  With IOS_TEAM the examples are
+#      also built for a device and signed by Xcode with that team.
 #   3. Every example that finishes by itself prints the same and ends with
 #      the same status in the simulator as on macOS.
 #   4. The DFVM test suite in the simulator (run_dfvm_tests.sh with
@@ -20,6 +25,10 @@
 #   IOS_DEVICE                the simulator to run in: a name or UDID that
 #                             xcrun simctl knows; default: the booted one
 #   IOS_SUITE=0               leave out part 4, which takes a few minutes
+#   IOS_XCODE=0               leave out the builds with xcodebuild
+#   IOS_TEAM                  a team of Xcode's accounts: build the examples
+#                             for a device too (this may register their
+#                             bundle IDs with the team)
 #
 # Without a booted simulator (and without IOS_DEVICE) only the macOS half
 # of part 1 and part 2 run.  Boot one with "xcrun simctl boot 'iPhone 18 Pro'" or
@@ -134,13 +143,77 @@ if [ -n "$DEVICE" ]; then
 fi
 
 if [ -n "$SIM_SDK" ]; then
-    if ALANG_COMPILER="$ALANG_COMPILER" DFVM_AS="$DFVM_AS" \
-            bash "$ROOT/examples/ios/build.sh" --no-run "$TMPDIR/app" > "$TMPDIR/app.log" 2>&1 \
-        && [ -x "$TMPDIR/app/Life.app/Life" ]; then
-        pass "examples/ios: Life.app builds for the simulator"
+    echo ""
+    echo "============================================"
+    echo "  iOS: the apps"
+    echo "============================================"
+    export ALANG_COMPILER DFVM_AS
+    for app in life gallery; do
+        name="$(echo "${app:0:1}" | tr a-z A-Z)${app:1}"
+        if bash "$ROOT/examples/ios/build.sh" --app $app --no-run "$TMPDIR/app" \
+                > "$TMPDIR/app.log" 2>&1 \
+            && [ -x "$TMPDIR/app/$name.app/$name" ]; then
+            pass "examples/ios: $name.app builds for the simulator"
+        else
+            fail "examples/ios: $name.app does not build"
+            cat "$TMPDIR/app.log"
+        fi
+    done
+    if python3 "$ROOT/ios/alang-xcode.py" --check --project Examples --root "$ROOT" \
+            "$ROOT/examples/ios" "$ROOT/examples/ios/life.al" "$ROOT/examples/ios/gallery.al"; then
+        pass "examples/ios: Examples.xcodeproj is what ios/alang-xcode.py writes"
     else
-        fail "examples/ios: Life.app does not build"
-        cat "$TMPDIR/app.log"
+        fail "examples/ios: Examples.xcodeproj differs (examples/ios/build.sh --project)"
+    fi
+    if [ "${IOS_XCODE:-1}" != "0" ]; then
+        for name in Life Gallery; do
+            if xcodebuild -project "$ROOT/examples/ios/Examples.xcodeproj" -scheme $name \
+                    -destination "generic/platform=iOS Simulator" \
+                    -derivedDataPath "$TMPDIR/xcode" -quiet build \
+                    ALANG_COMPILER="$ALANG_COMPILER" DFVM_AS="$DFVM_AS" > "$TMPDIR/xc.log" 2>&1 \
+                && [ -x "$TMPDIR/xcode/Build/Products/Debug-iphonesimulator/$name.app/$name" ]; then
+                pass "examples/ios: $name builds with xcodebuild for the simulator"
+            else
+                fail "examples/ios: $name does not build with xcodebuild"
+                grep -E "error|failed" "$TMPDIR/xc.log" | head -20
+            fi
+            [ -n "${IOS_TEAM:-}" ] || continue
+            if xcodebuild -project "$ROOT/examples/ios/Examples.xcodeproj" -scheme $name \
+                    -destination "generic/platform=iOS" -allowProvisioningUpdates \
+                    -derivedDataPath "$TMPDIR/xcode" -quiet build DEVELOPMENT_TEAM="$IOS_TEAM" \
+                    ALANG_COMPILER="$ALANG_COMPILER" DFVM_AS="$DFVM_AS" > "$TMPDIR/xc.log" 2>&1 \
+                && codesign -v "$TMPDIR/xcode/Build/Products/Debug-iphoneos/$name.app" 2> /dev/null; then
+                pass "examples/ios: $name builds for a device, signed by team $IOS_TEAM"
+            else
+                fail "examples/ios: $name does not build for a device"
+                grep -E "error|failed" "$TMPDIR/xc.log" | head -20
+            fi
+        done
+    fi
+fi
+
+if [ -n "$DEVICE" ]; then
+    # the test app: its lines of FAIL and "N of N checks passed"
+    if "$ROOT/ios/alang-app.sh" --name AlangTest --id org.alang.test "$ROOT/lib/tests/ios_test.al" \
+            "$TMPDIR/app" "$ROOT/ios/app/AlangApp.swift" "$ROOT/lib/tests/ios_test.swift" \
+            > "$TMPDIR/test.log" 2>&1 \
+        && xcrun simctl install "$DEVICE" "$TMPDIR/app/AlangTest.app" >> "$TMPDIR/test.log" 2>&1; then
+        run_limited 60 "$TMPDIR/test.out" \
+            xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.test
+        xcrun simctl uninstall "$DEVICE" org.alang.test > /dev/null 2>&1
+        result="$(grep -E "checks passed" "$TMPDIR/test.out" | tr -d '\r')"
+        n="${result%% of *}"
+        m="${result#* of }"
+        m="${m%% *}"
+        if [ -n "$result" ] && [ "$n" = "$m" ] && ! grep -q "^FAIL" "$TMPDIR/test.out"; then
+            pass "lib/ios.al and AlangKit in the simulator: $result"
+        else
+            fail "lib/ios.al and AlangKit in the simulator"
+            grep -v "^objc\[" "$TMPDIR/test.out" | tr -d '\r' | head -40
+        fi
+    else
+        fail "lib/tests/ios_test.al: the app does not build"
+        cat "$TMPDIR/test.log"
     fi
 fi
 

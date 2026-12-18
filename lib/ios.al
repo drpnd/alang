@@ -1,7 +1,7 @@
 // lib/ios.al: the screen of an iOS app, for programs made with
 // dfvm-as --object --target=ios (or ios-simulator) and linked into an
 // app with the Swift package ios/AlangKit, which draws the views with
-// SwiftUI.
+// the controls of SwiftUI.
 //
 // It is lib/web.al for iOS: a view is a number, which ios_root and
 // ios_new give; 0 is no view.  A handler is a function with one
@@ -32,17 +32,36 @@
 
 // --- views ---
 
-// The screen: a column of views, from the top.
+// The screen: a column of views, from the top, with a padding of 16
+// points (ios_style(ios_root(), "padding", "0") for a list that fills the
+// screen).
 extern fn ios_root() (r: i64)
 
 // A new view of a kind:
 //   "column", "row"   views below each other or side by side
+//   "scroll"          a column that scrolls when it is longer than the
+//                     screen
+//   "list"            a list of rows that scrolls, as in Settings; each
+//                     view in it is a row, or a "section"
+//   "section"         a group of rows of a list, with its text as the
+//                     heading
 //   "text", "title"   a line of text, plain or large
+//   "image"           a symbol of SF Symbols, named by its text
+//                     ("star.fill")
 //   "button"          a button with a text
-//   "slider"          a value between two numbers (ios_set_range)
+//   "field"           a field the user writes a line of text into
+//   "secure"          a field for a password: it shows dots
+//   "editor"          a box the user writes several lines into
 //   "toggle"          a switch with a text; its value is 0 or 1
-//   "field"           a field the user writes text into
-//   "canvas"          a picture of pixels (ios_canvas, ios_pixels)
+//   "slider"          a value between two numbers (ios_set_range,
+//                     ios_set_step)
+//   "stepper"         a value with - and + buttons, and a text
+//   "picker"          one of several choices (ios_set_options); its value
+//                     is the number of the choice, from 0
+//   "progress"        a bar from 0 to 1 (ios_set_range); a value below
+//                     the range shows a spinner instead
+//   "canvas"          a picture (ios_canvas, the drawing functions)
+//   "divider"         a line between views
 //   "spacer"          room that pushes the others apart
 // ios_add puts it into parent as the last one; a view that is in the
 // screen already moves there.
@@ -54,27 +73,85 @@ extern fn ios_add(parent: i64, v: i64)
 extern fn ios_remove(v: i64)
 extern fn ios_clear(v: i64)
 
-// The text of a text, a button, a toggle or a field.
+// How many views are in v, and the one at place i (from 0; 0 when there
+// is none).
+extern fn ios_count(v: i64) (r: i64)
+extern fn ios_child(v: i64, i: i64) (r: i64)
+
+// The text of a text, a title, a button, a field, a toggle, a stepper,
+// a picker (its label), a section (its heading) or an image (its
+// symbol).
 extern fn ios_set_text(v: i64, text: string)
 extern fn ios_text(v: i64) (r: string)
 
-// The value of a slider or a toggle, and the range of a slider.
+// The value of a slider, a stepper, a toggle, a picker or a progress
+// bar, their range and the step of a slider or a stepper (0: a slider
+// moves freely; a stepper's step is 1 unless set).
 extern fn ios_set_value(v: i64, value: f64)
 extern fn ios_value(v: i64) (r: f64)
 extern fn ios_set_range(v: i64, low: f64, high: f64)
+extern fn ios_set_step(v: i64, step: f64)
 
-// How v looks: "color" and "background" ("#204060"), "font" ("title",
-// "headline", "body", "caption", "mono"), "padding" (points, "8").
+// The choices of a picker, one a line: "Red\nGreen\nBlue".
+extern fn ios_set_options(v: i64, lines: string)
+
+// Whether the user can use v (a button, a field, ...); true at first.
+extern fn ios_set_enabled(v: i64, on: bool)
+
+// What VoiceOver says for v.  A text, a button and the like say their
+// text by themselves; an image or a canvas needs a label.  The label of
+// a field or a secure field is the gray text it shows while it is empty
+// (and what VoiceOver says).  A view with a handler of "tap" that is not
+// a control is one button for VoiceOver, with the texts in it.
+extern fn ios_set_label(v: i64, text: string)
+
+// How v looks:
+//   "color", "background"   "#204060", "#204060cc", "rgb(32 64 96)",
+//                           "red", ... (the colors of lib/web.al)
+//   "font"                  "largetitle", "title", "headline", "body",
+//                           "callout", "caption", "footnote", "mono"
+//   "padding", "corner"     points: room around v, round corners of its
+//                           background
+//   "width", "height"       points
+//   "align"                 "leading", "center" or "trailing": the views
+//                           of a column, or the lines of a text
+//   "spacing"               points between the views of a column or a
+//                           row (12 unless set)
+//   "picker"                "menu", "segmented", "wheel" or "inline"
+//   "list"                  "inset", "plain" or "grouped"
+//   "scheme"                of ios_root(): "dark" or "light"
 extern fn ios_style(v: i64, name: string, value: string)
+
+// --- screens ---
+
+// The title above the screen; without one there is no bar.
+extern fn ios_set_title(title: string)
+
+// Show v as a screen of its own above the others, with a title and a
+// button that goes back; ios_pop goes back from the top one.  When a
+// screen goes, by either way, v gets the event "close".
+extern fn ios_push(v: i64, title: string)
+extern fn ios_pop()
+
+// A message with a button OK.  With a function f there is also Cancel,
+// and f(1) is called for OK and f(0) for Cancel.
+extern fn ios_alert(title: string, message: string, f: i64)
 
 // --- events ---
 
-// Call f(v) whenever the event name comes to v: "tap" (a button, a
-// canvas), "change" (a slider, a toggle, a field), "touchdown",
-// "touchmove" and "touchup" (a canvas).
+// Call f(v) whenever the event name comes to v:
+//   "tap"         a button, or any other view that is touched (a row of
+//                 a list, a text, a canvas)
+//   "change"      a field, an editor, a toggle, a slider, a stepper, a
+//                 picker
+//   "submit"      a field when the user presses return
+//   "touchdown", "touchmove", "touchup"   a canvas
+//   "close"       a screen of ios_push that goes away
+// and f(row) for "delete" of a list: the user swiped row away.  The row
+// stays until the program removes it.
 extern fn ios_on(v: i64, name: string, f: i64)
 
-// The place of the touch being handled, in the pixels of the canvas.
+// The place of the touch being handled, in the units of the canvas.
 extern fn ios_x() (r: f64)
 extern fn ios_y() (r: f64)
 
@@ -90,12 +167,25 @@ extern fn ios_stop(timer: i64)
 
 // --- drawing on a canvas ---
 
-// The size of the picture in pixels; setting it clears the picture.  The
-// screen shows it as large as it fits, with sharp pixels.
+// The size of the picture in units, from (0, 0) at the top left;
+// setting it clears the picture.  The screen shows it as large as it
+// fits.
 extern fn ios_canvas(v: i64, width: i64, height: i64)
 
-// The whole picture at once: 4 bytes for a pixel, red, green, blue and
-// opacity, row by row.
+// Shapes and text, as on a canvas of a web page: the colors are those of
+// ios_style, the font is a size and words ("16px", "bold 20px mono",
+// "italic 12px serif", "700 9px rounded"), y of a text is its base line,
+// and lines have round ends.  Each one is drawn over what is there; a
+// rectangle of one color (not see-through) over the whole canvas begins
+// a new picture.  A color that is not one draws nothing.
+extern fn ios_fill_rect(v: i64, x: f64, y: f64, w: f64, h: f64, color: string)
+extern fn ios_fill_circle(v: i64, x: f64, y: f64, radius: f64, color: string)
+extern fn ios_line(v: i64, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, color: string)
+extern fn ios_draw_text(v: i64, text: string, x: f64, y: f64, font: string, color: string)
+
+// The whole picture at once, one pixel for each unit: 4 bytes for a
+// pixel, red, green, blue and opacity, row by row.  The pixels stay sharp
+// when the picture is shown larger; shapes drawn later go over them.
 extern fn ios_pixels(v: i64, rgba: [u8])
 
 // --- data ---

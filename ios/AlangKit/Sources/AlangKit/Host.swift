@@ -12,6 +12,7 @@
 import Foundation
 import QuartzCore
 import SwiftUI
+import UIKit
 
 #if canImport(CAlang)
 import CAlang
@@ -23,6 +24,7 @@ public enum Alang {
     public static func start() {
         if AlangHost.started { return }
         AlangHost.started = true
+        _ = AlangHost.now()  // the times of the timers start here
         let status = alang_main(0, nil)
         if status != 0 {
             NSLog("alang: main gave %d", status)
@@ -30,26 +32,63 @@ public enum Alang {
     }
 }
 
+/// A shape or a text on a canvas, in the units of the canvas.
+enum AlangDraw {
+    case rect(CGRect, Color)
+    case circle(CGPoint, CGFloat, Color)
+    case line(CGPoint, CGPoint, CGFloat, Color)
+    case text(String, CGPoint, AlangFont, Color)
+}
+
 /// One view of the program: what lib/ios.al calls a view.
 public final class AlangView: ObservableObject, Identifiable {
     public let id: Int64
     public let kind: String
     @Published var text = ""
+    @Published var label = ""
     @Published var value = 0.0
     @Published var low = 0.0
     @Published var high = 1.0
+    @Published var step = 0.0
+    @Published var enabled = true
+    @Published var options: [String] = []
     @Published var children: [AlangView] = []
     @Published var styles: [String: String] = [:]
     @Published var image: CGImage?
-    var width = 0
-    var height = 0
+    @Published var drawing: [AlangDraw] = []
+    @Published var width = 0
+    @Published var height = 0
     var handlers: [String: Int64] = [:]
     weak var parent: AlangView?
 
     init(id: Int64, kind: String) {
         self.id = id
         self.kind = kind
+        switch kind {
+        case "slider":
+            high = 100
+        case "stepper":
+            high = 100
+            step = 1
+        default:
+            break
+        }
     }
+}
+
+/// A message of ios_alert.
+struct AlangAlert {
+    let title: String
+    let message: String
+    let f: Int64
+}
+
+/// The screens above the first one (ios_push), its title and the alert.
+final class AlangNav: ObservableObject {
+    @Published var path: [Int64] = []
+    @Published var title = ""
+    @Published var alert: AlangAlert?
+    var titles: [Int64: String] = [:]
 }
 
 enum AlangHost {
@@ -58,8 +97,10 @@ enum AlangHost {
     static var nextView: Int64 = 1
     static let root: AlangView = {
         let v = AlangView(id: 0, kind: "column")
+        v.styles["padding"] = "16"
         return v
     }()
+    static let nav = AlangNav()
     static var touchX = 0.0
     static var touchY = 0.0
     static var timers: [Int64: AnyObject] = [:]
@@ -87,10 +128,11 @@ enum AlangHost {
         Int64((CACurrentMediaTime() - startTime) * 1000)
     }
 
-    /// Calls the handler of event name of v, if it has one.
-    static func fire(_ v: AlangView, _ name: String) {
+    /// Calls the handler of event name of v, if it has one, with x (the
+    /// number of v unless given).
+    static func fire(_ v: AlangView, _ name: String, _ x: Int64? = nil) {
         if let f = v.handlers[name] {
-            ios_call(f, v.id)
+            ios_call(f, x ?? v.id)
         }
     }
 
@@ -104,6 +146,14 @@ enum AlangHost {
             p.children.removeAll { $0 === v }
         }
         v.parent = nil
+    }
+
+    /// The view went off the screens of ios_push: it gets "close".
+    static func closed(_ id: Int64) {
+        nav.titles[id] = nil
+        if let v = views[id] {
+            fire(v, "close")
+        }
     }
 }
 
@@ -134,15 +184,21 @@ public func ios_root() -> Int64 { 0 }
 public func ios_new(_ kind: UnsafePointer<CChar>?) -> Int64 {
     let id = AlangHost.nextView
     AlangHost.nextView += 1
-    let v = AlangView(id: id, kind: AlangHost.string(kind))
-    if v.kind == "slider" { v.high = 100 }
-    AlangHost.views[id] = v
+    AlangHost.views[id] = AlangView(id: id, kind: AlangHost.string(kind))
     return id
 }
 
 @_cdecl("ios_add")
 public func ios_add(_ parent: Int64, _ child: Int64) {
-    guard let p = AlangHost.view(parent), let c = AlangHost.view(child), c !== p else { return }
+    guard child != 0, let p = AlangHost.view(parent), let c = AlangHost.view(child),
+        c !== p
+    else { return }
+    // a view cannot go into one that is inside it
+    var up: AlangView? = p
+    while let u = up {
+        if u === c { return }
+        up = u.parent
+    }
     AlangHost.detach(c)
     c.parent = p
     p.children.append(c)
@@ -153,6 +209,9 @@ public func ios_remove(_ v: Int64) {
     guard v != 0, let view = AlangHost.views[v] else { return }
     AlangHost.detach(view)
     AlangHost.forget(view)
+    if let i = AlangHost.nav.path.firstIndex(of: v) {
+        AlangHost.nav.path.removeSubrange(i...)
+    }
 }
 
 @_cdecl("ios_clear")
@@ -163,6 +222,17 @@ public func ios_clear(_ v: Int64) {
         AlangHost.forget(c)
     }
     view.children = []
+}
+
+@_cdecl("ios_count")
+public func ios_count(_ v: Int64) -> Int64 {
+    Int64(AlangHost.view(v)?.children.count ?? 0)
+}
+
+@_cdecl("ios_child")
+public func ios_child(_ v: Int64, _ i: Int64) -> Int64 {
+    guard let view = AlangHost.view(v), i >= 0, i < view.children.count else { return 0 }
+    return view.children[Int(i)].id
 }
 
 @_cdecl("ios_set_text")
@@ -192,16 +262,72 @@ public func ios_set_range(_ v: Int64, _ low: Double, _ high: Double) {
     view.high = high
 }
 
+@_cdecl("ios_set_step")
+public func ios_set_step(_ v: Int64, _ step: Double) {
+    guard let view = AlangHost.view(v), step >= 0 else { return }
+    view.step = step
+}
+
+@_cdecl("ios_set_options")
+public func ios_set_options(_ v: Int64, _ lines: UnsafePointer<CChar>?) {
+    let text = AlangHost.string(lines)
+    AlangHost.view(v)?.options =
+        text.isEmpty ? [] : text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+}
+
+@_cdecl("ios_set_enabled")
+public func ios_set_enabled(_ v: Int64, _ on: Bool) {
+    AlangHost.view(v)?.enabled = on
+}
+
+@_cdecl("ios_set_label")
+public func ios_set_label(_ v: Int64, _ text: UnsafePointer<CChar>?) {
+    AlangHost.view(v)?.label = AlangHost.string(text)
+}
+
 @_cdecl("ios_style")
 public func ios_style(_ v: Int64, _ name: UnsafePointer<CChar>?, _ value: UnsafePointer<CChar>?) {
     AlangHost.view(v)?.styles[AlangHost.string(name)] = AlangHost.string(value)
+}
+
+// --- screens ---
+
+@_cdecl("ios_set_title")
+public func ios_set_title(_ title: UnsafePointer<CChar>?) {
+    AlangHost.nav.title = AlangHost.string(title)
+}
+
+@_cdecl("ios_push")
+public func ios_push(_ v: Int64, _ title: UnsafePointer<CChar>?) {
+    guard v != 0, let view = AlangHost.views[v], !AlangHost.nav.path.contains(v) else { return }
+    AlangHost.detach(view)
+    AlangHost.nav.titles[v] = AlangHost.string(title)
+    AlangHost.nav.path.append(v)
+}
+
+@_cdecl("ios_pop")
+public func ios_pop() {
+    if !AlangHost.nav.path.isEmpty {
+        AlangHost.nav.path.removeLast()
+    }
+}
+
+@_cdecl("ios_alert")
+public func ios_alert(
+    _ title: UnsafePointer<CChar>?, _ message: UnsafePointer<CChar>?, _ f: Int64
+) {
+    AlangHost.nav.alert = AlangAlert(
+        title: AlangHost.string(title), message: AlangHost.string(message), f: f)
 }
 
 // --- events ---
 
 @_cdecl("ios_on")
 public func ios_on(_ v: Int64, _ name: UnsafePointer<CChar>?, _ f: Int64) {
-    AlangHost.view(v)?.handlers[AlangHost.string(name)] = f
+    guard let view = AlangHost.view(v) else { return }
+    // a change of handlers shows (a tap makes a row a button)
+    view.objectWillChange.send()
+    view.handlers[AlangHost.string(name)] = f == 0 ? nil : f
 }
 
 @_cdecl("ios_x")
@@ -260,6 +386,57 @@ public func ios_canvas(_ v: Int64, _ width: Int64, _ height: Int64) {
     view.width = Int(width)
     view.height = Int(height)
     view.image = nil
+    view.drawing = []
+}
+
+private func draw(_ v: Int64, _ color: UnsafePointer<CChar>?, _ op: (Color) -> AlangDraw) {
+    guard let view = AlangHost.view(v), view.width > 0,
+        let c = AlangColor(AlangHost.string(color))
+    else { return }
+    view.drawing.append(op(c.color))
+}
+
+@_cdecl("ios_fill_rect")
+public func ios_fill_rect(
+    _ v: Int64, _ x: Double, _ y: Double, _ w: Double, _ h: Double,
+    _ color: UnsafePointer<CChar>?
+) {
+    guard let view = AlangHost.view(v), view.width > 0,
+        let c = AlangColor(AlangHost.string(color))
+    else { return }
+    if c.a >= 1 && x <= 0 && y <= 0 && x + w >= Double(view.width)
+        && y + h >= Double(view.height)
+    {
+        // it covers the whole picture: what was there is gone
+        view.image = nil
+        view.drawing = []
+    }
+    view.drawing.append(.rect(CGRect(x: x, y: y, width: w, height: h), c.color))
+}
+
+@_cdecl("ios_fill_circle")
+public func ios_fill_circle(
+    _ v: Int64, _ x: Double, _ y: Double, _ radius: Double, _ color: UnsafePointer<CChar>?
+) {
+    draw(v, color) { .circle(CGPoint(x: x, y: y), radius, $0) }
+}
+
+@_cdecl("ios_line")
+public func ios_line(
+    _ v: Int64, _ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ width: Double,
+    _ color: UnsafePointer<CChar>?
+) {
+    draw(v, color) { .line(CGPoint(x: x1, y: y1), CGPoint(x: x2, y: y2), width, $0) }
+}
+
+@_cdecl("ios_draw_text")
+public func ios_draw_text(
+    _ v: Int64, _ text: UnsafePointer<CChar>?, _ x: Double, _ y: Double,
+    _ font: UnsafePointer<CChar>?, _ color: UnsafePointer<CChar>?
+) {
+    let s = AlangHost.string(text)
+    let f = AlangFont(AlangHost.string(font))
+    draw(v, color) { .text(s, CGPoint(x: x, y: y), f, $0) }
 }
 
 @_cdecl("ios_pixels")
@@ -269,6 +446,7 @@ public func ios_pixels(_ v: Int64, _ rgba: UnsafePointer<UInt8>?, _ count: Int64
     guard Int(count) >= size else { return }
     let data = Data(bytes: rgba, count: size) as CFData
     guard let provider = CGDataProvider(data: data) else { return }
+    view.drawing = []
     view.image = CGImage(
         width: view.width, height: view.height, bitsPerComponent: 8, bitsPerPixel: 32,
         bytesPerRow: view.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,

@@ -22,7 +22,7 @@ that before you use one.
 | `lib/mlkem.al` | ML-KEM-768 key exchange | sha3 |
 | `lib/secure.al` | encrypted connections (Noise, X25519, ML-KEM, ChaCha20-Poly1305) | buf, net, mlkem, sha256 |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
-| `lib/ios.al` | the screen of an iOS app (`--target=ios`) | |
+| `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas | |
 
 A file may be imported several times (by you and by another library); it
 is read once. The functions of a library carry its name as a prefix
@@ -311,7 +311,7 @@ Not libraries, but code to copy from or import by path:
 | `examples/llm/` | a library for LLM inference: safetensors, a tokenizer of `tokenizer.json`, chat, an OpenAI-compatible server; `text.al` has helpers for text in slices and numbers in text (it needs the backend's `be_name`) |
 | `examples/zkp/` | zero-knowledge proofs on the Ed25519 group |
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
-| `examples/web/`, `examples/ios/` | apps for the web and iOS |
+| `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`) |
 | `examples/stdlib.al` | an old collection (`str_len`, `memcpy`, `itoa`, `bubble_sort`, ...) written for the C bootstrap: its names clash with others (`str_len` is also in `examples/llm/text.al`), and most are a few lines to write yourself; prefer `lib/` |
 
 ## What there is not

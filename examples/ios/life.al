@@ -6,7 +6,7 @@
 //
 // The program makes every view of the screen itself, keeps the board in
 // its own memory, computes each generation and hands the picture to the
-// screen as bytes.  LifeApp.swift is the app around it.
+// screen as bytes.  The app around it is ios/app/AlangApp.swift.
 
 import "lib/ios.al"
 import "lib/buf.al"
@@ -280,13 +280,14 @@ fn main() (r: i64)
     buf_init(g_text, 64)
 
     let screen: i64 = ios_root()
+    ios_style(screen, "scheme", "dark")
     let title: i64 = ios_new("title")
     ios_set_text(title, "Life")
     ios_add(screen, title)
 
     mut g_board = ios_new("canvas")
     ios_canvas(g_board, COLS, ROWS)
-    ios_set_text(g_board, "The board. Draw on it with a finger.")
+    ios_set_label(g_board, "The board. Draw on it with a finger.")
     ios_add(screen, g_board)
 
     let bar: i64 = ios_new("row")

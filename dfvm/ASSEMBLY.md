@@ -1861,9 +1861,20 @@ function of C `int alang_main(int argc, char **argv)`, which the app
 calls; it runs `main` and returns its result. Nothing ends the app when
 `main` returns: the program stays, and the app calls its exported
 functions later. `ios/AlangKit` is a Swift package that does all this for
-SwiftUI, `lib/ios.al` is its side in alang, and `examples/ios/` has an
-app (Life) with a script that builds it without an Xcode project and
-starts it in the simulator.
+SwiftUI, with the controls of iOS (lists, fields, switches, pickers,
+screens that are pushed, alerts) and a canvas; `lib/ios.al` is its side
+in alang. Three scripts in `ios/` build apps:
+
+| Script | What it does |
+|---|---|
+| `ios/alang-object.sh [--target=...] [--root DIR] p.al p.o` | compiles and assembles a program for an app; in a Run Script phase of Xcode the target follows the platform being built (`PLATFORM_NAME`) |
+| `ios/alang-app.sh p.al OUT [SWIFT...]` | an app for the simulator without an Xcode project: the object file, AlangKit and `ios/app/AlangApp.swift` (or the Swift files given) linked by `swiftc` |
+| `ios/alang-xcode.py [--team TEAM] OUT p.al[:NAME[:BUNDLE_ID]]...` | an Xcode project with a target for each program: it compiles the program before the Swift sources, links it with the package AlangKit, and is signed by Xcode (automatic signing) for iPhones and iPads |
+
+`examples/ios/` has two apps, Life and Gallery (every view of
+`lib/ios.al`), their project `Examples.xcodeproj` (which
+`ios/alang-xcode.py` writes), and `build.sh`, which builds them for the
+simulator, with Xcode, or for the connected device.
 
 The object file is a Mach-O file whose `LC_BUILD_VERSION` names the
 platform (2 iOS, 7 the iOS simulator), iOS 18.0 as the oldest system and
@@ -1879,7 +1890,10 @@ xcrun simctl spawn booted "$PWD/prog"
 
 `selfhost/tests/run_ios_tests.sh` runs the calls between alang and C,
 every example that ends by itself and the test suite of DFVM in the
-simulator this way.
+simulator this way. It also builds the apps of `examples/ios/` (with and
+without Xcode), and runs the test of `lib/ios.al` and AlangKit
+(`lib/tests/ios_test.al`) as an app in the simulator, whose output
+`xcrun simctl launch --console-pty` passes through.
 
 ### Through the C library
 

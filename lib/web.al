@@ -91,7 +91,8 @@ extern fn web_stop(timer: i64)
 // The size of the picture in pixels; setting it clears the picture.
 extern fn web_canvas(e: i64, width: i64, height: i64)
 
-// The colors are CSS colors ("#204060", "rgb(0 0 0 / 50%)").
+// The colors are CSS colors ("#204060", "rgb(0 0 0 / 50%)"), the font a
+// CSS font ("bold 16px sans-serif"); lines have round ends.
 extern fn web_fill_rect(e: i64, x: f64, y: f64, w: f64, h: f64, color: string)
 extern fn web_fill_circle(e: i64, x: f64, y: f64, radius: f64, color: string)
 extern fn web_line(e: i64, x1: f64, y1: f64, x2: f64, y2: f64, width: f64, color: string)

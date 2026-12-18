@@ -20,7 +20,8 @@
 //       var body: some Scene { WindowGroup { AlangScreen() } }
 //   }
 //
-// examples/ios/build.sh builds an app without Xcode's project files.
+// ios/alang-xcode.py writes such a project for programs of alang, and
+// ios/alang-app.sh builds an app for the simulator without one.
 import PackageDescription
 
 let package = Package(

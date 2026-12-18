@@ -35,7 +35,7 @@ Contents: [Requirements](#requirements) ·
 | build with existing tools | nothing else | nothing else |
 | tests of the repository | `python3`; `deno` for the web tests | `python3` |
 | web programs | `deno` (command line) or a browser | the same |
-| iOS programs | Xcode with a simulator | not possible |
+| iOS programs | Xcode with a simulator; for an iPhone or iPad your Apple ID in Xcode (a free Personal Team is enough for your own devices) | not possible |
 
 The programs that the tools write need nothing: an executable for macOS,
 Linux or FreeBSD is one static file without a C library (unless you ask
