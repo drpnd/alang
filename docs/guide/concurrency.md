@@ -425,8 +425,9 @@ one coroutine from two threads.
 
 ## Graphs of coroutines
 
-A `graph` block wires coroutines, its **nodes**, together with channels,
-its **edges**. It replaces `main`, needs `lib/graph.al`, and runs every
+A `graph` block wires its **nodes**, which are coroutines, functions and
+other graphs, together with channels, its **edges**. It replaces `main`,
+needs `lib/graph.al`, and runs every
 node as a coroutine on a scheduler with up to as many threads as there
 are nodes (at most one per processor): nodes that only pass values on
 share a thread, a node that computes for long gets one of its own.
@@ -485,7 +486,9 @@ graph main {
   `dfvmd` runs the graph ([distributed graphs](distributed.md)). Run as
   a program, every node runs here.
 - The compiler checks that every edge has a writer and a reader and that
-  the types of the channels fit. A program has one graph block.
+  the types of the channels fit. A program has one graph without
+  parameters: the one that runs. Graphs with parameters are nodes of
+  other graphs ([below](#graphs-in-graphs)).
 
 Strings and slices are addresses and mean nothing on another machine.
 Values of more than one word go as **messages** of `lib/msg.al`, which
@@ -535,9 +538,108 @@ graph main {
 7
 ```
 
-Nodes that wait for each other in a circle wait for ever, as with any
-channels. Nodes on several threads must not change the same global.
+Nodes on several threads must not change the same global.
 `graph_threads(n)` sets the number of threads.
+
+### A graph that cannot go on
+
+When every node waits for a channel and nothing can come, the graph stops
+with status 1 and says who waits for what. Here `pair` wants all of `left`
+before it looks at `right`, and `feed` fills both in turn:
+
+<!-- check: run exit=1 -->
+```alang
+import "lib/graph.al"
+
+coro feed(left: chan<i64>, right: chan<i64>, n: i64) {
+    for i in 0..n {
+        let e: i64 = __chan_send_b(left, i)
+        mut e = __chan_send_b(right, i)
+    }
+}
+
+coro pair(left: chan<i64>, right: chan<i64>) {
+    let s: i64 = 0
+    for v in left { mut s = s + v }
+    for v in right { mut s = s + v }
+    println(s)
+}
+
+graph main {
+    left = chan<i64>(4)
+    right = chan<i64>(4)
+    feed(100) |> (left, right) |> pair
+}
+```
+
+```output
+graph main: every node waits, and nothing will come
+  feed waits for room in the edge right
+  pair waits for a value of the edge left
+```
+
+The copies of a node that wait for the same are one line. This holds for
+a graph that runs in one process; a part of a graph on several hosts also
+waits for its daemon. A graph whose nodes get values from outside of them
+(from a function that a page calls later, or from a thread that a node
+started) says so with `let k: i64 = graph_keep()` and is not stopped.
+
+### Graphs in graphs
+
+A graph with parameters is a node of other graphs. Its parameters are, as
+for a coroutine, the edges it reads, then those it writes, then its
+arguments:
+
+```alang
+import "lib/graph.al"
+
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 0..n {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+
+fn square(x: i64) (r: i64) { mut r = x * x }
+
+coro scale(from: chan<i64>, to: chan<i64>, k: i64) {
+    for v in from {
+        let e: i64 = __chan_send_b(to, v * k)
+    }
+}
+
+coro total(from: chan<i64>) {
+    let s: i64 = 0
+    for v in from { mut s = s + v }
+    println(s)
+}
+
+graph stage(from: chan<i64>, to: chan<i64>, k: i64) {
+    let size: i64 = 64
+    mid = chan<i64>(size)
+    from |> square |> mid |> scale(k) |> to
+}
+
+graph main {
+    numbers(graph_num(0, 10)) |> stage(3) |> stage[2](5) |> total
+}
+```
+
+```output
+689985
+```
+
+- Using a graph puts its nodes and its own edges into the graph around
+  it. An edge that it gets is that edge; nothing is copied on the way.
+  An edge that is a parameter is read in the graph or written, not both.
+- `stage[2]` is two of them, each with nodes and edges of its own, which
+  share the edges that they get. `graph_copy()` in a `let` of the graph
+  is the number of the copy.
+- `@HOST/stage(3)` is the host of those of its nodes that name none.
+- Its nodes and edges are called `stage.square`, `stage.mid`, and
+  `stage#1.square` in the second copy: in `PROGRAM --graph`, for a daemon
+  and in the report of a graph that cannot go on.
+- A graph cannot stand in itself. An imported file may have graphs with
+  parameters; they run only as nodes of the graph of the program.
 
 `parser --emit-graph` and `tools/graphview` draw a program's coroutines,
 channels and graph block, and edit the block ([debugging and

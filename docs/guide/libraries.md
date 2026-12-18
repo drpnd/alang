@@ -242,6 +242,10 @@ message owns it; a send hands it over, and the last holder frees it. Between
 hosts of a graph the bytes travel and the other side gets its own copy.
 
 `lib/graph.al` runs `graph` blocks; a program with a graph imports it.
+For the program it has `graph_arg(i)` and `graph_num(i, default)` (the
+arguments), `graph_copy()` and `graph_place()` (which copy, which host of
+a group), `graph_threads(n)`, `graph_fail(text)`, and `graph_keep()` for a
+graph that gets values from outside its nodes.
 [Concurrency](concurrency.md#graphs-of-coroutines) shows graphs on one
 machine and [distributed](distributed.md) over several.
 

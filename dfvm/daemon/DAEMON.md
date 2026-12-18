@@ -240,7 +240,11 @@ part with status 126 and a message: they are there only in the page.
 
 All parts must see the same graph, so the program may not decide by its
 host which nodes and edges there are. The limits are 32 hosts, 1024 nodes
-and edges, 4096 copies of a node, and 256 MiB for a message.
+and edges, 4096 copies of a node, and 256 MiB for a message. The nodes
+and edges of a graph that stands in another one (`SYNTAX.md`, "Graphs in
+graphs") are nodes and edges of the one graph that runs, with names like
+`stage.square` and `stage#1.mid`, and count for these limits; `@HOST/` in
+front of such a graph is the host of its nodes that name none.
 
 ### Groups of hosts
 

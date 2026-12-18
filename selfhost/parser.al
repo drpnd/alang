@@ -4682,15 +4682,24 @@ fn fl_int_bits(v: i64, p: i64) (r: i64)
 //   }
 //
 // A graph whose first statement is not source("...") is of this form.
-// Its nodes are coroutines, its edges channels.  A node gets the channels
-// it reads, then those it writes, then the arguments in its parentheses.
-// @HOST/ names the host that runs it and [N] how many copies run there;
-// @HOST[]/ names a group of hosts, which all run the node, and which may
-// come and go.  Between two nodes |> is an edge without a name.
+// Its nodes are coroutines, functions and other graphs, its edges
+// channels.  A node gets the channels it reads, then those it writes, then
+// the arguments in its parentheses.  @HOST/ names the host that runs it and
+// [N] how many copies run there; @HOST[]/ names a group of hosts, which all
+// run the node, and which may come and go.  Between two nodes |> is an edge
+// without a name.
 //
-// The whole graph becomes the function main: calls of lib/graph.al that
-// describe the edges and the nodes, and then a __coro_create for every
-// copy of a node that runs on this host (gp_lower).
+//   graph NAME(from: chan<i64>, to: chan<i64>, k: i64) { ... }
+//
+// A graph with parameters is a node of other graphs: the edges it reads,
+// then those it writes, then its arguments.
+//
+// Every graph becomes a function, NAME.graph: calls of lib/graph.al that
+// describe its edges and its nodes, with a closure for every node that
+// makes the coroutine of a copy.  A node that is a graph is a call of the
+// function of that graph.  The function main of the program calls the
+// function of the graph without parameters that no graph uses as a node
+// (gp_lower).
 
 let g_gp_name: string = 0      // the name of the graph, 0 without one
 let g_gp_line: i64 = 0
@@ -4698,16 +4707,37 @@ let g_gp_edge: i64 = 0      // edges of 48 bytes: the name (0: between two
 let g_gp_edges: i64 = 0     //   nodes), +8 the type of the values (0: not
                             //   known yet), +16 the line, +24 the nodes
                             //   that write it, +32 those that read it,
-                            //   +40 its size, an expression
-let g_gp_node: i64 = 0      // nodes of 64 bytes: the function, +8 the host
-let g_gp_nodes: i64 = 0     //   (0: here), +16 the line, +24 how many
+                            //   +40 its size, an expression; 0 for a
+                            //   parameter of the graph
+let g_gp_node: i64 = 0      // nodes of 80 bytes: the name, +8 the host
+let g_gp_nodes: i64 = 0     //   (0: none), +16 the line, +24 how many
                             //   copies (0: one), +32 the arguments, +40
                             //   and +48 the ports read and written, +56
-                            //   1 when the host is a group
+                            //   1 when the host is a group, +64 the
+                            //   names in the arguments (clo_free_names),
+                            //   +72 the graph that the node is, plus 1
+                            //   (0: a coroutine or a function)
 let g_gp_port: i64 = 0      // ports of 16 bytes, the edge and the next
-let g_gp_ports: i64 = 1     //   port of the node; 0 ends a list
-let g_gp_code: i64 = 0      // the statements of main so far, and the last
-let g_gp_last: i64 = 0
+let g_gp_ports: i64 = 1     //   port of the node; 0 ends a list.  One
+                            //   table for all graphs
+let g_gp_code: i64 = 0      // the statements of its function so far, and
+let g_gp_last: i64 = 0      //   the last
+let g_gp_ecall: i64 = 0     // for every edge the call of graph_edge that
+                            //   describes it (0 for a parameter)
+let g_gp_params: i64 = 0    // the parameters of the graph (parse_params)
+
+// A program may have several graphs.  The variables above and the places
+// below are those of one of them, the open one; the others wait in records
+// of 256 bytes (gp_keep writes one, gp_open reads it):
+//   +0 name, +8 line, +16 where, +24 edge, +32 edges, +40 node, +48 nodes,
+//   +56 st, +64 nst, +72 nat, +80 eat, +88 use, +96 nuse, +104 kw,
+//   +112 open, +120 close, +128 code, +136 last, +144 params, +152 ecall,
+//   +200 how many nodes of graphs it is,
+//   +208 for gp_walk: 1 while its nodes are looked at, 2 afterwards
+let g_gp_graph: i64 = 0
+let g_gp_graphs: i64 = 0
+let g_gp_cur: i64 = 0       // the open one
+let g_gp_main: i64 = 0      // the graph of the program, plus 1; 0: none
 
 // Where the parts of the graph are in its file, for --emit-graph: a place
 // is two words, its first byte and the byte after it, both 0 when the
@@ -4734,7 +4764,142 @@ fn gp_span(a: i64, t0: i64, t1: i64) (r: i64)
     mut r = 0
 }
 
-// One more statement of main.
+// What the variables say about the open graph goes into its record.
+fn gp_keep() (r: i64)
+{
+    let p: i64 = 0
+    if g_gp_graphs > 0 {
+        mut p = g_gp_graph + g_gp_cur * 256
+        __mem_store(p, g_gp_name)
+        __mem_store(p + 8, g_gp_line)
+        __mem_store(p + 16, g_gp_where)
+        __mem_store(p + 24, g_gp_edge)
+        __mem_store(p + 32, g_gp_edges)
+        __mem_store(p + 40, g_gp_node)
+        __mem_store(p + 48, g_gp_nodes)
+        __mem_store(p + 56, g_gp_st)
+        __mem_store(p + 64, g_gp_nst)
+        __mem_store(p + 72, g_gp_nat)
+        __mem_store(p + 80, g_gp_eat)
+        __mem_store(p + 88, g_gp_use)
+        __mem_store(p + 96, g_gp_nuse)
+        __mem_store(p + 104, g_gp_kw)
+        __mem_store(p + 112, g_gp_open)
+        __mem_store(p + 120, g_gp_close)
+        __mem_store(p + 128, g_gp_code)
+        __mem_store(p + 136, g_gp_last)
+        __mem_store(p + 144, g_gp_params)
+        __mem_store(p + 152, g_gp_ecall)
+    }
+    mut r = 0
+}
+
+// The graph g becomes the open one.
+fn gp_open(g: i64) (r: i64)
+{
+    let p: i64 = 0
+    mut r = gp_keep()
+    mut p = g_gp_graph + g * 256
+    mut g_gp_cur = g
+    mut g_gp_name = __mem_load(p)
+    mut g_gp_line = __mem_load(p + 8)
+    mut g_gp_where = __mem_load(p + 16)
+    mut g_gp_edge = __mem_load(p + 24)
+    mut g_gp_edges = __mem_load(p + 32)
+    mut g_gp_node = __mem_load(p + 40)
+    mut g_gp_nodes = __mem_load(p + 48)
+    mut g_gp_st = __mem_load(p + 56)
+    mut g_gp_nst = __mem_load(p + 64)
+    mut g_gp_nat = __mem_load(p + 72)
+    mut g_gp_eat = __mem_load(p + 80)
+    mut g_gp_use = __mem_load(p + 88)
+    mut g_gp_nuse = __mem_load(p + 96)
+    mut g_gp_kw = __mem_load(p + 104)
+    mut g_gp_open = __mem_load(p + 112)
+    mut g_gp_close = __mem_load(p + 120)
+    mut g_gp_code = __mem_load(p + 128)
+    mut g_gp_last = __mem_load(p + 136)
+    mut g_gp_params = __mem_load(p + 144)
+    mut g_gp_ecall = __mem_load(p + 152)
+    mut r = 0
+}
+
+// A new graph, which is the open one now: its number.
+fn gp_new(name: string, line: i64) (r: i64)
+{
+    mut r = gp_keep()
+    if g_gp_graph == 0 {
+        mut g_gp_graph = malloc(262144)
+        mut g_gp_port = malloc(131072)
+    }
+    if g_gp_graphs >= 1024 {
+        mut r = error_at(line, "too many graphs in one program (limit 1024)", name)
+        mut g_gp_graphs = 1023
+    }
+    mut g_gp_cur = g_gp_graphs
+    mut g_gp_graphs = g_gp_graphs + 1
+    mut g_gp_name = name
+    mut g_gp_line = line
+    mut g_gp_where = line
+    mut g_gp_edge = malloc(49152)
+    mut g_gp_edges = 0
+    mut g_gp_node = malloc(81920)
+    mut g_gp_nodes = 0
+    mut g_gp_st = malloc(24576)
+    mut g_gp_nst = 0
+    mut g_gp_nat = malloc(90112)
+    mut g_gp_eat = malloc(65536)
+    mut g_gp_use = malloc(196608)
+    mut g_gp_nuse = 0
+    mut g_gp_ecall = malloc(8192)
+    mut g_gp_kw = 0
+    mut g_gp_open = 0
+    mut g_gp_close = 0
+    mut g_gp_code = 0
+    mut g_gp_last = 0
+    mut g_gp_params = 0
+    mut r = gp_keep()
+    mut r = g_gp_cur
+}
+
+// The graph with this name, or -1.
+fn gp_find(name: string) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0 - 1
+    while i < g_gp_graphs {
+        if my_str_eq(__mem_load(g_gp_graph + i * 256), name) == 1 { mut r = i }
+        mut i = i + 1
+    }
+}
+
+// The function that describes the graph with this name.
+fn gp_fn_name(name: string) (r: string)
+{
+    mut r = str_join(name, ".graph")
+}
+
+// The variables of that function with the number of the edge e of the
+// open graph, and of its node i.
+fn gp_edge_var(e: i64) (r: string)
+{
+    mut r = str_join("graph.e", int_text(e))
+    if __mem_load(g_gp_edge + e * 48 + 40) == 0 { mut r = __mem_load(g_gp_edge + e * 48) }
+}
+fn gp_node_var(i: i64) (r: string)
+{
+    mut r = str_join("graph.n", int_text(i))
+}
+
+// The statement mut NAME = VALUE.
+fn gp_set(name: string, value: i64) (r: i64)
+{
+    mut r = emit_let(name, 0, value)
+    __mem_store(g_ast_c + r * 8, 1)
+    mut r = r + 0
+}
+
+// One more statement of the function of the open graph.
 fn gp_stmt(s: i64) (r: i64)
 {
     let w: i64 = 0
@@ -4771,10 +4936,12 @@ fn gp_edge_find(name: i64) (r: i64)
     }
 }
 
-// One more edge, and its line in main.
+// One more edge, and the statement that describes it; the size 0 is a
+// parameter of the graph, which needs none.
 fn gp_edge_add(name: string, el: i64, size: i64, line: i64) (r: i64)
 {
     let e: i64 = 0
+    let c: i64 = 0
     mut r = g_gp_edges
     if g_gp_edges >= 1024 {
         mut e = error_at(line, "too many edges in a graph (limit 1024)", 0)
@@ -4794,10 +4961,16 @@ fn gp_edge_add(name: string, el: i64, size: i64, line: i64) (r: i64)
         __mem_store(e + 40, 0)
         __mem_store(e + 48, 0)
         __mem_store(e + 56, 0)
+        __mem_store(g_gp_ecall + g_gp_edges * 8, 0)
         mut g_gp_edges = g_gp_edges + 1
-        // the type may become known later only: gp_edge_types fills it in
-        if name == 0 { mut name = "" }
-        mut e = gp_stmt(emit_call("graph_edge", gp_args(emit_str(name), emit_str(ty_name(el)), size)))
+        if size != 0 {
+            // the type may become known later only: gp_edge_types fills
+            // it in
+            if name == 0 { mut name = "" }
+            mut c = emit_call("graph_edge", gp_args(emit_str(name), emit_str(ty_name(el)), size))
+            __mem_store(g_gp_ecall + r * 8, c)
+            mut e = gp_stmt(emit_let(gp_edge_var(r), TY_I64, c))
+        }
     }
 }
 
@@ -4807,7 +4980,7 @@ fn gp_port_add(a: i64, e: i64) (r: i64)
     let p: i64 = 0
     mut p = __mem_load(a)
     if g_gp_ports >= 8192 {
-        mut r = error_at(cur_line(), "too many connections in a graph (limit 8191)", 0)
+        mut r = error_at(cur_line(), "too many connections in the graphs of a program (limit 8191)", 0)
     } else {
         __mem_store(g_gp_port + g_gp_ports * 16, e)
         __mem_store(g_gp_port + g_gp_ports * 16 + 8, 0)
@@ -4883,23 +5056,39 @@ fn gp_type_ok(t: i64) (r: i64)
     if t >= TY_I8 && t <= TY_F64 { mut r = 1 }
 }
 
-// The host is a group in all nodes of a graph or in none.
-fn gp_check_group(nd: i64, host: i64, group: i64) (r: i64)
+// 1 when one of the n nodes of the table at has the host, and as a group
+// where group is 0 or the other way round.
+fn gp_group_differs(at: i64, n: i64, host: i64, group: i64) (r: i64)
 {
     let i: i64 = 0
     let p: i64 = 0
     mut r = 0
-    while i < g_gp_nodes {
-        mut p = g_gp_node + i * 64
+    while i < n {
+        mut p = at + i * 80
         if __mem_load(p + 8) != 0 && r == 0 {
             if my_str_eq(__mem_load(p + 8), host) == 1 {
-                if __mem_load(p + 56) != group {
-                    mut r = error_at(__mem_load(nd + 16), "a host is a group (@HOST[]/) in all nodes or in none", host)
-                    mut r = 1
-                }
+                if __mem_load(p + 56) != group { mut r = 1 }
             }
         }
         mut i = i + 1
+    }
+}
+
+// The host is a group in all nodes of the graphs of a program or in none.
+fn gp_check_group(nd: i64, host: i64, group: i64) (r: i64)
+{
+    let g: i64 = 0
+    let rec: i64 = 0
+    mut r = gp_group_differs(g_gp_node, g_gp_nodes, host, group)
+    while g < g_gp_graphs {
+        mut rec = g_gp_graph + g * 256
+        if g != g_gp_cur && r == 0 {
+            mut r = gp_group_differs(__mem_load(rec + 40), __mem_load(rec + 48), host, group)
+        }
+        mut g = g + 1
+    }
+    if r == 1 {
+        mut r = error_at(__mem_load(nd + 16), "a host is a group (@HOST[]/) in all nodes or in none", host)
     }
     if group == 1 {
         if my_str_eq(host, "here") == 1 {
@@ -4964,7 +5153,7 @@ fn gp_parse_node() (r: i64)
         if host != 0 {
             if gp_edge_find(name) >= 0 { mut e = error_at(line, "an edge belongs to no host, only a node does", name) }
         }
-        mut nd = g_gp_node + g_gp_nodes * 64
+        mut nd = g_gp_node + g_gp_nodes * 80
         __mem_store(nd, name)
         __mem_store(nd + 8, host)
         __mem_store(nd + 16, line)
@@ -4985,6 +5174,7 @@ fn gp_parse_node() (r: i64)
         if is_op(40) == 1 && cur_line() == line {
             mut ta = g_tok_idx
             __mem_store(nd + 32, gp_parse_args(name))
+            __mem_store(nd + 64, clo_free_names(ta, g_tok_idx, 0, 0))
             mut ta = (ta << 20) + g_tok_idx - 1
         }
         // where it is
@@ -5107,11 +5297,11 @@ fn gp_parse_chain() (r: i64)
             if nd >= 0 && prev >= 0 {
                 // an edge without a name, with the line of its reader
                 mut e = gp_edge_add(0, 0, emit_int(8), line)
-                mut r = gp_port_add(g_gp_node + prev * 64 + 48, e)
-                mut r = gp_port_add(g_gp_node + nd * 64 + 40, e)
+                mut r = gp_port_add(g_gp_node + prev * 80 + 48, e)
+                mut r = gp_port_add(g_gp_node + nd * 80 + 40, e)
             }
-            if nd >= 0 && prev < 0 { __mem_store(g_gp_node + nd * 64 + 40, __mem_load(before)) }
-            if nd < 0 && prev >= 0 { __mem_store(g_gp_node + prev * 64 + 48, __mem_load(here)) }
+            if nd >= 0 && prev < 0 { __mem_store(g_gp_node + nd * 80 + 40, __mem_load(before)) }
+            if nd < 0 && prev >= 0 { __mem_store(g_gp_node + prev * 80 + 48, __mem_load(here)) }
             if nd < 0 && prev < 0 {
                 mut r = error_at(line, "two edges follow each other: a node must stand between them", 0)
             }
@@ -5136,25 +5326,77 @@ fn gp_parse_chain() (r: i64)
     mut r = 0
 }
 
-// The statements between the braces of the graph named name.
-fn gp_parse(name: string, line: i64) (r: i64)
+// Count for every edge of the open graph the nodes that write it and
+// those that read it.
+fn gp_directions() (r: i64)
+{
+    let i: i64 = 0
+    let nd: i64 = 0
+    let p: i64 = 0
+    let e: i64 = 0
+    while i < g_gp_nodes {
+        mut nd = g_gp_node + i * 80
+        mut p = __mem_load(nd + 40)
+        while p > 0 {
+            mut e = g_gp_edge + __mem_load(g_gp_port + p * 16) * 48
+            __mem_store(e + 32, __mem_load(e + 32) + 1)
+            mut p = __mem_load(g_gp_port + p * 16 + 8)
+        }
+        mut p = __mem_load(nd + 48)
+        while p > 0 {
+            mut e = g_gp_edge + __mem_load(g_gp_port + p * 16) * 48
+            __mem_store(e + 24, __mem_load(e + 24) + 1)
+            mut p = __mem_load(g_gp_port + p * 16 + 8)
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The parameters of the open graph: those that are edges come first, and
+// are its first edges.
+fn gp_parse_params(params: i64, line: i64) (r: i64)
+{
+    let p: i64 = 0
+    let par: i64 = 0
+    let ty: i64 = 0
+    let rest: i64 = 0
+    mut g_gp_params = params
+    mut p = params
+    while p > 0 {
+        mut par = __mem_load(g_ast_a + p * 8)
+        mut ty = __mem_load(g_ast_a + par * 8)
+        if ty == 0 {
+            mut r = error_at(line, "a parameter of a graph needs a type: chan<TYPE> for an edge", __mem_load(g_ast_val + par * 8))
+            mut ty = TY_I64
+        }
+        if ty_kind(ty) == TYK_CHAN {
+            if rest == 1 {
+                mut r = error_at(line, "the edges come first among the parameters of a graph: those it reads, those it writes, then its arguments", __mem_load(g_ast_val + par * 8))
+            }
+            if gp_type_ok(ty_of(ty)) == 0 {
+                mut r = error_at(line, "a value of this type cannot go through an edge (the number types and msg can)", ty_name(ty_of(ty)))
+            }
+            mut r = gp_edge_add(__mem_load(g_ast_val + par * 8), ty_of(ty), 0, line)
+        } else {
+            mut rest = 1
+        }
+        mut p = __mem_load(g_ast_b + p * 8)
+    }
+    mut r = 0
+}
+
+// The statements between the braces of the graph named name, whose word
+// graph is the token kw.
+fn gp_parse(name: string, line: i64, params: i64, kw: i64) (r: i64)
 {
     let at: i64 = 0
-    if g_gp_line != 0 {
-        mut r = error_at(line, "a program has one graph of coroutines", name)
+    if gp_find(name) >= 0 {
+        mut r = error_at(line, "there is a graph of this name already", name)
     }
-    mut g_gp_name = name
-    mut g_gp_line = line
-    mut g_gp_where = line
-    if g_gp_edge == 0 {
-        mut g_gp_edge = malloc(49152)
-        mut g_gp_node = malloc(65536)
-        mut g_gp_port = malloc(131072)
-        mut g_gp_st = malloc(24576)
-        mut g_gp_nat = malloc(90112)
-        mut g_gp_eat = malloc(65536)
-        mut g_gp_use = malloc(196608)
-    }
+    mut r = gp_new(name, line)
+    mut g_gp_kw = kw
+    mut r = gp_parse_params(params, line)
     mut g_gp_open = __mem_load(g_tok_end + (g_tok_idx - 1) * 8)
     let kind: i64 = 0
     while is_op(125) == 0 && cur_type() != 0 {
@@ -5187,6 +5429,7 @@ fn gp_parse(name: string, line: i64) (r: i64)
     } else {
         mut r = error_at(line, "the graph has no closing brace", name)
     }
+    mut r = gp_directions()
 }
 
 // The function named name, or 0.
@@ -5221,15 +5464,13 @@ fn gp_port_count(p: i64) (r: i64)
     }
 }
 
-// Node nd uses the edge e with the type t (0: it does not say); way is 24
-// for writing, 32 for reading.
-fn gp_edge_use(nd: i64, e: i64, t: i64, way: i64) (r: i64)
+// Node nd uses the edge e with the type t (0: it does not say).
+fn gp_edge_use(nd: i64, e: i64, t: i64) (r: i64)
 {
     let p: i64 = 0
     let have: i64 = 0
     mut r = 0
     mut p = g_gp_edge + e * 48
-    __mem_store(p + way, __mem_load(p + way) + 1)
     mut have = __mem_load(p + 8)
     if t != 0 {
         if have == 0 {
@@ -5307,7 +5548,7 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
                     if ok == 0 {
                         mut r = error_at(__mem_load(nd + 16), "this parameter gets a channel of the graph, so its type is chan<TYPE>", __mem_load(g_ast_val + par * 8))
                     }
-                    mut r = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), t, 32 - way * 8)
+                    mut r = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), t)
                     mut params = __mem_load(g_ast_b + params * 8)
                     mut p = __mem_load(g_gp_port + p * 16 + 8)
                 }
@@ -5332,70 +5573,240 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
             mut r = error_at(__mem_load(nd + 16), "a node is a coroutine (coro), or a function that takes one value from an edge and gives one", __mem_load(nd))
         } else {
             mut par = __mem_load(g_ast_a + params * 8)
-            mut r = gp_edge_use(nd, __mem_load(g_gp_port + __mem_load(nd + 40) * 16), __mem_load(g_ast_a + par * 8), 32)
+            mut r = gp_edge_use(nd, __mem_load(g_gp_port + __mem_load(nd + 40) * 16), __mem_load(g_ast_a + par * 8))
             if nout == 1 {
                 mut par = __mem_load(g_ast_a + rets * 8)
-                mut r = gp_edge_use(nd, __mem_load(g_gp_port + __mem_load(nd + 48) * 16), __mem_load(g_ast_a + par * 8), 24)
+                mut r = gp_edge_use(nd, __mem_load(g_gp_port + __mem_load(nd + 48) * 16), __mem_load(g_ast_a + par * 8))
             }
         }
     }
     mut r = 0
 }
 
-// Every edge needs nodes at both ends, and its type in the call of
-// graph_edge, which stands among the statements of main in the order of
-// the edges.
+// Every edge that the open graph declares needs nodes at both ends, and
+// its type in the call of graph_edge.
 fn gp_edge_types() (r: i64)
 {
     let i: i64 = 0
     let e: i64 = 0
-    let l: i64 = 0
     let c: i64 = 0
     let t: i64 = 0
-    mut l = g_gp_code
     while i < g_gp_edges {
         mut e = g_gp_edge + i * 48
         if __mem_load(e + 8) == 0 { __mem_store(e + 8, TY_I64) }
-        if __mem_load(e + 24) == 0 {
-            mut r = error_at(__mem_load(e + 16), "no node writes this edge", __mem_load(e))
+        if __mem_load(e + 40) != 0 {
+            if __mem_load(e + 24) == 0 {
+                mut r = error_at(__mem_load(e + 16), "no node writes this edge", __mem_load(e))
+            }
+            if __mem_load(e + 32) == 0 {
+                mut r = error_at(__mem_load(e + 16), "no node reads this edge", __mem_load(e))
+            }
+            // graph_edge(NAME, TYPE, SIZE)
+            mut c = __mem_load(g_gp_ecall + i * 8)
+            mut c = __mem_load(g_ast_b + __mem_load(g_ast_a + c * 8) * 8)
+            mut t = emit_str(ty_name(__mem_load(e + 8)))
+            __mem_store(g_ast_a + c * 8, t)
         }
-        if __mem_load(e + 32) == 0 {
-            mut r = error_at(__mem_load(e + 16), "no node reads this edge", __mem_load(e))
-        }
-        mut c = 0
-        while c == 0 {
-            mut c = __mem_load(g_ast_a + l * 8)
-            mut l = __mem_load(g_ast_b + l * 8)
-            if __mem_load(g_ast_kind + c * 8) != 4 { mut c = 0 }
-        }
-        // graph_edge(NAME, TYPE, SIZE)
-        mut c = __mem_load(g_ast_b + __mem_load(g_ast_a + c * 8) * 8)
-        mut t = emit_str(ty_name(__mem_load(e + 8)))
-        __mem_store(g_ast_a + c * 8, t)
         mut i = i + 1
     }
     mut r = 0
 }
 
-// The call NAME(node i, edge) for every port of the list p.
+// The node nd is the graph g: compare its edges and its arguments with
+// the parameters of the graph, which are the edges it reads, then those it
+// writes, then its arguments.
+fn gp_check_use(nd: i64, g: i64) (r: i64)
+{
+    let rec: i64 = 0
+    let params: i64 = 0
+    let par: i64 = 0
+    let ty: i64 = 0
+    let nin: i64 = 0
+    let nout: i64 = 0
+    let way: i64 = 0
+    let p: i64 = 0
+    let k: i64 = 0
+    let ge: i64 = 0
+    let ok: i64 = 0
+    mut rec = g_gp_graph + g * 256
+    mut params = __mem_load(rec + 144)
+    mut nin = gp_port_count(__mem_load(nd + 40))
+    mut nout = gp_port_count(__mem_load(nd + 48))
+    if __mem_load(nd + 56) == 1 {
+        mut r = error_at(__mem_load(nd + 16), "a graph does not run on a group of hosts as a whole (@HOST[]/); its nodes can", __mem_load(nd))
+    }
+    if gp_count(params) != nin + nout + gp_count(__mem_load(nd + 32)) {
+        mut r = gp_count_error(nd, nin, nout, gp_count(__mem_load(nd + 32)), gp_count(params))
+    } else {
+        while way < 2 {
+            mut p = __mem_load(nd + 40 + way * 8)
+            while p > 0 {
+                mut par = __mem_load(g_ast_a + params * 8)
+                mut ty = __mem_load(g_ast_a + par * 8)
+                if ty_kind(ty) == TYK_CHAN {
+                    // edge k of the graph: read there, or written
+                    mut ge = __mem_load(rec + 24) + k * 48
+                    mut ok = 0
+                    if way == 0 {
+                        if __mem_load(ge + 32) > 0 { mut ok = 1 }
+                    } else {
+                        if __mem_load(ge + 24) > 0 { mut ok = 1 }
+                    }
+                    if ok == 0 {
+                        if way == 0 {
+                            mut r = error_at(__mem_load(nd + 16), "the node reads an edge where the graph writes its parameter", __mem_load(g_ast_val + par * 8))
+                        } else {
+                            mut r = error_at(__mem_load(nd + 16), "the node writes an edge where the graph reads its parameter", __mem_load(g_ast_val + par * 8))
+                        }
+                    }
+                    mut r = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), ty_of(ty))
+                } else {
+                    mut r = error_at(__mem_load(nd + 16), "this parameter of the graph gets an edge of the node, so its type is chan<TYPE>", __mem_load(g_ast_val + par * 8))
+                }
+                mut k = k + 1
+                mut params = __mem_load(g_ast_b + params * 8)
+                mut p = __mem_load(g_gp_port + p * 16 + 8)
+            }
+            mut way = way + 1
+        }
+        // the rest are its arguments
+        while params != 0 {
+            mut par = __mem_load(g_ast_a + params * 8)
+            if ty_kind(__mem_load(g_ast_a + par * 8)) == TYK_CHAN {
+                mut r = error_at(__mem_load(nd + 16), "this parameter gets an argument of the node, not an edge: the edges come first", __mem_load(g_ast_val + par * 8))
+            }
+            mut params = __mem_load(g_ast_b + params * 8)
+        }
+    }
+    mut r = 0
+}
+
+// Look at the nodes of the open graph: what each one is, and what that
+// says about the types of its edges.  Then the parameters that are edges:
+// each is read or written, and those that are read come first.  before is
+// how many errors the program had when it was read.
+fn gp_check(before: i64) (r: i64)
+{
+    let i: i64 = 0
+    let nd: i64 = 0
+    let f: i64 = 0
+    let g: i64 = 0
+    let e: i64 = 0
+    let wrote: i64 = 0
+    let bad: i64 = 0
+    mut bad = g_compile_errors
+    if g_gp_nodes == 0 && before == 0 {
+        mut r = error_at(g_gp_line, "this graph has no nodes", g_gp_name)
+    }
+    while i < g_gp_nodes {
+        mut nd = g_gp_node + i * 80
+        mut f = gp_function(__mem_load(nd))
+        mut g = gp_find(__mem_load(nd))
+        if f != 0 {
+            mut r = gp_check_node(nd, f)
+        } else {
+            if g >= 0 {
+                __mem_store(nd + 72, g + 1)
+                mut e = g_gp_graph + g * 256
+                __mem_store(e + 200, __mem_load(e + 200) + 1)
+                mut r = gp_check_use(nd, g)
+            } else {
+                mut r = error_at(__mem_load(nd + 16), "there is no edge, coroutine, function or graph with this name", __mem_load(nd))
+            }
+        }
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_gp_edges {
+        mut e = g_gp_edge + i * 48
+        if __mem_load(e + 40) == 0 {
+            if __mem_load(e + 24) > 0 {
+                if __mem_load(e + 32) > 0 {
+                    mut r = error_at(g_gp_line, "a graph reads an edge that is its parameter, or writes it, not both", __mem_load(e))
+                }
+                mut wrote = 1
+            } else {
+                if __mem_load(e + 32) == 0 {
+                    mut r = error_at(g_gp_line, "no node of the graph uses this parameter", __mem_load(e))
+                } else {
+                    if wrote == 1 {
+                        mut r = error_at(g_gp_line, "the edges that a graph reads come first among its parameters, then those it writes", __mem_load(e))
+                    }
+                }
+            }
+        }
+        mut i = i + 1
+    }
+    if g_compile_errors == bad { mut r = gp_edge_types() }
+    mut r = 0
+}
+
+// No graph stands in itself: look at the graphs that are nodes of the
+// graph g, and at theirs.
+fn gp_walk(g: i64) (r: i64)
+{
+    let rec: i64 = 0
+    let i: i64 = 0
+    let nd: i64 = 0
+    let h: i64 = 0
+    mut rec = g_gp_graph + g * 256
+    __mem_store(rec + 208, 1)
+    while i < __mem_load(rec + 48) {
+        mut nd = __mem_load(rec + 40) + i * 80
+        mut h = __mem_load(nd + 72) - 1
+        if h >= 0 {
+            if __mem_load(g_gp_graph + h * 256 + 208) == 1 {
+                mut r = error_at(__mem_load(nd + 16), "a graph cannot stand in itself, directly or through other graphs", __mem_load(nd))
+            }
+            if __mem_load(g_gp_graph + h * 256 + 208) == 0 { mut r = gp_walk(h) }
+        }
+        mut i = i + 1
+    }
+    __mem_store(rec + 208, 2)
+    mut r = 0
+}
+
+// The calls NAME(node i, edge) for the ports of the list p.
 fn gp_port_calls(name: string, i: i64, p: i64) (r: i64)
 {
+    let a: i64 = 0
     while p > 0 {
-        mut r = gp_stmt(emit_call(name, gp_args(emit_int(i), emit_int(__mem_load(g_gp_port + p * 16)), 0)))
+        mut a = gp_args(emit_ident(gp_node_var(i)), emit_ident(gp_edge_var(__mem_load(g_gp_port + p * 16))), 0)
+        mut r = gp_stmt(emit_call(name, a))
         mut p = __mem_load(g_gp_port + p * 16 + 8)
     }
     mut r = 0
 }
 
-// The arguments of __coro_create for the node nd with the function f: the
-// coroutine, its channels and its own arguments.
-fn gp_create(nd: i64, f: i64) (r: i64)
+// The name in front of the list of identifiers l, unless it is there: the
+// list.
+fn gp_free_add(l: i64, name: string) (r: i64)
+{
+    let q: i64 = 0
+    let have: i64 = 0
+    mut q = l
+    while q > 0 {
+        if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + q * 8) * 8), name) == 1 { mut have = 1 }
+        mut q = __mem_load(g_ast_b + q * 8)
+    }
+    mut r = l
+    if have == 0 { mut r = emit_stmtlist(emit_ident(name), l) }
+}
+
+// The closure that makes the coroutine of a copy of the node nd with the
+// function f: || __coro_create(f, its channels, its arguments).  A function
+// of one value is run by a coroutine of the library.  The closure takes
+// over the variables of its arguments and those with the numbers of its
+// edges (as parse_closure notes them).
+fn gp_closure(nd: i64, f: i64) (r: i64)
 {
     let head: i64 = 0
     let last: i64 = 0
     let w: i64 = 0
     let way: i64 = 0
     let p: i64 = 0
+    let fr: i64 = 0
+    let ev: string = 0
     let get: string = 0
     let name: string = 0
     mut name = __mem_load(nd)
@@ -5403,13 +5814,16 @@ fn gp_create(nd: i64, f: i64) (r: i64)
         mut name = "graph_map"
         if __mem_load(nd + 48) == 0 { mut name = "graph_each" }
     }
+    mut fr = __mem_load(nd + 64)
     mut head = emit_stmtlist(emit_ident(name), 0)
     mut last = head
     mut get = "graph_reads"
     while way < 2 {
         mut p = __mem_load(nd + 40 + way * 8)
         while p > 0 {
-            mut w = emit_stmtlist(emit_call(get, gp_args(emit_int(__mem_load(g_gp_port + p * 16)), 0, 0)), 0)
+            mut ev = gp_edge_var(__mem_load(g_gp_port + p * 16))
+            mut fr = gp_free_add(fr, ev)
+            mut w = emit_stmtlist(emit_call(get, gp_args(emit_ident(ev), 0, 0)), 0)
             __mem_store(g_ast_b + last * 8, w)
             mut last = w
             mut p = __mem_load(g_gp_port + p * 16 + 8)
@@ -5423,13 +5837,99 @@ fn gp_create(nd: i64, f: i64) (r: i64)
         mut w = __mem_load(nd + 32)
     }
     __mem_store(g_ast_b + last * 8, w)
-    mut r = emit_call("__coro_create", head)
+    mut w = emit_call("__coro_create", head)
+    __mem_store(g_ast_line + w * 8, __mem_load(nd + 16))
+    mut fr = emit_node(28, 0, 0, fr, 0)
+    mut r = emit_node(27, 0, 0, w, fr)
     __mem_store(g_ast_line + r * 8, __mem_load(nd + 16))
+    mut r = r + 0
 }
 
-// After the whole program is read: check the graph and write the function
-// main that describes and runs it.
-fn gp_lower() (r: i64)
+// The node i of the open graph is a graph: the call of its function for
+// every copy, between graph_enter and graph_leave.
+//   let graph.xI = 0
+//   let graph.mI = graph_uses(COPIES)   let graph.cI = 0
+//   while graph.cI < graph.mI {
+//       graph_enter(NAME, HOST, graph.cI)
+//       mut graph.xI = NAME.graph(the edges it reads, writes, the arguments)
+//       graph_leave()
+//       mut graph.cI = graph.cI + 1
+//   }
+// and without [COPIES] the three lines in the loop alone.
+fn gp_write_use(i: i64) (r: i64)
+{
+    let nd: i64 = 0
+    let host: string = 0
+    let name: string = 0
+    let head: i64 = 0
+    let last: i64 = 0
+    let w: i64 = 0
+    let way: i64 = 0
+    let p: i64 = 0
+    let c: i64 = 0
+    let body: i64 = 0
+    let cv: string = 0
+    let mv: string = 0
+    let xv: string = 0
+    mut nd = g_gp_node + i * 80
+    mut name = __mem_load(nd)
+    mut host = __mem_load(nd + 8)
+    if host == 0 { mut host = "" }
+    while way < 2 {
+        mut p = __mem_load(nd + 40 + way * 8)
+        while p > 0 {
+            mut w = emit_stmtlist(emit_ident(gp_edge_var(__mem_load(g_gp_port + p * 16))), 0)
+            if head == 0 {
+                mut head = w
+            } else {
+                __mem_store(g_ast_b + last * 8, w)
+            }
+            mut last = w
+            mut p = __mem_load(g_gp_port + p * 16 + 8)
+        }
+        mut way = way + 1
+    }
+    mut w = __mem_load(nd + 32)
+    if head == 0 {
+        mut head = w
+    } else {
+        __mem_store(g_ast_b + last * 8, w)
+    }
+    mut c = emit_call(gp_fn_name(name), head)
+    __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
+    mut cv = str_join("graph.c", int_text(i))
+    mut mv = str_join("graph.m", int_text(i))
+    mut xv = str_join("graph.x", int_text(i))
+    mut r = gp_stmt(emit_let(xv, TY_I64, emit_int(0)))
+    if __mem_load(nd + 24) == 0 {
+        mut r = gp_stmt(emit_call("graph_enter", gp_args(emit_str(name), emit_str(host), emit_int(0))))
+        mut r = gp_stmt(gp_set(xv, c))
+        mut r = gp_stmt(emit_call("graph_leave", 0))
+    } else {
+        mut r = gp_stmt(emit_let(mv, TY_I64, emit_call("graph_uses", gp_args(__mem_load(nd + 24), 0, 0))))
+        mut r = gp_stmt(emit_let(cv, TY_I64, emit_int(0)))
+        mut body = emit_stmtlist(gp_set(cv, emit_binop(43, emit_ident(cv), emit_int(1))), 0)
+        mut body = emit_stmtlist(emit_call("graph_leave", 0), body)
+        mut body = emit_stmtlist(gp_set(xv, c), body)
+        mut body = emit_stmtlist(emit_call("graph_enter", gp_args(emit_str(name), emit_str(host), emit_ident(cv))), body)
+        mut r = gp_stmt(emit_while(emit_binop(60, emit_ident(cv), emit_ident(mv)), body))
+    }
+    mut r = 0
+}
+
+// The function of the open graph: its lets and edges, which are there,
+// then its nodes.
+//   fn NAME.graph(PARAMETERS) (graph.r: i64) {
+//       let size: i64 = 64
+//       let graph.e2: i64 = graph_edge("mid", "i64", size)
+//       let graph.n0: i64 = graph_node("square", "", 1)
+//       graph_in(graph.n0, from)   graph_out(graph.n0, graph.e2)
+//       graph_made(graph.n0, || __coro_create(square, graph_reads(from), graph_writes(graph.e2)))
+//       ...
+//       mut graph.r = 0
+//   }
+// A parameter that is an edge has the number of the edge.
+fn gp_write() (r: i64)
 {
     let i: i64 = 0
     let nd: i64 = 0
@@ -5437,66 +5937,167 @@ fn gp_lower() (r: i64)
     let host: string = 0
     let copies: i64 = 0
     let params: i64 = 0
-    let bad: i64 = 0
-    mut bad = g_compile_errors
-    if gp_function("main") != 0 {
-        mut r = error_at(g_gp_line, "a program with a graph cannot have a function main", 0)
-    }
-    if gp_function("graph_run") == 0 {
-        mut r = error_at(g_gp_line, "a graph of coroutines needs the library: import \"lib/graph.al\"", g_gp_name)
-    }
-    if g_graph_block_count > 0 {
-        mut r = error_at(g_gp_line, "a program has either a graph of coroutines or graphs from source() to sink()", g_gp_name)
-    }
-    if g_gp_nodes == 0 && bad == 0 {
-        mut r = error_at(g_gp_line, "this graph has no nodes", g_gp_name)
-    }
+    let last: i64 = 0
+    let p: i64 = 0
+    let par: i64 = 0
+    let ty: i64 = 0
+    let w: i64 = 0
     while i < g_gp_nodes {
-        mut nd = g_gp_node + i * 64
-        mut f = gp_function(__mem_load(nd))
-        if f == 0 {
-            mut r = error_at(__mem_load(nd + 16), "there is no edge, coroutine or function with this name", __mem_load(nd))
+        mut nd = g_gp_node + i * 80
+        if __mem_load(nd + 72) != 0 {
+            mut r = gp_write_use(i)
         } else {
-            mut r = gp_check_node(nd, f)
+            mut host = __mem_load(nd + 8)
+            if host == 0 { mut host = "" }
+            mut copies = __mem_load(nd + 24)
+            if copies == 0 { mut copies = emit_int(1) }
+            mut f = emit_call("graph_node", gp_args(emit_str(__mem_load(nd)), emit_str(host), copies))
+            mut r = gp_stmt(emit_let(gp_node_var(i), TY_I64, f))
+            if __mem_load(nd + 56) == 1 {
+                mut r = gp_stmt(emit_call("graph_group", gp_args(emit_ident(gp_node_var(i)), 0, 0)))
+            }
+            mut r = gp_port_calls("graph_in", i, __mem_load(nd + 40))
+            mut r = gp_port_calls("graph_out", i, __mem_load(nd + 48))
+            mut f = gp_closure(nd, gp_function(__mem_load(nd)))
+            mut r = gp_stmt(emit_call("graph_made", gp_args(emit_ident(gp_node_var(i)), f, 0)))
         }
         mut i = i + 1
     }
-    if g_compile_errors == bad { mut r = gp_edge_types() }
+    mut r = gp_stmt(gp_set("graph.r", emit_int(0)))
+    mut p = g_gp_params
+    while p > 0 {
+        mut par = __mem_load(g_ast_a + p * 8)
+        mut ty = __mem_load(g_ast_a + par * 8)
+        if ty == 0 { mut ty = TY_I64 }
+        if ty_kind(ty) == TYK_CHAN { mut ty = TY_I64 }
+        mut w = emit_stmtlist(emit_param(__mem_load(g_ast_val + par * 8), ty), 0)
+        if params == 0 {
+            mut params = w
+        } else {
+            __mem_store(g_ast_b + last * 8, w)
+        }
+        mut last = w
+        mut p = __mem_load(g_ast_b + p * 8)
+    }
+    mut g_is_coro = 0
+    mut f = emit_func(gp_fn_name(g_gp_name), params, gp_args(emit_param("graph.r", TY_I64), 0, 0), g_gp_code)
+    if f < g_ast_cap { __mem_store(g_fn_where + f * 8, g_gp_where) }
+    mut g_func_list = emit_stmtlist(f, g_func_list)
+    mut r = 0
+}
+
+// The number in the name graph.eN of a variable, or -1.
+fn gp_edge_of_var(name: string) (r: i64)
+{
+    let i: i64 = 0
+    let c: i64 = 0
+    let pre: string = 0
+    mut pre = "graph.e"
+    mut r = 0
+    while i < 7 && r == 0 {
+        if __byte_load(name, i) != __byte_load(pre, i) { mut r = 0 - 1 }
+        mut i = i + 1
+    }
+    if r == 0 {
+        mut c = __byte_load(name, i)
+        if c < 48 || c > 57 { mut r = 0 - 1 }
+        while c >= 48 && c <= 57 {
+            mut r = r * 10 + c - 48
+            mut i = i + 1
+            mut c = __byte_load(name, i)
+        }
+        if c != 0 { mut r = 0 - 1 }
+    }
+}
+
+// After the whole program is read: check the graphs, write the function
+// of each, and the function main that runs the graph of the program:
+//   fn main(graph.argc, graph.argv) (graph.r: i64) {
+//       graph_begin(NAME, graph.argc, graph.argv)
+//       mut graph.r = NAME.graph()
+//       mut graph.r = graph_run()
+//   }
+// That is the graph without parameters that no graph uses as a node.
+fn gp_lower() (r: i64)
+{
+    let g: i64 = 0
+    let rec: i64 = 0
+    let f: i64 = 0
+    let params: i64 = 0
+    let body: i64 = 0
+    let bad: i64 = 0
+    mut r = gp_keep()
+    mut bad = g_compile_errors
+    if gp_function("graph_run") == 0 {
+        mut r = error_at(__mem_load(g_gp_graph + 8), "a graph needs the library: import \"lib/graph.al\"", __mem_load(g_gp_graph))
+    }
+    if g_graph_block_count > 0 {
+        mut r = error_at(__mem_load(g_gp_graph + 8), "a program has either a graph of coroutines or graphs from source() to sink()", __mem_load(g_gp_graph))
+    }
+    while g < g_gp_graphs {
+        mut r = gp_open(g)
+        if gp_function(g_gp_name) != 0 {
+            mut r = error_at(g_gp_line, "a graph and a function or coroutine of the program have the same name", g_gp_name)
+        }
+        mut r = gp_check(bad)
+        mut g = g + 1
+    }
+    mut r = gp_keep()
+    mut g = 0
+    while g < g_gp_graphs {
+        if __mem_load(g_gp_graph + g * 256 + 208) == 0 { mut r = gp_walk(g) }
+        mut g = g + 1
+    }
+    // the graph of the program
+    mut g_gp_main = 0
+    mut g = 0
+    while g < g_gp_graphs {
+        mut rec = g_gp_graph + g * 256
+        if __mem_load(rec + 144) == 0 && __mem_load(rec + 200) == 0 {
+            if g_gp_main == 0 {
+                mut g_gp_main = g + 1
+            } else {
+                mut r = error_at(__mem_load(rec + 8), "a program has one graph that runs: the one without parameters that no graph uses as a node", __mem_load(rec))
+            }
+        }
+        mut g = g + 1
+    }
+    if g_gp_main > 0 {
+        if gp_function("main") != 0 {
+            mut rec = g_gp_graph + (g_gp_main - 1) * 256
+            mut r = error_at(__mem_load(rec + 8), "a program with a graph that runs (one without parameters) cannot have a function main", __mem_load(rec))
+        }
+    }
     if g_compile_errors == 0 {
-        mut i = 0
-        while i < g_gp_nodes {
-            mut nd = g_gp_node + i * 64
-            mut host = __mem_load(nd + 8)
-            if host == 0 { mut host = "here" }
-            mut copies = __mem_load(nd + 24)
-            if copies == 0 { mut copies = emit_int(1) }
-            mut r = gp_stmt(emit_call("graph_node", gp_args(emit_str(__mem_load(nd)), emit_str(host), copies)))
-            if __mem_load(nd + 56) == 1 { mut r = gp_stmt(emit_call("graph_group", gp_args(emit_int(i), 0, 0))) }
-            mut r = gp_port_calls("graph_in", i, __mem_load(nd + 40))
-            mut r = gp_port_calls("graph_out", i, __mem_load(nd + 48))
-            mut i = i + 1
+        mut g = 0
+        while g < g_gp_graphs {
+            mut r = gp_open(g)
+            mut r = gp_write()
+            mut g = g + 1
         }
-        mut r = gp_stmt(emit_call("graph_link", 0))
-        mut i = 0
-        while i < g_gp_nodes {
-            mut nd = g_gp_node + i * 64
-            mut f = gp_create(nd, gp_function(__mem_load(nd)))
-            mut f = emit_call("graph_start", gp_args(emit_int(i), f, 0))
-            mut copies = emit_binop(15677, emit_call("graph_more", gp_args(emit_int(i), 0, 0)), emit_int(1))
-            mut r = gp_stmt(emit_while(copies, emit_stmtlist(f, 0)))
-            mut i = i + 1
+        if g_gp_main > 0 {
+            mut r = gp_open(g_gp_main - 1)
+            mut body = emit_stmtlist(gp_set("graph.r", emit_call("graph_run", 0)), 0)
+            mut body = emit_stmtlist(gp_set("graph.r", emit_call(gp_fn_name(g_gp_name), 0)), body)
+            mut f = gp_args(emit_str(g_gp_name), emit_ident("graph.argc"), emit_ident("graph.argv"))
+            mut body = emit_stmtlist(emit_call("graph_begin", f), body)
+            mut params = gp_args(emit_param("graph.argc", TY_I64), emit_param("graph.argv", TY_I64), 0)
+            mut g_is_coro = 0
+            mut f = emit_func("main", params, gp_args(emit_param("graph.r", TY_I64), 0, 0), body)
+            if f < g_ast_cap { __mem_store(g_fn_where + f * 8, g_gp_where) }
+            mut g_func_list = emit_stmtlist(f, g_func_list)
         }
-        mut f = emit_let("graph.r", 0, emit_call("graph_run", 0))
-        __mem_store(g_ast_c + f * 8, 1)
-        mut r = gp_stmt(f)
-        // the first statement: the program's arguments
-        mut f = gp_args(emit_str(g_gp_name), emit_ident("graph.argc"), emit_ident("graph.argv"))
-        mut g_gp_code = emit_stmtlist(emit_call("graph_begin", f), g_gp_code)
-        mut params = gp_args(emit_param("graph.argc", TY_I64), emit_param("graph.argv", TY_I64), 0)
-        mut g_is_coro = 0
-        mut f = emit_func("main", params, gp_args(emit_param("graph.r", TY_I64), 0, 0), g_gp_code)
-        if f < g_ast_cap { __mem_store(g_fn_where + f * 8, g_gp_where) }
-        mut g_func_list = emit_stmtlist(f, g_func_list)
+    }
+    // for --emit-graph: the graph of the program is the open one, or none
+    if g_gp_main > 0 {
+        mut r = gp_open(g_gp_main - 1)
+    } else {
+        mut r = gp_keep()
+        mut g_gp_line = 0
+        mut g_gp_edges = 0
+        mut g_gp_nodes = 0
+        mut g_gp_nst = 0
+        mut g_gp_nuse = 0
     }
     mut r = 0
 }
@@ -5509,6 +6110,8 @@ fn parse_graph() (r: i64)
     let name: string = 0
     let t: i64 = 0
     let old: i64 = 0
+    let kw: i64 = 0
+    let params: i64 = 0
     mut line = cur_line()
     mut t = g_tok_idx + 1
     if __mem_load(g_tok_type + t * 8) == 1 {
@@ -5523,13 +6126,16 @@ fn parse_graph() (r: i64)
         mut r = parse_graph_uri()
     } else {
         if name == 0 { mut name = "main" }
-        mut g_gp_kw = g_tok_idx
+        mut kw = g_tok_idx
         mut g_tok_idx = t
+        mut g_bool_var_count = 0
+        mut g_chan_var_n = 0
+        if is_op(40) == 1 { mut params = parse_params() }
         if is_op(123) == 1 {
             mut r = advance()
-            mut r = gp_parse(name, line)
+            mut r = gp_parse(name, line, params, kw)
         } else {
-            mut r = error_at(line, "expected { after the name of the graph", name)
+            mut r = error_at(line, "expected { after the name of the graph or its parameters", name)
         }
     }
 }
@@ -7433,7 +8039,7 @@ fn do_parse(arg1_ptr: string) (r: i64)
         mut g_reading = 1
         mut r = parse_program()
         mut r = ty_resolve()
-        if g_gp_line != 0 { mut r = gp_lower() }
+        if g_gp_graphs > 0 { mut r = gp_lower() }
         mut g_reading = 0
         mut r = 0
         if g_compile_errors > 0 {
@@ -21481,9 +22087,14 @@ fn eg_key(e: i64, fi: i64) (r: i64)
                     mut r = eg_mem_key(eg_nth(__mem_load(g_ast_a + e * 8), 0))
                 } else {
                     if my_str_eq(v, "graph_reads") == 1 || my_str_eq(v, "graph_writes") == 1 {
+                        // the edge of the graph of the program whose
+                        // number the variable has
                         mut p = eg_nth(__mem_load(g_ast_a + e * 8), 0)
-                        if __mem_load(g_ast_kind + p * 8) == 1 {
-                            mut r = eg_key_of(5, __mem_load(g_ast_val + p * 8), 0)
+                        if __mem_load(g_ast_kind + p * 8) == 3 && g_gp_main > 0 {
+                            mut p = gp_edge_of_var(__mem_load(g_ast_val + p * 8))
+                            if p >= 0 && p < g_gp_edges {
+                                if my_str_eq(eg_fn_name(fi), gp_fn_name(g_gp_name)) == 1 { mut r = eg_key_of(5, p, 0) }
+                            }
                         }
                     } else {
                         mut g = eg_fn_find(v)
@@ -23040,7 +23651,7 @@ fn eg_b_graphs() (r: i64)
         mut r = eg_ch(91)
         mut i = 0
         while i < g_gp_nodes {
-            mut nd = g_gp_node + i * 64
+            mut nd = g_gp_node + i * 80
             if i > 0 { mut r = eg_ch(44) }
             mut r = eg_raw("{")
             mut r = eg_str("fn")

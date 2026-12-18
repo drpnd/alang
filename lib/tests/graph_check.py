@@ -56,10 +56,12 @@ for host, command in hosts.items():
     for args, text in (((10, 0), 'size of an edge'), ((10, 'x'), 'an argument is no number'), (('-',), ''), ((10, 5000000), 'size of an edge')):
         s, out, err = run(command, *args)
         check(f'{host} {args}', s == 1 and text in err or args == ('-',) and s is not None, (s, out, err))
-# only a page can see that no node will ever go on
-if 'web' in hosts:
-    s, out, err = run(hosts['web'], 10, 4, 0, 2)
-    check('web stuck', s not in (0, None), (s, out, err))
+    # no node will ever go on: the graph says who waits for what
+    s, out, err = run(command, 10, 4, 0, 2)
+    check(host + ' stuck', s == 1 and out.count('\n') == 6 and err.endswith(
+        'graph all: every node waits, and nothing will come\n'
+        '  trouble waits for a value of a channel of its own\n'
+        '  first waits for a value of the edge from trouble to first\n'), (s, out, err))
 
 s, out, err = run(hosts['native'], '--graph', 7, 2)
 d = json.loads(out) if s == 0 else {}

@@ -6,8 +6,9 @@
 # the published vectors and a second implementation in Python
 # (secure_check.py, noise.py; with deno, mlkem_check.js compares that with
 # the one of WebCrypto), lib/graph.al and lib/msg.al as machine code and,
-# with deno, as WebAssembly (graph_check.py; group_check.py for a host of a
-# group), and lib/http.al with a server of its own (http_check.py).
+# with deno, as WebAssembly (graph_check.py; graph_nest_check.py for graphs
+# in graphs; group_check.py for a host of a group), and lib/http.al with a
+# server of its own (http_check.py).
 # waits_test.al is about the runtime: coroutines on several workers that
 # wait for descriptors.  dfvm/daemon/tests/run.sh tests lib/proc.al,
 # lib/spawn.al, lib/ws.al, and lib/graph.al over several hosts.
@@ -35,7 +36,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json net sha256 secure waits graph group http; do
+for t in json net sha256 secure waits graph graph_nest group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -68,6 +69,12 @@ print("waits_test: ok")' "$WORK/waits_test" || fails=$((fails + 1))
             web=("$WORK/graph.wasm" "$ROOT/selfhost/tests/web_run.js")
         fi
         python3 "$ROOT/lib/tests/graph_check.py" "$WORK/graph_test" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
+    elif [ "$t" = graph_nest ]; then
+        web=()
+        if command -v deno > /dev/null && "$DFVM_AS" "$WORK/graph_nest.dfasm" "$WORK/graph_nest.wasm" --exec --target=web --host-stubs; then
+            web=("$WORK/graph_nest.wasm" "$ROOT/selfhost/tests/web_run.js")
+        fi
+        python3 "$ROOT/lib/tests/graph_nest_check.py" "$WORK/graph_nest_test" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
     elif [ "$t" = group ]; then
         python3 "$ROOT/lib/tests/group_check.py" "$WORK/group_test" || fails=$((fails + 1))
     else

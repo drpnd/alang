@@ -383,7 +383,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             "node" identifier funcargs [ "->" retval ] suite
 
     graphdef =
-            "graph" identifier [ funcargs ] [ "->" retval ] graphsuite
+            "graph" [ identifier ] [ funcargs ] graphsuite
 
     fndef =
             [ "kernel" | "export" ] "fn" identifier [ generic_params ] funcargs [ retval ] suite
@@ -721,8 +721,10 @@ coroutine without a result is written without one, `coro add(...) { }`.
 
 ### Graphs of coroutines
 
-A graph connects coroutines, its nodes, by channels, its edges. It is the
-main function of its program and needs `lib/graph.al`:
+A graph connects its nodes, which are coroutines, functions and other
+graphs, by channels, its edges. The graph of a program is the one without
+parameters that no graph uses as a node. It is what runs: such a program
+has no function `main`. A graph needs `lib/graph.al`:
 
     import "lib/graph.al"
 
@@ -763,6 +765,7 @@ main function of its program and needs `lib/graph.al`:
   `graph_copy()` in the arguments is the number of the copy.
 - A function of one value that gives one is a node, too, and at the end of
   a chain one that gives nothing: `numbers(9) |> twice |> show`.
+- A graph with parameters is a node, too ("Graphs in graphs" below).
 - `@HOST/NODE` says on which host the node runs, the others run on `here`.
   Started as a program, all nodes run in this process and the names do not
   matter. A `dfvmd` runs them on other daemons and in pages
@@ -790,10 +793,24 @@ the whole graph.
 
 The nodes run on as many threads as there are nodes, at most one per
 processor; `let w: i64 = graph_threads(1)` sets another number. Nodes on
-several threads may not change the same global variable. Nodes that wait
-for each other in a circle wait for ever, as with channels in general: for
-example a node that reads all of one edge before another, while their writer
-fills both in turn.
+several threads may not change the same global variable.
+
+When every node waits for a channel and nothing can come, the graph stops
+with status 1 and says on the error output who waits for what:
+
+    graph main: every node waits, and nothing will come
+      pair waits for a value of the edge left
+      feed waits for room in the edge right
+
+This is what happens to a node that reads all of one edge before another,
+while their writer fills both in turn. The copies of a node that wait for
+the same are one line, an edge without a name is `the edge from A to B`,
+and a channel that the node made itself is `a channel of its own`. It
+holds for a graph that runs in one process: a part of a graph on several
+hosts also waits for its daemon and is not stopped. A graph whose nodes get
+values from outside of them, from a function that a page calls later or
+from a thread that a node has started, says so with
+`let k: i64 = graph_keep()`, and is not stopped either.
 
     coro send(out: chan<msg>, text: string) {
         let m: msg = msg_of(view([u8], text, __str_len(text)))
@@ -809,6 +826,50 @@ fills both in turn.
 `msg_new(n)` gives a message of n bytes, and `msg_bytes(m)`, `msg_i64s(m)`,
 `msg_i32s(m)`, `msg_f64s(m)` and `msg_f32s(m)` its bytes as slices. Who has
 a message owns it: a send hands it over, and the last one calls `msg_free`.
+
+#### Graphs in graphs
+
+A graph with parameters is a node of other graphs:
+
+    graph stage(from: chan<i64>, to: chan<i64>, k: i64) {
+        let size: i64 = 64
+        mid = chan<i64>(size)
+        from |> square |> mid |> scale(k) |> to
+    }
+
+    graph main {
+        numbers(1000) |> stage(3) |> stage[2](5) |> show
+    }
+
+- Its parameters are, like those of a coroutine, the edges that it reads,
+  then those that it writes, then its arguments. Every parameter has a
+  type, `chan<TYPE>` for an edge. Which edges it reads and which it writes
+  follows from its chains: an edge that is a parameter is read in the graph
+  or written, not both.
+- Using it puts its nodes and its own edges into the graph around it. An
+  edge that it gets is that edge: no value is copied on the way in or out.
+- `stage[4]` is four of them, each with nodes and edges of its own; all
+  four read and write the edges that they get. The number is 1 or more.
+  `graph_copy()` in a `let` of the graph is the number of the copy.
+- `@HOST/stage(3)` is the host of those of its nodes that name none. A
+  graph does not run on a group of hosts as a whole (`@HOST[]/`); its nodes
+  can.
+- The names of its nodes and edges have its name in front: `stage.square`,
+  and `stage#1.square` in the second copy. The description of the graph
+  (`PROGRAM --graph`), a daemon and the report of a graph that cannot go on
+  have these names.
+- A `let` of a graph is computed once for each use.
+- A graph that stands in itself, directly or through others, is an error.
+  So is a second graph without parameters that no graph uses, and a graph
+  with the name of a function or coroutine.
+- An imported file may have graphs with parameters, so a library can give
+  graphs as well as functions. A program without a graph of its own has a
+  function `main` as ever, and its graphs with parameters do not run.
+
+The compiler makes a function from every graph, which describes its nodes
+and edges to `lib/graph.al`; the function of the graph `stage` is
+`stage.graph`. A message about an argument of a node that is a graph names
+this function.
 
 ### Waiting for descriptors
 

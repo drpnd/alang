@@ -1529,7 +1529,7 @@ coro print(a: chan<i64>) { for v in a { println(v) } }
 graph main {
     from(3) |> print
 }' \
-    "error: line 4: a graph of coroutines needs the library: import "
+    "error: line 4: a graph needs the library: import "
 
 dfvm_compile_error_test "dfvm_err_graph_unknown_node" \
     'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
@@ -1538,7 +1538,7 @@ coro print(a: chan<i64>) { for v in a { println(v) } }
 graph main {
     from(3) |> printt
 }' \
-    "error: line 5: there is no edge, coroutine or function with this name: printt"
+    "error: line 5: there is no edge, coroutine, function or graph with this name: printt"
 
 dfvm_compile_error_test "dfvm_err_graph_unknown_edge" \
     'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
@@ -1751,7 +1751,7 @@ coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(
 coro print(a: chan<i64>) { for v in a { println(v) } }
 graph a { from(3) |> print }
 graph b { from(3) |> print }' \
-    "error: line 5: a program has one graph of coroutines: b"
+    "error: line 5: a program has one graph that runs: the one without parameters that no graph uses as a node: b"
 
 dfvm_compile_error_test "dfvm_err_graph_two_forms" \
     'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
@@ -1768,7 +1768,7 @@ coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(
 coro print(a: chan<i64>) { for v in a { println(v) } }
 graph a { from(3) |> print }
 fn main() (r: i64) { mut r = 0 }' \
-    "error: line 4: a program with a graph cannot have a function main"
+    "error: line 4: a program with a graph that runs (one without parameters) cannot have a function main: a"
 
 dfvm_compile_error_test "dfvm_err_graph_open" \
     'coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
@@ -1776,6 +1776,162 @@ coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(
 coro print(a: chan<i64>) { for v in a { println(v) } }
 graph a { from(3) |> print' \
     "error: line 4: the graph has no closing brace: a"
+
+# Graphs with parameters, which stand in other graphs as nodes.
+dfvm_compile_error_test "dfvm_err_graph_in_itself" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, y: chan<i64>) { x |> b |> y }
+graph b(x: chan<i64>, y: chan<i64>) { x |> over |> a |> y }
+graph main { from(3) |> a |> print }' \
+    "error: line 6: a graph cannot stand in itself, directly or through other graphs: a"
+
+dfvm_compile_error_test "dfvm_err_graph_use_count" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, y: chan<i64>, k: i64) { x |> over |> y }
+graph main { from(3) |> a |> print }' \
+    "error: line 6: the parameters of this node do not fit: first the channels it reads, then those it writes, then its arguments: a"
+
+dfvm_compile_error_test "dfvm_err_graph_use_way" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, y: chan<i64>) { x |> over |> y }
+graph main {
+    e = chan<i64>(4)
+    f = chan<i64>(4)
+    (e, f) |> print
+    a |> (e, f)
+}' \
+    "error: line 10: the node writes an edge where the graph reads its parameter: x"
+
+dfvm_compile_error_test "dfvm_err_graph_use_type" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<f64>, y: chan<i64>) { x |> half |> y }
+fn half(x: f64) (r: i64) { mut r = __f2i(x * 0.5) }
+graph main { from(3) |> a |> print }' \
+    "error: line 7: this node has another type for the values of an edge than the edge or its other end: a"
+
+dfvm_compile_error_test "dfvm_err_graph_use_argument" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, y: chan<i64>, k: i64) { x |> over |> y }
+graph main { from(3) |> a("k") |> print }' \
+    "error: line 6: expected i64, and this is string"
+
+dfvm_compile_error_test "dfvm_err_graph_use_group" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, y: chan<i64>) { x |> over |> y }
+graph main { from(3) |> @left[]/a |> print }' \
+    "error: line 6: a graph does not run on a group of hosts as a whole (@HOST[]/); its nodes can: a"
+
+dfvm_compile_error_test "dfvm_err_graph_group_in_two" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, y: chan<i64>) { x |> @left[]/over |> y }
+graph main { from(3) |> a |> @left/over |> print }' \
+    "error: line 6: a host is a group (@HOST[]/) in all nodes or in none: left"
+
+dfvm_compile_error_test "dfvm_err_graph_param_both" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, y: chan<i64>) {
+    x |> over |> x
+    from(1) |> y
+}
+graph main { from(3) |> a |> print }' \
+    "error: line 5: a graph reads an edge that is its parameter, or writes it, not both: x"
+
+dfvm_compile_error_test "dfvm_err_graph_param_unused" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, y: chan<i64>, z: chan<i64>) { x |> over |> y }
+graph main { from(3) |> print }' \
+    "error: line 5: no node of the graph uses this parameter: z"
+
+dfvm_compile_error_test "dfvm_err_graph_param_order" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(y: chan<i64>, x: chan<i64>) { x |> over |> y }
+graph main { from(3) |> print }' \
+    "error: line 5: the edges that a graph reads come first among its parameters, then those it writes: x"
+
+dfvm_compile_error_test "dfvm_err_graph_param_edges_first" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, k: i64, y: chan<i64>) { x |> over |> y }
+graph main { from(3) |> print }' \
+    "error: line 5: the edges come first among the parameters of a graph: those it reads, those it writes, then its arguments: y"
+
+dfvm_compile_error_test "dfvm_err_graph_param_type" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, y: chan<i64>, k) { x |> over |> y }
+graph main { from(3) |> print }' \
+    "error: line 5: a parameter of a graph needs a type: chan<TYPE> for an edge: k"
+
+dfvm_compile_error_test "dfvm_err_graph_param_edge_type" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<string>, y: chan<i64>) { from(1) |> y }
+graph main { from(3) |> print }' \
+    "error: line 5: a value of this type cannot go through an edge (the number types and msg can): string"
+
+dfvm_compile_error_test "dfvm_err_graph_name_twice" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, y: chan<i64>) { x |> over |> y }
+graph a(x: chan<i64>, y: chan<i64>) { x |> over |> y }
+graph main { from(3) |> a |> print }' \
+    "error: line 6: there is a graph of this name already: a"
+
+dfvm_compile_error_test "dfvm_err_graph_name_of_function" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph over(x: chan<i64>, y: chan<i64>) { x |> print }
+graph main { from(3) |> print }' \
+    "error: line 5: a graph and a function or coroutine of the program have the same name: over"
+
+dfvm_compile_error_test "dfvm_err_graph_no_brace" \
+    'import "lib/graph.al"
+coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
+coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(b, v) } }
+coro print(a: chan<i64>) { for v in a { println(v) } }
+graph a(x: chan<i64>, y: chan<i64>) x |> over |> y }
+graph main { from(3) |> print }' \
+    "error: line 5: expected { after the name of the graph or its parameters: a"
 
 dfvm_compile_error_test "dfvm_err_memory_arguments" \
     'fn main() (r: i64) {
