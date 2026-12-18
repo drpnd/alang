@@ -240,7 +240,8 @@ same is `web/dfvm.js` (`connect(url, token)`) in JavaScript; see
 ```
 dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
       [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
-      [--silence N] [--wait N] [--record MIB]
+      [--silence N] [--wait N] [--record MIB] [--read N]
+      [--connections N] [--per-address N]
 ```
 
 | Option | Default | |
@@ -255,6 +256,9 @@ dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 | `--silence` | 20 | seconds without a sign of life after which another host of a graph is lost (3 to 3600) |
 | `--wait` | 60 | seconds a graph waits for a host of a group when it has none left (1 to 86400); with a standby also for other hosts and the client |
 | `--record` | 256 | MiB that a graph with a standby may keep of what a host outside groups got |
+| `--read` | 10 | seconds in which a request must come: its head from when the daemon waits for it, and its body without a pause that long (1 to 3600); an idle connection closes after it too |
+| `--connections` | 128 | connections open at once (2 to 4096); the system's limit of open files must allow them and the runs |
+| `--per-address` | 16 | connections of one address that have not shown the token yet, once half of `--connections` are open (1 to 4096); an IPv6 address counts as its `/64` |
 
 The folder:
 
@@ -406,11 +410,15 @@ it into `wss://` for graphs. What the web server must do:
 - pass answers on as they come, without collecting them first (a run
   answers one JSON line per event while the program runs);
 - allow request bodies up to 16 MiB (`max_bytes`) and connections that
-  stay open as long as the longest run.
+  stay open as long as the longest run;
+- send a request at once, not in pieces slower than `--read` seconds.
 
 Keep the daemon on `127.0.0.1` behind the web server; it then sees every
 client as `127.0.0.1`, so restrict clients in the web server, not with
-`--allow`. Daemons of a graph still reach each other directly (previous
+`--allow`, and give the daemon a `--per-address` as large as
+`--connections`: otherwise, when half of its connections are open, pages
+that join a graph (they have a key, not the token) would count as one
+client. Daemons of a graph still reach each other directly (previous
 section), not through the web server.
 
 Caddy (gets a certificate by itself for a public name):

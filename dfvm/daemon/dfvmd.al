@@ -2,7 +2,8 @@
 //
 //   dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 //         [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
-//         [--silence N] [--wait N] [--record MIB]
+//         [--silence N] [--wait N] [--record MIB] [--read N]
+//         [--connections N] [--per-address N]
 //
 // A client sends a program as DFVM assembly, the text that the compiler
 // writes.  The DFVM assembler makes an executable of it for this machine,
@@ -22,7 +23,11 @@
 //
 // Every request needs the token in the file DIR/token; a connection from
 // another daemon is encrypted with it (link.al).  A program can do
-// whatever the user of the daemon can do: there is no sandbox.
+// whatever the user of the daemon can do: there is no sandbox.  The body
+// of a request is read only when its head has the token, a request must
+// come in time (--read), and when half of the connections are taken, one
+// address gets no more while it has --per-address that have not shown
+// the token.
 //
 // One thread serves all connections, a coroutine each.  A run has four
 // coroutines more: two that pass its output on, one that waits for its
@@ -51,6 +56,11 @@ let g_as: i64 = 0           // the path of dfvm-as
 let g_max_runs: i64 = 8
 let g_max_seconds: i64 = 600
 let g_max_bytes: i64 = 16777216     // the longest program or input
+let g_max_conns: i64 = 128  // connections at once (--connections)
+let g_per_address: i64 = 16 // of them from one address without the token,
+                            // when half are taken (--per-address)
+let g_said_full: i64 = 0    // when the log last said that an address had
+                            // too many
 
 let g_token: [u8]           // what a client must know
 let g_progs: i64 = 0        // the folder of the translated programs
@@ -63,6 +73,14 @@ let g_runs: i64 = 0         // the table of runs: g_max_runs records, 0 is free
 let g_nruns: i64 = 0        // how many run
 let g_run_no: i64 = 0       // the number of the last run
 let g_kept: i64 = 0         // a new graph with a standby, for serve
+
+// Connections from one address that have not shown the token; an IPv6
+// address counts as its network /64.
+struct Client {
+    ip: NetIp,
+    n: i64              // how many, 0: a free place
+}
+let g_clients: [Client]     // g_max_conns places
 
 // === Small things ===
 
@@ -712,7 +730,7 @@ fn run_start(c: i64, id: i64) (r: i64) {
 
 // The run j has ended, and all of its output is sent: the last line of
 // the answer says how.
-fn run_end(j: i64, peer: i64) (r: i64) {
+fn run_end(j: i64, peer: *Peer) (r: i64) {
     let c: i64 = __mem_load(j + 16)
     let b = http_scratch(c)
     let k: i64 = __mem_load(j + 112)
@@ -863,7 +881,7 @@ fn load_read(t: i64) (r: i64) {
 
 // The translation t is done: keep the program, or say what is wrong with
 // it.
-fn load_end(c: i64, t: i64, id: i64, peer: i64) (r: i64) {
+fn load_end(c: i64, t: i64, id: i64, peer: *Peer) (r: i64) {
     let source: i64 = __mem_load(t + 16)
     let out: i64 = __mem_load(t + 24)
     let path: i64 = program_path(id)
@@ -1093,48 +1111,130 @@ fn request(c: i64, id: i64) (r: i64) {
     }
 }
 
-fn log_peer(peer: i64) (r: i64) {
-    mut r = __os_write(2, peer + 32, __mem_load(peer + 24))
+fn log_peer(peer: *Peer) (r: i64) {
+    let t: i64 = __alloca(64)
+    let n: i64 = net_ip_text(&peer.ip, view([u8], t, 64))
+    mut r = __os_write(2, t, n)
     mut r = say(" ")
 }
 
-// A connection.  peer: 96 bytes of its own, the address of the client
-// (16), +16 1 when the access list lets it in, +24 the length of its
-// text, +32 the text.
-coro serve(c: i64, peer: i64) (r: stream<i32>) {
+// How many connections of the address of p count for the limit of one
+// address, after adding add (1, -1 or 0) to them.
+fn client_count(p: *Peer, add: i64) (r: i64) {
+    let a: i64 = p.ip.a
+    let b: i64 = p.ip.b
+    let i: i64 = 0
+    let at: i64 = 0 - 1
+    let free: i64 = 0 - 1
+    if net_ip_is4(&p.ip) == 0 {
+        mut b = 0
+    }
+    while i < g_clients.len {
+        if g_clients[i].n > 0 {
+            if g_clients[i].ip.a == a && g_clients[i].ip.b == b {
+                mut at = i
+            }
+        } else {
+            if free < 0 {
+                mut free = i
+            }
+        }
+        mut i = i + 1
+    }
+    if at < 0 && add > 0 && free >= 0 {
+        mut at = free
+        mut g_clients[at].ip.a = a
+        mut g_clients[at].ip.b = b
+    }
+    mut r = 0
+    if at >= 0 {
+        mut g_clients[at].n = g_clients[at].n + add
+        mut r = g_clients[at].n
+    }
+}
+
+// The connection c, which ends, has given its answer.  A client that has
+// not read the request to its end yet would lose it if the connection
+// were closed now; so the daemon ends sending and drops what still comes,
+// for two seconds at most (the link rl).
+fn last_words(c: i64, rl: *Link) (r: i64) {
+    mut r = 0
+    if __mem_load(c + 200) == 0 && http_broken(c) == 0 {
+        mut r = proc_shutdown_send(http_fd(c))
+        mut rl.due = __clock_ns() + 2000000000
+        mut rl.reads = 1
+        mut r = 1
+    }
+}
+
+// A connection of the client p.
+coro serve(c: i64, p: *Peer) (r: stream<i32>) {
     let fd: i64 = http_fd(c)
     let id: i64 = __malloc(64)
+    let rl = link_new(5, fd, 0)
     let go: i64 = 1
     let k: i64 = 0
     let e: i64 = 0
+    let early: i64 = 0
+    let body: i64 = 0
+    mut e = http_hold(c)
     while go == 1 {
-        mut k = conn_ready(c, __mem_load(peer + 16))
-        while k == 0 {
-            while conn_send(c) == 0 {
-                mut e = __io_wait(fd, 4)
-            }
-            mut e = link_reads(__mem_load(c + 208), 1)
-            mut e = __io_wait(fd, 1)
-            mut e = conn_recv(c)
-            mut k = link_reads(__mem_load(c + 208), 0)
-            if e == 0 || e == 0 - 2 {
-                mut k = 0 - 1
-            } else {
-                if e == 0 - 3 {
-                    mut k = 0 - 413
+        mut e = link_wait(rl, 1)
+        mut early = 0
+        mut body = 0
+        mut k = conn_ready(c, p.may)
+        while k == 0 || k == 2 {
+            if k == 2 {
+                // the head is in: the body only when it may come
+                if p.counted == 1 && p.may == 1 && allowed(c) == 1 {
+                    mut e = client_count(p, 0 - 1)
+                    mut p.counted = 0
+                }
+                if p.may == 0 || (http_body_len(c) > 0 && allowed(c) == 0) {
+                    mut early = 1
+                    mut k = 1
                 } else {
-                    mut k = conn_ready(c, __mem_load(peer + 16))
+                    mut e = http_go_on(c)
+                    mut e = link_wait(rl, 1)
+                    mut body = 1
+                    mut k = conn_ready(c, p.may)
+                }
+            } else {
+                while conn_send(c) == 0 {
+                    mut e = __io_wait(fd, 4)
+                }
+                mut e = link_reads(__mem_load(c + 208), 1)
+                mut e = __io_wait(fd, 1)
+                mut e = conn_recv(c)
+                mut k = link_reads(__mem_load(c + 208), 0)
+                if e == 0 || e == 0 - 2 {
+                    mut k = 0 - 1
+                } else {
+                    if e == 0 - 3 {
+                        mut k = 0 - 413
+                    } else {
+                        if e > 0 && body == 1 {
+                            // the body goes on
+                            mut e = link_wait(rl, 1)
+                        }
+                        mut k = conn_ready(c, p.may)
+                    }
                 }
             }
         }
+        mut e = link_wait(rl, 0)
         if k == 0 - 1 {
             mut go = 0
         } else {
             let todo: i64 = 0
-            if __mem_load(peer + 16) == 0 {
+            if p.may == 0 {
                 mut e = http_last(c)
                 mut e = refuse(c, 403, "this client address may not come in")
             } else {
+                if early == 1 {
+                    mut e = http_last(c)
+                    mut e = refuse(c, 401, "the request needs the header Authorization: Bearer TOKEN, with the token of this daemon")
+                } else {
                 if k < 0 {
                     let why: string = http_reason(0 - k)
                     if k == 0 - 401 {
@@ -1151,6 +1251,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                         mut e = refuse(c, 400, "an encrypted connection takes programs and parts of graphs only")
                     }
                 }
+                }
             }
             if todo == 1 {
                 let t: i64 = load_start(c, id)
@@ -1160,7 +1261,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                         mut e = __io_wait(__mem_load(t + 8), 1)
                         mut done = load_read(t)
                     }
-                    mut e = load_end(c, t, id, peer)
+                    mut e = load_end(c, t, id, p)
                 }
             }
             if todo == 2 {
@@ -1179,7 +1280,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                             mut watched = 0
                         }
                     }
-                    mut e = run_end(j, peer)
+                    mut e = run_end(j, p)
                     while conn_send(c) == 0 {
                         mut e = __io_wait(fd, 4)
                     }
@@ -1217,7 +1318,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                         while __mem_load(g + 72) < 2 || __mem_load(g + 24) > 1 {
                             mut e = __chan_recv_b(__mem_load(g + 248))
                         }
-                        mut e = hub_last(g, peer)
+                        mut e = hub_last(g, p)
                         while __mem_load(g + 24) > 0 {
                             mut e = __chan_recv_b(__mem_load(g + 248))
                         }
@@ -1285,7 +1386,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                     __mem_store(f + 16, 0)
                     if __mem_load(f) != 0 && __mem_load(f + 72) == 0 {
                         // the client may come now
-                        let t: i64 = link_new(4, 0, __mem_load(f + 80))
+                        let t = link_new(4, 0, __mem_load(f + 80))
                         let end: i64 = __clock_ns() + g_group_wait * 1000000000
                         while __mem_load(f + 72) == 0 && __clock_ns() < end {
                             mut e = __chan_recv_b(__mem_load(f + 80))
@@ -1305,7 +1406,7 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
                     while __mem_load(g + 72) < 2 || __mem_load(g + 24) > 1 {
                         mut e = __chan_recv_b(__mem_load(g + 248))
                     }
-                    mut e = part_last(g, peer)
+                    mut e = part_last(g, p)
                     mut e = writer_end(__mem_load(g + 144), 1)
                     while __mem_load(g + 24) > 0 {
                         mut e = __chan_recv_b(__mem_load(g + 248))
@@ -1320,38 +1421,38 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
             }
             if todo == 5 {
                 // a page takes part in a graph
-                let p: i64 = page_join(c)
-                let g: i64 = __mem_load(p)
-                let w: i64 = __mem_load(p + 40)
+                let pg: i64 = page_join(c)
+                let g: i64 = __mem_load(pg)
+                let w: i64 = __mem_load(pg + 40)
                 let more: i64 = 1
                 while more == 1 {
-                    mut more = page_take(c, p)
+                    mut more = page_take(c, pg)
                     if more == 1 {
-                        mut e = link_reads(__mem_load(p + 240), 1)
+                        mut e = link_reads(__mem_load(pg + 240), 1)
                         mut e = __io_wait(fd, 1)
                         mut e = conn_recv(c)
                         if e == 0 || e < 0 - 1 {
                             mut more = 0
                         }
                         if e > 0 {
-                            mut e = link_heard(__mem_load(p + 240))
+                            mut e = link_heard(__mem_load(pg + 240))
                         }
-                        mut e = link_reads(__mem_load(p + 240), 0)
+                        mut e = link_reads(__mem_load(pg + 240), 0)
                         while hub_behind(g) == 1 {
                             mut e = __chan_recv_b(__mem_load(g + 608))
                         }
                         mut e = hub_next(g)
                     }
                 }
-                mut e = page_left(p, g_page_said)
-                mut e = link_drop(__mem_load(p + 240))
-                __mem_store(p + 240, 0)
+                mut e = page_left(pg, g_page_said)
+                mut e = link_drop(__mem_load(pg + 240))
+                __mem_store(pg + 240, 0)
                 while __mem_load(w + 40) < 3 {
                     mut e = __chan_recv_b(__mem_load(w + 72))
                 }
                 // the graph may go on without this connection
                 __mem_store(w + 48, 0)
-                mut e = part_end(g, p)
+                mut e = part_end(g, pg)
             }
             while conn_send(c) == 0 {
                 mut e = __io_wait(fd, 4)
@@ -1362,9 +1463,21 @@ coro serve(c: i64, peer: i64) (r: stream<i32>) {
             mut e = http_next(c)
         }
     }
+    if last_words(c, rl) == 1 {
+        mut k = 1
+        while k != 0 && k != 0 - 2 {
+            mut e = __io_wait(fd, 1)
+            mut e = buf_clear(c + 8)
+            mut k = http_recv(c)
+        }
+    }
+    mut e = link_drop(rl)
     mut e = conn_close(c)
     mut e = __release(id, 64)
-    mut e = __release(peer, 96)
+    if p.counted == 1 {
+        mut e = client_count(p, 0 - 1)
+    }
+    free(p)
     mut g_conns = g_conns - 1
     yield 0
 }
@@ -1378,26 +1491,39 @@ coro listen(sfd: i64) (r: stream<i32>) {
         mut fd = net_accept(sfd)
         while fd >= 0 {
             let c: i64 = 0
-            if g_conns < 128 {
-                let peer: i64 = __malloc(96)
+            if g_conns < g_max_conns {
+                let p = make(Peer)
                 let most: i64 = g_max_bytes
-                if net_peer(fd, peer) >= 0 {
-                    __mem_store(peer + 16, 1)
+                if net_peer(fd, &p.ip) >= 0 {
+                    mut p.may = 1
+                    mut p.counted = 0
                     if g_acl != 0 {
-                        __mem_store(peer + 16, net_acl_allows(g_acl, peer))
+                        mut p.may = net_acl_allows(g_acl, &p.ip)
                     }
-                    if __mem_load(peer + 16) == 0 {
+                    if p.may == 0 {
                         // it only gets its 403
                         mut most = 16384
                     }
-                    __mem_store(peer + 24, net_ip_text(peer, view([u8], peer + 32, 64)))
-                    mut c = i64(http_open(fd, most))
+                    if g_conns * 2 >= g_max_conns && client_count(p, 0) >= g_per_address {
+                        // too many of its connections wait
+                        mut most = 0
+                        if __clock_ns() - g_said_full > 10000000000 {
+                            mut g_said_full = __clock_ns()
+                            mut e = say("dfvmd: too many connections from ")
+                            mut e = log_peer(p)
+                            mut e = say("\n")
+                        }
+                    } else {
+                        mut c = i64(http_open(fd, most))
+                    }
                 }
                 if c == 0 {
-                    mut e = __release(peer, 96)
+                    free(p)
                 } else {
+                    mut p.counted = 1
+                    mut e = client_count(p, 1)
                     mut g_conns = g_conns + 1
-                    mut e = spawn(g_q, __coro_create(serve, c, peer))
+                    mut e = spawn(g_q, __coro_create(serve, c, p))
                 }
             }
             if c == 0 {
@@ -1481,10 +1607,11 @@ fn options(argc: i64, argv: i64) (r: i64) {
         if i + 1 < argc {
             mut v = __mem_load(argv + i * 8 + 8)
         }
-        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") + same(o, "--wait") + same(o, "--record") == 0 {
+        if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") + same(o, "--wait") + same(o, "--record") + same(o, "--read") + same(o, "--connections") + same(o, "--per-address") == 0 {
             mut e = say("usage: dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]\n")
             mut e = say("             [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]\n")
-            mut e = say("             [--silence N] [--wait N] [--record MIB]\n")
+            mut e = say("             [--silence N] [--wait N] [--record MIB] [--read N]\n")
+            mut e = say("             [--connections N] [--per-address N]\n")
             mut e = say("  --host      an address to listen on (127.0.0.1), also ADDRESS:PORT\n")
             mut e = say("  --port      the port (3386)\n")
             mut e = say("  --allow, --deny   networks of clients, such as 10.0.0.0/8 or all; the first\n")
@@ -1500,6 +1627,10 @@ fn options(argc: i64, argv: i64) (r: i64) {
             mut e = say("              has none left (60)\n")
             mut e = say("  --record    how many MiB a graph with a standby may keep of what hosts\n")
             mut e = say("              outside groups got, to start them again (256)\n")
+            mut e = say("  --read      in how many seconds a request must come, and its body go on (10)\n")
+            mut e = say("  --connections  how many connections may be open at once (128)\n")
+            mut e = say("  --per-address  how many of them one address may have that have not shown\n")
+            mut e = say("              the token, once half are taken (16)\n")
             mut e = say("Whoever has the token can do on this machine what its user can do.\n")
             __os_exit(2)
         }
@@ -1553,6 +1684,24 @@ fn options(argc: i64, argv: i64) (r: i64) {
             mut g_group_wait = number(cs(v))
             if g_group_wait < 1 || g_group_wait > 86400 {
                 mut e = die("--wait: not a number from 1 to 86400: ", v, 0)
+            }
+        }
+        if same(o, "--read") == 1 {
+            mut g_read = number(cs(v))
+            if g_read < 1 || g_read > 3600 {
+                mut e = die("--read: not a number from 1 to 3600: ", v, 0)
+            }
+        }
+        if same(o, "--connections") == 1 {
+            mut g_max_conns = number(cs(v))
+            if g_max_conns < 2 || g_max_conns > 4096 {
+                mut e = die("--connections: not a number from 2 to 4096: ", v, 0)
+            }
+        }
+        if same(o, "--per-address") == 1 {
+            mut g_per_address = number(cs(v))
+            if g_per_address < 1 || g_per_address > 4096 {
+                mut e = die("--per-address: not a number from 1 to 4096: ", v, 0)
             }
         }
         if same(o, "--record") == 1 {
@@ -1712,6 +1861,7 @@ fn main(argc: i32, argv: i64) (r: i64) {
         mut r = host_add(cs("127.0.0.1"))
     }
     mut g_runs = __malloc(g_max_runs * 160)
+    mut g_clients = make([Client], g_max_conns)
     while i < g_nhosts {
         let h: i64 = g_hosts + i * 32
         if __mem_load(h + 16) < 0 {

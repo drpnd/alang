@@ -32,7 +32,8 @@ where its token is, and a line for every program and run.
 ```
 dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
       [--dir DIR] [--dfvm-as PATH] [--runs N] [--seconds N]
-      [--silence N] [--wait N] [--record MIB]
+      [--silence N] [--wait N] [--record MIB] [--read N]
+      [--connections N] [--per-address N]
 ```
 
 | Option | Default | |
@@ -47,6 +48,9 @@ dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]
 | `--silence` | 20 | after how many seconds without a sign of life another host of a graph is lost (3 to 3600) |
 | `--wait` | 60 | for how many seconds a graph waits for a host of a group when it has none left; with a standby also for a host outside a group and for the client |
 | `--record` | 256 | how many MiB a graph with a standby may keep of what its hosts outside groups got, see "A graph that outlives its daemon" |
+| `--read` | 10 | in how many seconds a request must come (1 to 3600), see "Limits" |
+| `--connections` | 128 | how many connections may be open at once (2 to 4096) |
+| `--per-address` | 16 | how many of them one address may have that have not shown the token, once half of them are open (1 to 4096) |
 
 ### Who may use it
 
@@ -67,6 +71,37 @@ sandbox around it. So:
   What one daemon sends to another is encrypted ("Between daemons").
 - For programs that you do not trust, run the daemon as a user that may do
   little, or in a container or a virtual machine.
+
+### Limits
+
+What a client without the token can make the daemon do is little:
+
+- The daemon reads the body of a request only when its head has the
+  token (or comes over an encrypted connection). A request without it gets
+  401 as soon as its head is in, also when it says
+  `Expect: 100-continue`, and the connection closes; a client that sends
+  the body anyway still gets the answer, since the daemon drops what comes
+  for two more seconds before it closes. The head may have 64 KiB, the body
+  16 MiB (413).
+- A request must come in time: its head within `--read` seconds (10) from
+  when the daemon waits for it, that is from when the connection opened or
+  the answer before was sent, and its body without a pause of that length.
+  Otherwise the daemon closes the connection without an answer. So a
+  connection that a client keeps open without using it ends after
+  `--read` seconds as well. While a program runs or a graph goes on, the
+  daemon does not wait for a request, and this limit does not count.
+- At most `--connections` (128) are open at once; the daemon closes
+  others at once. When half of them are open, an address whose
+  `--per-address` (16) connections have not shown the token yet gets no
+  more: its new ones are closed at once, and the log says so, at most
+  every 10 seconds. A connection shows the token with its first request
+  that has it, or with the handshake of an encrypted one, and counts no
+  more from then on. An IPv6 address counts as its network `/64`, since
+  one machine may have many of them.
+
+Behind a web server (see "The page" and the guide) every client has the
+address of the web server: give it a large `--per-address`, and limit
+clients in the web server.
 
 ### Requests
 

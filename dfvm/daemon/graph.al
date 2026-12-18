@@ -2160,7 +2160,7 @@ coro part_far(p: i64) {
     let step: i64 = 0 - 1   // -1 the handshake, then the request; 3: frames come
     let go: i64 = 1
     let k: i64 = 0
-    let l: i64 = link_new(3, fd, 0)
+    let l = link_new(3, fd, 0)
     let s: i64 = 0
     let e: i64 = __io_wait(fd, 4)
     mut k = link_silent(l)
@@ -2418,7 +2418,7 @@ fn group_look(p: i64, now: i64) (r: i64) {
 // Looks after the groups of the graph g, every second and when something
 // happens.
 coro hub_groups(g: i64) {
-    let l: i64 = link_new(4, 0, __mem_load(g + 296))
+    let l = link_new(4, 0, __mem_load(g + 296))
     let i: i64 = 0
     let e: i64 = 0
     while __mem_load(g + 72) < 2 {
@@ -3404,7 +3404,7 @@ fn hub_work(g: i64) (r: i64) {
 // this coroutine waits for its end and gives everything back.
 coro hub_owner(g: i64) {
     let e: i64 = 0
-    let l: i64 = 0
+    let l: *Link = 0
     let end: i64 = 0
     while __mem_load(g + 72) < 2 || __mem_load(g + 24) > __mem_load(g + 616) {
         mut e = __chan_recv_b(__mem_load(g + 248))
@@ -3435,7 +3435,7 @@ coro hub_owner(g: i64) {
 
 // The graph is over and nothing works for it but the writer to the
 // client: the last line.
-fn hub_last(g: i64, peer: i64) (r: i64) {
+fn hub_last(g: i64, peer: *Peer) (r: i64) {
     let c: i64 = __mem_load(g + 16)
     let j: i64 = __mem_load(g)
     let b = hub_scratch(g)
@@ -3597,7 +3597,7 @@ fn part_request(c: i64, id: i64) (r: i64) {
 }
 
 // The end of a part for another daemon, for the log.
-fn part_last(g: i64, peer: i64) (r: i64) {
+fn part_last(g: i64, peer: *Peer) (r: i64) {
     let j: i64 = __mem_load(g)
     mut r = log_peer(peer)
     mut r = say("run ")
@@ -3739,7 +3739,7 @@ fn page_join(c: i64) (r: i64) {
     mut e = buf_clear(r + 160)
     __mem_store(r + 40, writer_new(g, r, http_fd(c), c, 1))
     mut e = page_enter(r)
-    __mem_store(r + 240, link_new(2, http_fd(c), __mem_load(r + 40)))
+    __mem_store(r + 240, i64(link_new(2, http_fd(c), __mem_load(r + 40))))
     __mem_store(g + 24, __mem_load(g + 24) + 1)
     __mem_store(r + 264, __mem_load(r + 264) + 1)
     mut e = writer_wake(__mem_load(r + 40))

@@ -281,7 +281,7 @@ try:
     check('memory', m1[1] - m0[1] < 2048 and m1[3] - m0[3] < 2048, (m0, m1))
     # the clock of the links ends with its next tick, a second after the last link
     time.sleep(2)
-    check('no_zombies', not any(subprocess.run(['pgrep', '-P', str(d.p.pid)], capture_output=True).stdout for d in (a, b)))
+    check('no_zombies', wait_for(lambda: not any(subprocess.run(['pgrep', '-P', str(d.p.pid)], capture_output=True).stdout for d in (a, b)), 3))
 
     if len(sys.argv) > 7:
         # random graphs

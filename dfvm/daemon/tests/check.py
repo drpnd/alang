@@ -46,22 +46,9 @@ class Daemon:
     def ask(self, method, path, body=b'', **k):
         """status, headers, body of one request"""
         s = self.open(method, path, body, **k)
-        f = s.makefile('rb')
-        status = int(f.readline().split()[1])
-        head = {}
-        while (l := f.readline().strip()):
-            a, b = l.decode().split(':', 1)
-            head[a.lower()] = b.strip()
-        if head.get('transfer-encoding') == 'chunked':
-            parts = []
-            while (n := int(f.readline(), 16)):
-                parts.append(f.read(n))
-                f.readline()
-            data = b''.join(parts)
-        else:
-            data = f.read(int(head.get('content-length', 0)))
+        r = answer(s)
         s.close()
-        return status, head, data
+        return r
 
     def load(self, text):
         st, _, d = self.ask('POST', '/v1/programs', text)
@@ -81,6 +68,38 @@ class Daemon:
     def stop(self):
         self.p.terminate()
         self.p.wait()
+
+def answer(s):
+    """status, headers, body of the answer that comes over the socket s"""
+    f = s.makefile('rb')
+    status = int(f.readline().split()[1])
+    head = {}
+    while (l := f.readline().strip()):
+        a, b = l.decode().split(':', 1)
+        head[a.lower()] = b.strip()
+    if head.get('transfer-encoding') == 'chunked':
+        parts = []
+        while (n := int(f.readline(), 16)):
+            parts.append(f.read(n))
+            f.readline()
+        data = b''.join(parts)
+    else:
+        data = f.read(int(head.get('content-length', 0)))
+    return status, head, data
+
+def closed_after(s, seconds):
+    """the seconds until the daemon closes the socket s (what comes before
+    is dropped), or None when it is still open after so many"""
+    t0 = time.time()
+    s.settimeout(seconds)
+    try:
+        while s.recv(65536):
+            pass
+    except socket.timeout:
+        return None
+    except OSError:
+        pass
+    return time.time() - t0
 
 def collect(d):
     msgs = [json.loads(l) for l in d.decode().splitlines()]
@@ -261,6 +280,25 @@ try:
     check('too_large', b' 413 ' in s.recv(1000))
     s.close()
 
+    # the head of a request is enough to refuse its body
+    for exp in ('', 'Expect: 100-continue\r\n'):
+        s = socket.create_connection(('127.0.0.1', port), timeout=10)
+        s.sendall(f'POST /v1/programs HTTP/1.1\r\nHost: x\r\n{exp}Content-Length: 1000000\r\n\r\n'.encode())
+        a = s.recv(1000)
+        check('token_before_body' + ('_continue' if exp else ''),
+              a.startswith(b'HTTP/1.1 401 ') and b'Connection: close' in a and closed_after(s, 5) is not None, a)
+        s.close()
+    s = socket.create_connection(('127.0.0.1', port), timeout=10)
+    s.sendall(f'POST /v1/programs HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {d.token}\r\nExpect: 100-continue\r\nContent-Length: {len(text)}\r\n\r\n'.encode())
+    a = s.recv(1000)
+    check('continue', a == b'HTTP/1.1 100 Continue\r\n\r\n', a)
+    s.sendall(text)
+    check('continue_body', answer(s)[0] == 200)
+    s.close()
+    # the answer comes, also when the client sends the body anyway
+    st, _, b = d.ask('POST', '/v1/programs', b'x' * 3000000, token='')
+    check('token_big_body', st == 401, (st, b))
+
     # the compiler itself as the program: alang source in, assembly out
     st, a = d.load(open(compiler, 'rb').read())
     check('compiler_load', st == 201, a)
@@ -272,17 +310,17 @@ try:
     check('compiled', st == 201 and d.run(a['id'])[0] == b'42\n', a)
 
     # nothing is left behind
-    time.sleep(0.3)
+    time.sleep(1.5)
     fd0, mem0 = descriptors(d.p.pid), memory(d.p.pid)
     for i in range(300):
         d.run(sha, 'cat', stdin=b'x' * 1000)
         d.load(b'.func main\n  bad %d\n.end\n' % i)
-    time.sleep(0.3)
+    time.sleep(1.5)
     fd1, mem1 = descriptors(d.p.pid), memory(d.p.pid)
     check('descriptors', fd1 <= fd0 + 1, (fd0, fd1))
     check('memory', mem1 - mem0 < 2048, (mem0, mem1))
     check('tmp_empty', os.listdir(home + '/tmp') == [])
-    check('no_zombies', subprocess.run(['pgrep', '-P', str(d.p.pid)], capture_output=True).stdout == b'')
+    check('no_zombies', wait_for(lambda: subprocess.run(['pgrep', '-P', str(d.p.pid)], capture_output=True).stdout == b'', 3))
 
     # the programs and the token stay
     check('delete', d.ask('DELETE', f'/v1/programs/{a["id"]}')[0] == 200 and d.run(a['id'])[2] == 404)
@@ -299,6 +337,74 @@ try:
     check('deny_large', d.ask('POST', '/v1/programs', b'x' * 20000)[0] == 403)
     d.stop()
 
+    # a request that does not come in time
+    d = Daemon('--read', '1')
+    s = socket.create_connection(('127.0.0.1', port), timeout=10)
+    t = closed_after(s, 5)
+    check('read_nothing', t is not None and 0.9 < t < 3, t)
+    s.close()
+    s = socket.create_connection(('127.0.0.1', port), timeout=10)
+    s.sendall(b'GET /v1 HTTP/1.1\r\nHost: x\r\n')
+    t = closed_after(s, 5)
+    check('read_head', t is not None and 0.9 < t < 3, t)
+    s.close()
+    s = d.open('GET', '/v1')
+    st = answer(s)[0]
+    t = closed_after(s, 5)
+    check('read_keep', st == 200 and t is not None and 0.9 < t < 3, (st, t))
+    s.close()
+    # a body that goes on is not cut, also when it takes longer
+    data = os.urandom(4000)
+    s = socket.create_connection(('127.0.0.1', port), timeout=10)
+    s.sendall(f'POST /v1/programs/{sha}/run?arg=cat HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {d.token}\r\nContent-Length: {len(data)}\r\n\r\n'.encode())
+    for i in range(5):
+        time.sleep(0.5)
+        s.sendall(data[i * 800:(i + 1) * 800])
+    st, _, b = answer(s)
+    check('read_body', st == 200 and collect(b)[0] == data, st)
+    s.close()
+    d.stop()
+
+    # an address with too many connections that have not shown the token,
+    # when half of them are taken
+    try:
+        socket.socket(socket.AF_INET6).bind(('::1', 0))
+        v6 = ['--host', '127.0.0.1', '--host', '::1']
+    except OSError:
+        v6 = []
+    d = Daemon('--connections', '8', '--per-address', '2', *v6)
+    def is_open(s):
+        s.settimeout(0.3)
+        try:
+            return s.recv(1) != b''
+        except socket.timeout:
+            return True
+        except OSError:
+            return False
+    keep = [d.open('GET', '/v1') for _ in range(3)]
+    check('limit_token', all(answer(s)[0] == 200 for s in keep))
+    idle = [socket.create_connection(('127.0.0.1', port), timeout=10)]
+    time.sleep(0.2)
+    idle.append(socket.create_connection(('127.0.0.1', port), timeout=10))
+    check('limit_two', all(is_open(s) for s in idle))
+    s = socket.create_connection(('127.0.0.1', port), timeout=10)
+    t = closed_after(s, 2)
+    check('limit_three', t is not None and t < 1, t)
+    s.close()
+    if v6:
+        s = socket.create_connection(('::1', port), timeout=10)
+        s.sendall(f'GET /v1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {d.token}\r\n\r\n'.encode())
+        check('limit_other_address', answer(s)[0] == 200)
+        s.close()
+    idle[0].sendall(f'GET /v1 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {d.token}\r\n\r\n'.encode())
+    check('limit_shown', answer(idle[0])[0] == 200)
+    s = d.open('GET', '/v1')
+    check('limit_room', answer(s)[0] == 200)
+    for s in keep + idle + [s]:
+        s.close()
+    check('log_limit', 'too many connections from 127.0.0.1' in open(os.path.join(work, 'log')).read())
+    d.stop()
+
     # a daemon that ends, ends its programs (Linux), or they end by time
     if sys.platform == 'linux':
         d = Daemon()
@@ -310,6 +416,7 @@ try:
 
     # the command line
     for o in (['--port', '0'], ['--port', 'x'], ['--host', 'nowhere'], ['--runs', '0'], ['--seconds', 'x'],
+              ['--read', '0'], ['--connections', '1'], ['--per-address', '0'],
               ['--allow', 'x'], ['--dfvm-as', '/nothing'], ['--nonsense'], ['--port']):
         r = subprocess.run([dfvmd, '--dir', home, *o], capture_output=True, timeout=10)
         check('option_' + ' '.join(o), r.returncode != 0 and r.stderr, r)

@@ -28,6 +28,13 @@
 // (http_head with the length -1, then http_chunk and http_chunk_end), as
 // for server-sent events.  Every response allows any origin (CORS).
 //
+// A server that wants to look at the head of a request before its body is
+// read, to refuse a client that may not send one, calls http_hold once
+// after http_open.  Then http_ready gives 2 when the head of a request is
+// in: the method, the target and the headers can be asked, the body not.
+// http_go_on reads on (a client that waits for "100 Continue" gets it
+// now); an answer at once followed by http_last refuses the body.
+//
 // Import it as import "lib/http.al" (it imports lib/buf.al and
 // lib/net.al).
 
@@ -56,7 +63,9 @@ struct Http {
     continued: i64,     // 1 after "100 Continue" was sent for the request
     chunks: i64,        // 1 while the response goes in chunks
     mine: i64,          // two words for the caller, 0 at the start
-    mine2: i64
+    mine2: i64,
+    hold: i64           // 0, or 1 when http_ready stops after the head
+                        // (http_hold), 2 when the caller goes on with it
 }
 
 let g_http_vlen: i64 = 0    // the length of the value http_header found
@@ -376,9 +385,10 @@ fn http_parse_head(c: *Http, he: i64) (r: i64) {
     }
 }
 
-// 1 when a whole request is in; 0 when more must come; or the status of
-// an error, negative (-400, -411, -413, -431, -505).  After an error the
-// connection should be closed after the response.
+// 1 when a whole request is in; 0 when more must come; 2 after http_hold
+// when its head is in and the caller has not said http_go_on yet; or the
+// status of an error, negative (-400, -411, -413, -431, -505).  After an
+// error the connection should be closed after the response.
 fn http_ready(c: *Http) (r: i64) {
     let p: i64 = c.got.ptr
     let len: i64 = c.got.len
@@ -420,6 +430,9 @@ fn http_ready(c: *Http) (r: i64) {
         }
     }
     let he2: i64 = c.head
+    if r == 0 && he2 > 0 && c.hold == 1 {
+        mut r = 2
+    }
     if r == 0 && he2 > 0 {
         if len >= he2 + c.body_len {
             mut r = 1
@@ -431,6 +444,25 @@ fn http_ready(c: *Http) (r: i64) {
             mut r = 0
         }
     }
+}
+
+// http_ready stops after the head of every request, until http_go_on.
+fn http_hold(c: *Http) (r: i64) {
+    mut c.hold = 1
+    mut r = 0
+}
+
+// Read the body of the request whose head http_ready has given.
+fn http_go_on(c: *Http) (r: i64) {
+    if c.hold == 1 {
+        mut c.hold = 2
+    }
+    mut r = 0
+}
+
+// The length of the body of the request, also before it is in.
+fn http_body_len(c: *Http) (r: i64) {
+    mut r = c.body_len
 }
 
 // 1 when the method of the request is m.
@@ -540,6 +572,9 @@ fn http_next(c: *Http) (r: i64) {
     mut c.looked = 0
     mut c.continued = 0
     mut c.chunks = 0
+    if c.hold == 2 {
+        mut c.hold = 1
+    }
     mut r = 0
 }
 

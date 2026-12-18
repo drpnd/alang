@@ -14,39 +14,56 @@
 // second, if only a record without text.  A side that hears nothing for
 // g_silence seconds ends the connection: the machine at the other end, or
 // the network between, is gone.  A page answers the pings of WebSocket.
+//
+// The same clock ends a connection whose request does not come in time
+// (g_read): its head within g_read seconds from when the daemon waits for
+// it, and its body without a pause that long.
 
 let g_silence: i64 = 20     // after so many seconds without a sign of life
                             // a host is lost (--silence)
-let g_links: i64 = 0        // the links, a list through +0
+let g_links: *Link = 0      // the links, a list through next
 let g_tick: i64 = 0         // 1 while link_ticks runs
+let g_read: i64 = 10        // the seconds in which a request must come (--read)
+
+// The client of a connection.
+struct Peer {
+    ip: NetIp,          // its address
+    may: i64,           // 1 when the access list lets it in
+    counted: i64        // 1 while it counts for the limit of its address
+}
 
 // === Links ===
-//
-// The record of a link (80 bytes):
-//   +0   the next one
-//   +8   1 an encrypted connection, 2 a page, 3 a connection that is not
-//        there yet, 4 no connection: a channel that gets 1 every second
-//   +16  the socket
-//   +24  the record of lib/secure.al, the writer to the page, the channel
-//   +32  when the connection or the handshake must be done (__clock_ns)
-//   +40  1 while somebody reads from it: only then silence counts
-//   +48  1 when link_ticks has ended it
-//   +56  a page: when something came
-//   +64  when reading has stopped
-//   +72  a page: when it was told that it is over (page_bye), 0: not yet
 
-fn link_new(kind: i64, fd: i64, s: i64) (r: i64) {
-    mut r = __malloc(80)
-    __mem_store(r, g_links)
-    __mem_store(r + 8, kind)
-    __mem_store(r + 16, fd)
-    __mem_store(r + 24, s)
-    __mem_store(r + 32, __clock_ns() + 10000000000)
-    __mem_store(r + 40, 0)
-    __mem_store(r + 48, 0)
-    __mem_store(r + 56, __clock_ns())
-    __mem_store(r + 64, __clock_ns())
-    __mem_store(r + 72, 0)
+struct Link {
+    next: *Link,
+    kind: i64,          // 1 an encrypted connection, 2 a page, 3 a
+                        // connection that is not there yet, 4 no
+                        // connection: a channel that gets 1 every second,
+                        // 5 a connection that waits for a request
+    fd: i64,            // the socket
+    s: i64,             // the record of lib/secure.al, the writer to the
+                        // page, the channel
+    due: i64,           // when the connection or the handshake must be done
+                        // (__clock_ns); 5: when the request must be in, or
+                        // its body go on
+    reads: i64,         // 1 while somebody reads from it: only then silence
+                        // counts; 5: while it waits for a request
+    ended: i64,         // 1 when link_ticks has ended it
+    heard: i64,         // a page: when something came
+    stopped: i64,       // when reading has stopped
+    bye: i64            // a page: when it was told that it is over
+                        // (page_bye), 0: not yet
+}
+
+fn link_new(kind: i64, fd: i64, s: i64) (r: *Link) {
+    mut r = make(Link)
+    mut r.next = g_links
+    mut r.kind = kind
+    mut r.fd = fd
+    mut r.s = s
+    mut r.due = __clock_ns() + 10000000000
+    mut r.heard = __clock_ns()
+    mut r.stopped = __clock_ns()
     mut g_links = r
     if g_tick == 0 {
         let pair: i64 = __alloca(16)
@@ -64,93 +81,111 @@ fn link_new(kind: i64, fd: i64, s: i64) (r: i64) {
 }
 
 // The link l (or 0) is not needed any more.
-fn link_drop(l: i64) (r: i64) {
+fn link_drop(l: *Link) (r: i64) {
     mut r = 0
     if l != 0 {
         if g_links == l {
-            mut g_links = __mem_load(l)
+            mut g_links = l.next
         } else {
-            let h: i64 = g_links
+            let h = g_links
             while h != 0 {
-                if __mem_load(h) == l {
-                    __mem_store(h, __mem_load(l))
+                if h.next == l {
+                    mut h.next = l.next
                 }
-                mut h = __mem_load(h)
+                mut h = h.next
             }
         }
-        mut r = __release(l, 80)
+        free(l)
     }
 }
 
-// Where the time stands at which something came over the link l.
-fn link_time(l: i64) (r: i64) {
-    mut r = l + 56
-    if __mem_load(l + 8) == 1 {
-        mut r = __mem_load(l + 24) + 352
+// When something came over the link l last.
+fn link_came(l: *Link) (r: i64) {
+    mut r = l.heard
+    if l.kind == 1 {
+        let s: *Secure = l.s
+        mut r = s.last_in
     }
+}
+
+fn link_set_came(l: *Link, t: i64) (r: i64) {
+    if l.kind == 1 {
+        let s: *Secure = l.s
+        mut s.last_in = t
+    } else {
+        mut l.heard = t
+    }
+    mut r = 0
 }
 
 // Somebody begins (1) or stops (0) to read from the link l (or 0).  The
 // time in which nobody reads does not count as silence.
-fn link_reads(l: i64, on: i64) (r: i64) {
+fn link_reads(l: *Link, on: i64) (r: i64) {
     mut r = 0
     if l != 0 {
-        if on != __mem_load(l + 40) {
+        if on != l.reads {
             if on == 1 {
-                let p: i64 = link_time(l)
-                __mem_store(p, __mem_load(p) + __clock_ns() - __mem_load(l + 64))
+                mut r = link_set_came(l, link_came(l) + __clock_ns() - l.stopped)
             } else {
-                __mem_store(l + 64, __clock_ns())
+                mut l.stopped = __clock_ns()
             }
-            __mem_store(l + 40, on)
+            mut l.reads = on
         }
     }
 }
 
+// The link l, of a connection that waits for a request, waits (on 1) for
+// the next g_read seconds, or no more (0).
+fn link_wait(l: *Link, on: i64) (r: i64) {
+    mut l.due = __clock_ns() + g_read * 1000000000
+    mut l.reads = on
+    mut r = 0
+}
+
 // Something came over the link l (or 0), which is one to a page.
-fn link_heard(l: i64) (r: i64) {
+fn link_heard(l: *Link) (r: i64) {
     mut r = 0
     if l != 0 {
-        __mem_store(l + 56, __clock_ns())
+        mut l.heard = __clock_ns()
     }
 }
 
 // The page at the link l was told that it is over.  Its connection stays
 // until the page has answered, for two seconds at most (link_tick).
-fn link_bye(l: i64) (r: i64) {
+fn link_bye(l: *Link) (r: i64) {
     mut r = 0
-    if __mem_load(l + 72) == 0 {
-        __mem_store(l + 72, __clock_ns())
+    if l.bye == 0 {
+        mut l.bye = __clock_ns()
     }
 }
 
 // 1 when the page at the link l (or 0) was told that it is over.
-fn link_said_bye(l: i64) (r: i64) {
+fn link_said_bye(l: *Link) (r: i64) {
     mut r = 0
     if l != 0 {
-        if __mem_load(l + 72) != 0 {
+        if l.bye != 0 {
             mut r = 1
         }
     }
 }
 
 // 1 when the link l (or 0) was ended because nothing came.
-fn link_silent(l: i64) (r: i64) {
+fn link_silent(l: *Link) (r: i64) {
     mut r = 0
     if l != 0 {
-        mut r = __mem_load(l + 48)
+        mut r = l.ended
     }
 }
 
 // The link l at the time now.
-fn link_tick(l: i64, now: i64) (r: i64) {
-    let kind: i64 = __mem_load(l + 8)
-    let s: i64 = __mem_load(l + 24)
-    let fd: i64 = __mem_load(l + 16)
+fn link_tick(l: *Link, now: i64) (r: i64) {
+    let kind: i64 = l.kind
+    let s: i64 = l.s
+    let fd: i64 = l.fd
     let lost: i64 = 0
     let silence: i64 = g_silence * 1000000000
     mut r = 0
-    if kind == 3 && now > __mem_load(l + 32) {
+    if kind == 3 && now > l.due {
         mut lost = 1
     }
     if kind == 1 {
@@ -160,35 +195,38 @@ fn link_tick(l: i64, now: i64) (r: i64) {
             }
             // a little less than the time between two ticks
             mut r = secure_alive(s, fd, 900000000)
-            if __mem_load(l + 40) == 1 && secure_silent(s) > silence {
+            if l.reads == 1 && secure_silent(s) > silence {
                 mut lost = 1
             }
         } else {
-            if now > __mem_load(l + 32) {
+            if now > l.due {
                 mut lost = 1
             }
         }
     }
     if kind == 2 {
         let c: i64 = __mem_load(s + 48)
-        if c != 0 && now - __mem_load(l + 56) > silence / 4 {
+        if c != 0 && now - l.heard > silence / 4 {
             mut r = ws_put(c + 32, 9, view([u8], "", 0))
             mut r = writer_wake(s)
         }
-        if __mem_load(l + 40) == 1 && now - __mem_load(l + 56) > silence {
+        if l.reads == 1 && now - l.heard > silence {
             mut lost = 1
         }
-        if __mem_load(l + 72) != 0 && now - __mem_load(l + 72) > 2000000000 && __mem_load(l + 48) == 0 {
+        if l.bye != 0 && now - l.bye > 2000000000 && l.ended == 0 {
             // it was told that it is over and has not answered
-            __mem_store(l + 72, now)
+            mut l.bye = now
             mut r = proc_shutdown(fd)
         }
     }
     if kind == 4 {
         mut r = __chan_send(s, 1)
     }
-    if lost == 1 && __mem_load(l + 48) == 0 {
-        __mem_store(l + 48, 1)
+    if kind == 5 && l.reads == 1 && now > l.due {
+        mut lost = 1
+    }
+    if lost == 1 && l.ended == 0 {
+        mut l.ended = 1
         mut r = proc_shutdown(fd)
     }
 }
@@ -203,15 +241,15 @@ coro link_ticks(fd: i64, pid: i64) {
         mut e = __io_wait(fd, 1)
         mut e = net_recv(fd, a, 4096)
         let now: i64 = __clock_ns()
-        let l: i64 = g_links
+        let l = g_links
         while l != 0 {
-            if now - last > 5000000000 && __mem_load(l + 40) == 1 {
+            if now - last > 5000000000 && l.reads == 1 {
                 // this machine was asleep: what the others have sent in
                 // the meantime was not read yet
-                __mem_store(link_time(l), now)
+                mut e = link_set_came(l, now)
             }
             mut e = link_tick(l, now)
-            mut l = __mem_load(l)
+            mut l = l.next
         }
         mut last = now
     }

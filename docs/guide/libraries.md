@@ -151,7 +151,13 @@ tries again.
 (`http_method_is`, `http_path`, `http_header`, `http_body`), and sends
 an answer with `http_respond(c, status, type, body, extra)` and
 `http_send` (or in chunks, `http_head` and `http_chunk`). Requests may
-follow each other on a connection (`http_next`). `lib/ws.al` turns such a
+follow each other on a connection (`http_next`). A server that must not
+read the body of a client it refuses calls `http_hold(c)` once: then
+`http_ready` gives 2 when the head is in (`http_body_len` says how long the
+body will be), and `http_go_on(c)` reads on, or an answer with
+`http_last(c)` ends the request there; `dfvm/daemon/dfvmd.al` checks its
+token this way. A server should also close connections whose request does
+not come in time, as dfvmd does with `--read`. `lib/ws.al` turns such a
 connection into a WebSocket (`ws_asked`, `ws_accept`, `ws_take`, `ws_put`).
 
 [Concurrency](concurrency.md#waiting-for-sockets-and-pipes) has a whole

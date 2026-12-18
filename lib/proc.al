@@ -96,6 +96,12 @@ fn proc_shutdown(fd: i64) (r: i64) {
     mut r = __syscall(proc_nr(134, 48, 210, 134), fd, 2)
 }
 
+// No more sending on the socket fd: the other end reads its end, and this
+// one may go on reading.
+fn proc_shutdown_send(fd: i64) (r: i64) {
+    mut r = __syscall(proc_nr(134, 48, 210, 134), fd, 1)
+}
+
 // The working folder into the 1024 bytes at p: 1, or 0 when there is no
 // name for it.
 fn proc_cwd(p: i64) (r: i64) {
