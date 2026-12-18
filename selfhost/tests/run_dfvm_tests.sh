@@ -3619,7 +3619,7 @@ dfvm_host_test "dfvm_map_file_and_clock" \
     println(size)
     println(sum)
     println(bad)
-    mut x = __release(p, size)
+    mut x = __os_release(p, size)
     println(x)
     mut x = __os_close(fd)
     mut x = __os_unlink(path)

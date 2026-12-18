@@ -17,9 +17,9 @@
 // here becomes @rt.NAME there, a name no alang program can define, and
 // implements the builtin NAME (rt_web_NAME does so for the web alone).
 //
-// Strings are addresses of bytes that end with a zero byte.  New strings
-// get their memory from the kernel (__malloc, the builtin alloc) and are
-// never given back.
+// Strings are addresses of bytes that end with a zero byte.  A new string
+// of n bytes is a piece of the heap of n + 1 bytes (see "The heap"),
+// which the program may give back with __release(s, n + 1).
 
 // A float is the 64 bits of a double.  The float of a literal, from its
 // whole part ip and the fd digits fv behind the point: 3.25 is (3, 25,
@@ -105,7 +105,7 @@ fn rt_str_cat(a: i64, b: i64) (r: i64)
     let p: i64 = 0
     mut la = rt_str_len(a)
     mut lb = rt_str_len(b)
-    mut p = __malloc(la + lb + 1)
+    mut p = rt_heap_alloc(la + lb + 1)
     mut i = 0
     while i < la {
         __byte_store(p, i, __byte_load(a, i))
@@ -123,12 +123,16 @@ fn rt_str_cat(a: i64, b: i64) (r: i64)
 // A new string: v in decimal, with "-" in front of a negative number.
 // The digits are taken from the negative of the number, so the smallest
 // number, which has no positive counterpart, comes out right as well.
+// They are written from the end of a buffer on the stack, and the string
+// is a piece of the heap of its own, which release can take.
 fn rt_str_fmt_int(v: i64) (r: i64)
 {
     let buf: i64 = 0
     let pos: i64 = 0
     let n: i64 = 0
-    mut buf = __malloc(32)
+    let p: i64 = 0
+    let i: i64 = 0
+    mut buf = __alloca(32)
     mut pos = 30
     mut n = v
     if n > 0 {
@@ -147,7 +151,14 @@ fn rt_str_fmt_int(v: i64) (r: i64)
         __byte_store(buf, pos, 45)
         mut pos = pos - 1
     }
-    mut r = buf + pos + 1
+    mut n = 30 - pos
+    mut p = rt_heap_alloc(n + 1)
+    while i < n {
+        __byte_store(p, i, __byte_load(buf, pos + 1 + i))
+        mut i = i + 1
+    }
+    __byte_store(p, n, 0)
+    mut r = p
 }
 
 // Channels.  A channel is a ring of 8-byte values in memory that
@@ -1017,7 +1028,8 @@ fn rt_coro_port(c: i64) (r: i64)
 // wait of a run on the calling thread turns the run into one of one
 // worker, so that the thread can wait in poll.
 //
-// The memory of a scheduler (12288 bytes from __malloc, 0 at the start):
+// The memory of a scheduler (40960 bytes from the kernel, 0 at the
+// start):
 //   +0   the number of coroutines spawned that have not finished
 //   +8   how many workers __sched_run may use (1 unless set; 0 one per
 //        processor)
@@ -1061,8 +1073,10 @@ fn rt_coro_port(c: i64) (r: i64)
 //        two workers never write the same line of a cache: +0 the lock
 //        of its queue, +8 first, +16 last, +24 count, +32 a count of
 //        what the worker does (every coroutine it takes and every
-//        channel builtin of the coroutines it runs), +40 to +119 the
-//        pieces of the heap that it holds (see "The heap")
+//        channel builtin of the coroutines it runs), +40 the address of
+//        its lists of pieces of the heap
+//   +12288 for every worker 448 bytes: the pieces of the heap that it
+//        holds (see "The heap")
 // A coroutine of the scheduler holds the address of the scheduler at +48
 // of its frame.  The word +56 is the next coroutine of the queue or the
 // waiting list it is in, and the record of its worker while it runs.
@@ -1107,7 +1121,7 @@ fn rt_coro_port(c: i64) (r: i64)
 fn rt_sched_create() (r: i64)
 {
     let q: i64 = 0
-    mut q = __malloc(12288)
+    mut q = __os_alloc(40960)
     __mem_store(q + 8, 1)
     mut r = q
 }
@@ -1611,6 +1625,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
     mut cal = 0
     mut rec = q + 4096 + k * 128
     mut own = rec + 8
+    __mem_store(rec + 40, q + 12288 + k * 448)
     mut seen = __alloca(1024)
     mut i = 0
     while i < 128 {
@@ -1805,7 +1820,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
     if on == 1 {
         mut res = __atomic_add(q + 104, 0 - 1)
     }
-    mut res = rt_heap_flush(rec + 40)
+    mut res = rt_heap_flush(q + 12288 + k * 448)
     // the worker that waits in poll is to see the end too
     mut res = rt_io_kick(q)
     if __atomic_add(q + 72, 0 - 1) == 1 {
@@ -1896,8 +1911,8 @@ fn rt_sched_run(q: i64) (r: i64)
 
 // === Threads ===
 //
-// A thread runs on 8 MiB of stack from __malloc, with a page at the
-// bottom that may not be touched.  The 64 bytes at the top of the stack
+// A thread runs on 8 MiB of stack from the kernel (__os_alloc), with a
+// page at the bottom that may not be touched.  The 64 bytes at the top of the stack
 // are the block of the thread (dfvm_as.al, "Threads and atomics"):
 //   +0   the function the thread runs     +8   its argument
 //   +16  the work word: 1 while the thread has a function to run, 0 while
@@ -1976,7 +1991,7 @@ fn rt_thread_spawn(f: i64, arg: i64) (r: i64)
         mut res = 1
     } else {
         mut size = 8388608
-        mut m = __malloc(size)
+        mut m = __os_alloc(size)
         if m > 0 {
             mut res = __os_mprotect(m, 16384, 0)
             mut b = m + size - 64
@@ -1987,7 +2002,7 @@ fn rt_thread_spawn(f: i64, arg: i64) (r: i64)
             __mem_store(b + 48, size)
             mut res = __thread_start(b)
             if res < 0 {
-                mut m = __release(m, size)
+                mut m = __os_release(m, size)
             } else {
                 mut res = 1
             }
@@ -2193,7 +2208,7 @@ fn rt_alloc_record(size: i64) (r: i64)
         if n > piece {
             mut piece = n
         }
-        mut p = __malloc(piece)
+        mut p = __os_alloc(piece)
         __mem_store(d + 32, p + piece)
     }
     __mem_store(d + 24, p + n)
@@ -2203,31 +2218,78 @@ fn rt_alloc_record(size: i64) (r: i64)
 
 // === The heap ===
 //
-// The builtins heap_alloc and heap_free: memory for small things, such as
-// one struct (make(T)) or a struct on its way through a channel.  Any
-// thread may ask for a piece and any other one give it back.
+// The builtins alloc and release, heap_alloc and heap_free: memory of any
+// size, which any thread may ask for and any other one give back.
+// alloc(n) gives n bytes of zeros and release(p, n) gives them back, with
+// the same n.  A piece of 1 to 32768 bytes comes from the heap here; a
+// larger one is whole pages from the kernel (os_alloc), which release
+// gives back to the kernel (os_release), and so is what release gets
+// that cannot be a piece of the heap: an address below 4096 or not at a
+// multiple of 16, or 0 bytes or fewer.  heap_alloc is alloc for make(T),
+// which gives a piece for 0 bytes as well, and heap_free is release for
+// free(p).
 //
 // Pieces of up to 32768 bytes have one of 40 sizes: 16, 32, ..., 128, and
 // from there on four sizes up to each power of two (160, 192, 224, 256,
 // 320, ...).  They are cut from chunks of 64 KiB, and a piece given back
 // goes into the list of its size, the first word of a free piece being
-// the address of the next one.  Larger pieces come from __malloc.  A piece
-// has no header: it is given back with the size it was asked for with.
-// The data is in that of the runtime (__rt_data()):
+// the address of the next one.  A piece has no header: it is given back
+// with the size it was asked for with, and with another size it would go
+// into the list of another size.  The data is in that of the runtime
+// (__rt_data()):
 //   +48   the lock of the heap
 //   +264  the next free byte of the chunk in use
 //   +272  the end of that chunk
 //   +320  40 lists of free pieces, one for each size
 //
 // A struct on its way through a channel is a piece that one coroutine
-// asks for and another gives back, for every value.  So that the workers
-// of a scheduler do not all wait for the one lock, each has lists of its
-// own for the five smallest sizes (up to 80 bytes), in its record (+40:
-// for each size the first piece and how many there are).  A coroutine
-// that a worker runs takes from there and gives back to there without the
-// lock.  A list that is empty gets 16 pieces from the heap at once, one
-// with more than 48 gives 32 back, and all go back when the run of the
-// worker ends (rt_heap_flush).
+// asks for and another gives back, for every value, and every string a
+// coroutine joins is a piece.  So that the workers of a scheduler do not
+// all wait for the one lock, each has lists of its own for the 28 sizes
+// up to 4096 bytes, in the memory of the scheduler (+12288, 448 bytes for
+// each worker: for each size the first piece and how many there are; +40
+// of the record of the worker holds their address).  A
+// coroutine that a worker runs takes from there and gives back to there
+// without the lock.  A list that is empty gets a batch of pieces from the
+// heap at once (rt_heap_batch), one with more than three batches gives
+// two back, and all go back when the run of the worker ends
+// (rt_heap_flush).  The other threads, and coroutines without a
+// scheduler, take the lock.
+
+// The builtin alloc: n bytes of zeros at a multiple of 16 (at a page when
+// they come from the kernel), or 0 or a negative number when there is no
+// memory.
+fn rt_alloc(n: i64) (r: i64)
+{
+    if (n >= 1) & (n <= 32768) {
+        mut r = rt_heap_alloc(n)
+    } else {
+        mut r = __os_alloc(n)
+    }
+}
+
+// The builtin release: the n bytes at p, which alloc(n) gave, are free
+// again.  0, or a negative number when the kernel has no pages there.
+fn rt_release(p: i64, n: i64) (r: i64)
+{
+    if (n >= 1) & (n <= 32768) & (p >= 4096) & ((p & 15) == 0) {
+        mut r = rt_heap_free(p, n)
+    } else {
+        mut r = __os_release(p, n)
+    }
+}
+
+// How many pieces of size number k the lists of a worker take from the
+// heap at once: 16 of the sizes up to 512 bytes (k < 16), then about 8
+// KiB of them, and at least 2.
+fn rt_heap_batch(k: i64) (r: i64)
+{
+    mut r = 16
+    if k >= 16 {
+        mut r = 8192 / rt_heap_class_size(k)
+        if r < 2 { mut r = 2 }
+    }
+}
 
 // The lists of the worker that runs this coroutine: the address of the
 // one for the size number k, or 0 when no worker does or the size has
@@ -2235,17 +2297,20 @@ fn rt_alloc_record(size: i64) (r: i64)
 fn rt_heap_own(k: i64) (r: i64)
 {
     let co: i64 = 0
+    let q: i64 = 0
     let w: i64 = 0
     mut r = 0
-    if k < 5 {
+    if k < 28 {
         // as rt_chan_worker, which a program without channels does not
         // have
         mut co = __coro_self()
         if co != 0 {
-            mut w = __mem_load(co + 56) - __mem_load(co + 48)
+            mut q = __mem_load(co + 56)
+            mut w = q - __mem_load(co + 48)
             if w >= 4096 {
                 if w < 12288 {
-                    mut r = __mem_load(co + 56) + 40 + k * 16
+                    // the record of the worker holds where they are
+                    mut r = __mem_load(q + 40) + k * 16
                 }
             }
         }
@@ -2261,7 +2326,7 @@ fn rt_heap_flush(l: i64) (r: i64)
     let last: i64 = 0
     let j: i64 = 0
     mut d = __rt_data()
-    while k < 5 {
+    while k < 28 {
         mut first = __mem_load(l + k * 16)
         if first != 0 {
             mut last = first
@@ -2326,8 +2391,11 @@ fn rt_heap_zero(p: i64, n: i64) (r: i64)
     mut r = 0
 }
 
-// The builtin heap_alloc: n bytes of zeros at a multiple of 16, 0 when
-// there is no memory.
+// The builtin heap_alloc: n bytes of zeros at a multiple of 16 (at least
+// 1 byte), a piece of the heap or pages of the kernel for more than 32768
+// bytes; 0 when there is no memory.  The strings of the runtime come from
+// here as well.  (It is one function: one call more made make(T) with
+// free 6% slower.)
 fn rt_heap_alloc(n: i64) (r: i64)
 {
     let d: i64 = 0
@@ -2341,16 +2409,16 @@ fn rt_heap_alloc(n: i64) (r: i64)
     mut d = __rt_data()
     if n <= 0 { mut n = 1 }
     if n > 32768 {
-        mut p = __malloc(n)
+        mut p = __os_alloc(n)
     } else {
         mut k = rt_heap_class(n)
         mut size = rt_heap_class_size(k)
         mut own = rt_heap_own(k)
         if own != 0 {
             if __mem_load(own) == 0 {
-                // 16 pieces at once: free ones, then from the chunk in use
+                // a batch at once: free pieces, then from the chunk in use
                 mut j = rt_par_lock(d + 48)
-                mut left = 16
+                mut left = rt_heap_batch(k)
                 while left > 0 {
                     mut q = __mem_load(d + 320 + k * 8)
                     if q != 0 {
@@ -2378,7 +2446,6 @@ fn rt_heap_alloc(n: i64) (r: i64)
             if p != 0 {
                 __mem_store(own, __mem_load(p))
                 __mem_store(own + 8, __mem_load(own + 8) - 1)
-                mut j = rt_heap_zero(p, size)
             }
         }
     }
@@ -2387,8 +2454,6 @@ fn rt_heap_alloc(n: i64) (r: i64)
         mut p = __mem_load(d + 320 + k * 8)
         if p != 0 {
             __mem_store(d + 320 + k * 8, __mem_load(p))
-            mut j = rt_par_unlock(d + 48)
-            mut j = rt_heap_zero(p, size)
         } else {
             mut p = __mem_load(d + 264)
             mut left = __mem_load(d + 272) - p
@@ -2404,7 +2469,7 @@ fn rt_heap_alloc(n: i64) (r: i64)
                     mut p = p + rt_heap_class_size(j)
                     mut left = left - rt_heap_class_size(j)
                 }
-                mut p = __malloc(65536)
+                mut p = __os_alloc(65536)
                 if p > 0 {
                     __mem_store(d + 272, p + 65536)
                 } else {
@@ -2416,60 +2481,192 @@ fn rt_heap_alloc(n: i64) (r: i64)
             } else {
                 __mem_store(d + 264, 0)
             }
-            mut j = rt_par_unlock(d + 48)
         }
+        mut j = rt_par_unlock(d + 48)
     }
     if p < 0 { mut p = 0 }
+    if p != 0 {
+        if n <= 32768 {
+            mut j = rt_heap_zero(p, (n + 15) & (0 - 16))
+        }
+    }
     mut r = p
 }
 
 // The builtin heap_free: the piece p of n bytes, which heap_alloc(n) gave,
-// is free again.  The address 0 is taken and nothing happens.
+// is free again.  The address 0 is taken and nothing
+// happens.
 fn rt_heap_free(p: i64, n: i64) (r: i64)
 {
     let d: i64 = 0
     let k: i64 = 0
+    let l: i64 = 0
     let j: i64 = 0
     let own: i64 = 0
     let last: i64 = 0
     let c: i64 = 0
+    let b: i64 = 0
     if p != 0 {
         if n <= 0 { mut n = 1 }
         if n > 32768 {
-            mut j = __release(p, n)
+            mut j = __os_release(p, n)
         } else {
             mut d = __rt_data()
-            mut own = rt_heap_own(rt_heap_class(n))
-            mut k = d + 320 + rt_heap_class(n) * 8
+            mut k = rt_heap_class(n)
+            mut l = d + 320 + k * 8
+            mut own = rt_heap_own(k)
             if own != 0 {
                 __mem_store(p, __mem_load(own))
                 __mem_store(own, p)
                 mut c = __mem_load(own + 8) + 1
                 __mem_store(own + 8, c)
-                if c > 48 {
-                    // the 32 that came last go back to the heap
+                mut b = 16
+                if k >= 16 { mut b = rt_heap_batch(k) }
+                if c > 3 * b {
+                    // the two batches that came last go back to the heap
                     mut last = p
                     mut j = 1
-                    while j < 32 {
+                    while j < 2 * b {
                         mut last = __mem_load(last)
                         mut j = j + 1
                     }
                     __mem_store(own, __mem_load(last))
-                    __mem_store(own + 8, c - 32)
+                    __mem_store(own + 8, c - 2 * b)
                     mut j = rt_par_lock(d + 48)
-                    __mem_store(last, __mem_load(k))
-                    __mem_store(k, p)
+                    __mem_store(last, __mem_load(l))
+                    __mem_store(l, p)
                     mut j = rt_par_unlock(d + 48)
                 }
             } else {
                 mut j = rt_par_lock(d + 48)
-                __mem_store(p, __mem_load(k))
-                __mem_store(k, p)
+                __mem_store(p, __mem_load(l))
+                __mem_store(l, p)
                 mut j = rt_par_unlock(d + 48)
             }
         }
     }
     mut r = 0
+}
+
+// Arenas: the memory of a region block (region { ... } in alang).  An
+// arena hands out pieces one after the other, never takes one back alone,
+// and gives all of them back at once (arena_free).  The arena itself is
+// its first chunk, 256 bytes of the heap (a region that makes a string
+// or two needs no more, and the heap makes every byte of it 0):
+//   +0   the next free byte of the chunk in use
+//   +8   the end of that chunk
+//   +16  the list of the other chunks; each starts with the address of
+//        the next one and its size in bytes
+//   +24  the size of the last chunk that pieces are cut from
+//   +32  the first piece
+// A new chunk is twice as large as the last one (or more, until the
+// piece fits), up to 65536 bytes; a piece of more than 16384 bytes gets a
+// chunk of its own, and the chunk in use stays.  The pieces lie at multiples of 16 and are all 0: the
+// heap and the kernel give zeros, and no byte is handed out twice.  An
+// arena belongs to one function call, so it has no lock.
+
+// A new arena, or 0 when there is no memory.
+fn rt_arena_new() (r: i64)
+{
+    let a: i64 = 0
+    mut a = rt_heap_alloc(256)
+    if a > 0 {
+        __mem_store(a, a + 32)
+        __mem_store(a + 8, a + 256)
+        __mem_store(a + 24, 256)
+    }
+    mut r = a
+}
+
+// A chunk of n bytes on the list of the arena a, or 0.
+fn rt_arena_chunk(a: i64, n: i64) (r: i64)
+{
+    let c: i64 = 0
+    mut c = rt_alloc(n)
+    if c > 0 {
+        __mem_store(c, __mem_load(a + 16))
+        __mem_store(c + 8, n)
+        __mem_store(a + 16, c)
+    } else {
+        mut c = 0
+    }
+    mut r = c
+}
+
+// n bytes of the arena a, all 0, at a multiple of 16; 0 when there is no
+// memory.
+fn rt_arena_take(a: i64, n: i64) (r: i64)
+{
+    let m: i64 = 0
+    let p: i64 = 0
+    let c: i64 = 0
+    let size: i64 = 0
+    mut m = (n + 15) & -16
+    if m < 16 { mut m = 16 }
+    mut p = __mem_load(a)
+    if p + m <= __mem_load(a + 8) {
+        __mem_store(a, p + m)
+        mut r = p
+    } else {
+        mut r = 0
+        if m > 16384 {
+            mut c = rt_arena_chunk(a, m + 16)
+            if c > 0 { mut r = c + 16 }
+        } else {
+            mut size = __mem_load(a + 24) * 2
+            while size < m + 16 { mut size = size * 2 }
+            if size > 65536 { mut size = 65536 }
+            mut c = rt_arena_chunk(a, size)
+            if c > 0 {
+                __mem_store(a + 24, size)
+                __mem_store(a, c + 16 + m)
+                __mem_store(a + 8, c + size)
+                mut r = c + 16
+            }
+        }
+    }
+}
+
+// Gives every piece of the arena a back, and the arena itself.
+fn rt_arena_free(a: i64) (r: i64)
+{
+    let c: i64 = 0
+    let next: i64 = 0
+    let e: i64 = 0
+    if a > 0 {
+        mut c = __mem_load(a + 16)
+        while c != 0 {
+            mut next = __mem_load(c)
+            mut e = rt_release(c, __mem_load(c + 8))
+            mut c = next
+        }
+        mut e = rt_heap_free(a, 256)
+    }
+    mut r = 0
+}
+
+// The string s, which a builtin of strings has just made on the heap, as
+// a piece of the arena a; the piece of the heap goes back.  Both pieces
+// are n + 1 bytes rounded up to 16, so the copy goes by 8 bytes.
+fn rt_arena_str(s: i64, a: i64) (r: i64)
+{
+    let n: i64 = 0
+    let p: i64 = 0
+    let i: i64 = 0
+    let e: i64 = 0
+    mut r = s
+    if (s > 0) & (a > 0) {
+        while __byte_load(s, n) != 0 { mut n = n + 1 }
+        mut p = rt_arena_take(a, n + 1)
+        if p > 0 {
+            while i <= n {
+                __mem_store(p + i, __mem_load(s + i))
+                mut i = i + 8
+            }
+            mut e = rt_release(s, n + 1)
+            mut r = p
+        }
+    }
 }
 
 // === The text of numbers ===
@@ -2897,13 +3094,16 @@ fn rt_num_str(v: i64, kind: i64) (r: i64)
     let buf: i64 = 0
     let n: i64 = 0
     let i: i64 = 0
+    let p: i64 = 0
     mut buf = __alloca(1456)
     mut n = rt_num_text(buf, v, kind)
-    mut r = __malloc(n + 1)
+    mut p = rt_heap_alloc(n + 1)
     while i < n {
-        __byte_store(r, i, __byte_load(buf, i))
+        __byte_store(p, i, __byte_load(buf, i))
         mut i = i + 1
     }
+    __byte_store(p, n, 0)
+    mut r = p
 }
 
 fn rt_str_fmt_u64(v: i64) (r: i64)
@@ -3082,12 +3282,12 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
 //   +1024 for the function values 0 to N, 8 bytes each: the size of the
 //         frame when the function is a coroutine, else 0
 //
-// Pieces of up to 32768 bytes come from the heap (see "The heap"), whose
-// chunks are whole pages of the module.  Larger pieces are whole pages;
-// the free ranges lie in a list in the order of their addresses, each with
-// the address of the next one at +0 and its bytes at +8, and neighbours
-// are joined.  A piece must be given back with the size it was asked for
-// with.
+// alloc and release are those of machine code (see "The heap"): pieces of
+// up to 32768 bytes come from the heap, larger ones are whole pages.  The
+// pages come from os_alloc, which gives the memory of the module in steps
+// of 64 KiB, and go back with os_release; the free ranges lie in a list in
+// the order of their addresses, each with the address of the next one at
+// +0 and its bytes at +8, and neighbours are joined.
 
 // n bytes of zeros (a multiple of 64 KiB): the first free range that is
 // large enough, or new memory at the end.  -12 (no memory) when the host
@@ -3132,25 +3332,21 @@ fn rt_web_pages(n: i64) (r: i64)
     mut r = res
 }
 
-// The builtin alloc: n bytes of zeros at a multiple of 16, or a negative
-// number.
-fn rt_web_alloc(n: i64) (r: i64)
+// The builtin os_alloc: n bytes of zeros, whole pages of the module
+// (n rounded up to 64 KiB), or a negative number.
+fn rt_web_os_alloc(n: i64) (r: i64)
 {
     if n <= 0 {
         mut r = 0 - 22
     } else {
-        if n > 32768 {
-            mut r = rt_web_pages((n + 65535) / 65536 * 65536)
-        } else {
-            mut r = rt_heap_alloc(n)
-            if r == 0 { mut r = 0 - 12 }
-        }
+        mut r = rt_web_pages((n + 65535) / 65536 * 65536)
     }
 }
 
-// The builtin release: the n bytes at p, which alloc(n) gave, are free
-// again.  0, or a negative number when p is no such address.
-fn rt_web_release(p: i64, n: i64) (r: i64)
+// The builtin os_release: the pages of the n bytes at p, which
+// os_alloc(n) gave, are free again.  0, or a negative number when p is no
+// such address.
+fn rt_web_os_release(p: i64, n: i64) (r: i64)
 {
     let d: i64 = 0
     let k: i64 = 0
@@ -3159,50 +3355,46 @@ fn rt_web_release(p: i64, n: i64) (r: i64)
     let q: i64 = 0
     let more: i64 = 0
     mut d = __rt_data()
-    if (p < 4096) | (n <= 0) | ((p & 15) != 0) {
+    if (p < 4096) | (n <= 0) | ((p & 65535) != 0) {
         mut r = 0 - 22
     } else {
-        if n <= 32768 {
-            mut k = rt_heap_free(p, n)
-        } else {
-            mut size = (n + 65535) / 65536 * 65536
-            // the free ranges before and behind p
-            mut prev = 0
-            mut q = __mem_load(d + 280)
-            mut more = 1
-            while more == 1 {
-                mut more = 0
-                if q != 0 {
-                    if q < p {
-                        mut prev = q
-                        mut q = __mem_load(q)
-                        mut more = 1
-                    }
-                }
-            }
+        mut size = (n + 65535) / 65536 * 65536
+        // the free ranges before and behind p
+        mut prev = 0
+        mut q = __mem_load(d + 280)
+        mut more = 1
+        while more == 1 {
+            mut more = 0
             if q != 0 {
-                if p + size == q {
-                    mut size = size + __mem_load(q + 8)
+                if q < p {
+                    mut prev = q
                     mut q = __mem_load(q)
+                    mut more = 1
                 }
             }
-            mut k = 0
+        }
+        if q != 0 {
+            if p + size == q {
+                mut size = size + __mem_load(q + 8)
+                mut q = __mem_load(q)
+            }
+        }
+        mut k = 0
+        if prev != 0 {
+            if prev + __mem_load(prev + 8) == p {
+                mut k = 1
+            }
+        }
+        if k == 1 {
+            __mem_store(prev + 8, __mem_load(prev + 8) + size)
+            __mem_store(prev, q)
+        } else {
+            __mem_store(p, q)
+            __mem_store(p + 8, size)
             if prev != 0 {
-                if prev + __mem_load(prev + 8) == p {
-                    mut k = 1
-                }
-            }
-            if k == 1 {
-                __mem_store(prev + 8, __mem_load(prev + 8) + size)
-                __mem_store(prev, q)
+                __mem_store(prev, p)
             } else {
-                __mem_store(p, q)
-                __mem_store(p + 8, size)
-                if prev != 0 {
-                    __mem_store(prev, p)
-                } else {
-                    __mem_store(d + 280, p)
-                }
+                __mem_store(d + 280, p)
             }
         }
         mut r = 0
@@ -3318,7 +3510,7 @@ fn rt_web_os_map_file(fd: i64, size: i64) (r: i64)
     let p: i64 = 0
     let n: i64 = 0
     let k: i64 = 0
-    mut p = rt_web_alloc(size)
+    mut p = rt_web_os_alloc(size)
     mut k = 0
     if p > 0 {
         mut k = __os_seek(fd, 0, 0)
@@ -3334,7 +3526,7 @@ fn rt_web_os_map_file(fd: i64, size: i64) (r: i64)
             }
         }
         if k < 0 {
-            mut n = rt_web_release(p, size)
+            mut n = rt_web_os_release(p, size)
             mut p = k
         }
     }
@@ -3355,7 +3547,7 @@ fn rt_web_coro_create(f: i64, n: i64) (r: i64)
         mut size = __mem_load(d + 1024 + f * 8)
         if size > 0 {
             if 72 + n * 8 + 136 <= size {
-                mut c = rt_web_alloc(size)
+                mut c = rt_alloc(size)
                 if c > 0 {
                     __mem_store(c + 8, f)
                 } else {

@@ -3686,6 +3686,38 @@ fn parse_loop() (r: i64)
     mut r = emit_while(emit_node(1, 1, 1, 0, 0), body)
 }
 
+// 1 at region { (region is no word of the language: only in front of a
+// block does it start one).
+fn is_region_start() (r: i64)
+{
+    mut r = 0
+    if cur_type() == 1 {
+        if my_str_eq(cur_val(), "region") == 1 {
+            if tok_is_op(g_tok_idx + 1, 123) == 1 { mut r = 1 }
+        }
+    }
+}
+
+// region { ... }: the memory that make and the builtins of strings take
+// in the block is an arena, which goes back as a whole at its end (see
+// "Regions" in === Names and types ===).  Node 42: val the first node of
+// the block (its nodes lie from there to the region node), a the block.
+fn parse_region() (r: i64)
+{
+    let first: i64 = 0
+    let body: i64 = 0
+    let saved_bool: i64 = 0
+    let line: i64 = 0
+    mut line = cur_line()
+    mut r = advance()
+    mut first = g_ast_count
+    mut saved_bool = g_bool_var_count
+    mut body = parse_body()
+    mut g_bool_var_count = saved_bool
+    mut r = emit_node(42, first, body, 0, 0)
+    __mem_store(g_ast_line + r * 8, line)
+}
+
 fn parse_return() (r: i64)
 {
     let val: i64 = 0
@@ -4130,7 +4162,11 @@ fn parse_stmt() (r: i64)
                                             mut r = advance()
                                             mut r = emit_continue()
                                         } else {
-                                            mut r = parse_expr_stmt()
+                                            if is_region_start() == 1 {
+                                                mut r = parse_region()
+                                            } else {
+                                                mut r = parse_expr_stmt()
+                                            }
                                         }
                                     }
                                 }
@@ -8402,6 +8438,12 @@ let g_src_name: string = 0
 let g_dfvm_cv_depth: i64 = 0
 let g_dfvm_loop: i64 = 0
 let g_dfvm_loop_head: i64 = 0
+// Region blocks of the function being written: how many lie around the
+// statement being written (block N keeps its arena in the hidden local
+// __rgn, __rgn.N from 2 on), and how many lay around the innermost loop
+// when it began (break and continue give back the arenas of the others).
+let g_dfvm_rgn: i64 = 0
+let g_dfvm_loop_rgn: i64 = 0
 let g_dfvm_brk: i64 = 0
 let g_dfvm_brk_n: i64 = 0
 let g_dfvm_cont: i64 = 0
@@ -9835,10 +9877,20 @@ fn bi_init() (r: i64)
     mut r = bi(28, "__str_len", 0 - 1, 0)
     mut r = bi(29, "__str_eq", 0 - 1, 0)
     mut r = bi(30, "__str_at", 0 - 1, 0)
-    // __os_alloc is alloc under a name that the C bootstrap does not know
+    // alloc is memory of any size, from the heap up to 32768 bytes
+    // (dfvm_rt.al, "The heap"); os_alloc is whole pages of the kernel,
+    // under a name that the C bootstrap knows as well
+    // (bootstrap_os.al), and os_release gives them back
     mut r = bi_asm(31, "alloc", 0 - 1, 0)
     mut r = bi_also(31, "__malloc")
-    mut r = bi_also(31, "__os_alloc")
+    mut r = bi(162, "__os_alloc", 1, 0)
+    mut r = bi(163, "__os_release", 2, 0)
+    // the arenas of region blocks (dfvm_rt.al): a new one, a piece of
+    // one, all of one given back, a new string moved into one
+    mut r = bi(164, "__arena_new", 0, 0)
+    mut r = bi(165, "__arena_take", 2, 0)
+    mut r = bi(166, "__arena_free", 1, 0)
+    mut r = bi(167, "__arena_str", 2, 0)
     // what the runtime of DFVM machine code (dfvm_rt.al) builds
     // coroutines from; __coro_port(c) is the port of the last __yield_to
     // of c
@@ -10969,6 +11021,9 @@ fn dfvm_float_arith(op: i64, a: i64, b: i64, want: i64) (r: i64)
 let g_sy_name: i64 = 0      // the name in the source (interned)
 let g_sy_type: i64 = 0      // its type
 let g_sy_slot: i64 = 0      // its name in the DFVM program
+let g_sy_rgn: i64 = 0       // how many region blocks lie around its let
+let g_sy_own: i64 = 0       // the depth of the region whose memory it
+                            // surely points into, 0 for none (ck_rown)
 let g_sy_n: i64 = 0
 let g_sy_cap: i64 = 512
 // The variables of blocks that have ended, for the message of a name that
@@ -11002,6 +11057,11 @@ let g_ck_hoist: i64 = 0     // the type of the variable that the branches of
                             // value, or -1; its name in the DFVM program
 let g_ck_hslot: string = 0
 let g_ck_cv: i64 = 0        // the value that ck_const found
+let g_ck_rgn: i64 = 0       // how many region blocks lie around here
+let g_ck_floor: i64 = 0     // how many lay around the closure being
+                            // checked: what it gives may come from them
+let g_ck_rfirst: i64 = 0    // the first node of the innermost region
+let g_ck_rend: i64 = 0      // and its own node, behind the others
 
 // The type of the expression nd, -1 when this pass has not seen it.
 fn ty_at(nd: i64) (r: i64)
@@ -11409,12 +11469,16 @@ fn ck_declare(name: i64, t: i64, line: i64) (r: i64)
         mut g_sy_name = grow_table(g_sy_name, g_sy_cap * 8)
         mut g_sy_type = grow_table(g_sy_type, g_sy_cap * 8)
         mut g_sy_slot = grow_table(g_sy_slot, g_sy_cap * 8)
+        mut g_sy_rgn = grow_table(g_sy_rgn, g_sy_cap * 8)
+        mut g_sy_own = grow_table(g_sy_own, g_sy_cap * 8)
         mut g_sy_cap = g_sy_cap * 2
     }
     mut s = g_sy_n
     __mem_store(g_sy_name + s * 8, str_hash(name))
     __mem_store(g_sy_type + s * 8, t)
     __mem_store(g_sy_slot + s * 8, ck_slot(name, t))
+    __mem_store(g_sy_rgn + s * 8, g_ck_rgn)
+    __mem_store(g_sy_own + s * 8, 0)
     mut g_sy_n = g_sy_n + 1
     mut r = s
 }
@@ -11504,7 +11568,11 @@ fn ck_expr(nd: i64) (r: i64)
         }
         if k == 2 { mut t = TY_STR }
         if k == 3 { mut t = ck_ident(nd) }
-        if k == 4 { mut t = ck_call(nd) }
+        if k == 4 {
+            mut t = ck_call(nd)
+            // (a conversion such as i64(x) is a call no longer)
+            if g_ck_rgn > 0 && ast_field(nd, g_ast_kind) == 4 { mut r = ck_rsend(nd) }
+        }
         if k == 5 { mut t = ck_binop(nd) }
         if k == 6 { mut t = ck_unop(nd) }
         if k == 7 { mut t = ck_field(nd) }
@@ -12157,6 +12225,7 @@ fn ck_closure(nd: i64) (r: i64)
     let s_hslot: string = 0
     let s_res: i64 = 0
     let s_put: i64 = 0
+    let s_floor: i64 = 0
     let base: i64 = 0
     let extra: i64 = 0
     let body: i64 = 0
@@ -12190,6 +12259,8 @@ fn ck_closure(nd: i64) (r: i64)
     mut s_hslot = g_ck_hslot
     mut s_res = g_ck_res
     mut s_put = g_ck_put
+    mut s_floor = g_ck_floor
+    mut g_ck_floor = g_ck_rgn
     mut base = g_sy_n
     mut g_ck_frame = g_sy_n
     mut g_ck_block = g_sy_n
@@ -12230,6 +12301,7 @@ fn ck_closure(nd: i64) (r: i64)
     mut g_ck_hslot = s_hslot
     mut g_ck_res = s_res
     mut g_ck_put = s_put
+    mut g_ck_floor = s_floor
     mut r = ty_make(TYK_FN, nd, "a function value")
 }
 
@@ -12366,6 +12438,9 @@ fn ck_call(nd: i64) (r: i64)
 
 // free(p): gives the memory of make(T) back, whose address p of type *T is.
 // The call becomes one of the builtin heap_free with the size of a T.
+// free(s) gives back the slice s that make([T], n) gave, whole: the call
+// becomes one of __free_slice, which dfvm_mem_call writes as the builtin
+// release with the bytes that make took.
 fn ck_free(nd: i64, args: i64, line: i64) (r: i64)
 {
     let t: i64 = 0
@@ -12375,8 +12450,11 @@ fn ck_free(nd: i64, args: i64, line: i64) (r: i64)
         mut t = ty_at(ast_field(args, g_ast_a))
         if ast_field(args, g_ast_b) > 0 { mut args = 0 }
     }
+    if args > 0 && g_ck_rgn > 0 {
+        mut n = ck_rcheck(ast_field(args, g_ast_a), 0, line, "free cannot give back what may be memory of a region: it goes back at the end of the region")
+    }
     if args == 0 {
-        mut r = error_at(line, "free takes one address, which make(T) gave", 0)
+        mut r = error_at(line, "free takes one address, which make(T) gave, or one slice, which make([T], n) gave", 0)
         mut r = TY_I64
     } else {
         if ty_kind(t) == TYK_PTR {
@@ -12384,8 +12462,12 @@ fn ck_free(nd: i64, args: i64, line: i64) (r: i64)
             put_b(args, emit_stmtlist(n, 0))
             put_name(nd, "__heap_free")
         } else {
-            mut r = error_at(line, "free takes the address that make(T) gave (*T), and this is", ty_name(t))
-            mut r = TY_I64
+            if code_is_slice(t) == 1 {
+                put_name(nd, "__free_slice")
+            } else {
+                mut r = error_at(line, "free takes the address that make(T) gave (*T) or the slice that make([T], n) gave, and this is", ty_name(t))
+                mut r = TY_I64
+            }
         }
     }
 }
@@ -12697,6 +12779,7 @@ fn ck_stmt(nd: i64) (r: i64)
         // a store in memory cuts the value to the bits of the element
         if (ast_field(a, g_ast_kind) == 8 || ast_field(a, g_ast_kind) == 34) && ty_is_int(t) == 1 { mut t = TY_I64 }
         put_b(nd, ck_to(b, t, 0))
+        if g_ck_rgn > 0 { mut r2 = ck_rstore(a, ast_field(nd, g_ast_b), line) }
     } else {
     if k == 11 {
         put_a(nd, ck_cond(a))
@@ -12721,6 +12804,7 @@ fn ck_stmt(nd: i64) (r: i64)
                 mut a = ck_to(a, g_ck_ret, 0)
             }
             put_a(nd, a)
+            mut r2 = ck_rcheck(a, g_ck_floor, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot leave the function")
         }
     } else {
     if k == 15 || k == 16 {
@@ -12731,10 +12815,17 @@ fn ck_stmt(nd: i64) (r: i64)
     } else {
     if k == 23 {
         if last == 1 { mut g_ck_last = 0 }
-        if a > 0 { put_a(nd, ck_item(ck_expr(a), g_ck_ret, 0)) }
+        if a > 0 {
+            put_a(nd, ck_item(ck_expr(a), g_ck_ret, 0))
+            mut r2 = ck_rcheck(ast_field(nd, g_ast_a), g_ck_floor, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot leave the coroutine")
+        }
     } else {
     if k == 32 {
         mut r2 = ck_multi(nd)
+    } else {
+    if k == 42 {
+        if last == 1 { mut g_ck_last = 0 }
+        mut r2 = ck_region(nd)
     } else {
         // an expression; its value is dropped, or it is the result
         mut r = ck_expr(nd)
@@ -12743,6 +12834,7 @@ fn ck_stmt(nd: i64) (r: i64)
             if g_ck_put == 0 && ty_at(r) != TY_NONE {
                 mut r = ck_conv(r, g_ck_ret, 0)
                 mut g_ck_last = r
+                mut r2 = ck_rcheck(r, g_ck_floor, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot leave the function")
             }
         }
     }
@@ -12756,6 +12848,338 @@ fn ck_stmt(nd: i64) (r: i64)
     }
     }
     }
+    }
+}
+
+// --- regions ----------------------------------------------------------------
+//
+// region { ... } (node 42) takes the memory of make(T), make([T], n) and
+// of the builtins that make strings (__str_cat, __str_fmt_int, ...)
+// written in it from an arena, which goes back as a whole at the end of
+// the block.  Nothing that may lie in that memory may outlive the block,
+// and this pass sees to it.  It knows for every variable how many region
+// blocks lie around its let (g_sy_rgn), and for an expression the depth
+// of the innermost region whose memory its value may be (ck_rof): the
+// largest depth of the variables it reads, of a make or a builtin of
+// strings in a region, and of the arguments of a call that may give back
+// what they hold (a type that holds the same kind of address, ck_rbits).
+// A value that may come from a region cannot go where the region does not
+// reach: into a variable declared outside it, into memory that is not
+// surely the region's own (ck_rown), out of the function or closure
+// (return, yield, its last value), to a channel, a coroutine or a thread,
+// or to free.  A value that holds no address (numbers, bool, structs of
+// them) goes anywhere.  An address that goes through a number (i64, .ptr)
+// is not followed, and a function that is given an address of a region
+// must not keep it after it returns.
+
+// The larger of a and b.
+fn ck_rmax(a: i64, b: i64) (r: i64)
+{
+    mut r = a
+    if b > a { mut r = b }
+}
+
+// The kinds of address that a value of type t holds: 1 a string, 2 a
+// slice, 8 a msg, 16 a channel; 127 for a *T, an enum, a function value
+// and a type that is not known (they may lead to anything); 0 for
+// numbers and bool.  A struct holds what its fields hold.
+fn ck_rbits(t: i64, depth: i64) (r: i64)
+{
+    let k: i64 = 0
+    let st: i64 = 0
+    let i: i64 = 0
+    let n: i64 = 0
+    mut r = 0
+    mut k = ty_kind(t)
+    if t == TY_STR { mut r = 1 }
+    if t == TY_MSG { mut r = 8 }
+    if t == TY_ANY || t == TY_FN { mut r = 127 }
+    if k == TYK_PTR || k == TYK_ENUM || k == TYK_FN || k == TYK_PARAM || k == TYK_NAME { mut r = 127 }
+    if depth > 16 { mut r = 127 }
+    if r == 0 {
+        if code_is_slice(t) == 1 {
+            mut r = 2
+            if t >= 64 { mut r = 2 | ck_rbits(ty_of(t), depth + 1) }
+        }
+        if k == TYK_CHAN || k == TYK_STREAM { mut r = 16 | ck_rbits(ty_of(t), depth + 1) }
+        if k == TYK_STRUCT {
+            mut st = ty_of(t)
+            mut i = __mem_load(g_st_first + st * 8)
+            mut n = __mem_load(g_st_n + st * 8)
+            while n > 0 {
+                mut r = r | ck_rbits(__mem_load(g_sf_ty + i * 8), depth + 1)
+                mut i = i + 1
+                mut n = n - 1
+            }
+        }
+    }
+}
+
+// The variable whose name in the DFVM program is v (ck_slot), -1 for none.
+fn ck_find_slot(v: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = -1
+    mut i = g_sy_n - 1
+    while i >= 0 {
+        if __mem_load(g_sy_slot + i * 8) == v {
+            mut r = i
+            mut i = 0
+        }
+        mut i = i - 1
+    }
+}
+
+// 1 for the builtins that make a new string: in a region its memory is
+// the region's.
+fn ck_rstr(name: i64) (r: i64)
+{
+    mut r = my_str_eq(name, "__str_cat") + my_str_eq(name, "__str_fmt_int")
+    mut r = r + my_str_eq(name, "__str_fmt_u64") + my_str_eq(name, "__str_fmt_f64")
+    mut r = r + my_str_eq(name, "__str_fmt_f32")
+}
+
+// The depth of the innermost region block whose memory the value of the
+// expression e may be, 0 for none.
+fn ck_rof(e: i64) (r: i64)
+{
+    let k: i64 = 0
+    let s: i64 = 0
+    let w: i64 = 0
+    let a: i64 = 0
+    mut r = 0
+    if e > 0 && g_ck_rgn > 0 {
+        mut k = ast_field(e, g_ast_kind)
+        mut a = ast_field(e, g_ast_a)
+        // the copy of a slice or struct that goes to a channel or a
+        // coroutine (ck_item) is a number, but holds what the value holds
+        if k == 39 {
+            mut r = ck_rof(a)
+            mut k = 0
+        }
+        if k > 0 && ck_rbits(ty_at(e), 0) != 0 {
+            if k == 3 {
+                mut s = ck_find_slot(ast_field(e, g_ast_val))
+                if s >= 0 { mut r = __mem_load(g_sy_rgn + s * 8) }
+            }
+            if k == 36 || k == 29 { mut r = g_ck_rgn }
+            if k == 4 { mut r = ck_rof_call(e) }
+            if k == 27 { mut r = ck_rof_closure(e) }
+            if k == 5 || k == 8 { mut r = ck_rmax(ck_rof(a), ck_rof(ast_field(e, g_ast_b))) }
+            if k == 6 || k == 7 || k == 25 || k == 30 || k == 31 || k == 33 { mut r = ck_rof(a) }
+            if k == 34 || k == 35 || k == 40 || k == 41 { mut r = ck_rof(a) }
+            if k == 37 {
+                mut w = a
+                while w > 0 {
+                    mut r = ck_rmax(r, ck_rof(ast_field(ast_field(w, g_ast_a), g_ast_b)))
+                    mut w = ast_field(w, g_ast_b)
+                }
+            }
+        }
+    }
+}
+
+// ck_rof of the call e: a builtin of strings in a region, the function
+// value it calls, and each argument that may come back in the result.
+fn ck_rof_call(e: i64) (r: i64)
+{
+    let name: i64 = 0
+    let args: i64 = 0
+    let x: i64 = 0
+    let s: i64 = 0
+    let bits: i64 = 0
+    mut r = 0
+    mut name = ast_field(e, g_ast_val)
+    mut bits = ck_rbits(ty_at(e), 0)
+    if ck_rstr(name) > 0 { mut r = g_ck_rgn }
+    mut s = ck_find_slot(name)
+    if s < 0 { mut s = ck_find(name) }
+    if s >= 0 {
+        if ck_rbits(__mem_load(g_sy_type + s * 8), 0) != 0 { mut r = ck_rmax(r, __mem_load(g_sy_rgn + s * 8)) }
+    }
+    mut args = ast_field(e, g_ast_a)
+    while args > 0 {
+        mut x = ast_field(args, g_ast_a)
+        if (ck_rbits(ty_at(x), 0) & bits) != 0 { mut r = ck_rmax(r, ck_rof(x)) }
+        mut args = ast_field(args, g_ast_b)
+    }
+}
+
+// ck_rof of the closure e: the variables it takes over.
+fn ck_rof_closure(e: i64) (r: i64)
+{
+    let q: i64 = 0
+    let s: i64 = 0
+    mut r = 0
+    mut q = ast_field(ast_field(e, g_ast_c), g_ast_b)
+    while q > 0 {
+        mut s = ck_find_slot(ast_field(ast_field(q, g_ast_a), g_ast_val))
+        if s >= 0 {
+            if ck_rbits(__mem_load(g_sy_type + s * 8), 0) != 0 { mut r = ck_rmax(r, __mem_load(g_sy_rgn + s * 8)) }
+        }
+        mut q = ast_field(q, g_ast_b)
+    }
+}
+
+// The value e goes to a place that lives as long as the regions up to
+// depth `to`: the error what when it may be memory of a deeper one.
+fn ck_rcheck(e: i64, to: i64, line: i64, what: string) (r: i64)
+{
+    mut r = 0
+    if g_ck_rgn > 0 {
+        if ck_rof(e) > to { mut r = error_at(line, what, 0) }
+    }
+}
+
+// The depth of the region whose memory the address or slice e surely
+// points into: that of a variable that a make of the region gave (or a
+// copy of one) and that no mut changes; 0 for any other.
+fn ck_rown(e: i64) (r: i64)
+{
+    let s: i64 = 0
+    mut r = 0
+    if ast_field(e, g_ast_kind) == 3 {
+        mut s = ck_find_slot(ast_field(e, g_ast_val))
+        if s >= 0 { mut r = __mem_load(g_sy_own + s * 8) }
+    }
+}
+
+// g_sy_own of the variable name that let declares with the value b.
+fn ck_rown_init(b: i64, name: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut r = 0
+    mut k = ast_field(b, g_ast_kind)
+    if k == 36 || k == 29 { mut r = g_ck_rgn }
+    if k == 3 { mut r = ck_rown(b) }
+    if r > 0 {
+        if ck_rchanged(name) == 1 { mut r = 0 }
+    }
+}
+
+// 1 when a mut in the innermost region block may change the variable
+// name: mut name = ..., mut (name, ...) = ..., or name with an operator
+// such as +=.
+fn ck_rchanged(name: i64) (r: i64)
+{
+    let i: i64 = 0
+    let k: i64 = 0
+    let t: i64 = 0
+    mut r = 0
+    mut i = g_ck_rfirst
+    while i < g_ck_rend {
+        mut k = __mem_load(g_ast_kind + i * 8)
+        if k == 10 {
+            if __mem_load(g_ast_c + i * 8) == 1 {
+                if my_str_eq(__mem_load(g_ast_val + i * 8), name) == 1 { mut r = 1 }
+            }
+        }
+        if k == 9 {
+            mut t = __mem_load(g_ast_a + i * 8)
+            if __mem_load(g_ast_kind + t * 8) == 3 {
+                if my_str_eq(__mem_load(g_ast_val + t * 8), name) == 1 { mut r = 1 }
+            }
+        }
+        if k == 32 {
+            if __mem_load(g_ast_val + i * 8) != 1 {
+                mut t = __mem_load(g_ast_a + i * 8)
+                while t > 0 {
+                    if my_str_eq(__mem_load(g_ast_val + __mem_load(g_ast_a + t * 8) * 8), name) == 1 { mut r = 1 }
+                    mut t = __mem_load(g_ast_b + t * 8)
+                }
+            }
+        }
+        mut i = i + 1
+    }
+}
+
+// The depth of the region whose memory the place p (a field, an element
+// or *q) surely lies in: the variable itself for a field of a struct in
+// a variable, the memory of the address or slice in front of it
+// otherwise (ck_rown).
+fn ck_rplace(p: i64) (r: i64)
+{
+    let k: i64 = 0
+    let o: i64 = 0
+    let s: i64 = 0
+    let go: i64 = 1
+    mut r = 0
+    while go == 1 {
+        mut go = 0
+        mut k = ast_field(p, g_ast_kind)
+        if k == 3 {
+            mut s = ck_find_slot(ast_field(p, g_ast_val))
+            if s >= 0 { mut r = __mem_load(g_sy_rgn + s * 8) }
+        }
+        if k == 7 || k == 8 || k == 34 {
+            mut o = ast_field(p, g_ast_a)
+            if k == 7 && code_is_struct(ty_at(o)) == 1 {
+                mut p = o
+                mut go = 1
+            } else {
+                mut r = ck_rown(o)
+            }
+        }
+    }
+}
+
+// mut a = b, where a is a variable or a place in memory.
+fn ck_rstore(a: i64, b: i64, line: i64) (r: i64)
+{
+    let s: i64 = 0
+    let to: i64 = 0
+    if ast_field(a, g_ast_kind) == 3 {
+        mut s = ck_find_slot(ast_field(a, g_ast_val))
+        if s >= 0 { mut to = __mem_load(g_sy_rgn + s * 8) }
+        mut r = ck_rcheck(b, to, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot go into a variable from outside the region")
+    } else {
+        mut r = ck_rcheck(b, ck_rplace(a), line, "this value may be memory of the region around it, which goes back at the end of the region, so it can go only into memory that a make of the region gave")
+    }
+}
+
+// The call e in a region: nothing of the region goes to a channel, a
+// coroutine or a thread, which may use it after the region has ended.
+fn ck_rsend(e: i64) (r: i64)
+{
+    let name: i64 = 0
+    let args: i64 = 0
+    let all: i64 = 0
+    mut r = 0
+    mut name = ast_field(e, g_ast_val)
+    mut args = ast_field(e, g_ast_a)
+    if my_str_eq(name, "__chan_send") + my_str_eq(name, "__chan_send_b") > 0 {
+        // the channel itself may be the region's
+        if args > 0 { mut args = ast_field(args, g_ast_b) }
+        mut all = 1
+    }
+    mut all = all + my_str_eq(name, "__coro_create") + my_str_eq(name, "__thread_spawn")
+    mut all = all + my_str_eq(name, "__thread_start") + my_str_eq(name, "__sched_spawn")
+    if all > 0 {
+        while args > 0 {
+            mut r = ck_rcheck(ast_field(args, g_ast_a), 0, ast_line(e), "this value may be memory of the region around it, which goes back at the end of the region, so it cannot go to another coroutine or thread")
+            mut args = ast_field(args, g_ast_b)
+        }
+    }
+}
+
+// region { ... } (node 42)
+fn ck_region(nd: i64) (r: i64)
+{
+    let first: i64 = 0
+    let last: i64 = 0
+    mut r = 0
+    if g_ck_kern == 1 {
+        mut r = error_at(ast_line(nd), "a kernel fn has no region", 0)
+    }
+    mut first = g_ck_rfirst
+    mut last = g_ck_rend
+    mut g_ck_rfirst = ast_field(nd, g_ast_val)
+    mut g_ck_rend = nd
+    mut g_ck_rgn = g_ck_rgn + 1
+    put_a(nd, ck_block(ast_field(nd, g_ast_a)))
+    mut g_ck_rgn = g_ck_rgn - 1
+    mut g_ck_rfirst = first
+    mut g_ck_rend = last
 }
 
 // let NAME: TYPE = VALUE and mut NAME = VALUE
@@ -12790,6 +13214,15 @@ fn ck_let(nd: i64) (r: i64)
             }
         }
         mut b = ck_to(b, t, name)
+        if g_ck_rgn > 0 {
+            mut g = 0
+            if s >= 0 { mut g = __mem_load(g_sy_rgn + s * 8) }
+            if s >= 0 && s == g_ck_res {
+                mut r = ck_rcheck(b, g, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot be the result of the function")
+            } else {
+                mut r = ck_rcheck(b, g, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot go into a variable from outside the region")
+            }
+        }
     } else {
         mut saved = g_ck_new
         mut g_ck_new = name
@@ -12812,6 +13245,7 @@ fn ck_let(nd: i64) (r: i64)
         } else {
             mut s = ck_declare(name, t, line)
             put_name(nd, __mem_load(g_sy_slot + s * 8))
+            if g_ck_rgn > 0 { __mem_store(g_sy_own + s * 8, ck_rown_init(b, name)) }
         }
         put_a(nd, t)
     }
@@ -12940,11 +13374,37 @@ fn ck_multi(nd: i64) (r: i64)
             } else {
                 if ck_find(ast_field(id, g_ast_val)) == g_ck_res { mut g_ck_put = 1 }
                 mut r = ck_expr(id)
+                if g_ck_rgn > 0 {
+                    mut r = ck_rstore(id, ck_rmulti(ast_field(nd, g_ast_b), ck_rbits(ty_at(id), 0)), ast_line(nd))
+                }
             }
         }
         mut names = ast_field(names, g_ast_b)
     }
     mut r = 0
+}
+
+// The call b of mut (x, y) = b, for ck_rstore: an argument that may be
+// memory of a region may come back in a result that holds the same kind
+// of address (bits); the deepest of them, 0 for none.
+fn ck_rmulti(b: i64, bits: i64) (r: i64)
+{
+    let args: i64 = 0
+    let x: i64 = 0
+    let d: i64 = 0
+    mut r = 0
+    mut d = 0
+    if ast_field(b, g_ast_kind) == 4 {
+        mut args = ast_field(b, g_ast_a)
+        while args > 0 {
+            mut x = ast_field(args, g_ast_a)
+            if (ck_rbits(ty_at(x), 0) & bits) != 0 && ck_rof(x) > d {
+                mut d = ck_rof(x)
+                mut r = x
+            }
+            mut args = ast_field(args, g_ast_b)
+        }
+    }
 }
 
 // The parameters and results of the function nd that the host knows, or
@@ -13044,6 +13504,8 @@ fn ck_func(nd: i64) (r: i64)
     mut g_ck_frame = 0
     mut g_ck_block = 0
     mut g_ck_hoist = -1
+    mut g_ck_rgn = 0
+    mut g_ck_floor = 0
     mut g_ck_kern = is_kern_node(nd)
     if g_ck_kern == 1 { mut r = ck_host(nd, "a kernel") }
     if nd < g_ast_cap {
@@ -13127,6 +13589,8 @@ fn ck_program() (r: i64)
     mut g_sy_name = malloc(4096)
     mut g_sy_type = malloc(4096)
     mut g_sy_slot = malloc(4096)
+    mut g_sy_rgn = malloc(4096)
+    mut g_sy_own = malloc(4096)
     mut g_sy_old = malloc(524288)
     mut g_ck_slots = malloc(1048576)
     mut g_ck_fns = eg_mnew()
@@ -13362,6 +13826,9 @@ fn assigns_name(nd: i64, name: i64) (r: i64)
             }
             if k == 18 {
                 if assigns_name(__mem_load(g_ast_b + s * 8), name) == 1 { mut found = 1 }
+            }
+            if k == 42 {
+                if assigns_name(__mem_load(g_ast_a + s * 8), name) == 1 { mut found = 1 }
             }
             mut s = 0
         }
@@ -13612,6 +14079,8 @@ fn dfvm_closure(nd: i64) (r: i64)
     let saved_loop: i64 = 0
     let saved_match: i64 = 0
     let saved_coro: i64 = 0
+    let saved_rgn: i64 = 0
+    let saved_lrgn: i64 = 0
     mut saved_outer = g_dfvm_outer
     mut saved_outer_n = g_dfvm_outer_n
     mut saved_self = g_dfvm_outer_self
@@ -13625,6 +14094,10 @@ fn dfvm_closure(nd: i64) (r: i64)
     mut saved_loop = g_dfvm_loop
     mut saved_match = g_dfvm_match_depth
     mut saved_coro = g_dfvm_in_coro
+    mut saved_rgn = g_dfvm_rgn
+    mut saved_lrgn = g_dfvm_loop_rgn
+    mut g_dfvm_rgn = 0
+    mut g_dfvm_loop_rgn = 0
     mut g_dfvm_outer = vbuf_name
     mut g_dfvm_outer_n = vtbl_size
     mut g_dfvm_outer_self = saved_let
@@ -13677,6 +14150,8 @@ fn dfvm_closure(nd: i64) (r: i64)
     mut g_dfvm_loop = saved_loop
     mut g_dfvm_match_depth = saved_match
     mut g_dfvm_in_coro = saved_coro
+    mut g_dfvm_rgn = saved_rgn
+    mut g_dfvm_loop_rgn = saved_lrgn
     mut r = dfvm_ret(code_words(res_float))
     mut r = dfvm_func_end()
     // The skip branch lands here (after closure body)
@@ -14271,6 +14746,13 @@ fn dfvm_emit_builtin(sname: i64, nargs: i64) (r: i64)
         }
     }
     if bid != 156 && bid != 157 { mut r = dfvm_ins_builtin(bid, nargs) }
+    // a new string in a region is the region's
+    if g_dfvm_rgn > 0 {
+        if bid == 25 || bid == 26 || bid == 148 || bid == 149 || bid == 150 {
+            mut r = dfvm_push_name(dfvm_rgn_name(g_dfvm_rgn))
+            mut r = dfvm_ins_builtin(167, 2)
+        }
+    }
     mut r = 0
 }
 
@@ -14353,6 +14835,33 @@ fn dfvm_store_tail(ty: i64, want: i64) (r: i64)
 // __mem_load, __mem_store, __byte_load, __byte_store and __syscall are
 // DFVM instructions, not builtin calls.  Returns 1 when name is one of
 // them, after writing the instructions.
+// free(s) of a slice (ck_free): release(s.ptr, BYTES) with the bytes that
+// make([T], n) took, n * size, or 1 for n = 0.
+fn dfvm_free_slice(nd: i64) (r: i64)
+{
+    let d: i64 = 0
+    let tn: string = 0
+    let sz: i64 = 0
+    let t: i64 = 0
+    mut t = dfvm_type(nd)
+    mut d = g_dfvm_sl_depth
+    mut g_dfvm_sl_depth = d + 1
+    mut tn = dfvm_sl_temp("__sl_m", d)
+    mut r = dfvm_value(nd, t)
+    mut g_dfvm_sl_depth = d
+    mut sz = slice_elem_size(t)
+    if sz > 1 {
+        mut r = dfvm_ins_i64(sz)
+        mut r = dfvm_ins(18)
+    }
+    mut r = dfvm_assign(tn)
+    mut r = dfvm_push_name(tn)
+    mut r = dfvm_push_name(tn)
+    mut r = dfvm_ins(51)
+    mut r = dfvm_ins(16)
+    mut r = dfvm_ins_builtin(37, 2)
+}
+
 fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
 {
     let kind: i64 = 0
@@ -14366,6 +14875,7 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
             if my_str_eq(name, "__byte_load") == 1 { mut kind = 3 }
             if my_str_eq(name, "__byte_store") == 1 { mut kind = 4 }
             if my_str_eq(name, "__syscall") == 1 { mut kind = 5 }
+            if my_str_eq(name, "__free_slice") == 1 { mut kind = 6 }
         }
     }
     if kind > 0 {
@@ -14375,6 +14885,7 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
         if kind == 2 { mut need = 2 }
         if kind == 3 { mut need = 2 }
         if kind == 4 { mut need = 3 }
+        if kind == 6 { mut need = 1 }
         if kind == 5 {
             if n < 1 { mut need = 1 }
             if n > 7 { mut need = 7 }
@@ -14411,6 +14922,10 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
             if kind == 5 {
                 mut n = dfvm_eval_args(first_arg)
                 mut r = dfvm_ins_syscall(n - 1)
+                mut g_dfvm_left = 1
+            }
+            if kind == 6 {
+                mut r = dfvm_free_slice(dfvm_arg(first_arg, 0))
                 mut g_dfvm_left = 1
             }
         }
@@ -14805,6 +15320,7 @@ fn dfvm_break() (r: i64)
         if g_dfvm_brk_n >= 1024 {
             mut r = compile_error("more than 1024 break statements pending in nested loops", 0)
         } else {
+            mut r = dfvm_rgn_free(g_dfvm_loop_rgn)
             mut h = dfvm_br_fwd(80)
             __mem_store(g_dfvm_brk + g_dfvm_brk_n * 8, h)
             mut g_dfvm_brk_n = g_dfvm_brk_n + 1
@@ -14821,6 +15337,7 @@ fn dfvm_continue() (r: i64)
     if g_dfvm_loop == 0 {
         mut r = compile_error("continue outside of a loop", 0)
     } else {
+        mut r = dfvm_rgn_free(g_dfvm_loop_rgn)
         if g_dfvm_loop == 1 {
             mut r = dfvm_br_back(80, g_dfvm_loop_head)
         } else {
@@ -14843,8 +15360,11 @@ fn dfvm_while(nd: i64) (r: i64)
     let saved_loop: i64 = 0
     let saved_head: i64 = 0
     let brk_base: i64 = 0
+    let saved_lrgn: i64 = 0
     mut saved_loop = g_dfvm_loop
     mut saved_head = g_dfvm_loop_head
+    mut saved_lrgn = g_dfvm_loop_rgn
+    mut g_dfvm_loop_rgn = g_dfvm_rgn
     mut brk_base = g_dfvm_brk_n
     if g_dfvm_kern == 1 {
         mut r = dfvm_loop_hint(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
@@ -14863,6 +15383,7 @@ fn dfvm_while(nd: i64) (r: i64)
     mut g_dfvm_brk_n = dfvm_land(g_dfvm_brk, g_dfvm_brk_n, brk_base)
     mut g_dfvm_loop = saved_loop
     mut g_dfvm_loop_head = saved_head
+    mut g_dfvm_loop_rgn = saved_lrgn
     mut r = 0
 }
 
@@ -14892,6 +15413,7 @@ fn dfvm_for_slice(nd: i64) (r: i64)
     let saved_loop: i64 = 0
     let brk_base: i64 = 0
     let cont_base: i64 = 0
+    let saved_lrgn: i64 = 0
     mut name = ast_field(nd, g_ast_val)
     mut src = ast_field(nd, g_ast_a)
     mut c = dfvm_type(src)
@@ -14911,6 +15433,8 @@ fn dfvm_for_slice(nd: i64) (r: i64)
     mut r = dfvm_words_decl(name, code_words(slice_elem_code(c)))
     mut r = var_type_add(name, slice_elem_code(c))
     mut saved_loop = g_dfvm_loop
+    mut saved_lrgn = g_dfvm_loop_rgn
+    mut g_dfvm_loop_rgn = g_dfvm_rgn
     mut brk_base = g_dfvm_brk_n
     mut cont_base = g_dfvm_cont_n
     mut g_dfvm_loop = 2
@@ -14941,6 +15465,7 @@ fn dfvm_for_slice(nd: i64) (r: i64)
     mut r = dfvm_br_here(brp)
     mut g_dfvm_brk_n = dfvm_land(g_dfvm_brk, g_dfvm_brk_n, brk_base)
     mut g_dfvm_loop = saved_loop
+    mut g_dfvm_loop_rgn = saved_lrgn
     mut g_dfvm_for_depth = d
     mut r = 0
 }
@@ -14974,6 +15499,7 @@ fn dfvm_for_range(nd: i64) (r: i64)
     let saved_loop: i64 = 0
     let brk_base: i64 = 0
     let cont_base: i64 = 0
+    let saved_lrgn: i64 = 0
     mut name = __mem_load(g_ast_val + nd * 8)
     mut endv = __mem_load(g_ast_b + nd * 8)
     mut off = var_lookup(name)
@@ -14985,6 +15511,8 @@ fn dfvm_for_range(nd: i64) (r: i64)
     mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
     mut r = dfvm_ins_slot(65, off, name)
     mut saved_loop = g_dfvm_loop
+    mut saved_lrgn = g_dfvm_loop_rgn
+    mut g_dfvm_loop_rgn = g_dfvm_rgn
     mut brk_base = g_dfvm_brk_n
     mut cont_base = g_dfvm_cont_n
     mut g_dfvm_loop = 2
@@ -15007,6 +15535,7 @@ fn dfvm_for_range(nd: i64) (r: i64)
     mut r = dfvm_br_here(brp)
     mut g_dfvm_brk_n = dfvm_land(g_dfvm_brk, g_dfvm_brk_n, brk_base)
     mut g_dfvm_loop = saved_loop
+    mut g_dfvm_loop_rgn = saved_lrgn
     mut r = 0
 }
 
@@ -15380,8 +15909,53 @@ fn dfvm_place_addr(nd: i64) (r: i64)
 // make(T): the address of new memory for a T, all 0.
 fn dfvm_make(t: i64) (r: i64)
 {
-    mut r = dfvm_ins_i64(type_words(t) * 8)
-    mut r = dfvm_ins_builtin(158, 1)
+    if g_dfvm_rgn > 0 {
+        mut r = dfvm_push_name(dfvm_rgn_name(g_dfvm_rgn))
+        mut r = dfvm_ins_i64(type_words(t) * 8)
+        mut r = dfvm_ins_builtin(165, 2)
+    } else {
+        mut r = dfvm_ins_i64(type_words(t) * 8)
+        mut r = dfvm_ins_builtin(158, 1)
+    }
+}
+
+// The hidden local that keeps the arena of region block d.
+fn dfvm_rgn_name(d: i64) (r: string)
+{
+    mut r = dfvm_field_slot_name("__rgn", d - 1)
+}
+
+// region { ... }: the block takes the memory of make and of the builtins
+// of strings from a new arena, which goes back at its end; a break, a
+// continue or a return gives it back on its way out (dfvm_rgn_free).
+fn dfvm_region(nd: i64) (r: i64)
+{
+    let name: string = 0
+    let d: i64 = 0
+    mut d = g_dfvm_rgn + 1
+    mut name = dfvm_rgn_name(d)
+    mut r = dfvm_temp(name)
+    mut r = dfvm_ins_builtin(164, 0)
+    mut r = dfvm_assign(name)
+    mut g_dfvm_rgn = d
+    mut r = dfvm_stmt(ast_field(nd, g_ast_a))
+    mut r = dfvm_rgn_free(d - 1)
+    mut g_dfvm_rgn = d - 1
+}
+
+// Gives back the arenas of the region blocks around the statement being
+// written that are deeper than `to`.
+fn dfvm_rgn_free(to: i64) (r: i64)
+{
+    let d: i64 = 0
+    mut d = g_dfvm_rgn
+    while d > to {
+        mut r = dfvm_push_name(dfvm_rgn_name(d))
+        mut r = dfvm_ins_builtin(166, 1)
+        mut r = dfvm_ins(68)
+        mut d = d - 1
+    }
+    mut r = 0
 }
 
 // The n words on the stack go to the heap; their address is left.
@@ -15827,8 +16401,8 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
         }
     } else {
     if k == 29 {
-        // make([T], n): n * size bytes from alloc (at least 1, which the
-        // kernel rounds up to a page), all 0
+        // make([T], n): n * size bytes from alloc, all 0, and 1 byte for
+        // n = 0 (alloc gives no memory for 0 bytes)
         mut d = g_dfvm_sl_depth
         mut g_dfvm_sl_depth = d + 1
         mut tn = dfvm_sl_temp("__sl_m", d)
@@ -15836,14 +16410,20 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
         mut r = dfvm_assign(tn)
         mut g_dfvm_sl_depth = d
         mut sz = slice_elem_size(t)
+        if g_dfvm_rgn > 0 { mut r = dfvm_push_name(dfvm_rgn_name(g_dfvm_rgn)) }
         mut r = dfvm_push_name(tn)
         if sz > 1 {
             mut r = dfvm_ins_i64(sz)
             mut r = dfvm_ins(18)
         }
-        mut r = dfvm_ins_i64(1)
-        mut r = dfvm_ins(49)
-        mut r = dfvm_ins_builtin(31, 1)
+        mut r = dfvm_push_name(tn)
+        mut r = dfvm_ins(51)
+        mut r = dfvm_ins(16)
+        if g_dfvm_rgn > 0 {
+            mut r = dfvm_ins_builtin(165, 2)
+        } else {
+            mut r = dfvm_ins_builtin(31, 1)
+        }
         mut r = dfvm_push_name(tn)
     } else {
     if k == 30 {
@@ -16291,6 +16871,7 @@ fn dfvm_value_stmt(k: i64) (r: i64)
     if k == 17 { mut r = 0 }
     if k == 15 { mut r = 0 }
     if k == 16 { mut r = 0 }
+    if k == 42 { mut r = 0 }
 }
 
 // The last statement of a function with a result (see dfvm_func_body):
@@ -16307,6 +16888,7 @@ fn dfvm_last_stmt(nd: i64, k: i64) (r: i64)
     if k == 20 { mut plain = 1 }
     if k == 23 { mut plain = 1 }
     if k == 19 { mut plain = 1 }
+    if k == 42 { mut plain = 1 }
     if code_is_wide(var_type_lookup(name)) == 1 {
         if plain == 1 {
             mut r = dfvm_stmt_plain(nd, k)
@@ -16405,7 +16987,11 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
                             mut r = dfvm_br_here(brp)
                         }
                     } else {
-                        mut r = dfvm_stmt_more(nd, k)
+                        if k == 42 {
+                            mut r = dfvm_region(nd)
+                        } else {
+                            mut r = dfvm_stmt_more(nd, k)
+                        }
                     }
                 }
             }
@@ -16440,6 +17026,7 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                             if va > 0 {
                                 mut r = error_at(ast_line(nd), "a function with several results returns them with return alone, after it has set them", 0)
                             }
+                            mut r = dfvm_rgn_free(0)
                             mut r = dfvm_multi_ret()
                         } else {
                         // return alone gives the result variable, as the end
@@ -16449,6 +17036,7 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                         } else {
                             mut r = dfvm_retval(g_dfvm_rets, code_words(g_dfvm_ret_code))
                         }
+                        mut r = dfvm_rgn_free(0)
                         mut r = dfvm_ret(code_words(g_dfvm_ret_code))
                         }
                     } else {
@@ -18754,12 +19342,18 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut saved_loop = g_dfvm_loop
     let saved_match: i64 = 0
     let saved_coro: i64 = 0
+    let saved_rgn: i64 = 0
+    let saved_lrgn: i64 = 0
     mut saved_match = g_dfvm_match_depth
     mut saved_coro = g_dfvm_in_coro
     mut g_dfvm_match_depth = 0
     mut g_dfvm_last = 0
     mut g_dfvm_loop = 0
     mut g_dfvm_in_coro = 0
+    mut saved_rgn = g_dfvm_rgn
+    mut saved_lrgn = g_dfvm_loop_rgn
+    mut g_dfvm_rgn = 0
+    mut g_dfvm_loop_rgn = 0
     if ast_field(nd, g_ast_kind) == 24 {
         mut g_dfvm_in_coro = 1
     }
@@ -18790,6 +19384,8 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut g_dfvm_loop = saved_loop
     mut g_dfvm_match_depth = saved_match
     mut g_dfvm_in_coro = saved_coro
+    mut g_dfvm_rgn = saved_rgn
+    mut g_dfvm_loop_rgn = saved_lrgn
     mut g_dfvm_ret_code = saved_ret
     let fkind: i64 = 0
     mut fkind = ast_field(nd, g_ast_kind)
@@ -21181,20 +21777,25 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
     mut na = __byte_load(bc, __mem_load(sg + 8))
     __mem_store(sg + 8, __mem_load(sg + 8) + 1)
     if bid >= 31 {
-        // alloc gives memory of the interpreter's block, f32_round and
+        // alloc and os_alloc give memory of the interpreter's block, and
+        // release keeps it; f32_round and
         // fsqrt round the bits of a double as the machine does,
         // mem_load_f32, mem_store_f32 and mem_load_bf16 work in the
         // memory of alloc, bounds_fail stops as in machine code;
         // coro_self, coro_switch, the vector kernels and the rest work on
         // the machine: only machine code has them
-        if bid == 31 || bid == 97 || bid == 158 {
+        if bid == 31 || bid == 97 || bid == 158 || bid == 162 {
             mut r = dfvm_op_alloc()
         } else {
-            if bid == 159 {
-                // heap_free: the interpreter keeps the memory
+            if bid == 159 || bid == 37 || bid == 163 {
+                // heap_free, release, os_release: the interpreter keeps
+                // the memory
                 mut r = dfvm_pop()
                 mut r = dfvm_pop()
                 mut r = dfvm_push(0)
+            } else {
+            if bid >= 164 && bid <= 167 {
+                mut r = dfvm_op_arena(bid)
             } else {
             if bid == 141 {
                 mut r = dfvm_push(dfvm_f32_to_f64(dfvm_f64_to_f32(dfvm_pop())))
@@ -21214,6 +21815,7 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
                         }
                     }
                 }
+            }
             }
             }
         }
@@ -21578,6 +22180,33 @@ fn dfvm_op_alloc() (r: i64)
     } else {
         mut r = dfvm_push(g_dfvm_heap + g_dfvm_heap_used)
         mut g_dfvm_heap_used = g_dfvm_heap_used + n
+    }
+    mut r = 0
+}
+
+// The arenas of region blocks (builtins 164 to 167) in the interpreter:
+// a piece of an arena is memory of alloc, which the interpreter keeps,
+// and a string stays where it is.
+fn dfvm_op_arena(bid: i64) (r: i64)
+{
+    let n: i64 = 0
+    let e: i64 = 0
+    if bid == 164 {
+        mut r = dfvm_push(16)
+        mut r = dfvm_op_alloc()
+    }
+    if bid == 165 {
+        mut n = dfvm_pop()
+        mut e = dfvm_pop()
+        mut r = dfvm_push(n)
+        mut r = dfvm_op_alloc()
+    }
+    if bid == 166 {
+        mut e = dfvm_pop()
+        mut r = dfvm_push(0)
+    }
+    if bid == 167 {
+        mut e = dfvm_pop()
     }
     mut r = 0
 }
@@ -22576,6 +23205,7 @@ fn eg_defs(nd: i64, v: i64, ret: i64) (r: i64)
             }
             if k == 12 { mut r = r + eg_defs(__mem_load(g_ast_b + one * 8), v, ret) }
             if k == 13 { mut r = r + eg_defs(__mem_load(g_ast_c + one * 8), v, ret) }
+            if k == 42 { mut r = r + eg_defs(__mem_load(g_ast_a + one * 8), v, ret) }
             if k == 17 {
                 mut c = __mem_load(g_ast_b + one * 8)
                 while c > 0 {
@@ -22843,6 +23473,10 @@ fn eg_a_stmt(s: i64, fi: i64) (r: i64)
     }
     if k == 20 {
         mut r = eg_a_block(s, fi)
+        mut done = 1
+    }
+    if k == 42 {
+        mut r = eg_a_block(a, fi)
         mut done = 1
     }
     if k == 19 || k == 24 || k == 15 || k == 16 { mut done = 1 }
@@ -23842,6 +24476,10 @@ fn eg_b_stmt(s: i64, fi: i64) (r: i64)
         mut r = eg_b_block(s, fi)
         mut done = 1
     }
+    if k == 42 {
+        mut r = eg_b_block(a, fi)
+        mut done = 1
+    }
     if k == 15 || k == 16 || k == 19 || k == 24 { mut done = 1 }
     if done == 0 { mut r = eg_b_expr(s, fi, 0) }
     mut r = 0
@@ -24033,6 +24671,7 @@ fn eg_name_of_made(nd: i64, made: i64) (r: i64)
             }
             if k == 12 { mut r = eg_name_of_made(__mem_load(g_ast_b + one * 8), made) }
             if k == 13 { mut r = eg_name_of_made(__mem_load(g_ast_c + one * 8), made) }
+            if k == 42 { mut r = eg_name_of_made(__mem_load(g_ast_a + one * 8), made) }
         }
     }
 }

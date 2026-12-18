@@ -2255,7 +2255,7 @@ fn far_request(p: *Part, step: i64) (r: i64) {
         if body.len == 0 {
             mut r = 0
         } else {
-            let e: i64 = __release(body.ptr, body.len)
+            let e: i64 = __os_release(body.ptr, body.len)
         }
     }
 }
@@ -2986,7 +2986,7 @@ fn hosts_file(name: [u8]) (r: i64) {
         mut i = i + 1
     }
     if s.len > 0 {
-        mut e = __release(s.ptr, s.len)
+        mut e = __os_release(s.ptr, s.len)
     }
 }
 
@@ -3879,7 +3879,7 @@ fn page_about(c: *Http, p: *Part) (r: i64) {
             mut r = refuse(c, 404, "this daemon has no text of the program")
         } else {
             mut r = http_respond(c, 200, "text/plain; charset=utf-8", s, 0)
-            mut r = __release(s.ptr, s.len)
+            mut r = __os_release(s.ptr, s.len)
         }
         mut r = cat_free(path)
     } else {

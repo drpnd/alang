@@ -1293,10 +1293,11 @@ fn srv_chat(c: *Http) (r: *SrvJob) {
                 mut ok = buf_str(b, " tokens.")
                 mut ok = buf_byte(b, 0)
                 // the message is copied before the scratch buffer is used
-                let msg: i64 = __malloc(buf_len(b))
-                mut ok = buf_copy(msg, buf_ptr(b), buf_len(b))
+                let bytes: i64 = buf_len(b)
+                let msg: i64 = __malloc(bytes)
+                mut ok = buf_copy(msg, buf_ptr(b), bytes)
                 mut ok = srv_error(c, 400, msg, "invalid_request_error", "messages", "context_length_exceeded")
-                mut ok = __release(msg, buf_len(b) + 1)
+                mut ok = __release(msg, bytes)
                 mut ok = 0
             }
         }

@@ -1544,9 +1544,9 @@ compile_and_run "region_with_strings" \
     'fn main() (r: i32) { let reg = __region_create(4096) let p = __region_alloc(reg, 16) __byte_store(p, 0, 104) __byte_store(p, 1, 105) __byte_store(p, 2, 0) __print_str_ln(__str_cat(p, __str_fmt_int(__str_len(p)))) mut r = 0 }' \
     "hi2"
 
-# __release gives memory from __malloc back to the kernel: 0, and a
-# negative number for an address that the kernel refuses.  __prefetch
-# changes nothing and gives 0.
+# __release gives memory from __malloc back (8192 bytes: to the heap): 0,
+# and a negative number for an address that the kernel refuses.
+# __prefetch changes nothing and gives 0.
 compile_and_run "release_and_prefetch" \
     'fn main() (r: i32) { let m = __malloc(8192) __mem_store(m + 8184, 7) println(__prefetch(m + 8184)) println(__mem_load(m + 8184)) println(__release(m, 8192)) if __release(1, 4096) < 0 { println(1) } else { println(0) } mut r = 0 }' \
     "0701"
@@ -1591,8 +1591,14 @@ compile_and_check "os_write_is_a_named_call" \
 compile_and_check "os_open_is_a_named_call" \
     'fn main() (r: i64) { mut r = __os_open("x", 0) }' \
     "call_builtin os_open 2"
-compile_and_check "os_alloc_is_alloc" \
+compile_and_check "os_alloc_is_a_named_call" \
     'fn main() (r: i64) { mut r = __os_alloc(64) }' \
+    "call_builtin os_alloc 1"
+compile_and_check "os_release_is_a_named_call" \
+    'fn main() (r: i64) { mut r = __os_release(4096, 64) }' \
+    "call_builtin os_release 2"
+compile_and_check "malloc_is_alloc" \
+    'fn main() (r: i64) { mut r = __malloc(64) }' \
     "call_builtin alloc 1"
 compile_and_check "socket_close_is_os_close" \
     'fn main() (r: i64) { mut r = __socket_close(3) }' \
@@ -3901,6 +3907,264 @@ fn main() (r: i64) {
     println(__atomic_load(out + 8))
     mut r = 0
 }' "79999800000 0"
+# __malloc and __release: up to 32768 bytes a piece of the heap at a
+# multiple of 16, all 0, used again after __release with the same size;
+# larger ones and __os_alloc are pages; a joined string, the text of a
+# number and a slice of make([T], n) are pieces that __release and free
+# take back
+compile_and_run "heap_malloc_and_release" 'struct P { x: i64, y: i64 }
+fn try(size: i64) (bad: i64) {
+    let p = __malloc(size)
+    if p % 16 != 0 || size > 32768 && p % 4096 != 0 { mut bad += 1 }
+    for i in 0..size { if __byte_load(p, i) != 0 { mut bad += 1 } __byte_store(p, i, 255) }
+    if __release(p, size) != 0 { mut bad += 1 }
+    let q = __malloc(size)
+    if size <= 32768 && q != p { mut bad += 1 }
+    for i in 0..size { if __byte_load(q, i) != 0 { mut bad += 1 } }
+    __release(q, size)
+}
+fn main() (r: i64) {
+    let bad = try(1) + try(8) + try(16) + try(17) + try(100) + try(4096)
+    mut bad += try(5000) + try(32768) + try(32769) + try(100000)
+    println(bad)
+    let page = __os_alloc(100)
+    println(page % 4096)
+    println(__os_release(page, 100))
+    println(__release(1, 4096) < 0)
+    let s = __str_cat("ab", "cd")
+    let a = i64(s)
+    __release(s, __str_len(s) + 1)
+    let t = __str_cat("wx", "yz")
+    println(i64(t) == a)
+    println(t)
+    let n = __str_fmt_int(-42)
+    println(i64(n) % 16)
+    __release(n, __str_len(n) + 1)
+    let xs = make([i64], 4)
+    let was = i64(xs.ptr)
+    mut xs[3] = 7
+    free(xs)
+    let ys = make([i64], 4)
+    println(i64(ys.ptr) == was)
+    println(ys[3])
+    let none = make([P], 0)
+    println(none.len)
+    free(none)
+    free(ys)
+    mut r = 0
+}' "0 0 0 1 1 wxyz 0 1 0 0"
+# the lists of the workers of a scheduler: pieces of every size up to 4096
+# bytes and more, from coroutines on four workers, are 0 and are not
+# handed out twice
+compile_and_run "heap_lists_of_workers" 'coro work(k: i64, out: i64) {
+    let keep = make([i64], 64)
+    let size = make([i64], 64)
+    let bad = 0
+    for i in 0..20000 {
+        let j = (i * 7 + k) % 64
+        if keep[j] != 0 {
+            for w in 0..size[j] / 8 { if __mem_load(keep[j] + w * 8) != k * 100000 + j { mut bad += 1 } }
+            __release(keep[j], size[j])
+        }
+        let n = (i * 37 + k * 11) % 4200 + 8
+        let p = __malloc(n)
+        for w in 0..n / 8 {
+            if __mem_load(p + w * 8) != 0 { mut bad += 1 }
+            __mem_store(p + w * 8, k * 100000 + j)
+        }
+        mut keep[j] = p
+        mut size[j] = n
+    }
+    for j in 0..64 { if keep[j] != 0 { __release(keep[j], size[j]) } }
+    __atomic_add(out, bad)
+}
+fn main() (r: i64) {
+    let out = __malloc(8)
+    let q = __sched_create()
+    __sched_set_workers(q, 4)
+    for k in 1..9 { __sched_spawn(q, __coro_create(work, k, out)) }
+    __sched_run(q)
+    println(__atomic_load(out))
+    let bad = 0
+    for size in 1..300 {
+        let p = __malloc(size * 13)
+        for i in 0..size * 13 { if __byte_load(p, i) != 0 { mut bad += 1 } }
+    }
+    println(bad)
+    mut r = 0
+}' "0 0"
+
+# region { }: make, make([T], n) and the builtins of strings in the block
+# take an arena, which goes back at its end, at return, break and
+# continue; numbers leave it
+compile_and_run "region_works" 'struct Node { val: i64, name: string, next: *Node }
+fn list_sum(n: i64) (r: i64) {
+    mut r = 0
+    region {
+        let head = make(Node)
+        for i in 1..n {
+            let nd = make(Node)
+            mut nd.val = i
+            mut nd.name = __str_fmt_int(i)
+            mut nd.next = head.next
+            mut head.next = nd
+        }
+        let p = head.next
+        while p != 0 {
+            mut r = r + p.val + __str_len(p.name)
+            mut p = p.next
+        }
+    }
+}
+fn first_long(n: i64, len: i64) (r: i64) {
+    mut r = -1
+    for i in 0..n {
+        region {
+            let s = __str_cat("x", __str_fmt_int(i * 7))
+            if __str_len(s) < len { continue }
+            mut r = i
+            return r
+        }
+    }
+}
+fn count_until(stop: i64) (r: i64) {
+    mut r = 0
+    let i = 0
+    while i < 1000000 {
+        region {
+            region {
+                if __str_eq(__str_fmt_int(i), __str_fmt_int(stop)) == 1 { break }
+            }
+            mut r += 1
+        }
+        mut i += 1
+    }
+}
+coro digits(n: i64) (r: i64) {
+    for i in 0..n {
+        region { yield __str_len(__str_fmt_int(i * 11)) }
+    }
+}
+fn main() (r: i64) {
+    println(list_sum(1000))
+    println(first_long(1000, 5))
+    println(count_until(777))
+    let c = __coro_create(digits, 20)
+    let total = 0
+    while __coro_done(c) == 0 {
+        let v = __coro_resume(c)
+        if __coro_done(c) == 0 { mut total += v }
+    }
+    println(total)
+    region {
+        let pre = __str_cat("n", "=")
+        let f = |x: i64| __str_len(pre) + x
+        println(f(40))
+        let words = make([string], 3)
+        mut words[0] = __str_fmt_int(1)
+        mut words[1] = __str_cat(words[0], "2")
+        mut words[2] = __str_cat(words[1], "3")
+        println(words[2])
+        println(__str_fmt_f64(2.5))
+    }
+    mut r = 0
+}' "502389 143 777 49 42 123 2.5"
+# the arena of a region in a loop is the same memory each time; its pieces
+# are 0, and a large region (chunks of more and more bytes, a piece of its
+# own above 16 KiB) keeps what is written in it
+compile_and_run "region_memory" 'fn main() (r: i64) {
+    let first = 0
+    let moved = 0
+    for i in 0..100000 {
+        region {
+            let xs = make([i64], 4)
+            if i == 0 { mut first = i64(xs.ptr) }
+            if i64(xs.ptr) != first { mut moved += 1 }
+            let s = __str_cat("item ", __str_fmt_int(i))
+            mut xs[0] = __str_len(s)
+        }
+    }
+    println(moved)
+    let bad = 0
+    region {
+        let at = make([i64], 400)
+        let len = make([i64], 400)
+        for k in 0..400 {
+            let n = (k * 37) % 3000 + 1
+            if k == 200 { mut n = 40000 }
+            let p = make([u8], n)
+            for j in 0..n { if p[j] != 0 { mut bad += 1 } }
+            for j in 0..n { mut p[j] = u8(k % 256) }
+            mut at[k] = i64(p.ptr)
+            mut len[k] = n
+        }
+        for k in 0..400 {
+            for j in 0..len[k] { if __byte_load(at[k], j) != k % 256 { mut bad += 1 } }
+        }
+    }
+    println(bad)
+    mut r = 0
+}' "0 0"
+# region_error NAME BODY MESSAGE: the body of main, from line 3, keeps
+# memory of a region beyond its end
+region_error() {
+    compile_fails "region_$1" "struct Node { name: string, next: *Node }
+fn main() (r: i64) {
+$2
+mut r = 0 }" "$3"
+}
+region_error outer_variable 'let keep = ""
+region { let s = __str_fmt_int(42) mut keep = s }' 'line 4: this value may be memory of the region around it, which goes back at the end of the region, so it cannot go into a variable from outside the region'
+region_error outer_memory 'let head = make(Node)
+region { let n = make(Node) mut n.name = __str_fmt_int(1) mut head.next = n }' 'line 4: this value may be memory of the region around it, which goes back at the end of the region, so it can go only into memory that a make of the region gave'
+region_error outer_slice 'let names = make([string], 4)
+region { mut names[0] = __str_cat("a", "b") }' 'line 4: .*so it can go only into memory that a make of the region gave'
+region_error changed_address 'region { let n = make(Node) mut n = make(Node) mut n.name = __str_fmt_int(1) }' 'line 3: .*so it can go only into memory that a make of the region gave'
+region_error channel 'let c: chan<string> = __chan_create(4)
+region { let s = __str_fmt_int(7) __chan_send(c, s) }' 'line 4: .*so it cannot go to another coroutine or thread'
+region_error thread 'region { let s = __str_fmt_int(5) let t = __thread_spawn(|x: string| println(x), s) }' 'line 3: .*so it cannot go to another coroutine or thread'
+region_error free 'region { let xs = make([i64], 4) free(xs) }' 'line 3: free cannot give back what may be memory of a region: it goes back at the end of the region'
+region_error closure 'let f = || "x"
+region { let t = __str_fmt_int(5) mut f = || t }' 'line 4: .*so it cannot go into a variable from outside the region'
+region_error through_call 'let keep = ""
+region { let s = __str_fmt_int(5) mut keep = __str_cat(s, "") }' 'line 4: .*so it cannot go into a variable from outside the region'
+compile_fails "region_result" 'fn name(i: i64) (r: string) {
+    region { mut r = __str_cat("n", __str_fmt_int(i)) }
+}
+fn main() (r: i64) { println(name(3)) mut r = 0 }' 'line 2: this value may be memory of the region around it, which goes back at the end of the region, so it cannot be the result of the function'
+compile_fails "region_return" 'fn name(i: i64) (r: string) {
+    region { let s = __str_fmt_int(i)
+        return s }
+    mut r = ""
+}
+fn main() (r: i64) { println(name(3)) mut r = 0 }' 'line 3: this value may be memory of the region around it, which goes back at the end of the region, so it cannot leave the function'
+compile_fails "region_yield" 'coro gen() (r: string) {
+    region { yield __str_fmt_int(1) }
+}
+fn main() (r: i64) { mut r = 0 }' 'line 2: this value may be memory of the region around it, which goes back at the end of the region, so it cannot leave the coroutine'
+compile_fails "region_kernel" 'kernel fn k(x: f32x8) (r: f32x8) {
+    region { mut r = x }
+}
+fn main() (r: i64) { mut r = 0 }' 'line 2: a kernel fn has no region'
+compile_fails "region_without_block" 'fn main() (r: i64) {
+    region
+    mut r = 0
+}' 'line 2'
+# region is a name everywhere but in front of a block; numbers and the
+# results that hold no address leave a region
+compile_and_run "region_as_a_name" 'fn pair(s: string) (a: i64, b: string) { mut a = __str_len(s) mut b = "fixed" }
+fn main() (r: i64) {
+    let region = 5
+    println(region + 1)
+    let n = 0
+    region {
+        let s = __str_fmt_int(12345)
+        let k = ""
+        mut (n, k) = pair(s)
+    }
+    println(n)
+    mut r = 0
+}' "6 5"
 
 # struct_error NAME STATEMENTS MESSAGE: the statements, on line 6 of a
 # program, are an error
@@ -3933,8 +4197,9 @@ struct_error make_count 'let q = make(Point, 3)' 'make(T) makes one T and gives 
 struct_error other_address 'let q: *Other = make(Point)' 'expected \*Other, and this is \*Point: q'
 struct_error raw_store '__mem_store(p, 5)' 'a value of this struct cannot stand here; use its fields'
 struct_error set_of_call 'mut g().x = 5' 'expected = or an operator such as += after the place that mut changes'
-struct_error free_number 'free(p.x)' 'free takes the address that make(T) gave (\*T), and this is: i64'
-struct_error free_two 'free(w, 8)' 'free takes one address, which make(T) gave'
+struct_error free_number 'free(p.x)' 'free takes the address that make(T) gave (\*T) or the slice that make(\[T\], n) gave, and this is: i64'
+struct_error free_two 'free(w, 8)' 'free takes one address, which make(T) gave, or one slice, which make(\[T\], n) gave'
+struct_error free_string 'free("ab")' 'free takes the address that make(T) gave (\*T) or the slice that make(\[T\], n) gave, and this is: string'
 struct_error channel_type 'let c: chan<Point> = __chan_create(1) __chan_send(c, Other { x: 1 })' 'expected Point, and this is Other: __chan_send'
 struct_error channel_number 'let c: chan<i64> = __chan_create(1) __chan_send(c, p)' 'expected i64, and this is Point: __chan_send'
 struct_error part_of_number 'println(p.x[0..1].len)' 'expected a slice, and this is: i64'

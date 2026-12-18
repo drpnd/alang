@@ -9,9 +9,11 @@
 # name that no alang program can define.  The functions are marked with
 # the part of the runtime they belong to, so that a program gets only the
 # parts it uses: the coroutines and the scheduler (rt_coro_*, rt_sched_*),
-# the region and slab allocators (rt_region_*, rt_slab_*), the threads
-# (rt_thread_*, rt_par_*, rt_alloc_record) with the heap (rt_heap_*), the
-# message for an index outside a slice (rt_bounds_*), what only a WebAssembly module has
+# the region and slab allocators (rt_region_*, rt_slab_*), the heap
+# and the arenas of region blocks (rt_alloc, rt_release, rt_heap_*,
+# rt_arena_*, with the locks rt_par_lock and
+# rt_par_unlock), the threads (rt_thread_*, rt_par_*, rt_alloc_record),
+# the message for an index outside a slice (rt_bounds_*), what only a WebAssembly module has
 # (rt_web_*), the text of numbers (rt_num_* and the builtins around it),
 # and the rest.
 #
@@ -87,7 +89,8 @@ fi
         function out() {
             # The functions of coroutines are added only to a program that
             # uses coroutines (g_rtl_need 2 in dfvm_as.al), the allocators
-            # only to one that uses them (g_rtl_mem), the threads only to
+            # only to one that uses them (g_rtl_mem), the heap to one that
+            # uses memory or any other part (g_rtl_heap), the threads only to
             # one that starts threads (g_rtl_par), the bounds message to
             # one that checks indexes (g_rtl_bnd), the text of numbers to
             # one that prints a float or a u64 (g_rtl_num), those of the
@@ -99,7 +102,9 @@ fi
                 print "    if g_rtl_sch >= 1 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.(region_|slab_)/)
                 print "    if g_rtl_mem >= 1 { mut r = rt(\"" text "\") }"
-            else if (text ~ /^\.func @rt\.(thread_|par_|alloc_record|heap_)/)
+            else if (text ~ /^\.func @rt\.(heap_|arena_|alloc\||release\||par_lock\||par_unlock\|)/)
+                print "    if g_rtl_heap >= 1 { mut r = rt(\"" text "\") }"
+            else if (text ~ /^\.func @rt\.(thread_|par_|alloc_record)/)
                 print "    if g_rtl_par >= 1 { mut r = rt(\"" text "\") }"
             else if (text ~ /^\.func @rt\.bounds_/)
                 print "    if g_rtl_bnd >= 1 { mut r = rt(\"" text "\") }"

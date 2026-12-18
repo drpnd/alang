@@ -230,9 +230,9 @@ else
 fi
 
 # --strip leaves out the names of the functions
-if grep -q "web_alloc" "$TMPDIR/web_rt.wasm" \
+if grep -q "web_os_alloc" "$TMPDIR/web_rt.wasm" \
     && "$DFVM_AS" "$TMPDIR/web_rt.dfasm" "$TMPDIR/stripped.wasm" --exec --target=web --strip \
-    && ! grep -q "web_alloc" "$TMPDIR/stripped.wasm" \
+    && ! grep -q "web_os_alloc" "$TMPDIR/stripped.wasm" \
     && web "$TMPDIR/stripped.wasm" "$TMPDIR/web_rt.file" < /dev/null | cmp -s - "$TMPDIR/web_rt.out1"; then
     pass "strip"
 else
