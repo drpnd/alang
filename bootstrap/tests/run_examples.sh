@@ -19,7 +19,9 @@ run_test() {
     expected="$2"
     src="$EXAMPLES_DIR/$example"
     # a program in a form that only the bootstrap compiles lies beside
-    # this script (pipeline.al: a graph without lib/graph.al)
+    # this script (pipeline.al: a graph without lib/graph.al; the examples
+    # with structs and conversions as they were before the compiler had
+    # types)
     [ -f "$BOOTDIR/tests/$example" ] && src="$BOOTDIR/tests/$example"
     
     if [ ! -f "$src" ]; then
