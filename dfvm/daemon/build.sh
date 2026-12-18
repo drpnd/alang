@@ -11,8 +11,8 @@
 # They need nothing else: copy both into one folder and start dfvmd.
 #
 # ALANG_COMPILER and DFVM_AS name the self-hosting tools of this machine;
-# without them the script builds them with the C bootstrap
-# (selfhost/tests/common.sh).
+# without them the script builds them with the seed
+# (selfhost/seed.sh, selfhost/tests/common.sh).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -30,7 +30,7 @@ fail() {
     exit 1
 }
 
-use_compiler || fail "could not build the compiler with the C bootstrap"
+use_compiler || fail "could not build the compiler with the seed"
 cd "$ROOT" || exit 1
 use_dfvm_as "$WORK" || fail "could not build the DFVM assembler"
 [ $# -gt 0 ] || set -- $TARGET_FLAGS

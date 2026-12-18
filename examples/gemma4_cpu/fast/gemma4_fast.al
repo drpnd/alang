@@ -47,7 +47,7 @@
 // and the kernels' memory are addresses.
 //
 // The steps are those of examples/gemma4_cpu/alang_forward.al (the first engine,
-// built by the C bootstrap): the same weights, norms, rotations, shared
+// at the tag c-bootstrap): the same weights, norms, rotations, shared
 // keys and values, per-layer inputs and layer scalars.  Without --chat or
 // --serve the prompt is "The capital of France is" ([2, 818, 5279, 529,
 // 7001, 563]) unless --prompt gives other token numbers, and the last

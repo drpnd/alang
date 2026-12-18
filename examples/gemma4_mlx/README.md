@@ -51,8 +51,8 @@ bash examples/gemma4_mlx/build.sh
 It writes `/tmp/gemma4_mlx/gemma4_mlx` and
 `/tmp/gemma4_mlx/libgemma4_mlx.dylib` (another folder: `build.sh OUT`).
 It compiles `gemma4_mlx.al` and the library with the self-hosting
-compiler and the DFVM assembler (`--object`; they are built with the C
-bootstrap as for gemma4_fast, or named by `ALANG_COMPILER` and
+compiler and the DFVM assembler (`--object`; they are built with the
+seed as for gemma4_fast, or named by `ALANG_COMPILER` and
 `DFVM_AS`), and `clang++` links the object with the bridge and libmlx. `PYTHON` chooses
 the Python whose `mlx` is used (default `python3`); the library's
 tokenizer runs `tokenizer_helper.py` from this folder with it
@@ -219,8 +219,9 @@ Then the program, a chat of its own (an older `gemma4_mlx.al`, built by
 the C bootstrap, with a line editor in `terminal.cpp`), became
 `gemma4_fast` with the forward pass on the GPU, so that the two take the
 same command line, and then a program of the LLM library
-(`examples/llm`) with the bridge as its backend. The compiler's `__mlx_*` builtins stay for
+(`examples/llm`) with the bridge as its backend. The `__mlx_*` builtins of the C bootstrap were for
 `examples/gemma4_cpu/legacy`, whose `gemma4_e2b.al` and `gemma_cpu.cpp`
-(the same functions on the CPU) use them.
+(the same functions on the CPU) used them; all three are at the tag
+`c-bootstrap`.
 `examples/gemma_mlx_runtime.py` is an older runner of the weights that
 `examples/gemma_convert.py` writes.

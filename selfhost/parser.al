@@ -10,9 +10,14 @@
 // writes and allocates with the system calls that DFVM assembly has by
 // name (__os_read, __os_write, ...; dfvm/ASSEMBLY.md), and it writes the
 // same DFVM assembly whatever system the program is for.  The DFVM
-// assembler knows the systems.  The C bootstrap does not know these
-// names; the copy it compiles gets them as functions
-// (selfhost/bootstrap_os.al).
+// assembler knows the systems.
+//
+// The seed (selfhost/seed.sh), the compiler and the assembler of the
+// commit that selfhost/SEED names, builds the first compiler of this
+// source, so it uses only what the seed's compiler knows.  Until the tag
+// c-bootstrap the C bootstrap built it, and the code still keeps to what
+// that compiler knew: types and values on every let, results named in the
+// signature, memory through __mem_load and __mem_store.
 //
 // The parts of this file, in order (each starts with a line "// === NAME"):
 //   globals of the command line and of routes; the system: files,
@@ -272,8 +277,8 @@ let g_emit_graph: i64 = 0       // 1 with --emit-graph
 let g_eg_caps: i64 = 0          // the capacities of __chan_create, 24
 let g_eg_ncap: i64 = 0          //   bytes each: the expression, its place
 
-// These are used above the parts they belong to, and the C bootstrap wants
-// a global declared before its first use:
+// These are used above the parts they belong to, and are declared before
+// their first use, as the C bootstrap wanted:
 let g_err_place: i64 = 0        // the place of the last error (unexpected)
 let g_par_depth: i64 = 0        // the open ( and [ of the block being read
 let g_dfvm_stmt_line: i64 = 0   // the line of the statement being written
@@ -2031,8 +2036,8 @@ fn emit_param(name: string, ty: i64) (r: i64)
 //   - a call of a function whose result is declared bool.
 // Everything else counts as an integer, including a struct field, an
 // array element and the result of __call_fn, whatever their declared
-// types.  The bootstrap follows the same list (_expr_is_bool in
-// bootstrap/compiler.c).
+// types.  The C bootstrap followed the same list (_expr_is_bool in
+// bootstrap/compiler.c at the tag c-bootstrap).
 
 fn is_bool_type(ty: i64) (r: i64)
 {
@@ -2124,7 +2129,7 @@ fn bool_glob_add(name: i64) (r: i64)
 // Record a declaration in the current function.  A later declaration of
 // the same name wins.  The declarations of a loop body are dropped when
 // the loop ends and those of an if block are kept, because that is how the
-// bootstrap scopes names.
+// C bootstrap scoped names.
 fn bool_var_set(name: string, is_bool: i64) (r: i64)
 {
     if g_bool_var_count < 8192 {
@@ -9404,7 +9409,7 @@ fn do_parse(arg1_ptr: string) (r: i64)
         // A failed open is a negative number.  Descriptors 0 to 2 are
         // taken, so a real one is 3 or more; the test below also catches
         // a small positive error number, which is what a failed system
-        // call returns in a compiler built by the C bootstrap on macOS.
+        // call returned in a compiler built by the C bootstrap on macOS.
         if fp < 3 {
             mut r = compile_error("cannot open input file", arg1_ptr)
             mut fp = -1
@@ -9879,8 +9884,7 @@ fn bi_init() (r: i64)
     mut r = bi(30, "__str_at", 0 - 1, 0)
     // alloc is memory of any size, from the heap up to 32768 bytes
     // (dfvm_rt.al, "The heap"); os_alloc is whole pages of the kernel,
-    // under a name that the C bootstrap knows as well
-    // (bootstrap_os.al), and os_release gives them back
+    // and os_release gives them back
     mut r = bi_asm(31, "alloc", 0 - 1, 0)
     mut r = bi_also(31, "__malloc")
     mut r = bi(162, "__os_alloc", 1, 0)

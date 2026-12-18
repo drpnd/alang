@@ -57,7 +57,7 @@ if [ $HAVE_PYTHON -eq 0 ] && [ -z "${VEC_FILES:-}" ]; then
 fi
 
 if ! use_compiler; then
-    echo "FAIL: could not build L1 with the bootstrap compiler"
+    echo "FAIL: could not build the compiler (L1) with the seed"
     exit 1
 fi
 cd "$ROOT"

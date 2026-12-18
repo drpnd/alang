@@ -23,7 +23,7 @@ FAILED_LIST=""
 # Build L1 if it is missing or out of date (ALANG_COMPILER names another
 # compiler to test), and the DFVM assembler.
 if ! use_compiler; then
-    echo "FAIL: could not build L1 with the bootstrap compiler"
+    echo "FAIL: could not build the compiler (L1) with the seed"
     exit 1
 fi
 cd "$ROOT"

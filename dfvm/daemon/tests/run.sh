@@ -12,8 +12,8 @@
 #   bash dfvm/daemon/tests/run.sh [PORT]        (PORT to PORT + 3: 18486)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
-# scripts (selfhost/tests/common.sh); without them they are built on macOS
-# with the C bootstrap.  Needs python3.
+# scripts (selfhost/tests/common.sh); without them they are built with
+# the seed (selfhost/seed.sh).  Needs python3.
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 PORT="${1:-18486}"

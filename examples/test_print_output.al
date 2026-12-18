@@ -1,7 +1,6 @@
 // What print and println write: strings, numbers the compiler knows and
 // numbers it does not, whole numbers above 32 bits, and floats.
-// bootstrap/tests/run_print_tests.sh compares the output of the program
-// the bootstrap compiler makes of this file with the expected text.
+// selfhost/tests/examples.expect has the text it must print.
 fn main() (r: i64)
 {
     println("hello")

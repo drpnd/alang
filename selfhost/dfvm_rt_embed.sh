@@ -27,8 +27,8 @@
 #
 # Environment:
 #   ALANG_COMPILER   the compiler to use.  Without it the script builds L1
-#                    (/tmp/parser_test) with the C bootstrap, as the test
-#                    scripts do.
+#                    (/tmp/parser_test) with the seed (selfhost/seed.sh),
+#                    as the test scripts do.
 #
 # Run it after every change to dfvm_rt.al.  run_dfvm_tests.sh runs the
 # check.
@@ -42,7 +42,7 @@ if [ -n "${ALANG_COMPILER:-}" ]; then
 else
     . "$ROOT/selfhost/tests/common.sh"
     if ! ensure_l1 /tmp/parser_test; then
-        echo "dfvm_rt_embed.sh: could not build L1 with the bootstrap compiler" >&2
+        echo "dfvm_rt_embed.sh: could not build L1 with the seed" >&2
         exit 1
     fi
     COMPILER=/tmp/parser_test

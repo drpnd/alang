@@ -3,9 +3,9 @@
 `gemma4_fast.al` runs Gemma 4 E2B and E4B from their `model.safetensors`
 files. It is built by the self-hosting compiler and the DFVM assembler
 alone (`--exec`: no C compiler, linker or library), and it computes the
-same forward pass as the first engine in `examples/gemma4_cpu/` (`alang_forward.al`,
-built by the C bootstrap and linked with libm), with the same first
-tokens. By default the matrices are 8-bit copies of the weights, made at
+same forward pass as the first engine (`examples/gemma4_cpu/alang_forward.al`
+at the tag `c-bootstrap`, built by the C bootstrap and linked with
+libm), with the same first tokens. By default the matrices are 8-bit copies of the weights, made at
 the start ("8-bit weights" below); `--bf16` computes with the bf16
 weights of the file as they are.
 
@@ -338,5 +338,5 @@ place of 0.75 s on an M5 Max (0.1 s of it the checks of the indexes).
   library's text of each answer; with a small tokenizer it makes, then
   with every Gemma 4 `tokenizer.json` in the Hugging Face cache.
 - `test_e2e.sh`: the real E2B and E4B files; the tokens must be those of
-  `examples/gemma4_cpu/test_e2e.sh` ("9079 236761 108" and "496 3207 600").
+  the first engine ("9079 236761 108" and "496 3207 600").
   `GEMMA_BENCH=32 GEMMA_WORKERS="6 12 18"` also measures the speed.

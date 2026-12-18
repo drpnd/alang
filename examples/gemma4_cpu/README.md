@@ -1,14 +1,15 @@
 # Gemma 4 on the CPU, in alang
 
 This directory runs Google's Gemma 4 E2B and E4B language models on the
-CPU with programs written in alang. It holds three generations of the
-engine:
+CPU with `gemma4_fast` (`fast/`), a program written in alang: every core,
+8-bit weights, the prompt in blocks, a chat with a tokenizer written in
+alang. The self-hosting compiler and the DFVM assembler build it alone
+(no C compiler, linker or library).
 
-| Where | What | Built by |
-|---|---|---|
-| `fast/` | `gemma4_fast`, the engine to use: every core, 8-bit weights, the prompt in blocks, a chat with a tokenizer written in alang | the self-hosting compiler and the DFVM assembler alone (no C compiler, linker or library) |
-| this directory | the first engine (`alang_*.al`): one thread, reads the layers from the file for every token; the reference for the first tokens | the C bootstrap, linked with libm (macOS) |
-| `legacy/` | the earliest engines (`gemma_cpu.cpp` in C++ under `gemma4_e2b.al`, `gemma4_alang.al` with C helpers), kept for history and no longer maintained | clang++ and the C bootstrap |
+The two engines before it, which the C bootstrap built (the first one in
+alang with libm, the earliest ones with C and C++), went with the
+bootstrap. They are at the tag `c-bootstrap`, in this directory and in
+`legacy/`.
 
 `gemma4_fast` is a program of the LLM library,
 [`../llm`](../llm/README.md), which has the command line, the tokenizer,
@@ -30,22 +31,10 @@ why it is fast, the tokenizer, the chat and its checks.
   against Hugging Face's `tokenizers`, the real models).
   `fast/mock_model.py`, `fast/reference.py` and `fast/test_chat.py` are
   their helpers.
-- `alang_math.al`, `alang_safetensors.al`, `alang_forward.al`,
-  `alang_main.al`: the first engine, joined into one file and built by
-  `build_pure_alang.sh`. The model's path is written into the source by
-  `patch_model_path.py`. `test_e2e.sh` runs it on the real E2B and E4B
-  files.
-- `alang_math_test.al`, `alang_forward_test.al`: unit tests of the first
-  engine's math and forward pass (`make test_alang`, `make test_forward`
-  at the top of the repository).
-- `syscall_test*.al`, `run_syscall_tests_v*.sh`: tests of the
-  bootstrap's system calls, written while the first engine was built.
-  `build_pure_alang_linux.sh` and `run_tests_linux.sh` are older scripts
-  for Linux.
 
 ## Models
 
-The engines read the `model.safetensors` file of `google/gemma-4-E2B`
+The engine reads the `model.safetensors` file of `google/gemma-4-E2B`
 or `google/gemma-4-E4B` from Hugging Face, and the chat reads the
 `tokenizer.json` next to it. For the chat, use the instruction-tuned
 models (`gemma-4-E2B-it`, `gemma-4-E4B-it`); the base models follow the
@@ -70,12 +59,12 @@ bash examples/gemma4_cpu/fast/build.sh /tmp/gemma4_fast
 ```
 
 The script builds the self-hosting compiler and the DFVM assembler with
-the C bootstrap on the way, and writes for the machine it runs on. The
-folder of the output file must exist.
+the seed (`selfhost/seed.sh`) on the way, and writes for the machine it
+runs on. The folder of the output file must exist.
 
 On Linux x86-64 (and FreeBSD), `build.sh` needs the two tools in
-`ALANG_COMPILER` and `DFVM_AS`, because the C bootstrap builds only on
-macOS. Make them once on a Mac and copy them over:
+`ALANG_COMPILER` and `DFVM_AS`, or a seed, because the seed is built
+from C only on macOS. Make the tools once on a Mac and copy them over:
 
 ```
 # on the Mac
@@ -180,7 +169,6 @@ bash examples/gemma4_cpu/fast/test_mock.sh    # needs numpy
 bash examples/gemma4_cpu/fast/test_chat.sh    # needs numpy and tokenizers
 bash examples/gemma4_cpu/fast/test_e2e.sh     # needs the E2B and E4B files
 python3 examples/llm/tests/serve_check.py /tmp/gemma4_fast MODEL   # --serve; needs openai
-bash examples/gemma4_cpu/test_e2e.sh          # the first engine (macOS)
 ```
 
 On Linux the `fast/` tests take the tools in `ALANG_COMPILER` and

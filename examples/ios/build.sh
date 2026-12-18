@@ -20,7 +20,7 @@
 #               xcrun devicectl device install app --device DEVICE OUT/Life.app
 #
 # ALANG_COMPILER and DFVM_AS name the self-hosting tools; without them the
-# script builds them with the C bootstrap (selfhost/tests/common.sh).
+# script builds them with the seed (selfhost/tests/common.sh).
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -61,7 +61,7 @@ fi
 SDK="$(xcrun --sdk $SDK_NAME --show-sdk-path 2> /dev/null)"
 [ -n "$SDK" ] || fail "no $SDK_NAME SDK: install Xcode and its iOS platform"
 
-use_compiler || fail "could not build the compiler with the C bootstrap"
+use_compiler || fail "could not build the compiler with the seed"
 # the program's imports are named from the top of the repository
 cd "$ROOT" || exit 1
 use_dfvm_as "$WORK" || fail "could not build the DFVM assembler"

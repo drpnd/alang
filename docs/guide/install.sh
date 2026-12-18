@@ -13,10 +13,12 @@
 #   DFVM_AS         PREFIX/bin/dfvm-as
 #   PATH            PREFIX/bin first
 #
-# On macOS (arm64) the C bootstrap builds the first compiler and assembler
-# (it needs cc, yacc, flex and the system linker: the Command Line Tools),
+# The first compiler and assembler come from the seed (selfhost/seed.sh),
 # and selfhost/tests/run_fixed_point.sh checks the fixed point on the way.
-# Elsewhere give it a compiler and an assembler that run here, in
+# On macOS (arm64) the seed is built the first time from the C bootstrap at
+# the tag c-bootstrap (it needs cc, yacc, flex and the system linker: the
+# Command Line Tools).  Elsewhere copy a seed there that a Mac wrote, or
+# give the script a compiler and an assembler that run here, in
 # ALANG_COMPILER and DFVM_AS, for example ones that a Mac wrote with
 #
 #   bash docs/guide/install.sh OUT --target=linux --x86-64
@@ -69,16 +71,22 @@ build_with() {
     done
 }
 
+# fixed_point
+# The compiler and the assembler of this source, built by the seed, in
+# $BUILD/fp/g1 (selfhost/tests/run_fixed_point.sh, which checks them).
+fixed_point() {
+    ./selfhost/tests/run_fixed_point.sh "$BUILD/fp" > "$BUILD/fp.log" 2>&1 \
+        || fail "the fixed point failed (see $BUILD/fp.log)"
+    grep -q '^PASS: fixed point' "$BUILD/fp.log" \
+        || fail "no seed for this machine: copy one here (selfhost/seed.sh) or set ALANG_COMPILER and DFVM_AS"
+}
+
 if [ ${#TARGET[@]} -gt 0 ]; then
     # tools for another system, written by the tools of this one
     C="${ALANG_COMPILER:-}"
     A="${DFVM_AS:-}"
     if [ -z "$C" ] || [ -z "$A" ]; then
-        [ "$(uname -s)" = Darwin ] || fail "set ALANG_COMPILER and DFVM_AS to tools that run here"
-        make -C bootstrap minica_test_build > "$BUILD/bootstrap.log" 2>&1 \
-            || fail "the C bootstrap did not build (see $BUILD/bootstrap.log)"
-        ./selfhost/tests/run_fixed_point.sh "$BUILD/fp" > "$BUILD/fp.log" 2>&1 \
-            || fail "the fixed point failed (see $BUILD/fp.log)"
+        fixed_point
         C="$BUILD/fp/g1/parser"
         A="$BUILD/fp/g1/dfvm-as"
     fi
@@ -98,12 +106,7 @@ if [ -n "${ALANG_COMPILER:-}" ] && [ -n "${DFVM_AS:-}" ]; then
         || fail "the compiler does not compile itself to the same text twice"
     OUT="$BUILD/r2"
 else
-    [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] \
-        || fail "only macOS (arm64) builds from the C bootstrap: set ALANG_COMPILER and DFVM_AS"
-    make -C bootstrap minica_test_build > "$BUILD/bootstrap.log" 2>&1 \
-        || fail "the C bootstrap did not build (see $BUILD/bootstrap.log)"
-    ./selfhost/tests/run_fixed_point.sh "$BUILD/fp" > "$BUILD/fp.log" 2>&1 \
-        || fail "the fixed point failed (see $BUILD/fp.log)"
+    fixed_point
     build_with "$BUILD/fp/g1/parser" "$BUILD/fp/g1/dfvm-as" "$BUILD/r2" || fail "the build failed"
     OUT="$BUILD/r2"
 fi

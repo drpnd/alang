@@ -1,6 +1,6 @@
 // Example: import module
 // The import path is relative to the current working directory.
-// Run from the project root: ./bootstrap/minica_test_build examples/import_test.al ...
+// Run from the project root: parser examples/import_test.al import_test.dfasm
 import "examples/modules/util.al"
 
 fn main() (r: i32) {

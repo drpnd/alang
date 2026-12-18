@@ -17,7 +17,7 @@
 # (chat.py, the tests; not gemma4_mlx) runs tokenizer_helper.py with the
 # same Python, which then needs tokenizers too.  ALANG_COMPILER and
 # DFVM_AS name the self-hosting tools; without them the script builds them
-# with the C bootstrap, as examples/gemma4_cpu/fast/build.sh does.
+# with the seed, as examples/gemma4_cpu/fast/build.sh does.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

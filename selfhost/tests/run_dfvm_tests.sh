@@ -47,9 +47,9 @@
 #                             qemu-aarch64: also link and run the programs
 #                             as aarch64 Linux objects and executable files
 #
-# L1 (/tmp/parser_test) is built with the C bootstrap when it is missing or
-# older than parser.al, and the assembler is built from L1's DFVM assembly
-# by a first assembler that the bootstrap builds (see common.sh).  To run
+# L1 (/tmp/parser_test) is built by the seed (selfhost/seed.sh) when it is
+# missing or older than parser.al, and the assembler is built from L1's
+# DFVM assembly by a first assembler that the seed builds (see common.sh).  To run
 # the suite with other programs, set ALANG_COMPILER to a compiler and
 # DFVM_AS to an assembler built for this machine.
 
@@ -67,7 +67,7 @@ KNOWN_FAIL=0
 . "$ROOT/selfhost/tests/common.sh"
 
 if ! use_compiler; then
-    echo "FAIL: could not build L1 with the bootstrap compiler"
+    echo "FAIL: could not build the compiler (L1) with the seed"
     exit 1
 fi
 cd "$ROOT"

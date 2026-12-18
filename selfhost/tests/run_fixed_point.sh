@@ -3,10 +3,11 @@
 # themselves, and what they build does not change from one generation to
 # the next.
 #
-#   L1 = the C bootstrap compiles parser.al   (cc, yacc, flex, ld: here only)
-#   A1 = the C bootstrap compiles dfvm_as.al
-#        (or ALANG_COMPILER and DFVM_AS: a compiler and an assembler to
-#        start from)
+#   L1 = the seed builds parser.al     (selfhost/seed.sh: the compiler
+#   A1 = the seed builds dfvm_as.al     and the assembler of the commit
+#                                       that selfhost/SEED names)
+#        (or ALANG_COMPILER and DFVM_AS: a compiler and an assembler of
+#        this source to start from)
 #
 #   generation 1 is written by L1 and A1, generation 2 by the two programs
 #   of generation 1, generation 3 by those of generation 2:
@@ -16,10 +17,10 @@
 #
 # The checks:
 #   1. The DFVM assembly and the programs of the three generations are
-#      byte-identical.  Generation 1 comes from programs whose machine code
-#      the bootstrap generated, the others from programs that came through
-#      DFVM, so the bootstrap-built programs and the self-built ones write
-#      the same bytes.
+#      byte-identical.  Generation 1 comes from L1 and A1, whose machine
+#      code the seed wrote, the others from programs that this source
+#      wrote, so the seed-built programs and the self-built ones write the
+#      same bytes.
 #   2. Through object files: the assembler writes parser.o and dfvm_as.o
 #      (--object), the system linker links them, and the linked compiler
 #      and assembler write the same DFVM assembly and the same program as
@@ -33,10 +34,12 @@
 # Usage:
 #   ./selfhost/tests/run_fixed_point.sh [WORKDIR]     default: /tmp/alang-fixed-point
 #
-# On macOS (arm64) L1 and A1 are built with the bootstrap.  On Linux x86-64
-# and on FreeBSD (x86-64 and aarch64) set ALANG_COMPILER and DFVM_AS to
-# programs that run there, such as a compiler and an assembler that
-# dfvm-as wrote on another machine with --target.
+# On macOS (arm64) the seed is built when it is missing (from the C
+# bootstrap at the tag c-bootstrap, once).  On Linux x86-64 and on FreeBSD
+# (x86-64 and aarch64) copy a seed there that selfhost/seed.sh --target=...
+# wrote on a Mac, or set ALANG_COMPILER and DFVM_AS to programs that run
+# there, such as a compiler and an assembler that dfvm-as wrote on another
+# machine with --target.
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/selfhost/tests/common.sh"
@@ -68,14 +71,15 @@ fail() {
 if [ -n "${ALANG_COMPILER:-}" ] && [ -n "${DFVM_AS:-}" ]; then
     C1="$ALANG_COMPILER"
     A1="$DFVM_AS"
-elif [ "$HOST" = "Darwin/arm64" ]; then
+elif [ "$HOST" = "Darwin/arm64" ] || "$ROOT/selfhost/seed.sh" > /dev/null 2>&1; then
     rm -f "$WORK/L1" "$WORK/A1"
-    ensure_l1 "$WORK/L1" || fail "could not build L1 with the bootstrap compiler"
-    ensure_a1 "$WORK/A1" || fail "could not build A1 with the bootstrap compiler"
+    ensure_l1 "$WORK/L1" || fail "could not build L1 with the seed" "$WORK/L1.log"
+    ensure_a1 "$WORK/A1" || fail "could not build A1 with the seed" "$WORK/A1.log"
+    echo "seed: $(tr -d ' \n' < "$ROOT/selfhost/SEED") ($(dirname "$SEED_C"))"
     C1="$WORK/L1"
     A1="$WORK/A1"
 else
-    echo "SKIP: set ALANG_COMPILER and DFVM_AS to a compiler and an assembler that run on this machine (the bootstrap step is for macOS only)"
+    echo "SKIP: no seed for this machine (selfhost/seed.sh); copy one here or set ALANG_COMPILER and DFVM_AS to a compiler and an assembler that run on this machine"
     exit 0
 fi
 

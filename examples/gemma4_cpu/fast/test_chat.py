@@ -34,7 +34,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 def make_tokenizer(path):
     from tokenizers import Tokenizer, models, normalizers, pre_tokenizers, decoders, trainers
     text = ""
-    for name in ("README.md", "DesignDoc.md", "SYNTAX.md"):
+    for name in ("README.md", "SYNTAX.md"):
         try:
             text += open(os.path.join(ROOT, name), encoding="utf-8").read()
         except OSError:

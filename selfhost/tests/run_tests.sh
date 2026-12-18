@@ -7,8 +7,8 @@
 # Usage:
 #   ./selfhost/tests/run_tests.sh
 #
-# The compiler under test is L1 (/tmp/parser_test), which the C bootstrap
-# builds when it is missing or older than parser.al; set ALANG_COMPILER to
+# The compiler under test is L1 (/tmp/parser_test), which the seed
+# (selfhost/seed.sh) builds when it is missing or older than parser.al; set ALANG_COMPILER to
 # test another compiler.  The compiler writes DFVM assembly, and the DFVM
 # assembler (DFVM_AS, built when not given) writes the executable from it
 # with no linker.  Set ALANG_LINK=ld to let the assembler write object
@@ -31,7 +31,7 @@ TOTAL=0
 
 # Build L1 if it is missing or out of date
 if ! use_compiler; then
-    echo "FAIL: could not build L1 with the bootstrap compiler"
+    echo "FAIL: could not build the compiler (L1) with the seed"
     exit 1
 fi
 cd "$ROOT"
@@ -2079,25 +2079,6 @@ compile_fails "error_several_results_from_a_closure" \
 compile_fails "error_several_results_of_a_value" \
     'fn main() (r: i64) { let f = |x: i64| x let (a, b) = f(1) mut r = 0 }' \
     "line 1: let (a, b) = CALL takes the results of a call of a function of the program by its name"
-# The bootstrap gave the first result alone: it reports a function with
-# several results instead (on macOS, where it is built).
-if [ -x "$ROOT/bootstrap/minica_test_build" ]; then
-    TOTAL=$((TOTAL + 1))
-    printf '%s\n' 'fn two(a: i64) (q: i64, rem: i64) { mut q = a mut rem = a }
-fn main() (r: i64) { mut r = two(1) }' > "$TMPDIR/bootstrap_two.al"
-    if "$ROOT/bootstrap/minica_test_build" "$TMPDIR/bootstrap_two.al" \
-        "$TMPDIR/bootstrap_two.o" --aarch64 --mach-o > "$TMPDIR/bootstrap_two.log" 2>&1; then
-        echo "FAIL: bootstrap_rejects_several_results - the bootstrap returned 0"
-        FAIL=$((FAIL + 1))
-    elif ! grep -q "a function with several results is not built in the bootstrap: two" \
-        "$TMPDIR/bootstrap_two.log"; then
-        echo "FAIL: bootstrap_rejects_several_results - no message"
-        FAIL=$((FAIL + 1))
-    else
-        echo "PASS: bootstrap_rejects_several_results"
-        PASS=$((PASS + 1))
-    fi
-fi
 compile_fails "error_several_results_too_many_words" \
     'fn nine() (a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64) { mut a = 1 }
 fn main() (r: i64) { mut r = 0 }' \

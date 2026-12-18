@@ -7,10 +7,11 @@
 # executable file (--exec, signed on macOS: no linker, SDK or chmod is
 # involved) or into an object file for the system linker (--object).
 #
-# Only the bootstrap step needs tools from outside alang: the C compiler in
-# bootstrap/ turns parser.al and dfvm_as.al into object files, and the
-# system linker turns those into the first compiler (L1) and the first
-# assembler (A1).  L1 and A1 then build the assembler that the tests use.
+# Only the first step needs a compiler and an assembler from outside this
+# checkout: the seed (selfhost/seed.sh), the programs of the commit that
+# selfhost/SEED names.  The seed turns parser.al and dfvm_as.al into the
+# first compiler (L1) and the first assembler (A1) of this checkout, and
+# L1 and A1 then build the assembler that the tests use.
 
 ALANG_SDK="${ALANG_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}"
 
@@ -62,54 +63,51 @@ hex_bytes() {
     fi
 }
 
+# use_seed
+# Sets SEED_C and SEED_AS, the compiler and the assembler of the seed for
+# this machine (selfhost/seed.sh, which builds it the first time).
+use_seed() {
+    local dir
+    dir="$("$ROOT/selfhost/seed.sh")" || return 1
+    SEED_C="$dir/parser"
+    SEED_AS="$dir/dfvm-as"
+}
+
+# from_seed SRC OUT
+# SRC compiled by the seed's compiler (OUT.dfasm) and assembled by its
+# assembler into the program OUT; their output goes to OUT.log.
+from_seed() {
+    local src="$1" out="$2"
+    "$SEED_C" "$src" "$out.dfasm" > "$out.log" 2>&1 || return 1
+    rm -f "$out"
+    "$SEED_AS" "$out.dfasm" "$out" --exec $TARGET_FLAGS >> "$out.log" 2>&1 && [ -x "$out" ]
+}
+
 # ensure_l1 PATH
-# Build the bootstrap-compiled compiler at PATH (macOS/arm64).  An existing
-# one is kept only while it is newer than parser.al, bootstrap_os.al and
-# the bootstrap compiler, so a stale L1 from an older checkout is never
-# used by mistake.
-#
-# parser.al makes its system calls by name (__os_read, ...), which the C
-# bootstrap does not know: the copy it compiles ends with
-# selfhost/bootstrap_os.al, where the names are functions.
+# Build L1, the compiler of this checkout built by the seed, at PATH.  An
+# existing one is kept only while it is newer than parser.al and the
+# seed, so a stale L1 from an older checkout is never used by mistake.
 ensure_l1() {
     local out="$1"
-    (cd "$ROOT/bootstrap" && make minica_test_build > /dev/null 2>&1) || return 1
+    use_seed || return 1
     if [ -x "$out" ] && [ ! "$ROOT/selfhost/parser.al" -nt "$out" ] \
-        && [ ! "$ROOT/selfhost/bootstrap_os.al" -nt "$out" ] \
-        && [ ! "$ROOT/bootstrap/minica_test_build" -nt "$out" ]; then
+        && [ ! "$SEED_C" -nt "$out" ]; then
         return 0
     fi
     echo "Building L1 ($out)..."
-    cat "$ROOT/selfhost/parser.al" "$ROOT/selfhost/bootstrap_os.al" > "$out.al" || return 1
-    "$ROOT/bootstrap/minica_test_build" "$out.al" "$out.o" \
-        --aarch64 --mach-o > /dev/null 2>&1 || return 1
-    rm -f "$out"
-    ld -arch arm64 -platform_version macos 14.0 14.0 -o "$out" "$out.o" \
-        -l System -syslibroot "$ALANG_SDK" -e _main 2>/dev/null
+    from_seed "$ROOT/selfhost/parser.al" "$out"
 }
 
 # ensure_a1 PATH
-# Build the bootstrap-compiled DFVM assembler at PATH (macOS/arm64).  The
-# copy that the bootstrap compiles ends with selfhost/bootstrap_os.al, as
-# for L1.  The C bootstrap also has no call through a function address,
-# which dfvm_as.al uses for --run alone (__call_fn), so the copy gets a
-# function of that name that does nothing.  A1 is therefore only used to
-# assemble the assembler once more, from the compiler's DFVM assembly.
+# Build A1, the DFVM assembler of this checkout built by the seed, at PATH.
 ensure_a1() {
-    local out="$1"
-    (cd "$ROOT/bootstrap" && make minica_test_build > /dev/null 2>&1) || return 1
-    cat "$ROOT/selfhost/dfvm_as.al" "$ROOT/selfhost/bootstrap_os.al" > "$out.al" || return 1
-    printf '\nfn __call_fn(f: i64) (r: i64)\n{\n    mut r = 1\n}\n' >> "$out.al"
-    "$ROOT/bootstrap/minica_test_build" "$out.al" "$out.o" \
-        --aarch64 --mach-o > /dev/null 2>&1 || return 1
-    rm -f "$out"
-    ld -arch arm64 -platform_version macos 14.0 14.0 -o "$out" "$out.o" \
-        -l System -syslibroot "$ALANG_SDK" -e _main 2>/dev/null
+    use_seed || return 1
+    from_seed "$ROOT/selfhost/dfvm_as.al" "$1"
 }
 
 # use_compiler
 # Sets COMPILER: $ALANG_COMPILER when given, else L1 (/tmp/parser_test),
-# built with the C bootstrap when it is missing or out of date.
+# built by the seed when it is missing or out of date.
 use_compiler() {
     if [ -n "${ALANG_COMPILER:-}" ]; then
         COMPILER="$ALANG_COMPILER"
@@ -121,7 +119,7 @@ use_compiler() {
 
 # use_dfvm_as DIR
 # Sets DFVM_AS, the DFVM assembler: the one given in the environment, else
-# one built into DIR.  The bootstrap builds A1 there, $COMPILER writes the
+# one built into DIR.  The seed builds A1 there, $COMPILER writes the
 # assembler's DFVM assembly, and A1 makes the assembler from it (--exec).
 # Call use_compiler first.
 use_dfvm_as() {

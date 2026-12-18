@@ -660,9 +660,6 @@ one, and the second one runs the graph from then on.
 editor for alang programs that compiles them and runs them in the page or
 on a daemon. `OUT/playground.html` is that page in one file.
 
-The older interpreter for DFVM bytecode in a page (`dfvm/dfvm.js`,
-`dfvm.wasm`, `dfvm_wasm.c`) knows only a part of the instructions.
-
 ## Which is faster
 
 That depends on the program. WebAssembly goes through the optimizing

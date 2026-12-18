@@ -779,7 +779,7 @@ fn rt_io_kick(q: i64) (r: i64)
 //   +16  the end of the memory
 //
 // The layout and the results are those of the C runtime of the bootstrap
-// compiler (bootstrap/runtime.c).  alloc gives 0 or an error number when
+// compiler (bootstrap/runtime.c at the tag c-bootstrap).  alloc gives 0 or an error number when
 // the kernel has no memory; an address is never below 4096.
 
 // A new region with room for size bytes, or 0.
@@ -2686,7 +2686,8 @@ fn rt_arena_str(s: i64, a: i64) (r: i64)
 //
 // The part between the two lines of ">>>" and "<<<" is copied into
 // selfhost/parser.al, whose interpreter prints the same, by
-// selfhost/dfvm_rt_embed.sh.  The C bootstrap compiles it there.
+// selfhost/dfvm_rt_embed.sh.  The seed's compiler compiles it there, so
+// it uses only what that compiler knows (selfhost/seed.sh).
 
 // >>> the text of numbers
 // p = v, a number without a sign.

@@ -26,7 +26,7 @@ mkdir -p "$QEMU_DIR"
 
 . "$ROOT/selfhost/tests/common.sh"
 if ! use_compiler; then
-    echo "ERROR: could not build L1 with the bootstrap compiler"; exit 1
+    echo "ERROR: could not build the compiler (L1) with the seed"; exit 1
 fi
 if ! use_dfvm_as "$QEMU_DIR"; then
     echo "ERROR: could not build the DFVM assembler (selfhost/dfvm_as.al)"; exit 1
@@ -126,94 +126,13 @@ echo "  Final Results: $PASS/$TOTAL passed, $FAIL failed"
 echo "============================================"
 
 # === x86-64 QEMU Tests ===
-echo ""
-echo "============================================"
-echo "  alang QEMU x86-64 Linux Emulation Tests"
-echo "============================================"
-echo ""
-
 X86_KERNEL="$QEMU_DIR/vmlinuz-amd64"
-BOOTSTRAP="$ROOT/bootstrap/minica_test_build"
 
 # Download x86-64 kernel if needed
 if [ ! -f "$X86_KERNEL" ]; then
     echo "Downloading x86-64 Linux kernel..."
     curl -sL --max-time 120 -o "$X86_KERNEL" "https://deb.debian.org/debian/dists/bookworm/main/installer-amd64/current/images/netboot/debian-installer/amd64/linux"
 fi
-
-X86_PASS=0
-X86_FAIL=0
-X86_TOTAL=0
-
-run_x86_qemu_test() {
-    local name="$1"
-    local src="$2"
-    local expected="$3"
-    X86_TOTAL=$((X86_TOTAL + 1))
-    local al_file="$QEMU_DIR/${name}.al"
-    local elf_file="$QEMU_DIR/${name}.elf"
-    local cpio_file="$QEMU_DIR/${name}.cpio"
-    local log_file="$QEMU_DIR/${name}.log"
-    echo "$src" > "$al_file"
-    if ! $BOOTSTRAP "$al_file" "$elf_file" --x86-64 --exec 2>/dev/null; then
-        echo "FAIL: $name (compile)"; X86_FAIL=$((X86_FAIL + 1)); return 1
-    fi
-    mkdir -p "$QEMU_DIR/${name}_x86_initramfs"
-    cp "$elf_file" "$QEMU_DIR/${name}_x86_initramfs/init"
-    chmod +x "$QEMU_DIR/${name}_x86_initramfs/init"
-    (cd "$QEMU_DIR/${name}_x86_initramfs" && find . | cpio -o -H newc 2>/dev/null) > "$cpio_file"
-    /opt/local/bin/qemu-system-x86_64 -M pc -cpu qemu64 -m 256M \
-        -kernel "$X86_KERNEL" -initrd "$cpio_file" \
-        -append "console=ttyS0 panic=1" -nographic -no-reboot > "$log_file" 2>&1 &
-    local qpid=$!
-    sleep 8
-    kill $qpid 2>/dev/null; wait $qpid 2>/dev/null
-    local exit_hex
-    exit_hex=$(grep -o 'exitcode=0x[0-9a-f]*' "$log_file" | head -1 | sed 's/exitcode=0x//')
-    if [ -z "$exit_hex" ]; then
-        echo "FAIL: $name (no exit code)"; X86_FAIL=$((X86_FAIL + 1)); return 1
-    fi
-    local signal=$(( 0x$exit_hex & 0x7f ))
-    local exit_dec=$(( (0x$exit_hex >> 8) & 0xff ))
-    if [ $signal -ne 0 ]; then
-        echo "FAIL: $name (signal $signal)"; X86_FAIL=$((X86_FAIL + 1)); return 1
-    fi
-    if [ "$exit_dec" -eq "$expected" ]; then
-        echo "PASS: $name (exit=$exit_dec)"; X86_PASS=$((X86_PASS + 1))
-    else
-        echo "FAIL: $name (exit=$exit_dec, expected=$expected)"; X86_FAIL=$((X86_FAIL + 1))
-    fi
-}
-
-echo "--- Basic ---"
-run_x86_qemu_test "x86_ret42" 'fn main() (r: i32) { mut r = 42 __syscall(60, r) }' 42
-run_x86_qemu_test "x86_ret0" 'fn main() (r: i32) { mut r = 0 __syscall(60, r) }' 0
-run_x86_qemu_test "x86_ret1" 'fn main() (r: i32) { mut r = 1 __syscall(60, r) }' 1
-
-echo ""
-echo "--- Arithmetic ---"
-run_x86_qemu_test "x86_add" 'fn main() (r: i32) { let a: i32 = 20 let b: i32 = 22 mut r = a + b __syscall(60, r) }' 42
-run_x86_qemu_test "x86_mul" 'fn main() (r: i32) { let a: i32 = 6 let b: i32 = 7 mut r = a * b __syscall(60, r) }' 42
-
-echo ""
-echo "--- Control Flow ---"
-run_x86_qemu_test "x86_if" 'fn main() (r: i32) { let x: i32 = 5 mut r = 0 if x > 3 { mut r = 42 } __syscall(60, r) }' 42
-run_x86_qemu_test "x86_while" 'fn main() (r: i32) { let i: i32 = 0 mut i = 0 let s: i32 = 0 mut s = 0 while i < 10 { mut s = s + i mut i = i + 1 } mut r = s __syscall(60, r) }' 45
-
-echo ""
-echo "--- Function Calls ---"
-# Known bootstrap x86-64 backend bug (caller-saved register issue)
-# Self-hosting compiler x86_fib passes (see sh_x86_fib below)
-# run_x86_qemu_test "x86_fib" 'fn fib(n: i32) (r: i32) { if n <= 1 { mut r = n } else { let a: i32 = 0 let b: i32 = 0 mut a = fib(n - 1) mut b = fib(n - 2) mut r = a + b } }
-# fn main() (r: i32) { mut r = fib(10) __syscall(60, r) }' 55
-
-echo ""
-echo "============================================"
-echo "  x86-64 Results: $X86_PASS/$X86_TOTAL passed, $X86_FAIL failed"
-echo "============================================"
-PASS=$((PASS + X86_PASS))
-FAIL=$((FAIL + X86_FAIL))
-TOTAL=$((TOTAL + X86_TOTAL))
 
 echo ""
 echo "============================================"

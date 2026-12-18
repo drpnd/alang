@@ -6,9 +6,10 @@
 # The program is built by the self-hosting compiler (selfhost/parser.al)
 # and the DFVM assembler (selfhost/dfvm_as.al) with --exec: no C compiler,
 # no linker and no library.  ALANG_COMPILER and DFVM_AS name the two
-# tools; without them the script builds them on macOS with the C
-# bootstrap (selfhost/tests/common.sh), as the test scripts do.  On Linux
-# and FreeBSD give them (the tools of run_fixed_point.sh, for example).
+# tools; without them the script builds them with the seed
+# (selfhost/seed.sh, selfhost/tests/common.sh), as the test scripts do.
+# On Linux and FreeBSD give them (the tools of run_fixed_point.sh, for
+# example), or a seed.
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 OUT="${1:-/tmp/gemma4_fast}"

@@ -44,8 +44,8 @@
 // of its own: it reads, writes and allocates with the system calls that
 // DFVM assembly has by name (__os_read, __os_write, ...; see "The
 // systems" below), so the same source runs on every system that it can
-// write code for.  The C bootstrap does not know these names; the copy it
-// compiles gets them as functions (selfhost/bootstrap_os.al).
+// write code for.  Like parser.al it is built first by the seed
+// (selfhost/seed.sh), so it uses only what the seed's compiler knows.
 
 // What to write: g_fmt is 1 for bytecode, 2 for an object file, 3 for
 // machine code that is run from memory (--run) and 4 for an executable
@@ -19391,7 +19391,7 @@ fn load_input(path: i64) (r: i64)
     mut r = 0
     mut fd = __os_open(path, 0)
     // A failed open returns a negative number, or a small positive error
-    // number in a program built by the C bootstrap; 0 to 2 are the
+    // number in a program that the C bootstrap built; 0 to 2 are the
     // standard streams.  A descriptor that cannot be read is caught below.
     if fd < 3 {
         mut r = 1

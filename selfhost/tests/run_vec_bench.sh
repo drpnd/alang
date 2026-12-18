@@ -32,7 +32,7 @@ LOOP_PASSES="${VEC_BENCH_LOOP_PASSES:-$((40000000 / (ROWS * COLS) + 1))}"
 KERNEL_PASSES="${VEC_BENCH_KERNEL_PASSES:-$((20000000000 / (ROWS * COLS) + 1))}"
 
 if ! use_compiler; then
-    echo "FAIL: could not build L1 with the bootstrap compiler"
+    echo "FAIL: could not build the compiler (L1) with the seed"
     exit 1
 fi
 cd "$ROOT"

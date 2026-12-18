@@ -22,7 +22,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 ALANG_COMPILER="${ALANG_COMPILER:-${PARSER:-}}"
 if ! use_compiler; then
-    echo "FAIL: could not build L1 with the bootstrap compiler"
+    echo "FAIL: could not build the compiler (L1) with the seed"
     exit 1
 fi
 if ! use_dfvm_as "$WORK"; then
