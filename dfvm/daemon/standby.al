@@ -520,7 +520,7 @@ fn page_hello(g: i64, p: i64, kind: i64, s: [u8]) (r: i64) {
         __mem_store(p + 392, 1)
         if __mem_load(g + 432) == 0 && w != 0 {
             if __mem_load(w + 48) != 0 {
-                mut r = page_bye(__mem_load(w + 48), 0, 0, "this page cannot go on in the graph: it has another state than the daemon")
+                mut r = page_bye(__mem_load(w + 48), __mem_load(p + 240), 0, 0, "this page cannot go on in the graph: it has another state than the daemon")
             }
             mut r = writer_end(w, 2)
         }

@@ -422,7 +422,7 @@ fn part_stop(q: i64, good: i64, host: i64, text: string) (r: i64) {
     if __mem_load(q + 40) != 0 {
         mut r = writer_end(__mem_load(q + 40), 2)
         if __mem_load(q + 24) == 3 && __mem_load(__mem_load(q + 40) + 48) != 0 {
-            mut r = page_bye(__mem_load(__mem_load(q + 40) + 48), good, host, text)
+            mut r = page_bye(__mem_load(__mem_load(q + 40) + 48), __mem_load(q + 240), good, host, text)
         }
     }
     if __mem_load(q + 24) == 2 && __mem_load(q + 216) > 0 {
@@ -3769,9 +3769,14 @@ fn page_left(p: i64, said: i64) (r: i64) {
 }
 
 // Tell the page at the connection c that it is over, and why (a text and
-// the host, or 0), and close the connection.  It does not wait for the
-// page.
-fn page_bye(c: i64, good: i64, host: i64, why: string) (r: i64) {
+// the host, or 0).  l is the link of the page while somebody reads from
+// the connection, else 0.  The page may be sending at this moment, and a
+// connection that is closed with bytes on their way to it can take what
+// was just sent with it: the page would not learn why.  So the one who
+// reads goes on, drops what comes (page_take), and closes the connection
+// when the page has answered or two seconds have passed (link_tick).
+// Nothing else waits for the page.
+fn page_bye(c: i64, l: i64, good: i64, host: i64, why: string) (r: i64) {
     let b: i64 = __alloca(32)
     let n: i64 = 0
     mut r = buf_init(b, 256)
@@ -3800,7 +3805,11 @@ fn page_bye(c: i64, good: i64, host: i64, why: string) (r: i64) {
     mut r = ws_put(c + 32, 8, buf_view(b))
     mut r = conn_send(c)
     mut r = buf_free(b)
-    mut r = proc_shutdown(http_fd(c))
+    if l == 0 {
+        mut r = proc_shutdown(http_fd(c))
+    } else {
+        mut r = link_bye(l)
+    }
 }
 
 // The messages of the page of the part p that are whole, from its
@@ -3811,15 +3820,17 @@ fn page_take(c: i64, p: i64) (r: i64) {
     let kind: i64 = ws_take(c + 8, 268435456)
     let b: i64 = p + 160
     let e: i64 = 0
+    // after the page was told that it is over, only its answer counts
+    let bye: i64 = link_said_bye(__mem_load(p + 240))
     mut g_page_said = 0
     mut r = 1
     while kind > 0 && r == 1 {
         let m: [u8] = view([u8], buf_ptr(c + 8) + g_ws_at, g_ws_len)
-        if kind == 2 {
+        if kind == 2 && bye == 0 {
             mut e = buf_add(b, m)
             mut e = hub_frames(p, b)
         }
-        if kind == 9 {
+        if kind == 9 && bye == 0 {
             mut e = ws_put(c + 32, 10, m)
             mut e = writer_wake(__mem_load(p + 40))
         }
@@ -3839,5 +3850,8 @@ fn page_take(c: i64, p: i64) (r: i64) {
     }
     if kind < 0 {
         mut r = 0
+    }
+    if bye == 1 {
+        mut g_page_said = 0
     }
 }

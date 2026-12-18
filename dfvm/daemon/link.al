@@ -22,7 +22,7 @@ let g_tick: i64 = 0         // 1 while link_ticks runs
 
 // === Links ===
 //
-// The record of a link (72 bytes):
+// The record of a link (80 bytes):
 //   +0   the next one
 //   +8   1 an encrypted connection, 2 a page, 3 a connection that is not
 //        there yet, 4 no connection: a channel that gets 1 every second
@@ -33,9 +33,10 @@ let g_tick: i64 = 0         // 1 while link_ticks runs
 //   +48  1 when link_ticks has ended it
 //   +56  a page: when something came
 //   +64  when reading has stopped
+//   +72  a page: when it was told that it is over (page_bye), 0: not yet
 
 fn link_new(kind: i64, fd: i64, s: i64) (r: i64) {
-    mut r = __malloc(72)
+    mut r = __malloc(80)
     __mem_store(r, g_links)
     __mem_store(r + 8, kind)
     __mem_store(r + 16, fd)
@@ -45,6 +46,7 @@ fn link_new(kind: i64, fd: i64, s: i64) (r: i64) {
     __mem_store(r + 48, 0)
     __mem_store(r + 56, __clock_ns())
     __mem_store(r + 64, __clock_ns())
+    __mem_store(r + 72, 0)
     mut g_links = r
     if g_tick == 0 {
         let pair: i64 = __alloca(16)
@@ -76,7 +78,7 @@ fn link_drop(l: i64) (r: i64) {
                 mut h = __mem_load(h)
             }
         }
-        mut r = __release(l, 72)
+        mut r = __release(l, 80)
     }
 }
 
@@ -110,6 +112,25 @@ fn link_heard(l: i64) (r: i64) {
     mut r = 0
     if l != 0 {
         __mem_store(l + 56, __clock_ns())
+    }
+}
+
+// The page at the link l was told that it is over.  Its connection stays
+// until the page has answered, for two seconds at most (link_tick).
+fn link_bye(l: i64) (r: i64) {
+    mut r = 0
+    if __mem_load(l + 72) == 0 {
+        __mem_store(l + 72, __clock_ns())
+    }
+}
+
+// 1 when the page at the link l (or 0) was told that it is over.
+fn link_said_bye(l: i64) (r: i64) {
+    mut r = 0
+    if l != 0 {
+        if __mem_load(l + 72) != 0 {
+            mut r = 1
+        }
     }
 }
 
@@ -156,6 +177,11 @@ fn link_tick(l: i64, now: i64) (r: i64) {
         }
         if __mem_load(l + 40) == 1 && now - __mem_load(l + 56) > silence {
             mut lost = 1
+        }
+        if __mem_load(l + 72) != 0 && now - __mem_load(l + 72) > 2000000000 && __mem_load(l + 48) == 0 {
+            // it was told that it is over and has not answered
+            __mem_store(l + 72, now)
+            mut r = proc_shutdown(fd)
         }
     }
     if kind == 4 {

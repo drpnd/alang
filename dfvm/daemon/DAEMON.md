@@ -158,7 +158,7 @@ any other and run on the host that they name: `@left/map(square)`,
 the output of its host. A source or a sink opens its file or its
 connection on the host where it runs; `source("stdin")` is not there in
 such a graph, since the standard input of a part is its link to the
-daemon, and a page has no files and no sockets.
+daemon. A page has the files that it was given, and no sockets.
 
 The names mean nothing to the program. The request that starts the graph
 says what they are:
@@ -242,6 +242,12 @@ time, and, outside of a group, once.
 | `GET /v1/graphs/KEY/program` | the program as DFVM assembly |
 | `GET /v1/graphs/KEY` as a WebSocket | take part; the messages are the frames that `lib/graph.al` describes |
 | `POST /v1/programs/ID/part`, `POST /v1/programs/ID/standby` | used between daemons, over an encrypted connection only |
+
+When the graph is over, the daemon closes the WebSocket with the code 1000
+when all went well, and with 4000 and the reason (`far: ended by signal
+11`) when it failed. It then waits for the answer of the page, two seconds
+at most, before it closes the connection, so that a page that is sending
+at that moment still gets the reason.
 
 Functions of a page (`extern fn`) that a node on a daemon calls end its
 part with status 126 and a message: they are there only in the page.
