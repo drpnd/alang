@@ -1,0 +1,113 @@
+# The fixed point and the main test suites on every push and pull request,
+# on macOS (arm64) and on Linux (x86-64).
+#
+# The macOS job builds the compiler and the assembler from the seed
+# (selfhost/seed.sh: the tools of the tag in selfhost/SEED, built once from
+# the C bootstrap at the tag c-bootstrap and then kept in the cache), checks
+# the fixed point and runs the suites.  Its compiler and assembler also
+# write the two tools for Linux, which the Linux job takes to check the
+# fixed point there and to run the suites.
+#
+# The seed is built from a tag, so push the tags too (git push --tags).
+
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0          # the seed is built from a tag
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/alang/seed
+          key: alang-seed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('selfhost/SEED') }}
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: The seed
+        run: selfhost/seed.sh
+      - name: The fixed point
+        run: |
+          selfhost/tests/run_fixed_point.sh "$RUNNER_TEMP/fp" | tee "$RUNNER_TEMP/fp.log"
+          grep -q '^PASS: fixed point' "$RUNNER_TEMP/fp.log"
+          echo "ALANG_COMPILER=$RUNNER_TEMP/fp/g1/parser" >> "$GITHUB_ENV"
+          echo "DFVM_AS=$RUNNER_TEMP/fp/g1/dfvm-as" >> "$GITHUB_ENV"
+      - name: The language
+        run: selfhost/tests/run_tests.sh
+      - name: DFVM
+        run: selfhost/tests/run_dfvm_tests.sh
+      - name: The examples
+        run: selfhost/tests/run_examples.sh
+      - name: The examples for the other systems
+        run: selfhost/tests/run_cross_compile.sh
+      - name: Kernels
+        run: selfhost/tests/run_kernel_tests.sh && selfhost/tests/run_vec_tests.sh
+      - name: Pages (WebAssembly)
+        run: selfhost/tests/run_web_tests.sh
+      - name: The graph of a program
+        run: selfhost/tests/run_graph_tests.sh
+      - name: The libraries
+        run: lib/tests/run.sh
+      - name: dfvmd
+        run: dfvm/daemon/tests/run.sh
+      - name: The proofs
+        run: examples/zkp/tests/run.sh
+      - name: The programs of the guide
+        run: python3 docs/guide/check_samples.py
+      - name: The tools for Linux
+        run: |
+          mkdir -p linux
+          for p in parser:parser dfvm_as:dfvm-as; do
+            "$DFVM_AS" "$RUNNER_TEMP/fp/g1/${p%%:*}.dfasm" "linux/${p#*:}" --exec --target=linux --x86-64
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: alang-linux-x86-64
+          path: linux/
+          retention-days: 3
+
+  linux:
+    needs: macos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          name: alang-linux-x86-64
+          path: ${{ runner.temp }}/tools
+      - name: The fixed point
+        run: |
+          chmod +x "$RUNNER_TEMP/tools/parser" "$RUNNER_TEMP/tools/dfvm-as"
+          ALANG_COMPILER="$RUNNER_TEMP/tools/parser" DFVM_AS="$RUNNER_TEMP/tools/dfvm-as" \
+            selfhost/tests/run_fixed_point.sh "$RUNNER_TEMP/fp" | tee "$RUNNER_TEMP/fp.log"
+          grep -q '^PASS: fixed point' "$RUNNER_TEMP/fp.log"
+          echo "ALANG_COMPILER=$RUNNER_TEMP/fp/g1/parser" >> "$GITHUB_ENV"
+          echo "DFVM_AS=$RUNNER_TEMP/fp/g1/dfvm-as" >> "$GITHUB_ENV"
+      - name: The language
+        run: selfhost/tests/run_tests.sh
+      - name: DFVM
+        run: selfhost/tests/run_dfvm_tests.sh
+      - name: The examples
+        run: selfhost/tests/run_examples.sh
+      - name: Kernels
+        run: selfhost/tests/run_kernel_tests.sh
+      - name: The libraries
+        run: lib/tests/run.sh
+      - name: dfvmd
+        run: dfvm/daemon/tests/run.sh
