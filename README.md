@@ -13,9 +13,9 @@ Functions · Coroutines · Graph Pipelines · No libc dependency
 ## What is alang?
 
 alang is a data flow programming language that compiles to native machine
-code (aarch64, x86-64). The bootstrap compiler goes through a custom IR
-called **DFIR** (Data Flow IR); the self-hosting compiler writes **DFVM
-assembly**, and the DFVM assembler turns that into machine code.
+code (aarch64, x86-64), WebAssembly and iOS. The self-hosting compiler
+writes **DFVM assembly**, and the DFVM assembler turns that into machine
+code.
 It features:
 
 - **Functions** — typed parameters, multiple returns, recursion
@@ -29,8 +29,8 @@ It features:
 - **Enums & pattern matching** — `match` on variants, numbers, characters and strings, as a statement or for its value
 - **A strict compiler** — what it does not know is an error with the file and the line, never a guess
 - **Checked types** — whole numbers of 8 to 64 bits with and without a sign, `f32`, `f64`, `bool`, `string`, slices, channels; a division by zero or an index outside a slice ends the program with the file and the line, on every target
-- **Self-hosting compiler** — written in alang, bootstrapped from C
-- **DFVM** — portable bytecode VM with interpreters in C, Swift, WASM, Rust
+- **Self-hosting compiler** — written in alang, built from the compiler of an earlier commit (the seed); the C bootstrap that began the chain is kept at the tag `c-bootstrap`
+- **DFVM** — one assembly for every target, also as bytecode with an interpreter in the compiler
 - **No libc dependency** — direct syscalls (macOS, Linux, FreeBSD)
 - **Web apps** — WebAssembly modules that call JavaScript and are called by it, with a library for the page
 - **iOS apps** — object files for iPhone and the iOS simulator that call C and Swift and are called by them, with a Swift package that draws the screen
@@ -46,38 +46,30 @@ fn main() (r: i32) {
 }
 ```
 
-### Build the Bootstrap Compiler
+### Build the Compiler and the Assembler
 
 ```bash
 git clone https://github.com/yourname/alang.git
 cd alang
-make -C bootstrap minica_test_build
+./selfhost/tests/run_fixed_point.sh /tmp/alang-fp
+export PATH="/tmp/alang-fp/g1:$PATH"     # parser and dfvm-as
 ```
 
-### Compile and Run with the Bootstrap Compiler
-
-```bash
-# The runtime of the programs that the bootstrap compiles (once)
-cc -c bootstrap/runtime.c -o bootstrap/runtime_lib.o
-
-# Compile
-./bootstrap/minica_test_build examples/simple1.al out.o --aarch64 --mach-o
-
-# Link
-/Library/Developer/CommandLineTools/usr/bin/ld \
-    -arch arm64 -platform_version macos 14.0 14.0 \
-    -o program out.o bootstrap/runtime_lib.o \
-    -l System -syslibroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk \
-    -e _main
-
-# Run
-./program
-```
+The first time on a Mac this builds the seed (`selfhost/seed.sh`): the
+compiler and the assembler of the commit at the tag that
+`selfhost/SEED` names, which build those of this checkout. The chain
+starts at the tag `c-bootstrap`, the last commit with the C bootstrap,
+so the first build needs the Xcode Command Line Tools (`cc`, `yacc`,
+`flex`, `ld`) and the tags of the repository; later builds take the seed
+from `~/.cache/alang/seed`. On Linux and FreeBSD copy a seed there that a
+Mac wrote (`selfhost/seed.sh --target=linux --x86-64`), or give the
+tools in `ALANG_COMPILER` and `DFVM_AS` (see [Self-Hosting](#self-hosting)
+and [docs/guide/install.md](docs/guide/install.md)).
 
 ### Compile with the Self-Hosting Compiler
 
 The self-hosting compiler writes DFVM assembly text, and the DFVM
-assembler makes the program from it. Once the bootstrap has built the two
+assembler makes the program from it. Once the seed has built the two
 (see [Self-Hosting](#self-hosting)), no other tool is needed: `--exec`
 makes the assembler write a complete executable, with no linker, SDK or C
 library.
@@ -240,9 +232,10 @@ still compiles with it. See
 ### Run the Test Suites
 
 The suites of the self-hosting compiler and the assembler are in
-`selfhost/tests/`. On macOS they build the two programs with the
-bootstrap; elsewhere `ALANG_COMPILER` and `DFVM_AS` name a compiler and
-an assembler that run on the machine.
+`selfhost/tests/`. They build the two programs with the seed, or take
+them from `ALANG_COMPILER` and `DFVM_AS`. CI
+(`.github/workflows/ci.yml`) runs the fixed point and the main suites on
+every push, on macOS and Linux.
 
 ```bash
 ./selfhost/tests/run_fixed_point.sh /tmp/alang-fp   # the self-hosting fixed point
@@ -257,47 +250,25 @@ bash lib/tests/run.sh                  # the libraries
 bash dfvm/daemon/tests/run.sh          # dfvmd and web/dfvm.js
 ```
 
-The bootstrap compiler has tests of its own:
-
-```bash
-make -C bootstrap test test_ir test_dfir
-sh bootstrap/tests/run_examples.sh     # macOS
-```
-
 ## Project Structure
 
 ```
 alang/
-├── bootstrap/          # Bootstrap compiler (C)
-│   ├── compiler.c      # AST → DFIR compiler
-│   ├── optimize.c      # DFIR optimizer (const fold, DCE, inline, ...)
-│   ├── ir.c            # DFIR data structures
-│   ├── runtime.c       # Runtime helpers (string builtins)
-│   ├── arch/
-│   │   ├── aarch64/    # aarch64 backend
-│   │   └── x86-64/     # x86-64 backend
-│   ├── ld/
-│   │   ├── mach-o/     # Mach-O linker (macOS)
-│   │   └── elf/        # ELF linker (Linux)
-│   └── tests/          # Test suite
 ├── selfhost/
 │   ├── parser.al       # Self-hosting compiler (alang -> DFVM assembly)
 │   ├── dfvm_as.al      # DFVM assembler (DFVM assembly -> bytecode, object files, executables)
 │   ├── dfvm_rt.al      # Builtins of DFVM machine code that are written in alang
+│   ├── seed.sh, SEED   # The seed: the compiler and assembler that build these
 │   └── tests/          # Self-hosting tests
 ├── dfvm/
 │   ├── ASSEMBLY.md     # DFVM assembly text format
-│   ├── daemon/         # dfvmd: runs DFVM programs that come over HTTP
-│   ├── dfvm.c          # C interpreter
-│   ├── dfvm_wasm.c     # WebAssembly interpreter (older; web/dfvm.js runs compiled programs)
-│   ├── swift/          # Swift interpreter (iOS)
-│   └── rust/           # Rust interpreter
+│   └── daemon/         # dfvmd: runs DFVM programs that come over HTTP
 ├── lib/                # Libraries: buffers, JSON, sockets, HTTP, encrypted connections, processes, graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/AlangKit/       # Swift package: the host of an alang program in an iOS app
 ├── examples/           # 160+ example programs
-├── tools/              # graphview (the graph of a program: viewer and editor); dfv (DFIR as a graph) and aldb, built on the bootstrap
-├── DFIR.md             # DFIR specification
+├── tools/              # graphview (the graph of a program: viewer and editor)
+├── .github/workflows/  # CI: the fixed point and the suites on macOS and Linux
 ├── SYNTAX.md           # EBNF grammar
 └── docs/               # The developer guide (docs/guide/) and a summary of the x86-64 instruction set
 ```
@@ -308,11 +279,6 @@ alang/
 .al source
     │
     ▼
-┌──────────────┐
-│ Bootstrap (C) │ ──► DFIR ──► aarch64/x86-64 ──► Mach-O/ELF
-└──────────────┘
-    │
-    ▼ (compiles parser.al and dfvm_as.al)
 ┌──────────────────┐     ┌───────────────┐
 │ Self-hosting (al) │ ──► │ DFVM assembly │
 └──────────────────┘     └───────────────┘
@@ -324,7 +290,7 @@ alang/
                     ├─► Mach-O/ELF object file (--object) ──► system linker
                     ├─► Mach-O object file for iOS (--object --target=ios) ──► app with Swift
                     ├─► machine code in memory, run at once (--run)
-                    └─► DFVM bytecode (--bytecode) ──► C / Swift / WASM / Rust interpreter
+                    └─► DFVM bytecode (--bytecode) ──► the compiler's interpreter (--run-dfvm)
 ```
 
 The self-hosting compiler has one output: DFVM assembly text (with `--dfvm`
@@ -338,20 +304,31 @@ The format is described in [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md).
 ## Self-Hosting
 
 alang's compiler is self-hosting: the compiler and the DFVM assembler are
-written in alang itself. The bootstrap C compiler builds both once, and
-from then on the two build themselves. The **fixed point** is verified
-when three generations in a row are byte-identical:
+written in alang itself. The compiler and the assembler of an earlier
+commit, the **seed**, build those of this source once, and from then on
+the two build themselves. The **fixed point** is verified when three
+generations in a row are byte-identical:
 
 ```bash
-# L1, A1 = bootstrap compiles parser.al and dfvm_as.al  (C toolchain and linker: this step only)
+# seed = the tools of the tag in selfhost/SEED (selfhost/seed.sh)
+# L1, A1 = the seed compiles parser.al and dfvm_as.al
 # g1 = L1 writes parser.dfasm and dfvm_as.dfasm, A1 --exec writes parser and dfvm-as
 # g2 = g1 builds itself the same way, g3 = g2 builds itself
 # Fixed point: g1 == g2 == g3 (assembly and executables, byte for byte)
 ./selfhost/tests/run_fixed_point.sh
 ```
 
-After the bootstrap step the two programs depend on nothing but each
-other. The assembler emits machine code, the executable file format
+The seed of a commit is built by that commit's own fixed point, from its
+own seed, back to the tag `c-bootstrap`: the last commit with the C
+bootstrap (`bootstrap/`, a compiler in C with flex and yacc), where a C
+compiler and the system linker build the first L1 and A1 (macOS on arm64
+only). `selfhost/seed.sh` does this once and keeps the seed in
+`~/.cache/alang/seed`. So the compiler may use what the seed's compiler
+knows, not only what the C bootstrap knew; to use something newer in the
+compiler itself, tag a commit whose compiler knows it and name that tag
+in `selfhost/SEED`.
+
+After the first step the two programs depend on nothing but each other. The assembler emits machine code, the executable file format
 (Mach-O or ELF) and, on macOS, the ad-hoc code signature that the system
 requires, including its own SHA-256. macOS itself still loads `dyld` and
 `libSystem` into every process, but compiled programs call nothing in them.
@@ -361,11 +338,6 @@ system linker and checks that they write the same files, and runs the
 compiler from memory (`dfvm-as parser.dfasm --run ...`) and checks that it
 writes the same assembly.
 
-The bootstrap compiler has no indirect call, which the assembler needs
-only for `--run`, so the bootstrap-built assembler A1 is compiled with a
-stand-in for `__call_fn` and cannot run programs from memory. Every later
-generation can.
-
 ## Documentation
 
 - [Developer guide](docs/guide/README.md): installing the tools and
@@ -374,7 +346,6 @@ generation can.
   checked ([quick reference](docs/guide/quickref.md))
 - [Syntax (EBNF)](SYNTAX.md)
 - [DFVM assembly](dfvm/ASSEMBLY.md) and [DFVM instructions](dfvm/Instruction.md)
-- [DFIR Specification](DFIR.md) (the IR of the bootstrap compiler)
 - [Running DFVM programs: the daemon and the page](dfvm/daemon/DAEMON.md)
 - [A library for LLM inference](examples/llm/README.md)
 - [Changes](CHANGELOG.md)

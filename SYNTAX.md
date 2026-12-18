@@ -1458,8 +1458,6 @@ could be any function. Its arguments are passed as they are, a whole
 number where the function wants a float included, and its result has no
 type that is checked; `__f64_from_bits(f(x))` is the float that it gives.
 
-The bootstrap compiler has no closures.
-
 ## f32 and f64
 
 A float variable holds 64 bits. One of type `f64` holds a double; one of

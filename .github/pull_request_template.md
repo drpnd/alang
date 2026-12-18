@@ -12,11 +12,10 @@ Brief description of what this PR does.
 
 ## Testing
 
-- [ ] All unit tests pass (`make test`)
-- [ ] IR tests pass (`make test_ir`)
-- [ ] DFIR tests pass (`make test_dfir`)
-- [ ] Example tests pass (`sh tests/run_examples.sh`)
-- [ ] Self-hosting fixed point verified (if `parser.al`, `dfvm_as.al` or `dfvm_rt.al` was modified)
+- [ ] CI passes (`.github/workflows/ci.yml`: the fixed point and the main suites on macOS and Linux)
+- [ ] Language tests pass (`selfhost/tests/run_tests.sh`)
+- [ ] Example tests pass (`selfhost/tests/run_examples.sh`)
+- [ ] Self-hosting fixed point verified (`selfhost/tests/run_fixed_point.sh`, if `parser.al`, `dfvm_as.al` or `dfvm_rt.al` was modified)
 
 ## Checklist
 

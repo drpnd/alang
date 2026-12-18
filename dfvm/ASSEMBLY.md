@@ -502,7 +502,7 @@ and the number of bytes and gives the pages back (`munmap`), with the
 result of the system call. They are the memory that `mprotect` may
 change, a stack of a thread, a chunk of the heap, and what `release`
 does not take. In alang they are `__os_alloc(n)` and `__os_release(p,
-n)`, under names that the C bootstrap compiles as well.
+n)`.
 
 `heap_alloc` takes a number of bytes and gives memory for them, filled
 with zeros, at an address that 16 divides, or 0 when there is none: as
@@ -597,7 +597,8 @@ instructions of the processor.
 
 The region and slab builtins are two allocators on top of `alloc`,
 written in alang (see "The runtime written in alang"), with the layout
-and the results of the C runtime of the bootstrap compiler. A region
+and the results of the C runtime of the C bootstrap (at the tag
+`c-bootstrap`). A region
 hands out memory piece by piece and takes it back all at once:
 `region_create` takes a number of bytes and gives a region with that
 much room; `region_alloc` takes a region and a number of bytes and gives
@@ -882,8 +883,8 @@ closure records, the scheduler (`sched_spawn` also while it runs), and
 printing (a line is one `write` or `writev`, so lines of two threads
 never mix). What is not: a program's own globals and memory, regions
 and slabs (one per thread, or guarded by the program), and resuming one
-coroutine from two threads at once. The bytecode interpreters do not run
-threads.
+coroutine from two threads at once. The bytecode interpreter
+(`parser --run-dfvm`) does not run threads.
 
 ### Vector kernels
 
@@ -1573,8 +1574,8 @@ and writes `rt_text` again; `selfhost/dfvm_rt_embed.sh --check` (which
 `rt_NAME` in `dfvm_rt.al` becomes `@rt.NAME` and implements the builtin
 `NAME`. The file must not use string literals or globals.
 
-Bytecode keeps `call_builtin` for these builtins: the interpreters have
-them themselves.
+Bytecode keeps `call_builtin` for these builtins: the interpreter has
+them itself.
 
 ### Coroutines in machine code
 
@@ -2027,7 +2028,7 @@ of arguments than the function has parameters (`wrong number of
 arguments`), a builtin with a `__` name that has no DFVM form (`unknown
 builtin function`; among them `__sched_wake`, `__prefetch`, the
 `__region_` and `__slab_` builtins and the float memory builtins of the
-bootstrap compiler) and a name that is neither a variable nor a function
+C bootstrap) and a name that is neither a variable nor a function
 (`undefined variable or function`).
 
 A call of a function that neither the file nor an import defines is an
@@ -2377,27 +2378,31 @@ dfvm-as dfvm_as.dfasm dfvm-as2 --exec
 
 `parser2` and `dfvm-as2` are the next generation of the two programs.
 
-The first generation comes from the bootstrap compiler in C, which
-compiles both sources (`bootstrap/minica_test_build`, then the system
-linker). The bootstrap does not know the system calls by name, so the
-copy of each source that it compiles ends with
-`selfhost/bootstrap_os.al`, where the names are functions that make the
-call with the number of macOS (`ensure_l1` and `ensure_a1` in
-`selfhost/tests/common.sh`). The bootstrap has no indirect call either,
-which the assembler needs for `--run` only, so `dfvm_as.al` is compiled
-there with a stand-in for `__call_fn` at its end as well, and the
-bootstrap-built assembler cannot run a program from memory.
+The first generation comes from the seed: the compiler and the
+assembler of an earlier commit, the one at the tag that `selfhost/SEED`
+names, compile and assemble both sources (`selfhost/seed.sh`; `ensure_l1`
+and `ensure_a1` in `selfhost/tests/common.sh`). The seed of a commit is
+built by that commit's own fixed point from its own seed, back to the
+tag `c-bootstrap`, the last commit with the bootstrap compiler in C
+(`bootstrap/`), where a C compiler and the system linker build the first
+compiler and assembler (macOS on arm64). `seed.sh` builds a seed once
+and keeps it in `~/.cache/alang/seed` (`ALANG_SEED_DIR`), in a folder
+for the tag and the system (`c-bootstrap/Darwin-arm64`);
+`seed.sh --target=linux --x86-64` writes the seed for another system
+there, to be copied to that system. The two sources use only what the
+seed's compiler knows; to use something newer in them, tag a commit
+whose compiler knows it and name that tag in `selfhost/SEED`.
 
-A compiler and an assembler for another system need no bootstrap there:
+A compiler and an assembler for another system need no seed there:
 `dfvm-as parser.dfasm parser --exec --target=freebsd --x86-64` and the
 same for `dfvm_as.dfasm`, on any machine, give the two programs for
 FreeBSD.
 
 `selfhost/tests/run_fixed_point.sh` checks this on macOS/arm64 and
 Linux/x86-64, and on FreeBSD when it is given a compiler and an
-assembler to start from (`ALANG_COMPILER`, `DFVM_AS`). The
-bootstrap-built compiler and assembler make generation
-1, generation 1 makes generation 2 and generation 2 makes generation 3.
+assembler to start from (`ALANG_COMPILER`, `DFVM_AS`) or a seed. The
+compiler and the assembler that the seed built make generation 1,
+generation 1 makes generation 2 and generation 2 makes generation 3.
 The script requires that
 
 1. the assembly text and the executable files of the compiler and of the

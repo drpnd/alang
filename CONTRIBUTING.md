@@ -5,14 +5,13 @@ everything you need to get started.
 
 ## Prerequisites
 
-- **macOS** with Xcode Command Line Tools (for aarch64/Mach-O; the
-  bootstrap step runs there), or Linux or FreeBSD with a compiler and an
-  assembler that were built for them (see below)
+- **macOS** on arm64 with the Xcode Command Line Tools: the seed is built
+  there the first time, from the C bootstrap at the tag `c-bootstrap`
+  (`cc`, `yacc`, `flex`, `ld`), or Linux or FreeBSD with a seed, or a
+  compiler and an assembler, that a Mac wrote for them (see below)
 - **Python 3** (for test scripts and code generation helpers)
 - **QEMU** (optional, for cross-architecture testing)
 - **deno** (optional, for the WebAssembly tests)
-- **Rust** (optional, for DFVM Rust interpreter)
-- **Swift** (optional, for DFVM Swift interpreter)
 
 ## Getting Started
 
@@ -21,39 +20,27 @@ everything you need to get started.
 ```bash
 git clone https://github.com/yourname/alang.git
 cd alang
-make -C bootstrap minica_test_build
+./selfhost/tests/run_fixed_point.sh /tmp/alang-fp
 ```
+
+The clone must have the tags: the seed is built from one
+(`selfhost/seed.sh`, `selfhost/SEED`).
 
 ### 2. Run Tests
 
 The suites of the self-hosting compiler and the DFVM assembler are the
-scripts in `selfhost/tests/` (see README.md, "Run the Test Suites").  On
-Linux and FreeBSD, set `ALANG_COMPILER` and `DFVM_AS` to a compiler and
-an assembler that run there, for example ones that `dfvm-as --exec
---target=linux --x86-64` wrote on another machine.
+scripts in `selfhost/tests/` (see README.md, "Run the Test Suites").
+Without `ALANG_COMPILER` and `DFVM_AS` they build the two programs with
+the seed. On Linux and FreeBSD, copy a seed there that
+`selfhost/seed.sh --target=linux --x86-64` (and so on) wrote on a Mac,
+into the same place under `~/.cache/alang/seed`, or set
+`ALANG_COMPILER` and `DFVM_AS` to a compiler and an assembler that run
+there, for example ones that `dfvm-as --exec --target=linux --x86-64`
+wrote on another machine.
 
-The bootstrap compiler has tests of its own:
-
-```bash
-cd bootstrap
-
-# Unit tests
-make test
-
-# IR tests
-make test_ir
-
-# DFIR tests
-make test_dfir
-
-# Example tests (compile, link, and run each example)
-sh tests/run_examples.sh
-
-# The same on x86-64 (macOS, run with Rosetta 2)
-sh tests/run_examples_x86_64.sh
-```
-
-All tests should pass before submitting a PR.
+All tests should pass before submitting a PR. CI
+(`.github/workflows/ci.yml`) runs the fixed point and the main suites on
+every push and pull request, on macOS and Linux.
 
 ### 3. Verify Self-Hosting Fixed Point
 
@@ -69,17 +56,15 @@ cd ~/projects/alang
 The script does these steps:
 
 ```bash
-# L1 and A1: the bootstrap compiles the compiler and the assembler. This is
-# the only step that needs the C toolchain and the system linker. The
-# bootstrap does not know the system calls by name (__os_write, ...), so
-# both sources get selfhost/bootstrap_os.al at their end, and dfvm_as.al
-# also gets a stand-in for __call_fn, because the bootstrap has no
-# indirect call.
-cat selfhost/parser.al selfhost/bootstrap_os.al > parser_boot.al
-cat selfhost/dfvm_as.al selfhost/bootstrap_os.al stand_in.al > dfvm_as_boot.al
-./bootstrap/minica_test_build parser_boot.al L1.o --aarch64 --mach-o
-./bootstrap/minica_test_build dfvm_as_boot.al A1.o --aarch64 --mach-o
-ld ... -o L1 L1.o ; ld ... -o A1 A1.o
+# The seed: the compiler and the assembler of the tag in selfhost/SEED,
+# built once by that commit's own fixed point (from its seed, and so on
+# back to the C bootstrap at the tag c-bootstrap) and kept in
+# ~/.cache/alang/seed
+S=$(selfhost/seed.sh)
+
+# L1 and A1: the seed builds the compiler and the assembler of this source
+$S/parser selfhost/parser.al  L1.dfasm && $S/dfvm-as L1.dfasm L1 --exec
+$S/parser selfhost/dfvm_as.al A1.dfasm && $S/dfvm-as A1.dfasm A1 --exec
 
 # Generation 1: L1 writes DFVM assembly, A1 writes signed executables (no linker)
 ./L1 selfhost/parser.al  g1/parser.dfasm
@@ -98,6 +83,10 @@ writes the complete executable from it with `--exec` (Mach-O with an
 ad-hoc code signature on macOS, static ELF on Linux), a relocatable object
 for a system linker with `--object`, or runs the program from memory with
 `--run`. Nothing but these two programs is needed after L1 and A1.
+
+`parser.al` and `dfvm_as.al` may use only what the seed's compiler
+knows. To use a newer feature of the language in them, first commit it
+in the compiler, tag that commit, and name the tag in `selfhost/SEED`.
 
 After a change to `selfhost/dfvm_rt.al`, run `selfhost/dfvm_rt_embed.sh`
 to put the new text into `dfvm_as.al`.
@@ -125,7 +114,7 @@ Open a GitHub issue with the `enhancement` label. Describe:
 2. **Create a branch**: `git checkout -b my-feature`
 3. **Write code** following the style guidelines below
 4. **Add tests** in `selfhost/tests/` (`run_tests.sh`,
-   `run_dfvm_tests.sh`), `examples/` or `bootstrap/tests/`
+   `run_dfvm_tests.sh`), `examples/`, `lib/tests/` or `dfvm/daemon/tests/`
 5. **Run all tests** — they must pass
 6. **Verify self-hosting fixed point** if you modified `parser.al`, `dfvm_as.al` or `dfvm_rt.al`
 7. **Commit** with a clear message (see format below)
@@ -153,28 +142,19 @@ Optimize: add inter-block constant propagation
 
 ## Code Style
 
-### C Code (bootstrap/)
-
-- Follow GNU coding standards
-- 4-space indentation
-- `snake_case` for functions and variables
-- Use `static` for internal functions
-- Comment each function with a brief description
-
 ### alang Code (selfhost/parser.al, examples/)
 
 - 4-space indentation
 - `snake_case` for functions and variables
 - `let` for immutable bindings, `mut` for reassignment
-- Keep nesting depth ≤ 12 levels (bootstrap compiler limit)
 - Never use `coro` as a variable name (it is a keyword)
 
 ### Test Code
 
 - Place example programs in `examples/`; `selfhost/tests/run_examples.sh`
   builds and runs every one of them
-- A test for the bootstrap goes into the list of
-  `bootstrap/tests/run_examples.sh` with its exit status
+- A new example gets its line in `selfhost/tests/examples.expect`: its
+  exit status and its output
 - Test programs should return 0 on success
 - Include expected output as a comment
 
@@ -182,17 +162,14 @@ Optimize: add inter-block constant propagation
 
 | Directory | Description |
 |-----------|-------------|
-| `bootstrap/` | Bootstrap compiler in C (flex/bison) |
-| `bootstrap/arch/` | ISA-specific backends (aarch64, x86-64) |
-| `bootstrap/ld/` | Linkers (Mach-O, ELF) |
-| `bootstrap/tests/` | Tests of the bootstrap compiler |
-| `selfhost/` | Self-hosting compiler, DFVM assembler and its runtime, in alang |
+| `selfhost/` | Self-hosting compiler, DFVM assembler and its runtime, in alang; the seed (`seed.sh`, `SEED`) |
 | `selfhost/tests/` | Test suites of the self-hosting compiler and the assembler |
-| `dfvm/` | DFVM format, interpreters (C, Swift, WASM, Rust), the daemon `dfvmd` |
+| `dfvm/` | DFVM format, the daemon `dfvmd` |
 | `lib/` | Libraries in alang |
 | `web/`, `ios/` | Hosts of alang programs in a page and in an iOS app |
 | `examples/` | Example programs (160+) |
-| `tools/` | dfv and aldb, built on the bootstrap |
+| `tools/` | graphview: the graph of a program, viewer and editor |
+| `.github/workflows/` | CI on macOS and Linux |
 
 ## Key Constraints
 
@@ -200,9 +177,10 @@ Optimize: add inter-block constant propagation
    by name (`__os_write`, ...); the DFVM assembler writes the numbers of
    the target (macOS, Linux, FreeBSD).  Only iOS, and macOS with
    `--libc`, go through the C library.
-2. **Own IR, not LLVM** — the bootstrap uses DFIR, the self-hosting
-   compiler DFVM assembly
-3. **Nesting limit** — the bootstrap compiler has a ~12-level nesting limit
+2. **Own IR, not LLVM** — the compiler writes DFVM assembly, and the
+   DFVM assembler writes the machine code
+3. **The seed** — the compiler and the assembler use only what the
+   compiler of the tag in `selfhost/SEED` knows
 4. **`coro` is a keyword** — never use it as an identifier
 
 ## Communication

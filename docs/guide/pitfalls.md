@@ -216,10 +216,12 @@ each is an error with its line:
 - x86-64 builds use AVX2 when the processor has it (`--simd=auto`); there
   is no AVX-512. macOS on x86-64 is not a target.
 
-## The C bootstrap
+## The seed
 
 Only for changing the compiler itself: `selfhost/parser.al` and
-`selfhost/dfvm_as.al` are also compiled by the C bootstrap, which knows
-less (no slices in places, more reserved words, `let` needs a type and a
-value). Programs of a project never meet it. See the repository's
+`selfhost/dfvm_as.al` are first compiled by the seed, the compiler of the
+tag in `selfhost/SEED`, so they use only what that compiler knows; a
+feature that you add to the compiler can be used in it only after a new
+tag. A clone without its tags cannot build the seed (`git fetch
+--tags`). Programs of a project never meet it. See the repository's
 `AGENTS.md`.

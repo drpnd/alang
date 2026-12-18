@@ -7,9 +7,10 @@ and the compiler differ, this chapter follows the compiler. Every program
 below is compiled and run by `check_samples.py`, and the `output` block
 under it is what it printed.
 
-Write programs for the self-hosting compiler only. The C bootstrap in
-`bootstrap/` exists to build the first compiler; it lacks slices, closures,
-kernel functions, several results and more.
+Write programs for the self-hosting compiler only. The C bootstrap that
+built the first compiler is gone from the repository (it is at the tag
+`c-bootstrap`); old comments and examples that mention it describe that
+compiler.
 
 Contents: [A program](#a-program) · [Variables](#variables) ·
 [Whole numbers](#whole-numbers) · [Booleans and operators](#booleans-and-operators) ·

@@ -3,13 +3,7 @@
 ## Overview
 
 alang is a data flow programming language with a self-hosting compiler.
-Two compilers are in this repository:
 
-- `bootstrap/`: the bootstrap compiler, written in C (flex and yacc). It
-  compiles alang through its own IR, DFIR (`DFIR.md`), to aarch64 and
-  x86-64 object files. Its main job is to build the first self-hosting
-  compiler and assembler; the older Gemma CPU engine in
-  `examples/gemma4_cpu/` is also built with it.
 - `selfhost/`: the self-hosting compiler and the DFVM assembler, written
   in alang.
   - `selfhost/parser.al`: the compiler. It reads alang and writes DFVM
@@ -24,19 +18,23 @@ Two compilers are in this repository:
     written in alang. `selfhost/dfvm_rt_embed.sh` copies their DFVM
     assembly into `dfvm_as.al` (function `rt_text`); run it after every
     change to `dfvm_rt.al`.
-  - `selfhost/bootstrap_os.al`: the system calls by name as functions,
-    added to the copies of `parser.al` and `dfvm_as.al` that the
-    bootstrap compiles.
+  - `selfhost/seed.sh` and `selfhost/SEED`: the seed, the compiler and
+    the assembler of the commit at the tag that `SEED` names, which build
+    the first compiler and assembler of this source. The tag
+    `c-bootstrap` is the last commit with the C bootstrap (`bootstrap/`,
+    flex and yacc); there the C compiler builds them, on macOS (arm64)
+    only. `seed.sh` builds a seed once and keeps it in
+    `~/.cache/alang/seed` (`ALANG_SEED_DIR`).
 
 Other directories: `lib/` (libraries in alang: buffers, JSON, sockets,
 HTTP, WebSocket, encrypted connections, processes, graphs, the page of a
-web app, the screen of an iOS app), `dfvm/` (the DFVM format, interpreters
-in C, Rust and Swift, and the daemon `dfvmd` in `dfvm/daemon/`), `web/`
-(JavaScript for pages), `ios/AlangKit/` (Swift package), `examples/`,
-`tools/` (graphview, the viewer and editor of the graph of a program;
-dfv and aldb, two tools on top of the bootstrap), `docs/guide/` (the
-guide for programs in alang outside this repository, with
-`check_samples.py`, `install.sh` and a project template).
+web app, the screen of an iOS app), `dfvm/` (the DFVM format and the
+daemon `dfvmd` in `dfvm/daemon/`), `web/` (JavaScript for pages),
+`ios/AlangKit/` (Swift package), `examples/`, `tools/` (graphview, the
+viewer and editor of the graph of a program), `docs/guide/` (the guide
+for programs in alang outside this repository, with `check_samples.py`,
+`install.sh` and a project template), `.github/workflows/ci.yml` (the
+fixed point and the main suites on every push, on macOS and Linux).
 
 ## Language
 
@@ -50,15 +48,17 @@ WebAssembly, iOS. Object and executable formats: Mach-O, ELF, WebAssembly.
 ## Build
 
 ```bash
-make -C bootstrap minica_test_build      # the bootstrap compiler
 ./selfhost/tests/run_fixed_point.sh /tmp/alang-fp
 ```
 
-On macOS (arm64) `run_fixed_point.sh` builds L1 and A1 with the
-bootstrap, then three generations of the compiler and the assembler; the
-programs of generation 1 are `/tmp/alang-fp/g1/parser` and
-`/tmp/alang-fp/g1/dfvm-as`. On Linux and FreeBSD give it a compiler and
-an assembler that run there (`ALANG_COMPILER`, `DFVM_AS`), for example
+`run_fixed_point.sh` builds L1 and A1 with the seed (`selfhost/seed.sh`;
+on macOS the first time from the C bootstrap at the tag `c-bootstrap`,
+which needs the tags in the clone), then three generations of the
+compiler and the assembler; the programs of generation 1 are
+`/tmp/alang-fp/g1/parser` and `/tmp/alang-fp/g1/dfvm-as`. On Linux and
+FreeBSD copy a seed there that `selfhost/seed.sh --target=linux
+--x86-64` (and so on) wrote on a Mac, or give it a compiler and an
+assembler that run there (`ALANG_COMPILER`, `DFVM_AS`), for example
 ones that `dfvm-as --exec --target=linux --x86-64` wrote.
 
 A program is built in two steps:
@@ -71,8 +71,10 @@ dfvm-as prog.dfasm prog --exec
 ## Tests
 
 The scripts in `selfhost/tests/` take the tools from `ALANG_COMPILER`
-and `DFVM_AS`; without them they build them with the bootstrap (macOS
-only). `selfhost/tests/common.sh` has the shared helpers.
+and `DFVM_AS`; without them they build them with the seed.
+`selfhost/tests/common.sh` has the shared helpers. CI
+(`.github/workflows/ci.yml`) runs the fixed point and the main suites on
+every push.
 
 - `run_fixed_point.sh`: the self-hosting fixed point (must hold after
   every change to `parser.al`, `dfvm_as.al` or `dfvm_rt.al`)
@@ -100,22 +102,20 @@ only). `selfhost/tests/common.sh` has the shared helpers.
   (`docs/guide/`); a change of the language, the builtins or `lib/` that
   makes one fail also updates the guide
 
-The bootstrap has its own tests: `make -C bootstrap test test_ir
-test_dfir` and `bootstrap/tests/run_examples.sh` (macOS).
-
 ## Code style
 
-- C (`bootstrap/`): GNU coding standards, 4-space indentation.
-- alang: 4-space indentation, `snake_case`. `parser.al` and `dfvm_as.al`
-  are compiled by the C bootstrap as well, so they use only what it
-  knows: `let` with a type and a value, `mut NAME = ...` for every
-  assignment, results named in the signature (`fn f(a: i64) (r: i64)`),
-  memory through `__mem_load`, `__mem_store`, `__byte_load`,
-  `__byte_store`. The self-hosting compiler checks their types: a
-  parameter that is a text is a `string`, and `s + 0` is its address (the
-  bootstrap has no `i64(s)`). The bootstrap has no block scope, so a
-  name has one meaning in a function. Text is compared with `__str_eq`
-  or by its bytes, not with `==`, which the bootstrap does on addresses.
+- alang: 4-space indentation, `snake_case`. `parser.al`, `dfvm_as.al`
+  and the text of numbers in `dfvm_rt.al` are compiled first by the
+  seed, so they use only what the seed's compiler knows. To use something
+  newer there, first make a commit with it in the compiler, tag it, and
+  name that tag in `selfhost/SEED`. The code still keeps to what the C
+  bootstrap knew: `let` with a type and a value, `mut NAME = ...` for
+  every assignment, results named in the signature
+  (`fn f(a: i64) (r: i64)`), memory through `__mem_load`, `__mem_store`,
+  `__byte_load`, `__byte_store`, one meaning for a name in a function.
+  Follow that style next to such code. The self-hosting compiler checks
+  their types: a parameter that is a text is a `string`, and `s + 0` is
+  its address. Text is compared with `__str_eq` or by its bytes.
 - Each part of `parser.al` and `dfvm_as.al` starts with a line
   `// === NAME ===`; the comment at the top of each file lists them.
 
@@ -130,7 +130,8 @@ test_dfir` and `bootstrap/tests/run_examples.sh` (macOS).
 - The text of numbers is in `dfvm_rt.al` between two marks;
   `dfvm_rt_embed.sh` copies it into `parser.al` for the interpreter.
 - A global that is used above its part is declared at the top of
-  `parser.al`: the C bootstrap wants it declared before its first use.
+  `parser.al`, as the C bootstrap wanted (the compiler itself does not
+  need it).
 
 ## Boundaries
 

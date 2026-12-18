@@ -31,7 +31,7 @@ Contents: [Requirements](#requirements) ·
 
 | | macOS (arm64) | Linux, FreeBSD (aarch64, x86-64) |
 |---|---|---|
-| build the first tools | Xcode Command Line Tools (`cc`, `yacc`, `flex`, `ld`) | not possible: the C bootstrap runs on macOS only; bring tools that a Mac wrote |
+| build the first tools | Xcode Command Line Tools (`cc`, `yacc`, `flex`, `ld`), once, for the seed; a clone with its tags | not possible: the seed is built from C on macOS only; bring a seed or tools that a Mac wrote |
 | build with existing tools | nothing else | nothing else |
 | tests of the repository | `python3`; `deno` for the web tests | `python3` |
 | web programs | `deno` (command line) or a browser | the same |
@@ -55,9 +55,15 @@ bash docs/guide/install.sh            # into ~/.alang; about a minute
 . ~/.alang/env.sh
 ```
 
-`install.sh` builds the C bootstrap, checks the self-hosting fixed point
-with `selfhost/tests/run_fixed_point.sh`, and builds the three programs
-again with the self-hosting tools. It writes:
+`install.sh` checks the self-hosting fixed point with
+`selfhost/tests/run_fixed_point.sh`, which builds the compiler and the
+assembler with the seed, and builds the three programs again with the
+self-hosting tools. The seed (`selfhost/seed.sh`) is the compiler and
+the assembler of the commit at the tag that `selfhost/SEED` names. The
+first time, it is built from the C bootstrap at the tag `c-bootstrap`,
+the last commit that had one (this needs the Command Line Tools and the
+tags: `git fetch --tags` in a clone that lacks them), and kept in
+`~/.cache/alang/seed` for the next time. It writes:
 
 ```
 ~/.alang/bin/parser       the compiler
@@ -83,8 +89,8 @@ them in every shell. Another folder works as well:
 
 ## Install on Linux or FreeBSD
 
-The C bootstrap needs macOS, so the first tools for another system come
-from a Mac. On the Mac:
+The seed is built from C on macOS only, so the first tools for another
+system come from a Mac. On the Mac:
 
 ```bash
 bash docs/guide/install.sh ~/alang-linux --target=linux --x86-64
@@ -110,12 +116,19 @@ The result is byte for byte the same as what the Mac writes for that
 system, because the DFVM assembly is the same for every system and only
 the assembler's options pick one.
 
+A seed for that machine does the same for the test scripts of the
+repository, which build their tools from the seed when `ALANG_COMPILER`
+and `DFVM_AS` are not set. On the Mac, `selfhost/seed.sh --target=linux
+--x86-64` writes it and prints its folder
+(`~/.cache/alang/seed/c-bootstrap/Linux-x86_64`); copy that folder to the
+same place on the other machine.
+
 ## What the script does
 
 The same by hand, on macOS:
 
 ```bash
-make -C bootstrap minica_test_build                 # the C bootstrap
+selfhost/seed.sh                                    # the seed: built once, then kept
 ./selfhost/tests/run_fixed_point.sh /tmp/alang-fp   # tools of generation 1, 2, 3
 F=/tmp/alang-fp/g1
 $F/parser selfhost/parser.al parser.dfasm     && $F/dfvm-as parser.dfasm parser --exec

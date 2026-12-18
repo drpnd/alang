@@ -35,7 +35,7 @@ What actually happened (error message, crash, wrong output)
 - **OS**: macOS / Linux / FreeBSD
 - **Architecture**: aarch64 / x86-64
 - **Compiler version**: `git rev-parse HEAD`
-- **Compiler**: bootstrap (C) / self-hosting (alang) / DFVM
+- **Tool**: compiler (parser) / DFVM assembler (dfvm-as) / dfvmd / interpreter (--run-dfvm)
 
 ## Additional Context
 

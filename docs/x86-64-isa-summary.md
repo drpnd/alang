@@ -1,10 +1,11 @@
 # x86-64 Instruction Set Architecture — Assembler Implementation Summary
 
-> Compiled for the **alang** project's rule-driven x86-64 assembler
-> (`bootstrap/arch/x86-64/`). This document summarizes the encoding model,
-> notation, register scheme, and instruction-table conventions an assembler
-> must implement, and maps each concept onto the existing `.idef` /
-> `instr.c` / `reg.h` machinery in the tree.
+> Compiled for the **alang** project's rule-driven x86-64 assembler of the
+> C bootstrap (`bootstrap/arch/x86-64/`, now at the tag `c-bootstrap`; the
+> DFVM assembler `selfhost/dfvm_as.al` writes x86-64 code today). This
+> document summarizes the encoding model, notation, register scheme, and
+> instruction-table conventions an assembler must implement, and maps each
+> concept onto the `.idef` / `instr.c` / `reg.h` machinery of that tree.
 
 ## Sources
 
@@ -20,7 +21,7 @@ Companion/secondary references worth consulting:
 | Intel SDM Vol. 2, Ch. 1–3 | Opcode maps, operand-size/address-size rules, REX, ModR/M, SIB |
 | AMD64 Architecture Programmer's Manual Vol. 3 | AMD-specific extensions, clearer description of REX and RIP-relative addressing |
 | OSDev wiki: *X86-64 Instruction Encoding* | Compact reference of the instruction format and legacy prefixes |
-| `bootstrap/arch/x86-64/idefs/*.idef` | The project's own condensed SDM tables (one mnemonic per file) |
+| `bootstrap/arch/x86-64/idefs/*.idef` (tag `c-bootstrap`) | The project's own condensed SDM tables (one mnemonic per file) |
 
 ---
 

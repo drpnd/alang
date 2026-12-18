@@ -295,9 +295,9 @@ parser --run-dfvm prog.dfvm
 It runs integers, floats, strings,
 structs, coroutines and `alloc`; most builtins from 31 on, threads,
 sockets and vector kernels are machine code only. Use it to look at a
-compiler problem, not to run programs. `dfvm/dfvm.c`, `dfvm/rust` and
-`dfvm/swift` are interpreters of the same bytecode that know a part of the
-instructions.
+compiler problem, not to run programs. It is the only interpreter of
+DFVM bytecode: the older ones in C, Rust and Swift, which knew a part of
+the instructions, are gone (they are at the tag `c-bootstrap`).
 
 ## Speed and size
 
