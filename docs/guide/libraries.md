@@ -18,13 +18,14 @@ that before you use one.
 | `lib/spawn.al` | coroutines whose memory is given back at their end | |
 | `lib/msg.al` | messages: blocks of bytes for channels (`chan<msg>`) | |
 | `lib/graph.al` | runs a `graph` block, here or over several hosts; the parts of a graph (`source`, `map`, `merge`, ...) | buf, msg |
-| `lib/sha256.al`, `lib/sha512.al`, `lib/sha3.al` | SHA-256 (also in pieces), HMAC-SHA256 and HKDF-SHA256; SHA-512; SHA-3 and SHAKE | |
+| `lib/sha256.al`, `lib/sha512.al`, `lib/sha3.al` | SHA-256 (also in pieces), HMAC-SHA256 and HKDF-SHA256; SHA-512, SHA-384 and HMAC-SHA384; SHA-3 and SHAKE | |
+| `lib/aes.al` | AES (128, 192 and 256 bits) and AES-GCM, in constant time | |
 | `lib/mlkem.al` | ML-KEM-768 key exchange | sha3 |
 | `lib/secure.al` | encrypted connections (Noise, X25519, ML-KEM, ChaCha20-Poly1305) | buf, net, mlkem, sha256 |
 | `lib/ed25519.al` | Ed25519 signatures | secure, sha512 |
 | `lib/p256.al` | the curve P-256: ECDSA with SHA-256, ECDH | buf, sha256 |
 | `lib/mldsa.al` | ML-DSA-65 signatures (post-quantum) | sha3 |
-| `lib/tls.al` | the server side of TLS 1.3 with post-quantum key exchange and certificates, for `http.al`, `ws.al` and any socket | http, secure, mlkem, p256, mldsa |
+| `lib/tls.al` | the server side of TLS 1.3 with post-quantum key exchange and certificates, for `http.al`, `ws.al` and any socket | http, secure, mlkem, p256, mldsa, aes, sha512 |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
 | `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas | |
 
@@ -285,6 +286,8 @@ machine and [distributed](distributed.md) over several.
 | `hmac_sha256(key, message, mac)`; `hmac_sha256_init(st, key, kn)`, `_add`, `_end` | HMAC-SHA256 (RFC 2104) with a key of any length, at once or in pieces (`hmac_sha256_size()`) |
 | `hkdf_sha256(salt, ikm, info, out)` | HKDF-SHA256 (RFC 5869): `out.len` bytes, at most 8160 |
 | `sha512(data, d)`; `sha512_init`, `sha512_add`, `sha512_end` (`sha512_size()`) | SHA-512 |
+| `sha384(data, d)`, `sha384_init`, `sha384_end`; `hmac_sha384(key, message, mac)`, `hmac_sha384_init`, `_add`, `_end` | SHA-384 (48 bytes) and HMAC-SHA384 |
+| `aes_key(ctx, key)`, `aes_gcm_seal(ctx, iv, aad, src, n, dst, tag)`, `aes_gcm_open(...)`, `aes_wipe(ctx)` | AES-GCM with a key of 16, 24 or 32 bytes and a nonce of 12 (`ctx` of `aes_size()` bytes); `open` gives 1 and decrypts only when the tag is right. Bitsliced, so no table is read at an index that depends on a secret; about 70 MB/s on an M-series Mac |
 | `sha3_256(data, d)`, `sha3_512(data, d)`, `shake256(data, out)` | SHA-3, SHAKE |
 | `mlkem_keys`, `mlkem_wrap`, `mlkem_unwrap` | ML-KEM-768 (FIPS 203) |
 | `x25519(out, k, u)` | X25519 (RFC 7748) |
@@ -364,8 +367,9 @@ on keys that a quantum computer cannot read later: X25519MLKEM768 and
 SecP256r1MLKEM768 (RFC 10024) and MLKEM768 first, then x25519 and
 secp256r1 for older clients (`tls_classical(cfg, 0)` refuses those). A
 client that can do a post-quantum group but sent no key for it is asked
-for one (HelloRetryRequest). Records are encrypted with ChaCha20-Poly1305.
-The certificate is one of ECDSA with P-256 (a PEM chain and its key,
+for one (HelloRetryRequest). Records are encrypted with ChaCha20-Poly1305
+when the client has it, else with AES-128-GCM, which every client of TLS
+1.3 has, else AES-256-GCM with SHA-384 (`lib/aes.al`). The certificate is one of ECDSA with P-256 (a PEM chain and its key,
 PKCS #8 or SEC 1), which every browser takes, or of ML-DSA-65 (`mldsa65`
 of draft-ietf-tls-mldsa; the key in PKCS #8 as OpenSSL 3.5 and later
 writes it: the seed, the expanded key or both), whose signatures a
@@ -431,9 +435,11 @@ Without `lib/http.al`, `tls_recv(t, fd, b)`, `tls_send(t, fd, p, n)`,
 `tls_push(t, fd)` and `tls_close(t, fd)` work on a socket of `lib/net.al`
 as the functions of `lib/secure.al` do. `tls_group(t)` is the group that
 was agreed (`0x11ec` for X25519MLKEM768), `tls_sig(t)` the signature
-(`0x0905` ML-DSA-65, `0x0403` ECDSA). `lib/tests/tls_check.py` checks it
-with the clients of OpenSSL 3.6, Python and deno (rustls), every group,
-both kinds of certificates, KeyUpdate and input that is not right.
+(`0x0905` ML-DSA-65, `0x0403` ECDSA), `tls_suite(t)` the cipher suite
+(`0x1303`, `0x1301`, `0x1302`). `lib/tests/tls_check.py` checks it with
+the clients of OpenSSL 3.6, Python and deno (rustls), every group, every
+cipher suite, both kinds of certificates, KeyUpdate and input that is not
+right.
 
 A certificate of ML-DSA-65 for a test, with OpenSSL 3.5 or later:
 
@@ -474,8 +480,8 @@ Not libraries, but code to copy from or import by path:
 Write these yourself, or ask for them in the repository:
 
 - an HTTP client (connect with `net_connect` and write the request into a
-  buffer; `dfvm/daemon/graph.al` does so), TLS, DNS (addresses are IP
-  addresses);
+  buffer; `dfvm/daemon/graph.al` does so), the client side of TLS (the
+  server side is `lib/tls.al`), DNS (addresses are IP addresses);
 - hash tables, sorted maps, sorting (a slice and a loop, or an array of
   keys and `__mem_load`);
 - formatting floats as text (`print_fixed` in

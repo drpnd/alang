@@ -4,7 +4,7 @@
 // per connection:
 //   GET /hello     "hello over TLS\n"
 //   GET /info      the group of the key exchange and the signature scheme
-//                  in hex, and the ALPN
+//                  in hex, the ALPN, and the cipher suite in hex
 //   POST /echo     the body back
 //   GET /ws        a WebSocket that sends every message back
 //   GET /quit      ends the server after the response
@@ -63,6 +63,8 @@ coro conn(c: *Http) (r: stream<i32>) {
                     mut e = buf_hex(b, tls_sig(t), 4)
                     mut e = buf_str(b, " alpn ")
                     mut e = buf_num(b, tls_alpn(t))
+                    mut e = buf_str(b, " suite ")
+                    mut e = buf_hex(b, tls_suite(t), 4)
                     mut e = buf_str(b, "\n")
                     mut e = http_respond(c, 200, "text/plain", buf_view(b), 0)
                 } else {

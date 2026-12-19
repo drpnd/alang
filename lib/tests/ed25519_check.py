@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Check lib/sha512.al and lib/ed25519.al: SHA-512 against hashlib, Ed25519
+"""Check lib/sha512.al and lib/ed25519.al: SHA-512, SHA-384 and
+HMAC-SHA384 against hashlib and hmac, Ed25519
 against the tests 1 to 3 of RFC 8032 and ed25519_ref.py (RFC 8032, section
 6): keys and signatures made in alang are those of the reference, and both
 refuse the same changed signatures, keys and messages.
 
     ed25519_check.py PROGRAM [ARGUMENTS OF A RUNNER...]"""
-import hashlib, os, struct, subprocess, sys
+import hashlib, hmac, os, struct, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ed25519_ref as ref
 
@@ -22,6 +23,10 @@ def ask(command, answer):
 
 for n in (0, 1, 3, 111, 112, 127, 128, 129, 239, 240, 1000, 5000):
     ask(f'sha512 {h(data[:n])}', hashlib.sha512(data[:n]).hexdigest())
+    ask(f'sha384 {h(data[:n])}', hashlib.sha384(data[:n]).hexdigest())
+for kn in (0, 1, 48, 127, 128, 129, 300):
+    for n in (0, 5, 200):
+        ask(f'hmac384 {h(data[1000:1000 + kn])} {h(data[:n])}', hmac.new(data[1000:1000 + kn], data[:n], 'sha384').hexdigest())
 
 rfc = [
     ('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60', '',

@@ -1385,6 +1385,9 @@ say "not now", and the coroutine waits and tries again. The libraries:
 - `lib/msg.al`, `lib/graph.al`: messages and graphs (above).
 - `lib/ws.al`: the server side of WebSocket on a connection of
   `lib/http.al`.
+- `lib/tls.al`: the server side of TLS 1.3, with post-quantum key
+  exchange, between the socket and `lib/http.al` or `lib/ws.al`
+  (`docs/guide/libraries.md`, "TLS").
 
 `examples/llm/serve.al` uses them for an HTTP server with
 OpenAI's chat completions, and `dfvm/daemon/dfvmd.al` for a daemon that
