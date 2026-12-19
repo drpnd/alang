@@ -16,8 +16,9 @@ for the model); a client that goes away in the middle of a stream; a
 client over IPv6 and the client's address in the log; the errors.  Then
 the options of addresses and access lists: wrong values end the program
 at once, and servers with --allow and --deny (on PORT + 1) answer the
-clients they keep out with 403.  Needs the openai package (pip install
-openai).
+clients they keep out with 403, and a server with --read 2 (on PORT + 2)
+answers a wrong key before the body comes and closes connections whose
+client is too slow.  Needs the openai package (pip install openai).
 """
 import json, socket, subprocess, sys, threading, time
 
@@ -246,6 +247,7 @@ for args, says in [(['--host', '1.2.3'], 'not an IP address'),
                    (['--port', '65536'], 'not a port'),
                    (['--allow', '10.0.0.0/33'], 'not a network'),
                    (['--deny', '::1,,x'], 'not a network'),
+                   (['--read', '0'], 'not a number of seconds'),
                    (['--allow'], 'needs a value')]:
     p = subprocess.run([prog, model, '--serve'] + args, capture_output=True, timeout=60)
     err = p.stderr.decode()
@@ -289,6 +291,57 @@ def acl_case(args, want4, want6, more=None):
         s.wait(timeout=10)
 
 
+def read_case():
+    """A server with --read 2 on PORT + 2: what a client that is slow, or
+    has the wrong key, gets."""
+    at = port + 2
+    s, l = start(['--port', str(at), '--api-key', KEY, '--read', '2'])
+
+    def ends_within(c, lo, hi):
+        """c is closed by the server between lo and hi seconds from now,
+        without an answer."""
+        t0 = time.time()
+        c.settimeout(hi + 2)
+        try:
+            got = c.recv(1000)
+        except OSError:
+            got = b'?'
+        c.close()
+        return got == b'' and lo <= time.time() - t0 <= hi
+    try:
+        # the wrong key: 401 at once, without waiting for 10 MB of body
+        c = socket.create_connection(('127.0.0.1', at), timeout=5)
+        c.sendall(b'POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer nope\r\n'
+                  b'Content-Type: application/json\r\nContent-Length: 10000000\r\n\r\n{"messages":')
+        t0 = time.time()
+        data = c.recv(65536)
+        st = int(data.split(b' ')[1]) if data.startswith(b'HTTP/1.1 ') else 0
+        rest = c.recv(65536)
+        c.close()
+        check('read: wrong key before the body', st == 401 and b'invalid_api_key' in data + rest
+              and b'Connection: close' in data and time.time() - t0 < 1.5, (data[:200], time.time() - t0))
+        # a head that does not come, a body that stops, an idle connection
+        c = socket.create_connection(('127.0.0.1', at), timeout=5)
+        c.sendall(b'GET /health HTTP/1.1\r\nHost: x\r\n')
+        check('read: a slow head', ends_within(c, 1, 4))
+        c = socket.create_connection(('127.0.0.1', at), timeout=5)
+        c.sendall(b'POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ' + KEY.encode() +
+                  b'\r\nContent-Length: 100\r\n\r\n{"messages"')
+        check('read: a body that stops', ends_within(c, 1, 4))
+        c = socket.create_connection(('127.0.0.1', at), timeout=5)
+        c.sendall(b'GET /health HTTP/1.1\r\nHost: x\r\n\r\n')
+        data = b''
+        while b'{"status":"ok"}' not in data:
+            data += c.recv(65536)
+        check('read: an idle connection', ends_within(c, 1, 4))
+        st, h, b = raw('GET', '/health', at=at)
+        check('read: the server goes on', st == 200, st)
+    finally:
+        s.terminate()
+        s.wait(timeout=10)
+
+
+read_case()
 acl_case(['--allow', '::1', '--deny', 'all'], 403, 200)
 acl_case(['--deny', '127.0.0.0/8'], 403, 200)
 acl_case(['--allow', '::1/128,127.0.0.1', '--deny', '::/0'], 200, 200,

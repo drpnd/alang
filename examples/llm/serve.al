@@ -5,7 +5,7 @@
 //
 // PROGRAM MODEL --serve [--host H]... [--port P] [--api-key KEY]
 //             [--allow NETS]... [--deny NETS]... [--model-name NAME]
-//             [--max-pos P] [--reply N] [--system T]
+//             [--read S] [--max-pos P] [--reply N] [--system T]
 //
 // serves the model over HTTP/1.1 with the API of OpenAI's chat
 // completions, so that its clients and the tools built on them work:
@@ -61,6 +61,13 @@
 // the connection is closed.  Each request is logged with the client's
 // address.
 //
+// The body of a request is read only when the client may come in and,
+// with --api-key, the head has the key: else the answer (403, 401) comes
+// at once, and the connection ends.  A request must come within --read
+// seconds (60) of when the server waits for it, also on a connection that
+// stays open, and its body without a pause that long; an answer that the
+// client does not take for that long ends its connection, too.
+//
 // Not supported, a 400 error: n other than 1, logprobs, tools and
 // functions, response_format other than text, messages with images or
 // audio, the tool role.  frequency_penalty and presence_penalty are read
@@ -68,6 +75,7 @@
 
 import "lib/http.al"
 import "lib/json.al"
+import "lib/proc.al"
 
 struct SrvHost {
     ip: NetIp,
@@ -78,7 +86,16 @@ struct SrvHost {
 // The client of a connection.
 struct SrvPeer {
     ip: NetIp,
-    allowed: i64               // 0 when the access list keeps it out
+    allowed: i64,              // 0 when the access list keeps it out
+    slot: i64                  // its place in g_srv_slots
+}
+
+// A connection that the clock looks after (srv_clock): when it waits for
+// its client past due, its socket is shut down.
+struct SrvSlot {
+    used: i64,                 // 1 while a connection has it
+    fd: i64,                   // its socket
+    due: i64                   // when (__clock_ns), 0: it does not wait now
 }
 
 let g_srv_on: i64 = 0          // 1 with --serve
@@ -99,6 +116,8 @@ let g_srv_waiting: i64 = 0     // jobs queued and not started
 let g_srv_max_wait: i64 = 32
 let g_srv_conns: i64 = 0
 let g_srv_max_conns: i64 = 512
+let g_srv_slots: [SrvSlot]     // g_srv_max_conns places
+let g_srv_read: i64 = 60       // --read: seconds a client may take
 let g_srv_created: i64 = 0
 let g_srv_seq: i64 = 0
 let g_srv_rng: i64 = 0
@@ -229,7 +248,7 @@ fn srv_option(a: i64, v: i64) (r: i64) {
         mut g_srv_on = 1
         mut r = 1
     }
-    if arg_is(a, "--host") + arg_is(a, "--port") + arg_is(a, "--api-key") + arg_is(a, "--model-name") + arg_is(a, "--allow") + arg_is(a, "--deny") > 0 {
+    if arg_is(a, "--host") + arg_is(a, "--port") + arg_is(a, "--api-key") + arg_is(a, "--model-name") + arg_is(a, "--allow") + arg_is(a, "--deny") + arg_is(a, "--read") > 0 {
         mut r = 2
         if v == 0 {
             mut r = srv_fail(a, ": needs a value", 0, 0)
@@ -261,6 +280,13 @@ fn srv_option(a: i64, v: i64) (r: i64) {
     }
     if arg_is(a, "--api-key") == 1 {
         mut g_srv_key = v
+    }
+    if arg_is(a, "--read") == 1 {
+        mut g_srv_read = srv_port_num(cs(v))
+        if g_srv_read < 1 || g_srv_read > 3600 {
+            mut r = srv_fail("--read: not a number of seconds from 1 to 3600: ", v, 0, 0)
+        }
+        mut r = 2
     }
     if arg_is(a, "--model-name") == 1 {
         mut g_srv_name = v
@@ -1056,15 +1082,24 @@ fn srv_param(c: *Http, s: [u8], tape: [i64], name: string, scale: i64, lo: i64, 
 fn srv_chat(c: *Http) (r: *SrvJob) {
     let s: [u8] = http_body(c)
     let words: i64 = json_tape_words(s.len)
-    let tape: [i64] = view([i64], __malloc(words * 8), words)
+    let mem: i64 = __malloc(words * 8)
+    let tape: [i64] = view([i64], mem, words)
     let text = make(Buf)
     let ok: i64 = buf_init(text, 4096)
     let j: *SrvJob = 0
-    let n: i64 = json_parse(s, tape)
+    let n: i64 = 0 - 1
     mut r = 0
-    if n < 0 || json_kind(tape, 0) != 7 {
-        mut ok = srv_bad(c, "the body is not a JSON object", 0)
+    if mem < 4096 || ok == 0 {
+        // a body of 16 MiB needs a tape of 256 MiB
+        mut tape = view([i64], 0, 0)
+        mut ok = srv_error(c, 500, "out of memory", "server_error", 0, 0)
         mut ok = 0
+    } else {
+        mut n = json_parse(s, tape)
+        if n < 0 || json_kind(tape, 0) != 7 {
+            mut ok = srv_bad(c, "the body is not a JSON object", 0)
+            mut ok = 0
+        }
     }
     let msgs: i64 = 0 - 1
     if ok == 1 {
@@ -1322,7 +1357,9 @@ fn srv_chat(c: *Http) (r: *SrvJob) {
             mut ok = srv_job_release(j)
         }
     }
-    mut ok = __release(tape.ptr, words * 8)
+    if mem >= 4096 {
+        mut ok = __release(mem, words * 8)
+    }
     mut ok = buf_free(text)
     free(text)
 }
@@ -1353,9 +1390,9 @@ fn srv_model_is(p: [u8], k: i64) (r: i64) {
     let e: i64 = __release(out.ptr, n + 8)
 }
 
-// 1 when the request may go on: no API key is set, or it is the bearer
-// token of the request (else the error is sent).
-fn srv_auth(c: *Http) (r: i64) {
+// 1 when no API key is set, or it is the bearer token of the request.
+// Every byte is compared, so the time it takes says nothing about the key.
+fn srv_key_ok(c: *Http) (r: i64) {
     mut r = 1
     if g_srv_key != 0 {
         mut r = 0
@@ -1364,19 +1401,25 @@ fn srv_auth(c: *Http) (r: i64) {
         if v >= 0 && g_http_vlen == kl + 7 {
             let p: i64 = c.got.ptr + v
             if http_same(p, 7, "bearer ") == 1 {
-                mut r = 1
+                let diff: i64 = 0
                 let i: i64 = 0
                 while i < kl {
-                    if __byte_load(p, 7 + i) != __byte_load(g_srv_key, i) {
-                        mut r = 0
-                    }
+                    mut diff = diff | (__byte_load(p, 7 + i) ^ __byte_load(g_srv_key, i))
                     mut i = i + 1
+                }
+                if diff == 0 {
+                    mut r = 1
                 }
             }
         }
-        if r == 0 {
-            let e: i64 = srv_error(c, 401, "Incorrect API key provided.", "invalid_request_error", 0, "invalid_api_key")
-        }
+    }
+}
+
+// 1 when the request may go on (srv_key_ok), else the error is sent.
+fn srv_auth(c: *Http) (r: i64) {
+    mut r = srv_key_ok(c)
+    if r == 0 {
+        let e: i64 = srv_error(c, 401, "Incorrect API key provided.", "invalid_request_error", 0, "invalid_api_key")
     }
 }
 
@@ -1444,34 +1487,65 @@ fn srv_route(c: *Http) (r: *SrvJob) {
 
 // === Coroutines ===
 
-// A connection of the client at peer: 96 bytes of its own (memory of
-// its own, released at the end), +0 the address (16 bytes), +16 1 when
-// the access list lets it in, +24 the length of its text, +32 the text.
+// The connection of peer waits for its client: for --read seconds from
+// now on (on 1), or not now (on 0).
+fn srv_due(peer: *SrvPeer, on: i64) (r: i64) {
+    let sl = &g_srv_slots[peer.slot]
+    mut sl.due = 0
+    if on == 1 {
+        mut sl.due = __clock_ns() + g_srv_read * 1000000000
+    }
+    mut r = 0
+}
+
+// A connection of the client at peer.
 coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
     let fd: i64 = http_fd(c)
     let go: i64 = 1
     let k: i64 = 0
     let e: i64 = 0
     let j: *SrvJob = 0
+    let early: i64 = 0
+    // the head of a request first: its body is read only when it may come
+    mut e = http_hold(c)
     while go == 1 {
-        // a request
+        // a request, within --read seconds
+        mut early = 0
+        mut e = srv_due(peer, 1)
         mut k = http_ready(c)
-        while k == 0 {
-            while http_send(c) == 0 {
-                mut e = __io_wait(fd, 4)
-            }
-            mut e = __io_wait(fd, 1)
-            mut e = http_recv(c)
-            if e == 0 || e == 0 - 2 {
-                mut k = 0 - 1
-            } else {
-                if e == 0 - 3 {
-                    mut k = 0 - 413
+        while k == 0 || k == 2 {
+            if k == 2 {
+                if peer.allowed == 0 || (http_body_len(c) > 0 && srv_key_ok(c) == 0) {
+                    // the answer comes at once, without the body
+                    mut early = 1
+                    mut k = 1
                 } else {
+                    mut e = http_go_on(c)
+                    mut e = srv_due(peer, 1)
                     mut k = http_ready(c)
+                }
+            } else {
+                while http_send(c) == 0 {
+                    mut e = __io_wait(fd, 4)
+                }
+                mut e = __io_wait(fd, 1)
+                mut e = http_recv(c)
+                if e == 0 || e == 0 - 2 {
+                    mut k = 0 - 1
+                } else {
+                    if e == 0 - 3 {
+                        mut k = 0 - 413
+                    } else {
+                        if e > 0 && c.hold == 2 {
+                            // the body goes on
+                            mut e = srv_due(peer, 1)
+                        }
+                        mut k = http_ready(c)
+                    }
                 }
             }
         }
+        mut e = srv_due(peer, 0)
         mut j = 0
         if k == 0 - 1 {
             mut go = 0
@@ -1484,10 +1558,15 @@ coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
                 mut e = srv_log_peer(peer)
                 mut e = put_str(2, "denied\n")
             } else {
-                if k < 0 {
-                    mut e = srv_error(c, 0 - k, http_reason(0 - k), "invalid_request_error", 0, 0)
+                if early == 1 {
+                    mut e = http_last(c)
+                    mut e = srv_auth(c)
                 } else {
-                    mut j = srv_route(c)
+                    if k < 0 {
+                        mut e = srv_error(c, 0 - k, http_reason(0 - k), "invalid_request_error", 0, 0)
+                    } else {
+                        mut j = srv_route(c)
+                    }
                 }
             }
         }
@@ -1501,9 +1580,11 @@ coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
             }
             while j.state != 2 && j.gone == 0 {
                 if strm == 1 {
+                    mut e = srv_due(peer, 1)
                     while http_send(c) == 0 {
                         mut e = __io_wait(fd, 4)
                     }
+                    mut e = srv_due(peer, 0)
                     if http_broken(c) == 1 {
                         mut j.gone = 1
                     }
@@ -1547,6 +1628,7 @@ coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
             mut e = srv_job_release(j)
         }
         if go == 1 {
+            mut e = srv_due(peer, 1)
             while http_send(c) == 0 {
                 mut e = __io_wait(fd, 4)
             }
@@ -1556,6 +1638,20 @@ coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
             mut e = http_next(c)
         }
     }
+    // the client may still be sending (a body that was not read): a
+    // connection closed now could take the answer with it.  So sending
+    // ends, and what comes is dropped, for two seconds at most.
+    if http_broken(c) == 0 {
+        mut e = proc_shutdown_send(fd)
+        mut g_srv_slots[peer.slot].due = __clock_ns() + 2000000000
+        mut k = 1
+        while k != 0 && k != 0 - 2 {
+            mut e = __io_wait(fd, 1)
+            mut e = buf_clear(&c.got)
+            mut k = http_recv(c)
+        }
+    }
+    mut g_srv_slots[peer.slot] = SrvSlot { used: 0 }
     mut e = http_close(c)
     free(peer)
     mut g_srv_conns = g_srv_conns - 1
@@ -1594,6 +1690,14 @@ coro srv_listener(q: i64, sfd: i64) (r: stream<i32>) {
             if c == 0 {
                 mut e = net_close(fd)
             } else {
+                // a place for the clock: there is one, as there are fewer
+                // connections than places
+                let i: i64 = 0
+                while g_srv_slots[i].used == 1 {
+                    mut i = i + 1
+                }
+                mut g_srv_slots[i] = SrvSlot { used: 1, fd: fd, due: 0 }
+                mut peer.slot = i
                 mut g_srv_conns = g_srv_conns + 1
                 __sched_spawn(q, __coro_create(srv_conn, c, peer))
             }
@@ -1601,6 +1705,41 @@ coro srv_listener(q: i64, sfd: i64) (r: stream<i32>) {
         }
     }
     yield 0
+}
+
+// Every second: a connection that waits for its client past its time is
+// shut down, and its coroutine sees the end of the connection.  fd is the
+// socket that srv_ticks writes into.
+coro srv_clock(fd: i64) (r: stream<i32>) {
+    let a: i64 = __malloc(4096)
+    let e: i64 = 0
+    while 1 == 1 {
+        mut e = __io_wait(fd, 1)
+        mut e = net_recv(fd, a, 4096)
+        let now: i64 = __clock_ns()
+        let i: i64 = 0
+        while i < g_srv_slots.len {
+            let sl = &g_srv_slots[i]
+            if sl.used == 1 && sl.due != 0 && now > sl.due {
+                mut sl.due = 0
+                mut e = proc_shutdown(sl.fd)
+            }
+            mut i = i + 1
+        }
+    }
+    yield 0
+}
+
+// The thread of the clock: 8 bytes into the socket fd every second.
+fn srv_ticks(fd: i64) (r: i64) {
+    let a: i64 = __alloca(16)
+    let e: i64 = 0
+    __mem_store(a, 0)
+    while 1 == 1 {
+        mut e = __poll(0, 0, 1000)
+        mut e = __os_write(fd, a, 8)
+    }
+    mut r = 0
 }
 
 // "http://ADDRESS:PORT/v1" of the listening address h (g_srv_hosts),
@@ -1709,6 +1848,13 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
     }
     mut g_srv_jobs = __chan_create(256)
     mut g_srv_q = __sched_create()
+    // the clock of the connections
+    mut g_srv_slots = make([SrvSlot], g_srv_max_conns)
+    let pair: i64 = __malloc(16)
+    if proc_pair(pair) < 0 || __thread_spawn(srv_ticks, proc_pair_fd(pair, 1)) != 1 {
+        mut r = fail("no clock for the connections")
+    }
+    __sched_spawn(g_srv_q, __coro_create(srv_clock, proc_pair_fd(pair, 0)))
     mut i = 0
     while i < g_srv_nhosts {
         __sched_spawn(g_srv_q, __coro_create(srv_listener, g_srv_q, g_srv_hosts[i].sock))

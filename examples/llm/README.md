@@ -119,7 +119,7 @@ instruction-tuned models:
 PROGRAM MODEL [--tokens N] [--prompt T,T,...] [--batch B] [--max-pos P] [--trace]
 PROGRAM MODEL --chat [--system TEXT] [--reply N] [--tokenizer FILE]
 PROGRAM MODEL --serve [--host H]... [--port P] [--allow NETS]... [--deny NETS]...
-                      [--api-key KEY] [--model-name NAME] [--system TEXT] [--reply N]
+                      [--api-key KEY] [--model-name NAME] [--read S] [--system TEXT] [--reply N]
 PROGRAM --tokenizer FILE --encode TEXTS | --decode
 ```
 
@@ -135,8 +135,8 @@ python3 examples/llm/tests/serve_check.py /tmp/gemma4_mlx/gemma4_mlx MODEL.safet
 ```
 
 `serve_check.py` checks a program's server with OpenAI's client (needs
-`pip install openai`; 47 checks: streams, stop strings, seeds, the cache,
-errors, IPv6, access lists). `examples/gemma4_cpu/fast/test_chat.sh`
+`pip install openai`; 53 checks: streams, stop strings, seeds, the cache,
+errors, IPv6, access lists, slow clients). `examples/gemma4_cpu/fast/test_chat.sh`
 checks the tokenizer against the `tokenizers` library and the tokens of
 the chat's turns on mock models; the tests of the two programs check the
 rest with their backends.

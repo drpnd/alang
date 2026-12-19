@@ -118,7 +118,13 @@ or as a list (`--host 127.0.0.1,::1`), each with a port of its own when
 one follows it (`127.0.0.1:8081`, `[::1]:8081`); `0.0.0.0` is every
 IPv4 address of the machine and `::` every IPv6 one (`--host 0.0.0.0,::`
 for both). With `--api-key KEY` every request but
-`/health` needs the header `Authorization: Bearer KEY`.
+`/health` needs the header `Authorization: Bearer KEY`; a request with a
+body and without the key gets 401 as soon as its head is in, and its body
+is not read. A request must come within `--read S` seconds (60) of when
+the server waits for it, also on a connection that stays open, and its
+body without a pause that long; an answer that the client does not take
+for that long ends the connection as well, so slow or idle clients cannot
+hold the 512 connections.
 
 `--allow NETS` and `--deny NETS` say which clients may come in: lists of
 addresses and networks (`10.0.0.0/8`, `fd00::/8`, `192.0.2.7`, `::1`,
@@ -160,8 +166,10 @@ OpenAI's Python client (`pip install openai`): the greedy answer equals
 that of `--chat`, a stream gives the same text as a whole answer, the
 cache, `seed`, `stop`, `max_tokens`, requests at once, a client that
 goes away, the errors, a client over IPv6, wrong values of `--host`,
-`--port`, `--allow` and `--deny`, and servers with access lists (on
-Linux also clients from 127.0.0.2 and 127.1.2.3).
+`--port`, `--allow` and `--deny`, servers with access lists (on
+Linux also clients from 127.0.0.2 and 127.1.2.3), and a server with
+`--read 2` that answers a wrong key before the body and closes the
+connections of slow and idle clients.
 
 ## Why it is fast
 
