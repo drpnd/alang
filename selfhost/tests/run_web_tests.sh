@@ -134,6 +134,46 @@ else
     fail "web_rt - $(cat "$TMPDIR/web_rt.log")"
 fi
 
+echo "--- Contracts ---"
+
+# A contract that does not hold ends a module as it ends machine code: in
+# a function and in a kernel fn, the same output, status 101 and message.
+cat > "$TMPDIR/contracts.al" <<'EOF'
+kernel fn k(xs: [i64], n: i64) (r: i64)
+    requires n <= xs.len
+    ensures r < 100
+{
+    let i: i64 = 0
+    while i < n invariant i <= n {
+        assert(xs[i] >= 0)
+        mut r = r + xs[i]
+        mut i = i + 1
+    }
+}
+fn f(x: i64) (r: i64) requires x != 3 { mut r = x }
+fn main() (r: i64) {
+    let xs: [i64] = make([i64], 4)
+    mut xs[0] = 60
+    mut xs[1] = 30
+    mut xs[2] = 20
+    println(k(xs, 2))
+    println(f(2))
+    println(k(xs, 3))
+    println(f(3))
+    mut r = 0
+}
+EOF
+if compile_asm "$TMPDIR/contracts.al" "$TMPDIR/contracts.dfasm" "$TMPDIR/contracts.log"; then
+    same_test contracts "$TMPDIR/contracts.dfasm"
+    if [ "$(cat "$TMPDIR/contracts.err")" = "$TMPDIR/contracts.al:3: ensures does not hold" ]; then
+        pass "contracts_message"
+    else
+        fail "contracts_message - $(cat "$TMPDIR/contracts.err")"
+    fi
+else
+    fail "contracts - $(cat "$TMPDIR/contracts.log")"
+fi
+
 echo "--- Errors ---"
 
 MAIN='.func @main

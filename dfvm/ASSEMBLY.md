@@ -434,7 +434,8 @@ The upper 32 bits of the line say which line: 0 `FILE:LINE: index I out
 of range for length N`, 1 `FILE:LINE: range end I out of range for
 length N`, 2 `FILE:LINE: range starts at I but ends at N`, 3 `FILE:LINE:
 division by zero`, 4 `FILE:LINE: no memory for I elements of N
-bytes`. The interpreter in `parser.al` runs both, `fsqrt`,
+bytes`, 5 `FILE:LINE: requires does not hold` (`ensures`, `invariant`
+or `assert` for I 2, 3 or 4: a contract, `SYNTAX.md` "Contracts"). The interpreter in `parser.al` runs both, `fsqrt`,
 `alloc`, `os_alloc`, `heap_alloc`, `alloc_record` and the arenas (from a
 block of its own; `release`, `os_release`, `heap_free`, `arena_free`
 and `chan_free` keep the memory) and the builtins from 145 on; the other builtins from
@@ -1572,7 +1573,7 @@ scheduler are functions written in alang, in `selfhost/dfvm_rt.al`:
 | `arena_take` | `@rt.arena_take` | The next piece of the arena, or a new chunk for it (`@rt.arena_chunk`). |
 | `arena_free` | `@rt.arena_free` | Gives every chunk of the arena back (`release`), then the arena. |
 | `arena_str` | `@rt.arena_str` | Copies a new string into the arena and gives its piece of the heap back. |
-| `bounds_fail` | `@rt.bounds_fail` | Writes the message for an index outside a slice (or a division by zero, or a `make` without memory) and stops the program with status 101 (with the helpers `@rt.bounds_put` and `@rt.bounds_num`). |
+| `bounds_fail` | `@rt.bounds_fail` | Writes the message for an index outside a slice (or a division by zero, a `make` without memory, a contract that does not hold) and stops the program with status 101 (with the helpers `@rt.bounds_put` and `@rt.bounds_num`). |
 
 A channel is a ring of 8-byte values in memory from `alloc` (a piece of
 the heap up to 4,086 values): the
@@ -2160,7 +2161,7 @@ checks the index with `i64.lt_u` against the length and a part `s[a..b]`
 with two `i64.le_u`, and calls `bounds_fail` when a check fails; the
 line it passes holds the kind of the message in its upper half (0 an
 index, 1 the end of a range, 2 a range that starts behind its end, 3 a
-division by zero, 4 a `make` without memory). `make([T], n)` checks `n`
+division by zero, 4 a `make` without memory, 5 a contract). `make([T], n)` checks `n`
 with `i64.le_u` against 2^48 divided by the size of an element (a
 negative `n` is a large number without the sign, and `n` times the size
 does not wrap around then), calls `alloc` (in a region `arena_take`) for

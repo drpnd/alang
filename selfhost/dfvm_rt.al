@@ -3265,7 +3265,10 @@ fn rt_f2u(x: f64) (r: i64)
 //   FILE:LINE: range starts at A but ends at B
 //
 // on the standard error and stops with status 101.  Which one, the
-// compiler says in the line: LINE + 2^32 * (0, 1 or 2).  This file has
+// compiler says in the line: LINE + 2^32 * (0, 1 or 2).  The same
+// function ends the program for a division by zero (3), a make([T], n)
+// without memory (4) and a contract that does not hold (5: "FILE:LINE:
+// requires does not hold", or ensures, invariant or assert for I 2 to 4).  This file has
 // no string literals, so the words of the message are bytes in numbers,
 // eight to a number with the first byte lowest.
 
@@ -3334,6 +3337,25 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
     mut pos = rt_bounds_put(buf, 0, 58, 1)
     mut pos = rt_bounds_num(buf, pos, line & 4294967295)
     mut pos = rt_bounds_put(buf, pos, 8250, 2)
+    if kind == 5 {
+        // a contract: "requires", "ensures", "invariant" or "assert" (I is
+        // 1 to 4), then " does not hold"
+        if i == 1 {
+            mut pos = rt_bounds_put(buf, pos, 8315178084276987250, 8)
+        }
+        if i == 2 {
+            mut pos = rt_bounds_put(buf, pos, 32481164592901733, 7)
+        }
+        if i == 3 {
+            mut pos = rt_bounds_put(buf, pos, 7953754356895346281, 8)
+            mut pos = rt_bounds_put(buf, pos, 116, 1)
+        }
+        if i == 4 {
+            mut pos = rt_bounds_put(buf, pos, 128034677158753, 6)
+        }
+        mut pos = rt_bounds_put(buf, pos, 8029390865643299872, 8)
+        mut pos = rt_bounds_put(buf, pos, 110416888340596, 6)
+    } else {
     if kind == 4 {
         // "no memory for " I " elements of " N " bytes" (make([T], n))
         mut pos = rt_bounds_put(buf, pos, 8245929725128634222, 8)
@@ -3373,6 +3395,7 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
         mut pos = rt_bounds_put(buf, pos, 7526754601088589938, 8)
         mut pos = rt_bounds_put(buf, pos, 32, 1)
         mut pos = rt_bounds_num(buf, pos, n)
+    }
     }
     }
     }

@@ -19,7 +19,7 @@ Contents: [A program](#a-program) · [Variables](#variables) ·
 [Structs](#structs) · [Enums and match](#enums-and-match) ·
 [Addresses](#addresses) · [Memory](#memory) · [Slices](#slices) ·
 [Globals](#globals) · [Closures](#closures) · [Imports](#imports) ·
-[Routes](#routes) · [Errors](#errors) ·
+[Routes](#routes) · [Errors](#errors) · [Contracts](#contracts) ·
 [What the compiler reports](#what-the-compiler-reports)
 
 ## A program
@@ -1365,6 +1365,101 @@ error -2
 
 The program ends with status 1. To stop at
 once from anywhere, call `__os_exit(status)`.
+
+## Contracts
+
+A contract says what holds at a place: `requires` what a function needs
+when it starts, `ensures` what it gives when it returns, `invariant` what
+a `while` keeps, `assert(E)` what holds at one statement. The program
+checks them when it runs.
+
+```alang
+// The remainder of x modulo 3329, without a division.
+fn reduce(x: i64) (r: i64)
+    requires 0 <= x && x < 23419515
+    ensures 0 <= r && r < 3329 && r == x % 3329
+{
+    let t: i64 = x - ((x * 5039) >> 24) * 3329
+    assert(0 <= t && t < 2 * 3329)
+    mut r = t - 3329
+    mut r = r + ((r >> 63) & 3329)
+}
+
+fn bump(mut n: i64) (r: i64)
+    ensures r == old(n) + 1
+{
+    mut n = n + 1
+    return n
+}
+
+fn sum_to(n: i64) (s: i64)
+    requires n >= 0
+    ensures s == n * (n - 1) / 2
+{
+    let i: i64 = 0
+    while i < n
+        invariant 0 <= i && i <= n
+        invariant s == i * (i - 1) / 2
+    {
+        mut s = s + i
+        mut i = i + 1
+    }
+}
+
+fn main() (r: i64) {
+    println(reduce(12345678))
+    println(bump(41))
+    println(sum_to(10))
+    mut r = 0
+}
+```
+
+```output
+1746
+42
+45
+```
+
+A contract that does not hold ends the program with the file and the line
+of the contract, and status 101, as an index outside a slice does:
+
+<!-- check: run exit=101 file=reduce.al -->
+```alang
+fn reduce(x: i64) (r: i64)
+    requires 0 <= x && x < 23419515
+{
+    let t: i64 = x - ((x * 5039) >> 24) * 3329
+    mut r = t - 3329
+    mut r = r + ((r >> 63) & 3329)
+}
+
+fn main() (r: i64) {
+    println(reduce(23419514))
+    println(reduce(23419515))
+    mut r = 0
+}
+```
+
+```output
+3328
+reduce.al:2: requires does not hold
+```
+
+- `requires` and `ensures` stand between the results and the `{`, an
+  `invariant` between the condition of a `while` and its `{`; there may be
+  several of each. `assert(E)` is a statement.
+- A `requires` sees the parameters and the globals. An `ensures` sees them
+  too, and the results as the function returns them, by its end, a
+  `return` or a `?`; `old(X)` is the value `X` had when the function
+  started. It does not see the variables of the body.
+- An `invariant` is checked before the condition each time: before the
+  first turn, after each turn, at a `continue`.
+- Kernel functions have contracts too. A coroutine has `requires` only,
+  closures and `for` loops have none.
+- `parser --no-contract-check` leaves the checks out, so a contract must
+  not change anything.
+- The words are names elsewhere: a program with a function or a variable
+  `assert`, `old`, `requires` keeps it.
 
 ## What the compiler reports
 

@@ -274,6 +274,15 @@ let g_files: i64 = 0
 let g_file_n: i64 = 0
 let g_cur_file: i64 = 0
 let g_fn_where: i64 = 0
+// Contracts (see "Contracts" in === Functions ===): by syntax node of a
+// function, its first contract (node 45), 0 without; while an ensures is
+// read, 1 (old(X) is the value of X when the function started); the
+// contracts 6 of the old values of the function being read, the last
+// first; how many old values the program has.
+let g_fn_contract: i64 = 0
+let g_par_ens: i64 = 0
+let g_par_olds: i64 = 0
+let g_old_n: i64 = 0
 let g_glob_where: i64 = 0
 let g_glob_ty: i64 = 0
 let g_route_where: i64 = 0
@@ -426,6 +435,7 @@ fn ast_grow() (r: i64)
     mut g_ast_line = grow_table(g_ast_line, g_ast_cap * 8)
     mut g_ast_ty = grow_table(g_ast_ty, g_ast_cap * 8)
     mut g_fn_where = grow_table(g_fn_where, g_ast_cap * 8)
+    mut g_fn_contract = grow_table(g_fn_contract, g_ast_cap * 8)
     mut g_kern_node = grow_table(g_kern_node, g_ast_cap)
     mut g_ext_used = grow_table(g_ext_used, g_ast_cap)
     mut g_exp_node = grow_table(g_exp_node, g_ast_cap)
@@ -2690,6 +2700,10 @@ fn parse_primary() (r: i64)
                 mut r = advance()
                 if is_op(40) == 1 {
                     mut r = advance()
+                    if g_par_ens == 1 && my_str_eq(name, "old") == 1 {
+                        mut nd = parse_old()
+                        mut first_arg = 0 - 1
+                    } else {
                     if is_op(91) == 1 && my_str_eq(name, "__size_of") == 0 {
                         if slice_form(name) > 0 {
                             mut nd = parse_slice_form(slice_form(name))
@@ -2700,6 +2714,7 @@ fn parse_primary() (r: i64)
                             mut nd = parse_type_form(name)
                             mut first_arg = 0 - 1
                         }
+                    }
                     }
                     if first_arg == 0 - 1 {
                         mut first_arg = 0
@@ -3740,17 +3755,22 @@ fn parse_if() (r: i64)
     mut r = emit_if(cond, then_blk, else_blk)
 }
 
+// while COND invariant E ... { BODY }: the invariants are the contracts 3
+// in field c of the while (see "Contracts" in === Functions ===).
 fn parse_while() (r: i64)
 {
     let cond: i64 = 0
     let body: i64 = 0
     let saved_bool: i64 = 0
+    let inv: i64 = 0
     mut r = advance()
     mut cond = parse_expr()
+    mut inv = parse_contracts(3)
     mut saved_bool = g_bool_var_count
     mut body = parse_body()
     mut g_bool_var_count = saved_bool
     mut r = emit_while(cond, body)
+    __mem_store(g_ast_c + r * 8, inv)
 }
 
 // loop BLOCK runs the block until a break leaves it: a while whose
@@ -4262,6 +4282,130 @@ fn parse_stmt() (r: i64)
 
 // === Functions ===
 
+// --- contracts --------------------------------------------------------------
+//
+// A contract says what holds at a place of the program.  Node 45: val what
+// it is, a its expression, b the next contract of the same function or
+// loop:
+//   1 requires E    between the results of a function and its {: E holds
+//                   when the function starts
+//   2 ensures E     there too: E holds when the function returns, by its
+//                   end, a return or a ?; it may name the results, and
+//                   old(X) is the value X had when the function started
+//   3 invariant E   between the condition of a while and its {: E holds
+//                   each time before the condition is computed
+//   4 assert(E)     a statement: E holds there (the type pass makes it of
+//                   the call of assert, when the program has no function
+//                   of that name)
+//   6               a the let of the hidden variable old.cN that keeps the
+//                   X of an old(X) from the start of the function
+// The contracts of a function are in g_fn_contract, those of a while in
+// its field c.  requires, ensures, invariant and old are names everywhere
+// else.  The type pass checks that each E is a bool; the code checks them
+// when the program runs unless --no-contract-check is given, and a failed
+// one ends the program as a failed index does (bounds_fail, kind 5).
+
+// 1 when the current token is a word that begins a contract here: requires
+// or ensures (after the results of a function), invariant (after the
+// condition of a while).
+fn contract_word() (r: i64)
+{
+    mut r = 0
+    if cur_type() == 1 {
+        if my_str_eq(cur_val(), "requires") == 1 { mut r = 1 }
+        if my_str_eq(cur_val(), "ensures") == 1 { mut r = 2 }
+        if my_str_eq(cur_val(), "invariant") == 1 { mut r = 3 }
+    }
+}
+
+fn emit_contract(what: i64, e: i64, next: i64, line: i64) (r: i64)
+{
+    mut r = emit_node(45, what, e, next, 0)
+    __mem_store(g_ast_line + r * 8, line)
+}
+
+// The contracts in front of the { of a function (place 1: requires and
+// ensures) or of a while (place 3: invariant), in their order; the old
+// values of the ensures come first.  Returns the first, 0 for none.
+fn parse_contracts(place: i64) (r: i64)
+{
+    let first: i64 = 0
+    let last: i64 = 0
+    let what: i64 = 0
+    let line: i64 = 0
+    let e: i64 = 0
+    let c: i64 = 0
+    let go: i64 = 0
+    mut g_par_olds = 0
+    mut go = 1
+    while go == 1 {
+        mut what = contract_word()
+        mut go = 0
+        if place == 1 && (what == 1 || what == 2) { mut go = 1 }
+        if place == 3 && what == 3 { mut go = 1 }
+        if go == 0 && what > 0 {
+            if place == 1 {
+                mut r = error_at(cur_line(), "invariant stands after the condition of a while, before its {", 0)
+            } else {
+                mut r = error_at(cur_line(), "requires and ensures stand after the results of a function, before its {", 0)
+            }
+            mut r = advance()
+        }
+        if go == 1 {
+            mut line = cur_line()
+            mut r = advance()
+            if is_op(123) == 1 || cur_type() == 0 {
+                mut r = error_at(line, "a contract needs a bool after its word", 0)
+                mut e = emit_int(1)
+            } else {
+                if what == 2 { mut g_par_ens = 1 }
+                mut e = parse_expr()
+                mut g_par_ens = 0
+            }
+            mut c = emit_contract(what, e, 0, line)
+            if first == 0 {
+                mut first = c
+            } else {
+                __mem_store(g_ast_b + last * 8, c)
+            }
+            mut last = c
+        }
+    }
+    // the old values, in front of the others
+    if g_par_olds > 0 {
+        mut c = g_par_olds
+        while __mem_load(g_ast_b + c * 8) > 0 { mut c = __mem_load(g_ast_b + c * 8) }
+        __mem_store(g_ast_b + c * 8, first)
+        mut first = g_par_olds
+        mut g_par_olds = 0
+    }
+    mut r = first
+}
+
+// old(X) in an ensures, after its (: the value X had when the function
+// started.  A let of a hidden variable old.cN at the start keeps it (the
+// contract 6), and the ensures reads that variable.
+fn parse_old() (r: i64)
+{
+    let e: i64 = 0
+    let name: string = 0
+    let line: i64 = 0
+    mut line = cur_line()
+    mut g_par_ens = 0
+    if is_op(41) == 1 {
+        mut r = error_at(line, "old(X) needs the value X whose old value it is", 0)
+        mut e = emit_int(0)
+    } else {
+        mut e = parse_expr()
+    }
+    mut g_par_ens = 1
+    mut r = expect_op(41, "expected ) after the value of old(...)")
+    mut g_old_n = g_old_n + 1
+    mut name = str_join("old.c", int_text(g_old_n))
+    mut g_par_olds = emit_contract(6, emit_let(name, 0, e), g_par_olds, line)
+    mut r = emit_ident(name)
+}
+
 // `kernel fn NAME ...`: a function whose code keeps its values in
 // registers and may use vectors (see "Kernel functions").  kernel is no
 // keyword: only the name kernel in front of fn makes one.  Returns 1 when
@@ -4420,17 +4564,20 @@ fn parse_fn() (r: i64)
         mut r = advance()
         if is_op(123) == 0 { mut r = parse_type_ext() }
     } else {
-        if cur_type() == 1 {
+        if cur_type() == 1 && contract_word() == 0 {
             // fn f() T { ... }: the same, without the arrow
             mut r = error_at(cur_line(), "a result is declared as (T) or (NAME: T) after the parameters", name)
             mut r = parse_type_ext()
         }
     }
+    let contracts: i64 = 0
+    mut contracts = parse_contracts(1)
     mut body = parse_block()
     mut r = last_value(rets, body)
     mut g_cur_rets = saved_rets
     mut fnode = emit_func(name, params, rets, body)
     if fnode < g_ast_cap { __mem_store(g_fn_where + fnode * 8, where0) }
+    if fnode < g_ast_cap { __mem_store(g_fn_contract + fnode * 8, contracts) }
     mut g_func_list = emit_stmtlist(fnode, g_func_list)
     mut g_is_coro = was_coro
     mut r = fnode
@@ -8982,6 +9129,11 @@ let g_pl_depth: i64 = 0
 let g_no_bounds: i64 = 0
 // 1: the divisors of / and % are not checked (--no-div-check)
 let g_no_div: i64 = 0
+// 1: contracts are not checked (--no-contract-check); the contracts of the
+// function being written, for its ensures at every way out (0 in a
+// closure)
+let g_no_contracts: i64 = 0
+let g_dfvm_ens: i64 = 0
 let g_src_name: string = 0
 // How many calls of a function value are open around the one being
 // written: each level keeps the value in a hidden local of its own.
@@ -9825,6 +9977,7 @@ fn init_parser1() (r: i64)
     mut g_route_tok = malloc(65536)
     mut g_files = malloc(8192)
     mut g_fn_where = malloc(1048576)
+    mut g_fn_contract = malloc(1048576)
     mut g_glob_where = malloc(4096)
     mut g_glob_ty = malloc(4096)
     mut g_glob_init = malloc(4096)
@@ -11633,6 +11786,7 @@ let g_ck_floor: i64 = 0     // how many lay around the closure being
                             // checked: what it gives may come from them
 let g_ck_rfirst: i64 = 0    // the first node of the innermost region
 let g_ck_rend: i64 = 0      // and its own node, behind the others
+let g_ck_contract: i64 = 0  // 1 in a requires, 2 in an ensures, 3 in old(X)
 
 // The type of the expression nd, -1 when this pass has not seen it.
 fn ty_at(nd: i64) (r: i64)
@@ -12285,6 +12439,15 @@ fn ck_unknown(name: i64, line: i64, msg: string) (r: i64)
 {
     let own: i64 = 0
     if g_ck_new != 0 && g_ck_frame > 0 { mut own = my_str_eq(g_ck_new, name) }
+    if g_ck_contract == 1 {
+        mut r = error_at(line, "a requires sees the parameters of its function and the globals, not this name", name)
+    } else {
+    if g_ck_contract == 2 {
+        mut r = error_at(line, "an ensures sees the parameters and the results of its function, old(X) and the globals, not this name", name)
+    } else {
+    if g_ck_contract == 3 {
+        mut r = error_at(line, "old(X) is a value of the start of the function: X sees its parameters and the globals, not this name", name)
+    } else {
     if own == 1 {
         mut r = error_at(line, "a closure cannot use the variable it is stored in (the variable has no value yet when the closure is made)", name)
     } else {
@@ -12293,6 +12456,9 @@ fn ck_unknown(name: i64, line: i64, msg: string) (r: i64)
         } else {
             mut r = error_at(line, msg, name)
         }
+    }
+    }
+    }
     }
 }
 
@@ -13135,6 +13301,12 @@ fn ck_call(nd: i64) (r: i64)
             mut r = ck_builtin(name, args)
         } else {
             if my_str_eq(name, "free") == 1 { mut r = ck_free(nd, args, line) }
+            if my_str_eq(name, "old") == 1 {
+                mut s = error_at(line, "old(X) stands in an ensures only, where it is the value X had when the function started", 0)
+            }
+            if my_str_eq(name, "assert") == 1 {
+                mut s = error_at(line, "assert(E) is a statement of its own, and gives no value", 0)
+            }
             if dfvm_is_print_name(name) > 0 {
                 mut r = TY_NONE
                 if args > 0 { mut t = ty_at(ast_field(args, g_ast_a)) }
@@ -13503,6 +13675,7 @@ fn ck_stmt(nd: i64) (r: i64)
     } else {
     if k == 12 {
         put_a(nd, ck_cond(a))
+        mut r2 = ck_contracts(c, 3)
         put_b(nd, ck_block(b))
     } else {
     if k == 13 {
@@ -13540,6 +13713,10 @@ fn ck_stmt(nd: i64) (r: i64)
         if last == 1 { mut g_ck_last = 0 }
         mut r2 = ck_region(nd)
     } else {
+    if k == 4 && ck_is_assert(nd) == 1 {
+        if last == 1 { mut g_ck_last = 0 }
+        mut r2 = ck_assert(nd)
+    } else {
         // an expression; its value is dropped, or it is the result
         mut r = ck_expr(nd)
         if last == 1 {
@@ -13562,6 +13739,77 @@ fn ck_stmt(nd: i64) (r: i64)
     }
     }
     }
+    }
+}
+
+// --- contracts --------------------------------------------------------------
+//
+// (see "Contracts" in === Functions ===)  Each contract is a bool.  The
+// requires and the old values are checked where only the parameters are
+// seen, the ensures after the body, where the parameters, the results
+// and the old values are, the invariants of a while before its body.
+
+// The contracts of the list c that this place checks: 1 the requires and
+// the old values of a function, 2 its ensures, 3 the invariants of a
+// while.
+fn ck_contracts(c: i64, what: i64) (r: i64)
+{
+    let w: i64 = 0
+    let e: i64 = 0
+    while c > 0 {
+        mut w = ast_field(c, g_ast_val)
+        mut e = ast_field(c, g_ast_a)
+        if what == 1 {
+            mut g_ck_contract = 1
+            if w == 1 { put_a(c, ck_cond(e)) }
+            if w == 6 {
+                mut g_ck_contract = 3
+                put_a(c, ck_let(e))
+            }
+        }
+        if what == 2 && w == 2 {
+            mut g_ck_contract = 2
+            if g_ck_coro == 1 {
+                mut r = error_at(ast_line(c), "a coroutine has no ensures: it gives its values with yield", 0)
+            } else {
+                put_a(c, ck_cond(e))
+            }
+        }
+        if what == 3 && w == 3 { put_a(c, ck_cond(e)) }
+        mut g_ck_contract = 0
+        mut c = ast_field(c, g_ast_b)
+    }
+    mut r = 0
+}
+
+// 1 when the call nd is assert(E): the program has no function and no
+// variable of that name.
+fn ck_is_assert(nd: i64) (r: i64)
+{
+    mut r = 0
+    if my_str_eq(ast_field(nd, g_ast_val), "assert") == 1 {
+        if eg_mget(g_ck_fns, str_hash(ast_field(nd, g_ast_val))) < 0 {
+            if ck_find(ast_field(nd, g_ast_val)) < 0 { mut r = 1 }
+        }
+    }
+}
+
+// The statement assert(E) becomes the contract 4 (node 45).
+fn ck_assert(nd: i64) (r: i64)
+{
+    let args: i64 = 0
+    let e: i64 = 0
+    mut args = ast_field(nd, g_ast_a)
+    if args > 0 { mut e = ast_field(args, g_ast_a) }
+    if e == 0 || ast_field(args, g_ast_b) > 0 {
+        mut r = error_at(ast_line(nd), "assert takes one value, a bool: assert(E)", 0)
+    }
+    __mem_store(g_ast_kind + nd * 8, 45)
+    put_val(nd, 4)
+    put_b(nd, 0)
+    put_a(nd, 0)
+    if e > 0 { put_a(nd, ck_cond(e)) }
+    mut r = nd
 }
 
 // --- regions ----------------------------------------------------------------
@@ -14238,12 +14486,16 @@ fn ck_func(nd: i64) (r: i64)
     mut s = g_compile_errors
     mut r = ck_results(nd)
     if g_compile_errors == s {
+        let cs: i64 = 0
+        if nd < g_ast_cap { mut cs = __mem_load(g_fn_contract + nd * 8) }
         mut r = ck_params(ast_field(nd, g_ast_a), line)
+        mut r = ck_contracts(cs, 1)
         mut s = g_sy_n
         mut r = ck_params(rets, line)
         if g_sy_n == s + 1 { mut g_ck_res = s }
         mut g_ck_last = ck_last_value(body, rets)
         if body > 0 { put_c(nd, ck_stmt(body)) }
+        mut r = ck_contracts(cs, 2)
         // for dfvm_func_body: the statement whose value is the result
         mut r = ck_set(nd, g_ck_last)
     }
@@ -14812,6 +15064,10 @@ fn dfvm_closure(nd: i64) (r: i64)
     mut saved_lrgn = g_dfvm_loop_rgn
     mut g_dfvm_rgn = 0
     mut g_dfvm_loop_rgn = 0
+    // a closure has no contracts of its own, and not those around it
+    let saved_ens: i64 = 0
+    mut saved_ens = g_dfvm_ens
+    mut g_dfvm_ens = 0
     mut g_dfvm_outer = vbuf_name
     mut g_dfvm_outer_n = vtbl_size
     mut g_dfvm_outer_self = saved_let
@@ -14864,6 +15120,7 @@ fn dfvm_closure(nd: i64) (r: i64)
     mut g_dfvm_loop = saved_loop
     mut g_dfvm_match_depth = saved_match
     mut g_dfvm_in_coro = saved_coro
+    mut g_dfvm_ens = saved_ens
     mut g_dfvm_rgn = saved_rgn
     mut g_dfvm_loop_rgn = saved_lrgn
     mut r = dfvm_ret(code_words(res_float))
@@ -16232,7 +16489,11 @@ fn dfvm_while(nd: i64) (r: i64)
     mut saved_lrgn = g_dfvm_loop_rgn
     mut g_dfvm_loop_rgn = g_dfvm_rgn
     mut brk_base = g_dfvm_brk_n
-    if g_dfvm_kern == 1 {
+    // the invariants are checked at the head, before the condition: also
+    // after each turn, and at a continue
+    let inv: i64 = 0
+    if g_no_contracts == 0 { mut inv = __mem_load(g_ast_c + nd * 8) }
+    if g_dfvm_kern == 1 && inv == 0 {
         mut r = dfvm_loop_hint(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
     }
     mut ls = dfvm_loop_head()
@@ -16241,6 +16502,7 @@ fn dfvm_while(nd: i64) (r: i64)
     if g_dfvm_kern == 1 {
         mut r = dfvm_kbce(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
     }
+    mut r = dfvm_contracts(inv, 3)
     mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
     mut brp = dfvm_br_fwd(82)
     mut r = dfvm_stmt(__mem_load(g_ast_b + nd * 8))
@@ -17500,6 +17762,14 @@ fn dfvm_try(nd: i64) (r: i64)
     mut r = dfvm_ins_i64(ast_field(nd, g_ast_val))
     mut r = dfvm_ins(32)
     mut h = dfvm_br_fwd(82)
+    if g_dfvm_ens > 0 {
+        // the Err is the result that the ensures see
+        if dfvm_res_slot() >= 0 {
+            mut r = dfvm_ins_slot(64, q, "__dfvm_q")
+            mut r = dfvm_ins_slot(65, dfvm_res_slot(), extract_name(g_dfvm_rets))
+        }
+        mut r = dfvm_contracts(g_dfvm_ens, 2)
+    }
     mut r = dfvm_ins_slot(64, q, "__dfvm_q")
     mut r = dfvm_rgn_free(0)
     mut r = dfvm_ret(1)
@@ -17746,6 +18016,7 @@ fn dfvm_value_stmt(k: i64) (r: i64)
     if k == 15 { mut r = 0 }
     if k == 16 { mut r = 0 }
     if k == 42 { mut r = 0 }
+    if k == 45 { mut r = 0 }
 }
 
 // The last statement of a function with a result (see dfvm_func_body):
@@ -17777,6 +18048,83 @@ fn dfvm_last_stmt(nd: i64, k: i64) (r: i64)
             mut r = dfvm_expr_to(nd, var_type_lookup(name))
         }
         mut r = dfvm_ins_slot(65, off, name)
+    }
+    mut r = 0
+}
+
+// --- contracts (see "Contracts" in === Functions ===) -----------------------
+
+// The contracts what of the list c: the checks of the requires (1),
+// ensures (2) or invariants (3), or the lets of the old values (6).
+fn dfvm_contracts(c: i64, what: i64) (r: i64)
+{
+    while c > 0 {
+        if ast_field(c, g_ast_val) == what {
+            if what == 6 {
+                mut r = dfvm_stmt(ast_field(c, g_ast_a))
+            } else {
+                mut r = dfvm_contract_check(ast_field(c, g_ast_a), ast_line(c), what)
+            }
+        }
+        mut c = ast_field(c, g_ast_b)
+    }
+    mut r = 0
+}
+
+// The check that the bool e holds.  When it does not, the program ends
+// as a failed index does: bounds_fail(FILE, LINE + 5 * 2^32, what, 0)
+// writes "FILE:LINE: requires does not hold" (what: 1 requires, 2 ensures,
+// 3 invariant, 4 assert).  A kernel jumps to the call after its body.
+fn dfvm_contract_check(e: i64, line: i64, what: i64) (r: i64)
+{
+    let br: i64 = 0
+    mut r = dfvm_expr(e)
+    if g_dfvm_kern == 1 {
+        mut br = dfvm_br_fwd(82)
+        mut r = dfvm_kfail_add(br, line, what, 0, 0 - 1)
+    } else {
+        mut br = dfvm_br_fwd(81)
+        mut r = dfvm_contract_fail(line, what)
+        mut r = dfvm_br_here(br)
+    }
+    mut r = 0
+}
+
+fn dfvm_contract_fail(line: i64, what: i64) (r: i64)
+{
+    let f: string = 0
+    mut f = file_of(line)
+    if f == 0 { mut f = "?" }
+    mut r = dfvm_ins_str(f)
+    mut r = dfvm_ins_i64(line_of(line) + (5 << 32))
+    mut r = dfvm_ins_i64(what)
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_ins_builtin(142, 4)
+    mut r = dfvm_ins(68)
+    mut r = 0
+}
+
+// The slot of the one result variable of the function being written, -1
+// when it has none.
+fn dfvm_res_slot() (r: i64)
+{
+    let name: i64 = 0
+    mut r = 0 - 1
+    if g_dfvm_rets > 0 { mut name = extract_name(g_dfvm_rets) }
+    if name > 0 { mut r = var_lookup(name) }
+}
+
+// return e in a function with ensures: e goes into the result variable,
+// which the ensures may read, and is given from there.
+fn dfvm_ens_return(va: i64) (r: i64)
+{
+    if dfvm_res_slot() >= 0 {
+        mut r = dfvm_name_set(extract_name(g_dfvm_rets), va)
+        mut r = dfvm_contracts(g_dfvm_ens, 2)
+        mut r = dfvm_retval(g_dfvm_rets, code_words(g_dfvm_ret_code))
+    } else {
+        mut r = dfvm_value(va, g_dfvm_ret_code)
+        mut r = dfvm_contracts(g_dfvm_ens, 2)
     }
     mut r = 0
 }
@@ -17864,7 +18212,14 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
                         if k == 42 {
                             mut r = dfvm_region(nd)
                         } else {
+                        if k == 45 {
+                            // assert(E)
+                            if g_no_contracts == 0 {
+                                mut r = dfvm_contract_check(__mem_load(g_ast_a + nd * 8), ast_line(nd), 4)
+                            }
+                        } else {
                             mut r = dfvm_stmt_more(nd, k)
+                        }
                         }
                     }
                 }
@@ -17900,14 +18255,20 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
                             if va > 0 {
                                 mut r = error_at(ast_line(nd), "a function with several results returns them with return alone, after it has set them", 0)
                             }
+                            mut r = dfvm_contracts(g_dfvm_ens, 2)
                             mut r = dfvm_rgn_free(0)
                             mut r = dfvm_multi_ret()
                         } else {
                         // return alone gives the result variable, as the end
                         // of the function does (it gave 0)
                         if va > 0 {
-                            mut r = dfvm_value(va, g_dfvm_ret_code)
+                            if g_dfvm_ens > 0 {
+                                mut r = dfvm_ens_return(va)
+                            } else {
+                                mut r = dfvm_value(va, g_dfvm_ret_code)
+                            }
                         } else {
+                            mut r = dfvm_contracts(g_dfvm_ens, 2)
                             mut r = dfvm_retval(g_dfvm_rets, code_words(g_dfvm_ret_code))
                         }
                         mut r = dfvm_rgn_free(0)
@@ -18327,6 +18688,10 @@ fn dfvm_kfail_blocks() (r: i64)
         mut b = __mem_load(g_kfail + i * 40 + 24)
         mut lanes = __mem_load(g_kfail + i * 40 + 32)
         mut r = dfvm_br_here(h)
+        if lanes < 0 {
+            // a contract (dfvm_contract_check): a says which
+            mut r = dfvm_contract_fail(line, a)
+        } else {
         if lanes > 0 {
             mut r = dfvm_push_name(a)
             mut r = dfvm_push_name(b)
@@ -18343,6 +18708,7 @@ fn dfvm_kfail_blocks() (r: i64)
             mut r = dfvm_bounds_fail(line + (1 << 40), en, b)
         } else {
             mut r = dfvm_bounds_fail(line, a, b)
+        }
         }
         mut r = da_ins_start("br L")
         mut r = da_int(h)
@@ -20254,9 +20620,19 @@ fn dfvm_func_body(nd: i64) (r: i64)
             }
         }
     }
+    // the contracts: requires and the old values before the body, the
+    // ensures before every way out
+    let saved_ens: i64 = 0
+    mut saved_ens = g_dfvm_ens
+    mut g_dfvm_ens = 0
+    if g_no_contracts == 0 && nd < g_ast_cap { mut g_dfvm_ens = __mem_load(g_fn_contract + nd * 8) }
+    mut r = dfvm_contracts(g_dfvm_ens, 1)
+    mut r = dfvm_contracts(g_dfvm_ens, 6)
     if body > 0 {
         mut r = dfvm_stmt(body)
     }
+    if ast_field(nd, g_ast_kind) != 24 { mut r = dfvm_contracts(g_dfvm_ens, 2) }
+    mut g_dfvm_ens = saved_ens
     mut g_dfvm_last = saved_last
     mut g_dfvm_last_off = saved_last_off
     mut g_dfvm_last_name = saved_last_name
@@ -23114,6 +23490,13 @@ fn dfvm_op_bounds_fail() (r: i64)
     mut r = err_puts(":")
     mut r = err_num(line & 4294967295)
     mut r = err_puts(": ")
+    if kind == 5 {
+        if i == 1 { mut r = err_puts("requires") }
+        if i == 2 { mut r = err_puts("ensures") }
+        if i == 3 { mut r = err_puts("invariant") }
+        if i == 4 { mut r = err_puts("assert") }
+        mut r = err_puts(" does not hold")
+    } else {
     if kind == 4 {
         mut r = err_puts("no memory for ")
         mut r = err_num(i)
@@ -23138,6 +23521,7 @@ fn dfvm_op_bounds_fail() (r: i64)
         mut r = err_num(i)
         mut r = err_puts(" out of range for length ")
         mut r = err_num(n)
+    }
     }
     }
     }
@@ -26240,6 +26624,12 @@ fn compiler_option(arg: i64) (r: i64)
     }
     if my_str_eq(arg, "--no-bounds-check") == 1 {
         mut g_no_bounds = 1
+        mut known = 1
+    }
+    // requires, ensures, invariant and assert are checked unless this is
+    // given
+    if my_str_eq(arg, "--no-contract-check") == 1 {
+        mut g_no_contracts = 1
         mut known = 1
     }
     if known == 0 {

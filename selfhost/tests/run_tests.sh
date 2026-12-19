@@ -4659,6 +4659,225 @@ fn main() (r: i64) {
 32
 26" exact
 
+# Contracts: requires, ensures with old(X), invariant and assert hold, or
+# end the program with the file and the line; the words are names
+# elsewhere.
+echo ""
+echo "--- Contracts ---"
+compile_and_run "contracts_hold" 'enum Result { Ok(i64), Err(string) }
+fn reduce(x: i64) (r: i64)
+    requires 0 <= x && x < 23419515
+    ensures 0 <= r && r < 3329 && r == x % 3329
+{
+    let t: i64 = x - ((x * 5039) >> 24) * 3329
+    assert(0 <= t && t < 2 * 3329)
+    mut r = t - 3329
+    mut r = r + ((r >> 63) & 3329)
+}
+fn bump(mut n: i64) (r: i64)
+    ensures r == old(n) + 1 && n == r
+{
+    mut n = n + 1
+    return n
+}
+fn sum_to(n: i64) (s: i64)
+    requires n >= 0
+    ensures s == n * (n - 1) / 2
+{
+    let i: i64 = 0
+    while i < n
+        invariant 0 <= i && i <= n
+        invariant s == i * (i - 1) / 2
+    {
+        mut s = s + i
+        mut i = i + 1
+        if i == 3 { continue }
+    }
+}
+fn twice(x: i64) (r: i64) ensures r == 2 * x { x * 2 }
+fn ok(r: Result) (b: bool) {
+    match r {
+        Ok(_) => { mut b = true }
+        Err(_) => { mut b = false }
+    }
+}
+fn digit(c: i64) (r: Result) ensures ok(r) == (c >= 48 && c <= 57) {
+    if c < 48 || c > 57 { return Err("no digit") }
+    Ok(c - 48)
+}
+fn two(s: string) (r: Result) ensures ok(r) == false || __str_len(s) >= 2 {
+    let a: i64 = digit(__byte_load(s, 0))?
+    Ok(a * 10 + digit(__byte_load(s, 1))?)
+}
+fn pair(a: i64) (q: i64, m: i64) ensures q * 10 + m == a {
+    mut q = a / 10
+    mut m = a % 10
+}
+kernel fn ksum(xs: [i64], n: i64) (r: i64)
+    requires n <= xs.len
+    ensures r >= 0
+{
+    let i: i64 = 0
+    while i < n invariant i <= n {
+        assert(xs[i] >= 0)
+        mut r = r + xs[i]
+        mut i = i + 1
+    }
+}
+coro count(n: i64) (r: stream<i64>) requires n >= 0 {
+    for i in 0..n { yield i }
+}
+fn main() (r: i64) {
+    let xs: [i64] = make([i64], 4)
+    mut xs[0] = 1
+    mut xs[1] = 2
+    mut xs[2] = 3
+    println(reduce(12345678))
+    println(reduce(23419514))
+    println(bump(41))
+    println(sum_to(10))
+    println(twice(21))
+    println(ok(two("42")))
+    println(ok(two("4x")))
+    let (q, m) = pair(73)
+    println(q + m)
+    println(ksum(xs, 3))
+    let c = __coro_create(count, 2)
+    println(__coro_resume(c) + __coro_resume(c))
+    mut r = 0
+}' "1746 3328 42 45 42 1 0 10 6 1"
+compile_and_run "contracts_as_names" 'fn assert(b: bool) (r: i64) { if b { mut r = 1 } }
+fn old(x: i64) (r: i64) { mut r = x - 1 }
+fn main() (r: i64) {
+    let requires: i64 = 1
+    let ensures: i64 = 2
+    let invariant: i64 = 3
+    println(requires + ensures + invariant + old(5) + assert(true))
+    mut r = 0
+}' "11"
+# contract_fail NAME SOURCE MESSAGE [OPTIONS]: the program stops with
+# status 101 and writes FILE:MESSAGE; with --run-dfvm too, unless it has a
+# kernel fn
+contract_fail() {
+    local name="$1" opts="${4:-}"
+    TOTAL=$((TOTAL + 1))
+    printf '%s\n' "$2" > "$TMPDIR/$name.al"
+    local rc=0 rc2=101 err2=""
+    $COMPILER "$TMPDIR/$name.al" "$TMPDIR/$name.dfasm" $opts > "$TMPDIR/$name.log" 2>&1 \
+        && "$DFVM_AS" "$TMPDIR/$name.dfasm" "$TMPDIR/$name" --exec >> "$TMPDIR/$name.log" 2>&1 \
+        && { within 10 "$TMPDIR/$name" > "$TMPDIR/$name.out" 2> "$TMPDIR/$name.err" || rc=$?; }
+    if ! grep -q "kernel fn" "$TMPDIR/$name.al"; then
+        $COMPILER --dfvm "$TMPDIR/$name.al" "$TMPDIR/$name.dfvm" $opts >> "$TMPDIR/$name.log" 2>&1 \
+            && { within 10 $COMPILER --run-dfvm "$TMPDIR/$name.dfvm" > /dev/null 2> "$TMPDIR/$name.err2" || rc2=$?; }
+        err2=$(cat "$TMPDIR/$name.err2" 2>/dev/null)
+    else
+        err2="$TMPDIR/$name.al:$3"
+    fi
+    if [ "$rc" = 101 ] && [ "$rc2" = 101 ] && [ "$(cat "$TMPDIR/$name.err")" = "$TMPDIR/$name.al:$3" ] \
+        && [ "$err2" = "$TMPDIR/$name.al:$3" ]; then
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: $name - status $rc and $rc2, printed '$(cat "$TMPDIR/$name.err" "$TMPDIR/$name.log" 2>/dev/null)' and '$err2'"
+        FAIL=$((FAIL + 1))
+    fi
+}
+contract_fail contract_requires 'fn f(x: i64) (r: i64)
+    requires x > 0
+{ mut r = x }
+fn main() (r: i64) { println(f(1)) println(f(0)) mut r = 0 }' '2: requires does not hold'
+contract_fail contract_ensures 'fn f(x: i64) (r: i64)
+    ensures r > x
+{ mut r = x * 2 }
+fn main() (r: i64) { println(f(1)) println(f(-1)) mut r = 0 }' '2: ensures does not hold'
+contract_fail contract_ensures_return 'fn f(x: i64) (r: i64) ensures r != 0 {
+    if x > 5 { return x - 6 }
+    mut r = 1
+}
+fn main() (r: i64) { println(f(7)) println(f(6)) mut r = 0 }' '1: ensures does not hold'
+contract_fail contract_ensures_old 'fn f(mut x: i64) (r: i64) ensures x == old(x) {
+    mut x = x + 1
+    mut r = 0
+}
+fn main() (r: i64) { println(f(7)) mut r = 0 }' '1: ensures does not hold'
+contract_fail contract_ensures_try 'enum Result { Ok(i64), Err(i64) }
+fn d(x: i64) (r: Result) { if x < 0 { return Err(x) } Ok(x) }
+fn f(x: i64) (r: Result) ensures x != -2 {
+    let v: i64 = d(x)?
+    Ok(v)
+}
+fn main() (r: i64) { let a = f(1) let b = f(-1) let c = f(-2) mut r = 0 }' '3: ensures does not hold'
+contract_fail contract_invariant_first 'fn main() (r: i64) {
+    let i: i64 = 5
+    while i < 3
+        invariant i < 5
+    { mut i = i + 1 }
+    mut r = 0
+}' '4: invariant does not hold'
+contract_fail contract_invariant_turn 'fn main() (r: i64) {
+    let i: i64 = 0
+    while i < 9 invariant i < 4 {
+        mut i = i + 1
+    }
+    mut r = 0
+}' '3: invariant does not hold'
+contract_fail contract_assert 'fn main() (r: i64) {
+    let x: i64 = 3
+    assert(x == 3)
+    assert(x == 4)
+    mut r = 0
+}' '4: assert does not hold'
+contract_fail contract_kernel_requires 'kernel fn k(xs: [i64]) (r: i64)
+    requires xs.len == 4
+{ mut r = xs[0] }
+fn main() (r: i64) { println(k(make([i64], 4))) println(k(make([i64], 3))) mut r = 0 }' '2: requires does not hold'
+contract_fail contract_kernel_invariant 'kernel fn k(n: i64) (r: i64) {
+    let i: i64 = 0
+    while i < n invariant i < 5 { mut i = i + 1 }
+    mut r = i
+}
+fn main() (r: i64) { println(k(3)) println(k(9)) mut r = 0 }' '3: invariant does not hold'
+contract_fail contract_kernel_ensures 'kernel fn k(a: i64) (r: i64) ensures r < 10 { mut r = a + 1 }
+fn main() (r: i64) { println(k(3)) println(k(9)) mut r = 0 }' '1: ensures does not hold'
+# --no-contract-check leaves the checks out: the program goes on
+TOTAL=$((TOTAL + 1))
+printf '%s\n' 'fn f(x: i64) (r: i64) requires x > 0 ensures r > 1 { mut r = x }
+kernel fn k(x: i64) (r: i64) requires x > 0 { mut r = x }
+fn main() (r: i64) {
+    assert(false)
+    let i: i64 = 0
+    while i < 3 invariant i < 2 { mut i = i + 1 }
+    println(f(0) + k(-1) + i)
+    mut r = 0
+}' > "$TMPDIR/contract_off.al"
+if $COMPILER "$TMPDIR/contract_off.al" "$TMPDIR/contract_off.dfasm" --no-contract-check > "$TMPDIR/contract_off.log" 2>&1 \
+    && "$DFVM_AS" "$TMPDIR/contract_off.dfasm" "$TMPDIR/contract_off" --exec >> "$TMPDIR/contract_off.log" 2>&1 \
+    && [ "$("$TMPDIR/contract_off")" = "2" ]; then
+    echo "PASS: contract_off"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: contract_off - $(cat "$TMPDIR/contract_off.log")"
+    FAIL=$((FAIL + 1))
+fi
+# contract_error NAME SOURCE MESSAGE: a program of the source and a main
+# does not compile
+contract_error() {
+    compile_fails "contract_$1" "$2
+fn main() (r: i64) { mut r = 0 }" "$3"
+}
+contract_error not_bool 'fn f(x: i64) (r: i64) requires x { mut r = x }' 'line 1: expected bool, and this is i64'
+contract_error coro_ensures 'coro g(n: i64) (r: stream<i64>) ensures n > 0 { yield n }' 'line 1: a coroutine has no ensures: it gives its values with yield'
+contract_error invariant_of_fn 'fn f(x: i64) (r: i64) invariant x > 0 { mut r = x }' 'line 1: invariant stands after the condition of a while, before its {'
+contract_error requires_of_while 'fn f(x: i64) (r: i64) { while x > 0 requires x > 1 { mut r = 1 } }' 'line 1: requires and ensures stand after the results of a function, before its {'
+contract_error old_in_requires 'fn f(x: i64) (r: i64) requires old(x) > 0 { mut r = x }' 'line 1: old(X) stands in an ensures only'
+contract_error old_of_result 'fn f(x: i64) (r: i64) ensures r > old(r) { mut r = x }' 'line 1: old(X) is a value of the start of the function: X sees its parameters and the globals, not this name: r'
+contract_error old_empty 'fn f(x: i64) (r: i64) ensures old() > 0 { mut r = x }' 'line 1: old(X) needs the value X whose old value it is'
+contract_error assert_two 'fn f(x: i64) (r: i64) { assert(x > 0, x < 9) mut r = x }' 'line 1: assert takes one value, a bool: assert(E)'
+contract_error assert_value 'fn f(x: i64) (r: i64) { let b = assert(x > 0) mut r = x }' 'line 1: assert(E) is a statement of its own, and gives no value'
+contract_error no_bool 'fn f(x: i64) (r: i64) requires { mut r = x }' 'line 1: a contract needs a bool after its word'
+contract_error requires_result 'fn f(x: i64) (r: i64) requires r > 0 { mut r = x }' 'line 1: a requires sees the parameters of its function and the globals, not this name: r'
+contract_error ensures_local 'fn f(x: i64) (r: i64) ensures t > 0 { let t: i64 = 1 mut r = x }' 'line 1: an ensures sees the parameters and the results of its function, old(X) and the globals, not this name: t'
+
 set -e
 
 echo ""

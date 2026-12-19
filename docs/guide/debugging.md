@@ -65,7 +65,9 @@ walk.al:5: index 4 out of range for length 4
 ```
 
 A range gives `range end E out of range for length N` or `range starts at
-S but ends at E`. `parser --no-bounds-check` leaves the checks out (and
+S but ends at E`, and a contract that does not hold `requires does not
+hold` (or `ensures`, `invariant`, `assert`: [contracts](language.md#contracts)),
+with the line of the contract. `parser --no-bounds-check` leaves the checks out (and
 the program writes past the end instead): use it only for measured hot
 code that is known to be right. Memory through `__mem_load`, `__mem_store`
 and `view` of a wrong length is never checked.

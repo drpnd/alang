@@ -312,7 +312,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             "return" [ value ]
 
     while_stmt =
-            "while" expression block
+            "while" expression ( "invariant" expression )* block
 
     for_stmt =
             "for" identifier "in" ( range | expression ) block
@@ -401,14 +401,21 @@ They are marked `(* planned *)`, and the compiler rejects them.
     graphdef =
             "graph" [ identifier ] [ funcargs ] graphsuite
 
+    contract =
+            "requires" expression
+            | "ensures" expression      (* old(X) stands here only *)
+            (* requires, ensures and invariant are words only here *)
+
     fndef =
-            [ "kernel" | "export" ] "fn" identifier [ generic_params ] funcargs [ retval ] suite
+            [ "kernel" | "export" ] "fn" identifier [ generic_params ] funcargs [ retval ]
+            contract* suite
 
     externdef =
             "extern" "fn" identifier funcargs [ retval ]
 
     crdef =
-            "coro" identifier [ generic_params ] funcargs [ retval ] suite
+            "coro" identifier [ generic_params ] funcargs [ retval ]
+            ( "requires" expression )* suite
 
     globaldef =
             "let" [ "mut" ] identifier [ ":" type ] [ "=" expression ]
@@ -540,8 +547,10 @@ cannot name a struct, an enum, a variant or a field either.
 later and mean nothing yet. Every other word may be a name: the types
 (`i64`, `string`, `chan`, `stream`, `msg`), the words that mean something
 in one place only (`region` and `spawn` before a block or a node,
-`kernel` before `fn`, `node`, `type`, `as`, `export`), and the names of
-`make`, `free` and `view`.
+`kernel` before `fn`, `requires` and `ensures` after the results of a
+function, `invariant` after the condition of a `while`, `node`, `type`,
+`as`, `export`), and the names of `make`, `free`, `view`, `assert` and
+`old` ("Contracts").
 
 ### Comments
 
@@ -2063,6 +2072,78 @@ comparison of the number of its variant, and a `ret` of it; values of the
 expression around it may still lie on the operand stack, which `ret`
 leaves behind. What `Ok` holds is loaded from 8 bytes behind its address.
 
+## Contracts
+
+A contract says what holds at a place of the program. The program checks
+it when it runs, and one that does not hold ends the program as an index
+outside a slice does:
+
+    // The remainder of x modulo 3329, without a division.
+    fn reduce(x: i64) (r: i64)
+        requires 0 <= x && x < 23419515
+        ensures 0 <= r && r < 3329 && r == x % 3329
+    {
+        let t: i64 = x - ((x * 5039) >> 24) * 3329
+        assert(0 <= t && t < 2 * 3329)
+        mut r = t - 3329
+        mut r = r + ((r >> 63) & 3329)
+    }
+
+    fn sum_to(n: i64) (s: i64)
+        requires n >= 0
+        ensures s == n * (n - 1) / 2
+    {
+        let i: i64 = 0
+        while i < n
+            invariant 0 <= i && i <= n
+            invariant s == i * (i - 1) / 2
+        {
+            mut s = s + i
+            mut i = i + 1
+        }
+    }
+
+`reduce(23419515)` writes `prog.al:3: requires does not hold` on the
+standard error and stops with status 101.
+
+| Contract | Where | Holds |
+|---|---|---|
+| `requires E` | between the results of a function and its `{` | when the function starts |
+| `ensures E` | there too | when the function returns: at its end, at each `return` and at each `?` that returns an `Err` |
+| `invariant E` | between the condition of a `while` and its `{` | each time before the condition is computed: before the first turn, after each turn and at a `continue` |
+| `assert(E)` | a statement | there |
+
+- `E` is a `bool`. A function, a loop or a coroutine may have any number
+  of each, in any order; they are checked in their order.
+- A `requires` sees the parameters and the globals; an `ensures` also the
+  results, with the values they have when the function returns, and
+  `old(X)`: the value that `X` had when the function started, for a
+  parameter that the function changes (`fn bump(mut n: i64) (r: i64)
+  ensures r == old(n) + 1`). `X` is computed at the start, after the
+  `requires`, and sees what a `requires` sees. An `invariant` sees the
+  variables before its loop; a function's own variables are not seen by
+  its `ensures`.
+- A `?` that returns an `Err` gives the ensures that `Err` as the result.
+  A function with several results checks its ensures before each way out,
+  with the values its results have then.
+- A coroutine has a `requires`, checked when it first runs, and no
+  `ensures`: it gives its values with `yield`. A kernel fn has all of
+  them; its checks jump to the end of its code, as its checks of indexes
+  do. A closure, an `extern fn` and a `for` loop have none.
+- The compiler option `--no-contract-check` leaves all checks out (they
+  are still read and their types checked). A contract should not change
+  anything, since it is not computed then; the compiler does not check
+  that.
+- `requires`, `ensures` and `invariant` are words only in their place,
+  and `old` only in an `ensures`. `assert(E)` is a contract when the
+  program has no function and no variable `assert`; it is a statement and
+  gives no value.
+
+In DFVM assembly a contract is its expression, a `br_if` over a call of
+`bounds_fail` with the kind 5, and a `pop` (in a kernel a `br_ifz` to the
+call behind its body). `old(X)` is a hidden local `old.cN` that a `let`
+at the start of the function sets.
+
 ## Imports
 
 `import "path"` at the top level reads another file in its place, as if
@@ -2167,7 +2248,11 @@ does not have, these are errors:
   the region ("Regions"), and a region in a kernel fn;
 - a `?` behind a value that is no Result, and a `?` in a function whose
   one result is not that Result: `main`, a coroutine, a kernel fn, a
-  function with no result or with several ("Errors: Result and `?`").
+  function with no result or with several ("Errors: Result and `?`");
+- a contract that is no `bool`, an `ensures` of a coroutine, a contract in
+  another place than its own, a name that it does not see, `old(X)`
+  outside an `ensures`, and `assert` with more or less than one value or
+  as a value ("Contracts").
 
 Statements behind `return`, `break` or `continue` in the same block never
 run; that is a warning, and the program compiles.

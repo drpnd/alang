@@ -48,11 +48,16 @@ fn mlkem_setup() (r: i64) {
 // === Polynomials ===
 //
 // A remainder of 3329 without a division, whose time may depend on the
-// number: for 0 <= x < 2^24, x - (x * 5039 >> 24) * 3329 is below 2 * 3329,
-// and then 3329 goes off once more where that is not below 0.
+// number: for 0 <= x < 23419515, x - (x * 5039 >> 24) * 3329 is from 0 to
+// below 2 * 3329, and then 3329 goes off once more where that is not
+// below 0.  (The largest x is in mlkem_back, (3328 + 3329) * 3289 =
+// 21894873, which is above 2^24; the first x for which the remainder is
+// 2 * 3329 or more is 23419515.)
 
 // The transform (NTT) of p.
-kernel fn mlkem_ntt(p: [i64], z: [i64]) (r: i64) {
+kernel fn mlkem_ntt(p: [i64], z: [i64]) (r: i64)
+    requires p.len == 256 && z.len == 256
+{
     let len: i64 = 128
     let k: i64 = 1
     while len >= 2 {
@@ -82,7 +87,9 @@ kernel fn mlkem_ntt(p: [i64], z: [i64]) (r: i64) {
 }
 
 // And back, with the factor 1 / 128.
-kernel fn mlkem_back(p: [i64], z: [i64]) (r: i64) {
+kernel fn mlkem_back(p: [i64], z: [i64]) (r: i64)
+    requires p.len == 256 && z.len == 256
+{
     let len: i64 = 2
     let k: i64 = 127
     while len <= 128 {
@@ -119,7 +126,9 @@ kernel fn mlkem_back(p: [i64], z: [i64]) (r: i64) {
 }
 
 // r = r + a * b, all of them transformed.
-kernel fn mlkem_mul_add(o: [i64], a: [i64], b: [i64], z: [i64]) (r: i64) {
+kernel fn mlkem_mul_add(o: [i64], a: [i64], b: [i64], z: [i64]) (r: i64)
+    requires o.len == 256 && a.len == 256 && b.len == 256 && z.len == 256
+{
     let i: i64 = 0
     while i < 128 {
         let a0: i64 = a[2 * i]

@@ -3638,6 +3638,21 @@ bounds_fail_test "obj_bounds_fail_extremes" \
 .endfunc' \
     "dir/x.al:1: index -9223372036854775808 out of range for length 0"
 
+# kind 5: a contract that does not hold (1 requires to 4 assert)
+bounds_fail_test "obj_bounds_fail_contract" \
+    '.func @main
+    ret r: i64
+    push_str "demo.al"
+    push_i64 21474836492
+    push_i64 3
+    push_i64 0
+    call_builtin bounds_fail 4
+    pop
+    push_i64 0
+    ret
+.endfunc' \
+    "demo.al:12: invariant does not hold"
+
 # System call numbers of this machine.
 case "$(uname -s)/$(uname -m)" in
     Darwin/*)      SYS_WRITE=4;  SYS_GETPID=20;  SYS_MMAP=197; SYS_MAP_FLAGS=4098; SYS_CLOSE=6 ;;
