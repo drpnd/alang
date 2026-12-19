@@ -1868,6 +1868,15 @@ fn graph_live_count(a: *GraphLive, c: *GraphCopy) (r: i64) {
         } else {
             let co: i64 = graph_waiter(c)
             let why: i64 = __mem_load(co + 32)
+            // a coroutine that a send or a receive let go on keeps its
+            // note until it runs again: what it waited for is there, so it
+            // may run (the words of a channel: ASSEMBLY.md)
+            if why == 1 || why == 2 {
+                let ch: i64 = __mem_load(co + 40)
+                if __mem_load(ch + 40) != 0 { mut why = 0 }
+                if why == 2 && __chan_len(ch) > 0 { mut why = 0 }
+                if why == 1 && __chan_len(ch) < __mem_load(ch) { mut why = 0 }
+            }
             if why == 1 || why == 4 { mut a.room = a.room + 1 }
             if why == 2 { mut a.value = a.value + 1 }
             if why == 3 { mut a.io = a.io + 1 }
