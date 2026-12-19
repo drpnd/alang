@@ -26332,10 +26332,11 @@ fn env_value(name: string) (r: i64)
         while e != 0 {
             mut same = 1
             mut i = 0
-            while __byte_load(name, i) != 0 {
-                if __byte_load(e, i) != __byte_load(name, i) { mut same = 0 }
-                if __byte_load(e, i) == 0 { mut same = 0 }
-                if same == 0 { mut i = 4096 } else { mut i = i + 1 }
+            // reads no byte behind either text: a byte of name that is
+            // not 0 is compared with the byte of e there, which ends the
+            // loop when e ends first
+            while same == 1 && __byte_load(name, i) != 0 {
+                if __byte_load(e, i) != __byte_load(name, i) { mut same = 0 } else { mut i = i + 1 }
             }
             if same == 1 {
                 if __byte_load(e, i) == 61 { mut r = e + i + 1 }
