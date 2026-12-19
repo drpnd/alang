@@ -73,6 +73,10 @@ jobs:
         run: .github/ci-step.sh "dfvmd" dfvm/daemon/tests/run.sh
       - name: The proofs
         run: .github/ci-step.sh "The proofs" examples/zkp/tests/run.sh
+      - name: The proofs of contracts
+        run: |
+          brew install z3
+          .github/ci-step.sh "The proofs of contracts" selfhost/tests/run_verify_tests.sh
       - name: The programs of the guide
         run: .github/ci-step.sh "The programs of the guide" python3 docs/guide/check_samples.py
       - name: The tools for Linux
@@ -113,6 +117,11 @@ jobs:
         run: .github/ci-step.sh "The examples" selfhost/tests/run_examples.sh
       - name: Kernels
         run: .github/ci-step.sh "Kernels" selfhost/tests/run_kernel_tests.sh
+      - name: The proofs of contracts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q z3
+          .github/ci-step.sh "The proofs of contracts" selfhost/tests/run_verify_tests.sh
       - name: The libraries
         run: .github/ci-step.sh "The libraries" lib/tests/run.sh
       - name: dfvmd

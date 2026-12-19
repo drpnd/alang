@@ -4,7 +4,8 @@
 // executables are made from the assembly by the DFVM assembler
 // (selfhost/dfvm_as.al).  --run-dfvm runs a bytecode file in the
 // interpreter at the end of this file.  --emit-graph writes the graph of
-// the program as JSON instead (tools/graphview/FORMAT.md).
+// the program as JSON instead (tools/graphview/FORMAT.md), --emit-vc the
+// claims of its contracts for an SMT solver (SMT-LIB 2).
 //
 // The program has no libc and holds no system call number: it reads,
 // writes and allocates with the system calls that DFVM assembly has by
@@ -36,7 +37,8 @@
 //   (variables, fields, elements, addresses) and struct values; slices;
 //   enums and match; statements; kernel functions; routes; the
 //   program; the output file; the interpreter (--run-dfvm) and its
-//   floats; the graph of the program (--emit-graph); the command line.
+//   floats; the graph of the program (--emit-graph); the proof
+//   obligations of the contracts (--emit-vc); the command line.
 
 // === Globals of the command line and of routes ===
 
@@ -26512,6 +26514,1899 @@ fn eg_write(path: string) (r: i64)
     }
 }
 
+// === Proof obligations (--emit-vc) ===
+//
+// parser --emit-vc prog.al prog.smt2 writes what the contracts of the
+// program claim as questions to an SMT solver, in SMT-LIB 2: for every
+// claim the solver is asked whether the program can get to its place with
+// the claim false.  When it answers unsat, it cannot: the claim is proved.
+// tools/verify/alang-verify runs a solver on the file and says which
+// claims are proved (SYNTAX.md, "Contracts").
+//
+// The claims, each with its file and line:
+//   - an ensures at every way out of its function, an assert, an
+//     invariant before the first turn of its while and after each turn;
+//   - the requires of a function at every call of it;
+//   - an index inside its slice, the ends of a part of a slice, and a
+//     divisor that is not 0.
+// A function that has a contract (a requires, an ensures, an invariant or
+// an assert) gets all of them; every other function only the requires of
+// the functions it calls.
+//
+// The program is followed forward, path by path, as it runs (symbolic
+// execution).  A whole number is a bit-vector of 64 bits that the solver
+// computes as the machine does: + - * wrap around, / and % cut toward 0, a
+// value is cut to the width of its place; a bool is a Bool.  Every value
+// gets a name of its own, (define-fun |t!N| () SORT TERM), so that no term
+// grows.  A slice is two numbers, its address and its length; its elements
+// lie in an array from addresses to values, one array for each type of
+// element (memory seen as two types at once is not followed).  What the
+// prover does not follow is a value that it does not know and that may be
+// anything: a float, a string, a struct, what lies behind an address, a
+// global, the result of a function without an ensures.  A call may change
+// memory, so the arrays are not known behind it, except that a builtin
+// that only reads (__byte_load, println, ...) changes nothing.  A call of a
+// function with contracts is its contracts: its requires is a claim, its
+// ensures holds behind the call.  A loop is cut at its head: what its body
+// may change is not known there, but for its invariants, which hold, and
+// for a for over a range, whose variable is at least its start.  A claim
+// that is proved holds in every run, within these limits; one that is not
+// proved may still hold, and may need an invariant or an ensures more.
+
+let g_vc_buf: i64 = 0       // the text, its length, its room
+let g_vc_pos: i64 = 0
+let g_vc_cap: i64 = 0
+let g_vc_mem: i64 = 0       // the names and terms: a chunk and its free part
+let g_vc_mem_at: i64 = 0
+let g_vc_mem_end: i64 = 0
+let g_vc_t: i64 = 0         // the number of the last name |t!N|
+let g_vc_obs: i64 = 0       // how many claims
+let g_vc_fname: string = 0  // the function being followed
+let g_vc_fnode: i64 = 0
+let g_vc_rets: i64 = 0      // its results
+let g_vc_ens: i64 = 0       // its contracts, for the ensures at its ways out
+let g_vc_kern: i64 = 0      // 1 in a kernel fn: && and || compute both sides
+let g_vc_full: i64 = 0      // 1: all claims, 0: the requires of calls only
+let g_vc_quiet: i64 = 0     // above 0: no claims (a contract of a callee)
+let g_vc_args: string = 0   // what get-value shows of a counterexample
+let g_vc_pc: string = 0     // the path: a name of a Bool, "true" or "false"
+// The variables: name (its slot), sort (1 a number, 2 a bool, 3 a slice),
+// value (the address of a slice), the length of a slice, type.
+let g_vc_vn: i64 = 0
+let g_vc_vs: i64 = 0
+let g_vc_vt: i64 = 0
+let g_vc_vl: i64 = 0
+let g_vc_vy: i64 = 0
+let g_vc_n: i64 = 0
+// The arrays of the elements, 32 kinds (vc_class): the name of each now,
+// 0 for the one at the start of the function, 1 for one that is not
+// known; and the names of those at the start.
+let g_vc_heap: i64 = 0
+let g_vc_heap0: i64 = 0
+let g_vc_len: string = 0    // the length of the slice that vc_expr gave
+let g_vc_brk: i64 = 0       // the states at the breaks and continues of
+let g_vc_cont: i64 = 0      //   the loop being followed (lists)
+let g_vc_rs: i64 = 0        // the results of a call: two words each
+let g_vc_eff: i64 = 0       // what a loop changes (vc_eff): names, how
+let g_vc_effn: i64 = 0      //   many, and 1 when it may change memory
+let g_vc_effh: i64 = 0
+let g_vc_args_n: i64 = 0
+let g_emit_vc: i64 = 0      // 1 with --emit-vc
+
+// --- the text ---------------------------------------------------------------
+
+fn vc_ch(c: i64) (r: i64)
+{
+    let nb: i64 = 0
+    let i: i64 = 0
+    if g_vc_pos + 8 >= g_vc_cap {
+        mut nb = malloc(g_vc_cap * 2)
+        while i < g_vc_pos {
+            __mem_store(nb + i, __mem_load(g_vc_buf + i))
+            mut i = i + 8
+        }
+        mut g_vc_buf = nb
+        mut g_vc_cap = g_vc_cap * 2
+    }
+    __byte_store(g_vc_buf, g_vc_pos, c)
+    mut g_vc_pos = g_vc_pos + 1
+    mut r = 0
+}
+
+fn vc_s(s: string) (r: i64)
+{
+    let i: i64 = 0
+    while __byte_load(s, i) != 0 {
+        mut r = vc_ch(__byte_load(s, i))
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// A string of the echo of a claim: a " is written twice.
+fn vc_s_quoted(s: string) (r: i64)
+{
+    let i: i64 = 0
+    while __byte_load(s, i) != 0 {
+        if __byte_load(s, i) == 34 { mut r = vc_ch(34) }
+        mut r = vc_ch(__byte_load(s, i))
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// n bytes that stay to the end, all 0 (a string of up to n - 1 bytes)
+fn vc_alloc(n: i64) (r: i64)
+{
+    if g_vc_mem_at + n + 16 > g_vc_mem_end {
+        mut g_vc_mem = malloc(1048576)
+        mut g_vc_mem_at = g_vc_mem
+        mut g_vc_mem_end = g_vc_mem + 1048576
+    }
+    mut r = g_vc_mem_at
+    mut g_vc_mem_at = g_vc_mem_at + ((n + 8) & (0 - 8))
+}
+
+fn vc_cat(a: string, b: string) (r: string)
+{
+    let n: i64 = 0
+    let m: i64 = 0
+    let i: i64 = 0
+    while __byte_load(a, n) != 0 { mut n = n + 1 }
+    while __byte_load(b, m) != 0 { mut m = m + 1 }
+    mut r = vc_alloc(n + m + 1)
+    while i < n {
+        __byte_store(r, i, __byte_load(a, i))
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < m {
+        __byte_store(r, n + i, __byte_load(b, i))
+        mut i = i + 1
+    }
+}
+
+fn vc_cat3(a: string, b: string, c: string) (r: string)
+{
+    mut r = vc_cat(vc_cat(a, b), c)
+}
+
+// The digits of n (n >= 0).
+fn vc_dec(n: i64) (r: string)
+{
+    let i: i64 = 0
+    let k: i64 = 0
+    mut r = vc_alloc(24)
+    mut k = n
+    mut i = 1
+    while k >= 10 {
+        mut k = k / 10
+        mut i = i + 1
+    }
+    mut k = n
+    while i > 0 {
+        mut i = i - 1
+        __byte_store(r, i, 48 + k % 10)
+        mut k = k / 10
+    }
+}
+
+// The 64 bits of v: #x and 16 hex digits.
+fn vc_lit(v: i64) (r: string)
+{
+    let i: i64 = 0
+    let d: i64 = 0
+    mut r = vc_alloc(24)
+    __byte_store(r, 0, 35)
+    __byte_store(r, 1, 120)
+    while i < 16 {
+        mut d = (v >> ((15 - i) * 4)) & 15
+        if d < 10 {
+            __byte_store(r, 2 + i, 48 + d)
+        } else {
+            __byte_store(r, 2 + i, 87 + d)
+        }
+        mut i = i + 1
+    }
+}
+
+fn vc_sort(s: i64) (r: string)
+{
+    mut r = "(_ BitVec 64)"
+    if s == 2 { mut r = "Bool" }
+    if s == 4 { mut r = "(Array (_ BitVec 64) (_ BitVec 64))" }
+}
+
+// A new name |t!N|.
+fn vc_tname() (r: string)
+{
+    mut g_vc_t = g_vc_t + 1
+    mut r = vc_cat3("|t!", vc_dec(g_vc_t), "|")
+}
+
+// (define-fun NAME () SORT (OP A B C)), with the operands that are not
+// 0; gives NAME.  With no operand at all OP is the whole term.
+fn vc_def(s: i64, op: string, a: string, b: string, c: string) (r: string)
+{
+    let e: i64 = 0
+    mut r = vc_tname()
+    mut e = vc_s("(define-fun ")
+    mut e = vc_s(r)
+    mut e = vc_s(" () ")
+    mut e = vc_s(vc_sort(s))
+    mut e = vc_ch(32)
+    if a != 0 { mut e = vc_ch(40) }
+    mut e = vc_s(op)
+    if a != 0 {
+        mut e = vc_ch(32)
+        mut e = vc_s(a)
+    }
+    if b != 0 {
+        mut e = vc_ch(32)
+        mut e = vc_s(b)
+    }
+    if c != 0 {
+        mut e = vc_ch(32)
+        mut e = vc_s(c)
+    }
+    if a != 0 { mut e = vc_ch(41) }
+    mut e = vc_s(")\n")
+}
+
+// A value of the sort s that is not known: a new constant.
+fn vc_decl(s: i64) (r: string)
+{
+    let e: i64 = 0
+    mut r = vc_tname()
+    mut e = vc_s("(declare-const ")
+    mut e = vc_s(r)
+    mut e = vc_ch(32)
+    mut e = vc_s(vc_sort(s))
+    mut e = vc_s(")\n")
+}
+
+fn vc_is(t: string, w: string) (r: i64)
+{
+    mut r = 0
+    if t != 0 { mut r = my_str_eq(t, w) }
+}
+
+fn vc_and(a: string, b: string) (r: string)
+{
+    mut r = 0
+    if vc_is(a, "false") + vc_is(b, "false") > 0 { mut r = "false" }
+    if r == 0 {
+        if vc_is(a, "true") == 1 { mut r = b }
+    }
+    if r == 0 {
+        if vc_is(b, "true") == 1 { mut r = a }
+    }
+    if r == 0 { mut r = vc_def(2, "and", a, b, 0) }
+}
+
+fn vc_or(a: string, b: string) (r: string)
+{
+    mut r = 0
+    if vc_is(a, "true") + vc_is(b, "true") > 0 { mut r = "true" }
+    if r == 0 {
+        if vc_is(a, "false") == 1 { mut r = b }
+    }
+    if r == 0 {
+        if vc_is(b, "false") == 1 { mut r = a }
+    }
+    if r == 0 { mut r = vc_def(2, "or", a, b, 0) }
+}
+
+fn vc_not(a: string) (r: string)
+{
+    mut r = 0
+    if vc_is(a, "true") == 1 { mut r = "false" }
+    if vc_is(a, "false") == 1 { mut r = "true" }
+    if r == 0 { mut r = vc_def(2, "not", a, 0, 0) }
+}
+
+// c ? a : b of the sort s.
+fn vc_ite(s: i64, c: string, a: string, b: string) (r: string)
+{
+    mut r = 0
+    if my_str_eq(a, b) == 1 { mut r = a }
+    if r == 0 {
+        if vc_is(c, "true") == 1 { mut r = a }
+    }
+    if r == 0 {
+        if vc_is(c, "false") == 1 { mut r = b }
+    }
+    if r == 0 { mut r = vc_def(s, "ite", c, a, b) }
+}
+
+// The path holds t from here on.
+fn vc_assume(t: string) (r: i64)
+{
+    mut g_vc_pc = vc_and(g_vc_pc, t)
+    mut r = 0
+}
+
+// The value v cut to the whole number type t: its low bits, extended by
+// the sign or by zeros as a load of the type does.
+fn vc_cut(v: string, t: i64) (r: string)
+{
+    let bits: i64 = 0
+    let x: string = 0
+    mut r = v
+    mut bits = ty_bits(t)
+    if ty_is_int(t) == 1 && bits < 64 {
+        mut x = vc_cat3(vc_cat3("((_ extract ", vc_dec(bits - 1), " 0) "), v, ")")
+        if ty_unsigned(t) == 1 {
+            mut r = vc_def(1, vc_cat3("(_ zero_extend ", vc_dec(64 - bits), ")"), x, 0, 0)
+        } else {
+            mut r = vc_def(1, vc_cat3("(_ sign_extend ", vc_dec(64 - bits), ")"), x, 0, 0)
+        }
+    }
+}
+
+// The claim t (a Bool) of line: the solver is asked whether the path can
+// get here with t false.  what and more say which claim it is; always is
+// 1 for a claim that a function without contracts makes too.
+fn vc_claim(t: string, line: i64, what: string, more: string, always: i64) (r: i64)
+{
+    let e: i64 = 0
+    let f: string = 0
+    mut r = 0
+    if g_vc_quiet == 0 && (g_vc_full == 1 || always == 1) {
+        if vc_is(g_vc_pc, "false") == 0 && vc_is(t, "true") == 0 {
+            mut g_vc_obs = g_vc_obs + 1
+            mut f = file_of(line)
+            if f == 0 { mut f = "?" }
+            mut e = vc_s("(push 1)\n(assert ")
+            mut e = vc_s(g_vc_pc)
+            mut e = vc_s(")\n(assert (not ")
+            mut e = vc_s(t)
+            mut e = vc_s("))\n(echo \"")
+            mut e = vc_s_quoted(f)
+            mut e = vc_ch(58)
+            mut e = vc_s(vc_dec(line_of(line)))
+            mut e = vc_s(": ")
+            mut e = vc_s_quoted(what)
+            if more != 0 { mut e = vc_s_quoted(more) }
+            mut e = vc_s("\")\n(check-sat)\n")
+            if g_vc_args_n > 0 {
+                mut e = vc_s("(get-value (")
+                mut e = vc_s(g_vc_args)
+                mut e = vc_s("))\n")
+            }
+            mut e = vc_s("(pop 1)\n")
+        }
+    }
+}
+
+// --- variables, memory, states ----------------------------------------------
+
+// The sort of a value of type t: 1 a number, 2 a bool, 3 a slice.
+fn vc_sort_of(t: i64) (r: i64)
+{
+    mut r = 1
+    if t == TY_BOOL { mut r = 2 }
+    if code_is_slice(t) == 1 { mut r = 3 }
+}
+
+// A value of type t that is not known (a slice: its length in g_vc_len).
+fn vc_unknown(t: i64) (r: string)
+{
+    let s: i64 = 0
+    mut s = vc_sort_of(t)
+    if s == 2 {
+        mut r = vc_decl(2)
+    } else {
+        mut r = vc_decl(1)
+        if s == 3 { mut g_vc_len = vc_decl(1) }
+        if s == 1 { mut r = vc_cut(r, t) }
+    }
+}
+
+// The value 0 of type t.
+fn vc_zero(t: i64) (r: string)
+{
+    mut r = "#x0000000000000000"
+    if vc_sort_of(t) == 2 { mut r = "false" }
+    mut g_vc_len = "#x0000000000000000"
+}
+
+// The number of the variable name, -1 for none.
+fn vc_var(name: string) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0 - 1
+    mut i = g_vc_n - 1
+    while i >= 0 {
+        if my_str_eq(__mem_load(g_vc_vn + i * 8), name) == 1 {
+            mut r = i
+            mut i = 0
+        }
+        mut i = i - 1
+    }
+}
+
+// The variable name of type t has the value v (a slice: and the length n).
+fn vc_set(name: string, t: i64, v: string, n: string) (r: i64)
+{
+    let i: i64 = 0
+    mut i = vc_var(name)
+    if i < 0 {
+        if g_vc_n >= 8192 {
+            mut r = compile_error("too many variables for --emit-vc in the function", g_vc_fname)
+            mut i = 8191
+        } else {
+            mut i = g_vc_n
+            mut g_vc_n = g_vc_n + 1
+        }
+        __mem_store(g_vc_vn + i * 8, name)
+    }
+    __mem_store(g_vc_vs + i * 8, vc_sort_of(t))
+    __mem_store(g_vc_vt + i * 8, v)
+    __mem_store(g_vc_vl + i * 8, n)
+    __mem_store(g_vc_vy + i * 8, t)
+    mut r = i
+}
+
+// The kind of array of the elements of the slice type c: 1 to 8 for the
+// whole numbers (the type of the element), 0 for the others, whose
+// elements are not followed.
+fn vc_class(c: i64) (r: i64)
+{
+    mut r = 0
+    if c >= 17 && c <= 24 { mut r = c - 16 }
+}
+
+// The array of the kind k as it is now.
+fn vc_heap_entry(k: i64) (r: string)
+{
+    let e: i64 = 0
+    mut r = __mem_load(g_vc_heap0 + k * 8)
+    if r == 0 {
+        mut r = vc_cat3(vc_cat("|", g_vc_fname), ":mem", vc_cat(vc_dec(k), "|"))
+        mut e = vc_s("(declare-const ")
+        mut e = vc_s(r)
+        mut e = vc_ch(32)
+        mut e = vc_s(vc_sort(4))
+        mut e = vc_s(")\n")
+        __mem_store(g_vc_heap0 + k * 8, r)
+    }
+}
+
+fn vc_heap_now(k: i64) (r: string)
+{
+    let h: i64 = 0
+    mut h = __mem_load(g_vc_heap + k * 8)
+    if h == 0 {
+        mut r = vc_heap_entry(k)
+    } else {
+        if h == 1 {
+            mut r = vc_decl(4)
+            __mem_store(g_vc_heap + k * 8, r)
+        } else {
+            mut r = h
+        }
+    }
+}
+
+// A call or a store whose memory is not followed: no array is known.
+fn vc_havoc() (r: i64)
+{
+    let k: i64 = 0
+    while k < 32 {
+        __mem_store(g_vc_heap + k * 8, 1)
+        mut k = k + 1
+    }
+    mut r = 0
+}
+
+// The address of the element i of the slice at p of type c.
+fn vc_addr(c: i64, p: string, i: string) (r: string)
+{
+    mut r = vc_def(1, "bvadd", p, vc_def(1, "bvmul", i, vc_lit(slice_elem_size(c)), 0), 0)
+}
+
+// The element i of the slice at p of type c.
+fn vc_elem(c: i64, p: string, i: string, t: i64) (r: string)
+{
+    let k: i64 = 0
+    mut k = vc_class(c)
+    if k == 0 {
+        mut r = vc_unknown(t)
+    } else {
+        mut r = vc_cut(vc_def(1, "select", vc_heap_now(k), vc_addr(c, p, i), 0), ty_of(c))
+    }
+}
+
+// The state: the path, the arrays and the variables, copied.
+fn vc_save() (r: i64)
+{
+    let i: i64 = 0
+    let q: i64 = 0
+    mut r = vc_alloc(8 * (34 + g_vc_n * 5))
+    __mem_store(r, g_vc_n)
+    __mem_store(r + 8, g_vc_pc)
+    while i < 32 {
+        __mem_store(r + 16 + i * 8, __mem_load(g_vc_heap + i * 8))
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_vc_n {
+        mut q = r + 272 + i * 40
+        __mem_store(q, __mem_load(g_vc_vn + i * 8))
+        __mem_store(q + 8, __mem_load(g_vc_vs + i * 8))
+        __mem_store(q + 16, __mem_load(g_vc_vt + i * 8))
+        __mem_store(q + 24, __mem_load(g_vc_vl + i * 8))
+        __mem_store(q + 32, __mem_load(g_vc_vy + i * 8))
+        mut i = i + 1
+    }
+}
+
+fn vc_load(s: i64) (r: i64)
+{
+    let i: i64 = 0
+    let q: i64 = 0
+    mut g_vc_n = __mem_load(s)
+    mut g_vc_pc = __mem_load(s + 8)
+    while i < 32 {
+        __mem_store(g_vc_heap + i * 8, __mem_load(s + 16 + i * 8))
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_vc_n {
+        mut q = s + 272 + i * 40
+        __mem_store(g_vc_vn + i * 8, __mem_load(q))
+        __mem_store(g_vc_vs + i * 8, __mem_load(q + 8))
+        __mem_store(g_vc_vt + i * 8, __mem_load(q + 16))
+        __mem_store(g_vc_vl + i * 8, __mem_load(q + 24))
+        __mem_store(g_vc_vy + i * 8, __mem_load(q + 32))
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The name of the array h of the kind k (0 the one at the start).
+fn vc_heap_name(h: i64, k: i64) (r: string)
+{
+    mut r = h
+    if h == 0 { mut r = vc_heap_entry(k) }
+}
+
+// The state after the paths of the states a and b, which do not meet: the
+// path a or b, and of each variable that both have the value of the path
+// that was taken.  A variable of one of them only is gone (it was declared
+// in a block that has ended).
+fn vc_join(a: i64, b: i64) (r: i64)
+{
+    let pa: string = 0
+    let pb: string = 0
+    let i: i64 = 0
+    let j: i64 = 0
+    let m: i64 = 0
+    let nb: i64 = 0
+    let q: i64 = 0
+    let found: i64 = 0
+    let s: i64 = 0
+    let k: i64 = 0
+    let ha: i64 = 0
+    let hb: i64 = 0
+    let h: i64 = 0
+    mut pa = __mem_load(a + 8)
+    mut pb = __mem_load(b + 8)
+    mut r = 0
+    if vc_is(pa, "false") == 1 {
+        mut r = vc_load(b)
+    } else {
+    if vc_is(pb, "false") == 1 {
+        mut r = vc_load(a)
+    } else {
+        mut r = vc_load(a)
+        mut nb = __mem_load(b)
+        mut m = 0
+        while i < g_vc_n {
+            mut found = 0 - 1
+            mut j = 0
+            while j < nb {
+                mut q = b + 272 + j * 40
+                if my_str_eq(__mem_load(q), __mem_load(g_vc_vn + i * 8)) == 1 && __mem_load(q + 8) == __mem_load(g_vc_vs + i * 8) {
+                    mut found = q
+                }
+                mut j = j + 1
+            }
+            if found >= 0 {
+                mut s = __mem_load(g_vc_vs + i * 8)
+                if s == 3 { mut s = 1 }
+                __mem_store(g_vc_vn + m * 8, __mem_load(g_vc_vn + i * 8))
+                __mem_store(g_vc_vs + m * 8, __mem_load(g_vc_vs + i * 8))
+                __mem_store(g_vc_vy + m * 8, __mem_load(g_vc_vy + i * 8))
+                __mem_store(g_vc_vt + m * 8, vc_ite(s, pa, __mem_load(g_vc_vt + i * 8), __mem_load(found + 16)))
+                if __mem_load(g_vc_vs + i * 8) == 3 {
+                    __mem_store(g_vc_vl + m * 8, vc_ite(1, pa, __mem_load(g_vc_vl + i * 8), __mem_load(found + 24)))
+                } else {
+                    __mem_store(g_vc_vl + m * 8, 0)
+                }
+                mut m = m + 1
+            }
+            mut i = i + 1
+        }
+        mut g_vc_n = m
+        while k < 32 {
+            mut ha = __mem_load(a + 16 + k * 8)
+            mut hb = __mem_load(b + 16 + k * 8)
+            mut h = ha
+            if ha != hb {
+                if ha == 1 || hb == 1 {
+                    mut h = 1
+                } else {
+                    mut h = vc_ite(4, pa, vc_heap_name(ha, k), vc_heap_name(hb, k)) + 0
+                }
+            }
+            __mem_store(g_vc_heap + k * 8, h)
+            mut k = k + 1
+        }
+        mut g_vc_pc = vc_or(pa, pb)
+    }
+    }
+}
+
+// The states of the list l (two words each: the state, the next) joined
+// with the state now.
+fn vc_join_list(l: i64) (r: i64)
+{
+    let s: i64 = 0
+    mut r = 0
+    while l > 0 {
+        mut s = vc_save()
+        mut r = vc_join(s, __mem_load(l))
+        mut l = __mem_load(l + 8)
+    }
+}
+
+// The state now in front of the list l.
+fn vc_push_state(l: i64) (r: i64)
+{
+    mut r = vc_alloc(16)
+    __mem_store(r, vc_save())
+    __mem_store(r + 8, l)
+}
+
+// --- what a loop changes ----------------------------------------------------
+
+// 1 for a builtin or a function that changes no memory that the prover
+// follows.
+fn vc_pure(name: string) (r: i64)
+{
+    mut r = 0
+    if dfvm_is_print_name(name + 0) > 0 { mut r = 1 }
+    if my_str_eq(name, "__byte_load") + my_str_eq(name, "__mem_load") + my_str_eq(name, "__malloc") > 0 { mut r = 1 }
+    if my_str_eq(name, "__f64_bits") + my_str_eq(name, "__f64_from_bits") + my_str_eq(name, "__clock_ns") > 0 { mut r = 1 }
+    if __byte_load(name, 0) == 95 && __byte_load(name, 1) == 95 && __byte_load(name, 2) == 115 {
+        if __byte_load(name, 3) == 116 && __byte_load(name, 4) == 114 && __byte_load(name, 5) == 95 {
+            // __str_...
+            mut r = 1
+        }
+    }
+    if eg_mget(g_ck_vars, str_hash(name)) >= 0 { mut r = 1 }
+}
+
+fn vc_eff_name(name: string) (r: i64)
+{
+    if g_vc_effn < 4096 {
+        __mem_store(g_vc_eff + g_vc_effn * 8, name)
+        mut g_vc_effn = g_vc_effn + 1
+    }
+    mut r = 0
+}
+
+// What the syntax tree nd may change: the names of the variables that it
+// sets (g_vc_eff), and g_vc_effh 1 when it may change memory.
+fn vc_eff(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let w: i64 = 0
+    let id: i64 = 0
+    mut r = 0
+    while nd > 0 {
+        mut k = ast_field(nd, g_ast_kind)
+        if k == 20 {
+            mut r = vc_eff(ast_field(nd, g_ast_a))
+            mut nd = ast_field(nd, g_ast_b)
+        } else {
+            if k == 1 || k == 2 || k == 3 || k == 26 || k == 36 || k == 15 || k == 16 || k == 27 || k == 19 || k == 24 {
+                mut k = 0
+            } else {
+            if k == 4 {
+                if vc_pure(ast_field(nd, g_ast_val)) == 0 { mut g_vc_effh = 1 }
+                mut r = vc_eff(ast_field(nd, g_ast_a))
+            } else {
+            if k == 10 {
+                if ast_field(nd, g_ast_c) == 1 { mut r = vc_eff_name(ast_field(nd, g_ast_val)) }
+                mut r = vc_eff(ast_field(nd, g_ast_b))
+            } else {
+            if k == 13 {
+                mut r = vc_eff_name(ast_field(nd, g_ast_val))
+                mut r = vc_eff(ast_field(nd, g_ast_a))
+                mut r = vc_eff(ast_field(nd, g_ast_b))
+                mut r = vc_eff(ast_field(nd, g_ast_c))
+            } else {
+            if k == 12 {
+                mut r = vc_eff(ast_field(nd, g_ast_a))
+                mut r = vc_eff(ast_field(nd, g_ast_b))
+            } else {
+            if k == 17 {
+                mut r = vc_eff(ast_field(nd, g_ast_a))
+                mut w = ast_field(nd, g_ast_b)
+                while w > 0 {
+                    mut r = vc_eff(ast_field(ast_field(w, g_ast_a), g_ast_b))
+                    mut w = ast_field(w, g_ast_b)
+                }
+            } else {
+            if k == 32 {
+                mut g_vc_effh = 1
+                if ast_field(nd, g_ast_val) != 1 {
+                    mut w = ast_field(nd, g_ast_a)
+                    while w > 0 {
+                        mut id = ast_field(w, g_ast_a)
+                        mut r = vc_eff_name(ast_field(id, g_ast_val))
+                        mut w = ast_field(w, g_ast_b)
+                    }
+                }
+                mut r = vc_eff(ast_field(nd, g_ast_b))
+            } else {
+            if k == 5 || k == 8 || k == 30 || k == 11 || k == 31 {
+                mut r = vc_eff(ast_field(nd, g_ast_a))
+                mut r = vc_eff(ast_field(nd, g_ast_b))
+                if k == 11 || k == 31 { mut r = vc_eff(ast_field(nd, g_ast_c)) }
+            } else {
+            if k == 6 || k == 7 || k == 14 || k == 29 || k == 33 || k == 35 || k == 42 || k == 43 || k == 45 {
+                mut r = vc_eff(ast_field(nd, g_ast_a))
+            } else {
+                // a store, a yield, a channel, a struct value, ...
+                mut g_vc_effh = 1
+                if k == 9 || k == 34 {
+                    mut r = vc_eff(ast_field(nd, g_ast_a))
+                    mut r = vc_eff(ast_field(nd, g_ast_b))
+                }
+            }
+            }
+            }
+            }
+            }
+            }
+            }
+            }
+            }
+            mut nd = 0
+        }
+    }
+}
+
+// The values that the loop of body (with its condition cond) may change
+// are not known at its head.
+fn vc_loop_havoc(cond: i64, body: i64) (r: i64)
+{
+    let i: i64 = 0
+    let v: i64 = 0
+    let t: i64 = 0
+    let u: string = 0
+    mut g_vc_effn = 0
+    mut g_vc_effh = 0
+    mut r = vc_eff(cond)
+    mut r = vc_eff(body)
+    while i < g_vc_effn {
+        mut v = vc_var(__mem_load(g_vc_eff + i * 8))
+        if v >= 0 {
+            mut t = __mem_load(g_vc_vy + v * 8)
+            mut u = vc_unknown(t)
+            mut r = vc_set(__mem_load(g_vc_vn + v * 8), t, u, g_vc_len)
+        }
+        mut i = i + 1
+    }
+    if g_vc_effh == 1 { mut r = vc_havoc() }
+}
+
+// --- expressions ------------------------------------------------------------
+
+// The value of the expression nd (of a slice its address, and its length
+// in g_vc_len), with the claims of what it computes.
+fn vc_expr(nd: i64) (r: string)
+{
+    let k: i64 = 0
+    let t: i64 = 0
+    let a: i64 = 0
+    let i: i64 = 0
+    mut r = 0
+    if nd <= 0 {
+        mut r = "#x0000000000000000"
+    } else {
+    mut k = ast_field(nd, g_ast_kind)
+    mut t = ty_at(nd)
+    mut a = ast_field(nd, g_ast_a)
+    if k == 1 {
+        if a == 1 || t == TY_BOOL {
+            mut r = "false"
+            if ast_field(nd, g_ast_val) != 0 { mut r = "true" }
+        } else {
+            mut r = vc_lit(ast_field(nd, g_ast_val))
+        }
+    }
+    if k == 3 {
+        mut i = vc_var(ast_field(nd, g_ast_val))
+        if i >= 0 {
+            mut r = __mem_load(g_vc_vt + i * 8)
+            mut g_vc_len = __mem_load(g_vc_vl + i * 8)
+        } else {
+            mut r = vc_unknown(t)
+        }
+    }
+    if k == 5 { mut r = vc_binop(nd) }
+    if k == 6 { mut r = vc_unop(nd) }
+    if k == 4 { mut r = vc_call(nd) }
+    if k == 7 { mut r = vc_field(nd) }
+    if k == 8 { mut r = vc_index(nd) }
+    if k == 31 { mut r = vc_part(nd) }
+    if k == 33 { mut r = vc_conv(nd) }
+    if k == 43 { mut r = vc_try(nd) }
+    if k == 29 {
+        mut r = vc_expr(a)
+        mut g_vc_len = r
+        mut r = vc_decl(1)
+    }
+    if k == 30 {
+        mut r = vc_expr(a)
+        mut g_vc_len = vc_expr(ast_field(nd, g_ast_b))
+    }
+    if k == 44 { mut r = vc_slice_lit(nd) }
+    if r == 0 {
+        // not followed: a float, a string, a struct, an address, ...
+        if k != 26 && k != 2 && k != 27 && k != 38 { mut i = vc_havoc() }
+        mut r = vc_unknown(t)
+    }
+    }
+}
+
+// [a, b, c]: new memory, at an address that is not known, with the
+// values.
+fn vc_slice_lit(nd: i64) (r: string)
+{
+    let w: i64 = 0
+    let c: i64 = 0
+    let k: i64 = 0
+    let n: i64 = 0
+    let v: string = 0
+    let h: string = 0
+    mut c = ty_at(nd)
+    mut k = vc_class(c)
+    mut r = vc_decl(1)
+    mut w = ast_field(nd, g_ast_a)
+    while w > 0 {
+        mut v = vc_expr(ast_field(w, g_ast_a))
+        if k > 0 {
+            mut h = vc_def(4, "store", vc_heap_now(k), vc_addr(c, r, vc_lit(n)), vc_cut(v, ty_of(c)))
+            __mem_store(g_vc_heap + k * 8, h)
+        }
+        mut n = n + 1
+        mut w = ast_field(w, g_ast_b)
+    }
+    mut g_vc_len = vc_lit(n)
+}
+
+// a && b and a || b: b is computed on the path where it is (but in a
+// kernel fn, which computes both).
+fn vc_logic(nd: i64, op: i64) (r: string)
+{
+    let x: string = 0
+    let y: string = 0
+    let pc: string = 0
+    mut x = vc_expr(ast_field(nd, g_ast_a))
+    mut pc = g_vc_pc
+    if g_vc_kern == 0 {
+        if op == 9798 {
+            mut r = vc_assume(x)
+        } else {
+            mut r = vc_assume(vc_not(x))
+        }
+    }
+    mut y = vc_expr(ast_field(nd, g_ast_b))
+    mut g_vc_pc = pc
+    if op == 9798 {
+        mut r = vc_and(x, y)
+    } else {
+        mut r = vc_or(x, y)
+    }
+}
+
+fn vc_binop(nd: i64) (r: string)
+{
+    let op: i64 = 0
+    let ta: i64 = 0
+    let tb: i64 = 0
+    let x: string = 0
+    let y: string = 0
+    let u: i64 = 0
+    let e: i64 = 0
+    let line: i64 = 0
+    mut op = ast_field(nd, g_ast_val)
+    mut line = ast_line(nd)
+    if op == 9798 || op == 31870 {
+        mut r = vc_logic(nd, op)
+    } else {
+    mut ta = ty_at(ast_field(nd, g_ast_a))
+    mut tb = ty_at(ast_field(nd, g_ast_b))
+    mut x = vc_expr(ast_field(nd, g_ast_a))
+    mut y = vc_expr(ast_field(nd, g_ast_b))
+    mut r = 0
+    if ty_is_float(ta) + ty_is_float(tb) > 0 || (ta == TY_STR && tb == TY_STR) || code_is_wide(ta) + code_is_wide(tb) > 0 {
+        mut r = vc_unknown(ty_at(nd))
+    } else {
+    if ta == TY_BOOL || tb == TY_BOOL {
+        if op == 38 { mut r = vc_def(2, "and", x, y, 0) }
+        if op == 124 { mut r = vc_def(2, "or", x, y, 0) }
+        if op == 94 { mut r = vc_def(2, "xor", x, y, 0) }
+        if op == 15677 { mut r = vc_def(2, "=", x, y, 0) }
+        if op == 8645 { mut r = vc_def(2, "distinct", x, y, 0) }
+    } else {
+        if ta == TY_U64 || tb == TY_U64 { mut u = 1 }
+        if op == 43 { mut r = vc_def(1, "bvadd", x, y, 0) }
+        if op == 45 { mut r = vc_def(1, "bvsub", x, y, 0) }
+        if op == 42 { mut r = vc_def(1, "bvmul", x, y, 0) }
+        if op == 47 || op == 37 {
+            if ast_field(ast_field(nd, g_ast_b), g_ast_kind) != 1 {
+                mut e = vc_claim(vc_def(2, "distinct", y, "#x0000000000000000", 0), line, "divisor not 0", 0, 0)
+            }
+            if op == 47 && u == 1 { mut r = vc_def(1, "bvudiv", x, y, 0) }
+            if op == 47 && u == 0 { mut r = vc_def(1, "bvsdiv", x, y, 0) }
+            if op == 37 && u == 1 { mut r = vc_def(1, "bvurem", x, y, 0) }
+            if op == 37 && u == 0 { mut r = vc_def(1, "bvsrem", x, y, 0) }
+        }
+        if op == 38 { mut r = vc_def(1, "bvand", x, y, 0) }
+        if op == 124 { mut r = vc_def(1, "bvor", x, y, 0) }
+        if op == 94 { mut r = vc_def(1, "bvxor", x, y, 0) }
+        if op == 15420 || op == 15854 {
+            mut y = vc_def(1, "bvand", y, "#x000000000000003f", 0)
+            if op == 15420 { mut r = vc_def(1, "bvshl", x, y, 0) }
+            if op == 15854 && ta == TY_U64 { mut r = vc_def(1, "bvlshr", x, y, 0) }
+            if op == 15854 && ta != TY_U64 { mut r = vc_def(1, "bvashr", x, y, 0) }
+        }
+        if op == 60 && u == 1 { mut r = vc_def(2, "bvult", x, y, 0) }
+        if op == 60 && u == 0 { mut r = vc_def(2, "bvslt", x, y, 0) }
+        if op == 62 && u == 1 { mut r = vc_def(2, "bvugt", x, y, 0) }
+        if op == 62 && u == 0 { mut r = vc_def(2, "bvsgt", x, y, 0) }
+        if op == 15485 && u == 1 { mut r = vc_def(2, "bvule", x, y, 0) }
+        if op == 15485 && u == 0 { mut r = vc_def(2, "bvsle", x, y, 0) }
+        if op == 15997 && u == 1 { mut r = vc_def(2, "bvuge", x, y, 0) }
+        if op == 15997 && u == 0 { mut r = vc_def(2, "bvsge", x, y, 0) }
+        if op == 15677 { mut r = vc_def(2, "=", x, y, 0) }
+        if op == 8645 { mut r = vc_def(2, "distinct", x, y, 0) }
+    }
+    }
+    if r == 0 { mut r = vc_unknown(ty_at(nd)) }
+    }
+}
+
+fn vc_unop(nd: i64) (r: string)
+{
+    let op: i64 = 0
+    let x: string = 0
+    mut op = ast_field(nd, g_ast_val)
+    mut x = vc_expr(ast_field(nd, g_ast_a))
+    mut r = 0
+    if ty_is_float(ty_at(nd)) == 0 {
+        if op == 45 { mut r = vc_def(1, "bvneg", x, 0, 0) }
+        if op == 33 || op == 126 {
+            if ty_at(nd) == TY_BOOL {
+                mut r = vc_not(x)
+            } else {
+                mut r = vc_def(1, "bvnot", x, 0, 0)
+            }
+        }
+    }
+    if r == 0 { mut r = vc_unknown(ty_at(nd)) }
+}
+
+// s.len and s.ptr of a slice; another field is not known.
+fn vc_field(nd: i64) (r: string)
+{
+    let p: string = 0
+    let name: string = 0
+    mut name = ast_field(nd, g_ast_val)
+    mut p = vc_expr(ast_field(nd, g_ast_a))
+    if code_is_slice(ty_at(ast_field(nd, g_ast_a))) == 1 && my_str_eq(name, "len") == 1 {
+        mut r = g_vc_len
+    } else {
+        if code_is_slice(ty_at(ast_field(nd, g_ast_a))) == 1 && my_str_eq(name, "ptr") == 1 {
+            mut r = p
+        } else {
+            mut r = vc_unknown(ty_at(nd))
+        }
+    }
+}
+
+// s[i]: the claim that i is inside s, and the element.
+fn vc_index(nd: i64) (r: string)
+{
+    let c: i64 = 0
+    let p: string = 0
+    let n: string = 0
+    let i: string = 0
+    let e: i64 = 0
+    mut c = ty_at(ast_field(nd, g_ast_a))
+    mut p = vc_expr(ast_field(nd, g_ast_a))
+    mut n = g_vc_len
+    if n == 0 { mut n = vc_decl(1) }
+    mut i = vc_expr(ast_field(nd, g_ast_b))
+    if code_is_slice(c) == 1 {
+        mut e = vc_claim(vc_def(2, "bvult", i, n, 0), ast_line(nd), "index inside the slice", 0, 0)
+        mut r = vc_elem(c, p, i, ty_at(nd))
+    } else {
+        mut r = vc_unknown(ty_at(nd))
+    }
+}
+
+// s[a..b]: the claims a <= b <= s.len, and the part.
+fn vc_part(nd: i64) (r: string)
+{
+    let c: i64 = 0
+    let p: string = 0
+    let n: string = 0
+    let lo: string = 0
+    let hi: string = 0
+    let e: i64 = 0
+    mut c = ty_at(ast_field(nd, g_ast_a))
+    mut p = vc_expr(ast_field(nd, g_ast_a))
+    mut n = g_vc_len
+    if n == 0 { mut n = vc_decl(1) }
+    mut lo = "#x0000000000000000"
+    mut hi = n
+    if ast_field(nd, g_ast_b) > 0 { mut lo = vc_expr(ast_field(nd, g_ast_b)) }
+    if ast_field(nd, g_ast_c) > 0 { mut hi = vc_expr(ast_field(nd, g_ast_c)) }
+    mut e = vc_claim(vc_def(2, "bvule", hi, n, 0), ast_line(nd), "end of the part inside the slice", 0, 0)
+    mut e = vc_claim(vc_def(2, "bvule", lo, hi, 0), ast_line(nd), "part that starts before its end", 0, 0)
+    if code_is_slice(c) == 1 {
+        mut r = vc_addr(c, p, lo)
+    } else {
+        mut r = vc_decl(1)
+    }
+    mut g_vc_len = vc_def(1, "bvsub", hi, lo, 0)
+}
+
+// A value on its way into a place of another type (node 33).
+fn vc_conv(nd: i64) (r: string)
+{
+    let x: string = 0
+    let from: i64 = 0
+    let to: i64 = 0
+    mut from = ty_at(ast_field(nd, g_ast_a))
+    mut to = ty_at(nd)
+    mut x = vc_expr(ast_field(nd, g_ast_a))
+    mut r = 0
+    if ty_is_int(to) == 1 {
+        if ty_is_int(from) == 1 { mut r = vc_cut(x, to) }
+        if from == TY_BOOL { mut r = vc_ite(1, x, "#x0000000000000001", "#x0000000000000000") }
+    }
+    if r == 0 { mut r = vc_unknown(to) }
+}
+
+// e?: when e is an Err, the function returns it; its ensures hold there.
+// Whether it is and what Ok holds are not known.
+fn vc_try(nd: i64) (r: string)
+{
+    let x: string = 0
+    let err: string = 0
+    let s: i64 = 0
+    let e: i64 = 0
+    mut x = vc_expr(ast_field(nd, g_ast_a))
+    mut err = vc_decl(2)
+    mut s = vc_save()
+    mut e = vc_assume(err)
+    if g_vc_rets > 0 {
+        mut x = vc_unknown(extract_type(g_vc_rets))
+        mut e = vc_set(extract_name(g_vc_rets), extract_type(g_vc_rets), x, g_vc_len)
+    }
+    mut e = vc_exit(ast_line(nd), " (at the ? of line ")
+    mut e = vc_load(s)
+    mut e = vc_assume(vc_not(err))
+    mut r = vc_unknown(ty_at(nd))
+}
+
+// --- calls ------------------------------------------------------------------
+
+fn vc_call(nd: i64) (r: string)
+{
+    let name: string = 0
+    let f: i64 = 0
+    let args: i64 = 0
+    let e: string = 0
+    mut name = ast_field(nd, g_ast_val)
+    mut f = eg_mget(g_ck_fns, str_hash(name))
+    mut r = 0
+    if f > 0 {
+        if ast_field(f, g_ast_kind) == 19 { mut r = vc_call_fn(nd, f) }
+    }
+    if r == 0 {
+        mut args = ast_field(nd, g_ast_a)
+        while args > 0 {
+            mut e = vc_expr(ast_field(args, g_ast_a))
+            mut args = ast_field(args, g_ast_b)
+        }
+        if vc_pure(name) == 0 { mut f = vc_havoc() }
+        if ty_at(nd) == TY_NONE {
+            mut r = "#x0000000000000000"
+        } else {
+            mut r = vc_unknown(ty_at(nd))
+        }
+    }
+}
+
+// A call of the function f of the program: its requires is a claim here,
+// its ensures holds after it; the memory is not known after it.  Its
+// contracts are computed with its parameters as the arguments, its results
+// as new values, and a parameter that it changes as a value not known.
+// The results go to g_vc_rs (two words each); the first one is given.
+fn vc_call_fn(nd: i64, f: i64) (r: string)
+{
+    let args: i64 = 0
+    let p: i64 = 0
+    let vals: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let cs: i64 = 0
+    let c: i64 = 0
+    let caller: i64 = 0
+    let t: string = 0
+    let e: i64 = 0
+    let line: i64 = 0
+    let ty: i64 = 0
+    mut line = ast_line(nd)
+    mut vals = vc_alloc(16 * 64)
+    mut args = ast_field(nd, g_ast_a)
+    while args > 0 {
+        if n < 64 {
+            __mem_store(vals + n * 16, vc_expr(ast_field(args, g_ast_a)))
+            __mem_store(vals + n * 16 + 8, g_vc_len)
+            mut n = n + 1
+        }
+        mut args = ast_field(args, g_ast_b)
+    }
+    mut cs = 0
+    if f < g_ast_cap { mut cs = __mem_load(g_fn_contract + f * 8) }
+    mut caller = vc_save()
+    mut g_vc_n = 0
+    mut p = ast_field(f, g_ast_a)
+    mut i = 0
+    while p > 0 {
+        mut ty = extract_type(p)
+        if i < n {
+            mut e = vc_set(extract_name(p), ty, vc_cut(__mem_load(vals + i * 16), ty), __mem_load(vals + i * 16 + 8))
+        } else {
+            mut t = vc_unknown(ty)
+            mut e = vc_set(extract_name(p), ty, t, g_vc_len)
+        }
+        mut i = i + 1
+        mut p = extract_next(p)
+    }
+    // the requires, and the old values
+    mut g_vc_quiet = g_vc_quiet + 1
+    mut c = cs
+    while c > 0 {
+        if ast_field(c, g_ast_val) == 1 {
+            mut t = vc_expr(ast_field(c, g_ast_a))
+            mut g_vc_quiet = g_vc_quiet - 1
+            mut e = vc_claim(t, line, vc_cat("requires of ", ast_field(f, g_ast_val)), vc_cat3(" (line ", vc_dec(line_of(ast_line(c))), ")"), 1)
+            mut g_vc_quiet = g_vc_quiet + 1
+            mut e = vc_assume(t)
+        }
+        if ast_field(c, g_ast_val) == 6 { mut e = vc_stmt(ast_field(c, g_ast_a)) }
+        mut c = ast_field(c, g_ast_b)
+    }
+    // the call
+    if vc_fn_pure(f) == 0 { mut e = vc_havoc() }
+    mut g_vc_effn = 0
+    mut g_vc_effh = 0
+    mut e = vc_eff(ast_field(f, g_ast_c))
+    mut i = 0
+    while i < g_vc_effn {
+        mut e = vc_var(__mem_load(g_vc_eff + i * 8))
+        if e >= 0 {
+            mut ty = __mem_load(g_vc_vy + e * 8)
+            mut t = vc_unknown(ty)
+            mut e = vc_set(__mem_load(g_vc_vn + e * 8), ty, t, g_vc_len)
+        }
+        mut i = i + 1
+    }
+    mut p = ast_field(f, g_ast_b)
+    mut i = 0
+    while p > 0 {
+        mut ty = extract_type(p)
+        mut t = vc_unknown(ty)
+        if i < 8 {
+            __mem_store(g_vc_rs + i * 16, t)
+            __mem_store(g_vc_rs + i * 16 + 8, g_vc_len)
+        }
+        mut e = vc_set(extract_name(p), ty, t, g_vc_len)
+        mut i = i + 1
+        mut p = extract_next(p)
+    }
+    // the ensures
+    mut c = cs
+    while c > 0 {
+        if ast_field(c, g_ast_val) == 2 { mut e = vc_assume(vc_expr(ast_field(c, g_ast_a))) }
+        mut c = ast_field(c, g_ast_b)
+    }
+    mut g_vc_quiet = g_vc_quiet - 1
+    // back to the variables of the caller, on the path as it is now
+    mut t = g_vc_pc
+    mut i = vc_alloc(8 * 32)
+    mut e = 0
+    while e < 32 {
+        __mem_store(i + e * 8, __mem_load(g_vc_heap + e * 8))
+        mut e = e + 1
+    }
+    mut e = vc_load(caller)
+    mut g_vc_pc = t
+    mut e = 0
+    while e < 32 {
+        __mem_store(g_vc_heap + e * 8, __mem_load(i + e * 8))
+        mut e = e + 1
+    }
+    mut r = "#x0000000000000000"
+    if ast_field(f, g_ast_b) > 0 {
+        mut r = __mem_load(g_vc_rs)
+        mut g_vc_len = __mem_load(g_vc_rs + 8)
+    }
+}
+
+// 1 when the function f changes no memory: it stores nothing and calls
+// only builtins that do not.
+fn vc_fn_pure(f: i64) (r: i64)
+{
+    let e: i64 = 0
+    mut g_vc_effn = 0
+    mut g_vc_effh = 0
+    mut e = vc_eff(ast_field(f, g_ast_c))
+    mut r = 1 - g_vc_effh
+}
+
+// --- statements -------------------------------------------------------------
+
+fn vc_stmt(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let cur: i64 = 0
+    let one: i64 = 0
+    let t: string = 0
+    mut r = 0
+    if nd > 0 {
+    mut k = ast_field(nd, g_ast_kind)
+    if k == 20 {
+        mut cur = nd
+        while cur > 0 {
+            if ast_field(cur, g_ast_kind) == 20 {
+                mut one = ast_field(cur, g_ast_a)
+                mut cur = ast_field(cur, g_ast_b)
+            } else {
+                mut one = cur
+                mut cur = 0
+            }
+            if one > 0 { mut r = vc_stmt(one) }
+        }
+    } else {
+    if k == 10 {
+        mut r = vc_let(nd)
+    } else {
+    if k == 9 {
+        mut r = vc_store(nd)
+    } else {
+    if k == 11 {
+        mut r = vc_if(nd)
+    } else {
+    if k == 12 {
+        mut r = vc_while(nd)
+    } else {
+    if k == 13 {
+        mut r = vc_for(nd)
+    } else {
+    if k == 14 {
+        if ast_field(nd, g_ast_a) > 0 && g_vc_rets > 0 {
+            mut t = vc_expr(ast_field(nd, g_ast_a))
+            mut r = vc_set(extract_name(g_vc_rets), extract_type(g_vc_rets), vc_cut(t, extract_type(g_vc_rets)), g_vc_len)
+        }
+        mut r = vc_exit(ast_line(nd), " (at the return of line ")
+        mut g_vc_pc = "false"
+    } else {
+    if k == 15 {
+        mut g_vc_brk = vc_push_state(g_vc_brk)
+        mut g_vc_pc = "false"
+    } else {
+    if k == 16 {
+        mut g_vc_cont = vc_push_state(g_vc_cont)
+        mut g_vc_pc = "false"
+    } else {
+    if k == 17 {
+        mut r = vc_match(nd)
+    } else {
+    if k == 42 {
+        mut r = vc_stmt(ast_field(nd, g_ast_a))
+    } else {
+    if k == 45 {
+        if ast_field(nd, g_ast_val) == 4 {
+            mut t = vc_expr(ast_field(nd, g_ast_a))
+            mut r = vc_claim(t, ast_line(nd), "assert", 0, 0)
+            mut r = vc_assume(t)
+        }
+    } else {
+    if k == 32 {
+        mut r = vc_multi(nd)
+    } else {
+    if k == 19 || k == 24 || k == 27 {
+        mut r = 0
+    } else {
+        mut t = vc_expr(nd)
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+}
+
+// let NAME = VALUE, and mut NAME = VALUE (c 1).
+fn vc_let(nd: i64) (r: i64)
+{
+    let name: string = 0
+    let t: i64 = 0
+    let v: string = 0
+    let i: i64 = 0
+    mut name = ast_field(nd, g_ast_val)
+    mut t = ast_field(nd, g_ast_a)
+    if ast_field(nd, g_ast_c) == 1 {
+        mut i = vc_var(name)
+        mut t = TY_ANY
+        if i >= 0 { mut t = __mem_load(g_vc_vy + i * 8) }
+        if t == TY_ANY { mut t = ty_at(ast_field(nd, g_ast_b)) }
+    }
+    if ast_field(nd, g_ast_b) > 0 {
+        mut v = vc_expr(ast_field(nd, g_ast_b))
+    } else {
+        mut v = vc_zero(t)
+    }
+    if ast_field(nd, g_ast_c) == 1 && vc_var(name) < 0 && glob_lookup(name) >= 0 {
+        // a global
+        mut r = 0
+    } else {
+        if vc_sort_of(t) == 1 { mut v = vc_cut(v, t) }
+        mut r = vc_set(name, t, v, g_vc_len)
+    }
+}
+
+// mut PLACE = VALUE for an element, a field or what lies at an address.
+fn vc_store(nd: i64) (r: i64)
+{
+    let p: i64 = 0
+    let c: i64 = 0
+    let k: i64 = 0
+    let base: string = 0
+    let n: string = 0
+    let i: string = 0
+    let v: string = 0
+    let h: string = 0
+    let e: i64 = 0
+    mut p = ast_field(nd, g_ast_a)
+    mut r = 0
+    if ast_field(p, g_ast_kind) == 8 && code_is_slice(ty_at(ast_field(p, g_ast_a))) == 1 {
+        mut c = ty_at(ast_field(p, g_ast_a))
+        mut base = vc_expr(ast_field(p, g_ast_a))
+        mut n = g_vc_len
+        if n == 0 { mut n = vc_decl(1) }
+        mut i = vc_expr(ast_field(p, g_ast_b))
+        mut e = vc_claim(vc_def(2, "bvult", i, n, 0), ast_line(nd), "index inside the slice", 0, 0)
+        mut v = vc_expr(ast_field(nd, g_ast_b))
+        mut k = vc_class(c)
+        if k > 0 {
+            mut h = vc_def(4, "store", vc_heap_now(k), vc_addr(c, base, i), vc_cut(v, ty_of(c)))
+            __mem_store(g_vc_heap + k * 8, h)
+        }
+    } else {
+        mut v = vc_expr(ast_field(nd, g_ast_b))
+        mut k = ast_field(p, g_ast_kind)
+        if k != 7 || ty_kind(ty_at(ast_field(p, g_ast_a))) == TYK_PTR || ty_at(ast_field(p, g_ast_a)) == TY_I64 {
+            // memory that the prover does not follow
+            mut e = vc_havoc()
+        }
+    }
+}
+
+// let (a, b) = CALL and mut (a, b) = CALL.
+fn vc_multi(nd: i64) (r: i64)
+{
+    let b: i64 = 0
+    let f: i64 = 0
+    let w: i64 = 0
+    let id: i64 = 0
+    let i: i64 = 0
+    let t: string = 0
+    let ty: i64 = 0
+    let p: i64 = 0
+    let known: i64 = 0
+    mut b = ast_field(nd, g_ast_b)
+    mut r = 0
+    if ast_field(b, g_ast_kind) == 4 {
+        mut f = eg_mget(g_ck_fns, str_hash(ast_field(b, g_ast_val)))
+        if f > 0 {
+            if ast_field(f, g_ast_kind) == 19 { mut known = 1 }
+        }
+    }
+    mut t = vc_expr(b)
+    mut w = ast_field(nd, g_ast_a)
+    if known == 1 { mut p = ast_field(f, g_ast_b) }
+    while w > 0 {
+        mut id = ast_field(w, g_ast_a)
+        mut ty = TY_ANY
+        if p > 0 { mut ty = extract_type(p) }
+        if my_str_eq(ast_field(id, g_ast_val), "_") == 0 {
+            if known == 1 && i < 8 {
+                mut r = vc_set(ast_field(id, g_ast_val), ty, __mem_load(g_vc_rs + i * 16), __mem_load(g_vc_rs + i * 16 + 8))
+            } else {
+                mut t = vc_unknown(ty)
+                mut r = vc_set(ast_field(id, g_ast_val), ty, t, g_vc_len)
+            }
+        }
+        if p > 0 { mut p = extract_next(p) }
+        mut i = i + 1
+        mut w = ast_field(w, g_ast_b)
+    }
+}
+
+fn vc_if(nd: i64) (r: i64)
+{
+    let c: string = 0
+    let s0: i64 = 0
+    let st: i64 = 0
+    let pc: string = 0
+    mut c = vc_expr(ast_field(nd, g_ast_a))
+    mut pc = g_vc_pc
+    mut s0 = vc_save()
+    mut r = vc_assume(c)
+    mut r = vc_stmt(ast_field(nd, g_ast_b))
+    mut st = vc_save()
+    mut r = vc_load(s0)
+    mut r = vc_assume(vc_not(c))
+    mut r = vc_stmt(ast_field(nd, g_ast_c))
+    mut r = vc_join(st, vc_save())
+}
+
+// match: the arms in their order; an arm of a number, a char or a bool
+// is taken when the value is that one, an arm of a string or a variant
+// when the prover does not know.
+fn vc_match(nd: i64) (r: i64)
+{
+    let s: string = 0
+    let w: i64 = 0
+    let c: i64 = 0
+    let what: i64 = 0
+    let rest: string = 0
+    let cond: string = 0
+    let s0: i64 = 0
+    let ends: i64 = 0
+    let tv: i64 = 0
+    let s2: string = 0
+    mut s = vc_expr(ast_field(nd, g_ast_a))
+    mut tv = ty_at(ast_field(nd, g_ast_a))
+    mut s0 = vc_save()
+    mut rest = g_vc_pc
+    mut w = ast_field(nd, g_ast_b)
+    while w > 0 {
+        mut c = ast_field(w, g_ast_a)
+        mut what = ast_field(c, g_ast_c)
+        mut r = vc_load(s0)
+        mut g_vc_pc = rest
+        mut cond = 0
+        if what > 0 && (ty_is_int(tv) == 1 || tv == TY_BOOL) && ty_at(what) != TY_STR {
+            mut cond = vc_def(2, "=", s, vc_expr(what), 0)
+        }
+        if what == 0 && my_str_eq(ast_field(c, g_ast_val), "_") == 1 { mut cond = "true" }
+        if cond == 0 { mut cond = vc_decl(2) }
+        mut r = vc_assume(cond)
+        if ast_field(c, g_ast_a) != 0 {
+            mut s2 = vc_unknown(ty_at(c))
+            mut r = vc_set(ast_field(c, g_ast_a), ty_at(c), s2, g_vc_len)
+        }
+        mut r = vc_stmt(ast_field(c, g_ast_b))
+        mut ends = vc_push_state(ends)
+        mut rest = vc_and(rest, vc_not(cond))
+        mut w = ast_field(w, g_ast_b)
+    }
+    // no arm
+    mut r = vc_load(s0)
+    mut g_vc_pc = rest
+    mut r = vc_join_list(ends)
+}
+
+// The invariants of the list c: claims (what 1) or what the path holds
+// (what 0).
+fn vc_invariants(c: i64, what: i64, more: string) (r: i64)
+{
+    let t: string = 0
+    let q: i64 = 0
+    mut r = 0
+    while c > 0 {
+        if ast_field(c, g_ast_val) == 3 {
+            mut q = g_vc_quiet
+            if what == 1 { mut g_vc_quiet = 1 }
+            mut t = vc_expr(ast_field(c, g_ast_a))
+            mut g_vc_quiet = q
+            if what == 1 {
+                mut r = vc_claim(t, ast_line(c), "invariant", more, 0)
+            } else {
+                mut r = vc_assume(t)
+            }
+        }
+        mut c = ast_field(c, g_ast_b)
+    }
+}
+
+// while COND invariant I { BODY }: I before the first turn; at the head
+// what the loop changes is not known, and I and COND hold in the body;
+// I again after each turn and at each continue; behind the loop not COND
+// (or a break).
+fn vc_while(nd: i64) (r: i64)
+{
+    let inv: i64 = 0
+    let c: string = 0
+    let out: i64 = 0
+    let brk: i64 = 0
+    let cont: i64 = 0
+    let l: i64 = 0
+    mut inv = ast_field(nd, g_ast_c)
+    mut r = vc_invariants(inv, 1, " before the first turn")
+    mut r = vc_loop_havoc(ast_field(nd, g_ast_a), ast_field(nd, g_ast_b))
+    mut r = vc_invariants(inv, 0, 0)
+    mut c = vc_expr(ast_field(nd, g_ast_a))
+    mut out = vc_save()
+    __mem_store(out + 8, vc_and(g_vc_pc, vc_not(c)))
+    mut r = vc_assume(c)
+    mut brk = g_vc_brk
+    mut cont = g_vc_cont
+    mut g_vc_brk = 0
+    mut g_vc_cont = 0
+    mut r = vc_stmt(ast_field(nd, g_ast_b))
+    mut r = vc_invariants(inv, 1, " after a turn")
+    mut l = g_vc_cont
+    while l > 0 {
+        mut r = vc_load(__mem_load(l))
+        mut r = vc_invariants(inv, 1, " after a turn")
+        mut l = __mem_load(l + 8)
+    }
+    mut l = g_vc_brk
+    mut g_vc_brk = brk
+    mut g_vc_cont = cont
+    mut r = vc_load(out)
+    mut r = vc_join_list(l)
+}
+
+// for i in a..b: i is at least a (when the body does not set it) and
+// below b in the body; for x in s: x is an element of s.
+fn vc_for(nd: i64) (r: i64)
+{
+    let name: string = 0
+    let a: string = 0
+    let n: string = 0
+    let p: string = 0
+    let c: string = 0
+    let out: i64 = 0
+    let brk: i64 = 0
+    let cont: i64 = 0
+    let l: i64 = 0
+    let i: string = 0
+    let st: i64 = 0
+    let code: i64 = 0
+    let sets: i64 = 0
+    let j: i64 = 0
+    mut name = ast_field(nd, g_ast_val)
+    if ast_field(nd, g_ast_b) == 0 {
+        mut code = ty_at(ast_field(nd, g_ast_a))
+        mut p = vc_expr(ast_field(nd, g_ast_a))
+        mut n = g_vc_len
+        mut r = vc_loop_havoc(0, ast_field(nd, g_ast_c))
+        mut out = vc_save()
+        mut i = vc_decl(1)
+        mut r = vc_assume(vc_def(2, "bvult", i, n, 0))
+        if code_is_slice(code) == 1 {
+            mut r = vc_set(name, ty_of_value(ty_of(code)), vc_elem(code, p, i, ty_of_value(ty_of(code))), 0)
+        }
+    } else {
+        mut a = vc_expr(ast_field(nd, g_ast_a))
+        mut r = vc_set(name, TY_I64, a, 0)
+        mut g_vc_effn = 0
+        mut g_vc_effh = 0
+        mut r = vc_eff(ast_field(nd, g_ast_c))
+        while j < g_vc_effn {
+            if my_str_eq(__mem_load(g_vc_eff + j * 8), name) == 1 { mut sets = 1 }
+            mut j = j + 1
+        }
+        mut r = vc_loop_havoc(ast_field(nd, g_ast_b), ast_field(nd, g_ast_c))
+        mut r = vc_set(name, TY_I64, vc_decl(1), 0)
+        mut i = __mem_load(g_vc_vt + vc_var(name) * 8)
+        if sets == 0 { mut r = vc_assume(vc_def(2, "bvsle", a, i, 0)) }
+        mut c = vc_def(2, "bvslt", i, vc_expr(ast_field(nd, g_ast_b)), 0)
+        mut out = vc_save()
+        __mem_store(out + 8, vc_and(g_vc_pc, vc_not(c)))
+        mut r = vc_assume(c)
+    }
+    mut brk = g_vc_brk
+    mut cont = g_vc_cont
+    mut g_vc_brk = 0
+    mut g_vc_cont = 0
+    mut r = vc_stmt(ast_field(nd, g_ast_c))
+    mut l = g_vc_brk
+    mut g_vc_brk = brk
+    mut g_vc_cont = cont
+    mut r = vc_load(out)
+    mut r = vc_join_list(l)
+}
+
+// The ensures of the function at a way out (more: where it is, with the
+// line from).
+fn vc_exit(line: i64, more: string) (r: i64)
+{
+    let c: i64 = 0
+    let t: string = 0
+    let q: i64 = 0
+    let w: string = 0
+    mut r = 0
+    mut c = g_vc_ens
+    mut w = more
+    if line > 0 { mut w = vc_cat3(more, vc_dec(line_of(line)), ")") }
+    while c > 0 {
+        if ast_field(c, g_ast_val) == 2 {
+            mut q = g_vc_quiet
+            mut g_vc_quiet = 1
+            mut t = vc_expr(ast_field(c, g_ast_a))
+            mut g_vc_quiet = q
+            mut r = vc_claim(t, ast_line(c), "ensures", w, 0)
+        }
+        mut c = ast_field(c, g_ast_b)
+    }
+}
+
+// --- functions and the program ----------------------------------------------
+
+// 1 when the statements of nd hold an invariant or an assert.
+fn vc_has_claims(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let w: i64 = 0
+    mut r = 0
+    while nd > 0 {
+        mut k = ast_field(nd, g_ast_kind)
+        if k == 20 {
+            if vc_has_claims(ast_field(nd, g_ast_a)) == 1 { mut r = 1 }
+            mut nd = ast_field(nd, g_ast_b)
+        } else {
+            if k == 45 { mut r = 1 }
+            if k == 4 && my_str_eq(ast_field(nd, g_ast_val), "assert") == 1 { mut r = 1 }
+            if k == 12 {
+                if ast_field(nd, g_ast_c) > 0 { mut r = 1 }
+                if vc_has_claims(ast_field(nd, g_ast_b)) == 1 { mut r = 1 }
+            }
+            if k == 11 {
+                if vc_has_claims(ast_field(nd, g_ast_b)) + vc_has_claims(ast_field(nd, g_ast_c)) > 0 { mut r = 1 }
+            }
+            if k == 13 || k == 42 {
+                if k == 13 { mut w = ast_field(nd, g_ast_c) } else { mut w = ast_field(nd, g_ast_a) }
+                if vc_has_claims(w) == 1 { mut r = 1 }
+            }
+            if k == 17 {
+                mut w = ast_field(nd, g_ast_b)
+                while w > 0 {
+                    if vc_has_claims(ast_field(ast_field(w, g_ast_a), g_ast_b)) == 1 { mut r = 1 }
+                    mut w = ast_field(w, g_ast_b)
+                }
+            }
+            mut nd = 0
+        }
+    }
+}
+
+// The name of the value of the parameter name of the function: |F:NAME|.
+fn vc_pname(name: string) (r: string)
+{
+    mut r = vc_cat3(vc_cat("|", g_vc_fname), ":", vc_cat(name, "|"))
+}
+
+// One function: its claims, written after the values they need.  A
+// function with no claim leaves nothing in the text.
+fn vc_func(nd: i64) (r: i64)
+{
+    let start: i64 = 0
+    let obs: i64 = 0
+    let p: i64 = 0
+    let ty: i64 = 0
+    let name: string = 0
+    let v: string = 0
+    let n: string = 0
+    let cs: i64 = 0
+    let c: i64 = 0
+    let e: i64 = 0
+    let s: i64 = 0
+    mut r = 0
+    mut g_vc_fname = ast_field(nd, g_ast_val)
+    mut g_vc_fnode = nd
+    mut g_vc_rets = ast_field(nd, g_ast_b)
+    mut g_vc_kern = is_kern_node(nd)
+    mut cs = 0
+    if nd < g_ast_cap { mut cs = __mem_load(g_fn_contract + nd * 8) }
+    mut g_vc_ens = cs
+    mut g_vc_full = 0
+    if cs > 0 || vc_has_claims(ast_field(nd, g_ast_c)) == 1 { mut g_vc_full = 1 }
+    mut start = g_vc_pos
+    mut obs = g_vc_obs
+    mut g_vc_n = 0
+    mut g_vc_pc = "true"
+    mut g_vc_brk = 0
+    mut g_vc_cont = 0
+    mut g_vc_quiet = 0
+    mut g_vc_args = ""
+    mut g_vc_args_n = 0
+    while e < 32 {
+        __mem_store(g_vc_heap + e * 8, 0)
+        __mem_store(g_vc_heap0 + e * 8, 0)
+        mut e = e + 1
+    }
+    mut e = vc_s("; ")
+    mut e = vc_s(g_vc_fname)
+    mut e = vc_ch(10)
+    // the parameters: values of their own
+    mut p = ast_field(nd, g_ast_a)
+    while p > 0 {
+        mut name = extract_name(p)
+        mut ty = extract_type(p)
+        if name != 0 {
+            mut s = vc_sort_of(ty)
+            mut v = vc_pname(name)
+            mut e = vc_s("(declare-const ")
+            mut e = vc_s(v)
+            mut e = vc_ch(32)
+            mut e = vc_s(vc_sort(s))
+            mut e = vc_s(")\n")
+            mut n = 0
+            if s == 3 {
+                mut n = vc_pname(vc_cat(name, ".len"))
+                mut e = vc_s("(declare-const ")
+                mut e = vc_s(n)
+                mut e = vc_s(" (_ BitVec 64))\n")
+                mut g_vc_args = vc_cat3(g_vc_args, " (sdec ", vc_cat(n, ")"))
+            }
+            if s == 1 && ty_is_int(ty) == 1 {
+                mut g_vc_args = vc_cat3(g_vc_args, " (sdec ", vc_cat(v, ")"))
+                if ty_bits(ty) < 64 { mut e = vc_assume(vc_def(2, "=", v, vc_cut(v, ty), 0)) }
+            }
+            if s == 2 { mut g_vc_args = vc_cat3(g_vc_args, " ", v) }
+            mut e = vc_set(name, ty, v, n)
+        }
+        mut p = extract_next(p)
+    }
+    if my_str_eq(g_vc_args, "") == 0 { mut g_vc_args_n = 1 }
+    // the requires hold, and the old values are kept
+    mut c = cs
+    while c > 0 {
+        if ast_field(c, g_ast_val) == 1 { mut e = vc_assume(vc_expr(ast_field(c, g_ast_a))) }
+        mut c = ast_field(c, g_ast_b)
+    }
+    mut c = cs
+    while c > 0 {
+        if ast_field(c, g_ast_val) == 6 { mut e = vc_stmt(ast_field(c, g_ast_a)) }
+        mut c = ast_field(c, g_ast_b)
+    }
+    // the results start at 0
+    mut p = g_vc_rets
+    while p > 0 {
+        if extract_name(p) != 0 {
+            mut ty = extract_type(p)
+            mut v = vc_zero(ty)
+            mut e = vc_set(extract_name(p), ty, v, g_vc_len)
+        }
+        mut p = extract_next(p)
+    }
+    mut e = vc_stmt(ast_field(nd, g_ast_c))
+    mut e = vc_exit(0, " (at the end)")
+    if g_vc_obs == obs { mut g_vc_pos = start }
+}
+
+// The claims of every function of the program, in the order of the source.
+fn vc_program() (r: i64)
+{
+    let list: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let fns: i64 = 0
+    let nd: i64 = 0
+    let e: i64 = 0
+    mut g_vc_cap = 1048576
+    mut g_vc_buf = malloc(g_vc_cap)
+    mut g_vc_pos = 0
+    mut g_vc_vn = malloc(8192 * 8)
+    mut g_vc_vs = malloc(8192 * 8)
+    mut g_vc_vt = malloc(8192 * 8)
+    mut g_vc_vl = malloc(8192 * 8)
+    mut g_vc_vy = malloc(8192 * 8)
+    mut g_vc_heap = malloc(256)
+    mut g_vc_heap0 = malloc(256)
+    mut g_vc_eff = malloc(4096 * 8)
+    mut g_vc_rs = malloc(8 * 16)
+    mut e = vc_s("; the claims of the program (parser --emit-vc): unsat after a claim is a proof\n")
+    mut e = vc_s("(set-logic ALL)\n(set-option :produce-models true)\n")
+    mut e = vc_s("(define-fun sdec ((x (_ BitVec 64))) Int (ite (bvslt x #x0000000000000000) (- (bv2nat x) 18446744073709551616) (bv2nat x)))\n")
+    mut list = g_func_list
+    while list > 0 {
+        mut n = n + 1
+        mut list = ast_field(list, g_ast_b)
+    }
+    mut fns = malloc(n * 8 + 8)
+    mut i = n
+    mut list = g_func_list
+    while list > 0 {
+        mut i = i - 1
+        __mem_store(fns + i * 8, ast_field(list, g_ast_a))
+        mut list = ast_field(list, g_ast_b)
+    }
+    while i < n {
+        mut nd = __mem_load(fns + i * 8)
+        if nd > 0 {
+            if ast_field(nd, g_ast_kind) == 19 { mut e = vc_func(nd) }
+        }
+        mut i = i + 1
+    }
+    mut e = vc_s("(echo \"claims ")
+    mut e = vc_s(vc_dec(g_vc_obs))
+    mut e = vc_s("\")\n")
+    mut r = 0
+}
+
+fn vc_write(path: string) (r: i64)
+{
+    let fp: i64 = 0
+    let n: i64 = 0
+    mut fp = fopen(path, "w")
+    mut n = 0 - 1
+    if fp >= 3 {
+        mut n = sys_write(fp, g_vc_buf, g_vc_pos)
+        mut r = fclose(fp)
+    }
+    if n == g_vc_pos {
+        mut r = 0
+    } else {
+        mut r = compile_error("cannot write the output file", path)
+        mut r = 1
+    }
+}
+
+// --emit-vc: the claims of the program (vc_program), written when it
+// compiles; its DFVM assembly is made but not written.
+fn do_vc() (r: i64)
+{
+    mut r = ck_program()
+    if g_compile_errors == 0 { mut r = vc_program() }
+    if g_compile_errors == 0 {
+        mut r = init_codegen()
+        mut r = do_dfvm_codegen(g_func_list)
+    }
+    if g_out_arg == 0 {
+        mut r = compile_error("no output file", 0)
+    }
+    if g_compile_errors == 0 { mut r = vc_write(g_out_arg) }
+    mut r = 0
+}
+
 // === The command line ===
 
 fn do_dfvm_codegen(func_list: i64) (r: i64)
@@ -26611,6 +28506,12 @@ fn compiler_option(arg: i64) (r: i64)
         mut g_dfvm = 2
         mut known = 1
     }
+    // the claims of the contracts for an SMT solver instead of the DFVM
+    // assembly (=== Proof obligations ===)
+    if my_str_eq(arg, "--emit-vc") == 1 {
+        mut g_emit_vc = 1
+        mut known = 1
+    }
     // the graph of the program instead of its DFVM assembly
     if my_str_eq(arg, "--emit-graph") == 1 {
         mut g_emit_graph = 1
@@ -26695,7 +28596,11 @@ fn run_compiler(argv_ptr: i64) (r: i64)
                 if g_emit_graph == 1 {
                     mut r = do_graph(arg1_ptr)
                 } else {
-                    mut r = do_codegen()
+                    if g_emit_vc == 1 {
+                        mut r = do_vc()
+                    } else {
+                        mut r = do_codegen()
+                    }
                 }
             }
         }

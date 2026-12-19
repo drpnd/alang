@@ -11,6 +11,15 @@ the capacities of channels, and writes the edits to the source.
 See [graphview/README.md](graphview/README.md), and
 [graphview/FORMAT.md](graphview/FORMAT.md) for the JSON.
 
+## Proofs of contracts (verify)
+
+`tools/verify/alang-verify PROG.al` proves the contracts of a program
+(`requires`, `ensures`, `invariant`, `assert`) with the SMT solver Z3:
+the compiler writes their claims with `--emit-vc`, Z3 answers each, and
+the script says which are proved, which do not hold (with values for
+which they are false) and which got no answer in time. See `SYNTAX.md`,
+"Proofs".
+
 dfv (the IR of the C bootstrap as a graph) and aldb (a debugger on top of
 the C bootstrap) went with the bootstrap; they are at the tag
 c-bootstrap.

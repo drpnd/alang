@@ -1,0 +1,149 @@
+#!/bin/sh
+# alang-verify: proves the contracts of an alang program with an SMT solver.
+#
+#   alang-verify [--timeout=SECONDS] [--keep=FILE.smt2] PROG.al
+#
+# The compiler writes the claims of the program's contracts in SMT-LIB 2
+# (parser --emit-vc; SYNTAX.md, "Proofs"), and the solver Z3 answers each
+# of them.  One line for every claim, in the order of the program:
+#
+#   prog.al:7: assert: proved
+#   prog.al:14: ensures (at the end): does not hold, for x = 23419515
+#   prog.al:23: ensures (at the end): not proved (no answer in 10 s)
+#
+# "does not hold" comes with values of the parameters of the function for
+# which the program gets to the claim with the claim false, as far as the
+# prover follows the program; "not proved" may still hold, and may need an
+# invariant or an ensures more.  The last line says how many are proved.
+# The status is 0 when every claim is proved, 1 when one is not, and 2
+# when the program does not compile or the solver fails.
+#
+#   --timeout=S   how long the solver may take for one claim (10 s)
+#   --keep=FILE   keep the claims in FILE
+#
+# Environment:
+#   ALANG_COMPILER  the compiler (parser on the PATH without it)
+#   ALANG_SMT       the solver, Z3 (z3 on the PATH without it)
+#
+# The compiler runs in the folder the script runs in, as for a build, so
+# that imports are found.
+
+timeout=10
+keep=""
+prog=""
+for arg in "$@"; do
+    case "$arg" in
+        --timeout=*) timeout="${arg#--timeout=}" ;;
+        --keep=*) keep="${arg#--keep=}" ;;
+        -*) echo "alang-verify: unknown option $arg" >&2; exit 2 ;;
+        *)
+            if [ -n "$prog" ]; then
+                echo "alang-verify: one program at a time" >&2
+                exit 2
+            fi
+            prog="$arg" ;;
+    esac
+done
+if [ -z "$prog" ]; then
+    echo "usage: alang-verify [--timeout=SECONDS] [--keep=FILE.smt2] PROG.al" >&2
+    exit 2
+fi
+compiler="${ALANG_COMPILER:-parser}"
+solver="${ALANG_SMT:-z3}"
+if ! command -v "$solver" > /dev/null 2>&1; then
+    echo "alang-verify: no solver: install Z3 (https://github.com/Z3Prover/z3), or set ALANG_SMT to its path" >&2
+    exit 2
+fi
+work="$(mktemp -d)" || exit 2
+trap 'rm -rf "$work"' EXIT
+claims="$work/claims.smt2"
+[ -n "$keep" ] && claims="$keep"
+if ! "$compiler" --emit-vc "$prog" "$claims"; then
+    exit 2
+fi
+"$solver" -t:$((timeout * 1000)) "$claims" > "$work/answers" 2> "$work/errors"
+if [ -s "$work/errors" ]; then
+    cat "$work/errors" >&2
+fi
+awk -v timeout="$timeout" '
+# the values of a counterexample: ((sdec |f:x|) 5) ((sdec |f:n|) (- 2)) (|f:b| true)
+function values(text,    n, i, w, out, name) {
+    gsub(/\(sdec /, "", text)
+    gsub(/\(- /, "-", text)
+    gsub(/[()]/, " ", text)
+    n = split(text, w, " ")
+    out = ""
+    name = ""
+    for (i = 1; i <= n; i++) {
+        if (w[i] == "") continue
+        if (substr(w[i], 1, 1) == "|") {
+            name = w[i]
+            gsub(/\|/, "", name)
+            sub(/^[^:]*:/, "", name)
+        } else if (name != "") {
+            out = out (out == "" ? "" : ", ") name " = " w[i]
+            name = ""
+        }
+    }
+    return out
+}
+function finish() {
+    if (claim == "") return
+    if (answer == "unsat") {
+        print claim ": proved"
+        proved++
+    } else if (answer == "sat") {
+        line = claim ": does not hold"
+        if (model != "") line = line ", for " values(model)
+        print line
+    } else if (answer == "unknown" || answer == "timeout") {
+        print claim ": not proved (no answer in " timeout " s)"
+    } else {
+        print claim ": not proved (the solver gave no answer)"
+        bad = 1
+    }
+    total++
+    claim = ""; answer = ""; model = ""
+}
+{
+    sub(/\r$/, "")
+}
+/^\(error / {
+    if ($0 ~ /model is not available/) next
+    print "alang-verify: the solver: " $0 > "/dev/stderr"
+    bad = 1
+    next
+}
+$0 == "sat" || $0 == "unsat" || $0 == "unknown" || $0 == "timeout" {
+    answer = $0
+    next
+}
+/^\(\(/ || inmodel {
+    if (answer == "sat") model = model " " $0
+    inmodel = 1
+    depth += gsub(/\(/, "(") - gsub(/\)/, ")")
+    if (depth <= 0) { inmodel = 0; depth = 0 }
+    next
+}
+{
+    text = $0
+    gsub(/^"|"$/, "", text)
+    if (text ~ /^claims [0-9]+$/) {
+        finish()
+        done = 1
+        next
+    }
+    finish()
+    claim = text
+}
+END {
+    finish()
+    if (!done) {
+        print "alang-verify: the solver stopped before the end of the claims" > "/dev/stderr"
+        bad = 1
+    }
+    print proved + 0 " of " total + 0 " claims proved"
+    if (bad) exit 2
+    if (proved < total) exit 1
+    exit 0
+}' "$work/answers"

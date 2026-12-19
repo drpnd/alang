@@ -33,6 +33,7 @@ parser [OPTIONS] INPUT.al OUTPUT.dfasm
 | `--no-div-check` | leave out the checks for a division by zero |
 | `--no-contract-check` | leave out the checks of `requires`, `ensures`, `invariant` and `assert` ([contracts](language.md#contracts)) |
 | `--emit-graph` | write the graph of the program as JSON instead (`tools/graphview/FORMAT.md`, [debugging](debugging.md#seeing-the-graph-of-a-program)) |
+| `--emit-vc` | write the claims of the contracts for an SMT solver instead (SMT-LIB 2; `alang-verify` runs Z3 on them, [contracts](language.md#proving-contracts)) |
 | `--dfvm` | write DFVM bytecode instead of text |
 | `--run-dfvm` | run a bytecode file in the interpreter: `parser --run-dfvm prog.dfvm` |
 

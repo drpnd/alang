@@ -9,7 +9,9 @@ alang is a data flow programming language with a self-hosting compiler.
   - `selfhost/parser.al`: the compiler. It reads alang and writes DFVM
     assembly text (`dfvm/ASSEMBLY.md`), or DFVM bytecode with `--dfvm`;
     `--run-dfvm` runs bytecode in its interpreter; `--emit-graph` writes
-    the graph of the program as JSON (`tools/graphview/FORMAT.md`).
+    the graph of the program as JSON (`tools/graphview/FORMAT.md`);
+    `--emit-vc` writes the claims of its contracts for an SMT solver,
+    which `tools/verify/alang-verify` runs (Z3).
   - `selfhost/dfvm_as.al`: the DFVM assembler. It writes executables
     (`--exec`, no linker), object files (`--object`), WebAssembly
     (`--exec --target=web`), DFVM bytecode (`--bytecode`), or runs the
@@ -88,6 +90,8 @@ every push.
 - `run_examples.sh`, `run_cross_compile.sh`: every program in
   `examples/`, here and for the other systems. `examples.expect` has the
   exit status and the output of each; a new example needs its line there
+- `run_verify_tests.sh`: the proofs of contracts (`--emit-vc` and
+  `tools/verify/alang-verify`); needs Z3 (`ALANG_SMT`)
 - `run_graph_tests.sh`: the graph of a program (`--emit-graph`), its
   viewer and its editor, `tools/graphview` (the tests of the viewer and
   of the edits need deno)
