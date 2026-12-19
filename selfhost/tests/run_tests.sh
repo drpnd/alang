@@ -2692,6 +2692,26 @@ fn main() (r: i64) {
 104
 25" exact
 
+# After a syntax error the compiler of an installation says when the
+# sources are others than those it was built from (PREFIX/SOURCE); it read
+# a byte behind a name of the environment, which Linux did not map.
+TOTAL=$((TOTAL + 1))
+mkdir -p "$TMPDIR/inst/bin"
+cp "$COMPILER" "$TMPDIR/inst/bin/parser"
+echo 5 > "$TMPDIR/inst/SOURCE"
+printf 'fn main() (r: i64) {\n    let x = )\n    mut r = 0\n}\n' > "$TMPDIR/note.al"
+note_rc=0
+ALANG_HOME="$ROOT" ALANG_COMPILER="$TMPDIR/inst/bin/parser" A_LONG_NAME_OF_THE_ENVIRONMENT=1 \
+    "$TMPDIR/inst/bin/parser" "$TMPDIR/note.al" "$TMPDIR/note.dfasm" > "$TMPDIR/note.log" 2>&1 || note_rc=$?
+if [ "$note_rc" = 1 ] && grep -q "note: the compiler in .* was built from other sources" "$TMPDIR/note.log"; then
+    echo "PASS: tools_note"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: tools_note - status $note_rc"
+    cat "$TMPDIR/note.log"
+    FAIL=$((FAIL + 1))
+fi
+
 # for x in s: every element in turn, with the type of the elements; the
 # slice is taken once before the loop; break, continue, a loop in a loop,
 # a part, a field and an empty slice.
