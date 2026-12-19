@@ -119,9 +119,10 @@ def form(path):
             else:
                 fail(gw, 'node %r of kind %r' % (n['fn'], k))
             if 'spawn' in n:
-                # spawn NAME: a coroutine or a graph, which reads one edge
+                # spawn NAME: a coroutine or a graph, which reads one edge,
+                # on a host or on a group of hosts
                 if n['spawn'] != 1 or k not in ('coro', 'graph') or len(n.get('reads', [])) != 1 \
-                        or n.get('group'):
+                        or n.get('group') not in (None, 1):
                     fail(gw, 'spawn %r of kind %r, reads %r' % (n['fn'], k, n.get('reads')))
             for c in n.get('reads', []) + n.get('writes', []):
                 if c not in gr['edges']:

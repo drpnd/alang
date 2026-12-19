@@ -21,8 +21,8 @@
 // found by the comparison, and the graph ends with an error.
 //
 // In a part in which each edge has one writer and one reader, all comes
-// again in the same order.  With several copies of a node the order may be
-// another one.  Then the hub looks up each value among those that are known,
+// again in the same order.  With several copies of a node, or with spawn,
+// the order may be another one.  Then the hub looks up each value among those that are known,
 // and holds new ones back until all known ones have come.
 //
 // All of this belongs to the state of the graph: the standby does the same
@@ -272,6 +272,10 @@ fn again_order(g: *Graph, p: *Part, d: [u8], tape: [i64]) (r: i64) {
         if hub_part_has(p, cs(host)) == 1 {
             mut n = n + 1
             if json_int(d, tape, json_member(d, tape, o, "copies")) != 1 {
+                mut order = 0
+            }
+            // the copies that spawn starts run side by side
+            if json_bool(tape, json_member(d, tape, o, "spawn")) == 1 {
                 mut order = 0
             }
             let way: i64 = 0

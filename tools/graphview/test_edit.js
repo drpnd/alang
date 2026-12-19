@@ -424,8 +424,8 @@ check('spawn: a coroutine that is no spawn node, on an edge', SPAWN, P => api.gv
     {throws: 'spawn add does not write one channel'});
 check('spawn: what cannot be started', SPAWN, P => api.gvEdAdd(P.GD, {fn: 'print', spawn: true}, [anonOf(P, 'reduce', 'print')], []),
     {throws: 'spawn starts a coroutine of channels or a graph with parameters'});
-check('spawn: not on a group', SPAWN, P => api.gvEdNode(P.GD, nodeOf(P, 'tell'), {host: 'farm[]'}),
-    {throws: 'spawn runs on one host'});
+check('spawn: on a group of hosts', SPAWN, P => api.gvEdNode(P.GD, nodeOf(P, 'tell'), {host: 'farm[]'}),
+    {text: 'numbers(3) |> @farm[]/spawn tell(10) |> reduce(add, 0) |> print', prints: ['60']});
 check('spawn: removed, its edges join', SPAWN, P => api.gvEdRemove(P.GD, nodeOf(P, 'tell')),
     {shape: 'numbers(>~) reduce(~>~) print(~>)', not: 'spawn', prints: ['6']});
 {

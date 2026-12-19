@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tests of the daemon dfvmd (check.py; graph_check.py for graphs over
 # several hosts, parts_check.py for the parts of lib/graph.al, a route,
-# structs and coroutines that yield on hosts and groups, link_check.py for the encrypted connections
+# structs, coroutines that yield and spawn on hosts and groups,
+# link_check.py for the encrypted connections
 # between daemons, move_check.py for hosts that are lost while a graph runs,
 # standby_check.py for graphs that outlive the daemon that started them;
 # daemons.py is what they share) and, with deno, of web/dfvm.js, which runs
@@ -31,7 +32,7 @@ export ALANG_COMPILER="$COMPILER" DFVM_AS
 
 bash dfvm/daemon/build.sh "$WORK/bin" > "$WORK/log" 2>&1 \
     || { cat "$WORK/log"; echo "FAIL: dfvmd does not build"; exit 1; }
-for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph dfvm/daemon/tests/parts dfvm/daemon/tests/records dfvm/daemon/tests/yields dfvm/daemon/tests/keep lib/tests/group_test selfhost/parser selfhost/dfvm_as; do
+for t in dfvm/daemon/tests/prog dfvm/daemon/tests/graph dfvm/daemon/tests/parts dfvm/daemon/tests/records dfvm/daemon/tests/yields dfvm/daemon/tests/spawns dfvm/daemon/tests/keep lib/tests/group_test selfhost/parser selfhost/dfvm_as; do
     compile_asm "$t.al" "$WORK/$(basename "$t").dfasm" "$WORK/log" \
         || { cat "$WORK/log"; echo "FAIL: $t.al does not compile"; exit 1; }
 done
@@ -49,13 +50,13 @@ python3 dfvm/daemon/tests/check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
 python3 dfvm/daemon/tests/graph_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/graph.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
 python3 dfvm/daemon/tests/parts_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
-    "$WORK/parts.dfasm" "$WORK/prog.dfasm" "$PORT" "$WORK/records.dfasm" "$WORK/yields.dfasm" || fails=1
+    "$WORK/parts.dfasm" "$WORK/prog.dfasm" "$PORT" "$WORK/records.dfasm" "$WORK/yields.dfasm" "$WORK/spawns.dfasm" || fails=1
 python3 dfvm/daemon/tests/link_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
     "$WORK/graph.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
 python3 dfvm/daemon/tests/move_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
-    "$WORK/group_test.dfasm" "$WORK/prog.dfasm" "$PORT" || fails=1
+    "$WORK/group_test.dfasm" "$WORK/prog.dfasm" "$PORT" "$WORK/spawns.dfasm" || fails=1
 python3 dfvm/daemon/tests/standby_check.py "$WORK/bin/dfvmd" "$WORK/bin/dfvm-as" \
-    "$WORK/keep.dfasm" "$WORK/group_test.dfasm" "$PORT" || fails=1
+    "$WORK/keep.dfasm" "$WORK/group_test.dfasm" "$PORT" "$WORK/spawns.dfasm" || fails=1
 
 if command -v deno > /dev/null; then
     mkdir "$WORK/web"
@@ -76,7 +77,7 @@ if command -v deno > /dev/null; then
     one=("http://127.0.0.1:$PORT" "$(cat "$WORK/home0/token")")
     two=("http://127.0.0.1:$((PORT + 1))" "$(cat "$WORK/home1/token")")
     deno run --no-config -A dfvm/daemon/tests/hosts_test.js "$WORK/web" "${one[@]}" || fails=1
-    deno run --no-config -A dfvm/daemon/tests/graph_test.js "$WORK/web" "$WORK/graph.dfasm" "$WORK/group_web.dfasm" "${one[@]}" "${two[@]}" || fails=1
+    deno run --no-config -A dfvm/daemon/tests/graph_test.js "$WORK/web" "$WORK/graph.dfasm" "$WORK/group_web.dfasm" "${one[@]}" "${two[@]}" "$WORK/spawns.dfasm" || fails=1
 else
     echo "SKIP: hosts_test.js, graph_test.js, standby_test.js (no deno)"
 fi

@@ -192,6 +192,11 @@ each is an error with its line:
   and its arguments: `coro serve(out: chan<Job>, k: i64, fd: i64)` for
   `spawn serve(k)`. It reads no edge of the graph: give it what it needs
   in the value, or make it a graph whose nodes read.
+- On a group of hosts (`@workers[]/spawn steps`) what a copy sends goes
+  on only when the copy has ended, all at once, so that a lost host's
+  value can start again elsewhere. A copy that sends for ever (a server
+  of a connection) never gets its results out there: put it on one host,
+  `@left/spawn serve`.
 - A coroutine that yields as a node keeps up to 16 values before it sends
   them, until it waits or ends. When each value must go at once, write the
   node with channels and `__chan_send_b`.

@@ -947,9 +947,11 @@ graph main {
   run, and while an edge that the copies write is full it waits for one
   to end before it starts the next. The copies do not add threads to the
   graph: `graph_threads(n)` does.
-- A graph that `spawn` starts runs on the host of the node: its nodes
-  name no host, and `spawn` runs in a graph of one process, not in one
-  that a daemon runs on several hosts.
+- A graph that `spawn` starts runs on the host of the node, so its nodes
+  name no host. On a daemon `@left/spawn steps` starts the copies on the
+  host `left`, and `@workers[]/spawn steps[8]` fans the values out over
+  a group of machines, eight copies at once on each
+  ([distributed](distributed.md#a-copy-for-every-value-on-a-group)).
 
 ### Parts of the library
 

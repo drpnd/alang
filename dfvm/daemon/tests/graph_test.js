@@ -1,12 +1,13 @@
 // Graphs over daemons and pages, with web/graph.js in this process:
 //
-//   deno run -A graph_test.js FOLDER GRAPH.dfasm GROUP_WEB.dfasm URL TOKEN URL TOKEN
+//   deno run -A graph_test.js FOLDER GRAPH.dfasm GROUP_WEB.dfasm URL TOKEN URL TOKEN SPAWNS.dfasm
 //
 // FOLDER has the files of web/ with parser.wasm and dfvm-as.wasm, the next
 // two are the DFVM assembly of graph.al and of lib/tests/group_test.al with
-// group_web.al; the two daemons run.
+// group_web.al; the two daemons run.  SPAWNS.dfasm is that of
+// dfvm/daemon/tests/spawns.al.
 
-const [folder, graph, group, url, token, url2, token2] = Deno.args;
+const [folder, graph, group, url, token, url2, token2, spawning] = Deno.args;
 const web = "file://" + await Deno.realPath(folder);
 const { Tools, connect } = await import(web + "/dfvm.js");
 const { runGraph, joinGraph } = await import(web + "/graph.js");
@@ -168,6 +169,32 @@ for (const [name, options, text] of [["unknown host", { hosts: { lefd: "here" } 
     check("a page leaves a group", r.status === 0 && r.out === right(400), r);
     await wrong("a page of a group fails", [100, 4, 2, 1, 0, 1, 20], { join: { workers: page } }, "ended with status 3", (r) => r.host === "workers[0]", moving);
     await wrong("a page of a group gives up", [100, 4, 2, 1, 0, 4, 20], { hosts: { workers: ["join", "here"], more: there }, join: { workers: worker } }, "", (r) => r.err.includes("not wanted"), moving);
+}
+// spawn on a group of hosts with pages among them: a page starts copies
+// of a graph for its values, and sends their results when they have ended
+{
+    const spawns = await daemon.load(await Deno.readTextFile(spawning));
+    const T = 10n ** 15n;
+    const right = (n) => {
+        let square = 0n, evens = 0n, odds = 0n, inner = 0n, fan = 0n;
+        for (let v = 0n; v < n; v++) {
+            for (let x = 0n; x <= v % 5n; x++) square += x * v;
+            if (v % 2n === 0n) evens += v; else odds += v * v + v;
+            for (let x = 0n; x <= v % 3n; x++) inner += x + 1n;
+            for (let x = 0n; x < v % 4n; x++) fan += x + 1n;
+        }
+        return [T + square, 2n * T + square, 3n * T + evens, 4n * T + odds, 5n * T + inner, 6n * T + fan].map(String).sort().join("\n") + "\n";
+    };
+    const sorted = (out) => out.split("\n").filter((l) => l).sort().join("\n") + "\n";
+    for (const [name, options] of Object.entries({
+        "a page": { join: { workers: page } },
+        "pages and daemons": { hosts: { workers: ["join", "here", there, "join"], left: there }, join: { workers: [page, worker] } },
+    })) {
+        for (const args of [[100], [1000, 4, 2], [300, 64, 0]]) {
+            const r = await go(args, options, spawns);
+            check(`spawn ${name} ${args}`, r.status === 0 && sorted(r.out) === right(BigInt(args[0])), r);
+        }
+    }
 }
 // a daemon that has lost the program gets it again
 await daemon.ask("DELETE", "/v1/programs/" + program.id).then((a) => a.body?.cancel());

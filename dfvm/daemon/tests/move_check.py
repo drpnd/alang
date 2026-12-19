@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Tests of graphs whose nodes run on groups of hosts (lib/tests/group_test.al),
 while hosts of the groups are killed, stopped, unreachable and back again:
-every value is worked on, and every result comes once.
+every value is worked on, and every result comes once.  The same for the
+copies that spawn starts on a group (dfvm/daemon/tests/spawns.al).
 
-  python3 move_check.py DFVMD DFVM_AS GROUP_TEST.dfasm PROG.dfasm PORT
+  python3 move_check.py DFVMD DFVM_AS GROUP_TEST.dfasm PROG.dfasm PORT SPAWNS.dfasm
 
 The environment variable CHANCE is how long the random part takes (20),
 and SEED what it starts from."""
@@ -292,6 +293,48 @@ try:
         check('a page sends ' + what, 'does not fit the graph' in g.end.get('error', '') and g.end['host'] == 'workers[0]', g.lines[1:])
     quiet('after pages')
 
+    # --- spawn on a group: the copies of a host that is lost start again ---
+    spawning = a.load(os.path.abspath(sys.argv[6]))
+    class Spawning(Moving):
+        """the graph of spawns.al, with the group workers on places"""
+        def __init__(self, places, args):
+            Graph.__init__(self, a, spawning, {'workers': places}, [str(x) for x in args], 60)
+    def spawns(n):
+        T = 10 ** 15
+        square = sum(x * v for v in range(n) for x in range(v % 5 + 1))
+        return sorted([T + square, 2 * T + square,
+                       3 * T + sum(v for v in range(n) if v % 2 == 0),
+                       4 * T + sum(v * v + v for v in range(n) if v % 2 == 1),
+                       5 * T + sum(x + 1 for v in range(n) for x in range(v % 3 + 1)),
+                       6 * T + sum(x + 1 for v in range(n) for x in range(v % 4))])
+    def spawned(g):
+        return sorted(int(x) for x in g.out.split()) if g.out.replace('\n', '').isdigit() else g.out
+    for host in ('workers', 'left'):
+        g = Spawning(['here', 'here', b.place], (1500, 4, 2, 4))
+        g.until(lambda l: l.get('started'))
+        time.sleep(0.5)
+        kill(processes(host)[0])
+        if host == 'workers':
+            l = g.until(lambda l: 'lost' in l)
+            check('spawn: a killed process', l and l['lost'] == 'ended by signal 9' and l['host'].startswith('workers['), g.lines[1:])
+            g.all()
+            check('spawn: work of a killed process', spawned(g) == spawns(1500) and g.end.get('status') == 0, (g.out, g.lines[1:]))
+            check('spawn: it comes back', g.ready(l['host']) == 2, g.lines[1:])
+        else:
+            # outside a group the graph ends, as for any node
+            g.all()
+            check('spawn: a killed process outside a group', g.end.get('error') == 'ended by signal 9', g.lines[1:])
+    g = Spawning([b.place, c.place, 'here'], (1500, 8, 3, 2))
+    g.until(lambda l: l.get('started'))
+    time.sleep(0.7)
+    b.stop(signal.SIGKILL)
+    l = g.until(lambda l: 'lost' in l)
+    check('spawn: a killed daemon', l and b.place['url'] in l['lost'] and l['moved'] > 0, g.lines[1:])
+    b.start()
+    g.all()
+    check('spawn: work of a killed daemon', spawned(g) == spawns(1500) and g.end.get('status') == 0, (g.out, g.lines[1:]))
+    quiet('after spawn on a group')
+
     # --- by chance ---
     seed = int(os.environ.get('SEED', time.time()))
     rnd = random.Random(seed)
@@ -304,7 +347,13 @@ try:
         places = [['here', b.place, c.place][rnd.randrange(3)] for _ in range(rnd.randrange(1, 6))]
         others = [['here', b.place, c.place][rnd.randrange(3)] for _ in range(rnd.randrange(1, 4))]
         args = (rnd.choice((20, 100, 500, 2000)), rnd.choice((1, 2, 5, 50)), rnd.choice((1, 2, 4)), rnd.choice((0, 0, 1, 5)), rnd.choice((0, 0, 5, 3000)))
-        g = Moving(places, others, args, 60)
+        spawn = rnd.random() < 0.3
+        if spawn:
+            # spawn on a group, whose copies wait 0 to 2 ms
+            args = args[:3] + (rnd.choice((0, 1, 2)),)
+            g = Spawning(places, args)
+        else:
+            g = Moving(places, others, args, 60)
         stop = threading.Event()
         def harm(rnd=random.Random(rnd.random())):
             while not stop.wait(rnd.random() * 0.8):
@@ -325,7 +374,7 @@ try:
         stop.set()
         t.join()
         # a value that was lost five times is a fair end here
-        good = g.out == right(args[0]) and g.end.get('status') == 0
+        good = (spawned(g) == spawns(args[0]) if spawn else g.out == right(args[0])) and g.end.get('status') == 0
         often = 'one value was on 5 hosts' in g.end.get('error', '') or 'no host of this group is left' in g.end.get('error', '')
         check('by chance', good or often, (places, others, args, g.out, g.lines[-8:]))
         runs, losses, moved = runs + good, losses + len(g.lost()), moved + sum(l['moved'] for l in g.lost())

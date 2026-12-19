@@ -2,9 +2,9 @@
 """Tests of graphs with a standby: the daemon that started the graph, the
 standby and all other daemons are killed or do not answer for a while,
 processes end and connections break, and every value and every line of the
-output still comes once (keep.al and lib/tests/group_test.al).
+output still comes once (keep.al, lib/tests/group_test.al and spawns.al).
 
-  python3 standby_check.py DFVMD DFVM_AS KEEP.dfasm GROUP_TEST.dfasm PORT
+  python3 standby_check.py DFVMD DFVM_AS KEEP.dfasm GROUP_TEST.dfasm PORT SPAWNS.dfasm
 
 The environment variable CHANCE is how long the random part takes (30),
 and SEED what it starts from."""
@@ -247,6 +247,33 @@ try:
         check('two groups', g.good and g.out == moved(1200) and g.at is b, (g.end, g.out, g.lines[1:][-12:]))
         a.start()
 
+    # spawn on a host outside a group starts again, and its copies may
+    # send in another order; on a group the values of a lost host move
+    spawning = a.load(os.path.abspath(sys.argv[6]))
+    def spawns(n):
+        T = 10 ** 15
+        square = sum(x * v for v in range(n) for x in range(v % 5 + 1))
+        return sorted([T + square, 2 * T + square,
+                       3 * T + sum(v for v in range(n) if v % 2 == 0),
+                       4 * T + sum(v * v + v for v in range(n) if v % 2 == 1),
+                       5 * T + sum(x + 1 for v in range(n) for x in range(v % 3 + 1)),
+                       6 * T + sum(x + 1 for v in range(n) for x in range(v % 4))])
+    for what in ('the first daemon', 'the host of spawn'):
+        g = Kept(spawning, {'far': c.place, 'workers': [c.place, 'here']}, (800, 4, 3, 2), [b.place])
+        g.follows()
+        time.sleep(0.6)
+        if what == 'the first daemon':
+            a.stop(signal.SIGKILL)
+        else:
+            kill(processes('left')[0])
+        g.all()
+        got = sorted(int(x) for x in g.out.split()) if g.out.replace('\n', '').isdigit() else g.out
+        check('spawn: ' + what + ' is lost', g.good and got == spawns(800) and (g.at is b) == (what == 'the first daemon'),
+              (g.end, g.out, g.lines[1:][-12:]))
+        if a.p.poll() is not None:
+            a.start()
+    quiet('after spawn')
+
     # the standby is killed, then the first daemon, then the next one
     g = keeping(1500, ms=3, standby=[b.place, c.place, d.place])
     g.follows()
@@ -484,6 +511,11 @@ try:
             continue
         stop, did = threading.Event(), []
         def harm(rnd=random.Random(rnd.random())):
+            # after the start: a group whose hosts are all lost before it
+            # ends the graph ("The graph stops" in DAEMON.md), and when that
+            # happens depends on how long a new program takes to start
+            while not stop.wait(0.02) and not any(l.get('started') for l in g.lines):
+                pass
             # not without end: the graph has 60 seconds
             while len(did) < 12 and not stop.wait(rnd.random() * 0.8):
                 k = rnd.random()

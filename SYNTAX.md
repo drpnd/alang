@@ -1133,16 +1133,25 @@ coroutine of its own is a graph of two nodes:
   for room too.
 - Every copy writes the edges of the node: they end when the node has
   ended, after the last value, and every copy that it started has ended.
-- The copies are called `NAME#K` for the K-th from 0, and their nodes
-  `steps#3.walk`: in the report of a graph that cannot go on, which has a
-  line for each copy that waits, and in the live view.
+- The copies are called `NAME#K` for the K-th from 0 (on a group of
+  hosts, from 0 on each host), and their nodes `steps#3.walk`: in the
+  report of a graph that cannot go on, which has a line for each copy
+  that waits, and in the live view.
 - When the last coroutine of a copy has ended, its memory goes back: the
   frames of its coroutines (not on a page), its edges and its records. A
   struct that came as the value is the copy's own.
-- A copy runs on the host of the node: the nodes of a graph that `spawn`
-  starts name no host and are on no group, and the node is not on a
-  group (`@HOST[]/`). `spawn` runs in a graph of one process; in a graph
-  that a daemon runs on several hosts it stops the graph.
+- A copy runs on the host of the node, so the nodes of a graph that
+  `spawn` starts name no host. `@left/spawn steps` starts all copies on
+  the host `left` when a daemon runs the graph
+  (`dfvm/daemon/DAEMON.md`, "Graphs over several hosts").
+- `@workers[]/spawn steps[N]` fans the values out over a group of hosts:
+  each host starts a copy for each value that it gets, at most `N` at
+  once (without `[N]`, as many as the size of the edge that the node
+  reads). What a copy sends to the edges of the node is the result of its
+  value: it goes on when the copy has ended, all at once. When a host is
+  lost, the others start copies for its values, and every result comes
+  once ("Groups of hosts" in the same file). Started as a program, all
+  copies run in this process, as for any group.
 - The copies run on the threads of the graph and add none:
   `graph_threads(n)` sets how many.
 - `spawn` is a word only in front of a name on the same line: `spawn(x)`

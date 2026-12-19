@@ -190,10 +190,12 @@ graph main {
 runs; "Groups of hosts" is about them.
 
 A node `spawn NAME`, which starts a new coroutine or graph for every
-value (`SYNTAX.md`, "A graph for every value"), runs in a graph of one
-process only: in a graph that a daemon runs on several hosts it stops the
-graph with `NAME: spawn runs in a graph of one process, not in one that a
-daemon runs on several hosts`.
+value (`SYNTAX.md`, "A graph for every value"), starts its copies on its
+host: `@left/spawn render[8]` runs every copy of `render` in the part of
+`left`, and what the copies send goes on from there like the values of
+any node. On a group, `@workers[]/spawn render[8]` shares the values
+among the hosts of the group, and each host starts the copies of its own
+values ("Groups of hosts").
 
 The parts of `lib/graph.al` and the routes of the program are nodes like
 any other and run on the host that they name: `@left/map(square)`,
@@ -379,6 +381,34 @@ size of the edge and one value for each copy at a time; for hosts far away
 a larger size keeps them busy, but more has to be done again when they are
 lost.
 
+**spawn on a group.** `spawn NAME` on a group fans a graph out over
+machines, a copy for every value:
+
+```
+graph render(tiles: chan<msg>, y: i64) {
+    columns(y) |> shade |> pack(y) |> tiles
+}
+
+graph main {
+    rows(graph_num(0, 480)) |> @workers[]/spawn render[4] |> @page/draw
+}
+```
+
+Every value of the edge that the node reads goes to one host of the group,
+which starts a new `render` for it, a coroutine or a copy of a graph with
+nodes and edges of its own (`SYNTAX.md`, "A graph for every value"). All
+that the copy sends to the edges of the node, from any of its nodes, is the
+result of the value: the host keeps it until the last coroutine of the copy
+has ended, and then sends it to the hub with the word that the value is
+done, in one step. So a value whose host is lost starts again in a new copy
+on another host, and its results come once, as for any node on a group;
+the copy keeps to the rules above by itself. A host runs at most `N` copies
+at once (`render[4]`), and without `[N]` as many as the size of the edge;
+it has up to the size of the edge more values that wait. The results of one
+copy may take 256 MiB at most, as those of any value: a copy that sends
+without end belongs on one host, `@left/spawn`. `graph_copy()` in the
+graph of a copy is its number on its host.
+
 ### A graph that outlives its daemon
 
 With `"standby"` in the request, the graph goes on when the daemon that
@@ -454,7 +484,8 @@ out until it has caught up. So:
   changes. When it sends or prints something else, the graph ends with the
   error `this host started again and did not do the same as before`, and
   never with a wrong result. Several copies of a node may take their values
-  in another order.
+  in another order, and the copies that a node `spawn` starts may send
+  theirs in another order.
 - What a node does besides, such as writing a file or asking another
   server, it does again.
 - The values that it got are kept in memory, on the hub and on the standby,

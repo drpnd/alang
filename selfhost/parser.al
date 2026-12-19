@@ -4781,8 +4781,8 @@ let g_gp_node: i64 = 0      // nodes of 96 bytes: the name, +8 the host
 let g_gp_nodes: i64 = 0     //   (0: none), +16 the line, +24 how many
                             //   copies (0: one), +32 the arguments, +40
                             //   and +48 the ports read and written, +56
-                            //   1 when the host is a group, 2 for spawn
-                            //   NAME, +64 the names in the arguments
+                            //   1 when the host is a group, + 2 for
+                            //   spawn NAME, +64 the names in the arguments
                             //   (clo_free_names), +72 the graph that
                             //   the node is, plus 1 (0: none), +80 the
                             //   part of the library that it is
@@ -5230,7 +5230,7 @@ fn gp_group_differs(at: i64, n: i64, host: i64, group: i64) (r: i64)
         mut p = at + i * 96
         if __mem_load(p + 8) != 0 && r == 0 {
             if my_str_eq(__mem_load(p + 8), host) == 1 {
-                if __mem_load(p + 56) != group { mut r = 1 }
+                if (__mem_load(p + 56) & 1) != group { mut r = 1 }
             }
         }
         mut i = i + 1
@@ -5275,8 +5275,8 @@ fn gp_is_spawn() (r: i64)
 }
 
 // [@HOST/][spawn ]NAME[[COPIES]][(ARGUMENTS)]: its number, or -1 after an
-// error.  With spawn, +56 of the node is 2, and [COPIES] is how many of
-// what it starts may run at once.
+// error.  With spawn, +56 of the node has 2 added, and [COPIES] is how many
+// of what it starts may run at once (on each host of a group).
 fn gp_parse_node() (r: i64)
 {
     let host: i64 = 0
@@ -5322,9 +5322,6 @@ fn gp_parse_node() (r: i64)
     if ok == 1 && gp_is_spawn() == 1 {
         mut e = advance()
         mut sp = 1
-        if group == 1 {
-            mut e = error_at(cur_line(), "spawn runs on one host: @HOST/spawn NAME, not on a group of hosts", host)
-        }
     }
     if ok == 1 && cur_type() != 1 && is_kw(24) == 0 {
         mut e = error_at(cur_line(), "expected a node or an edge of the graph (a name that is not a word of the language)", 0)
@@ -5351,7 +5348,7 @@ fn gp_parse_node() (r: i64)
         __mem_store(nd + 16, line)
         __mem_store(nd + 56, group)
         if host != 0 { mut e = gp_check_group(nd, host, group) }
-        if sp == 1 { __mem_store(nd + 56, 2) }
+        if sp == 1 { __mem_store(nd + 56, group + 2) }
         // on the same line: the next one may begin with a parenthesis
         if is_op(91) == 1 && cur_line() == line {
             mut tc = g_tok_idx
@@ -6154,7 +6151,7 @@ fn gp_check(before: i64) (r: i64)
         mut nd = g_gp_node + i * 96
         mut f = gp_function(__mem_load(nd))
         mut g = gp_find(__mem_load(nd))
-        if __mem_load(nd + 56) == 2 {
+        if (__mem_load(nd + 56) & 2) == 2 {
             mut r = gp_check_spawn(nd)
             mut f = 0 - 1
         }
@@ -6259,7 +6256,7 @@ fn gp_host_note(host: i64, nd: i64) (r: i64)
 {
     let same: i64 = 0
     mut r = 0
-    if __mem_load(nd + 56) == 1 {
+    if (__mem_load(nd + 56) & 1) == 1 {
         if g_gp_hg == 0 { mut g_gp_hg = nd }
     } else {
         if g_gp_hn == 0 {
@@ -7815,6 +7812,7 @@ fn gp_write_use(i: i64) (r: i64)
 // spawn NAME(ARGUMENTS), node i of the open graph, which reads the edge
 // of the values and writes the edges out...:
 //   let graph.nI: i64 = graph_node(NAME, HOST, 1, I)
+//   graph_group(graph.nI)        on a group of hosts
 //   graph_in(graph.nI, values)   graph_out(graph.nI, out)
 //   graph_made(graph.nI, |graph.v: T| __coro_create(NAME,
 //       graph_writes(out), ..., ARGUMENTS, graph.v))
@@ -7847,6 +7845,9 @@ fn gp_write_spawn(i: i64) (r: i64)
     if host == 0 { mut host = "" }
     mut w = emit_call("graph_node", emit_stmtlist(emit_str(name), gp_args(emit_str(host), emit_int(1), emit_int(i))))
     mut r = gp_stmt(emit_let(gp_node_var(i), TY_I64, w))
+    if (__mem_load(nd + 56) & 1) == 1 {
+        mut r = gp_stmt(emit_call("graph_group", gp_args(emit_ident(gp_node_var(i)), 0, 0)))
+    }
     mut r = gp_port_calls("graph_in", i, __mem_load(nd + 40))
     mut r = gp_port_calls("graph_out", i, __mem_load(nd + 48))
     if __mem_load(nd + 88) > 0 { mut kind = 1 }
@@ -7940,13 +7941,13 @@ fn gp_write() (r: i64)
     let w: i64 = 0
     while i < g_gp_nodes {
         mut nd = g_gp_node + i * 96
-        if __mem_load(nd + 56) == 2 {
+        if (__mem_load(nd + 56) & 2) == 2 {
             mut r = gp_write_spawn(i)
         }
         if __mem_load(nd + 72) != 0 {
             mut r = gp_write_use(i)
         }
-        if __mem_load(nd + 72) == 0 && __mem_load(nd + 56) != 2 {
+        if __mem_load(nd + 72) == 0 && (__mem_load(nd + 56) & 2) == 0 {
             mut host = __mem_load(nd + 8)
             if host == 0 { mut host = "" }
             mut copies = __mem_load(nd + 24)
@@ -25693,7 +25694,7 @@ fn eg_b_graphs() (r: i64)
                 if __mem_load(nd + 80) != 0 {
                     mut r = eg_field_str("kind", "part")
                 } else {
-                    if __mem_load(nd + 72) != 0 || (__mem_load(nd + 56) == 2 && __mem_load(nd + 88) > 0) {
+                    if __mem_load(nd + 72) != 0 || ((__mem_load(nd + 56) & 2) == 2 && __mem_load(nd + 88) > 0) {
                         mut r = eg_field_str("kind", "graph")
                     } else {
                         mut f = gp_function(__mem_load(nd))
@@ -25707,8 +25708,8 @@ fn eg_b_graphs() (r: i64)
             }
             mut r = eg_field_num("line", __mem_load(nd + 16))
             if __mem_load(nd + 8) != 0 { mut r = eg_field_str("host", __mem_load(nd + 8)) }
-            if __mem_load(nd + 56) == 1 { mut r = eg_field_num("group", 1) }
-            if __mem_load(nd + 56) == 2 { mut r = eg_field_num("spawn", 1) }
+            if (__mem_load(nd + 56) & 1) == 1 { mut r = eg_field_num("group", 1) }
+            if (__mem_load(nd + 56) & 2) == 2 { mut r = eg_field_num("spawn", 1) }
             if __mem_load(nd + 24) != 0 {
                 mut r = eg_field("copies")
                 mut r = eg_text(__mem_load(nd + 24))

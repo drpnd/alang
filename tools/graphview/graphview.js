@@ -1648,7 +1648,6 @@ function gvEdNode(GD, i, p) {
     const parts = Object.assign({}, old, {name: p.fn != null ? p.fn : old.name});
     for (const k of ['host', 'group', 'copies', 'args', 'spawn']) if (p[k] != null) parts[k] = p[k];
     if (/\[\s*\]/.test(p.host || '')) parts.group = true;
-    if (parts.spawn && parts.group) throw new Error('spawn runs on one host, not on a group of hosts');
     parts.host = gvHost(parts.host);
     if (parts.host && !gvIdent(parts.host)) throw new Error('a host is a name: ' + parts.host);
     if (!gvIdent(parts.name)) throw new Error('not a name: ' + parts.name);
@@ -1755,7 +1754,6 @@ function gvNewNode(GD, p, ins, outs) {
     let stub = null;
     if (p.spawn) {
         // a new p.fn for every value of the edge it reads
-        if (parts.group) throw new Error('spawn runs on one host, not on a group of hosts');
         if (p.stub) throw new Error('spawn starts a coroutine or a graph that is there: write it first');
         const P = gvSpawnPorts(GD.M, p.fn);
         if (!P) throw new Error('spawn starts a coroutine of channels or a graph with parameters, whose last parameter is the value: ' + p.fn + ' is neither');

@@ -2005,8 +2005,8 @@ graph main { numbers(3) |> spawn say |> sink("stdout") }' \
 
 dfvm_compile_error_test "dfvm_err_graph_spawn_group" \
     "$SPAWN_TOP"'
-graph main { numbers(3) |> @farm[]/spawn tell |> sink("stdout") }' \
-    "error: line 3: spawn runs on one host: @HOST/spawn NAME, not on a group of hosts: farm"
+graph main { numbers(3) |> @farm[]/spawn tell |> @farm/sink("stdout") }' \
+    "error: line 3: a host is a group (@HOST[]/) in all nodes or in none: farm"
 
 dfvm_compile_error_test "dfvm_err_graph_spawn_host_inside" \
     "$SPAWN_TOP"'
@@ -2300,6 +2300,12 @@ dfvm_compile_error_test "dfvm_err_edge_types_group" \
     "$TYPES_TOP"'
 graph main { points |> name |> deep |> @workers[]/showd }' \
     '  showd is on the group of hosts workers'
+
+dfvm_compile_error_test "dfvm_err_edge_types_spawn_group" \
+    "$TYPES_TOP"'
+coro said(out: chan<i64>, l: Line) { __chan_send_b(out, l.at.x) }
+graph main { points |> name |> @workers[]/spawn said |> sink("stdout") }' \
+    '  said is on the group of hosts workers'
 
 dfvm_compile_error_test "dfvm_err_edge_types_field_in_field" \
     "$TYPES_TOP"'

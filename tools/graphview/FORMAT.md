@@ -189,7 +189,7 @@ of the source:
 A node `spawn NAME` has `"spawn": 1`, and its `kind` is that of what it
 starts: `coro` or `graph`. It `reads` one edge, whose values it starts
 NAME for, and `writes` the edges that every copy writes; its `copies`
-are how many may run at once.
+are how many may run at once (on each host, with `"group": 1`).
 
 ```
 {"fn": "source", "kind": "part", "line": 16, "args": "\"stdin\"",

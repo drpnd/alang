@@ -13,8 +13,10 @@ write and start such a program.
 Contents: [A graph for several hosts](#a-graph-for-several-hosts) ·
 [Starting it on a daemon](#starting-it-on-a-daemon) ·
 [From JavaScript](#from-javascript) · [Pages in a graph](#pages-in-a-graph) ·
-[Groups and lost hosts](#groups-and-lost-hosts) · [Speed](#speed) ·
-[Limits](#limits)
+[Groups and lost hosts](#groups-and-lost-hosts) ·
+[A copy for every value on a group](#a-copy-for-every-value-on-a-group) ·
+[A graph that outlives its daemon](#a-graph-that-outlives-its-daemon) ·
+[Speed](#speed) · [Limits](#limits)
 
 ## A graph for several hosts
 
@@ -178,6 +180,64 @@ What a node does besides sending (printing, writing a file, calling
 another server) may happen twice. The hub and hosts outside groups are
 not protected by groups: when one is lost, the graph ends, unless it has a
 standby.
+
+## A copy for every value on a group
+
+`spawn NAME` ([a graph for every value](concurrency.md#a-graph-for-every-value-spawn))
+on a group of hosts fans a graph out over machines: each value goes to one
+host, which starts a copy of `NAME` for it.
+
+<!-- check: run -->
+```alang
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 1..n + 1 {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+
+// the steps of the Collatz sequence from n
+coro walk(n: i64) (r: stream<i64>) {
+    let x: i64 = n
+    while x != 1 {
+        if x % 2 == 0 { mut x = x / 2 } else { mut x = 3 * x + 1 }
+        yield x
+    }
+}
+
+fn one(x: i64) (r: i64) { mut r = 1 }
+fn add(v: i64, s: i64) (r: i64) { mut r = v + s }
+
+// a copy of this graph for every number, on one of the hosts
+graph steps(out: chan<i64>, n: i64) {
+    walk(n) |> map(one) |> reduce(add, 0) |> out
+}
+
+graph main {
+    counts = chan<i64>(64)
+    numbers(graph_num(0, 1000)) |> @workers[]/spawn steps[8] |> counts
+    counts |> reduce(add, 0) |> sink("stdout")
+}
+```
+
+```output
+59542
+```
+
+Run as a program, every copy runs here. Started with
+`"hosts": {"workers": ["here", "gpu1", "gpu2"]}`, every host of the group
+gets numbers from the hub and runs up to 8 copies of `steps` at once, each
+with its own nodes and edges.
+
+- What a copy sends to the edges of the node is the result of its value:
+  the host sends it to the hub when the copy has ended, with the word that
+  the value is done. When a host is lost, its values start again in new
+  copies on the others, and every result comes once.
+- Without `[N]` a host runs as many copies at once as the size of the edge
+  that the node reads.
+- The results of one copy wait on its host until it has ended (256 MiB at
+  most). A copy that sends for ever, such as the server of a connection,
+  belongs on one host: `@left/spawn serve` runs all copies there.
+- `graph_copy()` in the graph of a copy is its number on its host.
 
 ## A graph that outlives its daemon
 
