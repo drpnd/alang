@@ -58,8 +58,8 @@ for (const ent of Deno.readDirSync(dir)) {
 {
     const M = api.gvModel(read('gemma4_fast.json'));
     const P = Object.fromEntries(M.procs.map(p => [p.id, p]));
-    expect('processes: main, srv_listener, srv_conn, srv_model, team_worker in this order',
-        M.procs.map(p => p.id).join(' ') == 'main srv_listener srv_conn srv_model team_worker');
+    expect('processes: main, srv_clock, srv_listener, srv_conn, srv_model, srv_ticks, team_worker in this order',
+        M.procs.map(p => p.id).join(' ') == 'main srv_clock srv_listener srv_conn srv_model srv_ticks team_worker');
     expect('srv_conn: a coroutine of many instances',
         P.srv_conn && P.srv_conn.kind == 'coro' && P.srv_conn.many && !P.srv_conn.hot);
     expect('srv_model: one coroutine that many send to', P.srv_model && !P.srv_model.many && P.srv_model.hot);
@@ -77,8 +77,10 @@ for (const ent of Deno.readDirSync(dir)) {
         edge(S, 'main/srv_serve', 'p:srv_listener', 'spawn') && edge(S, 'main/srv_serve', 'p:srv_model', 'spawn'));
     expect('team_start starts team_worker threads', (edge(S, 'main/team_start', 'p:team_worker', 'spawn') || {}).lb == 'thread ×N');
     expect('job_run wakes team_worker', (edge(S, 'srv_model/job_run', 'team_worker/team_worker', 'spawn') || {}).lb == 'wake g_team');
-    expect('shared globals: g_srv_conns and g_srv_waiting',
-        api.gvSharedGlobals(M).map(g => g.name).sort().join(' ') == 'g_srv_conns g_srv_waiting');
+    expect('srv_serve spawns srv_clock and starts the thread srv_ticks, its clock',
+        edge(S, 'main/srv_serve', 'p:srv_clock', 'spawn') && (edge(S, 'main/srv_serve', 'p:srv_ticks', 'spawn') || {}).lb == 'thread');
+    expect('shared globals: g_srv_conns, g_srv_slots and g_srv_waiting',
+        api.gvSharedGlobals(M).map(g => g.name).sort().join(' ') == 'g_srv_conns g_srv_slots g_srv_waiting');
     const C = api.gvProcessScene(M, {calls: false});
     expect('one card a process', C.nodes.filter(n => !n.chan).length == M.procs.length && C.id == 'processes');
     expect('one card a process: the channel from srv_conn to srv_model',
