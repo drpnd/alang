@@ -5,13 +5,14 @@
 #     (graph_check.py facts): channels with their capacity, where they are
 #     made and who sends and receives; coroutines and threads with where
 #     they start; waits and wakes; a graph block on hosts; parts of the
-#     library, routes, graphs with parameters and graphs as nodes;
+#     library, routes, graphs with parameters and graphs as nodes, spawn;
 #   - the graph of every program in examples/ that compiles, of the
 #     compiler, the assembler and dfvmd, and of the tests of lib/graph.al
 #     and of the daemon, is well formed (graph_check.py form);
 #   - a program with an error gets no graph, and the compiler fails;
 #   - the viewer builds and draws every view of those graphs, and draws
-#     the server of Gemma 4 as docs/design/26-graph-editor.md does
+#     the server of Gemma 4 as docs/design/26-graph-editor.md does, long
+#     chains in bands, spawn and what a line of the live view says
 #     (tools/graphview/test.js, with deno; left out without it);
 #   - graphview.sh writes one page with the graph, the sources and the
 #     layout beside the source in it;
@@ -19,8 +20,9 @@
 #     each one keeps the program compiling and makes the graph it says,
 #     and the edited programs run as they should (with the assembler);
 #   - graphedit.py writes an edit that compiles, refuses one that does
-#     not, undoes and redoes, keeps the layout, sees a change on disk and
-#     answers only requests with its key (tools/graphview/test_server.py).
+#     not, undoes and redoes, keeps the layout, runs the program with the
+#     live view and stops it, sees a change on disk and answers only
+#     requests with its key (tools/graphview/test_server.py).
 #
 # Environment:
 #   ALANG_COMPILER   see common.sh
@@ -65,7 +67,8 @@ for p in examples/channel_coro_pipeline.al \
          examples/gemma4_cpu/fast/gemma4_fast.al \
          examples/graph/mandel.al examples/pipeline.al \
          examples/route_firewall.al examples/graph_records.al \
-         lib/tests/graph_nest_test.al; do
+         lib/tests/graph_nest_test.al examples/graph_spawn.al \
+         examples/tcp_echo_spawn.al; do
     out="$TMPDIR/facts/$(basename "$p" .al).json"
     if ! "$COMPILER" --emit-graph "$p" "$out" > "$TMPDIR/log" 2>&1 \
         || [ ! -s "$out" ]; then
@@ -76,7 +79,7 @@ for p in examples/channel_coro_pipeline.al \
 done
 if [ $ok = 1 ]; then
     if $CHECK facts "$TMPDIR/facts" > "$TMPDIR/log" 2>&1; then
-        pass "the graphs of 7 programs hold what their code does"
+        pass "the graphs of 9 programs hold what their code does"
     else
         fail "the graphs of the examples"
         sed 's/^/    /' "$TMPDIR/log"
@@ -180,6 +183,8 @@ else
     echo "  SKIP: the edits of the graph (no deno)"
 fi
 mkdir -p "$TMPDIR/server"
+# Run in the page needs the assembler as well
+if use_dfvm_as "$TMPDIR"; then export DFVM_AS; fi
 if python3 "$ROOT/tools/graphview/test_server.py" "$COMPILER" "$TMPDIR/server" \
     > "$TMPDIR/log" 2>&1; then
     pass "graphedit.py: $(tail -1 "$TMPDIR/log")"

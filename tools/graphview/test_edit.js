@@ -378,6 +378,54 @@ check('a coroutine that yields, on an edge', YIELDS, P => api.gvEdInsert(P.GD, e
 check('a coroutine that yields, as a new node', YIELDS, P => api.gvEdAdd(P.GD, {fn: 'parity'}, [edgeOf(P, 'o')], []),
     {throws: 'parity reads 1 and writes 2 channels'});
 
+// spawn NAME: the word stays when the node changes, and new nodes may be
+// spawn nodes
+const SPAWN = `import "lib/graph.al"
+
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 1..n + 1 {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+coro tell(out: chan<i64>, k: i64, v: i64) {
+    let e: i64 = __chan_send_b(out, v * k)
+}
+coro print(from: chan<i64>) {
+    for v in from { println(v) }
+}
+fn add(v: i64, s: i64) (r: i64) { mut r = v + s }
+graph each(out: chan<i64>, v: i64) {
+    numbers(v) |> out
+}
+
+graph main {
+    numbers(3) |> spawn tell(10) |> reduce(add, 0) |> print
+}
+`;
+check('spawn: a limit for the node', SPAWN, P => api.gvEdNode(P.GD, nodeOf(P, 'tell'), {copies: '2'}),
+    {text: 'numbers(3) |> spawn tell[2](10) |> reduce(add, 0) |> print', prints: ['60']});
+check('spawn: other arguments', SPAWN, P => api.gvEdNode(P.GD, nodeOf(P, 'tell'), {args: '100'}),
+    {text: '|> spawn tell(100) |>', prints: ['600']});
+check('spawn: a graph for every value, on an edge', SPAWN, P => api.gvEdInsert(P.GD, anonOf(P, 'numbers', 'tell'), {fn: 'each', spawn: true}),
+    {shape: 'numbers(>~) each(~>~) tell(~>~) reduce(~>~) print(~>)', text: 'numbers(3) |> spawn each |> spawn tell(10)', prints: ['100']});
+check('spawn: a coroutine that is no spawn node, on an edge', SPAWN, P => api.gvEdInsert(P.GD, anonOf(P, 'numbers', 'tell'), {fn: 'add', spawn: true}),
+    {throws: 'spawn add does not write one channel'});
+check('spawn: what cannot be started', SPAWN, P => api.gvEdAdd(P.GD, {fn: 'print', spawn: true}, [anonOf(P, 'reduce', 'print')], []),
+    {throws: 'spawn starts a coroutine of channels or a graph with parameters'});
+check('spawn: not on a group', SPAWN, P => api.gvEdNode(P.GD, nodeOf(P, 'tell'), {host: 'farm[]'}),
+    {throws: 'spawn runs on one host'});
+check('spawn: removed, its edges join', SPAWN, P => api.gvEdRemove(P.GD, nodeOf(P, 'tell')),
+    {shape: 'numbers(>~) reduce(~>~) print(~>)', not: 'spawn', prints: ['6']});
+{
+    Deno.writeTextFileSync(dir + '/spawnports.al', SPAWN);
+    const P = open(dir + '/spawnports.al');
+    const n = P.error ? null : P.GD.nodes[nodeOf(P, 'tell')];
+    expect('spawn: the node knows it', n && n.spawn && /^spawn tell/.test(n.text), JSON.stringify(n) + (P.error || ''));
+    const x = P.error ? null : api.gvPorts(P.M, 'tell', P.g);
+    expect('spawn: the ports of tell as a node of its own are not those of the spawn node', x && x.outs.length == 1 && x.ins.length == 0,
+        JSON.stringify(x));
+}
+
 // a bigger graph: lib/tests/graph_test.al
 {
     const big = Deno.readTextFileSync('lib/tests/graph_test.al');

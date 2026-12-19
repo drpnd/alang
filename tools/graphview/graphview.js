@@ -732,8 +732,51 @@ const gvInLibGraph = (M, F) => /(^|\/)lib\/graph\.al$/.test((M.G.files || [])[F.
 
 // The edges that are parameters of the graph g: {name, type, edge, way}.
 const gvGraphPorts = g => (g.params || []).filter(p => p.edge != null);
-// The graphs that have the graph named name as a node.
+// The graphs that have the graph named name as a node (or start it with
+// spawn).
 const gvGraphUsers = (M, name) => (M.G.graphs || []).filter(g => g.nodes.some(n => n.fn == name && gvNodeKind(M, n) == 'graph'));
+
+// Cards in columns from left to right, {card, col} each, gap apart. A
+// long chain does not make one wide row: when the columns are wider than
+// GV_BAND together, they wrap like the words of a text, into bands of
+// about the same width, one below the other (left to right in each).
+const GV_BAND = 1000;
+function gvColumns(list, gap) {
+    const ncol = Math.max(0, ...list.map(it => it.col)) + 1;
+    const colw = [], colh = [];
+    for (let c = 0; c < ncol; c++) {
+        const cards = list.filter(it => it.col == c).map(it => it.card);
+        colw[c] = Math.max(0, ...cards.map(n => n.w));
+        colh[c] = cards.reduce((h, n) => h + n.h + 50, 0);
+    }
+    const total = colw.reduce((s, w) => s + w, 0) + gap * (ncol - 1);
+    const bands = total > GV_BAND * 1.15 ? Math.ceil(total / GV_BAND) : 1;
+    const want = total / bands;
+    const colx = [], coly = [];
+    let x = 40, y = 60, bh = 0, b = 0;
+    for (let c = 0; c < ncol; c++) {
+        // a column that would go past the width of its band opens the next
+        // band, unless it is the first of its band
+        if (x > 40 && b < bands - 1 && x - 40 + colw[c] / 2 > want) {
+            y += bh + 70;
+            x = 40;
+            bh = 0;
+            b++;
+        }
+        colx[c] = x;
+        coly[c] = y;
+        bh = Math.max(bh, colh[c]);
+        x += colw[c] + gap;
+    }
+    const rowy = [];
+    for (const it of list) {
+        const n = it.card;
+        n.x = colx[it.col];
+        n.y = rowy[it.col] != null ? rowy[it.col] : coly[it.col];
+        rowy[it.col] = n.y + n.h + 50;
+    }
+    return bands;
+}
 
 function gvGraphScene(M, g) {
     const S = gvScene('graph:' + g.name, g.name, 'h');
@@ -742,19 +785,22 @@ function gvGraphScene(M, g) {
     const nodes = g.nodes.map((n, i) => {
         const T = M.fn.get(n.fn), l = [], kind = gvNodeKind(M, n);
         nth.set(n.fn, (nth.get(n.fn) || 0) + 1);
+        // spawn NAME: a new NAME for every value, at most [N] at once
+        if (n.spawn) l.push('a new one for every value' + (n.copies != null ? ', ' + n.copies + ' at once' : ''));
         if (n.host != null) l.push('on ' + n.host + (n.group ? ', a group of hosts' : ''));
-        if (n.copies != null) l.push('copies: ' + (n.copies == '0' ? 'one a host' : n.copies));
+        if (n.copies != null && !n.spawn) l.push('copies: ' + (n.copies == '0' ? 'one a host' : n.copies));
         if (n.args) l.push((kind == 'part' ? '' : 'args: ') + gvArgs(M, g, n));
-        const extra = {many: !!(n.group || (n.copies != null && n.copies != '1')),
-            gnode: i, graph: g.name, line: n.line};
-        const id = g.name + '/' + n.fn + '#' + nth.get(n.fn), tag = n.host != null ? '@' + n.host : null;
+        const extra = {many: !!(n.spawn || n.group || (n.copies != null && n.copies != '1')),
+            gnode: i, graph: g.name, line: n.line, spawn: !!n.spawn};
+        const id = g.name + '/' + n.fn + '#' + nth.get(n.fn), tag = n.spawn ? 'spawn' : n.host != null ? '@' + n.host : null;
         if (kind == 'part')
             return gvCard(id, 'part', n.fn, tag || 'part', l, Object.assign(extra, {go: gvPartFn(M, n.args)}));
         if (kind == 'route')
             return gvCard(id, 'route', n.fn, tag || 'route', l, Object.assign(extra, {goRoute: n.fn}));
+        const title = n.spawn ? 'spawn ' + n.fn : n.fn;
         if (kind == 'graph')
-            return gvCard(id, 'graphn', n.fn, tag || 'graph', l, Object.assign(extra, {goGraph: n.fn}));
-        return gvCard(id, T ? gvFnK(T) : 'coro', n.fn, tag || (gvYields(T) ? 'yields' : 'node'), l, Object.assign(extra, {go: T ? n.fn : null}));
+            return gvCard(id, 'graphn', title, tag || 'graph', l, Object.assign(extra, {goGraph: n.fn}));
+        return gvCard(id, T ? gvFnK(T) : 'coro', title, tag || (gvYields(T) ? 'yields' : 'node'), l, Object.assign(extra, {go: T ? n.fn : null}));
     });
     // the edges that are parameters stand at the two ends: one that the
     // graph reads is written from outside, one that it writes is read there
@@ -777,23 +823,13 @@ function gvGraphScene(M, g) {
     // what the graph writes stands after all its nodes
     const lastc = Math.max(0, ...col.filter((c, i) => !items[i].port));
     items.forEach((it, i) => { if (it.port && it.reads.length) col[i] = Math.max(col[i], lastc + 1); });
-    const colx = [], rowy = [];
-    let x = 40, gap = 110;
+    let gap = 110;
     for (const e of g.edges) {
         const c = M.chan.get(e);
         if (c) gap = Math.max(gap, (c.name.length + (c.type || '').length + String(c.cap || '').length + 6) * 7.2 + 80);
     }
-    for (let c = 0; c <= Math.max(0, ...col); c++) {
-        colx[c] = x;
-        x += Math.max(0, ...items.filter((n, i) => col[i] == c).map(n => n.card.w)) + gap;
-    }
-    items.forEach((it, i) => {
-        const n = it.card;
-        n.x = colx[col[i]];
-        n.y = rowy[col[i]] || 60;
-        rowy[col[i]] = n.y + n.h + 50;
-        S.nodes.push(n);
-    });
+    gvColumns(items.map((it, i) => ({card: it.card, col: col[i]})), gap);
+    for (const it of items) S.nodes.push(it.card);
     for (const e of g.edges) {
         const c = M.chan.get(e);
         const lb = c ? c.name + (c.type ? ': ' + c.type : '') + (c.cap != null ? ' (' + gvClip(c.cap, 12) + ')' : '')
@@ -826,6 +862,80 @@ function gvRouteScene(M, r) {
         S.edges.push({f: src.id, t: c.id, k: 'call', lb: a.when != null ? gvClip(a.when, 40) : 'otherwise'});
     });
     return S;
+}
+
+// === The live view ===
+//
+// A program that runs with --graph-live writes lines of JSON about what its
+// graph does (FORMAT.md, "The live view"); graphedit.py runs it and gives
+// the page the last line. gvLiveOf sums what a line says about the nodes
+// and edges of one graph block: a node of the block also stands for the
+// nodes of a graph that it is or that it starts with spawn.
+
+const gvLiveSum = () => ({n: 0, copies: 0, run: 0, value: 0, room: 0, io: 0, done: 0, live: 0, made: 0, spawn: false, waits: null});
+
+function gvLiveOf(g, L) {
+    const nodes = new Map(), edges = new Map();
+    if (!g || !L) return {nodes, edges};
+    // the place of what stands in the block of g, the last one down the
+    // uses (a graph that spawn starts may start itself)
+    const at = inn => { let k = null; for (const [b, i] of inn || []) if (b == g.name) k = i; return k; };
+    for (const n of L.nodes || []) {
+        const k = at(n.in);
+        if (k == null || k >= g.nodes.length) continue;
+        if (!nodes.has(k)) nodes.set(k, gvLiveSum());
+        const a = nodes.get(k);
+        a.n++;
+        for (const f of ['copies', 'run', 'value', 'room', 'io', 'done']) a[f] += n[f] || 0;
+        if (n.spawn) { a.spawn = true; a.live += n.spawn.live || 0; a.made += n.spawn.made || 0; }
+        if (!a.waits && n.waits) a.waits = n.waits;
+    }
+    for (const e of L.edges || []) {
+        const last = (e.in || [])[(e.in || []).length - 1];
+        if (!last || last[0] != g.name || !(last[1] < g.edges.length)) continue;
+        const id = g.edges[last[1]];
+        if (!edges.has(id)) edges.set(id, {n: 0, len: 0, size: 0, writers: 0, readers: 0, of: 0});
+        const a = edges.get(id);
+        a.n++;
+        for (const f of ['len', 'size', 'writers', 'readers']) a[f] += e[f] || 0;
+        a.of = Math.max(a.of, e.of || 0);
+    }
+    return {nodes, edges};
+}
+
+// What the copies of a node do, in words, and the class of the card:
+// room when one waits for room in an edge (what comes after it is slow),
+// then run, io, value, done.
+function gvLiveText(a) {
+    const w = [], one = (k, s, p) => { if (a[k]) w.push(a[k] + ' ' + (a[k] == 1 ? s : p)); };
+    if (a.spawn) w.push(a.live + ' running of ' + a.made + ' started');
+    one('run', 'runs', 'run');
+    one('room', 'waits for room', 'wait for room');
+    one('io', 'waits for I/O', 'wait for I/O');
+    one('value', 'waits for a value', 'wait for a value');
+    if (a.done && a.done == a.copies && !a.spawn) w.push('ended');
+    else one('done', 'ended', 'ended');
+    const cls = a.room ? 'room' : a.run ? 'run' : a.io ? 'io' : a.value ? 'value' : a.live ? 'run' : 'done';
+    return {text: w.join(' · '), cls, waits: a.waits};
+}
+
+// Marks the cards and edges of the scene S of the graph g with what the
+// line L says: n.lv and e.lv, which gvRender draws.
+function gvLiveApply(S, g, L) {
+    for (const n of S.nodes) n.lv = null;
+    for (const e of S.edges) e.lv = null;
+    if (!L || !g) return;
+    const V = gvLiveOf(g, L);
+    for (const n of S.nodes) {
+        const a = n.gnode != null ? V.nodes.get(n.gnode) : null;
+        if (a) n.lv = gvLiveText(a);
+    }
+    for (const e of S.edges) {
+        const a = e.sel && e.sel.chan != null ? V.edges.get(e.sel.chan) : null;
+        if (!a) continue;
+        const cls = a.writers == 0 && a.len == 0 ? 'ended' : a.size && a.len >= a.size ? 'full' : a.len ? 'some' : 'empty';
+        e.lv = {text: a.len + '/' + a.size + (a.of ? ', ' + a.of + (a.of == 1 ? ' copy' : ' copies') : ''), cls};
+    }
 }
 
 // === Layout and drawing (no DOM) ===
@@ -974,12 +1084,13 @@ function gvRender(S, R, sel, picked) {
     const hiNode = sel && sel[0] != '#' ? sel : null, labs = [];
     const isHi = (e, i) => sel == '#' + i || (hiNode && (e.f == hiNode || e.t == hiNode));
     for (const g of gvGeometry(S, R, (e, i) => e.k != 'data' || e.near || isHi(e, i))) {
-        const e = g.e, hi = isHi(e, g.i);
+        const e = g.e, hi = isHi(e, g.i), lv = e.lv ? ' lv-' + e.lv.cls : '';
         const mk = hi ? 'ah' : e.k == 'chan' ? 'ac' : e.k == 'call' ? 'ai' : 'as';
-        es += `<path class="e ${e.k}${hi ? ' hi' : ''}" d="${g.d}" marker-end="url(#${mk})"/>`;
+        es += `<path class="e ${e.k}${hi ? ' hi' : ''}${lv}" d="${g.d}" marker-end="url(#${mk})"/>`;
         es += `<circle class="pt${hi ? ' hi' : ''}" cx="${g.p.x}" cy="${g.p.y}" r="3.5"/>`;
-        if (e.lb)
-            labs.push({e, i: g.i, hi, x: g.mx, y: g.my, w: e.lb.length * (e.k == 'chan' ? 7.2 : 6.4) + 12});
+        const lb = e.lb && e.lv ? e.lb + ' · ' + e.lv.text : e.lb;
+        if (lb)
+            labs.push({e, lb, lv, i: g.i, hi, x: g.mx, y: g.my, w: lb.length * (e.k == 'chan' ? 7.2 : 6.4) + 12});
     }
     // Labels that would cover one another move down, the chosen ones last
     // so that they stay where their edge is.
@@ -992,12 +1103,12 @@ function gvRender(S, R, sel, picked) {
             l.y = o.y + 21;
         }
         put.push(l);
-        ls += `<g class="lb ${l.e.k}${l.hi ? ' hi' : ''}" data-e="${l.i}"><rect x="${l.x - l.w / 2}" y="${l.y - 10}" width="${l.w}" height="20" rx="4"/>` +
-            `<text x="${l.x}" y="${l.y + 4}" text-anchor="middle">${gvEsc(l.e.lb)}</text></g>`;
+        ls += `<g class="lb ${l.e.k}${l.hi ? ' hi' : ''}${l.lv}" data-e="${l.i}"><rect x="${l.x - l.w / 2}" y="${l.y - 10}" width="${l.w}" height="20" rx="4"/>` +
+            `<text x="${l.x}" y="${l.y + 4}" text-anchor="middle">${gvEsc(l.lb)}</text></g>`;
     }
     for (const n of S.nodes) {
         grow({x: n.x, y: n.y - (n.many ? 9 : 0), w: n.w + (n.many ? 9 : 0), h: n.h + 9});
-        let s = `<g class="nd k-${n.k}${sel == n.id ? ' sel' : ''}${picked && picked.has(n.id) ? ' pk' : ''}${n.go || n.goRoute || n.goGraph ? ' go' : ''}" data-id="${gvEsc(n.id)}" transform="translate(${n.x},${n.y})" tabindex="0" role="button" aria-label="${gvEsc(n.t)}">`;
+        let s = `<g class="nd k-${n.k}${sel == n.id ? ' sel' : ''}${picked && picked.has(n.id) ? ' pk' : ''}${n.go || n.goRoute || n.goGraph ? ' go' : ''}${n.lv ? ' lv lv-' + n.lv.cls : ''}" data-id="${gvEsc(n.id)}" transform="translate(${n.x},${n.y})" tabindex="0" role="button" aria-label="${gvEsc(n.t)}">`;
         if (n.many)
             s += `<rect class="stk" x="9" y="-9" width="${n.w}" height="${n.h}" rx="9"/><rect class="stk" x="4.5" y="-4.5" width="${n.w}" height="${n.h}" rx="9"/>`;
         s += `<rect class="bx" width="${n.w}" height="${n.h}" rx="9"/>`;
@@ -1005,6 +1116,11 @@ function gvRender(S, R, sel, picked) {
         s += `<text class="tt" x="12" y="20">${gvEsc(n.t)}</text>`;
         if (n.tag) s += `<text class="kd2" x="${n.w - 11}" y="19" text-anchor="end">${gvEsc(n.tag)}</text>`;
         n.l.forEach((t, k) => { s += `<text class="bl" x="12" y="${GV_HH + 16 + k * GV_LH}">${gvEsc(t)}</text>`; });
+        // what its copies do while the program runs
+        if (n.lv && n.lv.text) {
+            s += `<text class="lvt lv-${n.lv.cls}" x="2" y="${n.h + 16}">${gvEsc(n.lv.text)}</text>`;
+            grow({x: n.x, y: n.y + n.h, w: n.lv.text.length * 6.6 + 4, h: 22});
+        }
         ns += s + '</g>';
     }
     for (const t of S.notes) {
@@ -1083,7 +1199,7 @@ function gvPorts(M, name, g) {
     // read one edge (each: for each value, the next value it yields).
     const st = F.results.map(r => gvStreamType(r.type));
     if (st.length && st.every(t => t != null)) {
-        const node = g && g.nodes.find(x => x.fn == name);
+        const node = g && g.nodes.find(x => x.fn == name && !x.spawn);
         const each = !ch.length && node && (node.reads || []).length == 1;
         return {ins: each ? [null] : ch.map(c => c.type), outs: st, inNames: each ? ['each value'] : ch.map(c => c.name),
             outNames: F.results.map(r => r.name), args, fn: true, yields: true, each: !ch.length};
@@ -1102,7 +1218,7 @@ function gvPorts(M, name, g) {
     };
     walk(F.body);
     let n = ch.length;
-    const node = g && g.nodes.find(x => x.fn == name);
+    const node = g && g.nodes.find(x => x.fn == name && !x.spawn);
     if (node) n = (node.reads || []).length;
     else {
         // the reads come first: up to the first channel that is only written
@@ -1140,6 +1256,44 @@ function gvOtherPorts(M, name) {
         same: !!P.same, needs: P.args || '', args: [], fn: true};
 }
 
+// The ports of spawn NAME: it reads one edge, whose values are the last
+// parameter of NAME, a coroutine of channels or a graph with parameters,
+// and writes the channels of NAME; null when NAME cannot be started so.
+function gvSpawnPorts(M, name) {
+    let ch, vals;
+    const F = M.fn.get(name), G = M.graph.get(name);
+    if (F) {
+        if (F.kind != 'coro' || F.results.length || !F.params.length) return null;
+        ch = [];
+        vals = [];
+        for (const p of F.params) {
+            if (gvChanType(p.type) != null && !vals.length) ch.push(p); else vals.push(p);
+        }
+        // it writes its channels: one that it reads is no edge of spawn
+        const rd = new Set();
+        const walk = steps => {
+            for (const s of steps) {
+                const u = (s.use || [])[0];
+                if (s.op == 'recv' && u) rd.add(u);
+                if (s.loop && /^in \w+$/.test(s.loop)) rd.add(s.loop.slice(3));
+                if (s.body) walk(s.body);
+                for (const a of s.arms || []) walk(a);
+            }
+        };
+        walk(F.body || []);
+        if (ch.some(p => rd.has(p.name))) return null;
+    } else if (G && (G.params || []).length) {
+        const e = gvGraphPorts(G);
+        if (e.some(p => p.way != 'out')) return null;
+        ch = e;
+        vals = G.params.filter(p => p.edge == null);
+    } else return null;
+    if (!vals.length || vals.some(p => gvChanType(p.type) != null)) return null;
+    const v = vals[vals.length - 1];
+    return {kind: 'spawn', ins: [v.type || 'i64'], outs: ch.map(p => gvChanType(p.type)),
+        inNames: ['each value (' + v.name + ')'], outNames: ch.map(p => p.name), args: vals.slice(0, -1), fn: true, spawn: true};
+}
+
 // Whether a node with the ports P can read edges of the types ins and
 // write edges of the types outs: throws what is in the way.
 function gvFits(P, name, ins, outs) {
@@ -1171,19 +1325,21 @@ function gvOutType(M, P, p, tin) {
     return m ? m[1] : tin;
 }
 
-// The parts of a node as written: host, group, name, copies, arguments.
+// The parts of a node as written: host, group, spawn, name, copies,
+// arguments. spawn stands between the host and the name.
 function gvNodeParts(b, n) {
     const a = n.at, cut = p => p ? gvCut(b, p[0], p[1]) : '';
     const h = cut(a.host), c = cut(a.copies), x = cut(a.args);
+    const before = a.name ? gvCut(b, a.host ? a.host[1] : a.span[0], a.name[0]) : '';
     return {host: h ? h.replace(/^@\s*/, '').replace(/\s*(\[\s*\])?\s*\/$/, '') : '',
-        group: /\[\s*\]\s*\/$/.test(h), name: cut(a.name),
+        group: /\[\s*\]\s*\/$/.test(h), spawn: /^\s*spawn\s+$/.test(before), name: cut(a.name),
         copies: c ? c.replace(/^\[/, '').replace(/\]$/, '') : '',
         args: x ? x.replace(/^\(/, '').replace(/\)$/, '') : ''};
 }
 // A host as it may be typed: left, @left, @left/ or @left[]/.
 const gvHost = h => String(h || '').trim().replace(/^@/, '').replace(/\s*(\[\s*\])?\s*\/?$/, '');
 function gvNodeText(p) {
-    return (p.host ? '@' + p.host + (p.group ? '[]' : '') + '/' : '') + p.name +
+    return (p.host ? '@' + p.host + (p.group ? '[]' : '') + '/' : '') + (p.spawn ? 'spawn ' : '') + p.name +
         (p.copies !== '' && p.copies != null ? '[' + p.copies + ']' : '') +
         (p.args !== '' && p.args != null ? '(' + p.args + ')' : '');
 }
@@ -1199,7 +1355,7 @@ function gvEditDoc(D, M, g) {
     // writes them (out), and their other end is outside
     const ports = new Map(gvGraphPorts(g).map(p => [p.edge, p]));
     for (const p of g.params || []) GD.names.add(p.name);
-    g.nodes.forEach((n, i) => GD.nodes.push({i, fn: n.fn, at: n.at, stmt: n.at.stmt,
+    g.nodes.forEach((n, i) => GD.nodes.push({i, fn: n.fn, at: n.at, stmt: n.at.stmt, spawn: !!n.spawn,
         reads: (n.reads || []).slice(), writes: (n.writes || []).slice(),
         text: gvCut(b, n.at.span[0], n.at.span[1])}));
     for (const id of g.edges) {
@@ -1445,8 +1601,9 @@ function gvStub(name, ins, outs) {
 function gvEdNode(GD, i, p) {
     const n = GD.nodes[i], old = gvNodeParts(GD.b, n);
     const parts = Object.assign({}, old, {name: p.fn != null ? p.fn : old.name});
-    for (const k of ['host', 'group', 'copies', 'args']) if (p[k] != null) parts[k] = p[k];
+    for (const k of ['host', 'group', 'copies', 'args', 'spawn']) if (p[k] != null) parts[k] = p[k];
     if (/\[\s*\]/.test(p.host || '')) parts.group = true;
+    if (parts.spawn && parts.group) throw new Error('spawn runs on one host, not on a group of hosts');
     parts.host = gvHost(parts.host);
     if (parts.host && !gvIdent(parts.host)) throw new Error('a host is a name: ' + parts.host);
     if (!gvIdent(parts.name)) throw new Error('not a name: ' + parts.name);
@@ -1547,11 +1704,18 @@ function gvEdEdge(GD, id, p) {
 // The ports a new node of function fn has, with a new coroutine when
 // p.stub: it gets the types of the edges it is given.
 function gvNewNode(GD, p, ins, outs) {
-    const parts = {host: gvHost(p.host), group: !!p.group || /\[\s*\]/.test(p.host || ''), name: p.fn, copies: p.copies || '', args: p.args || ''};
+    const parts = {host: gvHost(p.host), group: !!p.group || /\[\s*\]/.test(p.host || ''), spawn: !!p.spawn, name: p.fn, copies: p.copies || '', args: p.args || ''};
     if (!gvIdent(p.fn)) throw new Error('not a name: ' + p.fn);
     if (parts.host && !gvIdent(parts.host)) throw new Error('a host is a name: ' + parts.host);
     let stub = null;
-    if (p.stub) {
+    if (p.spawn) {
+        // a new p.fn for every value of the edge it reads
+        if (parts.group) throw new Error('spawn runs on one host, not on a group of hosts');
+        if (p.stub) throw new Error('spawn starts a coroutine or a graph that is there: write it first');
+        const P = gvSpawnPorts(GD.M, p.fn);
+        if (!P) throw new Error('spawn starts a coroutine of channels or a graph with parameters, whose last parameter is the value: ' + p.fn + ' is neither');
+        gvFits(P, 'spawn ' + p.fn, ins, outs);
+    } else if (p.stub) {
         if (GD.M.fn.has(p.fn) || GD.names.has(p.fn) || GV_PARTS[p.fn]) throw new Error('the name ' + p.fn + ' is taken');
         stub = gvStub(p.fn, ins, outs);
     } else {
@@ -1569,7 +1733,11 @@ function gvNewNode(GD, p, ins, outs) {
 function gvEdInsert(GD, id, p) {
     const E = GD.edges.get(id);
     let out = E.type;
-    if (!p.stub) {
+    if (p.spawn) {
+        const P = gvSpawnPorts(GD.M, p.fn);
+        if (!P || P.outs.length != 1) throw new Error('spawn ' + p.fn + ' does not write one channel');
+        out = P.outs[0];
+    } else if (!p.stub) {
         const P = gvPorts(GD.M, p.fn, GD.g);
         if (!P || !(P.ins.length == 1 || P.each) || P.manyIn || !(P.outs.length == 1 || P.one)) throw new Error(p.fn + ' does not read one channel and write one');
         out = gvOutType(GD.M, P, p, E.type);
@@ -1743,8 +1911,9 @@ function gvStart() {
     const picked = new Set();
     const lines = new Map();
     // Editing, when graphedit.py serves the page: its key, the version of
-    // the files the page has, and whether a request is out.
-    let EDIT = null, busy = false;
+    // the files the page has, and whether a request is out. RUN: what the
+    // server says about the run of the program (the live view).
+    let EDIT = null, busy = false, RUN = null;
 
     const fileOf = i => (M.G.files || [])[i];
     const src = (file, from, to, at) => {
@@ -1946,6 +2115,8 @@ function gvStart() {
     }
 
     function draw() {
+        // what the program that runs does, on the view of a graph block
+        gvLiveApply(S, RUN && RUN.live && S.id.startsWith('graph:') ? (M.G.graphs || []).find(x => 'graph:' + x.name == S.id) : null, RUN && RUN.live);
         R = gvBounds(S);
         const r = gvRender(S, R, sel, picked);
         svg.innerHTML = r.svg;
@@ -2228,9 +2399,45 @@ function gvStart() {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'the server said ' + r.status);
         return r.json();
     };
+    // --- the live view: graphedit.py runs the program and says what its
+    // graph does ---
+    let polling = null;
+    function showRun() {
+        const st = $('runst'), out = $('out');
+        if (!RUN || RUN.run == 0) { st.textContent = ''; out.hidden = true; return; }
+        const L = RUN.live, sec = L ? (L.t / 1000).toFixed(1) + ' s' : '';
+        st.textContent = RUN.error ? 'did not start' : RUN.running ? 'runs' + (sec ? ', ' + sec : '') + (L ? ', ' + L.busy + ' of ' + L.workers + ' threads busy' : '')
+            : (RUN.status < 0 ? 'stopped (signal ' + -RUN.status + ')' : 'ended' + (RUN.status != null ? ' with status ' + RUN.status : '')) + (sec ? ' after ' + sec : '');
+        st.className = RUN.error || (RUN.status && !RUN.running) ? 'bad' : '';
+        $('run').disabled = !!RUN.running;
+        $('stop').disabled = !RUN.running;
+        const text = RUN.error ? RUN.error : (RUN.out || []).concat((RUN.err || []).map(l => '! ' + l)).slice(-14).join('\n');
+        out.textContent = text;
+        out.hidden = !text;
+    }
+    function poll() {
+        api('/live').then(r => {
+            const changed = !RUN || r.run != RUN.run || r.running != RUN.running || JSON.stringify(r.live) != JSON.stringify(RUN.live)
+                || (r.out || []).length != (RUN.out || []).length || (r.err || []).length != (RUN.err || []).length;
+            RUN = r;
+            if (changed) { showRun(); if (M && S) redraw(); }
+            if (!r.running && polling) { clearInterval(polling); polling = null; }
+        }).catch(() => {});
+    }
+    function watchRun() {
+        if (!polling) polling = setInterval(poll, 300);
+        poll();
+    }
+    $('run').onclick = () => {
+        const args = ($('args').value || '').trim();
+        api('/run', {args: args ? args.split(/\s+/) : []}).then(r => { RUN = r; showRun(); watchRun(); })
+            .catch(e => note(e.message, true));
+    };
+    $('stop').onclick = () => { api('/stop', {}).then(() => watchRun()).catch(e => note(e.message, true)); };
+
     function startEditing(k) {
         token = k;
-        api('/bundle').then(b => { load(b); if (!location.hash) location.hash = firstView(); })
+        api('/bundle').then(b => { load(b); if (!location.hash) location.hash = firstView(); watchRun(); })
             .catch(e => { $('err').textContent = e.message; });
         // a change of the files on disk shows in the graph
         setInterval(() => {
@@ -2361,30 +2568,39 @@ function gvStart() {
     // the functions that can be a node: the coroutines, and the functions
     // of one value in the file of the graph (a name with a dot is a
     // function that the compiler wrote, of a graph or of a route)
-    const nodeFns = (g, want) => [...M.fn.values()].filter(F => {
+    // (with spawn, what it can start: wantSpawn of its spawn ports)
+    const nodeFns = (g, want, wantSpawn) => [...M.fn.values()].filter(F => {
         if (F.name.includes('.') || gvInLibGraph(M, F)) return false;
         if (F.kind != 'coro' && !(F.kind == 'fn' && F.file == g.file && F.params.length == 1)) return false;
-        const P = gvPorts(M, F.name, g);
-        return P && (!want || want(P));
+        const P = gvPorts(M, F.name, g), Q = wantSpawn && gvSpawnPorts(M, F.name);
+        return (P && (!want || want(P))) || (Q && wantSpawn(Q));
     }).map(F => F.name).sort();
     // the other things that can be one: the graphs with parameters, the
     // routes, and the parts of the library whose names the program has
     // not taken
-    const nodeOthers = (g, want) => {
-        const ok = n => { if (M.fn.has(n)) return false; const P = gvPorts(M, n, g); return P && (!want || want(P)); };
+    const nodeOthers = (g, want, wantSpawn) => {
+        const ok = n => {
+            if (M.fn.has(n)) return false;
+            const P = gvPorts(M, n, g), Q = wantSpawn && gvSpawnPorts(M, n);
+            return (P && (!want || want(P))) || (Q && wantSpawn(Q));
+        };
         const gs = (M.G.graphs || []).filter(x => x.name != g.name && (x.params || []).length).map(x => x.name).filter(ok);
         const rs = (M.G.routes || []).map(r => r.name).filter(n => !M.graph.has(n)).filter(ok);
         const ps = Object.keys(GV_PARTS).filter(n => !M.graph.has(n) && !M.route.has(n)).filter(ok);
         return {graphs: gs, routes: rs, parts: ps};
     };
     const field = (label, name, value, ph) => `<label>${label}<input name="${name}" value="${gvEsc(value || '')}" placeholder="${gvEsc(ph || '')}" autocomplete="off"></label>`;
-    const placeFields = p => field('Host', 'host', p.host, 'here') +
+    // spawn: a new one for every value of the edge it reads, at most
+    // [COPIES] at once; a node that is there keeps what it is
+    const placeFields = (p, fixed) => field('Host', 'host', p.host, 'here') +
         `<label class="ck"><input type="checkbox" name="group"${p.group ? ' checked' : ''}> on a group of hosts (@HOST[]/)</label>` +
-        field('Copies', 'copies', p.copies, '1') + field('Arguments', 'args', p.args, 'none');
+        (fixed ? (p.spawn ? '<p class="none">spawn: a new one for every value of the edge it reads</p>' : '')
+            : `<label class="ck"><input type="checkbox" name="spawn"${p.spawn ? ' checked' : ''}> spawn: a new one for every value</label>`) +
+        field(p.spawn ? 'At most at once' : 'Copies', 'copies', p.copies, p.spawn ? 'no limit' : '1') + field('Arguments', 'args', p.args, 'none');
     // those of the file of the graph first
-    const fnSelect = (g, want, cur) => {
-        const l = nodeFns(g, want), here = l.filter(n => M.fn.get(n).file == g.file), other = l.filter(n => M.fn.get(n).file != g.file);
-        const o = nodeOthers(g, want);
+    const fnSelect = (g, want, cur, wantSpawn) => {
+        const l = nodeFns(g, want, wantSpawn), here = l.filter(n => M.fn.get(n).file == g.file), other = l.filter(n => M.fn.get(n).file != g.file);
+        const o = nodeOthers(g, want, wantSpawn);
         const opt = n => `<option${n == cur ? ' selected' : ''}>${gvEsc(n)}</option>`;
         const grp = (label, ns) => ns.length ? `<optgroup label="${label}">${ns.map(opt).join('')}</optgroup>` : '';
         return `<label>Function<select name="fn">` + here.map(opt).join('') +
@@ -2416,9 +2632,10 @@ function gvStart() {
         return h ? '<hr>' + h : '';
     }
     function nodeForm(g, i) {
-        const GD = gvEditDoc(D, M, g), N = GD.nodes[i], p = gvNodeParts(GD.b, N), P = gvPorts(M, N.fn, g) || {};
+        const GD = gvEditDoc(D, M, g), N = GD.nodes[i], p = gvNodeParts(GD.b, N);
+        const P = (N.spawn ? gvSpawnPorts(M, N.fn) : gvPorts(M, N.fn, g)) || {};
         const port = (side, l, names) => l.map((id, k) => `<label>${side} ${gvEsc(names ? names[k] : side == 'reads' ? 'its value' : 'its result')}<select name="${side[0]}${k}">${edgeOpts(g, M.chan.get(id).type || 'i64', id)}</select></label>`).join('');
-        return `<form class="ed" data-op="node" data-i="${i}"><p class="kd">edit the node</p>` + placeFields(p) +
+        return `<form class="ed" data-op="node" data-i="${i}"><p class="kd">edit the node</p>` + placeFields(p, true) +
             port('reads', N.reads, P.inNames) + port('writes', N.writes, P.outNames) +
             `<div class="row"><button type="submit">Apply</button><button type="button" data-act="remove">Remove the node</button></div><p class="msg"></p></form>`;
     }
@@ -2444,12 +2661,12 @@ function gvStart() {
                 field('Capacity', 'cap', size, '8')) +
             `<div class="row"><button type="submit">Apply</button></div><p class="msg"></p></form>` +
             `<form class="ed" data-op="insert" data-e="${id}"><p class="kd">insert a node on the edge</p>` +
-            fnSelect(g, fits) + placeFields({}) +
+            fnSelect(g, fits, null, Q => Q.outs.length == 1 && Q.ins[0] == type) + placeFields({}) +
             `<div class="row"><button type="submit">Insert</button></div><p class="msg"></p></form>`;
     }
     function addForm(g) {
         return `<form class="ed" data-op="add"><p class="kd">add a node</p><p class="none">It reads and writes edges that are there; to put a node between two others, click the edge. Shift and a click choose nodes to move into a new graph.</p>` +
-            fnSelect(g, null) + '<div class="ports"></div>' + placeFields({}) +
+            fnSelect(g, null, null, () => true) + '<div class="ports"></div>' + placeFields({}) +
             `<div class="row"><button type="submit">Add</button></div><p class="msg"></p></form>`;
     }
     function extractForm(g) {
@@ -2498,7 +2715,12 @@ function gvStart() {
             box.innerHTML = one('r0', 'reads', null, true) + one('w0', 'writes', null, true);
             return;
         }
-        const P = gvPorts(M, fn, g);
+        const sp = f.elements.spawn && f.elements.spawn.checked;
+        const P = sp ? gvSpawnPorts(M, fn) : gvPorts(M, fn, g);
+        if (!P) {
+            box.innerHTML = `<p class="none">${gvEsc(fn)} ${sp ? 'cannot be started by spawn' : 'is no node: check spawn'}.</p>`;
+            return;
+        }
         let h = '';
         if (P.manyIn) for (let k = 0; k < 4; k++) h += one('r' + k, k ? 'and reads' : 'reads', null, k > 0);
         else if (P.each) h += one('r0', 'reads (one value yielded for each)', null, true);
@@ -2510,7 +2732,11 @@ function gvStart() {
     info.addEventListener('change', ev => {
         const f = ev.target.closest('form.ed');
         if (!f) return;
-        if (ev.target.name == 'fn') fillPorts();
+        if (ev.target.name == 'fn' || ev.target.name == 'spawn') fillPorts();
+        if (ev.target.name == 'spawn' && f.elements.copies) {
+            f.elements.copies.parentNode.firstChild.textContent = ev.target.checked ? 'At most at once' : 'Copies';
+            f.elements.copies.placeholder = ev.target.checked ? 'no limit' : '1';
+        }
     });
     const val = (f, n) => f.elements[n] ? f.elements[n].value.trim() : '';
     const ports = (f, l) => l.map((x, k) => f.elements[l.side + k] ? +f.elements[l.side + k].value : x);
@@ -2535,7 +2761,7 @@ function gvStart() {
         if (!EDIT || EDIT.error) { showError('The program has to compile first.'); return; }
         const g = S && graphOf(S.name);
         const place = () => ({host: val(f, 'host'), group: f.elements.group && f.elements.group.checked,
-            copies: val(f, 'copies'), args: val(f, 'args')});
+            spawn: f.elements.spawn ? f.elements.spawn.checked : null, copies: val(f, 'copies'), args: val(f, 'args')});
         const fnOf = () => val(f, 'fn') ? {fn: val(f, 'fn')} : {fn: val(f, 'newfn'), stub: true};
         let at = null;
         if (sel && sel[0] == '#') {

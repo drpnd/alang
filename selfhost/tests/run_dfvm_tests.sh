@@ -1971,6 +1971,63 @@ graph over(x: chan<i64>, y: chan<i64>) { x |> print }
 graph main { from(3) |> print }' \
     "error: line 5: a graph and a function or coroutine of the program have the same name: over"
 
+# spawn NAME: a new coroutine or graph for every value of the edge it reads.
+SPAWN_TOP='coro numbers(out: chan<i64>, n: i64) { for i in 0..n { if __chan_send_b(out, i) != 1 { break } } }
+coro tell(out: chan<i64>, v: i64) { let e: i64 = __chan_send_b(out, v) }'
+dfvm_compile_error_test "dfvm_err_graph_spawn_reads" \
+    "$SPAWN_TOP"'
+graph main { spawn tell |> sink("stdout") }' \
+    "error: line 3: spawn reads one edge, and starts a new NAME for each of its values: tell"
+
+dfvm_compile_error_test "dfvm_err_graph_spawn_kind" \
+    "$SPAWN_TOP"'
+fn twice(x: i64) (r: i64) { mut r = x * 2 }
+graph main { numbers(3) |> spawn twice |> sink("stdout") }' \
+    "error: line 4: spawn starts a coroutine of channels or a graph with parameters for every value (a coroutine that yields can be a node of such a graph): twice"
+
+dfvm_compile_error_test "dfvm_err_graph_spawn_params" \
+    "$SPAWN_TOP"'
+coro late(out: chan<i64>) { let e: i64 = __chan_send_b(out, 1) }
+graph main { numbers(3) |> spawn late |> sink("stdout") }' \
+    "error: line 4: the parameters of what spawn starts do not fit: first the channels it writes, then its arguments, then the value: late"
+
+dfvm_compile_error_test "dfvm_err_graph_spawn_params_why" \
+    "$SPAWN_TOP"'
+coro late(out: chan<i64>) { let e: i64 = __chan_send_b(out, 1) }
+graph main { numbers(3) |> spawn late |> sink("stdout") }' \
+    "  the node writes 1 edges and has 0 arguments, with the value 2, and the parameters are 1"
+
+dfvm_compile_error_test "dfvm_err_graph_spawn_value_type" \
+    "$SPAWN_TOP"'
+coro say(out: chan<i64>, s: string) { let e: i64 = __chan_send_b(out, __str_len(s)) }
+graph main { numbers(3) |> spawn say |> sink("stdout") }' \
+    "error: line 4: this node has another type for the values of an edge than the edge or its other end: say"
+
+dfvm_compile_error_test "dfvm_err_graph_spawn_group" \
+    "$SPAWN_TOP"'
+graph main { numbers(3) |> @farm[]/spawn tell |> sink("stdout") }' \
+    "error: line 3: spawn runs on one host: @HOST/spawn NAME, not on a group of hosts: farm"
+
+dfvm_compile_error_test "dfvm_err_graph_spawn_host_inside" \
+    "$SPAWN_TOP"'
+graph each(out: chan<i64>, v: i64) {
+    @left/numbers(v) |> out
+}
+graph main { numbers(3) |> spawn each |> sink("stdout") }' \
+    "error: line 4: a graph that spawn starts runs on the host of spawn, so its nodes name no host: numbers"
+
+dfvm_compile_error_test "dfvm_err_graph_spawn_graph_reads" \
+    "$SPAWN_TOP"'
+graph each(from: chan<i64>, v: i64) {
+    from |> sink("stdout")
+}
+graph main {
+    out = chan<i64>(8)
+    numbers(3) |> spawn each |> out
+    out |> sink("stdout")
+}' \
+    "error: line 8: the node writes an edge where the graph reads its parameter: from"
+
 # Coroutines that yield as nodes: their results are the edges they write.
 dfvm_compile_error_test "dfvm_err_graph_yield_results" \
     'coro two(n: i64) (a: stream<i64>, b: stream<i64>) { for i in 0..n { yield a <- i } }

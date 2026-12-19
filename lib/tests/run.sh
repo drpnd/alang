@@ -11,7 +11,10 @@
 # sources and sinks and routes as nodes; graph_types_check.py for structs,
 # slices, strings, addresses and enums on edges; graph_yield_check.py for
 # coroutines that yield as nodes, in a program without the import of
-# lib/graph.al; group_check.py for a host of a group), and lib/http.al with a server of its own (http_check.py).
+# lib/graph.al; graph_spawn_check.py for spawn, a new coroutine or graph
+# for every value, and for the live view (--graph-live); group_check.py
+# for a host of a group), and lib/http.al with a server of its own
+# (http_check.py).
 # waits_test.al is about the runtime: coroutines on several workers that
 # wait for descriptors.  dfvm/daemon/tests/run.sh tests lib/proc.al,
 # lib/spawn.al, lib/ws.al, and lib/graph.al over several hosts.
@@ -41,7 +44,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json net sha256 secure waits graph graph_nest graph_io graph_parts graph_types graph_yield group http; do
+for t in json net sha256 secure waits graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -106,6 +109,12 @@ print("waits_test: ok")' "$WORK/waits_test" || fails=$((fails + 1))
             web=("$WORK/graph_yield.wasm" "$ROOT/selfhost/tests/web_run.js")
         fi
         python3 "$ROOT/lib/tests/graph_yield_check.py" "$WORK/graph_yield_test" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
+    elif [ "$t" = graph_spawn ]; then
+        web=()
+        if command -v deno > /dev/null && "$DFVM_AS" "$WORK/graph_spawn.dfasm" "$WORK/graph_spawn.wasm" --exec --target=web --host-stubs; then
+            web=("$WORK/graph_spawn.wasm" "$ROOT/selfhost/tests/web_run.js")
+        fi
+        python3 "$ROOT/lib/tests/graph_spawn_check.py" "$WORK/graph_spawn_test" "$WORK" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
     elif [ "$t" = group ]; then
         python3 "$ROOT/lib/tests/group_check.py" "$WORK/group_test" || fails=$((fails + 1))
     else

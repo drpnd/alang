@@ -7,8 +7,9 @@ the source:
 Run from the root of the repository. It starts the server on a program in
 DIR and makes edits as the page does: one that compiles is written, one
 that does not compile or that was made on old text changes nothing; undo
-and redo; the layout file; a change of the file on disk; and requests
-without the key, or for another host, are refused."""
+and redo; the layout file; Run, the live view and Stop; a change of the
+file on disk; and requests without the key, or for another host, are
+refused."""
 
 import http.client
 import json
@@ -35,7 +36,7 @@ coro print(from: chan<i64>) {
 
 graph main {
     work = chan<i64>(8)
-    numbers(3) |> work
+    numbers(graph_num(0, 3)) |> work
     work |> print
 }
 '''
@@ -149,10 +150,40 @@ try:
     st, b = req('GET', '/bundle')
     expect('and comes back in the bundle', b['layout']['views']['graph:main']['main/print#1'] == [10, 20])
 
+    # the live view: Run builds the program and runs it with --graph-live
+    def ended():
+        for _ in range(300):
+            st, r = req('GET', '/live')
+            if not r['running']:
+                return r
+            time.sleep(0.1)
+        return r
+    st, r = req('GET', '/live')
+    expect('no run before Run', st == 200 and r['run'] == 0 and not r['running'], r)
+    st, r = req('POST', '/run', {'args': ['5']})
+    expect('Run starts the program', st == 200 and r['run'] == 1 and not r['error'], r)
+    r = ended()
+    expect('the program ends with status 0', r['status'] == 0 and not r['err'], r)
+    expect('it printed what it prints', r['out'] == ['1', '2', '3', '4', '5'], r['out'])
+    L = r['live'] or {}
+    expect('the last line of the live view says the end', L.get('end') == 1 and L.get('graph') == 'main'
+           and [n['name'] for n in L.get('nodes', [])] == ['numbers', 'print'], L)
+    expect('the edge work, where it stands, with the size of the edit',
+           [(e['name'], e['in'], e['size'], e['len']) for e in L.get('edges', [])] == [('work', [['main', 0]], 16, 0)], L)
+    st, r = req('POST', '/run', {'args': 'x'})
+    expect('the arguments are a list', st == 400, r)
+    st, r = req('POST', '/run', {'args': ['100000000']})
+    time.sleep(0.5)
+    st, r = req('GET', '/live')
+    expect('a long run runs, and says so', r['running'] and r['run'] == 2 and r['live'] and r['live']['end'] == 0, r)
+    st, r = req('POST', '/stop', {})
+    r = ended()
+    expect('Stop ends it', not r['running'] and r['status'] is not None and r['status'] < 0, r)
+
     # a change on disk
     v2 = b['edit']['version']
     time.sleep(0.05)
-    t = text().replace('numbers(3)', 'numbers(4)')
+    t = text().replace('graph_num(0, 3)', 'graph_num(0, 4)')
     with open(prog, 'w', encoding='utf-8') as f:
         f.write(t)
     st, r = req('GET', '/version')
@@ -163,7 +194,7 @@ try:
     expect('a file that does not compile is told', r['error'], r)
     st, b = req('GET', '/bundle')
     expect('the graph stays the last one that compiled, with its sources',
-           b['graph'] and 'numbers(4)' in b['sources'][prog] and 'broken' not in b['sources'][prog])
+           b['graph'] and 'graph_num(0, 4)' in b['sources'][prog] and 'broken' not in b['sources'][prog])
     st, r = req('POST', '/edit', {'version': b['edit']['version'], 'edits': []})
     expect('no edit while the program does not compile', not r['ok'] and 'does not compile' in r['error'], r)
     st, r = req('POST', '/undo', {})

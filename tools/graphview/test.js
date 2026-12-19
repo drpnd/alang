@@ -8,7 +8,8 @@
 const here = new URL('.', import.meta.url).pathname;
 const api = new Function(Deno.readTextFileSync(here + 'graphview.js') +
     '\nreturn {gvModel, gvProcessScene, gvFunctionScene, gvGraphScene, gvRouteScene,' +
-    ' gvApply, gvBounds, gvRender, gvSharedGlobals, gvPorts, gvInLibGraph};')();
+    ' gvApply, gvBounds, gvRender, gvSharedGlobals, gvPorts, gvInLibGraph, gvSpawnPorts,' +
+    ' gvLiveOf, gvLiveApply, gvLiveText, gvColumns};')();
 const dir = Deno.args[0];
 let fails = 0, checks = 0;
 const expect = (what, ok) => {
@@ -201,6 +202,71 @@ for (const ent of Deno.readDirSync(dir)) {
         && !api.gvInLibGraph(M, M.fn.get('sizes')));
     expect('graph_yields: sizes writes small and big',
         ['small', 'big'].every(b => S.edges.some(e => e.f == card('sizes').id && e.k == 'chan' && (e.lb || '').startsWith(b + ':'))));
+}
+
+// A long chain does not make one wide row: its columns wrap into bands.
+{
+    const G = read('graph_yields.json'), M = api.gvModel(G), S = api.gvGraphScene(M, G.graphs[0]);
+    const card = t => S.nodes.find(n => n.t == t);
+    const right = Math.max(...S.nodes.map(n => n.x + n.w));
+    expect('graph_yields: no wider than a band', right < 1300, right);
+    expect('graph_yields: upto and collatz in the first band, sizes and sink below',
+        card('upto').y == card('collatz').y && card('sizes').y > card('collatz').y + card('collatz').h
+        && card('sink').y > card('sizes').y, S.nodes.map(n => n.t + '@' + n.x + ',' + n.y).join(' '));
+    expect('graph_yields: left to right in a band', card('upto').x < card('collatz').x);
+    const short = [{card: {w: 100, h: 40}, col: 0}, {card: {w: 100, h: 40}, col: 1}];
+    expect('a short chain stays one row', api.gvColumns(short, 110) == 1 && short[0].card.y == short[1].card.y);
+}
+
+// spawn NAME: a stacked card that starts a new one for every value; the
+// ports of what spawn starts.
+{
+    const G = read('graph_spawn.json'), M = api.gvModel(G);
+    const main = G.graphs.find(g => g.name == 'main'), S = api.gvGraphScene(M, main);
+    const sp = S.nodes.find(n => n.t == 'spawn steps');
+    expect('graph_spawn: the card spawn steps, stacked, opens the graph steps',
+        sp && sp.tag == 'spawn' && sp.many && sp.goGraph == 'steps' && sp.k == 'graphn', sp && JSON.stringify(sp));
+    expect('graph_spawn: it says what it does', sp && sp.l[0] == 'a new one for every value, 8 at once', sp && sp.l[0]);
+    const q = api.gvSpawnPorts(M, 'steps');
+    expect('the spawn ports of steps: a number in, a Count out, no argument',
+        q && q.ins.join() == 'i64' && q.outs.join() == 'Count' && q.args.length == 0, JSON.stringify(q));
+    const l = api.gvSpawnPorts(M, 'label');
+    expect('the spawn ports of label: none, it reads a channel', l == null, JSON.stringify(l));
+    expect('the spawn ports of numbers: no channel of its own to read, so it can be',
+        (api.gvSpawnPorts(M, 'numbers') || {}).outs + '' == 'i64');
+    const T = read('tcp_echo_spawn.json'), N = api.gvModel(T), E = api.gvGraphScene(N, T.graphs[0]);
+    expect('tcp_echo_spawn: connections yields, spawn echo is a stack of coroutines',
+        E.nodes.map(n => n.t + ':' + n.tag + ':' + !!n.many).join(' ') == 'connections:yields:false spawn echo:spawn:true');
+
+    // the live view: a line of a run, summed on the cards and edges
+    const steps = G.graphs.find(g => g.name == 'steps');
+    const counts = main.edges.find(e => M.chan.get(e).name == 'counts');
+    const L = {graph: 'main', t: 1200, end: 0, workers: 4, busy: 2,
+        nodes: [{name: 'numbers', in: [['main', 0]], copies: 1, run: 0, value: 0, room: 1, io: 0, done: 0, waits: 'room in the edge from numbers to steps'},
+            {name: 'steps', in: [['main', 1]], copies: 1, run: 0, value: 1, room: 0, io: 0, done: 0, spawn: {live: 3, made: 7}},
+            {name: 'walk', in: [['main', 1], ['steps', 0]], copies: 3, run: 2, value: 0, room: 1, io: 0, done: 0, of: 3},
+            {name: 'reduce', in: [['main', 2]], copies: 1, run: 0, value: 1, room: 0, io: 0, done: 0}],
+        edges: [{name: 'counts', in: [['main', 0]], size: 16, len: 16, writers: 4, readers: 1},
+            {name: '', in: [['main', 1], ['steps', 1]], size: 24, len: 5, writers: 3, readers: 3, of: 3}]};
+    const V = api.gvLiveOf(main, L);
+    const a = V.nodes.get(1);
+    expect('live: spawn steps sums the node itself and the nodes of its copies',
+        a && a.spawn && a.live == 3 && a.made == 7 && a.copies == 4 && a.run == 2 && a.room == 1 && a.value == 1, JSON.stringify(a));
+    expect('live: in words', api.gvLiveText(a).text == '3 running of 7 started · 2 run · 1 waits for room · 1 waits for a value'
+        && api.gvLiveText(a).cls == 'room', api.gvLiveText(a).text);
+    expect('live: the edge counts of main is full', V.edges.get(counts) && V.edges.get(counts).len == 16);
+    const W = api.gvLiveOf(steps, L);
+    expect('live: in the view of steps, walk and the edge of the copies',
+        W.nodes.get(0) && W.nodes.get(0).run == 2 && W.edges.get(steps.edges[1]) && W.edges.get(steps.edges[1]).of == 3
+        && !W.nodes.has(1), JSON.stringify([...W.nodes]));
+    api.gvLiveApply(S, main, L);
+    const ce = S.edges.find(e => e.sel && e.sel.chan == counts);
+    expect('live: the card of numbers waits for room, the edge counts is full',
+        S.nodes[0].lv && S.nodes[0].lv.cls == 'room' && ce && ce.lv && ce.lv.cls == 'full' && ce.lv.text == '16/16');
+    const out = api.gvRender(S, api.gvBounds(S), null);
+    expect('live: drawn', out.svg.includes('lv-room') && out.svg.includes('16/16') && out.svg.includes('3 running of 7 started'));
+    api.gvLiveApply(S, main, null);
+    expect('live: without a line, nothing', S.nodes.every(n => !n.lv) && !api.gvRender(S, api.gvBounds(S), null).svg.includes('lvt'));
 }
 
 console.log(`${checks - fails} of ${checks} checks of the viewer passed`);

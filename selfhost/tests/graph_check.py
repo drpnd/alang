@@ -118,6 +118,11 @@ def form(path):
                     fail(gw, 'node %r is a %s, not a %r' % (n['fn'], k, kinds.get(n['fn'])))
             else:
                 fail(gw, 'node %r of kind %r' % (n['fn'], k))
+            if 'spawn' in n:
+                # spawn NAME: a coroutine or a graph, which reads one edge
+                if n['spawn'] != 1 or k not in ('coro', 'graph') or len(n.get('reads', [])) != 1 \
+                        or n.get('group'):
+                    fail(gw, 'spawn %r of kind %r, reads %r' % (n['fn'], k, n.get('reads')))
             for c in n.get('reads', []) + n.get('writes', []):
                 if c not in gr['edges']:
                     fail(gw, 'port %r' % c)
@@ -405,6 +410,34 @@ def facts(d):
     g.expect('graph_records: its edges carry Order, Line, f64, Total and string',
              {g.g['channels'][e].get('type') for e in gr['edges']}
              == {'Order', 'Line', 'f64', 'Total', 'string'})
+
+    # spawn: a new copy of the graph steps for every number, at most 8 at
+    # once; a new echo for every connection
+    g = Graph(d + '/graph_spawn.json')
+    by = {x['name']: x for x in g.g['graphs']}
+    if 'main' in by and 'steps' in by:
+        m = by['main']['nodes']
+        g.expect('graph_spawn: numbers, then spawn steps[8], then reduce and show',
+                 [(n['fn'], n['kind'], n.get('spawn'), n.get('copies')) for n in m]
+                 == [('numbers', 'coro', None, None), ('steps', 'graph', 1, '8'),
+                     ('reduce', 'part', None, None), ('show', 'fn', None, None)])
+        if len(m) == 4:
+            counts = [e for e in by['main']['edges'] if g.g['channels'][e]['name'] == 'counts']
+            g.expect('graph_spawn: spawn steps reads the numbers and writes counts',
+                     m[1]['reads'] == m[0]['writes'] and m[1]['writes'] == counts and len(counts) == 1)
+        st = by['steps']
+        g.expect('graph_spawn: steps writes out, and takes n',
+                 [(p['name'], p.get('way')) for p in st['params']] == [('out', 'out'), ('n', None)])
+        g.expect('graph_spawn: label sends to the parameter out of steps',
+                 any(st['params'][0]['edge'] in s.get('chan', []) for s, _ in g.steps('label', op='send')))
+    else:
+        g.expect('graph_spawn: the graphs main and steps', False)
+    g = Graph(d + '/tcp_echo_spawn.json')
+    m = g.g['graphs'][0]['nodes'] if g.g['graphs'] else []
+    g.expect('tcp_echo_spawn: connections yields, spawn echo writes no edge',
+             [(n['fn'], n['kind'], n.get('spawn'), len(n['writes'])) for n in m]
+             == [('connections', 'coro', None, 1), ('echo', 'coro', 1, 0)])
+    g.expect('tcp_echo_spawn: echo waits for its socket', g.steps('echo', op='io'))
 
     g = Graph(d + '/route_firewall.json')
     r = {x['name']: x for x in g.g['routes']}

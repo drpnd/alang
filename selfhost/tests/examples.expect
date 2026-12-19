@@ -178,6 +178,9 @@
 | 84
 == graph_records 0
 | 800 lines, 2997
+== graph_spawn 0
+| 27
+| 111
 == graph_stages 0
 | 16 readings, 3390
 == graph_yields 0
@@ -362,6 +365,7 @@
 == tcp_client any
 == tcp_echo_graph runs
 == tcp_echo_server runs
+== tcp_echo_spawn runs
 == tcp_pipeline runs
 == test_arith_ops 86
 == test_bf16_load_loop 42

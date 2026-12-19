@@ -131,6 +131,24 @@ form.ed .msg:empty{display:none}
 form.ed .msg.bad,.ed.bad{color:#c0392b;white-space:pre-wrap;font-size:13px}
 .ed.bad pre{white-space:pre-wrap;overflow-wrap:anywhere}
 form.ed .ports{display:grid;gap:8px}
+/* the live view: what the program that runs does */
+#args{font:14px system-ui,sans-serif;padding:5px 9px;border:1.5px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);width:11em}
+.editing #runst{font-size:13px;color:var(--slate)}
+#runst.bad{color:#c0392b;font-weight:600}
+#out{position:fixed;left:262px;bottom:12px;max-width:min(640px,calc(100vw - 660px));max-height:28vh;overflow:auto;margin:0;padding:8px 12px;border:1.5px solid var(--line);border-radius:8px;background:var(--bg);opacity:.95;white-space:pre-wrap;z-index:2}
+.lvt{font-size:11.5px;font-weight:700;fill:var(--slate)}
+.lvt.lv-run{fill:light-dark(#1d7a3a,#5bd17f)}
+.lvt.lv-room{fill:light-dark(#c0392b,#ff7a6b)}
+.lvt.lv-io{fill:light-dark(#9a6200,#ffc24a)}
+.nd.lv-run .bx{stroke:light-dark(#1d7a3a,#5bd17f);stroke-width:2.6}
+.nd.lv-room .bx{stroke:light-dark(#c0392b,#ff7a6b);stroke-width:2.6}
+.nd.lv-io .bx{stroke:light-dark(#9a6200,#ffc24a);stroke-width:2.6}
+.nd.lv-done{opacity:.55}
+.e.lv-full{stroke:light-dark(#c0392b,#ff7a6b)}
+.e.lv-some{stroke:light-dark(#1d7a3a,#5bd17f)}
+.e.lv-ended{opacity:.4;stroke-dasharray:4 4}
+.lb.lv-full text{fill:light-dark(#c0392b,#ff7a6b)}
+.lb.lv-some text{fill:light-dark(#1d7a3a,#5bd17f)}
 </style>
 </head>
 <body>
@@ -147,6 +165,10 @@ form.ed .ports{display:grid;gap:8px}
 <span id="msg" role="status" aria-live="polite"></span>
 <button id="undo" class="ed-only" type="button" title="Undo the last edit of the source">Undo</button>
 <button id="redo" class="ed-only" type="button" title="Do the edit again">Redo</button>
+<input id="args" class="ed-only" type="text" placeholder="arguments" aria-label="Arguments of the program" autocomplete="off">
+<button id="run" class="ed-only" type="button" title="Build the program, run it, and show on its graph what each node and edge does">Run</button>
+<button id="stop" class="ed-only" type="button" title="Stop the program" disabled>Stop</button>
+<span id="runst" class="ed-only" role="status" aria-live="polite"></span>
 </header>
 <nav id="side" aria-label="Views and functions">
 <input id="q" type="search" placeholder="Find a function" aria-label="Find a function">
@@ -161,6 +183,7 @@ form.ed .ports{display:grid;gap:8px}
 <p id="err"></p>
 </div>
 <svg id="g" role="img" aria-label="The graph of the program"></svg>
+<pre id="out" hidden aria-label="The output of the program"></pre>
 </main>
 <aside id="info" aria-live="polite"></aside>
 </div>

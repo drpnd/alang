@@ -119,7 +119,10 @@ struct GraphEdge {
                         // the writers here have finished and it does not
                         // know it otherwise
     room: i64,          // how many values may be here at once
-    count: i64          // how many have come, on a host of a group
+    count: i64,         // how many have come, on a host of a group
+    tag: i64,           // the GraphTag of the graph whose block has it
+                        // (0: the graph of the program), and its number
+    at: i64             // among the edges of the block, for the live view
 }
 
 struct GraphNode {
@@ -131,7 +134,77 @@ struct GraphNode {
     reads: i64,         // its ports: the first of the edges it reads
     writes: i64,        // and of those it writes; 0 for none
     group: i64,         // 1 when its host is a group
-    made: i64           // the closure that makes the coroutine of a copy
+    made: i64,          // the closure that makes the coroutine of a copy
+    short: string,      // its name in its block, without the graphs around
+    tag: i64,           // the GraphTag of the graph whose block has it
+    at: i64,            // (0: the program's), and its number among the
+                        // nodes of the block
+    spawn: i64,         // for spawn NAME its GraphSpawn, else 0
+    first: i64          // in a new copy of a graph that spawn starts, the
+                        // coroutine that is its first copy, or 0
+}
+
+// Where a graph stands in another one, for the live view: the use of the
+// graph name as the node number at of the block g, inside the use up (0:
+// in the graph of the program).
+struct GraphTag {
+    up: i64,
+    g: string,
+    at: i64,
+    name: string
+}
+
+// spawn NAME, a node that starts a new NAME for every value of the edge
+// it reads (graph_spawner): a coroutine, or a copy of a graph.
+struct GraphSpawn {
+    node: i64,          // its number
+    f: i64,             // the closure that makes a new one from a value
+    kind: i64,          // 0: a coroutine, 1: a graph
+    limit: i64,         // how many may run at once; 0: no limit
+    room: i64,          // with a limit, a channel of so many tokens
+    box: i64,           // the bytes of a value that is a struct or a slice
+    made: i64,          // how many it has started
+    live: i64,          // and how many of them run
+    inst: i64,          // the GraphInst that it stands in, or 0
+    mark: i64,          // for the live view: the line whose sums acc has,
+    first: i64,         // the first copy of that line, and acc_room
+    acc: i64,           // GraphLive from acc on
+    acc_room: i64
+}
+
+// A copy of a graph (or a coroutine) that spawn has started.  Its nodes,
+// edges and ports have numbers of their own: (slot + 1) << 32 and the
+// place in its tables (graph_e, graph_n, graph_p).  Its memory is an
+// arena, which goes back when its last coroutine has ended.
+struct GraphInst {
+    slot: i64,
+    spawn: *GraphSpawn,
+    up: i64,            // the GraphInst of the spawn node, or 0
+    k: i64,             // its number among those of the spawn node
+    arena: i64,
+    edge: *GraphEdge,
+    edges: i64,
+    edge_room: i64,
+    node: *GraphNode,
+    nodes: i64,
+    node_room: i64,
+    port: *GraphPort,
+    ports: i64,
+    port_room: i64,
+    co: *GraphCopy,
+    cos: i64,
+    co_room: i64,
+    left: i64,          // its coroutines that have not ended, and the
+                        // copies that its spawn nodes started
+    tag: i64            // its GraphTag
+}
+
+// A coroutine of a GraphInst: copy k of it (-1: a helper of a part).
+struct GraphLink {
+    co: i64,
+    inst: *GraphInst,
+    k: i64,
+    next: i64
 }
 
 // One edge of a node, and the next port of the node (0: the last).
@@ -152,7 +225,8 @@ struct GraphCopy {
 struct GraphUse {
     prefix: string,     // in front of the names of its nodes and edges
     host: string,       // of the nodes that name none
-    copy: i64           // what graph_copy() was around it
+    copy: i64,          // what graph_copy() was around it
+    tag: i64            // its GraphTag
 }
 
 // What a copy of a node on a group of hosts writes to one edge.
@@ -206,6 +280,20 @@ let g_gr_group: i64 = 0     // 1 when this part is a host of a group
 let g_gr_work: *GraphWork = 0   // the copy that starts, for graph_reads
 let g_gr_made: i64 = 0      // the GraphPart of the copy that starts, or 0
                                 // and graph_writes: see graph_worker
+let g_gr_lockc: i64 = 0     // the lock of what follows, and of the tables
+                            // while the graph runs: a channel with one
+                            // token (graph_lock)
+let g_gr_lockw: i64 = 0     // two words for the live view
+let g_gr_mk: *GraphInst = 0     // the copy that spawn describes now, or 0
+let g_gr_insts: i64 = 0     // the GraphInst of each slot (0: free), 8
+let g_gr_nslot: i64 = 0     //   bytes each: how many slots there are
+let g_gr_free: i64 = 0      //   and the first free one, plus 1
+let g_gr_links: i64 = 0     // 4096 lists of GraphLink, by coroutine
+let g_gr_spawns: i64 = 0    // how many spawn nodes the program has
+let g_gr_ebb: i64 = 0       // a token when fewer coroutines run than
+                            // 65536, for spawn nodes that wait for it
+let g_gr_freev: i64 = 0     // the free slots, 8 bytes each
+let g_gr_slot_room: i64 = 0 // how many slots fit into the two tables
 
 // --- for the program -------------------------------------------------------
 
@@ -334,6 +422,9 @@ fn graph_begin(name: string, argc: i64, argv: i64) (r: i64) {
     mut g_gr_argc = argc
     mut g_gr_argv = argv
     mut g_gr_use = __malloc(64 * __size_of(GraphUse))
+    mut g_gr_lockw = __malloc(64)
+    mut g_gr_lockc = __chan_create(1)
+    mut r = __chan_send(g_gr_lockc, 1)
     mut r = msg_init()
     if argc > 0 {
         let first: i64 = __mem_load(argv)
@@ -345,8 +436,79 @@ fn graph_begin(name: string, argc: i64, argv: i64) (r: i64) {
             mut g_gr_show = 1
             mut g_gr_argc = argc - 1
             mut g_gr_argv = argv + 8
+        } else {
+            if graph_starts(__mem_load(argv + 8), "--graph-live=") == 1 {
+                mut r = graph_live_to(__mem_load(argv + 8) + 13)
+                mut g_gr_argc = argc - 1
+                mut g_gr_argv = argv + 8
+            }
         }
     }
+}
+
+// The lock of the tables while the graph runs: spawn adds to them, and
+// graph_ends and the live view look at them.  It is a channel with one
+// token: a coroutine takes it with while __chan_recv_b(g_gr_lockc) != 1
+// { } in its own code, so that it waits as for a value (a function would
+// not wait, ASSEMBLY.md), and a thread with graph_lock, which sleeps
+// meanwhile.  graph_unlock gives it back.
+fn graph_lock() (r: i64) {
+    while __chan_recv(g_gr_lockc) != 1 { mut r = __chan_wait_recv(g_gr_lockc) }
+    mut r = 0
+}
+fn graph_unlock() (r: i64) {
+    mut r = __chan_send(g_gr_lockc, 1)
+}
+
+// The records of the edge, the node and the port with the number e, i, p:
+// in the tables of the graph, or of a copy that spawn started.
+fn graph_inst_of(x: i64) (r: *GraphInst) {
+    mut r = __mem_load(g_gr_insts + ((x >> 32) - 1) * 8)
+}
+fn graph_e(e: i64) (r: *GraphEdge) {
+    if e < 4294967296 {
+        mut r = &g_gr_edge[e]
+    } else {
+        let t: *GraphInst = graph_inst_of(e)
+        let b: *GraphEdge = t.edge
+        mut r = &b[e & 4294967295]
+    }
+}
+fn graph_n(i: i64) (r: *GraphNode) {
+    if i < 4294967296 {
+        mut r = &g_gr_node[i]
+    } else {
+        let t: *GraphInst = graph_inst_of(i)
+        let b: *GraphNode = t.node
+        mut r = &b[i & 4294967295]
+    }
+}
+fn graph_p(p: i64) (r: *GraphPort) {
+    if p < 4294967296 {
+        mut r = &g_gr_port[p]
+    } else {
+        let t: *GraphInst = graph_inst_of(p)
+        let b: *GraphPort = t.port
+        mut r = &b[p & 4294967295]
+    }
+}
+
+// n bytes of zeros: from the arena of the copy that spawn describes, or
+// from the heap.
+fn graph_mem(n: i64) (r: i64) {
+    if g_gr_mk == 0 {
+        mut r = __malloc(n)
+    } else {
+        mut r = __arena_take(g_gr_mk.arena, n)
+        if r != 0 { for k in 0..(n + 7) / 8 { __mem_store(r + k * 8, 0) } }
+    }
+    if r == 0 { mut r = graph_fail("not enough memory") }
+}
+
+// A string of a copy that spawn describes lives in its arena.
+fn graph_keep_str(s: string) (r: string) {
+    mut r = s
+    if g_gr_mk != 0 { mut r = __arena_str(s, g_gr_mk.arena) }
 }
 
 // The name of a node or an edge of the graph that is described now.
@@ -354,18 +516,37 @@ fn graph_full(name: string) (r: string) {
     mut r = name
     if g_gr_depth > 0 && __byte_load(name, 0) != 0 {
         let u = &g_gr_use[g_gr_depth - 1]
-        mut r = __str_cat(u.prefix, name)
+        mut r = graph_keep_str(__str_cat(u.prefix, name))
+    }
+}
+
+// The block that has what is described now, and its GraphTag.
+fn graph_block() (r: string) {
+    mut r = g_gr_name
+    if g_gr_depth > 0 {
+        let u = &g_gr_use[g_gr_depth - 1]
+        let t: *GraphTag = u.tag
+        mut r = t.name
+    }
+}
+fn graph_tag() (r: i64) {
+    mut r = 0
+    if g_gr_depth > 0 {
+        let u = &g_gr_use[g_gr_depth - 1]
+        mut r = u.tag
     }
 }
 
 // What follows, up to graph_leave, describes a graph that stands in the
-// one described so far as the node name: number copy of its copies, on
-// the host ("": the host of the graph around it).
-fn graph_enter(name: string, host: string, copy: i64) (r: i64) {
+// one described so far as the node name, number at of its block: number
+// copy of its copies, on the host ("": the host of the graph around it).
+fn graph_enter(name: string, host: string, copy: i64, at: i64) (r: i64) {
     if g_gr_depth >= 64 { mut r = graph_fail("graphs stand in graphs 64 deep at most") }
     let u = &g_gr_use[g_gr_depth]
     let h: string = host
     let p: string = name
+    let tag: *GraphTag = graph_mem(__size_of(GraphTag))
+    mut *tag = GraphTag { up: graph_tag(), g: graph_block(), at: at, name: name }
     if copy > 0 { mut p = __str_cat(__str_cat(name, "#"), __str_fmt_int(copy)) }
     mut p = __str_cat(p, ".")
     if g_gr_depth > 0 {
@@ -374,7 +555,7 @@ fn graph_enter(name: string, host: string, copy: i64) (r: i64) {
         if __byte_load(h, 0) == 0 { mut h = around.host }
     }
     if __byte_load(h, 0) == 0 { mut h = "here" }
-    mut *u = GraphUse { prefix: p, host: h, copy: g_gr_copy }
+    mut *u = GraphUse { prefix: graph_keep_str(p), host: h, copy: g_gr_copy, tag: i64(tag) }
     mut g_gr_copy = copy
     mut g_gr_depth = g_gr_depth + 1
     mut r = 0
@@ -393,30 +574,70 @@ fn graph_uses(n: i64) (r: i64) {
     mut r = n
 }
 
-// One more edge: its number.
-fn graph_edge(name: string, type: string, size: i64, box: i64) (r: i64) {
+// A table of a copy that spawn describes grows in its arena.
+fn graph_mk_grow(p: i64, used: i64, room: i64, size: i64) (r: i64) {
+    mut r = graph_mem(room * size)
+    if p != 0 { let e: i64 = msg_move(r, p, used * size) }
+}
+
+// One more edge: its number.  at is its number among the edges of its
+// block.
+fn graph_edge(name: string, type: string, size: i64, box: i64, at: i64) (r: i64) {
     if size < 1 { mut r = graph_fail("the size of an edge is at least 1") }
     if size > 1048576 { mut r = graph_fail("the size of an edge is at most 1048576") }
-    if g_gr_edges >= 65535 { mut r = graph_fail("a graph has at most 65535 edges") }
-    if g_gr_edges >= g_gr_edge_room {
-        let room: i64 = graph_more_room(g_gr_edge_room)
-        mut g_gr_edge = graph_grow(i64(g_gr_edge), g_gr_edges, room, __size_of(GraphEdge))
-        mut g_gr_edge_room = room
+    let e: *GraphEdge = 0
+    if g_gr_mk == 0 {
+        if g_gr_edges >= 65535 { mut r = graph_fail("a graph has at most 65535 edges") }
+        if g_gr_edges >= g_gr_edge_room {
+            let room: i64 = graph_more_room(g_gr_edge_room)
+            mut g_gr_edge = graph_grow(i64(g_gr_edge), g_gr_edges, room, __size_of(GraphEdge))
+            mut g_gr_edge_room = room
+        }
+        mut e = &g_gr_edge[g_gr_edges]
+        mut r = g_gr_edges
+        mut g_gr_edges = g_gr_edges + 1
+    } else {
+        let t: *GraphInst = g_gr_mk
+        if t.edges >= t.edge_room {
+            let room: i64 = t.edge_room * 2 + 8
+            mut t.edge = graph_mk_grow(i64(t.edge), t.edges, room, __size_of(GraphEdge))
+            mut t.edge_room = room
+        }
+        let b: *GraphEdge = t.edge
+        mut e = &b[t.edges]
+        mut r = ((t.slot + 1) << 32) + t.edges
+        mut t.edges = t.edges + 1
     }
-    let e = &g_gr_edge[g_gr_edges]
-    mut *e = GraphEdge { name: graph_full(name), type: type, size: size, is_msg: graph_same(type, "msg"), box: box }
-    mut r = g_gr_edges
-    mut g_gr_edges = g_gr_edges + 1
+    mut *e = GraphEdge { name: graph_full(name), type: type, size: size, is_msg: graph_same(type, "msg"), box: box, tag: graph_tag(), at: at }
 }
 
 // One more node: its number.  The host "" is the host of the graph that
-// the node stands in, and here in the graph of the program.
-fn graph_node(name: string, host: string, copies: i64) (r: i64) {
+// the node stands in, and here in the graph of the program.  at is its
+// number among the nodes of its block.
+fn graph_node(name: string, host: string, copies: i64, at: i64) (r: i64) {
     if copies < 0 || copies > 4096 { mut r = graph_fail("a node has 1 to 4096 copies, or 0 for one per processor") }
-    if g_gr_nodes >= g_gr_node_room {
-        let room: i64 = graph_more_room(g_gr_node_room)
-        mut g_gr_node = graph_grow(i64(g_gr_node), g_gr_nodes, room, __size_of(GraphNode))
-        mut g_gr_node_room = room
+    let n: *GraphNode = 0
+    if g_gr_mk == 0 {
+        if g_gr_nodes >= g_gr_node_room {
+            let room: i64 = graph_more_room(g_gr_node_room)
+            mut g_gr_node = graph_grow(i64(g_gr_node), g_gr_nodes, room, __size_of(GraphNode))
+            mut g_gr_node_room = room
+        }
+        mut n = &g_gr_node[g_gr_nodes]
+        mut r = g_gr_nodes
+        mut g_gr_nodes = g_gr_nodes + 1
+    } else {
+        let t: *GraphInst = g_gr_mk
+        if __byte_load(host, 0) != 0 { mut r = graph_fail(__str_cat(name, ": a graph that spawn starts runs on the host of spawn, so its nodes name no host")) }
+        if t.nodes >= t.node_room {
+            let room: i64 = t.node_room * 2 + 8
+            mut t.node = graph_mk_grow(i64(t.node), t.nodes, room, __size_of(GraphNode))
+            mut t.node_room = room
+        }
+        let b: *GraphNode = t.node
+        mut n = &b[t.nodes]
+        mut r = ((t.slot + 1) << 32) + t.nodes
+        mut t.nodes = t.nodes + 1
     }
     let h: string = host
     if __byte_load(h, 0) == 0 {
@@ -426,15 +647,13 @@ fn graph_node(name: string, host: string, copies: i64) (r: i64) {
             mut h = u.host
         }
     }
-    let n = &g_gr_node[g_gr_nodes]
-    mut *n = GraphNode { name: graph_full(name), host: h, copies: copies }
-    mut r = g_gr_nodes
-    mut g_gr_nodes = g_gr_nodes + 1
+    mut *n = GraphNode { name: graph_full(name), host: h, copies: copies, short: name, tag: graph_tag(), at: at }
 }
 
 // The host of node i is a group.
 fn graph_group(i: i64) (r: i64) {
-    let n = &g_gr_node[i]
+    if g_gr_mk != 0 { mut r = graph_fail("a graph that spawn starts has no node on a group of hosts") }
+    let n = graph_n(i)
     mut n.group = 1
     mut r = 0
 }
@@ -442,39 +661,79 @@ fn graph_group(i: i64) (r: i64) {
 // The edge e behind the ports that begin with first (0: there is none
 // yet): the first port of the list.
 fn graph_port(first: i64, e: i64) (r: i64) {
-    if g_gr_ports >= g_gr_port_room {
-        let room: i64 = graph_more_room(g_gr_port_room)
-        mut g_gr_port = graph_grow(i64(g_gr_port), g_gr_ports, room, __size_of(GraphPort))
-        mut g_gr_port_room = room
+    let p: *GraphPort = 0
+    let at: i64 = 0
+    if g_gr_mk == 0 {
+        if g_gr_ports >= g_gr_port_room {
+            let room: i64 = graph_more_room(g_gr_port_room)
+            mut g_gr_port = graph_grow(i64(g_gr_port), g_gr_ports, room, __size_of(GraphPort))
+            mut g_gr_port_room = room
+        }
+        mut p = &g_gr_port[g_gr_ports]
+        mut at = g_gr_ports
+        mut g_gr_ports = g_gr_ports + 1
+    } else {
+        let t: *GraphInst = g_gr_mk
+        if t.ports >= t.port_room {
+            let room: i64 = t.port_room * 2 + 8
+            mut t.port = graph_mk_grow(i64(t.port), t.ports, room, __size_of(GraphPort))
+            mut t.port_room = room
+        }
+        let b: *GraphPort = t.port
+        mut p = &b[t.ports]
+        mut at = ((t.slot + 1) << 32) + t.ports
+        mut t.ports = t.ports + 1
     }
-    let p = &g_gr_port[g_gr_ports]
     mut *p = GraphPort { edge: e, next: 0 }
     mut r = first
     if first == 0 {
-        mut r = g_gr_ports
+        mut r = at
     } else {
-        let last = &g_gr_port[first]
-        while last.next != 0 { mut last = &g_gr_port[last.next] }
-        mut last.next = g_gr_ports
+        let last = graph_p(first)
+        while last.next != 0 { mut last = graph_p(last.next) }
+        mut last.next = at
     }
-    mut g_gr_ports = g_gr_ports + 1
 }
 fn graph_in(i: i64, e: i64) (r: i64) {
-    let n = &g_gr_node[i]
-    mut n.reads = graph_port(n.reads, e)
+    let n = graph_n(i)
+    let first: i64 = n.reads
+    mut first = graph_port(first, e)
+    // the table of nodes may not move, but that of ports may: n is still
+    // the node
+    mut n.reads = first
     mut r = 0
 }
 fn graph_out(i: i64, e: i64) (r: i64) {
-    let n = &g_gr_node[i]
-    mut n.writes = graph_port(n.writes, e)
+    let n = graph_n(i)
+    let first: i64 = n.writes
+    mut first = graph_port(first, e)
+    mut n.writes = first
     mut r = 0
 }
 
 // The closure f makes the coroutine of a copy of node i: graph_run calls
 // it once for every copy that runs here.
 fn graph_made(i: i64, f: i64) (r: i64) {
-    let n = &g_gr_node[i]
+    let n = graph_n(i)
     mut n.made = f
+    mut r = 0
+}
+
+// Node i is spawn NAME: for every value of the edge it reads it calls the
+// closure that graph_made gave it, which makes a coroutine (kind 0) or
+// describes a new copy of a graph (kind 1); at most limit of them run at
+// once (0: no limit).
+fn graph_spawns(i: i64, kind: i64, limit: i64) (r: i64) {
+    if limit < 0 { mut r = graph_fail("spawn NAME[N] starts at most N at once: N is 1 or more") }
+    let n = graph_n(i)
+    let s: *GraphSpawn = graph_mem(__size_of(GraphSpawn))
+    mut *s = GraphSpawn { node: i, f: n.made, kind: kind, limit: limit, inst: i64(g_gr_mk) }
+    if limit > 0 {
+        mut s.room = __chan_create(limit)
+        for k in 0..limit { let e: i64 = __chan_send(s.room, 1) }
+    }
+    mut n.spawn = i64(s)
+    mut g_gr_spawns = g_gr_spawns + 1
     mut r = 0
 }
 
@@ -561,6 +820,7 @@ fn graph_json(b: *Buf) (r: i64) {
         mut r = buf_str(b, "\",\"copies\":")
         mut r = buf_num(b, n.copies)
         if n.group == 1 { mut r = buf_str(b, ",\"group\":true") }
+        if n.spawn != 0 { mut r = buf_str(b, ",\"spawn\":true") }
         mut r = buf_str(b, ",\"reads\":[")
         mut r = graph_json_ports(b, n.reads)
         mut r = buf_str(b, "],\"writes\":[")
@@ -591,8 +851,8 @@ fn graph_write(fd: i64, p: i64, n: i64) (r: i64) {
 fn graph_count(first: i64, copies: i64, way: i64) (r: i64) {
     let p: i64 = first
     while p != 0 {
-        let port = &g_gr_port[p]
-        let e = &g_gr_edge[port.edge]
+        let port = graph_p(p)
+        let e = graph_e(port.edge)
         if way == 0 {
             mut e.writers = e.writers + copies
             if copies == 0 { mut e.far_writers = 1 }
@@ -626,6 +886,9 @@ fn graph_link() (r: i64) {
             if copies == 0 { mut copies = __cpu_count() }
             if copies < 1 { mut copies = 1 }
             if n.group == 1 && g_gr_part != 0 { mut g_gr_group = 1 }
+            if n.spawn != 0 && g_gr_part != 0 {
+                mut r = graph_fail(__str_cat(n.name, ": spawn runs in a graph of one process, not in one that a daemon runs on several hosts"))
+            }
         }
         mut n.here = copies
         mut g_gr_left = g_gr_left + copies
@@ -681,12 +944,12 @@ fn graph_link() (r: i64) {
 // The channels of the edge e for a node here.  On a host of a group they
 // are those of the copy alone.
 fn graph_reads(e: i64) (r: i64) {
-    let edge = &g_gr_edge[e]
+    let edge = graph_e(e)
     mut r = edge.rd
     if g_gr_group == 1 { mut r = g_gr_work.rd }
 }
 fn graph_writes(e: i64) (r: i64) {
-    let edge = &g_gr_edge[e]
+    let edge = graph_e(e)
     mut r = edge.wr
     if g_gr_group == 1 {
         let o = g_gr_work.outs
@@ -697,7 +960,7 @@ fn graph_writes(e: i64) (r: i64) {
 
 // 1 while copies of node i are to be started here.
 fn graph_more(i: i64) (r: i64) {
-    let n = &g_gr_node[i]
+    let n = graph_n(i)
     mut r = 0
     mut g_gr_copy = n.started
     if n.started < n.here {
@@ -708,7 +971,7 @@ fn graph_more(i: i64) (r: i64) {
 
 // The coroutine c is the next copy of node i.
 fn graph_start(i: i64, c: i64) (r: i64) {
-    let n = &g_gr_node[i]
+    let n = graph_n(i)
     let co: i64 = c
     if co == 0 { mut r = graph_fail("a node cannot start: not enough memory, or too many arguments") }
     if g_gr_group == 1 {
@@ -717,12 +980,46 @@ fn graph_start(i: i64, c: i64) (r: i64) {
         if co == 0 { mut r = graph_fail("not enough memory") }
     }
     mut n.started = n.started + 1
-    let k = &g_gr_co[g_gr_cos]
-    mut *k = GraphCopy { co: co, node: i, part: g_gr_made }
+    if i < 4294967296 {
+        let k = &g_gr_co[g_gr_cos]
+        mut *k = GraphCopy { co: co, node: i, part: g_gr_made }
+        mut g_gr_cos = g_gr_cos + 1
+    } else {
+        // a copy of a node of a copy that spawn started
+        let t: *GraphInst = graph_inst_of(i)
+        if t.cos >= t.co_room {
+            let room: i64 = t.co_room * 2 + 8
+            mut t.co = graph_mk_grow(i64(t.co), t.cos, room, __size_of(GraphCopy))
+            mut t.co_room = room
+        }
+        let b: *GraphCopy = t.co
+        let k = &b[t.cos]
+        mut *k = GraphCopy { co: co, node: i, part: g_gr_made }
+        mut r = graph_link_add(co, t, t.cos)
+        mut t.cos = t.cos + 1
+    }
     mut g_gr_made = 0
-    mut g_gr_cos = g_gr_cos + 1
     __sched_spawn(g_gr_q, co)
     mut r = 0
+}
+
+// The coroutine of the next copy of node i: the closure of the node makes
+// it; spawn NAME has a coroutine of this library.
+fn graph_copy_of(i: i64) (r: i64) {
+    let n = graph_n(i)
+    if n.spawn != 0 {
+        let s: *GraphSpawn = n.spawn
+        let p = graph_p(n.reads)
+        let e = graph_e(p.edge)
+        mut s.box = e.box
+        mut r = __coro_create(graph_spawner, graph_reads(p.edge), s)
+    } else {
+        if n.first != 0 && n.started == 0 {
+            mut r = n.first
+        } else {
+            mut r = __call_fn(n.made)
+        }
+    }
 }
 
 // A coroutine of this library.
@@ -739,16 +1036,22 @@ fn graph_run() (r: i64) {
     if __target_os() == 3 { mut web = 1 }
     mut r = graph_link()
     while i < g_gr_nodes {
-        let n = &g_gr_node[i]
-        let f: i64 = n.made
         while graph_more(i) == 1 {
-            let c: i64 = __call_fn(f)
+            let c: i64 = graph_copy_of(i)
             mut r = graph_start(i, c)
         }
         mut i = i + 1
     }
     mut g_gr_copy = 0
-    mut g_gr_end = __chan_create(g_gr_left + g_gr_edges * 2 + 8)
+    // every coroutine that ends comes through this channel: with spawn,
+    // up to 131072 may run at once (graph_instance)
+    let ends: i64 = g_gr_left + g_gr_edges * 2 + 8
+    if g_gr_spawns > 0 {
+        mut ends = ends + 131072
+        mut g_gr_links = __malloc(4096 * 8)
+        mut g_gr_ebb = __chan_create(64)
+    }
+    mut g_gr_end = __chan_create(ends)
     // the scheduler sends every coroutine that has finished there
     __mem_store(g_gr_q + 2288, g_gr_end)
     if g_gr_part != 0 {
@@ -806,7 +1109,9 @@ fn graph_run() (r: i64) {
         // a part waits for its daemon as well; alone, a graph in which
         // every node waits has come to its end
         if g_gr_part == 0 && g_gr_keep == 0 { __mem_store(g_gr_q + 88, 1) }
+        mut r = graph_live_start()
         mut i = __sched_run(g_gr_q)
+        mut r = graph_live_stop()
         mut r = 0
         if i > 0 && __mem_load(g_gr_q + 96) == 1 { mut r = graph_stuck() }
     }
@@ -815,16 +1120,24 @@ fn graph_run() (r: i64) {
 // --- a graph that cannot go on ----------------------------------------------
 
 // The name of the first node that writes the edge e (way 0) or reads it
-// (way 1).
+// (way 1): among the nodes of the graph, or of the copy that spawn
+// started that has e.
 fn graph_end_of(e: i64, way: i64) (r: string) {
     let i: i64 = 0
+    let count: i64 = g_gr_nodes
+    let base: i64 = 0
     mut r = "?"
-    while i < g_gr_nodes {
-        let n = &g_gr_node[g_gr_nodes - 1 - i]
+    if e >= 4294967296 {
+        let t: *GraphInst = graph_inst_of(e)
+        mut count = t.nodes
+        mut base = (e >> 32) << 32
+    }
+    while i < count {
+        let n = graph_n(base + count - 1 - i)
         let p: i64 = n.writes
         if way == 1 { mut p = n.reads }
         while p != 0 {
-            let port = &g_gr_port[p]
+            let port = graph_p(p)
             if port.edge == e { mut r = n.name }
             mut p = port.next
         }
@@ -832,19 +1145,36 @@ fn graph_end_of(e: i64, way: i64) (r: string) {
     }
 }
 
-// "the edge NAME" for the channel ch into the buffer b.
-fn graph_edge_text(b: *Buf, ch: i64) (r: i64) {
+// The number of the edge whose channel is ch, or -1.
+fn graph_edge_of(ch: i64) (r: i64) {
     let i: i64 = 0
-    let found: i64 = 0 - 1
+    mut r = 0 - 1
     while i < g_gr_edges {
         let e = &g_gr_edge[i]
-        if e.rd == ch || e.wr == ch { mut found = i }
+        if e.rd == ch || e.wr == ch { mut r = i }
         mut i = i + 1
     }
+    mut i = 0
+    while r < 0 && i < g_gr_nslot {
+        let t: *GraphInst = __mem_load(g_gr_insts + i * 8)
+        if t != 0 {
+            let eb: *GraphEdge = t.edge
+            for k in 0..t.edges {
+                let e = &eb[k]
+                if e.rd == ch { mut r = ((i + 1) << 32) + k }
+            }
+        }
+        mut i = i + 1
+    }
+}
+
+// "the edge NAME" for the channel ch into the buffer b.
+fn graph_edge_text(b: *Buf, ch: i64) (r: i64) {
+    let found: i64 = graph_edge_of(ch)
     if found < 0 {
         mut r = buf_str(b, "a channel of its own")
     } else {
-        let e = &g_gr_edge[found]
+        let e = graph_e(found)
         mut r = buf_str(b, "the edge ")
         if __byte_load(e.name, 0) != 0 {
             mut r = buf_str(b, e.name)
@@ -876,6 +1206,39 @@ fn graph_waiter(c: *GraphCopy) (r: i64) {
             }
         }
     }
+}
+
+// What the node n waits for, whose coroutine co (same copies of it)
+// stopped: a line into the buffer b.
+fn graph_wait_line(b: *Buf, n: *GraphNode, co: i64, same: i64) (r: i64) {
+    let why: i64 = __mem_load(co + 32)
+    let ch: i64 = __mem_load(co + 40)
+    mut r = buf_str(b, "  ")
+    mut r = buf_str(b, n.name)
+    if same > 1 {
+        mut r = buf_str(b, " (")
+        mut r = buf_num(b, same)
+        mut r = buf_str(b, " copies)")
+    }
+    let s: *GraphSpawn = n.spawn
+    if why == 1 {
+        mut r = buf_str(b, " waits for room in ")
+        mut r = graph_edge_text(b, ch)
+    } else {
+        if why == 2 && s != 0 && ch == s.room {
+            mut r = buf_str(b, " waits for one of the ")
+            mut r = buf_num(b, s.live)
+            mut r = buf_str(b, " it started to end")
+        } else {
+            if why == 2 {
+                mut r = buf_str(b, " waits for a value of ")
+                mut r = graph_edge_text(b, ch)
+            } else {
+                mut r = buf_str(b, " waits")
+            }
+        }
+    }
+    mut r = buf_byte(b, 10)
 }
 
 // Every node waits for an edge, and nothing will come: say who waits for
@@ -910,29 +1273,24 @@ fn graph_stuck() (r: i64) {
                 mut j = j + 1
             }
             if first == 1 {
-                if lines < 32 {
-                    let n = &g_gr_node[c.node]
-                    mut r = buf_str(b, "  ")
-                    mut r = buf_str(b, n.name)
-                    if same > 1 {
-                        mut r = buf_str(b, " (")
-                        mut r = buf_num(b, same)
-                        mut r = buf_str(b, " copies)")
-                    }
-                    if why == 1 {
-                        mut r = buf_str(b, " waits for room in ")
-                        mut r = graph_edge_text(b, ch)
-                    } else {
-                        if why == 2 {
-                            mut r = buf_str(b, " waits for a value of ")
-                            mut r = graph_edge_text(b, ch)
-                        } else {
-                            mut r = buf_str(b, " waits")
-                        }
-                    }
-                    mut r = buf_byte(b, 10)
-                }
+                if lines < 32 { mut r = graph_wait_line(b, &g_gr_node[c.node], co, same) }
                 mut lines = lines + 1
+            }
+        }
+        mut k = k + 1
+    }
+    // the copies that spawn started
+    mut k = 0
+    while k < g_gr_nslot {
+        let t: *GraphInst = __mem_load(g_gr_insts + k * 8)
+        if t != 0 {
+            let cb: *GraphCopy = t.co
+            for j in 0..t.cos {
+                let c = &cb[j]
+                if c.co != 0 {
+                    if lines < 32 { mut r = graph_wait_line(b, graph_n(c.node), graph_waiter(c), 1) }
+                    mut lines = lines + 1
+                }
             }
         }
         mut k = k + 1
@@ -1018,8 +1376,8 @@ fn graph_no_reader(e: *GraphEdge) (r: i64) {
 fn graph_ended_at(first: i64, way: i64) (r: i64) {
     let p: i64 = first
     while p != 0 {
-        let port = &g_gr_port[p]
-        let e = &g_gr_edge[port.edge]
+        let port = graph_p(p)
+        let e = graph_e(port.edge)
         if way == 0 {
             mut e.writers = e.writers - 1
             if e.writers == 0 { mut r = graph_no_writer(e) }
@@ -1032,20 +1390,42 @@ fn graph_ended_at(first: i64, way: i64) (r: i64) {
     mut r = 0
 }
 
-// The coroutine c has finished.
+// The coroutine c has finished.  The caller holds the lock.
 fn graph_ended(c: i64) (r: i64) {
     let i: i64 = 0
-    while i < g_gr_cos {
-        let k = &g_gr_co[i]
-        if k.co == c {
-            let n = &g_gr_node[k.node]
+    let l: *GraphLink = 0
+    if g_gr_links != 0 { mut l = graph_link_find(c) }
+    if l != 0 {
+        // a coroutine of a copy that spawn started
+        let t: *GraphInst = l.inst
+        if l.k >= 0 {
+            let b: *GraphCopy = t.co
+            let k = &b[l.k]
+            let n = graph_n(k.node)
             mut r = graph_ended_at(n.writes, 0)
             mut r = graph_ended_at(n.reads, 1)
-            mut i = g_gr_cos
+            mut k.co = 0
+            // a helper of merge goes back with the copy: graph_waiter
+            // looks at it until then
+            mut r = graph_free_co(c)
         }
-        mut i = i + 1
+        mut r = graph_link_drop(c)
+        mut t.left = t.left - 1
+        if t.left == 0 { mut r = graph_inst_end(t) }
+    } else {
+        while i < g_gr_cos {
+            let k = &g_gr_co[i]
+            if k.co == c {
+                let n = &g_gr_node[k.node]
+                mut r = graph_ended_at(n.writes, 0)
+                mut r = graph_ended_at(n.reads, 1)
+                mut i = g_gr_cos
+            }
+            mut i = i + 1
+        }
     }
     mut g_gr_left = g_gr_left - 1
+    if g_gr_ebb != 0 && g_gr_left < 65536 && __chan_len(g_gr_ebb) < 64 { mut r = __chan_send(g_gr_ebb, 1) }
     mut r = 0
 }
 
@@ -1076,7 +1456,9 @@ coro graph_ends() {
     let s: i64 = 0
     while g_gr_left > 0 {
         if __chan_wait_recv(g_gr_end) == 1 {
+            while __chan_recv_b(g_gr_lockc) != 1 { }
             mut s = graph_ended(__chan_recv(g_gr_end))
+            mut s = __chan_send(g_gr_lockc, 1)
             mut e = graph_to_tell()
             while e != 0 {
                 mut s = __chan_send_b(g_gr_out, e)
@@ -1087,6 +1469,601 @@ coro graph_ends() {
     if g_gr_part != 0 {
         mut s = __chan_send_b(g_gr_out, graph_frame(90, 0, 0, 0))
         mut s = __chan_close(g_gr_out)
+    }
+}
+
+// --- spawn: a new coroutine or graph for every value -------------------------
+//
+// spawn NAME is a node whose coroutine, graph_spawner, reads one edge.  For
+// every value it calls the closure of the node, which makes a coroutine of
+// NAME or describes a new copy of the graph NAME (graph_instance).  The
+// copy has tables of its own (GraphInst), linked to the edges of the spawn
+// node, which it writes as the node does: an edge of the spawn node ends
+// when the node and all copies have ended.  When the last coroutine of a
+// copy has ended, its memory goes back (graph_inst_end).  All this happens
+// under graph_lock, with graph_ends, which looks at the tables when a
+// coroutine ends.
+
+// The list of GraphLink of the coroutine c.
+fn graph_link_head(c: i64) (r: i64) {
+    mut r = g_gr_links + (((c >> 4) ^ (c >> 14) ^ (c >> 24)) & 4095) * 8
+}
+
+// The coroutine c is copy k of t (-1: a helper of a part of t): one more
+// that t and the graph wait for.
+fn graph_link_add(c: i64, t: *GraphInst, k: i64) (r: i64) {
+    let l: *GraphLink = __arena_take(t.arena, __size_of(GraphLink))
+    if l == 0 { mut r = graph_fail("not enough memory") }
+    let h: i64 = graph_link_head(c)
+    mut *l = GraphLink { co: c, inst: t, k: k, next: __mem_load(h) }
+    __mem_store(h, i64(l))
+    mut t.left = t.left + 1
+    mut g_gr_left = g_gr_left + 1
+    mut r = 0
+}
+
+fn graph_link_find(c: i64) (r: *GraphLink) {
+    let l: *GraphLink = __mem_load(graph_link_head(c))
+    while l != 0 && l.co != c { mut l = l.next }
+    mut r = l
+}
+
+fn graph_link_drop(c: i64) (r: i64) {
+    let h: i64 = graph_link_head(c)
+    let l: *GraphLink = __mem_load(h)
+    if l != 0 {
+        if l.co == c {
+            __mem_store(h, l.next)
+        } else {
+            let prev: *GraphLink = l
+            mut l = l.next
+            while l != 0 && l.co != c {
+                mut prev = l
+                mut l = l.next
+            }
+            if l != 0 { mut prev.next = l.next }
+        }
+    }
+    mut r = 0
+}
+
+// The frame of the coroutine c, which has finished, goes back: its size
+// stands before the code of the coroutine.  On a page a frame is not of
+// that form, and stays.
+fn graph_free_co(c: i64) (r: i64) {
+    mut r = 0
+    if __target_os() != 3 { mut r = __release(c, __mem_load(__mem_load(c + 8) - 8) & 4294967295) }
+}
+
+// A new GraphInst in a free slot.
+fn graph_inst_new() (r: *GraphInst) {
+    let slot: i64 = 0
+    if g_gr_free > 0 {
+        mut g_gr_free = g_gr_free - 1
+        mut slot = __mem_load(g_gr_freev + g_gr_free * 8)
+    } else {
+        if g_gr_nslot >= g_gr_slot_room {
+            let room: i64 = g_gr_slot_room * 2 + 64
+            mut g_gr_insts = graph_grow(g_gr_insts, g_gr_nslot, room, 8)
+            mut g_gr_freev = graph_grow(g_gr_freev, g_gr_nslot, room, 8)
+            mut g_gr_slot_room = room
+        }
+        mut slot = g_gr_nslot
+        mut g_gr_nslot = g_gr_nslot + 1
+    }
+    mut r = __malloc(__size_of(GraphInst))
+    if r == 0 { let e: i64 = graph_fail("not enough memory") }
+    mut *r = GraphInst { slot: slot, arena: __arena_new() }
+    if r.arena == 0 { let e: i64 = graph_fail("not enough memory") }
+    __mem_store(g_gr_insts + slot * 8, i64(r))
+}
+
+// The value v of the spawn node s: start a new copy of what it starts.
+// The caller holds the lock.
+fn graph_instance(s: *GraphSpawn, v: i64) (r: i64) {
+    let n = graph_n(s.node)
+    let t: *GraphInst = graph_inst_new()
+    mut t.spawn = s
+    mut t.up = s.inst
+    mut t.k = s.made
+    if s.inst != 0 {
+        let up: *GraphInst = s.inst
+        mut up.left = up.left + 1
+    }
+    mut s.made = s.made + 1
+    mut s.live = s.live + 1
+    mut g_gr_mk = t
+    // it stands in the block of the spawn node as that node, NAME#K
+    let tag: *GraphTag = graph_mem(__size_of(GraphTag))
+    let blk: string = g_gr_name
+    if n.tag != 0 {
+        let around: *GraphTag = n.tag
+        mut blk = around.name
+    }
+    mut *tag = GraphTag { up: n.tag, g: blk, at: n.at, name: n.short }
+    mut t.tag = i64(tag)
+    let p: string = graph_keep_str(__str_cat(__str_cat(n.name, "#"), __str_fmt_int(t.k)))
+    let u = &g_gr_use[0]
+    mut *u = GraphUse { prefix: graph_keep_str(__str_cat(p, ".")), host: n.host, copy: 0, tag: i64(tag) }
+    mut g_gr_copy = t.k
+    mut g_gr_depth = 1
+    let c: i64 = __call_fn(s.f, v)
+    mut g_gr_depth = 0
+    mut g_gr_copy = 0
+    if s.kind == 0 {
+        // a coroutine: one node, which writes the edges of the spawn node
+        if c == 0 { mut r = graph_fail(__str_cat(n.name, ": a node cannot start: not enough memory, or too many arguments")) }
+        let i: i64 = graph_node(n.short, "", 1, n.at)
+        let q: i64 = n.writes
+        while q != 0 {
+            let port = graph_p(q)
+            mut r = graph_out(i, port.edge)
+            mut q = port.next
+        }
+        let m = graph_n(i)
+        mut m.name = p
+        mut m.host = n.host
+        mut m.tag = n.tag
+        mut m.first = c
+    }
+    // its nodes count at their edges, and its own edges get channels
+    let nb: *GraphNode = t.node
+    for k in 0..t.nodes {
+        let m = &nb[k]
+        let copies: i64 = m.copies
+        if copies == 0 { mut copies = __cpu_count() }
+        if copies < 1 { mut copies = 1 }
+        mut m.here = copies
+        mut r = graph_count(m.writes, copies, 0)
+        mut r = graph_count(m.reads, copies, 1)
+    }
+    let eb: *GraphEdge = t.edge
+    for k in 0..t.edges {
+        let e = &eb[k]
+        mut e.rd = __chan_create(e.size)
+        if e.rd == 0 { mut r = graph_fail("not enough memory") }
+        mut e.wr = e.rd
+    }
+    for k in 0..t.nodes {
+        let i: i64 = ((t.slot + 1) << 32) + k
+        while graph_more(i) == 1 {
+            let co: i64 = graph_copy_of(i)
+            mut r = graph_start(i, co)
+        }
+    }
+    mut g_gr_copy = 0
+    mut g_gr_mk = 0
+    if t.left == 0 { mut r = graph_inst_end(t) }
+    if g_gr_left > 131072 {
+        mut r = graph_fail(__str_cat(n.name, ": more than 131072 coroutines would run at once"))
+    }
+    // NAME has its own copy of a struct
+    if s.box > 0 && v != 0 { mut r = __heap_free(v, s.box) }
+    mut r = 0
+}
+
+// All coroutines of the copy t have ended, and all copies that its spawn
+// nodes started: give back what it had.
+fn graph_inst_end(t: *GraphInst) (r: i64) {
+    let eb: *GraphEdge = t.edge
+    for k in 0..t.edges {
+        let e = &eb[k]
+        if e.rd != 0 { mut r = __release(e.rd, 80 + e.size * 8) }
+    }
+    let nb: *GraphNode = t.node
+    for k in 0..t.nodes {
+        let n = &nb[k]
+        if n.spawn != 0 {
+            let sp: *GraphSpawn = n.spawn
+            if sp.room != 0 { mut r = __release(sp.room, 80 + sp.limit * 8) }
+            if sp.acc != 0 { mut r = __release(sp.acc, sp.acc_room * __size_of(GraphLive)) }
+        }
+    }
+    // the coroutines that parts resume, and the helpers of merge
+    let cb: *GraphCopy = t.co
+    for k in 0..t.cos {
+        let c = &cb[k]
+        if c.part != 0 {
+            let p: *GraphPart = c.part
+            if p.kind == 11 && p.f != 0 { mut r = graph_free_co(p.f) }
+            if p.done != 0 { mut r = __release(p.done, 80 + p.nin * 8) }
+            if p.helpers != 0 {
+                for j in 0..p.nin { mut r = graph_free_co(__mem_load(p.helpers + j * 8)) }
+            }
+        }
+    }
+    let s: *GraphSpawn = t.spawn
+    mut s.live = s.live - 1
+    if s.limit > 0 { mut r = __chan_send(s.room, 1) }
+    let up: i64 = t.up
+    __mem_store(g_gr_insts + t.slot * 8, 0)
+    __mem_store(g_gr_freev + g_gr_free * 8, t.slot)
+    mut g_gr_free = g_gr_free + 1
+    mut r = __arena_free(t.arena)
+    mut r = __release(i64(t), __size_of(GraphInst))
+    if up != 0 {
+        let u: *GraphInst = up
+        mut u.left = u.left - 1
+        if u.left == 0 { mut r = graph_inst_end(u) }
+    }
+    mut r = 0
+}
+
+// The coroutine of spawn s, which reads the edge from.
+coro graph_spawner(from: chan<i64>, s: *GraphSpawn) {
+    let e: i64 = 0
+    for v in from {
+        // with a limit, a token for every copy that runs
+        if s.limit > 0 { mut e = __chan_recv_b(s.room) }
+        // with 65536 coroutines or more, it waits until fewer run: every
+        // one that ends with fewer gives a token
+        while g_gr_left >= 65536 { mut e = __chan_recv_b(g_gr_ebb) }
+        while __chan_recv_b(g_gr_lockc) != 1 { }
+        mut e = graph_instance(s, v)
+        mut e = __chan_send(g_gr_lockc, 1)
+    }
+}
+
+// --- the live view ----------------------------------------------------------
+//
+// PROGRAM --graph-live=WHERE ARGUMENTS runs the graph and says what it does:
+// a line of JSON about every 100 ms, and one at its end, to WHERE, a
+// descriptor (a number) or a file.  tools/graphview (graphedit.py) runs a
+// program so and draws the lines on its graph (FORMAT.md, "The live
+// view").  A thread of its own writes them; on a page there is none.
+//
+//   {"graph":"main","t":1200,"end":0,"workers":4,"busy":1,
+//    "nodes":[{"name":"square","in":[["main",2]],"copies":4,"run":1,
+//              "value":3,"room":0,"io":0,"done":0,
+//              "waits":"a value of the edge work"}, ...],
+//    "edges":[{"name":"work","in":[["main",0]],"size":8,"len":8,
+//              "writers":1,"readers":4}, ...]}
+//
+// "in" says where a node or an edge stands: the use of a graph in a
+// graph, each [BLOCK, NUMBER], down to the node itself, number NUMBER
+// among the nodes (or edges) of the block BLOCK, as --emit-graph has them.
+// The copies of a node are counted by what they do: run (or may run),
+// wait for a value (value), for room in an edge (room), for a descriptor
+// (io), or have ended (done).  The nodes and edges of the copies that one
+// spawn node started are summed, "of" of them; the spawn node itself has
+// "spawn":{"live":L,"made":M}.
+
+struct GraphLive {
+    copies: i64,
+    run: i64,
+    value: i64,
+    room: i64,
+    io: i64,
+    done: i64,
+    wait: i64,          // the coroutine of a copy that waits for an edge
+    len: i64,           // for an edge: the values in it, its size, and
+    size: i64,          // how many copies of nodes still write it and
+    writers: i64,       // read it
+    readers: i64
+}
+
+let g_gr_live: i64 = 0      // the descriptor of the live view, plus 1
+let g_gr_t0: i64 = 0        // when the graph started
+let g_gr_snap: i64 = 0      // the number of the line
+let g_gr_lives: *GraphLive = 0  // sums of the copies of spawn nodes
+let g_gr_live_room: i64 = 0
+
+// --graph-live=WHERE: w is the address of WHERE.
+fn graph_live_to(w: i64) (r: i64) {
+    let i: i64 = 0
+    let fd: i64 = 0
+    let num: i64 = 1
+    if __byte_load(w, 0) == 0 { mut num = 0 }
+    while __byte_load(w, i) != 0 {
+        let c: i64 = __byte_load(w, i)
+        if c < 48 || c > 57 { mut num = 0 }
+        if num == 1 { mut fd = fd * 10 + c - 48 }
+        mut i = i + 1
+    }
+    if num == 0 {
+        mut fd = __os_create(w, 420)
+        if fd < 0 { mut r = graph_fail("--graph-live: cannot write the file") }
+    }
+    mut g_gr_live = fd + 1
+    mut r = 0
+}
+
+// The uses of graphs down to the use u (a GraphTag), each [BLOCK,NUMBER],.
+fn graph_live_path(b: *Buf, u: i64) (r: i64) {
+    mut r = 0
+    if u != 0 {
+        let t: *GraphTag = u
+        mut r = graph_live_path(b, t.up)
+        mut r = buf_str(b, "[\"")
+        mut r = buf_str(b, t.g)
+        mut r = buf_str(b, "\",")
+        mut r = buf_num(b, t.at)
+        mut r = buf_str(b, "],")
+    }
+}
+
+// ,"in":[...] of what stands as number at in the block of the use u.
+fn graph_live_in(b: *Buf, u: i64, at: i64) (r: i64) {
+    let blk: string = g_gr_name
+    if u != 0 {
+        let t: *GraphTag = u
+        mut blk = t.name
+    }
+    mut r = buf_str(b, ",\"in\":[")
+    mut r = graph_live_path(b, u)
+    mut r = buf_str(b, "[\"")
+    mut r = buf_str(b, blk)
+    mut r = buf_str(b, "\",")
+    mut r = buf_num(b, at)
+    mut r = buf_str(b, "]]")
+}
+
+// The copy c of a node in the sums a.
+fn graph_live_count(a: *GraphLive, c: *GraphCopy) (r: i64) {
+    mut a.copies = a.copies + 1
+    mut r = 0
+    if c.co == 0 {
+        mut a.done = a.done + 1
+    } else {
+        if __coro_done(c.co) == 1 {
+            mut a.done = a.done + 1
+        } else {
+            let co: i64 = graph_waiter(c)
+            let why: i64 = __mem_load(co + 32)
+            if why == 1 || why == 4 { mut a.room = a.room + 1 }
+            if why == 2 { mut a.value = a.value + 1 }
+            if why == 3 { mut a.io = a.io + 1 }
+            if why != 1 && why != 2 && why != 3 && why != 4 { mut a.run = a.run + 1 }
+            if (why == 1 || why == 2) && a.wait == 0 { mut a.wait = co }
+        }
+    }
+}
+
+// The edge e in the sums a.
+fn graph_live_edge(a: *GraphLive, e: *GraphEdge) (r: i64) {
+    mut a.copies = a.copies + 1
+    if e.rd != 0 { mut a.len = a.len + __chan_len(e.rd) }
+    mut a.size = a.size + e.size
+    mut a.writers = a.writers + e.writers
+    mut a.readers = a.readers + e.readers
+    mut r = 0
+}
+
+// A node of the line: n with the sums a, of copies that spawn started
+// (0: a node of the graph).
+fn graph_live_node(b: *Buf, n: *GraphNode, a: *GraphLive, of: i64) (r: i64) {
+    mut r = buf_str(b, "{\"name\":\"")
+    if of > 0 {
+        mut r = buf_str(b, n.short)
+    } else {
+        mut r = buf_str(b, n.name)
+    }
+    mut r = buf_byte(b, 34)
+    mut r = graph_live_in(b, n.tag, n.at)
+    mut r = buf_str(b, ",\"copies\":")
+    mut r = buf_num(b, a.copies)
+    mut r = buf_str(b, ",\"run\":")
+    mut r = buf_num(b, a.run)
+    mut r = buf_str(b, ",\"value\":")
+    mut r = buf_num(b, a.value)
+    mut r = buf_str(b, ",\"room\":")
+    mut r = buf_num(b, a.room)
+    mut r = buf_str(b, ",\"io\":")
+    mut r = buf_num(b, a.io)
+    mut r = buf_str(b, ",\"done\":")
+    mut r = buf_num(b, a.done)
+    if of > 0 {
+        mut r = buf_str(b, ",\"of\":")
+        mut r = buf_num(b, of)
+    }
+    if a.wait != 0 {
+        let why: i64 = __mem_load(a.wait + 32)
+        let s: *GraphSpawn = n.spawn
+        mut r = buf_str(b, ",\"waits\":\"")
+        if why == 2 && s != 0 && __mem_load(a.wait + 40) == s.room {
+            mut r = buf_str(b, "one of those it started to end")
+        } else {
+            if why == 1 { mut r = buf_str(b, "room in ") } else { mut r = buf_str(b, "a value of ") }
+            mut r = graph_edge_text(b, __mem_load(a.wait + 40))
+        }
+        mut r = buf_byte(b, 34)
+    }
+    if n.spawn != 0 && of == 0 {
+        let s: *GraphSpawn = n.spawn
+        mut r = buf_str(b, ",\"spawn\":{\"live\":")
+        mut r = buf_num(b, s.live)
+        mut r = buf_str(b, ",\"made\":")
+        mut r = buf_num(b, s.made)
+        mut r = buf_byte(b, 125)
+    }
+    mut r = buf_byte(b, 125)
+}
+
+fn graph_live_edge_out(b: *Buf, e: *GraphEdge, a: *GraphLive, of: i64) (r: i64) {
+    mut r = buf_str(b, "{\"name\":\"")
+    mut r = buf_str(b, e.name)
+    mut r = buf_byte(b, 34)
+    mut r = graph_live_in(b, e.tag, e.at)
+    mut r = buf_str(b, ",\"size\":")
+    mut r = buf_num(b, a.size)
+    mut r = buf_str(b, ",\"len\":")
+    mut r = buf_num(b, a.len)
+    mut r = buf_str(b, ",\"writers\":")
+    mut r = buf_num(b, a.writers)
+    mut r = buf_str(b, ",\"readers\":")
+    mut r = buf_num(b, a.readers)
+    if of > 0 {
+        mut r = buf_str(b, ",\"of\":")
+        mut r = buf_num(b, of)
+    }
+    mut r = buf_byte(b, 125)
+}
+
+// The sums of the copies that spawn started: for the GraphSpawn s, from
+// s.acc on, one GraphLive for each node of a copy, then one for each edge.
+fn graph_live_sums(t: *GraphInst) (r: *GraphLive) {
+    let s: *GraphSpawn = t.spawn
+    let want: i64 = t.nodes + t.edges
+    if s.mark != g_gr_snap {
+        mut s.mark = g_gr_snap
+        mut s.first = i64(t)
+        if want > s.acc_room {
+            if s.acc != 0 { let e: i64 = __release(s.acc, s.acc_room * __size_of(GraphLive)) }
+            mut s.acc_room = want + 8
+            mut s.acc = __malloc(s.acc_room * __size_of(GraphLive))
+            if s.acc == 0 { let e: i64 = graph_fail("not enough memory") }
+        }
+        for k in 0..s.acc_room * __size_of(GraphLive) / 8 { __mem_store(s.acc + k * 8, 0) }
+    }
+    let f: *GraphInst = s.first
+    mut r = s.acc
+    // a copy with more nodes or edges than the first is left out
+    if t.nodes > f.nodes || t.edges > f.edges { mut r = 0 }
+}
+
+// The line of the live view into b.
+fn graph_live_json(b: *Buf, end: i64) (r: i64) {
+    let first: i64 = 1
+    let a: *GraphLive = __malloc(__size_of(GraphLive))
+    mut g_gr_snap = g_gr_snap + 1
+    mut r = buf_str(b, "{\"graph\":\"")
+    mut r = buf_str(b, g_gr_name)
+    mut r = buf_str(b, "\",\"t\":")
+    mut r = buf_num(b, (__clock_ns() - g_gr_t0) / 1000000)
+    mut r = buf_str(b, ",\"end\":")
+    mut r = buf_num(b, end)
+    mut r = buf_str(b, ",\"workers\":")
+    mut r = buf_num(b, __mem_load(g_gr_q + 80))
+    mut r = buf_str(b, ",\"busy\":")
+    mut r = buf_num(b, __mem_load(g_gr_q + 104))
+    mut r = buf_str(b, ",\"nodes\":[")
+    for i in 0..g_gr_nodes {
+        mut *a = GraphLive { copies: 0 }
+        for k in 0..g_gr_cos {
+            let c = &g_gr_co[k]
+            if c.node == i { mut r = graph_live_count(a, c) }
+        }
+        if i > 0 { mut r = buf_byte(b, 44) }
+        mut r = graph_live_node(b, &g_gr_node[i], a, 0)
+        mut first = 0
+    }
+    // the copies that spawn started, summed by the spawn node that started
+    // them, and their own spawn nodes
+    for j in 0..g_gr_nslot {
+        let t: *GraphInst = __mem_load(g_gr_insts + j * 8)
+        if t != 0 {
+            let sums: *GraphLive = graph_live_sums(t)
+            let cb: *GraphCopy = t.co
+            if sums != 0 {
+                let s: *GraphSpawn = t.spawn
+                let f: *GraphInst = s.first
+                for k in 0..t.cos {
+                    let c = &cb[k]
+                    mut r = graph_live_count(&sums[c.node & 4294967295], c)
+                }
+                let eb: *GraphEdge = t.edge
+                for k in 0..t.edges { mut r = graph_live_edge(&sums[f.nodes + k], &eb[k]) }
+            }
+        }
+    }
+    for j in 0..g_gr_nslot {
+        let t: *GraphInst = __mem_load(g_gr_insts + j * 8)
+        if t != 0 {
+            let s: *GraphSpawn = t.spawn
+            let nb: *GraphNode = t.node
+            if s.first == i64(t) {
+                let sums: *GraphLive = s.acc
+                for k in 0..t.nodes {
+                    if first == 0 { mut r = buf_byte(b, 44) }
+                    mut r = graph_live_node(b, &nb[k], &sums[k], s.live)
+                    mut first = 0
+                }
+            }
+            // a spawn node of a copy says how many it started
+            for k in 0..t.nodes {
+                let n = &nb[k]
+                if n.spawn != 0 {
+                    mut *a = GraphLive { copies: 0 }
+                    if first == 0 { mut r = buf_byte(b, 44) }
+                    mut r = graph_live_node(b, n, a, 0)
+                    mut first = 0
+                }
+            }
+        }
+    }
+    mut r = buf_str(b, "],\"edges\":[")
+    mut first = 1
+    for i in 0..g_gr_edges {
+        mut *a = GraphLive { copies: 0 }
+        let e = &g_gr_edge[i]
+        mut r = graph_live_edge(a, e)
+        if i > 0 { mut r = buf_byte(b, 44) }
+        mut r = graph_live_edge_out(b, e, a, 0)
+        mut first = 0
+    }
+    for j in 0..g_gr_nslot {
+        let t: *GraphInst = __mem_load(g_gr_insts + j * 8)
+        if t != 0 {
+            let s: *GraphSpawn = t.spawn
+            if s.first == i64(t) {
+                let sums: *GraphLive = s.acc
+                let eb: *GraphEdge = t.edge
+                for k in 0..t.edges {
+                    if first == 0 { mut r = buf_byte(b, 44) }
+                    mut r = graph_live_edge_out(b, &eb[k], &sums[t.nodes + k], s.live)
+                    mut first = 0
+                }
+            }
+        }
+    }
+    mut r = buf_str(b, "]}\n")
+    mut r = __release(i64(a), __size_of(GraphLive))
+}
+
+// The thread of the live view: a line about every 100 ms, and the last
+// one when graph_live_stop asks for it.
+fn graph_live_loop(x: i64) (r: i64) {
+    let b: *Buf = __malloc(24)
+    let more: i64 = 1
+    mut r = buf_init(b, 65536)
+    while more == 1 {
+        let k: i64 = 0
+        while k < 10 && __atomic_load(g_gr_lockw + 8) == 0 {
+            mut r = __poll(0, 0, 10)
+            mut k = k + 1
+        }
+        let end: i64 = __atomic_load(g_gr_lockw + 8)
+        mut r = buf_clear(b)
+        mut r = graph_lock()
+        mut r = graph_live_json(b, end)
+        mut r = graph_unlock()
+        mut r = graph_write(g_gr_live - 1, buf_ptr(b), buf_len(b))
+        if end == 1 || r != 0 {
+            __atomic_store(g_gr_lockw + 16, 1)
+            mut more = 0
+        }
+    }
+    mut r = 0
+}
+
+fn graph_live_start() (r: i64) {
+    mut r = 0
+    if g_gr_live > 0 && __target_os() != 3 {
+        mut g_gr_t0 = __clock_ns()
+        if __thread_spawn(graph_live_loop, 0) != 1 { mut g_gr_live = 0 }
+    }
+}
+
+// The graph has ended: the last line, written before the program ends.
+fn graph_live_stop() (r: i64) {
+    let k: i64 = 0
+    mut r = 0
+    if g_gr_live > 0 && __target_os() != 3 {
+        __atomic_store(g_gr_lockw + 8, 1)
+        while __atomic_load(g_gr_lockw + 16) == 0 && k < 5000 {
+            mut r = __poll(0, 0, 1)
+            mut k = k + 1
+        }
     }
 }
 
@@ -1277,7 +2254,8 @@ struct GraphPart {
     buf: i64,           // 64 values that came, and behind them 64 for
                         // every edge it writes
     done: i64,          // merge: every helper says here that it has ended
-    helpers: i64        // merge: its helpers, coroutines, 8 bytes each
+    helpers: i64,       // merge: its helpers, coroutines, 8 bytes each
+    name: string        // the name of its node, for what it says
 }
 
 // The channels of the ports that begin with first, from the address at
@@ -1286,7 +2264,7 @@ fn graph_part_ends(first: i64, at: i64, way: i64) (r: i64) {
     let p: i64 = first
     mut r = 0
     while p != 0 {
-        let port = &g_gr_port[p]
+        let port = graph_p(p)
         if way == 0 {
             __mem_store(at + r * 8, graph_reads(port.edge))
         } else {
@@ -1302,7 +2280,7 @@ fn graph_ports(first: i64) (r: i64) {
     let p: i64 = first
     mut r = 0
     while p != 0 {
-        let port = &g_gr_port[p]
+        let port = graph_p(p)
         mut r = r + 1
         mut p = port.next
     }
@@ -1310,15 +2288,14 @@ fn graph_ports(first: i64) (r: i64) {
 
 // The coroutine of a copy of node i, which is a part of the library.
 fn graph_part(kind: i64, i: i64, f: i64, x: i64) (r: i64) {
-    let n = &g_gr_node[i]
+    let n = graph_n(i)
     let nin: i64 = graph_ports(n.reads)
     let nout: i64 = graph_ports(n.writes)
-    let p: *GraphPart = __malloc(__size_of(GraphPart))
+    let p: *GraphPart = graph_mem(__size_of(GraphPart))
     // the channels, the two words of each edge it writes, and the values
     let room: i64 = (nin + nout * 3 + 2) * 8 + (nout + 1) * 512
-    let m: i64 = __malloc(room)
-    if p == 0 || m == 0 { mut r = graph_fail("not enough memory") }
-    mut *p = GraphPart { kind: kind, node: i, f: f, x: x, nin: nin, nout: nout, open: nout, type: "i64" }
+    let m: i64 = graph_mem(room)
+    mut *p = GraphPart { kind: kind, node: i, f: f, x: x, nin: nin, nout: nout, open: nout, type: "i64", name: n.name }
     mut p.ins = m
     mut p.outs = m + (nin + 1) * 8
     mut p.dead = p.outs + nout * 8
@@ -1328,15 +2305,15 @@ fn graph_part(kind: i64, i: i64, f: i64, x: i64) (r: i64) {
     mut r = graph_part_ends(n.reads, p.ins, 0)
     mut r = graph_part_ends(n.writes, p.outs, 1)
     if n.writes != 0 {
-        let port = &g_gr_port[n.writes]
-        let e = &g_gr_edge[port.edge]
+        let port = graph_p(n.writes)
+        let e = graph_e(port.edge)
         mut p.out_msg = e.is_msg
         mut p.out_box = e.box
         mut p.type = e.type
     }
     if n.reads != 0 {
-        let port = &g_gr_port[n.reads]
-        let e = &g_gr_edge[port.edge]
+        let port = graph_p(n.reads)
+        let e = graph_e(port.edge)
         mut p.in_msg = e.is_msg
         mut p.in_box = e.box
         mut p.type = e.type
@@ -1352,12 +2329,10 @@ fn graph_part(kind: i64, i: i64, f: i64, x: i64) (r: i64) {
     if kind == 7 && nin > 1 {
         // a helper for every edge it reads, which all write its edge
         mut p.done = __chan_create(nin)
-        mut p.helpers = __malloc(nin * 8)
-        if p.helpers == 0 { mut r = graph_fail("not enough memory") }
+        mut p.helpers = graph_mem(nin * 8)
         for k in 0..nin {
-            let h: *GraphPart = __malloc(__size_of(GraphPart))
-            let hm: i64 = __malloc(room)
-            if h == 0 || hm == 0 { mut r = graph_fail("not enough memory") }
+            let h: *GraphPart = graph_mem(__size_of(GraphPart))
+            let hm: i64 = graph_mem(room)
             mut *h = *p
             mut h.nin = 1
             mut h.ins = p.ins + k * 8
@@ -1368,8 +2343,12 @@ fn graph_part(kind: i64, i: i64, f: i64, x: i64) (r: i64) {
             for j in 0..nout { __mem_store(h.dead + j * 8, 0) }
             let c: i64 = __coro_create(graph_flow, h)
             __mem_store(p.helpers + k * 8, c)
+            if g_gr_mk != 0 {
+                mut r = graph_link_add(c, g_gr_mk, 0 - 1)
+            } else {
+                mut g_gr_left = g_gr_left + 1
+            }
             mut r = graph_help(c)
-            mut g_gr_left = g_gr_left + 1
         }
         mut r = __coro_create(graph_merge, p)
     }
@@ -1469,10 +2448,9 @@ fn graph_step(p: *GraphPart, m: i64) (r: i64) {
                 mut r = graph_put(p, j, v)
             } else {
                 if j != 0 - 1 {
-                    let n = &g_gr_node[p.node]
                     let b: *Buf = __malloc(24)
                     mut r = buf_init(b, 128)
-                    mut r = buf_str(b, n.name)
+                    mut r = buf_str(b, p.name)
                     mut r = buf_str(b, ": there is no edge number ")
                     mut r = buf_num(b, j)
                     mut r = buf_str(b, " (the node writes ")
@@ -1668,10 +2646,9 @@ coro graph_yields(p: *GraphPart) (r: stream<i32>) {
 
 // "NODE: TEXT NAME" stops the graph.
 fn graph_part_fail(p: *GraphPart, text: string, name: string) (r: i64) {
-    let n = &g_gr_node[p.node]
     let b: *Buf = __malloc(24)
     mut r = buf_init(b, 128)
-    mut r = buf_str(b, n.name)
+    mut r = buf_str(b, p.name)
     mut r = buf_str(b, ": ")
     mut r = buf_str(b, text)
     // an argument of the program that is not there is the address 0

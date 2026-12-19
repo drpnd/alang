@@ -17,9 +17,18 @@ The compiler is ALANG_COMPILER, else `parser` on the PATH; it runs in the
 directory where this server was started, as the paths of imports are
 relative to it. Only this computer can reach the server, and only the page
 it serves: the address carries a key that every request needs.
+
+Run in the page builds the program (the compiler, then the assembler,
+DFVM_AS or `dfvm-as` beside the compiler or on the PATH, with --exec) and
+runs it in the directory of the server with --graph-live, so that it says
+what its graph does about every 100 ms (lib/graph.al, "The live view");
+the page shows it on the graph, with the last lines of the output. One
+run at a time; Stop ends it, and so does the end of the server.
 """
 
 import argparse
+import atexit
+import collections
 import hashlib
 import http.server
 import json
@@ -246,6 +255,107 @@ class Program:
         self.version = self.stamp()
 
 
+class Runner:
+    """The program as it runs with --graph-live: the last line of the
+    live view, the last lines of its output, and its status."""
+
+    def __init__(self, prog, compiler, assembler):
+        self.prog = prog
+        self.compiler = compiler
+        self.assembler = assembler
+        self.lock = threading.Lock()
+        self.run = 0            # the number of the run, 0 before the first
+        self.proc = None
+        self.live = None
+        self.out = collections.deque(maxlen=200)
+        self.err = collections.deque(maxlen=200)
+        self.status = None
+        self.error = None
+        self.tmp = None
+        atexit.register(self.stop)
+
+    def state(self):
+        with self.lock:
+            return {'run': self.run, 'running': self.proc is not None and self.status is None,
+                    'status': self.status, 'error': self.error, 'live': self.live,
+                    'out': list(self.out)[-60:], 'err': list(self.err)[-60:]}
+
+    def build(self):
+        """The program as an executable, or an error."""
+        if self.tmp is None:
+            self.tmp = tempfile.mkdtemp(prefix='graphedit-run-')
+            atexit.register(shutil.rmtree, self.tmp, True)
+        asm, exe = os.path.join(self.tmp, 'prog.dfasm'), os.path.join(self.tmp, 'prog')
+        for cmd in ([self.compiler, self.prog, asm], [self.assembler, asm, exe, '--exec']):
+            try:
+                r = subprocess.run(['/bin/sh', '-c', 'ulimit -t 60; exec "$@"', 'sh'] + cmd,
+                                   capture_output=True, timeout=90)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                return None, '%s did not run: %s' % (os.path.basename(cmd[0]), e)
+            if r.returncode != 0:
+                text = (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
+                return None, text or '%s failed (status %d)' % (os.path.basename(cmd[0]), r.returncode)
+        return exe, None
+
+    def start(self, args):
+        self.stop()
+        exe, err = self.build()
+        with self.lock:
+            self.run += 1
+            self.live, self.status, self.error = None, None, err
+            self.out.clear()
+            self.err.clear()
+            if not exe:
+                return
+            rd, wr = os.pipe()
+            try:
+                self.proc = subprocess.Popen([exe, '--graph-live=%d' % wr] + [str(a) for a in args],
+                                             pass_fds=(wr,), stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            except OSError as e:
+                os.close(rd)
+                self.error = 'the program did not start: %s' % e
+                return
+            finally:
+                os.close(wr)
+            run, proc = self.run, self.proc
+        threading.Thread(target=self.lines, args=(run, os.fdopen(rd, 'rb'), 'live'), daemon=True).start()
+        threading.Thread(target=self.lines, args=(run, proc.stdout, 'out'), daemon=True).start()
+        threading.Thread(target=self.lines, args=(run, proc.stderr, 'err'), daemon=True).start()
+        threading.Thread(target=self.wait, args=(run, proc), daemon=True).start()
+
+    def lines(self, run, f, kind):
+        with f:
+            for line in f:
+                text = line.decode('utf-8', 'replace').rstrip('\n')
+                with self.lock:
+                    if run != self.run:
+                        return
+                    if kind == 'live':
+                        try:
+                            self.live = json.loads(text)
+                        except ValueError:
+                            pass
+                    else:
+                        (self.out if kind == 'out' else self.err).append(text[:2000])
+
+    def wait(self, run, proc):
+        code = proc.wait()
+        with self.lock:
+            if run == self.run:
+                self.status = code
+
+    def stop(self):
+        with self.lock:
+            proc = self.proc
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
 def page(token):
     with open(os.path.join(HERE, 'graphview.html'), encoding='utf-8') as f:
         html = f.read()
@@ -259,8 +369,9 @@ def page(token):
                .replace('<script src="graphview.js"></script>', '<script>\n' + js + '</script>')
 
 
-def serve(prog, port, compiler, open_page):
+def serve(prog, port, compiler, assembler, open_page):
     P = Program(prog, compiler)
+    run = Runner(prog, compiler, assembler)
     P.refresh()
     if not P.graph:
         fail('%s does not compile:\n%s' % (prog, P.error))
@@ -297,6 +408,8 @@ def serve(prog, port, compiler, open_page):
                 return self.send(200, page(token).encode(), 'text/html; charset=utf-8')
             if self.headers.get('X-Graphview-Key') != token:
                 return self.send(403, {'error': 'no key'})
+            if u.path == '/live':
+                return self.send(200, run.state())
             with P.lock:
                 if u.path == '/version':
                     P.refresh()
@@ -315,6 +428,16 @@ def serve(prog, port, compiler, open_page):
                 body = json.loads(self.rfile.read(n) or b'{}')
             except ValueError:
                 return self.send(400, {'error': 'not JSON'})
+            if u.path == '/run':
+                args = body.get('args') or []
+                if not isinstance(args, list) or len(args) > 64:
+                    return self.send(400, {'error': 'the arguments are a list'})
+                with P.lock:
+                    run.start(args)
+                return self.send(200, run.state())
+            if u.path == '/stop':
+                run.stop()
+                return self.send(200, run.state())
             with P.lock:
                 if u.path == '/edit':
                     err = P.apply(body.get('edits') or [], body.get('version'))
@@ -352,7 +475,14 @@ def main():
     compiler = os.environ.get('ALANG_COMPILER') or shutil.which('parser')
     if not compiler:
         fail('no compiler: set ALANG_COMPILER, or put parser on the PATH')
-    serve(a.prog, a.port, os.path.abspath(compiler) if os.path.exists(compiler) else compiler, a.open)
+    compiler = os.path.abspath(compiler) if os.path.exists(compiler) else compiler
+    # the assembler, for Run: DFVM_AS, the one beside the compiler, or the
+    # one on the PATH
+    assembler = os.environ.get('DFVM_AS') or ''
+    if not assembler:
+        near = os.path.join(os.path.dirname(shutil.which(compiler) or compiler), 'dfvm-as')
+        assembler = near if os.path.exists(near) else (shutil.which('dfvm-as') or 'dfvm-as')
+    serve(a.prog, a.port, compiler, assembler, a.open)
 
 
 if __name__ == '__main__':
