@@ -232,6 +232,9 @@ try:
             ('models', 'GET', '/v1/models', None, evil),
             ('chat', 'POST', '/v1/chat/completions', b'{"messages":[{"role":"user","content":"x"}]}',
              dict(evil, **{'Content-Type': 'text/plain'})),
+            # the answer comes without waiting for the body
+            ('chat without its body', 'POST', '/v1/chat/completions', None,
+             dict(evil, **{'Content-Type': 'text/plain', 'Content-Length': '1000'})),
             ('preflight', 'OPTIONS', '/v1/chat/completions', None,
              dict(evil, **{'Access-Control-Request-Method': 'POST'}))]:
         t0 = time.time()

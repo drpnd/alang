@@ -1647,16 +1647,17 @@ coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
                 if srv_origin_ok(c) == 0 {
                     // a page of an origin that may not: 403 at once
                     mut early = 2
-                    mut k = 1
                 }
                 if early == 0 && (peer.allowed == 0 || (http_body_len(c) > 0 && srv_key_ok(c) == 0)) {
                     // the answer comes at once, without the body
                     mut early = 1
-                    mut k = 1
-                } else {
+                }
+                if early == 0 {
                     mut e = http_go_on(c)
                     mut e = srv_due(peer, 1)
                     mut k = http_ready(c)
+                } else {
+                    mut k = 1
                 }
             } else {
                 while http_send(c) == 0 {
