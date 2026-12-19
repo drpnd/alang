@@ -1040,7 +1040,9 @@ coroutine of its own is a graph of two nodes:
 - `spawn NAME[N]` runs at most `N` copies at once: the next value waits
   until one has ended, and the edge before the node fills up. Without
   `[N]` there is no limit, but with 65,536 coroutines of the graph or more
-  `spawn` waits until fewer run.
+  `spawn` waits until fewer run. While an edge that the copies write is
+  full, the next copy starts only when one has ended: a new one would wait
+  for room too.
 - Every copy writes the edges of the node: they end when the node has
   ended, after the last value, and every copy that it started has ended.
 - The copies are called `NAME#K` for the K-th from 0, and their nodes

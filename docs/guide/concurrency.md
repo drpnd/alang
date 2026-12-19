@@ -888,7 +888,9 @@ graph main {
   its last coroutine ends, so a server does not grow with every
   connection; on a page the frames of its coroutines stay.
 - With 65,536 coroutines of the graph or more, `spawn` waits until fewer
-  run. The copies do not add threads to the graph: `graph_threads(n)` does.
+  run, and while an edge that the copies write is full it waits for one
+  to end before it starts the next. The copies do not add threads to the
+  graph: `graph_threads(n)` does.
 - A graph that `spawn` starts runs on the host of the node: its nodes
   name no host, and `spawn` runs in a graph of one process, not in one
   that a daemon runs on several hosts.
