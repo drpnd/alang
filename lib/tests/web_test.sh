@@ -2,7 +2,10 @@
 # Build the browser test of lib/web.al and web/page.js into a folder.
 #
 #   bash lib/tests/web_test.sh [OUT]        (OUT: /tmp/alang_web_test)
-#   python3 -m http.server -d OUT           (then open http://localhost:8000)
+#   deno run -A lib/tests/web_serve.js OUT  (then open http://127.0.0.1:8000)
+#
+# web_serve.js serves the files and a WebSocket at /echo that sends every
+# message back, which the test of web_ws needs.
 #
 # The page says "N of N checks passed" when all is well.  ALANG_COMPILER
 # and DFVM_AS name the self-hosting tools, as for the other tests.

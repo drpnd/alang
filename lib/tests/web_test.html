@@ -18,6 +18,9 @@
       const event = Object.assign(new Event(name), { key, buttons, clientX: box.left + x, clientY: box.top + y });
       element.dispatchEvent(event);
     },
+    test_ws_url() {
+      return "ws://" + location.host + "/echo";
+    },
   };
   start("web_test.wasm", { host }).catch((e) => {
     document.querySelector("#end").textContent = "FAIL: " + (e.stack || e);

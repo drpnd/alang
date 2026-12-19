@@ -116,6 +116,40 @@ extern fn web_save(name: string, text: string) (r: bool)
 extern fn web_fetch(url: string, f: i64)
 extern fn web_answer() (r: string)
 
+// Bytes that the browser keeps for this site under a name (in its
+// IndexedDB "alang"), as many as the browser allows.  Each call returns
+// at once and calls f later: web_keep with 1 when the bytes are kept and
+// 0 when not, web_kept with the number of bytes it found, or -1 when
+// there are none (web_data gives them, in that call only, as a new slice
+// that free gives back), web_drop with 1 when the name is gone.
+extern fn web_keep(name: string, data: [u8], f: i64)
+extern fn web_kept(name: string, f: i64)
+extern fn web_data() (r: [u8])
+extern fn web_drop(name: string, f: i64)
+
+// Ask the browser to keep the data of this site when space runs short
+// (navigator.storage.persist()): f(1) when it will, f(0) when not.
+extern fn web_persist(f: i64)
+
+// Random bytes of the browser (crypto.getRandomValues), as on every other
+// system: __random(p, n) puts n of them at p and gives 0.
+
+// --- WebSocket ---
+
+// A connection of WebSocket to url ("wss://example.org/path"): its
+// number.  opened(ws) is called when it is open, got(ws) for every message
+// that comes (web_message gives its bytes, in that call only, as a new
+// slice that free gives back; a message of text comes as its bytes in
+// UTF-8), and closed(ws) once at the end, also when it could not open.
+// web_ws_send sends the bytes as one message: true, or false when the
+// connection is not open; web_ws_waiting is how many bytes sent wait to go
+// out.  web_ws_close closes it; closed comes after that too.
+extern fn web_ws(url: string, opened: i64, got: i64, closed: i64) (r: i64)
+extern fn web_ws_send(ws: i64, data: [u8]) (r: bool)
+extern fn web_ws_waiting(ws: i64) (r: i64)
+extern fn web_ws_close(ws: i64)
+extern fn web_message() (r: [u8])
+
 // --- the way back ---
 
 // page.js calls every handler through this function.

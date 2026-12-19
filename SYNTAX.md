@@ -2087,7 +2087,7 @@ it comes back:
     after(500, |t| set_title("half a second later"))
 
 `lib/web.al` has the functions for the page: elements, events, timers,
-drawing, storage, `fetch`.
+drawing, text and bytes that the browser keeps, `fetch` and WebSocket.
 
 For the other targets a program with an `extern fn` goes through an
 object file (`dfvm-as --object`) and the linker. The symbol of a function

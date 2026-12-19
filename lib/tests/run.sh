@@ -14,8 +14,10 @@
 # coroutines that yield as nodes, in a program without the import of
 # lib/graph.al; graph_spawn_check.py for spawn, a new coroutine or graph
 # for every value, and for the live view (--graph-live); group_check.py
-# for a host of a group), and lib/http.al with a server of its own
-# (http_check.py).
+# for a host of a group), lib/http.al with a server of its own
+# (http_check.py), and with deno the WebSocket client of lib/web.al and
+# web/page.js (web_ws_test.al, web_ws_check.js).  The rest of lib/web.al
+# needs a browser: lib/tests/web_test.sh.
 # waits_test.al is about the runtime: coroutines on several workers that
 # wait for descriptors.  dfvm/daemon/tests/run.sh tests lib/proc.al,
 # lib/spawn.al, lib/ws.al, and lib/graph.al over several hosts.
@@ -129,6 +131,17 @@ print("waits_test: ok")' "$WORK/waits_test" || fails=$((fails + 1))
         python3 "$ROOT/lib/tests/http_check.py" "$WORK/http_test" "$PORT" || fails=$((fails + 1))
     fi
 done
+# the WebSocket client of lib/web.al and web/page.js, in deno
+if command -v deno > /dev/null; then
+    if (cd "$ROOT" && "$COMPILER" lib/tests/web_ws_test.al "$WORK/web_ws.dfasm") > "$WORK/web_ws.log" 2>&1 \
+        && "$DFVM_AS" "$WORK/web_ws.dfasm" "$WORK/web_ws.wasm" --exec --target=web >> "$WORK/web_ws.log" 2>&1; then
+        deno run -A "$ROOT/lib/tests/web_ws_check.js" "$WORK/web_ws.wasm" || fails=$((fails + 1))
+    else
+        cat "$WORK/web_ws.log"
+        echo "FAIL: lib/tests/web_ws_test.al does not build"
+        fails=$((fails + 1))
+    fi
+fi
 if [ "$fails" = 0 ]; then
     echo "All library tests passed"
 else

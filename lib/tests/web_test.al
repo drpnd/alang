@@ -2,7 +2,7 @@
 // it; the page lists what went wrong, or says that all is well.
 //
 //   bash lib/tests/web_test.sh OUT
-//   python3 -m http.server -d OUT       (then open http://localhost:8000)
+//   deno run -A lib/tests/web_serve.js OUT    (then open http://127.0.0.1:8000)
 
 import "lib/web.al"
 
@@ -13,6 +13,8 @@ let g_waiting: i64 = 0
 
 // the page under test calls this to make an event
 extern fn test_event(e: i64, name: string, key: string, x: f64, y: f64, buttons: i64)
+// and gives the address of the WebSocket that echoes (web_serve.js)
+extern fn test_ws_url() (r: string)
 
 fn say(text: string)
 {
@@ -56,6 +58,12 @@ fn plain_handler(e: i64)
 {
     mut g_hits = g_hits + 100
 }
+
+fn nothing(x: i64)
+{
+}
+
+let g_echoed: i64 = 0
 
 fn main() (r: i64)
 {
@@ -170,6 +178,63 @@ fn main() (r: i64)
         check("fetch of nothing", status == 404)
         later_done()
     })
+
+    // random bytes and the time of day of the browser
+    let ra: [u8] = make([u8], 64)
+    let rb: [u8] = make([u8], 64)
+    check("random bytes", __random(ra.ptr, 64) + __random(rb.ptr, 64) == 0)
+    let same_bytes: i64 = 0
+    for i in 0..64 {
+        if ra[i] == rb[i] { mut same_bytes = same_bytes + 1 }
+    }
+    check("random bytes differ", same_bytes < 8)
+    check("the time of day", __time_ns() > 1790000000000000000)
+
+    // bytes that the browser keeps: kept, found, dropped, not found
+    let bytes: [u8] = make([u8], 4)
+    mut bytes[0] = 1
+    mut bytes[3] = 250
+    mut g_waiting = g_waiting + 1
+    web_keep("web_test_bytes", bytes, |ok| {
+        check("keep", ok == 1)
+        web_kept("web_test_bytes", |n| {
+            let d: [u8] = web_data()
+            check("kept", n == 4 && d.len == 4 && d[0] == 1 && d[1] == 0 && d[3] == 250)
+            free(d)
+            web_drop("web_test_bytes", |gone| {
+                check("drop", gone == 1)
+                web_kept("web_test_bytes", |none| {
+                    check("nothing kept after drop", none == 0 - 1)
+                    later_done()
+                })
+            })
+        })
+    })
+    mut g_waiting = g_waiting + 1
+    web_persist(|yes| {
+        check("persist answers", yes == 0 || yes == 1)
+        later_done()
+    })
+
+    // WebSocket: a message to the echo and back, then the close
+    let message: [u8] = make([u8], 3)
+    mut message[0] = 7
+    mut message[2] = 255
+    mut g_waiting = g_waiting + 2
+    let ws: i64 = web_ws(test_ws_url(), |c| {
+        check("send", web_ws_send(c, message))
+    }, |c| {
+        let m: [u8] = web_message()
+        check("echo", m.len == 3 && m[0] == 7 && m[1] == 0 && m[2] == 255)
+        mut g_echoed = g_echoed + 1
+        web_ws_close(c)
+    }, |c| {
+        check("closed after the echo", g_echoed == 1)
+        check("no send after the close", !web_ws_send(c, message))
+        later_done()
+    })
+    check("a connection has a number", ws > 0)
+    let nowhere: i64 = web_ws("ws://127.0.0.1:1/none", |c| check("opened nowhere", false), nothing, |c| later_done())
 
     web_remove(box)
     check("removed", web_find("#box") == 0)

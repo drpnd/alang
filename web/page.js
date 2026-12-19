@@ -20,6 +20,11 @@ export class Page {
         this.timers = new Map();        // number -> how to stop it
         this.nextTimer = 1;
         this.answer = "";
+        this.sockets = new Map();       // number -> WebSocket
+        this.nextSocket = 1;
+        this.message = null;            // the bytes of the message being handled
+        this.data = null;               // the bytes that web_kept found
+        this.database = null;           // a promise of the IndexedDB "alang"
     }
 
     number(element) {
@@ -46,6 +51,27 @@ export class Page {
 
     // Call the handler f of the program.
     call(f, x) { this.app.exports.web_call(f, x); }
+
+    // A request to the object store "bytes" of the IndexedDB "alang":
+    // work(store) makes it; the promise gives its result once the
+    // transaction is done.
+    store(mode, work) {
+        if (!this.database) {
+            this.database = new Promise((resolve, reject) => {
+                const open = indexedDB.open("alang", 1);
+                open.onupgradeneeded = () => open.result.createObjectStore("bytes");
+                open.onsuccess = () => resolve(open.result);
+                open.onerror = () => reject(open.error);
+            });
+            this.database.catch(() => { this.database = null; });
+        }
+        return this.database.then((db) => new Promise((resolve, reject) => {
+            const tx = db.transaction("bytes", mode);
+            const request = work(tx.objectStore("bytes"));
+            tx.oncomplete = () => resolve(request.result);
+            tx.onerror = tx.onabort = () => reject(tx.error);
+        }));
+    }
     time() { return Math.round(performance.now()); }
     timer(begin) {
         const n = this.nextTimer++;
@@ -201,6 +227,75 @@ export class Page {
                     });
             },
             web_answer: () => page.answer,
+
+            web_ws: (url, opened, got, closed) => {
+                const n = page.nextSocket++;
+                let ws;
+                try {
+                    ws = new WebSocket(url);
+                } catch {
+                    setTimeout(() => page.call(closed, n), 0);
+                    return n;
+                }
+                ws.binaryType = "arraybuffer";
+                page.sockets.set(n, ws);
+                ws.onopen = () => page.call(opened, n);
+                ws.onmessage = (event) => {
+                    page.message = typeof event.data === "string"
+                        ? new TextEncoder().encode(event.data) : new Uint8Array(event.data);
+                    try {
+                        page.call(got, n);
+                    } finally {
+                        page.message = null;
+                    }
+                };
+                ws.onclose = () => {
+                    page.sockets.delete(n);
+                    page.call(closed, n);
+                };
+                return n;
+            },
+            web_ws_send: (n, data) => {
+                const ws = page.sockets.get(n);
+                if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+                ws.send(data.slice());
+                return true;
+            },
+            web_ws_waiting: (n) => (page.sockets.get(n) || { bufferedAmount: 0 }).bufferedAmount,
+            web_ws_close: (n) => {
+                const ws = page.sockets.get(n);
+                if (ws) ws.close();
+            },
+            web_message: () => page.message,
+
+            web_keep: (name, data, f) => {
+                const bytes = data.slice();
+                page.store("readwrite", (s) => s.put(bytes, name)).then(() => 1, () => 0)
+                    .then((ok) => page.call(f, ok));
+            },
+            web_kept: (name, f) => {
+                page.store("readonly", (s) => s.get(name))
+                    .then((v) => (v === undefined ? null : new Uint8Array(v)), () => null)
+                    .then((bytes) => {
+                        page.data = bytes;
+                        try {
+                            page.call(f, bytes ? bytes.length : -1);
+                        } finally {
+                            page.data = null;
+                        }
+                    });
+            },
+            web_data: () => page.data,
+            web_drop: (name, f) => {
+                page.store("readwrite", (s) => s.delete(name)).then(() => 1, () => 0)
+                    .then((ok) => page.call(f, ok));
+            },
+            web_persist: (f) => {
+                const storage = globalThis.navigator && navigator.storage;
+                (storage && storage.persist ? storage.persist() : Promise.resolve(false))
+                    .then((yes) => yes, () => false)
+                    .then((yes) => page.call(f, yes ? 1 : 0));
+            },
         };
     }
 }

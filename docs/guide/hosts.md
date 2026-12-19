@@ -173,7 +173,43 @@ Checked for this guide in a browser: three clicks show 3.
 | `web_after(ms, f)`, `web_every(ms, f)`, `web_frame(f)`, `web_stop(t)` | time; `f(t)` gets milliseconds since the page opened |
 | `web_canvas(e, w, h)`, `web_fill_rect`, `web_fill_circle`, `web_line`, `web_draw_text`, `web_pixels(e, rgba)` | drawing |
 | `web_load(name)`, `web_save(name, text)` | text kept by the browser |
+| `web_keep(name, bytes, f)` (then `f(1)`), `web_kept(name, f)` (then `f(n)` and `web_data()` in `f`, -1 for none), `web_drop(name, f)` | bytes kept by the browser (IndexedDB), as many as it allows |
+| `web_persist(f)` | asks the browser not to throw the site's data away when space runs short; `f(1)` when it will |
 | `web_fetch(url, f)`, then `web_answer()` in `f` | a request; `f` runs when the answer is there |
+| `web_ws(url, opened, got, closed)`, `web_ws_send(ws, bytes)`, `web_ws_waiting(ws)`, `web_ws_close(ws)`; `web_message()` in `got` | a WebSocket (`wss://...`): messages of bytes both ways |
+| `__random(p, n)`, `__time_ns()` | random bytes of the browser, the time of day (builtins, as everywhere) |
+
+`web_data()` and `web_message()` give a new slice each time; `free` gives
+it back. The handlers of `web_ws` get the number of the connection:
+
+<!-- check: web -->
+```alang
+import "lib/web.al"
+
+fn opened(ws: i64) {
+    let hello: [u8] = make([u8], 2)
+    mut hello[0] = 104
+    mut hello[1] = 105
+    let sent: bool = web_ws_send(ws, hello)
+}
+
+fn got(ws: i64) {
+    let m: [u8] = web_message()
+    print("bytes: ")
+    println(m.len)
+    free(m)
+    web_ws_close(ws)
+}
+
+fn closed(ws: i64) {
+    println("closed")
+}
+
+fn main() (r: i64) {
+    let ws: i64 = web_ws("wss://echo.example.org/", opened, got, closed)
+    mut r = 0
+}
+```
 
 A handler that takes long holds up the page: cut long work into pieces
 with `web_after` or `web_frame`. `examples/web/` (the game of Life) is a
