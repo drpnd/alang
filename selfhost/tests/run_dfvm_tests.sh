@@ -3761,6 +3761,57 @@ dfvm_host_test "dfvm_map_file_and_clock" \
 }" \
     "20000 2493160 0 0 1 1 1 1" 0
 
+# The time of day, random bytes, a file to the disk and cut short, and the
+# most memory held: __time_ns is within a minute of date(1); 300 random
+# bytes (two calls of the kernel) are not all 0 and not the same twice;
+# os_sync of a closed descriptor fails; 50 MB more memory shows in
+# __mem_peak.  Native, as an executable and as a WebAssembly module.
+DFVM_NOW=$(date +%s)
+dfvm_host_test "dfvm_time_random_sync" \
+    "fn main() (r: i64) {
+    let t = __time_ns() / 1000000000 - $DFVM_NOW
+    println(t > 0 - 60 && t < 60)
+    let a = __malloc(300)
+    let b = __malloc(300)
+    println(__random(a, 300))
+    println(__random(b, 300))
+    println(__random(b, 0))
+    let zeros = 0
+    let same = 0
+    for i in 0..300 {
+        if __byte_load(a, i) == 0 { mut zeros += 1 }
+        if __byte_load(a, i) == __byte_load(b, i) { mut same += 1 }
+    }
+    println(zeros < 20 && same < 20)
+    let path = \"$TMPDIR/dfvm_sync.bin\"
+    let fd = __os_create(path, 420)
+    println(__os_write(fd, a, 300))
+    println(__os_sync(fd))
+    println(__os_truncate(fd, 10))
+    println(__os_seek(fd, 0, 2))
+    println(__os_truncate(fd, 20))
+    println(__os_seek(fd, 0, 2))
+    println(__os_close(fd))
+    println(__os_sync(fd))
+    mut fd = __os_open(path, 0)
+    let c = __malloc(32)
+    println(__os_read(fd, c, 32))
+    println(__byte_load(c, 9) == __byte_load(a, 9) && __byte_load(c, 10) == 0)
+    __os_close(fd)
+    __os_unlink(path)
+    let m = __mem_peak()
+    println(m > 100000 && m < 1000000000)
+    let q = __malloc(50000000)
+    for i in 0..50000000 / 4096 { __byte_store(q, i * 4096, 1) }
+    println(__mem_peak() - m > 40000000)
+    mut r = 0
+}" \
+    "1 0 0 0 1 300 0 0 10 0 20 0 -9 20 1 1 1" 0
+
+dfvm_compile_error_test "dfvm_err_random_arguments" \
+    'fn main() (r: i64) { println(__random(1)) mut r = 0 }' \
+    "wrong number of arguments"
+
 # The socket builtins, __poll and __fcntl_set_nonblock are system calls by
 # name: the assembler writes them for its target.  A pair of connected
 # sockets (made with the socketpair call of this machine, which has no

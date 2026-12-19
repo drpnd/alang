@@ -410,9 +410,14 @@ return). A builtin may also be given by its number.
 | 160 | `chan_send_n` | 161 | `chan_recv_n` | 162 | `os_alloc` |
 | 163 | `os_release` | 164 | `arena_new` | 165 | `arena_take` |
 | 166 | `arena_free` | 167 | `arena_str` | 168 | `chan_free` |
+| 169 | `os_time` | 170 | `os_entropy` | 171 | `os_sync` |
+| 172 | `os_truncate` | 173 | `os_rusage` | 174 | `time_ns` |
+| 175 | `random` | 176 | `mem_peak` | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
-one more system call by name. The
+one more system call by name; 169 to 173 are system calls by name too,
+and 174 to 176 builtins of the runtime made of them (see "System calls
+by name"). The
 builtins from 80 to 99, 140, 143, 144 and 168 are threads, atomic
 memory, the parallel loop, the close of channels, the workers of a
 scheduler, waiting for descriptors and the memory of a channel given
@@ -652,6 +657,11 @@ one more column there.
 | `os_poll` | descriptors, count, milliseconds | how many are ready | `poll`; `ppoll` on aarch64 Linux, with the time built on the stack |
 | `os_set_nonblock` | file | 0 | `fcntl` twice: read the flags, set them with `O_NONBLOCK` added |
 | `os_map_file` | file, bytes | the address of the file's first byte | `mmap` of the file from its start, for reading only (`PROT_READ`, `MAP_PRIVATE`) |
+| `os_time` | address of 16 bytes | 0 | the time of day: the seconds since 1970-01-01 UTC at the address, and at +8 the microseconds in 4 bytes on macOS and iOS (`gettimeofday`), the nanoseconds elsewhere (`clock_gettime` of `CLOCK_REALTIME`) |
+| `os_entropy` | address, bytes (at most 256) | 0 on macOS and iOS, the bytes elsewhere | random bytes of the kernel: `getentropy`; `getrandom` with no flags on Linux and FreeBSD |
+| `os_sync` | file | 0 | what was written to the file is on the disk: `fcntl` with `F_FULLFSYNC` (51) on macOS and iOS, which also has the disk write its cache, `fsync` elsewhere |
+| `os_truncate` | file, bytes | 0 | `ftruncate`: the file is that long; what is added reads as 0 |
+| `os_rusage` | address of 144 bytes | 0 | `getrusage` of the program (`RUSAGE_SELF`): the processor time of the program and its kernel, two times of 16 bytes, at +0 and +16; the most memory it has held at +32, in bytes on macOS and iOS, in KiB on Linux and FreeBSD |
 
 Every result is negative when the call failed, as for `syscall`. The
 arguments are checked: `call_builtin os_close 2` is the error `this
@@ -679,6 +689,8 @@ What the assembler writes for each system:
 | `socket`, `bind`, `listen`, `accept`, `connect` | 97, 104, 106, 30, 98 | 198, 200, 201, 202, 203 | 41, 49, 50, 43, 42 | 97, 104, 106, 30, 98 |
 | `sendto`, `recvfrom`, `setsockopt`, `getsockopt` | 133, 29, 105, 118 | 206, 207, 208, 209 | 44, 45, 54, 55 | 133, 29, 105, 118 |
 | `socketpair`, `getpeername` | 135, 31 | 199, 205 | 53, 52 | 135, 31 |
+| `gettimeofday`, `clock_gettime` (`os_time`) | 116, | , 113 | , 228 | , 232 |
+| `getentropy` or `getrandom`, `fsync`, `ftruncate`, `getrusage` | 500, 95, 201, 117 | 278, 82, 46, 165 | 318, 74, 77, 98 | 563, 95, 480, 117 |
 | Flags of `mmap` for new memory | 4098 | 34 | 34 | 4098 |
 | Flags of `open` in `os_create` | 1537 | 577 | 577 | 1537 |
 | `O_NONBLOCK` | 4 | 2048 | 2048 | 4 |
@@ -686,7 +698,19 @@ What the assembler writes for each system:
 | A failure is | the carry flag | a negative result | a negative result | the carry flag |
 
 `mmap` and `munmap` are the calls of the builtins `os_alloc` and
-`os_release`, which have the same table behind them.
+`os_release`, which have the same table behind them. With the C library
+(`--libc`, iOS) the calls of `os_time`, `os_entropy`, `os_sync`,
+`os_truncate` and `os_rusage` are the functions `gettimeofday`,
+`getentropy`, `fcntl`, `ftruncate` and `getrusage`.
+
+Three builtins of the runtime (`selfhost/dfvm_rt.al`) are made of
+these, with the differences between the systems taken away:
+
+| Builtin | Arguments | Result |
+|---|---|---|
+| `time_ns` | none | the time of day: nanoseconds since 1970-01-01 00:00 UTC (microseconds times 1000 on macOS and iOS, milliseconds with a fraction on the web) |
+| `random` | address, bytes | 0 when that many random bytes of the kernel are at the address, any number of them (`os_entropy` 256 at a time), or the negative error number |
+| `mem_peak` | none | the most memory the program has held at once, in bytes (`ru_maxrss` of `os_rusage`; on the web the size of the memory of the module, which never shrinks) |
 
 A mapped file is read through the memory of the address `os_map_file`
 gives: the system reads a page of the file when the program first
@@ -1499,6 +1523,9 @@ scheduler are functions written in alang, in `selfhost/dfvm_rt.al`:
 | `chan_len` | `@rt.chan_len` | The number of values waiting in the channel. |
 | `chan_close` | `@rt.chan_close` | Closes the channel. |
 | `chan_free` | `@rt.chan_free` | Gives the memory of the channel back (`release`): 0, or -1 while a coroutine or a thread waits on it. |
+| `time_ns` | `@rt.time_ns` | The time of day in nanoseconds since 1970, from `os_time`. |
+| `random` | `@rt.random` | Random bytes of any number, from `os_entropy` 256 at a time: 0, or the error. |
+| `mem_peak` | `@rt.mem_peak` | The most memory held, in bytes, from `os_rusage`. |
 | `chan_can_recv` | `@rt.chan_can_recv` | 1 a value is waiting, 0 closed and empty, -1 empty. |
 | `chan_wait_recv` | `@rt.chan_wait_recv` | Sleeps until `chan_can_recv` is not -1 (a `.func`; in a `.coro` it is a loop in the coroutine's code). |
 | `coro_create` | `@rt.coro_create` | A new coroutine for a `.coro` and its arguments (called by machine code of the assembler, see below); 0 for a function that is not a `.coro`. |
@@ -1782,7 +1809,7 @@ have is an error only where the program can reach it.
 
 | | |
 |---|---|
-| Imports from `"alang"` | `os_read(file, address, bytes)`, `os_write`, `os_open(path, access)`, `os_create(path, mode)`, `os_close(file)`, `os_unlink(path)`, `os_seek(file, offset, from)`, `os_exit(status)` and `clock_ns()`, each when the program uses it. They work like the builtins of these names; the offsets and the clock are `i64`, everything else `i32`. Printing is `os_write`. |
+| Imports from `"alang"` | `os_read(file, address, bytes)`, `os_write`, `os_open(path, access)`, `os_create(path, mode)`, `os_close(file)`, `os_unlink(path)`, `os_seek(file, offset, from)`, `os_exit(status)`, `clock_ns()`, `os_time(address)`, `os_entropy(address, bytes)`, `os_sync(file)`, `os_truncate(file, bytes)` and `os_rusage(address)`, each when the program uses it. They work like the builtins of these names; the offsets, the size of `os_truncate` and the clock are `i64`, everything else `i32`. Printing is `os_write`. `web/alang.js` has them: `os_time` from `performance.timeOrigin` and `performance.now()`, `os_entropy` from `crypto.getRandomValues`, `os_sync` and `os_truncate` from the object of the files (0 and `-38` when it has no `sync` or `truncate`), `os_rusage` with only the size of the memory of the module at +32. |
 | Imports from `"host"` | the functions of the `.extern` lines that the program uses |
 | Exports | `memory`; `main(argc, argv) -> status`, all `i32`, when there is a function `main` (a file with `.export` lines needs none); the functions of the `.export` lines; and `alang.alloc(bytes)` and `alang.release(address, bytes)`, both `i64`, when a function between the program and the host has a string or a slice or `main` takes `argv` |
 | Section `alang` | the `.extern` and `.export` lines of the module as text, one a line, with `extern` and `export` in place of `.extern @` and `.export @`; `web/alang.js` reads the types there |

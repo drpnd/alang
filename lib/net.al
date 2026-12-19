@@ -275,27 +275,9 @@ fn net_gone(fd: i64) (r: i64) {
     }
 }
 
-// The time of day: whole seconds since 1970-01-01 UTC.  gettimeofday
-// (116) on macOS, clock_gettime(CLOCK_REALTIME) elsewhere (Linux 228 on
-// x86-64, 113 on aarch64; FreeBSD 232).
+// The time of day: whole seconds since 1970-01-01 UTC.
 fn net_time() (r: i64) {
-    let p: i64 = __alloca(16)
-    let k: i64 = 0
-    __mem_store(p, 0)
-    if __target_os() == 0 {
-        mut k = __syscall(116, p, 0, 0)
-    } else {
-        if __target_os() == 2 {
-            mut k = __syscall(232, 0, p, 0)
-        } else {
-            if __target_cpu() == 1 {
-                mut k = __syscall(228, 0, p, 0)
-            } else {
-                mut k = __syscall(113, 0, p, 0)
-            }
-        }
-    }
-    mut r = __mem_load(p)
+    mut r = __time_ns() / 1000000000
 }
 
 // === IPv4 and IPv6 addresses ===

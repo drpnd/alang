@@ -1822,14 +1822,9 @@ fn setup() (r: i64) {
     let path: i64 = cat(g_dir, "/token", 0)
     if file_there(path) == 0 {
         // 32 random bytes
-        let fd: i64 = __os_open("/dev/urandom", 0)
         let raw: [u8] = make([u8], 32)
-        if fd >= 0 {
-            mut n = __os_read(fd, raw.ptr, 32)
-            mut r = __os_close(fd)
-        }
-        if n != 32 {
-            mut r = die("cannot read /dev/urandom", 0, 0)
+        if __random(raw.ptr, 32) != 0 {
+            mut r = die("the kernel gives no random bytes", 0, 0)
         }
         mut r = sha256_hex(raw, h)
         mut h[64] = 10

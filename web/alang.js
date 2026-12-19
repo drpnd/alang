@@ -24,7 +24,7 @@ export class Exit extends Error {
     }
 }
 
-const EBADF = -9, EINVAL = -22, ENOENT = -2;
+const EBADF = -9, EINVAL = -22, ENOENT = -2, ENOSYS = -38;
 
 // Files in memory, for a page, which has no others.  Another object with
 // the same functions can take its place (the option fs).  Each function
@@ -97,6 +97,23 @@ export class MemoryFiles {
         if (at < 0) return EINVAL;
         f.at = at;
         return at;
+    }
+    // Nothing to write out: the files are in memory.
+    sync(fd) { return this.open_.has(fd) ? 0 : EBADF; }
+    // The file is size bytes long; bytes added are 0.
+    truncate(fd, size) {
+        const f = this.open_.get(fd);
+        if (!f) return EBADF;
+        if (size < 0) return EINVAL;
+        if (size > f.file.bytes.length) {
+            const bytes = new Uint8Array(size);
+            bytes.set(f.file.bytes.subarray(0, f.file.size));
+            f.file.bytes = bytes;
+        } else if (size > f.file.size) {
+            f.file.bytes.fill(0, f.file.size, size);
+        }
+        f.file.size = size;
+        return 0;
     }
 }
 
@@ -347,6 +364,32 @@ export class App {
             os_seek: (fd, offset, from) => BigInt(files.seek(fd, Number(offset), from)),
             os_exit: (status) => { throw new Exit(status & 255); },
             clock_ns: () => BigInt(Math.round(performance.now() * 1e6)),
+            // the time of day: seconds since 1970 at p, nanoseconds at p + 8
+            os_time: (p) => {
+                const ms = performance.timeOrigin + performance.now();
+                const s = Math.floor(ms / 1000);
+                const view = new DataView(this.memory.buffer);
+                view.setBigInt64(p >>> 0, BigInt(s), true);
+                view.setBigInt64((p >>> 0) + 8, BigInt(Math.min(999999999, Math.round((ms - s * 1000) * 1e6))), true);
+                return 0;
+            },
+            // n random bytes (at most 256) of crypto.getRandomValues, which
+            // takes no view of a shared memory
+            os_entropy: (p, n) => {
+                const bytes = new Uint8Array(n >>> 0);
+                crypto.getRandomValues(bytes);
+                this.bytes(p, bytes.length).set(bytes);
+                return bytes.length;
+            },
+            os_sync: (fd) => (files.sync ? files.sync(fd) : 0),
+            os_truncate: (fd, size) => (files.truncate ? files.truncate(fd, Number(size)) : ENOSYS),
+            // what the program has used: only the most memory it has held,
+            // the size of the memory of the module, at p + 32
+            os_rusage: (p) => {
+                this.bytes(p, 144).fill(0);
+                new DataView(this.memory.buffer).setBigInt64((p >>> 0) + 32, BigInt(this.memory.buffer.byteLength), true);
+                return 0;
+            },
         };
     }
 

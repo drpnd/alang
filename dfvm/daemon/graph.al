@@ -3118,14 +3118,9 @@ fn hub_place(g: *Graph, c: *Http, name: i64, s: [u8], tape: [i64], v: i64, group
 
 // A key that nobody can guess: 32 digits and a zero byte at address a.
 fn hub_key(a: i64) (r: i64) {
-    let fd: i64 = __os_open("/dev/urandom", 0)
     let raw: i64 = __alloca(16)
-    let n: i64 = 0
+    let n: i64 = __random(raw, 16)
     let i: i64 = 0
-    if fd >= 0 {
-        mut n = __os_read(fd, raw, 16)
-        mut fd = __os_close(fd)
-    }
     while i < 16 {
         let v: i64 = __byte_load(raw, i)
         __byte_store(a, i * 2, __byte_load("0123456789abcdef", v >> 4))
@@ -3134,7 +3129,7 @@ fn hub_key(a: i64) (r: i64) {
     }
     __byte_store(a, 32, 0)
     mut r = 1
-    if n != 16 {
+    if n != 0 {
         // no random bytes: no page can join
         __byte_store(a, 0, 0)
         mut r = 0

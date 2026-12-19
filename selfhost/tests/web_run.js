@@ -56,6 +56,14 @@ class RealFiles {
         const file = this.files.get(fd);
         return file ? attempt(() => file.seekSync(offset, from)) : -9;
     }
+    sync(fd) {
+        const file = this.files.get(fd);
+        return file ? attempt(() => (file.syncSync(), 0)) : -9;
+    }
+    truncate(fd, size) {
+        const file = this.files.get(fd);
+        return file ? attempt(() => (file.truncateSync(size), 0)) : -9;
+    }
 }
 
 const encoder = new TextEncoder();

@@ -151,7 +151,7 @@ fn same_bytes(p: [u8], q: [u8]) (r: i64) {
 fn random_bytes(p: [u8]) (r: i64) {
     mut r = secure_random(p.ptr, p.len)
     if r == 0 {
-        __print_str_ln("no random bytes (/dev/urandom)")
+        __print_str_ln("no random bytes (__random)")
         __os_exit(2)
     }
 }

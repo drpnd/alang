@@ -1086,15 +1086,11 @@ fn secure_kem_drop(s: *Secure) (r: i64) {
     mut r = 0
 }
 
-// n random bytes to address p: 1, or 0 when there are none.
+// n random bytes of the kernel to address p: 1, or 0 when there are none.
 fn secure_random(p: i64, n: i64) (r: i64) {
-    let fd: i64 = __os_open("/dev/urandom", 0)
     mut r = 0
-    if fd >= 0 {
-        if __os_read(fd, p, n) == n {
-            mut r = 1
-        }
-        let e: i64 = __os_close(fd)
+    if __random(p, n) == 0 {
+        mut r = 1
     }
 }
 

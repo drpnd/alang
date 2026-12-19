@@ -149,6 +149,8 @@ operations as calls, and a few more:
 | `__os_map_file(fd, n)` | the address of the file's bytes, read-only | the memory stays after `__os_close` until `__os_release(p, n)`; the system reads pages as they are used |
 | `__os_mprotect(p, n, prot)` | 0 | prot: 1 read, 2 write, 4 execute |
 | `__os_exit(status)` | does not return | ends every thread |
+| `__os_sync(fd)` | 0 | what was written is on the disk (`fsync`; `F_FULLFSYNC` on macOS and iOS) |
+| `__os_truncate(fd, n)` | 0 | the file is `n` bytes long (`ftruncate`); what is added reads as 0 |
 | `__poll(fds, count, ms)` | how many are ready | `struct pollfd` entries of 8 bytes |
 | `__fcntl_set_nonblock(fd)` | 0 | makes reads and writes not wait |
 | `__syscall(nr, args...)` | what the kernel returns | the numbers of one system; the program then runs only there |
@@ -221,12 +223,41 @@ calls ([libraries](libraries.md#networks)).
 | Call | Result |
 |---|---|
 | `__clock_ns()` | nanoseconds of a clock that never goes back (its zero is no date) |
+| `__time_ns()` | the time of day: nanoseconds since 1970-01-01 00:00 UTC (microseconds times 1000 on macOS and iOS) |
+| `__random(p, n)` | 0 when `n` random bytes of the kernel are at `p`, for keys; a negative error number |
+| `__mem_peak()` | the most memory the program has held at once, in bytes |
 | `__target_os()` | 0 macOS, 1 Linux, 2 FreeBSD, 3 web |
 | `__target_cpu()` | 0 aarch64, 1 x86-64, 2 web |
 | `__cpu_count()` | the processors the program may use |
 
-There is no wall-clock time; a program that needs the date reads it with
-`__syscall` (`gettimeofday`) for its system, or gets it from its host.
+All of them work on every system, iOS and the web. Measure time with
+`__clock_ns`: `__time_ns` follows the clock of the system, which may be
+set back. `__random` asks the kernel (`getentropy`, `getrandom`; on the
+web `crypto.getRandomValues`), so its bytes are good for keys.
+`__mem_peak` is `ru_maxrss` of `getrusage`, in bytes everywhere; on the
+web it is the size of the module's memory, which never shrinks. Below
+them are system calls by name with the differences of the systems left
+in (`dfvm/ASSEMBLY.md`, "System calls by name"): `__os_time(p)`,
+`__os_entropy(p, n)` (at most 256) and `__os_rusage(p)` (all of
+`getrusage`, such as the processor time at `p` and `p + 16`).
+
+<!-- check: run -->
+```alang
+fn main() (r: i64) {
+    let year: i64 = 1970 + __time_ns() / 1000000000 / 31556952
+    println(year >= 2026)
+    let key: [u8] = make([u8], 32)
+    println(__random(key.ptr, key.len))     // 0: 32 random bytes
+    println(__mem_peak() > 0)
+    mut r = 0
+}
+```
+
+```output
+1
+0
+1
+```
 
 ## Coroutines and channels
 

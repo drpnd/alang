@@ -2225,23 +2225,18 @@ fn alpm_test() (r: i64) {
 
 // === Time and Date utilities ===
 //
-// The time and the process functions below have no system call by name
-// yet: they use __syscall with the numbers of macOS and work there only.
+// The time of day is __time_ns on every system.  The process functions
+// below have no system call by name yet: they use __syscall with the
+// numbers of macOS and work there only.
 
 // time_now(): get current time in seconds (Unix epoch)
 fn time_now() (r: i64) {
-    let ts = __malloc(16)
-    mut r = __syscall(116, ts, 0)
-    mut r = __mem_load(ts + 0)
+    mut r = __time_ns() / 1000000000
 }
 
 // time_nano(): get current time in nanoseconds
 fn time_nano() (r: i64) {
-    let ts = __malloc(16)
-    mut r = __syscall(116, ts, 0)
-    let sec = __mem_load(ts + 0)
-    let nsec = __mem_load(ts + 8)
-    mut r = sec * 1000000000 + nsec
+    mut r = __time_ns()
 }
 
 // sleep_ms(ms): sleep for milliseconds

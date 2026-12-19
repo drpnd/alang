@@ -711,6 +711,82 @@ fn rt_chan_free(c: i64) (r: i64)
     mut r = k
 }
 
+// The time of day: nanoseconds since 1970-01-01 00:00 UTC (time_ns).
+// os_time puts the seconds at p and the fraction at p + 8: microseconds
+// in 4 bytes on macOS and iOS (gettimeofday), nanoseconds elsewhere.
+fn rt_time_ns() (r: i64)
+{
+    let p: i64 = __alloca(16)
+    let k: i64 = 0
+    let f: i64 = 0
+    __mem_store(p, 0)
+    __mem_store(p + 8, 0)
+    mut k = __os_time(p)
+    mut f = __mem_load(p + 8)
+    if __target_os() == 0 {
+        mut f = (f & 4294967295) * 1000
+    }
+    mut r = __mem_load(p) * 1000000000 + f
+}
+
+// n random bytes of the kernel at p (random): 0, or the negative error
+// number of the kernel.  os_entropy gives at most 256 bytes at once: 0
+// (getentropy on macOS and iOS) or how many (getrandom), and a call that
+// a signal cut short (-4) is made again.
+fn rt_random(p: i64, n: i64) (r: i64)
+{
+    let at: i64 = 0
+    let m: i64 = 0
+    let k: i64 = 0
+    let e: i64 = 0
+    while at < n {
+        mut m = n - at
+        if m > 256 {
+            mut m = 256
+        }
+        mut k = __os_entropy(p + at, m)
+        if k > 0 {
+            if k < m {
+                mut m = k
+            }
+        }
+        if k == 0 - 4 {
+            mut m = 0
+        } else {
+            if k < 0 {
+                mut e = k
+                mut m = n - at
+            }
+        }
+        mut at = at + m
+    }
+    mut r = e
+}
+
+// The most memory the program has held at once, in bytes (mem_peak): the
+// word ru_maxrss at +32 of what os_rusage writes, bytes on macOS, iOS and
+// the web (the size of the memory of the module), KiB on Linux and
+// FreeBSD.  A negative error number when the call fails.
+fn rt_mem_peak() (r: i64)
+{
+    let p: i64 = __alloca(144)
+    let k: i64 = 0
+    let m: i64 = 0
+    __mem_store(p + 32, 0)
+    mut k = __os_rusage(p)
+    mut m = __mem_load(p + 32)
+    if __target_os() == 1 {
+        mut m = m * 1024
+    }
+    if __target_os() == 2 {
+        mut m = m * 1024
+    }
+    if k < 0 {
+        mut m = k
+    }
+    mut r = m
+}
+
 // Waiting for descriptors.  io_wait(fd, events) waits until the
 // descriptor fd is ready for the events of poll(2) (1 data to read, 4
 // room to write) and gives the events that came (also 8 an error, 16 the

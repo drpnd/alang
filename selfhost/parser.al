@@ -10432,6 +10432,19 @@ fn bi_init() (r: i64)
     mut r = bi(76, "__socket_pair", 4, 0)
     mut r = bi(77, "__socket_peername", 3, 0)
     mut r = bi(78, "__mem_grow", 1, 0)
+    // 169 to 173, system calls by name as well: the time of day, random
+    // bytes of the kernel, a file to the disk, the size of a file, what
+    // the program has used; 174 to 176 are made of them in dfvm_rt.al:
+    // nanoseconds since 1970, random bytes of any number, the most
+    // memory the program has held
+    mut r = bi(169, "__os_time", 1, 0)
+    mut r = bi(170, "__os_entropy", 2, 0)
+    mut r = bi(171, "__os_sync", 1, 0)
+    mut r = bi(172, "__os_truncate", 2, 0)
+    mut r = bi(173, "__os_rusage", 1, 0)
+    mut r = bi(174, "__time_ns", 0, 0)
+    mut r = bi(175, "__random", 2, 0)
+    mut r = bi(176, "__mem_peak", 0, 0)
     // From 80 on: atomic memory, threads and the parallel loop
     // (dfvm/ASSEMBLY.md, "Threads and atomics").  __thread_start and
     // __rt_data are for the runtime of DFVM machine code (dfvm_rt.al).

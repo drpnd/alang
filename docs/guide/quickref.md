@@ -123,7 +123,9 @@ one argument
 | errors | `enum Result<T, E> { Ok(T), Err(E) }`, `fn f() (r: Result) { let n: i64 = g()? Ok(n + 1) }`: `g()?` is what `Ok` holds, or `f` returns the `Err` |
 | slices | of any type; `make([T], n)` (zeroed; `free(s)` gives it back), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
 | closures | `\|x: i64\| x * k`, `\|x: i64\| (r: i64) { ... }`; capture by copy; call `f(x)` or `__call_fn(f, x)` |
-| memory | `__malloc(n)`, `__release(p, n)`, `__mem_load(p)`, `__mem_store(p, v)`, `__byte_load(p, i)`, `__byte_store(p, i, v)` |
+| memory | `__malloc(n)`, `__release(p, n)`, `__mem_load(p)`, `__mem_store(p, v)`, `__byte_load(p, i)`, `__byte_store(p, i, v)`, `__mem_peak()` (most held, bytes) |
+| time, random | `__clock_ns()` (to measure), `__time_ns()` (since 1970, UTC), `__random(p, n)` (0: `n` random bytes of the kernel at `p`) |
+| files | `__os_open`, `__os_create`, `__os_read`, `__os_write`, `__os_seek`, `__os_close`, `__os_sync(fd)` (to the disk), `__os_truncate(fd, n)` |
 | regions | `region { ... }`: `make` and new strings in the block go back at its end (also at `return`, `break`, `continue`); what may be its memory cannot leave it, numbers can |
 | print | `println(x)`, `print(x)` of numbers, floats (shortest exact digits), `bool` and strings; `__print_str_ln(p)` for a text at an `i64` address |
 | strings | `a == b`, `__str_len`, `__str_cmp`, `__str_at`, `__str_cat`, `__str_fmt_int`, `__str_fmt_f64` (the last three make a string, given back with `__release(s, __str_len(s) + 1)`) |
