@@ -1018,6 +1018,8 @@ fn main() (r: i64) {
     let xs: [i64] = make([i64], 5)        // new memory, all 0
     for i in 0..xs.len { mut xs[i] = i * 10 }
     println(total(xs))
+    println(total([1, 2, 3]))             // a slice of these values
+    for w in ["one", "two"] { println(w) }
     println(total(xs[1..3]))              // elements 1 and 2, no copy
     println(tail(xs).len)
     let bytes: [u8] = make([u8], 4)
@@ -1035,6 +1037,9 @@ fn main() (r: i64) {
 
 ```output
 100
+6
+one
+two
 30
 4
 44
@@ -1045,6 +1050,11 @@ fn main() (r: i64) {
 - `make([T], n)` takes new memory, all 0, which `free(xs)` gives back.
   Memory from `__malloc` is looked at with `view([T], p, n)` and given
   back with `__release(p, bytes)`, with the bytes it was asked for.
+- `[a, b, c]` is a new slice of these values (also given back with
+  `free`). Its elements have the type of the first, an `i64` for a whole
+  number and an `f64` for a float written as such, or the element type
+  of the slice that is wanted: `let b: [u8] = [1, 2, 250]`, a parameter
+  `[u8]`. `[]` is an error: an empty slice is `make([T], 0)`.
 - `view([T], p, n)` looks at memory the program has: from `__malloc`, a
   string, a mapped file, another slice's `.ptr`. A slice owns nothing.
 - `s.len` and `s.ptr` are its two words, `s[a..b]`, `s[a..]`, `s[..b]`

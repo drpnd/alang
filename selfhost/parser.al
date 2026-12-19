@@ -2613,6 +2613,41 @@ fn parse_type_form(name: i64) (r: i64)
     mut r = emit_node(k, t, 0, 0, 0)
 }
 
+// [a, b, c] or [a, b, c,]: a new slice of these values (node kind 44: the elements in
+// a chain of list nodes in a, as the arguments of a call; ck_slice_lit
+// puts the type of the slice into val).  The [ is next.
+fn parse_slice_lit() (r: i64)
+{
+    let first: i64 = 0
+    let last: i64 = 0
+    let w: i64 = 0
+    let e: i64 = 0
+    let line: i64 = 0
+    mut line = cur_line()
+    mut e = advance()
+    if is_op(93) == 1 {
+        mut e = error_at(line, "a slice without elements is make([T], 0)", 0)
+        mut e = advance()
+    } else {
+        mut e = parse_expr()
+        mut first = emit_stmtlist(e, 0)
+        mut last = first
+        // a , may follow the last element
+        while is_op(44) == 1 {
+            mut e = advance()
+            if is_op(93) == 0 {
+                mut e = parse_expr()
+                mut w = emit_stmtlist(e, 0)
+                __mem_store(g_ast_b + last * 8, w)
+                mut last = w
+            }
+        }
+        mut e = expect_op(93, "expected , or ] behind an element of the slice")
+    }
+    mut r = emit_node(44, 0, first, 0, 0)
+    __mem_store(g_ast_line + r * 8, line)
+}
+
 fn parse_primary() (r: i64)
 {
     let t: i64 = 0
@@ -2711,11 +2746,15 @@ fn parse_primary() (r: i64)
                     mut nd = parse_expr()
                     mut r = expect_op(41, "expected )")
                 } else {
+                if is_op(91) == 1 {
+                    mut nd = parse_slice_lit()
+                } else {
                     // anything else is no expression.  A } is left for the
                     // block that it ends.
                     mut r = not_an_expr()
                     mut nd = emit_int(0)
                     if is_op(125) == 0 && cur_type() != 0 { mut r = advance() }
+                }
                 }
             }
         }
@@ -11275,6 +11314,7 @@ fn dfvm_type(nd: i64) (r: i64)
         // part s[a..b] that of s
         if k == 29 { mut f = v }
         if k == 30 { mut f = v }
+        if k == 44 { mut f = v }
         if k == 31 { mut f = dfvm_type(ast_field(nd, g_ast_a)) }
         if k == 33 { mut f = type_code(v) }
     }
@@ -12071,10 +12111,51 @@ fn ck_value(nd: i64) (r: i64)
 }
 
 // The expression nd as a value of type t.
+// [a, b, c] (node kind 44): where a type of slice is wanted (a let or a
+// parameter of that type, ck_to), the elements are converted to its
+// elements' type; else they have the type of the first one, an i64 when it
+// is a whole number written as such and an f64 for such a float, and the
+// others are converted to it as for a let of that type.  The type of the
+// slice goes into val.
+let g_ck_lit_elem: i64 = 0
+fn ck_slice_lit(nd: i64) (r: i64)
+{
+    let w: i64 = 0
+    let e: i64 = 0
+    let t: i64 = 0
+    mut t = TY_I64
+    mut w = ast_field(nd, g_ast_a)
+    if g_ck_lit_elem > 0 {
+        mut t = g_ck_lit_elem
+        mut g_ck_lit_elem = 0
+    } else {
+    if w > 0 {
+        mut e = ck_value(ast_field(w, g_ast_a))
+        mut t = ty_at(e)
+        if t == TY_INT { mut t = TY_I64 }
+        if t == TY_FLOAT { mut t = TY_F64 }
+        mut e = ck_conv(e, t, 0)
+        put_a(w, e)
+        mut w = ast_field(w, g_ast_b)
+    }
+    }
+    while w > 0 {
+        mut e = ck_to(ast_field(w, g_ast_a), t, 0)
+        put_a(w, e)
+        mut w = ast_field(w, g_ast_b)
+    }
+    mut r = ty_slice(t)
+    put_val(nd, r)
+}
+
 fn ck_to(nd: i64, t: i64, name: i64) (r: i64)
 {
     mut r = nd
     if nd > 0 {
+        // [a, b] where a slice of type t is wanted has its elements
+        if ast_field(nd, g_ast_kind) == 44 && code_is_slice(t) == 1 && ty_at(nd) < 0 {
+            mut g_ck_lit_elem = ty_of(t)
+        }
         mut r = ck_value(nd)
         mut r = ck_conv(r, t, name)
     }
@@ -12127,6 +12208,7 @@ fn ck_expr(nd: i64) (r: i64)
             put_a(nd, ck_to(a, TY_I64, 0))
             mut t = v
         }
+        if k == 44 { mut t = ck_slice_lit(nd) }
         if k == 30 {
             put_a(nd, ck_value(a))
             put_b(nd, ck_to(ast_field(nd, g_ast_b), TY_I64, 0))
@@ -13587,7 +13669,7 @@ fn ck_rof(e: i64) (r: i64)
                 mut s = ck_find_slot(ast_field(e, g_ast_val))
                 if s >= 0 { mut r = __mem_load(g_sy_rgn + s * 8) }
             }
-            if k == 36 || k == 29 { mut r = g_ck_rgn }
+            if k == 36 || k == 29 || k == 44 { mut r = g_ck_rgn }
             if k == 4 { mut r = ck_rof_call(e) }
             if k == 27 { mut r = ck_rof_closure(e) }
             if k == 5 || k == 8 { mut r = ck_rmax(ck_rof(a), ck_rof(ast_field(e, g_ast_b))) }
@@ -13675,7 +13757,7 @@ fn ck_rown_init(b: i64, name: i64) (r: i64)
     let k: i64 = 0
     mut r = 0
     mut k = ast_field(b, g_ast_kind)
-    if k == 36 || k == 29 { mut r = g_ck_rgn }
+    if k == 36 || k == 29 || k == 44 { mut r = g_ck_rgn }
     if k == 3 { mut r = ck_rown(b) }
     if r > 0 {
         if ck_rchanged(name) == 1 { mut r = 0 }
@@ -15527,6 +15609,74 @@ fn dfvm_make_slice(nd: i64, t: i64) (r: i64)
     mut r = dfvm_push_name(tn)
 }
 
+// [a, b, c] (node nd of the slice type t): memory for the elements as
+// make([T], n) takes it, the elements stored one after the other, and the
+// two words of the slice on the stack.
+fn dfvm_slice_lit(nd: i64, t: i64) (r: i64)
+{
+    let d: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let w: i64 = 0
+    let c: i64 = 0
+    let sz: i64 = 0
+    let words: i64 = 0
+    let br: i64 = 0
+    let line: i64 = 0
+    let tp: string = 0
+    let tn: string = 0
+    mut line = ast_line(nd)
+    mut w = ast_field(nd, g_ast_a)
+    while w > 0 {
+        mut n = n + 1
+        mut w = ast_field(w, g_ast_b)
+    }
+    mut c = slice_elem_code(t)
+    mut words = code_words(c)
+    mut sz = slice_elem_size(t)
+    mut d = g_dfvm_sl_depth
+    mut g_dfvm_sl_depth = d + 1
+    mut tp = dfvm_sl_temp("__sl_lp", d)
+    mut tn = dfvm_sl_temp("__sl_ln", d)
+    mut r = dfvm_ins_i64(n)
+    mut r = dfvm_assign(tn)
+    if g_dfvm_rgn > 0 { mut r = dfvm_push_name(dfvm_rgn_name(g_dfvm_rgn)) }
+    // n * size bytes, as free(xs) gives them back
+    mut r = dfvm_ins_i64(n * sz)
+    if g_dfvm_rgn > 0 {
+        mut r = dfvm_ins_builtin(165, 2)
+    } else {
+        mut r = dfvm_ins_builtin(31, 1)
+    }
+    mut r = dfvm_assign(tp)
+    if g_no_bounds == 0 {
+        mut r = dfvm_push_name(tp)
+        mut r = dfvm_ins_i64(4096)
+        mut r = dfvm_ins(37)
+        mut br = dfvm_br_fwd(81)
+        mut r = dfvm_make_fail(line, tn, sz)
+        mut r = dfvm_br_here(br)
+    }
+    mut w = ast_field(nd, g_ast_a)
+    mut i = 0
+    while w > 0 {
+        if words == 1 {
+            mut r = dfvm_push_name(tp)
+            mut r = dfvm_add_off(i * sz)
+            mut r = dfvm_expr_to(ast_field(w, g_ast_a), c)
+            mut r = dfvm_ins_mem(1, slice_elem_mem(t, 1))
+        } else {
+            mut r = dfvm_value(ast_field(w, g_ast_a), c)
+            mut r = dfvm_mem_pop(tp, i * sz, words)
+        }
+        mut i = i + 1
+        mut w = ast_field(w, g_ast_b)
+    }
+    mut r = dfvm_push_name(tp)
+    mut r = dfvm_push_name(tn)
+    mut g_dfvm_sl_depth = d
+}
+
 // The failed make([T], n) of the line (a place), with n in the local or
 // global nname and elements of sz bytes: bounds_fail(FILE, LINE + 4 *
 // 2^32, n, sz), which ends the program ("no memory for N elements of SZ
@@ -17117,8 +17267,8 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
             }
         }
     } else {
-    if k == 29 {
-        mut r = dfvm_make_slice(nd, t)
+    if k == 29 || k == 44 {
+        if k == 29 { mut r = dfvm_make_slice(nd, t) } else { mut r = dfvm_slice_lit(nd, t) }
     } else {
     if k == 30 {
         // view([T], address, n)
@@ -23469,6 +23619,7 @@ fn eg_tx(nd: i64) (r: i64)
             mut r = eg_tx(a)
             mut r = eg_tch(41)
         }
+        if k == 44 { mut r = eg_ts("[...]") }
         if k == 30 { mut r = eg_ts("view(...)") }
         if k == 34 || k == 35 {
             if k == 34 { mut r = eg_tch(42) } else { mut r = eg_tch(38) }
@@ -24312,6 +24463,13 @@ fn eg_a_expr(e: i64, fi: i64, home: i64) (r: i64)
                 mut l = ast_field(l, g_ast_b)
             }
         }
+        if k == 44 {
+            mut l = a
+            while l > 0 {
+                mut r = eg_a_expr(ast_field(l, g_ast_a), fi, -1)
+                mut l = ast_field(l, g_ast_b)
+            }
+        }
         if k == 31 {
             mut r = eg_a_expr(a, fi, -1)
             mut r = eg_a_expr(b, fi, -1)
@@ -24606,6 +24764,13 @@ fn eg_b_uses(e: i64, fi: i64) (r: i64)
                 mut l = ast_field(l, g_ast_b)
             }
         }
+        if k == 44 {
+            mut l = __mem_load(g_ast_a + e * 8)
+            while l > 0 {
+                mut r = eg_b_uses(ast_field(l, g_ast_a), fi)
+                mut l = ast_field(l, g_ast_b)
+            }
+        }
         if k == 31 {
             mut r = eg_b_uses(__mem_load(g_ast_a + e * 8), fi)
             mut r = eg_b_uses(__mem_load(g_ast_b + e * 8), fi)
@@ -24850,6 +25015,13 @@ fn eg_b_expr(e: i64, fi: i64, set: i64) (r: i64)
             mut l = a
             while l > 0 {
                 mut r = eg_b_expr(ast_field(ast_field(l, g_ast_a), g_ast_b), fi, set)
+                mut l = ast_field(l, g_ast_b)
+            }
+        }
+        if k == 44 {
+            mut l = a
+            while l > 0 {
+                mut r = eg_b_expr(ast_field(l, g_ast_a), fi, set)
                 mut l = ast_field(l, g_ast_b)
             }
         }
@@ -26135,6 +26307,7 @@ fn run_compiler(argv_ptr: i64) (r: i64)
         mut r = 1
     }
 }
+
 
 fn main(argc: i32, argv: i64) (r: i32)
 {

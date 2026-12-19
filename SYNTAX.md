@@ -202,6 +202,10 @@ They are marked `(* planned *)`, and the compiler rejects them.
 
     primary =
             atom | "(" expression_list ")" | closure | struct_value | memory_form
+            | slice_value
+
+    slice_value =
+            "[" expression ( "," expression )* [ "," ] "]"
 
     struct_value =
             struct_name "{" identifier ":" expression
@@ -1747,8 +1751,25 @@ number of elements. The elements have any type but a vector: numbers
     let part = xs[2..10]                // elements 2 to 9, the same memory
     let rest = xs[2..]                  // also xs[..10], xs[..]
 
-`make([T], n)` takes new memory, which `free(xs)` gives back (see
-"Addresses"); `view([T], address, n)` looks at memory the program has
+`[a, b, c]` is a new slice of these values, in new memory as `make`
+takes it:
+
+    for n in [0, 1, 3, 55] { println(n) }
+    let xs = [10, 20, 30]               // [i64]: a number written as such
+    let f = [1.5, 2, 3.25]              // [f64]
+    let b: [u8] = [1, 2, 250]           // the slice that is wanted: [u8]
+    let ps = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]
+    let rows: [[u8]] = [[1], [2, 3]]
+
+The elements have the type of the first one, an `i64` for a whole number
+written as such and an `f64` for such a float, unless a slice type is
+wanted where the value goes (a `let`, `mut` or parameter of that type, a
+result): then they are of its element type. The others must be values of
+that type, as for a `let` of it. A `,` may follow the last element; `[]`
+is an error (`make([T], 0)` is an empty slice).
+
+`make([T], n)` and `[a, b, c]` take new memory, which `free(xs)` gives
+back (see "Addresses"); `view([T], address, n)` looks at memory the program has
 already: from `__malloc`, a mapped file (`__os_map_file`), or another
 slice's `ptr`. A slice owns nothing and copies nothing: `mut b = a` and a
 part `a[i..j]` share the elements of `a`, and after `free(a)` neither may

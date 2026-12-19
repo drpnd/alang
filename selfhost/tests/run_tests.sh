@@ -2575,6 +2575,65 @@ compile_and_run "slice_closures_take_and_give" \
 # A slice field of a struct takes two slots of its local, the address and
 # the length: set by a literal or by mut, read, indexed, cut and passed on
 # like a slice variable, also in a struct in a struct.
+# [a, b, c] makes a slice of the values: the type of the first element
+# (an i64 for a number written as such, an f64 for such a float), or the
+# element type of the slice that is wanted; structs, strings, slices of
+# slices; in a region from its arena; free gives it back.
+compile_and_run "slice_literals" \
+    'struct P { x: i64, y: i64 }
+fn total(xs: [i64]) (r: i64) { for v in xs { mut r = r + v } }
+fn bytes(b: [u8]) (r: i64) { for v in b { mut r = r + v } }
+fn main() (r: i64) {
+    for n in [0, 1, 3, 55] { print(n) print(" ") }
+    println("")
+    let xs = [10, 20, 30]
+    println(total(xs))
+    println(total([1, 2, 3, 4]))
+    println(bytes([200, 100]))
+    let b: [u8] = [1, 2, 250]
+    println(b[2])
+    let f = [1.5, 2, 3.25]
+    println(f[1] + f[2])
+    let g: [f32] = [1, 2.5]
+    println(g[1])
+    println(["one", "two"][1])
+    let k = 7
+    println([k, k * 2, total(xs)][2])
+    let ps = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]
+    println(ps[1].x + ps[0].y)
+    let nested: [[u8]] = [[1], [2, 3, 4]]
+    println(nested[1][2])
+    free(xs)
+    let first = 0
+    let same = 0
+    for i in 0..1000 {
+        region {
+            let t = [i, i + 1]
+            if i == 0 { mut first = i64(t.ptr) }
+            if i64(t.ptr) == first { mut same = same + 1 }
+        }
+    }
+    println(same)
+    mut r = 0
+}' "0 1 3 55 60 10 300 250 5.25 2.5 two 60 5 4 1000"
+compile_fails "slice_literal_empty" 'fn main() (r: i64) {
+    let xs = []
+    mut r = 0 }' "error: line 2: a slice without elements is make"
+compile_fails "slice_literal_types" 'fn main() (r: i64) {
+    let xs = [1, "a"]
+    mut r = 0 }' "error: line 2: expected i64, and this is string"
+compile_fails "slice_literal_unclosed" 'fn main() (r: i64) {
+    let xs = [1, 2
+    mut r = 0 }' "error: line 3: expected , or ] behind an element of the slice"
+compile_fails "slice_literal_too_large" 'fn main() (r: i64) {
+    let b: [u8] = [1, 256]
+    mut r = 0 }' "error: line 2: this number does not fit in the type u8"
+compile_fails "slice_literal_out_of_region" 'fn main() (r: i64) {
+    let keep: [i64] = make([i64], 1)
+    region {
+        mut keep = [1, 2]
+    }
+    mut r = 0 }' "error: line 4: this value may be memory of the region"
 compile_and_run "slice_struct_fields" \
     'struct Buf {
     id: i64,
