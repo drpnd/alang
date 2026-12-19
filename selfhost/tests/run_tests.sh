@@ -2696,6 +2696,35 @@ compile_and_run_fails "slice_range_backwards" \
     mut r = 0
 }' 101 ":3: range starts at 5 but ends at 4"
 
+# make([T], n) with n * size beyond 2^48 bytes (here it wraps around to 8
+# bytes), a negative n, or no memory for it would give a slice longer than
+# its memory, whose s[i] writes anywhere: the program ends instead.
+compile_and_run_fails "make_slice_too_long" \
+    'fn main() (r: i64) {
+    let n: i64 = 2305843009213693953
+    let xs: [i64] = make([i64], n)
+    mut xs[1000] = 7
+    mut r = xs[1000]
+}' 101 "make_slice_too_long.al:3: no memory for 2305843009213693953 elements of 8 bytes"
+
+compile_and_run_fails "make_slice_negative" \
+    'fn main() (r: i64) {
+    let n: i64 = 0 - 5
+    region {
+        let xs: [i32] = make([i32], n)
+        println(xs.len)
+    }
+    mut r = 0
+}' 101 ":4: no memory for -5 elements of 4 bytes"
+
+compile_and_run_fails "make_slice_no_memory" \
+    'struct Big { a: i64, b: i64, c: i64, d: i64 }
+fn main() (r: i64) {
+    let n: i64 = 1 << 43
+    let xs: [Big] = make([Big], n)
+    mut r = xs.len
+}' 101 ":4: no memory for 8796093022208 elements of 32 bytes"
+
 # --no-bounds-check leaves the checks out.
 TOTAL=$((TOTAL + 1))
 printf '%s\n' 'fn main() (r: i64) { let xs: [i64] = make([i64], 3) let i: i64 = 3 println(xs[i]) mut r = 0 }' > "$TMPDIR/no_bounds_check.al"

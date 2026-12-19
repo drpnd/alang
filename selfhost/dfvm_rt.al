@@ -3232,6 +3232,16 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
     mut pos = rt_bounds_put(buf, 0, 58, 1)
     mut pos = rt_bounds_num(buf, pos, line & 4294967295)
     mut pos = rt_bounds_put(buf, pos, 8250, 2)
+    if kind == 4 {
+        // "no memory for " I " elements of " N " bytes" (make([T], n))
+        mut pos = rt_bounds_put(buf, pos, 8245929725128634222, 8)
+        mut pos = rt_bounds_put(buf, pos, 35675867324537, 6)
+        mut pos = rt_bounds_num(buf, pos, i)
+        mut pos = rt_bounds_put(buf, pos, 8389754676365255968, 8)
+        mut pos = rt_bounds_put(buf, pos, 139157512307, 5)
+        mut pos = rt_bounds_num(buf, pos, n)
+        mut pos = rt_bounds_put(buf, pos, 126879583003168, 6)
+    } else {
     if kind == 3 {
         // "division by zero"
         mut pos = rt_bounds_put(buf, pos, 7957695010998479204, 8)
@@ -3261,6 +3271,7 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
         mut pos = rt_bounds_put(buf, pos, 7526754601088589938, 8)
         mut pos = rt_bounds_put(buf, pos, 32, 1)
         mut pos = rt_bounds_num(buf, pos, n)
+    }
     }
     }
     mut pos = rt_bounds_put(buf, pos, 10, 1)

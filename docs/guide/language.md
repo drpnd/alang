@@ -1035,6 +1035,26 @@ fn main() (r: i64) {
 demo.al:3: index 7 out of range for length 5
 ```
 
+`make([T], n)` is checked too: `n` must be 0 or more, its elements may
+take at most 2^48 bytes, and there must be memory for them. Without the
+check a length that comes from outside (a size in a file, a number in a
+request) could give a slice longer than its memory, whose `xs[i]` writes
+anywhere:
+
+<!-- check: run exit=101 file=demo.al -->
+```alang
+fn main() (r: i64) {
+    let n: i64 = 0 - 3
+    let xs: [i64] = make([i64], n)
+    println(xs.len)
+    mut r = 0
+}
+```
+
+```output
+demo.al:3: no memory for -3 elements of 8 bytes
+```
+
 `parser --no-bounds-check` leaves the checks out.
 
 ## Globals

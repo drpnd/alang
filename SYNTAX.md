@@ -1672,12 +1672,16 @@ of any other type takes 8 bytes for each of its words:
     mut rows[0] = make([i64], 10)
 
 `xs[i]` checks that `0 <= i < xs.len`, and `xs[a..b]` that `a <= b <=
-xs.len`. When a check fails the program writes the place and the numbers
-on the standard error and stops with exit status 101:
+xs.len`. `make([T], n)` checks that `n` is 0 or more, that `n` elements
+take at most 2^48 bytes, and that there is memory for them: else the slice
+would be longer than its memory, and `xs[i]` would write anywhere. When a
+check fails the program writes the place and the numbers on the standard
+error and stops with exit status 101:
 
     model.al:42: index 7 out of range for length 7
     model.al:43: range end 11 out of range for length 10
     model.al:44: range starts at 5 but ends at 4
+    model.al:45: no memory for -3 elements of 8 bytes
 
 The compiler option `--no-bounds-check` leaves the checks out.
 

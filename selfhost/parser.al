@@ -15353,6 +15353,86 @@ fn dfvm_store_tail(ty: i64, want: i64) (r: i64)
 // __mem_load, __mem_store, __byte_load, __byte_store and __syscall are
 // DFVM instructions, not builtin calls.  Returns 1 when name is one of
 // them, after writing the instructions.
+// make([T], n) (node nd of the slice type t): n * size bytes from alloc
+// (in a region from its arena), all 0, and 1 byte for n = 0 (alloc gives
+// no memory for 0 bytes); the two words of the slice on the stack.  A
+// slice whose length is more than its memory would let s[i] write
+// anywhere: so n must be 0 or more and n * size at most 2^48 bytes (n *
+// size does not wrap around then), and alloc must give the memory, else
+// the program ends with the message of bounds_fail (kind 4).  As the
+// checks of indexes, --no-bounds-check leaves them out.
+fn dfvm_make_slice(nd: i64, t: i64) (r: i64)
+{
+    let d: i64 = 0
+    let tn: string = 0
+    let tp: string = 0
+    let sz: i64 = 0
+    let br: i64 = 0
+    let line: i64 = 0
+    mut line = ast_line(nd)
+    mut d = g_dfvm_sl_depth
+    mut g_dfvm_sl_depth = d + 1
+    mut tn = dfvm_sl_temp("__sl_m", d)
+    mut tp = dfvm_sl_temp("__sl_mp", d)
+    mut r = dfvm_expr_to(ast_field(nd, g_ast_a), 0)
+    mut r = dfvm_assign(tn)
+    mut g_dfvm_sl_depth = d
+    mut sz = slice_elem_size(t)
+    // 0 <= n <= 2^48 / size: one comparison without the sign
+    if g_no_bounds == 0 {
+        mut r = dfvm_push_name(tn)
+        mut r = dfvm_ins_i64(281474976710656 / sz)
+        mut r = dfvm_ins(39)
+        mut br = dfvm_br_fwd(81)
+        mut r = dfvm_make_fail(line, tn, sz)
+        mut r = dfvm_br_here(br)
+    }
+    if g_dfvm_rgn > 0 { mut r = dfvm_push_name(dfvm_rgn_name(g_dfvm_rgn)) }
+    mut r = dfvm_push_name(tn)
+    if sz > 1 {
+        mut r = dfvm_ins_i64(sz)
+        mut r = dfvm_ins(18)
+    }
+    mut r = dfvm_push_name(tn)
+    mut r = dfvm_ins(51)
+    mut r = dfvm_ins(16)
+    if g_dfvm_rgn > 0 {
+        mut r = dfvm_ins_builtin(165, 2)
+    } else {
+        mut r = dfvm_ins_builtin(31, 1)
+    }
+    // alloc gives 0 or a negative number when there is no memory
+    if g_no_bounds == 0 {
+        mut r = dfvm_assign(tp)
+        mut r = dfvm_push_name(tp)
+        mut r = dfvm_ins_i64(4096)
+        mut r = dfvm_ins(37)
+        mut br = dfvm_br_fwd(81)
+        mut r = dfvm_make_fail(line, tn, sz)
+        mut r = dfvm_br_here(br)
+        mut r = dfvm_push_name(tp)
+    }
+    mut r = dfvm_push_name(tn)
+}
+
+// The failed make([T], n) of the line (a place), with n in the local or
+// global nname and elements of sz bytes: bounds_fail(FILE, LINE + 4 *
+// 2^32, n, sz), which ends the program ("no memory for N elements of SZ
+// bytes").
+fn dfvm_make_fail(line: i64, nname: string, sz: i64) (r: i64)
+{
+    let f: string = 0
+    mut f = file_of(line)
+    if f == 0 { mut f = "?" }
+    mut r = dfvm_ins_str(f)
+    mut r = dfvm_ins_i64(line_of(line) + (4 << 32))
+    mut r = dfvm_push_name(nname)
+    mut r = dfvm_ins_i64(sz)
+    mut r = dfvm_ins_builtin(142, 4)
+    mut r = dfvm_ins(68)
+    mut r = 0
+}
+
 // free(s) of a slice (ck_free): release(s.ptr, BYTES) with the bytes that
 // make([T], n) took, n * size, or 1 for n = 0.
 fn dfvm_free_slice(nd: i64) (r: i64)
@@ -16926,30 +17006,7 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
         }
     } else {
     if k == 29 {
-        // make([T], n): n * size bytes from alloc, all 0, and 1 byte for
-        // n = 0 (alloc gives no memory for 0 bytes)
-        mut d = g_dfvm_sl_depth
-        mut g_dfvm_sl_depth = d + 1
-        mut tn = dfvm_sl_temp("__sl_m", d)
-        mut r = dfvm_expr_to(ast_field(nd, g_ast_a), 0)
-        mut r = dfvm_assign(tn)
-        mut g_dfvm_sl_depth = d
-        mut sz = slice_elem_size(t)
-        if g_dfvm_rgn > 0 { mut r = dfvm_push_name(dfvm_rgn_name(g_dfvm_rgn)) }
-        mut r = dfvm_push_name(tn)
-        if sz > 1 {
-            mut r = dfvm_ins_i64(sz)
-            mut r = dfvm_ins(18)
-        }
-        mut r = dfvm_push_name(tn)
-        mut r = dfvm_ins(51)
-        mut r = dfvm_ins(16)
-        if g_dfvm_rgn > 0 {
-            mut r = dfvm_ins_builtin(165, 2)
-        } else {
-            mut r = dfvm_ins_builtin(31, 1)
-        }
-        mut r = dfvm_push_name(tn)
+        mut r = dfvm_make_slice(nd, t)
     } else {
     if k == 30 {
         // view([T], address, n)
@@ -22783,6 +22840,13 @@ fn dfvm_op_bounds_fail() (r: i64)
     mut r = err_puts(":")
     mut r = err_num(line & 4294967295)
     mut r = err_puts(": ")
+    if kind == 4 {
+        mut r = err_puts("no memory for ")
+        mut r = err_num(i)
+        mut r = err_puts(" elements of ")
+        mut r = err_num(n)
+        mut r = err_puts(" bytes")
+    } else {
     if kind == 3 {
         mut r = err_puts("division by zero")
     } else {
@@ -22800,6 +22864,7 @@ fn dfvm_op_bounds_fail() (r: i64)
         mut r = err_num(i)
         mut r = err_puts(" out of range for length ")
         mut r = err_num(n)
+    }
     }
     }
     mut r = err_newline()
