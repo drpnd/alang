@@ -134,7 +134,10 @@ for (const [name, options, text] of [["unknown host", { hosts: { lefd: "here" } 
     })) {
         for (const args of [[100], [0], [300, 2, 2, 1, 5]]) {
             const r = await go(args, options, moving);
-            check(`group ${name} ${args}`, r.status === 0 && r.out === right(args[0]) && Object.values(r.parts).flat().every((p) => p.sent > 0 || p.away), r);
+            // with no values the graph may end before a page of a group
+            // has joined it, which then finds no graph for its key
+            const late = (p) => args[0] === 0 && (p.error || "").includes("no graph waits for a page with this key");
+            check(`group ${name} ${args}`, r.status === 0 && r.out === right(args[0]) && Object.values(r.parts).flat().every((p) => p.sent > 0 || p.away || late(p)), r);
         }
     }
     // its connection is gone: it comes back and goes on
