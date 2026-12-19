@@ -167,9 +167,9 @@ one argument
 `buf` (growing buffers), `json` (parse to a tape, write), `net` (TCP for
 coroutines, IPv6, access lists), `http` (server), `ws` (WebSocket server),
 `proc` (start programs), `spawn` (coroutines that free their memory),
-`msg` and `graph` (graphs), `sha256` (and HMAC, HKDF), `sha512`, `sha3`, `mlkem`, `secure`, `ed25519`
+`msg` and `graph` (graphs), `sha256` (and HMAC, HKDF), `sha512`, `sha3`, `mlkem`, `secure`, `ed25519`, `p256`, `mldsa`, `tls` (TLS 1.3 server, post-quantum)
 (encrypted connections), `web` (page), `ios` (screen). No HTTP client, no
-TLS, no hash map, no fixed number of digits for floats: [libraries](libraries.md).
+TLS client, no hash map, no fixed number of digits for floats: [libraries](libraries.md).
 
 ## Where to look
 

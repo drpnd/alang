@@ -37,6 +37,10 @@
 // http_go_on reads on (a client that waits for "100 Continue" gets it
 // now); an answer at once followed by http_last refuses the body.
 //
+// lib/tls.al puts TLS between the socket and these functions: tls_http(c,
+// t) after http_open, and http_recv, http_send and http_close go through
+// it (the fields via, io_recv, io_send, io_close).
+//
 // Import it as import "lib/http.al" (it imports lib/buf.al and
 // lib/net.al).
 
@@ -68,8 +72,13 @@ struct Http {
     mine2: i64,
     hold: i64,          // 0, or 1 when http_ready stops after the head
                         // (http_hold), 2 when the caller goes on with it
-    cors: i64           // what the responses say about origins: 0 any (*),
+    cors: i64,          // what the responses say about origins: 0 any (*),
                         // 1 nothing, 2 the Origin of the request (http_cors)
+    via: i64,           // 0, or a layer between the socket and the bytes
+                        // (lib/tls.al: tls_http), which these three
+    io_recv: i64,       // functions of it do in place of http_recv,
+    io_send: i64,       // http_send and the close in http_close; each takes
+    io_close: i64       // the connection
 }
 
 let g_http_vlen: i64 = 0    // the length of the value http_header found
@@ -99,6 +108,9 @@ fn http_free(c: *Http) {
 
 // Close the socket and give the memory back.
 fn http_close(c: *Http) (r: i64) {
+    if c.io_close != 0 {
+        mut r = __call_fn(c.io_close, i64(c))
+    }
     mut r = net_close(c.fd)
     http_free(c)
 }
@@ -124,6 +136,10 @@ fn http_broken(c: *Http) (r: i64) {
 // nothing came yet (wait for data); -2 on an error; -3 when the request
 // is longer than allowed.
 fn http_recv(c: *Http) (r: i64) {
+    if c.io_recv != 0 {
+        mut r = __call_fn(c.io_recv, i64(c))
+        return
+    }
     let b = &c.got
     let len: i64 = buf_len(b)
     let room: i64 = b.cap - len
@@ -725,6 +741,10 @@ fn http_chunk_end(c: *Http) (r: i64) {
 // Send what is to send: 1 when all is sent, 0 when the rest must wait
 // for room, -1 when sending failed (the connection is broken).
 fn http_send(c: *Http) (r: i64) {
+    if c.io_send != 0 {
+        mut r = __call_fn(c.io_send, i64(c))
+        return
+    }
     let b = &c.out
     let sent: i64 = c.sent
     let len: i64 = buf_len(b)

@@ -1,0 +1,1515 @@
+// lib/tls.al: the server side of TLS 1.3 (RFC 8446, as updated by RFC
+// 9846) with post-quantum key exchange, for HTTPS and WebSocket (lib/http.al,
+// lib/ws.al) and any other protocol on TCP.
+//
+// Key exchange (the groups of a ClientHello, in this order of preference):
+// X25519MLKEM768 and SecP256r1MLKEM768 (RFC 10024, ML-KEM-768 of FIPS 203
+// with X25519 or P-256), MLKEM768 alone (draft-ietf-tls-mlkem), then the
+// classical x25519 and secp256r1 for clients that have none of these
+// (tls_classical turns them off).  A client that can do a post-quantum
+// group but sent no key for it is asked for one (HelloRetryRequest).
+// Encryption: TLS_CHACHA20_POLY1305_SHA256.  Certificates: ECDSA with
+// P-256 and SHA-256 (ecdsa_secp256r1_sha256), which every client takes,
+// and ML-DSA-65 (mldsa65, draft-ietf-tls-mldsa; lib/mldsa.al), which a
+// quantum computer does not break either.  A server may have one of each:
+// a client that offers mldsa65 gets that one, the others ECDSA.
+//
+//   let cfg: *TlsConfig = tls_config()
+//   let ok: i64 = tls_config_add(cfg, chain_pem, key_pem)    // PEM files,
+//                                       // once for each kind of key
+//   ... for a connection on the socket fd (lib/net.al, without blocking):
+//   let t: *Tls = tls_new(cfg)
+//   let k: i64 = tls_recv(t, fd, b)     // bytes of the client into the
+//                                       // buffer b: how many, 0 at the end,
+//                                       // -1 not yet, -2 broken
+//   mut k = tls_send(t, fd, p, n)       // n bytes to the client
+//   while tls_left(t) > 0 { ... __io_wait(fd, 4) ... tls_push(t, fd) }
+//   mut k = tls_close(t, fd)            // close_notify
+//   tls_free(t)
+//
+// With lib/http.al: tls_http(c, t) after http_open, and http_recv,
+// http_send and http_close go through TLS; nothing else changes, also
+// for lib/ws.al.  The handshake runs inside tls_recv: its answers go out
+// at once (a few kilobytes, about 20 with certificates of ML-DSA-65: less
+// than a socket takes).
+//
+// Not here: resumption, 0-RTT data, client certificates, a client.
+//
+// Import it as import "lib/tls.al" (it imports lib/http.al, lib/secure.al,
+// lib/p256.al, lib/mldsa.al and the libraries they import).
+
+import "lib/buf.al"
+import "lib/net.al"
+import "lib/http.al"
+import "lib/sha256.al"
+import "lib/secure.al"
+import "lib/mlkem.al"
+import "lib/p256.al"
+import "lib/mldsa.al"
+
+// === Configuration ===
+
+struct TlsConfig {
+    ec_chain: Buf,      // the certificates of the ECDSA key, as entries of
+                        // the message Certificate (a length of 3 bytes, the
+                        // DER, 2 bytes of no extensions)
+    ec_key: i64,        // its secret key, 32 bytes, or 0
+    ml_chain: Buf,      // the same for a key of ML-DSA-65
+    ml_key: i64,        // its secret key, 4032 bytes, or 0
+    classical: i64,     // 1: x25519 and secp256r1 for clients without a
+                        // post-quantum group (the default)
+    alpn: i64           // 1: answer the protocol http/1.1 when the client
+                        // offers it (the default)
+}
+
+let g_tls_err: string = 0       // why the last call failed
+
+fn tls_config() (r: *TlsConfig) {
+    let c = make(TlsConfig)
+    let e: i64 = buf_init(&c.ec_chain, 4096)
+    mut e = buf_init(&c.ml_chain, 4096)
+    mut c.classical = 1
+    mut c.alpn = 1
+    mut r = c
+}
+
+// 0: only post-quantum groups, so a client without one fails.
+fn tls_classical(c: *TlsConfig, on: i64) (r: i64) {
+    mut c.classical = on
+    mut r = 0
+}
+
+// --- PEM and DER ---
+
+fn tls_b64(c: i64) (r: i64) {
+    mut r = 0 - 1
+    if c >= 'A' && c <= 'Z' { mut r = c - 'A' }
+    if c >= 'a' && c <= 'z' { mut r = c - 'a' + 26 }
+    if c >= '0' && c <= '9' { mut r = c - '0' + 52 }
+    if c == '+' { mut r = 62 }
+    if c == '/' { mut r = 63 }
+}
+
+// 1 when the bytes of s at i are those of the text t.
+fn tls_is(s: [u8], i: i64, t: string) (r: i64) {
+    let n: i64 = __str_len(t)
+    mut r = 0
+    if i >= 0 && i + n <= s.len {
+        mut r = 1
+        for k in 0..n {
+            if s[i + k] != __str_at(t, k) { mut r = 0 }
+        }
+    }
+}
+
+// The next block "-----BEGIN NAME-----" ... "-----END NAME-----" of pem
+// from at on: its bytes into out (cleared first), and g_tls_label where
+// NAME starts in pem.  The place behind the block, or -1 when there is
+// none.
+let g_tls_label: i64 = 0
+
+fn tls_pem(pem: [u8], at: i64, out: *Buf) (r: i64) {
+    mut r = 0 - 1
+    let e: i64 = buf_clear(out)
+    let i: i64 = at
+    while i < pem.len && tls_is(pem, i, "-----BEGIN ") == 0 {
+        mut i = i + 1
+    }
+    if i >= pem.len { return }
+    mut g_tls_label = i + 11
+    // the end of the line
+    while i < pem.len && pem[i] != 10 {
+        mut i = i + 1
+    }
+    let acc: i64 = 0
+    let bits: i64 = 0
+    let ok: i64 = 0
+    while i < pem.len && ok == 0 {
+        if pem[i] == '-' {
+            if tls_is(pem, i, "-----END ") == 1 { mut ok = 1 } else { mut i = pem.len }
+        } else {
+            let v: i64 = tls_b64(pem[i])
+            if v >= 0 {
+                mut acc = (acc << 6) | v
+                mut bits = bits + 6
+                if bits >= 8 {
+                    mut bits = bits - 8
+                    mut e = buf_byte(out, (acc >> bits) & 255)
+                }
+            }
+            mut i = i + 1
+        }
+    }
+    if ok == 1 {
+        while i < pem.len && pem[i] != 10 {
+            mut i = i + 1
+        }
+        mut r = i
+    }
+}
+
+// A reader of bytes: where, how many, how far, and 1 once it went too far.
+struct TlsRd { p: i64, n: i64, at: i64, bad: i64 }
+
+fn tls_rd(d: *TlsRd, p: i64, n: i64) (r: i64) {
+    mut d.p = p
+    mut d.n = n
+    mut d.at = 0
+    mut d.bad = 0
+    mut r = 0
+}
+
+fn tls_u8(d: *TlsRd) (r: i64) {
+    mut r = 0
+    if d.at + 1 <= d.n {
+        mut r = __byte_load(d.p, d.at)
+        mut d.at = d.at + 1
+    } else {
+        mut d.bad = 1
+    }
+}
+
+fn tls_u16(d: *TlsRd) (r: i64) {
+    mut r = tls_u8(d) << 8
+    mut r = r | tls_u8(d)
+}
+
+fn tls_u24(d: *TlsRd) (r: i64) {
+    mut r = tls_u8(d) << 16
+    mut r = r | tls_u16(d)
+}
+
+// n bytes: the address where they start (they are passed over).
+fn tls_take(d: *TlsRd, n: i64) (r: i64) {
+    mut r = d.p + d.at
+    if n < 0 || d.at + n > d.n {
+        mut d.bad = 1
+        mut d.at = d.n
+    } else {
+        mut d.at = d.at + n
+    }
+}
+
+// One element of DER: its tag (g_tls_tag), where its contents start and
+// how long they are (the reader is behind them then).  0, or -1.
+let g_tls_tag: i64 = 0
+let g_tls_len: i64 = 0
+
+fn tls_der(d: *TlsRd) (r: i64) {
+    mut g_tls_tag = tls_u8(d)
+    let n: i64 = tls_u8(d)
+    if n > 128 {
+        let k: i64 = n - 128
+        mut n = 0
+        if k > 3 { mut d.bad = 1 }
+        for i in 0..k {
+            mut n = (n << 8) | tls_u8(d)
+        }
+    } else {
+        if n == 128 { mut d.bad = 1 }
+    }
+    mut g_tls_len = n
+    mut r = tls_take(d, n)
+    if d.bad == 1 { mut r = 0 - 1 }
+}
+
+// The secret key in key (the DER of a PKCS #8 "PRIVATE KEY" or a SEC 1
+// "EC PRIVATE KEY"): 1 for ECDSA with P-256 (its 32 bytes to out), 2 for
+// ML-DSA-65 (the 4032 bytes of its expanded form to ml), or 0.
+fn tls_key(key: [u8], out: i64, ml: i64) (r: i64) {
+    mut r = tls_ec_key(key, out)
+    if r == 0 && tls_ml_key(key, ml) == 1 { mut r = 2 }
+}
+
+// The key of ML-DSA-65 in a PKCS #8 "PRIVATE KEY" (the seed [0], the
+// expanded key, or both in a sequence) to ml (4032 bytes): 1, or 0.
+fn tls_ml_key(key: [u8], ml: i64) (r: i64) {
+    let d: *TlsRd = __alloca(32)
+    let e: i64 = tls_rd(d, key.ptr, key.len)
+    mut r = 0
+    let body: i64 = tls_der(d)
+    if body < 0 || g_tls_tag != 0x30 { return }
+    let inner: *TlsRd = __alloca(32)
+    mut e = tls_rd(inner, body, g_tls_len)
+    let v: i64 = tls_der(inner)
+    if v < 0 || g_tls_tag != 2 { return }
+    let at: i64 = tls_der(inner)
+    if at < 0 || g_tls_tag != 0x30 { return }
+    let alg: *TlsRd = __alloca(32)
+    mut e = tls_rd(alg, at, g_tls_len)
+    let oid: i64 = tls_der(alg)
+    if g_tls_len != 9 || tls_is(view([u8], oid, 9), 0, "\x60\x86\x48\x01\x65\x03\x04\x03\x12") == 0 { return }
+    let k: i64 = tls_der(inner)
+    if k < 0 || g_tls_tag != 4 { return }
+    let p: *TlsRd = __alloca(32)
+    mut e = tls_rd(p, k, g_tls_len)
+    let x: i64 = tls_der(p)
+    if x < 0 { return }
+    let seed: i64 = 0
+    let full: i64 = 0
+    if g_tls_tag == 0x80 && g_tls_len == 32 { mut seed = x }
+    if g_tls_tag == 4 && g_tls_len == 4032 { mut full = x }
+    if g_tls_tag == 0x30 {
+        let both: *TlsRd = __alloca(32)
+        mut e = tls_rd(both, x, g_tls_len)
+        let a: i64 = tls_der(both)
+        if a > 0 && g_tls_tag == 4 && g_tls_len == 32 { mut seed = a }
+        let b: i64 = tls_der(both)
+        if b > 0 && g_tls_tag == 4 && g_tls_len == 4032 { mut full = b }
+    }
+    if full != 0 {
+        mut e = buf_copy(ml, full, 4032)
+        mut r = 1
+    } else {
+        if seed != 0 {
+            let pk: i64 = __malloc(1952)
+            mut e = mldsa_keys(view([u8], seed, 32), view([u8], pk, 1952), view([u8], ml, 4032))
+            mut e = __release(pk, 1952)
+            mut r = 1
+        }
+    }
+}
+
+// The 32-byte secret of the ECDSA key of P-256 in key (the DER of a
+// PKCS #8 "PRIVATE KEY" or a SEC 1 "EC PRIVATE KEY") to out: 1, or 0.
+fn tls_ec_key(key: [u8], out: i64) (r: i64) {
+    let d: *TlsRd = __alloca(32)
+    let e: i64 = tls_rd(d, key.ptr, key.len)
+    mut r = 0
+    let body: i64 = tls_der(d)
+    if body < 0 || g_tls_tag != 0x30 { return }
+    let inner: *TlsRd = __alloca(32)
+    mut e = tls_rd(inner, body, g_tls_len)
+    let v: i64 = tls_der(inner)
+    if v < 0 || g_tls_tag != 2 { return }
+    let version: i64 = __byte_load(v, 0)
+    let at: i64 = tls_der(inner)
+    if at < 0 { return }
+    if g_tls_tag == 0x30 && version == 0 {
+        // PKCS #8: the algorithm, then the key of SEC 1 in an octet string
+        let alg: *TlsRd = __alloca(32)
+        mut e = tls_rd(alg, at, g_tls_len)
+        let oid: i64 = tls_der(alg)
+        let ok: i64 = 0
+        if g_tls_len == 7 && tls_is(view([u8], oid, 7), 0, "\x2a\x86\x48\xce\x3d\x02\x01") == 1 { mut ok = 1 }
+        let curve: i64 = tls_der(alg)
+        if g_tls_len != 8 || tls_is(view([u8], curve, 8), 0, "\x2a\x86\x48\xce\x3d\x03\x01\x07") == 0 { mut ok = 0 }
+        let k: i64 = tls_der(inner)
+        if ok == 1 && k > 0 && g_tls_tag == 4 {
+            mut r = tls_ec_key(view([u8], k, g_tls_len), out)
+        }
+    } else {
+        // SEC 1: version 1, then the secret
+        if version == 1 && g_tls_tag == 4 && g_tls_len == 32 {
+            mut e = buf_copy(out, at, 32)
+            mut r = 1
+        }
+    }
+}
+
+// Take the certificate chain (PEM blocks CERTIFICATE, the server's first)
+// and its key (PEM): ECDSA with P-256 or ML-DSA-65; a server may have one
+// of each.  1, or 0 and g_tls_err.
+fn tls_config_add(c: *TlsConfig, chain: [u8], key: [u8]) (r: i64) {
+    mut r = 0
+    let b: *Buf = __alloca(64)
+    // room for the key at once, so that no copy of it is left behind
+    let e: i64 = buf_init(b, 16384)
+    let at: i64 = tls_pem(key, 0, b)
+    let k: i64 = __malloc(4032)
+    let kind: i64 = 0
+    if at >= 0 { mut kind = tls_key(buf_view(b), k, k) }
+    if kind == 0 {
+        mut g_tls_err = "no key of ECDSA with P-256 or of ML-DSA-65 in the key"
+        mut e = sha256_wipe(k, 4032)
+        mut e = __release(k, 4032)
+    } else {
+        let list: *Buf = &c.ec_chain
+        if kind == 2 { mut list = &c.ml_chain }
+        mut e = buf_clear(list)
+        mut at = 0
+        let n: i64 = 0
+        while at >= 0 {
+            mut at = tls_pem(chain, at, b)
+            if at >= 0 && tls_is(chain, g_tls_label, "CERTIFICATE-") == 1 {
+                let len: i64 = buf_len(b)
+                mut e = buf_byte(list, len >> 16)
+                mut e = buf_byte(list, (len >> 8) & 255)
+                mut e = buf_byte(list, len & 255)
+                mut e = buf_bytes(list, buf_ptr(b), len)
+                mut e = buf_byte(list, 0)
+                mut e = buf_byte(list, 0)
+                mut n = n + 1
+            }
+        }
+        if n == 0 {
+            mut g_tls_err = "no certificate in the chain"
+            mut e = sha256_wipe(k, 4032)
+            mut e = __release(k, 4032)
+        } else {
+            if kind == 1 {
+                if c.ec_key != 0 { mut e = __release(c.ec_key, 4032) }
+                mut c.ec_key = k
+            } else {
+                if c.ml_key != 0 { mut e = __release(c.ml_key, 4032) }
+                mut c.ml_key = k
+            }
+            mut r = 1
+        }
+    }
+    mut e = sha256_wipe(buf_ptr(b), b.cap)
+    buf_free(b)
+}
+
+// The same with the paths of two files.
+fn tls_config_files(c: *TlsConfig, chain_path: string, key_path: string) (r: i64) {
+    let a: *Buf = __alloca(64)
+    let b: *Buf = __alloca(64)
+    let e: i64 = buf_init(a, 16384)
+    mut e = buf_init(b, 16384)
+    mut r = 0
+    if tls_file(chain_path, a) == 1 && tls_file(key_path, b) == 1 {
+        mut r = tls_config_add(c, buf_view(a), buf_view(b))
+    } else {
+        mut g_tls_err = "cannot read the files of the certificate and the key"
+    }
+    mut e = sha256_wipe(buf_ptr(b), b.cap)
+    buf_free(a)
+    buf_free(b)
+}
+
+fn tls_file(path: string, b: *Buf) (r: i64) {
+    mut r = 0
+    let fd: i64 = __os_open(path, 0)
+    if fd >= 0 {
+        let k: i64 = 1
+        while k > 0 {
+            let e: i64 = buf_room(b, 4096)
+            mut k = __os_read(fd, buf_ptr(b) + buf_len(b), b.cap - buf_len(b))
+            if k > 0 { mut b.len = b.len + k }
+        }
+        mut k = __os_close(fd)
+        mut r = 1
+    }
+}
+
+// === A connection ===
+
+struct Tls {
+    cfg: *TlsConfig,
+    state: i64,         // 0 waits for a ClientHello, 1 for the second after
+                        // HelloRetryRequest, 2 for the Finished of the
+                        // client, 3 application data, 4 closed, 5 failed
+    inb: Buf,           // records that came, not yet taken
+    hs: Buf,            // handshake messages, not yet whole
+    out: Buf,           // records to send
+    sent: i64,          // how many of them went out
+    mem: i64,           // 1024 bytes of secrets (tls_new)
+    group: i64,         // the group of the key exchange
+    sig: i64,           // the signature scheme of the server
+    alpn: i64,          // 1 when http/1.1 was chosen
+    rkeys: i64,         // 0 plain records come, 1 keys of the handshake,
+    wkeys: i64,         // 2 keys of the application; the same to send
+    rseq: i64,
+    wseq: i64,
+    sid: i64,           // the length of the session id of the ClientHello
+    ccs: i64,           // 1 after the ChangeCipherSpec of compatibility
+    alert: i64,         // the alert that ended the connection, or -1
+    taken: i64,         // for tls_http: the bytes of c.out sealed already
+    closed: i64         // 1 after the close_notify of the other side
+}
+
+// The secrets at t.mem:
+//   0     the state of SHA-256 of the transcript (368 bytes)
+//   368   the key and the iv of records that come (32 + 12)
+//   416   the key and the iv of records to send
+//   464   the secret of the client's traffic, 496 the server's (handshake,
+//         then application)
+//   528   the handshake secret
+//   560   the session id of the ClientHello (32)
+//   592   scratch
+
+fn tls_new(cfg: *TlsConfig) (r: *Tls) {
+    let t = make(Tls)
+    mut t.cfg = cfg
+    let e: i64 = buf_init(&t.inb, 18432)
+    mut e = buf_init(&t.hs, 4096)
+    mut e = buf_init(&t.out, 8192)
+    mut t.mem = __malloc(1024)
+    mut e = sha256_init(t.mem)
+    mut t.alert = 0 - 1
+    mut r = t
+}
+
+fn tls_free(t: *Tls) {
+    let e: i64 = sha256_wipe(t.mem, 1024)
+    mut e = __release(t.mem, 1024)
+    buf_free(&t.inb)
+    buf_free(&t.hs)
+    buf_free(&t.out)
+    free(t)
+}
+
+// The group of the key exchange (0x11ec X25519MLKEM768, ...), 0 before
+// the ServerHello.
+fn tls_group(t: *Tls) (r: i64) {
+    mut r = t.group
+}
+
+// The signature scheme of the server's CertificateVerify (0x0905 mldsa65,
+// 0x0403 ecdsa_secp256r1_sha256), 0 before it.
+fn tls_sig(t: *Tls) (r: i64) {
+    mut r = t.sig
+}
+
+// 1 when the protocol http/1.1 was agreed (ALPN).
+fn tls_alpn(t: *Tls) (r: i64) {
+    mut r = t.alpn
+}
+
+// 1 once the handshake is done.
+fn tls_ready(t: *Tls) (r: i64) {
+    mut r = 0
+    if t.state == 3 { mut r = 1 }
+}
+
+// --- the key schedule (SHA-256) ---
+
+// HKDF-Expand-Label(secret, "tls13 " label, context, n) to out, n at most 255.
+fn tls_label(secret: i64, label: string, ctx: i64, ctxn: i64, out: i64, n: i64) (r: i64) {
+    let info: i64 = __alloca(128)
+    let st: i64 = __alloca(736)
+    let t: i64 = __alloca(32)
+    let one: i64 = __alloca(8)
+    let ln: i64 = __str_len(label)
+    __byte_store(info, 0, n >> 8)
+    __byte_store(info, 1, n & 255)
+    __byte_store(info, 2, 6 + ln)
+    let e: i64 = buf_copy(info + 3, "tls13 ", 6)
+    mut e = buf_copy(info + 9, label, ln)
+    __byte_store(info, 9 + ln, ctxn)
+    mut e = buf_copy(info + 10 + ln, ctx, ctxn)
+    let len: i64 = 10 + ln + ctxn
+    let done: i64 = 0
+    let i: i64 = 1
+    while done < n {
+        mut e = hmac_sha256_init(st, secret, 32)
+        if i > 1 { mut e = hmac_sha256_add(st, t, 32) }
+        mut e = hmac_sha256_add(st, info, len)
+        __byte_store(one, 0, i)
+        mut e = hmac_sha256_add(st, one, 1)
+        mut e = hmac_sha256_end(st, t)
+        let k: i64 = n - done
+        if k > 32 { mut k = 32 }
+        mut e = buf_copy(out + done, t, k)
+        mut done = done + k
+        mut i = i + 1
+    }
+    mut r = sha256_wipe(t, 32)
+}
+
+// HKDF-Extract(salt, ikm) to out (32 bytes).
+fn tls_extract(salt: i64, ikm: i64, ikmn: i64, out: i64) (r: i64) {
+    let st: i64 = __alloca(736)
+    mut r = hmac_sha256_init(st, salt, 32)
+    mut r = hmac_sha256_add(st, ikm, ikmn)
+    mut r = hmac_sha256_end(st, out)
+}
+
+// The hash of the transcript so far to out (32 bytes).
+fn tls_transcript(t: *Tls, out: i64) (r: i64) {
+    let st: i64 = __alloca(368)
+    mut r = buf_copy(st, t.mem, 368)
+    mut r = sha256_end(st, out)
+}
+
+fn tls_hash_add(t: *Tls, p: i64, n: i64) (r: i64) {
+    mut r = sha256_add(t.mem, p, n)
+}
+
+// The key and the iv of the traffic secret at s to at (32 + 12 bytes).
+fn tls_keys(s: i64, at: i64) (r: i64) {
+    mut r = tls_label(s, "key", 0, 0, at, 32)
+    mut r = tls_label(s, "iv", 0, 0, at + 32, 12)
+}
+
+// --- records ---
+
+// The state of ChaCha20 for the key at k and the nonce: the iv at k + 32
+// with the sequence number seq added (xor) to its last 8 bytes.
+fn tls_chacha(p: i64, k: i64, seq: i64) (r: [u32]) {
+    mut r = view([u32], p, 16)
+    mut r[0] = 0x61707865
+    mut r[1] = 0x3320646e
+    mut r[2] = 0x79622d32
+    mut r[3] = 0x6b206574
+    let e: i64 = buf_copy(p + 16, k, 32)
+    mut r[12] = 0
+    let n: i64 = __alloca(16)
+    mut e = buf_copy(n, k + 32, 12)
+    for i in 0..8 {
+        __byte_store(n, 4 + i, __byte_load(n, 4 + i) ^ ((seq >> (56 - 8 * i)) & 255))
+    }
+    mut r[13] = __byte_load(n, 0) | (__byte_load(n, 1) << 8) | (__byte_load(n, 2) << 16) | (__byte_load(n, 3) << 24)
+    mut r[14] = __byte_load(n, 4) | (__byte_load(n, 5) << 8) | (__byte_load(n, 6) << 16) | (__byte_load(n, 7) << 24)
+    mut r[15] = __byte_load(n, 8) | (__byte_load(n, 9) << 8) | (__byte_load(n, 10) << 16) | (__byte_load(n, 11) << 24)
+}
+
+// A record of the type kind with the n bytes at p, to send: plain while
+// there are no keys, else encrypted (TLSInnerPlaintext, the type 23 outside).
+fn tls_record(t: *Tls, kind: i64, p: i64, n: i64) (r: i64) {
+    let b: *Buf = &t.out
+    mut r = buf_room(b, n + 32)
+    let h: i64 = buf_ptr(b) + buf_len(b)
+    if t.wkeys == 0 {
+        __byte_store(h, 0, kind)
+        __byte_store(h, 1, 3)
+        __byte_store(h, 2, 3)
+        __byte_store(h, 3, n >> 8)
+        __byte_store(h, 4, n & 255)
+        mut r = buf_copy(h + 5, p, n)
+        mut b.len = b.len + 5 + n
+    } else {
+        let len: i64 = n + 1 + 16
+        __byte_store(h, 0, 23)
+        __byte_store(h, 1, 3)
+        __byte_store(h, 2, 3)
+        __byte_store(h, 3, len >> 8)
+        __byte_store(h, 4, len & 255)
+        mut r = buf_copy(h + 5, p, n)
+        __byte_store(h, 5 + n, kind)
+        let st: [u32] = tls_chacha(__alloca(64), t.mem + 416, t.wseq)
+        mut r = secure_stream(st, h + 5, h + 5, n + 1)
+        mut r = secure_tag(st, view([u8], h, 5), h + 5, n + 1, h + 5 + n + 1)
+        mut t.wseq = t.wseq + 1
+        mut b.len = b.len + 5 + len
+    }
+    mut r = 0
+}
+
+// Handshake messages (with their headers) in records of at most 16384
+// bytes.
+fn tls_hs_out(t: *Tls, p: i64, n: i64) (r: i64) {
+    let at: i64 = 0
+    while at < n {
+        let k: i64 = n - at
+        if k > 16384 { mut k = 16384 }
+        mut r = tls_record(t, 22, p + at, k)
+        mut at = at + k
+    }
+    mut r = 0
+}
+
+// The alert desc, and the end of the connection.
+fn tls_fail(t: *Tls, desc: i64) (r: i64) {
+    if t.state != 5 && t.state != 4 {
+        let a: i64 = __alloca(8)
+        __byte_store(a, 0, 2)
+        __byte_store(a, 1, desc)
+        mut r = tls_record(t, 21, a, 2)
+        mut t.alert = desc
+    }
+    mut t.state = 5
+    mut r = 0
+}
+
+// Send what is queued: 1 when all went out, 0 when some waits (wait until
+// fd can be written), -1 when the socket is broken.
+fn tls_push(t: *Tls, fd: i64) (r: i64) {
+    let b: *Buf = &t.out
+    let go: i64 = 1
+    mut r = 1
+    while go == 1 && t.sent < buf_len(b) {
+        let k: i64 = net_send(fd, buf_ptr(b) + t.sent, buf_len(b) - t.sent)
+        if k > 0 {
+            mut t.sent = t.sent + k
+        } else {
+            mut go = 0
+            mut r = 0
+            if net_again(k) == 0 { mut r = 0 - 1 }
+        }
+    }
+    if t.sent >= buf_len(b) {
+        let e: i64 = buf_clear(b)
+        mut t.sent = 0
+    }
+}
+
+fn tls_left(t: *Tls) (r: i64) {
+    mut r = buf_len(&t.out) - t.sent
+}
+
+// === The handshake ===
+
+// What a ClientHello offers.
+struct TlsHello {
+    sid: i64,           // the session id: where, how long
+    sid_len: i64,
+    chacha: i64,        // 1 when it offers TLS_CHACHA20_POLY1305_SHA256
+    tls13: i64,         // 1 when supported_versions has 0x0304
+    groups: i64,        // where its supported_groups are, and how many bytes
+    groups_len: i64,
+    shares: i64,        // where its key shares are, how many bytes
+    shares_len: i64,
+    ecdsa: i64,         // 1 when signature_algorithms has ecdsa_secp256r1_sha256
+    mldsa: i64,         // 1 when it has mldsa65
+    sigs: i64,          // 1 when it has signature_algorithms
+    alpn: i64,          // 1 when ALPN offers http/1.1
+    alpn_any: i64       // 1 when it has ALPN
+}
+
+// The groups, in order of preference; 0 ends the list, classical from 3.
+fn tls_pref(i: i64) (r: i64) {
+    mut r = 0
+    if i == 0 { mut r = 0x11ec }
+    if i == 1 { mut r = 0x11eb }
+    if i == 2 { mut r = 0x0201 }
+    if i == 3 { mut r = 0x001d }
+    if i == 4 { mut r = 0x0017 }
+}
+
+// The length of the key share of the client for group g.
+fn tls_share_len(g: i64) (r: i64) {
+    mut r = 0
+    if g == 0x11ec { mut r = 1184 + 32 }
+    if g == 0x11eb { mut r = 65 + 1184 }
+    if g == 0x0201 { mut r = 1184 }
+    if g == 0x001d { mut r = 32 }
+    if g == 0x0017 { mut r = 65 }
+}
+
+// 1 when the list of groups (2 bytes each) at p, n bytes, has g.
+fn tls_has_group(p: i64, n: i64, g: i64) (r: i64) {
+    mut r = 0
+    let i: i64 = 0
+    while i + 1 < n {
+        if ((__byte_load(p, i) << 8) | __byte_load(p, i + 1)) == g { mut r = 1 }
+        mut i = i + 2
+    }
+}
+
+// The key share of group g in the ClientHello: where it is, or 0.
+fn tls_share(h: *TlsHello, g: i64) (r: i64) {
+    mut r = 0
+    let d: *TlsRd = __alloca(32)
+    let e: i64 = tls_rd(d, h.shares, h.shares_len)
+    while d.at < d.n && d.bad == 0 {
+        let group: i64 = tls_u16(d)
+        let n: i64 = tls_u16(d)
+        let at: i64 = tls_take(d, n)
+        if d.bad == 0 && group == g && n == tls_share_len(g) && r == 0 { mut r = at }
+    }
+}
+
+// Read the ClientHello of n bytes at p (its body): 1, or the alert.
+fn tls_hello(h: *TlsHello, p: i64, n: i64) (r: i64) {
+    let d: *TlsRd = __alloca(32)
+    let e: i64 = tls_rd(d, p, n)
+    let version: i64 = tls_u16(d)
+    let random: i64 = tls_take(d, 32)
+    mut h.sid_len = tls_u8(d)
+    mut h.sid = tls_take(d, h.sid_len)
+    let ns: i64 = tls_u16(d)
+    let suites: i64 = tls_take(d, ns)
+    let i: i64 = 0
+    while i + 1 < ns && d.bad == 0 {
+        if __byte_load(suites, i) == 0x13 && __byte_load(suites, i + 1) == 0x03 { mut h.chacha = 1 }
+        mut i = i + 2
+    }
+    let nc: i64 = tls_u8(d)
+    let comp: i64 = tls_take(d, nc)
+    let ne: i64 = tls_u16(d)
+    let ext: *TlsRd = __alloca(32)
+    mut e = tls_rd(ext, tls_take(d, ne), ne)
+    mut r = 50
+    if d.bad == 1 || d.at != d.n || h.sid_len > 32 || ns % 2 == 1 { return }
+    // the compression of TLS 1.3: none (one byte 0)
+    mut r = 47
+    if nc != 1 || __byte_load(comp, 0) != 0 { return }
+    while ext.at < ext.n && ext.bad == 0 {
+        let kind: i64 = tls_u16(ext)
+        let len: i64 = tls_u16(ext)
+        let body: i64 = tls_take(ext, len)
+        let x: *TlsRd = __alloca(32)
+        mut e = tls_rd(x, body, len)
+        if ext.bad == 0 {
+            if kind == 43 {
+                let m: i64 = tls_u8(x)
+                let at: i64 = tls_take(x, m)
+                mut i = 0
+                while i + 1 < m && x.bad == 0 {
+                    if __byte_load(at, i) == 3 && __byte_load(at, i + 1) == 4 { mut h.tls13 = 1 }
+                    mut i = i + 2
+                }
+            }
+            if kind == 10 {
+                mut h.groups_len = tls_u16(x)
+                mut h.groups = tls_take(x, h.groups_len)
+            }
+            if kind == 51 {
+                mut h.shares_len = tls_u16(x)
+                mut h.shares = tls_take(x, h.shares_len)
+            }
+            if kind == 13 {
+                let m: i64 = tls_u16(x)
+                let at: i64 = tls_take(x, m)
+                mut h.sigs = 1
+                mut i = 0
+                while i + 1 < m && x.bad == 0 {
+                    if __byte_load(at, i) == 4 && __byte_load(at, i + 1) == 3 { mut h.ecdsa = 1 }
+                    if __byte_load(at, i) == 9 && __byte_load(at, i + 1) == 5 { mut h.mldsa = 1 }
+                    mut i = i + 2
+                }
+            }
+            if kind == 16 {
+                mut h.alpn_any = 1
+                let m: i64 = tls_u16(x)
+                let end: i64 = x.at + m
+                while x.at < end && x.bad == 0 {
+                    let k: i64 = tls_u8(x)
+                    let at: i64 = tls_take(x, k)
+                    if x.bad == 0 && k == 8 && tls_is(view([u8], at, 8), 0, "http/1.1") == 1 { mut h.alpn = 1 }
+                }
+            }
+            if x.bad == 1 { mut ext.bad = 1 }
+        }
+    }
+    mut r = 50
+    if ext.bad == 1 { return }
+    mut r = 70
+    if h.tls13 == 0 { return }
+    mut r = 109
+    if h.sigs == 0 || h.groups == 0 || h.shares == 0 { return }
+    mut r = 1
+}
+
+// Choose the group: a post-quantum one whose share came, else one the
+// client can do (a HelloRetryRequest asks for its share: -group), else a
+// classical one in the same way.  0 when there is none.
+fn tls_choose(t: *Tls, h: *TlsHello) (r: i64) {
+    mut r = 0
+    let last: i64 = 5
+    if t.cfg.classical == 0 { mut last = 3 }
+    let i: i64 = 0
+    // the post-quantum groups, then the classical ones
+    let from: i64 = 0
+    while from < last && r == 0 {
+        let to: i64 = 3
+        if from == 3 { mut to = last }
+        mut i = from
+        while i < to && r == 0 {
+            if tls_share(h, tls_pref(i)) != 0 { mut r = tls_pref(i) }
+            mut i = i + 1
+        }
+        mut i = from
+        while i < to && r == 0 {
+            if tls_has_group(h.groups, h.groups_len, tls_pref(i)) == 1 { mut r = 0 - tls_pref(i) }
+            mut i = i + 1
+        }
+        mut from = to
+    }
+}
+
+// --- writing messages ---
+
+fn tls_w8(b: *Buf, v: i64) (r: i64) {
+    mut r = buf_byte(b, v & 255)
+}
+
+fn tls_w16(b: *Buf, v: i64) (r: i64) {
+    mut r = buf_byte(b, (v >> 8) & 255)
+    mut r = buf_byte(b, v & 255)
+}
+
+fn tls_w24(b: *Buf, v: i64) (r: i64) {
+    mut r = buf_byte(b, (v >> 16) & 255)
+    mut r = tls_w16(b, v)
+}
+
+// The length (n bytes, big-endian) of what was written from at on, into
+// the n bytes in front of at.
+fn tls_fill(b: *Buf, at: i64, n: i64) (r: i64) {
+    let len: i64 = buf_len(b) - at
+    for i in 0..n {
+        __byte_store(buf_ptr(b), at - 1 - i, (len >> (8 * i)) & 255)
+    }
+    mut r = 0
+}
+
+// The ServerHello (or with hrr 1 the HelloRetryRequest) with the key share
+// ks of n bytes (for HelloRetryRequest: the group only).
+fn tls_server_hello(t: *Tls, b: *Buf, h: *TlsHello, hrr: i64, ks: i64, n: i64) (r: i64) {
+    mut r = buf_clear(b)
+    mut r = tls_w8(b, 2)
+    mut r = tls_w24(b, 0)
+    let at: i64 = buf_len(b)
+    mut r = tls_w16(b, 0x0303)
+    mut r = buf_room(b, 32)
+    if hrr == 1 {
+        let m: i64 = buf_ptr(b) + buf_len(b)
+        mut r = buf_bytes(b, "\xcf\x21\xad\x74\xe5\x9a\x61\x11\xbe\x1d\x8c\x02\x1e\x65\xb8\x91\xc2\xa2\x11\x16\x7a\xbb\x8c\x5e\x07\x9e\x09\xe2\xc8\xa8\x33\x9c", 32)
+    } else {
+        let e: i64 = __random(buf_ptr(b) + buf_len(b), 32)
+        mut b.len = b.len + 32
+    }
+    mut r = tls_w8(b, t.sid)
+    mut r = buf_bytes(b, t.mem + 560, t.sid)
+    mut r = tls_w16(b, 0x1303)
+    mut r = tls_w8(b, 0)
+    mut r = tls_w16(b, 0)
+    let ext: i64 = buf_len(b)
+    mut r = tls_w16(b, 43)
+    mut r = tls_w16(b, 2)
+    mut r = tls_w16(b, 0x0304)
+    mut r = tls_w16(b, 51)
+    if hrr == 1 {
+        mut r = tls_w16(b, 2)
+        mut r = tls_w16(b, t.group)
+    } else {
+        mut r = tls_w16(b, 4 + n)
+        mut r = tls_w16(b, t.group)
+        mut r = tls_w16(b, n)
+        mut r = buf_bytes(b, ks, n)
+    }
+    mut r = tls_fill(b, ext, 2)
+    mut r = tls_fill(b, at, 3)
+}
+
+// The key exchange for the group of t with the client's share at cs: the
+// server's share into ks (its length is the result) and the shared secret
+// into ss (g_tls_ss bytes); 0 when the share of the client is not right.
+let g_tls_ss: i64 = 0
+
+fn tls_exchange(t: *Tls, cs: i64, ks: i64, ss: i64) (r: i64) {
+    let g: i64 = t.group
+    let sk: i64 = __alloca(64)
+    let ok: i64 = 1
+    let e: i64 = 0
+    let nine: i64 = __alloca(32)
+    for i in 0..32 {
+        __byte_store(nine, i, 0)
+    }
+    __byte_store(nine, 0, 9)
+    mut r = 0
+    let x: i64 = 0
+    let kem: i64 = 0
+    if g == 0x11ec {
+        mut kem = cs
+        mut x = cs + 1184
+    }
+    if g == 0x11eb { mut kem = cs + 65 }
+    if g == 0x0201 { mut kem = cs }
+    if g == 0x001d { mut x = cs }
+    // ML-KEM-768: the server wraps a secret of 32 random bytes for the key
+    // of the client
+    let kt: i64 = 0
+    let kk: i64 = 0
+    if kem != 0 {
+        mut kt = __malloc(1088)
+        mut kk = __alloca(32)
+        let m: i64 = __alloca(32)
+        if __random(m, 32) != 0 { mut ok = 0 }
+        if mlkem_wrap(view([u8], kem, 1184), view([u8], m, 32), view([u8], kt, 1088), view([u8], kk, 32)) == 0 { mut ok = 0 }
+        mut e = sha256_wipe(m, 32)
+    }
+    let xs: i64 = __alloca(32)
+    let xp: i64 = __alloca(32)
+    if x != 0 {
+        if __random(sk, 32) != 0 { mut ok = 0 }
+        mut e = x25519(view([u8], xp, 32), view([u8], sk, 32), view([u8], nine, 32))
+        if x25519(view([u8], xs, 32), view([u8], sk, 32), view([u8], x, 32)) == 0 { mut ok = 0 }
+    }
+    let ps: i64 = __alloca(32)
+    let pp: i64 = __alloca(72)
+    if g == 0x11eb || g == 0x0017 {
+        if p256_keys_at(sk, pp) == 0 { mut ok = 0 }
+        if p256_ecdh_at(ps, sk, cs) == 0 { mut ok = 0 }
+    }
+    if ok == 1 {
+        if g == 0x11ec {
+            mut e = buf_copy(ks, kt, 1088)
+            mut e = buf_copy(ks + 1088, xp, 32)
+            mut e = buf_copy(ss, kk, 32)
+            mut e = buf_copy(ss + 32, xs, 32)
+            mut g_tls_ss = 64
+            mut r = 1120
+        }
+        if g == 0x11eb {
+            mut e = buf_copy(ks, pp, 65)
+            mut e = buf_copy(ks + 65, kt, 1088)
+            mut e = buf_copy(ss, ps, 32)
+            mut e = buf_copy(ss + 32, kk, 32)
+            mut g_tls_ss = 64
+            mut r = 65 + 1088
+        }
+        if g == 0x0201 {
+            mut e = buf_copy(ks, kt, 1088)
+            mut e = buf_copy(ss, kk, 32)
+            mut g_tls_ss = 32
+            mut r = 1088
+        }
+        if g == 0x001d {
+            mut e = buf_copy(ks, xp, 32)
+            mut e = buf_copy(ss, xs, 32)
+            mut g_tls_ss = 32
+            mut r = 32
+        }
+        if g == 0x0017 {
+            mut e = buf_copy(ks, pp, 65)
+            mut e = buf_copy(ss, ps, 32)
+            mut g_tls_ss = 32
+            mut r = 65
+        }
+    }
+    if kt != 0 {
+        mut e = sha256_wipe(kk, 32)
+        mut e = __release(kt, 1088)
+    }
+    mut e = sha256_wipe(sk, 64)
+    mut e = sha256_wipe(xs, 32)
+    mut e = sha256_wipe(ps, 32)
+}
+
+// The DER of an ECDSA signature r || s (64 bytes at sig) into b.
+fn tls_der_sig(b: *Buf, sig: i64) (r: i64) {
+    let at: i64 = 0
+    mut r = tls_w8(b, 0x30)
+    mut r = tls_w8(b, 0)
+    let start: i64 = buf_len(b)
+    for half in 0..2 {
+        let p: i64 = sig + 32 * half
+        let i: i64 = 0
+        while i < 31 && __byte_load(p, i) == 0 {
+            mut i = i + 1
+        }
+        let pad: i64 = 0
+        if __byte_load(p, i) >= 128 { mut pad = 1 }
+        mut r = tls_w8(b, 2)
+        mut r = tls_w8(b, 32 - i + pad)
+        if pad == 1 { mut r = tls_w8(b, 0) }
+        mut r = buf_bytes(b, p + i, 32 - i)
+    }
+    __byte_store(buf_ptr(b), start - 1, buf_len(b) - start)
+    mut r = 0
+}
+
+// Hash the message of n bytes at p into the transcript.
+fn tls_msg(t: *Tls, p: i64, n: i64) (r: i64) {
+    mut r = tls_hash_add(t, p, n)
+}
+
+// The answer to a ClientHello: the server's flight, and the keys.  1, or
+// the alert.
+fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
+    let cfg = t.cfg
+    mut r = 40
+    // the certificate: ML-DSA-65 for a client that takes it, else ECDSA
+    let ml: i64 = 0
+    if h.mldsa == 1 && cfg.ml_key != 0 { mut ml = 1 }
+    if h.chacha == 0 { return }
+    if ml == 0 && (h.ecdsa == 0 || cfg.ec_key == 0) { return }
+    let g: i64 = tls_choose(t, h)
+    if g == 0 { return }
+    let b: *Buf = __alloca(64)
+    let e: i64 = buf_init(b, 4096)
+    if t.state == 0 {
+        mut t.sid = h.sid_len
+        mut e = buf_copy(t.mem + 560, h.sid, h.sid_len)
+    }
+    if g < 0 {
+        // HelloRetryRequest: the transcript starts again with the hash of
+        // the first ClientHello (message_hash)
+        mut r = 47
+        if t.state == 1 {
+            buf_free(b)
+            return
+        }
+        mut t.group = 0 - g
+        let hh: i64 = __alloca(40)
+        mut e = tls_msg(t, ch, chn)
+        __byte_store(hh, 0, 254)
+        __byte_store(hh, 1, 0)
+        __byte_store(hh, 2, 0)
+        __byte_store(hh, 3, 32)
+        mut e = tls_transcript(t, hh + 4)
+        mut e = sha256_init(t.mem)
+        mut e = tls_msg(t, hh, 36)
+        mut e = tls_server_hello(t, b, h, 1, 0, 0)
+        mut e = tls_msg(t, buf_ptr(b), buf_len(b))
+        mut e = tls_hs_out(t, buf_ptr(b), buf_len(b))
+        if t.sid > 0 {
+            mut e = tls_record(t, 20, i64("\x01"), 1)
+            mut t.ccs = 1
+        }
+        mut t.state = 1
+        buf_free(b)
+        mut r = 1
+        return
+    }
+    if t.state == 1 && g != t.group {
+        mut r = 47
+        buf_free(b)
+        return
+    }
+    mut t.group = g
+    mut e = tls_msg(t, ch, chn)
+    // the key exchange
+    let ks: i64 = __malloc(1280)
+    let ss: i64 = __alloca(64)
+    let ksn: i64 = tls_exchange(t, tls_share(h, g), ks, ss)
+    if ksn == 0 {
+        mut r = 47
+        mut e = __release(ks, 1280)
+        buf_free(b)
+        return
+    }
+    mut e = tls_server_hello(t, b, h, 0, ks, ksn)
+    mut e = __release(ks, 1280)
+    mut e = tls_msg(t, buf_ptr(b), buf_len(b))
+    mut e = tls_hs_out(t, buf_ptr(b), buf_len(b))
+    if t.sid > 0 && t.ccs == 0 {
+        mut e = tls_record(t, 20, i64("\x01"), 1)
+        mut t.ccs = 1
+    }
+    // the handshake secrets
+    let zero: i64 = __alloca(32)
+    let early: i64 = __alloca(32)
+    let derived: i64 = __alloca(32)
+    let hash: i64 = __alloca(32)
+    for i in 0..32 {
+        __byte_store(zero, i, 0)
+    }
+    mut e = tls_extract(zero, zero, 32, early)
+    let empty: i64 = __alloca(368)
+    mut e = sha256_init(empty)
+    mut e = sha256_end(empty, hash)
+    mut e = tls_label(early, "derived", hash, 32, derived, 32)
+    mut e = tls_extract(derived, ss, g_tls_ss, t.mem + 528)
+    mut e = sha256_wipe(ss, 64)
+    mut e = tls_transcript(t, hash)
+    mut e = tls_label(t.mem + 528, "c hs traffic", hash, 32, t.mem + 464, 32)
+    mut e = tls_label(t.mem + 528, "s hs traffic", hash, 32, t.mem + 496, 32)
+    mut e = tls_keys(t.mem + 464, t.mem + 368)
+    mut e = tls_keys(t.mem + 496, t.mem + 416)
+    mut t.rkeys = 1
+    mut t.wkeys = 1
+    mut t.rseq = 0
+    mut t.wseq = 0
+    // EncryptedExtensions
+    mut e = buf_clear(b)
+    mut e = tls_w8(b, 8)
+    mut e = tls_w24(b, 0)
+    let at: i64 = buf_len(b)
+    mut e = tls_w16(b, 0)
+    let ext: i64 = buf_len(b)
+    if h.alpn == 1 && cfg.alpn == 1 {
+        mut t.alpn = 1
+        mut e = tls_w16(b, 16)
+        mut e = tls_w16(b, 11)
+        mut e = tls_w16(b, 9)
+        mut e = tls_w8(b, 8)
+        mut e = buf_bytes(b, "http/1.1", 8)
+    }
+    mut e = tls_fill(b, ext, 2)
+    mut e = tls_fill(b, at, 3)
+    mut e = tls_msg(t, buf_ptr(b), buf_len(b))
+    mut e = tls_hs_out(t, buf_ptr(b), buf_len(b))
+    // Certificate
+    mut e = buf_clear(b)
+    mut e = tls_w8(b, 11)
+    mut e = tls_w24(b, 0)
+    mut at = buf_len(b)
+    mut e = tls_w8(b, 0)
+    let chain: *Buf = &cfg.ec_chain
+    if ml == 1 { mut chain = &cfg.ml_chain }
+    mut e = tls_w24(b, buf_len(chain))
+    mut e = buf_bytes(b, buf_ptr(chain), buf_len(chain))
+    mut e = tls_fill(b, at, 3)
+    mut e = tls_msg(t, buf_ptr(b), buf_len(b))
+    mut e = tls_hs_out(t, buf_ptr(b), buf_len(b))
+    // CertificateVerify: ECDSA of SHA-256 of 64 spaces, the context, 0 and
+    // the hash of the transcript
+    let content: i64 = __alloca(136)
+    for i in 0..64 {
+        __byte_store(content, i, 32)
+    }
+    mut e = buf_copy(content + 64, "TLS 1.3, server CertificateVerify", 33)
+    __byte_store(content, 97, 0)
+    mut e = tls_transcript(t, content + 98)
+    mut e = buf_clear(b)
+    mut e = tls_w8(b, 15)
+    mut e = tls_w24(b, 0)
+    mut at = buf_len(b)
+    if ml == 1 {
+        // ML-DSA-65 of the content itself, with no context and random rnd
+        let msig: i64 = __malloc(3309)
+        let rnd: i64 = __alloca(32)
+        mut e = __random(rnd, 32)
+        mut e = mldsa_sign(view([u8], msig, 3309), view([u8], cfg.ml_key, 4032), view([u8], content, 130), view([u8], rnd, 0), view([u8], rnd, 32))
+        mut e = tls_w16(b, 0x0905)
+        mut t.sig = 0x0905
+        mut e = tls_w16(b, 3309)
+        mut e = buf_bytes(b, msig, 3309)
+        mut e = __release(msig, 3309)
+    } else {
+        let digest: i64 = __alloca(32)
+        let sig: i64 = __alloca(64)
+        mut e = sha256(view([u8], content, 130), view([u8], digest, 32))
+        mut e = p256_sign_at(sig, cfg.ec_key, digest)
+        mut e = tls_w16(b, 0x0403)
+        mut t.sig = 0x0403
+        mut e = tls_w16(b, 0)
+        let sat: i64 = buf_len(b)
+        mut e = tls_der_sig(b, sig)
+        mut e = tls_fill(b, sat, 2)
+    }
+    mut e = tls_fill(b, at, 3)
+    mut e = tls_msg(t, buf_ptr(b), buf_len(b))
+    mut e = tls_hs_out(t, buf_ptr(b), buf_len(b))
+    // Finished
+    mut e = tls_finished(t, t.mem + 496, hash)
+    mut e = buf_clear(b)
+    mut e = tls_w8(b, 20)
+    mut e = tls_w24(b, 32)
+    mut e = buf_bytes(b, hash, 32)
+    mut e = tls_msg(t, buf_ptr(b), buf_len(b))
+    mut e = tls_hs_out(t, buf_ptr(b), buf_len(b))
+    // the application secrets of the transcript up to here; the server
+    // sends with its own from now on
+    mut e = tls_label(t.mem + 528, "derived", empty, 0, derived, 0)
+    mut e = sha256_init(empty)
+    mut e = sha256_end(empty, derived)
+    mut e = tls_label(t.mem + 528, "derived", derived, 32, derived, 32)
+    let master: i64 = __alloca(32)
+    mut e = tls_extract(derived, zero, 32, master)
+    mut e = tls_transcript(t, hash)
+    // the client's handshake secret stays at 464 until its Finished
+    mut e = tls_label(master, "c ap traffic", hash, 32, t.mem + 592, 32)
+    mut e = tls_label(master, "s ap traffic", hash, 32, t.mem + 496, 32)
+    mut e = tls_keys(t.mem + 496, t.mem + 416)
+    mut t.wkeys = 2
+    mut t.wseq = 0
+    mut e = sha256_wipe(master, 32)
+    mut e = sha256_wipe(t.mem + 528, 32)
+    mut t.state = 2
+    buf_free(b)
+    mut r = 1
+}
+
+// The verify_data of Finished for the traffic secret s and the hash of the
+// transcript (32 bytes), into out.
+fn tls_finished(t: *Tls, s: i64, out: i64) (r: i64) {
+    let key: i64 = __alloca(32)
+    let hash: i64 = __alloca(32)
+    let st: i64 = __alloca(736)
+    mut r = tls_label(s, "finished", 0, 0, key, 32)
+    mut r = tls_transcript(t, hash)
+    mut r = hmac_sha256_init(st, key, 32)
+    mut r = hmac_sha256_add(st, hash, 32)
+    mut r = hmac_sha256_end(st, out)
+    mut r = sha256_wipe(key, 32)
+}
+
+// One whole handshake message (type, length, body at p, n bytes in all):
+// 1, or the alert.
+fn tls_handshake(t: *Tls, p: i64, n: i64) (r: i64) {
+    let kind: i64 = __byte_load(p, 0)
+    mut r = 10
+    if t.state <= 1 {
+        if kind == 1 {
+            let h: *TlsHello = __alloca(128)
+            for i in 0..13 {
+                __mem_store(i64(h) + i * 8, 0)
+            }
+            mut r = tls_hello(h, p + 4, n - 4)
+            if r == 1 { mut r = tls_answer(t, h, p, n) }
+        }
+        return
+    }
+    if t.state == 2 {
+        if kind == 20 && n == 36 {
+            let want: i64 = __alloca(32)
+            let e: i64 = tls_finished(t, t.mem + 464, want)
+            let d: i64 = 0
+            for i in 0..32 {
+                mut d = d | (__byte_load(want, i) ^ __byte_load(p, 4 + i))
+            }
+            mut r = 51
+            if d == 0 {
+                mut e = tls_msg(t, p, n)
+                mut e = buf_copy(t.mem + 464, t.mem + 592, 32)
+                mut e = tls_keys(t.mem + 464, t.mem + 368)
+                mut t.rkeys = 2
+                mut t.rseq = 0
+                mut t.state = 3
+                mut r = 1
+            }
+        }
+        return
+    }
+    // KeyUpdate: new keys of the client, and of the server when asked
+    if kind == 24 && n == 5 {
+        let req: i64 = __byte_load(p, 4)
+        mut r = 47
+        if req <= 1 {
+            let e: i64 = tls_label(t.mem + 464, "traffic upd", 0, 0, t.mem + 464, 32)
+            mut e = tls_keys(t.mem + 464, t.mem + 368)
+            mut t.rseq = 0
+            if req == 1 {
+                let ku: i64 = __alloca(8)
+                __mem_store(ku, 0)
+                __byte_store(ku, 0, 24)
+                __byte_store(ku, 3, 1)
+                mut e = tls_record(t, 22, ku, 5)
+                mut e = tls_label(t.mem + 496, "traffic upd", 0, 0, t.mem + 496, 32)
+                mut e = tls_keys(t.mem + 496, t.mem + 416)
+                mut t.wseq = 0
+            }
+            mut r = 1
+        }
+    }
+}
+
+// The plaintext of a record (type kind, n bytes at p): handshake messages
+// are joined and handled, application data goes to b, alerts end the
+// connection.  1, 0 at a close_notify, or the alert to send.
+fn tls_content(t: *Tls, kind: i64, p: i64, n: i64, b: *Buf) (r: i64) {
+    mut r = 1
+    if kind == 22 {
+        let hs: *Buf = &t.hs
+        let e: i64 = buf_bytes(hs, p, n)
+        mut r = 1
+        while r == 1 && buf_len(hs) >= 4 {
+            let q: i64 = buf_ptr(hs)
+            let len: i64 = (__byte_load(q, 1) << 16) | (__byte_load(q, 2) << 8) | __byte_load(q, 3)
+            if len > 65536 {
+                mut r = 22
+            } else {
+                if buf_len(hs) >= 4 + len {
+                    let keys: i64 = t.rkeys
+                    mut r = tls_handshake(t, q, 4 + len)
+                    mut e = buf_drop(hs, 4 + len)
+                    // no message may go on across new keys
+                    if r == 1 && keys != t.rkeys && buf_len(hs) > 0 { mut r = 10 }
+                } else {
+                    mut r = 2
+                }
+            }
+        }
+        if r == 2 { mut r = 1 }
+    }
+    if kind == 23 {
+        mut r = 10
+        if t.state == 3 {
+            let e: i64 = buf_bytes(b, p, n)
+            mut r = 1
+        }
+    }
+    if kind == 21 {
+        mut r = 50
+        if n == 2 {
+            mut t.alert = __byte_load(p, 1)
+            mut r = 0
+            if __byte_load(p, 1) == 0 {
+                mut t.closed = 1
+            } else {
+                mut t.state = 5
+            }
+        }
+    }
+    if kind != 21 && kind != 22 && kind != 23 { mut r = 10 }
+}
+
+// The records in t.inb: 1, 0 at the end, or the alert to send.
+fn tls_records(t: *Tls, b: *Buf) (r: i64) {
+    let inb: *Buf = &t.inb
+    mut r = 1
+    let go: i64 = 1
+    while go == 1 && r == 1 && buf_len(inb) >= 5 {
+        let q: i64 = buf_ptr(inb)
+        let kind: i64 = __byte_load(q, 0)
+        let len: i64 = (__byte_load(q, 3) << 8) | __byte_load(q, 4)
+        if len > 16384 + 256 {
+            mut r = 22
+        } else {
+            if buf_len(inb) < 5 + len {
+                mut go = 0
+            } else {
+                if kind == 20 {
+                    // ChangeCipherSpec of compatibility: one byte 1, before the
+                    // client's Finished
+                    if t.state < 1 || t.state > 2 || len != 1 || __byte_load(q, 5) != 1 { mut r = 10 }
+                } else {
+                    if t.rkeys == 0 {
+                        if kind == 23 || len > 16384 {
+                            mut r = 10
+                        } else {
+                            mut r = tls_content(t, kind, q + 5, len, b)
+                        }
+                    } else {
+                        if kind != 23 || len < 17 {
+                            mut r = 10
+                            if kind == 21 { mut r = 0 }
+                        } else {
+                            // open it with the keys of the client
+                            let st: [u32] = tls_chacha(__alloca(64), t.mem + 368, t.rseq)
+                            let tag: i64 = __alloca(16)
+                            let n: i64 = len - 16
+                            let e: i64 = secure_tag(st, view([u8], q, 5), q + 5, n, tag)
+                            let a: i64 = __mem_load(tag) ^ __mem_load(q + 5 + n)
+                            let c: i64 = __mem_load(tag + 8) ^ __mem_load(q + 5 + n + 8)
+                            if (a | c) != 0 {
+                                mut r = 20
+                            } else {
+                                mut e = secure_stream(st, q + 5, q + 5, n)
+                                mut t.rseq = t.rseq + 1
+                                // the type is the last byte that is not 0
+                                let end: i64 = n - 1
+                                while end >= 0 && __byte_load(q + 5, end) == 0 {
+                                    mut end = end - 1
+                                }
+                                if end < 0 || end > 16384 {
+                                    mut r = 10
+                                } else {
+                                    mut r = tls_content(t, __byte_load(q + 5, end), q + 5, end, b)
+                                }
+                            }
+                        }
+                    }
+                }
+                if r == 1 || r == 0 { let e: i64 = buf_drop(inb, 5 + len) }
+                if t.closed == 1 || t.state == 5 { mut go = 0 }
+            }
+        }
+    }
+}
+
+// Read from fd and handle what came: the bytes of application data added
+// to b, 0 when the client has closed the connection, -1 when nothing more
+// came yet (wait until fd can be read), -2 when the connection failed
+// (g_tls_err, t.alert).
+fn tls_recv(t: *Tls, fd: i64, b: *Buf) (r: i64) {
+    let inb: *Buf = &t.inb
+    let before: i64 = buf_len(b)
+    let eof: i64 = 0
+    let again: i64 = 0
+    let e: i64 = 0
+    while eof == 0 && again == 0 && t.state != 5 && t.closed == 0 {
+        if buf_room(inb, 16384 + 512) == 0 {
+            mut eof = 2
+        } else {
+            let k: i64 = net_recv(fd, buf_ptr(inb) + buf_len(inb), inb.cap - buf_len(inb))
+            if k > 0 {
+                mut inb.len = inb.len + k
+                let res: i64 = tls_records(t, b)
+                if res > 1 {
+                    mut e = tls_fail(t, res)
+                    mut g_tls_err = "the client sent what TLS 1.3 does not allow here"
+                }
+            } else {
+                if k == 0 {
+                    mut eof = 1
+                } else {
+                    if net_again(k) == 1 { mut again = 1 } else { mut eof = 2 }
+                }
+            }
+        }
+    }
+    mut e = tls_push(t, fd)
+    mut r = buf_len(b) - before
+    if r == 0 {
+        mut r = 0 - 1
+        if t.closed == 1 || eof == 1 { mut r = 0 }
+        if t.state == 5 || eof == 2 || e < 0 { mut r = 0 - 2 }
+    }
+}
+
+// n bytes at p to the client, in records of at most 16384 bytes, and as
+// much of them as the socket takes now: n, or -1 before the handshake is
+// done or after the connection failed.
+fn tls_send(t: *Tls, fd: i64, p: i64, n: i64) (r: i64) {
+    mut r = 0 - 1
+    if t.state == 3 {
+        let at: i64 = 0
+        while at < n {
+            let k: i64 = n - at
+            if k > 16384 { mut k = 16384 }
+            let e: i64 = tls_record(t, 23, p + at, k)
+            mut at = at + k
+        }
+        let e: i64 = tls_push(t, fd)
+        mut r = n
+        if e < 0 { mut r = 0 - 1 }
+    }
+}
+
+// The close_notify alert, sent as far as the socket takes it.
+fn tls_close(t: *Tls, fd: i64) (r: i64) {
+    if t.state == 2 || t.state == 3 {
+        let a: i64 = __alloca(8)
+        __byte_store(a, 0, 1)
+        __byte_store(a, 1, 0)
+        let e: i64 = tls_record(t, 21, a, 2)
+        mut t.state = 4
+    }
+    mut r = tls_push(t, fd)
+}
+
+// === With lib/http.al ===
+
+// The connection c goes through t from now on.
+fn tls_http(c: *Http, t: *Tls) (r: i64) {
+    mut c.via = i64(t)
+    mut c.io_recv = tls_http_recv
+    mut c.io_send = tls_http_send
+    mut c.io_close = tls_http_close
+    mut r = 0
+}
+
+fn tls_http_recv(cp: i64) (r: i64) {
+    let c: *Http = cp
+    let t: *Tls = c.via
+    mut r = 0 - 3
+    if buf_len(&c.got) < c.max + 65536 {
+        mut r = tls_recv(t, c.fd, &c.got)
+        if r == 0 { mut c.broken = 1 }
+        if r == 0 - 2 { mut c.broken = 1 }
+    }
+}
+
+fn tls_http_send(cp: i64) (r: i64) {
+    let c: *Http = cp
+    let t: *Tls = c.via
+    let b: *Buf = &c.out
+    mut r = 0 - 1
+    if t.state == 3 && c.broken != 2 {
+        let e: i64 = 0
+        if t.taken < buf_len(b) {
+            mut e = tls_send(t, c.fd, buf_ptr(b) + t.taken, buf_len(b) - t.taken)
+            mut t.taken = buf_len(b)
+        } else {
+            mut e = tls_push(t, c.fd)
+        }
+        mut r = 0
+        if tls_left(t) == 0 {
+            mut e = buf_clear(b)
+            mut c.sent = 0
+            mut t.taken = 0
+            mut r = 1
+        }
+        if e < 0 {
+            mut c.broken = 2
+            mut r = 0 - 1
+        }
+    } else {
+        mut c.broken = 2
+    }
+}
+
+fn tls_http_close(cp: i64) (r: i64) {
+    let c: *Http = cp
+    let t: *Tls = c.via
+    mut r = tls_close(t, c.fd)
+    tls_free(t)
+    mut c.via = 0
+}

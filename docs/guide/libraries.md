@@ -22,6 +22,9 @@ that before you use one.
 | `lib/mlkem.al` | ML-KEM-768 key exchange | sha3 |
 | `lib/secure.al` | encrypted connections (Noise, X25519, ML-KEM, ChaCha20-Poly1305) | buf, net, mlkem, sha256 |
 | `lib/ed25519.al` | Ed25519 signatures | secure, sha512 |
+| `lib/p256.al` | the curve P-256: ECDSA with SHA-256, ECDH | buf, sha256 |
+| `lib/mldsa.al` | ML-DSA-65 signatures (post-quantum) | sha3 |
+| `lib/tls.al` | the server side of TLS 1.3 with post-quantum key exchange and certificates, for `http.al`, `ws.al` and any socket | http, secure, mlkem, p256, mldsa |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
 | `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas | |
 
@@ -286,6 +289,8 @@ machine and [distributed](distributed.md) over several.
 | `mlkem_keys`, `mlkem_wrap`, `mlkem_unwrap` | ML-KEM-768 (FIPS 203) |
 | `x25519(out, k, u)` | X25519 (RFC 7748) |
 | `ed25519_public(pk, secret)`, `ed25519_sign(sig, secret, m)`, `ed25519_verify(pk, m, sig)`; `ed25519_sign2`, `ed25519_verify2` with a label in front of `m` | Ed25519 (RFC 8032): a key of 32 random bytes, signatures of 64 bytes; the time does not depend on the secret |
+| `p256_public(pk, d)`, `p256_sign(sig, d, digest)`, `p256_verify(pk, digest, sig)`; `p256_keys_at`, `p256_ecdh_at` | ECDSA with P-256 and SHA-256 (the nonce of RFC 6979), ECDH; keys of 65 bytes (04, x, y), signatures r \|\| s of 64 |
+| `mldsa_keys(seed, pk, sk)`, `mldsa_sign(sig, sk, msg, ctx, rnd)`, `mldsa_verify(pk, msg, ctx, sig)` | ML-DSA-65 (FIPS 204): keys of 1952 and 4032 bytes from a seed of 32 random bytes, signatures of 3309; `rnd` 32 random bytes, or zeros for the deterministic variant |
 | `secure_new(connects, secret)`, `secure_recv`, `secure_send`, ... | an encrypted connection (a `*Secure`) over a socket for two sides that share a secret of 32 random bytes |
 
 <!-- check: run -->
@@ -350,7 +355,97 @@ outside this project has reviewed it. Its pieces (`x25519`,
 `secure_state`, and `mlkem_keys`, `mlkem_wrap`, `mlkem_unwrap` of
 `lib/mlkem.al`) work on the web too, with the same results and the same
 time for any secret; a connection needs sockets, which a page does not
-have. There is no TLS: put a web server or a tunnel in front for that.
+have.
+
+## TLS
+
+`lib/tls.al` is the server side of TLS 1.3 (RFC 8446 and 9846). It agrees
+on keys that a quantum computer cannot read later: X25519MLKEM768 and
+SecP256r1MLKEM768 (RFC 10024) and MLKEM768 first, then x25519 and
+secp256r1 for older clients (`tls_classical(cfg, 0)` refuses those). A
+client that can do a post-quantum group but sent no key for it is asked
+for one (HelloRetryRequest). Records are encrypted with ChaCha20-Poly1305.
+The certificate is one of ECDSA with P-256 (a PEM chain and its key,
+PKCS #8 or SEC 1), which every browser takes, or of ML-DSA-65 (`mldsa65`
+of draft-ietf-tls-mldsa; the key in PKCS #8 as OpenSSL 3.5 and later
+writes it: the seed, the expanded key or both), whose signatures a
+quantum computer does not break either. Call `tls_config_add` (or
+`tls_config_files`) once for each: a client that offers `mldsa65` gets the
+certificate of ML-DSA-65, the others the one of ECDSA. KeyUpdate and ALPN
+(`http/1.1`) work; resumption, 0-RTT and client certificates do not.
+
+With `lib/http.al`, `tls_http(c, tls_new(cfg))` after `http_open`, and the
+rest of the server stays as it is (also `lib/ws.al`):
+
+<!-- check: compile -->
+```alang
+import "lib/tls.al"
+
+let g_cfg: *TlsConfig = 0
+
+coro serve(c: *Http) (r: stream<i32>) {
+    let fd: i64 = http_fd(c)
+    let k: i64 = http_ready(c)
+    let e: i64 = 0
+    while k == 0 {
+        mut e = __io_wait(fd, 1)            // the handshake goes on in here
+        let n: i64 = http_recv(c)
+        if n == 0 || n == 0 - 2 { mut k = 0 - 1 } else { mut k = http_ready(c) }
+    }
+    if k > 0 {
+        mut e = http_respond(c, 200, "text/plain", view([u8], "hello\n", 6), 0)
+        while http_send(c) == 0 { mut e = __io_wait(fd, 4) }
+    }
+    mut e = http_close(c)                   // close_notify, then the socket
+    yield 0
+}
+
+coro listen(q: i64, sfd: i64) (r: stream<i32>) {
+    while true {
+        let e: i64 = __io_wait(sfd, 1)
+        let fd: i64 = net_accept(sfd)
+        if fd >= 0 {
+            let c: *Http = http_open(fd, 65536)
+            mut e = tls_http(c, tls_new(g_cfg))
+            __sched_spawn(q, __coro_create(serve, c))
+        }
+    }
+    yield 0
+}
+
+fn main() (r: i64) {
+    mut g_cfg = tls_config()
+    if tls_config_files(g_cfg, "chain.pem", "key.pem") == 0 {
+        __print_str_ln(g_tls_err)
+        mut r = 1
+        return
+    }
+    let q: i64 = __sched_create()
+    __sched_spawn(q, __coro_create(listen, q, net_listen(net_ipv4("0.0.0.0"), 8443, 128)))
+    __sched_run(q)
+    mut r = 0
+}
+```
+
+Without `lib/http.al`, `tls_recv(t, fd, b)`, `tls_send(t, fd, p, n)`,
+`tls_push(t, fd)` and `tls_close(t, fd)` work on a socket of `lib/net.al`
+as the functions of `lib/secure.al` do. `tls_group(t)` is the group that
+was agreed (`0x11ec` for X25519MLKEM768), `tls_sig(t)` the signature
+(`0x0905` ML-DSA-65, `0x0403` ECDSA). `lib/tests/tls_check.py` checks it
+with the clients of OpenSSL 3.6, Python and deno (rustls), every group,
+both kinds of certificates, KeyUpdate and input that is not right.
+
+A certificate of ML-DSA-65 for a test, with OpenSSL 3.5 or later:
+
+```bash
+openssl req -x509 -newkey mldsa65 -nodes -keyout key.pem -out chain.pem \
+    -days 365 -subj /CN=localhost -addext subjectAltName=DNS:localhost
+```
+
+Browsers do not take such certificates yet (December 2026: the code
+points of ML-DSA in TLS wait for their RFC, and Chrome goes another way,
+Merkle Tree Certificates), so a public server keeps one of ECDSA as
+well.
 
 ## Pages and apps
 
