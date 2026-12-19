@@ -162,6 +162,9 @@ struct GraphSpawn {
     kind: i64,          // 0: a coroutine, 1: a graph
     limit: i64,         // how many may run at once; 0: no limit
     room: i64,          // with a limit, a channel of so many tokens
+    ended: i64,         // a token when one of them has ended
+    outs: i64,          // the edges that they write: channel and size,
+    nout: i64,          // 16 bytes each, and how many
     box: i64,           // the bytes of a value that is a struct or a slice
     made: i64,          // how many it has started
     live: i64,          // and how many of them run
@@ -752,6 +755,7 @@ fn graph_spawns(i: i64, kind: i64, limit: i64) (r: i64) {
         mut s.room = __chan_create(limit)
         for k in 0..limit { let e: i64 = __chan_send(s.room, 1) }
     }
+    mut s.ended = __chan_create(64)
     mut n.spawn = i64(s)
     mut g_gr_spawns = g_gr_spawns + 1
     mut r = 0
@@ -1032,6 +1036,20 @@ fn graph_copy_of(i: i64) (r: i64) {
         let p = graph_p(n.reads)
         let e = graph_e(p.edge)
         mut s.box = e.box
+        // the edges that its copies write, for graph_spawn_full, which
+        // looks at them without the lock
+        mut s.nout = graph_ports(n.writes)
+        mut s.outs = graph_mem(s.nout * 16 + 16)
+        let q: i64 = n.writes
+        let k: i64 = 0
+        while q != 0 {
+            let port = graph_p(q)
+            let o = graph_e(port.edge)
+            __mem_store(s.outs + k * 16, o.wr)
+            __mem_store(s.outs + k * 16 + 8, o.size)
+            mut k = k + 1
+            mut q = port.next
+        }
         mut r = __coro_create(graph_spawner, graph_reads(p.edge), s)
     } else {
         if n.first != 0 && n.started == 0 {
@@ -1678,6 +1696,7 @@ fn graph_inst_end(t: *GraphInst) (r: i64) {
         if n.spawn != 0 {
             let sp: *GraphSpawn = n.spawn
             if sp.room != 0 { mut r = __release(sp.room, 80 + sp.limit * 8) }
+            mut r = __release(sp.ended, 80 + 64 * 8)
             if sp.acc != 0 { mut r = __release(sp.acc, sp.acc_room * __size_of(GraphLive)) }
         }
     }
@@ -1697,6 +1716,7 @@ fn graph_inst_end(t: *GraphInst) (r: i64) {
     let s: *GraphSpawn = t.spawn
     mut s.live = s.live - 1
     if s.limit > 0 { mut r = __chan_send(s.room, 1) }
+    if __chan_len(s.ended) < 64 { mut r = __chan_send(s.ended, 1) }
     let up: i64 = t.up
     __mem_store(g_gr_insts + t.slot * 8, 0)
     __mem_store(g_gr_freev + g_gr_free * 8, t.slot)
@@ -1711,12 +1731,26 @@ fn graph_inst_end(t: *GraphInst) (r: i64) {
     mut r = 0
 }
 
+// 1 when an edge that the spawn node s writes is full.
+fn graph_spawn_full(s: *GraphSpawn) (r: i64) {
+    mut r = 0
+    for k in 0..s.nout {
+        let ch: i64 = __mem_load(s.outs + k * 16)
+        if ch != 0 && __chan_len(ch) >= __mem_load(s.outs + k * 16 + 8) { mut r = 1 }
+    }
+}
+
 // The coroutine of spawn s, which reads the edge from.
 coro graph_spawner(from: chan<i64>, s: *GraphSpawn) {
     let e: i64 = 0
     for v in from {
         // with a limit, a token for every copy that runs
         if s.limit > 0 { mut e = __chan_recv_b(s.room) }
+        // while an edge that the copies write is full, a new one would
+        // only wait for room as well: the next one starts when one has
+        // ended (else thousands would wait for the same room, and every
+        // value taken out would wake them all)
+        while s.live > 0 && graph_spawn_full(s) == 1 { mut e = __chan_recv_b(s.ended) }
         // with 65536 coroutines or more, it waits until fewer run: every
         // one that ends with fewer gives a token
         while g_gr_left >= 65536 { mut e = __chan_recv_b(g_gr_ebb) }
