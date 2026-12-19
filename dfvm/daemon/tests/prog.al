@@ -116,7 +116,7 @@ fn main(argc: i32, argv: i64) (r: i64) {
         }
         println(i)
         mut i = 0
-        while i < 1024 {
+        while i < 65536 {
             // F_GETFD
             if __syscall(proc_nr(92, 72, 25, 92), i, 1, 0) >= 0 {
                 println(i)

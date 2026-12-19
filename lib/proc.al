@@ -2,12 +2,13 @@
 // Linux, FreeBSD; not on the web).
 //
 // proc_start starts a program in a process of its own.  Its descriptors 0
-// to 2 are what the caller says, every other one is closed, and its
-// environment is empty.  A second process, the guard, waits for the end
-// of the program and then writes how it ended into a socket of the
-// caller; so a server that waits for sockets waits for programs in the
-// same way.  The guard and the program, with all processes that it
-// starts, are a session of their own, and proc_stop stops them together.
+// to 2 are what the caller says, every other one is closed (also those
+// above 1023), and its environment is empty.  A second process, the
+// guard, waits for the end of the program and then writes how it ended
+// into a socket of the caller; so a server that waits for sockets waits
+// for programs in the same way.  The guard and the program, with all
+// processes that it starts, are a session of their own, and proc_stop
+// stops them together.
 //
 //   let p: i64 = __malloc(16)
 //   mut e = proc_pair(p)                  // for the output
@@ -102,6 +103,63 @@ fn proc_shutdown_send(fd: i64) (r: i64) {
     mut r = __syscall(proc_nr(134, 48, 210, 134), fd, 1)
 }
 
+// One more than the highest number that a descriptor of this process can
+// have: the limit of the system (getrlimit RLIMIT_NOFILE), at least 1024
+// and at most 65536.
+fn proc_fd_top() (r: i64) {
+    let lim: i64 = __alloca(16)
+    let e: i64 = 0
+    let which: i64 = 8
+    if __target_os() == 1 {
+        mut which = 7
+    }
+    __mem_store(lim, 0)
+    mut e = __syscall(proc_nr(194, 97, 163, 194), which, lim)
+    mut r = __mem_load(lim)
+    // RLIM_INFINITY is -1 on Linux
+    if e < 0 || r < 0 || r > 65536 {
+        mut r = 65536
+    }
+    if r < 1024 {
+        mut r = 1024
+    }
+}
+
+// Close every descriptor from first on but keep (-1: none): with
+// close_range on Linux (5.9 and later) and FreeBSD, else one at a time up
+// to proc_fd_top.  A descriptor that stayed open would give a program the
+// sockets of the process that started it, and keep them open after that
+// one has closed them.
+fn proc_close_from(first: i64, keep: i64) (r: i64) {
+    let i: i64 = first
+    let top: i64 = 0
+    let nr: i64 = proc_nr(0, 436, 436, 575)
+    let e: i64 = 0 - 1
+    if __target_os() != 0 {
+        if keep >= first {
+            mut e = 0
+            if keep > first {
+                mut e = __syscall(nr, first, keep - 1, 0)
+            }
+            if e >= 0 {
+                mut e = __syscall(nr, keep + 1, 4294967295, 0)
+            }
+        } else {
+            mut e = __syscall(nr, first, 4294967295, 0)
+        }
+    }
+    if e < 0 {
+        mut top = proc_fd_top()
+        while i < top {
+            if i != keep {
+                mut e = __os_close(i)
+            }
+            mut i = i + 1
+        }
+    }
+    mut r = 0
+}
+
 // The working folder into the 1024 bytes at p: 1, or 0 when there is no
 // name for it.
 fn proc_cwd(p: i64) (r: i64) {
@@ -180,10 +238,7 @@ fn proc_start(path: string, argv: i64, dir: string, fds: i64, seconds: i64) (r: 
             mut e = proc_dup(__mem_load(copy + i * 8), i)
             mut i = i + 1
         }
-        while i < 1024 {
-            mut e = __os_close(i)
-            mut i = i + 1
-        }
+        mut e = proc_close_from(4, 0 - 1)
         mut me = proc_self()
         mut pid = proc_fork()
         if pid >= 0 && proc_self() != me {
@@ -256,16 +311,12 @@ fn proc_ticker(ms: i64, fd: i64) (r: i64) {
 fn proc_clock(ms: i64, fd: i64, n: i64) (r: i64) {
     let me: i64 = proc_self()
     let e: i64 = 0
-    let i: i64 = 0
     let a: i64 = __alloca(16)
     mut r = proc_fork()
     if r >= 0 && proc_self() != me {
         mut e = __syscall(proc_nr(147, 112, 157, 147))
         mut e = proc_follow()
-        while i < 1024 {
-            if i != fd { mut e = __os_close(i) }
-            mut i = i + 1
-        }
+        mut e = proc_close_from(0, fd)
         __mem_store(a, 0)
         mut e = 0
         while n != 0 && e >= 0 {

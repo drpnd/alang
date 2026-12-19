@@ -153,7 +153,9 @@ curl -N -H "$T" -X POST "http://127.0.0.1:3386/v1/programs/ID/run?arg=5"
 
 Every run is a process of its own, so a crash ends that run and nothing
 else. The program gets the name `program` and the arguments, its input, an
-empty environment, no other open files, and the folder `DIR/files`.
+empty environment, no other open files (not the connections of other
+clients either, also when the daemon has more than 1024 descriptors), and
+the folder `DIR/files`.
 
 - It is stopped by `SIGALRM` (signal 14) when its time is over, and by
   `SIGKILL` on `DELETE /v1/runs/N` and when the client closes the

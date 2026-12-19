@@ -2,8 +2,9 @@
 # Tests of the libraries in lib/: lib/json.al against Python's json module
 # (json_check.py), the addresses and access lists of lib/net.al against
 # Python's ipaddress module (net_check.py), lib/sha256.al against hashlib
-# (sha256_check.py), lib/secure.al, lib/mlkem.al and lib/sha3.al against
-# the published vectors and a second implementation in Python
+# (sha256_check.py), what lib/ws.al makes of frames of WebSocket that are
+# right and wrong (ws_test.al), lib/secure.al, lib/mlkem.al and lib/sha3.al
+# against the published vectors and a second implementation in Python
 # (secure_check.py, noise.py; with deno, mlkem_check.js compares that with
 # the one of WebCrypto), lib/graph.al and lib/msg.al as machine code and,
 # with deno, as WebAssembly (graph_check.py; graph_nest_check.py for graphs
@@ -44,7 +45,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json net sha256 secure waits graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
+for t in json net sha256 secure ws waits graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -64,6 +65,9 @@ for t in json net sha256 secure waits graph graph_nest graph_io graph_parts grap
         if command -v deno > /dev/null; then
             deno run --no-config -A "$ROOT/lib/tests/mlkem_check.js" || fails=$((fails + 1))
         fi
+    elif [ "$t" = ws ]; then
+        # frames of WebSocket that are right and wrong (lib/ws.al)
+        "$WORK/ws_test" || fails=$((fails + 1))
     elif [ "$t" = waits ]; then
         # it answers 1200 bytes, or stops for ever when a wait gets lost
         python3 -c 'import subprocess, sys

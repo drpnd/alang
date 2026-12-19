@@ -405,6 +405,26 @@ try:
     check('log_limit', 'too many connections from 127.0.0.1' in open(os.path.join(work, 'log')).read())
     d.stop()
 
+    # a daemon with more than 1024 connections: its descriptors above 1023
+    # do not go to its programs (a program would get the sockets of other
+    # clients, and keep them open after the daemon has closed them)
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft < 1400 and (hard == resource.RLIM_INFINITY or hard >= 1400):
+        resource.setrlimit(resource.RLIMIT_NOFILE, (1400, hard))
+    if resource.getrlimit(resource.RLIMIT_NOFILE)[0] >= 1400:
+        d = Daemon('--connections', '2048', '--per-address', '2048')
+        many = [socket.create_connection(('127.0.0.1', port), timeout=30) for _ in range(1100)]
+        # its answer comes after all of them are taken
+        st, _, _ = answer(d.open('GET', '/v1'))
+        out, _, _, _ = d.run(sha, 'setting')
+        check('descriptors_above_1023', st == 200 and out.decode() == f'0\n0\n1\n2\n{os.path.realpath(home)}/files\n', out[:300])
+        for s in many:
+            s.close()
+        d.stop()
+    else:
+        print('dfvmd: no room for 1400 descriptors, descriptors_above_1023 left out')
+
     # a daemon that ends, ends its programs (Linux), or they end by time
     if sys.platform == 'linux':
         d = Daemon()

@@ -69,6 +69,7 @@ struct Http {
 }
 
 let g_http_vlen: i64 = 0    // the length of the value http_header found
+let g_http_after: i64 = 0   // where the line after it starts (http_header_at)
 
 // A connection on the socket fd, for requests of up to max bytes (head
 // and body); 0 without memory.
@@ -209,8 +210,14 @@ fn http_has_token(p: i64, n: i64, w: string) (r: i64) {
 // starts in the bytes received, its length in g_http_vlen (no spaces at
 // either end); -1 when the request has none.  The first of several.
 fn http_header(c: *Http, name: string) (r: i64) {
+    mut r = http_header_at(c, name, c.lines)
+}
+
+// The same from the line that starts at from on; g_http_after is where
+// the line after the one found starts (for the next of several).
+fn http_header_at(c: *Http, name: string, from: i64) (r: i64) {
     let p: i64 = c.got.ptr
-    let i: i64 = c.lines
+    let i: i64 = from
     let end: i64 = c.lines_end
     let nl: i64 = buf_cstr_len(name)
     mut r = 0 - 1
@@ -225,7 +232,7 @@ fn http_header(c: *Http, name: string) (r: i64) {
         if le > i && __byte_load(p, le - 1) == 13 {
             mut le = le - 1
         }
-        if r < 0 && le - i > nl && __byte_load(p, i + nl) == ':' {
+        if le - i > nl && __byte_load(p, i + nl) == ':' {
             if http_same(p + i, nl, name) == 1 {
                 let v: i64 = i + nl + 1
                 while v < le && (__byte_load(p, v) == ' ' || __byte_load(p, v) == 9) {
@@ -237,6 +244,8 @@ fn http_header(c: *Http, name: string) (r: i64) {
                 }
                 mut r = v
                 mut g_http_vlen = ve - v
+                mut g_http_after = e + 1
+                mut e = end
             }
         }
         mut i = e + 1
@@ -347,6 +356,15 @@ fn http_parse_head(c: *Http, he: i64) (r: i64) {
                 if k == j || k >= le || __byte_load(p, k) != ':' {
                     mut r = 400
                 }
+                // no control character in a value but the tab: a lone
+                // CR, or a zero byte, is refused (RFC 9110 5.5)
+                while k < le {
+                    let b: i64 = __byte_load(p, k)
+                    if (b < 32 && b != 9) || b == 127 {
+                        mut r = 400
+                    }
+                    mut k = k + 1
+                }
             }
             mut j = e + 1
         }
@@ -360,10 +378,11 @@ fn http_parse_head(c: *Http, he: i64) (r: i64) {
         if v >= 0 {
             let n: i64 = 0
             let k: i64 = 0
-            if g_http_vlen == 0 || g_http_vlen > 15 {
+            let len: i64 = g_http_vlen
+            if len == 0 || len > 15 {
                 mut r = 400
             }
-            while k < g_http_vlen {
+            while k < len {
                 let d: i64 = __byte_load(p, v + k)
                 if d < '0' || d > '9' {
                     mut r = 400
@@ -372,6 +391,24 @@ fn http_parse_head(c: *Http, he: i64) (r: i64) {
                 mut k = k + 1
             }
             mut c.body_len = n
+            // another Content-Length with another value: where the body
+            // ends is not clear, and a proxy in front may have taken the
+            // other one (RFC 9112 6.3)
+            let w: i64 = http_header_at(c, "content-length", g_http_after)
+            while w >= 0 {
+                if g_http_vlen != len {
+                    mut r = 400
+                } else {
+                    mut k = 0
+                    while k < len {
+                        if __byte_load(p, w + k) != __byte_load(p, v + k) {
+                            mut r = 400
+                        }
+                        mut k = k + 1
+                    }
+                }
+                mut w = http_header_at(c, "content-length", g_http_after)
+            }
         }
         if http_header_has(c, "connection", "close") == 1 {
             mut c.keep = 0
@@ -465,19 +502,21 @@ fn http_body_len(c: *Http) (r: i64) {
     mut r = c.body_len
 }
 
-// 1 when the method of the request is m.
+// 1 when the method of the request is m.  The bytes of m are read up to
+// its zero byte only, whatever the length of the method (up to 64 KiB).
 fn http_method_is(c: *Http, m: string) (r: i64) {
     let p: i64 = c.got.ptr + c.method
     let n: i64 = c.method_len
     let i: i64 = 0
     mut r = 1
     while i < n {
-        if __byte_load(p, i) != __byte_load(m, i) {
+        if __byte_load(m, i) == 0 || __byte_load(p, i) != __byte_load(m, i) {
             mut r = 0
+            mut i = n
         }
         mut i = i + 1
     }
-    if __byte_load(m, n) != 0 {
+    if r == 1 && __byte_load(m, n) != 0 {
         mut r = 0
     }
 }

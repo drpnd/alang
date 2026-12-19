@@ -969,15 +969,22 @@ fn secure_say(s: *Secure, kem: i64) (r: i64) {
         mut e = secure_hide(s, kem, n, m + 32)
     } else {
         mut n = 1088
-        mut e = x25519(view([u8], u, 32), view([u8], &s.own, 32), view([u8], &s.other_pub, 32))
+        // a key of the other side that gives 0 (a point of small order)
+        // is refused, as on the side that connects (secure_hear)
+        let dh: i64 = x25519(view([u8], u, 32), view([u8], &s.own, 32), view([u8], &s.other_pub, 32))
         mut e = secure_mix_key(s, u, 0)
         let text: i64 = m + 1200
         mut r = mlkem_wrap(view([u8], kem, 1184), view([u8], kem + 1184, 32), view([u8], text, n), view([u8], u, 32))
+        if dh == 0 {
+            mut r = 0
+        }
         mut e = secure_hide(s, text, n, m + 32)
         mut e = secure_mix_key(s, u, 0)
     }
     mut e = secure_hide(s, i64(m), 0, m + 48 + n)
-    mut e = buf_bytes(&s.out, i64(m), n + 64)
+    if r == 1 {
+        mut e = buf_bytes(&s.out, i64(m), n + 64)
+    }
     mut e = secure_wipe(u, 32)
     mut e = __release(m, 2400)
 }

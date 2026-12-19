@@ -162,6 +162,17 @@ refused('another token', lambda s: s.sendall(greeting(token + b'x')))
 refused('no greeting', lambda s: s.sendall(b'GET / HTTP/1.1\r\n\r\n' + bytes(60)))
 refused('a greeting of another version', lambda s: s.sendall(greeting(token, b'dfvm-n2\n')))
 refused('the key 0', lambda s: s.sendall(noise.HELLO + bytes(1248)))
+
+
+def small_key(s):
+    # the token is right, but the key of X25519 is 0, a point of small
+    # order: the secret of the two keys would be 0
+    n = noise.Noise(1, noise.sha256(token))
+    n.public = bytes(32)
+    s.sendall(noise.HELLO + n.write())
+
+
+refused('a key of small order with the token', small_key)
 for i in (0, 31, 32, 700, 1215, 1216, 1231, 1232, 1247):
     refused(f'a greeting with byte {i} changed', lambda s: s.sendall(flipped(greeting(token), 8 + i)))
 for i in (0, 1, 2, 10, 19, 34):

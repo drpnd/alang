@@ -157,8 +157,16 @@ read the body of a client it refuses calls `http_hold(c)` once: then
 body will be), and `http_go_on(c)` reads on, or an answer with
 `http_last(c)` ends the request there; `dfvm/daemon/dfvmd.al` checks its
 token this way. A server should also close connections whose request does
-not come in time, as dfvmd does with `--read`. `lib/ws.al` turns such a
-connection into a WebSocket (`ws_asked`, `ws_accept`, `ws_take`, `ws_put`).
+not come in time, as dfvmd does with `--read` and `examples/llm/serve.al`
+with its `--read` (a thread that ticks every second, and a coroutine that
+shuts down the sockets whose client is late). `http_ready` refuses with
+400 a request whose head has a control character in a value (a lone CR,
+a zero byte) or two `Content-Length` that differ, so a proxy in front and
+the server cannot see different requests; `http_header_at(c, name, from)`
+finds the next header of a name. `lib/ws.al` turns such a connection into
+a WebSocket (`ws_asked`, `ws_accept`, `ws_take`, `ws_put`); `ws_take`
+refuses frames of kinds that RFC 6455 does not have, continuations, and
+pings and ends of more than 125 bytes.
 
 [Concurrency](concurrency.md#waiting-for-sockets-and-pipes) has a whole
 HTTP server, checked like every sample here. Larger ones:
@@ -171,8 +179,9 @@ connection's coroutine with `spawn(q, c)` of `lib/spawn.al` instead of
 
 `lib/proc.al` starts programs (macOS, Linux, FreeBSD). `proc_start(path,
 argv, dir, fds, seconds)` runs `path` in a process of its own with the
-descriptors 0 to 2 that `fds` gives, an empty environment, in folder
-`dir`; a second process, the guard, writes how it ended into the fourth
+descriptors 0 to 2 that `fds` gives and no other (also none above 1023:
+`close_range` on Linux and FreeBSD, else every number up to the limit of
+the system, at most 65536), an empty environment, in folder `dir`; a second process, the guard, writes how it ended into the fourth
 descriptor: 8 bytes, the exit status, or 256 plus the signal. Waiting for
 a program is then waiting for a socket. `proc_end(pid)` must follow.
 

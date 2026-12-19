@@ -131,7 +131,17 @@ try:
             ('chunked', b'POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n', 411),
             ('too large', req('POST', '/echo', b'x' * 70000), 413),
             ('bad length', b'POST /echo HTTP/1.1\r\nContent-Length: 1x\r\n\r\n', 400),
-            ('head too large', b'GET / HTTP/1.1\r\n' + b'X: ' + b'y' * 70000 + b'\r\n\r\n', 431)]:
+            ('head too large', b'GET / HTTP/1.1\r\n' + b'X: ' + b'y' * 70000 + b'\r\n\r\n', 431),
+            # two lengths that differ: where the body ends is not clear
+            ('two lengths', b'POST /echo HTTP/1.1\r\nContent-Length: 3\r\ncontent-length: 4\r\n\r\nabcd', 400),
+            ('two lengths, one empty', b'POST /echo HTTP/1.1\r\nContent-Length: 3\r\nContent-Length:\r\n\r\nabc', 400),
+            # control characters in a value
+            ('lone CR', b'GET /hello HTTP/1.1\r\nX: a\rb\r\n\r\n', 400),
+            ('zero byte', b'GET /hello HTTP/1.1\r\nX: a\x00b\r\n\r\n', 400),
+            # a method of 60000 bytes is compared with "GET" by its first
+            # bytes only
+            ('long method', b'G' * 60000 + b' /hello HTTP/1.1\r\n\r\n', 404),
+            ('same two lengths', b'POST /echo HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 3\r\nX: a\tb\r\n\r\nabc', 200)]:
         s = conn()
         try:
             s.sendall(data)

@@ -169,19 +169,30 @@ fn ws_accept(c: *Http) (r: i64) {
 // come; its kind, 1 text, 2 bytes, 8 the end, 9 a ping, 10 a pong, and
 // g_ws_at and g_ws_len say where it lies; -1 when the bytes are not right
 // or the message is longer than max.  A message that comes in several
-// frames is refused (browsers send one).
+// frames is refused (browsers send one), and so is a frame of a kind that
+// RFC 6455 does not have, or a ping, a pong or an end of more than 125
+// bytes.
 fn ws_take(b: *Buf, max: i64) (r: i64) {
     let s: [u8] = buf_view(b)
     let head: i64 = 2
     let n: i64 = 0
     let i: i64 = 0
+    let kind: i64 = 0
     mut r = 0
     if s.len >= 2 {
         mut n = s[1] & 127
+        mut kind = s[0] & 15
         if n == 126 { mut head = 4 }
         if n == 127 { mut head = 10 }
         // the last frame of its message, no extension, masked
         if (s[0] & 240) != 128 || s[1] < 128 {
+            mut r = 0 - 1
+        }
+        // a kind of its own (a continuation would wait for ever)
+        if kind != 1 && kind != 2 && kind != 8 && kind != 9 && kind != 10 {
+            mut r = 0 - 1
+        }
+        if kind >= 8 && n > 125 {
             mut r = 0 - 1
         }
         if r == 0 && s.len >= head + 4 {
