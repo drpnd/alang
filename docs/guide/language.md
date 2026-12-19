@@ -93,7 +93,49 @@ the first `*/`. A file that ends in a block comment is an error at the line
 where it begins, and so is a `*/` outside of one (`SYNTAX.md`, "Comments").
 
 Statements end at the end of the line. A `;` between two statements on one
-line is allowed and not needed.
+line is allowed and not needed. An expression goes on in the next line when
+its line ends with an operator or a `,`, when the next line begins with an
+operator such as `+`, `==`, `&&` or `.`, and inside `( )` and `[ ]`. A line
+that begins with `-`, `*`, `&`, `(` or `[` is a new statement, since each of
+them begins an expression too:
+
+<!-- check: run -->
+```alang
+fn main() (r: i64) {
+    let first = 10
+    let second = 4
+    let total = first +
+        second
+    let mean = (first
+        - second) / 2
+    let shifted = total
+        + 100
+    println(total)
+    println(mean)
+    println(shifted)
+    mut r = 0
+}
+```
+
+```output
+14
+3
+114
+```
+
+<!-- check: error -->
+```alang
+fn main() (r: i64) {
+    let a = 5
+    -1                  // meant 5 - 1: end the line above with the -
+    println(a)
+    mut r = 0
+}
+```
+
+```output
+error: line 3: a line that begins with - is a statement of its own, and nothing uses its value; to go on with the line above, end that line with the -
+```
 
 ## Variables
 
@@ -870,8 +912,9 @@ Bob
   program.
 - `free(0)` does nothing. `free(xs)` gives back a slice that
   `make([T], n)` gave, whole (not a part `xs[a..b]`, not a `view`).
-- A `*` or `&` at the start of a line begins a new statement. Leave an
-  operator at the end of the line when an expression goes on in the next.
+- A `*` or `&` at the start of a line begins a new statement, as `-`, `(`
+  and `[` do. Leave an operator at the end of the line when an expression
+  goes on in the next.
 
 `make(T)`, `make([T], n)`, `__malloc` and every string the program joins
 take their memory from one heap with lists of free pieces, in any thread:

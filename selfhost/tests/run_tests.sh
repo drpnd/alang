@@ -4952,6 +4952,61 @@ compile_fails main_float_result 'fn main() (r: f64) { mut r = 1.5 }' 'line 1: th
 compile_fails main_string_result 'fn main(args: [string]) (r: string) { mut r = args[0] }' 'line 1: the result of main is the exit status, a whole number, and this is: string'
 compile_fails os_args_argument 'fn main() (r: i64) { mut r = os_args(1).len }' 'line 1: os_args() takes nothing and gives the arguments of the program, a \[string\]'
 compile_fails os_args_one_word 'fn main() (r: i64) { mut r = os_args() }' 'line 1: a slice is two words; use s.ptr or s.len here'
+# A line that begins with -, ( or [ is a statement of its own (it went on
+# with the line above: `let a = 5` and a line `-1` made a 4, and a line
+# `(3)` under `let b = f` called f).  An operator at the end of a line, a
+# + at the start of one, and lines inside ( ) and [ ] go on.
+compile_and_run "line_starts_and_continues" 'fn f(n: i64) (r: i64) {
+    match n {
+        0 => mut r = 10
+        -1 => mut r = 20
+        _ => mut r = 30
+    }
+}
+fn g(x: i64) (r: i64) { mut r = x * 2 }
+fn main() (r: i64) {
+    let a = 5 -
+        1
+    let b = (a
+        - 2)
+    let c = a
+        + 1
+    let xs = [1, 2,
+        -3]
+    let d = g(
+        4)
+    println(a) println(b) println(c) println(xs[2]) println(d)
+    println(f(0)) println(f(-1)) println(f(3))
+    mut r = 0
+}' "4 2 5 -3 8 10 20 30"
+compile_fails "line_begins_with_minus" 'fn main() (r: i64) {
+    let a = 5
+    -1
+    println(a)
+    mut r = 0
+}' "line 3: a line that begins with - is a statement of its own, and nothing uses its value; to go on with the line above, end that line with the -"
+compile_fails "line_begins_with_paren" 'fn f(x: i64) (r: i64) { mut r = x }
+fn main() (r: i64) {
+    let b = f
+    (3)
+    println(b)
+    mut r = 0
+}' "line 4: a line that begins with ( is a statement of its own, and nothing uses its value; a call has its ( on the line of its name"
+compile_fails "line_begins_with_bracket" 'fn main() (r: i64) {
+    let xs = [5, 6, 7]
+    let a = xs
+    [1]
+    println(a.len)
+    mut r = 0
+}' "line 4: a line that begins with \[ is a statement of its own, and nothing uses its value; an index has its \[ on the line of the value"
+compile_fails "line_begins_with_minus_in_loop" 'fn main() (r: i64) {
+    let t: i64 = 0
+    for i in 0..3 {
+        mut t = t + i
+        -1
+    }
+    mut r = t
+}' "line 5: a line that begins with - is a statement of its own"
 
 set -e
 

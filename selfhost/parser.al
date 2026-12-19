@@ -297,6 +297,7 @@ let g_eg_ncap: i64 = 0          //   bytes each: the expression, its place
 // their first use, as the C bootstrap wanted:
 let g_err_place: i64 = 0        // the place of the last error (unexpected)
 let g_par_depth: i64 = 0        // the open ( and [ of the block being read
+let g_stmt_lead: i64 = 0        // - ( or [ that began a statement (check_used)
 let g_dfvm_stmt_line: i64 = 0   // the line of the statement being written
 let g_enum_n: i64 = 0           // the number of enums (parse_enum_decl)
 let g_en_name: i64 = 0          // their names, from 1
@@ -2700,7 +2701,7 @@ fn parse_primary() (r: i64)
             if t == 1 {
                 mut name = cur_val()
                 mut r = advance()
-                if is_op(40) == 1 {
+                if is_op(40) == 1 && at_line_start() == 0 {
                     mut r = advance()
                     if g_par_ens == 1 && my_str_eq(name, "old") == 1 {
                         mut nd = parse_old()
@@ -2810,7 +2811,7 @@ fn parse_postfix() (r: i64)
             }
             mut nd = emit_field(fname, nd)
         } else {
-            if is_op(91) == 1 {
+            if is_op(91) == 1 && at_line_start() == 0 {
                 mut r = advance()
                 // s[a..b], s[a..], s[..b], s[..]: a part of a slice
                 mut idx = 0
@@ -2915,7 +2916,11 @@ fn parse_unary() (r: i64)
 
 // 1 when the current token is the first one of its line, outside of ( )
 // and [ ].  A * or a & there begins a new expression (*p, &x): it does
-// not go on with the one of the line before.
+// not go on with the one of the line before.  Neither does a - (-x), a (
+// after a name (no call) or a [ after a value (no index): `let a = 5`
+// with a line `-1` below it made a 4, and `let b = f` with `(3)` below
+// called f.  The line below is now a statement of its own, which
+// check_used refuses when nothing uses its value.
 fn at_line_start() (r: i64)
 {
     mut r = 0
@@ -2954,7 +2959,9 @@ fn add_op() (r: i64)
 {
     mut r = 0
     if is_op(43) == 1 { mut r = 43 }
-    if is_op(45) == 1 { mut r = 45 }
+    if is_op(45) == 1 {
+        if at_line_start() == 0 { mut r = 45 }
+    }
 }
 
 fn parse_add() (r: i64)
@@ -3281,6 +3288,7 @@ fn check_used(s: i64, line: i64) (r: i64)
     mut r = 0
     if k == 1 || k == 2 || k == 3 || k == 6 || k == 7 || k == 8 || k == 26 || k == 27 { mut r = 1 }
     if k >= 34 && k <= 38 { mut r = 1 }
+    if k == 44 { mut r = 1 }
     // a && f() calls f only when a is true: a statement
     if k == 5 && v != 9798 && v != 31870 { mut r = 1 }
     if r == 1 {
@@ -3288,9 +3296,22 @@ fn check_used(s: i64, line: i64) (r: i64)
             // what follows an error on its line (see unexpected)
             mut g_compile_errors = g_compile_errors + 1
         } else {
-            mut r = error_at(line, "nothing uses the value of this expression; mut NAME = VALUE sets a variable", 0)
+            if g_stmt_lead == 45 {
+                mut r = error_at(line, "a line that begins with - is a statement of its own, and nothing uses its value; to go on with the line above, end that line with the -", 0)
+            } else {
+            if g_stmt_lead == 40 {
+                mut r = error_at(line, "a line that begins with ( is a statement of its own, and nothing uses its value; a call has its ( on the line of its name", 0)
+            } else {
+            if g_stmt_lead == 91 {
+                mut r = error_at(line, "a line that begins with [ is a statement of its own, and nothing uses its value; an index has its [ on the line of the value", 0)
+            } else {
+                mut r = error_at(line, "nothing uses the value of this expression; mut NAME = VALUE sets a variable", 0)
+            }
+            }
+            }
         }
     }
+    mut g_stmt_lead = 0
     mut r = 0
 }
 
@@ -3321,6 +3342,8 @@ fn parse_block() (r: i64)
     let k: i64 = 0
     let ended: i64 = 0
     let depth: i64 = 0
+    let lead: i64 = 0
+    let last_lead: i64 = 0
     // Without the {, the statements up to the next } became the block
     // and the words before them were dropped without a message.
     mut line = cur_line()
@@ -3344,6 +3367,8 @@ fn parse_block() (r: i64)
                 mut r = error_at(line, "this block has no } at its end", 0)
             } else {
                 mut line2 = cur_line()
+                mut lead = 0
+                if is_op(45) + is_op(40) + is_op(91) > 0 { mut lead = cur_val() }
                 mut s = parse_stmt()
                 mut k = __mem_load(g_ast_kind + s * 8)
                 if ended == 1 {
@@ -3351,7 +3376,11 @@ fn parse_block() (r: i64)
                 }
                 mut ended = ended * 2
                 if k == 14 || k == 15 || k == 16 { mut ended = 1 }
-                if is_op(125) == 0 { mut r = check_used(s, line2) }
+                if is_op(125) == 0 {
+                    mut g_stmt_lead = lead
+                    mut r = check_used(s, line2)
+                }
+                mut last_lead = lead
                 mut wrapper = emit_stmtlist(s, 0)
                 if first == 0 {
                     mut first = wrapper
@@ -3365,6 +3394,8 @@ fn parse_block() (r: i64)
     }
     if is_op(125) == 1 { mut r = advance() }
     mut g_par_depth = depth
+    // for parse_body, which checks the last statement
+    mut g_stmt_lead = last_lead
     mut r = first
 }
 

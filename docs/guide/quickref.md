@@ -106,6 +106,7 @@ one argument
 | | |
 |---|---|
 | comments | `// to the end of the line`, `/* over lines */`; block comments nest: `/* a /* b */ c */` is one |
+| lines | a statement ends with its line; an expression goes on when its line ends with an operator or `,`, when the next begins with `+`, `==`, `.` and the like, and inside `( )` `[ ]`; a line that begins with `-` `*` `&` `(` `[` is a new statement |
 | declare | `let x: i64 = 0` (type optional: `let x = 0`) |
 | assign | `mut x = x + 1`, `mut a[i] = v`, `mut p.x = v`; also `+= -= *= /= %= &= \|= ^= <<= >>=` with `mut` |
 | numbers | `42`, `-7`, `0xff`, `0b101`, `'a'`, `1.5`, `2e-3`; no `1_000` |

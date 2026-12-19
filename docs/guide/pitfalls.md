@@ -20,7 +20,6 @@ The compiler accepts these and says nothing:
 | `println(__mem_load(p))` where a text is | prints the address | `let s: string = __mem_load(p)` |
 | `let a = s[0]`, then `mut a.x = 1`, with `s: [Point]` | changes the copy `a`, not the element | `mut s[0].x = 1`, or `let a = &s[0]` |
 | `free(p)`, then `p.x` | reads memory that is free, or somebody else's by now | `free` as the last use |
-| `let a = 5` with a line `-1` behind it | `a` is 4: a `-` goes on with the expression above (`*` and `&` begin a new one) | keep an expression on one line |
 
 <!-- check: run -->
 ```alang
@@ -45,9 +44,6 @@ fn main() (r: i64) {
     let q = &ps[0]
     mut q.a = 7
     println(ps[0].a)               // q is the address
-    let five = 5
-    -1
-    println(five)
     let w: i64 = 0
     match x {
         0 => mut w = 1,
@@ -66,7 +62,6 @@ fn main() (r: i64) {
 1.5
 0
 7
-4
 0
 ```
 
@@ -80,6 +75,7 @@ each is an error with its line:
 | `x = 2`, `a[i] = v`, `p.x = v` | `mut x = 2`, `mut a[i] = v`, `mut p.x = v` |
 | `mut cuont = 2` with no variable `cuont` | the right name; a new variable starts with `let` |
 | `x + 1` or `x == 2` as a statement | `mut x = x + 1`, `mut x = 2` |
+| `let a = 5` with a line `-1` below it, `let b = f` with a line `(3)` below it (these went on with the line above: `a` was 4, `f` was called) | `5 -` at the end of the line, or `(5` and `- 1)` in parentheses; `f(3)` on one line |
 | `let n: i64 = x` with a float `x` | `i64(x)` |
 | `if n`, `while n`, `n && m` with numbers | `n != 0` |
 | `let ok: bool = n` | `n != 0` |

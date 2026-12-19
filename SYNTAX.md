@@ -582,6 +582,34 @@ line where the comment begins (`a block comment without its closing */`),
 and so is a `*/` outside of one (`a */ without a /* before it`); `a*/*c*/b`
 is `a * b` with a comment between.
 
+### Lines
+
+A statement ends at the end of its line; a `;` may stand between two
+statements on one line. An expression goes on in the next line when its
+line ends with an operator or a `,`, when the next line begins with an
+operator that cannot begin an expression (`+`, `/`, `==`, `&&`, `.`,
+`|>`, ...), and everywhere inside `( )` and `[ ]`:
+
+    let total = first +
+        second                     // first + second
+    let mean = (first
+        - second) / 2              // inside ( ): first - second
+
+A line that begins with `-`, `*`, `&`, `(` or `[` begins a new statement,
+since each of them also begins an expression: `-x`, `*p`, `&s[0]`,
+`(a + b)`, `[1, 2]`. A call has its `(` on the line of its name, and an
+index its `[` on the line of the value. So the second line of each pair
+below is a statement of its own, and an error, since nothing uses its
+value:
+
+    let a = 5
+    -1                             // not a = 5 - 1
+    let b = f
+    (3)                            // not b = f(3)
+
+The arms of a `match` may begin with a negative number (`-1 => ...`) on
+the line after the arm before.
+
 ### Whole numbers
 
 A whole number is written in decimal, in hexadecimal (`0xff`) or in binary
@@ -1442,8 +1470,7 @@ makes one, all 0, and gives its address:
 - A `*` or `&` at the start of a line begins a new statement or
   expression, so `*p` may be the last line of a function. An expression
   that goes on in the next line ends its line with the operator, or stands
-  in parentheses. (A `-` at the start of a line does go on with the line
-  before it.)
+  in parentheses ("Lines").
 
 Any thread may make and free memory. There are no references that the
 compiler checks (`&mut`, as in Rust), and `x as T` is not built: `TYPE(x)`
@@ -2402,7 +2429,8 @@ does not have, these are errors:
 - a field that a struct does not have, a field given twice in a struct
   value, a struct that holds itself, and the address of a variable;
 - an expression as a statement whose value nothing uses, such as `x + 1`
-  or `x == 2`. A call may drop its result;
+  or `x == 2`, also a line that begins with `-`, `(` or `[` below the
+  line it was meant to go on with ("Lines"). A call may drop its result;
 - a value of one type where another one goes ("Types"), a number in the
   source that is too large for its type, and a name that is no type;
 - a variable that is used behind its block, and a `let` of a name that is
