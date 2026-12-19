@@ -21591,7 +21591,7 @@ fn usage() (r: i64)
     mut r = put_nl(2)
     mut r = put(2, "  --run       translate the program to machine code in memory and run it;")
     mut r = put_nl(2)
-    mut r = put(2, "              its main gets INPUT and the ARGUMENTs as argc and argv")
+    mut r = put(2, "              its main gets INPUT and the ARGUMENTs (args in alang)")
     mut r = put_nl(2)
     mut r = put(2, "  --host-stubs   the functions of a page (.extern) may be missing here: a call of")
     mut r = put_nl(2)
@@ -22106,8 +22106,11 @@ fn option(arg: i64) (r: i64)
     }
 }
 
-fn main(argc: i32, argv: i64) (r: i32)
+fn main(args: [string]) (r: i32)
 {
+    // the vector of the arguments, which ends with 0; --run hands its
+    // end to the program
+    let argv: i64 = args.ptr
     let i: i64 = 0
     let arg: i64 = 0
     let in_path: i64 = 0

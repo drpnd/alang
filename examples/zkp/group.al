@@ -91,9 +91,9 @@ fn new_buf() (r: *Buf) {
     buf_init(r, 256)
 }
 
-// Argument i of the program.
-fn arg(argv: i64, i: i64) (r: [u8]) {
-    let p: i64 = __mem_load(argv + i * 8)
+// Argument i of the program, as bytes.
+fn arg(args: [string], i: i64) (r: [u8]) {
+    let p: string = args[i]
     mut r = view([u8], p, buf_cstr_len(p))
 }
 

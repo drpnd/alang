@@ -347,16 +347,16 @@ fn demo() (r: i64) {
 
 // === Commands ===
 
-fn main(argc: i32, argv: i64) (r: i32) {
+fn main(args: [string]) (r: i32) {
     let e: i64 = group_setup()
-    let n: i64 = argc
+    let n: i64 = args.len
     let x: [i64] = sc_new()
     let public: [u8] = make([u8], 32)
     let proof: [u8] = make([u8], 64)
     let b = new_buf()
     mut r = 2
     if n >= 2 {
-        let what: [u8] = arg(argv, 1)
+        let what: [u8] = arg(args, 1)
         if text_is(what, "demo") == 1 && n == 2 {
             mut e = demo()
             mut r = 0
@@ -374,9 +374,9 @@ fn main(argc: i32, argv: i64) (r: i32) {
             mut r = 0
         }
         if text_is(what, "prove") == 1 && n == 4 {
-            if hex_read(proof[0..32], arg(argv, 2)) == 1 {
+            if hex_read(proof[0..32], arg(args, 2)) == 1 {
                 mut e = sc_from_bytes(x, proof[0..32])
-                mut e = schnorr_prove(proof, public, x, arg(argv, 3))
+                mut e = schnorr_prove(proof, public, x, arg(args, 3))
                 mut e = hex_add(b, public)
                 mut e = buf_byte(b, ' ')
                 mut e = hex_add(b, proof)
@@ -385,10 +385,10 @@ fn main(argc: i32, argv: i64) (r: i32) {
             }
         }
         if text_is(what, "verify") == 1 && n == 5 {
-            let ok: i64 = hex_read(public, arg(argv, 2))
-            mut ok = ok & hex_read(proof, arg(argv, 3))
+            let ok: i64 = hex_read(public, arg(args, 2))
+            mut ok = ok & hex_read(proof, arg(args, 3))
             if ok == 1 {
-                mut ok = schnorr_verify(public, proof, arg(argv, 4))
+                mut ok = schnorr_verify(public, proof, arg(args, 4))
             }
             if ok == 1 {
                 __print_str_ln("valid")

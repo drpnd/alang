@@ -23,8 +23,8 @@ fn put_hex16(b: *Buf, a: i64) (r: i64) {
     }
 }
 
-fn main(argc: i64, argv: i64) (r: i64) {
-    let path: i64 = __mem_load(argv + 8)
+fn main(args: [string]) (r: i64) {
+    let path: string = args[1]
     let fd: i64 = __os_open(path, 0)
     let size: i64 = __os_seek(fd, 0, 2)
     let m: [u8] = make([u8], 0)

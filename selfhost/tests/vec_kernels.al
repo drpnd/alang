@@ -48,7 +48,7 @@ fn bits_to_float(x: i64) (r: f64)
 
 // Read size bytes of the file at path into buf.  Returns the number of
 // bytes read, or -1 when the file cannot be opened.
-fn read_file(path: i64, buf: i64, size: i64) (r: i64)
+fn read_file(path: string, buf: i64, size: i64) (r: i64)
 {
     let fd: i64 = 0
     let got: i64 = 0
@@ -72,7 +72,7 @@ fn read_file(path: i64, buf: i64, size: i64) (r: i64)
     }
 }
 
-fn write_file(path: i64, buf: i64, size: i64) (r: i64)
+fn write_file(path: string, buf: i64, size: i64) (r: i64)
 {
     let fd: i64 = 0
     let put: i64 = 0
@@ -192,7 +192,7 @@ fn run_dst(kind: i64, buf: i64, a: i64, b: i64, w: i64, n: i64, sbits: i64, same
     if kind == 21 { mut r = run_q8(dst, a, b, w, n, sbits, same) }
 }
 
-fn main(argc: i64, argv: i64) (r: i64)
+fn main(args: [string]) (r: i64)
 {
     let head: i64 = 0
     let n_all: i64 = 0
@@ -217,12 +217,12 @@ fn main(argc: i64, argv: i64) (r: i64)
     let k: i64 = 0
     let bad: i64 = 0
     mut bad = 0
-    if argc < 4 {
+    if args.len < 4 {
         mut bad = 2
     }
     if bad == 0 {
         mut head = __os_alloc(64)
-        if read_file(__mem_load(argv + 16), head, 32) != 32 {
+        if read_file(args[2], head, 32) != 32 {
             mut bad = 3
         }
     }
@@ -232,14 +232,14 @@ fn main(argc: i64, argv: i64) (r: i64)
         mut out_size = __mem_load(head + 16)
         // one byte in front of the data, so that every address is odd
         mut raw = __os_alloc(n_all * 10 + 64)
-        if read_file(__mem_load(argv + 8), raw + 1, n_all * 10) != n_all * 10 {
+        if read_file(args[1], raw + 1, n_all * 10) != n_all * 10 {
             mut bad = 3
         }
         mut av = raw + 1
         mut bv = av + n_all * 4
         mut wv = bv + n_all * 4
         mut cases = __os_alloc(32 + count * 40 + 64)
-        if read_file(__mem_load(argv + 16), cases, 32 + count * 40) != 32 + count * 40 {
+        if read_file(args[2], cases, 32 + count * 40) != 32 + count * 40 {
             mut bad = 3
         }
         mut out = __os_alloc(out_size + 64)
@@ -294,7 +294,7 @@ fn main(argc: i64, argv: i64) (r: i64)
         }
     }
     if bad == 0 {
-        if write_file(__mem_load(argv + 24), out, out_size) != out_size {
+        if write_file(args[3], out, out_size) != out_size {
             mut bad = 3
         }
     }

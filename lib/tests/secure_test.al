@@ -261,8 +261,8 @@ fn speed() (r: i64) {
     println((__clock_ns() - t) / 200)
 }
 
-fn arg(argv: i64, i: i64) (r: [u8]) {
-    let p: i64 = __mem_load(argv + i * 8)
+fn arg(args: [string], i: i64) (r: [u8]) {
+    let p: string = args[i]
     mut r = view([u8], p, buf_cstr_len(p))
 }
 
@@ -273,12 +273,12 @@ fn number(s: [u8]) (r: i64) {
     }
 }
 
-fn main(argc: i32, argv: i64) (r: i32) {
+fn main(args: [string]) (r: i32) {
     let e: i64 = 0
-    if argc < 2 {
+    if args.len < 2 {
         __print_str_ln("secure_test vectors|listen|connect|speed")
     } else {
-        let what: i64 = arg(argv, 1)[0]
+        let what: i64 = arg(args, 1)[0]
         if what == 'v' {
             mut e = vectors()
         }
@@ -289,10 +289,10 @@ fn main(argc: i32, argv: i64) (r: i32) {
             mut e = speed()
         }
         if what == 'l' {
-            mut e = listen(number(arg(argv, 2)), arg(argv, 3))
+            mut e = listen(number(arg(args, 2)), arg(args, 3))
         }
         if what == 'c' {
-            mut e = connect(number(arg(argv, 2)), arg(argv, 3), number(arg(argv, 4)))
+            mut e = connect(number(arg(args, 2)), arg(args, 3), number(arg(args, 4)))
         }
     }
     mut r = 0

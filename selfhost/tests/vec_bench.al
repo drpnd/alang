@@ -20,7 +20,7 @@
 // selfhost/tests/run_vec_bench.sh builds the program and prints the
 // times.
 
-fn parse_int(s: i64) (r: i64)
+fn parse_int(s: string) (r: i64)
 {
     let i: i64 = 0
     let v: i64 = 0
@@ -118,7 +118,7 @@ fn matvec_kernel(a: i64, x: i64, y: i64, m: i64, k: i64) (r: i64)
     mut r = 0
 }
 
-fn main(argc: i32, argv: i64) (r: i32)
+fn main(args: [string]) (r: i32)
 {
     let mode: i64 = 0
     let rows: i64 = 0
@@ -129,15 +129,15 @@ fn main(argc: i32, argv: i64) (r: i32)
     let y: i64 = 0
     let i: i64 = 0
     let total: f64 = 0.0
-    if argc < 5 {
+    if args.len < 5 {
         __print_str_ln("usage: vec_bench setup|loop|kernel ROWS COLS PASSES")
         mut r = 2
     } else {
         // the first letter of the mode: s 115, l 108, k 107
-        mut mode = __byte_load(__mem_load(argv + 8), 0)
-        mut rows = parse_int(__mem_load(argv + 16))
-        mut cols = parse_int(__mem_load(argv + 24))
-        mut passes = parse_int(__mem_load(argv + 32))
+        mut mode = __byte_load(args[1], 0)
+        mut rows = parse_int(args[2])
+        mut cols = parse_int(args[3])
+        mut passes = parse_int(args[4])
         mut a = __malloc(rows * cols * 2 + 64)
         mut x = __malloc(cols * 4 + 64)
         mut y = __malloc(rows * 4 + 64)

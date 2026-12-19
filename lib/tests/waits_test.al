@@ -46,7 +46,7 @@ fn rounds(p: i64) (r: i64) {
     }
     for i in 0..3 { mut r = __os_close(__mem_load(p + 8 + i * 8)) }
 }
-fn main(argc: i64, argv: i64) (r: i64) {
+fn main() (r: i64) {
     let n: i64 = 300
     let q: i64 = __sched_create()
     let done: chan<i64> = __chan_create(64)

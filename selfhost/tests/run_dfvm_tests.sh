@@ -3067,7 +3067,8 @@ dfvm_native_test "dfvm_mem_store" \
     'fn store_last(p: i64) (r: i64) {
     __mem_store(p, 4242)
 }
-fn main(argc: i64, argv: i64) (r: i64) {
+fn main(args: [string]) (r: i64) {
+    let argv: i64 = args.ptr
     let x: i64 = 0
     let keep: i64 = 0
     mut keep = __mem_load(argv)
@@ -5502,12 +5503,12 @@ coro work(k: i64, out: i64) (r: i64) {
     }
     let s = __chan_send_b(out, acc % 1000)
 }
-fn main(argc: i64, argv: i64) (r: i64) {
+fn main(args: [string]) (r: i64) {
     let q = __sched_create()
     let out = __chan_create(64)
     let sum = 0
     let k = 0
-    if argc == 1 {
+    if args.len == 1 {
         let w = __sched_set_workers(q, 0)
     }
     while k < 64 {

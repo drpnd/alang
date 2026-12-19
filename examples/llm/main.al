@@ -38,7 +38,7 @@
 // then to the server (srv_option).
 
 
-fn main(argc: i64, argv: i64) (r: i64) {
+fn main(args: [string]) (r: i64) {
     mut g_out = __malloc(64)
     let t0: i64 = __clock_ns()
 
@@ -55,11 +55,13 @@ fn main(argc: i64, argv: i64) (r: i64) {
     let decode: i64 = 0
     let maxpos_given: i64 = 0
     let i: i64 = 1
-    while i < argc {
-        let a: i64 = __mem_load(argv + i * 8)
+    while i < args.len {
+        // the options of the backend and of the server keep their texts
+        // as addresses
+        let a: i64 = i64(args[i])
         let v: i64 = 0
-        if i + 1 < argc {
-            mut v = __mem_load(argv + i * 8 + 8)
+        if i + 1 < args.len {
+            mut v = i64(args[i + 1])
         }
         if arg_is(a, "--tokens") == 1 {
             mut ntok = arg_num(v)

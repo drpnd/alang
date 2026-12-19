@@ -1,18 +1,18 @@
 // Test register spilling with function calls: >25 SSA values with CALL
-// Uses argc to prevent constant folding, calls add() with spilled values
+// Uses the number of the arguments to prevent constant folding, calls add() with spilled values
 fn add(a: i32, b: i32) (r: i32)
 {
     mut r = a + b
 }
 
-fn main(argc: i32, argv: i64) (r: i32)
+fn main(args: [string]) (r: i32)
 {
     let buf: i64 = 0
     mut buf = __malloc(512)
     let i: i32 = 0
     mut i = 0
     while i < 40 {
-        __mem_store(buf + i * 8, argc + i)
+        __mem_store(buf + i * 8, args.len + i)
         mut i = i + 1
     }
     let v0: i64 = __mem_load(buf + 0)

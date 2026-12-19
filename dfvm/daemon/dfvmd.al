@@ -1620,16 +1620,16 @@ fn host_add(t: [u8]) (r: i64) {
 }
 
 // The options, two words each.
-fn options(argc: i64, argv: i64) (r: i64) {
+fn options(args: [string]) (r: i64) {
     let i: i64 = 1
     let e: i64 = 0
     mut r = 0
-    while i < argc {
-        let o: [u8] = cs(__mem_load(argv + i * 8))
+    while i < args.len {
+        let o: [u8] = cs(args[i])
         let v: i64 = 0
         let known: i64 = 0
-        if i + 1 < argc {
-            mut v = __mem_load(argv + i * 8 + 8)
+        if i + 1 < args.len {
+            mut v = i64(args[i + 1])
         }
         if same(o, "--host") + same(o, "--port") + same(o, "--allow") + same(o, "--deny") + same(o, "--dir") + same(o, "--dfvm-as") + same(o, "--runs") + same(o, "--seconds") + same(o, "--silence") + same(o, "--wait") + same(o, "--record") + same(o, "--read") + same(o, "--connections") + same(o, "--per-address") == 0 {
             mut e = say("usage: dfvmd [--host ADDRESS]... [--port N] [--allow NETS] [--deny NETS]\n")
@@ -1739,9 +1739,9 @@ fn options(argc: i64, argv: i64) (r: i64) {
 }
 
 // The folder ~/.dfvmd, from the environment, which lies behind the
-// arguments; 0 without HOME.
-fn default_dir(argc: i64, argv: i64) (r: i64) {
-    let p: i64 = argv + (argc + 1) * 8
+// vector of the arguments and its 0; 0 without HOME.
+fn default_dir(args: [string]) (r: i64) {
+    let p: i64 = args.ptr + (args.len + 1) * 8
     mut r = 0
     while __mem_load(p) != 0 {
         let s: [u8] = cs(__mem_load(p))
@@ -1754,9 +1754,9 @@ fn default_dir(argc: i64, argv: i64) (r: i64) {
     }
 }
 
-// dfvm-as in the folder of this program.
-fn default_as(argv: i64) (r: i64) {
-    let me: [u8] = cs(__mem_load(argv))
+// dfvm-as in the folder of this program, whose path is me_path.
+fn default_as(me_path: string) (r: i64) {
+    let me: [u8] = cs(me_path)
     let i: i64 = me.len
     while i > 0 && at(me, i - 1) != '/' {
         mut i = i - 1
@@ -1863,17 +1863,17 @@ fn say_url(h: *Host) (r: i64) {
     mut r = say_num(h.port)
 }
 
-fn main(argc: i32, argv: i64) (r: i64) {
+fn main(args: [string]) (r: i64) {
     let i: i64 = 0
-    mut r = options(argc, argv)
+    mut r = options(args)
     if g_dir == 0 {
-        mut g_dir = default_dir(argc, argv)
+        mut g_dir = default_dir(args)
         if g_dir == 0 {
             mut r = die("there is no HOME; say --dir", 0, 0)
         }
     }
     if g_as == 0 {
-        mut g_as = default_as(argv)
+        mut g_as = default_as(args[0])
     }
     mut r = setup()
     if g_nhosts == 0 {

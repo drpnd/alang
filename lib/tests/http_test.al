@@ -126,7 +126,7 @@ coro listener(q: i64, sfd: i64) (r: stream<i32>) {
     yield 0
 }
 
-fn atoi(s: i64) (r: i64) {
+fn atoi(s: string) (r: i64) {
     let i: i64 = 0
     mut r = 0
     while __byte_load(s, i) != 0 {
@@ -135,8 +135,8 @@ fn atoi(s: i64) (r: i64) {
     }
 }
 
-fn main(argc: i64, argv: i64) (r: i64) {
-    let port: i64 = atoi(__mem_load(argv + 8))
+fn main(args: [string]) (r: i64) {
+    let port: i64 = atoi(args[1])
     let sfd: i64 = net_listen(net_ipv4("127.0.0.1"), port, 128)
     if sfd < 0 {
         println(g_net_step)

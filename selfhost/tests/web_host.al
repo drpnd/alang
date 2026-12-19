@@ -156,10 +156,10 @@ coro counter(n: i64) (r: i64)
     }
 }
 
-fn main(argc: i32, argv: i64) (r: i32)
+fn main(args: [string]) (r: i32)
 {
-    for i in 0..argc {
-        __print_str_ln(__mem_load(argv + i * 8))
+    for a in args {
+        println(a)
     }
     println("grüße")
     mut r = 7

@@ -1,5 +1,5 @@
 // Edge case: long string operations with __str_eq and __str_len
-fn main(argc: i32, argv: i64) (r: i32)
+fn main() (r: i32)
 {
     let s1: string = 0
     mut s1 = "hello world"

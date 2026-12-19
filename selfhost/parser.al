@@ -14478,7 +14478,9 @@ fn ck_main(nd: i64) (r: i64)
     }
     if p > 0 && g_gp_main == 0 {
         if extract_next(p) > 0 || extract_type(p) != ty_slice(TY_STR) {
-            if ck_main_old(p) == 0 {
+            if ck_main_old(p) == 1 {
+                mut r = error_at(line, "main takes the arguments of the program as a slice of strings, not as their count and the address of their vector: fn main(args: [string]), with args.len and args[i]", 0)
+            } else {
                 mut r = error_at(line, "main takes the arguments of the program as one slice of strings, fn main(args: [string]), or nothing, fn main(); os_args() gives the same slice anywhere", 0)
             }
         }
@@ -14494,7 +14496,8 @@ fn ck_main(nd: i64) (r: i64)
 }
 
 // 1 for the parameters of main as they were before args: [string], the
-// count and the vector of the arguments as whole numbers.
+// count and the address of the vector of the arguments as whole numbers
+// (fn main(argc: i64, argv: i64)), which are an error now.
 fn ck_main_old(p: i64) (r: i64)
 {
     mut r = ty_is_int(extract_type(p))
@@ -26962,10 +26965,10 @@ fn tools_note() (r: i64)
     mut r = 0
 }
 
-fn main(argc: i32, argv: i64) (r: i32)
+fn main(args: [string]) (r: i32)
 {
-    // When running as Linux init (argc=0), use default paths
-    if argc <= 1 {
+    // When running as Linux init (no arguments), use default paths
+    if args.len <= 1 {
         let status: i64 = 0
         mut status = do_parse("/input.al")
         if status == 0 {
@@ -26974,6 +26977,6 @@ fn main(argc: i32, argv: i64) (r: i32)
         }
         mut r = 0
     } else {
-        mut r = run_compiler(argv)
+        mut r = run_compiler(args.ptr)
     }
 }

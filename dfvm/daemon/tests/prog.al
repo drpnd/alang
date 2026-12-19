@@ -13,7 +13,7 @@ fn out(s: string) (r: i64) {
     mut r = __os_write(1, s, buf_cstr_len(s))
 }
 
-fn num(s: i64) (r: i64) {
+fn num(s: string) (r: i64) {
     let i: i64 = 0
     mut r = 0
     while __byte_load(s, i) != 0 {
@@ -22,7 +22,7 @@ fn num(s: i64) (r: i64) {
     }
 }
 
-fn main(argc: i32, argv: i64) (r: i64) {
+fn main(args: [string]) (r: i64) {
     let w: string = "args"
     let v: i64 = 0
     let i: i64 = 0
@@ -30,17 +30,16 @@ fn main(argc: i32, argv: i64) (r: i64) {
     let e: i64 = 0
     let buf: i64 = __malloc(65536)
     mut r = 0
-    if argc > 1 {
-        mut w = __mem_load(argv + 8)
+    if args.len > 1 {
+        mut w = args[1]
     }
-    if argc > 2 {
-        mut v = num(__mem_load(argv + 16))
+    if args.len > 2 {
+        mut v = num(args[2])
     }
     if is(w, "args") == 1 {
-        println(argc)
-        while i < argc {
-            __print_str_ln(__mem_load(argv + i * 8))
-            mut i = i + 1
+        println(args.len)
+        for a in args {
+            println(a)
         }
     }
     if is(w, "cat") == 1 {
@@ -110,7 +109,8 @@ fn main(argc: i32, argv: i64) (r: i64) {
     // what the program gets from the daemon: its environment, its open
     // descriptors, its folder
     if is(w, "setting") == 1 {
-        let p: i64 = argv + (argc + 1) * 8
+        // the environment follows the vector of the arguments and its 0
+        let p: i64 = args.ptr + (args.len + 1) * 8
         while __mem_load(p + i * 8) != 0 {
             mut i = i + 1
         }

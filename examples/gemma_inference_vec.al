@@ -36,7 +36,7 @@ fn sys_write(fd: i64, buf: string, len: i64) (r: i64) {
 fn sys_read(fd: i64, buf: i64, len: i64) (r: i64) {
     mut r = __os_read(fd, buf, len)
 }
-fn sys_open(path: i64, flags: i64, mode: i64) (r: i64) {
+fn sys_open(path: string, flags: i64, mode: i64) (r: i64) {
     mut r = __os_open(path, flags)
 }
 fn sys_close(fd: i64) (r: i64) {
@@ -296,7 +296,7 @@ fn apply_rope(x: i64, pos: i64, head_dim: i64, theta: f64) (r: i64) {
 }
 
 // === Model loading ===
-fn load_model(path: i64) (r: i64) {
+fn load_model(path: string) (r: i64) {
     let fd: i64 = 0
     mut fd = sys_open(path, 0, 0)
     if fd < 0 {
@@ -662,16 +662,15 @@ fn forward(c: i64, token: i64, pos: i64, kv_k_arr: i64, kv_v_arr: i64) (r: i64) 
 }
 
 // === Main ===
-fn main(argc: i32, argv: i64) (r: i32) {
+fn main(args: [string]) (r: i32) {
     mut r = print_line("Gemma-4-E4B Inference Engine (alang, vector kernels)")
 
-    if argc < 2 {
+    if args.len < 2 {
         mut r = print_line("Usage: gemma_vec <weights.bin> [prompt] [trace]")
         mut r = print_line("Mock: python3 gemma_mock_weights.py --output /tmp/gemma_mock.bin")
         mut r = 1
     } else {
-        let model_path: i64 = 0
-        mut model_path = __mem_load(argv + 8)
+        let model_path: string = args[1]
 
         mut r = print_line("Loading model...")
         let meta: i64 = 0
@@ -714,7 +713,7 @@ fn main(argc: i32, argv: i64) (r: i32) {
             mut r = cfg_set(c, 8, inter)
             mut r = cfg_set(c, 9, vocab)
             let trace: i64 = 0
-            if argc > 3 {
+            if args.len > 3 {
                 mut trace = 1
             }
             mut r = cfg_set(c, 10, trace)
@@ -752,9 +751,8 @@ fn main(argc: i32, argv: i64) (r: i32) {
             mut r = __mem_store(tokens, bos)
             mut n_tokens = 1
 
-            if argc > 2 {
-                let prompt: i64 = 0
-                mut prompt = __mem_load(argv + 16)
+            if args.len > 2 {
+                let prompt: string = args[2]
                 let pi: i64 = 0
                 mut pi = 0
                 let done: i64 = 0

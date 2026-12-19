@@ -72,7 +72,7 @@ fn memory() (r: i64)
     mut r = bad
 }
 
-fn files(path: i64) (r: i64)
+fn files(path: string) (r: i64)
 {
     let buf: i64 = __malloc(64)
     let fd: i64 = __os_create(path, 420)
@@ -101,7 +101,7 @@ fn files(path: i64) (r: i64)
     mut r = 0
 }
 
-fn main(argc: i32, argv: i64) (r: i32)
+fn main(args: [string]) (r: i32)
 {
     println(0)
     println(0 - 1)
@@ -111,8 +111,8 @@ fn main(argc: i32, argv: i64) (r: i32)
     println("")
     println(__str_eq("abc", "abc") * 100 + __str_eq("abc", "abcd") * 10 + __str_eq("", "") + __str_eq("b", "a"))
     println(memory())
-    files(__mem_load(argv + 8))
+    files(args[1])
     let a: i64 = __clock_ns()
     println(a > 0 && __clock_ns() >= a)
-    mut r = argc
+    mut r = args.len
 }

@@ -148,7 +148,7 @@ compile_only() {
     fi
 }
 
-HEADER='fn main(argc: i32, argv: i64) (r: i32) {'
+HEADER='fn main() (r: i32) {'
 FOOTER='    mut r = 0 }'
 
 echo "============================================"
@@ -234,7 +234,7 @@ echo ""
 echo "--- Function Calls ---"
 compile_only "fn_call" \
     'fn helper(x: i64) (r: i64) { mut r = x + 1 }
-fn main(argc: i32, argv: i64) (r: i32) { let v: i64 = 0 mut v = helper(5) mut r = 0 }'
+fn main() (r: i32) { let v: i64 = 0 mut v = helper(5) mut r = 0 }'
 
 echo ""
 echo "--- Control Flow ---"
@@ -312,7 +312,7 @@ compile_and_check "neg_large" \
 echo ""
 echo "--- Deep Control Flow ---"
 compile_only "nested_if_4" \
-    'fn main(argc: i32, argv: i64) (r: i32) { if argc == 1 { mut r = 1 } else { if argc == 2 { mut r = 2 } else { if argc == 3 { mut r = 3 } else { if argc == 4 { mut r = 4 } else { mut r = 99 } } } } }'
+    'fn main(args: [string]) (r: i32) { let argc: i64 = args.len if argc == 1 { mut r = 1 } else { if argc == 2 { mut r = 2 } else { if argc == 3 { mut r = 3 } else { if argc == 4 { mut r = 4 } else { mut r = 99 } } } } }'
 compile_only "while_break_continue" \
     'fn main() (r: i32) { let i: i32 = 0 mut i = 0 while i < 100 { mut i = i + 1 if i == 5 { } else { if i == 10 { break } } } mut r = i }'
 compile_only "deep_recursion" \
@@ -4946,6 +4946,8 @@ compile_fails main_two_slices 'fn main(a: [string], b: [string]) { }' 'line 1: m
 compile_fails main_slice_of_numbers 'fn main(
     args: [i64]) { }' 'line 2: main takes the arguments of the program as one slice of strings'
 compile_fails main_string 'fn main(arg: string) { }' 'line 1: main takes the arguments of the program as one slice of strings'
+compile_fails main_count_and_vector 'fn main(argc: i64, argv: i64) (r: i64) { mut r = argc }' 'line 1: main takes the arguments of the program as a slice of strings, not as their count and the address of their vector: fn main(args: \[string\]), with args.len and args\[i\]'
+compile_fails main_count 'fn main(argc: i32) (r: i32) { mut r = argc }' 'line 1: main takes the arguments of the program as a slice of strings, not as their count'
 compile_fails main_float_result 'fn main() (r: f64) { mut r = 1.5 }' 'line 1: the result of main is the exit status, a whole number, and this is: f64'
 compile_fails main_string_result 'fn main(args: [string]) (r: string) { mut r = args[0] }' 'line 1: the result of main is the exit status, a whole number, and this is: string'
 compile_fails os_args_argument 'fn main() (r: i64) { mut r = os_args(1).len }' 'line 1: os_args() takes nothing and gives the arguments of the program, a \[string\]'

@@ -26,9 +26,8 @@ const tools = new Tools();
 const read = (name) => Deno.readTextFile(new URL("../../../" + name, import.meta.url));
 const PROGRAMS = {
     hello: `fn main() (r: i32) { __print_str_ln("hello") mut r = 7 }`,
-    args: `fn main(argc: i32, argv: i64) (r: i32) {
-    let i: i64 = 0
-    while i < argc { __print_str_ln(__mem_load(argv + i * 8)) mut i = i + 1 }
+    args: `fn main(args: [string]) (r: i32) {
+    for a in args { println(a) }
     mut r = 0
 }`,
     cat: `fn main() (r: i32) {

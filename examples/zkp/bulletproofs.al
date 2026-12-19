@@ -652,23 +652,23 @@ fn demo() (r: i64) {
 
 // === Commands ===
 
-fn main(argc: i32, argv: i64) (r: i32) {
+fn main(args: [string]) (r: i32) {
     let e: i64 = group_setup()
-    let argn: i64 = argc
+    let argn: i64 = args.len
     let com: [u8] = make([u8], 32)
     let blind: [i64] = sc_new()
     let b = new_buf()
     mut r = 2
     if argn >= 2 {
-        let what: [u8] = arg(argv, 1)
+        let what: [u8] = arg(args, 1)
         if text_is(what, "demo") == 1 && argn == 2 {
             mut e = demo()
             mut r = 0
         }
         let cheat: i64 = text_is(what, "forge")
         if (text_is(what, "prove") == 1 || cheat == 1) && argn == 4 {
-            let v: i64 = number(arg(argv, 2))
-            let n: i64 = number(arg(argv, 3))
+            let v: i64 = number(arg(args, 2))
+            let n: i64 = number(arg(args, 3))
             if v >= 0 && log2_bits(n) >= 0 && (cheat == 0 || n <= 32) {
                 if cheat == 0 && n < 64 && (v >> n) != 0 {
                     __print_str_ln("the value does not fit in the bits")
@@ -688,9 +688,9 @@ fn main(argc: i32, argv: i64) (r: i32) {
             }
         }
         if text_is(what, "verify") == 1 && argn == 5 {
-            let n: i64 = number(arg(argv, 2))
-            let text: [u8] = arg(argv, 4)
-            let ok: i64 = hex_read(com, arg(argv, 3))
+            let n: i64 = number(arg(args, 2))
+            let text: [u8] = arg(args, 4)
+            let ok: i64 = hex_read(com, arg(args, 3))
             if log2_bits(n) >= 0 && text.len == 2 * bp_size(n) {
                 let proof: [u8] = make([u8], bp_size(n))
                 mut ok = ok & hex_read(proof, text)

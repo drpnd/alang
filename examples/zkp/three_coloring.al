@@ -422,26 +422,26 @@ fn read_proof(proof: [u8]) (r: i64) {
     let e: i64 = buf_free(b)
 }
 
-fn main(argc: i32, argv: i64) (r: i32) {
+fn main(args: [string]) (r: i32) {
     let e: i64 = group_setup()
-    let argn: i64 = argc
+    let argn: i64 = args.len
     let b = new_buf()
     mut r = 2
     if argn >= 2 {
-        let what: [u8] = arg(argv, 1)
+        let what: [u8] = arg(args, 1)
         if text_is(what, "demo") == 1 && argn == 2 {
             mut e = demo()
             mut r = 0
         }
         let cheat: i64 = text_is(what, "forge")
         if (text_is(what, "prove") == 1 || cheat == 1) && argn == 5 {
-            let s: [u8] = arg(argv, 2)
+            let s: [u8] = arg(args, 2)
             let edges: [i64] = make([i64], s.len + 1)
             let m: i64 = parse_edges(s, edges)
             let n: i64 = vertices(edges, m)
-            let t: i64 = number(arg(argv, 4))
+            let t: i64 = number(arg(args, 4))
             let col: [u8] = make([u8], n + 1)
-            if m > 0 && t >= 1 && parse_colors(arg(argv, 3), col[0..n], n) == 1 {
+            if m > 0 && t >= 1 && parse_colors(arg(args, 3), col[0..n], n) == 1 {
                 if cheat == 0 && proper(edges, m, col) == 0 {
                     __print_str_ln("the colors are not a 3-coloring of the graph")
                     mut r = 1
@@ -455,11 +455,11 @@ fn main(argc: i32, argv: i64) (r: i32) {
             }
         }
         if text_is(what, "verify") == 1 && argn == 4 {
-            let s: [u8] = arg(argv, 2)
+            let s: [u8] = arg(args, 2)
             let edges: [i64] = make([i64], s.len + 1)
             let m: i64 = parse_edges(s, edges)
             let n: i64 = vertices(edges, m)
-            let t: i64 = number(arg(argv, 3))
+            let t: i64 = number(arg(args, 3))
             let ok: i64 = 0
             if m > 0 && t >= 1 {
                 let proof: [u8] = make([u8], t * (32 * n + 66))

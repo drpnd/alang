@@ -65,9 +65,9 @@ fn closed(ws: i64)
     })
 }
 
-fn main(argc: i64, argv: i64) (r: i64)
+fn main(args: [string]) (r: i64)
 {
-    let url: string = __mem_load(argv + 8)
+    let url: string = args[1]
     mut g_message = make([u8], 70000)
     for i in 0..70000 {
         mut g_message[i] = (i * 7 + i / 300) % 256

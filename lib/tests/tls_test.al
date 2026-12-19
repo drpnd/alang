@@ -142,7 +142,7 @@ coro listener(q: i64, sfd: i64) (r: stream<i32>) {
     yield 0
 }
 
-fn atoi(s: i64) (r: i64) {
+fn atoi(s: string) (r: i64) {
     let i: i64 = 0
     mut r = 0
     while __byte_load(s, i) != 0 {
@@ -151,20 +151,20 @@ fn atoi(s: i64) (r: i64) {
     }
 }
 
-fn main(argc: i64, argv: i64) (r: i64) {
-    let port: i64 = atoi(__mem_load(argv + 8))
+fn main(args: [string]) (r: i64) {
+    let port: i64 = atoi(args[1])
     mut g_cfg = tls_config()
     // a certificate chain and its key, or two (ECDSA and ML-DSA-65)
     let i: i64 = 2
-    while i + 1 < argc {
-        if tls_config_files(g_cfg, __mem_load(argv + i * 8), __mem_load(argv + i * 8 + 8)) == 0 {
+    while i + 1 < args.len {
+        if tls_config_files(g_cfg, args[i], args[i + 1]) == 0 {
             __print_str_ln(g_tls_err)
             mut r = 2
             return
         }
         mut i = i + 2
     }
-    if i < argc { let e: i64 = tls_classical(g_cfg, atoi(__mem_load(argv + i * 8))) }
+    if i < args.len { let e: i64 = tls_classical(g_cfg, atoi(args[i])) }
     let sfd: i64 = net_listen(net_ipv4("127.0.0.1"), port, 128)
     if sfd < 0 {
         println(g_net_step)
