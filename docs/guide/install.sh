@@ -28,7 +28,9 @@
 # OUT/bin to the other machine and run this script there with
 # ALANG_COMPILER=OUT/bin/parser DFVM_AS=OUT/bin/dfvm-as.
 #
-# PREFIX/VERSION names the commit of the repository the tools come from.
+# PREFIX/VERSION names the commit of the repository the tools come from,
+# and PREFIX/doc has the guide and the manual as HTML pages
+# (docs/guide/make_html.py; it needs python3, and is left out without it).
 # Run the script again after a pull: the tools do not follow the source by
 # themselves.
 set -uo pipefail
@@ -128,6 +130,14 @@ esac
 EOF
 git -C "$ROOT" log -1 --format='%h %cd %s' --date=short > "$PREFIX/VERSION" 2> /dev/null \
     || echo unknown > "$PREFIX/VERSION"
+
+# the guide and the manual as HTML pages
+if command -v python3 > /dev/null 2>&1 \
+    && python3 "$ROOT/docs/guide/make_html.py" "$PREFIX/doc" > "$BUILD/doc.log" 2>&1; then
+    echo "the guide: $PREFIX/doc/index.html"
+else
+    echo "install.sh: the HTML pages of the guide were not written (python3; see $BUILD/doc.log)" >&2
+fi
 
 echo "installed into $PREFIX/bin: parser, dfvm-as, dfvmd ($(cat "$PREFIX/VERSION"))"
 echo "use it with:  . \"$PREFIX/env.sh\""

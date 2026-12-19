@@ -33,7 +33,8 @@ daemon `dfvmd` in `dfvm/daemon/`), `web/` (JavaScript for pages),
 `ios/AlangKit/` (Swift package), `examples/`, `tools/` (graphview, the
 viewer, editor and live view of the graph of a program), `docs/guide/` (the guide
 for programs in alang outside this repository, with `check_samples.py`,
-`install.sh` and a project template), `.github/workflows/ci.yml` (the
+`install.sh`, a project template, and `make_html.py`, which writes the
+guide and the manual as HTML pages), `.github/workflows/ci.yml` (the
 fixed point and the main suites on every push, on macOS and Linux).
 
 ## Language
@@ -99,7 +100,8 @@ every push.
 - `examples/zkp/tests/run.sh`: the zero-knowledge proofs of `examples/zkp`
   against a second implementation in Python
 - `docs/guide/check_samples.py`: every program of the developer guide
-  (`docs/guide/`) and the tests of its project template; a change of the language, the builtins or `lib/` that
+  (`docs/guide/`), the tests of its project template, and the links of its
+  HTML pages (`make_html.py --check`); a change of the language, the builtins or `lib/` that
   makes one fail also updates the guide
 
 ## Code style

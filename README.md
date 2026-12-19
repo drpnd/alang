@@ -37,6 +37,12 @@ It features:
 
 ## Quick Start
 
+The [quick start](docs/guide/quickstart.md) of the developer guide takes
+you from a clone to a program, a project and a graph of your own in about
+fifteen minutes. The guide and the manual are also HTML pages:
+`python3 docs/guide/make_html.py` writes them, and `install.sh` puts them
+into `~/.alang/doc`.
+
 ### Hello World
 
 ```alang
@@ -350,7 +356,9 @@ writes the same assembly.
 - [Developer guide](docs/guide/README.md): installing the tools and
   `dfvmd`, the language as it is built, the libraries, every target,
   pitfalls, and a template for a new project; every program in it is
-  checked ([quick reference](docs/guide/quickref.md))
+  checked ([quick start](docs/guide/quickstart.md),
+  [quick reference](docs/guide/quickref.md)); `docs/guide/make_html.py`
+  writes it and the manual as HTML pages
 - [Syntax (EBNF)](SYNTAX.md)
 - [DFVM assembly](dfvm/ASSEMBLY.md) and [DFVM instructions](dfvm/Instruction.md)
 - [Running DFVM programs: the daemon and the page](dfvm/daemon/DAEMON.md)

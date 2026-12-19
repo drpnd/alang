@@ -71,6 +71,7 @@ tags: `git fetch --tags` in a clone that lacks them), and kept in
 ~/.alang/bin/dfvmd        the daemon (it uses the dfvm-as next to it)
 ~/.alang/env.sh           ALANG_HOME, ALANG_COMPILER, DFVM_AS, PATH
 ~/.alang/VERSION          the commit the tools come from
+~/.alang/doc/index.html   this guide and the manual as HTML pages (needs python3)
 ~/.alang/build/           logs and intermediate files
 ```
 

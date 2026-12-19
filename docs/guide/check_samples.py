@@ -3,9 +3,10 @@
 
     python3 docs/guide/check_samples.py [FILE.md ...] [-k WORD] [-v]
 
-Without files it checks every .md file of docs/guide, and builds and
+Without files it checks every .md file of docs/guide, builds and
 tests the project template (template/tests/run.sh) in a copy outside the
-repository.  The compiler and the assembler are ALANG_COMPILER and
+repository, and writes the HTML pages of the guide (make_html.py --check:
+every link goes to a page, a heading or a file that is there).  The compiler and the assembler are ALANG_COMPILER and
 DFVM_AS (as for the tests in selfhost/tests), else `parser` and
 `dfvm-as` on the PATH.  The programs are compiled in the top folder of
 the repository, where `import "lib/..."` finds the libraries.
@@ -267,6 +268,17 @@ def check_template():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def check_html():
+    """The HTML pages of the guide and the manual (make_html.py): they are
+    written, and every link in them goes to a page, a heading or a file
+    that is there."""
+    p = subprocess.run([sys.executable, os.path.join(HERE, "make_html.py"), "--check"],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    if p.returncode != 0:
+        return p.stdout.decode("utf-8", "replace")
+    return None
+
+
 def main():
     argv = sys.argv[1:]
     verbose = "-v" in argv
@@ -294,6 +306,13 @@ def main():
             print(f"FAIL docs/guide/template (tests/run.sh): {err}")
         elif verbose:
             print("ok   docs/guide/template (tests/run.sh)")
+        err = check_html()
+        counts["html"] = 1
+        if err:
+            failed += 1
+            print(f"FAIL docs/guide/make_html.py --check: {err}")
+        elif verbose:
+            print("ok   docs/guide/make_html.py --check")
     for s in samples:
         work = tempfile.mkdtemp(prefix="alang-guide-")
         try:

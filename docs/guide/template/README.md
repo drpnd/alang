@@ -28,4 +28,5 @@ cd ~/projects/myapp && git init
 
 Then rename `wc`, replace `src/` and `tests/`, and keep `AGENTS.md` (add
 what is particular to your project). The guide is
-`~/projects/alang/docs/guide/README.md`.
+`~/projects/alang/docs/guide/README.md`, and as HTML pages
+`~/.alang/doc/index.html`.

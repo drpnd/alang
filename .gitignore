@@ -21,3 +21,6 @@ __pycache__/
 xcuserdata/
 .swiftpm/
 *.xcodeproj/project.xcworkspace/
+
+# The HTML pages of the guide (docs/guide/make_html.py)
+docs/guide/html/

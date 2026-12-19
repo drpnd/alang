@@ -9,16 +9,19 @@ program in it is compiled and run by `check_samples.py`.
 
 ## Reading order
 
-1. [Quick reference](quickref.md): the language and the tools on one
+1. [Quick start](quickstart.md): from a clone to a program, a project and
+   a graph of your own in about fifteen minutes. A person new to alang
+   starts here.
+2. [Quick reference](quickref.md): the language and the tools on one
    page. An agent loads this first.
-2. [Install and configure](install.md): the toolchain into `~/.alang`, and
+3. [Install and configure](install.md): the toolchain into `~/.alang`, and
    `dfvmd` (tokens, listening, other daemons and groups, TLS for pages,
    launchd, systemd and rc.d).
-3. [Build and run](build-and-run.md): the compiler and the assembler,
+4. [Build and run](build-and-run.md): the compiler and the assembler,
    every target, the layout of a project, arguments and input.
-4. [The language](language.md): every construct, with what it does and
+5. [The language](language.md): every construct, with what it does and
    what it does not.
-5. [Pitfalls](pitfalls.md): what compiles and does the wrong thing.
+6. [Pitfalls](pitfalls.md): what compiles and does the wrong thing.
 
 Then, as the work needs it:
 
@@ -36,6 +39,24 @@ The references behind the guide, in this repository: `SYNTAX.md` (the
 grammar), `dfvm/ASSEMBLY.md` (DFVM, the assembler, the targets),
 `dfvm/daemon/DAEMON.md` (the daemon and the page),
 `tools/graphview/README.md` (the graph viewer).
+
+## The guide as HTML pages
+
+For reading in a browser, `make_html.py` writes the guide and the manual
+(`SYNTAX.md`, `dfvm/ASSEMBLY.md`, `dfvm/daemon/DAEMON.md`, the graph viewer)
+as HTML pages, with a menu of all of them, the headings of each page, a
+search through every page and a button that copies a sample:
+
+```bash
+python3 docs/guide/make_html.py          # docs/guide/html/index.html (not in git)
+python3 docs/guide/make_html.py OUT      # into another folder
+```
+
+`install.sh` writes them into `~/.alang/doc`: open
+`~/.alang/doc/index.html`. They need no server and nothing from the
+network, and Python alone writes them. A link to a file of the repository
+that is no page goes to the file, relative to the pages, or under a URL
+with `--source-url https://github.com/OWNER/alang/blob/master/`.
 
 ## Starting a new project
 
@@ -63,7 +84,9 @@ It takes the tools from `ALANG_COMPILER` and `DFVM_AS` (or the `PATH`),
 compiles each ```` ```alang ```` block from the top of the repository,
 runs it, and compares what it prints with the ```` ```output ```` block
 under it. Without files it also copies `template/` out of the repository,
-as a new project gets it, and runs its `tests/run.sh`. An HTML comment before a block says how to check it:
+as a new project gets it, and runs its `tests/run.sh`, and writes the HTML
+pages with `make_html.py --check`, which fails when a link goes to a page,
+a heading or a file that is not there. An HTML comment before a block says how to check it:
 
 ```
 <!-- check: MODE [args="A B"] [stdin="TEXT"] [env="K=V"] [exit=N] [file=NAME] [port=N] [get="/a /b"] [timeout=S] -->
