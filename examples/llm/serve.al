@@ -6,7 +6,7 @@
 // PROGRAM MODEL --serve [--host H]... [--port P] [--api-key KEY]
 //             [--allow NETS]... [--deny NETS]... [--origin ORIGINS]...
 //             [--model-name NAME] [--read S] [--max-pos P] [--reply N]
-//             [--system T]
+//             [--system T] [--graph-live=FD]
 //
 // serves the model over HTTP/1.1 with the API of OpenAI's chat
 // completions, so that its clients and the tools built on them work:
@@ -16,22 +16,36 @@
 //   GET  /v1/models             the model (and /v1/models/NAME)
 //   GET  /health                {"status":"ok"}
 //
-// The program is one scheduler of coroutines on the main thread (a
-// backend may have threads of its own for the forward pass):
+// The server is a graph (srv_graph, SYNTAX.md "Graphs"), whose nodes run
+// as coroutines on one thread (a backend may have threads of its own for
+// the forward pass):
 //
-//   listener      accepts connections, one coroutine for each
-//   connection    reads requests (lib/http.al), turns the messages into
-//                 the tokens of the template (tpl_*), queues a job for
-//                 the model and sends the answer as it grows
-//   model         runs one job after the other (be_forward): the prompt
+//   came = chan<*SrvPeer>(16)
+//   jobs = chan<*SrvJob>(256)
+//   srv_listen[nhosts](graph_copy()) |> came
+//   came |> spawn srv_conn[conns] |> jobs
+//   jobs |> srv_model
+//   srv_clock(clock)
+//
+//   srv_listen    one for each listening socket: accepts connections, and
+//                 yields a peer for each one
+//   srv_conn      a new one for every connection (spawn): reads requests
+//                 (lib/http.al), turns the messages into the tokens of the
+//                 template (tpl_*), sends a job to the model and sends the
+//                 answer as it grows, which the model tells it of on the
+//                 job's own channel (news)
+//   srv_model     runs one job after the other (be_forward): the prompt
 //                 in blocks of up to g_bmax tokens (--batch), then one
-//                 token at a time; it yields
-//                 after every block and every token, so that the
-//                 connections are served in between
+//                 token at a time; it yields after every block and every
+//                 token, so that the connections are served in between
+//   srv_clock     every second: shuts the connections whose client is
+//                 late
 //
 // The coroutines wait with __io_wait for their sockets and with
 // __chan_recv_b for the model; the scheduler polls the sockets when no
 // coroutine can run (see "Waiting for descriptors" in SYNTAX.md).
+// tools/graphview draws the graph, and with --graph-live=FD the program
+// says what it does while it serves (the live view).
 //
 // The cache of keys and values keeps the tokens of the last job: a job
 // that starts with the same tokens (the next message of a conversation)
@@ -95,11 +109,12 @@ struct SrvHost {
     sock: i64
 }
 
-// The client of a connection.
+// A connection, and its client.
 struct SrvPeer {
     ip: NetIp,
     allowed: i64,              // 0 when the access list keeps it out
-    slot: i64                  // its place in g_srv_slots
+    slot: i64,                 // its place in g_srv_slots
+    c: *Http                   // the connection
 }
 
 // A connection that the clock looks after (srv_clock): when it waits for
@@ -122,8 +137,6 @@ let g_srv_reply: i64 = 2048    // max_tokens when a request gives none
 let g_srv_temp: i64 = 1000000  // the defaults, times 10^6
 let g_srv_top_p: i64 = 950000
 let g_srv_top_k: i64 = 64
-let g_srv_q: i64 = 0           // the scheduler
-let g_srv_jobs: chan<*SrvJob> = 0  // the channel of jobs to the model
 let g_srv_waiting: i64 = 0     // jobs queued and not started
 let g_srv_max_wait: i64 = 32
 let g_srv_conns: i64 = 0
@@ -261,6 +274,11 @@ fn srv_option(a: i64, v: i64) (r: i64) {
     mut r = 0
     if arg_is(a, "--serve") == 1 {
         mut g_srv_on = 1
+        mut r = 1
+    }
+    // the live view of the graph of the server (tools/graphview)
+    if graph_starts(a, "--graph-live=") == 1 {
+        mut r = graph_live_to(a + 13)
         mut r = 1
     }
     if arg_is(a, "--host") + arg_is(a, "--port") + arg_is(a, "--api-key") + arg_is(a, "--model-name") + arg_is(a, "--allow") + arg_is(a, "--deny") + arg_is(a, "--read") + arg_is(a, "--origin") > 0 {
@@ -865,11 +883,9 @@ fn srv_notify(j: *SrvJob) (r: i64) {
     mut r = 0
 }
 
-coro srv_model(x: i64) (r: stream<i32>) {
-    let j: *SrvJob = 0
+coro srv_model(jobs: chan<*SrvJob>) {
     let e: i64 = 0
-    while 1 == 1 {
-        mut j = __chan_recv_b(g_srv_jobs)
+    for j in jobs {
         mut g_srv_waiting = g_srv_waiting - 1
         mut j.state = 1
         let n: i64 = j.prompt.len
@@ -891,7 +907,7 @@ coro srv_model(x: i64) (r: stream<i32>) {
             }
             mut g_pos = i + m
             mut i = i + m
-            yield 0
+            yield;
         }
         mut j.started = __clock_ns()
         // the answer, one token at a time
@@ -925,7 +941,7 @@ coro srv_model(x: i64) (r: stream<i32>) {
                     mut g_srv_cache[g_pos] = tok
                     mut e = step(tok)
                     mut e = srv_notify(j)
-                    yield 0
+                    yield;
                     if j.gone != 0 {
                         mut go = 0
                     }
@@ -946,7 +962,6 @@ coro srv_model(x: i64) (r: stream<i32>) {
         mut e = srv_notify(j)
         mut e = srv_job_release(j)
     }
-    yield 0
 }
 
 // === Requests ===
@@ -1190,7 +1205,7 @@ fn srv_param(c: *Http, s: [u8], tape: [i64], name: string, scale: i64, lo: i64, 
 
 // The request of c to the chat completions: a new job, queued for the
 // model; or 0 when an error was sent.
-fn srv_chat(c: *Http) (r: *SrvJob) {
+fn srv_chat(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
     let s: [u8] = http_body(c)
     let words: i64 = json_tape_words(s.len)
     let mem: i64 = __malloc(words * 8)
@@ -1459,7 +1474,7 @@ fn srv_chat(c: *Http) (r: *SrvJob) {
     if ok == 1 {
         mut j.queued = __clock_ns()
         mut g_srv_waiting = g_srv_waiting + 1
-        mut ok = __chan_send(g_srv_jobs, j)
+        mut ok = __chan_send(jobs, j)
         mut r = j
     } else {
         if j != 0 {
@@ -1534,9 +1549,9 @@ fn srv_auth(c: *Http) (r: i64) {
     }
 }
 
-// Answer the request of c, or start a job for it (the result; 0 when the
-// response is ready to send).
-fn srv_route(c: *Http) (r: *SrvJob) {
+// Answer the request of c, or start a job for it, which goes to jobs (the
+// result; 0 when the response is ready to send).
+fn srv_route(c: *Http, jobs: chan<*SrvJob>) (r: *SrvJob) {
     let p: [u8] = http_path(c)
     let get: i64 = http_method_is(c, "GET")
     let post: i64 = http_method_is(c, "POST")
@@ -1553,7 +1568,7 @@ fn srv_route(c: *Http) (r: *SrvJob) {
                     mut e = srv_error(c, 405, "use POST", "invalid_request_error", 0, 0)
                 } else {
                     if srv_auth(c) == 1 {
-                        mut r = srv_chat(c)
+                        mut r = srv_chat(c, jobs)
                     }
                 }
             } else {
@@ -1609,8 +1624,9 @@ fn srv_due(peer: *SrvPeer, on: i64) (r: i64) {
     mut r = 0
 }
 
-// A connection of the client at peer.
-coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
+// A connection, peer, which sends its jobs to the model through jobs.
+coro srv_conn(jobs: chan<*SrvJob>, peer: *SrvPeer) {
+    let c: *Http = peer.c
     let fd: i64 = http_fd(c)
     let go: i64 = 1
     let k: i64 = 0
@@ -1689,7 +1705,7 @@ coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
                     if k < 0 {
                         mut e = srv_error(c, 0 - k, http_reason(0 - k), "invalid_request_error", 0, 0)
                     } else {
-                        mut j = srv_route(c)
+                        mut j = srv_route(c, jobs)
                     }
                 }
                 }
@@ -1780,11 +1796,12 @@ coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
     mut e = http_close(c)
     free(peer)
     mut g_srv_conns = g_srv_conns - 1
-    yield 0
 }
 
-// The connections that come to the listening socket sfd.
-coro srv_listener(q: i64, sfd: i64) (r: stream<i32>) {
+// The connections that come to the listening socket number i of
+// g_srv_hosts: one peer for each.
+coro srv_listen(i: i64) (r: stream<*SrvPeer>) {
+    let sfd: i64 = g_srv_hosts[i].sock
     let e: i64 = 0
     let fd: i64 = 0
     let c: *Http = 0
@@ -1817,25 +1834,25 @@ coro srv_listener(q: i64, sfd: i64) (r: stream<i32>) {
             } else {
                 // a place for the clock: there is one, as there are fewer
                 // connections than places
-                let i: i64 = 0
-                while g_srv_slots[i].used == 1 {
-                    mut i = i + 1
+                let k: i64 = 0
+                while g_srv_slots[k].used == 1 {
+                    mut k = k + 1
                 }
-                mut g_srv_slots[i] = SrvSlot { used: 1, fd: fd, due: 0 }
-                mut peer.slot = i
+                mut g_srv_slots[k] = SrvSlot { used: 1, fd: fd, due: 0 }
+                mut peer.slot = k
+                mut peer.c = c
                 mut g_srv_conns = g_srv_conns + 1
-                __sched_spawn(q, __coro_create(srv_conn, c, peer))
+                yield peer
             }
             mut fd = net_accept(sfd)
         }
     }
-    yield 0
 }
 
 // Every second: a connection that waits for its client past its time is
 // shut down, and its coroutine sees the end of the connection.  fd is the
 // socket that srv_ticks writes into.
-coro srv_clock(fd: i64) (r: stream<i32>) {
+coro srv_clock(fd: i64) {
     let a: i64 = __malloc(4096)
     let e: i64 = 0
     while 1 == 1 {
@@ -1852,7 +1869,6 @@ coro srv_clock(fd: i64) (r: stream<i32>) {
             mut i = i + 1
         }
     }
-    yield 0
 }
 
 // The thread of the clock: 8 bytes into the socket fd every second.
@@ -1883,6 +1899,19 @@ fn srv_put_url(h: *SrvHost) (r: i64) {
     mut r = put_char(2, ':')
     mut r = put_num(2, h.port)
     mut r = put_str(2, "/v1")
+}
+
+// The server: nhosts listening sockets (g_srv_hosts), at most conns
+// connections at once, the socket of the clock.  One thread runs it, as
+// the coroutines share the globals of the server and of the model.
+graph srv_graph(nhosts: i64, conns: i64, clock: i64) {
+    let w: i64 = graph_threads(1)
+    came = chan<*SrvPeer>(16)
+    jobs = chan<*SrvJob>(256)
+    srv_listen[nhosts](graph_copy()) |> came
+    came |> spawn srv_conn[conns] |> jobs
+    jobs |> srv_model
+    srv_clock(clock)
 }
 
 // Serve until the program is stopped.
@@ -1971,21 +2000,11 @@ fn srv_serve(model: i64, reply_max: i64, system: i64) (r: i64) {
             mut r = put_str(2, "; any other is allowed\n")
         }
     }
-    mut g_srv_jobs = __chan_create(256)
-    mut g_srv_q = __sched_create()
     // the clock of the connections
     mut g_srv_slots = make([SrvSlot], g_srv_max_conns)
     let pair: i64 = __malloc(16)
     if proc_pair(pair) < 0 || __thread_spawn(srv_ticks, proc_pair_fd(pair, 1)) != 1 {
         mut r = fail("no clock for the connections")
     }
-    __sched_spawn(g_srv_q, __coro_create(srv_clock, proc_pair_fd(pair, 0)))
-    mut i = 0
-    while i < g_srv_nhosts {
-        __sched_spawn(g_srv_q, __coro_create(srv_listener, g_srv_q, g_srv_hosts[i].sock))
-        mut i = i + 1
-    }
-    __sched_spawn(g_srv_q, __coro_create(srv_model, 0))
-    __sched_run(g_srv_q)
-    mut r = 0
+    mut r = srv_graph(g_srv_nhosts, g_srv_max_conns, proc_pair_fd(pair, 0))
 }

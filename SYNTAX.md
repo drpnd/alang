@@ -621,6 +621,11 @@ Single-port coroutines use `yield value` (implicit port). In a graph such a
 coroutine is a node whose results are the edges it writes ("Coroutines
 that yield" under "Graphs").
 
+A coroutine without results yields with `yield` alone, before `;` or `}`
+(`yield;`): it gives the other coroutines of its scheduler a turn and goes
+on after them. A coroutine that computes for a long time between two
+waits, the model of `examples/llm/serve.al` for example, does so.
+
 The port is one of the results of the coroutine: `yield tcp <- p` is
 `__yield_to(0, p)` here, `yield other <- p` is `__yield_to(2, p)`, and
 the side that resumes the coroutine reads the port with `__coro_port(c)`.
@@ -993,7 +998,31 @@ A graph with parameters is a node of other graphs:
   with the name of a function or coroutine.
 - An imported file may have graphs with parameters, so a library can give
   graphs as well as functions. A program without a graph of its own has a
-  function `main` as ever, and its graphs with parameters do not run.
+  function `main` as ever, and its graphs with parameters run only as
+  nodes, or as functions (below).
+
+A graph whose parameters are all values, none an edge, is also a function
+of its name: a call runs the graph and returns when it has ended. So a
+program with a function `main` runs a graph from a function, and one graph
+after another:
+
+    graph total(n: i64, at: i64) {
+        numbers(n) |> map(|x| x * x) |> reduce(add, 0) |> keep(at)
+    }
+
+    fn main() (r: i64) {
+        let at: i64 = __malloc(8)
+        let e: i64 = total(10, at)              // runs the graph
+        println(__mem_load(at))                 // 385
+        mut e = total(100, at)                  // and again
+        println(__mem_load(at))                 // 338350
+        mut r = 0
+    }
+
+(`examples/graph_call.al`). The call gives 0, or ends the program as the
+graph does (`graph_fail`, a graph that cannot go on). `graph_arg(i)` has
+no arguments in such a graph: they come as its parameters. The server of
+`examples/llm` is such a graph (`srv_graph`), which `srv_serve` runs.
 
 The compiler makes a function from every graph, which describes its nodes
 and edges to `lib/graph.al`; the function of the graph `stage` is

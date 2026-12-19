@@ -423,6 +423,29 @@ fn graph_more_room(n: i64) (r: i64) {
 }
 
 fn graph_begin(name: string, argc: i64, argv: i64) (r: i64) {
+    // a graph that a function runs after another one: the tables start
+    // empty again (what the one before had stays where it is)
+    if g_gr_use != 0 {
+        mut g_gr_edges = 0
+        mut g_gr_nodes = 0
+        mut g_gr_ports = 1
+        mut g_gr_depth = 0
+        mut g_gr_cos = 0
+        mut g_gr_left = 0
+        mut g_gr_run = 0
+        mut g_gr_busy = 0
+        mut g_gr_keep = 0
+        mut g_gr_group = 0
+        mut g_gr_workers = 0
+        mut g_gr_copy = 0
+        mut g_gr_made = 0
+        mut g_gr_spawns = 0
+        mut g_gr_links = 0
+        mut g_gr_ebb = 0
+        mut g_gr_nslot = 0
+        mut g_gr_free = 0
+        mut g_gr_mk = 0
+    }
     mut g_gr_name = name
     mut g_gr_argc = argc
     mut g_gr_argv = argv

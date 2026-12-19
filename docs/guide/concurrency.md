@@ -9,7 +9,8 @@ web has coroutines and channels but no threads ([web, iOS and C](hosts.md)).
 
 Contents: [Coroutines](#coroutines) · [Channels and the scheduler](#channels-and-the-scheduler) ·
 [Waiting for sockets](#waiting-for-sockets-and-pipes) · [Threads](#threads-and-atomic-memory) ·
-[Graphs](#graphs) ([a graph for every value](#a-graph-for-every-value-spawn),
+[Graphs](#graphs) ([a graph that a function runs](#a-graph-that-a-function-runs),
+[a graph for every value](#a-graph-for-every-value-spawn),
 [parts of the library](#parts-of-the-library),
 [a route as a node](#a-route-as-a-node)) · [Which to use](#which-to-use)
 
@@ -810,6 +811,52 @@ graph main {
   and in the report of a graph that cannot go on.
 - A graph cannot stand in itself. An imported file may have graphs with
   parameters; they run only as nodes of the graph of the program.
+
+### A graph that a function runs
+
+A graph whose parameters are all values, none an edge, is also a
+function: a call runs the graph and returns when it has ended. A program
+keeps its `main` and runs a graph when it needs one, and one after the
+other:
+
+<!-- check: run -->
+```alang
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 1..n + 1 {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+
+fn add(v: i64, s: i64) (r: i64) { mut r = v + s }
+
+coro keep(from: chan<i64>, at: i64) {
+    for v in from { __mem_store(at, v) }
+}
+
+graph total(n: i64, at: i64) {
+    numbers(n) |> map(|x| x * x) |> reduce(add, 0) |> keep(at)
+}
+
+fn main() (r: i64) {
+    let at: i64 = __malloc(8)
+    let e: i64 = total(10, at)
+    println(__mem_load(at))
+    mut e = total(100, at)
+    println(__mem_load(at))
+    mut r = 0
+}
+```
+
+```output
+385
+338350
+```
+
+The graph gets what it needs as its parameters (`graph_arg` has nothing
+there). The server of `examples/llm` is such a graph, `srv_graph`, which
+its `--serve` runs. A coroutine of channels that computes for long yields
+with `yield;` (or `yield` before `}`), so that the other nodes on its
+thread get a turn.
 
 ### A graph for every value (spawn)
 

@@ -53,50 +53,62 @@ for (const ent of Deno.readDirSync(dir)) {
     expect(`${ent.name}: ${scenes.length} views${bad ? ': ' + bad : ''}`, !bad);
 }
 
-// The server of Gemma 4, as view 1 of docs/design/26-graph-editor.md
-// draws it.
+// The server of Gemma 4, a graph (srv_graph), as view 1 of
+// docs/design/26-graph-editor.md draws it: the processes, and the graph.
 {
-    const M = api.gvModel(read('gemma4_fast.json'));
+    const G = read('gemma4_fast.json'), M = api.gvModel(G);
     const P = Object.fromEntries(M.procs.map(p => [p.id, p]));
-    expect('processes: main, srv_clock, srv_listener, srv_conn, srv_model, srv_ticks, team_worker in this order',
-        M.procs.map(p => p.id).join(' ') == 'main srv_clock srv_listener srv_conn srv_model srv_ticks team_worker');
-    expect('srv_conn: a coroutine of many instances',
+    expect('processes: main, srv_listen, srv_conn, srv_model, srv_clock, srv_ticks, team_worker in this order',
+        M.procs.map(p => p.id).join(' ') == 'main srv_listen srv_conn srv_model srv_clock srv_ticks team_worker',
+        M.procs.map(p => p.id).join(' '));
+    expect('srv_conn: a coroutine of many instances (spawn)',
         P.srv_conn && P.srv_conn.kind == 'coro' && P.srv_conn.many && !P.srv_conn.hot);
+    expect('srv_listen: one for each host (copies)', P.srv_listen && P.srv_listen.many);
     expect('srv_model: one coroutine that many send to', P.srv_model && !P.srv_model.many && P.srv_model.hot);
     expect('team_worker: threads', P.team_worker && P.team_worker.kind == 'thread' && P.team_worker.many);
+    expect('no coroutine of lib/graph.al is a process', !M.procs.some(p => /^graph_/.test(p.id)));
     expect('srv_conn shows srv_route and srv_chat',
         P.srv_conn && P.srv_conn.shown.has('srv_route') && P.srv_conn.shown.has('srv_chat'));
     const S = api.gvProcessScene(M, {calls: true, globals: true});
     const jobs = edge(S, 'srv_conn/srv_chat', 'srv_model/srv_model', 'chan');
-    expect('a channel from srv_chat to srv_model: chan(256) g_srv_jobs', jobs && jobs.lb == 'chan(256) g_srv_jobs');
+    expect('a channel from srv_chat to srv_model: chan(256) jobs, the edge of the graph', jobs && jobs.lb == 'chan(256) jobs');
     const news = edge(S, 'srv_model/srv_notify', 'srv_conn/srv_conn', 'chan');
     expect('a channel from srv_notify to srv_conn: chan(1) .news', news && news.lb == 'chan(1) .news');
-    const sp = edge(S, 'srv_listener/srv_listener', 'p:srv_conn', 'spawn');
-    expect('srv_listener spawns srv_conn ×N', sp && sp.lb == 'spawn ×N');
-    expect('srv_serve spawns srv_listener and srv_model',
-        edge(S, 'main/srv_serve', 'p:srv_listener', 'spawn') && edge(S, 'main/srv_serve', 'p:srv_model', 'spawn'));
+    expect('the graph starts srv_conn ×N and srv_model',
+        (edge(S, 'main/srv_graph.graph', 'p:srv_conn', 'spawn') || {}).lb == 'node ×N'
+        && (edge(S, 'main/srv_graph.graph', 'p:srv_model', 'spawn') || {}).lb == 'node');
+    expect('no channel card of lib/graph.al', !S.nodes.some(n => n.chan != null && n.k == 'chan'));
     expect('team_start starts team_worker threads', (edge(S, 'main/team_start', 'p:team_worker', 'spawn') || {}).lb == 'thread ×N');
     expect('job_run wakes team_worker', (edge(S, 'srv_model/job_run', 'team_worker/team_worker', 'spawn') || {}).lb == 'wake g_team');
-    expect('srv_serve spawns srv_clock and starts the thread srv_ticks, its clock',
-        edge(S, 'main/srv_serve', 'p:srv_clock', 'spawn') && (edge(S, 'main/srv_serve', 'p:srv_ticks', 'spawn') || {}).lb == 'thread');
+    expect('srv_serve starts the thread srv_ticks, the clock of srv_clock',
+        (edge(S, 'main/srv_serve', 'p:srv_ticks', 'spawn') || {}).lb == 'thread' && edge(S, 'main/srv_graph.graph', 'p:srv_clock', 'spawn'));
     expect('shared globals: g_srv_conns, g_srv_slots and g_srv_waiting',
         api.gvSharedGlobals(M).map(g => g.name).sort().join(' ') == 'g_srv_conns g_srv_slots g_srv_waiting');
+    // the graph: listeners, a connection for every one that comes, the model
+    const g = G.graphs.find(x => x.name == 'srv_graph'), T = g && api.gvGraphScene(M, g);
+    const card = t => T.nodes.find(n => n.t == t);
+    expect('srv_graph: srv_listen ×nhosts yields, spawn srv_conn, srv_model, srv_clock',
+        T && T.nodes.map(n => n.t + ':' + n.tag + ':' + !!n.many).join(' ')
+        == 'srv_listen:yields:true spawn srv_conn:spawn:true srv_model:node:false srv_clock:node:false');
+    expect('srv_graph: came from srv_listen to spawn srv_conn, jobs from it to srv_model',
+        T && (edge(T, card('srv_listen').id, card('spawn srv_conn').id, 'chan') || {}).lb == 'came: *SrvPeer (16)'
+        && (edge(T, card('spawn srv_conn').id, card('srv_model').id, 'chan') || {}).lb == 'jobs: *SrvJob (256)');
     const C = api.gvProcessScene(M, {calls: false});
     expect('one card a process', C.nodes.filter(n => !n.chan).length == M.procs.length && C.id == 'processes');
     expect('one card a process: the channel from srv_conn to srv_model',
         edge(C, 'srv_conn/srv_conn', 'srv_model/srv_model', 'chan'));
 
-    // The calls of srv_model: the loop that receives a job, the variable j
-    // from the receive to srv_prefix, srv_chat opens its calls.
+    // The calls of srv_model: the loop over the edge jobs, the parameter
+    // jobs to its receive, srv_sample opens its calls.
     const F = api.gvFunctionScene(M, 'srv_model');
     const recv = F.nodes.find(n => n.step && n.step.op == 'recv');
     const prefix = F.nodes.find(n => n.t == 'srv_prefix');
-    expect('srv_model: a receive in a loop', recv && F.groups.some(g => g.k == 'loop' && g.members.includes(recv.id)));
-    const j = recv && prefix && edge(F, recv.id, prefix.id, 'data');
-    expect('srv_model: j from the receive to srv_prefix, drawn', j && j.lb == 'j' && j.near);
+    expect('srv_model: a receive in the loop over jobs', recv && F.groups.some(g => g.k == 'loop' && g.l == 'for each in jobs' && g.members.includes(recv.id)));
+    const j = recv && edge(F, F.nodes[0].id, recv.id, 'data');
+    expect('srv_model: jobs from the parameter to the receive, drawn', j && j.lb == 'jobs' && j.near);
     expect('srv_model: srv_sample opens srv_sample', (F.nodes.find(n => n.t == 'srv_sample') || {}).go == 'srv_sample');
     expect('srv_model: a card of its params',
-        F.nodes[0].head && F.nodes[0].l[0] == 'x: i64');
+        F.nodes[0].head && F.nodes[0].l[0] == 'jobs: chan<*SrvJob>');
     // A layout moves a card; its box follows.
     const id = prefix.id;
     api.gvApply(F, {[id]: [900, 2000]});

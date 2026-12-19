@@ -156,11 +156,27 @@ clients: allow ::1/128, allow 10.0.0.0/8, deny all; any other is denied
 request that has none, `--reply N` the `max_tokens` of a request that
 gives none (2048), and `--max-pos P` (4096) the room of a conversation.
 
-The server is one thread of coroutines (the workers of the forward pass
-are threads of their own): a listener, a coroutine for each connection,
-and the model, which runs one request after the other and yields after
-every block of the prompt and every token, so that every connection is
-served in between. A request waits for the one before it (at most 32
+The server is a graph (`srv_graph` in `examples/llm/serve.al`), whose
+nodes are coroutines on one thread (the workers of the forward pass are
+threads of their own): a listener for each address, which yields every
+connection that comes, `spawn srv_conn`, a coroutine for each
+connection, and the model, which takes the jobs of the connections from
+the edge `jobs`, runs one after the other and yields after every block of
+the prompt and every token, so that every connection is served in
+between:
+
+```
+srv_listen[nhosts](graph_copy()) |> came
+came |> spawn srv_conn[conns] |> jobs
+jobs |> srv_model
+srv_clock(clock)
+```
+
+`tools/graphview/graphview.sh --edit examples/gemma4_cpu/fast/gemma4_fast.al`
+draws it, and its **Run** (with the arguments `MODEL --serve`) shows
+while it serves how many connections there are, how many jobs wait for
+the model, and what each node waits for; `--graph-live=FD` gives the same
+as lines of JSON. A request waits for the one before it (at most 32
 wait; the next gets 429). The cache keeps the tokens of the last
 request: the next message of a conversation finds the conversation so
 far there and runs only its own tokens (`cached_tokens` in the usage).

@@ -109,7 +109,10 @@ const GV_PKIND = {coro: 'coro', spawn: 'coro', thread: 'thread', par: 'par'};
 
 // The processes: main, and every function that a coroutine, a thread or
 // par_for starts, found from main by the calls of every process. A
-// process started in a loop has many instances (many).
+// process started in a loop has many instances (many), and so has the
+// coroutine of a node of a graph block with copies or with spawn. The
+// coroutines of lib/graph.al that run the parts of graphs are no
+// processes of their own.
 function gvProcesses(M) {
     const add = (name, kind) => {
         let P = M.procOf.get(name);
@@ -132,12 +135,20 @@ function gvProcesses(M) {
         for (const name of P.reach)
             for (const sp of M.fn.get(name).spawns) {
                 const kind = GV_PKIND[sp.s.op];
-                if (!kind || !M.fn.has(sp.to)) continue;
+                if (!kind || !M.fn.has(sp.to) || gvInLibGraph(M, M.fn.get(sp.to))) continue;
                 const Q = add(sp.to, kind);
                 Q.by.push({proc: P.id, fn: name, s: sp.s, loop: sp.loop});
                 if (sp.loop || kind == 'par') Q.many = true;
             }
     }
+    const each = (g, d) => {
+        for (const n of (g && g.nodes) || []) {
+            const P = M.procOf.get(n.fn);
+            if (P && (d || n.spawn || (n.copies != null && n.copies != '1'))) P.many = true;
+            if (n.spawn && d < 4) each(M.graph.get(n.fn), d + 1);
+        }
+    };
+    for (const g of M.G.graphs || []) each(g, 0);
     for (const P of M.procs) P.shown = gvShown(M, P);
     // The order of the boxes: each process after the one that starts it,
     // coroutines before threads, so that channels stay short.
@@ -391,8 +402,10 @@ function gvProcessScene(M, opt) {
             // A plain dotted arrow is a new coroutine; the label says the rest.
             const w = b.s.op == 'thread' ? 'thread' : b.s.op == 'par' ? 'par_for'
                 : b.s.sched || b.s.op == 'spawn' ? 'spawn' : '';
-            S.edges.push({f, t: 'p:' + P.id, k: 'spawn', lb: (w + (b.loop ? ' ×N' : '')).trim(),
-                sel: {proc: P.id}});
+            // a node of a graph block: as a node, ×N with copies or spawn
+            const node = /\.graph$/.test(b.fn);
+            S.edges.push({f, t: 'p:' + P.id, k: 'spawn', lb: node ? (P.many ? 'node ×N' : 'node')
+                : (w + (b.loop ? ' ×N' : '')).trim(), sel: {proc: P.id}});
         }
     // Resumes and wakes: from the card that resumes or wakes to the box or
     // the cards that wait.
@@ -434,6 +447,9 @@ function gvProcessScene(M, opt) {
     for (const c of M.chan.values()) {
         const snd = ends(c, 'senders'), rcv = ends(c, 'receivers');
         if (!snd.length && !rcv.length) continue;
+        // the channels that lib/graph.al makes for itself
+        const mk = c.fn != null && M.fn.get(c.fn);
+        if (mk && gvInLibGraph(M, mk)) continue;
         const lb = gvChanLabel(M, c.id);
         if (snd.length == 1 && rcv.length == 1 && snd[0] != rcv[0]) {
             S.edges.push({f: snd[0], t: rcv[0], k: 'chan', lb, sel: {chan: c.id}});
@@ -693,7 +709,7 @@ const gvIsBlock = g => !!g && (g.kind == null || g.kind == 'coro');
 // graph, a route, a part of the library.
 function gvNodeKind(M, n) {
     if (n.kind) return n.kind;
-    const F = M.fn.get(n.fn);
+    const F = M.graph.has(n.fn) ? null : M.fn.get(n.fn);
     if (F) return F.kind == 'coro' ? 'coro' : 'fn';
     const g = M.graph.get(n.fn);
     if (g && (g.params || []).length) return 'graph';
@@ -732,6 +748,10 @@ const gvInLibGraph = (M, F) => /(^|\/)lib\/graph\.al$/.test((M.G.files || [])[F.
 
 // The edges that are parameters of the graph g: {name, type, edge, way}.
 const gvGraphPorts = g => (g.params || []).filter(p => p.edge != null);
+// The function that runs the graph g, when its parameters are all values
+// (the compiler writes one of its name), or null.
+const gvGraphFn = (M, g) => (g.params || []).length && !(g.params || []).some(p => p.edge != null) ? M.fn.get(g.name) || null : null;
+
 // The graphs that have the graph named name as a node (or start it with
 // spawn).
 const gvGraphUsers = (M, name) => (M.G.graphs || []).filter(g => g.nodes.some(n => n.fn == name && gvNodeKind(M, n) == 'graph'));
@@ -1183,7 +1203,7 @@ const gvStreamType = t => { const m = /^stream<\s*(.+?)\s*>$/.exec(t || ''); ret
 // parameter and writes its result, if it has one. g: a graph where the
 // function is a node already, whose counts win.
 function gvPorts(M, name, g) {
-    const F = M.fn.get(name);
+    const F = M.graph.has(name) ? null : M.fn.get(name);
     if (!F) return gvOtherPorts(M, name);
     if (F.kind != 'coro') {
         if (F.params.length != 1) return null;
@@ -1261,7 +1281,7 @@ function gvOtherPorts(M, name) {
 // and writes the channels of NAME; null when NAME cannot be started so.
 function gvSpawnPorts(M, name) {
     let ch, vals;
-    const F = M.fn.get(name), G = M.graph.get(name);
+    const G = M.graph.get(name), F = G ? null : M.fn.get(name);
     if (F) {
         if (F.kind != 'coro' || F.results.length || !F.params.length) return null;
         ch = [];
@@ -2041,10 +2061,14 @@ function gvStart() {
             const g = M.graph.get(S.name);
             if (g) {
                 const users = gvGraphUsers(M, g.name), ps = g.params || [];
+                // a graph whose parameters are all values is a function too,
+                // which runs it: who calls it
+                const F = gvGraphFn(M, g);
                 gh = `<p class="kd">graph${g.main ? ' · the graph of the program' : ''}</p><h3>${gvEsc(g.name)}</h3>` + where(g.file, g.line) + '<dl>' +
                     (ps.length ? row('parameters', gvEsc(ps.map(p => p.name + ': ' + p.type).join(', '))) : '') +
                     row('nodes', g.nodes.length) + row('edges', g.edges.length) +
-                    (ps.length || users.length ? row('a node of', links(users.map(u => u.name), graphLink)) : '') + '</dl><hr>';
+                    (F && F.callers.length ? row('run by', links(F.callers, fnLink)) : '') +
+                    (ps.length && !(F && F.callers.length) || users.length ? row('a node of', links(users.map(u => u.name), graphLink)) : '') + '</dl><hr>';
             }
         }
         return gh + `<p class="kd">program</p><h3>${gvEsc(G.program || '')}</h3><p>${cap}</p><dl>` +
@@ -2570,7 +2594,7 @@ function gvStart() {
     // function that the compiler wrote, of a graph or of a route)
     // (with spawn, what it can start: wantSpawn of its spawn ports)
     const nodeFns = (g, want, wantSpawn) => [...M.fn.values()].filter(F => {
-        if (F.name.includes('.') || gvInLibGraph(M, F)) return false;
+        if (F.name.includes('.') || gvInLibGraph(M, F) || M.graph.has(F.name)) return false;
         if (F.kind != 'coro' && !(F.kind == 'fn' && F.file == g.file && F.params.length == 1)) return false;
         const P = gvPorts(M, F.name, g), Q = wantSpawn && gvSpawnPorts(M, F.name);
         return (P && (!want || want(P))) || (Q && wantSpawn(Q));
@@ -2580,7 +2604,7 @@ function gvStart() {
     // not taken
     const nodeOthers = (g, want, wantSpawn) => {
         const ok = n => {
-            if (M.fn.has(n)) return false;
+            if (M.fn.has(n) && !M.graph.has(n)) return false;
             const P = gvPorts(M, n, g), Q = wantSpawn && gvSpawnPorts(M, n);
             return (P && (!want || want(P))) || (Q && wantSpawn(Q));
         };
@@ -2691,7 +2715,7 @@ function gvStart() {
             if (!x.elements.fn || !x.elements.newfn) continue;
             const fn = x.elements.fn.value, P = GV_PARTS[fn] && !M.fn.has(fn) && !M.graph.has(fn) && !M.route.has(fn) ? GV_PARTS[fn] : null;
             x.elements.newfn.parentNode.hidden = fn != '';
-            const O = !P && !M.fn.has(fn) ? gvOtherPorts(M, fn) : null;
+            const O = !P && (!M.fn.has(fn) || M.graph.has(fn)) ? gvOtherPorts(M, fn) : null;
             let hint = '', ph = 'none';
             if (P) {
                 hint = fn + (P.args ? '(' + P.args + ')' : '') + ': ' + P.says + '.' + (P.args ? ' Its arguments: ' + P.args + '.' : '');

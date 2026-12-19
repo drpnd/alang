@@ -23,7 +23,7 @@ take the other's place.
 | `backend.al` | what a backend defines (`be_*`), and the globals it fills |
 | `main.al` | `main`: the options, the token mode (`--tokens`, `--prompt`, `--trace`), and the other modes below |
 | `chat.al` | `--chat`: a conversation, one message per line, the answer as it comes; the tokens of a turn (`tt_add`, `seg_*`); `--encode`, `--decode` |
-| `serve.al` | `--serve`: OpenAI's chat completions over HTTP/1.1 on `lib/http.al`, `lib/json.al` and `lib/net.al`, with sampling (`temperature`, `top_p`, `top_k`, `seed`) and stop strings |
+| `serve.al` | `--serve`: OpenAI's chat completions over HTTP/1.1 on `lib/http.al`, `lib/json.al` and `lib/net.al`, with sampling (`temperature`, `top_p`, `top_k`, `seed`) and stop strings; the server is a graph, `srv_graph`: listeners, `spawn srv_conn` for every connection, the model |
 | `tokenizer.al` | a `tokenizer.json` of Hugging Face's tokenizers with a BPE model and byte fallback: the same ids as the `tokenizers` library; tokens written as UTF-8 text |
 | `safetensors.al` | `st_open` maps a `model.safetensors` and reads its header; `need` finds a bf16 tensor by name and checks its shape |
 | `vec.al` | vectors of f32 as slices (each step a vector kernel of the DFVM), `exp64` and `sincos` |
@@ -120,7 +120,7 @@ PROGRAM MODEL [--tokens N] [--prompt T,T,...] [--batch B] [--max-pos P] [--trace
 PROGRAM MODEL --chat [--system TEXT] [--reply N] [--tokenizer FILE]
 PROGRAM MODEL --serve [--host H]... [--port P] [--allow NETS]... [--deny NETS]...
                       [--api-key KEY] [--origin ORIGINS]... [--model-name NAME] [--read S]
-                      [--system TEXT] [--reply N]
+                      [--system TEXT] [--reply N] [--graph-live=FD]
 PROGRAM --tokenizer FILE --encode TEXTS | --decode
 ```
 

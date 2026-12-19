@@ -7985,6 +7985,63 @@ fn gp_write() (r: i64)
     mut r = 0
 }
 
+// A graph whose parameters are all values (none is an edge) is also a
+// function of that name, which runs it and gives what graph_run gives
+// when the graph has ended:
+//   fn NAME(PARAMETERS) (graph.r: i64) {
+//       graph_begin(NAME, 0, 0)
+//       mut graph.r = NAME.graph(PARAMETERS)
+//       mut graph.r = graph_run()
+//   }
+// So a program with a function main runs a graph from a function.
+fn gp_write_call() (r: i64)
+{
+    let p: i64 = 0
+    let par: i64 = 0
+    let ty: i64 = 0
+    let w: i64 = 0
+    let params: i64 = 0
+    let last: i64 = 0
+    let args: i64 = 0
+    let alast: i64 = 0
+    let ok: i64 = 0
+    let body: i64 = 0
+    let f: i64 = 0
+    mut r = 0
+    mut p = g_gp_params
+    if p > 0 { mut ok = 1 }
+    while p > 0 {
+        mut par = __mem_load(g_ast_a + p * 8)
+        mut ty = __mem_load(g_ast_a + par * 8)
+        if ty == 0 { mut ty = TY_I64 }
+        if ty_kind(ty) == TYK_CHAN { mut ok = 0 }
+        mut w = emit_stmtlist(emit_param(__mem_load(g_ast_val + par * 8), ty), 0)
+        if params == 0 {
+            mut params = w
+        } else {
+            __mem_store(g_ast_b + last * 8, w)
+        }
+        mut last = w
+        mut w = emit_stmtlist(emit_ident(__mem_load(g_ast_val + par * 8)), 0)
+        if args == 0 {
+            mut args = w
+        } else {
+            __mem_store(g_ast_b + alast * 8, w)
+        }
+        mut alast = w
+        mut p = __mem_load(g_ast_b + p * 8)
+    }
+    if ok == 1 {
+        mut body = emit_stmtlist(gp_set("graph.r", emit_call("graph_run", 0)), 0)
+        mut body = emit_stmtlist(gp_set("graph.r", emit_call(gp_fn_name(g_gp_name), args)), body)
+        mut body = emit_stmtlist(emit_call("graph_begin", gp_args(emit_str(g_gp_name), emit_int(0), emit_int(0))), body)
+        mut g_is_coro = 0
+        mut f = emit_func(g_gp_name, params, gp_args(emit_param("graph.r", TY_I64), 0, 0), body)
+        if f < g_ast_cap { __mem_store(g_fn_where + f * 8, g_gp_where) }
+        mut g_func_list = emit_stmtlist(f, g_func_list)
+    }
+}
+
 // The number in the name graph.eN of a variable, or -1.
 fn gp_edge_of_var(name: string) (r: i64)
 {
@@ -8069,6 +8126,7 @@ fn gp_lower() (r: i64)
         while g < g_gp_graphs {
             mut r = gp_open(g)
             mut r = gp_write()
+            if g + 1 != g_gp_main { mut r = gp_write_call() }
             mut g = g + 1
         }
         if g_gp_main > 0 {

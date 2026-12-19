@@ -295,19 +295,38 @@ def facts(d):
     g.expect('main resumes generator in a loop',
              any(loop for s, loop in g.steps('main', op='resume', fn='generator')))
 
-    # The server of Gemma 4: a global channel, a channel in a field of a
-    # struct, a listener that spawns connections, a team of threads.
+    # The server of Gemma 4, a graph (srv_graph): listeners that yield the
+    # connections, spawn srv_conn for each, the edge jobs to the model, the
+    # answer back on a channel in a field of the job, a team of threads.
     g = Graph(d + '/gemma4_fast.json')
-    jobs, news = g.chan('g_srv_jobs'), g.chan('.news')
-    if jobs:
-        g.expect('g_srv_jobs: global, capacity 256, made in srv_serve',
-                 jobs['via'] == 'global' and jobs.get('cap') == '256'
-                 and jobs.get('fn') == 'srv_serve')
-        g.expect('srv_chat sends to g_srv_jobs',
-                 any(jobs['id'] in s.get('chan', []) for s, _ in g.steps('srv_chat', op='send')))
-        g.expect('srv_model receives from g_srv_jobs in its loop',
-                 any(jobs['id'] in s.get('chan', []) and loop
-                     for s, loop in g.steps('srv_model', op='recv')))
+    news = g.chan('.news')
+    gr = [x for x in g.g['graphs'] if x['name'] == 'srv_graph']
+    g.expect('one graph srv_graph, with three values as parameters',
+             len(gr) == 1 and [(p['name'], p.get('edge')) for p in gr[0].get('params', [])]
+             == [('nhosts', None), ('conns', None), ('clock', None)])
+    if gr:
+        gr = gr[0]
+        by = {n['fn']: n for n in gr['nodes']}
+        g.expect('srv_graph: srv_listen, spawn srv_conn, srv_model, srv_clock',
+                 [(n['fn'], n['kind'], n.get('spawn')) for n in gr['nodes']]
+                 == [('srv_listen', 'coro', None), ('srv_conn', 'coro', 1),
+                     ('srv_model', 'coro', None), ('srv_clock', 'coro', None)])
+        ch = {g.g['channels'][e]['name']: g.g['channels'][e] for e in gr['edges']}
+        g.expect('srv_graph: came of *SrvPeer (16), jobs of *SrvJob (256)',
+                 {k: (c.get('type'), c.get('cap')) for k, c in ch.items()}
+                 == {'came': ('*SrvPeer', '16'), 'jobs': ('*SrvJob', '256')})
+        if len(by) == 4 and set(ch) == {'came', 'jobs'}:
+            came, jobs = ch['came']['id'], ch['jobs']['id']
+            g.expect('srv_listen, one for each host, writes came',
+                     by['srv_listen']['writes'] == [came] and by['srv_listen'].get('copies') == 'nhosts')
+            g.expect('spawn srv_conn reads came, writes jobs, at most conns at once',
+                     by['srv_conn']['reads'] == [came] and by['srv_conn']['writes'] == [jobs]
+                     and by['srv_conn'].get('copies') == 'conns')
+            g.expect('srv_model reads jobs', by['srv_model']['reads'] == [jobs])
+            g.expect('srv_chat sends to the edge jobs',
+                     any(jobs in s.get('chan', []) for s, _ in g.steps('srv_chat', op='send')))
+            g.expect('srv_model takes the edge jobs in its loop',
+                     any(jobs in s.get('chan', []) and loop for s, loop in g.steps('srv_model', op='recv')))
     if news:
         g.expect('.news: a field, capacity 1, made in srv_job_new',
                  news['via'] == 'field' and news.get('cap') == '1'
@@ -316,21 +335,15 @@ def facts(d):
                  any(news['id'] in s.get('chan', []) for s, _ in g.steps('srv_notify', op='send')))
         g.expect('srv_conn receives from .news',
                  any(news['id'] in s.get('chan', []) for s, _ in g.steps('srv_conn', op='recv')))
-    g.expect('srv_listener spawns srv_conn on the scheduler, in a loop',
-             any(loop and s.get('sched') == 1
-                 for s, loop in g.steps('srv_listener', op='coro', fn='srv_conn')))
-    g.expect('srv_listener waits for its socket',
-             any(s.get('on') == 'sfd' for s, _ in g.steps('srv_listener', op='io', name='__io_wait')))
-    g.expect('srv_serve starts srv_listener and srv_model and runs the scheduler',
-             {s['fn'] for s, _ in g.steps('srv_serve', op='coro')} >= {'srv_listener', 'srv_model'}
-             and g.steps('srv_serve', op='run'))
+    g.expect('srv_listen waits for its socket',
+             any(s.get('on') == 'sfd' for s, _ in g.steps('srv_listen', op='io', name='__io_wait')))
+    g.expect('srv_serve runs the graph srv_graph, a function too',
+             g.steps('srv_serve', call='srv_graph') and g.steps('srv_graph', call='srv_graph.graph'))
     g.expect('team_start starts team_worker threads in a loop',
              any(loop for s, loop in g.steps('team_start', op='thread', fn='team_worker')))
     g.expect('job_run wakes g_team', g.steps('job_run', op='wake', on='g_team'))
     g.expect('team_worker waits on g_team', g.steps('team_worker', op='wait', on='g_team'))
     g.expect('srv_model yields', g.steps('srv_model', op='yield'))
-    g.expect('srv_serve writes g_srv_jobs', 'g_srv_jobs' in g.fn['srv_serve'].get('writes', []))
-    g.expect('srv_model reads g_srv_jobs', 'g_srv_jobs' in g.fn['srv_model'].get('reads', []))
     g.expect('srv_conn is a coroutine in examples/llm/serve.al',
              g.fn['srv_conn']['kind'] == 'coro'
              and g.g['files'][g.fn['srv_conn']['file']] == 'examples/llm/serve.al')
