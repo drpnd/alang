@@ -243,6 +243,7 @@ There is no wall-clock time; a program that needs the date reads it with
 | `__chan_send(c, v)`, `__chan_recv(c)` | never wait: 1 or 0 for a send (-1 when closed); the value, or 0 when empty |
 | `__chan_send_b(c, v)`, `__chan_recv_b(c)` | in a coroutine: wait while full or empty (in a function, as the two above) |
 | `__chan_close(c)` | 0; then receivers get what is left, then the end |
+| `__chan_free(c)` | 0; gives the memory of the channel back (-1, and keeps it, while a coroutine or a thread waits on it) |
 | `__chan_len(c)` | values waiting |
 | `__chan_can_recv(c)` | 1 a value waits, 0 closed and empty, -1 empty and open |
 | `__chan_wait_recv(c)` | waits until that is not -1, then gives it |

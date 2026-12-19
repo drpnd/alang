@@ -137,7 +137,8 @@ each is an error with its line:
   write `let ok: bool = parse(s)?` first. No methods, no traits, no
   `impl`.
 - Words of the language cannot be names (`in`, `loop`, `route`, `graph`,
-  `match`, `use`, `package`, ...): an error says so.
+  `match`, `use`, `pub`, `package`, `true`, ...): an error says so.
+  [Language](language.md#variables) lists all 30.
 
 ## Memory
 

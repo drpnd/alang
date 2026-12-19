@@ -247,6 +247,15 @@ without a type carries whole numbers.
   program that starts a coroutine per request should start it with
   `spawn(q, c)` of `lib/spawn.al`, which gives the frame back (one worker
   only).
+- A channel stays until the program ends. `__chan_free(c)` gives its
+  memory back (80 bytes and 8 for every value it holds), so a program
+  that makes a channel for every connection or request, such as a reply
+  channel that a coroutine sends along with its requests, keeps the
+  same memory over millions of them. Free a channel when nothing will
+  use it again: it is closed, or no other coroutine or thread knows it,
+  and the last value that was sent to it has been received. While a
+  coroutine or a thread is seen waiting on it, `__chan_free` gives -1
+  and keeps it.
 - In a function (not a coroutine), `__chan_send_b` and `__chan_recv_b`
   do not wait: they are `__chan_send` and `__chan_recv`.
 

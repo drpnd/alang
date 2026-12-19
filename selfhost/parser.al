@@ -4320,6 +4320,9 @@ fn parse_fn() (r: i64)
     mut r = advance()
     if cur_type() == 1 {
         mut name = cur_val()
+        if bool_literal(name) >= 0 {
+            mut r = error_at(cur_line(), "a function needs a name that is not a word of the language (such as route or loop)", name)
+        }
         mut r = advance()
     } else {
         // without a name the compiler would follow the address 0 later
@@ -4487,6 +4490,9 @@ fn parse_glob_decl() (r: i64)
     if is_kw(3) == 1 { mut r = advance() }
     if cur_type() == 1 {
         mut gname = cur_val()
+        if bool_literal(gname) >= 0 {
+            mut r = error_at(cur_line(), "a global needs a name that is not a word of the language (such as in or loop)", gname)
+        }
         if glob_lookup(gname) >= 0 {
             mut r = error_at(cur_line(), "there is a global of this name already", gname)
         }
@@ -10444,6 +10450,8 @@ fn bi_init() (r: i64)
     mut r = bi(92, "__par_workers", 0, 0)
     mut r = bi(93, "__par_set_workers", 1, 0)
     mut r = bi(94, "__chan_close", 1, 0)
+    // 168: the memory of a channel given back (dfvm_rt.al, rt_chan_free)
+    mut r = bi(168, "__chan_free", 1, 0)
     mut r = bi(95, "__chan_can_recv", 1, 0)
     mut r = bi(96, "__chan_wait_recv", 1, 0)
     mut r = bi(97, "__alloc_record", 1, 0)
@@ -11928,6 +11936,10 @@ fn int_text(n: i64) (r: string)
 fn ck_declare(name: i64, t: i64, line: i64) (r: i64)
 {
     let s: i64 = 0
+    // true and false are values, not names
+    if bool_literal(name) >= 0 {
+        mut r = error_at(line, "a variable needs a name that is not a word of the language (such as in or loop)", name)
+    }
     mut s = ck_find(name)
     if s >= 0 && my_str_eq(name, "_") == 0 {
         if s >= g_ck_block {
@@ -22463,6 +22475,11 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
                 mut r = dfvm_pop()
                 mut r = dfvm_push(0)
             } else {
+            if bid == 168 {
+                // chan_free: so does it for a channel
+                mut r = dfvm_pop()
+                mut r = dfvm_push(0)
+            } else {
             if bid >= 164 && bid <= 167 {
                 mut r = dfvm_op_arena(bid)
             } else {
@@ -22484,6 +22501,7 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
                         }
                     }
                 }
+            }
             }
             }
             }

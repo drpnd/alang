@@ -409,13 +409,14 @@ return). A builtin may also be given by its number.
 | 155 | `feq` | 158 | `heap_alloc` | 159 | `heap_free` |
 | 160 | `chan_send_n` | 161 | `chan_recv_n` | 162 | `os_alloc` |
 | 163 | `os_release` | 164 | `arena_new` | 165 | `arena_take` |
-| 166 | `arena_free` | 167 | `arena_str` | | |
+| 166 | `arena_free` | 167 | `arena_str` | 168 | `chan_free` |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name. The
-builtins from 80 to 99, 140, 143 and 144 are threads, atomic memory, the
-parallel loop, the close of channels, the workers of a scheduler and
-waiting for descriptors (see "Threads and atomic memory"). The builtins from 100 to 139 are the
+builtins from 80 to 99, 140, 143, 144 and 168 are threads, atomic
+memory, the parallel loop, the close of channels, the workers of a
+scheduler, waiting for descriptors and the memory of a channel given
+back (see "Threads and atomic memory"). The builtins from 100 to 139 are the
 vector kernels (see "Vector kernels"); 122 to 139 are kept for more of
 them.
 
@@ -430,8 +431,8 @@ length N`, 2 `FILE:LINE: range starts at I but ends at N`, 3 `FILE:LINE:
 division by zero`, 4 `FILE:LINE: no memory for I elements of N
 bytes`. The interpreter in `parser.al` runs both, `fsqrt`,
 `alloc`, `os_alloc`, `heap_alloc`, `alloc_record` and the arenas (from a
-block of its own; `release`, `os_release`, `heap_free` and `arena_free`
-keep the memory) and the builtins from 145 on; the other builtins from
+block of its own; `release`, `os_release`, `heap_free`, `arena_free`
+and `chan_free` keep the memory) and the builtins from 145 on; the other builtins from
 31 on are machine code only. The numbers
 156 and 157 are not used.
 
@@ -738,6 +739,7 @@ in front (`__atomic_add(p, 1)`, `__par_for(n, f, ctx)`).
 | `chan_can_recv` | channel | 1 a value is waiting, 0 the channel is closed and empty, -1 it is empty and open |
 | `chan_wait_recv` | channel | waits until `chan_can_recv` is not -1 and gives it: 1 or 0 |
 | `chan_take` | channel | in a coroutine: 1 when it took the oldest value, which is in the word +40 of the coroutine's frame now, or 0 when the channel is empty |
+| `chan_free` | channel | 0 after the memory of the channel (80 bytes and 8 for every value it holds) went back to the heap; 0 for the channel 0; -1, and the channel is kept, while a coroutine or a thread is seen waiting on it. Nothing may use the channel afterwards: free a channel that is closed, or that no other coroutine or thread knows, after its last send and receive |
 | `chan_send_n` | channel, address, count | puts up to count values, 8 bytes each from the address on, into the channel under one lock: how many went in, 0 when it is full, -1 when it is closed |
 | `chan_recv_n` | channel, address, count | takes up to count of the oldest values out of the channel into the memory at the address: how many, 0 when it is empty |
 | `sched_set_workers` | scheduler, count | 0; `sched_run` runs the coroutines of the scheduler on up to that many threads (1 to 64; 0 one per processor, as `par_workers`) |
@@ -1496,6 +1498,7 @@ scheduler are functions written in alang, in `selfhost/dfvm_rt.al`:
 | `chan_recv_n` | `@rt.chan_recv_n` | Takes up to a number of the oldest values out of the channel into memory under one lock: how many; 0 when it is empty. |
 | `chan_len` | `@rt.chan_len` | The number of values waiting in the channel. |
 | `chan_close` | `@rt.chan_close` | Closes the channel. |
+| `chan_free` | `@rt.chan_free` | Gives the memory of the channel back (`release`): 0, or -1 while a coroutine or a thread waits on it. |
 | `chan_can_recv` | `@rt.chan_can_recv` | 1 a value is waiting, 0 closed and empty, -1 empty. |
 | `chan_wait_recv` | `@rt.chan_wait_recv` | Sleeps until `chan_can_recv` is not -1 (a `.func`; in a `.coro` it is a loop in the coroutine's code). |
 | `coro_create` | `@rt.coro_create` | A new coroutine for a `.coro` and its arguments (called by machine code of the assembler, see below); 0 for a function that is not a `.coro`. |
@@ -2031,7 +2034,7 @@ file and memory calls `__os_...`, the socket builtins, `__poll`,
 loop and the close of channels (`__atomic_load` ... `__fence`,
 `__thread_spawn`, `__thread_wait`, `__thread_wake`, `__thread_yield`,
 `__cpu_count`, `__par_for`, `__par_workers`, `__par_set_workers`,
-`__chan_close`, `__chan_can_recv`, `__chan_wait_recv`,
+`__chan_close`, `__chan_can_recv`, `__chan_wait_recv`, `__chan_free`,
 `__sched_set_workers`, `__io_wait`), the square root `__fsqrt` and the vector kernels
 `__vec_...`, array elements, struct fields,
 enums and `match`, `route` declarations, graphs and floats. That is

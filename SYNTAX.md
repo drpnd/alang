@@ -510,6 +510,25 @@ around it, is an error: `mut` changes the variable that is there. A
 variable may have the name of a global or of a function, and a parameter
 of a closure the name of a variable around it.
 
+### Words of the language
+
+These 30 words cannot be the name of a variable, a parameter, a result,
+a function or a global; the compiler says `a variable needs a name that
+is not a word of the language` and the like. All but `true` and `false`
+cannot name a struct, an enum, a variant or a field either.
+
+    await    break    continue  coro     else     enum     extend   extern
+    false    fn       for       graph    if       import   in       let
+    loop     match    mod       mut      package  pipeline pub      return
+    route    struct   true      use      while    yield
+
+`pub`, `mod`, `use`, `package`, `extend` and `pipeline` are kept for
+later and mean nothing yet. Every other word may be a name: the types
+(`i64`, `string`, `chan`, `stream`, `msg`), the words that mean something
+in one place only (`region` and `spawn` before a block or a node,
+`kernel` before `fn`, `node`, `type`, `as`, `export`), and the names of
+`make`, `free` and `view`.
+
 ### Whole numbers
 
 A whole number is written in decimal, in hexadecimal (`0xff`) or in binary
@@ -2069,6 +2088,7 @@ does not have, these are errors:
 - a variable that is used behind its block, and a `let` of a name that is
   there already ("Variables");
 - `let NAME` without a type and without a value;
+- a name that is a word of the language ("Words of the language");
 - a pattern of a `match` that can never be reached;
 - `break` and `continue` outside of a loop, and `yield` in a `fn`;
 - a value that may be memory of a region going where it would outlive

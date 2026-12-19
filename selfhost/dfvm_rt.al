@@ -685,6 +685,32 @@ fn rt_chan_wait_recv(c: i64) (r: i64)
     mut r = k
 }
 
+// Give the memory of the channel c back to the heap (80 bytes and a slot
+// for every value it can hold).  Nothing may use c afterwards: the
+// program frees a channel that is closed, or that no other coroutine or
+// thread knows, after its last send and receive.  0, also for c 0; -1,
+// and c is kept, while a coroutine or a thread still waits on it.
+fn rt_chan_free(c: i64) (r: i64)
+{
+    let k: i64 = 0
+    let res: i64 = 0
+    if c != 0 {
+        if __atomic_load(c + 56) != 0 {
+            mut k = 0 - 1
+        }
+        if __atomic_load(c + 64) != 0 {
+            mut k = 0 - 1
+        }
+        if __atomic_load(c + 72) != 0 {
+            mut k = 0 - 1
+        }
+        if k == 0 {
+            mut res = __release(c, 80 + __mem_load(c) * 8)
+        }
+    }
+    mut r = k
+}
+
 // Waiting for descriptors.  io_wait(fd, events) waits until the
 // descriptor fd is ready for the events of poll(2) (1 data to read, 4
 // room to write) and gives the events that came (also 8 an error, 16 the

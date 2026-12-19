@@ -300,8 +300,8 @@ fn net_time() (r: i64) {
 
 // === IPv4 and IPv6 addresses ===
 
-// The byte at i of s, or -1 outside of s (&& evaluates both sides, so a
-// test of i next to s[i] would still read it).
+// The byte at i of s, or -1 outside of s, so that a test of a byte needs
+// no test of i beside it.
 fn net_at(s: [u8], i: i64) (r: i64) {
     mut r = 0 - 1
     if i >= 0 && i < s.len {

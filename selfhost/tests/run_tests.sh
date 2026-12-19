@@ -929,6 +929,30 @@ compile_fails "error_function_without_name" \
 fn main() (r: i32) { mut r = 0 }' \
     "a function needs a name"
 
+# true and false as names: a variable of that name was made, and every use
+# of it was the literal (let true = 5 then println(true) printed 1).
+compile_fails "error_variable_is_true" \
+'fn main() (r: i32) {
+    let true = 5
+    println(true)
+    mut r = 0 }' \
+    "error: line 2: a variable needs a name that is not a word of the language (such as in or loop): true"
+
+compile_fails "error_parameter_is_false" \
+'fn f(false: i64) (r: i64) { mut r = 1 }
+fn main() (r: i32) { mut r = f(0) }' \
+    "a variable needs a name that is not a word of the language (such as in or loop): false"
+
+compile_fails "error_function_is_true" \
+'fn true() (r: i64) { mut r = 1 }
+fn main() (r: i32) { mut r = 0 }' \
+    "error: line 1: a function needs a name that is not a word of the language (such as route or loop): true"
+
+compile_fails "error_global_is_false" \
+'let false: i64 = 3
+fn main() (r: i32) { mut r = 0 }' \
+    "error: line 1: a global needs a name that is not a word of the language (such as in or loop): false"
+
 compile_fails "error_wrong_argument_count" \
     'fn f(a: i64, b: i64) (r: i64) { mut r = a + b }
 fn main() (r: i32) { mut r = f(1, 2, 3) }' \

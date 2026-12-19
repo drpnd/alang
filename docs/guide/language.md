@@ -148,10 +148,21 @@ error: line 4: there is a variable of this name around this block already (mut N
 error: line 7: this variable was declared in a block that has ended (declare it before the block): inner
 ```
 
-Words of the language cannot be names of variables, parameters or
-functions. They are `fn coro let mut if else while for in loop match return
-break continue yield await struct enum extern graph route extend pipeline
-import use mod package pub`. The compiler says so:
+Words of the language cannot be names of variables, parameters,
+results, functions or globals. These are all of them, 30:
+
+```text
+await    break    continue  coro     else     enum     extend   extern
+false    fn       for       graph    if       import   in       let
+loop     match    mod       mut      package  pipeline pub      return
+route    struct   true      use      while    yield
+```
+
+`pub`, `mod`, `use`, `package`, `extend` and `pipeline` mean nothing yet;
+they are kept for later. All but `true` and `false` cannot name a struct,
+an enum or a field either. Every other word can be a name: the types
+(`i64`, `string`, `chan`), `region`, `spawn`, `kernel`, `node`, `type`,
+`as`, `make`, `free`, `view`. The compiler says which name is in the way:
 
 <!-- check: error -->
 ```alang

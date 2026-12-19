@@ -5313,6 +5313,58 @@ fn main() (r: i64) {
 }' \
     "1 4 9 16 -1 25 36 6 0 2 0 -1 1 0 1 1 9 0"
 
+# chan_free gives the memory of a channel back: the next channel of the
+# same size takes it again, so 100000 channels made and freed one after
+# the other take the memory of one.  The web runs it too.
+dfvm_native_test "dfvm_chan_free" \
+    'fn main() (r: i64) {
+    let c: chan<i64> = __chan_create(4)
+    let first = i64(c)
+    println(__chan_send(c, 7))
+    __chan_close(c)
+    println(__chan_free(c))
+    let same = 0
+    for i in 0..100000 {
+        let d: chan<i64> = __chan_create(4)
+        if i64(d) == first { mut same += 1 }
+        __chan_send(d, i)
+        __chan_close(d)
+        __chan_free(d)
+    }
+    println(same)
+    println(__chan_free(0))
+    mut r = 0
+}' \
+    "1 0 100000 0"
+
+# chan_free gives -1 and keeps the channel while a thread waits on it (the
+# word +56 of a channel counts the threads in chan_wait_recv).
+dfvm_native_test "dfvm_chan_free_waiting" \
+    'fn wait_on(p: i64) (r: i64) {
+    let k = __chan_wait_recv(__mem_load(p))
+    __atomic_store(p + 8, 1)
+    mut r = 0
+}
+fn main() (r: i64) {
+    let e: chan<i64> = __chan_create(1)
+    let p = __malloc(16)
+    __mem_store(p, i64(e))
+    __thread_spawn(wait_on, p)
+    while __atomic_load(i64(e) + 56) == 0 { __thread_yield() }
+    println(__chan_free(e))
+    __chan_send(e, 5)
+    while __atomic_load(p + 8) == 0 { __thread_yield() }
+    println(__chan_recv(e))
+    __chan_close(e)
+    println(__chan_free(e))
+    mut r = 0
+}' \
+    "-1 5 0"
+
+dfvm_compile_error_test "dfvm_err_chan_free_arguments" \
+    'fn main() (r: i64) { println(__chan_free()) mut r = 0 }' \
+    "wrong number of arguments"
+
 dfvm_compile_error_test "dfvm_err_chan_close_arguments" \
     'fn main() (r: i64) { println(__chan_close()) mut r = 0 }' \
     "wrong number of arguments"

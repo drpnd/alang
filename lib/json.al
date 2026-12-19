@@ -40,8 +40,8 @@ fn json_tape_words(n: i64) (r: i64) {
     mut r = ((n + 1) / 2 + 2) * 4
 }
 
-// The byte at i, or -1 behind the end (&& and || evaluate both sides,
-// so a test of s[i] next to i < s.len would still read s[i]).
+// The byte at i, or -1 outside of s, so that a test of a byte needs no
+// test of i beside it.
 fn json_at(s: [u8], i: i64) (r: i64) {
     mut r = 0 - 1
     if i >= 0 && i < s.len {

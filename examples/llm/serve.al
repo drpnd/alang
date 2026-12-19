@@ -156,8 +156,8 @@ let g_srv_hp: [f64]
 
 // === Options ===
 
-// The byte at i of s, or -1 outside of s (a test next to i < s.len would
-// still read s[i]: && evaluates both sides).
+// The byte at i of s, or -1 outside of s, so that a test of a byte needs
+// no test of i beside it.
 fn srv_at(s: [u8], i: i64) (r: i64) {
     mut r = 0 - 1
     if i >= 0 && i < s.len {

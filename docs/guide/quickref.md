@@ -111,6 +111,7 @@ one argument
 | types | `i8`...`i64`, `u8`...`u64` (arithmetic in 64 bits, cut when stored), `f64`, `f32`, `bool`, `string` (a C string's address), `[T]` slices, `chan<T>`, `msg`, structs, enums, `*T` (an address) |
 | conversions | by themselves: between whole numbers, whole number to float, `f64` to `f32`, `bool` to a number, `i64` to an address or `string`; written: `i64(x)` of a float, a string, an address, an enum; `u8(x)`, `f64(n)`, ...; `n != 0` for a `bool` |
 | scope | a variable lives in its block; no shadowing: a `let` of a name that is there is an error |
+| words | not names: `await break continue coro else enum extend extern false fn for graph if import in let loop match mod mut package pipeline pub return route struct true use while yield` |
 | functions | `fn f(a: i64, b: f64) (r: i64) { ...; mut r = ... }`; `(q: i64, rem: i64)` for two results, `let (a, b) = f()`; `return` alone ends |
 | control | `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for i in 0..=n { }`, `for x in slice { }`, `loop { }`, `break`, `continue` |
 | conditions | `&& \|\| !` on `bool`s; `a && b` computes `b` only when `a` holds, `a \|\| b` only when it does not |
@@ -128,7 +129,7 @@ one argument
 | strings | `a == b`, `__str_len`, `__str_cmp`, `__str_at`, `__str_cat`, `__str_fmt_int`, `__str_fmt_f64` (the last three make a string, given back with `__release(s, __str_len(s) + 1)`) |
 | imports | `import "lib/json.al"`, `import "src/util.al"` (from the build folder) |
 | coroutines | `coro f(n: i64) (r: i64) { ... yield v ... }`, `__coro_create(f, args)`, `__coro_resume(c)`, `__coro_done(c)` |
-| channels | `__chan_create(n)`, `__chan_send_b(c, v)` / `__chan_recv_b(c)` (wait in a coro), `for v in c` (in a coro), `__chan_close(c)` |
+| channels | `__chan_create(n)`, `__chan_send_b(c, v)` / `__chan_recv_b(c)` (wait in a coro), `for v in c` (in a coro), `__chan_close(c)`, `__chan_free(c)` (memory back) |
 | scheduler | `__sched_create()`, `__sched_spawn(q, c)`, `__sched_set_workers(q, 0)`, `__sched_run(q)`; `__io_wait(fd, 1 or 4)` in a coro |
 | threads | `__par_for(n, f, ctx)` with `f(start, end, ctx)`, `__thread_spawn(f, arg)`, `__atomic_add(p, v)`, ... |
 | graphs | `graph main { e = chan<i64>(8)  a(n) \|> e \|> b[4] \|> c }` (with `lib/graph.al`, which the compiler adds), a coroutine that yields its edges: `coro c(from: chan<i64>) (a: stream<i64>, b: stream<Point>) { for v in from { yield a <- v } }`, `@host/node`, `@group[]/node`; edges of any type (`chan<Point>`, `chan<string>`, `chan<[i64]>`), between hosts numbers, `bool`, `msg` and structs of numbers; a graph as a node: `graph part(from: chan<i64>, to: chan<i64>, k: i64) { from \|> b(k) \|> to }`, `a(n) \|> part(3) \|> c`; a new coroutine or graph for every value: `conns(port) \|> spawn serve[64](k) \|> jobs` (`serve` gets the edges it writes, `k`, then the value); a graph whose parameters are all values is a function too, `let e: i64 = total(10, at)` runs it; parts of the library: `source("stdin")`, `sink("stdout")`, `map(F)`, `filter(F)`, `reduce(F, FIRST)`, `broadcast`, `merge`, `concat`, `split(F)`, `route(F)`; a `route` of the program as a node |
