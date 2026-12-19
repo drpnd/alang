@@ -26,8 +26,7 @@ checks a library of cryptography.
 
 The arithmetic modulo 2^255 - 19 is the one of X25519 in `lib/secure.al`,
 the hash SHA-256 of `lib/sha256.al`, the random bytes come from
-`/dev/urandom`. The programs are machine code only (the kernel functions
-of `lib/secure.al`).
+`__random`.
 
 ## Building and running
 

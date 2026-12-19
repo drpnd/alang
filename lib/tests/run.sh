@@ -5,8 +5,8 @@
 # (sha256_check.py), what lib/ws.al makes of frames of WebSocket that are
 # right and wrong (ws_test.al), lib/secure.al, lib/mlkem.al and lib/sha3.al
 # against the published vectors and a second implementation in Python
-# (secure_check.py, noise.py; with deno, mlkem_check.js compares that with
-# the one of WebCrypto), lib/graph.al and lib/msg.al as machine code and,
+# (secure_check.py, noise.py; with deno also as WebAssembly, and
+# mlkem_check.js compares that with the one of WebCrypto), lib/graph.al and lib/msg.al as machine code and,
 # with deno, as WebAssembly (graph_check.py; graph_nest_check.py for graphs
 # in graphs; graph_parts_check.py for the parts of the library, their
 # sources and sinks and routes as nodes; graph_types_check.py for structs,
@@ -61,7 +61,11 @@ for t in json net sha256 secure ws waits graph graph_nest graph_io graph_parts g
     elif [ "$t" = sha256 ]; then
         python3 "$ROOT/lib/tests/sha256_check.py" "$WORK/sha256_test" || fails=$((fails + 1))
     elif [ "$t" = secure ]; then
-        python3 "$ROOT/lib/tests/secure_check.py" "$WORK/secure_test" "$((PORT + 1))" || fails=$((fails + 1))
+        web=()
+        if command -v deno > /dev/null && "$DFVM_AS" "$WORK/secure.dfasm" "$WORK/secure.wasm" --exec --target=web; then
+            web=("$WORK/secure.wasm" "$ROOT/selfhost/tests/web_run.js")
+        fi
+        python3 "$ROOT/lib/tests/secure_check.py" "$WORK/secure_test" "$((PORT + 1))" ${web[@]+"${web[@]}"} || fails=$((fails + 1))
         if command -v deno > /dev/null; then
             deno run --no-config -A "$ROOT/lib/tests/mlkem_check.js" || fails=$((fails + 1))
         fi

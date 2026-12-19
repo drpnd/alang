@@ -301,9 +301,12 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 
 `lib/secure.al` is what connects daemons ([install](install.md#dfvmd-other-daemons-and-groups));
 its tests compare it with a second implementation in Python. Nobody
-outside this project has reviewed it. It uses kernel functions, so it is
-machine code only. There is no TLS: put a web server or a tunnel in front
-for that.
+outside this project has reviewed it. Its pieces (`x25519`,
+`secure_seal`, `secure_open`, `secure_stream`, `secure_tag`,
+`secure_state`, and `mlkem_keys`, `mlkem_wrap`, `mlkem_unwrap` of
+`lib/mlkem.al`) work on the web too, with the same results and the same
+time for any secret; a connection needs sockets, which a page does not
+have. There is no TLS: put a web server or a tunnel in front for that.
 
 ## Pages and apps
 

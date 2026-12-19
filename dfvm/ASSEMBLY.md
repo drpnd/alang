@@ -1110,7 +1110,22 @@ A kernel function is a leaf:
   `fgt`, `fge`, `feq`, `f2i`, `i2f`, `f32_round`, `fsqrt` and
   `bounds_fail`;
 - it stands outside every other function and holds none;
-- it is machine code only (`--object`, `--exec`, `--run`), not bytecode.
+- it is machine code (`--object`, `--exec`, `--run`) or WebAssembly
+  (`--target=web`), not bytecode.
+
+In a WebAssembly module a kernel function is an ordinary function
+(`.loop` and `.bound` change nothing there), whose vectors are kept in
+locals of type `v128`, two for each: one pair for every vector local and
+one for each depth of the vector stack, so no vector lies on the stack
+of WebAssembly between two instructions. Each vector instruction is a
+few instructions of SIMD128 on the two halves: `f32x8.min` and `max` are
+`f32x4.pmin` and `pmax` with the operands the other way round,
+`f32x8.sum`, `hmax` and `i32x8.sum` fold the halves and then the lanes
+with `i8x16.shuffle`, `i8x32.dot4` is `i16x8.extend_low_i8x16_s` and
+`_high`, `i32x4.dot_i16x8_s` and the sums of pairs, `f32x8.to_i32` is
+`i32x4.trunc_sat_f32x4_s`. The results are the bits of the table above.
+The vector stack must be empty at a label and a branch there, which is
+how the compiler writes kernel functions.
 
 The operand stack holds at most 6 whole numbers (or floats) and at most
 3 vectors at any instruction, on every processor, so that a kernel that
@@ -1846,7 +1861,9 @@ ranges keeps for the next `os_alloc`.
   the program.
 - Sockets, `os_poll`, `os_set_nonblock` and `os_mprotect` fail with -38.
   `os_map_file` reads the file into new memory of `os_alloc`.
-- `syscall`, the vector kernels (101 to 121) and `.kernel` are errors.
+- `syscall` and the vector kernels (101 to 121) are errors. A `.kernel`
+  is a function of WebAssembly whose vectors are two locals of type
+  `v128` each (see "Kernel functions").
 - Nothing may wait for an event inside a call from the host: a program
   gives the host a function to call instead.
 - A division by zero, -2^63 divided by -1, an address outside the memory

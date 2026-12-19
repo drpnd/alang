@@ -38,7 +38,9 @@
 //   while secure_left(s) > 0 { ... secure_push(s, fd) ... }
 //
 // Nothing here waits: the sockets are without blocking (lib/net.al).  The
-// kernels below are machine code, so this library is not for the web.
+// kernel functions below run on the web too (as WebAssembly), so x25519,
+// secure_seal, secure_open and the other pieces work in a page; only the
+// connections need sockets.
 //
 // Import it as import "lib/secure.al" (it imports lib/buf.al, lib/net.al,
 // lib/mlkem.al, lib/sha3.al and lib/sha256.al).

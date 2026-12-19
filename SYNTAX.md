@@ -1852,8 +1852,10 @@ loops.
     }
 
 A kernel function is a leaf: it calls no function (only the operations
-below), does not allocate, print or yield, and is machine code only (not
-`--dfvm` bytecode, not the interpreter). `kernel` is a word of its own
+below), does not allocate, print or yield, and is machine code or
+WebAssembly (not `--dfvm` bytecode, not the interpreter). On the web
+(`--target=web`) its vectors are pairs of the 128-bit vectors of
+WebAssembly (SIMD128), with the same bits as the machine code. `kernel` is a word of its own
 only in front of `fn`.
 
 The vector types are types of the locals of a kernel function only, not

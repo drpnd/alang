@@ -527,6 +527,17 @@ let g_w_fr: i64 = 0
 let g_w_sv: i64 = 0
 // The length of the body when its last byte widened a comparison to i64.
 let g_w_cmp: i64 = 0
+// A .kernel on the web (see "Kernel functions on the web"): the vector
+// type of every slot of the function being read, the depth of the vector
+// stack there, 1 when it uses vectors; in the function being written its
+// number of slots, its first local of type v128 and the i32 for an
+// address.
+let g_wv_kind: i64 = 0
+let g_wv_d: i64 = 0
+let g_wv_on: i64 = 0
+let g_wv_slots: i64 = 0
+let g_w_v0: i64 = 0
+let g_w_ka: i64 = 0
 
 // Buffers (see wb_new): the body being written, all bodies, the types,
 // the module and a part of it.
@@ -6812,7 +6823,11 @@ fn do_slot_decl(kind: i64) (r: i64)
             }
             if added == 1 {
                 if g_kern == 1 {
-                    if g_isa != 2 { mut r = kern_slot(vk) }
+                    if g_isa != 2 {
+                        mut r = kern_slot(vk)
+                    } else {
+                        mut r = wa_kern_slot(vk)
+                    }
                 }
                 if kind == 1 {
                     // the messages of do_param name the parameter
@@ -6901,11 +6916,15 @@ fn emit_ins(op: i64) (r: i64)
     }
     if g_kern == 1 {
         if g_fmt >= 2 {
+            if g_isa == 2 {
+                mut r = wa_k_ins(eop)
+            } else {
             if g_kreg == 1 {
                 mut r = kreg_ins(eop)
             } else {
                 if g_isa == 0 { mut r = a64_k_ins(eop) }
                 if g_isa == 1 { mut r = x64_k_ins(eop) }
+            }
             }
         }
     } else {
@@ -7050,9 +7069,12 @@ fn do_func(is_co: i64) (r: i64)
             __mem_store(g_fn_coro + g_scope * 8, 0)
             __mem_store(g_fn_kern + g_scope * 8, 1)
             if is_web() == 1 {
+                // an ordinary function of WebAssembly, whose vectors are
+                // locals of type v128
                 mut r = wa_func_begin()
                 mut g_kern = 1
-                mut r = wa_unsupported("a .kernel is not available on the web")
+                mut g_kreg = 0
+                mut r = wa_kern_begin()
             } else {
                 mut r = kern_begin()
             }
@@ -7223,6 +7245,9 @@ fn do_line() (r: i64)
         mut g_prev_op = 0
         if (g_kern == 1) & (g_isa != 2) {
             mut r = kern_label_sync()
+        }
+        if (g_kern == 1) & (g_isa == 2) {
+            mut r = wa_kern_label()
         }
         if g_phase == 1 {
             mut idx = sym_add(3, g_scope, g_ws, g_wl)
@@ -16798,6 +16823,111 @@ fn wa_ins(op: i64) (r: i64)
 
 // --- the shape of a function ---
 
+// --- kernel functions on the web ---
+//
+// A .kernel is an ordinary function of WebAssembly.  Its scalar locals
+// and operand stack are those of a .func.  Its vectors of 256 bits are
+// pairs of locals of type v128 (WebAssembly's vectors of 128 bits, the
+// lower half first): one pair for every slot (only those of vector
+// locals are used) and one for each of the 3 depths of the vector stack,
+// with two more for a moment.  So a vector never lies on the stack of
+// WebAssembly between two operations.  A vector instruction, and a
+// push_local or pop_local of a vector local, is an operation from 600
+// on: the instruction plus 200, 640 push_local and 641 pop_local, with
+// the depth of the vector stack where it starts (wa_vec).  w_vec writes
+// it with the instructions of SIMD128, which give the bits that
+// dfvm/ASSEMBLY.md asks for.  The vector stack is empty at every label
+// and branch.  .loop and .bound change nothing here.
+
+// The start of a .kernel on the web.
+fn wa_kern_begin() (r: i64)
+{
+    let i: i64 = 0
+    if g_wv_kind == 0 { mut g_wv_kind = alloc(4096 * 8) }
+    mut i = 0
+    while i < 4096 {
+        __mem_store(g_wv_kind + i * 8, 0)
+        mut i = i + 1
+    }
+    mut g_wv_d = 0
+    mut g_wv_on = 0
+    mut r = 0
+}
+
+// The local just declared has the vector type vk (0 for none).
+fn wa_kern_slot(vk: i64) (r: i64)
+{
+    let slot: i64 = 0
+    mut slot = g_loc_n - 1 - g_loc_base
+    if slot >= 4096 {
+        mut r = fail("a .kernel for the web has at most 4096 locals")
+    } else {
+        __mem_store(g_wv_kind + slot * 8, vk)
+    }
+    mut r = 0
+}
+
+// A label in a .kernel on the web.
+fn wa_kern_label() (r: i64)
+{
+    if g_wv_d != 0 {
+        mut r = wa_unsupported("a vector on the stack at a label is not available on the web")
+        mut g_wv_d = 0
+    }
+    mut r = 0
+}
+
+// The vector operation lop takes `takes` vectors from the vector stack
+// and puts `gives` on it.
+fn wa_vec(lop: i64, takes: i64, gives: i64) (r: i64)
+{
+    if g_wv_d < takes {
+        mut r = wa_unsupported("the vector stack holds fewer vectors than this instruction takes")
+        mut g_wv_d = takes
+    }
+    mut g_wv_d = g_wv_d - takes
+    mut r = wa_add(lop, g_a, g_wv_d)
+    mut g_wv_d = g_wv_d + gives
+    if g_wv_d > 3 {
+        mut r = wa_unsupported("a .kernel holds at most 3 vectors on its stack")
+        mut g_wv_d = 3
+    }
+    mut g_wv_on = 1
+    mut r = 0
+}
+
+// One instruction of a .kernel on the web (see above).
+fn wa_k_ins(op: i64) (r: i64)
+{
+    let vk: i64 = 0
+    mut vk = 0
+    if (op == 64) | (op == 65) {
+        if (g_a >= 0) & (g_a < 4096) { mut vk = __mem_load(g_wv_kind + g_a * 8) }
+    }
+    if vk > 0 {
+        if op == 64 { mut r = wa_vec(640, 0, 1) } else { mut r = wa_vec(641, 1, 0) }
+    } else {
+        if op >= 400 {
+            if (op <= 402) | (op == 413) | (op == 418) { mut r = wa_vec(op + 200, 0, 1) }
+            if op == 403 { mut r = wa_vec(603, 1, 0) }
+            if (op >= 404) & (op <= 409) { mut r = wa_vec(op + 200, 2, 1) }
+            if (op >= 414) & (op <= 417) { mut r = wa_vec(op + 200, 2, 1) }
+            if op == 422 { mut r = wa_vec(622, 2, 1) }
+            if (op == 410) | (op == 420) | (op == 421) | (op == 423) { mut r = wa_vec(op + 200, 1, 1) }
+            if (op == 411) | (op == 412) | (op == 419) { mut r = wa_vec(op + 200, 1, 0) }
+        } else {
+            if (op >= 80) & (op <= 82) {
+                if g_wv_d != 0 {
+                    mut r = wa_unsupported("a vector on the stack at a branch is not available on the web")
+                }
+            }
+            mut r = wa_ins(op)
+        }
+    }
+    mut r = 0
+}
+
+
 // How many values operation op (with operands a and b) takes from the
 // operand stack.  The operations from 500 on are not DFVM instructions:
 //   500 a b  call function a of the host with b arguments
@@ -16823,6 +16953,9 @@ fn wa_ins(op: i64) (r: i64)
 //   524      the coroutine ends with the value on top
 //   525      the program never gets here
 //   526      thread_wait
+//   600 to 641   the vector operations of a .kernel (w_vec), which
+//            take an address (600 to 603, 613) or a number (618) and
+//            give a number (611, 612, 619)
 fn wa_pops(op: i64, a: i64, b: i64) (r: i64)
 {
     mut r = 0
@@ -16864,6 +16997,10 @@ fn wa_pops(op: i64, a: i64, b: i64) (r: i64)
         if op == 523 { mut r = b }
         if op == 524 { mut r = 1 }
         if op == 526 { mut r = 2 }
+        if op >= 600 {
+            mut r = 0
+            if (op <= 603) | (op == 613) | (op == 618) { mut r = 1 }
+        }
     }
 }
 
@@ -16888,6 +17025,10 @@ fn wa_pushes(op: i64) (r: i64)
     if op == 510 { mut r = 0 }
     if op == 524 { mut r = 0 }
     if op == 525 { mut r = 0 }
+    if op >= 600 {
+        mut r = 0
+        if (op == 611) | (op == 612) | (op == 619) { mut r = 1 }
+    }
 }
 
 // 1 when the program does not go on behind operation op.
@@ -17523,12 +17664,345 @@ fn w_binary(op: i64, i: i64) (r: i64)
     mut r = 0
 }
 
+// --- the vector operations of a kernel (see "kernel functions on the
+// web") ---
+
+// Local h (0 the lower half, 1 the upper one) of the vector local in
+// slot s, of depth k of the vector stack, and the two for a moment.
+fn wv_local(s: i64, h: i64) (r: i64)
+{
+    mut r = g_w_v0 + 2 * s + h
+}
+
+fn wv_stack(k: i64, h: i64) (r: i64)
+{
+    mut r = g_w_v0 + 2 * g_wv_slots + 2 * k + h
+}
+
+fn wv_tmp(j: i64) (r: i64)
+{
+    mut r = g_w_v0 + 2 * g_wv_slots + 6 + j
+}
+
+// An instruction of SIMD128: 0xFD and its number.
+fn w_simd(n: i64) (r: i64)
+{
+    mut r = w8(0xFD)
+    mut r = wu(n)
+}
+
+// v128.load (0) or v128.store (11) at the address in the local g_w_ka
+// plus off, which is taken as it is from 0 on (w_vaddr).
+fn w_vmem(n: i64, off: i64) (r: i64)
+{
+    mut r = w_simd(n)
+    mut r = wu(0)
+    mut r = wu(off)
+}
+
+// The address on top (an i64) into g_w_ka, with off added when it is
+// below 0.  Returns what remains of the offset.
+fn w_vaddr(off: i64) (r: i64)
+{
+    let rest: i64 = 0
+    let e: i64 = 0
+    mut rest = off
+    mut e = w8(0xA7)
+    if off < 0 {
+        mut e = w8(0x41)
+        mut e = ws(off)
+        mut e = w8(0x6A)
+        mut rest = 0
+    }
+    mut e = w_set(g_w_ka)
+    mut r = rest
+}
+
+// i8x16.shuffle of the two vectors on top: the 32-bit lanes e, e + 2,
+// e + 4 and e + 6 of the 8 they hold (e 0 the even lanes, 1 the odd).
+fn w_vshuffle_pairs(e: i64) (r: i64)
+{
+    let j: i64 = 0
+    let b: i64 = 0
+    mut r = w_simd(13)
+    mut j = 0
+    while j < 4 {
+        mut b = 0
+        while b < 4 {
+            mut r = w8((2 * j + e) * 4 + b)
+            mut b = b + 1
+        }
+        mut j = j + 1
+    }
+}
+
+// i8x16.shuffle of the two copies of a vector on top: its 32-bit lanes
+// from lane `from` on into lanes 0 and 1 (and again into 2 and 3).
+fn w_vshuffle_down(from: i64) (r: i64)
+{
+    let j: i64 = 0
+    let b: i64 = 0
+    mut r = w_simd(13)
+    mut j = 0
+    while j < 4 {
+        mut b = 0
+        while b < 4 {
+            mut r = w8((from + (j & 1)) * 4 + b)
+            mut b = b + 1
+        }
+        mut j = j + 1
+    }
+}
+
+// The 8 lanes of the vector at depth k folded into one, by the SIMD128
+// instruction n: lane j with lane j + 4, then j + 2, then j + 1 (the
+// order of f32x8.sum and f32x8.hmax).  Leaves the v128 whose lane 0 is
+// the result.
+fn w_vfold(k: i64, n: i64) (r: i64)
+{
+    mut r = w_get(wv_stack(k, 0))
+    mut r = w_get(wv_stack(k, 1))
+    mut r = w_simd(n)
+    mut r = w8(0x22)
+    mut r = wu(wv_tmp(0))
+    mut r = w_get(wv_tmp(0))
+    mut r = w_get(wv_tmp(0))
+    mut r = w_vshuffle_down(2)
+    mut r = w_simd(n)
+    mut r = w8(0x22)
+    mut r = wu(wv_tmp(0))
+    mut r = w_get(wv_tmp(0))
+    mut r = w_get(wv_tmp(0))
+    mut r = w_vshuffle_down(1)
+    mut r = w_simd(n)
+}
+
+// Two vectors at depths k and k + 1 into the one at k: the SIMD128
+// instruction n on each half, the second operand first when swap is 1.
+fn w_vbinary(k: i64, n: i64, swap: i64) (r: i64)
+{
+    let h: i64 = 0
+    mut h = 0
+    while h < 2 {
+        if swap == 1 {
+            mut r = w_get(wv_stack(k + 1, h))
+            mut r = w_get(wv_stack(k, h))
+        } else {
+            mut r = w_get(wv_stack(k, h))
+            mut r = w_get(wv_stack(k + 1, h))
+        }
+        mut r = w_simd(n)
+        mut r = w_set(wv_stack(k, h))
+        mut h = h + 1
+    }
+}
+
+// The SIMD128 instruction n on each half of the vector at depth k.
+fn w_vunary(k: i64, n: i64) (r: i64)
+{
+    let h: i64 = 0
+    mut h = 0
+    while h < 2 {
+        mut r = w_get(wv_stack(k, h))
+        mut r = w_simd(n)
+        mut r = w_set(wv_stack(k, h))
+        mut h = h + 1
+    }
+}
+
+// The 32-bit lanes added in pairs, those of the two v128 in the locals
+// x and y: lanes 0 + 1, 2 + 3 of x, then of y.
+fn w_vpairs(x: i64, y: i64) (r: i64)
+{
+    mut r = w_get(x)
+    mut r = w_get(y)
+    mut r = w_vshuffle_pairs(0)
+    mut r = w_get(x)
+    mut r = w_get(y)
+    mut r = w_vshuffle_pairs(1)
+    mut r = w_simd(174)
+}
+
+// A vector operation (600 to 641, see "kernel functions on the web"): a is
+// its operand (an offset, a count of bits, a slot), k the depth of the
+// vector stack where it starts.  The numbers are those of SIMD128.
+fn w_vec(op: i64, a: i64, k: i64) (r: i64)
+{
+    let h: i64 = 0
+    let off: i64 = 0
+    if op == 640 {
+        mut h = 0
+        while h < 2 {
+            mut r = w_get(wv_local(a, h))
+            mut r = w_set(wv_stack(k, h))
+            mut h = h + 1
+        }
+    }
+    if op == 641 {
+        mut h = 0
+        while h < 2 {
+            mut r = w_get(wv_stack(k, h))
+            mut r = w_set(wv_local(a, h))
+            mut h = h + 1
+        }
+    }
+    if op == 600 {
+        // f32x8.splat: f64.reinterpret_i64, f32.demote_f64, f32x4.splat
+        mut r = w8(0xBF)
+        mut r = w8(0xB6)
+        mut r = w_simd(19)
+        mut r = w8(0x22)
+        mut r = wu(wv_stack(k, 0))
+        mut r = w_set(wv_stack(k, 1))
+    }
+    if op == 618 {
+        // i32x8.splat: i32.wrap_i64, i32x4.splat
+        mut r = w8(0xA7)
+        mut r = w_simd(17)
+        mut r = w8(0x22)
+        mut r = wu(wv_stack(k, 0))
+        mut r = w_set(wv_stack(k, 1))
+    }
+    if (op == 601) | (op == 613) {
+        // 32 bytes at the address plus a
+        mut off = w_vaddr(a)
+        mut r = w_get(g_w_ka)
+        mut r = w_vmem(0, off)
+        mut r = w_set(wv_stack(k, 0))
+        mut r = w_get(g_w_ka)
+        mut r = w_vmem(0, off + 16)
+        mut r = w_set(wv_stack(k, 1))
+    }
+    if op == 602 {
+        // f32x8.load_bf16: 16 bytes, every 2 the upper half of an f32
+        // (i32x4.extend_low_i16x8_u, extend_high, i32x4.shl by 16)
+        mut off = w_vaddr(a)
+        mut r = w_get(g_w_ka)
+        mut r = w_vmem(0, off)
+        mut r = w8(0x22)
+        mut r = wu(wv_tmp(0))
+        mut r = w_simd(169)
+        mut r = w8(0x41)
+        mut r = ws(16)
+        mut r = w_simd(171)
+        mut r = w_set(wv_stack(k, 0))
+        mut r = w_get(wv_tmp(0))
+        mut r = w_simd(170)
+        mut r = w8(0x41)
+        mut r = ws(16)
+        mut r = w_simd(171)
+        mut r = w_set(wv_stack(k, 1))
+    }
+    if op == 603 {
+        mut off = w_vaddr(a)
+        mut r = w_get(g_w_ka)
+        mut r = w_get(wv_stack(k, 0))
+        mut r = w_vmem(11, off)
+        mut r = w_get(g_w_ka)
+        mut r = w_get(wv_stack(k, 1))
+        mut r = w_vmem(11, off + 16)
+    }
+    // f32x4.add, sub, mul, div; min and max are pmin and pmax with the
+    // operands the other way round: a < b ? a : b and a > b ? a : b
+    if op == 604 { mut r = w_vbinary(k, 228, 0) }
+    if op == 605 { mut r = w_vbinary(k, 229, 0) }
+    if op == 606 { mut r = w_vbinary(k, 230, 0) }
+    if op == 607 { mut r = w_vbinary(k, 231, 0) }
+    if op == 608 { mut r = w_vbinary(k, 234, 1) }
+    if op == 609 { mut r = w_vbinary(k, 235, 1) }
+    // i32x4.add, i32x4.sub, v128.xor
+    if op == 616 { mut r = w_vbinary(k, 174, 0) }
+    if op == 617 { mut r = w_vbinary(k, 177, 0) }
+    if op == 622 { mut r = w_vbinary(k, 81, 0) }
+    // f32x4.sqrt, f32x4.convert_i32x4_s, i32x4.trunc_sat_f32x4_s
+    if op == 610 { mut r = w_vunary(k, 227) }
+    if op == 620 { mut r = w_vunary(k, 250) }
+    if op == 621 { mut r = w_vunary(k, 248) }
+    if op == 623 {
+        // i32x8.rotl a: shl a, shr_u 32 - a, or
+        mut h = 0
+        while h < 2 {
+            mut r = w_get(wv_stack(k, h))
+            mut r = w8(0x22)
+            mut r = wu(wv_tmp(0))
+            mut r = w8(0x41)
+            mut r = ws(a)
+            mut r = w_simd(171)
+            mut r = w_get(wv_tmp(0))
+            mut r = w8(0x41)
+            mut r = ws(32 - a)
+            mut r = w_simd(173)
+            mut r = w_simd(80)
+            mut r = w_set(wv_stack(k, h))
+            mut h = h + 1
+        }
+    }
+    if op == 611 {
+        // f32x8.sum: f32x4.add, then lane 0 (f32x4.extract_lane) as an f64
+        mut r = w_vfold(k, 228)
+        mut r = w_simd(31)
+        mut r = w8(0)
+        mut r = w8(0xBB)
+        mut r = w8(0xBD)
+    }
+    if op == 612 {
+        // f32x8.hmax: pmax(x, y) is y when x < y
+        mut r = w_vfold(k, 235)
+        mut r = w_simd(31)
+        mut r = w8(0)
+        mut r = w8(0xBB)
+        mut r = w8(0xBD)
+    }
+    if op == 619 {
+        // i32x8.sum: i32x4.add, lane 0 (i32x4.extract_lane), the sign
+        // extended
+        mut r = w_vfold(k, 174)
+        mut r = w_simd(27)
+        mut r = w8(0)
+        mut r = w8(0xAC)
+    }
+    if op == 615 {
+        // i32x8.hadd: the pairs of a, then those of b
+        mut r = w_vpairs(wv_stack(k, 0), wv_stack(k, 1))
+        mut r = w_set(wv_stack(k, 0))
+        mut r = w_vpairs(wv_stack(k + 1, 0), wv_stack(k + 1, 1))
+        mut r = w_set(wv_stack(k, 1))
+    }
+    if op == 614 {
+        // i8x32.dot4: for each half, the bytes made i16
+        // (i16x8.extend_low_i8x16_s, _high), multiplied and added in
+        // pairs (i32x4.dot_i16x8_s), then those sums in pairs
+        mut h = 0
+        while h < 2 {
+            mut r = w_get(wv_stack(k, h))
+            mut r = w_simd(135)
+            mut r = w_get(wv_stack(k + 1, h))
+            mut r = w_simd(135)
+            mut r = w_simd(186)
+            mut r = w_set(wv_tmp(0))
+            mut r = w_get(wv_stack(k, h))
+            mut r = w_simd(136)
+            mut r = w_get(wv_stack(k + 1, h))
+            mut r = w_simd(136)
+            mut r = w_simd(186)
+            mut r = w_set(wv_tmp(1))
+            mut r = w_vpairs(wv_tmp(0), wv_tmp(1))
+            mut r = w_set(wv_stack(k, h))
+            mut h = h + 1
+        }
+    }
+    mut r = 0
+}
+
 // The operations from 500 on (see wa_pops).
 fn w_own(op: i64, a: i64, b: i64, i: i64) (r: i64)
 {
     let d: i64 = 0
     let k: i64 = 0
     mut d = g_w_d
+    if op >= 600 {
+        mut r = w_vec(op, a, b)
+    }
     if op == 500 {
         mut r = w8(0x10)
         mut r = wu(g_wh_imps + __mem_load(g_wh_imp + a * 8) - 1)
@@ -18095,13 +18569,28 @@ fn wa_function() (r: i64)
         mut g_w_pc = slots + 2 + g_w_max
         mut g_w_fr = g_w_pc + 1
         mut g_w_sv = g_w_pc + 2
+        mut g_w_ka = g_w_pc + 3
+        mut g_w_v0 = g_w_pc + 4
+        mut g_wv_slots = slots
         __mem_store(g_w_body + 8, 0)
-        // the locals: i64 for the slots and the stack, three i32
-        mut r = w8(2)
+        // the locals: i64 for the slots and the stack, three i32; a
+        // kernel with vectors has a fourth i32 and its v128
+        if (g_kern == 1) & (g_wv_on == 1) {
+            mut r = w8(3)
+        } else {
+            mut r = w8(2)
+        }
         mut r = wu(slots - params + 2 + g_w_max)
         mut r = w8(0x7E)
-        mut r = w8(3)
-        mut r = w8(0x7F)
+        if (g_kern == 1) & (g_wv_on == 1) {
+            mut r = w8(4)
+            mut r = w8(0x7F)
+            mut r = wu(2 * slots + 8)
+            mut r = w8(0x7B)
+        } else {
+            mut r = w8(3)
+            mut r = w8(0x7F)
+        }
         if g_w_al == 1 {
             mut r = w8(0x23)
             mut r = w8(0)
@@ -18172,7 +18661,7 @@ fn wa_func_end() (r: i64)
 {
     if g_phase == 2 {
         if g_w_dry == 0 {
-            if g_w_drop + g_kern == 0 { mut r = wa_function() }
+            if g_w_drop == 0 { mut r = wa_function() }
         }
     }
     mut g_wi_n = g_wi_base

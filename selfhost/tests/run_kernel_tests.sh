@@ -14,6 +14,9 @@
 #   - wrong .loop and .bound lines are refused;
 #   - the kernels of examples/kernels.al, written in alang, give the bits
 #     of the assembler's kernels (examples/kernels_check.al);
+#   - with deno, the same programs of vector instructions, random
+#     functions and loops as WebAssembly modules (--target=web): the same
+#     bits, pairs and output as the machine code;
 #   - register functions (dfvm/ASSEMBLY.md, "Register functions"): random
 #     functions print the same with their values in registers
 #     (--registers=1) and on the machine stack (--registers=0), every
@@ -281,6 +284,46 @@ case "$(uname -m)" in
         ;;
 esac
 run_regs "$(uname -m)"
+
+# run_web: the vector instructions, the random functions and loops as
+# WebAssembly modules (--target=web), run with deno: the bits of
+# ops.expect, the same pairs, and the same output as the machine code
+run_web() {
+    local asm kind name wasm out
+    for asm in "$TMPDIR/ops.dfasm" "$TMPDIR"/r*/random.dfasm "$TMPDIR"/r*/loops.dfasm; do
+        case "$asm" in
+            */ops.dfasm) kind=ops; name="vector instructions" ;;
+            */random.dfasm) kind=pairs; name="random functions, seed ${asm#$TMPDIR/r}"; name="${name%/random.dfasm}" ;;
+            *) kind=pairs; name="random loops, seed ${asm#$TMPDIR/r}"; name="${name%/loops.dfasm}" ;;
+        esac
+        wasm="${asm%.dfasm}.wasm"
+        out="${asm%.dfasm}.web"
+        if "$DFVM_AS" "$asm" "$wasm" --exec --target=web > "$wasm.log" 2>&1; then
+            perl -e 'alarm 120; exec @ARGV' deno run -A "$ROOT/selfhost/tests/web_run.js" "$wasm" < /dev/null > "$out" 2>&1
+            verdict "$name, the web" $kind "$out"
+            if [ $kind = pairs ]; then
+                "$DFVM_AS" "$asm" "$asm.native" --exec > /dev/null 2>&1 && "$asm.native" > "$out.native" 2>&1
+                if cmp -s "$out" "$out.native"; then
+                    echo "PASS: $name, the web prints what the machine code prints"
+                    PASS=$((PASS + 1))
+                else
+                    echo "FAIL: $name, the web prints other values than the machine code"
+                    FAIL=$((FAIL + 1))
+                fi
+            fi
+        else
+            echo "FAIL: $name, the web - dfvm-as --target=web did not write the module"
+            tail -3 "$wasm.log"
+            FAIL=$((FAIL + 1))
+        fi
+    done
+}
+if command -v deno > /dev/null 2>&1; then
+    run_web
+else
+    echo "SKIP: kernel functions on the web (no deno)"
+    SKIP=$((SKIP + 1))
+fi
 
 # check_report NAME MESSAGE STATUS: --functions says of the program on
 # standard input what MESSAGE says, and the program ends with STATUS

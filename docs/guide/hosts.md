@@ -52,8 +52,54 @@ web"):
 
 - One thread: `__thread_spawn` fails, `__par_for` runs its parts one after
   the other, a scheduler runs its coroutines on that thread.
-- No sockets, no `__syscall`, no vector builtins, no `kernel fn` (errors
-  of the assembler where the program can reach them).
+- No sockets, no `__syscall`, no vector builtins (errors of the
+  assembler where the program can reach them). A `kernel fn` runs, with
+  its vectors as those of WebAssembly (SIMD128), so `x25519`,
+  `secure_seal`, `secure_open` and the rest of `lib/secure.al`, and
+  `lib/mlkem.al`, work in a page; only the connections of `lib/secure.al`
+  need sockets.
+
+<!-- check: web -->
+```alang
+import "lib/secure.al"
+
+kernel fn sum8(a: [f32]) (r: f32) {
+    let acc: f32x8 = 0.0
+    let i: i64 = 0
+    while i + 8 <= a.len {
+        mut acc = acc + load(f32x8, a, i)
+        mut i = i + 8
+    }
+    mut r = sum(acc)
+}
+
+fn main() (r: i64) {
+    let v: [f32] = make([f32], 16)
+    for i in 0..16 { mut v[i] = i }
+    println(sum8(v))                             // a kernel fn on the web
+    // two key pairs of X25519 (lib/secure.al) give one shared secret
+    let a: [u8] = make([u8], 32)
+    let b: [u8] = make([u8], 32)
+    let base: [u8] = make([u8], 32)
+    mut base[0] = 9
+    let e: i64 = __random(a.ptr, 32) + __random(b.ptr, 32)
+    let pa: [u8] = make([u8], 32)
+    let pb: [u8] = make([u8], 32)
+    mut e = x25519(pa, a, base) + x25519(pb, b, base)
+    let s1: [u8] = make([u8], 32)
+    let s2: [u8] = make([u8], 32)
+    mut e = x25519(s1, a, pb) + x25519(s2, b, pa)
+    let same: i64 = 1
+    for i in 0..32 { if s1[i] != s2[i] { mut same = 0 } }
+    println(same)
+    mut r = 0
+}
+```
+
+```output
+120.0
+1
+```
 - Files are in memory (`MemoryFiles` of `alang.js`, or the option
   `files`); output goes to `print` of the options, or the console.
 - Nothing may wait inside a call from the host: give the host a function

@@ -2,11 +2,18 @@
 """Check lib/secure.al, lib/mlkem.al and lib/sha3.al against
 lib/tests/noise.py, which is checked against the vectors of RFC 7748, RFC
 8439 and the Noise vectors of cacophony, and against the ML-KEM of deno
-(mlkem_check.js), and against hashlib: secure_check.py PROGRAM PORT"""
+(mlkem_check.js), and against hashlib:
+
+    secure_check.py PROGRAM PORT [MODULE RUNNER]
+
+With MODULE (secure_test.al for --target=web) and RUNNER
+(selfhost/tests/web_run.js), the pieces (X25519, ChaCha20-Poly1305,
+SHA-3, ML-KEM) are checked in the module too, run with deno."""
 import hashlib, socket, struct, subprocess, sys, time
 import noise
 
 prog, port = sys.argv[1], int(sys.argv[2])
+web = sys.argv[3:5]
 token = b'0123456789abcdef0123456789abcdef'
 fails = 0
 count = 0
@@ -25,32 +32,40 @@ check(f'noise.py itself: {wrong}', wrong is None)
 
 # the pieces
 data = bytes((i * 7 + i // 3 + i // 1000) & 255 for i in range(65536))
-got = subprocess.run([prog, 'vectors'], capture_output=True, text=True).stdout.split()
 digest = lambda i: hashlib.sha256(struct.pack('<Q', i)).digest()
-for i in range(40):
-    check(f'X25519 number {i}', got[i:i + 1] == [noise.x25519(digest(2 * i), digest(2 * i + 1)).hex()])
-for k in range(330):
-    n = k if k <= 320 else 65519 - (k - 321) * 1000
-    want = hashlib.sha256(noise.seal(digest(k), k * 4294967297, data[:k % 40], data[:n])).hexdigest()
-    check(f'a text of {n} bytes', got[40 + 2 * k:41 + 2 * k] == [want])
-    check(f'reading a text of {n} bytes, and refusing changed ones', got[41 + 2 * k:42 + 2 * k] == ['1'])
 
 
-got = subprocess.run([prog, 'kem'], capture_output=True, text=True).stdout.split()
-for k in range(300):
-    want = hashlib.sha3_256(data[:k]).digest() + hashlib.sha3_512(data[:k]).digest() \
-        + hashlib.shake_128(data[:k]).digest(k + 1) + hashlib.shake_256(data[:k]).digest(k + 1)
-    check(f'SHA-3 of {k} bytes', got[k:k + 1] == [hashlib.sha256(want).hexdigest()])
-for i in range(20):
-    ek, dk = noise.kem_keys(digest(4 * i) + digest(4 * i + 1))
-    c, key = noise.kem_wrap(ek, digest(4 * i + 2))
-    check(f'keys of ML-KEM number {i}', got[300 + 4 * i:301 + 4 * i] == [hashlib.sha256(ek + dk).hexdigest()])
-    check(f'a wrapped secret {i}', got[301 + 4 * i:302 + 4 * i] == [hashlib.sha256(c + key).hexdigest()])
-    check(f'an unwrapped secret {i}', got[302 + 4 * i:303 + 4 * i] == [key.hex()])
-    bad = bytearray(c)
-    bad[i * 57] ^= 1 << (i & 7)
-    check(f'a changed wrapped secret {i}', got[303 + 4 * i:304 + 4 * i] == [noise.kem_unwrap(dk, bytes(bad)).hex()] != [key.hex()])
-check('a wrong key of ML-KEM', got[380:] == ['0', '0', '1'])
+def pieces(cmd, where):
+    got = subprocess.run(cmd + ['vectors'], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.split()
+    for i in range(40):
+        check(f'X25519 number {i}{where}', got[i:i + 1] == [noise.x25519(digest(2 * i), digest(2 * i + 1)).hex()])
+    for k in range(330):
+        n = k if k <= 320 else 65519 - (k - 321) * 1000
+        want = hashlib.sha256(noise.seal(digest(k), k * 4294967297, data[:k % 40], data[:n])).hexdigest()
+        check(f'a text of {n} bytes{where}', got[40 + 2 * k:41 + 2 * k] == [want])
+        check(f'reading a text of {n} bytes, and refusing changed ones{where}', got[41 + 2 * k:42 + 2 * k] == ['1'])
+
+    got = subprocess.run(cmd + ['kem'], capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.split()
+    for k in range(300):
+        want = hashlib.sha3_256(data[:k]).digest() + hashlib.sha3_512(data[:k]).digest() \
+            + hashlib.shake_128(data[:k]).digest(k + 1) + hashlib.shake_256(data[:k]).digest(k + 1)
+        check(f'SHA-3 of {k} bytes{where}', got[k:k + 1] == [hashlib.sha256(want).hexdigest()])
+    for i in range(20):
+        ek, dk = noise.kem_keys(digest(4 * i) + digest(4 * i + 1))
+        c, key = noise.kem_wrap(ek, digest(4 * i + 2))
+        check(f'keys of ML-KEM number {i}{where}', got[300 + 4 * i:301 + 4 * i] == [hashlib.sha256(ek + dk).hexdigest()])
+        check(f'a wrapped secret {i}{where}', got[301 + 4 * i:302 + 4 * i] == [hashlib.sha256(c + key).hexdigest()])
+        check(f'an unwrapped secret {i}{where}', got[302 + 4 * i:303 + 4 * i] == [key.hex()])
+        bad = bytearray(c)
+        bad[i * 57] ^= 1 << (i & 7)
+        check(f'a changed wrapped secret {i}{where}', got[303 + 4 * i:304 + 4 * i] == [noise.kem_unwrap(dk, bytes(bad)).hex()] != [key.hex()])
+    check(f'a wrong key of ML-KEM{where}', got[380:] == ['0', '0', '1'])
+
+
+pieces([prog], '')
+if web:
+    # the kernel functions of the libraries as WebAssembly
+    pieces(['deno', 'run', '-A', web[1], web[0]], ' (the web)')
 
 
 def start(*args):

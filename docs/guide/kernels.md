@@ -13,9 +13,11 @@ numbers gets its speed three ways, which combine:
 | kernel functions (`kernel fn`) | your own loops, with vectors of 8 floats, more locals in registers and loops without checks | [below](#kernel-functions) |
 | threads (`__par_for`) | the same loop on every core | [concurrency](concurrency.md#threads-and-atomic-memory) |
 
-The vector builtins and kernel functions are machine code only: the
-interpreter does not run them, and for the web (`--target=web`) they are
-errors of the assembler. On the web `__par_for` runs its parts one after
+The vector builtins are machine code only: the interpreter does not run
+them, and for the web (`--target=web`) they are errors of the
+assembler. Kernel functions are machine code or WebAssembly: on the web
+their vectors are those of WebAssembly (SIMD128), two for each vector of
+8, with the same bits. On the web `__par_for` runs its parts one after
 the other on its one thread. The results are the same
 bits on every processor (NEON on aarch64, SSE2 and AVX2 on x86-64),
 except for the sign and payload of a NaN.
