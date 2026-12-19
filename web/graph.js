@@ -138,7 +138,16 @@ class Part {
 
     async begin(about) {
         const { daemon, key } = this;
-        about ??= await this.about();
+        if (!about) {
+            try {
+                about = await this.about();
+            } catch (e) {
+                // No answer at all, and the client knows where else the
+                // graph may be: its standby may have taken it over.
+                if (e.status || !this.hints.length || this.over) throw e;
+                return this.again(e);
+            }
+        }
         this.host = about.host;
         this.group = about.group;
         this.watched = "standby" in about;
@@ -382,7 +391,9 @@ class Part {
 //            back when it can.  When it is a host of a group, others do its
 //            work until then, and ready comes again.  Outside groups only a
 //            graph with a standby waits for a page, and this part goes on
-//            where it was.
+//            where it was.  A part that the client of such a graph made
+//            looks for it on the standby too when the daemon never
+//            answered.
 //
 // `result` of what it gives is a promise: { host, sent, received, away }
 // with the bytes over the connection when the graph has ended well, an error

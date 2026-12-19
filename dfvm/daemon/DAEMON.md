@@ -643,7 +643,8 @@ const { status, detail, host, edges } = await run.result;
 - `standby` is that of the request ("A graph that outlives its daemon").
   The client and the parts of the page then go to the standby by
   themselves when the daemon is lost, a part outside of a group without a
-  new start. `event` gets the lines `standby`, `takeover` and `away` too.
+  new start, and also a part that had no answer at all from the daemon
+  yet. `event` gets the lines `standby`, `takeover` and `away` too.
   A daemon that says nothing for `settings.silent` seconds (20, from
   `dfvm.js`) counts as lost. The last line, and so `result`, is the same as
   ever; when neither daemon answers for a minute, it is an error.

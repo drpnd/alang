@@ -173,6 +173,30 @@ for (const [name, options] of Object.entries({
     check("it stops", await within(10, async () => !(await a.runs()).length), await a.runs());
 }
 
+// the same before the page has its first answer: the first question of the
+// part waits until the daemon is silent (on a busy machine it may come that
+// late), and the part finds the graph on the standby
+{
+    const plain = globalThis.fetch, about = a.url + "/v1/graphs/";
+    let go_on;
+    const silent = new Promise((f) => go_on = f);
+    globalThis.fetch = async (url, options) => {
+        const s = String(url);
+        if (s.startsWith(about) && !s.slice(about.length).includes("/") && !options?.method) await silent;
+        return plain(url, options);
+    };
+    const r = await go([3000, 4, 3], { join: { near: worker }, hosts: { workers: [b.place, c.place] } }, onStandby((run, m, n) => {
+        if (n === 1) {
+            a.p.kill("SIGSTOP");
+            go_on();
+        }
+    }));
+    globalThis.fetch = plain;
+    check("a silent daemon before the first answer", right(r, 3000) && r.url === b.url, r);
+    a.p.kill("SIGCONT");
+    check("it stops too", await within(10, async () => !(await a.runs()).length), await a.runs());
+}
+
 // the page stops the graph, wherever it runs
 {
     const stopped = async (name, act) => {
