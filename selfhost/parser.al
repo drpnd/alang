@@ -1286,6 +1286,12 @@ fn lex_op(c: i32) (r: i64)
             if n == 61 { mut code = 11581 }
         }
         if c == 42 { if n == 61 { mut code = 10813 } }
+        // */ ends no comment here; a*/*c*/b is a * b with a comment
+        if c == 42 {
+            if n == 47 {
+                if peek(2) != 42 { mut r = lex_error("a */ without a /* before it") }
+            }
+        }
         if c == 47 { if n == 61 { mut code = 12093 } }
         if c == 37 { if n == 61 { mut code = 9533 } }
         if c == 124 { if n == 124 { mut code = 31870 } if n == 62 { mut code = 31862 } }
@@ -1308,6 +1314,40 @@ fn lex_op(c: i32) (r: i64)
     if code != c { mut g_pos = g_pos + 1 }
     mut r = emit_tok(4, code)
     mut r = next_ch()
+}
+
+// A block comment, /* ... */: g_pos is at its '/'.  Block comments nest,
+// as in Rust: each /* inside needs a */ of its own, so a comment can be put
+// around code that has comments.  Strings and // mean nothing inside one.
+// A file that ends inside one is an error at the line where it begins.
+// The character after the comment is the result.
+fn lex_block_comment() (r: i64)
+{
+    let line: i64 = 0
+    let depth: i64 = 1
+    let c: i32 = 0
+    let e: i64 = 0
+    mut line = g_line
+    mut g_pos = g_pos + 1
+    mut c = next_ch()
+    while depth > 0 {
+        if g_pos >= g_size {
+            mut e = error_at((g_cur_file << 24) + line, "a block comment without its closing */", 0)
+            mut depth = 0
+        } else {
+            if c == 42 && peek(1) == 47 {
+                mut g_pos = g_pos + 1
+                mut depth = depth - 1
+            } else {
+                if c == 47 && peek(1) == 42 {
+                    mut g_pos = g_pos + 1
+                    mut depth = depth + 1
+                }
+            }
+            mut c = next_ch()
+        }
+    }
+    mut r = c
 }
 
 fn lex() (r: i64)
@@ -1353,19 +1393,7 @@ fn lex() (r: i64)
                             mut c = skip_ws(c)
                         } else {
                             if n == 42 {
-                                mut g_pos = g_pos + 1
-                                mut c = next_ch()
-                                while g_pos < g_size {
-                                    if c == 42 {
-                                        let n2: i32 = 0
-                                        mut n2 = peek(1)
-                                        if n2 == 47 {
-                                            mut g_pos = g_pos + 1
-                                            mut c = next_ch()
-                                            break
-                                        } else { mut c = next_ch() }
-                                    } else { mut c = next_ch() }
-                                }
+                                mut c = lex_block_comment()
                                 mut c = skip_ws(c)
                             } else {
                                 mut c = lex_op(c)

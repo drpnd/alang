@@ -157,6 +157,13 @@ check('rename', PIPE, P => api.gvEdEdge(P.GD, edgeOf(P, 'work'), {name: 'jobs'})
 check('name an edge', PIPE, P => api.gvEdEdge(P.GD, anonOf(P, 'square', 'print'), {name: 'squares', cap: '4'}),
     {shape: 'numbers(>~) twice(~>work) square(work>squares) print(squares>)',
         text: ['squares = chan<i64>(4)', 'work |> square |> squares', 'squares |> print'], prints: ['4', '16', '36']});
+// A block comment that begins after a statement and ends on a later line:
+// what is written after the statement goes behind the comment, not in it.
+check('name an edge after a block comment', PIPE.replace('    work = chan<i64>(8)\n',
+        '    work = chan<i64>(8) /* the doubled numbers, /* nested */\n       one by one */\n'),
+    P => api.gvEdEdge(P.GD, anonOf(P, 'square', 'print'), {name: 'squares', cap: '4'}),
+    {shape: 'numbers(>~) twice(~>work) square(work>squares) print(squares>)',
+        text: ['one by one */\n    squares = chan<i64>(4)', 'squares |> print'], prints: ['4', '16', '36']});
 check('an edge without a name stays so', PIPE, P => {
     const e = api.gvEdEdge(P.GD, anonOf(P, 'square', 'print'), {name: '', type: 'i64', cap: '8'});
     expect('an edge without a name: no change when nothing changes', e.length == 0, JSON.stringify(e));
@@ -176,6 +183,11 @@ check('insert on an edge without a name', PIPE, P => api.gvEdInsert(P.GD, anonOf
         text: 'numbers(n) |> @right/square |> twice |> work', prints: ['4', '64', '324']});
 check('insert a new coroutine', PIPE, P => api.gvEdInsert(P.GD, anonOf(P, 'square', 'print'), {fn: 'relay', stub: true}),
     {text: ['coro relay(from: chan<i64>, to: chan<i64>) {', 'work |> square |> relay |> print'], prints: ['4', '16', '36']});
+// the line of the graph begins in a block comment: the new coroutine goes
+// behind the comment, not in it
+check('insert a new coroutine after a block comment', PIPE.replace('graph main {', '/* the graph\n   that runs */ graph main {'),
+    P => api.gvEdInsert(P.GD, anonOf(P, 'square', 'print'), {fn: 'relay', stub: true}),
+    {text: ['that runs */ coro relay(from: chan<i64>, to: chan<i64>) {', 'work |> square |> relay |> print'], prints: ['4', '16', '36']});
 check('insert a name that is taken', PIPE, P => api.gvEdInsert(P.GD, edgeOf(P, 'work'), {fn: 'square', stub: true}), {throws: 'is taken'});
 check('insert what does not fit', PIPE, P => api.gvEdInsert(P.GD, edgeOf(P, 'work'), {fn: 'join'}), {throws: 'does not read one channel'});
 

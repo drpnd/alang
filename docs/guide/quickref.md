@@ -105,6 +105,7 @@ one argument
 
 | | |
 |---|---|
+| comments | `// to the end of the line`, `/* over lines */`; block comments nest: `/* a /* b */ c */` is one |
 | declare | `let x: i64 = 0` (type optional: `let x = 0`) |
 | assign | `mut x = x + 1`, `mut a[i] = v`, `mut p.x = v`; also `+= -= *= /= %= &= \|= ^= <<= >>=` with `mut` |
 | numbers | `42`, `-7`, `0xff`, `0b101`, `'a'`, `1.5`, `2e-3`; no `1_000` |

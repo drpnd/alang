@@ -248,6 +248,7 @@ new var class func import true false null nil""".split())
 
 TOKEN = re.compile(r"""
     (?P<c>//[^\n]*)
+  | (?P<bc>/\*)
   | (?P<s>"(?:\\.|[^"\\\n])*")
   | (?P<ch>'(?:\\.|[^'\\\n])')
   | (?P<n>\b(?:0x[0-9a-fA-F]+|0b[01]+|\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\b)
@@ -258,6 +259,20 @@ TOKEN = re.compile(r"""
 
 def span(cls, text):
     return f'<span class="{cls}">{html.escape(text)}</span>'
+
+
+def comment_end(code, i, nest):
+    """The end of the block comment that begins at i: behind its */, or the
+    end of the code.  In alang (and Swift) block comments nest."""
+    depth, i = 1, i + 2
+    while i < len(code) and depth > 0:
+        if code.startswith("*/", i):
+            depth, i = depth - 1, i + 2
+        elif nest and code.startswith("/*", i):
+            depth, i = depth + 1, i + 2
+        else:
+            i += 1
+    return i
 
 
 def highlight(code, lang):
@@ -279,9 +294,17 @@ def highlight(code, lang):
         return html.escape(code)
     out = []
     pos = 0
-    for m in TOKEN.finditer(code):
+    while True:
+        m = TOKEN.search(code, pos)
+        if not m:
+            break
         out.append(html.escape(code[pos:m.start()]))
         kind, text = m.lastgroup, m.group(0)
+        if kind == "bc":
+            end = comment_end(code, m.start(), lang in ("alang", "swift"))
+            out.append(span("c", code[m.start():end]))
+            pos = end
+            continue
         if kind == "w":
             if text in words:
                 out.append(span("k", text))

@@ -58,7 +58,30 @@ one
 two
 ```
 
-Comments are `// to the end of the line` and `/* between these */`.
+Comments are `// to the end of the line` and `/* between these */`, also
+over lines. Block comments nest, as in Rust, so a `/* */` can go around
+code that has comments of its own; every `/*` needs its `*/`:
+
+```alang
+fn main() (r: i64) {
+    let total: i64 = 2 /* a pair */ * 21
+    /* left out for now:
+    println(0)          // the old answer
+    /* println(1) */
+    */
+    println(total)
+    mut r = 0
+}
+```
+
+```output
+42
+```
+
+Inside a block comment `//` and quotes mean nothing: `/* "*/" */` ends at
+the first `*/`. A file that ends in a block comment is an error at the line
+where it begins, and so is a `*/` outside of one (`SYNTAX.md`, "Comments").
+
 Statements end at the end of the line. A `;` between two statements on one
 line is allowed and not needed.
 

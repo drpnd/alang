@@ -2140,6 +2140,57 @@ compile_fails "error_zero_byte_in_a_string" \
     'fn main() (r: i32) { __print_str("a\x00b") mut r = 0 }' \
     "a string cannot hold a zero byte"
 
+# Comments (SYNTAX.md, "Comments"): // to the end of the line, and /* */,
+# which nest as in Rust, so that a comment can go around code that has
+# comments; // means nothing inside one, and a*/*c*/b is a * b with a
+# comment between.
+compile_and_run "block_comments" \
+    '/* before the program */ /**/ /***/ /*/ still in */
+fn main() (r: i32) {
+    let a: i64 = 6 /* inline */ * 7
+    println(a)
+    /* around code that has comments:
+    println(1) // not printed
+    /* println(2) */
+    println(3)
+    */
+    println(a*/*times*/2)
+    println("/* a string */") // /* in a line comment
+    /* // */ println(4)
+    let x: i64 = 1 /* over
+        lines */ + 2
+    println(x)
+    /*
+     * a block
+     * /* nested */
+     */
+    mut r = 0
+}
+/* at the end */' \
+    "4284/*astring*/43"
+
+compile_fails "error_block_comment_not_closed" \
+    'fn main() (r: i32) {
+    mut r = 0
+}
+/* never closed
+fn f() (r: i64) { mut r = 1 }' \
+    "line 4: a block comment without its closing"
+
+# the line where the outer comment begins: the inner one is closed
+compile_fails "error_nested_block_comment_not_closed" \
+    'fn main() (r: i32) {
+    /* one /* two */
+    mut r = 0
+}' \
+    "line 2: a block comment without its closing"
+
+compile_fails "error_block_comment_end_without_its_begin" \
+    'fn main() (r: i32) {
+    mut r = 0 */ 1
+}' \
+    "line 2: a \*/ without a /\* before it"
+
 # The value of the last expression is the result only when the function
 # never assigns its result variable (design document 05, D2): f and h
 # keep the r they set.

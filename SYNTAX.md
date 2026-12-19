@@ -38,6 +38,16 @@ They are marked `(* planned *)`, and the compiler rejects them.
     digit =
             "0"..."9"
 
+    (* COMMENTS: between two tokens, as spaces and line breaks are *)
+
+    comment =
+            "//" <any character except for NEWLINE>*
+            | blockcomment
+
+    blockcomment =
+            "/*" ( <any character> | blockcomment )* "*/"
+            (* block comments nest; the first */ ends the innermost *)
+
     (* LITERALS *)
 
     string =
@@ -528,6 +538,36 @@ later and mean nothing yet. Every other word may be a name: the types
 in one place only (`region` and `spawn` before a block or a node,
 `kernel` before `fn`, `node`, `type`, `as`, `export`), and the names of
 `make`, `free` and `view`.
+
+### Comments
+
+A comment can stand wherever a space can. `//` begins one that runs to the
+end of the line, and `/*` one that runs to its `*/`, also over lines:
+
+```alang
+/* The sum of a pair,
+   both parts of it. */
+fn pair_sum(a: i64, b: i64) (r: i64) {
+    mut r = a /* the first */ + b      // and the second
+}
+```
+
+Block comments nest, as in Rust: each `/*` inside one needs a `*/` of its
+own, so a comment can go around code that has comments already:
+
+```alang
+/*
+fn twice(x: i64) (r: i64) {
+    mut r = x /* or x + x */ * 2   // left out for now
+}
+*/
+```
+
+Inside a block comment `//` and quotes mean nothing, so `/* "*/" */` ends at
+the first `*/`. A file that ends inside a block comment is an error at the
+line where the comment begins (`a block comment without its closing */`),
+and so is a `*/` outside of one (`a */ without a /* before it`); `a*/*c*/b`
+is `a * b` with a comment between.
 
 ### Whole numbers
 

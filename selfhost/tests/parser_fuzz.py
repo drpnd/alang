@@ -22,7 +22,7 @@ compiler, d, seed, count = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.a
 WHERE = ['examples/*.al', 'lib/tests/*.al', 'selfhost/tests/*.al', 'dfvm/daemon/tests/*.al']
 TOKEN = re.compile(r'\s+|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|\w+'
                    r'|<-|\|>|=>|==|&&|\|\||.', re.S)
-ADD = ('( ) { } [ ] , : | || |> = => .. . @ ? - && < > ; _ 0 "s" let mut if else match fn coro'
+ADD = ('( ) { } [ ] , : | || |> = => .. . @ ? - && < > ; _ 0 "s" /* */ let mut if else match fn coro'
        ' graph route struct enum for in while loop return yield chan extern export import'
        ' kernel pub mod').split()
 

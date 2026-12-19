@@ -1189,6 +1189,29 @@ function gvBytes(D, path) {
 const gvCut = (b, s, e) => GV_DEC.decode(b.subarray(s, e));
 const gvLineStart = (b, p) => { while (p > 0 && b[p - 1] != 10) p--; return p; };
 const gvLineEnd = (b, p) => { while (p < b.length && b[p] != 10) p++; return p; };
+// The end of the line of p, a place in the code (not in a comment or a
+// string), where text can go on a line of its own: behind a block comment
+// or a string that begins on the line and ends on a later one. Block
+// comments nest, as in the compiler.
+function gvLineEndAfter(b, p) {
+    while (p < b.length && b[p] != 10) {
+        if (b[p] == 47 && b[p + 1] == 47) return gvLineEnd(b, p);
+        if (b[p] == 47 && b[p + 1] == 42) {
+            let depth = 1;
+            for (p += 2; p < b.length && depth > 0; p++) {
+                if (b[p] == 42 && b[p + 1] == 47) { depth--; p++; }
+                else if (b[p] == 47 && b[p + 1] == 42) { depth++; p++; }
+            }
+            continue;
+        }
+        if (b[p] == 34 || b[p] == 39) {
+            const q = b[p];
+            for (p++; p < b.length && b[p] != q; p++) if (b[p] == 92) p++;
+        }
+        p++;
+    }
+    return p;
+}
 const gvBlank = (b, s, e) => { for (let p = s; p < e; p++) if (b[p] != 32 && b[p] != 9 && b[p] != 13) return false; return true; };
 const gvIdent = s => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) && !GV_WORDS.has(s);
 
@@ -1575,12 +1598,14 @@ function gvApplyPlan(GD, plan) {
         const first = Math.min(Infinity, ...[...touched].filter(i => GD.stmts[i] && GD.stmts[i].k == 'chain'));
         const last = GD.stmts.filter(s => s.k == 'edge' && s.i < first && !(edgeOf(s) && (drop.has(edgeOf(s).id) || hoist.has(edgeOf(s).id)))).pop();
         if (last) {
-            const p = gvLineEnd(b, last.e);
+            const p = gvLineEndAfter(b, last.e);
             out.push(gvEdit(GD, null, p, p, decls.map(d => '\n' + GD.indent + text(d)).join('')));
         } else {
-            const s = GD.stmts[first];
-            const p = gvLineStart(b, s ? s.s : at.close);
-            out.push(gvEdit(GD, null, p, p, decls.map(d => GD.indent + text(d) + '\n').join('')));
+            // before the line of the first statement, or right before it
+            // when its line begins in a block comment
+            const s = GD.stmts[first], q = s ? s.s : at.close, p = gvLineStart(b, q);
+            if (gvBlank(b, p, q)) out.push(gvEdit(GD, null, p, p, decls.map(d => GD.indent + text(d) + '\n').join('')));
+            else out.push(gvEdit(GD, null, q, q, decls.map(d => text(d) + '\n' + GD.indent).join('')));
         }
     }
     const tail = added.filter(n => n.stmt == null && !into.has(n));
@@ -1590,7 +1615,7 @@ function gvApplyPlan(GD, plan) {
         else out.push(gvEdit(GD, null, at.close, at.close, tail.map(n => '\n' + GD.indent + chain(n)).join('') + '\n'));
     }
     if (plan.stub) {
-        const p = gvLineStart(b, at.span[0]);
+        const ls = gvLineStart(b, at.span[0]), p = gvBlank(b, ls, at.span[0]) ? ls : at.span[0];
         out.push(gvEdit(GD, null, p, p, plan.stub + '\n'));
     }
     return gvEdits(out);
