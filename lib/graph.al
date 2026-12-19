@@ -283,7 +283,9 @@ let g_gr_made: i64 = 0      // the GraphPart of the copy that starts, or 0
 let g_gr_lockc: i64 = 0     // the lock of what follows, and of the tables
                             // while the graph runs: a channel with one
                             // token (graph_lock)
-let g_gr_lockw: i64 = 0     // two words for the live view
+let g_gr_lockw: i64 = 0     // words for the live view: +8 the end is
+                            // asked for, +16 its last line is written,
+                            // +24 the lock of the tables against it
 let g_gr_mk: *GraphInst = 0     // the copy that spawn describes now, or 0
 let g_gr_insts: i64 = 0     // the GraphInst of each slot (0: free), 8
 let g_gr_nslot: i64 = 0     //   bytes each: how many slots there are
@@ -447,17 +449,35 @@ fn graph_begin(name: string, argc: i64, argv: i64) (r: i64) {
 }
 
 // The lock of the tables while the graph runs: spawn adds to them, and
-// graph_ends and the live view look at them.  It is a channel with one
-// token: a coroutine takes it with while __chan_recv_b(g_gr_lockc) != 1
-// { } in its own code, so that it waits as for a value (a function would
-// not wait, ASSEMBLY.md), and a thread with graph_lock, which sleeps
-// meanwhile.  graph_unlock gives it back.
-fn graph_lock() (r: i64) {
-    while __chan_recv(g_gr_lockc) != 1 { mut r = __chan_wait_recv(g_gr_lockc) }
+// graph_ends looks at them.  It is a channel with one token: a coroutine
+// takes it with while __chan_recv_b(g_gr_lockc) != 1 { } in its own code,
+// so that it waits as for a value (a function would not wait,
+// ASSEMBLY.md), and gives it back with __chan_send(g_gr_lockc, 1).
+//
+// The thread of the live view does not take it: a coroutine that waited
+// for a token that a thread outside the scheduler holds would look to the
+// scheduler as if the graph could not go on.  With the live view, the
+// holder of the token also takes graph_hold, a lock that it waits for by
+// looking again, and so does the thread, for the time of a line.
+fn graph_hold() (r: i64) {
+    let n: i64 = 0
     mut r = 0
+    if g_gr_live > 0 {
+        while __atomic_swap(g_gr_lockw + 24, 1) != 0 {
+            mut n = 0
+            while __atomic_load(g_gr_lockw + 24) != 0 {
+                mut n = n + 1
+                if n > 100 {
+                    mut r = __thread_yield()
+                    mut n = 0
+                }
+            }
+        }
+    }
 }
-fn graph_unlock() (r: i64) {
-    mut r = __chan_send(g_gr_lockc, 1)
+fn graph_let_go() (r: i64) {
+    if g_gr_live > 0 { __atomic_store(g_gr_lockw + 24, 0) }
+    mut r = 0
 }
 
 // The records of the edge, the node and the port with the number e, i, p:
@@ -1457,7 +1477,9 @@ coro graph_ends() {
     while g_gr_left > 0 {
         if __chan_wait_recv(g_gr_end) == 1 {
             while __chan_recv_b(g_gr_lockc) != 1 { }
+            mut s = graph_hold()
             mut s = graph_ended(__chan_recv(g_gr_end))
+            mut s = graph_let_go()
             mut s = __chan_send(g_gr_lockc, 1)
             mut e = graph_to_tell()
             while e != 0 {
@@ -1699,7 +1721,9 @@ coro graph_spawner(from: chan<i64>, s: *GraphSpawn) {
         // one that ends with fewer gives a token
         while g_gr_left >= 65536 { mut e = __chan_recv_b(g_gr_ebb) }
         while __chan_recv_b(g_gr_lockc) != 1 { }
+        mut e = graph_hold()
         mut e = graph_instance(s, v)
+        mut e = graph_let_go()
         mut e = __chan_send(g_gr_lockc, 1)
     }
 }
@@ -2034,9 +2058,9 @@ fn graph_live_loop(x: i64) (r: i64) {
         }
         let end: i64 = __atomic_load(g_gr_lockw + 8)
         mut r = buf_clear(b)
-        mut r = graph_lock()
+        mut r = graph_hold()
         mut r = graph_live_json(b, end)
-        mut r = graph_unlock()
+        mut r = graph_let_go()
         mut r = graph_write(g_gr_live - 1, buf_ptr(b), buf_len(b))
         if end == 1 || r != 0 {
             __atomic_store(g_gr_lockw + 16, 1)
