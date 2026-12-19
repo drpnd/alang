@@ -11771,6 +11771,7 @@ let g_ck_coro: i64 = 0      // 1 in a coroutine
 let g_ck_rets: i64 = 0      // the results of the coroutine, its ports
 let g_ck_kern: i64 = 0      // 1 in a kernel fn
 let g_ck_main: i64 = 0      // 1 in main (not in a closure in it)
+let g_ck_args: i64 = 0      // 1 when the program calls os_args()
 let g_ck_res: i64 = 0       // its result variable, or -1
 let g_ck_put: i64 = 0       // 1 once the function has set that variable
 let g_ck_last: i64 = 0      // the last statement, whose value is the
@@ -13301,6 +13302,7 @@ fn ck_call(nd: i64) (r: i64)
             mut r = ck_builtin(name, args)
         } else {
             if my_str_eq(name, "free") == 1 { mut r = ck_free(nd, args, line) }
+            if my_str_eq(name, "os_args") == 1 { mut r = ck_os_args(nd, args, line) }
             if my_str_eq(name, "old") == 1 {
                 mut s = error_at(line, "old(X) stands in an ensures only, where it is the value X had when the function started", 0)
             }
@@ -13355,6 +13357,17 @@ fn ck_free(nd: i64, args: i64, line: i64) (r: i64)
             }
         }
     }
+}
+
+// os_args(): the arguments of the program, the slice that main takes as
+// args: [string].  The call becomes one of __os_args, whose two words
+// main keeps in the globals os.argv and os.argc (dfvm_main_args).
+fn ck_os_args(nd: i64, args: i64, line: i64) (r: i64)
+{
+    if args > 0 { mut r = error_at(line, "os_args() takes nothing and gives the arguments of the program, a [string]", 0) }
+    put_name(nd, "__os_args")
+    mut g_ck_args = 1
+    mut r = ty_slice(TY_STR)
 }
 
 // A call of the route name: it takes the value that its handlers take, and
@@ -14447,6 +14460,50 @@ fn ck_results(nd: i64) (r: i64)
     mut r = 0
 }
 
+// main takes nothing, fn main(), or the arguments of the program as one
+// slice of strings, fn main(args: [string]), whose first is the path of
+// the program.  Its result is the exit status: none (0) or a whole
+// number.  The main that the compiler writes for a graph takes the count
+// and the vector of the arguments, as the entry point passes them.
+fn ck_main(nd: i64) (r: i64)
+{
+    let p: i64 = 0
+    let line: i64 = 0
+    mut r = 0
+    mut p = ast_field(nd, g_ast_a)
+    // the line of the parameters (that of the function is its end)
+    mut line = ast_line(nd)
+    if p > 0 {
+        if ast_line(p) > 0 { mut line = ast_line(p) }
+    }
+    if p > 0 && g_gp_main == 0 {
+        if extract_next(p) > 0 || extract_type(p) != ty_slice(TY_STR) {
+            if ck_main_old(p) == 0 {
+                mut r = error_at(line, "main takes the arguments of the program as one slice of strings, fn main(args: [string]), or nothing, fn main(); os_args() gives the same slice anywhere", 0)
+            }
+        }
+    }
+    mut p = ast_field(nd, g_ast_b)
+    if p > 0 {
+        if ast_line(p) > 0 { mut line = ast_line(p) }
+        if extract_next(p) == 0 && ty_is_int(extract_type(p)) == 0 {
+            mut r = error_at(line, "the result of main is the exit status, a whole number, and this is", ty_name(extract_type(p)))
+        }
+    }
+    mut r = 0
+}
+
+// 1 for the parameters of main as they were before args: [string], the
+// count and the vector of the arguments as whole numbers.
+fn ck_main_old(p: i64) (r: i64)
+{
+    mut r = ty_is_int(extract_type(p))
+    if extract_next(p) > 0 {
+        if ty_is_int(extract_type(extract_next(p))) == 0 { mut r = 0 }
+        if extract_next(extract_next(p)) > 0 { mut r = 0 }
+    }
+}
+
 // A function, a coroutine or a kernel fn.
 fn ck_func(nd: i64) (r: i64)
 {
@@ -14470,6 +14527,7 @@ fn ck_func(nd: i64) (r: i64)
     mut g_ck_kern = is_kern_node(nd)
     if g_ck_kern == 1 { mut r = ck_host(nd, "a kernel") }
     mut g_ck_main = my_str_eq(ast_field(nd, g_ast_val), "main")
+    if g_ck_main == 1 { mut r = ck_main(nd) }
     if nd < g_ast_cap {
         if __byte_load(g_exp_node, nd) == 1 { mut r = ck_host(nd, "an export") }
     }
@@ -14646,6 +14704,11 @@ fn ck_program() (r: i64)
     }
     mut g_sy_n = 0
     if g_gp_graphs > 0 && g_compile_errors == 0 { mut r = gp_after_types() }
+    // what os_args() gives: main keeps the vector and the count here
+    if g_ck_args == 1 {
+        mut r = glob_add("os.argc")
+        mut r = glob_add("os.argv")
+    }
     mut r = 0
 }
 
@@ -15999,6 +16062,7 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
             if my_str_eq(name, "__byte_store") == 1 { mut kind = 4 }
             if my_str_eq(name, "__syscall") == 1 { mut kind = 5 }
             if my_str_eq(name, "__free_slice") == 1 { mut kind = 6 }
+            if my_str_eq(name, "__os_args") == 1 { mut kind = 7 }
         }
     }
     if kind > 0 {
@@ -16009,6 +16073,7 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
         if kind == 3 { mut need = 2 }
         if kind == 4 { mut need = 3 }
         if kind == 6 { mut need = 1 }
+        if kind == 7 { mut need = 0 }
         if kind == 5 {
             if n < 1 { mut need = 1 }
             if n > 7 { mut need = 7 }
@@ -16049,6 +16114,12 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
             }
             if kind == 6 {
                 mut r = dfvm_free_slice(dfvm_arg(first_arg, 0))
+                mut g_dfvm_left = 1
+            }
+            if kind == 7 {
+                // os_args() as a call whose value is dropped: its first
+                // word, as a call leaves it (dfvm_wide_push takes both)
+                mut r = dfvm_push_name("os.argv")
                 mut g_dfvm_left = 1
             }
         }
@@ -17508,6 +17579,11 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
             mut r = dfvm_unbox(n)
         }
     } else {
+    if k == 4 && my_str_eq(v, "__os_args") == 1 {
+        // os_args(): the vector and the count that main keeps
+        mut r = dfvm_push_name("os.argv")
+        mut r = dfvm_push_name("os.argc")
+    } else {
     if k == 4 {
         // a call of a function of the program that gives a slice or a
         // struct
@@ -17556,6 +17632,7 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
             mut r = dfvm_ins_i64(0)
             mut n = n - 1
         }
+    }
     }
     }
     }
@@ -20523,6 +20600,12 @@ fn dfvm_func_body(nd: i64) (r: i64)
     }
     }
     mut p = params
+    let is_main: i64 = 0
+    if g_dfvm_kern == 0 && ast_field(nd, g_ast_kind) == 19 { mut is_main = my_str_eq(name, "main") }
+    if is_main == 1 {
+        mut lvc = dfvm_main_params(params)
+        mut p = 0
+    }
     while p > 0 {
         mut pn = extract_name(p)
         if pn > 0 {
@@ -20554,6 +20637,7 @@ fn dfvm_func_body(nd: i64) (r: i64)
         mut p2 = extract_next(p2)
     }
     mut g_var_count = lvc
+    if is_main == 1 { mut r = dfvm_main_args(params) }
     if eg_mget(g_ck_taken, nd) == 1 && g_dfvm_kern == 0 { mut r = dfvm_params_cut(params) }
     // Several results (not the ports of a coroutine): they are returned
     // together, with ret2 or retn, and taken with let (a, b) = f(...).
@@ -20662,6 +20746,68 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut g_dfvm_kern = saved_kern
     mut g_kfn = saved_kfn
     mut r = dfvm_func_end()
+    mut r = 0
+}
+
+// The parameters of main from slot 0 on; returns the next free slot.  The
+// entry point passes the count and the vector of the arguments when main
+// declares two parameters (dfvm/ASSEMBLY.md).  main declares them as
+// main.argc and main.argv when it takes args: [string], a local then, or
+// when the program calls os_args().  The main of a graph declares the two
+// words under names of its own.
+fn dfvm_main_params(params: i64) (r: i64)
+{
+    let p: i64 = 0
+    mut r = 0
+    if params > 0 && code_is_slice(type_code(extract_type(params))) == 0 {
+        mut p = params
+        while p > 0 {
+            if extract_name(p) > 0 {
+                mut r = dfvm_param_decl(extract_name(p), type_code(extract_type(p)), r, "param")
+            }
+            mut p = extract_next(p)
+        }
+    } else {
+        if params > 0 || g_ck_args == 1 {
+            mut r = dfvm_param_decl(str_hash("main.argc"), 0, r, "param")
+            mut r = dfvm_param_decl(str_hash("main.argv"), 0, r, "param")
+        }
+        if params > 0 {
+            mut r = dfvm_param_decl(extract_name(params), type_code(extract_type(params)), r, "local")
+        }
+    }
+}
+
+// At the start of main: the vector and the count into the words of args,
+// and into the globals of os_args() when the program calls it.
+fn dfvm_main_args(params: i64) (r: i64)
+{
+    let c: string = 0
+    let v: string = 0
+    let pn: string = 0
+    mut r = 0
+    if params > 0 && code_is_slice(type_code(extract_type(params))) == 0 {
+        mut c = extract_name(params)
+        if extract_next(params) > 0 { mut v = extract_name(extract_next(params)) }
+    } else {
+        if params > 0 || g_ck_args == 1 {
+            mut c = "main.argc"
+            mut v = "main.argv"
+        }
+        if params > 0 {
+            mut pn = extract_name(params)
+            mut r = dfvm_push_name(v)
+            mut r = dfvm_assign(pn)
+            mut r = dfvm_push_name(c)
+            mut r = dfvm_assign(sl_len_name(pn))
+        }
+    }
+    if g_ck_args == 1 && v != 0 {
+        mut r = dfvm_push_name(c)
+        mut r = dfvm_assign("os.argc")
+        mut r = dfvm_push_name(v)
+        mut r = dfvm_assign("os.argv")
+    }
     mut r = 0
 }
 

@@ -4878,6 +4878,79 @@ contract_error no_bool 'fn f(x: i64) (r: i64) requires { mut r = x }' 'line 1: a
 contract_error requires_result 'fn f(x: i64) (r: i64) requires r > 0 { mut r = x }' 'line 1: a requires sees the parameters of its function and the globals, not this name: r'
 contract_error ensures_local 'fn f(x: i64) (r: i64) ensures t > 0 { let t: i64 = 1 mut r = x }' 'line 1: an ensures sees the parameters and the results of its function, old(X) and the globals, not this name: t'
 
+# main takes the arguments of the program as a slice of strings, or none;
+# os_args() gives the same slice anywhere.  args_run NAME SOURCE OUTPUT
+# STATUS: the program, run as NAME one two, writes OUTPUT (its lines joined
+# by spaces) and ends with STATUS.
+echo ""
+echo "--- The arguments of the program: main(args: [string]) and os_args() ---"
+args_run() {
+    TOTAL=$((TOTAL + 1))
+    printf '%s\n' "$2" > "$TMPDIR/args_$1.al"
+    local out rc=0
+    if exec_build "$TMPDIR/args_$1.al" "$TMPDIR/args_$1"; then
+        out=$(cd "$TMPDIR" && "./args_$1" one two < /dev/null 2>&1) || rc=$?
+        out=$(printf '%s' "$out" | tr '\n' ' ')
+        if [ "$out" = "$3" ] && [ "$rc" = "$4" ]; then
+            echo "PASS: args_$1"
+            PASS=$((PASS + 1))
+        else
+            echo "FAIL: args_$1 - expected '$3' and status $4, got '$out' and status $rc"
+            FAIL=$((FAIL + 1))
+        fi
+    else
+        echo "FAIL: args_$1 - $(cat "$TMPDIR/args_$1.log")"
+        FAIL=$((FAIL + 1))
+    fi
+}
+args_run slice 'fn main(args: [string]) (r: i64) {
+    for a in args { println(a) }
+    mut r = args.len
+}' "./args_slice one two" 3
+args_run part 'fn main(args: [string]) (r: i32) {
+    let rest = args[1..]
+    println(rest[rest.len - 1])
+    mut args = rest
+    mut r = args.len
+}' "two" 2
+args_run none 'fn main() { println("no result") }' "no result" 0
+args_run os_args 'fn last() (r: string) {
+    let a: [string] = os_args()
+    mut r = a[a.len - 1]
+}
+fn main() (r: i64) {
+    println(last())
+    println(os_args().len)
+    println(os_args()[1])
+    os_args()
+    let f = || os_args().len
+    mut r = f() + 10
+}' "two 3 one" 13
+args_run both 'fn main(args: [string]) (r: i64) {
+    mut args = args[2..]
+    println(args[0])
+    mut r = os_args().len - args.len
+}' "two" 2
+args_run contract 'fn main(args: [string]) (r: i64) requires args.len == 3 { mut r = 7 }' "" 7
+TOTAL=$((TOTAL + 1))
+rc=0
+"$DFVM_AS" "$TMPDIR/args_slice.dfasm" --run x y z > "$TMPDIR/args_run.out" 2>&1 || rc=$?
+if [ "$rc" = "4" ] && [ "$(tr '\n' ' ' < "$TMPDIR/args_run.out")" = "$TMPDIR/args_slice.dfasm x y z " ]; then
+    echo "PASS: args_from_memory"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: args_from_memory - status $rc: $(cat "$TMPDIR/args_run.out")"
+    FAIL=$((FAIL + 1))
+fi
+compile_fails main_two_slices 'fn main(a: [string], b: [string]) { }' 'line 1: main takes the arguments of the program as one slice of strings, fn main(args: \[string\]), or nothing, fn main(); os_args() gives the same slice anywhere'
+compile_fails main_slice_of_numbers 'fn main(
+    args: [i64]) { }' 'line 2: main takes the arguments of the program as one slice of strings'
+compile_fails main_string 'fn main(arg: string) { }' 'line 1: main takes the arguments of the program as one slice of strings'
+compile_fails main_float_result 'fn main() (r: f64) { mut r = 1.5 }' 'line 1: the result of main is the exit status, a whole number, and this is: f64'
+compile_fails main_string_result 'fn main(args: [string]) (r: string) { mut r = args[0] }' 'line 1: the result of main is the exit status, a whole number, and this is: string'
+compile_fails os_args_argument 'fn main() (r: i64) { mut r = os_args(1).len }' 'line 1: os_args() takes nothing and gives the arguments of the program, a \[string\]'
+compile_fails os_args_one_word 'fn main() (r: i64) { mut r = os_args() }' 'line 1: a slice is two words; use s.ptr or s.len here'
+
 set -e
 
 echo ""
