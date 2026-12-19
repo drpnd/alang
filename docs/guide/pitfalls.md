@@ -223,7 +223,11 @@ each is an error with its line:
 - `dfvmd` started by its name through `PATH` cannot find its `dfvm-as`:
   start it by its path ([install](install.md#dfvmd-first-start)).
 - The tools do not follow the source: after a `git pull` of the alang
-  repository, run `docs/guide/install.sh` again.
+  repository, run `docs/guide/install.sh` again. `env.sh` says so when a
+  shell sources it, and the compiler after a syntax error (`note: the
+  compiler ... was built from other sources`): a word of the guide that
+  the compiler refuses is then likely newer than the compiler
+  ([install](install.md#updating)).
 - macOS checks each new executable at its first start (0.1 to 0.2 s);
   time the second run.
 

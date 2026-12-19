@@ -29,7 +29,10 @@
 # ALANG_COMPILER=OUT/bin/parser DFVM_AS=OUT/bin/dfvm-as.
 #
 # PREFIX/VERSION names the commit of the repository the tools come from,
-# and PREFIX/doc has the guide and the manual as HTML pages
+# PREFIX/SOURCE the size of the compiler's source and a checksum of the
+# sources of the tools: env.sh says when the sources in the repository are
+# others now, and so does the compiler after a syntax error.  PREFIX/doc
+# has the guide and the manual as HTML pages
 # (docs/guide/make_html.py; it needs python3, and is left out without it).
 # Run the script again after a pull: the tools do not follow the source by
 # themselves.
@@ -127,9 +130,20 @@ case ":\$PATH:" in
     *":$PREFIX/bin:"*) ;;
     *) export PATH="$PREFIX/bin:\$PATH" ;;
 esac
+# the tools are those of the sources in ALANG_HOME, or say so
+if [ -r "$PREFIX/SOURCE" ] && [ "\$(cat "$ROOT/selfhost/parser.al" "$ROOT/selfhost/dfvm_as.al" "$ROOT"/dfvm/daemon/*.al 2> /dev/null | cksum)" != "\$(sed -n 2p "$PREFIX/SOURCE")" ]; then
+    echo "alang: the tools in $PREFIX/bin are older than the sources in $ROOT (\$(cat "$PREFIX/VERSION" 2> /dev/null)): run $ROOT/docs/guide/install.sh again" >&2
+fi
 EOF
 git -C "$ROOT" log -1 --format='%h %cd %s' --date=short > "$PREFIX/VERSION" 2> /dev/null \
     || echo unknown > "$PREFIX/VERSION"
+# what the tools were built from: the size of the compiler's source (the
+# compiler compares it after a syntax error) and the checksums of the
+# sources of the three tools (env.sh compares them)
+{
+    wc -c < "$ROOT/selfhost/parser.al" | tr -d ' '
+    cat "$ROOT/selfhost/parser.al" "$ROOT/selfhost/dfvm_as.al" "$ROOT"/dfvm/daemon/*.al | cksum
+} > "$PREFIX/SOURCE"
 
 # the guide and the manual as HTML pages
 if command -v python3 > /dev/null 2>&1 \

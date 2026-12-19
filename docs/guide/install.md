@@ -71,6 +71,7 @@ tags: `git fetch --tags` in a clone that lacks them), and kept in
 ~/.alang/bin/dfvmd        the daemon (it uses the dfvm-as next to it)
 ~/.alang/env.sh           ALANG_HOME, ALANG_COMPILER, DFVM_AS, PATH
 ~/.alang/VERSION          the commit the tools come from
+~/.alang/SOURCE           what the sources of the tools were then (a size, a checksum)
 ~/.alang/doc/index.html   this guide and the manual as HTML pages (needs python3)
 ~/.alang/build/           logs and intermediate files
 ```
@@ -151,7 +152,24 @@ commit the installed tools come from, and
 git -C "$ALANG_HOME" log --oneline "$(cut -d' ' -f1 ~/.alang/VERSION)"..HEAD -- selfhost lib dfvm/daemon
 ```
 
-lists the commits since then that touch them. A program that was built
+lists the commits since then that touch them. Two places say so by
+themselves when the sources in `ALANG_HOME` are not those the tools were
+built from (`~/.alang/SOURCE`): `env.sh`, when a shell sources it,
+
+```
+alang: the tools in /Users/you/.alang/bin are older than the sources in /Users/you/alang (b699b5b ...): run /Users/you/alang/docs/guide/install.sh again
+```
+
+and the compiler after a syntax error, when it runs with `ALANG_HOME`
+and `ALANG_COMPILER` set: a word that the guide shows and the compiler
+refuses is then likely a word that is newer than the compiler.
+
+```
+error: line 2: expected an expression, not: [
+note: the compiler in /Users/you/.alang/bin/parser was built from other sources than /Users/you/alang has now; if the guide shows what is refused here, run docs/guide/install.sh again
+```
+
+A program that was built
 with older tools keeps working; rebuild it to get fixes of the compiler and
 of `lib/`. A running `dfvmd` keeps the assembler it started with until it
 is started again, and assembles every program again when the assembler

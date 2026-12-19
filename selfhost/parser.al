@@ -163,6 +163,11 @@ fn puts(s: string) (r: i32)
 
 // === Globals ===
 
+
+// The syntax errors (unexpected), and the environment of the compiler
+// (behind the arguments), for the note of tools_note.
+let g_syntax_errors: i64 = 0
+let g_envp: i64 = 0
 let g_src: i64 = 0
 let g_size: i64 = 0
 let g_pos: i64 = 0
@@ -1494,6 +1499,7 @@ fn unexpected(what: string) (r: i64)
     let buf: i64 = 0
     let i: i64 = 0
     let n: i64 = 0
+    mut g_syntax_errors = g_syntax_errors + 1
     if g_tok_idx == g_stuck_at { mut g_stuck_n = g_stuck_n + 1 } else { mut g_stuck_n = 0 }
     mut g_stuck_at = g_tok_idx
     if cur_line() == g_err_place {
@@ -26269,7 +26275,10 @@ fn run_compiler(argv_ptr: i64) (r: i64)
     mut arg1_ptr = 0
     while i < 100 {
         mut arg_ptr = __mem_load(argv_ptr + i * 8)
-        if arg_ptr == 0 { mut i = 100 }
+        if arg_ptr == 0 {
+            mut g_envp = argv_ptr + (i + 1) * 8
+            mut i = 100
+        }
         if arg_ptr != 0 {
             if __byte_load(arg_ptr, 0) == 45 {
                 mut r = compiler_option(arg_ptr)
@@ -26301,6 +26310,7 @@ fn run_compiler(argv_ptr: i64) (r: i64)
             }
         }
     }
+    if g_syntax_errors > 0 { mut r = tools_note() }
     // The exit status: 1 after any reported error, otherwise 0.
     mut r = 0
     if g_compile_errors > 0 {
@@ -26308,6 +26318,112 @@ fn run_compiler(argv_ptr: i64) (r: i64)
     }
 }
 
+// The value of the variable name of the environment ("NAME=value"), or 0.
+fn env_value(name: string) (r: i64)
+{
+    let p: i64 = 0
+    let e: i64 = 0
+    let i: i64 = 0
+    let same: i64 = 0
+    mut r = 0
+    mut p = g_envp
+    if p != 0 {
+        mut e = __mem_load(p)
+        while e != 0 {
+            mut same = 1
+            mut i = 0
+            while __byte_load(name, i) != 0 {
+                if __byte_load(e, i) != __byte_load(name, i) { mut same = 0 }
+                if __byte_load(e, i) == 0 { mut same = 0 }
+                if same == 0 { mut i = 4096 } else { mut i = i + 1 }
+            }
+            if same == 1 {
+                if __byte_load(e, i) == 61 { mut r = e + i + 1 }
+            }
+            mut p = p + 8
+            mut e = __mem_load(p)
+            if r != 0 { mut e = 0 }
+        }
+    }
+}
+
+// The size of the file at path, or -1.
+fn file_size(path: i64) (r: i64)
+{
+    let fd: i64 = 0
+    let e: i64 = 0
+    mut r = 0 - 1
+    mut fd = __os_open(path, 0)
+    if fd >= 0 {
+        mut r = __os_seek(fd, 0, 2)
+        mut e = __os_close(fd)
+    }
+}
+
+// After a syntax error, when the compiler is the one of an installation
+// (docs/guide/install.sh: ALANG_COMPILER is PREFIX/bin/parser, and
+// PREFIX/SOURCE has the size of selfhost/parser.al it was built from):
+// when ALANG_HOME/selfhost/parser.al has another size now, the tools are
+// older (or newer) than the sources and the guide, and a word that the
+// guide shows may be one this compiler does not know.  Says so once.
+fn tools_note() (r: i64)
+{
+    let home: i64 = 0
+    let comp: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let cut: i64 = 0
+    let buf: i64 = 0
+    let fd: i64 = 0
+    let built: i64 = 0
+    let now: i64 = 0
+    let src: string = 0
+    mut r = 0
+    mut home = env_value("ALANG_HOME")
+    mut comp = env_value("ALANG_COMPILER")
+    if home != 0 && comp != 0 {
+        // PREFIX/bin/parser: PREFIX is in front of the last two /
+        while __byte_load(comp, n) != 0 { mut n = n + 1 }
+        mut i = n - 1
+        mut cut = 0
+        while i > 0 && cut < 2 {
+            if __byte_load(comp, i) == 47 { mut cut = cut + 1 }
+            if cut < 2 { mut i = i - 1 }
+        }
+        if cut == 2 {
+            mut src = malloc(i + 8)
+            mut n = 0
+            while n < i {
+                __byte_store(src, n, __byte_load(comp, n))
+                mut n = n + 1
+            }
+            __byte_store(src, n, 0)
+            mut src = str_join(src, "/SOURCE")
+            mut buf = malloc(64)
+            mut fd = __os_open(src + 0, 0)
+            if fd >= 0 {
+                mut n = __os_read(fd, buf, 63)
+                mut i = __os_close(fd)
+                mut built = 0
+                mut i = 0
+                while i < n && __byte_load(buf, i) >= 48 && __byte_load(buf, i) <= 57 {
+                    mut built = built * 10 + __byte_load(buf, i) - 48
+                    mut i = i + 1
+                }
+                mut now = file_size(str_join(home, "/selfhost/parser.al") + 0)
+                if built > 0 && now >= 0 && now != built {
+                    mut r = err_puts("note: the compiler in ")
+                    mut r = err_puts(comp)
+                    mut r = err_puts(" was built from other sources than ")
+                    mut r = err_puts(home)
+                    mut r = err_puts(" has now; if the guide shows what is refused here, run docs/guide/install.sh again")
+                    mut r = err_newline()
+                }
+            }
+        }
+    }
+    mut r = 0
+}
 
 fn main(argc: i32, argv: i64) (r: i32)
 {
