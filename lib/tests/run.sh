@@ -2,7 +2,9 @@
 # Tests of the libraries in lib/: lib/json.al against Python's json module
 # (json_check.py), the addresses and access lists of lib/net.al against
 # Python's ipaddress module (net_check.py), lib/sha256.al against hashlib
-# (sha256_check.py), what lib/ws.al makes of frames of WebSocket that are
+# and hmac (sha256_check.py), lib/sha512.al and lib/ed25519.al against
+# hashlib, RFC 8032 and a second implementation (ed25519_check.py), both
+# also as WebAssembly with deno, what lib/ws.al makes of frames of WebSocket that are
 # right and wrong (ws_test.al), lib/secure.al, lib/mlkem.al and lib/sha3.al
 # against the published vectors and a second implementation in Python
 # (secure_check.py, noise.py; with deno also as WebAssembly, and
@@ -47,7 +49,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json net sha256 secure ws waits graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
+for t in json net sha256 ed25519 secure ws waits graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -60,8 +62,12 @@ for t in json net sha256 secure ws waits graph graph_nest graph_io graph_parts g
         python3 "$ROOT/lib/tests/json_check.py" "$WORK/json_test" "$WORK" || fails=$((fails + 1))
     elif [ "$t" = net ]; then
         python3 "$ROOT/lib/tests/net_check.py" "$WORK/net_test" "$WORK" || fails=$((fails + 1))
-    elif [ "$t" = sha256 ]; then
-        python3 "$ROOT/lib/tests/sha256_check.py" "$WORK/sha256_test" || fails=$((fails + 1))
+    elif [ "$t" = sha256 ] || [ "$t" = ed25519 ]; then
+        python3 "$ROOT/lib/tests/${t}_check.py" "$WORK/${t}_test" || fails=$((fails + 1))
+        # and as WebAssembly
+        if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web; then
+            python3 "$ROOT/lib/tests/${t}_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || fails=$((fails + 1))
+        fi
     elif [ "$t" = secure ]; then
         web=()
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/secure.dfasm" "$WORK/secure.wasm" --exec --target=web; then

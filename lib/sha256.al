@@ -1,8 +1,27 @@
-// lib/sha256.al: SHA-256 (FIPS 180-4).
+// lib/sha256.al: SHA-256 (FIPS 180-4), HMAC-SHA256 (RFC 2104) and
+// HKDF-SHA256 (RFC 5869).
 //
 //   let d: [u8] = make([u8], 32)
 //   let e: i64 = sha256(data, d)          // the 32 bytes of the digest
 //   let e: i64 = sha256_hex(data, h)      // 64 digits as text
+//
+// A message in pieces, in a state the caller keeps (sha256_size() bytes;
+// nothing is allocated):
+//
+//   let st: i64 = __alloca(sha256_size())
+//   let e: i64 = sha256_init(st)
+//   mut e = sha256_add(st, p, n)          // as often as needed
+//   mut e = sha256_end(st, out)           // 32 bytes at out
+//
+// HMAC with a key of any length, in pieces (hmac_sha256_size() bytes) or
+// at once, and HKDF:
+//
+//   mut e = hmac_sha256(key, message, mac)        // 32 bytes into mac
+//   mut e = hkdf_sha256(salt, ikm, info, okm)     // okm.len bytes, at most
+//                                                 // 8160; 0, or -1
+//
+// The states of HMAC and HKDF hold keys and are wiped (sha256_wipe) at the
+// end.  SHA-256 in pieces, HMAC and HKDF came from the project Links.
 //
 // Import it as import "lib/sha256.al".
 
@@ -96,14 +115,18 @@ fn sha256_block(p: [u8], i: i64, h: [u32], w: [u32]) (r: i64) {
     mut r = 0
 }
 
-// The digest of s into the 32 bytes of out.
-fn sha256(s: [u8], out: [u8]) (r: i64) {
-    let mem: i64 = __malloc(448)
-    let h: [u32] = view([u32], mem, 8)
-    let w: [u32] = view([u32], mem + 32, 64)
-    let end: [u8] = view([u8], mem + 288, 128)
-    let i: i64 = 0
-    let n: i64 = 0
+// The state of SHA-256 in pieces, at st:
+//   0     8 words of 4 bytes   the hash so far
+//   32    64 words of 4 bytes  the schedule
+//   288   64 bytes             the block being filled
+//   352   a word               the bytes in it
+//   360   a word               the bytes taken in all
+fn sha256_size() (r: i64) {
+    mut r = 368
+}
+
+fn sha256_init(st: i64) (r: i64) {
+    let h: [u32] = view([u32], st, 8)
     mut r = sha256_setup()
     mut h[0] = 0x6A09E667
     mut h[1] = 0xBB67AE85
@@ -113,37 +136,74 @@ fn sha256(s: [u8], out: [u8]) (r: i64) {
     mut h[5] = 0x9B05688C
     mut h[6] = 0x1F83D9AB
     mut h[7] = 0x5BE0CD19
-    while i + 64 <= s.len {
-        mut r = sha256_block(s, i, h, w)
-        mut i = i + 64
-    }
-    // the rest, the bit 1, zeros, and the length in bits
-    while i < s.len {
-        mut end[n] = s[i]
-        mut n = n + 1
-        mut i = i + 1
-    }
-    mut end[n] = 128
-    let size: i64 = 64
-    if n >= 56 {
-        mut size = 128
-    }
-    mut i = 0
-    while i < 8 {
-        mut end[size - 1 - i] = ((s.len * 8) >> (i * 8)) & 255
-        mut i = i + 1
-    }
-    mut r = sha256_block(end, 0, h, w)
-    if size == 128 {
-        mut r = sha256_block(end, 64, h, w)
-    }
-    mut i = 0
-    while i < 32 {
-        mut out[i] = (h[i / 4] >> (24 - (i & 3) * 8)) & 255
-        mut i = i + 1
-    }
-    mut r = __release(mem, 448)
+    __mem_store(st + 352, 0)
+    __mem_store(st + 360, 0)
     mut r = 0
+}
+
+// The n bytes at p, after those that came before.
+fn sha256_add(st: i64, p: i64, n: i64) (r: i64) {
+    let h: [u32] = view([u32], st, 8)
+    let w: [u32] = view([u32], st + 32, 64)
+    let blk: [u8] = view([u8], st + 288, 64)
+    let have: i64 = __mem_load(st + 352)
+    let i: i64 = 0
+    __mem_store(st + 360, __mem_load(st + 360) + n)
+    while i < n {
+        if have == 0 && n - i >= 64 {
+            mut r = sha256_block(view([u8], p + i, 64), 0, h, w)
+            mut i = i + 64
+        } else {
+            mut blk[have] = __byte_load(p, i)
+            mut have = have + 1
+            mut i = i + 1
+            if have == 64 {
+                mut r = sha256_block(blk, 0, h, w)
+                mut have = 0
+            }
+        }
+    }
+    __mem_store(st + 352, have)
+    mut r = 0
+}
+
+// The 32 bytes of the digest at out.  The state is used up.
+fn sha256_end(st: i64, out: i64) (r: i64) {
+    let h: [u32] = view([u32], st, 8)
+    let w: [u32] = view([u32], st + 32, 64)
+    let blk: [u8] = view([u8], st + 288, 64)
+    let bits: i64 = __mem_load(st + 360) * 8
+    let have: i64 = __mem_load(st + 352)
+    mut blk[have] = 128
+    mut have = have + 1
+    if have > 56 {
+        while have < 64 {
+            mut blk[have] = 0
+            mut have = have + 1
+        }
+        mut r = sha256_block(blk, 0, h, w)
+        mut have = 0
+    }
+    while have < 56 {
+        mut blk[have] = 0
+        mut have = have + 1
+    }
+    for b in 0..8 {
+        mut blk[56 + b] = (bits >> (56 - 8 * b)) & 255
+    }
+    mut r = sha256_block(blk, 0, h, w)
+    for i in 0..32 {
+        __byte_store(out, i, (h[i / 4] >> (24 - (i & 3) * 8)) & 255)
+    }
+    mut r = 0
+}
+
+// The digest of s into the 32 bytes of out.
+fn sha256(s: [u8], out: [u8]) (r: i64) {
+    let st: i64 = __alloca(368)
+    mut r = sha256_init(st)
+    mut r = sha256_add(st, s.ptr, s.len)
+    mut r = sha256_end(st, out.ptr)
 }
 
 // The digest of s as 64 digits (0-9, a-f) into out.
@@ -162,4 +222,113 @@ fn sha256_hex(s: [u8], out: [u8]) (r: i64) {
         mut i = i - 1
     }
     mut r = 64
+}
+
+// n zero bytes at p, for keys that are no longer needed.
+fn sha256_wipe(p: i64, n: i64) (r: i64) {
+    for i in 0..n {
+        __byte_store(p, i, 0)
+    }
+    mut r = 0
+}
+
+// === HMAC and HKDF ===
+
+// The state of HMAC-SHA256: that of the inner hash, then that of the outer
+// one.
+fn hmac_sha256_size() (r: i64) {
+    mut r = 736
+}
+
+// A state for the key of kn bytes at key (any length; a longer key than 64
+// bytes is hashed first).
+fn hmac_sha256_init(st: i64, key: i64, kn: i64) (r: i64) {
+    let k: i64 = __alloca(64)
+    let pad: i64 = __alloca(64)
+    mut r = sha256_wipe(k, 64)
+    if kn > 64 {
+        mut r = sha256_init(st)
+        mut r = sha256_add(st, key, kn)
+        mut r = sha256_end(st, k)
+    } else {
+        for i in 0..kn {
+            __byte_store(k, i, __byte_load(key, i))
+        }
+    }
+    for i in 0..64 {
+        __byte_store(pad, i, __byte_load(k, i) ^ 54)
+    }
+    mut r = sha256_init(st)
+    mut r = sha256_add(st, pad, 64)
+    for i in 0..64 {
+        __byte_store(pad, i, __byte_load(k, i) ^ 92)
+    }
+    mut r = sha256_init(st + 368)
+    mut r = sha256_add(st + 368, pad, 64)
+    mut r = sha256_wipe(k, 64)
+    mut r = sha256_wipe(pad, 64)
+}
+
+fn hmac_sha256_add(st: i64, p: i64, n: i64) (r: i64) {
+    mut r = sha256_add(st, p, n)
+}
+
+// The 32 bytes of the code at out; the state is wiped.
+fn hmac_sha256_end(st: i64, out: i64) (r: i64) {
+    let inner: i64 = __alloca(32)
+    mut r = sha256_end(st, inner)
+    mut r = sha256_add(st + 368, inner, 32)
+    mut r = sha256_end(st + 368, out)
+    mut r = sha256_wipe(st, 736)
+    mut r = sha256_wipe(inner, 32)
+}
+
+// The code of message under key into the 32 bytes of out.
+fn hmac_sha256(key: [u8], message: [u8], out: [u8]) (r: i64) {
+    let st: i64 = __alloca(736)
+    mut r = hmac_sha256_init(st, key.ptr, key.len)
+    mut r = hmac_sha256_add(st, message.ptr, message.len)
+    mut r = hmac_sha256_end(st, out.ptr)
+}
+
+// HKDF-SHA256 (RFC 5869): out.len bytes of key from the secret ikm, with
+// salt (an empty salt is 32 zero bytes, as the RFC says) and info.  0, or
+// -1 for more than 255 * 32 bytes.
+fn hkdf_sha256(salt: [u8], ikm: [u8], info: [u8], out: [u8]) (r: i64) {
+    let prk: i64 = __alloca(32)
+    let t: i64 = __alloca(32)
+    let one: i64 = __alloca(8)
+    let st: i64 = __alloca(736)
+    let done: i64 = 0
+    let i: i64 = 1
+    mut r = 0 - 1
+    if out.len <= 8160 {
+        // extract: PRK = HMAC(salt, IKM); expand: T(i) = HMAC(PRK, T(i - 1)
+        // || info || i)
+        mut r = hmac_sha256_init(st, salt.ptr, salt.len)
+        mut r = hmac_sha256_add(st, ikm.ptr, ikm.len)
+        mut r = hmac_sha256_end(st, prk)
+        while done < out.len {
+            mut r = hmac_sha256_init(st, prk, 32)
+            if i > 1 {
+                mut r = hmac_sha256_add(st, t, 32)
+            }
+            mut r = hmac_sha256_add(st, info.ptr, info.len)
+            __byte_store(one, 0, i)
+            mut r = hmac_sha256_add(st, one, 1)
+            mut r = hmac_sha256_end(st, t)
+            let k: i64 = 32
+            if out.len - done < 32 {
+                mut k = out.len - done
+            }
+            for j in 0..k {
+                mut out[done + j] = __byte_load(t, j)
+            }
+            mut done = done + k
+            mut i = i + 1
+        }
+        mut r = sha256_wipe(prk, 32)
+        mut r = sha256_wipe(t, 32)
+        mut r = 0
+    }
 }

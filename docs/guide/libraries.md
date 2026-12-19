@@ -18,9 +18,10 @@ that before you use one.
 | `lib/spawn.al` | coroutines whose memory is given back at their end | |
 | `lib/msg.al` | messages: blocks of bytes for channels (`chan<msg>`) | |
 | `lib/graph.al` | runs a `graph` block, here or over several hosts; the parts of a graph (`source`, `map`, `merge`, ...) | buf, msg |
-| `lib/sha256.al`, `lib/sha3.al` | SHA-256; SHA-3 and SHAKE | |
+| `lib/sha256.al`, `lib/sha512.al`, `lib/sha3.al` | SHA-256 (also in pieces), HMAC-SHA256 and HKDF-SHA256; SHA-512; SHA-3 and SHAKE | |
 | `lib/mlkem.al` | ML-KEM-768 key exchange | sha3 |
 | `lib/secure.al` | encrypted connections (Noise, X25519, ML-KEM, ChaCha20-Poly1305) | buf, net, mlkem, sha256 |
+| `lib/ed25519.al` | Ed25519 signatures | secure, sha512 |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
 | `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas | |
 
@@ -277,8 +278,14 @@ machine and [distributed](distributed.md) over several.
 | Call | |
 |---|---|
 | `sha256(data, d)`, `sha256_hex(data, h)` | the 32 bytes of the digest; 64 hex digits (`h` has room for 65) |
+| `sha256_init(st)`, `sha256_add(st, p, n)`, `sha256_end(st, out)` | SHA-256 of a message in pieces, in a state of `sha256_size()` bytes that you keep (`__alloca`) |
+| `hmac_sha256(key, message, mac)`; `hmac_sha256_init(st, key, kn)`, `_add`, `_end` | HMAC-SHA256 (RFC 2104) with a key of any length, at once or in pieces (`hmac_sha256_size()`) |
+| `hkdf_sha256(salt, ikm, info, out)` | HKDF-SHA256 (RFC 5869): `out.len` bytes, at most 8160 |
+| `sha512(data, d)`; `sha512_init`, `sha512_add`, `sha512_end` (`sha512_size()`) | SHA-512 |
 | `sha3_256(data, d)`, `sha3_512(data, d)`, `shake256(data, out)` | SHA-3, SHAKE |
 | `mlkem_keys`, `mlkem_wrap`, `mlkem_unwrap` | ML-KEM-768 (FIPS 203) |
+| `x25519(out, k, u)` | X25519 (RFC 7748) |
+| `ed25519_public(pk, secret)`, `ed25519_sign(sig, secret, m)`, `ed25519_verify(pk, m, sig)`; `ed25519_sign2`, `ed25519_verify2` with a label in front of `m` | Ed25519 (RFC 8032): a key of 32 random bytes, signatures of 64 bytes; the time does not depend on the secret |
 | `secure_new(connects, secret)`, `secure_recv`, `secure_send`, ... | an encrypted connection (a `*Secure`) over a socket for two sides that share a secret of 32 random bytes |
 
 <!-- check: run -->
@@ -298,6 +305,43 @@ fn main() (r: i64) {
 ```output
 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 ```
+
+A signature, and a key derived from a shared secret:
+
+<!-- check: run -->
+```alang
+import "lib/ed25519.al"
+
+fn main() (r: i64) {
+    let secret: [u8] = make([u8], 32)
+    let e: i64 = __random(secret.ptr, 32)
+    let pk: [u8] = make([u8], 32)
+    let sig: [u8] = make([u8], 64)
+    let text: string = "pay 10 to bob"
+    let m: [u8] = view([u8], text, 13)
+    mut e = ed25519_public(pk, secret)
+    mut e = ed25519_sign(sig, secret, m)
+    println(ed25519_verify(pk, m, sig))                    // 1
+    mut sig[3] = sig[3] ^ 1
+    println(ed25519_verify(pk, m, sig))                    // 0
+    let key: [u8] = make([u8], 32)
+    let info: string = "app/key/1"
+    mut e = hkdf_sha256(m[0..0], secret, view([u8], info, 9), key)
+    println(key.len)
+    mut r = 0
+}
+```
+
+```output
+1
+0
+32
+```
+
+The pieces, HMAC, HKDF, SHA-512 and Ed25519 came from the project
+Links, with their tests: `lib/tests/sha256_check.py` against `hashlib`,
+`hmac` and RFC 5869, `ed25519_check.py` against RFC 8032 and a second
+implementation in Python (`ed25519_ref.py`), also as WebAssembly.
 
 `lib/secure.al` is what connects daemons ([install](install.md#dfvmd-other-daemons-and-groups));
 its tests compare it with a second implementation in Python. Nobody
