@@ -1,15 +1,15 @@
 # graphview: the graph of an alang program
 
 A viewer and editor of the graph that the compiler writes
-(`parser --emit-graph`, [FORMAT.md](FORMAT.md)): phases 1 and 2 of the
-graph editor of `docs/design/26-graph-editor.md` in the design
-documents. It draws the processes of a program (the main thread,
-coroutines and threads) with the channels between them, the calls
-inside every function, the `graph` blocks and the routes, and it keeps
-where you move the cards in a file beside the source. With
-`graphview.sh --edit` it also edits the `graph` blocks and the
-capacities of channels, and writes the edits to the source
-([Editing](#editing)).
+(`parser --emit-graph`, [FORMAT.md](FORMAT.md)): the graph editor of
+`docs/design/26-graph-editor.md` in the design documents. It draws the
+processes of a program (the main thread, coroutines and threads) with
+the channels between them, the calls inside every function, the `graph`
+blocks and the routes, and it keeps where you move the cards in a file
+beside the source. With `graphview.sh --edit` it also edits the `graph`
+blocks and the capacities of channels, and writes the edits to the
+source ([Editing](#editing)), and it runs the program and draws on its
+graph what it does ([The live view](#the-live-view)).
 
 ```bash
 ALANG_COMPILER=/tmp/alang-fp/g1/parser tools/graphview/graphview.sh examples/gemma4_cpu/fast/gemma4_fast.al
@@ -60,10 +60,16 @@ function by typing part of its name.
   `lib/graph.al` (`source`, `map`, ...; its card shows its place or its
   function), a route or another graph, each drawn in its own way. A
   coroutine that yields (its results are `stream<TYPE>`, the edges it
-  writes) says `yields` on its card. The
+  writes) says `yields` on its card. A `spawn NAME` node, which starts a
+  new coroutine or graph for every value, is a stack titled `spawn NAME`
+  that says how many may run at once; it opens the graph or the
+  coroutine that it starts. The
   edges that are parameters of the graph are cards with a dotted border
   at its two ends: those it reads on the left, those it writes on the
-  right.
+  right. The nodes stand in columns from left to right along their
+  edges; when the columns would be wider than about 1000 pixels, they
+  wrap into bands of about the same width, one below the other, so a
+  long chain does not make one wide row.
 - **A route** (`#route/NAME`): its handlers and their conditions.
 
 Click a card for what it is on the right: where it is in the source and
@@ -129,6 +135,11 @@ paths of imports are relative to that directory. Then:
   written before the block (it passes on what it reads).
 - **Nothing chosen**: add a node that reads and writes edges that are
   there.
+- **spawn**, in both forms: the new node is `spawn NAME`, a new NAME for
+  every value of the one edge it reads: a coroutine of channels or a
+  graph with parameters, whose last parameter is the value and whose
+  channels it writes; its copies are then how many run at once. A node
+  that is `spawn NAME` keeps the word when it changes.
 - **What a node can be**, in both forms: a coroutine or a function of
   one value (not the coroutines of `lib/graph.al` that run the parts; a
   coroutine that yields writes the edges of its results
@@ -181,16 +192,45 @@ topology there is code: decision E1). A coroutine that a removed node
 ran stays in the source, and so does a graph that no node uses any
 more.
 
+## The live view
+
+**Run** in the bar of the edit server builds the program (the compiler,
+then `dfvm-as --exec`: `DFVM_AS`, else the `dfvm-as` beside the compiler
+or on the PATH), runs it in the directory of the server with the
+arguments in the box beside it and with `--graph-live`, and asks for what
+it says every 300 ms while it runs. The program writes a line of JSON
+about its graph about every 100 ms ([FORMAT.md](FORMAT.md), "The live
+view"). On the view of a graph block:
+
+- under each card what its copies do: how many run (or may run), wait
+  for a value, wait for room in an edge, wait for a descriptor, or have
+  ended. A green card runs, a red one waits for room in an edge (what
+  comes after it is slow), an amber one waits for I/O; one that has
+  ended is pale. A card that is a graph sums its nodes.
+- on each edge how many values wait in it of how many fit (`3/8`), red
+  when it is full, pale and dashed when it has ended.
+- on a `spawn` card how many copies run and how many it has started; the
+  view of the graph that it starts sums all of its copies (`12/24, 6
+  copies` on an edge).
+
+The bar says how long it runs and how many of the threads of the graph
+are busy, or how it ended; a box below the graph has the last lines of
+its output (`!` before the error output). **Stop** ends it, and so does
+the end of the server. The processes view and the function views show no
+live state, and a graph that a daemon runs on several hosts is not run
+here.
+
 ## Files
 
 - `graphview.sh`: writes the page, or serves it to edit (`--edit`).
 - `graphview.html`: the page, its styles and the key.
 - `graphview.js`: the model, the views and the edits (no DOM: `test.js`
   and `test_edit.js` run them in deno), then the page.
-- `graphedit.py`: the server that writes the edits (python3, nothing
-  else).
-- `test.js`, `test_edit.js`, `test_server.py`: tests of the views, of
-  the edits (each compiles, and the edited programs run) and of the
-  server (`selfhost/tests/run_graph_tests.sh` runs them with the other
+- `graphedit.py`: the server that writes the edits and runs the program
+  for the live view (python3, nothing else).
+- `test.js`, `test_edit.js`, `test_server.py`: tests of the views (and
+  of what a line of the live view puts on them), of the edits (each
+  compiles, and the edited programs run) and of the server, with Run
+  and Stop (`selfhost/tests/run_graph_tests.sh` runs them with the other
   tests of the graph).
 - `FORMAT.md`: the JSON of `--emit-graph`.

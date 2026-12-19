@@ -20,8 +20,8 @@ It features:
 
 - **Functions** — typed parameters, multiple returns, recursion
 - **Coroutines** — stackless (state in a frame on the heap), with `yield`/`await` and multi-port support
-- **Graphs** — `graph main { source("stdin") |> parse |> filter(|x| x > 3) |> sink("stdout") }`: coroutines (with channels, or with `yield` and results `stream<T>`), functions, routes and the parts of `lib/graph.al` as nodes, channels of any type as edges (numbers, strings, structs, slices), graphs inside graphs
-- **A graph viewer and editor** — `tools/graphview` draws the graphs, coroutines and channels of a program in a browser, and writes edits of the graphs back into the source
+- **Graphs** — `graph main { source("stdin") |> parse |> filter(|x| x > 3) |> sink("stdout") }`: coroutines (with channels, or with `yield` and results `stream<T>`), functions, routes and the parts of `lib/graph.al` as nodes, channels of any type as edges (numbers, strings, structs, slices), graphs inside graphs, and `spawn NAME`, a new coroutine or graph for every value (one for every connection of a server)
+- **A graph viewer and editor** — `tools/graphview` draws the graphs, coroutines and channels of a program in a browser, writes edits of the graphs back into the source, and runs the program and shows what each node and edge does while it runs
 - **Structs** — values that are copied as a whole, in variables, slices, enum variants and channels; `*T`, `make(T)` and `free(p)` for lists and trees
 - **Regions** — `region { ... }` gives back all that was made in it at its end; the compiler checks that none of it leaves the block
 - **Closures** — `|x| x * 2`, callable via `__call_fn`
@@ -231,7 +231,9 @@ coroutines and threads of the program with the channels between them, and
 the calls of each function. With `--edit` you add, connect and remove
 nodes, put parts of the library on edges, and move chosen nodes into a
 graph of their own; each edit is written to the source when the program
-still compiles with it. See
+still compiles with it. **Run** builds and runs the program and draws on
+its graph what it does: which nodes run and which wait, and for what,
+how full each edge is, and how many copies each `spawn` node runs. See
 [tools/graphview/README.md](tools/graphview/README.md).
 
 ### Run the Test Suites
@@ -272,7 +274,7 @@ alang/
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/                # AlangKit (Swift package: the host of an alang program in an iOS app), scripts that build apps and Xcode projects
 ├── examples/           # 160+ example programs
-├── tools/              # graphview (the graph of a program: viewer and editor)
+├── tools/              # graphview (the graph of a program: viewer, editor and live view)
 ├── .github/workflows/  # CI: the fixed point and the suites on macOS and Linux
 ├── SYNTAX.md           # EBNF grammar
 └── docs/               # The developer guide (docs/guide/) and a summary of the x86-64 instruction set

@@ -183,6 +183,10 @@ each is an error with its line:
 - A graph takes `lib/graph.al` from the folder the compiler runs in. In a
   folder without `lib`, the compiler says that a graph needs it: build
   from the top of the project, next to the link `lib`.
+- What `spawn NAME` starts gets the value last, after the edges it writes
+  and its arguments: `coro serve(out: chan<Job>, k: i64, fd: i64)` for
+  `spawn serve(k)`. It reads no edge of the graph: give it what it needs
+  in the value, or make it a graph whose nodes read.
 - A coroutine that yields as a node keeps up to 16 values before it sends
   them, until it waits or ends. When each value must go at once, write the
   node with channels and `__chan_send_b`.

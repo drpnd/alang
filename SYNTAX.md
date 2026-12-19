@@ -351,10 +351,13 @@ They are marked `(* planned *)`, and the compiler rejects them.
     graphitem =
             identifier                                      (* an edge *)
             | "(" identifier ( "," identifier )* ")"        (* several edges *)
-            | [ "@" identifier [ "[" "]" ] "/" ] ( identifier | "route" )
+            | [ "@" identifier [ "[" "]" ] "/" ] [ "spawn" ] ( identifier | "route" )
               [ "[" expression "]" ] [ "(" [ expression ( "," expression )* ] ")" ]
               (* a node: a coroutine, a function, a route, a graph or a
-                 part of lib/graph.al, of which route(F) is one *)
+                 part of lib/graph.al, of which route(F) is one; with
+                 spawn, a new coroutine or graph for every value of the
+                 edge it reads.  spawn is a word only in front of a name
+                 on the same line *)
 
     (* FUNCTION / COROUTINE *)
 
@@ -773,6 +776,8 @@ the program's own changes nothing.
 - A graph with parameters is a node, too ("Graphs in graphs" below), and
   so are the parts of the library ("Parts of the library") and the routes
   of the program ("A route as a node").
+- `spawn NAME` starts a new coroutine or graph `NAME` for every value of
+  the edge it reads ("A graph for every value" below).
 - What the name of a node means is looked up in this order: an edge of the
   graph, a function or coroutine of the program, a graph, a route, a part
   of the library. So a program with a coroutine `merge` of its own has that
@@ -994,6 +999,77 @@ The compiler makes a function from every graph, which describes its nodes
 and edges to `lib/graph.al`; the function of the graph `stage` is
 `stage.graph`. A message about an argument of a node that is a graph names
 this function.
+
+#### A graph for every value (spawn)
+
+`spawn NAME` is a node that reads one edge and starts a new `NAME` for
+every value of it: a coroutine of channels, or a copy of a graph with
+parameters, whose nodes and edges are its own. `NAME` gets the edges that
+the node writes, then the arguments of the node, then the value:
+
+    struct Count { n: i64, steps: i64 }
+
+    coro walk(n: i64) (r: stream<i64>) { ... }     // the Collatz steps from n
+    coro label(from: chan<i64>, out: chan<Count>, n: i64) { ... }
+
+    graph steps(out: chan<Count>, n: i64) {
+        walk(n) |> map(one) |> reduce(add, 0) |> label(n) |> out
+    }
+
+    graph main {
+        counts = chan<Count>(16)
+        numbers(30) |> spawn steps[8] |> counts
+        counts |> reduce(longest, Count { n: 0, steps: 0 - 1 }) |> show
+    }
+
+(`examples/graph_spawn.al`). A server that serves every connection with a
+coroutine of its own is a graph of two nodes:
+
+    coro connections(port: i64) (r: stream<i64>) { ... yield fd ... }
+    coro echo(fd: i64) { ... __io_wait(fd, 1) ... }
+
+    graph main {
+        connections(8090) |> spawn echo
+    }
+
+(`examples/tcp_echo_spawn.al`).
+
+- A coroutine that `spawn` starts has no results; one that yields can be
+  a node of a graph that `spawn` starts. A graph that it starts writes
+  each edge that is its parameter and reads none.
+- `spawn NAME[N]` runs at most `N` copies at once: the next value waits
+  until one has ended, and the edge before the node fills up. Without
+  `[N]` there is no limit, but with 65,536 coroutines of the graph or more
+  `spawn` waits until fewer run.
+- Every copy writes the edges of the node: they end when the node has
+  ended, after the last value, and every copy that it started has ended.
+- The copies are called `NAME#K` for the K-th from 0, and their nodes
+  `steps#3.walk`: in the report of a graph that cannot go on, which has a
+  line for each copy that waits, and in the live view.
+- When the last coroutine of a copy has ended, its memory goes back: the
+  frames of its coroutines (not on a page), its edges and its records. A
+  struct that came as the value is the copy's own.
+- A copy runs on the host of the node: the nodes of a graph that `spawn`
+  starts name no host and are on no group, and the node is not on a
+  group (`@HOST[]/`). `spawn` runs in a graph of one process; in a graph
+  that a daemon runs on several hosts it stops the graph.
+- The copies run on the threads of the graph and add none:
+  `graph_threads(n)` sets how many.
+- `spawn` is a word only in front of a name on the same line: `spawn(x)`
+  and `a |> spawn |> b` are a node of the name `spawn`.
+
+#### The live view
+
+Started as `PROGRAM --graph-live=WHERE ARGUMENTS`, a program with a graph
+writes a line of JSON about the graph about every 100 ms, and one when
+the graph has ended: for every node how many of its copies run, wait for
+a value, for room in an edge or for a descriptor, or have ended; for every
+edge how many values wait in it; for a `spawn` node how many copies run
+and how many it started, and the nodes and edges of its copies summed.
+`WHERE` is a descriptor, a number, or a file. A thread of the program
+writes the lines; on a page there is none. The format is in
+`tools/graphview/FORMAT.md`, "The live view": `tools/graphview` runs a
+program so and draws the lines on its graph.
 
 #### Parts of the library
 

@@ -186,6 +186,11 @@ of the source:
 | `route` | a route of the program (`routes` below) |
 | `part` | a part of `lib/graph.al` (`source`, `sink`, `map`, `filter`, `reduce`, `broadcast`, `merge`, `concat`, `split`, `route`); its `args` are its place or its function |
 
+A node `spawn NAME` has `"spawn": 1`, and its `kind` is that of what it
+starts: `coro` or `graph`. It `reads` one edge, whose values it starts
+NAME for, and `writes` the edges that every copy writes; its `copies`
+are how many may run at once.
+
 ```
 {"fn": "source", "kind": "part", "line": 16, "args": "\"stdin\"",
  "reads": [], "writes": [0]}
@@ -271,6 +276,46 @@ the byte after `>`, where a size goes when it has none. An edge without
 a name (`A |> B`) has only `"uses": []`, and an edge that is a parameter
 only its `uses`: its name is at the parameter of the graph.
 
+## The live view
+
+A program with a graph started as `PROGRAM --graph-live=WHERE ARGUMENTS`
+(`WHERE` a descriptor or a file) writes a line of JSON about its graph
+about every 100 ms, and a last one with `"end": 1` when the graph has
+ended (`lib/graph.al`, "The live view"; not on a page):
+
+```
+{"graph": "main", "t": 1200, "end": 0, "workers": 5, "busy": 3,
+ "nodes": [{"name": "numbers", "in": [["main", 0]], "copies": 1, "run": 0,
+            "value": 0, "room": 1, "io": 0, "done": 0,
+            "waits": "room in the edge from numbers to steps"},
+           {"name": "steps", "in": [["main", 1]], "copies": 1, "run": 0,
+            "value": 1, "room": 0, "io": 0, "done": 0,
+            "spawn": {"live": 6, "made": 43}},
+           {"name": "walk", "in": [["main", 1], ["steps", 0]], "copies": 6,
+            "run": 5, "value": 0, "room": 1, "io": 0, "done": 0, "of": 6}, ...],
+ "edges": [{"name": "counts", "in": [["main", 0]], "size": 16, "len": 3,
+            "writers": 7, "readers": 1}, ...]}
+```
+
+- `t`: milliseconds since the graph started; `workers` and `busy`: the
+  threads of its scheduler, and how many of them run coroutines.
+- `in`: where the node or the edge stands, a list of `[BLOCK, NUMBER]`
+  from the graph of the program down: number NUMBER among the nodes (or
+  the edges) of the graph block BLOCK, as `graphs` has them here. A node
+  of a graph that stands in another one, or that `spawn` started, has a
+  pair for each graph on the way: `[["main", 1], ["steps", 0]]` is node 0
+  of `steps`, in the copies that node 1 of `main` started.
+- A node: its copies (`copies`) by what they do: `run` (running or ready
+  to), `value` (waits for a value of an edge), `room` (waits for room in
+  one), `io` (waits for a descriptor), `done` (ended). `waits` says for
+  what one of them waits. A `spawn` node has `spawn`: how many copies run
+  (`live`) and how many it has started (`made`).
+- An edge: `size`, how many values fit; `len`, how many wait in it;
+  `writers` and `readers`, the copies of nodes that still write and read
+  it (both 0 when it has ended).
+- The nodes and edges of the copies that one `spawn` node started are one
+  entry each, the sums over `of` copies.
+
 ## Text of expressions
 
 Conditions, capacities and arguments are written back as alang text with
@@ -278,6 +323,9 @@ parentheses around inner operations (`(i < n) && (__mem_load(j + 16) ==
 0)`); a text longer than 60 characters ends in `…`.
 
 ## Versions
+
+Since the compiler that knows `spawn` a node may have `"spawn": 1`; a
+reader of version 2 that does not know it sees a coroutine or a graph.
 
 - **2**: `graphs` has every graph block of the program, not only the one
   that runs, which now has `"main": 1`. A graph has `params`, and no

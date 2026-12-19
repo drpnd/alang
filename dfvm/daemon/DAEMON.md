@@ -187,6 +187,12 @@ graph main {
 `@NAME[]` is a group of hosts, any of which may be lost while the graph
 runs; "Groups of hosts" is about them.
 
+A node `spawn NAME`, which starts a new coroutine or graph for every
+value (`SYNTAX.md`, "A graph for every value"), runs in a graph of one
+process only: in a graph that a daemon runs on several hosts it stops the
+graph with `NAME: spawn runs in a graph of one process, not in one that a
+daemon runs on several hosts`.
+
 The parts of `lib/graph.al` and the routes of the program are nodes like
 any other and run on the host that they name: `@left/map(square)`,
 `@workers[]/filter(even)`, `@page/sink("stdout")`. What a part prints is

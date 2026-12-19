@@ -31,7 +31,7 @@ HTTP, WebSocket, encrypted connections, processes, graphs, the page of a
 web app, the screen of an iOS app), `dfvm/` (the DFVM format and the
 daemon `dfvmd` in `dfvm/daemon/`), `web/` (JavaScript for pages),
 `ios/AlangKit/` (Swift package), `examples/`, `tools/` (graphview, the
-viewer and editor of the graph of a program), `docs/guide/` (the guide
+viewer, editor and live view of the graph of a program), `docs/guide/` (the guide
 for programs in alang outside this repository, with `check_samples.py`,
 `install.sh` and a project template), `.github/workflows/ci.yml` (the
 fixed point and the main suites on every push, on macOS and Linux).

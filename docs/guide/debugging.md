@@ -172,6 +172,24 @@ bash "$ALANG_HOME/tools/graphview/graphview.sh" --edit src/main.al --open
 - Shift and a click choose several nodes; **Move** puts them into a new
   graph with parameters and leaves that graph in their place as one
   node. This is the way to split a graph that has grown.
+- **spawn** in the forms makes the new node `spawn NAME`, a new coroutine
+  or graph for every value of the edge it reads; its copies are then how
+  many run at once.
+
+**Run** builds the program, runs it with the arguments in the box beside
+it, and draws on the views of its `graph` blocks what it does while it
+runs: under each node what its copies do (run, wait for a value, wait
+for room in an edge, wait for a socket, ended; a red card waits for room,
+so what comes after it is slow), on each edge how many values wait in it
+of how many fit, and on a `spawn` node how many copies run and how many it
+started. The view of a graph that `spawn` starts sums all its copies. The
+last lines of the output stand in a box below the graph; **Stop** ends the
+program. The view of the processes shows no live state.
+
+The program tells it itself: started as `PROGRAM --graph-live=FD ARGS`
+(a descriptor) or `--graph-live=FILE`, it writes a line of JSON about its
+graph every 100 ms and one at its end (`tools/graphview/FORMAT.md`, "The
+live view"), which costs nothing when the option is not given.
 
 Run `graphview.sh` from the folder that the imports of the program are
 relative to.

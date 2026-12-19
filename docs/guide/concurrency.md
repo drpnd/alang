@@ -9,7 +9,8 @@ web has coroutines and channels but no threads ([web, iOS and C](hosts.md)).
 
 Contents: [Coroutines](#coroutines) · [Channels and the scheduler](#channels-and-the-scheduler) ·
 [Waiting for sockets](#waiting-for-sockets-and-pipes) · [Threads](#threads-and-atomic-memory) ·
-[Graphs](#graphs) ([parts of the library](#parts-of-the-library),
+[Graphs](#graphs) ([a graph for every value](#a-graph-for-every-value-spawn),
+[parts of the library](#parts-of-the-library),
 [a route as a node](#a-route-as-a-node)) · [Which to use](#which-to-use)
 
 ## Coroutines
@@ -809,6 +810,88 @@ graph main {
   and in the report of a graph that cannot go on.
 - A graph cannot stand in itself. An imported file may have graphs with
   parameters; they run only as nodes of the graph of the program.
+
+### A graph for every value (spawn)
+
+`spawn NAME` is a node that reads one edge and starts a new `NAME` for
+every value of it: a coroutine of channels, or a copy of a graph with
+parameters, with nodes and edges of its own. What it starts gets the
+edges that the node writes, then the arguments in its parentheses, then
+the value. All copies write the same edges, and those end when the node
+and every copy have ended. `spawn NAME[N]` runs at most `N` at once: the
+next value waits until one has ended.
+
+<!-- check: run -->
+```alang
+struct Count { n: i64, steps: i64 }
+
+coro numbers(out: chan<i64>, n: i64) {
+    for i in 1..n + 1 {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+
+// the steps of the Collatz sequence from n
+coro walk(n: i64) (r: stream<i64>) {
+    let x: i64 = n
+    while x != 1 {
+        if x % 2 == 0 { mut x = x / 2 } else { mut x = 3 * x + 1 }
+        yield x
+    }
+}
+
+fn one(x: i64) (r: i64) { mut r = 1 }
+fn add(v: i64, s: i64) (r: i64) { mut r = v + s }
+
+coro label(from: chan<i64>, out: chan<Count>, n: i64) {
+    for s in from {
+        let e: i64 = __chan_send_b(out, Count { n: n, steps: s })
+    }
+}
+
+// a copy of this graph for every number
+graph steps(out: chan<Count>, n: i64) {
+    walk(n) |> map(one) |> reduce(add, 0) |> label(n) |> out
+}
+
+fn longest(c: Count, best: Count) (r: Count) {
+    mut r = best
+    if c.steps > best.steps { mut r = c }
+}
+
+fn show(c: Count) {
+    println(c.n)
+    println(c.steps)
+}
+
+graph main {
+    counts = chan<Count>(16)
+    numbers(graph_num(0, 30)) |> spawn steps[8] |> counts
+    counts |> reduce(longest, Count { n: 0, steps: 0 - 1 }) |> show
+}
+```
+
+```output
+27
+111
+```
+
+- A server starts a coroutine for every connection: `connections(8090)
+  |> spawn echo`, where `connections` yields the socket of every
+  connection and `coro echo(fd: i64)` serves one
+  (`examples/tcp_echo_spawn.al`). The scheduler of the graph waits for
+  all sockets at once.
+- The copies are called `NAME#K`, `steps#3.walk` for a node of the
+  fourth copy: in the report of a graph that cannot go on, which lists
+  each copy that waits, and in the live view of `tools/graphview`.
+- The memory of a copy (its coroutines, edges and records) goes back when
+  its last coroutine ends, so a server does not grow with every
+  connection; on a page the frames of its coroutines stay.
+- With 65,536 coroutines of the graph or more, `spawn` waits until fewer
+  run. The copies do not add threads to the graph: `graph_threads(n)` does.
+- A graph that `spawn` starts runs on the host of the node: its nodes
+  name no host, and `spawn` runs in a graph of one process, not in one
+  that a daemon runs on several hosts.
 
 ### Parts of the library
 
