@@ -45,6 +45,13 @@ coro conn(c: *Http) (r: stream<i32>) {
             } else {
                 let path: [u8] = http_path(c)
                 let p: i64 = path.ptr
+                // /cors/0, /cors/1, /cors/2: the answer says to pages what
+                // http_cors says, then the connection is as before
+                if http_method_is(c, "GET") == 1 && path.len == 7 && http_same(p, 6, "/cors/") == 1 {
+                    mut e = http_cors(c, __byte_load(p, 6) - '0')
+                    mut e = http_respond(c, 200, "text/plain", view([u8], "cors\n", 5), 0)
+                    mut e = http_cors(c, 0)
+                } else {
                 if http_method_is(c, "GET") == 1 && http_same(p, path.len, "/hello") == 1 {
                     mut e = http_respond(c, 200, "text/plain", view([u8], "hello\n", 6), 0)
                 } else {
@@ -77,6 +84,7 @@ coro conn(c: *Http) (r: stream<i32>) {
                             }
                         }
                     }
+                }
                 }
             }
             while http_send(c) == 0 {

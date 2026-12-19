@@ -126,6 +126,17 @@ body without a pause that long; an answer that the client does not take
 for that long ends the connection as well, so slow or idle clients cannot
 hold the 512 connections.
 
+A page in a browser sends the header `Origin`, and without `--origin` the
+server refuses every such request with 403 (`"code":
+"origin_not_allowed"`) before its body is read, also the question that a
+browser asks before a request (`OPTIONS`): a page that a browser on this
+machine opens cannot use the model. Clients that send no `Origin`
+(OpenAI's libraries, curl, other programs) are not concerned. `--origin
+ORIGINS` lists the origins of pages that may (`--origin
+http://localhost:3000,https://chat.example.org`: scheme, host and port,
+no path), and their answers say so (`Access-Control-Allow-Origin` with
+the origin); `--origin '*'` lets any page in, as before.
+
 `--allow NETS` and `--deny NETS` say which clients may come in: lists of
 addresses and networks (`10.0.0.0/8`, `fd00::/8`, `192.0.2.7`, `::1`,
 `all`), in the order of the command line. The first rule whose network
@@ -168,8 +179,9 @@ cache, `seed`, `stop`, `max_tokens`, requests at once, a client that
 goes away, the errors, a client over IPv6, wrong values of `--host`,
 `--port`, `--allow` and `--deny`, servers with access lists (on
 Linux also clients from 127.0.0.2 and 127.1.2.3), and a server with
-`--read 2` that answers a wrong key before the body and closes the
-connections of slow and idle clients.
+`--read 2` that answers a wrong key before the body, closes the
+connections of slow and idle clients, and takes pages of the origins of
+its `--origin` only.
 
 ## Why it is fast
 

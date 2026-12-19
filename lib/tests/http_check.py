@@ -98,6 +98,17 @@ try:
         time.sleep(0.001)
     st, h, b, rest = read_response(s, rest)
     check('bytes', st == 200 and b == b'piece by piece', (st, b))
+    # what an answer says to pages: any origin unless http_cors says
+    # otherwise, nothing, or the origin of the request
+    want = {'0': '*', '1': None, '2': 'http://a.example:8000'}
+    for k in '0120':
+        s.sendall(req('GET', '/cors/' + k, b'', 'Origin: http://a.example:8000\r\n'))
+        st, h, b, rest = read_response(s, rest)
+        check('cors ' + k, st == 200 and h.get('access-control-allow-origin') == want[k]
+              and (h.get('vary') == 'Origin') == (k == '2'), (st, h))
+    s.sendall(req('GET', '/hello'))
+    st, h, b, rest = read_response(s, rest)
+    check('cors after', st == 200 and h.get('access-control-allow-origin') == '*', h)
     # chunked response
     s.sendall(req('GET', '/stream'))
     st, h, b, rest = read_response(s, rest)

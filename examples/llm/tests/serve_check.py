@@ -18,7 +18,9 @@ the options of addresses and access lists: wrong values end the program
 at once, and servers with --allow and --deny (on PORT + 1) answer the
 clients they keep out with 403, and a server with --read 2 (on PORT + 2)
 answers a wrong key before the body comes and closes connections whose
-client is too slow.  Needs the openai package (pip install openai).
+client is too slow; pages of other origins get 403, and those of the
+origins of --origin are told that they may.  Needs the openai package (pip
+install openai).
 """
 import json, socket, subprocess, sys, threading, time
 
@@ -219,7 +221,24 @@ try:
             ok = ok and isinstance(e['message'], str) and 'type' in e
         if what == 'too long':
             ok = ok and json.loads(b)['error']['code'] == 'context_length_exceeded'
-        check('error: ' + what, ok and h.get('access-control-allow-origin') == '*', (st, b[:200]))
+        # no --origin: the answers say nothing to pages
+        check('error: ' + what, ok and 'access-control-allow-origin' not in h, (st, b[:200]))
+
+    # a page of another origin, as the browser on this machine sends it:
+    # 403 before the body is read, also for the question before a request
+    # and for a request that needs no question (text/plain)
+    evil = {'Origin': 'http://evil.example'}
+    for what, method, path, body, extra in [
+            ('models', 'GET', '/v1/models', None, evil),
+            ('chat', 'POST', '/v1/chat/completions', b'{"messages":[{"role":"user","content":"x"}]}',
+             dict(evil, **{'Content-Type': 'text/plain'})),
+            ('preflight', 'OPTIONS', '/v1/chat/completions', None,
+             dict(evil, **{'Access-Control-Request-Method': 'POST'}))]:
+        t0 = time.time()
+        st, h, b = raw(method, path, body, headers=extra)
+        ok = st == 403 and json.loads(b)['error']['code'] == 'origin_not_allowed'
+        check('origin: a page of another origin, ' + what,
+              ok and 'access-control-allow-origin' not in h and time.time() - t0 < 2, (st, h, b[:200]))
 
     # IPv6, and the client's address in the log
     c6 = openai.OpenAI(base_url='http://[::1]:%d/v1' % port, api_key=KEY, max_retries=0)
@@ -248,6 +267,9 @@ for args, says in [(['--host', '1.2.3'], 'not an IP address'),
                    (['--allow', '10.0.0.0/33'], 'not a network'),
                    (['--deny', '::1,,x'], 'not a network'),
                    (['--read', '0'], 'not a number of seconds'),
+                   (['--origin', 'localhost:3000'], 'not an origin'),
+                   (['--origin', 'http://localhost:3000/'], 'not an origin'),
+                   (['--origin', 'http://ok.example,'], 'not an origin'),
                    (['--allow'], 'needs a value')]:
     p = subprocess.run([prog, model, '--serve'] + args, capture_output=True, timeout=60)
     err = p.stderr.decode()
@@ -263,6 +285,10 @@ def acl_case(args, want4, want6, more=None):
         st4, h4, b4 = raw('GET', '/health', host='127.0.0.1', at=at)
         st6, h6, b6 = raw('GET', '/health', host='::1', at=at)
         ok = st4 == want4 and st6 == want6
+        if '--origin' in args:
+            # --origin "*": any page, and the answer says so
+            st, h, b = raw('GET', '/health', host='::1', at=at, headers={'Origin': 'http://any.example'})
+            ok = ok and st == 200 and h.get('access-control-allow-origin') == '*'
         for b, st in ((b4, st4), (b6, st6)):
             if st == 403:
                 ok = ok and json.loads(b)['error']['code'] == 'access_denied'
@@ -295,7 +321,8 @@ def read_case():
     """A server with --read 2 on PORT + 2: what a client that is slow, or
     has the wrong key, gets."""
     at = port + 2
-    s, l = start(['--port', str(at), '--api-key', KEY, '--read', '2'])
+    s, l = start(['--port', str(at), '--api-key', KEY, '--read', '2',
+                  '--origin', 'http://ok.example,https://app.example:8443'])
 
     def ends_within(c, lo, hi):
         """c is closed by the server between lo and hi seconds from now,
@@ -336,13 +363,28 @@ def read_case():
         check('read: an idle connection', ends_within(c, 1, 4))
         st, h, b = raw('GET', '/health', at=at)
         check('read: the server goes on', st == 200, st)
+
+        # --origin: the pages of those origins may, and are told so
+        st, h, b = raw('OPTIONS', '/v1/chat/completions', at=at, key=None,
+                       headers={'Origin': 'http://ok.example', 'Access-Control-Request-Method': 'POST'})
+        check('origin: the question of a page that may', st == 204
+              and h.get('access-control-allow-origin') == 'http://ok.example' and h.get('vary') == 'Origin'
+              and 'POST' in h.get('access-control-allow-methods', ''), (st, h))
+        st, h, b = raw('GET', '/v1/models', at=at, headers={'Origin': 'https://app.example:8443'})
+        check('origin: a request of a page that may', st == 200
+              and h.get('access-control-allow-origin') == 'https://app.example:8443', (st, h))
+        for o in ('https://app.example', 'http://ok.example.evil', 'null'):
+            st, h, b = raw('GET', '/health', at=at, headers={'Origin': o})
+            check('origin: not ' + o, st == 403 and 'access-control-allow-origin' not in h, (st, h))
+        st, h, b = raw('GET', '/health', at=at)
+        check('origin: a client without Origin', st == 200 and 'access-control-allow-origin' not in h, (st, h))
     finally:
         s.terminate()
         s.wait(timeout=10)
 
 
 read_case()
-acl_case(['--allow', '::1', '--deny', 'all'], 403, 200)
+acl_case(['--allow', '::1', '--deny', 'all', '--origin', '*'], 403, 200)
 acl_case(['--deny', '127.0.0.0/8'], 403, 200)
 acl_case(['--allow', '::1/128,127.0.0.1', '--deny', '::/0'], 200, 200,
          [('127.0.0.2', 403)] if sys.platform.startswith('linux') else [])

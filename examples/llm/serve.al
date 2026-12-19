@@ -4,8 +4,9 @@
 // === Serving: an HTTP server with OpenAI's chat completions ===
 //
 // PROGRAM MODEL --serve [--host H]... [--port P] [--api-key KEY]
-//             [--allow NETS]... [--deny NETS]... [--model-name NAME]
-//             [--read S] [--max-pos P] [--reply N] [--system T]
+//             [--allow NETS]... [--deny NETS]... [--origin ORIGINS]...
+//             [--model-name NAME] [--read S] [--max-pos P] [--reply N]
+//             [--system T]
 //
 // serves the model over HTTP/1.1 with the API of OpenAI's chat
 // completions, so that its clients and the tools built on them work:
@@ -61,9 +62,20 @@
 // the connection is closed.  Each request is logged with the client's
 // address.
 //
-// The body of a request is read only when the client may come in and,
-// with --api-key, the head has the key: else the answer (403, 401) comes
-// at once, and the connection ends.  A request must come within --read
+// Which pages may use it: a page in a browser sends the header Origin
+// (its scheme, host and port), other clients do not.  --origin takes the
+// origins that may ("http://localhost:3000", "https://app.example.org"),
+// separated by commas, or "*" for any.  A request with another Origin
+// gets 403 before its body is read, also the question of a browser
+// before a request (OPTIONS), and an answer to an origin that may tells
+// the browser so (Access-Control-Allow-Origin).  Without --origin no page
+// may, so that a page that the browser of this machine opens cannot use
+// the model; clients that send no Origin (OpenAI's libraries, curl) are
+// not concerned.
+//
+// The body of a request is read only when the client may come in, its
+// origin may (--origin) and, with --api-key, the head has the key: else
+// the answer (403, 401) comes at once, and the connection ends.  A request must come within --read
 // seconds (60) of when the server waits for it, also on a connection that
 // stays open, and its body without a pause that long; an answer that the
 // client does not take for that long ends its connection, too.
@@ -118,6 +130,9 @@ let g_srv_conns: i64 = 0
 let g_srv_max_conns: i64 = 512
 let g_srv_slots: [SrvSlot]     // g_srv_max_conns places
 let g_srv_read: i64 = 60       // --read: seconds a client may take
+let g_srv_origins: [string]    // --origin: the origins of pages that may
+let g_srv_norigins: i64 = 0    // come, g_srv_norigins of them (64 places)
+let g_srv_any_origin: i64 = 0  // 1 with --origin "*"
 let g_srv_created: i64 = 0
 let g_srv_seq: i64 = 0
 let g_srv_rng: i64 = 0
@@ -248,7 +263,7 @@ fn srv_option(a: i64, v: i64) (r: i64) {
         mut g_srv_on = 1
         mut r = 1
     }
-    if arg_is(a, "--host") + arg_is(a, "--port") + arg_is(a, "--api-key") + arg_is(a, "--model-name") + arg_is(a, "--allow") + arg_is(a, "--deny") + arg_is(a, "--read") > 0 {
+    if arg_is(a, "--host") + arg_is(a, "--port") + arg_is(a, "--api-key") + arg_is(a, "--model-name") + arg_is(a, "--allow") + arg_is(a, "--deny") + arg_is(a, "--read") + arg_is(a, "--origin") > 0 {
         mut r = 2
         if v == 0 {
             mut r = srv_fail(a, ": needs a value", 0, 0)
@@ -281,6 +296,23 @@ fn srv_option(a: i64, v: i64) (r: i64) {
     if arg_is(a, "--api-key") == 1 {
         mut g_srv_key = v
     }
+    if arg_is(a, "--origin") == 1 {
+        // a list: one origin after the other
+        let t: [u8] = cs(v)
+        let s: i64 = 0
+        let i: i64 = 0
+        while i <= t.len {
+            let c: i64 = srv_at(t, i)
+            if c == ',' || c < 0 {
+                if srv_origin_add(t[s..i]) == 0 {
+                    mut r = srv_fail("--origin: not an origin: ", v, "\n  write http://localhost:3000, https://app.example.org (scheme, host and port, no path) or *", 0)
+                }
+                mut s = i + 1
+            }
+            mut i = i + 1
+        }
+        mut r = 2
+    }
     if arg_is(a, "--read") == 1 {
         mut g_srv_read = srv_port_num(cs(v))
         if g_srv_read < 1 || g_srv_read > 3600 {
@@ -299,6 +331,85 @@ fn srv_option(a: i64, v: i64) (r: i64) {
             mut r = srv_fail(a, ": not a network: ", v, "\n  write addresses (10.1.2.3, ::1), networks (10.0.0.0/8, fd00::/8) or all, separated by commas")
         }
         mut r = 2
+    }
+}
+
+// One origin of --origin: "*", or http:// or https:// with a host and
+// perhaps a port, no path ("http://localhost:3000").  1 when it is one
+// (it is added), else 0.
+fn srv_origin_add(t: [u8]) (r: i64) {
+    let i: i64 = 0
+    let from: i64 = 0
+    mut r = 0
+    if t.len == 1 && t[0] == '*' {
+        mut g_srv_any_origin = 1
+        mut r = 1
+    } else {
+        if t.len > 7 && http_same(t.ptr, 7, "http://") == 1 {
+            mut from = 7
+        }
+        if t.len > 8 && http_same(t.ptr, 8, "https://") == 1 {
+            mut from = 8
+        }
+        if from > 0 {
+            mut r = 1
+            mut i = from
+            while i < t.len {
+                let c: i64 = t[i]
+                if c <= ' ' || c >= 127 || c == '/' || c == '?' || c == '#' || c == '@' || c == ',' {
+                    mut r = 0
+                }
+                mut i = i + 1
+            }
+        }
+        if g_srv_origins.len == 0 {
+            mut g_srv_origins = make([string], 64)
+        }
+        if g_srv_norigins >= 64 {
+            mut r = 0
+        }
+        if r == 1 {
+            // a string of its own (t lies in an argument)
+            let o: i64 = __malloc(t.len + 1)
+            let k: i64 = 0
+            while k < t.len {
+                __byte_store(o, k, t[k])
+                mut k = k + 1
+            }
+            mut g_srv_origins[g_srv_norigins] = o
+            mut g_srv_norigins = g_srv_norigins + 1
+        }
+    }
+}
+
+// 1 when the request of c may come from where it comes: it has no header
+// Origin (it is not from a page), or that is one of --origin, or --origin
+// is "*".  It also says what the answer tells the browser (http_cors):
+// any origin with "*", the origin of the request when it may, else
+// nothing.
+fn srv_origin_ok(c: *Http) (r: i64) {
+    let v: i64 = http_header(c, "origin")
+    let n: i64 = g_http_vlen
+    let i: i64 = 0
+    mut r = http_cors(c, 1)
+    mut r = 1
+    if g_srv_any_origin == 1 {
+        mut r = http_cors(c, 0)
+        mut r = 1
+    } else {
+        if v >= 0 {
+            mut r = 0
+            while i < g_srv_norigins {
+                if http_same(c.got.ptr + v, n, g_srv_origins[i]) == 1 {
+                    mut r = 1
+                }
+                mut i = i + 1
+            }
+            if r == 1 {
+                mut r = http_cors(c, 2)
+                mut r = 1
+            }
+        }
     }
 }
 
@@ -1509,13 +1620,20 @@ coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
     // the head of a request first: its body is read only when it may come
     mut e = http_hold(c)
     while go == 1 {
-        // a request, within --read seconds
+        // a request, within --read seconds; until its head is in, the
+        // answers say nothing to pages (an error of its head)
         mut early = 0
+        mut e = http_cors(c, 1 - g_srv_any_origin)
         mut e = srv_due(peer, 1)
         mut k = http_ready(c)
         while k == 0 || k == 2 {
             if k == 2 {
-                if peer.allowed == 0 || (http_body_len(c) > 0 && srv_key_ok(c) == 0) {
+                if srv_origin_ok(c) == 0 {
+                    // a page of an origin that may not: 403 at once
+                    mut early = 2
+                    mut k = 1
+                }
+                if early == 0 && (peer.allowed == 0 || (http_body_len(c) > 0 && srv_key_ok(c) == 0)) {
                     // the answer comes at once, without the body
                     mut early = 1
                     mut k = 1
@@ -1558,6 +1676,12 @@ coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
                 mut e = srv_log_peer(peer)
                 mut e = put_str(2, "denied\n")
             } else {
+                if early == 2 {
+                    mut e = http_last(c)
+                    mut e = srv_error(c, 403, "Requests from pages of this origin are not allowed (see --origin).", "request_forbidden", 0, "origin_not_allowed")
+                    mut e = srv_log_peer(peer)
+                    mut e = put_str(2, "origin not allowed\n")
+                } else {
                 if early == 1 {
                     mut e = http_last(c)
                     mut e = srv_auth(c)
@@ -1567,6 +1691,7 @@ coro srv_conn(c: *Http, peer: *SrvPeer) (r: stream<i32>) {
                     } else {
                         mut j = srv_route(c)
                     }
+                }
                 }
             }
         }

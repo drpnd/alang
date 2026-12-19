@@ -26,7 +26,9 @@
 // and pipelined).  A body needs Content-Length (a chunked request is
 // refused with 411).  A response has Content-Length, or is sent in chunks
 // (http_head with the length -1, then http_chunk and http_chunk_end), as
-// for server-sent events.  Every response allows any origin (CORS).
+// for server-sent events.  A response allows any origin (CORS: the header
+// Access-Control-Allow-Origin: *) unless the server says otherwise with
+// http_cors: no origin, or the one in the request.
 //
 // A server that wants to look at the head of a request before its body is
 // read, to refuse a client that may not send one, calls http_hold once
@@ -64,8 +66,10 @@ struct Http {
     chunks: i64,        // 1 while the response goes in chunks
     mine: i64,          // two words for the caller, 0 at the start
     mine2: i64,
-    hold: i64           // 0, or 1 when http_ready stops after the head
+    hold: i64,          // 0, or 1 when http_ready stops after the head
                         // (http_hold), 2 when the caller goes on with it
+    cors: i64           // what the responses say about origins: 0 any (*),
+                        // 1 nothing, 2 the Origin of the request (http_cors)
 }
 
 let g_http_vlen: i64 = 0    // the length of the value http_header found
@@ -608,6 +612,9 @@ fn http_next(c: *Http) (r: i64) {
     }
     mut c.head = 0
     mut c.body_len = 0
+    // the headers are gone: http_header finds none until the next head
+    mut c.lines = 0
+    mut c.lines_end = 0
     mut c.looked = 0
     mut c.continued = 0
     mut c.chunks = 0
@@ -638,7 +645,7 @@ fn http_reason(status: i64) (r: string) {
 
 // The head of a response: the status line, the type ctype (0: none) and
 // the length of the body (-1: the body follows in chunks), whether the
-// connection stays open, CORS, and the lines of extra (each ending with
+// connection stays open, CORS (http_cors), and the lines of extra (each ending with
 // "\r\n"; 0: none).
 fn http_head(c: *Http, status: i64, ctype: string, len: i64, extra: string) (r: i64) {
     let b = &c.out
@@ -665,11 +672,31 @@ fn http_head(c: *Http, status: i64, ctype: string, len: i64, extra: string) (r: 
     } else {
         mut r = buf_str(b, "Connection: close\r\n")
     }
-    mut r = buf_str(b, "Access-Control-Allow-Origin: *\r\n")
+    if c.cors == 0 {
+        mut r = buf_str(b, "Access-Control-Allow-Origin: *\r\n")
+    }
+    if c.cors == 2 {
+        let v: i64 = http_header(c, "origin")
+        if v >= 0 {
+            mut r = buf_str(b, "Access-Control-Allow-Origin: ")
+            mut r = buf_bytes(b, c.got.ptr + v, g_http_vlen)
+            mut r = buf_str(b, "\r\nVary: Origin\r\n")
+        }
+    }
     if extra != 0 {
         mut r = buf_str(b, extra)
     }
     mut r = buf_str(b, "\r\n")
+}
+
+// What the responses of c say to a page of another origin that the
+// browser asks whether it may read them (CORS): how 0, any origin
+// (Access-Control-Allow-Origin: *, as at the start); 1, nothing, so the
+// browser keeps them from the page; 2, the origin of the request (its
+// header Origin, with Vary: Origin), for a server that has looked at it.
+fn http_cors(c: *Http, how: i64) (r: i64) {
+    mut c.cors = how
+    mut r = 0
 }
 
 // A whole response with the body t.

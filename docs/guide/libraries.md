@@ -156,7 +156,11 @@ read the body of a client it refuses calls `http_hold(c)` once: then
 `http_ready` gives 2 when the head is in (`http_body_len` says how long the
 body will be), and `http_go_on(c)` reads on, or an answer with
 `http_last(c)` ends the request there; `dfvm/daemon/dfvmd.al` checks its
-token this way. A server should also close connections whose request does
+token this way. An answer allows a page of any origin to read it
+(`Access-Control-Allow-Origin: *`); `http_cors(c, 1)` leaves that out, and
+`http_cors(c, 2)` names the origin of the request (its `Origin`, with
+`Vary: Origin`) for a server that has checked it, as `examples/llm/serve.al`
+does with its `--origin`. A server should also close connections whose request does
 not come in time, as dfvmd does with `--read` and `examples/llm/serve.al`
 with its `--read` (a thread that ticks every second, and a coroutine that
 shuts down the sockets whose client is late). `http_ready` refuses with
