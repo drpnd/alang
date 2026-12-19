@@ -233,16 +233,11 @@ finally:
         p.kill()
         check('the server ends after /quit', False)
 
-# the key of PKCS #8, and only post-quantum groups
-p = start(os.path.join(certs, 'ec-chain.pem'), os.path.join(certs, 'ec.key'), '0')
+# the key of PKCS #8
+p = start(os.path.join(certs, 'ec-chain.pem'), os.path.join(certs, 'ec.key'))
 try:
     with connect() as t:
         check('a key of PKCS #8', request(t, 'GET', '/hello') == ('200', b'hello over TLS\n'))
-    tool = shutil.which('openssl')
-    if tool and 'X25519MLKEM768' in subprocess.run([tool, 'list', '-tls-groups'], capture_output=True, text=True).stdout:
-        r = subprocess.run([tool, 's_client', '-connect', f'127.0.0.1:{port}', '-CAfile', ca, '-quiet', '-groups', 'x25519'],
-                           input=b'', capture_output=True, timeout=30)
-        check('x25519 is refused when only post-quantum groups may be', b'alert handshake failure' in r.stderr, r.stderr[-200:].decode())
     with connect() as t:
         request(t, 'GET', '/quit')
 finally:
@@ -251,7 +246,30 @@ finally:
     except subprocess.TimeoutExpired:
         p.kill()
 
-
+# only post-quantum groups: for clients that have them (OpenSSL 3.5 and
+# later), and x25519 alone is refused
+tool = shutil.which('openssl')
+if tool and 'X25519MLKEM768' in subprocess.run([tool, 'list', '-tls-groups'], capture_output=True, text=True).stdout:
+    p = start(os.path.join(certs, 'ec-chain.pem'), os.path.join(certs, 'ec.key'), '0')
+    try:
+        r = subprocess.run([tool, 's_client', '-connect', f'127.0.0.1:{port}', '-CAfile', ca, '-quiet', '-groups', 'x25519'],
+                           input=b'', capture_output=True, timeout=30)
+        check('x25519 is refused when only post-quantum groups may be', b'alert handshake failure' in r.stderr, r.stderr[-200:].decode())
+        r = subprocess.run([tool, 's_client', '-connect', f'127.0.0.1:{port}', '-servername', 'localhost', '-CAfile', ca,
+                            '-verify_return_error', '-quiet', '-ign_eof', '-groups', 'x25519:X25519MLKEM768'],
+                           input=b'GET /info HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n', capture_output=True, timeout=30)
+        check('X25519MLKEM768 after a HelloRetryRequest when only post-quantum groups may be',
+              b'group 11ec' in r.stdout, (r.stdout[-80:] + r.stderr[-200:]).decode(errors='replace'))
+        r = subprocess.run([tool, 's_client', '-connect', f'127.0.0.1:{port}', '-CAfile', ca, '-quiet', '-ign_eof'],
+                           input=b'GET /quit HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n', capture_output=True, timeout=30)
+    finally:
+        try:
+            p.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            check('the server ends after /quit', False)
+else:
+    print('tls: this openssl has no post-quantum groups, the server with only those left out')
 
 def openssl_info(tool, cafile, *args):
     r = subprocess.run([tool, 's_client', '-connect', f'127.0.0.1:{port}', '-servername', 'localhost',
