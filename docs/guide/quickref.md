@@ -57,7 +57,7 @@ fn sum(xs: [i64]) (r: i64) {
     }
 }
 
-fn main(argc: i64, argv: i64) (r: i64) {
+fn main(args: [string]) (r: i64) {
     let p: Point = Point { x: 3, y: 4 }
     mut p.x = p.x * 10
     let xs: [i64] = make([i64], 5)
@@ -78,7 +78,7 @@ fn main(argc: i64, argv: i64) (r: i64) {
     println(area(Circle(2)) + area(Square(3)))
     println(q * 10 + rem)
     println(scale(21))
-    if p.y > 3 && argc == 1 {
+    if p.y > 3 && args.len == 1 {
         println("one argument")
     } else {
         println("other")
@@ -114,6 +114,7 @@ one argument
 | scope | a variable lives in its block; no shadowing: a `let` of a name that is there is an error |
 | words | not names: `await break continue coro else enum extend extern false fn for graph if import in let loop match mod mut package pipeline pub return route struct true use while yield` |
 | functions | `fn f(a: i64, b: f64) (r: i64) { ...; mut r = ... }`; `(q: i64, rem: i64)` for two results, `let (a, b) = f()`; `return` alone ends |
+| main | `fn main(args: [string]) (r: i64)` (`args[0]` the program, `args.len`) or `fn main()`; the result is the exit status, none for 0; `os_args()` is `args` anywhere |
 | control | `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for i in 0..=n { }`, `for x in slice { }`, `loop { }`, `break`, `continue` |
 | conditions | `&& \|\| !` on `bool`s; `a && b` computes `b` only when `a` holds, `a \|\| b` only when it does not |
 | match | `match v { 0 => stmt, -1 => { ... }, _ => stmt }` on numbers, characters, strings, `bool`s, enum variants |

@@ -117,16 +117,15 @@ fn stats_of(xs: [i64]) (r: Stats) {
     }
 }
 
-fn main(argc: i64, argv: i64) (r: i64) {
-    if argc < 2 {
+fn main(args: [string]) (r: i64) {
+    if args.len < 2 {
         println("usage: stats NUMBER...")
         mut r = 2
         return
     }
-    let xs: [i64] = make([i64], argc - 1)
-    for i in 1..argc {
-        let arg: string = __mem_load(argv + i * 8)
-        mut xs[i - 1] = to_number(arg)
+    let xs: [i64] = make([i64], args.len - 1)
+    for i in 1..args.len {
+        mut xs[i - 1] = to_number(args[i])
     }
     let s: Stats = stats_of(xs)
     print("count ")
@@ -158,16 +157,17 @@ mean  4.25
 
 What it shows:
 
-- `main(argc, argv)` gets the arguments as in C: `argv` is the address of
-  a list of addresses of texts, 8 bytes each, so argument `i` is
-  `__mem_load(argv + i * 8)`. Builtins start with `__`
-  ([builtins](builtins.md)).
+- `main(args: [string])` gets the arguments as a slice of strings:
+  `args[0]` is the path of the program, `args[i]` argument `i`, and
+  `args.len` counts them all. `os_args()` gives the same slice in any
+  function. Builtins start with `__`, such as `__byte_load(s, i)`, the
+  byte `i` of the text `s` ([builtins](builtins.md)).
 - `struct Stats { ... }` is a value: assignments, arguments and results
   copy it whole. `mut r.sum = ...` changes one field.
 - `make([i64], n)` makes a slice of `n` zeros. `xs.len` is its length,
   `for x in xs` visits its elements, and every index is checked.
-- `for i in 1..argc` counts from 1 up to `argc - 1`; `while` and `loop`
-  are there as well.
+- `for i in 1..args.len` counts from 1 up to `args.len - 1`; `while` and
+  `loop` are there as well.
 - A whole number goes into a float by itself (`let mean: f64 = s.sum`), a
   float into a whole number only with `i64(x)`.
 - `return` alone ends the function with the results as they are.

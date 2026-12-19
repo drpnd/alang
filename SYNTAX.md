@@ -2020,6 +2020,56 @@ eight with `retn N` and `push_retn K` (`dfvm/ASSEMBLY.md`). A struct of
 more than 8 words returns as the address of a copy on the heap, which the
 caller gives back.
 
+## The function main
+
+A program starts at its function `main`. `main` takes the arguments of the
+program as a slice of strings, or nothing:
+
+    fn main(args: [string]) (r: i64) {
+        for a in args[1..] { println(a) }      // args[0]: the program
+        mut r = args.len - 1
+    }
+
+    fn count() (r: i64) { os_args().len }      // the same slice
+
+    fn main() { println(count()) }
+
+- `args` may have any name. `args[0]` is the path of the program, as the
+  system gives it, the arguments follow, and `args.len` counts them all.
+  The slice is the vector of the arguments that the program gets: nothing
+  is copied, and it stays while the program runs. `mut args = args[1..]`
+  works as for any slice; `free(args)` does not, since no `make` gave it.
+- `os_args()` gives the same slice in any function, as
+  `std::env::args()` does in Rust. A function of the program named
+  `os_args` comes first. Of a program in several object files (`--object`
+  and the linker) the file with `main` has it; in the others, whose
+  globals are their own, it is empty.
+- The result of `main` is the exit status of the program: none, which is
+  0, or one whole number, as in `(r: i64)` or `(r: i32)`.
+- Any other parameter of `main` is an error, and so is a result that is
+  no whole number. That holds for the count and the address of the
+  vector, which `main` took before (`fn main(argc: i64, argv: i64)`):
+
+      error: line 1: main takes the arguments of the program as a slice of strings, not as their count and the address of their vector: fn main(args: [string]), with args.len and args[i]
+
+- A page gives the arguments of `run` behind the name of the program
+  (`app.run("one", "two")`, `web/alang.js`), `dfvmd` those of the run,
+  `dfvm-as --run` the input path and the words behind `--run`, and an
+  iOS app those of `alang_main(argc, argv)`. The interpreter of the
+  compiler (`--run-dfvm`) gives none: `args` is empty.
+- On macOS, Linux and FreeBSD the strings of the environment,
+  `NAME=VALUE` each, follow the vector and its 0: their addresses lie at
+  `args.ptr + (args.len + 1) * 8` and on, up to another 0.
+- A program with a graph that runs has no `main` of its own: the compiler
+  writes it ("Graphs").
+
+In DFVM assembly `main` takes the count and the vector as its two
+parameters, `main.argc` and `main.argv`, when it has `args` or the
+program calls `os_args()`, and makes `args` of them; for `os_args()` it
+keeps them in the globals `os.argc` and `os.argv`. So the entry points,
+the web, `--run`, `dfvmd` and iOS pass them as before (`dfvm/ASSEMBLY.md`,
+"Object files").
+
 ## Errors: Result and `?`
 
 A function that can fail gives a Result: a value of the enum whose
@@ -2246,6 +2296,8 @@ does not have, these are errors:
 - `break` and `continue` outside of a loop, and `yield` in a `fn`;
 - a value that may be memory of a region going where it would outlive
   the region ("Regions"), and a region in a kernel fn;
+- a parameter of `main` other than one slice of strings, and a result of
+  `main` that is no whole number ("The function main");
 - a `?` behind a value that is no Result, and a `?` in a function whose
   one result is not that Result: `main`, a coroutine, a kernel fn, a
   function with no result or with several ("Errors: Result and `?`");

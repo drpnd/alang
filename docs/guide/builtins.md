@@ -155,8 +155,10 @@ operations as calls, and a few more:
 | `__fcntl_set_nonblock(fd)` | 0 | makes reads and writes not wait |
 | `__syscall(nr, args...)` | what the kernel returns | the numbers of one system; the program then runs only there |
 
+`os_args()` gives the arguments of the program, the slice that `main`
+takes as `args: [string]` ([language](language.md#a-program)).
 There is no builtin for the working folder, the environment, processes,
-or folders. The environment follows the argument vector
+or folders. The environment follows the vector of the arguments
 ([build and run](build-and-run.md#arguments-input-output-and-status));
 `lib/proc.al` starts processes, makes folders and finds the working folder
 with `__syscall` for each system ([libraries](libraries.md)).

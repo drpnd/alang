@@ -39,24 +39,34 @@ fn main() (r: i64) {
 Hello, World!
 ```
 
-`main` may take the argument count and the argument vector. Each argument
-is the address of a C string (bytes that end with a zero byte); the first
-is the program's path.
+`main` may take the arguments of the program, a slice of strings whose
+first is the program's path; `os_args()` gives the same slice in any
+function. The result of `main` is a whole number, or none for 0.
 
 <!-- check: run args="one two" exit=3 -->
 ```alang
-fn main(argc: i64, argv: i64) (r: i64) {
-    for i in 1..argc {
-        __print_str_ln(__mem_load(argv + i * 8))
+fn last() (r: string) {
+    let args: [string] = os_args()
+    mut r = args[args.len - 1]
+}
+
+fn main(args: [string]) (r: i64) {
+    for a in args[1..] {
+        println(a)
     }
-    mut r = argc
+    println(last())
+    mut r = args.len
 }
 ```
 
 ```output
 one
 two
+two
 ```
+
+Any other parameter of `main` is an error, also the count and the address
+of the vector that it took before (`fn main(argc: i64, argv: i64)`).
 
 Comments are `// to the end of the line` and `/* between these */`, also
 over lines. Block comments nest, as in Rust, so a `/* */` can go around

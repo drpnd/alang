@@ -1388,7 +1388,12 @@ be called from another file.
 The entry point passes the argument count and the argument vector to
 `main` as its two parameters; a `main` with one parameter gets the count,
 one without parameters gets nothing. The result of `main` is the exit
-status of the program. `halt` ends the program with status 0.
+status of the program. `halt` ends the program with status 0. The
+compiler names the two parameters `main.argc` and `main.argv` and makes
+of them the slice that `main` takes in alang, `fn main(args: [string])`
+(its address is the vector and its length the count), and the globals
+`os.argc` and `os.argv` of `os_args()` (`SYNTAX.md`, "The function
+main").
 
 ### The machine code
 

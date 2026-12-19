@@ -169,16 +169,20 @@ mkdir -p build
 
 ## Arguments, input, output and status
 
-`main` may take the argument count and the argument vector (C strings;
-the first is the program). The strings of the environment follow the
-argument vector and its zero, `NAME=VALUE` each, up to another zero.
+`main` may take the arguments, `fn main(args: [string])`: a slice of
+strings whose first is the path of the program; `os_args()` gives the
+same slice in any function. The strings of the environment follow the
+vector of the arguments and its zero, `NAME=VALUE` each, up to another
+zero.
 
 <!-- check: run args="--verbose" env="GREETING=hello" -->
 ```alang
-// The value of the variable name of the environment, or 0.
-fn env_get(argc: i64, argv: i64, name: string) (r: string) {
+// The value of the variable name of the environment, or 0.  The
+// addresses of its strings lie behind those of the arguments.
+fn env_get(name: string) (r: string) {
+    let args: [string] = os_args()
     let n: i64 = __str_len(name)
-    let p: i64 = argv + (argc + 1) * 8
+    let p: i64 = args.ptr + (args.len + 1) * 8
     mut r = 0
     while __mem_load(p) != 0 && r == 0 {
         let s: string = __mem_load(p)
@@ -195,12 +199,11 @@ fn env_get(argc: i64, argv: i64, name: string) (r: string) {
     }
 }
 
-fn main(argc: i64, argv: i64) (r: i64) {
+fn main(args: [string]) (r: i64) {
     print("arguments: ")
-    println(argc - 1)
-    let first: string = __mem_load(argv + 8)
-    println(first)
-    let v: string = env_get(argc, argv, "GREETING")
+    println(args.len - 1)
+    println(args[1])
+    let v: string = env_get("GREETING")
     if v != 0 {
         println(v)
     }

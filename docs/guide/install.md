@@ -122,7 +122,8 @@ A seed for that machine does the same for the test scripts of the
 repository, which build their tools from the seed when `ALANG_COMPILER`
 and `DFVM_AS` are not set. On the Mac, `selfhost/seed.sh --target=linux
 --x86-64` writes it and prints its folder
-(`~/.cache/alang/seed/c-bootstrap/Linux-x86_64`); copy that folder to the
+(`~/.cache/alang/seed/TAG/Linux-x86_64`, where TAG is the tag that
+`selfhost/SEED` names, such as `seed-main-args`); copy that folder to the
 same place on the other machine.
 
 ## What the script does
@@ -239,12 +240,11 @@ Send a program, then run it with arguments:
 
 ```bash
 cat > args.al <<'EOF'
-fn main(argc: i64, argv: i64) (r: i64) {
-    for i in 1..argc {
-        let a: string = __mem_load(argv + i * 8)
+fn main(args: [string]) (r: i64) {
+    for a in args[1..] {
         println(a)
     }
-    mut r = argc
+    mut r = args.len
 }
 EOF
 parser args.al args.dfasm
