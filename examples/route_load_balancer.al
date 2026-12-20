@@ -43,19 +43,19 @@ fn main() (r: i32) {
     __print_str_ln("=== Load Balancer ===")
     
     let r1 = LoadBalancer(1)
-    __print_str_ln(__str_cat("Static    -> ", backend_name(r1)))
+    __print_str_ln(str_cat("Static    -> ", backend_name(r1)))
     
     let r2 = LoadBalancer(2)
-    __print_str_ln(__str_cat("API       -> ", backend_name(r2)))
+    __print_str_ln(str_cat("API       -> ", backend_name(r2)))
     
     let r3 = LoadBalancer(3)
-    __print_str_ln(__str_cat("WebSocket -> ", backend_name(r3)))
+    __print_str_ln(str_cat("WebSocket -> ", backend_name(r3)))
     
     let r4 = LoadBalancer(4)
-    __print_str_ln(__str_cat("Streaming -> ", backend_name(r4)))
+    __print_str_ln(str_cat("Streaming -> ", backend_name(r4)))
     
     let r5 = LoadBalancer(99)
-    __print_str_ln(__str_cat("Unknown   -> ", backend_name(r5)))
+    __print_str_ln(str_cat("Unknown   -> ", backend_name(r5)))
     
     // Test priority routing
     __print_str_ln("=== Priority Router ===")
@@ -65,10 +65,10 @@ fn main() (r: i32) {
     let p3 = PriorityRouter(700)
     let p4 = PriorityRouter(1500)
     
-    __print_str_ln(__str_cat("Priority   50 -> P", __str_fmt_int(p1)))
-    __print_str_ln(__str_cat("Priority  200 -> P", __str_fmt_int(p2)))
-    __print_str_ln(__str_cat("Priority  700 -> P", __str_fmt_int(p3)))
-    __print_str_ln(__str_cat("Priority 1500 -> P", __str_fmt_int(p4)))
+    __print_str_ln(str_cat("Priority   50 -> P", str_of_int(p1)))
+    __print_str_ln(str_cat("Priority  200 -> P", str_of_int(p2)))
+    __print_str_ln(str_cat("Priority  700 -> P", str_of_int(p3)))
+    __print_str_ln(str_cat("Priority 1500 -> P", str_of_int(p4)))
     
     __print_str_ln("load balancer test passed")
     mut r = 0

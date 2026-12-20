@@ -11,13 +11,13 @@ numbers gets its speed three ways, which combine:
 |---|---|---|
 | vector builtins (`__vec_*`) | ready loops over f32 vectors in memory: dot products, sums, matrix times vector, exp, GELU, 8-bit weights | [below](#vector-builtins) |
 | kernel functions (`kernel fn`) | your own loops, with vectors of 8 floats, more locals in registers and loops without checks | [below](#kernel-functions) |
-| threads (`__par_for`) | the same loop on every core | [concurrency](concurrency.md#threads-and-atomic-memory) |
+| threads (`par_for`) | the same loop on every core | [concurrency](concurrency.md#threads-and-atomic-memory) |
 
 The vector builtins are machine code only: the interpreter does not run
 them, and for the web (`--target=web`) they are errors of the
 assembler. Kernel functions are machine code or WebAssembly: on the web
 their vectors are those of WebAssembly (SIMD128), two for each vector of
-8, with the same bits. On the web `__par_for` runs its parts one after
+8, with the same bits. On the web `par_for` runs its parts one after
 the other on its one thread. The results are the same
 bits on every processor (NEON on aarch64, SSE2 and AVX2 on x86-64),
 except for the sign and payload of a NaN.
@@ -48,7 +48,7 @@ A vector is the address of its first f32 and a count `n` (for a slice
 | `__vec_matvec_bf16_f32(d, w, x, rows, cols)` | a bf16 matrix (rows one after the other) times `x` |
 | `__vec_f32_to_q8(d, a, n)`, `__vec_bf16_to_q8(d, src, n)` | to 8-bit vectors: a scale per 32 values, then the bytes |
 | `__vec_matvec_q8(d, w, x, rows, cols)` | a q8 matrix times a q8 vector |
-| `__fsqrt(x)` | the square root of a float |
+| `sqrt(x)` | the square root of a float |
 
 A destination may be a source (`__vec_add_f32(y, y, x, n)`); other
 overlaps give results that depend on the processor. The order in which a
@@ -109,7 +109,7 @@ fn main() (r: i64) {
     println(__vec_dot_f32(a.ptr, b.ptr, 20))
     println(__vec_max_f32(a.ptr, 20))
     println(__vec_argmax_f32(a.ptr, 20))
-    println(__fsqrt(2))
+    println(sqrt(2))
     mut r = 0
 }
 ```
@@ -190,7 +190,7 @@ in-order processors. The results are the same bits in every mode.
 
 ## Kernels on all cores
 
-`__par_for(n, f, ctx)` splits `0..n` over the cores; `f` may be a closure
+`par_for(n, f, ctx)` splits `0..n` over the cores; `f` may be a closure
 that captures slices. Each part calls the kernel on its rows:
 
 <!-- check: run -->
@@ -218,7 +218,7 @@ fn matvec(out: [f32], w: [f32], x: [f32], rows: i64, cols: i64) (r: i64) {
             mut out[row] = dot(w[row * cols..row * cols + cols], x)
         }
     }
-    mut r = __par_for(rows, part, 0)
+    mut r = par_for(rows, part, 0)
 }
 
 fn main() (r: i64) {
@@ -247,7 +247,7 @@ fn main() (r: i64) {
 767994.0
 ```
 
-`__par_for` costs a few microseconds per call, so it pays for work of
+`par_for` costs a few microseconds per call, so it pays for work of
 more than some tens of microseconds. Writes to `out` from different parts
 must not overlap.
 

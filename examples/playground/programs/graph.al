@@ -7,13 +7,13 @@ import "lib/graph.al"
 
 coro numbers(out: chan<i64>, n: i64) {
     for i in 1..n + 1 {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 
 coro square(from: chan<i64>, to: chan<i64>) {
     for v in from {
-        if __chan_send_b(to, v * v) != 1 { break }
+        if chan_send(to, v * v) != 1 { break }
     }
 }
 
@@ -22,7 +22,7 @@ coro sum(from: chan<i64>) {
     for v in from {
         mut total = total + v
         __print_str("square ")
-        __print_str(__str_fmt_int(v))
+        __print_str(str_of_int(v))
         __print_str(", sum ")
         println(total)
     }

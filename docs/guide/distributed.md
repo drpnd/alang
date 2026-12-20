@@ -24,13 +24,13 @@ Contents: [A graph for several hosts](#a-graph-for-several-hosts) ·
 ```alang
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 
 coro square(from: chan<i64>, to: chan<i64>) {
     for v in from {
-        let e: i64 = __chan_send_b(to, v * v)
+        let e: i64 = chan_send(to, v * v)
     }
 }
 
@@ -191,7 +191,7 @@ host, which starts a copy of `NAME` for it.
 ```alang
 coro numbers(out: chan<i64>, n: i64) {
     for i in 1..n + 1 {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 

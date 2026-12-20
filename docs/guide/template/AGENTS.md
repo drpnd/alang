@@ -33,9 +33,10 @@ bash build.sh --target=linux --x86-64    # for Linux (any dfvm-as options)
 bash tests/run.sh                        # every tests/*.al against tests/*.out
 ```
 
-- The compiler runs in this folder: imports are written from here
-  (`import "src/count.al"`, `import "lib/json.al"`). `lib` is a link to
-  `$ALANG_HOME/lib` that `build.sh` makes; it is not in git.
+- An import looks next to the importing file, then in this folder, then
+  in `$ALANG_HOME` (`import "count.al"` in `src/main.al`, `import
+  "lib/json.al"`). `lib` is a link to `$ALANG_HOME/lib` that `build.sh`
+  makes; it is not in git.
 - A test is `tests/NAME.al` with its expected output `tests/NAME.out`
   (and input `tests/NAME.in`). Add one for every function you write.
 - The compiler's errors have the line, and the file when it is an imported
@@ -47,15 +48,20 @@ bash tests/run.sh                        # every tests/*.al against tests/*.out
   functions of a file start with its name (`count_text` in
   `src/count.al`): all files end up in one program, and two functions of
   the same name are an error.
-- Every assignment is `mut x = ...`; every local is declared with `let x:
-  TYPE = value` before use.
+- Every assignment is `mut x = ...`; every local is declared with `let x
+  = value` (with a type when it matters) before use.
+- No `__` builtins: files and the standard streams through `lib/os.al`,
+  strings through `str_len`, `str_cat`, ... and `lib/str.al`, clocks
+  through `lib/time.al`, channels and coroutines through `chan_new`,
+  `chan_send`, `coro_new`, ... (`docs/guide/builtins.md`, "For programs").
 - Results are named in the signature, `fn f(a: i64) (r: i64)`, and set
   with `mut r = ...`; several results `(a: i64, b: i64)` instead of
   returning a struct.
 - `if` and `match` give a value only behind `let`, `mut` and `return` and
-  at the end of a function. Types are not checked: a `string` in an `i64`
-  is an address.
+  at the end of a function. Every `match` has an arm for every value.
+- Function values have function types, `fn(i64) (i64)`, not `i64`.
 - Errors: a function that can fail gives a Result (`enum Result<T, E> {
   Ok(T), Err(E) }`), and `f(x)?` passes the `Err` on; the libraries give
   negative numbers, checked by hand.
-- Text output goes through a buffer (`lib/buf.al`) and one `__os_write`.
+- Text output goes through a buffer (`lib/buf.al`) and one
+  `os_write(os_stdout(), buf_view(b))`.

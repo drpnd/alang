@@ -28,7 +28,7 @@ fn list_print(head: i64) (r: i64) {
     let cur = head
     while cur != 0 {
         let val = __mem_load(cur)
-        __print_str_ln(__str_fmt_int(val))
+        __print_str_ln(str_of_int(val))
         mut cur = __mem_load(cur + 8)
     }
     mut r = 0
@@ -55,5 +55,5 @@ fn main() {
     __print_str_ln("List contents:")
     let p = list_print(head)
     let total = list_sum(head)
-    __print_str_ln(__str_cat("Sum: ", __str_fmt_int(total)))
+    __print_str_ln(str_cat("Sum: ", str_of_int(total)))
 }

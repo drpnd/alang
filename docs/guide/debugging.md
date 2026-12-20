@@ -109,7 +109,7 @@ Common causes:
 ## Printing
 
 `println(x)` for numbers, floats and strings, and for the standard error
-`__os_write(2, "text\n", 5)` or a buffer of `lib/buf.al`. A line is one
+`os_eprintln("text")` of `lib/os.al` or a buffer of `lib/buf.al`. A line is one
 system call and goes out at once, so the last line before a crash is
 printed.
 
@@ -149,7 +149,7 @@ open build/main.html
 ```
 
 The views show the processes (main, every coroutine, thread and worker of
-`__par_for`) with the channels between them, each function's calls with
+`par_for`) with the channels between them, each function's calls with
 loops and branches, and every `graph` block: its nodes on their hosts
 (coroutines, functions, parts of the library, routes and other graphs;
 a coroutine that yields says `yields`), its edges with their types, and
@@ -198,17 +198,20 @@ relative to.
 
 ## Timing
 
-`__clock_ns()` is a clock in nanoseconds that never goes back:
+`time_clock_ns()` of `lib/time.al` is a clock in nanoseconds that never
+goes back:
 
 <!-- check: run -->
 ```alang
+import "lib/time.al"
+
 fn main() (r: i64) {
-    let t0: i64 = __clock_ns()
+    let t0: i64 = time_clock_ns()
     let s: i64 = 0
     for i in 0..10000000 {
         mut s = s + i % 7
     }
-    let ms: i64 = (__clock_ns() - t0) / 1000000
+    let ms: i64 = (time_clock_ns() - t0) / 1000000
     print("ms: ")
     println(ms)
     mut r = 0

@@ -348,7 +348,12 @@ cannot hold a zero byte, since strings end with one in the string table.
 
 `call_builtin` names a service of the virtual machine. Each one takes its
 arguments from the stack and leaves one result (0 when it has nothing to
-return). A builtin may also be given by its number.
+return). A builtin may also be given by its number. In alang a builtin
+NAME is `__NAME`, which the libraries call; programs use the libraries
+and the names without `__` that the compiler turns into builtins
+(`str_cat` is `__str_cat`, `chan_send` is `__chan_send_b`,
+`io_wait_read(fd)` is `__io_wait(fd, 1)`; `docs/guide/builtins.md`, "For
+programs").
 
 | No. | Name | No. | Name | No. | Name |
 |---|---|---|---|---|---|

@@ -43,7 +43,7 @@ fn ndiff(a: [f32], b: [f32], n: i64) (r: i64)
 fn check(name: str, n: i64, bad: i64) (r: i64)
 {
     if bad != 0 {
-        __print_str_ln(__str_cat(name, __str_cat(" differs for n = ", __str_fmt_int(n))))
+        __print_str_ln(str_cat(name, str_cat(" differs for n = ", str_of_int(n))))
     }
     mut r = bad
 }

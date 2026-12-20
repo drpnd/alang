@@ -1,7 +1,40 @@
 # Builtins
 
-A builtin is a service of the virtual machine that a program calls like a
-function. In alang each is `__NAME(...)`; the compiler knows them by their
+A builtin is a service of the virtual machine. **A program does not call
+the builtins `__NAME(...)` itself**: it uses the libraries that wrap them
+and the names without `__` that the compiler has for some of them
+([For programs](#for-programs)). The `__` forms are for the libraries of
+`lib/` and for code that needs the machine itself; this chapter lists them
+all, as a reference.
+
+## For programs
+
+| Need | Use |
+|---|---|
+| files, the standard streams, the end of the program | `lib/os.al`: `os_open(path)`, `os_create(path)`, `os_read(fd, buf)`, `os_write(fd, bytes)`, `os_write_str(fd, s)`, `os_read_file(path)`, `os_write_file(path, bytes)`, `os_close(fd)`, `os_seek_to`, `os_seek_end`, `os_size(fd)`, `os_remove(path)`, `os_stdout()`, `os_eprintln(s)`, `os_exit(status)`, `os_ok(n)` |
+| strings | `str_len(s)`, `str_cmp(a, b)`, `str_at(s, i)`, `str_cat(a, b)`, `str_of_int(n)`, `str_of_u64(n)`, `str_of_f64(x)`, `str_of_f32(x)`; `lib/str.al`: `str_eq` (a `bool`), `str_bytes(s)` (a `[u8]`), `str_from(bytes)`, `str_starts`, `str_ends`, `str_find`, `str_part`, `str_free` |
+| floats | `sqrt(x)` |
+| clocks | `lib/time.al`: `time_clock_ns()`, `time_now_ns()`, `time_now_s()` |
+| the system, random bytes, memory | `lib/sys.al`: `sys_os()` (an enum `SysMacos`, `SysLinux`, `SysFreebsd`, `SysWeb`), `sys_cpu()`, `sys_cpus()`, `sys_random(buf)` (a `bool`), `sys_random_u64()`, `sys_mem_peak()` |
+| channels | `chan_new(size)`, `chan_send(c, v)` and `chan_recv(c)` (they wait in a coroutine), `chan_try_send`, `chan_try_recv` (never wait), `chan_close`, `chan_free`, `chan_len`; `for v in c` |
+| coroutines and schedulers | `coro_new(f, args...)`, `coro_resume(c)`, `coro_done(c)`, `coro_self()`; `sched_new()`, `sched_spawn(q, c)`, `sched_workers(q, n)`, `sched_run(q)`; `io_wait_read(fd)`, `io_wait_write(fd)` in a coroutine |
+| loops over all processors, atomic memory | `par_for(n, f, ctx)`, `par_workers()`, `par_set_workers(n)`; `atomic_load`, `atomic_store`, `atomic_add`, `atomic_swap`, `atomic_cas`, `fence` |
+| networks, buffers, JSON, HTTP, processes | `lib/net.al`, `lib/buf.al`, `lib/json.al`, `lib/http.al`, `lib/proc.al` ([libraries](libraries.md)) |
+| memory | `make(T)`, `make([T], n)`, `free`, slices and `region { }` ([language](language.md#memory)) |
+
+The names of the strings, channels, coroutines and the rest are the
+builtins of the table below under another name (`str_cat` is
+`__str_cat`, `chan_send` is `__chan_send_b`, `io_wait_read(fd)` is
+`__io_wait(fd, 1)`), and need no import: a channel's values have many
+types, and a string that `str_cat` makes in a `region { }` comes from the
+region, which a function of a library could not do. A function of the program with
+one of these names comes first. Threads (`__thread_*`) stay inside the
+runtime and the libraries: a scheduler with workers and `par_for` run on
+threads of their own.
+
+## All builtins
+
+In alang each is `__NAME(...)`; the compiler knows them by their
 whole names and checks the number of arguments. Every builtin gives one
 whole number (0 when it has nothing to give) unless the table says it
 gives a float. All system calls give a negative number when they fail: the
@@ -9,10 +42,10 @@ error number with a minus sign (`-2` no such file, `-13` no permission,
 `-35` or `-11` try again for a non-blocking descriptor on macOS or Linux).
 
 `dfvm/ASSEMBLY.md`, "Builtins", has the numbers and every detail; this
-chapter is the list a program needs. Almost all builtins work in machine
+chapter is the list to read code of the libraries by. Almost all builtins work in machine
 code only, not in the interpreter of `parser --run-dfvm`.
 
-Contents: [Printing](#printing) · [Memory](#memory) · [Strings](#strings) ·
+Contents: [For programs](#for-programs) · [Printing](#printing) · [Memory](#memory) · [Strings](#strings) ·
 [Floats](#floats) · [Files and the system](#files-and-the-system) ·
 [Sockets](#sockets) · [Time and the target](#time-and-the-target) ·
 [Coroutines and channels](#coroutines-and-channels) ·

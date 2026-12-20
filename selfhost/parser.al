@@ -299,6 +299,7 @@ let g_eg_ncap: i64 = 0          //   bytes each: the expression, its place
 let g_err_place: i64 = 0        // the place of the last error (unexpected)
 let g_par_depth: i64 = 0        // the open ( and [ of the block being read
 let g_stmt_lead: i64 = 0        // - ( or [ that began a statement (check_used)
+let g_bi_warned: i64 = 0        // 1 after the warning of a direct __ call
 let g_glob_strs: i64 = 0        // globals with a string literal as their
 let g_glob_nstr: i64 = 0        //   value: the global, the literal (16 bytes)
 let g_dfvm_stmt_line: i64 = 0   // the line of the statement being written
@@ -2886,6 +2887,9 @@ fn parse_primary() (r: i64)
                         mut r = error_at(cur_line(), "expected , or ) in the arguments of", name)
                     }
                     mut nd = emit_call(name, first_arg)
+                    if g_bi_warned == 0 && __byte_load(name, 0) == 95 && __byte_load(name, 1) == 95 {
+                        mut r = builtin_warn(name, ast_line(nd))
+                    }
                     }
                 } else {
                     let is_sl: i64 = 0
@@ -13689,6 +13693,106 @@ fn ck_args(args: i64, params: i64, fname: i64, line: i64) (r: i64)
     mut r = n
 }
 
+// The builtins of channels, coroutines, schedulers, waiting, parallel
+// loops, atomic memory, the square root and strings have names without __
+// for programs (the values of channels have many types, and the strings
+// that str_cat makes in a region come from its arena, so a library cannot
+// wrap them): the call nd of
+// such a name becomes one of the builtin, whose name is the result (0 for
+// any other name).  io_wait_read(fd) and io_wait_write(fd) are
+// __io_wait(fd, 1) and __io_wait(fd, 4).  A function of the program of
+// the same name comes first.
+fn ck_public_name(nd: i64, name: i64, args: i64) (r: i64)
+{
+    let ev: i64 = 0
+    let w: i64 = 0
+    mut r = 0
+    if my_str_eq(name, "chan_new") == 1 { mut r = "__chan_create" + 0 }
+    if my_str_eq(name, "chan_send") == 1 { mut r = "__chan_send_b" + 0 }
+    if my_str_eq(name, "chan_recv") == 1 { mut r = "__chan_recv_b" + 0 }
+    if my_str_eq(name, "chan_try_send") == 1 { mut r = "__chan_send" + 0 }
+    if my_str_eq(name, "chan_try_recv") == 1 { mut r = "__chan_recv" + 0 }
+    if my_str_eq(name, "chan_close") == 1 { mut r = "__chan_close" + 0 }
+    if my_str_eq(name, "chan_free") == 1 { mut r = "__chan_free" + 0 }
+    if my_str_eq(name, "chan_len") == 1 { mut r = "__chan_len" + 0 }
+    if my_str_eq(name, "coro_new") == 1 { mut r = "__coro_create" + 0 }
+    if my_str_eq(name, "coro_resume") == 1 { mut r = "__coro_resume" + 0 }
+    if my_str_eq(name, "coro_done") == 1 { mut r = "__coro_done" + 0 }
+    if my_str_eq(name, "coro_self") == 1 { mut r = "__coro_self" + 0 }
+    if my_str_eq(name, "coro_port") == 1 { mut r = "__coro_port" + 0 }
+    if my_str_eq(name, "sched_new") == 1 { mut r = "__sched_create" + 0 }
+    if my_str_eq(name, "sched_spawn") == 1 { mut r = "__sched_spawn" + 0 }
+    if my_str_eq(name, "sched_workers") == 1 { mut r = "__sched_set_workers" + 0 }
+    if my_str_eq(name, "sched_run") == 1 { mut r = "__sched_run" + 0 }
+    if my_str_eq(name, "par_for") == 1 { mut r = "__par_for" + 0 }
+    if my_str_eq(name, "par_workers") == 1 { mut r = "__par_workers" + 0 }
+    if my_str_eq(name, "par_set_workers") == 1 { mut r = "__par_set_workers" + 0 }
+    if my_str_eq(name, "atomic_load") == 1 { mut r = "__atomic_load" + 0 }
+    if my_str_eq(name, "atomic_store") == 1 { mut r = "__atomic_store" + 0 }
+    if my_str_eq(name, "atomic_add") == 1 { mut r = "__atomic_add" + 0 }
+    if my_str_eq(name, "atomic_swap") == 1 { mut r = "__atomic_swap" + 0 }
+    if my_str_eq(name, "atomic_cas") == 1 { mut r = "__atomic_cas" + 0 }
+    if my_str_eq(name, "fence") == 1 { mut r = "__fence" + 0 }
+    if my_str_eq(name, "sqrt") == 1 { mut r = "__fsqrt" + 0 }
+    if my_str_eq(name, "str_len") == 1 { mut r = "__str_len" + 0 }
+    if my_str_eq(name, "str_cmp") == 1 { mut r = "__str_cmp" + 0 }
+    if my_str_eq(name, "str_at") == 1 { mut r = "__str_at" + 0 }
+    if my_str_eq(name, "str_cat") == 1 { mut r = "__str_cat" + 0 }
+    if my_str_eq(name, "str_of_int") == 1 { mut r = "__str_fmt_int" + 0 }
+    if my_str_eq(name, "str_of_u64") == 1 { mut r = "__str_fmt_u64" + 0 }
+    if my_str_eq(name, "str_of_f64") == 1 { mut r = "__str_fmt_f64" + 0 }
+    if my_str_eq(name, "str_of_f32") == 1 { mut r = "__str_fmt_f32" + 0 }
+    if my_str_eq(name, "io_wait_read") == 1 { mut ev = 1 }
+    if my_str_eq(name, "io_wait_write") == 1 { mut ev = 4 }
+    if ev > 0 {
+        mut r = "__io_wait" + 0
+        if args > 0 {
+            if ast_field(args, g_ast_b) == 0 {
+                mut w = emit_stmtlist(emit_int(ev), 0)
+                put_b(args, w)
+            }
+        }
+    }
+    if r != 0 { put_name(nd, r) }
+}
+
+// A call of a builtin __NAME written in a program: a warning, once, since
+// programs use the libraries and the names without __ (builtins.md, "For
+// programs").  The libraries, the compiler and the daemon (a path with
+// lib/, selfhost/ or dfvm/ in it) call builtins, and so does __size_of.
+fn builtin_warn(name: i64, line: i64) (r: i64)
+{
+    let path: string = 0
+    let low: i64 = 0
+    mut r = 0
+    mut path = __mem_load(g_files + g_cur_file * 8)
+    if g_cur_file >= g_file_n { mut low = 1 }
+    if low == 0 {
+        if path_has(path, "lib/") + path_has(path, "selfhost/") + path_has(path, "dfvm/") > 0 { mut low = 1 }
+    }
+    if my_str_eq(name, "__size_of") == 1 { mut low = 1 }
+    if low == 0 {
+        mut g_bi_warned = 1
+        mut r = warn_at(line, "a program does not call builtins itself, but the libraries and the names without __ (docs/guide/builtins.md, \"For programs\"); this one is", name)
+    }
+}
+
+// 1 when the text t is part of s.
+fn path_has(s: string, t: string) (r: i64)
+{
+    let i: i64 = 0
+    let j: i64 = 0
+    mut r = 0
+    while __byte_load(s, i) != 0 && r == 0 {
+        mut j = 0
+        while __byte_load(t, j) != 0 && __byte_load(s, i + j) == __byte_load(t, j) {
+            mut j = j + 1
+        }
+        if __byte_load(t, j) == 0 { mut r = 1 }
+        mut i = i + 1
+    }
+}
+
 fn ck_call(nd: i64) (r: i64)
 {
     let name: i64 = 0
@@ -13712,6 +13816,14 @@ fn ck_call(nd: i64) (r: i64)
     if done == 0 {
         mut s = ck_find(name)
         mut f = eg_mget(g_ck_fns, h)
+        // a name of a builtin for programs: chan_send is __chan_send_b
+        if s < 0 && f < 0 {
+            mut g = ck_public_name(nd, name, args)
+            if g != 0 {
+                mut name = g
+                mut h = str_hash(name)
+            }
+        }
         if s >= 0 && f < 0 {
             // a function value in a variable
             mut done = 1
@@ -30941,8 +31053,30 @@ fn do_codegen() (r: i64)
 
 // --emit-graph: the graph of the program (eg_build), written when the
 // program compiles; its DFVM assembly is made but not written.
+// For --emit-graph, which reads the program before its types are found:
+// the calls of the names without __ of builtins (ck_public_name) become
+// calls of the builtins first, unless the program has a function of the
+// name.
+fn public_names_all() (r: i64)
+{
+    let nd: i64 = 0
+    let name: i64 = 0
+    mut r = 0
+    while nd < g_ast_count {
+        if __mem_load(g_ast_kind + nd * 8) == 4 {
+            mut name = __mem_load(g_ast_val + nd * 8)
+            if name != 0 {
+                if gp_function(name) == 0 { mut r = ck_public_name(nd, name, __mem_load(g_ast_a + nd * 8)) }
+            }
+        }
+        mut nd = nd + 1
+    }
+    mut r = 0
+}
+
 fn do_graph(path: i64) (r: i64)
 {
+    mut r = public_names_all()
     mut r = eg_build(path)
     mut r = ck_program()
     if g_compile_errors == 0 {

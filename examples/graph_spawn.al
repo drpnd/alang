@@ -14,7 +14,7 @@ struct Count { n: i64, steps: i64 }
 
 coro numbers(out: chan<i64>, n: i64) {
     for i in 1..n + 1 {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 
@@ -36,7 +36,7 @@ fn add(v: i64, s: i64) (r: i64) { mut r = v + s }
 // the count of the copy for n
 coro label(from: chan<i64>, out: chan<Count>, n: i64) {
     for s in from {
-        let e: i64 = __chan_send_b(out, Count { n: n, steps: s })
+        let e: i64 = chan_send(out, Count { n: n, steps: s })
     }
 }
 

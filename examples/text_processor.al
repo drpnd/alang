@@ -24,17 +24,17 @@ fn main() {
         if is_even(v) == 1 {
             mut even_count = even_count + 1
             mut even_sum = even_sum + v
-            __print_str_ln(__str_cat("even: ", __str_fmt_int(v)))
+            __print_str_ln(str_cat("even: ", str_of_int(v)))
         } else {
             mut odd_count = odd_count + 1
             mut odd_sum = odd_sum + v
-            __print_str_ln(__str_cat("odd: ", __str_fmt_int(v)))
+            __print_str_ln(str_cat("odd: ", str_of_int(v)))
         }
         mut i = i + 1
     }
-    __print_str_ln(__str_cat("even count: ", __str_fmt_int(even_count)))
-    __print_str_ln(__str_cat("odd count: ", __str_fmt_int(odd_count)))
-    __print_str_ln(__str_cat("even sum: ", __str_fmt_int(even_sum)))
-    __print_str_ln(__str_cat("odd sum: ", __str_fmt_int(odd_sum)))
-    __print_str_ln(__str_cat("total: ", __str_fmt_int(even_sum + odd_sum)))
+    __print_str_ln(str_cat("even count: ", str_of_int(even_count)))
+    __print_str_ln(str_cat("odd count: ", str_of_int(odd_count)))
+    __print_str_ln(str_cat("even sum: ", str_of_int(even_sum)))
+    __print_str_ln(str_cat("odd sum: ", str_of_int(odd_sum)))
+    __print_str_ln(str_cat("total: ", str_of_int(even_sum + odd_sum)))
 }

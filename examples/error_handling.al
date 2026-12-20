@@ -8,7 +8,7 @@ enum Result { Ok(*Config), Err(string) }
 
 // "WIDTHxHEIGHT", such as "640x480".
 fn parse_size(s: string) (r: Result) {
-    let n = __str_len(s)
+    let n = str_len(s)
     let c = make(Config)
     let i = 0
     let seen = 0
@@ -18,7 +18,7 @@ fn parse_size(s: string) (r: Result) {
             if seen == 1 { return Err("two x in the size") }
             mut seen = 1
         } else {
-            if ch < '0' || ch > '9' { return Err(__str_cat("not a digit in ", s)) }
+            if ch < '0' || ch > '9' { return Err(str_cat("not a digit in ", s)) }
             if seen == 0 { mut c.width = c.width * 10 + ch - '0' } else { mut c.height = c.height * 10 + ch - '0' }
         }
         mut i += 1
@@ -47,8 +47,8 @@ fn main() (r: i64) {
     mut sizes[4] = "100000x100000"
     for s in sizes {
         match load(s) {
-            Ok(c) => println(__str_cat("ok: ", __str_fmt_int(c.width * c.height))),
-            Err(e) => println(__str_cat("error: ", e)),
+            Ok(c) => println(str_cat("ok: ", str_of_int(c.width * c.height))),
+            Err(e) => println(str_cat("error: ", e)),
         }
     }
     mut r = 0

@@ -26,7 +26,9 @@
 # (http_check.py), and with deno the WebSocket client of lib/web.al and
 # web/page.js (web_ws_test.al, web_ws_check.js).  The rest of lib/web.al
 # needs a browser: lib/tests/web_test.sh.
-# waits_test.al is about the runtime: coroutines on several workers that
+# wrap_test.al is lib/os.al, lib/str.al, lib/time.al, lib/sys.al and the
+# names without __ of the builtins of channels and coroutines
+# (wrap_test.out).  waits_test.al is about the runtime: coroutines on several workers that
 # wait for descriptors.  dfvm/daemon/tests/run.sh tests lib/proc.al,
 # lib/spawn.al, lib/ws.al, and lib/graph.al over several hosts.
 #
@@ -56,7 +58,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json net sha256 ed25519 p256 mldsa aes secure tls ws waits graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
+for t in json net sha256 ed25519 p256 mldsa aes secure tls ws waits wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -89,6 +91,17 @@ for t in json net sha256 ed25519 p256 mldsa aes secure tls ws waits graph graph_
     elif [ "$t" = ws ]; then
         # frames of WebSocket that are right and wrong (lib/ws.al)
         "$WORK/ws_test" || fails=$((fails + 1))
+    elif [ "$t" = wrap ]; then
+        # the wrappers of builtins: what it writes, in a folder of its own
+        mkdir -p "$WORK/wrap"
+        if (cd "$WORK/wrap" && "$WORK/wrap_test") > "$WORK/wrap.out" 2>&1 \
+            && cmp -s "$WORK/wrap.out" "$ROOT/lib/tests/wrap_test.out"; then
+            echo "wrap_test: ok"
+        else
+            diff "$ROOT/lib/tests/wrap_test.out" "$WORK/wrap.out"
+            echo "FAIL: wrap_test"
+            fails=$((fails + 1))
+        fi
     elif [ "$t" = waits ]; then
         # it answers 1200 bytes, or stops for ever when a wait gets lost
         python3 -c 'import subprocess, sys

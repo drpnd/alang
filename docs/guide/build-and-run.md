@@ -106,18 +106,19 @@ assemble for each target. Any target can be written on any machine.
 macOS on x86-64 is not a target. A program for Linux or FreeBSD needs no
 library at all; a program for macOS names `libSystem` only because macOS
 requires it. Built for one system, a program may still ask where it runs:
-`__target_os()` is 0 for macOS, 1 for Linux, 2 for FreeBSD and 3 for the
-web, and `__target_cpu()` is 0 for aarch64, 1 for x86-64 and 2 for the
-web (fixed when the assembler writes the program).
+`sys_os()` of `lib/sys.al` is `SysMacos`, `SysLinux`, `SysFreebsd` or
+`SysWeb`, and `sys_cpu()` is `SysAarch64`, `SysX86_64` or `SysWasm` (fixed
+when the assembler writes the program).
 
 <!-- check: run -->
 ```alang
+import "lib/sys.al"
+
 fn main() (r: i64) {
-    if __target_os() == 0 {
-        println("macOS")
-    }
-    if __target_os() == 1 {
-        println("Linux")
+    match sys_os() {
+        SysMacos => println("macOS"),
+        SysLinux => println("Linux"),
+        _ => println("another system")
     }
     mut r = 0
 }
@@ -176,39 +177,19 @@ mkdir -p build
 
 `main` may take the arguments, `fn main(args: [string])`: a slice of
 strings whose first is the path of the program; `os_args()` gives the
-same slice in any function. The strings of the environment follow the
-vector of the arguments and its zero, `NAME=VALUE` each, up to another
-zero.
+same slice in any function. `os_env(name)` of `lib/os.al` is a variable
+of the environment, or 0 (the strings of the environment follow the
+vector of the arguments and its zero, `NAME=VALUE` each).
 
 <!-- check: run args="--verbose" env="GREETING=hello" -->
 ```alang
-// The value of the variable name of the environment, or 0.  The
-// addresses of its strings lie behind those of the arguments.
-fn env_get(name: string) (r: string) {
-    let args: [string] = os_args()
-    let n: i64 = __str_len(name)
-    let p: i64 = args.ptr + (args.len + 1) * 8
-    mut r = 0
-    while __mem_load(p) != 0 && r == 0 {
-        let s: string = __mem_load(p)
-        let same = true
-        for i in 0..n {
-            if __byte_load(s, i) != __byte_load(name, i) {
-                mut same = false
-            }
-        }
-        if same && __byte_load(s, n) == '=' {
-            mut r = s + n + 1
-        }
-        mut p = p + 8
-    }
-}
+import "lib/os.al"
 
 fn main(args: [string]) (r: i64) {
     print("arguments: ")
     println(args.len - 1)
     println(args[1])
-    let v: string = env_get("GREETING")
+    let v: string = os_env("GREETING")
     if v != 0 {
         println(v)
     }
@@ -223,31 +204,33 @@ hello
 ```
 
 Standard input, output and error are the descriptors 0, 1 and 2.
-`print` and `println` write to 1; `__os_write(fd, address, length)`
-writes bytes anywhere and `__os_read(fd, address, length)` reads them (0
+`print` and `println` write to 1; `os_write(fd, bytes)` of `lib/os.al`
+writes bytes anywhere and `os_read(fd, buf)` reads them into a slice (0
 at the end, a negative number after an error).
 
 <!-- check: run stdin="a\nbb\nccc\n" -->
 ```alang
+import "lib/os.al"
+
 fn main() (r: i64) {
-    let buf: i64 = __malloc(4096)
+    let buf = make([u8], 4096)
     let lines: i64 = 0
     let bytes: i64 = 0
-    let n: i64 = __os_read(0, buf, 4096)
+    let n: i64 = os_read(os_stdin(), buf)
     while n > 0 {
         for i in 0..n {
-            if __byte_load(buf, i) == 10 {
+            if buf[i] == 10 {
                 mut lines = lines + 1
             }
         }
         mut bytes = bytes + n
-        mut n = __os_read(0, buf, 4096)
+        mut n = os_read(os_stdin(), buf)
     }
     print(lines)
     print(" lines, ")
     print(bytes)
     println(" bytes")
-    __os_write(2, "done\n", 5)
+    os_eprintln("done")
     mut r = 0
 }
 ```
@@ -258,7 +241,7 @@ done
 ```
 
 The result of `main` is the exit status (the system keeps its lowest 8
-bits). `__os_exit(n)` ends the program at once from anywhere. A failed
+bits). `os_exit(n)` of `lib/os.al` ends the program at once from anywhere. A failed
 slice check ends it with status 101 and a line on the standard error; a
 wrong address ends it with the signal (status 139 in a shell).
 

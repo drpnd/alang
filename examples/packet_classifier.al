@@ -55,26 +55,26 @@ route QoSClassifier {
 fn main() (r: i32) {
     // Test packet classification
     let v1 = PacketClassifier(4)
-    __print_str_ln(__str_cat("IPv4 packet -> class ", __str_fmt_int(v1)))
+    __print_str_ln(str_cat("IPv4 packet -> class ", str_of_int(v1)))
 
     let v2 = PacketClassifier(6)
-    __print_str_ln(__str_cat("IPv6 packet -> class ", __str_fmt_int(v2)))
+    __print_str_ln(str_cat("IPv6 packet -> class ", str_of_int(v2)))
 
     let v3 = PacketClassifier(1)
-    __print_str_ln(__str_cat("ARP packet -> class ", __str_fmt_int(v3)))
+    __print_str_ln(str_cat("ARP packet -> class ", str_of_int(v3)))
 
     let v4 = PacketClassifier(99)
-    __print_str_ln(__str_cat("Unknown packet -> class ", __str_fmt_int(v4)))
+    __print_str_ln(str_cat("Unknown packet -> class ", str_of_int(v4)))
 
     // Test QoS classification
     let q1 = QoSClassifier(250)
-    __print_str_ln(__str_cat("QoS(250) = priority ", __str_fmt_int(q1)))
+    __print_str_ln(str_cat("QoS(250) = priority ", str_of_int(q1)))
 
     let q2 = QoSClassifier(75)
-    __print_str_ln(__str_cat("QoS(75) = priority ", __str_fmt_int(q2)))
+    __print_str_ln(str_cat("QoS(75) = priority ", str_of_int(q2)))
 
     let q3 = QoSClassifier(10)
-    __print_str_ln(__str_cat("QoS(10) = priority ", __str_fmt_int(q3)))
+    __print_str_ln(str_cat("QoS(10) = priority ", str_of_int(q3)))
 
     __print_str_ln("packet classifier test passed")
     mut r = 0

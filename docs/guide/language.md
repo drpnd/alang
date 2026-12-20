@@ -405,16 +405,19 @@ one. A character literal (`'a'`, `'\n'`, `'é'`) is the number of its code
 point.
 
 `println` writes a string and a line end, `print` the string alone. `==` and
-`!=` compare the bytes of two strings:
+`!=` compare the bytes of two strings; `lib/str.al` has the rest
+([libraries](libraries.md#files-strings-clocks-and-the-system)):
 
 ```alang
+import "lib/str.al"
+
 fn main() (r: i64) {
-    let s: string = __str_cat("Hello, ", "alang")
+    let s: string = str_cat("Hello, ", "alang")
     println(s)
-    println(__str_len(s))
+    println(str_len(s))
     println(s == "Hello, alang")             // true or false
-    println(__str_cmp("abc", "abd"))         // the order: -1, 0 or 1
-    println(__str_at(s, 7))                  // a byte: 'a'
+    println(str_cmp("abc", "abd"))           // the order: -1, 0 or 1
+    println(str_at(s, 7))                    // a byte: 'a'
     print("n = ")
     println(-42)
     println('é')
@@ -438,15 +441,13 @@ true
 A string is not a number: `i64(s)` is its address, and an `i64` that holds
 the address of a text goes into a `string` as it is (`let s: string = p`).
 
-`__str_cat` and `__str_fmt_int` take new memory from the heap each time,
-`__str_len(s) + 1` bytes, which `__release(s, __str_len(s) + 1)` gives
-back; nothing gives it back for you. Strings made for one piece of work
+`str_cat` and `str_of_int` take new memory from the heap each time,
+which `str_free(s)` gives back; nothing gives it back for you. Strings made for one piece of work
 go back together at the end of a `region { }` block
 ([Regions](#regions)). For text that is built in a loop, or that a server
 makes for every request, a buffer of `lib/buf.al`
 ([libraries](libraries.md)) is simpler.
-To work on the bytes, view the string as a slice:
-`view([u8], s, __str_len(s))`.
+To work on the bytes, view the string as a slice: `str_bytes(s)`.
 
 ## Floats
 
@@ -464,6 +465,8 @@ into a float. **A float does not become a whole number by itself**:
 back. For a fixed number of digits, format it yourself:
 
 ```alang
+import "lib/str.al"
+
 fn print_fixed(x: f64, digits: i64) {
     let scale: i64 = 1
     for i in 0..digits { mut scale = scale * 10 }
@@ -473,7 +476,7 @@ fn print_fixed(x: f64, digits: i64) {
     print(t / scale)
     if digits > 0 {
         print(".")
-        let f: string = __str_fmt_int(t % scale + scale) + 1
+        let f: string = str_of_int(t % scale + scale) + 1
         print(f)                           // without the leading 1
     }
     println("")
@@ -492,10 +495,10 @@ fn main() (r: i64) {
     println(1.0 / 3)
     println(1e300 * 1e10)
     print_fixed(a * 3, 2)
-    print_fixed(__fsqrt(2.0), 4)
+    print_fixed(sqrt(2.0), 4)
     print_fixed(-0.25, 2)
     println(i64(2.9))
-    println(__str_cat("a = ", __str_fmt_f64(a)))
+    println(str_cat("a = ", str_of_f64(a)))
     mut r = 0
 }
 ```
@@ -939,7 +942,7 @@ Bob
   and `[` do. Leave an operator at the end of the line when an expression
   goes on in the next.
 
-`make(T)`, `make([T], n)`, `__malloc` and every string the program joins
+`make(T)`, `make([T], n)` and every string the program joins
 take their memory from one heap with lists of free pieces, in any thread:
 up to 32768 bytes a piece costs about as much as a few function calls,
 not a system call, and what is freed is used again. Larger memory is
@@ -949,8 +952,8 @@ whole pages from the kernel.
 
 `region { ... }` gives back everything that was made in it at its end,
 at once. In the block, `make(T)`, `make([T], n)` and the strings that
-`__str_cat` and `__str_fmt_int` (and `__str_fmt_u64`, `__str_fmt_f64`,
-`__str_fmt_f32`) make come from an arena of the block, and no `free` is
+`str_cat` and `str_of_int` (and `str_of_u64`, `str_of_f64`,
+`str_of_f32`) make come from an arena of the block, and no `free` is
 needed. It ends at its `}`, and also when `return`, `break` or `continue`
 leaves it. This is the way to handle one item at a time:
 
@@ -964,12 +967,12 @@ fn main() (r: i64) {
             let head: *Word = 0
             for i in 0..5 {
                 let w = make(Word)
-                mut w.text = __str_cat("w", __str_fmt_int(line * 5 + i))
+                mut w.text = str_cat("w", str_of_int(line * 5 + i))
                 mut w.next = head
                 mut head = w
             }
             while head != 0 {
-                mut total = total + __str_len(head.text)
+                mut total = total + str_len(head.text)
                 mut head = head.next
             }
         }                               // the words and the strings go here
@@ -1005,7 +1008,7 @@ fn main() (r: i64) {
     let last = ""
     for i in 0..3 {
         region {
-            let name = __str_cat("item ", __str_fmt_int(i))
+            let name = str_cat("item ", str_of_int(i))
             println(name)
             mut last = name
         }
@@ -1026,8 +1029,13 @@ it was given: as with `free`, that is yours to get right.
 
 ## Memory
 
-Below the types, memory is bytes at addresses, and an address is an `i64`.
-An `i64` goes into a `*T` and into a `string`; `i64(p)` is the number.
+A program takes memory with `make(T)` and `make([T], n)`, gives it back
+with `free`, or lets a `region { }` give it back; slices check their
+indexes. Below the types, memory is bytes at addresses, and an address is
+an `i64`. An `i64` goes into a `*T` and into a `string`; `i64(p)` is the
+number. These builtins work on raw memory; they are for the libraries
+and for code that needs the machine itself, and a program does not call
+them ([builtins](builtins.md#for-programs)):
 
 | Builtin | |
 |---|---|
@@ -1041,7 +1049,7 @@ An `i64` goes into a `*T` and into a `string`; `i64(p)` is the number.
 | `__alloca(n)` | `n` bytes in the frame of the function (not in a coroutine) |
 
 Other widths are read through a slice over the memory, `view([u32], p,
-n)` ([Slices](#slices)). An array is memory and an index:
+n)` ([Slices](#slices)). In a library, an array is memory and an index:
 
 ```alang
 fn main() (r: i64) {
@@ -1105,7 +1113,7 @@ fn main() (r: i64) {
     mut signed[1] = 200
     println(signed[1])
     let text: string = "hello"
-    let t: [u8] = view([u8], text, __str_len(text))
+    let t: [u8] = view([u8], text, str_len(text))
     println(t[1])
     mut r = 0
 }
@@ -1216,7 +1224,7 @@ set in main
 The value of a global must be a constant: a number, a float literal, a
 string literal, 0. A string literal is set when the program starts, before
 the first line of `main`. Globals are not safe to change from several
-threads at once (use `__atomic_*`).
+threads at once (use `atomic_add` and the other `atomic_*`).
 
 ## Closures
 
@@ -1285,7 +1293,7 @@ Limits:
 - A closure cannot use the variable it is being stored in (no recursion
   through itself).
 - A closure that copied variables takes a few bytes that are never given
-  back, and it cannot be a coroutine for `__coro_create`.
+  back, and it cannot be a coroutine for `coro_new`.
 
 ## Imports
 
@@ -1304,7 +1312,7 @@ import "lib/json.al"
 
 fn main() (r: i64) {
     let text: string = "{\"name\": \"alang\", \"tags\": [1, 2, 3]}"
-    let s: [u8] = view([u8], text, __str_len(text))
+    let s: [u8] = view([u8], text, str_len(text))
     let tape: [i64] = make([i64], json_tape_words(s.len))
     let n: i64 = json_parse(s, tape)
     let tags: i64 = json_member(s, tape, 0, "tags")
@@ -1361,11 +1369,11 @@ that `Err` at once.
 enum Result<T, E> { Ok(T), Err(E) }
 
 fn parse_number(s: string) (r: Result) {
-    if __str_len(s) == 0 { return Err("empty") }
+    if str_len(s) == 0 { return Err("empty") }
     let v = 0
-    for i in 0..__str_len(s) {
-        let c = __byte_load(s, i)
-        if c < '0' || c > '9' { return Err(__str_cat("not a number: ", s)) }
+    for i in 0..str_len(s) {
+        let c = str_at(s, i)
+        if c < '0' || c > '9' { return Err(str_cat("not a number: ", s)) }
         mut v = v * 10 + c - '0'
     }
     Ok(v)
@@ -1431,18 +1439,20 @@ the programs check those by hand:
 
 <!-- check: run exit=1 -->
 ```alang
-fn read_file(path: string, buf: i64, max: i64) (r: i64) {
-    let fd: i64 = __os_open(path, 0)
+import "lib/os.al"
+
+fn read_file(path: string, buf: [u8]) (r: i64) {
+    let fd: i64 = os_open(path)
     mut r = fd
     if fd >= 0 {
-        mut r = __os_read(fd, buf, max)
-        let c: i64 = __os_close(fd)
+        mut r = os_read(fd, buf)
+        os_close(fd)
     }
 }
 
 fn main() (r: i64) {
-    let buf: i64 = __malloc(4096)
-    let n: i64 = read_file("no/such/file", buf, 4096)
+    let buf = make([u8], 4096)
+    let n: i64 = read_file("no/such/file", buf)
     if n < 0 {
         print("error ")
         println(n)
@@ -1458,7 +1468,7 @@ error -2
 ```
 
 The program ends with status 1. To stop at
-once from anywhere, call `__os_exit(status)`.
+once from anywhere, call `os_exit(status)` of `lib/os.al`.
 
 ## Contracts
 

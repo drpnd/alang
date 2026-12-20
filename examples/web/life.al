@@ -226,7 +226,7 @@ fn restore() (r: i64)
     let n: i64 = COLS * ROWS
     let text: string = web_load("life")
     mut r = 0
-    if __str_len(text) == n {
+    if str_len(text) == n {
         for i in 0..n {
             mut g_now[i] = __byte_load(text, i) & 1
             if g_now[i] == 1 {

@@ -10,7 +10,7 @@ extern fn set_title(text: string)                    // the host has it
 extern fn measure(text: string, size: f64) (r: f64)
 
 export fn on_resize(width: i64, height: i64) {       // the host calls it
-    set_title(__str_cat("Width ", __str_fmt_int(width)))
+    set_title(str_cat("Width ", str_of_int(width)))
 }
 ```
 
@@ -50,7 +50,7 @@ deno run -A "$ALANG_HOME/selfhost/tests/web_run.js" hello.wasm   # on the comman
 What differs on the web (`dfvm/ASSEMBLY.md`, "What is different on the
 web"):
 
-- One thread: `__thread_spawn` fails, `__par_for` runs its parts one after
+- One thread: `par_for` runs its parts one after
   the other, a scheduler runs its coroutines on that thread.
 - No sockets, no `__syscall`, no vector builtins (errors of the
   assembler where the program can reach them). A `kernel fn` runs, with
@@ -62,6 +62,7 @@ web"):
 <!-- check: web -->
 ```alang
 import "lib/secure.al"
+import "lib/sys.al"
 
 kernel fn sum8(a: [f32]) (r: f32) {
     let acc: f32x8 = 0.0
@@ -82,7 +83,8 @@ fn main() (r: i64) {
     let b: [u8] = make([u8], 32)
     let base: [u8] = make([u8], 32)
     mut base[0] = 9
-    let e: i64 = __random(a.ptr, 32) + __random(b.ptr, 32)
+    let got = sys_random(a) && sys_random(b)
+    let e: i64 = 0
     let pa: [u8] = make([u8], 32)
     let pb: [u8] = make([u8], 32)
     mut e = x25519(pa, a, base) + x25519(pb, b, base)
@@ -106,7 +108,7 @@ fn main() (r: i64) {
   to call later instead (`web_after`, `web_on`).
 - A division by zero or a wrong address stops the program with an
   exception of WebAssembly.
-- `__target_os()` is 3, `__target_cpu()` 2. `--strip` leaves out the
+- `sys_os()` is `SysWeb`, `sys_cpu()` `SysWasm`. `--strip` leaves out the
   names of functions.
 
 ## A page
@@ -131,7 +133,7 @@ fn main() (r: i64) {
     web_set_text(button, "Add one")
     web_on(button, "click", |e| {
         mut g_count = g_count + 1
-        web_set_text(g_label, __str_fmt_int(g_count))
+        web_set_text(g_label, str_of_int(g_count))
     })
     web_add(body, g_label)
     web_add(body, button)
@@ -177,7 +179,7 @@ Checked for this guide in a browser: three clicks show 3.
 | `web_persist(f)` | asks the browser not to throw the site's data away when space runs short; `f(1)` when it will |
 | `web_fetch(url, f)`, then `web_answer()` in `f` | a request; `f` runs when the answer is there |
 | `web_ws(url, opened, got, closed)`, `web_ws_send(ws, bytes)`, `web_ws_waiting(ws)`, `web_ws_close(ws)`; `web_message()` in `got` | a WebSocket (`wss://...`): messages of bytes both ways |
-| `__random(p, n)`, `__time_ns()` | random bytes of the browser, the time of day (builtins, as everywhere) |
+| `sys_random(buf)`, `time_now_ns()` | random bytes of the browser, the time of day (`lib/sys.al`, `lib/time.al`, as everywhere) |
 
 `web_data()` and `web_message()` give a new slice each time; `free` gives
 it back. The handlers of `web_ws` get the number of the connection:
@@ -232,7 +234,7 @@ export fn total(xs: [f64]) (r: f64) {
     for i in 0..xs.len {
         mut s = s + xs[i]
     }
-    js_log(__str_cat("items: ", __str_fmt_int(xs.len)))
+    js_log(str_cat("items: ", str_of_int(xs.len)))
     mut r = s * js_scale()
 }
 
@@ -301,14 +303,14 @@ fn main() (r: i64) {
     let button = add(top, "button", "Add")
     ios_on(button, "tap", |v| {
         mut g_count = g_count + i64(ios_value(g_step))
-        ios_set_text(g_label, __str_fmt_int(g_count))
+        ios_set_text(g_label, str_of_int(g_count))
     })
     let more = add(list, "section", "More")
     mut g_step = add(more, "stepper", "Step 1")
     ios_set_range(g_step, 1.0, 10.0)
     ios_set_value(g_step, 1.0)
     ios_on(g_step, "change", |v| {
-        ios_set_text(v, __str_cat("Step ", __str_fmt_int(i64(ios_value(v)))))
+        ios_set_text(v, str_cat("Step ", str_of_int(i64(ios_value(v)))))
     })
     let reset = add(more, "button", "Start again")
     ios_on(reset, "tap", |v| ios_alert("Start again?", "The count goes back to 0.", |ok| {

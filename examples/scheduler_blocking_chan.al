@@ -2,7 +2,7 @@
 coro producer(ch: i64) (r: stream<i32>) {
     let i = 1
     while i <= 5 {
-        let s = __chan_send_b(ch, i * i)
+        let s = chan_send(ch, i * i)
         yield 0
         mut i = i + 1
     }
@@ -11,7 +11,7 @@ coro producer(ch: i64) (r: stream<i32>) {
 coro consumer(ch: i64) (r: stream<i32>) {
     let i = 0
     while i < 5 {
-        let v = __chan_recv_b(ch)
+        let v = chan_recv(ch)
         println(v)
         yield 0
         mut i = i + 1
@@ -19,12 +19,12 @@ coro consumer(ch: i64) (r: stream<i32>) {
     yield 0
 }
 fn main() (r: i32) {
-    let ch = __chan_create(2)
-    let q = __sched_create()
-    let p = __coro_create(producer, ch)
-    let c = __coro_create(consumer, ch)
-    __sched_spawn(q, p)
-    __sched_spawn(q, c)
-    __sched_run(q)
+    let ch = chan_new(2)
+    let q = sched_new()
+    let p = coro_new(producer, ch)
+    let c = coro_new(consumer, ch)
+    sched_spawn(q, p)
+    sched_spawn(q, c)
+    sched_run(q)
     mut r = 0
 }

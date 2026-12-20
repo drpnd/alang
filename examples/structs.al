@@ -49,11 +49,11 @@ fn count(i: i64) { mut g_steps += i }
 coro walk(out: chan<Point>, step: Point, n: i64) {
     let p = g_origin
     for i in 0..n {
-        __chan_send_b(out, p)
+        chan_send(out, p)
         count(i)
         mut p = add(p, step)
     }
-    __chan_close(out)
+    chan_close(out)
 }
 coro total(from: chan<Point>) {
     let sum: Point
@@ -104,11 +104,11 @@ fn main() (r: i64) {
     mut b.x = 0
     show(shift(Point { x: 5, y: 5 }))
 
-    let q = __sched_create()
-    let c: chan<Point> = __chan_create(4)
-    __sched_spawn(q, __coro_create(walk, c, Point { x: -1, y: 1 }, 100))
-    __sched_spawn(q, __coro_create(total, c))
-    __sched_run(q)
+    let q = sched_new()
+    let c: chan<Point> = chan_new(4)
+    sched_spawn(q, coro_new(walk, c, Point { x: -1, y: 1 }, 100))
+    sched_spawn(q, coro_new(total, c))
+    sched_run(q)
     println(g_steps)
     mut r = 0
 }

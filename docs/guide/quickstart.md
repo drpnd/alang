@@ -96,13 +96,13 @@ struct Stats { count: i64, sum: i64, least: i64, most: i64 }
 fn to_number(s: string) (r: i64) {
     let sign: i64 = 1
     let i: i64 = 0
-    if __byte_load(s, 0) == '-' {
+    if str_at(s, 0) == '-' {
         mut sign = -1
         mut i = 1
     }
     mut r = 0
-    while i < __str_len(s) {
-        mut r = r * 10 + __byte_load(s, i) - '0'
+    while i < str_len(s) {
+        mut r = r * 10 + str_at(s, i) - '0'
         mut i = i + 1
     }
     mut r = r * sign
@@ -160,8 +160,10 @@ What it shows:
 - `main(args: [string])` gets the arguments as a slice of strings:
   `args[0]` is the path of the program, `args[i]` argument `i`, and
   `args.len` counts them all. `os_args()` gives the same slice in any
-  function. Builtins start with `__`, such as `__byte_load(s, i)`, the
-  byte `i` of the text `s` ([builtins](builtins.md)).
+  function. `str_at(s, i)` is the byte `i` of the text `s`, and
+  `str_len(s)` its length ([builtins](builtins.md#for-programs)). Names
+  that start with `__` are the builtins under the libraries: a program
+  does not call them.
 - `struct Stats { ... }` is a value: assignments, arguments and results
   copy it whole. `mut r.sum = ...` changes one field.
 - `make([i64], n)` makes a slice of `n` zeros. `xs.len` is its length,

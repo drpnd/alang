@@ -1,0 +1,168 @@
+// lib/os.al: files, the standard streams and the end of the program,
+// without calls of builtins.
+//
+// The functions wrap the builtins __os_open, __os_read, __os_write, ... so
+// that a program names what it wants: os_open(path) reads, os_create(path)
+// writes a new file, os_seek_end(fd, 0) goes to the end.  Bytes are slices
+// ([u8]) or strings, never an address and a length.  A call that fails
+// gives a negative number, the error number of the system with a minus
+// sign (-2: no such file, -13: no permission); os_ok(n) says whether a
+// result is no error.
+//
+//   import "lib/os.al"
+//
+//   let fd = os_create("notes.txt")
+//   os_write_str(fd, "one\ntwo\n")
+//   os_close(fd)
+//   let text = os_read_file("notes.txt")     // the bytes, a [u8]
+//   os_write(os_stdout(), text)
+//
+// The descriptors 0, 1 and 2 are os_stdin(), os_stdout() and os_stderr();
+// os_env(name) is a variable of the environment.
+
+// The standard input, output and error.
+fn os_stdin() (r: i64) { mut r = 0 }
+fn os_stdout() (r: i64) { mut r = 1 }
+fn os_stderr() (r: i64) { mut r = 2 }
+
+// true when r, the result of a function of this file or of a system call,
+// is no error.
+fn os_ok(r: i64) (ok: bool) { mut ok = r >= 0 }
+
+// true when r says that a descriptor without waiting has nothing for now
+// (EAGAIN: 35 on macOS and FreeBSD, 11 on Linux); the coroutine waits
+// with io_wait and tries again.
+fn os_again(r: i64) (yes: bool) { mut yes = r == -35 || r == -11 }
+
+// The file at path, open to read from its start.
+fn os_open(path: string) (fd: i64) { mut fd = __os_open(path, 0) }
+
+// The file at path, open to write over its bytes from its start; it must
+// be there (os_create makes one).
+fn os_open_write(path: string) (fd: i64) { mut fd = __os_open(path, 1) }
+
+// The file at path, open to read and to write.
+fn os_open_rw(path: string) (fd: i64) { mut fd = __os_open(path, 2) }
+
+// A new empty file at path, open to write, that its owner may read and
+// write and others read (0644); a file that is there is emptied.
+fn os_create(path: string) (fd: i64) { mut fd = __os_create(path, 420) }
+
+// As os_create, with the permissions mode (0o755 is 493).
+fn os_create_mode(path: string, mode: i64) (fd: i64) { mut fd = __os_create(path, mode) }
+
+// Up to buf.len bytes into buf: how many came, 0 at the end of the file.
+fn os_read(fd: i64, buf: [u8]) (n: i64) { mut n = __os_read(fd, buf.ptr, buf.len) }
+
+// The bytes: how many went out (a pipe or a socket may take fewer).
+fn os_write(fd: i64, bytes: [u8]) (n: i64) { mut n = __os_write(fd, bytes.ptr, bytes.len) }
+
+// The bytes of the string s, without its zero byte.
+fn os_write_str(fd: i64, s: string) (n: i64) { mut n = __os_write(fd, s, __str_len(s)) }
+
+// Every byte, also when the descriptor takes them in parts: bytes.len, or
+// the error that stopped it.
+fn os_write_all(fd: i64, bytes: [u8]) (n: i64) {
+    mut n = 0
+    while n < bytes.len {
+        let k = __os_write(fd, bytes.ptr + n, bytes.len - n)
+        if k < 0 { return k }
+        mut n = n + k
+    }
+}
+
+// The text on the standard error, with a line end.
+fn os_eprintln(s: string) {
+    let n = os_write_str(2, s)
+    mut n = os_write_str(2, "\n")
+}
+
+// 0, or the error of the system.
+fn os_close(fd: i64) (r: i64) { mut r = __os_close(fd) }
+
+// The place to read or write next, from the start of the file, from where
+// it is, from the end of the file; the new place from the start.
+fn os_seek_to(fd: i64, off: i64) (r: i64) { mut r = __os_seek(fd, off, 0) }
+fn os_seek_by(fd: i64, off: i64) (r: i64) { mut r = __os_seek(fd, off, 1) }
+fn os_seek_end(fd: i64, off: i64) (r: i64) { mut r = __os_seek(fd, off, 2) }
+
+// The size of the open file in bytes; the place to read stays.
+fn os_size(fd: i64) (n: i64) {
+    let here = __os_seek(fd, 0, 1)
+    mut n = __os_seek(fd, 0, 2)
+    let back = __os_seek(fd, here, 0)
+}
+
+// What was written to fd is on the disk.
+fn os_sync(fd: i64) (r: i64) { mut r = __os_sync(fd) }
+
+// The file is n bytes long; bytes added read as 0.
+fn os_truncate(fd: i64, n: i64) (r: i64) { mut r = __os_truncate(fd, n) }
+
+// The file at path is gone (its name; the bytes stay while it is open).
+fn os_remove(path: string) (r: i64) { mut r = __os_unlink(path) }
+
+// The whole file at path as a new slice (free(bytes) gives it back); an
+// empty slice when it cannot be read, and the error in g_os_err.
+let g_os_err: i64 = 0
+fn os_read_file(path: string) (bytes: [u8]) {
+    mut g_os_err = 0
+    let fd = __os_open(path, 0)
+    if fd < 0 {
+        mut g_os_err = fd
+        return
+    }
+    let size = os_size(fd)
+    if size < 0 {
+        mut g_os_err = size
+        let e = __os_close(fd)
+        return
+    }
+    mut bytes = make([u8], size)
+    let got = 0
+    while got < size {
+        let k = __os_read(fd, bytes.ptr + got, size - got)
+        if k < 0 {
+            mut g_os_err = k
+            free(bytes)
+            mut bytes = make([u8], 0)
+            mut size = 0
+        } else {
+            // a file that got shorter while it was read: the rest is 0
+            if k == 0 { mut size = got } else { mut got = got + k }
+        }
+    }
+    let e = __os_close(fd)
+}
+
+// The bytes as the file at path, new or emptied: bytes.len, or the error.
+fn os_write_file(path: string, bytes: [u8]) (n: i64) {
+    let fd = __os_create(path, 420)
+    if fd < 0 { return fd }
+    mut n = os_write_all(fd, bytes)
+    let e = __os_close(fd)
+    if n >= 0 && e < 0 { mut n = e }
+}
+
+// The value of the variable name of the environment, or 0 when there is
+// none.  The environment lies behind the vector of the arguments (os_args).
+fn os_env(name: string) (value: string) {
+    let args: [string] = os_args()
+    let n = __str_len(name)
+    let p = args.ptr + (args.len + 1) * 8
+    mut value = 0
+    while __mem_load(p) != 0 && value == 0 {
+        let s: string = __mem_load(p)
+        let same = true
+        let i = 0
+        while same && i < n {
+            if __byte_load(s, i) != __byte_load(name, i) { mut same = false }
+            mut i = i + 1
+        }
+        if same && __byte_load(s, n) == '=' { mut value = s + n + 1 }
+        mut p = p + 8
+    }
+}
+
+// Ends the program, and every thread of it, with the exit status.
+fn os_exit(status: i64) { __os_exit(status) }

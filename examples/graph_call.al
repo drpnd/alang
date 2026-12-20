@@ -4,7 +4,7 @@
 
 coro numbers(out: chan<i64>, n: i64) {
     for i in 1..n + 1 {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 

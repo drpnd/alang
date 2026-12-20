@@ -31,6 +31,7 @@ dfvm-as build/app.dfasm --run ARGS...   # run from memory, no file
 <!-- check: run -->
 ```alang
 import "lib/buf.al"
+import "lib/os.al"
 
 struct Point { x: i64, y: i64 }
 enum Shape { Circle(i64), Square(i64), Empty }
@@ -69,13 +70,13 @@ fn main(args: [string]) (r: i64) {
     let k: i64 = 2
     let scale = |v: i64| v * k              // copies k
     let b = make(Buf)
-    let e: i64 = buf_init(b, 64)
-    mut e = buf_str(b, "p.x=")
-    mut e = buf_num(b, p.x)
-    mut e = buf_str(b, " sum=")
-    mut e = buf_num(b, sum(xs[1..4]))
-    mut e = buf_str(b, "\n")
-    mut e = __os_write(1, buf_ptr(b), buf_len(b))
+    buf_init(b, 64)
+    buf_str(b, "p.x=")
+    buf_num(b, p.x)
+    buf_str(b, " sum=")
+    buf_num(b, sum(xs[1..4]))
+    buf_str(b, "\n")
+    os_write(os_stdout(), buf_view(b))
     println(area(Circle(2)) + area(Square(3)))
     println(q * 10 + rem)
     println(scale(21))
@@ -128,17 +129,18 @@ one argument
 | contracts | `fn f(x: i64) (r: i64) requires x >= 0 ensures r > old(x) { ... }`, `while i < n invariant i <= n { }`, `assert(c)`; checked when the program runs, exit 101 (`--no-contract-check`); proved before it runs by `alang-verify prog.al` (Z3); `alang-verify prog.al prog.dfasm` builds without the checks it proved |
 | slices | of any type; `make([T], n)` (zeroed; `free(s)` gives it back), `[1, 2, 3]` (new, of those values; `let b: [u8] = [1, 2]`), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
 | closures | `\|x: i64\| x * k`, `\|x: i64\| (r: i64) { ... }`; capture by copy; call `f(x)`; the type of a function value is `fn(i64, f64) (f64)` (`fn(i64)` gives nothing): `fn apply(f: fn(i64) (i64), x: i64) (r: i64) { mut r = f(x) }` |
-| memory | `__malloc(n)`, `__release(p, n)`, `__mem_load(p)`, `__mem_store(p, v)`, `__byte_load(p, i)`, `__byte_store(p, i, v)`, `__mem_peak()` (most held, bytes) |
-| time, random | `__clock_ns()` (to measure), `__time_ns()` (since 1970, UTC), `__random(p, n)` (0: `n` random bytes of the kernel at `p`) |
-| files | `__os_open`, `__os_create`, `__os_read`, `__os_write`, `__os_seek`, `__os_close`, `__os_sync(fd)` (to the disk), `__os_truncate(fd, n)` |
+| builtins | `__NAME(...)` are for the libraries: a program uses `lib/os.al`, `lib/str.al`, `lib/time.al`, `lib/sys.al` and the names below ([builtins](builtins.md#for-programs)) |
+| memory | `make`, `free`, slices, `region { }`; `sys_mem_peak()` (most held, bytes) |
+| time, random | `time_clock_ns()` (to measure), `time_now_ns()` (since 1970, UTC) of `lib/time.al`; `sys_random(buf)` (`true`: random bytes of the kernel in `buf`) of `lib/sys.al` |
+| files | `lib/os.al`: `os_open(path)`, `os_create(path)`, `os_read(fd, buf)`, `os_write(fd, bytes)`, `os_write_str(fd, s)`, `os_read_file(path)`, `os_close(fd)`, `os_seek_end(fd, 0)`, `os_sync(fd)`, `os_stdout()` |
 | regions | `region { ... }`: `make` and new strings in the block go back at its end (also at `return`, `break`, `continue`); what may be its memory cannot leave it, numbers can |
-| print | `println(x)`, `print(x)` of numbers, floats (shortest exact digits), `bool`s (`true`, `false`) and strings; `__print_str_ln(p)` for a text at an `i64` address |
-| strings | `a == b`, `__str_len`, `__str_cmp`, `__str_at`, `__str_cat`, `__str_fmt_int`, `__str_fmt_f64` (the last three make a string, given back with `__release(s, __str_len(s) + 1)`) |
+| print | `println(x)`, `print(x)` of numbers, floats (shortest exact digits), `bool`s (`true`, `false`) and strings |
+| strings | `a == b`; `lib/str.al`: `str_len`, `str_cmp`, `str_at`, `str_cat`, `str_of_int`, `str_of_f64`, `str_bytes`, `str_find` (new strings go back with `str_free(s)`) |
 | imports | `import "lib/json.al"`, `import "src/util.al"` (from the build folder) |
-| coroutines | `coro f(n: i64) (r: i64) { ... yield v ... }`, `__coro_create(f, args)`, `__coro_resume(c)`, `__coro_done(c)` |
-| channels | `__chan_create(n)`, `__chan_send_b(c, v)` / `__chan_recv_b(c)` (wait in a coro), `for v in c` (in a coro), `__chan_close(c)`, `__chan_free(c)` (memory back) |
-| scheduler | `__sched_create()`, `__sched_spawn(q, c)`, `__sched_set_workers(q, 0)`, `__sched_run(q)`; `__io_wait(fd, 1 or 4)` in a coro |
-| threads | `__par_for(n, f, ctx)` with `f(start, end, ctx)`, `__thread_spawn(f, arg)`, `__atomic_add(p, v)`, ... |
+| coroutines | `coro f(n: i64) (r: i64) { ... yield v ... }`, `coro_new(f, args)`, `coro_resume(c)`, `coro_done(c)` |
+| channels | `chan_new(n)`, `chan_send(c, v)` / `chan_recv(c)` (wait in a coro), `for v in c` (in a coro), `chan_close(c)`, `chan_free(c)` (memory back) |
+| scheduler | `sched_new()`, `sched_spawn(q, c)`, `sched_workers(q, 0)`, `sched_run(q)`; `io_wait_read(fd)`, `io_wait_write(fd)` in a coro |
+| threads | `par_for(n, f, ctx)` with `f(start, end, ctx)`, `atomic_add(p, v)`, ...; a scheduler with workers (`sched_workers`) runs coroutines on threads |
 | graphs | `graph main { e = chan<i64>(8)  a(n) \|> e \|> b[4] \|> c }` (with `lib/graph.al`, which the compiler adds), a coroutine that yields its edges: `coro c(from: chan<i64>) (a: stream<i64>, b: stream<Point>) { for v in from { yield a <- v } }`, `@host/node`, `@group[]/node`; edges of any type (`chan<Point>`, `chan<string>`, `chan<[i64]>`), between hosts numbers, `bool`, `msg` and structs of numbers; a graph as a node: `graph part(from: chan<i64>, to: chan<i64>, k: i64) { from \|> b(k) \|> to }`, `a(n) \|> part(3) \|> c`; a new coroutine or graph for every value: `conns(port) \|> spawn serve[64](k) \|> jobs` (`serve` gets the edges it writes, `k`, then the value), on the hosts of a group `nums \|> @workers[]/spawn steps[8] \|> counts`; a graph whose parameters are all values is a function too, `let e: i64 = total(10, at)` runs it; parts of the library: `source("stdin")`, `sink("stdout")`, `map(F)`, `filter(F)`, `reduce(F, FIRST)`, `broadcast`, `merge`, `concat`, `split(F)`, `route(F)`; a `route` of the program as a node |
 | kernels | `kernel fn dot(a: [f32], b: [f32]) (r: f32) { let acc: f32x8 = 0.0 ... load(f32x8, a, i) ... sum(acc) }` |
 | host | `extern fn name(x: i64) (r: i64)`, `export fn name(...)` (web, iOS, C) |
@@ -159,7 +161,7 @@ one argument
 6. `if` and `match` give a value only behind `let v =`, `mut v =` and
    `return`, and at the end of a function; not as an argument.
 7. Nothing is freed for you: `make(T)` and `make([T], n)` need a `free`,
-   and a `__str_cat` in a loop a `__release(s, __str_len(s) + 1)`, unless
+   and a `str_cat` in a loop a `str_free(s)`, unless
    they are made in a `region { }`, which gives them all back at its end.
 8. An import looks next to the importing file before the folder the
    compiler runs in and `$ALANG_HOME`.

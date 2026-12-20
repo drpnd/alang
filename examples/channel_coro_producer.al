@@ -2,7 +2,7 @@
 coro producer(ch: i64) (r: i64) {
     let i = 0
     while i < 5 {
-        let s = __chan_send(ch, i * i)
+        let s = chan_try_send(ch, i * i)
         yield i
         mut i = i + 1
     }
@@ -13,7 +13,7 @@ coro producer(ch: i64) (r: i64) {
 coro consumer(ch: i64) (r: i64) {
     let i = 0
     while i < 5 {
-        let v = __chan_recv(ch)
+        let v = chan_try_recv(ch)
         yield v
         mut i = i + 1
     }
@@ -21,13 +21,13 @@ coro consumer(ch: i64) (r: i64) {
 }
 
 fn main() (r: i64) {
-    let ch = __chan_create(8)
-    let p = __coro_create(producer, ch)
-    let c = __coro_create(consumer, ch)
+    let ch = chan_new(8)
+    let p = coro_new(producer, ch)
+    let c = coro_new(consumer, ch)
     let i = 0
     while i < 5 {
-        let dummy = __coro_resume(p)
-        let v = __coro_resume(c)
+        let dummy = coro_resume(p)
+        let v = coro_resume(c)
         println(v)
         mut i = i + 1
     }

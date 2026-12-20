@@ -100,7 +100,7 @@ fn controls() (r: i64)
     mut g_secret = add_text(words, "text", "No password yet")
     ios_on(password, "change", |v| {
         buf_clear(g_text)
-        buf_num(g_text, __str_len(ios_text(v)))
+        buf_num(g_text, str_len(ios_text(v)))
         buf_str(g_text, " characters")
         ios_set_text(g_secret, text_of(g_text))
     })
@@ -246,7 +246,7 @@ fn load_items()
 fn add_new()
 {
     let text: string = ios_text(g_new)
-    if __str_len(text) > 0 {
+    if str_len(text) > 0 {
         add_item(i64(text), 0)
         ios_set_text(g_new, "")
         save_items()

@@ -17,7 +17,7 @@ struct Total { lines: i64, cost: f64 }
 coro orders(out: chan<Order>, n: i64) {
     for i in 0..n {
         let o = Order { id: i, items: i % 5, price: 1.5 + f64(i % 3) }
-        if __chan_send_b(out, o) != 1 { break }
+        if chan_send(out, o) != 1 { break }
     }
 }
 
@@ -42,7 +42,7 @@ fn add(cost: f64, t: Total) (r: Total) {
 // A string is an address: it goes through an edge in one process, and
 // not from one host to another.
 fn describe(t: Total) (r: string) {
-    mut r = __str_cat(__str_cat(__str_fmt_int(t.lines), " lines, "), __str_fmt_int(i64(t.cost)))
+    mut r = str_cat(str_cat(str_of_int(t.lines), " lines, "), str_of_int(i64(t.cost)))
 }
 
 graph main {

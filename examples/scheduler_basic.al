@@ -7,10 +7,10 @@ coro gen() (r: stream<i32>) {
     println(300)
 }
 fn main() (r: i32) {
-    let q = __sched_create()
-    let c = __coro_create(gen)
-    __sched_spawn(q, c)
-    __sched_run(q)
+    let q = sched_new()
+    let c = coro_new(gen)
+    sched_spawn(q, c)
+    sched_run(q)
     println(999)
     mut r = 0
 }

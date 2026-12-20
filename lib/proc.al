@@ -10,16 +10,15 @@
 // processes that it starts, are a session of their own, and proc_stop
 // stops them together.
 //
-//   let p: i64 = __malloc(16)
-//   mut e = proc_pair(p)                  // for the output
-//   mut e = proc_pair(p + 8)              // for the status
-//   ...  proc_pair_fd(p, 1) and proc_pair_fd(p + 8, 1) go to proc_start
-//        and are closed afterwards
-//   ...  net_recv(proc_pair_fd(p, 0), ...) gives the output, 0 at its end
-//   ...  net_recv(proc_pair_fd(p + 8, 0), ...) gives the status, 8 bytes:
-//        0 to 255, the exit status, or 256 and the number of the signal
-//        that ended the program; nothing when proc_stop was faster
-//   mut e = proc_end(pid)                 // always, at the end
+//   let (out, out_its) = proc_sockets()       // for the output
+//   let (st, st_its) = proc_sockets()         // for the status
+//   let pid = proc_run("/bin/echo", ["echo", "hi"], "/", [out_its, out_its, out_its, st_its], 10)
+//   ...  out_its and st_its are closed afterwards
+//   ...  net_recv(out, ...) gives the output, 0 at its end
+//   ...  net_recv(st, ...) gives the status, 8 bytes: 0 to 255, the exit
+//        status, or 256 and the number of the signal that ended the
+//        program; nothing when proc_stop was faster
+//   proc_end(pid)                             // always, at the end
 //
 // Import it as import "lib/proc.al".
 
@@ -71,6 +70,22 @@ fn proc_pair(p: i64) (r: i64) {
 
 fn proc_pair_fd(p: i64, i: i64) (r: i64) {
     mut r = (__mem_load(p) >> (i * 32)) & 4294967295
+}
+
+// proc_pair as two descriptors, mine (that does not block) and the one
+// for the program: let (mine, its) = proc_sockets().  Both are the
+// error number when there was none.
+fn proc_sockets() (mine: i64, its: i64) {
+    let p = __malloc(16)
+    let e = proc_pair(p)
+    mut mine = proc_pair_fd(p, 0)
+    mut its = proc_pair_fd(p, 1)
+    if e < 0 {
+        mut mine = e
+        mut its = e
+    }
+    __release(p, 16)
+    return
 }
 
 // A folder for its owner alone (nothing happens when it is there).
@@ -279,6 +294,24 @@ fn proc_start(path: string, argv: i64, dir: string, fds: i64, seconds: i64) (r: 
 
 // Stop the program of the guard pid and every process that it has started
 // (SIGKILL).
+// proc_start with the arguments as a slice of strings (the program's
+// name first) and the descriptors as a slice: the standard input,
+// output and error and the one for the status, as proc_start takes them.
+fn proc_run(path: string, args: [string], dir: string, fds: [i64], seconds: i64) (pid: i64) {
+    let argv = __malloc((args.len + 1) * 8)
+    for i in 0..args.len {
+        __mem_store(argv + i * 8, i64(args[i]))
+    }
+    __mem_store(argv + args.len * 8, 0)
+    let f = __malloc(32)
+    for i in 0..4 {
+        if i < fds.len { __mem_store(f + i * 8, fds[i]) }
+    }
+    mut pid = proc_start(path, argv, dir, f, seconds)
+    __release(argv, (args.len + 1) * 8)
+    __release(f, 32)
+}
+
 fn proc_stop(pid: i64) (r: i64) {
     let nr: i64 = proc_nr(37, 62, 129, 37)
     mut r = __syscall(nr, 0 - pid, 9, 1)

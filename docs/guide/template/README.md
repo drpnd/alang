@@ -15,7 +15,7 @@ bash tests/run.sh
 | `AGENTS.md` | what a coding agent must read and keep to |
 | `build.sh` | builds `build/wc`; options go to `dfvm-as` (`--target=linux --x86-64`) |
 | `src/main.al` | `main`: reads the input, prints the JSON |
-| `src/count.al` | the counting, a function with three results |
+| `src/count.al` | the counting over a `[u8]`, a function with three results |
 | `tests/run.sh` | builds and runs every `tests/*.al`, then the program on `tests/main.in` |
 | `lib` | a link to `$ALANG_HOME/lib`, made by `build.sh` |
 

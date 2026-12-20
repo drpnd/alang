@@ -72,7 +72,7 @@ each is an error with its line:
 | `let x = 2` in a block where `x` is there already | `mut x = 2`, or another name |
 | a variable of a block behind the block | declare it before the block |
 | `u < n` with `u: u64` and `n: i64` | `i64(u) < n` or `u < u64(n)` |
-| `s[0]` of a string | `__byte_load(s, 0)`, or `view([u8], s, __str_len(s))` |
+| `s[0]` of a string | `str_at(s, 0)`, or `str_bytes(s)[0]` with `lib/str.al` |
 | `fn main(argc: i64, argv: i64)` | `fn main(args: [string])`: `args.len`, `args[i]` |
 | `parse(s)` as a statement, where `parse` gives a Result (its `Err` was lost) | `parse(s)?`, a `match`, or `let _ = parse(s)` to drop it |
 | `f(x)?` where `f` gives a number, or in `main` | a Result, or a check by hand: `if n < 0 { ... }` ([language](language.md#errors)) |
@@ -95,10 +95,10 @@ each is an error with its line:
   number of them, see `print_fixed` in [language](language.md#floats).
 - A `NaN` is not equal to itself: `x != x` finds it.
 - A `string` of 0 is no string. It is not equal to `""`, though
-  `__str_len(0)` is 0.
+  `str_len(0)` is 0.
 - `let h: f64 = n / 2` with `n: i64` divides whole numbers first: write
   `let h: f64 = n` and then `mut h = h / 2.0`.
-- `__str_cat` and `__str_fmt_int` take new memory every time and never give
+- `str_cat` and `str_of_int` take new memory every time and never give
   it back by themselves: in loops and servers, put the work in a
   `region { }`, or use a buffer of `lib/buf.al`.
 
@@ -151,21 +151,19 @@ each is an error with its line:
 
 ## Coroutines, channels and threads
 
-- A coroutine waits (`yield`, `__chan_recv_b`, `__io_wait`, `for v in
-  channel`) only in its own body. In a function it calls, `__io_wait` makes
-  the whole thread wait, and `__chan_send_b`/`__chan_recv_b` do not wait
+- A coroutine waits (`yield`, `chan_recv`, `io_wait_read` / `io_wait_write`, `for v in
+  channel`) only in its own body. In a function it calls, `io_wait_read` / `io_wait_write` makes
+  the whole thread wait, and `chan_send`/`chan_recv` do not wait
   at all ([concurrency](concurrency.md)).
-- Several readers of one channel: `__chan_wait_recv` then `__chan_recv`
-  is a race; use `for v in c` or `__chan_take`.
-- `__chan_recv` gives 0 for an empty channel, which may also be a value.
-- A scheduler without `__sched_set_workers` runs everything on one thread,
+- Several readers of one channel: asking whether a value is there and
+  then `chan_try_recv` is a race; use `for v in c`.
+- `chan_try_recv` gives 0 for an empty channel, which may also be a value.
+- A scheduler without `sched_workers` runs everything on one thread,
   in order; with workers, coroutines share memory like threads.
 - The memory of finished coroutines stays: a server with a coroutine per
   connection uses `spawn` of `lib/spawn.al`.
 - Your globals and memory are not safe across threads; regions and slabs
-  neither. Channels, `__malloc`, strings and printing are.
-- Threads never end; a thread whose function returned waits for the next
-  `__thread_spawn`.
+  neither. Channels, `make` and `free`, strings and printing are.
 - Two nodes of a graph that print, two `sink("stdout")` for example, print
   in any order, and so do the copies of a node. For one order bring the
   edges together with `concat`, or print in one node.
@@ -183,7 +181,7 @@ each is an error with its line:
   `@left/spawn serve`.
 - A coroutine that yields as a node keeps up to 16 values before it sends
   them, until it waits or ends. When each value must go at once, write the
-  node with channels and `__chan_send_b`.
+  node with channels and `chan_send`.
 - A source of numbers reads 8 bytes for each, not text: `echo 5 |
   ./program` gives it no number. Text comes over an edge of `msg`.
 - A struct on an edge is a copy and costs nothing to give back. A slice

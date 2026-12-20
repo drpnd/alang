@@ -24,7 +24,7 @@ fn main() (r: i32)
     __print_str(g)
     __fprint(a * b + c)         // the whole part: 4
     println(add(d, e))          // 4671
-    let later = __coro_create(add_later, f, 1)
-    println(__coro_resume(later))   // 1235
+    let later = coro_new(add_later, f, 1)
+    println(coro_resume(later))   // 1235
     mut r = 0
 }

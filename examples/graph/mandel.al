@@ -41,7 +41,7 @@ fn next_picture(x: f64, y: f64, zoom: f64) (r: i64) {
     mut g_y = y
     mut g_step = g_step / zoom
     mut g_picture = g_picture + 1
-    mut r = __chan_send(g_next, 1)
+    mut r = chan_try_send(g_next, 1)
 }
 
 // The point of the set under the pointer becomes the center; with the
@@ -67,7 +67,7 @@ coro view(jobs: chan<msg>) {
     let e: i64 = 0
     let y: i64 = 0
     let p: i64 = 0
-    mut g_next = __chan_create(64)
+    mut g_next = chan_new(64)
     mut g_canvas = web_find("#picture")
     mut g_pixels = make([u8], WIDTH * HEIGHT * 4)
     mut g_rows = make([i64], 3)
@@ -93,13 +93,13 @@ coro view(jobs: chan<msg>) {
             mut f[2] = g_x - 480.0 * g_step
             mut f[3] = g_y + up * g_step
             mut f[4] = g_step
-            mut e = __chan_send_b(jobs, m)
+            mut e = chan_send(jobs, m)
             mut y = y + ROWS
         }
         if p == g_picture {
             if __chan_wait_recv(g_next) == 0 { mut p = 0 - 1 }
         }
-        while __chan_len(g_next) > 0 { mut e = __chan_recv(g_next) }
+        while chan_len(g_next) > 0 { mut e = chan_try_recv(g_next) }
     }
 }
 
@@ -112,7 +112,7 @@ coro compute(jobs: chan<msg>, tiles: chan<msg>, host: i64) {
         let t: msg = msg_new(24 + WIDTH * ROWS)
         let e: i64 = rows(m, t, host)
         mut e = msg_free(m)
-        if __chan_send_b(tiles, t) != 1 { break }
+        if chan_send(tiles, t) != 1 { break }
     }
 }
 
@@ -207,7 +207,7 @@ coro draw(tiles: chan<msg>, pictures: i64) {
                 mut e = print_time()
                 if pictures > 0 {
                     if g_picture + 1 == pictures {
-                        mut e = __chan_close(g_next)
+                        mut e = chan_close(g_next)
                     } else {
                         mut e = next_picture(-0.743643887, 0.131825904, 3.0)
                     }

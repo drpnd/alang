@@ -74,16 +74,16 @@ coro prover(talk: chan<i64>, hear: chan<i64>, secret: i64) {
     mut e = pt_mul_base(rp, k)
     mut e = pt_bytes(msg, rp)
     mut e = hex_line("   prover -> verifier   R = ", msg)
-    mut e = __chan_send_b(talk, msg.ptr)
+    mut e = chan_send(talk, msg.ptr)
     // 3. the response s = k + c x
     let c: [i64] = sc_new()
-    mut e = sc_read(c, view([u8], __chan_recv_b(hear), 32))
+    mut e = sc_read(c, view([u8], chan_recv(hear), 32))
     mut e = sc_mul(s, c, x)
     mut e = sc_add(s, s, k)
     let out: [u8] = make([u8], 32)
     mut e = sc_bytes(out, s)
     mut e = hex_line("   prover -> verifier   s = ", out)
-    mut e = __chan_send_b(talk, out.ptr)
+    mut e = chan_send(talk, out.ptr)
 }
 
 // The verifier knows the 32 bytes of X at the address public; it writes
@@ -96,12 +96,12 @@ coro verifier(hear: chan<i64>, talk: chan<i64>, public: i64, verdict: i64) {
     let msg: [u8] = make([u8], 32)
     let ok: i64 = pt_read(xp, view([u8], public, 32))
     // 2. the challenge, drawn after R has come
-    mut ok = ok & pt_read(rp, view([u8], __chan_recv_b(hear), 32))
+    mut ok = ok & pt_read(rp, view([u8], chan_recv(hear), 32))
     let e: i64 = sc_random(c)
     mut e = sc_bytes(msg, c)
     mut e = hex_line("   verifier -> prover   c = ", msg)
-    mut e = __chan_send_b(talk, msg.ptr)
-    mut ok = ok & sc_read(s, view([u8], __chan_recv_b(hear), 32))
+    mut e = chan_send(talk, msg.ptr)
+    mut ok = ok & sc_read(s, view([u8], chan_recv(hear), 32))
     mut ok = ok & schnorr_check(xp, rp, c, s)
     if ok == 1 {
         __print_str_ln("   verifier: s B = R + c X, accepted")
@@ -114,14 +114,14 @@ coro verifier(hear: chan<i64>, talk: chan<i64>, public: i64, verdict: i64) {
 // One run of the protocol between the two coroutines: 1 when the
 // verifier accepts.
 fn talk_once(x: [i64], public: [u8]) (r: i64) {
-    let to_verifier: i64 = __chan_create(1)
-    let to_prover: i64 = __chan_create(1)
+    let to_verifier: i64 = chan_new(1)
+    let to_prover: i64 = chan_new(1)
     let verdict: i64 = __malloc(8)
-    let q: i64 = __sched_create()
+    let q: i64 = sched_new()
     __mem_store(verdict, 0)
-    __sched_spawn(q, __coro_create(prover, to_verifier, to_prover, x.ptr))
-    __sched_spawn(q, __coro_create(verifier, to_verifier, to_prover, public.ptr, verdict))
-    __sched_run(q)
+    sched_spawn(q, coro_new(prover, to_verifier, to_prover, x.ptr))
+    sched_spawn(q, coro_new(verifier, to_verifier, to_prover, public.ptr, verdict))
+    sched_run(q)
     mut r = __mem_load(verdict)
 }
 

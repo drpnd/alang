@@ -7,12 +7,12 @@ enum Result<T, E> { Ok(T), Err(E) }
 
 // The number written in s, or an error.
 fn parse_number(s: string) (r: Result) {
-    let n = __str_len(s)
+    let n = str_len(s)
     if n == 0 { return Err("empty") }
     let v = 0
     for i in 0..n {
         let c = __byte_load(s, i)
-        if c < '0' || c > '9' { return Err(__str_cat("not a number: ", s)) }
+        if c < '0' || c > '9' { return Err(str_cat("not a number: ", s)) }
         mut v = v * 10 + c - '0'
     }
     Ok(v)

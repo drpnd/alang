@@ -9,14 +9,14 @@ fn is_space(c: i64) (r: i64) {
 
 fn main() {
     let s = "Hello World Foo Bar Baz"
-    let len = __str_len(s)
+    let len = str_len(s)
     let chars = 0
     let words = 0
     let lines = 1
     let in_word = 0
     let i = 0
     while i < len {
-        let c = __str_at(s, i)
+        let c = str_at(s, i)
         mut chars = chars + 1
         if c == 10 { mut lines = lines + 1 }
         if is_space(c) == 1 {
@@ -30,7 +30,7 @@ fn main() {
         mut i = i + 1
     }
     if in_word == 1 { mut words = words + 1 }
-    __print_str_ln(__str_cat("chars: ", __str_fmt_int(chars)))
-    __print_str_ln(__str_cat("words: ", __str_fmt_int(words)))
-    __print_str_ln(__str_cat("lines: ", __str_fmt_int(lines)))
+    __print_str_ln(str_cat("chars: ", str_of_int(chars)))
+    __print_str_ln(str_cat("words: ", str_of_int(words)))
+    __print_str_ln(str_cat("lines: ", str_of_int(lines)))
 }

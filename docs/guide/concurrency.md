@@ -17,9 +17,9 @@ Contents: [Coroutines](#coroutines) · [Channels and the scheduler](#channels-an
 ## Coroutines
 
 A `coro` is a function that can stop at `yield` and go on later. It is
-made with `__coro_create(name, args...)` and run with
-`__coro_resume(c)`, which gives the value of the next `yield`, or the
-result when the coroutine ends. `__coro_done(c)` is 1 after the resume
+made with `coro_new(name, args...)` and run with
+`coro_resume(c)`, which gives the value of the next `yield`, or the
+result when the coroutine ends. `coro_done(c)` is 1 after the resume
 that ran past the last `yield`.
 
 ```alang
@@ -33,9 +33,9 @@ coro counter(start: i64) (r: i64) {
 }
 
 fn main() (r: i64) {
-    let c = __coro_create(counter, 5)
-    while __coro_done(c) == 0 {
-        println(__coro_resume(c))
+    let c = coro_new(counter, 5)
+    while coro_done(c) == 0 {
+        println(coro_resume(c))
     }
     mut r = 0
 }
@@ -51,9 +51,9 @@ fn main() (r: i64) {
 Coroutines are **stackless**: what they keep across a `yield` is in a
 frame on the heap, and thousands of them are cheap. The price is that
 **only the coroutine's own body can wait**. `yield`, the blocking channel
-calls, `for v in channel` and `__io_wait` must stand in the `coro`
+calls, `for v in channel` and `io_wait_read` / `io_wait_write` must stand in the `coro`
 itself; a function that it calls runs to its end without stopping (a
-`__io_wait` there makes the whole thread wait). Write helpers as
+`io_wait_read` / `io_wait_write` there makes the whole thread wait). Write helpers as
 functions that do not wait, and wait in the coroutine. A coroutine cannot
 be called like a function, and `__alloca` in one is an error, as is
 `yield` in a function.
@@ -69,13 +69,13 @@ coro inner() (r: i64) {
 }
 
 coro outer() (r: i64) {
-    let v = await __coro_create(inner)
+    let v = await coro_new(inner)
     yield v * 10
 }
 
 fn main() (r: i64) {
-    let c = __coro_create(outer)
-    for i in 0..3 { println(__coro_resume(c)) }
+    let c = coro_new(outer)
+    for i in 0..3 { println(coro_resume(c)) }
     mut r = 0
 }
 ```
@@ -88,7 +88,7 @@ fn main() (r: i64) {
 
 A coroutine with several results has **ports**: `yield PORT <- value`
 sends on the result named `PORT`, and the resumer reads the port of the
-last value with `__coro_port(c)` (0 for the first result). A plain
+last value with `coro_port(c)` (0 for the first result). A plain
 `yield v` in such a coroutine goes to the last port used; name the port.
 
 ```alang
@@ -99,10 +99,10 @@ coro split(n: i64) (even: i64, odd: i64) {
 }
 
 fn main() (r: i64) {
-    let c = __coro_create(split, 4)
+    let c = coro_new(split, 4)
     for k in 0..4 {
-        let v = __coro_resume(c)
-        println(__coro_port(c) * 100 + v)
+        let v = coro_resume(c)
+        println(coro_port(c) * 100 + v)
     }
     mut r = 0
 }
@@ -119,15 +119,15 @@ A coroutine may have no result: `coro worker(x: i64) { ... }`.
 
 ## Channels and the scheduler
 
-A channel is a queue of values of one type, `chan<T>`, with a capacity. `__chan_send(c, v)` gives 1 when the
+A channel is a queue of values of one type, `chan<T>`, with a capacity. `chan_try_send(c, v)` gives 1 when the
 value went in, 0 when the channel is full and -1 when it is closed;
-`__chan_recv(c)` takes a value (0 when there is none). These two never
+`chan_try_recv(c)` takes a value (0 when there is none). These two never
 wait.
 
 A **scheduler** runs coroutines. In a coroutine that it runs,
-`__chan_send_b` and `__chan_recv_b` wait: they yield while the channel is
+`chan_send` and `chan_recv` wait: they yield while the channel is
 full or empty, and the scheduler runs another coroutine meanwhile.
-`__chan_close(c)` ends a channel: what is in it can still be taken, then
+`chan_close(c)` ends a channel: what is in it can still be taken, then
 the readers learn that nothing more comes.
 
 A parameter of type `chan<T>` is a channel of values of `T`, and
@@ -138,28 +138,28 @@ to one of them.
 ```alang
 coro produce(out: chan<i64>, n: i64) {
     for i in 1..n + 1 {
-        let e: i64 = __chan_send_b(out, i)
+        let e: i64 = chan_send(out, i)
     }
-    let e: i64 = __chan_close(out)
+    let e: i64 = chan_close(out)
 }
 
-coro work(from: chan<i64>, total: i64) {
+coro work(from: chan<i64>, total: *i64) {
     for v in from {
-        let old: i64 = __atomic_add(total, v * v)
+        let old: i64 = atomic_add(total, v * v)
     }
 }
 
 fn main() (r: i64) {
-    let ch = __chan_create(16)
-    let total = __malloc(8)
-    let q = __sched_create()
-    __sched_set_workers(q, 0)          // one thread per processor
-    __sched_spawn(q, __coro_create(produce, ch, 1000))
+    let ch = chan_new(16)
+    let total = make(i64)
+    let q = sched_new()
+    sched_workers(q, 0)          // one thread per processor
+    sched_spawn(q, coro_new(produce, ch, 1000))
     for k in 0..4 {
-        __sched_spawn(q, __coro_create(work, ch, total))
+        sched_spawn(q, coro_new(work, ch, total))
     }
-    __sched_run(q)                     // returns when all have ended
-    println(__atomic_load(total))
+    sched_run(q)                     // returns when all have ended
+    println(atomic_load(total))
     mut r = 0
 }
 ```
@@ -182,18 +182,18 @@ coro make_jobs(out: chan<Job>, n: i64) {
         mut j.id = i
         mut j.data = make([f64], 4)
         for k in 0..4 { mut j.data[k] = f64(i) / 4 }
-        __chan_send_b(out, j)          // a copy of j
+        chan_send(out, j)          // a copy of j
     }
-    __chan_close(out)
+    chan_close(out)
 }
 
 coro add_up(from: chan<Job>, to: chan<Done>) {
     for j in from {
         let d = Done { id: j.id }
         for x in j.data { mut d.sum += x }
-        __chan_send_b(to, d)
+        chan_send(to, d)
     }
-    __chan_close(to)
+    chan_close(to)
 }
 
 coro show(from: chan<Done>) {
@@ -205,13 +205,13 @@ coro show(from: chan<Done>) {
 }
 
 fn main() (r: i64) {
-    let jobs: chan<Job> = __chan_create(8)
-    let results: chan<Done> = __chan_create(8)
-    let q = __sched_create()
-    __sched_spawn(q, __coro_create(make_jobs, jobs, 3))
-    __sched_spawn(q, __coro_create(add_up, jobs, results))
-    __sched_spawn(q, __coro_create(show, results))
-    __sched_run(q)
+    let jobs: chan<Job> = chan_new(8)
+    let results: chan<Done> = chan_new(8)
+    let q = sched_new()
+    sched_spawn(q, coro_new(make_jobs, jobs, 3))
+    sched_spawn(q, coro_new(add_up, jobs, results))
+    sched_spawn(q, coro_new(show, results))
+    sched_run(q)
     mut r = 0
 }
 ```
@@ -225,44 +225,44 @@ fn main() (r: i64) {
 Such a value takes a piece of the heap on its way, which the receiver
 gives back, so a channel of structs is about half as fast as one of
 numbers. A coroutine yields a struct in the same way, and a resumer by
-hand gets its address: `let p: *Done = __coro_resume(c)`, then `*p` and
+hand gets its address: `let p: *Done = coro_resume(c)`, then `*p` and
 `free(p)`. Declare the channel with its type where it is made; a `c`
 without a type carries whole numbers.
 
-- Without `__sched_set_workers` a scheduler runs its coroutines one after
+- Without `sched_workers` a scheduler runs its coroutines one after
   the other on the calling thread. With `w` workers (0: one per
   processor) they run on up to `w` threads at once; then the coroutines
-  share memory like threads do (`__atomic_add` above).
+  share memory like threads do (`atomic_add` above).
 - With workers, a coroutine that a channel lets go on runs on the thread
   of the coroutine that sent or received, so coroutines that hand each
   other values stay on one thread and are fast. A coroutine in a long
   computation (about two microseconds or more without a channel builtin)
   keeps its thread, and the coroutines that wait behind it move to
   another one. A run has as many threads as had work at the same time.
-- `__chan_wait_recv(c)` waits for a value (1) or the close (0), and
-  `__chan_len(c)` is how many values wait. `__chan_wait_recv` followed by
-  `__chan_recv` is a race when several coroutines read the channel; use
-  `for v in c`.
+- `chan_len(c)` is how many values wait. Asking whether a value is there
+  and then taking it with `chan_try_recv` is a race when several
+  coroutines read the channel; use `for v in c`.
 - The scheduler keeps the frame of a finished coroutine (4 to 16 KiB). A
   program that starts a coroutine per request should start it with
   `spawn(q, c)` of `lib/spawn.al`, which gives the frame back (one worker
   only).
-- A channel stays until the program ends. `__chan_free(c)` gives its
+- A channel stays until the program ends. `chan_free(c)` gives its
   memory back (80 bytes and 8 for every value it holds), so a program
   that makes a channel for every connection or request, such as a reply
   channel that a coroutine sends along with its requests, keeps the
   same memory over millions of them. Free a channel when nothing will
   use it again: it is closed, or no other coroutine or thread knows it,
   and the last value that was sent to it has been received. While a
-  coroutine or a thread is seen waiting on it, `__chan_free` gives -1
+  coroutine or a thread is seen waiting on it, `chan_free` gives -1
   and keeps it.
-- In a function (not a coroutine), `__chan_send_b` and `__chan_recv_b`
-  do not wait: they are `__chan_send` and `__chan_recv`.
+- In a function (not a coroutine), `chan_send` and `chan_recv`
+  do not wait: they are `chan_try_send` and `chan_try_recv`.
 
 ## Waiting for sockets and pipes
 
-`__io_wait(fd, events)` in a coroutine waits until a descriptor is ready:
-1 for data to read (or a connection to accept), 4 for room to write. The
+`io_wait_read(fd)` in a coroutine waits until a descriptor has data to
+read (or a connection to accept), `io_wait_write(fd)` until it has room to
+write. The
 scheduler polls all waiting descriptors at once and sleeps when nothing
 can run, so one thread serves many connections. The sockets of
 `lib/net.al` do not block: a call that cannot go on now gives a negative
@@ -303,7 +303,7 @@ coro conn(c: *Http) {
     while go == 1 {
         let k: i64 = http_ready(c)
         while k == 0 {
-            mut e = __io_wait(fd, 1)          // wait for bytes
+            mut e = io_wait_read(fd)          // wait for bytes
             let n: i64 = http_recv(c)
             if n == 0 || n == -2 {
                 mut k = -1                    // closed or broken
@@ -316,7 +316,7 @@ coro conn(c: *Http) {
         } else {
             mut e = answer(c)
             while http_send(c) == 0 {
-                mut e = __io_wait(fd, 4)      // wait for room to send
+                mut e = io_wait_write(fd)      // wait for room to send
             }
             if http_keep(c) == 0 || http_broken(c) == 1 {
                 mut go = 0
@@ -329,14 +329,14 @@ coro conn(c: *Http) {
 
 coro listener(q: i64, sfd: i64) {
     while 1 == 1 {
-        let e: i64 = __io_wait(sfd, 1)
+        let e: i64 = io_wait_read(sfd)
         let fd: i64 = net_accept(sfd)
         while fd >= 0 {
             let c = http_open(fd, 65536)
             if c == 0 {
                 mut e = net_close(fd)
             } else {
-                mut e = spawn(q, __coro_create(conn, c))
+                mut e = spawn(q, coro_new(conn, c))
             }
             mut fd = net_accept(sfd)
         }
@@ -350,9 +350,9 @@ fn main() (r: i64) {
         mut r = 1
         return
     }
-    let q: i64 = __sched_create()
-    __sched_spawn(q, __coro_create(listener, q, sfd))
-    __sched_run(q)
+    let q: i64 = sched_new()
+    sched_spawn(q, coro_new(listener, q, sfd))
+    sched_run(q)
     mut r = 0
 }
 ```
@@ -373,51 +373,38 @@ API with JSON bodies, listening addresses and access lists) and
 
 ## Threads and atomic memory
 
-Threads come straight from the kernel. There are no keywords for them;
-they are builtins:
+Threads come straight from the kernel, and a program does not make them
+itself: a scheduler with workers (`sched_workers`) runs coroutines on
+threads, and `par_for` splits a loop over them. Memory that several
+threads share is changed with the atomics:
 
-| Builtin | |
+| Call | |
 |---|---|
-| `__par_for(n, f, ctx)` | call `f(start, end, ctx)` for parts of `0..n` on `__par_workers()` threads and wait for all; `f` may be a closure |
-| `__par_workers()`, `__par_set_workers(w)` | the number of parts (the number of processors unless set) |
-| `__thread_spawn(f, arg)` | run `f(arg)` on a new thread (8 MiB of stack); it never ends before the program |
-| `__thread_wait(p, v)`, `__thread_wake(p, n)` | sleep while the word at `p` is `v`; wake `n` sleepers of `p` |
-| `__thread_yield()`, `__cpu_count()` | give the processor away; the number of processors |
-| `__atomic_load(p)`, `__atomic_store(p, v)` | 8 bytes, atomically |
-| `__atomic_add(p, v)`, `__atomic_swap(p, v)`, `__atomic_cas(p, old, new)` | change 8 bytes atomically; each gives the value before |
-| `__fence()` | no memory access moves across it |
+| `par_for(n, f, ctx)` | call `f(start, end, ctx)` for parts of `0..n` on `par_workers()` threads and wait for all; `f` may be a closure |
+| `par_workers()`, `par_set_workers(w)` | the number of parts (the number of processors unless set) |
+| `atomic_load(p)`, `atomic_store(p, v)` | 8 bytes, atomically |
+| `atomic_add(p, v)`, `atomic_swap(p, v)`, `atomic_cas(p, old, new)` | change 8 bytes atomically; each gives the value before |
+| `fence()` | no memory access moves across it |
 
 ```alang
 fn part(start: i64, end: i64, out: i64) (r: i64) {
     let s: i64 = 0
     for i in start..end { mut s = s + i * i }
-    let old: i64 = __atomic_add(out, s)
+    let old: i64 = atomic_add(out, s)
     mut r = 0
 }
 
-fn signal(p: i64) (r: i64) {
-    let old: i64 = __atomic_store(p, 1)
-    mut r = __thread_wake(p, 1)
-}
-
 fn main() (r: i64) {
-    let out = __malloc(8)
-    __par_for(1000000, part, out)
-    println(__atomic_load(out))
+    let out = make(i64)
+    par_for(1000000, part, i64(out))
+    println(atomic_load(out))
 
-    let count = __malloc(8)
-    __par_for(100, |s: i64, e: i64, c: i64| (r: i64) {
-        let o: i64 = __atomic_add(c, e - s)
+    let count = make(i64)
+    par_for(100, |s: i64, e: i64, c: i64| (r: i64) {
+        let o: i64 = atomic_add(c, e - s)
         mut r = 0
-    }, count)
-    println(__atomic_load(count))
-
-    let flag = __malloc(8)
-    let t: i64 = __thread_spawn(signal, flag)
-    while __atomic_load(flag) == 0 {
-        let w: i64 = __thread_wait(flag, 0)   // sleeps while the word is 0
-    }
-    println(__atomic_load(flag))
+    }, i64(count))
+    println(atomic_load(count))
     mut r = 0
 }
 ```
@@ -425,11 +412,13 @@ fn main() (r: i64) {
 ```output
 333332833333500000
 100
-1
 ```
 
-Safe from several threads at once: `__malloc`, the string builtins,
-channels, `__par_for`, closures, schedulers, `lib/msg.al` and printing
+The threads themselves (`__thread_spawn` and its friends) stay inside the
+runtime and the libraries.
+
+Safe from several threads at once: `make` and `free`, the strings,
+channels, `par_for`, closures, schedulers, `lib/msg.al` and printing
 (each line is one write). **Not safe**: the program's own globals and
 memory (use the atomics), the region and slab allocators, and resuming
 one coroutine from two threads.
@@ -448,13 +437,13 @@ share a thread, a node that computes for long gets one of its own.
 ```alang
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 
 coro square(from: chan<i64>, to: chan<i64>) {
     for v in from {
-        let e: i64 = __chan_send_b(to, v * v)
+        let e: i64 = chan_send(to, v * v)
     }
 }
 
@@ -518,7 +507,7 @@ coro numbers(out: chan<msg>, n: i64) {
         let m: msg = msg_new(8)
         let w: [i64] = msg_i64s(m)
         mut w[0] = i
-        if __chan_send_b(out, m) != 1 { break }
+        if chan_send(out, m) != 1 { break }
     }
 }
 
@@ -526,8 +515,8 @@ coro describe(from: chan<msg>, to: chan<msg>) {
     for m in from {
         let v: i64 = msg_i64s(m)[0]
         let e: i64 = msg_free(m)
-        let t: string = __str_cat("item ", __str_fmt_int(v))
-        mut e = __chan_send_b(to, msg_of(view([u8], t, __str_len(t))))
+        let t: string = str_cat("item ", str_of_int(v))
+        mut e = chan_send(to, msg_of(view([u8], t, str_len(t))))
     }
 }
 
@@ -636,7 +625,7 @@ struct Total { orders: i64, items: i64, sum: f64 }
 coro orders(out: chan<Order>, n: i64) {
     for i in 0..n {
         let o = Order { id: i, items: i % 4 + 1, price: 2.5 }
-        if __chan_send_b(out, o) != 1 { break }
+        if chan_send(out, o) != 1 { break }
     }
 }
 
@@ -694,7 +683,7 @@ memory of the region into a channel:
 ```alang
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 
@@ -702,10 +691,10 @@ coro label(from: chan<i64>, to: chan<i64>) {
     for v in from {
         region {
             let parts = make([string], 3)
-            mut parts[0] = __str_fmt_int(v)
-            mut parts[1] = __str_cat("item-", parts[0])
-            mut parts[2] = __str_cat(parts[1], "-done")
-            let e: i64 = __chan_send_b(to, __str_len(parts[2]))
+            mut parts[0] = str_of_int(v)
+            mut parts[1] = str_cat("item-", parts[0])
+            mut parts[2] = str_cat(parts[1], "-done")
+            let e: i64 = chan_send(to, str_len(parts[2]))
         }
     }
 }
@@ -735,8 +724,8 @@ before it looks at `right`, and `feed` fills both in turn:
 ```alang
 coro feed(left: chan<i64>, right: chan<i64>, n: i64) {
     for i in 0..n {
-        let e: i64 = __chan_send_b(left, i)
-        mut e = __chan_send_b(right, i)
+        let e: i64 = chan_send(left, i)
+        mut e = chan_send(right, i)
     }
 }
 
@@ -787,7 +776,7 @@ arguments:
 ```alang
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 
@@ -795,7 +784,7 @@ fn square(x: i64) (r: i64) { mut r = x * x }
 
 coro scale(from: chan<i64>, to: chan<i64>, k: i64) {
     for v in from {
-        let e: i64 = __chan_send_b(to, v * k)
+        let e: i64 = chan_send(to, v * k)
     }
 }
 
@@ -844,26 +833,26 @@ other:
 ```alang
 coro numbers(out: chan<i64>, n: i64) {
     for i in 1..n + 1 {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 
 fn add(v: i64, s: i64) (r: i64) { mut r = v + s }
 
-coro keep(from: chan<i64>, at: i64) {
-    for v in from { __mem_store(at, v) }
+coro keep(from: chan<i64>, at: *i64) {
+    for v in from { mut *at = v }
 }
 
-graph total(n: i64, at: i64) {
+graph total(n: i64, at: *i64) {
     numbers(n) |> map(|x| x * x) |> reduce(add, 0) |> keep(at)
 }
 
 fn main() (r: i64) {
-    let at: i64 = __malloc(8)
+    let at = make(i64)
     let e: i64 = total(10, at)
-    println(__mem_load(at))
+    println(*at)
     mut e = total(100, at)
-    println(__mem_load(at))
+    println(*at)
     mut r = 0
 }
 ```
@@ -895,7 +884,7 @@ struct Count { n: i64, steps: i64 }
 
 coro numbers(out: chan<i64>, n: i64) {
     for i in 1..n + 1 {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 
@@ -913,7 +902,7 @@ fn add(v: i64, s: i64) (r: i64) { mut r = v + s }
 
 coro label(from: chan<i64>, out: chan<Count>, n: i64) {
     for s in from {
-        let e: i64 = __chan_send_b(out, Count { n: n, steps: s })
+        let e: i64 = chan_send(out, Count { n: n, steps: s })
     }
 }
 
@@ -986,7 +975,7 @@ only its own steps:
 ```alang
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 
@@ -1073,7 +1062,7 @@ whose condition holds, and the edge gets what the handler of the arm gives:
 ```alang
 coro numbers(out: chan<i64>, n: i64) {
     for i in 0..n {
-        if __chan_send_b(out, i) != 1 { break }
+        if chan_send(out, i) != 1 { break }
     }
 }
 
@@ -1120,10 +1109,10 @@ tools](debugging.md#seeing-the-graph-of-a-program)).
 
 | You need | Use |
 |---|---|
-| a generator, a state machine | a `coro` and `__coro_resume` |
+| a generator, a state machine | a `coro` and `coro_resume` |
 | stages that hand values on, on one machine | a `graph` block: your coroutines and functions, the parts of `lib/graph.al`, and `chan<T>` edges |
 | the same stages over several machines or pages | the same `graph` with `@HOST/` nodes and `dfvmd` |
-| a server with many connections | one scheduler, a coroutine per connection, `__io_wait`, `lib/http.al` |
-| a loop over a big array on every core | `__par_for` with a closure or function |
-| long-lived workers with your own queue | `__thread_spawn` and atomics (as `examples/gemma4_cpu/fast` does) |
+| a server with many connections | one scheduler, a coroutine per connection, `io_wait_read` / `io_wait_write`, `lib/http.al` |
+| a loop over a big array on every core | `par_for` with a closure or function |
+| long-lived workers with your own queue | a scheduler with workers and channels; the runtime's own threads are for the libraries (`examples/gemma4_cpu/fast` keeps a team of them, low-level) |
 | arithmetic on vectors | kernel functions ([kernels](kernels.md)) |

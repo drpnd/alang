@@ -51,7 +51,7 @@ fn main() (r: i32) {
         let label = "DROP"
         if action == 1 { mut label = "ALLOW" }
         if action == 2 { mut label = "LOG+DROP" }
-        __print_str_ln(__str_cat("Port ", __str_cat(__str_fmt_int(port), __str_cat(": ", label))))
+        __print_str_ln(str_cat("Port ", str_cat(str_of_int(port), str_cat(": ", label))))
         mut i = i + 1
     }
     
@@ -71,7 +71,7 @@ fn main() (r: i32) {
         if level == 1 { mut label = "MEDIUM" }
         if level == 2 { mut label = "HIGH" }
         if level == 3 { mut label = "CRITICAL" }
-        __print_str_ln(__str_cat("Score ", __str_cat(__str_fmt_int(score), __str_cat(": ", label))))
+        __print_str_ln(str_cat("Score ", str_cat(str_of_int(score), str_cat(": ", label))))
         mut i = i + 1
     }
     

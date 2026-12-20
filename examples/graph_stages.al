@@ -20,7 +20,7 @@ struct Sum { n: i64, total: i64 }
 coro sensor(out: chan<Reading>, id: i64, n: i64) {
     for i in 0..n {
         let r: Reading = Reading { station: id, value: id * (2 * i + 1) }
-        if __chan_send_b(out, r) != 1 { break }
+        if chan_send(out, r) != 1 { break }
     }
 }
 
@@ -41,7 +41,7 @@ fn add(r: Reading, s: Sum) (t: Sum) {
 }
 
 fn show(s: Sum) (line: string) {
-    mut line = __str_cat(__str_cat(__str_fmt_int(s.n), " readings, "), __str_fmt_int(s.total))
+    mut line = str_cat(str_cat(str_of_int(s.n), " readings, "), str_of_int(s.total))
 }
 
 graph main {

@@ -5367,6 +5367,55 @@ else
     FAIL=$((FAIL + 1))
 fi
 
+# The builtins of strings, channels, coroutines, schedulers, waits,
+# parallel loops and atomic memory have names without __ for programs; a
+# function of the program of such a name comes first; a direct call of a
+# builtin gets a warning, once.
+compile_and_run "public_names_of_builtins" 'struct Point { x: i64, y: i64 }
+coro producer(c: chan<Point>, n: i64) {
+    for i in 0..n { let ok = chan_send(c, Point { x: i, y: i * i }) }
+    chan_close(c)
+}
+coro consumer(c: chan<Point>, total: *i64) {
+    for p in c { mut *total = *total + p.y }
+}
+fn main() (r: i64) {
+    let c: chan<Point> = chan_new(4)
+    let total = make(i64)
+    let q = sched_new()
+    sched_spawn(q, coro_new(producer, c, 10))
+    sched_spawn(q, coro_new(consumer, c, total))
+    sched_run(q)
+    println(*total)
+    let s = str_cat("n=", str_of_int(str_len("abc")))
+    println(s)
+    println(str_cmp("a", "b"))
+    println(str_at(s, 0))
+    println(sqrt(16.0))
+    let d: chan<i64> = chan_new(2)
+    println(chan_try_send(d, 5))
+    println(chan_try_recv(d))
+    println(atomic_add(total, 1))
+    mut r = 0
+}' "285 n=3 -1 110 4.0 1 5 285"
+compile_and_run "public_name_of_the_program_first" 'fn str_len(s: string) (r: i64) { mut r = 99 }
+fn main() (r: i64) { println(str_len("abc")) mut r = 0 }' "99"
+compile_warns "builtin_called_directly" 'fn main() (r: i64) { let n = __str_len("abc") mut r = 0 }' \
+    "a program does not call builtins itself, but the libraries and the names without __" yes
+compile_warns "builtin_not_called" 'fn main() (r: i64) { let n = str_len("abc") mut r = 0 }' \
+    "a program does not call builtins itself" no
+# io_wait_read(fd) and io_wait_write(fd) are __io_wait(fd, 1) and (fd, 4)
+TOTAL=$((TOTAL + 1))
+printf '%s\n' 'coro w(fd: i64) { io_wait_read(fd) io_wait_write(fd) }' 'fn main() (r: i64) { mut r = 0 }' > "$TMPDIR/io_wait_names.al"
+if $COMPILER "$TMPDIR/io_wait_names.al" "$TMPDIR/io_wait_names.dfasm" > "$TMPDIR/io_wait_names.log" 2>&1 \
+    && [ "$(grep -A2 "push_local fd" "$TMPDIR/io_wait_names.dfasm" | grep -c "push_i64 [14]$")" = 2 ]; then
+    echo "PASS: io_wait_names"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: io_wait_names - $(cat "$TMPDIR/io_wait_names.log")"
+    FAIL=$((FAIL + 1))
+fi
+
 set -e
 
 echo ""

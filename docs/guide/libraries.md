@@ -9,6 +9,10 @@ that before you use one.
 
 | File | What | Imports |
 |---|---|---|
+| `lib/os.al` | files, the standard streams, the end of the program | |
+| `lib/str.al` | strings: equal as a `bool`, bytes as a slice, search, giving back | |
+| `lib/time.al` | clocks | |
+| `lib/sys.al` | the system and the processor, random bytes, memory held | |
 | `lib/buf.al` | byte buffers that grow | |
 | `lib/json.al` | JSON read into a tape of nodes, and written into buffers | buf |
 | `lib/net.al` | TCP sockets for coroutines, IPv4 and IPv6, access lists | |
@@ -35,12 +39,68 @@ is read once. The functions of a library carry its name as a prefix
 (`g_json_err`): do not use these names in your program. The tests of the
 libraries are `bash lib/tests/run.sh`.
 
-Contents: [Buffers and text](#buffers-and-text) · [JSON](#json) ·
+Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-system) · [Buffers and text](#buffers-and-text) · [JSON](#json) ·
 [Networks](#networks) · [Processes](#processes) ·
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
 [Pages and apps](#pages-and-apps) · [Code in examples/](#code-in-examples) ·
 [What there is not](#what-there-is-not)
+
+## Files, strings, clocks and the system
+
+These four wrap the builtins (`__os_open`, `__str_eq`, `__clock_ns`,
+...), which a program does not call itself ([builtins](builtins.md#for-programs)):
+bytes are slices and strings, a yes or no is a `bool`, and names stand
+for the numbers of the system. A function that fails gives a negative
+number, the error number of the system with a minus sign; `os_ok(n)` says
+whether a result is no error.
+
+| Call | |
+|---|---|
+| `os_open(path)`, `os_open_write(path)`, `os_open_rw(path)` | a file open to read, to write over, to both |
+| `os_create(path)`, `os_create_mode(path, mode)` | a new empty file to write (0644, or `mode`) |
+| `os_read(fd, buf)`, `os_write(fd, bytes)`, `os_write_str(fd, s)`, `os_write_all(fd, bytes)` | up to `buf.len` bytes in, bytes out |
+| `os_read_file(path)`, `os_write_file(path, bytes)` | a whole file as a new `[u8]` (`g_os_err` when it failed), and back |
+| `os_size(fd)`, `os_seek_to(fd, n)`, `os_seek_by(fd, n)`, `os_seek_end(fd, n)` | the size; the place to read or write next |
+| `os_close(fd)`, `os_sync(fd)`, `os_truncate(fd, n)`, `os_remove(path)` | |
+| `os_stdin()`, `os_stdout()`, `os_stderr()`, `os_eprintln(s)`, `os_exit(status)` | the standard streams; a line on the standard error; the end |
+| `os_ok(n)`, `os_again(n)` | no error; a descriptor that does not wait has nothing for now |
+| `str_eq(a, b)` | equal (a `bool`); `str_len`, `str_cmp`, `str_at`, `str_cat` and `str_of_int` need no import ([builtins](builtins.md#for-programs)) |
+| `str_from(bytes)`, `str_part(s, a, b)` | new strings, which `str_free(s)` gives back, as those of `str_cat` and `str_of_int` |
+| `str_bytes(s)`, `str_starts(s, t)`, `str_ends(s, t)`, `str_find(s, t, from)` | the bytes as a `[u8]` without a copy; tests and search |
+| `time_clock_ns()`, `time_now_ns()`, `time_now_s()` | a clock that never goes back; the time of day (UTC) |
+| `sys_os()`, `sys_cpu()`, `sys_cpus()` | `SysMacos`, `SysLinux`, `SysFreebsd`, `SysWeb`; `SysAarch64`, `SysX86_64`, `SysWasm`; processors |
+| `sys_random(buf)`, `sys_random_u64()`, `sys_mem_peak()` | random bytes of the kernel (true when it gave them), the most memory held |
+
+<!-- check: run -->
+```alang
+import "lib/os.al"
+import "lib/str.al"
+
+fn main() (r: i64) {
+    let fd = os_create("tmp-lib.txt")
+    let n = os_write_str(fd, "one\ntwo\n")
+    mut n = os_close(fd)
+    let text = os_read_file("tmp-lib.txt")
+    println(text.len)
+    let s = str_cat("lines: ", str_of_int(2))
+    println(s)
+    println(str_starts(s, "lines"))
+    mut n = os_write(os_stdout(), text)
+    mut n = os_remove("tmp-lib.txt")
+    println(os_ok(os_open("tmp-lib.txt")))
+    mut r = 0
+}
+```
+
+```output
+8
+lines: 2
+true
+one
+two
+false
+```
 
 ## Buffers and text
 
@@ -60,9 +120,9 @@ The functions take its address, a `*Buf`. Every function that adds gives
 | `buf_drop(b, n)`, `buf_cut(b, n)`, `buf_clear(b)` | drop the first `n` bytes, keep the first `n`, empty it |
 | `buf_copy(d, s, n)`, `buf_cstr_len(s)` | copy bytes; the length of a C string |
 
-Build output in a buffer and write it with one `__os_write(1,
-buf_ptr(b), buf_len(b))`: that is faster than many `print` calls, and
-the strings of `__str_cat` need not be given back one by one.
+Build output in a buffer and write it with one `os_write(os_stdout(),
+buf_view(b))` (`lib/os.al`): that is faster than many `print` calls, and
+the strings of `str_cat` need not be given back one by one.
 
 ## JSON
 
@@ -85,10 +145,12 @@ where reading stopped), -2 when it nests deeper than 64.
 <!-- check: run -->
 ```alang
 import "lib/json.al"
+import "lib/os.al"
+import "lib/str.al"
 
 fn main() (r: i64) {
     let text: string = "{\"name\": \"alang\", \"sizes\": [3, 5, 8], \"fast\": true}"
-    let s: [u8] = view([u8], text, __str_len(text))
+    let s: [u8] = str_bytes(text)
     let tape: [i64] = make([i64], json_tape_words(s.len))
     if json_parse(s, tape) < 0 {
         println("not JSON")
@@ -96,7 +158,7 @@ fn main() (r: i64) {
     let name: i64 = json_member(s, tape, 0, "name")
     let out: [u8] = make([u8], json_str_max(tape, name))
     let n: i64 = json_str(s, tape, name, out)
-    let e: i64 = __os_write(1, out.ptr, n)
+    let e: i64 = os_write(os_stdout(), out[0..n])
     println("")
     let sizes: i64 = json_member(s, tape, 0, "sizes")
     let total: i64 = 0
@@ -116,7 +178,7 @@ fn main() (r: i64) {
     mut e = json_put_key(b, "name")
     mut e = json_put_cstr(b, "al\"ang")
     mut e = buf_str(b, "}\n")
-    mut e = __os_write(1, buf_ptr(b), buf_len(b))
+    mut e = os_write(os_stdout(), buf_view(b))
     mut e = buf_free(b)
     free(b)
     mut r = 0
@@ -135,8 +197,8 @@ alang
 
 `lib/net.al` has non-blocking TCP sockets for coroutines on macOS, Linux
 and FreeBSD. A call that would wait gives a negative number for which
-`net_again(k)` is 1; the coroutine then waits with `__io_wait(fd, 1)`
-(something to read or accept) or `__io_wait(fd, 4)` (room to write) and
+`net_again(k)` is 1; the coroutine then waits with `io_wait_read(fd)`
+(something to read or accept) or `io_wait_write(fd)` (room to write) and
 tries again.
 
 | Call | |
@@ -182,65 +244,56 @@ HTTP server, checked like every sample here. Larger ones:
 `examples/llm/serve.al` (OpenAI's chat completions) and
 `dfvm/daemon/dfvmd.al`. For a server with many connections, start each
 connection's coroutine with `spawn(q, c)` of `lib/spawn.al` instead of
-`__sched_spawn`, or the memory of finished coroutines stays.
+`sched_spawn`, or the memory of finished coroutines stays.
 
 ## Processes
 
-`lib/proc.al` starts programs (macOS, Linux, FreeBSD). `proc_start(path,
-argv, dir, fds, seconds)` runs `path` in a process of its own with the
-descriptors 0 to 2 that `fds` gives and no other (also none above 1023:
+`lib/proc.al` starts programs (macOS, Linux, FreeBSD). `proc_run(path,
+args, dir, fds, seconds)` runs `path` with the arguments `args` (a
+`[string]`, the program's name first) in a process of its own with the
+descriptors 0 to 2 that `fds` (a `[i64]`) gives and no other (also none above 1023:
 `close_range` on Linux and FreeBSD, else every number up to the limit of
 the system, at most 65536), an empty environment, in folder `dir`; a second process, the guard, writes how it ended into the fourth
 descriptor: 8 bytes, the exit status, or 256 plus the signal. Waiting for
 a program is then waiting for a socket. `proc_end(pid)` must follow.
+`proc_sockets()` gives two connected sockets, one for the program and one
+that does not block for the caller; `proc_start(path, argv, dir, fds,
+seconds)` is `proc_run` with the arguments and descriptors in raw memory.
 
 <!-- check: run -->
 ```alang
 import "lib/net.al"
+import "lib/os.al"
 import "lib/proc.al"
 
 // Run a program; print its output and give its status.
-fn run(path: string, argv: i64) (r: i64) {
-    let p: i64 = __malloc(16)
-    let e: i64 = proc_pair(p)                 // for the output
-    mut e = proc_pair(p + 8)                  // for the status
-    let fds: i64 = __malloc(32)
-    __mem_store(fds, proc_pair_fd(p, 1))      // standard input (nothing comes)
-    __mem_store(fds + 8, proc_pair_fd(p, 1))  // standard output
-    __mem_store(fds + 16, proc_pair_fd(p, 1)) // standard error
-    __mem_store(fds + 24, proc_pair_fd(p + 8, 1))
-    let pid: i64 = proc_start(path, argv, "/", fds, 10)
-    mut e = __os_close(proc_pair_fd(p, 1))
-    mut e = __os_close(proc_pair_fd(p + 8, 1))
-    let buf: i64 = __malloc(4096)
+fn run(path: string, args: [string]) (r: i64) {
+    let (out, out_its) = proc_sockets()       // for the output
+    let (st, st_its) = proc_sockets()         // for the status
+    let pid = proc_run(path, args, "/", [out_its, out_its, out_its, st_its], 10)
+    os_close(out_its)
+    os_close(st_its)
+    let buf = make([u8], 4096)
     let n: i64 = 1
     while n != 0 {
-        mut e = __io_wait(proc_pair_fd(p, 0), 1)
-        mut n = net_recv(proc_pair_fd(p, 0), buf, 4096)
+        io_wait_read(out)
+        mut n = net_recv(out, buf.ptr, buf.len)
         if n > 0 {
-            mut e = __os_write(1, buf, n)
+            os_write(os_stdout(), buf[0..n])
         }
         if n < 0 && net_again(n) == 0 {
             mut n = 0
         }
     }
-    mut e = __io_wait(proc_pair_fd(p + 8, 0), 1)
-    mut n = net_recv(proc_pair_fd(p + 8, 0), buf, 8)
-    mut r = __mem_load(buf)
-    mut e = proc_end(pid)
+    io_wait_read(st)
+    mut n = net_recv(st, buf.ptr, 8)
+    mut r = buf[0] | buf[1] << 8
+    proc_end(pid)
 }
 
 fn main() (r: i64) {
-    let argv: i64 = __malloc(32)
-    __mem_store(argv, "/bin/echo")
-    __mem_store(argv + 8, "hello from echo")
-    __mem_store(argv + 16, 0)
-    println(run("/bin/echo", argv))
-    __mem_store(argv, "/bin/sh")
-    __mem_store(argv + 8, "-c")
-    __mem_store(argv + 16, "exit 3")
-    __mem_store(argv + 24, 0)
-    println(run("/bin/sh", argv))
+    println(run("/bin/echo", ["/bin/echo", "hello from echo"]))
+    println(run("/bin/sh", ["/bin/sh", "-c", "exit 3"]))
     mut r = 0
 }
 ```
@@ -251,7 +304,7 @@ hello from echo
 3
 ```
 
-In a function (as `run` here), `__io_wait` makes the whole thread wait;
+In a function (as `run` here), `io_wait_read` / `io_wait_write` makes the whole thread wait;
 in a coroutine only the coroutine waits. Also in `lib/proc.al`:
 `proc_mkdir`, `proc_rename`, `proc_cwd`, `proc_sleep(ms)`,
 `proc_timer(ms, fd)` and `proc_ticker(ms, fd)` (a socket that gets 8
@@ -299,12 +352,13 @@ machine and [distributed](distributed.md) over several.
 <!-- check: run -->
 ```alang
 import "lib/sha256.al"
+import "lib/os.al"
 
 fn main() (r: i64) {
     let text: string = "abc"
     let h: [u8] = make([u8], 65)
     let e: i64 = sha256_hex(view([u8], text, 3), h)
-    mut e = __os_write(1, h.ptr, 64)
+    mut e = os_write(os_stdout(), h[0..64])
     println("")
     mut r = 0
 }
@@ -319,10 +373,12 @@ A signature, and a key derived from a shared secret:
 <!-- check: run -->
 ```alang
 import "lib/ed25519.al"
+import "lib/sys.al"
 
 fn main() (r: i64) {
     let secret: [u8] = make([u8], 32)
-    let e: i64 = __random(secret.ptr, 32)
+    let ok = sys_random(secret)
+    let e: i64 = 0
     let pk: [u8] = make([u8], 32)
     let sig: [u8] = make([u8], 64)
     let text: string = "pay 10 to bob"
@@ -392,13 +448,13 @@ coro serve(c: *Http) (r: stream<i32>) {
     let k: i64 = http_ready(c)
     let e: i64 = 0
     while k == 0 {
-        mut e = __io_wait(fd, 1)            // the handshake goes on in here
+        mut e = io_wait_read(fd)            // the handshake goes on in here
         let n: i64 = http_recv(c)
         if n == 0 || n == 0 - 2 { mut k = 0 - 1 } else { mut k = http_ready(c) }
     }
     if k > 0 {
         mut e = http_respond(c, 200, "text/plain", view([u8], "hello\n", 6), 0)
-        while http_send(c) == 0 { mut e = __io_wait(fd, 4) }
+        while http_send(c) == 0 { mut e = io_wait_write(fd) }
     }
     mut e = http_close(c)                   // close_notify, then the socket
     yield 0
@@ -406,12 +462,12 @@ coro serve(c: *Http) (r: stream<i32>) {
 
 coro listen(q: i64, sfd: i64) (r: stream<i32>) {
     while true {
-        let e: i64 = __io_wait(sfd, 1)
+        let e: i64 = io_wait_read(sfd)
         let fd: i64 = net_accept(sfd)
         if fd >= 0 {
             let c: *Http = http_open(fd, 65536)
             mut e = tls_http(c, tls_new(g_cfg))
-            __sched_spawn(q, __coro_create(serve, c))
+            sched_spawn(q, coro_new(serve, c))
         }
     }
     yield 0
@@ -424,9 +480,9 @@ fn main() (r: i64) {
         mut r = 1
         return
     }
-    let q: i64 = __sched_create()
-    __sched_spawn(q, __coro_create(listen, q, net_listen(net_ipv4("0.0.0.0"), 8443, 128)))
-    __sched_run(q)
+    let q: i64 = sched_new()
+    sched_spawn(q, coro_new(listen, q, net_listen(net_ipv4("0.0.0.0"), 8443, 128)))
+    sched_run(q)
     mut r = 0
 }
 ```
