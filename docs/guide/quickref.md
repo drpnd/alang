@@ -123,7 +123,7 @@ one argument
 | structs | `struct P { x: i64, y: i64 }`, `let p: P = P { x: 1, y: 2 }`, `let q: P` (all 0), `P { x: 1 }.x`; values: copied by assignments, calls, results, closures and channels; `[P]`, `g: P = P { ... }`; no `==` |
 | addresses | `let n = make(Node)` (a `*Node`, all 0), `n.next.val`, `*n`, `mut *n = v`, `&s[i]`, `&n.val`, `n == 0`, `free(n)`, `__size_of(T)`; no `&x` of a variable |
 | enums | `enum E { A(i64), B }`, `match e { A(v) => stmt, B => { ... } }`; a variant holds at most one value, also a struct or a slice |
-| errors | `enum Result<T, E> { Ok(T), Err(E) }`, `fn f() (r: Result) { let n: i64 = g()? Ok(n + 1) }`: `g()?` is what `Ok` holds, or `f` returns the `Err` |
+| errors | `enum Result<T, E> { Ok(T), Err(E) }`, `fn f() (r: Result) { let n: i64 = g()? Ok(n + 1) }`: `g()?` is what `Ok` holds, or `f` returns the `Err`; a Result that nothing looks at is an error, `let _ = g()` drops one |
 | contracts | `fn f(x: i64) (r: i64) requires x >= 0 ensures r > old(x) { ... }`, `while i < n invariant i <= n { }`, `assert(c)`; checked when the program runs, exit 101 (`--no-contract-check`); proved before it runs by `alang-verify prog.al` (Z3); `alang-verify prog.al prog.dfasm` builds without the checks it proved |
 | slices | of any type; `make([T], n)` (zeroed; `free(s)` gives it back), `[1, 2, 3]` (new, of those values; `let b: [u8] = [1, 2]`), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
 | closures | `\|x: i64\| x * k`, `\|x: i64\| (r: i64) { ... }`; capture by copy; call `f(x)` or `__call_fn(f, x)` |

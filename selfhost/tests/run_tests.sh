@@ -4110,6 +4110,37 @@ fn g(h: i64) (r: i64) { let x = __call_fn(h, 1)? mut r = x }
 fn main() (r: i64) { mut r = 0 }' \
     "line 2: ? takes a Result, and no enum of this program has the variants Ok and Err"
 
+# A Result that nothing looks at is an error, since its Err would be lost;
+# let _ = drops one on purpose, and one at the end of a function is its
+# result.
+compile_fails "result_dropped" 'enum Result { Ok(i64), Err(string) }
+fn parse(c: i64) (r: Result) { if c < 0 { return Err("neg") } Ok(c) }
+fn main() (r: i64) {
+    parse(-1)
+    mut r = 0
+}' "line 4: nothing looks at the Result of this call, so an Err would be lost: take it apart with ? or match, or drop it with let _ ="
+compile_fails "result_dropped_in_loop" 'enum Result<T, E> { Ok(T), Err(E) }
+fn check(c: i64) (r: Result) { if c < 0 { return Err(c) } Ok(c) }
+fn main() (r: i64) {
+    for i in 0..3 {
+        check(i)
+    }
+    mut r = 0
+}' "line 5: nothing looks at the Result of this call"
+compile_and_run "result_dropped_on_purpose" 'enum Result { Ok(i64), Err(string) }
+fn parse(c: i64) (r: Result) { if c < 0 { return Err("neg") } Ok(c) }
+fn twice(c: i64) (r: Result) {
+    parse(c * 2)
+}
+fn main() (r: i64) {
+    let _ = parse(-1)
+    match twice(4) {
+        Ok(v) => println(v),
+        Err(e) => println(e)
+    }
+    mut r = 0
+}' "8"
+
 # a program that has a function make of its own calls that one
 compile_and_run "own_function_make" 'fn make(n: i64) (r: i64) { mut r = n + 1 }
 fn main() (r: i64) { let n = 4 println(make(n)) println(make([i64], n).len) mut r = 0 }' "54"

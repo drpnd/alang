@@ -12786,6 +12786,28 @@ fn ck_unop(nd: i64) (r: i64)
 // coroutine, kernel fn or main.  The value of e? is what Ok holds,
 // nothing when Ok holds none.  The number of the variant Err goes into
 // the node for dfvm_try.
+// 1 when t is the Result: an enum whose variants are Ok and Err and no
+// others.
+fn ck_is_result(t: i64) (r: i64)
+{
+    let en: i64 = 0
+    let i: i64 = 0
+    let h: i64 = 0
+    let n: i64 = 0
+    mut r = 0
+    if ty_kind(t) == TYK_ENUM {
+        mut en = ty_of(t)
+        while i < g_enum_count {
+            if __mem_load(g_enum_of + i * 8) == en {
+                mut h = __mem_load(g_enum_name + i * 8)
+                if h == str_hash("Ok") || h == str_hash("Err") { mut n = n + 1 } else { mut n = n + 100 }
+            }
+            mut i = i + 1
+        }
+        if n == 2 { mut r = 1 }
+    }
+}
+
 fn ck_try(nd: i64) (r: i64)
 {
     let a: i64 = 0
@@ -13683,6 +13705,7 @@ fn ck_stmt(nd: i64) (r: i64)
     let line: i64 = 0
     let last: i64 = 0
     let r2: i64 = 0
+    let dropped: i64 = 0
     mut r = nd
     mut k = ast_field(nd, g_ast_kind)
     mut a = ast_field(nd, g_ast_a)
@@ -13772,13 +13795,19 @@ fn ck_stmt(nd: i64) (r: i64)
     } else {
         // an expression; its value is dropped, or it is the result
         mut r = ck_expr(nd)
+        mut dropped = 1
         if last == 1 {
             mut g_ck_last = 0
             if g_ck_put == 0 && ty_at(r) != TY_NONE {
                 mut r = ck_conv(r, g_ck_ret, 0)
                 mut g_ck_last = r
                 mut r2 = ck_rcheck(r, g_ck_floor, line, "this value may be memory of the region around it, which goes back at the end of the region, so it cannot leave the function")
+                mut dropped = 0
             }
+        }
+        // a Result that nothing looks at: its Err would be lost
+        if dropped == 1 && ck_is_result(ty_at(r)) == 1 {
+            mut r2 = error_at(line, "nothing looks at the Result of this call, so an Err would be lost: take it apart with ? or match, or drop it with let _ =", 0)
         }
     }
     }

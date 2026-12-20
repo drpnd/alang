@@ -78,6 +78,7 @@ each is an error with its line:
 | `u < n` with `u: u64` and `n: i64` | `i64(u) < n` or `u < u64(n)` |
 | `s[0]` of a string | `__byte_load(s, 0)`, or `view([u8], s, __str_len(s))` |
 | `fn main(argc: i64, argv: i64)` | `fn main(args: [string])`: `args.len`, `args[i]` |
+| `parse(s)` as a statement, where `parse` gives a Result (its `Err` was lost) | `parse(s)?`, a `match`, or `let _ = parse(s)` to drop it |
 | `f(x)?` where `f` gives a number, or in `main` | a Result, or a check by hand: `if n < 0 { ... }` ([language](language.md#errors)) |
 | `println(if c { 1 } else { 2 })` | `let v = if c { 1 } else { 2 }`, then `println(v)` |
 | `yield` in a `fn` | `coro` |

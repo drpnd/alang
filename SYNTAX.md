@@ -2149,6 +2149,11 @@ digit")` that `digit('x')` gave.
   several results, and behind a value that is no Result, is a compile
   error; take the Result apart with `match` there. A closure that
   declares the Result as its result returns from the closure.
+- A Result that nothing looks at is an error, since its `Err` would be
+  lost: `parse(s)` as a statement (`nothing looks at the Result of this
+  call, so an Err would be lost`). `let _ = parse(s)` drops it on purpose;
+  `_` may be declared again and again. A Result as the last statement of
+  a function that does not assign its result is the function's result.
 - As `return` does, a `?` in a `region` gives the region's memory back
   before it returns, and an `Err` that may be memory of the region cannot
   leave it ("Regions").
@@ -2450,6 +2455,8 @@ does not have, these are errors:
   the region ("Regions"), and a region in a kernel fn;
 - a parameter of `main` other than one slice of strings, and a result of
   `main` that is no whole number ("The function main");
+- a Result that nothing looks at, such as a call as a statement that gives
+  one ("Errors: Result and `?`");
 - a `?` behind a value that is no Result, and a `?` in a function whose
   one result is not that Result: `main`, a coroutine, a kernel fn, a
   function with no result or with several ("Errors: Result and `?`");

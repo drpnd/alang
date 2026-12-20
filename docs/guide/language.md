@@ -1385,6 +1385,11 @@ empty
   with `match` there, as `show` does above.
 - In a `region`, the region gives its memory back before the function
   returns, and an `Err` made of the region's memory cannot leave it.
+- A Result that nothing looks at is an error, since its `Err` would be
+  lost: a call `parse(s)` as a statement says `nothing looks at the Result
+  of this call`. Take it apart with `?` or `match`, or drop it on purpose
+  with `let _ = parse(s)`. A call at the end of a function that gives a
+  Result is its result.
 
 The libraries give a negative number for a failure (the system calls give
 `-errno`: `-2` for a file that is not there), 0 or more for success, and
