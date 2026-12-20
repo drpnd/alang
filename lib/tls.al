@@ -560,12 +560,13 @@ fn tls_extract(hl: i64, salt: i64, ikm: i64, ikmn: i64, out: i64) (r: i64) {
 // The hash of the transcript so far to out (t.hl bytes).
 fn tls_transcript(t: *Tls, out: i64) (r: i64) {
     if t.hl == 48 {
+        // the hash of the transcript is no secret
         let st: i64 = __alloca(1488)
-        mut r = buf_copy(st, t.mem + 688, 1488)
+        mut r = buf_copy(st, public(t.mem + 688), 1488)
         mut r = sha384_end(st, out)
     } else {
         let st: i64 = __alloca(368)
-        mut r = buf_copy(st, t.mem, 368)
+        mut r = buf_copy(st, public(t.mem), 368)
         mut r = sha256_end(st, out)
     }
 }
@@ -583,8 +584,9 @@ fn tls_empty_hash(t: *Tls, out: i64) (r: i64) {
 }
 
 fn tls_hash_add(t: *Tls, p: i64, n: i64) (r: i64) {
-    mut r = sha256_add(t.mem, p, n)
-    mut r = sha512_add(t.mem + 688, p, n)
+    // the transcript is no secret, nor the hash of it
+    mut r = sha256_add(public(t.mem), p, n)
+    mut r = sha512_add(public(t.mem + 688), p, n)
 }
 
 // The key and the iv of the traffic secret at s to at (t.mem + 368 for
@@ -622,7 +624,8 @@ fn tls_seal(t: *Tls, h: i64, n: i64) (r: i64) {
     } else {
         let st: [u32] = tls_chacha(__alloca(64), t.mem + 416, t.wseq)
         mut r = secure_stream(st, h + 5, h + 5, n)
-        mut r = secure_tag(st, view([u8], h, 5), h + 5, n, h + 5 + n)
+        // the tag is sent
+        mut r = secure_tag(st, view([u8], h, 5), h + 5, n, public(h + 5 + n))
     }
     mut t.wseq = t.wseq + 1
 }
@@ -641,7 +644,8 @@ fn tls_open(t: *Tls, q: i64, n: i64) (r: i64) {
         let e: i64 = secure_tag(st, view([u8], q, 5), q + 5, n, tag)
         let a: i64 = __mem_load(tag) ^ __mem_load(q + 5 + n)
         let c: i64 = __mem_load(tag + 8) ^ __mem_load(q + 5 + n + 8)
-        if (a | c) == 0 {
+        // whether the tag is right may be known: the client learns it
+        if public((a | c) == 0) {
             mut e = secure_stream(st, q + 5, q + 5, n)
             mut r = 1
         }
@@ -970,7 +974,8 @@ fn tls_server_hello(t: *Tls, b: *Buf, h: *TlsHello, hrr: i64, ks: i64, n: i64) (
         mut b.len = b.len + 32
     }
     mut r = tls_w8(b, t.sid)
-    mut r = buf_bytes(b, t.mem + 608, t.sid)
+    // the session id of the client, kept among the secrets
+    mut r = buf_bytes(b, public(t.mem + 608), t.sid)
     mut r = tls_w16(b, t.suite)
     mut r = tls_w8(b, 0)
     mut r = tls_w16(b, 0)
@@ -1033,13 +1038,14 @@ fn tls_exchange(t: *Tls, cs: i64, ks: i64, ss: i64) (r: i64) {
     let xp: i64 = __alloca(32)
     if x != 0 {
         if __random(sk, 32) != 0 { mut ok = 0 }
-        mut e = x25519(view([u8], xp, 32), view([u8], sk, 32), view([u8], nine, 32))
+        // the public key goes to the client
+        mut e = x25519(public(view([u8], xp, 32)), view([u8], sk, 32), view([u8], nine, 32))
         if x25519(view([u8], xs, 32), view([u8], sk, 32), view([u8], x, 32)) == 0 { mut ok = 0 }
     }
     let ps: i64 = __alloca(32)
     let pp: i64 = __alloca(72)
     if g == 0x11eb || g == 0x0017 {
-        if p256_keys_at(sk, pp) == 0 { mut ok = 0 }
+        if p256_keys_at(sk, public(pp)) == 0 { mut ok = 0 }
         if p256_ecdh_at(ps, sk, cs) == 0 { mut ok = 0 }
     }
     if ok == 1 {
@@ -1364,7 +1370,8 @@ fn tls_handshake(t: *Tls, p: i64, n: i64) (r: i64) {
                 mut d = d | (__byte_load(want, i) ^ __byte_load(p, 4 + i))
             }
             mut r = 51
-            if d == 0 {
+            // whether Finished was right may be known
+            if public(d == 0) {
                 mut e = tls_msg(t, p, n)
                 mut e = buf_copy(t.mem + 464, t.mem + 640, t.hl)
                 mut e = tls_keys(t, t.mem + 464, t.mem + 368)

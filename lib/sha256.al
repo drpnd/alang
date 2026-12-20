@@ -146,7 +146,8 @@ fn sha256_add(st: i64, p: i64, n: i64) (r: i64) {
     let h: [u32] = view([u32], st, 8)
     let w: [u32] = view([u32], st + 32, 64)
     let blk: [u8] = view([u8], st + 288, 64)
-    let have: i64 = __mem_load(st + 352)
+    // how many bytes went in is no secret (the state may hold one)
+    let have: i64 = public(__mem_load(st + 352))
     let i: i64 = 0
     __mem_store(st + 360, __mem_load(st + 360) + n)
     while i < n {
@@ -172,8 +173,8 @@ fn sha256_end(st: i64, out: i64) (r: i64) {
     let h: [u32] = view([u32], st, 8)
     let w: [u32] = view([u32], st + 32, 64)
     let blk: [u8] = view([u8], st + 288, 64)
-    let bits: i64 = __mem_load(st + 360) * 8
-    let have: i64 = __mem_load(st + 352)
+    let bits: i64 = public(__mem_load(st + 360)) * 8
+    let have: i64 = public(__mem_load(st + 352))
     mut blk[have] = 128
     mut have = have + 1
     if have > 56 {
@@ -215,8 +216,10 @@ fn sha256_hex(s: [u8], out: [u8]) (r: i64) {
         let v: i64 = out[i]
         let hi: i64 = v >> 4
         let lo: i64 = v & 15
-        mut hi = hi + 48 + (hi / 10) * 39
-        mut lo = lo + 48 + (lo / 10) * 39
+        // 39 more from a on: no division, no branch (the digest may be
+        // of a secret)
+        mut hi = hi + 48 + (((9 - hi) >> 63) & 39)
+        mut lo = lo + 48 + (((9 - lo) >> 63) & 39)
         mut out[i * 2] = hi
         mut out[i * 2 + 1] = lo
         mut i = i - 1

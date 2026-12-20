@@ -112,8 +112,8 @@ fn sha512_block(st: i64, p: i64) (r: i64) {
     let w: i64 = st + 848
     for t in 0..16 {
         let v: i64 = 0
-        for b in 0..8 {
-            mut v = (v << 8) | __byte_load(p, t * 8 + b)
+        for j in 0..8 {
+            mut v = (v << 8) | __byte_load(p, t * 8 + j)
         }
         __mem_store(w + t * 8, v)
     }
@@ -160,7 +160,8 @@ fn sha512_block(st: i64, p: i64) (r: i64) {
 
 // The n bytes at p, after those that came before.
 fn sha512_add(st: i64, p: i64, n: i64) (r: i64) {
-    let have: i64 = __mem_load(st + 192)
+    // how many bytes went in is no secret (the state may hold one)
+    let have: i64 = public(__mem_load(st + 192))
     __mem_store(st + 200, __mem_load(st + 200) + n)
     let i: i64 = 0
     while i < n {
@@ -183,8 +184,8 @@ fn sha512_add(st: i64, p: i64, n: i64) (r: i64) {
 
 // The 64 bytes of the digest at out.  The state is used up.
 fn sha512_end(st: i64, out: i64) (r: i64) {
-    let total: i64 = __mem_load(st + 200)
-    let have: i64 = __mem_load(st + 192)
+    let total: i64 = public(__mem_load(st + 200))
+    let have: i64 = public(__mem_load(st + 192))
     __byte_store(st + 64, have, 128)
     mut have = have + 1
     if have > 112 {

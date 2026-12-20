@@ -319,7 +319,7 @@ fn mlkem_clear(p: [i64]) (r: i64) {
     mut r = 0
 }
 
-fn mlkem_keys(seed: [u8], ek: [u8], dk: [u8]) (r: i64) {
+fn mlkem_keys(seed: [u8], ek: [u8], dk: [u8]) (r: i64) secret seed {
     // polynomials: 0 to 2 s, 3 to 5 e, then the sum, 6 one of the matrix
     let mem: i64 = __malloc(7 * 2048)
     let g: [u8] = view([u8], __alloca(104), 64)
@@ -344,17 +344,19 @@ fn mlkem_keys(seed: [u8], ek: [u8], dk: [u8]) (r: i64) {
     while i < 3 {
         mut j = 0
         while j < 3 {
-            mut r = mlkem_matrix(mlkem_poly(mem, 6), g.ptr, i, j)
+            // rho, the first half of g, is public; sigma is not
+            mut r = mlkem_matrix(mlkem_poly(mem, 6), public(g.ptr), i, j)
             mut r = mlkem_mul_add(mlkem_poly(mem, 3 + i), mlkem_poly(mem, 6), mlkem_poly(mem, j), z)
             mut j = j + 1
         }
-        mut r = mlkem_pack(mlkem_poly(mem, 3 + i), 12, ek[i * 384..i * 384 + 384])
+        // the public key
+        mut r = mlkem_pack(mlkem_poly(mem, 3 + i), 12, public(ek[i * 384..i * 384 + 384]))
         mut r = mlkem_pack(mlkem_poly(mem, i), 12, dk[i * 384..i * 384 + 384])
         mut i = i + 1
     }
     mut i = 0
     while i < 32 {
-        mut ek[1152 + i] = g[i]
+        mut ek[1152 + i] = public(g[i])
         mut i = i + 1
     }
     // the secret key has the public one in it, its digest, and z
@@ -402,7 +404,8 @@ fn mlkem_encrypt(ek: [u8], m: [u8], coins: i64, text: [u8]) (r: i64) {
         mut j = 0
         while j < 3 {
             if i < 3 {
-                mut r = mlkem_matrix(a, ek.ptr + 1152, j, i)
+                // the public key is public, also as a part of the secret one
+                mut r = mlkem_matrix(a, public(ek.ptr + 1152), j, i)
             } else {
                 mut r = mlkem_unpack(a, 12, ek[j * 384..j * 384 + 384])
             }
@@ -414,13 +417,14 @@ fn mlkem_encrypt(ek: [u8], m: [u8], coins: i64, text: [u8]) (r: i64) {
         mut r = mlkem_add(sum, e, 0)
         if i < 3 {
             mut r = mlkem_round(sum, 10)
-            mut r = mlkem_pack(sum, 10, text[i * 320..i * 320 + 320])
+            // the encrypted text is sent
+            mut r = mlkem_pack(sum, 10, public(text[i * 320..i * 320 + 320]))
         } else {
             mut r = mlkem_unpack(e, 1, m)
             mut r = mlkem_wide(e, 1)
             mut r = mlkem_add(sum, e, 0)
             mut r = mlkem_round(sum, 4)
-            mut r = mlkem_pack(sum, 4, text[960..1088])
+            mut r = mlkem_pack(sum, 4, public(text[960..1088]))
         }
         mut i = i + 1
     }
@@ -429,7 +433,7 @@ fn mlkem_encrypt(ek: [u8], m: [u8], coins: i64, text: [u8]) (r: i64) {
 }
 
 // 1, or 0 when ek is no public key.
-fn mlkem_wrap(ek: [u8], m: [u8], text: [u8], key: [u8]) (r: i64) {
+fn mlkem_wrap(ek: [u8], m: [u8], text: [u8], key: [u8]) (r: i64) secret m {
     let p: [i64] = view([i64], __malloc(2048), 256)
     let g: i64 = __alloca(128)
     let i: i64 = 0
@@ -471,7 +475,7 @@ fn mlkem_wrap(ek: [u8], m: [u8], text: [u8], key: [u8]) (r: i64) {
     }
 }
 
-fn mlkem_unwrap(dk: [u8], text: [u8], key: [u8]) (r: i64) {
+fn mlkem_unwrap(dk: [u8], text: [u8], key: [u8]) (r: i64) secret dk {
     // polynomials: 0 the sum, 1 and 2 pieces; then 1088 bytes for the
     // text once more, and 1120 for z and the text
     let mem: i64 = __malloc(3 * 2048 + 1088 + 1120)

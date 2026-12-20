@@ -345,7 +345,8 @@ fn allowed(c: *Http) (r: i64) {
                 mut diff = diff | (p[i + 7] ^ g_token[i])
                 mut i = i + 1
             }
-            if diff == 0 {
+            // whether it was the token is the answer that the client gets
+            if public(diff == 0) {
                 mut r = 1
             }
         }
@@ -1836,7 +1837,9 @@ fn setup() (r: i64) {
     mut n = t.len
     let go: i64 = 1
     while go == 1 && n > 0 {
-        if at(t, n - 1) <= 32 {
+        // the end of the line of the file (the length of the token) may
+        // be known
+        if public(at(t, n - 1) <= 32) {
             mut n = n - 1
         } else {
             mut go = 0

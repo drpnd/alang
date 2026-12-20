@@ -44,7 +44,8 @@ fn vectors() (r: i64) {
         mut data[i] = pattern(i)
     }
     for i in 0..40 {
-        mut r = x25519(h, digest_of(2 * i), digest_of(2 * i + 1))
+        // the test shows the secret that it has computed
+        mut r = x25519(public(h), digest_of(2 * i), digest_of(2 * i + 1))
         mut r = hex_line(h.ptr, 32)
     }
     while k < 330 {
@@ -109,27 +110,27 @@ fn kem() (r: i64) {
         mut r = buf_copy(seed.ptr, digest_of(4 * i).ptr, 32)
         mut r = buf_copy(seed.ptr + 32, digest_of(4 * i + 1).ptr, 32)
         mut r = mlkem_keys(seed, ek, dk)
-        mut r = sha256_hex(keys, h)
+        mut r = sha256_hex(public(keys), h)
         __print_str_ln(h.ptr)
-        mut r = mlkem_wrap(ek, digest_of(4 * i + 2), text[..1088], text[1088..])
+        mut r = mlkem_wrap(ek, digest_of(4 * i + 2), text[..1088], public(text[1088..]))
         mut r = sha256_hex(text, h)
         __print_str_ln(h.ptr)
-        mut r = mlkem_unwrap(dk, text[..1088], out[..32])
+        mut r = mlkem_unwrap(dk, text[..1088], public(out[..32]))
         mut r = hex_line(out.ptr, 32)
         mut text[i * 57] = text[i * 57] ^ (1 << (i & 7))
-        mut r = mlkem_unwrap(dk, text[..1088], out[..32])
+        mut r = mlkem_unwrap(dk, text[..1088], public(out[..32]))
         mut r = hex_line(out.ptr, 32)
     }
     // a number of the key that is 3329 or more
     mut ek[0] = 1
     mut ek[1] = (ek[1] & 240) | 13
-    println(mlkem_wrap(ek, digest_of(0), text[..1088], text[1088..]))
+    println(mlkem_wrap(ek, digest_of(0), text[..1088], public(text[1088..])))
     mut ek[0] = 255
     mut ek[1] = 255
-    println(mlkem_wrap(ek, digest_of(0), text[..1088], text[1088..]))
+    println(mlkem_wrap(ek, digest_of(0), text[..1088], public(text[1088..])))
     mut ek[0] = 0
     mut ek[1] = (ek[1] & 240) | 13
-    println(mlkem_wrap(ek, digest_of(0), text[..1088], text[1088..]))
+    println(mlkem_wrap(ek, digest_of(0), text[..1088], public(text[1088..])))
     mut r = 0
 }
 

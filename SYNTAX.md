@@ -404,7 +404,9 @@ They are marked `(* planned *)`, and the compiler rejects them.
     contract =
             "requires" expression
             | "ensures" expression      (* old(X) stands here only *)
-            (* requires, ensures and invariant are words only here *)
+            | "secret" identifier { "," identifier }   (* parameters *)
+            (* requires, ensures, invariant and secret are words only
+               here *)
 
     fndef =
             [ "kernel" | "export" ] "fn" identifier [ generic_params ] funcargs [ retval ]
@@ -551,10 +553,10 @@ cannot name a struct, an enum, a variant or a field either.
 later and mean nothing yet. Every other word may be a name: the types
 (`i64`, `string`, `chan`, `stream`, `msg`), the words that mean something
 in one place only (`region` and `spawn` before a block or a node,
-`kernel` before `fn`, `requires` and `ensures` after the results of a
-function, `invariant` after the condition of a `while`, `node`, `type`,
-`as`, `export`), and the names of `make`, `free`, `view`, `assert` and
-`old` ("Contracts").
+`kernel` before `fn`, `requires`, `ensures` and `secret` after the
+results of a function, `invariant` after the condition of a `while`,
+`node`, `type`, `as`, `export`), and the names of `make`, `free`, `view`,
+`assert`, `old` ("Contracts") and `public` ("Secrets and time").
 
 ### Comments
 
@@ -2416,6 +2418,85 @@ runs, unless `--no-contract-check` is given. A proof holds within what the
 prover follows (above): memory seen as two types at once is the one way
 in which a proved index may still be wrong.
 
+## Secrets and time
+
+A function says which of its parameters hold a secret, with `secret` after
+its results (with `requires` and `ensures`); for a slice, a pointer or a
+string what it holds is secret (its address and length are not), for a
+number its value. The compiler then checks that the time the program
+takes does not depend on a secret, so that whoever measures it learns
+nothing about the key:
+
+    fn same(p: [u8], key: [u8]) (r: i64) secret key {
+        let d: i64 = 0
+        for i in 0..key.len {
+            mut d = d | (p[i] ^ key[i])
+        }
+        mut r = 0
+        // whether it was the key is the answer that the client gets
+        if public(d == 0) {
+            mut r = 1
+        }
+    }
+
+Each of these is a compile error when it depends on a secret:
+
+| | why it takes another time |
+|---|---|
+| `if`, `while`, `match`, the end of a `for`, `?` | another way through the code |
+| the left side of `&&` and `||` (not in a kernel fn, which computes both sides) | the right side runs for some values only |
+| an index, an address of a load or a store | the cache tells which memory is read |
+| `/`, `%` | division takes longer for some numbers |
+| `make`, `__malloc`, `__alloca`, a view or a part of a secret size | |
+| a secret into a channel, `yield`, a coroutine, a call through a function value, `print`, the builtins of strings, a builtin that the checker does not know | the checker does not follow it there |
+
+Arithmetic, `<<` and `>>`, `&`, `|`, `^`, the comparisons as values (the
+assembler writes `cset`, no branch), loads and stores at public addresses
+and the builtins of system calls with public lengths take the same time for
+every value. A check of a contract that holds is no leak.
+
+`public(E)` is the value of `E`, and no secret: the place where the
+program says that a value may be known, such as a tag that is sent,
+whether a key was right, the length of a key. As an argument of a call it
+says that what the call reads and writes there is public: the output of a
+cipher, a public key, what a test prints. Where the protocol lets a value
+be known is the programmer's decision; the compiler checks everything
+else.
+
+    error: line 5: an if on a secret, in bigger
+      bigger has a secret in x from check (line 9)
+      check says secret k
+
+The compiler follows the secrets through the whole program, at compile
+time and without a solver:
+
+- A value computed from a secret is a secret. The argument of a secret
+  parameter is a secret in the caller too.
+- A function is checked for each way in which its callers give it secrets
+  (which arguments, which bytes of their memory); its results and the
+  memory of its arguments hold secrets after the call when it puts them
+  there, and its callers see that.
+- Memory is followed by the bytes that hold a secret: the variables whose
+  addresses come from each other (a view, an address plus a number, in
+  this order) share their memory, each at its offset when the source says
+  it; an access at an offset that is not known is anywhere in the memory
+  of its variable (a view, a part, an allocation of a known size). So the
+  counters of a hash beside its secret state stay public.
+- A field of a struct in memory holds a secret in every struct of that
+  type once one goes into it, and so does what it points to; a global
+  too. A struct type is one place for the checker: one secret in one
+  `Buf` would be one in every `Buf`, which is why the libraries make the
+  output of a cipher public before it goes into a buffer.
+- Within a function the order of its statements does not count, and a
+  name has one meaning: a variable that is ever a secret is one.
+
+The libraries say what is secret and where the protocols make a value
+public: `lib/secure.al` (X25519, ChaCha20-Poly1305, the keys of a
+connection), `lib/mlkem.al`, `lib/aes.al`, `lib/tls.al` with
+`lib/p256.al` and `lib/mldsa.al`, the hashes and HMAC; the daemon its
+token, the server of `examples/llm` its API key. A program without
+`secret` is not checked, and its build takes no longer.
+
 ## Imports
 
 `import "path"` at the top level reads another file in its place, as if
@@ -2543,7 +2624,10 @@ does not have, these are errors:
 - a contract that is no `bool`, an `ensures` of a coroutine, a contract in
   another place than its own, a name that it does not see, `old(X)`
   outside an `ensures`, and `assert` with more or less than one value or
-  as a value ("Contracts").
+  as a value ("Contracts");
+- a time that depends on a secret, `secret` with a name that is no
+  parameter, and `public` with more or less than one value ("Secrets and
+  time").
 
 Statements behind `return`, `break` or `continue` in the same block never
 run; that is a warning, and the program compiles.

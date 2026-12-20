@@ -2725,7 +2725,8 @@ fn hub_free(g: *Graph) (r: i64) {
         }
         if p.url != 0 {
             mut r = cat_free(p.url)
-            mut r = cat_free(p.token)
+            // (cat_free counts its bytes: the length may be known)
+            mut r = cat_free(public(p.token))
         }
         mut i = i + 1
     }

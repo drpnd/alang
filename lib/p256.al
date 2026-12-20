@@ -264,7 +264,8 @@ fn p256_inv(w: i64, q: i64, h: [i64], f: [i64]) (r: i64) {
     while k >= 0 {
         // the bits of m - 2: m minus 2 in its lowest digit (m ends in an
         // odd digit above 2)
-        let e: i64 = m[k / 26]
+        // the modulus is no secret
+        let e: i64 = public(m[k / 26])
         if k < 26 { mut e = e - 2 }
         let bit: i64 = (e >> (k % 26)) & 1
         mut r = p256_mul(w, q, acc, acc, acc)
@@ -581,7 +582,7 @@ fn p256_load(w: i64, i: i64, pk: i64) (r: i64) {
     let pq: i64 = p256_pt(w, i)
     let e: i64 = p256_read(x, pk + 1)
     mut e = p256_read(y, pk + 33)
-    if __byte_load(pk, 0) != 4 || p256_below(w, 0, x) == 0 || p256_below(w, 0, y) == 0 {
+    if public((__byte_load(pk, 0) != 4) | (p256_below(w, 0, x) == 0) | (p256_below(w, 0, y) == 0)) {
         return
     }
     mut e = p256_in(w, 0, p256_co(pq, 0), x)
@@ -595,7 +596,8 @@ fn p256_load(w: i64, i: i64, pk: i64) (r: i64) {
     mut e = p256_sub(w, 0, c, c, p256_co(pq, 0))
     mut e = p256_add(w, 0, c, c, p256_el(w, 4))
     mut e = p256_sub(w, 0, a, a, c)
-    mut r = p256_zero(a)
+    // whether the key of the other side is a point may be known
+    mut r = public(p256_zero(a))
 }
 
 // 1 when sig (r || s) is a signature of the digest h by the public key pk
@@ -665,7 +667,8 @@ fn p256_ecdh_at(out: i64, d: i64, q: i64) (r: i64) {
     if r == 1 {
         let s: i64 = p256_pt(w, 3)
         mut e = p256_smul(w, s, d, p256_pt(w, 2))
-        mut r = p256_affine(w, s)
+        // whether it is the point at infinity may be known
+        mut r = public(p256_affine(w, s))
         mut e = p256_write(out, p256_el(w, 33))
     }
     mut e = sha256_wipe(w, 4800)
@@ -682,7 +685,9 @@ fn p256_keys_at(d: i64, pk: i64) (r: i64) {
     while r == 0 && tries < 64 {
         if __random(d, 32) == 0 {
             mut e = p256_read(f, d)
-            if p256_zero(f) == 0 && p256_below(w, 1, f) == 1 { mut r = 1 }
+            // a number that is not below n comes once in 2^32 times: that
+            // another try was needed may be known
+            if public((p256_zero(f) == 0) & (p256_below(w, 1, f) == 1)) { mut r = 1 }
         }
         mut tries = tries + 1
     }

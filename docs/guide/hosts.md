@@ -91,8 +91,11 @@ fn main() (r: i64) {
     let s1: [u8] = make([u8], 32)
     let s2: [u8] = make([u8], 32)
     mut e = x25519(s1, a, pb) + x25519(s2, b, pa)
-    let same: i64 = 1
-    for i in 0..32 { if s1[i] != s2[i] { mut same = 0 } }
+    // every byte compared (the keys are secret: "Secrets and time")
+    let d: i64 = 0
+    for i in 0..32 { mut d = d | (s1[i] ^ s2[i]) }
+    let same: i64 = 0
+    if public(d == 0) { mut same = 1 }
     println(same)
     mut r = 0
 }

@@ -1646,6 +1646,85 @@ reduce.al:27: requires of reduce (line 3): does not hold
   the program does not compute it when it runs. Without such a build the
   program checks its contracts when it runs.
 
+### Secrets and time
+
+A function that handles a key says so with `secret`, and the compiler
+checks that the time the program takes does not depend on the key, so that
+who measures it learns nothing (`SYNTAX.md`, "Secrets and time"): no `if`,
+loop or `match` on a secret, no `&&` or `||` that it decides, no index or
+address from one, no `/` or `%` of one. A compare that stops at the first
+difference is the classic leak:
+
+<!-- check: error -->
+```alang
+fn same(p: [u8], key: [u8]) (r: i64) secret key {
+    mut r = 1
+    for i in 0..p.len {
+        if p[i] != key[i] {         // the loop learns where they differ
+            mut r = 0
+        }
+    }
+}
+
+fn main() (r: i64) {
+    let key: [u8] = make([u8], 3)
+    let p: [u8] = make([u8], 3)
+    mut key[0] = 7
+    println(same(p, key))
+    mut r = 0
+}
+```
+
+```output
+error: line 4: an if on a secret, in same
+  same says secret key
+```
+
+Every byte is compared instead, and `public(E)` says what may be known:
+here the answer, which the other side learns anyway.
+
+<!-- check: run -->
+```alang
+fn same(p: [u8], key: [u8]) (r: i64) secret key {
+    let d: i64 = 0
+    for i in 0..p.len {
+        mut d = d | (p[i] ^ key[i])
+    }
+    // whether it was the key may be known: it is the answer
+    mut r = 0
+    if public(d == 0) {
+        mut r = 1
+    }
+}
+
+fn main() (r: i64) {
+    let key: [u8] = make([u8], 3)
+    let p: [u8] = make([u8], 3)
+    mut key[0] = 7
+    println(same(p, key))
+    mut p[0] = 7
+    println(same(p, key))
+    mut r = 0
+}
+```
+
+```output
+0
+1
+```
+
+- The compiler follows a secret through calls (a function that a secret
+  reaches is checked for it, with the calls that brought it in the
+  message), through memory (the bytes that hold it) and through the
+  fields of structs, at compile time; a program without `secret` is not
+  checked.
+- `public` as an argument says that what the call reads or writes there
+  is public: the output of a cipher, a public key, a result that a test
+  prints.
+- `lib/secure.al`, `lib/tls.al` and the libraries under them say what is
+  secret, and where their protocols make a value public; a program that
+  uses them gets the check of what it does with their secrets.
+
 ## What the compiler reports
 
 Errors and warnings go to the standard error, with the line, and with the

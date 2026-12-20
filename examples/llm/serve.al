@@ -1516,26 +1516,35 @@ fn srv_model_is(p: [u8], k: i64) (r: i64) {
     let e: i64 = __release(out.ptr, n + 8)
 }
 
+// 1 when the n bytes at p are the key.  Every byte is compared, so the
+// time it takes says nothing about the key (the compiler checks that: the
+// key is secret).
+fn srv_same_key(p: i64, key: string, n: i64) (r: i64) secret key {
+    let diff: i64 = 0
+    let i: i64 = 0
+    mut r = 0
+    while i < n {
+        mut diff = diff | (__byte_load(p, i) ^ __byte_load(key, i))
+        mut i = i + 1
+    }
+    // whether it was the key is the answer that the client gets
+    if public(diff == 0) {
+        mut r = 1
+    }
+}
+
 // 1 when no API key is set, or it is the bearer token of the request.
-// Every byte is compared, so the time it takes says nothing about the key.
 fn srv_key_ok(c: *Http) (r: i64) {
     mut r = 1
     if g_srv_key != 0 {
         mut r = 0
         let v: i64 = http_header(c, "authorization")
-        let kl: i64 = str_len(g_srv_key)
+        // how long the key is may be known
+        let kl: i64 = str_len(public(g_srv_key))
         if v >= 0 && g_http_vlen == kl + 7 {
             let p: i64 = c.got.ptr + v
             if http_same(p, 7, "bearer ") == 1 {
-                let diff: i64 = 0
-                let i: i64 = 0
-                while i < kl {
-                    mut diff = diff | (__byte_load(p, 7 + i) ^ __byte_load(g_srv_key, i))
-                    mut i = i + 1
-                }
-                if diff == 0 {
-                    mut r = 1
-                }
+                mut r = srv_same_key(p + 7, g_srv_key, kl)
             }
         }
     }

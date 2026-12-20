@@ -759,7 +759,7 @@ fn aes_subword(w: [i64], sk: [i64], x: i64) (r: i64) {
 
 // The key of 16, 24 or 32 bytes: the round keys and H.  0, or -1 for a
 // key of another length.
-fn aes_key(ctx: i64, key: [u8]) (r: i64) {
+fn aes_key(ctx: i64, key: [u8]) (r: i64) secret key {
     mut r = 0 - 1
     let n: i64 = key.len
     if n != 16 && n != 24 && n != 32 { return }
@@ -826,7 +826,7 @@ fn aes_block(ctx: i64, src: i64, dst: i64) (r: i64) {
     }
     __mem_store(ctx + 123 * 8, __mem_load(src))
     __mem_store(ctx + 124 * 8, __mem_load(src + 8))
-    mut r = aes_run(w, view([i64], ctx, 120), __mem_load(ctx + 120 * 8))
+    mut r = aes_run(w, view([i64], ctx, 120), public(__mem_load(ctx + 120 * 8)))
     __mem_store(dst, __mem_load(ctx + 123 * 8))
     __mem_store(dst + 8, __mem_load(ctx + 124 * 8))
     for i in 0..8 {
@@ -838,7 +838,8 @@ fn aes_block(ctx: i64, src: i64, dst: i64) (r: i64) {
 // iv || ctr, iv || ctr + 1, ... (iv 12 bytes, the counter 32 bits in
 // big-endian order), to dst (which may be src).
 fn aes_ctr(ctx: i64, iv: i64, ctr: i64, src: i64, dst: i64, n: i64) (r: i64) {
-    let rounds: i64 = __mem_load(ctx + 120 * 8)
+    // how many rounds says only how long the key is
+    let rounds: i64 = public(__mem_load(ctx + 120 * 8))
     let sk: [i64] = view([i64], ctx, 120)
     let wp: i64 = ctx + 123 * 8
     let w: [i64] = view([i64], wp, 8)
@@ -916,8 +917,9 @@ fn aes_gcm_tag(ctx: i64, iv: i64, aad: [u8], c: i64, n: i64, tag: i64) (r: i64) 
 fn aes_gcm_seal(ctx: i64, iv: [u8], aad: [u8], src: i64, n: i64, dst: i64, tag: i64) (r: i64) {
     mut r = 0 - 1
     if iv.len != 12 { return }
-    mut r = aes_ctr(ctx, iv.ptr, 2, src, dst, n)
-    mut r = aes_gcm_tag(ctx, iv.ptr, aad, dst, n, tag)
+    // what goes to dst is encrypted, and the tag is sent: no secrets
+    mut r = aes_ctr(ctx, iv.ptr, 2, src, public(dst), n)
+    mut r = aes_gcm_tag(ctx, iv.ptr, aad, dst, n, public(tag))
 }
 
 // AES-GCM: 1 when tag is the tag of the n bytes at src and aad, which
@@ -931,8 +933,9 @@ fn aes_gcm_open(ctx: i64, iv: [u8], aad: [u8], src: i64, n: i64, dst: i64, tag: 
     let d: i64 = (__mem_load(mine) ^ __mem_load(tag)) | (__mem_load(mine + 8) ^ __mem_load(tag + 8))
     __mem_store(mine, 0)
     __mem_store(mine + 8, 0)
-    if d == 0 {
-        mut e = aes_ctr(ctx, iv.ptr, 2, src, dst, n)
+    // whether the tag is right may be known; the text is the program's
+    if public(d == 0) {
+        mut e = aes_ctr(ctx, iv.ptr, 2, src, public(dst), n)
         mut r = 1
     }
 }

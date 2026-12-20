@@ -4773,6 +4773,208 @@ graph main {
     (left, right) |> pair |> sink(\"stdout\")
 }" "wait for ever" no
 
+# Secrets: the time of a program may not depend on what a function says
+# is secret; public(E) says what may be known
+echo ""
+echo "--- Secrets and time ---"
+compile_and_run "secret_ladder" '// a ladder that swaps with a mask: the same time for every key
+fn swap(f: [i64], g: [i64], bit: i64) (r: i64) {
+    let mask: i64 = 0 - bit
+    for i in 0..f.len {
+        let x: i64 = (f[i] ^ g[i]) & mask
+        mut f[i] = f[i] ^ x
+        mut g[i] = g[i] ^ x
+    }
+    mut r = 0
+}
+
+fn ladder(k: [u8], f: [i64], g: [i64]) (r: i64) secret k {
+    for i in 0..64 {
+        let bit: i64 = (k[i / 8] >> (i & 7)) & 1
+        mut r = swap(f, g, bit)
+        mut f[0] = f[0] + g[0] * 3
+    }
+    // whether the result is 0 may be known
+    mut r = 0
+    if public(f[0] == 0) {
+        mut r = 1
+    }
+}
+
+fn main() (r: i64) {
+    let k: [u8] = make([u8], 8)
+    let f: [i64] = make([i64], 4)
+    let g: [i64] = make([i64], 4)
+    mut k[0] = 5
+    mut f[0] = 1
+    mut g[0] = 2
+    println(ladder(k, f, g))
+    mut r = 0
+}' "0"
+compile_fails "secret_chain" 'fn bigger(x: i64) (r: i64) {
+    mut r = 0
+    if x > 3 {
+        mut r = 1
+    }
+}
+
+fn check(k: i64) (r: i64) secret k {
+    mut r = bigger(k + 1)
+}
+
+fn main() (r: i64) {
+    mut r = check(2)
+}' "error: line 3: an if on a secret, in bigger"
+TOTAL=$((TOTAL + 1))
+if grep -q "^  bigger has a secret in x from check (line 9)$" "$TMPDIR/secret_chain.log" \
+    && grep -q "^  check says secret k$" "$TMPDIR/secret_chain.log"; then
+    echo "PASS: secret_chain_calls"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: secret_chain_calls - $(cat "$TMPDIR/secret_chain.log")"
+    FAIL=$((FAIL + 1))
+fi
+# memory: the word that holds the secret, not the one beside it
+compile_fails "secret_memory" '// a block with a secret word and a public one: only the secret one leaks
+fn f(k: i64) (r: i64) secret k {
+    let m: i64 = __alloca(16)
+    __mem_store(m, k)
+    __mem_store(m + 8, 5)
+    mut r = 0
+    if __mem_load(m + 8) == 5 {
+        mut r = 1
+    }
+    if __mem_load(m) == 5 {
+        mut r = 2
+    }
+}
+
+fn main() (r: i64) {
+    mut r = f(3)
+}' "error: line 10: an if on a secret, in f"
+TOTAL=$((TOTAL + 1))
+if [ "$(grep -c "^error" "$TMPDIR/secret_memory.log")" = 1 ]; then
+    echo "PASS: secret_memory_beside"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: secret_memory_beside - $(cat "$TMPDIR/secret_memory.log")"
+    FAIL=$((FAIL + 1))
+fi
+# a global that a secret parameter is given, and a field
+compile_fails "secret_global" 'let g_key: string = 0
+
+// every byte is compared
+fn same(p: string, key: string, n: i64) (r: i64) secret key {
+    let d: i64 = 0
+    for i in 0..n {
+        mut d = d | (__byte_load(p, i) ^ __byte_load(key, i))
+    }
+    mut r = 0
+    if public(d == 0) {
+        mut r = 1
+    }
+}
+
+// and here the first byte decides
+fn starts(p: string) (r: i64) {
+    mut r = 0
+    if __byte_load(g_key, 0) == __byte_load(p, 0) {
+        mut r = 1
+    }
+}
+
+fn main() (r: i64) {
+    mut g_key = "a key"
+    mut r = same("a kez", g_key, 5) + starts("b")
+}' "error: line 18: an if on a secret, in starts"
+compile_fails "secret_field" 'struct Conn { id: i64, key: i64 }
+
+fn open(c: *Conn, k: i64) (r: i64) secret k {
+    mut c.key = k * 7
+    mut r = 0
+}
+
+fn show(c: *Conn) (r: i64) {
+    mut r = 0
+    if c.id == 1 {
+        mut r = 1
+    }
+    if c.key == 1 {
+        mut r = 2
+    }
+}
+
+fn main() (r: i64) {
+    let c: *Conn = make(Conn)
+    mut r = open(c, 3) + show(c)
+}' "error: line 13: an if on a secret, in show"
+TOTAL=$((TOTAL + 1))
+if [ "$(grep -c "^error" "$TMPDIR/secret_field.log")" = 1 ] \
+    && grep -q "^  the secret comes from a field of a struct, a global, or what a call gave back$" "$TMPDIR/secret_field.log"; then
+    echo "PASS: secret_field_only"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: secret_field_only - $(cat "$TMPDIR/secret_field.log")"
+    FAIL=$((FAIL + 1))
+fi
+# what else the time depends on: an index, /, &&, a channel; a kernel
+# computes both sides of &&
+SECRET_MORE='fn pick(t: [i64], k: i64) (r: i64) secret k {
+    mut r = t[k & 3]
+}
+fn halve(k: i64) (r: i64) secret k {
+    mut r = k / 3
+}
+fn both(k: i64, j: i64) (r: i64) secret k {
+    let a: bool = j > 0 && k > 0
+    let b: bool = k > 0 && j > 0
+    mut r = 0
+}
+fn send(k: i64, c: chan<i64>) (r: i64) secret k {
+    mut r = __chan_send_b(c, k)
+}
+kernel fn kern(a: [i64], k: i64) (r: i64) secret k {
+    let b: bool = k > 2 && a[0] > 1
+    mut r = a[0]
+    if b {
+        mut r = 1
+    }
+}
+fn main() (r: i64) {
+    let t: [i64] = make([i64], 4)
+    let c: chan<i64> = __chan_create(4)
+    mut r = pick(t, 1) + halve(4) + both(1, 2) + send(1, c) + kern(t, 3)
+}'
+compile_fails "secret_index" "$SECRET_MORE" "error: line 2: an index that is a secret (the cache tells which element is read), in pick"
+compile_fails "secret_divide" "$SECRET_MORE" "error: line 5: / on a secret (division takes longer for some numbers), in halve"
+compile_fails "secret_and" "$SECRET_MORE" "error: line 9: && on a secret (the right side runs for some values only), in both"
+compile_fails "secret_channel" "$SECRET_MORE" "error: line 13: a secret goes into a channel, which the checker does not follow, in send"
+TOTAL=$((TOTAL + 1))
+if grep -q "line 8:\|line 16:" "$TMPDIR/secret_and.log" || ! grep -q "line 18: an if on a secret, in kern" "$TMPDIR/secret_and.log"; then
+    echo "FAIL: secret_and_public - $(cat "$TMPDIR/secret_and.log")"
+    FAIL=$((FAIL + 1))
+else
+    echo "PASS: secret_and_public"
+    PASS=$((PASS + 1))
+fi
+compile_fails "secret_no_name" 'fn f(k: i64) (r: i64) secret {
+    mut r = k
+}' "error: line 1: secret needs the name of a parameter, not: {"
+compile_fails "secret_not_a_parameter" 'fn f(k: i64) (r: i64) secret j {
+    mut r = k
+}
+fn main() (r: i64) {
+    mut r = f(1)
+}' "error: line 1: secret names a parameter of the function, and this is none: j"
+compile_fails "secret_in_while" 'fn main() (r: i64) {
+    while r < 3 secret r {
+        mut r = r + 1
+    }
+}' "error: line 2: requires, ensures and secret stand after the results of a function, before its {"
+compile_fails "public_one_value" 'fn main() (r: i64) {
+    mut r = public(1, 2)
+}' "error: line 2: public takes one value: public(E)"
+
 # Contracts: requires, ensures with old(X), invariant and assert hold, or
 # end the program with the file and the line; the words are names
 # elsewhere.
@@ -4982,7 +5184,7 @@ fn main() (r: i64) { mut r = 0 }" "$3"
 contract_error not_bool 'fn f(x: i64) (r: i64) requires x { mut r = x }' 'line 1: expected bool, and this is i64'
 contract_error coro_ensures 'coro g(n: i64) (r: stream<i64>) ensures n > 0 { yield n }' 'line 1: a coroutine has no ensures: it gives its values with yield'
 contract_error invariant_of_fn 'fn f(x: i64) (r: i64) invariant x > 0 { mut r = x }' 'line 1: invariant stands after the condition of a while, before its {'
-contract_error requires_of_while 'fn f(x: i64) (r: i64) { while x > 0 requires x > 1 { mut r = 1 } }' 'line 1: requires and ensures stand after the results of a function, before its {'
+contract_error requires_of_while 'fn f(x: i64) (r: i64) { while x > 0 requires x > 1 { mut r = 1 } }' 'line 1: requires, ensures and secret stand after the results of a function, before its {'
 contract_error old_in_requires 'fn f(x: i64) (r: i64) requires old(x) > 0 { mut r = x }' 'line 1: old(X) stands in an ensures only'
 contract_error old_of_result 'fn f(x: i64) (r: i64) ensures r > old(r) { mut r = x }' 'line 1: old(X) is a value of the start of the function: X sees its parameters and the globals, not this name: r'
 contract_error old_empty 'fn f(x: i64) (r: i64) ensures old() > 0 { mut r = x }' 'line 1: old(X) needs the value X whose old value it is'

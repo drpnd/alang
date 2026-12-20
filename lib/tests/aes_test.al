@@ -71,7 +71,8 @@ fn main() (r: i64) {
             mut e = aes_key(ctx, bytes())
             let p: [u8] = bytes()
             let out: [u8] = make([u8], 16)
-            mut e = aes_block(ctx, p.ptr, out.ptr)
+            // the test shows what the key made of the block
+            mut e = aes_block(ctx, p.ptr, public(out.ptr))
             mut e = line(out)
         }
         if is(c, "seal") {

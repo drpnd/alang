@@ -541,8 +541,9 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
         }
         // the challenge
         mut e = buf8(w1, mu, 64)
+        // the challenge is a part of the signature
         let ct: i64 = sig.ptr
-        mut e = mldsa_h(w1, 64 + 768, ct, 48)
+        mut e = mldsa_h(w1, 64 + 768, public(ct), 48)
         mut e = mldsa_ball(c, ct)
         mut e = mldsa_ntt(c, z)
         // z = y + c s1, r0 = LowBits(w - c s2)
@@ -552,7 +553,8 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
             mut e = mldsa_mul(zj, c, mldsa_poly(w, 30 + j), 0)
             mut e = mldsa_back(zj, z)
             mut e = mldsa_addk(zj, zj, mldsa_poly(w, 47 + j), 1)
-            if mldsa_norm(zj) >= 524288 - 196 { mut ok = 0 }
+            // whether a try is refused may be known (FIPS 204, 3.6.3)
+            if public(mldsa_norm(zj) >= 524288 - 196) { mut ok = 0 }
         }
         let hints: i64 = 0
         for i in 0..6 {
@@ -565,20 +567,21 @@ fn mldsa_sign(sig: [u8], sk: [u8], msg: [u8], ctx: [u8], rnd: [u8]) (r: i64) {
                 let v: i64 = mldsa_low(cs2[t])
                 let m: i64 = v >> 63
                 mut v = (v ^ m) - m
-                if v >= 261888 - 196 { mut low = 1 }
+                mut low = low | (((261888 - 196 - 1 - v) >> 63) & 1)
             }
-            if low == 1 { mut ok = 0 }
+            if public(low == 1) { mut ok = 0 }
             let ct0: [i64] = mldsa_poly(w, 69 + i)
             mut e = mldsa_mul(ct0, c, mldsa_poly(w, 41 + i), 0)
             mut e = mldsa_back(ct0, z)
-            if mldsa_norm(ct0) >= 261888 { mut ok = 0 }
+            if public(mldsa_norm(ct0) >= 261888) { mut ok = 0 }
             // the hint: HighBits(w - c s2 + c t0) != HighBits(w - c s2)
             let h: [i64] = mldsa_poly(w, 76 + i)
             let sum: [i64] = mldsa_poly(w, 87)
             mut e = mldsa_addk(sum, cs2, ct0, 1)
             for t in 0..256 {
                 mut h[t] = 0
-                if mldsa_high(sum[t]) != mldsa_high(cs2[t]) {
+                // the hints are a part of the signature
+                if public(mldsa_high(sum[t]) != mldsa_high(cs2[t])) {
                     mut h[t] = 1
                     mut hints = hints + 1
                 }

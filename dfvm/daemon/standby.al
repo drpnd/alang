@@ -708,7 +708,7 @@ fn stand_look(g: *Graph, now: i64) (r: i64) {
             mut g.standby_state = 1
             mut q.bits = 0
             mut q.token = a.token
-            mut q.token_len = buf_cstr_len(a.token)
+            mut q.token_len = buf_cstr_len(public(a.token))
             mut q.url = a.url
             mut q.name = a.url
             mut r = far_url(q, a.url)
@@ -1462,7 +1462,9 @@ fn stand_put(g: *Graph, b: *Buf) (r: i64) {
     mut i = 0
     while i < g.nstandbys {
         mut r = put_text(b, g.standbys[i].url)
-        mut r = put_text(b, g.standbys[i].token)
+        // the record goes to the standby, encrypted: a token in it is
+        // no secret of time any more
+        mut r = put_text(b, public(g.standbys[i].token))
         mut i = i + 1
     }
     mut r = put_word(b, g.standby_no)
@@ -1483,7 +1485,7 @@ fn stand_put(g: *Graph, b: *Buf) (r: i64) {
         mut r = put_word(b, p.lost_times)
         mut r = put_word(b, p.again)
         mut r = put_text(b, p.url)
-        mut r = put_text(b, p.token)
+        mut r = put_text(b, public(p.token))
         mut r = put_text(b, p.why_lost)
         if p.kind == 3 {
             mut r = put_bytes(b, view([u8], i64(&p.key), 32))
@@ -1715,7 +1717,8 @@ fn get_part(g: *Graph) (r: i64) {
         mut p.token = get_text()
         mut p.why_lost = get_text()
         if p.token != 0 {
-            mut p.token_len = buf_cstr_len(p.token)
+            // its length may be known
+            mut p.token_len = buf_cstr_len(public(p.token))
             mut e = far_url(p, p.url)
         }
         if kind == 3 {

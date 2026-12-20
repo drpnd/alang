@@ -37,6 +37,10 @@
 //   let n: i64 = secure_send(s, fd, p, len)         // how much it took
 //   while secure_left(s) > 0 { ... secure_push(s, fd) ... }
 //
+// The compiler checks that the time all this takes does not depend on the
+// keys (secret, and public where the protocol lets a value be known:
+// SYNTAX.md, "Secrets and time").
+//
 // Nothing here waits: the sockets are without blocking (lib/net.al).  The
 // kernel functions below run on the web too (as WebAssembly), so x25519,
 // secure_seal, secure_open and the other pieces work in a page; only the
@@ -223,7 +227,7 @@ fn x25519_squares(h: [i64], f: [i64], n: i64, t: [i64]) (r: i64) {
 // out = k * u: the secret key k of 32 bytes and the public key u of the
 // other side give the secret that both have; u = 9 gives the public key of
 // k.  1, or 0 when the result is 0 (u is no proper key).
-fn x25519(out: [u8], k: [u8], u: [u8]) (r: i64) {
+fn x25519(out: [u8], k: [u8], u: [u8]) (r: i64) secret k {
     let mem: i64 = __malloc(16 * 80)
     let t: [i64] = view([i64], mem, 10)
     let x1: [i64] = view([i64], mem + 80, 10)
@@ -326,7 +330,8 @@ fn x25519(out: [u8], k: [u8], u: [u8]) (r: i64) {
     }
     mut r = __release(mem, 16 * 80)
     mut r = 1
-    if any == 0 {
+    // whether the result is 0 may be known: the handshake stops then
+    if public(any == 0) {
         mut r = 0
     }
 }
@@ -780,10 +785,11 @@ fn secure_stream(st: [u32], src: i64, dst: i64, n: i64) (r: i64) {
     let i: i64 = 0
     let e: i64 = whole / 8
     mut st[12] = 1
-    mut r = chacha20_blocks8(st, view([u32], src, e * 128), view([u32], dst, e * 128), e, view([u32], t, 136))
+    // what goes to dst is encrypted, or the text that was sent: no secret
+    mut r = chacha20_blocks8(st, view([u32], src, e * 128), public(view([u32], dst, e * 128)), e, view([u32], t, 136))
     mut st[12] = 1 + e * 8
     mut e = e * 8
-    mut r = chacha20_blocks(st, view([u32], src + e * 64, (whole - e) * 16), view([u32], dst + e * 64, (whole - e) * 16), whole - e)
+    mut r = chacha20_blocks(st, view([u32], src + e * 64, (whole - e) * 16), public(view([u32], dst + e * 64, (whole - e) * 16)), whole - e)
     if n > whole * 64 {
         while i < 8 {
             __mem_store(last + i * 8, 0)
@@ -792,7 +798,7 @@ fn secure_stream(st: [u32], src: i64, dst: i64, n: i64) (r: i64) {
         mut r = buf_copy(last, src + whole * 64, n - whole * 64)
         mut st[12] = 1 + whole
         mut r = chacha20_blocks(st, view([u32], last, 16), view([u32], last, 16), 1)
-        mut r = buf_copy(dst + whole * 64, last, n - whole * 64)
+        mut r = buf_copy(public(dst + whole * 64), last, n - whole * 64)
     }
 }
 
@@ -812,18 +818,19 @@ fn secure_state(p: i64, key: *Key32, nonce: i64) (r: [u32]) {
 }
 
 // Encrypt the n bytes at src into the n + 16 bytes at dst.
-fn secure_seal(key: *Key32, nonce: i64, ad: [u8], src: i64, n: i64, dst: i64) (r: i64) {
+fn secure_seal(key: *Key32, nonce: i64, ad: [u8], src: i64, n: i64, dst: i64) (r: i64) secret key {
     let p: i64 = __alloca(64)
     let st: [u32] = secure_state(p, key, nonce)
     mut r = secure_stream(st, src, dst, n)
-    mut r = secure_tag(st, ad, dst, n, dst + n)
+    // the tag is sent
+    mut r = secure_tag(st, ad, dst, n, public(dst + n))
     mut r = n + 16
 }
 
 // The text of the n bytes at src, which end with 16 that authenticate
 // them, into the n - 16 bytes at dst: 1, or 0 when they are not what the
 // other side has sent.
-fn secure_open(key: *Key32, nonce: i64, ad: [u8], src: i64, n: i64, dst: i64) (r: i64) {
+fn secure_open(key: *Key32, nonce: i64, ad: [u8], src: i64, n: i64, dst: i64) (r: i64) secret key {
     let tag: i64 = __alloca(16)
     let p: i64 = __alloca(64)
     mut r = 0
@@ -832,7 +839,8 @@ fn secure_open(key: *Key32, nonce: i64, ad: [u8], src: i64, n: i64, dst: i64) (r
         let e: i64 = secure_tag(st, ad, src, n - 16, tag)
         let a: i64 = __mem_load(tag) ^ __mem_load(src + n - 16)
         let b: i64 = __mem_load(tag + 8) ^ __mem_load(src + n - 8)
-        if (a | b) == 0 {
+        // whether the tag is right may be known: the other side learns it
+        if public((a | b) == 0) {
             mut e = secure_stream(st, src, dst, n - 16)
             mut r = 1
         }
@@ -1064,7 +1072,7 @@ fn secure_split(s: *Secure) (r: i64) {
 
 // A connection for the shared secret: connects is 1 on the side that has
 // connected.  0 without memory or random bytes.
-fn secure_new(connects: i64, secret: [u8]) (r: *Secure) {
+fn secure_new(connects: i64, secret: [u8]) (r: *Secure) secret secret {
     mut r = make(Secure)
     if r != 0 {
         mut r.connects = connects
@@ -1101,7 +1109,8 @@ fn secure_keys(s: *Secure) (r: i64) {
     let nine: *Key32 = __alloca(32)
     let ok: i64 = secure_random(i64(&s.own), 32)
     mut *nine = Key32 { a: 9 }
-    mut r = x25519(view([u8], &s.own_pub, 32), view([u8], &s.own, 32), view([u8], nine, 32))
+    // the public key is sent
+    mut r = x25519(public(view([u8], &s.own_pub, 32)), view([u8], &s.own, 32), view([u8], nine, 32))
     if ok == 0 {
         mut r = 0
     }
