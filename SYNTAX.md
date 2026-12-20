@@ -939,6 +939,31 @@ values from outside of them, from a function that a page calls later or
 from a thread that a node has started, says so with
 `let k: i64 = graph_keep()`, and is not stopped either.
 
+The compiler looks for such a state before the program runs. When the
+nodes of a graph may come to wait for each other, it says so, with who
+would wait for what (here for the graph of the guide,
+`docs/guide/concurrency.md`, "A graph that cannot go on"):
+
+    warning: line 15: the graph main may come to wait for ever: every node waits, and nothing will come
+      feed waits for room in the edge right
+      pair waits for a value of the edge left
+
+It tries every order in which the nodes may run and every way in which
+their data may decide (an `if`, how many times a loop turns, which values
+`filter` lets through), on a model of the graph: the sends and receives of
+each node, the sizes of the edges, the parts of the library as they work
+(in batches of up to 64; `merge` takes from every edge as values come),
+the copies of a node, the graphs in it. So the warning says that the
+graph may get there for some values; with `--strict-proofs`
+(`alang-verify --strict`) it is an error. A graph whose nodes and edges
+form no loop (a chain, a tree, `broadcast` to sinks) cannot get there:
+a node that waits for a value waits for the writers of its edge, which
+wait for other edges, and so on, a path that in a graph without loops ends
+at a node that does not wait. Not checked are a graph with a coroutine
+that yields, `spawn`, a group of hosts, copies or sizes that are no
+constants, channels that go into calls or variables, `graph_keep()`, and
+one with more than 200,000 states.
+
     coro send(out: chan<msg>, text: string) {
         let m: msg = msg_of(view([u8], text, __str_len(text)))
         let e: i64 = __chan_send_b(out, m)      // out has it now

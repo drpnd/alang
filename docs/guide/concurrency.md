@@ -760,6 +760,18 @@ graph main: every node waits, and nothing will come
   pair waits for a value of the edge left
 ```
 
+The compiler finds this before the program runs, and warns:
+
+```text
+warning: line 15: the graph main may come to wait for ever: every node waits, and nothing will come
+  feed waits for room in the edge right
+  pair waits for a value of the edge left
+```
+
+It tries every order in which the nodes may run and every way in which
+their data may decide, so it warns about a graph that may get there for
+some values (`SYNTAX.md`, "Graphs"). A chain or a tree of nodes cannot.
+
 The copies of a node that wait for the same are one line. This holds for
 a graph that runs in one process; a part of a graph on several hosts also
 waits for its daemon. A graph whose nodes get values from outside of them

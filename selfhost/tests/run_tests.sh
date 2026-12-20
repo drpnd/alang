@@ -4687,6 +4687,92 @@ fn main() (r: i64) {
 32
 26" exact
 
+# A graph that may wait for ever is a warning at compile time, with who
+# would wait for what, as the graph says when it runs into it
+echo ""
+echo "--- Graphs that wait for ever ---"
+WAITS='coro feed(left: chan<i64>, right: chan<i64>, n: i64) {
+    for i in 0..n {
+        if __chan_send_b(left, i) != 1 { break }
+        if __chan_send_b(right, i) != 1 { break }
+    }
+}
+coro pair(left: chan<i64>, right: chan<i64>, out: chan<i64>) {
+    let s: i64 = 0
+    for v in left { mut s = s + v }
+    for w in right { mut s = s + w }
+    let e: i64 = __chan_send_b(out, s)
+}'
+compile_warns "graph_waits_pair" "$WAITS
+graph main {
+    left = chan<i64>(8)
+    right = chan<i64>(8)
+    feed(100) |> (left, right)
+    (left, right) |> pair |> sink(\"stdout\")
+}" "warning: line 13: the graph main may come to wait for ever: every node waits, and nothing will come" yes
+TOTAL=$((TOTAL + 1))
+if grep -q "^  feed waits for room in the edge right$" "$TMPDIR/graph_waits_pair.log" \
+    && grep -q "^  pair waits for a value of the edge left$" "$TMPDIR/graph_waits_pair.log"; then
+    echo "PASS: graph_waits_who"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: graph_waits_who - $(cat "$TMPDIR/graph_waits_pair.log")"
+    FAIL=$((FAIL + 1))
+fi
+compile_warns "graph_waits_concat" "$WAITS
+graph main {
+    left = chan<i64>(8)
+    right = chan<i64>(8)
+    feed(100) |> (left, right)
+    (left, right) |> concat |> sink(\"stdout\")
+}" "the graph main may come to wait for ever" yes
+# a loop of edges that fills up, and one whose value only goes round
+LOOP='coro start(out: chan<i64>) {
+    let e: i64 = __chan_send_b(out, 1)
+}
+coro turn(from: chan<i64>, back: chan<i64>) {
+    for v in from {
+        let e: i64 = __chan_send_b(back, v)
+        TWICE
+    }
+}
+graph main {
+    a = chan<i64>(2)
+    b = chan<i64>(2)
+    c = chan<i64>(2)
+    start |> a
+    (a, c) |> merge |> b
+    b |> turn |> c
+}'
+compile_warns "graph_waits_loop" "${LOOP/TWICE/let f: i64 = __chan_send_b(back, v)}" "the graph main may come to wait for ever" yes
+compile_warns "graph_waits_not_loop" "${LOOP/TWICE/}" "wait for ever" no
+# what cannot wait for ever: a tree of parts and copies (no loop among
+# its nodes and edges), and a graph that gets values from outside
+# (graph_keep)
+compile_warns "graph_waits_not_tree" 'coro numbers(out: chan<i64>, n: i64) {
+    for i in 0..n {
+        if __chan_send_b(out, i) != 1 { break }
+    }
+}
+coro square(from: chan<i64>, to: chan<i64>) {
+    for v in from { let e: i64 = __chan_send_b(to, v * v) }
+}
+graph main {
+    a = chan<i64>(4)
+    b = chan<i64>(4)
+    numbers(100) |> square[3] |> broadcast |> (a, b)
+    a |> map(|x| x + 1) |> filter(|x| x > 3) |> sink("stdout")
+    b |> reduce(|x, s| x + s, 0) |> sink("stdout")
+}' "wait for ever" no
+compile_warns "graph_waits_keep" "$WAITS
+graph main {
+    let k: i64 = graph_keep()
+    left = chan<i64>(8)
+    right = chan<i64>(8)
+    feed(100) |> (left, right)
+    (left, right) |> pair |> sink(\"stdout\")
+}" "wait for ever" no
+
 # Contracts: requires, ensures with old(X), invariant and assert hold, or
 # end the program with the file and the line; the words are names
 # elsewhere.
