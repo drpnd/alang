@@ -471,3 +471,27 @@ public func ios_save(_ name: UnsafePointer<CChar>?, _ text: UnsafePointer<CChar>
 public func ios_log(_ text: UnsafePointer<CChar>?) {
     NSLog("%@", AlangHost.string(text))
 }
+
+// --- names ---
+
+@_cdecl("ios_resolve")
+public func ios_resolve(_ name: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    var hints = addrinfo()
+    hints.ai_family = AF_UNSPEC
+    hints.ai_socktype = SOCK_STREAM
+    var list: UnsafeMutablePointer<addrinfo>?
+    var lines: [String] = []
+    if getaddrinfo(AlangHost.string(name), nil, &hints, &list) == 0 {
+        var p = list
+        while let a = p {
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(a.pointee.ai_addr, a.pointee.ai_addrlen, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                let text = String(cString: host)
+                if !lines.contains(text) { lines.append(text) }
+            }
+            p = a.pointee.ai_next
+        }
+        freeaddrinfo(list)
+    }
+    return AlangHost.give(lines.joined(separator: "\n"))
+}

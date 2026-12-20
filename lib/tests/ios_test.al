@@ -10,6 +10,7 @@
 //   xcrun simctl launch --console-pty booted org.alang.ios_test
 
 import "lib/ios.al"
+import "lib/str.al"
 
 // the hooks of ios_test.swift
 extern fn test_describe(v: i64) (r: string)
@@ -354,6 +355,11 @@ fn test_data()
     same("nothing saved", ios_load("no such name"), "")
     ios_save("test", "")
     same("saved empty", ios_load("test"), "")
+    // names: localhost is 127.0.0.1 or ::1, an address is itself
+    let local: string = ios_resolve("localhost")
+    check("resolve localhost", str_find(local, "127.0.0.1", 0) >= 0 || str_find(local, "::1", 0) >= 0)
+    same("resolve an address", ios_resolve("192.0.2.1"), "192.0.2.1")
+    same("resolve no name", ios_resolve("no-such-name.invalid"), "")
 }
 
 fn main() (r: i64)

@@ -275,6 +275,16 @@ fn net_gone(fd: i64) (r: i64) {
     }
 }
 
+// Wait up to ms milliseconds (poll) until fd can be read (events 1) or
+// written (4, or 5 for either): true when it can.  This holds the thread,
+// for a program without coroutines; a coroutine waits with
+// io_wait_read(fd) and io_wait_write(fd) instead.
+fn net_wait(fd: i64, events: i64, ms: i64) (r: bool) {
+    let p: i64 = __alloca(16)
+    __mem_store(p, (fd & 4294967295) | (events << 32))
+    mut r = __poll(p, 1, ms) > 0
+}
+
 // The time of day: whole seconds since 1970-01-01 UTC.
 fn net_time() (r: i64) {
     mut r = __time_ns() / 1000000000

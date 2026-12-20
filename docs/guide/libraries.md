@@ -16,6 +16,7 @@ that before you use one.
 | `lib/buf.al` | byte buffers that grow | |
 | `lib/json.al` | JSON read into a tape of nodes, and written into buffers | buf |
 | `lib/net.al` | TCP sockets for coroutines, IPv4 and IPv6, access lists | |
+| `lib/dns.al` | names to addresses (A, AAAA) with the name servers of `/etc/resolv.conf` | net |
 | `lib/http.al` | the server side of HTTP/1.1 | buf, net |
 | `lib/ws.al` | the server side of WebSocket on a connection of `http.al` | buf, http |
 | `lib/proc.al` | start programs, wait for them, stop them; folders, timers | net |
@@ -29,7 +30,9 @@ that before you use one.
 | `lib/ed25519.al` | Ed25519 signatures | secure, sha512 |
 | `lib/p256.al` | the curve P-256: ECDSA with SHA-256, ECDH | buf, sha256 |
 | `lib/mldsa.al` | ML-DSA-65 signatures (post-quantum) | sha3 |
-| `lib/tls.al` | the server side of TLS 1.3 with post-quantum key exchange and certificates, for `http.al`, `ws.al` and any socket | http, secure, mlkem, p256, mldsa, aes, sha512 |
+| `lib/bigint.al`, `lib/rsa.al`, `lib/p384.al` | numbers of any size; the checks of RSA signatures (PKCS #1 v1.5, PSS) and of ECDSA on P-384 | sha256, sha512 |
+| `lib/x509.al` | certificates of X.509 and their chains up to the roots of the Web PKI | rsa, p384, p256, ed25519, mldsa, net, os |
+| `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, mldsa, aes, sha512, x509 |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
 | `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas | |
 
@@ -209,8 +212,22 @@ tries again.
 | `net_connect(a, port)`, `net_connected(fd)` | start a connection to the address `a`; whether it is up |
 | `net_recv(fd, p, n)`, `net_send(fd, p, n)` | bytes; 0 from `net_recv` at the end |
 | `net_close(fd)`, `net_gone(fd)` | close; whether the other end has gone |
+| `net_wait(fd, events, ms)` | without coroutines: wait (poll, which holds the thread) up to `ms` until `fd` can be read (1) or written (4) |
 | `net_peer(fd, a)`, `net_ip_text(a, out)` | the address of the other end; as text |
 | `net_acl_new()`, `net_acl_add(acl, allow, "10.0.0.0/8,fd00::/8")`, `net_acl_allows(acl, a)` | access lists (`*NetAcl`) |
+
+`lib/dns.al` turns a name into addresses: `dns_lookup(name, kind, out)`
+puts the A records (as IPv4-mapped addresses) and then the AAAA records
+of `name` into the `[NetIp]` `out` and gives how many (kind 4 or 6 asks
+for one kind only; -1 no such name, -2 no answer, -3 not a name, and
+`g_dns_err` in words). It asks the name servers of `/etc/resolv.conf`
+over UDP, and over TCP for an answer that does not fit, follows CNAMEs,
+and waits with poll (its `options timeout:` and `attempts:`), which holds
+the thread: look names up before the coroutines that need them. The text
+of an address is that address. Names of `/etc/hosts` and search domains
+are not used, and nothing is authenticated: TLS checks the server. On
+iOS, where an app has no `/etc/resolv.conf`, `ios_resolve(name)` of
+`lib/ios.al` asks the system.
 
 `lib/http.al` is the server side of HTTP/1.1 on top of it: a connection
 (`http_open(fd, max)`, a `*Http`) collects a request with `http_recv` until
@@ -418,7 +435,8 @@ have.
 
 ## TLS
 
-`lib/tls.al` is the server side of TLS 1.3 (RFC 8446 and 9846). It agrees
+`lib/tls.al` is TLS 1.3 (RFC 8446 and 9846), the server side and the
+client side ([below](#the-client-side)). The server agrees
 on keys that a quantum computer cannot read later: X25519MLKEM768 and
 SecP256r1MLKEM768 (RFC 10024) and MLKEM768 first, then x25519 and
 secp256r1 for older clients (`tls_classical(cfg, 0)` refuses those). A
@@ -497,6 +515,80 @@ the clients of OpenSSL 3.6, Python and deno (rustls), every group, every
 cipher suite, both kinds of certificates, KeyUpdate and input that is not
 right.
 
+### The client side
+
+`tls_client(cfg, name)` is the client side of a connection that is
+already up: freshly made with `net_connect`, or after STARTTLS of a
+protocol in plain text (read the server's answer to STARTTLS to its end
+first, and nothing more). The configuration gives the roots that the
+client trusts: `tls_config_system_roots(cfg)` (the system's file of them,
+`/etc/ssl/cert.pem` on macOS), `tls_config_roots_file(cfg, path)`, or a
+store of `lib/x509.al`. The handshake runs in `tls_recv` as on the
+server's side; `tls_recv_wait(t, fd, b, ms)` waits with poll for a
+program without coroutines. Then `tls_send`, `tls_recv` and `tls_close`.
+
+The client offers X25519MLKEM768 and x25519 at once, and secp256r1,
+SecP256r1MLKEM768 and MLKEM768 when the server asks for one; the three
+cipher suites; certificates of ECDSA (P-256, P-384), RSA (PSS, and
+PKCS #1 v1.5 in certificates), Ed25519 and ML-DSA-65. The name goes to
+the server (SNI) and is checked against the certificate (`x509_check` of
+`lib/x509.al`: the signatures up to a root, the times, the uses, the
+constraints, and the name in subjectAltName, with a wildcard for the first
+label only). When something is wrong the handshake fails (-2) and
+`g_tls_err` and `tls_alert(t)` say why (42 bad_certificate, 45
+certificate_expired, 48 unknown_ca). It has been tried with the IMAP and
+SMTP servers of Gmail, Outlook, Yahoo, Fastmail and iCloud. Not there:
+TLS 1.2, resumption, certificates of the client.
+
+<!-- check: compile -->
+```alang
+import "lib/tls.al"
+import "lib/dns.al"
+import "lib/str.al"
+
+// The greeting of an IMAP server over TLS (port 993).
+fn main() (r: i64) {
+    mut r = 1
+    let cfg: *TlsConfig = tls_config()
+    if tls_config_system_roots(cfg) <= 0 { return }
+    let addrs: [NetIp] = make([NetIp], 8)
+    if dns_lookup("imap.example.com", 0, addrs) <= 0 { return }
+    let fd: i64 = net_connect(&addrs[0], 993)
+    if fd < 0 || !net_wait(fd, 4, 5000) || net_connected(fd) != 0 { return }
+    let t: *Tls = tls_client(cfg, "imap.example.com")
+    let b: *Buf = make(Buf)
+    let e: i64 = buf_init(b, 4096)
+    // the handshake, then "* OK ..."
+    let k: i64 = 0 - 1
+    while (tls_ready(t) == 0 || buf_len(b) == 0) && k != 0 - 2 && k != 0 {
+        mut k = tls_recv_wait(t, fd, b, 10000)
+    }
+    if tls_ready(t) == 0 {
+        println(g_tls_err)
+        return
+    }
+    println(str_from(buf_view(b)))
+    let bye: [u8] = str_bytes("a1 LOGOUT\r\n")
+    mut k = tls_send(t, fd, bye.ptr, bye.len)
+    mut e = tls_close(t, fd)
+    mut e = net_close(fd)
+    mut r = 0
+}
+```
+
+`lib/x509.al` also stands on its own: `x509_store()` and
+`x509_store_pem`, `x509_store_file` or `x509_system_roots` make a store of
+roots, `x509_check(store, chain, name, now)` checks a chain (DER, the
+server's certificate first) and gives 0 or what is wrong (1 not a
+certificate, 2 no way to a root, 3 not valid at `now`, 4 not for the name,
+5 not for a server), and `x509_parse` gives the parts of one certificate.
+Revocation (OCSP, CRLs) and the logs of Certificate Transparency are not
+checked. `lib/tests/tls_client_check.py` checks the client with openssl
+s_server (every group, suite and kind of key, KeyUpdate, a request for a
+certificate), the server of `lib/tls.al`, Python's ssl after STARTTLS, and
+servers that are wrong; `x509_check.py` with chains that openssl makes;
+`dns_check.py` with name servers in Python.
+
 A certificate of ML-DSA-65 for a test, with OpenSSL 3.5 or later:
 
 ```bash
@@ -536,8 +628,8 @@ Not libraries, but code to copy from or import by path:
 Write these yourself, or ask for them in the repository:
 
 - an HTTP client (connect with `net_connect` and write the request into a
-  buffer; `dfvm/daemon/graph.al` does so), the client side of TLS (the
-  server side is `lib/tls.al`), DNS (addresses are IP addresses);
+  buffer, over `tls_client` for HTTPS; `dfvm/daemon/graph.al` does so);
+  TLS 1.2; the names of `/etc/hosts` in `lib/dns.al`;
 - hash tables, sorted maps, sorting (a slice and a loop, or an array of
   keys and `__mem_load`);
 - formatting floats as text (`print_fixed` in

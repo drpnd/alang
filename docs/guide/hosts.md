@@ -415,7 +415,10 @@ open Counter.xcodeproj
   (`segmented`, `wheel`, ...), `list` (`plain`, `grouped`), and `scheme`
   (`dark`, `light`) of `ios_root()`. The root has a padding of 16.
 - Also timers (`ios_after`, `ios_every`, `ios_frame`, `ios_stop`),
-  `ios_load`/`ios_save` (text the app keeps), `ios_log`.
+  `ios_load`/`ios_save` (text the app keeps), `ios_log`, and
+  `ios_resolve(name)`: the addresses of a DNS name from the system's
+  resolver, one line of text each, for an app (which has no
+  `/etc/resolv.conf` for `lib/dns.al`).
 
 ### Drawing
 

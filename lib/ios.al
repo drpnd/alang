@@ -199,6 +199,14 @@ extern fn ios_save(name: string, text: string) (r: bool)
 // xcrun simctl spawn booted log stream).
 extern fn ios_log(text: string)
 
+// The addresses of a DNS name from the resolver of the system
+// (getaddrinfo), which is what an app on iOS has instead of
+// /etc/resolv.conf: one line of text for each address ("192.0.2.1",
+// "2001:db8::1"), "" when there is none.  net_ip_parse of lib/net.al reads
+// each line; lib/dns.al does the same elsewhere.  It waits for the
+// answer, so call it away from the main thread when it may take long.
+extern fn ios_resolve(name: string) (r: string)
+
 // --- the way back ---
 
 // AlangKit calls every handler through this function.
