@@ -114,7 +114,8 @@ every push.
   and the text of numbers in `dfvm_rt.al` are compiled first by the
   seed, so they use only what the seed's compiler knows. To use something
   newer there, first make a commit with it in the compiler, tag it, and
-  name that tag in `selfhost/SEED`. The code still keeps to what the C
+  name that tag in `selfhost/SEED`; push the tag before the commit that
+  names it (CI builds the seed from the tag at once). The code still keeps to what the C
   bootstrap knew: `let` with a type and a value, `mut NAME = ...` for
   every assignment, results named in the signature
   (`fn f(a: i64) (r: i64)`), memory through `__mem_load`, `__mem_store`,

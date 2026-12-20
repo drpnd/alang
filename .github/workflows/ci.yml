@@ -8,7 +8,9 @@
 # write the two tools for Linux, which the Linux job takes to check the
 # fixed point there and to run the suites.
 #
-# The seed is built from a tag, so push the tags too (git push --tags).
+# The seed is built from a tag, so push the tags too (git push --tags), and
+# a new tag before the commit whose selfhost/SEED names it: a run that
+# starts first does not find it.
 #
 # .github/ci-step.sh runs each suite and turns its result into an
 # annotation of the run (the counts, or the FAIL lines and the end of the
