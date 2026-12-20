@@ -301,6 +301,9 @@ let g_stmt_lead: i64 = 0        // - ( or [ that began a statement (check_used)
 let g_dfvm_stmt_line: i64 = 0   // the line of the statement being written
 let g_enum_n: i64 = 0           // the number of enums (parse_enum_decl)
 let g_en_name: i64 = 0          // their names, from 1
+let g_en_str: i64 = 0           //   as text, for messages
+let g_en_line: i64 = 0          //   the lines of their declarations
+let g_en_words: i64 = 0         //   the words of a value (en_words)
 let g_kv_safe: i64 = 0          // see "Kernel functions"
 
 // The fields of all structs, those of one struct one after the other: the
@@ -8784,6 +8787,8 @@ fn parse_enum_decl() (r: i64)
     mut r = advance()
     if cur_type() == 1 {
         __mem_store(g_en_name + g_enum_n * 8, str_hash(cur_val()))
+        __mem_store(g_en_str + g_enum_n * 8, cur_val())
+        __mem_store(g_en_line + g_enum_n * 8, line)
         mut r = advance()
     } else {
         mut r = unexpected("expected the name of the enum")
@@ -9397,6 +9402,7 @@ fn type_code(ty: i64) (r: i64)
     mut r = 0
     if ty >= 64 {
         if ty_kind(ty) == TYK_STRUCT || ty_kind(ty) == TYK_SLICE { mut r = ty }
+        if code_is_enum(ty) == 1 { mut r = ty }
     }
     if ty == TY_F64 { mut r = 1 }
     if ty == TY_F32 { mut r = 2 }
@@ -9486,7 +9492,19 @@ fn code_is_struct(t: i64) (r: i64)
 // struct.
 fn code_is_wide(t: i64) (r: i64)
 {
-    mut r = code_is_slice(t) + code_is_struct(t)
+    mut r = code_is_slice(t) + code_is_struct(t) + code_is_enum(t)
+}
+
+// 1 when t is an enum of more than one word: one of its variants holds a
+// value (en_words).
+fn code_is_enum(t: i64) (r: i64)
+{
+    mut r = 0
+    if t >= 64 {
+        if __mem_load(g_ty_kind + t * 8) == TYK_ENUM {
+            if en_words(__mem_load(g_ty_a + t * 8)) > 1 { mut r = 1 }
+        }
+    }
 }
 
 // The bytes of one element of the slice type c.
@@ -9635,6 +9653,34 @@ fn type_words(t: i64) (r: i64)
     mut r = 1
     if code_is_slice(t) == 1 { mut r = 2 }
     if code_is_struct(t) == 1 { mut r = st_size(ty_of(t)) / 8 }
+    if ty_kind(t) == TYK_ENUM { mut r = en_words(ty_of(t)) }
+}
+
+// The words of a value of the enum number en: the number of its variant,
+// then the words of the value of the variant that holds the largest one
+// (a value of an enum used to be the address of new memory, which was
+// never given back).  1 for an enum whose variants hold no value.
+fn en_words(en: i64) (r: i64)
+{
+    let i: i64 = 0
+    let w: i64 = 0
+    mut r = __mem_load(g_en_words + en * 8)
+    if r == -1 {
+        mut r = error_at(__mem_load(g_en_line + en * 8), "an enum cannot hold itself (a variant may hold its address, *NAME)", __mem_load(g_en_str + en * 8))
+        mut r = 1
+    }
+    if r == 0 {
+        __mem_store(g_en_words + en * 8, -1)
+        mut r = 1
+        while i < g_enum_count {
+            if __mem_load(g_enum_of + i * 8) == en && __mem_load(g_enum_has_arg + i * 8) == 1 {
+                mut w = 1 + type_words(__mem_load(g_enum_ty + i * 8))
+                if w > r { mut r = w }
+            }
+            mut i = i + 1
+        }
+        __mem_store(g_en_words + en * 8, r)
+    }
 }
 
 fn glob_add(name: string) (r: i64)
@@ -9995,6 +10041,9 @@ fn init_parser1() (r: i64)
     mut g_sf_off = malloc(65536)
     mut g_sf_ty = malloc(65536)
     mut g_en_name = malloc(65536)
+    mut g_en_str = malloc(65536)
+    mut g_en_line = malloc(65536)
+    mut g_en_words = malloc(65536)
     mut g_ty_kind = malloc(65536)
     mut g_ty_a = malloc(65536)
     mut g_ty_name = malloc(65536)
@@ -11906,6 +11955,8 @@ fn ty_is_addr(t: i64) (r: i64)
     mut k = ty_kind(t)
     if t == TY_STR || t == TY_MSG || t == TY_FN { mut r = 1 }
     if k >= TYK_ENUM && k <= TYK_FN { mut r = 1 }
+    // the words of a variant and its value
+    if code_is_enum(t) == 1 { mut r = 0 }
 }
 
 // 1 for a type that nothing is checked against: not known, or a type
@@ -12694,10 +12745,14 @@ fn ck_compare(line: i64, v: i64, a: i64, b: i64) (r: i64)
                 if ta != tb { mut r = ck_mismatch(line, ta, tb, 0) }
             } else {
                 if ty_is_int(ta) + ty_is_float(ta) == 0 || ty_is_int(tb) + ty_is_float(tb) == 0 {
+                    if ty_kind(ta) == TYK_ENUM || ty_kind(tb) == TYK_ENUM {
+                        mut r = error_at(line, "the value of an enum is taken apart by match, not compared", 0)
+                    } else {
                     if ta == tb {
                         mut r = error_at(line, "values of this type are not compared as a whole; compare their fields or elements", ty_name(ta))
                     } else {
                         mut r = ck_mismatch(line, ta, tb, 0)
+                    }
                     }
                 } else {
                     if eq == 0 && (ta == TY_U64 || tb == TY_U64) { mut r = ck_mixed(line, a, b) }
@@ -12854,6 +12909,10 @@ fn ck_try(nd: i64) (r: i64)
             }
         }
     } else {
+        if ty_is_any(t) == 1 && en_words(en) > 1 {
+            // one word of no known type cannot be the words of the Result
+            mut r2 = error_at(line, "? takes a value whose type is the Result; give it the type first (let v: Result = ...)", 0)
+        }
         mut t = ty_enum(en)
         if g_ck_coro == 1 {
             mut r2 = error_at(line, "? returns from a function, and a coroutine yields its values: take the Result apart with match", 0)
@@ -14360,7 +14419,9 @@ fn ck_match(nd: i64) (r: i64)
             mut g = eg_mget(g_ck_vars, str_hash(ast_field(c, g_ast_val)))
             if g >= 0 {
                 mut bt = __mem_load(g_enum_ty + g * 8)
-                if ty_is_any(t) == 0 && t != TY_I64 && t != ty_enum(__mem_load(g_enum_of + g * 8)) {
+                // a number is the variant of an enum whose variants hold
+                // no value
+                if ty_is_any(t) == 0 && (t != TY_I64 || en_words(__mem_load(g_enum_of + g * 8)) > 1) && t != ty_enum(__mem_load(g_enum_of + g * 8)) {
                     mut r = ck_mismatch(ast_line(c), t, ty_enum(__mem_load(g_enum_of + g * 8)), ast_field(c, g_ast_val))
                 }
             }
@@ -15404,8 +15465,9 @@ fn dfvm_expr_s(nd: i64) (r: i64)
             if k == 3 {
                 let off: i64 = 0
                 if enum_lookup(v) >= 0 {
-                    // a variant without a value
-                    mut r = dfvm_enum_new(v, 0)
+                    // a variant without a value: its number, where one
+                    // word is wanted
+                    mut r = dfvm_enum_push(v, 0, 1)
                 } else {
                 mut off = var_lookup(v)
                 if off >= 0 {
@@ -16366,12 +16428,7 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
         mut r = 0
     } else {
     if enum_lookup(sname) >= 0 {
-        mut r = 0
-        if first_arg > 0 {
-            mut r = enum_ty_lookup(sname)
-            mut r = dfvm_variant_value(dfvm_arg(first_arg, 0), r)
-        }
-        mut r = dfvm_enum_new(sname, r)
+        mut r = dfvm_enum_push(sname, first_arg, 1)
         mut g_dfvm_left = 1
     } else {
         if dfvm_value_call(sname, first_arg) == 1 {
@@ -17110,11 +17167,12 @@ fn dfvm_place(nd: i64) (r: i64)
         mut r = 2
     }
     if k == 43 {
-        // e?: what Ok holds, in the memory of the Result
+        // e?: what Ok holds, in the words of the Result behind the first
         mut r = dfvm_try(nd)
-        mut r = dfvm_push_name("__dfvm_q")
+        mut g_pl_name = "__dfvm_q"
         mut g_pl_off = 8
-        mut r = 2
+        mut g_pl_tmp = 1
+        mut r = 1
     }
 }
 
@@ -17640,6 +17698,12 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
             mut r = error_at(ast_line(nd), "the types differ; expected", slice_code_name(want))
         }
     }
+    if (k == 3 || k == 4) && code_is_enum(t) == 1 && enum_lookup(v) >= 0 {
+        // a variant, with its value or without
+        mut r = 0
+        if k == 4 { mut r = ast_field(nd, g_ast_a) }
+        mut r = dfvm_enum_push(v, r, 0)
+    } else {
     if k == 3 || k == 7 || k == 8 || k == 34 || k == 43 {
         mut p = dfvm_place(nd)
         if p == 0 { mut r = compile_error("undefined variable", v) }
@@ -17707,6 +17771,7 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
             mut r = dfvm_ins_i64(0)
             mut n = n - 1
         }
+    }
     }
     }
     }
@@ -17881,52 +17946,70 @@ fn dfvm_variant_value(nd: i64, t: i64) (r: i64)
     mut r = type_words(t)
 }
 
-// A new value of the enum variant name, with the value of nargs words that it
-// holds on the stack.  The result is the address of new memory: the number
-// of the variant, then the words of its value.
-fn dfvm_enum_new(name: i64, nargs: i64) (r: i64)
+// A value of the enum variant name on the stack, as the words of its enum
+// (en_words): the number of the variant first, then the words of the value
+// that it holds (the first argument of first_arg, or none), then 0 for the
+// rest.  An enum whose variants hold no value is one word, the number.
+// With one 1 only the first word stays, as a call that gives several
+// leaves it where one word is wanted.
+fn dfvm_enum_push(name: i64, first_arg: i64, one: i64) (r: i64)
 {
-    let e: i64 = 0
-    mut e = dfvm_temp("__dfvm_e")
-    mut r = dfvm_ins_i64(8 + nargs * 8)
-    mut r = dfvm_ins_builtin(97, 1)
-    mut r = dfvm_ins_slot(65, e, "__dfvm_e")
-    mut r = dfvm_mem_pop("__dfvm_e", 8, nargs)
-    mut r = dfvm_ins_slot(64, e, "__dfvm_e")
+    let n: i64 = 0
+    let w: i64 = 0
+    mut w = en_words(enum_of_variant(name))
     mut r = dfvm_ins_i64(enum_lookup(name))
-    mut r = dfvm_ins_mem(1, 0)
-    mut r = dfvm_ins_slot(64, e, "__dfvm_e")
+    if first_arg > 0 {
+        mut n = dfvm_variant_value(dfvm_arg(first_arg, 0), enum_ty_lookup(name))
+    }
+    mut n = n + 1
+    while n < w {
+        mut r = dfvm_ins_i64(0)
+        mut n = n + 1
+    }
+    if one == 1 {
+        while w > 1 {
+            mut r = dfvm_ins(68)
+            mut w = w - 1
+        }
+    }
     mut r = 0
 }
 
-// e? (node 43; ck_try): the Result e goes into the hidden local
-// __dfvm_q, and when it is Err (the number of the variant is the value of
-// the node) the function returns it, as return e does.  Nothing is left on
-// the stack; what Ok holds lies 8 bytes behind the address in __dfvm_q.
-// A ? inside e is done with __dfvm_q before this one sets it.
+// e? (node 43; ck_try): the words of the Result e go into the hidden
+// locals __dfvm_q, __dfvm_q.8, ..., and when it is Err (the number of the
+// variant, in the first word, is the value of the node) the function
+// returns them, as return e does.  Nothing is left on the stack; what Ok
+// holds is in __dfvm_q.8 and on.  A ? inside e is done with __dfvm_q
+// before this one sets it.
 fn dfvm_try(nd: i64) (r: i64)
 {
-    let q: i64 = 0
+    let w: i64 = 0
+    let c: i64 = 0
     let h: i64 = 0
-    mut r = dfvm_expr(ast_field(nd, g_ast_a))
-    mut q = dfvm_temp("__dfvm_q")
-    mut r = dfvm_ins_slot(65, q, "__dfvm_q")
-    mut r = dfvm_ins_slot(64, q, "__dfvm_q")
-    mut r = dfvm_ins_mem(0, 0)
+    mut c = type_code(ty_at(ast_field(nd, g_ast_a)))
+    mut w = code_words(c)
+    mut r = dfvm_words_decl("__dfvm_q", w)
+    if w > 1 {
+        mut r = dfvm_wide_push(ast_field(nd, g_ast_a), c)
+    } else {
+        mut r = dfvm_expr(ast_field(nd, g_ast_a))
+    }
+    mut r = dfvm_words_pop("__dfvm_q", 0, w)
+    mut r = dfvm_push_name("__dfvm_q")
     mut r = dfvm_ins_i64(ast_field(nd, g_ast_val))
     mut r = dfvm_ins(32)
     mut h = dfvm_br_fwd(82)
     if g_dfvm_ens > 0 {
         // the Err is the result that the ensures see
         if dfvm_res_slot() >= 0 {
-            mut r = dfvm_ins_slot(64, q, "__dfvm_q")
-            mut r = dfvm_ins_slot(65, dfvm_res_slot(), extract_name(g_dfvm_rets))
+            mut r = dfvm_words_push("__dfvm_q", 0, w)
+            mut r = dfvm_words_pop(extract_name(g_dfvm_rets), 0, w)
         }
         mut r = dfvm_contracts(g_dfvm_ens, 2)
     }
-    mut r = dfvm_ins_slot(64, q, "__dfvm_q")
+    mut r = dfvm_words_push("__dfvm_q", 0, w)
     mut r = dfvm_rgn_free(0)
-    mut r = dfvm_ret(1)
+    mut r = dfvm_ret(w)
     mut r = dfvm_br_here(h)
     mut r = 0
 }
@@ -18081,7 +18164,8 @@ fn dfvm_match(nd: i64) (r: i64)
     let body: i64 = 0
     let what: i64 = 0
     let mname: string = 0
-    let moff: i64 = 0
+    let mc: i64 = 0
+    let mw: i64 = 0
     mut r = dfvm_match_check(nd, __mem_load(g_ast_c + nd * 8))
     mut cases = __mem_load(g_ast_b + nd * 8)
     while cases > 0 {
@@ -18089,10 +18173,19 @@ fn dfvm_match(nd: i64) (r: i64)
         mut cases = __mem_load(g_ast_b + cases * 8)
     }
     mut ends = malloc(n * 8 + 8)
-    mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
-    mut mname = dfvm_field_slot_name("__dfvm_m", g_dfvm_match_depth)
-    mut moff = dfvm_temp(mname)
-    mut r = dfvm_ins_slot(65, moff, mname)
+    // the value in the hidden locals of this depth: __dfvm_m0, and
+    // __dfvm_m0.8, ... for the words of an enum whose variants hold values
+    mut mc = dfvm_type(__mem_load(g_ast_a + nd * 8))
+    mut mw = 1
+    if code_is_enum(mc) == 1 { mut mw = code_words(mc) }
+    mut mname = str_join("__dfvm_m", int_text(g_dfvm_match_depth))
+    mut r = dfvm_words_decl(mname, mw)
+    if mw > 1 {
+        mut r = dfvm_wide_push(__mem_load(g_ast_a + nd * 8), mc)
+    } else {
+        mut r = dfvm_expr(__mem_load(g_ast_a + nd * 8))
+    }
+    mut r = dfvm_words_pop(mname, 0, mw)
     mut g_dfvm_match_depth = g_dfvm_match_depth + 1
     mut cases = __mem_load(g_ast_b + nd * 8)
     while cases > 0 {
@@ -18104,16 +18197,14 @@ fn dfvm_match(nd: i64) (r: i64)
         mut what = __mem_load(g_ast_c + c * 8)
         mut nextp = 0 - 1
         if what == 0 {
-            mut r = dfvm_ins_slot(64, moff, mname)
-            mut r = dfvm_ins_mem(0, 0)
+            // the number of the variant is the first word
+            mut r = dfvm_push_name(mname)
             mut r = dfvm_ins_i64(enum_lookup(pat))
             mut r = dfvm_ins(32)
             mut nextp = dfvm_br_fwd(82)
             if bind > 0 {
                 mut n = type_words(ty_at(c))
-                mut r = dfvm_ins_slot(64, moff, mname)
-                mut g_pl_off = 8
-                mut r = dfvm_mem_push(n, 0)
+                mut r = dfvm_words_push(mname, 8, n)
                 mut r = dfvm_words_decl(bind, n)
                 mut r = var_type_add(bind, type_code(ty_at(c)))
                 mut r = dfvm_words_pop(bind, 0, n)
@@ -18123,7 +18214,7 @@ fn dfvm_match(nd: i64) (r: i64)
             if __mem_load(g_ast_kind + what * 8) == 2 {
                 mut r = dfvm_expr(emit_call("__str_eq", gp_args(emit_ident(mname), what, 0)))
             } else {
-                mut r = dfvm_ins_slot(64, moff, mname)
+                mut r = dfvm_push_name(mname)
                 mut r = dfvm_expr(what)
                 mut r = dfvm_ins(32)
             }

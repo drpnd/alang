@@ -5075,6 +5075,133 @@ fn main() (r: i64) {
     mut r = 0
 }' "1 6 24"
 
+# A value of an enum is its words: the number of its variant, then the
+# value that the variant holds (it was the address of new memory, which was
+# never given back).  Variants that hold structs, slices and floats, in
+# slices, fields, channels and closures, ? and a value of all 0.
+compile_and_run "enum_values" 'struct Point { x: i64, y: i64 }
+enum Shape { Dot(Point), Line([i64]), Circle(f64), Nothing }
+enum Color { Red, Green, Blue }
+enum Result<T, E> { Ok(T), Err(E) }
+struct Holder { s: Shape, n: i64 }
+fn area(s: Shape) (r: f64) {
+    match s {
+        Dot(p) => mut r = f64(p.x * p.y),
+        Line(xs) => mut r = f64(xs.len),
+        Circle(rad) => mut r = rad * rad * 3.0,
+        Nothing => mut r = 0.0
+    }
+}
+fn make_shape(k: i64) (r: Shape) {
+    if k == 0 { return Dot(Point { x: 3, y: 4 }) }
+    if k == 1 { return Line([1, 2, 3, 4, 5]) }
+    if k == 2 { return Circle(1.5) }
+    Nothing
+}
+fn half(n: i64) (r: Result) {
+    if n % 2 != 0 { return Err("odd") }
+    Ok(n / 2)
+}
+fn quarter(n: i64) (r: Result) {
+    let h: i64 = half(n)?
+    Ok(half(h)?)
+}
+fn show(r: Result) {
+    match r {
+        Ok(v) => println(v),
+        Err(e) => {
+            let s: string = e
+            println(s)
+        }
+    }
+}
+fn main() (r: i64) {
+    for k in 0..4 {
+        println(area(make_shape(k)))
+    }
+    let shapes: [Shape] = make([Shape], 3)
+    mut shapes[1] = Circle(2.0)
+    mut shapes[2] = make_shape(0)
+    for s in shapes {
+        println(area(s))
+    }
+    let h = Holder { s: Line([7, 8]), n: 5 }
+    println(area(h.s))
+    let c: Color = Green
+    match c {
+        Red => println("red"),
+        Green => println("green"),
+        Blue => println("blue")
+    }
+    show(quarter(12))
+    show(quarter(6))
+    show(quarter(5))
+    let ch: chan<Shape> = __chan_create(4)
+    let ok = __chan_send(ch, Circle(1.0))
+    let got: Shape = __chan_recv(ch)
+    println(area(got))
+    let f = |k: i64| make_shape(k)
+    println(area(f(1)))
+    let e: Shape
+    println(area(e))
+    mut r = 0
+}' "12.0 5.0 6.75 0.0 0.0 12.0 12.0 2.0 green 3 odd odd 3.0 5.0 0.0"
+# ten million Results take no memory
+compile_and_run "enum_values_take_no_memory" 'enum Result { Ok(i64), Err(string) }
+fn parse(c: i64) (r: Result) {
+    if c < 0 { return Err("neg") }
+    Ok(c)
+}
+fn main() (r: i64) {
+    let t: i64 = 0
+    for i in 0..10000000 {
+        match parse(i) {
+            Ok(v) => mut t = t + v,
+            Err(e) => mut t = t - 1
+        }
+    }
+    println(t)
+    println(__mem_peak() < 20000000)
+    mut r = 0
+}' "49999995000000 1"
+compile_and_run "enum_through_an_address" 'enum List { Cons(*Cell), Nil }
+struct Cell { v: i64, rest: List }
+fn sum(l: List) (r: i64) {
+    match l {
+        Cons(c) => mut r = c.v + sum(c.rest),
+        Nil => mut r = 0
+    }
+}
+fn main() (r: i64) {
+    let a = make(Cell)
+    mut a.v = 5
+    mut a.rest = Nil
+    let b = make(Cell)
+    mut b.v = 7
+    mut b.rest = Cons(a)
+    println(sum(Cons(b)))
+    let e = make(List)
+    mut *e = Cons(a)
+    println(sum(*e))
+    mut r = 0
+}' "12 5"
+compile_fails "enum_holds_itself" 'enum List { Cons(List), Nil }
+fn main() (r: i64) { let l = Nil mut r = 0 }' \
+    "line 1: an enum cannot hold itself (a variant may hold its address, \*NAME): List"
+compile_fails "enum_from_a_number" 'enum Result { Ok(i64), Err(string) }
+fn main() (r: i64) {
+    let n: i64 = 5
+    match n {
+        Ok(v) => println(v),
+        Err(e) => println(0)
+    }
+    mut r = 0
+}' "line 5: expected i64, and this is Result: Ok"
+compile_fails "try_of_a_word_without_type" 'enum Result { Ok(i64), Err(string) }
+fn g(h: i64) (r: Result) { let x: i64 = __call_fn(h, 1)? Ok(x) }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: ? takes a value whose type is the Result; give it the type first"
+
 set -e
 
 echo ""

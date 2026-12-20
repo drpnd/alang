@@ -638,7 +638,7 @@ written in the source an `f64`.
 | a float | a whole number | an error; `i64(x)` drops what is behind the point |
 | `bool` | a whole number | 0 or 1 |
 | a whole number | `bool` | an error; write `x != 0` |
-| `i64` | `string`, `*T`, `chan<T>`, `msg`, an enum, a function value | taken as the address; of the numbers in the source only 0 is one, the address of nothing |
+| `i64` | `string`, `*T`, `chan<T>`, `msg`, an enum whose variants hold no value, a function value | taken as the address (for the enum, the number of the variant); of the numbers in the source only 0 is one, the address of nothing |
 | one of those | `i64` | an error, except for a function value; `i64(x)` is the address |
 
 `TYPE(x)` is `x` as a value of that type, for the types in the first five
@@ -1570,6 +1570,16 @@ first one that fits:
   the arm. `Square(_)` leaves the value out. `_` takes everything else.
   A variant holds at most one value, of any type: a number, a struct, a
   slice (`enum Shape { Dot(Point), Outline([Point]), None }`).
+- A value of an enum is a value like a struct, and takes no memory: the
+  number of its variant, then the words of the value that the variant
+  holds, as many as the largest value of a variant takes (a `Dot(Point)`
+  of the enum above is three words, and so is `None`). It is copied by
+  assignments, as an argument and a result, into fields, elements,
+  channels and closures. A value whose words are all 0 (`let s: Shape`,
+  an element of `make([Shape], n)`) is the first variant with a value of
+  0. An enum whose variants hold no value is one word, the number of the
+  variant, which `i64(c)` gives. An enum cannot hold itself; a variant may
+  hold the address of one (`*List`, from `make(List)`).
 - The patterns of one `match` are all numbers, all strings, or all variants
   of one enum.
 - An arm is one statement or a block. Arms are separated by `,` or a new

@@ -135,7 +135,7 @@ each is an error with its line:
 - Nothing is freed for you outside a `region { }`. `make(T)`,
   `make([T], n)`, `__malloc` and joined strings stay until the program
   ends; `free(p)`, `free(xs)` and `__release(p, n)` give them back. Enum
-  values with fields take 16 bytes each, never freed.
+  values are values, like structs, and take no memory.
 - What is made in a `region { }` goes at its end, so it cannot leave:
   a string or slice of the region cannot go into a variable from before
   it, out with `return`, into a channel or to `free`; the compiler says

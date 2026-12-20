@@ -2270,15 +2270,17 @@ of `source` and `sink` are the system calls by name (`os_open`,
 `os_create`, `os_read`, `os_write`) and the socket builtins, so the same
 assembly runs on every system.
 
-An enum value is the address of new memory from `alloc_record`: the number
-of the variant and, from offset 8 on, the words of the value of a variant
-that has one. It is never given back.
-`match` keeps the value in a hidden local (`__dfvm_m`, and `__dfvm_m.1`
-and so on for a match inside a match) and compares it case by case: the
-number of the variant, the value itself for numbers (`i64.eq`), or the text
-for strings (`str_eq`). It stores the argument of a variant in the local a
-case names in parentheses. The code of the case `_` follows without a
-comparison. When no case fits nothing happens.
+An enum value is words, as a struct is: the number of the variant, then
+the words of the value of the variant that holds one, and 0 for the words
+that the largest value of a variant takes and this one does not. An enum
+whose variants hold no value is one word. No memory is taken.
+`match` keeps the value in hidden locals (`__dfvm_m0`, `__dfvm_m0.8`, ...,
+and `__dfvm_m1` and so on for a match inside a match) and compares it case
+by case: the number of the variant in the first word, the value itself for
+numbers (`i64.eq`), or the text for strings (`str_eq`). It copies the words
+behind the first into the locals of the name that a case gives in
+parentheses. The code of the case `_` follows without a comparison. Every
+value has a case (the compiler checks it).
 
 An element `a[i]` of an `a` that is an `i64` is the 8 bytes at `a + i * 8`,
 read with `i64.load` and written with `i64.store`. `p[i]` of a `p: *T` steps

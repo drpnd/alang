@@ -733,9 +733,10 @@ box
 ## Enums and match
 
 An enum has variants, and a variant may carry one value of any type; for
-several, use a struct (`Line(Segment)`). A value of an enum is the address
-of new memory with the variant's number and its value; `match` finds the
-variant and takes the value out.
+several, use a struct (`Line(Segment)`). A value of an enum is a value
+like a struct: the variant's number and the words of its value, copied
+where it goes, with no memory to give back; `match` finds the variant and
+takes the value out.
 
 ```alang
 enum Shape { Circle(i64), Square(i64), Empty }
@@ -821,8 +822,11 @@ one enum, all numbers or all strings. An arm
 that can never run is an error. There are no ranges (`1..5 =>`), no
 alternatives (`1 | 2 =>`) and no conditions (`n if n > 2 =>`) in patterns.
 
-Every enum value takes 16 bytes or more that are never given back; do not
-make them in a long loop.
+A value of an enum takes as many words as the variant with the largest
+value, plus one: `Circle(i64)` and `Square(i64)` make a `Shape` two words.
+`let s: Shape` and the elements of `make([Shape], n)` are the first variant
+with 0 in it. An enum cannot hold itself; a variant holds its address
+(`Cons(*List)`) or that of a struct that holds it.
 
 ## Addresses
 
