@@ -3833,6 +3833,28 @@ dfvm_host_test "dfvm_time_random_sync" \
 }" \
     "true 0 0 0 true 300 0 0 10 0 20 0 -9 20 true true true" 0
 
+# The clock writes nothing but its 16 bytes: the system call gettimeofday
+# of macOS writes mach_absolute_time to its third argument when that is
+# not 0, and before the fix the register held what a call before left
+# there (the address of a buffer here, of a struct Buf in lib/tls.al).
+dfvm_host_test "dfvm_time_no_stray_write" \
+    "fn touch(a: i64, b: i64, c: i64) (r: i64) { mut r = a + b + c }
+
+fn main() (r: i64) {
+    let guard = __malloc(32)
+    for i in 0..4 { __mem_store(guard + 8 * i, 0) }
+    let t = 0
+    for i in 0..1000 {
+        let x = touch(1, 2, guard + 8)
+        mut t = __time_ns()
+    }
+    let bad = 0
+    for i in 0..4 { mut bad += __mem_load(guard + 8 * i) }
+    println(bad)
+    mut r = 0
+}" \
+    "0" 0
+
 dfvm_compile_error_test "dfvm_err_random_arguments" \
     'fn main() (r: i64) { println(__random(1)) mut r = 0 }' \
     "wrong number of arguments"

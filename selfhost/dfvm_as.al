@@ -2211,12 +2211,16 @@ fn os_call(bid: i64) (r: i64)
     if bid == 77 { mut r = oc_plain(34, 3)  mut r = 1 }
     if bid == 169 {
         // os_time(address): the time of day into the 16 bytes at the
-        // address.  gettimeofday(address, 0) on macOS, the microseconds
-        // in 4 bytes at +8; clock_gettime(CLOCK_REALTIME, address)
-        // elsewhere, the nanoseconds at +8.  CLOCK_REALTIME is 0 on both.
+        // address.  gettimeofday(address, 0, 0) on macOS, the
+        // microseconds in 4 bytes at +8: the system call of XNU writes
+        // mach_absolute_time to its third argument when that is not 0, so
+        // it must be 0, not what the register holds; clock_gettime(
+        // CLOCK_REALTIME, address) elsewhere, the nanoseconds at +8.
+        // CLOCK_REALTIME is 0 on both.
         if g_os == 0 {
             mut r = oc_plain(35, 1)
             mut r = oc_num(1, 0)
+            mut r = oc_num(2, 0)
         } else {
             mut r = oc_plain(32, 0)
             mut g_oc_args = 1

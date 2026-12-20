@@ -184,6 +184,7 @@ All notable changes to alang are documented here. The format is based on
 - `selfhost/tests/run_vec_bench.sh` measures a matrix of bf16 weights times a vector with the loop of `gemma_inference.al` and with `__vec_dot_bf16_f32`
 
 ### Fixed
+- `__time_ns` on macOS (`dfvm-as`): gettimeofday got what a register held as its third argument, where XNU writes `mach_absolute_time` when it is not 0, so the clock could overwrite any word whose address a call before had left there (the buffer of a TLS client did crash). The third argument is 0 now; `run_dfvm_tests.sh` checks it (`dfvm_time_no_stray_write`)
 - `true` and `false` were taken as names of variables, parameters, functions and globals, and every use of such a name was the literal (`let true = 5` then `println(true)` printed 1): now that is an error, as for the other words of the language
 - Two comments in `lib/json.al` and `lib/net.al` (and one in `examples/llm/serve.al`) said that `&&` evaluates both sides; it stops when the left side decides, outside a `kernel fn`
 - `web/graph.js`: a part of a page in a graph with a standby gave up, and the graph failed, when the daemon went silent before it had answered the first question of the part (on a busy machine the client hears of the standby that early); it looks for the graph on the standby now, as a part does that lost its connection later. `dfvm/daemon/tests/standby_test.js` ("a silent daemon before the first answer")
