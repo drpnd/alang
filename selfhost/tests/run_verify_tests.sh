@@ -399,6 +399,66 @@ else
     fail "build_proved - status $(cat "$TMPDIR/proved.status"): $(cat "$TMPDIR/proved.said"); checks in half $(checks_in proved half), sum $(checks_in proved sum), twice $(checks_in proved twice), third $(checks_in proved third)"
 fi
 
+# decreases: a loop and a recursion that end are proved, and their checks
+# are left out; a number that grows is found
+verify ends 'fn gcd(a: i64, b: i64) (r: i64) requires a >= 0 && b >= 0 {
+    let x: i64 = a
+    let y: i64 = b
+    while y != 0 invariant x >= 0 && y >= 0 decreases y {
+        let t: i64 = x % y
+        mut x = y
+        mut y = t
+    }
+    mut r = x
+}
+fn sum_to(n: i64) (r: i64) requires n >= 0 decreases n {
+    mut r = 0
+    if n > 0 {
+        mut r = n + sum_to(n - 1)
+    }
+}
+fn main() (r: i64) { println(gcd(84, 36) + sum_to(10)) mut r = 0 }' 'ends.al:4: invariant before the first turn: proved
+ends.al:4: decreases (at least 0 in a turn): proved
+ends.al:5: divisor not 0: proved
+ends.al:4: invariant after a turn: proved
+ends.al:4: decreases (smaller after a turn): proved
+ends.al:14: requires of sum_to (line 11): proved
+ends.al:14: decreases of sum_to (line 11): proved
+ends.al:17: requires of gcd (line 1): proved
+ends.al:17: requires of sum_to (line 11): proved'
+verify grows 'fn count(n: i64) (r: i64) requires n >= 0 && n < 100 {
+    let i: i64 = 0
+    while i < n invariant 0 <= i && i <= n decreases n - i {
+        if i == 3 { mut r = r + 1 } else { mut i = i + 1 }
+    }
+}
+fn down(n: i64) (r: i64) decreases n {
+    mut r = 0
+    if n > 0 { mut r = down(n + 1) }
+}
+fn main() (r: i64) { println(count(5) + down(0)) mut r = 0 }' 'grows.al:3: invariant before the first turn: proved
+grows.al:3: decreases (at least 0 in a turn): proved
+grows.al:3: invariant after a turn: proved
+grows.al:3: decreases (smaller after a turn): does not hold
+grows.al:9: decreases of down (line 7): does not hold
+grows.al:11: requires of count (line 1): proved'
+build ends_build 'fn gcd(a: i64, b: i64) (r: i64) requires a >= 0 && b >= 0 {
+    let x: i64 = a
+    let y: i64 = b
+    while y != 0 invariant x >= 0 && y >= 0 decreases y {
+        let t: i64 = x % y
+        mut x = y
+        mut y = t
+    }
+    mut r = x
+}
+fn main() (r: i64) { println(gcd(84, 36)) mut r = 0 }'
+if [ "$(cat "$TMPDIR/ends_build.status")" = 0 ] && [ "$(checks_in ends_build gcd)" = 0 ]; then
+    pass "build_decreases"
+else
+    fail "build_decreases - status $(cat "$TMPDIR/ends_build.status"): $(cat "$TMPDIR/ends_build.said"); checks in gcd $(checks_in ends_build gcd)"
+fi
+
 # a claim that does not hold stops the build, with its values
 build wrong_build 'fn f(x: u8) (r: u8) ensures r > x { mut r = x + 1 }
 fn main() (r: i64) { println(f(3)) mut r = 0 }'

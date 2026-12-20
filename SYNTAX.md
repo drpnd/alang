@@ -312,7 +312,8 @@ They are marked `(* planned *)`, and the compiler rejects them.
             "return" [ value ]
 
     while_stmt =
-            "while" expression ( "invariant" expression )* block
+            "while" expression ( "invariant" expression
+                               | "decreases" expression )* block
 
     for_stmt =
             "for" identifier "in" ( range | expression ) block
@@ -405,8 +406,9 @@ They are marked `(* planned *)`, and the compiler rejects them.
             "requires" expression
             | "ensures" expression      (* old(X) stands here only *)
             | "secret" identifier { "," identifier }   (* parameters *)
-            (* requires, ensures, invariant and secret are words only
-               here *)
+            | "decreases" expression    (* a whole number *)
+            (* requires, ensures, invariant, decreases and secret are
+               words only here *)
 
     fndef =
             [ "kernel" | "export" ] "fn" identifier [ generic_params ] funcargs [ retval ]
@@ -553,8 +555,9 @@ cannot name a struct, an enum, a variant or a field either.
 later and mean nothing yet. Every other word may be a name: the types
 (`i64`, `string`, `chan`, `stream`, `msg`), the words that mean something
 in one place only (`region` and `spawn` before a block or a node,
-`kernel` before `fn`, `requires`, `ensures` and `secret` after the
-results of a function, `invariant` after the condition of a `while`,
+`kernel` before `fn`, `requires`, `ensures`, `decreases` and `secret`
+after the results of a function, `invariant` and `decreases` after the
+condition of a `while`,
 `node`, `type`, `as`, `export`), and the names of `make`, `free`, `view`,
 `assert`, `old` ("Contracts") and `public` ("Secrets and time").
 
@@ -2271,10 +2274,19 @@ standard error and stops with status 101.
 | `requires E` | between the results of a function and its `{` | when the function starts |
 | `ensures E` | there too | when the function returns: at its end, at each `return` and at each `?` that returns an `Err` |
 | `invariant E` | between the condition of a `while` and its `{` | each time before the condition is computed: before the first turn, after each turn and at a `continue` |
+| `decreases E` | there too, or with the `requires` of a function | `E`, a whole number, is at least 0 at each turn and smaller than at the turn before: the loop ends. Of a function: at each call of the function from itself, smaller with the arguments than with its parameters |
 | `assert(E)` | a statement | there |
 
-- `E` is a `bool`. A function, a loop or a coroutine may have any number
-  of each, in any order; they are checked in their order.
+- `E` is a `bool`, but for `decreases`. A function, a loop or a coroutine
+  may have any number of each (one `decreases`), in any order; they are
+  checked in their order.
+- The program checks the `decreases` of a `while` at the start of each
+  turn: `E` is at least 0, and below its value at the turn before
+  (`prog.al:5: decreases does not hold`); its value goes into a hidden
+  `i64`. The `decreases` of a function is for the prover only: a
+  recursion that does not end runs out of stack when the program runs.
+  The prover follows a function that calls itself, not two that call each
+  other.
 - A `requires` sees the parameters and the globals; an `ensures` also the
   results, with the values they have when the function returns, and
   `old(X)`: the value that `X` had when the function started, for a
@@ -2294,7 +2306,8 @@ standard error and stops with status 101.
   are still read and their types checked). A contract should not change
   anything, since it is not computed then; the compiler does not check
   that.
-- `requires`, `ensures` and `invariant` are words only in their place,
+- `requires`, `ensures`, `invariant` and `decreases` are words only in
+  their place,
   and `old` only in an `ensures`. `assert(E)` is a contract when the
   program has no function and no variable `assert`; it is a statement and
   gives no value.
@@ -2303,7 +2316,10 @@ standard error and stops with status 101.
 In DFVM assembly a contract is its expression, a `br_if` over a call of
 `bounds_fail` with the kind 5, and a `pop` (in a kernel a `br_ifz` to the
 call behind its body). `old(X)` is a hidden local `old.cN` that a `let`
-at the start of the function sets.
+at the start of the function sets; a `while` with a `decreases` has the
+hidden locals `dec.pN` (the value at the turn before), `dec.fN` (1 before
+the first turn) and `dec.tN` (the value of this turn), and its checks are
+of the kind 5 with the word 5.
 
 ### Proofs
 
@@ -2339,6 +2355,9 @@ The claims, each at its line:
 
 - an `ensures` at each way out of its function, an `assert`, an
   `invariant` before the first turn of its loop and after each turn;
+- a `decreases` of a `while`: at least 0 in a turn, and smaller after the
+  turn (at its end and at each `continue`); of a function: at each call of
+  itself, at least 0 and smaller with the arguments;
 - the `requires` of a function at each call of it;
 - an index inside its slice, the ends of a part of a slice, and a divisor
   that is not 0.

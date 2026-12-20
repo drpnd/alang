@@ -439,8 +439,9 @@ The upper 32 bits of the line say which line: 0 `FILE:LINE: index I out
 of range for length N`, 1 `FILE:LINE: range end I out of range for
 length N`, 2 `FILE:LINE: range starts at I but ends at N`, 3 `FILE:LINE:
 division by zero`, 4 `FILE:LINE: no memory for I elements of N
-bytes`, 5 `FILE:LINE: requires does not hold` (`ensures`, `invariant`
-or `assert` for I 2, 3 or 4: a contract, `SYNTAX.md` "Contracts"). The interpreter in `parser.al` runs both, `fsqrt`,
+bytes`, 5 `FILE:LINE: requires does not hold` (`ensures`, `invariant`,
+`assert` or `decreases` for I 2, 3, 4 or 5: a contract, `SYNTAX.md`
+"Contracts"). The interpreter in `parser.al` runs both, `fsqrt`,
 `alloc`, `os_alloc`, `heap_alloc`, `alloc_record` and the arenas (from a
 block of its own; `release`, `os_release`, `heap_free`, `arena_free`
 and `chan_free` keep the memory) and the builtins from 145 on; the other builtins from

@@ -286,6 +286,7 @@ let g_fn_contract: i64 = 0
 let g_par_ens: i64 = 0
 let g_par_olds: i64 = 0
 let g_old_n: i64 = 0
+let g_dec_n: i64 = 0        // the whiles with decreases so far
 // Secrets (=== Secrets and time ===): 1 when a function says secret; the
 // map of the nodes that public(E) has made public
 let g_ct_on: i64 = 0
@@ -3951,8 +3952,85 @@ fn parse_while() (r: i64)
     mut saved_bool = g_bool_var_count
     mut body = parse_body()
     mut g_bool_var_count = saved_bool
+    mut body = dec_turn(inv, body)
     mut r = emit_while(cond, body)
     __mem_store(g_ast_c + r * 8, inv)
+    mut r = dec_while(inv, r)
+}
+
+// The contract decreases of the list c (8), 0 without; a second one is an
+// error.
+fn dec_of(c: i64) (r: i64)
+{
+    let e: i64 = 0
+    mut r = 0
+    while c > 0 {
+        if __mem_load(g_ast_val + c * 8) == 8 {
+            if r > 0 {
+                mut e = error_at(__mem_load(g_ast_line + c * 8), "one decreases is enough: its number gets smaller", 0)
+            } else {
+                mut r = c
+            }
+        }
+        mut c = __mem_load(g_ast_b + c * 8)
+    }
+}
+
+// A name of the hidden variables of a while with decreases: dec.pN.
+fn dec_name(what: string, n: i64) (r: string)
+{
+    mut r = str_join(str_join("dec.", what), int_text(n))
+}
+
+fn dec_node(kind: i64, val: i64, a: i64, b: i64, c: i64, line: i64) (r: i64)
+{
+    mut r = emit_node(kind, val, a, b, c)
+    __mem_store(g_ast_line + r * 8, line)
+}
+
+// The body of a while with decreases E, with the checks in front: the
+// value of this turn, at least 0, and below that of the turn before.
+fn dec_turn(inv: i64, body: i64) (r: i64)
+{
+    let d: i64 = 0
+    let line: i64 = 0
+    let t: i64 = 0
+    let x: i64 = 0
+    mut r = body
+    mut d = dec_of(inv)
+    if d > 0 {
+        mut g_dec_n = g_dec_n + 1
+        mut line = __mem_load(g_ast_line + d * 8)
+        // mut dec.pN = dec.tN and mut dec.fN = 0, after the checks
+        mut x = dec_node(10, dec_name("f", g_dec_n) + 0, 0, emit_int(0), 1, line)
+        mut r = emit_stmtlist(x, r)
+        mut x = dec_node(10, dec_name("p", g_dec_n) + 0, 0, emit_ident(dec_name("t", g_dec_n)), 1, line)
+        mut r = emit_stmtlist(x, r)
+        // dec.fN == 1 || dec.tN < dec.pN
+        mut t = emit_binop(31870, emit_binop(15677, emit_ident(dec_name("f", g_dec_n)), emit_int(1)), emit_binop(60, emit_ident(dec_name("t", g_dec_n)), emit_ident(dec_name("p", g_dec_n))))
+        mut r = emit_stmtlist(dec_node(45, 9, t, 0, d, line), r)
+        // dec.tN >= 0
+        mut t = emit_binop(15997, emit_ident(dec_name("t", g_dec_n)), emit_int(0))
+        mut r = emit_stmtlist(dec_node(45, 9, t, 0, d, line), r)
+        // let dec.tN: i64 = E
+        mut x = dec_node(10, dec_name("t", g_dec_n) + 0, TY_I64, __mem_load(g_ast_a + d * 8), 0, line)
+        mut r = emit_stmtlist(x, r)
+    }
+}
+
+// The while w with decreases, behind the lets of its hidden variables.
+fn dec_while(inv: i64, w: i64) (r: i64)
+{
+    let d: i64 = 0
+    let line: i64 = 0
+    mut r = w
+    mut d = dec_of(inv)
+    if d > 0 {
+        mut line = __mem_load(g_ast_line + d * 8)
+        mut r = emit_stmtlist(w, 0)
+        mut r = emit_stmtlist(dec_node(10, dec_name("f", g_dec_n) + 0, TY_I64, emit_int(1), 0, line), r)
+        mut r = emit_stmtlist(dec_node(10, dec_name("p", g_dec_n) + 0, TY_I64, emit_int(0), 0, line), r)
+    }
 }
 
 // loop BLOCK runs the block until a break leaves it: a while whose
@@ -4481,6 +4559,15 @@ fn parse_stmt() (r: i64)
 //                   of that name)
 //   6               a the let of the hidden variable old.cN that keeps the
 //                   X of an old(X) from the start of the function
+//   8 decreases E   after the results of a function or the condition of
+//                   a while: a whole number that is at least 0 and gets
+//                   smaller at each call of the function from itself (the
+//                   prover only), or at each turn of the while.  A while
+//                   with one is the while behind three hidden lets
+//                   (parse_while): dec.pN, the value at the turn before,
+//                   dec.fN, 1 before the first turn, and dec.tN, the value
+//                   of this turn, which the contracts 9 check
+//   9               a check of a decreases of a while (c: its contract 8)
 //   7 secret NAME   after the results of a function, with requires and
 //                   ensures: the parameter NAME holds a secret, and the
 //                   time of the program may not depend on it (=== Secrets
@@ -4503,6 +4590,7 @@ fn contract_word() (r: i64)
         if my_str_eq(cur_val(), "ensures") == 1 { mut r = 2 }
         if my_str_eq(cur_val(), "invariant") == 1 { mut r = 3 }
         if my_str_eq(cur_val(), "secret") == 1 { mut r = 7 }
+        if my_str_eq(cur_val(), "decreases") == 1 { mut r = 8 }
     }
 }
 
@@ -4529,8 +4617,8 @@ fn parse_contracts(place: i64) (r: i64)
     while go == 1 {
         mut what = contract_word()
         mut go = 0
-        if place == 1 && (what == 1 || what == 2 || what == 7) { mut go = 1 }
-        if place == 3 && what == 3 { mut go = 1 }
+        if place == 1 && (what == 1 || what == 2 || what == 7 || what == 8) { mut go = 1 }
+        if place == 3 && (what == 3 || what == 8) { mut go = 1 }
         if go == 0 && what > 0 {
             if place == 1 {
                 mut r = error_at(cur_line(), "invariant stands after the condition of a while, before its {", 0)
@@ -4789,6 +4877,7 @@ fn parse_fn() (r: i64)
     }
     let contracts: i64 = 0
     mut contracts = parse_contracts(1)
+    mut r = dec_of(contracts)
     mut body = parse_block()
     mut r = last_value(rets, body)
     mut g_cur_rets = saved_rets
@@ -14271,6 +14360,20 @@ fn ck_hoist_end(nd: i64, saved: i64) (r: i64)
 
 fn ck_stmt(nd: i64) (r: i64)
 {
+    mut r = nd
+    if nd > 0 {
+        if ast_field(nd, g_ast_kind) == 45 && ast_field(nd, g_ast_val) == 9 {
+            // a check of a decreases (dec_turn)
+            put_a(nd, ck_cond(ast_field(nd, g_ast_a)))
+            if g_ck_last == nd { mut g_ck_last = 0 }
+        } else {
+            mut r = ck_stmt_of(nd)
+        }
+    }
+}
+
+fn ck_stmt_of(nd: i64) (r: i64)
+{
     let k: i64 = 0
     let a: i64 = 0
     let b: i64 = 0
@@ -14440,10 +14543,22 @@ fn ck_contracts(c: i64, what: i64) (r: i64)
             }
         }
         if what == 3 && w == 3 { put_a(c, ck_cond(e)) }
+        if (what == 1 || what == 3) && w == 8 { put_a(c, ck_measure(e)) }
         mut g_ck_contract = 0
         mut c = ast_field(c, g_ast_b)
     }
     mut r = 0
+}
+
+// The number of a decreases: a whole number.
+fn ck_measure(e: i64) (r: i64)
+{
+    let t: i64 = 0
+    mut r = ck_value(e)
+    mut t = ty_at(r)
+    if ty_is_int(t) == 0 && t != TY_INT && ty_is_any(t) == 0 {
+        mut t = error_at(ast_line(e), "decreases needs a whole number, and this is", ty_name(t))
+    }
 }
 
 // 1 when the call nd is assert(E): the program has no function and no
@@ -19010,9 +19125,16 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
                             mut r = dfvm_region(nd)
                         } else {
                         if k == 45 {
-                            // assert(E), unless the prover proved it
+                            // assert(E), or a check of a decreases (its
+                            // contract in c), unless the prover proved it
+                            if __mem_load(g_ast_val + nd * 8) == 9 {
+                                if g_no_contracts == 0 && vc_drop(__mem_load(g_ast_c + nd * 8)) == 0 {
+                                    mut r = dfvm_contract_check(__mem_load(g_ast_a + nd * 8), ast_line(nd), 5)
+                                }
+                            } else {
                             if g_no_contracts == 0 && vc_drop(nd) == 0 {
                                 mut r = dfvm_contract_check(__mem_load(g_ast_a + nd * 8), ast_line(nd), 4)
+                            }
                             }
                         } else {
                             mut r = dfvm_stmt_more(nd, k)
@@ -24369,6 +24491,7 @@ fn dfvm_op_bounds_fail() (r: i64)
         if i == 2 { mut r = err_puts("ensures") }
         if i == 3 { mut r = err_puts("invariant") }
         if i == 4 { mut r = err_puts("assert") }
+        if i == 5 { mut r = err_puts("decreases") }
         mut r = err_puts(" does not hold")
     } else {
     if kind == 4 {
@@ -30982,6 +31105,8 @@ let g_vc_strict: i64 = 0    // --strict-proofs: a claim not proved is an error
 let g_vc_on: i64 = 0        // 1 when the checks of proved claims are left out
 let g_vc_res: i64 = 0       // by node: 1 a claim of it is proved, 2 one is not
 let g_vc_cnt: i64 = 0       // by node: how many claims (requires at calls)
+let g_vc_dec: string = 0    // the decreases of the function at its start, 0
+let g_vc_decn: i64 = 0      //   without; its contract
 
 // --- the text ---------------------------------------------------------------
 
@@ -32100,6 +32225,14 @@ fn vc_call_fn(nd: i64, f: i64) (r: string)
         if ast_field(c, g_ast_val) == 6 { mut e = vc_stmt(ast_field(c, g_ast_a)) }
         mut c = ast_field(c, g_ast_b)
     }
+    // a call of itself: its decreases is at least 0 here, and smaller
+    // with the arguments
+    if f == g_vc_fnode && g_vc_dec != 0 {
+        mut t = vc_and(vc_def(2, "bvsge", g_vc_dec, "#x0000000000000000", 0), vc_def(2, "bvslt", vc_expr(ast_field(g_vc_decn, g_ast_a)), g_vc_dec, 0))
+        mut g_vc_quiet = g_vc_quiet - 1
+        mut e = vc_claim(t, line, vc_cat("decreases of ", ast_field(f, g_ast_val)), vc_cat3(" (line ", vc_dec(line_of(ast_line(g_vc_decn))), ")"), 1, g_vc_decn)
+        mut g_vc_quiet = g_vc_quiet + 1
+    }
     // the call
     if vc_fn_pure(f) == 0 { mut e = vc_havoc() }
     mut g_vc_effn = 0
@@ -32462,6 +32595,8 @@ fn vc_invariants(c: i64, what: i64, more: string) (r: i64)
 fn vc_while(nd: i64) (r: i64)
 {
     let inv: i64 = 0
+    let d: i64 = 0
+    let e0: string = 0
     let c: string = 0
     let out: i64 = 0
     let brk: i64 = 0
@@ -32475,16 +32610,24 @@ fn vc_while(nd: i64) (r: i64)
     mut out = vc_save()
     __mem_store(out + 8, vc_and(g_vc_pc, vc_not(c)))
     mut r = vc_assume(c)
+    // decreases: at least 0 in a turn, and smaller after it
+    mut d = dec_of(inv)
+    if d > 0 {
+        mut e0 = vc_expr(ast_field(d, g_ast_a))
+        mut r = vc_claim(vc_def(2, "bvsge", e0, "#x0000000000000000", 0), ast_line(d), "decreases", " (at least 0 in a turn)", 1, d)
+    }
     mut brk = g_vc_brk
     mut cont = g_vc_cont
     mut g_vc_brk = 0
     mut g_vc_cont = 0
     mut r = vc_stmt(ast_field(nd, g_ast_b))
     mut r = vc_invariants(inv, 1, " after a turn")
+    if d > 0 { mut r = vc_claim(vc_def(2, "bvslt", vc_expr(ast_field(d, g_ast_a)), e0, 0), ast_line(d), "decreases", " (smaller after a turn)", 1, d) }
     mut l = g_vc_cont
     while l > 0 {
         mut r = vc_load(__mem_load(l))
         mut r = vc_invariants(inv, 1, " after a turn")
+        if d > 0 { mut r = vc_claim(vc_def(2, "bvslt", vc_expr(ast_field(d, g_ast_a)), e0, 0), ast_line(d), "decreases", " (smaller after a turn)", 1, d) }
         mut l = __mem_load(l + 8)
     }
     mut l = g_vc_brk
@@ -32714,6 +32857,10 @@ fn vc_func(nd: i64) (r: i64)
         if ast_field(c, g_ast_val) == 6 { mut e = vc_stmt(ast_field(c, g_ast_a)) }
         mut c = ast_field(c, g_ast_b)
     }
+    // the decreases at the start, for the calls of itself
+    mut g_vc_dec = 0
+    mut g_vc_decn = dec_of(cs)
+    if g_vc_decn > 0 { mut g_vc_dec = vc_expr(ast_field(g_vc_decn, g_ast_a)) }
     // the results start at 0
     mut p = g_vc_rets
     while p > 0 {

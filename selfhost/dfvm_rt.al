@@ -3271,8 +3271,8 @@ fn rt_f2u(x: f64) (r: i64)
 // compiler says in the line: LINE + 2^32 * (0, 1 or 2).  The same
 // function ends the program for a division by zero (3), a make([T], n)
 // without memory (4) and a contract that does not hold (5: "FILE:LINE:
-// requires does not hold", or ensures, invariant or assert for I 2 to 4).  This file has
-// no string literals, so the words of the message are bytes in numbers,
+// requires does not hold", or ensures, invariant, assert or decreases for
+// I 2 to 5).  This file has no string literals, so the words of the message are bytes in numbers,
 // eight to a number with the first byte lowest.
 
 // The lowest n bytes of w into buf at pos, the lowest first.  Returns the
@@ -3341,8 +3341,8 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
     mut pos = rt_bounds_num(buf, pos, line & 4294967295)
     mut pos = rt_bounds_put(buf, pos, 8250, 2)
     if kind == 5 {
-        // a contract: "requires", "ensures", "invariant" or "assert" (I is
-        // 1 to 4), then " does not hold"
+        // a contract: "requires", "ensures", "invariant", "assert" or
+        // "decreases" (I is 1 to 5), then " does not hold"
         if i == 1 {
             mut pos = rt_bounds_put(buf, pos, 8315178084276987250, 8)
         }
@@ -3355,6 +3355,11 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
         }
         if i == 4 {
             mut pos = rt_bounds_put(buf, pos, 128034677158753, 6)
+        }
+        if i == 5 {
+            // "decreases"
+            mut pos = rt_bounds_put(buf, pos, 7310293708491154788, 8)
+            mut pos = rt_bounds_put(buf, pos, 115, 1)
         }
         mut pos = rt_bounds_put(buf, pos, 8029390865643299872, 8)
         mut pos = rt_bounds_put(buf, pos, 110416888340596, 6)

@@ -4773,7 +4773,8 @@ graph main {
     (left, right) |> pair |> sink(\"stdout\")
 }" "wait for ever" no
 
-# Secrets: the time of a program may not depend on what a function says
+
+
 # is secret; public(E) says what may be known
 echo ""
 echo "--- Secrets and time ---"
@@ -5185,6 +5186,54 @@ contract_error not_bool 'fn f(x: i64) (r: i64) requires x { mut r = x }' 'line 1
 contract_error coro_ensures 'coro g(n: i64) (r: stream<i64>) ensures n > 0 { yield n }' 'line 1: a coroutine has no ensures: it gives its values with yield'
 contract_error invariant_of_fn 'fn f(x: i64) (r: i64) invariant x > 0 { mut r = x }' 'line 1: invariant stands after the condition of a while, before its {'
 contract_error requires_of_while 'fn f(x: i64) (r: i64) { while x > 0 requires x > 1 { mut r = 1 } }' 'line 1: requires, ensures and secret stand after the results of a function, before its {'
+# decreases: a whole number at least 0 that gets smaller each turn of a
+# while, checked when the program runs (and proved by alang-verify)
+compile_and_run "decreases_holds" 'fn gcd(a: i64, b: i64) (r: i64) {
+    let x: i64 = a
+    let y: i64 = b
+    while y != 0
+        decreases y
+    {
+        let t: i64 = x % y
+        mut x = y
+        mut y = t
+    }
+    mut r = x
+}
+fn main() (r: i64) {
+    println(gcd(84, 36))
+    let i: i64 = 0
+    // a second while, and continue
+    while i < 10 decreases 10 - i {
+        mut i = i + 1
+        if i == 4 { continue }
+    }
+    println(i)
+    mut r = 0
+}' "1210"
+contract_fail decreases_grows 'fn main() (r: i64) {
+    let i: i64 = 0
+    let n: i64 = 5
+    while i < n
+        decreases n - i
+    {
+        if i == 3 {
+            mut n = n + 2
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}' '5: decreases does not hold'
+contract_fail decreases_below_0 'fn main() (r: i64) {
+    let i: i64 = 0
+    while i < 5 decreases 2 - i {
+        mut i = i + 1
+    }
+    mut r = 0
+}' '3: decreases does not hold'
+contract_error decreases_bool 'fn main() (r: i64) { let b: bool = true while b decreases b { mut b = false } mut r = 0 }' 'line 1: decreases needs a whole number, and this is: bool'
+contract_error decreases_two 'fn f(n: i64) (r: i64) decreases n decreases n + 1 { mut r = n }' 'line 1: one decreases is enough: its number gets smaller'
+
 contract_error old_in_requires 'fn f(x: i64) (r: i64) requires old(x) > 0 { mut r = x }' 'line 1: old(X) stands in an ensures only'
 contract_error old_of_result 'fn f(x: i64) (r: i64) ensures r > old(r) { mut r = x }' 'line 1: old(X) is a value of the start of the function: X sees its parameters and the globals, not this name: r'
 contract_error old_empty 'fn f(x: i64) (r: i64) ensures old() > 0 { mut r = x }' 'line 1: old(X) needs the value X whose old value it is'

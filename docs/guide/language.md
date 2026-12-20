@@ -1636,6 +1636,28 @@ reduce.al:27: requires of reduce (line 3): does not hold
   holds for the numbers the program really has. A loop needs an
   `invariant` that says what its body keeps; floats, strings, structs and
   globals are not known. `SYNTAX.md`, "Proofs", has the whole list.
+- `decreases E` after the condition of a `while` (or with the
+  `requires` of a function that calls itself) says that the loop ends: `E`
+  is a whole number that is at least 0 in each turn and gets smaller after
+  it. The program checks it when it runs (`decreases does not hold`), the
+  prover proves it, here for a loop that the `requires` alone could not
+  bound:
+
+  ```text
+  while y != 0
+      invariant x >= 0 && y >= 0
+      decreases y
+  {
+      let t: i64 = x % y
+      mut x = y
+      mut y = t
+  }
+  ```
+
+  ```text
+  gcd.al:9: decreases (at least 0 in a turn): proved
+  gcd.al:9: decreases (smaller after a turn): proved
+  ```
 - A claim that the solver does not answer in 10 s is `not proved`
   (`--timeout=S` gives it more): products of two unknown numbers, such as
   `r == x % 3329` or `n * (n - 1) / 2`, are hard for it.
