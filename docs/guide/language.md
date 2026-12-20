@@ -1658,6 +1658,9 @@ reduce.al:27: requires of reduce (line 3): does not hold
   gcd.al:9: decreases (at least 0 in a turn): proved
   gcd.al:9: decreases (smaller after a turn): proved
   ```
+
+  (with Z3 5.5; an older Z3, as the one of Ubuntu, may not prove that
+  `x % y` is below `y`, and says `not proved`)
 - A claim that the solver does not answer in 10 s is `not proved`
   (`--timeout=S` gives it more): products of two unknown numbers, such as
   `r == x % 3329` or `n * (n - 1) / 2`, are hard for it.
