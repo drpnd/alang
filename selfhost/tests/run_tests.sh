@@ -1495,7 +1495,7 @@ fn main() (r: i64) { println(g_x) mut r = 0 }' \
 compile_fails "error_global_initial_value_is_a_string" \
     'let g_s: i64 = "abc"
 fn main() (r: i64) { println(g_s) mut r = 0 }' \
-    "the initial value of a global must be a constant: g_s"
+    "line 1: expected i64, and this is string: g_s"
 
 compile_fails "error_global_initial_value_uses_itself" \
     'let g_x: i64 = g_x + 1
@@ -5329,6 +5329,24 @@ fn main() (r: i64) { mut r = 0 }' \
 compile_fails "function_type_two_results" 'fn apply(f: fn(i64) (i64, i64)) (r: i64) { mut r = 0 }
 fn main() (r: i64) { mut r = 0 }' \
     "line 1: a function value gives one result"
+
+# A global string may start with a string literal, set before main runs
+# (it was an error); __str_len(0) is 0 (it read at the address 0).
+compile_and_run "global_string_literal" 'let g_name: string = "alang"
+let g_greet = "hello"
+fn show() { println(g_greet) }
+fn main() (r: i64) {
+    show()
+    println(g_name)
+    println(__str_len(g_name))
+    let none: string = 0
+    println(__str_len(none))
+    mut g_name = "other"
+    println(g_name)
+    mut r = 0
+}' "hello alang 5 0 other"
+compile_fails "global_string_of_other_type" 'let g: i64 = "x"
+fn main() (r: i64) { mut r = 0 }' "expected i64, and this is string"
 
 set -e
 

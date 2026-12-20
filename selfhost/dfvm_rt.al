@@ -50,12 +50,15 @@ fn rt_fprint(x: f64) (r: i64)
     mut r = 0
 }
 
-// The number of bytes before the zero byte.
+// The number of bytes before the zero byte; 0 for the string 0, which
+// is no string (reading at 0 ended the program).
 fn rt_str_len(s: i64) (r: i64)
 {
     mut r = 0
-    while __byte_load(s, r) != 0 {
-        mut r = r + 1
+    if s != 0 {
+        while __byte_load(s, r) != 0 {
+            mut r = r + 1
+        }
     }
 }
 

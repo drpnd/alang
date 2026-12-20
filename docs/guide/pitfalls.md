@@ -94,15 +94,13 @@ each is an error with its line:
 - `println(x)` of a float writes as many digits as it needs. For a fixed
   number of them, see `print_fixed` in [language](language.md#floats).
 - A `NaN` is not equal to itself: `x != x` finds it.
-- A `string` of 0 is no string. It is not equal to `""`, and
-  `__str_len(0)` ends the program with a segmentation fault.
+- A `string` of 0 is no string. It is not equal to `""`, though
+  `__str_len(0)` is 0.
 - `let h: f64 = n / 2` with `n: i64` divides whole numbers first: write
   `let h: f64 = n` and then `mut h = h / 2.0`.
 - `__str_cat` and `__str_fmt_int` take new memory every time and never give
   it back by themselves: in loops and servers, put the work in a
   `region { }`, or use a buffer of `lib/buf.al`.
-- A global of a string needs a constant: `let g: string = "x"` at the top
-  level is an error; declare it `0` and set it in `main`.
 
 ## Functions, structs and closures
 

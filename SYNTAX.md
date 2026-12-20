@@ -495,6 +495,9 @@ A struct is a value made of fields:
   closure and through a channel. A change of the copy does not reach the
   original. To change the original, pass its address ("Addresses").
 - The fields of a value can be read right away: `add(a, b).x`.
+- A global of a string may have a string literal as its value, `let
+  g_name: string = "alang"`; it is set when the program starts, before the
+  first line of `main`.
 - A global may be a struct, with constants for its fields: `let origin:
   Point = Point { x: 3, y: -4 }`.
 - Structs have no operators. `a == b` is an error; compare the fields.

@@ -299,6 +299,8 @@ let g_eg_ncap: i64 = 0          //   bytes each: the expression, its place
 let g_err_place: i64 = 0        // the place of the last error (unexpected)
 let g_par_depth: i64 = 0        // the open ( and [ of the block being read
 let g_stmt_lead: i64 = 0        // - ( or [ that began a statement (check_used)
+let g_glob_strs: i64 = 0        // globals with a string literal as their
+let g_glob_nstr: i64 = 0        //   value: the global, the literal (16 bytes)
 let g_dfvm_stmt_line: i64 = 0   // the line of the statement being written
 let g_enum_n: i64 = 0           // the number of enums (parse_enum_decl)
 let g_en_name: i64 = 0          // their names, from 1
@@ -4915,6 +4917,19 @@ fn parse_glob_decl() (r: i64)
             mut r = error_at(cur_line(), "a global slice starts empty (address 0, length 0); give it its value in a function", gname)
             mut r = parse_expr()
         } else {
+        if cur_type() == 3 && code == 0 {
+            // a string literal: main sets it before anything else
+            // (dfvm_main_args), since its address is known only then
+            if ty == 0 { __mem_store(g_glob_ty + gidx * 8, TY_STR) }
+            if g_glob_strs == 0 { mut g_glob_strs = malloc(65536) }
+            if g_glob_nstr < 4096 {
+                __mem_store(g_glob_strs + g_glob_nstr * 16, gidx)
+                __mem_store(g_glob_strs + g_glob_nstr * 16 + 8, cur_val())
+                mut g_glob_nstr = g_glob_nstr + 1
+            }
+            mut r = parse_primary()
+            __mem_store(g_glob_init + gidx * 8, r)
+        } else {
         if cur_type() == 1 && tok_is_op(g_tok_idx + 1, 123) == 1 && code == 0 {
             // NAME { ... }: glob_words works its fields out
             if ty == 0 { __mem_store(g_glob_ty + gidx * 8, ty_named(cur_val(), cur_line())) }
@@ -4929,6 +4944,7 @@ fn parse_glob_decl() (r: i64)
             } else {
                 mut r = glob_init_value(gidx, gname)
             }
+        }
         }
         }
         }
@@ -21169,6 +21185,14 @@ fn dfvm_main_args(params: i64) (r: i64)
     let c: string = 0
     let v: string = 0
     let pn: string = 0
+    let i: i64 = 0
+    mut r = 0
+    // the globals whose value is a string literal
+    while i < g_glob_nstr {
+        mut r = dfvm_ins_str(__mem_load(g_glob_strs + i * 16 + 8))
+        mut r = dfvm_assign(__mem_load(g_glob_name + __mem_load(g_glob_strs + i * 16) * 8))
+        mut i = i + 1
+    }
     mut r = 0
     if params > 0 && code_is_slice(type_code(extract_type(params))) == 0 {
         mut c = extract_name(params)

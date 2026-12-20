@@ -108,7 +108,7 @@ A string is the address of bytes that end with a zero byte.
 
 | Call | Result |
 |---|---|
-| `__str_len(s)` | the bytes before the zero |
+| `__str_len(s)` | the bytes before the zero; 0 for the string 0 |
 | `__str_eq(a, b)` | 1 when equal, else 0; `a == b` is the same for two `string`s |
 | `__str_cmp(a, b)` | -1, 0 or 1 in byte order |
 | `__str_at(s, i)` | byte `i` |

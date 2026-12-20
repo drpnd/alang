@@ -1185,7 +1185,7 @@ Functions read it by name and change it with `mut`.
 ```alang
 let g_count: i64 = 0
 let g_rate: f64 = 2.5
-let g_name: string = 0          // a string global starts as 0
+let g_name: string = "first"    // set before main runs
 let g_data: [u8]                // a slice global starts empty
 
 fn bump() (r: i64) {
@@ -1197,6 +1197,7 @@ fn main() (r: i64) {
     let a: i64 = bump()
     mut a = bump()
     println(g_count)
+    println(g_name)
     mut g_name = "set in main"
     println(g_name)
     mut g_data = make([u8], 16)
@@ -1207,14 +1208,15 @@ fn main() (r: i64) {
 
 ```output
 2
+first
 set in main
 16
 ```
 
-The value of a global must be a constant: a number, a float literal, 0.
-`let g: string = "text"` is an error ("the initial value of a global must
-be a constant"); set such globals at the start of `main`. Globals are not
-safe to change from several threads at once (use `__atomic_*`).
+The value of a global must be a constant: a number, a float literal, a
+string literal, 0. A string literal is set when the program starts, before
+the first line of `main`. Globals are not safe to change from several
+threads at once (use `__atomic_*`).
 
 ## Closures
 
