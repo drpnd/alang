@@ -622,7 +622,7 @@ fn main() (r: i32) { println(triple(7)) println(half(10)) mut r = 0 }' \
     "215"
 
 echo "--- Channel Builtins ---"
-compile_and_run "chan_create"     "fn main() (r: i32) { let ch = __chan_create(4) println(ch > 0) mut r = 0 }"     "1"
+compile_and_run "chan_create"     "fn main() (r: i32) { let ch = __chan_create(4) println(ch > 0) mut r = 0 }"     "true"
 
 compile_and_run "chan_send_recv"     "fn main() (r: i32) { let ch = __chan_create(4) let s = __chan_send(ch, 42) let v = __chan_recv(ch) println(s) println(v) mut r = 0 }"     "142"
 
@@ -1139,7 +1139,7 @@ compile_and_run "signed_div_negative_and_large" \
 # level, then the C order with & ^ | below the comparisons.
 compile_and_run "precedence_bit_shift_compare" \
     'fn main() (r: i32) { let a: i64 = 50 let b: i64 = 3 println(a & 6 == 2) println(a | 1 == 51) println(a ^ 1 < 60) println(b | 1 << 4) println(a >> 1 < 30) println(a ^ 1 & 3) println(1 | 2 ^ 3 & 4) println(a & 12 << 1) println(a + b << 1) println(b << 2 + 1) println(a - b + 2 & 12) println(a & 6 == 2 && b | 4 == 7) println(a == 50 & 1) println(a < b | 64) println(false == 1 < 3) mut r = 0 }' \
-    "111191513161062401010"
+    "truetruetrue19true51316106240truefalsetruefalse"
 
 # Unary !, as in Rust: the logical not of a bool and the bitwise not of an
 # integer.  There is no ~.  A bool is true or false, a comparison, an && or
@@ -1148,7 +1148,7 @@ compile_and_run "precedence_bit_shift_compare" \
 # integer.  (The self-hosted compiler once generated no code for ! at all.)
 compile_and_run "unary_not_bool" \
     'fn small(a: i64) (r: bool) { mut r = a < 10 } fn inv(b: bool) (r: bool) { mut r = !b } fn main() (r: i32) { let five: i64 = 5 let t: bool = true let c: bool = five < 3 let u = five > 3 println(!t) println(!false) println(!c) println(!u) println(!(five < 3)) println(!!(five == 5)) println(!small(five)) println(!late(3)) println(inv(c)) if !c { println(7) } if !t || !small(50) { println(8) } while !u { mut u = true } mut r = 0 } fn late(a: i64) (r: bool) { mut r = a > 2 }' \
-    "01101100178"
+    "falsetruetruefalsetruetruefalsefalsetrue78"
 
 compile_and_run "unary_not_integer" \
     'fn sq(v: i64) (r: i64) { mut r = v * v } fn main() (r: i32) { let z: i64 = 0 let five: i64 = 5 let w = five - 5 println(!z + 10) println(!five + 10) println(five & !(1 << 2)) println(!sq(2) + 10) println(-!five) println(!!five) println(!w + 3) if !five == 0 - 6 { println(7) } mut r = 0 }' \
@@ -1476,7 +1476,7 @@ let g_cmp: i64 = (7 > 3) + (2 == 2) * 4 + (1 != 1) + (3 <= 3) + (3 >= 4) + (5 ^ 
 let g_div: i64 = -7 / 2 + -7 % 3
 let g_min: i64 = -9223372036854775807 - 1
 fn main() (r: i64) { println(g_neg) println(g_sum) println(g_hex) println(g_bits) println(g_shr) println(g_not) println(g_yes) println(g_cmp) println(g_div) println(g_min) mut r = 0 }' \
-    "-553525-6-6110-4-9223372036854775808"
+    "-553525-6-6true10-4-9223372036854775808"
 
 compile_and_run "global_initial_value_from_earlier_globals" \
     'let g_page: i64 = 4096
@@ -1964,8 +1964,8 @@ fn main() (r: i64) {
     mut r = 0
 }' \
     "7
-1
-1" exact
+true
+true" exact
 compile_fails "error_struct_unexpected_token" \
     'struct S { x: i64; y: i64 }
 fn main() (r: i64) { mut r = 0 }' \
@@ -2289,9 +2289,9 @@ fn main() (r: i64)
 4592590755964387328
 4619567317775286272
 30
-0
-1
-1
+false
+true
+true
 4715268809856909312
 4607182419336888320
 4599676419600023552
@@ -3783,7 +3783,7 @@ fn main() (r: i64) {
     show(g_r.br)
     show(g_q)
     mut r = 0
-}' "3,-4 6,7 1,0 1 9,8 0,0"
+}' "3,-4 6,7 1,0 true 9,8 0,0"
 # make(T), the fields behind an address, *p and &place
 compile_and_run "struct_addresses" 'struct Point { x: i64, y: i64 }
 struct Node { val: i64, next: *Node, at: Point }
@@ -3862,7 +3862,7 @@ fn main() (r: i64) {
     println(rs[0].tl.y + rs[0].br.y)
     println(rs[0].name == 0)
     mut r = 0
-}' "114 102 1000,4 2 59 1"
+}' "114 102 1000,4 2 59 true"
 compile_and_run "slices_of_slices_and_strings" 'fn main() (r: i64) {
     let names = make([string], 2)
     mut names[0] = "zero"
@@ -4254,7 +4254,7 @@ fn main() (r: i64) {
     }
     println(bad)
     mut r = 0
-}' "1 0 0"
+}' "true 0 0"
 compile_and_run "heap_from_many_threads" 'struct Node { next: *Node, v: i64, w: i64 }
 fn work(start: i64, end: i64, out: i64) (r: i64) {
     let keep: *Node = 0
@@ -4330,7 +4330,7 @@ fn main() (r: i64) {
     free(none)
     free(ys)
     mut r = 0
-}' "0 0 0 1 1 wxyz 0 1 0 0"
+}' "0 0 0 true true wxyz 0 true 0 0"
 # the lists of the workers of a scheduler: pieces of every size up to 4096
 # bytes and more, from coroutines on four workers, are 0 and are not
 # handed out twice
@@ -4859,7 +4859,7 @@ fn main() (r: i64) {
     let c = __coro_create(count, 2)
     println(__coro_resume(c) + __coro_resume(c))
     mut r = 0
-}' "1746 3328 42 45 42 1 0 10 6 1"
+}' "1746 3328 42 45 42 true false 10 6 1"
 compile_and_run "contracts_as_names" 'fn assert(b: bool) (r: i64) { if b { mut r = 1 } }
 fn old(x: i64) (r: i64) { mut r = x - 1 }
 fn main() (r: i64) {
@@ -5249,7 +5249,7 @@ fn main() (r: i64) {
     println(t)
     println(__mem_peak() < 20000000)
     mut r = 0
-}' "49999995000000 1"
+}' "49999995000000 true"
 compile_and_run "enum_through_an_address" 'enum List { Cons(*Cell), Nil }
 struct Cell { v: i64, rest: List }
 fn sum(l: List) (r: i64) {

@@ -759,13 +759,13 @@ dfvm_test "dfvm_string_many" \
 # result was the right one.
 dfvm_test "dfvm_logical_and_or" \
     'fn main() (r: i64) { let z: i64 = 0; let five: i64 = 5; println(five < 3 && z == 0); println(five > 3 && z == 0); println(five < 3 || z == 0); println(five < 3 || z == 1); println(!(five < 3 && z == 0)); if five > 3 && z == 0 { println(7) }; if five < 3 || z == 1 { println(8) }; let n: i64 = 0; while n < 3 && five > 3 { mut n = n + 1 }; println(n); mut r = 0 }' \
-    "0110173"
+    "falsetruetruefalsetrue73"
 
 # Unary !: the logical not of a bool and the bitwise not of an integer, as
 # in native code.
 dfvm_test "dfvm_unary_not" \
     'fn small(a: i64) (r: bool) { mut r = a < 10 } fn main() (r: i64) { let z: i64 = 0; let five: i64 = 5; let t: bool = true; println(!t); println(!(z < five)); println(!(five < z)); println(!small(50)); println(!five + 10); println(five & !(1 << 2)); println(!z + 3); if !small(50) { println(9) }; mut r = 0 }' \
-    "00114129"
+    "falsefalsetruetrue4129"
 
 echo ""
 echo "--- Global Variables ---"
@@ -862,7 +862,7 @@ fn main() { let s = __coro_create(gen); let d = __coro_done(s); println(d) }'   
 echo "--- Channel Builtins ---"
 dfvm_test "dfvm_chan_create" \
     'fn main() { let ch = __chan_create(4); println(ch > 0) }' \
-    "1"
+    "true"
 
 dfvm_test "dfvm_chan_send_recv" \
     'fn main() { let ch = __chan_create(4); let s = __chan_send(ch, 42); let v = __chan_recv(ch); println(v) }' \
@@ -1073,7 +1073,7 @@ dfvm_test "dfvm_logical_and_or_in_conditions" \
     if (1 > 2) || (2 > 3) { println(1) } else { println(0) }
     println((5 > 2) || (1 > 2))
 }' \
-    "1001"
+    "100true"
 
 # The value of a call or an expression that ends a function with a result
 # is that result when the function never sets its result variable; one
@@ -3831,7 +3831,7 @@ dfvm_host_test "dfvm_time_random_sync" \
     println(__mem_peak() - m > 40000000)
     mut r = 0
 }" \
-    "1 0 0 0 1 300 0 0 10 0 20 0 -9 20 1 1 1" 0
+    "true 0 0 0 true 300 0 0 10 0 20 0 -9 20 true true true" 0
 
 dfvm_compile_error_test "dfvm_err_random_arguments" \
     'fn main() (r: i64) { println(__random(1)) mut r = 0 }' \
@@ -5030,7 +5030,7 @@ dfvm_native_test "dfvm_atomic_builtins" \
     println(__cpu_count() >= 1)
     mut r = 0
 }' \
-    "0 5 3 3 9 9 1 1"
+    "0 5 3 3 9 9 1 true"
 
 # The parallel loop: every number of 0 .. n in exactly one part, as many
 # parts as workers, and __par_set_workers.

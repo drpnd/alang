@@ -23,7 +23,7 @@ Contents: [Printing](#printing) · [Memory](#memory) · [Strings](#strings) ·
 
 | Call | |
 |---|---|
-| `print(x)`, `println(x)` | a whole number, a `bool` (1 or 0), a float, a `string`; `println` adds a line end |
+| `print(x)`, `println(x)` | a whole number, a `bool` (`true` or `false`), a float, a `string`; `println` adds a line end |
 | `__print_str(s)`, `__print_str_ln(s)` | the C string at address `s` (any `i64`) |
 | `__fprint(x)` | the whole part of a float and a line end |
 
@@ -97,9 +97,9 @@ fn main() (r: i64) {
 ```output
 16
 0
-1
+true
 0
-1
+true
 ```
 
 ## Strings
@@ -256,9 +256,9 @@ fn main() (r: i64) {
 ```
 
 ```output
-1
+true
 0
-1
+true
 ```
 
 ## Coroutines and channels

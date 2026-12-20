@@ -686,8 +686,8 @@ loads with `__mem_load`, or a function value that it keeps as a number.
 ### Printing
 
 `println(x)` writes a value and the end of the line, `print(x)` the value
-alone: a string as its text, a whole number in decimal, a `bool` as 1 or
-0, and a float with the fewest digits that give the same float back when
+alone: a string as its text, a whole number in decimal, a `bool` as
+`true` or `false`, and a float with the fewest digits that give the same float back when
 they are read:
 
     println(0.1)                  // 0.1

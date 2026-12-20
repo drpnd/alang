@@ -293,7 +293,7 @@ fn main() (r: i64) {
 44
 18446744073709551615
 1844674407370955161
-1
+true
 -3
 -1
 -4
@@ -341,7 +341,7 @@ at most 64 bits. Digit separators (`1_000`) are an error.
 
 ## Booleans and operators
 
-`bool` has `true` and `false`, which print as 1 and 0. The
+`bool` has `true` and `false`, which print as `true` and `false`. The
 precedence follows Rust: `* / %`, then `+ -`, then `<< >>`, `&`, `^`, `|`,
 the comparisons, `==` and `!=`, `&&`, `||`. `a & 6 == 2` is
 `(a & 6) == 2`.
@@ -412,7 +412,7 @@ fn main() (r: i64) {
     let s: string = __str_cat("Hello, ", "alang")
     println(s)
     println(__str_len(s))
-    println(s == "Hello, alang")             // 1 or 0
+    println(s == "Hello, alang")             // true or false
     println(__str_cmp("abc", "abd"))         // the order: -1, 0 or 1
     println(__str_at(s, 7))                  // a byte: 'a'
     print("n = ")
@@ -427,12 +427,12 @@ fn main() (r: i64) {
 ```output
 Hello, alang
 12
-1
+true
 -1
 97
 n = -42
 233
-1
+true
 ```
 
 A string is not a number: `i64(s)` is its address, and an `i64` that holds

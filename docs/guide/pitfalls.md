@@ -42,8 +42,8 @@ fn main() (r: i64) {
 ```
 
 ```output
-1
-0
+true
+false
 2
 0
 7

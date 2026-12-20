@@ -16790,6 +16790,20 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
                 if pkind == 2 { mut pbid = 4 } else { mut pbid = 5 }
                 mut r = dfvm_ins_builtin(pbid, nargs)
             } else {
+            if arg_ty == TY_BOOL && nargs == 1 {
+                // a bool: the word true or false (it printed 1 or 0)
+                if pkind == 2 { mut pbid = 4 } else { mut pbid = 5 }
+                let hf: i64 = 0
+                let he: i64 = 0
+                mut hf = dfvm_br_fwd(82)
+                mut r = dfvm_ins_str("true" + 0)
+                mut r = dfvm_ins_builtin(pbid, 1)
+                mut he = dfvm_br_fwd(80)
+                mut r = dfvm_br_here(hf)
+                mut r = dfvm_ins_str("false" + 0)
+                mut r = dfvm_ins_builtin(pbid, 1)
+                mut r = dfvm_br_here(he)
+            } else {
                 if arg_ty == TY_U64 || ty_is_float(arg_ty) == 1 {
                     mut pbid = 1
                     if arg_ty == TY_U64 { mut pbid = 0 }
@@ -16801,6 +16815,7 @@ fn dfvm_call_other(name: i64, first_arg: i64) (r: i64)
                     if pkind == 2 { mut pbid = 1 } else { mut pbid = 2 }
                     mut r = dfvm_ins_builtin(pbid, nargs)
                 }
+            }
             }
         }
     }
