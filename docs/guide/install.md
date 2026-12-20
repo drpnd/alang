@@ -9,9 +9,11 @@ HTTP and runs graphs over several machines.
 | `parser` | `selfhost/parser.al` | the compiler: alang to DFVM assembly (`.dfasm`) |
 | `dfvm-as` | `selfhost/dfvm_as.al` | the assembler: DFVM assembly to an executable, an object file, WebAssembly, or a run from memory |
 | `dfvmd` | `dfvm/daemon/dfvmd.al` | the daemon: takes DFVM assembly over HTTP, assembles it and runs it |
+| `alang-verify` | `tools/verify/alang-verify` | proves the contracts of a program with the solver Z3, which it needs ([contracts](language.md#proving-contracts)) |
 
-All three are alang programs. They are built from the source of the
-repository, so the tools always match the libraries in `lib/` next to them.
+The first three are alang programs. They are built from the source of the
+repository, so the tools always match the libraries in `lib/` next to them;
+`alang-verify` is a shell script that runs `parser --emit-vc` and Z3.
 
 Contents: [Requirements](#requirements) ·
 [Install on macOS](#install-on-macos) ·

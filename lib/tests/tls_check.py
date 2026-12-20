@@ -119,21 +119,37 @@ def openssl_groups():
     check('a group the server does not have is refused', 'alert handshake failure' in err, err[-200:])
     out, err = ask(['-tls1_2'])
     check('TLS 1.2 of openssl is refused', 'alert protocol version' in err, err[-200:])
-    out, err = ask(['-ciphersuites', 'TLS_AES_128_GCM_SHA256'])
-    check('a client without ChaCha20 is refused', 'alert handshake failure' in err, err[-200:])
+    # the cipher suites: ChaCha20-Poly1305 when the client has it, else
+    # AES-128-GCM, else AES-256-GCM with SHA-384
+    for suites, want in (('TLS_AES_128_GCM_SHA256', '1301'), ('TLS_AES_256_GCM_SHA384', '1302'),
+                         ('TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256', '1303'),
+                         ('TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256', '1301')):
+        out, err = ask(['-ciphersuites', suites])
+        check(f'the suites {suites}', f'suite {want}' in out, out[-80:] + err[-200:])
+    for suite, want in (('TLS_AES_128_GCM_SHA256', '1301'), ('TLS_AES_256_GCM_SHA384', '1302')):
+        out, err = ask(['-ciphersuites', suite, '-groups', 'x25519:MLKEM768'])
+        check(f'{suite} after a HelloRetryRequest', 'group 0201' in out and f'suite {want}' in out, out[-80:] + err[-200:])
+        for n in (1, 16383, 16384, 100000):
+            body = bytes((i * 13 + i // 7) & 255 for i in range(n))
+            p = subprocess.run([tool, 's_client', '-connect', f'127.0.0.1:{port}', '-servername', 'localhost', '-CAfile', ca,
+                                '-verify_return_error', '-quiet', '-ign_eof', '-ciphersuites', suite],
+                               input=f'POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n'.encode() + body,
+                               capture_output=True, timeout=30)
+            check(f'POST /echo of {n} bytes with {suite}', p.stdout.endswith(b'\r\n\r\n' + body), str(len(p.stdout)) + p.stderr[-200:].decode(errors='replace'))
     # KeyUpdate with update_requested: then a request still works
-    p = subprocess.Popen([tool, 's_client', '-connect', f'127.0.0.1:{port}', '-CAfile', ca],
-                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    p.stdin.write(b'K\n')
-    p.stdin.flush()
-    time.sleep(0.5)
-    p.stdin.write(b'GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')
-    p.stdin.flush()
-    time.sleep(1)
-    p.stdin.close()
-    out = p.stdout.read().decode(errors='replace')
-    p.wait(timeout=20)
-    check('KeyUpdate', 'KEYUPDATE' in out and 'hello over TLS' in out, out[-200:])
+    for suite in ('TLS_CHACHA20_POLY1305_SHA256', 'TLS_AES_128_GCM_SHA256', 'TLS_AES_256_GCM_SHA384'):
+        p = subprocess.Popen([tool, 's_client', '-connect', f'127.0.0.1:{port}', '-CAfile', ca, '-ciphersuites', suite],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p.stdin.write(b'K\n')
+        p.stdin.flush()
+        time.sleep(0.5)
+        p.stdin.write(b'GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')
+        p.stdin.flush()
+        time.sleep(1)
+        p.stdin.close()
+        out = p.stdout.read().decode(errors='replace')
+        p.wait(timeout=20)
+        check(f'KeyUpdate with {suite}', 'KEYUPDATE' in out and 'hello over TLS' in out, out[-200:])
 
 
 def deno_client():
@@ -312,6 +328,8 @@ else:
         check('ECDSA for a client without mldsa65', 'group 11ec sig 0403' in out, out[-80:] + err[-200:])
         out, err = openssl_info(tool, ml_ca, '-groups', 'secp256r1', '-sigalgs', 'mldsa44:mldsa65:mldsa87')
         check('mldsa65 with secp256r1', 'group 0017 sig 0905' in out, out[-80:] + err[-200:])
+        out, err = openssl_info(tool, ml_ca, '-sigalgs', 'mldsa65', '-ciphersuites', 'TLS_AES_256_GCM_SHA384')
+        check('mldsa65 with SHA-384 in the transcript', 'sig 0905' in out and 'suite 1302' in out, out[-80:] + err[-200:])
         out, err = openssl_info(tool, ml_ca, '-sigalgs', 'mldsa87')
         check('a client with only mldsa87 is refused', 'group' not in out and 'alert' in err, out[-80:] + err[-200:])
         if 'mldsa65' in ssl.OPENSSL_VERSION.lower() or ssl.OPENSSL_VERSION_INFO >= (3, 5):

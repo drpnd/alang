@@ -1385,6 +1385,9 @@ say "not now", and the coroutine waits and tries again. The libraries:
 - `lib/msg.al`, `lib/graph.al`: messages and graphs (above).
 - `lib/ws.al`: the server side of WebSocket on a connection of
   `lib/http.al`.
+- `lib/tls.al`: the server side of TLS 1.3, with post-quantum key
+  exchange, between the socket and `lib/http.al` or `lib/ws.al`
+  (`docs/guide/libraries.md`, "TLS").
 
 `examples/llm/serve.al` uses them for an HTTP server with
 OpenAI's chat completions, and `dfvm/daemon/dfvmd.al` for a daemon that
@@ -2188,11 +2191,94 @@ standard error and stops with status 101.
   and `old` only in an `ensures`. `assert(E)` is a contract when the
   program has no function and no variable `assert`; it is a statement and
   gives no value.
+- "Proofs" below says how a solver proves them before the program runs.
 
 In DFVM assembly a contract is its expression, a `br_if` over a call of
 `bounds_fail` with the kind 5, and a `pop` (in a kernel a `br_ifz` to the
 call behind its body). `old(X)` is a hidden local `old.cN` that a `let`
 at the start of the function sets.
+
+### Proofs
+
+`parser --emit-vc prog.al prog.smt2` writes the claims of the contracts
+of a program as questions to an SMT solver, in SMT-LIB 2, and
+`tools/verify/alang-verify prog.al` asks the solver Z3 and says which
+of them hold in every run:
+
+    $ alang-verify reduce.al
+    reduce.al:7: assert: proved
+    reduce.al:4: ensures (at the end): proved
+    reduce.al:17: invariant before the first turn: proved
+    reduce.al:19: index inside the slice: proved
+    reduce.al:17: invariant after a turn: proved
+    reduce.al:26: requires of sum (line 13): proved
+    reduce.al:27: requires of sum (line 13): proved
+    reduce.al:27: requires of reduce (line 3): does not hold
+    7 of 8 claims proved
+
+(the program `reduce.al` of the guide, `docs/guide/language.md`, "Proving
+contracts": `sum` has no `ensures`, so the prover does not know that
+`sum(xs, 2) * 1000` is small enough for `reduce`).  With a `requires`
+that allows too much, a counterexample comes with its values:
+
+    fn wide(x: i64) (r: i64)
+        requires 0 <= x && x < 23419516
+        ensures 0 <= r && r < 3329
+    { ... }
+
+    wide.al:3: ensures (at the end): does not hold, for x = 23419515
+
+The claims, each at its line:
+
+- an `ensures` at each way out of its function, an `assert`, an
+  `invariant` before the first turn of its loop and after each turn;
+- the `requires` of a function at each call of it;
+- an index inside its slice, the ends of a part of a slice, and a divisor
+  that is not 0.
+
+A function with a contract (a `requires`, an `ensures`, an `invariant` or
+an `assert`) gets all of them; every other function only the `requires`
+of the functions it calls. A claim that is proved holds for every value
+of the parameters that the `requires` allow, also those that no test
+tries. `does not hold` gives values of the parameters with which the
+program gets to the claim and the claim is false. `not proved` may still
+hold: it may need an `invariant` or an `ensures` more, or more time
+(`--timeout=S`, 10 s for each claim). The status of `alang-verify` is 0
+when every claim is proved, 1 when one is not, 2 when the program does
+not compile or the solver fails. `ALANG_COMPILER` and `ALANG_SMT` name
+the compiler and Z3.
+
+What the prover follows:
+
+- Whole numbers have 64 bits, as the program computes them: `+`, `-` and
+  `*` wrap around, `/` and `%` cut toward 0, a value is cut to the width
+  of its place, and a `u64` is compared without the sign. So `start + 2
+  * len <= 256` does not keep `start + len` small when `start` is near
+  2^63, and `q * 10 + m == a` does not fix `m` unless `q` is small.
+- `&&` and `||` compute their right side only where it runs (both sides
+  in a kernel fn, which computes both).
+- A slice is its address and its length. Its elements lie in memory, one
+  memory for each type of element, so a store through one slice changes
+  what another one of that type may see. The elements of a slice of
+  floats, structs or slices are not known.
+- A call of a function of the program is its contracts: its `requires`
+  is a claim, and its `ensures` holds after it, where a parameter that
+  the function changes is not known. Without an `ensures` its results are
+  not known. Memory is not known after a call, unless the function or
+  builtin changes none (`__byte_load`, `__mem_load`, the strings,
+  `println`, ...).
+- A loop is cut at its head: what its body may change is not known there,
+  but for its `invariant`s; in a `for i in a..b` whose body does not set
+  `i`, `i` is at least `a`.
+- Not known, and so anything, are floats, strings, structs, enums (a
+  `match` of variants may take any arm), what lies at an address,
+  globals, a function value and coroutines. A store through an address
+  makes memory not known.
+- Memory seen as two types at once (`view` of the memory of another
+  slice) is not followed.
+
+The proof does not replace the checks: the program still checks every
+contract when it runs, unless `--no-contract-check` is given.
 
 ## Imports
 

@@ -1471,6 +1471,82 @@ reduce.al:2: requires does not hold
 - The words are names elsewhere: a program with a function or a variable
   `assert`, `old`, `requires` keeps it.
 
+### Proving contracts
+
+`alang-verify` proves the contracts of a program before it runs, with the
+SMT solver [Z3](https://github.com/Z3Prover/z3) (`brew install z3`, `apt
+install z3`): for every claim it says whether it holds in every run.
+
+<!-- check: run file=reduce.al -->
+```alang
+// The remainder of x modulo 3329, without a division.
+fn reduce(x: i64) (r: i64)
+    requires 0 <= x && x < 23419515
+    ensures 0 <= r && r < 3329
+{
+    let t: i64 = x - ((x * 5039) >> 24) * 3329
+    assert(0 <= t && t < 2 * 3329)
+    mut r = t - 3329
+    mut r = r + ((r >> 63) & 3329)
+}
+
+fn sum(xs: [i64], n: i64) (s: i64)
+    requires 0 <= n && n <= xs.len
+{
+    let i: i64 = 0
+    while i < n
+        invariant 0 <= i && i <= n
+    {
+        mut s = s + xs[i]
+        mut i = i + 1
+    }
+}
+
+fn main() (r: i64) {
+    let xs: [i64] = [1, 2, 3]
+    println(sum(xs, 3))
+    println(reduce(sum(xs, 2) * 1000))
+    mut r = 0
+}
+```
+
+```output
+6
+3000
+```
+
+```text
+$ alang-verify reduce.al
+reduce.al:7: assert: proved
+reduce.al:4: ensures (at the end): proved
+reduce.al:17: invariant before the first turn: proved
+reduce.al:19: index inside the slice: proved
+reduce.al:17: invariant after a turn: proved
+reduce.al:26: requires of sum (line 13): proved
+reduce.al:27: requires of sum (line 13): proved
+reduce.al:27: requires of reduce (line 3): does not hold
+7 of 8 claims proved
+```
+
+- The claims are the contracts, the `requires` of every call of a
+  function that has one, every index of a slice and every divisor, in a
+  function with a contract; in the others only the `requires` of their
+  calls. Each holds for every value that the `requires` allow, also those
+  that no test tries.
+- A call is its contracts: `sum` says nothing about its result, so the
+  prover cannot tell that `sum(xs, 2) * 1000` is small enough for
+  `reduce`. An `ensures s >= 0 && s < 23419` on `sum` (with an invariant
+  that bounds `s`) would let it. `does not hold` comes with values of the
+  parameters for which the claim is false, when the function has any.
+- Numbers are 64 bits that wrap, as the program computes them, so a proof
+  holds for the numbers the program really has. A loop needs an
+  `invariant` that says what its body keeps; floats, strings, structs and
+  globals are not known. `SYNTAX.md`, "Proofs", has the whole list.
+- A claim that the solver does not answer in 10 s is `not proved`
+  (`--timeout=S` gives it more): products of two unknown numbers, such as
+  `r == x % 3329` or `n * (n - 1) / 2`, are hard for it.
+- The program still checks its contracts when it runs.
+
 ## What the compiler reports
 
 Errors and warnings go to the standard error, with the line, and with the

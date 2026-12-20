@@ -123,7 +123,7 @@ one argument
 | addresses | `let n = make(Node)` (a `*Node`, all 0), `n.next.val`, `*n`, `mut *n = v`, `&s[i]`, `&n.val`, `n == 0`, `free(n)`, `__size_of(T)`; no `&x` of a variable |
 | enums | `enum E { A(i64), B }`, `match e { A(v) => stmt, B => { ... } }`; a variant holds at most one value, also a struct or a slice |
 | errors | `enum Result<T, E> { Ok(T), Err(E) }`, `fn f() (r: Result) { let n: i64 = g()? Ok(n + 1) }`: `g()?` is what `Ok` holds, or `f` returns the `Err` |
-| contracts | `fn f(x: i64) (r: i64) requires x >= 0 ensures r > old(x) { ... }`, `while i < n invariant i <= n { }`, `assert(c)`; checked when the program runs, exit 101 (`--no-contract-check`) |
+| contracts | `fn f(x: i64) (r: i64) requires x >= 0 ensures r > old(x) { ... }`, `while i < n invariant i <= n { }`, `assert(c)`; checked when the program runs, exit 101 (`--no-contract-check`); proved before it runs by `alang-verify prog.al` (Z3) |
 | slices | of any type; `make([T], n)` (zeroed; `free(s)` gives it back), `[1, 2, 3]` (new, of those values; `let b: [u8] = [1, 2]`), `view([T], ptr, n)`, `s.len`, `s.ptr`, `s[a..b]`, `s[a..]`; indexes checked |
 | closures | `\|x: i64\| x * k`, `\|x: i64\| (r: i64) { ... }`; capture by copy; call `f(x)` or `__call_fn(f, x)` |
 | memory | `__malloc(n)`, `__release(p, n)`, `__mem_load(p)`, `__mem_store(p, v)`, `__byte_load(p, i)`, `__byte_store(p, i, v)`, `__mem_peak()` (most held, bytes) |
@@ -168,7 +168,7 @@ one argument
 `buf` (growing buffers), `json` (parse to a tape, write), `net` (TCP for
 coroutines, IPv6, access lists), `http` (server), `ws` (WebSocket server),
 `proc` (start programs), `spawn` (coroutines that free their memory),
-`msg` and `graph` (graphs), `sha256` (and HMAC, HKDF), `sha512`, `sha3`, `mlkem`, `secure`, `ed25519`, `p256`, `mldsa`, `tls` (TLS 1.3 server, post-quantum)
+`msg` and `graph` (graphs), `sha256` (and HMAC, HKDF), `sha512` (and SHA-384), `sha3`, `aes` (AES-GCM), `mlkem`, `secure`, `ed25519`, `p256`, `mldsa`, `tls` (TLS 1.3 server, post-quantum)
 (encrypted connections), `web` (page), `ios` (screen). No HTTP client, no
 TLS client, no hash map, no fixed number of digits for floats: [libraries](libraries.md).
 

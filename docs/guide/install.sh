@@ -4,8 +4,9 @@
 #   bash docs/guide/install.sh [PREFIX]                 (PREFIX: ~/.alang)
 #   bash docs/guide/install.sh PREFIX --target=linux --x86-64
 #
-# PREFIX/bin gets the compiler (parser), the DFVM assembler (dfvm-as) and
-# the daemon (dfvmd), and PREFIX/env.sh the variables that the guide, the
+# PREFIX/bin gets the compiler (parser), the DFVM assembler (dfvm-as),
+# the daemon (dfvmd) and the prover of contracts (alang-verify, a script
+# that needs Z3), and PREFIX/env.sh the variables that the guide, the
 # scripts of the repository and a new project use:
 #
 #   ALANG_HOME      this repository (the libraries are in ALANG_HOME/lib)
@@ -153,5 +154,6 @@ else
     echo "install.sh: the HTML pages of the guide were not written (python3; see $BUILD/doc.log)" >&2
 fi
 
-echo "installed into $PREFIX/bin: parser, dfvm-as, dfvmd ($(cat "$PREFIX/VERSION"))"
+cp "$ROOT/tools/verify/alang-verify" "$PREFIX/bin/alang-verify" || exit 1
+echo "installed into $PREFIX/bin: parser, dfvm-as, dfvmd, alang-verify ($(cat "$PREFIX/VERSION"))"
 echo "use it with:  . \"$PREFIX/env.sh\""

@@ -3,6 +3,8 @@
 // lib/tests/ed25519_check.py.  Each prints one line:
 //
 //   sha512 M                 the digest of M, at once and in two pieces
+//   sha384 M                 the same with SHA-384
+//   hmac384 K M              HMAC-SHA384 of M under the key K
 //   public SECRET            the public key
 //   sign SECRET M            the signature of M
 //   sign2 SECRET A M         the signature of A || M
@@ -90,6 +92,29 @@ fn main() (r: i64) {
                 if d[i] != d2[i] { mut same = 0 }
             }
             if same == 1 { mut e = line(d) } else { println("pieces differ") }
+        }
+        if is(c, "sha384") {
+            let m: [u8] = bytes()
+            let d: [u8] = make([u8], 48)
+            let d2: [u8] = make([u8], 48)
+            mut e = sha384(m, d)
+            let st: i64 = __alloca(sha512_size())
+            mut e = sha384_init(st)
+            mut e = sha512_add(st, m.ptr, m.len / 3)
+            mut e = sha512_add(st, m.ptr + m.len / 3, m.len - m.len / 3)
+            mut e = sha384_end(st, d2.ptr)
+            let same: i64 = 1
+            for i in 0..48 {
+                if d[i] != d2[i] { mut same = 0 }
+            }
+            if same == 1 { mut e = line(d) } else { println("pieces differ") }
+        }
+        if is(c, "hmac384") {
+            let key: [u8] = bytes()
+            let m: [u8] = bytes()
+            let d: [u8] = make([u8], 48)
+            mut e = hmac_sha384(key, m, d)
+            mut e = line(d)
         }
         if is(c, "public") {
             let pk: [u8] = make([u8], 32)
