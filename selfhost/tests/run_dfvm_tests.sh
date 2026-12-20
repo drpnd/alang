@@ -1575,10 +1575,10 @@ case "$COMPILER" in
     /*) compiler_abs="$COMPILER" ;;
     *) compiler_abs="$ROOT/$COMPILER" ;;
 esac
-(cd "$TMPDIR/nolib" && within 10 "$compiler_abs" g.al g.dfasm) > "$TMPDIR/graph_no_library.log" 2>&1
+(cd "$TMPDIR/nolib" && unset ALANG_HOME && within 10 "$compiler_abs" g.al g.dfasm) > "$TMPDIR/graph_no_library.log" 2>&1
 rc=$?
 if [ $rc -eq 1 ] && [ ! -e "$TMPDIR/nolib/g.dfasm" ] \
-    && grep -qF "error: line 3: a graph needs lib/graph.al, which the compiler takes from the folder it runs in, and it is not there" "$TMPDIR/graph_no_library.log" \
+    && grep -qF "error: line 3: a graph needs lib/graph.al, which the compiler takes from the folder it runs in or from \$ALANG_HOME, and it is in neither" "$TMPDIR/graph_no_library.log" \
     && within 10 $COMPILER "$TMPDIR/graph_no_import.al" "$TMPDIR/graph_no_import.dfasm" > /dev/null 2>&1 \
     && within 30 "$DFVM_AS" "$TMPDIR/graph_no_import.dfasm" "$TMPDIR/graph_no_import" --exec > /dev/null 2>&1 \
     && [ "$(within 10 "$TMPDIR/graph_no_import" | tr '\n' ' ')" = "0 1 2 " ]; then

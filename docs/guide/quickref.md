@@ -17,8 +17,9 @@ dfvm-as build/app.dfasm --run ARGS...   # run from memory, no file
 
 - Install or update the tools: `bash $ALANG_HOME/docs/guide/install.sh`
   ([install](install.md)).
-- Imports are relative to the folder the compiler runs in. A project has
-  a link `lib -> $ALANG_HOME/lib` and builds from its top.
+- An import looks next to the importing file, then in the folder the
+  compiler runs in, then in `$ALANG_HOME` (`import "lib/json.al"` works
+  anywhere once `~/.alang/env.sh` is sourced).
 - Errors go to the standard error with status 1: `error: line N: ...` for
   the file that is compiled, `error: FILE: line N: ...` for an imported
   one. What the compiler does not know is an error, never a guess.
@@ -160,7 +161,8 @@ one argument
 7. Nothing is freed for you: `make(T)` and `make([T], n)` need a `free`,
    and a `__str_cat` in a loop a `__release(s, __str_len(s) + 1)`, unless
    they are made in a `region { }`, which gives them all back at its end.
-8. Imports are relative to the folder the compiler runs in.
+8. An import looks next to the importing file before the folder the
+   compiler runs in and `$ALANG_HOME`.
 
 [Pitfalls](pitfalls.md) has the whole list.
 

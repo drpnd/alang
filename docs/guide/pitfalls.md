@@ -169,9 +169,9 @@ each is an error with its line:
 - Two nodes of a graph that print, two `sink("stdout")` for example, print
   in any order, and so do the copies of a node. For one order bring the
   edges together with `concat`, or print in one node.
-- A graph takes `lib/graph.al` from the folder the compiler runs in. In a
-  folder without `lib`, the compiler says that a graph needs it: build
-  from the top of the project, next to the link `lib`.
+- A graph takes `lib/graph.al` as an import would, from the folder the
+  compiler runs in or from `$ALANG_HOME`; without either the compiler
+  says that a graph needs it: source `~/.alang/env.sh`.
 - What `spawn NAME` starts gets the value last, after the edges it writes
   and its arguments: `coro serve(out: chan<Job>, k: i64, fd: i64)` for
   `spawn serve(k)`. It reads no edge of the graph: give it what it needs
@@ -199,9 +199,11 @@ each is an error with its line:
 
 ## Imports and building
 
-- Imports are relative to the folder the compiler runs in, not to the
-  importing file. Build from the top of the project with a `lib` link to
-  `$ALANG_HOME/lib` ([build and run](build-and-run.md#a-project-of-your-own)).
+- An import looks next to the importing file first, then in the folder
+  the compiler runs in, then in `$ALANG_HOME`: a file of the project with
+  the name of a library (`src/lib/json.al` for `import "lib/json.al"` in
+  `src/main.al`) comes before the library
+  ([build and run](build-and-run.md#a-project-of-your-own)).
 - The compiler writes errors and warnings to the standard error and ends
   with status 1 when there was an error; it then writes no output file.
 - `dfvmd` started by its name through `PATH` cannot find its `dfvm-as`:

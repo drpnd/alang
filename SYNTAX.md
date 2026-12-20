@@ -843,9 +843,9 @@ a function, a route, another graph, or a part of `lib/graph.al` such as
 `source("stdin")` or `map(F)`. The graph of a program is the one without
 parameters that no graph uses as a node. It is what runs: such a program
 has no function `main`. A program with a graph has `lib/graph.al` without
-importing it: the compiler takes it from the folder it runs in (the top of
-the repository, or a folder with a link `lib` to the folder `lib` of
-alang), and says so when it is not there. An `import "lib/graph.al"` of
+importing it: the compiler takes it as an `import "lib/graph.al"`
+would find it ("Imports": the folder it runs in, or `$ALANG_HOME`), and
+says so when it is not there. An `import "lib/graph.al"` of
 the program's own changes nothing.
 
     coro numbers(out: chan<i64>, n: i64) {
@@ -2419,11 +2419,24 @@ in which a proved index may still be wrong.
 ## Imports
 
 `import "path"` at the top level reads another file in its place, as if
-its text stood there. The path is relative to the folder the compiler
-runs in (`import "lib/json.al"` from the root of the repository), or
-begins with `/`. A file is read once: a later `import` of the same path is skipped, so
-libraries may import what they need (`lib/http.al` imports
-`lib/buf.al`, and so may the program).
+its text stood there. A path that begins with `/` is that file. Any other
+path is looked for, in this order:
+
+1. next to the file that imports, in its folder (`import "util.al"` in
+   `src/main.al` is `src/util.al`, `import "../common.al"` the folder
+   above);
+2. in the folder the compiler runs in, the top of the project
+   (`import "src/util.al"`);
+3. in `$ALANG_HOME`, the alang repository (`import "lib/json.al"`), which
+   `~/.alang/env.sh` sets.
+
+The first file that is there is read; when there is none, the error names
+the path. A file is read once: a later `import` of the same file, also by
+another path (`util.al` from `src/`, `src/util.al` from the top), is
+skipped, so libraries may import what they need (`lib/http.al` imports
+`lib/buf.al`, and so may the program). Imports were relative to the
+folder the compiler runs in only, so a project needed a link `lib` to the
+libraries; such a link still works, since step 2 finds it.
 
 ## Functions of the host
 

@@ -258,10 +258,11 @@ myapp/
   lib -> $ALANG_HOME/lib    a link that build.sh makes
 ```
 
-- Imports are relative to the folder that the compiler runs in, not to
-  the file that imports. `build.sh` runs it at the top of the project, so
-  `src/main.al` writes `import "src/count.al"` and `import "lib/json.al"`;
-  the link `lib` brings in the libraries of the repository.
+- An import looks next to the file that imports, then in the folder that
+  the compiler runs in, then in `$ALANG_HOME`. `build.sh` runs it at the
+  top of the project, so `src/main.al` writes `import "src/count.al"` (or
+  `import "count.al"`) and `import "lib/json.al"`; the link `lib`, or
+  `ALANG_HOME`, brings in the libraries of the repository.
 - A test is a program `tests/NAME.al` that prints, and `tests/NAME.out`
   is what it must print.
 - `bash build.sh --target=linux --x86-64` writes the same program for
@@ -301,7 +302,7 @@ graph main {
   (`count` yields its values), a function of one value (`square`), or a
   part of `lib/graph.al`: `map`, `filter`, `reduce`, `source`, `sink`
   and others. The compiler adds `lib/graph.al` by itself, from the folder
-  it runs in, so build graphs where the link `lib` is.
+  it runs in or from `$ALANG_HOME`.
 - `|x| x % 2 == 1` is a closure; the compiler checks it, and every other
   node, against the type of the edge it reads.
 - `graph_num(0, 10)` is the first argument of the program as a number, or

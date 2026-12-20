@@ -440,7 +440,7 @@ A `graph` block wires its **nodes** together with channels, its **edges**.
 A node is a coroutine, a function, a route, another graph, or a part of
 `lib/graph.al` such as `source("stdin")` or `map(F)`. It replaces `main`,
 comes with `lib/graph.al` (the compiler adds it, from the folder it runs
-in: build from the top of the project, where the link `lib` is), and runs every
+in or from `$ALANG_HOME`), and runs every
 node as a coroutine on a scheduler with up to as many threads as there
 are nodes (at most one per processor): nodes that only pass values on
 share a thread, a node that computes for long gets one of its own.

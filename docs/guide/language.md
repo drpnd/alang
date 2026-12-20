@@ -1289,15 +1289,15 @@ Limits:
 
 ## Imports
 
-`import "path"` puts the text of another file in its place. **The path is
-relative to the folder the compiler runs in**, not to the file that
-imports. A file is read once, so
-libraries import what they need. There are no namespaces: every library
-puts a prefix on its names (`json_`, `net_`, `http_`).
-
-So run the compiler from the top of your project, and make the libraries
-of the alang repository visible there, for example with a link `lib ->
-$ALANG_HOME/lib` ([build and run](build-and-run.md#a-project-of-your-own)):
+`import "path"` puts the text of another file in its place. The path is
+looked for next to the file that imports, then in the folder the compiler
+runs in, then in `$ALANG_HOME`, the alang repository: `import "util.al"`
+in `src/main.al` is `src/util.al`, and `import "lib/json.al"` finds the
+library wherever the program is, once `~/.alang/env.sh` has set
+`ALANG_HOME` ([build and run](build-and-run.md#a-project-of-your-own)). A
+file is read once, also when two paths name it, so libraries import what
+they need. There are no namespaces: every library puts a prefix on its
+names (`json_`, `net_`, `http_`).
 
 ```alang
 import "lib/json.al"

@@ -42,8 +42,8 @@ parser [OPTIONS] INPUT.al OUTPUT.dfasm
 - The first word that is no option is the input, the second the output.
   Options may stand anywhere. There is no `--help`: an unknown option is
   an error.
-- `import "PATH"` is relative to the folder the compiler runs in, not to
-  the file that imports. Run it from the top of your project (see
+- `import "PATH"` looks next to the file that imports, then in the folder
+  the compiler runs in, then in `$ALANG_HOME` (see
   [A project of your own](#a-project-of-your-own)).
 - It writes nothing when all is well. Errors go to the standard error as
   `error: line N: MESSAGE`, or `error: FILE: line N: MESSAGE` for an
@@ -136,17 +136,19 @@ and the libraries of the repository:
 myapp/
   AGENTS.md        what an agent must know (start from docs/guide/template/AGENTS.md)
   build.sh         builds build/myapp
-  lib -> $ALANG_HOME/lib      a link, so that import "lib/json.al" works
+  lib -> $ALANG_HOME/lib      a link (not needed when ALANG_HOME is set)
   src/main.al      fn main
   src/util.al      imported as "src/util.al"
   tests/run.sh     builds and runs tests/*.al, compares with tests/*.out
   build/           what build.sh writes (not in git)
 ```
 
-- Imports are relative to the folder the compiler runs in. So build from
-  the top of the project and write every import from there: `import "src/util.al"`,
-  `import "lib/http.al"`. The link `lib` makes the libraries of the
-  repository appear there: `ln -s "$ALANG_HOME/lib" lib`.
+- An import looks next to the file that imports (`import "util.al"` in
+  `src/main.al`), then in the folder the compiler runs in (`import
+  "src/util.al"` from the top of the project), then in `$ALANG_HOME`
+  (`import "lib/http.al"`). With `~/.alang/env.sh` sourced the libraries
+  are found from anywhere; the link `lib` (`ln -s "$ALANG_HOME/lib" lib`)
+  does the same without it.
 - Each file is imported once, however often it is named; the program is
   one text in the end, so two functions of the same name in two files are
   an error (`defined twice`). Give the functions of a file a prefix, as

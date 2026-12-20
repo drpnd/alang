@@ -8502,7 +8502,7 @@ fn gp_lower() (r: i64)
     mut r = gp_keep()
     mut bad = g_compile_errors
     if gp_function("graph_run") == 0 {
-        mut r = error_at(__mem_load(g_gp_graph + 8), "a graph needs lib/graph.al, which the compiler takes from the folder it runs in, and it is not there (a link lib to the folder lib of alang will do)", 0)
+        mut r = error_at(__mem_load(g_gp_graph + 8), "a graph needs lib/graph.al, which the compiler takes from the folder it runs in or from $ALANG_HOME, and it is in neither (set ALANG_HOME to the alang repository, as ~/.alang/env.sh does)", 0)
     }
     while g < g_gp_graphs {
         mut r = gp_open(g)
@@ -8596,7 +8596,8 @@ fn parse_graph() (r: i64)
 
 // The paths imported so far (addresses of their strings), so that a
 // file imported a second time is skipped: libraries may import each
-// other.  The paths are compared as written.
+// other.  The paths are compared as import_path gives them, with no ./
+// and no NAME/.. in them.
 let g_imports: i64 = 0
 let g_import_n: i64 = 0
 
@@ -8629,12 +8630,14 @@ fn import_seen(p: i64) (r: i64)
 fn parse_import() (r: i64)
 {
     let imp_path: i64 = 0
+    let line: i64 = 0
     mut r = advance()
     if cur_type() == 3 {
         mut imp_path = cur_val()
+        mut line = cur_line()
         mut r = advance()
         if import_file(imp_path) == 2 {
-            mut r = parse_error("import: file not found")
+            mut r = error_at(line, "import: there is no such file next to this file, in the folder the compiler runs in, or in $ALANG_HOME", imp_path)
             mut r = 1
         }
     } else {
@@ -8643,8 +8646,139 @@ fn parse_import() (r: i64)
     }
 }
 
-// The declarations of the file at imp_path (relative to the folder the
-// compiler runs in) go into the program, unless it is in already: 0, or 2
+// The file that an import of p means: p itself when it begins with /;
+// else p in the folder of the file that imports it, p in the folder the
+// compiler runs in (the top of the project), or p in $ALANG_HOME (the
+// alang repository, for lib/), the first of them that is there.  0 when
+// none is.  Imports were relative to the folder the compiler runs in
+// only, so a project needed a link lib to the libraries.
+fn import_path(p: string) (r: string)
+{
+    let cur: string = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let home: string = 0
+    let c: string = 0
+    mut r = 0
+    if __byte_load(p, 0) == 47 {
+        if file_exists(p) == 1 { mut r = path_norm(p) }
+    } else {
+        if g_cur_file >= 0 && g_cur_file < g_file_n {
+            mut cur = __mem_load(g_files + g_cur_file * 8)
+            while __byte_load(cur, i) != 0 {
+                if __byte_load(cur, i) == 47 { mut n = i + 1 }
+                mut i = i + 1
+            }
+            if n > 0 {
+                mut c = path_norm(str_join(str_cut(cur, n), p))
+                if file_exists(c) == 1 { mut r = c }
+            }
+        }
+        if r == 0 {
+            if file_exists(p) == 1 { mut r = path_norm(p) }
+        }
+        if r == 0 {
+            mut home = env_value("ALANG_HOME")
+            if home != 0 && __byte_load(home, 0) != 0 {
+                mut c = path_norm(str_join(str_join(home, "/"), p))
+                if file_exists(c) == 1 { mut r = c }
+            }
+        }
+    }
+}
+
+// The first n bytes of s, as a new string.
+fn str_cut(s: string, n: i64) (r: string)
+{
+    let i: i64 = 0
+    mut r = malloc(n + 1)
+    while i < n {
+        __byte_store(r, i, __byte_load(s, i))
+        mut i = i + 1
+    }
+    __byte_store(r, n, 0)
+}
+
+// 1 when the file at p can be opened for reading.
+fn file_exists(p: string) (r: i64)
+{
+    let fd: i64 = 0
+    mut r = 0
+    mut fd = fopen(p, "r")
+    if fd >= 3 {
+        mut r = 1
+        fclose(fd)
+    }
+}
+
+// The path p without the parts . and NAME/.. (a .. at its start stays),
+// so that one file has one name among the imports.
+fn path_norm(p: string) (r: string)
+{
+    let out: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    let start: i64 = 0
+    let len: i64 = 0
+    let k: i64 = 0
+    let prev: i64 = 0
+    let c: i64 = 0
+    mut out = malloc(4096)
+    if __byte_load(p, 0) == 47 {
+        __byte_store(out, 0, 47)
+        mut n = 1
+        mut i = 1
+    }
+    mut start = n
+    while __byte_load(p, i) != 0 && n < 4000 {
+        // one part, from i to the next / or the end
+        mut len = 0
+        while __byte_load(p, i + len) != 0 && __byte_load(p, i + len) != 47 {
+            mut len = len + 1
+        }
+        mut c = 0
+        if len == 1 && __byte_load(p, i) == 46 { mut c = 1 }
+        if len == 2 && __byte_load(p, i) == 46 && __byte_load(p, i + 1) == 46 { mut c = 2 }
+        if c == 2 {
+            // drop the part before, unless there is none or it is ..
+            mut prev = n - 1
+            if prev >= start {
+                mut k = prev - 1
+                while k >= start && __byte_load(out, k) != 47 {
+                    mut k = k - 1
+                }
+                if prev - k - 1 == 2 && __byte_load(out, k + 1) == 46 && __byte_load(out, k + 2) == 46 {
+                    mut c = 3
+                } else {
+                    mut n = k + 1
+                }
+            } else {
+                mut c = 3
+            }
+        }
+        if c == 0 || c == 3 {
+            mut k = 0
+            while k < len {
+                __byte_store(out, n, __byte_load(p, i + k))
+                mut n = n + 1
+                mut k = k + 1
+            }
+            __byte_store(out, n, 47)
+            mut n = n + 1
+        }
+        mut i = i + len
+        while __byte_load(p, i) == 47 {
+            mut i = i + 1
+        }
+    }
+    // no / at the end
+    if n > start { mut n = n - 1 }
+    __byte_store(out, n, 0)
+    mut r = out
+}
+
+// The declarations of the file that the import of imp_path means
+// (import_path) go into the program, unless it is in already: 0, or 2
 // when there is no such file.  The tokens of the file go behind those
 // there are; parse_import and do_parse (lib/graph.al for a graph) use it.
 fn import_file(imp_path: i64) (r: i64)
@@ -8657,6 +8791,10 @@ fn import_file(imp_path: i64) (r: i64)
     let imp_src: i64 = 0
     let imp_size: i64 = 0
     mut r = 0
+    mut imp_path = import_path(imp_path) + 0
+    if imp_path == 0 {
+        mut r = 2
+    } else {
     if import_seen(imp_path) == 0 {
         mut imp_fp = fopen(imp_path, "r")
         // See do_parse: a failed open is negative on Linux and a small
@@ -8696,6 +8834,7 @@ fn import_file(imp_path: i64) (r: i64)
             mut g_tok_start_line = saved_start_line
             mut r = 0
         }
+    }
     }
 }
 

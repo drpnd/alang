@@ -1,9 +1,9 @@
 # Libraries
 
 The libraries are alang files in `lib/` of the repository. A program
-imports them by path from the folder the compiler runs in:
-`import "lib/json.al"`. In a project of your own, `lib` is a link to
-`$ALANG_HOME/lib` ([build and run](build-and-run.md#a-project-of-your-own)).
+imports them by path, `import "lib/json.al"`, which the compiler finds in
+`$ALANG_HOME` when it is not next to the program or in the folder the
+compiler runs in ([build and run](build-and-run.md#a-project-of-your-own)).
 Each file says at its top what it does and shows how to call it; read
 that before you use one.
 

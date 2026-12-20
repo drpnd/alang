@@ -1527,7 +1527,7 @@ compile_fails "error_unknown_builtin" \
 compile_fails "error_missing_import" \
     'import "no_such_file.al"
 fn main() { println(1) }' \
-    "import: file not found"
+    "line 1: import: there is no such file next to this file, in the folder the compiler runs in, or in \$ALANG_HOME: no_such_file.al"
 
 # The unreachable-code warning could never fire: check_stmt_types reset
 # its result to 0 after seeing a return.
@@ -5347,6 +5347,25 @@ fn main() (r: i64) {
 }' "hello alang 5 0 other"
 compile_fails "global_string_of_other_type" 'let g: i64 = "x"
 fn main() (r: i64) { mut r = 0 }' "expected i64, and this is string"
+
+# An import looks next to the importing file, then in the folder the
+# compiler runs in, then in $ALANG_HOME; a file is read once, also when two
+# paths name it.  The compiler runs in another folder than the project.
+TOTAL=$((TOTAL + 1))
+mkdir -p "$TMPDIR/imp/src/util" "$TMPDIR/imp/elsewhere"
+printf '%s\n' 'import "util/twice.al"' 'import "src/util/twice.al"' 'import "lib/buf.al"' \
+    'fn main() (r: i64) {' '    println(twice(21))' '    let b = make(Buf)' '    println(buf_init(b, 8))' '    mut r = 0' '}' > "$TMPDIR/imp/src/main.al"
+printf '%s\n' 'import "../helper.al"' 'fn twice(x: i64) (r: i64) { mut r = helper(x) * 2 }' > "$TMPDIR/imp/src/util/twice.al"
+printf '%s\n' 'fn helper(x: i64) (r: i64) { mut r = x }' > "$TMPDIR/imp/src/helper.al"
+if (cd "$TMPDIR/imp" && ALANG_HOME="$ROOT" $COMPILER src/main.al main.dfasm) > "$TMPDIR/imp.log" 2>&1 \
+    && "$DFVM_AS" "$TMPDIR/imp/main.dfasm" "$TMPDIR/imp/main" --exec >> "$TMPDIR/imp.log" 2>&1 \
+    && [ "$("$TMPDIR/imp/main" | tr '\n' ' ')" = "42 1 " ]; then
+    echo "PASS: imports_next_to_the_file"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: imports_next_to_the_file - $(cat "$TMPDIR/imp.log")"
+    FAIL=$((FAIL + 1))
+fi
 
 set -e
 
