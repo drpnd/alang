@@ -17,8 +17,10 @@ See [graphview/README.md](graphview/README.md), and
 (`requires`, `ensures`, `invariant`, `assert`) with the SMT solver Z3:
 the compiler writes their claims with `--emit-vc`, Z3 answers each, and
 the script says which are proved, which do not hold (with values for
-which they are false) and which got no answer in time. See `SYNTAX.md`,
-"Proofs".
+which they are false) and which got no answer in time.
+`alang-verify PROG.al OUT.dfasm` then builds the program with the proofs:
+a claim that does not hold stops the build, and the checks of the proved
+ones are left out. See `SYNTAX.md`, "Proofs".
 
 dfv (the IR of the C bootstrap as a graph) and aldb (a debugger on top of
 the C bootstrap) went with the bootstrap; they are at the tag

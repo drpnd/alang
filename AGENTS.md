@@ -11,7 +11,8 @@ alang is a data flow programming language with a self-hosting compiler.
     `--run-dfvm` runs bytecode in its interpreter; `--emit-graph` writes
     the graph of the program as JSON (`tools/graphview/FORMAT.md`);
     `--emit-vc` writes the claims of its contracts for an SMT solver,
-    which `tools/verify/alang-verify` runs (Z3).
+    which `tools/verify/alang-verify` runs (Z3), and `--proofs=FILE`
+    builds with the solver's answers (proved checks left out).
   - `selfhost/dfvm_as.al`: the DFVM assembler. It writes executables
     (`--exec`, no linker), object files (`--object`), WebAssembly
     (`--exec --target=web`), DFVM bytecode (`--bytecode`), or runs the

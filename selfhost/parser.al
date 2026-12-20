@@ -11790,6 +11790,8 @@ let g_ck_floor: i64 = 0     // how many lay around the closure being
 let g_ck_rfirst: i64 = 0    // the first node of the innermost region
 let g_ck_rend: i64 = 0      // and its own node, behind the others
 let g_ck_contract: i64 = 0  // 1 in a requires, 2 in an ensures, 3 in old(X)
+let g_ck_ncall: i64 = 0     // by syntax node of a function: its calls
+let g_ck_ncall_cap: i64 = 0
 
 // The type of the expression nd, -1 when this pass has not seen it.
 fn ty_at(nd: i64) (r: i64)
@@ -13270,6 +13272,7 @@ fn ck_call(nd: i64) (r: i64)
     if done == 0 && f >= 0 {
         mut done = 1
         if f > 0 {
+            if f < g_ck_ncall_cap { __mem_store(g_ck_ncall + f * 8, __mem_load(g_ck_ncall + f * 8) + 1) }
             mut r = ck_call_node(f, args, gp_ck_name(name), line)
         } else {
             mut r = ck_call_route(args, name, line)
@@ -14623,6 +14626,8 @@ fn ck_program() (r: i64)
     mut g_sy_old = malloc(524288)
     mut g_ck_slots = malloc(1048576)
     mut g_ck_fns = eg_mnew()
+    mut g_ck_ncall_cap = g_ast_cap
+    mut g_ck_ncall = malloc(g_ast_cap * 8 + 8)
     mut g_ck_globs = eg_mnew()
     mut g_ck_taken = eg_mnew()
     mut g_ck_vars = eg_mnew()
@@ -15541,7 +15546,7 @@ fn dfvm_divide(nd: i64, a: i64, b: i64) (r: i64)
     if ty_at(nd) == TY_U64 { mut op = op + 7 }
     mut line = ast_line(nd) + (3 << 40)
     mut r = dfvm_expr(a)
-    if g_no_div == 1 || (ck_const(b) == 1 && g_ck_cv != 0) {
+    if g_no_div == 1 || (ck_const(b) == 1 && g_ck_cv != 0) || vc_drop(nd) == 1 {
         mut r = dfvm_expr(b)
     } else {
         // a local is loaded twice, any other divisor waits in a hidden one
@@ -16569,6 +16574,7 @@ fn dfvm_while(nd: i64) (r: i64)
     // after each turn, and at a continue
     let inv: i64 = 0
     if g_no_contracts == 0 { mut inv = __mem_load(g_ast_c + nd * 8) }
+    if vc_live(inv, 3) == 0 { mut inv = 0 }
     if g_dfvm_kern == 1 && inv == 0 {
         mut r = dfvm_loop_hint(__mem_load(g_ast_a + nd * 8), __mem_load(g_ast_b + nd * 8))
     }
@@ -17683,9 +17689,11 @@ fn dfvm_slice_range(nd: i64) (r: i64)
     }
     mut r = dfvm_assign(th)
     mut g_dfvm_sl_depth = d
-    mut r = dfvm_bounds_check(39, line + (1 << 40), th, nn)
-    if lo > 0 {
-        mut r = dfvm_bounds_check(39, line + (2 << 40), tl, th)
+    if vc_drop(nd) == 0 {
+        mut r = dfvm_bounds_check(39, line + (1 << 40), th, nn)
+        if lo > 0 {
+            mut r = dfvm_bounds_check(39, line + (2 << 40), tl, th)
+        }
     }
     // the address of element a, and b - a
     mut sz = slice_elem_size(c)
@@ -17762,7 +17770,7 @@ fn dfvm_slice_index(nd: i64, store: i64, value: i64) (r: i64)
         mut r = dfvm_expr_to(idx, 0)
         mut r = dfvm_assign(iname)
     }
-    if g_dfvm_kern + __byte_load(g_kv_safe, nd) < 2 {
+    if g_dfvm_kern + __byte_load(g_kv_safe, nd) < 2 && vc_drop(nd) == 0 {
         mut r = dfvm_bounds_check(38, line, iname, nn)
     }
     }
@@ -18141,7 +18149,7 @@ fn dfvm_last_stmt(nd: i64, k: i64) (r: i64)
 fn dfvm_contracts(c: i64, what: i64) (r: i64)
 {
     while c > 0 {
-        if ast_field(c, g_ast_val) == what {
+        if ast_field(c, g_ast_val) == what && vc_drop(c) == 0 {
             if what == 6 {
                 mut r = dfvm_stmt(ast_field(c, g_ast_a))
             } else {
@@ -18295,8 +18303,8 @@ fn dfvm_stmt_plain(nd: i64, k: i64) (r: i64)
                             mut r = dfvm_region(nd)
                         } else {
                         if k == 45 {
-                            // assert(E)
-                            if g_no_contracts == 0 {
+                            // assert(E), unless the prover proved it
+                            if g_no_contracts == 0 && vc_drop(nd) == 0 {
                                 mut r = dfvm_contract_check(__mem_load(g_ast_a + nd * 8), ast_line(nd), 4)
                             }
                         } else {
@@ -19685,7 +19693,7 @@ fn dfvm_vcheck_index(nd: i64) (r: i64)
                     mut r = dfvm_expr_to(idx, 0)
                     mut r = dfvm_assign(iname)
                 }
-                mut r = dfvm_bounds_check(38, ast_line(nd), iname, nn)
+                if vc_drop(nd) == 0 { mut r = dfvm_bounds_check(38, ast_line(nd), iname, nn) }
                 __mem_store(g_kvl + k * 24, nd)
                 __mem_store(g_kvl + k * 24 + 8, pn)
                 __mem_store(g_kvl + k * 24 + 16, iname)
@@ -26741,6 +26749,20 @@ let g_vc_effn: i64 = 0      //   many, and 1 when it may change memory
 let g_vc_effh: i64 = 0
 let g_vc_args_n: i64 = 0
 let g_emit_vc: i64 = 0      // 1 with --emit-vc
+// The claims, by number: the node of the check that each one is (an
+// index, a part, a division, a contract), its line, and what it says;
+// after --proofs=FILE (vc_answers) the answer of the solver: 1 proved, 2
+// does not hold, 3 not answered; the values of a counterexample.
+let g_vc_cn: i64 = 0
+let g_vc_cl: i64 = 0
+let g_vc_cw: i64 = 0
+let g_vc_cs: i64 = 0
+let g_vc_cx: i64 = 0
+let g_vc_proofs: string = 0 // --proofs=FILE
+let g_vc_strict: i64 = 0    // --strict-proofs: a claim not proved is an error
+let g_vc_on: i64 = 0        // 1 when the checks of proved claims are left out
+let g_vc_res: i64 = 0       // by node: 1 a claim of it is proved, 2 one is not
+let g_vc_cnt: i64 = 0       // by node: how many claims (requires at calls)
 
 // --- the text ---------------------------------------------------------------
 
@@ -26996,13 +27018,24 @@ fn vc_cut(v: string, t: i64) (r: string)
 // The claim t (a Bool) of line: the solver is asked whether the path can
 // get here with t false.  what and more say which claim it is; always is
 // 1 for a claim that a function without contracts makes too.
-fn vc_claim(t: string, line: i64, what: string, more: string, always: i64) (r: i64)
+fn vc_claim(t: string, line: i64, what: string, more: string, always: i64, nd: i64) (r: i64)
 {
     let e: i64 = 0
     let f: string = 0
     mut r = 0
     if g_vc_quiet == 0 && (g_vc_full == 1 || always == 1) {
         if vc_is(g_vc_pc, "false") == 0 && vc_is(t, "true") == 0 {
+            if g_vc_obs < 65536 {
+                __mem_store(g_vc_cn + g_vc_obs * 8, nd)
+                __mem_store(g_vc_cl + g_vc_obs * 8, line)
+                if more != 0 {
+                    __mem_store(g_vc_cw + g_vc_obs * 8, vc_cat(what, more))
+                } else {
+                    __mem_store(g_vc_cw + g_vc_obs * 8, what)
+                }
+            } else {
+                mut r = compile_error("more than 65536 claims for the prover", 0)
+            }
             mut g_vc_obs = g_vc_obs + 1
             mut f = file_of(line)
             if f == 0 { mut f = "?" }
@@ -27601,7 +27634,7 @@ fn vc_binop(nd: i64) (r: string)
         if op == 42 { mut r = vc_def(1, "bvmul", x, y, 0) }
         if op == 47 || op == 37 {
             if ast_field(ast_field(nd, g_ast_b), g_ast_kind) != 1 {
-                mut e = vc_claim(vc_def(2, "distinct", y, "#x0000000000000000", 0), line, "divisor not 0", 0, 0)
+                mut e = vc_claim(vc_def(2, "distinct", y, "#x0000000000000000", 0), line, "divisor not 0", 0, 0, nd)
             }
             if op == 47 && u == 1 { mut r = vc_def(1, "bvudiv", x, y, 0) }
             if op == 47 && u == 0 { mut r = vc_def(1, "bvsdiv", x, y, 0) }
@@ -27685,7 +27718,7 @@ fn vc_index(nd: i64) (r: string)
     if n == 0 { mut n = vc_decl(1) }
     mut i = vc_expr(ast_field(nd, g_ast_b))
     if code_is_slice(c) == 1 {
-        mut e = vc_claim(vc_def(2, "bvult", i, n, 0), ast_line(nd), "index inside the slice", 0, 0)
+        mut e = vc_claim(vc_def(2, "bvult", i, n, 0), ast_line(nd), "index inside the slice", 0, 0, nd)
         mut r = vc_elem(c, p, i, ty_at(nd))
     } else {
         mut r = vc_unknown(ty_at(nd))
@@ -27709,8 +27742,8 @@ fn vc_part(nd: i64) (r: string)
     mut hi = n
     if ast_field(nd, g_ast_b) > 0 { mut lo = vc_expr(ast_field(nd, g_ast_b)) }
     if ast_field(nd, g_ast_c) > 0 { mut hi = vc_expr(ast_field(nd, g_ast_c)) }
-    mut e = vc_claim(vc_def(2, "bvule", hi, n, 0), ast_line(nd), "end of the part inside the slice", 0, 0)
-    mut e = vc_claim(vc_def(2, "bvule", lo, hi, 0), ast_line(nd), "part that starts before its end", 0, 0)
+    mut e = vc_claim(vc_def(2, "bvule", hi, n, 0), ast_line(nd), "end of the part inside the slice", 0, 0, nd)
+    mut e = vc_claim(vc_def(2, "bvule", lo, hi, 0), ast_line(nd), "part that starts before its end", 0, 0, nd)
     if code_is_slice(c) == 1 {
         mut r = vc_addr(c, p, lo)
     } else {
@@ -27841,7 +27874,7 @@ fn vc_call_fn(nd: i64, f: i64) (r: string)
         if ast_field(c, g_ast_val) == 1 {
             mut t = vc_expr(ast_field(c, g_ast_a))
             mut g_vc_quiet = g_vc_quiet - 1
-            mut e = vc_claim(t, line, vc_cat("requires of ", ast_field(f, g_ast_val)), vc_cat3(" (line ", vc_dec(line_of(ast_line(c))), ")"), 1)
+            mut e = vc_claim(t, line, vc_cat("requires of ", ast_field(f, g_ast_val)), vc_cat3(" (line ", vc_dec(line_of(ast_line(c))), ")"), 1, c)
             mut g_vc_quiet = g_vc_quiet + 1
             mut e = vc_assume(t)
         }
@@ -27980,7 +28013,7 @@ fn vc_stmt(nd: i64) (r: i64)
     if k == 45 {
         if ast_field(nd, g_ast_val) == 4 {
             mut t = vc_expr(ast_field(nd, g_ast_a))
-            mut r = vc_claim(t, ast_line(nd), "assert", 0, 0)
+            mut r = vc_claim(t, ast_line(nd), "assert", 0, 0, nd)
             mut r = vc_assume(t)
         }
     } else {
@@ -28057,7 +28090,7 @@ fn vc_store(nd: i64) (r: i64)
         mut n = g_vc_len
         if n == 0 { mut n = vc_decl(1) }
         mut i = vc_expr(ast_field(p, g_ast_b))
-        mut e = vc_claim(vc_def(2, "bvult", i, n, 0), ast_line(nd), "index inside the slice", 0, 0)
+        mut e = vc_claim(vc_def(2, "bvult", i, n, 0), ast_line(nd), "index inside the slice", 0, 0, p)
         mut v = vc_expr(ast_field(nd, g_ast_b))
         mut k = vc_class(c)
         if k > 0 {
@@ -28194,7 +28227,7 @@ fn vc_invariants(c: i64, what: i64, more: string) (r: i64)
             mut t = vc_expr(ast_field(c, g_ast_a))
             mut g_vc_quiet = q
             if what == 1 {
-                mut r = vc_claim(t, ast_line(c), "invariant", more, 0)
+                mut r = vc_claim(t, ast_line(c), "invariant", more, 0, c)
             } else {
                 mut r = vc_assume(t)
             }
@@ -28321,7 +28354,7 @@ fn vc_exit(line: i64, more: string) (r: i64)
             mut g_vc_quiet = 1
             mut t = vc_expr(ast_field(c, g_ast_a))
             mut g_vc_quiet = q
-            mut r = vc_claim(t, ast_line(c), "ensures", w, 0)
+            mut r = vc_claim(t, ast_line(c), "ensures", w, 0, c)
         }
         mut c = ast_field(c, g_ast_b)
     }
@@ -28474,6 +28507,7 @@ fn vc_func(nd: i64) (r: i64)
 // The claims of every function of the program, in the order of the source.
 fn vc_program() (r: i64)
 {
+    let hash: string = 0
     let list: i64 = 0
     let n: i64 = 0
     let i: i64 = 0
@@ -28492,6 +28526,11 @@ fn vc_program() (r: i64)
     mut g_vc_heap0 = malloc(256)
     mut g_vc_eff = malloc(4096 * 8)
     mut g_vc_rs = malloc(8 * 16)
+    mut g_vc_cn = malloc(65536 * 8)
+    mut g_vc_cl = malloc(65536 * 8)
+    mut g_vc_cw = malloc(65536 * 8)
+    mut g_vc_cs = malloc(65536 * 8)
+    mut g_vc_cx = malloc(65536 * 8)
     mut e = vc_s("; the claims of the program (parser --emit-vc): unsat after a claim is a proof\n")
     mut e = vc_s("(set-logic ALL)\n(set-option :produce-models true)\n")
     mut e = vc_s("(define-fun sdec ((x (_ BitVec 64))) Int (ite (bvslt x #x0000000000000000) (- (bv2nat x) 18446744073709551616) (bv2nat x)))\n")
@@ -28515,10 +28554,323 @@ fn vc_program() (r: i64)
         }
         mut i = i + 1
     }
+    // the number of the claims and a hash of the text, by which
+    // --proofs=FILE knows that the answers are those of these claims
+    mut hash = vc_hash()
     mut e = vc_s("(echo \"claims ")
     mut e = vc_s(vc_dec(g_vc_obs))
+    mut e = vc_ch(32)
+    mut e = vc_s(hash)
     mut e = vc_s("\")\n")
     mut r = 0
+}
+
+// FNV-1a of the text so far, as 16 hex digits.
+fn vc_hash() (r: string)
+{
+    let h: i64 = 0
+    let i: i64 = 0
+    mut h = 0 - 3750763034362895579
+    while i < g_vc_pos {
+        mut h = h ^ __byte_load(g_vc_buf, i)
+        mut h = h * 1099511628211
+        mut i = i + 1
+    }
+    mut r = vc_lit(h) + 2
+}
+
+// --- the answers of the solver (--proofs=FILE) ------------------------------
+//
+// alang-verify gives the compiler what the solver answered to the claims
+// that --emit-vc wrote, as the solver wrote it: for each claim its echo,
+// sat, unsat or unknown, and the values of a counterexample; at the end
+// "claims N HASH".  The compiler makes the claims again, and takes the
+// answers only when N and HASH are those of its own: of the same program,
+// compiled by the same compiler.  A claim that does not hold is an error,
+// one not proved a warning (an error with --strict-proofs), and the
+// checks of the claims that are proved are left out of the code
+// (vc_drop).
+
+// 1 when the line from a to e (not included) is the word w.
+fn vc_line_is(a: i64, e: i64, w: string) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 1
+    while a + i < e && __byte_load(w, i) != 0 {
+        if __byte_load(a, i) != __byte_load(w, i) { mut r = 0 }
+        mut i = i + 1
+    }
+    if a + i != e || __byte_load(w, i) != 0 { mut r = 0 }
+}
+
+// 1 when the line from a to e begins with w.
+fn vc_line_starts(a: i64, e: i64, w: string) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 1
+    while __byte_load(w, i) != 0 {
+        if a + i >= e {
+            mut r = 0
+        } else {
+            if __byte_load(a, i) != __byte_load(w, i) { mut r = 0 }
+        }
+        mut i = i + 1
+    }
+}
+
+// The values of a counterexample, from a line of get-value such as
+// (((sdec |f:x|) 5) ((sdec |f:n|) (- 2)) (|f:b| true)): "x = 5, n = -2,
+// b = true".
+fn vc_values(a: i64, e: i64) (r: string)
+{
+    let i: i64 = 0
+    let j: i64 = 0
+    let b: i64 = 0
+    let n: i64 = 0
+    let c: i64 = 0
+    mut b = vc_alloc(e - a + 16)
+    mut i = a
+    while i < e {
+        mut c = __byte_load(i, 0)
+        if c == 124 {
+            // |F:NAME|: the name behind the colon
+            mut j = i + 1
+            while j < e && __byte_load(j, 0) != 124 && __byte_load(j, 0) != 58 { mut j = j + 1 }
+            if j < e && __byte_load(j, 0) == 58 { mut i = j }
+            mut i = i + 1
+            if n > 0 {
+                __byte_store(b, n, 44)
+                __byte_store(b, n + 1, 32)
+                mut n = n + 2
+            }
+            while i < e && __byte_load(i, 0) != 124 {
+                __byte_store(b, n, __byte_load(i, 0))
+                mut n = n + 1
+                mut i = i + 1
+            }
+            __byte_store(b, n, 32)
+            __byte_store(b, n + 1, 61)
+            __byte_store(b, n + 2, 32)
+            mut n = n + 3
+            mut i = i + 1
+            // the value: a number, (- N), true or false
+            while i < e && (__byte_load(i, 0) == 41 || __byte_load(i, 0) == 32) { mut i = i + 1 }
+            if i + 1 < e && __byte_load(i, 0) == 40 && __byte_load(i, 1) == 45 {
+                __byte_store(b, n, 45)
+                mut n = n + 1
+                mut i = i + 2
+                while i < e && __byte_load(i, 0) == 32 { mut i = i + 1 }
+            }
+            while i < e && __byte_load(i, 0) != 41 && __byte_load(i, 0) != 32 {
+                __byte_store(b, n, __byte_load(i, 0))
+                mut n = n + 1
+                mut i = i + 1
+            }
+        } else {
+            mut i = i + 1
+        }
+    }
+    mut r = b
+}
+
+// Reads the answers in path (see above), says what does not hold and what
+// is not proved, and keeps which checks may be left out.
+fn vc_answers(path: string) (r: i64)
+{
+    let fd: i64 = 0
+    let text: i64 = 0
+    let size: i64 = 0
+    let a: i64 = 0
+    let e: i64 = 0
+    let k: i64 = 0
+    let done: i64 = 0
+    let bad: i64 = 0
+    let st: i64 = 0
+    let i: i64 = 0
+    let nd: i64 = 0
+    let msg: string = 0
+    mut r = 0
+    mut fd = fopen(path, "r")
+    if fd < 0 {
+        mut r = vc_error("cannot read the answers of the solver", path)
+    } else {
+    mut text = read_whole(fd)
+    mut size = g_read_size
+    mut e = fclose(fd)
+    mut k = 0 - 1
+    mut a = text
+    while a < text + size {
+        mut e = a
+        while e < text + size && __byte_load(e, 0) != 10 { mut e = e + 1 }
+        // a line from a to e; an echo may stand in quotes, and a line may
+        // end with a carriage return
+        if e > a && __byte_load(e - 1, 0) == 13 { mut e = e - 1 }
+        if e > a && __byte_load(a, 0) == 34 {
+            mut a = a + 1
+            if e > a && __byte_load(e - 1, 0) == 34 { mut e = e - 1 }
+        }
+        mut st = 0
+        if vc_line_is(a, e, "unsat") == 1 { mut st = 1 }
+        if vc_line_is(a, e, "sat") == 1 { mut st = 2 }
+        if vc_line_is(a, e, "unknown") + vc_line_is(a, e, "timeout") > 0 { mut st = 3 }
+        if st > 0 {
+            if k >= 0 && k < g_vc_obs {
+                if __mem_load(g_vc_cs + k * 8) == 0 { __mem_store(g_vc_cs + k * 8, st) }
+            }
+        } else {
+        if vc_line_starts(a, e, "(error") == 1 {
+            if vc_find(a, e, "model is not available") == 0 { mut bad = 1 }
+        } else {
+        if vc_line_starts(a, e, "((") == 1 {
+            if k >= 0 && k < g_vc_obs {
+                if __mem_load(g_vc_cs + k * 8) == 2 { __mem_store(g_vc_cx + k * 8, vc_values(a, e)) }
+            }
+        } else {
+        if vc_line_starts(a, e, "claims ") == 1 {
+            mut done = 1
+            mut msg = vc_cat3(vc_cat("claims ", vc_dec(g_vc_obs)), " ", vc_hash_now())
+            if vc_line_is(a, e, msg) == 0 { mut bad = 2 }
+        } else {
+            if e > a { mut k = k + 1 }
+        }
+        }
+        }
+        }
+        mut a = e
+        while a < text + size && __byte_load(a, 0) != 10 { mut a = a + 1 }
+        mut a = a + 1
+    }
+    if done == 0 || bad == 2 || k + 1 != g_vc_obs {
+        mut r = vc_error("the answers of the solver are not those of the claims of this program (run alang-verify again)", path)
+    } else {
+    if bad == 1 {
+        mut r = vc_error("the solver could not read the claims", path)
+    } else {
+        mut g_vc_res = malloc(g_ast_cap + 8)
+        mut g_vc_cnt = malloc(g_ast_cap * 8 + 8)
+        while i < g_vc_obs {
+            mut nd = __mem_load(g_vc_cn + i * 8)
+            mut st = __mem_load(g_vc_cs + i * 8)
+            if st == 2 {
+                mut msg = __mem_load(g_vc_cw + i * 8)
+                if __mem_load(g_vc_cx + i * 8) != 0 {
+                    if __byte_load(__mem_load(g_vc_cx + i * 8), 0) != 0 {
+                        mut msg = vc_cat3(msg, ", for ", __mem_load(g_vc_cx + i * 8))
+                    }
+                }
+                mut e = error_at(__mem_load(g_vc_cl + i * 8), "the prover finds that this claim does not hold", msg)
+            }
+            if st != 1 && st != 2 {
+                if g_vc_strict == 1 {
+                    mut e = error_at(__mem_load(g_vc_cl + i * 8), "the prover does not prove this claim", __mem_load(g_vc_cw + i * 8))
+                } else {
+                    mut e = warn_at(__mem_load(g_vc_cl + i * 8), "the prover does not prove this claim, so the program checks it when it runs", __mem_load(g_vc_cw + i * 8))
+                }
+            }
+            if nd > 0 && nd < g_ast_cap {
+                if st == 1 {
+                    __byte_store(g_vc_res, nd, __byte_load(g_vc_res, nd) | 1)
+                } else {
+                    __byte_store(g_vc_res, nd, __byte_load(g_vc_res, nd) | 2)
+                }
+                __mem_store(g_vc_cnt + nd * 8, __mem_load(g_vc_cnt + nd * 8) + 1)
+            }
+            mut i = i + 1
+        }
+        mut r = vc_requires_rule()
+        mut g_vc_on = 1
+    }
+    }
+    }
+}
+
+// An error of the whole program, with no line.
+fn vc_error(msg: string, name: string) (r: i64)
+{
+    mut g_dfvm_stmt_line = 0
+    mut r = compile_error(msg, name)
+}
+
+// 1 when the text from a to e holds w.
+fn vc_find(a: i64, e: i64, w: string) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    while a + i < e {
+        if vc_line_starts(a + i, e, w) == 1 { mut r = 1 }
+        mut i = i + 1
+    }
+}
+
+// The hash of the claims without their last line (vc_hash, as it was
+// when vc_program wrote it).
+fn vc_hash_now() (r: string)
+{
+    let pos: i64 = 0
+    let i: i64 = 0
+    mut pos = g_vc_pos
+    // back over the line "(echo "claims ...")" at the end
+    mut i = pos - 2
+    while i > 0 && __byte_load(g_vc_buf, i) != 10 { mut i = i - 1 }
+    mut g_vc_pos = i + 1
+    mut r = vc_hash()
+    mut g_vc_pos = pos
+}
+
+// The requires of a function is checked where it starts, for every call;
+// its check is left out only when every call of it is one that the prover
+// saw and proved: the function is no value anywhere, no export fn, not
+// main, and has as many proved claims as calls (g_ck_ncall).
+fn vc_requires_rule() (r: i64)
+{
+    let list: i64 = 0
+    let f: i64 = 0
+    let c: i64 = 0
+    let ok: i64 = 0
+    mut list = g_func_list
+    while list > 0 {
+        mut f = ast_field(list, g_ast_a)
+        if f > 0 && f < g_ast_cap {
+            mut ok = 1
+            if ast_field(f, g_ast_kind) != 19 { mut ok = 0 }
+            if eg_mget(g_ck_taken, f) == 1 { mut ok = 0 }
+            if __byte_load(g_exp_node, f) == 1 { mut ok = 0 }
+            if my_str_eq(ast_field(f, g_ast_val), "main") == 1 { mut ok = 0 }
+            mut c = __mem_load(g_fn_contract + f * 8)
+            while c > 0 {
+                if ast_field(c, g_ast_val) == 1 && c < g_ast_cap {
+                    if ok == 0 || __mem_load(g_vc_cnt + c * 8) != __mem_load(g_ck_ncall + f * 8) {
+                        __byte_store(g_vc_res, c, __byte_load(g_vc_res, c) | 2)
+                    }
+                }
+                mut c = ast_field(c, g_ast_b)
+            }
+        }
+        mut list = ast_field(list, g_ast_b)
+    }
+    mut r = 0
+}
+
+// 1 when the check of the node nd (an index, a part, a division, a
+// contract) is left out: every claim of it is proved.  A requires with no
+// call at all is left out too (vc_requires_rule saw to the rest).
+fn vc_drop(nd: i64) (r: i64)
+{
+    mut r = 0
+    if g_vc_on == 1 && nd > 0 && nd < g_ast_cap {
+        if __byte_load(g_vc_res, nd) == 1 { mut r = 1 }
+        if __byte_load(g_vc_res, nd) == 0 && ast_field(nd, g_ast_kind) == 45 && ast_field(nd, g_ast_val) == 1 { mut r = 1 }
+    }
+}
+
+// 1 when a contract what of the list c is still checked.
+fn vc_live(c: i64, what: i64) (r: i64)
+{
+    mut r = 0
+    while c > 0 {
+        if ast_field(c, g_ast_val) == what && vc_drop(c) == 0 { mut r = 1 }
+        mut c = ast_field(c, g_ast_b)
+    }
 }
 
 fn vc_write(path: string) (r: i64)
@@ -28594,6 +28946,14 @@ fn do_dfvm_codegen(func_list: i64) (r: i64)
 fn do_codegen() (r: i64)
 {
     mut r = ck_program()
+    if g_vc_proofs != 0 && g_compile_errors == 0 {
+        if g_no_contracts == 1 {
+            mut r = vc_error("--proofs and --no-contract-check do not go together: a proof takes the contracts that it does not prove as checked", 0)
+        } else {
+            mut r = vc_program()
+            mut r = vc_answers(g_vc_proofs)
+        }
+    }
     // The code of a program with an error is not made: it would give a
     // second message for most mistakes.
     if g_compile_errors == 0 {
@@ -28659,6 +29019,16 @@ fn compiler_option(arg: i64) (r: i64)
     // assembly (=== Proof obligations ===)
     if my_str_eq(arg, "--emit-vc") == 1 {
         mut g_emit_vc = 1
+        mut known = 1
+    }
+    // the answers of the solver to those claims (alang-verify): what is
+    // proved is not checked when the program runs
+    if vc_line_starts(arg, arg + 9, "--proofs=") == 1 {
+        mut g_vc_proofs = arg + 9
+        mut known = 1
+    }
+    if my_str_eq(arg, "--strict-proofs") == 1 {
+        mut g_vc_strict = 1
         mut known = 1
     }
     // the graph of the program instead of its DFVM assembly

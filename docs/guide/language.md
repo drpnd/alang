@@ -1545,7 +1545,12 @@ reduce.al:27: requires of reduce (line 3): does not hold
 - A claim that the solver does not answer in 10 s is `not proved`
   (`--timeout=S` gives it more): products of two unknown numbers, such as
   `r == x % 3329` or `n * (n - 1) / 2`, are hard for it.
-- The program still checks its contracts when it runs.
+- `alang-verify reduce.al reduce.dfasm` builds the program with the
+  proofs: a claim that does not hold is a compile error (here the call
+  of `reduce`), one not proved a warning that keeps its check (an error
+  with `--strict`), and every claim that is proved loses its check, so
+  the program does not compute it when it runs. Without such a build the
+  program checks its contracts when it runs.
 
 ## What the compiler reports
 

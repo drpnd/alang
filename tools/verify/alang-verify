@@ -1,7 +1,9 @@
 #!/bin/sh
-# alang-verify: proves the contracts of an alang program with an SMT solver.
+# alang-verify: proves the contracts of an alang program with an SMT solver,
+# and builds it with the proofs.
 #
 #   alang-verify [--timeout=SECONDS] [--keep=FILE.smt2] PROG.al
+#   alang-verify [--strict] [...] PROG.al OUT.dfasm [COMPILER OPTIONS...]
 #
 # The compiler writes the claims of the program's contracts in SMT-LIB 2
 # (parser --emit-vc; SYNTAX.md, "Proofs"), and the solver Z3 answers each
@@ -18,8 +20,17 @@
 # The status is 0 when every claim is proved, 1 when one is not, and 2
 # when the program does not compile or the solver fails.
 #
+# With OUT.dfasm it builds the program after the proof (the compiler with
+# --proofs=ANSWERS and the options that follow): a claim that does not
+# hold is an error, with its values; a claim that is not proved is a
+# warning and keeps its check in the program (an error with --strict);
+# the check of every claim that is proved is left out.  The compiler
+# makes the claims again and takes the answers only when they are those
+# of its own claims.  The status is then that of the compiler.
+#
 #   --timeout=S   how long the solver may take for one claim (10 s)
 #   --keep=FILE   keep the claims in FILE
+#   --strict      with OUT.dfasm: every claim must be proved
 #
 # Environment:
 #   ALANG_COMPILER  the compiler (parser on the PATH without it)
@@ -31,21 +42,30 @@
 timeout=10
 keep=""
 prog=""
-for arg in "$@"; do
+out=""
+strict=""
+while [ $# -gt 0 ]; do
+    arg="$1"
+    if [ -n "$out" ]; then
+        break
+    fi
+    shift
     case "$arg" in
         --timeout=*) timeout="${arg#--timeout=}" ;;
         --keep=*) keep="${arg#--keep=}" ;;
+        --strict) strict="--strict-proofs" ;;
         -*) echo "alang-verify: unknown option $arg" >&2; exit 2 ;;
         *)
-            if [ -n "$prog" ]; then
-                echo "alang-verify: one program at a time" >&2
-                exit 2
-            fi
-            prog="$arg" ;;
+            if [ -z "$prog" ]; then
+                prog="$arg"
+            else
+                out="$arg"
+            fi ;;
     esac
 done
+# what is left are options for the compiler of the build
 if [ -z "$prog" ]; then
-    echo "usage: alang-verify [--timeout=SECONDS] [--keep=FILE.smt2] PROG.al" >&2
+    echo "usage: alang-verify [--timeout=SECONDS] [--keep=FILE.smt2] [--strict] PROG.al [OUT.dfasm [COMPILER OPTIONS...]]" >&2
     exit 2
 fi
 compiler="${ALANG_COMPILER:-parser}"
@@ -65,7 +85,7 @@ fi
 if [ -s "$work/errors" ]; then
     cat "$work/errors" >&2
 fi
-awk -v timeout="$timeout" '
+awk -v timeout="$timeout" -v build="$out" '
 # the values of a counterexample: ((sdec |f:x|) 5) ((sdec |f:n|) (- 2)) (|f:b| true)
 function values(text,    n, i, w, out, name) {
     gsub(/\(sdec /, "", text)
@@ -87,17 +107,20 @@ function values(text,    n, i, w, out, name) {
     }
     return out
 }
+function say(text) {
+    if (build == "") print text
+}
 function finish() {
     if (claim == "") return
     if (answer == "unsat") {
-        print claim ": proved"
+        say(claim ": proved")
         proved++
     } else if (answer == "sat") {
         line = claim ": does not hold"
         if (model != "") line = line ", for " values(model)
-        print line
+        say(line)
     } else if (answer == "unknown" || answer == "timeout") {
-        print claim ": not proved (no answer in " timeout " s)"
+        say(claim ": not proved (no answer in " timeout " s)")
     } else {
         print claim ": not proved (the solver gave no answer)"
         bad = 1
@@ -128,7 +151,7 @@ $0 == "sat" || $0 == "unsat" || $0 == "unknown" || $0 == "timeout" {
 {
     text = $0
     gsub(/^"|"$/, "", text)
-    if (text ~ /^claims [0-9]+$/) {
+    if (text ~ /^claims [0-9]+( [0-9a-f]+)?$/) {
         finish()
         done = 1
         next
@@ -142,8 +165,14 @@ END {
         print "alang-verify: the solver stopped before the end of the claims" > "/dev/stderr"
         bad = 1
     }
-    print proved + 0 " of " total + 0 " claims proved"
+    if (build == "") print proved + 0 " of " total + 0 " claims proved"
+    else print proved + 0 " of " total + 0 " claims proved; their checks are left out of " build
     if (bad) exit 2
     if (proved < total) exit 1
     exit 0
 }' "$work/answers"
+status=$?
+if [ -z "$out" ] || [ $status -eq 2 ]; then
+    exit $status
+fi
+"$compiler" --proofs="$work/answers" $strict "$@" "$prog" "$out"

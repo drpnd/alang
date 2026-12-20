@@ -18,6 +18,10 @@
 #   computes both sides of &&, a global, break and continue, a match
 #   without an arm, a loop variable that the body sets, ...; where the
 #   values of the counterexample are the only ones, they are checked;
+# - a build with the proofs (alang-verify PROG.al OUT.dfasm) leaves out
+#   the checks of the claims that are proved and keeps the others, stops
+#   at a claim that does not hold (and at one not proved with --strict),
+#   and refuses the answers of another version of the program;
 # - the solver reads every claim that the compiler writes for the programs
 #   of examples/ and for lib/mlkem.al, and a program with an error gives
 #   no claims.
@@ -336,6 +340,112 @@ wrong.al:82: ensures (at the end): does not hold, for x = 23419515
 wrong.al:90: ensures (at the end): does not hold
 wrong.al:95: requires of reduce (line 81): proved
 wrong.al:96: requires of reduce (line 81): does not hold'
+
+echo "--- Builds with the proofs ---"
+
+# build NAME SOURCE [OPTIONS]: alang-verify NAME.al NAME.dfasm; the status
+# and what it said go to NAME.status and NAME.said
+build() {
+    local name="$1"
+    printf '%s\n' "$2" > "$TMPDIR/$name.al"
+    shift 2
+    local rc=0
+    (cd "$TMPDIR" && "$VERIFY" --timeout=30 "$@" "$name.al" "$name.dfasm") > "$TMPDIR/$name.said" 2>&1 || rc=$?
+    echo $rc > "$TMPDIR/$name.status"
+}
+
+# the checks of the claims that are proved are left out, the others stay:
+# an index, a divisor, assert, ensures, invariant, and a requires whose
+# every call is proved (half), not one of a function that is a value
+# (twice) or that a closure calls (third), which the program checks
+build proved 'fn half(x: i64) (r: i64) requires x >= 0 ensures r >= 0 { mut r = x / 2 }
+fn twice(x: i64) (r: i64) requires x >= 0 { mut r = x * 2 }
+fn third(x: i64) (r: i64) requires x >= 0 { mut r = x / 3 }
+fn sum(xs: [i64], n: i64, d: i64) (s: i64) requires 0 <= n && n <= xs.len && d > 0 {
+    let i: i64 = 0
+    while i < n invariant 0 <= i && i <= n {
+        assert(i < xs.len)
+        mut s = s + xs[i] / d
+        mut i = i + 1
+    }
+}
+fn main() (r: i64) {
+    println(half(10))
+    let f = twice
+    println(f(3))
+    let g = |y: i64| third(y)
+    println(third(9) + g(3))
+    println(sum([10, 20, 30], 3, 10))
+    println(f(0 - 3))
+    mut r = 0
+}'
+checks_in() {
+    awk -v f=".func @$2" '$0 == f {p=1} p && /^\.endfunc/ {p=0} p' "$TMPDIR/$1.dfasm" | grep -c "call_builtin bounds_fail"
+}
+if [ "$(cat "$TMPDIR/proved.status")" = 0 ] && [ "$(cat "$TMPDIR/proved.said")" = "9 of 9 claims proved; their checks are left out of proved.dfasm" ] \
+    && [ "$(checks_in proved half)" = 0 ] && [ "$(checks_in proved sum)" = 0 ] \
+    && [ "$(checks_in proved twice)" = 1 ] && [ "$(checks_in proved third)" = 1 ] \
+    && "$DFVM_AS" "$TMPDIR/proved.dfasm" "$TMPDIR/proved" --exec > /dev/null 2>&1; then
+    rc=0
+    "$TMPDIR/proved" > "$TMPDIR/proved.out" 2> "$TMPDIR/proved.err" || rc=$?
+    if [ $rc = 101 ] && [ "$(tr '\n' ' ' < "$TMPDIR/proved.out")" = "5 6 4 6 " ] \
+        && [ "$(cat "$TMPDIR/proved.err")" = "proved.al:2: requires does not hold" ]; then
+        pass "build_proved"
+    else
+        fail "build_proved - the program: status $rc, $(cat "$TMPDIR/proved.out" "$TMPDIR/proved.err")"
+    fi
+else
+    fail "build_proved - status $(cat "$TMPDIR/proved.status"): $(cat "$TMPDIR/proved.said"); checks in half $(checks_in proved half), sum $(checks_in proved sum), twice $(checks_in proved twice), third $(checks_in proved third)"
+fi
+
+# a claim that does not hold stops the build, with its values
+build wrong_build 'fn f(x: u8) (r: u8) ensures r > x { mut r = x + 1 }
+fn main() (r: i64) { println(f(3)) mut r = 0 }'
+if [ "$(cat "$TMPDIR/wrong_build.status")" = 1 ] && [ ! -e "$TMPDIR/wrong_build.dfasm" ] \
+    && grep -q "^error: line 1: the prover finds that this claim does not hold: ensures (at the end), for x = 255$" "$TMPDIR/wrong_build.said"; then
+    pass "build_does_not_hold"
+else
+    fail "build_does_not_hold - status $(cat "$TMPDIR/wrong_build.status"): $(cat "$TMPDIR/wrong_build.said")"
+fi
+
+# a claim that is not proved keeps its check with a warning; with
+# --strict it stops the build
+hard='fn steps(n: i64) (s: i64) requires n >= 0 && n < 1000000 ensures s == n * (n - 1) / 2 {
+    let i: i64 = 0
+    while i < n invariant 0 <= i && i <= n && s == i * (i - 1) / 2 {
+        mut s = s + i
+        mut i = i + 1
+    }
+}
+fn main() (r: i64) { println(steps(10)) mut r = 0 }'
+build unproved "$hard" --timeout=2
+build unproved_strict "$hard" --timeout=2 --strict
+if [ "$(cat "$TMPDIR/unproved.status")" = 0 ] && [ "$(checks_in unproved steps)" = 2 ] \
+    && grep -q "^warning: line 1: the prover does not prove this claim, so the program checks it when it runs: ensures (at the end)$" "$TMPDIR/unproved.said" \
+    && [ "$(cat "$TMPDIR/unproved_strict.status")" = 1 ] && [ ! -e "$TMPDIR/unproved_strict.dfasm" ] \
+    && grep -q "^error: line 1: the prover does not prove this claim: ensures (at the end)$" "$TMPDIR/unproved_strict.said"; then
+    pass "build_not_proved"
+else
+    fail "build_not_proved - $(cat "$TMPDIR/unproved.status" "$TMPDIR/unproved.said" "$TMPDIR/unproved_strict.status" "$TMPDIR/unproved_strict.said")"
+fi
+
+# the answers of another program, or of an older one, are refused
+printf 'fn f(x: i64) (r: i64) requires x > 0 { mut r = x }\nfn main() (r: i64) { println(f(3)) mut r = 0 }\n' > "$TMPDIR/stale.al"
+"$COMPILER" --emit-vc "$TMPDIR/stale.al" "$TMPDIR/stale.smt2" && "$SMT" "$TMPDIR/stale.smt2" > "$TMPDIR/stale.answers" 2>&1
+rc1=0
+"$COMPILER" --proofs="$TMPDIR/stale.answers" "$TMPDIR/stale.al" "$TMPDIR/stale1.dfasm" > "$TMPDIR/stale1.log" 2>&1 || rc1=$?
+sed -i.bak 's/f(3)/f(2)/' "$TMPDIR/stale.al"
+rc2=0
+"$COMPILER" --proofs="$TMPDIR/stale.answers" "$TMPDIR/stale.al" "$TMPDIR/stale2.dfasm" > "$TMPDIR/stale2.log" 2>&1 || rc2=$?
+rc3=0
+"$COMPILER" --proofs="$TMPDIR/stale.answers" --no-contract-check "$TMPDIR/stale.al" "$TMPDIR/stale3.dfasm" > "$TMPDIR/stale3.log" 2>&1 || rc3=$?
+if [ $rc1 = 0 ] && [ $rc2 = 1 ] && [ ! -e "$TMPDIR/stale2.dfasm" ] \
+    && grep -q "the answers of the solver are not those of the claims of this program" "$TMPDIR/stale2.log" \
+    && [ $rc3 = 1 ] && grep -q "do not go together" "$TMPDIR/stale3.log"; then
+    pass "build_old_answers"
+else
+    fail "build_old_answers - $rc1 $rc2 $rc3: $(cat "$TMPDIR/stale1.log" "$TMPDIR/stale2.log" "$TMPDIR/stale3.log")"
+fi
 
 echo "--- What the solver reads ---"
 

@@ -2277,8 +2277,39 @@ What the prover follows:
 - Memory seen as two types at once (`view` of the memory of another
   slice) is not followed.
 
-The proof does not replace the checks: the program still checks every
-contract when it runs, unless `--no-contract-check` is given.
+#### A build with the proofs
+
+`alang-verify prog.al prog.dfasm` proves the claims and then builds the
+program with them, so that what is proved is not checked again when it
+runs:
+
+- A claim that does not hold is a compile error, with the values for
+  which it does not hold:
+
+      error: line 1: the prover finds that this claim does not hold: ensures (at the end), for x = 255
+
+- A claim that is not proved is a warning, and the program checks it when
+  it runs, as without a proof. With `--strict` it is an error: every
+  claim must be proved.
+- The check of a claim that is proved is left out of the code: an index,
+  the ends of a part, a divisor, an `assert`; an `ensures` or an
+  `invariant` when all of its claims are proved (every way out, the first
+  turn and each turn). A `requires` is checked where its function starts,
+  so its check is left out only when every call of the function is one
+  that the prover saw and proved: not when the function is used as a
+  value, called by a closure or a coroutine, an `export fn` or `main`.
+- The compiler (`parser --proofs=ANSWERS prog.al prog.dfasm`, which
+  `alang-verify` runs) makes the claims again and takes the answers of
+  the solver only when they are those of its own claims, by their number
+  and a hash of their text: answers for another version of the program,
+  or of another compiler, are an error. `--proofs` and
+  `--no-contract-check` do not go together, since a proof takes the
+  contracts that it does not prove as checked.
+
+Without a build with the proofs the program checks every contract when it
+runs, unless `--no-contract-check` is given. A proof holds within what the
+prover follows (above): memory seen as two types at once is the one way
+in which a proved index may still be wrong.
 
 ## Imports
 
