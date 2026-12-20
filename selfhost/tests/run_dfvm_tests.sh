@@ -848,7 +848,7 @@ fn main() { let s = __coro_create(gen); let v1 = __coro_resume(s); let v2 = __co
 dfvm_test "dfvm_coro_done_no_yield"     'coro gen() (r: i32) { yield 1; yield 2; yield 3 }
 fn main() { let s = __coro_create(gen); let d = __coro_done(s); println(d) }'     "0"
 
-dfvm_test "dfvm_coro_loop_yield"     'coro gen() (r: i32) { let i = 0; while i < 3 { yield i; mut i = i + 1 } }
+dfvm_test "dfvm_coro_loop_yield"     'coro gen() (r: i64) { let i = 0; while i < 3 { yield i; mut i = i + 1 } }
 fn main() { let s = __coro_create(gen); let v1 = __coro_resume(s); println(v1); let v2 = __coro_resume(s); println(v2); let v3 = __coro_resume(s); println(v3) }'     "012"
 
 dfvm_test "dfvm_coro_param_arithmetic"     'coro adder(n: i32) (r: i32) { yield n + 10; yield n + 20; yield n + 30 }
@@ -3972,7 +3972,7 @@ dfvm_native_test "dfvm_chan_send_recv_n" \
 
 # A coroutine that waits for several values takes them with one call.
 dfvm_native_test "dfvm_chan_n_coroutines" \
-    'coro give(c: chan<i64>, n: i64) (r: stream<i32>) {
+    'coro give(c: chan<i64>, n: i64) (r: stream<i64>) {
     let p: i64 = __malloc(64)
     let i: i64 = 0
     while i < n {

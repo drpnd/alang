@@ -1,7 +1,7 @@
 // Test extended standard library functions
 import "examples/stdlib.al"
 
-fn main() (r: i32) {
+fn main() (r: i64) {
     // Test array utilities
     let arr = __malloc(80)
     mut arr[0] = 5

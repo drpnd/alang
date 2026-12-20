@@ -33,8 +33,9 @@ a number is off ([pitfalls](pitfalls.md) has the whole list):
 
 - What is kept in an `i64` has no type that can be checked: an address, a
   word from `__mem_load`, a function value.
-- Arithmetic has 64 bits, and a value is cut when it goes into a narrower
-  variable, element or field.
+- Arithmetic has 64 bits, and a value of a narrow type is cut when it goes
+  back into its variable, element or field: `a + 1 > 0` holds for the
+  largest `i32` `a`, and `mut a = a + 1` wraps.
 - `println` of a string that is kept in an `i64` prints the address.
 - A struct that was taken out of a slice or from behind an address is a
   copy: a change of it does not reach the original.

@@ -755,7 +755,7 @@ fn forward(c: i64, token: i64, pos: i64, kv_k_arr: i64, kv_v_arr: i64) (r: i64) 
 }
 
 // === Main ===
-fn main(args: [string]) (r: i32) {
+fn main(args: [string]) (r: i64) {
     mut r = print_line("Gemma-4-E4B Inference Engine (alang)")
 
     if args.len < 2 {

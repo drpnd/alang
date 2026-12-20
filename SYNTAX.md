@@ -631,7 +631,8 @@ written in the source an `f64`.
 
 | From | To | |
 |---|---|---|
-| a whole number | another type of whole numbers | keeps its low bits: 300 as a `u8` is 44, 200 as an `i8` is -56 |
+| a whole number | another type of whole numbers that holds all its values (`u8` into `i16` or `u16`, `i32` into `i64`) | the same number |
+| a whole number | a narrower type, or one of the other sign below 64 bits | an error; `u8(n)` keeps its low bits: 300 as a `u8` is 44, 200 as an `i8` is -56 |
 | a number written in the source | a type it is too large for | an error (`let x: u8 = 256`) |
 | a whole number | `f32`, `f64` | the nearest float |
 | `f64` | `f32` | the nearest `f32` |
@@ -652,7 +653,12 @@ Operators:
 - `+ - * /` `%` `&` `|` `^` `<<` `>>` of whole numbers compute with 64 bits,
   whatever the widths of their sides, and the result is cut when it is
   stored: with `a: u8 = 250`, `a + 10` is 260 and `mut a = a + 10` makes
-  `a` 4.
+  `a` 4. The type of the result is that of its sides when they have the
+  same type narrower than 64 bits, or one of them is a number of the
+  source (`a + 10` is a `u8`); for `<<` and `>>` that of the left side;
+  otherwise `i64` (or `u64`). So arithmetic of one narrow type goes back
+  into its place and wraps at its width there, while a value of a wider
+  type needs `TYPE(x)`: `let b: u8 = n` with `n: i64` is an error.
 - When one side is a `u64`, the numbers have no sign: `/`, `%`, `<`, `<=`,
   `>`, `>=`, and `>>` for a `u64` on its left. The other side of those
   (except `>>`) must not be a variable of a type with a sign, since the

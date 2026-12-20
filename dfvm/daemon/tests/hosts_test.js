@@ -25,39 +25,39 @@ async function error(f) {
 const tools = new Tools();
 const read = (name) => Deno.readTextFile(new URL("../../../" + name, import.meta.url));
 const PROGRAMS = {
-    hello: `fn main() (r: i32) { __print_str_ln("hello") mut r = 7 }`,
-    args: `fn main(args: [string]) (r: i32) {
+    hello: `fn main() (r: i64) { __print_str_ln("hello") mut r = 7 }`,
+    args: `fn main(args: [string]) (r: i64) {
     for a in args { println(a) }
     mut r = 0
 }`,
-    cat: `fn main() (r: i32) {
+    cat: `fn main() (r: i64) {
     let p: i64 = __malloc(65536)
     let n: i64 = __os_read(0, p, 65536)
     let e: i64 = 0
     while n > 0 { mut e = __os_write(1, p, n) mut n = __os_read(0, p, 65536) }
     mut r = 0
 }`,
-    both: `fn main() (r: i32) {
+    both: `fn main() (r: i64) {
     let e: i64 = __os_write(1, "out\\n", 4)
     mut e = __os_write(2, "err\\n", 4)
     mut r = 300
 }`,
-    bytes: `fn main() (r: i32) {
+    bytes: `fn main() (r: i64) {
     let e: i64 = __os_write(1, "a\\xFF\\xC3\\xA4\\xC3", 5)
     mut r = 0
 }`,
-    sum: `fn main() (r: i32) {
+    sum: `fn main() (r: i64) {
     let s: i64 = 0
     for i in 0..1000000 { mut s = s + i * i }
     println(s)
     println(1.5 * 2.25)
     mut r = 0
 }`,
-    coroutine: `coro count(n: i64) (r: stream<i32>) {
+    coroutine: `coro count(n: i64) (r: stream<i64>) {
     let i: i64 = 0
     while i < n { yield i mut i = i + 1 }
 }
-fn main() (r: i32) {
+fn main() (r: i64) {
     let c: i64 = __coro_create(count, 3)
     let k: i64 = 0
     while k < 3 { println(__coro_resume(c)) mut k = k + 1 }
@@ -65,7 +65,7 @@ fn main() (r: i32) {
 }`,
     json: `import "lib/buf.al"
 import "lib/json.al"
-fn main() (r: i32) {
+fn main() (r: i64) {
     let b: i64 = __malloc(32)
     let e: i64 = buf_init(b, 64)
     mut e = json_put_cstr(b, "a \\"b\\"")
@@ -73,16 +73,16 @@ fn main() (r: i32) {
     mut e = __os_write(1, buf_ptr(b), buf_len(b))
     mut r = 0
 }`,
-    crash: `fn main() (r: i32) { __print_str_ln("before") let a: [i64] = make([i64], 2) let i: i64 = 5 println(a[i]) mut r = 0 }`,
-    loop: `fn main() (r: i32) { __print_str_ln("begin") let i: i64 = 0 while 1 == 1 { mut i = i + 1 } mut r = 0 }`,
-    flood: `fn main() (r: i32) { while 1 == 1 { __print_str_ln("0123456789") } mut r = 0 }`,
+    crash: `fn main() (r: i64) { __print_str_ln("before") let a: [i64] = make([i64], 2) let i: i64 = 5 println(a[i]) mut r = 0 }`,
+    loop: `fn main() (r: i64) { __print_str_ln("begin") let i: i64 = 0 while 1 == 1 { mut i = i + 1 } mut r = 0 }`,
+    flood: `fn main() (r: i64) { while 1 == 1 { __print_str_ln("0123456789") } mut r = 0 }`,
 };
 
 const texts = {};
 for (const [name, source] of Object.entries(PROGRAMS)) texts[name] = await tools.compile(source, { imports: read });
 
 // what the tools say about programs that are wrong
-let e = await error(() => tools.compile("fn main() (r: i32) {\n    let g: i64 = h(1)\n    break\n}\n"));
+let e = await error(() => tools.compile("fn main() (r: i64) {\n    let g: i64 = h(1)\n    break\n}\n"));
 check("compile_error", e instanceof ProgramError && /break outside of a loop/.test(e.messages), e?.messages);
 e = await error(() => tools.compile(PROGRAMS.json));
 check("import_error", e instanceof ProgramError, String(e));
@@ -157,7 +157,7 @@ if (url) {
 // a program that the page calls, and that calls the page
 const text = await tools.compile(`extern fn show(s: string, n: i64)
 export fn twice(n: i64) (r: i64) { show("twice", n) mut r = n * 2 }
-fn main() (r: i32) { show("main", 1) mut r = 0 }`);
+fn main() (r: i64) { show("main", 1) mut r = 0 }`);
 const calls = [];
 const app = await (await local(tools).load(text)).app({ host: { show: (s, n) => { calls.push(s + n); } } });
 app.run();

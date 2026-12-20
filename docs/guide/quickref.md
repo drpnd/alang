@@ -110,8 +110,8 @@ one argument
 | declare | `let x: i64 = 0` (type optional: `let x = 0`) |
 | assign | `mut x = x + 1`, `mut a[i] = v`, `mut p.x = v`; also `+= -= *= /= %= &= \|= ^= <<= >>=` with `mut` |
 | numbers | `42`, `-7`, `0xff`, `0b101`, `'a'`, `1.5`, `2e-3`; no `1_000` |
-| types | `i8`...`i64`, `u8`...`u64` (arithmetic in 64 bits, cut when stored), `f64`, `f32`, `bool`, `string` (a C string's address), `[T]` slices, `chan<T>`, `msg`, structs, enums, `*T` (an address) |
-| conversions | by themselves: between whole numbers, whole number to float, `f64` to `f32`, `bool` to a number, `i64` to an address or `string`; written: `i64(x)` of a float, a string, an address, an enum; `u8(x)`, `f64(n)`, ...; `n != 0` for a `bool` |
+| types | `i8`...`i64`, `u8`...`u64` (arithmetic in 64 bits, cut to its type when stored; a wider type into a narrower needs `u8(n)`), `f64`, `f32`, `bool`, `string` (a C string's address), `[T]` slices, `chan<T>`, `msg`, structs, enums, `*T` (an address) |
+| conversions | by themselves: a whole number into a type that holds all its values, whole number to float, `f64` to `f32`, `bool` to a number, `i64` to an address or `string`; written: `i64(x)` of a float, a string, an address, an enum; `u8(x)` (a wider whole number into a narrower type: its low bits), `f64(n)`, ...; `n != 0` for a `bool` |
 | scope | a variable lives in its block; no shadowing: a `let` of a name that is there is an error |
 | words | not names: `await break continue coro else enum extend extern false fn for graph if import in let loop match mod mut package pipeline pub return route struct true use while yield` |
 | functions | `fn f(a: i64, b: f64) (r: i64) { ...; mut r = ... }`; `(q: i64, rem: i64)` for two results, `let (a, b) = f()`; `return` alone ends |

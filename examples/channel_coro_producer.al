@@ -1,5 +1,5 @@
 // Producer coroutine: sends squared values to a channel
-coro producer(ch: i64) (r: i32) {
+coro producer(ch: i64) (r: i64) {
     let i = 0
     while i < 5 {
         let s = __chan_send(ch, i * i)
@@ -10,7 +10,7 @@ coro producer(ch: i64) (r: i32) {
 }
 
 // Consumer coroutine: receives values from a channel
-coro consumer(ch: i64) (r: i32) {
+coro consumer(ch: i64) (r: i64) {
     let i = 0
     while i < 5 {
         let v = __chan_recv(ch)
@@ -20,7 +20,7 @@ coro consumer(ch: i64) (r: i32) {
     yield 999
 }
 
-fn main() (r: i32) {
+fn main() (r: i64) {
     let ch = __chan_create(8)
     let p = __coro_create(producer, ch)
     let c = __coro_create(consumer, ch)

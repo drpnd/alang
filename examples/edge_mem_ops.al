@@ -1,5 +1,5 @@
 // Edge case: memory operations with __malloc, __mem_store, __mem_load
-fn main() (r: i32)
+fn main() (r: i64)
 {
     let buf: i64 = 0
     mut buf = __malloc(128)

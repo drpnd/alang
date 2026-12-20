@@ -15,7 +15,7 @@ extern fn c_i8(a: i64) (r: i8)
 extern fn c_u8(a: i64) (r: u8)
 extern fn c_i16(a: i64) (r: i16)
 extern fn c_u16(a: i64) (r: u16)
-extern fn c_i32(a: i64) (r: i32)
+extern fn c_i32(a: i64) (r: i64)
 extern fn c_u32(a: i64) (r: u32)
 extern fn c_sum(xs: [f32], ys: [i64], zs: [u8]) (r: f64)
 extern fn c_double(xs: [i32])
@@ -38,7 +38,7 @@ export fn a_wrap() (r: string)
     let b: i64 = 40000
     let c: i64 = 2147483648
     let d: i64 = 0 - 1
-    mut r = c_ints(a, d - 5, b, d, c, d, 0, 0)
+    mut r = c_ints(i8(a), u8(d - 5), i16(b), u16(d), i32(c), u32(d), 0, 0)
 }
 
 // Two calls: the first string stays as it was, though C wrote the second

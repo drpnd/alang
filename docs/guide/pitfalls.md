@@ -13,7 +13,6 @@ The compiler accepts these and says nothing:
 |---|---|---|
 | a call or store as the last statement of a function that never sets its result | its value becomes the result | end with `mut r = ...` |
 | an `if` or `match` as the last statement where one branch gives no value | no branch sets the result, which is 0 | a value in every branch |
-| `let b: u8 = n` with `n` 300 | `b` is 44: a value is cut when it is stored, also in fields, elements, arguments and results | a wider type, or a check before |
 | `a + 1 > 0` with `a: i32` at its largest value | holds: arithmetic has 64 bits, and only the store cuts | store it in an `i32` first when you want the wrap |
 | `f(x)` with a function value in an `i64` | the arguments are not checked or converted, and the result prints as a number, also for a float | `__f64_bits(x)`, `__f64_from_bits(f(...))` |
 | `println(__mem_load(p))` where a text is | prints the address | `let s: string = __mem_load(p)` |
@@ -25,9 +24,6 @@ The compiler accepts these and says nothing:
 struct Pair { a: i64, b: i64 }
 
 fn main() (r: i64) {
-    let n = 300
-    let b: u8 = n
-    println(b)                     // the low 8 bits
     let a: i32 = 2147483647
     println(a + 1 > 0)             // computed in 64 bits
     mut a = a + 1
@@ -47,7 +43,6 @@ fn main() (r: i64) {
 ```
 
 ```output
-44
 1
 0
 4609434218613702656
@@ -73,6 +68,7 @@ each is an error with its line:
 | `let ok: bool = n` | `n != 0` |
 | `let s: i64 = "text"` | `string`, or `i64("text")` for the address |
 | `let b: u8 = 300` | a wider type |
+| `let b: u8 = n` with `n: i64` (it kept the low 8 bits, 44 for 300) | `u8(n)` for the low bits, or a wider type |
 | `let x = 2` in a block where `x` is there already | `mut x = 2`, or another name |
 | a variable of a block behind the block | declare it before the block |
 | `u < n` with `u: u64` and `n: i64` | `i64(u) < n` or `u < u64(n)` |

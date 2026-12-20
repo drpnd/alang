@@ -118,7 +118,7 @@ fn matvec_kernel(a: i64, x: i64, y: i64, m: i64, k: i64) (r: i64)
     mut r = 0
 }
 
-fn main(args: [string]) (r: i32)
+fn main(args: [string]) (r: i64)
 {
     let mode: i64 = 0
     let rows: i64 = 0

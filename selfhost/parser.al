@@ -136,7 +136,7 @@ fn fopen(path: string, mode: string) (fp: i64)
 }
 
 // fclose replacement: close(fd)
-fn fclose(fd: i64) (r: i32)
+fn fclose(fd: i64) (r: i64)
 {
     let res: i64 = 0
     mut res = sys_close(fd)
@@ -151,7 +151,7 @@ fn fread(buf: i64, size: i64, count: i64, fp: i64) (r: i64)
 
 // puts replacement: write(1, s, strlen(s)) to stdout
 // Uses a simple strlen loop inline
-fn puts(s: string) (r: i32)
+fn puts(s: string) (r: i64)
 {
     let len: i64 = 0
     mut len = 0
@@ -328,7 +328,7 @@ let g_glob_init: i64 = 0       // the value of a global of a struct type
 
 // === Lexer ===
 
-fn is_alpha(c: i32) (r: i32)
+fn is_alpha(c: i64) (r: i64)
 {
     mut r = 0
     if c >= 65 {
@@ -340,20 +340,20 @@ fn is_alpha(c: i32) (r: i32)
     if c == 95 { mut r = 1 }
 }
 
-fn is_digit(c: i32) (r: i32)
+fn is_digit(c: i64) (r: i64)
 {
     if c >= 48 { if c <= 57 { mut r = 1 } else { mut r = 0 } }
     else { mut r = 0 }
 }
 
-fn is_ident_char(c: i32) (r: i32)
+fn is_ident_char(c: i64) (r: i64)
 {
     mut r = 0
     if is_alpha(c) == 1 { mut r = 1 }
     if is_digit(c) == 1 { mut r = 1 }
 }
 
-fn is_space(c: i32) (r: i32)
+fn is_space(c: i64) (r: i64)
 {
     if c == 32 { mut r = 1 } else {
         if c == 10 { mut r = 1 } else {
@@ -362,7 +362,7 @@ fn is_space(c: i32) (r: i32)
     }
 }
 
-fn peek(off: i64) (r: i32)
+fn peek(off: i64) (r: i64)
 {
     mut r = 0
     let p: i64 = 0
@@ -370,7 +370,7 @@ fn peek(off: i64) (r: i32)
     if p < g_size { mut r = __byte_load(g_src, p) }
 }
 
-fn next_ch() (r: i32)
+fn next_ch() (r: i64)
 {
     mut r = 0
     mut g_pos = g_pos + 1
@@ -380,7 +380,7 @@ fn next_ch() (r: i32)
     }
 }
 
-fn skip_ws(c: i32) (r: i32)
+fn skip_ws(c: i64) (r: i64)
 {
     mut r = c
     while is_space(r) == 1 { mut r = next_ch() }
@@ -519,7 +519,7 @@ fn check_keyword(s: i64) (r: i64)
     if r == 0 { mut r = check_kw4(s) }
 }
 
-fn lex_ident(c: i32) (r: i64)
+fn lex_ident(c: i64) (r: i64)
 {
     let start: i64 = 0
     mut start = g_pos
@@ -529,7 +529,7 @@ fn lex_ident(c: i32) (r: i64)
     mut len = g_pos - start
     let s: i64 = 0
     mut s = copy_str(start, len)
-    let kw: i32 = 0
+    let kw: i64 = 0
     mut kw = check_keyword(s)
     if kw > 0 {
         mut r = emit_tok(5, kw)
@@ -855,7 +855,7 @@ let g_fl_digits: i64 = 0
 // exponent or both, as in design document 01: 1.5, 2., .5, 1e-6, 2.5E3)
 // is a token 6 whose value is the address of two words: the bits of the
 // nearest f64 and the bits of the nearest f32 as an f64 (see fl_bits).
-fn lex_number(c: i32) (r: i64)
+fn lex_number(c: i64) (r: i64)
 {
     let val: i64 = 0
     let ishex: i64 = 0      // bits of a digit behind 0x or 0b, or 0
@@ -1284,9 +1284,9 @@ fn fl_bits(nd: i64, e10: i64, p: i64) (r: i64)
     }
 }
 
-fn lex_op(c: i32) (r: i64)
+fn lex_op(c: i64) (r: i64)
 {
-    let n: i32 = 0
+    let n: i64 = 0
     mut n = peek(1)
     let code: i64 = 0
     mut code = c
@@ -1346,7 +1346,7 @@ fn lex_block_comment() (r: i64)
 {
     let line: i64 = 0
     let depth: i64 = 1
-    let c: i32 = 0
+    let c: i64 = 0
     let e: i64 = 0
     mut line = g_line
     mut g_pos = g_pos + 1
@@ -1373,7 +1373,7 @@ fn lex_block_comment() (r: i64)
 
 fn lex() (r: i64)
 {
-    let c: i32 = 0
+    let c: i64 = 0
     let ntok: i64 = 0
     mut r = str_room(g_size * 2 + 64)
     mut c = __byte_load(g_src, g_pos)
@@ -1402,7 +1402,7 @@ fn lex() (r: i64)
                     }
                 } else {
                     if c == 47 {
-                        let n: i32 = 0
+                        let n: i64 = 0
                         mut n = peek(1)
                         if n == 47 {
                             mut g_pos = g_pos + 1
@@ -12060,10 +12060,7 @@ fn ck_fits(nd: i64, t: i64) (r: i64)
     mut r = 0
     mut f = ty_at(nd)
     if f == TY_BOOL { mut r = 1 }
-    if ty_bits(f) < 64 {
-        if ty_unsigned(f) == ty_unsigned(t) && ty_bits(f) <= ty_bits(t) { mut r = 1 }
-        if ty_unsigned(f) == 1 && ty_bits(f) < ty_bits(t) { mut r = 1 }
-    }
+    if ty_fits(f, t) == 1 && ck_wraps(nd) == 0 { mut r = 1 }
     if r == 0 {
         if ck_const(nd) == 1 {
             mut r = ck_in_range(g_ck_cv, t)
@@ -12147,7 +12144,19 @@ fn ck_conv(e: i64, t: i64, name: i64) (r: i64)
     if ok == 0 { mut r = ck_mismatch(line, t, f, name) }
     mut r = e
     if cut == 1 && ty_bits(t) < 64 && g_ck_kern == 0 {
-        if ck_fits(e, t) == 0 { mut r = ck_change(e, t) }
+        if ck_fits(e, t) == 0 {
+            // a wider type, or one of the other sign: the program says
+            // that it wants the low bits (it got them without a word)
+            if ty_is_int(f) == 1 && f != TY_INT && ty_fits(f, t) == 0 {
+                mut r = error_at(line, str_join(str_join(str_join(str_join("a value of the type ", ty_name(f)), " may not fit in "), ty_name(t)), ": write TYPE(x) to keep its low bits, or give the place a wider type"), name)
+            }
+            mut r = ck_change(e, t)
+        }
+    }
+    // arithmetic of the narrow type t, computed in 64 bits, wraps at its
+    // width when it is stored
+    if f == t && cut == 0 && ty_is_int(t) == 1 && ty_bits(t) < 64 && g_ck_kern == 0 {
+        if ck_wraps(e) == 1 { mut r = ck_change(e, t) }
     }
 }
 
@@ -12176,6 +12185,32 @@ fn ck_item(e: i64, t: i64, name: i64) (r: i64)
 }
 
 // The node that changes the value e to one of type t.
+// 1 when every value of the type f is one of the type t of whole numbers:
+// the same sign and no more bits, or no sign and fewer bits.
+fn ty_fits(f: i64, t: i64) (r: i64)
+{
+    mut r = 0
+    if ty_bits(f) < 64 && ty_is_int(f) == 1 && f != TY_INT {
+        if ty_unsigned(f) == ty_unsigned(t) && ty_bits(f) <= ty_bits(t) { mut r = 1 }
+        if ty_unsigned(f) == 1 && ty_bits(f) < ty_bits(t) { mut r = 1 }
+    }
+}
+
+// 1 when the value of nd, of a narrow type, is computed in 64 bits and may
+// leave the range of its type: + - * / << of it, and its negative.  It is
+// cut when it is stored, so it wraps at the width of its type.
+fn ck_wraps(nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let v: i64 = 0
+    mut r = 0
+    mut k = ast_field(nd, g_ast_kind)
+    mut v = ast_field(nd, g_ast_val)
+    if k == 5 && (v == 43 || v == 45 || v == 42 || v == 47 || v == 15420) { mut r = 1 }
+    if k == 6 && v == 45 { mut r = 1 }
+    if k == 6 && v == 126 && ty_unsigned(ty_at(nd)) == 1 { mut r = 1 }
+}
+
 fn ck_change(e: i64, t: i64) (r: i64)
 {
     mut r = emit_node(33, t, e, 0, 0)
@@ -12665,9 +12700,18 @@ fn ck_binop(nd: i64) (r: i64)
             }
             mut r = TY_ANY
         } else {
-            // whole numbers: i64, or u64 when one of them is
+            // whole numbers: i64, or u64 when one of them is; a type
+            // narrower than 64 bits when both sides have it (or one is a
+            // number of the source), and for << and >> when the left side
+            // has it: the value is cut when it is stored (ck_fits)
             mut r = TY_I64
             if ta == TY_INT && tb == TY_INT { mut r = TY_INT }
+            if v == 15420 || v == 15854 {
+                if ty_bits(ta) < 64 && ty_is_int(ta) == 1 && ta != TY_INT { mut r = ta }
+            } else {
+                if ty_bits(ta) < 64 && ty_is_int(ta) == 1 && ta != TY_INT && (tb == ta || tb == TY_INT) { mut r = ta }
+                if ty_bits(tb) < 64 && ty_is_int(tb) == 1 && tb != TY_INT && ta == TY_INT { mut r = tb }
+            }
             if v == 15420 || v == 15854 {
                 if ta == TY_U64 { mut r = TY_U64 }
             } else {
@@ -29407,7 +29451,7 @@ fn tools_note() (r: i64)
     mut r = 0
 }
 
-fn main(args: [string]) (r: i32)
+fn main(args: [string]) (r: i64)
 {
     // When running as Linux init (no arguments), use default paths
     if args.len <= 1 {

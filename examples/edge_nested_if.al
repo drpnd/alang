@@ -1,7 +1,7 @@
 // Edge case: deeply nested if/else
-fn main(args: [string]) (r: i32)
+fn main(args: [string]) (r: i64)
 {
-    let v: i32 = args.len
+    let v: i64 = args.len
     if v == 1 {
         mut r = 1
     } else {

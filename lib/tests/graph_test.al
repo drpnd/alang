@@ -15,7 +15,7 @@ coro numbers(out: chan<i64>, n: i64) {
 coro both(a: chan<f64>, b: chan<i8>, n: i64) {
     for i in 0..n {
         let e: i64 = __chan_send_b(a, __i2f(i) * 0.5)
-        mut e = __chan_send_b(b, i % 100 - 50)
+        mut e = __chan_send_b(b, i8(i % 100 - 50))
     }
 }
 

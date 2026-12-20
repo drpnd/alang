@@ -22106,7 +22106,7 @@ fn option(arg: i64) (r: i64)
     }
 }
 
-fn main(args: [string]) (r: i32)
+fn main(args: [string]) (r: i64)
 {
     // the vector of the arguments, which ends with 0; --run hands its
     // end to the program

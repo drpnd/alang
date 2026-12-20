@@ -1,5 +1,5 @@
 // TCP client: connect to server, send data, receive response
-fn main() (r: i32)
+fn main() (r: i64)
 {
     let sfd: i64 = 0
     mut sfd = __socket_create(2, 1, 0)

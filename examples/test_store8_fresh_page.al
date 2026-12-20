@@ -2,7 +2,7 @@
 // Such a store takes a page fault.  The aarch64 bootstrap used to keep
 // the byte in X18, which macOS clears on the way back from the kernel,
 // so the byte that reached memory was 0.  Expected exit status: 90.
-fn main() (r: i32)
+fn main() (r: i64)
 {
     let buf: i64 = 0
     mut buf = __malloc(1048576)

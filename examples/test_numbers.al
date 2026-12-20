@@ -5,21 +5,22 @@ let g_byte: u8 = 250
 
 fn half(x: f64) (r: f64) { mut r = x / 2 }
 fn low(x: u8) (r: i64) { mut r = x }
-fn narrow(x: i64) (r: i8) { mut r = x }
+fn narrow(x: i64) (r: i8) { mut r = i8(x) }
 fn call(f: i64, x: i64) (r: i64) { mut r = __call_fn(f, x) }
 // the same numbers, but the compiler does not know them
 fn same(x: i64) (r: i64) { mut r = x }
 fn real(x: f64) (r: f64) { mut r = x }
 
-// A value that goes into a narrow place keeps its low bits there.
+// A value that goes into a narrow place with TYPE(x) keeps its low bits
+// there, and so does arithmetic of a narrow type when it is stored.
 fn widths() (r: i64)
 {
-    let a: u8 = same(300)
-    let b: i8 = same(200)
-    let c: i16 = same(40000)
-    let d: u16 = same(0 - 1)
-    let e: i32 = same(3000000000)
-    let f: u32 = same(0 - 1)
+    let a: u8 = u8(same(300))
+    let b: i8 = i8(same(200))
+    let c: i16 = i16(same(40000))
+    let d: u16 = u16(same(0 - 1))
+    let e: i32 = i32(same(3000000000))
+    let f: u32 = u32(same(0 - 1))
     println(a) println(b) println(c) println(d) println(e) println(f)
     mut a = a + 250
     println(a)

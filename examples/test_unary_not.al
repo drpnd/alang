@@ -10,7 +10,7 @@ fn small(a: i64) (r: bool)
     mut r = a < 10
 }
 
-fn main() (r: i32)
+fn main() (r: i64)
 {
     let z: i64 = 0
     let five: i64 = 5

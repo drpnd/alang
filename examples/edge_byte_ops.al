@@ -1,5 +1,5 @@
 // Edge case: byte-level memory operations
-fn main() (r: i32)
+fn main() (r: i64)
 {
     let buf: i64 = 0
     mut buf = __malloc(64)

@@ -101,7 +101,7 @@ fn files(path: string) (r: i64)
     mut r = 0
 }
 
-fn main(args: [string]) (r: i32)
+fn main(args: [string]) (r: i64)
 {
     println(0)
     println(0 - 1)

@@ -255,8 +255,12 @@ a variable needs a name that is not a word of the language
 
 The types are `i8 u8 i16 u16 i32 u32 i64 u64`. Arithmetic is done in 64
 bits, whatever the types of the operands, and the value is cut to the width
-of the variable, the element or the field when it is stored. A number in
-the source that does not fit its type is an error.
+of the variable, the element or the field when it is stored, so it wraps
+at the width of its type. The type of `a + b` is that of `a` and `b` when
+they have the same type (a number of the source takes the type of the
+other side), otherwise `i64`. A number in the source that does not fit its
+type is an error, and so is a value of a wider type, or of the other sign,
+that goes into a narrower place: write `u8(n)` to keep its low bits.
 
 `/` rounds toward zero and `%` has the sign of the left side. `>>` keeps
 the sign, except for a `u64`, whose `/`, `%`, `>>` and comparisons have no
@@ -269,7 +273,7 @@ fn main() (r: i64) {
     mut a = a + 1               // stored in 32
     println(a)
     let n = 300
-    let b: u8 = n               // the low 8 bits
+    let b: u8 = u8(n)           // the low 8 bits, said with u8(n)
     println(b)
     let c: u64 = 0xFFFFFFFFFFFFFFFF
     println(c)
@@ -294,6 +298,19 @@ fn main() (r: i64) {
 -1
 -4
 -56
+```
+
+<!-- check: error -->
+```alang
+fn main() (r: i64) {
+    let n: i64 = 300
+    let b: u8 = n
+    mut r = b
+}
+```
+
+```output
+error: line 3: a value of the type i64 may not fit in u8: write TYPE(x) to keep its low bits, or give the place a wider type: b
 ```
 
 A `u64` does not go together with a variable of a type with a sign in `/`,

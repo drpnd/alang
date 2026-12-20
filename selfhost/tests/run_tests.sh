@@ -672,11 +672,11 @@ echo "--- Channel + Coroutine Integration ---"
 compile_and_run "chan_coro_send"     "coro producer(ch: i64) (r: i32) { let s = __chan_send(ch, 42); yield 1 }
 fn main() (r: i32) { let ch = __chan_create(8); let p = __coro_create(producer, ch); let d = __coro_resume(p); let v = __chan_recv(ch); println(v); mut r = 0 }"     "42"
 
-compile_and_run "chan_coro_recv"     "coro consumer(ch: i64) (r: i32) { let v = __chan_recv(ch); yield v }
+compile_and_run "chan_coro_recv"     "coro consumer(ch: i64) (r: i64) { let v = __chan_recv(ch); yield v }
 fn main() (r: i32) { let ch = __chan_create(8); let s = __chan_send(ch, 99); let c = __coro_create(consumer, ch); let v = __coro_resume(c); println(v); mut r = 0 }"     "99"
 
-compile_and_run "chan_coro_producer_consumer"     "coro producer(ch: i64) (r: i32) { let i = 0; while i < 3 { let s = __chan_send(ch, i * i); yield i; mut i = i + 1 }; yield 999 }
-coro consumer(ch: i64) (r: i32) { let i = 0; while i < 3 { let v = __chan_recv(ch); yield v; mut i = i + 1 }; yield 999 }
+compile_and_run "chan_coro_producer_consumer"     "coro producer(ch: i64) (r: i64) { let i = 0; while i < 3 { let s = __chan_send(ch, i * i); yield i; mut i = i + 1 }; yield 999 }
+coro consumer(ch: i64) (r: i64) { let i = 0; while i < 3 { let v = __chan_recv(ch); yield v; mut i = i + 1 }; yield 999 }
 fn main() (r: i32) { let ch = __chan_create(8); let p = __coro_create(producer, ch); let c = __coro_create(consumer, ch); let i = 0; while i < 3 { let d1 = __coro_resume(p); let v = __coro_resume(c); println(v); mut i = i + 1 }; mut r = 0 }"     "014"
 
 compile_and_run "chan_coro_multi_send"     "coro producer(ch: i64) (r: i32) { let s1 = __chan_send(ch, 10); let s2 = __chan_send(ch, 20); let s3 = __chan_send(ch, 30); yield 1 }
@@ -3759,7 +3759,7 @@ compile_and_run "struct_conversions_of_fields" 'struct V { f: f64, s: f32, w: i3
 fn main() (r: i64) {
     let n = 3
     let big = 1 << 40 | 300
-    let v = V { f: n, s: 1.1, w: big, b: n > 2, u: big }
+    let v = V { f: n, s: 1.1, w: i32(big), b: n > 2, u: u8(big) }
     println(v.f)
     println(v.s)
     println(v.w)
@@ -4939,7 +4939,7 @@ args_run part 'fn main(args: [string]) (r: i32) {
     let rest = args[1..]
     println(rest[rest.len - 1])
     mut args = rest
-    mut r = args.len
+    mut r = i32(args.len)
 }' "two" 2
 args_run none 'fn main() { println("no result") }' "no result" 0
 args_run os_args 'fn last() (r: string) {

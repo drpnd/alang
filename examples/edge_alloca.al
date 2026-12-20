@@ -1,5 +1,5 @@
 // Edge case: stack allocation with __alloca
-fn main() (r: i32)
+fn main() (r: i64)
 {
     let buf: i64 = 0
     mut buf = __alloca(64)
