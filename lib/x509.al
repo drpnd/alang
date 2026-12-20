@@ -879,13 +879,21 @@ fn x509_store_file(s: *X509Store, path: string) (r: i64) {
     }
 }
 
-// The roots of the system: the first of the usual files (macOS and
-// FreeBSD, Debian and Ubuntu, Fedora and RHEL, Alpine, FreeBSD's
-// packages) that has some.  How many, or -1 for none.
+// The roots of the system: the file of SSL_CERT_FILE when it is set, else
+// the first of the usual files that has some: Debian and Ubuntu, Fedora
+// and RHEL, Homebrew and MacPorts on macOS (whose /etc/ssl/cert.pem is
+// older than the roots of its Keychain), /etc/ssl/cert.pem (macOS,
+// Alpine, FreeBSD), FreeBSD's package.  How many, or -1 for none.
 fn x509_system_roots(s: *X509Store) (r: i64) {
-    mut r = x509_store_file(s, "/etc/ssl/cert.pem")
+    mut r = 0 - 1
+    let env: string = os_env("SSL_CERT_FILE")
+    if str_len(env) > 0 { mut r = x509_store_file(s, env) }
     if r <= 0 { mut r = x509_store_file(s, "/etc/ssl/certs/ca-certificates.crt") }
     if r <= 0 { mut r = x509_store_file(s, "/etc/pki/tls/certs/ca-bundle.crt") }
+    if r <= 0 { mut r = x509_store_file(s, "/opt/homebrew/etc/ca-certificates/cert.pem") }
+    if r <= 0 { mut r = x509_store_file(s, "/usr/local/etc/ca-certificates/cert.pem") }
+    if r <= 0 { mut r = x509_store_file(s, "/opt/local/share/curl/curl-ca-bundle.crt") }
+    if r <= 0 { mut r = x509_store_file(s, "/etc/ssl/cert.pem") }
     if r <= 0 { mut r = x509_store_file(s, "/usr/local/share/certs/ca-root-nss.crt") }
     if r <= 0 { mut r = 0 - 1 }
 }

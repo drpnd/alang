@@ -12,9 +12,9 @@
 //   // answer from any server, -3: the name is not one; g_dns_err says it
 //   // in words.
 //
-// The text of an IP address gives that address and asks no server.  The
-// names of /etc/hosts are not looked at, nor the search domains: a name
-// is a full name.  CNAMEs are followed (8 at most).  The wait is poll
+// The text of an IP address gives that address and asks no server;
+// localhost is 127.0.0.1 and ::1 (RFC 6761); the names of /etc/hosts come
+// from there.  The search domains are not used: a name is a full name.  CNAMEs are followed (8 at most).  The wait is poll
 // with a time-out (options timeout: and attempts: of resolv.conf; 2
 // seconds and 2 tries by default), which holds the thread: for a server
 // of many connections, look names up before or beside its coroutines.
@@ -33,7 +33,8 @@ struct DnsConf {
     count: i64,
     timeout: i64,       // milliseconds a try waits
     attempts: i64,      // tries for each server
-    port: i64           // the port of the servers: 53
+    port: i64,          // the port of the servers: 53
+    hosts: [u8]         // the text of /etc/hosts (empty: none)
 }
 
 // The byte c in lower case.
@@ -133,7 +134,37 @@ fn dns_same(w: [u8], s: string) (r: bool) {
     }
 }
 
-// The configuration of the system: /etc/resolv.conf.
+// The text of the file at path (at most 1 MiB; empty when it cannot be
+// read), a new slice.
+fn dns_file(path: string) (r: [u8]) {
+    mut r = make([u8], 0)
+    let fd: i64 = __os_open(path, 0)
+    if fd >= 0 {
+        free(r)
+        let b: [u8] = make([u8], 1 << 20)
+        let n: i64 = 0
+        let k: i64 = 1
+        while k > 0 && n < b.len {
+            mut k = __os_read(fd, b.ptr + n, b.len - n)
+            if k > 0 { mut n = n + k }
+        }
+        let e: i64 = __os_close(fd)
+        mut r = make([u8], n)
+        for i in 0..n {
+            mut r[i] = b[i]
+        }
+        free(b)
+    }
+}
+
+// The names of a hosts file (text: "ADDRESS NAME ALIAS..." each line) for
+// the configuration c, looked at before the name servers.
+fn dns_hosts_text(c: *DnsConf, text: [u8]) (r: i64) {
+    mut c.hosts = text
+    mut r = 0
+}
+
+// The configuration of the system: /etc/resolv.conf and /etc/hosts.
 fn dns_conf() (r: *DnsConf) {
     let b: [u8] = make([u8], 0)
     let fd: i64 = __os_open("/etc/resolv.conf", 0)
@@ -151,6 +182,7 @@ fn dns_conf() (r: *DnsConf) {
     }
     mut r = dns_conf_text(b)
     free(b)
+    mut r.hosts = dns_file("/etc/hosts")
 }
 
 fn dns_conf_free(c: *DnsConf) {
@@ -502,9 +534,56 @@ fn dns_ask(c: *DnsConf, name: [u8], kind: i64, out: [NetIp], at: i64) (r: i64) {
     free(idb)
 }
 
+// The addresses of name in the hosts file of c (IPv4 first) into out: how
+// many.
+fn dns_hosts(c: *DnsConf, name: [u8], kind: i64, out: [NetIp]) (r: i64) {
+    mut r = 0
+    let t: [u8] = c.hosts
+    for pass in 0..2 {
+        let i: i64 = 0
+        while i < t.len {
+            let e: i64 = i
+            while e < t.len && t[e] != 10 {
+                mut e = e + 1
+            }
+            // the words of the line, up to a #
+            let words: [[u8]] = make([[u8]], 16)
+            let n: i64 = 0
+            let k: i64 = i
+            let stop: bool = false
+            while k < e && n < 16 && !stop {
+                while k < e && (t[k] == 32 || t[k] == 9 || t[k] == 13) {
+                    mut k = k + 1
+                }
+                let s: i64 = k
+                while k < e && t[k] != 32 && t[k] != 9 && t[k] != 13 && t[k] != 35 {
+                    mut k = k + 1
+                }
+                if k > s {
+                    mut words[n] = t[s..k]
+                    mut n = n + 1
+                }
+                if k < e && t[k] == 35 { mut stop = true }
+            }
+            let named: bool = false
+            for j in 1..n {
+                if dns_eq(words[j], name) { mut named = true }
+            }
+            if named && r < out.len && net_ip_parse(words[0], &out[r]) >= 0 {
+                let four: bool = net_ip_is4(&out[r]) == 1
+                // IPv4 in the first pass, IPv6 in the second
+                if (pass == 0 && four && kind != 6) || (pass == 1 && !four && kind != 4) { mut r = r + 1 }
+            }
+            free(words)
+            mut i = e + 1
+        }
+    }
+}
+
 // The addresses of name (kind 4: A only, 6: AAAA only, 0: both) into
 // out: how many, -1 no such name, -2 no answer from the servers, -3 not a
-// name.
+// name.  localhost and the names under it are 127.0.0.1 and ::1 (RFC
+// 6761); the names of /etc/hosts come from there.
 fn dns_lookup(name: string, kind: i64, out: [NetIp]) (r: i64) {
     let c: *DnsConf = dns_conf()
     mut r = dns_lookup_with(c, dns_text(name), kind, out)
@@ -524,7 +603,29 @@ fn dns_lookup_with(c: *DnsConf, name: [u8], kind: i64, out: [NetIp]) (r: i64) {
         mut g_dns_err = ""
         return
     }
+    // localhost (RFC 6761), then the hosts file
+    let local: bool = dns_eq(n, dns_text("localhost"))
+    if n.len > 10 && dns_eq(n[n.len - 10..n.len], dns_text(".localhost")) { mut local = true }
     let got: i64 = 0
+    if local {
+        if kind != 6 && got < out.len {
+            let k: i64 = net_ip_parse(dns_text("127.0.0.1"), &out[got])
+            mut got = got + 1
+        }
+        if kind != 4 && got < out.len {
+            let k: i64 = net_ip_parse(dns_text("::1"), &out[got])
+            mut got = got + 1
+        }
+        mut r = got
+        mut g_dns_err = ""
+        return
+    }
+    mut got = dns_hosts(c, n, kind, out)
+    if got > 0 {
+        mut r = got
+        mut g_dns_err = ""
+        return
+    }
     let a: i64 = 0
     let b: i64 = 0
     if kind != 6 {

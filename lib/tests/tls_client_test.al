@@ -10,7 +10,9 @@
 // Then it sends its standard input over TLS, and prints what comes back
 // until the server closes the connection or says nothing for 3 seconds.
 // MODE starttls: first a line from the server, then "STARTTLS" and a line
-// back, in plain text, and TLS after that on the same connection.
+// back, in plain text, and TLS after that on the same connection.  With
+// TLS_ALPN in the environment ("h2,http/1.1") the client offers those
+// protocols, and the ready line ends with the one agreed ("-" for none).
 
 import "lib/tls.al"
 import "lib/dns.al"
@@ -70,6 +72,8 @@ fn main(args: [string]) (r: i64) {
         mut roots = tls_config_roots_file(cfg, args[4])
     }
     if args.len > 5 { let e: i64 = tls_config_time(cfg, num(args[5])) }
+    let alpn: string = os_env("TLS_ALPN")
+    if str_len(alpn) > 0 { let e: i64 = tls_config_protocols(cfg, alpn) }
     let starttls: bool = args.len > 6 && str_eq(args[6], "starttls")
     let addrs: [NetIp] = make([NetIp], 8)
     let n: i64 = dns_lookup(args[1], 0, addrs)
@@ -130,7 +134,13 @@ fn main(args: [string]) (r: i64) {
     print(" ")
     __print_str(hex4(tls_sig(t)))
     print(" ")
-    __print_str_ln(hex4(tls_suite(t)))
+    __print_str(hex4(tls_suite(t)))
+    if str_len(alpn) > 0 {
+        print(" ")
+        if str_len(tls_protocol(t)) > 0 { __print_str_ln(tls_protocol(t)) } else { println("-") }
+    } else {
+        println("")
+    }
     // what came with the end of the handshake
     if buf_len(b) > 0 {
         mut e = os_write(1, buf_view(b))

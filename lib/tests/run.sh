@@ -8,14 +8,16 @@
 # lib/mldsa.al against the ML-DSA of OpenSSL (mldsa_check.py), lib/aes.al
 # against FIPS 197, the vectors of GCM and a second implementation
 # (aes_check.py), lib/bigint.al, lib/rsa.al and lib/p384.al against Python
-# and signatures that openssl made (pubkey_check.py), all also as
+# and signatures that openssl made (pubkey_check.py), lib/hpack.al against
+# the encoder and decoder of Go (hpack_check.py), all also as
 # WebAssembly with deno, lib/x509.al with chains that openssl makes
 # (x509_check.py), lib/dns.al with name servers in Python (dns_check.py),
 # lib/tls.al with clients of OpenSSL, Python and deno (tls_check.py, which
 # also sends what is not right, and certificates of ECDSA and ML-DSA-65),
 # its client side with openssl s_server, its own server, Python after
 # STARTTLS and servers that are wrong (tls_client_check.py; TLS_WORLD=1
-# also mail servers of the world), what lib/ws.al makes of frames of WebSocket that are
+# also mail servers of the world), lib/httpc.al against the HTTP/2 and
+# HTTP/1.1 server of deno (httpc_check.py), what lib/ws.al makes of frames of WebSocket that are
 # right and wrong (ws_test.al), lib/secure.al, lib/mlkem.al and lib/sha3.al
 # against the published vectors and a second implementation in Python
 # (secure_check.py, noise.py; with deno also as WebAssembly, and
@@ -43,7 +45,8 @@
 #                                        sinks of graphs, PORT + 5 for
 #                                        lib/tls.al, PORT + 10 to 13 for
 #                                        its client, PORT + 14 for
-#                                        lib/dns.al)
+#                                        lib/dns.al, PORT + 15 and 16 for
+#                                        lib/httpc.al)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built with
@@ -65,7 +68,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json net sha256 ed25519 p256 mldsa aes pubkey x509 dns secure tls tls_client ws waits wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
+for t in json net sha256 ed25519 p256 mldsa aes pubkey hpack x509 dns secure tls tls_client httpc ws waits wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -82,11 +85,13 @@ for t in json net sha256 ed25519 p256 mldsa aes pubkey x509 dns secure tls tls_c
         python3 "$ROOT/lib/tests/tls_check.py" "$WORK/tls_test" "$((PORT + 5))" || fails=$((fails + 1))
     elif [ "$t" = tls_client ]; then
         python3 "$ROOT/lib/tests/tls_client_check.py" "$WORK/tls_client_test" "$WORK/tls_test" "$((PORT + 10))" || fails=$((fails + 1))
+    elif [ "$t" = httpc ]; then
+        python3 "$ROOT/lib/tests/httpc_check.py" "$WORK/httpc_test" "$((PORT + 15))" || fails=$((fails + 1))
     elif [ "$t" = x509 ]; then
         python3 "$ROOT/lib/tests/x509_check.py" "$WORK/x509_test" || fails=$((fails + 1))
     elif [ "$t" = dns ]; then
         python3 "$ROOT/lib/tests/dns_check.py" "$WORK/dns_test" "$((PORT + 14))" || fails=$((fails + 1))
-    elif [ "$t" = sha256 ] || [ "$t" = ed25519 ] || [ "$t" = p256 ] || [ "$t" = mldsa ] || [ "$t" = aes ] || [ "$t" = pubkey ]; then
+    elif [ "$t" = sha256 ] || [ "$t" = ed25519 ] || [ "$t" = p256 ] || [ "$t" = mldsa ] || [ "$t" = aes ] || [ "$t" = pubkey ] || [ "$t" = hpack ]; then
         python3 "$ROOT/lib/tests/${t}_check.py" "$WORK/${t}_test" || fails=$((fails + 1))
         # and as WebAssembly
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web; then

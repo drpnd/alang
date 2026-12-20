@@ -94,8 +94,10 @@ struct TlsConfig {
     alpn: i64,          // 1: answer the protocol http/1.1 when the client
                         // offers it (the default)
     roots: *X509Store,  // a client: the roots it trusts
-    now: i64            // a client: the time of the checks of certificates
+    now: i64,           // a client: the time of the checks of certificates
                         // (seconds since 1970), 0 the clock
+    protos: Buf         // a client: the protocols it offers (ALPN), each
+                        // a byte of length and the name
 }
 
 let g_tls_err: string = 0       // why the last call failed
@@ -104,6 +106,7 @@ fn tls_config() (r: *TlsConfig) {
     let c = make(TlsConfig)
     let e: i64 = buf_init(&c.ec_chain, 4096)
     mut e = buf_init(&c.ml_chain, 4096)
+    mut e = buf_init(&c.protos, 64)
     mut c.classical = 1
     mut c.alpn = 1
     mut r = c
@@ -463,8 +466,9 @@ struct Tls {
     kx: i64,            // the client: the secret keys of its shares
     certs: Buf,         // the client: the server's certificates, DER
     leaf: *X509,        // the client: the server's certificate
-    creq: i64           // the client: 1 when the server asked for a
+    creq: i64,          // the client: 1 when the server asked for a
                         // certificate (the client sends none)
+    proto: string       // the protocol agreed (ALPN), "" for none
 }
 
 // The secrets at t.mem (2304 bytes):
@@ -536,7 +540,8 @@ fn tls_suite(t: *Tls) (r: i64) {
     mut r = t.suite
 }
 
-// 1 when the protocol http/1.1 was agreed (ALPN).
+// The protocol agreed (ALPN): 1 http/1.1, 2 h2 (a client), 3 another one
+// the client offered, 0 none.
 fn tls_alpn(t: *Tls) (r: i64) {
     mut r = t.alpn
 }
@@ -1660,6 +1665,33 @@ fn tls_config_roots(c: *TlsConfig, s: *X509Store) (r: i64) {
     mut r = s.count
 }
 
+// The protocols that a client offers (ALPN), the first first: "h2,http/1.1".
+// 1, or 0 for a name of more than 255 bytes.
+fn tls_config_protocols(c: *TlsConfig, list: string) (r: i64) {
+    let e: i64 = buf_clear(&c.protos)
+    let n: i64 = str_len(list)
+    let s: i64 = 0
+    mut r = 1
+    for i in 0..n + 1 {
+        if i == n || str_at(list, i) == 44 {
+            let k: i64 = i - s
+            if k > 255 { mut r = 0 }
+            if k > 0 && k <= 255 {
+                mut e = buf_byte(&c.protos, k)
+                mut e = buf_bytes(&c.protos, i64(list) + s, k)
+            }
+            mut s = i + 1
+        }
+    }
+}
+
+// The protocol agreed (ALPN): "h2", "http/1.1", ..., or "" when none was.
+fn tls_protocol(t: *Tls) (r: string) {
+    mut r = ""
+    if t.client == 0 && t.alpn == 1 { mut r = "http/1.1" }
+    if t.client == 1 && t.proto != 0 { mut r = t.proto }
+}
+
 // The time of the checks of certificates (seconds since 1970; 0 the
 // clock), for tests.
 fn tls_config_time(c: *TlsConfig, now: i64) (r: i64) {
@@ -1808,6 +1840,14 @@ fn tls_client_hello(t: *Tls, b: *Buf, g: i64, cookie: i64, n: i64) (r: i64) {
     mut r = tls_w16(b, 3)
     mut r = tls_w8(b, 2)
     mut r = tls_w16(b, 0x0304)
+    // application_layer_protocol_negotiation
+    let pn: i64 = buf_len(&t.cfg.protos)
+    if pn > 0 {
+        mut r = tls_w16(b, 16)
+        mut r = tls_w16(b, pn + 2)
+        mut r = tls_w16(b, pn)
+        mut r = buf_bytes(b, buf_ptr(&t.cfg.protos), pn)
+    }
     // supported_groups
     mut r = tls_w16(b, 10)
     mut r = tls_w16(b, 12)
@@ -2212,6 +2252,62 @@ fn tls_client_finished(t: *Tls, p: i64, n: i64) (r: i64) {
     mut r = 1
 }
 
+// The extensions of EncryptedExtensions (n bytes at p): the protocol of
+// ALPN, which must be one the client offered.  1, or the alert.
+fn tls_client_ee(t: *Tls, p: i64, n: i64) (r: i64) {
+    mut r = 1
+    let d: *TlsRd = __alloca(32)
+    let e: i64 = tls_rd(d, p, n)
+    while d.at < d.n && d.bad == 0 && r == 1 {
+        let kind: i64 = tls_u16(d)
+        let len: i64 = tls_u16(d)
+        let body: i64 = tls_take(d, len)
+        if kind == 16 && d.bad == 0 {
+            // a list of one name
+            let x: *TlsRd = __alloca(32)
+            mut e = tls_rd(x, body, len)
+            let ln: i64 = tls_u16(x)
+            let nn: i64 = tls_u8(x)
+            let name: i64 = tls_take(x, nn)
+            mut r = 47
+            mut g_tls_err = "the server chose a protocol (ALPN) that the client did not offer"
+            if x.bad == 0 && x.at == len && ln == nn + 1 && nn > 0 {
+                // one of the offer?
+                let q: [u8] = buf_view(&t.cfg.protos)
+                let i: i64 = 0
+                while i < q.len {
+                    let k: i64 = q[i]
+                    if k == nn && i + 1 + k <= q.len {
+                        let same: bool = true
+                        for j in 0..k {
+                            if q[i + 1 + j] != __byte_load(name, j) { mut same = false }
+                        }
+                        if same {
+                            mut t.proto = tls_str_of(name, nn)
+                            mut t.alpn = 3
+                            if tls_is(view([u8], name, nn), 0, "http/1.1") == 1 && nn == 8 { mut t.alpn = 1 }
+                            if tls_is(view([u8], name, nn), 0, "h2") == 1 && nn == 2 { mut t.alpn = 2 }
+                            mut r = 1
+                        }
+                    }
+                    mut i = i + 1 + k
+                }
+            }
+        }
+    }
+    if d.bad == 1 { mut r = 50 }
+}
+
+// A new string of the n bytes at p.
+fn tls_str_of(p: i64, n: i64) (r: string) {
+    let s: i64 = __malloc(n + 1)
+    for i in 0..n {
+        __byte_store(s, i, __byte_load(p, i))
+    }
+    __byte_store(s, n, 0)
+    mut r = s
+}
+
 // One whole handshake message of the server (p, n bytes, with its
 // header): 1, or the alert.
 fn tls_client_hs(t: *Tls, p: i64, n: i64) (r: i64) {
@@ -2223,16 +2319,19 @@ fn tls_client_hs(t: *Tls, p: i64, n: i64) (r: i64) {
         return
     }
     if t.state == 12 && kind == 8 {
-        // EncryptedExtensions: a list of extensions, none of them needed
+        // EncryptedExtensions: the protocol chosen (ALPN) is the only one
+        // the client looks at
         let d: *TlsRd = __alloca(32)
         mut e = tls_rd(d, p + 4, n - 4)
         let len: i64 = tls_u16(d)
         let x: i64 = tls_take(d, len)
         mut r = 50
         if d.bad == 0 && d.at == d.n {
-            mut e = tls_msg(t, p, n)
-            mut t.state = 13
-            mut r = 1
+            mut r = tls_client_ee(t, x, len)
+            if r == 1 {
+                mut e = tls_msg(t, p, n)
+                mut t.state = 13
+            }
         }
         return
     }

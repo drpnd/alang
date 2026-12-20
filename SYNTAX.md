@@ -1459,6 +1459,9 @@ say "not now", and the coroutine waits and tries again. The libraries:
   (`docs/guide/libraries.md`, "TLS").
 - `lib/dns.al`: names to addresses with the name servers of
   `/etc/resolv.conf`; it waits with `poll`, so it holds the thread.
+- `lib/httpc.al`: the client side of HTTP/2 and HTTP/1.1; a coroutine
+  waits on `hc_fd` for `hc_events` and calls `hc_step`
+  (`docs/guide/libraries.md`, "The HTTP client").
 
 `examples/llm/serve.al` uses them for an HTTP server with
 OpenAI's chat completions, and `dfvm/daemon/dfvmd.al` for a daemon that

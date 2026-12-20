@@ -17,6 +17,8 @@ that before you use one.
 | `lib/json.al` | JSON read into a tape of nodes, and written into buffers | buf |
 | `lib/net.al` | TCP sockets for coroutines, IPv4 and IPv6, access lists | |
 | `lib/dns.al` | names to addresses (A, AAAA) with the name servers of `/etc/resolv.conf` | net |
+| `lib/httpc.al` | the client side of HTTP: HTTP/2 and HTTP/1.1, over TLS or TCP, with coroutines or without | tls, hpack, dns |
+| `lib/hpack.al` | HPACK, the compression of the headers of HTTP/2 | buf |
 | `lib/http.al` | the server side of HTTP/1.1 | buf, net |
 | `lib/ws.al` | the server side of WebSocket on a connection of `http.al` | buf, http |
 | `lib/proc.al` | start programs, wait for them, stop them; folders, timers | net |
@@ -43,7 +45,7 @@ is read once. The functions of a library carry its name as a prefix
 libraries are `bash lib/tests/run.sh`.
 
 Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-system) · [Buffers and text](#buffers-and-text) · [JSON](#json) ·
-[Networks](#networks) · [Processes](#processes) ·
+[Networks](#networks) · [The HTTP client](#the-http-client) · [Processes](#processes) ·
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
 [Pages and apps](#pages-and-apps) · [Code in examples/](#code-in-examples) ·
@@ -224,10 +226,11 @@ for one kind only; -1 no such name, -2 no answer, -3 not a name, and
 over UDP, and over TCP for an answer that does not fit, follows CNAMEs,
 and waits with poll (its `options timeout:` and `attempts:`), which holds
 the thread: look names up before the coroutines that need them. The text
-of an address is that address. Names of `/etc/hosts` and search domains
-are not used, and nothing is authenticated: TLS checks the server. On
-iOS, where an app has no `/etc/resolv.conf`, `ios_resolve(name)` of
-`lib/ios.al` asks the system.
+of an address is that address, `localhost` is 127.0.0.1 and ::1, and the
+names of `/etc/hosts` come from there; search domains are not used, and
+nothing is authenticated: TLS checks the server. On iOS, where an app has
+no `/etc/resolv.conf`, `ios_resolve(name)` of `lib/ios.al` asks the
+system.
 
 `lib/http.al` is the server side of HTTP/1.1 on top of it: a connection
 (`http_open(fd, max)`, a `*Http`) collects a request with `http_recv` until
@@ -262,6 +265,69 @@ HTTP server, checked like every sample here. Larger ones:
 `dfvm/daemon/dfvmd.al`. For a server with many connections, start each
 connection's coroutine with `spawn(q, c)` of `lib/spawn.al` instead of
 `sched_spawn`, or the memory of finished coroutines stays.
+
+## The HTTP client
+
+`lib/httpc.al` is the client side of HTTP: HTTP/2 (RFC 9113) where the
+server takes it (ALPN `h2`), else HTTP/1.1 with keep-alive. A client
+(`hc_new(cfg, host, port)`, a `*Hc`; `cfg` 0 for plain TCP) is one
+connection to one server, opened when a request waits and opened again
+when the server ends it; `hc_protocols(c, 1)` or `2` takes one protocol
+only. A request (`hc_request(c, method, path)`, a `*HcReq`) gets headers
+in lower case (`hc_add`) and goes with its body (`hc_send(c, r, body)`);
+its answer is `hc_status(r)`, `hc_get(r, name)`, `hc_headers(r)` and
+`hc_body(r)` once `hc_done(r)`, or `hc_error(r)` (an error code of
+HTTP/2, -1 the connection ended first, -2 no connection); `hc_free(c, r)`
+gives it back.
+
+Many requests may wait at once: HTTP/2 sends them as streams on the
+connection, as many as the server allows, within its windows; HTTP/1.1
+one after the other. A program without coroutines waits with
+`hc_wait(c, ms)`; a coroutine waits itself and calls `hc_step(c)`, which
+goes on without waiting:
+
+<!-- check: compile -->
+```alang
+import "lib/httpc.al"
+
+coro push(c: *Hc, r: *HcReq) (out: stream<i32>) {
+    while !hc_done(r) {
+        if hc_fd(c) >= 0 {
+            if hc_events(c) == 4 { let e: i64 = io_wait_write(hc_fd(c)) } else { let e: i64 = io_wait_read(hc_fd(c)) }
+        }
+        let e: i64 = hc_step(c)
+    }
+    yield i32(hc_status(r))
+}
+
+fn main() (r: i64) {
+    let cfg: *TlsConfig = tls_config()
+    let e: i64 = tls_config_system_roots(cfg)
+    let c: *Hc = hc_new(cfg, "api.sandbox.push.apple.com", 443)
+    let q: *HcReq = hc_request(c, "POST", "/3/device/0123456789abcdef")
+    hc_add(q, "apns-topic", "com.example.app")
+    hc_add(q, "apns-push-type", "background")
+    mut e = hc_send(c, q, str_bytes("{\"aps\":{\"content-available\":1}}"))
+    // without coroutines: while !hc_done(q) && hc_wait(c, 10000) { }
+    let s: i64 = sched_new()
+    sched_spawn(s, coro_new(push, c, q))
+    sched_run(s)
+    println(hc_status(q))                   // 403 without a token
+    println(str_from(hc_body(q)))           // {"reason":"MissingProviderToken"}
+    hc_free(c, q)
+    mut r = 0
+}
+```
+
+HTTP/2 brings its preface and SETTINGS (no push), headers in HPACK
+(`lib/hpack.al`) both ways, flow control (windows of 1 MiB for a stream
+and 16 MiB for the connection, given back as data comes; bodies sent
+within the server's windows), PING (`hc_ping`, and the server's answered),
+RST_STREAM (the request fails with its code; REFUSED_STREAM sends it
+again) and GOAWAY (the requests the server did not take go on a new
+connection). `lib/tests/httpc_check.py` checks it against the server of
+deno (hyper) in both protocols; it has been tried with the servers of
+Google, Cloudflare and Apple's push service.
 
 ## Processes
 
@@ -521,11 +587,17 @@ right.
 already up: freshly made with `net_connect`, or after STARTTLS of a
 protocol in plain text (read the server's answer to STARTTLS to its end
 first, and nothing more). The configuration gives the roots that the
-client trusts: `tls_config_system_roots(cfg)` (the system's file of them,
-`/etc/ssl/cert.pem` on macOS), `tls_config_roots_file(cfg, path)`, or a
-store of `lib/x509.al`. The handshake runs in `tls_recv` as on the
-server's side; `tls_recv_wait(t, fd, b, ms)` waits with poll for a
-program without coroutines. Then `tls_send`, `tls_recv` and `tls_close`.
+client trusts: `tls_config_system_roots(cfg)` (the file that
+`SSL_CERT_FILE` names, else the system's file of them: on macOS that of
+Homebrew or MacPorts when there is one, since `/etc/ssl/cert.pem` there
+is older than the roots of the Keychain, which `security
+find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain`
+writes out), `tls_config_roots_file(cfg, path)`, or a store of
+`lib/x509.al`. `tls_config_protocols(cfg, "h2,http/1.1")` offers
+protocols (ALPN), and `tls_protocol(t)` is the one the server chose ("" for
+none). The handshake runs in `tls_recv` as on the server's side;
+`tls_recv_wait(t, fd, b, ms)` waits with poll for a program without
+coroutines. Then `tls_send`, `tls_recv` and `tls_close`.
 
 The client offers X25519MLKEM768 and x25519 at once, and secp256r1,
 SecP256r1MLKEM768 and MLKEM768 when the server asks for one; the three
@@ -627,9 +699,7 @@ Not libraries, but code to copy from or import by path:
 
 Write these yourself, or ask for them in the repository:
 
-- an HTTP client (connect with `net_connect` and write the request into a
-  buffer, over `tls_client` for HTTPS; `dfvm/daemon/graph.al` does so);
-  TLS 1.2; the names of `/etc/hosts` in `lib/dns.al`;
+- TLS 1.2; the server side of HTTP/2; WebSocket over HTTP/2;
 - hash tables, sorted maps, sorting (a slice and a loop, or an array of
   keys and `__mem_load`);
 - formatting floats as text (`print_fixed` in
