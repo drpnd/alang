@@ -1220,16 +1220,21 @@ safe to change from several threads at once (use `__atomic_*`).
 
 A closure is a function without a name: `|x| x * 2`, `|a: i64, b: i64|
 a + b`, `|| 42`, or with a block and a result, `|x: i64| (r: i64) { ... }`.
-It is a value (a number) that can be stored, passed and returned, and it
-is called by the name of its variable or with `__call_fn(f, args...)`.
-A function's name is a value as well.
+It is a value that can be stored, passed and returned, and it is called by
+the name of its variable. A function's name is a value as well. The type
+of a function value is written `fn(PARAMETERS) (RESULT)`: `fn(i64) (i64)`
+takes a whole number and gives one, `fn(f64, f64) (f64)` two floats,
+`fn(string)` gives nothing. A parameter, a result, a variable or a field
+of such a type holds any function or closure that takes and gives those
+types, and a call through it is checked and converted like a call of a
+function.
 
 A closure **copies** the variables of the function around it when it is
 made (like a `move` closure in Rust). Later changes on either side do not
 reach the other, and the copy stays from call to call.
 
 ```alang
-fn make_counter() (r: i64) {
+fn make_counter() (r: fn(i64) (i64)) {
     let count: i64 = 0
     mut r = |x: i64| (r: i64) {
         mut count = count + x
@@ -1237,19 +1242,20 @@ fn make_counter() (r: i64) {
     }
 }
 
-fn apply(f: i64, v: i64) (r: i64) { mut r = f(v) }
+fn apply(f: fn(i64) (i64), v: i64) (r: i64) { mut r = f(v) }
 
 fn twice(x: i64) (r: i64) { mut r = x * 2 }
 
 fn main() (r: i64) {
-    let c: i64 = make_counter()
+    let c = make_counter()
     println(c(10) + c(20) + c(12))        // 10 + 30 + 42
     let k = 3
     let add_k = |x: i64| x + k
     mut k = 100                           // add_k keeps 3
     println(apply(add_k, 1))
     println(apply(twice, 21))             // a function as a value
-    println(__call_fn(add_k, 4))
+    let scale: fn(f64) (f64) = |x: f64| x * 1.5
+    println(scale(3.0))
     let half = |x: f64| x / 2.0
     println(half(9))
     mut r = 0
@@ -1260,15 +1266,20 @@ fn main() (r: i64) {
 82
 4
 42
-7
+4.5
 4.5
 ```
 
+A function of another type is an error where a function type is wanted
+(`expected fn(f64) (f64), and this is fn(i64) (i64)`), and so is a call
+through a variable that is a number (`this is a variable of the type i64,
+not a function`).
+
 Limits:
 
-- The result of calling a function value counts as a whole number, unless
-  the variable got a closure with a float or slice result where it was
-  declared (as `half` above).
+- A function value still goes into an `i64` (some libraries take their
+  callbacks so, and call them with `__call_fn`); calls through an `i64`
+  are not checked, so give your own parameters a function type.
 - A closure cannot use the variable it is being stored in (no recursion
   through itself).
 - A closure that copied variables takes a few bytes that are never given

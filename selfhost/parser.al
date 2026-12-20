@@ -1957,6 +1957,9 @@ fn parse_type_ext() (r: i64)
     let el: i64 = 0
     let r2: i64 = 0
     mut r = 0
+    if is_kw(1) == 1 {
+        mut r = parse_fn_type()
+    } else {
     if is_op(42) == 1 {
         // *T: the address of a T
         mut r2 = advance()
@@ -1985,6 +1988,138 @@ fn parse_type_ext() (r: i64)
         if r == 0 { mut r = ty_named(name, line) }
     }
     }
+    }
+    }
+}
+
+// fn(T, U) (R): the type of a function value that takes a T and a U and
+// gives an R (fn(T) gives nothing).  A function node without a body (kind
+// 19) stands for it, as the node of a closure or a function does for the
+// type of a value that the compiler knows (TYK_FN): a call through a
+// variable of the type is checked and converted as a call of that function.
+fn parse_fn_type() (r: i64)
+{
+    let params: i64 = 0
+    let rets: i64 = 0
+    let last: i64 = 0
+    let w: i64 = 0
+    let t: i64 = 0
+    let n: i64 = 0
+    let done: i64 = 0
+    let line: i64 = 0
+    let text: string = 0
+    let nd: i64 = 0
+    mut line = cur_line()
+    mut r = advance()
+    mut text = "fn("
+    mut r = expect_op(40, "expected ( after fn in a function type, as in fn(i64) (f64)")
+    while done == 0 {
+        if is_op(41) == 1 || cur_type() == 0 {
+            mut done = 1
+        } else {
+            mut t = need_type()
+            mut w = emit_stmtlist(emit_param("_", t), 0)
+            if params == 0 { mut params = w } else { __mem_store(g_ast_b + last * 8, w) }
+            mut last = w
+            if n > 0 { mut text = str_join(text, ", ") }
+            mut text = str_join(text, ty_name(t))
+            mut n = n + 1
+            if is_op(44) == 1 {
+                mut r = advance()
+            } else {
+                if is_op(41) == 0 {
+                    mut r = unexpected("expected , or ) after a type of a parameter of the function type")
+                    mut done = 1
+                }
+            }
+        }
+    }
+    mut r = expect_op(41, "expected ) after the types of the parameters")
+    mut text = str_join(text, ")")
+    if is_op(40) == 1 && cur_line() == line {
+        // its result, one type in parentheses
+        mut r = advance()
+        mut t = need_type()
+        mut rets = emit_stmtlist(emit_param("r", t), 0)
+        mut text = str_join(str_join(str_join(text, " ("), ty_name(t)), ")")
+        if is_op(44) == 1 {
+            mut r = unexpected("a function value gives one result; a function of the program may give several")
+        }
+        mut r = expect_op(41, "expected ) after the type of the result")
+    }
+    mut nd = emit_node(19, "fn" + 0, params, rets, 0)
+    mut r = ty_new(TYK_FN, nd, text)
+}
+
+// 1 when a function value of the node f (a function, a closure or a
+// function type) may go where one of the node g is wanted: as many
+// parameters, of the same types (a closure's parameter without a type
+// fits any), and the same result.
+fn fn_sig_fits(f: i64, g: i64) (r: i64)
+{
+    let a: i64 = 0
+    let b: i64 = 0
+    let ta: i64 = 0
+    let tb: i64 = 0
+    mut r = 1
+    mut a = ast_field(f, g_ast_a)
+    mut b = ast_field(g, g_ast_a)
+    while a > 0 && b > 0 {
+        mut ta = extract_type(a)
+        mut tb = extract_type(b)
+        if ta != tb && ta != 0 && tb != 0 && ty_is_any(ta) == 0 && ty_is_any(tb) == 0 {
+            if ty_kind(ta) == TYK_FN && ty_kind(tb) == TYK_FN {
+                if fn_sig_fits(ty_of(tb), ty_of(ta)) == 0 { mut r = 0 }
+            } else {
+                mut r = 0
+            }
+        }
+        mut a = extract_next(a)
+        mut b = extract_next(b)
+    }
+    if a > 0 || b > 0 { mut r = 0 }
+    mut ta = fn_sig_result(f)
+    mut tb = fn_sig_result(g)
+    if ta != tb && ty_is_any(ta) == 0 && ty_is_any(tb) == 0 {
+        // a whole number of the source that a closure gives is an i64
+        if ta == TY_INT && ty_is_int(tb) == 1 { mut ta = tb }
+        if tb == TY_INT && ty_is_int(ta) == 1 { mut tb = ta }
+        if ty_kind(ta) == TYK_FN && ty_kind(tb) == TYK_FN {
+            if fn_sig_fits(ty_of(ta), ty_of(tb)) == 1 { mut tb = ta }
+        }
+        if ta != tb { mut r = 0 }
+    }
+}
+
+// The text of the type of the function, closure or function type f, as
+// fn(i64, f64) (f64), for messages.
+fn fn_sig_text(f: i64) (r: string)
+{
+    let a: i64 = 0
+    let t: i64 = 0
+    let n: i64 = 0
+    mut r = "fn("
+    mut a = ast_field(f, g_ast_a)
+    while a > 0 {
+        if n > 0 { mut r = str_join(r, ", ") }
+        mut t = extract_type(a)
+        if t == 0 { mut r = str_join(r, "_") } else { mut r = str_join(r, ty_name(t)) }
+        mut n = n + 1
+        mut a = extract_next(a)
+    }
+    mut r = str_join(r, ")")
+    mut t = fn_sig_result(f)
+    if t != TY_NONE && ty_is_any(t) == 0 { mut r = str_join(str_join(str_join(r, " ("), ty_name(t)), ")") }
+}
+
+// The type of the result of the function, closure or function type f.
+fn fn_sig_result(f: i64) (r: i64)
+{
+    if ast_field(f, g_ast_kind) == 27 {
+        mut r = ty_at(ast_field(f, g_ast_c))
+        if r < 0 { mut r = TY_ANY }
+    } else {
+        mut r = ck_ret_type(ast_field(f, g_ast_b))
     }
 }
 
@@ -3272,7 +3407,7 @@ fn skip_list_item() (r: i64)
 fn need_type() (r: i64)
 {
     let r2: i64 = 0
-    if cur_type() == 1 || is_op(91) == 1 || is_op(42) == 1 {
+    if cur_type() == 1 || is_op(91) == 1 || is_op(42) == 1 || is_kw(1) == 1 {
         mut r = parse_type_ext()
     } else {
         mut r2 = unexpected("expected a type")
@@ -12135,6 +12270,10 @@ fn ck_conv(e: i64, t: i64, name: i64) (r: i64)
             }
             if ty_kind(t) == TYK_FN || t == TY_FN {
                 if ty_kind(f) == TYK_FN || f == TY_FN { mut ok = 1 }
+                // of another function type
+                if ty_kind(t) == TYK_FN && ty_kind(f) == TYK_FN {
+                    if fn_sig_fits(ty_of(f), ty_of(t)) == 0 { mut ok = 0 }
+                }
             }
         }
         // the code generator checks vectors, and one word for a slice
@@ -12619,7 +12758,7 @@ fn ck_ident(nd: i64) (r: i64)
             mut r = TY_FN
             if g > 0 {
                 mut r = eg_mput(g_ck_taken, g, 1)
-                mut r = ty_make(TYK_FN, g, "a function value")
+                mut r = ty_make(TYK_FN, g, fn_sig_text(g))
             }
         } else {
             mut r = ck_unknown(name, ast_line(nd), "undefined variable or function")
@@ -13349,7 +13488,7 @@ fn ck_closure(nd: i64) (r: i64)
     mut g_ck_put = s_put
     mut g_ck_floor = s_floor
     mut g_ck_main = s_main
-    mut r = ty_make(TYK_FN, nd, "a function value")
+    mut r = ty_make(TYK_FN, nd, fn_sig_text(nd))
 }
 
 // 1 while the arguments of the call of a function value are next: each
@@ -13427,6 +13566,9 @@ fn ck_call(nd: i64) (r: i64)
                 mut g_ck_words = 1
                 mut r = ck_call_node(ty_of(t), args, name, line)
             } else {
+                if ty_is_any(t) == 0 && t != TY_FN {
+                    mut r = error_at(line, str_join(str_join("this is a variable of the type ", ty_name(t)), ", not a function; a function value has a function type, such as fn(i64) (i64)"), name)
+                }
                 mut r = ck_args(args, -1, name, line)
                 mut r = TY_ANY
             }

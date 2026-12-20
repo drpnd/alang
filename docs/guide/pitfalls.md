@@ -14,7 +14,7 @@ The compiler accepts these and says nothing:
 | a call or store as the last statement of a function that never sets its result | its value becomes the result | end with `mut r = ...` |
 | an `if` or `match` as the last statement where one branch gives no value | no branch sets the result, which is 0 | a value in every branch |
 | `a + 1 > 0` with `a: i32` at its largest value | holds: arithmetic has 64 bits, and only the store cuts | store it in an `i32` first when you want the wrap |
-| `f(x)` with a function value in an `i64` | the arguments are not checked or converted, and the result prints as a number, also for a float | `__f64_bits(x)`, `__f64_from_bits(f(...))` |
+| `__call_fn(f, x)` with a function value in an `i64` | the arguments are not checked or converted, and the result is a number, also for a float | a function type, `f: fn(f64) (f64)`, and `f(x)` |
 | `println(__mem_load(p))` where a text is | prints the address | `let s: string = __mem_load(p)` |
 | `let a = s[0]`, then `mut a.x = 1`, with `s: [Point]` | changes the copy `a`, not the element | `mut s[0].x = 1`, or `let a = &s[0]` |
 | `free(p)`, then `p.x` | reads memory that is free, or somebody else's by now | `free` as the last use |
@@ -29,8 +29,7 @@ fn main() (r: i64) {
     mut a = a + 1
     println(a > 0)                 // stored in 32
     let half: i64 = |v: f64| v / 2
-    println(half(__f64_bits(3)))   // the bits of a float
-    println(__f64_from_bits(half(__f64_bits(3))))
+    println(__call_fn(half, 3))    // the bits of 3 as a float, halved
     let ps = make([Pair], 2)
     let p = ps[0]
     mut p.a = 7
@@ -45,8 +44,7 @@ fn main() (r: i64) {
 ```output
 1
 0
-4609434218613702656
-1.5
+2
 0
 7
 ```
@@ -59,6 +57,8 @@ each is an error with its line:
 | Written | Write instead |
 |---|---|
 | `x = 2`, `a[i] = v`, `p.x = v` | `mut x = 2`, `mut a[i] = v`, `mut p.x = v` |
+| `f(x)` where `f` is an `i64` (a function value kept as a number: its arguments were not checked or converted) | a function type: `f: fn(i64) (i64)` |
+| a function of another type where `fn(...) (...)` is wanted | a function or closure that takes and gives those types |
 | `mut cuont = 2` with no variable `cuont` | the right name; a new variable starts with `let` |
 | `x + 1` or `x == 2` as a statement | `mut x = x + 1`, `mut x = 2` |
 | `match n { 1 => ..., 2 => ... }`, or a match of an enum without one of its variants (for another value no arm ran) | the arm `_` (`_ => {}` when the others need nothing), or an arm for the variant |

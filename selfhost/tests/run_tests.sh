@@ -1258,15 +1258,15 @@ compile_and_run "closure_copies_outer_variable" \
 # Every closure value has its own copies: two counters from one function
 # count on their own.  The parameter of make is the variable taken over.
 compile_and_run "closure_counters_are_independent" \
-    'fn make(start: i64) (r: i64) {
+    'fn make(start: i64) (r: fn(i64) (i64)) {
     mut r = |step| (r: i64) {
         mut start = start + step
         mut r = start
     }
 }
 fn main() (r: i64) {
-    let a: i64 = make(0)
-    let b: i64 = make(100)
+    let a = make(0)
+    let b: fn(i64) (i64) = make(100)
     println(a(1))
     println(a(1))
     println(b(5))
@@ -1280,7 +1280,7 @@ fn main() (r: i64) {
 # values: each can be handed to a function and called there, by name with
 # arguments or with __call_fn.
 compile_and_run "closure_values_are_called_alike" \
-    'fn apply(f: i64, x: i64) (r: i64) { mut r = f(x) }
+    'fn apply(f: fn(i64) (i64), x: i64) (r: i64) { mut r = f(x) }
 fn apply2(f: i64, x: i64) (r: i64) { mut r = __call_fn(f, x) }
 fn twice(x: i64) (r: i64) { mut r = x * 2 }
 fn main() (r: i64) {
@@ -1303,7 +1303,7 @@ fn main() (r: i64) {
 # closure can call another one it took over; one made in a loop has the
 # values of that turn.
 compile_and_run "closure_nested_and_returned" \
-    'fn adder(a: i64) (r: i64) { mut r = |b| |c| a + b + c }
+    'fn adder(a: i64) (r: fn(i64) (fn(i64) (i64))) { mut r = |b| |c| a + b + c }
 fn main() (r: i64) {
     let a: i64 = 1
     let b: i64 = 20
@@ -1375,7 +1375,7 @@ fn main() (r: i64) {
 # what the function value gives and takes the result for a whole number;
 # __fadd(f(x), 0.0) says that it is a float.
 compile_and_run "closure_float_results" \
-    'fn apply(f: i64, x: f64) (r: f64) { mut r = __fadd(f(x), 0.0) }
+    'fn apply(f: fn(f64) (f64), x: f64) (r: f64) { mut r = f(x) }
 fn main() (r: i64) {
     let scale: f64 = 2.5
     let half = |x: f64| (r: f64) { mut r = x / 2 }
@@ -3654,7 +3654,7 @@ type_error convert_string 'println(f64("a"))' \
 type_error println_enum 'let e: E = A println(e)' \
     'println writes numbers and strings, and this is E'
 type_error println_function 'println(takes)' \
-    'println writes numbers and strings, and this is a function value'
+    'println writes numbers and strings, and this is fn(i64) (i64)'
 type_error chan_value 'let c: chan<i64> = __chan_create(1) let e = __chan_send(c, "a")' \
     'expected i64, and this is string'
 type_error match_other_enum 'let e: E = A match e { C => println(1), _ => println(2) }' \
@@ -3879,7 +3879,7 @@ compile_and_run "slices_of_slices_and_strings" 'fn main() (r: i64) {
 }' "zero one 10 123 8"
 compile_fails "slice_of_structs_bounds" "$PT"'fn main() (r: i64) { let ps = make([Point], 2) mut ps[1].z = 1 mut r = 0 }' \
     "line 5: the struct Point has no such field: z"
-compile_and_run "struct_closures" "$PT"'fn each(f: i64, n: i64) (r: i64) { mut r = f(n) }
+compile_and_run "struct_closures" "$PT"'fn each(f: fn(i64) (i64), n: i64) (r: i64) { mut r = f(n) }
 fn main() (r: i64) {
     let a = Point { x: 1, y: 2 }
     let d = Rect { br: a, name: "box" }
@@ -5287,6 +5287,48 @@ compile_fails "try_of_a_word_without_type" 'enum Result { Ok(i64), Err(string) }
 fn g(h: i64) (r: Result) { let x: i64 = __call_fn(h, 1)? Ok(x) }
 fn main() (r: i64) { mut r = 0 }' \
     "line 2: ? takes a value whose type is the Result; give it the type first"
+
+# Function types: fn(T, U) (R) is the type of a function value; a call
+# through a parameter, a variable or a result of it is checked and
+# converted (a float argument, a float result, a struct); a function of
+# another type, and a call through a number, are errors.
+compile_and_run "function_types" 'struct Point { x: i64, y: i64 }
+fn apply(f: fn(i64) (i64), x: i64) (r: i64) { mut r = f(x) }
+fn applyf(f: fn(f64) (f64), x: f64) (r: f64) { mut r = f(x) }
+fn twice(x: i64) (r: i64) { mut r = x * 2 }
+fn each(xs: [i64], f: fn(i64)) { for x in xs { f(x) } }
+fn make_adder(k: i64) (r: fn(i64) (i64)) { mut r = |x: i64| x + k }
+fn sum_pts(f: fn(Point) (i64), p: Point) (r: i64) { mut r = f(p) }
+fn main() (r: i64) {
+    println(apply(twice, 21))
+    println(apply(|v: i64| v + 1, 41))
+    println(applyf(|v: f64| v / 2.0, 3.0))
+    each([1, 2, 3], |v: i64| println(v * 10))
+    let add5 = make_adder(5)
+    println(add5(37))
+    let g: fn(i64) (i64) = twice
+    println(g(4))
+    println(sum_pts(|p: Point| p.x + p.y, Point { x: 3, y: 4 }))
+    let h: fn(f64) (f64) = |v: f64| v * 3.0
+    println(applyf(h, 1.5))
+    mut r = 0
+}' "42 42 1.5 10 20 30 42 8 7 4.5"
+compile_fails "function_type_other" 'fn twice(x: i64) (r: i64) { mut r = x * 2 }
+fn applyf(f: fn(f64) (f64), x: f64) (r: f64) { mut r = f(x) }
+fn main() (r: i64) { println(applyf(twice, 2.0)) mut r = 0 }' \
+    "line 3: expected fn(f64) (f64), and this is fn(i64) (i64): applyf"
+compile_fails "function_type_without_result" 'fn twice(x: i64) (r: i64) { mut r = x * 2 }
+fn main() (r: i64) { let g: fn(i64) = twice mut r = 0 }' \
+    "line 2: expected fn(i64), and this is fn(i64) (i64): g"
+compile_fails "function_type_arguments" 'fn apply(f: fn(i64, i64) (i64)) (r: i64) { mut r = f(1) }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: wrong number of arguments: f"
+compile_fails "call_of_a_number" 'fn apply(f: i64, x: i64) (r: i64) { mut r = f(x) }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: this is a variable of the type i64, not a function; a function value has a function type, such as fn(i64) (i64): f"
+compile_fails "function_type_two_results" 'fn apply(f: fn(i64) (i64, i64)) (r: i64) { mut r = 0 }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: a function value gives one result"
 
 set -e
 

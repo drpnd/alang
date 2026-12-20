@@ -927,7 +927,7 @@ dfvm_test "dfvm_closure_addr" \
 # first (a closure that took variables over is a record, which only
 # machine code can make), so this also runs in the interpreter.
 dfvm_test "dfvm_closure_called_by_name" \
-    'fn apply(f: i64, x: i64) (r: i64) { mut r = f(x) }
+    'fn apply(f: fn(i64) (i64), x: i64) (r: i64) { mut r = f(x) }
 fn main() (r: i32) { let f = |x: i64| x + 1; let g = |x, y| x * y; println(f(41)); println(g(6, 7)); println(f(g(2, 3))); println(apply(f, 9)); mut r = 0 }' \
     "4242710"
 

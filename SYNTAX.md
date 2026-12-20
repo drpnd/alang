@@ -458,6 +458,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
 | `string` | a text: the address of its bytes, which end with a zero byte |
 | `[T]` | a slice ("Slices") |
 | `*T` | the address of a value of type `T` ("Addresses") |
+| `fn(T, U) (R)` | a function value that takes a `T` and a `U` and gives an `R`; `fn(T)` gives nothing ("Closures") |
 | the name of a `struct` or an `enum` | "Structs", "if and match" |
 | `chan<T>` | a channel whose values are `T` |
 | `stream<T>` | what a coroutine yields |
@@ -1780,13 +1781,35 @@ kept and passed on like any function value, and a part of a graph takes
 one (`map(|x| x + k)`), but it is not a function for `coro_create` or the
 scheduler.
 
-The compiler knows the function behind a variable that got a closure or
-the name of a function as its value (`let half = |x: f64| x / 2.0`): the
-arguments of its calls are checked, and the call has the type of the
-result. A function value that is a parameter, or was kept as an `i64`,
-could be any function. Its arguments are passed as they are, a whole
-number where the function wants a float included, and its result has no
-type that is checked; `__f64_from_bits(f(x))` is the float that it gives.
+### The type of a function value
+
+`fn(T, U) (R)` is the type of a function value that takes a `T` and a `U`
+and gives an `R`; `fn(T)` gives nothing, `fn() (R)` takes nothing. A
+parameter, a result, a variable, a global or a field may have such a type:
+
+    fn apply(f: fn(f64) (f64), x: f64) (r: f64) { mut r = f(x) }
+    fn adder(k: i64) (r: fn(i64) (i64)) { mut r = |x: i64| x + k }
+
+    println(apply(|v: f64| v * 2.0, 1.5))     // 3.0
+    let add5 = adder(5)
+    println(add5(37))                         // 42
+
+- It holds a function of the program or a closure whose parameters have
+  those types (a parameter of a closure without a type fits any) and whose
+  result has that type. Another one is an error: `expected fn(f64) (f64),
+  and this is fn(i64) (i64)`. A function type in a function type is
+  compared the same way: `fn(i64) (fn(i64) (i64))`.
+- A call through it is checked as a call of a function: the number of the
+  arguments, their types, whole numbers into float parameters, structs and
+  slices as their words, and the type of the result.
+- The compiler also knows the type of a variable that got a closure or the
+  name of a function (`let half = |x: f64| x / 2.0`).
+- A call through a variable that is a number (`f(x)` with `f: i64`) is an
+  error: `this is a variable of the type i64, not a function`. A function
+  value still goes into an `i64`, where libraries keep callbacks, and
+  `__call_fn(f, args...)` calls it without any check: its arguments are
+  passed as they are, a whole number where the function wants a float
+  included.
 
 ## f32 and f64
 
