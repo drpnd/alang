@@ -813,9 +813,11 @@ many
 2
 ```
 
-When the `match` gives a value it needs an arm for every variant, or `_`.
-When it does not, a value without an arm runs no arm. The patterns of one
-`match` are all variants of one enum, all numbers or all strings. An arm
+Every `match` has an arm for every value: one for each variant, `true` and
+`false`, or `_`; a match of numbers or strings needs `_`, and `_ => {}`
+is the arm for the values that need nothing. Without one the compiler
+names what has no arm. The patterns of one `match` are all variants of
+one enum, all numbers or all strings. An arm
 that can never run is an error. There are no ranges (`1..5 =>`), no
 alternatives (`1 | 2 =>`) and no conditions (`n if n > 2 =>`) in patterns.
 

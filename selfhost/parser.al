@@ -9244,6 +9244,7 @@ let g_enum_ty: i64 = 0      // the type of the value it holds
 let g_enum_has_arg: i64 = 0
 let g_enum_count: i64 = 0
 let g_enum_of: i64 = 0        // the number of its enum, from 1
+let g_enum_str: i64 = 0       // its name, for messages
 let g_enum_cap: i64 = 512     // room in the tables (enum_add)
 
 // === Variable table ===
@@ -9827,11 +9828,13 @@ fn enum_add(name: i64, tag: i64, has_arg: i64, ty: i64) (r: i64)
         mut g_enum_has_arg = grow_table(g_enum_has_arg, g_enum_cap * 8)
         mut g_enum_ty = grow_table(g_enum_ty, g_enum_cap * 8)
         mut g_enum_of = grow_table(g_enum_of, g_enum_cap * 8)
+        mut g_enum_str = grow_table(g_enum_str, g_enum_cap * 8)
         mut g_enum_cap = g_enum_cap * 2
     }
     mut h = str_hash(name)
     __mem_store(g_enum_of + g_enum_count * 8, g_enum_n)
     __mem_store(g_enum_name + g_enum_count * 8, h)
+    __mem_store(g_enum_str + g_enum_count * 8, name)
     __mem_store(g_enum_tag + g_enum_count * 8, tag)
     __mem_store(g_enum_has_arg + g_enum_count * 8, has_arg)
     __mem_store(g_enum_ty + g_enum_count * 8, ty)
@@ -10092,6 +10095,7 @@ fn init_parser2() (r: i64)
     mut g_enum_ty = malloc(4096)
     mut g_enum_has_arg = malloc(4096)
     mut g_enum_of = malloc(4096)
+    mut g_enum_str = malloc(4096)
     mut g_kern_node = malloc(131072)
     mut g_ext_used = malloc(131072)
     mut g_exp_node = malloc(131072)
@@ -17933,10 +17937,14 @@ fn same_pattern(c1: i64, c2: i64) (r: i64)
 }
 
 // The patterns of a match: all variants of one enum, all numbers or all
-// strings, and _ at the end; a match that gives a value (need 1) must have
-// an arm for every value.
+// strings, and _ at the end.  Every match has an arm for every value: one
+// for each variant of the enum, true and false, or _.  (need, 1 for a
+// match that gives a value, says nothing more: a match as a statement ran
+// no arm for a value that it had no pattern for, without a word.)
 fn dfvm_match_check(nd: i64, need: i64) (r: i64)
 {
+    let bools: i64 = 0
+    let missing: i64 = 0
     let w: i64 = 0
     let c: i64 = 0
     let kind: i64 = 0
@@ -17974,6 +17982,12 @@ fn dfvm_match_check(nd: i64, need: i64) (r: i64)
                 }
             } else {
                 mut kind = __mem_load(g_ast_kind + k * 8) + 1
+                // true (2) and false (1) of a match of a bool
+                if __mem_load(g_ast_kind + k * 8) == 1 && __mem_load(g_ast_a + k * 8) == 1 {
+                    mut bools = bools | (1 + __mem_load(g_ast_val + k * 8))
+                } else {
+                    mut bools = bools | 4
+                }
             }
             if first == 0 { mut first = kind }
             if kind != first {
@@ -17991,9 +18005,9 @@ fn dfvm_match_check(nd: i64, need: i64) (r: i64)
         }
         mut w = __mem_load(g_ast_b + w * 8)
     }
-    if need == 1 && all == 0 {
+    if all == 0 {
         if en > 0 {
-            // the variants without an arm
+            // the first variant without an arm
             while i < g_enum_count {
                 if __mem_load(g_enum_of + i * 8) == en {
                     mut seen = 0
@@ -18002,15 +18016,17 @@ fn dfvm_match_check(nd: i64, need: i64) (r: i64)
                         if str_hash(__mem_load(g_ast_val + __mem_load(g_ast_a + w * 8) * 8)) == __mem_load(g_enum_name + i * 8) { mut seen = 1 }
                         mut w = __mem_load(g_ast_b + w * 8)
                     }
-                    if seen == 0 { mut all = 2 }
+                    if seen == 0 && missing == 0 { mut missing = __mem_load(g_enum_str + i * 8) }
                 }
                 mut i = i + 1
             }
-            if all == 2 {
-                mut r2 = error_at(ast_line(nd), "a match that gives a value needs an arm for every variant, or _ for the others", 0)
+            if missing != 0 {
+                mut r2 = error_at(ast_line(nd), "a match needs an arm for every variant, or _ for the rest; this one has none for", missing)
             }
         } else {
-            mut r2 = error_at(ast_line(nd), "a match that gives a value needs the arm _ for all other values", 0)
+            if bools != 3 {
+                mut r2 = error_at(ast_line(nd), "this match has no arm for some values: add the arm _ for them (_ => {} when they need nothing)", 0)
+            }
         }
     }
     mut r = 0

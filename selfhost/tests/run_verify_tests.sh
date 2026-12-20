@@ -270,6 +270,7 @@ fn continues() (r: i64) {
 fn arms(x: i64) (r: i64) ensures r == 5 {
     match x {
         1 => { mut r = 5 }
+        _ => {}
     }
 }
 fn part(xs: [i64]) (r: i64) requires xs.len >= 2 ensures r == xs.len {
@@ -330,16 +331,16 @@ wrong.al:56: invariant before the first turn: proved
 wrong.al:56: invariant after a turn: proved
 wrong.al:56: invariant after a turn: does not hold
 wrong.al:61: ensures (at the end): does not hold
-wrong.al:67: end of the part inside the slice: proved
-wrong.al:67: part that starts before its end: proved
-wrong.al:66: ensures (at the end): does not hold
-wrong.al:72: assert: does not hold
-wrong.al:76: ensures (at the return of line 77): does not hold
-wrong.al:76: ensures (at the end): proved
-wrong.al:82: ensures (at the end): does not hold, for x = 23419515
-wrong.al:90: ensures (at the end): does not hold
-wrong.al:95: requires of reduce (line 81): proved
-wrong.al:96: requires of reduce (line 81): does not hold'
+wrong.al:68: end of the part inside the slice: proved
+wrong.al:68: part that starts before its end: proved
+wrong.al:67: ensures (at the end): does not hold
+wrong.al:73: assert: does not hold
+wrong.al:77: ensures (at the return of line 78): does not hold
+wrong.al:77: ensures (at the end): proved
+wrong.al:83: ensures (at the end): does not hold, for x = 23419515
+wrong.al:91: ensures (at the end): does not hold
+wrong.al:96: requires of reduce (line 82): proved
+wrong.al:97: requires of reduce (line 82): does not hold'
 
 echo "--- Builds with the proofs ---"
 

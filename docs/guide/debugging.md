@@ -35,7 +35,6 @@ a number is off ([pitfalls](pitfalls.md) has the whole list):
   word from `__mem_load`, a function value.
 - Arithmetic has 64 bits, and a value is cut when it goes into a narrower
   variable, element or field.
-- A `match` without `_` runs no arm for a value that has none.
 - `println` of a string that is kept in an `i64` prints the address.
 - A struct that was taken out of a slice or from behind an address is a
   copy: a change of it does not reach the original.

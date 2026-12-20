@@ -118,7 +118,7 @@ one argument
 | main | `fn main(args: [string]) (r: i64)` (`args[0]` the program, `args.len`) or `fn main()`; the result is the exit status, none for 0; `os_args()` is `args` anywhere |
 | control | `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for i in 0..=n { }`, `for x in slice { }`, `loop { }`, `break`, `continue` |
 | conditions | `&& \|\| !` on `bool`s; `a && b` computes `b` only when `a` holds, `a \|\| b` only when it does not |
-| match | `match v { 0 => stmt, -1 => { ... }, _ => stmt }` on numbers, characters, strings, `bool`s, enum variants |
+| match | `match v { 0 => stmt, -1 => { ... }, _ => stmt }` on numbers, characters, strings, `bool`s, enum variants; an arm for every value: `_`, every variant, or `true` and `false` |
 | values | `let v = if c { 1 } else { 2 }`, `mut v = match n { 0 => 5, _ => 6 }`, `return if ...`; also as the last statement of a function |
 | structs | `struct P { x: i64, y: i64 }`, `let p: P = P { x: 1, y: 2 }`, `let q: P` (all 0), `P { x: 1 }.x`; values: copied by assignments, calls, results, closures and channels; `[P]`, `g: P = P { ... }`; no `==` |
 | addresses | `let n = make(Node)` (a `*Node`, all 0), `n.next.val`, `*n`, `mut *n = v`, `&s[i]`, `&n.val`, `n == 0`, `free(n)`, `__size_of(T)`; no `&x` of a variable |

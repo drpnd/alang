@@ -1575,7 +1575,13 @@ first one that fits:
 - An arm is one statement or a block. Arms are separated by `,` or a new
   line.
 - An arm that can never run is an error: one after `_`, or one with the
-  pattern of an earlier arm. A value without an arm runs none.
+  pattern of an earlier arm.
+- Every `match` has an arm for every value: one for each variant of the
+  enum, both `true` and `false`, or `_`. A match of numbers or strings
+  needs `_`. One without is an error that names a variant without an arm
+  (`a match needs an arm for every variant, or _ for the rest; this one
+  has none for: Empty`); `_ => {}` is the arm for values that need
+  nothing.
 
 ### Their value
 
@@ -1602,8 +1608,8 @@ result. The value is the last expression of the branch that ran:
     }
 
 Every branch gives a value or leaves with `return`, `break` or `continue`.
-The `if` needs an `else`; the `match` needs an arm for every variant, or
-`_`. Elsewhere, such as in an argument or an operand, `if` and `match` are
+The `if` needs an `else`; the `match` has an arm for every value, as every
+`match` does. Elsewhere, such as in an argument or an operand, `if` and `match` are
 errors.
 
 ## Range operators
@@ -2437,7 +2443,8 @@ does not have, these are errors:
   there already ("Variables");
 - `let NAME` without a type and without a value;
 - a name that is a word of the language ("Words of the language");
-- a pattern of a `match` that can never be reached;
+- a pattern of a `match` that can never be reached, and a `match` without
+  an arm for every value (`_`, or every variant, or `true` and `false`);
 - `break` and `continue` outside of a loop, and `yield` in a `fn`;
 - a value that may be memory of a region going where it would outlive
   the region ("Regions"), and a region in a kernel fn;

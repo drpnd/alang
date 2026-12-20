@@ -13,7 +13,6 @@ The compiler accepts these and says nothing:
 |---|---|---|
 | a call or store as the last statement of a function that never sets its result | its value becomes the result | end with `mut r = ...` |
 | an `if` or `match` as the last statement where one branch gives no value | no branch sets the result, which is 0 | a value in every branch |
-| `match n { 1 => ..., 2 => ... }` with another `n` | no arm runs | add the arm `_` |
 | `let b: u8 = n` with `n` 300 | `b` is 44: a value is cut when it is stored, also in fields, elements, arguments and results | a wider type, or a check before |
 | `a + 1 > 0` with `a: i32` at its largest value | holds: arithmetic has 64 bits, and only the store cuts | store it in an `i32` first when you want the wrap |
 | `f(x)` with a function value in an `i64` | the arguments are not checked or converted, and the result prints as a number, also for a float | `__f64_bits(x)`, `__f64_from_bits(f(...))` |
@@ -26,7 +25,6 @@ The compiler accepts these and says nothing:
 struct Pair { a: i64, b: i64 }
 
 fn main() (r: i64) {
-    let x: i64 = 2
     let n = 300
     let b: u8 = n
     println(b)                     // the low 8 bits
@@ -44,12 +42,6 @@ fn main() (r: i64) {
     let q = &ps[0]
     mut q.a = 7
     println(ps[0].a)               // q is the address
-    let w: i64 = 0
-    match x {
-        0 => mut w = 1,
-        1 => mut w = 2
-    }
-    println(w)                     // no arm ran
     mut r = 0
 }
 ```
@@ -62,7 +54,6 @@ fn main() (r: i64) {
 1.5
 0
 7
-0
 ```
 
 ## What the compiler stops
@@ -75,6 +66,7 @@ each is an error with its line:
 | `x = 2`, `a[i] = v`, `p.x = v` | `mut x = 2`, `mut a[i] = v`, `mut p.x = v` |
 | `mut cuont = 2` with no variable `cuont` | the right name; a new variable starts with `let` |
 | `x + 1` or `x == 2` as a statement | `mut x = x + 1`, `mut x = 2` |
+| `match n { 1 => ..., 2 => ... }`, or a match of an enum without one of its variants (for another value no arm ran) | the arm `_` (`_ => {}` when the others need nothing), or an arm for the variant |
 | `let a = 5` with a line `-1` below it, `let b = f` with a line `(3)` below it (these went on with the line above: `a` was 4, `f` was called) | `5 -` at the end of the line, or `(5` and `- 1)` in parentheses; `f(3)` on one line |
 | `let n: i64 = x` with a float `x` | `i64(x)` |
 | `if n`, `while n`, `n && m` with numbers | `n != 0` |

@@ -1293,20 +1293,23 @@ fn main() (r: i64) {
         Red => println(1),
         Green => match pick(2) {
             Circle(x) => println(x),
-            Square(y) => println(y + 1000)
+            Square(y) => println(y + 1000),
+            Empty => {}
         },
         Blue => println(3)
     }
     mut c = Blue
     match c {
         Red => mut hits = hits + 1,
-        Green => mut hits = hits + 10
+        Green => mut hits = hits + 10,
+        _ => {}
     }
     println(hits)
     mut i = 0
     while i < 4 {
         match c {
-            Blue => mut hits = hits + 100
+            Blue => mut hits = hits + 100,
+            _ => {}
         }
         mut i = i + 1
     }

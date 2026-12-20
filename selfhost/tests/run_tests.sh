@@ -261,9 +261,6 @@ echo "--- Match Expressions ---"
 compile_only "match_3cases" \
     'enum C { Red, Green, Blue }
 fn main() (r: i32) { let c = Green match c { Red => mut r = 1, Green => mut r = 2, Blue => mut r = 3 } }'
-compile_only "match_fallthrough" \
-    'enum C { A, B, C }
-fn main() (r: i32) { let x = C match x { A => mut r = 1, B => mut r = 2 } }'
 
 echo ""
 echo "--- Spill (>25 locals) ---"
@@ -5007,6 +5004,45 @@ compile_fails "line_begins_with_minus_in_loop" 'fn main() (r: i64) {
     }
     mut r = t
 }' "line 5: a line that begins with - is a statement of its own"
+
+# A match has an arm for every value: one for each variant, true and
+# false, or _ (one that ran no arm for a value it had forgotten was silent)
+compile_fails "match_fallthrough" \
+    'enum C { A, B, C }
+fn main() (r: i32) { let x = C match x { A => mut r = 1, B => mut r = 2 } }' \
+    "line 2: a match needs an arm for every variant, or _ for the rest; this one has none for: C"
+compile_fails "match_numbers_without_rest" \
+    'fn main() (r: i64) { let n = 7 match n { 1 => println(1), 2 => println(2) } mut r = 0 }' \
+    "line 1: this match has no arm for some values: add the arm _ for them"
+compile_fails "match_strings_without_rest" \
+    'fn main() (r: i64) { let s: string = "b" match s { "a" => println(1), "b" => println(2) } mut r = 0 }' \
+    "line 1: this match has no arm for some values"
+compile_fails "match_bool_without_false" \
+    'fn main() (r: i64) { let n = 7 match n > 3 { true => println(1) } mut r = 0 }' \
+    "line 1: this match has no arm for some values"
+compile_and_run "match_every_value" 'enum C { A, B(i64), C }
+fn name(c: C) (r: i64) {
+    match c {
+        A => mut r = 1
+        B(v) => mut r = v
+        C => mut r = 3
+    }
+}
+fn main() (r: i64) {
+    let n = 7
+    match n > 3 {
+        true => println(1),
+        false => println(0)
+    }
+    match n {
+        1 => println(10),
+        _ => {}
+    }
+    let v = match n < 3 { true => 5, false => 6 }
+    println(v)
+    println(name(A) + name(B(20)) + name(C))
+    mut r = 0
+}' "1 6 24"
 
 set -e
 
