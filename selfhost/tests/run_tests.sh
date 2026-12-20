@@ -5009,6 +5009,30 @@ compile_fails "secret_in_while" 'fn main() (r: i64) {
 compile_fails "public_one_value" 'fn main() (r: i64) {
     mut r = public(1, 2)
 }' "error: line 2: public takes one value: public(E)"
+# lib/ed25519.al under the checker: a key marked secret signs, through the
+# slices and the _at forms (request 15 of Links)
+compile_and_run "secret_ed25519" 'import "lib/ed25519.al"
+
+fn sign(key: [u8], m: [u8], sig: [u8], pk: [u8]) (r: i64) secret key {
+    mut r = ed25519_public(pk, key)
+    mut r = ed25519_sign(sig, key, m)
+    let sig2: [u8] = make([u8], 64)
+    mut r = ed25519_sign2(sig2, key, m[0..1], m[1..m.len])
+    let pk2: [u8] = make([u8], 32)
+    mut r = ed25519_public_at(pk2.ptr, key.ptr)
+    mut r = ed25519_sign_at(sig2.ptr, key.ptr, m.ptr, 0, m.ptr, m.len)
+}
+
+fn main() (r: i64) {
+    let key: [u8] = make([u8], 32)
+    for i in 0..32 { mut key[i] = u8(i * 7) }
+    let m: [u8] = make([u8], 5)
+    let pk: [u8] = make([u8], 32)
+    let sig: [u8] = make([u8], 64)
+    let e: i64 = sign(key, m, sig, pk)
+    println(ed25519_verify(pk, m, sig))
+    mut r = 0
+}' "1"
 
 # Contracts: requires, ensures with old(X), invariant and assert hold, or
 # end the program with the file and the line; the words are names

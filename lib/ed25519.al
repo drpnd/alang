@@ -27,6 +27,14 @@
 // Each operation works in a workspace of ed25519_size() bytes on the
 // stack of its caller; secrets in it are wiped at the end.
 //
+// The compiler checks the time of the secrets (SYNTAX.md, "Secrets and
+// time"): the secret of ed25519_public, ed25519_sign, ed25519_sign2 and
+// their _at forms is marked secret.  The constants of the workspace (and
+// the base point, which ed25519_setup decodes with tests on its bytes)
+// are set up before any secret comes there, with the workspace given as
+// public; the public key and the signature are public where they are
+// written.
+//
 // The workspace at w:
 //   0       16 field elements (80 bytes each); 15 is the scratch of a product
 //   1280    4 points (320 bytes each)
@@ -459,7 +467,7 @@ fn ed25519_below_l(s: i64) (r: i64) {
 
 // The clamped scalar a (32 bytes at a) and the prefix (32 bytes at prefix)
 // of a secret.
-fn ed25519_expand(secret: i64, a: i64, prefix: i64) (r: i64) {
+fn ed25519_expand(secret: *u8, a: i64, prefix: i64) (r: i64) {
     let h: i64 = __alloca(64)
     mut r = sha512(view([u8], secret, 32), view([u8], h, 64))
     for i in 0..32 {
@@ -471,22 +479,27 @@ fn ed25519_expand(secret: i64, a: i64, prefix: i64) (r: i64) {
     mut r = ed25519_wipe(h, 64)
 }
 
-fn ed25519_public_at(pk: i64, secret: i64) (r: i64) {
+// The public key (32 bytes at pk) of the secret (32 bytes): 0.
+fn ed25519_public_at(pk: i64, secret: *u8) (r: i64) secret secret {
     let w: i64 = __alloca(4096)
     let a: i64 = __alloca(32)
     let prefix: i64 = __alloca(32)
-    mut r = ed25519_setup(w)
+    // only constants in the workspace yet
+    mut r = ed25519_setup(public(w))
     mut r = ed25519_expand(secret, a, prefix)
     let p: i64 = ed25519_pt(w, 2)
     mut r = ed25519_mul(w, p, a, w + 3568)
-    mut r = ed25519_encode(w, pk, p)
+    // the public key is public
+    mut r = ed25519_encode(w, public(pk), p)
     mut r = ed25519_wipe(w, 4096)
     mut r = ed25519_wipe(a, 32)
     mut r = ed25519_wipe(prefix, 32)
     mut r = 0
 }
 
-fn ed25519_sign_at(sig: i64, secret: i64, a: i64, an: i64, m: i64, n: i64) (r: i64) {
+// The signature (64 bytes at sig) of the an bytes at a and the n bytes at
+// m, by the secret (32 bytes): 0.
+fn ed25519_sign_at(sig: i64, secret: *u8, a: i64, an: i64, m: i64, n: i64) (r: i64) secret secret {
     let w: i64 = __alloca(4096)
     let sc: i64 = __alloca(32)
     let prefix: i64 = __alloca(32)
@@ -495,11 +508,13 @@ fn ed25519_sign_at(sig: i64, secret: i64, a: i64, an: i64, m: i64, n: i64) (r: i
     let rs: i64 = __alloca(32)
     let k: i64 = __alloca(32)
     let st: i64 = __alloca(1488)
-    mut r = ed25519_setup(w)
+    // only constants in the workspace yet
+    mut r = ed25519_setup(public(w))
     mut r = ed25519_expand(secret, sc, prefix)
     let p: i64 = ed25519_pt(w, 2)
     mut r = ed25519_mul(w, p, sc, w + 3568)
-    mut r = ed25519_encode(w, pk, p)
+    // the public key, R and S are public
+    mut r = ed25519_encode(w, public(pk), p)
     // r = SHA-512(prefix || m) mod L, R = [r]B
     mut r = sha512_init(st)
     mut r = sha512_add(st, prefix, 32)
@@ -508,7 +523,7 @@ fn ed25519_sign_at(sig: i64, secret: i64, a: i64, an: i64, m: i64, n: i64) (r: i
     mut r = sha512_end(st, h)
     mut r = ed25519_reduce(w, rs, h, 64)
     mut r = ed25519_mul(w, p, rs, w + 3568)
-    mut r = ed25519_encode(w, sig, p)
+    mut r = ed25519_encode(w, public(sig), p)
     // k = SHA-512(R || A || m) mod L, S = r + k a mod L
     mut r = sha512_init(st)
     mut r = sha512_add(st, sig, 32)
@@ -517,7 +532,7 @@ fn ed25519_sign_at(sig: i64, secret: i64, a: i64, an: i64, m: i64, n: i64) (r: i
     mut r = sha512_add(st, m, n)
     mut r = sha512_end(st, h)
     mut r = ed25519_reduce(w, k, h, 64)
-    mut r = ed25519_muladd(w, sig + 32, k, sc, rs)
+    mut r = ed25519_muladd(w, public(sig + 32), k, sc, rs)
     mut r = ed25519_wipe(w, 4096)
     mut r = ed25519_wipe(sc, 32)
     mut r = ed25519_wipe(prefix, 32)
@@ -569,7 +584,7 @@ fn ed25519_verify_at(pk: i64, a: i64, an: i64, m: i64, n: i64, sig: i64) (r: i64
 
 // The public key (32 bytes) of the secret of 32 bytes: 0, or -1 when a
 // slice is too short.
-fn ed25519_public(pk: [u8], secret: [u8]) (r: i64) {
+fn ed25519_public(pk: [u8], secret: [u8]) (r: i64) secret secret {
     mut r = 0 - 1
     if pk.len >= 32 && secret.len == 32 {
         mut r = ed25519_public_at(pk.ptr, secret.ptr)
@@ -577,7 +592,7 @@ fn ed25519_public(pk: [u8], secret: [u8]) (r: i64) {
 }
 
 // The signature (64 bytes) of message: 0, or -1 when a slice is too short.
-fn ed25519_sign(sig: [u8], secret: [u8], message: [u8]) (r: i64) {
+fn ed25519_sign(sig: [u8], secret: [u8], message: [u8]) (r: i64) secret secret {
     mut r = 0 - 1
     if sig.len >= 64 && secret.len == 32 {
         mut r = ed25519_sign_at(sig.ptr, secret.ptr, message.ptr, 0, message.ptr, message.len)
@@ -593,7 +608,7 @@ fn ed25519_verify(pk: [u8], message: [u8], sig: [u8]) (r: i64) {
 }
 
 // The same for the message a || m.
-fn ed25519_sign2(sig: [u8], secret: [u8], a: [u8], m: [u8]) (r: i64) {
+fn ed25519_sign2(sig: [u8], secret: [u8], a: [u8], m: [u8]) (r: i64) secret secret {
     mut r = 0 - 1
     if sig.len >= 64 && secret.len == 32 {
         mut r = ed25519_sign_at(sig.ptr, secret.ptr, a.ptr, a.len, m.ptr, m.len)

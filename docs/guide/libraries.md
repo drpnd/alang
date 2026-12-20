@@ -361,7 +361,7 @@ machine and [distributed](distributed.md) over several.
 | `sha3_256(data, d)`, `sha3_512(data, d)`, `shake256(data, out)` | SHA-3, SHAKE |
 | `mlkem_keys`, `mlkem_wrap`, `mlkem_unwrap` | ML-KEM-768 (FIPS 203) |
 | `x25519(out, k, u)` | X25519 (RFC 7748) |
-| `ed25519_public(pk, secret)`, `ed25519_sign(sig, secret, m)`, `ed25519_verify(pk, m, sig)`; `ed25519_sign2`, `ed25519_verify2` with a label in front of `m` | Ed25519 (RFC 8032): a key of 32 random bytes, signatures of 64 bytes; the time does not depend on the secret |
+| `ed25519_public(pk, secret)`, `ed25519_sign(sig, secret, m)`, `ed25519_verify(pk, m, sig)`; `ed25519_sign2`, `ed25519_verify2` with a label in front of `m` | Ed25519 (RFC 8032): a key of 32 random bytes, signatures of 64 bytes; the time does not depend on the secret, and the compiler checks that for a key your program marks `secret` ([language](language.md)) |
 | `p256_public(pk, d)`, `p256_sign(sig, d, digest)`, `p256_verify(pk, digest, sig)`; `p256_keys_at`, `p256_ecdh_at` | ECDSA with P-256 and SHA-256 (the nonce of RFC 6979), ECDH; keys of 65 bytes (04, x, y), signatures r \|\| s of 64 |
 | `mldsa_keys(seed, pk, sk)`, `mldsa_sign(sig, sk, msg, ctx, rnd)`, `mldsa_verify(pk, msg, ctx, sig)` | ML-DSA-65 (FIPS 204): keys of 1952 and 4032 bytes from a seed of 32 random bytes, signatures of 3309; `rnd` 32 random bytes, or zeros for the deterministic variant |
 | `secure_new(connects, secret)`, `secure_recv`, `secure_send`, ... | an encrypted connection (a `*Secure`) over a socket for two sides that share a secret of 32 random bytes |
