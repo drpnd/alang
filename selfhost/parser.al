@@ -29019,6 +29019,8 @@ let g_ct_ccap: i64 = 0
 let g_ct_kb: i64 = 0        // the description that a call makes
 let g_ct_first: i64 = 0     // map: function node -> its first context + 1
 let g_ct_callc: i64 = 0     // map: call node -> its context + 1
+let g_ct_fldr: i64 = 0      // map: key of a field -> the bytes of what it
+                            //   points to that hold secrets (ct_desc_add)
 let g_ct_fld: i64 = 0       // map: key of a field -> 1 it holds a secret,
                             //   2 what it points to does
 let g_ct_glob: i64 = 0      // map: name of a global -> 1 value, 2 memory
@@ -29041,6 +29043,7 @@ let g_ct_unk: i64 = 4611686018427387904     // an offset that is not known
 fn ct_add(id: i64, kind: i64) (r: i64)
 {
     let b: i64 = 0
+    let i: i64 = 0
     if g_ct_vn >= g_ct_vcap {
         mut g_ct_vid = grow_table(g_ct_vid, g_ct_vcap * 8)
         mut g_ct_vk = grow_table(g_ct_vk, g_ct_vcap * 8)
@@ -29063,11 +29066,22 @@ fn ct_add(id: i64, kind: i64) (r: i64)
     __mem_store(g_ct_vl + r * 8, 0 - 1)
     __mem_store(g_ct_vm + r * 8, 0)
     __mem_store(g_ct_vic + r * 8, 0)
-    if kind == 1 || kind == 3 {
+    if kind == 1 {
         mut b = eg_mget(g_ct_fld, id)
+        if b > 0 { __mem_store(g_ct_vm + r * 8, b & 1) }
+    }
+    if kind == 3 {
+        // what the field points to: the bytes that hold secrets so far
+        mut b = eg_mget(g_ct_fldr, id)
         if b > 0 {
-            if kind == 1 { __mem_store(g_ct_vm + r * 8, b & 1) }
-            if kind == 3 { __mem_store(g_ct_vm + r * 8, (b >> 1) & 1) }
+            if (__mem_load(b) & 2) == 2 {
+                __mem_store(g_ct_vm + r * 8, 1)
+            } else {
+                mut i = 0
+                while i < __mem_load(b + 8) {
+                    mut i = i + ct_iv_add(r, __mem_load(b + 16 + i * 16), __mem_load(b + 24 + i * 16)) + 1
+                }
+            }
         }
     }
     if kind == 2 {
@@ -29496,7 +29510,7 @@ fn ct_roots(nd: i64, d: i64) (r: i64)
             } else {
                 if ty_kind(ty_at(a)) == TYK_PTR {
                     mut key = ct_fkey(ty_at(a), ast_field(nd, g_ast_val))
-                    if key != 0 { mut r = ct_root_add(ct_ref(key, 3), g_ct_unk) }
+                    if key != 0 { mut r = ct_root_add(ct_ref(key, 3), d) }
                 } else {
                     // a field of a struct value: what the value points to
                     mut r = ct_roots_of(a, g_ct_unk)
@@ -29564,7 +29578,7 @@ fn ct_mark(nd: i64, s: i64, n: i64) (r: i64)
     while i < g_ct_nroots {
         mut e = __mem_load(g_ct_roots + i * 16)
         mut a = ct_region(e, ct_plus(__mem_load(g_ct_roots + i * 16 + 8), s), n)
-        if __mem_load(g_ct_vk + e * 8) != 0 { mut g_ct_rw = 1 }
+        if __mem_load(g_ct_vk + e * 8) == 1 || __mem_load(g_ct_vk + e * 8) == 2 { mut g_ct_rw = 1 }
         if g_ct_rw == 1 {
             mut r = ct_all(a)
         } else {
@@ -29586,7 +29600,7 @@ fn ct_mark_of(nd: i64) (r: i64)
     while i < g_ct_nroots {
         mut e = __mem_load(g_ct_roots + i * 16)
         mut a = ct_region(e, __mem_load(g_ct_roots + i * 16 + 8), g_ct_unk)
-        if __mem_load(g_ct_vk + e * 8) != 0 || __mem_load(g_ct_roots + i * 16 + 8) == g_ct_unk { mut g_ct_rw = 1 }
+        if __mem_load(g_ct_vk + e * 8) == 1 || __mem_load(g_ct_vk + e * 8) == 2 || __mem_load(g_ct_roots + i * 16 + 8) == g_ct_unk { mut g_ct_rw = 1 }
         if g_ct_rw == 1 {
             mut r = ct_all(a)
         } else {
@@ -29710,7 +29724,7 @@ fn ct_desc_mem(nd: i64, p: i64) (r: i64)
         mut d = __mem_load(g_ct_roots + i * 16 + 8)
         mut a = ct_root(e)
         mut o = ct_plus(g_ct_off, d)
-        if __mem_load(g_ct_vk + e * 8) != 0 { mut o = g_ct_unk }
+        if __mem_load(g_ct_vk + e * 8) == 1 || __mem_load(g_ct_vk + e * 8) == 2 { mut o = g_ct_unk }
         if (__mem_load(g_ct_vm + a * 8) & 1) == 1 || (o == g_ct_unk && __mem_load(g_ct_vic + a * 8) > 0) {
             __mem_store(p, __mem_load(p) | 2)
         } else {
@@ -30930,6 +30944,7 @@ fn ct_run(c: i64) (r: i64)
                 }
             }
         }
+        if __mem_load(g_ct_vk + i * 8) == 3 && ct_field_ranges(i, id) == 1 { mut g_ct_changed = 1 }
         if __mem_load(g_ct_vk + i * 8) == 2 && b != 0 {
             mut j = eg_mget(g_ct_glob, id)
             if j < 0 { mut j = 0 }
@@ -30939,6 +30954,44 @@ fn ct_run(c: i64) (r: i64)
             }
         }
         mut i = i + 1
+    }
+}
+
+// The bytes of the memory of the field entry i (kind 3) that hold secrets,
+// into what the program knows of the field id: 1 when that grew.
+fn ct_field_ranges(i: i64, id: i64) (r: i64)
+{
+    let rec: i64 = 0
+    let a: i64 = 0
+    let k: i64 = 0
+    let b: i64 = 0
+    let s: i64 = 0
+    let e: i64 = 0
+    mut r = 0
+    mut rec = eg_mget(g_ct_fldr, id)
+    if rec < 0 {
+        mut rec = malloc(18 * 8)
+        mut a = eg_mput(g_ct_fldr, id, rec)
+    }
+    mut a = ct_root(i)
+    mut k = g_ct_off
+    if (__mem_load(g_ct_vm + a * 8) & 1) == 1 || (k == g_ct_unk && __mem_load(g_ct_vic + a * 8) > 0) {
+        if (__mem_load(rec) & 2) == 0 {
+            __mem_store(rec, __mem_load(rec) | 2)
+            __mem_store(rec + 8, 0)
+            mut r = 1
+        }
+    } else {
+        while b < __mem_load(g_ct_vic + a * 8) && (__mem_load(rec) & 2) == 0 {
+            mut s = __mem_load(g_ct_viv + a * 128 + b * 16) - k
+            mut e = __mem_load(g_ct_viv + a * 128 + b * 16 + 8) - k
+            if s < 0 { mut s = 0 }
+            if e > s && ct_desc_has(rec, s, e) == 0 {
+                mut s = ct_desc_add(rec, s, e)
+                mut r = 1
+            }
+            mut b = b + 1
+        }
     }
 }
 
@@ -30976,6 +31029,7 @@ fn ct_program() (r: i64)
     mut g_ct_first = eg_mnew()
     mut g_ct_callc = eg_mnew()
     mut g_ct_fld = eg_mnew()
+    mut g_ct_fldr = eg_mnew()
     mut g_ct_glob = eg_mnew()
     mut g_ct_said = eg_mnew()
     mut g_ct_roots = malloc(64 * 16)

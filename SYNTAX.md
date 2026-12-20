@@ -2502,8 +2502,10 @@ time and without a solver:
   of its variable (a view, a part, an allocation of a known size). So the
   counters of a hash beside its secret state stay public.
 - A field of a struct in memory holds a secret in every struct of that
-  type once one goes into it, and so does what it points to; a global
-  too. A struct type is one place for the checker: one secret in one
+  type once one goes into it; what it points to is followed by its bytes,
+  as a variable's memory is (a key in one word of the block, a count in
+  the next); a global too. A copy of a length that the source does not
+  say makes all of the block secret from where it starts. A struct type is one place for the checker: one secret in one
   `Buf` would be one in every `Buf`, which is why the libraries make the
   output of a cipher public before it goes into a buffer.
 - Within a function the order of its statements does not count, and a

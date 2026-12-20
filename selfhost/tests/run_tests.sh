@@ -4918,6 +4918,40 @@ else
     echo "FAIL: secret_field_only - $(cat "$TMPDIR/secret_field.log")"
     FAIL=$((FAIL + 1))
 fi
+# what a field points to: the word that holds the secret, not the one
+# beside it
+compile_fails "secret_field_memory" 'struct State { mem: [i64] }
+
+// a key in word 0 of what the state points to, a count in word 1
+fn keep(s: *State, k: i64) (r: i64) secret k {
+    mut s.mem[0] = k * 3
+    mut s.mem[1] = s.mem[1] + 1
+    mut r = 0
+}
+
+fn count(s: *State) (r: i64) {
+    mut r = 0
+    if s.mem[1] > 2 {
+        mut r = 1
+    }
+    if s.mem[0] == 5 {
+        mut r = 2
+    }
+}
+
+fn main() (r: i64) {
+    let s: *State = make(State)
+    mut s.mem = make([i64], 2)
+    mut r = keep(s, 4) + count(s)
+}' "error: line 15: an if on a secret, in count"
+TOTAL=$((TOTAL + 1))
+if [ "$(grep -c "^error" "$TMPDIR/secret_field_memory.log")" = 1 ]; then
+    echo "PASS: secret_field_memory_beside"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: secret_field_memory_beside - $(cat "$TMPDIR/secret_field_memory.log")"
+    FAIL=$((FAIL + 1))
+fi
 # what else the time depends on: an index, /, &&, a channel; a kernel
 # computes both sides of &&
 SECRET_MORE='fn pick(t: [i64], k: i64) (r: i64) secret k {
