@@ -11,11 +11,14 @@ extern fn c_fmany(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64
 extern fn c_f32(a: f32) (r: f32)
 extern fn c_bool(a: bool) (r: bool)
 extern fn c_upper(s: string) (r: string)
+// Results of fewer bits: C leaves the bits above them as they were (C's
+// c_i32 is a bare ret on aarch64), so alang must cut them to the type
+// declared here, which is the point of "results are cut".
 extern fn c_i8(a: i64) (r: i8)
 extern fn c_u8(a: i64) (r: u8)
 extern fn c_i16(a: i64) (r: i16)
 extern fn c_u16(a: i64) (r: u16)
-extern fn c_i32(a: i64) (r: i64)
+extern fn c_i32(a: i64) (r: i32)
 extern fn c_u32(a: i64) (r: u32)
 extern fn c_sum(xs: [f32], ys: [i64], zs: [u8]) (r: f64)
 extern fn c_double(xs: [i32])
