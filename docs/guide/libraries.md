@@ -27,6 +27,8 @@ that before you use one.
 | `lib/graph.al` | runs a `graph` block, here or over several hosts; the parts of a graph (`source`, `map`, `merge`, ...) | buf, msg |
 | `lib/sha256.al`, `lib/sha512.al`, `lib/sha3.al` | SHA-256 (also in pieces), HMAC-SHA256 and HKDF-SHA256; SHA-512, SHA-384 and HMAC-SHA384; SHA-3 and SHAKE | |
 | `lib/aes.al` | AES (128, 192 and 256 bits) and AES-GCM, in constant time | |
+| `lib/blake2b.al` | BLAKE2b, with a key or without, at once or in pieces | |
+| `lib/argon2.al` | Argon2id: a key from a password, with as much memory as you say | blake2b |
 | `lib/mlkem.al` | ML-KEM-768 key exchange | sha3 |
 | `lib/secure.al` | encrypted connections (Noise, X25519, ML-KEM, ChaCha20-Poly1305) | buf, net, mlkem, sha256 |
 | `lib/ed25519.al` | Ed25519 signatures | secure, sha512 |
@@ -425,6 +427,8 @@ machine and [distributed](distributed.md) over several.
 | `sha384(data, d)`, `sha384_init`, `sha384_end`; `hmac_sha384(key, message, mac)`, `hmac_sha384_init`, `_add`, `_end` | SHA-384 (48 bytes) and HMAC-SHA384 |
 | `aes_key(ctx, key)`, `aes_gcm_seal(ctx, iv, aad, src, n, dst, tag)`, `aes_gcm_open(...)`, `aes_wipe(ctx)` | AES-GCM with a key of 16, 24 or 32 bytes and a nonce of 12 (`ctx` of `aes_size()` bytes); `open` gives 1 and decrypts only when the tag is right. Bitsliced, so no table is read at an index that depends on a secret; about 70 MB/s on an M-series Mac |
 | `sha3_256(data, d)`, `sha3_512(data, d)`, `shake256(data, out)` | SHA-3, SHAKE |
+| `blake2b(d, key, data)`; `blake2b_init(st, outlen, key, kn)`, `blake2b_add(st, p, n)`, `blake2b_end(st, out)` (`blake2b_size()`) | BLAKE2b (RFC 7693): `d.len` bytes (1 to 64) of the hash, with a key of 0 to 64 bytes (an empty one: none); 0, or -1 for lengths outside these. The key is marked `secret`; `blake2b_end` wipes the state |
+| `argon2id(tag, pass, salt, secret, ad, m, t, p, work)`, `argon2_work(m, p)` | Argon2id (RFC 9106, version 0x13): `tag.len` bytes (4 or more) from a password and a salt (8 bytes or more), with `m` KiB of memory, `t` passes and `p` lanes, in `work` that you give (`argon2_work(m, p)` bytes) and that is wiped before it returns; `secret` and `ad` may be empty. 0, or a negative number for a parameter out of bounds: -1 the tag, -2 the salt, -3 `p`, -4 `m` (below 8 `p`), -5 `t`, -6 `work` too short, -7 an input of 4 GiB or more |
 | `mlkem_keys`, `mlkem_wrap`, `mlkem_unwrap` | ML-KEM-768 (FIPS 203) |
 | `x25519(out, k, u)` | X25519 (RFC 7748) |
 | `ed25519_public(pk, secret)`, `ed25519_sign(sig, secret, m)`, `ed25519_verify(pk, m, sig)`; `ed25519_sign2`, `ed25519_verify2` with a label in front of `m` | Ed25519 (RFC 8032): a key of 32 random bytes, signatures of 64 bytes; the time does not depend on the secret, and the compiler checks that for a key your program marks `secret` ([language](language.md)) |
@@ -485,10 +489,60 @@ fn main() (r: i64) {
 32
 ```
 
-The pieces, HMAC, HKDF, SHA-512 and Ed25519 came from the project
-Links, with their tests: `lib/tests/sha256_check.py` against `hashlib`,
+A key from a password. The salt is random and kept with what the key
+locks; `m = 65536` (64 MiB) with `t = 3` is the second choice of RFC
+9106, section 4:
+
+<!-- check: run -->
+```alang
+import "lib/argon2.al"
+import "lib/sys.al"
+
+fn main() (r: i64) {
+    let text: string = "correct horse battery staple"
+    let pass: [u8] = view([u8], text, 28)
+    let salt: [u8] = make([u8], 16)
+    let ok = sys_random(salt)
+    let none: [u8] = make([u8], 0)
+    let key: [u8] = make([u8], 32)
+    let work: [u8] = make([u8], argon2_work(65536, 1))
+    let e: i64 = argon2id(key, pass, salt, none, none, 65536, 3, 1, work)
+    println(e)                                          // 0
+    // a salt of 4 bytes is too short
+    println(argon2id(key, pass, salt[0..4], none, none, 65536, 3, 1, work))
+    free(work)
+    mut r = 0
+}
+```
+
+```output
+0
+-2
+```
+
+The memory is yours to give (`make`, a `region`, memory kept for many
+calls), so `argon2id` itself allocates nothing and cannot run out. It
+computes the lanes one after the other, so the tag and the time are the
+same on every system and on the web; `p` changes the tag, not the
+speed. The password, the secret and the tag are marked `secret`, and the
+compiler checks the time ([language](language.md)): the first half of
+the first pass chooses the blocks it reads by a counter, and only after
+it are they chosen by the data, which RFC 9106 wants (section 3.4) and
+the code says with `public(...)`. 64 MiB with 3 passes and 1 lane takes
+109 ms on an Apple M5 Max (101 ms as WebAssembly in deno), 238 ms on an
+AMD EPYC 7B13 (Zen 3) with Linux; 256 MiB with 3 passes 471 ms and
+989 ms; `openssl kdf ... ARGON2ID` takes about 80 ms and 165 ms for the
+first.
+
+The pieces, HMAC, HKDF, SHA-512, Ed25519, BLAKE2b and Argon2id came from
+the project Links, with their tests: `lib/tests/sha256_check.py` against `hashlib`,
 `hmac` and RFC 5869, `ed25519_check.py` against RFC 8032 and a second
-implementation in Python (`ed25519_ref.py`), also as WebAssembly.
+implementation in Python (`ed25519_ref.py`), `blake2b_check.py` against
+RFC 7693 and `hashlib.blake2b` (every length of the message to 1024
+bytes, of the output and of the key), `argon2_check.py` against RFC
+9106, a second implementation in Python (`argon2_ref.py`, on
+`hashlib.blake2b`; 1 to 7 lanes, tags of 4 to 200 bytes, memories that
+are no multiple of 4 `p`) and openssl, all also as WebAssembly.
 
 `lib/secure.al` is what connects daemons ([install](install.md#dfvmd-other-daemons-and-groups));
 its tests compare it with a second implementation in Python. Nobody

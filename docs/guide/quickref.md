@@ -174,7 +174,7 @@ one argument
 `buf` (growing buffers), `json` (parse to a tape, write), `net` (TCP for
 coroutines, IPv6, access lists), `http` (server), `ws` (WebSocket server),
 `proc` (start programs), `spawn` (coroutines that free their memory),
-`msg` and `graph` (graphs), `sha256` (and HMAC, HKDF), `sha512` (and SHA-384), `sha3`, `aes` (AES-GCM), `mlkem`, `secure`, `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`, `p384`, `x509` (Web PKI), `tls` (TLS 1.3 server and client, post-quantum),
+`msg` and `graph` (graphs), `sha256` (and HMAC, HKDF), `sha512` (and SHA-384), `sha3`, `blake2b`, `argon2` (Argon2id), `aes` (AES-GCM), `mlkem`, `secure`, `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`, `p384`, `x509` (Web PKI), `tls` (TLS 1.3 server and client, post-quantum),
 `dns` (names to addresses), `httpc` (HTTP/2 and HTTP/1.1 client), `hpack`
 (encrypted connections), `web` (page), `ios` (screen). No hash map, no
 fixed number of digits for floats: [libraries](libraries.md).
