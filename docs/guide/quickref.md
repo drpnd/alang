@@ -137,7 +137,7 @@ one argument
 | regions | `region { ... }`: `make` and new strings in the block go back at its end (also at `return`, `break`, `continue`); what may be its memory cannot leave it, numbers can |
 | print | `println(x)`, `print(x)` of numbers, floats (shortest exact digits), `bool`s (`true`, `false`) and strings |
 | strings | `a == b`; `lib/str.al`: `str_len`, `str_cmp`, `str_at`, `str_cat`, `str_of_int`, `str_of_f64`, `str_bytes`, `str_find` (new strings go back with `str_free(s)`) |
-| imports | `import "lib/json.al"`, `import "src/util.al"` (from the build folder) |
+| imports | `import "lib/json.al"`, `import "src/util.al"`: next to the importing file, then the folder the compiler runs in, then `$ALANG_HOME`; each file once |
 | coroutines | `coro f(n: i64) (r: i64) { ... yield v ... }`, `coro_new(f, args)`, `coro_resume(c)`, `coro_done(c)` |
 | channels | `chan_new(n)`, `chan_send(c, v)` / `chan_recv(c)` (wait in a coro), `for v in c` (in a coro), `chan_close(c)`, `chan_free(c)` (memory back) |
 | scheduler | `sched_new()`, `sched_spawn(q, c)`, `sched_workers(q, 0)`, `sched_run(q)`; `io_wait_read(fd)`, `io_wait_write(fd)` in a coro |
@@ -148,8 +148,9 @@ one argument
 
 ## The things that go wrong most
 
-1. Types are checked, but not what is kept in an `i64`: an address, a word
-   from `__mem_load`, a function value.
+1. Types are checked, but not what is kept in an `i64`: an address or a
+   word of memory. Give a value its own type: `*T`, `string`, `[u8]`,
+   `fn(i64) (i64)`.
 2. A float goes into a whole number only with `i64(x)`, and conditions are
    `bool`s: `if n != 0`.
 3. A `let` in a block is gone behind the block: declare the variable before
@@ -174,9 +175,14 @@ one argument
 `buf` (growing buffers), `json` (parse to a tape, write), `net` (TCP for
 coroutines, IPv6, access lists), `http` (server), `ws` (WebSocket server),
 `proc` (start programs), `spawn` (coroutines that free their memory),
-`msg` and `graph` (graphs), `sha256` (and HMAC, HKDF), `sha512` (and SHA-384), `sha3`, `blake2b`, `argon2` (Argon2id), `aes` (AES-GCM), `mlkem`, `secure`, `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`, `p384`, `x509` (Web PKI), `tls` (TLS 1.3 server and client, post-quantum),
-`dns` (names to addresses), `httpc` (HTTP/2 and HTTP/1.1 client), `hpack`
-(encrypted connections), `web` (page), `ios` (screen). No hash map, no
+`msg` and `graph` (graphs), `os`, `str`, `time` and `sys` (files,
+strings, clocks, random bytes: the names over the `__` builtins),
+`sha256` (and HMAC, HKDF), `sha512` (and SHA-384), `sha3`, `blake2b`,
+`argon2` (Argon2id, for passwords), `aes` (AES-GCM), `mlkem`, `secure`
+(encrypted connections), `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`,
+`p384`, `x509` (Web PKI), `tls` (TLS 1.3 server and client,
+post-quantum), `dns` (names to addresses), `httpc` (HTTP/2 and HTTP/1.1
+client, with `hpack`), `web` (page), `ios` (screen). No hash map, no
 fixed number of digits for floats: [libraries](libraries.md).
 
 ## Where to look
@@ -186,6 +192,7 @@ fixed number of digits for floats: [libraries](libraries.md).
 | install, update, dfvmd setup and services | [install](install.md) |
 | build per target, project layout, arguments, environment | [build and run](build-and-run.md) |
 | every construct with a sample | [language](language.md) |
+| contracts, proofs with Z3, constant time for keys | [contracts](language.md#contracts) |
 | coroutines, channels, sockets, threads, graphs | [concurrency](concurrency.md) |
 | every builtin | [builtins](builtins.md) |
 | libraries | [libraries](libraries.md) |

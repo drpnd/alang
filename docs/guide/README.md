@@ -9,9 +9,9 @@ program in it is compiled and run by `check_samples.py`.
 
 ## Reading order
 
-1. [Quick start](quickstart.md): from a clone to a program, a project and
-   a graph of your own in about fifteen minutes. A person new to alang
-   starts here.
+1. [Quick start](quickstart.md): from a clone to a program, a proved
+   contract, a project and a graph of your own in about fifteen minutes. A
+   person new to alang starts here.
 2. [Quick reference](quickref.md): the language and the tools on one
    page. An agent loads this first.
 3. [Install and configure](install.md): the toolchain into `~/.alang`, and
@@ -20,7 +20,7 @@ program in it is compiled and run by `check_samples.py`.
 4. [Build and run](build-and-run.md): the compiler and the assembler,
    every target, the layout of a project, arguments and input.
 5. [The language](language.md): every construct, with what it does and
-   what it does not.
+   what it does not; contracts and their proofs, secrets and time.
 6. [Pitfalls](pitfalls.md): what compiles and does the wrong thing.
 
 Then, as the work needs it:
@@ -28,8 +28,8 @@ Then, as the work needs it:
 | Chapter | |
 |---|---|
 | [Concurrency](concurrency.md) | coroutines, channels, the scheduler, sockets in coroutines, threads, `par_for`, graphs |
-| [Builtins](builtins.md) | every `__` builtin: memory, strings, files, sockets, time, channels, threads |
-| [Libraries](libraries.md) | `lib/`: buffers, JSON, TCP, HTTP and WebSocket servers, processes, hashes, encryption, pages, iOS |
+| [Builtins](builtins.md) | the names a program uses (`str_len`, `chan_send`, `lib/os.al`, ...), and every `__` builtin under them: memory, strings, files, sockets, time, channels, threads |
+| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, JSON, TCP, HTTP and WebSocket servers, the HTTP client, processes, hashes, passwords (Argon2id), encryption, TLS 1.3, pages, iOS |
 | [Kernels](kernels.md) | vector builtins, `kernel fn`, fast loops, kernels on every core |
 | [Web, iOS and C](hosts.md) | `extern fn`/`export fn`, pages with `lib/web.al`, JavaScript, iOS apps, C on macOS |
 | [Distributed graphs](distributed.md) | graphs over daemons and pages, `dfvmd` from programs and JavaScript |
@@ -38,12 +38,13 @@ Then, as the work needs it:
 The references behind the guide, in this repository: `SYNTAX.md` (the
 grammar), `dfvm/ASSEMBLY.md` (DFVM, the assembler, the targets),
 `dfvm/daemon/DAEMON.md` (the daemon and the page),
-`tools/graphview/README.md` (the graph viewer).
+`tools/graphview/README.md` (the graph viewer), `tools/README.md` (the
+graph viewer and `alang-verify`).
 
 ## The guide as HTML pages
 
 For reading in a browser, `make_html.py` writes the guide and the manual
-(`SYNTAX.md`, `dfvm/ASSEMBLY.md`, `dfvm/daemon/DAEMON.md`, the graph viewer)
+(`SYNTAX.md`, `dfvm/ASSEMBLY.md`, `dfvm/daemon/DAEMON.md`, the tools)
 as HTML pages, with a menu of all of them, the headings of each page, a
 search through every page and a button that copies a sample:
 

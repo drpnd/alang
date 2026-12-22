@@ -12,7 +12,8 @@ copies a sample.  install.sh writes them into PREFIX/doc.
 
 The pages are the chapters of docs/guide (README.md is index.html), the
 README of the project template, and the manual: SYNTAX.md,
-dfvm/ASSEMBLY.md, dfvm/daemon/DAEMON.md and tools/graphview.  A link
+dfvm/ASSEMBLY.md, dfvm/daemon/DAEMON.md and tools/ (the graph viewer and
+alang-verify).  A link
 from one of them to another goes to its page; a link to another file of
 the repository goes to that file, relative to OUT, or under URL with
 --source-url (https://github.com/OWNER/alang/blob/master/, for pages
@@ -61,6 +62,7 @@ PAGES = [
     ("Manual", "SYNTAX.md", "syntax.html", "Syntax"),
     ("Manual", "dfvm/ASSEMBLY.md", "assembly.html", "DFVM assembly"),
     ("Manual", "dfvm/daemon/DAEMON.md", "daemon.html", "The daemon and the page"),
+    ("Manual", "tools/README.md", "tools.html", "Tools"),
     ("Manual", "tools/graphview/README.md", "graphview.html", "Graph viewer"),
     ("Manual", "tools/graphview/FORMAT.md", "graph-format.html", "Graph format"),
 ]
@@ -239,7 +241,8 @@ class Inline:
 
 ALANG_WORDS = set("""fn coro let mut if else while for in loop break continue return
 match struct enum graph import kernel extern export yield region spawn route
-true false make free view use package""".split())
+true false make free view use package await pub mod extend pipeline
+requires ensures invariant decreases assert old secret public""".split())
 ALANG_TYPES = set("""i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 bool string chan stream msg
 f32x8 i32x8 i8x32 Result Ok Err""".split())
 C_WORDS = set("""int long char void double float const static return if else while for

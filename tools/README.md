@@ -14,7 +14,7 @@ See [graphview/README.md](graphview/README.md), and
 ## Proofs of contracts (verify)
 
 `tools/verify/alang-verify PROG.al` proves the contracts of a program
-(`requires`, `ensures`, `invariant`, `assert`) with the SMT solver Z3:
+(`requires`, `ensures`, `invariant`, `decreases`, `assert`) with the SMT solver Z3:
 the compiler writes their claims with `--emit-vc`, Z3 answers each, and
 the script says which are proved, which do not hold (with values for
 which they are false) and which got no answer in time.
