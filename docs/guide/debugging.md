@@ -16,7 +16,7 @@ Contents: [Messages of the tools](#messages-of-the-tools) ·
 | the assembler | `FILE.dfasm:N: error: MESSAGE`, status 1, no output file | `unknown function: nothere` (an `extern fn` that nobody defines) |
 | a program | `FILE.al:N: index I out of range for length N` on standard error, status 101 | a failed slice check |
 | a program | `FILE.al:N: division by zero` on standard error, status 101 | `/` or `%` by 0 |
-| the system | a signal: status 139 (11, a wrong address), 138 (10), 132 (4, an illegal instruction) | a null pointer, a stack overflow |
+| a program | `FILE.al:N: segmentation fault in F, address 0x0` and the calls on standard error, status 139 (128 + the signal; also `stack overflow`, `bus error`, ...) | a null pointer, a stack overflow ([crashes](#crashes)) |
 
 The compiler goes on after an error and shows the errors of several places
 in one run; the first one is the one to trust, since a later one may only
@@ -74,9 +74,68 @@ and `view` of a wrong length is never checked.
 
 ## Crashes
 
-An executable from `--exec` has no names of functions for a debugger. To
-see where a program crashes on macOS, build it as an object file with the
-C library and run it under `lldb`:
+A program that crashes says where and how it got there on the standard
+error, and then ends by the signal as before: a shell shows status 139
+for a wrong address (128 + the signal), and a core file is written where
+the system keeps them:
+
+<!-- check: run exit=139 file=walk.al -->
+```alang
+fn read_at(table: i64, i: i64) (r: i64) {
+    mut r = table[i]
+}
+
+fn walk(table: i64, n: i64) (r: i64) {
+    let total: i64 = 0
+    for i in 0..n {
+        mut total = total + read_at(table, i)
+    }
+    mut r = total
+}
+
+fn main() (r: i64) {
+    let table: i64 = 0          // never set
+    println(walk(table, 3))
+    mut r = 0
+}
+```
+
+```output
+walk.al:2: segmentation fault in read_at, address 0x0
+  called from walk (walk.al:8), main (walk.al:15)
+```
+
+The first line is the place (file and line), what happened, the function
+and the address that was read or written. Then come the calls, the
+innermost first, each the function and the line of its call. What
+happened is one of
+
+| Report | Status in a shell | |
+|---|---|---|
+| `segmentation fault` | 139 | a wrong address: 0, freed memory, the end of a mapped file |
+| `stack overflow` | 139 | a recursion that does not end; the calls of one line come once, with their number: `down (deep.al:3) 149364 times` |
+| `bus error` | 138 (macOS, FreeBSD), 135 (Linux) | a wrong address of another kind |
+| `trap`, `illegal instruction` | 133, 132 | the end of a function was reached without a result (a bug of the compiler) |
+| `arithmetic error` | 136 | x86-64: a division by zero with `--no-div-check` |
+
+Of a long chain of calls the first 20 and the last 4 are shown, with the
+number between them. A function of the runtime has its `rt.` name
+(`rt.coro_resume`), a closure the compiler's name (`__cl_0`); a crash
+inside a routine of the runtime, such as printing a string that is no
+string, gives the line of its call. A crash in a thread shows the calls of
+that thread; a thread whose stack overflows ends without a report.
+
+Every program with `main` from `--exec`, `--object` and `--run` has this,
+on macOS, Linux and FreeBSD: the assembler puts a table of the places
+behind the code (about a tenth of the program) and a handler of the
+signals (about 10 KB). `dfvm-as --strip` leaves both out; the program then
+ends by the signal without a word. A process that runs the program, such
+as `dfvmd`, sees the signal either way. With `--libc` and on iOS the system's
+own crash reports remain (`dfvm/ASSEMBLY.md`, "Crash reports").
+
+A debugger shows the functions but not yet the lines and the variables.
+On macOS, build an object file with the C library and run it under
+`lldb`:
 
 ```bash
 parser prog.al prog.dfasm
@@ -91,17 +150,16 @@ lldb --batch -o run -k bt -k quit ./prog_dbg
     frame #2: 0x00000001000005b0 prog_dbg`dfvm.main + 88
 ```
 
-Every alang function is the symbol `dfvm.NAME`. There are no lines and no
-variables in the debugger: find the place by the function, then add
-prints. On Linux, `--object` and `ld -o prog prog.o` give a program with
-the same symbols for `gdb`.
+Every alang function is the symbol `dfvm.NAME`. On Linux, `--object` and
+`ld -o prog prog.o` give a program with the same symbols for `gdb`, which
+stops at the signal before the report.
 
 Common causes:
 
 - `__mem_load(0)`: a pointer that was never set (a global of a string is
   0 until `main` sets it), a closed channel or a failed `__malloc`.
-- Recursion deeper than about 100 000 calls overflows the stack (status
-  139). Use a loop, or a thread, which gets 8 MiB of stack.
+- Recursion deeper than about 100 000 calls overflows the stack
+  (`stack overflow`). Use a loop, or a thread, which gets 8 MiB of stack.
 - Memory given back with `__release` or `free` and used again, or given
   back with another size than it was asked for (the piece then goes out
   twice).

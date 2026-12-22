@@ -5630,6 +5630,397 @@ dfvm_asm_error_test "obj_err_outside_function" \
     ":1: error: instruction outside a function" \
     --object
 
+echo "--- Crash reports ---"
+
+# crash_check NAME HOW EXPECTED_STDERR EXPECTED_STATUS LIKE COMMAND...
+# Runs COMMAND, a program that crashes, and checks what it prints on the
+# standard error and its exit status.  HOW names the form of the program
+# in a failure.  With LIKE 1 the line of the first place, the address
+# after "address " and the counts before " times" are left out of the
+# comparison (they depend on the machine and its stack), the calls are
+# taken as one line, and "trap" (aarch64) and "illegal instruction"
+# (x86-64) count as the same.
+crash_check() {
+    local name="$1" how="$2" expected="$3" status="$4" like="$5"
+    shift 5
+    within 20 "$@" > "$TMPDIR/${name}.out" 2> "$TMPDIR/${name}.raw"
+    local rc=$?
+    local got want
+    # The program ends by the signal: the shell (its line about the
+    # signal goes where the standard error of within goes) and qemu say
+    # so as well.
+    grep -v -E -e '^qemu: uncaught target signal' \
+        -e ': line [0-9]+: +[0-9]+ (Segmentation fault|Bus error|Illegal instruction|Trace/breakpoint trap|Trace/BPT trap|Floating point exception)' \
+        "$TMPDIR/${name}.raw" > "$TMPDIR/${name}.err"
+    if [ "$like" = "1" ]; then
+        got=$(sed -E -e '1s/^([^ ]*):[0-9]+: /\1:LINE: /' -e 's/address 0x[0-9a-f]+/address ADDR/' \
+            -e 's/[0-9]+ times/N times/' -e 's/(trap|illegal instruction) in/stop in/' \
+            "$TMPDIR/${name}.err" | sed -e ':a' -e 'N' -e '$!ba' -e 's/,\n    /, /g')
+        if [ "$rc" = "132" ] || [ "$rc" = "133" ]; then rc=STOP; fi
+    else
+        got=$(cat "$TMPDIR/${name}.err")
+    fi
+    want=$(printf '%s\n' "$expected")
+    if [ "$rc" != "$status" ] || [ "$got" != "$want" ]; then
+        echo "FAIL: $name - $how: expected status $status and on the standard error:"
+        printf '%s\n' "$want"
+        echo "got status $rc and:"
+        printf '%s\n' "$got"
+        return 1
+    fi
+    return 0
+}
+
+# crash_test NAME SOURCE EXPECTED_STDERR EXPECTED_STATUS [LIKE]
+# SOURCE, alang or (when it starts with ".") DFVM assembly, crashes: the
+# handler that the assembler puts into a program with main must print
+# EXPECTED_STDERR (the place, what happened, the calls) and end it with
+# EXPECTED_STATUS, as an executable file (--exec), from an object file,
+# from memory (--run) and, with DFVM_CROSS_AARCH64=1, as aarch64 Linux
+# code under qemu-aarch64.  The source is NAME.al in TMPDIR, compiled
+# from there, so that the report names NAME.al.
+crash_test() {
+    local name="$1" src="$2" expected="$3" status="$4" like="${5:-0}"
+    local asm="$TMPDIR/${name}.dfasm" exe="$TMPDIR/${name}.exe"
+    local log="$TMPDIR/${name}.log"
+    TOTAL=$((TOTAL + 1))
+    case "$src" in
+        .*) printf '%s\n' "$src" > "$asm" ;;
+        *)
+            printf '%s\n' "$src" > "$TMPDIR/${name}.al"
+            if ! (cd "$TMPDIR" && within 60 "$COMPILER" "${name}.al" "${name}.dfasm") > "$log" 2>&1; then
+                echo "FAIL: $name - the compiler failed"
+                cat "$log"
+                FAIL=$((FAIL + 1))
+                return 1
+            fi
+            ;;
+    esac
+    if [ "${DFVM_EXEC:-1}" != "0" ]; then
+        if ! "$DFVM_AS" "$asm" "$exe.x" --exec > "$log" 2>&1; then
+            echo "FAIL: $name - the DFVM assembler could not write an executable file (--exec)"
+            cat "$log"
+            FAIL=$((FAIL + 1))
+            return 1
+        fi
+        crash_check "$name" "as an executable file" "$expected" "$status" "$like" "$exe.x" \
+            || { FAIL=$((FAIL + 1)); return 1; }
+    fi
+    if ! "$DFVM_AS" "$asm" "$exe.o" --object > "$log" 2>&1 \
+        || ! link_object "$exe" "$exe.o" > "$log" 2>&1; then
+        echo "FAIL: $name - could not assemble and link an object file"
+        cat "$log"
+        FAIL=$((FAIL + 1))
+        return 1
+    fi
+    crash_check "$name" "from an object file" "$expected" "$status" "$like" "$exe" \
+        || { FAIL=$((FAIL + 1)); return 1; }
+    if [ "${DFVM_RUN:-1}" != "0" ]; then
+        crash_check "$name" "from memory (--run)" "$expected" "$status" "$like" "$DFVM_AS" "$asm" --run \
+            || { FAIL=$((FAIL + 1)); return 1; }
+    fi
+    if [ "${DFVM_CROSS_AARCH64:-0}" = "1" ]; then
+        if ! "$DFVM_AS" "$asm" "$exe.a64" --exec --target=linux --aarch64 > "$log" 2>&1; then
+            echo "FAIL: $name - no aarch64 Linux executable file (--exec)"
+            cat "$log"
+            FAIL=$((FAIL + 1))
+            return 1
+        fi
+        crash_check "$name" "as aarch64 Linux code" "$expected" "$status" "$like" qemu-aarch64 "$exe.a64" \
+            || { FAIL=$((FAIL + 1)); return 1; }
+    fi
+    echo "PASS: $name"
+    PASS=$((PASS + 1))
+}
+
+# The .file and .line lines: what they take.
+dfvm_asm_error_test "line_err_number" \
+    '.func @main
+.line seven
+    push_i64 0
+    ret
+.endfunc' \
+    ":2: error: expected a number: seven" \
+    --exec
+
+dfvm_asm_error_test "line_err_negative" \
+    '.line -1
+.func @main
+    push_i64 0
+    ret
+.endfunc' \
+    ":1: error: a line number is 0 or more"
+
+dfvm_asm_error_test "file_err_quotes" \
+    '.file main.al
+.func @main
+    push_i64 0
+    ret
+.endfunc' \
+    ":1: error: expected a string in double quotes" \
+    --exec
+
+dfvm_asm_error_test "file_err_open" \
+    '.file "main.al
+.func @main
+    push_i64 0
+    ret
+.endfunc' \
+    ":1: error: string without closing quote" \
+    --exec
+
+dfvm_asm_error_test "file_err_zero_byte" \
+    '.file "ma\x00in.al"
+.func @main
+    push_i64 0
+    ret
+.endfunc' \
+    ":1: error: the name of a file holds no zero byte" \
+    --exec
+
+# The bytecode and a WebAssembly module have no line table: the lines
+# change nothing there.
+dfvm_asm_test "line_bytecode" \
+    '.file "a.al"
+.line 3
+.func @main
+.line 4
+    push_i64 7
+    call_builtin println_i64 1
+    pop
+.file "b \"x\" \\ c.al"
+.line 0
+    push_i64 0
+    ret
+.endfunc' \
+    "7"
+
+if [ "${DFVM_NATIVE:-1}" = "0" ] || [ -n "$OBJ_FLAGS" ]; then
+    echo "(left out: DFVM_NATIVE=0, or code through the C library, which has no line table)"
+else
+
+# A null pointer two calls down, after a closure ran (its .func lies
+# inside main's).
+crash_test "crash_null" \
+'fn read_at(p: i64, i: i64) (r: i64) {
+    let q: i64 = p + i * 8
+    mut r = __mem_load(q)
+}
+
+fn walk(n: i64) (r: i64) {
+    let total: i64 = 0
+    let i: i64 = 0
+    while i < n {
+        mut total = total + read_at(0, i)
+        mut i = i + 1
+    }
+    mut r = total
+}
+
+fn main() (r: i64) {
+    let f = |x: i64| (y: i64) {
+        mut y = x + 1
+    }
+    let v: i64 = f(1)
+    mut r = walk(v)
+}' \
+"crash_null.al:3: segmentation fault in read_at, address 0x0
+  called from walk (crash_null.al:10), main (crash_null.al:21)" 139
+
+# In a closure: its name is that of the compiler (__cl_N).
+crash_test "crash_closure" \
+'fn main() (r: i64) {
+    let f = |p: i64| (y: i64) {
+        mut y = __mem_load(p + 16)
+    }
+    mut r = f(0)
+}' \
+"crash_closure.al:3: segmentation fault in __cl_0, address 0x10
+  called from main (crash_closure.al:5)" 139
+
+# Recursion without end: the stack overflows; the handler has a stack of
+# its own, and the calls of one place come once with their number.
+crash_test "crash_stack_overflow" \
+'fn down(n: i64) (r: i64) {
+    let pad: i64 = n + 1
+    mut r = down(pad) + 1
+}
+
+fn main() (r: i64) {
+    mut r = down(0)
+}' \
+"crash_stack_overflow.al:LINE: stack overflow in down, address ADDR
+  called from down (crash_stack_overflow.al:3) N times, main (crash_stack_overflow.al:7)" 139 1
+
+# Many calls: the first 20 and the last 4 are named, the lines are broken
+# before 79 bytes.
+crash_test "crash_many_calls" \
+'fn ping(n: i64) (r: i64) {
+    if n == 0 {
+        mut r = __mem_load(0)
+    } else {
+        mut r = pong(n - 1) + 1
+    }
+}
+
+fn pong(n: i64) (r: i64) {
+    mut r = ping(n - 1) + 1
+}
+
+fn main() (r: i64) {
+    mut r = ping(30)
+}' \
+"crash_many_calls.al:3: segmentation fault in ping, address 0x0
+  called from pong (crash_many_calls.al:10), ping (crash_many_calls.al:5),
+    pong (crash_many_calls.al:10), ping (crash_many_calls.al:5),
+    pong (crash_many_calls.al:10), ping (crash_many_calls.al:5),
+    pong (crash_many_calls.al:10), ping (crash_many_calls.al:5),
+    pong (crash_many_calls.al:10), ping (crash_many_calls.al:5),
+    pong (crash_many_calls.al:10), ping (crash_many_calls.al:5),
+    pong (crash_many_calls.al:10), ping (crash_many_calls.al:5),
+    pong (crash_many_calls.al:10), ping (crash_many_calls.al:5),
+    pong (crash_many_calls.al:10), ping (crash_many_calls.al:5),
+    pong (crash_many_calls.al:10), ping (crash_many_calls.al:5),
+    ... 7 more calls ..., ping (crash_many_calls.al:5),
+    pong (crash_many_calls.al:10), ping (crash_many_calls.al:5),
+    main (crash_many_calls.al:14)" 139
+
+# In a coroutine, which runs on the stack of the one that resumes it.
+crash_test "crash_coroutine" \
+'coro gen(p: i64) (r: i64)
+{
+    yield 1
+    yield __mem_load(p)
+}
+
+fn main() (r: i64)
+{
+    let c = coro_new(gen, 0)
+    let a: i64 = coro_resume(c)
+    mut r = coro_resume(c) + a
+}' \
+"crash_coroutine.al:4: segmentation fault in gen, address 0x0
+  called from rt.coro_resume, main (crash_coroutine.al:11)" 139
+
+# In another thread: its calls end where the thread started.
+crash_test "crash_thread" \
+'fn worker(p: i64) (r: i64) {
+    mut r = __mem_load(p + 8)
+}
+
+fn main() (r: i64) {
+    let ok: i64 = __thread_spawn(worker, 0)
+    while ok == 1 {
+        mut ok = 1
+    }
+    mut r = ok
+}' \
+"crash_thread.al:2: segmentation fault in worker, address 0x8
+  called from rt.thread_main" 139
+
+# In a routine of the assembler (printing a string that is no string):
+# the place is that of the call, and the files and lines are those of the
+# .file and .line lines, which the functions keep.
+crash_test "crash_in_routine" \
+'.file "show.al"
+.line 3
+.func @show
+    param s: i64
+    ret r: i64
+.line 4
+    push_local s
+    call_builtin println_str 1
+    pop
+    push_i64 0
+    ret
+.endfunc
+.file "main.al"
+.line 8
+.func @main
+    ret r: i64
+.line 9
+    push_i64 8
+    call @show 1
+    ret
+.endfunc' \
+"show.al:4: segmentation fault in rt.print_str, address 0x8
+  called from show (show.al:4), main (main.al:9)" 139
+
+# A function that ends without ret stops there (brk on aarch64, SIGTRAP;
+# ud2 on x86-64, SIGILL).  Line 0 is no line: the place is that of the
+# call.
+crash_test "crash_no_ret" \
+'.file "noret.al"
+.line 2
+.func @fall
+.line 0
+    push_i64 1
+    pop
+.endfunc
+.line 6
+.func @main
+    ret r: i64
+.line 7
+    call @fall 0
+    ret
+.endfunc' \
+"noret.al:LINE: stop in fall
+  called from main (noret.al:7)" STOP 1
+
+# --strip: no table and no handler, the bytes of the code alone; the
+# signal ends the program.
+TOTAL=$((TOTAL + 1))
+if ! "$DFVM_AS" "$TMPDIR/crash_null.dfasm" "$TMPDIR/crash_strip.x" --exec --strip > "$TMPDIR/crash_strip.log" 2>&1; then
+    echo "FAIL: crash_strip - the DFVM assembler failed"
+    cat "$TMPDIR/crash_strip.log"
+    FAIL=$((FAIL + 1))
+else
+    (within 20 "$TMPDIR/crash_strip.x") > /dev/null 2> "$TMPDIR/crash_strip.err"
+    rc=$?
+    if [ $rc -ne 139 ] || grep -q 'called from' "$TMPDIR/crash_strip.err"; then
+        echo "FAIL: crash_strip - expected status 139 and no report, got $rc and:"
+        cat "$TMPDIR/crash_strip.err"
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: crash_strip"
+        PASS=$((PASS + 1))
+    fi
+fi
+
+# After the report the program ends by the signal, as it did without the
+# handler: a process that waits for it sees SIGSEGV, not a status of 139
+# (which a shell shows for both).
+if command -v python3 > /dev/null 2>&1; then
+    TOTAL=$((TOTAL + 1))
+    rc=$(python3 -c 'import subprocess, sys
+print(subprocess.run([sys.argv[1]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode)' \
+        "$TMPDIR/crash_null.exe" 2>&1)
+    if [ "$rc" != "-11" ]; then
+        echo "FAIL: crash_signal - expected the end by SIGSEGV (-11), got $rc"
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: crash_signal"
+        PASS=$((PASS + 1))
+    fi
+fi
+
+fi
+
+# --strip is not for bytecode
+TOTAL=$((TOTAL + 1))
+printf '.func @main\n    push_i64 0\n    ret\n.endfunc\n' > "$TMPDIR/strip_bytecode.dfasm"
+"$DFVM_AS" "$TMPDIR/strip_bytecode.dfasm" "$TMPDIR/strip_bytecode.dfvm" --bytecode --strip > "$TMPDIR/strip_bytecode.log" 2>&1
+rc=$?
+if [ $rc -eq 0 ] || [ -e "$TMPDIR/strip_bytecode.dfvm" ] || ! grep -q '^usage: dfvm-as' "$TMPDIR/strip_bytecode.log"; then
+    echo "FAIL: strip_err_bytecode - expected the usage and no output, got $rc and:"
+    cat "$TMPDIR/strip_bytecode.log"
+    FAIL=$((FAIL + 1))
+else
+    echo "PASS: strip_err_bytecode"
+    PASS=$((PASS + 1))
+fi
+
+
 echo "--- Run from memory (--run) ---"
 
 # dfvm_run_test NAME ASSEMBLY EXPECTED_OUTPUT EXPECTED_STATUS [ARG...]

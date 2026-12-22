@@ -427,7 +427,8 @@ let g_pl_at: i64 = 0
 // g_rtl_par when it needs the threads, g_rtl_sch when it needs the
 // scheduler (which needs the coroutines and the threads as well),
 // g_rtl_bnd when it checks indexes of slices (bounds_fail), g_rtl_num when
-// it prints a float or a u64 (the text of numbers).  g_rtl_web is
+// it prints a float or a u64 (the text of numbers), g_rtl_crash when it
+// gets the crash report (rt.crash, see "Lines and crashes").  g_rtl_web is
 // 1 for a WebAssembly module, which gets all of the runtime and the
 // functions that are for the web only (rt.web_NAME).
 let g_rtl_len: i64 = 0
@@ -442,6 +443,7 @@ let g_rtl_sch: i64 = 0
 let g_rtl_bnd: i64 = 0
 let g_rtl_num: i64 = 0
 let g_rtl_web: i64 = 0
+let g_rtl_crash: i64 = 0
 let g_rtl_sym: i64 = 0
 
 // The instruction written last in the function, 0 after a label: push_ret2
@@ -1412,55 +1414,64 @@ fn str8(c: i64) (r: i64)
     mut r = 0
 }
 
+// One byte of a string in double quotes, read at g_lp with its escape
+// undone: the byte, -1 at the closing quote, -2 at the end of the line
+// (reported).
+fn string_byte() (r: i64)
+{
+    let c: i64 = 0
+    let hi: i64 = 0
+    let lo: i64 = 0
+    if g_lp >= g_le {
+        mut r = fail("string without closing quote")
+        mut r = 0 - 2
+    } else {
+        mut c = __byte_load(g_src, g_lp)
+        mut g_lp = g_lp + 1
+        if c == 34 {
+            mut c = 0 - 1
+        } else {
+            if c == 92 {
+                mut c = __byte_load(g_src, g_lp)
+                mut g_lp = g_lp + 1
+                if c == 110 { mut c = 10 } else {
+                if c == 116 { mut c = 9 } else {
+                if c == 114 { mut c = 13 } else {
+                if c == 120 {
+                    mut hi = hex_value(__byte_load(g_src, g_lp))
+                    mut lo = hex_value(__byte_load(g_src, g_lp + 1))
+                    mut g_lp = g_lp + 2
+                    if hi < 0 { mut lo = 0 - 1 }
+                    if lo < 0 {
+                        mut r = fail("bad hexadecimal escape in string")
+                        mut c = 63
+                    } else {
+                        mut c = hi * 16 + lo
+                    }
+                }
+                }
+                }
+                }
+            }
+        }
+        mut r = c
+    }
+}
+
 // Read a quoted string and append its bytes and a terminating zero to the
 // string table.  Returns the offset of the string in the table.
 fn scan_string() (r: i64)
 {
     let start: i64 = 0
     let c: i64 = 0
-    let open: i64 = 0
-    let hi: i64 = 0
-    let lo: i64 = 0
     mut start = g_strs_pos
     if skip_char(34) == 0 {
         mut r = fail("expected a string in double quotes")
     } else {
-        mut open = 1
-        while open == 1 {
-            if g_lp >= g_le {
-                mut r = fail("string without closing quote")
-                mut open = 0
-            } else {
-                mut c = __byte_load(g_src, g_lp)
-                mut g_lp = g_lp + 1
-                if c == 34 {
-                    mut open = 0
-                } else {
-                    if c == 92 {
-                        mut c = __byte_load(g_src, g_lp)
-                        mut g_lp = g_lp + 1
-                        if c == 110 { mut c = 10 } else {
-                        if c == 116 { mut c = 9 } else {
-                        if c == 114 { mut c = 13 } else {
-                        if c == 120 {
-                            mut hi = hex_value(__byte_load(g_src, g_lp))
-                            mut lo = hex_value(__byte_load(g_src, g_lp + 1))
-                            mut g_lp = g_lp + 2
-                            if hi < 0 { mut lo = 0 - 1 }
-                            if lo < 0 {
-                                mut r = fail("bad hexadecimal escape in string")
-                                mut c = 63
-                            } else {
-                                mut c = hi * 16 + lo
-                            }
-                        }
-                        }
-                        }
-                        }
-                    }
-                    mut r = str8(c)
-                }
-            }
+        mut c = string_byte()
+        while c >= 0 {
+            mut r = str8(c)
+            mut c = string_byte()
         }
         mut r = str8(0)
     }
@@ -1964,6 +1975,9 @@ fn os_pick(macos: i64, linux_a64: i64, linux_x64: i64, freebsd: i64) (r: i64)
 //   37 fsync (macOS takes fcntl with F_FULLFSYNC)
 //   38 ftruncate
 //   39 getrusage
+//   40 sigaction (rt_sigaction on Linux), 41 sigaltstack, 42 getpid,
+//      43 kill and 44 sigprocmask (rt_sigprocmask on Linux), for the
+//      handler of crashes (see "Lines and crashes")
 // Linux on aarch64 has no open, unlink and poll: the numbers there are
 // those of openat, unlinkat and ppoll, which take other arguments (see
 // os_call).  The Mach calls of macOS have negative numbers.  Exit (5)
@@ -2010,6 +2024,11 @@ fn os_nr(call: i64) (r: i64)
     if call == 37 { mut r = os_pick(95, 82, 74, 95) }
     if call == 38 { mut r = os_pick(201, 46, 77, 480) }
     if call == 39 { mut r = os_pick(117, 165, 98, 117) }
+    if call == 40 { mut r = os_pick(46, 134, 13, 416) }
+    if call == 41 { mut r = os_pick(53, 132, 131, 53) }
+    if call == 42 { mut r = os_pick(20, 172, 39, 20) }
+    if call == 43 { mut r = os_pick(37, 129, 62, 37) }
+    if call == 44 { mut r = os_pick(48, 135, 14, 340) }
 }
 
 // A value that the systems do not agree on:
@@ -4240,7 +4259,10 @@ fn a64_entry(main_off: i64, main_params: i64) (r: i64)
         mut r = a64(0xA9BE7BFD)
         mut r = a64(0xF9000BF4)
         mut r = a64(0x910003FD)
+        mut r = crash_setup_call()
     } else {
+        // the handler of crashes first: it keeps x0 and x1
+        mut r = crash_setup_call()
         if g_os == 2 {
             // add x1, x0, #8 ; ldr x0, [x0] ; mov x29, #0
             mut r = a64(0x91002001)
@@ -4281,6 +4303,7 @@ fn a64_runtime() (r: i64)
 {
     if g_rt_int == 1 {
         mut g_rt_int_off = g_code_pos
+        mut r = lt_pseudo("rt.print_int", 0)
         // Print the signed number x0 in decimal.  The digits are built
         // backwards from the end of a 32-byte buffer in the frame.
         mut r = a64(0xA9BD7BFD)     // stp x29, x30, [sp, #-48]!
@@ -4312,6 +4335,7 @@ fn a64_runtime() (r: i64)
     }
     if g_rt_str == 1 {
         mut g_rt_str_off = g_code_pos
+        mut r = lt_pseudo("rt.print_str", 1)
         // Print the zero-terminated string at x0, and a newline when x1
         // is 1, with one writev: the string and the newline in one
         // piece of output, also when threads print at the same time.
@@ -4339,6 +4363,7 @@ fn a64_runtime() (r: i64)
     }
     if g_rt_eq == 1 {
         mut g_rt_eq_off = g_code_pos
+        mut r = lt_pseudo("rt.str_eq", 1)
         // 1 if the zero-terminated strings at x0 and x1 are the same; 0,
         // the address of no string, is the same as 0 only.
         mut r = a64(0xEB01001F)     // cmp x0, x1
@@ -4360,6 +4385,7 @@ fn a64_runtime() (r: i64)
         // pointer at it (see "Threads and atomics"): no frame, no
         // coroutine, then rt.thread_main(b), which does not return.
         mut g_rt_thr_off = g_code_pos
+        mut r = lt_pseudo("rt.thread_start", 2)
         if g_libc == 1 {
             // started by pthread_create on a stack of its own: move to b
             mut r = a64(0x9100001F) // mov sp, x0
@@ -6607,6 +6633,8 @@ fn x64_param(index: i64) (r: i64)
 // result of main (see a64_entry).
 fn x64_entry(main_off: i64, main_params: i64) (r: i64)
 {
+    // the handler of crashes first: it keeps rdi and the stack as they are
+    mut r = crash_setup_call()
     if g_fmt == 3 {
         // push rbp ; mov rbp, rsp ; push r12 ; mov rax, argc ;
         // mov rcx, argv
@@ -6656,6 +6684,7 @@ fn x64_runtime() (r: i64)
 {
     if g_rt_int == 1 {
         mut g_rt_int_off = g_code_pos
+        mut r = lt_pseudo("rt.print_int", 0)
         mut r = xb(4, 0x554889E5)       // push rbp ; mov rbp, rsp
         mut r = xb(4, 0x4883EC20)       // sub rsp, 32
         mut r = xb(3, 0x4989E8)         // mov r8, rbp
@@ -6678,6 +6707,7 @@ fn x64_runtime() (r: i64)
     }
     if g_rt_str == 1 {
         mut g_rt_str_off = g_code_pos
+        mut r = lt_pseudo("rt.print_str", 1)
         // the string at rdi and, when rsi is 1, a newline, with one
         // writev (see a64_runtime)
         mut r = xb(3, 0x4889F8)         // mov rax, rdi
@@ -6702,6 +6732,7 @@ fn x64_runtime() (r: i64)
     }
     if g_rt_eq == 1 {
         mut g_rt_eq_off = g_code_pos
+        mut r = lt_pseudo("rt.str_eq", 1)
         // 1 if the zero-terminated strings at rdi and rsi are the same;
         // 0, the address of no string, is the same as 0 only.
         mut r = xb(5, 0x4839F7741A)     // cmp rdi, rsi ; je same
@@ -6718,6 +6749,7 @@ fn x64_runtime() (r: i64)
         // where a new thread starts, with its block in rdi (see
         // a64_runtime); FreeBSD leaves the stack 8 bytes below it
         mut g_rt_thr_off = g_code_pos
+        mut r = lt_pseudo("rt.thread_start", 2)
         mut r = xb(4, 0x4883E4F0)       // and rsp, -16
         mut r = xb(2, 0x31ED)           // xor ebp, ebp
         mut r = xb(3, 0x4531E4)         // xor r12d, r12d
@@ -7060,6 +7092,7 @@ fn do_func(is_co: i64) (r: i64)
     if g_depth >= 60 {
         mut r = fail("functions nested too deeply")
     } else {
+        mut r = lt_func(np, nl, in_rtl)
         __mem_store(g_scope_stack + g_depth * 8, g_scope)
         __mem_store(g_loc_stack + g_depth * 8, g_loc_base)
         __mem_store(g_par_stack + g_depth * 8, g_par_n)
@@ -7161,6 +7194,7 @@ fn do_endfunc() (r: i64)
             }
         }
         mut g_depth = g_depth - 1
+        mut r = lt_func_end()
         mut g_loc_n = g_loc_base
         mut g_scope = __mem_load(g_scope_stack + g_depth * 8)
         mut g_loc_base = __mem_load(g_loc_stack + g_depth * 8)
@@ -7232,8 +7266,16 @@ fn do_line() (r: i64)
         if word_is(".bound") == 1 {
             mut r = do_bound()
         } else {
+        if word_is(".line") == 1 {
+            mut r = do_dir_line()
+        } else {
+        if word_is(".file") == 1 {
+            mut r = do_dir_file()
+        } else {
             mut r = fail_word("unknown directive")
             mut g_lp = g_le
+        }
+        }
         }
         }
         }
@@ -7308,6 +7350,7 @@ fn do_line() (r: i64)
 fn run_pass() (r: i64)
 {
     let more: i64 = 0
+    let load: i64 = 0
     mut g_pos = 0
     mut g_line = 0
     mut g_depth = 0
@@ -7319,6 +7362,7 @@ fn run_pass() (r: i64)
     mut g_par_open = 0
     mut g_wi_n = 0
     mut g_wi_base = 0
+    mut r = lt_reset()
     mut more = 1
     while more == 1 {
         while next_line() == 1 {
@@ -7336,11 +7380,24 @@ fn run_pass() (r: i64)
         // The program calls a builtin that is written in alang: the
         // runtime follows the input, here and in phase 2.
         if g_phase == 1 {
-            if g_rtl_need + g_rtl_heap + g_rtl_mem + g_rtl_par + g_rtl_bnd + g_rtl_num >= 1 {
-                if g_rtl_start == 0 {
-                    if g_depth == 0 {
+            if g_rtl_start == 0 {
+                if g_depth == 0 {
+                    mut load = 0
+                    if g_rtl_need + g_rtl_heap + g_rtl_mem + g_rtl_par + g_rtl_bnd + g_rtl_num >= 1 {
                         // every part takes memory from the heap
                         mut g_rtl_heap = 1
+                        mut load = 1
+                    }
+                    // a program with main gets the crash report (see
+                    // "Lines and crashes"), which needs no other part
+                    if g_lt_rec == 1 {
+                        if main_symbol() >= 0 {
+                            mut g_lt_on = 1
+                            mut g_rtl_crash = 1
+                            mut load = 1
+                        }
+                    }
+                    if load == 1 {
                         mut r = rtl_load()
                         mut g_pos = g_rtl_start
                         mut more = 1
@@ -7430,6 +7487,7 @@ fn code_end() (r: i64)
                 }
             }
             mut g_entry_off = g_code_pos
+            mut r = lt_pseudo("rt.entry", 2)
             if g_isa == 0 {
                 mut r = a64_entry(off, np)
             } else {
@@ -7442,6 +7500,935 @@ fn code_end() (r: i64)
             mut r = x64_runtime()
         }
         mut r = vk_routines()
+        if g_lt_on == 1 {
+            mut r = crash_code()
+            mut r = lt_write()
+        }
+    }
+    mut r = 0
+}
+
+// === Lines and crashes ===
+//
+// The compiler writes ".file PATH" and ".line N" lines (see "Lines" in
+// dfvm/ASSEMBLY.md): the place in the alang source that the code below
+// them comes from.  Machine code without the C library and without
+// --strip notes, while it is written, which function, file and line each
+// piece of the code belongs to (the rows).  When the program has a
+// function main, the code ends with these rows as a table, the line
+// table, and with a handler of the signals of a crash: SIGSEGV, SIGBUS,
+// SIGILL, SIGTRAP and SIGFPE.  The entry point installs it, on a stack of
+// its own (64 KiB), so that it also runs when the stack has overflowed.
+// The handler calls rt.crash in dfvm_rt.al, which looks the place up in
+// the table, follows the frame records to the callers and prints
+//
+//     walk.al:17: segmentation fault in read_at, address 0x0
+//       called from walk (walk.al:31), main (walk.al:44)
+//
+// on standard error.  Then the handler sets the action of the signal
+// back to the default and sends the signal to the program again, so the
+// program ends by the signal as it did without the handler: a shell says
+// 139 for SIGSEGV (128 + its number), a process that waits for it sees
+// the signal, and the system writes a core file where it keeps them.
+// With the C library (--libc and iOS) the system's crash reports remain;
+// bytecode and WebAssembly have neither.
+//
+// The table, at a multiple of 8, all numbers little endian:
+//   +0  "ALT1"           +4  its offset in the code
+//   +8  functions F      +12 files N         +16 rows R
+//   +20, +24, +28, +32   where the functions, the files, the rows and the
+//                        names start, from the start of the table
+//   functions: F times the code offset where it starts (4 bytes) and the
+//              offset of its name in the names * 4 + flags (4 bytes):
+//              1 no frame record (the return address is in x30 or at the
+//              stack pointer), 2 the calls end here (the entry point, the
+//              start of a thread, the handler)
+//   files:     N times the offset of the name (4 bytes)
+//   rows:      R times: the distance in bytes from the row before (from
+//              0 for the first), then w = the difference of the line from
+//              the row before (zigzag: 0, -1, 1, -2 ... become 0, 1, 2,
+//              3 ...) * 2 + s, and when s is 1 the function + 1 and the
+//              file + 1 (0 for none), each an unsigned LEB128.  A row
+//              holds from its offset to the next row.
+//   names:     the names of the functions and then of the files, each
+//              with a zero byte behind it.
+
+// g_lt_rec is 1 when the code notes the rows, g_lt_on when it gets the
+// table and the handler as well (such code with a function main).
+let g_lt_rec: i64 = 0
+let g_lt_on: i64 = 0
+// The place that the code being written comes from: the function (its
+// number + 1), the file (its number + 1) and the line, 0 for none.
+let g_lt_fn: i64 = 0
+let g_lt_file: i64 = 0
+let g_lt_line: i64 = 0
+// The place before each function that is open, three words a depth, and
+// where the last top-level function started (for the second body of a
+// kernel, kern_body2).
+let g_lt_stk: i64 = 0
+let g_lt_sfile: i64 = 0
+let g_lt_sline: i64 = 0
+// The rows, at most g_lt_cap: the code offset, function, file and line.
+let g_lt_cap: i64 = 0
+let g_lt_rn: i64 = 0
+let g_lt_ra: i64 = 0
+let g_lt_rf: i64 = 0
+let g_lt_ri: i64 = 0
+let g_lt_rl: i64 = 0
+// The functions: the code offset, the address and length of the name,
+// the flags.  The names of the routines of the assembler (lt_pseudo) are
+// copied to g_lt_pb.
+let g_lt_fnn: i64 = 0
+let g_lt_fo: i64 = 0
+let g_lt_fp: i64 = 0
+let g_lt_fl: i64 = 0
+let g_lt_ff: i64 = 0
+let g_lt_pb: i64 = 0
+let g_lt_pbn: i64 = 0
+// The files: the address and length of the name, whose bytes are in
+// g_lt_fb.  They are kept from phase 1 to phase 2.
+let g_lt_fin: i64 = 0
+let g_lt_fip: i64 = 0
+let g_lt_fil: i64 = 0
+let g_lt_fb: i64 = 0
+let g_lt_fbn: i64 = 0
+// Code offsets: the table, the setup of the handler (called by the entry
+// point), the place in it behind the stack of the handler, the handler,
+// the place in it that ends the program when the signal cannot be sent
+// again, and the routine that ends a handler on Linux on x86-64 (the
+// kernel wants one).  Each is the one of phase 1 while phase 2 runs.
+let g_lt_off: i64 = 0
+let g_cr_setup: i64 = 0
+let g_cr_skip: i64 = 0
+let g_cr_handler: i64 = 0
+let g_cr_fail: i64 = 0
+let g_cr_restorer: i64 = 0
+
+// Before phase 0: whether the code notes rows, and the memory for them.
+fn lt_init() (r: i64)
+{
+    mut g_lt_rec = 0
+    if g_fmt >= 2 {
+        if g_isa != 2 {
+            if g_libc == 0 {
+                if g_w_strip == 0 { mut g_lt_rec = 1 }
+            }
+        }
+    }
+    if g_lt_rec == 1 {
+        // a row or a function needs a line of at least 8 bytes in the
+        // text (.line N, .func @F, .endfunc), but those of the assembler
+        mut g_lt_cap = (g_src_len + g_rtl_len) / 8 + 1024
+        mut g_lt_ra = alloc(g_lt_cap * 8)
+        mut g_lt_rf = alloc(g_lt_cap * 8)
+        mut g_lt_ri = alloc(g_lt_cap * 8)
+        mut g_lt_rl = alloc(g_lt_cap * 8)
+        mut g_lt_fo = alloc(g_lt_cap * 8)
+        mut g_lt_fp = alloc(g_lt_cap * 8)
+        mut g_lt_fl = alloc(g_lt_cap * 8)
+        mut g_lt_ff = alloc(g_lt_cap * 8)
+        mut g_lt_stk = alloc(64 * 24)
+        mut g_lt_pb = alloc(4096)
+        mut g_lt_fip = alloc(65536)
+        mut g_lt_fil = alloc(65536)
+        mut g_lt_fb = alloc(g_src_len + g_rtl_len + 16)
+    }
+    mut r = 0
+}
+
+// At the start of every phase: no place, no rows, no functions.
+fn lt_reset() (r: i64)
+{
+    mut g_lt_fn = 0
+    mut g_lt_file = 0
+    mut g_lt_line = 0
+    mut g_lt_rn = 0
+    mut g_lt_fnn = 0
+    mut g_lt_pbn = 0
+    mut r = 0
+}
+
+// A row for the code from here on, with the place in g_lt_fn, g_lt_file
+// and g_lt_line.  It replaces a row at the same offset (no code lies
+// between them), and none is added when the row before has the place.
+fn lt_row() (r: i64)
+{
+    let n: i64 = 0
+    let same: i64 = 0
+    if g_lt_rec == 1 {
+        mut n = g_lt_rn
+        if n > 0 {
+            if __mem_load(g_lt_ra + (n - 1) * 8) == g_code_pos {
+                mut n = n - 1
+            }
+        }
+        mut same = 0
+        if n > 0 {
+            if __mem_load(g_lt_rf + (n - 1) * 8) == g_lt_fn {
+                if __mem_load(g_lt_ri + (n - 1) * 8) == g_lt_file {
+                    if __mem_load(g_lt_rl + (n - 1) * 8) == g_lt_line {
+                        mut same = 1
+                    }
+                }
+            }
+        }
+        if same == 1 {
+            mut g_lt_rn = n
+        } else {
+            if n >= g_lt_cap {
+                mut r = fail("internal: too many rows in the line table")
+            } else {
+                __mem_store(g_lt_ra + n * 8, g_code_pos)
+                __mem_store(g_lt_rf + n * 8, g_lt_fn)
+                __mem_store(g_lt_ri + n * 8, g_lt_file)
+                __mem_store(g_lt_rl + n * 8, g_lt_line)
+                mut g_lt_rn = n + 1
+            }
+        }
+    }
+    mut r = 0
+}
+
+// A function that starts here, named by the n bytes at address p, is the
+// function of the code from here on.
+fn lt_add_func(p: i64, n: i64, flags: i64) (r: i64)
+{
+    if g_lt_fnn >= g_lt_cap {
+        mut r = fail("internal: too many functions in the line table")
+    } else {
+        __mem_store(g_lt_fo + g_lt_fnn * 8, g_code_pos)
+        __mem_store(g_lt_fp + g_lt_fnn * 8, p)
+        __mem_store(g_lt_fl + g_lt_fnn * 8, n)
+        __mem_store(g_lt_ff + g_lt_fnn * 8, flags)
+        mut g_lt_fnn = g_lt_fnn + 1
+        mut g_lt_fn = g_lt_fnn
+    }
+    mut r = 0
+}
+
+// .func, .coro or .kernel (do_func), before g_depth counts the function:
+// it is named by the nl bytes at np in the text, and in_rtl is 1 for a
+// function of the runtime, which has no lines.  The place around it is
+// kept for its .endfunc.
+fn lt_func(np: i64, nl: i64, in_rtl: i64) (r: i64)
+{
+    if g_lt_rec == 1 {
+        __mem_store(g_lt_stk + g_depth * 24, g_lt_fn)
+        __mem_store(g_lt_stk + g_depth * 24 + 8, g_lt_file)
+        __mem_store(g_lt_stk + g_depth * 24 + 16, g_lt_line)
+        if in_rtl == 1 {
+            mut g_lt_file = 0
+            mut g_lt_line = 0
+        }
+        if g_depth == 0 {
+            mut g_lt_sfile = g_lt_file
+            mut g_lt_sline = g_lt_line
+        }
+        mut r = lt_add_func(g_src + np, nl, 0)
+        mut r = lt_row()
+    }
+    mut r = 0
+}
+
+// .endfunc (do_endfunc), after g_depth stopped counting the function:
+// inside another function the code goes on at the place before it; at
+// the top no function and no line follow, and the file stays, as in the
+// compiler (dfvm_func_body in parser.al).
+fn lt_func_end() (r: i64)
+{
+    if g_lt_rec == 1 {
+        if g_depth > 0 {
+            mut g_lt_fn = __mem_load(g_lt_stk + g_depth * 24)
+            mut g_lt_file = __mem_load(g_lt_stk + g_depth * 24 + 8)
+            mut g_lt_line = __mem_load(g_lt_stk + g_depth * 24 + 16)
+            mut r = lt_row()
+        } else {
+            mut g_lt_fn = 0
+            mut g_lt_line = 0
+        }
+    }
+    mut r = 0
+}
+
+// The second body of a kernel (kern_body2) reads its lines again from
+// where the first one started.
+fn lt_kern_body2() (r: i64)
+{
+    if g_lt_rec == 1 {
+        mut g_lt_file = g_lt_sfile
+        mut g_lt_line = g_lt_sline
+        mut r = lt_row()
+    }
+    mut r = 0
+}
+
+// A routine that the assembler writes itself (the entry point, the print
+// routines, the vector kernels, the handler) starts here: a function
+// without lines, named name.  flags as in the table.
+fn lt_pseudo(name: string, flags: i64) (r: i64)
+{
+    let n: i64 = 0
+    let p: i64 = 0
+    let i: i64 = 0
+    if g_lt_rec == 1 {
+        mut n = str_len(name)
+        mut p = g_lt_pb + g_lt_pbn
+        mut i = 0
+        while i < n {
+            __byte_store(p, i, __byte_load(name, i))
+            mut i = i + 1
+        }
+        mut g_lt_pbn = g_lt_pbn + n
+        mut g_lt_file = 0
+        mut g_lt_line = 0
+        mut r = lt_add_func(p, n, flags)
+        mut r = lt_row()
+    }
+    mut r = 0
+}
+
+// ".line N": the code that follows comes from line N of the file of the
+// last .file line; 0 is no line.
+fn do_dir_line() (r: i64)
+{
+    let n: i64 = 0
+    mut n = scan_int()
+    if g_num_ok == 1 {
+        if n < 0 {
+            mut r = fail("a line number is 0 or more")
+        } else {
+            mut g_lt_line = n
+            if g_depth > 0 { mut r = lt_row() }
+        }
+    }
+    mut r = 0
+}
+
+// ".file "PATH"": the code that follows comes from the file PATH, from no
+// line until the next .line line.
+fn do_dir_file() (r: i64)
+{
+    let i: i64 = 0
+    mut i = lt_file_read()
+    if i >= 0 {
+        mut g_lt_file = i + 1
+        mut g_lt_line = 0
+        if g_depth > 0 { mut r = lt_row() }
+    }
+    mut r = 0
+}
+
+// The string of a .file line.  Returns the number of the file, the same
+// for the same name, or -1 after an error.  Without rows the name is only
+// read.
+fn lt_file_read() (r: i64)
+{
+    let p: i64 = 0
+    let n: i64 = 0
+    let c: i64 = 0
+    let i: i64 = 0
+    let k: i64 = 0
+    let same: i64 = 0
+    let q: i64 = 0
+    mut r = 0 - 1
+    if skip_char(34) == 0 {
+        mut r = fail("expected a string in double quotes")
+    } else {
+        mut p = g_lt_fb + g_lt_fbn
+        mut n = 0
+        mut c = string_byte()
+        while c >= 0 {
+            if c == 0 {
+                mut r = fail("the name of a file holds no zero byte")
+                mut c = 0 - 2
+            } else {
+                if g_lt_rec == 1 {
+                    __byte_store(p, n, c)
+                }
+                mut n = n + 1
+                mut c = string_byte()
+            }
+        }
+        if c == 0 - 1 {
+            mut r = 0
+            if g_lt_rec == 1 {
+                mut r = 0 - 1
+                mut i = 0
+                while i < g_lt_fin {
+                    if __mem_load(g_lt_fil + i * 8) == n {
+                        mut q = __mem_load(g_lt_fip + i * 8)
+                        mut same = 1
+                        mut k = 0
+                        while k < n {
+                            if __byte_load(q, k) != __byte_load(p, k) {
+                                mut same = 0
+                                mut k = n
+                            }
+                            mut k = k + 1
+                        }
+                        if same == 1 {
+                            mut r = i
+                            mut i = g_lt_fin
+                        }
+                    }
+                    mut i = i + 1
+                }
+                if r < 0 {
+                    if g_lt_fin >= 8192 {
+                        mut r = fail("too many files (8192 at most)")
+                        mut r = 0 - 1
+                    } else {
+                        __mem_store(g_lt_fip + g_lt_fin * 8, p)
+                        __mem_store(g_lt_fil + g_lt_fin * 8, n)
+                        mut r = g_lt_fin
+                        mut g_lt_fin = g_lt_fin + 1
+                        mut g_lt_fbn = g_lt_fbn + n
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The number of bytes of v (0 or more) as an unsigned LEB128.
+fn lt_uleb_size(v: i64) (r: i64)
+{
+    let x: i64 = 0
+    mut x = v
+    mut r = 1
+    while x >= 128 {
+        mut x = x >> 7
+        mut r = r + 1
+    }
+}
+
+// v (0 or more) as an unsigned LEB128 in the code.
+fn lt_uleb(v: i64) (r: i64)
+{
+    let x: i64 = 0
+    mut x = v
+    while x >= 128 {
+        mut r = code8((x & 127) | 128)
+        mut x = x >> 7
+    }
+    mut r = code8(x)
+}
+
+// 0, -1, 1, -2, 2 ... as 0, 1, 2, 3, 4 ...
+fn lt_zigzag(v: i64) (r: i64)
+{
+    if v >= 0 {
+        mut r = v * 2
+    } else {
+        mut r = (0 - v) * 2 - 1
+    }
+}
+
+// The rows of the table: written into the code when emit is 1; returns
+// their size in bytes.
+fn lt_rows(emit: i64) (r: i64)
+{
+    let i: i64 = 0
+    let a: i64 = 0
+    let f: i64 = 0
+    let fi: i64 = 0
+    let l: i64 = 0
+    let w: i64 = 0
+    let sw: i64 = 0
+    let prev_a: i64 = 0
+    let prev_f: i64 = 0
+    let prev_fi: i64 = 0
+    let prev_l: i64 = 0
+    let size: i64 = 0
+    mut size = 0
+    mut i = 0
+    while i < g_lt_rn {
+        mut a = __mem_load(g_lt_ra + i * 8)
+        mut f = __mem_load(g_lt_rf + i * 8)
+        mut fi = __mem_load(g_lt_ri + i * 8)
+        mut l = __mem_load(g_lt_rl + i * 8)
+        mut sw = 0
+        if f != prev_f { mut sw = 1 }
+        if fi != prev_fi { mut sw = 1 }
+        mut w = lt_zigzag(l - prev_l) * 2 + sw
+        if emit == 1 {
+            mut r = lt_uleb(a - prev_a)
+            mut r = lt_uleb(w)
+            if sw == 1 {
+                mut r = lt_uleb(f)
+                mut r = lt_uleb(fi)
+            }
+        } else {
+            mut size = size + lt_uleb_size(a - prev_a) + lt_uleb_size(w)
+            if sw == 1 {
+                mut size = size + lt_uleb_size(f) + lt_uleb_size(fi)
+            }
+        }
+        mut prev_a = a
+        mut prev_f = f
+        mut prev_fi = fi
+        mut prev_l = l
+        mut i = i + 1
+    }
+    mut r = size
+}
+
+// The bytes of a name and a zero byte behind them.
+fn lt_name(p: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = 0
+    while i < n {
+        mut r = code8(__byte_load(p, i))
+        mut i = i + 1
+    }
+    mut r = code8(0)
+}
+
+// The line table, at the end of the code.
+fn lt_write() (r: i64)
+{
+    let o_files: i64 = 0
+    let o_rows: i64 = 0
+    let o_names: i64 = 0
+    let off: i64 = 0
+    let i: i64 = 0
+    while (g_code_pos & 7) != 0 {
+        mut r = code8(0)
+    }
+    mut g_lt_off = g_code_pos
+    mut o_files = 40 + g_lt_fnn * 8
+    mut o_rows = o_files + g_lt_fin * 4
+    mut o_names = o_rows + lt_rows(0)
+    mut r = code32(0x31544C41)      // "ALT1"
+    mut r = code32(g_lt_off)
+    mut r = code32(g_lt_fnn)
+    mut r = code32(g_lt_fin)
+    mut r = code32(g_lt_rn)
+    mut r = code32(40)
+    mut r = code32(o_files)
+    mut r = code32(o_rows)
+    mut r = code32(o_names)
+    mut r = code32(0)
+    mut off = 0
+    mut i = 0
+    while i < g_lt_fnn {
+        mut r = code32(__mem_load(g_lt_fo + i * 8))
+        mut r = code32(off * 4 + __mem_load(g_lt_ff + i * 8))
+        mut off = off + __mem_load(g_lt_fl + i * 8) + 1
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_lt_fin {
+        mut r = code32(off)
+        mut off = off + __mem_load(g_lt_fil + i * 8) + 1
+        mut i = i + 1
+    }
+    mut r = lt_rows(1)
+    mut i = 0
+    while i < g_lt_fnn {
+        mut r = lt_name(__mem_load(g_lt_fp + i * 8), __mem_load(g_lt_fl + i * 8))
+        mut i = i + 1
+    }
+    mut i = 0
+    while i < g_lt_fin {
+        mut r = lt_name(__mem_load(g_lt_fip + i * 8), __mem_load(g_lt_fil + i * 8))
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// The signals of a crash, i from 0 to 4: SIGSEGV, SIGBUS, SIGILL, SIGTRAP
+// and SIGFPE.
+fn crash_signal(i: i64) (r: i64)
+{
+    mut r = 11
+    if i == 1 { mut r = os_pick(10, 7, 7, 10) }
+    if i == 2 { mut r = 4 }
+    if i == 3 { mut r = 5 }
+    if i == 4 { mut r = 8 }
+}
+
+// The call of the setup of the handler at the start of the entry point
+// (a64_entry, x64_entry).
+fn crash_setup_call() (r: i64)
+{
+    if g_lt_on == 1 {
+        if g_isa == 0 {
+            mut r = a64_branch(0x94000000, g_cr_setup)
+        } else {
+            mut r = code8(0xE8)
+            mut r = x64_rel32(g_cr_setup)
+        }
+    }
+    mut r = 0
+}
+
+// The setup and the handler, behind the other routines (code_end).
+fn crash_code() (r: i64)
+{
+    mut r = lt_pseudo("rt.crash_handler", 2)
+    if g_isa == 0 {
+        mut r = a64_crash_setup()
+        mut r = a64_crash_handler()
+    } else {
+        mut r = x64_crash_setup()
+        mut r = x64_crash_handler()
+    }
+    mut r = 0
+}
+
+// adr x<rd>, the code at offset target (within 1 MiB)
+fn a64_adr(rd: i64, target: i64) (r: i64)
+{
+    let d: i64 = 0
+    mut d = target - g_code_pos
+    if g_emit == 1 {
+        if d >= 1048576 {
+            mut r = fail("internal: adr more than 1 MiB away")
+        }
+        if d < 0 - 1048576 {
+            mut r = fail("internal: adr more than 1 MiB away")
+        }
+    }
+    mut r = a64(0x10000000 | ((d & 3) << 29) | (((d >> 2) & 524287) << 5) | rd)
+}
+
+// aarch64: the setup, a function that keeps x0 and x1.  A stack for the
+// handler from mmap, given to sigaltstack (left out when mmap fails), and
+// the action of the five signals, with sigaction: the handler, on that
+// stack (SA_ONSTACK), with the info and the context (SA_SIGINFO).  The
+// stack_t and the action are built at [sp, #32].
+fn a64_crash_setup() (r: i64)
+{
+    let i: i64 = 0
+    mut g_cr_setup = g_code_pos
+    mut r = a64(0xA9BB7BFD)         // stp x29, x30, [sp, #-80]!
+    mut r = a64(0x910003FD)         // mov x29, sp
+    mut r = a64(0xA90107E0)         // stp x0, x1, [sp, #16]
+    // mmap(0, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
+    mut r = a64_imm(0, 0)
+    mut r = a64_imm(1, 65536)
+    mut r = a64_imm(2, 3)
+    mut r = a64_imm(3, os_value(1))
+    mut r = a64_imm(4, 0 - 1)
+    mut r = a64_imm(5, 0)
+    mut r = a64_syscall(7)
+    mut r = a64_sys_error()
+    // tbnz x0, #63, skip
+    mut r = a64(0xB7F80000 | ((((g_cr_skip - g_code_pos) >> 2) & 16383) << 5))
+    // stack_t: the address, then the size and the flags 0 (Linux: the
+    // flags, then the size)
+    mut r = a64(0xF90013E0)         // str x0, [sp, #32]
+    mut r = a64_imm(9, 65536)
+    if g_os == 1 {
+        mut r = a64(0xF90017FF)     // str xzr, [sp, #40]
+        mut r = a64(0xF9001BE9)     // str x9, [sp, #48]
+    } else {
+        mut r = a64(0xF90017E9)     // str x9, [sp, #40]
+        mut r = a64(0xF9001BFF)     // str xzr, [sp, #48]
+    }
+    mut r = a64(0x910083E0)         // add x0, sp, #32
+    mut r = a64(0xD2800001)         // mov x1, #0
+    mut r = a64_syscall(41)         // sigaltstack
+    mut g_cr_skip = g_code_pos
+    // the action: the handler first
+    mut r = a64_adr(9, g_cr_handler)
+    mut r = a64(0xF90013E9)         // str x9, [sp, #32]
+    if g_os == 0 {
+        // macOS: the handler is also the trampoline that the kernel
+        // calls; the mask (4 bytes) 0, the flags (4 bytes)
+        // SA_ONSTACK | SA_SIGINFO (0x41)
+        mut r = a64(0xF90017E9)     // str x9, [sp, #40]
+        mut r = a64_imm(10, 65 << 32)
+        mut r = a64(0xF9001BEA)     // str x10, [sp, #48]
+    } else {
+        if g_os == 1 {
+            // Linux: the flags SA_ONSTACK | SA_SIGINFO (8 bytes), no
+            // restorer, the mask 0 (8 bytes)
+            mut r = a64_imm(10, 0x08000004)
+        } else {
+            // FreeBSD: the flags SA_ONSTACK | SA_SIGINFO (4 bytes), the
+            // mask 0 (16 bytes)
+            mut r = a64_imm(10, 65)
+        }
+        mut r = a64(0xF90017EA)     // str x10, [sp, #40]
+        mut r = a64(0xF9001BFF)     // str xzr, [sp, #48]
+        mut r = a64(0xF9001FFF)     // str xzr, [sp, #56]
+    }
+    mut i = 0
+    while i < 5 {
+        mut r = a64_imm(0, crash_signal(i))
+        mut r = a64(0x910083E1)     // add x1, sp, #32
+        mut r = a64(0xD2800002)     // mov x2, #0
+        if g_os == 1 {
+            mut r = a64(0xD2800103) // mov x3, #8: the size of the mask
+        }
+        mut r = a64_syscall(40)     // sigaction
+        mut i = i + 1
+    }
+    mut r = a64(0xA94107E0)         // ldp x0, x1, [sp, #16]
+    mut r = a64(0xA8C57BFD)         // ldp x29, x30, [sp], #80
+    mut r = a64(0xD65F03C0)         // ret
+    mut r = 0
+}
+
+// aarch64: the handler.  It gets the signal in x0, its info in x1 and the
+// context in x2 (macOS: in x2, x3 and x4, x0 being the handler).  The
+// registers of the place of the crash are in the context: pc, x29, sp and
+// x30 at 272, 248, 264 and 256 from the start of the saved registers,
+// which are at the context + 168 on Linux, at the context on FreeBSD,
+// and at the address at the context + 48 on macOS.  The address of the
+// fault is in the info, at 16 (Linux) or 24.  rt.crash gets a block of
+// 8 words: the signal, pc, x29, sp, x30, the address, the table, 0.  x29
+// = 0 ends the frame records there, and no coroutine runs.
+//
+// rt.crash returns the signal in x0.  The handler then sets its action
+// back to the default (sigaction with 32 zero bytes, at [sp, #16]),
+// sends it to the program (kill) and lets it through (sigprocmask
+// SIG_UNBLOCK: 1 on Linux, 2 on the others, with the set
+// 1 << (signal - 1) at [sp, #48]): the signal is held while its handler
+// runs, and comes now.  When it went to another thread, which ends the
+// program, this one waits in a loop.  When kill fails the program ends
+// with 128 + the signal.
+fn a64_crash_handler() (r: i64)
+{
+    mut g_cr_handler = g_code_pos
+    if g_os == 0 {
+        mut r = a64(0xAA0203E0)     // mov x0, x2
+        mut r = a64(0xAA0303E1)     // mov x1, x3
+        mut r = a64(0xF9401882)     // ldr x2, [x4, #48]
+    }
+    if g_os == 1 {
+        mut r = a64(0x9102A042)     // add x2, x2, #168
+    }
+    mut r = a64(0xD10103FF)         // sub sp, sp, #64
+    mut r = a64(0xF90003E0)         // str x0, [sp]
+    mut r = a64(0xF9408849)         // ldr x9, [x2, #272]
+    mut r = a64(0xF90007E9)         // str x9, [sp, #8]
+    mut r = a64(0xF9407C49)         // ldr x9, [x2, #248]
+    mut r = a64(0xF9000BE9)         // str x9, [sp, #16]
+    mut r = a64(0xF9408449)         // ldr x9, [x2, #264]
+    mut r = a64(0xF9000FE9)         // str x9, [sp, #24]
+    mut r = a64(0xF9408049)         // ldr x9, [x2, #256]
+    mut r = a64(0xF90013E9)         // str x9, [sp, #32]
+    if g_os == 1 {
+        mut r = a64(0xF9400829)     // ldr x9, [x1, #16]
+    } else {
+        mut r = a64(0xF9400C29)     // ldr x9, [x1, #24]
+    }
+    mut r = a64(0xF90017E9)         // str x9, [sp, #40]
+    mut r = a64_adr(9, g_lt_off)
+    mut r = a64(0xF9001BE9)         // str x9, [sp, #48]
+    mut r = a64(0xF9001FFF)         // str xzr, [sp, #56]
+    mut r = a64(0x910003E0)         // mov x0, sp
+    mut r = a64(0xD280001D)         // mov x29, #0
+    mut r = a64(0xD280001E)         // mov x30, #0
+    mut r = a64(0xD2800014)         // mov x20, #0
+    mut r = a64_push()
+    mut r = a64_branch(0x94000000, rtl_sym_off(253))
+    // the signal is in x0: add sp, sp, #16 (the argument) ; str x0, [sp]
+    mut r = a64(0x910043FF)
+    mut r = a64(0xF90003E0)
+    mut r = a64(0xA9017FFF)         // stp xzr, xzr, [sp, #16]
+    mut r = a64(0xA9027FFF)         // stp xzr, xzr, [sp, #32]
+    mut r = a64(0x910043E1)         // add x1, sp, #16
+    mut r = a64(0xD2800002)         // mov x2, #0
+    if g_os == 1 {
+        mut r = a64(0xD2800103)     // mov x3, #8: the size of the mask
+    }
+    mut r = a64_syscall(40)         // sigaction
+    mut r = a64(0xF94003E0)         // ldr x0, [sp]
+    mut r = a64(0xD100040A)         // sub x10, x0, #1
+    mut r = a64(0xD2800029)         // mov x9, #1
+    mut r = a64(0x9ACA2129)         // lsl x9, x9, x10
+    mut r = a64(0xA9037FE9)         // stp x9, xzr, [sp, #48]
+    mut r = a64_syscall(42)         // getpid
+    mut r = a64(0xF94003E1)         // ldr x1, [sp]
+    if g_os == 0 {
+        mut r = a64(0xD2800022)     // mov x2, #1: POSIX
+    }
+    mut r = a64_syscall(43)         // kill
+    mut r = a64_sys_error()
+    // cbnz x0, fail
+    mut r = a64(0xB5000000 | ((((g_cr_fail - g_code_pos) >> 2) & 524287) << 5))
+    mut r = a64_imm(0, os_pick(2, 1, 1, 2))
+    mut r = a64(0x9100C3E1)         // add x1, sp, #48
+    mut r = a64(0xD2800002)         // mov x2, #0
+    if g_os == 1 {
+        mut r = a64(0xD2800103)     // mov x3, #8
+    }
+    mut r = a64_syscall(44)         // sigprocmask
+    mut r = a64(0x14000000)         // b .
+    mut g_cr_fail = g_code_pos
+    mut r = a64(0xF94003E0)         // ldr x0, [sp]
+    mut r = a64(0x91020000)         // add x0, x0, #128
+    mut r = a64_exit(1)
+    mut r = 0
+}
+
+// x86-64: the setup (see a64_crash_setup), a function that keeps rdi and
+// rsi.  On Linux the action names a restorer, which the kernel requires.
+fn x64_crash_setup() (r: i64)
+{
+    let i: i64 = 0
+    mut g_cr_setup = g_code_pos
+    mut r = xb(4, 0x554889E5)       // push rbp ; mov rbp, rsp
+    mut r = xb(2, 0x5756)           // push rdi ; push rsi
+    mut r = xb(4, 0x4883EC30)       // sub rsp, 48
+    // mmap(0, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
+    mut r = xb(2, 0x31FF)           // xor edi, edi
+    mut r = code8(0xBE)             // mov esi, 65536
+    mut r = code32(65536)
+    mut r = code8(0xBA)             // mov edx, 3
+    mut r = code32(3)
+    mut r = xb(2, 0x41BA)           // mov r10d, flags
+    mut r = code32(os_value(1))
+    mut r = xb(3, 0x49C7C0)         // mov r8, -1
+    mut r = code32(0 - 1)
+    mut r = xb(3, 0x4531C9)         // xor r9d, r9d
+    mut r = x64_syscall(7)
+    mut r = x64_sys_error()
+    mut r = xb(3, 0x4885C0)         // test rax, rax
+    mut r = xb(2, 0x0F88)           // js skip
+    mut r = x64_rel32(g_cr_skip)
+    // stack_t at [rsp]: the address, the size and the flags 0 (Linux:
+    // the flags, then the size)
+    mut r = xb(4, 0x48890424)       // mov [rsp], rax
+    mut r = xb(5, 0x48C7442408)     // mov qword [rsp + 8], ...
+    if g_os == 1 { mut r = code32(0) } else { mut r = code32(65536) }
+    mut r = xb(5, 0x48C7442410)     // mov qword [rsp + 16], ...
+    if g_os == 1 { mut r = code32(65536) } else { mut r = code32(0) }
+    mut r = xb(3, 0x4889E7)         // mov rdi, rsp
+    mut r = xb(2, 0x31F6)           // xor esi, esi
+    mut r = x64_syscall(41)         // sigaltstack
+    mut g_cr_skip = g_code_pos
+    // the action at [rsp]: the handler first
+    mut r = xb(3, 0x488D05)         // lea rax, [rip + handler]
+    mut r = x64_rel32(g_cr_handler)
+    mut r = xb(4, 0x48890424)       // mov [rsp], rax
+    mut r = xb(5, 0x48C7442408)     // mov qword [rsp + 8], flags
+    if g_os == 1 {
+        // SA_ONSTACK | SA_SIGINFO | SA_RESTORER, the restorer
+        mut r = code32(0x0C000004)
+        mut r = xb(3, 0x488D05)     // lea rax, [rip + restorer]
+        mut r = x64_rel32(g_cr_restorer)
+        mut r = xb(5, 0x4889442410) // mov [rsp + 16], rax
+    } else {
+        // FreeBSD: SA_ONSTACK | SA_SIGINFO (4 bytes), the mask 0
+        mut r = code32(65)
+        mut r = xb(5, 0x48C7442410) // mov qword [rsp + 16], 0
+        mut r = code32(0)
+    }
+    mut r = xb(5, 0x48C7442418)     // mov qword [rsp + 24], 0
+    mut r = code32(0)
+    mut i = 0
+    while i < 5 {
+        mut r = code8(0xBF)         // mov edi, signal
+        mut r = code32(crash_signal(i))
+        mut r = xb(3, 0x4889E6)     // mov rsi, rsp
+        mut r = xb(2, 0x31D2)       // xor edx, edx
+        if g_os == 1 {
+            mut r = xb(2, 0x41BA)   // mov r10d, 8: the size of the mask
+            mut r = code32(8)
+        }
+        mut r = x64_syscall(40)     // sigaction
+        mut i = i + 1
+    }
+    mut r = xb(4, 0x4883C430)       // add rsp, 48
+    mut r = xb(4, 0x5E5F5DC3)       // pop rsi ; pop rdi ; pop rbp ; ret
+    mut r = 0
+}
+
+// x86-64: the handler (see a64_crash_handler), with the signal in rdi,
+// the info in rsi and the context in rdx.  The context has rip, rbp and
+// rsp at 168, 120 and 160 on Linux, at 176, 88 and 200 on FreeBSD; the
+// address of the fault is in the info at 16 (Linux) or 24.  rt.crash
+// gets 0 for x30.  Behind it, as on aarch64: the default action at
+// [rsp + 8], the set at [rsp + 40], kill and sigprocmask.
+fn x64_crash_handler() (r: i64)
+{
+    mut g_cr_handler = g_code_pos
+    mut r = xb(4, 0x4883E4F0)       // and rsp, -16
+    mut r = xb(4, 0x4883EC40)       // sub rsp, 64
+    mut r = xb(4, 0x48893C24)       // mov [rsp], rdi
+    mut r = xb(3, 0x488B82)         // mov rax, [rdx + rip]
+    mut r = code32(os_pick(0, 0, 168, 176))
+    mut r = xb(5, 0x4889442408)     // mov [rsp + 8], rax
+    mut r = xb(3, 0x488B82)         // mov rax, [rdx + rbp]
+    mut r = code32(os_pick(0, 0, 120, 88))
+    mut r = xb(5, 0x4889442410)     // mov [rsp + 16], rax
+    mut r = xb(3, 0x488B82)         // mov rax, [rdx + rsp]
+    mut r = code32(os_pick(0, 0, 160, 200))
+    mut r = xb(5, 0x4889442418)     // mov [rsp + 24], rax
+    mut r = xb(5, 0x48C7442420)     // mov qword [rsp + 32], 0
+    mut r = code32(0)
+    mut r = xb(3, 0x488B46)         // mov rax, [rsi + address]
+    mut r = code8(os_pick(0, 0, 16, 24))
+    mut r = xb(5, 0x4889442428)     // mov [rsp + 40], rax
+    mut r = xb(3, 0x488D05)         // lea rax, [rip + table]
+    mut r = x64_rel32(g_lt_off)
+    mut r = xb(5, 0x4889442430)     // mov [rsp + 48], rax
+    mut r = xb(5, 0x48C7442438)     // mov qword [rsp + 56], 0
+    mut r = code32(0)
+    mut r = xb(3, 0x4889E0)         // mov rax, rsp
+    mut r = xb(2, 0x31ED)           // xor ebp, ebp
+    mut r = xb(3, 0x4531E4)         // xor r12d, r12d
+    mut r = code8(0x50)             // push rax
+    mut r = code8(0xE8)             // call rt.crash
+    mut r = x64_rel32(rtl_sym_off(253))
+    mut r = code8(0x59)             // pop rcx: the argument (rax: the signal)
+    mut r = xb(4, 0x48890424)       // mov [rsp], rax
+    mut r = xb(2, 0x31C9)           // xor ecx, ecx
+    mut r = xb(5, 0x48894C2408)     // mov [rsp + 8], rcx
+    mut r = xb(5, 0x48894C2410)     // mov [rsp + 16], rcx
+    mut r = xb(5, 0x48894C2418)     // mov [rsp + 24], rcx
+    mut r = xb(5, 0x48894C2420)     // mov [rsp + 32], rcx
+    mut r = xb(2, 0x89C7)           // mov edi, eax
+    mut r = xb(5, 0x488D742408)     // lea rsi, [rsp + 8]
+    mut r = xb(2, 0x31D2)           // xor edx, edx
+    if g_os == 1 {
+        mut r = xb(2, 0x41BA)       // mov r10d, 8: the size of the mask
+        mut r = code32(8)
+    }
+    mut r = x64_syscall(40)         // sigaction
+    mut r = xb(3, 0x8B0C24)         // mov ecx, [rsp]
+    mut r = xb(2, 0xFFC9)           // dec ecx
+    mut r = code8(0xB8)             // mov eax, 1
+    mut r = code32(1)
+    mut r = xb(3, 0x48D3E0)         // shl rax, cl
+    mut r = xb(5, 0x4889442428)     // mov [rsp + 40], rax
+    mut r = xb(5, 0x48C7442430)     // mov qword [rsp + 48], 0
+    mut r = code32(0)
+    mut r = x64_syscall(42)         // getpid
+    mut r = xb(2, 0x89C7)           // mov edi, eax
+    mut r = xb(3, 0x8B3424)         // mov esi, [rsp]
+    mut r = x64_syscall(43)         // kill
+    mut r = x64_sys_error()
+    mut r = xb(3, 0x4885C0)         // test rax, rax
+    mut r = xb(2, 0x0F85)           // jnz fail
+    mut r = x64_rel32(g_cr_fail)
+    mut r = code8(0xBF)             // mov edi, SIG_UNBLOCK
+    mut r = code32(os_pick(2, 1, 1, 2))
+    mut r = xb(5, 0x488D742428)     // lea rsi, [rsp + 40]
+    mut r = xb(2, 0x31D2)           // xor edx, edx
+    if g_os == 1 {
+        mut r = xb(2, 0x41BA)       // mov r10d, 8
+        mut r = code32(8)
+    }
+    mut r = x64_syscall(44)         // sigprocmask
+    mut r = xb(2, 0xEBFE)           // jmp .
+    mut g_cr_fail = g_code_pos
+    mut r = xb(3, 0x8B3C24)         // mov edi, [rsp]
+    mut r = xb(2, 0x81C7)           // add edi, 128
+    mut r = code32(128)
+    mut r = x64_syscall(5)
+    if g_os == 1 {
+        // the restorer: rt_sigreturn
+        mut g_cr_restorer = g_code_pos
+        mut r = code8(0xB8)         // mov eax, 15
+        mut r = code32(15)
+        mut r = xb(2, 0x0F05)       // syscall
     }
     mut r = 0
 }
@@ -7782,13 +8769,21 @@ fn x64_vk_routine(id: i64) (r: i64)
 fn vk_routines() (r: i64)
 {
     let id: i64 = 0
+    let named: i64 = 0
+    mut named = 0
     if g_vk_word == 1 {
         mut g_vk_cpu_off = g_code_pos
+        mut r = lt_pseudo("rt.vector", 1)
+        mut named = 1
         mut r = vk_put(vk_text(1, 13))
     }
     mut id = 0
     while id < 21 {
         if __mem_load(g_vk_use + id * 8) == 1 {
+            if named == 0 {
+                mut r = lt_pseudo("rt.vector", 1)
+                mut named = 1
+            }
             __mem_store(g_vk_off + id * 8, g_code_pos)
             if g_isa == 0 {
                 mut r = vk_put(vk_text(0, id))
@@ -7945,6 +8940,7 @@ fn kern_body2() (r: i64)
     mut g_pos = g_kb_pos
     mut g_line = g_kb_line
     mut g_kavx = 1
+    mut r = lt_kern_body2()
     mut r = kern_begin()
 }
 
@@ -12397,7 +13393,12 @@ fn kreg_check() (r: i64)
         } else {
             if scan_word() > 0 {
                 mut kind = 0
-                if __byte_load(g_src, g_ws) == 46 { mut kind = 1 }
+                if __byte_load(g_src, g_ws) == 46 {
+                    mut kind = 1
+                    // the place in the source changes nothing here
+                    if word_is(".line") == 1 { mut kind = 0 - 1 }
+                    if word_is(".file") == 1 { mut kind = 0 - 1 }
+                }
                 if kind == 0 {
                     if g_lp < g_le {
                         if __byte_load(g_src, g_lp) == 58 { mut kind = 2 }
@@ -13838,6 +14839,12 @@ fn pl_read() (r: i64)
             if g_lp < g_le {
                 if __byte_load(g_src, g_lp) == 58 { mut label = 1 }
             }
+            // the place in the source is no part of the loop
+            if word_is(".line") == 1 { mut label = 2 }
+            if word_is(".file") == 1 { mut label = 2 }
+            if label == 2 {
+                mut g_lp = g_le
+            } else {
             if label == 1 {
                 if part != 0 { mut r = pl_no("the form of the loop") }
                 if pl_is_label() == 0 { mut r = pl_no("the form of the loop") }
@@ -13878,6 +14885,7 @@ fn pl_read() (r: i64)
                         mut r = pl_body(op)
                     }
                 }
+            }
             }
             }
             }
@@ -19741,20 +20749,37 @@ fn rt_text() (r: i64)
     if g_rtl_bnd >= 1 { mut r = rt(".func @rt.bounds_put|param buf: i64|param pos: i64|param w: i64|param n: i64|ret r: i64|local k: i64|push_i64 0|pop_local k|push_i64 0|pop_local k|L552:|push_local k|push_local n|i64.lt|br_ifz L553|push_local buf|push_local pos|push_local k|i64.add|i64.add|push_local w|push_local k|push_i64 8|i64.mul|i64.shr|push_i64 255|i64.and|i64.store8|push_local k|push_i64 1|i64.add|pop_local k|br L552|L553:|push_local pos|push_local n|i64.add|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_bnd >= 1 { mut r = rt(".func @rt.bounds_num|param buf: i64|param pos: i64|param v: i64|ret r: i64|local n: i64|push_i64 0|pop_local n|local d: i64|push_i64 0|pop_local d|local k: i64|push_i64 0|pop_local k|push_local pos|pop_local r|push_local v|push_i64 0|i64.lt|br_ifz L554|push_local buf|push_local r|i64.add|push_i64 45|i64.store8|push_local r|push_i64 1|i64.add|pop_local r|L554:|push_local v|pop_local n|push_local n|push_i64 0|i64.gt|br_ifz L555|push_i64 0|push_local n|i64.sub|pop_local n|L555:|push_i64 1|pop_local d|push_local n|push_i64 10|i64.div|pop_local k|L556:|push_local k|push_i64 0|i64.ne|br_ifz L557|push_local d|push_i64 1|i64.add|pop_local d|push_local k|push_i64 10|i64.div|pop_local k|br L556|L557:|push_local d|pop_local k|L558:|push_local k|push_i64 0|i64.gt|br_ifz L559|push_local k|push_i64 1|i64.sub|pop_local k|push_local buf|push_local r|push_local k|i64.add|i64.add|push_i64 48|push_local n|push_i64 10|i64.rem|i64.sub|i64.store8|push_local n|push_i64 10|i64.div|pop_local n|br L558|L559:|push_local r|push_local d|i64.add|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_bnd >= 1 { mut r = rt(".func @rt.bounds_fail|param file: i64|param line: i64|param i: i64|param n: i64|ret r: i64|local buf: i64|push_i64 0|pop_local buf|local pos: i64|push_i64 0|pop_local pos|local len: i64|push_i64 0|pop_local len|local res: i64|push_i64 0|pop_local res|local kind: i64|push_i64 0|pop_local kind|push_local line|push_i64 32|i64.shr|pop_local kind|push_i64 0|pop_local len|L560:|push_local file|push_local len|i64.add|i64.load8_u|push_i64 0|i64.ne|br_ifz L561|push_local len|push_i64 1|i64.add|pop_local len|br L560|L561:|push_i64 2|push_local file|push_local len|call_builtin os_write 3|pop_local res|push_i64 4096|call_builtin os_alloc 1|pop_local buf|push_local buf|push_i64 0|push_i64 58|push_i64 1|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_local line|push_i64 4294967295|i64.and|call @rt.bounds_num 3|pop_local pos|push_local buf|push_local pos|push_i64 8250|push_i64 2|call @rt.bounds_put 4|pop_local pos|push_local kind|push_i64 5|i64.eq|br_ifz L562|push_local i|push_i64 1|i64.eq|br_ifz L563|push_local buf|push_local pos|push_i64 8315178084276987250|push_i64 8|call @rt.bounds_put 4|pop_local pos|L563:|push_local i|push_i64 2|i64.eq|br_ifz L564|push_local buf|push_local pos|push_i64 32481164592901733|push_i64 7|call @rt.bounds_put 4|pop_local pos|L564:|push_local i|push_i64 3|i64.eq|br_ifz L565|push_local buf|push_local pos|push_i64 7953754356895346281|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 116|push_i64 1|call @rt.bounds_put 4|pop_local pos|L565:|push_local i|push_i64 4|i64.eq|br_ifz L566|push_local buf|push_local pos|push_i64 128034677158753|push_i64 6|call @rt.bounds_put 4|pop_local pos|L566:|push_local i|push_i64 5|i64.eq|br_ifz L567|push_local buf|push_local pos|push_i64 7310293708491154788|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 115|push_i64 1|call @rt.bounds_put 4|pop_local pos|L567:|push_local buf|push_local pos|push_i64 8029390865643299872|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 110416888340596|push_i64 6|call @rt.bounds_put 4|pop_local pos|br L568|L562:|push_local kind|push_i64 4|i64.eq|br_ifz L569|push_local buf|push_local pos|push_i64 8245929725128634222|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 35675867324537|push_i64 6|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_local i|call @rt.bounds_num 3|pop_local pos|push_local buf|push_local pos|push_i64 8389754676365255968|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 139157512307|push_i64 5|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_local n|call @rt.bounds_num 3|pop_local pos|push_local buf|push_local pos|push_i64 126879583003168|push_i64 6|call @rt.bounds_put 4|pop_local pos|br L570|L569:|push_local kind|push_i64 3|i64.eq|br_ifz L571|push_local buf|push_local pos|push_i64 7957695010998479204|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 8030592660760257056|push_i64 8|call @rt.bounds_put 4|pop_local pos|br L572|L571:|push_local kind|push_i64 2|i64.eq|br_ifz L573|push_local buf|push_local pos|push_i64 8391086150620438898|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 2338600898515989089|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_local i|call @rt.bounds_num 3|pop_local pos|push_local buf|push_local pos|push_i64 7236832841298174496|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 139391475827|push_i64 5|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_local n|call @rt.bounds_num 3|pop_local pos|br L574|L573:|push_local kind|push_i64 1|i64.eq|br_ifz L575|push_local buf|push_local pos|push_i64 7954799936718922098|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 8292|push_i64 2|call @rt.bounds_put 4|pop_local pos|br L576|L575:|push_local buf|push_local pos|push_i64 35701469245033|push_i64 6|call @rt.bounds_put 4|pop_local pos|L576:|push_local buf|push_local pos|push_local i|call @rt.bounds_num 3|pop_local pos|push_local buf|push_local pos|push_i64 2334675642021670688|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 8027139005733560690|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 7526754601088589938|push_i64 8|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_i64 32|push_i64 1|call @rt.bounds_put 4|pop_local pos|push_local buf|push_local pos|push_local n|call @rt.bounds_num 3|pop_local pos|L574:|L572:|L570:|L568:|push_local buf|push_local pos|push_i64 10|push_i64 1|call @rt.bounds_put 4|pop_local pos|push_i64 2|push_local buf|push_local pos|call_builtin os_write 3|pop_local res|push_i64 101|call_builtin os_exit 1|pop_local res|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
-    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_pages|param n: i64|ret r: i64|local link: i64|push_i64 0|pop_local link|local p: i64|push_i64 0|pop_local p|local q: i64|push_i64 0|pop_local q|local have: i64|push_i64 0|pop_local have|local res: i64|push_i64 0|pop_local res|push_i64 0|pop_local res|call_builtin rt_data 0|push_i64 280|i64.add|pop_local link|push_local link|i64.load|pop_local p|L577:|push_local p|push_i64 0|i64.ne|br_ifz L578|push_local p|push_i64 8|i64.add|i64.load|pop_local have|push_local have|push_local n|i64.ge|br_ifz L579|push_local have|push_local n|i64.eq|br_ifz L580|push_local link|push_local p|i64.load|i64.store|br L581|L580:|push_local p|push_local n|i64.add|pop_local q|push_local q|push_local p|i64.load|i64.store|push_local q|push_i64 8|i64.add|push_local have|push_local n|i64.sub|i64.store|push_local link|push_local q|i64.store|L581:|push_local p|push_local n|call @rt.heap_zero 2|pop_local q|push_local p|pop_local res|push_i64 0|pop_local p|br L582|L579:|push_local p|pop_local link|push_local p|i64.load|pop_local p|L582:|br L577|L578:|push_local res|push_i64 0|i64.eq|br_ifz L583|push_local n|push_i64 65536|i64.div|call_builtin mem_grow 1|pop_local p|push_local p|push_i64 0|i64.lt|br_ifz L584|push_i64 0|push_i64 12|i64.sub|pop_local res|br L585|L584:|push_local p|push_i64 65536|i64.mul|pop_local res|L585:|L583:|push_local res|pop_local r|push_local r|ret|.endfunc") }
-    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_os_alloc|param n: i64|ret r: i64|push_local n|push_i64 0|i64.le|br_ifz L586|push_i64 0|push_i64 22|i64.sub|pop_local r|br L587|L586:|push_local n|push_i64 65535|i64.add|push_i64 65536|i64.div|push_i64 65536|i64.mul|call @rt.web_pages 1|pop_local r|L587:|push_local r|ret|.endfunc") }
-    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_os_release|param p: i64|param n: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local k: i64|push_i64 0|pop_local k|local size: i64|push_i64 0|pop_local size|local prev: i64|push_i64 0|pop_local prev|local q: i64|push_i64 0|pop_local q|local more: i64|push_i64 0|pop_local more|call_builtin rt_data 0|pop_local d|push_local p|push_i64 4096|i64.lt|push_local n|push_i64 0|i64.le|i64.or|push_local p|push_i64 65535|i64.and|push_i64 0|i64.ne|i64.or|br_ifz L588|push_i64 0|push_i64 22|i64.sub|pop_local r|br L589|L588:|push_local n|push_i64 65535|i64.add|push_i64 65536|i64.div|push_i64 65536|i64.mul|pop_local size|push_i64 0|pop_local prev|push_local d|push_i64 280|i64.add|i64.load|pop_local q|push_i64 1|pop_local more|L590:|push_local more|push_i64 1|i64.eq|br_ifz L591|push_i64 0|pop_local more|push_local q|push_i64 0|i64.ne|br_ifz L592|push_local q|push_local p|i64.lt|br_ifz L593|push_local q|pop_local prev|push_local q|i64.load|pop_local q|push_i64 1|pop_local more|L593:|L592:|br L590|L591:|push_local q|push_i64 0|i64.ne|br_ifz L594|push_local p|push_local size|i64.add|push_local q|i64.eq|br_ifz L595|push_local size|push_local q|push_i64 8|i64.add|i64.load|i64.add|pop_local size|push_local q|i64.load|pop_local q|L595:|L594:|push_i64 0|pop_local k|push_local prev|push_i64 0|i64.ne|br_ifz L596|push_local prev|push_local prev|push_i64 8|i64.add|i64.load|i64.add|push_local p|i64.eq|br_ifz L597|push_i64 1|pop_local k|L597:|L596:|push_local k|push_i64 1|i64.eq|br_ifz L598|push_local prev|push_i64 8|i64.add|push_local prev|push_i64 8|i64.add|i64.load|push_local size|i64.add|i64.store|push_local prev|push_local q|i64.store|br L599|L598:|push_local p|push_local q|i64.store|push_local p|push_i64 8|i64.add|push_local size|i64.store|push_local prev|push_i64 0|i64.ne|br_ifz L600|push_local prev|push_local p|i64.store|br L601|L600:|push_local d|push_i64 280|i64.add|push_local p|i64.store|L601:|L599:|push_i64 0|pop_local r|L589:|push_local r|ret|.endfunc") }
-    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_put_num|param v: i64|param nl: i64|ret r: i64|local end: i64|push_i64 0|pop_local end|local p: i64|push_i64 0|pop_local p|local n: i64|push_i64 0|pop_local n|local q: i64|push_i64 0|pop_local q|call_builtin rt_data 0|push_i64 736|i64.add|pop_local end|push_local end|pop_local p|push_local nl|push_i64 1|i64.eq|br_ifz L602|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 10|i64.store8|L602:|push_local v|pop_local n|push_local v|push_i64 0|i64.gt|br_ifz L603|push_i64 0|push_local v|i64.sub|pop_local n|L603:|push_local n|push_i64 10|i64.div|pop_local q|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 48|push_local q|push_i64 10|i64.mul|i64.add|push_local n|i64.sub|i64.store8|push_local q|pop_local n|L604:|push_local n|push_i64 0|i64.ne|br_ifz L605|push_local n|push_i64 10|i64.div|pop_local q|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 48|push_local q|push_i64 10|i64.mul|i64.add|push_local n|i64.sub|i64.store8|push_local q|pop_local n|br L604|L605:|push_local v|push_i64 0|i64.lt|br_ifz L606|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 45|i64.store8|L606:|push_i64 1|push_local p|push_local end|push_local p|i64.sub|call_builtin os_write 3|pop_local p|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
-    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_put_str|param s: i64|param nl: i64|ret r: i64|local n: i64|push_i64 0|pop_local n|push_i64 0|pop_local n|L607:|push_local s|push_local n|i64.add|i64.load8_u|push_i64 0|i64.ne|br_ifz L608|push_local n|push_i64 1|i64.add|pop_local n|br L607|L608:|push_local n|push_i64 0|i64.gt|br_ifz L609|push_i64 1|push_local s|push_local n|call_builtin os_write 3|pop_local n|L609:|push_local nl|push_i64 1|i64.eq|br_ifz L610|call_builtin rt_data 0|push_i64 735|i64.add|pop_local n|push_local n|push_i64 0|i64.add|push_i64 10|i64.store8|push_i64 1|push_local n|push_i64 1|call_builtin os_write 3|pop_local n|L610:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_put|param buf: i64|param pos: i64|param w: i64|param n: i64|ret r: i64|local k: i64|push_i64 0|pop_local k|push_i64 0|pop_local k|L577:|push_local k|push_local n|i64.lt|br_ifz L578|push_local buf|push_local pos|push_local k|i64.add|i64.add|push_local w|push_local k|push_i64 8|i64.mul|i64.shr|push_i64 255|i64.and|i64.store8|push_local k|push_i64 1|i64.add|pop_local k|br L577|L578:|push_local pos|push_local n|i64.add|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_msg|param buf: i64|param pos: i64|param k: i64|ret r: i64|push_local pos|pop_local r|push_local k|push_i64 1|i64.eq|br_ifz L579|push_local buf|push_local r|push_i64 7022359100883690867|push_i64 8|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_i64 8458153864656284020|push_i64 8|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_i64 29804|push_i64 2|call @rt.crash_put 4|pop_local r|L579:|push_local k|push_i64 2|i64.eq|br_ifz L580|push_local buf|push_local r|push_i64 8030606864216716642|push_i64 8|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_i64 114|push_i64 1|call @rt.crash_put 4|pop_local r|L580:|push_local k|push_i64 3|i64.eq|br_ifz L581|push_local buf|push_local r|push_i64 2336349403409575017|push_i64 8|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_i64 8386676065534439017|push_i64 8|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_i64 7237481|push_i64 3|call @rt.crash_put 4|pop_local r|L581:|push_local k|push_i64 4|i64.eq|br_ifz L582|push_local buf|push_local r|push_i64 1885434484|push_i64 4|call @rt.crash_put 4|pop_local r|L582:|push_local k|push_i64 5|i64.eq|br_ifz L583|push_local buf|push_local r|push_i64 8387230176444510817|push_i64 8|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_i64 8245935278387127145|push_i64 8|call @rt.crash_put 4|pop_local r|L583:|push_local k|push_i64 6|i64.eq|br_ifz L584|push_local buf|push_local r|push_i64 8534075464491299955|push_i64 8|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_i64 131320443728485|push_i64 6|call @rt.crash_put 4|pop_local r|L584:|push_local k|push_i64 7|i64.eq|br_ifz L585|push_local buf|push_local r|push_i64 9126364974639475|push_i64 7|call @rt.crash_put 4|pop_local r|L585:|push_local k|push_i64 8|i64.eq|br_ifz L586|push_local buf|push_local r|push_i64 544106784|push_i64 4|call @rt.crash_put 4|pop_local r|L586:|push_local k|push_i64 9|i64.eq|br_ifz L587|push_local buf|push_local r|push_i64 544497952|push_i64 4|call @rt.crash_put 4|pop_local r|L587:|push_local k|push_i64 10|i64.eq|br_ifz L588|push_local buf|push_local r|push_i64 8315178062515871788|push_i64 8|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_i64 8307|push_i64 2|call @rt.crash_put 4|pop_local r|L588:|push_local k|push_i64 11|i64.eq|br_ifz L589|push_local buf|push_local r|push_i64 7234307589186723872|push_i64 8|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_i64 35654393292320|push_i64 6|call @rt.crash_put 4|pop_local r|L589:|push_local k|push_i64 12|i64.eq|br_ifz L590|push_local buf|push_local r|push_i64 126879464518688|push_i64 6|call @rt.crash_put 4|pop_local r|L590:|push_local k|push_i64 13|i64.eq|br_ifz L591|push_local buf|push_local r|push_i64 539897390|push_i64 4|call @rt.crash_put 4|pop_local r|L591:|push_local k|push_i64 14|i64.eq|br_ifz L592|push_local buf|push_local r|push_i64 7017488264457055520|push_i64 8|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_i64 12998624576498796|push_i64 7|call @rt.crash_put 4|pop_local r|L592:|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_num|param buf: i64|param pos: i64|param v: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local k: i64|push_i64 0|pop_local k|local n: i64|push_i64 0|pop_local n|push_i64 1|pop_local d|push_local v|push_i64 10|i64.div|pop_local k|L593:|push_local k|push_i64 0|i64.ne|br_ifz L594|push_local d|push_i64 1|i64.add|pop_local d|push_local k|push_i64 10|i64.div|pop_local k|br L593|L594:|push_local v|pop_local n|push_local d|pop_local k|L595:|push_local k|push_i64 0|i64.gt|br_ifz L596|push_local k|push_i64 1|i64.sub|pop_local k|push_local buf|push_local pos|push_local k|i64.add|i64.add|push_i64 48|push_local n|push_i64 10|i64.rem|i64.add|i64.store8|push_local n|push_i64 10|i64.div|pop_local n|br L595|L596:|push_local pos|push_local d|i64.add|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_hex|param buf: i64|param pos: i64|param v: i64|ret r: i64|local n: i64|push_i64 0|pop_local n|local i: i64|push_i64 0|pop_local i|local d: i64|push_i64 0|pop_local d|push_local buf|push_local pos|push_i64 30768|push_i64 2|call @rt.crash_put 4|pop_local r|push_i64 16|pop_local n|L597:|push_local n|push_i64 1|i64.gt|local __dfvm_sc: i64|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L598|push_local v|push_local n|push_i64 1|i64.sub|push_i64 4|i64.mul|i64.shr|push_i64 15|i64.and|push_i64 0|i64.eq|pop_local __dfvm_sc|L598:|push_local __dfvm_sc|br_ifz L599|push_local n|push_i64 1|i64.sub|pop_local n|br L597|L599:|push_i64 0|pop_local i|L600:|push_local i|push_local n|i64.lt|br_ifz L601|push_local v|push_local n|push_i64 1|i64.sub|push_local i|i64.sub|push_i64 4|i64.mul|i64.shr|push_i64 15|i64.and|pop_local d|push_local d|push_i64 10|i64.lt|br_ifz L602|push_local buf|push_local r|i64.add|push_i64 48|push_local d|i64.add|i64.store8|br L603|L602:|push_local buf|push_local r|i64.add|push_i64 87|push_local d|i64.add|i64.store8|L603:|push_local r|push_i64 1|i64.add|pop_local r|push_local i|push_i64 1|i64.add|pop_local i|br L600|L601:|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_cstr|param buf: i64|param pos: i64|param p: i64|ret r: i64|local i: i64|push_i64 0|pop_local i|local c: i64|push_i64 0|pop_local c|push_i64 0|pop_local i|push_local p|push_i64 0|i64.add|i64.load8_u|pop_local c|L604:|push_local c|push_i64 0|i64.ne|local __dfvm_sc: i64|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L605|push_local i|push_i64 512|i64.lt|pop_local __dfvm_sc|L605:|push_local __dfvm_sc|br_ifz L606|push_local buf|push_local pos|push_local i|i64.add|i64.add|push_local c|i64.store8|push_local i|push_i64 1|i64.add|pop_local i|push_local p|push_local i|i64.add|i64.load8_u|pop_local c|br L604|L606:|push_local pos|push_local i|i64.add|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_u32|param p: i64|ret r: i64|push_local p|i64.load|push_i64 4294967295|i64.and|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_uleb|param cur: i64|ret r: i64|local p: i64|push_i64 0|pop_local p|local c: i64|push_i64 0|pop_local c|local s: i64|push_i64 0|pop_local s|push_local cur|i64.load|pop_local p|push_i64 0|pop_local r|push_i64 0|pop_local s|push_i64 128|pop_local c|L607:|push_local c|push_i64 128|i64.ge|br_ifz L608|push_local p|push_i64 0|i64.add|i64.load8_u|pop_local c|push_local p|push_i64 1|i64.add|pop_local p|push_local s|push_i64 64|i64.lt|br_ifz L609|push_local r|push_local c|push_i64 127|i64.and|push_local s|i64.shl|i64.or|pop_local r|L609:|push_local s|push_i64 7|i64.add|pop_local s|br L607|L608:|push_local cur|push_local p|i64.store|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_find|param tab: i64|param off: i64|param out: i64|ret r: i64|local n: i64|push_i64 0|pop_local n|local i: i64|push_i64 0|pop_local i|local a: i64|push_i64 0|pop_local a|local w: i64|push_i64 0|pop_local w|local z: i64|push_i64 0|pop_local z|local f: i64|push_i64 0|pop_local f|local fi: i64|push_i64 0|pop_local fi|local l: i64|push_i64 0|pop_local l|push_local out|push_i64 0|i64.store|push_local out|push_i64 8|i64.add|push_i64 0|i64.store|push_local out|push_i64 16|i64.add|push_i64 0|i64.store|push_local out|push_i64 24|i64.add|push_local tab|push_local tab|push_i64 28|i64.add|call @rt.crash_u32 1|i64.add|i64.store|push_local tab|push_i64 16|i64.add|call @rt.crash_u32 1|pop_local n|push_i64 0|pop_local r|push_i64 0|pop_local i|L610:|push_local i|push_local n|i64.lt|br_ifz L611|push_local a|push_local out|push_i64 24|i64.add|call @rt.crash_uleb 1|i64.add|pop_local a|push_local out|push_i64 24|i64.add|call @rt.crash_uleb 1|pop_local w|push_local w|push_i64 1|i64.shr|pop_local z|push_local z|push_i64 1|i64.and|push_i64 0|i64.eq|br_ifz L612|push_local l|push_local z|push_i64 1|i64.shr|i64.add|pop_local l|br L613|L612:|push_local l|push_local z|push_i64 1|i64.shr|i64.sub|push_i64 1|i64.sub|pop_local l|L613:|push_local w|push_i64 1|i64.and|push_i64 1|i64.eq|br_ifz L614|push_local out|push_i64 24|i64.add|call @rt.crash_uleb 1|pop_local f|push_local out|push_i64 24|i64.add|call @rt.crash_uleb 1|pop_local fi|L614:|push_local a|push_local off|i64.gt|br_ifz L615|push_local n|pop_local i|br L616|L615:|push_local out|push_local f|i64.store|push_local out|push_i64 8|i64.add|push_local fi|i64.store|push_local out|push_i64 16|i64.add|push_local l|i64.store|push_i64 1|pop_local r|L616:|push_local i|push_i64 1|i64.add|pop_local i|br L610|L611:|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_fn|param tab: i64|param k: i64|param what: i64|ret r: i64|local e: i64|push_i64 0|pop_local e|push_local tab|push_local tab|push_i64 20|i64.add|call @rt.crash_u32 1|i64.add|push_local k|push_i64 8|i64.mul|i64.add|pop_local e|push_local e|call @rt.crash_u32 1|pop_local r|push_local what|push_i64 0|i64.eq|br_ifz L617|push_local tab|push_local tab|push_i64 32|i64.add|call @rt.crash_u32 1|i64.add|push_local e|push_i64 4|i64.add|call @rt.crash_u32 1|push_i64 2|i64.shr|i64.add|pop_local r|L617:|push_local what|push_i64 1|i64.eq|br_ifz L618|push_local e|push_i64 4|i64.add|call @rt.crash_u32 1|push_i64 3|i64.and|pop_local r|L618:|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_file|param tab: i64|param k: i64|ret r: i64|push_local tab|push_local tab|push_i64 32|i64.add|call @rt.crash_u32 1|i64.add|push_local tab|push_local tab|push_i64 24|i64.add|call @rt.crash_u32 1|i64.add|push_local k|push_i64 4|i64.mul|i64.add|call @rt.crash_u32 1|i64.add|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_in|param tab: i64|param a: i64|ret r: i64|push_i64 0|pop_local r|push_local a|push_local tab|push_local tab|push_i64 4|i64.add|call @rt.crash_u32 1|i64.sub|i64.ge|local __dfvm_sc: i64|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L619|push_local a|push_local tab|i64.lt|pop_local __dfvm_sc|L619:|push_local __dfvm_sc|br_ifz L620|push_i64 1|pop_local r|L620:|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_flags|param tab: i64|param a: i64|param out: i64|ret r: i64|push_i64 0|push_i64 1|i64.sub|pop_local r|push_local tab|push_local a|call @rt.crash_in 2|push_i64 1|i64.eq|br_ifz L621|push_local tab|push_local a|push_local tab|push_local tab|push_i64 4|i64.add|call @rt.crash_u32 1|i64.sub|i64.sub|push_local out|call @rt.crash_find 3|push_i64 1|i64.eq|br_ifz L622|push_local out|i64.load|push_i64 0|i64.gt|br_ifz L623|push_local tab|push_local out|i64.load|push_i64 1|i64.sub|push_i64 1|call @rt.crash_fn 3|pop_local r|L623:|L622:|L621:|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_where|param buf: i64|param pos: i64|param tab: i64|param a: i64|param out: i64|ret r: i64|local found: i64|push_i64 0|pop_local found|push_i64 0|pop_local found|push_local tab|push_local a|call @rt.crash_in 2|push_i64 1|i64.eq|br_ifz L624|push_local tab|push_local a|push_local tab|push_local tab|push_i64 4|i64.add|call @rt.crash_u32 1|i64.sub|i64.sub|push_local out|call @rt.crash_find 3|pop_local found|L624:|push_local found|push_i64 1|i64.eq|local __dfvm_sc: i64|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L625|push_local out|i64.load|push_i64 0|i64.gt|pop_local __dfvm_sc|L625:|push_local __dfvm_sc|br_ifz L626|push_local buf|push_local pos|push_local tab|push_local out|i64.load|push_i64 1|i64.sub|push_i64 0|call @rt.crash_fn 3|call @rt.crash_cstr 3|pop_local r|push_local out|push_i64 8|i64.add|i64.load|push_i64 0|i64.gt|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L627|push_local out|push_i64 16|i64.add|i64.load|push_i64 0|i64.gt|pop_local __dfvm_sc|L627:|push_local __dfvm_sc|br_ifz L628|push_local buf|push_local r|push_i64 10272|push_i64 2|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_local tab|push_local out|push_i64 8|i64.add|i64.load|push_i64 1|i64.sub|call @rt.crash_file 2|call @rt.crash_cstr 3|pop_local r|push_local buf|push_local r|push_i64 58|push_i64 1|call @rt.crash_put 4|pop_local r|push_local buf|push_local r|push_local out|push_i64 16|i64.add|i64.load|call @rt.crash_num 3|pop_local r|push_local buf|push_local r|push_i64 41|push_i64 1|call @rt.crash_put 4|pop_local r|L628:|br L629|L626:|push_local buf|push_local pos|push_local a|call @rt.crash_hex 3|pop_local r|L629:|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_entry|param buf: i64|param pos: i64|param tab: i64|param ra: i64|param cnt: i64|param st: i64|ret r: i64|local tmp: i64|push_i64 0|pop_local tmp|local n: i64|push_i64 0|pop_local n|local i: i64|push_i64 0|pop_local i|push_local st|push_i64 16|i64.add|i64.load|pop_local tmp|push_local ra|push_i64 0|i64.eq|br_ifz L630|push_local tmp|push_i64 0|push_i64 13|call @rt.crash_msg 3|pop_local n|push_local tmp|push_local n|push_local cnt|call @rt.crash_num 3|pop_local n|push_local tmp|push_local n|push_i64 14|call @rt.crash_msg 3|pop_local n|br L631|L630:|push_local tmp|push_i64 0|push_local tab|push_local ra|push_i64 1|i64.sub|push_local st|push_i64 32|i64.add|call @rt.crash_where 5|pop_local n|push_local cnt|push_i64 1|i64.gt|br_ifz L632|push_local tmp|push_local n|push_i64 32|push_i64 1|call @rt.crash_put 4|pop_local n|push_local tmp|push_local n|push_local cnt|call @rt.crash_num 3|pop_local n|push_local tmp|push_local n|push_i64 12|call @rt.crash_msg 3|pop_local n|L632:|L631:|push_local pos|pop_local r|push_local st|push_i64 8|i64.add|i64.load|push_i64 0|i64.eq|br_ifz L633|push_local buf|push_local r|push_i64 11|call @rt.crash_msg 3|pop_local r|br L634|L633:|push_local buf|push_local r|push_i64 44|push_i64 1|call @rt.crash_put 4|pop_local r|push_local r|push_local st|i64.load|i64.sub|push_i64 1|i64.add|push_local n|i64.add|push_i64 78|i64.gt|br_ifz L635|push_local buf|push_local r|push_i64 10|push_i64 1|call @rt.crash_put 4|pop_local r|push_local st|push_local r|i64.store|push_local buf|push_local r|push_i64 538976288|push_i64 4|call @rt.crash_put 4|pop_local r|br L636|L635:|push_local buf|push_local r|push_i64 32|push_i64 1|call @rt.crash_put 4|pop_local r|L636:|L634:|push_i64 0|pop_local i|L637:|push_local i|push_local n|i64.lt|br_ifz L638|push_local buf|push_local r|push_local i|i64.add|i64.add|push_local tmp|push_local i|i64.add|i64.load8_u|i64.store8|push_local i|push_i64 1|i64.add|pop_local i|br L637|L638:|push_local r|push_local n|i64.add|pop_local r|push_local st|push_i64 8|i64.add|push_local st|push_i64 8|i64.add|i64.load|push_i64 1|i64.add|i64.store|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_done|param buf: i64|param pos: i64|param tab: i64|param ra: i64|param cnt: i64|param st: i64|ret r: i64|local ne: i64|push_i64 0|pop_local ne|local slot: i64|push_i64 0|pop_local slot|push_local pos|pop_local r|push_local st|push_i64 64|i64.add|i64.load|pop_local ne|push_local ne|push_i64 20|i64.lt|br_ifz L639|push_local buf|push_local pos|push_local tab|push_local ra|push_local cnt|push_local st|call @rt.crash_entry 6|pop_local r|br L640|L639:|push_local st|push_i64 128|i64.add|push_local ne|push_i64 20|i64.sub|push_i64 4|i64.rem|push_i64 16|i64.mul|i64.add|pop_local slot|push_local ne|push_i64 24|i64.ge|br_ifz L641|push_local st|push_i64 72|i64.add|push_local st|push_i64 72|i64.add|i64.load|push_local slot|push_i64 8|i64.add|i64.load|i64.add|i64.store|L641:|push_local slot|push_local ra|i64.store|push_local slot|push_i64 8|i64.add|push_local cnt|i64.store|L640:|push_local st|push_i64 64|i64.add|push_local ne|push_i64 1|i64.add|i64.store|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash_frame|param fp: i64|param sp: i64|ret r: i64|push_i64 0|pop_local r|push_local fp|push_i64 0|i64.ne|local __dfvm_sc: i64|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L642|push_local fp|push_i64 7|i64.and|push_i64 0|i64.eq|pop_local __dfvm_sc|L642:|push_local __dfvm_sc|br_ifz L643|push_local fp|push_local sp|i64.ge|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L644|push_local fp|push_local sp|i64.sub|push_i64 1073741824|i64.lt|pop_local __dfvm_sc|L644:|push_local __dfvm_sc|br_ifz L645|push_i64 1|pop_local r|L645:|L643:|push_local r|ret|.endfunc") }
+    if g_rtl_crash >= 1 { mut r = rt(".func @rt.crash|param info: i64|ret r: i64|local sig: i64|push_i64 0|pop_local sig|local pc: i64|push_i64 0|pop_local pc|local fp: i64|push_i64 0|pop_local fp|local sp: i64|push_i64 0|pop_local sp|local lr: i64|push_i64 0|pop_local lr|local addr: i64|push_i64 0|pop_local addr|local tab: i64|push_i64 0|pop_local tab|local base: i64|push_i64 0|pop_local base|local buf: i64|push_i64 0|pop_local buf|local st: i64|push_i64 0|pop_local st|local pos: i64|push_i64 0|pop_local pos|local found: i64|push_i64 0|pop_local found|local fault: i64|push_i64 0|pop_local fault|local over: i64|push_i64 0|pop_local over|local k: i64|push_i64 0|pop_local k|local leaf: i64|push_i64 0|pop_local leaf|local start: i64|push_i64 0|pop_local start|local ra: i64|push_i64 0|pop_local ra|local nfp: i64|push_i64 0|pop_local nfp|local prev: i64|push_i64 0|pop_local prev|local cnt: i64|push_i64 0|pop_local cnt|local steps: i64|push_i64 0|pop_local steps|local ne: i64|push_i64 0|pop_local ne|local res: i64|push_i64 0|pop_local res|push_local info|i64.load|pop_local sig|push_local info|push_i64 8|i64.add|i64.load|pop_local pc|push_local info|push_i64 16|i64.add|i64.load|pop_local fp|push_local info|push_i64 24|i64.add|i64.load|pop_local sp|push_local info|push_i64 32|i64.add|i64.load|pop_local lr|push_local info|push_i64 40|i64.add|i64.load|pop_local addr|push_local info|push_i64 48|i64.add|i64.load|pop_local tab|push_local tab|push_local tab|push_i64 4|i64.add|call @rt.crash_u32 1|i64.sub|pop_local base|push_i64 65536|call_builtin os_alloc 1|pop_local buf|push_i64 4096|call_builtin os_alloc 1|pop_local st|push_local st|push_i64 16|i64.add|push_i64 4096|call_builtin os_alloc 1|i64.store|push_i64 0|pop_local found|push_local tab|push_local pc|call @rt.crash_in 2|push_i64 1|i64.eq|br_ifz L646|push_local tab|push_local pc|push_local base|i64.sub|push_local st|push_i64 32|i64.add|call @rt.crash_find 3|pop_local found|L646:|push_i64 0|pop_local leaf|push_i64 0|push_i64 1|i64.sub|pop_local start|push_local found|push_i64 1|i64.eq|local __dfvm_sc: i64|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L647|push_local st|push_i64 32|i64.add|i64.load|push_i64 0|i64.gt|pop_local __dfvm_sc|L647:|push_local __dfvm_sc|br_ifz L648|push_local tab|push_local st|push_i64 32|i64.add|i64.load|push_i64 1|i64.sub|push_i64 1|call @rt.crash_fn 3|push_i64 1|i64.and|pop_local leaf|push_local tab|push_local st|push_i64 32|i64.add|i64.load|push_i64 1|i64.sub|push_i64 2|call @rt.crash_fn 3|pop_local start|push_local pc|push_local base|i64.sub|push_local start|i64.eq|br_ifz L649|push_i64 1|pop_local leaf|L649:|L648:|push_i64 0|pop_local fault|push_local sig|push_i64 11|i64.eq|pop_local __dfvm_sc|push_local __dfvm_sc|br_if L650|push_local sig|push_i64 7|i64.eq|pop_local __dfvm_sc|L650:|push_local __dfvm_sc|pop_local __dfvm_sc|push_local __dfvm_sc|br_if L651|push_local sig|push_i64 10|i64.eq|pop_local __dfvm_sc|L651:|push_local __dfvm_sc|br_ifz L652|push_i64 1|pop_local fault|L652:|push_i64 0|pop_local over|push_local fault|push_i64 1|i64.eq|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L653|push_local addr|push_local sp|push_i64 65536|i64.sub|i64.ge|pop_local __dfvm_sc|L653:|push_local __dfvm_sc|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L654|push_local addr|push_local sp|push_i64 1048576|i64.add|i64.lt|pop_local __dfvm_sc|L654:|push_local __dfvm_sc|br_ifz L655|push_i64 1|pop_local over|L655:|push_i64 0|pop_local ra|push_local leaf|push_i64 1|i64.eq|br_ifz L656|call_builtin target_cpu 0|push_i64 0|i64.eq|br_ifz L657|push_local lr|pop_local ra|br L658|L657:|push_local over|push_i64 0|i64.eq|pop_local __dfvm_sc|push_local __dfvm_sc|br_if L659|push_local pc|push_local base|i64.sub|push_local start|i64.eq|pop_local __dfvm_sc|L659:|push_local __dfvm_sc|br_ifz L660|push_local sp|i64.load|pop_local ra|L660:|L658:|push_local tab|push_local ra|call @rt.crash_in 2|push_i64 0|i64.eq|br_ifz L661|push_i64 0|pop_local ra|L661:|L656:|push_local ra|push_i64 0|i64.eq|br_ifz L662|push_local fp|push_local sp|call @rt.crash_frame 2|push_i64 1|i64.eq|br_ifz L663|push_local fp|push_i64 8|i64.add|i64.load|pop_local ra|push_local fp|i64.load|pop_local nfp|push_local nfp|push_i64 0|i64.ne|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L664|push_local nfp|push_local fp|i64.le|pop_local __dfvm_sc|L664:|push_local __dfvm_sc|br_ifz L665|push_i64 0|pop_local nfp|L665:|push_local nfp|pop_local fp|L663:|L662:|push_i64 0|pop_local pos|push_i64 0|pop_local k|push_local found|push_i64 1|i64.eq|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L666|push_local st|push_i64 40|i64.add|i64.load|push_i64 0|i64.gt|pop_local __dfvm_sc|L666:|push_local __dfvm_sc|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L667|push_local st|push_i64 48|i64.add|i64.load|push_i64 0|i64.gt|pop_local __dfvm_sc|L667:|push_local __dfvm_sc|br_ifz L668|push_i64 1|pop_local k|br L669|L668:|push_local tab|push_local ra|call @rt.crash_in 2|push_i64 1|i64.eq|br_ifz L670|push_local tab|push_local ra|push_i64 1|i64.sub|push_local base|i64.sub|push_local st|push_i64 32|i64.add|call @rt.crash_find 3|push_i64 1|i64.eq|br_ifz L671|push_local st|push_i64 40|i64.add|i64.load|push_i64 0|i64.gt|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L672|push_local st|push_i64 48|i64.add|i64.load|push_i64 0|i64.gt|pop_local __dfvm_sc|L672:|push_local __dfvm_sc|br_ifz L673|push_i64 1|pop_local k|L673:|L671:|L670:|L669:|push_local k|push_i64 1|i64.eq|br_ifz L674|push_local buf|push_local pos|push_local tab|push_local st|push_i64 40|i64.add|i64.load|push_i64 1|i64.sub|call @rt.crash_file 2|call @rt.crash_cstr 3|pop_local pos|push_local buf|push_local pos|push_i64 58|push_i64 1|call @rt.crash_put 4|pop_local pos|push_local buf|push_local pos|push_local st|push_i64 48|i64.add|i64.load|call @rt.crash_num 3|pop_local pos|push_local buf|push_local pos|push_i64 8250|push_i64 2|call @rt.crash_put 4|pop_local pos|L674:|push_i64 0|pop_local k|push_local sig|push_i64 11|i64.eq|br_ifz L675|push_i64 1|pop_local k|L675:|push_local sig|push_i64 7|i64.eq|pop_local __dfvm_sc|push_local __dfvm_sc|br_if L676|push_local sig|push_i64 10|i64.eq|pop_local __dfvm_sc|L676:|push_local __dfvm_sc|br_ifz L677|push_i64 2|pop_local k|L677:|push_local over|push_i64 1|i64.eq|br_ifz L678|push_i64 6|pop_local k|L678:|push_local sig|push_i64 4|i64.eq|br_ifz L679|push_i64 3|pop_local k|L679:|push_local sig|push_i64 5|i64.eq|br_ifz L680|push_i64 4|pop_local k|L680:|push_local sig|push_i64 8|i64.eq|br_ifz L681|push_i64 5|pop_local k|L681:|push_local k|push_i64 0|i64.eq|br_ifz L682|push_local buf|push_local pos|push_i64 7|call @rt.crash_msg 3|pop_local pos|push_local buf|push_local pos|push_local sig|call @rt.crash_num 3|pop_local pos|br L683|L682:|push_local buf|push_local pos|push_local k|call @rt.crash_msg 3|pop_local pos|L683:|push_i64 0|pop_local found|push_local tab|push_local pc|call @rt.crash_in 2|push_i64 1|i64.eq|br_ifz L684|push_local tab|push_local pc|push_local base|i64.sub|push_local st|push_i64 32|i64.add|call @rt.crash_find 3|pop_local found|L684:|push_local found|push_i64 1|i64.eq|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L685|push_local st|push_i64 32|i64.add|i64.load|push_i64 0|i64.gt|pop_local __dfvm_sc|L685:|push_local __dfvm_sc|br_ifz L686|push_local buf|push_local pos|push_i64 8|call @rt.crash_msg 3|pop_local pos|push_local buf|push_local pos|push_local tab|push_local st|push_i64 32|i64.add|i64.load|push_i64 1|i64.sub|push_i64 0|call @rt.crash_fn 3|call @rt.crash_cstr 3|pop_local pos|br L687|L686:|push_local buf|push_local pos|push_i64 9|call @rt.crash_msg 3|pop_local pos|push_local buf|push_local pos|push_local pc|call @rt.crash_hex 3|pop_local pos|L687:|push_local fault|push_i64 1|i64.eq|br_ifz L688|push_local buf|push_local pos|push_i64 10|call @rt.crash_msg 3|pop_local pos|push_local buf|push_local pos|push_local addr|call @rt.crash_hex 3|pop_local pos|L688:|push_local buf|push_local pos|push_i64 10|push_i64 1|call @rt.crash_put 4|pop_local pos|push_i64 2|push_local buf|push_local pos|call_builtin os_write 3|pop_local res|push_i64 0|pop_local prev|push_i64 0|pop_local cnt|push_i64 0|pop_local steps|push_i64 0|pop_local pos|push_local st|push_i64 0|i64.store|L689:|push_local ra|push_i64 0|i64.ne|br_ifz L690|push_local tab|push_local ra|push_i64 1|i64.sub|push_local st|push_i64 32|i64.add|call @rt.crash_flags 3|pop_local k|push_local k|push_i64 0|i64.lt|br_ifz L691|push_i64 0|pop_local ra|br L692|L691:|push_local k|push_i64 2|i64.and|push_i64 2|i64.eq|br_ifz L693|push_i64 0|pop_local ra|br L694|L693:|push_local ra|push_local prev|i64.eq|br_ifz L695|push_local cnt|push_i64 1|i64.add|pop_local cnt|br L696|L695:|push_local cnt|push_i64 0|i64.gt|br_ifz L697|push_local buf|push_local pos|push_local tab|push_local prev|push_local cnt|push_local st|call @rt.crash_done 6|pop_local pos|L697:|push_local ra|pop_local prev|push_i64 1|pop_local cnt|L696:|push_i64 0|pop_local ra|push_local fp|push_local sp|call @rt.crash_frame 2|push_i64 1|i64.eq|br_ifz L698|push_local fp|push_i64 8|i64.add|i64.load|pop_local ra|push_local fp|i64.load|pop_local nfp|push_local nfp|push_i64 0|i64.ne|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L699|push_local nfp|push_local fp|i64.le|pop_local __dfvm_sc|L699:|push_local __dfvm_sc|br_ifz L700|push_i64 0|pop_local nfp|L700:|push_local nfp|pop_local fp|L698:|push_local steps|push_i64 1|i64.add|pop_local steps|push_local steps|push_i64 100000000|i64.gt|br_ifz L701|push_i64 0|pop_local ra|L701:|L694:|L692:|br L689|L690:|push_local cnt|push_i64 0|i64.gt|br_ifz L702|push_local buf|push_local pos|push_local tab|push_local prev|push_local cnt|push_local st|call @rt.crash_done 6|pop_local pos|L702:|push_local st|push_i64 64|i64.add|i64.load|pop_local ne|push_local ne|push_i64 20|i64.gt|br_ifz L703|push_local st|push_i64 72|i64.add|i64.load|push_i64 0|i64.gt|br_ifz L704|push_local buf|push_local pos|push_local tab|push_i64 0|push_local st|push_i64 72|i64.add|i64.load|push_local st|call @rt.crash_entry 6|pop_local pos|L704:|push_i64 0|pop_local k|L705:|push_local k|push_i64 4|i64.lt|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L706|push_local k|push_local ne|push_i64 20|i64.sub|i64.lt|pop_local __dfvm_sc|L706:|push_local __dfvm_sc|br_ifz L707|push_local ne|push_i64 24|i64.gt|br_ifz L708|push_local st|push_i64 128|i64.add|push_local ne|push_i64 20|i64.sub|push_local k|i64.add|push_i64 4|i64.rem|push_i64 16|i64.mul|i64.add|pop_local cnt|br L709|L708:|push_local st|push_i64 128|i64.add|push_local k|push_i64 16|i64.mul|i64.add|pop_local cnt|L709:|push_local buf|push_local pos|push_local tab|push_local cnt|i64.load|push_local cnt|push_i64 8|i64.add|i64.load|push_local st|call @rt.crash_entry 6|pop_local pos|push_local k|push_i64 1|i64.add|pop_local k|br L705|L707:|L703:|push_local pos|push_i64 0|i64.gt|br_ifz L710|push_local buf|push_local pos|push_i64 10|push_i64 1|call @rt.crash_put 4|pop_local pos|push_i64 2|push_local buf|push_local pos|call_builtin os_write 3|pop_local res|L710:|push_local sig|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_pages|param n: i64|ret r: i64|local link: i64|push_i64 0|pop_local link|local p: i64|push_i64 0|pop_local p|local q: i64|push_i64 0|pop_local q|local have: i64|push_i64 0|pop_local have|local res: i64|push_i64 0|pop_local res|push_i64 0|pop_local res|call_builtin rt_data 0|push_i64 280|i64.add|pop_local link|push_local link|i64.load|pop_local p|L711:|push_local p|push_i64 0|i64.ne|br_ifz L712|push_local p|push_i64 8|i64.add|i64.load|pop_local have|push_local have|push_local n|i64.ge|br_ifz L713|push_local have|push_local n|i64.eq|br_ifz L714|push_local link|push_local p|i64.load|i64.store|br L715|L714:|push_local p|push_local n|i64.add|pop_local q|push_local q|push_local p|i64.load|i64.store|push_local q|push_i64 8|i64.add|push_local have|push_local n|i64.sub|i64.store|push_local link|push_local q|i64.store|L715:|push_local p|push_local n|call @rt.heap_zero 2|pop_local q|push_local p|pop_local res|push_i64 0|pop_local p|br L716|L713:|push_local p|pop_local link|push_local p|i64.load|pop_local p|L716:|br L711|L712:|push_local res|push_i64 0|i64.eq|br_ifz L717|push_local n|push_i64 65536|i64.div|call_builtin mem_grow 1|pop_local p|push_local p|push_i64 0|i64.lt|br_ifz L718|push_i64 0|push_i64 12|i64.sub|pop_local res|br L719|L718:|push_local p|push_i64 65536|i64.mul|pop_local res|L719:|L717:|push_local res|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_os_alloc|param n: i64|ret r: i64|push_local n|push_i64 0|i64.le|br_ifz L720|push_i64 0|push_i64 22|i64.sub|pop_local r|br L721|L720:|push_local n|push_i64 65535|i64.add|push_i64 65536|i64.div|push_i64 65536|i64.mul|call @rt.web_pages 1|pop_local r|L721:|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_os_release|param p: i64|param n: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local k: i64|push_i64 0|pop_local k|local size: i64|push_i64 0|pop_local size|local prev: i64|push_i64 0|pop_local prev|local q: i64|push_i64 0|pop_local q|local more: i64|push_i64 0|pop_local more|call_builtin rt_data 0|pop_local d|push_local p|push_i64 4096|i64.lt|push_local n|push_i64 0|i64.le|i64.or|push_local p|push_i64 65535|i64.and|push_i64 0|i64.ne|i64.or|br_ifz L722|push_i64 0|push_i64 22|i64.sub|pop_local r|br L723|L722:|push_local n|push_i64 65535|i64.add|push_i64 65536|i64.div|push_i64 65536|i64.mul|pop_local size|push_i64 0|pop_local prev|push_local d|push_i64 280|i64.add|i64.load|pop_local q|push_i64 1|pop_local more|L724:|push_local more|push_i64 1|i64.eq|br_ifz L725|push_i64 0|pop_local more|push_local q|push_i64 0|i64.ne|br_ifz L726|push_local q|push_local p|i64.lt|br_ifz L727|push_local q|pop_local prev|push_local q|i64.load|pop_local q|push_i64 1|pop_local more|L727:|L726:|br L724|L725:|push_local q|push_i64 0|i64.ne|br_ifz L728|push_local p|push_local size|i64.add|push_local q|i64.eq|br_ifz L729|push_local size|push_local q|push_i64 8|i64.add|i64.load|i64.add|pop_local size|push_local q|i64.load|pop_local q|L729:|L728:|push_i64 0|pop_local k|push_local prev|push_i64 0|i64.ne|br_ifz L730|push_local prev|push_local prev|push_i64 8|i64.add|i64.load|i64.add|push_local p|i64.eq|br_ifz L731|push_i64 1|pop_local k|L731:|L730:|push_local k|push_i64 1|i64.eq|br_ifz L732|push_local prev|push_i64 8|i64.add|push_local prev|push_i64 8|i64.add|i64.load|push_local size|i64.add|i64.store|push_local prev|push_local q|i64.store|br L733|L732:|push_local p|push_local q|i64.store|push_local p|push_i64 8|i64.add|push_local size|i64.store|push_local prev|push_i64 0|i64.ne|br_ifz L734|push_local prev|push_local p|i64.store|br L735|L734:|push_local d|push_i64 280|i64.add|push_local p|i64.store|L735:|L733:|push_i64 0|pop_local r|L723:|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_put_num|param v: i64|param nl: i64|ret r: i64|local end: i64|push_i64 0|pop_local end|local p: i64|push_i64 0|pop_local p|local n: i64|push_i64 0|pop_local n|local q: i64|push_i64 0|pop_local q|call_builtin rt_data 0|push_i64 736|i64.add|pop_local end|push_local end|pop_local p|push_local nl|push_i64 1|i64.eq|br_ifz L736|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 10|i64.store8|L736:|push_local v|pop_local n|push_local v|push_i64 0|i64.gt|br_ifz L737|push_i64 0|push_local v|i64.sub|pop_local n|L737:|push_local n|push_i64 10|i64.div|pop_local q|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 48|push_local q|push_i64 10|i64.mul|i64.add|push_local n|i64.sub|i64.store8|push_local q|pop_local n|L738:|push_local n|push_i64 0|i64.ne|br_ifz L739|push_local n|push_i64 10|i64.div|pop_local q|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 48|push_local q|push_i64 10|i64.mul|i64.add|push_local n|i64.sub|i64.store8|push_local q|pop_local n|br L738|L739:|push_local v|push_i64 0|i64.lt|br_ifz L740|push_local p|push_i64 1|i64.sub|pop_local p|push_local p|push_i64 0|i64.add|push_i64 45|i64.store8|L740:|push_i64 1|push_local p|push_local end|push_local p|i64.sub|call_builtin os_write 3|pop_local p|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_put_str|param s: i64|param nl: i64|ret r: i64|local n: i64|push_i64 0|pop_local n|push_i64 0|pop_local n|L741:|push_local s|push_local n|i64.add|i64.load8_u|push_i64 0|i64.ne|br_ifz L742|push_local n|push_i64 1|i64.add|pop_local n|br L741|L742:|push_local n|push_i64 0|i64.gt|br_ifz L743|push_i64 1|push_local s|push_local n|call_builtin os_write 3|pop_local n|L743:|push_local nl|push_i64 1|i64.eq|br_ifz L744|call_builtin rt_data 0|push_i64 735|i64.add|pop_local n|push_local n|push_i64 0|i64.add|push_i64 10|i64.store8|push_i64 1|push_local n|push_i64 1|call_builtin os_write 3|pop_local n|L744:|push_i64 0|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_web >= 1 { mut r = rt(".func @rt.web_println_i64|param v: i64|ret r: i64|push_local v|push_i64 1|call @rt.web_put_num 2|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_web >= 1 { mut r = rt(".func @rt.web_print_i64|param v: i64|ret r: i64|push_local v|push_i64 0|call @rt.web_put_num 2|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_web >= 1 { mut r = rt(".func @rt.web_println_str|param s: i64|ret r: i64|push_local s|push_i64 1|call @rt.web_put_str 2|pop_local r|push_local r|ret|.endfunc") }
     if g_rtl_web >= 1 { mut r = rt(".func @rt.web_print_str|param s: i64|ret r: i64|push_local s|push_i64 0|call @rt.web_put_str 2|pop_local r|push_local r|ret|.endfunc") }
-    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_str_eq|param a: i64|param b: i64|ret r: i64|local i: i64|push_i64 0|pop_local i|local c: i64|push_i64 0|pop_local c|local res: i64|push_i64 0|pop_local res|push_i64 0|pop_local i|push_i64 1|pop_local c|push_i64 1|pop_local res|push_local a|push_local b|i64.eq|br_ifz L611|push_i64 0|pop_local c|L611:|push_local c|push_i64 1|i64.eq|local __dfvm_sc: i64|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L612|push_local a|push_i64 0|i64.eq|pop_local __dfvm_sc|push_local __dfvm_sc|br_if L613|push_local b|push_i64 0|i64.eq|pop_local __dfvm_sc|L613:|push_local __dfvm_sc|pop_local __dfvm_sc|L612:|push_local __dfvm_sc|br_ifz L614|push_i64 0|pop_local res|push_i64 0|pop_local c|L614:|L615:|push_local c|push_i64 0|i64.ne|br_ifz L616|push_local a|push_local i|i64.add|i64.load8_u|pop_local c|push_local c|push_local b|push_local i|i64.add|i64.load8_u|i64.ne|br_ifz L617|push_i64 0|pop_local res|push_i64 0|pop_local c|L617:|push_local i|push_i64 1|i64.add|pop_local i|br L615|L616:|push_local res|pop_local r|push_local r|ret|.endfunc") }
-    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_os_map_file|param fd: i64|param size: i64|ret r: i64|local p: i64|push_i64 0|pop_local p|local n: i64|push_i64 0|pop_local n|local k: i64|push_i64 0|pop_local k|push_local size|call @rt.web_os_alloc 1|pop_local p|push_i64 0|pop_local k|push_local p|push_i64 0|i64.gt|br_ifz L618|push_local fd|push_i64 0|push_i64 0|call_builtin os_seek 3|pop_local k|push_i64 1|pop_local k|push_i64 0|pop_local n|L619:|push_local k|push_i64 0|i64.gt|br_ifz L620|push_local fd|push_local p|push_local n|i64.add|push_local size|push_local n|i64.sub|call_builtin os_read 3|pop_local k|push_local k|push_i64 0|i64.gt|br_ifz L621|push_local n|push_local k|i64.add|pop_local n|L621:|push_local n|push_local size|i64.ge|br_ifz L622|push_i64 0|pop_local k|L622:|br L619|L620:|push_local k|push_i64 0|i64.lt|br_ifz L623|push_local p|push_local size|call @rt.web_os_release 2|pop_local n|push_local k|pop_local p|L623:|L618:|push_local p|pop_local r|push_local r|ret|.endfunc") }
-    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_coro_create|param f: i64|param n: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local size: i64|push_i64 0|pop_local size|local c: i64|push_i64 0|pop_local c|call_builtin rt_data 0|pop_local d|push_i64 0|pop_local c|push_local f|push_i64 0|i64.gt|push_local f|push_local d|push_i64 256|i64.add|i64.load|i64.le|i64.and|br_ifz L624|push_local d|push_i64 1024|i64.add|push_local f|push_i64 8|i64.mul|i64.add|i64.load|pop_local size|push_local size|push_i64 0|i64.gt|br_ifz L625|push_i64 72|push_local n|push_i64 8|i64.mul|i64.add|push_i64 136|i64.add|push_local size|i64.le|br_ifz L626|push_local size|call @rt.alloc 1|pop_local c|push_local c|push_i64 0|i64.gt|br_ifz L627|push_local c|push_i64 8|i64.add|push_local f|i64.store|br L628|L627:|push_i64 0|pop_local c|L628:|L626:|L625:|L624:|push_local c|pop_local r|push_local r|ret|.endfunc") }
-    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_stuck|param c: i64|ret r: i64|local kind: i64|push_i64 0|pop_local kind|local ch: i64|push_i64 0|pop_local ch|push_local c|push_i64 32|i64.add|i64.load|pop_local kind|push_i64 0|pop_local r|push_local kind|push_i64 1|i64.eq|push_local kind|push_i64 2|i64.eq|i64.or|push_local kind|push_i64 4|i64.eq|i64.or|br_ifz L629|push_local c|push_i64 40|i64.add|i64.load|pop_local ch|push_local ch|push_i64 40|i64.add|i64.load|push_i64 0|i64.eq|br_ifz L630|push_local kind|push_i64 1|i64.eq|br_ifz L631|push_local ch|push_i64 24|i64.add|i64.load|push_local ch|i64.load|i64.ge|br_ifz L632|push_i64 1|pop_local r|L632:|L631:|push_local kind|push_i64 2|i64.eq|br_ifz L633|push_local ch|push_i64 24|i64.add|i64.load|push_i64 0|i64.eq|br_ifz L634|push_i64 1|pop_local r|L634:|L633:|push_local kind|push_i64 4|i64.eq|br_ifz L635|push_local ch|push_i64 24|i64.add|i64.load|push_i64 0|i64.gt|br_ifz L636|push_i64 1|pop_local r|L636:|L635:|L630:|L629:|push_local r|ret|.endfunc") }
-    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_sched_run|param q: i64|ret r: i64|local c: i64|push_i64 0|pop_local c|local res: i64|push_i64 0|pop_local res|local waiting: i64|push_i64 0|pop_local waiting|push_i64 0|pop_local waiting|L637:|push_local q|i64.load|push_i64 0|i64.gt|push_local waiting|push_local q|push_i64 40|i64.add|i64.load|i64.le|i64.and|br_ifz L638|push_local q|push_i64 24|i64.add|call @rt.sched_pop 1|pop_local c|push_local c|push_i64 0|i64.eq|br_ifz L639|push_local q|push_i64 0|i64.store|br L640|L639:|push_local c|call @rt.web_stuck 1|push_i64 1|i64.eq|br_ifz L641|push_local waiting|push_i64 1|i64.add|pop_local waiting|br L642|L641:|push_i64 0|pop_local waiting|push_local c|push_i64 16|i64.add|i64.load|push_i64 0|i64.eq|br_ifz L643|push_local c|call_builtin coro_switch 1|pop_local res|L643:|L642:|push_local c|push_i64 16|i64.add|i64.load|push_i64 0|i64.ne|br_ifz L644|push_local q|push_local c|call @rt.sched_ended 2|pop_local res|push_local q|push_local q|i64.load|push_i64 1|i64.sub|i64.store|br L645|L644:|push_local q|push_i64 24|i64.add|push_local c|call @rt.sched_push 2|pop_local res|L645:|L640:|br L637|L638:|push_i64 0|pop_local res|push_local q|i64.load|push_i64 0|i64.gt|br_ifz L646|push_i64 1|pop_local res|L646:|push_local q|push_i64 96|i64.add|push_local res|i64.store|push_local q|i64.load|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_str_eq|param a: i64|param b: i64|ret r: i64|local i: i64|push_i64 0|pop_local i|local c: i64|push_i64 0|pop_local c|local res: i64|push_i64 0|pop_local res|push_i64 0|pop_local i|push_i64 1|pop_local c|push_i64 1|pop_local res|push_local a|push_local b|i64.eq|br_ifz L745|push_i64 0|pop_local c|L745:|push_local c|push_i64 1|i64.eq|local __dfvm_sc: i64|pop_local __dfvm_sc|push_local __dfvm_sc|br_ifz L746|push_local a|push_i64 0|i64.eq|pop_local __dfvm_sc|push_local __dfvm_sc|br_if L747|push_local b|push_i64 0|i64.eq|pop_local __dfvm_sc|L747:|push_local __dfvm_sc|pop_local __dfvm_sc|L746:|push_local __dfvm_sc|br_ifz L748|push_i64 0|pop_local res|push_i64 0|pop_local c|L748:|L749:|push_local c|push_i64 0|i64.ne|br_ifz L750|push_local a|push_local i|i64.add|i64.load8_u|pop_local c|push_local c|push_local b|push_local i|i64.add|i64.load8_u|i64.ne|br_ifz L751|push_i64 0|pop_local res|push_i64 0|pop_local c|L751:|push_local i|push_i64 1|i64.add|pop_local i|br L749|L750:|push_local res|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_os_map_file|param fd: i64|param size: i64|ret r: i64|local p: i64|push_i64 0|pop_local p|local n: i64|push_i64 0|pop_local n|local k: i64|push_i64 0|pop_local k|push_local size|call @rt.web_os_alloc 1|pop_local p|push_i64 0|pop_local k|push_local p|push_i64 0|i64.gt|br_ifz L752|push_local fd|push_i64 0|push_i64 0|call_builtin os_seek 3|pop_local k|push_i64 1|pop_local k|push_i64 0|pop_local n|L753:|push_local k|push_i64 0|i64.gt|br_ifz L754|push_local fd|push_local p|push_local n|i64.add|push_local size|push_local n|i64.sub|call_builtin os_read 3|pop_local k|push_local k|push_i64 0|i64.gt|br_ifz L755|push_local n|push_local k|i64.add|pop_local n|L755:|push_local n|push_local size|i64.ge|br_ifz L756|push_i64 0|pop_local k|L756:|br L753|L754:|push_local k|push_i64 0|i64.lt|br_ifz L757|push_local p|push_local size|call @rt.web_os_release 2|pop_local n|push_local k|pop_local p|L757:|L752:|push_local p|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_coro_create|param f: i64|param n: i64|ret r: i64|local d: i64|push_i64 0|pop_local d|local size: i64|push_i64 0|pop_local size|local c: i64|push_i64 0|pop_local c|call_builtin rt_data 0|pop_local d|push_i64 0|pop_local c|push_local f|push_i64 0|i64.gt|push_local f|push_local d|push_i64 256|i64.add|i64.load|i64.le|i64.and|br_ifz L758|push_local d|push_i64 1024|i64.add|push_local f|push_i64 8|i64.mul|i64.add|i64.load|pop_local size|push_local size|push_i64 0|i64.gt|br_ifz L759|push_i64 72|push_local n|push_i64 8|i64.mul|i64.add|push_i64 136|i64.add|push_local size|i64.le|br_ifz L760|push_local size|call @rt.alloc 1|pop_local c|push_local c|push_i64 0|i64.gt|br_ifz L761|push_local c|push_i64 8|i64.add|push_local f|i64.store|br L762|L761:|push_i64 0|pop_local c|L762:|L760:|L759:|L758:|push_local c|pop_local r|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_stuck|param c: i64|ret r: i64|local kind: i64|push_i64 0|pop_local kind|local ch: i64|push_i64 0|pop_local ch|push_local c|push_i64 32|i64.add|i64.load|pop_local kind|push_i64 0|pop_local r|push_local kind|push_i64 1|i64.eq|push_local kind|push_i64 2|i64.eq|i64.or|push_local kind|push_i64 4|i64.eq|i64.or|br_ifz L763|push_local c|push_i64 40|i64.add|i64.load|pop_local ch|push_local ch|push_i64 40|i64.add|i64.load|push_i64 0|i64.eq|br_ifz L764|push_local kind|push_i64 1|i64.eq|br_ifz L765|push_local ch|push_i64 24|i64.add|i64.load|push_local ch|i64.load|i64.ge|br_ifz L766|push_i64 1|pop_local r|L766:|L765:|push_local kind|push_i64 2|i64.eq|br_ifz L767|push_local ch|push_i64 24|i64.add|i64.load|push_i64 0|i64.eq|br_ifz L768|push_i64 1|pop_local r|L768:|L767:|push_local kind|push_i64 4|i64.eq|br_ifz L769|push_local ch|push_i64 24|i64.add|i64.load|push_i64 0|i64.gt|br_ifz L770|push_i64 1|pop_local r|L770:|L769:|L764:|L763:|push_local r|ret|.endfunc") }
+    if g_rtl_web >= 1 { mut r = rt(".func @rt.web_sched_run|param q: i64|ret r: i64|local c: i64|push_i64 0|pop_local c|local res: i64|push_i64 0|pop_local res|local waiting: i64|push_i64 0|pop_local waiting|push_i64 0|pop_local waiting|L771:|push_local q|i64.load|push_i64 0|i64.gt|push_local waiting|push_local q|push_i64 40|i64.add|i64.load|i64.le|i64.and|br_ifz L772|push_local q|push_i64 24|i64.add|call @rt.sched_pop 1|pop_local c|push_local c|push_i64 0|i64.eq|br_ifz L773|push_local q|push_i64 0|i64.store|br L774|L773:|push_local c|call @rt.web_stuck 1|push_i64 1|i64.eq|br_ifz L775|push_local waiting|push_i64 1|i64.add|pop_local waiting|br L776|L775:|push_i64 0|pop_local waiting|push_local c|push_i64 16|i64.add|i64.load|push_i64 0|i64.eq|br_ifz L777|push_local c|call_builtin coro_switch 1|pop_local res|L777:|L776:|push_local c|push_i64 16|i64.add|i64.load|push_i64 0|i64.ne|br_ifz L778|push_local q|push_local c|call @rt.sched_ended 2|pop_local res|push_local q|push_local q|i64.load|push_i64 1|i64.sub|i64.store|br L779|L778:|push_local q|push_i64 24|i64.add|push_local c|call @rt.sched_push 2|pop_local res|L779:|L774:|br L771|L772:|push_i64 0|pop_local res|push_local q|i64.load|push_i64 0|i64.gt|br_ifz L780|push_i64 1|pop_local res|L780:|push_local q|push_i64 96|i64.add|push_local res|i64.store|push_local q|i64.load|pop_local r|push_local r|ret|.endfunc") }
     mut r = 0
 }
 // <<< runtime text
@@ -19809,6 +20834,9 @@ fn rtl_note(idx: i64) (r: i64)
     if word_is("io_ready") == 1 {
         mut bid = 254
     }
+    if word_is("crash") == 1 {
+        mut bid = 253
+    }
     mut g_ws = g_ws - skip
     mut g_wl = g_wl + skip
     if bid > 0 {
@@ -19819,7 +20847,8 @@ fn rtl_note(idx: i64) (r: i64)
 
 // The code offset of the function of the runtime noted under number bid
 // by rtl_note (0 while phase 1 measures): a builtin, or 255 for
-// rt.thread_main, where a new thread starts.
+// rt.thread_main, where a new thread starts, 254 for rt.io_ready, 253 for
+// rt.crash, which the handler of crashes calls.
 fn rtl_sym_off(bid: i64) (r: i64)
 {
     let idx: i64 = 0
@@ -21555,17 +22584,17 @@ fn usage() (r: i64)
 {
     mut r = put(2, "usage: dfvm-as INPUT OUTPUT --bytecode")
     mut r = put_nl(2)
-    mut r = put(2, "       dfvm-as INPUT OUTPUT --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=...] [--pipeline=...] [--registers=...]")
+    mut r = put(2, "       dfvm-as INPUT OUTPUT --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=...] [--pipeline=...] [--registers=...] [--strip]")
     mut r = put_nl(2)
     mut r = put(2, "       dfvm-as INPUT OUTPUT --object --target=ios|ios-simulator")
     mut r = put_nl(2)
     mut r = put(2, "       dfvm-as INPUT OUTPUT --object --libc     (macOS)")
     mut r = put_nl(2)
-    mut r = put(2, "       dfvm-as INPUT OUTPUT --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=...] [--pipeline=...] [--registers=...]")
+    mut r = put(2, "       dfvm-as INPUT OUTPUT --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=...] [--pipeline=...] [--registers=...] [--strip]")
     mut r = put_nl(2)
     mut r = put(2, "       dfvm-as INPUT OUTPUT --exec --target=web [--strip]")
     mut r = put_nl(2)
-    mut r = put(2, "       dfvm-as INPUT [--simd=...] [--pipeline=...] [--registers=...] --run [ARGUMENT...]")
+    mut r = put(2, "       dfvm-as INPUT [--simd=...] [--pipeline=...] [--registers=...] [--strip] --run [ARGUMENT...]")
     mut r = put_nl(2)
     mut r = put(2, "  INPUT       DFVM assembly text")
     mut r = put_nl(2)
@@ -21589,13 +22618,15 @@ fn usage() (r: i64)
     mut r = put_nl(2)
     mut r = put(2, "              Mach-O executable for macOS, an ELF executable for Linux and FreeBSD,")
     mut r = put_nl(2)
-    mut r = put(2, "              a WebAssembly module (.wasm) for the web; --strip leaves the names of")
-    mut r = put_nl(2)
-    mut r = put(2, "              its functions out")
+    mut r = put(2, "              a WebAssembly module (.wasm) for the web")
     mut r = put_nl(2)
     mut r = put(2, "  --run       translate the program to machine code in memory and run it;")
     mut r = put_nl(2)
     mut r = put(2, "              its main gets INPUT and the ARGUMENTs (args in alang)")
+    mut r = put_nl(2)
+    mut r = put(2, "  --strip     machine code: no line table and no report of a crash (a program")
+    mut r = put_nl(2)
+    mut r = put(2, "              with main has them, see .file and .line); the web: no names of functions")
     mut r = put_nl(2)
     mut r = put(2, "  --host-stubs   the functions of a page (.extern) may be missing here: a call of")
     mut r = put_nl(2)
@@ -21854,7 +22885,9 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         mut g_rtl_bnd = 1
         mut g_rtl_num = 1
         mut g_rtl_web = 1
+        mut g_rtl_crash = 1
         mut r = rt_text()
+        mut g_rtl_crash = 0
         mut g_rtl_need = 0
         mut g_rtl_heap = 0
         mut g_rtl_mem = 0
@@ -21885,6 +22918,7 @@ fn assemble(in_path: i64, out_path: i64) (r: i64)
         }
         mut r = host_init()
         if is_web() == 1 { mut r = wa_init() }
+        mut r = lt_init()
         // phase 0: the globals
         mut g_phase = 0
         mut g_emit = 0
@@ -22197,8 +23231,10 @@ fn main(args: [string]) (r: i64)
         mut g_isa = g_isa - 1
         if g_os == 3 { mut bad = 1 }
     }
+    // --strip: no names in a WebAssembly module, no line table and no
+    // handler of crashes in machine code
     if g_w_strip == 1 {
-        if g_os != 3 { mut bad = 1 }
+        if g_fmt == 1 { mut bad = 1 }
     }
     if bad == 1 {
         mut r = usage()

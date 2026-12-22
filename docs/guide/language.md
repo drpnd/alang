@@ -668,7 +668,7 @@ The rules for the result:
 Parameters are copies, also of structs, and a result can be a struct of any
 size ([Structs](#structs)). Recursion is fine;
 a thread has 8 MiB of stack, so about 100,000 calls deep, and a deeper
-recursion ends with a segmentation fault.
+recursion ends with `stack overflow` and status 139.
 
 ### Generic functions
 
@@ -1115,7 +1115,8 @@ Bob
 - `p[i]` is the `T` that lies `i` elements behind `p`. Nothing checks it;
   a slice checks its index.
 - 0 is the address of nothing. A read or write there ends the program with
-  a segmentation fault (status 139).
+  a segmentation fault (status 139), and the place and the calls on the
+  standard error ([crashes](debugging.md#crashes)).
 - Nothing checks that an address is still good: do not use `p` after
   `free(p)`, do not free it twice, and free only what `make(T)` gave. What
   you do not free stays until the program ends, which is fine for a short

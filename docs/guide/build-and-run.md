@@ -56,9 +56,9 @@ parser [OPTIONS] INPUT.al OUTPUT.dfasm
 ## The assembler
 
 ```
-dfvm-as INPUT.dfasm OUTPUT --exec   [--target=macos|linux|freebsd] [--aarch64|--x86-64]
+dfvm-as INPUT.dfasm OUTPUT --exec   [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--strip]
 dfvm-as INPUT.dfasm OUTPUT --exec   --target=web [--strip]
-dfvm-as INPUT.dfasm OUTPUT.o --object [--target=macos|linux|freebsd|ios|ios-simulator] [--aarch64|--x86-64]
+dfvm-as INPUT.dfasm OUTPUT.o --object [--target=macos|linux|freebsd|ios|ios-simulator] [--aarch64|--x86-64] [--strip]
 dfvm-as INPUT.dfasm OUTPUT.o --object --libc
 dfvm-as INPUT.dfasm OUTPUT.dfvm --bytecode
 dfvm-as INPUT.dfasm --run [ARGUMENT...]
@@ -73,7 +73,7 @@ dfvm-as INPUT.dfasm --run [ARGUMENT...]
 | `--target=` | `macos`, `linux`, `freebsd`, `web`, `ios`, `ios-simulator`; this machine when left out |
 | `--aarch64`, `--x86-64` | the processor; aarch64 for macOS, this machine's for Linux and FreeBSD when left out |
 | `--libc` | macOS: call the C library instead of the kernel, and give `extern fn`/`export fn` the C calling convention ([hosts](hosts.md#c-on-macos)) |
-| `--strip` | web: leave the names of functions out of the module |
+| `--strip` | machine code: leave out the table of places and the report of a crash ([debugging](debugging.md#crashes)); web: leave the names of functions out of the module |
 | `--host-stubs` | functions of a page (`extern fn`) may be missing: a call says so and ends the program with status 126 |
 | `--simd=auto\|sse2\|avx2` | x86-64: the instructions of vector kernels; `auto` writes both and picks at run time ([kernels](kernels.md)) |
 | `--pipeline=0\|1\|2` | how loops of kernel functions are scheduled ([kernels](kernels.md)) |
@@ -243,7 +243,8 @@ done
 The result of `main` is the exit status (the system keeps its lowest 8
 bits). `os_exit(n)` of `lib/os.al` ends the program at once from anywhere. A failed
 slice check ends it with status 101 and a line on the standard error; a
-wrong address ends it with the signal (status 139 in a shell).
+wrong address writes the place and the calls on the standard error and
+ends it by the signal, status 139 in a shell ([crashes](debugging.md#crashes)).
 
 ## Running without a file
 

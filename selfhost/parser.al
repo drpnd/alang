@@ -261,8 +261,12 @@ let g_ast_val: i64 = 0
 let g_ast_a: i64 = 0
 let g_ast_b: i64 = 0
 let g_ast_c: i64 = 0
-// the place each node comes from: file * 2^24 + line (ast_line)
+// the place each node comes from: file * 2^24 + line (ast_line), the
+// line of its last token
 let g_ast_line: i64 = 0
+// of a statement, the place of its first token (parse_stmt), 0 for the
+// other nodes: where its code starts (dfvm_line)
+let g_ast_start: i64 = 0
 // the type of each expression + 1, once "Names and types" has found it
 let g_ast_ty: i64 = 0
 let g_ast_count: i64 = 0
@@ -449,6 +453,7 @@ fn ast_grow() (r: i64)
     mut g_ast_b = grow_table(g_ast_b, g_ast_cap * 8)
     mut g_ast_c = grow_table(g_ast_c, g_ast_cap * 8)
     mut g_ast_line = grow_table(g_ast_line, g_ast_cap * 8)
+    mut g_ast_start = grow_table(g_ast_start, g_ast_cap * 8)
     mut g_ast_ty = grow_table(g_ast_ty, g_ast_cap * 8)
     mut g_fn_where = grow_table(g_fn_where, g_ast_cap * 8)
     mut g_fn_contract = grow_table(g_fn_contract, g_ast_cap * 8)
@@ -1596,6 +1601,15 @@ fn ast_line(nd: i64) (r: i64)
     if nd > 0 {
         if nd < g_ast_cap { mut r = __mem_load(g_ast_line + nd * 8) }
     }
+}
+
+// Where the statement nd starts: the place of its first token, or of its
+// last one when that is not known.
+fn ast_start(nd: i64) (r: i64)
+{
+    mut r = 0
+    if nd > 0 && nd < g_ast_cap { mut r = __mem_load(g_ast_start + nd * 8) }
+    if r == 0 { mut r = ast_line(nd) }
 }
 
 // The same without the file.
@@ -5480,6 +5494,7 @@ fn parse_if() (r: i64)
     let cond: i64 = 0
     let then_blk: i64 = 0
     let else_blk: i64 = 0
+    let start: i64 = 0
     mut r = advance()
     mut cond = parse_expr()
     mut then_blk = parse_block()
@@ -5489,7 +5504,10 @@ fn parse_if() (r: i64)
             // else if: the if is the one statement of the else block.
             // (parse_block, given no {, took the statements up to the
             // end of the enclosing block into the else branch.)
-            mut else_blk = emit_stmtlist(parse_if(), 0)
+            mut start = cur_line()
+            mut else_blk = parse_if()
+            if else_blk > 0 && else_blk < g_ast_cap { __mem_store(g_ast_start + else_blk * 8, start) }
+            mut else_blk = emit_stmtlist(else_blk, 0)
         } else {
             mut else_blk = parse_block()
         }
@@ -6044,7 +6062,18 @@ fn parse_expr_stmt() (r: i64)
     }
 }
 
+// One statement.  Its node keeps the place of its first token (a while,
+// an if or a match ends lines later), where its code starts in the DFVM
+// assembly (dfvm_line).
 fn parse_stmt() (r: i64)
+{
+    let start: i64 = 0
+    mut start = cur_line()
+    mut r = parse_stmt_kind()
+    if r > 0 && r < g_ast_cap { __mem_store(g_ast_start + r * 8, start) }
+}
+
+fn parse_stmt_kind() (r: i64)
 {
     if is_kw(2) == 1 {
         mut r = parse_let()
@@ -11145,6 +11174,12 @@ let g_da_buf: i64 = 0
 let g_da_pos: i64 = 0
 let g_da_cap: i64 = 0
 let g_da_labels: i64 = 0
+// The ".file" and ".line" lines of the text (dfvm_line): the file (its
+// number + 1) and the line that the last ones named, 0 for none, and the
+// depth of the functions being written, which nest in the text.
+let g_da_file: i64 = 0
+let g_da_line: i64 = 0
+let g_da_depth: i64 = 0
 // CALL instructions of the bytecode that wait for their callee's offset:
 // pairs (position of the operand, function index).
 let g_dfvm_fix: i64 = 0
@@ -12089,6 +12124,7 @@ fn init_parser1() (r: i64)
     mut g_bool_var_is = malloc(65536)
     mut g_ast_kind = malloc(1048576)
     mut g_ast_line = malloc(1048576)
+    mut g_ast_start = malloc(1048576)
     mut g_ast_ty = malloc(1048576)
     mut g_ast_val = malloc(1048576)
     mut g_sf_field = malloc(65536)
@@ -12578,6 +12614,38 @@ fn da_quoted(s: string) (r: i64)
     }
     mut r = da_ch(34)
     mut r = 0
+}
+
+// The place of a statement in the text: ".file PATH" when the file is
+// not the one named last, then ".line N" when the line is not.  The DFVM
+// assembler keeps a table from code addresses to these places in every
+// program, and a program that crashes prints the place and the calls that
+// led there (dfvm/ASSEMBLY.md, "Lines").  place is a line with its file,
+// as ast_line gives it.  The bytecode has no lines.
+fn dfvm_line(place: i64) (r: i64)
+{
+    let ln: i64 = 0
+    let fi: i64 = 0
+    mut r = 0
+    if g_dfvm_text == 1 {
+        mut ln = line_of(place)
+        mut fi = (place >> 24) + 1
+        if ln > 0 {
+            if fi != g_da_file {
+                mut r = da_str(".file ")
+                mut r = da_quoted(file_of(place))
+                mut r = da_ch(10)
+                mut g_da_file = fi
+                mut g_da_line = 0
+            }
+            if ln != g_da_line {
+                mut r = da_str(".line ")
+                mut r = da_int(ln)
+                mut r = da_ch(10)
+                mut g_da_line = ln
+            }
+        }
+    }
 }
 
 // The assembly name of an instruction.
@@ -17494,6 +17562,8 @@ fn dfvm_closure(nd: i64) (r: i64)
     let fnm: string = 0
     let ok: i64 = 0
     let env_off: i64 = 0
+    let saved_dfile: i64 = 0
+    let saved_dline: i64 = 0
     mut params = ast_field(nd, g_ast_a)
     mut body = ast_field(nd, g_ast_b)
     mut extra = ast_field(nd, g_ast_c)
@@ -17577,6 +17647,11 @@ fn dfvm_closure(nd: i64) (r: i64)
     // Register the closure function at current position
     mut r = dfvm_fn_add(g_dfvm, cname)
     mut body_off = dfvm_pos(g_dfvm)
+    // the closure has the place of the statement around it until its own
+    // statements; the DFVM assembler goes back to that place at its end
+    mut saved_dfile = g_da_file
+    mut saved_dline = g_da_line
+    mut g_da_depth = g_da_depth + 1
     mut r = dfvm_func_begin(cname)
     // Save the variable table of the function around the closure: the
     // closure's own variables take its place.  (The float marks were not
@@ -17740,6 +17815,9 @@ fn dfvm_closure(nd: i64) (r: i64)
     mut g_dfvm_loop_rgn = saved_lrgn
     mut r = dfvm_ret(code_words(res_float))
     mut r = dfvm_func_end()
+    mut g_da_depth = g_da_depth - 1
+    mut g_da_file = saved_dfile
+    mut g_da_line = saved_dline
     // The skip branch lands here (after closure body)
     mut r = dfvm_br_here(br_pos)
     // Restore variable table
@@ -20859,8 +20937,12 @@ fn dfvm_stmt(nd: i64) (r: i64)
     let k: i64 = 0
     let is_last: i64 = 0
     mut k = __mem_load(g_ast_kind + nd * 8)
-    // the line of the statement, for the messages about it
-    if k != 20 { mut g_dfvm_stmt_line = ast_line(nd) }
+    // the line of the statement, for the messages about it and for the
+    // place of its code
+    if k != 20 {
+        mut g_dfvm_stmt_line = ast_line(nd)
+        mut r = dfvm_line(ast_start(nd))
+    }
     mut is_last = 0
     if g_dfvm_last > 0 {
         if nd == g_dfvm_last {
@@ -23246,6 +23328,21 @@ fn dfvm_func_body(nd: i64) (r: i64)
         if g_dfvm_text == 0 {
             mut r = compile_error("a kernel fn is machine code only: write DFVM assembly (no --dfvm), then an object or an executable with the DFVM assembler", name)
         }
+    }
+    // the place of the function: a function at the top starts with no
+    // line in the DFVM assembler, one in another gets back the place of
+    // the one around it at its end (see dfvm_line)
+    let saved_dfile: i64 = 0
+    let saved_dline: i64 = 0
+    if g_da_depth == 0 { mut g_da_line = 0 }
+    let fstart: i64 = 0
+    if nd < g_ast_cap { mut fstart = __mem_load(g_fn_where + nd * 8) }
+    if fstart == 0 { mut fstart = ast_start(nd) }
+    mut r = dfvm_line(fstart)
+    mut saved_dfile = g_da_file
+    mut saved_dline = g_da_line
+    mut g_da_depth = g_da_depth + 1
+    if g_dfvm_kern == 1 {
         mut r = dfvm_kern_begin(name)
     } else {
     if ast_field(nd, g_ast_kind) == 24 {
@@ -23401,6 +23498,13 @@ fn dfvm_func_body(nd: i64) (r: i64)
     mut g_dfvm_kern = saved_kern
     mut g_kfn = saved_kfn
     mut r = dfvm_func_end()
+    mut g_da_depth = g_da_depth - 1
+    if g_da_depth > 0 {
+        mut g_da_file = saved_dfile
+        mut g_da_line = saved_dline
+    } else {
+        mut g_da_line = 0
+    }
     mut r = 0
 }
 

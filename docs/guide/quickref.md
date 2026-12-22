@@ -24,7 +24,9 @@ dfvm-as build/app.dfasm --run ARGS...   # run from memory, no file
   the file that is compiled, `error: FILE: line N: ...` for an imported
   one. What the compiler does not know is an error, never a guess.
 - A failed slice check prints `FILE:LINE: index I out of range for length
-  N` and exits 101, a division by 0 `FILE:LINE: division by zero`. Crash locations: [debugging](debugging.md#crashes).
+  N` and exits 101, a division by 0 `FILE:LINE: division by zero`. A
+  crash prints `FILE:LINE: segmentation fault in F, address 0x0` and the
+  calls, then ends by the signal (139 in a shell): [debugging](debugging.md#crashes).
 
 ## A program
 

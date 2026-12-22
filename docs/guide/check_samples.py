@@ -8,8 +8,10 @@ tests the project template (template/tests/run.sh) in a copy outside the
 repository, and writes the HTML pages of the guide (make_html.py --check:
 every link goes to a page, a heading or a file that is there).  The compiler and the assembler are ALANG_COMPILER and
 DFVM_AS (as for the tests in selfhost/tests), else `parser` and
-`dfvm-as` on the PATH.  The programs are compiled in the top folder of
-the repository, where `import "lib/..."` finds the libraries.
+`dfvm-as` on the PATH.  A program is compiled in a folder of its own by
+its name alone (file=), so that a report of a crash names it as the text
+shows it, with ALANG_HOME set to the top folder of the repository, where
+`import "lib/..."` finds the libraries; it runs in the top folder.
 
 A sample is a fenced block whose info string is `alang`.  What is checked
 is said by an HTML comment on the line before the block, which Markdown
@@ -20,7 +22,8 @@ does not show:
 
 MODE is one of
     run      (the default, also without a comment) compile, assemble with
-             --exec, run; the exit status must be N (0)
+             --exec, run; the exit status must be N (0), 128 + the
+             signal for a program that a signal ended, as a shell says
     compile  compile and assemble with --exec, do not run
     lib      a part of a program: compiled with an empty main
     error    the compiler or the assembler must refuse it
@@ -133,10 +136,11 @@ def clean(text, work):
     return text.replace(work + "/", "")
 
 
-def run(cmd, work, stdin=None, timeout=60, env=None):
-    p = subprocess.run(cmd, cwd=ROOT, input=stdin, stdout=subprocess.PIPE,
+def run(cmd, work, stdin=None, timeout=60, env=None, cwd=ROOT):
+    p = subprocess.run(cmd, cwd=cwd, input=stdin, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, timeout=timeout, env=env)
-    return p.returncode, clean(p.stdout.decode("utf-8", "replace"), work)
+    st = p.returncode if p.returncode >= 0 else 128 - p.returncode
+    return st, clean(p.stdout.decode("utf-8", "replace"), work)
 
 
 def same_output(want, got):
@@ -165,7 +169,8 @@ def check(s, work):
         f.write(code)
     asm = os.path.join(work, "sample.dfasm")
     exe = os.path.join(work, "sample")
-    st, msg = run([PARSER, src, asm], work)
+    st, msg = run([PARSER, name, asm], work, cwd=work,
+                  env=dict(os.environ, ALANG_HOME=ROOT))
     if mode == "error":
         if st == 0:
             st, msg2 = run([DFVM_AS, asm, exe, "--exec"], work)

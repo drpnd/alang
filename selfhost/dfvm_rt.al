@@ -3,8 +3,8 @@
 // The builtins of the DFVM that are written in alang instead of machine
 // code: float literals and printing, the string builtins, the channels,
 // the region and slab allocators, the coroutines and the scheduler, the
-// threads, the heap, the text of numbers, and the message for an index
-// outside a slice.  The DFVM assembler
+// threads, the heap, the text of numbers, the message for an index
+// outside a slice, and the report of a crash.  The DFVM assembler
 // (dfvm_as.al) carries the DFVM assembly of this file and adds it to a
 // program that calls one of them, in an object file or run from memory.
 // The bytecode interpreters have these builtins themselves and do not use
@@ -3411,6 +3411,597 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
     mut res = __os_write(2, buf, pos)
     mut res = __os_exit(101)
     mut r = 0
+}
+
+// === The report of a crash ===
+//
+// The handler of the signals of a crash, which the assembler writes into
+// a program with a line table (dfvm_as.al, "Lines and crashes"), calls
+// rt_crash with a block of 8 words: the signal, then pc, the frame
+// pointer, the stack pointer and the link register (0 on x86-64) where
+// the program stopped, the address of the fault, the address of the line
+// table, 0.  rt_crash prints the place and the calls that led there on
+// standard error,
+//
+//     walk.al:17: segmentation fault in read_at, address 0x0
+//       called from walk (walk.al:31), main (walk.al:44)
+//
+// and returns the signal, which the handler then sends again with its
+// default action, so that the program ends by it.  It runs on the stack of
+// the handler and uses nothing of the program, which may be what broke:
+// its memory is pages of the kernel.  The calls come from the frame
+// records: the frame pointer points at the frame pointer of the caller,
+// and the return address is next to it.  The table is described in
+// dfvm_as.al.
+
+// The n bytes of w, the lowest first, into buf at pos (as rt_bounds_put).
+fn rt_crash_put(buf: i64, pos: i64, w: i64, n: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut k = 0
+    while k < n {
+        __byte_store(buf, pos + k, (w >> (k * 8)) & 255)
+        mut k = k + 1
+    }
+    mut r = pos + n
+}
+
+// Message k into buf at pos; returns the position behind it.  The texts
+// are numbers of 8 bytes each (this file has no string literals):
+//    1 "segmentation fault"
+//    2 "bus error"
+//    3 "illegal instruction"
+//    4 "trap"
+//    5 "arithmetic error"
+//    6 "stack overflow"
+//    7 "signal "
+//    8 " in "
+//    9 " at "
+//   10 ", address "
+//   11 "  called from "
+//   12 " times"
+//   13 "... "
+//   14 " more calls ..."
+fn rt_crash_msg(buf: i64, pos: i64, k: i64) (r: i64)
+{
+    mut r = pos
+    if k == 1 {
+        mut r = rt_crash_put(buf, r, 7022359100883690867, 8)
+        mut r = rt_crash_put(buf, r, 8458153864656284020, 8)
+        mut r = rt_crash_put(buf, r, 29804, 2)
+    }
+    if k == 2 {
+        mut r = rt_crash_put(buf, r, 8030606864216716642, 8)
+        mut r = rt_crash_put(buf, r, 114, 1)
+    }
+    if k == 3 {
+        mut r = rt_crash_put(buf, r, 2336349403409575017, 8)
+        mut r = rt_crash_put(buf, r, 8386676065534439017, 8)
+        mut r = rt_crash_put(buf, r, 7237481, 3)
+    }
+    if k == 4 {
+        mut r = rt_crash_put(buf, r, 1885434484, 4)
+    }
+    if k == 5 {
+        mut r = rt_crash_put(buf, r, 8387230176444510817, 8)
+        mut r = rt_crash_put(buf, r, 8245935278387127145, 8)
+    }
+    if k == 6 {
+        mut r = rt_crash_put(buf, r, 8534075464491299955, 8)
+        mut r = rt_crash_put(buf, r, 131320443728485, 6)
+    }
+    if k == 7 {
+        mut r = rt_crash_put(buf, r, 9126364974639475, 7)
+    }
+    if k == 8 {
+        mut r = rt_crash_put(buf, r, 544106784, 4)
+    }
+    if k == 9 {
+        mut r = rt_crash_put(buf, r, 544497952, 4)
+    }
+    if k == 10 {
+        mut r = rt_crash_put(buf, r, 8315178062515871788, 8)
+        mut r = rt_crash_put(buf, r, 8307, 2)
+    }
+    if k == 11 {
+        mut r = rt_crash_put(buf, r, 7234307589186723872, 8)
+        mut r = rt_crash_put(buf, r, 35654393292320, 6)
+    }
+    if k == 12 {
+        mut r = rt_crash_put(buf, r, 126879464518688, 6)
+    }
+    if k == 13 {
+        mut r = rt_crash_put(buf, r, 539897390, 4)
+    }
+    if k == 14 {
+        mut r = rt_crash_put(buf, r, 7017488264457055520, 8)
+        mut r = rt_crash_put(buf, r, 12998624576498796, 7)
+    }
+}
+
+// v (0 or more) in decimal into buf at pos.
+fn rt_crash_num(buf: i64, pos: i64, v: i64) (r: i64)
+{
+    let d: i64 = 0
+    let k: i64 = 0
+    let n: i64 = 0
+    mut d = 1
+    mut k = v / 10
+    while k != 0 {
+        mut d = d + 1
+        mut k = k / 10
+    }
+    mut n = v
+    mut k = d
+    while k > 0 {
+        mut k = k - 1
+        __byte_store(buf, pos + k, 48 + n % 10)
+        mut n = n / 10
+    }
+    mut r = pos + d
+}
+
+// v as "0x" and its hexadecimal digits, the 64 bits without a sign.
+fn rt_crash_hex(buf: i64, pos: i64, v: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let d: i64 = 0
+    mut r = rt_crash_put(buf, pos, 30768, 2)
+    mut n = 16
+    while n > 1 && ((v >> ((n - 1) * 4)) & 15) == 0 {
+        mut n = n - 1
+    }
+    mut i = 0
+    while i < n {
+        mut d = (v >> ((n - 1 - i) * 4)) & 15
+        if d < 10 {
+            __byte_store(buf, r, 48 + d)
+        } else {
+            __byte_store(buf, r, 87 + d)
+        }
+        mut r = r + 1
+        mut i = i + 1
+    }
+}
+
+// The string at p (512 bytes at most).
+fn rt_crash_cstr(buf: i64, pos: i64, p: i64) (r: i64)
+{
+    let i: i64 = 0
+    let c: i64 = 0
+    mut i = 0
+    mut c = __byte_load(p, 0)
+    while c != 0 && i < 512 {
+        __byte_store(buf, pos + i, c)
+        mut i = i + 1
+        mut c = __byte_load(p, i)
+    }
+    mut r = pos + i
+}
+
+// The 4 bytes at p as a number.
+fn rt_crash_u32(p: i64) (r: i64)
+{
+    mut r = __mem_load(p) & 4294967295
+}
+
+// The unsigned LEB128 at the address in the word at cur, which moves on
+// behind it.
+fn rt_crash_uleb(cur: i64) (r: i64)
+{
+    let p: i64 = 0
+    let c: i64 = 0
+    let s: i64 = 0
+    mut p = __mem_load(cur)
+    mut r = 0
+    mut s = 0
+    mut c = 128
+    while c >= 128 {
+        mut c = __byte_load(p, 0)
+        mut p = p + 1
+        if s < 64 {
+            mut r = r | ((c & 127) << s)
+        }
+        mut s = s + 7
+    }
+    __mem_store(cur, p)
+}
+
+// The row of the line table tab that holds the code offset off, into the
+// block out: the function + 1, the file + 1 and the line, 0 for none; the
+// fourth word is for reading.  Returns 1 when a row holds off.
+fn rt_crash_find(tab: i64, off: i64, out: i64) (r: i64)
+{
+    let n: i64 = 0
+    let i: i64 = 0
+    let a: i64 = 0
+    let w: i64 = 0
+    let z: i64 = 0
+    let f: i64 = 0
+    let fi: i64 = 0
+    let l: i64 = 0
+    __mem_store(out, 0)
+    __mem_store(out + 8, 0)
+    __mem_store(out + 16, 0)
+    __mem_store(out + 24, tab + rt_crash_u32(tab + 28))
+    mut n = rt_crash_u32(tab + 16)
+    mut r = 0
+    mut i = 0
+    while i < n {
+        mut a = a + rt_crash_uleb(out + 24)
+        mut w = rt_crash_uleb(out + 24)
+        mut z = w >> 1
+        if (z & 1) == 0 {
+            mut l = l + (z >> 1)
+        } else {
+            mut l = l - (z >> 1) - 1
+        }
+        if (w & 1) == 1 {
+            mut f = rt_crash_uleb(out + 24)
+            mut fi = rt_crash_uleb(out + 24)
+        }
+        if a > off {
+            mut i = n
+        } else {
+            __mem_store(out, f)
+            __mem_store(out + 8, fi)
+            __mem_store(out + 16, l)
+            mut r = 1
+        }
+        mut i = i + 1
+    }
+}
+
+// Of function k (from 0) of the table: the address of its name (what 0),
+// its flags (1) or its code offset (2).
+fn rt_crash_fn(tab: i64, k: i64, what: i64) (r: i64)
+{
+    let e: i64 = 0
+    mut e = tab + rt_crash_u32(tab + 20) + k * 8
+    mut r = rt_crash_u32(e)
+    if what == 0 {
+        mut r = tab + rt_crash_u32(tab + 32) + (rt_crash_u32(e + 4) >> 2)
+    }
+    if what == 1 {
+        mut r = rt_crash_u32(e + 4) & 3
+    }
+}
+
+// The address of the name of file k (from 0) of the table.
+fn rt_crash_file(tab: i64, k: i64) (r: i64)
+{
+    mut r = tab + rt_crash_u32(tab + 32) + rt_crash_u32(tab + rt_crash_u32(tab + 24) + k * 4)
+}
+
+// 1 when the address a lies in the code, which ends where the table
+// starts.
+fn rt_crash_in(tab: i64, a: i64) (r: i64)
+{
+    mut r = 0
+    if a >= tab - rt_crash_u32(tab + 4) && a < tab {
+        mut r = 1
+    }
+}
+
+// The flags of the function of the code at address a, -1 when it has no
+// function.  out as for rt_crash_find.
+fn rt_crash_flags(tab: i64, a: i64, out: i64) (r: i64)
+{
+    mut r = 0 - 1
+    if rt_crash_in(tab, a) == 1 {
+        if rt_crash_find(tab, a - (tab - rt_crash_u32(tab + 4)), out) == 1 {
+            if __mem_load(out) > 0 {
+                mut r = rt_crash_fn(tab, __mem_load(out) - 1, 1)
+            }
+        }
+    }
+}
+
+// The place of the code at address a: "NAME (FILE:LINE)", "NAME" when it
+// has no line, else the address.
+fn rt_crash_where(buf: i64, pos: i64, tab: i64, a: i64, out: i64) (r: i64)
+{
+    let found: i64 = 0
+    mut found = 0
+    if rt_crash_in(tab, a) == 1 {
+        mut found = rt_crash_find(tab, a - (tab - rt_crash_u32(tab + 4)), out)
+    }
+    if found == 1 && __mem_load(out) > 0 {
+        mut r = rt_crash_cstr(buf, pos, rt_crash_fn(tab, __mem_load(out) - 1, 0))
+        if __mem_load(out + 8) > 0 && __mem_load(out + 16) > 0 {
+            mut r = rt_crash_put(buf, r, 10272, 2)
+            mut r = rt_crash_cstr(buf, r, rt_crash_file(tab, __mem_load(out + 8) - 1))
+            mut r = rt_crash_put(buf, r, 58, 1)
+            mut r = rt_crash_num(buf, r, __mem_load(out + 16))
+            mut r = rt_crash_put(buf, r, 41, 1)
+        }
+    } else {
+        mut r = rt_crash_hex(buf, pos, a)
+    }
+}
+
+// One entry of the calls behind the others in buf at pos: the call
+// before the return address ra, made cnt times in a row, or for ra 0 the
+// cnt calls left out.  "  called from " before the first, ", " between
+// them, and a new line where the line would grow past 78 bytes.  st is
+// the block of rt_crash: +0 where the line starts in buf, +8 the entries
+// written, +16 memory for one entry, +32 the block of rt_crash_find.
+fn rt_crash_entry(buf: i64, pos: i64, tab: i64, ra: i64, cnt: i64, st: i64) (r: i64)
+{
+    let tmp: i64 = 0
+    let n: i64 = 0
+    let i: i64 = 0
+    mut tmp = __mem_load(st + 16)
+    if ra == 0 {
+        mut n = rt_crash_msg(tmp, 0, 13)
+        mut n = rt_crash_num(tmp, n, cnt)
+        mut n = rt_crash_msg(tmp, n, 14)
+    } else {
+        mut n = rt_crash_where(tmp, 0, tab, ra - 1, st + 32)
+        if cnt > 1 {
+            mut n = rt_crash_put(tmp, n, 32, 1)
+            mut n = rt_crash_num(tmp, n, cnt)
+            mut n = rt_crash_msg(tmp, n, 12)
+        }
+    }
+    mut r = pos
+    if __mem_load(st + 8) == 0 {
+        mut r = rt_crash_msg(buf, r, 11)
+    } else {
+        mut r = rt_crash_put(buf, r, 44, 1)
+        if r - __mem_load(st) + 1 + n > 78 {
+            mut r = rt_crash_put(buf, r, 10, 1)
+            __mem_store(st, r)
+            mut r = rt_crash_put(buf, r, 538976288, 4)
+        } else {
+            mut r = rt_crash_put(buf, r, 32, 1)
+        }
+    }
+    mut i = 0
+    while i < n {
+        __byte_store(buf, r + i, __byte_load(tmp, i))
+        mut i = i + 1
+    }
+    mut r = r + n
+    __mem_store(st + 8, __mem_load(st + 8) + 1)
+}
+
+// An entry of the calls is complete: the first 20 are written at once,
+// the last 4 are kept in a ring at st + 128 (two words each), and the
+// calls between them are counted at st + 72; st + 64 counts the entries.
+fn rt_crash_done(buf: i64, pos: i64, tab: i64, ra: i64, cnt: i64, st: i64) (r: i64)
+{
+    let ne: i64 = 0
+    let slot: i64 = 0
+    mut r = pos
+    mut ne = __mem_load(st + 64)
+    if ne < 20 {
+        mut r = rt_crash_entry(buf, pos, tab, ra, cnt, st)
+    } else {
+        mut slot = st + 128 + ((ne - 20) % 4) * 16
+        if ne >= 24 {
+            __mem_store(st + 72, __mem_load(st + 72) + __mem_load(slot + 8))
+        }
+        __mem_store(slot, ra)
+        __mem_store(slot + 8, cnt)
+    }
+    __mem_store(st + 64, ne + 1)
+}
+
+// 1 when fp can be a frame record of the stack whose pointer is sp: on
+// it (above sp, within 1 GiB) and aligned.
+fn rt_crash_frame(fp: i64, sp: i64) (r: i64)
+{
+    mut r = 0
+    if fp != 0 && (fp & 7) == 0 {
+        if fp >= sp && fp - sp < 1073741824 {
+            mut r = 1
+        }
+    }
+}
+
+fn rt_crash(info: i64) (r: i64)
+{
+    let sig: i64 = 0
+    let pc: i64 = 0
+    let fp: i64 = 0
+    let sp: i64 = 0
+    let lr: i64 = 0
+    let addr: i64 = 0
+    let tab: i64 = 0
+    let base: i64 = 0
+    let buf: i64 = 0
+    let st: i64 = 0
+    let pos: i64 = 0
+    let found: i64 = 0
+    let fault: i64 = 0
+    let over: i64 = 0
+    let k: i64 = 0
+    let leaf: i64 = 0
+    let start: i64 = 0
+    let ra: i64 = 0
+    let nfp: i64 = 0
+    let prev: i64 = 0
+    let cnt: i64 = 0
+    let steps: i64 = 0
+    let ne: i64 = 0
+    let res: i64 = 0
+    mut sig = __mem_load(info)
+    mut pc = __mem_load(info + 8)
+    mut fp = __mem_load(info + 16)
+    mut sp = __mem_load(info + 24)
+    mut lr = __mem_load(info + 32)
+    mut addr = __mem_load(info + 40)
+    mut tab = __mem_load(info + 48)
+    mut base = tab - rt_crash_u32(tab + 4)
+    mut buf = __os_alloc(65536)
+    mut st = __os_alloc(4096)
+    __mem_store(st + 16, __os_alloc(4096))
+    // the function of the place of the crash
+    mut found = 0
+    if rt_crash_in(tab, pc) == 1 {
+        mut found = rt_crash_find(tab, pc - base, st + 32)
+    }
+    mut leaf = 0
+    mut start = 0 - 1
+    if found == 1 && __mem_load(st + 32) > 0 {
+        mut leaf = rt_crash_fn(tab, __mem_load(st + 32) - 1, 1) & 1
+        mut start = rt_crash_fn(tab, __mem_load(st + 32) - 1, 2)
+        if pc - base == start {
+            mut leaf = 1
+        }
+    }
+    // SIGSEGV, or SIGBUS (7 on Linux, 10 on macOS and FreeBSD)
+    mut fault = 0
+    if sig == 11 || sig == 7 || sig == 10 {
+        mut fault = 1
+    }
+    // a fault next to the stack pointer: the stack has overflowed
+    mut over = 0
+    if fault == 1 && addr >= sp - 65536 && addr < sp + 1048576 {
+        mut over = 1
+    }
+    // The first return address: where the function has no frame record
+    // (a routine without one, or the first instruction of a function) in
+    // x30 or at the stack pointer, else in its frame record.
+    mut ra = 0
+    if leaf == 1 {
+        if __target_cpu() == 0 {
+            mut ra = lr
+        } else {
+            // a store below the stack pointer that overflowed it leaves
+            // the stack pointer readable, one at it does not
+            if over == 0 || pc - base == start {
+                mut ra = __mem_load(sp)
+            }
+        }
+        if rt_crash_in(tab, ra) == 0 {
+            mut ra = 0
+        }
+    }
+    if ra == 0 {
+        if rt_crash_frame(fp, sp) == 1 {
+            mut ra = __mem_load(fp + 8)
+            mut nfp = __mem_load(fp)
+            if nfp != 0 && nfp <= fp { mut nfp = 0 }
+            mut fp = nfp
+        }
+    }
+    // The first line: the place (of the call of the routine when the
+    // place of the crash has no line, as in a routine of the runtime),
+    // what happened, in which function.  It is written at once.
+    mut pos = 0
+    mut k = 0
+    if found == 1 && __mem_load(st + 40) > 0 && __mem_load(st + 48) > 0 {
+        mut k = 1
+    } else {
+        if rt_crash_in(tab, ra) == 1 {
+            if rt_crash_find(tab, ra - 1 - base, st + 32) == 1 {
+                if __mem_load(st + 40) > 0 && __mem_load(st + 48) > 0 {
+                    mut k = 1
+                }
+            }
+        }
+    }
+    if k == 1 {
+        mut pos = rt_crash_cstr(buf, pos, rt_crash_file(tab, __mem_load(st + 40) - 1))
+        mut pos = rt_crash_put(buf, pos, 58, 1)
+        mut pos = rt_crash_num(buf, pos, __mem_load(st + 48))
+        mut pos = rt_crash_put(buf, pos, 8250, 2)
+    }
+    mut k = 0
+    if sig == 11 { mut k = 1 }
+    if sig == 7 || sig == 10 { mut k = 2 }
+    if over == 1 { mut k = 6 }
+    if sig == 4 { mut k = 3 }
+    if sig == 5 { mut k = 4 }
+    if sig == 8 { mut k = 5 }
+    if k == 0 {
+        mut pos = rt_crash_msg(buf, pos, 7)
+        mut pos = rt_crash_num(buf, pos, sig)
+    } else {
+        mut pos = rt_crash_msg(buf, pos, k)
+    }
+    mut found = 0
+    if rt_crash_in(tab, pc) == 1 {
+        mut found = rt_crash_find(tab, pc - base, st + 32)
+    }
+    if found == 1 && __mem_load(st + 32) > 0 {
+        mut pos = rt_crash_msg(buf, pos, 8)
+        mut pos = rt_crash_cstr(buf, pos, rt_crash_fn(tab, __mem_load(st + 32) - 1, 0))
+    } else {
+        mut pos = rt_crash_msg(buf, pos, 9)
+        mut pos = rt_crash_hex(buf, pos, pc)
+    }
+    if fault == 1 {
+        mut pos = rt_crash_msg(buf, pos, 10)
+        mut pos = rt_crash_hex(buf, pos, addr)
+    }
+    mut pos = rt_crash_put(buf, pos, 10, 1)
+    mut res = __os_write(2, buf, pos)
+    // the calls, from the place of the crash to main; a return address
+    // that comes again right away is counted
+    mut prev = 0
+    mut cnt = 0
+    mut steps = 0
+    mut pos = 0
+    __mem_store(st, 0)
+    while ra != 0 {
+        mut k = rt_crash_flags(tab, ra - 1, st + 32)
+        if k < 0 {
+            // outside the code: the program was called from there
+            mut ra = 0
+        } else {
+            if (k & 2) == 2 {
+                // the entry point or the start of a thread
+                mut ra = 0
+            } else {
+                if ra == prev {
+                    mut cnt = cnt + 1
+                } else {
+                    if cnt > 0 {
+                        mut pos = rt_crash_done(buf, pos, tab, prev, cnt, st)
+                    }
+                    mut prev = ra
+                    mut cnt = 1
+                }
+                mut ra = 0
+                if rt_crash_frame(fp, sp) == 1 {
+                    mut ra = __mem_load(fp + 8)
+                    mut nfp = __mem_load(fp)
+                    if nfp != 0 && nfp <= fp { mut nfp = 0 }
+                    mut fp = nfp
+                }
+                mut steps = steps + 1
+                if steps > 100000000 { mut ra = 0 }
+            }
+        }
+    }
+    if cnt > 0 {
+        mut pos = rt_crash_done(buf, pos, tab, prev, cnt, st)
+    }
+    mut ne = __mem_load(st + 64)
+    if ne > 20 {
+        if __mem_load(st + 72) > 0 {
+            mut pos = rt_crash_entry(buf, pos, tab, 0, __mem_load(st + 72), st)
+        }
+        mut k = 0
+        while k < 4 && k < ne - 20 {
+            if ne > 24 {
+                mut cnt = st + 128 + (((ne - 20) + k) % 4) * 16
+            } else {
+                mut cnt = st + 128 + k * 16
+            }
+            mut pos = rt_crash_entry(buf, pos, tab, __mem_load(cnt), __mem_load(cnt + 8), st)
+            mut k = k + 1
+        }
+    }
+    if pos > 0 {
+        mut pos = rt_crash_put(buf, pos, 10, 1)
+        mut res = __os_write(2, buf, pos)
+    }
+    mut r = sig
 }
 
 // === The web ===

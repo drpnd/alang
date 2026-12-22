@@ -253,7 +253,8 @@ error_test vector_kernel '.func @main
     ret
 .endfunc' ":5: error: this builtin is not available on the web"
 error_test processor "$MAIN" "usage: dfvm-as" --exec --target=web --aarch64
-error_test strip_elsewhere "$MAIN" "usage: dfvm-as" --exec --target=linux --strip
+# --strip is for machine code and the web, not for bytecode
+error_test strip_bytecode "$MAIN" "usage: dfvm-as" --bytecode --strip
 
 # What the web does not have is no error in a function that the program
 # does not use, and that function is not in the module.

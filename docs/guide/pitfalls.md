@@ -115,7 +115,7 @@ each is an error with its line:
 - Several results `let (a, b) = f()` must be called as such; a use of one
   of them in one-value context is an error.
 - Recursion deeper than about 100 000 calls overflows the stack (status
-  139).
+  139, `stack overflow` on the standard error).
 - Generic functions, structs and enums are copies for their types, but
   the name without types is not: `(r: Result)` of `enum Result<T, E>`
   takes `T` as one word, so `!parse(s)?` with a `bool` in that `Ok` is the
@@ -148,8 +148,8 @@ each is an error with its line:
   size the piece goes to the wrong list of the heap and is handed out
   twice later. A mapped file goes back with `__os_release`, not
   `__release`.
-- `__mem_load(0)` and other wrong addresses crash (status 139); slices are
-  checked, raw memory is not. `view([T], p, n)` trusts `n`.
+- `__mem_load(0)` and other wrong addresses crash (status 139, with the
+  place on the standard error); slices are checked, raw memory is not. `view([T], p, n)` trusts `n`.
 - `make([T], n)` with a length from outside (a file, a request) stops the
   program with status 101 when `n` is negative, its elements would take
   more than 2^48 bytes, or there is no memory: check the length first

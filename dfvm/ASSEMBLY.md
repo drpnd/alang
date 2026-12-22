@@ -124,6 +124,8 @@ a signed 64-bit integer.
 | `.endfunc` | Ends the innermost open function or coroutine. |
 | `.extern @NAME TYPE ... : TYPE` | Declares a function that the host of the program has, JavaScript on the web, with the types of its parameters and of its result (see "The web"). |
 | `.export @NAME TYPE ... : TYPE` | Lets the host call the function `@NAME` of this file. |
+| `.file "PATH"` | The code that follows comes from the alang file PATH (a string as in `push_str`, escapes included). Its line is not known until the next `.line`. |
+| `.line N` | The code that follows comes from line N of the file of the last `.file`; 0 is no line. |
 
 Globals may be declared anywhere outside or inside functions; the compiler
 writes them all at the top.
@@ -140,6 +142,29 @@ and its own labels, and it is called and referred to like any other.
 Function names that start with `rt.` belong to the runtime of the
 assembler (see "The runtime written in alang"); a file that defines one
 is an error. No alang program can produce such a name.
+
+`.file` and `.line` say where the code comes from. They change no result:
+machine code keeps them in its line table, which the report of a crash
+reads (see "Crash reports"), and bytecode and WebAssembly modules leave
+them out. Both hold until the next one, with three exceptions that keep a
+function's place its own: a `.func` (`.coro`, `.kernel`) starts with the
+place before it, the `.endfunc` of a function inside another one goes back
+to the place that held at its `.func`, and the `.endfunc` of a function at
+the top leaves no line (the file stays). The compiler writes the path of
+the source file as it was given to it, a `.line` before every function
+and every statement whose line differs from the one before, and a `.file`
+when the file changes:
+
+```
+.file "walk.al"
+.line 1
+.func @read_at
+    param p: i64
+    param i: i64
+    ret r: i64
+.line 2
+    ...
+```
 
 ## Slots
 
@@ -1332,7 +1357,7 @@ in an object file).
 `--object` writes machine code in an object file for the system linker:
 
 ```sh
-dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1]
+dfvm-as program.dfasm program.o --object [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1] [--strip]
 ```
 
 | Target | File | Link with |
@@ -1614,14 +1639,16 @@ The assembler carries the DFVM assembly of that file as text (`rt_text` in
 `dfvm_as.al`). When a program calls one of these builtins in machine
 code, the assembler adds the text behind the program and assembles it
 with it, and the `call_builtin` becomes an ordinary call of the function.
-A program that calls none of them gets none of it. The text has eight
+A program that calls none of them gets none of it. The text has nine
 parts, and a program gets only the parts it uses: the heap (with
-`alloc` and `release`, which every other part uses as well, and the
-arenas), the
+`alloc` and `release`, which every other part uses as well but the
+last, and the arenas), the
 functions of coroutines, the scheduler (with the coroutines and the
 threads), the region and slab allocators, the threads and the parallel
 loop, the message for an index outside a slice, the text of numbers,
-and the rest (which a program with coroutines gets too). The functions
+the rest (which a program with coroutines gets too), and the report of
+a crash (`@rt.crash` and its helpers `@rt.crash_NAME`, which every
+program with a line table gets, see "Crash reports"). The functions
 are not symbols of the object file: every object file that needs them
 has its own copy. A new string of `n` bytes is a piece of `n + 1` bytes
 of the heap, which `release` takes back.
@@ -1731,7 +1758,7 @@ the linker does for an object file, so no linker, SDK or C library is
 involved.
 
 ```sh
-dfvm-as program.dfasm program --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1]
+dfvm-as program.dfasm program --exec [--target=macos|linux|freebsd] [--aarch64|--x86-64] [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1] [--strip]
 ./program
 ```
 
@@ -1766,7 +1793,11 @@ file. The code therefore starts at 312 and not at 232.
 
 The file depends on the input alone. The signing identifier of a Mach-O
 file is the fixed string `a.out` and its UUID is made from a hash of the
-file, so the same assembly gives the same bytes on every machine.
+file, so the same assembly gives the same bytes on every machine. The
+paths of the `.file` lines are part of the input: the compiler writes the
+path of a source as it was given, so a program compiled from another
+directory, or with a path of another length, has other bytes in its line
+table (`--strip` leaves the table out).
 
 ## The web
 
@@ -2022,7 +2053,7 @@ machine code as it does for an object file, but into memory, and runs it
 at once. No file is written and no linker is involved.
 
 ```sh
-dfvm-as program.dfasm [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1] --run [ARGUMENT...]
+dfvm-as program.dfasm [--simd=auto|sse2|avx2] [--pipeline=0|1|2] [--registers=0|1] [--strip] --run [ARGUMENT...]
 ```
 
 Everything behind `--run` belongs to the program, also words that look
@@ -2061,6 +2092,93 @@ dfvm-as parser.dfasm --run program.al program --exec
 ```
 
 compiles `program.al` with a compiler that exists only in memory.
+
+## Crash reports
+
+Machine code of a program with `main` (`--exec`, `--object` and `--run`)
+reports a crash: when it stops on a signal of the processor, it prints
+the place in the alang source, what happened and the calls that led
+there on the standard error, and then ends by the signal, as it would
+without the report: a shell shows status 128 + the number of the signal
+(139 for a segmentation fault), a process that waits for it sees the
+signal, and the system writes a core file where it keeps them:
+
+```
+walk.al:3: segmentation fault in read_at, address 0x0
+  called from walk (walk.al:10), main (walk.al:21)
+```
+
+The first line names the file and line of the place (or, in a routine
+without lines such as the print routines of the assembler, of the call of
+it), what happened, the function, and for a fault the address that was
+read or written. Then come the calls, the innermost first, each the
+function that made the call and the place of the call:
+
+| What happened | Signal | Status in a shell |
+|---|---|---|
+| `segmentation fault`, `address 0x...` | SIGSEGV | 139 |
+| `bus error`, `address 0x...` | SIGBUS | 135 (Linux), 138 (macOS, FreeBSD) |
+| `stack overflow`, `address 0x...`: a fault within 64 KiB below or 1 MiB above the stack pointer | SIGSEGV or SIGBUS | as above |
+| `illegal instruction` (x86-64: the end of a function without `ret`, `ud2`) | SIGILL | 132 |
+| `trap` (aarch64: the end of a function without `ret`, `brk`) | SIGTRAP | 133 |
+| `arithmetic error` (x86-64: a division by zero that `--no-div-check` let through) | SIGFPE | 136 |
+
+The same return address several times in a row is one entry with its
+count (`down (deep.al:3) 149364 times`, a recursion that overflowed the
+stack). Of more than 24 entries the first 20 and the last 4 are printed,
+with the number of calls between them (`... 37 more calls ...`). Lines
+are broken before 79 bytes. A function of the runtime has its `rt.` name
+(`rt.coro_resume`, `rt.thread_main`), a closure the name the compiler
+gave it (`__cl_0`).
+
+How it works:
+
+- While it writes the code, the assembler notes which function, file and
+  line each piece of it comes from (the `.file` and `.line` lines). In a
+  program with `main` it writes them behind the code as the line table:
+  the functions (code offset, name, flags), the names of the files, and
+  rows of the code offset, the function, the file and the line, each the
+  difference from the row before as LEB128 numbers (the layout is in
+  "Lines and crashes" in `dfvm_as.al`). The compiler is about 70 KB of
+  table in a program of 714 KB.
+- The entry point first installs a handler for SIGSEGV, SIGBUS, SIGILL,
+  SIGTRAP and SIGFPE (`sigaction` with `SA_SIGINFO | SA_ONSTACK`) on a
+  stack of its own, 64 KiB from `mmap` (`sigaltstack`), so that it runs
+  also when the stack has overflowed. On Linux on x86-64 the action names
+  a restorer (`rt_sigreturn`), which the kernel requires. On macOS the
+  kernel calls the trampoline of the action, which is the handler.
+- The handler takes pc, the frame pointer, the stack pointer, the link
+  register (aarch64) and the address of the fault out of the context
+  that the kernel gives it, and calls `@rt.crash` (in `dfvm_rt.al`),
+  which takes memory from the kernel only, writes the first line at once,
+  then follows the frame records: every function starts by pushing the
+  frame pointer of its caller and the return address (`stp x29, x30` /
+  `push rbp`). In a routine without a frame record, or at the first
+  instruction of a function, the return address is still in x30 or at
+  the stack pointer. The calls end at the entry point, at the start of a
+  thread, or at a return address outside the code.
+- `@rt.crash` returns the signal. The handler sets its action back to
+  the default (`sigaction`), sends it to the program again (`kill`) and
+  lets it through (`sigprocmask`; it is held while its handler runs), so
+  that the program ends by it. When another thread gets it and ends the
+  program, this one waits; only when `kill` fails does it end with
+  status 128 + the signal.
+
+Not covered:
+
+- `--strip` leaves out the table, the handler and `@rt.crash`: the code
+  is then byte for byte what it was before the line table existed, and a
+  crash ends the program by the signal as before.
+- With the C library (`--libc`, iOS) the system's own crash reports
+  remain, and bytecode and WebAssembly modules have no signals.
+- Only the main thread has the stack of the handler: a thread whose
+  stack overflows ends by the signal without a report. A crash in a
+  thread is reported, with the calls of that thread.
+- An object file without `main` has no table: its functions are
+  addresses in the report of a program that links it.
+- Code of C in the program (`--libc` aside, functions of other object
+  files) appears as an address, and the calls are followed through it
+  only if it keeps frame records.
 
 ## Loading programs at run time
 
