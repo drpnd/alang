@@ -502,6 +502,48 @@ else
     fail "build_old_answers - $rc1 $rc2 $rc3: $(cat "$TMPDIR/stale1.log" "$TMPDIR/stale2.log" "$TMPDIR/stale3.log")"
 fi
 
+echo "--- Copies of generic functions ---"
+
+# each copy has its claims, named by the copy; a claim on floats, which the
+# prover does not follow, is not proved rather than false
+verify copies 'fn max<T: Comparable>(a: T, b: T) (r: T)
+    ensures r >= a && r >= b
+{
+    if a > b { mut r = a } else { mut r = b }
+}
+fn first<T>(s: [T]) (r: T) requires s.len > 0 { s[0] }
+fn halve(x: f64) (r: f64) ensures r <= x { mut r = x / 2.0 }
+fn main() (r: i64) {
+    println(max(3, 7))
+    println(max(2.5, 1.0))
+    println(first(["a"]))
+    println(halve(3.0))
+    mut r = 0
+}' 'copies.al:7: ensures (at the end) (on values it does not follow): not proved
+copies.al:11: requires of first<string> (line 6): proved
+copies.al:2: ensures (at the end), in max<i64>: proved
+copies.al:2: ensures (at the end), in max<f64> (on values it does not follow): not proved
+copies.al:6: index inside the slice, in first<string>: proved'
+build copies_build 'fn max<T: Comparable>(a: T, b: T) (r: T)
+    ensures r >= a && r >= b
+{
+    if a > b { mut r = a } else { mut r = b }
+}
+fn main() (r: i64) {
+    println(max(3, 7))
+    println(max(2.5, 1.0))
+    mut r = 0
+}'
+if [ "$(cat "$TMPDIR/copies_build.status")" = 0 ] && [ "$(checks_in copies_build 'max<i64>')" = 0 ] \
+    && [ "$(checks_in copies_build 'max<f64>')" = 1 ] \
+    && grep -q "^warning: line 2: the prover does not prove this claim, so the program checks it when it runs: ensures (at the end), in max<f64> (on values it does not follow)$" "$TMPDIR/copies_build.said" \
+    && "$DFVM_AS" "$TMPDIR/copies_build.dfasm" "$TMPDIR/copies_build" --exec > /dev/null 2>&1 \
+    && [ "$("$TMPDIR/copies_build" | tr '\n' ' ')" = "7 2.5 " ]; then
+    pass "build_copies"
+else
+    fail "build_copies - status $(cat "$TMPDIR/copies_build.status"): $(cat "$TMPDIR/copies_build.said"); checks in max<i64> $(checks_in copies_build 'max<i64>'), max<f64> $(checks_in copies_build 'max<f64>')"
+fi
+
 echo "--- What the solver reads ---"
 
 # Every claim of every example, and of lib/mlkem.al, is an answer of the

@@ -6238,6 +6238,26 @@ compile_fails "generic_constraint_in_value" 'enum Opt<T: Hashable> { Some(T), No
 fn wrap<T>(x: T) (r: i64) { let o = Some(x)  0 }
 fn main() (r: i64) { mut r = 0 }' \
     "the type parameter T is Hashable, and T here is a type parameter whose constraints do not say so: Opt"
+compile_and_run "generic_secret_copies" 'fn choose<T: Numeric + Hashable>(k: T, a: T, b: T) (r: T)
+    secret k
+{
+    let m = T(0) - (k & T(1))
+    mut r = (a & m) | (b & !m)
+}
+fn main() (r: i64) {
+    println(public(choose(1, 20, 30)))
+    println(public(choose(0, 20, 30)))
+    mut r = 0
+}' "20 30"
+compile_fails "generic_secret_in_copy" 'fn pick<T: Numeric>(k: T, a: T, b: T) (r: T)
+    secret k
+{
+    if k > T(0) { mut r = a } else { mut r = b }
+}
+fn main() (r: i64) {
+    println(public(pick(1, 2, 3)))
+    mut r = 0
+}' "line 4: an if on a secret, in pick<i64>"
 
 set -e
 

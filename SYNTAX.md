@@ -2574,7 +2574,15 @@ What the prover follows:
 - Not known, and so anything, are floats, strings, structs, enums (a
   `match` of variants may take any arm), what lies at an address,
   globals, a function value and coroutines. A store through an address
-  makes memory not known.
+  makes memory not known. A claim that compares or computes floats,
+  strings or structs ends with `(on values it does not follow)`: it is
+  proved or `not proved`, never `does not hold`, since the values that
+  make it false may be none that the program has.
+- Each copy of a generic function ("Generic functions") has the claims
+  of its contracts, for its types, named by the copy (`ensures (at the
+  end), in max<i64>`), and its checks are left out or kept on their own:
+  `fn max<T: Comparable>(a: T, b: T) (r: T) ensures r >= a && r >= b`
+  is proved in `max<i64>`, and its check stays in `max<f64>`, on floats.
 - Memory seen as two types at once (`view` of the memory of another
   slice) is not followed.
 
@@ -2666,6 +2674,10 @@ time and without a solver:
 
 - A value computed from a secret is a secret. The argument of a secret
   parameter is a secret in the caller too.
+- A generic function is checked in each of its copies ("Generic
+  functions"), as a function of its own: `secret k` of `fn pick<T:
+  Numeric>(k: T, ...)` holds in `pick<i64>` and `pick<f64>`, and an error
+  names the copy (`an if on a secret, in pick<i64>`).
 - A function is checked for each way in which its callers give it secrets
   (which arguments, which bytes of their memory); its results and the
   memory of its arguments hold secrets after the call when it puts them

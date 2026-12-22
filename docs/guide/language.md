@@ -1826,7 +1826,14 @@ reduce.al:27: requires of reduce (line 3): does not hold
 - Numbers are 64 bits that wrap, as the program computes them, so a proof
   holds for the numbers the program really has. A loop needs an
   `invariant` that says what its body keeps; floats, strings, structs and
-  globals are not known. `SYNTAX.md`, "Proofs", has the whole list.
+  globals are not known, so a claim on them says `(on values it does not
+  follow)` and is `not proved` rather than `does not hold`. `SYNTAX.md`,
+  "Proofs", has the whole list.
+- Each copy of a generic function has its own claims, named by the copy:
+  `ensures (at the end), in max<i64>: proved`, and `in max<f64> (on
+  values it does not follow): not proved`, whose check stays in that copy
+  only. The check of secrets takes each copy as a function of its own
+  too.
 - `decreases E` after the condition of a `while` (or with the
   `requires` of a function that calls itself) says that the loop ends: `E`
   is a whole number that is at least 0 in each turn and gets smaller after

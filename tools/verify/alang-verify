@@ -16,7 +16,10 @@
 # "does not hold" comes with values of the parameters of the function for
 # which the program gets to the claim with the claim false, as far as the
 # prover follows the program; "not proved" may still hold, and may need an
-# invariant or an ensures more.  The last line says how many are proved.
+# invariant or an ensures more.
+# A claim that compares floats, strings or structs, which the prover does
+# not follow, ends with "(on values it does not follow)": it is proved or
+# not proved, never "does not hold".  The last line says how many are proved.
 # The status is 0 when every claim is proved, 1 when one is not, and 2
 # when the program does not compile or the solver fails.
 #
@@ -115,6 +118,10 @@ function finish() {
     if (answer == "unsat") {
         say(claim ": proved")
         proved++
+    } else if (answer == "sat" && claim ~ /\(on values it does not follow\)$/) {
+        # false only for floats, strings or structs that the prover
+        # does not follow: it may still hold
+        say(claim ": not proved")
     } else if (answer == "sat") {
         line = claim ": does not hold"
         if (model != "") line = line ", for " values(model)

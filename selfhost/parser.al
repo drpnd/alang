@@ -32945,6 +32945,11 @@ let g_vc_res: i64 = 0       // by node: 1 a claim of it is proved, 2 one is not
 let g_vc_cnt: i64 = 0       // by node: how many claims (requires at calls)
 let g_vc_dec: string = 0    // the decreases of the function at its start, 0
 let g_vc_decn: i64 = 0      //   without; its contract
+let g_vc_vague: i64 = 0     // how many operations on floats, strings and
+                            //   structs gave values that are not known
+let g_vc_cv: i64 = 0        // 1: the next claim reads such a value
+let g_vc_cvs: i64 = 0       // by claim: 1 when it reads one (vc_answers
+                            //   takes sat for "not proved" there)
 
 // --- the text ---------------------------------------------------------------
 
@@ -33204,17 +33209,25 @@ fn vc_claim(t: string, line: i64, what: string, more: string, always: i64, nd: i
 {
     let e: i64 = 0
     let f: string = 0
+    let w: string = 0
+    let v: i64 = 0
     mut r = 0
+    mut v = g_vc_cv
+    mut g_vc_cv = 0
     if g_vc_quiet == 0 && (g_vc_full == 1 || always == 1) {
         if vc_is(g_vc_pc, "false") == 0 && vc_is(t, "true") == 0 {
+            // what it says; in a copy of a generic function, which copy;
+            // a claim on values that the prover does not follow (a float,
+            // a string) is not proved when the solver finds it false
+            mut w = what
+            if more != 0 { mut w = vc_cat(w, more) }
+            if vc_is_copy(g_vc_fname) == 1 { mut w = vc_cat3(w, ", in ", g_vc_fname) }
+            if v == 1 { mut w = vc_cat(w, " (on values it does not follow)") }
             if g_vc_obs < 65536 {
                 __mem_store(g_vc_cn + g_vc_obs * 8, nd)
                 __mem_store(g_vc_cl + g_vc_obs * 8, line)
-                if more != 0 {
-                    __mem_store(g_vc_cw + g_vc_obs * 8, vc_cat(what, more))
-                } else {
-                    __mem_store(g_vc_cw + g_vc_obs * 8, what)
-                }
+                __mem_store(g_vc_cw + g_vc_obs * 8, w)
+                __mem_store(g_vc_cvs + g_vc_obs * 8, v)
             } else {
                 mut r = compile_error("more than 65536 claims for the prover", 0)
             }
@@ -33230,8 +33243,7 @@ fn vc_claim(t: string, line: i64, what: string, more: string, always: i64, nd: i
             mut e = vc_ch(58)
             mut e = vc_s(vc_dec(line_of(line)))
             mut e = vc_s(": ")
-            mut e = vc_s_quoted(what)
-            if more != 0 { mut e = vc_s_quoted(more) }
+            mut e = vc_s_quoted(w)
             mut e = vc_s("\")\n(check-sat)\n")
             if g_vc_args_n > 0 {
                 mut e = vc_s("(get-value (")
@@ -33240,6 +33252,18 @@ fn vc_claim(t: string, line: i64, what: string, more: string, always: i64, nd: i
             }
             mut e = vc_s("(pop 1)\n")
         }
+    }
+}
+
+// 1 when the function name is a copy of a generic function, NAME<T1,T2>
+// (=== Generics ===).
+fn vc_is_copy(name: string) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    while __byte_load(name, i) != 0 && r == 0 {
+        if __byte_load(name, i) == 60 { mut r = 1 }
+        mut i = i + 1
     }
 }
 
@@ -33802,6 +33826,7 @@ fn vc_binop(nd: i64) (r: string)
     mut r = 0
     if ty_is_float(ta) + ty_is_float(tb) > 0 || (ta == TY_STR && tb == TY_STR) || code_is_wide(ta) + code_is_wide(tb) > 0 {
         mut r = vc_unknown(ty_at(nd))
+        mut g_vc_vague = g_vc_vague + 1
     } else {
     if ta == TY_BOOL || tb == TY_BOOL {
         if op == 38 { mut r = vc_def(2, "and", x, y, 0) }
@@ -33855,6 +33880,7 @@ fn vc_unop(nd: i64) (r: string)
     mut op = ast_field(nd, g_ast_val)
     mut x = vc_expr(ast_field(nd, g_ast_a))
     mut r = 0
+    if ty_is_float(ty_at(nd)) == 1 { mut g_vc_vague = g_vc_vague + 1 }
     if ty_is_float(ty_at(nd)) == 0 {
         if op == 45 { mut r = vc_def(1, "bvneg", x, 0, 0) }
         if op == 33 || op == 126 {
@@ -33948,7 +33974,10 @@ fn vc_conv(nd: i64) (r: string)
         if ty_is_int(from) == 1 { mut r = vc_cut(x, to) }
         if from == TY_BOOL { mut r = vc_ite(1, x, "#x0000000000000001", "#x0000000000000000") }
     }
-    if r == 0 { mut r = vc_unknown(to) }
+    if r == 0 {
+        mut r = vc_unknown(to)
+        if ty_is_float(from) + ty_is_float(to) > 0 || from == TY_STR || to == TY_STR { mut g_vc_vague = g_vc_vague + 1 }
+    }
 }
 
 // e?: when e is an Err, the function returns it; its ensures hold there.
@@ -34009,6 +34038,7 @@ fn vc_call(nd: i64) (r: string)
 // The results go to g_vc_rs (two words each); the first one is given.
 fn vc_call_fn(nd: i64, f: i64) (r: string)
 {
+    let vg: i64 = 0
     let args: i64 = 0
     let p: i64 = 0
     let vals: i64 = 0
@@ -34054,8 +34084,10 @@ fn vc_call_fn(nd: i64, f: i64) (r: string)
     mut c = cs
     while c > 0 {
         if ast_field(c, g_ast_val) == 1 {
+            mut vg = g_vc_vague
             mut t = vc_expr(ast_field(c, g_ast_a))
             mut g_vc_quiet = g_vc_quiet - 1
+            if g_vc_vague > vg { mut g_vc_cv = 1 }
             mut e = vc_claim(t, line, vc_cat("requires of ", ast_field(f, g_ast_val)), vc_cat3(" (line ", vc_dec(line_of(ast_line(c))), ")"), 1, c)
             mut g_vc_quiet = g_vc_quiet + 1
             mut e = vc_assume(t)
@@ -34143,6 +34175,7 @@ fn vc_fn_pure(f: i64) (r: i64)
 
 fn vc_stmt(nd: i64) (r: i64)
 {
+    let vg: i64 = 0
     let k: i64 = 0
     let cur: i64 = 0
     let one: i64 = 0
@@ -34202,7 +34235,9 @@ fn vc_stmt(nd: i64) (r: i64)
     } else {
     if k == 45 {
         if ast_field(nd, g_ast_val) == 4 {
+            mut vg = g_vc_vague
             mut t = vc_expr(ast_field(nd, g_ast_a))
+            if g_vc_vague > vg { mut g_vc_cv = 1 }
             mut r = vc_claim(t, ast_line(nd), "assert", 0, 0, nd)
             mut r = vc_assume(t)
         }
@@ -34407,6 +34442,7 @@ fn vc_match(nd: i64) (r: i64)
 // (what 0).
 fn vc_invariants(c: i64, what: i64, more: string) (r: i64)
 {
+    let vg: i64 = 0
     let t: string = 0
     let q: i64 = 0
     mut r = 0
@@ -34414,9 +34450,11 @@ fn vc_invariants(c: i64, what: i64, more: string) (r: i64)
         if ast_field(c, g_ast_val) == 3 {
             mut q = g_vc_quiet
             if what == 1 { mut g_vc_quiet = 1 }
+            mut vg = g_vc_vague
             mut t = vc_expr(ast_field(c, g_ast_a))
             mut g_vc_quiet = q
             if what == 1 {
+                if g_vc_vague > vg { mut g_vc_cv = 1 }
                 mut r = vc_claim(t, ast_line(c), "invariant", more, 0, c)
             } else {
                 mut r = vc_assume(t)
@@ -34540,6 +34578,7 @@ fn vc_for(nd: i64) (r: i64)
 // line from).
 fn vc_exit(line: i64, more: string) (r: i64)
 {
+    let vg: i64 = 0
     let c: i64 = 0
     let t: string = 0
     let q: i64 = 0
@@ -34552,8 +34591,10 @@ fn vc_exit(line: i64, more: string) (r: i64)
         if ast_field(c, g_ast_val) == 2 {
             mut q = g_vc_quiet
             mut g_vc_quiet = 1
+            mut vg = g_vc_vague
             mut t = vc_expr(ast_field(c, g_ast_a))
             mut g_vc_quiet = q
+            if g_vc_vague > vg { mut g_vc_cv = 1 }
             mut r = vc_claim(t, ast_line(c), "ensures", w, 0, c)
         }
         mut c = ast_field(c, g_ast_b)
@@ -34741,6 +34782,7 @@ fn vc_program() (r: i64)
     mut g_vc_cw = malloc(65536 * 8)
     mut g_vc_cs = malloc(65536 * 8)
     mut g_vc_cx = malloc(65536 * 8)
+    mut g_vc_cvs = malloc(65536 * 8)
     mut e = vc_s("; the claims of the program (parser --emit-vc): unsat after a claim is a proof\n")
     mut e = vc_s("(set-logic ALL)\n(set-option :produce-models true)\n")
     mut e = vc_s("(define-fun sdec ((x (_ BitVec 64))) Int (ite (bvslt x #x0000000000000000) (- (bv2nat x) 18446744073709551616) (bv2nat x)))\n")
@@ -34961,6 +35003,8 @@ fn vc_answers(path: string) (r: i64)
         while i < g_vc_obs {
             mut nd = __mem_load(g_vc_cn + i * 8)
             mut st = __mem_load(g_vc_cs + i * 8)
+            // false for values that the prover does not follow: not proved
+            if st == 2 && __mem_load(g_vc_cvs + i * 8) == 1 { mut st = 3 }
             if st == 2 {
                 mut msg = __mem_load(g_vc_cw + i * 8)
                 if __mem_load(g_vc_cx + i * 8) != 0 {
