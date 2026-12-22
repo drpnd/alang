@@ -2277,7 +2277,7 @@ constraints after a colon, joined by `+`. They say which types it may be:
 
 - `A + B` is the types that both take: `T: Numeric + Hashable` is a whole
   number, so `%`, `& | ^ << >>` and `!` are there as well. Arithmetic
-  (`+ - * /`, `-x`, `T(x)`, `%` and the bitwise operators) needs
+  (`+ - * /`, `-x`, `T(x)`, `%`, the bitwise operators and `!`) needs
   `Numeric` itself: `Comparable` gives the order and no arithmetic, though
   its types are numbers today, as in Rust. A type
   parameter without a constraint may be any type, a struct or a slice

@@ -14973,7 +14973,7 @@ fn ck_unop(nd: i64) (r: i64)
     put_a(nd, a)
     mut t = ty_at(a)
     if g_ck_tmpl == 1 {
-        if v == 45 { mut r = ck_tp_op(line, t, GK_NUM + GK_ARITH, "-", "Numeric") } else { mut r = ck_tp_op(line, t, 5, "!", "Numeric + Hashable") }
+        if v == 45 { mut r = ck_tp_op(line, t, GK_NUM + GK_ARITH, "-", "Numeric") } else { mut r = ck_tp_op(line, t, 5 + GK_ARITH, "!", "Numeric + Hashable") }
     }
     mut r = t
     if ty_bits(t) < 64 { mut r = TY_I64 }

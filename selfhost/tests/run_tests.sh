@@ -6220,6 +6220,9 @@ fn main() (r: i64) { println(key(true))  mut r = 0 }' \
 compile_fails "generic_constraint_comparable" 'fn add<T: Comparable>(a: T, b: T) (r: T) { a + b }
 fn main() (r: i64) { mut r = 0 }' \
     "the type parameter T may be a type without +; its constraints say what it has, as in <T: Numeric>"
+compile_fails "generic_constraint_not" 'fn flip<T: Comparable + Hashable>(a: T) (r: T) { !a }
+fn main() (r: i64) { mut r = 0 }' \
+    "the type parameter T may be a type without !; its constraints say what it has, as in <T: Numeric + Hashable>"
 compile_fails "generic_constraint_implies" 'fn sum2<U: Numeric>(a: U, b: U) (r: U) { a + b }
 fn twice<T: Comparable>(a: T) (r: T) { sum2(a, a) }
 fn main() (r: i64) { mut r = 0 }' \
