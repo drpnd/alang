@@ -453,6 +453,56 @@ else
     fail "build_decreases - status $(cat "$TMPDIR/ends_build.status"): $(cat "$TMPDIR/ends_build.said"); checks in steps $(checks_in ends_build steps)"
 fi
 
+# parser --verify: the compiler runs the solver itself and builds with the
+# answers, as alang-verify PROG OUT does
+printf 'fn half(x: i64) (r: i64) requires x >= 0 ensures r >= 0 { mut r = x / 2 }\nfn main() { println(half(10)) }\n' > "$TMPDIR/flag.al"
+rc=0
+(cd "$TMPDIR" && ALANG_SMT="$SMT" "$COMPILER" --verify flag.al flag.dfasm) > "$TMPDIR/flag.said" 2>&1 || rc=$?
+if [ $rc = 0 ] && [ "$(cat "$TMPDIR/flag.said")" = "2 of 2 claims proved; their checks are left out of flag.dfasm" ] \
+    && [ "$(checks_in flag half)" = 0 ] && [ ! -e "$TMPDIR/flag.dfasm.claims.smt2" ] && [ ! -e "$TMPDIR/flag.dfasm.answers" ]; then
+    pass "verify_in_the_compiler"
+else
+    fail "verify_in_the_compiler - status $rc: $(cat "$TMPDIR/flag.said"); checks in half $(checks_in flag half)"
+fi
+rc=0
+(cd "$TMPDIR" && "$COMPILER" --verify=/no/such/z3 flag.al noz3.dfasm) > "$TMPDIR/noz3.said" 2>&1 || rc=$?
+if [ $rc = 1 ] && [ ! -e "$TMPDIR/noz3.dfasm" ] \
+    && grep -q "^error: no solver for --verify: install Z3 (https://github.com/Z3Prover/z3), or give its path with --verify=PATH or ALANG_SMT: /no/such/z3$" "$TMPDIR/noz3.said"; then
+    pass "verify_without_a_solver"
+else
+    fail "verify_without_a_solver - status $rc: $(cat "$TMPDIR/noz3.said")"
+fi
+# a counterexample of several values, which the solver writes on several
+# lines
+printf 'fn pick(xs: [i64], i: i64) (r: i64) requires i >= 0 { mut r = xs[i] }\nfn main() { println(pick([1, 2], 1)) }\n' > "$TMPDIR/two.al"
+rc=0
+(cd "$TMPDIR" && ALANG_SMT="$SMT" "$COMPILER" --verify two.al two.dfasm) > "$TMPDIR/two.said" 2>&1 || rc=$?
+if [ $rc = 1 ] && grep -q "^error: line 1: the prover finds that this claim does not hold: index inside the slice, for xs.len = [0-9-]*, i = [0-9-]*$" "$TMPDIR/two.said"; then
+    pass "verify_values_on_lines"
+else
+    fail "verify_values_on_lines - status $rc: $(cat "$TMPDIR/two.said")"
+fi
+# the graph of a program with what the prover says of each claim: a claim
+# that does not hold is a warning there, and the graph is written
+printf 'fn half(x: i64) (r: i64) requires x >= 0 ensures r >= 0 { mut r = x / 2 }\nfn bump(x: u8) (r: u8) ensures r > x { mut r = x + 1 }\nfn main() { println(half(10) + i64(bump(3))) }\n' > "$TMPDIR/gv.al"
+rc=0
+(cd "$TMPDIR" && ALANG_SMT="$SMT" "$COMPILER" --emit-graph --verify gv.al gv.json) > "$TMPDIR/gv.said" 2>&1 || rc=$?
+if [ $rc = 0 ] && grep -q "^warning: line 2: the prover finds that this claim does not hold: ensures (at the end), for x = 255$" "$TMPDIR/gv.said" \
+    && python3 - "$TMPDIR/gv.json" << 'EOF'
+import json, sys
+c = json.load(open(sys.argv[1]))['checks']
+got = [(x['function'], x['line'], x['what'], x['answer'], x.get('values')) for x in c['claims']]
+want = [('half', 1, 'ensures (at the end)', 'proved', None),
+        ('bump', 2, 'ensures (at the end)', 'does not hold', 'x = 255'),
+        ('main', 3, 'requires of half (line 1)', 'proved', None)]
+assert got == want, got
+EOF
+then
+    pass "verify_in_the_graph"
+else
+    fail "verify_in_the_graph - status $rc: $(cat "$TMPDIR/gv.said")"
+fi
+
 # a claim that does not hold stops the build, with its values
 build wrong_build 'fn f(x: u8) (r: u8) ensures r > x { mut r = x + 1 }
 fn main() (r: i64) { println(f(3)) mut r = 0 }'

@@ -220,9 +220,31 @@ the end of the server. The processes view and the function views show no
 live state, and a graph that a daemon runs on several hosts is not run
 here.
 
+## The checks of the compiler
+
+The graph has what the checks of the compiler found ([FORMAT.md](FORMAT.md),
+"Checks"), and the page shows it without a run:
+
+- the view of a function: a card **contracts** beside its parameters
+  with its `requires`, `ensures`, `invariant`, `decreases`, `assert` and
+  `secret`. With `graphview.sh --verify PROG.al` (or `--edit --verify`,
+  which proves again after each edit) the compiler proves them with Z3
+  (`parser --emit-graph --verify`) and each gets a mark: ✓ proved, ✗ does
+  not hold, ? not proved; the card is green, red or amber, and the details
+  give the values for which a claim does not hold, and the claims of
+  indexes, divisors and calls that are not proved.
+- the list of functions marks them ✓, ✗ or ? and `secret` (the checker of
+  secrets follows secrets through them; the details say in which
+  parameters).
+- the view of a graph block that may wait for ever (the warning of the
+  compiler): the nodes that would wait are red (for room) or amber (for a
+  value), with what they wait for under them, and the edges between them
+  dashed red, as the live view shows a graph that is stuck.
+
 ## Files
 
-- `graphview.sh`: writes the page, or serves it to edit (`--edit`).
+- `graphview.sh`: writes the page (`--verify`: with the proofs), or
+  serves it to edit (`--edit`).
 - `graphview.html`: the page, its styles and the key.
 - `graphview.js`: the model, the views and the edits (no DOM: `test.js`
   and `test_edit.js` run them in deno), then the page.

@@ -2591,9 +2591,13 @@ What the prover follows:
 
 #### A build with the proofs
 
-`alang-verify prog.al prog.dfasm` proves the claims and then builds the
-program with them, so that what is proved is not checked again when it
-runs:
+`parser --verify prog.al prog.dfasm` (or `alang-verify prog.al
+prog.dfasm`) proves the claims and then builds the program with them, so
+that what is proved is not checked again when it runs. The compiler runs
+the solver itself: `--verify=PATH` names it, else `ALANG_SMT`, else `z3`
+on the `PATH`; `--timeout=S` gives it S seconds for each claim (10).
+It says how many it proved (`5 of 5 claims proved; their checks are left
+out of prog.dfasm`), and:
 
 - A claim that does not hold is a compile error, with the values for
   which it does not hold:

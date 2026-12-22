@@ -20,7 +20,15 @@ the script says which are proved, which do not hold (with values for
 which they are false) and which got no answer in time.
 `alang-verify PROG.al OUT.dfasm` then builds the program with the proofs:
 a claim that does not hold stops the build, and the checks of the proved
-ones are left out. See `SYNTAX.md`, "Proofs".
+ones are left out. The compiler does the same by itself with
+`parser --verify PROG.al OUT.dfasm`; `alang-verify PROG.al` stays for the
+list of every claim. See `SYNTAX.md`, "Proofs".
+
+The graph viewer shows the contracts of each function with what the
+prover says of them (`graphview.sh --verify`), the functions that hold
+secrets, and the nodes and edges of a graph that may wait for ever
+(`docs/guide/debugging.md`, "Contracts, proofs, secrets and waiting
+graphs").
 
 dfv (the IR of the C bootstrap as a graph) and aldb (a debugger on top of
 the C bootstrap) went with the bootstrap; they are at the tag

@@ -29,7 +29,8 @@
 # warning and keeps its check in the program (an error with --strict);
 # the check of every claim that is proved is left out.  The compiler
 # makes the claims again and takes the answers only when they are those
-# of its own claims.  The status is then that of the compiler.
+# of its own claims.  The status is then that of the compiler.  The
+# compiler does the same by itself with `parser --verify PROG.al OUT.dfasm`.
 #
 #   --timeout=S   how long the solver may take for one claim (10 s)
 #   --keep=FILE   keep the claims in FILE

@@ -75,8 +75,97 @@ function gvModel(G) {
             const T = M.fn.get(c.to);
             if (T && !T.callers.includes(F.name)) T.callers.push(F.name);
         }
+    // what the checks of the compiler found ("checks", FORMAT.md)
+    const C = G.checks || {};
+    M.checks = {contracts: C.contracts || [], claims: C.claims || [],
+        secrets: C.secrets || [], waits: C.waits || []};
+    for (const F of M.fn.values()) {
+        F.contracts = M.checks.contracts.filter(c => c.function == F.name);
+        F.claims = M.checks.claims.filter(c => c.function == F.name);
+        F.secret = M.checks.secrets.find(c => c.function == F.name) || null;
+    }
+    M.waits = new Map();
+    for (const w of M.checks.waits) {
+        if (!M.waits.has(w.graph)) M.waits.set(w.graph, []);
+        M.waits.get(w.graph).push(w);
+    }
     gvProcesses(M);
     return M;
+}
+
+// === What the checks of the compiler found ===
+//
+// The claims of the prover (parser --emit-graph --verify), the contracts
+// they come from, the secrets, and the graphs that may wait for ever.
+
+// ok, bad (one does not hold), open (one is not proved), or null for no
+// claim.
+function gvProof(claims) {
+    if (!claims.length) return null;
+    if (claims.some(c => c.answer == 'does not hold')) return 'bad';
+    if (claims.some(c => c.answer != 'proved')) return 'open';
+    return 'ok';
+}
+const GV_MARK = {ok: '✓', bad: '✗', open: '?'};
+
+// The claims of the contract c of function F: a requires at the calls of
+// F (in any function), the others where they stand.
+function gvClaimsOf(M, F, c) {
+    if (c.kind == 'requires')
+        return M.checks.claims.filter(k => k.what.startsWith('requires of ' + F.name + ' (line ' + c.line + ')'));
+    if (c.kind == 'decreases' && !F.contracts.some(d => d != c && d.kind == 'decreases' && d.line == c.line)
+        && M.checks.claims.some(k => k.what.startsWith('decreases of ' + F.name + ' (line ' + c.line + ')')))
+        return M.checks.claims.filter(k => k.what.startsWith('decreases of ' + F.name + ' (line ' + c.line + ')'));
+    if (c.kind == 'secret') return [];
+    return F.claims.filter(k => k.line == c.line && k.what.startsWith(c.kind));
+}
+
+// One line for a contract: its word, its text, and what the prover says.
+function gvContractLine(M, F, c) {
+    const st = gvProof(gvClaimsOf(M, F, c));
+    return (st ? GV_MARK[st] + ' ' : '') + c.kind + ' ' + c.text;
+}
+
+// The claims of F that no contract of F is (an index, a divisor, the
+// requires of a function it calls).
+function gvOtherClaims(M, F) {
+    const mine = new Set();
+    for (const c of F.contracts) for (const k of gvClaimsOf(M, F, c)) mine.add(k);
+    return F.claims.filter(k => !mine.has(k));
+}
+
+// The card of the contracts and secrets of F, beside its head; null when
+// there is nothing to say.
+function gvCheckCard(M, F, id) {
+    const l = F.contracts.map(c => gvContractLine(M, F, c));
+    for (const k of gvOtherClaims(M, F))
+        if (k.answer != 'proved') l.push(GV_MARK[gvProof([k])] + ' line ' + k.line + ': ' + k.what);
+    if (F.secret && F.secret.params.length) l.push('secrets in: ' + F.secret.params.join(', '));
+    if (!l.length) return null;
+    const st = gvProof(F.claims);
+    const tag = st == 'ok' ? 'proved' : st == 'bad' ? 'does not hold' : st == 'open' ? 'not all proved' : '';
+    return gvCard(id, 'check', 'contracts', tag, l, {fn: F.name, line: F.line, proof: st});
+}
+
+// Marks the cards and edges of the scene S of graph g that may wait for
+// ever, as the live view marks those that wait (gvLiveApply).
+function gvWaitApply(S, g, M) {
+    const W = g && M.waits.get(g.name);
+    if (!W) return;
+    for (const n of S.nodes) {
+        if (n.gnode == null) continue;
+        const name = g.nodes[n.gnode].fn, w = W.filter(x => x.node == name);
+        if (!w.length) continue;
+        n.lv = {cls: w.some(x => x.waits == 'room') ? 'room' : 'value', text: w.map(x =>
+            'may wait for ' + (x.waits == 'room' ? 'room in ' : 'a value of ') + (x.edge || 'the edge from ' + x.from + ' to ' + x.to)).join(' · ')};
+    }
+    for (const e of S.edges) {
+        const c = e.sel && e.sel.chan != null ? M.chan.get(e.sel.chan) : null;
+        const f = S.nodes.find(n => n.id == e.f), t = S.nodes.find(n => n.id == e.t);
+        const fn = n => n && n.gnode != null ? g.nodes[n.gnode].fn : null;
+        if (W.some(x => (x.edge && c && x.edge == c.name) || (!x.edge && x.from == fn(f) && x.to == fn(t))))
+            e.lv = {cls: 'wait', text: 'may wait'};
+    }
 }
 
 // The functions that a function reaches by calls, itself included.
@@ -589,6 +678,12 @@ function gvFunctionScene(M, name) {
     head.y = 30;
     S.nodes.push(head);
     flat.set(head.id, 0);
+    const chk = gvCheckCard(M, F, nid('check'));
+    if (chk) {
+        chk.x = head.x + head.w + 40;
+        chk.y = head.y;
+        S.nodes.push(chk);
+    }
     for (const p of F.params) env.set(p.name, head.id);
     const GAP = 24;
     const card = s => {
@@ -663,20 +758,20 @@ function gvFunctionScene(M, name) {
         }
         return {id: g.id, w: Math.max(w + g.pad.l + g.pad.r, g.l.length * 7 + 40), h: h + g.pad.t + g.pad.b};
     };
-    const top = block(F.body, 40, head.y + head.h + 40);
+    const top = block(F.body, 40, head.y + Math.max(head.h, chk ? chk.h : 0) + 40);
     const rs = F.results.filter(r => env.has(r.name) && env.get(r.name) != head.id);
     if (rs.length) {
         const out = gvCard(nid('out'), 'param', 'results', '', rs.map(r => r.name + ': ' + r.type),
             {fn: name, foot: 1, line: F.end});
         out.x = 40;
-        out.y = head.y + head.h + 40 + top.h + (top.ids.length ? 40 : 0);
+        out.y = head.y + Math.max(head.h, chk ? chk.h : 0) + 40 + top.h + (top.ids.length ? 40 : 0);
         S.nodes.push(out);
         flat.set(out.id, flat.size);
         uses(out, rs.map(r => r.name));
     }
     for (const e of S.edges) e.lb = e.vars.join(', ');
     if (!top.ids.length)
-        S.notes.push({x: 40, y: head.y + head.h + 40, t: F.kind == 'extern'
+        S.notes.push({x: 40, y: head.y + Math.max(head.h, chk ? chk.h : 0) + 40, t: F.kind == 'extern'
             ? 'An extern function: its body is not in alang.'
             : 'No calls: the body computes in place (see its source on the right).'});
     return S;
@@ -1128,7 +1223,7 @@ function gvRender(S, R, sel, picked) {
     }
     for (const n of S.nodes) {
         grow({x: n.x, y: n.y - (n.many ? 9 : 0), w: n.w + (n.many ? 9 : 0), h: n.h + 9});
-        let s = `<g class="nd k-${n.k}${sel == n.id ? ' sel' : ''}${picked && picked.has(n.id) ? ' pk' : ''}${n.go || n.goRoute || n.goGraph ? ' go' : ''}${n.lv ? ' lv lv-' + n.lv.cls : ''}" data-id="${gvEsc(n.id)}" transform="translate(${n.x},${n.y})" tabindex="0" role="button" aria-label="${gvEsc(n.t)}">`;
+        let s = `<g class="nd k-${n.k}${n.proof ? ' pf-' + n.proof : ''}${sel == n.id ? ' sel' : ''}${picked && picked.has(n.id) ? ' pk' : ''}${n.go || n.goRoute || n.goGraph ? ' go' : ''}${n.lv ? ' lv lv-' + n.lv.cls : ''}" data-id="${gvEsc(n.id)}" transform="translate(${n.x},${n.y})" tabindex="0" role="button" aria-label="${gvEsc(n.t)}">`;
         if (n.many)
             s += `<rect class="stk" x="9" y="-9" width="${n.w}" height="${n.h}" rx="9"/><rect class="stk" x="4.5" y="-4.5" width="${n.w}" height="${n.h}" rx="9"/>`;
         s += `<rect class="bx" width="${n.w}" height="${n.h}" rx="9"/>`;
@@ -1998,6 +2093,18 @@ function gvStart() {
         const st = F.spawns.filter(sp => sp.s.op != 'resume' && sp.s.op != 'await');
         if (st.length) s += row('starts', [...new Set(st.map(sp => sp.to))].map(fnLink).join(', '));
         if (F.reads.length) s += row('reads', gvEsc(F.reads.join(', ')));
+        if (F.contracts.length)
+            s += row('contracts', F.contracts.map(c => gvEsc(gvContractLine(M, F, c))).join('<br>'));
+        const more = gvOtherClaims(M, F);
+        if (F.claims.length || more.length) {
+            const n = k => F.claims.filter(c => c.answer == k).length;
+            s += row('claims', gvEsc(n('proved') + ' proved' + (n('does not hold') ? ', ' + n('does not hold') + ' do not hold' : '')
+                + (n('not proved') ? ', ' + n('not proved') + ' not proved' : '')) +
+                F.claims.filter(c => c.answer != 'proved').map(c => '<br>' + gvEsc(GV_MARK[gvProof([c])] + ' line ' + c.line + ': ' + c.what
+                    + (c.values ? ', for ' + c.values : ''))).join(''));
+        }
+        if (F.secret) s += row('secrets', gvEsc((F.secret.params.length ? 'in ' + F.secret.params.join(', ') : 'none in its parameters')
+            + (F.secret.declared ? ' (says secret ' + F.secret.declared.join(', ') + ')' : '') + (F.secret.result ? '; its result is one' : '')));
         if (F.writes.length) s += row('writes', gvEsc(F.writes.join(', ')));
         s += '</dl>';
         if (!S || S.fn != name) s += `<p><a class="btn" href="#fn/${encodeURIComponent(name)}">Open the calls of ${gvEsc(name)}</a></p>`;
@@ -2091,7 +2198,9 @@ function gvStart() {
                     (ps.length ? row('parameters', gvEsc(ps.map(p => p.name + ': ' + p.type).join(', '))) : '') +
                     row('nodes', g.nodes.length) + row('edges', g.edges.length) +
                     (F && F.callers.length ? row('run by', links(F.callers, fnLink)) : '') +
-                    (ps.length && !(F && F.callers.length) || users.length ? row('a node of', links(users.map(u => u.name), graphLink)) : '') + '</dl><hr>';
+                    (ps.length && !(F && F.callers.length) || users.length ? row('a node of', links(users.map(u => u.name), graphLink)) : '') +
+                    (M.waits.has(g.name) ? row('may wait for ever', M.waits.get(g.name).map(w => gvEsc(w.node + ' waits for ' + (w.waits == 'room' ? 'room in ' : 'a value of ')
+                        + (w.edge ? 'the edge ' + w.edge : 'the edge from ' + w.from + ' to ' + w.to))).join('<br>')) : '') + '</dl><hr>';
             }
         }
         return gh + `<p class="kd">program</p><h3>${gvEsc(G.program || '')}</h3><p>${cap}</p><dl>` +
@@ -2164,6 +2273,8 @@ function gvStart() {
     function draw() {
         // what the program that runs does, on the view of a graph block
         gvLiveApply(S, RUN && RUN.live && S.id.startsWith('graph:') ? (M.G.graphs || []).find(x => 'graph:' + x.name == S.id) : null, RUN && RUN.live);
+        // without a run: what the compiler found, a graph that may wait for ever
+        if (!(RUN && RUN.live) && S.id.startsWith('graph:')) gvWaitApply(S, M.graph.get(S.name), M);
         R = gvBounds(S);
         const r = gvRender(S, R, sel, picked);
         svg.innerHTML = r.svg;
@@ -2225,7 +2336,7 @@ function gvStart() {
     function fill() {
         let h = '<p class="sh">Views</p><a href="#processes" data-v="processes">Processes</a>';
         for (const g of M.G.graphs || [])
-            h += `<a href="#graph/${encodeURIComponent(g.name)}">graph ${gvEsc(g.name)}<small>${g.main ? 'runs · ' : ''}${g.nodes.length} nodes</small></a>`;
+            h += `<a href="#graph/${encodeURIComponent(g.name)}">graph ${gvEsc(g.name)}<small>${g.main ? 'runs · ' : ''}${g.nodes.length} nodes${M.waits.has(g.name) ? ' · may wait' : ''}</small></a>`;
         for (const r of M.G.routes || [])
             h += `<a href="#route/${encodeURIComponent(r.name)}">route ${gvEsc(r.name)}<small>${(r.arms || []).length} arms</small></a>`;
         let file = -1;
@@ -2234,7 +2345,9 @@ function gvStart() {
                 file = f.file;
                 h += `<p class="sh fh">${gvEsc((M.G.files || [])[file] || 'externs')}</p>`;
             }
-            h += `<a class="fi" href="#fn/${encodeURIComponent(f.name)}" data-n="${gvEsc(f.name.toLowerCase())}">${gvEsc(f.name)}<small>${gvEsc(f.kind == 'fn' ? '' : f.kind)}</small></a>`;
+            const F = M.fn.get(f.name), pf = F ? gvProof(F.claims) : null;
+            const tags = [f.kind == 'fn' ? '' : f.kind, pf ? GV_MARK[pf] : '', F && F.secret ? 'secret' : ''].filter(x => x).join(' ');
+            h += `<a class="fi" href="#fn/${encodeURIComponent(f.name)}" data-n="${gvEsc(f.name.toLowerCase())}">${gvEsc(f.name)}<small>${gvEsc(tags)}</small></a>`;
         }
         list.innerHTML = h;
     }

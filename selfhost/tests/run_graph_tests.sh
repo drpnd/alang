@@ -124,6 +124,66 @@ else
     pass "a program with an error gets no graph"
 fi
 
+# What the checks of the compiler found: the contracts of each function,
+# the secrets, and who would wait for what in a graph that may wait for
+# ever (the claims of the prover need --verify: run_verify_tests.sh)
+cat > "$TMPDIR/checks.al" << 'EOF'
+coro feed(left: chan<i64>, right: chan<i64>, n: i64) {
+    for i in 0..n {
+        if __chan_send_b(left, i) != 1 { break }
+        if __chan_send_b(right, i) != 1 { break }
+    }
+}
+coro pair(left: chan<i64>, right: chan<i64>, out: chan<i64>) {
+    let s: i64 = 0
+    for v in left { mut s = s + v }
+    for w in right { mut s = s + w }
+    let e: i64 = __chan_send_b(out, s)
+}
+fn half(x: i64) (r: i64) requires x >= 0 ensures r >= 0 { mut r = x / 2 }
+fn same(p: [u8], key: [u8]) (r: i64) secret key {
+    let d: i64 = 0
+    let i: i64 = 0
+    while i < p.len invariant i >= 0 decreases p.len - i {
+        mut d = d | (p[i] ^ key[i])
+        mut i = i + 1
+    }
+    mut r = 0
+    if public(d == 0) { mut r = 1 }
+}
+graph main {
+    left = chan<i64>(8)
+    right = chan<i64>(8)
+    feed(100) |> (left, right)
+    (left, right) |> pair |> sink("stdout")
+}
+EOF
+if "$COMPILER" --emit-graph "$TMPDIR/checks.al" "$TMPDIR/facts/checks.json" > "$TMPDIR/log" 2>&1 \
+    && python3 - "$TMPDIR/facts/checks.json" << 'EOF'
+import json, sys
+c = json.load(open(sys.argv[1]))['checks']
+got = [(x['function'], x['kind'], x['text']) for x in c['contracts']]
+assert got == [('half', 'requires', 'x >= 0'), ('half', 'ensures', 'r >= 0'),
+               ('same', 'secret', 'key'), ('same', 'invariant', 'i >= 0'),
+               ('same', 'decreases', 'p.len - i')], got
+assert c['claims'] == [], c['claims']
+assert [(x['function'], x['params'], x.get('declared')) for x in c['secrets']] == [('same', ['key'], ['key'])], c['secrets']
+got = [(x['graph'], x['node'], x['waits'], x.get('edge')) for x in c['waits']]
+assert got == [('main', 'feed', 'room', 'right'), ('main', 'pair', 'value', 'left'),
+               ('main', 'sink', 'value', None)], got
+EOF
+then
+    if $CHECK form "$TMPDIR/facts/checks.json" > "$TMPDIR/log" 2>&1; then
+        pass "the graph has the contracts, the secrets and who waits for what"
+    else
+        fail "the checks of a graph are not well formed"
+        head -5 "$TMPDIR/log" | sed 's/^/    /'
+    fi
+else
+    fail "the checks in the graph"
+    tail -5 "$TMPDIR/log" | sed 's/^/    /'
+fi
+
 # The viewer.
 if command -v deno > /dev/null 2>&1; then
     cp "$TMPDIR/all/dfvm_daemon_dfvmd.al.json" "$TMPDIR/all/selfhost_parser.al.json" \

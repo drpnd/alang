@@ -54,9 +54,12 @@ def fail(msg):
 class Program:
     """The program: its graph, its files, the edits done and undone."""
 
-    def __init__(self, prog, compiler):
+    def __init__(self, prog, compiler, verify=False):
         self.prog = prog
         self.compiler = compiler
+        # --verify: the compiler proves the contracts at each build of the
+        # graph, which then has what the prover says (FORMAT.md, "Checks")
+        self.verify = ['--verify'] if verify else []
         self.layout_path = (prog[:-3] if prog.endswith('.al') else prog) + '.layout.json'
         self.graph = None       # the last graph that compiled
         self.sources = {}       # the files it was made from
@@ -127,7 +130,7 @@ class Program:
                 # the system stops a compiler that does not end, also when
                 # this server is gone by then
                 r = subprocess.run(['/bin/sh', '-c', 'ulimit -t 30; exec "$@"', 'sh',
-                                    self.compiler, '--emit-graph', prog, out], cwd=cwd,
+                                    self.compiler, '--emit-graph'] + self.verify + [prog, out], cwd=cwd,
                                    capture_output=True, timeout=45)
             except (OSError, subprocess.TimeoutExpired) as e:
                 return None, 'the compiler did not run: %s' % e
@@ -369,8 +372,8 @@ def page(token):
                .replace('<script src="graphview.js"></script>', '<script>\n' + js + '</script>')
 
 
-def serve(prog, port, compiler, assembler, open_page):
-    P = Program(prog, compiler)
+def serve(prog, port, compiler, assembler, open_page, verify=False):
+    P = Program(prog, compiler, verify)
     run = Runner(prog, compiler, assembler)
     P.refresh()
     if not P.graph:
@@ -469,6 +472,7 @@ def main():
     ap.add_argument('prog', help='the program, PROG.al')
     ap.add_argument('--port', type=int, default=0, help='the port (any free one when left out)')
     ap.add_argument('--open', action='store_true', help='open the page in the browser')
+    ap.add_argument('--verify', action='store_true', help='prove the contracts at every build (Z3: ALANG_SMT, or z3 on the PATH)')
     a = ap.parse_args()
     if not os.path.exists(a.prog):
         fail('no such file: ' + a.prog)
@@ -482,7 +486,7 @@ def main():
     if not assembler:
         near = os.path.join(os.path.dirname(shutil.which(compiler) or compiler), 'dfvm-as')
         assembler = near if os.path.exists(near) else (shutil.which('dfvm-as') or 'dfvm-as')
-    serve(a.prog, a.port, compiler, assembler, a.open)
+    serve(a.prog, a.port, compiler, assembler, a.open, a.verify)
 
 
 if __name__ == '__main__':

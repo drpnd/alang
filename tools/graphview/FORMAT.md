@@ -316,6 +316,43 @@ ended (`lib/graph.al`, "The live view"; not on a page):
 - The nodes and edges of the copies that one `spawn` node started are one
   entry each, the sums over `of` copies.
 
+## Checks
+
+What the checks of the compiler found, after the types (the rest of the
+graph is the program as it was read):
+
+```
+"checks": {
+  "contracts": [{"function": "half", "kind": "requires", "file": 0, "line": 3,
+                 "text": "x >= 0"}, ...],
+  "claims": [{"function": "bump", "file": 0, "line": 4,
+              "what": "ensures (at the end)", "answer": "does not hold",
+              "values": "x = 255"}, ...],
+  "secrets": [{"function": "same", "params": ["key"], "declared": ["key"],
+               "result": 1}, ...],
+  "waits": [{"graph": "main", "file": 0, "line": 25, "node": "feed",
+             "waits": "room", "edge": "right"}, ...]}
+```
+
+- `contracts`: every `requires`, `ensures`, `decreases` and `secret` of a
+  function, and the `invariant`s, `decreases` of its loops and `assert`s
+  in its body, in the order of the source. `kind` is the word, `text` the
+  expression (for `secret` the name of the parameter).
+- `claims`: what the prover says of each claim ("Proofs" in `SYNTAX.md`):
+  `answer` is `proved`, `does not hold` (with the values of the
+  parameters in `values` when it has them) or `not proved`. Only with
+  `--verify` or `--proofs`, else `[]`; `what` is as `alang-verify` writes
+  it (`requires of half (line 3)` is at a call of `half`).
+- `secrets`: the functions that the checker of secrets follows with
+  secrets (`SYNTAX.md`, "Secrets and time"): `params` the parameters that
+  hold one (their value or their memory) in some call, `declared` those
+  of its `secret`, `result` 1 when its result may be one. `[]` in a
+  program without `secret`.
+- `waits`: for a graph that may wait for ever (the warning of the
+  compiler), each node that would wait: `waits` is `room` or `value`,
+  `edge` the name of the edge, or `from` and `to`, the nodes of an edge
+  without a name.
+
 ## Text of expressions
 
 Conditions, capacities and arguments are written back as alang text with

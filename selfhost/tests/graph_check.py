@@ -162,7 +162,39 @@ def form(path):
         for a in r['arms']:
             if a['to'] not in names:
                 fail(where, 'route %s: handler %r' % (r['name'], a['to']))
+    checks(g, where, names)
     places(g, where)
+
+
+def checks(g, where, names):
+    """What the checks of the compiler found ("checks" in FORMAT.md): the
+    contracts, the claims of the prover, the secrets and the graphs that
+    may wait for ever, each of a function or a graph that the file has."""
+    c = g.get('checks')
+    if c is None:
+        fail(where, 'no "checks"')
+        return
+    for k in ('contracts', 'claims', 'secrets', 'waits'):
+        if not isinstance(c.get(k), list):
+            fail(where, 'checks: no list "%s"' % k)
+            return
+    words = ('requires', 'ensures', 'invariant', 'decreases', 'assert', 'secret')
+    for x in c['contracts']:
+        if x.get('function') not in names or x.get('kind') not in words \
+                or not isinstance(x.get('line'), int) or not isinstance(x.get('text'), str):
+            fail(where, 'checks: contract %r' % x)
+    for x in c['claims']:
+        if (x.get('function') and x['function'] not in names) or not isinstance(x.get('what'), str) \
+                or x.get('answer') not in ('proved', 'does not hold', 'not proved'):
+            fail(where, 'checks: claim %r' % x)
+    for x in c['secrets']:
+        if x.get('function') not in names or not isinstance(x.get('params'), list):
+            fail(where, 'checks: secrets %r' % x)
+    graphs = {gr['name'] for gr in g['graphs']}
+    for x in c['waits']:
+        if x.get('graph') not in graphs or x.get('waits') not in ('room', 'value') \
+                or not isinstance(x.get('node'), str) or not (x.get('edge') or x.get('from') or x.get('to')):
+            fail(where, 'checks: wait %r' % x)
 
 
 def places(g, where):

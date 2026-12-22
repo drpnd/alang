@@ -1,6 +1,6 @@
 #!/bin/sh
-# graphview.sh PROG.al [OUT.html]
-# graphview.sh --edit PROG.al [--port N] [--open]
+# graphview.sh [--verify] PROG.al [OUT.html]
+# graphview.sh --edit PROG.al [--port N] [--open] [--verify]
 # Writes one HTML page that draws the graph of an alang program: the
 # compiler writes the graph (--emit-graph), and the page gets it, the
 # source files it names and the layout of PROG.layout.json beside the
@@ -10,6 +10,9 @@
 #
 # With --edit it serves the page on 127.0.0.1 instead (graphedit.py), and
 # the edits of the graph in the page are written to the source.
+#
+# With --verify the compiler proves the contracts (parser --verify, which
+# needs Z3), and the page shows what the prover says of each of them.
 #
 # Environment:
 #   ALANG_COMPILER   the compiler (selfhost/parser.al built); else
@@ -24,8 +27,13 @@ if [ "${1:-}" = "--edit" ]; then
     shift
     exec python3 "$here/graphedit.py" "$@"
 fi
+verify=""
+if [ "${1:-}" = "--verify" ]; then
+    verify="--verify"
+    shift
+fi
 if [ $# -lt 1 ] || [ $# -gt 2 ]; then
-    echo "usage: graphview.sh PROG.al [OUT.html] | --edit PROG.al [--port N] [--open]" >&2
+    echo "usage: graphview.sh [--verify] PROG.al [OUT.html] | --edit PROG.al [--port N] [--open] [--verify]" >&2
     exit 2
 fi
 prog=$1
@@ -41,7 +49,7 @@ if ! command -v python3 > /dev/null 2>&1; then
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-if ! "$compiler" --emit-graph "$prog" "$work/graph.json" > "$work/log" 2>&1 \
+if ! "$compiler" --emit-graph $verify "$prog" "$work/graph.json" > "$work/log" 2>&1 \
     || [ ! -s "$work/graph.json" ]; then
     cat "$work/log" >&2
     echo "graphview.sh: the compiler wrote no graph" >&2

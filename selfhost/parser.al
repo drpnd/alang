@@ -5,13 +5,14 @@
 // (selfhost/dfvm_as.al).  --run-dfvm runs a bytecode file in the
 // interpreter at the end of this file.  --emit-graph writes the graph of
 // the program as JSON instead (tools/graphview/FORMAT.md), --emit-vc the
-// claims of its contracts for an SMT solver (SMT-LIB 2).
+// claims of its contracts for an SMT solver (SMT-LIB 2), and --verify runs
+// the solver and builds with its answers.
 //
 // The program has no libc and holds no system call number: it reads,
-// writes and allocates with the system calls that DFVM assembly has by
-// name (__os_read, __os_write, ...; dfvm/ASSEMBLY.md), and it writes the
-// same DFVM assembly whatever system the program is for.  The DFVM
-// assembler knows the systems.
+// writes, allocates and starts the solver of --verify with the system
+// calls that DFVM assembly has by name (__os_read, __os_write, __os_fork,
+// ...; dfvm/ASSEMBLY.md), and it writes the same DFVM assembly whatever
+// system the program is for.  The DFVM assembler knows the systems.
 //
 // The seed (selfhost/seed.sh), the compiler and the assembler of the
 // commit that selfhost/SEED names, builds the first compiler of this
@@ -295,6 +296,13 @@ let g_dec_n: i64 = 0        // the whiles with decreases so far
 // Secrets (=== Secrets and time ===): 1 when a function says secret; the
 // map of the nodes that public(E) has made public
 let g_ct_on: i64 = 0
+// Graphs that wait for ever, for --emit-graph: who waits for what, 7
+// words each: the graph, its line, the node, 1 room or 2 a value, the edge
+// (or 0, and the nodes that write and read it); the graph being checked
+let g_gw_wait: i64 = 0
+let g_gw_nwait: i64 = 0
+let g_gw_gname: i64 = 0
+let g_gw_gline: i64 = 0
 let g_ct_pub: i64 = 0
 let g_glob_where: i64 = 0
 let g_glob_ty: i64 = 0
@@ -26954,7 +26962,7 @@ fn eg_tx(nd: i64) (r: i64)
             }
             mut r = eg_ts(" }")
         }
-        if k == 40 { mut r = eg_tx(a) }
+        if k == 40 || k == 33 || k == 39 { mut r = eg_tx(a) }
         if k == 43 {
             mut r = eg_tx(a)
             mut r = eg_tch(63)
@@ -29415,6 +29423,246 @@ fn eg_build(path: i64) (r: i64)
     mut r = eg_ch(10)
 }
 
+// --- what the checks of the compiler found ----------------------------------
+//
+// After the types are found (the graph itself is written before, from the
+// program as it was read): "checks" with the contracts of every function,
+// the claims with what the prover says (with --verify or --proofs), the
+// functions that the checker of secrets follows with secrets, and the
+// graphs that may wait for ever with who would wait for what.
+
+// {"function":F,"kind":K,"file":N,"line":N,"text":T} for the contract c.
+fn eg_contract(f: i64, c: i64, what: string) (r: i64)
+{
+    let v: i64 = 0
+    mut v = __mem_load(g_ast_val + c * 8)
+    mut r = eg_item()
+    mut r = eg_raw("{")
+    mut r = eg_str("function")
+    mut r = eg_ch(58)
+    mut r = eg_str(__mem_load(g_ast_val + f * 8))
+    mut r = eg_field_str("kind", what)
+    mut r = eg_where(ast_line(c))
+    mut r = eg_field("text")
+    if v == 7 {
+        mut r = eg_str(__mem_load(g_ast_val + __mem_load(g_ast_a + c * 8) * 8))
+    } else {
+        mut r = eg_text(__mem_load(g_ast_a + c * 8))
+    }
+    mut r = eg_ch(125)
+}
+
+// The word of the contract c (node 45), 0 for one that is not shown.
+fn eg_contract_word(c: i64) (r: string)
+{
+    let v: i64 = 0
+    mut v = __mem_load(g_ast_val + c * 8)
+    mut r = 0
+    if v == 1 { mut r = "requires" }
+    if v == 2 { mut r = "ensures" }
+    if v == 3 { mut r = "invariant" }
+    if v == 4 { mut r = "assert" }
+    if v == 7 { mut r = "secret" }
+    if v == 8 { mut r = "decreases" }
+}
+
+// The contracts of a list (a function's, or a while's).
+fn eg_contract_list(f: i64, c: i64) (r: i64)
+{
+    mut r = 0
+    while c > 0 {
+        if eg_contract_word(c) != 0 { mut r = eg_contract(f, c, eg_contract_word(c)) }
+        mut c = __mem_load(g_ast_b + c * 8)
+    }
+}
+
+// The invariants, decreases and asserts in the statements nd of f.
+fn eg_contract_walk(f: i64, nd: i64) (r: i64)
+{
+    let k: i64 = 0
+    let w: i64 = 0
+    mut r = 0
+    if nd > 0 {
+        mut k = __mem_load(g_ast_kind + nd * 8)
+        if k == 20 {
+            mut w = nd
+            while w > 0 {
+                if __mem_load(g_ast_kind + w * 8) == 20 {
+                    mut r = eg_contract_walk(f, __mem_load(g_ast_a + w * 8))
+                    mut w = __mem_load(g_ast_b + w * 8)
+                } else {
+                    mut r = eg_contract_walk(f, w)
+                    mut w = 0
+                }
+            }
+        }
+        if k == 11 {
+            mut r = eg_contract_walk(f, __mem_load(g_ast_b + nd * 8))
+            mut r = eg_contract_walk(f, __mem_load(g_ast_c + nd * 8))
+        }
+        if k == 12 {
+            mut r = eg_contract_list(f, __mem_load(g_ast_c + nd * 8))
+            mut r = eg_contract_walk(f, __mem_load(g_ast_b + nd * 8))
+        }
+        if k == 13 { mut r = eg_contract_walk(f, __mem_load(g_ast_c + nd * 8)) }
+        if k == 42 { mut r = eg_contract_walk(f, __mem_load(g_ast_a + nd * 8)) }
+        if k == 17 {
+            mut w = __mem_load(g_ast_b + nd * 8)
+            while w > 0 {
+                mut r = eg_contract_walk(f, __mem_load(g_ast_b + __mem_load(g_ast_a + w * 8) * 8))
+                mut w = __mem_load(g_ast_b + w * 8)
+            }
+        }
+        if k == 45 && __mem_load(g_ast_val + nd * 8) == 4 { mut r = eg_contract(f, nd, "assert") }
+    }
+}
+
+// The names of the parameters of f whose bits are set in b (2j and 2j+1).
+fn eg_param_names(f: i64, b: i64) (r: i64)
+{
+    let p: i64 = 0
+    let j: i64 = 0
+    let n: i64 = 0
+    mut r = eg_ch(91)
+    mut p = __mem_load(g_ast_a + f * 8)
+    while p > 0 && j < 31 {
+        if ((b >> (j * 2)) & 3) != 0 && extract_name(p) != 0 {
+            if n > 0 { mut r = eg_ch(44) }
+            mut r = eg_str(extract_name(p))
+            mut n = n + 1
+        }
+        mut j = j + 1
+        mut p = extract_next(p)
+    }
+    mut r = eg_ch(93)
+}
+
+fn eg_checks() (r: i64)
+{
+    let i: i64 = 0
+    let f: i64 = 0
+    let c: i64 = 0
+    let st: i64 = 0
+    let b: i64 = 0
+    let res: i64 = 0
+    let w: i64 = 0
+    // the object goes on after "channels": its } and the line end again
+    mut g_eg_pos = g_eg_pos - 2
+    mut r = eg_raw(",")
+    mut r = eg_ch(10)
+    mut r = eg_str("checks")
+    mut r = eg_raw(":{")
+    mut r = eg_str("contracts")
+    mut r = eg_raw(":[")
+    mut g_eg_first = 1
+    while i < g_eg_nfn {
+        mut f = eg_fn_node(i)
+        if __mem_load(g_ast_kind + f * 8) == 19 || __mem_load(g_ast_kind + f * 8) == 24 {
+            if f < g_ast_cap { mut r = eg_contract_list(f, __mem_load(g_fn_contract + f * 8)) }
+            mut r = eg_contract_walk(f, __mem_load(g_ast_c + f * 8))
+        }
+        mut i = i + 1
+    }
+    mut r = eg_raw("]")
+    mut r = eg_ch(10)
+    // the claims, when the prover was asked
+    mut r = eg_field("claims")
+    mut r = eg_ch(91)
+    mut g_eg_first = 1
+    if g_vc_on == 1 {
+        mut i = 0
+        while i < g_vc_obs {
+            mut r = eg_item()
+            mut r = eg_raw("{")
+            mut r = eg_str("function")
+            mut r = eg_ch(58)
+            mut f = __mem_load(g_vc_cf + i * 8)
+            if f > 0 {
+                mut r = eg_str(__mem_load(g_ast_val + f * 8))
+            } else {
+                mut r = eg_str("")
+            }
+            mut r = eg_where(__mem_load(g_vc_cl + i * 8))
+            mut r = eg_field_str("what", __mem_load(g_vc_cw + i * 8))
+            mut st = __mem_load(g_vc_cs + i * 8)
+            if st == 1 { mut r = eg_field_str("answer", "proved") }
+            if st == 2 { mut r = eg_field_str("answer", "does not hold") }
+            if st != 1 && st != 2 { mut r = eg_field_str("answer", "not proved") }
+            if st == 2 && __mem_load(g_vc_cx + i * 8) != 0 {
+                if __byte_load(__mem_load(g_vc_cx + i * 8), 0) != 0 { mut r = eg_field_str("values", __mem_load(g_vc_cx + i * 8)) }
+            }
+            mut r = eg_ch(125)
+            mut i = i + 1
+        }
+    }
+    mut r = eg_ch(93)
+    mut r = eg_ch(10)
+    // the functions that the checker of secrets follows with secrets
+    mut r = eg_field("secrets")
+    mut r = eg_ch(91)
+    mut g_eg_first = 1
+    if g_ct_on == 1 && g_ct_first != 0 {
+        mut i = 0
+        while i < g_eg_nfn {
+            mut f = eg_fn_node(i)
+            mut b = 0
+            mut res = 0
+            mut c = eg_mget(g_ct_first, f) - 1
+            while c >= 0 {
+                mut b = b | __mem_load(g_ct_ck + c * 8)
+                mut res = res | __mem_load(g_ct_cr + c * 8)
+                mut c = __mem_load(g_ct_cnext + c * 8)
+            }
+            if b != 0 || res != 0 {
+                mut r = eg_item()
+                mut r = eg_raw("{")
+                mut r = eg_str("function")
+                mut r = eg_ch(58)
+                mut r = eg_str(__mem_load(g_ast_val + f * 8))
+                mut r = eg_field("params")
+                mut r = eg_param_names(f, b)
+                if ct_declared(f) != 0 {
+                    mut r = eg_field("declared")
+                    mut r = eg_param_names(f, ct_declared(f))
+                }
+                if res != 0 { mut r = eg_field_num("result", 1) }
+                mut r = eg_ch(125)
+            }
+            mut i = i + 1
+        }
+    }
+    mut r = eg_ch(93)
+    mut r = eg_ch(10)
+    // the graphs that may wait for ever
+    mut r = eg_field("waits")
+    mut r = eg_ch(91)
+    mut g_eg_first = 1
+    mut i = 0
+    while i < g_gw_nwait {
+        mut w = g_gw_wait + i * 56
+        mut r = eg_item()
+        mut r = eg_raw("{")
+        mut r = eg_str("graph")
+        mut r = eg_ch(58)
+        mut r = eg_str(__mem_load(w))
+        mut r = eg_where(__mem_load(w + 8))
+        mut r = eg_field_str("node", __mem_load(w + 16))
+        if __mem_load(w + 24) == 1 {
+            mut r = eg_field_str("waits", "room")
+        } else {
+            mut r = eg_field_str("waits", "value")
+        }
+        if __mem_load(w + 32) != 0 { mut r = eg_field_str("edge", __mem_load(w + 32)) }
+        if __mem_load(w + 32) == 0 && __mem_load(w + 40) != 0 { mut r = eg_field_str("from", __mem_load(w + 40)) }
+        if __mem_load(w + 32) == 0 && __mem_load(w + 48) != 0 { mut r = eg_field_str("to", __mem_load(w + 48)) }
+        mut r = eg_ch(125)
+        mut i = i + 1
+    }
+    mut r = eg_ch(93)
+    mut r = eg_raw("}}")
+    mut r = eg_ch(10)
+}
+
 fn eg_write(path: string) (r: i64)
 {
     let fp: i64 = 0
@@ -30640,8 +30888,25 @@ fn gw_say_wait(s: i64, p: i64) (r: i64)
 {
     let op: i64 = 0
     let e: i64 = 0
+    let w: i64 = 0
     mut op = __mem_load(g_gw_op + gw_pc(s, p) * 32)
     mut e = __mem_load(g_gw_op + gw_pc(s, p) * 32 + 8)
+    // for the graph of the program (--emit-graph): who waits for what
+    if g_gw_wait == 0 { mut g_gw_wait = malloc(1024 * 56) }
+    if g_gw_nwait < 1024 {
+        mut w = g_gw_wait + g_gw_nwait * 56
+        __mem_store(w, g_gw_gname)
+        __mem_store(w + 8, g_gw_gline)
+        __mem_store(w + 16, __mem_load(g_gw_pname + p * 8))
+        __mem_store(w + 24, 2)
+        if op == GW_SEND || op == GW_SENDH { __mem_store(w + 24, 1) }
+        __mem_store(w + 32, __mem_load(g_gw_ename + e * 8))
+        __mem_store(w + 40, 0)
+        __mem_store(w + 48, 0)
+        if __mem_load(g_gw_ewn + e * 8) > 0 { __mem_store(w + 40, __mem_load(g_gw_pname + __mem_load(g_gw_ew + e * 32 * 8) * 8)) }
+        if __mem_load(g_gw_ern + e * 8) > 0 { __mem_store(w + 48, __mem_load(g_gw_pname + __mem_load(g_gw_er + e * 32 * 8) * 8)) }
+        mut g_gw_nwait = g_gw_nwait + 1
+    }
     mut r = err_puts("  ")
     mut r = err_puts(__mem_load(g_gw_pname + p * 8))
     if op == GW_SEND || op == GW_SENDH {
@@ -30771,6 +31036,8 @@ fn gw_search(name: string, line: i64) (r: i64)
         }
         }
         if moved == 0 && open == 1 {
+            mut g_gw_gname = name + 0
+            mut g_gw_gline = line
             if g_vc_strict == 1 {
                 mut r = error_at(line, vc_cat3("the graph ", name, " may come to wait for ever: every node waits, and nothing will come"), 0)
             } else {
@@ -33079,6 +33346,10 @@ let g_vc_cw: i64 = 0
 let g_vc_cs: i64 = 0
 let g_vc_cx: i64 = 0
 let g_vc_proofs: string = 0 // --proofs=FILE
+let g_vc_verify: i64 = 0    // --verify: 1, or the solver of --verify=PATH
+let g_vc_timeout: i64 = 10  // --timeout=S: the seconds of the solver for a
+                            //   claim
+let g_vc_cf: i64 = 0        // by claim: the function it is in
 let g_vc_strict: i64 = 0    // --strict-proofs: a claim not proved is an error
 let g_vc_on: i64 = 0        // 1 when the checks of proved claims are left out
 let g_vc_res: i64 = 0       // by node: 1 a claim of it is proved, 2 one is not
@@ -33368,6 +33639,7 @@ fn vc_claim(t: string, line: i64, what: string, more: string, always: i64, nd: i
                 __mem_store(g_vc_cl + g_vc_obs * 8, line)
                 __mem_store(g_vc_cw + g_vc_obs * 8, w)
                 __mem_store(g_vc_cvs + g_vc_obs * 8, v)
+                __mem_store(g_vc_cf + g_vc_obs * 8, g_vc_fnode)
             } else {
                 mut r = compile_error("more than 65536 claims for the prover", 0)
             }
@@ -34923,6 +35195,7 @@ fn vc_program() (r: i64)
     mut g_vc_cs = malloc(65536 * 8)
     mut g_vc_cx = malloc(65536 * 8)
     mut g_vc_cvs = malloc(65536 * 8)
+    mut g_vc_cf = malloc(65536 * 8)
     mut e = vc_s("; the claims of the program (parser --emit-vc): unsat after a claim is a proof\n")
     mut e = vc_s("(set-logic ALL)\n(set-option :produce-models true)\n")
     mut e = vc_s("(define-fun sdec ((x (_ BitVec 64))) Int (ite (bvslt x #x0000000000000000) (- (bv2nat x) 18446744073709551616) (bv2nat x)))\n")
@@ -35113,9 +35386,17 @@ fn vc_answers(path: string) (r: i64)
         if vc_line_starts(a, e, "(error") == 1 {
             if vc_find(a, e, "model is not available") == 0 { mut bad = 1 }
         } else {
-        if vc_line_starts(a, e, "((") == 1 {
+        if vc_line_starts(a, e, "((") == 1 || vc_line_starts(a, e, " ") == 1 {
+            // values of a counterexample; the solver writes one line for
+            // each when there are several
             if k >= 0 && k < g_vc_obs {
-                if __mem_load(g_vc_cs + k * 8) == 2 { __mem_store(g_vc_cx + k * 8, vc_values(a, e)) }
+                if __mem_load(g_vc_cs + k * 8) == 2 {
+                    if __mem_load(g_vc_cx + k * 8) != 0 && vc_line_starts(a, e, " ") == 1 {
+                        __mem_store(g_vc_cx + k * 8, vc_cat3(__mem_load(g_vc_cx + k * 8), ", ", vc_values(a, e)))
+                    } else {
+                        __mem_store(g_vc_cx + k * 8, vc_values(a, e))
+                    }
+                }
             }
         } else {
         if vc_line_starts(a, e, "claims ") == 1 {
@@ -35144,7 +35425,11 @@ fn vc_answers(path: string) (r: i64)
             mut nd = __mem_load(g_vc_cn + i * 8)
             mut st = __mem_load(g_vc_cs + i * 8)
             // false for values that the prover does not follow: not proved
-            if st == 2 && __mem_load(g_vc_cvs + i * 8) == 1 { mut st = 3 }
+            if st == 2 && __mem_load(g_vc_cvs + i * 8) == 1 {
+                // so for the count of --verify and the graph too
+                mut st = 3
+                __mem_store(g_vc_cs + i * 8, 3)
+            }
             if st == 2 {
                 mut msg = __mem_load(g_vc_cw + i * 8)
                 if __mem_load(g_vc_cx + i * 8) != 0 {
@@ -35152,10 +35437,14 @@ fn vc_answers(path: string) (r: i64)
                         mut msg = vc_cat3(msg, ", for ", __mem_load(g_vc_cx + i * 8))
                     }
                 }
-                mut e = error_at(__mem_load(g_vc_cl + i * 8), "the prover finds that this claim does not hold", msg)
+                if g_emit_graph == 1 {
+                    mut e = warn_at(__mem_load(g_vc_cl + i * 8), "the prover finds that this claim does not hold", msg + 0)
+                } else {
+                    mut e = error_at(__mem_load(g_vc_cl + i * 8), "the prover finds that this claim does not hold", msg)
+                }
             }
             if st != 1 && st != 2 {
-                if g_vc_strict == 1 {
+                if g_vc_strict == 1 && g_emit_graph == 0 {
                     mut e = error_at(__mem_load(g_vc_cl + i * 8), "the prover does not prove this claim", __mem_load(g_vc_cw + i * 8))
                 } else {
                     mut e = warn_at(__mem_load(g_vc_cl + i * 8), "the prover does not prove this claim, so the program checks it when it runs", __mem_load(g_vc_cw + i * 8))
@@ -35183,6 +35472,146 @@ fn vc_error(msg: string, name: string) (r: i64)
 {
     mut g_dfvm_stmt_line = 0
     mut r = compile_error(msg, name)
+}
+
+// --- --verify: the solver run by the compiler ---------------------------------
+//
+// parser --verify prog.al prog.dfasm proves the claims and builds with the
+// answers, as alang-verify prog.al prog.dfasm does: the claims go to
+// OUT.claims.smt2, the solver (--verify=PATH, else ALANG_SMT, else z3 on
+// the PATH) writes its answers to OUT.answers, which --proofs takes, and
+// both files are gone afterwards.  The solver runs in a process of its
+// own (__os_fork, __os_exec, __os_wait, __os_dup2: system calls by name,
+// which the web does not have).
+
+// The program name with the arguments argv (addresses of strings, 0 at the
+// end), its standard output into the file out: the status it ends with,
+// 127 when it cannot be started, -1 when this system starts no processes.
+// A name without / is looked for in the folders of PATH.
+fn vc_run(name: string, argv: i64, out: string) (r: i64)
+{
+    let pid: i64 = 0
+    let fd: i64 = 0
+    let e: i64 = 0
+    let st: i64 = 0
+    let path: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let full: string = 0
+    let slash: i64 = 0
+    let i: i64 = 0
+    mut r = 127
+    mut fd = __os_create(out, 420)
+    if fd >= 0 {
+        mut pid = __os_fork()
+        if pid == 0 {
+            // the solver: its output into the file
+            mut e = __os_dup2(fd, 1)
+            while __byte_load(name, i) != 0 {
+                if __byte_load(name, i) == 47 { mut slash = 1 }
+                mut i = i + 1
+            }
+            if slash == 1 {
+                mut e = __os_exec(name, argv, g_envp)
+            } else {
+                mut path = env_value("PATH")
+                if path == 0 { mut path = "/usr/local/bin:/usr/bin:/bin" + 0 }
+                mut a = path
+                while __byte_load(a, 0) != 0 {
+                    mut b = a
+                    while __byte_load(b, 0) != 0 && __byte_load(b, 0) != 58 { mut b = b + 1 }
+                    mut full = malloc(b - a + i + 2)
+                    mut e = 0
+                    while a + e < b {
+                        __byte_store(full, e, __byte_load(a, e))
+                        mut e = e + 1
+                    }
+                    __byte_store(full, e, 47)
+                    mut slash = 0
+                    while slash <= i {
+                        __byte_store(full, e + 1 + slash, __byte_load(name, slash))
+                        mut slash = slash + 1
+                    }
+                    mut e = __os_exec(full, argv, g_envp)
+                    mut a = b
+                    if __byte_load(a, 0) == 58 { mut a = a + 1 }
+                }
+            }
+            mut e = __os_exit(127)
+        }
+        mut e = __os_close(fd)
+        if pid < 0 { mut r = 0 - 1 }
+        if pid > 0 {
+            mut a = malloc(16)
+            __mem_store(a, 0)
+            mut e = __os_wait(pid, a)
+            mut st = __mem_load(a) & 65535
+            mut r = (st >> 8) & 255
+            if (st & 127) != 0 { mut r = 256 + (st & 127) }
+        }
+    }
+}
+
+// --verify, after vc_program: the solver answers the claims, and the build
+// takes the answers.
+fn vc_verify() (r: i64)
+{
+    let claims: string = 0
+    let answers: string = 0
+    let solver: string = 0
+    let argv: i64 = 0
+    let st: i64 = 0
+    let i: i64 = 0
+    let n: i64 = 0
+    let e: i64 = 0
+    mut r = 0
+    if g_out_arg == 0 {
+        mut r = compile_error("no output file", 0)
+    } else {
+    mut claims = str_join(g_out_arg, ".claims.smt2")
+    mut answers = str_join(g_out_arg, ".answers")
+    mut solver = g_vc_verify
+    if g_vc_verify == 1 {
+        mut solver = env_value("ALANG_SMT")
+        if solver == 0 { mut solver = "z3" }
+    }
+    if vc_write(claims) == 0 {
+        mut argv = malloc(32)
+        __mem_store(argv, solver + 0)
+        __mem_store(argv + 8, str_join("-t:", int_text(g_vc_timeout * 1000)) + 0)
+        __mem_store(argv + 16, claims + 0)
+        __mem_store(argv + 24, 0)
+        mut st = vc_run(solver, argv, answers)
+        if st < 0 {
+            mut r = vc_error("--verify starts the solver as a process, and this system has none: run the solver on the claims of --emit-vc and build with --proofs", solver)
+        }
+        if st == 127 {
+            mut r = vc_error("no solver for --verify: install Z3 (https://github.com/Z3Prover/z3), or give its path with --verify=PATH or ALANG_SMT", solver)
+        }
+        if st >= 0 && st != 127 {
+            mut r = vc_answers(answers)
+            // how many are proved, as alang-verify says it
+            while i < g_vc_obs {
+                if __mem_load(g_vc_cs + i * 8) == 1 { mut n = n + 1 }
+                mut i = i + 1
+            }
+            if g_compile_errors == 0 {
+                mut e = err_num(n)
+                mut e = err_puts(" of ")
+                mut e = err_num(g_vc_obs)
+                if g_emit_graph == 1 {
+                    mut e = err_puts(" claims proved; the graph has what the prover says of each")
+                } else {
+                    mut e = err_puts(" claims proved; their checks are left out of ")
+                    mut e = err_puts(g_out_arg)
+                }
+                mut e = err_newline()
+            }
+        }
+        mut e = __os_unlink(claims)
+        mut e = __os_unlink(answers)
+    }
+    }
 }
 
 // 1 when the text from a to e holds w.
@@ -35340,12 +35769,16 @@ fn do_dfvm_codegen(func_list: i64) (r: i64)
 fn do_codegen() (r: i64)
 {
     mut r = ck_program()
-    if g_vc_proofs != 0 && g_compile_errors == 0 {
+    if (g_vc_proofs != 0 || g_vc_verify != 0) && g_compile_errors == 0 {
         if g_no_contracts == 1 {
-            mut r = vc_error("--proofs and --no-contract-check do not go together: a proof takes the contracts that it does not prove as checked", 0)
+            mut r = vc_error("--proofs and --verify do not go together with --no-contract-check: a proof takes the contracts that it does not prove as checked", 0)
         } else {
             mut r = vc_program()
-            mut r = vc_answers(g_vc_proofs)
+            if g_vc_verify != 0 {
+                mut r = vc_verify()
+            } else {
+                mut r = vc_answers(g_vc_proofs)
+            }
         }
     }
     // The code of a program with an error is not made: it would give a
@@ -35397,6 +35830,15 @@ fn do_graph(path: i64) (r: i64)
     mut r = public_names_all()
     mut r = eg_build(path)
     mut r = ck_program()
+    // with --verify or --proofs, what the prover says of each claim
+    if (g_vc_proofs != 0 || g_vc_verify != 0) && g_compile_errors == 0 && g_out_arg != 0 {
+        mut r = vc_program()
+        if g_vc_verify != 0 {
+            mut r = vc_verify()
+        } else {
+            mut r = vc_answers(g_vc_proofs)
+        }
+    }
     if g_compile_errors == 0 {
         mut r = init_codegen()
         mut r = do_dfvm_codegen(g_func_list)
@@ -35405,6 +35847,7 @@ fn do_graph(path: i64) (r: i64)
         mut r = compile_error("no output file", 0)
     }
     if g_compile_errors == 0 {
+        mut r = eg_checks()
         mut r = eg_write(g_out_arg)
     }
     mut r = 0
@@ -35417,6 +35860,7 @@ fn do_graph(path: i64) (r: i64)
 fn compiler_option(arg: i64) (r: i64)
 {
     let known: i64 = 0
+    let n: i64 = 0
     mut known = 0
     // DFVM assembly is what the compiler writes; the option is still
     // accepted.
@@ -35445,6 +35889,25 @@ fn compiler_option(arg: i64) (r: i64)
     }
     if my_str_eq(arg, "--strict-proofs") == 1 {
         mut g_vc_strict = 1
+        mut known = 1
+    }
+    // the compiler runs the solver itself, and builds with its answers
+    if my_str_eq(arg, "--verify") == 1 {
+        mut g_vc_verify = 1
+        mut known = 1
+    }
+    if vc_line_starts(arg, arg + 9, "--verify=") == 1 {
+        mut g_vc_verify = arg + 9
+        mut known = 1
+    }
+    if vc_line_starts(arg, arg + 10, "--timeout=") == 1 {
+        mut g_vc_timeout = 0
+        mut n = arg + 10
+        while __byte_load(n, 0) >= 48 && __byte_load(n, 0) <= 57 {
+            mut g_vc_timeout = g_vc_timeout * 10 + __byte_load(n, 0) - 48
+            mut n = n + 1
+        }
+        if __byte_load(n, 0) != 0 || g_vc_timeout == 0 { mut r = compile_error("--timeout takes the seconds of the solver for a claim, a number above 0", arg) }
         mut known = 1
     }
     // the graph of the program instead of its DFVM assembly

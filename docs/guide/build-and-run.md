@@ -35,7 +35,9 @@ parser [OPTIONS] INPUT.al OUTPUT.dfasm
 | `--emit-graph` | write the graph of the program as JSON instead (`tools/graphview/FORMAT.md`, [debugging](debugging.md#seeing-the-graph-of-a-program)) |
 | `--emit-vc` | write the claims of the contracts for an SMT solver instead (SMT-LIB 2; `alang-verify` runs Z3 on them, [contracts](language.md#proving-contracts)) |
 | `--proofs=FILE` | the answers of the solver to those claims (`alang-verify PROG.al OUT.dfasm` gives them): a claim that does not hold is an error, the checks of proved ones are left out |
-| `--strict-proofs` | with `--proofs`: a claim that is not proved is an error, not a warning |
+| `--strict-proofs` | with `--proofs` or `--verify`: a claim that is not proved is an error, not a warning |
+| `--verify`, `--verify=PATH` | prove the contracts while building: the compiler runs the solver Z3 itself (`PATH`, else `ALANG_SMT`, else `z3` on the `PATH`) and builds with its answers, as `--proofs` does; with `--emit-graph` the graph has what it says of each claim |
+| `--timeout=S` | with `--verify`: the seconds the solver may take for one claim (10) |
 | `--dfvm` | write DFVM bytecode instead of text |
 | `--run-dfvm` | run a bytecode file in the interpreter: `parser --run-dfvm prog.dfvm` |
 

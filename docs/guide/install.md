@@ -125,7 +125,7 @@ repository, which build their tools from the seed when `ALANG_COMPILER`
 and `DFVM_AS` are not set. On the Mac, `selfhost/seed.sh --target=linux
 --x86-64` writes it and prints its folder
 (`~/.cache/alang/seed/TAG/Linux-x86_64`, where TAG is the tag that
-`selfhost/SEED` names, such as `seed-main-args`); copy that folder to the
+`selfhost/SEED` names, such as `seed-os-proc`); copy that folder to the
 same place on the other machine.
 
 ## What the script does

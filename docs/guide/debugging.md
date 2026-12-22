@@ -266,6 +266,34 @@ live view"), which costs nothing when the option is not given.
 Run `graphview.sh` from the folder that the imports of the program are
 relative to.
 
+### Contracts, proofs, secrets and waiting graphs
+
+The graph also has what the checks of the compiler found, and the viewer
+shows it:
+
+```bash
+bash "$ALANG_HOME/tools/graphview/graphview.sh" --verify src/main.al build/main.html
+```
+
+- Beside the parameters of a function a card **contracts** lists its
+  `requires`, `ensures`, `invariant`, `decreases`, `assert` and `secret`.
+  With `--verify` (Z3, as `parser --verify`) each has a mark: ✓ proved, ✗
+  does not hold, ? not proved; the card is green, red or amber, and the
+  details on the right give the values for which a claim does not hold.
+  Claims that are no contract (an index, a divisor, a `requires` of a
+  function it calls) stand there when they are not proved.
+- The list on the left marks a function ✓, ✗ or ?, and `secret` when the
+  checker of secrets follows secrets through it ("secrets in" says which
+  parameters hold them).
+- A `graph` block that may wait for ever (the warning of the compiler)
+  shows, without a run, who would wait for what: the nodes in red (room)
+  and amber (a value) with the words under them, the edges dashed red,
+  as **Run** shows a graph that is stuck.
+
+A claim that does not hold is a warning here, so that the page is made;
+`parser --verify` makes it an error of the build. `graphview.sh --edit
+--verify` proves the contracts again after every edit.
+
 ## Timing
 
 `time_clock_ns()` of `lib/time.al` is a clock in nanoseconds that never

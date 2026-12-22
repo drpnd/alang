@@ -9,7 +9,7 @@ const here = new URL('.', import.meta.url).pathname;
 const api = new Function(Deno.readTextFileSync(here + 'graphview.js') +
     '\nreturn {gvModel, gvProcessScene, gvFunctionScene, gvGraphScene, gvRouteScene,' +
     ' gvApply, gvBounds, gvRender, gvSharedGlobals, gvPorts, gvInLibGraph, gvSpawnPorts,' +
-    ' gvLiveOf, gvLiveApply, gvLiveText, gvColumns};')();
+    ' gvLiveOf, gvLiveApply, gvLiveText, gvColumns, gvWaitApply, gvProof, gvCheckCard};')();
 const dir = Deno.args[0];
 let fails = 0, checks = 0;
 const expect = (what, ok) => {
@@ -283,5 +283,28 @@ for (const ent of Deno.readDirSync(dir)) {
     expect('live: without a line, nothing', S.nodes.every(n => !n.lv) && !api.gvRender(S, api.gvBounds(S), null).svg.includes('lvt'));
 }
 
+// What the checks of the compiler found (checks.json of
+// run_graph_tests.sh): the card of a function's contracts and secrets, and
+// a graph that may wait for ever marked as the live view marks one.
+try {
+    const G = read('checks.json'), M = api.gvModel(G);
+    const F = api.gvFunctionScene(M, 'same');
+    const c = F.nodes.find(n => n.k == 'check');
+    expect('checks: the card of contracts and secrets', c && c.l.includes('secret key') && c.l.includes('decreases p.len - i')
+        && c.l.includes('secrets in: key') && c.proof == null);
+    const half = api.gvFunctionScene(M, 'half').nodes.find(n => n.k == 'check');
+    expect('checks: contracts without proofs have no mark', half && half.l.join() == 'requires x >= 0,ensures r >= 0');
+    expect('checks: proofs', api.gvProof([{answer: 'proved'}]) == 'ok' && api.gvProof([{answer: 'proved'}, {answer: 'not proved'}]) == 'open'
+        && api.gvProof([{answer: 'does not hold'}, {answer: 'not proved'}]) == 'bad' && api.gvProof([]) == null);
+    const g = G.graphs.find(x => x.name == 'main'), S = api.gvGraphScene(M, g);
+    api.gvWaitApply(S, g, M);
+    const by = Object.fromEntries(S.nodes.filter(n => n.lv).map(n => [n.t, n.lv]));
+    expect('checks: the nodes that may wait for ever', by.feed && by.feed.cls == 'room' && by.feed.text == 'may wait for room in right'
+        && by.pair && by.pair.cls == 'value' && by.sink && by.sink.text.includes('the edge from pair to sink'));
+    expect('checks: the edges that may wait for ever', S.edges.length == 3 && S.edges.every(e => e.lv && e.lv.cls == 'wait' && e.lv.text == 'may wait'));
+    expect('checks: drawn', api.gvRender(S, api.gvBounds(S), null).svg.includes('lv-wait'));
+} catch (e) {
+    expect('checks: ' + e, false);
+}
 console.log(`${checks - fails} of ${checks} checks of the viewer passed`);
 if (fails) Deno.exit(1);
