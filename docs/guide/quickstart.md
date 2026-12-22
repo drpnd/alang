@@ -232,7 +232,7 @@ word:
 ```alang
 enum Result<T, E> { Ok(T), Err(E) }
 
-fn half(n: i64) (r: Result) {
+fn half(n: i64) (r: Result<i64, string>) {
     if n % 2 != 0 { return Err("odd") }
     Ok(n / 2)
 }

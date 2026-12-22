@@ -1766,6 +1766,7 @@ let TYK_STREAM: i64 = 6     // stream<T>: T
 let TYK_FN: i64 = 7         // a function or a closure: its syntax node
 let TYK_PARAM: i64 = 8      // a type parameter of a generic declaration
 let TYK_SLICE: i64 = 9      // [T]: T, when T is none of the numbers above
+let TYK_APP: i64 = 10       // NAME<T1, T2>: its number (=== Generics ===)
 
 // The kind of the type t, 0 for one that is the same in every program.
 fn ty_kind(t: i64) (r: i64)
@@ -1896,6 +1897,9 @@ fn ty_named(name: i64, line: i64) (r: i64)
     if r == 0 && g_ty_done == 1 { mut r = ty_decl(h) }
     if r == 0 {
         mut r = ty_make(TYK_NAME, h, h)
+    }
+    // (the template of a copy has said it when the name means nothing)
+    if ty_kind(r) == TYK_NAME && g_gx_on == 0 {
         if g_ty_use_n >= g_ty_use_cap {
             mut g_ty_use = grow_table(g_ty_use, g_ty_use_cap * 16)
             mut g_ty_use_cap = g_ty_use_cap * 2
@@ -1954,6 +1958,9 @@ fn ty_resolve() (r: i64)
         }
         mut i = i + 1
     }
+    mut g_ty_done = 1
+    // the copies of the generic structs and enums that the program names
+    mut r = gt_flush()
     mut i = 0
     while i < g_ty_use_n {
         mut t = __mem_load(g_ty_use + i * 16)
@@ -1962,7 +1969,6 @@ fn ty_resolve() (r: i64)
         }
         mut i = i + 1
     }
-    mut g_ty_done = 1
     mut r = 0
 }
 
@@ -1987,6 +1993,8 @@ fn parse_type_ext() (r: i64)
     let line: i64 = 0
     let el: i64 = 0
     let r2: i64 = 0
+    let args: i64 = 0
+    let n: i64 = 0
     mut r = 0
     if is_kw(1) == 1 {
         mut r = parse_fn_type()
@@ -2007,14 +2015,25 @@ fn parse_type_ext() (r: i64)
         if is_op(60) == 1 {
             mut r2 = advance()
             mut el = need_type()
-            while is_op(44) == 1 {
-                // X<T, U>: the types of a generic struct are not kept
-                mut r2 = advance()
-                mut r2 = need_type()
+            if my_str_eq(name, "chan") + my_str_eq(name, "stream") > 0 {
+                mut r2 = gt_close()
+                if my_str_eq(name, "chan") == 1 { mut r = ty_make(TYK_CHAN, el, ty_join("chan", el)) }
+                if my_str_eq(name, "stream") == 1 { mut r = ty_make(TYK_STREAM, el, ty_join("stream", el)) }
+            } else {
+                // NAME<T1, T2>: a copy of a generic struct or enum
+                mut args = malloc(64 * 8)
+                __mem_store(args, el)
+                mut n = 1
+                while is_op(44) == 1 {
+                    mut r2 = advance()
+                    mut el = need_type()
+                    if n < 64 { __mem_store(args + n * 8, el) }
+                    mut n = n + 1
+                }
+                mut r2 = gt_close()
+                if n > 64 { mut n = 64 }
+                mut r = gt_app(str_hash(name), args, n, line)
             }
-            mut r2 = expect_op(62, "expected > after the type")
-            if my_str_eq(name, "chan") == 1 { mut r = ty_make(TYK_CHAN, el, ty_join("chan", el)) }
-            if my_str_eq(name, "stream") == 1 { mut r = ty_make(TYK_STREAM, el, ty_join("stream", el)) }
         }
         if r == 0 { mut r = ty_named(name, line) }
     }
@@ -2296,6 +2315,7 @@ let g_gq_done: i64 = 0
 let g_gx_ck: i64 = -1
 let g_ck_tmpl: i64 = 0
 let g_ck_tmpl_g: i64 = 0    // which template
+let g_gn_name_len: i64 = 0  // the bytes of the name that gn_copy_name made
 let g_gn_conflict: i64 = 0  // set by gn_unify: a parameter with two types
 let g_gn_have: i64 = 0      //   and the two types
 let g_gn_other: i64 = 0
@@ -2411,7 +2431,7 @@ fn gn_open(t: i64) (r: i64)
     let a: i64 = 0
     mut r = 0
     mut k = ty_kind(t)
-    if k == TYK_PARAM || k == TYK_NAME { mut r = 1 }
+    if k == TYK_PARAM || k == TYK_NAME || k == TYK_APP { mut r = 1 }
     if k == TYK_PTR || k == TYK_CHAN || k == TYK_STREAM || k == TYK_SLICE { mut r = gn_open(ty_of(t)) }
     if k == TYK_FN {
         mut f = ty_of(t)
@@ -2470,6 +2490,20 @@ fn gn_unify(g: i64, p: i64, a: i64, binds: i64, lit: i64) (r: i64)
         if k == TYK_SLICE {
             if code_is_slice(a) == 1 { mut r = gn_unify(g, ty_of(p), ty_of(a), binds, lit) }
         }
+        // Pair<T, i64> takes a Pair<f64, i64>: T is f64
+        mut fp = gt_app_of(p)
+        mut fa = gt_app_of(a)
+        if fp >= 0 && fa >= 0 && p != a {
+            if __mem_load(g_ap_name + fp * 8) == __mem_load(g_ap_name + fa * 8) && __mem_load(g_ap_np + fp * 8) == __mem_load(g_ap_np + fa * 8) {
+                mut x = __mem_load(g_ap_args + fp * 8)
+                mut y = __mem_load(g_ap_args + fa * 8)
+                mut i = 0
+                while i < __mem_load(g_ap_np + fp * 8) {
+                    mut r = gn_unify(g, __mem_load(x + i * 8), __mem_load(y + i * 8), binds, lit)
+                    mut i = i + 1
+                }
+            }
+        }
         if k == TYK_FN && ty_kind(a) == TYK_FN {
             mut fp = ty_of(p)
             mut fa = ty_of(a)
@@ -2504,6 +2538,7 @@ fn gn_copy_name(g: i64, binds: i64) (r: string)
     }
     mut s = str_join(s, ">")
     while __byte_load(s, n) != 0 { mut n = n + 1 }
+    mut g_gn_name_len = n
     mut r = malloc(n + 1)
     while j < n {
         if __byte_load(s, j) != 32 {
@@ -2556,30 +2591,17 @@ fn gn_fn_copy(g: i64, binds: i64, line: i64) (r: i64)
     }
     if r == 0 {
         mut name = gn_copy_name(g, binds)
+        if g_gn_name_len > 1000 {
+            mut r = error_at(line, "a copy of a generic function for types whose names are longer than 1000 bytes: does it call itself with a larger type each time?", __mem_load(g_gn_name + g * 8))
+            mut r = __mem_load(g_gn_decl + g * 8)
+        }
+    }
+    if r == 0 {
         mut args = malloc(np * 8 + 8)
         mut j = 0
         while j < np {
             __mem_store(args + j * 8, __mem_load(binds + j * 8))
             mut j = j + 1
-        }
-        if g_gi_n >= g_gi_cap {
-            if g_gi_cap == 0 {
-                mut g_gi_cap = 64
-                mut g_gi_gen = malloc(512)
-                mut g_gi_args = malloc(512)
-                mut g_gi_decl = malloc(512)
-                mut g_gi_name = malloc(512)
-                mut g_gi_line = malloc(512)
-                mut g_gi_noted = malloc(512)
-            } else {
-                mut g_gi_gen = grow_table(g_gi_gen, g_gi_cap * 8)
-                mut g_gi_args = grow_table(g_gi_args, g_gi_cap * 8)
-                mut g_gi_decl = grow_table(g_gi_decl, g_gi_cap * 8)
-                mut g_gi_name = grow_table(g_gi_name, g_gi_cap * 8)
-                mut g_gi_line = grow_table(g_gi_line, g_gi_cap * 8)
-                mut g_gi_noted = grow_table(g_gi_noted, g_gi_cap * 8)
-                mut g_gi_cap = g_gi_cap * 2
-            }
         }
         // the parser reads the template again
         mut s_idx = g_tok_idx
@@ -2607,15 +2629,10 @@ fn gn_fn_copy(g: i64, binds: i64, line: i64) (r: i64)
         mut g_par_ens = s_ens
         mut g_par_olds = s_olds
         mut g_par_depth = s_depth
-        mut i = g_gi_n
-        __mem_store(g_gi_gen + i * 8, g)
-        __mem_store(g_gi_args + i * 8, args)
-        __mem_store(g_gi_decl + i * 8, r)
-        __mem_store(g_gi_name + i * 8, name)
-        __mem_store(g_gi_line + i * 8, line)
-        __mem_store(g_gi_noted + i * 8, 0)
-        mut g_gi_n = g_gi_n + 1
+        mut i = gn_copy_add(g, args, r, name, line)
         __mem_store(g_gn_copies + g * 8, __mem_load(g_gn_copies + g * 8) + 1)
+        // the copies of the generic types that it names
+        mut j = gt_flush()
         mut j = eg_mput(g_ck_fns, name + 0, r)
         // the calls of the copies are counted as those of every function
         if g_ast_count >= g_ck_ncall_cap {
@@ -2635,6 +2652,40 @@ fn gn_fn_copy(g: i64, binds: i64, line: i64) (r: i64)
         __mem_store(g_gq + g_gq_n * 8, i)
         mut g_gq_n = g_gq_n + 1
     }
+}
+
+// A new copy of the generic declaration g for the types at args: its
+// node or number decl, its name, the place that wants it.  Returns its
+// number.
+fn gn_copy_add(g: i64, args: i64, decl: i64, name: string, line: i64) (r: i64)
+{
+    if g_gi_n >= g_gi_cap {
+        if g_gi_cap == 0 {
+            mut g_gi_cap = 64
+            mut g_gi_gen = malloc(512)
+            mut g_gi_args = malloc(512)
+            mut g_gi_decl = malloc(512)
+            mut g_gi_name = malloc(512)
+            mut g_gi_line = malloc(512)
+            mut g_gi_noted = malloc(512)
+        } else {
+            mut g_gi_gen = grow_table(g_gi_gen, g_gi_cap * 8)
+            mut g_gi_args = grow_table(g_gi_args, g_gi_cap * 8)
+            mut g_gi_decl = grow_table(g_gi_decl, g_gi_cap * 8)
+            mut g_gi_name = grow_table(g_gi_name, g_gi_cap * 8)
+            mut g_gi_line = grow_table(g_gi_line, g_gi_cap * 8)
+            mut g_gi_noted = grow_table(g_gi_noted, g_gi_cap * 8)
+            mut g_gi_cap = g_gi_cap * 2
+        }
+    }
+    mut r = g_gi_n
+    __mem_store(g_gi_gen + r * 8, g)
+    __mem_store(g_gi_args + r * 8, args)
+    __mem_store(g_gi_decl + r * 8, decl)
+    __mem_store(g_gi_name + r * 8, name)
+    __mem_store(g_gi_line + r * 8, line)
+    __mem_store(g_gi_noted + r * 8, 0)
+    mut g_gi_n = g_gi_n + 1
 }
 
 // After an error in the copy that the pass checks: which copy it is, once
@@ -2901,6 +2952,534 @@ fn ck_gen_copies() (r: i64)
         mut g_gx_ck = i
         mut r = ck_func(__mem_load(g_gi_decl + i * 8))
         mut g_gx_ck = -1
+    }
+}
+
+// --- generic structs and enums ---
+//
+// A struct or an enum with type parameters, struct Pair<A, B> { a: A,
+// b: B }, is a template too.  The type Pair<i64, f64> is its copy for
+// those types: a struct of its own, Pair<i64,f64>, whose fields have the
+// types of the copy, made once for each list of types by reading the
+// declaration again with A and B standing for i64 and f64 (gt_inst).
+// Where the source writes NAME<T1, T2>, the parser makes the type TYK_APP
+// (gt_app), since the declaration may come later in the file; ty_resolve
+// gives it its copy (gt_flush), and so does the pass for one that a copy
+// of a generic function names.  A TYK_APP whose types are made of type
+// parameters (Pair<A, i64> in a generic function) stays one: it is a
+// type that every value fits, as a type parameter is, and its fields are
+// those of the template.
+//
+// A value says which copy it is from the types of its parts, or from the
+// place it goes to: Pair { a: 1, b: 2.5 } is a Pair<i64, f64>, Some(5) an
+// Option<i64>, and None where an Option<string> is wanted an
+// Option<string> (ck_gen_struct, ck_gen_variant).  The variants of a copy
+// of an enum are its own (Option<i64>.Some); the names that the source
+// writes become those (put_name), also the patterns of a match on a value
+// of the copy.  The name without types, Pair or Result, is the template
+// as it always was: its type parameters are one word of no known type.
+// A value of a copy goes where one of the template is wanted, and back,
+// when the two have as many words (gt_compat).
+
+// The types NAME<T1, T2>: the name, the types (an address of np words),
+// their type, the generic declaration once known (-1 for none), what has
+// been done with it (0 nothing, 1 under way, 2 done), the line, and 1 for
+// one that the parser made in a copy, whose errors the template had.
+let g_ap_n: i64 = 0
+let g_ap_cap: i64 = 0
+let g_ap_name: i64 = 0
+let g_ap_args: i64 = 0
+let g_ap_np: i64 = 0
+let g_ap_ty: i64 = 0
+let g_ap_gen: i64 = 0
+let g_ap_st: i64 = 0
+let g_ap_line: i64 = 0
+let g_ap_quiet: i64 = 0
+let g_ty_ap: i64 = 0        // by type: the number of its NAME<...> + 1
+// 1 when the > that closes NAME<...> was the first half of >>, which the
+// > of the type around it takes.
+let g_gt_half: i64 = 0
+
+// The > after the types of NAME<T1, T2>.
+fn gt_close() (r: i64)
+{
+    mut r = 0
+    if g_gt_half == 1 {
+        mut g_gt_half = 0
+        mut r = advance()
+    } else {
+        if is_op(15854) == 1 {
+            // Option<Option<i64>>: the second > closes the outer one
+            mut g_gt_half = 1
+        } else {
+            mut r = expect_op(62, "expected > after the type")
+        }
+    }
+    mut r = 0
+}
+
+// The number of the NAME<...> that the type t is, -1 for another type.
+fn gt_app_of(t: i64) (r: i64)
+{
+    mut r = -1
+    if g_ap_n > 0 && t >= 64 {
+        mut r = eg_mget(g_ty_ap, t)
+        if r > 0 { mut r = r - 1 } else { mut r = -1 }
+    }
+}
+
+// The type NAME<T1, T2> of the name h and the np types at args: the one
+// there is, or a new one.  Once the names of the program are known, a new
+// one gets its copy at once, unless the parser is reading a copy: then
+// after it (gt_flush).
+fn gt_app(h: i64, args: i64, np: i64, line: i64) (r: i64)
+{
+    let i: i64 = 0
+    let j: i64 = 0
+    let same: i64 = 0
+    let a: i64 = 0
+    let s: string = 0
+    let r2: i64 = 0
+    mut r = 0
+    while i < g_ap_n && r == 0 {
+        if __mem_load(g_ap_name + i * 8) == h && __mem_load(g_ap_np + i * 8) == np {
+            mut a = __mem_load(g_ap_args + i * 8)
+            mut same = 1
+            mut j = 0
+            while j < np {
+                if __mem_load(a + j * 8) != __mem_load(args + j * 8) { mut same = 0 }
+                mut j = j + 1
+            }
+            if same == 1 { mut r = __mem_load(g_ap_ty + i * 8) }
+        }
+        mut i = i + 1
+    }
+    if r == 0 {
+        if g_ap_n >= g_ap_cap {
+            if g_ap_cap == 0 {
+                mut g_ap_cap = 64
+                mut g_ap_name = malloc(512)
+                mut g_ap_args = malloc(512)
+                mut g_ap_np = malloc(512)
+                mut g_ap_ty = malloc(512)
+                mut g_ap_gen = malloc(512)
+                mut g_ap_st = malloc(512)
+                mut g_ap_line = malloc(512)
+                mut g_ap_quiet = malloc(512)
+                mut g_ty_ap = eg_mnew()
+            } else {
+                mut g_ap_name = grow_table(g_ap_name, g_ap_cap * 8)
+                mut g_ap_args = grow_table(g_ap_args, g_ap_cap * 8)
+                mut g_ap_np = grow_table(g_ap_np, g_ap_cap * 8)
+                mut g_ap_ty = grow_table(g_ap_ty, g_ap_cap * 8)
+                mut g_ap_gen = grow_table(g_ap_gen, g_ap_cap * 8)
+                mut g_ap_st = grow_table(g_ap_st, g_ap_cap * 8)
+                mut g_ap_line = grow_table(g_ap_line, g_ap_cap * 8)
+                mut g_ap_quiet = grow_table(g_ap_quiet, g_ap_cap * 8)
+                mut g_ap_cap = g_ap_cap * 2
+            }
+        }
+        mut i = g_ap_n
+        mut a = malloc(np * 8 + 8)
+        mut s = str_join(h, "<")
+        mut j = 0
+        while j < np {
+            __mem_store(a + j * 8, __mem_load(args + j * 8))
+            if j > 0 { mut s = str_join(s, ",") }
+            mut s = str_join(s, ty_name(__mem_load(args + j * 8)))
+            mut j = j + 1
+        }
+        mut s = str_join(s, ">")
+        mut r = ty_new(TYK_APP, i, s)
+        __mem_store(g_ap_name + i * 8, h)
+        __mem_store(g_ap_args + i * 8, a)
+        __mem_store(g_ap_np + i * 8, np)
+        __mem_store(g_ap_ty + i * 8, r)
+        __mem_store(g_ap_gen + i * 8, -1)
+        __mem_store(g_ap_st + i * 8, 0)
+        __mem_store(g_ap_line + i * 8, line)
+        __mem_store(g_ap_quiet + i * 8, g_gx_on)
+        mut g_ap_n = g_ap_n + 1
+        mut r2 = eg_mput(g_ty_ap, r, i + 1)
+        if g_ty_done == 1 && g_gx_on == 0 { mut r2 = gt_resolve(i) }
+    }
+}
+
+// The generic struct (kind 2) or enum (3) whose name has the hash h, -1
+// when there is none.
+fn gt_gen_named(h: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = -1
+    while i < g_gn_n {
+        if __mem_load(g_gn_kind + i * 8) >= 2 && str_hash(__mem_load(g_gn_name + i * 8)) == h { mut r = i }
+        mut i = i + 1
+    }
+}
+
+// The generic declaration of the kind (2 struct, 3 enum) whose template is
+// the struct or the enum number n, -1 when it has no type parameters.
+fn gt_gen_of(kind: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = -1
+    while i < g_gn_n {
+        if __mem_load(g_gn_kind + i * 8) == kind && __mem_load(g_gn_decl + i * 8) == n { mut r = i }
+        mut i = i + 1
+    }
+}
+
+// The type of the template of the generic struct or enum g: its name
+// without types.
+fn gt_tmpl_type(g: i64) (r: i64)
+{
+    if __mem_load(g_gn_kind + g * 8) == 2 {
+        mut r = ty_make(TYK_STRUCT, __mem_load(g_gn_decl + g * 8), str_hash(__mem_load(g_gn_name + g * 8)))
+    } else {
+        mut r = ty_enum(__mem_load(g_gn_decl + g * 8))
+    }
+}
+
+// The NAME<...> number i gets its meaning: the copy of its generic struct
+// or enum for its types, or, when they are made of type parameters, the
+// generic itself (the type stays a TYK_APP).
+fn gt_resolve(i: i64) (r: i64)
+{
+    let h: i64 = 0
+    let g: i64 = 0
+    let np: i64 = 0
+    let args: i64 = 0
+    let j: i64 = 0
+    let a: i64 = 0
+    let open: i64 = 0
+    let t: i64 = 0
+    let n: i64 = 0
+    let line: i64 = 0
+    let quiet: i64 = 0
+    let s: string = 0
+    mut r = 0
+    if __mem_load(g_ap_st + i * 8) == 0 {
+        __mem_store(g_ap_st + i * 8, 1)
+        mut h = __mem_load(g_ap_name + i * 8)
+        mut np = __mem_load(g_ap_np + i * 8)
+        mut args = __mem_load(g_ap_args + i * 8)
+        mut t = __mem_load(g_ap_ty + i * 8)
+        mut line = __mem_load(g_ap_line + i * 8)
+        mut quiet = __mem_load(g_ap_quiet + i * 8)
+        // the types inside first: Option<Pair<i64, f64>>
+        while j < np {
+            mut a = gt_app_of(__mem_load(args + j * 8))
+            if a >= 0 { mut r = gt_resolve(a) }
+            if gn_open(__mem_load(args + j * 8)) == 1 { mut open = 1 }
+            mut j = j + 1
+        }
+        mut g = gt_gen_named(h)
+        if g < 0 {
+            if quiet == 0 {
+                if ty_decl(h) != 0 {
+                    mut r = error_at(line, "this struct or enum has no type parameters, so its name takes no <...>", h)
+                } else {
+                    mut r = error_at(line, "there is no type of this name", h)
+                }
+            }
+        } else {
+            mut n = __mem_load(g_gn_np + g * 8)
+            if n != np {
+                if quiet == 0 {
+                    mut s = str_join(str_join(str_join(str_join("this generic ", gt_kind_word(g)), " takes "), int_text(n)), " types in <...>, and here it has ")
+                    mut r = error_at(line, str_join(s, int_text(np)), h)
+                }
+            } else {
+                __mem_store(g_ap_gen + i * 8, g)
+                if open == 0 { mut r = gt_inst(g, args, t, line) }
+            }
+        }
+        __mem_store(g_ap_st + i * 8, 2)
+    }
+    mut r = 0
+}
+
+fn gt_kind_word(g: i64) (r: string)
+{
+    mut r = "struct"
+    if __mem_load(g_gn_kind + g * 8) == 3 { mut r = "enum" }
+}
+
+// The NAME<...> that have not got their meaning yet.
+fn gt_flush() (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    while i < g_ap_n {
+        if __mem_load(g_ap_st + i * 8) == 0 { mut r = gt_resolve(i) }
+        mut i = i + 1
+    }
+}
+
+// The copy of the generic struct or enum g for the types at args, which
+// the type t becomes: the parser reads the declaration again with the
+// type parameters standing for them.  The copies are kept with those of
+// the generic functions (g_gi_*).
+fn gt_inst(g: i64, args: i64, t: i64, line: i64) (r: i64)
+{
+    let i: i64 = 0
+    let np: i64 = 0
+    let n: i64 = 0
+    let name: string = 0
+    let s_idx: i64 = 0
+    let s_tp: i64 = 0
+    let s_on: i64 = 0
+    let s_gen: i64 = 0
+    let s_args: i64 = 0
+    let s_name: string = 0
+    let s_reading: i64 = 0
+    let kind: i64 = 0
+    let k: i64 = 0
+    mut r = 0
+    mut np = __mem_load(g_gn_np + g * 8)
+    mut kind = __mem_load(g_gn_kind + g * 8)
+    if __mem_load(g_gn_copies + g * 8) < 1000 { mut name = gn_copy_name(g, args) }
+    if __mem_load(g_gn_copies + g * 8) >= 1000 || g_gn_name_len > 1000 {
+        mut r = error_at(line, str_join(str_join("a generic ", gt_kind_word(g)), " with more than 1000 copies, or with a name of more than 1000 bytes: does it hold itself with a larger type each time?"), __mem_load(g_gn_name + g * 8))
+    } else {
+        mut s_idx = g_tok_idx
+        mut s_tp = g_tp_n
+        mut s_on = g_gx_on
+        mut s_gen = g_gx_gen
+        mut s_args = g_gx_args
+        mut s_name = g_gx_name
+        mut s_reading = g_reading
+        mut g_gx_on = 1
+        mut g_gx_gen = g
+        mut g_gx_args = args
+        mut g_gx_name = name
+        mut g_reading = 1
+        mut g_tok_idx = __mem_load(g_gn_tok + g * 8)
+        if kind == 2 {
+            mut r = parse_struct_decl()
+            mut n = g_st_count - 1
+        } else {
+            mut r = parse_enum_decl()
+            mut n = g_enum_n
+        }
+        mut g_gx_on = s_on
+        mut g_gx_gen = s_gen
+        mut g_gx_args = s_args
+        mut g_gx_name = s_name
+        mut g_reading = s_reading
+        mut g_tok_idx = s_idx
+        mut g_tp_n = s_tp
+        mut i = gn_copy_add(g, args, n, name, line)
+        __mem_store(g_gn_copies + g * 8, __mem_load(g_gn_copies + g * 8) + 1)
+        if kind == 2 {
+            __mem_store(g_ty_kind + t * 8, TYK_STRUCT)
+        } else {
+            __mem_store(g_ty_kind + t * 8, TYK_ENUM)
+            // the pass knows the variants by their names
+            if g_ck_vars != 0 {
+                while k < g_enum_count {
+                    if __mem_load(g_enum_of + k * 8) == n { mut r = eg_mput(g_ck_vars, __mem_load(g_enum_name + k * 8), k) }
+                    mut k = k + 1
+                }
+            }
+        }
+        __mem_store(g_ty_a + t * 8, n)
+        // the types that the copy names
+        mut r = gt_flush()
+    }
+    mut r = 0
+}
+
+// The variant of the enum en whose number is tag, -1 when it has none.
+fn gt_variant(en: i64, tag: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = -1
+    while i < g_enum_count {
+        if __mem_load(g_enum_of + i * 8) == en && __mem_load(g_enum_tag + i * 8) == tag { mut r = i }
+        mut i = i + 1
+    }
+}
+
+// The generic struct or enum whose copy the type t is, -1 for any other
+// type.
+fn gt_copy_of(t: i64) (r: i64)
+{
+    let a: i64 = 0
+    mut r = -1
+    mut a = gt_app_of(t)
+    if a >= 0 {
+        if ty_kind(t) == TYK_STRUCT || ty_kind(t) == TYK_ENUM { mut r = __mem_load(g_ap_gen + a * 8) }
+    }
+}
+
+// 1 when a value of the type f may go where one of the type t is wanted
+// as it is: one is a copy of a generic struct or enum, the other its
+// template, and they have as many words.
+fn gt_compat(t: i64, f: i64) (r: i64)
+{
+    let g: i64 = 0
+    mut r = 0
+    mut g = gt_copy_of(f)
+    if g >= 0 {
+        if t == gt_tmpl_type(g) && type_words(t) == type_words(f) { mut r = 1 }
+    }
+    mut g = gt_copy_of(t)
+    if g >= 0 {
+        if f == gt_tmpl_type(g) && type_words(t) == type_words(f) { mut r = 1 }
+    }
+}
+
+// The types of the generic g that want, the type of the place a value
+// goes to, gives when it is a copy of g: 1 with them in binds, else 0.
+fn gt_binds_of_want(g: i64, want: i64, binds: i64) (r: i64)
+{
+    let a: i64 = 0
+    let j: i64 = 0
+    let args: i64 = 0
+    mut r = 0
+    if gt_copy_of(want) == g {
+        mut a = gt_app_of(want)
+        mut args = __mem_load(g_ap_args + a * 8)
+        while j < __mem_load(g_gn_np + g * 8) {
+            __mem_store(binds + j * 8, __mem_load(args + j * 8))
+            mut j = j + 1
+        }
+        mut r = 1
+    }
+}
+
+// 1 when every type parameter of g has a type in binds that is made of no
+// type parameter.
+fn gt_all_bound(g: i64, binds: i64) (r: i64)
+{
+    let j: i64 = 0
+    let c: i64 = 0
+    mut r = 1
+    while j < __mem_load(g_gn_np + g * 8) {
+        mut c = __mem_load(binds + j * 8)
+        if c == 0 { mut r = 0 } else { if gn_open(c) == 1 { mut r = 0 } }
+        mut j = j + 1
+    }
+}
+
+fn gt_new_binds(g: i64) (r: i64)
+{
+    let j: i64 = 0
+    mut r = malloc(__mem_load(g_gn_np + g * 8) * 8 + 8)
+    while j < __mem_load(g_gn_np + g * 8) {
+        __mem_store(r + j * 8, 0)
+        mut j = j + 1
+    }
+}
+
+// The struct literal nd of the template st of the generic struct g: the
+// number of the copy that it is, from the type of the place (want) or from
+// the types of the values of its fields; -1 when it stays a value of the
+// template.
+fn ck_gen_struct(nd: i64, g: i64, st: i64, want: i64) (r: i64)
+{
+    let binds: i64 = 0
+    let lit: i64 = 0
+    let w: i64 = 0
+    let s: i64 = 0
+    let i: i64 = 0
+    let t: i64 = 0
+    let r2: i64 = 0
+    mut r = -1
+    mut binds = gt_new_binds(g)
+    if gt_binds_of_want(g, want, binds) == 0 {
+        mut w = ast_field(nd, g_ast_a)
+        while w > 0 {
+            mut s = ast_field(w, g_ast_a)
+            if ck_sf(st, ast_field(ast_field(s, g_ast_a), g_ast_val)) >= 0 { put_b(s, ck_value(ast_field(s, g_ast_b))) }
+            mut w = ast_field(w, g_ast_b)
+        }
+        while lit < 2 {
+            mut w = ast_field(nd, g_ast_a)
+            while w > 0 {
+                mut s = ast_field(w, g_ast_a)
+                mut i = ck_sf(st, ast_field(ast_field(s, g_ast_a), g_ast_val))
+                if i >= 0 { mut r2 = gn_unify(g, __mem_load(g_sf_ty + i * 8), ty_at(ast_field(s, g_ast_b)), binds, lit) }
+                mut w = ast_field(w, g_ast_b)
+            }
+            mut lit = lit + 1
+        }
+        mut g_gn_conflict = 0
+    }
+    if gt_all_bound(g, binds) == 1 && want != gt_tmpl_type(g) {
+        mut t = gt_app(str_hash(__mem_load(g_gn_name + g * 8)), binds, __mem_load(g_gn_np + g * 8), ast_line(nd))
+        if ty_kind(t) == TYK_STRUCT { mut r = ty_of(t) }
+    }
+}
+
+// The variant number v of the template of the generic enum g, named by nd
+// (a name, or a call with the arguments args): the number of the variant
+// of the copy that it is, from the type of the place (want) or from the
+// type of its value; -1 when it stays one of the template.  nd gets the
+// name of the variant of the copy.
+fn ck_gen_variant(nd: i64, g: i64, v: i64, args: i64, want: i64) (r: i64)
+{
+    let binds: i64 = 0
+    let lit: i64 = 0
+    let a: i64 = 0
+    let t: i64 = 0
+    let r2: i64 = 0
+    mut r = -1
+    mut binds = gt_new_binds(g)
+    if gt_binds_of_want(g, want, binds) == 0 && args > 0 {
+        mut a = ck_value(ast_field(args, g_ast_a))
+        put_a(args, a)
+        if __mem_load(g_enum_has_arg + v * 8) == 1 {
+            while lit < 2 {
+                mut r2 = gn_unify(g, __mem_load(g_enum_ty + v * 8), ty_at(a), binds, lit)
+                mut lit = lit + 1
+            }
+        }
+        mut g_gn_conflict = 0
+    }
+    if gt_all_bound(g, binds) == 1 && want != gt_tmpl_type(g) {
+        mut t = gt_app(str_hash(__mem_load(g_gn_name + g * 8)), binds, __mem_load(g_gn_np + g * 8), ast_line(nd))
+        if ty_kind(t) == TYK_ENUM {
+            mut r = gt_variant(ty_of(t), __mem_load(g_enum_tag + v * 8))
+            if r >= 0 { put_name(nd, __mem_load(g_enum_name + r * 8)) }
+        }
+    }
+}
+
+// The variant number v that a pattern of a match names, on a value of the
+// type t: when t is a copy of the generic enum of v, the variant of the
+// copy, and the pattern c gets its name.
+fn ck_gen_pattern(c: i64, v: i64, t: i64) (r: i64)
+{
+    let g: i64 = 0
+    mut r = v
+    mut g = gt_copy_of(t)
+    if g >= 0 && ty_kind(t) == TYK_ENUM {
+        if gt_gen_of(3, __mem_load(g_enum_of + v * 8)) == g {
+            mut r = gt_variant(ty_of(t), __mem_load(g_enum_tag + v * 8))
+            if r >= 0 {
+                put_name(c, __mem_load(g_enum_name + r * 8))
+            } else {
+                mut r = v
+            }
+        }
+    }
+}
+
+// The template struct whose fields a value of the type t has when t is
+// NAME<...> made of type parameters, -1 for any other type.
+fn gt_open_struct(t: i64) (r: i64)
+{
+    let a: i64 = 0
+    let g: i64 = 0
+    mut r = -1
+    if ty_kind(t) == TYK_APP {
+        mut a = ty_of(t)
+        mut g = __mem_load(g_ap_gen + a * 8)
+        if g >= 0 {
+            if __mem_load(g_gn_kind + g * 8) == 2 { mut r = __mem_load(g_gn_decl + g * 8) }
+        }
     }
 }
 
@@ -9846,6 +10425,9 @@ fn parse_struct_decl() (r: i64)
     let fname: i64 = 0
     let ftype: i64 = 0
     let line: i64 = 0
+    let tok0: i64 = 0
+    let gen: i64 = 0
+    mut tok0 = g_tok_idx
     mut line = cur_line()
     mut r = advance()
     mut sname = "_"
@@ -9855,6 +10437,8 @@ fn parse_struct_decl() (r: i64)
     } else {
         mut r = unexpected("expected the name of the struct")
     }
+    // a copy of a generic struct has the name NAME<T1,T2>
+    if g_gx_on == 1 { mut sname = g_gx_name }
     let i: i64 = 0
     let first: i64 = 0
     while i < g_st_count {
@@ -9865,6 +10449,7 @@ fn parse_struct_decl() (r: i64)
     }
     mut first = g_sf_count
     mut r = type_params()
+    if g_tp_n > 0 { mut gen = 1 }
     mut r = expect_op(123, "expected { after the name of the struct")
     while is_op(125) == 0 && cur_type() != 0 {
         if is_kw(3) == 1 { mut r = advance() }
@@ -9903,6 +10488,7 @@ fn parse_struct_decl() (r: i64)
         mut r = error_at(line, "this struct has no } at its end", sname)
     }
     mut r = st_add(sname, first, line)
+    if gen == 1 { mut r = gn_add(2, tok0, g_st_count - 1, sname) }
     mut r = 0
 }
 
@@ -9913,18 +10499,26 @@ fn parse_enum_decl() (r: i64)
     let en_has_arg: i64 = 0
     let en_ty: i64 = 0
     let line: i64 = 0
+    let tok0: i64 = 0
+    let ename: string = 0
+    let key: string = 0
+    mut tok0 = g_tok_idx
     mut line = cur_line()
     if g_enum_n < 8191 { mut g_enum_n = g_enum_n + 1 }
     mut r = advance()
     if cur_type() == 1 {
-        __mem_store(g_en_name + g_enum_n * 8, str_hash(cur_val()))
-        __mem_store(g_en_str + g_enum_n * 8, cur_val())
+        mut ename = cur_val()
+        // a copy of a generic enum has the name NAME<T1,T2>
+        if g_gx_on == 1 { mut ename = g_gx_name }
+        __mem_store(g_en_name + g_enum_n * 8, str_hash(ename))
+        __mem_store(g_en_str + g_enum_n * 8, ename)
         __mem_store(g_en_line + g_enum_n * 8, line)
         mut r = advance()
     } else {
         mut r = unexpected("expected the name of the enum")
     }
     mut r = type_params()
+    if g_tp_n > 0 { mut r = gn_add(3, tok0, g_enum_n, ename) }
     mut r = expect_op(123, "expected { after the name of the enum")
     while is_op(125) == 0 && cur_type() != 0 {
         if cur_type() == 1 {
@@ -9944,10 +10538,17 @@ fn parse_enum_decl() (r: i64)
                 }
                 mut r = expect_op(41, "expected ) after the type of the variant's value")
             }
-            if enum_lookup(en_name) >= 0 {
-                mut r = error_at(cur_line(), "there is a variant of this name already (the names of all variants differ)", en_name)
+            if g_gx_on == 1 {
+                // the variants of a copy are its own: Option<i64>.Some
+                mut key = str_join(str_join(ename, "."), en_name)
+            } else {
+                mut key = en_name
+                if enum_lookup(en_name) >= 0 {
+                    mut r = error_at(cur_line(), "there is a variant of this name already (the names of all variants differ)", en_name)
+                }
             }
-            mut r = enum_add(en_name, en_tag, en_has_arg, en_ty)
+            mut r = enum_add(key + 0, en_tag, en_has_arg, en_ty)
+            __mem_store(g_enum_str + (g_enum_count - 1) * 8, en_name)
             mut en_tag = en_tag + 1
             if is_op(44) == 1 {
                 mut r = advance()
@@ -13096,13 +13697,13 @@ fn ty_is_addr(t: i64) (r: i64)
     if code_is_enum(t) == 1 { mut r = 0 }
 }
 
-// 1 for a type that nothing is checked against: not known, or a type
-// parameter.
+// 1 for a type that nothing is checked against: not known, a type
+// parameter, or a generic struct or enum of type parameters (TYK_APP).
 fn ty_is_any(t: i64) (r: i64)
 {
     mut r = 0
     if t == TY_ANY { mut r = 1 }
-    if ty_kind(t) == TYK_PARAM { mut r = 1 }
+    if ty_kind(t) == TYK_PARAM || ty_kind(t) == TYK_APP { mut r = 1 }
 }
 
 // The bits of a narrow whole number, 64 for every other type.
@@ -13279,6 +13880,8 @@ fn ck_conv(e: i64, t: i64, name: i64) (r: i64)
         if code_is_slice(t) + code_is_slice(f) == 1 || code_is_vec(t) + code_is_vec(f) > 0 {
             if code_is_struct(t) + code_is_struct(f) == 0 { mut ok = 1 }
         }
+        // a copy of a generic struct or enum and its template
+        if ok == 0 && g_ap_n > 0 { mut ok = gt_compat(t, f) }
     } else {
         if f == TY_ANY { mut cut = 1 }
     }
@@ -13657,7 +14260,10 @@ fn ck_expr_of(nd: i64) (r: i64)
         if k == 34 { mut t = ck_deref(nd) }
         if k == 35 { mut t = ck_addr(nd) }
         if k == 36 { mut t = ty_make(TYK_PTR, v, str_join("*", ty_name(v))) }
-        if k == 37 { mut t = ck_struct(nd) }
+        if k == 37 {
+            mut g_ck_want_now = want
+            mut t = ck_struct(nd)
+        }
         if k == 38 {
             // __size_of(T) is a number from here on
             __mem_store(g_ast_kind + nd * 8, 1)
@@ -13785,6 +14391,13 @@ fn ck_ident(nd: i64) (r: i64)
     } else {
         mut g = eg_mget(g_ck_vars, h)
         if g >= 0 {
+            if g_gn_n > 0 && g_ck_tmpl == 0 {
+                mut s = gt_gen_of(3, __mem_load(g_enum_of + g * 8))
+                if s >= 0 {
+                    mut s = ck_gen_variant(nd, s, g, 0, want)
+                    if s >= 0 { mut g = s }
+                }
+            }
             mut r = ty_enum(__mem_load(g_enum_of + g * 8))
         } else {
         mut g = eg_mget(g_ck_globs, h)
@@ -14082,7 +14695,7 @@ fn ck_is_result(t: i64) (r: i64)
         mut en = ty_of(t)
         while i < g_enum_count {
             if __mem_load(g_enum_of + i * 8) == en {
-                mut h = __mem_load(g_enum_name + i * 8)
+                mut h = str_hash(__mem_load(g_enum_str + i * 8))
                 if h == str_hash("Ok") || h == str_hash("Err") { mut n = n + 1 } else { mut n = n + 100 }
             }
             mut i = i + 1
@@ -14115,7 +14728,7 @@ fn ck_try(nd: i64) (r: i64)
     if en > 0 {
         while i < g_enum_count {
             if __mem_load(g_enum_of + i * 8) == en {
-                mut h = __mem_load(g_enum_name + i * 8)
+                mut h = str_hash(__mem_load(g_enum_str + i * 8))
                 if h == str_hash("Ok") {
                     mut ok = i
                 } else {
@@ -14151,7 +14764,7 @@ fn ck_try(nd: i64) (r: i64)
         if g_ck_main == 1 {
             mut r2 = error_at(line, "? cannot return from main, whose result is the exit status: take the Result apart with match", 0)
         } else {
-        if ty_kind(g_ck_ret) != TYK_ENUM || ty_of(g_ck_ret) != en {
+        if ty_kind(g_ck_ret) != TYK_ENUM || ty_of(g_ck_ret) != en && ck_same_err(g_ck_ret, en, err) == 0 {
             if g_ck_ret == TY_NONE {
                 mut msg = str_join(str_join("? returns the Err as the result of the function, which declares none; give it the result (r: ", ty_name(t)), ")")
             } else {
@@ -14171,6 +14784,31 @@ fn ck_try(nd: i64) (r: i64)
         put_val(nd, __mem_load(g_enum_tag + err * 8))
         mut r = TY_NONE
         if __mem_load(g_enum_has_arg + ok * 8) == 1 { mut r = __mem_load(g_enum_ty + ok * 8) }
+    }
+}
+
+// 1 when the Err of the Result t holds what the variant err of the enum en
+// holds: ? on a Result<i64, string> in a function whose result is a
+// Result<f64, string> returns the Err as one of its result (dfvm_try).
+fn ck_same_err(t: i64, en: i64, err: i64) (r: i64)
+{
+    let i: i64 = 0
+    let e2: i64 = -1
+    let a: i64 = 0
+    let b: i64 = 0
+    mut r = 0
+    if ck_is_result(t) == 1 {
+        while i < g_enum_count {
+            if __mem_load(g_enum_of + i * 8) == ty_of(t) && str_hash(__mem_load(g_enum_str + i * 8)) == str_hash("Err") { mut e2 = i }
+            mut i = i + 1
+        }
+        if e2 >= 0 && __mem_load(g_enum_has_arg + e2 * 8) == __mem_load(g_enum_has_arg + err * 8) {
+            mut a = __mem_load(g_enum_ty + e2 * 8)
+            mut b = __mem_load(g_enum_ty + err * 8)
+            if a == b || __mem_load(g_enum_has_arg + err * 8) == 0 { mut r = 1 }
+            // the template's Err holds one word of no known type
+            if ty_is_any(a) + ty_is_any(b) > 0 && type_words(a) == type_words(b) { mut r = 1 }
+        }
     }
 }
 
@@ -14215,6 +14853,17 @@ fn ck_field(nd: i64) (r: i64)
             mut r = TY_ANY
         }
     } else {
+        // p.a of a Pair<A, B> in a generic function: the field of the
+        // template
+        if gt_open_struct(st) >= 0 {
+            mut i = ck_sf(gt_open_struct(st), name)
+            if i < 0 {
+                mut r = error_at(ast_line(nd), str_join(str_join("the struct ", ty_name(st)), " has no such field"), name)
+                mut r = TY_ANY
+            } else {
+                mut r = __mem_load(g_sf_ty + i * 8)
+            }
+        } else {
         if ty_kind(st) == TYK_STRUCT {
             mut i = ck_sf(ty_of(st), name)
             if i < 0 {
@@ -14234,6 +14883,7 @@ fn ck_field(nd: i64) (r: i64)
                 mut r = error_at(ast_line(nd), s, name)
             }
             mut r = TY_ANY
+        }
         }
     }
 }
@@ -14348,6 +14998,10 @@ fn ck_struct(nd: i64) (r: i64)
     let i: i64 = 0
     let name: i64 = 0
     let t: i64 = 0
+    let g: i64 = 0
+    let want: i64 = 0
+    mut want = g_ck_want_now
+    mut g_ck_want_now = 0
     mut name = ast_field(nd, g_ast_val)
     mut r = TY_ANY
     mut st = -1
@@ -14359,6 +15013,17 @@ fn ck_struct(nd: i64) (r: i64)
         mut r = error_at(ast_line(nd), "there is no struct of this name", name)
         mut r = TY_ANY
     } else {
+        // a generic struct: the copy for the types of its fields
+        mut g = -1
+        if g_gn_n > 0 && g_ck_tmpl == 0 { mut g = gt_gen_of(2, st) }
+        if g >= 0 {
+            mut i = ck_gen_struct(nd, g, st, want)
+            if i >= 0 {
+                mut st = i
+                mut name = __mem_load(g_st_name + st * 8)
+                put_name(nd, name)
+            }
+        }
         mut r = ty_make(TYK_STRUCT, st, name)
     }
     mut w = ast_field(nd, g_ast_a)
@@ -14753,6 +15418,15 @@ fn ck_call(nd: i64) (r: i64)
         mut g = eg_mget(g_ck_vars, h)
         if g >= 0 {
             mut done = 1
+            // a variant of a generic enum: the one of the copy for the
+            // type of its value
+            if g_gn_n > 0 && g_ck_tmpl == 0 {
+                mut t = gt_gen_of(3, __mem_load(g_enum_of + g * 8))
+                if t >= 0 {
+                    mut t = ck_gen_variant(nd, t, g, args, want)
+                    if t >= 0 { mut g = t }
+                }
+            }
             if args > 0 {
                 put_a(args, ck_to(ast_field(args, g_ast_a), __mem_load(g_enum_ty + g * 8), name))
                 if ast_field(args, g_ast_b) > 0 { mut r = error_at(line, "a variant holds one value", name) }
@@ -15801,6 +16475,8 @@ fn ck_match(nd: i64) (r: i64)
         mut bt = TY_ANY
         if what == 0 {
             mut g = eg_mget(g_ck_vars, str_hash(ast_field(c, g_ast_val)))
+            // Some(v) on an Option<i64>: the variant of the copy
+            if g >= 0 && g_gn_n > 0 { mut g = ck_gen_pattern(c, g, t) }
             if g >= 0 {
                 mut bt = __mem_load(g_enum_ty + g * 8)
                 // a number is the variant of an enum whose variants hold
@@ -19117,7 +19793,7 @@ fn dfvm_wide_push(nd: i64, want: i64) (r: i64)
         mut k = 0
         if want > 0 { mut n = code_words(want) } else { mut n = 2 }
     } else {
-        if want > 0 && t != want {
+        if want > 0 && t != want && gt_compat(want, t) == 0 {
             mut r = error_at(ast_line(nd), "the types differ; expected", slice_code_name(want))
         }
     }
@@ -19409,8 +20085,25 @@ fn dfvm_try(nd: i64) (r: i64)
     let w: i64 = 0
     let c: i64 = 0
     let h: i64 = 0
+    let wr: i64 = 0
+    let ew: i64 = 0
+    let v: i64 = 0
+    let rt: i64 = 0
     mut c = type_code(ty_at(ast_field(nd, g_ast_a)))
     mut w = code_words(c)
+    // the words of the result of the function: another Result whose Err
+    // holds the same (ck_same_err)
+    mut wr = w
+    if g_dfvm_rets > 0 {
+        mut rt = extract_type(g_dfvm_rets)
+        if ty_kind(rt) == TYK_ENUM && ty_kind(ty_at(ast_field(nd, g_ast_a))) == TYK_ENUM {
+            if ty_of(rt) != ty_of(ty_at(ast_field(nd, g_ast_a))) {
+                mut wr = code_words(type_code(rt))
+                mut v = gt_variant(ty_of(ty_at(ast_field(nd, g_ast_a))), ast_field(nd, g_ast_val))
+                if v >= 0 && __mem_load(g_enum_has_arg + v * 8) == 1 { mut ew = type_words(__mem_load(g_enum_ty + v * 8)) }
+            }
+        }
+    }
     mut r = dfvm_words_decl("__dfvm_q", w)
     if w > 1 {
         mut r = dfvm_wide_push(ast_field(nd, g_ast_a), c)
@@ -19425,15 +20118,34 @@ fn dfvm_try(nd: i64) (r: i64)
     if g_dfvm_ens > 0 {
         // the Err is the result that the ensures see
         if dfvm_res_slot() >= 0 {
-            mut r = dfvm_words_push("__dfvm_q", 0, w)
-            mut r = dfvm_words_pop(extract_name(g_dfvm_rets), 0, w)
+            mut r = dfvm_try_push(w, wr, ew)
+            mut r = dfvm_words_pop(extract_name(g_dfvm_rets), 0, wr)
         }
         mut r = dfvm_contracts(g_dfvm_ens, 2)
     }
-    mut r = dfvm_words_push("__dfvm_q", 0, w)
+    mut r = dfvm_try_push(w, wr, ew)
     mut r = dfvm_rgn_free(0)
-    mut r = dfvm_ret(w)
+    mut r = dfvm_ret(wr)
     mut r = dfvm_br_here(h)
+    mut r = 0
+}
+
+// The words of the Err that ? returns: those of the Result (w of them),
+// or, when the function gives another Result of wr words, the number of
+// the variant and the ew words of what Err holds, then 0 for the rest.
+fn dfvm_try_push(w: i64, wr: i64, ew: i64) (r: i64)
+{
+    let n: i64 = 0
+    if wr == w {
+        mut r = dfvm_words_push("__dfvm_q", 0, w)
+    } else {
+        mut r = dfvm_words_push("__dfvm_q", 0, 1 + ew)
+        mut n = 1 + ew
+        while n < wr {
+            mut r = dfvm_ins_i64(0)
+            mut n = n + 1
+        }
+    }
     mut r = 0
 }
 

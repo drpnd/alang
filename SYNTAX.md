@@ -109,13 +109,16 @@ They are marked `(* planned *)`, and the compiler rejects them.
             identifier
 
     struct_type =
-            struct_name
+            struct_name [ generic_args ]
 
     enum_name =
             identifier
 
     enum_type =
-            enum_name
+            enum_name [ generic_args ]
+
+    generic_args =                       (* a copy of a generic struct or enum *)
+            "<" type ( "," type )* ">"
 
     stream_type =
             "stream" "<" type ">"
@@ -145,7 +148,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             field ( ( "," | NEWLINE ) field )* [ "," ]
 
     struct_def =
-            "struct" struct_name "{" member_list "}"
+            "struct" struct_name [ generic_params ] "{" member_list "}"
 
     type_list =
             type ( "," type )*
@@ -2181,11 +2184,67 @@ DFVM assembly a copy is named `NAME<T1,T2>`, with no blank (`.func
 - A `kernel fn` and an `export fn` have no type parameters.
 - A generic function calls generic functions, also itself; a call in a
   copy makes the copy it needs. A function that calls itself with a
-  larger type each time is an error at its 1001st copy.
+  larger type each time is an error at its 1001st copy, or when the name
+  of a copy grows past 1000 bytes.
 
-The type parameters of a `struct` or an `enum` are read and taken as one
-word each, whose type is not checked (`enum Result<T, E> { Ok(T), Err(E)
-}`).
+## Generic structs and enums
+
+A struct or an enum with type parameters is generic too, and
+`NAME<T1, T2>` is its copy for those types: a struct or an enum of its
+own, whose fields and variants hold values of those types.
+
+    struct Pair<A, B> { a: A, b: B }
+    enum Option<T> { Some(T), None }
+    struct Node<T> { v: T, next: *Node<T> }
+
+    let p = Pair { a: 1, b: 2.5 }           // Pair<i64, f64>
+    let q: Pair<string, i64> = Pair { a: "x", b: 2 }
+    let o = Some(3)                         // Option<i64>
+    let none: Option<f64> = None            // Option<f64>
+    let deep: Option<Option<i64>> = Some(Some(1))
+
+    fn swap<A, B>(p: Pair<A, B>) (r: Pair<B, A>) { Pair { a: p.b, b: p.a } }
+    fn get_or<T>(o: Option<T>, d: T) (r: T) {
+        match o {
+            Some(v) => v,
+            None => d,
+        }
+    }
+
+- `NAME<T1, T2>` is a type wherever a type stands: a `let`, a parameter,
+  a result, a field, `[Pair<i64, f64>]`, `*Node<T>`, `chan<Option<i64>>`,
+  `make(Node<T>)`, `__size_of(Pair<i64, [f64]>)`. It names as many types
+  as the declaration has parameters. `>>` closes two of them.
+- A value takes its types from the place it goes to when that is a copy
+  (a `let` with a type, a parameter, a field, a `return`, the result of
+  the function), else from its parts: `Pair { a: 1, b: 2.5 }` is a
+  `Pair<i64, f64>` and `Some("x")` an `Option<string>`. A whole number or
+  a float written in the source is an `i64` or an `f64`.
+- The fields of a copy have its types, so `p.b` of a `Pair<i64, f64>` is
+  an `f64`, and a value of another type is an error as everywhere
+  (`expected f64, and this is string`). Two copies are two types:
+  `Pair<i64, f64>` is no `Pair<i64, i64>`.
+- A `match` on a value of a copy takes its variants: in `Some(v) => ...`
+  on an `Option<i64>`, `v` is an `i64`.
+- In a generic function, `Pair<A, B>` is a copy once the function is: the
+  template sees the fields of the declaration (`p.a`), and each copy of
+  the function has the copies of the types it names.
+- The name without types, `Pair` or `Result`, is the declaration as it
+  always was, for the programs written before generic types: its type
+  parameters are one word each, whose type is not checked, and a value
+  whose types neither its place nor its parts give (`let o = None`) is one
+  of it. A value of a copy goes where one of the name without types is
+  wanted, and back, when the two have as many words (every type parameter
+  one word); the words are taken as they are.
+- A struct cannot hold a copy of itself (`next: L<T>` in `struct L<T>`),
+  only its address (`next: *L<T>`). A declaration that holds a larger
+  copy of itself (`struct W<T> { w: *W<Pair<T, T>> }`) is an error when
+  the name of a copy grows past 1000 bytes, or at its 1001st copy.
+
+A copy is named `NAME<T1,T2>`, with no blank, in messages, and a variant
+of a copy of an enum `NAME<T1,T2>.VARIANT` inside the compiler; it is
+the declaration read again with the type parameters standing for the
+types, as for a generic function.
 
 ## The function main
 
@@ -2261,10 +2320,15 @@ digit")` that `digit('x')` gave.
 
 - The Result is the enum whose variants are `Ok` and `Err`, and no others;
   its name does not matter. The names of variants differ in a program,
-  so a program has one Result. `Ok` and `Err` hold a value each, or none
-  (`enum Result { Ok, Err(string) }`).
-- With type parameters (`enum Result<T, E>`), the types are taken as
-  `i64`, as everywhere: `Ok` and `Err` hold one word (a number, a `bool`,
+  so a program has one Result, and the copies of it when it is generic.
+  `Ok` and `Err` hold a value each, or none (`enum Result { Ok,
+  Err(string) }`).
+- With type parameters, `Result<i64, string>` is a copy ("Generic structs
+  and enums"): `Ok` holds an `i64` and `Err` a `string`, and `parse(s)?`
+  is an `i64`. `?` on a `Result<i64, string>` in a function whose result
+  is a `Result<f64, string>` returns the `Err` as that: the two `Err`s
+  hold the same type. The name without types, `(r: Result)`, is the
+  declaration as before: `Ok` and `Err` hold one word (a number, a `bool`,
   a string, an address), and the value of `e?` is not checked. Give it its
   type where it goes: `let n: i64 = parse(s)?`. Without parameters
   (`enum Result { Ok(Config), Err(string) }`) the values have the
@@ -2293,6 +2357,9 @@ In DFVM assembly `e?` is the value in a hidden local `__dfvm_q`, a
 comparison of the number of its variant, and a `ret` of it; values of the
 expression around it may still lie on the operand stack, which `ret`
 leaves behind. What `Ok` holds is loaded from 8 bytes behind its address.
+When the result of the function is another copy of the Result, the `ret`
+gives the number of the variant, the words of what `Err` holds, and 0 for
+the rest of its words.
 
 ## Contracts
 
@@ -2714,7 +2781,11 @@ does not have, these are errors:
 - a call of a generic function whose arguments and place do not give
   every type parameter, or give one two types, a generic function as a
   value where no function type gives its types, and type parameters on a
-  `kernel fn` or an `export fn` ("Generic functions").
+  `kernel fn` or an `export fn` ("Generic functions");
+- `NAME<...>` of a struct or an enum without type parameters, or with
+  another number of types, a value of one copy where another is wanted,
+  and a struct that holds larger copies of itself without end ("Generic
+  structs and enums").
 
 Statements behind `return`, `break` or `continue` in the same block never
 run; that is a warning, and the program compiles.

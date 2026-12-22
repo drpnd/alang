@@ -5894,6 +5894,256 @@ fn main() (r: i64) { mut r = 0 }' "a kernel fn has no type parameters"
 compile_fails "generic_export_fn" 'export fn k<T>(a: T) (r: i64) { mut r = 0 }
 fn main() (r: i64) { mut r = 0 }' "an export fn has no type parameters"
 
+echo "--- Generics: copies of generic structs and enums ---"
+
+# Pair<i64, f64> and Option<i64> are structs and enums of their own; a
+# value takes its types from its parts or from the place it goes to.
+compile_and_run "generic_struct_enum" 'struct Pair<A, B> { a: A, b: B }
+enum Option<T> { Some(T), None }
+
+fn first<A, B>(p: Pair<A, B>) (r: A) { p.a }
+fn swap<A, B>(p: Pair<A, B>) (r: Pair<B, A>) { Pair { a: p.b, b: p.a } }
+fn unwrap_or<T>(o: Option<T>, d: T) (r: T) {
+    match o {
+        Some(v) => v,
+        None => d,
+    }
+}
+fn find(s: [i64], x: i64) (r: Option<i64>) {
+    for i in 0..s.len {
+        if s[i] == x { return Some(i) }
+    }
+    None
+}
+
+fn main() (r: i64) {
+    let p = Pair { a: 1, b: 2.5 }
+    println(p.a)
+    println(p.b)
+    let q: Pair<string, f64> = Pair { a: "x", b: 3.0 }
+    println(q.a)
+    println(first(p))
+    println(first(q))
+    let w = swap(p)
+    println(w.a)
+    println(w.b)
+    let s = [5, 7, 9]
+    println(unwrap_or(find(s, 9), -1))
+    println(unwrap_or(find(s, 4), -1))
+    let o: Option<f64> = None
+    println(unwrap_or(o, 1.5))
+    println(unwrap_or(Some("yes"), "no"))
+    let n: Option<Option<i64>> = Some(Some(3))
+    match n {
+        Some(m) => println(unwrap_or(m, 0)),
+        None => println("none"),
+    }
+    mut r = 0
+}' "1 2.5 x 1 x 2.5 1 2 -1 1.5 yes 3"
+# Fields of two words and of structs, Option of a struct, a list of
+# *Node<T>, ? from a Result<i64, string> in a function that gives a
+# Result<f64, string>, a channel of Option<i64>.
+compile_and_run "generic_types_wide" 'struct Pair<A, B> { a: A, b: B }
+struct Box<T> { v: T }
+enum Option<T> { Some(T), None }
+struct Node<T> { v: T, next: *Node<T> }
+enum Result<T, E> { Ok(T), Err(E) }
+
+fn first_of<T>(s: [T]) (r: Option<T>) {
+    if s.len == 0 { return None }
+    Some(s[0])
+}
+fn push<T>(head: *Node<T>, v: T) (r: *Node<T>) {
+    let n: *Node<T> = make(Node<T>)
+    mut n.v = v
+    mut n.next = head
+    mut r = n
+}
+fn count<T>(head: *Node<T>) (r: i64) {
+    let p = head
+    while p != 0 {
+        mut r = r + 1
+        mut p = p.next
+    }
+}
+fn parse(s: string) (r: Result<i64, string>) {
+    if str_len(s) == 0 { return Err("empty") }
+    Ok(str_len(s))
+}
+fn half(s: string) (r: Result<f64, string>) {
+    let n = parse(s)?
+    Ok(f64(n) / 2.0)
+}
+fn show(r: Result<f64, string>) {
+    match r {
+        Ok(v) => println(v),
+        Err(e) => println(str_cat("error: ", e)),
+    }
+}
+
+fn main() (r: i64) {
+    let b = Box { v: [1, 2, 3] }
+    println(b.v.len)
+    println(b.v[2])
+    let bp = Box { v: Pair { a: 4, b: "four" } }
+    println(bp.v.b)
+    let o = Some(Pair { a: 1.5, b: 7 })
+    match o {
+        Some(p) => println(p.b),
+        None => println("none"),
+    }
+    match first_of([2.5, 3.5]) {
+        Some(x) => println(x),
+        None => println("none"),
+    }
+    let e: [string] = make([string], 0)
+    match first_of(e) {
+        Some(x) => println(x),
+        None => println("empty"),
+    }
+    let h: *Node<string> = 0
+    mut h = push(h, "a")
+    mut h = push(h, "b")
+    println(count(h))
+    println(h.next.v)
+    show(half("abcde"))
+    show(half(""))
+    let c: chan<Option<i64>> = chan_new(4)
+    chan_send(c, Some(5))
+    chan_send(c, None)
+    match chan_recv(c) {
+        Some(x) => println(x),
+        None => println("none"),
+    }
+    match chan_recv(c) {
+        Some(x) => println(x),
+        None => println("none"),
+    }
+    mut r = 0
+}' "3 3 four 7 2.5 empty 2 a 2.5 error: empty 5 none"
+# The name without types is the template, whose type parameters are one
+# word each; a copy goes where it is wanted, and back, word for word.
+compile_and_run "generic_types_template" 'enum Result<T, E> { Ok(T), Err(E) }
+struct Pair<A, B> { a: A, b: B }
+
+// the template, as before: one word of no known type
+fn old_parse(s: string) (r: Result) {
+    if str_len(s) == 0 { return Err("empty") }
+    Ok(str_len(s))
+}
+fn report(r: Result) {
+    match r {
+        Ok(v) => println(v),
+        Err(e) => {
+            let text: string = e
+            println(text)
+        }
+    }
+}
+fn typed(s: string) (r: Result<i64, string>) {
+    let n: i64 = old_parse(s)?
+    Ok(n * 10)
+}
+fn sum(p: Pair) (r: i64) {
+    let a: i64 = p.a
+    let b: i64 = p.b
+    mut r = a + b
+}
+
+fn main() (r: i64) {
+    report(old_parse("abc"))
+    report(typed("abcd"))
+    report(typed(""))
+    let x = Ok(5)
+    report(x)
+    println(sum(Pair { a: 3, b: 4 }))
+    let p: Pair<i64, i64> = Pair { a: 10, b: 20 }
+    println(sum(p))
+    let q: Pair = Pair { a: 1, b: 2 }
+    println(sum(q))
+    mut r = 0
+}' "3 40 empty 5 7 30 3"
+# Copies in generic functions, slices of copies, __size_of, a function
+# value, a generic coroutine and a global.
+compile_and_run "generic_types_places" 'struct Pair<A, B> { a: A, b: B }
+enum Option<T> { Some(T), None }
+
+fn wrap<T>(x: T) (r: Option<T>) { Some(x) }
+fn get<T>(o: Option<T>, d: T) (r: T) {
+    match o {
+        Some(v) => v,
+        None => d,
+    }
+}
+fn is_some<T>(o: Option<T>) (r: bool) {
+    match o {
+        Some(v) => true,
+        None => false,
+    }
+}
+coro gen<T>(out: chan<Option<T>>, v: T, n: i64) {
+    for i in 0..n { chan_send(out, Some(v)) }
+    chan_send(out, None)
+}
+let g_cfg: Pair<i64, f64> = Pair { a: 3, b: 0.5 }
+
+fn main() (r: i64) {
+    println(get(wrap(4), 0))
+    println(get(wrap("s"), ""))
+    let ps: [Pair<i64, f64>] = make([Pair<i64, f64>], 3)
+    for i in 0..3 {
+        mut ps[i] = Pair { a: i, b: f64(i) * 0.5 }
+    }
+    println(ps[2].b)
+    println(__size_of(Pair<i64, [f64]>))
+    let f: fn(Option<i64>, i64) (i64) = get
+    println(f(Some(9), 0))
+    println(is_some(wrap(1.5)))
+    let n: Option<i64> = None
+    println(is_some(n))
+    let c: chan<Option<string>> = chan_new(8)
+    let p = coro_new(gen, c, "x", 2)
+    coro_resume(p)
+    let k = 0
+    while is_some(chan_recv(c)) { mut k = k + 1 }
+    println(k)
+    println(g_cfg.b)
+    mut g_cfg = Pair { a: 7, b: 1.5 }
+    println(g_cfg.b)
+    println(g_cfg.a)
+    mut r = 0
+}' "4 s 1.0 24 9 true false 2 0.5 1.5 7"
+compile_fails "generic_type_count" 'struct Pair<A, B> { a: A, b: B }
+fn main() (r: i64) { let p: Pair<i64> = Pair { a: 1, b: 2 }  mut r = 0 }' \
+    "this generic struct takes 2 types in <...>, and here it has 1: Pair"
+compile_fails "generic_type_not_generic" 'struct Point { x: i64 }
+fn main() (r: i64) { let p: Point<i64> = Point { x: 1 }  mut r = 0 }' \
+    "this struct or enum has no type parameters, so its name takes no <...>: Point"
+compile_fails "generic_type_unknown" 'fn main() (r: i64) { let p: Foo<i64> = 0  mut r = 0 }' \
+    "there is no type of this name: Foo"
+compile_fails "generic_type_copies_differ" 'struct Pair<A, B> { a: A, b: B }
+fn main() (r: i64) { let p: Pair<i64, f64> = Pair { a: 1, b: 2.0 }  let q: Pair<i64, i64> = p  mut r = 0 }' \
+    "expected Pair<i64,i64>, and this is Pair<i64,f64>: q"
+compile_fails "generic_variant_value" 'enum Option<T> { Some(T), None }
+fn main() (r: i64) { let o: Option<i64> = Some("x")  mut r = 0 }' \
+    "expected i64, and this is string: Some"
+compile_fails "generic_field_type" 'struct Box<T> { v: T }
+fn main() (r: i64) { let c = Box { v: "s" }  let y: f64 = c.v  mut r = 0 }' \
+    "expected f64, and this is string: y"
+compile_fails "generic_match_copy" 'enum Option<T> { Some(T), None }
+fn main() (r: i64) { let o: Option<i64> = Some(1)  match o { Some(v) => println(v) }  mut r = 0 }' \
+    "a match needs an arm for every variant, or _ for the rest; this one has none for: None"
+compile_fails "generic_type_no_field" 'struct Pair<A, B> { a: A, b: B }
+fn f<T>(p: Pair<T, T>) (r: T) { p.c }
+fn main() (r: i64) { mut r = 0 }' "the struct Pair<T,T> has no such field: c"
+compile_fails "generic_type_without_end" 'struct W<T> { inner: W<Pair<T, T>> }
+struct Pair<A, B> { a: A, b: B }
+fn main() (r: i64) { let w: *W<i64> = 0  mut r = 0 }' \
+    "with a name of more than 1000 bytes: does it hold itself with a larger type each time?"
+compile_fails "generic_type_holds_itself" 'struct L<T> { v: T, next: L<T> }
+fn main() (r: i64) { let w: *L<i64> = make(L<i64>)  mut r = 0 }' \
+    "a struct cannot hold itself (a field of type \*NAME holds its address): L<i64>"
+
 set -e
 
 echo ""

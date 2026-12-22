@@ -733,8 +733,8 @@ a
   a generic coroutine for its arguments.
 - A `kernel fn` and an `export fn` have no type parameters.
 
-The type parameters of a struct or an enum, `enum E<T> { A(T) }`, are
-read and taken as one word each, whose type is not checked.
+Structs and enums have type parameters too:
+[Generic structs and enums](#generic-structs-and-enums).
 
 ## Structs
 
@@ -910,6 +910,72 @@ value, plus one: `Circle(i64)` and `Square(i64)` make a `Shape` two words.
 `let s: Shape` and the elements of `make([Shape], n)` are the first variant
 with 0 in it. An enum cannot hold itself; a variant holds its address
 (`Cons(*List)`) or that of a struct that holds it.
+
+### Generic structs and enums
+
+A struct or an enum with type parameters is a declaration of many:
+`Pair<i64, f64>` is a struct whose field `b` is an `f64`, `Option<string>`
+an enum whose `Some` holds a `string`. The compiler makes one copy of the
+declaration for each list of types, as for a generic function.
+
+```alang
+struct Pair<A, B> { a: A, b: B }
+enum Option<T> { Some(T), None }
+struct Node<T> { v: T, next: *Node<T> }
+
+fn swap<A, B>(p: Pair<A, B>) (r: Pair<B, A>) {
+    Pair { a: p.b, b: p.a }
+}
+
+fn get_or<T>(o: Option<T>, d: T) (r: T) {
+    match o {
+        Some(v) => v,
+        None => d,
+    }
+}
+
+fn push<T>(head: *Node<T>, v: T) (r: *Node<T>) {
+    let n: *Node<T> = make(Node<T>)
+    mut n.v = v
+    mut n.next = head
+    mut r = n
+}
+
+fn main() (r: i64) {
+    let p = Pair { a: 1, b: 2.5 }
+    println(swap(p).a)
+    let o = Some("x")
+    let none: Option<string> = None
+    println(get_or(o, "-"))
+    println(get_or(none, "-"))
+    let list: *Node<i64> = 0
+    mut list = push(push(list, 2), 1)
+    println(list.next.v)
+    mut r = 0
+}
+```
+
+```output
+2.5
+x
+-
+2
+```
+
+- A value takes its types from the place it goes to when that names
+  them (`let none: Option<string> = None`, a parameter, a field, a
+  `return`, the function's result), else from its parts: `Pair { a: 1,
+  b: 2.5 }` is a `Pair<i64, f64>`, `Some("x")` an `Option<string>`.
+- The fields and variants of a copy have its types, so a value of another
+  type is an error, and two copies are two types: a `Pair<i64, f64>` is no
+  `Pair<i64, i64>`.
+- `NAME<...>` is a type anywhere: `[Pair<i64, f64>]`, `*Node<T>`,
+  `chan<Option<i64>>`, `Option<Option<i64>>` (`>>` closes two).
+- The name without types, `Pair` or `Result`, is the declaration as it was
+  before generic types: each type parameter is one word that is not
+  checked, and a value whose types neither its place nor its parts give,
+  `let o = None`, is one of it. A copy goes where it is wanted, and back,
+  when the two have as many words.
 
 ## Addresses
 
@@ -1431,7 +1497,7 @@ that `Err` at once.
 ```alang
 enum Result<T, E> { Ok(T), Err(E) }
 
-fn parse_number(s: string) (r: Result) {
+fn parse_number(s: string) (r: Result<i64, string>) {
     if str_len(s) == 0 { return Err("empty") }
     let v = 0
     for i in 0..str_len(s) {
@@ -1442,18 +1508,19 @@ fn parse_number(s: string) (r: Result) {
     Ok(v)
 }
 
-fn area(w: string, h: string) (r: Result) {
-    let a: i64 = parse_number(w)?
+fn area(w: string, h: string) (r: Result<i64, string>) {
+    let a = parse_number(w)?
     Ok(a * parse_number(h)?)
 }
 
-fn show(res: Result) {
+fn ratio(w: string, h: string) (r: Result<f64, string>) {
+    Ok(f64(parse_number(w)?) / f64(parse_number(h)?))
+}
+
+fn show(res: Result<i64, string>) {
     match res {
         Ok(v) => println(v),
-        Err(e) => {
-            let text: string = e
-            println(text)
-        }
+        Err(e) => println(e),
     }
 }
 
@@ -1461,6 +1528,10 @@ fn main() (r: i64) {
     show(area("3", "5"))
     show(area("3", "x5"))
     show(area("3", ""))
+    match ratio("3", "4") {
+        Ok(x) => println(x),
+        Err(e) => println(e),
+    }
     mut r = 0
 }
 ```
@@ -1469,17 +1540,21 @@ fn main() (r: i64) {
 15
 not a number: x5
 empty
+0.75
 ```
 
 - The Result is the enum whose variants are `Ok` and `Err` and no others.
-  The names of variants differ in a program, so there is one: with type
-  parameters, `enum Result<T, E> { Ok(T), Err(E) }`, for values of any
-  type, or with types of its own, `enum Result { Ok(Config), Err(string) }`.
-- The type parameters are taken as `i64` ([Functions](#functions)): the
-  value of `e?` has the type that `Ok` declares, and with a parameter it
-  is not checked, so give it its type where it goes, `let n: i64 =
-  parse(s)?`, and use the variable. A generic `Ok` holds one word, so a
-  struct goes into it as an address (`*T`, [Addresses](#addresses)).
+  The names of variants differ in a program, so there is one, with type
+  parameters, `enum Result<T, E> { Ok(T), Err(E) }`, or with types of its
+  own, `enum Result { Ok(Config), Err(string) }`.
+- `Result<i64, string>` is a copy for those types
+  ([Generic structs and enums](#generic-structs-and-enums)): `Ok` holds an
+  `i64`, so `parse_number(w)?` is one. A `?` passes the `Err` on to a
+  function whose result is another copy whose `Err` holds the same type,
+  as `ratio` does.
+- The name without types, `(r: Result)`, is the declaration as it was
+  before: `Ok` and `Err` hold one word that is not checked, so give the
+  value of `e?` its type where it goes, `let n: i64 = parse(s)?`.
 - `?` stands behind any expression that is a Result: a call, a variable,
   `parse(s)?.width`, `read(p)?[0]`, an argument `f(a, g(b)?)`. When `Ok`
   holds no value (`enum Result { Ok, Err(string) }`), `check(x)?` is a

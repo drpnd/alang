@@ -116,11 +116,12 @@ each is an error with its line:
   of them in one-value context is an error.
 - Recursion deeper than about 100 000 calls overflows the stack (status
   139).
-- Generic functions are copies for their types, but the type parameters
-  of a struct or an enum are not checked: `enum Result<T, E>` takes `T`
-  as one word, so `!parse(s)?` with a `bool` in a generic `Ok` is the `!`
-  of a number; write `let ok: bool = parse(s)?` first. No methods, no
-  traits, no `impl`.
+- Generic functions, structs and enums are copies for their types, but
+  the name without types is not: `(r: Result)` of `enum Result<T, E>`
+  takes `T` as one word, so `!parse(s)?` with a `bool` in that `Ok` is the
+  `!` of a number. Write `(r: Result<bool, string>)`, or `let ok: bool =
+  parse(s)?` first. `let o = None` is such a value too; give it a type,
+  `let o: Option<i64> = None`. No methods, no traits, no `impl`.
 - Words of the language cannot be names (`in`, `loop`, `route`, `graph`,
   `match`, `use`, `pub`, `package`, `true`, ...): an error says so.
   [Language](language.md#variables) lists all 30.

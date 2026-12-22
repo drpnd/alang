@@ -61,7 +61,10 @@ bash tests/run.sh                        # every tests/*.al against tests/*.out
   at the end of a function. Every `match` has an arm for every value.
 - Function values have function types, `fn(i64) (i64)`, not `i64`.
 - Errors: a function that can fail gives a Result (`enum Result<T, E> {
-  Ok(T), Err(E) }`), and `f(x)?` passes the `Err` on; the libraries give
-  negative numbers, checked by hand.
+  Ok(T), Err(E) }`, `(r: Result<i64, string>)`), and `f(x)?` passes the
+  `Err` on; the libraries give negative numbers, checked by hand.
+- Generic types: `Option<T>`, `Pair<A, B>` and `Result<T, E>` are checked
+  per copy; write the types (`Result<i64, string>`), not the bare name,
+  whose type parameters are unchecked words.
 - Text output goes through a buffer (`lib/buf.al`) and one
   `os_write(os_stdout(), buf_view(b))`.
