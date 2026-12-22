@@ -3525,6 +3525,8 @@ let GK_INT: i64 = 1
 let GK_NUM: i64 = 3
 let GK_EQ: i64 = 15
 let GK_ANY: i64 = 31
+let GK_ARITH: i64 = 32      // with the kinds an operation needs: arithmetic,
+                            //   which Numeric alone gives (not Comparable)
 let g_gn_cons: i64 = 0      // by declaration: the constraints of each
                             //   type parameter (an address of np words)
 let g_tp_cons: i64 = 0      // those of g_tp while a declaration is read
@@ -3583,18 +3585,34 @@ fn gn_type_kinds(t: i64) (r: i64)
     if t == TY_ANY { mut r = 0 }
 }
 
+// The constraints of the type parameter t of the template being checked,
+// 0 for none or outside a template.
+fn gn_param_cons(t: i64) (r: i64)
+{
+    let i: i64 = -1
+    mut r = 0
+    if g_ck_tmpl == 1 && ty_kind(t) == TYK_PARAM { mut i = gn_tp_index(g_ck_tmpl_g, ty_of(t)) }
+    if i >= 0 { mut r = __mem_load(__mem_load(g_gn_cons + g_ck_tmpl_g * 8) + i * 8) }
+}
+
 // In a template: the operation what on a value of the type t, which the
-// kinds of types need have.  A type parameter whose constraints allow a
-// kind without it is an error.
+// kinds of types need have (need), and Numeric when need has GK_ARITH.  A
+// type parameter whose constraints allow a kind without it, or arithmetic
+// without Numeric (T: Comparable), is an error.
 fn ck_tp_op(line: i64, t: i64, need: i64, what: string, hint: string) (r: i64)
 {
     let k: i64 = 0
     let s: string = 0
+    let arith: i64 = 0
     mut r = 0
+    if need >= GK_ARITH {
+        mut need = need - GK_ARITH
+        mut arith = 1
+    }
     if g_ck_tmpl == 1 && (ty_kind(t) == TYK_PARAM || ty_kind(t) == TYK_APP) {
         mut k = gn_type_kinds(t)
         if ty_kind(t) == TYK_APP { mut k = 16 }
-        if k != 0 && k & (GK_ANY - need) != 0 {
+        if k != 0 && (k & (GK_ANY - need) != 0 || arith == 1 && ty_kind(t) == TYK_PARAM && gn_param_cons(t) & 1 == 0) {
             if ty_kind(t) == TYK_PARAM {
                 mut s = str_join(str_join(str_join(str_join("the type parameter ", ty_name(t)), " may be a type without "), what), "; its constraints say what it has")
                 mut s = str_join(str_join(str_join(str_join(str_join(s, ", as in <"), ty_name(t)), ": "), hint), ">")
@@ -3615,12 +3633,12 @@ fn ck_tp_binop(line: i64, v: i64, ta: i64, tb: i64) (r: i64)
     let what: string = 0
     let hint: string = "Numeric"
     mut r = 0
-    if v == 43 { mut need = GK_NUM mut what = "+" }
-    if v == 45 { mut need = GK_NUM mut what = "-" }
-    if v == 42 { mut need = GK_NUM mut what = "*" }
-    if v == 47 { mut need = GK_NUM mut what = "/" }
-    if v == 37 { mut need = GK_INT mut what = "% (a float has none)" mut hint = "Numeric + Hashable" }
-    if v == 38 || v == 124 || v == 94 || v == 15420 || v == 15854 { mut need = GK_INT mut what = "bitwise operators (a float has none)" mut hint = "Numeric + Hashable" }
+    if v == 43 { mut need = GK_NUM + GK_ARITH mut what = "+" }
+    if v == 45 { mut need = GK_NUM + GK_ARITH mut what = "-" }
+    if v == 42 { mut need = GK_NUM + GK_ARITH mut what = "*" }
+    if v == 47 { mut need = GK_NUM + GK_ARITH mut what = "/" }
+    if v == 37 { mut need = GK_INT + GK_ARITH mut what = "% (a float has none)" mut hint = "Numeric + Hashable" }
+    if v == 38 || v == 124 || v == 94 || v == 15420 || v == 15854 { mut need = GK_INT + GK_ARITH mut what = "bitwise operators (a float has none)" mut hint = "Numeric + Hashable" }
     if v == 60 || v == 62 || v == 15485 || v == 15997 { mut need = GK_NUM mut what = "an order (< <= > >=)" mut hint = "Comparable" }
     if v == 15677 || v == 8645 { mut need = GK_EQ mut what = "== and !=" mut hint = "Hashable" }
     if need != GK_ANY {
@@ -3643,12 +3661,11 @@ fn gn_cons_ok(g: i64, binds: i64, line: i64, name: i64) (r: i64)
     mut r = 1
     while i < __mem_load(g_gn_np + g * 8) && r == 1 {
         mut c = __mem_load(__mem_load(g_gn_cons + g * 8) + i * 8)
-        mut k = gn_type_kinds(__mem_load(binds + i * 8))
-        if c != 0 && k != 0 && k & (GK_ANY - gn_cons_kinds(c)) != 0 {
+        // the first constraint that the type does not meet
+        mut b = 1
+        while b < 16 && (c & b == 0 || gn_cons_meets(b, __mem_load(binds + i * 8)) == 1) { mut b = b * 2 }
+        if b < 16 {
             mut r = 0
-            // the first constraint that the type does not meet
-            mut b = 1
-            while b < 16 && (c & b == 0 || k & (GK_ANY - gn_cons_kinds(b)) == 0) { mut b = b * 2 }
             mut s = str_join(str_join(str_join(str_join("the type parameter ", __mem_load(__mem_load(g_gn_tp + g * 8) + i * 8)), " is "), gn_cons_name(b)), ", and ")
             if ty_kind(__mem_load(binds + i * 8)) == TYK_PARAM {
                 mut s = str_join(str_join(s, ty_name(__mem_load(binds + i * 8))), " here is a type parameter whose constraints do not say so")
@@ -3659,6 +3676,18 @@ fn gn_cons_ok(g: i64, binds: i64, line: i64, name: i64) (r: i64)
         }
         mut i = i + 1
     }
+}
+
+// 1 when the type t meets the constraint b (one bit): its kinds are those
+// of b; a type parameter of the template being checked meets Numeric only
+// when it is Numeric itself (Comparable gives no arithmetic).
+fn gn_cons_meets(b: i64, t: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut r = 1
+    mut k = gn_type_kinds(t)
+    if k != 0 && k & (GK_ANY - gn_cons_kinds(b)) != 0 { mut r = 0 }
+    if r == 1 && b == 1 && ty_kind(t) == TYK_PARAM && g_ck_tmpl == 1 && gn_param_cons(t) & 1 == 0 { mut r = 0 }
 }
 
 // The type t, NAME<...>, is read in the declaration of a generic, which
@@ -14944,7 +14973,7 @@ fn ck_unop(nd: i64) (r: i64)
     put_a(nd, a)
     mut t = ty_at(a)
     if g_ck_tmpl == 1 {
-        if v == 45 { mut r = ck_tp_op(line, t, GK_NUM, "-", "Numeric") } else { mut r = ck_tp_op(line, t, 5, "!", "Numeric + Hashable") }
+        if v == 45 { mut r = ck_tp_op(line, t, GK_NUM + GK_ARITH, "-", "Numeric") } else { mut r = ck_tp_op(line, t, 5, "!", "Numeric + Hashable") }
     }
     mut r = t
     if ty_bits(t) < 64 { mut r = TY_I64 }
@@ -15709,7 +15738,7 @@ fn ck_call(nd: i64) (r: i64)
         // T(x) of a type parameter T, in a generic function
         if t == 0 {
             mut t = ck_tparam(name)
-            if t > 0 { mut s = ck_tp_op(line, t, GK_NUM, "T(x), which converts a number", "Numeric") }
+            if t > 0 { mut s = ck_tp_op(line, t, GK_NUM + GK_ARITH, "T(x), which converts a number", "Numeric") }
         }
         if t > 0 && code_is_vec(t) == 0 {
             mut done = 1

@@ -746,7 +746,9 @@ one of those types has.
 | `Display` | whole numbers, floats, `bool`, `string` | `print`, `println`, `== !=` |
 
 `T: Numeric + Hashable` is a whole number, which has `%` and the bitwise
-operators as well. There are no constraints of the program's own.
+operators as well. Arithmetic and `T(x)` need `Numeric` itself:
+`Comparable` gives the order only, as in Rust. There are no constraints
+of the program's own.
 
 ```alang
 fn sum<T: Numeric>(s: [T]) (r: T) {

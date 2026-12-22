@@ -2276,7 +2276,10 @@ constraints after a colon, joined by `+`. They say which types it may be:
     struct Labelled<T: Display> { label: string, v: T }
 
 - `A + B` is the types that both take: `T: Numeric + Hashable` is a whole
-  number, so `%`, `& | ^ << >>` and `!` are there as well. A type
+  number, so `%`, `& | ^ << >>` and `!` are there as well. Arithmetic
+  (`+ - * /`, `-x`, `T(x)`, `%` and the bitwise operators) needs
+  `Numeric` itself: `Comparable` gives the order and no arithmetic, though
+  its types are numbers today, as in Rust. A type
   parameter without a constraint may be any type, a struct or a slice
   too: the body passes its values on, stores and loads them, and takes
   their size, and nothing more.
@@ -2288,8 +2291,8 @@ constraints after a colon, joined by `+`. They say which types it may be:
   its types is an error where it is made: `the type parameter T is
   Comparable, and string is not: max`. In a generic function, a type
   parameter of its own goes to another only when its constraints give
-  all of the other's (`T: Numeric` to `U: Comparable`, not `T` to `U:
-  Display`).
+  all of the other's (`T: Numeric` to `U: Comparable`; not `T` to `U:
+  Display`, nor `T: Comparable` to `U: Numeric`).
 - A string has no order (`<` on strings is an error), so it is not
   `Comparable`; `str_cmp` compares two strings.
 - There are no constraints of the program's own (no traits). The names

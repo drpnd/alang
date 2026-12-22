@@ -6217,6 +6217,13 @@ fn main() (r: i64) { let f: fn([string]) (string) = sum  mut r = 0 }' \
 compile_fails "generic_constraint_both" 'fn key<T: Comparable + Hashable>(a: T) (r: i64) { 0 }
 fn main() (r: i64) { println(key(true))  mut r = 0 }' \
     "the type parameter T is Comparable, and bool is not: key"
+compile_fails "generic_constraint_comparable" 'fn add<T: Comparable>(a: T, b: T) (r: T) { a + b }
+fn main() (r: i64) { mut r = 0 }' \
+    "the type parameter T may be a type without +; its constraints say what it has, as in <T: Numeric>"
+compile_fails "generic_constraint_implies" 'fn sum2<U: Numeric>(a: U, b: U) (r: U) { a + b }
+fn twice<T: Comparable>(a: T) (r: T) { sum2(a, a) }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: the type parameter U is Numeric, and T here is a type parameter whose constraints do not say so: sum2"
 compile_fails "generic_constraint_unknown" 'fn f<T: Ord>(a: T) { }
 fn main() (r: i64) { mut r = 0 }' "a constraint is Numeric, Comparable, Hashable or Display: Ord"
 compile_fails "generic_constraint_type" 'struct Box<T: Display> { v: T }
