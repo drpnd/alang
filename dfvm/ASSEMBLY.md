@@ -1377,7 +1377,8 @@ instructions of the vector kernels for x86-64 (see "Vector kernels"),
 `--pipeline` how the loops of kernel functions are scheduled (see "Loops
 of a kernel"). `--registers=0` writes every function with its values on
 the machine stack, and `--functions` prints which functions are written
-so (see "Register functions").
+so (see "Register functions"). An object file with `.file` lines also
+has the lines for debuggers (see "Lines for debuggers (DWARF)").
 
 An object file for FreeBSD has 9 in byte 7 of the file, where one for
 Linux has 0, and one more section, `.note.tag`. It holds the note of 24
@@ -1797,7 +1798,7 @@ file, so the same assembly gives the same bytes on every machine. The
 paths of the `.file` lines are part of the input: the compiler writes the
 path of a source as it was given, so a program compiled from another
 directory, or with a path of another length, has other bytes in its line
-table (`--strip` leaves the table out).
+table and its DWARF (`--strip` leaves both out).
 
 ## The web
 
@@ -2179,6 +2180,48 @@ Not covered:
 - Code of C in the program (`--libc` aside, functions of other object
   files) appears as an address, and the calls are followed through it
   only if it keeps frame records.
+
+## Lines for debuggers (DWARF)
+
+An object file (`--object`) whose input has `.file` lines also holds the
+places as DWARF 4, so that `gdb` and `lldb` show the file and the line of
+an address, the calls with their lines and the source, and stop at a
+line (`break walk.al:8`) or a function (`break walk`):
+
+```
+#0  0x000000000040102e in read_at () at walk.al:2
+#1  0x00000000004010b1 in walk () at walk.al:8
+#2  0x000000000040111a in main () at walk.al:15
+```
+
+| Section | What it holds |
+|---|---|
+| `.debug_abbrev` | the forms of the entries below |
+| `.debug_info` | one compile unit (named by the first `.file`, the directory `.`, the producer `alang dfvm-as`, from the start to the end of the code) and a subprogram for every function with code: its name as in `.func`, the file and line of its start (not for the functions of the runtime and the assembler), and its code |
+| `.debug_line` | the files of the `.file` lines, and the rows of the code as a line program: a row where the line, the file or the function changes, line 0 for code of a file without a line; the code of the runtime and of the routines of the assembler, which has no file, lies between sequences, so a debugger shows its function (`rt.entry + 24`) and no line |
+| `.debug_ranges` | the pieces of a function whose code another one interrupts, such as a function with a closure (its subprogram then has `DW_AT_ranges` in place of a low and a high pc) |
+
+The names of the files are those of the `.file` lines, as the compiler
+got them, relative to the directory `.`: a debugger finds them from the
+directory where the program was compiled. The functions keep their
+symbols (`dfvm.NAME`). In ELF the addresses in `.debug_info` and
+`.debug_line` are relocations against the symbol of `.text`
+(`R_X86_64_64`, `R_AARCH64_ABS64`) and the offsets into the other
+sections relocations against theirs (`R_X86_64_32`, `R_AARCH64_ABS32`),
+so the sections of several object files link into one (with C code that
+has its own DWARF too). In Mach-O the sections are in the segment
+`__DWARF` (`S_ATTR_DEBUG`); the linker does not copy them but notes the
+object file in the program, and `lldb` reads them from there (or
+`dsymutil` puts them into a `.dSYM`); the addresses of the code have
+relocations as the C compiler writes them (`ARM64_RELOC_UNSIGNED` of
+section 1). They cost about a sixth of the object file (the compiler:
+923 KB in place of 788 KB) and nothing in the time of the assembler.
+
+Not there yet: types and variables, the frames for unwinding
+(`.debug_frame`; the debuggers follow the frame records), and DWARF in
+executable files from `--exec` and in bytecode and WebAssembly. `--strip`
+leaves the sections out, as it does the line table, and so do `--libc`
+and iOS, which have no rows.
 
 ## Loading programs at run time
 

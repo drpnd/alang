@@ -73,7 +73,7 @@ dfvm-as INPUT.dfasm --run [ARGUMENT...]
 | `--target=` | `macos`, `linux`, `freebsd`, `web`, `ios`, `ios-simulator`; this machine when left out |
 | `--aarch64`, `--x86-64` | the processor; aarch64 for macOS, this machine's for Linux and FreeBSD when left out |
 | `--libc` | macOS: call the C library instead of the kernel, and give `extern fn`/`export fn` the C calling convention ([hosts](hosts.md#c-on-macos)) |
-| `--strip` | machine code: leave out the table of places and the report of a crash ([debugging](debugging.md#crashes)); web: leave the names of functions out of the module |
+| `--strip` | machine code: leave out the table of places, the report of a crash and the lines for debuggers ([debugging](debugging.md#crashes)); web: leave the names of functions out of the module |
 | `--host-stubs` | functions of a page (`extern fn`) may be missing: a call says so and ends the program with status 126 |
 | `--simd=auto\|sse2\|avx2` | x86-64: the instructions of vector kernels; `auto` writes both and picks at run time ([kernels](kernels.md)) |
 | `--pipeline=0\|1\|2` | how loops of kernel functions are scheduled ([kernels](kernels.md)) |

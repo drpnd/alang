@@ -46,6 +46,8 @@
 #   DFVM_CROSS_AARCH64=1      on Linux x86-64 with aarch64-linux-gnu-ld and
 #                             qemu-aarch64: also link and run the programs
 #                             as aarch64 Linux objects and executable files
+#   DFVM_LLDB=1               also run lldb on a program with DWARF lines
+#                             (gdb runs where there is one)
 #
 # L1 (/tmp/parser_test) is built by the seed (selfhost/seed.sh) when it is
 # missing or older than parser.al, and the assembler is built from L1's
@@ -6018,6 +6020,133 @@ if [ $rc -eq 0 ] || [ -e "$TMPDIR/strip_bytecode.dfvm" ] || ! grep -q '^usage: d
 else
     echo "PASS: strip_err_bytecode"
     PASS=$((PASS + 1))
+fi
+
+echo "--- DWARF lines in object files ---"
+
+# An object file holds the rows as DWARF: the tables must be valid, name
+# the functions with their files and lines (a function with a closure in
+# pieces), and with --strip not be there; for every system and processor,
+# since a reader of DWARF reads them all.  The reader is llvm-dwarfdump
+# (also with its version behind the name) or, on macOS, dwarfdump, which
+# is the same program.  Then gdb (where there is one) and, with
+# DFVM_LLDB=1, lldb show the lines of a crash in a program linked from
+# such an object file.
+DWARFDUMP="$(command -v llvm-dwarfdump 2> /dev/null)"
+if [ -z "$DWARFDUMP" ]; then
+    DWARFDUMP="$(ls /usr/bin/llvm-dwarfdump-[0-9]* /usr/local/bin/llvm-dwarfdump[0-9]* 2> /dev/null | tail -1)"
+fi
+if [ -z "$DWARFDUMP" ] && [ "$(uname -s)" = "Darwin" ]; then
+    DWARFDUMP="$(command -v dwarfdump 2> /dev/null)"
+fi
+cat > "$TMPDIR/dw_walk.al" <<'ALANG'
+fn read_at(p: i64, i: i64) (r: i64) {
+    mut r = __mem_load(p + i * 8)
+}
+
+fn walk(p: i64, n: i64) (r: i64) {
+    let total: i64 = 0
+    let add = |i: i64| (y: i64) {
+        mut y = read_at(p, i)
+    }
+    for i in 0..n {
+        mut total = total + add(i)
+    }
+    mut r = total
+}
+
+fn main() (r: i64) {
+    let table: i64 = 0
+    mut r = walk(table, 3)
+}
+ALANG
+if ! (cd "$TMPDIR" && within 60 "$COMPILER" dw_walk.al dw_walk.dfasm) > "$TMPDIR/dw_walk.log" 2>&1; then
+    TOTAL=$((TOTAL + 1))
+    echo "FAIL: dwarf - the compiler failed"
+    cat "$TMPDIR/dw_walk.log"
+    FAIL=$((FAIL + 1))
+elif [ -z "$DWARFDUMP" ]; then
+    echo "(left out: no llvm-dwarfdump)"
+else
+    # dwarf_check NAME ASSEMBLER_OPTIONS...
+    dwarf_check() {
+        local name="$1" obj="$TMPDIR/dw_$1.o" out="$TMPDIR/dw_$1.txt" why=""
+        shift
+        TOTAL=$((TOTAL + 1))
+        if ! "$DFVM_AS" "$TMPDIR/dw_walk.dfasm" "$obj" --object "$@" > "$out" 2>&1; then
+            why="the DFVM assembler failed"
+        elif ! "$DWARFDUMP" --verify "$obj" > "$out" 2>&1 || ! grep -q "No errors" "$out"; then
+            why="the DWARF is not valid"
+        else
+            "$DWARFDUMP" --name=read_at --name=walk --name=__cl_0 "$obj" > "$out" 2>&1
+            "$DWARFDUMP" --debug-line "$obj" >> "$out" 2>&1
+            if ! grep -q 'DW_AT_name.*"read_at"' "$out" || ! grep -qE 'DW_AT_decl_line[[:space:]]+\(1\)' "$out" \
+                || ! grep -qE 'DW_AT_decl_line[[:space:]]+\(7\)' "$out" || ! grep -q 'DW_AT_ranges' "$out" \
+                || ! grep -q 'dw_walk.al' "$out" || ! grep -qE '^0x[0-9a-f]+ +8 ' "$out" \
+                || ! grep -qE '^0x[0-9a-f]+ +11 ' "$out" || ! grep -q 'end_sequence' "$out"; then
+                why="the functions or the lines are not there"
+            fi
+        fi
+        if [ -n "$why" ]; then
+            echo "FAIL: dwarf_$name - $why:"
+            head -40 "$out"
+            FAIL=$((FAIL + 1))
+        else
+            echo "PASS: dwarf_$name"
+            PASS=$((PASS + 1))
+        fi
+    }
+    dwarf_check linux_x86_64 --target=linux --x86-64
+    dwarf_check linux_aarch64 --target=linux --aarch64
+    dwarf_check freebsd_x86_64 --target=freebsd --x86-64
+    dwarf_check freebsd_aarch64 --target=freebsd --aarch64
+    dwarf_check macos --target=macos --aarch64
+
+    TOTAL=$((TOTAL + 1))
+    "$DFVM_AS" "$TMPDIR/dw_walk.dfasm" "$TMPDIR/dw_strip.o" --object --strip > /dev/null 2>&1
+    if "$DWARFDUMP" --debug-info "$TMPDIR/dw_strip.o" 2> /dev/null | grep -q DW_TAG_compile_unit; then
+        echo "FAIL: dwarf_strip - --strip left DWARF in the object file"
+        FAIL=$((FAIL + 1))
+    else
+        echo "PASS: dwarf_strip"
+        PASS=$((PASS + 1))
+    fi
+fi
+
+# dwarf_debugger NAME COMMAND... : the debugger runs the program to its
+# crash and shows the calls with their lines.
+dwarf_debugger() {
+    local name="$1"
+    shift
+    TOTAL=$((TOTAL + 1))
+    (cd "$TMPDIR" && within 60 "$@") < /dev/null > "$TMPDIR/dw_$name.txt" 2>&1
+    if grep -qE 'read_at.* at .*dw_walk.al:2' "$TMPDIR/dw_$name.txt" \
+        && grep -qE '__cl_0.* at .*dw_walk.al:8' "$TMPDIR/dw_$name.txt" \
+        && grep -qE 'walk.* at .*dw_walk.al:11' "$TMPDIR/dw_$name.txt" \
+        && grep -qE 'main.* at .*dw_walk.al:18' "$TMPDIR/dw_$name.txt"; then
+        echo "PASS: dwarf_$name"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: dwarf_$name - expected the calls with their lines:"
+        cat "$TMPDIR/dw_$name.txt"
+        FAIL=$((FAIL + 1))
+    fi
+}
+if [ "${DFVM_NATIVE:-1}" != "0" ] && [ -z "$OBJ_FLAGS" ] && [ -s "$TMPDIR/dw_walk.dfasm" ]; then
+    if "$DFVM_AS" "$TMPDIR/dw_walk.dfasm" "$TMPDIR/dw_walk.o" --object > /dev/null 2>&1 \
+        && link_object "$TMPDIR/dw_walk" "$TMPDIR/dw_walk.o" > /dev/null 2>&1; then
+        if command -v gdb > /dev/null 2>&1; then
+            dwarf_debugger gdb gdb -nx -batch -ex run -ex bt ./dw_walk
+        fi
+        if [ "${DFVM_LLDB:-0}" = "1" ]; then
+            # -k: the commands after a crash, which ends the batch
+            dwarf_debugger lldb lldb --no-lldbinit -b -o run -k bt -k quit ./dw_walk
+        fi
+    else
+        TOTAL=$((TOTAL + 1))
+        echo "FAIL: dwarf - could not assemble and link dw_walk"
+        FAIL=$((FAIL + 1))
+    fi
 fi
 
 

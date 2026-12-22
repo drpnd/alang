@@ -16,7 +16,11 @@ alang is a data flow programming language with a self-hosting compiler.
   - `selfhost/dfvm_as.al`: the DFVM assembler. It writes executables
     (`--exec`, no linker), object files (`--object`), WebAssembly
     (`--exec --target=web`), DFVM bytecode (`--bytecode`), or runs the
-    program from memory (`--run`).
+    program from memory (`--run`). The `.file` and `.line` lines of the
+    compiler become a line table and a handler that reports a crash
+    with the file, the line and the calls, and DWARF lines in object
+    files (`dfvm/ASSEMBLY.md`, "Crash reports" and "Lines for debuggers
+    (DWARF)").
   - `selfhost/dfvm_rt.al`: the builtins of DFVM machine code that are
     written in alang. `selfhost/dfvm_rt_embed.sh` copies their DFVM
     assembly into `dfvm_as.al` (function `rt_text`); run it after every

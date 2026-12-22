@@ -133,26 +133,38 @@ ends by the signal without a word. A process that runs the program, such
 as `dfvmd`, sees the signal either way. With `--libc` and on iOS the system's
 own crash reports remain (`dfvm/ASSEMBLY.md`, "Crash reports").
 
-A debugger shows the functions but not yet the lines and the variables.
-On macOS, build an object file with the C library and run it under
-`lldb`:
+A debugger shows the lines too. An object file (`--object`) carries the
+lines and the functions as DWARF, which `gdb` and `lldb` read; link it
+and run the program under the debugger, which stops at the signal before
+the report:
 
 ```bash
-parser prog.al prog.dfasm
-dfvm-as prog.dfasm prog.o --object --libc && cc prog.o -o prog_dbg
-lldb --batch -o run -k bt -k quit ./prog_dbg
+parser walk.al walk.dfasm
+dfvm-as walk.dfasm walk.o --object
+ld -o walk walk.o
+gdb -batch -ex run -ex bt ./walk
 ```
 
 ```
-* thread #1, queue = 'com.apple.main-thread', stop reason = EXC_BAD_ACCESS (code=1, address=0x0)
-  * frame #0: 0x000000010000049c prog_dbg`dfvm.read_at + 68
-    frame #1: 0x0000000100000528 prog_dbg`dfvm.walk + 92
-    frame #2: 0x00000001000005b0 prog_dbg`dfvm.main + 88
+Program received signal SIGSEGV, Segmentation fault.
+0x000000000040102e in read_at () at walk.al:2
+2	    mut r = table[i]
+#0  0x000000000040102e in read_at () at walk.al:2
+#1  0x00000000004010b1 in walk () at walk.al:8
+#2  0x000000000040111a in main () at walk.al:15
 ```
 
-Every alang function is the symbol `dfvm.NAME`. On Linux, `--object` and
-`ld -o prog prog.o` give a program with the same symbols for `gdb`, which
-stops at the signal before the report.
+Breakpoints on lines and functions work as well: `break walk.al:8` or
+`break walk` (gdb), `b walk.al:8` (lldb). On macOS link with
+`ld -arch arm64 -platform_version macos 14.0 14.0 -o walk walk.o -l System
+-syslibroot "$(xcrun --show-sdk-path)" -e _main` and run
+`lldb --batch -o run -k bt ./walk`; lldb reads the lines from `walk.o`,
+so keep it where it was, or run `dsymutil walk` to keep them in
+`walk.dSYM`. The names of the files are the ones the compiler got: start
+the debugger in that folder, or give the compiler whole paths. The symbol
+of an alang function is `dfvm.NAME`. The debugger does not show variables
+yet, and executable files from `--exec` have no DWARF: use `--object`
+for the debugger.
 
 Common causes:
 

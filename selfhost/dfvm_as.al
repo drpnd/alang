@@ -21402,6 +21402,550 @@ fn o_data() (r: i64)
     mut r = 0
 }
 
+// --- DWARF: the lines for debuggers ---
+//
+// An object file whose code has rows (see "Lines and crashes") and at
+// least one .file line also gets the rows as DWARF 4, so that gdb and
+// lldb show the file and the line of an address, set breakpoints on lines
+// and name the functions: .debug_abbrev, .debug_info (one compile unit,
+// a subprogram for every function), .debug_line (one sequence for the
+// code: the rows, with line 0 for code without a line) and .debug_ranges
+// (the pieces of a function whose code another function interrupts, such
+// as one with a closure).  dw_build writes the four sections into g_dw,
+// one after the other, and notes where an address of the code or an
+// offset in another section must be relocated: in ELF by relocations
+// against the symbols of the sections, in Mach-O by relocations of the
+// addresses (the offsets need none there; the linker does not copy
+// these sections, and lldb and dsymutil read them from the object file).
+// The names of the files are as the compiler got them, relative to the
+// directory "." of the compile unit, so that the output depends on the
+// input alone.
+
+// 1 when the object file has the sections; the buffer and where in it
+// each section starts (g_dw_end: behind the last); the end of the code
+// that the rows cover.
+let g_dw_on: i64 = 0
+let g_dw: i64 = 0
+let g_dw_pos: i64 = 0
+let g_dw_info: i64 = 0
+let g_dw_line: i64 = 0
+let g_dw_ranges: i64 = 0
+let g_dw_end: i64 = 0
+let g_dw_code_end: i64 = 0
+// The relocations: where in g_dw, the kind (1 an address in the code,
+// 8 bytes; 2, 3, 4 an offset in .debug_abbrev, .debug_line or
+// .debug_ranges, 4 bytes) and the value (the code offset or the offset).
+let g_dw_rn: i64 = 0
+let g_dw_roff: i64 = 0
+let g_dw_rkind: i64 = 0
+let g_dw_rval: i64 = 0
+// The pieces of the functions: start, end, function, and the file and
+// line of the first row of each; then the same sorted by function
+// (g_dw_fx: where the pieces of each function start, g_dw_fc: how many).
+let g_dw_un: i64 = 0
+let g_dw_ua: i64 = 0
+let g_dw_ub: i64 = 0
+let g_dw_uf: i64 = 0
+let g_dw_ui: i64 = 0
+let g_dw_ul: i64 = 0
+let g_dw_fx: i64 = 0
+let g_dw_fc: i64 = 0
+let g_dw_sa: i64 = 0
+let g_dw_sb: i64 = 0
+let g_dw_si: i64 = 0
+let g_dw_sl: i64 = 0
+
+fn dw8(v: i64) (r: i64)
+{
+    __byte_store(g_dw, g_dw_pos, v & 255)
+    mut g_dw_pos = g_dw_pos + 1
+    mut r = 0
+}
+
+fn dw16(v: i64) (r: i64)
+{
+    mut r = dw8(v)
+    mut r = dw8(v >> 8)
+}
+
+fn dw32(v: i64) (r: i64)
+{
+    mut r = dw16(v)
+    mut r = dw16(v >> 16)
+}
+
+fn dw64(v: i64) (r: i64)
+{
+    mut r = dw32(v)
+    mut r = dw32(v >> 32)
+}
+
+// The 32 bits of v at offset at of g_dw (a length known at the end).
+fn dw_poke32(at: i64, v: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut k = 0
+    while k < 4 {
+        __byte_store(g_dw, at + k, (v >> (k * 8)) & 255)
+        mut k = k + 1
+    }
+    mut r = 0
+}
+
+// v (0 or more) as an unsigned LEB128.
+fn dw_uleb(v: i64) (r: i64)
+{
+    let x: i64 = 0
+    mut x = v
+    while x >= 128 {
+        mut r = dw8((x & 127) | 128)
+        mut x = x >> 7
+    }
+    mut r = dw8(x)
+}
+
+// v as a signed LEB128.  x - b is a multiple of 128, so the division is
+// the arithmetic shift for negative numbers as well.
+fn dw_sleb(v: i64) (r: i64)
+{
+    let x: i64 = 0
+    let b: i64 = 0
+    let more: i64 = 0
+    mut x = v
+    mut more = 1
+    while more == 1 {
+        mut b = x & 127
+        mut x = (x - b) / 128
+        mut more = 0
+        if x == 0 {
+            if (b & 64) != 0 { mut more = 1 }
+        } else {
+            if x == 0 - 1 {
+                if (b & 64) == 0 { mut more = 1 }
+            } else {
+                mut more = 1
+            }
+        }
+        if more == 1 {
+            mut r = dw8(b | 128)
+        } else {
+            mut r = dw8(b)
+        }
+    }
+    mut r = 0
+}
+
+// The n bytes at p and a zero byte.
+fn dw_name(p: i64, n: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut i = 0
+    while i < n {
+        mut r = dw8(__byte_load(p, i))
+        mut i = i + 1
+    }
+    mut r = dw8(0)
+}
+
+fn dw_strz(lit: string) (r: i64)
+{
+    let i: i64 = 0
+    mut i = 0
+    while i < str_len(lit) {
+        mut r = dw8(__byte_load(lit, i))
+        mut i = i + 1
+    }
+    mut r = dw8(0)
+}
+
+// A relocation of the kind for the field that is written next.
+fn dw_rel(kind: i64, v: i64) (r: i64)
+{
+    __mem_store(g_dw_roff + g_dw_rn * 8, g_dw_pos)
+    __mem_store(g_dw_rkind + g_dw_rn * 8, kind)
+    __mem_store(g_dw_rval + g_dw_rn * 8, v)
+    mut g_dw_rn = g_dw_rn + 1
+    mut r = 0
+}
+
+// The pieces of the functions, from the rows: row i holds from its
+// offset to the next row (the last one to the end of the code); the rows
+// of one function that follow each other are one piece.
+fn dw_pieces() (r: i64)
+{
+    let i: i64 = 0
+    let a: i64 = 0
+    let b: i64 = 0
+    let f: i64 = 0
+    let n: i64 = 0
+    let k: i64 = 0
+    mut g_dw_ua = alloc(g_lt_rn * 8 + 8)
+    mut g_dw_ub = alloc(g_lt_rn * 8 + 8)
+    mut g_dw_uf = alloc(g_lt_rn * 8 + 8)
+    mut g_dw_ui = alloc(g_lt_rn * 8 + 8)
+    mut g_dw_ul = alloc(g_lt_rn * 8 + 8)
+    mut g_dw_un = 0
+    mut i = 0
+    while i < g_lt_rn {
+        mut a = __mem_load(g_lt_ra + i * 8)
+        mut f = __mem_load(g_lt_rf + i * 8)
+        mut b = g_dw_code_end
+        if i + 1 < g_lt_rn {
+            mut b = __mem_load(g_lt_ra + (i + 1) * 8)
+        }
+        if b > g_dw_code_end { mut b = g_dw_code_end }
+        if f > 0 {
+            if a < b {
+                mut n = g_dw_un
+                if n > 0 {
+                    if __mem_load(g_dw_uf + (n - 1) * 8) == f {
+                        if __mem_load(g_dw_ub + (n - 1) * 8) == a {
+                            __mem_store(g_dw_ub + (n - 1) * 8, b)
+                            mut n = 0 - 1
+                        }
+                    }
+                }
+                if n >= 0 {
+                    __mem_store(g_dw_ua + n * 8, a)
+                    __mem_store(g_dw_ub + n * 8, b)
+                    __mem_store(g_dw_uf + n * 8, f)
+                    __mem_store(g_dw_ui + n * 8, __mem_load(g_lt_ri + i * 8))
+                    __mem_store(g_dw_ul + n * 8, __mem_load(g_lt_rl + i * 8))
+                    mut g_dw_un = n + 1
+                }
+            }
+        }
+        mut i = i + 1
+    }
+    // sorted by function, each function's pieces in the order of the code
+    mut g_dw_fc = alloc(g_lt_fnn * 8 + 16)
+    mut g_dw_fx = alloc(g_lt_fnn * 8 + 16)
+    mut g_dw_sa = alloc(g_dw_un * 8 + 8)
+    mut g_dw_sb = alloc(g_dw_un * 8 + 8)
+    mut g_dw_si = alloc(g_dw_un * 8 + 8)
+    mut g_dw_sl = alloc(g_dw_un * 8 + 8)
+    mut i = 0
+    while i < g_dw_un {
+        mut f = __mem_load(g_dw_uf + i * 8)
+        __mem_store(g_dw_fc + f * 8, __mem_load(g_dw_fc + f * 8) + 1)
+        mut i = i + 1
+    }
+    mut n = 0
+    mut f = 0
+    while f <= g_lt_fnn {
+        __mem_store(g_dw_fx + f * 8, n)
+        mut n = n + __mem_load(g_dw_fc + f * 8)
+        __mem_store(g_dw_fc + f * 8, 0)
+        mut f = f + 1
+    }
+    mut i = 0
+    while i < g_dw_un {
+        mut f = __mem_load(g_dw_uf + i * 8)
+        mut k = __mem_load(g_dw_fx + f * 8) + __mem_load(g_dw_fc + f * 8)
+        __mem_store(g_dw_sa + k * 8, __mem_load(g_dw_ua + i * 8))
+        __mem_store(g_dw_sb + k * 8, __mem_load(g_dw_ub + i * 8))
+        __mem_store(g_dw_si + k * 8, __mem_load(g_dw_ui + i * 8))
+        __mem_store(g_dw_sl + k * 8, __mem_load(g_dw_ul + i * 8))
+        __mem_store(g_dw_fc + f * 8, __mem_load(g_dw_fc + f * 8) + 1)
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// .debug_abbrev: 1 the compile unit (producer, name, directory, the
+// offset of its lines, low and high pc), 2 a function in one piece
+// (name, file, line, low and high pc), 3 a function in pieces (name,
+// file, line, its ranges); 4 and 5 as 2 and 3 for a function without a
+// file and a line (of the runtime or the assembler).
+fn dw_abbrev() (r: i64)
+{
+    let k: i64 = 0
+    mut r = dw8(1)
+    mut r = dw8(0x11)
+    mut r = dw8(1)
+    mut r = dw16(0x0825)            // DW_AT_producer, DW_FORM_string
+    mut r = dw16(0x0803)            // DW_AT_name
+    mut r = dw16(0x081B)            // DW_AT_comp_dir
+    mut r = dw16(0x1710)            // DW_AT_stmt_list, DW_FORM_sec_offset
+    mut r = dw16(0x0111)            // DW_AT_low_pc, DW_FORM_addr
+    mut r = dw16(0x0612)            // DW_AT_high_pc, DW_FORM_data4
+    mut r = dw16(0)
+    mut k = 2
+    while k <= 5 {
+        mut r = dw8(k)
+        mut r = dw8(0x2E)           // DW_TAG_subprogram
+        mut r = dw8(0)
+        mut r = dw16(0x0803)        // DW_AT_name
+        if k <= 3 {
+            mut r = dw16(0x0F3A)    // DW_AT_decl_file, DW_FORM_udata
+            mut r = dw16(0x0F3B)    // DW_AT_decl_line
+        }
+        if (k & 1) == 0 {
+            mut r = dw16(0x0111)    // DW_AT_low_pc
+            mut r = dw16(0x0612)    // DW_AT_high_pc
+        } else {
+            mut r = dw16(0x1755)    // DW_AT_ranges, DW_FORM_sec_offset
+        }
+        mut r = dw16(0)
+        mut k = k + 1
+    }
+    mut r = dw8(0)
+}
+
+// .debug_info: the compile unit, named by the first file, and a
+// subprogram for every function that has code.
+fn dw_info() (r: i64)
+{
+    let start: i64 = 0
+    let f: i64 = 0
+    let n: i64 = 0
+    let k: i64 = 0
+    let code: i64 = 0
+    let roff: i64 = 0
+    mut start = g_dw_pos
+    mut r = dw32(0)
+    mut r = dw16(4)
+    mut r = dw_rel(2, 0)
+    mut r = dw32(0)
+    mut r = dw8(8)
+    mut r = dw_uleb(1)
+    mut r = dw_strz("alang dfvm-as")
+    mut r = dw_name(__mem_load(g_lt_fip), __mem_load(g_lt_fil))
+    mut r = dw_strz(".")
+    mut r = dw_rel(3, 0)
+    mut r = dw32(0)
+    mut r = dw_rel(1, 0)
+    mut r = dw64(0)
+    mut r = dw32(g_dw_code_end)
+    mut roff = 0
+    mut f = 1
+    while f <= g_lt_fnn {
+        mut n = __mem_load(g_dw_fc + f * 8)
+        mut k = __mem_load(g_dw_fx + f * 8)
+        if n >= 1 {
+            mut code = 2
+            if n > 1 { mut code = 3 }
+            if __mem_load(g_dw_si + k * 8) == 0 { mut code = code + 2 }
+            mut r = dw_uleb(code)
+            mut r = dw_name(__mem_load(g_lt_fp + (f - 1) * 8), __mem_load(g_lt_fl + (f - 1) * 8))
+            if code <= 3 {
+                mut r = dw_uleb(__mem_load(g_dw_si + k * 8))
+                mut r = dw_uleb(__mem_load(g_dw_sl + k * 8))
+            }
+        }
+        if n == 1 {
+            mut r = dw_rel(1, __mem_load(g_dw_sa + k * 8))
+            mut r = dw64(__mem_load(g_dw_sa + k * 8))
+            mut r = dw32(__mem_load(g_dw_sb + k * 8) - __mem_load(g_dw_sa + k * 8))
+        }
+        if n > 1 {
+            mut r = dw_rel(4, roff)
+            mut r = dw32(roff)
+            mut roff = roff + (n + 1) * 16
+        }
+        mut f = f + 1
+    }
+    mut r = dw8(0)
+    mut r = dw_poke32(start, g_dw_pos - start - 4)
+}
+
+// .debug_line: the header (lines advance by 1 to 8 with a step of up to
+// 17 bytes in one byte: line_base -5, line_range 14, opcode_base 13), the
+// files, and the rows.  The code of a file is in sequences: one starts
+// (DW_LNE_set_address) at a row with a file, and ends (DW_LNE_end_sequence)
+// at a row of no file or no function (the runtime and the routines of the
+// assembler), so that a debugger shows no line there, or at the end of
+// the code.
+fn dw_lines() (r: i64)
+{
+    let start: i64 = 0
+    let hl: i64 = 0
+    let i: i64 = 0
+    let a: i64 = 0
+    let fi: i64 = 0
+    let l: i64 = 0
+    let dl: i64 = 0
+    let da: i64 = 0
+    let op: i64 = 0
+    let cur_a: i64 = 0
+    let cur_file: i64 = 0
+    let cur_line: i64 = 0
+    let open: i64 = 0
+    mut start = g_dw_pos
+    mut r = dw32(0)
+    mut r = dw16(4)
+    mut hl = g_dw_pos
+    mut r = dw32(0)
+    mut r = dw8(1)                  // minimum_instruction_length
+    mut r = dw8(1)                  // maximum_operations_per_instruction
+    mut r = dw8(1)                  // default_is_stmt
+    mut r = dw8(0xFB)               // line_base -5
+    mut r = dw8(14)                 // line_range
+    mut r = dw8(13)                 // opcode_base
+    // the arguments of the standard opcodes 1 to 12
+    mut r = dw32(0x01010100)
+    mut r = dw32(0x00000001)
+    mut r = dw32(0x01000001)
+    mut r = dw8(0)                  // no include directories
+    mut i = 0
+    while i < g_lt_fin {
+        mut r = dw_name(__mem_load(g_lt_fip + i * 8), __mem_load(g_lt_fil + i * 8))
+        mut r = dw8(0)              // the directory of the compile unit
+        mut r = dw8(0)              // no time
+        mut r = dw8(0)              // no size
+        mut i = i + 1
+    }
+    mut r = dw8(0)
+    mut r = dw_poke32(hl, g_dw_pos - hl - 4)
+    mut open = 0
+    mut i = 0
+    while i < g_lt_rn {
+        mut a = __mem_load(g_lt_ra + i * 8)
+        mut fi = __mem_load(g_lt_ri + i * 8)
+        mut l = __mem_load(g_lt_rl + i * 8)
+        if __mem_load(g_lt_rf + i * 8) == 0 { mut fi = 0 }
+        if a >= g_dw_code_end { mut fi = 0 - 1 }
+        if fi <= 0 {
+            if open == 1 {
+                mut r = dw_end_seq(a, cur_a)
+                mut open = 0
+            }
+        } else {
+            if open == 0 {
+                // DW_LNE_set_address a; the registers start again
+                mut r = dw8(0)
+                mut r = dw8(9)
+                mut r = dw8(2)
+                mut r = dw_rel(1, a)
+                mut r = dw64(a)
+                mut cur_a = a
+                mut cur_file = 1
+                mut cur_line = 1
+                mut open = 1
+            }
+            if fi != cur_file {
+                mut r = dw8(4)      // DW_LNS_set_file
+                mut r = dw_uleb(fi)
+                mut cur_file = fi
+            }
+            mut dl = l - cur_line
+            mut da = a - cur_a
+            mut op = 256
+            if dl >= 0 - 5 {
+                if dl <= 8 {
+                    if da <= 17 {
+                        mut op = (dl + 5) + 14 * da + 13
+                    }
+                }
+            }
+            if op <= 255 {
+                mut r = dw8(op)
+            } else {
+                if dl != 0 {
+                    mut r = dw8(3)  // DW_LNS_advance_line
+                    mut r = dw_sleb(dl)
+                }
+                if da != 0 {
+                    mut r = dw8(2)  // DW_LNS_advance_pc
+                    mut r = dw_uleb(da)
+                }
+                mut r = dw8(1)      // DW_LNS_copy
+            }
+            mut cur_a = a
+            mut cur_line = l
+        }
+        mut i = i + 1
+    }
+    if open == 1 {
+        mut r = dw_end_seq(g_dw_code_end, cur_a)
+    }
+    mut r = dw_poke32(start, g_dw_pos - start - 4)
+}
+
+// The end of a sequence at the offset a of the code (the address is at
+// cur_a): DW_LNS_advance_pc, DW_LNE_end_sequence.
+fn dw_end_seq(a: i64, cur_a: i64) (r: i64)
+{
+    if a > cur_a {
+        mut r = dw8(2)
+        mut r = dw_uleb(a - cur_a)
+    }
+    mut r = dw8(0)
+    mut r = dw8(1)
+    mut r = dw8(1)
+}
+
+// .debug_ranges: for every function in pieces its pieces, as offsets
+// from the start of the code (the low pc of the compile unit), and 0, 0.
+fn dw_ranges() (r: i64)
+{
+    let f: i64 = 0
+    let n: i64 = 0
+    let k: i64 = 0
+    let j: i64 = 0
+    mut f = 1
+    while f <= g_lt_fnn {
+        mut n = __mem_load(g_dw_fc + f * 8)
+        if n > 1 {
+            mut k = __mem_load(g_dw_fx + f * 8)
+            mut j = 0
+            while j < n {
+                mut r = dw64(__mem_load(g_dw_sa + (k + j) * 8))
+                mut r = dw64(__mem_load(g_dw_sb + (k + j) * 8))
+                mut j = j + 1
+            }
+            mut r = dw64(0)
+            mut r = dw64(0)
+        }
+        mut f = f + 1
+    }
+    mut r = 0
+}
+
+// The four sections into g_dw, when the code has rows and a file.
+fn dw_build() (r: i64)
+{
+    let size: i64 = 0
+    let i: i64 = 0
+    mut g_dw_on = 0
+    if g_lt_rec == 1 {
+        if g_lt_fin > 0 {
+            if g_lt_rn > 0 { mut g_dw_on = 1 }
+        }
+    }
+    if g_dw_on == 1 {
+        mut g_dw_code_end = g_code_size
+        if g_lt_on == 1 { mut g_dw_code_end = g_lt_off }
+        mut r = dw_pieces()
+        mut size = 4096 + g_lt_fbn + g_lt_fin * 8 + g_lt_rn * 32 + g_dw_un * 16 + g_lt_fnn * 64
+        mut i = 0
+        while i < g_lt_fnn {
+            mut size = size + __mem_load(g_lt_fl + i * 8)
+            mut i = i + 1
+        }
+        mut g_dw = alloc(size)
+        // the compile unit 3, a function 1, a sequence 1 (at most one
+        // for each function and each place where one ends inside another)
+        mut g_dw_roff = alloc(g_lt_fnn * 32 + 64)
+        mut g_dw_rkind = alloc(g_lt_fnn * 32 + 64)
+        mut g_dw_rval = alloc(g_lt_fnn * 32 + 64)
+        mut g_dw_rn = 0
+        mut g_dw_pos = 0
+        mut r = dw_abbrev()
+        mut g_dw_info = g_dw_pos
+        mut r = dw_info()
+        mut g_dw_line = g_dw_pos
+        mut r = dw_lines()
+        mut g_dw_ranges = g_dw_pos
+        mut r = dw_ranges()
+        mut g_dw_end = g_dw_pos
+        if g_dw_end > size {
+            mut r = fail("internal: the DWARF sections are larger than their memory")
+        }
+    }
+    mut r = 0
+}
+
 // --- ELF (Linux) ---
 
 // One section header.  The link, info and entry size fields come from
@@ -21426,7 +21970,7 @@ fn elf_section(name: i64, stype: i64, flags: i64, off: i64, size: i64, align: i6
 
 // The relocations of the text section, 24 bytes each: offset, symbol and
 // type, addend.  Symbol 1 is the data section; the functions from other
-// files follow the two local symbols.
+// files follow the local symbols (two, or six with DWARF).
 fn elf_relocs() (r: i64)
 {
     let i: i64 = 0
@@ -21441,7 +21985,7 @@ fn elf_relocs() (r: i64)
         mut add = 0
         mut rtype = 0
         if kind == 1 {
-            mut sym = 2 + __mem_load(g_ext_final + __mem_load(g_rel_sym + i * 8) * 8)
+            mut sym = 2 + 4 * g_dw_on + __mem_load(g_ext_final + __mem_load(g_rel_sym + i * 8) * 8)
         }
         if g_isa == 0 {
             // R_AARCH64_CALL26, R_AARCH64_ADR_PREL_PG_HI21,
@@ -21464,18 +22008,65 @@ fn elf_relocs() (r: i64)
     mut r = 0
 }
 
-// The symbol table, 24 bytes each: the empty symbol, the data section,
-// then the symbols of build_symbols.
-fn elf_symbols() (r: i64)
+// The relocations of a DWARF section (sec: g_dw_info or g_dw_line, up
+// to end), 24 bytes each: an address of the code against the symbol of
+// .text (R_AARCH64_ABS64, R_X86_64_64), an offset against the symbol of
+// its section (R_AARCH64_ABS32, R_X86_64_32).
+fn elf_dw_relocs(sec: i64, end: i64) (r: i64)
 {
     let i: i64 = 0
-    mut g_out_pos = g_out_pos + 24
+    let at: i64 = 0
+    let kind: i64 = 0
+    let rtype: i64 = 0
+    mut i = 0
+    while i < g_dw_rn {
+        mut at = __mem_load(g_dw_roff + i * 8)
+        if at >= sec {
+            if at < end {
+                mut kind = __mem_load(g_dw_rkind + i * 8)
+                if kind == 1 {
+                    mut rtype = 1
+                    if g_isa == 0 { mut rtype = 257 }
+                } else {
+                    mut rtype = 10
+                    if g_isa == 0 { mut rtype = 258 }
+                }
+                mut r = o64(at - sec)
+                mut r = o64(((kind + 1) << 32) | rtype)
+                mut r = o64(__mem_load(g_dw_rval + i * 8))
+            }
+        }
+        mut i = i + 1
+    }
+    mut r = 0
+}
+
+// A local symbol of section sec (STT_SECTION).
+fn elf_sec_symbol(sec: i64) (r: i64)
+{
     mut r = o32(0)
     mut r = o8(3)
     mut r = o8(0)
-    mut r = o16(3)
+    mut r = o16(sec)
     mut r = o64(0)
     mut r = o64(0)
+}
+
+// The symbol table, 24 bytes each: the empty symbol, the data section,
+// with DWARF the sections .text, .debug_abbrev, .debug_line and
+// .debug_ranges (symbols 2 to 5, which the relocations of elf_dw_relocs
+// name by their kind + 1), then the symbols of build_symbols.
+fn elf_symbols(dw_sec: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut g_out_pos = g_out_pos + 24
+    mut r = elf_sec_symbol(3)
+    if g_dw_on == 1 {
+        mut r = elf_sec_symbol(1)
+        mut r = elf_sec_symbol(dw_sec)
+        mut r = elf_sec_symbol(dw_sec + 3)
+        mut r = elf_sec_symbol(dw_sec + 5)
+    }
     mut i = 0
     while i < g_osym_n {
         mut r = o32(__mem_load(g_osym_name + i * 8))
@@ -21531,7 +22122,9 @@ fn elf_freebsd_note() (r: i64)
 // 4 .symtab, 5 .strtab, 6 .shstrtab, 7 .note.GNU-stack (which tells the
 // linker that the stack need not be executable) and, for FreeBSD,
 // 8 .note.tag (elf_freebsd_note), which the linker copies into the
-// program.
+// program.  With DWARF (dw_build) six more follow from dw_sec, the next
+// number: .debug_abbrev, .debug_info, .rela.debug_info, .debug_line,
+// .rela.debug_line, .debug_ranges.
 fn write_elf(path: i64) (r: i64)
 {
     let text_off: i64 = 0
@@ -21542,8 +22135,21 @@ fn write_elf(path: i64) (r: i64)
     let shstr_off: i64 = 0
     let sh_off: i64 = 0
     let note_off: i64 = 0
+    let dw_sec: i64 = 0
+    let dw_off: i64 = 0
+    let ri_off: i64 = 0
+    let rl_off: i64 = 0
+    let rl_end: i64 = 0
+    let nm: i64 = 0
+    let nsec: i64 = 0
     mut r = build_symbols()
-    mut g_out = alloc(2048 + g_code_size + data_size() + g_rel_n * 24 + g_osym_n * 24 + g_snm_pos)
+    mut r = dw_build()
+    mut dw_sec = 8
+    if g_os == 2 { mut dw_sec = 9 }
+    mut nsec = dw_sec
+    if g_dw_on == 1 { mut nsec = dw_sec + 6 }
+    mut nm = alloc(64)
+    mut g_out = alloc(2048 + g_code_size + data_size() + g_rel_n * 24 + g_osym_n * 24 + g_snm_pos + g_dw_end + g_dw_rn * 24)
     mut g_out_pos = 0
     mut r = elf_ident()
     mut r = o16(1)
@@ -21561,11 +22167,7 @@ fn write_elf(path: i64) (r: i64)
     mut r = o16(0)
     mut r = o16(0)
     mut r = o16(64)
-    if g_os == 2 {
-        mut r = o16(9)
-    } else {
-        mut r = o16(8)
-    }
+    mut r = o16(nsec)
     mut r = o16(6)
     mut text_off = g_out_pos
     mut r = o_copy(g_code, g_code_size)
@@ -21576,7 +22178,7 @@ fn write_elf(path: i64) (r: i64)
     mut rela_off = g_out_pos
     mut r = elf_relocs()
     mut sym_off = g_out_pos
-    mut r = elf_symbols()
+    mut r = elf_symbols(dw_sec)
     mut str_off = g_out_pos
     mut r = o_copy(g_snm, g_snm_pos)
     mut shstr_off = g_out_pos
@@ -21590,9 +22192,37 @@ fn write_elf(path: i64) (r: i64)
     mut r = o_strz(".note.GNU-stack")
     if g_os == 2 {
         mut r = o_strz(".note.tag")
+    }
+    if g_dw_on == 1 {
+        // the offsets of the names in .shstrtab, in nm by section
+        __mem_store(nm, g_out_pos - shstr_off)
+        mut r = o_strz(".debug_abbrev")
+        __mem_store(nm + 8, g_out_pos - shstr_off)
+        mut r = o_strz(".debug_info")
+        __mem_store(nm + 16, g_out_pos - shstr_off)
+        mut r = o_strz(".rela.debug_info")
+        __mem_store(nm + 24, g_out_pos - shstr_off)
+        mut r = o_strz(".debug_line")
+        __mem_store(nm + 32, g_out_pos - shstr_off)
+        mut r = o_strz(".rela.debug_line")
+        __mem_store(nm + 40, g_out_pos - shstr_off)
+        mut r = o_strz(".debug_ranges")
+    }
+    __mem_store(nm + 48, g_out_pos - shstr_off)
+    if g_os == 2 {
         mut r = o_align(4)
         mut note_off = g_out_pos
         mut r = elf_freebsd_note()
+    }
+    if g_dw_on == 1 {
+        mut dw_off = g_out_pos
+        mut r = o_copy(g_dw, g_dw_end)
+        mut r = o_align(8)
+        mut ri_off = g_out_pos
+        mut r = elf_dw_relocs(g_dw_info, g_dw_line)
+        mut rl_off = g_out_pos
+        mut r = elf_dw_relocs(g_dw_line, g_dw_ranges)
+        mut rl_end = g_out_pos
     }
     mut r = o_align(8)
     mut sh_off = g_out_pos
@@ -21605,19 +22235,29 @@ fn write_elf(path: i64) (r: i64)
     mut r = elf_section(7, 4, 0x40, rela_off, sym_off - rela_off, 8)
     mut r = elf_section(18, 1, 3, data_off, data_size(), 8)
     mut g_sh_link = 5
-    mut g_sh_info = 2
+    mut g_sh_info = 2 + 4 * g_dw_on
     mut g_sh_ent = 24
     mut r = elf_section(24, 2, 0, sym_off, str_off - sym_off, 8)
     mut r = elf_section(32, 3, 0, str_off, g_snm_pos, 1)
-    if g_os == 2 {
-        mut r = elf_section(40, 3, 0, shstr_off, 76, 1)
-    } else {
-        mut r = elf_section(40, 3, 0, shstr_off, 66, 1)
-    }
+    mut r = elf_section(40, 3, 0, shstr_off, __mem_load(nm + 48), 1)
     mut r = elf_section(50, 1, 0, shstr_off, 0, 1)
     if g_os == 2 {
         // a note (7) that is part of the program in memory (flag 2)
         mut r = elf_section(66, 7, 2, note_off, 24, 4)
+    }
+    if g_dw_on == 1 {
+        mut r = elf_section(__mem_load(nm), 1, 0, dw_off, g_dw_info, 1)
+        mut r = elf_section(__mem_load(nm + 8), 1, 0, dw_off + g_dw_info, g_dw_line - g_dw_info, 1)
+        mut g_sh_link = 4
+        mut g_sh_info = dw_sec + 1
+        mut g_sh_ent = 24
+        mut r = elf_section(__mem_load(nm + 16), 4, 0x40, ri_off, rl_off - ri_off, 8)
+        mut r = elf_section(__mem_load(nm + 24), 1, 0, dw_off + g_dw_line, g_dw_ranges - g_dw_line, 1)
+        mut g_sh_link = 4
+        mut g_sh_info = dw_sec + 3
+        mut g_sh_ent = 24
+        mut r = elf_section(__mem_load(nm + 32), 4, 0x40, rl_off, rl_end - rl_off, 8)
+        mut r = elf_section(__mem_load(nm + 40), 1, 0, dw_off + g_dw_ranges, g_dw_end - g_dw_ranges, 1)
     }
     mut r = write_file(path, g_out, g_out_pos)
 }
@@ -21627,7 +22267,11 @@ fn write_elf(path: i64) (r: i64)
 // Write a Mach-O object file: the header, four load commands (one
 // segment with the sections __TEXT,__text and __DATA,__data, the build
 // version, the symbol table and its groups), the code, the data, the
-// relocations, the symbols and their names.
+// relocations, the symbols and their names.  With DWARF (dw_build) the
+// segment has four more sections, __DWARF,__debug_abbrev, __debug_info,
+// __debug_line and __debug_ranges, behind the data, and the relocations
+// of the addresses in __debug_info and __debug_line follow those of the
+// code.
 fn write_macho(path: i64) (r: i64)
 {
     let data_addr: i64 = 0
@@ -21636,41 +22280,57 @@ fn write_macho(path: i64) (r: i64)
     let sym_off: i64 = 0
     let str_off: i64 = 0
     let dsize: i64 = 0
+    let hdr: i64 = 0
+    let seg_end: i64 = 0
+    let dw_addr: i64 = 0
+    let ni: i64 = 0
+    let nl: i64 = 0
     mut r = build_symbols()
+    mut r = dw_build()
     mut dsize = data_size()
+    mut hdr = 392 + 320 * g_dw_on
     mut data_addr = ((g_code_size + 7) / 8) * 8
-    mut data_off = 392 + data_addr
+    mut data_off = hdr + data_addr
+    mut seg_end = data_addr + dsize
     mut rel_off = data_off + ((dsize + 7) / 8) * 8
-    mut sym_off = rel_off + g_rel_n * 8
+    if g_dw_on == 1 {
+        mut dw_addr = ((data_addr + dsize + 7) / 8) * 8
+        mut seg_end = dw_addr + g_dw_end
+        mut rel_off = hdr + ((seg_end + 7) / 8) * 8
+        mut ni = macho_dw_relocs(g_dw_info, g_dw_line, 0)
+        mut nl = macho_dw_relocs(g_dw_line, g_dw_ranges, 0)
+    }
+    mut sym_off = rel_off + (g_rel_n + ni + nl) * 8
     mut str_off = sym_off + g_osym_n * 16
     mut g_out = alloc(str_off + g_snm_pos + 64)
     mut g_out_pos = 0
     // header: magic, arm64, object file, 4 load commands of 360 bytes
+    // (680 with DWARF)
     mut r = o32(0xFEEDFACF)
     mut r = o32(0x0100000C)
     mut r = o32(0)
     mut r = o32(1)
     mut r = o32(4)
-    mut r = o32(360)
+    mut r = o32(hdr - 32)
     mut r = o32(0)
     mut r = o32(0)
     // LC_SEGMENT_64: an object file has one segment without a name
     mut r = o32(0x19)
-    mut r = o32(232)
+    mut r = o32(232 + 320 * g_dw_on)
     mut r = o_name16("")
     mut r = o64(0)
-    mut r = o64(data_addr + dsize)
-    mut r = o64(392)
-    mut r = o64(data_addr + dsize)
+    mut r = o64(seg_end)
+    mut r = o64(hdr)
+    mut r = o64(seg_end)
     mut r = o32(7)
     mut r = o32(7)
-    mut r = o32(2)
+    mut r = o32(2 + 4 * g_dw_on)
     mut r = o32(0)
     mut r = o_name16("__text")
     mut r = o_name16("__TEXT")
     mut r = o64(0)
     mut r = o64(g_code_size)
-    mut r = o32(392)
+    mut r = o32(hdr)
     mut r = o32(2)
     if g_rel_n == 0 {
         mut r = o32(0)
@@ -21691,6 +22351,12 @@ fn write_macho(path: i64) (r: i64)
     mut r = o64(0)
     mut r = o64(0)
     mut r = o64(0)
+    if g_dw_on == 1 {
+        mut r = macho_dw_section("__debug_abbrev", dw_addr, 0, g_dw_info, hdr, 0, 0)
+        mut r = macho_dw_section("__debug_info", dw_addr, g_dw_info, g_dw_line, hdr, rel_off + g_rel_n * 8, ni)
+        mut r = macho_dw_section("__debug_line", dw_addr, g_dw_line, g_dw_ranges, hdr, rel_off + (g_rel_n + ni) * 8, nl)
+        mut r = macho_dw_section("__debug_ranges", dw_addr, g_dw_ranges, g_dw_end, hdr, 0, 0)
+    }
     // LC_BUILD_VERSION: macOS 11.0, or iOS 18.0 (g_plat: 2 a device,
     // 7 the simulator)
     mut r = o32(0x32)
@@ -21725,8 +22391,16 @@ fn write_macho(path: i64) (r: i64)
     mut r = o_copy(g_code, g_code_size)
     mut g_out_pos = data_off
     mut r = o_data()
+    if g_dw_on == 1 {
+        mut g_out_pos = hdr + dw_addr
+        mut r = o_copy(g_dw, g_dw_end)
+    }
     mut g_out_pos = rel_off
     mut r = macho_relocs()
+    if g_dw_on == 1 {
+        mut r = macho_dw_relocs(g_dw_info, g_dw_line, 1)
+        mut r = macho_dw_relocs(g_dw_line, g_dw_ranges, 1)
+    }
     mut r = macho_symbols(data_addr)
     mut r = o_copy(g_snm, g_snm_pos)
     mut r = write_file(path, g_out, g_out_pos)
@@ -21759,6 +22433,55 @@ fn macho_relocs() (r: i64)
         mut i = i + 1
     }
     mut r = 0
+}
+
+// A section of DWARF in the segment: the part from start to end of g_dw,
+// which lies at dw_addr in the segment, at hdr + dw_addr in the file;
+// relocations at rel, n of them; the attribute S_ATTR_DEBUG.
+fn macho_dw_section(name: string, dw_addr: i64, start: i64, end: i64, hdr: i64, rel: i64, n: i64) (r: i64)
+{
+    mut r = o_name16(name)
+    mut r = o_name16("__DWARF")
+    mut r = o64(dw_addr + start)
+    mut r = o64(end - start)
+    mut r = o32(hdr + dw_addr + start)
+    mut r = o32(0)
+    mut r = o32(rel)
+    mut r = o32(n)
+    mut r = o32(0x02000000)
+    mut r = o32(0)
+    mut r = o32(0)
+    mut r = o32(0)
+}
+
+// The relocations of the addresses of the code in the part of g_dw from
+// sec to end, written when emit is 1: the offset in the section, then
+// section 1 (__text), 8 bytes, not by a symbol, ARM64_RELOC_UNSIGNED.
+// The address there is the code offset, the address in __text.  The
+// offsets in other sections need none.  Returns how many.
+fn macho_dw_relocs(sec: i64, end: i64, emit: i64) (r: i64)
+{
+    let i: i64 = 0
+    let at: i64 = 0
+    let n: i64 = 0
+    mut n = 0
+    mut i = 0
+    while i < g_dw_rn {
+        mut at = __mem_load(g_dw_roff + i * 8)
+        if at >= sec {
+            if at < end {
+                if __mem_load(g_dw_rkind + i * 8) == 1 {
+                    if emit == 1 {
+                        mut r = o32(at - sec)
+                        mut r = o32(0x06000001)
+                    }
+                    mut n = n + 1
+                }
+            }
+        }
+        mut i = i + 1
+    }
+    mut r = n
 }
 
 // The symbols, 16 bytes each: name, type, section, description, value.
@@ -22624,9 +23347,11 @@ fn usage() (r: i64)
     mut r = put_nl(2)
     mut r = put(2, "              its main gets INPUT and the ARGUMENTs (args in alang)")
     mut r = put_nl(2)
-    mut r = put(2, "  --strip     machine code: no line table and no report of a crash (a program")
+    mut r = put(2, "  --strip     machine code: no line table, no report of a crash and no DWARF (a")
     mut r = put_nl(2)
-    mut r = put(2, "              with main has them, see .file and .line); the web: no names of functions")
+    mut r = put(2, "              program with main has them, an object file DWARF, see .file and .line);")
+    mut r = put_nl(2)
+    mut r = put(2, "              the web: no names of functions")
     mut r = put_nl(2)
     mut r = put(2, "  --host-stubs   the functions of a page (.extern) may be missing here: a call of")
     mut r = put_nl(2)
