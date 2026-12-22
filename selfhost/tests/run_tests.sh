@@ -5725,6 +5725,154 @@ else
     FAIL=$((FAIL + 1))
 fi
 
+echo ""
+echo "--- Generics: one copy of a generic function for each list of types ---"
+# max(3, 7) calls max<i64>, max(2.5, 1.0) max<f64>; a whole number of the
+# source takes the type of the other argument (max(a, 1) with an f64 a);
+# swap gives two results; zero() takes T from the let; a generic function
+# is a function value where the type of the value gives T; count calls
+# itself, the same copy.
+compile_and_run "generic_functions" 'fn max<T>(a: T, b: T) (r: T) {
+    if a > b { mut r = a } else { mut r = b }
+}
+fn first<T>(s: [T]) (r: T) {
+    mut r = s[0]
+}
+fn swap<A, B>(a: A, b: B) (x: B, y: A) {
+    mut x = b
+    mut y = a
+}
+fn zero<T>() (r: T) {
+    mut r = T(0)
+}
+fn apply<T>(f: fn(T) (T), x: T) (r: T) {
+    mut r = f(x)
+}
+fn twice(x: f64) (r: f64) { mut r = x * 2.0 }
+fn count<T>(n: i64, x: T) (r: i64) {
+    if n == 0 { mut r = 0 } else { mut r = 1 + count(n - 1, x) }
+}
+fn main() (r: i64) {
+    println(max(3, 7))
+    println(max(2.5, 1.0))
+    println(max(1.5, 2))
+    let a: f64 = 0.25
+    println(max(a, 1))
+    let s: [f64] = [1.5, 2.5]
+    println(first(s))
+    println(first(["a", "b"]))
+    let (x, y) = swap(1, "two")
+    println(x)
+    println(y)
+    let z: f64 = zero()
+    println(z)
+    println(apply(twice, 4.0))
+    let g: fn(f64, f64) (f64) = max
+    println(g(9.0, 3.0))
+    println(count(5, "x"))
+    let i32v: i32 = 5
+    println(max(i32v, i32(9)))
+    mut r = 0
+}' "7 2.5 2.0 1.0 1.5 a two 1 0.0 8.0 9.0 5 9"
+# T in make([T], n), for x in s, T(x), *T, chan<T>, a closure that the
+# copy gives, a struct for T, two type parameters.
+compile_and_run "generic_functions_slices_closures" 'struct Point { x: i64, y: i64 }
+fn fill<T>(n: i64, v: T) (r: [T]) {
+    mut r = make([T], n)
+    for i in 0..n { mut r[i] = v }
+}
+fn sum<T>(s: [T]) (r: T) {
+    mut r = T(0)
+    for x in s { mut r = T(r + x) }
+}
+fn map<T, U>(s: [T], f: fn(T) (U)) (r: [U]) {
+    mut r = make([U], s.len)
+    for i in 0..s.len { mut r[i] = f(s[i]) }
+}
+fn half(x: i64) (r: f64) { mut r = f64(x) / 2.0 }
+fn px(p: Point) (r: i64) { mut r = p.x }
+fn get<T>(p: *T) (r: T) { mut r = *p }
+fn pick<T>(c: bool, a: T, b: T) (r: T) {
+    if c { mut r = a } else { mut r = b }
+}
+fn adder<T>(k: T) (r: fn(T) (T)) {
+    mut r = |x: T| x + k
+}
+fn send_all<T>(c: chan<T>, v: T, n: i64) {
+    for i in 0..n { chan_send(c, v) }
+}
+fn main() (r: i64) {
+    let a = fill(3, 1.5)
+    println(sum(a))
+    let b: [i32] = fill(4, i32(7))
+    println(sum(b))
+    let h = map([1, 2, 3], half)
+    println(sum(h))
+    let ps = fill(2, Point { x: 3, y: 4 })
+    println(sum(map(ps, px)))
+    let p = make(Point)
+    mut p.x = 11
+    let q = get(p)
+    println(q.x)
+    let s = pick(false, "yes", "no")
+    println(s)
+    let pp = pick(true, Point { x: 1, y: 2 }, Point { x: 5, y: 6 })
+    println(pp.y)
+    let f = adder(10)
+    println(f(5))
+    let c: chan<f64> = chan_new(4)
+    send_all(c, 2.5, 2)
+    println(chan_recv(c) + chan_recv(c))
+    mut r = 0
+}' "4.5 28 3.0 6 11 no 2 15 5.0"
+# coro_new of a generic coroutine makes the copy for the arguments.
+compile_and_run "generic_coroutine" 'coro produce<T>(c: chan<T>, v: T, n: i64) {
+    for i in 0..n { chan_send(c, v) }
+    chan_close(c)
+}
+fn main() (r: i64) {
+    let c: chan<string> = chan_new(8)
+    let p = coro_new(produce, c, "hi", 3)
+    coro_resume(p)
+    println(chan_recv(c))
+    println(chan_len(c))
+    mut r = 0
+}' "hi 2"
+# The copies are functions of their own in the DFVM assembly, and the
+# template has none.
+TOTAL=$((TOTAL + 1))
+printf '%s\n' 'fn max<T>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }' \
+    'fn main() (r: i64) { println(max(1, 2)) println(max(1.5, 0.5)) println(max(1, 2)) mut r = 0 }' > "$TMPDIR/generic_copy_names.al"
+if $COMPILER "$TMPDIR/generic_copy_names.al" "$TMPDIR/generic_copy_names.dfasm" > "$TMPDIR/generic_copy_names.log" 2>&1 \
+    && [ "$(grep -c '^\.func @max<i64>$' "$TMPDIR/generic_copy_names.dfasm")" = 1 ] \
+    && [ "$(grep -c '^\.func @max<f64>$' "$TMPDIR/generic_copy_names.dfasm")" = 1 ] \
+    && [ "$(grep -c '^\.func @max$' "$TMPDIR/generic_copy_names.dfasm")" = 0 ]; then
+    echo "PASS: generic_copy_names"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: generic_copy_names - $(cat "$TMPDIR/generic_copy_names.log")"
+    FAIL=$((FAIL + 1))
+fi
+compile_fails "generic_two_types" 'fn max<T>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }
+fn main() (r: i64) { let a = 1  let b = "x"  let m = max(a, b)  mut r = 0 }' \
+    "the type parameter T is i64 by one argument and string by another: max"
+compile_fails "generic_type_not_shown" 'fn zero<T>() (r: T) { mut r = T(0) }
+fn main() (r: i64) { println(zero())  mut r = 0 }' \
+    "the arguments do not show the type T of this generic function"
+compile_fails "generic_error_in_copy" 'fn mul<T>(a: T, b: T) (r: T) { mut r = a * b }
+fn main() (r: i64) { println(mul(2, 3))  println(mul("x", "y"))  mut r = 0 }' \
+    "note: line 2: in mul<string>, the copy of the generic function for these types"
+compile_fails "generic_error_in_template_once" 'fn bad<T>(a: T) (r: T) { mut r = qq }
+fn main() (r: i64) { println(bad(1))  mut r = 0 }' \
+    "line 1: undefined variable or function: qq"
+compile_fails "generic_value_without_types" 'fn id<T>(a: T) (r: T) { mut r = a }
+fn main() (r: i64) { let f = id  mut r = 0 }' \
+    "a generic function is called, or taken as a value where a function type gives its types"
+compile_fails "generic_kernel_fn" 'kernel fn k<T>(a: T) { }
+fn main() (r: i64) { mut r = 0 }' "a kernel fn has no type parameters"
+compile_fails "generic_export_fn" 'export fn k<T>(a: T) (r: i64) { mut r = 0 }
+fn main() (r: i64) { mut r = 0 }' "an export fn has no type parameters"
+
 set -e
 
 echo ""

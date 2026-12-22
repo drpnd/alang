@@ -571,6 +571,7 @@ fn error_at(line: i64, msg: string, name: string) (r: i64)
         mut r = err_puts(name)
     }
     mut r = err_newline()
+    if g_gx_ck >= 0 { mut r = gn_note() }
     mut r = 0
 }
 
@@ -1868,6 +1869,7 @@ fn ty_named(name: i64, line: i64) (r: i64)
     let h: i64 = 0
     let r2: i64 = 0
     mut r = ty_basic(name)
+    if r == 0 && g_gx_on == 1 { mut r = gn_subst(str_hash(name)) }
     if r == 0 {
         mut h = str_hash(name)
         while i < g_tp_n {
@@ -2214,6 +2216,671 @@ fn parse_slice_form(form: i64) (r: i64)
 fn emit_param(name: string, ty: i64) (r: i64)
 {
     mut r = emit_node(21, name + 0, ty, 0, 0)
+}
+
+// === Generics ===
+//
+// A function with type parameters, fn max<T>(a: T, b: T) (r: T), is a
+// template: the compiler checks it once with T as a type that every value
+// fits (ty_is_any), and writes no code for it.  A call max(x, y) finds
+// the types of the parameters from those of the arguments (gn_unify), and
+// from the type of the place the result goes to when an argument does not
+// show one (g_ck_want), and calls the copy of max for that list of types,
+// max<i64>.  The copy is made once for each list (gn_fn_copy): the parser
+// reads the tokens of the template again with T standing for i64
+// (g_gx_on, ty_named), so the copy is a function of its own whose types
+// are known, and the pass "Names and types" checks it as any other one.
+// The copies are named NAME<T1,T2>, with no blank in the name, so that the
+// DFVM assembly can call them (a name there is any run of bytes without a
+// blank, : or =).  After the pass, the templates leave the list of
+// functions (gn_drop_templates).
+
+// The generic declarations: what each is (1 a function), the token where
+// it starts (fn or coro), its syntax node, its name, the number of its
+// type parameters and their names (an address of that many words).
+let g_gn_n: i64 = 0
+let g_gn_cap: i64 = 0
+let g_gn_kind: i64 = 0
+let g_gn_tok: i64 = 0
+let g_gn_decl: i64 = 0
+let g_gn_name: i64 = 0
+let g_gn_np: i64 = 0
+let g_gn_tp: i64 = 0
+let g_gn_bad: i64 = 0       // 1 when checking the template found an error
+let g_gn_copies: i64 = 0    // how many copies it has
+let g_gn_byfn: i64 = 0      // by syntax node of a function: its number + 1
+// The copies: of which declaration, for which types (an address of np
+// words), its syntax node, its name, the place of the call that made it,
+// and 1 once a message of an error in it has said which copy it is.
+let g_gi_n: i64 = 0
+let g_gi_cap: i64 = 0
+let g_gi_gen: i64 = 0
+let g_gi_args: i64 = 0
+let g_gi_decl: i64 = 0
+let g_gi_name: i64 = 0
+let g_gi_line: i64 = 0
+let g_gi_noted: i64 = 0
+// While a copy is read: its declaration, its types and its name.
+let g_gx_on: i64 = 0
+let g_gx_gen: i64 = 0
+let g_gx_args: i64 = 0
+let g_gx_name: string = 0
+// The copies that the pass has still to check, in the order they were made.
+let g_gq: i64 = 0
+let g_gq_n: i64 = 0
+let g_gq_cap: i64 = 0
+let g_gq_done: i64 = 0
+// The copy whose body the pass checks, -1 for none; 1 while it checks a
+// template.
+let g_gx_ck: i64 = -1
+let g_ck_tmpl: i64 = 0
+let g_ck_tmpl_g: i64 = 0    // which template
+let g_gn_conflict: i64 = 0  // set by gn_unify: a parameter with two types
+let g_gn_have: i64 = 0      //   and the two types
+let g_gn_other: i64 = 0
+
+// A new generic declaration of the kind (1 a function) that starts at the
+// token tok, whose node or number is decl, with the type parameters in
+// g_tp.  Returns its number.
+fn gn_add(kind: i64, tok: i64, decl: i64, name: string) (r: i64)
+{
+    let tp: i64 = 0
+    let i: i64 = 0
+    if g_gn_n >= g_gn_cap {
+        if g_gn_cap == 0 {
+            mut g_gn_cap = 64
+            mut g_gn_kind = malloc(512)
+            mut g_gn_tok = malloc(512)
+            mut g_gn_decl = malloc(512)
+            mut g_gn_name = malloc(512)
+            mut g_gn_np = malloc(512)
+            mut g_gn_tp = malloc(512)
+            mut g_gn_bad = malloc(512)
+            mut g_gn_copies = malloc(512)
+            mut g_gn_byfn = eg_mnew()
+        } else {
+            mut g_gn_kind = grow_table(g_gn_kind, g_gn_cap * 8)
+            mut g_gn_tok = grow_table(g_gn_tok, g_gn_cap * 8)
+            mut g_gn_decl = grow_table(g_gn_decl, g_gn_cap * 8)
+            mut g_gn_name = grow_table(g_gn_name, g_gn_cap * 8)
+            mut g_gn_np = grow_table(g_gn_np, g_gn_cap * 8)
+            mut g_gn_tp = grow_table(g_gn_tp, g_gn_cap * 8)
+            mut g_gn_bad = grow_table(g_gn_bad, g_gn_cap * 8)
+            mut g_gn_copies = grow_table(g_gn_copies, g_gn_cap * 8)
+            mut g_gn_cap = g_gn_cap * 2
+        }
+    }
+    mut r = g_gn_n
+    mut tp = malloc(g_tp_n * 8 + 8)
+    while i < g_tp_n {
+        __mem_store(tp + i * 8, __mem_load(g_tp + i * 8))
+        mut i = i + 1
+    }
+    __mem_store(g_gn_kind + r * 8, kind)
+    __mem_store(g_gn_tok + r * 8, tok)
+    __mem_store(g_gn_decl + r * 8, decl)
+    __mem_store(g_gn_name + r * 8, name)
+    __mem_store(g_gn_np + r * 8, g_tp_n)
+    __mem_store(g_gn_tp + r * 8, tp)
+    __mem_store(g_gn_bad + r * 8, 0)
+    __mem_store(g_gn_copies + r * 8, 0)
+    if kind == 1 { mut i = eg_mput(g_gn_byfn, decl, r + 1) }
+    mut g_gn_n = g_gn_n + 1
+}
+
+// The number of the generic declaration of the function node f, -1 when
+// f is no template.
+fn gn_of_fn(f: i64) (r: i64)
+{
+    mut r = -1
+    if g_gn_n > 0 && f > 0 {
+        mut r = eg_mget(g_gn_byfn, f)
+        if r > 0 { mut r = r - 1 } else { mut r = -1 }
+    }
+}
+
+// The number of the type parameter whose name is h in the declaration g,
+// -1 when it has none of that name.
+fn gn_tp_index(g: i64, h: i64) (r: i64)
+{
+    let i: i64 = 0
+    let tp: i64 = 0
+    mut r = -1
+    mut tp = __mem_load(g_gn_tp + g * 8)
+    while i < __mem_load(g_gn_np + g * 8) {
+        if __mem_load(tp + i * 8) == h { mut r = i }
+        mut i = i + 1
+    }
+}
+
+// While a copy is read: the type that the parameter named h stands for,
+// 0 when h names none.
+fn gn_subst(h: i64) (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    if g_gx_on == 1 {
+        mut i = gn_tp_index(g_gx_gen, h)
+        if i >= 0 { mut r = __mem_load(g_gx_args + i * 8) }
+    }
+}
+
+// <T, U> when a copy is read: the names are passed over (gn_subst gives
+// their types).
+fn gn_skip_params() (r: i64)
+{
+    let depth: i64 = 0
+    mut r = advance()
+    mut depth = 1
+    while depth > 0 && cur_type() != 0 {
+        if is_op(60) == 1 { mut depth = depth + 1 }
+        if is_op(62) == 1 { mut depth = depth - 1 }
+        if is_op(15854) == 1 { mut depth = depth - 2 }
+        mut r = advance()
+    }
+    mut r = 0
+}
+
+// 1 when the type t is made of a type parameter: a value of it is a value
+// of a template, which no copy has.
+fn gn_open(t: i64) (r: i64)
+{
+    let k: i64 = 0
+    let f: i64 = 0
+    let a: i64 = 0
+    mut r = 0
+    mut k = ty_kind(t)
+    if k == TYK_PARAM || k == TYK_NAME { mut r = 1 }
+    if k == TYK_PTR || k == TYK_CHAN || k == TYK_STREAM || k == TYK_SLICE { mut r = gn_open(ty_of(t)) }
+    if k == TYK_FN {
+        mut f = ty_of(t)
+        mut a = ast_field(f, g_ast_a)
+        while a > 0 && r == 0 {
+            mut r = gn_open(extract_type(a))
+            mut a = extract_next(a)
+        }
+        if r == 0 && ast_field(f, g_ast_kind) != 27 { mut r = gn_open(ck_ret_type(ast_field(f, g_ast_b))) }
+    }
+}
+
+// The parameter type p of a template takes the argument of type a: each
+// type parameter in p gets the type that stands in its place in a, in
+// binds (the declaration g has a word there for each, 0 while it has no
+// type).  A whole number or a float written in the source (TY_INT,
+// TY_FLOAT) gives i64 or f64, only in the second pass (lit 1), so that
+// max(x, 1) with an f64 x is max<f64>.  A parameter that gets two types
+// sets g_gn_conflict.
+fn gn_unify(g: i64, p: i64, a: i64, binds: i64, lit: i64) (r: i64)
+{
+    let k: i64 = 0
+    let i: i64 = 0
+    let have: i64 = 0
+    let fp: i64 = 0
+    let fa: i64 = 0
+    let x: i64 = 0
+    let y: i64 = 0
+    mut r = 0
+    mut k = ty_kind(p)
+    if p > 0 && a > 0 && ty_is_any(a) == 0 && a != TY_NONE {
+        if k == TYK_PARAM {
+            mut i = gn_tp_index(g, ty_of(p))
+            if i >= 0 {
+                mut have = __mem_load(binds + i * 8)
+                if a == TY_INT || a == TY_FLOAT {
+                    if lit == 1 && have == 0 { __mem_store(binds + i * 8, ty_of_value(a)) }
+                } else {
+                    if lit == 0 {
+                        if have == 0 {
+                            __mem_store(binds + i * 8, a)
+                        } else {
+                            if have != a && g_gn_conflict == 0 {
+                                mut g_gn_conflict = __mem_load(__mem_load(g_gn_tp + g * 8) + i * 8)
+                                mut g_gn_have = have
+                                mut g_gn_other = a
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if k == TYK_PTR || k == TYK_CHAN || k == TYK_STREAM {
+            if ty_kind(a) == k { mut r = gn_unify(g, ty_of(p), ty_of(a), binds, lit) }
+        }
+        if k == TYK_SLICE {
+            if code_is_slice(a) == 1 { mut r = gn_unify(g, ty_of(p), ty_of(a), binds, lit) }
+        }
+        if k == TYK_FN && ty_kind(a) == TYK_FN {
+            mut fp = ty_of(p)
+            mut fa = ty_of(a)
+            mut x = ast_field(fp, g_ast_a)
+            mut y = ast_field(fa, g_ast_a)
+            while x > 0 && y > 0 {
+                mut r = gn_unify(g, extract_type(x), extract_type(y), binds, lit)
+                mut x = extract_next(x)
+                mut y = extract_next(y)
+            }
+            mut r = gn_unify(g, fn_sig_result(fp), fn_sig_result(fa), binds, lit)
+        }
+    }
+    mut r = 0
+}
+
+// The name of the copy of the declaration g for the types of binds:
+// NAME<T1,T2> without blanks.
+fn gn_copy_name(g: i64, binds: i64) (r: string)
+{
+    let i: i64 = 0
+    let s: string = 0
+    let n: i64 = 0
+    let j: i64 = 0
+    let k: i64 = 0
+    mut s = __mem_load(g_gn_name + g * 8)
+    mut s = str_join(s, "<")
+    while i < __mem_load(g_gn_np + g * 8) {
+        if i > 0 { mut s = str_join(s, ",") }
+        mut s = str_join(s, ty_name(__mem_load(binds + i * 8)))
+        mut i = i + 1
+    }
+    mut s = str_join(s, ">")
+    while __byte_load(s, n) != 0 { mut n = n + 1 }
+    mut r = malloc(n + 1)
+    while j < n {
+        if __byte_load(s, j) != 32 {
+            __byte_store(r, k, __byte_load(s, j))
+            mut k = k + 1
+        }
+        mut j = j + 1
+    }
+    mut r = str_hash(r)
+}
+
+// The copy of the generic function g for the types of binds: its node,
+// made when there is none yet.  line is the place of the call that wants
+// it.
+fn gn_fn_copy(g: i64, binds: i64, line: i64) (r: i64)
+{
+    let i: i64 = 0
+    let j: i64 = 0
+    let np: i64 = 0
+    let same: i64 = 0
+    let args: i64 = 0
+    let name: string = 0
+    let s_idx: i64 = 0
+    let s_tp: i64 = 0
+    let s_coro: i64 = 0
+    let s_rets: i64 = 0
+    let s_bools: i64 = 0
+    let s_chans: i64 = 0
+    let s_ens: i64 = 0
+    let s_olds: i64 = 0
+    let s_depth: i64 = 0
+    mut r = 0
+    mut np = __mem_load(g_gn_np + g * 8)
+    while i < g_gi_n && r == 0 {
+        if __mem_load(g_gi_gen + i * 8) == g {
+            mut args = __mem_load(g_gi_args + i * 8)
+            mut same = 1
+            mut j = 0
+            while j < np {
+                if __mem_load(args + j * 8) != __mem_load(binds + j * 8) { mut same = 0 }
+                mut j = j + 1
+            }
+            if same == 1 { mut r = __mem_load(g_gi_decl + i * 8) }
+        }
+        mut i = i + 1
+    }
+    if r == 0 && __mem_load(g_gn_copies + g * 8) >= 1000 {
+        mut r = error_at(line, "a generic function with more than 1000 copies: does it call itself with a larger type each time?", __mem_load(g_gn_name + g * 8))
+        mut r = __mem_load(g_gn_decl + g * 8)
+    }
+    if r == 0 {
+        mut name = gn_copy_name(g, binds)
+        mut args = malloc(np * 8 + 8)
+        mut j = 0
+        while j < np {
+            __mem_store(args + j * 8, __mem_load(binds + j * 8))
+            mut j = j + 1
+        }
+        if g_gi_n >= g_gi_cap {
+            if g_gi_cap == 0 {
+                mut g_gi_cap = 64
+                mut g_gi_gen = malloc(512)
+                mut g_gi_args = malloc(512)
+                mut g_gi_decl = malloc(512)
+                mut g_gi_name = malloc(512)
+                mut g_gi_line = malloc(512)
+                mut g_gi_noted = malloc(512)
+            } else {
+                mut g_gi_gen = grow_table(g_gi_gen, g_gi_cap * 8)
+                mut g_gi_args = grow_table(g_gi_args, g_gi_cap * 8)
+                mut g_gi_decl = grow_table(g_gi_decl, g_gi_cap * 8)
+                mut g_gi_name = grow_table(g_gi_name, g_gi_cap * 8)
+                mut g_gi_line = grow_table(g_gi_line, g_gi_cap * 8)
+                mut g_gi_noted = grow_table(g_gi_noted, g_gi_cap * 8)
+                mut g_gi_cap = g_gi_cap * 2
+            }
+        }
+        // the parser reads the template again
+        mut s_idx = g_tok_idx
+        mut s_tp = g_tp_n
+        mut s_coro = g_is_coro
+        mut s_rets = g_cur_rets
+        mut s_bools = g_bool_var_count
+        mut s_chans = g_chan_var_n
+        mut s_ens = g_par_ens
+        mut s_olds = g_par_olds
+        mut s_depth = g_par_depth
+        mut g_gx_on = 1
+        mut g_gx_gen = g
+        mut g_gx_args = args
+        mut g_gx_name = name
+        mut g_tok_idx = __mem_load(g_gn_tok + g * 8)
+        mut r = parse_fn()
+        mut g_gx_on = 0
+        mut g_tok_idx = s_idx
+        mut g_tp_n = s_tp
+        mut g_is_coro = s_coro
+        mut g_cur_rets = s_rets
+        mut g_bool_var_count = s_bools
+        mut g_chan_var_n = s_chans
+        mut g_par_ens = s_ens
+        mut g_par_olds = s_olds
+        mut g_par_depth = s_depth
+        mut i = g_gi_n
+        __mem_store(g_gi_gen + i * 8, g)
+        __mem_store(g_gi_args + i * 8, args)
+        __mem_store(g_gi_decl + i * 8, r)
+        __mem_store(g_gi_name + i * 8, name)
+        __mem_store(g_gi_line + i * 8, line)
+        __mem_store(g_gi_noted + i * 8, 0)
+        mut g_gi_n = g_gi_n + 1
+        __mem_store(g_gn_copies + g * 8, __mem_load(g_gn_copies + g * 8) + 1)
+        mut j = eg_mput(g_ck_fns, name + 0, r)
+        // the calls of the copies are counted as those of every function
+        if g_ast_count >= g_ck_ncall_cap {
+            mut g_ck_ncall = grow_table(g_ck_ncall, g_ck_ncall_cap * 8 + 8)
+            mut g_ck_ncall_cap = g_ck_ncall_cap * 2
+        }
+        // the pass checks it after the function it is in
+        if g_gq_n >= g_gq_cap {
+            if g_gq_cap == 0 {
+                mut g_gq_cap = 64
+                mut g_gq = malloc(512)
+            } else {
+                mut g_gq = grow_table(g_gq, g_gq_cap * 8)
+                mut g_gq_cap = g_gq_cap * 2
+            }
+        }
+        __mem_store(g_gq + g_gq_n * 8, i)
+        mut g_gq_n = g_gq_n + 1
+    }
+}
+
+// After an error in the copy that the pass checks: which copy it is, once
+// for each copy.
+fn gn_note() (r: i64)
+{
+    let i: i64 = 0
+    let s: string = 0
+    mut r = 0
+    mut i = g_gx_ck
+    if i >= 0 {
+        if __mem_load(g_gi_noted + i * 8) == 0 {
+            __mem_store(g_gi_noted + i * 8, 1)
+            mut s = str_join("in ", __mem_load(g_gi_name + i * 8))
+            mut s = str_join(s, ", the copy of the generic function for these types, made for this call")
+            mut r = err_puts("note: ")
+            mut r = err_place(__mem_load(g_gi_line + i * 8))
+            mut r = err_puts(s)
+            mut r = err_newline()
+        }
+    }
+}
+
+// The call nd of the generic function f (a template) with the arguments
+// args: the types of its parameters come from those of the arguments, or
+// from want, the type of the place of the result; the call becomes one of
+// the copy for these types.  Returns the type of the call.
+fn ck_gen_call(nd: i64, f: i64, args: i64, name: i64, line: i64, want: i64) (r: i64)
+{
+    let g: i64 = 0
+    let np: i64 = 0
+    let binds: i64 = 0
+    let w: i64 = 0
+    let p: i64 = 0
+    let lit: i64 = 0
+    let i: i64 = 0
+    let open: i64 = 0
+    let unbound: i64 = 0
+    let c: i64 = 0
+    let s: string = 0
+    mut g = gn_of_fn(f)
+    mut np = __mem_load(g_gn_np + g * 8)
+    mut binds = malloc(np * 8 + 8)
+    while i < np {
+        __mem_store(binds + i * 8, 0)
+        mut i = i + 1
+    }
+    mut w = args
+    while w > 0 {
+        put_a(w, ck_value(ast_field(w, g_ast_a)))
+        mut w = ast_field(w, g_ast_b)
+    }
+    mut g_gn_conflict = 0
+    while lit < 2 {
+        mut p = ast_field(f, g_ast_a)
+        mut w = args
+        while p > 0 && w > 0 {
+            mut r = gn_unify(g, extract_type(p), ty_at(ast_field(w, g_ast_a)), binds, lit)
+            mut p = extract_next(p)
+            mut w = ast_field(w, g_ast_b)
+        }
+        if lit == 1 && want > 0 { mut r = gn_unify(g, ck_ret_type(ast_field(f, g_ast_b)), want, binds, 0) }
+        mut lit = lit + 1
+    }
+    mut unbound = -1
+    mut i = 0
+    while i < np {
+        mut c = __mem_load(binds + i * 8)
+        if c == 0 {
+            if unbound < 0 { mut unbound = i }
+        } else {
+            if gn_open(c) == 1 { mut open = 1 }
+        }
+        mut i = i + 1
+    }
+    if g_ck_tmpl == 1 || open == 1 || __mem_load(g_gn_bad + g * 8) == 1 {
+        // in a template, or after an error in this one: the call as it is
+        mut r = ck_call_node(f, args, name, line)
+    } else {
+        if g_gn_conflict != 0 {
+            mut s = str_join(str_join(str_join(str_join("the type parameter ", g_gn_conflict), " is "), ty_name(g_gn_have)), " by one argument and ")
+            mut s = str_join(str_join(s, ty_name(g_gn_other)), " by another")
+            mut r = error_at(line, s, name)
+            mut g_gn_conflict = 0
+            mut r = ck_call_node(f, args, name, line)
+        } else {
+            if unbound >= 0 {
+                mut s = str_join(str_join("the arguments do not show the type ", __mem_load(__mem_load(g_gn_tp + g * 8) + unbound * 8)), " of this generic function; give the result a place with a type (let x: T = ...)")
+                mut r = error_at(line, s, name)
+                mut r = ck_call_node(f, args, name, line)
+            } else {
+                mut f = gn_fn_copy(g, binds, line)
+                put_name(nd, ast_field(f, g_ast_val))
+                if f < g_ck_ncall_cap { __mem_store(g_ck_ncall + f * 8, __mem_load(g_ck_ncall + f * 8) + 1) }
+                mut r = ck_call_node(f, args, name, line)
+            }
+        }
+    }
+}
+
+// The generic function f named as a value (nd, a name): where a function
+// type is wanted, the copy for its types.  Returns the type of the value.
+fn ck_gen_value(nd: i64, f: i64, want: i64) (r: i64)
+{
+    let g: i64 = 0
+    let np: i64 = 0
+    let binds: i64 = 0
+    let i: i64 = 0
+    let ok: i64 = 0
+    let fn_ty: i64 = 0
+    mut g = gn_of_fn(f)
+    mut np = __mem_load(g_gn_np + g * 8)
+    mut r = TY_ANY
+    if g_ck_tmpl == 0 && __mem_load(g_gn_bad + g * 8) == 0 {
+        if ty_kind(want) == TYK_FN {
+            mut binds = malloc(np * 8 + 8)
+            mut ok = 1
+            while i < np {
+                __mem_store(binds + i * 8, 0)
+                mut i = i + 1
+            }
+            mut g_gn_conflict = 0
+            mut fn_ty = ty_make(TYK_FN, f, fn_sig_text(f))
+            mut r = gn_unify(g, fn_ty, want, binds, 0)
+            mut i = 0
+            while i < np {
+                if __mem_load(binds + i * 8) == 0 { mut ok = 0 }
+                mut i = i + 1
+            }
+            if g_gn_conflict != 0 { mut ok = 0 }
+            mut g_gn_conflict = 0
+            if ok == 1 {
+                mut f = gn_fn_copy(g, binds, ast_line(nd))
+                put_name(nd, ast_field(f, g_ast_val))
+                mut r = eg_mput(g_ck_taken, f, 1)
+                mut r = ty_make(TYK_FN, f, fn_sig_text(f))
+            }
+        }
+        if ok == 0 {
+            mut r = error_at(ast_line(nd), "a generic function is called, or taken as a value where a function type gives its types (let f: fn(i64) (i64) = NAME)", ast_field(nd, g_ast_val))
+            mut r = TY_ANY
+        }
+    }
+}
+
+// The type that the name of a type parameter stands for in the function
+// that the pass checks: the type parameter itself in a template, its type
+// in a copy; 0 for any other name.
+fn ck_tparam(name: i64) (r: i64)
+{
+    let g: i64 = 0
+    let i: i64 = 0
+    let h: i64 = 0
+    mut r = 0
+    mut g = -1
+    if g_ck_tmpl == 1 { mut g = g_ck_tmpl_g }
+    if g_gx_ck >= 0 { mut g = __mem_load(g_gi_gen + g_gx_ck * 8) }
+    if g >= 0 {
+        mut h = str_hash(name)
+        mut i = gn_tp_index(g, h)
+        if i >= 0 {
+            if g_gx_ck >= 0 {
+                mut r = __mem_load(__mem_load(g_gi_args + g_gx_ck * 8) + i * 8)
+            } else {
+                mut r = ty_make(TYK_PARAM, h, h)
+            }
+        }
+    }
+}
+
+// coro_new(F, ARGS) and __call_fn(F, ARGS) with the name of a generic
+// function or coroutine F: the name becomes that of its copy for the types
+// of ARGS (the list args).
+fn ck_gen_fn_arg(args: i64, line: i64) (r: i64)
+{
+    let first: i64 = 0
+    let f: i64 = 0
+    let g: i64 = 0
+    let np: i64 = 0
+    let binds: i64 = 0
+    let i: i64 = 0
+    let w: i64 = 0
+    let p: i64 = 0
+    let lit: i64 = 0
+    let ok: i64 = 0
+    mut r = 0
+    if args > 0 { mut first = ast_field(args, g_ast_a) }
+    if first > 0 && ast_field(first, g_ast_kind) == 3 && g_ck_tmpl == 0 {
+        if ck_find(ast_field(first, g_ast_val)) < 0 { mut f = eg_mget(g_ck_fns, str_hash(ast_field(first, g_ast_val))) }
+    }
+    if f > 0 { mut g = gn_of_fn(f) } else { mut g = -1 }
+    if g >= 0 {
+        if __mem_load(g_gn_bad + g * 8) == 0 {
+            mut np = __mem_load(g_gn_np + g * 8)
+            mut binds = malloc(np * 8 + 8)
+            while i < np {
+                __mem_store(binds + i * 8, 0)
+                mut i = i + 1
+            }
+            mut w = ast_field(args, g_ast_b)
+            while w > 0 {
+                put_a(w, ck_value(ast_field(w, g_ast_a)))
+                mut w = ast_field(w, g_ast_b)
+            }
+            mut g_gn_conflict = 0
+            while lit < 2 {
+                mut p = ast_field(f, g_ast_a)
+                mut w = ast_field(args, g_ast_b)
+                while p > 0 && w > 0 {
+                    mut r = gn_unify(g, extract_type(p), ty_at(ast_field(w, g_ast_a)), binds, lit)
+                    mut p = extract_next(p)
+                    mut w = ast_field(w, g_ast_b)
+                }
+                mut lit = lit + 1
+            }
+            mut ok = 1
+            if g_gn_conflict != 0 { mut ok = 0 }
+            mut g_gn_conflict = 0
+            mut i = 0
+            while i < np {
+                if __mem_load(binds + i * 8) == 0 { mut ok = 0 } else { if gn_open(__mem_load(binds + i * 8)) == 1 { mut ok = 0 } }
+                mut i = i + 1
+            }
+            if ok == 1 {
+                mut f = gn_fn_copy(g, binds, line)
+                put_name(first, ast_field(f, g_ast_val))
+            }
+        }
+    }
+    mut r = 0
+}
+
+// The list of functions without the templates, which have no code.
+fn gn_drop_templates(list: i64) (r: i64)
+{
+    let w: i64 = 0
+    let last: i64 = 0
+    let nx: i64 = 0
+    mut r = list
+    if g_gn_n > 0 {
+        mut r = 0
+        mut w = list
+        while w > 0 {
+            mut nx = ast_field(w, g_ast_b)
+            if gn_of_fn(ast_field(w, g_ast_a)) < 0 {
+                if r == 0 { mut r = w } else { put_b(last, w) }
+                mut last = w
+                put_b(w, 0)
+            }
+            mut w = nx
+        }
+    }
+}
+
+// The copies that the pass has not checked yet: each is checked as any
+// function is, and a message of an error in it says which copy it is.
+fn ck_gen_copies() (r: i64)
+{
+    let i: i64 = 0
+    mut r = 0
+    while g_gq_done < g_gq_n {
+        mut i = __mem_load(g_gq + g_gq_done * 8)
+        mut g_gq_done = g_gq_done + 1
+        mut g_gx_ck = i
+        mut r = ck_func(__mem_load(g_gi_decl + i * 8))
+        mut g_gx_ck = -1
+    }
 }
 
 // === Bools: bool or integer, for the ! operator ===
@@ -4725,6 +5392,9 @@ fn parse_kernel_fn() (r: i64)
                 if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 1 {
                     mut nd = advance()
                     mut nd = parse_fn()
+                    if gn_of_fn(nd) >= 0 {
+                        mut r = error_at(ast_line(nd), "a kernel fn has no type parameters", ast_field(nd, g_ast_val))
+                    }
                     if nd > 0 {
                         if nd < g_ast_cap { __byte_store(g_kern_node, nd, 1) }
                     }
@@ -4744,12 +5414,16 @@ fn is_kern_node(nd: i64) (r: i64)
     }
 }
 
-// <T, U> after the name of a function or a struct: the names are types in
-// this declaration (ty_named), whose values are not checked and take 64
-// bits each (type erasure).
+// <T, U> after the name of a function, a struct or an enum: the names are
+// types in this declaration (ty_named), and a function with them is
+// generic (=== Generics ===).  While a copy is read, the names stand for
+// the types of the copy, and are passed over here.
 fn type_params() (r: i64)
 {
     mut g_tp_n = 0
+    if is_op(60) == 1 && g_gx_on == 1 {
+        mut r = gn_skip_params()
+    } else {
     if is_op(60) == 1 {
         mut r = advance()
         while is_op(62) == 0 && cur_type() == 1 {
@@ -4765,6 +5439,7 @@ fn type_params() (r: i64)
             }
         }
         mut r = expect_op(62, "expected the name of a type or >")
+    }
     }
     mut r = 0
 }
@@ -4832,6 +5507,9 @@ fn parse_fn() (r: i64)
     let body: i64 = 0
     let was_coro: i64 = 0
     let where0: i64 = 0
+    let tok0: i64 = 0
+    let gen: i64 = 0
+    mut tok0 = g_tok_idx
     mut where0 = where_now()
     mut was_coro = g_is_coro
     if is_kw(16) == 1 {
@@ -4854,6 +5532,9 @@ fn parse_fn() (r: i64)
     mut g_bool_var_count = 0
     mut g_chan_var_n = 0
     mut r = type_params()
+    if g_tp_n > 0 { mut gen = 1 }
+    // a copy of a generic function has a name of its own, NAME<T>
+    if g_gx_on == 1 { mut name = g_gx_name }
     mut params = parse_params()
     if is_op(40) == 1 {
         mut rets = parse_params()
@@ -4885,6 +5566,7 @@ fn parse_fn() (r: i64)
     if fnode < g_ast_cap { __mem_store(g_fn_where + fnode * 8, where0) }
     if fnode < g_ast_cap { __mem_store(g_fn_contract + fnode * 8, contracts) }
     mut g_func_list = emit_stmtlist(fnode, g_func_list)
+    if gen == 1 { mut r = gn_add(1, tok0, fnode, name) }
     mut g_is_coro = was_coro
     mut r = fnode
 }
@@ -9121,6 +9803,9 @@ fn parse_export_fn() (r: i64)
                 if __mem_load(g_tok_val + (g_tok_idx + 1) * 8) == 1 {
                     mut nd = advance()
                     mut nd = parse_fn()
+                    if gn_of_fn(nd) >= 0 {
+                        mut r = error_at(ast_line(nd), "an export fn has no type parameters: the host calls it with the types it declares", ast_field(nd, g_ast_val))
+                    }
                     if nd > 0 {
                         if nd < g_ast_cap {
                             __byte_store(g_exp_node, nd, 1)
@@ -12301,6 +12986,12 @@ let g_ck_rend: i64 = 0      // and its own node, behind the others
 let g_ck_contract: i64 = 0  // 1 in a requires, 2 in an ensures, 3 in old(X)
 let g_ck_ncall: i64 = 0     // by syntax node of a function: its calls
 let g_ck_ncall_cap: i64 = 0
+// The type of the place that the value of the expression being checked
+// goes to (ck_to), 0 when there is none: a call of a generic function
+// takes the types it does not find in its arguments from it (ck_gen_call).
+// ck_expr takes it to g_ck_want_now, which ck_call and ck_ident read.
+let g_ck_want: i64 = 0
+let g_ck_want_now: i64 = 0
 
 // The type of the expression nd, -1 when this pass has not seen it.
 fn ty_at(nd: i64) (r: i64)
@@ -12871,7 +13562,9 @@ fn ck_to(nd: i64, t: i64, name: i64) (r: i64)
         if ast_field(nd, g_ast_kind) == 44 && code_is_slice(t) == 1 && ty_at(nd) < 0 {
             mut g_ck_lit_elem = ty_of(t)
         }
+        if ty_at(nd) < 0 && ty_is_any(t) == 0 && t != TY_NONE { mut g_ck_want = t }
         mut r = ck_value(nd)
+        mut g_ck_want = 0
         mut r = ck_conv(r, t, name)
     }
 }
@@ -12882,6 +13575,9 @@ fn ck_to(nd: i64, t: i64, name: i64) (r: i64)
 fn ck_expr(nd: i64) (r: i64)
 {
     let args: i64 = 0
+    let want: i64 = 0
+    mut want = g_ck_want
+    mut g_ck_want = 0
     mut r = 0
     if ast_field(nd, g_ast_kind) == 4 && ty_at(nd) < 0 && my_str_eq(ast_field(nd, g_ast_val), "public") == 1 && eg_mget(g_ck_fns, str_hash("public")) < 0 && ck_find(ast_field(nd, g_ast_val)) < 0 {
         mut args = ast_field(nd, g_ast_a)
@@ -12897,6 +13593,7 @@ fn ck_expr(nd: i64) (r: i64)
             mut args = eg_mput(g_ct_pub, r, 1)
         }
     } else {
+        mut g_ck_want_now = want
         mut r = ck_expr_of(nd)
     }
 }
@@ -12907,6 +13604,9 @@ fn ck_expr_of(nd: i64) (r: i64)
     let v: i64 = 0
     let a: i64 = 0
     let t: i64 = 0
+    let want: i64 = 0
+    mut want = g_ck_want_now
+    mut g_ck_want_now = 0
     mut r = nd
     mut k = ast_field(nd, g_ast_kind)
     mut v = ast_field(nd, g_ast_val)
@@ -12919,8 +13619,12 @@ fn ck_expr_of(nd: i64) (r: i64)
             if a == 1 { mut t = TY_BOOL }
         }
         if k == 2 { mut t = TY_STR }
-        if k == 3 { mut t = ck_ident(nd) }
+        if k == 3 {
+            mut g_ck_want_now = want
+            mut t = ck_ident(nd)
+        }
         if k == 4 {
+            mut g_ck_want_now = want
             mut t = ck_call(nd)
             // (a conversion such as i64(x) is a call no longer)
             if g_ck_rgn > 0 && ast_field(nd, g_ast_kind) == 4 { mut r = ck_rsend(nd) }
@@ -13047,6 +13751,9 @@ fn ck_ident(nd: i64) (r: i64)
     let s: i64 = 0
     let h: i64 = 0
     let g: i64 = 0
+    let want: i64 = 0
+    mut want = g_ck_want_now
+    mut g_ck_want_now = 0
     mut name = ast_field(nd, g_ast_val)
     mut h = str_hash(name)
     mut s = ck_find(name)
@@ -13067,8 +13774,12 @@ fn ck_ident(nd: i64) (r: i64)
         if g >= 0 {
             mut r = TY_FN
             if g > 0 {
-                mut r = eg_mput(g_ck_taken, g, 1)
-                mut r = ty_make(TYK_FN, g, fn_sig_text(g))
+                if gn_of_fn(g) >= 0 {
+                    mut r = ck_gen_value(nd, g, want)
+                } else {
+                    mut r = eg_mput(g_ck_taken, g, 1)
+                    mut r = ty_make(TYK_FN, g, fn_sig_text(g))
+                }
             }
         } else {
             mut r = ck_unknown(name, ast_line(nd), "undefined variable or function")
@@ -13955,6 +14666,9 @@ fn ck_call(nd: i64) (r: i64)
     let g: i64 = 0
     let t: i64 = 0
     let done: i64 = 0
+    let want: i64 = 0
+    mut want = g_ck_want_now
+    mut g_ck_want_now = 0
     mut name = ast_field(nd, g_ast_val)
     mut args = ast_field(nd, g_ast_a)
     mut line = ast_line(nd)
@@ -13995,14 +14709,20 @@ fn ck_call(nd: i64) (r: i64)
     if done == 0 && f >= 0 {
         mut done = 1
         if f > 0 {
-            if f < g_ck_ncall_cap { __mem_store(g_ck_ncall + f * 8, __mem_load(g_ck_ncall + f * 8) + 1) }
-            mut r = ck_call_node(f, args, gp_ck_name(name), line)
+            if gn_of_fn(f) >= 0 {
+                mut r = ck_gen_call(nd, f, args, name, line, want)
+            } else {
+                if f < g_ck_ncall_cap { __mem_store(g_ck_ncall + f * 8, __mem_load(g_ck_ncall + f * 8) + 1) }
+                mut r = ck_call_node(f, args, gp_ck_name(name), line)
+            }
         } else {
             mut r = ck_call_route(args, name, line)
         }
     }
     if done == 0 {
         mut t = ty_basic(name)
+        // T(x) of a type parameter T, in a generic function
+        if t == 0 { mut t = ck_tparam(name) }
         if t > 0 && code_is_vec(t) == 0 {
             mut done = 1
             mut r = ck_call_type(nd, t, args, line)
@@ -14023,6 +14743,9 @@ fn ck_call(nd: i64) (r: i64)
         }
     }
     if done == 0 {
+        // coro_new(F, ...) of a generic coroutine F: its copy for the
+        // types of the arguments
+        if my_str_eq(name, "__coro_create") + my_str_eq(name, "__call_fn") > 0 { mut r = ck_gen_fn_arg(args, line) }
         mut r = ck_args(args, -1, name, line)
         mut r = TY_ANY
         if __byte_load(name, 0) == 95 && __byte_load(name, 1) == 95 {
@@ -14130,7 +14853,7 @@ fn ck_call_type(nd: i64, t: i64, args: i64, line: i64) (r: i64)
     } else {
         mut a = ast_field(args, g_ast_a)
         mut f = ty_at(a)
-        if t == f || ty_is_any(f) == 1 { mut ok = 1 }
+        if t == f || ty_is_any(f) == 1 || ty_is_any(t) == 1 { mut ok = 1 }
         if ty_is_int(t) == 1 && ty_is_int(f) + ty_is_float(f) + ty_is_addr(f) > 0 { mut ok = 1 }
         if ty_is_int(t) == 1 && f == TY_BOOL { mut ok = 1 }
         if ty_is_float(t) == 1 && ty_is_int(f) + ty_is_float(f) > 0 { mut ok = 1 }
@@ -14474,7 +15197,9 @@ fn ck_stmt_of(nd: i64) (r: i64)
         mut r2 = ck_assert(nd)
     } else {
         // an expression; its value is dropped, or it is the result
+        if last == 1 && g_ck_put == 0 && ty_is_any(g_ck_ret) == 0 && g_ck_ret != TY_NONE { mut g_ck_want = g_ck_ret }
         mut r = ck_expr(nd)
+        mut g_ck_want = 0
         mut dropped = 1
         if last == 1 {
             mut g_ck_last = 0
@@ -15096,11 +15821,13 @@ fn ck_multi(nd: i64) (r: i64)
     let t: i64 = 0
     let s: i64 = 0
     mut b = ast_field(nd, g_ast_b)
+    put_b(nd, ck_expr(b))
+    // (after the call is checked: a call of a generic function is one of
+    // its copy now)
     if ast_field(b, g_ast_kind) == 4 {
         mut f = eg_mget(g_ck_fns, str_hash(ast_field(b, g_ast_val)))
         if f > 0 { mut p = ast_field(f, g_ast_b) }
     }
-    put_b(nd, ck_expr(b))
     mut names = ast_field(nd, g_ast_a)
     while names > 0 {
         mut id = ast_field(names, g_ast_a)
@@ -15448,10 +16175,30 @@ fn ck_program() (r: i64)
         __mem_store(conds + i * 8, ast_field(list, g_ast_a))
         mut list = ast_field(list, g_ast_b)
     }
-    while i < n {
-        if __mem_load(conds + i * 8) > 0 { mut r = ck_func(__mem_load(conds + i * 8)) }
+    // the templates of generic functions first: a copy is made only of a
+    // template without errors (=== Generics ===)
+    mut i = 0
+    while i < g_gn_n {
+        if __mem_load(g_gn_kind + i * 8) == 1 {
+            mut j = g_compile_errors
+            mut g_ck_tmpl = 1
+            mut g_ck_tmpl_g = i
+            mut r = ck_func(__mem_load(g_gn_decl + i * 8))
+            mut g_ck_tmpl = 0
+            if g_compile_errors > j { __mem_store(g_gn_bad + i * 8, 1) }
+        }
         mut i = i + 1
     }
+    mut i = 0
+    while i < n {
+        mut nd = __mem_load(conds + i * 8)
+        if nd > 0 && gn_of_fn(nd) < 0 { mut r = ck_func(nd) }
+        mut i = i + 1
+    }
+    // the copies of generic functions, which the calls above made, and
+    // those that they make; the templates have no code
+    mut r = ck_gen_copies()
+    mut g_func_list = gn_drop_templates(g_func_list)
     mut g_ck_kern = 0
     mut g_ck_coro = 0
     mut g_ck_ret = TY_ANY

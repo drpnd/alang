@@ -2134,6 +2134,59 @@ eight with `retn N` and `push_retn K` (`dfvm/ASSEMBLY.md`). A struct of
 more than 8 words returns as the address of a copy on the heap, which the
 caller gives back.
 
+## Generic functions
+
+A function with type parameters in `<` `>` after its name is generic:
+
+    fn max<T>(a: T, b: T) (r: T) {
+        if a > b { mut r = a } else { mut r = b }
+    }
+    fn first<T>(s: [T]) (r: T) { s[0] }
+    fn swap<A, B>(a: A, b: B) (x: B, y: A) { mut x = b  mut y = a }
+
+    max(3, 7)                   // max<i64>: 7
+    max(2.5, 1)                 // max<f64>: 2.5
+    first(["a", "b"])           // first<string>: a
+    let (x, y) = swap(1, "two") // swap<i64,string>
+
+The compiler makes one copy of the function for each list of types it is
+called with, as Rust does, and checks and compiles each copy as a
+function of its own; the generic function itself has no code. In the
+DFVM assembly a copy is named `NAME<T1,T2>`, with no blank (`.func
+@max<i64>`).
+
+- The types come from the arguments. A parameter of the type `T`, `[T]`,
+  `*T`, `chan<T>`, `stream<T>` or `fn(T) (U)` takes `T` (and `U`) from the
+  argument in its place. A whole number or a float written in the source
+  takes the type that another argument gives (`max(x, 1)` with an `f64`
+  `x` is `max<f64>`), else `i64` or `f64`.
+- A type that no argument shows comes from the place of the result: a
+  `let` with a type, a parameter, a field, a `return`, the result of the
+  function around it (`let z: f64 = zero()` with `fn zero<T>() (r: T)`).
+  Without one the call is an error.
+- One type parameter with two types, as in `max(i, s)` with an `i64` and a
+  `string`, is an error.
+- In the body, a type parameter is a type: `let x: T = ...`, `[T]`,
+  `make([T], n)`, `__size_of(T)`, and `T(x)` converts `x` to it.
+- Each copy is checked with its types. An error in one names the copy and
+  the call that made it:
+
+      error: line 1: expected i64, and this is string
+      note: line 4: in mul<string>, the copy of the generic function for these types, made for this call
+
+- A generic function is a function value where a function type gives its
+  types: `let f: fn(i64, i64) (i64) = max` is the copy `max<i64>`.
+  `coro_new(produce, c, "hi", 3)` makes the copy of a generic coroutine
+  for the types of its arguments.
+- A `kernel fn` and an `export fn` have no type parameters.
+- A generic function calls generic functions, also itself; a call in a
+  copy makes the copy it needs. A function that calls itself with a
+  larger type each time is an error at its 1001st copy.
+
+The type parameters of a `struct` or an `enum` are read and taken as one
+word each, whose type is not checked (`enum Result<T, E> { Ok(T), Err(E)
+}`).
+
 ## The function main
 
 A program starts at its function `main`. `main` takes the arguments of the
@@ -2657,7 +2710,11 @@ does not have, these are errors:
   as a value ("Contracts");
 - a time that depends on a secret, `secret` with a name that is no
   parameter, and `public` with more or less than one value ("Secrets and
-  time").
+  time");
+- a call of a generic function whose arguments and place do not give
+  every type parameter, or give one two types, a generic function as a
+  value where no function type gives its types, and type parameters on a
+  `kernel fn` or an `export fn` ("Generic functions").
 
 Statements behind `return`, `break` or `continue` in the same block never
 run; that is a warning, and the program compiles.

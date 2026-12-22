@@ -392,8 +392,11 @@
 == test_forward_ref 63
 == test_generics 0
 | identity(42) = 42
+| identity("text") = text
 | max(10, 20) = 20
+| max(2.5, 1.5) = 2.5
 | add(15, 27) = 42
+| add(0.25, 0.5) = 0.75
 | generics test passed
 == test_global_init 42
 == test_globals 39

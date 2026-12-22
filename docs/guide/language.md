@@ -670,8 +670,71 @@ size ([Structs](#structs)). Recursion is fine;
 a thread has 8 MiB of stack, so about 100,000 calls deep, and a deeper
 recursion ends with a segmentation fault.
 
-`fn f<T>(x: T) (r: T)` and `enum E<T> { A(T) }` are read and the type is
-taken as `i64`: there are no generics beyond that.
+### Generic functions
+
+A function with type parameters, `fn max<T>(a: T, b: T) (r: T)`, is
+compiled once for each list of types it is called with, as in Rust:
+`max(3, 7)` calls the copy `max<i64>`, `max(2.5, 1.0)` the copy
+`max<f64>`, and each copy is checked like any other function.
+
+```alang
+fn max<T>(a: T, b: T) (r: T) {
+    if a > b { mut r = a } else { mut r = b }
+}
+
+fn first<T>(s: [T]) (r: T) { s[0] }
+
+fn zero<T>() (r: T) { T(0) }
+
+fn map<T, U>(s: [T], f: fn(T) (U)) (r: [U]) {
+    mut r = make([U], s.len)
+    for i in 0..s.len { mut r[i] = f(s[i]) }
+}
+
+fn half(x: i64) (r: f64) { f64(x) / 2.0 }
+
+fn main() (r: i64) {
+    println(max(3, 7))
+    println(max(2.5, 1))                    // 1 is taken as an f64
+    println(first(["a", "b"]))
+    let z: f64 = zero()                     // T from the let
+    println(z)
+    println(first(map([5, 7], half)))
+    let pick: fn(i64, i64) (i64) = max      // the copy max<i64>
+    println(pick(4, 9))
+    mut r = 0
+}
+```
+
+```output
+7
+2.5
+a
+0.0
+2.5
+9
+```
+
+- The types come from the arguments: a parameter of the type `T`, `[T]`,
+  `*T`, `chan<T>` or `fn(T) (U)` takes them from the argument in its
+  place. A number written in the source takes the type that another
+  argument gives, else it is an `i64` or an `f64`.
+- A type that no argument shows comes from the place of the result (a
+  `let` with a type, a parameter, a `return`); without one the call is an
+  error. So is a parameter with two types (`max(i, s)` with an `i64` and
+  a `string`).
+- In the body, `T` is a type: `let x: T`, `[T]`, `make([T], n)`, and
+  `T(x)` converts to it.
+- An error in a copy is reported with a note that names it, such as `in
+  max<string>, the copy of the generic function for these types, made for
+  this call`, at the line of the call.
+- A generic function is a value only where a function type gives its
+  types (`pick` above). `coro_new(produce, c, "hi", 3)` makes the copy of
+  a generic coroutine for its arguments.
+- A `kernel fn` and an `export fn` have no type parameters.
+
+The type parameters of a struct or an enum, `enum E<T> { A(T) }`, are
+read and taken as one word each, whose type is not checked.
 
 ## Structs
 
