@@ -19,8 +19,9 @@ fn get_or<T>(o: Option<T>, d: T) (r: T) {
     }
 }
 
-// The place of the first x in s, if there is one.
-fn find<T>(s: [T], x: T) (r: Option<i64>) {
+// The place of the first x in s, if there is one.  T is Hashable: it has
+// == (a whole number, a bool or a string).
+fn find<T: Hashable>(s: [T], x: T) (r: Option<i64>) {
     for i in 0..s.len {
         if s[i] == x { return Some(i) }
     }

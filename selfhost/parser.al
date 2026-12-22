@@ -2033,6 +2033,7 @@ fn parse_type_ext() (r: i64)
                 mut r2 = gt_close()
                 if n > 64 { mut n = 64 }
                 mut r = gt_app(str_hash(name), args, n, line)
+                if g_tp_n > 0 && g_gx_on == 0 { gt_use(r, line) }
             }
         }
         if r == 0 { mut r = ty_named(name, line) }
@@ -2326,6 +2327,7 @@ let g_gn_other: i64 = 0
 fn gn_add(kind: i64, tok: i64, decl: i64, name: string) (r: i64)
 {
     let tp: i64 = 0
+    let cons: i64 = 0
     let i: i64 = 0
     if g_gn_n >= g_gn_cap {
         if g_gn_cap == 0 {
@@ -2338,6 +2340,7 @@ fn gn_add(kind: i64, tok: i64, decl: i64, name: string) (r: i64)
             mut g_gn_tp = malloc(512)
             mut g_gn_bad = malloc(512)
             mut g_gn_copies = malloc(512)
+            mut g_gn_cons = malloc(512)
             mut g_gn_byfn = eg_mnew()
         } else {
             mut g_gn_kind = grow_table(g_gn_kind, g_gn_cap * 8)
@@ -2348,15 +2351,19 @@ fn gn_add(kind: i64, tok: i64, decl: i64, name: string) (r: i64)
             mut g_gn_tp = grow_table(g_gn_tp, g_gn_cap * 8)
             mut g_gn_bad = grow_table(g_gn_bad, g_gn_cap * 8)
             mut g_gn_copies = grow_table(g_gn_copies, g_gn_cap * 8)
+            mut g_gn_cons = grow_table(g_gn_cons, g_gn_cap * 8)
             mut g_gn_cap = g_gn_cap * 2
         }
     }
     mut r = g_gn_n
     mut tp = malloc(g_tp_n * 8 + 8)
+    mut cons = malloc(g_tp_n * 8 + 8)
     while i < g_tp_n {
         __mem_store(tp + i * 8, __mem_load(g_tp + i * 8))
+        __mem_store(cons + i * 8, __mem_load(g_tp_cons + i * 8))
         mut i = i + 1
     }
+    __mem_store(g_gn_cons + r * 8, cons)
     __mem_store(g_gn_kind + r * 8, kind)
     __mem_store(g_gn_tok + r * 8, tok)
     __mem_store(g_gn_decl + r * 8, decl)
@@ -2462,7 +2469,9 @@ fn gn_unify(g: i64, p: i64, a: i64, binds: i64, lit: i64) (r: i64)
     let y: i64 = 0
     mut r = 0
     mut k = ty_kind(p)
-    if p > 0 && a > 0 && ty_is_any(a) == 0 && a != TY_NONE {
+    // in a template, a type parameter of its own is a type, for the
+    // constraints (gn_cons_ok)
+    if p > 0 && a > 0 && (ty_is_any(a) == 0 || g_ck_tmpl == 1 && ty_kind(a) == TYK_PARAM) && a != TY_NONE {
         if k == TYK_PARAM {
             mut i = gn_tp_index(g, ty_of(p))
             if i >= 0 {
@@ -2761,21 +2770,26 @@ fn ck_gen_call(nd: i64, f: i64, args: i64, name: i64, line: i64, want: i64) (r: 
         }
         mut i = i + 1
     }
+    // the constraints of the type parameters, also in a template, where a
+    // type may be one of its own type parameters
+    if unbound < 0 && g_gn_conflict == 0 && __mem_load(g_gn_bad + g * 8) == 0 {
+        if gn_cons_ok(g, binds, line, name) == 0 { mut open = 1 }
+    }
     if g_ck_tmpl == 1 || open == 1 || __mem_load(g_gn_bad + g * 8) == 1 {
-        // in a template, or after an error in this one: the call as it is
-        mut r = ck_call_node(f, args, name, line)
+        // in a template, or after an error: no copy
+        mut r = ck_gen_loose(f, args, name, line)
     } else {
         if g_gn_conflict != 0 {
             mut s = str_join(str_join(str_join(str_join("the type parameter ", g_gn_conflict), " is "), ty_name(g_gn_have)), " by one argument and ")
             mut s = str_join(str_join(s, ty_name(g_gn_other)), " by another")
             mut r = error_at(line, s, name)
             mut g_gn_conflict = 0
-            mut r = ck_call_node(f, args, name, line)
+            mut r = ck_gen_loose(f, args, name, line)
         } else {
             if unbound >= 0 {
                 mut s = str_join(str_join("the arguments do not show the type ", __mem_load(__mem_load(g_gn_tp + g * 8) + unbound * 8)), " of this generic function; give the result a place with a type (let x: T = ...)")
                 mut r = error_at(line, s, name)
-                mut r = ck_call_node(f, args, name, line)
+                mut r = ck_gen_loose(f, args, name, line)
             } else {
                 mut f = gn_fn_copy(g, binds, line)
                 put_name(nd, ast_field(f, g_ast_val))
@@ -2784,6 +2798,15 @@ fn ck_gen_call(nd: i64, f: i64, args: i64, name: i64, line: i64, want: i64) (r: 
             }
         }
     }
+}
+
+// A call of the template f that makes no copy (in a template, or after an
+// error): its arguments are checked as values, and it gives the type of
+// the template's result.
+fn ck_gen_loose(f: i64, args: i64, name: i64, line: i64) (r: i64)
+{
+    mut r = ck_args(args, -1, name, line)
+    mut r = ck_ret_type(ast_field(f, g_ast_b))
 }
 
 // The generic function f named as a value (nd, a name): where a function
@@ -2818,6 +2841,9 @@ fn ck_gen_value(nd: i64, f: i64, want: i64) (r: i64)
             if g_gn_conflict != 0 { mut ok = 0 }
             mut g_gn_conflict = 0
             if ok == 1 {
+                if gn_cons_ok(g, binds, ast_line(nd), ast_field(nd, g_ast_val)) == 0 { mut ok = 2 }
+            }
+            if ok == 1 {
                 mut f = gn_fn_copy(g, binds, ast_line(nd))
                 put_name(nd, ast_field(f, g_ast_val))
                 mut r = eg_mput(g_ck_taken, f, 1)
@@ -2826,8 +2852,8 @@ fn ck_gen_value(nd: i64, f: i64, want: i64) (r: i64)
         }
         if ok == 0 {
             mut r = error_at(ast_line(nd), "a generic function is called, or taken as a value where a function type gives its types (let f: fn(i64) (i64) = NAME)", ast_field(nd, g_ast_val))
-            mut r = TY_ANY
         }
+        if ok != 1 { mut r = TY_ANY }
     }
 }
 
@@ -2909,6 +2935,7 @@ fn ck_gen_fn_arg(args: i64, line: i64) (r: i64)
                 if __mem_load(binds + i * 8) == 0 { mut ok = 0 } else { if gn_open(__mem_load(binds + i * 8)) == 1 { mut ok = 0 } }
                 mut i = i + 1
             }
+            if ok == 1 { mut ok = gn_cons_ok(g, binds, line, ast_field(first, g_ast_val)) }
             if ok == 1 {
                 mut f = gn_fn_copy(g, binds, line)
                 put_name(first, ast_field(f, g_ast_val))
@@ -3191,7 +3218,9 @@ fn gt_resolve(i: i64) (r: i64)
                 }
             } else {
                 __mem_store(g_ap_gen + i * 8, g)
-                if open == 0 { mut r = gt_inst(g, args, t, line) }
+                if open == 0 {
+                    if gn_cons_ok(g, args, line, h) == 1 { mut r = gt_inst(g, args, t, line) }
+                }
             }
         }
         __mem_store(g_ap_st + i * 8, 2)
@@ -3407,9 +3436,12 @@ fn ck_gen_struct(nd: i64, g: i64, st: i64, want: i64) (r: i64)
         }
         mut g_gn_conflict = 0
     }
-    if gt_all_bound(g, binds) == 1 && want != gt_tmpl_type(g) {
-        mut t = gt_app(str_hash(__mem_load(g_gn_name + g * 8)), binds, __mem_load(g_gn_np + g * 8), ast_line(nd))
-        if ty_kind(t) == TYK_STRUCT { mut r = ty_of(t) }
+    if g_ck_tmpl == 1 { mut r2 = gt_tmpl_cons(g, binds, ast_line(nd)) }
+    if g_ck_tmpl == 0 && gt_all_bound(g, binds) == 1 && want != gt_tmpl_type(g) {
+        if gn_cons_ok(g, binds, ast_line(nd), __mem_load(g_gn_name + g * 8)) == 1 {
+            mut t = gt_app(str_hash(__mem_load(g_gn_name + g * 8)), binds, __mem_load(g_gn_np + g * 8), ast_line(nd))
+            if ty_kind(t) == TYK_STRUCT { mut r = ty_of(t) }
+        }
     }
 }
 
@@ -3438,7 +3470,8 @@ fn ck_gen_variant(nd: i64, g: i64, v: i64, args: i64, want: i64) (r: i64)
         }
         mut g_gn_conflict = 0
     }
-    if gt_all_bound(g, binds) == 1 && want != gt_tmpl_type(g) {
+    if g_ck_tmpl == 1 { mut r2 = gt_tmpl_cons(g, binds, ast_line(nd)) }
+    if g_ck_tmpl == 0 && gt_all_bound(g, binds) == 1 && want != gt_tmpl_type(g) && gn_cons_ok(g, binds, ast_line(nd), __mem_load(g_gn_name + g * 8)) == 1 {
         mut t = gt_app(str_hash(__mem_load(g_gn_name + g * 8)), binds, __mem_load(g_gn_np + g * 8), ast_line(nd))
         if ty_kind(t) == TYK_ENUM {
             mut r = gt_variant(ty_of(t), __mem_load(g_enum_tag + v * 8))
@@ -3465,6 +3498,236 @@ fn ck_gen_pattern(c: i64, v: i64, t: i64) (r: i64)
             }
         }
     }
+}
+
+// --- constraints ---
+//
+// fn max<T: Comparable>(a: T, b: T) (r: T): a type parameter may have
+// constraints, the built-in ones of design doc 03 (D4); a program makes
+// none of its own.  Each allows some kinds of types:
+//   Numeric      the whole numbers and the floats
+//   Comparable   the whole numbers and the floats (they have an order)
+//   Hashable     the whole numbers, bool and string
+//   Display      the whole numbers, the floats, bool and string
+// T: A + B allows the kinds that both allow, so T: Numeric + Hashable is
+// a whole number.  A call (and a type NAME<...>) whose types are of
+// another kind is an error where it stands (gn_cons_ok).  In the template
+// an operation on a value of T is one that every kind it allows has
+// (ck_tp_op): + - * / and a unary - the numbers, < <= > >= the numbers,
+// == and != the numbers, bool and string, % and the bitwise operators
+// the whole numbers, print and println all four, T(x) the numbers.  T
+// without a constraint may be any type, a struct too, so it has none of
+// these.
+
+// The kinds of types, as bits: 1 a whole number, 2 a float, 4 bool, 8
+// string, 16 any other type.
+let GK_INT: i64 = 1
+let GK_NUM: i64 = 3
+let GK_EQ: i64 = 15
+let GK_ANY: i64 = 31
+let g_gn_cons: i64 = 0      // by declaration: the constraints of each
+                            //   type parameter (an address of np words)
+let g_tp_cons: i64 = 0      // those of g_tp while a declaration is read
+let g_au_n: i64 = 0         // the NAME<...> read in generic declarations:
+let g_au_cap: i64 = 0       //   the type, the generic it is read in and
+let g_au_t: i64 = 0         //   its line, so that the constraints of the
+let g_au_g: i64 = 0         //   ones made of type parameters are checked
+let g_au_line: i64 = 0      //   with those of the generic (gt_uses_ok)
+
+// The constraint named name, as a bit: 1 Numeric, 2 Comparable, 4
+// Hashable, 8 Display; 0 for another name.
+fn gn_cons_bit(name: i64) (r: i64)
+{
+    mut r = 0
+    if my_str_eq(name, "Numeric") == 1 { mut r = 1 }
+    if my_str_eq(name, "Comparable") == 1 { mut r = 2 }
+    if my_str_eq(name, "Hashable") == 1 { mut r = 4 }
+    if my_str_eq(name, "Display") == 1 { mut r = 8 }
+}
+
+// The name of the constraint bit b.
+fn gn_cons_name(b: i64) (r: string)
+{
+    mut r = "Numeric"
+    if b == 2 { mut r = "Comparable" }
+    if b == 4 { mut r = "Hashable" }
+    if b == 8 { mut r = "Display" }
+}
+
+// The kinds of types that the constraints c (bits) allow.
+fn gn_cons_kinds(c: i64) (r: i64)
+{
+    mut r = GK_ANY
+    if c & 1 != 0 { mut r = r & GK_NUM }
+    if c & 2 != 0 { mut r = r & GK_NUM }
+    if c & 4 != 0 { mut r = r & 13 }
+    if c & 8 != 0 { mut r = r & GK_EQ }
+}
+
+// The kind of the type t; for a type parameter of the template that the
+// pass checks, the kinds its constraints allow; 0 when that is not known
+// (a type parameter of another declaration).
+fn gn_type_kinds(t: i64) (r: i64)
+{
+    let i: i64 = -1
+    mut r = 16
+    if ty_is_int(t) == 1 { mut r = 1 }
+    if t == TY_F32 || t == TY_F64 || t == TY_FLOAT { mut r = 2 }
+    if t == TY_BOOL { mut r = 4 }
+    if t == TY_STR { mut r = 8 }
+    if ty_kind(t) == TYK_PARAM {
+        mut r = 0
+        if g_ck_tmpl == 1 { mut i = gn_tp_index(g_ck_tmpl_g, ty_of(t)) }
+        if i >= 0 { mut r = gn_cons_kinds(__mem_load(__mem_load(g_gn_cons + g_ck_tmpl_g * 8) + i * 8)) }
+    }
+    if t == TY_ANY { mut r = 0 }
+}
+
+// In a template: the operation what on a value of the type t, which the
+// kinds of types need have.  A type parameter whose constraints allow a
+// kind without it is an error.
+fn ck_tp_op(line: i64, t: i64, need: i64, what: string, hint: string) (r: i64)
+{
+    let k: i64 = 0
+    let s: string = 0
+    mut r = 0
+    if g_ck_tmpl == 1 && (ty_kind(t) == TYK_PARAM || ty_kind(t) == TYK_APP) {
+        mut k = gn_type_kinds(t)
+        if ty_kind(t) == TYK_APP { mut k = 16 }
+        if k != 0 && k & (GK_ANY - need) != 0 {
+            if ty_kind(t) == TYK_PARAM {
+                mut s = str_join(str_join(str_join(str_join("the type parameter ", ty_name(t)), " may be a type without "), what), "; its constraints say what it has")
+                mut s = str_join(str_join(str_join(str_join(str_join(s, ", as in <"), ty_name(t)), ": "), hint), ">")
+            } else {
+                mut s = str_join(str_join(str_join("a value of the type ", ty_name(t)), " has no "), what)
+            }
+            mut r = error_at(line, s, 0)
+            mut r = 1
+        }
+    }
+}
+
+// The operator v of a template's ck_binop on values of the types ta and
+// tb: what the kinds of types need have, and its text.
+fn ck_tp_binop(line: i64, v: i64, ta: i64, tb: i64) (r: i64)
+{
+    let need: i64 = GK_ANY
+    let what: string = 0
+    let hint: string = "Numeric"
+    mut r = 0
+    if v == 43 { mut need = GK_NUM mut what = "+" }
+    if v == 45 { mut need = GK_NUM mut what = "-" }
+    if v == 42 { mut need = GK_NUM mut what = "*" }
+    if v == 47 { mut need = GK_NUM mut what = "/" }
+    if v == 37 { mut need = GK_INT mut what = "% (a float has none)" mut hint = "Numeric + Hashable" }
+    if v == 38 || v == 124 || v == 94 || v == 15420 || v == 15854 { mut need = GK_INT mut what = "bitwise operators (a float has none)" mut hint = "Numeric + Hashable" }
+    if v == 60 || v == 62 || v == 15485 || v == 15997 { mut need = GK_NUM mut what = "an order (< <= > >=)" mut hint = "Comparable" }
+    if v == 15677 || v == 8645 { mut need = GK_EQ mut what = "== and !=" mut hint = "Hashable" }
+    if need != GK_ANY {
+        mut r = ck_tp_op(line, ta, need, what, hint)
+        if r == 0 { mut r = ck_tp_op(line, tb, need, what, hint) }
+    }
+    mut r = 0
+}
+
+// The types at binds for the generic declaration g, named name, at line:
+// 1 when each is of a kind that the constraints of its type parameter
+// allow, else an error and 0.
+fn gn_cons_ok(g: i64, binds: i64, line: i64, name: i64) (r: i64)
+{
+    let i: i64 = 0
+    let c: i64 = 0
+    let k: i64 = 0
+    let b: i64 = 1
+    let s: string = 0
+    mut r = 1
+    while i < __mem_load(g_gn_np + g * 8) && r == 1 {
+        mut c = __mem_load(__mem_load(g_gn_cons + g * 8) + i * 8)
+        mut k = gn_type_kinds(__mem_load(binds + i * 8))
+        if c != 0 && k != 0 && k & (GK_ANY - gn_cons_kinds(c)) != 0 {
+            mut r = 0
+            // the first constraint that the type does not meet
+            mut b = 1
+            while b < 16 && (c & b == 0 || k & (GK_ANY - gn_cons_kinds(b)) == 0) { mut b = b * 2 }
+            mut s = str_join(str_join(str_join(str_join("the type parameter ", __mem_load(__mem_load(g_gn_tp + g * 8) + i * 8)), " is "), gn_cons_name(b)), ", and ")
+            if ty_kind(__mem_load(binds + i * 8)) == TYK_PARAM {
+                mut s = str_join(str_join(s, ty_name(__mem_load(binds + i * 8))), " here is a type parameter whose constraints do not say so")
+            } else {
+                mut s = str_join(str_join(s, ty_name(__mem_load(binds + i * 8))), " is not")
+            }
+            mut k = error_at(line, s, name)
+        }
+        mut i = i + 1
+    }
+}
+
+// The type t, NAME<...>, is read in the declaration of a generic, which
+// gn_add adds next (g_gn_n).
+fn gt_use(t: i64, line: i64)
+{
+    if g_au_n >= g_au_cap {
+        if g_au_cap == 0 {
+            mut g_au_cap = 64
+            mut g_au_t = malloc(512)
+            mut g_au_g = malloc(512)
+            mut g_au_line = malloc(512)
+        } else {
+            mut g_au_t = grow_table(g_au_t, g_au_cap * 8)
+            mut g_au_g = grow_table(g_au_g, g_au_cap * 8)
+            mut g_au_line = grow_table(g_au_line, g_au_cap * 8)
+            mut g_au_cap = g_au_cap * 2
+        }
+    }
+    __mem_store(g_au_t + g_au_n * 8, t)
+    __mem_store(g_au_g + g_au_n * 8, g_gn_n)
+    __mem_store(g_au_line + g_au_n * 8, line)
+    mut g_au_n = g_au_n + 1
+}
+
+// The NAME<...> of the declarations of generics that are made of their
+// type parameters (Box<T> in fn f<T>) meet the constraints of NAME with
+// what the constraints of those parameters say: struct Box<T: Display>
+// needs fn f<T: Display>.  A generic function with such an error is bad.
+fn gt_uses_ok() (r: i64)
+{
+    let u: i64 = 0
+    let t: i64 = 0
+    let a: i64 = 0
+    let g: i64 = 0
+    let gu: i64 = 0
+    let e: i64 = 0
+    mut r = 0
+    while u < g_au_n {
+        mut t = __mem_load(g_au_t + u * 8)
+        mut gu = __mem_load(g_au_g + u * 8)
+        mut a = gt_app_of(t)
+        if a >= 0 && gu < g_gn_n && gn_open(t) == 1 {
+            mut g = __mem_load(g_ap_gen + a * 8)
+            if g >= 0 {
+                mut e = g_compile_errors
+                mut g_ck_tmpl = 1
+                mut g_ck_tmpl_g = gu
+                mut r = gn_cons_ok(g, __mem_load(g_ap_args + a * 8), __mem_load(g_au_line + u * 8), __mem_load(g_gn_name + g * 8))
+                mut g_ck_tmpl = 0
+                if g_compile_errors > e { __mem_store(g_gn_bad + gu * 8, 1) }
+            }
+        }
+        mut u = u + 1
+    }
+}
+
+// In a template: a struct or a variant of the generic g whose types its
+// parts give (binds) meets the constraints of g; it stays a value of the
+// template of g.
+fn gt_tmpl_cons(g: i64, binds: i64, line: i64) (r: i64)
+{
+    let j: i64 = 0
+    mut r = 1
+    while j < __mem_load(g_gn_np + g * 8) {
+        if __mem_load(binds + j * 8) == 0 { mut r = 0 }
+        mut j = j + 1
+    }
+    if r == 1 { mut r = gn_cons_ok(g, binds, line, __mem_load(g_gn_name + g * 8)) }
 }
 
 // The template struct whose fields a value of the type t has when t is
@@ -6029,9 +6292,19 @@ fn type_params() (r: i64)
         while is_op(62) == 0 && cur_type() == 1 {
             if g_tp_n < 64 {
                 __mem_store(g_tp + g_tp_n * 8, str_hash(cur_val()))
+                __mem_store(g_tp_cons + g_tp_n * 8, 0)
                 mut g_tp_n = g_tp_n + 1
             }
             mut r = advance()
+            // T: Numeric + Display
+            if is_op(58) == 1 {
+                mut r = advance()
+                mut r = tp_constraint()
+                while is_op(43) == 1 {
+                    mut r = advance()
+                    mut r = tp_constraint()
+                }
+            }
             if is_op(44) == 1 {
                 mut r = advance()
             } else {
@@ -6040,6 +6313,26 @@ fn type_params() (r: i64)
         }
         mut r = expect_op(62, "expected the name of a type or >")
     }
+    }
+    mut r = 0
+}
+
+// The name of a constraint after T: in <...>, for the last type parameter.
+fn tp_constraint() (r: i64)
+{
+    let b: i64 = 0
+    mut r = 0
+    if cur_type() == 1 {
+        mut b = gn_cons_bit(cur_val())
+        if b == 0 {
+            mut r = error_at(cur_line(), "a constraint is Numeric, Comparable, Hashable or Display", cur_val())
+        }
+        if g_tp_n > 0 && g_tp_n <= 64 {
+            __mem_store(g_tp_cons + (g_tp_n - 1) * 8, __mem_load(g_tp_cons + (g_tp_n - 1) * 8) | b)
+        }
+        mut r = advance()
+    } else {
+        mut r = unexpected("expected the name of a constraint: Numeric, Comparable, Hashable or Display")
     }
     mut r = 0
 }
@@ -11781,6 +12074,7 @@ fn init_parser1() (r: i64)
     mut g_ty_name = malloc(65536)
     mut g_ty_use = malloc(65536)
     mut g_tp = malloc(512)
+    mut g_tp_cons = malloc(512)
     mut g_st_name = malloc(65536)
     mut g_st_first = malloc(65536)
     mut g_st_n = malloc(65536)
@@ -14443,6 +14737,8 @@ fn ck_binop(nd: i64) (r: i64)
     mut ta = ty_at(a)
     mut tb = ty_at(b)
     if v == 60 || v == 62 || v == 15677 || v == 8645 || v == 15485 || v == 15997 { mut cmp = 1 }
+    // a value of a type parameter in a template: what its constraints allow
+    if g_ck_tmpl == 1 { mut r = ck_tp_binop(line, v, ta, tb) }
     mut r = TY_I64
     if v == 9798 || v == 31870 {
         mut r = ck_cond_type(a)
@@ -14647,6 +14943,9 @@ fn ck_unop(nd: i64) (r: i64)
     mut a = ck_value(ast_field(nd, g_ast_a))
     put_a(nd, a)
     mut t = ty_at(a)
+    if g_ck_tmpl == 1 {
+        if v == 45 { mut r = ck_tp_op(line, t, GK_NUM, "-", "Numeric") } else { mut r = ck_tp_op(line, t, 5, "!", "Numeric + Hashable") }
+    }
     mut r = t
     if ty_bits(t) < 64 { mut r = TY_I64 }
     if ty_is_any(t) == 0 && code_is_vec(t) == 0 {
@@ -15015,7 +15314,7 @@ fn ck_struct(nd: i64) (r: i64)
     } else {
         // a generic struct: the copy for the types of its fields
         mut g = -1
-        if g_gn_n > 0 && g_ck_tmpl == 0 { mut g = gt_gen_of(2, st) }
+        if g_gn_n > 0 { mut g = gt_gen_of(2, st) }
         if g >= 0 {
             mut i = ck_gen_struct(nd, g, st, want)
             if i >= 0 {
@@ -15408,7 +15707,10 @@ fn ck_call(nd: i64) (r: i64)
     if done == 0 {
         mut t = ty_basic(name)
         // T(x) of a type parameter T, in a generic function
-        if t == 0 { mut t = ck_tparam(name) }
+        if t == 0 {
+            mut t = ck_tparam(name)
+            if t > 0 { mut s = ck_tp_op(line, t, GK_NUM, "T(x), which converts a number", "Numeric") }
+        }
         if t > 0 && code_is_vec(t) == 0 {
             mut done = 1
             mut r = ck_call_type(nd, t, args, line)
@@ -15419,8 +15721,8 @@ fn ck_call(nd: i64) (r: i64)
         if g >= 0 {
             mut done = 1
             // a variant of a generic enum: the one of the copy for the
-            // type of its value
-            if g_gn_n > 0 && g_ck_tmpl == 0 {
+            // type of its value (in a template: its constraints)
+            if g_gn_n > 0 {
                 mut t = gt_gen_of(3, __mem_load(g_enum_of + g * 8))
                 if t >= 0 {
                     mut t = ck_gen_variant(nd, t, g, args, want)
@@ -15458,6 +15760,7 @@ fn ck_call(nd: i64) (r: i64)
             if dfvm_is_print_name(name) > 0 {
                 mut r = TY_NONE
                 if args > 0 { mut t = ty_at(ast_field(args, g_ast_a)) }
+                if g_ck_tmpl == 1 { mut s = ck_tp_op(line, t, GK_EQ, "print and println", "Display") }
                 if t == TY_MSG || ty_kind(t) >= TYK_STRUCT && ty_kind(t) <= TYK_FN {
                     mut s = error_at(line, str_join(name, str_join(" writes numbers and strings, and this is ", ty_name(t))), 0)
                 }
@@ -16874,6 +17177,7 @@ fn ck_program() (r: i64)
     }
     // the templates of generic functions first: a copy is made only of a
     // template without errors (=== Generics ===)
+    mut r = gt_uses_ok()
     mut i = 0
     while i < g_gn_n {
         if __mem_load(g_gn_kind + i * 8) == 1 {

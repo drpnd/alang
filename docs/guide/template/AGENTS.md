@@ -65,6 +65,8 @@ bash tests/run.sh                        # every tests/*.al against tests/*.out
   `Err` on; the libraries give negative numbers, checked by hand.
 - Generic types: `Option<T>`, `Pair<A, B>` and `Result<T, E>` are checked
   per copy; write the types (`Result<i64, string>`), not the bare name,
-  whose type parameters are unchecked words.
+  whose type parameters are unchecked words. A generic function uses on a
+  `T` only what its constraints give: `<T: Numeric>` for `+` and `T(0)`,
+  `Comparable` for `<`, `Hashable` for `==`, `Display` for `println`.
 - Text output goes through a buffer (`lib/buf.al`) and one
   `os_write(os_stdout(), buf_view(b))`.

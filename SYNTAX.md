@@ -392,7 +392,13 @@ They are marked `(* planned *)`, and the compiler rejects them.
             [ identifier ":" ] type
 
     generic_params =
-            "<" identifier ( "," identifier )* ">"
+            "<" generic_param ( "," generic_param )* ">"
+
+    generic_param =                      (* "Constraints of type parameters" *)
+            identifier [ ":" constraint ( "+" constraint )* ]
+
+    constraint =
+            "Numeric" | "Comparable" | "Hashable" | "Display"
 
     (* DIRECTIVES *)
     (* Module system deferred for initial implementation *)
@@ -2141,7 +2147,7 @@ caller gives back.
 
 A function with type parameters in `<` `>` after its name is generic:
 
-    fn max<T>(a: T, b: T) (r: T) {
+    fn max<T: Comparable>(a: T, b: T) (r: T) {
         if a > b { mut r = a } else { mut r = b }
     }
     fn first<T>(s: [T]) (r: T) { s[0] }
@@ -2165,12 +2171,16 @@ DFVM assembly a copy is named `NAME<T1,T2>`, with no blank (`.func
   `x` is `max<f64>`), else `i64` or `f64`.
 - A type that no argument shows comes from the place of the result: a
   `let` with a type, a parameter, a field, a `return`, the result of the
-  function around it (`let z: f64 = zero()` with `fn zero<T>() (r: T)`).
+  function around it (`let z: f64 = zero()` with `fn zero<T: Numeric>()
+  (r: T)`).
   Without one the call is an error.
 - One type parameter with two types, as in `max(i, s)` with an `i64` and a
   `string`, is an error.
 - In the body, a type parameter is a type: `let x: T = ...`, `[T]`,
-  `make([T], n)`, `__size_of(T)`, and `T(x)` converts `x` to it.
+  `make([T], n)`, `__size_of(T)`, and `T(x)` converts `x` to it when it
+  is `Numeric`. The body may do with a value of the type `T` only what
+  the constraints of `T` give ("Constraints of type parameters"); the
+  generic function is checked once that way, before any copy.
 - Each copy is checked with its types. An error in one names the copy and
   the call that made it:
 
@@ -2245,6 +2255,45 @@ A copy is named `NAME<T1,T2>`, with no blank, in messages, and a variant
 of a copy of an enum `NAME<T1,T2>.VARIANT` inside the compiler; it is
 the declaration read again with the type parameters standing for the
 types, as for a generic function.
+
+## Constraints of type parameters
+
+A type parameter of a function, a coroutine, a struct or an enum may have
+constraints after a colon, joined by `+`. They say which types it may be:
+
+| Constraint | Its types | The body has, on its values |
+|---|---|---|
+| `Numeric` | the whole numbers and the floats | `+ - * /`, `-x`, `T(x)`, `< <= > >=`, `== !=`, `print` |
+| `Comparable` | the whole numbers and the floats | `< <= > >=`, `== !=`, `print` |
+| `Hashable` | the whole numbers, `bool`, `string` | `== !=`, `print` |
+| `Display` | the whole numbers, the floats, `bool`, `string` | `print`, `println`, `== !=` |
+
+    fn sum<T: Numeric>(s: [T]) (r: T) {
+        mut r = T(0)
+        for x in s { mut r = r + x }
+    }
+    fn low<T: Numeric + Hashable>(x: T) (r: T) { x & T(255) }
+    struct Labelled<T: Display> { label: string, v: T }
+
+- `A + B` is the types that both take: `T: Numeric + Hashable` is a whole
+  number, so `%`, `& | ^ << >>` and `!` are there as well. A type
+  parameter without a constraint may be any type, a struct or a slice
+  too: the body passes its values on, stores and loads them, and takes
+  their size, and nothing more.
+- The generic function is checked once with what its constraints give.
+  An operation that they do not give is an error there, before any copy:
+  `the type parameter T may be a type without an order (< <= > >=); its
+  constraints say what it has, as in <T: Comparable>`.
+- A call, a struct or a variant whose type for a parameter is not one of
+  its types is an error where it is made: `the type parameter T is
+  Comparable, and string is not: max`. In a generic function, a type
+  parameter of its own goes to another only when its constraints give
+  all of the other's (`T: Numeric` to `U: Comparable`, not `T` to `U:
+  Display`).
+- A string has no order (`<` on strings is an error), so it is not
+  `Comparable`; `str_cmp` compares two strings.
+- There are no constraints of the program's own (no traits). The names
+  are words only here.
 
 ## The function main
 
@@ -2782,6 +2831,10 @@ does not have, these are errors:
   every type parameter, or give one two types, a generic function as a
   value where no function type gives its types, and type parameters on a
   `kernel fn` or an `export fn` ("Generic functions");
+- an operation on a value of a type parameter that its constraints do not
+  give, a type for a type parameter that its constraints do not take, and
+  a constraint that is not `Numeric`, `Comparable`, `Hashable` or
+  `Display` ("Constraints of type parameters");
 - `NAME<...>` of a struct or an enum without type parameters, or with
   another number of types, a value of one copy where another is wanted,
   and a struct that holds larger copies of itself without end ("Generic

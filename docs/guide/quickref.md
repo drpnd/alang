@@ -117,7 +117,8 @@ one argument
 | scope | a variable lives in its block; no shadowing: a `let` of a name that is there is an error |
 | words | not names: `await break continue coro else enum extend extern false fn for graph if import in let loop match mod mut package pipeline pub return route struct true use while yield` |
 | functions | `fn f(a: i64, b: f64) (r: i64) { ...; mut r = ... }`; `(q: i64, rem: i64)` for two results, `let (a, b) = f()`; `return` alone ends |
-| generics | `fn max<T>(a: T, b: T) (r: T)`: one copy for each list of types (`max(3, 7)` is `max<i64>`); the types come from the arguments, else from the place of the result (`let z: f64 = zero()`); `T(x)`, `[T]`, `make([T], n)` in the body; `let f: fn(i64, i64) (i64) = max` |
+| generics | `fn max<T: Comparable>(a: T, b: T) (r: T)`: one copy for each list of types (`max(3, 7)` is `max<i64>`); the types come from the arguments, else from the place of the result (`let z: f64 = zero()`); `[T]`, `make([T], n)` in the body; `let f: fn(i64, i64) (i64) = max` |
+| constraints | `<T: Numeric>` numbers: `+ - * /`, `T(x)`, `<`; `Comparable` numbers: `< <= > >=`; `Hashable` whole numbers, `bool`, `string`: `==`; `Display` those and floats: `print`; `T: Numeric + Hashable` whole numbers: `% & \| ^ << >>`; without one, only passed on; no traits of the program's own |
 | main | `fn main(args: [string]) (r: i64)` (`args[0]` the program, `args.len`) or `fn main()`; the result is the exit status, none for 0; `os_args()` is `args` anywhere |
 | control | `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for i in 0..=n { }`, `for x in slice { }`, `loop { }`, `break`, `continue` |
 | conditions | `&& \|\| !` on `bool`s; `a && b` computes `b` only when `a` holds, `a \|\| b` only when it does not |

@@ -5732,7 +5732,7 @@ echo "--- Generics: one copy of a generic function for each list of types ---"
 # swap gives two results; zero() takes T from the let; a generic function
 # is a function value where the type of the value gives T; count calls
 # itself, the same copy.
-compile_and_run "generic_functions" 'fn max<T>(a: T, b: T) (r: T) {
+compile_and_run "generic_functions" 'fn max<T: Comparable>(a: T, b: T) (r: T) {
     if a > b { mut r = a } else { mut r = b }
 }
 fn first<T>(s: [T]) (r: T) {
@@ -5742,7 +5742,7 @@ fn swap<A, B>(a: A, b: B) (x: B, y: A) {
     mut x = b
     mut y = a
 }
-fn zero<T>() (r: T) {
+fn zero<T: Numeric>() (r: T) {
     mut r = T(0)
 }
 fn apply<T>(f: fn(T) (T), x: T) (r: T) {
@@ -5781,7 +5781,7 @@ fn fill<T>(n: i64, v: T) (r: [T]) {
     mut r = make([T], n)
     for i in 0..n { mut r[i] = v }
 }
-fn sum<T>(s: [T]) (r: T) {
+fn sum<T: Numeric>(s: [T]) (r: T) {
     mut r = T(0)
     for x in s { mut r = T(r + x) }
 }
@@ -5795,7 +5795,7 @@ fn get<T>(p: *T) (r: T) { mut r = *p }
 fn pick<T>(c: bool, a: T, b: T) (r: T) {
     if c { mut r = a } else { mut r = b }
 }
-fn adder<T>(k: T) (r: fn(T) (T)) {
+fn adder<T: Numeric>(k: T) (r: fn(T) (T)) {
     mut r = |x: T| x + k
 }
 fn send_all<T>(c: chan<T>, v: T, n: i64) {
@@ -5862,7 +5862,7 @@ enum Color { Red, Green }' "3 2 2.5 a"
 # The copies are functions of their own in the DFVM assembly, and the
 # template has none.
 TOTAL=$((TOTAL + 1))
-printf '%s\n' 'fn max<T>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }' \
+printf '%s\n' 'fn max<T: Comparable>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }' \
     'fn main() (r: i64) { println(max(1, 2)) println(max(1.5, 0.5)) println(max(1, 2)) mut r = 0 }' > "$TMPDIR/generic_copy_names.al"
 if $COMPILER "$TMPDIR/generic_copy_names.al" "$TMPDIR/generic_copy_names.dfasm" > "$TMPDIR/generic_copy_names.log" 2>&1 \
     && [ "$(grep -c '^\.func @max<i64>$' "$TMPDIR/generic_copy_names.dfasm")" = 1 ] \
@@ -5874,15 +5874,15 @@ else
     echo "FAIL: generic_copy_names - $(cat "$TMPDIR/generic_copy_names.log")"
     FAIL=$((FAIL + 1))
 fi
-compile_fails "generic_two_types" 'fn max<T>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }
+compile_fails "generic_two_types" 'fn max<T: Comparable>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }
 fn main() (r: i64) { let a = 1  let b = "x"  let m = max(a, b)  mut r = 0 }' \
     "the type parameter T is i64 by one argument and string by another: max"
-compile_fails "generic_type_not_shown" 'fn zero<T>() (r: T) { mut r = T(0) }
+compile_fails "generic_type_not_shown" 'fn zero<T: Numeric>() (r: T) { mut r = T(0) }
 fn main() (r: i64) { println(zero())  mut r = 0 }' \
     "the arguments do not show the type T of this generic function"
-compile_fails "generic_error_in_copy" 'fn mul<T>(a: T, b: T) (r: T) { mut r = a * b }
-fn main() (r: i64) { println(mul(2, 3))  println(mul("x", "y"))  mut r = 0 }' \
-    "note: line 2: in mul<string>, the copy of the generic function for these types"
+compile_fails "generic_error_in_copy" 'fn low<T>(a: T) (r: i64) { let w: i64 = a  mut r = w & 255 }
+fn main() (r: i64) { println(low(300))  println(low(2.5))  mut r = 0 }' \
+    "note: line 2: in low<f64>, the copy of the generic function for these types"
 compile_fails "generic_error_in_template_once" 'fn bad<T>(a: T) (r: T) { mut r = qq }
 fn main() (r: i64) { println(bad(1))  mut r = 0 }' \
     "line 1: undefined variable or function: qq"
@@ -6143,6 +6143,101 @@ fn main() (r: i64) { let w: *W<i64> = 0  mut r = 0 }' \
 compile_fails "generic_type_holds_itself" 'struct L<T> { v: T, next: L<T> }
 fn main() (r: i64) { let w: *L<i64> = make(L<i64>)  mut r = 0 }' \
     "a struct cannot hold itself (a field of type \*NAME holds its address): L<i64>"
+
+echo "--- Generics: constraints of type parameters ---"
+compile_and_run "generic_constraints" 'struct Box<T: Display> { v: T }
+fn max<T: Comparable>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }
+fn sum<T: Numeric>(s: [T]) (r: T) {
+    mut r = T(0)
+    for x in s { mut r = r + x }
+}
+fn count_of<T: Hashable>(s: [T], x: T) (r: i64) {
+    for y in s {
+        if y == x { mut r = r + 1 }
+    }
+}
+fn show<T: Display>(x: T) {
+    print("[")
+    print(x)
+    println("]")
+}
+fn low_bits<T: Numeric + Hashable>(x: T) (r: T) { x & T(255) }
+fn show_box<T: Display>(b: Box<T>) { show(b.v) }
+fn biggest<T: Comparable + Display>(s: [T]) {
+    let m = s[0]
+    for x in s { mut m = max(m, x) }
+    show(m)
+}
+fn twice<U: Numeric>(a: U) (r: U) { max(a, a + a) }
+fn main() (r: i64) {
+    println(max(3, 7))
+    println(max(1.5, 0.5))
+    println(sum([1, 2, 3]))
+    println(sum([0.5, 0.25]))
+    println(count_of(["a", "b", "a"], "a"))
+    println(count_of([true, false], true))
+    show(5)
+    show("s")
+    show(2.5)
+    show(true)
+    println(low_bits(0x1234))
+    show_box(Box { v: "boxed" })
+    biggest([3, 9, 4])
+    println(twice(2.25))
+    mut r = 0
+}' "7 1.5 6 0.75 2 1 [5] [s] [2.5] [true] 52 [boxed] [9] 4.5"
+compile_fails "generic_constraint_order" 'fn less<T>(a: T, b: T) (r: bool) { a < b }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: the type parameter T may be a type without an order (< <= > >=); its constraints say what it has, as in <T: Comparable>"
+compile_fails "generic_constraint_print" 'fn show<T>(a: T) { println(a) }
+fn main() (r: i64) { mut r = 0 }' \
+    "the type parameter T may be a type without print and println; its constraints say what it has, as in <T: Display>"
+compile_fails "generic_constraint_rest" 'fn odd<T: Numeric>(a: T) (r: bool) { a % T(2) == T(1) }
+fn main() (r: i64) { mut r = 0 }' \
+    "the type parameter T may be a type without % (a float has none); its constraints say what it has, as in <T: Numeric + Hashable>"
+compile_fails "generic_constraint_minus" 'fn neg<T: Hashable>(a: T) (r: T) { -a }
+fn main() (r: i64) { mut r = 0 }' \
+    "the type parameter T may be a type without -; its constraints say what it has, as in <T: Numeric>"
+compile_fails "generic_constraint_struct_eq" 'struct Pair<A, B> { a: A, b: B }
+fn same<T: Hashable>(p: Pair<T, T>) (r: bool) { p == p }
+fn main() (r: i64) { mut r = 0 }' "a value of the type Pair<T,T> has no == and !="
+compile_fails "generic_constraint_call" 'struct Point { x: i64 }
+fn max<T: Comparable>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }
+fn main() (r: i64) { let p = max(Point { x: 1 }, Point { x: 2 })  mut r = 0 }' \
+    "line 3: the type parameter T is Comparable, and Point is not: max"
+compile_fails "generic_constraint_string" 'fn max<T: Comparable>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }
+fn main() (r: i64) { println(max("a", "b"))  mut r = 0 }' \
+    "the type parameter T is Comparable, and string is not: max"
+compile_fails "generic_constraint_float" 'fn has<T: Hashable>(s: [T], x: T) (r: bool) { for y in s { if y == x { mut r = true } } }
+fn main() (r: i64) { println(has([1.5], 1.5))  mut r = 0 }' \
+    "the type parameter T is Hashable, and f64 is not: has"
+compile_fails "generic_constraint_value" 'fn sum<T: Numeric>(s: [T]) (r: T) { mut r = T(0)  for x in s { mut r = r + x } }
+fn main() (r: i64) { let f: fn([string]) (string) = sum  mut r = 0 }' \
+    "the type parameter T is Numeric, and string is not: sum"
+compile_fails "generic_constraint_both" 'fn key<T: Comparable + Hashable>(a: T) (r: i64) { 0 }
+fn main() (r: i64) { println(key(true))  mut r = 0 }' \
+    "the type parameter T is Comparable, and bool is not: key"
+compile_fails "generic_constraint_unknown" 'fn f<T: Ord>(a: T) { }
+fn main() (r: i64) { mut r = 0 }' "a constraint is Numeric, Comparable, Hashable or Display: Ord"
+compile_fails "generic_constraint_type" 'struct Box<T: Display> { v: T }
+struct Point { x: i64 }
+fn main() (r: i64) { let b: Box<Point> = Box { v: Point { x: 1 } }  mut r = 0 }' \
+    "line 3: the type parameter T is Display, and Point is not: Box"
+compile_fails "generic_constraint_variant" 'enum Opt<T: Hashable> { Some(T), None }
+fn main() (r: i64) { let o = Some(1.5)  mut r = 0 }' \
+    "the type parameter T is Hashable, and f64 is not: Opt"
+compile_fails "generic_constraint_in_generic" 'fn max<T: Comparable>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }
+fn pick<T>(a: T, b: T) (r: T) { max(a, b) }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: the type parameter T is Comparable, and T here is a type parameter whose constraints do not say so: max"
+compile_fails "generic_constraint_in_type" 'struct Box<T: Display> { v: T }
+struct Wrap<U> { b: Box<U> }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: the type parameter T is Display, and U here is a type parameter whose constraints do not say so: Box"
+compile_fails "generic_constraint_in_value" 'enum Opt<T: Hashable> { Some(T), None }
+fn wrap<T>(x: T) (r: i64) { let o = Some(x)  0 }
+fn main() (r: i64) { mut r = 0 }' \
+    "the type parameter T is Hashable, and T here is a type parameter whose constraints do not say so: Opt"
 
 set -e
 

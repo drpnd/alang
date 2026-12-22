@@ -672,19 +672,19 @@ recursion ends with a segmentation fault.
 
 ### Generic functions
 
-A function with type parameters, `fn max<T>(a: T, b: T) (r: T)`, is
-compiled once for each list of types it is called with, as in Rust:
-`max(3, 7)` calls the copy `max<i64>`, `max(2.5, 1.0)` the copy
+A function with type parameters, `fn max<T: Comparable>(a: T, b: T) (r:
+T)`, is compiled once for each list of types it is called with, as in
+Rust: `max(3, 7)` calls the copy `max<i64>`, `max(2.5, 1.0)` the copy
 `max<f64>`, and each copy is checked like any other function.
 
 ```alang
-fn max<T>(a: T, b: T) (r: T) {
+fn max<T: Comparable>(a: T, b: T) (r: T) {
     if a > b { mut r = a } else { mut r = b }
 }
 
 fn first<T>(s: [T]) (r: T) { s[0] }
 
-fn zero<T>() (r: T) { T(0) }
+fn zero<T: Numeric>() (r: T) { T(0) }
 
 fn map<T, U>(s: [T], f: fn(T) (U)) (r: [U]) {
     mut r = make([U], s.len)
@@ -724,7 +724,7 @@ a
   error. So is a parameter with two types (`max(i, s)` with an `i64` and
   a `string`).
 - In the body, `T` is a type: `let x: T`, `[T]`, `make([T], n)`, and
-  `T(x)` converts to it.
+  `T(x)` converts to it when `T` is `Numeric` (below).
 - An error in a copy is reported with a note that names it, such as `in
   max<string>, the copy of the generic function for these types, made for
   this call`, at the line of the call.
@@ -732,6 +732,59 @@ a
   types (`pick` above). `coro_new(produce, c, "hi", 3)` makes the copy of
   a generic coroutine for its arguments.
 - A `kernel fn` and an `export fn` have no type parameters.
+
+A type parameter without a constraint may be any type, a struct too, so
+the body only passes its values on. A constraint after a colon says which
+types it may be, and so what the body may do with its values: what every
+one of those types has.
+
+| Constraint | Its types | So the body has |
+|---|---|---|
+| `Numeric` | whole numbers and floats | `+ - * /`, `-x`, `< <= > >=`, `== !=`, `T(x)`, `print` |
+| `Comparable` | whole numbers and floats | `< <= > >=`, `== !=`, `print` |
+| `Hashable` | whole numbers, `bool`, `string` | `== !=`, `print` |
+| `Display` | whole numbers, floats, `bool`, `string` | `print`, `println`, `== !=` |
+
+`T: Numeric + Hashable` is a whole number, which has `%` and the bitwise
+operators as well. There are no constraints of the program's own.
+
+```alang
+fn sum<T: Numeric>(s: [T]) (r: T) {
+    mut r = T(0)
+    for x in s { mut r = r + x }
+}
+
+fn count<T: Hashable>(s: [T], x: T) (r: i64) {
+    for y in s {
+        if y == x { mut r = r + 1 }
+    }
+}
+
+fn show<T: Display>(label: string, x: T) {
+    print(label)
+    println(x)
+}
+
+fn main() (r: i64) {
+    show("sum: ", sum([0.5, 0.25]))
+    show("a: ", count(["a", "b", "a"], "a"))
+    show("true: ", count([true, false], true))
+    mut r = 0
+}
+```
+
+```output
+sum: 0.75
+a: 2
+true: 1
+```
+
+An operation that a constraint does not give is an error in the generic
+function (`the type parameter T may be a type without an order (< <= >
+>=)`, `as in <T: Comparable>`), and a call with a type that a constraint
+does not take is an error at the call (`the type parameter T is
+Comparable, and string is not: max`). Strings have no order (`<`), so
+they are not `Comparable`.
 
 Structs and enums have type parameters too:
 [Generic structs and enums](#generic-structs-and-enums).

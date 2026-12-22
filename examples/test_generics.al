@@ -1,17 +1,18 @@
 // Generic functions: the compiler makes one copy of a generic function for
 // each list of types that it is called with (identity<i64>,
 // identity<string>, max_val<f64>, ...), and checks each copy as a function
-// of its own.
+// of its own.  A constraint says what a type parameter has: < for
+// Comparable, + for Numeric.
 
 fn identity<T>(x: T) (r: T) {
     mut r = x
 }
 
-fn max_val<T>(a: T, b: T) (r: T) {
+fn max_val<T: Comparable>(a: T, b: T) (r: T) {
     if a > b { mut r = a } else { mut r = b }
 }
 
-fn add_values<T>(a: T, b: T) (r: T) {
+fn add_values<T: Numeric>(a: T, b: T) (r: T) {
     mut r = a + b
 }
 

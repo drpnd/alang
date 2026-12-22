@@ -122,6 +122,11 @@ each is an error with its line:
   `!` of a number. Write `(r: Result<bool, string>)`, or `let ok: bool =
   parse(s)?` first. `let o = None` is such a value too; give it a type,
   `let o: Option<i64> = None`. No methods, no traits, no `impl`.
+- In a generic function, a value of a type parameter has only what its
+  constraints give: `a < b` needs `<T: Comparable>`, `a + b` and `T(0)`
+  `<T: Numeric>`, `a == b` `<T: Hashable>` (or `Numeric`), `println(a)`
+  `<T: Display>`. Strings are not `Comparable` (no `<` on strings), floats
+  not `Hashable`.
 - Words of the language cannot be names (`in`, `loop`, `route`, `graph`,
   `match`, `use`, `pub`, `package`, `true`, ...): an error says so.
   [Language](language.md#variables) lists all 30.
