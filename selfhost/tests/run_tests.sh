@@ -5838,6 +5838,27 @@ fn main() (r: i64) {
     println(chan_len(c))
     mut r = 0
 }' "hi 2"
+# A copy is read after the names of the types are looked up: the structs
+# and enums it names, also those declared below it, are the program's.
+compile_and_run "generic_named_types" 'fn getx<T>(p: Point, d: T) (r: i64) { p.x }
+fn mk<T>(v: T) (r: Point) { Point { x: 1, y: 2 } }
+fn pick<T>(c: Color, a: T, b: T) (r: T) {
+    match c {
+        Red => a,
+        Green => b,
+    }
+}
+fn main() (r: i64) {
+    let p = Point { x: 3, y: 4 }
+    println(getx(p, 1.5))
+    let q: Point = mk(7)
+    println(q.y)
+    println(pick(Green, 1.5, 2.5))
+    println(pick(Red, "a", "b"))
+    mut r = 0
+}
+struct Point { x: i64, y: i64 }
+enum Color { Red, Green }' "3 2 2.5 a"
 # The copies are functions of their own in the DFVM assembly, and the
 # template has none.
 TOTAL=$((TOTAL + 1))

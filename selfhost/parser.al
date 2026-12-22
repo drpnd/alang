@@ -244,6 +244,7 @@ let g_ty_cap: i64 = 8192        // room in the tables (ty_new)
 let g_ty_use: i64 = 0
 let g_ty_use_n: i64 = 0
 let g_ty_use_cap: i64 = 4096
+let g_ty_done: i64 = 0          // 1 once ty_resolve has looked them up
 let g_tp: i64 = 0               // the type parameters <T, U> of the
 let g_tp_n: i64 = 0             //   declaration being read
 
@@ -1891,6 +1892,8 @@ fn ty_named(name: i64, line: i64) (r: i64)
             mut r = TY_I64
         }
     }
+    // a copy of a generic function is read after ty_resolve
+    if r == 0 && g_ty_done == 1 { mut r = ty_decl(h) }
     if r == 0 {
         mut r = ty_make(TYK_NAME, h, h)
         if g_ty_use_n >= g_ty_use_cap {
@@ -1900,6 +1903,23 @@ fn ty_named(name: i64, line: i64) (r: i64)
         __mem_store(g_ty_use + g_ty_use_n * 16, r)
         __mem_store(g_ty_use + g_ty_use_n * 16 + 8, line)
         mut g_ty_use_n = g_ty_use_n + 1
+    }
+}
+
+// The type of the struct or the enum whose name has the hash h, 0 when
+// there is none.
+fn ty_decl(h: i64) (r: i64)
+{
+    let k: i64 = 0
+    mut r = 0
+    while k < g_st_count {
+        if __mem_load(g_st_name + k * 8) == h { mut r = ty_make(TYK_STRUCT, k, h) }
+        mut k = k + 1
+    }
+    mut k = 1
+    while k <= g_enum_n {
+        if __mem_load(g_en_name + k * 8) == h { mut r = ty_enum(k) }
+        mut k = k + 1
     }
 }
 
@@ -1942,6 +1962,7 @@ fn ty_resolve() (r: i64)
         }
         mut i = i + 1
     }
+    mut g_ty_done = 1
     mut r = 0
 }
 
