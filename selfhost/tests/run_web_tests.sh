@@ -174,6 +174,34 @@ else
     fail "contracts - $(cat "$TMPDIR/contracts.log")"
 fi
 
+echo "--- Processes ---"
+
+# The web has no processes: os_fork, os_exec, os_wait and os_dup2 fail
+# as a call that the system does not have, with -38.
+cat > "$TMPDIR/processes.al" <<'EOF'
+fn main() (r: i64) {
+    let a: i64 = __malloc(16)
+    __mem_store(a, 0)
+    println(__os_fork())
+    println(__os_exec("/bin/sh", a, a))
+    println(__os_wait(1, a))
+    println(__os_dup2(1, 2))
+    mut r = 0
+}
+EOF
+if compile_asm "$TMPDIR/processes.al" "$TMPDIR/processes.dfasm" "$TMPDIR/processes.log" \
+    && make_module processes "$TMPDIR/processes.dfasm"; then
+    got=$(limit 60 deno run -A "$ROOT/selfhost/tests/web_run.js" "$TMPDIR/processes.wasm" \
+        < /dev/null 2>&1 | tr '\n' ' ')
+    if [ "$got" = "-38 -38 -38 -38 " ]; then
+        pass "processes"
+    else
+        fail "processes - $got"
+    fi
+else
+    fail "processes - $(cat "$TMPDIR/processes.log" "$TMPDIR/processes.weblog" 2> /dev/null)"
+fi
+
 echo "--- Errors ---"
 
 MAIN='.func @main

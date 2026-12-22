@@ -184,17 +184,23 @@ operations as calls, and a few more:
 | `__os_exit(status)` | does not return | ends every thread |
 | `__os_sync(fd)` | 0 | what was written is on the disk (`fsync`; `F_FULLFSYNC` on macOS and iOS) |
 | `__os_truncate(fd, n)` | 0 | the file is `n` bytes long (`ftruncate`); what is added reads as 0 |
+| `__os_fork()` | the number of the new process, 0 in it | a copy of the program with one thread (`fork`) |
+| `__os_exec(path, argv, envp)` | only an error | the program of the file in place of this one (`execve`); `argv` and `envp` are addresses of 8-byte addresses of strings, 0 at the end |
+| `__os_wait(pid, p)` | `pid` | waits for the end of the process and writes its status in 4 bytes at `p`: `(s >> 8) & 255` is its end status when `s & 127` is 0 |
+| `__os_dup2(fd, n)` | `n` | `n` names the file `fd` too (`dup2`): `__os_dup2(fd, 1)` sends the output to `fd` |
 | `__poll(fds, count, ms)` | how many are ready | `struct pollfd` entries of 8 bytes |
 | `__fcntl_set_nonblock(fd)` | 0 | makes reads and writes not wait |
 | `__syscall(nr, args...)` | what the kernel returns | the numbers of one system; the program then runs only there |
 
 `os_args()` gives the arguments of the program, the slice that `main`
 takes as `args: [string]` ([language](language.md#a-program)).
-There is no builtin for the working folder, the environment, processes,
-or folders. The environment follows the vector of the arguments
-([build and run](build-and-run.md#arguments-input-output-and-status));
-`lib/proc.al` starts processes, makes folders and finds the working folder
-with `__syscall` for each system ([libraries](libraries.md)).
+There is no builtin for the working folder, the environment or folders.
+The environment follows the vector of the arguments
+([build and run](build-and-run.md#arguments-input-output-and-status)).
+The four calls of processes above are the parts to start a program and
+wait for it, on every system but the web and iOS (where they give -38 or
+fail); `lib/proc.al` starts processes with timers and pipes, makes
+folders and finds the working folder ([libraries](libraries.md)).
 
 <!-- check: run -->
 ```alang

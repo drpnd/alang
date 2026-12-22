@@ -1296,6 +1296,10 @@ fn builtin_id_par() (r: i64)
     if word_is("time_ns") == 1 { mut r = 174 }
     if word_is("random") == 1 { mut r = 175 }
     if word_is("mem_peak") == 1 { mut r = 176 }
+    if word_is("os_fork") == 1 { mut r = 177 }
+    if word_is("os_exec") == 1 { mut r = 178 }
+    if word_is("os_wait") == 1 { mut r = 179 }
+    if word_is("os_dup2") == 1 { mut r = 180 }
     if word_is("chan_can_recv") == 1 { mut r = 95 }
     if word_is("chan_wait_recv") == 1 { mut r = 96 }
     if word_is("alloc_record") == 1 { mut r = 97 }
@@ -1978,6 +1982,10 @@ fn os_pick(macos: i64, linux_a64: i64, linux_x64: i64, freebsd: i64) (r: i64)
 //   40 sigaction (rt_sigaction on Linux), 41 sigaltstack, 42 getpid,
 //      43 kill and 44 sigprocmask (rt_sigprocmask on Linux), for the
 //      handler of crashes (see "Lines and crashes")
+//   45 fork (clone on Linux on aarch64)
+//   46 execve
+//   47 wait4
+//   48 dup2 (dup3 on Linux on aarch64)
 // Linux on aarch64 has no open, unlink and poll: the numbers there are
 // those of openat, unlinkat and ppoll, which take other arguments (see
 // os_call).  The Mach calls of macOS have negative numbers.  Exit (5)
@@ -2029,6 +2037,10 @@ fn os_nr(call: i64) (r: i64)
     if call == 42 { mut r = os_pick(20, 172, 39, 20) }
     if call == 43 { mut r = os_pick(37, 129, 62, 37) }
     if call == 44 { mut r = os_pick(48, 135, 14, 340) }
+    if call == 45 { mut r = os_pick(2, 220, 57, 2) }
+    if call == 46 { mut r = os_pick(59, 221, 59, 59) }
+    if call == 47 { mut r = os_pick(7, 260, 61, 7) }
+    if call == 48 { mut r = os_pick(90, 24, 33, 90) }
 }
 
 // A value that the systems do not agree on:
@@ -2132,7 +2144,7 @@ fn oc_at() (r: i64)
 }
 
 // The system calls that DFVM assembly has by name: the builtins 50 to 67,
-// 74, 76, 77 and 169 to 173.
+// 74, 76, 77, 169 to 173 and 177 to 180.
 // Sets how builtin bid is made on the target (g_oc_*) and returns 1, or
 // returns 0 when bid is not one of them.  What each one does is in
 // dfvm/ASSEMBLY.md.
@@ -2278,6 +2290,44 @@ fn os_call(bid: i64) (r: i64)
         mut g_oc_args = 1
         mut r = oc_num(0, 0)
         mut r = oc_arg(1, 0)
+        mut r = 1
+    }
+    if bid == 177 {
+        // os_fork(): a new process, a copy of this one with one thread.
+        // fork(); on Linux on aarch64 clone(SIGCHLD, 0, 0, 0, 0), SIGCHLD
+        // being 17.  The new process gets 0: on macOS a64_syscall makes
+        // it so (the kernel tells the new process by x1).
+        mut r = oc_plain(45, 0)
+        if g_os == 1 {
+            if g_isa == 0 {
+                mut r = oc_num(0, 17)
+                mut r = oc_num(1, 0)
+                mut r = oc_num(2, 0)
+                mut r = oc_num(3, 0)
+                mut r = oc_num(4, 0)
+            }
+        }
+        mut r = 1
+    }
+    // os_exec(path, arguments, environment): execve, which comes back
+    // only when it fails
+    if bid == 178 { mut r = oc_plain(46, 3)  mut r = 1 }
+    if bid == 179 {
+        // os_wait(process, address of 4 bytes): wait4(process, address,
+        // 0, 0), the status as the kernel writes it
+        mut r = oc_plain(47, 2)
+        mut r = oc_num(2, 0)
+        mut r = oc_num(3, 0)
+        mut r = 1
+    }
+    if bid == 180 {
+        // os_dup2(file, to): dup2; dup3(file, to, 0) on Linux on aarch64
+        mut r = oc_plain(48, 2)
+        if g_os == 1 {
+            if g_isa == 0 {
+                mut r = oc_num(2, 0)
+            }
+        }
         mut r = 1
     }
     if bid >= 87 {
@@ -4152,6 +4202,13 @@ fn a64_syscall(call: i64) (r: i64)
         // mov x16, #number (negative for the Mach calls) ; svc #0x80
         mut r = a64_imm(16, nr)
         mut r = a64(0xD4001001)
+        if call == 45 {
+            // fork: the new process has x1 1 and gets 0, as fork of C
+            // gives it.  b.cs over ; cbz x1, over ; mov x0, #0 ; over:
+            mut r = a64(0x54000062)
+            mut r = a64(0xB4000041)
+            mut r = a64(0xD2800000)
+        }
     } else {
         // mov x8, #number ; svc #0
         mut r = a64_imm(8, nr)
@@ -4470,6 +4527,10 @@ fn os_cname(call: i64) (r: string)
     if call == 37 { mut r = "fsync" }
     if call == 38 { mut r = "ftruncate" }
     if call == 39 { mut r = "getrusage" }
+    if call == 45 { mut r = "fork" }
+    if call == 46 { mut r = "execve" }
+    if call == 47 { mut r = "wait4" }
+    if call == 48 { mut r = "dup2" }
 }
 
 // 1 when the function of C for system call "call" gives an int, 32 bits,
@@ -4679,7 +4740,7 @@ fn os_stubs() (r: i64)
 {
     let i: i64 = 0
     mut i = 1
-    while i < 40 {
+    while i < 49 {
         if __mem_load(g_os_use + i * 8) == 1 {
             __mem_store(g_os_off + i * 8, g_code_pos)
             mut r = os_stub(i)
@@ -17712,6 +17773,10 @@ fn wa_os_builtin() (r: i64)
         if g_a == 70 { mut want = 1 }
         if g_a == 76 { mut want = 4 }
         if g_a == 77 { mut want = 3 }
+        if g_a == 177 { mut want = 0 }
+        if g_a == 178 { mut want = 3 }
+        if g_a == 179 { mut want = 2 }
+        if g_a == 180 { mut want = 2 }
         if want >= 0 {
             mut r = wa_add(516, g_b, 0 - 38)
         }

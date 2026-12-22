@@ -442,11 +442,12 @@ programs").
 | 166 | `arena_free` | 167 | `arena_str` | 168 | `chan_free` |
 | 169 | `os_time` | 170 | `os_entropy` | 171 | `os_sync` |
 | 172 | `os_truncate` | 173 | `os_rusage` | 174 | `time_ns` |
-| 175 | `random` | 176 | `mem_peak` | | |
+| 175 | `random` | 176 | `mem_peak` | 177 | `os_fork` |
+| 178 | `os_exec` | 179 | `os_wait` | 180 | `os_dup2` |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
-one more system call by name; 169 to 173 are system calls by name too,
-and 174 to 176 builtins of the runtime made of them (see "System calls
+one more system call by name; 169 to 173 and 177 to 180 are system calls
+by name too, and 174 to 176 builtins of the runtime made of them (see "System calls
 by name"). The
 builtins from 80 to 99, 140, 143, 144 and 168 are threads, atomic
 memory, the parallel loop, the close of channels, the workers of a
@@ -694,6 +695,10 @@ one more column there.
 | `os_sync` | file | 0 | what was written to the file is on the disk: `fcntl` with `F_FULLFSYNC` (51) on macOS and iOS, which also has the disk write its cache, `fsync` elsewhere |
 | `os_truncate` | file, bytes | 0 | `ftruncate`: the file is that long; what is added reads as 0 |
 | `os_rusage` | address of 144 bytes | 0 | `getrusage` of the program (`RUSAGE_SELF`): the processor time of the program and its kernel, two times of 16 bytes, at +0 and +16; the most memory it has held at +32, in bytes on macOS and iOS, in KiB on Linux and FreeBSD |
+| `os_fork` | none | the number of the new process; 0 in the new process | `fork`, a copy of the program with one thread; `clone` with `SIGCHLD` on aarch64 Linux. On macOS the kernel gives the new process its own number and 1 in `x1`; the code makes that 0 |
+| `os_exec` | path, address of the arguments, address of the environment | does not return; the error when it fails | `execve`: the program of the file in place of this one, in this process. The arguments and the environment are addresses of strings, 0 at the end; the first argument is the name of the program |
+| `os_wait` | process, address of 4 bytes | the number of the process that ended | `wait4(process, address, 0, 0)`: waits for the end of the process (-1: any), and writes its status as the kernel gives it: `(status >> 8) & 255` is the status it ended with when `status & 127` is 0, else that is the signal that ended it |
+| `os_dup2` | file, number | the number | `dup2`: the number names the file too, after closing what it named; `dup3` with no flags on aarch64 Linux |
 
 Every result is negative when the call failed, as for `syscall`. The
 arguments are checked: `call_builtin os_close 2` is the error `this
@@ -723,6 +728,7 @@ What the assembler writes for each system:
 | `socketpair`, `getpeername` | 135, 31 | 199, 205 | 53, 52 | 135, 31 |
 | `gettimeofday`, `clock_gettime` (`os_time`) | 116, | , 113 | , 228 | , 232 |
 | `getentropy` or `getrandom`, `fsync`, `ftruncate`, `getrusage` | 500, 95, 201, 117 | 278, 82, 46, 165 | 318, 74, 77, 98 | 563, 95, 480, 117 |
+| `fork`, `execve`, `wait4`, `dup2` | 2, 59, 7, 90 | 220 (`clone`), 221, 260, 24 (`dup3`) | 57, 59, 61, 33 | 2, 59, 7, 90 |
 | Flags of `mmap` for new memory | 4098 | 34 | 34 | 4098 |
 | Flags of `open` in `os_create` | 1537 | 577 | 577 | 1537 |
 | `O_NONBLOCK` | 4 | 2048 | 2048 | 4 |
@@ -733,7 +739,9 @@ What the assembler writes for each system:
 `os_release`, which have the same table behind them. With the C library
 (`--libc`, iOS) the calls of `os_time`, `os_entropy`, `os_sync`,
 `os_truncate` and `os_rusage` are the functions `gettimeofday`,
-`getentropy`, `fcntl`, `ftruncate` and `getrusage`.
+`getentropy`, `fcntl`, `ftruncate` and `getrusage`, and those of
+`os_fork`, `os_exec`, `os_wait` and `os_dup2` are `fork`, `execve`,
+`wait4` and `dup2` (iOS does not let an app start processes).
 
 Three builtins of the runtime (`selfhost/dfvm_rt.al`) are made of
 these, with the differences between the systems taken away:
@@ -1903,7 +1911,8 @@ ranges keeps for the next `os_alloc`.
   calls has sent a value. The atomic builtins
   work. `thread_wait` for a word that nobody can change any more stops
   the program.
-- Sockets, `os_poll`, `os_set_nonblock` and `os_mprotect` fail with -38.
+- Sockets, `os_poll`, `os_set_nonblock`, `os_mprotect` and the
+  processes (`os_fork`, `os_exec`, `os_wait`, `os_dup2`) fail with -38.
   `os_map_file` reads the file into new memory of `os_alloc`.
 - `syscall` and the vector kernels (101 to 121) are errors. A `.kernel`
   is a function of WebAssembly whose vectors are two locals of type
@@ -2354,6 +2363,7 @@ loop keeps the coroutine and the value in two hidden locals (`__dfvm_w`,
 
 The file calls (`__os_read`, `__os_write`, `__os_open`, `__os_create`,
 `__os_close`, `__os_unlink`, `__os_seek`, `__os_exit`, `__os_mprotect`),
+the processes (`__os_fork`, `__os_exec`, `__os_wait`, `__os_dup2`),
 the socket builtins, `__poll` and `__fcntl_set_nonblock` are system calls
 by name: the compiler writes `call_builtin` with the name of the call
 and knows no number of any system (see "System calls by name"). A

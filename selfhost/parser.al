@@ -12881,6 +12881,13 @@ fn bi_init() (r: i64)
     mut r = bi(174, "__time_ns", 0, 0)
     mut r = bi(175, "__random", 2, 0)
     mut r = bi(176, "__mem_peak", 0, 0)
+    // 177 to 180: processes, system calls by name too: a new process,
+    // another program in it, the wait for its end, a file in place of
+    // another
+    mut r = bi(177, "__os_fork", 0, 0)
+    mut r = bi(178, "__os_exec", 3, 0)
+    mut r = bi(179, "__os_wait", 2, 0)
+    mut r = bi(180, "__os_dup2", 2, 0)
     // From 80 on: atomic memory, threads and the parallel loop
     // (dfvm/ASSEMBLY.md, "Threads and atomics").  __thread_start and
     // __rt_data are for the runtime of DFVM machine code (dfvm_rt.al).

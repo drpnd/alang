@@ -130,7 +130,7 @@ web_check() {
     [ "${DFVM_WEB:-1}" = "0" ] && return 0
     local wasm="$TMPDIR/${name}.wasm"
     local log="$TMPDIR/${name}_web.log"
-    if grep -q -E 'call_builtin (socket_|os_poll|os_set_nonblock|os_mprotect|target_|thread_spawn|cpu_count)' "$asm_file"; then
+    if grep -q -E 'call_builtin (socket_|os_poll|os_set_nonblock|os_mprotect|os_fork|target_|thread_spawn|cpu_count)' "$asm_file"; then
         WEB_SKIP=$((WEB_SKIP + 1))
         return 0
     fi
@@ -3834,6 +3834,54 @@ dfvm_host_test "dfvm_time_random_sync" \
     mut r = 0
 }" \
     "true 0 0 0 true 300 0 0 10 0 20 0 -9 20 true true true" 0
+
+# Processes by name: os_fork, then in the new process os_dup2 of a file
+# to the output and os_exec of /bin/sh, which writes a line to the file
+# and ends with 7; the old one waits with os_wait (the status of the
+# kernel: the end status in bits 8 to 15).  os_exec of a program that is
+# not there fails (-2, ENOENT), and the new process ends with 127.  The
+# web has no processes: os_fork gives -38 there (run_web_tests.sh).
+dfvm_host_test "dfvm_processes" \
+    "fn spawn(path: string, arg: string, out: i64) (r: i64) {
+    let argv = __malloc(32)
+    __mem_store(argv, path + 0)
+    __mem_store(argv + 8, \"-c\" + 0)
+    __mem_store(argv + 16, arg + 0)
+    __mem_store(argv + 24, 0)
+    let envp = __malloc(8)
+    __mem_store(envp, 0)
+    let pid = __os_fork()
+    if pid == 0 {
+        __os_dup2(out, 1)
+        __os_exec(path, argv, envp)
+        __os_exit(127)
+    }
+    let st = __malloc(8)
+    __mem_store(st, 0)
+    let w = __os_wait(pid, st)
+    if w != pid { mut r = 0 - 1000 } else { mut r = (__mem_load(st) >> 8) & 255 }
+}
+
+fn main() (r: i64) {
+    let path = \"$TMPDIR/dfvm_processes.txt\"
+    let fd = __os_create(path, 420)
+    println(spawn(\"/bin/sh\", \"echo from the child; exit 7\", fd))
+    println(spawn(\"/no/such/program\", \"\", fd))
+    __os_close(fd)
+    let buf = __malloc(64)
+    mut fd = __os_open(path, 0)
+    let n = __os_read(fd, buf, 64)
+    __os_close(fd)
+    __os_unlink(path)
+    println(n)
+    println(__byte_load(buf, 0) == 102 && __byte_load(buf, 13) == 100)
+    let argv = __malloc(8)
+    __mem_store(argv, 0)
+    println(__os_exec(\"/no/such/program\", argv, argv))
+    println(__os_wait(0 - 1, argv))
+    mut r = 0
+}" \
+    "7 127 15 true -2 -10" 0
 
 # The clock writes nothing but its 16 bytes: the system call gettimeofday
 # of macOS writes mach_absolute_time to its third argument when that is
