@@ -1,0 +1,419 @@
+#!/usr/bin/env python3
+"""Check lib/smtp.al (lib/tests/smtp_test.al) against Python: its server
+with the client of smtplib and with lines sent by hand (plain, STARTTLS,
+TLS from the first byte, logins, recipients and texts that are refused,
+dots, the size limit, commands that are wrong), and its client with a
+server written here (the three modes, AUTH PLAIN and LOGIN, answers of
+several lines, recipients and messages that the server refuses, a server
+that hangs up, a certificate of another name).
+
+    smtp_check.py SMTP_TEST PORT        (PORT and the two above it)
+"""
+import base64, os, smtplib, socket, socketserver, ssl, subprocess, sys, tempfile, threading, time
+
+prog, port = sys.argv[1], int(sys.argv[2])
+here = os.path.dirname(os.path.abspath(__file__))
+chain, key, ca = (os.path.join(here, 'tls', f) for f in ('ec-chain.pem', 'ec.key', 'ec-ca.pem'))
+fails = count = 0
+work = tempfile.mkdtemp()
+
+
+def check(name, ok, more=''):
+    global fails, count
+    count += 1
+    if not ok:
+        fails += 1
+        print(f'FAIL smtp: {name} {more}')
+
+
+# --- the server of lib/smtp.al --------------------------------------------
+
+class Server:
+    """smtp_test serve, for a number of connections."""
+    def __init__(self, port, conns, *flags, cert=True):
+        args = [prog, 'serve', str(port), str(conns)] + ([chain, key] if cert else ['-', '-']) + list(flags)
+        self.p = subprocess.Popen(args, stdout=subprocess.PIPE)
+        line = self.p.stdout.readline()
+        if line.strip() != b'listening':
+            raise SystemExit(f'FAIL smtp: the server did not start: {line!r}')
+
+    def output(self):
+        try:
+            out, _ = self.p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            out, _ = self.p.communicate()
+            out += b'\n(killed)'
+        return out
+
+    def messages(self):
+        """[(from, [rcpt], text)] of what it printed."""
+        out = self.output()
+        msgs = []
+        rest = out
+        while b'message ' in rest:
+            head, rest = rest[rest.index(b'message '):].split(b'\n', 1)
+            _, frm, rcpts, n = head.split(b' ')
+            n = int(n)
+            msgs.append((frm.decode(), rcpts.decode().split(','), rest[:n]))
+            rest = rest[n:]
+        return msgs, out
+
+
+def trusted():
+    return ssl.create_default_context(cafile=ca)
+
+
+TEXT = 'Subject: test\r\nFrom: a@x.test\r\n\r\nline one\r\n.a dot\r\n..two dots\r\n.\r\nthe last line\r\n'
+
+# plain: recipients, dots, two messages on one connection
+srv = Server(port, 1)
+c = smtplib.SMTP('127.0.0.1', port, timeout=10)
+code, hello = c.ehlo('tester.test')
+check('ehlo', code == 250 and b'STARTTLS' in hello and b'SIZE 20000' in hello and b'AUTH' not in hello, hello)
+refused = c.sendmail('a@x.test', ['b@y.test', 'nobody@y.test', 'c@y.test'], TEXT)
+check('one recipient refused', list(refused) == ['nobody@y.test'] and refused['nobody@y.test'][0] == 550, refused)
+check('a second message', c.sendmail('', ['d@y.test'], 'Subject: bounce\r\n\r\nfrom nobody\r\n') == {})
+try:
+    c.sendmail('a@x.test', ['no@y.test'], TEXT)
+    check('all recipients refused', False)
+except smtplib.SMTPRecipientsRefused:
+    check('all recipients refused', True)
+try:
+    c.sendmail('a@x.test', ['b@y.test'], 'Subject: no\r\n\r\nREFUSE this\r\n')
+    check('a text refused', False)
+except smtplib.SMTPDataError as e:
+    check('a text refused', e.smtp_code == 550, e)
+try:
+    c.sendmail('a@x.test', ['b@y.test'], 'Subject: no\r\n\r\ncome back LATER\r\n')
+    check('a text for later', False)
+except smtplib.SMTPDataError as e:
+    check('a text for later', e.smtp_code == 451, e)
+try:
+    c.sendmail('a@x.test', ['b@y.test'], 'Subject: big\r\n\r\n' + 'x' * 70 + '\r\n' + ('0123456789' * 7 + '\r\n') * 300)
+    check('too large', False)
+except smtplib.SMTPException as e:
+    check('too large', getattr(e, 'smtp_code', 0) == 552, e)
+check('after too large', c.sendmail('a@x.test', ['e@y.test'], 'Subject: small\r\n\r\nok\r\n') == {})
+check('quit', c.quit()[0] == 221)
+msgs, out = srv.messages()
+check('messages', len(msgs) == 5, out[-300:])
+if len(msgs) == 5:
+    check('envelope', msgs[0][0] == 'a@x.test' and msgs[0][1] == ['b@y.test', 'c@y.test'], msgs[0][:2])
+    check('dots', msgs[0][2] == TEXT.encode(), msgs[0][2])
+    check('no sender', msgs[1][0] == '' and msgs[1][1] == ['d@y.test'], msgs[1][:2])
+    check('the last one', msgs[4][1] == ['e@y.test'] and msgs[4][2] == b'Subject: small\r\n\r\nok\r\n', msgs[4])
+
+# by hand: commands in one piece, in any case, out of order, wrong
+srv = Server(port, 3)
+s = socket.create_connection(('127.0.0.1', port), timeout=10)
+f = s.makefile('rb')
+
+
+def reply():
+    lines = []
+    while True:
+        line = f.readline()
+        lines.append(line)
+        if len(line) < 4 or line[3:4] != b'-':
+            return int(line[:3] or b'0'), b''.join(lines)
+
+
+check('greeting', reply()[0] == 220)
+s.sendall(b'ehlo x\r\nmail FROM:<a@x.test> SIZE=100\r\nRcpt To:<@relay.test:b@y.test>\r\nDATA\r\nSubject: p\r\n\r\n.. dot\r\n.\r\nNOOP\r\n')
+codes = [reply()[0] for _ in range(6)]
+check('pipelined', codes == [250, 250, 250, 354, 250, 250], codes)
+for cmd, want in ((b'DATA', 503), (b'RCPT TO:<b@y.test>', 503), (b'MAIL FROM:<a@x.test> SIZE=999999', 552),
+                  (b'MAIL FROM:a@x.test', 501), (b'MAIL FROM:<a b@x.test>', 501), (b'FROB', 500),
+                  (b'STARTTLS now', 220)):
+    if cmd.startswith(b'STARTTLS'):
+        break
+    s.sendall(cmd + b'\r\n')
+    got = reply()[0]
+    check(f'{cmd.decode()} gives {want}', got == want, got)
+s.sendall(b'MAIL FROM:<a@x.test>\r\nMAIL FROM:<b@x.test>\r\nRSET\r\nVRFY x\r\nHELP\r\nAUTH PLAIN AHVzZXIAc2VjcmV0\r\n')
+codes = [reply()[0] for _ in range(6)]
+check('twice MAIL, RSET, VRFY, HELP, AUTH without TLS', codes == [250, 503, 250, 252, 214, 502], codes)
+s.sendall(b'QUIT\r\n')
+check('quit by hand', reply()[0] == 221 and f.read() == b'')
+s.close()
+# too many commands that are wrong: the server hangs up
+s = socket.create_connection(('127.0.0.1', port), timeout=10)
+f = s.makefile('rb')
+reply()
+s.sendall(b'NOPE\r\n' * 30)
+codes = []
+while True:
+    code, _ = reply()
+    if code == 0:
+        break
+    codes.append(code)
+check('too many wrong commands', codes[-1] == 421 and codes.count(500) == 21, codes)
+s.close()
+# a line without an end
+s = socket.create_connection(('127.0.0.1', port), timeout=10)
+f = s.makefile('rb')
+reply()
+s.sendall(b'EHLO ' + b'x' * 6000)
+check('a line too long', reply()[0] == 500 and f.read() == b'')
+s.close()
+msgs, out = srv.messages()
+check('the pipelined message', len(msgs) == 1 and msgs[0][1] == ['b@y.test'] and msgs[0][2] == b'Subject: p\r\n\r\n. dot\r\n', msgs)
+
+# STARTTLS and logins
+srv = Server(port, 3, 'auth')
+c = smtplib.SMTP('localhost', port, timeout=10)
+c.ehlo()
+try:
+    c.sendmail('a@x.test', ['b@y.test'], TEXT)
+    check('mail without a login', False)
+except smtplib.SMTPSenderRefused as e:
+    check('mail without a login', e.smtp_code == 530, e)
+check('starttls', c.starttls(context=trusted())[0] == 220)
+code, hello = c.ehlo()
+check('ehlo under TLS', b'AUTH PLAIN LOGIN' in hello and b'STARTTLS' not in hello, hello)
+try:
+    c.login('user', 'wrong')
+    check('a wrong password', False)
+except smtplib.SMTPAuthenticationError as e:
+    check('a wrong password', e.smtp_code == 535, e)
+check('AUTH PLAIN', c.login('user', 'secret')[0] == 235)
+check('mail after the login', c.sendmail('a@x.test', ['b@y.test'], TEXT) == {})
+c.quit()
+c = smtplib.SMTP('localhost', port, timeout=10)
+c.ehlo()
+c.starttls(context=trusted())
+c.ehlo()
+c.docmd('AUTH LOGIN')
+code, _ = c.docmd(base64.b64encode(b'user').decode())
+check('AUTH LOGIN asks for the password', code == 334)
+check('AUTH LOGIN', c.docmd(base64.b64encode(b'secret').decode())[0] == 235)
+check('mail after AUTH LOGIN', c.sendmail('a@x.test', ['c@y.test'], 'Subject: l\r\n\r\nlogin\r\n') == {})
+c.quit()
+# plain text behind STARTTLS in one piece is thrown away (RFC 3207)
+s = socket.create_connection(('127.0.0.1', port), timeout=10)
+f = s.makefile('rb')
+reply()
+s.sendall(b'EHLO x\r\nSTARTTLS\r\nMAIL FROM:<evil@x.test>\r\n')
+reply()
+check('STARTTLS by hand', reply()[0] == 220)
+t = trusted().wrap_socket(s, server_hostname='localhost')
+t.sendall(b'NOOP\r\n')
+got = t.recv(100)
+check('nothing of the plain text is answered', got.startswith(b'250') and got.count(b'\n') == 1, got)
+t.close()
+msgs, out = srv.messages()
+check('messages after logins', [m[1] for m in msgs] == [['b@y.test'], ['c@y.test']], out[-200:])
+
+# TLS from the first byte
+srv = Server(port, 1, 'tls')
+c = smtplib.SMTP_SSL('localhost', port, timeout=10, context=trusted())
+code, hello = c.ehlo()
+check('ehlo with TLS from the start', code == 250 and b'STARTTLS' not in hello and b'AUTH' in hello, hello)
+check('mail with TLS from the start', c.sendmail('a@x.test', ['b@y.test'], TEXT) == {})
+c.quit()
+msgs, out = srv.messages()
+check('its message', len(msgs) == 1 and msgs[0][2] == TEXT.encode(), out[-200:])
+
+# a server without a certificate has no STARTTLS
+srv = Server(port, 1, cert=False)
+c = smtplib.SMTP('127.0.0.1', port, timeout=10)
+code, hello = c.ehlo()
+check('no STARTTLS without a certificate', b'STARTTLS' not in hello and c.docmd('STARTTLS')[0] == 502, hello)
+c.quit()
+srv.output()
+
+# --- the client of lib/smtp.al ---------------------------------------------
+
+class Handler(socketserver.StreamRequestHandler):
+    """A server for one client: it notes what it is told, and is wrong in
+    the ways its server object asks for."""
+    def say(self, line):
+        self.wfile.write(line.encode() + b'\r\n')
+        self.wfile.flush()
+
+    def handle(self):
+        o = self.server
+        if o.tls_first:
+            self.wrap()
+        self.say('220-python.test ESMTP\r\n220 ready')
+        secure = o.tls_first
+        frm, rcpts = None, []
+        while True:
+            line = self.rfile.readline()
+            if not line:
+                return
+            o.lines.append(line)
+            cmd = line.strip().decode('latin-1')
+            up = cmd.upper()
+            if up.startswith('EHLO'):
+                o.ehlos.append(cmd[5:])
+                caps = ['python.test', 'SIZE 1000000', '8BITMIME']
+                if o.starttls and not secure:
+                    caps.append('STARTTLS')
+                if o.auth and (secure or o.auth_plain_text):
+                    caps.append('AUTH ' + o.auth)
+                self.say('\r\n'.join(f'250-{c}' for c in caps[:-1]) + f'\r\n250 {caps[-1]}')
+            elif up == 'STARTTLS':
+                self.say('220 go ahead')
+                self.wrap()
+                secure = True
+            elif up.startswith('AUTH PLAIN'):
+                _, user, pw = base64.b64decode(cmd[11:]).split(b'\0')
+                o.logins.append((user.decode(), pw.decode(), secure))
+                self.say('235 ok' if (user, pw) == (b'me', b'pw') else '535 no')
+            elif up == 'AUTH LOGIN':
+                self.say('334 VXNlcm5hbWU6')
+                user = base64.b64decode(self.rfile.readline())
+                self.say('334 UGFzc3dvcmQ6')
+                pw = base64.b64decode(self.rfile.readline())
+                o.logins.append((user.decode(), pw.decode(), secure))
+                self.say('235 ok' if (user, pw) == (b'me', b'pw') else '535 no')
+            elif up.startswith('MAIL FROM:'):
+                frm, rcpts = cmd[10:], []
+                self.say('550 not you' if 'badsender' in cmd else '250 ok')
+            elif up.startswith('RCPT TO:'):
+                if 'refused' in cmd:
+                    self.say('550-no such user\r\n550 here')
+                else:
+                    rcpts.append(cmd[8:])
+                    self.say('250 ok')
+            elif up == 'DATA':
+                if o.hang_up_at_data:
+                    return
+                self.say('354 go')
+                data = b''
+                while not data.endswith(b'\r\n.\r\n') and data != b'.\r\n':
+                    more = self.rfile.readline()
+                    if not more:
+                        return
+                    data += more
+                o.messages.append((frm, rcpts, data))
+                self.say('451 later' if b'LATER' in data else '250 2.0.0 queued as 42')
+            elif up == 'RSET':
+                self.say('250 ok')
+            elif up == 'QUIT':
+                self.say('221 bye')
+                return
+            else:
+                self.say('500 what')
+
+    def wrap(self):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(self.server.chain, key)
+        self.connection = ctx.wrap_socket(self.connection, server_side=True)
+        self.rfile = self.connection.makefile('rb')
+        self.wfile = self.connection.makefile('wb')
+
+
+class PyServer(socketserver.TCPServer):
+    allow_reuse_address = True
+
+    def __init__(self, port, **kw):
+        self.starttls = self.tls_first = self.hang_up_at_data = self.auth_plain_text = False
+        self.auth = ''
+        self.chain = chain
+        self.__dict__.update(kw)
+        self.lines, self.ehlos, self.logins, self.messages = [], [], [], []
+        super().__init__(('127.0.0.1', port), Handler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def handle_error(self, request, client_address):
+        pass
+
+    def stop(self):
+        self.shutdown()
+        self.server_close()
+
+
+def message(name, text):
+    p = os.path.join(work, name)
+    with open(p, 'wb') as f:
+        f.write(text)
+    return p
+
+
+def send(port, mode, *msgs, roots='-', user='-', pw='-', host='localhost'):
+    args = [prog, 'send', host, str(port), mode, roots, user, pw]
+    for m in msgs:
+        args += list(m)
+    p = subprocess.run(args, capture_output=True, timeout=60)
+    return p.returncode, p.stdout.decode('latin-1').splitlines()
+
+
+m1 = message('m1', b'Subject: one\nFrom: a@x.test\n\nbare line feeds\n.a dot\n\n..\nno end of line')
+m1_wire = b'Subject: one\r\nFrom: a@x.test\r\n\r\nbare line feeds\r\n..a dot\r\n\r\n...\r\nno end of line\r\n.\r\n'
+m2 = message('m2', b'Subject: two\r\n\r\nsecond\r\n')
+later = message('later', b'Subject: l\r\n\r\ncome back LATER\r\n')
+
+p2 = port + 1
+# plain: three messages on one connection
+py = PyServer(p2)
+rc, out = send(p2, 'plain', ('a@x.test', 'b@y.test, c@y.test,refused@y.test', m1), ('a@x.test', 'refused@y.test', m2),
+               ('a@x.test', 'd@y.test', later), ('badsender@x.test', 'd@y.test', m2), ('a@x.test', 'e@y.test', m2))
+check('the client ends with 1 after failures', rc == 1, out)
+check('five lines', len(out) == 5, out)
+if len(out) == 5:
+    check('a message with one recipient refused', out[0] == 'ok 250 2 2.0.0 queued as 42', out[0])
+    check('all recipients refused', out[1] == 'failed 550 no such user | here', out[1])
+    check('refused for now', out[2] == 'failed 451 later', out[2])
+    check('the sender refused', out[3] == 'failed 550 not you', out[3])
+    check('the one after them', out[4] == 'ok 250 1 2.0.0 queued as 42', out[4])
+check('what the server got', [m[:2] for m in py.messages] ==
+      [('<a@x.test>', ['<b@y.test>', '<c@y.test>']), ('<a@x.test>', ['<d@y.test>']), ('<a@x.test>', ['<e@y.test>'])],
+      [m[:2] for m in py.messages])
+check('the text on the wire', py.messages and py.messages[0][2] == m1_wire, py.messages[:1])
+check('EHLO with its name, QUIT at the end', py.ehlos == ['client.test'] and py.lines[-1].strip() == b'QUIT', py.lines[-3:])
+py.stop()
+
+# STARTTLS, with AUTH PLAIN
+py = PyServer(p2, starttls=True, auth='LOGIN PLAIN')
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me', pw='pw')
+check('STARTTLS and AUTH PLAIN', rc == 0 and out == ['ok 250 1 2.0.0 queued as 42'], out)
+check('the login went through TLS', py.logins == [('me', 'pw', True)] and py.ehlos == ['client.test'] * 2, (py.logins, py.ehlos))
+py.stop()
+# AUTH LOGIN when that is all the server has; a wrong password
+py = PyServer(p2, starttls=True, auth='LOGIN')
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me', pw='pw')
+check('AUTH LOGIN', rc == 0 and py.logins == [('me', 'pw', True)], (out, py.logins))
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me', pw='no')
+check('a wrong password', rc == 1 and out == ['failed -4 the server refused the login'] and len(py.messages) == 1, out)
+py.stop()
+# no STARTTLS at the server: no message and no password in plain text
+py = PyServer(p2, auth='PLAIN', auth_plain_text=True)
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, user='me', pw='pw')
+check('a server without STARTTLS', rc == 1 and out == ['failed -4 the server has no STARTTLS'] and py.logins == [] and py.messages == [], (out, py.logins))
+# ... but in the mode plain the caller asked for it
+rc, out = send(p2, 'plain', ('a@x.test', 'b@y.test', m2), user='me', pw='pw')
+check('a login in plain text when asked', rc == 0 and py.logins == [('me', 'pw', False)], (out, py.logins))
+py.stop()
+# a certificate that the roots do not cover, and one of another name
+py = PyServer(p2, starttls=True)
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=os.path.join(here, 'tls', 'mldsa-ca.pem'))
+check('an unknown CA', rc == 1 and out and out[0].startswith('failed -3') and py.messages == [], out)
+rc, out = send(p2, 'starttls', ('a@x.test', 'b@y.test', m2), roots=ca, host='127.0.0.1')
+check('the address in the certificate', rc == 0, out)
+py.stop()
+# TLS from the first byte
+py = PyServer(p2, tls_first=True, auth='PLAIN')
+rc, out = send(p2, 'tls', ('a@x.test', 'b@y.test', m1), ('a@x.test', 'c@y.test', m2), roots=ca, user='me', pw='pw')
+check('TLS from the first byte', rc == 0 and len(out) == 2 and len(py.messages) == 2 and py.messages[0][2] == m1_wire, out)
+py.stop()
+# a server that hangs up in the middle, and none at all
+py = PyServer(p2, hang_up_at_data=True)
+rc, out = send(p2, 'plain', ('a@x.test', 'b@y.test', m2), ('a@x.test', 'c@y.test', m2))
+check('a server that hangs up', rc == 1 and out == ['failed -1 the connection ended'] * 2, out)
+py.stop()
+rc, out = send(port + 2, 'plain', ('a@x.test', 'b@y.test', m2))
+check('no server', rc == 1 and out == ['failed -3 no connection'], out)
+# addresses that cannot be ones
+py = PyServer(p2)
+rc, out = send(p2, 'plain', ('a@x.test', 'b@y.test>\r\nRCPT TO:<evil@y.test', m2), ('a b@x.test', 'b@y.test', m2), ('a@x.test', 'ok@y.test', m2))
+check('addresses that would add commands', rc == 1 and len(out) == 3 and out[0].startswith('failed -2') and out[1].startswith('failed -2') and out[2].startswith('ok 250'), out)
+check('only the good one went out', [m[1] for m in py.messages] == [['<ok@y.test>']], py.messages)
+py.stop()
+
+if fails:
+    print(f'smtp: {fails} of {count} checks failed')
+    sys.exit(1)
+print(f'smtp: {count} checks passed')

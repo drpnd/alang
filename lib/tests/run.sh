@@ -20,7 +20,9 @@
 # its client side with openssl s_server, its own server, Python after
 # STARTTLS and servers that are wrong (tls_client_check.py; TLS_WORLD=1
 # also mail servers of the world), lib/httpc.al against the HTTP/2 and
-# HTTP/1.1 server of deno (httpc_check.py), what lib/ws.al makes of frames of WebSocket that are
+# HTTP/1.1 server of deno (httpc_check.py), lib/smtp.al with the client of
+# Python's smtplib and with a server in Python (smtp_check.py),
+# what lib/ws.al makes of frames of WebSocket that are
 # right and wrong (ws_test.al), lib/secure.al, lib/mlkem.al and lib/sha3.al
 # against the published vectors and a second implementation in Python
 # (secure_check.py, noise.py; with deno also as WebAssembly, and
@@ -49,7 +51,8 @@
 #                                        lib/tls.al, PORT + 10 to 13 for
 #                                        its client, PORT + 14 for
 #                                        lib/dns.al, PORT + 15 and 16 for
-#                                        lib/httpc.al)
+#                                        lib/httpc.al, PORT + 17 to 19 for
+#                                        lib/smtp.al)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built with
@@ -71,7 +74,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json net sha256 ed25519 p256 mldsa aes pubkey blake2b argon2 hpack x509 dns secure tls tls_client httpc ws waits wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
+for t in json net sha256 ed25519 p256 mldsa aes pubkey blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp ws waits wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -90,6 +93,8 @@ for t in json net sha256 ed25519 p256 mldsa aes pubkey blake2b argon2 hpack x509
         python3 "$ROOT/lib/tests/tls_client_check.py" "$WORK/tls_client_test" "$WORK/tls_test" "$((PORT + 10))" || fails=$((fails + 1))
     elif [ "$t" = httpc ]; then
         python3 "$ROOT/lib/tests/httpc_check.py" "$WORK/httpc_test" "$((PORT + 15))" || fails=$((fails + 1))
+    elif [ "$t" = smtp ]; then
+        python3 "$ROOT/lib/tests/smtp_check.py" "$WORK/smtp_test" "$((PORT + 17))" || fails=$((fails + 1))
     elif [ "$t" = x509 ]; then
         python3 "$ROOT/lib/tests/x509_check.py" "$WORK/x509_test" || fails=$((fails + 1))
     elif [ "$t" = dns ]; then
