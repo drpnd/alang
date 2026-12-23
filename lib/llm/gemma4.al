@@ -58,6 +58,11 @@ fn gemma4_experts(li: i64) (r: i64) {
 
 fn gemma4_setup() (r: i64) {
     mut g_family = FAM_GEMMA4
+    if g_cfg_on == 1 && (cfg_family("gemma4_unified") == 1 || cfg_family("gemma4_unified_text") == 1) {
+        // 12B: its template starts an answer with an empty channel of
+        // thoughts
+        mut g_tpl_hint = 1
+    }
     mut r = embed_setup(1)
     mut g_nl = count_layers("input_layernorm.weight")
     mut g_layers = make([Layer], g_nl)

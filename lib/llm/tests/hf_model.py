@@ -3,6 +3,7 @@
 transformers computes with it: the reference of the CPU engine (lib/llm).
 
     hf_model.py PRESET OUTDIR [--seed S] [--tokens N] [--prompt T,T,...]
+                [--vocab V]
                 [--fp8] [--per-expert] [--parts N] [--f32 | --f16]
 
 writes into OUTDIR
@@ -364,6 +365,11 @@ def main():
     if preset not in PRESETS:
         raise SystemExit(f"hf_model.py: no preset {preset} (--list names them)")
     kind, cfg = PRESETS[preset]
+    if "--vocab" in args:
+        # (a vocabulary of another size, for a tokenizer's ids)
+        cfg = dict(cfg, vocab_size=int(opt("--vocab", "0")))
+        if "vocab_size_per_layer_input" in cfg:
+            cfg["vocab_size_per_layer_input"] = cfg["vocab_size"]
     earliest_topk()
     torch.manual_seed(seed)
     model, config, prefix = build(kind, cfg)

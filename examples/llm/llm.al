@@ -18,7 +18,7 @@
 
 import "lib/llm/llm.al"
 import "lib/llm/cpu.al"
-import "lib/llm/gemma4_turns.al"
+import "lib/llm/turns.al"
 
 fn be_name() (r: string) {
     mut r = "llm"

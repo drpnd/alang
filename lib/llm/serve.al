@@ -760,7 +760,10 @@ fn srv_sample(j: *SrvJob) (r: i64) {
 fn srv_text_flush(j: *SrvJob) (r: i64) {
     mut r = 0
     if g_pend_n > 0 {
-        if utf8_ok(g_pend[..g_pend_n]) == 1 {
+        if g_tk_kind == TK_BYTES {
+            let n: i64 = pend_take(g_pend_out, 1)
+            mut r = buf_add(&j.text, g_pend_out[..n])
+        } else if utf8_ok(g_pend[..g_pend_n]) == 1 {
             mut r = buf_add(&j.text, g_pend[..g_pend_n])
         } else {
             let i: i64 = 0
@@ -775,12 +778,14 @@ fn srv_text_flush(j: *SrvJob) (r: i64) {
 
 // The text of token id at the end of the answer (see out_token).
 fn srv_text_token(j: *SrvJob, id: i64) (r: i64) {
-    mut r = 0
-    if g_pend.len == 0 {
-        mut g_pend = make([u8], 4096)
-    }
+    mut r = pend_room()
     if id >= 0 && id < g_tk_n {
-        if (g_tk_flags[id] & 2) != 0 {
+        if g_tk_kind == TK_BYTES {
+            let n: i64 = pend_token(id)
+            if n > 0 {
+                mut r = buf_add(&j.text, g_pend_out[..n])
+            }
+        } else if (g_tk_flags[id] & 2) != 0 {
             if g_pend_n == g_pend.len {
                 mut r = srv_text_flush(j)
             }

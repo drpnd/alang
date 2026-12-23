@@ -1,6 +1,8 @@
 // The LLM library (lib/llm): the tokenizer, and tokens written as
 // text.
 //
+// (Import lib/llm/llm.al, which has bytelevel.al too.)
+//
 //   tk_load(path)        read a tokenizer.json
 //   tk_encode(t, ids)    the ids of the text t; their number
 //   tk_find_str(s)       the id of a token by its text (special tokens)
@@ -8,26 +10,44 @@
 
 // === Tokenizer ===
 //
-// A tokenizer.json of Hugging Face's tokenizers with a BPE model and byte
-// fallback, as Gemma's.  The normalizer writes every space as U+2581
-// ("▁"), and the pre-tokenizer splits at spaces, of which there are none
-// after that, so a whole text is one word.  tk_encode does what tokenizers' BPE does with
-// a word: it starts from the characters (a character that is no token
-// becomes the <0xHH> tokens of its bytes), then merges, again and again,
-// the neighbouring pair whose merge comes first in the list of merges, the
-// leftmost one of equal pairs.  Decoding writes "▁" as a space, a <0xHH>
-// token as its byte, and nothing for a special token.
+// A tokenizer.json of Hugging Face's tokenizers with a BPE model, of one
+// of two kinds:
+//
+// TK_SPM, with byte fallback, as Gemma's.  The normalizer writes every
+// space as U+2581 ("▁"), and the pre-tokenizer splits at spaces, of which
+// there are none after that, so a whole text is one word.  tk_encode does
+// what tokenizers' BPE does with a word: it starts from the characters (a
+// character that is no token becomes the <0xHH> tokens of its bytes),
+// then merges, again and again, the neighbouring pair whose merge comes
+// first in the list of merges, the leftmost one of equal pairs.  Decoding
+// writes "▁" as a space, a <0xHH> token as its byte, and nothing for a
+// special token.
+//
+// TK_BYTES, byte-level, as GLM's, Qwen's and Llama 3's (a pre-tokenizer
+// ByteLevel): the text is split into pieces by a regular expression
+// (bytelevel.al), and the merges run within a piece, from its bytes; a
+// piece that is a token as a whole is that token (ignore_merges).  The
+// texts of the tokens are kept as their bytes, so decoding writes them as
+// they are; a character whose bytes come in two tokens is written when it
+// is whole.
+//
+// The tokens of added_tokens are found by their texts (tk_find_str, for
+// the turns of a chat) and are never made from a text that is encoded.
 //
 // The file, the texts and the tables are slices: the JSON is read with
 // places in the slice of the file (a part s[..e] where a value ends at e),
 // and every index is checked.
 
+const TK_SPM = 0
+const TK_BYTES = 1
+
+let g_tk_kind: i64 = 0     // TK_*
 let g_tk_n: i64 = 0        // ids 0 .. g_tk_n - 1
 let g_tk_off: [i64]        // per id: where its text starts in g_tk_text
 let g_tk_len: [i64]        // per id: the bytes of its text (-1: no token)
 let g_tk_text: [u8]        // the texts of the tokens, unescaped
 let g_tk_used: i64 = 0
-let g_tk_flags: [u8]       // per id: 1 special, 2 a byte token
+let g_tk_flags: [u8]       // per id: 1 special, 2 a byte token, 4 added
 let g_tk_bval: [u8]        // per id: the byte of a byte token
 let g_tk_byte: [i64]       // per byte value: the id of <0xHH>
 let g_tk_hash: [i64]       // texts -> ids: id + 1 per slot, 0 empty
@@ -373,11 +393,12 @@ fn js_member(s: [u8], p: i64, k: string) (r: i64) {
     }
 }
 
-// The vocabulary: an object of texts and ids.
-fn tk_vocab(s: [u8], p: i64) (r: i64) {
+// The vocabulary: an object of texts and ids.  The tables get room for
+// ids up to most_added and extra bytes of text more (the added tokens).
+fn tk_vocab(s: [u8], p: i64, most_added: i64, extra: i64) (r: i64) {
     // first the largest id, for the size of the tables
     let q: i64 = js_ws(s, p + 1)
-    let most: i64 = 0
+    let most: i64 = most_added
     let count: i64 = 0
     while s[q] == 34 {
         mut q = js_str_end(s, q)
@@ -403,12 +424,12 @@ fn tk_vocab(s: [u8], p: i64) (r: i64) {
         mut i = i + 1
     }
     let hs: i64 = 1024
-    while hs < count * 2 {
+    while hs < g_tk_n * 2 {
         mut hs = hs * 2
     }
     mut g_tk_hash = make([i64], hs)
     mut g_tk_hmask = hs - 1
-    mut g_tk_text = make([u8], vend - p + 64)
+    mut g_tk_text = make([u8], vend - p + extra + 64)
     mut g_tk_used = 0
     mut q = js_ws(s, p + 1)
     while s[q] == 34 {
@@ -475,6 +496,14 @@ fn tk_merges(s: [u8], p: i64) (r: i64) {
             mut nb = n - na - 1
             mut r = mem_copy(b, ab[na + 1..n])
         }
+        if g_tk_kind == TK_BYTES {
+            let ca: i64 = bl_to_bytes(a[..na])
+            let cb: i64 = bl_to_bytes(b[..nb])
+            if ca >= 0 && cb >= 0 {
+                mut na = ca
+                mut nb = cb
+            }
+        }
         let ia: i64 = tk_find(a[..na])
         let ib: i64 = tk_find(b[..nb])
         mut r = mem_copy(ab, a[..na])
@@ -495,7 +524,34 @@ fn tk_merges(s: [u8], p: i64) (r: i64) {
     mut r = count
 }
 
-// The added tokens: mark the special ones.
+// The largest id of the added tokens, and the bytes of their JSON in
+// g_tk_added_bytes (more than their texts take).
+let g_tk_added_bytes: i64 = 0
+
+fn tk_added_most(s: [u8], p: i64) (r: i64) {
+    let q: i64 = js_ws(s, p + 1)
+    mut r = 0
+    while s[q] == 123 {
+        let end: i64 = js_skip(s, q)
+        let o: [u8] = s[..end]
+        let v: i64 = js_member(o, q, "id")
+        if v >= 0 {
+            let id: i64 = read_num(o, v)
+            if id > r {
+                mut r = id
+            }
+        }
+        mut g_tk_added_bytes = g_tk_added_bytes + end - q
+        mut q = js_ws(s, end)
+        if s[q] == 44 {
+            mut q = js_ws(s, q + 1)
+        }
+    }
+}
+
+// The added tokens: those the vocabulary does not have get their texts
+// (as they are, never as bytes of a byte-level vocabulary); the special
+// ones are marked.  Returns the number of special ones.
 fn tk_added(s: [u8], p: i64) (r: i64) {
     let q: i64 = js_ws(s, p + 1)
     mut r = 0
@@ -504,12 +560,31 @@ fn tk_added(s: [u8], p: i64) (r: i64) {
         let o: [u8] = s[..end]
         let v: i64 = js_member(o, q, "id")
         let sp: i64 = js_member(o, q, "special")
-        if v >= 0 && sp >= 0 {
+        let ct: i64 = js_member(o, q, "content")
+        if v >= 0 {
             let id: i64 = read_num(o, v)
             if id < g_tk_n {
-                if o[sp] == 116 {
-                    mut g_tk_flags[id] = g_tk_flags[id] | 1
-                    mut r = r + 1
+                if ct >= 0 && o[ct] == 34 {
+                    // its text, also when the vocabulary has the id: a
+                    // byte-level vocabulary has it in another writing
+                    let n: i64 = js_str(o, ct, g_tk_text[g_tk_used..])
+                    let known: i64 = 0
+                    if g_tk_len[id] == n {
+                        mut known = same(tk_text(id), g_tk_text[g_tk_used..g_tk_used + n])
+                    }
+                    if known == 0 {
+                        mut g_tk_off[id] = g_tk_used
+                        mut g_tk_len[id] = n
+                        mut g_tk_used = g_tk_used + n
+                        let e: i64 = tk_hash_put(id)
+                    }
+                }
+                mut g_tk_flags[id] = g_tk_flags[id] | 4
+                if sp >= 0 {
+                    if o[sp] == 116 {
+                        mut g_tk_flags[id] = g_tk_flags[id] | 1
+                        mut r = r + 1
+                    }
                 }
             }
         }
@@ -518,6 +593,34 @@ fn tk_added(s: [u8], p: i64) (r: i64) {
             mut q = js_ws(s, q + 1)
         }
     }
+}
+
+// A byte-level vocabulary: the text of every token as its bytes, and the
+// table that finds a token by them made anew.
+fn tk_vocab_bytes() (r: i64) {
+    let id: i64 = 0
+    while id < g_tk_n {
+        if g_tk_len[id] > 0 {
+            let n: i64 = bl_to_bytes(tk_text(id))
+            if n >= 0 {
+                mut g_tk_len[id] = n
+            }
+        }
+        mut id = id + 1
+    }
+    let i: i64 = 0
+    while i < g_tk_hash.len {
+        mut g_tk_hash[i] = 0
+        mut i = i + 1
+    }
+    mut id = 0
+    while id < g_tk_n {
+        if g_tk_len[id] >= 0 {
+            mut r = tk_hash_put(id)
+        }
+        mut id = id + 1
+    }
+    mut r = 0
 }
 
 let g_tk_nspecial: i64 = 0
@@ -553,39 +656,69 @@ fn tk_load(path: i64) (r: i64) {
             mut g_tk_ignore_merges = 1
         }
     }
+    // byte-level when the pre-tokenizer says ByteLevel
+    mut g_tk_kind = TK_SPM
+    let pre: i64 = js_member(s, top, "pre_tokenizer")
+    if pre >= 0 {
+        let pv: [u8] = s[pre..js_skip(s, pre)]
+        if find_text(pv, 0, "\"ByteLevel\"") >= 0 {
+            mut g_tk_kind = TK_BYTES
+            mut r = bl_setup(pv)
+        }
+    }
     let vocab: i64 = js_member(s, model, "vocab")
     if vocab < 0 {
         mut r = fail("the tokenizer has no vocabulary")
     }
-    mut r = tk_vocab(s, vocab)
+    let added: i64 = js_member(s, top, "added_tokens")
+    let most_added: i64 = 0
+    mut g_tk_added_bytes = 0
+    if added >= 0 {
+        mut most_added = tk_added_most(s, added)
+    }
+    mut r = tk_vocab(s, vocab, most_added, g_tk_added_bytes)
+    if g_tk_kind == TK_BYTES {
+        mut r = tk_vocab_bytes()
+    }
     let merges: i64 = js_member(s, model, "merges")
     if merges < 0 {
         mut r = fail("the tokenizer has no merges")
     }
     mut r = tk_merges(s, merges)
-    let added: i64 = js_member(s, top, "added_tokens")
+    mut g_tk_byte = make([i64], 256)
+    let b: i64 = 0
+    if g_tk_kind == TK_BYTES {
+        // the tokens of the single bytes, before the added tokens come
+        let one: [u8] = g_tk_tmp[..1]
+        while b < 256 {
+            mut one[0] = b
+            mut g_tk_byte[b] = tk_find(one)
+            mut b = b + 1
+        }
+    }
     if added >= 0 {
         mut g_tk_nspecial = tk_added(s, added)
     }
-    // the byte tokens <0x00> .. <0xFF>
-    mut g_tk_byte = make([i64], 256)
-    let hx: [u8] = cs("0123456789ABCDEF")
-    let t: [u8] = g_tk_tmp[..6]
-    let b: i64 = 0
-    while b < 256 {
-        mut t[0] = 60
-        mut t[1] = 48
-        mut t[2] = 120
-        mut t[3] = hx[b >> 4]
-        mut t[4] = hx[b & 15]
-        mut t[5] = 62
-        let id: i64 = tk_find(t)
-        mut g_tk_byte[b] = id
-        if id >= 0 {
-            mut g_tk_flags[id] = g_tk_flags[id] | 2
-            mut g_tk_bval[id] = b
+    if g_tk_kind == TK_SPM {
+        // the byte tokens <0x00> .. <0xFF>
+        let hx: [u8] = cs("0123456789ABCDEF")
+        let t: [u8] = g_tk_tmp[..6]
+        mut b = 0
+        while b < 256 {
+            mut t[0] = 60
+            mut t[1] = 48
+            mut t[2] = 120
+            mut t[3] = hx[b >> 4]
+            mut t[4] = hx[b & 15]
+            mut t[5] = 62
+            let id: i64 = tk_find(t)
+            mut g_tk_byte[b] = id
+            if id >= 0 {
+                mut g_tk_flags[id] = g_tk_flags[id] | 2
+                mut g_tk_bval[id] = b
+            }
+            mut b = b + 1
         }
-        mut b = b + 1
     }
     mut g_tk_unk = tk_find_str("<unk>")
     mut r = 0
@@ -684,9 +817,62 @@ fn utf8_size(c: i64) (r: i64) {
     }
 }
 
+// Merge the ns symbols of g_sy_id, again and again the pair that comes
+// first in the list of merges, and write what is left at the start of
+// out: the number of tokens.
+fn tk_bpe(ns: i64, out: [i64]) (r: i64) {
+    let i: i64 = 0
+    while i < ns {
+        mut g_sy_prev[i] = i - 1
+        mut g_sy_next[i] = i + 1
+        mut i = i + 1
+    }
+    mut g_sy_next[ns - 1] = 0 - 1
+    mut g_hn = 0
+    mut i = 0
+    while i < ns - 1 {
+        mut r = tk_push_pair(i)
+        mut i = i + 1
+    }
+    while g_hn > 0 {
+        let hk: i64 = hp_pop()
+        let p: i64 = hk & 16777215
+        let rank: i64 = hk >> 24
+        let a: i64 = g_sy_id[p]
+        let q: i64 = g_sy_next[p]
+        if a >= 0 && q >= 0 {
+            let v: i64 = tk_pair(a, g_sy_id[q])
+            if v >= 0 && (v >> 20) == rank {
+                mut g_sy_id[p] = v & 1048575
+                mut g_sy_id[q] = 0 - 1
+                let q2: i64 = g_sy_next[q]
+                mut g_sy_next[p] = q2
+                if q2 >= 0 {
+                    mut g_sy_prev[q2] = p
+                }
+                let pp: i64 = g_sy_prev[p]
+                if pp >= 0 {
+                    mut r = tk_push_pair(pp)
+                }
+                mut r = tk_push_pair(p)
+            }
+        }
+    }
+    mut r = 0
+    mut i = 0
+    while i >= 0 {
+        mut out[r] = g_sy_id[i]
+        mut r = r + 1
+        mut i = g_sy_next[i]
+    }
+}
+
 // The ids of the text s, at the start of out; their number.
 fn tk_encode(s: [u8], out: [i64]) (r: i64) {
     mut r = tk_room(s.len * 3)
+    if g_tk_kind == TK_BYTES {
+        return tk_encode_bytes(s, out)
+    }
     // spaces as U+2581
     let m: i64 = 0
     for c in s {
@@ -704,7 +890,7 @@ fn tk_encode(s: [u8], out: [i64]) (r: i64) {
     mut r = 0
     let whole: i64 = 0 - 1
     if g_tk_ignore_merges == 1 {
-        mut whole = tk_find(norm)
+        mut whole = tk_word_token(norm)
     }
     if whole >= 0 {
         mut out[0] = whole
@@ -736,53 +922,55 @@ fn tk_encode(s: [u8], out: [i64]) (r: i64) {
                 }
                 mut i = i + csz
             }
-            mut i = 0
-            while i < ns {
-                mut g_sy_prev[i] = i - 1
-                mut g_sy_next[i] = i + 1
-                mut i = i + 1
-            }
-            mut g_sy_next[ns - 1] = 0 - 1
-            // merge the pair that comes first, again and again
-            mut g_hn = 0
-            mut i = 0
-            while i < ns - 1 {
-                mut r = tk_push_pair(i)
-                mut i = i + 1
-            }
-            while g_hn > 0 {
-                let hk: i64 = hp_pop()
-                let p: i64 = hk & 16777215
-                let rank: i64 = hk >> 24
-                let a: i64 = g_sy_id[p]
-                let q: i64 = g_sy_next[p]
-                if a >= 0 && q >= 0 {
-                    let v: i64 = tk_pair(a, g_sy_id[q])
-                    if v >= 0 && (v >> 20) == rank {
-                        mut g_sy_id[p] = v & 1048575
-                        mut g_sy_id[q] = 0 - 1
-                        let q2: i64 = g_sy_next[q]
-                        mut g_sy_next[p] = q2
-                        if q2 >= 0 {
-                            mut g_sy_prev[q2] = p
-                        }
-                        let pp: i64 = g_sy_prev[p]
-                        if pp >= 0 {
-                            mut r = tk_push_pair(pp)
-                        }
-                        mut r = tk_push_pair(p)
-                    }
-                }
-            }
-            mut r = 0
-            mut i = 0
-            while i >= 0 {
-                mut out[r] = g_sy_id[i]
-                mut r = r + 1
-                mut i = g_sy_next[i]
-            }
+            mut r = tk_bpe(ns, out)
         }
     }
+}
+
+// The token that is the whole word w, or -1: a token of the vocabulary,
+// not one that was added.
+fn tk_word_token(w: [u8]) (r: i64) {
+    mut r = tk_find(w)
+    if r >= 0 {
+        if (g_tk_flags[r] & 4) != 0 {
+            mut r = 0 - 1
+        }
+    }
+}
+
+// tk_encode for a byte-level tokenizer: piece by piece.
+fn tk_encode_bytes(s: [u8], out: [i64]) (r: i64) {
+    let n: i64 = 0
+    let p: i64 = 0
+    while p < s.len {
+        let e: i64 = bl_next(s, p)
+        let w: [u8] = s[p..e]
+        let whole: i64 = 0 - 1
+        if g_tk_ignore_merges == 1 {
+            mut whole = tk_word_token(w)
+        }
+        if whole >= 0 {
+            mut out[n] = whole
+            mut n = n + 1
+        } else {
+            let ns: i64 = 0
+            for c in w {
+                let id: i64 = g_tk_byte[c]
+                if id >= 0 {
+                    mut g_sy_id[ns] = id
+                    mut ns = ns + 1
+                } else if g_tk_unk >= 0 {
+                    mut g_sy_id[ns] = g_tk_unk
+                    mut ns = ns + 1
+                }
+            }
+            if ns > 0 {
+                mut n = n + tk_bpe(ns, out[n..])
+            }
+        }
+        mut p = e
+    }
+    mut r = n
 }
 
 // --- Decoding ---
@@ -802,7 +990,7 @@ fn tk_piece(id: i64, dst: [u8]) (r: i64) {
                 let i: i64 = 0
                 while i < t.len {
                     let c: i64 = t[i]
-                    if c == 226 && i + 2 < t.len {
+                    if g_tk_kind == TK_SPM && c == 226 && i + 2 < t.len {
                         if t[i + 1] == 150 && t[i + 2] == 129 {
                             mut c = 32
                             mut i = i + 2
@@ -900,10 +1088,120 @@ fn utf8_ok(t: [u8]) (r: i64) {
     }
 }
 
+// The character of t at i: 1 when it is a whole character of UTF-8 (of
+// g_ch_len bytes); 0 when its bytes are no character (g_ch_len: the
+// longest start of one among them, which a reader writes as one U+FFFD);
+// -1 when t ends within a character that is right so far (g_ch_len: what
+// is there of it).
+let g_ch_len: i64 = 0
+
+fn utf8_span(t: [u8], i: i64) (r: i64) {
+    let c: i64 = t[i]
+    let k: i64 = 0
+    let lo: i64 = 128
+    let hi: i64 = 191
+    mut g_ch_len = 1
+    if c < 128 {
+        return 1
+    }
+    if c >= 194 && c <= 223 {
+        mut k = 2
+    }
+    if c >= 224 && c <= 239 {
+        mut k = 3
+        if c == 224 {
+            mut lo = 160
+        }
+        if c == 237 {
+            mut hi = 159
+        }
+    }
+    if c >= 240 && c <= 244 {
+        mut k = 4
+        if c == 240 {
+            mut lo = 144
+        }
+        if c == 244 {
+            mut hi = 143
+        }
+    }
+    if k == 0 {
+        return 0
+    }
+    let n: i64 = 1
+    while n < k {
+        if i + n >= t.len {
+            mut g_ch_len = n
+            return 0 - 1
+        }
+        let d: i64 = t[i + n]
+        let a: i64 = 128
+        let b: i64 = 191
+        if n == 1 {
+            mut a = lo
+            mut b = hi
+        }
+        if d < a || d > b {
+            mut g_ch_len = n
+            return 0
+        }
+        mut n = n + 1
+    }
+    mut g_ch_len = k
+    mut r = 1
+}
+
+// For a byte-level tokenizer: the bytes of g_pend that are whole
+// characters of UTF-8 into dst (bytes that are none as U+FFFD, one for
+// every longest start of a character, as readers of UTF-8 write them),
+// and the start of a character at the end stays in g_pend; with all == 1
+// (the end of an answer) that goes too, as U+FFFD.  Returns the bytes in
+// dst, which has room for three times g_pend.
+fn pend_take(dst: [u8], all: i64) (r: i64) {
+    let t: [u8] = g_pend[..g_pend_n]
+    let i: i64 = 0
+    let n: i64 = 0
+    let stop: i64 = 0
+    while i < t.len && stop == 0 {
+        let v: i64 = utf8_span(t, i)
+        if v == 1 {
+            let j: i64 = 0
+            while j < g_ch_len {
+                mut dst[n] = t[i + j]
+                mut n = n + 1
+                mut j = j + 1
+            }
+            mut i = i + g_ch_len
+        } else if v == 0 || all == 1 {
+            mut dst[n] = 239
+            mut dst[n + 1] = 191
+            mut dst[n + 2] = 189
+            mut n = n + 3
+            mut i = i + g_ch_len
+        } else {
+            mut stop = 1
+        }
+    }
+    // what is left moves to the start
+    let left: i64 = t.len - i
+    let j: i64 = 0
+    while j < left {
+        mut g_pend[j] = t[i + j]
+        mut j = j + 1
+    }
+    mut g_pend_n = left
+    mut r = n
+}
+
+let g_pend_out: [u8]       // what pend_take gives
+
 fn out_flush(fd: i64) (r: i64) {
     mut r = 0
     if g_pend_n > 0 {
-        if utf8_ok(g_pend[..g_pend_n]) == 1 {
+        if g_tk_kind == TK_BYTES {
+            let n: i64 = pend_take(g_pend_out, 1)
+            mut r = __os_write(fd, g_pend_out.ptr, n)
+        } else if utf8_ok(g_pend[..g_pend_n]) == 1 {
             mut r = __os_write(fd, g_pend.ptr, g_pend_n)
         } else {
             let i: i64 = 0
@@ -919,13 +1217,44 @@ fn out_flush(fd: i64) (r: i64) {
     }
 }
 
-fn out_token(fd: i64, id: i64) (r: i64) {
-    mut r = 0
+// Room for the bytes that wait.
+fn pend_room() (r: i64) {
     if g_pend.len == 0 {
         mut g_pend = make([u8], 4096)
+        mut g_pend_out = make([u8], 4096 * 3 + 16)
     }
+    mut r = 0
+}
+
+// The text of token id of a byte-level tokenizer behind the bytes that
+// wait; what is whole of them into g_pend_out: its bytes.
+fn pend_token(id: i64) (r: i64) {
+    mut r = 0
+    let k: i64 = tk_piece(id, g_piece)
+    if k > 0 {
+        if g_pend_n + k > g_pend.len {
+            // (a token longer than the room: what waits goes out first)
+            mut r = pend_take(g_pend_out, 1)
+        }
+        if k <= g_pend.len - g_pend_n {
+            let e: i64 = mem_copy(g_pend[g_pend_n..], g_piece[..k])
+            mut g_pend_n = g_pend_n + k
+            if r == 0 {
+                mut r = pend_take(g_pend_out, 0)
+            }
+        }
+    }
+}
+
+fn out_token(fd: i64, id: i64) (r: i64) {
+    mut r = pend_room()
     if id >= 0 && id < g_tk_n {
-        if (g_tk_flags[id] & 2) != 0 {
+        if g_tk_kind == TK_BYTES {
+            let n: i64 = pend_token(id)
+            if n > 0 {
+                mut r = __os_write(fd, g_pend_out.ptr, n)
+            }
+        } else if (g_tk_flags[id] & 2) != 0 {
             if g_pend_n == g_pend.len {
                 mut r = out_flush(fd)
             }

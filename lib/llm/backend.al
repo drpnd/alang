@@ -1,11 +1,15 @@
 // The LLM library (lib/llm): what a backend is.
 //
 // A program of the library is a backend (the model's forward pass) and a
-// template (its turns, as gemma4_turns.al), with lib/llm/llm.al:
+// template (its turns: turns.al for every family the library has turns
+// for, gemma4_turns.al for Gemma 4 alone), with lib/llm/llm.al:
 //
 //   import "lib/llm/llm.al"
-//   import "lib/llm/gemma4_turns.al"
+//   import "lib/llm/turns.al"
 //   ... the backend's functions ...
+//
+// lib/llm/cpu.al is the library's own backend, the CPU engine for every
+// family of models it knows (engine.al).
 //
 // The library has main (main.al): the options, the token mode, --chat,
 // --serve, --encode and --decode.  The backend defines these functions:
@@ -51,3 +55,5 @@ let g_logits: [f32]     // the logits after the last token of a block
 let g_bout: [i64]       // the next token after each token of the block
 let g_btop: [i64]       // and its logit times 10^6 (where computed)
 let g_one: [i64]        // a block of one token
+let g_tpl_hint: i64 = 0 // what the backend tells the template of the
+                        // model: 1 for Gemma 4 12B (turns_gemma4.al)

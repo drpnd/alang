@@ -37,7 +37,7 @@
 //                 each line of the standard input (for the tests)
 //
 // Any other option that starts with "-" goes to the backend (be_option),
-// then to the server (srv_option).
+// then to the template (tpl_option), then to the server (srv_option).
 
 
 fn main(args: [string]) (r: i64) {
@@ -48,7 +48,7 @@ fn main(args: [string]) (r: i64) {
     let ntok: i64 = 3
     let trace: i64 = 0
     let prompt: [i64] = make([i64], 4096)
-    let np: i64 = tpl_prompt(prompt)
+    let np: i64 = 0 - 1     // -1: the template's prompt (no --prompt)
     let chat_mode: i64 = 0
     let tokenizer: i64 = 0
     let system: i64 = 0
@@ -133,6 +133,9 @@ fn main(args: [string]) (r: i64) {
                                     // of --serve (serve.al)
                                     let so: i64 = be_option(a, v)
                                     if so == 0 {
+                                        mut so = tpl_option(a, v)
+                                    }
+                                    if so == 0 {
                                         mut so = srv_option(a, v)
                                     }
                                     if so == 0 {
@@ -191,7 +194,7 @@ fn main(args: [string]) (r: i64) {
     if np == 0 {
         mut r = fail("the prompt has no tokens")
     }
-    if np + ntok > g_max_pos {
+    if np > 0 && np + ntok > g_max_pos {
         mut r = fail("prompt and tokens do not fit into --max-pos")
     }
     let lrows: i64 = 1
@@ -201,6 +204,16 @@ fn main(args: [string]) (r: i64) {
     // the backend reads the model; MODEL is its file from here on
     mut model = be_start(model, lrows, t0)
     let t1: i64 = __clock_ns()
+    if np < 0 && chat_mode == 0 {
+        // the template's prompt, now that the model's vocabulary is known
+        mut np = tpl_prompt(prompt)
+        if np == 0 {
+            mut r = fail("the tokens of the prompt must be given for this model: --prompt T,T,...")
+        }
+        if np + ntok > g_max_pos {
+            mut r = fail("prompt and tokens do not fit into --max-pos")
+        }
+    }
 
     if chat_mode == 1 {
         if tokenizer == 0 {
