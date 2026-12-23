@@ -1,8 +1,9 @@
 // What graph_yield_check.py runs: coroutines that yield as nodes of a
 // graph (SYNTAX.md, "Coroutines that yield"), with numbers, floats,
 // structs, strings and slices, several results, copies, small edges, a
-// graph with parameters, and a node that yields once for each value that
-// comes in.  Its argument is how many values every chain gets.  Every
+// graph with parameters, a node that yields once for each value that
+// comes in, and coroutines and a graph with ports (parameters stream<T>
+// and results stream<T>).  Its argument is how many values every chain gets.  Every
 // chain ends in one number, to which it adds its own multiple of 10^15.
 //
 // It has no import: a program with a graph gets lib/graph.al from the
@@ -107,6 +108,26 @@ graph doubled(from: chan<i64>, to: chan<i64>) {
     from |> double |> to
 }
 
+// ports: the edges it reads are its parameters stream<T>, those it writes
+// its results, and the other parameters its arguments, in any order
+coro squares(from: stream<i64>) (to: stream<i64>) {
+    for v in from { yield v * v }
+}
+
+coro scaled(k: i64, from: stream<i64>) (to: stream<Point>) {
+    for v in from { yield Point { x: v, y: v * k } }
+}
+
+coro zip2(a: stream<i64>, b: stream<i64>) (s: stream<i64>) {
+    while __chan_wait_recv(a) == 1 && __chan_wait_recv(b) == 1 {
+        yield __chan_recv(a) + __chan_recv(b)
+    }
+}
+
+graph staged(from: stream<i64>, k: i64) (to: stream<Point>) {
+    from |> scaled(k) |> to
+}
+
 fn plus(v: i64, s: i64) (r: i64) { mut r = v + s }
 fn add(p: Point, s: Point) (r: Point) { mut r = Point { x: s.x + p.x, y: s.y + p.y } }
 fn width(s: [i64]) (r: i64) {
@@ -153,6 +174,15 @@ graph yields {
 
     // a source that does not end, and a node that stops reading it
     naturals() |> first(5) |> map(|v| v + 13 * t) |> results
+
+    // ports: copies of a coroutine with ports, a graph with ports, and a
+    // coroutine that reads two edges
+    count(n) |> squares[3] |> reduce(plus, 0) |> map(|v| v + 14 * t) |> results
+    count(n) |> staged(3) |> reduce(add, Point { x: 0, y: 0 }) |> map(|p| (r: i64) { mut r = p.x + p.y + 15 * t }) |> results
+    za = chan<i64>(64)
+    zb = chan<i64>(64)
+    count(n) |> broadcast |> (za, zb)
+    (za, zb) |> zip2 |> reduce(plus, 0) |> map(|v| v + 16 * t) |> results
 
     results |> sink("stdout")
 }

@@ -2536,7 +2536,7 @@ fn eg_b_gparams() (r: i64)
         mut r = eg_str(__mem_load(g_ast_val + par * 8))
         if ty != 0 {
             mut r = eg_field_str("type", ty_name(ty))
-            if ty_kind(ty) == TYK_CHAN {
+            if gp_is_edge(ty) == 1 {
                 mut e = gp_edge_find(__mem_load(g_ast_val + par * 8))
                 if e >= 0 {
                     mut r = eg_field_num("edge", eg_chan_of_key(eg_key_of(5, e, g_gp_cur)))

@@ -270,6 +270,9 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
             mut r = dfvm_rgn_free(0)
             mut r = dfvm_ret(code_words(g_dfvm_ret_code))
         }
+    } else if k == ND_YIELD && g_dfvm_ynode > 0 {
+        mut r = dfvm_node_yield(0, __mem_load(g_ast_a + nd * 8), 0)
+        mut r = dfvm_ins(INS_POP)
     } else if k == ND_YIELD {
         mut va = __mem_load(g_ast_a + nd * 8)
         if va > 0 { mut r = dfvm_expr(va) } else { mut r = dfvm_ins(INS_PUSH_NULL) }
@@ -294,6 +297,208 @@ fn dfvm_stmt_more(nd: i64, k: i64) (r: i64)
         }
     }
     mut r = 0
+}
+
+// --- the yields of a node -------------------------------------------------
+//
+// A coroutine whose results are the edges it writes in a graph
+// (gp_yield_mark) sends what it yields to those edges when it runs as a
+// node, as a coroutine of channels sends, without a resume for each
+// value.  The closure of the node (gp_yield_closure) gives it a record
+// of lib/graph.al, GraphYield, at +64 of its frame:
+//   +0  how many edges it writes
+//   +8  the port of its last yield: a plain yield goes there
+//   +16 how many of them are read
+//   +24 in form 2 the channel it reads, else 0
+//   +32 what a value of that edge is: 0 a word, -1 a message, else the
+//       bytes of a struct or a slice on the heap
+//   +40 the node
+//   +48 for each edge it writes 24 bytes: its channel, what its values
+//       are (as +32), 1 when nobody reads it
+// Outside of a graph +64 is the port of the last __yield_to, a small
+// number, and a yield yields.  So yield v is:
+//   if record < 4096: yield v (or __yield_to)
+//   else: chan_send_b(channel of the port, v); when nobody reads it,
+//     graph_yunsent drops v, and the coroutine ends when nobody reads any
+//     of its edges; in form 2 it then takes the next value that it
+//     replaces (graph_ydrop drops it), and ends when there is none.
+
+let g_dfvm_ynode: i64 = 0   // in such a coroutine 1, 2 when it may yield
+                            //   once for each value of an edge (form 2)
+let g_dfvm_yports: i64 = 0  // how many results it has
+
+// The record at +64 of the frame of the coroutine that runs.
+fn dfvm_ny_record() (r: i64)
+{
+    mut r = dfvm_ins_builtin(BI_CORO_SELF, 0)
+    mut r = dfvm_ins_i64(64)
+    mut r = dfvm_ins(INS_I64_ADD)
+    mut r = dfvm_ins_mem(0, 0)
+}
+
+// The word +off of the record in the slot ys.
+fn dfvm_ny_word(ys: i64, off: i64) (r: i64)
+{
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, ys, "__ny_r")
+    mut r = dfvm_ins_i64(off)
+    mut r = dfvm_ins(INS_I64_ADD)
+    mut r = dfvm_ins_mem(0, 0)
+}
+
+// Form 2: take the next value of the edge that the record in the slot ys
+// names, waiting for it; at the end of that edge the coroutine ends.
+fn dfvm_ny_take(ys: i64) (r: i64)
+{
+    let top: i64 = 0
+    let got: i64 = 0
+    mut top = dfvm_loop_head()
+    mut r = dfvm_ny_word(ys, 24)
+    mut r = dfvm_ins_builtin(BI_CHAN_TAKE, 1)
+    mut r = dfvm_ins_i64(1)
+    mut r = dfvm_ins(INS_I64_EQ)
+    mut got = dfvm_br_fwd(INS_BR_IF)
+    mut r = dfvm_ny_word(ys, 24)
+    mut r = dfvm_ins_builtin(BI_CHAN_WAIT_RECV, 1)
+    mut r = dfvm_ins_i64(1)
+    mut r = dfvm_ins(INS_I64_EQ)
+    mut r = dfvm_br_back(INS_BR_IF, top)
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_ins(INS_CORO_RET)
+    mut r = dfvm_br_here(got)
+    // the value is at +40 of the frame
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, ys, "__ny_r")
+    mut r = dfvm_ins_builtin(BI_CORO_SELF, 0)
+    mut r = dfvm_ins_i64(40)
+    mut r = dfvm_ins(INS_I64_ADD)
+    mut r = dfvm_ins_mem(0, 0)
+    mut r = dfvm_ins_call(dfvm_fn_lookup(g_dfvm, "graph_ydrop"), 2)
+    mut r = dfvm_ins(INS_POP)
+}
+
+// At the start of a coroutine that may yield in form 2: as a node of
+// that form it waits for the first value before it runs.
+fn dfvm_node_pace() (r: i64)
+{
+    let ys: i64 = 0
+    let skip: i64 = 0
+    let skip2: i64 = 0
+    mut ys = dfvm_temp("__ny_r")
+    mut r = dfvm_ny_record()
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, ys, "__ny_r")
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, ys, "__ny_r")
+    mut r = dfvm_ins_i64(4096)
+    mut r = dfvm_ins(INS_I64_LT_U)
+    mut skip = dfvm_br_fwd(INS_BR_IF)
+    mut r = dfvm_ny_word(ys, 24)
+    mut skip2 = dfvm_br_fwd(INS_BR_IFZ)
+    mut r = dfvm_ny_take(ys)
+    mut r = dfvm_br_here(skip)
+    mut r = dfvm_br_here(skip2)
+}
+
+// A yield in a coroutine that may run as a node: the value val to the
+// port port.  to 0: a plain yield v, to the last port; to 1: __yield_to
+// (yield PORT <- v), whose value is v.  Leaves one value on the stack.
+fn dfvm_node_yield(port: i64, val: i64, to: i64) (r: i64)
+{
+    let ys: i64 = 0
+    let yv: i64 = 0
+    let yj: i64 = 0
+    let yp: i64 = 0
+    let plain: i64 = 0
+    let sent: i64 = 0
+    let done: i64 = 0
+    let paced: i64 = 0
+    let fixed: i64 = 0 - 1
+    mut ys = dfvm_temp("__ny_r")
+    mut yv = dfvm_temp("__ny_v")
+    mut yj = dfvm_temp("__ny_j")
+    mut yp = dfvm_temp("__ny_p")
+    if to == 1 {
+        if ast_field(port, g_ast_kind) == ND_INT {
+            mut fixed = ast_field(port, g_ast_val)
+        } else {
+            mut r = dfvm_expr(port)
+            mut r = dfvm_ins_slot(INS_POP_LOCAL, yp, "__ny_p")
+        }
+    } else if g_dfvm_yports <= 1 {
+        mut fixed = 0
+    }
+    if val > 0 { mut r = dfvm_expr(val) } else { mut r = dfvm_ins_i64(0) }
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, yv, "__ny_v")
+    mut r = dfvm_ny_record()
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, ys, "__ny_r")
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, ys, "__ny_r")
+    mut r = dfvm_ins_i64(4096)
+    mut r = dfvm_ins(INS_I64_LT_U)
+    mut plain = dfvm_br_fwd(INS_BR_IF)
+    // the port: its number into __ny_j, and the last port
+    if fixed >= 0 {
+        mut r = dfvm_ins_i64(fixed)
+    } else if to == 1 {
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, ys, "__ny_r")
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, yp, "__ny_p")
+        mut r = dfvm_ins_call(dfvm_fn_lookup(g_dfvm, "graph_yto"), 2)
+    } else {
+        mut r = dfvm_ny_word(ys, 8)
+    }
+    mut r = dfvm_ins_slot(INS_POP_LOCAL, yj, "__ny_j")
+    if fixed >= 0 && g_dfvm_yports > 1 {
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, ys, "__ny_r")
+        mut r = dfvm_ins_i64(8)
+        mut r = dfvm_ins(INS_I64_ADD)
+        mut r = dfvm_ins_i64(fixed)
+        mut r = dfvm_ins_mem(1, 0)
+    }
+    // chan_send_b(the channel of the port, v)
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, ys, "__ny_r")
+    mut r = dfvm_ins_i64(48)
+    mut r = dfvm_ins(INS_I64_ADD)
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, yj, "__ny_j")
+    mut r = dfvm_ins_i64(24)
+    mut r = dfvm_ins(INS_I64_MUL)
+    mut r = dfvm_ins(INS_I64_ADD)
+    mut r = dfvm_ins_mem(0, 0)
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, yv, "__ny_v")
+    mut r = dfvm_ins_builtin(BI_CHAN_SEND_B, 2)
+    mut r = dfvm_ins_i64(1)
+    mut r = dfvm_ins(INS_I64_EQ)
+    mut sent = dfvm_br_fwd(INS_BR_IF)
+    // nobody reads the edge: v is dropped, and when nobody reads any edge
+    // of the node, it ends
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, ys, "__ny_r")
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, yj, "__ny_j")
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, yv, "__ny_v")
+    mut r = dfvm_ins_call(dfvm_fn_lookup(g_dfvm, "graph_yunsent"), 3)
+    mut paced = dfvm_br_fwd(INS_BR_IF)
+    mut r = dfvm_ins_i64(0)
+    mut r = dfvm_ins(INS_CORO_RET)
+    mut r = dfvm_br_here(sent)
+    mut r = dfvm_br_here(paced)
+    if g_dfvm_ynode > 1 {
+        mut r = dfvm_ny_word(ys, 24)
+        mut paced = dfvm_br_fwd(INS_BR_IFZ)
+        mut r = dfvm_ny_take(ys)
+        mut r = dfvm_br_here(paced)
+    }
+    mut done = dfvm_br_fwd(INS_BR)
+    // outside of a graph
+    mut r = dfvm_br_here(plain)
+    if to == 1 {
+        if fixed >= 0 {
+            mut r = dfvm_ins_i64(fixed)
+        } else {
+            mut r = dfvm_ins_slot(INS_PUSH_LOCAL, yp, "__ny_p")
+        }
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, yv, "__ny_v")
+        mut r = dfvm_ins_builtin(BI_YIELD_TO, 2)
+        mut r = dfvm_ins(INS_POP)
+    } else {
+        mut r = dfvm_ins_slot(INS_PUSH_LOCAL, yv, "__ny_v")
+        mut r = dfvm_ins(INS_YIELD)
+    }
+    mut r = dfvm_br_here(done)
+    mut r = dfvm_ins_slot(INS_PUSH_LOCAL, yv, "__ny_v")
 }
 
 // --- several results ------------------------------------------------------
@@ -2617,9 +2822,22 @@ fn dfvm_func_body(nd: i64) (r: i64)
     if g_no_contracts == 0 && nd < g_ast_cap { mut g_dfvm_ens = __mem_load(g_fn_contract + nd * 8) }
     mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_REQUIRES)
     mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_OLD)
+    // a coroutine whose yields go to the edges of its node
+    let saved_yn: i64 = 0
+    let saved_yp: i64 = 0
+    mut saved_yn = g_dfvm_ynode
+    mut saved_yp = g_dfvm_yports
+    mut g_dfvm_ynode = 0
+    if ast_field(nd, g_ast_kind) == ND_CORO && g_gp_yfn != 0 {
+        mut g_dfvm_ynode = eg_mget(g_gp_yfn, nd)
+        mut g_dfvm_yports = dfvm_res_count(rets)
+    }
+    if g_dfvm_ynode > 1 { mut r = dfvm_node_pace() }
     if body > 0 {
         mut r = dfvm_stmt(body)
     }
+    mut g_dfvm_ynode = saved_yn
+    mut g_dfvm_yports = saved_yp
     if ast_field(nd, g_ast_kind) != ND_CORO { mut r = dfvm_contracts(g_dfvm_ens, CONTRACT_ENSURES) }
     mut g_dfvm_ens = saved_ens
     mut g_dfvm_last = saved_last

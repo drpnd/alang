@@ -144,7 +144,7 @@ def form(path):
             if 'name' not in p or 'type' not in p:
                 fail(gw, 'parameter %d: %r' % (k, p))
                 continue
-            if p['type'].startswith('chan<'):
+            if p['type'].startswith('chan<') or p['type'].startswith('stream<'):
                 c = p.get('edge')
                 if c not in gr['edges'] or g['channels'][c].get('param') != k \
                         or g['channels'][c]['name'] != p['name'] or 'cap' in g['channels'][c]:

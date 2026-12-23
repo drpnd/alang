@@ -1904,8 +1904,11 @@ fn parse_yield() (r: i64)
 
 let g_chan_var: i64 = 0     // the channels of the function: hash, type T
 let g_chan_var_n: i64 = 0
+let g_pp_rets: i64 = 0      // 1 while parse_params reads results
 
-// The variable name is declared with the type ty.
+// The variable name is declared with the type ty.  A parameter
+// stream<T> is a channel that the coroutine reads (an edge it gets in a
+// graph); a result stream<T> is a port that it yields to, no variable.
 fn chan_var_set(name: string, ty: i64) (r: i64)
 {
     let i: i64 = 0
@@ -1913,6 +1916,7 @@ fn chan_var_set(name: string, ty: i64) (r: i64)
     let is: i64 = 0
     if g_chan_var == 0 { mut g_chan_var = malloc(16384) }
     if ty_kind(ty) == TYK_CHAN { mut is = 1 }
+    if ty_kind(ty) == TYK_STREAM && g_pp_rets == 0 { mut is = 1 }
     if name != 0 {
         mut h = str_hash(name)
         // the same name again: the last declaration counts
@@ -2604,7 +2608,9 @@ fn parse_fn() (r: i64)
     if g_gx_on == 1 { mut name = g_gx_name }
     mut params = parse_params()
     if is_op('(') == 1 {
+        mut g_pp_rets = 1
         mut rets = parse_params()
+        mut g_pp_rets = 0
         mut r = unnamed_result(rets, where0)
     }
     // test fn NAME: the function test.NAME, in the program with --test

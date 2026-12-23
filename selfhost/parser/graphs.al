@@ -57,11 +57,20 @@ let g_gp_nodes: i64 = 0     //   (0: none), +16 the line, +24 how many
 let g_gp_port: i64 = 0      // ports of 16 bytes, the edge and the next
 let g_gp_ports: i64 = 1     //   port of the node; 0 ends a list.  One
                             //   table for all graphs
+let g_gp_pname: i64 = 0     // for each port the name it has in the chain
+let g_gp_pnext: i64 = 0     //   (NAME: EDGE), 0 for none; the name of the
+                            //   port that gp_port_add adds next
 let g_gp_code: i64 = 0      // the statements of its function so far, and
 let g_gp_last: i64 = 0      //   the last
 let g_gp_ecall: i64 = 0     // for every edge the call of graph_edge that
                             //   describes it (0 for a parameter)
-let g_gp_params: i64 = 0    // the parameters of the graph (parse_params)
+let g_gp_params: i64 = 0    // the parameters of the graph (parse_params);
+                            //   for one with ports, those that are edges
+                            //   first: its streams, its results, then the
+                            //   values (gp_parse_params)
+let g_gp_din: i64 = 0       // a graph with ports (stream<T> parameters
+let g_gp_dout: i64 = 0      //   and results): how many edges it reads and
+                            //   writes; -1 for a graph of chan<T>
 let g_gp_pck: i64 = 0       // the closures of parts, 48 bytes each: the
 let g_gp_pcks: i64 = 0      //   call of graph_part, the closure, the kind
 let g_gp_pck_cap: i64 = 0   //   of the part, the types of the edges it
@@ -76,7 +85,8 @@ let g_gp_rcoro: i64 = 0     // for every route two words: 1 when its
 //   +0 name, +8 line, +16 where, +24 edge, +32 edges, +40 node, +48 nodes,
 //   +56 st, +64 nst, +72 nat, +80 eat, +88 use, +96 nuse, +104 kw,
 //   +112 open, +120 close, +128 code, +136 last, +144 params, +152 ecall,
-//   +160 pat, +168 npat, +200 how many nodes of graphs it is,
+//   +160 pat, +168 npat, +176 din, +184 dout,
+//   +200 how many nodes of graphs it is,
 //   +208 for gp_walk: 1 while its nodes are looked at, 2 afterwards
 let g_gp_graph: i64 = 0
 let g_gp_graphs: i64 = 0
@@ -138,6 +148,8 @@ fn gp_keep() (r: i64)
         __mem_store(p + 152, g_gp_ecall)
         __mem_store(p + 160, g_gp_pat)
         __mem_store(p + 168, g_gp_npat)
+        __mem_store(p + 176, g_gp_din)
+        __mem_store(p + 184, g_gp_dout)
     }
     mut r = 0
 }
@@ -178,6 +190,8 @@ fn gp_load(g: i64) (r: i64)
     mut g_gp_ecall = __mem_load(p + 152)
     mut g_gp_pat = __mem_load(p + 160)
     mut g_gp_npat = __mem_load(p + 168)
+    mut g_gp_din = __mem_load(p + 176)
+    mut g_gp_dout = __mem_load(p + 184)
     mut r = 0
 }
 
@@ -188,6 +202,7 @@ fn gp_new(name: string, line: i64) (r: i64)
     if g_gp_graph == 0 {
         mut g_gp_graph = malloc(262144)
         mut g_gp_port = malloc(131072)
+        mut g_gp_pname = malloc(65536)
     }
     if g_gp_graphs >= 1024 {
         mut r = error_at(line, "too many graphs in one program (limit 1024)", name)
@@ -217,6 +232,8 @@ fn gp_new(name: string, line: i64) (r: i64)
     mut g_gp_code = 0
     mut g_gp_last = 0
     mut g_gp_params = 0
+    mut g_gp_din = 0 - 1
+    mut g_gp_dout = 0 - 1
     mut r = gp_keep()
     mut r = g_gp_cur
 }
@@ -344,6 +361,7 @@ fn gp_port_add(a: i64, e: i64) (r: i64)
     } else {
         __mem_store(g_gp_port + g_gp_ports * 16, e)
         __mem_store(g_gp_port + g_gp_ports * 16 + 8, 0)
+        __mem_store(g_gp_pname + g_gp_ports * 8, g_gp_pnext)
         if p == 0 {
             __mem_store(a, g_gp_ports)
         } else {
@@ -352,6 +370,7 @@ fn gp_port_add(a: i64, e: i64) (r: i64)
         }
         mut g_gp_ports = g_gp_ports + 1
     }
+    mut g_gp_pnext = 0
     mut r = 0
 }
 
@@ -708,7 +727,16 @@ fn gp_parse_chain() (r: i64)
         if many == 1 || e >= 0 {
             mut p = 1
             while p == 1 {
+                // (NAME: EDGE, ...): the port of the node that the edge is
+                if many == 1 && cur_type() == TK_IDENT && tok_is_op(g_tok_idx + 1, ':') == 1 {
+                    mut g_gp_pnext = cur_val()
+                    mut r = advance()
+                    mut r = advance()
+                    mut e = 0 - 1
+                    if cur_type() == TK_IDENT { mut e = gp_edge_find(cur_val()) }
+                }
                 if e < 0 {
+                    mut g_gp_pnext = 0
                     if cur_type() == TK_IDENT {
                         mut r = error_at(line, "there is no edge with this name (NAME = chan<TYPE>(SIZE) declares one)", cur_val())
                     } else {
@@ -804,24 +832,95 @@ fn gp_directions() (r: i64)
     mut r = 0
 }
 
+// 1 when the type t is an edge of a parameter: chan<T>, or stream<T> of
+// a graph or a coroutine with ports.
+fn gp_is_edge(t: i64) (r: i64)
+{
+    mut r = 0
+    if ty_kind(t) == TYK_CHAN || ty_kind(t) == TYK_STREAM { mut r = 1 }
+}
+
+// The list l with the cell of the list item c behind it (c: a cell of
+// a list of parameters); last is its last cell, at address a.
+fn gp_cell_add(l: i64, a: i64, c: i64) (r: i64)
+{
+    let w: i64 = 0
+    mut w = emit_stmtlist(__mem_load(g_ast_a + c * 8), 0)
+    mut r = l
+    if l == 0 {
+        mut r = w
+    } else {
+        __mem_store(g_ast_b + __mem_load(a) * 8, w)
+    }
+    __mem_store(a, w)
+}
+
 // The parameters of the open graph: those that are edges come first, and
-// are its first edges.
-fn gp_parse_params(params: i64, line: i64) (r: i64)
+// are its first edges.  A graph with ports declares the edges it reads
+// as parameters stream<T> and those it writes as results stream<T>: its
+// list of parameters becomes the streams, the results, then the values,
+// which is the order of the parameters of its function NAME.graph.
+fn gp_parse_params(params: i64, rets: i64, line: i64) (r: i64)
 {
     let p: i64 = 0
     let par: i64 = 0
     let ty: i64 = 0
     let rest: i64 = 0
+    let chans: i64 = 0
+    let streams: i64 = 0
+    let list: i64 = 0
+    let at: i64 = 0
+    let way: i64 = 0
+    mut at = malloc(8)
     mut g_gp_params = params
     mut p = params
     while p > 0 {
         mut par = __mem_load(g_ast_a + p * 8)
         mut ty = __mem_load(g_ast_a + par * 8)
+        if ty_kind(ty) == TYK_CHAN { mut chans = chans + 1 }
+        if ty_kind(ty) == TYK_STREAM { mut streams = streams + 1 }
+        mut p = __mem_load(g_ast_b + p * 8)
+    }
+    if rets != 0 || streams > 0 {
+        if chans > 0 {
+            mut r = error_at(line, "a graph gets its edges as parameters stream<T> and results stream<T>, or all as parameters chan<T>, not both", g_gp_name)
+        }
+        // the streams, the results, then the values
+        mut g_gp_din = 0
+        mut g_gp_dout = 0
+        while way < 3 {
+            mut p = params
+            if way == 1 { mut p = rets }
+            while p > 0 {
+                mut par = __mem_load(g_ast_a + p * 8)
+                mut ty = __mem_load(g_ast_a + par * 8)
+                if way == 1 {
+                    if ty_kind(ty) != TYK_STREAM {
+                        mut r = error_at(line, "a result of a graph is an edge that it writes: NAME: stream<TYPE>", __mem_load(g_ast_val + par * 8))
+                    }
+                    mut list = gp_cell_add(list, at, p)
+                    mut g_gp_dout = g_gp_dout + 1
+                } else if way == 0 && ty_kind(ty) == TYK_STREAM {
+                    mut list = gp_cell_add(list, at, p)
+                    mut g_gp_din = g_gp_din + 1
+                } else if way == 2 && ty_kind(ty) != TYK_STREAM {
+                    mut list = gp_cell_add(list, at, p)
+                }
+                mut p = __mem_load(g_ast_b + p * 8)
+            }
+            mut way = way + 1
+        }
+        mut g_gp_params = list
+    }
+    mut p = g_gp_params
+    while p > 0 {
+        mut par = __mem_load(g_ast_a + p * 8)
+        mut ty = __mem_load(g_ast_a + par * 8)
         if ty == 0 {
-            mut r = error_at(line, "a parameter of a graph needs a type: chan<TYPE> for an edge", __mem_load(g_ast_val + par * 8))
+            mut r = error_at(line, "a parameter of a graph needs a type: stream<TYPE> or chan<TYPE> for an edge", __mem_load(g_ast_val + par * 8))
             mut ty = TY_I64
         }
-        if ty_kind(ty) == TYK_CHAN {
+        if gp_is_edge(ty) == 1 {
             if rest == 1 {
                 mut r = error_at(line, "the edges come first among the parameters of a graph: those it reads, those it writes, then its arguments", __mem_load(g_ast_val + par * 8))
             }
@@ -838,46 +937,81 @@ fn gp_parse_params(params: i64, line: i64) (r: i64)
 }
 
 // The places of the names of the parameters of the open graph, for
-// --emit-graph: after the word graph (the token kw) and the name comes
-// ( NAME: TYPE, NAME: TYPE ), and a name is what follows ( or a comma
-// that is in no other parentheses.
-fn gp_param_places(kw: i64) (r: i64)
+// --emit-graph, in the order of g_gp_params: after the word graph (the
+// token kw) and the name comes ( NAME: TYPE, NAME: TYPE ), and for a
+// graph with results a second ( ... ); a name is what follows ( or a
+// comma that is in no other parentheses.  The K-th name of a list is that
+// of its K-th parameter.
+fn gp_param_places(kw: i64, params: i64, rets: i64) (r: i64)
 {
     let t: i64 = 0
     let depth: i64 = 0
     let first: i64 = 1
     let ty: i64 = 0
     let v: i64 = 0
+    let lists: i64 = 0
+    let cell: i64 = 0
+    let seen: i64 = 0
+    let nseen: i64 = 0
+    let p: i64 = 0
+    let k: i64 = 0
+    mut seen = malloc(64 * 24)
     mut t = kw + 1
     if __mem_load(g_tok_type + t * 8) == TK_IDENT { mut t = t + 1 }
-    if __mem_load(g_tok_type + t * 8) == TK_OP {
-        if __mem_load(g_tok_val + t * 8) == '(' { mut depth = 1 }
-    }
-    mut t = t + 1
-    while depth > 0 {
-        mut ty = __mem_load(g_tok_type + t * 8)
-        mut v = __mem_load(g_tok_val + t * 8)
-        if ty == TK_EOF { mut depth = 0 }
-        if ty == TK_OP {
-            if v == '(' || v == '[' { mut depth = depth + 1 }
-            if v == ')' || v == ']' { mut depth = depth - 1 }
-            if v == ',' && depth == 1 { mut first = 1 }
+    mut cell = params
+    while lists < 2 {
+        mut depth = 0
+        if __mem_load(g_tok_type + t * 8) == TK_OP {
+            if __mem_load(g_tok_val + t * 8) == '(' { mut depth = 1 }
         }
-        if ty == TK_IDENT && depth == 1 {
-            if first == 1 && g_gp_npat < 64 {
-                mut r = gp_span(g_gp_pat + g_gp_npat * 16, t, t)
-                mut g_gp_npat = g_gp_npat + 1
-            }
-            mut first = 0
-        }
+        if depth == 0 { mut lists = 2 }
         mut t = t + 1
+        mut first = 1
+        while depth > 0 {
+            mut ty = __mem_load(g_tok_type + t * 8)
+            mut v = __mem_load(g_tok_val + t * 8)
+            if ty == TK_EOF { mut depth = 0 }
+            if ty == TK_OP {
+                if v == '(' || v == '[' { mut depth = depth + 1 }
+                if v == ')' || v == ']' { mut depth = depth - 1 }
+                if v == ',' && depth == 1 { mut first = 1 }
+            }
+            if ty == TK_IDENT && depth == 1 {
+                if first == 1 && cell > 0 && nseen < 64 {
+                    __mem_store(seen + nseen * 24, __mem_load(g_ast_a + cell * 8))
+                    mut r = gp_span(seen + nseen * 24 + 8, t, t)
+                    mut nseen = nseen + 1
+                    mut cell = __mem_load(g_ast_b + cell * 8)
+                }
+                mut first = 0
+            }
+            mut t = t + 1
+        }
+        mut lists = lists + 1
+        mut cell = rets
+    }
+    // in the order of the parameters of the graph
+    mut p = g_gp_params
+    while p > 0 && g_gp_npat < 64 {
+        mut k = 0
+        __mem_store(g_gp_pat + g_gp_npat * 16, 0)
+        __mem_store(g_gp_pat + g_gp_npat * 16 + 8, 0)
+        while k < nseen {
+            if __mem_load(seen + k * 24) == __mem_load(g_ast_a + p * 8) {
+                __mem_store(g_gp_pat + g_gp_npat * 16, __mem_load(seen + k * 24 + 8))
+                __mem_store(g_gp_pat + g_gp_npat * 16 + 8, __mem_load(seen + k * 24 + 16))
+            }
+            mut k = k + 1
+        }
+        mut g_gp_npat = g_gp_npat + 1
+        mut p = __mem_load(g_ast_b + p * 8)
     }
     mut r = 0
 }
 
 // The statements between the braces of the graph named name, whose word
 // graph is the token kw.
-fn gp_parse(name: string, line: i64, params: i64, kw: i64) (r: i64)
+fn gp_parse(name: string, line: i64, params: i64, rets: i64, kw: i64) (r: i64)
 {
     let at: i64 = 0
     if gp_find(name) >= 0 {
@@ -885,8 +1019,8 @@ fn gp_parse(name: string, line: i64, params: i64, kw: i64) (r: i64)
     }
     mut r = gp_new(name, line)
     mut g_gp_kw = kw
-    mut r = gp_param_places(kw)
-    mut r = gp_parse_params(params, line)
+    mut r = gp_parse_params(params, rets, line)
+    mut r = gp_param_places(kw, params, rets)
     mut g_gp_open = __mem_load(g_tok_end + (g_tok_idx - 1) * 8)
     let kind: i64 = 0
     while is_op('}') == 0 && cur_type() != TK_EOF {
@@ -1030,6 +1164,116 @@ fn gp_yield_form(nd: i64, f: i64, n: i64, nin: i64, nout: i64) (r: i64)
     }
 }
 
+// A coroutine with ports (form 3) reads the edges that are its parameters
+// stream<T>, in their order, writes those that are its results stream<T>,
+// and its other parameters are the arguments of the node, in their order,
+// wherever they stand among the streams.  The node nd is the coroutine f
+// and reads nin edges and writes nout: 3 when f has a parameter stream<T>
+// (after a message when the ports do not fit), else 0.
+fn gp_port_form(nd: i64, f: i64, nin: i64, nout: i64) (r: i64)
+{
+    let l: i64 = 0
+    let par: i64 = 0
+    let ty: i64 = 0
+    let ns: i64 = 0
+    let nc: i64 = 0
+    let nv: i64 = 0
+    let nres: i64 = 0
+    let bad: i64 = 0
+    let p: i64 = 0
+    let line: i64 = 0
+    mut line = __mem_load(nd + 16)
+    mut r = 0
+    mut l = __mem_load(g_ast_a + f * 8)
+    while l > 0 {
+        mut par = __mem_load(g_ast_a + l * 8)
+        mut ty = __mem_load(g_ast_a + par * 8)
+        if ty_kind(ty) == TYK_STREAM {
+            mut ns = ns + 1
+        } else if ty_kind(ty) == TYK_CHAN {
+            mut nc = nc + 1
+        } else {
+            mut nv = nv + 1
+        }
+        mut l = __mem_load(g_ast_b + l * 8)
+    }
+    if ns > 0 {
+        mut r = 3
+        if nc > 0 {
+            mut bad = error_at(line, "a coroutine with ports gets the edges it reads as parameters stream<T> and writes its results stream<T>, so no parameter of it is a chan<T>", __mem_load(nd))
+        }
+        mut l = __mem_load(g_ast_b + f * 8)
+        while l > 0 {
+            mut par = __mem_load(g_ast_a + l * 8)
+            if ty_kind(__mem_load(g_ast_a + par * 8)) != TYK_STREAM {
+                mut bad = error_at(line, "a coroutine with ports writes the edges that are its results: NAME: stream<TYPE>", __mem_load(g_ast_val + par * 8))
+            }
+            mut nres = nres + 1
+            mut l = __mem_load(g_ast_b + l * 8)
+        }
+        if ns != nin || nres != nout || nv != gp_count(__mem_load(nd + 32)) {
+            mut bad = error_at(line, "the ports of this node do not fit: the edges it reads are the parameters stream<T> of the coroutine, those it writes its results, and its arguments the other parameters", __mem_load(nd))
+            mut bad = err_puts("  the node reads ")
+            mut bad = err_num(nin)
+            mut bad = err_puts(", writes ")
+            mut bad = err_num(nout)
+            mut bad = err_puts(" and has ")
+            mut bad = err_num(gp_count(__mem_load(nd + 32)))
+            mut bad = err_puts(" arguments; the coroutine reads ")
+            mut bad = err_num(ns)
+            mut bad = err_puts(", writes ")
+            mut bad = err_num(nres)
+            mut bad = err_puts(" and has ")
+            mut bad = err_num(nv)
+            mut bad = err_puts(" other parameters\n")
+        } else {
+            // the types of the edges
+            mut p = __mem_load(nd + 40)
+            mut l = __mem_load(g_ast_a + f * 8)
+            while l > 0 {
+                mut par = __mem_load(g_ast_a + l * 8)
+                mut ty = __mem_load(g_ast_a + par * 8)
+                if ty_kind(ty) == TYK_STREAM {
+                    mut bad = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), ty_of(ty))
+                    mut p = __mem_load(g_gp_port + p * 16 + 8)
+                }
+                mut l = __mem_load(g_ast_b + l * 8)
+            }
+            mut p = __mem_load(nd + 48)
+            mut l = __mem_load(g_ast_b + f * 8)
+            while p > 0 && l > 0 {
+                mut par = __mem_load(g_ast_a + l * 8)
+                mut bad = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), ty_of(__mem_load(g_ast_a + par * 8)))
+                mut l = __mem_load(g_ast_b + l * 8)
+                mut p = __mem_load(g_gp_port + p * 16 + 8)
+            }
+        }
+    }
+}
+
+// The coroutines whose yields send to the edges of their node
+// (dfvm_func_body): by the syntax node of the coroutine, 1.
+let g_gp_yfn: i64 = 0
+
+// The coroutine f is a node whose results are the edges it writes: its
+// yields send to them when it runs as a node (gp_yield_closure).  2 when
+// no parameter of it is a channel, so that it may yield once for each
+// value of an edge (form 2), else 1.
+fn gp_yield_mark(f: i64) (r: i64)
+{
+    let l: i64 = 0
+    let k: i64 = 0
+    let v: i64 = 2
+    if g_gp_yfn == 0 { mut g_gp_yfn = eg_mnew() }
+    mut l = __mem_load(g_ast_a + f * 8)
+    while l > 0 {
+        mut k = ty_kind(__mem_load(g_ast_a + __mem_load(g_ast_a + l * 8) * 8))
+        if k == TYK_CHAN || k == TYK_STREAM { mut v = 1 }
+        mut l = __mem_load(g_ast_b + l * 8)
+    }
+    mut r = eg_mput(g_gp_yfn, f, v)
+}
+
 // The node nd is the coroutine f that yields, in form 1 or 2: its
 // parameters and its results against the edges.
 fn gp_check_yields(nd: i64, f: i64, form: i64) (r: i64)
@@ -1098,12 +1342,16 @@ fn gp_check_node(nd: i64, f: i64) (r: i64)
     mut r = 0
     if __mem_load(g_ast_kind + f * 8) == ND_CORO {
         mut n = gp_count(params)
-        // a coroutine that yields: its results are the edges it writes
-        mut form = gp_yield_form(nd, f, n, nin, nout)
+        // a coroutine with ports: parameters stream<T> and results
+        // stream<T>; or one that yields: its results are the edges it
+        // writes
+        mut form = gp_port_form(nd, f, nin, nout)
+        if form == 0 { mut form = gp_yield_form(nd, f, n, nin, nout) }
         __mem_store(nd + 88, form)
-        if form > 0 {
+        if form == 1 || form == 2 {
             mut r = gp_check_yields(nd, f, form)
         }
+        if form > 0 && nout > 0 { mut r = gp_yield_mark(f) }
         if form == 0 && n != nin + nout + gp_count(__mem_load(nd + 32)) {
             mut r = gp_count_error(nd, nin, nout, gp_count(__mem_load(nd + 32)), n)
             if gp_count(__mem_load(g_ast_b + f * 8)) > 0 {
@@ -1233,7 +1481,7 @@ fn gp_check_use(nd: i64, g: i64) (r: i64)
             while p > 0 {
                 mut par = __mem_load(g_ast_a + params * 8)
                 mut ty = __mem_load(g_ast_a + par * 8)
-                if ty_kind(ty) == TYK_CHAN {
+                if gp_is_edge(ty) == 1 {
                     // edge k of the graph: read there, or written
                     mut ge = __mem_load(rec + 24) + k * 48
                     mut ok = 0
@@ -1260,7 +1508,7 @@ fn gp_check_use(nd: i64, g: i64) (r: i64)
         // the rest are its arguments
         while params != 0 {
             mut par = __mem_load(g_ast_a + params * 8)
-            if ty_kind(__mem_load(g_ast_a + par * 8)) == TYK_CHAN {
+            if gp_is_edge(__mem_load(g_ast_a + par * 8)) == 1 {
                 mut r = error_at(__mem_load(nd + 16), "this parameter gets an argument of the node, not an edge: the edges come first", __mem_load(g_ast_val + par * 8))
             }
             mut params = __mem_load(g_ast_b + params * 8)
@@ -1332,7 +1580,7 @@ fn gp_check_spawn(nd: i64) (r: i64)
         while p > 0 {
             mut par = __mem_load(g_ast_a + params * 8)
             mut ty = __mem_load(g_ast_a + par * 8)
-            if ty_kind(ty) == TYK_CHAN {
+            if ty_kind(ty) == TYK_CHAN || (ok == 2 && ty_kind(ty) == TYK_STREAM) {
                 if ok == 2 {
                     mut ge = __mem_load(rec + 24) + k * 48
                     if __mem_load(ge + 24) == 0 {
@@ -1351,7 +1599,7 @@ fn gp_check_spawn(nd: i64) (r: i64)
         while params != 0 {
             mut par = __mem_load(g_ast_a + params * 8)
             mut ty = __mem_load(g_ast_a + par * 8)
-            if ty_kind(ty) == TYK_CHAN {
+            if gp_is_edge(ty) == 1 {
                 mut r = error_at(line, "this parameter gets an argument of the node, not an edge: the edges come first", __mem_load(g_ast_val + par * 8))
             }
             if __mem_load(g_ast_b + params * 8) == 0 {
@@ -1373,6 +1621,171 @@ fn gp_check_spawn(nd: i64) (r: i64)
         }
     }
     mut r = 0
+}
+
+// --- ports by name ---
+//
+// In a chain (NAME: EDGE, ...) names the port of the node that each edge
+// is: classify(5) |> (small: s, big: b).  The names are those of the
+// node's coroutine or graph: the edges it reads are its parameters
+// stream<T> (or its first parameters), those it writes its results (or
+// the parameters after those it reads).  The ports of the node then go
+// into the order of those names.
+
+// The names of the parameters of the list l, from the k-th on, n of them;
+// with streams 1 only those that are stream<T>.  Into the array at.
+fn gp_names_of(l: i64, k: i64, n: i64, streams: i64, at: i64) (r: i64)
+{
+    let i: i64 = 0
+    let par: i64 = 0
+    mut r = 0
+    while l > 0 && r < n && r < 64 {
+        mut par = __mem_load(g_ast_a + l * 8)
+        if streams == 0 || ty_kind(__mem_load(g_ast_a + par * 8)) == TYK_STREAM {
+            if i >= k {
+                __mem_store(at + r * 8, __mem_load(g_ast_val + par * 8))
+                mut r = r + 1
+            }
+            mut i = i + 1
+        }
+        mut l = __mem_load(g_ast_b + l * 8)
+    }
+}
+
+// 1 when a port of the list that begins with p has a name.
+fn gp_named(p: i64) (r: i64)
+{
+    mut r = 0
+    while p > 0 {
+        if __mem_load(g_gp_pname + p * 8) != 0 { mut r = 1 }
+        mut p = __mem_load(g_gp_port + p * 16 + 8)
+    }
+}
+
+// The ports at address a (+40 or +48 of the node nd) into the order of
+// the n names at names.
+fn gp_order_list(nd: i64, a: i64, names: i64, n: i64) (r: i64)
+{
+    let p: i64 = 0
+    let arr: i64 = 0
+    let pos: i64 = 0
+    let m: i64 = 0
+    let i: i64 = 0
+    let j: i64 = 0
+    let k: i64 = 0
+    let nm: i64 = 0
+    let bad: i64 = 0
+    mut r = 0
+    mut arr = malloc(64 * 16)
+    mut p = __mem_load(a)
+    while p > 0 && m < 64 {
+        mut nm = __mem_load(g_gp_pname + p * 8)
+        mut k = 0 - 1
+        if nm == 0 {
+            mut r = error_at(__mem_load(nd + 16), "name every edge of the parentheses (NAME: EDGE) or none", __mem_load(nd))
+            mut bad = 1
+        } else {
+            mut j = 0
+            while j < n {
+                if my_str_eq(__mem_load(names + j * 8), nm) == 1 { mut k = j }
+                mut j = j + 1
+            }
+            if k < 0 {
+                mut r = error_at(__mem_load(nd + 16), "the node has no port of this name: the edges it reads are its parameters stream<T>, those it writes its results", nm)
+                mut bad = 1
+            }
+            mut i = 0
+            while i < m {
+                if __mem_load(arr + i * 16 + 8) == k && k >= 0 {
+                    mut r = error_at(__mem_load(nd + 16), "two edges have the same port of the node", nm)
+                    mut bad = 1
+                }
+                mut i = i + 1
+            }
+        }
+        __mem_store(arr + m * 16, p)
+        __mem_store(arr + m * 16 + 8, k)
+        mut m = m + 1
+        mut p = __mem_load(g_gp_port + p * 16 + 8)
+    }
+    if bad == 0 && m > 0 {
+        // in the order of the names
+        mut i = 1
+        while i < m {
+            mut j = i
+            while j > 0 && __mem_load(arr + (j - 1) * 16 + 8) > __mem_load(arr + j * 16 + 8) {
+                mut p = __mem_load(arr + j * 16)
+                mut k = __mem_load(arr + j * 16 + 8)
+                __mem_store(arr + j * 16, __mem_load(arr + (j - 1) * 16))
+                __mem_store(arr + j * 16 + 8, __mem_load(arr + (j - 1) * 16 + 8))
+                __mem_store(arr + (j - 1) * 16, p)
+                __mem_store(arr + (j - 1) * 16 + 8, k)
+                mut j = j - 1
+            }
+            mut i = i + 1
+        }
+        __mem_store(a, __mem_load(arr))
+        mut i = 0
+        while i < m {
+            mut p = __mem_load(arr + i * 16)
+            if i + 1 < m {
+                __mem_store(g_gp_port + p * 16 + 8, __mem_load(arr + (i + 1) * 16))
+            } else {
+                __mem_store(g_gp_port + p * 16 + 8, 0)
+            }
+            mut i = i + 1
+        }
+    }
+}
+
+// The ports of the node nd by their names, when the chain names them; f is
+// its function (0: none) and g its graph (-1: none).
+fn gp_order_ports(nd: i64, f: i64, g: i64) (r: i64)
+{
+    let names: i64 = 0
+    let n: i64 = 0
+    let nin: i64 = 0
+    let nout: i64 = 0
+    let params: i64 = 0
+    let rets: i64 = 0
+    let streams: i64 = 0
+    let way: i64 = 0
+    let ok: i64 = 0
+    mut r = 0
+    if gp_named(__mem_load(nd + 40)) + gp_named(__mem_load(nd + 48)) > 0 {
+        mut names = malloc(64 * 8)
+        mut nin = gp_port_count(__mem_load(nd + 40))
+        mut nout = gp_port_count(__mem_load(nd + 48))
+        if (__mem_load(nd + 56) & 2) == 0 {
+            if f > 0 {
+                if __mem_load(g_ast_kind + f * 8) == ND_CORO {
+                    mut ok = 1
+                    mut params = __mem_load(g_ast_a + f * 8)
+                    mut rets = __mem_load(g_ast_b + f * 8)
+                    if gp_names_of(params, 0, 64, 1, names) > 0 { mut streams = 1 }
+                }
+            } else if g >= 0 {
+                mut ok = 1
+                mut params = __mem_load(g_gp_graph + g * 256 + 144)
+            }
+        }
+        if ok == 0 {
+            mut r = error_at(__mem_load(nd + 16), "only the edges of a coroutine or a graph have names in a chain (NAME: EDGE)", __mem_load(nd))
+        }
+        while way < 2 && ok == 1 {
+            if gp_named(__mem_load(nd + 40 + way * 8)) == 1 {
+                if way == 0 {
+                    mut n = gp_names_of(params, 0, nin, streams, names)
+                } else if rets != 0 {
+                    mut n = gp_names_of(rets, 0, nout, 0, names)
+                } else {
+                    mut n = gp_names_of(params, nin, nout, 0, names)
+                }
+                mut r = gp_order_list(nd, nd + 40 + way * 8, names, n)
+            }
+            mut way = way + 1
+        }
+    }
 }
 
 // Look at the nodes of the open graph: what each one is, and what that
@@ -1397,6 +1810,7 @@ fn gp_check(before: i64) (r: i64)
         mut nd = g_gp_node + i * 96
         mut f = gp_function(__mem_load(nd))
         mut g = gp_find(__mem_load(nd))
+        mut r = gp_order_ports(nd, f, g)
         if (__mem_load(nd + 56) & 2) == 2 {
             mut r = gp_check_spawn(nd)
             mut f = 0 - 1
@@ -1432,7 +1846,22 @@ fn gp_check(before: i64) (r: i64)
     mut i = 0
     while i < g_gp_edges {
         mut e = g_gp_edge + i * 48
-        if __mem_load(e + 40) == 0 {
+        if __mem_load(e + 40) == 0 && g_gp_din >= 0 {
+            // a graph with ports: it reads its streams, writes its results
+            if i < g_gp_din {
+                if __mem_load(e + 24) > 0 {
+                    mut r = error_at(g_gp_line, "a graph reads the edges that are its parameters stream<T>, and this one is written in it (the edges it writes are its results)", __mem_load(e))
+                } else if __mem_load(e + 32) == 0 {
+                    mut r = error_at(g_gp_line, "no node of the graph uses this parameter", __mem_load(e))
+                }
+            } else {
+                if __mem_load(e + 32) > 0 {
+                    mut r = error_at(g_gp_line, "a graph writes the edges that are its results, and this one is read in it (the edges it reads are its parameters stream<T>)", __mem_load(e))
+                } else if __mem_load(e + 24) == 0 {
+                    mut r = error_at(g_gp_line, "no node of the graph writes this result", __mem_load(e))
+                }
+            }
+        } else if __mem_load(e + 40) == 0 {
             if __mem_load(e + 24) > 0 {
                 if __mem_load(e + 32) > 0 {
                     mut r = error_at(g_gp_line, "a graph reads an edge that is its parameter, or writes it, not both", __mem_load(e))
@@ -1757,9 +2186,16 @@ fn gp_closure(nd: i64, name: string, co: i64) (r: i64)
 }
 
 // The closure that makes the coroutine of a copy of node i, a coroutine
-// that yields (gp_yield_form): || graph_part(11, graph.nI,
-// __coro_create(NAME, the channels it reads, its arguments), FORM - 1),
-// the channels in form 1 only.
+// that yields (gp_yield_form) or one with ports (gp_port_form):
+//   || graph_yielder(__coro_create(NAME, ...), graph.nI, PACE)
+// The arguments of __coro_create: in form 1 the channels it reads, then
+// the arguments of the node; in form 2 the arguments; in form 3 for each
+// parameter stream<T> the channel of the next edge it reads, for each
+// other one the next argument.  graph_yielder gives the coroutine the
+// channels of the edges it writes (lib/graph.al): its yields send to them
+// (dfvm_node_yield).  PACE is 1 in form 2, whose coroutine yields once for
+// each value of the edge it reads.  A coroutine with ports that writes no
+// edge is the coroutine alone.
 fn gp_yield_closure(i: i64) (r: i64)
 {
     let nd: i64 = 0
@@ -1771,26 +2207,49 @@ fn gp_yield_closure(i: i64) (r: i64)
     let c: i64 = 0
     let nv: string = 0
     let ev: string = 0
+    let form: i64 = 0
+    let f: i64 = 0
+    let l: i64 = 0
+    let a: i64 = 0
+    let par: i64 = 0
     mut nd = g_gp_node + i * 96
+    mut form = __mem_load(nd + 88)
     mut nv = gp_node_var(i)
     mut fr = gp_free_add(__mem_load(nd + 64), nv)
     mut head = emit_stmtlist(emit_ident(__mem_load(nd)), 0)
     mut last = head
-    if __mem_load(nd + 88) == 1 {
+    if form == 1 || form == 3 {
         mut p = __mem_load(nd + 40)
-        while p > 0 {
-            mut ev = gp_edge_var(__mem_load(g_gp_port + p * 16))
-            mut fr = gp_free_add(fr, ev)
-            mut w = emit_stmtlist(emit_call("graph_reads", gp_args(emit_ident(ev), 0, 0)), 0)
+        mut a = __mem_load(nd + 32)
+        mut f = gp_function(__mem_load(nd))
+        mut l = __mem_load(g_ast_a + f * 8)
+        while (form == 1 && p > 0) || (form == 3 && l > 0) {
+            mut par = 0
+            if form == 3 { mut par = __mem_load(g_ast_a + l * 8) }
+            if form == 1 || ty_kind(__mem_load(g_ast_a + par * 8)) == TYK_STREAM {
+                mut ev = gp_edge_var(__mem_load(g_gp_port + p * 16))
+                mut fr = gp_free_add(fr, ev)
+                mut w = emit_stmtlist(emit_call("graph_reads", gp_args(emit_ident(ev), 0, 0)), 0)
+                mut p = __mem_load(g_gp_port + p * 16 + 8)
+            } else {
+                // a new cell: the list of the node stays as it is, for
+                // --emit-graph
+                mut w = emit_stmtlist(__mem_load(g_ast_a + a * 8), 0)
+                mut a = __mem_load(g_ast_b + a * 8)
+            }
             __mem_store(g_ast_b + last * 8, w)
             mut last = w
-            mut p = __mem_load(g_gp_port + p * 16 + 8)
+            if form == 3 { mut l = __mem_load(g_ast_b + l * 8) }
         }
     }
-    __mem_store(g_ast_b + last * 8, __mem_load(nd + 32))
+    if form != 3 { __mem_store(g_ast_b + last * 8, __mem_load(nd + 32)) }
     mut c = emit_call("__coro_create", head)
     __mem_store(g_ast_line + c * 8, __mem_load(nd + 16))
-    mut c = emit_call("graph_part", emit_stmtlist(emit_int(11), gp_args(emit_ident(nv), c, emit_int(__mem_load(nd + 88) - 1))))
+    if __mem_load(nd + 48) != 0 {
+        mut w = 0
+        if form == 2 { mut w = 1 }
+        mut c = emit_call("graph_yielder", gp_args(c, emit_ident(nv), emit_int(w)))
+    }
     mut r = gp_closure_of(nd, c, fr)
 }
 
@@ -3239,7 +3698,7 @@ fn gp_write() (r: i64)
         mut par = __mem_load(g_ast_a + p * 8)
         mut ty = __mem_load(g_ast_a + par * 8)
         if ty == 0 { mut ty = TY_I64 }
-        if ty_kind(ty) == TYK_CHAN { mut ty = TY_I64 }
+        if gp_is_edge(ty) == 1 { mut ty = TY_I64 }
         mut w = emit_stmtlist(emit_param(__mem_load(g_ast_val + par * 8), ty), 0)
         if params == 0 {
             mut params = w
@@ -3285,7 +3744,7 @@ fn gp_write_call() (r: i64)
         mut par = __mem_load(g_ast_a + p * 8)
         mut ty = __mem_load(g_ast_a + par * 8)
         if ty == 0 { mut ty = TY_I64 }
-        if ty_kind(ty) == TYK_CHAN { mut ok = 0 }
+        if gp_is_edge(ty) == 1 { mut ok = 0 }
         mut w = emit_stmtlist(emit_param(__mem_load(g_ast_val + par * 8), ty), 0)
         if params == 0 {
             mut params = w
@@ -3428,6 +3887,7 @@ fn parse_graph() (r: i64)
     let t: i64 = 0
     let kw: i64 = 0
     let params: i64 = 0
+    let rets: i64 = 0
     mut line = cur_line()
     mut t = g_tok_idx + 1
     if __mem_load(g_tok_type + t * 8) == TK_IDENT {
@@ -3440,10 +3900,17 @@ fn parse_graph() (r: i64)
     mut g_bool_var_count = 0
     mut g_chan_var_n = 0
     if is_op('(') == 1 { mut params = parse_params() }
+    // graph NAME(from: stream<T>, k: i64) (to: stream<T>) { ... }: the
+    // results are the edges that it writes
+    if is_op('(') == 1 {
+        mut g_pp_rets = 1
+        mut rets = parse_params()
+        mut g_pp_rets = 0
+    }
     if is_op('{') == 1 {
         mut r = advance()
-        mut r = gp_parse(name, line, params, kw)
+        mut r = gp_parse(name, line, params, rets, kw)
     } else {
-        mut r = error_at(line, "expected { after the name of the graph or its parameters", name)
+        mut r = error_at(line, "expected { after the name of the graph, its parameters or its results", name)
     }
 }

@@ -838,7 +838,7 @@ function gvArgs(M, g, n) {
 }
 
 // A function of lib/graph.al: the coroutines that run the parts of a
-// graph (graph_worker, graph_yields, ...) are no nodes of their own.
+// graph (graph_worker, graph_flow, ...) are no nodes of their own.
 const gvInLibGraph = (M, F) => /(^|\/)lib\/graph\.al$/.test((M.G.files || [])[F.file] || '');
 
 // The edges that are parameters of the graph g: {name, type, edge, way}.
@@ -922,7 +922,7 @@ function gvGraphScene(M, g) {
     const items = g.nodes.map((n, i) => ({card: nodes[i], reads: n.reads || [], writes: n.writes || []}));
     for (const p of gvGraphPorts(g)) {
         const c = gvCard(g.name + '/:' + p.name, 'port', p.name, p.way == 'out' ? 'out' : 'in',
-            [(p.type || '').replace(/^chan<(.*)>$/, '$1')], {chan: p.edge, port: p.name, graph: g.name, line: g.line});
+            [(p.type || '').replace(/^(chan|stream)<(.*)>$/, '$2')], {chan: p.edge, port: p.name, graph: g.name, line: g.line});
         items.push(p.way == 'out' ? {card: c, reads: [p.edge], writes: [], port: 1} : {card: c, reads: [], writes: [p.edge], port: 1});
     }
     const col = items.map(() => 0);
@@ -1328,6 +1328,15 @@ function gvPorts(M, name, g) {
     if (F.kind != 'coro') {
         if (F.params.length != 1) return null;
         return {ins: [F.params[0].type], outs: F.results.length ? [F.results[0].type] : [], args: [], fn: false};
+    }
+    // a coroutine with ports: its parameters stream<TYPE> are the edges it
+    // reads, its results stream<TYPE> those it writes, and its other
+    // parameters its arguments, wherever they stand
+    if (F.params.some(p => gvStreamType(p.type) != null)) {
+        const ins = F.params.filter(p => gvStreamType(p.type) != null);
+        return {ins: ins.map(p => gvStreamType(p.type)), outs: F.results.map(r => gvStreamType(r.type)),
+            inNames: ins.map(p => p.name), outNames: F.results.map(r => r.name),
+            args: F.params.filter(p => gvStreamType(p.type) == null), fn: true, yields: F.results.length > 0, ports: true};
     }
     const ch = [], args = [];
     for (const p of F.params) {

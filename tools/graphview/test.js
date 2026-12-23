@@ -212,10 +212,29 @@ for (const ent of Deno.readDirSync(dir)) {
         S.nodes.map(n => n.t + ':' + n.tag).join(' ')
         == 'upto:yields collatz:yields sizes:yields tally:yields reduce:part reduce:part concat:part sink:part');
     expect('graph_yields: the coroutines of lib/graph.al are not offered as nodes, those of the program are',
-        api.gvInLibGraph(M, M.fn.get('graph_worker')) && api.gvInLibGraph(M, M.fn.get('graph_yields'))
+        api.gvInLibGraph(M, M.fn.get('graph_worker')) && api.gvInLibGraph(M, M.fn.get('graph_flow'))
         && !api.gvInLibGraph(M, M.fn.get('sizes')));
     expect('graph_yields: sizes writes small and big',
         ['small', 'big'].every(b => S.edges.some(e => e.f == card('sizes').id && e.k == 'chan' && (e.lb || '').startsWith(b + ':'))));
+}
+
+// Ports in the signature (examples/graph_ports.al): a coroutine reads its
+// parameters stream<T>, writes its results, and its other parameters are
+// arguments; a graph with ports has them as its port cards.
+{
+    const G = read('graph_ports.json'), M = api.gvModel(G);
+    const P = api.gvPorts(M, 'classify');
+    expect('graph_ports: classify reads from, writes small and big, and takes limit',
+        P && P.ins.join() == 'i64' && P.outs.join() == 'i64,Point' && P.outNames.join() == 'small,big'
+        && P.args.map(a => a.name).join() == 'limit' && P.yields, JSON.stringify(P));
+    const D = api.gvPorts(M, 'diff');
+    expect('graph_ports: diff reads a and b', D && D.inNames.join() == 'a,b' && D.outs.join() == 'i64', JSON.stringify(D));
+    const g = G.graphs.find(x => x.name == 'sorted'), S = api.gvGraphScene(M, g);
+    const ports = S.nodes.filter(n => n.k == 'port').map(n => n.t + ':' + n.tag + ':' + n.l[0]).sort().join(' ');
+    expect('graph_ports: the graph sorted has the ports from, small and big', ports == 'big:out:Point from:in:i64 small:out:i64', ports);
+    const m = G.graphs.find(x => x.main), main = m.nodes.find(n => n.fn == 'sorted');
+    expect('graph_ports: the node sorted writes s, then b, as its results say',
+        main.writes.map(c => G.channels[c].name).join() == 's,b', JSON.stringify(main.writes));
 }
 
 // A long chain does not make one wide row: its columns wrap into bands.

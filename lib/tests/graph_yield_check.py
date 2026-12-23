@@ -45,6 +45,9 @@ def want(n):
         11: sum((i % 4 + 1) * i + (i % 4 + 1) * (i % 4) // 2 for i in range(n)),
         12: 2 * sum(range(n)),
         13: 0 + 1 + 2 + 3 + 4,
+        14: sum(v * v for v in range(n)),
+        15: 4 * sum(range(n)),
+        16: 2 * sum(range(n)),
     }
     return sorted(str(k * T + v) for k, v in chains.items())
 

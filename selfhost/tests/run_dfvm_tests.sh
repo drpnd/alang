@@ -1945,7 +1945,7 @@ coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(
 coro print(a: chan<i64>) { for v in a { println(v) } }
 graph a(x: chan<i64>, y: chan<i64>, k) { x |> over |> y }
 graph main { from(3) |> print }' \
-    "error: line 5: a parameter of a graph needs a type: chan<TYPE> for an edge: k"
+    "error: line 5: a parameter of a graph needs a type: stream<TYPE> or chan<TYPE> for an edge: k"
 
 dfvm_compile_error_test "dfvm_err_graph_param_edge_type" \
     'import "lib/graph.al"
@@ -2051,6 +2051,68 @@ fn show(p: Pt) (s: string) { mut s = __str_fmt_int(p.x) }
 graph main { gen(3) |> show |> sink("stdout") }' \
     "error: line 4: this node has another type for the values of an edge than the edge or its other end: show"
 
+# Ports: a coroutine or a graph reads its parameters stream<T> and writes
+# its results stream<T>.
+PORT_SRC='coro count(n: i64) (r: stream<i64>) { for i in 0..n { yield i } }
+coro sq(from: stream<i64>) (to: stream<i64>) { for v in from { yield v * v } }'
+dfvm_compile_error_test "dfvm_err_graph_port_send" \
+    'coro f(from: stream<i64>) { let e: i64 = chan_send(from, 1) }
+fn main() { }' \
+    "error: line 1: a stream<T> parameter is an edge that the coroutine reads: it does not send to it or close it (a chan<T> parameter may)"
+dfvm_compile_error_test "dfvm_err_graph_port_fn" \
+    'fn f(from: stream<i64>) (r: i64) { mut r = 0 }
+fn main() { }' \
+    "error: line 1: a parameter stream<T> is an edge that a coroutine reads, so it stands in a coroutine (coro) or a graph; a function takes chan<T>: from"
+dfvm_compile_error_test "dfvm_err_graph_port_chan" \
+    "$PORT_SRC
+coro both(from: stream<i64>, out: chan<i64>) { for v in from { let e: i64 = chan_send(out, v) } }
+graph main { count(3) |> both |> sink(\"stdout\") }" \
+    "error: line 4: a coroutine with ports gets the edges it reads as parameters stream<T> and writes its results stream<T>, so no parameter of it is a chan<T>: both"
+dfvm_compile_error_test "dfvm_err_graph_port_fit" \
+    "$PORT_SRC
+graph main { count(3) |> sq(2) |> sink(\"stdout\") }" \
+    "  the node reads 1, writes 1 and has 1 arguments; the coroutine reads 1, writes 1 and has 0 other parameters"
+dfvm_compile_error_test "dfvm_err_graph_port_result" \
+    "$PORT_SRC
+graph g(from: stream<i64>) (to: i64) { from |> sq |> sink(\"stdout\") }
+graph main { count(3) |> g }" \
+    "error: line 3: a result of a graph is an edge that it writes: NAME: stream<TYPE>: to"
+dfvm_compile_error_test "dfvm_err_graph_port_both" \
+    "$PORT_SRC
+graph g(from: stream<i64>, to: chan<i64>) { from |> sq |> to }
+graph main { count(3) |> g |> sink(\"stdout\") }" \
+    "error: line 3: a graph gets its edges as parameters stream<T> and results stream<T>, or all as parameters chan<T>, not both: g"
+dfvm_compile_error_test "dfvm_err_graph_port_writes_param" \
+    "$PORT_SRC
+graph g(from: stream<i64>) (to: stream<i64>) {
+    count(3) |> from
+    count(3) |> sq |> to
+}
+graph main { count(3) |> g |> sink(\"stdout\") }" \
+    "error: line 3: a graph reads the edges that are its parameters stream<T>, and this one is written in it (the edges it writes are its results): from"
+dfvm_compile_error_test "dfvm_err_graph_port_reads_result" \
+    "$PORT_SRC
+graph g(from: stream<i64>) (to: stream<i64>) {
+    from |> sq |> to
+    to |> sink(\"stdout\")
+}
+graph main { count(3) |> g |> sink(\"stdout\") }" \
+    "error: line 3: a graph writes the edges that are its results, and this one is read in it (the edges it reads are its parameters stream<T>): to"
+
+dfvm_compile_error_test "dfvm_err_graph_port_name" \
+    "$PORT_SRC
+graph main { a = chan<i64>(4)
+count(3) |> sq |> (out: a)
+a |> sink(\"stdout\") }" \
+    "error: line 4: the node has no port of this name: the edges it reads are its parameters stream<T>, those it writes its results: out"
+dfvm_compile_error_test "dfvm_err_graph_port_name_part" \
+    "$PORT_SRC
+graph main { a = chan<i64>(4)
+b = chan<i64>(4)
+count(3) |> split(|v| v > 1) |> (yes: a, no: b)
+(a, b) |> merge |> sink(\"stdout\") }" \
+    "error: line 5: only the edges of a coroutine or a graph have names in a chain (NAME: EDGE): split"
+
 dfvm_compile_error_test "dfvm_err_graph_no_brace" \
     'import "lib/graph.al"
 coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }
@@ -2058,7 +2120,7 @@ coro over(a: chan<i64>, b: chan<i64>) { for v in a { let e: i64 = __chan_send_b(
 coro print(a: chan<i64>) { for v in a { println(v) } }
 graph a(x: chan<i64>, y: chan<i64>) x |> over |> y }
 graph main { from(3) |> print }' \
-    "error: line 5: expected { after the name of the graph or its parameters: a"
+    "error: line 5: expected { after the name of the graph, its parameters or its results: a"
 
 # The parts of lib/graph.al (source, sink, map, filter, reduce, broadcast,
 # merge, concat, split, route) and routes of the program as nodes: what

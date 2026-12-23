@@ -189,6 +189,7 @@ if command -v deno > /dev/null 2>&1; then
     cp "$TMPDIR/all/dfvm_daemon_dfvmd.al.json" "$TMPDIR/all/selfhost_parser.al.json" \
         "$TMPDIR/facts/" 2> /dev/null
     cp "$TMPDIR/all/examples_graph_yields.al.json" "$TMPDIR/facts/graph_yields.json" 2> /dev/null
+    cp "$TMPDIR/all/examples_graph_ports.al.json" "$TMPDIR/facts/graph_ports.json" 2> /dev/null
     if deno run --allow-read "$ROOT/tools/graphview/test.js" "$TMPDIR/facts" \
         > "$TMPDIR/log" 2>&1; then
         pass "the viewer: $(tail -1 "$TMPDIR/log")"

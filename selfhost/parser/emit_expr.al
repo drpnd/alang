@@ -1551,6 +1551,10 @@ fn dfvm_call(name: i64, first_arg: i64) (r: i64)
     }
     if sname == 0 {
         mut r = 0
+    } else if g_dfvm_ynode > 0 && my_str_eq(sname, "__yield_to") == 1 {
+        // yield PORT <- VALUE of a coroutine that may run as a node
+        mut r = dfvm_node_yield(dfvm_arg(first_arg, 0), dfvm_arg(first_arg, 1), 1)
+        mut g_dfvm_left = 1
     } else if enum_lookup(sname) >= 0 {
         mut r = dfvm_enum_push(sname, first_arg, 1)
         mut g_dfvm_left = 1

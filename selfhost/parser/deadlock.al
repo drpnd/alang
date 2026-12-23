@@ -33,10 +33,13 @@
 //
 // So a state found is one that the graph may come to for some values; it
 // may need values that never come, which is why this is a warning (an
-// error with --strict-proofs).  A graph that the model does not cover is
-// not checked: a coroutine that yields, spawn, a group of hosts, copies
-// or sizes that are no constant, channels that go into calls or
-// variables, graph_keep().
+// error with --strict-proofs).  A coroutine that yields to the edges of its
+// node sends there (in form 2 it takes a value of the edge it reads
+// before it starts and after each yield); a plain yield of a coroutine
+// with several results goes to the port it used last, which the model
+// does not follow.  A graph that the model does not cover is not
+// checked: spawn, a group of hosts, copies or sizes that are no constant,
+// channels that go into calls or variables, graph_keep().
 
 let g_gw_on: i64 = 0        // 1 while the graph can be modeled
 let g_gw_op: i64 = 0        // the steps, 4 words each: what, the edge, a
@@ -57,6 +60,10 @@ let g_gw_ern: i64 = 0
 let g_gw_cparam: i64 = 0    // a coroutine being read: the names of its
 let g_gw_cedge: i64 = 0     //   channel parameters and their edges, how
 let g_gw_cn: i64 = 0        //   many
+let g_gw_yform: i64 = 0     // a coroutine that yields to the edges of its
+let g_gw_yout: i64 = 0      //   node: its form (gp_yield_form), the edges
+let g_gw_ynout: i64 = 0     //   of its results, how many, and the edge it
+let g_gw_yin: i64 = 0       //   reads in form 2
 let g_gw_brk: i64 = 0       // the loop being read: its jumps to patch at
 let g_gw_cont: i64 = 0      //   a break, its head for continue
 let g_gw_seen: i64 = 0      // the states seen: a table of addresses
@@ -379,7 +386,14 @@ fn gw_call(nd: i64, gone: i64) (r: i64)
     mut name = ast_field(nd, g_ast_val)
     mut args = ast_field(nd, g_ast_a)
     if args > 0 { mut e = gw_chan(ast_field(args, g_ast_a)) }
-    if my_str_eq(name, "__chan_send_b") == 1 {
+    if g_gw_yform > 0 && my_str_eq(name, "__yield_to") == 1 {
+        // yield PORT <- VALUE
+        mut r = 1
+        mut w = gw_const(ast_field(args, g_ast_a), 0 - 1)
+        if w < 0 || w >= g_gw_ynout || gw_touches(ast_field(ast_field(args, g_ast_b), g_ast_a)) == 1 { mut g_gw_on = 0 }
+        if w < 0 || w >= g_gw_ynout { mut w = 0 }
+        mut w = gw_yield(__mem_load(g_gw_yout + w * 8))
+    } else if my_str_eq(name, "__chan_send_b") == 1 {
         mut r = 1
         if e < 0 || gw_touches(ast_field(ast_field(args, g_ast_b), g_ast_a)) == 1 { mut g_gw_on = 0 }
         mut w = gw_add(GW_SEND, e, gone, 0)
@@ -401,6 +415,39 @@ fn gw_call(nd: i64, gone: i64) (r: i64)
         mut r = 1
         mut w = gw_add(GW_IO, 0, 0, 0)
     } else if gw_touches(nd) == 1 { mut g_gw_on = 0 }
+}
+
+// A step that goes to the end of the coroutine when the step k jumps:
+// the jump at k + 2, and k + 1 goes on behind it.
+fn gw_end_at(k: i64) (r: i64)
+{
+    mut r = gw_set_t1(k, k + 2)
+    mut r = gw_add(GW_JMP, 0, k + 3, 0)
+    mut r = gw_add(GW_JMP, 0, 0 - 2, 0)
+}
+
+// A yield to the edge e of the node: a send; when nobody reads e, the
+// value goes nowhere, and a coroutine with one result ends.  In form 2
+// the next value of the edge it reads comes before it goes on.
+fn gw_yield(e: i64) (r: i64)
+{
+    let w: i64 = 0
+    mut w = gw_add(GW_SEND, e, 0, 0)
+    if g_gw_ynout == 1 {
+        mut r = gw_end_at(w)
+    } else {
+        mut r = gw_set_t1(w, g_gw_nop)
+    }
+    if g_gw_yform == 2 { mut r = gw_ytake() }
+}
+
+// Form 2: the next value of the edge it reads, and the end when there is
+// none.
+fn gw_ytake() (r: i64)
+{
+    let w: i64 = 0
+    mut w = gw_add(GW_RECV, g_gw_yin, 0, 0)
+    mut r = gw_end_at(w)
 }
 
 // The steps of the statement nd of a coroutine.
@@ -464,6 +511,10 @@ fn gw_stmt(nd: i64) (r: i64)
             mut r = gw_match(nd)
         } else if k == ND_REGION {
             mut r = gw_stmt(ast_field(nd, g_ast_a))
+        } else if k == ND_YIELD && g_gw_yform > 0 {
+            // a plain yield: to the one edge it writes
+            if g_gw_ynout != 1 || gw_touches(ast_field(nd, g_ast_a)) == 1 { mut g_gw_on = 0 }
+            mut r = gw_yield(__mem_load(g_gw_yout))
         } else if k == ND_YIELD || k == ND_CONTRACT || k == ND_FUNC || k == ND_CLOSURE {
             mut r = 0
         } else if gw_touches(nd) == 1 { mut g_gw_on = 0 }
@@ -661,7 +712,7 @@ fn gw_match(nd: i64) (r: i64)
 
 // The node of the coroutine f, which reads the edges ins and writes outs
 // (in the order of its channel parameters).
-fn gw_coro(f: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r: i64)
+fn gw_coro(f: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64, form: i64) (r: i64)
 {
     let p: i64 = 0
     let q: i64 = 0
@@ -669,11 +720,33 @@ fn gw_coro(f: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r: i
     let k: i64 = 0
     let n: i64 = 0
     let ret: i64 = 0
+    let tk: i64 = 0
     mut p = gw_proc(name, 0)
     mut g_gw_cn = 0
+    // a coroutine that yields to the edges of its node: its parameters
+    // chan<T> (form 1) or stream<T> (form 3) are the edges it reads
+    mut g_gw_yform = 0
+    if form > 0 && nout > 0 { mut g_gw_yform = form }
+    mut tk = TYK_CHAN
+    if form == 3 { mut tk = TYK_STREAM }
+    if g_gw_yform > 0 {
+        mut g_gw_yout = outs
+        mut g_gw_ynout = nout
+        mut k = 0
+        while k < nout {
+            mut r = gw_uses(p, __mem_load(outs + k * 8), 1)
+            mut k = k + 1
+        }
+        mut nout = 0
+    }
+    if form == 2 {
+        mut g_gw_yin = __mem_load(ins)
+        mut r = gw_uses(p, g_gw_yin, 0)
+        mut nin = 0
+    }
     mut q = ast_field(f, g_ast_a)
     while q > 0 {
-        if ty_kind(extract_type(q)) == TYK_CHAN {
+        if ty_kind(extract_type(q)) == tk {
             if n < nin {
                 __mem_store(g_gw_cedge + g_gw_cn * 8, __mem_load(ins + n * 8))
                 mut r = gw_uses(p, __mem_load(ins + n * 8), 0)
@@ -694,6 +767,7 @@ fn gw_coro(f: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r: i
     mut first = g_gw_nop
     mut g_gw_brk = 0
     mut g_gw_cont = 0
+    if g_gw_yform == 2 { mut r = gw_ytake() }
     mut r = gw_stmt(ast_field(f, g_ast_c))
     mut ret = gw_add(GW_END, 0, 0, 0)
     // a return goes to the end
@@ -705,6 +779,7 @@ fn gw_coro(f: i64, name: string, ins: i64, nin: i64, outs: i64, nout: i64) (r: i
         mut k = k + 1
     }
     mut g_gw_cn = 0
+    mut g_gw_yform = 0
 }
 
 // --- a graph and its nodes ---------------------------------------------------
@@ -850,8 +925,7 @@ fn gw_graph(g: i64, params: i64, depth: i64) (r: i64)
                 if f <= 0 {
                     mut g_gw_on = 0
                 } else if ast_field(f, g_ast_kind) == ND_CORO {
-                    if __mem_load(nd + 88) != 0 { mut g_gw_on = 0 }
-                    mut r = gw_coro(f, name, ins, nin, outs, nout)
+                    mut r = gw_coro(f, name, ins, nin, outs, nout, __mem_load(nd + 88))
                 } else {
                     // a function of a value: map, or sink without a result
                     if nin != 1 || nout > 1 { mut g_gw_on = 0 }

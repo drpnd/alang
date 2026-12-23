@@ -185,6 +185,10 @@
 | 338350
 == graph_closure 0
 | 84
+== graph_ports 0
+| 55
+| 23021
+| 54
 == graph_records 0
 | 800 lines, 2997
 == graph_spawn 0

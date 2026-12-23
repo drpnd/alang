@@ -1838,7 +1838,6 @@ fn graph_inst_end(t: *GraphInst) (r: i64) {
         let c = &cb[k]
         if c.part != 0 {
             let p: *GraphPart = c.part
-            if p.kind == 11 && p.f != 0 { mut r = graph_free_co(p.f) }
             if p.done != 0 { mut r = __release(p.done, 80 + p.nin * 8) }
             if p.helpers != 0 {
                 for j in 0..p.nin { mut r = graph_free_co(__mem_load(p.helpers + j * 8)) }
@@ -2585,12 +2584,10 @@ coro graph_each(from: chan<i64>, f: i64) {
 
 struct GraphPart {
     kind: i64,          // 1 source, 2 sink, 3 map, 4 filter, 5 reduce,
-                        // 6 broadcast, 7 merge, 8 concat, 9 split, 10 route,
-                        // 11 a coroutine of the program that yields
+                        // 6 broadcast, 7 merge, 8 concat, 9 split, 10 route
     node: i64,
-    f: i64,             // the function or the closure; for 11 the coroutine
-    x: i64,             // FIRST of reduce, the URI of a source or a sink;
-                        // for 11 1 when it yields once for each value read
+    f: i64,             // the function or the closure
+    x: i64,             // FIRST of reduce, the URI of a source or a sink
     nin: i64,
     nout: i64,
     ins: i64,           // the channels it reads, 8 bytes each
@@ -2674,10 +2671,6 @@ fn graph_part(kind: i64, i: i64, f: i64, x: i64) (r: i64) {
     if kind == 1 { mut r = __coro_create(graph_source, p) }
     if kind == 2 { mut r = __coro_create(graph_sink, p) }
     if kind == 5 { mut r = __coro_create(graph_reduce, p) }
-    if kind == 11 {
-        if f == 0 { mut r = graph_fail("a node cannot start: not enough memory, or too many arguments") }
-        mut r = __coro_create(graph_yields, p)
-    }
     if kind == 7 && nin > 1 {
         // a helper for every edge it reads, which all write its edge
         mut p.done = __chan_create(nin)
@@ -2889,111 +2882,95 @@ coro graph_reduce(p: *GraphPart) {
     if __chan_send_b(__mem_load(p.outs), acc) != 1 { let s: i64 = graph_drop_out(p, acc) }
 }
 
-// A coroutine of the program that yields as a node (graph_part(11, NODE, C,
-// X), written by the compiler): what C yields goes to the edge of its
-// result, __coro_port(C), up to 16 values at a time, which leave when C
-// waits or ends, and before the node waits for values.  Not 64 as for
-// the parts: the node resumes C for each value, and 64 of them took long
-// enough (2 to 3 microseconds) that other workers took the coroutines of
-// this one, and every value then crossed threads (twice the time and up to
-// four times the processor time, on the M5 Max and on a Zen 3).  With X 1 the node
-// reads one edge, and C yields once for each value of it, which is
-// dropped.  When C waits for a channel or a descriptor (the note at +32
-// and +40 of its frame), the node waits for the same, so that the
-// scheduler parks it.  It ends when C has finished, when the edge it reads
-// has ended, or when nobody reads the edges it writes.
-coro graph_yields(p: *GraphPart) (r: stream<i32>) {
-    let me: i64 = __coro_self()
-    let c: i64 = p.f
-    let nout: i64 = p.nout
-    let pace: i64 = p.x
-    let from: i64 = 0
-    let left: i64 = 0
-    let held: i64 = 0
-    let full: i64 = 0
-    let go: i64 = 1
-    let wait: i64 = 0
-    let wch: i64 = 0
-    if pace == 1 { mut from = __mem_load(p.ins) }
-    for j in 0..nout { __mem_store(p.count + j * 8, 0) }
-    while go == 1 || held > 0 {
-        let send: i64 = 0
-        if held > 0 {
-            if go == 0 || wait != 0 || full == 1 { mut send = 1 }
-            if pace == 1 && left == 0 { mut send = 1 }
-        }
-        if send == 1 {
-            for j in 0..nout {
-                let to: i64 = __mem_load(p.outs + j * 8)
-                let n: i64 = __mem_load(p.count + j * 8)
-                let at: i64 = p.buf + (j + 1) * 512
-                let sent: i64 = 0
-                while sent < n {
-                    let w: i64 = __chan_send_n(to, at + sent * 8, n - sent)
-                    if w > 0 {
-                        mut sent = sent + w
-                    } else {
-                        if w < 0 {
-                            let s: i64 = graph_unsent(p, j, at + sent * 8, n - sent)
-                            mut sent = n
-                        } else {
-                            // wait for room in the edge
-                            __mem_store(me + 40, to)
-                            __mem_store(me + 32, 1)
-                            yield 0
-                            __mem_store(me + 32, 0)
-                        }
-                    }
-                }
-                __mem_store(p.count + j * 8, 0)
-            }
-            mut held = 0
-            mut full = 0
-            if p.open == 0 { mut go = 0 }
-        } else {
-            if wait != 0 {
-                __mem_store(me + 40, wch)
-                __mem_store(me + 32, wait)
-                yield 0
-                __mem_store(me + 32, 0)
-                mut wait = 0
-            } else {
-                if pace == 1 && left == 0 {
-                    if __chan_wait_recv(from) == 1 {
-                        let m: i64 = __chan_recv_n(from, p.buf, 64)
-                        for i in 0..m { let d: i64 = graph_drop(p, __mem_load(p.buf + i * 8)) }
-                        mut left = m
-                    } else {
-                        mut go = 0
-                    }
-                } else {
-                    // C runs as part of the node: what it lets go on, by a
-                    // send or a receive, goes to the queue of this worker
-                    // (rt_chan_ready: the scheduler and the worker at +48
-                    // and +56 of the frame)
-                    __mem_store(c + 48, __mem_load(me + 48))
-                    __mem_store(c + 56, __mem_load(me + 56))
-                    let v: i64 = __coro_resume(c)
-                    if __coro_done(c) == 1 {
-                        mut go = 0
-                    } else {
-                        if __mem_load(c + 32) != 0 {
-                            mut wait = __mem_load(c + 32)
-                            mut wch = __mem_load(c + 40)
-                        } else {
-                            let j: i64 = __coro_port(c)
-                            if j < 0 || j >= nout { mut j = nout - 1 }
-                            let s: i64 = graph_put(p, j, v)
-                            if __mem_load(p.count + j * 8) >= 16 { mut full = 1 }
-                            mut held = held + 1
-                            if pace == 1 { mut left = left - 1 }
-                            if p.open == 0 { mut go = 0 }
-                        }
-                    }
-                }
-            }
-        }
+// --- coroutines that yield as nodes ----------------------------------------
+//
+// A coroutine of the program whose results are the edges it writes runs
+// as a node by itself: the compiler writes its yields so that they send
+// to those edges (dfvm_node_yield in the compiler), and the closure of the
+// node gives it this record at +64 of its frame, graph_yielder(C, NODE,
+// PACE).  A yield to an edge that nobody reads any more drops the value
+// (graph_yunsent); when that is so for all its edges, the coroutine ends.
+// With PACE 1 the node reads one edge, and the coroutine yields once for
+// each value of it: it takes the next value before it goes on after a
+// yield, drops it (graph_ydrop), and ends at the end of that edge.
+struct GraphYield {
+    n: i64,             // how many edges it writes
+    last: i64,          // the port of the last yield
+    open: i64,          // how many of the edges are read
+    pace: i64,          // with PACE 1 the channel it reads, else 0
+    pbox: i64,          // what a value of that edge is: 0 a word, -1 a
+                        // message, else the bytes of a struct or a slice
+    node: i64
+    // then for each edge 24 bytes: the channel, what its values are, 1
+    // when nobody reads it
+}
+
+// What a value of the edge e is, for graph_drop_word.
+fn graph_box_of(e: *GraphEdge) (r: i64) {
+    mut r = e.box
+    if e.is_msg == 1 { mut r = 0 - 1 }
+}
+
+// The value v, which is box (graph_box_of), is dropped.
+fn graph_drop_word(box: i64, v: i64) (r: i64) {
+    mut r = 0
+    if v != 0 {
+        if box < 0 { mut r = msg_free(v) }
+        if box > 0 { mut r = __heap_free(v, box) }
     }
+}
+
+// The coroutine c of a copy of node i sends its yields to the edges of the
+// node: c, or 0 when it could not be made.
+fn graph_yielder(c: i64, i: i64, pace: i64) (r: i64) {
+    let n = graph_n(i)
+    let k: i64 = graph_ports(n.writes)
+    mut r = c
+    if c != 0 {
+        let y: *GraphYield = graph_mem(__size_of(GraphYield) + k * 24)
+        mut *y = GraphYield { n: k, open: k, node: i }
+        let q: i64 = n.writes
+        let j: i64 = 0
+        while q != 0 {
+            let port = graph_p(q)
+            let at: i64 = i64(y) + __size_of(GraphYield) + j * 24
+            __mem_store(at, graph_writes(port.edge))
+            __mem_store(at + 8, graph_box_of(graph_e(port.edge)))
+            mut j = j + 1
+            mut q = port.next
+        }
+        if pace == 1 {
+            let port = graph_p(n.reads)
+            mut y.pace = graph_reads(port.edge)
+            mut y.pbox = graph_box_of(graph_e(port.edge))
+        }
+        __mem_store(c + 64, i64(y))
+    }
+}
+
+// The value v of a yield to the edge j of the record y went nowhere:
+// nobody reads that edge.  How many edges are still read.
+fn graph_yunsent(y: *GraphYield, j: i64, v: i64) (r: i64) {
+    let at: i64 = i64(y) + __size_of(GraphYield) + j * 24
+    mut r = graph_drop_word(__mem_load(at + 8), v)
+    if __mem_load(at + 16) == 0 {
+        __mem_store(at + 16, 1)
+        mut y.open = y.open - 1
+    }
+    mut r = y.open
+}
+
+// A value that came in form 2 is dropped: the yield takes its place.
+fn graph_ydrop(y: *GraphYield, v: i64) (r: i64) {
+    mut r = graph_drop_word(y.pbox, v)
+}
+
+// __yield_to(j, v) with a port that is computed: the port, which is the
+// last one when j is no port.
+fn graph_yto(y: *GraphYield, j: i64) (r: i64) {
+    mut r = j
+    if r < 0 || r >= y.n { mut r = y.n - 1 }
+    mut y.last = r
 }
 
 // "NODE: TEXT NAME" stops the graph.

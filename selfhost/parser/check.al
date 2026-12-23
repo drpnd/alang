@@ -43,6 +43,7 @@ let g_ck_vars: i64 = 0      //   a variant of an enum
 let g_ck_ret: i64 = 0       // the type of its one result, TY_NONE without
 let g_ck_par: i64 = 0       // 1 while the parameters are declared
 let g_ck_coro: i64 = 0      // 1 in a coroutine
+let g_ck_prets: i64 = 0     // 1 while ck_params looks at results
 let g_ck_rets: i64 = 0      // the results of the coroutine, its ports
 let g_ck_kern: i64 = 0      // 1 in a kernel fn
 let g_ck_main: i64 = 0      // 1 in main (not in a closure in it)
@@ -328,6 +329,11 @@ fn ck_conv(e: i64, t: i64, name: i64) (r: i64)
                     if fn_sig_fits(ty_of(f), ty_of(t)) == 0 { mut ok = 0 }
                 }
             }
+        }
+        // a channel is read where a stream<T> is wanted: a coroutine
+        // gets the edge that it reads
+        if ty_kind(t) == TYK_STREAM && ty_kind(f) == TYK_CHAN {
+            if ty_of(t) == ty_of(f) || ty_is_any(ty_of(t)) + ty_is_any(ty_of(f)) > 0 { mut ok = 1 }
         }
         // the code generator checks vectors, and one word for a slice
         if code_is_slice(t) + code_is_slice(f) == 1 || code_is_vec(t) + code_is_vec(f) > 0 {
@@ -1571,8 +1577,12 @@ fn ck_params(p: i64, line: i64) (r: i64)
         mut name = extract_name(p)
         if name != 0 {
             mut t = extract_type(p)
-            // the result of a coroutine is declared stream<T>
-            if ty_kind(t) == TYK_STREAM && g_ck_coro == 1 { mut t = ty_of(t) }
+            // the result of a coroutine is declared stream<T>; a parameter
+            // stream<T> is a channel that a coroutine reads
+            if ty_kind(t) == TYK_STREAM && g_ck_coro == 1 && g_ck_prets == 1 { mut t = ty_of(t) }
+            if ty_kind(t) == TYK_STREAM && g_ck_coro == 0 && g_ck_prets == 0 {
+                mut s = error_at(line, "a parameter stream<T> is an edge that a coroutine reads, so it stands in a coroutine (coro) or a graph; a function takes chan<T>", name)
+            }
             mut s = ck_declare(name, t, line)
             mut r = put_name(ast_field(p, g_ast_a), __mem_load(g_sy_slot + s * 8))
         }
@@ -1672,7 +1682,9 @@ fn ck_closure(nd: i64) (r: i64)
     mut g_ck_res = -1
     mut r = ck_params(ast_field(nd, g_ast_a), line)
     mut s = g_sy_n
+    mut g_ck_prets = 1
     mut r = ck_params(rets, line)
+    mut g_ck_prets = 0
     if g_sy_n == s + 1 { mut g_ck_res = s }
     if ast_field(extra, g_ast_val) == 1 {
         mut g_ck_last = ck_last_value(body, rets)
@@ -2108,6 +2120,17 @@ fn ck_builtin_args(name: i64, args: i64) (r: i64)
             put_a(next, ck_item(ast_field(next, g_ast_a), ty_of(t), name))
         }
     }
+    // a parameter stream<T> is an edge that the coroutine reads
+    if args > 0 {
+        if ty_kind(ty_at(ast_field(args, g_ast_a))) == TYK_STREAM {
+            mut n = my_str_eq(name, "__chan_send") + my_str_eq(name, "__chan_send_b") + my_str_eq(name, "__chan_send_n")
+            mut n = n + my_str_eq(name, "__chan_close") + my_str_eq(name, "__chan_free")
+            if n > 0 {
+                mut r = error_at(ast_line(args), "a stream<T> parameter is an edge that the coroutine reads: it does not send to it or close it (a chan<T> parameter may)", 0)
+            }
+            mut n = 0
+        }
+    }
     // the arguments for the parameters of the function
     if args > 0 && my_str_eq(name, "__coro_create") + my_str_eq(name, "__call_fn") > 0 {
         mut t = ty_at(ast_field(args, g_ast_a))
@@ -2156,7 +2179,7 @@ fn ck_builtin(name: i64, args: i64) (r: i64)
     if my_str_eq(name, "__str_fmt_u64") == 1 { mut r = TY_STR }
     if my_str_eq(name, "__str_fmt_f64") + my_str_eq(name, "__str_fmt_f32") > 0 { mut r = TY_STR }
     if my_str_eq(name, "__chan_recv") + my_str_eq(name, "__chan_recv_b") > 0 {
-        if ty_kind(ty_at(a0)) == TYK_CHAN { mut r = ty_of(ty_at(a0)) }
+        if ty_kind(ty_at(a0)) == TYK_CHAN || ty_kind(ty_at(a0)) == TYK_STREAM { mut r = ty_of(ty_at(a0)) }
     }
     if my_str_eq(name, "__call_fn") == 1 {
         mut r = TY_ANY
@@ -3239,7 +3262,9 @@ fn ck_func(nd: i64) (r: i64)
         mut r = ck_params(ast_field(nd, g_ast_a), line)
         mut r = ck_contracts(cs, 1)
         mut s = g_sy_n
+        mut g_ck_prets = 1
         mut r = ck_params(rets, line)
+        mut g_ck_prets = 0
         if g_sy_n == s + 1 { mut g_ck_res = s }
         mut g_ck_last = ck_last_value(body, rets)
         if body > 0 { put_c(nd, ck_stmt(body)) }
