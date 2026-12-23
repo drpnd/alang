@@ -35,6 +35,11 @@ fn main(args: [string]) (r: i64) {
             if n < 0 {
                 mut r = buf_str(b, "error ")
                 mut r = buf_num(b, n)
+                // where reading stopped, for a text that is not JSON
+                if n == -1 {
+                    mut r = buf_str(b, " at ")
+                    mut r = buf_num(b, json_where(tape))
+                }
             } else {
                 mut r = json_put_node(b, t, tape, 0)
                 mut r = buf_str(b, "\nnodes ")

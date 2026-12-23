@@ -46,8 +46,15 @@ that before you use one.
 A file may be imported several times (by you and by another library); it
 is read once. The functions of a library carry its name as a prefix
 (`buf_`, `json_`, `net_`), and its globals start with `g_` and the prefix
-(`g_json_err`): do not use these names in your program. The tests of the
+(`g_net_step`): do not use these names in your program. The tests of the
 libraries are `bash lib/tests/run.sh`.
+
+`lib/json.al`, `lib/sha256.al`, `lib/sha512.al` and `lib/blake2b.al`
+keep nothing between calls (what a call needs is in the memory you give
+it and on its stack), so several threads may parse and hash at once, each
+with a tape or a state of its own; `lib/tests/threads_test.al` does that
+on every processor. Most other libraries keep a little in globals (an
+error text, tables made on first use): use them from one thread, or ask.
 
 Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-system) · [Buffers and text](#buffers-and-text) · [JSON](#json) ·
 [Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) · [QUIC](#quic) · [Processes](#processes) ·
@@ -139,8 +146,8 @@ the strings of `str_cat` need not be given back one by one.
 `json_parse(s, tape)` reads the text `s` (a `[u8]`) into `tape` (an
 `[i64]` of `json_tape_words(s.len)` words): four words per value, in the
 order of the text, nothing copied. Node 0 is the outermost value. The
-result is the number of nodes, -1 when `s` is not JSON (`g_json_err` is
-where reading stopped), -2 when it nests deeper than 64.
+result is the number of nodes, -1 when `s` is not JSON (`json_where(tape)`
+is then where reading stopped), -2 when it nests deeper than 64.
 
 | Call | |
 |---|---|

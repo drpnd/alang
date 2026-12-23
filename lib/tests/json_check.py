@@ -94,6 +94,11 @@ def main():
         if line.startswith('error'):
             if ok and not deep:
                 bad += 1; print('FAIL refused:', repr(t), line)
+            # json_where: a place in the text
+            if line.startswith('error -1'):
+                at = line.split(' at ')
+                if len(at) != 2 or not 0 <= int(at[1]) <= len(t.encode()):
+                    bad += 1; print('FAIL where:', repr(t), line)
             continue
         info = lines[li]; li += 1
         if not ok:

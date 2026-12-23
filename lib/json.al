@@ -14,10 +14,14 @@
 // The values of an array follow its node; the members of an object
 // follow its node as pairs of nodes, the name (a string) and the value.
 // The result is the number of nodes; -1 when s is not JSON
-// (g_json_err is where reading stopped), -2 when the tape is full or the
-// values nest deeper than 64.  A tape of json_tape_words(s.len) words
-// always has room.  Nothing is copied: strings are decoded when they are
-// asked for (json_str, json_str_is).
+// (json_where(tape) is then where reading stopped), -2 when the tape is
+// full or the values nest deeper than 64.  A tape of json_tape_words(s.len)
+// words always has room.  Nothing is copied: strings are decoded when
+// they are asked for (json_str, json_str_is).
+//
+// The library keeps nothing between calls: what a parse needs is in the
+// tape and on the stack, so threads parse and read at the same time, each
+// with a tape of its own (and they may read one tape together).
 //
 //   let n: i64 = json_parse(body, tape)
 //   let m: i64 = json_member(body, tape, 0, "messages")
@@ -30,9 +34,6 @@
 
 import "lib/buf.al"
 
-let g_json_n: i64 = 0
-let g_json_err: i64 = 0
-let g_json_tmp: [u8]
 
 // The words a tape needs for any JSON text of n bytes: n bytes hold at
 // most (n + 1) / 2 values and names.
@@ -64,16 +65,20 @@ fn json_ws(s: [u8], p: i64) (r: i64) {
     }
 }
 
+// A parse under way keeps two words at cx: the number of nodes so far,
+// and where reading stopped.
+
 // A new node: its number, or -2 when the tape is full.
-fn json_node(tape: [i64], kind: i64, start: i64, end: i64) (r: i64) {
+fn json_node(tape: [i64], cx: i64, kind: i64, start: i64, end: i64) (r: i64) {
+    let n: i64 = __mem_load(cx)
     mut r = 0 - 2
-    if (g_json_n + 1) * 4 <= tape.len {
-        mut r = g_json_n
+    if (n + 1) * 4 <= tape.len {
+        mut r = n
         mut tape[r * 4] = kind
         mut tape[r * 4 + 1] = start
         mut tape[r * 4 + 2] = end
         mut tape[r * 4 + 3] = r + 1
-        mut g_json_n = g_json_n + 1
+        __mem_store(cx, n + 1)
     }
 }
 
@@ -137,9 +142,6 @@ fn json_str_end(s: [u8], p: i64) (r: i64) {
             }
         }
     }
-    if r < 0 {
-        mut g_json_err = p
-    }
 }
 
 fn json_digits(s: [u8], p: i64) (r: i64) {
@@ -197,7 +199,6 @@ fn json_num_end(s: [u8], p: i64) (r: i64) {
     }
     mut r = i
     if ok == 0 {
-        mut g_json_err = p
         mut r = 0 - 1
     }
 }
@@ -216,17 +217,14 @@ fn json_word(s: [u8], p: i64, w: string, n: i64) (r: i64) {
             mut i = i + 1
         }
     }
-    if r < 0 {
-        mut g_json_err = p
-    }
 }
 
 // Read the value at p (after spaces) into the tape: where it ends, or
 // a negative number (see json_parse).
-fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64) (r: i64) {
+fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64, cx: i64) (r: i64) {
     let p: i64 = json_ws(s, p0)
     mut r = 0 - 1
-    mut g_json_err = p
+    __mem_store(cx + 8, p)
     if depth > 64 {
         mut r = 0 - 2
     } else {
@@ -241,7 +239,7 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64) (r: i64) {
                 mut kind = 7
                 mut close = 125
             }
-            let me: i64 = json_node(tape, kind, p, 0)
+            let me: i64 = json_node(tape, cx, kind, p, 0)
             mut r = me
             let q: i64 = json_ws(s, p + 1)
             let go: i64 = 1
@@ -255,26 +253,27 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64) (r: i64) {
                     if json_at(s, q) == '"' {
                         let e: i64 = json_str_end(s, q)
                         if e < 0 {
+                            __mem_store(cx + 8, q)
                             mut r = 0 - 1
                         } else {
-                            mut r = json_node(tape, 5, q + 1, e)
+                            mut r = json_node(tape, cx, 5, q + 1, e)
                             mut q = json_ws(s, e + 1)
                             if r >= 0 {
                                 if json_at(s, q) == ':' {
                                     mut q = q + 1
                                 } else {
-                                    mut g_json_err = q
+                                    __mem_store(cx + 8, q)
                                     mut r = 0 - 1
                                 }
                             }
                         }
                     } else {
-                        mut g_json_err = q
+                        __mem_store(cx + 8, q)
                         mut r = 0 - 1
                     }
                 }
                 if r >= 0 {
-                    mut r = json_value(s, q, tape, depth + 1)
+                    mut r = json_value(s, q, tape, depth + 1, cx)
                 }
                 if r >= 0 {
                     mut q = json_ws(s, r)
@@ -285,7 +284,7 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64) (r: i64) {
                             mut go = 0
                             mut r = q + 1
                         } else {
-                            mut g_json_err = q
+                            __mem_store(cx + 8, q)
                             mut r = 0 - 1
                         }
                     }
@@ -293,7 +292,7 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64) (r: i64) {
             }
             if r >= 0 {
                 mut tape[me * 4 + 2] = r
-                mut tape[me * 4 + 3] = g_json_n
+                mut tape[me * 4 + 3] = __mem_load(cx)
             }
         } else {
             let kind: i64 = 0
@@ -328,7 +327,7 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64) (r: i64) {
             if kind == 0 || e < 0 {
                 mut r = 0 - 1
             } else {
-                let k: i64 = json_node(tape, kind, a, e)
+                let k: i64 = json_node(tape, cx, kind, a, e)
                 if k < 0 {
                     mut r = k
                 }
@@ -339,19 +338,36 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64) (r: i64) {
 }
 
 // Read the JSON text s into tape: the number of nodes, -1 when s is not
-// JSON, -2 when the tape is full or the values nest too deep.
+// JSON (json_where(tape) says where reading stopped), -2 when the tape is
+// full or the values nest too deep.
 fn json_parse(s: [u8], tape: [i64]) (r: i64) {
-    mut g_json_n = 0
-    mut g_json_err = 0
-    mut r = json_value(s, 0, tape, 0)
+    let cx: i64 = __alloca(16)
+    __mem_store(cx, 0)
+    __mem_store(cx + 8, 0)
+    mut r = json_value(s, 0, tape, 0, cx)
     if r >= 0 {
         let e: i64 = json_ws(s, r)
         if e != s.len {
-            mut g_json_err = e
+            __mem_store(cx + 8, e)
             mut r = 0 - 1
         } else {
-            mut r = g_json_n
+            mut r = __mem_load(cx)
         }
+    }
+    // not JSON: node 0 is none (kind 0), and its start is where reading
+    // stopped
+    if r == 0 - 1 && tape.len >= 2 {
+        mut tape[0] = 0
+        mut tape[1] = __mem_load(cx + 8)
+    }
+}
+
+// Where reading stopped, after json_parse(s, tape) gave -1 (a place in
+// s); -1 when it did not.
+fn json_where(tape: [i64]) (r: i64) {
+    mut r = 0 - 1
+    if tape.len >= 2 && tape[0] == 0 {
+        mut r = tape[1]
     }
 }
 
@@ -528,12 +544,20 @@ fn json_str_is(s: [u8], tape: [i64], n: i64, w: string) (r: i64) {
                 mut esc = 1
             }
         }
+        // a string with escapes is decoded into memory of its own (at
+        // most as long), on the stack when it is short
+        let tmp: [u8] = t[0..0]
+        let heap: i64 = 0
         if esc == 1 {
-            if g_json_tmp.len < t.len {
-                mut g_json_tmp = make([u8], t.len * 2 + 256)
+            if t.len <= 256 {
+                let at: i64 = __alloca(256)
+                mut tmp = view([u8], at, t.len)
+            } else {
+                mut tmp = make([u8], t.len)
+                mut heap = 1
             }
-            let k: i64 = json_str(s, tape, n, g_json_tmp)
-            mut t = g_json_tmp[..k]
+            let k: i64 = json_str(s, tape, n, tmp)
+            mut t = tmp[..k]
         }
         mut r = 1
         let i: i64 = 0
@@ -546,6 +570,9 @@ fn json_str_is(s: [u8], tape: [i64], n: i64, w: string) (r: i64) {
         }
         if r == 1 && __byte_load(w, t.len) != 0 {
             mut r = 0
+        }
+        if heap == 1 {
+            free(tmp)
         }
     }
 }

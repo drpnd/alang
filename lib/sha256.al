@@ -25,35 +25,37 @@
 //
 // Import it as import "lib/sha256.al".
 
-let g_sha256_k: i64 = 0     // the 64 constants, 4 bytes each
+// The library keeps nothing between calls (its constants are written on
+// the stack of the call that needs them), so threads hash at the same
+// time, each with a state of its own.
 
-fn sha256_k4(i: i64, a: i64, b: i64) (r: i64) {
-    __mem_store(g_sha256_k + i * 4, ((a >> 32) & 4294967295) | ((a & 4294967295) << 32))
-    __mem_store(g_sha256_k + i * 4 + 8, ((b >> 32) & 4294967295) | ((b & 4294967295) << 32))
+fn sha256_k4(k: i64, i: i64, a: i64, b: i64) (r: i64) {
+    __mem_store(k + i * 4, ((a >> 32) & 4294967295) | ((a & 4294967295) << 32))
+    __mem_store(k + i * 4 + 8, ((b >> 32) & 4294967295) | ((b & 4294967295) << 32))
     mut r = 0
 }
 
-// The constants, the first time: two of them in each number.
-fn sha256_setup() (r: i64) {
+// The 64 constants, 4 bytes each, into the 256 bytes at k: two of them in
+// each number.
+fn sha256_consts(k: i64) (r: i64) {
     mut r = 0
-    if g_sha256_k == 0 {
-        mut g_sha256_k = __malloc(256)
-        mut r = sha256_k4(0, 0x428A2F9871374491, 0xB5C0FBCFE9B5DBA5)
-        mut r = sha256_k4(4, 0x3956C25B59F111F1, 0x923F82A4AB1C5ED5)
-        mut r = sha256_k4(8, 0xD807AA9812835B01, 0x243185BE550C7DC3)
-        mut r = sha256_k4(12, 0x72BE5D7480DEB1FE, 0x9BDC06A7C19BF174)
-        mut r = sha256_k4(16, 0xE49B69C1EFBE4786, 0x0FC19DC6240CA1CC)
-        mut r = sha256_k4(20, 0x2DE92C6F4A7484AA, 0x5CB0A9DC76F988DA)
-        mut r = sha256_k4(24, 0x983E5152A831C66D, 0xB00327C8BF597FC7)
-        mut r = sha256_k4(28, 0xC6E00BF3D5A79147, 0x06CA635114292967)
-        mut r = sha256_k4(32, 0x27B70A852E1B2138, 0x4D2C6DFC53380D13)
-        mut r = sha256_k4(36, 0x650A7354766A0ABB, 0x81C2C92E92722C85)
-        mut r = sha256_k4(40, 0xA2BFE8A1A81A664B, 0xC24B8B70C76C51A3)
-        mut r = sha256_k4(44, 0xD192E819D6990624, 0xF40E3585106AA070)
-        mut r = sha256_k4(48, 0x19A4C1161E376C08, 0x2748774C34B0BCB5)
-        mut r = sha256_k4(52, 0x391C0CB34ED8AA4A, 0x5B9CCA4F682E6FF3)
-        mut r = sha256_k4(56, 0x748F82EE78A5636F, 0x84C878148CC70208)
-        mut r = sha256_k4(60, 0x90BEFFFAA4506CEB, 0xBEF9A3F7C67178F2)
+    if k != 0 {
+        mut r = sha256_k4(k, 0, 0x428A2F9871374491, 0xB5C0FBCFE9B5DBA5)
+        mut r = sha256_k4(k, 4, 0x3956C25B59F111F1, 0x923F82A4AB1C5ED5)
+        mut r = sha256_k4(k, 8, 0xD807AA9812835B01, 0x243185BE550C7DC3)
+        mut r = sha256_k4(k, 12, 0x72BE5D7480DEB1FE, 0x9BDC06A7C19BF174)
+        mut r = sha256_k4(k, 16, 0xE49B69C1EFBE4786, 0x0FC19DC6240CA1CC)
+        mut r = sha256_k4(k, 20, 0x2DE92C6F4A7484AA, 0x5CB0A9DC76F988DA)
+        mut r = sha256_k4(k, 24, 0x983E5152A831C66D, 0xB00327C8BF597FC7)
+        mut r = sha256_k4(k, 28, 0xC6E00BF3D5A79147, 0x06CA635114292967)
+        mut r = sha256_k4(k, 32, 0x27B70A852E1B2138, 0x4D2C6DFC53380D13)
+        mut r = sha256_k4(k, 36, 0x650A7354766A0ABB, 0x81C2C92E92722C85)
+        mut r = sha256_k4(k, 40, 0xA2BFE8A1A81A664B, 0xC24B8B70C76C51A3)
+        mut r = sha256_k4(k, 44, 0xD192E819D6990624, 0xF40E3585106AA070)
+        mut r = sha256_k4(k, 48, 0x19A4C1161E376C08, 0x2748774C34B0BCB5)
+        mut r = sha256_k4(k, 52, 0x391C0CB34ED8AA4A, 0x5B9CCA4F682E6FF3)
+        mut r = sha256_k4(k, 56, 0x748F82EE78A5636F, 0x84C878148CC70208)
+        mut r = sha256_k4(k, 60, 0x90BEFFFAA4506CEB, 0xBEF9A3F7C67178F2)
     }
 }
 
@@ -63,8 +65,8 @@ fn sha256_rot(x: i64, n: i64) (r: i64) {
 }
 
 // The 64 bytes of p at i go into the state h; w has room for 64 numbers.
-fn sha256_block(p: [u8], i: i64, h: [u32], w: [u32]) (r: i64) {
-    let k: [u32] = view([u32], g_sha256_k, 64)
+// k is the table of sha256_consts.
+fn sha256_block(p: [u8], i: i64, h: [u32], w: [u32], k: [u32]) (r: i64) {
     let t: i64 = 0
     while t < 16 {
         let q: i64 = i + t * 4
@@ -127,7 +129,6 @@ fn sha256_size() (r: i64) {
 
 fn sha256_init(st: i64) (r: i64) {
     let h: [u32] = view([u32], st, 8)
-    mut r = sha256_setup()
     mut h[0] = 0x6A09E667
     mut h[1] = 0xBB67AE85
     mut h[2] = 0x3C6EF372
@@ -146,20 +147,23 @@ fn sha256_add(st: i64, p: i64, n: i64) (r: i64) {
     let h: [u32] = view([u32], st, 8)
     let w: [u32] = view([u32], st + 32, 64)
     let blk: [u8] = view([u8], st + 288, 64)
+    let kt: i64 = __alloca(256)
+    let k: [u32] = view([u32], kt, 64)
+    mut r = sha256_consts(kt)
     // how many bytes went in is no secret (the state may hold one)
     let have: i64 = public(__mem_load(st + 352))
     let i: i64 = 0
     __mem_store(st + 360, __mem_load(st + 360) + n)
     while i < n {
         if have == 0 && n - i >= 64 {
-            mut r = sha256_block(view([u8], p + i, 64), 0, h, w)
+            mut r = sha256_block(view([u8], p + i, 64), 0, h, w, k)
             mut i = i + 64
         } else {
             mut blk[have] = __byte_load(p, i)
             mut have = have + 1
             mut i = i + 1
             if have == 64 {
-                mut r = sha256_block(blk, 0, h, w)
+                mut r = sha256_block(blk, 0, h, w, k)
                 mut have = 0
             }
         }
@@ -173,6 +177,9 @@ fn sha256_end(st: i64, out: i64) (r: i64) {
     let h: [u32] = view([u32], st, 8)
     let w: [u32] = view([u32], st + 32, 64)
     let blk: [u8] = view([u8], st + 288, 64)
+    let kt: i64 = __alloca(256)
+    let k: [u32] = view([u32], kt, 64)
+    mut r = sha256_consts(kt)
     let bits: i64 = public(__mem_load(st + 360)) * 8
     let have: i64 = public(__mem_load(st + 352))
     mut blk[have] = 128
@@ -182,7 +189,7 @@ fn sha256_end(st: i64, out: i64) (r: i64) {
             mut blk[have] = 0
             mut have = have + 1
         }
-        mut r = sha256_block(blk, 0, h, w)
+        mut r = sha256_block(blk, 0, h, w, k)
         mut have = 0
     }
     while have < 56 {
@@ -192,7 +199,7 @@ fn sha256_end(st: i64, out: i64) (r: i64) {
     for b in 0..8 {
         mut blk[56 + b] = (bits >> (56 - 8 * b)) & 255
     }
-    mut r = sha256_block(blk, 0, h, w)
+    mut r = sha256_block(blk, 0, h, w, k)
     for i in 0..32 {
         __byte_store(out, i, (h[i / 4] >> (24 - (i & 3) * 8)) & 255)
     }
