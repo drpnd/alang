@@ -281,7 +281,7 @@ alang/
 ├── dfvm/
 │   ├── ASSEMBLY.md     # DFVM assembly text format
 │   └── daemon/         # dfvmd: runs DFVM programs that come over HTTP
-├── lib/                # Libraries: buffers, JSON, sockets, HTTP, encrypted connections, processes, graphs, the page of a web app, the screen of an iOS app
+├── lib/                # Libraries: buffers, JSON, sockets, datagrams, HTTP, mail, TLS, QUIC, encrypted connections, processes, graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/                # AlangKit (Swift package: the host of an alang program in an iOS app), scripts that build apps and Xcode projects
 ├── examples/           # 160+ example programs

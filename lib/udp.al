@@ -4,7 +4,7 @@
 //   import "lib/udp.al"
 //
 //   let any: *NetIp = make(NetIp)
-//   let e: i64 = net_ip_parse("0.0.0.0", any)
+//   let e: i64 = net_ip_parse(str_bytes("0.0.0.0"), any)
 //   let fd: i64 = udp_open(any, 5353)           // bound; port 0: any free one
 //   let buf: [u8] = make([u8], 2048)
 //   let from: *NetIp = make(NetIp)

@@ -468,7 +468,17 @@ struct Tls {
     leaf: *X509,        // the client: the server's certificate
     creq: i64,          // the client: 1 when the server asked for a
                         // certificate (the client sends none)
-    proto: string       // the protocol agreed (ALPN), "" for none
+    proto: string,      // the protocol agreed (ALPN), "" for none
+    quic: i64,          // 1: the handshake of QUIC (=== For QUIC ===)
+    qo0: *Buf,          // QUIC: the handshake messages to send in Initial,
+    qo1: *Buf,          //   Handshake
+    qo2: *Buf,          //   and 1-RTT packets
+    qsec: i64,          // QUIC: the traffic secrets, 4 of 48 bytes (the
+                        //   handshake's to read and to send, then the
+                        //   application's), and which are there (bits)
+    qhave: i64,
+    qparams: Buf,       // QUIC: the transport parameters of this side
+    qpeer: Buf          // ... and of the other side
 }
 
 // The secrets at t.mem (2304 bytes):
@@ -514,6 +524,18 @@ fn tls_free(t: *Tls) {
         buf_free(&t.certs)
         if t.leaf != 0 { free(t.leaf) }
         free(t.host)
+    }
+    if t.quic == 1 {
+        buf_free(t.qo0)
+        buf_free(t.qo1)
+        buf_free(t.qo2)
+        free(t.qo0)
+        free(t.qo1)
+        free(t.qo2)
+        mut e = sha256_wipe(t.qsec, 192)
+        mut e = __release(t.qsec, 192)
+        buf_free(&t.qparams)
+        buf_free(&t.qpeer)
     }
     buf_free(&t.inb)
     buf_free(&t.hs)
@@ -645,6 +667,20 @@ fn tls_hash_add(t: *Tls, p: i64, n: i64) (r: i64) {
 // the keys that come, t.mem + 416 for those to send): 32 + 12 bytes, or
 // 16 + 12 for AES-128-GCM; the round keys of AES go to t.aes.
 fn tls_keys(t: *Tls, s: i64, at: i64) (r: i64) {
+    if t.quic == 1 {
+        // QUIC protects its packets itself: it gets the secret of the
+        // level that begins here (1 the handshake, 2 the application)
+        let dir: i64 = 0
+        let lvl: i64 = t.rkeys + 1
+        if at == t.mem + 416 {
+            mut dir = 1
+            mut lvl = t.wkeys + 1
+        }
+        let k: i64 = (lvl - 1) * 2 + dir
+        mut r = buf_copy(t.qsec + k * 48, s, t.hl)
+        mut t.qhave = t.qhave | (1 << k)
+        return
+    }
     let kn: i64 = 32
     if t.suite == 0x1301 { mut kn = 16 }
     mut r = tls_label(t.hl, s, "key", 0, 0, at, kn)
@@ -730,6 +766,9 @@ fn tls_chacha(p: i64, k: i64, seq: i64) (r: [u32]) {
 // A record of the type kind with the n bytes at p, to send: plain while
 // there are no keys, else encrypted (TLSInnerPlaintext, the type 23 outside).
 fn tls_record(t: *Tls, kind: i64, p: i64, n: i64) (r: i64) {
+    mut r = 0
+    // QUIC has no records: no ChangeCipherSpec, and its own alerts
+    if t.quic == 1 { return }
     let b: *Buf = &t.out
     mut r = buf_room(b, n + 32)
     let h: i64 = buf_ptr(b) + buf_len(b)
@@ -759,6 +798,15 @@ fn tls_record(t: *Tls, kind: i64, p: i64, n: i64) (r: i64) {
 // Handshake messages (with their headers) in records of at most 16384
 // bytes.
 fn tls_hs_out(t: *Tls, p: i64, n: i64) (r: i64) {
+    if t.quic == 1 {
+        // QUIC carries them in CRYPTO frames of the level they belong to
+        let o: *Buf = t.qo0
+        if t.wkeys == 1 { mut o = t.qo1 }
+        if t.wkeys == 2 { mut o = t.qo2 }
+        mut r = buf_bytes(o, p, n)
+        mut r = 0
+        return
+    }
     let at: i64 = 0
     while at < n {
         let k: i64 = n - at
@@ -776,7 +824,8 @@ fn tls_fail(t: *Tls, desc: i64) (r: i64) {
         __byte_store(a, 0, 2)
         __byte_store(a, 1, desc)
         mut r = tls_record(t, 21, a, 2)
-        mut t.alert = desc
+        // (an alert that came keeps its number)
+        if t.alert < 0 || t.quic == 0 { mut t.alert = desc }
     }
     mut t.state = 5
     mut r = 0
@@ -826,7 +875,11 @@ struct TlsHello {
     mldsa: i64,         // 1 when it has mldsa65
     sigs: i64,          // 1 when it has signature_algorithms
     alpn: i64,          // 1 when ALPN offers http/1.1
-    alpn_any: i64       // 1 when it has ALPN
+    alpn_any: i64,      // 1 when it has ALPN
+    protos: i64,        // where its protocols (ALPN) are, how many bytes
+    protos_len: i64,
+    quic: i64,          // where its transport parameters of QUIC are, 0
+    quic_len: i64       // without them; how many bytes
 }
 
 // The groups, in order of preference; 0 ends the list, classical from 3.
@@ -938,11 +991,17 @@ fn tls_hello(h: *TlsHello, p: i64, n: i64) (r: i64) {
                 mut h.alpn_any = 1
                 let m: i64 = tls_u16(x)
                 let end: i64 = x.at + m
+                mut h.protos = x.p + x.at
+                mut h.protos_len = m
                 while x.at < end && x.bad == 0 {
                     let k: i64 = tls_u8(x)
                     let at: i64 = tls_take(x, k)
                     if x.bad == 0 && k == 8 && tls_is(view([u8], at, 8), 0, "http/1.1") == 1 { mut h.alpn = 1 }
                 }
+            }
+            if kind == 57 {
+                mut h.quic = body
+                mut h.quic_len = len
             }
             if x.bad == 1 { mut ext.bad = 1 }
         }
@@ -1188,6 +1247,42 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
     if h.aes256 == 1 { mut suite = 0x1302 }
     if h.aes128 == 1 { mut suite = 0x1301 }
     if h.chacha == 1 { mut suite = 0x1303 }
+    let proto: i64 = 0
+    let proto_n: i64 = 0
+    if t.quic == 1 {
+        // QUIC here protects its packets with AES-128-GCM
+        mut suite = 0
+        if h.aes128 == 1 { mut suite = 0x1301 }
+        // its transport parameters must be there (missing_extension)
+        mut r = 109
+        if h.quic == 0 { return }
+        // and one protocol of the client's that this server speaks
+        // (no_application_protocol)
+        mut r = 120
+        let mine: [u8] = buf_view(&cfg.protos)
+        let i: i64 = 0
+        while i < h.protos_len && proto == 0 {
+            let k: i64 = __byte_load(h.protos, i)
+            let j: i64 = 0
+            while j < mine.len && proto == 0 {
+                let m: i64 = mine[j]
+                if m == k && i + 1 + k <= h.protos_len {
+                    let same: bool = true
+                    for x in 0..k {
+                        if mine[j + 1 + x] != __byte_load(h.protos, i + 1 + x) { mut same = false }
+                    }
+                    if same {
+                        mut proto = h.protos + i + 1
+                        mut proto_n = k
+                    }
+                }
+                mut j = j + 1 + m
+            }
+            mut i = i + 1 + k
+        }
+        if proto == 0 { return }
+        mut r = 40
+    }
     if suite == 0 { return }
     if t.suite != 0 && t.suite != suite { return }
     mut t.suite = suite
@@ -1287,7 +1382,21 @@ fn tls_answer(t: *Tls, h: *TlsHello, ch: i64, chn: i64) (r: i64) {
     let at: i64 = buf_len(b)
     mut e = tls_w16(b, 0)
     let ext: i64 = buf_len(b)
-    if h.alpn == 1 && cfg.alpn == 1 {
+    if t.quic == 1 {
+        // the protocol chosen, and the transport parameters of QUIC
+        mut t.alpn = 3
+        mut t.proto = tls_str_of(proto, proto_n)
+        mut e = tls_w16(b, 16)
+        mut e = tls_w16(b, proto_n + 3)
+        mut e = tls_w16(b, proto_n + 1)
+        mut e = tls_w8(b, proto_n)
+        mut e = buf_bytes(b, proto, proto_n)
+        mut e = tls_w16(b, 57)
+        mut e = tls_w16(b, buf_len(&t.qparams))
+        mut e = buf_bytes(b, buf_ptr(&t.qparams), buf_len(&t.qparams))
+        mut e = buf_clear(&t.qpeer)
+        mut e = buf_bytes(&t.qpeer, h.quic, h.quic_len)
+    } else if h.alpn == 1 && cfg.alpn == 1 {
         mut t.alpn = 1
         mut e = tls_w16(b, 16)
         mut e = tls_w16(b, 11)
@@ -1408,8 +1517,8 @@ fn tls_handshake(t: *Tls, p: i64, n: i64) (r: i64) {
     }
     if t.state <= 1 {
         if kind == 1 {
-            let h: *TlsHello = __alloca(128)
-            for i in 0..15 {
+            let h: *TlsHello = __alloca(160)
+            for i in 0..19 {
                 __mem_store(i64(h) + i * 8, 0)
             }
             mut r = tls_hello(h, p + 4, n - 4)
@@ -1440,7 +1549,8 @@ fn tls_handshake(t: *Tls, p: i64, n: i64) (r: i64) {
         return
     }
     // KeyUpdate: new keys of the client, and of the server when asked
-    if kind == 24 && n == 5 {
+    // (QUIC has its own way to new keys: the message is not allowed there)
+    if kind == 24 && n == 5 && t.quic == 0 {
         let req: i64 = __byte_load(p, 4)
         mut r = 47
         if req <= 1 {
@@ -1814,13 +1924,21 @@ fn tls_client_hello(t: *Tls, b: *Buf, g: i64, cookie: i64, n: i64) (r: i64) {
     // the random: the same in the ClientHello after a HelloRetryRequest
     if g == 0 { mut r = __random(t.mem + 2176, 32) }
     mut r = buf_bytes(b, public(t.mem + 2176), 32)
-    mut r = tls_w8(b, 32)
-    mut r = buf_bytes(b, public(t.mem + 608), 32)
-    // ChaCha20-Poly1305, the fastest here, AES-128-GCM, AES-256-GCM
-    mut r = tls_w16(b, 6)
-    mut r = tls_w16(b, 0x1303)
-    mut r = tls_w16(b, 0x1301)
-    mut r = tls_w16(b, 0x1302)
+    // a session id, for boxes in the middle that expect TLS 1.2 (none in
+    // QUIC)
+    mut r = tls_w8(b, t.sid)
+    mut r = buf_bytes(b, public(t.mem + 608), t.sid)
+    if t.quic == 1 {
+        // QUIC here protects its packets with AES-128-GCM
+        mut r = tls_w16(b, 2)
+        mut r = tls_w16(b, 0x1301)
+    } else {
+        // ChaCha20-Poly1305, the fastest here, AES-128-GCM, AES-256-GCM
+        mut r = tls_w16(b, 6)
+        mut r = tls_w16(b, 0x1303)
+        mut r = tls_w16(b, 0x1301)
+        mut r = tls_w16(b, 0x1302)
+    }
     mut r = tls_w8(b, 1)
     mut r = tls_w8(b, 0)
     mut r = tls_w16(b, 0)
@@ -1902,6 +2020,12 @@ fn tls_client_hello(t: *Tls, b: *Buf, g: i64, cookie: i64, n: i64) (r: i64) {
         mut r = tls_w16(b, n)
         mut r = buf_bytes(b, cookie, n)
     }
+    if t.quic == 1 {
+        // quic_transport_parameters
+        mut r = tls_w16(b, 57)
+        mut r = tls_w16(b, buf_len(&t.qparams))
+        mut r = buf_bytes(b, buf_ptr(&t.qparams), buf_len(&t.qparams))
+    }
     mut r = tls_fill(b, ext, 2)
     mut r = tls_fill(b, at, 3)
 }
@@ -1977,12 +2101,13 @@ fn tls_client_server_hello(t: *Tls, p: i64, n: i64, msg: i64, mn: i64) (r: i64) 
     if d.bad == 1 || d.at != d.n { return }
     mut r = 47
     mut g_tls_err = "the server's hello is not right"
-    if version != 0x0303 || sl != 32 || comp != 0 { return }
+    if version != 0x0303 || sl != t.sid || comp != 0 { return }
     // the session id of the client, kept among the secrets, is no secret
-    for i in 0..32 {
+    for i in 0..t.sid {
         if __byte_load(sid, i) != __byte_load(public(t.mem + 608), i) { return }
     }
     if suite != 0x1303 && suite != 0x1301 && suite != 0x1302 { return }
+    if t.quic == 1 && suite != 0x1301 { return }
     if t.suite != 0 && suite != t.suite { return }
     // HelloRetryRequest: the random of SHA-256 of "HelloRetryRequest"
     let hrr: bool = tls_is(view([u8], random, 32), 0, "\xcf\x21\xad\x74\xe5\x9a\x61\x11\xbe\x1d\x8c\x02\x1e\x65\xb8\x91\xc2\xa2\x11\x16\x7a\xbb\x8c\x5e\x07\x9e\x09\xe2\xc8\xa8\x33\x9c") == 1
@@ -2294,8 +2419,22 @@ fn tls_client_ee(t: *Tls, p: i64, n: i64) (r: i64) {
                 }
             }
         }
+        if kind == 57 && d.bad == 0 && t.quic == 1 {
+            let e2: i64 = buf_clear(&t.qpeer)
+            mut e2 = buf_bytes(&t.qpeer, body, len)
+        }
     }
     if d.bad == 1 { mut r = 50 }
+    if r == 1 && t.quic == 1 {
+        // QUIC needs the server's transport parameters and a protocol
+        if buf_len(&t.qpeer) == 0 {
+            mut r = 109
+            mut g_tls_err = "the server sent no transport parameters of QUIC"
+        } else if t.alpn == 0 {
+            mut r = 120
+            mut g_tls_err = "the server chose no protocol (ALPN)"
+        }
+    }
 }
 
 // A new string of the n bytes at p.
@@ -2367,7 +2506,7 @@ fn tls_client_hs(t: *Tls, p: i64, n: i64) (r: i64) {
         mut r = 1
         return
     }
-    if t.state == 3 && kind == 24 && n == 5 {
+    if t.state == 3 && kind == 24 && n == 5 && t.quic == 0 {
         // KeyUpdate: new keys of the server, and of the client when asked
         let req: i64 = __byte_load(p, 4)
         mut r = 47
@@ -2390,6 +2529,124 @@ fn tls_client_hs(t: *Tls, p: i64, n: i64) (r: i64) {
         return
     }
     mut g_tls_err = "the server sent a handshake message out of order"
+}
+
+// === For QUIC ===
+//
+// QUIC (RFC 9001; lib/quic.al) runs the handshake of TLS 1.3 without the
+// records: it carries the handshake messages in its own CRYPTO frames,
+// protects its packets itself with keys made of the traffic secrets, and
+// adds its transport parameters to the hellos.  A Tls for QUIC reads no
+// socket and writes none:
+//
+//   tls_quic_client(cfg, host, params)   the client side; the ClientHello
+//   tls_quic_server(cfg, params)         is ready; the server side
+//   tls_quic_in(t, level, p, n)          handshake bytes that came, in
+//                                        order, in packets of the level (0
+//                                        Initial, 1 Handshake, 2 1-RTT)
+//   tls_quic_out(t, level)               the bytes to send at that level,
+//   tls_quic_took(t, level)              which are taken
+//   tls_quic_secret(t, level, send)      the traffic secret (32 bytes) of
+//                                        level 1 or 2 to read (send 0) or to
+//                                        send (1), 0 while it is not there
+//   tls_quic_peer(t)                     the other side's parameters
+//
+// The cipher suite is TLS_AES_128_GCM_SHA256.  A protocol (ALPN) must be
+// agreed: the client offers those of tls_config_protocols, and a server
+// takes the first of the client's that its own tls_config_protocols has.
+// tls_ready, tls_alert and tls_protocol are as for TCP.
+
+fn tls_quic_init(t: *Tls, params: [u8]) (r: i64) {
+    mut t.quic = 1
+    mut t.qo0 = make(Buf)
+    mut t.qo1 = make(Buf)
+    mut t.qo2 = make(Buf)
+    mut r = buf_init(t.qo0, 2048)
+    mut r = buf_init(t.qo1, 4096)
+    mut r = buf_init(t.qo2, 256)
+    mut t.qsec = __malloc(192)
+    mut r = buf_init(&t.qparams, params.len + 16)
+    mut r = buf_add(&t.qparams, params)
+    mut r = buf_init(&t.qpeer, 256)
+}
+
+fn tls_quic_server(cfg: *TlsConfig, params: [u8]) (r: *Tls) {
+    let t: *Tls = tls_new(cfg)
+    let e: i64 = tls_quic_init(t, params)
+    mut r = t
+}
+
+// As tls_client, with the transport parameters in the ClientHello and no
+// session id.
+fn tls_quic_client(cfg: *TlsConfig, host: string, params: [u8]) (r: *Tls) {
+    mut r = 0
+    if cfg.roots == 0 || cfg.roots.count == 0 {
+        mut g_tls_err = "a client needs roots to trust (tls_config_system_roots)"
+        return
+    }
+    if buf_len(&cfg.protos) == 0 {
+        mut g_tls_err = "QUIC needs a protocol (tls_config_protocols)"
+        return
+    }
+    let t: *Tls = tls_new(cfg)
+    mut t.client = 1
+    let n: i64 = str_len(host)
+    mut t.host = make([u8], n)
+    for i in 0..n {
+        mut t.host[i] = u8(str_at(host, i))
+    }
+    let e: i64 = buf_init(&t.certs, 8192)
+    mut t.kx = __malloc(2560)
+    mut e = tls_quic_init(t, params)
+    let b: *Buf = __alloca(64)
+    mut e = buf_init(b, 4096)
+    mut e = tls_client_hello(t, b, 0, 0, 0)
+    mut e = tls_msg(t, buf_ptr(b), buf_len(b))
+    mut e = tls_hs_out(t, buf_ptr(b), buf_len(b))
+    buf_free(b)
+    mut t.state = 10
+    mut r = t
+}
+
+// n bytes of handshake messages that came in packets of the level, in
+// order.  0, or -1 when the handshake failed (tls_alert, g_tls_err).
+fn tls_quic_in(t: *Tls, level: i64, p: i64, n: i64) (r: i64) {
+    mut r = 0 - 1
+    if t.state == 5 { return }
+    let res: i64 = 10
+    if level == t.rkeys {
+        if t.client == 1 { mut g_tls_err = "the server sent what TLS 1.3 does not allow here" }
+        mut res = tls_content(t, 22, p, n, &t.inb)
+    }
+    if res > 1 {
+        let e: i64 = tls_fail(t, res)
+        if t.client == 0 { mut g_tls_err = "the client sent what TLS 1.3 does not allow here" }
+    } else {
+        mut r = 0
+    }
+}
+
+fn tls_quic_out(t: *Tls, level: i64) (r: [u8]) {
+    mut r = buf_view(t.qo0)
+    if level == 1 { mut r = buf_view(t.qo1) }
+    if level == 2 { mut r = buf_view(t.qo2) }
+}
+
+fn tls_quic_took(t: *Tls, level: i64) (r: i64) {
+    if level == 0 { mut r = buf_clear(t.qo0) }
+    if level == 1 { mut r = buf_clear(t.qo1) }
+    if level == 2 { mut r = buf_clear(t.qo2) }
+    mut r = 0
+}
+
+fn tls_quic_secret(t: *Tls, level: i64, send: i64) (r: i64) {
+    let k: i64 = (level - 1) * 2 + send
+    mut r = 0
+    if level >= 1 && level <= 2 && t.qhave & (1 << k) != 0 { mut r = t.qsec + k * 48 }
+}
+
+fn tls_quic_peer(t: *Tls) (r: [u8]) {
+    mut r = buf_view(&t.qpeer)
 }
 
 // tls_recv that waits up to ms milliseconds for the socket (with poll,

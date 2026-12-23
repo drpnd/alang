@@ -39,8 +39,8 @@ alang is a data flow programming language with a self-hosting compiler.
     `~/.cache/alang/seed` (`ALANG_SEED_DIR`).
 
 Other directories: `lib/` (libraries in alang: buffers, JSON, sockets,
-HTTP, WebSocket, encrypted connections, processes, graphs, the page of a
-web app, the screen of an iOS app), `dfvm/` (the DFVM format and the
+datagrams, HTTP, WebSocket, mail, TLS, QUIC, encrypted connections,
+processes, graphs, the page of a web app, the screen of an iOS app), `dfvm/` (the DFVM format and the
 daemon `dfvmd` in `dfvm/daemon/`), `web/` (JavaScript for pages),
 `ios/AlangKit/` (Swift package), `examples/`, `tools/` (graphview, the
 viewer, editor and live view of the graph of a program), `docs/guide/` (the guide

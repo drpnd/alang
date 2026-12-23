@@ -16,6 +16,7 @@ that before you use one.
 | `lib/buf.al` | byte buffers that grow | |
 | `lib/json.al` | JSON read into a tape of nodes, and written into buffers | buf |
 | `lib/net.al` | TCP sockets for coroutines, IPv4 and IPv6, access lists | |
+| `lib/udp.al` | UDP sockets: datagrams to and from any address | net |
 | `lib/dns.al` | names to addresses (A, AAAA) with the name servers of `/etc/resolv.conf` | net |
 | `lib/httpc.al` | the client side of HTTP: HTTP/2 and HTTP/1.1, over TLS or TCP, with coroutines or without | tls, hpack, dns |
 | `lib/hpack.al` | HPACK, the compression of the headers of HTTP/2 | buf |
@@ -37,6 +38,8 @@ that before you use one.
 | `lib/bigint.al`, `lib/rsa.al`, `lib/p384.al` | numbers of any size; the checks of RSA signatures (PKCS #1 v1.5, PSS) and of ECDSA on P-384 | sha256, sha512 |
 | `lib/x509.al` | certificates of X.509 and their chains up to the roots of the Web PKI | rsa, p384, p256, ed25519, mldsa, net, os |
 | `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, mldsa, aes, sha512, x509 |
+| `lib/smtp.al` | mail over SMTP: a client that hands messages to a server, and the server side; plain, STARTTLS or TLS | tls, dns |
+| `lib/quic.al` | QUIC version 1: connections over UDP with the handshake of TLS 1.3 and many streams, the client side and the server side | udp, tls, dns |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
 | `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas | |
 
@@ -47,7 +50,7 @@ is read once. The functions of a library carry its name as a prefix
 libraries are `bash lib/tests/run.sh`.
 
 Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-system) · [Buffers and text](#buffers-and-text) · [JSON](#json) ·
-[Networks](#networks) · [The HTTP client](#the-http-client) · [Processes](#processes) ·
+[Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) · [QUIC](#quic) · [Processes](#processes) ·
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
 [Pages and apps](#pages-and-apps) · [Code in examples/](#code-in-examples) ·
@@ -234,6 +237,49 @@ nothing is authenticated: TLS checks the server. On iOS, where an app has
 no `/etc/resolv.conf`, `ios_resolve(name)` of `lib/ios.al` asks the
 system.
 
+`lib/udp.al` has sockets for datagrams (UDP), which do not block either.
+`udp_open(a, port)` gives a socket bound to the address `a` (the address
+of `"0.0.0.0"` or `"::"` for every address of the machine) and the port,
+or to a free port for 0; `udp_send(fd, a, port, data)` sends the bytes
+as one datagram, and `let (n, port) = udp_recv(fd, buf, from)` takes one
+with the address and the port of its sender (a negative `n` for which
+`net_again` is 1 when none has come). A socket is for IPv4 or for IPv6,
+as its address. `udp_connect(fd, a, port)` fixes the other end, after
+which `net_send` and `net_recv` work on the socket; `udp_close(fd)`
+closes it. A datagram that is longer than the buffer loses its end.
+
+<!-- check: run -->
+```alang
+import "lib/udp.al"
+import "lib/str.al"
+
+fn main() (r: i64) {
+    let here: *NetIp = make(NetIp)
+    let e: i64 = net_ip_parse(str_bytes("127.0.0.1"), here)
+    let a: i64 = udp_open(here, 47431)          // one side
+    let b: i64 = udp_open(here, 0)              // the other, at any port
+    mut e = udp_send(b, here, 47431, str_bytes("hello"))
+    let buf: [u8] = make([u8], 2048)
+    let from: *NetIp = make(NetIp)
+    let w: bool = net_wait(a, 1, 1000)
+    let (n, port) = udp_recv(a, buf, from)
+    println(str_from(buf[0..n]))
+    // the answer goes to where the datagram came from
+    mut e = udp_send(a, from, port, str_bytes("hello yourself"))
+    mut w = net_wait(b, 1, 1000)
+    let (k, p2) = udp_recv(b, buf, from)
+    println(str_from(buf[0..k]))
+    println(p2)
+    mut r = udp_close(a) + udp_close(b)
+}
+```
+
+```output
+hello
+hello yourself
+47431
+```
+
 `lib/http.al` is the server side of HTTP/1.1 on top of it: a connection
 (`http_open(fd, max)`, a `*Http`) collects a request with `http_recv` until
 `http_ready`, gives its method, path, headers and body
@@ -330,6 +376,220 @@ again) and GOAWAY (the requests the server did not take go on a new
 connection). `lib/tests/httpc_check.py` checks it against the server of
 deno (hyper) in both protocols; it has been tried with the servers of
 Google, Cloudflare and Apple's push service.
+
+## Mail
+
+`lib/smtp.al` is SMTP (RFC 5321): a client that hands messages to a mail
+server, and the server side that takes them in. Both work over plain
+TCP, with STARTTLS (ports 587 and 25) and over TLS from the first byte
+(port 465), with coroutines or without, and neither blocks.
+
+A client (`smtp_new(cfg, host, port, mode)`, a `*Smtp`; mode
+`SMTP_PLAIN`, `SMTP_STARTTLS` or `SMTP_TLS`) is one connection to one
+server. `cfg` is a `*TlsConfig` whose roots the server's certificate is
+checked against, with the name `host`. `smtp_auth(c, user, password)`
+logs in (AUTH PLAIN or LOGIN; the password goes out only when the
+connection has TLS, unless the mode is `SMTP_PLAIN`), `smtp_hello(c,
+name)` sets the name the client gives itself, and `smtp_mail(c, from, to,
+text)` queues a message (a `*SmtpMsg`): `to` names the recipients with
+commas between them, and `text` is the whole message, its header lines,
+an empty line and the body. The library makes every line end in CR LF
+and doubles a dot at the start of a line; the addresses of the envelope
+are those given to `smtp_mail`, not those of the header lines.
+`smtp_quit(c)` ends the session after the last message. A program without
+coroutines then calls `smtp_wait(c, ms)` until `smtp_closed(c)`; a
+coroutine waits for `smtp_fd(c)` as `smtp_events(c)` says (4 to write,
+else to read) and calls `smtp_step(c)`.
+
+Afterwards `smtp_ok(m)` says whether the server took the message,
+`smtp_code(m)` is its last number (250, or 550 and the like; -1 the
+connection ended, -2 an address that cannot be one, -3 the server cannot
+be reached, -4 no STARTTLS or no login this client can do), `smtp_text(m)`
+its words, `smtp_taken(m)` how many recipients it took, and `g_smtp_err`
+why a failure happened. `smtp_free(c)` gives the client and its messages
+back.
+
+The server side takes one connection, a socket of `lib/net.al`:
+`smtpd_open(fd, cfg, name, max)` (a `*Smtpd`; `cfg` a `*TlsConfig` with a
+certificate for STARTTLS or 0, `max` the most bytes of a message).
+`smtpd_step(s)` goes on as far as it can and says `SMTPD_MORE` (wait for
+`smtpd_fd(s)` as `smtpd_events(s)` says), `SMTPD_MESSAGE` (a message is
+in: `smtpd_from(s)`, `smtpd_rcpt_count(s)`, `smtpd_rcpt(s, i)`,
+`smtpd_data(s)`, which the program answers with `smtpd_accept(s)` or
+`smtpd_reject(s, code, text)`) or `SMTPD_CLOSED` (then `smtpd_close(s)`).
+`smtpd_on_rcpt(s, f)` asks `f(address: string)` for every recipient (1
+takes it, 0 refuses with 550); `smtpd_on_auth(s, f, required)` offers
+AUTH once the connection has TLS and asks `f(user: string, password:
+string)`; `smtpd_tls_now(s)` starts TLS before the greeting (port 465).
+
+A server and a client in one program, over the loopback:
+
+<!-- check: run -->
+```alang
+import "lib/smtp.al"
+
+fn main() (r: i64) {
+    let sfd: i64 = net_listen(net_ipv4("127.0.0.1"), 47425, 4)
+    let c: *Smtp = smtp_new(0, "127.0.0.1", 47425, SMTP_PLAIN)
+    let text: string = "From: Ann <ann@example.org>\nTo: bob@example.net\nSubject: Lunch\n\nAt one?\n"
+    let m: *SmtpMsg = smtp_mail(c, "ann@example.org", "bob@example.net", str_bytes(text))
+    smtp_quit(c)
+    let s: *Smtpd = 0
+    while !smtp_closed(c) {
+        let w: bool = smtp_wait(c, 10)
+        if s == 0 {
+            let fd: i64 = net_accept(sfd)
+            if fd >= 0 { mut s = smtpd_open(fd, 0, "mail.example.net", 1048576) }
+        } else {
+            let k: i64 = smtpd_step(s)
+            if k == SMTPD_MESSAGE {
+                print(str_from(smtpd_from(s)))
+                print(" to ")
+                print(str_from(smtpd_rcpt(s, 0)))
+                print(": bytes ")
+                println(smtpd_data(s).len)
+                let e: i64 = smtpd_accept(s)
+            }
+        }
+    }
+    if smtp_ok(m) { print("taken, ") }
+    println(smtp_code(m))
+    let e: i64 = smtpd_close(s)
+    smtp_free(c)
+    mut r = net_close(sfd)
+}
+```
+
+```output
+ann@example.org to bob@example.net: bytes 77
+taken, 250
+```
+
+Not there: sending to the MX records of a domain (the client goes to
+the server it is given), queues and retries, DKIM, SMTPUTF8 and
+CHUNKING. `lib/tests/smtp_check.py` checks the server with Python's
+`smtplib` and the client with a server in Python, in all three modes;
+`examples/net/smtp_mail.al` is a program that sends a mail and one that
+takes mail in.
+
+## QUIC
+
+`lib/quic.al` is QUIC version 1 (RFC 9000, 9001 and 9002): connections
+over UDP that are encrypted with the handshake of TLS 1.3
+(`lib/tls.al`), each with many streams of bytes that do not hold each
+other up, the client side and the server side. Nothing in it blocks.
+
+Both sides need a `*TlsConfig` with the protocols they speak
+(`tls_config_protocols(cfg, "h3,echo")`, ALPN: QUIC makes no connection
+without one in common); a server's has its certificate
+(`tls_config_files(cfg, chain, key)` or `tls_config_add`), a client's the
+roots it trusts (`tls_config_system_roots(cfg)` or
+`tls_config_roots_file`).
+
+| Call | |
+|---|---|
+| `quic_connect(cfg, host, port)` | the client: a connection (`*Quic`) whose handshake starts; 0 when the name has no address (`g_quic_err`). When the first address of a name does not answer, the next one is tried |
+| `quic_listen(cfg, a, port)`, `quic_accept(s)` | the server (`*QuicServer`) at the address `a`; a connection whose handshake is done, or 0 |
+| `quic_wait(c, ms)`, `quic_server_wait(s, ms)` | without coroutines: wait for datagrams (poll) and go on |
+| `quic_step(c)`, `quic_fd(c)`, `quic_timeout(c)`; `quic_server_step(s)`, `quic_server_fd(s)`, `quic_server_timeout(s)` | with coroutines: go on without waiting; the socket to wait for, and for how many milliseconds at most (QUIC has timers: a packet that was lost is sent again) |
+| `quic_ready(c)`, `quic_closed(c)`, `quic_error(c)`, `quic_protocol(c)` | the handshake is done; the connection has ended, and with which error (0 none; 256 and more: 256 plus an alert of TLS); the protocol agreed |
+| `quic_open(c, both)` | the next stream of this side, for both directions or one; its number, or -1 when the other side allows no more yet |
+| `quic_send(c, id, data, fin)` | bytes for a stream, and its end with `fin`: how many it took (the rest later; a stream holds 1 MiB), -1 when the stream cannot be sent on |
+| `quic_recv(c, id, buf)` | bytes of a stream: how many, 0 none now, -1 at its end, -2 no such stream |
+| `quic_readable(c)` | a stream with bytes to read or an end not yet seen (also one that the other side has opened), or -1 |
+| `quic_sent(c, id)`, `quic_unsent(c, id)` | all of a stream was acknowledged; the bytes that still wait |
+| `quic_key_update(c)` | new keys for this side's packets now (the library does it by itself in time, and follows the other side's) |
+| `quic_close(c, code)`, `quic_free(c)`, `quic_server_close(s)` | end the connection with the program's code (it goes out with the next `quic_step`); give it back; close the server |
+
+Streams have numbers: 0, 4, 8, ... are opened by the client for both
+directions, 1, 5, 9, ... by the server, and 2, 6, ... and 3, 7, ... go
+one way only. A stream that is done on both sides is forgotten, and the
+other side may then open one more (100 at a time).
+
+A server and a client in one program, over the loopback, with the
+certificate of the tests:
+
+<!-- check: run -->
+```alang
+import "lib/quic.al"
+
+fn main() (r: i64) {
+    let scfg: *TlsConfig = tls_config()
+    let e: i64 = tls_config_files(scfg, "lib/tests/tls/ec-chain.pem", "lib/tests/tls/ec.key")
+    tls_config_protocols(scfg, "echo")
+    let here: *NetIp = make(NetIp)
+    mut e = net_ip_parse(str_bytes("127.0.0.1"), here)
+    let srv: *QuicServer = quic_listen(scfg, here, 47433)
+
+    let ccfg: *TlsConfig = tls_config()
+    mut e = tls_config_roots_file(ccfg, "lib/tests/tls/ec-ca.pem")
+    tls_config_protocols(ccfg, "echo")
+    let c: *Quic = quic_connect(ccfg, "localhost", 47433)
+
+    let buf: [u8] = make([u8], 4096)
+    let peer: *Quic = 0         // the server's end of the connection
+    let stream: i64 = 0 - 1
+    let got: i64 = 0
+    while got == 0 && !quic_closed(c) {
+        let w: bool = quic_wait(c, 5)
+        mut e = quic_server_step(srv)
+        if peer == 0 { mut peer = quic_accept(srv) }
+        if peer != 0 {
+            // the server: what came on a stream goes back in capitals
+            let id: i64 = quic_readable(peer)
+            if id >= 0 {
+                let n: i64 = quic_recv(peer, id, buf)
+                for i in 0..n {
+                    if buf[i] >= 'a' && buf[i] <= 'z' { mut buf[i] = buf[i] - 32 }
+                }
+                if n > 0 { mut e = quic_send(peer, id, buf[0..n], true) }
+            }
+        }
+        if quic_ready(c) && stream < 0 {
+            // the client: a stream with a line, and its end
+            mut stream = quic_open(c, true)
+            mut e = quic_send(c, stream, str_bytes("hello over quic"), true)
+        }
+        if stream >= 0 {
+            let n: i64 = quic_recv(c, stream, buf)
+            if n > 0 {
+                print(quic_protocol(c))
+                print(": ")
+                println(str_from(buf[0..n]))
+                mut got = n
+            }
+        }
+    }
+    quic_close(c, 0)
+    mut e = quic_step(c)
+    quic_free(c)
+    mut e = quic_server_step(srv)
+    mut r = quic_server_close(srv)
+}
+```
+
+```output
+echo: HELLO OVER QUIC
+```
+
+What it does: Initial, Handshake and 1-RTT packets with AES-128-GCM
+(TLS_AES_128_GCM_SHA256, which every implementation has), acknowledgments,
+detection of loss and new sending of what was lost, a congestion window
+(NewReno), flow control for streams and for the connection, the limits
+on streams, key updates, new connection ids of the other side,
+PATH_CHALLENGE answered, an idle timeout of 30 seconds, CONNECTION_CLOSE
+both ways, and version negotiation by the server. Datagrams are 1200
+bytes at most. Not there: 0-RTT and resumption, Retry, migration to
+another address, ECN, and HTTP/3 on top of it. A server keeps at most
+256 connections whose handshake is not done.
+
+`lib/tests/quic_check.py` checks it against itself over a line that
+loses, repeats and reorders datagrams, against the QUIC of deno (quinn)
+in both directions, and against the client of OpenSSL;
+`examples/net/quic_echo.al` is a server and a client as two programs.
+For QUIC, `lib/tls.al` runs its handshake without records
+(`tls_quic_client`, `tls_quic_server`, `tls_quic_in`, `tls_quic_out`,
+`tls_quic_secret`; "For QUIC" in the file).
 
 ## Processes
 
@@ -753,7 +1013,7 @@ Not libraries, but code to copy from or import by path:
 
 Write these yourself, or ask for them in the repository:
 
-- TLS 1.2; the server side of HTTP/2; WebSocket over HTTP/2;
+- TLS 1.2; the server side of HTTP/2; WebSocket over HTTP/2; HTTP/3;
 - hash tables, sorted maps, sorting (a slice and a loop, or an array of
   keys and `__mem_load`);
 - formatting floats as text (`print_fixed` in
