@@ -3040,7 +3040,10 @@ connection), `lib/mlkem.al`, `lib/aes.al`, `lib/tls.al` with
 `lib/p256.al` and `lib/mldsa.al`, `lib/ed25519.al` (the secret of a key
 and of a signature), the hashes and HMAC, the key of `lib/blake2b.al`,
 `lib/argon2.al` (the password, the secret and the tag; the blocks that
-its second half reads by their data are public, as RFC 9106 has it); the daemon its
+its second half reads by their data are public, as RFC 9106 has it),
+`lib/bls12381.al` (the scalars of a product) and `lib/bbs.al` (the
+secret key, the signature, the messages and the random scalars of a
+proof); the daemon its
 token, the server of `examples/llm` its API key. A program without
 `secret` is not checked, and its build takes no longer.
 

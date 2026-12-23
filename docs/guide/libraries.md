@@ -30,6 +30,8 @@ that before you use one.
 | `lib/aes.al` | AES (128, 192 and 256 bits) and AES-GCM, in constant time | |
 | `lib/blake2b.al` | BLAKE2b, with a key or without, at once or in pieces | |
 | `lib/argon2.al` | Argon2id: a key from a password, with as much memory as you say | blake2b |
+| `lib/bls12381.al` | the curve BLS12-381: its fields, the groups G1 and G2, the pairing, hashing to G1 (RFC 9380) | sha256 |
+| `lib/bbs.al` | BBS signatures and their proofs that show some messages and hide the rest | bls12381 |
 | `lib/mlkem.al` | ML-KEM-768 key exchange | sha3 |
 | `lib/secure.al` | encrypted connections (Noise, X25519, ML-KEM, ChaCha20-Poly1305) | buf, net, mlkem, sha256 |
 | `lib/ed25519.al` | Ed25519 signatures | secure, sha512 |
@@ -60,6 +62,7 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) · [QUIC](#quic) · [Processes](#processes) ·
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
+[Pairings and BBS](#pairings-and-bbs) ·
 [Pages and apps](#pages-and-apps) · [Code in examples/](#code-in-examples) ·
 [What there is not](#what-there-is-not)
 
@@ -1022,6 +1025,99 @@ Not libraries, but code to copy from or import by path:
 | `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`; `notes.al` in both is an app that talks to a server) |
 | `examples/net/` | servers and clients: `udp_echo.al`, `quic_echo.al`, `smtp_mail.al` (each a server and a client), `http_get.al` (the HTTP client), and `notes_server.al`, an HTTP server with a JSON API, the files of a web app and a WebSocket that tells its page and its iOS app of every change ([its README](../../examples/net/README.md)) |
 | `examples/stdlib.al` | an old collection (`str_len`, `memcpy`, `itoa`, `bubble_sort`, ...) written for the C bootstrap: its names clash with others (`str_len` is also in `examples/llm/text.al`), and most are a few lines to write yourself; prefer `lib/` |
+
+## Pairings and BBS
+
+`lib/bls12381.al` is the curve BLS12-381 that BBS, BLS signatures and
+many proofs stand on. A context (`bls_new()`, read only afterwards, so
+threads may share it) holds the constants; points, scalars and elements
+of Fp12 are memory you give (`bls_g1_new(b)`, `bls_g2_new(b)`,
+`bls_fr_new(b)`, `bls_gt_new(b)`; back with `bls_drop(a, size)`).
+
+| Call | |
+|---|---|
+| `bls_fr_from_bytes(b, k, p, n)`, `bls_fr_to_bytes(b, out, k)`; `bls_fr_add`, `_sub`, `_mul`, `_inv`, `_neg` | scalars modulo r: `n` bytes big-endian (up to 64) taken modulo r; 32 bytes out |
+| `bls_g1_mul(b, h, p, k)`, `bls_g1_msm(b, h, pts, ks, n)`, `bls_g1_add`, `bls_g1_neg`, `bls_g1_eq`, `bls_g1_base(b)` | points of G1: `k p`, and `k1 p1 + ... + kn pn` for `n` points and scalars one after the other, in a time that does not depend on the scalars (marked `secret`); the same for G2 (`bls_g2_*`) |
+| `bls_g1_to_bytes(b, out, p)`, `bls_g1_from_bytes(b, p, s)` | 48 bytes compressed (G2: 96), as ZCash and BBS have them; reading gives -1 for bytes that are no point of the group |
+| `bls_pairing_check(b, ps, qs, n)`, `bls_pairing(b, f, ps, qs, n)` | 1 when the product of the pairings e(P_i, Q_i) is 1; the product itself in Fp12 |
+| `bls_hash_to_g1(b, p, msg, dst)`, `bls_expand_xmd(out, msg, dst)` | BLS12381G1_XMD:SHA-256_SSWU_RO_ and expand_message_xmd of RFC 9380 |
+
+`lib/bbs.al` signs a list of messages once (the issuer), and the holder
+makes any number of proofs from the signature, each showing the messages
+it chooses and hiding the rest and the signature; no two proofs can be
+related (draft-irtf-cfrg-bbs-signatures-14, BLS12-381-SHA-256):
+
+| Call | |
+|---|---|
+| `bbs_new()`, `bbs_free(c)` | a context (it keeps the generators it has made; one per thread) |
+| `bbs_keygen(c, sk, material, info, dst)`, `bbs_public_key(c, pk, sk)` | a secret key of 32 bytes from at least 32 random bytes; its public key of 96 |
+| `bbs_message(c, out, msg)`, `bbs_messages(c, out, msgs)` | the scalar (32 bytes) of a message of bytes; a number can be a message as it is |
+| `bbs_sign(c, sig, sk, pk, header, ms)`, `bbs_verify(c, pk, sig, header, ms)` | a signature of 80 bytes of the scalars `ms` (32 bytes each); 1 when it holds |
+| `bbs_proof_gen(c, proof, pk, sig, header, ph, ms, shown, rand)`, `bbs_proof_verify(c, pk, proof, header, ph, shown_ms, shown)` | a proof (`bbs_proof_size(hidden)` bytes) that shows the messages of the indexes `shown` (ascending), bound to the presentation header `ph`; `rand` empty for the system's random bytes; 1 when it holds |
+| `bbs_proof_challenge(proof)`, `bbs_proof_response(proof, k)` | the challenge and the response of the k-th hidden message, for a proof of your own beside it (pick its `m~` in `rand`, put your commitments into `ph`) |
+
+<!-- check: run -->
+```alang
+import "lib/bbs.al"
+import "lib/sys.al"
+
+fn main() (r: i64) {
+    let c: i64 = bbs_new()
+    let material: [u8] = make([u8], 32)
+    let ok = sys_random(material)
+    let none: [u8] = make([u8], 0)
+    let sk: [u8] = make([u8], 32)
+    let pk: [u8] = make([u8], 96)
+    let e: i64 = bbs_keygen(c, sk, material, none, none)
+    mut e = bbs_public_key(c, pk, sk)
+    // three messages: a school, a year as a number, a name
+    let msgs: [[u8]] = [view([u8], "school A", 8), view([u8], "2026", 4), view([u8], "alice", 5)]
+    let ms: [u8] = make([u8], 96)
+    mut e = bbs_messages(c, ms, msgs)
+    let header: [u8] = view([u8], "students/v1", 11)
+    let sig: [u8] = make([u8], 80)
+    mut e = bbs_sign(c, sig, sk, pk, header, ms)
+    println(bbs_verify(c, pk, sig, header, ms))            // 1
+    // show the school only, bound to the hash of a post
+    let ph: [u8] = view([u8], "post 1234", 9)
+    let shown: [i64] = [0]
+    let proof: [u8] = make([u8], bbs_proof_size(2))
+    mut e = bbs_proof_gen(c, proof, pk, sig, header, ph, ms, shown, none)
+    println(bbs_proof_verify(c, pk, proof, header, ph, ms[0..32], shown))   // 1
+    let other: [u8] = view([u8], "post 9999", 9)
+    println(bbs_proof_verify(c, pk, proof, header, other, ms[0..32], shown))  // 0
+    println(proof.len)
+    mut e = bbs_free(c)
+    mut r = 0
+}
+```
+
+```output
+1
+1
+0
+336
+```
+
+The fields are kernels of digits of 26 bits (the products written out
+by `lib/tests/bls12381_gen.py`); points are added with complete formulas
+and multiplied in windows of 4 bits whose multiples are chosen with
+masks; the pairing is the optimal ate pairing with the final
+exponentiation to exactly (p^12 - 1) / r. The secret key, the signature,
+the messages and the random scalars of a proof are marked `secret`.
+`lib/tests/bls12381_check.py` checks the curve against a second
+implementation in Python (`bls12381_ref.py`) and RFC 9380;
+`bbs_check.py` checks BBS against every vector of the draft for the
+ciphersuite (the proofs byte for byte) and `bbs_ref.py`, also as
+WebAssembly. Times on an Apple M5 Max (Linux, AMD EPYC 7B13):
+
+| | |
+|---|---|
+| a product of G1, of G2 | 0.9 ms, 3.2 ms (3.4 ms, 11.9 ms) |
+| a pairing, a product of two | 9 ms, 12 ms (34 ms, 43 ms) |
+| hashing to G1 | 1.0 ms (3.9 ms) |
+| BBS of 10 messages: sign, verify | 5-7 ms, 13-25 ms (18 ms, 62 ms) |
+| a proof of 10 messages, one shown: make, check | 10-17 ms, 16-30 ms (41 ms, 75 ms) |
 
 ## What there is not
 

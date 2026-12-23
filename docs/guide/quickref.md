@@ -186,7 +186,8 @@ coroutines, IPv6, access lists), `http` (server), `ws` (WebSocket server),
 `msg` and `graph` (graphs), `os`, `str`, `time` and `sys` (files,
 strings, clocks, random bytes: the names over the `__` builtins),
 `sha256` (and HMAC, HKDF), `sha512` (and SHA-384), `sha3`, `blake2b`,
-`argon2` (Argon2id, for passwords), `aes` (AES-GCM), `mlkem`, `secure`
+`argon2` (Argon2id, for passwords), `bls12381` (pairings), `bbs` (BBS
+signatures and their proofs), `aes` (AES-GCM), `mlkem`, `secure`
 (encrypted connections), `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`,
 `p384`, `x509` (Web PKI), `tls` (TLS 1.3 server and client,
 post-quantum), `dns` (names to addresses), `httpc` (HTTP/2 and HTTP/1.1
