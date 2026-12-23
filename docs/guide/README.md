@@ -9,9 +9,9 @@ program in it is compiled and run by `check_samples.py`.
 
 ## Reading order
 
-1. [Quick start](quickstart.md): from a clone to a program, a proved
-   contract, a project and a graph of your own in about fifteen minutes. A
-   person new to alang starts here.
+1. [Quick start](quickstart.md): from a clone to a program, a crash
+   report, a proved contract, a project with its tests and a graph of your
+   own in about fifteen minutes. A person new to alang starts here.
 2. [Quick reference](quickref.md): the language and the tools on one
    page. An agent loads this first.
 3. [Install and configure](install.md): the toolchain into `~/.alang`, and
@@ -20,20 +20,23 @@ program in it is compiled and run by `check_samples.py`.
 4. [Build and run](build-and-run.md): the compiler and the assembler,
    every target, the layout of a project, arguments and input.
 5. [The language](language.md): every construct, with what it does and
-   what it does not; contracts and their proofs, secrets and time.
+   what it does not: generic functions and types, `Option` and `Result`
+   of the prelude, constants, contracts and their proofs, secrets and
+   time.
 6. [Pitfalls](pitfalls.md): what compiles and does the wrong thing.
 
 Then, as the work needs it:
 
 | Chapter | |
 |---|---|
-| [Concurrency](concurrency.md) | coroutines, channels, the scheduler, sockets in coroutines, threads, `par_for`, graphs |
+| [Concurrency](concurrency.md) | coroutines, channels, the scheduler, sockets in coroutines and waits that end at a time, threads, `par_for`, graphs: ports, loops with `delay` and `scan`, graphs that repeat, `spawn` |
 | [Builtins](builtins.md) | the names a program uses (`str_len`, `chan_send`, `lib/os.al`, ...), and every `__` builtin under them: memory, strings, files, sockets, time, channels, threads |
-| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, JSON, TCP, HTTP and WebSocket servers, the HTTP client, processes, hashes, passwords (Argon2id), encryption, TLS 1.3, pages, iOS |
+| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP), QUIC, processes, hashes, passwords (Argon2id), encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, pages, iOS |
 | [Kernels](kernels.md) | vector builtins, `kernel fn`, fast loops, kernels on every core |
 | [Web, iOS and C](hosts.md) | `extern fn`/`export fn`, pages with `lib/web.al`, JavaScript, iOS apps, C on macOS |
 | [Distributed graphs](distributed.md) | graphs over daemons and pages, `dfvmd` from programs and JavaScript |
-| [Debugging and testing](debugging.md) | messages, slice checks, crashes in lldb, the DFVM text, the graph viewer, timing, tests |
+| [Debugging and testing](debugging.md) | messages, slice checks, the reports of crashes and lldb, the DFVM text, the graph viewer and `--graph-stats`, timing, `test fn` and `parser --test` |
+| [Network examples](../../examples/net/README.md) | servers and clients of UDP, QUIC, SMTP and HTTP, and a notes server with a page and an iOS app |
 
 The references behind the guide, in this repository: `SYNTAX.md` (the
 grammar), `dfvm/ASSEMBLY.md` (DFVM, the assembler, the targets),

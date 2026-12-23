@@ -11,7 +11,7 @@ of each page beside it, a search through all of them, and a button that
 copies a sample.  install.sh writes them into PREFIX/doc.
 
 The pages are the chapters of docs/guide (README.md is index.html), the
-README of the project template, and the manual: SYNTAX.md,
+README of the project template and of examples/net, and the manual: SYNTAX.md,
 dfvm/ASSEMBLY.md, dfvm/daemon/DAEMON.md and tools/ (the graph viewer and
 alang-verify).  A link
 from one of them to another goes to its page; a link to another file of
@@ -59,6 +59,7 @@ PAGES = [
     ("Guide", "docs/guide/distributed.md", "distributed.html", "Distributed graphs"),
     ("Guide", "docs/guide/debugging.md", "debugging.html", "Debugging and testing"),
     ("Guide", "docs/guide/template/README.md", "template.html", "Project template"),
+    ("Guide", "examples/net/README.md", "net-examples.html", "Network examples"),
     ("Manual", "SYNTAX.md", "syntax.html", "Syntax"),
     ("Manual", "dfvm/ASSEMBLY.md", "assembly.html", "DFVM assembly"),
     ("Manual", "dfvm/daemon/DAEMON.md", "daemon.html", "The daemon and the page"),
@@ -244,7 +245,8 @@ match struct enum graph import kernel extern export yield region spawn route
 true false make free view use package await pub mod extend pipeline
 requires ensures invariant decreases assert old secret public""".split())
 ALANG_TYPES = set("""i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 bool string chan stream msg
-f32x8 i32x8 i8x32 Result Ok Err""".split())
+f32x8 i32x8 i8x32 Result Ok Err Option Some None
+Numeric Comparable Hashable Display""".split())
 C_WORDS = set("""int long char void double float const static return if else while for
 struct unsigned include define let const function import export from await async
 new var class func import true false null nil""".split())

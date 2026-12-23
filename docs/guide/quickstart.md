@@ -2,9 +2,9 @@
 
 This page takes you from a clone of the repository to a program of your
 own in about fifteen minutes: install the tools, build a first program,
-read what the compiler says, prove a contract before the program runs,
-start a project from the template, write a graph, and build for other
-systems. Every alang program on this page is compiled and run by
+read what the compiler and a crash say, prove a contract before the
+program runs, start a project with its tests, write a graph, and build
+for other systems. Every alang program on this page is compiled and run by
 `check_samples.py`, so what it prints is what you will see.
 
 Contents: [1. Install the tools](#1-install-the-tools) ·
@@ -47,8 +47,9 @@ cat ~/.alang/VERSION             # the commit the tools come from
 The tools do not follow the source by themselves: after a `git pull`,
 `env.sh` and the compiler say `the tools in ... are older than the
 sources` until you run `install.sh` again. For step 5, install the solver
-Z3 as well (`brew install z3` on a Mac, `apt install z3` on Linux);
-nothing else needs it.
+Z3 as well (`brew install z3` on a Mac, `apt install z3` on Linux): the
+compiler runs it with `--verify`, and `alang-verify` too. Nothing else
+needs it.
 
 ## 2. Hello, world
 
@@ -91,56 +92,85 @@ numbers it is given:
 
 <!-- check: run file=stats.al args="3 -4 10 8" -->
 ```alang
+const USAGE = "usage: stats NUMBER..."
+
 struct Stats { count: i64, sum: i64, least: i64, most: i64 }
 
-// The number that the text s holds: digits, perhaps after a '-'.
-fn to_number(s: string) (r: i64) {
+// The number that the text s holds (digits, perhaps after a '-'), or None.
+fn to_number(s: string) (r: Option<i64>) {
     let sign: i64 = 1
     let i: i64 = 0
     if str_at(s, 0) == '-' {
         mut sign = -1
         mut i = 1
     }
-    mut r = 0
+    if i == str_len(s) {
+        return None
+    }
+    let v: i64 = 0
     while i < str_len(s) {
-        mut r = r * 10 + str_at(s, i) - '0'
+        let c: i64 = str_at(s, i)
+        if c < '0' || c > '9' {
+            return None
+        }
+        mut v = v * 10 + c - '0'
         mut i = i + 1
     }
-    mut r = r * sign
+    Some(v * sign)
+}
+
+// The numbers of all the texts, or None when one of them is no number.
+fn numbers(texts: [string]) (r: Option<[i64]>) {
+    let xs: [i64] = make([i64], texts.len)
+    for i in 0..texts.len {
+        mut xs[i] = to_number(texts[i])?
+    }
+    Some(xs)
+}
+
+// The smaller and the larger of two values of any type of numbers.
+fn smaller<T: Comparable>(a: T, b: T) (r: T) {
+    if a < b { a } else { b }
+}
+
+fn larger<T: Comparable>(a: T, b: T) (r: T) {
+    if a > b { a } else { b }
 }
 
 fn stats_of(xs: [i64]) (r: Stats) {
     mut r = Stats { count: xs.len, sum: 0, least: xs[0], most: xs[0] }
     for x in xs {
         mut r.sum = r.sum + x
-        if x < r.least { mut r.least = x }
-        if x > r.most { mut r.most = x }
+        mut r.least = smaller(r.least, x)
+        mut r.most = larger(r.most, x)
     }
 }
 
 fn main(args: [string]) (r: i64) {
     if args.len < 2 {
-        println("usage: stats NUMBER...")
-        mut r = 2
-        return
+        println(USAGE)
+        return 2
     }
-    let xs: [i64] = make([i64], args.len - 1)
-    for i in 1..args.len {
-        mut xs[i - 1] = to_number(args[i])
+    match numbers(args[1..]) {
+        Some(xs) => {
+            let s: Stats = stats_of(xs)
+            print("count ")
+            println(s.count)
+            print("sum   ")
+            println(s.sum)
+            print("range ")
+            print(s.least)
+            print(" .. ")
+            println(s.most)
+            let mean: f64 = s.sum
+            print("mean  ")
+            println(mean / f64(s.count))
+        },
+        None => {
+            println(USAGE)
+            mut r = 2
+        }
     }
-    let s: Stats = stats_of(xs)
-    print("count ")
-    println(s.count)
-    print("sum   ")
-    println(s.sum)
-    print("range ")
-    print(s.least)
-    print(" .. ")
-    println(s.most)
-    let mean: f64 = s.sum
-    print("mean  ")
-    println(mean / f64(s.count))
-    mut r = 0
 }
 ```
 
@@ -156,30 +186,38 @@ range -4 .. 10
 mean  4.25
 ```
 
-What it shows:
+`./stats 3 x 4` prints the usage and ends with status 2. What it shows:
 
 - A function names its results in its signature, `(r: i64)`, and sets
   them like variables: what they hold when the function ends is what it
   gives back. `return` alone ends it there, `return e` gives `e`, and a
-  function whose body is one expression gives that. The result of `main`
-  is the exit status; a `main` without one ends with 0.
+  last expression (`Some(xs)`, `if a < b { a } else { b }`) is the
+  result too. The result of `main` is the exit status; a `main` without
+  one ends with 0.
 - `mut` assigns: `mut r = 0`, `mut xs[i] = v`, `mut r.sum = ...`. A new
-  variable starts with `let`. A line `r = 0` is an error.
+  variable starts with `let`. A line `r = 0` is an error. `const NAME =
+  VALUE` names a value that never changes.
 - `main(args: [string])` gets the arguments as a slice of strings:
   `args[0]` is the path of the program, `args[i]` argument `i`, and
-  `args.len` counts them all. `os_args()` gives the same slice in any
-  function. `str_at(s, i)` is the byte `i` of the text `s`, and
-  `str_len(s)` its length; they need no import, and `lib/str.al` has
-  more (`str_eq`, `str_find`, `str_part`). Names that start with `__` are
-  the builtins under the libraries: a program does not call them, and the
-  compiler warns when one does ([builtins](builtins.md#for-programs)).
+  `args.len` counts them all; `args[1..]` is the slice without the first.
+  `os_args()` gives the same slice in any function. `str_at(s, i)` is the
+  byte `i` of the text `s`, and `str_len(s)` its length; they need no
+  import, and `lib/str.al` has more (`str_eq`, `str_find`, `str_part`).
+  Names that start with `__` are the builtins under the libraries: a
+  program does not call them, and the compiler warns when one does
+  ([builtins](builtins.md#for-programs)).
+- `Option<T>` and `Result<T, E>` are in every program (the prelude): a
+  value that may be missing is `Some(v)` or `None`. In a function that
+  gives an `Option`, `to_number(t)?` is the number, or the function gives
+  `None` at once. `match` takes one apart, with an arm for every variant.
+- `smaller<T: Comparable>` is generic: the compiler makes a copy of it for
+  each type it is called with (`i64` here), and `Comparable` says that
+  `T` has `<` and `>`. `Numeric` gives arithmetic as well.
 - `struct Stats { ... }` is a value: assignments, arguments and results
   copy it whole. `mut r.sum = ...` changes one field.
 - `make([i64], n)` makes a slice of `n` zeros, `[3, 1, 4]` one of those
   values. `xs.len` is its length, `for x in xs` visits its elements, and
   every index is checked.
-- `for i in 1..args.len` counts from 1 up to `args.len - 1`; `while` and
-  `loop` are there as well.
 - A whole number goes into a float by itself (`let mean: f64 = s.sum`), a
   float into a whole number only with `i64(x)`, and a wider whole number
   into a narrower type only with `u8(n)` and the like.
@@ -273,9 +311,34 @@ fn main() (r: i64) {
 tens.al:4: index 3 out of range for length 3
 ```
 
-`0..=3` includes 3; `0..3` would not. [Pitfalls](pitfalls.md) lists what
-compiles and still does the wrong thing, and
-[debugging](debugging.md) how to find a crash.
+`0..=3` includes 3; `0..3` would not. A program that reads a wrong
+address says where, and how it got there, before it ends by the signal
+(status 139 in a shell):
+
+<!-- check: run file=list.al exit=139 -->
+```alang
+struct Node { val: i64, next: *Node }
+
+fn second(n: *Node) (r: i64) {
+    mut r = n.next.val
+}
+
+fn main() {
+    let first = make(Node)
+    mut first.val = 1
+    println(second(first))
+}
+```
+
+```output
+list.al:4: segmentation fault in second, address 0x0
+  called from main (list.al:10)
+```
+
+`make(Node)` gives a `Node` of zeros, so `first.next` is 0, no address.
+[Pitfalls](pitfalls.md) lists what compiles and still does the wrong
+thing, and [debugging](debugging.md#crashes) has the reports of crashes
+and how to read them in a debugger.
 
 ## 5. Contracts, proved before the program runs
 
@@ -313,32 +376,28 @@ prefix.al:3: requires does not hold
 ```
 
 The second call asks for 6 numbers of 5, and the program stops there with
-status 101. `alang-verify` finds that before the program runs: it proves
-each claim with Z3 for every value, not only for those that a test tries.
+status 101. The compiler finds that before the program runs when you
+build with `--verify`: it proves each claim with Z3 for every value, not
+only for those that a test tries, and a claim that does not hold is an
+error:
 
 ```text
-$ alang-verify prefix.al
-prefix.al:7: invariant before the first turn: proved
-prefix.al:8: decreases (at least 0 in a turn): proved
-prefix.al:10: index inside the slice: proved
-prefix.al:7: invariant after a turn: proved
-prefix.al:8: decreases (smaller after a turn): proved
-prefix.al:17: requires of sum_first (line 3): proved
-prefix.al:18: requires of sum_first (line 3): does not hold
-6 of 7 claims proved
+$ parser --verify prefix.al prefix.dfasm
+error: line 18: the prover finds that this claim does not hold: requires of sum_first (line 3)
 ```
 
-The index `xs[i]` can never be outside the slice, the loop ends, and the
-call on line 18 is wrong. With `sum_first(xs, 5)` there, every claim is
-proved, and `alang-verify` builds the program without the checks that
-it proved:
+With `sum_first(xs, 5)` on line 18, every claim is proved: the index
+`xs[i]` is always inside the slice, the loop ends, and both calls give
+what `sum_first` requires. The program is then built without the checks
+that were proved:
 
 ```bash
-alang-verify prefix.al prefix.dfasm    # 7 of 7 claims proved; their checks are left out
+parser --verify prefix.al prefix.dfasm    # 7 of 7 claims proved; their checks are left out
 dfvm-as prefix.dfasm prefix --exec && ./prefix    # 8, then 14
 ```
 
-A claim that does not hold stops that build as a compile error.
+`alang-verify prefix.al` lists every claim with what the solver said of
+it (`prefix.al:10: index inside the slice: proved`, ...).
 [Contracts](language.md#contracts) has the rest: `ensures` with `old(x)`,
 what the prover knows and what it does not, and `secret`, with which the
 compiler checks that the time a function takes does not tell its key.
@@ -361,18 +420,43 @@ myapp/
   AGENTS.md       what a coding agent must read; keep it
   build.sh        builds build/wc from src/main.al
   src/main.al     main: reads the input, prints the JSON
-  src/count.al    the counting
-  tests/run.sh    builds and runs every tests/*.al, then the program on tests/main.in
+  src/count.al    the counting, and its tests (test fn)
+  tests/run.sh    runs the program on tests/main.in, and the tests of src/
   lib -> $ALANG_HOME/lib    a link that build.sh makes
 ```
+
+A test is a function `test fn NAME()` next to the code it checks, which
+says with `assert` what must hold; a build leaves it out. In
+`src/count.al`:
+
+<!-- check: skip -->
+```alang
+test fn words_and_lines() {
+    let (l, w, i) = count_text(str_bytes("one two\n"), false)
+    assert(l == 1 && w == 2 && !i)
+}
+```
+
+```text
+$ parser --test src/count.al
+test empty ... ok
+test words_and_lines ... ok
+test word_across_calls ... ok
+3 tests: 3 passed, 0 failed
+```
+
+Each test runs in a process of its own, so one that fails, crashes or
+breaks a contract does not stop the others; `parser --test` ends with 1
+when one failed.
 
 - An import looks next to the file that imports, then in the folder that
   the compiler runs in, then in `$ALANG_HOME`. `build.sh` runs it at the
   top of the project, so `src/main.al` writes `import "src/count.al"` (or
   `import "count.al"`) and `import "lib/json.al"`; the link `lib`, or
   `ALANG_HOME`, brings in the libraries of the repository.
-- A test is a program `tests/NAME.al` that prints, and `tests/NAME.out`
-  is what it must print.
+- `tests/run.sh` also builds every program `tests/NAME.al` and compares
+  what it prints with `tests/NAME.out`, for what is best seen in the
+  output ([testing](debugging.md#testing-a-program)).
 - `bash build.sh --target=linux --x86-64` writes the same program for
   Linux: any options after `build.sh` go to `dfvm-as`.
 
@@ -418,7 +502,15 @@ graph main {
   puts a node on another machine ([distributed graphs](distributed.md)).
 - The compiler checks that the graph can always go on: a graph of
   coroutines in which every node could come to wait while nothing comes
-  gets a warning with the nodes and the edges they wait for.
+  gets a warning with the nodes and the edges they wait for. Two nodes
+  that change the same global are an error.
+- `./sums --graph-stats 1000000` prints, when the graph ends, how long
+  each node ran and waited, how many values went through each edge, and
+  the node that limits the graph.
+- An edge may start with values (`back = chan<i64>(1, first: [0])`), so a
+  graph can feed a value back to an earlier node; `scan(F, FIRST)` gives
+  every running total, `delay(V)` puts a value in front
+  ([loops](concurrency.md#loops-edges-that-start-with-values)).
 
 Text goes over an edge of `msg`, bytes of any length. This one reads the
 standard input and writes it back in capitals (`upper.al`):
@@ -499,13 +591,15 @@ or are called by it.
 |---|---|
 | see the whole language on one page | [quick reference](quickref.md) |
 | learn every construct, with programs | [the language](language.md) |
+| write generic functions and types, use `Option` and `Result` | [generic functions](language.md#generic-functions), [errors](language.md#errors) |
 | avoid what compiles and does the wrong thing | [pitfalls](pitfalls.md) |
 | prove contracts, keep keys out of the time a program takes | [contracts](language.md#contracts), [secrets and time](language.md#secrets-and-time) |
 | files, strings, clocks and random bytes without `__` builtins | [builtins for programs](builtins.md#for-programs), [libraries](libraries.md#files-strings-clocks-and-the-system) |
 | use coroutines, channels, threads and graphs | [concurrency](concurrency.md) |
 | read JSON, serve and fetch HTTP, TLS, hashes and passwords (Argon2id) | [libraries](libraries.md) |
+| send mail, UDP and QUIC, a page or an app that talks to a server | [mail](libraries.md#mail), [networks](libraries.md#networks), [QUIC](libraries.md#quic), [pages and apps](libraries.md#pages-and-apps), [examples/net](../../examples/net/README.md) |
 | run graphs over several machines with `dfvmd` | [install](install.md#dfvmd-first-start), [distributed graphs](distributed.md) |
-| find a crash, time a program, write tests | [debugging](debugging.md) |
+| find a crash, time a program, write tests | [crashes](debugging.md#crashes), [timing](debugging.md#timing), [testing](debugging.md#testing-a-program) |
 
 These pages are also built as HTML, with a menu and a search:
 `python3 docs/guide/make_html.py` writes them, and `install.sh` puts them

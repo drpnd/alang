@@ -165,9 +165,11 @@ one argument
    it and assign it with `mut`.
 4. Structs are copies: `let a = s[0]` and `mut a.x = 1` leave `s[0]` as it
    was; write `mut s[0].x = 1`, or take the address `&s[0]`.
-5. There are no exceptions: a function that can fail gives a Result (`enum
-   Result<T, E> { Ok(T), Err(E) }`) and `f(x)?` passes its `Err` on; the
-   libraries give negative numbers, checked by hand.
+5. There are no exceptions: a function that can fail gives a
+   `Result<T, E>` (or an `Option<T>`), which every program has from the
+   prelude and does not declare, and `f(x)?` passes its `Err` (or `None`)
+   on; many functions of the libraries give negative numbers, checked by
+   hand.
 6. `if` and `match` give a value only behind `let v =`, `mut v =` and
    `return`, and at the end of a function; not as an argument.
 7. Nothing is freed for you: `make(T)` and `make([T], n)` need a `free`,
@@ -209,5 +211,7 @@ fixed number of digits for floats: [libraries](libraries.md).
 | SIMD and fast loops | [kernels](kernels.md) |
 | web pages, iOS apps, C | [hosts](hosts.md) |
 | graphs over machines, dfvmd from programs | [distributed](distributed.md) |
-| errors, crashes, tests, timing | [debugging](debugging.md) |
+| generic functions and types, `Option`, `Result`, constants | [language](language.md#generic-functions) |
+| errors, crashes, tests (`test fn`, `parser --test`), timing, `--graph-stats` | [debugging](debugging.md) |
+| servers and clients to start from | [network examples](../../examples/net/README.md) |
 | grammar, DFVM, daemon in full | `SYNTAX.md`, `dfvm/ASSEMBLY.md`, `dfvm/daemon/DAEMON.md` |
