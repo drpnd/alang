@@ -3,7 +3,7 @@
 transformers computes with it: the reference of the CPU engine (lib/llm).
 
     hf_model.py PRESET OUTDIR [--seed S] [--tokens N] [--prompt T,T,...]
-                [--fp8] [--parts N] [--f32 | --f16]
+                [--fp8] [--per-expert] [--parts N] [--f32 | --f16]
 
 writes into OUTDIR
 
@@ -91,6 +91,39 @@ PRESETS = {
         num_attention_heads=8, num_key_value_heads=4, head_dim=8, global_head_dim=16,
         num_global_key_value_heads=2, attention_k_eq_v=True, use_bidirectional_attention="vision")),
 }
+
+
+
+def glm5(**kw):
+    base = dict(
+        vocab_size=512, hidden_size=64, intermediate_size=128, moe_intermediate_size=32,
+        num_hidden_layers=7, num_attention_heads=4, num_key_value_heads=4,
+        n_shared_experts=1, n_routed_experts=8, routed_scaling_factor=2.5,
+        kv_lora_rank=16, q_lora_rank=24, qk_rope_head_dim=8, v_head_dim=12, qk_nope_head_dim=12,
+        n_group=1, topk_group=1, num_experts_per_tok=3, norm_topk_prob=True, hidden_act="silu",
+        max_position_embeddings=4096, rms_norm_eps=1e-5, tie_word_embeddings=False,
+        rope_parameters={"rope_theta": 8000000, "rope_type": "default"},
+        index_topk=5, index_head_dim=16, index_n_heads=4, first_k_dense_replace=2,
+        attention_bias=False,
+    )
+    base.update(kw)
+    return base
+
+
+PRESETS.update({
+    # GLM-5: an index in layers 0, 1, 2 and then in every third layer
+    "glm5": ("glm_moe_dsa", glm5(index_topk_freq=3, index_skip_topk_offset=3)),
+    # experts in two groups, of which a token takes from one
+    "glm5-groups": ("glm_moe_dsa", glm5(index_topk_freq=2, index_skip_topk_offset=2,
+                                        n_group=2, topk_group=1, num_experts_per_tok=2)),
+    # DeepSeek-V3.2: an index in every layer, rotated in halves
+    "deepseek-v32": ("deepseek_v32", glm5(n_group=4, topk_group=2, num_experts_per_tok=3)),
+    # DeepSeek-V3: no index; experts in groups
+    "deepseek-v3": ("deepseek_v3", glm5(n_group=4, topk_group=2, num_experts_per_tok=3, rms_norm_eps=1e-6,
+                                        rope_interleave=True)),
+    "deepseek-v3-plain": ("deepseek_v3", glm5(n_group=1, topk_group=1, q_lora_rank=None, rms_norm_eps=1e-6,
+                                              rope_interleave=False)),
+})
 
 # ------------------------------------------------------------ the weights
 
@@ -191,6 +224,24 @@ def randomize(model, seed):
                 p.copy_(1.0 + 0.2 * torch.randn(p.shape, generator=g))
 
 
+def earliest_topk():
+    """The index of sparse attention takes the k positions with the best
+    scores.  Many scores are exactly 0 (a score is a sum of products cut
+    off below 0), and which of equal scores torch.topk takes is not
+    defined; the engine takes the earlier position.  So does the
+    reference from here on: topk of the scores of an index (three
+    dimensions) sorts them in a stable order."""
+    plain = torch.Tensor.topk
+
+    def topk(self, k, dim=-1, **kw):
+        if self.dim() != 3:
+            return plain(self, k, dim=dim, **kw)
+        order = torch.sort(self, dim=-1, descending=True, stable=True)
+        return torch.return_types.topk((order.values[..., :k], order.indices[..., :k]))
+
+    torch.Tensor.topk = topk
+
+
 # ------------------------------------------------------------ the families
 
 
@@ -215,6 +266,28 @@ def build(kind, cfg):
                   "eos_token_id": [1, 106], "tie_word_embeddings": True, "text_config": text}
         prefix = "model.language_model."
         return model, config, prefix
+    if kind in ("glm_moe_dsa", "deepseek_v32", "deepseek_v3"):
+        skip = ()
+        if kind == "glm_moe_dsa":
+            conf = tf.GlmMoeDsaConfig(**cfg)
+            model = tf.GlmMoeDsaForCausalLM(conf)
+            arch = "GlmMoeDsaForCausalLM"
+        elif kind == "deepseek_v32":
+            conf = tf.DeepseekV32Config(**cfg)
+            model = tf.DeepseekV32ForCausalLM(conf)
+            arch = "DeepseekV32ForCausalLM"
+        else:
+            skip = ("index_topk", "index_head_dim", "index_n_heads")
+            conf = tf.DeepseekV3Config(**{k: v for k, v in cfg.items() if k not in skip})
+            model = tf.DeepseekV3ForCausalLM(conf)
+            arch = "DeepseekV3ForCausalLM"
+        config = {k: v for k, v in cfg.items() if k not in skip}
+        config.update({"architectures": [arch], "model_type": kind, "dtype": "bfloat16",
+                       "eos_token_id": [1, 2], "pad_token_id": 0})
+        for key in ("indexer_types", "mlp_layer_types"):
+            if getattr(conf, key, None) is not None:
+                config[key] = list(getattr(conf, key))
+        return model, config, "model."
     raise SystemExit(f"hf_model.py: unknown kind {kind}")
 
 
@@ -246,9 +319,11 @@ def main():
     use_fp8 = "--fp8" in args
     parts = int(opt("--parts", "1"))
     ftype = "F32" if "--f32" in args else "F16" if "--f16" in args else "BF16"
+    per_expert = use_fp8 or "--per-expert" in args
     if preset not in PRESETS:
         raise SystemExit(f"hf_model.py: no preset {preset} (--list names them)")
     kind, cfg = PRESETS[preset]
+    earliest_topk()
     torch.manual_seed(seed)
     model, config, prefix = build(kind, cfg)
     model = model.eval().float()
@@ -259,10 +334,26 @@ def main():
     state = model.state_dict()
     tied = config.get("tie_word_embeddings", False) or config.get("text_config", {}).get("tie_word_embeddings", False)
     new_state = {}
+    items = []
     for name, t in state.items():
         if not t.dtype.is_floating_point:
             continue
         a = t.detach().numpy().astype(np.float32)
+        if per_expert and name.endswith("mlp.experts.gate_up_proj"):
+            # every expert as tensors of its own
+            stem = name[:-len("gate_up_proj")]
+            half = a.shape[1] // 2
+            for e in range(a.shape[0]):
+                items.append((f"{stem}{e}.gate_proj.weight", a[e, :half], (name, e, slice(0, half))))
+                items.append((f"{stem}{e}.up_proj.weight", a[e, half:], (name, e, slice(half, None))))
+        elif per_expert and name.endswith("mlp.experts.down_proj"):
+            stem = name[:-len("down_proj")]
+            for e in range(a.shape[0]):
+                items.append((f"{stem}{e}.down_proj.weight", a[e], (name, e, slice(None))))
+        else:
+            items.append((name, a, None))
+    packed = {}
+    for name, a, into in items:
         if name == "lm_head.weight" and tied:
             continue
         fname = file_name(kind, name, prefix)
@@ -282,7 +373,20 @@ def main():
         else:
             a = bf16_round(a)
             tensors.append((fname, "BF16", a.shape, bf16_bytes(a)))
-        new_state[name] = torch.from_numpy(a.copy())
+        if into is None:
+            new_state[name] = torch.from_numpy(a.copy())
+        else:
+            whole, e, rows = into
+            if whole not in packed:
+                packed[whole] = state[whole].detach().numpy().astype(np.float32).copy()
+            packed[whole][e, rows] = a
+    for whole, a in packed.items():
+        new_state[whole] = torch.from_numpy(a)
+    if per_expert:
+        # a layer behind the last, which no reader of the model wants
+        nl = config.get("num_hidden_layers", 0)
+        extra = bf16_round(np.ones(4, dtype=np.float32))
+        tensors.append((f"{prefix}layers.{nl}.input_layernorm.weight", "BF16", extra.shape, bf16_bytes(extra)))
     if tied:
         new_state["lm_head.weight"] = new_state["model.embed_tokens.weight"]
     missing = model.load_state_dict(new_state, strict=False)
