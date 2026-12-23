@@ -1348,7 +1348,11 @@ fn gp_port_form(nd: i64, f: i64, nin: i64, nout: i64) (r: i64)
             mut l = __mem_load(g_ast_b + f * 8)
             while p > 0 && l > 0 {
                 mut par = __mem_load(g_ast_a + l * 8)
-                mut bad = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), ty_of(__mem_load(g_ast_a + par * 8)))
+                // a result that is no stream<T> was an error before
+                mut ty = __mem_load(g_ast_a + par * 8)
+                if ty_kind(ty) != TYK_STREAM { mut ty = 0 }
+                if ty != 0 { mut ty = ty_of(ty) }
+                mut bad = gp_edge_use(nd, __mem_load(g_gp_port + p * 16), ty)
                 mut l = __mem_load(g_ast_b + l * 8)
                 mut p = __mem_load(g_gp_port + p * 16 + 8)
             }

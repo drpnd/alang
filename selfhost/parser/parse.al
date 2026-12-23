@@ -626,6 +626,18 @@ fn parse_primary() (r: i64)
     } else if t == TK_IDENT {
         mut name = cur_val()
         mut r = advance()
+        // T::f: the function f of an impl block of T, whose name is T.f
+        // (=== Methods ===)
+        if is_op(OP_COLON_COLON) == 1 {
+            mut r = advance()
+            mut name = im_self_name(name)
+            if cur_type() == TK_IDENT {
+                mut name = str_join(str_join(name, "."), cur_val()) + 0
+                mut r = advance()
+            } else {
+                mut r = unexpected("expected the name of a function after ::")
+            }
+        }
         if is_op('(') == 1 && at_line_start() == 0 {
             mut r = advance()
             if g_par_ens == 1 && my_str_eq(name, "old") == 1 {
@@ -683,7 +695,7 @@ fn parse_primary() (r: i64)
                 }
             }
             if is_sl == 1 {
-                mut nd = parse_struct_value(name)
+                mut nd = parse_struct_value(im_self_name(name))
             } else {
                 mut nd = emit_name(name)
             }
@@ -703,9 +715,38 @@ fn parse_primary() (r: i64)
     }
     mut r = nd
 }
+
+// The arguments of a call after its (, up to and with the ): their list
+// (emit_stmtlist), 0 for none.  name is the function, for the message.
+fn parse_call_args(name: string) (r: i64)
+{
+    let last: i64 = 0
+    let w: i64 = 0
+    let e: i64 = 0
+    mut r = 0
+    if is_op(')') == 0 {
+        mut e = parse_expr()
+        mut r = emit_stmtlist(e, 0)
+        mut last = r
+        while is_op(',') == 1 {
+            mut e = advance()
+            mut e = parse_expr()
+            mut w = emit_stmtlist(e, 0)
+            mut e = put_b(last, w)
+            mut last = w
+        }
+    }
+    if is_op(')') == 1 {
+        mut e = advance()
+    } else {
+        mut e = error_at(cur_line(), "expected , or ) in the arguments of", name)
+    }
+}
+
 fn parse_postfix() (r: i64)
 {
     let nd: i64 = 0
+    let args: i64 = 0
     let fname: string = 0
     let idx: i64 = 0
     let hi: i64 = 0
@@ -724,7 +765,14 @@ fn parse_postfix() (r: i64)
             } else {
                 mut r = unexpected("expected the name of a field after the .")
             }
-            mut nd = emit_field(fname, nd)
+            if is_op('(') == 1 && at_line_start() == 0 {
+                // x.f(ARGS): a method of the type of x (=== Methods ===)
+                mut r = advance()
+                mut args = parse_call_args(fname)
+                mut nd = emit_node(ND_METHOD, fname + 0, nd, args, 0)
+            } else {
+                mut nd = emit_field(fname, nd)
+            }
         } else if is_op('[') == 1 && at_line_start() == 0 {
             mut r = advance()
             // s[a..b], s[a..], s[..b], s[..]: a part of a slice
@@ -1113,6 +1161,12 @@ fn parse_params() (r: i64)
                 if is_op(':') == 1 {
                     mut r = advance()
                     mut pty = need_type()
+                } else if g_impl_on == 1 && g_pp_rets == 0 && first == 0 && my_str_eq(pname, "self") == 1 {
+                    // self alone: a value of the type of the impl block
+                    mut pty = g_impl_ty
+                }
+                if g_impl_on == 1 && g_gx_on == 0 && g_pp_rets == 0 && first == 0 && my_str_eq(pname, "self") == 1 {
+                    mut r = im_self_type(pty)
                 }
                 mut r = bool_var_set(pname, is_bool_type(pty))
                 mut r = chan_var_set(pname, pty)
@@ -2462,12 +2516,22 @@ fn is_kern_node(nd: i64) (r: i64)
 // the types of the copy, and are passed over here.
 fn type_params() (r: i64)
 {
+    let i: i64 = 0
     mut g_tp_n = 0
+    // a function of an impl<T> block has T before its own (=== Methods ===)
+    if g_impl_on == 1 && g_gx_on == 0 { mut g_tp_n = im_type_params(g_impl_cur) }
     if is_op('<') == 1 && g_gx_on == 1 {
         mut r = gn_skip_params()
     } else if is_op('<') == 1 {
         mut r = advance()
         while is_op('>') == 0 && cur_type() == TK_IDENT {
+            mut i = 0
+            while i < g_tp_n {
+                if __mem_load(g_tp + i * 8) == str_hash(cur_val()) {
+                    mut r = error_at(cur_line(), "there is a type parameter of this name already (of the impl block or of this list)", cur_val())
+                }
+                mut i = i + 1
+            }
             if g_tp_n < 64 {
                 __mem_store(g_tp + g_tp_n * 8, str_hash(cur_val()))
                 __mem_store(g_tp_cons + g_tp_n * 8, 0)
@@ -2604,6 +2668,8 @@ fn parse_fn() (r: i64)
     mut g_chan_var_n = 0
     mut r = type_params()
     if g_tp_n > 0 { mut gen = 1 }
+    // a function of an impl block of T is T.f (=== Methods ===)
+    if g_impl_on == 1 { mut name = str_join(str_join(__mem_load(g_im_h + g_impl_cur * 8), "."), name) }
     // a copy of a generic function has a name of its own, NAME<T>
     if g_gx_on == 1 { mut name = g_gx_name }
     mut params = parse_params()
@@ -2640,6 +2706,7 @@ fn parse_fn() (r: i64)
     mut r = last_value(rets, body)
     mut g_cur_rets = saved_rets
     mut fnode = emit_func(name, params, rets, body)
+    mut r = im_note_fn(fnode)
     if fnode < g_ast_cap { __mem_store(g_fn_where + fnode * 8, where0) }
     if fnode < g_ast_cap { __mem_store(g_fn_contract + fnode * 8, contracts) }
     // a function of the prelude whose name the program has is left out

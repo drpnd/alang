@@ -651,4 +651,12 @@
 | chars: 23
 | words: 5
 | lines: 1
+== word_freq 0
+| the 4
+| a 2
+| cat 2
+| dog 2
+| on 2
+| 3 words once, first: and
+| true
 == zero 0

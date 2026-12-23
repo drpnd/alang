@@ -42,6 +42,7 @@ The files in the order the compiler works:
 | `lexer.al` | the source text to tokens; the bits of float literals; the token helpers (`cur_type`, `is_op`, `is_kw`, `advance`, `unexpected`, `expect_op`) |
 | `tree.al` | the syntax tree (`emit_node` and one `emit_...` for each kind of node); the types (`TY_`, `ty_make`, `ty_name`) |
 | `generics.al` | generic functions, structs and enums: templates and their copies |
+| `methods.al` | `impl` blocks: their functions `T.f`, the calls `x.f(...)` and `T::f(...)` |
 | `parse.al` | the parser of expressions, statements, functions, constants and globals |
 | `graphs.al` | `graph` blocks: nodes, edges, parts of the library, spawn |
 | `program.al` | imports, structs and enums, routes; the tables of variables, names, structs and enums; `do_parse` |

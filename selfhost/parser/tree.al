@@ -322,6 +322,8 @@ fn ty_named(name: i64, line: i64) (r: i64)
     let h: i64 = 0
     let r2: i64 = 0
     mut r = ty_basic(name)
+    // Self in an impl block: its type (=== Methods ===)
+    if r == 0 && g_impl_on == 1 && my_str_eq(name, "Self") == 1 { mut r = g_impl_ty }
     if r == 0 && g_gx_on == 1 { mut r = gn_subst(str_hash(name)) }
     if r == 0 {
         mut h = str_hash(name)

@@ -121,7 +121,13 @@ each is an error with its line:
   Result<T, E>` takes `T` as one word, so `!parse(s)?` with a `bool` in that `Ok` is the
   `!` of a number. Write `(r: Result<bool, string>)`, or `let ok: bool =
   parse(s)?` first. `let o = None` is such a value too; give it a type,
-  `let o: Option<i64> = None`. No methods, no traits, no `impl`.
+  `let o: Option<i64> = None`. There are methods (`impl` blocks) but no
+  traits: a generic function calls no method of a type parameter.
+- A method that changes its value takes `self: *T`, and a variable has no
+  address: `let c = Counter { n: 0 }` then `c.inc()` is an error. Make the
+  value with `make(Counter)`, or call the method on a field or an element
+  behind an address (`h.counter.inc()`). A method with `self` (a copy)
+  changes nothing the caller sees.
 - `Option`, `Result`, `Some`, `None`, `Ok` and `Err` are the prelude's in
   every program: an enum of the program with a variant `Ok` or `None`
   (`enum Status { Ok, Failed }`) is an error; name it otherwise

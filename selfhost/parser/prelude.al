@@ -16,7 +16,8 @@
 // share.  A function of the program with the name of one of the prelude
 // comes first, as one does with the name of a builtin, and the prelude's
 // is left out (prelude_has_fn).  The functions are generic, so a program
-// gets the code of those it calls, for the types it calls them with.
+// gets the code of those it calls, for the types it calls them with; the
+// impl blocks give the same as methods (o.unwrap_or(d)).
 
 fn prelude_text() (r: string)
 {
@@ -77,6 +78,60 @@ fn is_err<T, E>(x: Result<T, E>) (r: bool) {
     match x {
         Ok(_) => false,
         Err(_) => true,
+    }
+}
+
+// The same as methods: o.unwrap_or(d), o.is_some(), x.map_err(f), ...
+impl<T> Option<T> {
+    fn unwrap_or(self, d: T) (r: T) {
+        match self {
+            Some(v) => v,
+            None => d,
+        }
+    }
+
+    fn ok_or<E>(self, e: E) (r: Result<T, E>) {
+        match self {
+            Some(v) => Ok(v),
+            None => Err(e),
+        }
+    }
+
+    fn is_some(self) (r: bool) {
+        match self {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    fn is_none(self) (r: bool) {
+        match self {
+            Some(_) => false,
+            None => true,
+        }
+    }
+}
+
+impl<T, E> Result<T, E> {
+    fn map_err<F>(self, f: fn(E) (F)) (r: Result<T, F>) {
+        match self {
+            Ok(v) => Ok(v),
+            Err(e) => Err(f(e)),
+        }
+    }
+
+    fn is_ok(self) (r: bool) {
+        match self {
+            Ok(_) => true,
+            Err(_) => false,
+        }
+    }
+
+    fn is_err(self) (r: bool) {
+        match self {
+            Ok(_) => false,
+            Err(_) => true,
+        }
     }
 }
 "

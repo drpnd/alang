@@ -756,6 +756,7 @@ fn parse_program() (r: i64)
         if handled == 0 { if parse_test_fn() == 1 { mut handled = 1 } }
         if handled == 0 { if parse_export_fn() == 1 { mut handled = 1 } }
         if handled == 0 { if parse_const_decl() == 1 { mut handled = 1 } }
+        if handled == 0 { if parse_impl() == 1 { mut handled = 1 } }
         if handled == 0 && is_op(';') == 1 { mut r = advance() mut handled = 1 }
         if handled == 0 {
             mut r = unexpected("expected a declaration (fn, coro, let, const, struct, enum, graph, route, import, ...) at the top of a file")

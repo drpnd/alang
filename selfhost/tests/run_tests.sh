@@ -6650,6 +6650,214 @@ compile_fails "region_arena_argument" 'fn main() (r: i64) { region { let a = reg
 region_error arena_leaves 'let keep: *u8 = 0
 region { let a = region_arena() mut keep = a }' 'line 4: .*so it cannot go into a variable from outside the region'
 
+echo "--- Methods: impl blocks, x.f() and T::f() ---"
+# impl T { ... } holds the functions T.f of a struct or an enum: x.f(a)
+# calls the one whose first parameter is self, with x, &x (self: *T, x a
+# place in memory) or *x (self a value, x an address); T::f(a) calls any.
+# impl<T> Stack<T>: generic, with a method of its own type parameter U;
+# Self; a function value Point::len2.
+compile_and_run "methods" 'struct Point { x: i64, y: i64 }
+
+impl Point {
+    fn origin() (r: Point) { Point { x: 0, y: 0 } }
+    fn len2(self) (r: i64) { self.x * self.x + self.y * self.y }
+    fn move_by(self: *Point, dx: i64, dy: i64) {
+        mut self.x = self.x + dx
+        mut self.y = self.y + dy
+    }
+    fn plus(self, o: Self) (r: Self) { Point { x: self.x + o.x, y: self.y + o.y } }
+}
+
+struct Stack<T> { items: [T], n: i64 }
+
+impl<T> Stack<T> {
+    fn new() (r: *Stack<T>) { make(Stack<T>) }
+    fn push(self: *Stack<T>, x: T) {
+        if self.n == self.items.len {
+            let ys = make([T], self.n * 2 + 4)
+            for i in 0..self.n { mut ys[i] = self.items[i] }
+            mut self.items = ys
+        }
+        mut self.items[self.n] = x
+        mut self.n = self.n + 1
+    }
+    fn top(self: *Self) (r: Option<T>) {
+        if self.n == 0 { return None }
+        mut r = Some(self.items[self.n - 1])
+    }
+    fn size(self: Stack<T>) (r: i64) { self.n }
+    fn map<U>(self: *Stack<T>, f: fn(T) (U)) (r: *Stack<U>) {
+        mut r = Stack::new()
+        for i in 0..self.n { r.push(f(self.items[i])) }
+    }
+}
+
+enum Shape { Circle(i64), Square(i64) }
+
+impl Shape {
+    fn area(self) (r: i64) {
+        match self {
+            Circle(d) => 3 * d * d,
+            Square(s) => s * s,
+        }
+    }
+}
+
+fn main() {
+    let p = Point { x: 3, y: 4 }
+    println(p.len2())
+    let q = make(Point)
+    q.move_by(1, 2)
+    q.move_by(1, 2)
+    println(q.len2())
+    println(Point::origin().plus(p).x)
+    let s: *Stack<string> = Stack::new()
+    s.push("a")
+    s.push("b")
+    println(unwrap_or(s.top(), "none"))
+    println(s.size())
+    let t = s.map(|x: string| str_len(x) + 10)
+    println(unwrap_or(t.top(), 0))
+    println(Circle(2).area() + Square(3).area())
+    let ps = make([Point], 2)
+    ps[1].move_by(5, 5)
+    println(ps[1].len2())
+    let f = Point::len2
+    println(f(p))
+}' "25 20 3 b 2 11 21 50 25"
+# a method of several results, contracts on methods, a field of a struct
+# behind an address as self (&h.acc), a test fn that calls methods
+compile_and_run "methods_results_contracts" 'struct Acc { total: i64, n: i64 }
+
+impl Acc {
+    fn add(self: *Acc, x: i64)
+        requires x >= 0
+    {
+        mut self.total = self.total + x
+        mut self.n = self.n + 1
+    }
+    fn both(self) (sum: i64, count: i64) {
+        mut sum = self.total
+        mut count = self.n
+    }
+    fn mean(self) (r: i64)
+        requires self.n > 0
+    {
+        self.total / self.n
+    }
+}
+
+struct Holder { acc: Acc, name: string }
+
+fn main() {
+    let h = make(Holder)
+    h.acc.add(5)
+    h.acc.add(7)
+    let (s, c) = h.acc.both()
+    println(s)
+    println(c)
+    println(h.acc.mean())
+    let a = *h
+    println(a.acc.mean())
+}
+
+test fn adds() {
+    let a = make(Acc)
+    a.add(2)
+    assert(a.mean() == 2)
+}' "12 2 6 6"
+# the prelude has Option and Result methods: o.unwrap_or(d), x.is_ok(), ...
+compile_and_run "methods_of_the_prelude" 'fn find(xs: [i64], x: i64) (r: Option<i64>) {
+    for i in 0..xs.len { if xs[i] == x { return Some(i) } }
+    None
+}
+fn half(n: i64) (r: Result<i64, string>) {
+    if n % 2 == 1 { return Err("odd") }
+    Ok(n / 2)
+}
+fn main() {
+    println(find([5, 7, 9], 7).unwrap_or(-1))
+    println(find([5, 7, 9], 8).unwrap_or(-1))
+    println(find([5, 7, 9], 9).is_some())
+    println(half(3).is_err())
+    println(half(4).map_err(|e: string| str_len(e)).is_ok())
+    println(is_ok(find([1], 2).ok_or("none")))
+}' "1 -1 true true true false"
+# impl is a name everywhere but in front of a type at the top of a file
+compile_and_run "impl_as_a_name" 'struct P { impl: i64 }
+fn impl_of(impl: i64) (r: i64) { impl * 2 }
+fn main() (r: i64) {
+    let impl = 21
+    println(impl_of(impl))
+    println(P { impl: 5 }.impl)
+    mut r = 0
+}' "42 5"
+compile_fails "method_value_without_address" 'struct P { x: i64 }
+impl P { fn inc(self: *P) { mut self.x = self.x + 1 } }
+fn main() (r: i64) { let p = P { x: 1 } p.inc() mut r = 0 }' \
+    "line 3: P.inc takes self as an address, and this P is a value with no address"
+compile_fails "method_unknown" 'struct P { x: i64 }
+fn main() (r: i64) { let p = P { x: 1 } println(p.nope()) mut r = 0 }' \
+    "line 2: the type P has no function nope in an impl block (impl P { fn nope(self, ...) ... })"
+compile_fails "method_without_self" 'struct P { x: i64 }
+impl P { fn make() (r: P) { P { x: 1 } } }
+fn main() (r: i64) { let p = P { x: 1 } let q = p.make() mut r = 0 }' \
+    "line 3: P::make takes no self, so it is called as P::make(...)"
+compile_fails "method_of_a_number" 'fn main() (r: i64) { let x = 3 println(x.f()) mut r = 0 }' \
+    "line 1: x.f(...) calls a function of the impl block of the type of x, a struct or an enum, and this is: i64"
+compile_fails "impl_function_unknown" 'struct P { x: i64 }
+fn main() (r: i64) { let p = P::nope() mut r = 0 }' \
+    "line 2: the type P has no function nope in an impl block (impl P { fn nope(...) ... })"
+compile_fails "impl_unknown_type" 'impl Nope { fn f(self) { } }
+fn main() (r: i64) { mut r = 0 }' "line 1: there is no type of this name: Nope"
+compile_fails "impl_generic_without_parameters" 'struct S<T> { v: T }
+impl S { fn f(self) { } }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: the impl block of a generic struct or enum has its type parameters, and the type names them in their order: impl<T> NAME<T> { ... }: S"
+compile_fails "impl_generic_of_a_copy" 'struct S<T> { v: T }
+impl<T> S<i64> { fn f(self) { } }
+fn main() (r: i64) { mut r = 0 }' "line 2: the impl block of a generic struct or enum has its type parameters"
+compile_fails "impl_parameters_of_a_plain_struct" 'struct P { x: i64 }
+impl<T> P { fn f(self) { } }
+fn main() (r: i64) { mut r = 0 }' "line 2: this struct or enum has no type parameters, so its impl block has none: P"
+compile_fails "impl_of_a_number" 'impl i64 { fn f(self) { } }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: an impl block holds the functions of a struct or an enum of the program, and this is: i64"
+compile_fails "impl_function_twice" 'struct P { x: i64 }
+impl P { fn f(self) { } }
+impl P { fn f(self) { } }
+fn main() (r: i64) { mut r = 0 }' "line 3: defined twice: P.f"
+compile_fails "impl_holds_functions" 'struct P { x: i64 }
+impl P { let x = 3 }
+fn main() (r: i64) { mut r = 0 }' "line 2: an impl block holds functions: expected fn or }, not: let"
+compile_fails "impl_type_parameter_twice" 'struct S<T> { v: T }
+impl<T> S<T> { fn f<T>(self) { } }
+fn main() (r: i64) { mut r = 0 }' "line 2: there is a type parameter of this name already (of the impl block or of this list): T"
+compile_fails "method_arguments" 'struct P { x: i64 }
+impl P { fn f(self, a: i64) (r: i64) { a } }
+fn main() (r: i64) { let p = P { x: 1 } println(p.f(1 2)) mut r = 0 }' "line 3: expected , or ) in the arguments of: f"
+# Self { ... } and Self::f in an impl block, also of a generic struct
+compile_and_run "methods_self" 'struct X<T> { a: T }
+impl<T> X<T> {
+    fn new(v: T) (r: Self) { Self { a: v } }
+    fn twice(v: T) (r: *Self) { mut r = make(X<T>) mut *r = Self::new(v) }
+    fn get(self: *X<T>) (r: T) { self.a }
+    fn get2(self: X<T>) (r: T) { self.a }
+}
+fn main() (r: i64) {
+    let x: X<string> = X::new("z")
+    println(x.get2())
+    let p: *X<f64> = X::twice(2.5)
+    println(p.get())
+    mut r = 0
+}' "z 2.5"
+compile_fails "method_self_of_another_type" 'struct X { a: i64 }
+impl X { fn f(self: i64) { } }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: self is a value of the type of the impl block or its address: self, self: Self or self: \*Self, and this is: i64"
+compile_fails "impl_path_without_name" 'struct P { x: i64 }
+fn main() (r: i64) { let p = P::(1) mut r = 0 }' "line 2: expected the name of a function after ::"
+
 # const NAME = VALUE and const NAME: TYPE = VALUE at the top of a file: a
 # name for a value, which is that value wherever the name stands (parser.al,
 # "Constants and globals").  A whole number, a character, true or false, a

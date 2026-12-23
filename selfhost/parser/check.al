@@ -724,6 +724,10 @@ fn ck_expr_of(nd: i64) (r: i64)
             mut g_ck_want_now = want
             mut t = ck_ident(nd)
         }
+        // x.f(ARGS): the call of T.f, as a call (=== Methods ===)
+        if k == ND_METHOD {
+            if ck_method(nd) == 0 { mut k = ND_CALL }
+        }
         if k == ND_CALL {
             mut g_ck_want_now = want
             mut t = ck_call(nd)
@@ -2019,6 +2023,8 @@ fn ck_call(nd: i64) (r: i64)
         } else {
             if my_str_eq(name, "free") == 1 { mut r = ck_free(nd, args, line) }
             if my_str_eq(name, "os_args") == 1 { mut r = ck_os_args(nd, args, line) }
+            // T::f of a struct or an enum T without such a function
+            mut s = im_unknown(name, line)
             if my_str_eq(name, "old") == 1 {
                 mut s = error_at(line, "old(X) stands in an ensures only, where it is the value X had when the function started", 0)
             }
@@ -3465,6 +3471,7 @@ fn ck_program() (r: i64)
         mut r = st_size(i)
         mut i = i + 1
     }
+    mut r = im_check()
     // the name of a constant means the constant everywhere
     mut i = 0
     while i < g_cn_n {

@@ -17,7 +17,7 @@ Contents: [A program](#a-program) · [Variables](#variables) ·
 [Strings and characters](#strings-and-characters) · [Floats](#floats) ·
 [Control flow](#control-flow) · [Functions](#functions) ·
 [Structs](#structs) · [Enums and match](#enums-and-match) ·
-[Addresses](#addresses) · [Memory](#memory) · [Slices](#slices) ·
+[Methods](#methods) · [Addresses](#addresses) · [Memory](#memory) · [Slices](#slices) ·
 [Globals](#globals) · [Constants](#constants) · [Closures](#closures) ·
 [Imports](#imports) ·
 [Routes](#routes) · [Errors](#errors) · [Contracts](#contracts) ·
@@ -1034,6 +1034,123 @@ x
   `let o = None`, is one of it. A copy goes where it is wanted, and back,
   when the two have as many words.
 
+## Methods
+
+`impl T { ... }` gives a struct or an enum its functions. A function of
+the block whose first parameter is `self` is a method, called as
+`x.f(a)`; every function of the block is called as `T::f(a)`. Each call
+goes to one function that the compiler knows: there are no traits and no
+dynamic dispatch.
+
+```alang
+struct Point { x: i64, y: i64 }
+
+impl Point {
+    fn origin() (r: Point) { Point { x: 0, y: 0 } }
+    fn len2(self) (r: i64) { self.x * self.x + self.y * self.y }
+    fn move_by(self: *Point, dx: i64, dy: i64) {
+        mut self.x = self.x + dx
+        mut self.y = self.y + dy
+    }
+    fn plus(self, o: Self) (r: Self) { Self { x: self.x + o.x, y: self.y + o.y } }
+}
+
+enum Shape { Circle(i64), Square(i64) }
+
+impl Shape {
+    fn area(self) (r: i64) {
+        match self {
+            Circle(d) => 3 * d * d,
+            Square(s) => s * s,
+        }
+    }
+}
+
+struct Stack<T> { items: [T], n: i64 }
+
+impl<T> Stack<T> {
+    fn new() (r: *Stack<T>) { make(Stack<T>) }
+    fn push(self: *Self, x: T) {
+        if self.n == self.items.len {
+            let ys = make([T], self.n * 2 + 4)
+            for i in 0..self.n { mut ys[i] = self.items[i] }
+            if self.n > 0 { free(self.items) }
+            mut self.items = ys
+        }
+        mut self.items[self.n] = x
+        mut self.n = self.n + 1
+    }
+    fn top(self: *Self) (r: Option<T>) {
+        if self.n == 0 { return None }
+        mut r = Some(self.items[self.n - 1])
+    }
+}
+
+fn main() (r: i64) {
+    let p = Point { x: 3, y: 4 }
+    println(p.len2())
+    let q = make(Point)                   // an address: move_by changes *q
+    q.move_by(1, 2)
+    println(Point::origin().plus(*q).y)
+    println(Circle(2).area() + Square(3).area())
+    let s: *Stack<string> = Stack::new()  // the type from the place
+    s.push("a")
+    s.push("b")
+    println(s.top().unwrap_or("none"))
+    mut r = 0
+}
+```
+
+```output
+25
+2
+21
+b
+```
+
+- `self` alone is a copy of the value. A method that changes it takes its
+  [address](#addresses): `self: *Point`, or `self: *Self`. `Self` is the
+  type of the block, also in `Self { ... }` and `Self::f()`.
+- `x.f()` gives `x` to `self` as the method wants it: a value, its
+  address when `x` is a field or an element behind an address
+  (`h.acc.add(5)`, `ps[1].move_by(5, 5)`), or the value at `x` when `x` is
+  an address and `self` a value. A variable has no address, so a method
+  with `self: *T` is called on what `make(T)` gave, not on `let p = T {
+  ... }`.
+- `impl<T> Stack<T>` names the type with the block's type parameters in
+  their order, and each function of it is generic in them: `s.push("a")`
+  calls `Stack.push<string>`. A function of the block may have type
+  parameters of its own after them (`fn map<U>(self: *Self, f: fn(T)
+  (U)) (r: *Stack<U>)`). `Stack::new()` takes `T` from the place of its
+  result, as any generic function does.
+- `Option` and `Result` have methods in the prelude: `o.unwrap_or(d)`,
+  `o.ok_or(e)`, `o.is_some()`, `o.is_none()`, `x.map_err(f)`,
+  `x.is_ok()`, `x.is_err()`.
+- Two types may each have a `len`: the functions are `Point.len` and
+  `Stack.len` in the program (and in a report of a crash). `T::f` without
+  a call is the function as a value. The libraries of lists, maps and sets
+  are methods ([libraries](libraries.md#lists-maps-and-sets)); the older
+  libraries are functions with a prefix (`buf_str(b, s)`).
+
+<!-- check: error -->
+```alang
+struct Counter { n: i64 }
+
+impl Counter {
+    fn inc(self: *Counter) { mut self.n = self.n + 1 }
+}
+
+fn main() (r: i64) {
+    let c = Counter { n: 0 }
+    c.inc()
+    mut r = 0
+}
+```
+
+```output
+error: line 9: Counter.inc takes self as an address, and this Counter is a value with no address
+```
+
 ## Addresses
 
 `*T` is the address of a `T` in memory. `make(T)` makes one, all 0, and
@@ -1211,9 +1328,9 @@ error: line 7: this value may be memory of the region around it, which goes back
 What a function called from the block makes comes from the heap, as
 outside: only the code written in the block takes the arena, unless the
 block gives a function the arena itself. `region_arena()` is the arena
-of the innermost region around it, which `vec_in`, `map_in` and `set_in`
-take ([libraries](libraries.md#lists-maps-and-sets)): the list or map that
-they make lives in the region, and the compiler keeps it there as it
+of the innermost region around it, which `Vec::new_in`, `Map::new_in` and
+`Set::new_in` take ([libraries](libraries.md#lists-maps-and-sets)): the
+list or map that they make lives in the region, and the compiler keeps it there as it
 keeps what `make` gave. Regions may be nested; each gives back its own. The check does not follow an address
 that went through an `i64`, or what a function keeps of an address that
 it was given: as with `free`, that is yours to get right.

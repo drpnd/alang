@@ -142,8 +142,9 @@ one argument
 | memory | `make`, `free`, slices, `region { }`; `sys_mem_peak()` (most held, bytes) |
 | time, random | `time_clock_ns()` (to measure), `time_now_ns()` (since 1970, UTC) of `lib/time.al`; `sys_random(buf)` (`true`: random bytes of the kernel in `buf`) of `lib/sys.al` |
 | files | `lib/os.al`: `os_open(path)`, `os_create(path)`, `os_read(fd, buf)`, `os_write(fd, bytes)`, `os_write_str(fd, s)`, `os_read_file(path)`, `os_close(fd)`, `os_seek_end(fd, 0)`, `os_sync(fd)`, `os_stdout()` |
-| regions | `region { ... }`: `make` and new strings in the block go back at its end (also at `return`, `break`, `continue`); what may be its memory cannot leave it, numbers can; `vec_in(region_arena())` and `map_in(region_arena())` make a list or map in it |
-| lists, maps, sets | `lib/vec.al`: `let v: *Vec<i64> = vec_new()`, `vec_push(v, x)`, `vec_pop(v)` (an `Option`), `vec_get(v, i)`, `vec_items(v)` (a `[T]` for `for`), `vec_sort(v, \|a: i64, b: i64\| a < b)`; `lib/map.al`: `let m: *Map<string, i64> = map_new()`, `map_put(m, k, v)`, `map_get(m, k)` (an `Option`), `map_get_or(m, k, d)`, `map_remove`, `map_keys(m)`, `map_values(m)` in the order they came; `lib/set.al`: `set_add`, `set_has`; keys are whole numbers, `bool` or strings, hashed by `hash(x)` |
+| regions | `region { ... }`: `make` and new strings in the block go back at its end (also at `return`, `break`, `continue`); what may be its memory cannot leave it, numbers can; `Vec::new_in(region_arena())` and `Map::new_in(region_arena())` make a list or map in it |
+| lists, maps, sets | `lib/vec.al`: `let v: *Vec<i64> = Vec::new()`, `v.push(x)`, `v.pop()` (an `Option`), `v.get(i)`, `v.items()` (a `[T]` for `for`), `v.sort(\|a: i64, b: i64\| a < b)`; `lib/map.al`: `let m: *Map<string, i64> = Map::new()`, `m.put(k, v)`, `m.get(k)` (an `Option`), `m.get_or(k, d)`, `m.remove(k)`, `m.keys()`, `m.values()` in the order they came; `lib/set.al`: `s.add(x)`, `s.has(x)`; keys are whole numbers, `bool` or strings, hashed by `hash(x)` |
+| methods | `impl Point { fn len2(self) (r: i64) { ... } fn move_by(self: *Point, d: i64) { ... } fn origin() (r: Self) { ... } }`: `p.len2()`, `q.move_by(1)` (`q` an address, or a field behind one), `Point::origin()`; `impl<T> Stack<T> { ... }` for a generic one; `o.unwrap_or(d)`, `x.is_ok()` of the prelude; no traits |
 | print | `println(x)`, `print(x)` of numbers, floats (shortest exact digits), `bool`s (`true`, `false`) and strings |
 | strings | `a == b`; `lib/str.al`: `str_len`, `str_cmp`, `str_at`, `str_cat`, `str_of_int`, `str_of_f64`, `str_bytes`, `str_find` (new strings go back with `str_free(s)`) |
 | imports | `import "lib/json.al"`, `import "src/util.al"`: next to the importing file, then the folder the compiler runs in, then `$ALANG_HOME`; each file once |
@@ -195,8 +196,9 @@ range proofs), `aes` (AES-GCM), `mlkem`, `secure`
 (encrypted connections), `ed25519`, `p256`, `mldsa`, `bigint`, `rsa`,
 `p384`, `x509` (Web PKI), `tls` (TLS 1.3 server and client,
 post-quantum), `dns` (names to addresses), `httpc` (HTTP/2 and HTTP/1.1
-client, with `hpack`), `web` (page), `ios` (screen). No hash map, no
-fixed number of digits for floats: [libraries](libraries.md).
+client, with `hpack`), `web` (page), `ios` (screen); `vec`, `map`, `set`
+(lists, hash maps, sets, with methods). No fixed number of digits for
+floats: [libraries](libraries.md).
 
 ## Where to look
 

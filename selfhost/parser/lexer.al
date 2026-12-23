@@ -967,6 +967,7 @@ fn lex_op(c: i64) (r: i64)
         if c == '<' { if n == '-' { mut code = OP_LEFT_ARROW } }
         if c == '>' { if n == '=' { mut code = OP_GE } }
         if c == '.' { if n == '.' { mut code = OP_DOT_DOT } }
+        if c == ':' { if n == ':' { mut code = OP_COLON_COLON } }
         if c == '+' { if n == '=' { mut code = OP_ADD_ASSIGN } }
         if c == '-' {
             if n == '>' { mut code = OP_ARROW }

@@ -75,6 +75,7 @@ const OP_SHR = 15854                 // >>
 const OP_SHL = 15420                 // <<
 const OP_SHL_ASSIGN = 3947581        // <<=
 const OP_SHR_ASSIGN = 4058685        // >>=
+const OP_COLON_COLON = 14906         // ::, in T::f (a function of an impl block)
 
 // The kinds of the nodes of the syntax tree (g_ast_kind).  A node has the
 // fields val, a, b and c (emit_node); what they hold is said here.
@@ -144,6 +145,10 @@ const ND_TRY = 43           // E?: a
 const ND_SLICE_LIT = 44     // [A, B, C]: a the list of elements
 const ND_CONTRACT = 45      // a contract: val what it is, a the expression, b
                             //   the next one
+const ND_METHOD = 46        // x.f(ARGS), a call of a method: val the name f,
+                            //   a x, b the list of arguments; the pass
+                            //   "Names and types" makes it a call of the
+                            //   function T.f of an impl block (ck_method)
 
 // The kinds of contracts (the field val of a node ND_CONTRACT; see
 // contract_word and the list above it).

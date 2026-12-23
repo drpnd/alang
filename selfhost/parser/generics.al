@@ -318,6 +318,9 @@ fn gn_fn_copy(g: i64, binds: i64, line: i64) (r: i64)
     let s_ens: i64 = 0
     let s_olds: i64 = 0
     let s_depth: i64 = 0
+    let s_impl_on: i64 = 0
+    let s_impl_cur: i64 = 0
+    let s_impl_ty: i64 = 0
     mut r = 0
     mut np = __mem_load(g_gn_np + g * 8)
     while i < g_gi_n && r == 0 {
@@ -365,8 +368,15 @@ fn gn_fn_copy(g: i64, binds: i64, line: i64) (r: i64)
         mut g_gx_gen = g
         mut g_gx_args = args
         mut g_gx_name = name
-        mut g_tok_idx = __mem_load(g_gn_tok + g * 8)
+        mut s_impl_on = g_impl_on
+        mut s_impl_cur = g_impl_cur
+        mut s_impl_ty = g_impl_ty
+        // in an impl block: self and Self of the copy (=== Methods ===)
+        mut r = im_copy_begin(__mem_load(g_gn_decl + g * 8), __mem_load(g_gn_tok + g * 8))
         mut r = parse_fn()
+        mut g_impl_on = s_impl_on
+        mut g_impl_cur = s_impl_cur
+        mut g_impl_ty = s_impl_ty
         mut g_gx_on = 0
         mut g_tok_idx = s_idx
         mut g_tp_n = s_tp

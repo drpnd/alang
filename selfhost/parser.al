@@ -33,6 +33,7 @@
 //                            float; Tokens
 //   parser/tree.al           Syntax tree nodes; Types
 //   parser/generics.al       Generics
+//   parser/methods.al        Methods
 //   parser/parse.al          Bools: bool or integer, for the ! operator;
 //                            Closures; Expressions (precedence climbing);
 //                            Statements and blocks; Functions; Constants
@@ -71,6 +72,7 @@ import "parser/base.al"
 import "parser/lexer.al"
 import "parser/tree.al"
 import "parser/generics.al"
+import "parser/methods.al"
 import "parser/parse.al"
 import "parser/graphs.al"
 import "parser/program.al"

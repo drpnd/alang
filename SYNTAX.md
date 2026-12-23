@@ -19,7 +19,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
              | "<" | "<<" | "<=" | ">" | ">>" | ">=" | "=" | "==" 
              | "<-" (* channel receive *)
              | "->" | "=>" | "|>"
-             | "[" | "]" | "{" | "}" | "(" | ")" | ":" | ";"
+             | "[" | "]" | "{" | "}" | "(" | ")" | ":" | "::" | ";"
              | ".." | "..=" | "!.." | "!..="
              | string | integer | float | NEWLINE
 
@@ -202,6 +202,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
 
     atom =
             literal | identifier
+            | identifier "::" identifier   (* a function of an impl block: "Methods" *)
 
     primary =
             atom | "(" expression_list ")" | closure | struct_value | memory_form
@@ -236,6 +237,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
     p_expr =
             primary
             | p_expr ( "." identifier
+                      | "." identifier "(" [ expression_list ] ")"   (* a method *)
                       | "[" expression_list "]"
                       | "[" [ expression ] ".." [ expression ] "]"
                       | "(" expression_list ")"
@@ -433,6 +435,14 @@ They are marked `(* planned *)`, and the compiler rejects them.
             contract* suite
             | "test" "fn" identifier "(" ")" suite    (* a test; "Tests" *)
 
+    impldef =                            (* "Methods"; impl is a word only here *)
+            "impl" [ generic_params ] identifier [ generic_args ]
+            "{" ( "fn" identifier [ generic_params ] implargs [ retval ] contract* suite )* "}"
+
+    implargs =
+            "(" [ ( "self" [ ":" type ] | funcarg ) ( "," funcarg )* ] ")"
+            (* self first: a value of the type, or self: *Self, its address *)
+
     externdef =
             "extern" "fn" identifier funcargs [ retval ]
 
@@ -454,6 +464,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
     top_level_decl =
             graphdef
             | fndef
+            | impldef
             | externdef
             | crdef
             | struct_def
@@ -619,6 +630,8 @@ later and mean nothing yet. Every other word may be a name: the types
 (`i64`, `string`, `chan`, `stream`, `msg`), the words that mean something
 in one place only (`region` and `spawn` before a block or a node,
 `kernel` and `test` before `fn`, `const` before a name at the top of a file,
+`impl` before a type at the top of a file, `self` and `Self` in an impl
+block ("Methods"),
 `requires`, `ensures`, `decreases` and `secret`
 after the results of a function, `invariant` and `decreases` after the
 condition of a `while`,
@@ -1792,7 +1805,7 @@ A library takes its memory from the region when the program gives it
 `region_arena()`, the arena of the innermost region block around the
 call, a `*u8` (an error outside a region block, and in a closure, whose
 `make` takes the heap). `lib/vec.al`, `lib/map.al` and `lib/set.al` do so
-with `vec_in(region_arena())` and the like, and take their pieces with
+with `Vec::new_in(region_arena())` and the like, and take their pieces with
 `__arena_take`; what is made of the arena is the region's for the check
 above, so such a list cannot leave the block either.
 
@@ -2529,6 +2542,75 @@ constraints after a colon, joined by `+`. They say which types it may be:
 - There are no constraints of the program's own (no traits). The names
   are words only here.
 
+## Methods
+
+`impl T { ... }` holds functions of the struct or the enum `T`. One whose
+first parameter is `self` is a method: `x.f(a)` calls it with `x` as
+`self`. Any function of the block is called as `T::f(a)`, also a method
+with its `self` first (`Point::len2(p)`), and `T::f` without a call is its
+value.
+
+    struct Point { x: i64, y: i64 }
+
+    impl Point {
+        fn origin() (r: Point) { Point { x: 0, y: 0 } }
+        fn len2(self) (r: i64) { self.x * self.x + self.y * self.y }
+        fn move_by(self: *Point, dx: i64, dy: i64) {
+            mut self.x = self.x + dx
+            mut self.y = self.y + dy
+        }
+        fn plus(self, o: Self) (r: Self) { Self { x: self.x + o.x, y: self.y + o.y } }
+    }
+
+    let p = Point { x: 3, y: 4 }
+    println(p.len2())                   // 25
+    let q = make(Point)                 // a *Point
+    q.move_by(1, 2)                     // changes *q
+    println(Point::origin().plus(p).x)  // 3
+    let f = Point::len2                 // a fn(Point) (i64)
+
+- `self` alone is a value of the type, a copy, as any struct parameter.
+  A method that changes the value takes its address, `self: *Point` or
+  `self: *Self`; `self` of another type is an error. `Self` is the type
+  of the block wherever a type or the name of a struct stands in it
+  (`Self { x: 0 }`, `Self::origin()`).
+- `x.f(a)` is the call `T::f(x, a)` for the type `T` of `x`, or for the
+  type that `x` is the address of. When `self` is an address and `x` is a
+  value, `x` must lie in memory: a field or an element behind an address
+  (`h.acc.add(5)` with `h: *Holder`, `ps[1].move_by(5, 5)`) gives its
+  address. A variable has no address, so `p.move_by(1, 2)` with `let p =
+  Point { ... }` is an error; `make(Point)` gives one. When `self` is a
+  value and `x` an address, the value at `x` goes.
+- Every call goes to one function that the compiler knows: there are no
+  traits, no dynamic dispatch, and the block may be in another file than
+  the type. A function of a block is the function `T.f` of the program,
+  a name that no other function can have, so two types may each have a
+  `len`. A method may give several results (`let (s, c) =
+  h.acc.both()`), have contracts and be called in a `test fn`.
+- `impl<A, B> Pair<A, B> { ... }` holds functions of a generic struct or
+  enum; the block names the type with its type parameters, in their order,
+  and their constraints are those of the block (`impl<K: Hashable, V>
+  Map<K, V>`). Each function is generic in them, and in its own type
+  parameters after them (`fn map<U>(self: *Stack<T>, f: fn(T) (U)) (r:
+  *Stack<U>)`), and `x.f()` of a `*Stack<string>` calls the copy
+  `Stack.f<string>`. A function of the block without `self` takes its
+  types from its arguments and its place: `let v: *Vec<i64> =
+  Vec::new()`.
+- The prelude has methods of `Option` and `Result`: `o.unwrap_or(d)`,
+  `o.ok_or(e)`, `o.is_some()`, `o.is_none()`, `x.map_err(f)`,
+  `x.is_ok()`, `x.is_err()` ("The prelude").
+- `impl` is a word only in front of a type at the top of a file, and
+  `self` and `Self` only in a block. A method of a type without one, a
+  function that the block of `T` does not have, a method without `self`
+  called as `x.f()`, a block of a type that is not a struct or an enum of
+  the program, a block of a generic type without its type parameters, and
+  anything but `fn` in a block are errors:
+
+      error: line 3: P.inc takes self as an address, and this P is a value with no address: call it on the address that make gave (let p = make(T)), or on a field or an element behind an address
+
+In the DFVM assembly the function `f` of the block of `Point` is
+`@Point.f`, and its copy for `Stack<i64>` `@Stack.f<i64>`.
+
 ## The function main
 
 A program starts at its function `main`. `main` takes the arguments of the
@@ -2630,6 +2712,9 @@ calls, for the types it calls them with. The text of the prelude is in
 - `Ok` holds a value, always: a step that makes nothing gives a
   `Result<bool, string>` with `Ok(true)`, and `check(x)?` drops the
   value.
+- The prelude's `impl` blocks give the same functions as methods
+  ("Methods"): `find(xs, 7).unwrap_or(-1)`, `half(n).is_err()`,
+  `x.map_err(f)`.
 
 ## Errors: Result and `?`
 
@@ -3214,6 +3299,14 @@ does not have, these are errors:
   another number of types, a value of one copy where another is wanted,
   and a struct that holds larger copies of itself without end ("Generic
   structs and enums").
+- `x.f()` of a type without a function `f` in an impl block, or whose `f`
+  has no `self`, a method that takes `self: *T` on a value with no
+  address, `T::f` that the block of `T` does not have, `self` of another
+  type than the block's or its address, and an impl block of a type that
+  is not a struct or an enum of the program, of a generic one without its
+  type parameters, or with anything but `fn` in it ("Methods");
+- `hash(x)` of a value that is not a whole number, a `bool` or a string,
+  and `region_arena()` outside a region block or in a closure;
 
 Statements behind `return`, `break` or `continue` in the same block never
 run; that is a warning, and the program compiles.
