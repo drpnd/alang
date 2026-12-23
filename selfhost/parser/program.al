@@ -744,7 +744,7 @@ fn parse_program() (r: i64)
         if handled == 0 { if is_kw(KW_LET) == 1 { mut r = parse_glob_decl() mut handled = 1 } }
         if handled == 0 { if is_kw(KW_MUT) == 1 { mut r = parse_glob_decl() mut handled = 1 } }
         if handled == 0 { if is_kw(KW_STRUCT) == 1 { mut r = parse_struct_decl() mut handled = 1 } }
-        if handled == 0 { if is_kw(KW_ENUM) == 1 { mut r = parse_enum_decl() mut handled = 1 } }
+        if handled == 0 { if is_kw(KW_ENUM) == 1 { if prelude_skip_enum() == 0 { mut r = parse_enum_decl() } mut handled = 1 } }
         if handled == 0 { if is_kw(KW_GRAPH) == 1 { mut r = parse_graph() mut handled = 1 } }
         if handled == 0 { if is_kw(KW_IMPORT) == 1 { mut r = parse_import() mut handled = 1 } }
         if handled == 0 { if is_kw(KW_MOD) == 1 { mut r = parse_mod() mut handled = 1 } }
@@ -1939,6 +1939,8 @@ fn do_parse(arg1_ptr: string) (r: i64)
         if g_gp_graphs > 0 && gp_function("graph_run") == 0 {
             mut r = import_file(lib + 0)
         }
+        // Option, Result and their functions (=== The prelude ===)
+        mut r = prelude_read()
         mut r = ty_resolve()
         if g_gp_graphs > 0 { mut r = gp_lower() }
         mut g_reading = 0

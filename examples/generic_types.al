@@ -2,10 +2,10 @@
 // of the declarations for those types, with fields and variants of those
 // types.  A value takes its types from its parts (Some(3) is an
 // Option<i64>) or from the place it goes to (None where an Option<f64> is
-// wanted).
+// wanted).  Option<T> is the enum of the prelude, which every program
+// has: enum Option<T> { Some(T), None }.
 
 struct Pair<A, B> { a: A, b: B }
-enum Option<T> { Some(T), None }
 struct Node<T> { v: T, next: *Node<T> }
 
 fn swap<A, B>(p: Pair<A, B>) (r: Pair<B, A>) {

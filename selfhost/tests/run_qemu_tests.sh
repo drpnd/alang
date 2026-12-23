@@ -104,8 +104,8 @@ run_qemu_test "q_fib" 'fn fib(n: i32) (r: i32) { if n <= 1 { mut r = n } else { 
 fn main() (r: i32) { mut r = fib(10) __syscall(93, r) }' 55
 echo ""
 echo "--- Enum/Match ---"
-run_qemu_test "q_enum" 'enum Opt { Some(i32), None }
-fn main() (r: i32) { let x = Some(42) mut r = 0 match x { Some(v) => mut r = v, None => mut r = 0 } __syscall(93, r) }' 42
+run_qemu_test "q_enum" 'enum Opt { Has(i32), Empty }
+fn main() (r: i32) { let x = Has(42) mut r = 0 match x { Has(v) => mut r = v, Empty => mut r = 0 } __syscall(93, r) }' 42
 echo ""
 echo "--- Memory ---"
 run_qemu_test "q_malloc" 'fn main() (r: i32) { let buf = __malloc(64) __mem_store(buf, 42) let v = __mem_load(buf) mut r = v __syscall(93, r) }' 42

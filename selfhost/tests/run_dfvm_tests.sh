@@ -1188,18 +1188,17 @@ dfvm_test "dfvm_try_operator" \
     a: i64,
     b: i64
 }
-enum Result { Ok(Pair), Err(i64) }
-fn pair(n: i64) (r: Result) {
+fn pair(n: i64) (r: Result<Pair, i64>) {
     if n < 0 { return Err(n) }
     Ok(Pair { a: n, b: n * 2 })
 }
 fn sum3(x: i64, y: i64, z: i64) (r: i64) { x * 100 + y * 10 + z }
-fn combine(n: i64, m: i64) (r: Result) {
+fn combine(n: i64, m: i64) (r: Result<Pair, i64>) {
     let p = pair(n)?
     let s = sum3(p.a, pair(m)?.b, pair(n + m)?.a)
     Ok(Pair { a: s, b: 0 })
 }
-fn show(r: Result) {
+fn show(r: Result<Pair, i64>) {
     match r {
         Ok(p) => println(p.a),
         Err(e) => println(e)

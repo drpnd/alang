@@ -857,6 +857,9 @@ fn gt_app(h: i64, args: i64, np: i64, line: i64) (r: i64)
         __mem_store(g_ap_st + i * 8, 0)
         __mem_store(g_ap_line + i * 8, line)
         __mem_store(g_ap_quiet + i * 8, g_gx_on)
+        // the functions of the prelude after its enum clashed: they are
+        // left out, and their types say nothing (prelude_skip_enum)
+        if g_prelude_on == 2 { __mem_store(g_ap_quiet + i * 8, 1) }
         mut g_ap_n = g_ap_n + 1
         mut r2 = eg_mput(g_ty_ap, r, i + 1)
         if g_ty_done == 1 && g_gx_on == 0 { mut r2 = gt_resolve(i) }

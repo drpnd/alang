@@ -1,12 +1,8 @@
-// Test enum with tuple variant: Option type
-enum Option {
-    Some(i32),
-    None
-}
-
+// Test enum with tuple variant: Option<T> of the prelude, which every
+// program has
 fn main() (r: i32)
 {
-    let x = Some(42)
+    let x: Option<i32> = Some(42)
     mut r = 0
     match x {
         Some => mut r = 1,

@@ -43,6 +43,7 @@
 //                            structs, globals, enums; Variable table; Name
 //                            table; Parameter lists and other helpers on
 //                            the syntax tree; Start-up and parsing
+//   parser/prelude.al        The prelude
 //   parser/emit.al           DFVM output: strings, bytecode and the
 //                            function table; DFVM assembly text; Builtins;
 //                            Instructions; Functions, slots and globals in
@@ -70,6 +71,7 @@ import "parser/generics.al"
 import "parser/parse.al"
 import "parser/graphs.al"
 import "parser/program.al"
+import "parser/prelude.al"
 import "parser/emit.al"
 import "parser/check.al"
 import "parser/emit_expr.al"

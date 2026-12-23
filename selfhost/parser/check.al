@@ -453,6 +453,10 @@ fn ck_slot(name: i64, t: i64) (r: string)
     mut ok = 1
     if eg_mget(g_ck_globs, h) >= 0 { mut ok = 0 }
     if eg_mget(g_ck_vars, h) >= 0 { mut ok = 0 }
+    // a function value is called before a function of its name (ck_call)
+    if ty_kind(t) == TYK_FN || t == TY_FN {
+        if eg_mget(g_ck_fns, h) >= 0 { mut ok = 0 }
+    }
     mut i = 0
     while i < g_sy_n {
         if __mem_load(g_sy_slot + i * 8) == h { mut ok = 0 }
@@ -1106,33 +1110,98 @@ fn ck_unop(nd: i64) (r: i64)
     }
 }
 
-// e? (node ND_TRY).  e is a Result: a value of the enum whose variants are
-// Ok and Err and no others.  The names of variants differ in a program,
-// so it has one such enum; a value whose type is not known (a type
-// parameter) is taken for one of it.  When e is Err, the function around
-// returns e as it is: its one result is that enum, and it is no
-// coroutine, kernel fn or main.  The value of e? is what Ok holds,
-// nothing when Ok holds none.  The number of the variant Err goes into
-// the node for dfvm_try.
-// 1 when t is the Result: an enum whose variants are Ok and Err and no
-// others.
-fn ck_is_result(t: i64) (r: i64)
+// e? (node ND_TRY).  e is a Result or an Option: a value of the enum
+// Result<T, E> of the prelude, whose variants are Ok and Err, or of
+// Option<T>, whose variants are Some and None (a copy of either, or the
+// name without types).  When e is Err, or None, the function around
+// returns it: its one result is a Result whose Err holds the same type,
+// or an Option, and it is no coroutine, kernel fn or main.  The value of
+// e? is what Ok, or Some, holds.  The number of the variant Err, or None,
+// goes into the node for dfvm_try.
+//
+// In the template of a generic function, e may be a Result<T, string> of
+// its type parameter T, which stays a NAME<...> (=== Generics ===): it
+// is taken apart as the template of the enum, and e? is the type in the
+// place of what Ok holds; each copy is checked with its own types.  A
+// value of no known type, such as a T, is taken for a Result, as values
+// were before the Result had types.
+
+let g_try_ok: i64 = 0       // set by ck_try_shape: the variants Ok and
+let g_try_fail: i64 = 0     //   Err (Some and None) of the enum
+let g_try_args: i64 = 0     // set by ck_try_enum: the types in <...>
+
+// What ? makes of the enum en: 1 a Result, whose variants are Ok and Err
+// and no others; 2 an Option, whose variants are Some and None and no
+// others; 0 for another enum, and for none (en 0).  The names of
+// variants are those of the prelude's enums in every program, so 1 and 2
+// are those enums, their copies and the names without types.
+fn ck_try_shape(en: i64) (r: i64)
 {
-    let en: i64 = 0
     let i: i64 = 0
     let h: i64 = 0
-    let n: i64 = 0
+    let res: i64 = 0
+    let opt: i64 = 0
+    let other: i64 = 0
+    mut g_try_ok = -1
+    mut g_try_fail = -1
+    mut r = 0
+    while i < g_enum_count && en > 0 {
+        if __mem_load(g_enum_of + i * 8) == en {
+            mut h = str_hash(__mem_load(g_enum_str + i * 8))
+            if h == str_hash("Ok") {
+                mut res = res + 1
+                mut g_try_ok = i
+            } else if h == str_hash("Err") {
+                mut res = res + 1
+                mut g_try_fail = i
+            } else if h == str_hash("Some") {
+                mut opt = opt + 1
+                mut g_try_ok = i
+            } else if h == str_hash("None") {
+                mut opt = opt + 1
+                mut g_try_fail = i
+            } else {
+                mut other = 1
+            }
+        }
+        mut i = i + 1
+    }
+    if other == 0 && res == 2 && opt == 0 { mut r = 1 }
+    if other == 0 && opt == 2 && res == 0 { mut r = 2 }
+}
+
+// The enum of a value of the type t for ?: that of an enum; for a
+// NAME<...> of a type parameter in a template, the template of its
+// generic enum, with its types in g_try_args (else 0); 0 for any other
+// type.
+fn ck_try_enum(t: i64) (r: i64)
+{
+    let a: i64 = 0
+    let g: i64 = 0
+    mut r = 0
+    mut g_try_args = 0
+    if ty_kind(t) == TYK_ENUM {
+        mut r = ty_of(t)
+    } else {
+        mut a = gt_app_of(t)
+        if a >= 0 {
+            mut g = __mem_load(g_ap_gen + a * 8)
+            if g >= 0 {
+                if __mem_load(g_gn_kind + g * 8) == 3 {
+                    mut r = __mem_load(g_gn_decl + g * 8)
+                    mut g_try_args = __mem_load(g_ap_args + a * 8)
+                }
+            }
+        }
+    }
+}
+
+// 1 when the type t is a Result (ck_try_shape).
+fn ck_is_result(t: i64) (r: i64)
+{
     mut r = 0
     if ty_kind(t) == TYK_ENUM {
-        mut en = ty_of(t)
-        while i < g_enum_count {
-            if __mem_load(g_enum_of + i * 8) == en {
-                mut h = str_hash(__mem_load(g_enum_str + i * 8))
-                if h == str_hash("Ok") || h == str_hash("Err") { mut n = n + 1 } else { mut n = n + 100 }
-            }
-            mut i = i + 1
-        }
-        if n == 2 { mut r = 1 }
+        if ck_try_shape(ty_of(t)) == 1 { mut r = 1 }
     }
 }
 
@@ -1141,59 +1210,63 @@ fn ck_try(nd: i64) (r: i64)
     let a: i64 = 0
     let t: i64 = 0
     let en: i64 = 0
-    let i: i64 = 0
-    let h: i64 = 0
+    let shape: i64 = 0
     let ok: i64 = 0
-    let err: i64 = 0
-    let other: i64 = 0
+    let fail: i64 = 0
+    let args: i64 = 0
+    let ren: i64 = 0
+    let rshape: i64 = 0
+    let rargs: i64 = 0
+    let bad: i64 = 0
     let line: i64 = 0
+    let what: string = 0
     let msg: string = 0
     let r2: i64 = 0
     mut line = ast_line(nd)
     mut a = ck_value(ast_field(nd, g_ast_a))
     put_a(nd, a)
     mut t = ty_at(a)
-    mut ok = 0 - 1
-    mut err = 0 - 1
-    if ty_kind(t) == TYK_ENUM { mut en = ty_of(t) }
-    if ty_is_any(t) == 1 { mut en = enum_of_variant("Err" + 0) }
-    if en > 0 {
-        while i < g_enum_count {
-            if __mem_load(g_enum_of + i * 8) == en {
-                mut h = str_hash(__mem_load(g_enum_str + i * 8))
-                if h == str_hash("Ok") {
-                    mut ok = i
-                } else if h == str_hash("Err") { mut err = i } else { mut other = 1 }
-            }
-            mut i = i + 1
-        }
-    }
+    mut en = ck_try_enum(t)
+    mut args = g_try_args
+    if en == 0 && ty_is_any(t) == 1 { mut en = enum_of_variant("Err" + 0) }
+    mut shape = ck_try_shape(en)
+    mut ok = g_try_ok
+    mut fail = g_try_fail
     mut r = TY_ANY
-    if ok < 0 || err < 0 || other == 1 {
-        if ok >= 0 && err >= 0 {
-            mut r2 = error_at(line, "? takes a Result, whose enum has the variants Ok and Err and no others; this one has more", ty_name(ty_enum(en)))
-        } else if ty_is_any(t) == 1 {
-            mut r2 = error_at(line, "? takes a Result, and no enum of this program has the variants Ok and Err", 0)
-        } else {
-            mut r2 = error_at(line, "? takes a Result, a value of an enum whose variants are Ok and Err; this is", ty_name(t))
-        }
+    if shape == 0 {
+        mut r2 = error_at(line, "? takes a Result or an Option (the enums Result<T, E> and Option<T> of the prelude); this is", ty_name(t))
     } else {
-        if ty_is_any(t) == 1 && en_words(en) > 1 {
+        if ty_is_any(t) == 1 && args == 0 && en_words(en) > 1 {
             // one word of no known type cannot be the words of the Result
-            mut r2 = error_at(line, "? takes a value whose type is the Result; give it the type first (let v: Result = ...)", 0)
+            mut r2 = error_at(line, "? takes a value whose type is a Result or an Option; give it the type first (let v: Result<i64, string> = ...)", 0)
         }
-        mut t = ty_enum(en)
+        if args == 0 { mut t = ty_enum(en) }
+        mut what = "the Err"
+        if shape == 2 { mut what = "None" }
+        // the result of the function: a Result whose Err holds the same,
+        // or an Option
+        mut ren = ck_try_enum(g_ck_ret)
+        mut rargs = g_try_args
+        mut rshape = ck_try_shape(ren)
+        if rshape != shape {
+            mut bad = 1
+        } else if shape == 1 && ren != en && args == 0 && rargs == 0 {
+            if ck_same_err(g_ck_ret, en, fail) == 0 { mut bad = 1 }
+        }
         if g_ck_coro == 1 {
-            mut r2 = error_at(line, "? returns from a function, and a coroutine yields its values: take the Result apart with match", 0)
+            mut r2 = error_at(line, "? returns from a function, and a coroutine yields its values: take the value apart with match", 0)
         } else if g_ck_kern == 1 {
             mut r2 = error_at(line, "a kernel fn has no ?", 0)
         } else if g_ck_main == 1 {
-            mut r2 = error_at(line, "? cannot return from main, whose result is the exit status: take the Result apart with match", 0)
-        } else if ty_kind(g_ck_ret) != TYK_ENUM || ty_of(g_ck_ret) != en && ck_same_err(g_ck_ret, en, err) == 0 {
+            mut r2 = error_at(line, "? cannot return from main, whose result is the exit status: take the value apart with match", 0)
+        } else if bad == 1 {
             if g_ck_ret == TY_NONE {
-                mut msg = str_join(str_join("? returns the Err as the result of the function, which declares none; give it the result (r: ", ty_name(t)), ")")
+                mut msg = str_join(str_join(str_join(str_join("? returns ", what), " as the result of the function, which declares none; give it the result (r: "), ty_name(t)), ")")
             } else if g_ck_ret == TY_ANY {
-                mut msg = "? returns the Err as the one result of the function, and this function gives several"
+                mut msg = str_join(str_join("? returns ", what), " as the one result of the function, and this function gives several")
+            } else if shape == 2 {
+                mut msg = str_join("? returns None as the result of the function, so its result is an Option, not ", ty_name(g_ck_ret))
+                if rshape == 1 { mut msg = str_join(msg, "; ok_or(o, e)? gives the Err e in place of None") }
             } else {
                 mut msg = str_join(str_join(str_join("? returns the Err as the result of the function, so its result is ", ty_name(t)), ", not "), ty_name(g_ck_ret))
             }
@@ -1201,9 +1274,26 @@ fn ck_try(nd: i64) (r: i64)
         } else {
             mut r2 = ck_rcheck(a, g_ck_floor, line, "this value may be memory of the region around it, which goes back at the end of the region, so ? cannot return it from the function")
         }
-        put_val(nd, __mem_load(g_enum_tag + err * 8))
+        put_val(nd, __mem_load(g_enum_tag + fail * 8))
         mut r = TY_NONE
-        if __mem_load(g_enum_has_arg + ok * 8) == 1 { mut r = __mem_load(g_enum_ty + ok * 8) }
+        if __mem_load(g_enum_has_arg + ok * 8) == 1 { mut r = ck_try_value(en, ok, args) }
+    }
+}
+
+// The type of what the variant ok of the enum en holds: in a template,
+// where en stands for a NAME<...> of type parameters with the types args,
+// the type in the place of the enum's own type parameter.
+fn ck_try_value(en: i64, ok: i64, args: i64) (r: i64)
+{
+    let g: i64 = 0
+    let i: i64 = 0
+    mut r = __mem_load(g_enum_ty + ok * 8)
+    if args != 0 && ty_kind(r) == TYK_PARAM {
+        mut g = gt_gen_of(3, en)
+        if g >= 0 {
+            mut i = gn_tp_index(g, ty_of(r))
+            if i >= 0 { mut r = __mem_load(args + i * 8) }
+        }
     }
 }
 
@@ -1789,8 +1879,14 @@ fn ck_call(nd: i64) (r: i64)
                 mut h = str_hash(name)
             }
         }
-        if s >= 0 && f < 0 {
-            // a function value in a variable
+        // a function value in a variable, also when a function has its
+        // name (the variable is called, as a variable of the name hides
+        // the function in the expressions of its scope)
+        if s >= 0 {
+            mut t = __mem_load(g_sy_type + s * 8)
+            if f >= 0 && ty_kind(t) != TYK_FN && t != TY_FN { mut s = -1 }
+        }
+        if s >= 0 {
             mut done = 1
             mut t = __mem_load(g_sy_type + s * 8)
             put_name(nd, __mem_load(g_sy_slot + s * 8))

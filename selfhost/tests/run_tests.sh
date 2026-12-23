@@ -247,14 +247,14 @@ echo ""
 
 echo "--- Enum Constructors ---"
 compile_only "enum_construct" \
-    'enum Opt { Some(i32), None }
-fn main() (r: i32) { let x = Some(42) mut r = 0 }'
+    'enum Opt { Has(i32), Empty }
+fn main() (r: i32) { let x = Has(42) mut r = 0 }'
 compile_only "enum_bare" \
-    'enum Opt { Some(i32), None }
-fn main() (r: i32) { let x = None mut r = 0 }'
+    'enum Opt { Has(i32), Empty }
+fn main() (r: i32) { let x = Empty mut r = 0 }'
 compile_only "enum_match_bind" \
-    'enum Opt { Some(i32), None }
-fn main() (r: i32) { let x = Some(42) match x { Some(v) => mut r = v, None => mut r = 0 } }'
+    'enum Opt { Has(i32), Empty }
+fn main() (r: i32) { let x = Has(42) match x { Has(v) => mut r = v, Empty => mut r = 0 } }'
 
 echo ""
 echo "--- Match Expressions ---"
@@ -3202,7 +3202,7 @@ compile_fails "error_value_not_used_in_loop" \
 compile_fails "error_question_mark" \
     'fn f() (r: i64) { mut r = 1 }
 fn main() (r: i64) { let x = f()? mut r = x }' \
-    "line 2: ? takes a Result, a value of an enum whose variants are Ok and Err; this is: i64"
+    "line 2: ? takes a Result or an Option (the enums Result<T, E> and Option<T> of the prelude); this is: i64"
 compile_fails "error_missing_parenthesis" \
     'fn main() (r: i64) {
     println((1 + 2)
@@ -3894,13 +3894,13 @@ fn main() (r: i64) {
     println(g(a).x)
     mut r = 0
 }' "7 9 6,7 2,4 2000"
-compile_and_run "struct_in_enum_match_and_if" "$PT"'enum Shape { Dot(Point), Box(Rect), Line([i64]), None }
+compile_and_run "struct_in_enum_match_and_if" "$PT"'enum Shape { Dot(Point), Box(Rect), Line([i64]), Nothing }
 fn size(s: Shape) (r: i64) {
     match s {
         Dot(p) => p.x + p.y
         Box(b) => b.br.x - b.tl.x
         Line(xs) => xs.len
-        None => -1
+        Nothing => -1
     }
 }
 fn main() (r: i64) {
@@ -3908,7 +3908,7 @@ fn main() (r: i64) {
     println(size(Dot(a)))
     println(size(Box(Rect { tl: a, br: Point { x: 30 } })))
     println(size(Line(make([i64], 5))))
-    println(size(None))
+    println(size(Nothing))
     let c = if a.x == 1 { Point { x: 8, y: 9 } } else { a }
     show(c)
     let m = match a.y { 1 => a, 2 => Point { x: a.y, y: 0 }, _ => Point { x: 0 } }
@@ -3927,8 +3927,7 @@ fn main() (r: i64) {
 # e? takes a Result apart: the value that Ok holds, or the function
 # returns e at once when it is Err.  The Result is the enum whose variants
 # are Ok and Err; its type parameters are erased, so a value is one word.
-compile_and_run "try_result" 'enum Result<T, E> { Ok(T), Err(E) }
-fn digit(s: string) (r: Result) {
+compile_and_run "try_result" 'fn digit(s: string) (r: Result) {
     if __str_len(s) != 1 { return Err("not one character") }
     let c = __byte_load(s, 0)
     if c < 48 || c > 57 { return Err(__str_cat("not a digit: ", s)) }
@@ -3961,17 +3960,16 @@ fn main() (r: i64) {
 # A value of several words (a struct, a slice) in Ok, its fields and
 # elements right after the ?, and a ? in a closure whose result is the
 # Result.
-compile_and_run "try_struct_and_closure" "$PT"'enum Result { Ok(Point), Err(string) }
-fn at(x: i64, y: i64) (r: Result) {
+compile_and_run "try_struct_and_closure" "$PT"'fn at(x: i64, y: i64) (r: Result<Point, string>) {
     if x < 0 { return Err("x < 0") }
     Ok(Point { x: x, y: y })
 }
-fn moved(x: i64) (r: Result) {
+fn moved(x: i64) (r: Result<Point, string>) {
     let p = at(x, 7)?
     let q: Point = at(x + 1, 8)?
     Ok(Point { x: p.x + q.x, y: at(x, 9)?.y + p.y })
 }
-fn out(r: Result) {
+fn out(r: Result<Point, string>) {
     match r {
         Ok(p) => show(p),
         Err(e) => println(e),
@@ -3980,19 +3978,18 @@ fn out(r: Result) {
 fn main() (r: i64) {
     out(moved(1))
     out(moved(-1))
-    let f = |x: i64| (o: Result) { let p = at(x, x)? mut o = Ok(Point { x: p.y * 2 }) }
+    let f = |x: i64| (o: Result<Point, string>) { let p = at(x, x)? mut o = Ok(Point { x: p.y * 2 }) }
     out(f(21))
     out(f(-3))
     mut r = 0
 }' "3,16 x<0 42,0 x<0"
-compile_and_run "try_slice" 'enum Result { Ok([i64]), Err(i64) }
-fn squares(n: i64) (r: Result) {
+compile_and_run "try_slice" 'fn squares(n: i64) (r: Result<[i64], i64>) {
     if n > 100 { return Err(n) }
     let s = make([i64], n)
     for i in 0..n { mut s[i] = i * i }
     Ok(s)
 }
-fn total(n: i64) (r: Result) {
+fn total(n: i64) (r: Result<[i64], i64>) {
     let t = make([i64], 1)
     for v in squares(n)? { mut t[0] += v }
     mut t[0] += squares(n)?[n - 1] * 100 + squares(n)?.len * 1000
@@ -4006,21 +4003,20 @@ fn main() (r: i64) {
 
 # An Ok without a value: e? is a statement.  A ? in a region gives the
 # memory of the region back before it returns.
-compile_and_run "try_ok_without_value" 'enum Result { Ok, Err(string) }
-fn check(n: i64) (r: Result) {
+compile_and_run "try_as_statement" 'fn check(n: i64) (r: Result<bool, string>) {
     if n % 2 == 1 { return Err(__str_cat("odd: ", __str_fmt_int(n))) }
-    Ok
+    Ok(true)
 }
-fn all_even(a: i64, b: i64) (r: Result) {
+fn all_even(a: i64, b: i64) (r: Result<bool, string>) {
     check(a)?
     region {
         let s = __str_cat("even ", __str_fmt_int(a))
         check(b)?
         println(s)
     }
-    Ok
+    Ok(true)
 }
-fn show(r: Result) { match r { Ok => println("ok"), Err(e) => println(e) } }
+fn show(r: Result<bool, string>) { match r { Ok(_) => println("ok"), Err(e) => println(e) } }
 fn main() (r: i64) {
     show(all_even(2, 4))
     show(all_even(3, 4))
@@ -4029,12 +4025,11 @@ fn main() (r: i64) {
 }' "even2 ok odd:3 odd:5"
 
 # ? in conditions, loops, branches that give a value, and around ?.
-compile_and_run "try_in_statements" 'enum Result { Ok(i64), Err(i64) }
-fn half(n: i64) (r: Result) {
+compile_and_run "try_in_statements" 'fn half(n: i64) (r: Result<i64, i64>) {
     if n % 2 != 0 { return Err(n) }
     Ok(n / 2)
 }
-fn walk(n: i64) (r: Result) {
+fn walk(n: i64) (r: Result<i64, i64>) {
     let c: i64 = if n > 10 { half(n)? } else { 0 }
     let m = match half(n)? { 1 => "one", 2 => "two", _ => "more" }
     println(m)
@@ -4044,7 +4039,7 @@ fn walk(n: i64) (r: Result) {
     if half(half(n)?)? > 2 { mut s += 1000 }
     Ok(c + s)
 }
-fn show(r: Result) { match r { Ok(v) => println(v), Err(e) => println(0 - e) } }
+fn show(r: Result<i64, i64>) { match r { Ok(v) => println(v), Err(e) => println(0 - e) } }
 fn main() (r: i64) {
     show(walk(12))
     show(walk(4))
@@ -4055,81 +4050,70 @@ fn main() (r: i64) {
 compile_fails "try_needs_a_result" 'enum Shape { Circle(i64), Square }
 fn f(s: Shape) (r: Shape) { let x = s? mut r = s }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 2: ? takes a Result, a value of an enum whose variants are Ok and Err; this is: Shape"
-compile_fails "try_result_with_more_variants" 'enum Result { Ok(i64), Err(string), Pending }
+    "line 2: ? takes a Result or an Option (the enums Result<T, E> and Option<T> of the prelude); this is: Shape"
+compile_fails "prelude_result_declared" 'enum Result { Ok(i64), Err(string), Pending }
 fn f(n: i64) (r: Result) { Ok(n) }
 fn g(n: i64) (r: Result) { let x = f(n)? mut r = f(x) }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 3: ? takes a Result, whose enum has the variants Ok and Err and no others; this one has more: Result"
-compile_fails "try_in_function_of_other_result" 'enum Result { Ok(i64), Err(string) }
-fn f(n: i64) (r: Result) { Ok(n) }
+    "line 1: every program has enum Result<T, E> { Ok(T), Err(E) } (the prelude), so it declares no enum of this name: leave this one out, and write the types where it is used, as in: Result<i64, string>"
+compile_fails "try_in_function_of_other_result" 'fn f(n: i64) (r: Result<i64, string>) { Ok(n) }
 fn g(n: i64) (r: i64) { let x = f(n)? mut r = x }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 3: ? returns the Err as the result of the function, so its result is Result, not i64"
-compile_fails "try_in_function_without_result" 'enum Result { Ok(i64), Err(string) }
-fn f(n: i64) (r: Result) { Ok(n) }
+    "line 2: ? returns the Err as the result of the function, so its result is Result<i64,string>, not i64"
+compile_fails "try_in_function_without_result" 'fn f(n: i64) (r: Result<i64, string>) { Ok(n) }
 fn g(n: i64) { let x = f(n)? println(x) }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 3: ? returns the Err as the result of the function, which declares none; give it the result (r: Result)"
-compile_fails "try_in_function_of_several_results" 'enum Result { Ok(i64), Err(string) }
-fn f(n: i64) (r: Result) { Ok(n) }
-fn g(n: i64) (a: Result, b: i64) { let x = f(n)? mut b = x }
+    "line 2: ? returns the Err as the result of the function, which declares none; give it the result (r: Result<i64,string>)"
+compile_fails "try_in_function_of_several_results" 'fn f(n: i64) (r: Result<i64, string>) { Ok(n) }
+fn g(n: i64) (a: Result<i64, string>, b: i64) { let x = f(n)? mut b = x }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 3: ? returns the Err as the one result of the function, and this function gives several"
-compile_fails "try_in_main" 'enum Result { Ok(i64), Err(string) }
-fn f(n: i64) (r: Result) { Ok(n) }
+    "line 2: ? returns the Err as the one result of the function, and this function gives several"
+compile_fails "try_in_main" 'fn f(n: i64) (r: Result<i64, string>) { Ok(n) }
 fn main() (r: i64) { let x = f(1)? mut r = x }' \
-    "line 3: ? cannot return from main"
-compile_fails "try_in_coroutine" 'enum Result { Ok(i64), Err(string) }
-fn f(n: i64) (r: Result) { Ok(n) }
+    "line 2: ? cannot return from main"
+compile_fails "try_in_coroutine" 'fn f(n: i64) (r: Result<i64, string>) { Ok(n) }
 coro c(n: i64) (out: stream<i64>) { yield f(n)? }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 3: ? returns from a function, and a coroutine yields its values"
-compile_fails "try_in_kernel" 'enum Result { Ok(i64), Err(i64) }
-fn f(n: i64) (r: Result) { Ok(n) }
-kernel fn k(n: i64) (r: Result) { let x = f(n)? mut r = f(x) }
+    "line 2: ? returns from a function, and a coroutine yields its values"
+compile_fails "try_in_kernel" 'fn f(n: i64) (r: Result<i64, i64>) { Ok(n) }
+kernel fn k(n: i64) (r: Result<i64, i64>) { let x = f(n)? mut r = f(x) }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 3: a kernel fn has no ?"
-compile_fails "try_ok_without_value_as_value" 'enum Result { Ok, Err(string) }
-fn f(n: i64) (r: Result) { Ok }
-fn g(n: i64) (r: Result) { println(f(n)?) mut r = Ok }
+    "line 2: a kernel fn has no ?"
+compile_fails "try_option_in_function_of_result" 'fn f(n: i64) (r: Option<i64>) { Some(n) }
+fn g(n: i64) (r: Result<i64, string>) { println(f(n)?) mut r = Ok(0) }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 3: this ? gives no value: the variant Ok of its Result holds none"
-compile_fails "try_value_of_a_region" 'enum Result { Ok, Err(string) }
-fn g(n: i64) (r: Result) {
+    "line 2: ? returns None as the result of the function, so its result is an Option, not Result<i64,string>; ok_or(o, e)? gives the Err e in place of None"
+compile_fails "try_value_of_a_region" 'fn g(n: i64) (r: Result<bool, string>) {
     region {
-        let e = Err(__str_cat("a", "b"))
+        let e: Result<bool, string> = Err(__str_cat("a", "b"))
         e?
     }
-    mut r = Ok
+    mut r = Ok(true)
 }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 5: this value may be memory of the region around it, which goes back at the end of the region, so ? cannot return it from the function"
-compile_fails "try_without_result_enum" 'fn f(n: i64) (r: i64) { mut r = n }
+    "line 4: this value may be memory of the region around it, which goes back at the end of the region, so ? cannot return it from the function"
+compile_fails "try_of_a_value_without_type" 'fn f(n: i64) (r: i64) { mut r = n }
 fn g(h: i64) (r: i64) { let x = __call_fn(h, 1)? mut r = x }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 2: ? takes a Result, and no enum of this program has the variants Ok and Err"
+    "line 2: ? takes a value whose type is a Result or an Option; give it the type first (let v: Result<i64, string> = ...)"
 
 # A Result that nothing looks at is an error, since its Err would be lost;
 # let _ = drops one on purpose, and one at the end of a function is its
 # result.
-compile_fails "result_dropped" 'enum Result { Ok(i64), Err(string) }
-fn parse(c: i64) (r: Result) { if c < 0 { return Err("neg") } Ok(c) }
+compile_fails "result_dropped" 'fn parse(c: i64) (r: Result<i64, string>) { if c < 0 { return Err("neg") } Ok(c) }
 fn main() (r: i64) {
     parse(-1)
     mut r = 0
-}' "line 4: nothing looks at the Result of this call, so an Err would be lost: take it apart with ? or match, or drop it with let _ ="
-compile_fails "result_dropped_in_loop" 'enum Result<T, E> { Ok(T), Err(E) }
-fn check(c: i64) (r: Result) { if c < 0 { return Err(c) } Ok(c) }
+}' "line 3: nothing looks at the Result of this call, so an Err would be lost: take it apart with ? or match, or drop it with let _ ="
+compile_fails "result_dropped_in_loop" 'fn check(c: i64) (r: Result) { if c < 0 { return Err(c) } Ok(c) }
 fn main() (r: i64) {
     for i in 0..3 {
         check(i)
     }
     mut r = 0
-}' "line 5: nothing looks at the Result of this call"
-compile_and_run "result_dropped_on_purpose" 'enum Result { Ok(i64), Err(string) }
-fn parse(c: i64) (r: Result) { if c < 0 { return Err("neg") } Ok(c) }
-fn twice(c: i64) (r: Result) {
+}' "line 4: nothing looks at the Result of this call"
+compile_and_run "result_dropped_on_purpose" 'fn parse(c: i64) (r: Result<i64, string>) { if c < 0 { return Err("neg") } Ok(c) }
+fn twice(c: i64) (r: Result<i64, string>) {
     parse(c * 2)
 }
 fn main() (r: i64) {
@@ -4140,6 +4124,149 @@ fn main() (r: i64) {
     }
     mut r = 0
 }' "8"
+
+# The prelude: every program has Option<T> and Result<T, E>, and
+# unwrap_or, ok_or, map_err, is_some, is_none, is_ok and is_err, without
+# an import.
+compile_and_run "prelude_option_result" 'fn find(s: [i64], x: i64) (r: Option<i64>) {
+    for i in 0..s.len {
+        if s[i] == x { return Some(i) }
+    }
+    None
+}
+fn digit(c: i64) (r: Result<i64, string>) {
+    if c < 48 || c > 57 { return Err("not a digit") }
+    Ok(c - 48)
+}
+fn main() (r: i64) {
+    let xs = [5, 7, 9]
+    println(unwrap_or(find(xs, 7), -1))
+    println(unwrap_or(find(xs, 8), -1))
+    println(is_some(find(xs, 9)))
+    println(is_none(find(xs, 9)))
+    match ok_or(find(xs, 4), "missing") {
+        Ok(v) => println(v),
+        Err(e) => println(e),
+    }
+    match map_err(digit(120), |e: string| str_len(e)) {
+        Ok(v) => println(v),
+        Err(n) => println(n + 100),
+    }
+    println(is_ok(digit(51)))
+    println(is_err(digit(51)))
+    let o: Option<string> = None
+    println(unwrap_or(o, "nothing"))
+    mut r = 0
+}' "1 -1 true false missing 111 true false nothing"
+
+# ? on an Option: what Some holds, or the function returns None, also
+# as another copy of Option; ok_or(o, e)? in a function of a Result.
+compile_and_run "try_option" 'struct Pair { a: i64, b: f64 }
+fn find(s: [i64], x: i64) (r: Option<i64>) {
+    for i in 0..s.len {
+        if s[i] == x { return Some(i) }
+    }
+    None
+}
+fn pair_at(s: [i64], x: i64, y: i64) (r: Option<Pair>) {
+    let i = find(s, x)?
+    let j: i64 = find(s, y)?
+    Some(Pair { a: i * 10 + j, b: 0.5 })
+}
+fn name_at(s: [i64], x: i64) (r: Option<string>) {
+    find(s, x)?
+    Some("found")
+}
+fn need(s: [i64], x: i64) (r: Result<i64, string>) {
+    let i = ok_or(find(s, x), "not there")?
+    Ok(i)
+}
+fn main() (r: i64) {
+    let xs = [5, 7, 9]
+    match pair_at(xs, 7, 9) {
+        Some(p) => println(p.a),
+        None => println("none"),
+    }
+    match pair_at(xs, 7, 4) {
+        Some(p) => println(p.a),
+        None => println("none"),
+    }
+    println(unwrap_or(name_at(xs, 9), "no"))
+    println(unwrap_or(name_at(xs, 1), "no"))
+    match need(xs, 2) {
+        Ok(v) => println(v),
+        Err(e) => println(e),
+    }
+    mut r = 0
+}' "12 none found no not there"
+
+# ? in a generic function, on a Result of its type parameter
+compile_and_run "try_in_generic_function" 'fn first<T>(s: [T]) (r: Result<T, string>) {
+    if s.len == 0 { return Err("empty") }
+    Ok(s[0])
+}
+fn twice<T: Numeric>(s: [T]) (r: Result<T, string>) {
+    let v: T = first(s)?
+    Ok(v + v)
+}
+fn head<T>(s: [T]) (r: Option<T>) {
+    if s.len == 0 { return None }
+    Some(s[0])
+}
+fn second<T>(s: [T]) (r: Option<T>) {
+    head(s)?
+    if s.len < 2 { return None }
+    Some(s[1])
+}
+fn main() (r: i64) {
+    match twice([1, 2]) {
+        Ok(v) => println(v),
+        Err(m) => println(m),
+    }
+    let none: [f64] = make([f64], 0)
+    match twice(none) {
+        Ok(v) => println(v),
+        Err(m) => println(m),
+    }
+    println(unwrap_or(second(["a", "b"]), "-"))
+    println(unwrap_or(second(["a"]), "-"))
+    mut r = 0
+}' "2 empty b -"
+
+# A function of the program with the name of one of the prelude comes
+# first; a function value in a variable is called before a function of
+# its name.
+compile_and_run "prelude_function_of_the_program" 'fn unwrap_or(a: i64, b: i64) (r: i64) { a * 10 + b }
+fn f(x: i64) (r: i64) { x + 100 }
+fn apply(f: fn(i64) (i64), x: i64) (r: i64) { f(x) }
+fn bad() (r: Result<i64, string>) { Err("e") }
+fn main() (r: i64) {
+    println(unwrap_or(4, 2))
+    println(apply(|v: i64| v * 2, 5))
+    println(f(1))
+    match map_err(bad(), |s: string| str_len(s) + 40) {
+        Ok(v) => println(v),
+        Err(n) => println(n),
+    }
+    mut r = 0
+}' "42 10 101 41"
+compile_fails "prelude_option_declared" 'enum Option { Some(i64), None }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: every program has enum Option<T> { Some(T), None } (the prelude), so it declares no enum of this name: leave this one out, and write the types where it is used, as in: Option<i64>"
+compile_fails "prelude_variant_declared" 'enum Status { Ok, Failed }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: every program has enum Result<T, E> { Ok(T), Err(E) } (the prelude), whose variants are names of their own: give this variant another name: Ok"
+compile_fails "prelude_struct_declared" 'struct Result { ok: i64 }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: every program has enum Result<T, E> { Ok(T), Err(E) } (the prelude), so a struct needs another name: Result"
+compile_fails "try_option_in_function_without_result" 'fn f(n: i64) (r: Option<i64>) { Some(n) }
+fn g(n: i64) { let x = f(n)? println(x) }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: ? returns None as the result of the function, which declares none; give it the result (r: Option<i64>)"
+compile_fails "try_result_in_function_of_option" 'fn f(n: i64) (r: Result<i64, string>) { Ok(n) }
+fn g(n: i64) (r: Option<i64>) { let x = f(n)? mut r = Some(x) }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 2: ? returns the Err as the result of the function, so its result is Result<i64,string>, not Option<i64>"
 
 # a program that has a function make of its own calls that one
 compile_and_run "own_function_make" 'fn make(n: i64) (r: i64) { mut r = n + 1 }
@@ -5039,8 +5166,7 @@ fn main() (r: i64) {
 # elsewhere.
 echo ""
 echo "--- Contracts ---"
-compile_and_run "contracts_hold" 'enum Result { Ok(i64), Err(string) }
-fn reduce(x: i64) (r: i64)
+compile_and_run "contracts_hold" 'fn reduce(x: i64) (r: i64)
     requires 0 <= x && x < 23419515
     ensures 0 <= r && r < 3329 && r == x % 3329
 {
@@ -5175,13 +5301,12 @@ contract_fail contract_ensures_old 'fn f(mut x: i64) (r: i64) ensures x == old(x
     mut r = 0
 }
 fn main() (r: i64) { println(f(7)) mut r = 0 }' '1: ensures does not hold'
-contract_fail contract_ensures_try 'enum Result { Ok(i64), Err(i64) }
-fn d(x: i64) (r: Result) { if x < 0 { return Err(x) } Ok(x) }
-fn f(x: i64) (r: Result) ensures x != -2 {
+contract_fail contract_ensures_try 'fn d(x: i64) (r: Result<i64, i64>) { if x < 0 { return Err(x) } Ok(x) }
+fn f(x: i64) (r: Result<i64, i64>) ensures x != -2 {
     let v: i64 = d(x)?
     Ok(v)
 }
-fn main() (r: i64) { let a = f(1) let b = f(-1) let c = f(-2) mut r = 0 }' '3: ensures does not hold'
+fn main() (r: i64) { let a = f(1) let b = f(-1) let c = f(-2) mut r = 0 }' '2: ensures does not hold'
 contract_fail contract_invariant_first 'fn main() (r: i64) {
     let i: i64 = 5
     while i < 3
@@ -5477,7 +5602,6 @@ fn main() (r: i64) {
 compile_and_run "enum_values" 'struct Point { x: i64, y: i64 }
 enum Shape { Dot(Point), Line([i64]), Circle(f64), Nothing }
 enum Color { Red, Green, Blue }
-enum Result<T, E> { Ok(T), Err(E) }
 struct Holder { s: Shape, n: i64 }
 fn area(s: Shape) (r: f64) {
     match s {
@@ -5542,8 +5666,7 @@ fn main() (r: i64) {
     mut r = 0
 }' "12.0 5.0 6.75 0.0 0.0 12.0 12.0 2.0 green 3 odd odd 3.0 5.0 0.0"
 # ten million Results take no memory
-compile_and_run "enum_values_take_no_memory" 'enum Result { Ok(i64), Err(string) }
-fn parse(c: i64) (r: Result) {
+compile_and_run "enum_values_take_no_memory" 'fn parse(c: i64) (r: Result<i64, string>) {
     if c < 0 { return Err("neg") }
     Ok(c)
 }
@@ -5583,19 +5706,17 @@ fn main() (r: i64) {
 compile_fails "enum_holds_itself" 'enum List { Cons(List), Nil }
 fn main() (r: i64) { let l = Nil mut r = 0 }' \
     "line 1: an enum cannot hold itself (a variant may hold its address, \*NAME): List"
-compile_fails "enum_from_a_number" 'enum Result { Ok(i64), Err(string) }
-fn main() (r: i64) {
+compile_fails "enum_from_a_number" 'fn main() (r: i64) {
     let n: i64 = 5
     match n {
         Ok(v) => println(v),
         Err(e) => println(0)
     }
     mut r = 0
-}' "line 5: expected i64, and this is Result: Ok"
-compile_fails "try_of_a_word_without_type" 'enum Result { Ok(i64), Err(string) }
-fn g(h: i64) (r: Result) { let x: i64 = __call_fn(h, 1)? Ok(x) }
+}' "line 4: expected i64, and this is Result: Ok"
+compile_fails "try_of_a_word_without_type" 'fn g(h: i64) (r: Result<i64, string>) { let x: i64 = __call_fn(h, 1)? Ok(x) }
 fn main() (r: i64) { mut r = 0 }' \
-    "line 2: ? takes a value whose type is the Result; give it the type first"
+    "line 1: ? takes a value whose type is a Result or an Option; give it the type first"
 
 # Function types: fn(T, U) (R) is the type of a function value; a call
 # through a parameter, a variable or a result of it is checked and
@@ -5899,7 +6020,6 @@ echo "--- Generics: copies of generic structs and enums ---"
 # Pair<i64, f64> and Option<i64> are structs and enums of their own; a
 # value takes its types from its parts or from the place it goes to.
 compile_and_run "generic_struct_enum" 'struct Pair<A, B> { a: A, b: B }
-enum Option<T> { Some(T), None }
 
 fn first<A, B>(p: Pair<A, B>) (r: A) { p.a }
 fn swap<A, B>(p: Pair<A, B>) (r: Pair<B, A>) { Pair { a: p.b, b: p.a } }
@@ -5945,9 +6065,7 @@ fn main() (r: i64) {
 # Result<f64, string>, a channel of Option<i64>.
 compile_and_run "generic_types_wide" 'struct Pair<A, B> { a: A, b: B }
 struct Box<T> { v: T }
-enum Option<T> { Some(T), None }
 struct Node<T> { v: T, next: *Node<T> }
-enum Result<T, E> { Ok(T), Err(E) }
 
 fn first_of<T>(s: [T]) (r: Option<T>) {
     if s.len == 0 { return None }
@@ -6023,8 +6141,7 @@ fn main() (r: i64) {
 }' "3 3 four 7 2.5 empty 2 a 2.5 error: empty 5 none"
 # The name without types is the template, whose type parameters are one
 # word each; a copy goes where it is wanted, and back, word for word.
-compile_and_run "generic_types_template" 'enum Result<T, E> { Ok(T), Err(E) }
-struct Pair<A, B> { a: A, b: B }
+compile_and_run "generic_types_template" 'struct Pair<A, B> { a: A, b: B }
 
 // the template, as before: one word of no known type
 fn old_parse(s: string) (r: Result) {
@@ -6066,7 +6183,6 @@ fn main() (r: i64) {
 # Copies in generic functions, slices of copies, __size_of, a function
 # value, a generic coroutine and a global.
 compile_and_run "generic_types_places" 'struct Pair<A, B> { a: A, b: B }
-enum Option<T> { Some(T), None }
 
 fn wrap<T>(x: T) (r: Option<T>) { Some(x) }
 fn get<T>(o: Option<T>, d: T) (r: T) {
@@ -6124,14 +6240,12 @@ compile_fails "generic_type_unknown" 'fn main() (r: i64) { let p: Foo<i64> = 0  
 compile_fails "generic_type_copies_differ" 'struct Pair<A, B> { a: A, b: B }
 fn main() (r: i64) { let p: Pair<i64, f64> = Pair { a: 1, b: 2.0 }  let q: Pair<i64, i64> = p  mut r = 0 }' \
     "expected Pair<i64,i64>, and this is Pair<i64,f64>: q"
-compile_fails "generic_variant_value" 'enum Option<T> { Some(T), None }
-fn main() (r: i64) { let o: Option<i64> = Some("x")  mut r = 0 }' \
+compile_fails "generic_variant_value" 'fn main() (r: i64) { let o: Option<i64> = Some("x")  mut r = 0 }' \
     "expected i64, and this is string: Some"
 compile_fails "generic_field_type" 'struct Box<T> { v: T }
 fn main() (r: i64) { let c = Box { v: "s" }  let y: f64 = c.v  mut r = 0 }' \
     "expected f64, and this is string: y"
-compile_fails "generic_match_copy" 'enum Option<T> { Some(T), None }
-fn main() (r: i64) { let o: Option<i64> = Some(1)  match o { Some(v) => println(v) }  mut r = 0 }' \
+compile_fails "generic_match_copy" 'fn main() (r: i64) { let o: Option<i64> = Some(1)  match o { Some(v) => println(v) }  mut r = 0 }' \
     "a match needs an arm for every variant, or _ for the rest; this one has none for: None"
 compile_fails "generic_type_no_field" 'struct Pair<A, B> { a: A, b: B }
 fn f<T>(p: Pair<T, T>) (r: T) { p.c }
@@ -6233,8 +6347,8 @@ compile_fails "generic_constraint_type" 'struct Box<T: Display> { v: T }
 struct Point { x: i64 }
 fn main() (r: i64) { let b: Box<Point> = Box { v: Point { x: 1 } }  mut r = 0 }' \
     "line 3: the type parameter T is Display, and Point is not: Box"
-compile_fails "generic_constraint_variant" 'enum Opt<T: Hashable> { Some(T), None }
-fn main() (r: i64) { let o = Some(1.5)  mut r = 0 }' \
+compile_fails "generic_constraint_variant" 'enum Opt<T: Hashable> { Has(T), Empty }
+fn main() (r: i64) { let o = Has(1.5)  mut r = 0 }' \
     "the type parameter T is Hashable, and f64 is not: Opt"
 compile_fails "generic_constraint_in_generic" 'fn max<T: Comparable>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }
 fn pick<T>(a: T, b: T) (r: T) { max(a, b) }
@@ -6244,8 +6358,8 @@ compile_fails "generic_constraint_in_type" 'struct Box<T: Display> { v: T }
 struct Wrap<U> { b: Box<U> }
 fn main() (r: i64) { mut r = 0 }' \
     "line 2: the type parameter T is Display, and U here is a type parameter whose constraints do not say so: Box"
-compile_fails "generic_constraint_in_value" 'enum Opt<T: Hashable> { Some(T), None }
-fn wrap<T>(x: T) (r: i64) { let o = Some(x)  0 }
+compile_fails "generic_constraint_in_value" 'enum Opt<T: Hashable> { Has(T), Empty }
+fn wrap<T>(x: T) (r: i64) { let o = Has(x)  0 }
 fn main() (r: i64) { mut r = 0 }' \
     "the type parameter T is Hashable, and T here is a type parameter whose constraints do not say so: Opt"
 compile_and_run "generic_secret_copies" 'fn choose<T: Numeric + Hashable>(k: T, a: T, b: T) (r: T)

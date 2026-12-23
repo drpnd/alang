@@ -2627,7 +2627,11 @@ fn parse_fn() (r: i64)
     mut fnode = emit_func(name, params, rets, body)
     if fnode < g_ast_cap { __mem_store(g_fn_where + fnode * 8, where0) }
     if fnode < g_ast_cap { __mem_store(g_fn_contract + fnode * 8, contracts) }
-    mut g_func_list = emit_stmtlist(fnode, g_func_list)
+    // a function of the prelude whose name the program has is left out
+    if g_prelude_on >= 1 && g_gx_on == 0 {
+        if prelude_has_fn(name) == 1 { mut gen = 2 }
+    }
+    if gen < 2 { mut g_func_list = emit_stmtlist(fnode, g_func_list) }
     if gen == 1 { mut r = gn_add(1, tok0, fnode, name) }
     mut g_is_coro = was_coro
     mut r = fnode

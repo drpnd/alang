@@ -616,6 +616,8 @@
 | error: not a number: x4
 | error: empty
 | error: division by zero
+| 42
+| -1
 == while_break 5
 == while_test 5
 == word_count 0

@@ -1,7 +1,7 @@
 // Test enum with match expression
-enum Result {
-    Ok,
-    Err
+enum Outcome {
+    Good,
+    Bad
 }
 fn classify(n: i64) (r: i64) {
     if n == 0 {

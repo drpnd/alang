@@ -4,16 +4,14 @@
 
 struct Config { width: i64, height: i64 }
 
-enum Result { Ok(*Config), Err(string) }
-
 // "WIDTHxHEIGHT", such as "640x480".
-fn parse_size(s: string) (r: Result) {
+fn parse_size(s: string) (r: Result<*Config, string>) {
     let n = str_len(s)
     let c = make(Config)
     let i = 0
     let seen = 0
     while i < n {
-        let ch = __byte_load(s, i)
+        let ch = str_at(s, i)
         if ch == 'x' {
             if seen == 1 { return Err("two x in the size") }
             mut seen = 1
@@ -27,13 +25,13 @@ fn parse_size(s: string) (r: Result) {
     Ok(c)
 }
 
-fn check(c: *Config) (r: Result) {
+fn check(c: *Config) (r: Result<*Config, string>) {
     if c.width == 0 || c.height == 0 { return Err("a side of 0") }
     if c.width * c.height > 10000000 { return Err("too large") }
     Ok(c)
 }
 
-fn load(s: string) (r: Result) {
+fn load(s: string) (r: Result<*Config, string>) {
     let c = parse_size(s)?
     Ok(check(c)?)
 }
