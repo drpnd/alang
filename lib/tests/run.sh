@@ -31,7 +31,12 @@
 # Python's smtplib and with a server in Python (smtp_check.py), lib/udp.al
 # with Python's sockets (udp_check.py), lib/quic.al with itself over a
 # line that loses datagrams, with the QUIC of deno both ways and with the
-# client of OpenSSL (quic_check.py),
+# client of OpenSSL (quic_check.py), lib/sse.al against a reader written
+# after the text of HTML (sse_check.py), lib/llmc.al, lib/agent.al and
+# lib/bot.al with a server that plays a model in OpenAI's and in
+# Anthropic's API (llm_mock.py; llmc_check.py, with deno also over HTTP/2
+# and TLS; agent_check.py; bot_check.py, which is also a client of its
+# server, its WebSocket and its page),
 # what lib/ws.al makes of frames of WebSocket that are
 # right and wrong (ws_test.al), lib/secure.al, lib/mlkem.al and lib/sha3.al
 # against the published vectors and a second implementation in Python
@@ -67,7 +72,10 @@
 #                                        lib/httpc.al, PORT + 17 to 19 for
 #                                        lib/smtp.al, PORT + 20 and 21
 #                                        for lib/udp.al, PORT + 22 to 25
-#                                        for lib/quic.al)
+#                                        for lib/quic.al, PORT + 26 and 27
+#                                        for lib/llmc.al, PORT + 28 for
+#                                        lib/agent.al, PORT + 29 and 30
+#                                        for lib/bot.al)
 #
 # ALANG_COMPILER and DFVM_AS name the two tools, as for the other test
 # scripts (selfhost/tests/common.sh); without them they are built with
@@ -89,7 +97,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp udp quic ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
+for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp udp quic sse llmc agent bot ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -114,6 +122,15 @@ for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs 
         python3 "$ROOT/lib/tests/udp_check.py" "$WORK/udp_test" "$((PORT + 20))" || fails=$((fails + 1))
     elif [ "$t" = quic ]; then
         python3 "$ROOT/lib/tests/quic_check.py" "$WORK/quic_test" "$((PORT + 22))" || fails=$((fails + 1))
+    elif [ "$t" = sse ]; then
+        python3 "$ROOT/lib/tests/sse_check.py" "$WORK/sse_test" || fails=$((fails + 1))
+    elif [ "$t" = llmc ]; then
+        python3 "$ROOT/lib/tests/llmc_check.py" "$WORK/llmc_test" "$((PORT + 26))" || fails=$((fails + 1))
+    elif [ "$t" = agent ]; then
+        python3 "$ROOT/lib/tests/agent_check.py" "$WORK/agent_test" "$((PORT + 28))" || fails=$((fails + 1))
+    elif [ "$t" = bot ]; then
+        bash "$ROOT/lib/bot_embed.sh" --check || fails=$((fails + 1))
+        python3 "$ROOT/lib/tests/bot_check.py" "$WORK/bot_test" "$((PORT + 29))" || fails=$((fails + 1))
     elif [ "$t" = x509 ]; then
         python3 "$ROOT/lib/tests/x509_check.py" "$WORK/x509_test" || fails=$((fails + 1))
     elif [ "$t" = dns ]; then

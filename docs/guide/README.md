@@ -31,12 +31,13 @@ Then, as the work needs it:
 |---|---|
 | [Concurrency](concurrency.md) | coroutines, channels, the scheduler, sockets in coroutines and waits that end at a time, threads, `par_for`, graphs: ports, loops with `delay` and `scan`, graphs that repeat, `spawn` |
 | [Builtins](builtins.md) | the names a program uses (`str_len`, `chan_send`, `lib/os.al`, ...), and every `__` builtin under them: memory, strings, files, sockets, time, channels, threads |
-| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP), QUIC, processes, hashes, passwords (Argon2id), encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, pages, iOS |
+| [Libraries](libraries.md) | `lib/`: files, strings, clocks, buffers, JSON, TCP, UDP, HTTP and WebSocket servers, the HTTP client, mail (SMTP), QUIC, language models, agents and bots, processes, hashes, passwords (Argon2id), encryption, TLS 1.3, pairings and BBS signatures, zero-knowledge proofs, pages, iOS |
 | [Kernels](kernels.md) | vector builtins, `kernel fn`, fast loops, kernels on every core |
 | [Web, iOS and C](hosts.md) | `extern fn`/`export fn`, pages with `lib/web.al`, JavaScript, iOS apps, C on macOS |
 | [Distributed graphs](distributed.md) | graphs over daemons and pages, `dfvmd` from programs and JavaScript |
 | [Debugging and testing](debugging.md) | messages, slice checks, the reports of crashes and lldb, the DFVM text, the graph viewer and `--graph-stats`, timing, `test fn` and `parser --test` |
 | [Network examples](../../examples/net/README.md) | servers and clients of UDP, QUIC, SMTP and HTTP, and a notes server with a page and an iOS app |
+| [Agents and bots](../../examples/agent/README.md) | programs with a language model: one question, an assistant with tools on the terminal, a bot with a chat page, two agents as a graph |
 
 The references behind the guide, in this repository: `SYNTAX.md` (the
 grammar), `dfvm/ASSEMBLY.md` (DFVM, the assembler, the targets),

@@ -598,6 +598,7 @@ or are called by it.
 | use coroutines, channels, threads and graphs | [concurrency](concurrency.md) |
 | read JSON, serve and fetch HTTP, TLS, hashes and passwords (Argon2id) | [libraries](libraries.md) |
 | send mail, UDP and QUIC, a page or an app that talks to a server | [mail](libraries.md#mail), [networks](libraries.md#networks), [QUIC](libraries.md#quic), [pages and apps](libraries.md#pages-and-apps), [examples/net](../../examples/net/README.md) |
+| ask a language model, give it tools, put it in front of people | [agents and bots](libraries.md#agents-and-bots), [examples/agent](../../examples/agent/README.md) |
 | run graphs over several machines with `dfvmd` | [install](install.md#dfvmd-first-start), [distributed graphs](distributed.md) |
 | find a crash, time a program, write tests | [crashes](debugging.md#crashes), [timing](debugging.md#timing), [testing](debugging.md#testing-a-program) |
 

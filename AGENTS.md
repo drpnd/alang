@@ -41,10 +41,11 @@ alang is a data flow programming language with a self-hosting compiler.
     only. `seed.sh` builds a seed once and keeps it in
     `~/.cache/alang/seed` (`ALANG_SEED_DIR`).
 
-Other directories: `lib/` (libraries in alang: buffers, JSON, sockets,
-datagrams, HTTP, WebSocket, mail, TLS, QUIC, encrypted connections,
-processes, graphs, the page of a web app, the screen of an iOS app, and
-`lib/llm/`, language models on the CPU), `dfvm/` (the DFVM format and the
+Other directories: `lib/` (libraries in alang: buffers, lists and maps,
+JSON, sockets, datagrams, HTTP, WebSocket, mail, TLS, QUIC, encrypted
+connections, clients of language models, agents and bots, processes,
+graphs, the page of a web app, the screen of an iOS app, and `lib/llm/`,
+language models on the CPU), `dfvm/` (the DFVM format and the
 daemon `dfvmd` in `dfvm/daemon/`), `web/` (JavaScript for pages),
 `ios/AlangKit/` (Swift package), `examples/`, `tools/` (graphview, the
 viewer, editor and live view of the graph of a program), `docs/guide/` (the guide
@@ -127,6 +128,10 @@ every push.
 - `examples/net/tests/run.sh`: the servers and clients of `examples/net`
   (UDP, QUIC, mail, HTTP, the notes server with its WebSocket) against
   each other
+- `examples/agent/tests/run.sh`: the agents and the bot of
+  `examples/agent` with a server that plays the model
+  (`lib/tests/llm_mock.py`, which the tests of `lib/llmc.al`,
+  `lib/agent.al` and `lib/bot.al` use too): no model and no key is needed
 - `docs/guide/check_samples.py`: every program of the developer guide
   (`docs/guide/`), the tests of its project template, and the links of its
   HTML pages (`make_html.py --check`); a change of the language, the builtins or `lib/` that
@@ -172,6 +177,9 @@ every push.
 - The text of numbers is in `dfvm_rt.al` between two marks;
   `dfvm_rt_embed.sh` copies it into `selfhost/parser/interp.al` for the
   interpreter.
+- The chat page of `lib/bot.al` is `lib/bot_page.html`;
+  `lib/bot_embed.sh` writes it into `lib/bot_page.al`: run it after every
+  change of the page.
 - A global that several files use is declared in `selfhost/parser/base.al`
   (the C bootstrap wanted a global declared above its first use; the
   compiler itself does not need it).

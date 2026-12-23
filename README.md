@@ -181,6 +181,43 @@ iPhone); `--app notes` is an app that talks to a server
 `parser` and `dfvm-as` are the two programs that
 `selfhost/tests/run_fixed_point.sh WORKDIR` leaves in `WORKDIR/g1`.
 
+### Ask a Language Model, and Give It Tools
+
+`lib/llmc.al` is a client of the servers of language models (the chat
+completions of OpenAI, which llama.cpp, vLLM, Ollama and the Gemma engine
+of this repository speak, and the Messages API of Anthropic),
+`lib/agent.al` lets a model call functions of the program, and
+`lib/bot.al` puts such agents in front of people: on a terminal, over
+HTTP and WebSocket, with a chat page.
+
+```alang
+import "lib/bot.al"
+
+let g_llm: *Llm = 0
+
+fn helper(session: string) (r: *Agent) {
+    let a = Agent::new(g_llm)
+    a.system("You are the help desk of the library. Answer briefly.")
+    a.tool("opening_hours", "When the library is open. Call this when the user asks about opening hours.", "",
+        |args: *ToolArgs, out: *Buf| (ok: bool) {
+            buf_str(out, "Monday to Saturday, 9:00 to 20:00")
+            mut ok = true
+        })
+    mut r = a
+}
+
+fn main() (r: i64) {
+    mut g_llm = Llm::openai("http://127.0.0.1:8080/v1", "", "gemma-4")
+    let bot = Bot::new(helper)
+    mut r = bot.serve("127.0.0.1", 8090)        // http://127.0.0.1:8090/ in a browser
+}
+```
+
+[examples/agent](examples/agent/README.md) has an assistant for the
+terminal, a bot server and two agents as nodes of a graph, and says how
+to run them with a model on this machine; the calls are in
+[the guide](docs/guide/libraries.md#agents-and-bots).
+
 ### Load and Run Programs at Run Time
 
 A page or another program can load DFVM programs while it runs:
@@ -265,6 +302,7 @@ every push, on macOS and Linux.
 ./selfhost/tests/run_web_tests.sh      # WebAssembly modules (needs deno)
 ./selfhost/tests/run_ios_tests.sh      # calls between alang and C, the iOS simulator (macOS)
 bash lib/tests/run.sh                  # the libraries
+bash examples/agent/tests/run.sh       # the agents and the bot of examples/agent, with a server that plays the model
 bash dfvm/daemon/tests/run.sh          # dfvmd and web/dfvm.js
 ```
 
@@ -284,7 +322,7 @@ alang/
 ├── dfvm/
 │   ├── ASSEMBLY.md     # DFVM assembly text format
 │   └── daemon/         # dfvmd: runs DFVM programs that come over HTTP
-├── lib/                # Libraries: buffers, JSON, sockets, datagrams, HTTP, mail, TLS, QUIC, encrypted connections, processes, graphs, the page of a web app, the screen of an iOS app
+├── lib/                # Libraries: buffers, lists and maps, JSON, sockets, datagrams, HTTP, mail, TLS, QUIC, encrypted connections, language models, agents and bots, processes, graphs, the page of a web app, the screen of an iOS app
 ├── web/                # JavaScript that compiles and runs alang programs in a page
 ├── ios/                # AlangKit (Swift package: the host of an alang program in an iOS app), scripts that build apps and Xcode projects
 ├── examples/           # 160+ example programs

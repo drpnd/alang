@@ -197,7 +197,10 @@ range proofs), `aes` (AES-GCM), `mlkem`, `secure`
 `p384`, `x509` (Web PKI), `tls` (TLS 1.3 server and client,
 post-quantum), `dns` (names to addresses), `httpc` (HTTP/2 and HTTP/1.1
 client, with `hpack`), `web` (page), `ios` (screen); `vec`, `map`, `set`
-(lists, hash maps, sets, with methods). No fixed number of digits for
+(lists, hash maps, sets, with methods); `sse` (server-sent events),
+`llmc` (language models: `Llm::openai(url, key, model)`, `llm.ask(chat,
+tools)`), `agent` (`a.tool(...)`, `a.ask(question)`), `bot`
+(`bot.console()`, `bot.serve(address, port)`). No fixed number of digits for
 floats: [libraries](libraries.md).
 
 ## Where to look
@@ -217,4 +220,5 @@ floats: [libraries](libraries.md).
 | generic functions and types, `Option`, `Result`, constants | [language](language.md#generic-functions) |
 | errors, crashes, tests (`test fn`, `parser --test`), timing, `--graph-stats` | [debugging](debugging.md) |
 | servers and clients to start from | [network examples](../../examples/net/README.md) |
+| language models, agents with tools, bots | [agents and bots](libraries.md#agents-and-bots), [examples](../../examples/agent/README.md) |
 | grammar, DFVM, daemon in full | `SYNTAX.md`, `dfvm/ASSEMBLY.md`, `dfvm/daemon/DAEMON.md` |

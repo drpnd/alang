@@ -73,6 +73,8 @@ jobs:
         run: .github/ci-step.sh "The libraries" lib/tests/run.sh
       - name: The servers and clients
         run: .github/ci-step.sh "The servers and clients" examples/net/tests/run.sh
+      - name: The agents
+        run: .github/ci-step.sh "The agents" examples/agent/tests/run.sh
       - name: dfvmd
         run: .github/ci-step.sh "dfvmd" dfvm/daemon/tests/run.sh
       - name: The proofs
@@ -130,5 +132,7 @@ jobs:
         run: .github/ci-step.sh "The libraries" lib/tests/run.sh
       - name: The servers and clients
         run: .github/ci-step.sh "The servers and clients" examples/net/tests/run.sh
+      - name: The agents
+        run: .github/ci-step.sh "The agents" examples/agent/tests/run.sh
       - name: dfvmd
         run: .github/ci-step.sh "dfvmd" dfvm/daemon/tests/run.sh

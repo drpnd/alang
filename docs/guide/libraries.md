@@ -45,6 +45,10 @@ that before you use one.
 | `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, mldsa, aes, sha512, x509 |
 | `lib/smtp.al` | mail over SMTP: a client that hands messages to a server, and the server side; plain, STARTTLS or TLS | tls, dns |
 | `lib/quic.al` | QUIC version 1: connections over UDP with the handshake of TLS 1.3 and many streams, the client side and the server side | udp, tls, dns |
+| `lib/sse.al` | server-sent events, read and written | buf |
+| `lib/llmc.al` | a client of language models: OpenAI's chat completions and Anthropic's Messages API, answers as they are written, calls of tools | httpc, json, sse, vec, os, time |
+| `lib/agent.al` | agents: a model that calls functions of the program until it has an answer; their memory | llmc |
+| `lib/bot.al` | bots: an agent for every person, on a terminal, over HTTP and WebSocket, with a chat page | agent, http, ws, tls, map, spawn |
 | `lib/kernels.al` | f32, bf16 and 8-bit vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) | |
 | `lib/llm/` | language models on the CPU: Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen from their safetensors files; tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
@@ -65,7 +69,8 @@ error text, tables made on first use): use them from one thread, or ask.
 
 Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-system) · [Buffers and text](#buffers-and-text) ·
 [Lists, maps and sets](#lists-maps-and-sets) · [JSON](#json) ·
-[Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) · [QUIC](#quic) · [Processes](#processes) ·
+[Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) · [QUIC](#quic) ·
+[Agents and bots](#agents-and-bots) · [Processes](#processes) ·
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
 [Pairings and BBS](#pairings-and-bbs) ·
@@ -435,7 +440,7 @@ HTTP/2, -1 the connection ended first, -2 no connection); `hc_free(c, r)`
 gives it back, and `hc_end(c)` the client. An answer that comes in
 pieces can be read while it comes: `hc_has_head(r)` says that the status
 and the headers are there, and `hc_body(r)` grows until `hc_done(r)`
-(server-sent events). `hc_cancel(c, r)` gives a
+([server-sent events](#server-sent-events)). `hc_cancel(c, r)` gives a
 request up (its stream is reset in HTTP/2; in HTTP/1.1 the connection
 closes).
 
@@ -701,6 +706,425 @@ in both directions, and against the client of OpenSSL;
 For QUIC, `lib/tls.al` runs its handshake without records
 (`tls_quic_client`, `tls_quic_server`, `tls_quic_in`, `tls_quic_out`,
 `tls_quic_secret`; "For QUIC" in the file).
+
+## Agents and bots
+
+Four libraries talk to language models and build on them: `lib/sse.al`
+reads and writes server-sent events, `lib/llmc.al` is a client of the
+servers of models, `lib/agent.al` lets a model call functions of the
+program until it has an answer, and `lib/bot.al` puts such agents in
+front of people. Their calls are methods
+([language](language.md#methods)). Programs to start from are in
+[`examples/agent`](../../examples/agent/README.md).
+
+### A client of models
+
+An `Llm` is a server and a model. `Llm::openai(url, key, model)` is a
+server with the chat completions of OpenAI, which most servers of models
+speak (llama.cpp, vLLM, Ollama, the `--serve` of `lib/llm`,
+[below](#language-models)); the
+url ends before `/chat/completions`, and the key is `""` where none is
+asked for. `Llm::anthropic(key, model)` is the Messages API of Anthropic,
+`Llm::anthropic_at(url, key, model)` another server with that API, and
+`Llm::from_env()` the one that the environment names, an
+`Option<*Llm>`: `LLM_URL` with `LLM_MODEL`, `LLM_KEY`, `LLM_API`
+(`anthropic` for that API) and `LLM_TOOLS` (`text`, below), else
+`ANTHROPIC_API_KEY` (with `ANTHROPIC_MODEL`), else `OPENAI_API_KEY` with
+`OPENAI_MODEL`.
+
+An `LlmChat` is a conversation: `chat.set_system(text)` is what the model
+is told first, `chat.user(text)` what a person says. `llm.ask(chat,
+tools)` sends it, waits, and adds the answer of the model to the chat; it
+gives a `Result<LlmReply, LlmError>`. `chat.answer()` is the text of that
+answer, good until the next `answer()`.
+
+<!-- check: compile -->
+```alang
+import "lib/llmc.al"
+
+fn show(piece: [u8]) {
+    os_write_all(os_stdout(), piece)
+}
+
+fn main() (r: i64) {
+    let llm = Llm::openai("http://127.0.0.1:8080/v1", "", "gemma-4")
+    let chat = LlmChat::new()
+    chat.set_system("You answer in one sentence.")
+    chat.user("Why is the sky blue?")
+    mut r = 1
+    match llm.ask(chat, llm_no_tools()) {
+        Ok(reply) => {
+            println(chat.answer())
+            println(reply.out_tokens)               // the tokens of the answer
+            mut r = 0
+        }
+        Err(e) => os_eprintln(e.text),
+    }
+    // the conversation goes on: the answer above is part of it
+    chat.user("And at dusk?")
+    match llm.ask_stream(chat, llm_no_tools(), show) {      // show gets the text as it comes
+        Ok(reply) => println(""),
+        Err(e) => os_eprintln(e.text),
+    }
+    chat.free()
+    llm.free()
+}
+```
+
+| `lib/llmc.al` | |
+|---|---|
+| `Llm::openai(url, key, model)`, `Llm::anthropic(key, model)`, `Llm::anthropic_at(url, key, model)`, `Llm::from_env()`, `llm.free()` | a server and a model |
+| `llm.max_tokens`, `llm.temperature`, `llm.effort`, `llm.stream`, `llm.retries`, `llm.timeout_ms`, `llm.extra` | the most tokens of an answer (16000); the temperature (below 0: the server's own); how hard the model thinks (`"low"` to `"max"`; `""`: the server's own); answers as they are written (true); how often a request goes again (2); how long the server may say nothing (10 minutes); more members of the request, as JSON without its braces |
+| `LlmChat::new()`, `chat.set_system(text)`, `chat.user(text)`, `chat.assistant(text)`, `chat.note(text)`, `chat.answer()`, `chat.free()` | a conversation: the system prompt, a message of the user, of the model (for one that is made up or read back), of the system in the middle; the text of the last answer |
+| `llm.ask(chat, tools)`, `llm.ask_stream(chat, tools, f)`, `llm.prompt(system, text)` | ask and wait; the same with `f(piece)` for every piece of text as it comes; one question without a chat (a new string) |
+| `reply.stop`, `reply.reason`, `reply.calls`, `reply.in_tokens`, `reply.out_tokens`, `reply.cached_tokens` | why the answer ended (`LlmStopEnd`, `LlmStopTools`, `LlmStopLength`, `LlmStopRefusal`, `LlmStopPause`, `LlmStopOther`), in the server's words, the tools it calls, and the tokens |
+| `e.code`, `e.status`, `e.kind`, `e.text` | an error: `LLM_ERR_CONNECT`, `LLM_ERR_TIMEOUT`, `LLM_ERR_HTTP` (with the status and the server's name for it), `LLM_ERR_FORMAT`, `LLM_ERR_STREAM`; `kind` and `text` are good until the next request on the `Llm` ends |
+| `chat.result(id, name, text, failed)`, `chat.calls()` | the result of a call of a tool; the calls of the last answer (parts with `id`, `name`, and the arguments as JSON in `text`) |
+| `chat.save(b)`, `LlmChat::load(bytes)`, `chat.clear()`, `chat.drop_first(n)`, `chat.drop_thinking()` | the chat as JSON and back (an `Option`); no messages; without its first `n`; without the thinking of the model |
+| `llm.start(chat, tools)`, `call.step()`, `call.fd()`, `call.events()`, `call.wait_ms()`, `call.delta()`, `call.close(chat)` | a request that does not wait (below) |
+
+- An answer that comes as it is written is a stream of server-sent
+  events; `llm.stream = false` asks for it whole. A model that thinks for
+  long says nothing meanwhile in a whole answer, so keep the stream for
+  those.
+- A request that the server cannot take for now (408, 409, 429, 500 and
+  above, a connection that ends before the answer) goes again, after the
+  time that the server names (`Retry-After`) or after half a second that
+  doubles; a wait of more than a minute, a limit of spending, and any
+  other error end it at once. An answer of which a piece has come does
+  not go again.
+- Connections stay open between requests, up to four, and a request has
+  one to itself: several chats at once take several connections. HTTPS
+  checks the certificate of the server against the roots of the system
+  (`llm.cfg` for others, [TLS](#the-client-side)), and speaks HTTP/2 where
+  the server does.
+- Anthropic's API: the prompt is kept in the provider's cache
+  (`llm.cache`), the blocks of thinking of a model go back as they came
+  (a provider checks that), `reply.stop` is `LlmStopRefusal` when a
+  classifier declined the request, and with `llm.fallbacks` another model
+  answers such a request in the same call (`Llm::anthropic` sets it for
+  the models that have it; it sends the header `anthropic-beta:
+  server-side-fallback-2026-07-01`). `llm.version` is the version of the
+  API, `llm.beta` more values of that header.
+- Text only: no images or files in messages, no embeddings.
+- An `Llm`, its chats and its calls are for one thread at a time.
+
+A coroutine starts the request and waits itself, as for the HTTP client
+(a function that waited would hold up every other coroutine):
+
+<!-- check: lib -->
+```alang
+import "lib/llmc.al"
+
+coro asker(llm: *Llm, chat: *LlmChat, done: chan<i64>) {
+    let call = llm.start(chat, llm_no_tools())
+    let e: i64 = 0
+    while !call.step() {
+        // what to wait for: the descriptor (-1: only time), to write (4) or to read
+        if call.events() == 4 {
+            mut e = io_wait_write_for(call.fd(), call.wait_ms())
+        } else {
+            mut e = io_wait_read_for(call.fd(), call.wait_ms())
+        }
+        os_write_all(os_stdout(), call.delta())     // the text that came since the last delta
+    }
+    os_write_all(os_stdout(), call.delta())
+    match call.close(chat) {                        // as ask; the call is gone
+        Ok(reply) => { mut e = chan_send(done, 1) }
+        Err(err) => { mut e = chan_send(done, 0) }
+    }
+}
+```
+
+### Tools and agents
+
+A tool is a function of the program that the model may call: the model
+answers with the name of a tool and its arguments, the program runs it
+and sends the result, and the model goes on. An `Agent` does that loop.
+`a.tool(name, description, arguments, f)` gives it a tool: the
+description tells the model when to call it, and `f(args, out)` writes
+the result into the buffer `out` and gives true, or false when it could
+not do it (`out` then says why, for the model). `a.ask(question)` gives
+the answer of the model that calls no tool any more, a
+`Result<string, LlmError>`; the string is good until the next question,
+and the next `ask` goes on with the same conversation (`a.chat`).
+
+<!-- check: compile -->
+```alang
+import "lib/agent.al"
+
+fn main() (r: i64) {
+    let llm = Llm::openai("http://127.0.0.1:8080/v1", "", "gemma-4")
+    let a = Agent::new(llm)
+    a.system("You help with the weather. Answer in one sentence.")
+    a.tool("get_weather", "The weather of a city today. Call this when the user asks about the weather.",
+        "city: string - the name of the city; unit?: celsius|fahrenheit",
+        |args: *ToolArgs, out: *Buf| (ok: bool) {
+            // a real program asks a weather service here
+            buf_str(out, "18 degrees and sunny in ")
+            buf_str(out, args.str("city"))
+            mut ok = true
+        })
+    mut r = 1
+    match a.ask("How is the weather in Paris?") {
+        Ok(answer) => {
+            println(answer)
+            mut r = 0
+        }
+        Err(e) => os_eprintln(e.text),
+    }
+}
+```
+
+The arguments of a tool are written as fields `name: type - what it is`
+with `;` or a line end between two (so neither stands in what it is). `?`
+behind a name marks an argument that may be left out, and a type is
+`string`, `integer`, `number`, `boolean`, one of several words
+(`celsius|fahrenheit`), or a list (`string[]`, `integer[]`, `number[]`).
+A text that begins with `{` is the JSON Schema of the arguments itself,
+and `""` is no arguments. `tool_schema` gives the schema that the model
+is told:
+
+<!-- check: run -->
+```alang
+import "lib/agent.al"
+
+fn main() (r: i64) {
+    let schema = make(Buf)
+    let why = make(Buf)
+    if tool_schema("city: string - the name of the city; days?: integer", schema, why) {
+        os_write_all(os_stdout(), buf_view(schema))
+        println("")
+    }
+    // the same check that an agent makes before a tool runs
+    let s = LlmDoc::new()
+    let args = LlmDoc::new()
+    let e: bool = s.read(buf_view(schema))
+    mut e = args.read(str_bytes("{\"city\": \"Paris\", \"days\": \"three\"}"))
+    println(tool_check(s, args, why))
+    os_write_all(os_stdout(), buf_view(why))
+    println("")
+    mut r = 0
+}
+```
+
+```output
+{"type":"object","properties":{"city":{"type":"string","description":"the name of the city"},"days":{"type":"integer"}},"required":["city"],"additionalProperties":false}
+false
+the argument "days" must be of the type "integer"
+```
+
+| `lib/agent.al` | |
+|---|---|
+| `Agent::new(llm)`, `a.system(text)`, `a.free()` | an agent of a model; what the model is told first |
+| `a.tool(name, description, arguments, f)` | a tool; false when the name or the arguments are not right (the next `ask` says what was wrong) |
+| `args.str(name)`, `args.int(name, d)`, `args.num(name, d)`, `args.flag(name, d)`, `args.has(name)`, `args.count(name)`, `args.item(name, i)`, `args.item_int(name, i)`, `args.json(name, b)` | in `f`: an argument as a string (good until `f` ends), a whole number, a float, a `bool` (`d` when it is not there); whether it is there; a list, its values; an argument as JSON |
+| `a.ask(question)`, `a.again()`, `a.reset()` | ask and wait; ask once more with the conversation as it is (after an error, or to go on after too many steps); a new conversation |
+| `a.max_steps`, `a.max_result` | the most requests to the model for one question (20: `LLM_ERR_STEPS` beyond); the most bytes of a result that the model gets (100000; the rest is cut, and the result says so) |
+| `a.on_text`, `a.on_call`, `a.on_result` | functions that see what happens: `f(piece)` for the text of the model as it comes, `f(name, arguments)` before a tool runs (false refuses the call), `f(name, result, failed)` after it |
+| `a.keep_turns`, `a.summarize_at`, `a.save(path)`, `a.load(path)`, `agent_notes(a, path)` | memory (below) |
+| `a.begin(question)`, `a.step()`, `a.fd()`, `a.events()`, `a.wait_ms()`, `a.delta()`, `a.used()`, `a.end()`, `a.stop()` | a question that does not wait: as a call of `lib/llmc.al`; `used()` names the tools that ran since the last time, `end()` gives what `ask` gives |
+| `a.tool_later(name, description, arguments)`, `a.wants()`, `a.wanted(i)`, `a.give(id, text, failed)` | a tool that the caller answers: `step` stops with `wants()` calls open until `give` has answered each |
+| `agent_node(a, owns)` | an agent as a node of a graph: questions in, answers out |
+| `a.cut`, `a.steps`, `a.in_tokens`, `a.out_tokens` | the last answer ended at `max_tokens`; the requests of the last question; the tokens of all requests |
+
+- Before a tool runs, the agent checks the call: the tool is one of its
+  own, the arguments are a JSON object, those that must be there are,
+  each has its type and is one of its words, and none is unknown. A call
+  that is not right is answered to the model with what was wrong, and `f`
+  does not run; the model usually calls again, rightly. The check looks
+  at the first level of the arguments, not into lists and objects.
+- A model may call several tools in one answer. They run one after the
+  other, in the thread that asks, and all their results go back together.
+  A tool that takes long holds up everything else of its thread.
+- What a tool does is up to its function: the agent runs whatever the
+  model asks for. Let `on_call` ask a person before a tool that changes
+  or sends something (`examples/agent/assistant.al --confirm`), and give
+  a tool that reads files or addresses a folder or a list that it may not
+  leave (`tools_reader` in `examples/agent/tools.al`).
+- An answer that the model ended otherwise is an error: `LLM_ERR_REFUSED`
+  when it declined, `LLM_ERR_STOPPED` for an end that the agent does not
+  know. An answer that was cut at `max_tokens` is an answer, and `a.cut`
+  says so.
+- Memory. The conversation grows with every question, and all of it goes
+  to the model each time. `a.keep_turns = n` keeps the last `n` questions
+  with what followed them (-1: none, every question stands alone).
+  `a.summarize_at = n` lets the model write a summary once the
+  conversation has passed `n` tokens, which then takes its place.
+  `a.save(path)` and `a.load(path)` keep the conversation in a file.
+  `agent_notes(a, path)` gives the model three tools, `remember`, `recall`
+  and `forget`, for facts that it finds again in later runs of the
+  program, in the file `path`.
+- A server that takes no tools, as the `--serve` of `lib/llm`:
+  `llm.text_tools = true` (or `LLM_TOOLS=text` for `Llm::from_env`) writes
+  the tools into the system prompt and reads the calls out of the text of
+  the model. A small model does that less surely than one whose server
+  takes tools; a temperature of 0 helps.
+
+`agent_node(a, owns)` is an agent as a node of a
+[graph](concurrency.md#graphs): every string that comes on its edge is a
+question, and the answer goes on as a new string (an error as a text that
+begins with `error: `). With `owns` the node gives each question back
+with `str_free` when it is asked, as the second of two agents in a row
+does with the answers of the first. A graph runs its nodes on several
+threads at once ([concurrency](concurrency.md#graphs)), and an `Llm`, its
+agents and the libraries under them are for one thread: a graph with
+agents says `let w: i64 = graph_threads(1)`, and its agents take turns on
+that thread while they wait for their models.
+`examples/agent/pipeline.al` is such a graph: while its editor shortens
+one answer, its writer works on the next question.
+
+<!-- check: lib -->
+```alang
+import "lib/agent.al"
+
+coro questions(list: *Vec<string>) (out: stream<string>) {
+    for q in list.items() { yield q }
+}
+
+coro show(from: stream<string>) {
+    for s in from {
+        println(s)
+        str_free(s)
+    }
+}
+
+graph desk(writer: *Agent, editor: *Agent, list: *Vec<string>) {
+    let w: i64 = graph_threads(1)       // one thread: the agents share a model
+    questions(list) |> agent_node(writer, false) |> agent_node(editor, true) |> show()
+}
+```
+
+### Bots
+
+A `Bot` gives every person a conversation of their own: it makes an
+agent for each session with the function it is given, and keeps it while
+the session lives (`bot.idle_s` seconds without a question, 3600; at most
+`bot.max_sessions`, 1000). `bot.console()` is a chat on the terminal, and
+`bot.serve(address, port)` a server with a chat page:
+
+<!-- check: compile -->
+```alang
+import "lib/bot.al"
+
+let g_llm: *Llm = 0
+
+// The agent of a new session.
+fn helper(session: string) (r: *Agent) {
+    let a = Agent::new(g_llm)
+    a.system("You are the help desk of the library. Answer briefly.")
+    a.tool("opening_hours", "When the library is open. Call this when the user asks about opening hours.", "",
+        |args: *ToolArgs, out: *Buf| (ok: bool) {
+            buf_str(out, "Monday to Saturday, 9:00 to 20:00")
+            mut ok = true
+        })
+    mut a.keep_turns = 20
+    mut r = a
+}
+
+fn main(args: [string]) (r: i64) {
+    mut g_llm = Llm::openai("http://127.0.0.1:8080/v1", "", "gemma-4")
+    let bot = Bot::new(helper)
+    mut bot.title = "Library help desk"
+    if args.len > 1 {
+        mut r = bot.serve("127.0.0.1", 8090)    // http://127.0.0.1:8090/ in a browser
+    } else {
+        bot.console()                           // a line is a question; /reset, /quit
+    }
+}
+```
+
+| The server | |
+|---|---|
+| `GET /` | the chat page (`bot.title`; none with `bot.page = false`) |
+| `POST /chat` | `{"text": "...", "session": "ID", "stream": false}` gives `{"session": "ID", "text": "the answer"}`; without a session it starts one. With `"stream": true` the answer comes as server-sent events: `session` `{"session"}`, `delta` `{"text"}`, `tool` `{"name"}`, then `done` `{"text"}` or `error` `{"error"}` |
+| `POST /reset` | `{"session": "ID"}`: the conversation starts anew |
+| `GET /ws` | a WebSocket: every text message is a question (its text, or `{"text": "..."}`); the bot sends `{"type": "session"}`, then `delta`, `tool` and `done` or `error` as above, each with its `"type"`; `{"type": "stop"}` gives a question up, `{"type": "reset"}` starts anew, and `/ws?session=ID` goes on with a session |
+| `GET /health` | `{"status": "ok"}` |
+
+```bash
+curl -H 'Content-Type: application/json' -d '{"text": "When are you open?"}' http://127.0.0.1:8090/chat
+```
+
+- An error is `{"error": "what was wrong"}` with its status: 400 a
+  request that is not right, 401 no key, 403 a page or a host that may
+  not ask, 409 a session that is still answering (it answers one question
+  at a time), 413 too long (`bot.max_text`, 100000 bytes), 429 no room
+  for a session, 502 the model failed.
+- Who may ask. `bot.key = "..."` makes every question need the header
+  `Authorization: Bearer KEY`; a WebSocket of a browser, which cannot
+  send one, sends `{"key": "..."}` as its first message, and the page
+  asks for the key. A page of another site may not ask at all: a request
+  whose `Origin` is not the bot's own address is refused, unless
+  `bot.origins` names it (`"https://a.example, https://b.example"`, or
+  `"*"`); behind a server that changes the `Host` of requests, name the
+  address of the page there. A bot without a key that listens on this
+  machine only takes requests for `localhost`, `127.0.0.1` and `[::1]`
+  alone, so that a page elsewhere cannot reach it under a name of its
+  own. Give a bot that others can reach a key, and one whose tools do
+  more than look things up as well.
+- `bot.cert(chain, key)` serves it over TLS with the two PEM files
+  ([TLS](#tls)); `bot.log = true` writes a line for every request on the
+  standard error; `bot.listen(q, address, port)` adds the server to a
+  scheduler of the program's own, and `bot.stop()` ends it.
+- A client that leaves in the middle of an answer ends its question: the
+  model is asked no more. A request has `bot.read_s` seconds to arrive
+  (60), and there are `bot.max_conns` connections at a time (256).
+- One thread serves all connections, each in a coroutine, and the tools
+  of the agents run in it: a tool that takes long holds up every
+  conversation.
+- The page is `lib/bot_page.html`, which `lib/bot_embed.sh` writes into
+  `lib/bot_page.al`, so a program with a bot needs no file beside it. It
+  sends nothing to other servers and may not be shown inside a page of
+  another site.
+
+### Server-sent events
+
+`lib/sse.al` reads a stream of events that comes in pieces of any size,
+and writes one: an `Sse` takes the bytes with `feed` and gives the
+events that are whole with `next`.
+
+<!-- check: run -->
+```alang
+import "lib/sse.al"
+import "lib/os.al"
+import "lib/str.al"
+
+fn main() (r: i64) {
+    let s = Sse::new()
+    // the stream comes in two pieces, the second event cut in the middle
+    s.feed(str_bytes("event: delta\ndata: {\"text\": \"Hel\"}\n\n: a comment\nevent: del"))
+    s.feed(str_bytes("ta\ndata: {\"text\": \"lo\"}\n\ndata: [DONE]\n\n"))
+    while s.next() {
+        os_write_all(os_stdout(), s.name())
+        os_write_str(os_stdout(), " ")
+        os_write_all(os_stdout(), s.data())
+        os_write_str(os_stdout(), "\n")
+    }
+    s.free()
+    let b = make(Buf)
+    sse_put(b, "done", str_bytes("two\nlines"))
+    os_write_all(os_stdout(), buf_view(b))
+    mut r = 0
+}
+```
+
+```output
+delta {"text": "Hel"}
+delta {"text": "lo"}
+message [DONE]
+event: done
+data: two
+data: lines
+
+```
+
+`s.name()` is `message` for an event without a name, `s.is("delta")`
+compares it, `s.data()` joins the data lines with a line feed, `s.id()`
+and `s.retry` are the last `id` and `retry` of the stream. A server
+sends events as a body in chunks (`http_head` with the length -1, then
+`http_chunk` for each `sse_put`), and `sse_comment(b, text)` is a line
+that keeps a silent connection open.
 
 ## Processes
 
@@ -1122,6 +1546,7 @@ Not libraries, but code to copy from or import by path:
 | `examples/zkp/` | zero-knowledge proofs on the Ed25519 group |
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
 | `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`; `notes.al` in both is an app that talks to a server) |
+| `examples/agent/` | programs with language models: `ask.al` (one question, the answer as it comes), `assistant.al` (an agent on the terminal with a clock, a calculator, a folder to read and notes), `server.al` (a bot with its chat page), `pipeline.al` (two agents as nodes of a graph), and `tools.al`, the tools they share ([its README](../../examples/agent/README.md)) |
 | `examples/net/` | servers and clients: `udp_echo.al`, `quic_echo.al`, `smtp_mail.al` (each a server and a client), `http_get.al` (the HTTP client), and `notes_server.al`, an HTTP server with a JSON API, the files of a web app and a WebSocket that tells its page and its iOS app of every change ([its README](../../examples/net/README.md)) |
 | `examples/stdlib.al` | an old collection (`str_len`, `memcpy`, `itoa`, `bubble_sort`, ...) written for the C bootstrap: its names clash with others (`str_len` is also in `lib/llm/text.al`), and most are a few lines to write yourself; prefer `lib/` |
 
@@ -1299,7 +1724,9 @@ bash examples/llm/build.sh /tmp/llm
   the model: Gemma 4's, GLM's (with `<think>`), ChatML, Llama 3's.
 - `--serve` is OpenAI's `/v1/chat/completions` (streams, sampling, stop
   strings, an access list, an API key), a graph of coroutines on
-  `lib/http.al`.
+  `lib/http.al`. A program in alang asks it with `lib/llmc.al`
+  ([agents and bots](#agents-and-bots)); it takes no tools, so an agent
+  gives them as text (`LLM_TOOLS=text`).
 - A program with a forward pass of its own (a GPU, another machine)
   imports `llm.al` and a template and defines five functions (`be_start`,
   `be_forward`, ...): `lib/llm/README.md`, "The backend";
@@ -1316,6 +1743,8 @@ bash examples/llm/build.sh /tmp/llm
 Write these yourself, or ask for them in the repository:
 
 - TLS 1.2; the server side of HTTP/2; WebSocket over HTTP/2; HTTP/3;
+- images and files in messages to a model, embeddings, and the tools of
+  other programs over MCP;
 - sorted maps (a `Map` and a sort of its keys in a `Vec`);
 - formatting floats as text (`print_fixed` in
   [language](language.md#floats)), parsing numbers from text (a loop over
