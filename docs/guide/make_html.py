@@ -239,7 +239,7 @@ class Inline:
 
 # ---------------------------------------------------------------- code
 
-ALANG_WORDS = set("""fn coro let mut if else while for in loop break continue return
+ALANG_WORDS = set("""fn coro let mut const if else while for in loop break continue return
 match struct enum graph import kernel extern export yield region spawn route
 true false make free view use package await pub mod extend pipeline
 requires ensures invariant decreases assert old secret public""".split())

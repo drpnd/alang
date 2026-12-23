@@ -434,6 +434,10 @@ They are marked `(* planned *)`, and the compiler rejects them.
             "let" [ "mut" ] identifier [ ":" type ] [ "=" expression ]
             (* the expression is a constant *)
 
+    constdef =
+            "const" identifier [ ":" type ] "=" expression
+            (* the expression is a constant; const is a word only here *)
+
     importdef =
             "import" string
 
@@ -445,6 +449,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
             | struct_def
             | enum_def
             | globaldef
+            | constdef
             | importdef
 
     top_level =
@@ -548,6 +553,45 @@ around it, is an error: `mut` changes the variable that is there. A
 variable may have the name of a global or of a function, and a parameter
 of a closure the name of a variable around it.
 
+### Constants
+
+`const NAME = VALUE`, at the top of a file, gives a value a name:
+
+    const MAX_USERS = 64
+    const BUFFER = MAX_USERS * 1024
+    const NEWLINE = '\n'
+    const VERBOSE = false
+    const GREETING = "hello"
+    const HALF = 0.5
+    const PORT: u16 = 8080
+
+A constant is no variable. It takes no memory and cannot be changed, and
+where its name stands the program has the value itself, as if the literal
+were written there: `let b: u8 = MAX_USERS` is `let b: u8 = 64`, and
+`MAX_USERS` fits wherever `64` fits. Use a constant for a number that
+means something (a limit, a code of a protocol, a size), so that the
+program says what the number is.
+
+- The value is a whole number or a character, `true` or `false`, a float
+  literal, a string literal, or an expression of whole numbers with `+ - *
+  / % & | ^ << >>`, the comparisons, `&&`, `||`, `-` and `!`, in which
+  the constants declared above it may stand. It is worked out when the
+  program is compiled. A call, a global, or arithmetic on floats is an
+  error.
+- With a type, `const PORT: u16 = 8080`, the value must fit in the type,
+  and the name is a value of that type, as `u16(8080)` is. The type is a
+  number type, `bool` or `string`.
+- A constant can stand in the initial value of a global and in the value
+  of another constant when it is declared above them, and as the pattern
+  of a `match` on a number or a string. In the body of a function it can
+  be used above its declaration, as a function and a global can.
+- Its name means the constant in the whole program, also in the files
+  that import its file and in those it imports. A variable, a parameter,
+  a function, a global or a variant of an enum of the same name is an
+  error, and so is `mut NAME = ...`.
+- `const` is no word of the language: it begins a declaration only at
+  the top of a file, before a name. In a function it is an error.
+
 ### Words of the language
 
 These 30 words cannot be the name of a variable, a parameter, a result,
@@ -564,7 +608,8 @@ cannot name a struct, an enum, a variant or a field either.
 later and mean nothing yet. Every other word may be a name: the types
 (`i64`, `string`, `chan`, `stream`, `msg`), the words that mean something
 in one place only (`region` and `spawn` before a block or a node,
-`kernel` before `fn`, `requires`, `ensures`, `decreases` and `secret`
+`kernel` before `fn`, `const` before a name at the top of a file,
+`requires`, `ensures`, `decreases` and `secret`
 after the results of a function, `invariant` and `decreases` after the
 condition of a `while`,
 `node`, `type`, `as`, `export`), and the names of `make`, `free`, `view`,

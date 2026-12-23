@@ -6269,6 +6269,207 @@ fn main() (r: i64) {
     mut r = 0
 }' "line 4: an if on a secret, in pick<i64>"
 
+# const NAME = VALUE and const NAME: TYPE = VALUE at the top of a file: a
+# name for a value, which is that value wherever the name stands (parser.al,
+# "Constants and globals").  A whole number, a character, true or false, a
+# float, a string, an expression of whole numbers and of the constants
+# above it; in the value of a global and of another constant; one that is
+# declared further down, in the body of a function; as the pattern of a
+# match; in an imported file; in a generic function, a kernel fn and a
+# contract.  const is still a name everywhere else.
+echo ""
+echo "--- Constants ---"
+mkdir -p /tmp/alang_test_mod
+printf '%s\n' 'const LIB_BASE = 100' 'const LIB_NAME = "lib"' \
+    'fn lib_next(x: i64) (r: i64) { mut r = x + LIB_BASE + APP_STEP }' > /tmp/alang_test_mod/consts.al
+compile_and_run "const_values" \
+    'const LIMIT = 10
+const WIDE = LIMIT * 4 + 2
+const NL = '"'"'\n'"'"'
+const ON = true
+const NAME = "alang"
+const PI = 3.25
+const NEG = 0 - 7
+const ALL = 0xffffffffffffffff
+let g_count: i64 = WIDE + 1
+let g_rate: f64 = PI
+fn main() (r: i64) {
+    println(LIMIT) println(WIDE) println(NL)
+    if ON { println("on") }
+    if !ON { println("off") }
+    println(NAME) println(PI + 1.0) println(NEG)
+    println(g_count) println(g_rate)
+    println(LATER)
+    let m: u64 = ALL
+    println(m >> 60)
+    let xs = [LIMIT, WIDE, LATER]
+    println(xs[1] + xs[2])
+    let const = 3
+    println(const + LIMIT)
+    mut r = 0
+}
+const LATER = 99' "10 42 10 on alang 4.25 -7 43 3.25 99 15 141 13"
+compile_and_run "const_types" \
+    'const SMALL: u8 = 200
+const PORT: u16 = 8080
+const HALF: f32 = 0.5
+const ONE: f64 = 1
+const ALIAS = SMALL
+const TOP: u64 = 1 << 63
+const YES: bool = true
+const WORD: string = "word"
+let g_half: f32 = HALF
+let g_small: i64 = SMALL + 1
+fn main() (r: i64) {
+    let b: u8 = SMALL
+    let p: u16 = PORT
+    let a: u8 = ALIAS
+    let t: u64 = TOP
+    println(b) println(p) println(HALF) println(ONE + 0.5) println(a)
+    println(g_half) println(g_small) println(t >> 60)
+    if YES { println(WORD) }
+    mut r = 0
+}' "200 8080 0.5 1.5 200 0.5 201 8 word"
+compile_and_run "const_match" \
+    'const SMALL = 1
+const NAME = "big"
+fn kind(k: i64) (r: string) {
+    match k {
+        SMALL => { mut r = "small" }
+        LARGE => { mut r = "large" }
+        _ => { mut r = "other" }
+    }
+}
+fn word(s: string) (r: i64) {
+    match s {
+        NAME => { mut r = 1 }
+        _ => { mut r = 0 }
+    }
+}
+fn main() (r: i64) {
+    println(kind(1)) println(kind(7)) println(kind(2))
+    println(word("big")) println(word("small"))
+    mut r = 0
+}
+const LARGE = 7' "small large other 1 0"
+compile_and_run "const_import" \
+    'import "/tmp/alang_test_mod/consts.al"
+const APP_STEP = LIB_BASE / 50
+fn main() (r: i64) { println(lib_next(1)) println(LIB_NAME) mut r = 0 }' \
+    "103 lib"
+compile_and_run "const_generic_kernel_contract" \
+    'const N: i32 = 4
+fn biggest<T: Comparable>(a: T, b: T) (r: T) { mut r = a  if b > a { mut r = b }  if BASE > 1000 { mut r = a } }
+kernel fn ksum(xs: [i64], n: i64) (r: i64) {
+    let i = 0
+    while i < n { mut r = r + xs[i] * SCALE  mut i = i + 1 }
+}
+const SCALE = 3
+const BASE = 100
+fn clamp(x: i64) (r: i64)
+    requires x >= 0
+    ensures r <= BASE
+{
+    mut r = x
+    if r > BASE { mut r = BASE }
+}
+fn main() (r: i64) {
+    println(biggest(3, N)) println(biggest(2.5, 1.5))
+    println(ksum([1, 2, 3], 3)) println(clamp(500))
+    mut r = 0
+}' "4 2.5 18 100"
+const_error() {
+    compile_fails "const_$1" "$2" "$3"
+}
+const_error changed 'const N = 5
+fn main() (r: i64) { mut N = 6  mut r = 0 }' \
+    "error: line 2: a constant cannot be changed (let declares a variable): N"
+const_error variable 'const N = 5
+fn main() (r: i64) { let N = 6  mut r = N }' \
+    "error: line 2: there is a constant of this name, and a variable needs another one: N"
+const_error parameter 'const N = 5
+fn f(N: i64) (r: i64) { mut r = N }
+fn main() (r: i64) { mut r = f(1) }' \
+    "error: line 2: there is a constant of this name, and a variable needs another one: N"
+const_error twice 'const N = 5
+const N = 6
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 2: there is a constant of this name already: N"
+const_error call 'fn f() (r: i64) { mut r = 1 }
+const N = f()
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 2: the value of a constant is a number, true or false, a string, or an expression of whole numbers and of constants declared above it: N"
+const_error of_global 'let g: i64 = 3
+const N = g + 1
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 2: the value of a constant is a number"
+const_error divides_by_zero 'const N = 5 / 0
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: the value of a constant divides by zero: N"
+const_error float_expression 'const N = 1.5 * 2
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: a constant that is a float is one float literal"
+const_error too_large 'const N: u8 = 256
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: this number does not fit in the type u8: N"
+const_error f32_too_large 'const F: f32 = 1e300
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: the value is too large for an f32: F"
+const_error bool_of_number 'const N: bool = 1
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: expected bool, and this is a whole number: N"
+const_error string_of_number 'const N: string = 5
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: expected string, and this is a whole number: N"
+const_error struct_type 'struct P { x: i64 }
+const N: P = 5
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 2: a constant is a number, a bool or a string, and this type is none of them: P"
+const_error no_value 'const N
+fn main() (r: i64) { mut r = 0 }' \
+    "expected = VALUE after the name of a constant"
+const_error word_as_name 'const if = 5
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: a constant needs a name that is not a word of the language"
+const_error true_as_name 'const true = 5
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: a constant needs a name that is not a word of the language (such as in or loop): true"
+const_error no_name 'const _ = 5
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: a constant needs a name: _ is the name of nothing"
+const_error function_name 'const f = 5
+fn f() (r: i64) { mut r = 1 }
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: there is a function of this name, and a constant needs another one: f"
+const_error global_name 'const g = 5
+let g: i64 = 1
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: there is a global of this name, and a constant needs another one: g"
+const_error variant_name 'const A = 5
+enum E { A, B }
+fn main() (r: i64) { mut r = 0 }' \
+    "error: line 1: there is a value of an enum of this name, and a constant needs another one: A"
+const_error in_function 'fn main() (r: i64) {
+    const N = 5
+    mut r = N }' \
+    "error: line 2: a constant is declared at the top of a file, outside the functions"
+const_error global_before 'let g: i64 = N
+const N = 5
+fn main() (r: i64) { mut r = g }' \
+    "the initial value of a global must be a constant: g"
+const_error use_too_large 'const BIG = 300
+fn main() (r: i64) { let b: u8 = BIG  mut r = b }' \
+    "error: line 2: this number does not fit in the type u8: b"
+const_error use_negative 'const NEG = 0 - 5
+fn main() (r: i64) { let b: u64 = NEG  mut r = 0 }' \
+    "error: line 2: a u64 is never negative: b"
+const_error use_type 'const PORT: u16 = 8080
+fn main() (r: i64) { let b: u8 = PORT  mut r = b }' \
+    "error: line 2: a value of the type u16 may not fit in u8"
+const_error no_address 'const N = 5
+fn main() (r: i64) { let p = &N  mut r = 0 }' \
+    "error: line 2: & takes a place in memory"
+
 set -e
 
 echo ""

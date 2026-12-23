@@ -18,7 +18,8 @@ Contents: [A program](#a-program) · [Variables](#variables) ·
 [Control flow](#control-flow) · [Functions](#functions) ·
 [Structs](#structs) · [Enums and match](#enums-and-match) ·
 [Addresses](#addresses) · [Memory](#memory) · [Slices](#slices) ·
-[Globals](#globals) · [Closures](#closures) · [Imports](#imports) ·
+[Globals](#globals) · [Constants](#constants) · [Closures](#closures) ·
+[Imports](#imports) ·
 [Routes](#routes) · [Errors](#errors) · [Contracts](#contracts) ·
 [What the compiler reports](#what-the-compiler-reports)
 
@@ -1407,9 +1408,83 @@ set in main
 ```
 
 The value of a global must be a constant: a number, a float literal, a
-string literal, 0. A string literal is set when the program starts, before
-the first line of `main`. Globals are not safe to change from several
-threads at once (use `atomic_add` and the other `atomic_*`).
+string literal, 0, or a `const` declared above it. A string literal is set
+when the program starts, before the first line of `main`. Globals are not
+safe to change from several threads at once (use `atomic_add` and the
+other `atomic_*`).
+
+## Constants
+
+`const NAME = VALUE` at the top of a file gives a value a name. A
+constant is no variable: it takes no memory and cannot be changed, and
+where the name stands the program has the value itself, as if the literal
+were written there. Give every number that means something a name (a
+limit, a size, a code of a protocol), so that the program says what the
+number is.
+
+```alang
+const MAX_USERS = 64
+const BUFFER = MAX_USERS * 1024         // worked out by the compiler
+const NEWLINE = '\n'
+const VERBOSE = false
+const GREETING = "hello"
+const HALF = 0.5
+const PORT: u16 = 8080                  // a value of the type u16
+
+const HTTP_OK = 200
+const HTTP_NOT_FOUND = 404
+
+let g_room: i64 = MAX_USERS - 1         // in the value of a global
+
+fn reason(status: i64) (r: string) {
+    match status {
+        HTTP_OK => { mut r = "OK" }
+        HTTP_NOT_FOUND => { mut r = "Not Found" }
+        _ => { mut r = "?" }
+    }
+}
+
+fn main() (r: i64) {
+    let seats: u8 = MAX_USERS           // fits, as 64 does
+    println(seats)
+    println(BUFFER)
+    println(g_room)
+    println(GREETING)
+    println(HALF + 1.0)
+    let p: u16 = PORT
+    println(p)
+    if !VERBOSE { println(reason(HTTP_NOT_FOUND)) }
+    println(LAST)                       // declared below: fine in a function
+    mut r = 0
+}
+
+const LAST = MAX_USERS + 1
+```
+
+```output
+64
+65536
+63
+hello
+1.5
+8080
+Not Found
+65
+```
+
+- The value is a whole number or a character, `true` or `false`, a float
+  literal, a string literal, or an expression of whole numbers and of the
+  constants declared above it (`+ - * / % & | ^ << >>`, comparisons,
+  `&&`, `||`, `-`, `!`). A call, a global or arithmetic on floats is an
+  error.
+- With a type (`const PORT: u16 = 8080`) the value must fit, and the name
+  is a value of that type, as `u16(8080)` is. Without one it fits
+  wherever the literal fits.
+- The name means the constant in the whole program, also across
+  `import`. A variable, a parameter, a function or a global of the same
+  name is an error, and so is `mut NAME = ...`. By convention constants
+  are written in capitals.
+- `const` stands at the top of a file only, not in a function.
 
 ## Closures
 

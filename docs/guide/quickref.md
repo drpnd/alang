@@ -39,6 +39,7 @@ struct Point { x: i64, y: i64 }
 enum Shape { Circle(i64), Square(i64), Empty }
 
 let g_calls: i64 = 0                       // a global: a constant value
+const MAX_SIDE = 1000                      // a constant: a name for a value
 
 fn area(s: Shape) (r: i64) {
     match s {

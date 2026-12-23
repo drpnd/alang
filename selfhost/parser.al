@@ -3853,7 +3853,8 @@ fn bool_literal(name: string) (r: i64)
 }
 
 // A name in an expression.  true and false are the integers 1 and 0; the
-// 1 in field a marks the node as a bool and nothing else reads it.
+// 1 in field a marks the node as a bool and nothing else reads it.  The
+// name of a constant is the value of the constant.
 fn emit_name(name: string) (r: i64)
 {
     let lit: i64 = 0
@@ -3861,7 +3862,13 @@ fn emit_name(name: string) (r: i64)
     if lit >= 0 {
         mut r = emit_node(1, lit, 1, 0, 0)
     } else {
-        mut r = emit_ident(name)
+        // a constant declared above is its value (const_node)
+        mut lit = const_find(name)
+        if lit >= 0 {
+            mut r = const_node(lit)
+        } else {
+            mut r = emit_ident(name)
+        }
     }
 }
 
@@ -6060,12 +6067,21 @@ fn parse_match() (r: i64)
 fn parse_expr_stmt() (r: i64)
 {
     let r2: i64 = 0
-    mut r = parse_expr()
-    if is_op(61) + is_assign_op() > 0 {
-        if __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
-            mut r2 = unexpected("an assignment begins with mut, as in mut x = 1, and a new variable with let; expected the end of the statement")
-            mut r2 = advance()
-            mut r2 = parse_expr()
+    if const_starts() == 1 {
+        // const in a function: the constant is declared all the same,
+        // so that its name is known in what follows
+        mut r2 = error_at(cur_line(), "a constant is declared at the top of a file, outside the functions", 0)
+        mut r2 = advance()
+        mut r2 = const_decl()
+        mut r = emit_let("_", 0, emit_int(0))
+    } else {
+        mut r = parse_expr()
+        if is_op(61) + is_assign_op() > 0 {
+            if __mem_load(g_tok_line + (g_tok_idx - 1) * 8) == cur_line() {
+                mut r2 = unexpected("an assignment begins with mut, as in mut x = 1, and a new variable with let; expected the end of the statement")
+                mut r2 = advance()
+                mut r2 = parse_expr()
+            }
         }
     }
 }
@@ -6615,10 +6631,293 @@ fn const_eval(nd: i64) (r: i64)
         mut res = const_binop(v, a, b)
         mut known = 1
     }
+    if k == 33 {
+        // a constant with a whole-number type (const_node): its value
+        if ty_is_int(v) == 1 {
+            mut res = const_eval(__mem_load(g_ast_a + nd * 8))
+            mut known = 1
+        }
+    }
     if known == 0 {
         if g_const_bad == 0 { mut g_const_bad = 1 }
     }
     mut r = res
+}
+
+// --- const ---------------------------------------------------------------
+//
+// const NAME = VALUE, at the top of a file, gives a value a name.  The
+// value is a whole number or a character, true or false, a float literal,
+// a string literal, or an expression of whole numbers with the operators
+// of const_eval, in which the constants declared above it may stand.
+// const NAME: TYPE = VALUE gives it a type as well: a number type, bool or
+// string.
+//
+// A constant is no variable: it takes no memory and cannot be changed.
+// Where its name stands the program has the value itself, as if the
+// literal were written there, and the literal as a value of TYPE for a
+// constant with a number type (const_node).  A name that is known when
+// the parser reads it becomes that node at once (emit_name), so a constant
+// can stand wherever a literal can: in the initial value of a global and
+// in the value of another constant.  One that is declared further down
+// in the program is found when the names are checked (ck_expr_of), which
+// is early enough for the body of a function.
+//
+// const is no word of the language, since programs may have the name: it
+// begins a declaration only at the top of a file, before a name.
+//
+// The tables, one entry for each constant:
+let g_cn_map: i64 = 0       // from the name (interned) to its number
+let g_cn_name: i64 = 0      // the name
+let g_cn_kind: i64 = 0      // the kind of the node of its literal: 1 a
+                            //   whole number or a bool, 2 a string, 26 a
+                            //   float
+let g_cn_val: i64 = 0       // the fields val and a of that node
+let g_cn_a: i64 = 0
+let g_cn_neg: i64 = 0       // 1 for a whole number below 0 that the
+                            //   program worked out: a use is -N
+let g_cn_ty: i64 = 0        // the declared type, 0 without one
+let g_cn_where: i64 = 0     // the place of the declaration
+let g_cn_n: i64 = 0
+let g_cn_cap: i64 = 0
+
+// The number of the constant of this name, -1 when there is none.
+fn const_find(name: string) (r: i64)
+{
+    mut r = 0 - 1
+    if g_cn_n > 0 { mut r = eg_mget(g_cn_map, str_hash(name)) }
+}
+
+// A new constant.  Returns its number.
+fn const_add(name: string, kind: i64, val: i64, a: i64, neg: i64, ty: i64, place: i64) (r: i64)
+{
+    let c: i64 = 0
+    if g_cn_map == 0 {
+        mut g_cn_map = eg_mnew()
+        mut g_cn_cap = 512
+        mut g_cn_name = malloc(g_cn_cap * 8)
+        mut g_cn_kind = malloc(g_cn_cap * 8)
+        mut g_cn_val = malloc(g_cn_cap * 8)
+        mut g_cn_a = malloc(g_cn_cap * 8)
+        mut g_cn_neg = malloc(g_cn_cap * 8)
+        mut g_cn_ty = malloc(g_cn_cap * 8)
+        mut g_cn_where = malloc(g_cn_cap * 8)
+    }
+    if g_cn_n >= g_cn_cap {
+        mut g_cn_name = grow_table(g_cn_name, g_cn_cap * 8)
+        mut g_cn_kind = grow_table(g_cn_kind, g_cn_cap * 8)
+        mut g_cn_val = grow_table(g_cn_val, g_cn_cap * 8)
+        mut g_cn_a = grow_table(g_cn_a, g_cn_cap * 8)
+        mut g_cn_neg = grow_table(g_cn_neg, g_cn_cap * 8)
+        mut g_cn_ty = grow_table(g_cn_ty, g_cn_cap * 8)
+        mut g_cn_where = grow_table(g_cn_where, g_cn_cap * 8)
+        mut g_cn_cap = g_cn_cap * 2
+    }
+    mut c = g_cn_n
+    __mem_store(g_cn_name + c * 8, str_hash(name))
+    __mem_store(g_cn_kind + c * 8, kind)
+    __mem_store(g_cn_val + c * 8, val)
+    __mem_store(g_cn_a + c * 8, a)
+    __mem_store(g_cn_neg + c * 8, neg)
+    __mem_store(g_cn_ty + c * 8, ty)
+    __mem_store(g_cn_where + c * 8, place)
+    mut r = eg_mput(g_cn_map, str_hash(name), c)
+    mut g_cn_n = g_cn_n + 1
+    mut r = c
+}
+
+// The literal of the constant c as a new node, with no type of its own.
+fn const_literal(c: i64) (r: i64)
+{
+    if __mem_load(g_cn_neg + c * 8) == 1 {
+        mut r = emit_int(0 - __mem_load(g_cn_val + c * 8))
+        mut r = emit_unop(45, r)
+    } else {
+        mut r = emit_node(__mem_load(g_cn_kind + c * 8), __mem_load(g_cn_val + c * 8), __mem_load(g_cn_a + c * 8), 0, 0)
+    }
+}
+
+// A new node for one use of the constant c: its literal, and for a
+// constant with a number type the literal as a value of that type, the
+// node 33 that TYPE(literal) becomes when the types are checked.
+fn const_node(c: i64) (r: i64)
+{
+    let t: i64 = 0
+    mut t = __mem_load(g_cn_ty + c * 8)
+    mut r = const_literal(c)
+    if ty_is_int(t) + ty_is_float(t) > 0 { mut r = emit_node(33, t, r, 0, 0) }
+}
+
+// The literal of the constant c as the pattern of a match at line: one
+// node, as parse_pattern makes it for a number or a string.
+fn const_pattern(c: i64, line: i64) (r: i64)
+{
+    mut r = emit_node(__mem_load(g_cn_kind + c * 8), __mem_load(g_cn_val + c * 8), __mem_load(g_cn_a + c * 8), 0, 0)
+    __mem_store(g_ast_line + r * 8, line)
+}
+
+// The node nd of a name becomes a use of the constant c (const_node).
+// The nodes under it are new and stand where the name stood.
+fn const_into(nd: i64, c: i64) (r: i64)
+{
+    let n: i64 = 0
+    let w: i64 = 0
+    let line: i64 = 0
+    mut line = __mem_load(g_ast_line + nd * 8)
+    mut n = const_node(c)
+    mut w = n
+    while w > 0 {
+        __mem_store(g_ast_line + w * 8, line)
+        if __mem_load(g_ast_kind + w * 8) == 33 || __mem_load(g_ast_kind + w * 8) == 6 {
+            mut w = __mem_load(g_ast_a + w * 8)
+        } else {
+            mut w = 0
+        }
+    }
+    __mem_store(g_ast_kind + nd * 8, __mem_load(g_ast_kind + n * 8))
+    __mem_store(g_ast_val + nd * 8, __mem_load(g_ast_val + n * 8))
+    __mem_store(g_ast_a + nd * 8, __mem_load(g_ast_a + n * 8))
+    mut r = nd
+}
+
+// 1 when the declaration of a constant begins at the current token:
+// const and then a name.
+fn const_starts() (r: i64)
+{
+    let nxt: i64 = 0
+    mut r = 0
+    if cur_type() == 1 {
+        if my_str_eq(cur_val(), "const") == 1 {
+            mut nxt = __mem_load(g_tok_type + (g_tok_idx + 1) * 8)
+            if nxt == 1 || nxt == 5 { mut r = 1 }
+        }
+    }
+}
+
+// const NAME = VALUE or const NAME: TYPE = VALUE at the current token: 1
+// when such a declaration stood there, and is read.
+fn parse_const_decl() (r: i64)
+{
+    mut r = const_starts()
+    if r == 1 {
+        mut r = advance()
+        mut r = const_decl()
+        mut r = 1
+    }
+}
+
+// The rest of the declaration of a constant, from its name on.
+fn const_decl() (r: i64)
+{
+    let name: string = 0
+    let line: i64 = 0
+    let ty: i64 = 0
+    let nd: i64 = 0
+    let kind: i64 = 0
+    let val: i64 = 0
+    let a: i64 = 0
+    let neg: i64 = 0
+    let ok: i64 = 0
+    mut line = cur_line()
+    mut ok = 1
+    mut name = "_"
+    if cur_type() == 5 {
+        mut r = name_error("a constant needs a name that is not a word of the language (such as in or loop)")
+        mut ok = 0
+    } else {
+        mut name = cur_val()
+        mut r = advance()
+        if bool_literal(name) >= 0 {
+            mut r = error_at(line, "a constant needs a name that is not a word of the language (such as in or loop)", name)
+            mut ok = 0
+        }
+        if my_str_eq(name, "_") == 1 {
+            mut r = error_at(line, "a constant needs a name: _ is the name of nothing", 0)
+            mut ok = 0
+        }
+        if const_find(name) >= 0 {
+            mut r = error_at(line, "there is a constant of this name already", name)
+            mut ok = 0
+        }
+    }
+    if is_op(58) == 1 {
+        mut r = advance()
+        mut ty = need_type()
+        if ty_is_int(ty) + ty_is_float(ty) == 0 && ty != TY_BOOL && ty != TY_STR {
+            mut r = error_at(line, "a constant is a number, a bool or a string, and this type is none of them", ty_name(ty))
+            mut ty = 0
+            mut ok = 0
+        }
+    }
+    if is_op(61) == 1 {
+        mut r = advance()
+        mut nd = parse_expr()
+        // a constant with a number type, alone: its literal and its type
+        if __mem_load(g_ast_kind + nd * 8) == 33 {
+            if ty == 0 { mut ty = __mem_load(g_ast_val + nd * 8) }
+            mut nd = __mem_load(g_ast_a + nd * 8)
+        }
+        mut kind = __mem_load(g_ast_kind + nd * 8)
+        mut val = __mem_load(g_ast_val + nd * 8)
+        mut a = __mem_load(g_ast_a + nd * 8)
+        if kind == 2 { mut a = 0 }
+        if kind != 26 && kind != 2 && (kind != 1 || a != 1) {
+            // not a float, a string or a bool: a whole number
+            mut g_const_bad = 0
+            mut g_const_limit = 0
+            mut val = const_eval(nd)
+            if kind != 1 && val < 0 { mut neg = 1 }
+            mut kind = 1
+            mut a = 0
+            if g_const_bad == 1 { mut r = error_at(line, "the value of a constant is a number, true or false, a string, or an expression of whole numbers and of constants declared above it", name) }
+            if g_const_bad == 2 { mut r = error_at(line, "the value of a constant divides by zero", name) }
+            if g_const_bad == 3 { mut r = error_at(line, "a constant that is a float is one float literal: the compiler does not compute with floats", name) }
+            if g_const_bad != 0 { mut ok = 0 }
+        }
+        if ok == 1 && ty != 0 { mut ok = const_fits(kind, val, a, ty, line, name) }
+    } else {
+        mut r = unexpected("expected = VALUE after the name of a constant")
+        mut ok = 0
+    }
+    if ok == 1 { mut r = const_add(name, kind, val, a, neg, ty, line) }
+    mut r = 0
+}
+
+// 1 when the literal (kind, val, a) is a value of the type ty that the
+// constant name declares; else an error at line, and 0.
+fn const_fits(kind: i64, val: i64, a: i64, ty: i64, line: i64, name: string) (r: i64)
+{
+    let have: string = 0
+    let r2: i64 = 0
+    mut r = 0
+    mut have = "a whole number"
+    if kind == 26 { mut have = "a float" }
+    if kind == 2 { mut have = "string" }
+    if kind == 1 && a == 1 { mut have = "bool" }
+    if kind == 1 && a == 0 {
+        if ty_is_float(ty) == 1 { mut r = 1 }
+        if ty_is_int(ty) == 1 {
+            if ck_in_range(val, ty) == 1 {
+                mut r = 1
+            } else {
+                mut r2 = error_at(line, str_join("this number does not fit in the type ", ty_name(ty)), name)
+                mut r = 2
+            }
+        }
+    }
+    if kind == 26 && ty_is_float(ty) == 1 {
+        mut r = 1
+        if ty == TY_F32 && a == 0 - 1 {
+            mut r2 = error_at(line, "the value is too large for an f32", name)
+            mut r = 2
+        }
+    }
+    if kind == 2 && ty == TY_STR { mut r = 1 }
+    if kind == 1 && a == 1 && ty == TY_BOOL { mut r = 1 }
+    if r == 0 {
+        mut r2 = error_at(line, str_join(str_join(str_join("expected ", ty_name(ty)), ", and this is "), have), name)
+    }
+    if r == 2 { mut r = 0 }
 }
 
 // The initial value of the global gidx, named gname: the expression at the
@@ -6738,6 +7037,10 @@ fn glob_float_init(gidx: i64, gname: i64, p: i64) (r: i64)
     let v: i64 = 0
     let bits: i64 = 0
     mut nd = parse_expr()
+    // a constant with a float type: its literal
+    if __mem_load(g_ast_kind + nd * 8) == 33 {
+        if ty_is_float(__mem_load(g_ast_val + nd * 8)) == 1 { mut nd = __mem_load(g_ast_a + nd * 8) }
+    }
     if gname != 0 {
         if __mem_load(g_ast_kind + nd * 8) == 26 {
             if p == 24 {
@@ -11125,9 +11428,10 @@ fn parse_program() (r: i64)
         if handled == 0 { if is_kw(26) == 1 { mut r = skip_decl("pipeline is not built yet: write a graph") mut handled = 1 } }
         if handled == 0 { if parse_kernel_fn() == 1 { mut handled = 1 } }
         if handled == 0 { if parse_export_fn() == 1 { mut handled = 1 } }
+        if handled == 0 { if parse_const_decl() == 1 { mut handled = 1 } }
         if handled == 0 && is_op(59) == 1 { mut r = advance() mut handled = 1 }
         if handled == 0 {
-            mut r = unexpected("expected a declaration (fn, coro, let, struct, enum, graph, route, import, ...) at the top of a file")
+            mut r = unexpected("expected a declaration (fn, coro, let, const, struct, enum, graph, route, import, ...) at the top of a file")
             mut r = skip_statement()
         }
     }
@@ -14458,6 +14762,10 @@ fn ck_declare(name: i64, t: i64, line: i64) (r: i64)
     if bool_literal(name) >= 0 {
         mut r = error_at(line, "a variable needs a name that is not a word of the language (such as in or loop)", name)
     }
+    // the name of a constant is its value wherever it stands
+    if const_find(name) >= 0 {
+        mut r = error_at(line, "there is a constant of this name, and a variable needs another one", name)
+    }
     mut s = ck_find(name)
     if s >= 0 && my_str_eq(name, "_") == 0 {
         if s >= g_ck_block {
@@ -14643,12 +14951,28 @@ fn ck_expr_of(nd: i64) (r: i64)
     mut a = ast_field(nd, g_ast_a)
     mut t = ty_at(nd)
     if t < 0 {
+        if k == 3 {
+            // the name of a constant that is declared further down: the
+            // parser did not know it (emit_name)
+            if ck_find(v) < 0 && const_find(v) >= 0 {
+                mut t = const_into(nd, const_find(v))
+                mut k = ast_field(nd, g_ast_kind)
+                mut v = ast_field(nd, g_ast_val)
+                mut a = ast_field(nd, g_ast_a)
+            }
+        }
         mut t = TY_ANY
         if k == 1 {
             mut t = TY_INT
             if a == 1 { mut t = TY_BOOL }
         }
         if k == 2 { mut t = TY_STR }
+        if k == 33 {
+            // a constant with a number type (const_node): its literal as
+            // a value of that type
+            put_a(nd, ck_value(a))
+            mut t = v
+        }
         if k == 3 {
             mut g_ck_want_now = want
             mut t = ck_ident(nd)
@@ -16785,7 +17109,11 @@ fn ck_let(nd: i64) (r: i64)
             if g >= 0 {
                 mut t = ck_glob_type(g)
             } else {
-                mut r = ck_unknown(name, line, "mut changes a variable, and there is none of this name here (let makes a new one)")
+                if const_find(name) >= 0 {
+                    mut r = error_at(line, "a constant cannot be changed (let declares a variable)", name)
+                } else {
+                    mut r = ck_unknown(name, line, "mut changes a variable, and there is none of this name here (let makes a new one)")
+                }
             }
         }
         mut b = ck_to(b, t, name)
@@ -16888,6 +17216,14 @@ fn ck_match(nd: i64) (r: i64)
         mut saved = g_ck_block
         mut g_ck_block = n
         mut bt = TY_ANY
+        if what == 0 && ast_field(c, g_ast_a) == 0 {
+            // the name of a constant: its literal is the pattern
+            mut g = const_find(ast_field(c, g_ast_val))
+            if g >= 0 && eg_mget(g_ck_vars, str_hash(ast_field(c, g_ast_val))) < 0 {
+                put_c(c, const_pattern(g, ast_line(c)))
+                mut what = ast_field(c, g_ast_c)
+            }
+        }
         if what == 0 {
             mut g = eg_mget(g_ck_vars, str_hash(ast_field(c, g_ast_val)))
             // Some(v) on an Option<i64>: the variant of the copy
@@ -17262,6 +17598,16 @@ fn ck_program() (r: i64)
     mut i = 0
     while i < g_st_count {
         mut r = st_size(i)
+        mut i = i + 1
+    }
+    // the name of a constant means the constant everywhere
+    mut i = 0
+    while i < g_cn_n {
+        mut s = __mem_load(g_cn_name + i * 8)
+        mut j = __mem_load(g_cn_where + i * 8)
+        if eg_mget(g_ck_fns, s) >= 0 { mut r = error_at(j, "there is a function of this name, and a constant needs another one", s) }
+        if eg_mget(g_ck_globs, s) >= 0 { mut r = error_at(j, "there is a global of this name, and a constant needs another one", s) }
+        if eg_mget(g_ck_vars, s) >= 0 { mut r = error_at(j, "there is a value of an enum of this name, and a constant needs another one", s) }
         mut i = i + 1
     }
     mut g_ck_hoist = -1
