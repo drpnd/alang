@@ -32,6 +32,8 @@ that before you use one.
 | `lib/argon2.al` | Argon2id: a key from a password, with as much memory as you say | blake2b |
 | `lib/bls12381.al` | the curve BLS12-381: its fields, the groups G1 and G2, the pairing, hashing to G1 (RFC 9380) | sha256 |
 | `lib/bbs.al` | BBS signatures and their proofs that show some messages and hide the rest | bls12381 |
+| `lib/ristretto255.al` | the group ristretto255 (RFC 9496): a group of prime order on edwards25519 | secure |
+| `lib/zkp.al` | zero-knowledge proofs over ristretto255 or G1: Pedersen commitments, Schnorr and linear relations, range proofs (Bulletproofs) | ristretto255, bls12381, sha512 |
 | `lib/mlkem.al` | ML-KEM-768 key exchange | sha3 |
 | `lib/secure.al` | encrypted connections (Noise, X25519, ML-KEM, ChaCha20-Poly1305) | buf, net, mlkem, sha256 |
 | `lib/ed25519.al` | Ed25519 signatures | secure, sha512 |
@@ -63,6 +65,7 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
 [Pairings and BBS](#pairings-and-bbs) ·
+[Zero-knowledge proofs](#zero-knowledge-proofs) ·
 [Pages and apps](#pages-and-apps) · [Code in examples/](#code-in-examples) ·
 [What there is not](#what-there-is-not)
 
@@ -1118,6 +1121,38 @@ WebAssembly. Times on an Apple M5 Max (Linux, AMD EPYC 7B13):
 | hashing to G1 | 1.0 ms (3.9 ms) |
 | BBS of 10 messages: sign, verify | 5-7 ms, 13-25 ms (18 ms, 62 ms) |
 | a proof of 10 messages, one shown: make, check | 10-17 ms, 16-30 ms (41 ms, 75 ms) |
+
+## Zero-knowledge proofs
+
+`lib/ristretto255.al` is the group of prime order of RFC 9496 on
+edwards25519 (`r255_new()`, points of 320 bytes, scalars modulo l;
+`r255_mul`, `r255_msm`, `r255_add`, `r255_encode`, `r255_decode`,
+`r255_derive` of 64 uniform bytes). `lib/zkp.al` makes proofs over it or
+over G1 of BLS12-381, whichever `zkp_new(ZKP_RISTRETTO)` or
+`zkp_new(ZKP_BLS12381_G1)` names. Points are their encodings (32 or 48
+bytes), scalars 32 bytes (little-endian for ristretto255, big-endian for
+BLS12-381); every challenge comes from a transcript that starts with your
+bytes, so a proof is bound to them (the hash of a post):
+
+| Call | |
+|---|---|
+| `zkp_transcript_new(label)`, `zkp_transcript_free(t)` | a transcript; prover and verifier each start one with the same label |
+| `zkp_commit(z, cv, v, r)`, `zkp_h(z, out)` | the Pedersen commitment v G + r H; H, hashed from its name |
+| `zkp_schnorr_prove(z, t, proof, x, b, y, rand)`, `zkp_schnorr_verify(z, t, proof, b, y)` | knowledge of x with y = x b (64 bytes) |
+| `zkp_eq_prove(z, t, proof, x, bs, ys, rand)`, `zkp_eq_verify` | the same x in two relations y1 = x b1, y2 = x b2 |
+| `zkp_lin_prove(z, t, proof, bases, ys, xs, m, n, rand)`, `zkp_lin_verify` | n secrets in m relations Y_j = sum x_i B_(j,i); the three steps open (`zkp_lin_commit`, `zkp_lin_respond`, `zkp_lin_recommit`) to share a challenge with another proof, a BBS proof among them |
+| `zkp_range_prove(z, t, proof, cv, v, gamma, bits, rand)`, `zkp_range_verify(z, t, proof, cv, bits)` | that the number v of cv = v G + gamma H lies in 0 .. 2^bits - 1 (8, 16, 32, 64; `zkp_range_size(z, bits)` bytes) |
+
+`rand` is 64 random bytes for each random scalar, or empty for the
+system's. The secrets are marked `secret` and multiplied with masks.
+`lib/tests/ristretto255_check.py` checks the group against the vectors of
+RFC 9496 and `ristretto255_ref.py`; `zkp_check.py` checks the proofs on
+both groups byte for byte against `zkp_ref.py` (the reference of
+`examples/zkp` carried over), with provers that cheat, proofs moved to
+another transcript and changed ones, also as WebAssembly. A range proof
+of 64 bits takes 217 ms to make and 26 ms to check on ristretto255 (G1:
+567 ms and 83 ms) on an Apple M5 Max; on Linux, AMD EPYC 7B13, 528 ms and
+63 ms (G1: 1.3 s and 192 ms). Its proof is 672 bytes (G1: 928).
 
 ## What there is not
 

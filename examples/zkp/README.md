@@ -14,6 +14,11 @@ These are examples to learn from, not reviewed cryptography: the time
 that they take depends on the secrets, and nobody has checked them as one
 checks a library of cryptography.
 
+For programs, `lib/zkp.al` has Pedersen commitments, Schnorr proofs and
+the range proofs of Bulletproofs as a library, in a time that does not
+depend on the secrets, over ristretto255 (`lib/ristretto255.al`) or G1 of
+BLS12-381 (`docs/guide/libraries.md`, "Zero-knowledge proofs").
+
 | File | What |
 |---|---|
 | `group.al` | what the four share: the group of Ed25519 (points of edwards25519 and numbers modulo its order l), the challenges of the Fiat-Shamir transform, the second generator H, bytes, hex and arguments |

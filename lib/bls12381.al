@@ -90,7 +90,10 @@ const BLS_EXP = 12520       // exponents, 64-bit words, the lowest first:
                             // p - 2 (6), (p + 1) / 4 (6), (p - 3) / 4 (6),
                             // (p - 1) / 2 (6), r - 2 (4), (x - 1)^2 / 3 (2),
                             // r (4)
-const BLS_SIZE = 12792
+const BLS_PSI = 12792       // beta (a cube root of 1, for G1), and the two
+                            // numbers of Fp2 of psi (for G2)
+const BLS_X2 = 13392        // x^2, two words
+const BLS_SIZE = 13408
 
 const BLS_FE = 120          // the bytes of an element of Fp
 const BLS_FE2 = 240         // Fp2
@@ -2339,11 +2342,17 @@ fn bls_g1_mul_raw(b: i64, h: i64, f: i64, e: i64, n: i64) (r: i64) {
     mut r = bls_g1_copy(h, a)
 }
 
-// 1 when f lies in the group of order r (r f is the point at infinity)
+// 1 when the point f of the curve lies in the group of order r: phi(f) =
+// -x^2 f with phi(x, y) = (beta x, y) (Scott 2021), for a point of E
 fn bls_g1_in_group(b: i64, f: i64) (r: i64) {
     let a: i64 = __alloca(3 * BLS_FE)
-    mut r = bls_g1_mul_raw(b, a, f, b + BLS_EXP + 240, 4)
-    mut r = bls_g1_is_zero(a)
+    let c: i64 = __alloca(3 * BLS_FE)
+    mut r = bls_g1_mul_raw(b, a, f, b + BLS_X2, 2)
+    mut r = bls_g1_neg(b, a, a)
+    mut r = bls_fp_mul(b, c, f, b + BLS_PSI)
+    mut r = bls_fp_copy(c + BLS_FE, f + BLS_FE)
+    mut r = bls_fp_copy(c + 2 * BLS_FE, f + 2 * BLS_FE)
+    mut r = bls_g1_eq(b, a, c)
 }
 
 // h = k1 P1 + ... + kn Pn: the n points one after the other from pts on,
@@ -2586,11 +2595,21 @@ fn bls_g2_mul_raw(b: i64, h: i64, f: i64, e: i64, n: i64) (r: i64) {
     mut r = bls_g2_copy(h, a)
 }
 
-// 1 when f lies in the group of order r (r f is the point at infinity)
+// 1 when the point f of the twist lies in the group of order r: psi(f) =
+// x f (Scott 2021), psi(X : Y : Z) = (conj(X) cx : conj(Y) cy : conj(Z))
 fn bls_g2_in_group(b: i64, f: i64) (r: i64) {
     let a: i64 = __alloca(3 * BLS_FE2)
-    mut r = bls_g2_mul_raw(b, a, f, b + BLS_EXP + 240, 4)
-    mut r = bls_g2_is_zero(a)
+    let c: i64 = __alloca(3 * BLS_FE2)
+    let e: i64 = __alloca(8)
+    __mem_store(e, BLS_X)
+    mut r = bls_g2_mul_raw(b, a, f, e, 1)
+    mut r = bls_g2_neg(b, a, a)
+    mut r = bls_f2_conj(b, c, f)
+    mut r = bls_f2_mul(b, c, c, b + BLS_PSI + BLS_FE)
+    mut r = bls_f2_conj(b, c + BLS_FE2, f + BLS_FE2)
+    mut r = bls_f2_mul(b, c + BLS_FE2, c + BLS_FE2, b + BLS_PSI + 3 * BLS_FE)
+    mut r = bls_f2_conj(b, c + 2 * BLS_FE2, f + 2 * BLS_FE2)
+    mut r = bls_g2_eq(b, a, c)
 }
 
 // h = k1 P1 + ... + kn Pn: the n points one after the other from pts on,
@@ -2778,6 +2797,14 @@ fn bls_consts(b: i64) (r: i64) {
     mut r = bls_words(b + BLS_EXP + 192, 4, "73eda753299d7d483339d80809a1d80553bda402fffe5bfefffffffeffffffff")
     mut r = bls_words(b + BLS_EXP + 224, 2, "396c8c005555e1568c00aaab0000aaab")
     mut r = bls_words(b + BLS_EXP + 240, 4, "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001")
+    // the tests of the groups (Scott 2021): beta, and psi (x, y) =
+    // (conj(x) / (1 + u)^((p - 1) / 3), conj(y) / (1 + u)^((p - 1) / 2))
+    mut r = bls_fp_hex(b, b + BLS_PSI, "5f19672fdf76ce51ba69c6076a0f77eaddb3a93be6f89688de17d813620a00022e01fffffffefffe")
+    mut r = bls_fp_zero(b + BLS_PSI + BLS_FE)
+    mut r = bls_fp_hex(b, b + BLS_PSI + 2 * BLS_FE, "1a0111ea397fe699ec02408663d4de85aa0d857d89759ad4897d29650fb85f9b409427eb4f49fffd8bfd00000000aaad")
+    mut r = bls_fp_hex(b, b + BLS_PSI + 3 * BLS_FE, "135203e60180a68ee2e9c448d77a2cd91c3dedd930b1cf60ef396489f61eb45e304466cf3e67fa0af1ee7b04121bdea2")
+    mut r = bls_fp_hex(b, b + BLS_PSI + 4 * BLS_FE, "6af0e0437ff400b6831e36d6bd17ffe48395dabc2d3435e77f76e17009241c5ee67992f72ec05f4c81084fbede3cc09")
+    mut r = bls_words(b + BLS_X2, 2, "ac45a4010001a4020000000100000000")
 }
 
 // --- points as bytes ----------------------------------------------------------
