@@ -216,6 +216,7 @@ All notable changes to alang are documented here. The format is based on
 - `selfhost/tests/run_vec_bench.sh` measures a matrix of bf16 weights times a vector with the loop of `gemma_inference.al` and with `__vec_dot_bf16_f32`
 
 ### Fixed
+- A copy of a generic struct that only a copy of a generic function named (`Stack<string>` for `fn conv<T, U>(s: T, u: U) (r: *Stack<T>)` called with a string) had the offsets of its fields at 0 in the code written before the first `make` of it, so `t.n` of the result read the first word of the struct: the offsets come with the size now, whoever asks first
 - A call of a generic function in a generic function gave the result type of the callee with its own type parameters, so `let s: [V] = room(n)` with `fn room<T>(n: i64) (r: [T])` was an error (`expected [V], and this is [T]`): the call now gives its result with the types of the arguments and the place, `[V]` there, `[K]` for `one(x)` of a `K`
 - The warning about builtins in a program came for a copy of a generic function of a library that calls one (`__hash` in `lib/map.al`), since the copy is read where the call is
 - The compiler read the answers of the solver wrong when a counterexample had two or more values, which the solver writes on two or more lines: a build with `--proofs` said that they were not the answers of the program

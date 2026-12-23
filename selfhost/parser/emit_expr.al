@@ -2342,6 +2342,10 @@ fn dfvm_field_off(t: i64, name: i64) (r: i64)
     let i: i64 = 0
     mut r = 0
     if code_is_struct(t) == 1 {
+        // the offsets of the fields come with the size (a copy of a
+        // generic struct made in the pass "Names and types" has had no
+        // question for its size yet)
+        mut i = st_size(ty_of(t))
         mut i = ck_sf(ty_of(t), name)
         if i >= 0 { mut r = __mem_load(g_sf_off + i * 8) }
     }
@@ -2672,6 +2676,7 @@ fn dfvm_lit_fill(nd: i64, t: i64, name: string, off: i64) (r: i64)
     let st: i64 = 0
     let ft: i64 = 0
     mut st = ty_of(t)
+    mut i = st_size(st)
     mut i = __mem_load(g_st_first + st * 8)
     mut n = i + __mem_load(g_st_n + st * 8)
     while i < n {

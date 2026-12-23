@@ -3205,6 +3205,7 @@ fn glob_struct_init(name: i64, off: i64, nd: i64) (r: i64)
     let t: i64 = 0
     let x: i64 = 0
     mut st = ty_of(ty_at(nd))
+    mut f = st_size(st)
     mut w = ast_field(nd, g_ast_a)
     while w > 0 {
         mut v = ast_field(ast_field(w, g_ast_a), g_ast_b)

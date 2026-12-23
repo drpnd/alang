@@ -6442,6 +6442,21 @@ compile_fails "generic_type_holds_itself" 'struct L<T> { v: T, next: L<T> }
 fn main() (r: i64) { let w: *L<i64> = make(L<i64>)  mut r = 0 }' \
     "a struct cannot hold itself (a field of type \*NAME holds its address): L<i64>"
 
+# A copy of a generic struct that only a copy of a generic function names
+# (Stack<string> here) has the offsets of its fields where main reads
+# them, before any make of it was written (they were all 0).
+compile_and_run "generic_struct_first_in_copy" 'struct Stack<T> { items: [T], n: i64 }
+fn conv<T, U>(s: T, u: U) (r: *Stack<T>) {
+    mut r = make(Stack<T>)
+    mut r.n = 4
+}
+fn main() (r: i64) {
+    let t = conv("x", 1)
+    println(t.n)
+    println(t.items.len)
+    mut r = 0
+}' "4 0"
+
 echo "--- Generics: constraints of type parameters ---"
 compile_and_run "generic_constraints" 'struct Box<T: Display> { v: T }
 fn max<T: Comparable>(a: T, b: T) (r: T) { if a > b { mut r = a } else { mut r = b } }
