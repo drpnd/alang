@@ -140,10 +140,10 @@ fn hc_protocols(c: *Hc, want: i64) (r: i64) {
     mut r = 0
 }
 
-// The protocol of the connection now: 1 HTTP/1.1, 2 HTTP/2, 0 none.
+// The protocol of the connection now, or of the last one when the server
+// has closed it: 1 HTTP/1.1, 2 HTTP/2, 0 before the first.
 fn hc_protocol(c: *Hc) (r: i64) {
-    mut r = 0
-    if c.state >= 3 { mut r = c.proto }
+    mut r = c.proto
 }
 
 fn hc_fd(c: *Hc) (r: i64) {
