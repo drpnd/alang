@@ -107,13 +107,19 @@ fn bias_block(s: [f32], stride: i64, n: i64, bias: i64) (r: i64) {
 }
 
 // The cos and sin of a rotation at position pos: pair i turns by pos *
-// theta^(-i / den), for the first half pairs.
-fn rope_table(cs: [f32], sn: [f32], half: i64, den: f64, ln_theta: f64, pos: i64) (r: i64) {
+// theta^(-i / den), for the first half pairs (or by pos times the
+// rotation's own numbers, when it has them).
+fn rope_table(cs: [f32], sn: [f32], half: i64, den: f64, ln_theta: f64, freqs: i64, pos: i64) (r: i64) {
     let i: i64 = 0
     let posf: f64 = pos
     while i < half {
         let fi: f64 = i
-        let freq: f64 = exp64(0.0 - fi / den * ln_theta)
+        let freq: f64 = 0.0
+        if freqs != 0 {
+            mut freq = view([f64], freqs, half)[i]
+        } else {
+            mut freq = exp64(0.0 - fi / den * ln_theta)
+        }
         mut r = sincos(posf * freq)
         mut cs[i] = g_cos
         mut sn[i] = g_sin
@@ -130,7 +136,7 @@ fn rope_tables() (r: i64) {
         let b: i64 = 0
         while b < g_bn {
             let o: i64 = (s * g_bmax + b) * m
-            mut r = rope_table(g_rcos[o..o + m], g_rsin[o..o + m], g_ropes[s].half, g_ropes[s].den, g_ropes[s].ln_theta, g_bpos + b)
+            mut r = rope_table(g_rcos[o..o + m], g_rsin[o..o + m], g_ropes[s].half, g_ropes[s].den, g_ropes[s].ln_theta, g_ropes[s].freqs, g_bpos + b)
             mut b = b + 1
         }
         mut s = s + 1

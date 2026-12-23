@@ -165,7 +165,9 @@ struct Rope {
     half: i64,          // the pairs that turn
     fh: i64,            // ROPE_SPLIT: the second element of a pair lies fh further
     den: f64,
-    ln_theta: f64
+    ln_theta: f64,
+    freqs: i64          // 0, or the address of half f64: what pair i
+                        // turns by for a position, in place of the rule
 }
 
 let g_ropes: [Rope]
@@ -179,7 +181,7 @@ fn rope_new(kind: i64, half: i64, fh: i64, den: f64, ln_theta: f64) (r: i64) {
     }
     let i: i64 = 0
     while i < g_nropes {
-        if g_ropes[i].kind == kind && g_ropes[i].half == half && g_ropes[i].fh == fh && g_ropes[i].den == den && g_ropes[i].ln_theta == ln_theta {
+        if g_ropes[i].freqs == 0 && g_ropes[i].kind == kind && g_ropes[i].half == half && g_ropes[i].fh == fh && g_ropes[i].den == den && g_ropes[i].ln_theta == ln_theta {
             return i
         }
         mut i = i + 1
@@ -188,6 +190,23 @@ fn rope_new(kind: i64, half: i64, fh: i64, den: f64, ln_theta: f64) (r: i64) {
         mut r = fail("too many kinds of rotations")
     }
     mut g_ropes[g_nropes] = Rope { kind: kind, half: half, fh: fh, den: den, ln_theta: ln_theta }
+    if half > g_rope_m {
+        mut g_rope_m = half
+    }
+    mut g_nropes = g_nropes + 1
+    mut r = g_nropes - 1
+}
+
+// A new rotation whose pairs turn by the half numbers at freqs (f64) for
+// a position: its index.
+fn rope_new_freqs(kind: i64, half: i64, fh: i64, freqs: i64) (r: i64) {
+    if g_ropes.len == 0 {
+        mut g_ropes = make([Rope], 8)
+    }
+    if g_nropes >= g_ropes.len {
+        mut r = fail("too many kinds of rotations")
+    }
+    mut g_ropes[g_nropes] = Rope { kind: kind, half: half, fh: fh, den: 1.0, ln_theta: 0.0, freqs: freqs }
     if half > g_rope_m {
         mut g_rope_m = half
     }

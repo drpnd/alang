@@ -125,6 +125,38 @@ PRESETS.update({
                                               rope_interleave=False)),
 })
 
+
+
+def plain(**kw):
+    base = dict(
+        vocab_size=512, hidden_size=64, intermediate_size=128, num_hidden_layers=4,
+        num_attention_heads=4, num_key_value_heads=2, hidden_act="silu",
+        max_position_embeddings=4096, rms_norm_eps=1e-6, tie_word_embeddings=False,
+        rope_parameters={"rope_theta": 10000.0, "rope_type": "default"},
+    )
+    base.update(kw)
+    return base
+
+
+PRESETS.update({
+    "llama": ("llama", plain(head_dim=16)),
+    # Llama 3.1 and later: slow pairs turn slower; and the output layer is the embeddings
+    "llama3": ("llama", plain(tie_word_embeddings=True, rope_parameters={
+        "rope_theta": 500000.0, "rope_type": "llama3", "factor": 8.0, "low_freq_factor": 1.0,
+        "high_freq_factor": 4.0, "original_max_position_embeddings": 64})),
+    "llama-biases": ("llama", plain(attention_bias=True, num_key_value_heads=4, hidden_act="gelu_pytorch_tanh")),
+    "mistral": ("mistral", plain(sliding_window=6)),
+    "qwen2": ("qwen2", plain(use_sliding_window=True, sliding_window=7, max_window_layers=2)),
+    "qwen3": ("qwen3", plain(head_dim=24, num_key_value_heads=4)),
+    # GLM-4.5: half of a head turns; experts from the second layer on
+    "glm4": ("glm4_moe", plain(head_dim=16, num_attention_heads=6, num_key_value_heads=2, attention_bias=True,
+                               moe_intermediate_size=32, num_experts_per_tok=3, n_shared_experts=1,
+                               n_routed_experts=8, routed_scaling_factor=1.0, n_group=1, topk_group=1,
+                               first_k_dense_replace=1, norm_topk_prob=True, use_qk_norm=True, rms_norm_eps=1e-5,
+                               rope_parameters={"rope_theta": 10000.0, "rope_type": "default",
+                                                "partial_rotary_factor": 0.5})),
+})
+
 # ------------------------------------------------------------ the weights
 
 
@@ -287,6 +319,15 @@ def build(kind, cfg):
         for key in ("indexer_types", "mlp_layer_types"):
             if getattr(conf, key, None) is not None:
                 config[key] = list(getattr(conf, key))
+        return model, config, "model."
+    if kind in ("llama", "mistral", "qwen2", "qwen3", "glm4_moe"):
+        classes = {"llama": ("LlamaConfig", "LlamaForCausalLM"), "mistral": ("MistralConfig", "MistralForCausalLM"),
+                   "qwen2": ("Qwen2Config", "Qwen2ForCausalLM"), "qwen3": ("Qwen3Config", "Qwen3ForCausalLM"),
+                   "glm4_moe": ("Glm4MoeConfig", "Glm4MoeForCausalLM")}[kind]
+        conf = getattr(tf, classes[0])(**cfg)
+        model = getattr(tf, classes[1])(conf)
+        config = dict(cfg)
+        config.update({"architectures": [classes[1]], "model_type": kind, "dtype": "bfloat16"})
         return model, config, "model."
     raise SystemExit(f"hf_model.py: unknown kind {kind}")
 
