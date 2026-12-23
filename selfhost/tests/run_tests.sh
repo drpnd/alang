@@ -6567,6 +6567,74 @@ fn main() (r: i64) {
     mut r = 0
 }' "line 4: an if on a secret, in pick<i64>"
 
+# A call of a generic function in a template gives its result with the
+# types of the arguments and of the place: [K] for one(x) of a K, [V] for
+# room(n) where a [V] goes (it was [T], of the callee, before).
+compile_and_run "generic_call_in_template" 'fn one<T>(x: T) (r: [T]) { let s = make([T], 1) mut s[0] = x mut r = s }
+fn room<T>(n: i64) (r: [T]) { make([T], n) }
+fn wrap<K>(x: K) (r: [K]) { one(x) }
+fn zeros<V: Numeric>(n: i64) (r: [V]) { let s: [V] = room(n) mut r = s }
+fn opt<T>(x: T) (r: Option<T>) { Some(x) }
+fn both<A, B>(a: A, b: B) (r: bool) { is_some(opt(a)) && is_some(opt(b)) }
+fn main() (r: i64) {
+    println(wrap("a")[0])
+    let z: [f64] = zeros(3)
+    println(z.len)
+    println(both(1, "x"))
+    mut r = 0
+}' "a 3 true"
+
+echo "--- hash(x) and region_arena() ---"
+# hash(x) of a whole number, a bool or a string, and of a type parameter
+# that is Hashable: equal values, equal hashes (lib/map.al)
+compile_and_run "hash_values" 'fn h<K: Hashable>(k: K) (r: u64) { hash(k) }
+fn main() (r: i64) {
+    println(hash(0))
+    println(hash(1))
+    println(hash("abc"))
+    println(h("abc") == hash(str_cat("ab", "c")))
+    println(h(true) == hash(1))
+    let b: u8 = 200
+    println(hash(b) == h(200))
+    println(hash("abc") != hash("abd"))
+    mut r = 0
+}' "0 11400714820970677676 5083123609469754586 true true true true"
+compile_fails "hash_float" 'fn main() (r: i64) { println(hash(1.5)) mut r = 0 }' \
+    "line 1: hash(x) is of a whole number, a bool or a string (Hashable), and this is: a float"
+compile_fails "hash_struct" 'struct P { x: i64 }
+fn main() (r: i64) { println(hash(P { x: 1 })) mut r = 0 }' \
+    "line 2: hash(x) is of a whole number, a bool or a string (Hashable), and this is: P"
+compile_fails "hash_two_values" 'fn main() (r: i64) { println(hash(1, 2)) mut r = 0 }' \
+    "line 1: hash(x) takes one value"
+compile_fails "hash_not_hashable" 'fn h<T: Display>(x: T) (r: u64) { hash(x) }
+fn main() (r: i64) { println(h(1)) mut r = 0 }' \
+    "line 1: the type parameter T may be a type without a hash (hash(x)); its constraints say what it has, as in <T: Hashable>"
+# region_arena(): the arena of the region block around it, which a
+# library takes memory from (lib/vec.al)
+compile_and_run "region_arena_works" 'fn take(a: *u8, n: i64) (r: i64) { __arena_take(i64(a), n) }
+fn main() (r: i64) {
+    let n = 0
+    region {
+        let a = region_arena()
+        let p = take(a, 64)
+        __mem_store(p, 42)
+        mut n = __mem_load(p)
+        region { mut n = n + i64(region_arena() != a) }
+    }
+    println(n)
+    mut r = 0
+}' "43"
+compile_fails "region_arena_outside" 'fn main() (r: i64) { let a = region_arena() mut r = 0 }' \
+    "line 1: region_arena() stands in a region { } block, whose arena it gives"
+compile_fails "region_arena_closure" 'fn main() (r: i64) {
+    region { let f = || region_arena() }
+    mut r = 0
+}' "line 2: region_arena() stands in a region { } block, whose arena it gives (a closure in the block has none)"
+compile_fails "region_arena_argument" 'fn main() (r: i64) { region { let a = region_arena(1) } mut r = 0 }' \
+    "line 1: region_arena() takes nothing"
+region_error arena_leaves 'let keep: *u8 = 0
+region { let a = region_arena() mut keep = a }' 'line 4: .*so it cannot go into a variable from outside the region'
+
 # const NAME = VALUE and const NAME: TYPE = VALUE at the top of a file: a
 # name for a value, which is that value wherever the name stands (parser.al,
 # "Constants and globals").  A whole number, a character, true or false, a

@@ -1820,6 +1820,8 @@ fn ck_public_name(nd: i64, name: i64, args: i64) (r: i64)
     if my_str_eq(name, "str_of_u64") == 1 { mut r = "__str_fmt_u64" + 0 }
     if my_str_eq(name, "str_of_f64") == 1 { mut r = "__str_fmt_f64" + 0 }
     if my_str_eq(name, "str_of_f32") == 1 { mut r = "__str_fmt_f32" + 0 }
+    if my_str_eq(name, "hash") == 1 { mut r = "__hash" + 0 }
+    if my_str_eq(name, "region_arena") == 1 { mut r = "__region_arena" + 0 }
     if my_str_eq(name, "io_wait_read") == 1 { mut ev = 1 }
     if my_str_eq(name, "io_wait_write") == 1 { mut ev = 4 }
     if my_str_eq(name, "io_wait_read_until") == 1 { mut until = 1 }
@@ -1871,6 +1873,9 @@ fn builtin_warn(name: i64, line: i64) (r: i64)
     }
     if my_str_eq(name, "__size_of") == 1 { mut low = 1 }
     if g_prelude_on > 0 || g_test_runner == 1 { mut low = 1 }
+    // a copy of a generic function or type is read again where it is
+    // made, but the text is that of its declaration, warned about once
+    if g_gx_on == 1 { mut low = 1 }
     if low == 0 {
         mut g_bi_warned = 1
         mut r = warn_at(line, "a program does not call builtins itself, but the libraries and the names without __ (docs/guide/builtins.md, \"For programs\"); this one is", name)
@@ -2003,7 +2008,11 @@ fn ck_call(nd: i64) (r: i64)
         if my_str_eq(name, "__coro_create") + my_str_eq(name, "__call_fn") > 0 { mut r = ck_gen_fn_arg(args, line) }
         mut r = ck_args(args, -1, name, line)
         mut r = TY_ANY
-        if __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' {
+        if my_str_eq(name, "__hash") == 1 {
+            mut r = ck_hash(nd, args, line)
+        } else if my_str_eq(name, "__region_arena") == 1 {
+            mut r = ck_region_arena(args, line)
+        } else if __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' {
             mut r = rp_builtin(name)
             mut r = ck_builtin_args(name, args)
             mut r = ck_builtin(name, args)
@@ -2072,6 +2081,47 @@ fn ck_os_args(nd: i64, args: i64, line: i64) (r: i64)
     put_name(nd, "__os_args")
     mut g_ck_args = 1
     mut r = ty_slice(TY_STR)
+}
+
+// __hash(x), hash(x) in a program: a u64 that equal values share, of a
+// whole number, a bool or a string, the types of Hashable.  Of a string
+// the call becomes one of the builtin __hash_str, which hashes its bytes;
+// dfvm_hash writes the others.  In a template, x may be a value of a type
+// parameter that is Hashable.
+fn ck_hash(nd: i64, args: i64, line: i64) (r: i64)
+{
+    let t: i64 = 0
+    let e: i64 = 0
+    mut r = TY_U64
+    if args == 0 {
+        mut e = error_at(line, "hash(x) takes one value: a whole number, a bool or a string", 0)
+    } else if ast_field(args, g_ast_b) > 0 {
+        mut e = error_at(line, "hash(x) takes one value: a whole number, a bool or a string", 0)
+    } else {
+        mut t = ty_at(ast_field(args, g_ast_a))
+        if ty_kind(t) == TYK_PARAM {
+            if g_ck_tmpl == 1 { mut e = ck_tp_op(line, t, GK_HASH, "a hash (hash(x))", "Hashable") }
+        } else if t == TY_STR {
+            put_name(nd, "__hash_str")
+        } else if ty_is_int(t) == 0 && t != TY_BOOL && ty_is_any(t) == 0 {
+            mut e = error_at(line, "hash(x) is of a whole number, a bool or a string (Hashable), and this is", ty_name(t))
+        }
+    }
+}
+
+// region_arena(): the arena of the innermost region block around the call,
+// for a library that takes its memory from there (__arena_take), as make
+// does in the block.  The type *u8 holds an address, so the region check
+// keeps what is made of it in the block (ck_rof_call).  A closure has no
+// region of its own, as its make takes the heap.
+fn ck_region_arena(args: i64, line: i64) (r: i64)
+{
+    let e: i64 = 0
+    if args > 0 { mut e = error_at(line, "region_arena() takes nothing and gives the arena of the region block around it", 0) }
+    if g_ck_rgn <= g_ck_floor {
+        mut e = error_at(line, "region_arena() stands in a region { } block, whose arena it gives (a closure in the block has none)", 0)
+    }
+    mut r = ty_make(TYK_PTR, TY_U8, "*u8")
 }
 
 // A call of the route name: it takes the value that its handlers take, and
@@ -2703,6 +2753,7 @@ fn ck_rof_call(e: i64) (r: i64)
     mut name = ast_field(e, g_ast_val)
     mut bits = ck_rbits(ty_at(e), 0)
     if ck_rstr(name) > 0 { mut r = g_ck_rgn }
+    if my_str_eq(name, "__region_arena") == 1 { mut r = g_ck_rgn }
     mut s = ck_find_slot(name)
     if s < 0 { mut s = ck_find(name) }
     if s >= 0 {

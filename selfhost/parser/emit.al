@@ -636,6 +636,8 @@ fn bi_init() (r: i64)
     mut r = bi(BI_IO_WAIT, "__io_wait", 2, 0)
     // 183: waiting for a descriptor until a time of clock_ns
     mut r = bi(BI_IO_WAIT_UNTIL, "__io_wait_until", 3, 0)
+    // 184: the hash of the bytes of a string (__hash of a string)
+    mut r = bi(BI_HASH_STR, "__hash_str", 1, 0)
     mut r = bi(BI_CHAN_TAKE, "__chan_take", 1, 0)
     mut r = bi(BI_CHAN_SEND_N, "__chan_send_n", 3, 0)
     mut r = bi(BI_CHAN_RECV_N, "__chan_recv_n", 3, 0)

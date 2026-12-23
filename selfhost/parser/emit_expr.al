@@ -1326,6 +1326,8 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
             if my_str_eq(name, "__syscall") == 1 { mut kind = 5 }
             if my_str_eq(name, "__free_slice") == 1 { mut kind = 6 }
             if my_str_eq(name, "__os_args") == 1 { mut kind = 7 }
+            if my_str_eq(name, "__hash") == 1 { mut kind = 8 }
+            if my_str_eq(name, "__region_arena") == 1 { mut kind = 9 }
         }
     }
     if kind > 0 {
@@ -1337,6 +1339,8 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
         if kind == 4 { mut need = 3 }
         if kind == 6 { mut need = 1 }
         if kind == 7 { mut need = 0 }
+        if kind == 8 { mut need = 1 }
+        if kind == 9 { mut need = 0 }
         if kind == 5 {
             if n < 1 { mut need = 1 }
             if n > 7 { mut need = 7 }
@@ -1385,11 +1389,38 @@ fn dfvm_mem_call(name: i64, first_arg: i64, want: i64) (r: i64)
                 mut r = dfvm_push_name("os.argv")
                 mut g_dfvm_left = 1
             }
+            if kind == 8 {
+                mut r = dfvm_hash(dfvm_arg(first_arg, 0))
+                mut g_dfvm_left = 1
+            }
+            if kind == 9 {
+                // region_arena(): the arena of the innermost region block
+                mut r = dfvm_push_name(dfvm_rgn_name(g_dfvm_rgn))
+                mut g_dfvm_left = 1
+            }
         }
         mut r = 1
     } else {
         mut r = 0
     }
+}
+
+// __hash(x) of a whole number or a bool x (that of a string is the builtin
+// hash_str, ck_hash): x times 2^64 / the golden ratio, whose high half is
+// then folded into its low half, as rt_hash_str ends.  The product goes
+// through the hidden local __hash.x, since the stack has no dup.
+fn dfvm_hash(a: i64) (r: i64)
+{
+    mut r = dfvm_expr(a)
+    mut r = dfvm_ins_i64(0x9e3779b97f4a7c15)
+    mut r = dfvm_ins(INS_I64_MUL)
+    mut r = dfvm_temp("__hash.x")
+    mut r = dfvm_assign("__hash.x")
+    mut r = dfvm_push_name("__hash.x")
+    mut r = dfvm_push_name("__hash.x")
+    mut r = dfvm_ins_i64(32)
+    mut r = dfvm_ins(INS_I64_SHR_U)
+    mut r = dfvm_ins(INS_I64_XOR)
 }
 
 // The name "__dfvm_fN" of the hidden local that keeps the function value

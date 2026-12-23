@@ -142,7 +142,8 @@ one argument
 | memory | `make`, `free`, slices, `region { }`; `sys_mem_peak()` (most held, bytes) |
 | time, random | `time_clock_ns()` (to measure), `time_now_ns()` (since 1970, UTC) of `lib/time.al`; `sys_random(buf)` (`true`: random bytes of the kernel in `buf`) of `lib/sys.al` |
 | files | `lib/os.al`: `os_open(path)`, `os_create(path)`, `os_read(fd, buf)`, `os_write(fd, bytes)`, `os_write_str(fd, s)`, `os_read_file(path)`, `os_close(fd)`, `os_seek_end(fd, 0)`, `os_sync(fd)`, `os_stdout()` |
-| regions | `region { ... }`: `make` and new strings in the block go back at its end (also at `return`, `break`, `continue`); what may be its memory cannot leave it, numbers can |
+| regions | `region { ... }`: `make` and new strings in the block go back at its end (also at `return`, `break`, `continue`); what may be its memory cannot leave it, numbers can; `vec_in(region_arena())` and `map_in(region_arena())` make a list or map in it |
+| lists, maps, sets | `lib/vec.al`: `let v: *Vec<i64> = vec_new()`, `vec_push(v, x)`, `vec_pop(v)` (an `Option`), `vec_get(v, i)`, `vec_items(v)` (a `[T]` for `for`), `vec_sort(v, \|a: i64, b: i64\| a < b)`; `lib/map.al`: `let m: *Map<string, i64> = map_new()`, `map_put(m, k, v)`, `map_get(m, k)` (an `Option`), `map_get_or(m, k, d)`, `map_remove`, `map_keys(m)`, `map_values(m)` in the order they came; `lib/set.al`: `set_add`, `set_has`; keys are whole numbers, `bool` or strings, hashed by `hash(x)` |
 | print | `println(x)`, `print(x)` of numbers, floats (shortest exact digits), `bool`s (`true`, `false`) and strings |
 | strings | `a == b`; `lib/str.al`: `str_len`, `str_cmp`, `str_at`, `str_cat`, `str_of_int`, `str_of_f64`, `str_bytes`, `str_find` (new strings go back with `str_free(s)`) |
 | imports | `import "lib/json.al"`, `import "src/util.al"`: next to the importing file, then the folder the compiler runs in, then `$ALANG_HOME`; each file once |

@@ -2142,6 +2142,27 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
 }
 // <<< the text of numbers
 
+// hash_str of the string s: what rt_hash_str of dfvm_rt.al gives.
+fn dfvm_hash_str(sg: i64, s: i64) (r: i64)
+{
+    let p: i64 = 0
+    let i: i64 = 0
+    let c: i64 = 0
+    mut r = 0
+    if s != 0 {
+        mut p = __mem_load(sg + 72) + s
+        mut r = 0xcbf29ce484222325
+        mut c = __byte_load(p, 0)
+        while c != 0 {
+            mut r = (r ^ c) * 0x100000001b3
+            mut i = i + 1
+            mut c = __byte_load(p, i)
+        }
+        mut r = r * 0x9e3779b97f4a7c15
+        mut r = r ^ ((r >> 32) & 0xffffffff)
+    }
+}
+
 fn dfvm_op_call_builtin(sg: i64) (r: i64)
 {
     let bc: i64 = 0
@@ -2180,6 +2201,8 @@ fn dfvm_op_call_builtin(sg: i64) (r: i64)
             mut r = dfvm_op_bounds_fail()
         } else if bid == BI_FSQRT {
             mut r = dfvm_push(dfvm_fsqrt(dfvm_pop()))
+        } else if bid == BI_HASH_STR {
+            mut r = dfvm_push(dfvm_hash_str(sg, dfvm_pop()))
         } else {
             if bid >= BI_MEM_LOAD_F32 {
                 if bid <= BI_MEM_LOAD_BF16 { mut r = dfvm_op_mem_float(bid) }

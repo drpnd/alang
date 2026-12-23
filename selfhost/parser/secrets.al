@@ -1478,7 +1478,7 @@ fn ct_builtin(nd: i64, name: i64, all: i64) (r: i64)
         mut known = 1
         mut r = all & 1
     }
-    if my_str_eq(name, "rotl") + my_str_eq(name, "min") + my_str_eq(name, "max") + my_str_eq(name, "hadd") + my_str_eq(name, "hmax") + my_str_eq(name, "dot4") + my_str_eq(name, "sum") + my_str_eq(name, "len") + my_str_eq(name, "__size_of") + my_str_eq(name, "__f64_bits") + my_str_eq(name, "__f64_from_bits") + my_str_eq(name, "__f2i") + my_str_eq(name, "__i2f") + my_str_eq(name, "__fadd") + my_str_eq(name, "__fsub") + my_str_eq(name, "__fmul") > 0 {
+    if my_str_eq(name, "rotl") + my_str_eq(name, "min") + my_str_eq(name, "max") + my_str_eq(name, "hadd") + my_str_eq(name, "hmax") + my_str_eq(name, "dot4") + my_str_eq(name, "sum") + my_str_eq(name, "len") + my_str_eq(name, "__size_of") + my_str_eq(name, "__f64_bits") + my_str_eq(name, "__f64_from_bits") + my_str_eq(name, "__f2i") + my_str_eq(name, "__i2f") + my_str_eq(name, "__fadd") + my_str_eq(name, "__fsub") + my_str_eq(name, "__fmul") + my_str_eq(name, "__hash") + my_str_eq(name, "__region_arena") > 0 {
         mut known = 1
         mut r = all & 1
         if my_str_eq(name, "len") == 1 { mut r = 0 }
@@ -1495,7 +1495,7 @@ fn ct_builtin(nd: i64, name: i64, all: i64) (r: i64)
     }
     if known == 0 {
         if (all & 1) == 1 { mut r = ct_leak(nd, vc_cat3("a secret goes to ", name, ", which the checker does not follow")) }
-        if (all & 2) == 2 && (my_str_eq(name, "print") + my_str_eq(name, "println") + my_str_eq(name, "puts") + my_str_eq(name, "__print_str") + my_str_eq(name, "__print_str_ln") + my_str_eq(name, "__str_len") + my_str_eq(name, "__str_eq") + my_str_eq(name, "__str_cmp") + my_str_eq(name, "__str_cat") > 0) {
+        if (all & 2) == 2 && (my_str_eq(name, "print") + my_str_eq(name, "println") + my_str_eq(name, "puts") + my_str_eq(name, "__print_str") + my_str_eq(name, "__print_str_ln") + my_str_eq(name, "__str_len") + my_str_eq(name, "__str_eq") + my_str_eq(name, "__str_cmp") + my_str_eq(name, "__str_cat") + my_str_eq(name, "__hash_str") > 0) {
             mut r = ct_leak(nd, vc_cat3("a secret goes to ", name, ", which the checker does not follow"))
         }
         mut r = all

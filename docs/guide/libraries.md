@@ -14,6 +14,7 @@ that before you use one.
 | `lib/time.al` | clocks | |
 | `lib/sys.al` | the system and the processor, random bytes, memory held | |
 | `lib/buf.al` | byte buffers that grow | |
+| `lib/vec.al`, `lib/map.al`, `lib/set.al` | `Vec<T>`, a list that grows; `Map<K, V>`, a hash map; `Set<T>` | vec; map |
 | `lib/json.al` | JSON read into a tape of nodes, and written into buffers | buf |
 | `lib/net.al` | TCP sockets for coroutines, IPv4 and IPv6, access lists | |
 | `lib/udp.al` | UDP sockets: datagrams to and from any address | net |
@@ -60,7 +61,8 @@ with a tape or a state of its own; `lib/tests/threads_test.al` does that
 on every processor. Most other libraries keep a little in globals (an
 error text, tables made on first use): use them from one thread, or ask.
 
-Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-system) · [Buffers and text](#buffers-and-text) · [JSON](#json) ·
+Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-system) · [Buffers and text](#buffers-and-text) ·
+[Lists, maps and sets](#lists-maps-and-sets) · [JSON](#json) ·
 [Networks](#networks) · [The HTTP client](#the-http-client) · [Mail](#mail) · [QUIC](#quic) · [Processes](#processes) ·
 [Messages and graphs](#messages-and-graphs) ·
 [Hashes and encryption](#hashes-and-encryption) ·
@@ -146,6 +148,89 @@ The functions take its address, a `*Buf`. Every function that adds gives
 Build output in a buffer and write it with one `os_write(os_stdout(),
 buf_view(b))` (`lib/os.al`): that is faster than many `print` calls, and
 the strings of `str_cat` need not be given back one by one.
+
+## Lists, maps and sets
+
+`Vec<T>` is a list of values of any type that grows, `Map<K, V>` a hash
+map from keys to values, and `Set<T>` a set; they are generic structs
+([language](language.md#generic-structs-and-enums)), so a `Vec<Point>` holds `Point`s and
+`map_get` of a `Map<string, i64>` gives an `Option<i64>`. Each lives
+behind an address, which the functions take: `vec_new()`, `map_new()` and
+`set_new()` make an empty one, and the type comes from the place it goes
+to, as for any generic value.
+
+```alang
+import "lib/vec.al"
+import "lib/map.al"
+
+fn main() {
+    let words: *Vec<string> = vec_new()
+    for w in ["to", "be", "or", "not", "to", "be"] { vec_push(words, w) }
+    let count: *Map<string, i64> = map_new()
+    for w in vec_items(words) {
+        map_put(count, w, map_get_or(count, w, 0) + 1)
+    }
+    for i in 0..map_len(count) {
+        print(map_keys(count)[i])
+        print(" ")
+        println(map_values(count)[i])          // to 2, be 2, or 1, not 1
+    }
+    vec_sort(words, |a: string, b: string| str_cmp(a, b) < 0)
+    println(vec_get(words, 0))                 // be
+    vec_free(words)
+    map_free(count)
+}
+```
+
+```output
+to 2
+be 2
+or 1
+not 1
+be
+```
+
+| `lib/vec.al` | |
+|---|---|
+| `vec_new()`, `vec_from(xs)`, `vec_free(v)` | an empty `*Vec<T>`, one with the values of the slice `xs`; give the memory back |
+| `vec_push(v, x)`, `vec_extend(v, xs)`, `vec_insert(v, i, x)` | add at the end, add a slice, add at place `i` (0 to the length) |
+| `vec_pop(v)`, `vec_last(v)`, `vec_remove(v, i)` | the last value as an `Option<T>`, taken or left; take value `i` out |
+| `vec_get(v, i)`, `vec_set(v, i, x)`, `vec_len(v)`, `vec_clear(v)` | value `i`; set it; the number of values; empty the list |
+| `vec_items(v)` | the values as a `[T]`, for `for x in` and for a function that takes a slice; it shares the memory of the `Vec` and is good until the next push |
+| `vec_sort(v, less)` | sort with `less(a, b)`, true when `a` goes first; equal values keep their order |
+| `vec_reserve(v, n)` | room for `n` more values |
+
+| `lib/map.al` (keys: whole numbers, `bool`, strings) | |
+|---|---|
+| `map_new()`, `map_free(m)` | an empty `*Map<K, V>`; give the memory back |
+| `map_put(m, k, v)` | `v` as the value of `k`; the value `k` had before, as an `Option<V>` |
+| `map_get(m, k)`, `map_get_or(m, k, d)`, `map_has(m, k)` | the value as an `Option<V>`; the value or `d`; whether there is one |
+| `map_remove(m, k)` | the value as an `Option<V>`, which leaves the map with `k` |
+| `map_len(m)`, `map_keys(m)`, `map_values(m)`, `map_index(m, k)` | the number of entries; the keys and the values as slices, in the order they came; the place of `k` in them, or -1 |
+| `map_clear(m)` | no entries, the room kept |
+
+`lib/set.al` has `set_new()`, `set_add(s, x)` (true when `x` is new),
+`set_has`, `set_remove` (true when it was there), `set_len`, `set_items`
+(a slice), `set_clear` and `set_free`.
+
+- Keys are the same when `==` says so: strings by their bytes. The hash
+  is `hash(k)` of the language ([builtins](builtins.md#for-programs)),
+  the same in every run, so a run gives the same order and takes the same
+  time every time. Keys that people you do not trust choose can make it
+  slow.
+- The entries of a map keep the order they came in. A remove moves the
+  last entry into the place of the one that leaves, so after removes the
+  order is no longer that of the puts.
+- The slices of `vec_items`, `map_keys` and `map_values` are the memory of
+  the collection: a change of one of their values is a change in the
+  collection, and after the next push or put they may be stale.
+- An index outside the list stops the program with the line in
+  `lib/vec.al` and the numbers, as an index outside a slice does.
+- In a `region { }` block, `vec_in(region_arena())`, `map_in(...)` and
+  `set_in(...)` make one whose memory comes from the region and goes back
+  with it, as `make`'s does there ([language](language.md#regions)); the
+  compiler keeps it inside the block.
+- A collection is for one thread at a time.
 
 ## JSON
 
@@ -1159,8 +1244,7 @@ of 64 bits takes 217 ms to make and 26 ms to check on ristretto255 (G1:
 Write these yourself, or ask for them in the repository:
 
 - TLS 1.2; the server side of HTTP/2; WebSocket over HTTP/2; HTTP/3;
-- hash tables, sorted maps, sorting (a slice and a loop, or an array of
-  keys and `__mem_load`);
+- sorted maps (a `Map` and `vec_sort` of its keys);
 - formatting floats as text (`print_fixed` in
   [language](language.md#floats)), parsing numbers from text (a loop over
   the digits, see `atoi` in `lib/tests/http_test.al`);

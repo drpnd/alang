@@ -515,6 +515,13 @@ fn ck_gen_call(nd: i64, f: i64, args: i64, name: i64, line: i64, want: i64) (r: 
     if g_ck_tmpl == 1 || open == 1 || __mem_load(g_gn_bad + g * 8) == 1 {
         // in a template, or after an error: no copy
         mut r = ck_gen_loose(f, args, name, line)
+        // in a template, the result with the types that the arguments
+        // and the place give, such as [K] for map_keys(m) of a *Map<K, V>
+        if g_ck_tmpl == 1 {
+            mut r = TY_ANY
+            if g_gn_conflict == 0 && __mem_load(g_gn_bad + g * 8) == 0 { mut r = gn_tmpl_type(g, ck_ret_type(ast_field(f, g_ast_b)), binds, line, 0) }
+            mut g_gn_conflict = 0
+        }
     } else if g_gn_conflict != 0 {
         mut s = str_join(str_join(str_join(str_join("the type parameter ", g_gn_conflict), " is "), ty_name(g_gn_have)), " by one argument and ")
         mut s = str_join(str_join(s, ty_name(g_gn_other)), " by another")
@@ -530,6 +537,60 @@ fn ck_gen_call(nd: i64, f: i64, args: i64, name: i64, line: i64, want: i64) (r: 
         put_name(nd, ast_field(f, g_ast_val))
         if f < g_ck_ncall_cap { __mem_store(g_ck_ncall + f * 8, __mem_load(g_ck_ncall + f * 8) + 1) }
         mut r = ck_call_node(f, args, name, line)
+    }
+}
+
+// In a template: the type t of the generic declaration g, which a call
+// of it gives, with its type parameters standing for the types at binds
+// (which may be type parameters of the template), for the call at line;
+// TY_ANY when one of them has no type, or when the type is one that this
+// does not take apart (a function type).
+fn gn_tmpl_type(g: i64, t: i64, binds: i64, line: i64, depth: i64) (r: i64)
+{
+    let k: i64 = 0
+    let i: i64 = 0
+    let s: i64 = 0
+    let ap: i64 = 0
+    let np: i64 = 0
+    let a: i64 = 0
+    let a2: i64 = 0
+    let same: i64 = 1
+    mut r = t
+    mut k = ty_kind(t)
+    if depth > 16 {
+        mut r = TY_ANY
+    } else if k == TYK_PARAM {
+        mut i = gn_tp_index(g, ty_of(t))
+        if i >= 0 {
+            mut r = __mem_load(binds + i * 8)
+            if r == 0 { mut r = TY_ANY }
+        }
+    } else if k == TYK_PTR || k == TYK_CHAN || k == TYK_STREAM || k == TYK_SLICE {
+        mut s = gn_tmpl_type(g, ty_of(t), binds, line, depth + 1)
+        if s == TY_ANY {
+            mut r = TY_ANY
+        } else if s != ty_of(t) {
+            if k == TYK_PTR { mut r = ty_make(TYK_PTR, s, str_join("*", ty_name(s))) }
+            if k == TYK_CHAN { mut r = ty_make(TYK_CHAN, s, ty_join("chan", s)) }
+            if k == TYK_STREAM { mut r = ty_make(TYK_STREAM, s, ty_join("stream", s)) }
+            if k == TYK_SLICE { mut r = ty_slice(s) }
+        }
+    } else if k == TYK_APP {
+        mut ap = gt_app_of(t)
+        mut np = __mem_load(g_ap_np + ap * 8)
+        mut a = __mem_load(g_ap_args + ap * 8)
+        mut a2 = malloc(np * 8 + 8)
+        while i < np {
+            mut s = gn_tmpl_type(g, __mem_load(a + i * 8), binds, line, depth + 1)
+            if s == TY_ANY { mut same = -1 }
+            if s != __mem_load(a + i * 8) && same == 1 { mut same = 0 }
+            __mem_store(a2 + i * 8, s)
+            mut i = i + 1
+        }
+        if same == -1 { mut r = TY_ANY }
+        if same == 0 { mut r = gt_app(__mem_load(g_ap_name + ap * 8), a2, np, line) }
+    } else if k == TYK_FN {
+        if gn_open(t) == 1 { mut r = TY_ANY }
     }
 }
 
@@ -1258,6 +1319,7 @@ fn ck_gen_pattern(c: i64, v: i64, t: i64) (r: i64)
 const GK_INT = 1
 const GK_NUM = 3
 const GK_EQ = 15
+const GK_HASH = 13          // whole numbers, bool and strings: Hashable
 const GK_ANY = 31
 const GK_ARITH = 32         // with the kinds an operation needs: arithmetic,
                             //   which Numeric alone gives (not Comparable)
@@ -1296,7 +1358,7 @@ fn gn_cons_kinds(c: i64) (r: i64)
     mut r = GK_ANY
     if c & 1 != 0 { mut r = r & GK_NUM }
     if c & 2 != 0 { mut r = r & GK_NUM }
-    if c & 4 != 0 { mut r = r & 13 }
+    if c & 4 != 0 { mut r = r & GK_HASH }
     if c & 8 != 0 { mut r = r & GK_EQ }
 }
 

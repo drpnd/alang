@@ -62,6 +62,28 @@ fn rt_str_len(s: i64) (r: i64)
     }
 }
 
+// The hash of the bytes of s (__hash of a string): FNV-1a of 64 bits,
+// whose bits are mixed once more, so that the low bits and the high bits
+// of the hash both depend on every byte; 0 for the string 0, which is no
+// string.  The interpreter of the compiler computes the same (interp.al).
+fn rt_hash_str(s: i64) (r: i64)
+{
+    let i: i64 = 0
+    let c: i64 = 0
+    mut r = 0
+    if s != 0 {
+        mut r = 0xcbf29ce484222325
+        mut c = __byte_load(s, 0)
+        while c != 0 {
+            mut r = (r ^ c) * 0x100000001b3
+            mut i = i + 1
+            mut c = __byte_load(s, i)
+        }
+        mut r = r * 0x9e3779b97f4a7c15
+        mut r = r ^ ((r >> 32) & 0xffffffff)
+    }
+}
+
 // Byte number i of s.
 fn rt_str_at(s: i64, i: i64) (r: i64)
 {

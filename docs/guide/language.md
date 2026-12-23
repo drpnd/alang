@@ -743,7 +743,7 @@ one of those types has.
 |---|---|---|
 | `Numeric` | whole numbers and floats | `+ - * /`, `-x`, `< <= > >=`, `== !=`, `T(x)`, `print` |
 | `Comparable` | whole numbers and floats | `< <= > >=`, `== !=`, `print` |
-| `Hashable` | whole numbers, `bool`, `string` | `== !=`, `print` |
+| `Hashable` | whole numbers, `bool`, `string` | `== !=`, `hash(x)`, `print` |
 | `Display` | whole numbers, floats, `bool`, `string` | `print`, `println`, `== !=` |
 
 `T: Numeric + Hashable` is a whole number, which has `%` and the bitwise
@@ -1209,8 +1209,12 @@ error: line 7: this value may be memory of the region around it, which goes back
 ```
 
 What a function called from the block makes comes from the heap, as
-outside: only the code written in the block takes the arena. Regions may
-be nested; each gives back its own. The check does not follow an address
+outside: only the code written in the block takes the arena, unless the
+block gives a function the arena itself. `region_arena()` is the arena
+of the innermost region around it, which `vec_in`, `map_in` and `set_in`
+take ([libraries](libraries.md#lists-maps-and-sets)): the list or map that
+they make lives in the region, and the compiler keeps it there as it
+keeps what `make` gave. Regions may be nested; each gives back its own. The check does not follow an address
 that went through an `i64`, or what a function keeps of an address that
 it was given: as with `free`, that is yours to get right.
 

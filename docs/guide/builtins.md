@@ -20,7 +20,8 @@ all, as a reference.
 | coroutines and schedulers | `coro_new(f, args...)`, `coro_resume(c)`, `coro_done(c)`, `coro_self()`; `sched_new()`, `sched_spawn(q, c)`, `sched_workers(q, n)`, `sched_run(q)`; `io_wait_read(fd)`, `io_wait_write(fd)` in a coroutine, and with a limit `io_wait_read_for(fd, ms)`, `io_wait_write_for(fd, ms)`, `io_wait_read_until(fd, t)`, `io_wait_write_until(fd, t)` (0 when the time came first) |
 | loops over all processors, atomic memory | `par_for(n, f, ctx)`, `par_workers()`, `par_set_workers(n)`; `atomic_load`, `atomic_store`, `atomic_add`, `atomic_swap`, `atomic_cas`, `fence` |
 | networks, buffers, JSON, HTTP, processes | `lib/net.al`, `lib/buf.al`, `lib/json.al`, `lib/http.al`, `lib/proc.al` ([libraries](libraries.md)) |
-| memory | `make(T)`, `make([T], n)`, `free`, slices and `region { }` ([language](language.md#memory)) |
+| memory | `make(T)`, `make([T], n)`, `free`, slices and `region { }` ([language](language.md#memory)); `region_arena()`, the arena of the region block around it, for `vec_in`, `map_in` and `set_in` ([libraries](libraries.md#lists-maps-and-sets)) |
+| hashes of keys | `hash(x)`: a `u64` of a whole number, a `bool` or a string (`Hashable`), the same for equal values and in every run; `lib/map.al` hashes its keys with it |
 
 The names of the strings, channels, coroutines and the rest are the
 builtins of the table below under another name (`str_cat` is
@@ -149,6 +150,7 @@ A string is the address of bytes that end with a zero byte.
 | `__str_cat(a, b)` | a new string, `a` then `b` |
 | `__str_fmt_int(n)` | a new string with the digits of `n` |
 | `__str_fmt_u64(n)`, `__str_fmt_f64(x)`, `__str_fmt_f32(x)` | a new string with what `print` writes for a value of that type |
+| `__hash_str(s)` | the hash of the bytes of `s`: FNV-1a of 64 bits, mixed once more; `hash(s)` of a string |
 
 `__str_cat` and `__str_fmt_...` take new memory every time and never give
 it back. For text that is built often, use `lib/buf.al`
@@ -368,4 +370,5 @@ language:
 | `view([T], p, n)`, `make([T], n)` | slices ([language](language.md#slices)) |
 | `make(T)`, `free(p)`, `__size_of(T)` | a `T` in memory, and the bytes of one ([language](language.md#addresses)) |
 | `__alloc_record`, `__thread_start`, `__rt_data`, `__coro_switch`, `__bounds_fail` | used by the runtime and the compiler; not for programs |
+| `__hash(x)`, `__region_arena()` | `hash(x)` and `region_arena()` ([for programs](#for-programs)): `__hash` of a string is `__hash_str`, of a whole number or a `bool` a product and a shift |
 | `__mem_grow(pages)` | the web only: more memory for the module; the runtime of the web uses it for `__malloc` |

@@ -1788,6 +1788,14 @@ the heap, and so does a closure: only what is written in the block itself
 comes from the arena. Regions may be nested, and each one goes back at
 its own end. A kernel fn has no region.
 
+A library takes its memory from the region when the program gives it
+`region_arena()`, the arena of the innermost region block around the
+call, a `*u8` (an error outside a region block, and in a closure, whose
+`make` takes the heap). `lib/vec.al`, `lib/map.al` and `lib/set.al` do so
+with `vec_in(region_arena())` and the like, and take their pieces with
+`__arena_take`; what is made of the arena is the region's for the check
+above, so such a list cannot leave the block either.
+
 What must outlive the region is made before it, or copied out byte by
 byte, for example into a buffer of `lib/buf.al` made before the region.
 An arena starts with 256 bytes and grows by chunks that double up to
@@ -2478,7 +2486,7 @@ constraints after a colon, joined by `+`. They say which types it may be:
 |---|---|---|
 | `Numeric` | the whole numbers and the floats | `+ - * /`, `-x`, `T(x)`, `< <= > >=`, `== !=`, `print` |
 | `Comparable` | the whole numbers and the floats | `< <= > >=`, `== !=`, `print` |
-| `Hashable` | the whole numbers, `bool`, `string` | `== !=`, `print` |
+| `Hashable` | the whole numbers, `bool`, `string` | `== !=`, `hash(x)`, `print` |
 | `Display` | the whole numbers, the floats, `bool`, `string` | `print`, `println`, `== !=` |
 
     fn sum<T: Numeric>(s: [T]) (r: T) {
@@ -2508,6 +2516,16 @@ constraints after a colon, joined by `+`. They say which types it may be:
   Display`, nor `T: Comparable` to `U: Numeric`).
 - A string has no order (`<` on strings is an error), so it is not
   `Comparable`; `str_cmp` compares two strings.
+- `hash(x)` is a `u64` of a whole number, a `bool` or a string, and of a
+  value of a type parameter that is `Hashable`: two values that `==`
+  calls equal have the same hash, also of two types of whole numbers
+  (`hash(u8(7)) == hash(7)`), and it is the same in every run. A string
+  is hashed by its bytes. `lib/map.al` takes the hash of its keys this
+  way. Another type is an error: `hash(x) is of a whole number, a bool or
+  a string (Hashable), and this is: f64`.
+- A call of a generic function in a generic function gives its result
+  with the types of the arguments and the place: in `fn wrap<K>(x: K) (r:
+  [K]) { one(x) }`, the `[T]` of `fn one<T>(x: T) (r: [T])` is a `[K]`.
 - There are no constraints of the program's own (no traits). The names
   are words only here.
 

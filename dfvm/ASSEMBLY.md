@@ -446,6 +446,7 @@ and the names without `__` that the compiler turns into builtins
 | 175 | `random` | 176 | `mem_peak` | 177 | `os_fork` |
 | 178 | `os_exec` | 179 | `os_wait` | 180 | `os_dup2` |
 | 181 | `socket_sendto` | 182 | `socket_recvfrom` | 183 | `io_wait_until` |
+| 184 | `hash_str` | | | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name; 169 to 173 and 177 to 182 are system calls
@@ -502,6 +503,14 @@ every processor, and the interpreter has a copy of them.
 
 `str_eq` compares the bytes of two strings. 0, the address of no string,
 is the same as 0 only.
+
+`hash_str` gives a hash of the bytes of a string: FNV-1a of 64 bits (from
+0xcbf29ce484222325, each byte xored in and then times 0x100000001b3),
+times 0x9e3779b97f4a7c15, with its high 32 bits xored into the low ones;
+0 for the string 0. It is `hash(s)` of a string in alang. `hash(x)` of a
+whole number or a `bool` is no builtin: the compiler writes `x` times
+0x9e3779b97f4a7c15, with the same xor, so that two equal values have the
+same hash whatever their type.
 
 `fprint` prints the whole part of a
 float and a line end. `make_f64` builds the float of a literal from
@@ -1589,6 +1598,7 @@ scheduler are functions written in alang, in `selfhost/dfvm_rt.al`:
 | `str_at` | `@rt.str_at` | Byte number i of the string. |
 | `str_cmp` | `@rt.str_cmp` | -1, 0 or 1 as the first string sorts before, the same as, or after the second; bytes compare as numbers from 0 to 255. |
 | `str_cat` | `@rt.str_cat` | A new string: the first followed by the second. |
+| `hash_str` | `@rt.hash_str` | The hash of the bytes of the string (see "Builtins"). |
 | `str_fmt_int` | `@rt.str_fmt_int` | A new string: the number in decimal. |
 | `chan_create` | `@rt.chan_create` | A new, empty channel that holds up to the given number of values. |
 | `chan_send` | `@rt.chan_send` | Puts a value into the channel: 1; 0 when the channel is full, -1 when it is closed. |

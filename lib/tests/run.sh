@@ -14,7 +14,9 @@
 # (bbs_check.py), lib/ristretto255.al against RFC 9496 and a second
 # implementation (ristretto255_check.py), lib/zkp.al against a second
 # implementation on both groups (zkp_check.py), lib/blake2b.al
-# against hashlib (blake2b_check.py), lib/argon2.al against RFC 9106, a
+# against hashlib (blake2b_check.py), lib/vec.al, lib/map.al and
+# lib/set.al against Python's list and dict (collections_check.py; also in
+# the interpreter of the compiler), lib/argon2.al against RFC 9106, a
 # second implementation in Python (argon2_ref.py) and openssl
 # (argon2_check.py), lib/hpack.al against
 # the encoder and decoder of Go (hpack_check.py), all also as
@@ -87,7 +89,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp udp quic ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
+for t in collections json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255 zkp blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp udp quic ws waits timeouts threads wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -116,6 +118,18 @@ for t in json net sha256 ed25519 p256 mldsa aes pubkey bls12381 bbs ristretto255
         python3 "$ROOT/lib/tests/x509_check.py" "$WORK/x509_test" || fails=$((fails + 1))
     elif [ "$t" = dns ]; then
         python3 "$ROOT/lib/tests/dns_check.py" "$WORK/dns_test" "$((PORT + 14))" || fails=$((fails + 1))
+    elif [ "$t" = collections ]; then
+        python3 "$ROOT/lib/tests/collections_check.py" "$WORK/collections_test" || fails=$((fails + 1))
+        if (cd "$ROOT" && "$COMPILER" lib/tests/collections_test.al "$WORK/collections.dfvm" --dfvm) >> "$WORK/$t.log" 2>&1; then
+            python3 "$ROOT/lib/tests/collections_check.py" "$COMPILER" "$WORK/collections.dfvm" /dev/null --run-dfvm || fails=$((fails + 1))
+        else
+            cat "$WORK/$t.log"
+            echo "FAIL: lib/tests/collections_test.al does not build as bytecode"
+            fails=$((fails + 1))
+        fi
+        if command -v deno > /dev/null && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web; then
+            python3 "$ROOT/lib/tests/collections_check.py" deno run -A "$ROOT/selfhost/tests/web_run.js" "$WORK/$t.wasm" || fails=$((fails + 1))
+        fi
     elif [ "$t" = sha256 ] || [ "$t" = ed25519 ] || [ "$t" = p256 ] || [ "$t" = mldsa ] || [ "$t" = aes ] || [ "$t" = pubkey ] || [ "$t" = hpack ] || [ "$t" = blake2b ] || [ "$t" = argon2 ] || [ "$t" = bls12381 ] || [ "$t" = bbs ] || [ "$t" = ristretto255 ] || [ "$t" = zkp ]; then
         python3 "$ROOT/lib/tests/${t}_check.py" "$WORK/${t}_test" || fails=$((fails + 1))
         # and as WebAssembly

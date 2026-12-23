@@ -720,6 +720,7 @@ fn vc_pure(name: string) (r: i64)
     if dfvm_is_print_name(name + 0) > 0 { mut r = 1 }
     if my_str_eq(name, "__byte_load") + my_str_eq(name, "__mem_load") + my_str_eq(name, "__malloc") > 0 { mut r = 1 }
     if my_str_eq(name, "__f64_bits") + my_str_eq(name, "__f64_from_bits") + my_str_eq(name, "__clock_ns") > 0 { mut r = 1 }
+    if my_str_eq(name, "__hash") + my_str_eq(name, "__hash_str") + my_str_eq(name, "__region_arena") > 0 { mut r = 1 }
     if __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' && __byte_load(name, 2) == 's' {
         if __byte_load(name, 3) == 't' && __byte_load(name, 4) == 'r' && __byte_load(name, 5) == '_' {
             // __str_...
