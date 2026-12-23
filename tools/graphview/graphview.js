@@ -1004,7 +1004,7 @@ function gvRouteScene(M, r) {
 // and edges of one graph block: a node of the block also stands for the
 // nodes of a graph that it is or that it starts with spawn.
 
-const gvLiveSum = () => ({n: 0, copies: 0, run: 0, value: 0, room: 0, io: 0, done: 0, live: 0, made: 0, spawn: false, waits: null});
+const gvLiveSum = () => ({n: 0, copies: 0, run: 0, value: 0, room: 0, io: 0, done: 0, live: 0, made: 0, spawn: false, waits: null, time: null, slow: false});
 
 function gvLiveOf(g, L) {
     const nodes = new Map(), edges = new Map();
@@ -1021,16 +1021,21 @@ function gvLiveOf(g, L) {
         for (const f of ['copies', 'run', 'value', 'room', 'io', 'done']) a[f] += n[f] || 0;
         if (n.spawn) { a.spawn = true; a.live += n.spawn.live || 0; a.made += n.spawn.made || 0; }
         if (!a.waits && n.waits) a.waits = n.waits;
+        // the shares of the time since the line before, and the node that
+        // limits the graph (only the nodes of the graph have them)
+        if (n.time && !a.time) a.time = n.time;
+        if (n.slow) a.slow = true;
     }
     for (const e of L.edges || []) {
         const last = (e.in || [])[(e.in || []).length - 1];
         if (!last || last[0] != g.name || !(last[1] < g.edges.length)) continue;
         const id = g.edges[last[1]];
-        if (!edges.has(id)) edges.set(id, {n: 0, len: 0, size: 0, writers: 0, readers: 0, of: 0});
+        if (!edges.has(id)) edges.set(id, {n: 0, len: 0, size: 0, writers: 0, readers: 0, of: 0, sent: null, rate: null, full: null});
         const a = edges.get(id);
         a.n++;
         for (const f of ['len', 'size', 'writers', 'readers']) a[f] += e[f] || 0;
         a.of = Math.max(a.of, e.of || 0);
+        for (const f of ['sent', 'rate', 'full']) if (e[f] != null) a[f] = (a[f] || 0) + e[f];
     }
     return {nodes, edges};
 }
@@ -1047,9 +1052,15 @@ function gvLiveText(a) {
     one('value', 'waits for a value', 'wait for a value');
     if (a.done && a.done == a.copies && !a.spawn) w.push('ended');
     else one('done', 'ended', 'ended');
-    const cls = a.room ? 'room' : a.run ? 'run' : a.io ? 'io' : a.value ? 'value' : a.live ? 'run' : 'done';
+    // how it spent the time since the line before
+    if (a.time) w.push('busy ' + a.time.run + '%' + (a.time.room ? ', room ' + a.time.room + '%' : '') + (a.time.value ? ', value ' + a.time.value + '%' : ''));
+    if (a.slow) w.unshift('limits the graph');
+    const cls = a.slow ? 'slow' : a.room ? 'room' : a.run ? 'run' : a.io ? 'io' : a.value ? 'value' : a.live ? 'run' : 'done';
     return {text: w.join(' · '), cls, waits: a.waits};
 }
+
+// Values a second, in few digits: 950/s, 12k/s, 3.4M/s.
+const gvRate = v => v >= 1e6 ? (v / 1e6).toFixed(v >= 1e7 ? 0 : 1) + 'M/s' : v >= 1e3 ? (v / 1e3).toFixed(v >= 1e4 ? 0 : 1) + 'k/s' : v + '/s';
 
 // Marks the cards and edges of the scene S of the graph g with what the
 // line L says: n.lv and e.lv, which gvRender draws.
@@ -1066,7 +1077,7 @@ function gvLiveApply(S, g, L) {
         const a = e.sel && e.sel.chan != null ? V.edges.get(e.sel.chan) : null;
         if (!a) continue;
         const cls = a.writers == 0 && a.len == 0 ? 'ended' : a.size && a.len >= a.size ? 'full' : a.len ? 'some' : 'empty';
-        e.lv = {text: a.len + '/' + a.size + (a.of ? ', ' + a.of + (a.of == 1 ? ' copy' : ' copies') : ''), cls};
+        e.lv = {text: a.len + '/' + a.size + (a.rate != null ? ' · ' + gvRate(a.rate) : '') + (a.of ? ', ' + a.of + (a.of == 1 ? ' copy' : ' copies') : ''), cls};
     }
 }
 

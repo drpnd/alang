@@ -9,7 +9,7 @@ const here = new URL('.', import.meta.url).pathname;
 const api = new Function(Deno.readTextFileSync(here + 'graphview.js') +
     '\nreturn {gvModel, gvProcessScene, gvFunctionScene, gvGraphScene, gvRouteScene,' +
     ' gvApply, gvBounds, gvRender, gvSharedGlobals, gvPorts, gvInLibGraph, gvSpawnPorts,' +
-    ' gvLiveOf, gvLiveApply, gvLiveText, gvColumns, gvWaitApply, gvRepeatApply, gvProof, gvCheckCard};')();
+    ' gvLiveOf, gvLiveApply, gvLiveText, gvRate, gvColumns, gvWaitApply, gvRepeatApply, gvProof, gvCheckCard};')();
 const dir = Deno.args[0];
 let fails = 0, checks = 0;
 const expect = (what, ok) => {
@@ -322,6 +322,12 @@ for (const ent of Deno.readDirSync(dir)) {
         S.nodes[0].lv && S.nodes[0].lv.cls == 'room' && ce && ce.lv && ce.lv.cls == 'full' && ce.lv.text == '16/16');
     const out = api.gvRender(S, api.gvBounds(S), null);
     expect('live: drawn', out.svg.includes('lv-room') && out.svg.includes('16/16') && out.svg.includes('3 running of 7 started'));
+    // values a second on an edge, the shares of the time, and the node that
+    // limits the graph
+    const LT = api.gvLiveText(Object.assign({n: 1, copies: 1, run: 1, value: 0, room: 0, io: 0, done: 0, live: 0, made: 0, spawn: false, waits: null},
+        {time: {run: 97, value: 0, room: 2, io: 0}, slow: true}));
+    expect('live: the slow node', LT.cls == 'slow' && LT.text.startsWith('limits the graph') && LT.text.includes('busy 97%'), JSON.stringify(LT));
+    expect('live: values a second', api.gvRate(1333333) == '1.3M/s' && api.gvRate(950) == '950/s' && api.gvRate(12345) == '12k/s');
     api.gvLiveApply(S, main, null);
     expect('live: without a line, nothing', S.nodes.every(n => !n.lv) && !api.gvRender(S, api.gvBounds(S), null).svg.includes('lvt'));
 }

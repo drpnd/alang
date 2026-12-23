@@ -100,6 +100,19 @@ if lines:
           [e for e in edges if e['writers'] or e['readers'] or e['len']][:3])
     named = {e['name']: e for e in edges if e['name']}
     check('live: a named edge', named.get('evens', {}).get('in') == [['main', 0]] and named['evens']['size'] == 8, named.get('evens'))
+    # the counters: every even number that a copy of pair sends went in
+    evens = sum((v % 9 + 1) // 2 for v in range(3000))
+    check('live: the values of an edge', named.get('evens', {}).get('sent') == evens, (named.get('evens'), evens))
+    top = [n for n in nodes if 'time' in n]
+    check('live: the shares of the time of the nodes', top and all(set(n['time']) == {'run', 'value', 'room', 'io'}
+          and all(0 <= x <= 100 for x in n['time'].values()) for n in top), top[:2])
+
+# --graph-stats: a table of the whole run on the error output
+s, out, err = run([spawn, '--graph-stats', 3000])
+check('stats: the program', (s, sorted(out.split())) == (0, want(3000)), (s, err[:300]))
+rows = {l.split()[0]: l.split() for l in err.splitlines()[1:] if l.startswith('  ') and l.split()}
+check('stats: the table', err.startswith('graph main: ') and 'node' in rows and 'edge' in rows, err[:300])
+check('stats: the values of an edge', rows.get('evens', [None, None])[1] == str(sum((v % 9 + 1) // 2 for v in range(3000))), rows.get('evens'))
 
 # while copies run, the line has their nodes, summed for each spawn node
 s, out, err = run([spawn, '--graph-live=' + path, 5, 1], seconds=30)

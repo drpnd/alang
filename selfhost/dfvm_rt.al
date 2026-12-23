@@ -182,6 +182,8 @@ fn rt_str_fmt_int(v: i64) (r: i64)
 //        scheduler fills when a coroutine stops because of the channel
 //        (see "The scheduler")
 //   +80  one slot for every value the channel can hold
+//   then one word, behind the slots: how many values have ever gone in
+//        (the live view of a graph counts the values of its edges so)
 //
 // A value sent before the channel is closed can still be received; a
 // send after the close fails.  A receiver learns of the close from
@@ -192,7 +194,7 @@ fn rt_str_fmt_int(v: i64) (r: i64)
 fn rt_chan_create(cap: i64) (r: i64)
 {
     let c: i64 = 0
-    mut c = __malloc(80 + cap * 8)
+    mut c = __malloc(88 + cap * 8)
     __mem_store(c, cap)
     mut r = c
 }
@@ -399,6 +401,7 @@ fn rt_chan_send(c: i64, v: i64) (r: i64)
             }
             __mem_store(c + 8, head)
             __mem_store(c + 24, __mem_load(c + 24) + 1)
+            __mem_store(c + 80 + cap * 8, __mem_load(c + 80 + cap * 8) + 1)
             mut done = 1
             mut wl = __mem_load(c + 64)
             __mem_store(c + 64, 0)
@@ -459,6 +462,7 @@ fn rt_chan_send_n(c: i64, p: i64, n: i64) (r: i64)
             }
             __mem_store(c + 8, head)
             __mem_store(c + 24, __mem_load(c + 24) + k)
+            __mem_store(c + 80 + cap * 8, __mem_load(c + 80 + cap * 8) + k)
             mut done = k
             mut wl = __mem_load(c + 64)
             __mem_store(c + 64, 0)
@@ -704,7 +708,7 @@ fn rt_chan_free(c: i64) (r: i64)
             mut k = 0 - 1
         }
         if k == 0 {
-            mut res = __release(c, 80 + __mem_load(c) * 8)
+            mut res = __release(c, 88 + __mem_load(c) * 8)
         }
     }
     mut r = k

@@ -482,6 +482,10 @@ fn graph_begin(name: string, argc: i64, argv: i64) (r: i64) {
         mut g_gr_dones = 0
         mut g_gr_dones_end = 0
         mut g_gr_fpn = 0
+        mut g_gr_stat = 0
+        mut g_gr_estat = 0
+        mut g_gr_nsamp = 0
+        mut g_gr_lsamp = 0
     }
     mut g_gr_name = name
     mut g_gr_argc = argc
@@ -495,18 +499,25 @@ fn graph_begin(name: string, argc: i64, argv: i64) (r: i64) {
         let first: i64 = __mem_load(argv)
         if graph_starts(first, "part:") == 1 { mut g_gr_part = first + 5 }
     }
-    if argc > 1 {
-        if graph_same(__mem_load(argv + 8), "--graph") == 1 {
-            // the arguments of the graph stand behind it
+    // --graph, --graph-live=WHERE and --graph-stats: the arguments of the
+    // graph stand behind them
+    let more: i64 = 1
+    while more == 1 && g_gr_argc > 1 {
+        let a: i64 = __mem_load(g_gr_argv + 8)
+        mut more = 0
+        if graph_same(a, "--graph") == 1 {
             mut g_gr_show = 1
-            mut g_gr_argc = argc - 1
-            mut g_gr_argv = argv + 8
-        } else {
-            if graph_starts(__mem_load(argv + 8), "--graph-live=") == 1 {
-                mut r = graph_live_to(__mem_load(argv + 8) + 13)
-                mut g_gr_argc = argc - 1
-                mut g_gr_argv = argv + 8
-            }
+            mut more = 1
+        } else if graph_starts(a, "--graph-live=") == 1 {
+            mut r = graph_live_to(a + 13)
+            mut more = 1
+        } else if graph_same(a, "--graph-stats") == 1 {
+            mut g_gr_stats = 1
+            mut more = 1
+        }
+        if more == 1 {
+            mut g_gr_argc = g_gr_argc - 1
+            mut g_gr_argv = g_gr_argv + 8
         }
     }
 }
@@ -845,7 +856,7 @@ fn graph_firsts_in() (r: i64) {
                 if __chan_send(into, v) != 1 { mut r = graph_fail(__str_cat(e.name, ": no room for the first values of the edge")) }
             }
         }
-        mut r = __release(e.first, 80 + e.size * 8)
+        mut r = __chan_free(e.first)
         mut e.first = 0
         mut k = k + 1
     }
@@ -1880,15 +1891,15 @@ fn graph_inst_end(t: *GraphInst) (r: i64) {
     let eb: *GraphEdge = t.edge
     for k in 0..t.edges {
         let e = &eb[k]
-        if e.rd != 0 { mut r = __release(e.rd, 80 + e.size * 8) }
+        if e.rd != 0 { mut r = __chan_free(e.rd) }
     }
     let nb: *GraphNode = t.node
     for k in 0..t.nodes {
         let n = &nb[k]
         if n.spawn != 0 {
             let sp: *GraphSpawn = n.spawn
-            if sp.room != 0 { mut r = __release(sp.room, 80 + sp.limit * 8) }
-            mut r = __release(sp.ended, 80 + 64 * 8)
+            if sp.room != 0 { mut r = __chan_free(sp.room) }
+            mut r = __chan_free(sp.ended)
             if sp.acc != 0 { mut r = __release(sp.acc, sp.acc_room * __size_of(GraphLive)) }
         }
     }
@@ -1898,7 +1909,7 @@ fn graph_inst_end(t: *GraphInst) (r: i64) {
         let c = &cb[k]
         if c.part != 0 {
             let p: *GraphPart = c.part
-            if p.done != 0 { mut r = __release(p.done, 80 + p.nin * 8) }
+            if p.done != 0 { mut r = __chan_free(p.done) }
             if p.helpers != 0 {
                 for j in 0..p.nin { mut r = graph_free_co(__mem_load(p.helpers + j * 8)) }
             }
@@ -2145,6 +2156,19 @@ struct GraphLive {
 }
 
 let g_gr_live: i64 = 0      // the descriptor of the live view, plus 1
+let g_gr_stats: i64 = 0     // 1 with --graph-stats: a table at the end
+let g_gr_stat: i64 = 0      // for each node of the graph 64 bytes: how
+                            //   many samples found its copies running,
+                            //   waiting for a value, for room, for a
+                            //   descriptor; then the same four at the
+                            //   last line
+let g_gr_estat: i64 = 0     // for each edge 32 bytes: the samples that
+                            //   found it full; at the last line the same,
+                            //   and how many values had gone in
+let g_gr_nsamp: i64 = 0     // the samples so far, and at the last line
+let g_gr_lsamp: i64 = 0
+let g_gr_lt: i64 = 0        // the time of the last line
+let g_gr_samp: *GraphLive = 0   // what a sample of one copy found
 let g_gr_t0: i64 = 0        // when the graph started
 let g_gr_snap: i64 = 0      // the number of the line
 let g_gr_lives: *GraphLive = 0  // sums of the copies of spawn nodes
@@ -2214,9 +2238,16 @@ fn graph_live_count(a: *GraphLive, c: *GraphCopy) (r: i64) {
             let why: i64 = __mem_load(co + 32)
             // a coroutine that a send or a receive let go on keeps its
             // note until it runs again: what it waited for is there, so it
-            // may run (the words of a channel: ASSEMBLY.md)
-            if why == 1 || why == 2 {
-                let ch: i64 = __mem_load(co + 40)
+            // may run (the words of a channel: ASSEMBLY.md).  The thread
+            // that looks every 2 ms (graph_sample) holds no lock, and the
+            // word +40 may be a value already: it looks into the channel
+            // only when it is one of an edge of the graph.
+            let ch: i64 = __mem_load(co + 40)
+            let look: i64 = 1
+            if g_gr_sampling == 1 {
+                if graph_main_chan(ch) == 0 { mut look = 0 }
+            }
+            if (why == 1 || why == 2) && look == 1 {
                 if __mem_load(ch + 40) != 0 { mut why = 0 }
                 if why == 2 && __chan_len(ch) > 0 { mut why = 0 }
                 if why == 1 && __chan_len(ch) < __mem_load(ch) { mut why = 0 }
@@ -2279,6 +2310,7 @@ fn graph_live_node(b: *Buf, n: *GraphNode, a: *GraphLive, of: i64) (r: i64) {
         }
         mut r = buf_byte(b, 34)
     }
+    if of == 0 { mut r = graph_live_time(b, n) }
     if n.spawn != 0 && of == 0 {
         let s: *GraphSpawn = n.spawn
         mut r = buf_str(b, ",\"spawn\":{\"live\":")
@@ -2303,11 +2335,264 @@ fn graph_live_edge_out(b: *Buf, e: *GraphEdge, a: *GraphLive, of: i64) (r: i64) 
     mut r = buf_num(b, a.writers)
     mut r = buf_str(b, ",\"readers\":")
     mut r = buf_num(b, a.readers)
+    if of == 0 { mut r = graph_live_flow(b, e) }
     if of > 0 {
         mut r = buf_str(b, ",\"of\":")
         mut r = buf_num(b, of)
     }
     mut r = buf_byte(b, 125)
+}
+
+// --- counters: values per second and the slow node --------------------------
+//
+// With --graph-live or --graph-stats the thread of the live view looks at
+// the graph every 2 ms: what each copy of a node of the graph does (runs,
+// waits for a value, for room, for a descriptor), and which edges are
+// full.  The runtime counts the values that go into every channel (the
+// word behind its slots).  A line of the live view says for each node of
+// the graph the share of the time since the line before in each state,
+// and for each edge how many values went in, how many a second, and how
+// often it was full.  The node that limits the graph runs most of the
+// time and seldom waits for room, while another one waits: the nodes
+// before it wait for room, those behind it for values (as Flink marks the
+// operators under backpressure).
+
+// The number of node n of the graph (not of a copy that spawn started),
+// or -1; the same for the edge e.
+fn graph_node_no(n: *GraphNode) (r: i64) {
+    let d: i64 = i64(n) - i64(g_gr_node)
+    mut r = 0 - 1
+    if d >= 0 && d < g_gr_nodes * __size_of(GraphNode) { mut r = d / __size_of(GraphNode) }
+}
+fn graph_edge_no(e: *GraphEdge) (r: i64) {
+    let d: i64 = i64(e) - i64(g_gr_edge)
+    mut r = 0 - 1
+    if d >= 0 && d < g_gr_edges * __size_of(GraphEdge) { mut r = d / __size_of(GraphEdge) }
+}
+
+// How many values have gone into the channel ch (the word behind its
+// slots, ASSEMBLY.md), and into the edge e.
+fn graph_chan_sent(ch: i64) (r: i64) {
+    mut r = 0
+    if ch != 0 { mut r = __mem_load(ch + 80 + __mem_load(ch) * 8) }
+}
+fn graph_sent(e: *GraphEdge) (r: i64) {
+    mut r = graph_chan_sent(e.wr)
+    if e.wr == 0 { mut r = graph_chan_sent(e.rd) }
+}
+
+// 1 when ch is the channel of an edge of the graph (not of a copy that
+// spawn started), whose memory stays while the graph runs.
+fn graph_main_chan(ch: i64) (r: i64) {
+    mut r = 0
+    if ch != 0 {
+        for i in 0..g_gr_edges {
+            let e = &g_gr_edge[i]
+            if e.rd == ch || e.wr == ch { mut r = 1 }
+        }
+    }
+}
+
+// One look at the graph: what each copy of its nodes does, and which of
+// its edges are full.
+let g_gr_sampling: i64 = 0  // 1 while graph_sample looks
+fn graph_sample() (r: i64) {
+    let a: *GraphLive = g_gr_samp
+    mut g_gr_sampling = 1
+    for k in 0..g_gr_cos {
+        let c = &g_gr_co[k]
+        if c.node < 4294967296 {
+            mut *a = GraphLive { copies: 0 }
+            mut r = graph_live_count(a, c)
+            let st: i64 = g_gr_stat + c.node * 64
+            __mem_store(st, __mem_load(st) + a.run)
+            __mem_store(st + 8, __mem_load(st + 8) + a.value)
+            __mem_store(st + 16, __mem_load(st + 16) + a.room)
+            __mem_store(st + 24, __mem_load(st + 24) + a.io)
+        }
+    }
+    for i in 0..g_gr_edges {
+        let e = &g_gr_edge[i]
+        if e.rd != 0 {
+            if __chan_len(e.rd) >= e.size { __mem_store(g_gr_estat + i * 32, __mem_load(g_gr_estat + i * 32) + 1) }
+        }
+    }
+    mut g_gr_nsamp = g_gr_nsamp + 1
+    mut g_gr_sampling = 0
+    mut r = 0
+}
+
+// The share in thousandths of the time that the copies of node i spent in
+// the state f (0 running, 1 waiting for a value, 2 for room, 3 for a
+// descriptor): since the last line, or with whole 1 since the start.
+fn graph_share(i: i64, f: i64, whole: i64) (r: i64) {
+    let st: i64 = g_gr_stat + i * 64
+    let d: i64 = __mem_load(st + f * 8)
+    let ns: i64 = g_gr_nsamp
+    let n = &g_gr_node[i]
+    if whole == 0 {
+        mut d = d - __mem_load(st + 32 + f * 8)
+        mut ns = ns - g_gr_lsamp
+    }
+    mut r = 0
+    if ns > 0 && n.here > 0 { mut r = d * 1000 / (ns * n.here) }
+}
+
+// The node that limits the graph since the last line (whole 0) or since
+// the start (1): it runs at least half of the time and waits for room
+// less than a fifth of it, and another node waits for a third of the time
+// or more.  The one that runs most, or -1.
+fn graph_slow(whole: i64) (r: i64) {
+    let best: i64 = 0
+    let waits: i64 = 0
+    mut r = 0 - 1
+    if g_gr_stat != 0 {
+        for i in 0..g_gr_nodes {
+            let busy: i64 = graph_share(i, 0, whole)
+            if busy >= 500 && graph_share(i, 2, whole) < 200 && busy > best {
+                mut best = busy
+                mut r = i
+            }
+        }
+        for i in 0..g_gr_nodes {
+            if i != r && graph_share(i, 1, whole) + graph_share(i, 2, whole) >= 300 { mut waits = 1 }
+        }
+        if waits == 0 { mut r = 0 - 1 }
+    }
+}
+
+// ,"time":{...} and "slow" of node n in a line of the live view.
+fn graph_live_time(b: *Buf, n: *GraphNode) (r: i64) {
+    let i: i64 = graph_node_no(n)
+    mut r = 0
+    if i >= 0 && g_gr_stat != 0 && g_gr_nsamp > g_gr_lsamp {
+        mut r = buf_str(b, ",\"time\":{\"run\":")
+        mut r = buf_num(b, graph_share(i, 0, 0) / 10)
+        mut r = buf_str(b, ",\"value\":")
+        mut r = buf_num(b, graph_share(i, 1, 0) / 10)
+        mut r = buf_str(b, ",\"room\":")
+        mut r = buf_num(b, graph_share(i, 2, 0) / 10)
+        mut r = buf_str(b, ",\"io\":")
+        mut r = buf_num(b, graph_share(i, 3, 0) / 10)
+        mut r = buf_byte(b, 125)
+        if graph_slow(0) == i { mut r = buf_str(b, ",\"slow\":true") }
+    }
+}
+
+// ,"sent":N,"rate":R,"full":P of edge e in a line of the live view.
+fn graph_live_flow(b: *Buf, e: *GraphEdge) (r: i64) {
+    let i: i64 = graph_edge_no(e)
+    mut r = 0
+    if i >= 0 && g_gr_estat != 0 {
+        let sent: i64 = graph_sent(e)
+        let dt: i64 = __clock_ns() - g_gr_lt
+        let ns: i64 = g_gr_nsamp - g_gr_lsamp
+        mut r = buf_str(b, ",\"sent\":")
+        mut r = buf_num(b, sent)
+        if dt > 0 {
+            mut r = buf_str(b, ",\"rate\":")
+            mut r = buf_num(b, (sent - __mem_load(g_gr_estat + i * 32 + 16)) * 1000 / (dt / 1000000 + 1))
+        }
+        if ns > 0 {
+            mut r = buf_str(b, ",\"full\":")
+            mut r = buf_num(b, (__mem_load(g_gr_estat + i * 32) - __mem_load(g_gr_estat + i * 32 + 8)) * 100 / ns)
+        }
+    }
+}
+
+// After a line: what the next one counts from.
+fn graph_live_mark() (r: i64) {
+    mut r = 0
+    if g_gr_stat != 0 {
+        for i in 0..g_gr_nodes {
+            let st: i64 = g_gr_stat + i * 64
+            for f in 0..4 { __mem_store(st + 32 + f * 8, __mem_load(st + f * 8)) }
+        }
+        for i in 0..g_gr_edges {
+            __mem_store(g_gr_estat + i * 32 + 8, __mem_load(g_gr_estat + i * 32))
+            __mem_store(g_gr_estat + i * 32 + 16, graph_sent(&g_gr_edge[i]))
+        }
+        mut g_gr_lsamp = g_gr_nsamp
+        mut g_gr_lt = __clock_ns()
+    }
+}
+
+// s, then spaces up to w bytes.
+fn graph_pad(b: *Buf, s: string, w: i64) (r: i64) {
+    let n: i64 = buf_cstr_len(s)
+    mut r = buf_str(b, s)
+    while n < w {
+        mut r = buf_byte(b, 32)
+        mut n = n + 1
+    }
+}
+
+// The number v right aligned in w bytes, with the text t behind it.
+fn graph_rnum(b: *Buf, v: i64, w: i64, t: string) (r: i64) {
+    let s: string = __str_fmt_int(v)
+    let n: i64 = buf_cstr_len(s)
+    while n < w {
+        mut r = buf_byte(b, 32)
+        mut n = n + 1
+    }
+    mut r = buf_str(b, s)
+    mut r = buf_str(b, t)
+}
+
+// --graph-stats: the table of the whole run, on the error output.
+fn graph_stats() (r: i64) {
+    let b: *Buf = __malloc(24)
+    let t: i64 = __clock_ns() - g_gr_t0
+    mut r = buf_init(b, 4096)
+    mut r = buf_str(b, "graph ")
+    mut r = buf_str(b, g_gr_name)
+    mut r = buf_str(b, ": ")
+    mut r = buf_num(b, t / 1000000)
+    mut r = buf_str(b, " ms on ")
+    mut r = buf_num(b, __mem_load(g_gr_q + 80))
+    mut r = buf_str(b, " threads, ")
+    mut r = buf_num(b, g_gr_nsamp)
+    mut r = buf_str(b, " looks\n  node                        copies    run  value   room    i/o\n")
+    for i in 0..g_gr_nodes {
+        let n = &g_gr_node[i]
+        if n.here > 0 {
+            mut r = buf_str(b, "  ")
+            mut r = graph_pad(b, n.name, 26)
+            mut r = graph_rnum(b, n.here, 8, "")
+            for f in 0..4 { mut r = graph_rnum(b, (graph_share(i, f, 1) + 5) / 10, 6, "%") }
+            mut r = buf_byte(b, 10)
+        }
+    }
+    mut r = buf_str(b, "  edge                          values  per second   full\n")
+    for i in 0..g_gr_edges {
+        let e = &g_gr_edge[i]
+        if e.rd != 0 || e.wr != 0 {
+            let sent: i64 = graph_sent(e)
+            mut r = buf_str(b, "  ")
+            if __byte_load(e.name, 0) != 0 {
+                mut r = graph_pad(b, e.name, 24)
+            } else {
+                mut r = graph_pad(b, __str_cat(__str_cat(__str_cat("from ", graph_end_of(i, 0)), " to "), graph_end_of(i, 1)), 24)
+            }
+            mut r = graph_rnum(b, sent, 12, "")
+            mut r = graph_rnum(b, sent * 1000 / (t / 1000000 + 1), 12, "")
+            if g_gr_nsamp > 0 {
+                mut r = graph_rnum(b, __mem_load(g_gr_estat + i * 32) * 100 / g_gr_nsamp, 6, "%")
+            }
+            mut r = buf_byte(b, 10)
+        }
+    }
+    let k: i64 = graph_slow(1)
+    if k >= 0 {
+        let n = &g_gr_node[k]
+        mut r = buf_str(b, "  the node that limits the graph: ")
+        mut r = buf_str(b, n.name)
+        mut r = buf_str(b, ", which runs ")
+        mut r = buf_num(b, (graph_share(k, 0, 1) + 5) / 10)
+        mut r = buf_str(b, "% of the time while others wait\n")
+    }
+    mut r = graph_write(2, buf_ptr(b), buf_len(b))
+    mut r = buf_free(b)
 }
 
 // The sums of the copies that spawn started: for the GraphSpawn s, from
@@ -2439,16 +2724,22 @@ fn graph_live_loop(x: i64) (r: i64) {
     mut r = buf_init(b, 65536)
     while more == 1 {
         let k: i64 = 0
-        while k < 10 && __atomic_load(g_gr_lockw + 8) == 0 {
-            mut r = __poll(0, 0, 10)
+        while k < 50 && __atomic_load(g_gr_lockw + 8) == 0 {
+            mut r = __poll(0, 0, 2)
+            mut r = graph_sample()
             mut k = k + 1
         }
         let end: i64 = __atomic_load(g_gr_lockw + 8)
-        mut r = buf_clear(b)
-        mut r = graph_hold()
-        mut r = graph_live_json(b, end)
-        mut r = graph_let_go()
-        mut r = graph_write(g_gr_live - 1, buf_ptr(b), buf_len(b))
+        if end == 1 { mut r = graph_sample() }
+        mut r = 0
+        if g_gr_live > 0 {
+            mut r = buf_clear(b)
+            mut r = graph_hold()
+            mut r = graph_live_json(b, end)
+            mut r = graph_let_go()
+            mut r = graph_write(g_gr_live - 1, buf_ptr(b), buf_len(b))
+        }
+        if end == 0 { let m: i64 = graph_live_mark() }
         if end == 1 || r != 0 {
             __atomic_store(g_gr_lockw + 16, 1)
             mut more = 0
@@ -2459,9 +2750,16 @@ fn graph_live_loop(x: i64) (r: i64) {
 
 fn graph_live_start() (r: i64) {
     mut r = 0
-    if g_gr_live > 0 && __target_os() != 3 {
+    if (g_gr_live > 0 || g_gr_stats == 1) && __target_os() != 3 {
         mut g_gr_t0 = __clock_ns()
-        if __thread_spawn(graph_live_loop, 0) != 1 { mut g_gr_live = 0 }
+        mut g_gr_lt = g_gr_t0
+        mut g_gr_stat = __malloc(g_gr_nodes * 64 + 64)
+        mut g_gr_estat = __malloc(g_gr_edges * 32 + 32)
+        mut g_gr_samp = __malloc(__size_of(GraphLive))
+        if __thread_spawn(graph_live_loop, 0) != 1 {
+            mut g_gr_live = 0
+            mut g_gr_stats = 0
+        }
     }
 }
 
@@ -2469,12 +2767,13 @@ fn graph_live_start() (r: i64) {
 fn graph_live_stop() (r: i64) {
     let k: i64 = 0
     mut r = 0
-    if g_gr_live > 0 && __target_os() != 3 {
+    if (g_gr_live > 0 || g_gr_stats == 1) && __target_os() != 3 {
         __atomic_store(g_gr_lockw + 8, 1)
         while __atomic_load(g_gr_lockw + 16) == 0 && k < 5000 {
             mut r = __poll(0, 0, 1)
             mut k = k + 1
         }
+        if g_gr_stats == 1 { mut r = graph_stats() }
     }
 }
 
