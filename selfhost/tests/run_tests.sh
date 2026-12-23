@@ -6016,6 +6016,19 @@ else
     echo "FAIL: io_wait_names - $(cat "$TMPDIR/io_wait_names.log")"
     FAIL=$((FAIL + 1))
 fi
+# io_wait_read_for(fd, ms) is __io_wait_until(fd, 1, __clock_ns() +
+# ms * 1000000), io_wait_write_until(fd, t) __io_wait_until(fd, 4, t)
+TOTAL=$((TOTAL + 1))
+printf '%s\n' 'coro w(fd: i64) { let a: i64 = io_wait_read_for(fd, 5) let b: i64 = io_wait_write_until(fd, 7) }' 'fn main() (r: i64) { mut r = 0 }' > "$TMPDIR/io_wait_until_names.al"
+if $COMPILER "$TMPDIR/io_wait_until_names.al" "$TMPDIR/io_wait_until_names.dfasm" > "$TMPDIR/io_wait_until_names.log" 2>&1 \
+    && [ "$(sed 's/^[[:space:]]*//' "$TMPDIR/io_wait_until_names.dfasm" | grep -v '^\.line' | tr '\n' ' ' | grep -c "push_i64 1 call_builtin clock_ns 0 push_i64 5 push_i64 1000000 i64.mul i64.add call_builtin io_wait_until 3 .*push_i64 4 push_i64 7 call_builtin io_wait_until 3")" = 1 ] \
+    && [ ! -s "$TMPDIR/io_wait_until_names.log" ]; then
+    echo "PASS: io_wait_until_names"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: io_wait_until_names - $(cat "$TMPDIR/io_wait_until_names.log")"
+    FAIL=$((FAIL + 1))
+fi
 
 echo ""
 echo "--- Generics: one copy of a generic function for each list of types ---"

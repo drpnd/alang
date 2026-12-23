@@ -643,6 +643,7 @@ fn eg_op_of_id(id: i64) (r: i64)
     if id == BI_THREAD_WAIT { mut r = 12 }
     if id == BI_THREAD_WAKE { mut r = 13 }
     if id == BI_IO_WAIT { mut r = 14 }
+    if id == BI_IO_WAIT_UNTIL { mut r = 14 }
     if id >= BI_OS_READ && id <= BI_OS_CREATE { mut r = 14 }
     if id == BI_OS_MAP_FILE { mut r = 14 }
     if id >= BI_SOCKET_LISTEN && id <= BI_SOCKET_RECV { mut r = 14 }

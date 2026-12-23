@@ -962,6 +962,47 @@ fn x64_coro_builtin() (r: i64)
             mut done = 1
         }
     }
+    if g_a == BI_IO_WAIT_UNTIL {
+        if is_coro() == 1 {
+            // io_wait_until(fd, events, t) in a coroutine: as io_wait,
+            // with rt.io_ready_until, whose 65536 (t has come) becomes 0.
+            // loop: three times push qword [rsp + 16] ;
+            // call rt.io_ready_until ; add rsp, 24 ; test rax, rax ;
+            // jnz done ; mov qword [r12 + 24], 0 ; suspend ;
+            // mov qword [r12 + 32], 0 ; mov qword [r12 + 40], 0 ;
+            // jmp loop ; done: add rsp, 24 ; xor ecx, ecx ;
+            // cmp rax, 65536 ; cmove rax, rcx ; push rax
+            if g_b != 3 {
+                mut r = fail("this builtin takes 3 arguments")
+            }
+            mut top = g_code_pos
+            mut r = xb(4, 0xFF742410)
+            mut r = xb(4, 0xFF742410)
+            mut r = xb(4, 0xFF742410)
+            mut r = x64_rtl_call(252, 3)
+            mut r = xb(5, 0x4885C00F85)
+            mut out = g_code_pos + 4 + 9 + x64_coro_save_len() + 18 + 5
+            mut r = x64_rel32(out)
+            mut r = xb(5, 0x49C7442418)
+            mut r = code32(0)
+            mut r = x64_coro_save()
+            mut r = xb(5, 0x49C7442420)
+            mut r = code32(0)
+            mut r = xb(5, 0x49C7442428)
+            mut r = code32(0)
+            mut r = code8(0xE9)
+            mut r = x64_rel32(top)
+            if g_code_pos != out {
+                mut r = fail("internal: the length of io_wait_until")
+            }
+            mut r = xb(4, 0x4883C418)
+            mut r = xb(2, 0x31C9)
+            mut r = xb(6, 0x483D00000100)
+            mut r = xb(4, 0x480F44C1)
+            mut r = code8(0x50)
+            mut done = 1
+        }
+    }
     if g_a == BI_ALLOCA {
         // alloca (see a64_coro_builtin)
         if g_b != 1 {

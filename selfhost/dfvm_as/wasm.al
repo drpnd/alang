@@ -662,6 +662,31 @@ fn wa_coro_builtin() (r: i64)
             mut done = 1
         }
     }
+    if g_a == BI_IO_WAIT_UNTIL {
+        if is_coro() == 1 {
+            // io_wait_until(fd, events, t): as io_wait, with
+            // rt.io_ready_until, whose 65536 (t has come) becomes 0
+            if g_b != 3 { mut r = fail_count(3) }
+            mut top = wa_here()
+            mut r = wa_add(WOP_COPY, 2, 0)
+            mut r = wa_add(WOP_COPY, 2, 0)
+            mut r = wa_add(WOP_COPY, 2, 0)
+            mut r = wa_call(wa_rtl(252), 3)
+            mut r = wa_add(WOP_COPY, 0, 0)
+            mut r = wa_add(INS_BR_IF, top + 11, 0)
+            mut r = wa_add(INS_POP, 0, 0)
+            mut r = wa_add(WOP_YIELD_0, 0, 0)
+            mut r = wa_add(WOP_SUSPEND, 0, 0)
+            mut r = wa_add(WOP_WAIT_END, 0, 0)
+            mut r = wa_add(INS_BR, top, 0)
+            mut r = wa_add(WOP_DROP_BELOW, 3, 0)
+            mut r = wa_add(WOP_COPY, 0, 0)
+            mut r = wa_add(INS_PUSH_I64, 65536, 0)
+            mut r = wa_add(INS_I64_NE, 0, 0)
+            mut r = wa_add(INS_I64_MUL, 0, 0)
+            mut done = 1
+        }
+    }
     if g_a == BI_ALLOCA {
         if g_b != 1 { mut r = fail_count(1) }
         if is_coro() == 1 {

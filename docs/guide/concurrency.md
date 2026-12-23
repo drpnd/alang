@@ -269,6 +269,37 @@ can run, so one thread serves many connections. The sockets of
 number for which `net_again(k)` is 1, and the coroutine waits and tries
 again.
 
+A wait may have a limit: `io_wait_read_for(fd, ms)` and
+`io_wait_write_for(fd, ms)` wait at most `ms` milliseconds and give 0
+when the time passed first (else the events, as `io_wait_read`), and
+`io_wait_read_until(fd, t)`, `io_wait_write_until(fd, t)` wait until a
+time of `time_clock_ns()` (`lib/time.al`), one limit for all the waits
+of a handshake. The scheduler wakes the coroutine at that time, so a
+server closes a connection that opens and says nothing:
+
+<!-- check: lib -->
+```alang
+import "lib/http.al"
+import "lib/time.al"
+
+// One request of the connection c, at most 10 seconds for all of it: 1
+// when it is in, -1 when the client was too slow or left.
+coro request(c: *Http, out: chan<i64>) {
+    let fd: i64 = http_fd(c)
+    let until: i64 = time_clock_ns() + 10000000000
+    let k: i64 = http_ready(c)
+    while k == 0 {
+        if io_wait_read_until(fd, until) == 0 {
+            mut k = -1                        // the time passed
+        } else {
+            let n: i64 = http_recv(c)
+            if n == 0 || n == -2 { mut k = -1 } else { mut k = http_ready(c) }
+        }
+    }
+    let e: i64 = chan_send(out, k)
+}
+```
+
 This is a whole HTTP server on `lib/http.al`: one coroutine per
 connection, keep-alive, JSON answers.
 

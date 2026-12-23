@@ -377,8 +377,9 @@ return). A builtin may also be given by its number. In alang a builtin
 NAME is `__NAME`, which the libraries call; programs use the libraries
 and the names without `__` that the compiler turns into builtins
 (`str_cat` is `__str_cat`, `chan_send` is `__chan_send_b`,
-`io_wait_read(fd)` is `__io_wait(fd, 1)`; `docs/guide/builtins.md`, "For
-programs").
+`io_wait_read(fd)` is `__io_wait(fd, 1)`, `io_wait_read_for(fd, ms)` is
+`__io_wait_until(fd, 1, __clock_ns() + ms * 1000000)`;
+`docs/guide/builtins.md`, "For programs").
 
 | No. | Name | No. | Name | No. | Name |
 |---|---|---|---|---|---|
@@ -444,7 +445,7 @@ programs").
 | 172 | `os_truncate` | 173 | `os_rusage` | 174 | `time_ns` |
 | 175 | `random` | 176 | `mem_peak` | 177 | `os_fork` |
 | 178 | `os_exec` | 179 | `os_wait` | 180 | `os_dup2` |
-| 181 | `socket_sendto` | 182 | `socket_recvfrom` | | |
+| 181 | `socket_sendto` | 182 | `socket_recvfrom` | 183 | `io_wait_until` |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
 one more system call by name; 169 to 173 and 177 to 182 are system calls
@@ -811,6 +812,7 @@ in front (`__atomic_add(p, 1)`, `__par_for(n, f, ctx)`).
 | `chan_recv_n` | channel, address, count | takes up to count of the oldest values out of the channel into the memory at the address: how many, 0 when it is empty |
 | `sched_set_workers` | scheduler, count | 0; `sched_run` runs the coroutines of the scheduler on up to that many threads (1 to 64; 0 one per processor, as `par_workers`) |
 | `io_wait` | descriptor, events | waits until the descriptor is ready for the events of `poll` (1 data to read, 4 room to write) and gives the events that came (also 8 an error, 16 the other end hung up, 32 not an open descriptor), or a negative error number |
+| `io_wait_until` | descriptor, events, time | as `io_wait`, but until the time (of `clock_ns`) at most: the events that came, 0 when the time came first, or a negative error number |
 
 Every atomic builtin is sequentially consistent: `ldar`, `stlr` and
 `ldaxr` / `stlxr` loops with `dmb ish` on aarch64 (every ARMv8 core has
@@ -947,6 +949,16 @@ server of many connections is one scheduler: a coroutine per
 connection, each waiting with `io_wait` for its socket (see `lib/net.al`
 and `lib/http.al`). In a `.func`, `io_wait` makes the thread wait in
 `poll` (`@rt.io_wait`).
+
+`io_wait_until` waits the same way until a time at most, so that a
+server can close a connection that stays silent. Its coroutine goes on
+the same list, with its time in milliseconds of `clock_ns` (rounded up)
+at +32 above the 5 that says why it waits; the worker that polls waits
+no longer than until the earliest of these times, and puts every
+coroutine whose time has come into the shared queue as if its
+descriptor were ready. The coroutine then finds that the time has come
+and gives 0. In a `.func` it is `@rt.io_wait_until`, which waits in
+`poll` until the time at most.
 
 What is safe across threads: `alloc`, strings, channels, `par_for`,
 closure records, the scheduler (`sched_spawn` also while it runs), and
@@ -1743,6 +1755,10 @@ aarch64 and `r12` on x86-64. The entry point sets it to 0.
   that came or an error. While it gives 0 it has noted 3 and the `pollfd`
   at +32 and +40, and the coroutine yields 0. In a `.func` it is
   `@rt.io_wait`, which waits in `poll`.
+- `io_wait_until` in a `.coro` is the same loop with
+  `@rt.io_ready_until`, which also gives 65536 when the time has come
+  (the loop turns that into 0) and notes 5 plus 256 times the time in
+  milliseconds at +32. In a `.func` it is `@rt.io_wait_until`.
 
 A coroutine is not called: `call` of a `.coro` is an error, and so is
 `alloca` in one. A coroutine may resume other coroutines, and it may be

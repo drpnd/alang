@@ -803,6 +803,16 @@ fn rt_mem_peak() (r: i64)
 // finds the descriptor ready (see "The scheduler"); a coroutine resumed by
 // hand looks again.  In a function io_wait is rt_io_wait, and the thread
 // waits in poll.
+//
+// io_wait_until(fd, events, t) waits the same way until the time t (of
+// clock_ns) at most: it gives the events, a negative error number, or 0
+// when t came first.  In a coroutine it is machine code that calls
+// rt_io_ready_until and yields 0 while that gives 0, and turns the 65536
+// it gives when t has come into 0.  The frame says why it waits: +32 is 5
+// plus 256 times t in milliseconds (rounded up), +40 the word of the
+// pollfd.  A scheduler resumes it when the descriptor is ready or when
+// that time has come.  In a function it is rt_io_wait_until, and the
+// thread waits in poll until t at most.
 
 // Look at the descriptor fd without waiting: the events that came, a
 // negative error number, or 0 when none came, and then the coroutine that
@@ -838,6 +848,43 @@ fn rt_io_ready(fd: i64, ev: i64) (r: i64)
     mut r = k
 }
 
+// rt_io_ready with a time: as rt_io_ready, but 65536 when nothing came and
+// the time t (of clock_ns) has come, and the wait it notes says t.
+fn rt_io_ready_until(fd: i64, ev: i64, t: i64) (r: i64)
+{
+    let p: i64 = 0
+    let k: i64 = 0
+    let c: i64 = 0
+    let w: i64 = 0
+    mut w = (fd & 4294967295) | ((ev & 65535) << 32)
+    mut p = __alloca(16)
+    __mem_store(p, w)
+    mut k = __poll(p, 1, 0)
+    if k == 0 - 4 {
+        mut k = 0
+    }
+    if k > 0 {
+        mut k = (__mem_load(p) >> 48) & 65535
+    }
+    if fd < 0 {
+        mut k = 0 - 9
+    }
+    if k == 0 {
+        if __clock_ns() >= t {
+            mut k = 65536
+        } else {
+            mut c = __coro_self()
+            if c != 0 {
+                // the time in milliseconds, rounded up, so that a
+                // coroutine resumed at it finds t has come
+                __mem_store(c + 32, 5 + ((t + 999999) / 1000000) * 256)
+                __mem_store(c + 40, w)
+            }
+        }
+    }
+    mut r = k
+}
+
 // Wait in poll until the descriptor fd is ready for the events ev; the
 // events that came, or a negative error number.
 fn rt_io_wait(fd: i64, ev: i64) (r: i64)
@@ -852,6 +899,45 @@ fn rt_io_wait(fd: i64, ev: i64) (r: i64)
     while k == 0 - 4 {
         __mem_store(p, (fd & 4294967295) | ((ev & 65535) << 32))
         mut k = __poll(p, 1, 0 - 1)
+    }
+    if k > 0 {
+        mut k = (__mem_load(p) >> 48) & 65535
+    }
+    mut r = k
+}
+
+// Wait in poll until the descriptor fd is ready for the events ev or the
+// time t (of clock_ns) has come: the events that came, 0 when t came
+// first, or a negative error number.
+fn rt_io_wait_until(fd: i64, ev: i64, t: i64) (r: i64)
+{
+    let p: i64 = 0
+    let k: i64 = 0
+    let ms: i64 = 0
+    let now: i64 = 0
+    mut p = __alloca(16)
+    mut k = 0 - 4
+    if fd < 0 {
+        mut k = 0 - 9
+    }
+    while k == 0 - 4 {
+        __mem_store(p, (fd & 4294967295) | ((ev & 65535) << 32))
+        mut now = __clock_ns()
+        mut ms = 0
+        if t > now {
+            // rounded up, so that poll does not end before t
+            mut ms = (t - now + 999999) / 1000000
+            if ms > 2147483647 {
+                mut ms = 2147483647
+            }
+        }
+        mut k = __poll(p, 1, ms)
+        // poll may end a little early: then wait for the rest
+        if k == 0 {
+            if __clock_ns() < t {
+                mut k = 0 - 4
+            }
+        }
     }
     if k > 0 {
         mut k = (__mem_load(p) >> 48) & 65535
@@ -1040,7 +1126,8 @@ fn rt_slab_destroy(pool: i64) (r: i64)
 //   +16  1 when the coroutine has finished
 //   +24  the value of its last yield, or its result
 //   +32  why it waits: 0 it can run, 1 a full channel, 2 an empty one,
-//        3 a descriptor
+//        3 a descriptor, 5 + 256 t a descriptor until the time t (in
+//        milliseconds of clock_ns; see io_wait_until)
 //   +40  the channel it waits for, or the pollfd word of the descriptor
 //   +48  two words for a scheduler, 0 here
 //   +64  the port of its last __yield_to
@@ -1542,7 +1629,8 @@ fn rt_sched_io_pair(q: i64) (r: i64)
 
 // Poll the descriptor waits of q, waiting up to ms milliseconds (-1 no
 // limit) when ms is not 0, and put the coroutines whose descriptors are
-// ready into the shared queue.  How many; -1 when another worker polls.
+// ready, or whose time has come (io_wait_until), into the shared queue.
+// How many; -1 when another worker polls.
 fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
 {
     let n: i64 = 0
@@ -1560,6 +1648,10 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
     let nx: i64 = 0
     let pair: i64 = 0
     let buf: i64 = 0
+    let soon: i64 = 0
+    let now: i64 = 0
+    let kind: i64 = 0
+    let due: i64 = 0
     mut got = 0 - 1
     if __atomic_cas(q + 2200, 0, 1) == 0 {
         mut got = 0
@@ -1597,21 +1689,40 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
         mut cos = __mem_load(q + 2256)
         mut c = __mem_load(q + 2184)
         mut i = 0
+        mut soon = 0 - 1
         while c != 0 {
             __mem_store(fds + i * 8, __mem_load(c + 40) & 281474976710655)
             __mem_store(cos + i * 8, c)
+            // the earliest time of the waits that have one
+            mut kind = __mem_load(c + 32)
+            if (kind & 255) == 5 {
+                if (soon < 0) | ((kind >> 8) < soon) {
+                    mut soon = kind >> 8
+                }
+            }
             mut i = i + 1
             mut c = __mem_load(c + 56)
         }
         __atomic_store(q + 2176, 0)
+        // wait no longer than until that time
+        if soon >= 0 {
+            mut now = __clock_ns() / 1000000
+            if soon <= now {
+                mut t = 0
+            } else if (t < 0) | (t > soon - now) {
+                mut t = soon - now
+            }
+        }
         mut m = n
         if pair == 1 {
             __mem_store(fds + n * 8, __mem_load(q + 2224) | (1 << 32))
             mut m = n + 1
             // wait only while the shared queue is empty and there is no
             // new wait: a worker that adds either after this writes a byte
+            // (a wait until the time of an io_wait_until counts as one
+            // without a limit)
             mut res = 2
-            if t < 0 {
+            if (t < 0) | (t > 1) {
                 mut res = 1
             }
             mut res = __atomic_swap(q + 2208, res)
@@ -1624,7 +1735,7 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
             // while workers run coroutines, look at their queues again
             // after a millisecond; a worker that begins to run one after
             // this writes a byte
-            if t < 0 {
+            if (t < 0) | (t > 1) {
                 if __atomic_load(q + 104) > 0 {
                     mut t = 1
                 }
@@ -1632,7 +1743,24 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
         }
         mut k = __poll(fds, m, t)
         __atomic_store(q + 2208, 0)
-        if k > 0 {
+        // the waits whose time has come, as if their descriptors were ready
+        mut due = 0
+        if soon >= 0 {
+            mut now = __clock_ns() / 1000000
+            mut i = 0
+            while i < n {
+                mut c = __mem_load(cos + i * 8)
+                mut kind = __mem_load(c + 32)
+                if (kind & 255) == 5 {
+                    if (kind >> 8) <= now {
+                        __mem_store(c + 32, 0)
+                        mut due = 1
+                    }
+                }
+                mut i = i + 1
+            }
+        }
+        if (k > 0) | (due == 1) {
             if pair == 1 {
                 if (__mem_load(fds + n * 8) >> 48) != 0 {
                     // first the byte, then the mark: the other way round a
@@ -1650,8 +1778,10 @@ fn rt_sched_io_poll(q: i64, ms: i64) (r: i64)
             }
             mut i = 0
             while i < n {
-                if (__mem_load(fds + i * 8) >> 48) != 0 {
-                    __mem_store(__mem_load(cos + i * 8) + 32, 0)
+                if k > 0 {
+                    if (__mem_load(fds + i * 8) >> 48) != 0 {
+                        __mem_store(__mem_load(cos + i * 8) + 32, 0)
+                    }
                 }
                 mut i = i + 1
             }
@@ -1887,7 +2017,7 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
             } else {
                 mut go = 1
                 mut kind = __mem_load(c + 32)
-                if kind == 3 {
+                if (kind == 3) | ((kind & 255) == 5) {
                     // the poller may take it at once: c is not touched
                     // after this
                     mut res = rt_sched_io_park(q, c)
@@ -1986,7 +2116,7 @@ fn rt_sched_run(q: i64) (r: i64)
                 if __mem_load(c + 16) != 0 {
                     mut res = rt_sched_ended(q, c)
                     mut res = __atomic_add(q, 0 - 1)
-                } else if __mem_load(c + 32) == 3 {
+                } else if (__mem_load(c + 32) == 3) | ((__mem_load(c + 32) & 255) == 5) {
                     mut res = rt_sched_io_park(q, c)
                     if __atomic_load(q) > 0 {
                         mut res = rt_sched_workers(q, 1)

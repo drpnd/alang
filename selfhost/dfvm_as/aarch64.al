@@ -535,6 +535,47 @@ fn a64_coro_builtin() (r: i64)
         }
         // in a .func: rt.io_wait, which lets the thread wait in poll
     }
+    if g_a == BI_IO_WAIT_UNTIL {
+        if is_coro() == 1 {
+            // io_wait_until(fd, events, t) in a coroutine: as io_wait,
+            // with rt.io_ready_until, whose 65536 (t has come) becomes 0.
+            // loop: three times ldr x0, [sp, #32] ; push ;
+            // bl rt.io_ready_until ; add sp, sp, #48 ; cbnz x0, done ;
+            // mov x0, #0 ; str x0, [x20, #24] ; suspend ;
+            // str xzr, [x20, #32] ; str xzr, [x20, #40] ; b loop ;
+            // done: add sp, sp, #48 ; cmp x0, #65536 ;
+            // csel x0, xzr, x0, eq ; push
+            if g_b != 3 {
+                mut r = fail("this builtin takes 3 arguments")
+            }
+            mut top = g_code_pos
+            mut r = a64(0xF94013E0)
+            mut r = a64_push()
+            mut r = a64(0xF94013E0)
+            mut r = a64_push()
+            mut r = a64(0xF94013E0)
+            mut r = a64_push()
+            mut r = a64_branch(0x94000000, rtl_function(252))
+            mut r = a64(0x9100C3FF)
+            mut out = g_code_pos + 4 + 4 * 4 + a64_coro_save_len() + 4
+            mut r = a64_cond_branch(0xB5000000, out)
+            mut r = a64(0xD2800000)
+            mut r = a64(0xF9000E80)
+            mut r = a64_coro_save()
+            mut r = a64(0xF900129F)
+            mut r = a64(0xF900169F)
+            mut r = a64_branch(0x14000000, top)
+            if g_code_pos != out {
+                mut r = fail("internal: the length of io_wait_until")
+            }
+            mut r = a64(0x9100C3FF)
+            mut r = a64(0xF140401F)
+            mut r = a64(0x9A8003E0)
+            mut r = a64_push()
+            mut done = 1
+        }
+        // in a .func: rt.io_wait_until, which lets the thread wait in poll
+    }
     if g_a == BI_ALLOCA {
         // alloca: memory below the stack, which the function gives back
         // when it returns.  Values that lie on the stack at this point

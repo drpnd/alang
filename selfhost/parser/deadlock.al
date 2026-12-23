@@ -351,7 +351,7 @@ fn gw_touches(nd: i64) (r: i64)
                 if vc_line_starts(name + 0, name + 8, "__chan_") + vc_line_starts(name + 0, name + 8, "__coro_") > 0 { mut r = 1 }
                 if vc_line_starts(name + 0, name + 9, "__yield_") + vc_line_starts(name + 0, name + 9, "__sched_") > 0 { mut r = 1 }
                 if vc_line_starts(name + 0, name + 10, "__thread_") + my_str_eq(name, "__par_for") > 0 { mut r = 1 }
-                if my_str_eq(name, "__io_wait") == 1 { mut r = 1 }
+                if my_str_eq(name, "__io_wait") + my_str_eq(name, "__io_wait_until") > 0 { mut r = 1 }
             }
             if my_str_eq(name, "graph_keep") == 1 { mut r = 1 }
             mut w = ast_field(nd, g_ast_a)
@@ -425,7 +425,7 @@ fn gw_call(nd: i64, gone: i64) (r: i64)
         mut r = 1
         if e < 0 { mut g_gw_on = 0 }
         mut w = gw_add(GW_CLOSE, e, 0, 0)
-    } else if my_str_eq(name, "__io_wait") == 1 {
+    } else if my_str_eq(name, "__io_wait") + my_str_eq(name, "__io_wait_until") > 0 {
         mut r = 1
         mut w = gw_add(GW_IO, 0, 0, 0)
     } else if gw_touches(nd) == 1 { mut g_gw_on = 0 }

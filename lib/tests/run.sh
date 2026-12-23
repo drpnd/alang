@@ -45,7 +45,8 @@
 # wrap_test.al is lib/os.al, lib/str.al, lib/time.al, lib/sys.al and the
 # names without __ of the builtins of channels and coroutines
 # (wrap_test.out).  waits_test.al is about the runtime: coroutines on several workers that
-# wait for descriptors.  dfvm/daemon/tests/run.sh tests lib/proc.al,
+# wait for descriptors; timeouts_test.al, waits that end at a time
+# (io_wait_read_for and the rest).  dfvm/daemon/tests/run.sh tests lib/proc.al,
 # lib/spawn.al, lib/ws.al, and lib/graph.al over several hosts.
 #
 #   bash lib/tests/run.sh [PORT]        (PORT: 18480, for the HTTP test; the
@@ -80,7 +81,7 @@ case "$COMPILER" in
 esac
 
 fails=0
-for t in json net sha256 ed25519 p256 mldsa aes pubkey blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp udp quic ws waits wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
+for t in json net sha256 ed25519 p256 mldsa aes pubkey blake2b argon2 hpack x509 dns secure tls tls_client httpc smtp udp quic ws waits timeouts wrap graph graph_nest graph_io graph_parts graph_types graph_yield graph_spawn group http; do
     # from the top of the repository, where the imports are
     if ! (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
         || ! "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/${t}_test" --exec $TARGET_FLAGS >> "$WORK/$t.log" 2>&1; then
@@ -145,6 +146,16 @@ for k in range(3):
     if subprocess.run([sys.argv[1]], stdout=subprocess.PIPE, timeout=60).stdout != b"1200\n":
         sys.exit("FAIL: waits_test: the number of answers")
 print("waits_test: ok")' "$WORK/waits_test" || fails=$((fails + 1))
+    elif [ "$t" = timeouts ]; then
+        # every line "ok ...", and 0 checks that failed
+        if "$WORK/timeouts_test" > "$WORK/timeouts.out" 2>&1 && [ "$(tail -1 "$WORK/timeouts.out")" = 0 ] \
+            && ! grep -q "^FAIL" "$WORK/timeouts.out"; then
+            echo "timeouts_test: $(grep -c "^ok" "$WORK/timeouts.out") checks passed"
+        else
+            cat "$WORK/timeouts.out"
+            echo "FAIL: timeouts_test"
+            fails=$((fails + 1))
+        fi
     elif [ "$t" = graph ]; then
         web=()
         if command -v deno > /dev/null && "$DFVM_AS" "$WORK/graph.dfasm" "$WORK/graph.wasm" --exec --target=web --host-stubs; then

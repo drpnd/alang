@@ -1488,7 +1488,7 @@ fn ct_builtin(nd: i64, name: i64, all: i64) (r: i64)
         if (all & 3) != 0 { mut r = ct_leak(nd, "a secret goes into a channel, which the checker does not follow") }
         mut r = 0
     }
-    if my_str_eq(name, "__chan_recv") + my_str_eq(name, "__chan_recv_b") + my_str_eq(name, "__chan_recv_n") + my_str_eq(name, "__chan_create") + my_str_eq(name, "__chan_close") + my_str_eq(name, "__chan_wait_recv") + my_str_eq(name, "__chan_take") + my_str_eq(name, "__chan_len") + my_str_eq(name, "__io_wait") + my_str_eq(name, "__bounds_fail") > 0 {
+    if my_str_eq(name, "__chan_recv") + my_str_eq(name, "__chan_recv_b") + my_str_eq(name, "__chan_recv_n") + my_str_eq(name, "__chan_create") + my_str_eq(name, "__chan_close") + my_str_eq(name, "__chan_wait_recv") + my_str_eq(name, "__chan_take") + my_str_eq(name, "__chan_len") + my_str_eq(name, "__io_wait") + my_str_eq(name, "__io_wait_until") + my_str_eq(name, "__bounds_fail") > 0 {
         mut known = 1
         if (all & 1) == 1 { mut r = ct_leak(nd, vc_cat("a secret goes to ", name)) }
         mut r = 0

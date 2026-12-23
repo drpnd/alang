@@ -1292,6 +1292,7 @@ fn builtin_id_vec() (r: i64)
     if word_is("f32_round") == 1 { mut r = BI_F32_ROUND }
     if word_is("bounds_fail") == 1 { mut r = BI_BOUNDS_FAIL }
     if word_is("io_wait") == 1 { mut r = BI_IO_WAIT }
+    if word_is("io_wait_until") == 1 { mut r = BI_IO_WAIT_UNTIL }
     if word_is("u2f") == 1 { mut r = BI_U2F }
     if word_is("f2u") == 1 { mut r = BI_F2U }
     if word_is("print_num") == 1 { mut r = BI_PRINT_NUM }

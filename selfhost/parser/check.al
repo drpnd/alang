@@ -1770,12 +1770,17 @@ fn ck_args(args: i64, params: i64, fname: i64, line: i64) (r: i64)
 // wrap them): the call nd of
 // such a name becomes one of the builtin, whose name is the result (0 for
 // any other name).  io_wait_read(fd) and io_wait_write(fd) are
-// __io_wait(fd, 1) and __io_wait(fd, 4).  A function of the program of
-// the same name comes first.
+// __io_wait(fd, 1) and __io_wait(fd, 4); io_wait_read_until(fd, t) is
+// __io_wait_until(fd, 1, t), and io_wait_read_for(fd, ms) is
+// __io_wait_until(fd, 1, __clock_ns() + ms * 1000000) (write: 4).  A
+// function of the program of the same name comes first.
 fn ck_public_name(nd: i64, name: i64, args: i64) (r: i64)
 {
     let ev: i64 = 0
     let w: i64 = 0
+    let until: i64 = 0
+    let second: i64 = 0
+    let t: i64 = 0
     mut r = 0
     if my_str_eq(name, "chan_new") == 1 { mut r = "__chan_create" + 0 }
     if my_str_eq(name, "chan_send") == 1 { mut r = "__chan_send_b" + 0 }
@@ -1817,6 +1822,27 @@ fn ck_public_name(nd: i64, name: i64, args: i64) (r: i64)
     if my_str_eq(name, "str_of_f32") == 1 { mut r = "__str_fmt_f32" + 0 }
     if my_str_eq(name, "io_wait_read") == 1 { mut ev = 1 }
     if my_str_eq(name, "io_wait_write") == 1 { mut ev = 4 }
+    if my_str_eq(name, "io_wait_read_until") == 1 { mut until = 1 }
+    if my_str_eq(name, "io_wait_write_until") == 1 { mut until = 4 }
+    if my_str_eq(name, "io_wait_read_for") == 1 { mut until = 0 - 1 }
+    if my_str_eq(name, "io_wait_write_for") == 1 { mut until = 0 - 4 }
+    if until != 0 {
+        mut r = "__io_wait_until" + 0
+        // fd, then the events, then the time: as it is, or from now and
+        // the milliseconds
+        if args > 0 {
+            mut second = ast_field(args, g_ast_b)
+            if second > 0 && ast_field(second, g_ast_b) == 0 {
+                mut t = ast_field(second, g_ast_a)
+                if until < 0 {
+                    mut t = emit_binop('+', emit_call("__clock_ns", 0), emit_binop('*', t, emit_int(1000000)))
+                    mut until = 0 - until
+                }
+                mut w = emit_stmtlist(emit_int(until), emit_stmtlist(t, 0))
+                put_b(args, w)
+            }
+        }
+    }
     if ev > 0 {
         mut r = "__io_wait" + 0
         if args > 0 {

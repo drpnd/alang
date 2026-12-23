@@ -1633,6 +1633,17 @@ alone:
         mut r = 0
     }
 
+`__io_wait_until(fd, events, t)` waits the same way until the time `t`
+of `__clock_ns()` at most: it gives the events that came, 0 when `t`
+came first, or a negative error number. The scheduler wakes the
+coroutine at that time, so a server closes a connection that opens and
+says nothing. Programs write `io_wait_read(fd)` and `io_wait_write(fd)`
+for `__io_wait`, and `io_wait_read_for(fd, ms)`,
+`io_wait_write_for(fd, ms)` (milliseconds from now) and
+`io_wait_read_until(fd, t)`, `io_wait_write_until(fd, t)` (a time of
+`time_clock_ns()`, for one limit over several waits) for
+`__io_wait_until`.
+
 The sockets are without blocking, so that a call gives "not now"
 (`net_again`) instead of waiting. A wait stands in the coroutine itself:
 a function called by a coroutine cannot yield, and `__io_wait` in a

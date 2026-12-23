@@ -17,7 +17,7 @@ all, as a reference.
 | clocks | `lib/time.al`: `time_clock_ns()`, `time_now_ns()`, `time_now_s()` |
 | the system, random bytes, memory | `lib/sys.al`: `sys_os()` (an enum `SysMacos`, `SysLinux`, `SysFreebsd`, `SysWeb`), `sys_cpu()`, `sys_cpus()`, `sys_random(buf)` (a `bool`), `sys_random_u64()`, `sys_mem_peak()` |
 | channels | `chan_new(size)`, `chan_send(c, v)` and `chan_recv(c)` (they wait in a coroutine), `chan_try_send`, `chan_try_recv` (never wait), `chan_close`, `chan_free`, `chan_len`; `for v in c` |
-| coroutines and schedulers | `coro_new(f, args...)`, `coro_resume(c)`, `coro_done(c)`, `coro_self()`; `sched_new()`, `sched_spawn(q, c)`, `sched_workers(q, n)`, `sched_run(q)`; `io_wait_read(fd)`, `io_wait_write(fd)` in a coroutine |
+| coroutines and schedulers | `coro_new(f, args...)`, `coro_resume(c)`, `coro_done(c)`, `coro_self()`; `sched_new()`, `sched_spawn(q, c)`, `sched_workers(q, n)`, `sched_run(q)`; `io_wait_read(fd)`, `io_wait_write(fd)` in a coroutine, and with a limit `io_wait_read_for(fd, ms)`, `io_wait_write_for(fd, ms)`, `io_wait_read_until(fd, t)`, `io_wait_write_until(fd, t)` (0 when the time came first) |
 | loops over all processors, atomic memory | `par_for(n, f, ctx)`, `par_workers()`, `par_set_workers(n)`; `atomic_load`, `atomic_store`, `atomic_add`, `atomic_swap`, `atomic_cas`, `fence` |
 | networks, buffers, JSON, HTTP, processes | `lib/net.al`, `lib/buf.al`, `lib/json.al`, `lib/http.al`, `lib/proc.al` ([libraries](libraries.md)) |
 | memory | `make(T)`, `make([T], n)`, `free`, slices and `region { }` ([language](language.md#memory)) |
@@ -25,7 +25,8 @@ all, as a reference.
 The names of the strings, channels, coroutines and the rest are the
 builtins of the table below under another name (`str_cat` is
 `__str_cat`, `chan_send` is `__chan_send_b`, `io_wait_read(fd)` is
-`__io_wait(fd, 1)`), and need no import: a channel's values have many
+`__io_wait(fd, 1)`, `io_wait_read_for(fd, ms)` is
+`__io_wait_until(fd, 1, __clock_ns() + ms * 1000000)`), and need no import: a channel's values have many
 types, and a string that `str_cat` makes in a `region { }` comes from the
 region, which a function of a library could not do. A function of the program with
 one of these names comes first. Threads (`__thread_*`) stay inside the
@@ -327,6 +328,7 @@ true
 | `__sched_set_workers(q, n)` | runs it on up to `n` threads (0: one per processor) |
 | `__sched_run(q)` | runs until all coroutines have ended; gives 0 |
 | `__io_wait(fd, events)` | in a coroutine: waits until `fd` is ready (1 read, 4 write); the events that came |
+| `__io_wait_until(fd, events, t)` | the same until the time `t` of `__clock_ns()` at most; 0 when `t` came first |
 
 ## Threads and atomic memory
 
