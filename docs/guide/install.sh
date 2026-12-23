@@ -132,7 +132,7 @@ case ":\$PATH:" in
     *) export PATH="$PREFIX/bin:\$PATH" ;;
 esac
 # the tools are those of the sources in ALANG_HOME, or say so
-if [ -r "$PREFIX/SOURCE" ] && [ "\$(cat "$ROOT/selfhost/parser.al" "$ROOT/selfhost/dfvm_as.al" "$ROOT"/dfvm/daemon/*.al 2> /dev/null | cksum)" != "\$(sed -n 2p "$PREFIX/SOURCE")" ]; then
+if [ -r "$PREFIX/SOURCE" ] && [ "\$(cat "$ROOT/selfhost/parser.al" "$ROOT"/selfhost/parser/*.al "$ROOT/selfhost/dfvm_as.al" "$ROOT"/selfhost/dfvm_as/*.al "$ROOT"/dfvm/daemon/*.al 2> /dev/null | cksum)" != "\$(sed -n 2p "$PREFIX/SOURCE")" ]; then
     echo "alang: the tools in $PREFIX/bin are older than the sources in $ROOT (\$(cat "$PREFIX/VERSION" 2> /dev/null)): run $ROOT/docs/guide/install.sh again" >&2
 fi
 EOF
@@ -142,8 +142,8 @@ git -C "$ROOT" log -1 --format='%h %cd %s' --date=short > "$PREFIX/VERSION" 2> /
 # compiler compares it after a syntax error) and the checksums of the
 # sources of the three tools (env.sh compares them)
 {
-    wc -c < "$ROOT/selfhost/parser.al" | tr -d ' '
-    cat "$ROOT/selfhost/parser.al" "$ROOT/selfhost/dfvm_as.al" "$ROOT"/dfvm/daemon/*.al | cksum
+    cat "$ROOT/selfhost/parser.al" "$ROOT"/selfhost/parser/*.al | wc -c | tr -d ' '
+    cat "$ROOT/selfhost/parser.al" "$ROOT"/selfhost/parser/*.al "$ROOT/selfhost/dfvm_as.al" "$ROOT"/selfhost/dfvm_as/*.al "$ROOT"/dfvm/daemon/*.al | cksum
 } > "$PREFIX/SOURCE"
 
 # the guide and the manual as HTML pages

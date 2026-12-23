@@ -30,6 +30,9 @@ The clone must have the tags: the seed is built from one
 
 The suites of the self-hosting compiler and the DFVM assembler are the
 scripts in `selfhost/tests/` (see README.md, "Run the Test Suites").
+`./selfhost/tests/run_all.sh` runs all of them and prints one line of
+result for each; `--quick` leaves out the slow ones, and
+`run_all.sh language lib` runs the two that are named.
 Without `ALANG_COMPILER` and `DFVM_AS` they build the two programs with
 the seed. On Linux and FreeBSD, copy a seed there that
 `selfhost/seed.sh --target=linux --x86-64` (and so on) wrote on a Mac,
@@ -48,9 +51,12 @@ logs.
 
 ### 3. Verify Self-Hosting Fixed Point
 
-If you modify the self-hosting compiler (`selfhost/parser.al`), the DFVM
-assembler (`selfhost/dfvm_as.al`) or its runtime (`selfhost/dfvm_rt.al`),
-verify the fixed point:
+If you modify the self-hosting compiler (`selfhost/parser.al` and the
+files of `selfhost/parser/`), the DFVM assembler (`selfhost/dfvm_as.al`
+and the files of `selfhost/dfvm_as/`) or its runtime
+(`selfhost/dfvm_rt.al`), verify the fixed point. `selfhost/README.md` is
+a map of their source: what is in which file, and how to add a word, a
+kind of node, a builtin or an error message.
 
 ```bash
 cd ~/projects/alang
@@ -88,12 +94,13 @@ ad-hoc code signature on macOS, static ELF on Linux), a relocatable object
 for a system linker with `--object`, or runs the program from memory with
 `--run`. Nothing but these two programs is needed after L1 and A1.
 
-`parser.al` and `dfvm_as.al` may use only what the seed's compiler
+The compiler and the assembler may use only what the seed's compiler
 knows. To use a newer feature of the language in them, first commit it
 in the compiler, tag that commit, and name the tag in `selfhost/SEED`.
 
 After a change to `selfhost/dfvm_rt.al`, run `selfhost/dfvm_rt_embed.sh`
-to put the new text into `dfvm_as.al`.
+to put the new text into the assembler
+(`selfhost/dfvm_as/runtime_text.al`).
 
 ## How to Contribute
 
@@ -120,7 +127,7 @@ Open a GitHub issue with the `enhancement` label. Describe:
 4. **Add tests** in `selfhost/tests/` (`run_tests.sh`,
    `run_dfvm_tests.sh`), `examples/`, `lib/tests/` or `dfvm/daemon/tests/`
 5. **Run all tests** — they must pass
-6. **Verify self-hosting fixed point** if you modified `parser.al`, `dfvm_as.al` or `dfvm_rt.al`
+6. **Verify self-hosting fixed point** if you modified the compiler, the assembler or `dfvm_rt.al`
 7. **Commit** with a clear message (see format below)
 8. **Open a Pull Request**
 
@@ -146,11 +153,15 @@ Optimize: add inter-block constant propagation
 
 ## Code Style
 
-### alang Code (selfhost/parser.al, examples/)
+### alang Code (selfhost/, lib/, examples/)
 
 - 4-space indentation
-- `snake_case` for functions and variables
-- `let` for immutable bindings, `mut` for reassignment
+- `snake_case` for functions and variables, capitals for constants
+- `let` for a new variable, `mut` for reassignment
+- `const NAME = VALUE` for a number that means something, instead of the
+  bare number; in the compiler and the assembler the constants are in
+  `selfhost/parser/names.al` and `selfhost/dfvm_as/names.al`
+- `else if` for a choice between several cases
 - Never use `coro` as a variable name (it is a keyword)
 
 ### Test Code

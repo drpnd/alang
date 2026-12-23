@@ -4,14 +4,14 @@
 # selfhost/dfvm_vk_a64.s and selfhost/dfvm_vk_x64.s hold the kernels as
 # assembly, every routine in a section of its own (.vk.ID.FORM).  This
 # script assembles the two files with the GNU assembler and writes the
-# bytes of every routine into selfhost/dfvm_as.al as the function vk_text,
+# bytes of every routine into selfhost/dfvm_as/kernels.al as the function vk_text,
 # between the two marker lines there, one string of hexadecimal digits per
 # routine.  FORM is 0 for NEON, 1 for SSE2 and 2 for AVX2; the routines
 # are 0 to VK_LAST, and routine 13 is the processor check of x86-64 and
 # exists with form 1 only.
 #
 # Usage:
-#   selfhost/dfvm_vk_embed.sh           rewrite vk_text in dfvm_as.al
+#   selfhost/dfvm_vk_embed.sh           rewrite vk_text in selfhost/dfvm_as/kernels.al
 #   selfhost/dfvm_vk_embed.sh --check   change nothing; exit 1 when vk_text
 #                                       is not what the two files assemble
 #                                       to
@@ -21,7 +21,7 @@
 # and takes plain as and objcopy for the processor of this machine when
 # they are GNU.  VK_AS_X64, VK_OBJCOPY_X64, VK_AS_A64 and VK_OBJCOPY_A64
 # name other programs.  Without the tools --check prints SKIP and exits 0:
-# building alang never needs them, since dfvm_as.al holds the bytes.
+# building alang never needs them, since the assembler holds the bytes.
 #
 # Run it after every change to the two assembly files.  run_vec_tests.sh
 # runs the check.
@@ -30,7 +30,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-AS="$ROOT/selfhost/dfvm_as.al"
+AS="$ROOT/selfhost/dfvm_as/kernels.al"
 VK_LAST=20
 CHECK=0
 [ "${1:-}" = "--check" ] && CHECK=1
@@ -142,20 +142,20 @@ awk -v textfile="$WORK/text" '
     }
     /^\/\/ <<< kernel code/ { skip = 0 }
     skip != 1 { print }
-' "$AS" > "$WORK/dfvm_as.al"
+' "$AS" > "$WORK/kernels.al"
 
 if [ "$CHECK" = 1 ]; then
-    if cmp -s "$WORK/dfvm_as.al" "$AS"; then
-        echo "vk_text in dfvm_as.al is up to date"
+    if cmp -s "$WORK/kernels.al" "$AS"; then
+        echo "vk_text in selfhost/dfvm_as/kernels.al is up to date"
         exit 0
     fi
-    echo "vk_text in dfvm_as.al is not what dfvm_vk_a64.s and dfvm_vk_x64.s assemble to; run selfhost/dfvm_vk_embed.sh" >&2
+    echo "vk_text in selfhost/dfvm_as/kernels.al is not what dfvm_vk_a64.s and dfvm_vk_x64.s assemble to; run selfhost/dfvm_vk_embed.sh" >&2
     exit 1
 fi
 
-if cmp -s "$WORK/dfvm_as.al" "$AS"; then
-    echo "vk_text in dfvm_as.al was up to date already"
+if cmp -s "$WORK/kernels.al" "$AS"; then
+    echo "vk_text in selfhost/dfvm_as/kernels.al was up to date already"
 else
-    cp "$WORK/dfvm_as.al" "$AS"
-    echo "vk_text in dfvm_as.al rewritten"
+    cp "$WORK/kernels.al" "$AS"
+    echo "vk_text in selfhost/dfvm_as/kernels.al rewritten"
 fi

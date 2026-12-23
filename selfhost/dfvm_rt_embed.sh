@@ -3,8 +3,9 @@
 #
 # selfhost/dfvm_rt.al holds the builtins that are written in alang.  This
 # script compiles it to DFVM assembly and writes that
-# text into selfhost/dfvm_as.al as the function rt_text, between the two
-# marker lines there, one string per function.  Comments, blank lines
+# text into the DFVM assembler (selfhost/dfvm_as/runtime_text.al) as the
+# function rt_text, between the two marker lines there, one string per
+# function.  Comments, blank lines
 # and indentation are left out, and every name rt_NAME becomes rt.NAME, a
 # name that no alang program can define.  The functions are marked with
 # the part of the runtime they belong to, so that a program gets only the
@@ -19,10 +20,11 @@
 # in the source (.file and .line lines) are left out.
 #
 # The functions of the text of numbers are also copied, as they are, into
-# selfhost/parser.al, whose interpreter prints numbers the same way.
+# the compiler (selfhost/parser/interp.al), whose interpreter prints
+# numbers the same way.
 #
 # Usage:
-#   selfhost/dfvm_rt_embed.sh           rewrite rt_text in dfvm_as.al
+#   selfhost/dfvm_rt_embed.sh           rewrite rt_text in the assembler
 #   selfhost/dfvm_rt_embed.sh --check   change nothing; exit 1 when rt_text
 #                                       is not what dfvm_rt.al compiles to
 #
@@ -50,7 +52,7 @@ else
 fi
 
 SRC="$ROOT/selfhost/dfvm_rt.al"
-AS="$ROOT/selfhost/dfvm_as.al"
+AS="$ROOT/selfhost/dfvm_as/runtime_text.al"
 
 if ! "$COMPILER" "$SRC" "$WORK/rt.dfasm" --no-div-check > "$WORK/compile.log" 2>&1 \
     || [ ! -s "$WORK/rt.dfasm" ]; then
@@ -79,7 +81,7 @@ if grep '^\.func' "$WORK/lines" | grep -v -q '^\.func @rt\.'; then
 fi
 
 # One string literal per function, its lines joined with "|" (alang has no
-# escape for a line end in a literal; rt in dfvm_as.al turns "|" back).
+# escape for a line end in a literal; rt in the assembler turns "|" back).
 if grep -q '|' "$WORK/lines"; then
     echo "dfvm_rt_embed.sh: the DFVM assembly of dfvm_rt.al contains a | character" >&2
     exit 1
@@ -149,11 +151,11 @@ awk -v block="$WORK/block" '
     }
     /^\/\/ <<< runtime text/ { skip = 0 }
     skip != 1 { print }
-' "$AS" > "$WORK/dfvm_as.al"
+' "$AS" > "$WORK/runtime_text.al"
 
-# The part of dfvm_rt.al that the interpreter in parser.al has as well,
+# The part of dfvm_rt.al that the interpreter of the compiler has as well,
 # copied as it is.
-PARSER="$ROOT/selfhost/parser.al"
+PARSER="$ROOT/selfhost/parser/interp.al"
 for f in "$SRC" "$PARSER"; do
     if [ "$(grep -c '^// >>> the text of numbers' "$f")" != 1 ] \
         || [ "$(grep -c '^// <<< the text of numbers' "$f")" != 1 ]; then
@@ -173,16 +175,16 @@ awk -v src="$SRC" '
     }
     /^\/\/ <<< the text of numbers/ { skip = 0 }
     skip != 1 { print }
-' "$PARSER" > "$WORK/parser.al"
+' "$PARSER" > "$WORK/interp.al"
 
-if cmp -s "$WORK/dfvm_as.al" "$AS" && cmp -s "$WORK/parser.al" "$PARSER"; then
-    echo "rt_text in selfhost/dfvm_as.al is up to date"
+if cmp -s "$WORK/runtime_text.al" "$AS" && cmp -s "$WORK/interp.al" "$PARSER"; then
+    echo "rt_text in selfhost/dfvm_as/runtime_text.al is up to date"
     exit 0
 fi
 if [ "${1:-}" = "--check" ]; then
-    echo "rt_text in selfhost/dfvm_as.al or the text of numbers in selfhost/parser.al is not what selfhost/dfvm_rt.al has: run selfhost/dfvm_rt_embed.sh" >&2
+    echo "rt_text in selfhost/dfvm_as/runtime_text.al or the text of numbers in selfhost/parser/interp.al is not what selfhost/dfvm_rt.al has: run selfhost/dfvm_rt_embed.sh" >&2
     exit 1
 fi
-cp "$WORK/dfvm_as.al" "$AS"
-cp "$WORK/parser.al" "$PARSER"
-echo "wrote rt_text in selfhost/dfvm_as.al ($(wc -l < "$WORK/lines" | tr -d ' ') lines)"
+cp "$WORK/runtime_text.al" "$AS"
+cp "$WORK/interp.al" "$PARSER"
+echo "wrote rt_text in selfhost/dfvm_as/runtime_text.al ($(wc -l < "$WORK/lines" | tr -d ' ') lines)"

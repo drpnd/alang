@@ -85,14 +85,18 @@ from_seed() {
 
 # ensure_l1 PATH
 # Build L1, the compiler of this checkout built by the seed, at PATH.  An
-# existing one is kept only while it is newer than parser.al and the
+# existing one is kept only while it is newer than the source of the
+# compiler (parser.al and the files of parser/ that it imports) and the
 # seed, so a stale L1 from an older checkout is never used by mistake.
 ensure_l1() {
-    local out="$1"
+    local out="$1" f
     use_seed || return 1
-    if [ -x "$out" ] && [ ! "$ROOT/selfhost/parser.al" -nt "$out" ] \
-        && [ ! "$SEED_C" -nt "$out" ]; then
-        return 0
+    if [ -x "$out" ] && [ ! "$SEED_C" -nt "$out" ]; then
+        for f in "$ROOT/selfhost/parser.al" "$ROOT"/selfhost/parser/*.al; do
+            [ "$f" -nt "$out" ] && break
+            f=""
+        done
+        [ -z "$f" ] && return 0
     fi
     echo "Building L1 ($out)..."
     from_seed "$ROOT/selfhost/parser.al" "$out"

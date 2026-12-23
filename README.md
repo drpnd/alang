@@ -251,6 +251,8 @@ them from `ALANG_COMPILER` and `DFVM_AS`. CI
 every push, on macOS and Linux.
 
 ```bash
+./selfhost/tests/run_all.sh            # all of the suites below, one line of result for each
+./selfhost/tests/run_all.sh --quick    # the same without the slow ones (dfvmd)
 ./selfhost/tests/run_fixed_point.sh /tmp/alang-fp   # the self-hosting fixed point
 ./selfhost/tests/run_tests.sh          # language features
 ./selfhost/tests/run_dfvm_tests.sh     # DFVM: assembly, bytecode, interpreter, machine code, WebAssembly
@@ -268,11 +270,14 @@ bash dfvm/daemon/tests/run.sh          # dfvmd and web/dfvm.js
 ```
 alang/
 ├── selfhost/
-│   ├── parser.al       # Self-hosting compiler (alang -> DFVM assembly)
-│   ├── dfvm_as.al      # DFVM assembler (DFVM assembly -> bytecode, object files, executables)
+│   ├── README.md       # A map of the source: what is in which file, how changes are made
+│   ├── parser.al       # Self-hosting compiler (alang -> DFVM assembly): the command line,
+│   ├── parser/         #   and its files (lexer, parser, types, DFVM output, checks, ...)
+│   ├── dfvm_as.al      # DFVM assembler (DFVM assembly -> bytecode, object files, executables),
+│   ├── dfvm_as/        #   and its files (aarch64, x86-64, WebAssembly, file formats, ...)
 │   ├── dfvm_rt.al      # Builtins of DFVM machine code that are written in alang
 │   ├── seed.sh, SEED   # The seed: the compiler and assembler that build these
-│   └── tests/          # Self-hosting tests
+│   └── tests/          # Self-hosting tests (run_all.sh runs all suites)
 ├── dfvm/
 │   ├── ASSEMBLY.md     # DFVM assembly text format
 │   └── daemon/         # dfvmd: runs DFVM programs that come over HTTP

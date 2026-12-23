@@ -662,7 +662,7 @@ the arguments and the values that the kernel of its target wants. So
 the compiler writes the same assembly for every system and processor,
 and `--target` of the assembler alone decides what a program runs on.
 The assembler holds one table for this (`os_nr`, `os_value` and
-`os_call` in `selfhost/dfvm_as.al`, part "The systems"); a new system is
+`os_call` in `selfhost/dfvm_as/systems.al`); a new system is
 one more column there.
 
 | Builtin | Arguments | Result | The system call |
@@ -1110,7 +1110,7 @@ The routines are not written by hand in the assembler.
 `selfhost/dfvm_vk_a64.s` and `selfhost/dfvm_vk_x64.s` hold them as
 assembly for GNU `as`, one section for every body, and
 `selfhost/dfvm_vk_embed.sh` assembles the two files and writes the bytes
-of every section into the function `vk_text` of `selfhost/dfvm_as.al`.
+of every section into the function `vk_text` of `selfhost/dfvm_as/kernels.al`.
 So building the assembler needs no other assembler; only changing a
 kernel does (`as` and `objcopy` for x86-64 and for aarch64; the script
 says which names it looks for). `dfvm_vk_embed.sh --check` tells whether
@@ -1219,7 +1219,7 @@ block `j` in lane `j`. `examples/kernels.al` computes `vec_matvec_q8`
 that way, with the same bits.
 
 The code writer gives every value a register (the comment "Kernel
-functions" in `selfhost/dfvm_as.al` has the details):
+functions" in `selfhost/dfvm_as/kernels.al` has the details):
 
 - depth `k` of the operand stack is a register (`x0` to `x5`; `rax`,
   `rcx`, `rdx`, `rsi`, `rdi`, `r8`), and of the vector stack a pair of
@@ -1645,7 +1645,7 @@ the address of object 0; a free object holds the number of the next free
 one in its first 8 bytes.
 
 The assembler carries the DFVM assembly of that file as text (`rt_text` in
-`dfvm_as.al`). When a program calls one of these builtins in machine
+`selfhost/dfvm_as/runtime_text.al`). When a program calls one of these builtins in machine
 code, the assembler adds the text behind the program and assembles it
 with it, and the `call_builtin` becomes an ordinary call of the function.
 A program that calls none of them gets none of it. The text has nine
@@ -2149,7 +2149,7 @@ How it works:
   the functions (code offset, name, flags), the names of the files, and
   rows of the code offset, the function, the file and the line, each the
   difference from the row before as LEB128 numbers (the layout is in
-  "Lines and crashes" in `dfvm_as.al`). The compiler is about 70 KB of
+  "Lines and crashes" in `selfhost/dfvm_as/lines.al`). The compiler is about 70 KB of
   table in a program of 714 KB.
 - The entry point first installs a handler for SIGSEGV, SIGBUS, SIGILL,
   SIGTRAP and SIGFPE (`sigaction` with `SA_SIGINFO | SA_ONSTACK`) on a

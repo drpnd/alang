@@ -209,7 +209,7 @@ fn http_has_token(p: i64, n: i64, w: string) (r: i64) {
     let i: i64 = 0
     mut r = 0
     while i < n {
-        while i < n && (__byte_load(p, i) == ' ' || __byte_load(p, i) == ',' || __byte_load(p, i) == 9) {
+        while i < n && (__byte_load(p, i) == ' ' || __byte_load(p, i) == ',' || __byte_load(p, i) == '\t') {
             mut i = i + 1
         }
         let s: i64 = i
@@ -217,7 +217,7 @@ fn http_has_token(p: i64, n: i64, w: string) (r: i64) {
             mut i = i + 1
         }
         let e: i64 = i
-        while e > s && (__byte_load(p, e - 1) == ' ' || __byte_load(p, e - 1) == 9) {
+        while e > s && (__byte_load(p, e - 1) == ' ' || __byte_load(p, e - 1) == '\t') {
             mut e = e - 1
         }
         if e > s && http_same(p + s, e - s, w) == 1 {
@@ -245,21 +245,21 @@ fn http_header_at(c: *Http, name: string, from: i64) (r: i64) {
     while i < end {
         // a line: from i to the line end
         let e: i64 = i
-        while e < end && __byte_load(p, e) != 10 {
+        while e < end && __byte_load(p, e) != '\n' {
             mut e = e + 1
         }
         let le: i64 = e
-        if le > i && __byte_load(p, le - 1) == 13 {
+        if le > i && __byte_load(p, le - 1) == '\r' {
             mut le = le - 1
         }
         if le - i > nl && __byte_load(p, i + nl) == ':' {
             if http_same(p + i, nl, name) == 1 {
                 let v: i64 = i + nl + 1
-                while v < le && (__byte_load(p, v) == ' ' || __byte_load(p, v) == 9) {
+                while v < le && (__byte_load(p, v) == ' ' || __byte_load(p, v) == '\t') {
                     mut v = v + 1
                 }
                 let ve: i64 = le
-                while ve > v && (__byte_load(p, ve - 1) == ' ' || __byte_load(p, ve - 1) == 9) {
+                while ve > v && (__byte_load(p, ve - 1) == ' ' || __byte_load(p, ve - 1) == '\t') {
                     mut ve = ve - 1
                 }
                 mut r = v
@@ -303,7 +303,7 @@ fn http_parse_head(c: *Http, he: i64) (r: i64) {
     let i: i64 = 0
     mut r = 0
     // empty lines before the request line are allowed
-    while i < he && (__byte_load(p, i) == 13 || __byte_load(p, i) == 10) {
+    while i < he && (__byte_load(p, i) == '\r' || __byte_load(p, i) == '\n') {
         mut i = i + 1
     }
     let m: i64 = i
@@ -341,10 +341,10 @@ fn http_parse_head(c: *Http, he: i64) (r: i64) {
                     mut c.keep = 0
                 }
                 mut i = i + 8
-                if __byte_load(p, i) == 13 {
+                if __byte_load(p, i) == '\r' {
                     mut i = i + 1
                 }
-                if __byte_load(p, i) != 10 {
+                if __byte_load(p, i) != '\n' {
                     mut r = 400
                 }
                 mut i = i + 1
@@ -361,11 +361,11 @@ fn http_parse_head(c: *Http, he: i64) (r: i64) {
         let j: i64 = i
         while j < he && r == 0 {
             let e: i64 = j
-            while e < he && __byte_load(p, e) != 10 {
+            while e < he && __byte_load(p, e) != '\n' {
                 mut e = e + 1
             }
             let le: i64 = e
-            if le > j && __byte_load(p, le - 1) == 13 {
+            if le > j && __byte_load(p, le - 1) == '\r' {
                 mut le = le - 1
             }
             if le > j {
@@ -380,7 +380,7 @@ fn http_parse_head(c: *Http, he: i64) (r: i64) {
                 // CR, or a zero byte, is refused (RFC 9110 5.5)
                 while k < le {
                     let b: i64 = __byte_load(p, k)
-                    if (b < 32 && b != 9) || b == 127 {
+                    if (b < ' ' && b != '\t') || b == 127 {
                         mut r = 400
                     }
                     mut k = k + 1
@@ -455,11 +455,11 @@ fn http_ready(c: *Http) (r: i64) {
         let i: i64 = c.looked
         let he: i64 = 0
         while i < len && he == 0 {
-            if __byte_load(p, i) == 10 {
-                if i >= 1 && __byte_load(p, i - 1) == 10 {
+            if __byte_load(p, i) == '\n' {
+                if i >= 1 && __byte_load(p, i - 1) == '\n' {
                     mut he = i + 1
                 }
-                if i >= 2 && __byte_load(p, i - 1) == 13 && __byte_load(p, i - 2) == 10 {
+                if i >= 2 && __byte_load(p, i - 1) == '\r' && __byte_load(p, i - 2) == '\n' {
                     mut he = i + 1
                 }
             }

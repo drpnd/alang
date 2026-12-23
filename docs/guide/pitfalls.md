@@ -235,8 +235,8 @@ each is an error with its line:
 
 ## The seed
 
-Only for changing the compiler itself: `selfhost/parser.al` and
-`selfhost/dfvm_as.al` are first compiled by the seed, the compiler of the
+Only for changing the compiler itself: `selfhost/parser.al`,
+`selfhost/dfvm_as.al` and the files they import are first compiled by the seed, the compiler of the
 tag in `selfhost/SEED`, so they use only what that compiler knows; a
 feature that you add to the compiler can be used in it only after a new
 tag. A clone without its tags cannot build the seed (`git fetch

@@ -56,7 +56,7 @@ fn json_ws(s: [u8], p: i64) (r: i64) {
         mut go = 0
         if r < s.len {
             let c: i64 = s[r]
-            if c == 32 || c == 9 || c == 10 || c == 13 {
+            if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
                 mut r = r + 1
                 mut go = 1
             }
@@ -110,22 +110,22 @@ fn json_str_end(s: [u8], p: i64) (r: i64) {
     mut r = 0 - 1
     while i < s.len {
         let c: i64 = s[i]
-        if c == 34 {
+        if c == '"' {
             mut r = i
             mut i = s.len
         } else {
-            if c < 32 {
+            if c < ' ' {
                 mut i = s.len
             } else {
-                if c == 92 {
+                if c == '\\' {
                     let e: i64 = 0
                     if i + 1 < s.len {
                         mut e = s[i + 1]
                     }
-                    if e == 34 || e == 92 || e == 47 || e == 98 || e == 102 || e == 110 || e == 114 || e == 116 {
+                    if e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't' {
                         mut i = i + 2
                     } else {
-                        if e == 117 && json_hex4(s, i + 2) >= 0 {
+                        if e == 'u' && json_hex4(s, i + 2) >= 0 {
                             mut i = i + 6
                         } else {
                             mut i = s.len
@@ -145,7 +145,7 @@ fn json_str_end(s: [u8], p: i64) (r: i64) {
 fn json_digits(s: [u8], p: i64) (r: i64) {
     mut r = p
     while r < s.len && r >= 0 {
-        if s[r] >= 48 && s[r] <= 57 {
+        if s[r] >= '0' && s[r] <= '9' {
             mut r = r + 1
         } else {
             mut r = 0 - 1 - r
@@ -167,7 +167,7 @@ fn json_num_end(s: [u8], p: i64) (r: i64) {
     if i >= s.len {
         mut ok = 0
     } else {
-        if s[i] == 48 {
+        if s[i] == '0' {
             mut i = i + 1
         } else {
             let e: i64 = json_digits(s, i)
@@ -232,12 +232,12 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64) (r: i64) {
     } else {
     if p < s.len {
         let c: i64 = s[p]
-        if c == 123 || c == 91 {
+        if c == '{' || c == '[' {
             // an object or an array: its members or values, then the
             // node behind them is its next
             let kind: i64 = 6
             let close: i64 = 93
-            if c == 123 {
+            if c == '{' {
                 mut kind = 7
                 mut close = 125
             }
@@ -299,28 +299,28 @@ fn json_value(s: [u8], p0: i64, tape: [i64], depth: i64) (r: i64) {
             let kind: i64 = 0
             let a: i64 = p
             let e: i64 = 0 - 1
-            if c == 34 {
+            if c == '"' {
                 mut kind = 5
                 mut a = p + 1
                 mut e = json_str_end(s, p)
                 mut r = e + 1
             }
-            if c == 116 {
+            if c == 't' {
                 mut kind = 3
                 mut e = json_word(s, p, "true", 4)
                 mut r = e
             }
-            if c == 102 {
+            if c == 'f' {
                 mut kind = 2
                 mut e = json_word(s, p, "false", 5)
                 mut r = e
             }
-            if c == 110 {
+            if c == 'n' {
                 mut kind = 1
                 mut e = json_word(s, p, "null", 4)
                 mut r = e
             }
-            if c == 45 || (c >= 48 && c <= 57) {
+            if c == '-' || (c >= '0' && c <= '9') {
                 mut kind = 4
                 mut e = json_num_end(s, p)
                 mut r = e
@@ -458,15 +458,15 @@ fn json_str(s: [u8], tape: [i64], n: i64, dst: [u8]) (r: i64) {
             mut r = 0
             while i < end {
                 let c: i64 = s[i]
-                if c == 92 {
+                if c == '\\' {
                     let e: i64 = s[i + 1]
                     mut i = i + 2
-                    if e == 117 {
+                    if e == 'u' {
                         let cp: i64 = json_hex4(s, i)
                         mut i = i + 4
                         if cp >= 55296 && cp <= 57343 {
                             let lo: i64 = 0 - 1
-                            if cp <= 56319 && i + 6 <= end && json_at(s, i) == 92 && json_at(s, i + 1) == 'u' {
+                            if cp <= 56319 && i + 6 <= end && json_at(s, i) == '\\' && json_at(s, i + 1) == 'u' {
                                 mut lo = json_hex4(s, i + 2)
                             }
                             if lo >= 56320 && lo <= 57343 {
@@ -479,20 +479,20 @@ fn json_str(s: [u8], tape: [i64], n: i64, dst: [u8]) (r: i64) {
                         mut r = r + json_utf8(dst, r, cp)
                     } else {
                         let d: i64 = e
-                        if e == 98 {
+                        if e == 'b' {
                             mut d = 8
                         }
-                        if e == 102 {
+                        if e == 'f' {
                             mut d = 12
                         }
-                        if e == 110 {
-                            mut d = 10
+                        if e == 'n' {
+                            mut d = '\n'
                         }
-                        if e == 114 {
-                            mut d = 13
+                        if e == 'r' {
+                            mut d = '\r'
                         }
-                        if e == 116 {
-                            mut d = 9
+                        if e == 't' {
+                            mut d = '\t'
                         }
                         mut dst[r] = d
                         mut r = r + 1
@@ -560,7 +560,7 @@ fn json_f64(s: [u8], tape: [i64], n: i64) (r: f64) {
         let mant: i64 = 0
         let digits: i64 = 0
         let e10: i64 = 0
-        if s[i] == 45 {
+        if s[i] == '-' {
             mut neg = 1
             mut i = i + 1
         }
@@ -568,7 +568,7 @@ fn json_f64(s: [u8], tape: [i64], n: i64) (r: f64) {
         let go: i64 = 1
         while i < end && go == 1 {
             let c: i64 = s[i]
-            if c >= 48 && c <= 57 {
+            if c >= '0' && c <= '9' {
                 // up to 18 digits count; the rest only move the point
                 if digits < 18 {
                     mut mant = mant * 10 + c - 48
@@ -585,7 +585,7 @@ fn json_f64(s: [u8], tape: [i64], n: i64) (r: f64) {
                 }
                 mut i = i + 1
             } else {
-                if c == 46 {
+                if c == '.' {
                     mut frac = 1
                     mut i = i + 1
                 } else {
@@ -597,10 +597,10 @@ fn json_f64(s: [u8], tape: [i64], n: i64) (r: f64) {
             // the exponent
             mut i = i + 1
             let eneg: i64 = 0
-            if s[i] == 45 {
+            if s[i] == '-' {
                 mut eneg = 1
             }
-            if s[i] == 45 || s[i] == 43 {
+            if s[i] == '-' || s[i] == '+' {
                 mut i = i + 1
             }
             let ev: i64 = 0
@@ -651,7 +651,7 @@ fn json_int(s: [u8], tape: [i64], n: i64) (r: i64) {
         if whole == 1 {
             let i: i64 = a
             let neg: i64 = 0
-            if s[i] == 45 {
+            if s[i] == '-' {
                 mut neg = 1
                 mut i = i + 1
             }

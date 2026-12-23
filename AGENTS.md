@@ -5,8 +5,10 @@
 alang is a data flow programming language with a self-hosting compiler.
 
 - `selfhost/`: the self-hosting compiler and the DFVM assembler, written
-  in alang.
-  - `selfhost/parser.al`: the compiler. It reads alang and writes DFVM
+  in alang. `selfhost/README.md` is the map of their source: what is in
+  which file, and how the common changes are made.
+  - `selfhost/parser.al` and the files of `selfhost/parser/`, which it
+    imports: the compiler. It reads alang and writes DFVM
     assembly text (`dfvm/ASSEMBLY.md`), or DFVM bytecode with `--dfvm`;
     `--run-dfvm` runs bytecode in its interpreter; `--emit-graph` writes
     the graph of the program as JSON (`tools/graphview/FORMAT.md`);
@@ -14,7 +16,8 @@ alang is a data flow programming language with a self-hosting compiler.
     which `tools/verify/alang-verify` runs (Z3), and `--proofs=FILE`
     builds with the solver's answers (proved checks left out);
     `--verify` runs Z3 itself and builds with its answers.
-  - `selfhost/dfvm_as.al`: the DFVM assembler. It writes executables
+  - `selfhost/dfvm_as.al` and the files of `selfhost/dfvm_as/`, which it
+    imports: the DFVM assembler. It writes executables
     (`--exec`, no linker), object files (`--object`), WebAssembly
     (`--exec --target=web`), DFVM bytecode (`--bytecode`), or runs the
     program from memory (`--run`). The `.file` and `.line` lines of the
@@ -24,8 +27,9 @@ alang is a data flow programming language with a self-hosting compiler.
     (DWARF)").
   - `selfhost/dfvm_rt.al`: the builtins of DFVM machine code that are
     written in alang. `selfhost/dfvm_rt_embed.sh` copies their DFVM
-    assembly into `dfvm_as.al` (function `rt_text`); run it after every
-    change to `dfvm_rt.al`.
+    assembly into the assembler (function `rt_text` in
+    `selfhost/dfvm_as/runtime_text.al`); run it after every change to
+    `dfvm_rt.al`.
   - `selfhost/seed.sh` and `selfhost/SEED`: the seed, the compiler and
     the assembler of the commit at the tag that `SEED` names, which build
     the first compiler and assembler of this source. The tag
@@ -85,8 +89,11 @@ and `DFVM_AS`; without them they build them with the seed.
 (`.github/workflows/ci.yml`) runs the fixed point and the main suites on
 every push.
 
+- `run_all.sh`: every suite of this list, one after the other, with one
+  line of result for each (`--quick` leaves out the slow ones, `--list`
+  names them, `run_all.sh NAME` runs one)
 - `run_fixed_point.sh`: the self-hosting fixed point (must hold after
-  every change to `parser.al`, `dfvm_as.al` or `dfvm_rt.al`)
+  every change to the compiler, the assembler or `dfvm_rt.al`)
 - `run_tests.sh`: language features, programs that must not compile and
   their messages, and damaged programs (`parser_fuzz.py`; `PARSER_FUZZ` and
   `PARSER_FUZZ_SEED` set how many and which). `ALANG_LINK=ld` links object
@@ -116,21 +123,32 @@ every push.
 
 ## Code style
 
-- alang: 4-space indentation, `snake_case`. `parser.al`, `dfvm_as.al`
+- alang: 4-space indentation, `snake_case`. The compiler, the assembler
   and the text of numbers in `dfvm_rt.al` are compiled first by the
   seed, so they use only what the seed's compiler knows. To use something
   newer there, first make a commit with it in the compiler, tag it, and
   name that tag in `selfhost/SEED`; push the tag before the commit that
-  names it (CI builds the seed from the tag at once). The code still keeps to what the C
-  bootstrap knew: `let` with a type and a value, `mut NAME = ...` for
+  names it (CI builds the seed from the tag at once). The code keeps the plain
+  style it had when the C bootstrap built it: `let` with a type and a
+  value, `mut NAME = ...` for
   every assignment, results named in the signature
   (`fn f(a: i64) (r: i64)`), memory through `__mem_load`, `__mem_store`,
   `__byte_load`, `__byte_store`, one meaning for a name in a function.
   Follow that style next to such code. The self-hosting compiler checks
   their types: a parameter that is a text is a `string`, and `s + 0` is
   its address. Text is compared with `__str_eq` or by its bytes.
-- Each part of `parser.al` and `dfvm_as.al` starts with a line
-  `// === NAME ===`; the comment at the top of each file lists them.
+- A number that means something is a constant: the kinds of tokens,
+  nodes, instructions and builtins are in `selfhost/parser/names.al` and
+  `selfhost/dfvm_as/names.al` (`TK_`, `KW_`, `OP_`, `ND_`, `INS_`, `BI_`,
+  `FMT_`, `ISA_`, `OS_`, `SYS_`, ...), and the code of a character is a
+  character literal. A new kind gets its constant there, with what it
+  means; `k == 37` and `is_op(125)` are not written any more. A choice
+  between cases is `if ... { } else if ... { } else { }`.
+- The source of the compiler and of the assembler is in parts, each
+  starting with a line `// === NAME ===`; the header of `parser.al` and
+  of `dfvm_as.al` lists the files and the parts of each. A new part goes
+  into the file it belongs to, and a new file gets its `import` in the
+  root file and its line in the header.
 
 - Never let the compiler skip what it does not know: every part of the
   parser ends in `unexpected` or `expect_op`. New syntax gets a test that it
@@ -141,10 +159,11 @@ every push.
 - `__mem_store(g_ast_X + node * 8, f())` is wrong when `f` can add nodes,
   since the table may move: use `put_val`, `put_a`, `put_b`, ...
 - The text of numbers is in `dfvm_rt.al` between two marks;
-  `dfvm_rt_embed.sh` copies it into `parser.al` for the interpreter.
-- A global that is used above its part is declared at the top of
-  `parser.al`, as the C bootstrap wanted (the compiler itself does not
-  need it).
+  `dfvm_rt_embed.sh` copies it into `selfhost/parser/interp.al` for the
+  interpreter.
+- A global that several files use is declared in `selfhost/parser/base.al`
+  (the C bootstrap wanted a global declared above its first use; the
+  compiler itself does not need it).
 
 ## Boundaries
 
