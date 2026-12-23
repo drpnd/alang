@@ -318,11 +318,9 @@ fn rt_chan_ready(co: i64) (r: i64)
         __atomic_store(q + 16, 0)
         if __atomic_load(q + 2208) != 0 {
             mut res = rt_io_kick(q)
-        } else {
-            if __atomic_load(q + 48) != 0 {
-                mut res = __atomic_add(q + 56, 1)
-                mut res = __thread_wake(q + 56, 1)
-            }
+        } else if __atomic_load(q + 48) != 0 {
+            mut res = __atomic_add(q + 56, 1)
+            mut res = __thread_wake(q + 56, 1)
         }
     }
     mut r = 0
@@ -656,12 +654,10 @@ fn rt_chan_can_recv(c: i64) (r: i64)
     mut k = 0 - 1
     if __atomic_load(c + 24) > 0 {
         mut k = 1
-    } else {
-        if __atomic_load(c + 40) != 0 {
-            mut k = 0
-            if __atomic_load(c + 24) > 0 {
-                mut k = 1
-            }
+    } else if __atomic_load(c + 40) != 0 {
+        mut k = 0
+        if __atomic_load(c + 24) > 0 {
+            mut k = 1
         }
     }
     mut r = k
@@ -755,11 +751,9 @@ fn rt_random(p: i64, n: i64) (r: i64)
         }
         if k == 0 - 4 {
             mut m = 0
-        } else {
-            if k < 0 {
-                mut e = k
-                mut m = n - at
-            }
+        } else if k < 0 {
+            mut e = k
+            mut m = n - at
         }
         mut at = at + m
     }
@@ -1261,11 +1255,9 @@ fn rt_sched_kick(q: i64) (r: i64)
     let res: i64 = 0
     if __atomic_load(q + 2208) != 0 {
         mut res = rt_io_kick(q)
-    } else {
-        if __atomic_load(q + 48) != 0 {
-            mut res = __atomic_add(q + 56, 1)
-            mut res = __thread_wake(q + 56, 1)
-        }
+    } else if __atomic_load(q + 48) != 0 {
+        mut res = __atomic_add(q + 56, 1)
+        mut res = __thread_wake(q + 56, 1)
     }
     mut r = 0
 }
@@ -1795,10 +1787,8 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                 // gives it work, and other threads wake it from poll.
                 if __mem_load(q + 80) == 1 {
                     mut idle = 2001
-                } else {
-                    if (idle & 63) == 0 {
-                        mut res = rt_sched_io_poll(q, 0)
-                    }
+                } else if (idle & 63) == 0 {
+                    mut res = rt_sched_io_poll(q, 0)
                 }
             }
             if idle > 2000 {
@@ -1849,12 +1839,10 @@ fn rt_sched_work(q: i64, k: i64) (r: i64)
                             mut res = __thread_wait(q + 56, s)
                         }
                         mut res = __atomic_add(q + 48, 0 - 1)
-                    } else {
-                        if t > 0 {
-                            // after a millisecond: a short look at the
-                            // other workers is enough
-                            mut idle = 1400
-                        }
+                    } else if t > 0 {
+                        // after a millisecond: a short look at the
+                        // other workers is enough
+                        mut idle = 1400
                     }
                 }
             }
@@ -1994,22 +1982,18 @@ fn rt_sched_run(q: i64) (r: i64)
                 if __mem_load(c + 16) != 0 {
                     mut res = rt_sched_ended(q, c)
                     mut res = __atomic_add(q, 0 - 1)
-                } else {
-                    if __mem_load(c + 32) == 3 {
-                        mut res = rt_sched_io_park(q, c)
-                        if __atomic_load(q) > 0 {
-                            mut res = rt_sched_workers(q, 1)
-                        }
-                    } else {
-                        mut res = rt_sched_push(q + 24, c)
+                } else if __mem_load(c + 32) == 3 {
+                    mut res = rt_sched_io_park(q, c)
+                    if __atomic_load(q) > 0 {
+                        mut res = rt_sched_workers(q, 1)
                     }
+                } else {
+                    mut res = rt_sched_push(q + 24, c)
                 }
             }
         }
-    } else {
-        if __atomic_load(q) > 0 {
-            mut res = rt_sched_workers(q, w)
-        }
+    } else if __atomic_load(q) > 0 {
+        mut res = rt_sched_workers(q, w)
     }
     mut r = __atomic_load(q)
 }
@@ -3107,15 +3091,13 @@ fn rt_num_text(buf: i64, v: i64, kind: i64) (r: i64)
                 while n > 1 && __byte_load(t, n - 1) == '0' {
                     mut n = n - 1
                 }
+            } else if m == 0 {
+                __byte_store(t, 0, '0')
+                mut n = 1
+                mut k = 1
             } else {
-                if m == 0 {
-                    __byte_store(t, 0, '0')
-                    mut n = 1
-                    mut k = 1
-                } else {
-                    mut n = rt_num_digits(t, buf + 64, m, e, near)
-                    mut k = __mem_load(buf + 64)
-                }
+                mut n = rt_num_digits(t, buf + 64, m, e, near)
+                mut k = __mem_load(buf + 64)
             }
             if k > 0 - 5 && k <= 16 {
                 // 0.000DIGITS, DIG.ITS or DIGITS000.0
@@ -3250,9 +3232,7 @@ fn rt_f2u(x: f64) (r: i64)
     if x >= half {
         mut r = 0 - 1
         if x < half * 2.0 { mut r = __f2i(x - half) ^ (1 << 63) }
-    } else {
-        if x > 0.0 { mut r = __f2i(x) }
-    }
+    } else if x > 0.0 { mut r = __f2i(x) }
 }
 
 // === Slices ===
@@ -3363,8 +3343,7 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
         }
         mut pos = rt_bounds_put(buf, pos, 8029390865643299872, 8)
         mut pos = rt_bounds_put(buf, pos, 110416888340596, 6)
-    } else {
-    if kind == 4 {
+    } else if kind == 4 {
         // "no memory for " I " elements of " N " bytes" (make([T], n))
         mut pos = rt_bounds_put(buf, pos, 8245929725128634222, 8)
         mut pos = rt_bounds_put(buf, pos, 35675867324537, 6)
@@ -3373,13 +3352,11 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
         mut pos = rt_bounds_put(buf, pos, 139157512307, 5)
         mut pos = rt_bounds_num(buf, pos, n)
         mut pos = rt_bounds_put(buf, pos, 126879583003168, 6)
-    } else {
-    if kind == 3 {
+    } else if kind == 3 {
         // "division by zero"
         mut pos = rt_bounds_put(buf, pos, 7957695010998479204, 8)
         mut pos = rt_bounds_put(buf, pos, 8030592660760257056, 8)
-    } else {
-    if kind == 2 {
+    } else if kind == 2 {
         // "range starts at " A " but ends at " B
         mut pos = rt_bounds_put(buf, pos, 8391086150620438898, 8)
         mut pos = rt_bounds_put(buf, pos, 2338600898515989089, 8)
@@ -3403,9 +3380,6 @@ fn rt_bounds_fail(file: i64, line: i64, i: i64, n: i64) (r: i64)
         mut pos = rt_bounds_put(buf, pos, 7526754601088589938, 8)
         mut pos = rt_bounds_put(buf, pos, 32, 1)
         mut pos = rt_bounds_num(buf, pos, n)
-    }
-    }
-    }
     }
     mut pos = rt_bounds_put(buf, pos, 10, 1)
     mut res = __os_write(2, buf, pos)
@@ -3895,12 +3869,10 @@ fn rt_crash(info: i64) (r: i64)
     mut k = 0
     if found == 1 && __mem_load(st + 40) > 0 && __mem_load(st + 48) > 0 {
         mut k = 1
-    } else {
-        if rt_crash_in(tab, ra) == 1 {
-            if rt_crash_find(tab, ra - 1 - base, st + 32) == 1 {
-                if __mem_load(st + 40) > 0 && __mem_load(st + 48) > 0 {
-                    mut k = 1
-                }
+    } else if rt_crash_in(tab, ra) == 1 {
+        if rt_crash_find(tab, ra - 1 - base, st + 32) == 1 {
+            if __mem_load(st + 40) > 0 && __mem_load(st + 48) > 0 {
+                mut k = 1
             }
         }
     }
@@ -3952,30 +3924,28 @@ fn rt_crash(info: i64) (r: i64)
         if k < 0 {
             // outside the code: the program was called from there
             mut ra = 0
+        } else if (k & 2) == 2 {
+            // the entry point or the start of a thread
+            mut ra = 0
         } else {
-            if (k & 2) == 2 {
-                // the entry point or the start of a thread
-                mut ra = 0
+            if ra == prev {
+                mut cnt = cnt + 1
             } else {
-                if ra == prev {
-                    mut cnt = cnt + 1
-                } else {
-                    if cnt > 0 {
-                        mut pos = rt_crash_done(buf, pos, tab, prev, cnt, st)
-                    }
-                    mut prev = ra
-                    mut cnt = 1
+                if cnt > 0 {
+                    mut pos = rt_crash_done(buf, pos, tab, prev, cnt, st)
                 }
-                mut ra = 0
-                if rt_crash_frame(fp, sp) == 1 {
-                    mut ra = __mem_load(fp + 8)
-                    mut nfp = __mem_load(fp)
-                    if nfp != 0 && nfp <= fp { mut nfp = 0 }
-                    mut fp = nfp
-                }
-                mut steps = steps + 1
-                if steps > 100000000 { mut ra = 0 }
+                mut prev = ra
+                mut cnt = 1
             }
+            mut ra = 0
+            if rt_crash_frame(fp, sp) == 1 {
+                mut ra = __mem_load(fp + 8)
+                mut nfp = __mem_load(fp)
+                if nfp != 0 && nfp <= fp { mut nfp = 0 }
+                mut fp = nfp
+            }
+            mut steps = steps + 1
+            if steps > 100000000 { mut ra = 0 }
         }
     }
     if cnt > 0 {
