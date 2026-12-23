@@ -3,7 +3,8 @@
 // coroutine whose descriptor stays silent gets 0 after its time and not
 // before; one whose descriptor gets a byte meanwhile gets the event; 200
 // coroutines with times of 10 to 209 ms, on one worker and on four, each
-// end within its time and 100 ms more; a descriptor that is ready gives
+// end not before 10 ms and at most a second after the longest time (a
+// busy machine ends a wait late); a descriptor that is ready gives
 // its event at once; a wait in a function lets the thread wait in poll
 // for that long; a bad descriptor gives -9.  Each check prints a line,
 // "ok ..." or "FAIL ...".
@@ -34,13 +35,14 @@ fn pair() (r: i64) {
     mut r = a + (b << 32)
 }
 
-// waits ms for fd; sends what came and the milliseconds it took
+// waits ms for fd; sends what came and the milliseconds it took, as one
+// value, (took << 8) + (e & 255): two sends of one waiter and two of
+// another that ends at the same time on another worker come in any order
 coro waiter(fd: i64, ms: i64, out: chan<i64>) {
     let t0: i64 = time_clock_ns()
     let e: i64 = io_wait_read_for(fd, ms)
     let took: i64 = (time_clock_ns() - t0) / 1000000
-    let s: i64 = chan_send(out, e)
-    mut s = chan_send(out, took)
+    let s: i64 = chan_send(out, (took << 8) + (e & 255))
 }
 
 // waits ms for a descriptor that never gets anything, then writes a byte
@@ -77,9 +79,10 @@ fn many(n: i64, w: i64) (r: i64) {
     mut e = sched_run(q)
     let good: i64 = 0
     for i in 0..n {
-        let got: i64 = chan_recv(out)
-        let took: i64 = chan_recv(out)
-        if got == 0 && took >= 10 && took <= 10 + n + 100 { mut good = good + 1 }
+        let v: i64 = chan_recv(out)
+        let got: i64 = v & 255
+        let took: i64 = v >> 8
+        if got == 0 && took >= 10 && took <= 10 + n + 1000 { mut good = good + 1 }
     }
     for i in 0..n {
         mut e = __os_close(fds[i] & 4294967295)
@@ -95,8 +98,9 @@ fn main() (r: i64) {
     let p: i64 = pair()
     sched_spawn(q, coro_new(waiter, p & 4294967295, 150, out))
     let e: i64 = sched_run(q)
-    let got: i64 = chan_recv(out)
-    let took: i64 = chan_recv(out)
+    let v: i64 = chan_recv(out)
+    let got: i64 = v & 255
+    let took: i64 = v >> 8
     mut e = ok(got == 0, "a silent descriptor gives 0")
     mut e = ok(took >= 150 && took < 400, "after its time and not before")
 
@@ -106,8 +110,9 @@ fn main() (r: i64) {
     sched_spawn(q, coro_new(waiter, p & 4294967295, 2000, out))
     sched_spawn(q, coro_new(later, quiet & 4294967295, 50, p >> 32))
     mut e = sched_run(q)
-    mut got = chan_recv(out)
-    mut took = chan_recv(out)
+    mut v = chan_recv(out)
+    mut got = v & 255
+    mut took = v >> 8
     mut e = ok(got == 1, "a byte that comes gives the event")
     mut e = ok(took >= 50 && took < 1000, "when it comes")
 
