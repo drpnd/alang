@@ -29,6 +29,8 @@
 //                 ends an answer after N tokens, default 2048)
 //   --serve       an HTTP server with OpenAI's chat completions (serve.al,
 //                 which has its options)
+//   --logits F    write the logits after the last token of the run into
+//                 the file F (g_vocab floats of 4 bytes), for the tests
 //   --tokenizer F the tokenizer.json (default: the one next to MODEL)
 //   --encode F    the ids of the texts of file F (separated by zero bytes),
 //                 one line each; --decode writes the text of the ids on
@@ -54,6 +56,7 @@ fn main(args: [string]) (r: i64) {
     let encode: i64 = 0
     let decode: i64 = 0
     let maxpos_given: i64 = 0
+    let logits_to: i64 = 0
     let i: i64 = 1
     while i < args.len {
         // the options of the backend and of the server keep their texts
@@ -102,6 +105,10 @@ fn main(args: [string]) (r: i64) {
                 if arg_is(a, "--decode") == 1 {
                     mut decode = 1
                 } else {
+                if arg_is(a, "--logits") == 1 {
+                    mut logits_to = v
+                    mut i = i + 1
+                } else {
                         if arg_is(a, "--trace") == 1 {
                             mut trace = 1
                         } else {
@@ -137,6 +144,7 @@ fn main(args: [string]) (r: i64) {
                                 }
                             }
                         }
+                }
                 }
                 }
                 }
@@ -245,6 +253,7 @@ fn main(args: [string]) (r: i64) {
     let pos: i64 = 0
     let next: i64 = 0
     let t_first: i64 = 0
+    let last_row: i64 = 0   // the row of g_logits of the last token run
     while pos < np + ntok - 1 {
         // the prompt in blocks of up to g_bmax tokens, then one token at
         // a time
@@ -260,9 +269,11 @@ fn main(args: [string]) (r: i64) {
                 mut lf = 0
             }
             mut next = be_forward(prompt[pos..pos + n], pos, lf)
+            mut last_row = n - 1 - lf
         } else {
             mut g_one[0] = next
             mut next = be_forward(g_one, pos, 0)
+            mut last_row = 0
         }
         if trace == 1 {
             let b: i64 = 0
@@ -292,6 +303,14 @@ fn main(args: [string]) (r: i64) {
         }
     }
     let t2: i64 = __clock_ns()
+    if logits_to != 0 {
+        let lfd: i64 = __os_create(logits_to, 420)
+        if lfd < 0 {
+            mut r = fail_about(logits_to, ": cannot write the file")
+        }
+        mut r = __os_write(lfd, g_logits.ptr + last_row * g_vocab * 4, g_vocab * 4)
+        mut r = __os_close(lfd)
+    }
 
     mut i = 0
     while i < ntok {

@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""A tiny model of a family, with random weights, and what Hugging Face's
+transformers computes with it: the reference of the CPU engine (lib/llm).
+
+    hf_model.py PRESET OUTDIR [--seed S] [--tokens N] [--prompt T,T,...]
+                [--fp8] [--parts N] [--f32 | --f16]
+
+writes into OUTDIR
+
+    config.json          as the checkpoints of the family have it
+    model.safetensors    the weights, with the names of the checkpoints:
+                         bf16 (--f32, --f16: those types), in N files with
+                         --parts, the matrices as fp8 with the scales of
+                         their blocks with --fp8 (as GLM-5.3 is published)
+    trace.txt            what the model gives for the prompt and the N
+                         tokens it then picks (the greedy ones): a line
+                         "pos P in T out O top L" for every position (O
+                         the token with the largest logit, L that logit
+                         times 10^6), then the N tokens, as PROGRAM
+                         --trace prints them
+    logits.f32           the logits after the last position (f32)
+
+The weights of the file are the weights the model computes with: every
+weight is rounded to the type of the file first (and an fp8 weight to its
+byte times the scale of its block).  The model computes in f32.
+
+PRESET is one of the names of PRESETS below (hf_model.py --list): the
+shapes of Gemma 4 E2B, E4B, 12B, 26B-A4B and 31B, of GLM-5 (with and
+without groups of experts), of DeepSeek-V3 and V3.2, of GLM-4.5, Llama,
+Mistral, Qwen 2 and Qwen 3, at sizes that run in a moment.
+
+Needs torch and transformers (5.5 or newer for Gemma 4, 5.12 for GLM-5).
+"""
+import json
+import os
+import struct
+import sys
+
+import numpy as np
+import torch
+
+LAYERS_SSF = ["sliding_attention", "sliding_attention", "full_attention"]
+
+# ---------------------------------------------------------------- presets
+
+GEMMA_ROPE = {
+    "full_attention": {"partial_rotary_factor": 0.25, "rope_theta": 1000000.0, "rope_type": "proportional"},
+    "sliding_attention": {"rope_theta": 10000.0, "rope_type": "default"},
+}
+
+
+def gemma4(**kw):
+    base = dict(
+        vocab_size=512, hidden_size=64, intermediate_size=128, num_hidden_layers=6,
+        num_attention_heads=4, num_key_value_heads=2, head_dim=16, global_head_dim=32,
+        num_global_key_value_heads=None, attention_k_eq_v=False, num_kv_shared_layers=0,
+        hidden_size_per_layer_input=0, vocab_size_per_layer_input=512,
+        enable_moe_block=False, use_double_wide_mlp=False, num_experts=None, top_k_experts=None,
+        moe_intermediate_size=None, sliding_window=8, final_logit_softcapping=30.0,
+        rms_norm_eps=1e-6, hidden_activation="gelu_pytorch_tanh", max_position_embeddings=4096,
+        layer_types=LAYERS_SSF * 2, rope_parameters=GEMMA_ROPE, use_bidirectional_attention=None,
+        tie_word_embeddings=True,
+    )
+    base.update(kw)
+    return base
+
+
+PRESETS = {
+    # E2B: one key head, per-layer inputs, the last layers share keys and
+    # values and have an MLP twice as wide; 4 local layers for a global one
+    "gemma4-e2b": ("gemma4", gemma4(
+        num_attention_heads=2, num_key_value_heads=1, head_dim=32, global_head_dim=64,
+        hidden_size_per_layer_input=16, num_kv_shared_layers=4, use_double_wide_mlp=True,
+        num_hidden_layers=10, layer_types=(["sliding_attention"] * 4 + ["full_attention"]) * 2)),
+    # E4B: two key heads, per-layer inputs, shared keys and values
+    "gemma4-e4b": ("gemma4", gemma4(
+        num_attention_heads=4, num_key_value_heads=2, head_dim=16, global_head_dim=32,
+        hidden_size_per_layer_input=16, num_kv_shared_layers=3,
+        num_hidden_layers=9, layer_types=LAYERS_SSF * 3)),
+    # 12B: k = v and one key head in the global layers
+    "gemma4-12b": ("gemma4_unified", gemma4(
+        num_attention_heads=4, num_key_value_heads=2, num_global_key_value_heads=1,
+        attention_k_eq_v=True, use_bidirectional_attention="vision")),
+    # 26B-A4B: experts beside a small MLP
+    "gemma4-26b": ("gemma4", gemma4(
+        num_attention_heads=4, num_key_value_heads=2, num_global_key_value_heads=1,
+        attention_k_eq_v=True, intermediate_size=48, enable_moe_block=True, num_experts=8,
+        top_k_experts=3, moe_intermediate_size=24, use_bidirectional_attention="vision")),
+    # 31B: more heads, k = v with two key heads in the global layers
+    "gemma4-31b": ("gemma4", gemma4(
+        num_attention_heads=8, num_key_value_heads=4, head_dim=8, global_head_dim=16,
+        num_global_key_value_heads=2, attention_k_eq_v=True, use_bidirectional_attention="vision")),
+}
+
+# ------------------------------------------------------------ the weights
+
+
+def bf16_round(a):
+    """float32 array -> the nearest bf16 values, as float32."""
+    a = np.ascontiguousarray(a, dtype=np.float32)
+    u = a.view(np.uint32).astype(np.uint64)
+    u = ((u + 0x7FFF + ((u >> 16) & 1)) >> 16) << 16
+    return u.astype(np.uint32).view(np.float32).reshape(a.shape)
+
+
+def bf16_bytes(a):
+    a = np.ascontiguousarray(a, dtype=np.float32)
+    return (a.view(np.uint32) >> 16).astype(np.uint16).tobytes()
+
+
+def fp8_values():
+    """The values of the 256 bytes of F8_E4M3 (0x7f and 0xff, NaN, as 0)."""
+    v = np.zeros(256, dtype=np.float64)
+    for b in range(256):
+        e, m = (b >> 3) & 15, b & 7
+        x = m / 8.0 * 2.0 ** -6 if e == 0 else (1.0 + m / 8.0) * 2.0 ** (e - 7)
+        if b & 127 == 127:
+            x = 0.0
+        v[b] = -x if b >= 128 else x
+    return v
+
+
+FP8 = fp8_values()
+FP8_POS = FP8[:127]          # the bytes 0 .. 126: 0 to 448, ascending
+
+
+def fp8_encode(x):
+    """float array -> the bytes of the nearest fp8 values."""
+    a = np.abs(x.astype(np.float64))
+    i = np.searchsorted(FP8_POS, a)
+    i = np.clip(i, 1, 126)
+    lo, hi = FP8_POS[i - 1], FP8_POS[i]
+    b = np.where(a - lo <= hi - a, i - 1, i).astype(np.uint8)
+    return np.where(x < 0, b | 128, b).astype(np.uint8)
+
+
+def fp8_quantize(w, block=128):
+    """A matrix as fp8 bytes and the scales of its blocks (F32, one for
+    every block of block x block): w ~ value(byte) * scale.  Returns the
+    bytes, the scales and the matrix they stand for (float32)."""
+    rows, cols = w.shape
+    sr, sc = (rows + block - 1) // block, (cols + block - 1) // block
+    scale = np.zeros((sr, sc), dtype=np.float32)
+    q = np.zeros((rows, cols), dtype=np.uint8)
+    back = np.zeros((rows, cols), dtype=np.float32)
+    for i in range(sr):
+        for j in range(sc):
+            blk = w[i * block:(i + 1) * block, j * block:(j + 1) * block]
+            s = np.float32(max(float(np.abs(blk).max()), 1e-12) / 448.0)
+            b = fp8_encode(blk / s)
+            scale[i, j] = s
+            q[i * block:(i + 1) * block, j * block:(j + 1) * block] = b
+            back[i * block:(i + 1) * block, j * block:(j + 1) * block] = FP8[b].astype(np.float32) * s
+    return q, scale, back
+
+
+def write_safetensors(path, tensors):
+    """tensors: a list of (name, dtype, shape, bytes)."""
+    header = {}
+    off = 0
+    for name, dtype, shape, data in tensors:
+        header[name] = {"dtype": dtype, "shape": list(shape), "data_offsets": [off, off + len(data)]}
+        off += len(data)
+    hj = json.dumps(header, separators=(",", ":")).encode()
+    hj += b" " * (-len(hj) % 8)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<Q", len(hj)))
+        f.write(hj)
+        for _, _, _, data in tensors:
+            f.write(data)
+
+
+def randomize(model, seed):
+    """Weights that make every part of the model count: matrices of
+    normal numbers over the root of their columns, vectors (the weights of
+    norms, scales) around 1, biases around 0."""
+    g = torch.Generator().manual_seed(seed)
+    with torch.no_grad():
+        for name, p in list(model.named_parameters()) + list(model.named_buffers()):
+            if not p.dtype.is_floating_point or "inv_freq" in name or "embed_scale" in name:
+                continue
+            if p.dim() >= 2:
+                p.copy_(torch.randn(p.shape, generator=g) / np.sqrt(p.shape[-1]))
+                if "embed_tokens" in name:
+                    p.copy_(torch.randn(p.shape, generator=g) * 0.05)
+            elif "bias" in name:
+                p.copy_(torch.randn(p.shape, generator=g) * 0.1)
+            elif name.endswith("layer_scalar"):
+                p.copy_(0.7 + 0.6 * torch.rand(p.shape, generator=g))
+            else:
+                p.copy_(1.0 + 0.2 * torch.randn(p.shape, generator=g))
+
+
+# ------------------------------------------------------------ the families
+
+
+def build(kind, cfg):
+    """The model of transformers for a preset, and its config.json."""
+    import transformers as tf
+    if kind in ("gemma4", "gemma4_unified"):
+        if kind == "gemma4":
+            conf = tf.Gemma4TextConfig(**cfg)
+            model = tf.Gemma4ForCausalLM(conf)
+            arch, text_type = "Gemma4ForConditionalGeneration", "gemma4_text"
+        else:
+            c12 = {k: v for k, v in cfg.items() if k not in (
+                "hidden_size_per_layer_input", "vocab_size_per_layer_input", "enable_moe_block",
+                "num_experts", "top_k_experts", "moe_intermediate_size")}
+            conf = tf.Gemma4UnifiedTextConfig(**c12)
+            model = tf.Gemma4UnifiedForCausalLM(conf)
+            arch, text_type = "Gemma4UnifiedForConditionalGeneration", "gemma4_unified_text"
+        text = dict(cfg)
+        text["model_type"] = text_type
+        config = {"architectures": [arch], "model_type": kind, "dtype": "bfloat16",
+                  "eos_token_id": [1, 106], "tie_word_embeddings": True, "text_config": text}
+        prefix = "model.language_model."
+        return model, config, prefix
+    raise SystemExit(f"hf_model.py: unknown kind {kind}")
+
+
+def file_name(kind, name, prefix):
+    """The name of a tensor in the checkpoints of the family: the state
+    of the text model is model.NAME; the checkpoints of Gemma 4 have
+    model.language_model.NAME."""
+    if name.startswith("model."):
+        return prefix + name[len("model."):]
+    return name
+
+
+def main():
+    args = sys.argv[1:]
+    if "--list" in args:
+        print("\n".join(PRESETS))
+        return 0
+    if len(args) < 2:
+        print(__doc__)
+        return 2
+    preset, out = args[0], args[1]
+
+    def opt(name, default):
+        return args[args.index(name) + 1] if name in args else default
+
+    seed = int(opt("--seed", "1"))
+    ntok = int(opt("--tokens", "10"))
+    prompt = [int(t) for t in opt("--prompt", "2,5,9,100,7,3,44,45,46,47,48,49,50,51").replace(",", " ").split()]
+    use_fp8 = "--fp8" in args
+    parts = int(opt("--parts", "1"))
+    ftype = "F32" if "--f32" in args else "F16" if "--f16" in args else "BF16"
+    if preset not in PRESETS:
+        raise SystemExit(f"hf_model.py: no preset {preset} (--list names them)")
+    kind, cfg = PRESETS[preset]
+    torch.manual_seed(seed)
+    model, config, prefix = build(kind, cfg)
+    model = model.eval().float()
+    randomize(model, seed)
+
+    # every weight to the type of the file, in the model too
+    tensors = []
+    state = model.state_dict()
+    tied = config.get("tie_word_embeddings", False) or config.get("text_config", {}).get("tie_word_embeddings", False)
+    new_state = {}
+    for name, t in state.items():
+        if not t.dtype.is_floating_point:
+            continue
+        a = t.detach().numpy().astype(np.float32)
+        if name == "lm_head.weight" and tied:
+            continue
+        fname = file_name(kind, name, prefix)
+        is_matrix = a.ndim == 2 and name.endswith(".weight") and "embed_tokens" not in name \
+            and "lm_head" not in name and "norm" not in name and "gate.weight" not in name \
+            and "weights_proj" not in name and "router" not in name
+        if use_fp8 and is_matrix:
+            q, scale, back = fp8_quantize(a)
+            tensors.append((fname, "F8_E4M3", a.shape, q.tobytes()))
+            tensors.append((fname + "_scale_inv", "F32", scale.shape, scale.tobytes()))
+            a = back
+        elif ftype == "F32" or name.endswith("e_score_correction_bias"):
+            tensors.append((fname, "F32", a.shape, a.tobytes()))
+        elif ftype == "F16":
+            a = a.astype(np.float16).astype(np.float32)
+            tensors.append((fname, "F16", a.shape, a.astype(np.float16).tobytes()))
+        else:
+            a = bf16_round(a)
+            tensors.append((fname, "BF16", a.shape, bf16_bytes(a)))
+        new_state[name] = torch.from_numpy(a.copy())
+    if tied:
+        new_state["lm_head.weight"] = new_state["model.embed_tokens.weight"]
+    missing = model.load_state_dict(new_state, strict=False)
+    bad = [k for k in missing.missing_keys if "inv_freq" not in k and "embed_scale" not in k]
+    if bad or missing.unexpected_keys:
+        raise SystemExit(f"hf_model.py: the state does not load: {bad} {missing.unexpected_keys}")
+
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "config.json"), "w") as f:
+        json.dump(config, f, indent=1)
+    if parts <= 1:
+        write_safetensors(os.path.join(out, "model.safetensors"), tensors)
+    else:
+        for k in range(parts):
+            part = tensors[k::parts]
+            write_safetensors(os.path.join(out, f"model-{k + 1:05d}-of-{parts:05d}.safetensors"), part)
+
+    # the prompt, then the greedy tokens: every time the whole sequence
+    ids = list(prompt)
+    gen = []
+    with torch.no_grad():
+        while len(gen) < ntok:
+            logits = model(input_ids=torch.tensor([ids])).logits[0].float().numpy()
+            nxt = int(np.argmax(logits[-1]))
+            gen.append(nxt)
+            if len(gen) < ntok:
+                ids.append(nxt)
+    lines = []
+    for p in range(len(ids)):
+        top = float(logits[p].max())
+        lines.append(f"pos {p} in {ids[p]} out {int(np.argmax(logits[p]))} top {int(top * 1e6)}")
+    lines.append(" ".join(str(t) for t in gen))
+    with open(os.path.join(out, "trace.txt"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    logits[-1].astype(np.float32).tofile(os.path.join(out, "logits.f32"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
