@@ -230,8 +230,6 @@ word:
 
 <!-- check: error -->
 ```alang
-enum Result<T, E> { Ok(T), Err(E) }
-
 fn half(n: i64) (r: Result<i64, string>) {
     if n % 2 != 0 { return Err("odd") }
     Ok(n / 2)
@@ -246,12 +244,13 @@ fn main() {
 ```
 
 ```output
-error: line 9: nothing looks at the Result of this call, so an Err would be lost
-error: line 11: a value of the type i64 may not fit in u8
+error: line 7: nothing looks at the Result of this call, so an Err would be lost
+error: line 9: a value of the type i64 may not fit in u8
 ```
 
-There are no exceptions: a function that can fail gives a `Result`, and
-`f(x)?` in a function that gives one passes its `Err` on. Take it apart
+There are no exceptions: a function that can fail gives a `Result`, an
+enum that every program has (with `Option`, the prelude), and `f(x)?` in
+a function that gives one passes its `Err` on. Take it apart
 with `match`, or drop it on purpose with `let _ = half(7)`; write `u8(n)`
 for the low 8 bits. In the same way a `match` needs an arm for every
 value: every variant of an enum, or `_` for the rest.

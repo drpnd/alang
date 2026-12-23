@@ -38,11 +38,12 @@ parser [OPTIONS] INPUT.al OUTPUT.dfasm
 | `--strict-proofs` | with `--proofs` or `--verify`: a claim that is not proved is an error, not a warning |
 | `--verify`, `--verify=PATH` | prove the contracts while building: the compiler runs the solver Z3 itself (`PATH`, else `ALANG_SMT`, else `z3` on the `PATH`) and builds with its answers, as `--proofs` does; with `--emit-graph` the graph has what it says of each claim |
 | `--timeout=S` | with `--verify`: the seconds the solver may take for one claim (10) |
+| `--test` | the tests of the file (`test fn`) instead of the program: without an output file the compiler runs them with `dfvm-as --run` and ends with 1 when one failed; with one it writes their DFVM assembly ([debugging](debugging.md#testing-a-program)) |
 | `--dfvm` | write DFVM bytecode instead of text |
 | `--run-dfvm` | run a bytecode file in the interpreter: `parser --run-dfvm prog.dfvm` |
 
-- The first word that is no option is the input, the second the output.
-  Options may stand anywhere. There is no `--help`: an unknown option is
+- The first word that is no option is the input, the second the output
+  (`parser --test prog.al` needs none). Options may stand anywhere. There is no `--help`: an unknown option is
   an error.
 - `import "PATH"` looks next to the file that imports, then in the folder
   the compiler runs in, then in `$ALANG_HOME` (see
@@ -142,7 +143,7 @@ myapp/
   lib -> $ALANG_HOME/lib      a link (not needed when ALANG_HOME is set)
   src/main.al      fn main
   src/util.al      imported as "src/util.al"
-  tests/run.sh     builds and runs tests/*.al, compares with tests/*.out
+  tests/run.sh     runs the test fns of src/ (parser --test), and tests/*.al against tests/*.out
   build/           what build.sh writes (not in git)
 ```
 

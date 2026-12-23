@@ -60,9 +60,13 @@ bash tests/run.sh                        # every tests/*.al against tests/*.out
 - `if` and `match` give a value only behind `let`, `mut` and `return` and
   at the end of a function. Every `match` has an arm for every value.
 - Function values have function types, `fn(i64) (i64)`, not `i64`.
-- Errors: a function that can fail gives a Result (`enum Result<T, E> {
-  Ok(T), Err(E) }`, `(r: Result<i64, string>)`), and `f(x)?` passes the
-  `Err` on; the libraries give negative numbers, checked by hand.
+- Errors: a function that can fail gives a Result (`(r: Result<i64,
+  string>)`; `Result<T, E>` and `Option<T>` are in every program, the
+  prelude), and `f(x)?` passes the `Err` (or `None`) on; the libraries
+  give negative numbers, checked by hand.
+- Tests: `test fn NAME() { assert(...) }` next to the code it checks;
+  `parser --test FILE.al` runs the tests of that file (`bash tests/run.sh`
+  runs them all).
 - Generic types: `Option<T>`, `Pair<A, B>` and `Result<T, E>` are checked
   per copy; write the types (`Result<i64, string>`), not the bare name,
   whose type parameters are unchecked words. A generic function uses on a

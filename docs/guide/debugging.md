@@ -326,14 +326,57 @@ fn main() (r: i64) {
 
 ## Testing a program
 
-There is no test framework. The repository tests programs by their
-output, and so can a project:
+A test is a function `test fn NAME() { ... }` next to the code it checks,
+which says what must hold with `assert`. A build leaves the tests out;
+`parser --test FILE.al` runs those of the file, each in a process of its
+own:
 
-- A test is a program `tests/NAME.al` and its expected output
-  `tests/NAME.out`; a script builds each, runs it and compares
-  (`docs/guide/template/tests/run.sh` does this).
-- Functions of the program go into files under `src/` that `main.al`
-  and the tests import; `main` stays small.
+<!-- check: lib -->
+```alang
+fn mean(s: [i64]) (r: i64) {
+    let t = 0
+    for x in s { mut t = t + x }
+    mut r = t / s.len
+}
+
+test fn mean() {
+    assert(mean([2, 4, 6]) == 4)
+    assert(mean([5]) == 5)
+}
+
+test fn mean_of_none() {
+    let none: [i64] = make([i64], 0)
+    assert(mean(none) == 0)
+}
+```
+
+```
+$ parser --test stats.al
+test mean ... ok
+stats.al:4: division by zero
+test mean_of_none ... FAILED (status 101)
+2 tests: 1 passed, 1 failed
+```
+
+- A test passes when it returns. An `assert` that does not hold, a
+  check that fails (an index, a division, a contract) and a crash end its
+  process with the place, and the next test runs. `parser --test` ends
+  with 1 when a test failed, else 0, so a script or CI can run it.
+- The tests are those of the file named; a library keeps its tests in its
+  own file and is tested by itself (`parser --test src/util.al`). The
+  program's `main` is left out, so a test calls the functions.
+- A test has the name space of its own: `test fn mean` stands next to
+  `fn mean`. It takes nothing and gives nothing.
+- `parser --test` runs the tests with `dfvm-as --run` (`DFVM_AS`, else
+  `dfvm-as` next to the compiler or on the `PATH`). `parser --test
+  stats.al stats_test.dfasm` writes the program of the tests instead,
+  which `dfvm-as` builds like any program, also for another system
+  (`--target=linux --x86-64`).
+- The template's `tests/run.sh` runs the tests of every file of `src/`,
+  and compares the output of whole programs: a program `tests/NAME.al`
+  and its output `tests/NAME.out`, for what is best seen in the output.
+- A test of a whole program (`main`, its arguments and its exit status)
+  runs the program: `tests/main.in` and `tests/main.out` of the template.
 - Compare numbers against a second implementation where you can: the
   repository checks its JSON reader, SHA-256, the encryption and the
   vector kernels against Python, byte for byte.

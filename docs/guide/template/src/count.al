@@ -3,6 +3,8 @@
 // The functions of a file start with its name (count_), so that the
 // names of several files never clash when they are imported together.
 
+import "lib/str.al"
+
 // true for a space, a tab or a line end.
 fn count_is_space(c: i64) (r: bool) {
     mut r = c == ' ' || c == 9 || c == 10 || c == 13
@@ -29,4 +31,26 @@ fn count_text(bytes: [u8], in_word: bool) (lines: i64, words: i64, inside: bool)
         }
     }
     return
+}
+
+// The tests of this file: parser --test src/count.al runs them, and so
+// does tests/run.sh.  A build leaves them out.
+
+test fn empty() {
+    let (l, w, i) = count_text(str_bytes(""), false)
+    assert(l == 0 && w == 0 && !i)
+}
+
+test fn words_and_lines() {
+    let (l, w, i) = count_text(str_bytes("one two\n"), false)
+    assert(l == 1 && w == 2 && !i)
+    let (l2, w2, i2) = count_text(str_bytes("  spaced   out  \n\nthree\n"), false)
+    assert(l2 == 3 && w2 == 3 && !i2)
+}
+
+// a word cut between two calls counts once
+test fn word_across_calls() {
+    let (l1, w1, i1) = count_text(str_bytes("hel"), false)
+    let (l2, w2, i2) = count_text(str_bytes("lo world\n"), i1)
+    assert(i1 && w1 + w2 == 2 && !i2)
 }

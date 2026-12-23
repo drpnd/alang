@@ -973,10 +973,11 @@ A struct or an enum with type parameters is a declaration of many:
 `Pair<i64, f64>` is a struct whose field `b` is an `f64`, `Option<string>`
 an enum whose `Some` holds a `string`. The compiler makes one copy of the
 declaration for each list of types, as for a generic function.
+`Option<T>` is the enum of the prelude, which every program has
+([Errors](#errors)): `enum Option<T> { Some(T), None }`.
 
 ```alang
 struct Pair<A, B> { a: A, b: B }
-enum Option<T> { Some(T), None }
 struct Node<T> { v: T, next: *Node<T> }
 
 fn swap<A, B>(p: Pair<A, B>) (r: Pair<B, A>) {
@@ -1620,14 +1621,13 @@ fn main() (r: i64) {
 
 ## Errors
 
-There are no exceptions. A function that can fail gives a Result, an enum
-whose variants are `Ok` and `Err`, and `?` passes an error on: `f(x)?` is
-the value that `Ok` holds, and when `f(x)` is `Err` the function returns
-that `Err` at once.
+There are no exceptions. A function that can fail gives a Result, and
+`?` passes an error on: `f(x)?` is the value that `Ok` holds, and when
+`f(x)` is `Err` the function returns that `Err` at once. Every program
+has the enums `Result` and `Option` and a few functions on them without
+an import: they are the prelude.
 
 ```alang
-enum Result<T, E> { Ok(T), Err(E) }
-
 fn parse_number(s: string) (r: Result<i64, string>) {
     if str_len(s) == 0 { return Err("empty") }
     let v = 0
@@ -1674,25 +1674,45 @@ empty
 0.75
 ```
 
-- The Result is the enum whose variants are `Ok` and `Err` and no others.
-  The names of variants differ in a program, so there is one, with type
-  parameters, `enum Result<T, E> { Ok(T), Err(E) }`, or with types of its
-  own, `enum Result { Ok(Config), Err(string) }`.
+The prelude has these, and every program shares them with every library:
+
+```
+enum Option<T> { Some(T), None }        // a value that may be missing
+enum Result<T, E> { Ok(T), Err(E) }     // what a step made, or what went wrong
+
+unwrap_or(o, d)       // what the Option o holds, or d when it is None
+ok_or(o, e)           // the Option o as a Result: Ok(v), or Err(e) for None
+map_err(x, f)         // the Result x with f applied to what its Err holds
+is_some(o), is_none(o), is_ok(x), is_err(x)    // a bool
+```
+
 - `Result<i64, string>` is a copy for those types
   ([Generic structs and enums](#generic-structs-and-enums)): `Ok` holds an
   `i64`, so `parse_number(w)?` is one. A `?` passes the `Err` on to a
   function whose result is another copy whose `Err` holds the same type,
   as `ratio` does.
+- On an `Option`, `o?` is what `Some` holds, and the function returns
+  `None` when `o` is `None`; its result is an Option of any type.
+  `ok_or(o, e)?` gives an `Err` in a function whose result is a Result.
+  The example below finds a place with an Option.
+- A program declares no `Result`, `Option`, `Ok`, `Err`, `Some` or `None`
+  of its own: those are the prelude's, and the compiler says so at the
+  line of the declaration. A program written before the prelude that had
+  `enum Result { Ok(Config), Err(string) }` leaves it out and writes
+  `Result<Config, string>`. A function of the program with the name of
+  one of the prelude (`unwrap_or`) comes first.
+- `Ok` holds a value: a step that makes nothing gives a
+  `Result<bool, string>` with `Ok(true)`, and `check(x)?` as a statement
+  drops the value.
 - The name without types, `(r: Result)`, is the declaration as it was
   before: `Ok` and `Err` hold one word that is not checked, so give the
   value of `e?` its type where it goes, `let n: i64 = parse(s)?`.
-- `?` stands behind any expression that is a Result: a call, a variable,
-  `parse(s)?.width`, `read(p)?[0]`, an argument `f(a, g(b)?)`. When `Ok`
-  holds no value (`enum Result { Ok, Err(string) }`), `check(x)?` is a
-  statement.
-- The function around the `?` returns the `Err` as it is, so its one
-  result is the Result. In `main`, a coroutine, a kernel fn, or a function
-  with no result or with several, `?` is an error: take the Result apart
+- `?` stands behind any expression that is a Result or an Option: a
+  call, a variable, `parse(s)?.width`, `read(p)?[0]`, an argument
+  `f(a, g(b)?)`, also in a generic function on a `Result<T, string>`.
+- The function around the `?` returns the `Err` (or `None`), so its one
+  result is a Result (an Option). In `main`, a coroutine, a kernel fn, or a function
+  with no result or with several, `?` is an error: take the value apart
   with `match` there, as `show` does above.
 - In a `region`, the region gives its memory back before the function
   returns, and an `Err` made of the region's memory cannot leave it.
@@ -1701,6 +1721,34 @@ empty
   of this call`. Take it apart with `?` or `match`, or drop it on purpose
   with `let _ = parse(s)`. A call at the end of a function that gives a
   Result is its result.
+
+```alang
+fn index_of(s: string, c: i64) (r: Option<i64>) {
+    for i in 0..str_len(s) {
+        if str_at(s, i) == c { return Some(i) }
+    }
+    None
+}
+
+// The part of "key=value" after the =, if it has one.
+fn value_of(s: string) (r: Option<i64>) {
+    let i = index_of(s, '=')?
+    Some(str_len(s) - i - 1)
+}
+
+fn main() (r: i64) {
+    println(unwrap_or(value_of("port=8080"), -1))
+    println(unwrap_or(value_of("port"), -1))
+    println(is_some(index_of("a=b", '=')))
+    mut r = 0
+}
+```
+
+```output
+4
+-1
+true
+```
 
 The libraries give a negative number for a failure (the system calls give
 `-errno`: `-2` for a file that is not there), 0 or more for success, and

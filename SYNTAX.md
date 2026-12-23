@@ -422,6 +422,7 @@ They are marked `(* planned *)`, and the compiler rejects them.
     fndef =
             [ "kernel" | "export" ] "fn" identifier [ generic_params ] funcargs [ retval ]
             contract* suite
+            | "test" "fn" identifier "(" ")" suite    (* a test; "Tests" *)
 
     externdef =
             "extern" "fn" identifier funcargs [ retval ]
@@ -608,7 +609,7 @@ cannot name a struct, an enum, a variant or a field either.
 later and mean nothing yet. Every other word may be a name: the types
 (`i64`, `string`, `chan`, `stream`, `msg`), the words that mean something
 in one place only (`region` and `spawn` before a block or a node,
-`kernel` before `fn`, `const` before a name at the top of a file,
+`kernel` and `test` before `fn`, `const` before a name at the top of a file,
 `requires`, `ensures`, `decreases` and `secret`
 after the results of a function, `invariant` and `decreases` after the
 condition of a `while`,
@@ -1872,6 +1873,10 @@ parameter, a result, a variable, a global or a field may have such a type:
   slices as their words, and the type of the result.
 - The compiler also knows the type of a variable that got a closure or the
   name of a function (`let half = |x: f64| x / 2.0`).
+- A call `f(x)` through a variable or a parameter of a function type
+  calls that value also when the program has a function named `f`: the
+  variable hides the function where it is seen. A variable of another
+  type does not, so `f(x)` still calls the function there.
 - A call through a variable that is a number (`f(x)` with `f: i64`) is an
   error: `this is a variable of the type i64, not a function`. A function
   value still goes into an `i64`, where libraries keep callbacks, and
@@ -2249,8 +2254,8 @@ A struct or an enum with type parameters is generic too, and
 own, whose fields and variants hold values of those types.
 
     struct Pair<A, B> { a: A, b: B }
-    enum Option<T> { Some(T), None }
     struct Node<T> { v: T, next: *Node<T> }
+    // and enum Option<T> { Some(T), None } of the prelude
 
     let p = Pair { a: 1, b: 2.5 }           // Pair<i64, f64>
     let q: Pair<string, i64> = Pair { a: "x", b: 2 }
@@ -2393,70 +2398,186 @@ keeps them in the globals `os.argc` and `os.argv`. So the entry points,
 the web, `--run`, `dfvmd` and iOS pass them as before (`dfvm/ASSEMBLY.md`,
 "Object files").
 
-## Errors: Result and `?`
+## The prelude
 
-A function that can fail gives a Result: a value of the enum whose
-variants are `Ok` and `Err`. `e?` takes the Result `e` apart: when it is
-`Ok`, `e?` is the value that `Ok` holds; when it is `Err`, the function
-around the `?` returns `e` at once, and nothing after the `?` runs.
+Every program has these declarations without an import, as if it
+imported them last:
 
+    enum Option<T> { Some(T), None }
     enum Result<T, E> { Ok(T), Err(E) }
 
-    fn digit(c: i64) (r: Result) {
+    fn unwrap_or<T>(o: Option<T>, d: T) (r: T)          // what o holds, or d
+    fn ok_or<T, E>(o: Option<T>, e: E) (r: Result<T, E>) // Some(v) is Ok(v), None Err(e)
+    fn map_err<T, E, F>(x: Result<T, E>, f: fn(E) (F)) (r: Result<T, F>)
+    fn is_some<T>(o: Option<T>) (r: bool)
+    fn is_none<T>(o: Option<T>) (r: bool)
+    fn is_ok<T, E>(x: Result<T, E>) (r: bool)
+    fn is_err<T, E>(x: Result<T, E>) (r: bool)
+
+`Option<T>` is a value that may be missing, `Result<T, E>` the result of
+a step that can fail: what it made, or what went wrong. Both are generic
+enums ("Generic structs and enums"), so `Option<i64>` and
+`Result<Config, string>` are copies whose variants hold those types, and
+the functions are generic functions: a program gets the code of those it
+calls, for the types it calls them with. The text of the prelude is in
+`selfhost/parser/prelude.al`; in messages its file is `prelude`.
+
+    fn find(s: [i64], x: i64) (r: Option<i64>) {
+        for i in 0..s.len {
+            if s[i] == x { return Some(i) }
+        }
+        None
+    }
+
+    println(unwrap_or(find([5, 7, 9], 7), -1))   // 1
+    println(is_none(find([5, 7, 9], 8)))         // true
+
+- The names of variants are the same in the whole program, so these
+  enums are the ones that the program and every library share. A
+  program that declares an enum or a struct named `Option` or `Result`,
+  or a variant `Some`, `None`, `Ok` or `Err` of an enum of its own, has
+  an error at the line of its declaration:
+
+      error: line 1: every program has enum Result<T, E> { Ok(T), Err(E) } (the prelude), so it declares no enum of this name: leave this one out, and write the types where it is used, as in: Result<i64, string>
+
+  A program written before the prelude that declared `enum Result {
+  Ok(Config), Err(string) }` leaves the declaration out and writes
+  `Result<Config, string>` where it named `Result`.
+- A function of the program with the name of one of the prelude comes
+  first, as one with the name of a builtin does, and the prelude's is
+  left out.
+- `Ok` holds a value, always: a step that makes nothing gives a
+  `Result<bool, string>` with `Ok(true)`, and `check(x)?` drops the
+  value.
+
+## Errors: Result and `?`
+
+A function that can fail gives a Result. `e?` takes the Result `e`
+apart: when it is `Ok`, `e?` is the value that `Ok` holds; when it is
+`Err`, the function around the `?` returns `e` at once, and nothing after
+the `?` runs. On an Option, `e?` is what `Some` holds, and the function
+returns `None` when `e` is `None`.
+
+    fn digit(c: i64) (r: Result<i64, string>) {
         if c < '0' || c > '9' { return Err("not a digit") }
         Ok(c - '0')
     }
 
-    fn two_digits(s: string) (r: Result) {
-        let tens: i64 = digit(__byte_load(s, 0))?
-        Ok(tens * 10 + digit(__byte_load(s, 1))?)
+    fn two_digits(s: string) (r: Result<i64, string>) {
+        let tens = digit(str_at(s, 0))?
+        Ok(tens * 10 + digit(str_at(s, 1))?)
+    }
+
+    fn area(s: string) (r: Option<i64>) {
+        let x = index_of(s, 'x')?             // an Option<i64>
+        Some(...)
     }
 
 `two_digits("42")` is `Ok(42)`, `two_digits("4x")` is the `Err("not a
 digit")` that `digit('x')` gave.
 
-- The Result is the enum whose variants are `Ok` and `Err`, and no others;
-  its name does not matter. The names of variants differ in a program,
-  so a program has one Result, and the copies of it when it is generic.
-  `Ok` and `Err` hold a value each, or none (`enum Result { Ok,
-  Err(string) }`).
-- With type parameters, `Result<i64, string>` is a copy ("Generic structs
-  and enums"): `Ok` holds an `i64` and `Err` a `string`, and `parse(s)?`
-  is an `i64`. `?` on a `Result<i64, string>` in a function whose result
-  is a `Result<f64, string>` returns the `Err` as that: the two `Err`s
-  hold the same type. The name without types, `(r: Result)`, is the
-  declaration as before: `Ok` and `Err` hold one word (a number, a `bool`,
-  a string, an address), and the value of `e?` is not checked. Give it its
-  type where it goes: `let n: i64 = parse(s)?`. Without parameters
-  (`enum Result { Ok(Config), Err(string) }`) the values have the
-  declared types, and `Ok` may hold a struct or a slice.
+- `?` takes a `Result` or an `Option` of the prelude ("The prelude"), a
+  copy of either: in `parse(s)?` of a `Result<i64, string>`, the value is
+  an `i64`. Any other value behind `?` is an error (`? takes a Result or
+  an Option ...; this is: i64`).
+- The function around a `?` on a Result returns the `Err`, so its one
+  result is a Result whose `Err` holds the same type: `?` on a
+  `Result<i64, string>` in a function whose result is a `Result<f64,
+  string>` returns the `Err` as that. The function around a `?` on an
+  Option returns `None`, so its one result is an Option, of any type
+  (`Option<Pair>` around a `find(s, x)?` of an `Option<i64>`).
+  `ok_or(o, e)?` gives a Result's `Err` in place of `None`.
+- In a generic function, `?` takes a Result or an Option of its type
+  parameters (`first(s)?` of a `Result<T, string>`); each copy is checked
+  with its types.
+- The name without types, `(r: Result)`, is the declaration as before:
+  `Ok` and `Err` hold one word each (a number, a `bool`, a string, an
+  address), and the value of `e?` is not checked. Give it its type where
+  it goes: `let n: i64 = parse(s)?`.
 - `?` binds as `.`, `[]` and a call do, after the expression before it:
   `f(x)?`, `r?` of a variable, `parse(s)?.width`, `read(p)?[0]`,
   `-f(x)?` (the negative of the value). It stands where an expression does, also in an argument,
-  a condition or a branch that gives a value. A `?` whose `Ok` holds no
-  value is a statement: `check(x)?`.
-- The function around the `?` returns the `Err` as it is, so its one
-  result is the Result. A `?` in `main` (whose result is the exit status),
+  a condition or a branch that gives a value. A `?` whose value nothing
+  uses is a statement: `check(x)?`.
+- A `?` in `main` (whose result is the exit status),
   in a coroutine, in a kernel fn, in a function with no result or with
-  several results, and behind a value that is no Result, is a compile
-  error; take the Result apart with `match` there. A closure that
+  several results, or in one whose result is no Result (no Option), is a
+  compile error; take the value apart with `match` there. A closure that
   declares the Result as its result returns from the closure.
 - A Result that nothing looks at is an error, since its `Err` would be
   lost: `parse(s)` as a statement (`nothing looks at the Result of this
   call, so an Err would be lost`). `let _ = parse(s)` drops it on purpose;
   `_` may be declared again and again. A Result as the last statement of
   a function that does not assign its result is the function's result.
+  An Option may be dropped.
 - As `return` does, a `?` in a `region` gives the region's memory back
   before it returns, and an `Err` that may be memory of the region cannot
   leave it ("Regions").
 
 In DFVM assembly `e?` is the value in a hidden local `__dfvm_q`, a
-comparison of the number of its variant, and a `ret` of it; values of the
-expression around it may still lie on the operand stack, which `ret`
-leaves behind. What `Ok` holds is loaded from 8 bytes behind its address.
-When the result of the function is another copy of the Result, the `ret`
-gives the number of the variant, the words of what `Err` holds, and 0 for
-the rest of its words.
+comparison of the number of its variant (`Err`, or `None`), and a `ret`
+of it; values of the expression around it may still lie on the operand
+stack, which `ret` leaves behind. What `Ok` or `Some` holds is loaded
+from 8 bytes behind its address. When the result of the function is
+another copy of the Result or the Option, the `ret` gives the number of
+the variant, the words of what `Err` holds, and 0 for the rest of its
+words.
+
+## Tests
+
+`test fn NAME() { ... }` at the top of a file is a test. It takes nothing
+and gives nothing, and checks the program with `assert` ("Contracts"):
+
+    fn add(a: i64, b: i64) (r: i64) { a + b }
+
+    fn main() { println(add(1, 2)) }
+
+    test fn add() {
+        assert(add(1, 2) == 3)
+        assert(add(-1, 1) == 0)
+    }
+
+A build leaves the tests out: they are read, and get no code, and their
+types are not checked. `parser --test prog.al` runs the tests of
+`prog.al`, each in a process of its own:
+
+    $ parser --test prog.al
+    test add ... ok
+    prog.al:15: assert does not hold
+    test wrong ... FAILED (status 101)
+    2 tests: 1 passed, 1 failed
+
+- A test passes when it returns. One that fails, as an `assert` that
+  does not hold (status 101), a crash (`FAILED (signal 11)` after the
+  crash report) or `os_exit` with another status, ends its own process,
+  and the next test runs. `parser --test` ends with status 1 when a test
+  failed, else 0. The output of a test comes before its line.
+- The tests are those of the file named on the command line, in their
+  order; those of the files it imports are not run. A library has its
+  tests in its own file, next to its functions, and `parser --test
+  lib/x.al` runs them. The rest of the program comes with them, but its
+  `main` (and the main of a graph that runs): the program of the tests
+  has a `main` of its own.
+- A test is a function of its own name space: `test fn add` may stand
+  next to `fn add`, and no code calls a test. Two tests of one name are
+  an error (`defined twice: test.add`). A test with parameters, a result
+  or type parameters is an error.
+- `parser --test` runs the program of the tests with `dfvm-as --run`:
+  the assembler is `DFVM_AS`, else `dfvm-as` in the folder of the
+  compiler, else `dfvm-as` on the `PATH`. `parser --test prog.al
+  prog_test.dfasm` writes its DFVM assembly instead, which `dfvm-as`
+  builds for any target (`dfvm-as prog_test.dfasm prog_test --exec`).
+  On a system without processes (WebAssembly) each test runs in the one
+  process, and the first that fails ends the run.
+- `--test` with `--no-contract-check` is an error: it would leave out
+  the asserts.
+- `test` is no word of the language; it begins a test only before `fn`
+  at the top of a file.
+
+In DFVM assembly a test is the function `@test.NAME`; the main of the
+tests, its file named `tests`, calls each through `@tests.one`, which
+forks, calls the test in the child and waits for it (`__os_fork`,
+`__os_wait`).
 
 ## Contracts
 
@@ -2881,9 +3002,14 @@ does not have, these are errors:
   `main` that is no whole number ("The function main");
 - a Result that nothing looks at, such as a call as a statement that gives
   one ("Errors: Result and `?`");
-- a `?` behind a value that is no Result, and a `?` in a function whose
-  one result is not that Result: `main`, a coroutine, a kernel fn, a
-  function with no result or with several ("Errors: Result and `?`");
+- a `?` behind a value that is no Result or Option, and a `?` in a
+  function whose one result is not such a Result (an Option): `main`, a
+  coroutine, a kernel fn, a function with no result or with several
+  ("Errors: Result and `?`");
+- an enum or a struct named `Option` or `Result`, and a variant `Some`,
+  `None`, `Ok` or `Err` of the program's own ("The prelude");
+- a `test fn` with parameters, a result or type parameters, and
+  `--test` with `--no-contract-check` ("Tests");
 - a contract that is no `bool`, an `ensures` of a coroutine, a contract in
   another place than its own, a name that it does not see, `old(X)`
   outside an `ensures`, and `assert` with more or less than one value or

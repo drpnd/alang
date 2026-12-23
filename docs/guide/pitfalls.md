@@ -117,11 +117,15 @@ each is an error with its line:
 - Recursion deeper than about 100 000 calls overflows the stack (status
   139, `stack overflow` on the standard error).
 - Generic functions, structs and enums are copies for their types, but
-  the name without types is not: `(r: Result)` of `enum Result<T, E>`
-  takes `T` as one word, so `!parse(s)?` with a `bool` in that `Ok` is the
+  the name without types is not: `(r: Result)` of the prelude's `enum
+  Result<T, E>` takes `T` as one word, so `!parse(s)?` with a `bool` in that `Ok` is the
   `!` of a number. Write `(r: Result<bool, string>)`, or `let ok: bool =
   parse(s)?` first. `let o = None` is such a value too; give it a type,
   `let o: Option<i64> = None`. No methods, no traits, no `impl`.
+- `Option`, `Result`, `Some`, `None`, `Ok` and `Err` are the prelude's in
+  every program: an enum of the program with a variant `Ok` or `None`
+  (`enum Status { Ok, Failed }`) is an error; name it otherwise
+  (`Fine`, `Nothing`).
 - In a generic function, a value of a type parameter has only what its
   constraints give: `a < b` needs `<T: Comparable>`, `a + b` and `T(0)`
   `<T: Numeric>`, `a == b` `<T: Hashable>` (or `Numeric`), `println(a)`
