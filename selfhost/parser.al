@@ -6,7 +6,8 @@
 // interpreter (parser/interp.al).  --emit-graph writes the graph of
 // the program as JSON instead (tools/graphview/FORMAT.md), --emit-vc the
 // claims of its contracts for an SMT solver (SMT-LIB 2), and --verify runs
-// the solver and builds with its answers.
+// the solver and builds with its answers.  --test builds the tests of the
+// program (test fn) and, without an output file, runs them.
 //
 // The program has no libc and holds no system call number: it reads,
 // writes, allocates and starts the solver of --verify with the system
@@ -44,6 +45,7 @@
 //                            table; Parameter lists and other helpers on
 //                            the syntax tree; Start-up and parsing
 //   parser/prelude.al        The prelude
+//   parser/testing.al        Test functions
 //   parser/emit.al           DFVM output: strings, bytecode and the
 //                            function table; DFVM assembly text; Builtins;
 //                            Instructions; Functions, slots and globals in
@@ -72,6 +74,7 @@ import "parser/parse.al"
 import "parser/graphs.al"
 import "parser/program.al"
 import "parser/prelude.al"
+import "parser/testing.al"
 import "parser/emit.al"
 import "parser/check.al"
 import "parser/emit_expr.al"
@@ -119,6 +122,15 @@ fn do_dfvm_codegen(func_list: i64) (r: i64)
 // (selfhost/dfvm_as.al).
 fn do_codegen() (r: i64)
 {
+    let run: i64 = 0
+    // parser --test without an output file runs the tests (test_run)
+    if g_test_on == 1 && g_out_arg == 0 && g_dfvm_text == 1 {
+        mut g_out_arg = test_tmp_path()
+        mut run = 1
+    }
+    if g_test_on == 1 && g_no_contracts == 1 {
+        mut r = compile_error("--test runs the asserts of the tests, which --no-contract-check leaves out", 0)
+    }
     mut r = ck_program()
     if (g_vc_proofs != 0 || g_vc_verify != 0) && g_compile_errors == 0 {
         if g_no_contracts == 1 {
@@ -149,6 +161,7 @@ fn do_codegen() (r: i64)
         } else {
             mut r = write_dfvm(g_out_arg)
         }
+        if run == 1 { mut r = test_run(g_out_arg) }
     }
     mut r = 0
 }
@@ -261,6 +274,12 @@ fn compiler_option(arg: i64) (r: i64)
         if __byte_load(n, 0) != 0 || g_vc_timeout == 0 { mut r = compile_error("--timeout takes the seconds of the solver for a claim, a number above 0", arg) }
         mut known = 1
     }
+    // the tests of the program instead of the program (=== Test
+    // functions ===)
+    if my_str_eq(arg, "--test") == 1 {
+        mut g_test_on = 1
+        mut known = 1
+    }
     // the graph of the program instead of its DFVM assembly
     if my_str_eq(arg, "--emit-graph") == 1 {
         mut g_emit_graph = 1
@@ -313,6 +332,7 @@ fn run_compiler(argv_ptr: i64) (r: i64)
     let arg_ptr: i64 = 0
     mut i = 1
     mut arg1_ptr = 0
+    mut g_test_self = __mem_load(argv_ptr)
     while i < 100 {
         mut arg_ptr = __mem_load(argv_ptr + i * 8)
         if arg_ptr == 0 {
@@ -351,7 +371,7 @@ fn run_compiler(argv_ptr: i64) (r: i64)
     if g_syntax_errors > 0 { mut r = tools_note() }
     // The exit status: 1 after any reported error, otherwise 0.
     mut r = 0
-    if g_compile_errors > 0 {
+    if g_compile_errors > 0 || g_test_status != 0 {
         mut r = 1
     }
 }

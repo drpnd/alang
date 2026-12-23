@@ -753,6 +753,7 @@ fn parse_program() (r: i64)
         if handled == 0 { if is_kw(KW_EXTEND) == 1 { mut r = skip_decl("extending a route is not built yet: write all its arms in one route") mut handled = 1 } }
         if handled == 0 { if is_kw(KW_PIPELINE) == 1 { mut r = skip_decl("pipeline is not built yet: write a graph") mut handled = 1 } }
         if handled == 0 { if parse_kernel_fn() == 1 { mut handled = 1 } }
+        if handled == 0 { if parse_test_fn() == 1 { mut handled = 1 } }
         if handled == 0 { if parse_export_fn() == 1 { mut handled = 1 } }
         if handled == 0 { if parse_const_decl() == 1 { mut handled = 1 } }
         if handled == 0 && is_op(';') == 1 { mut r = advance() mut handled = 1 }
@@ -1941,6 +1942,8 @@ fn do_parse(arg1_ptr: string) (r: i64)
         }
         // Option, Result and their functions (=== The prelude ===)
         mut r = prelude_read()
+        // parser --test: the main of the tests (=== Test functions ===)
+        if g_test_on == 1 { mut r = test_read_runner() }
         mut r = ty_resolve()
         if g_gp_graphs > 0 { mut r = gp_lower() }
         mut g_reading = 0

@@ -196,12 +196,16 @@ fn check_keyword(s: i64) (r: i64)
     if r == 0 { mut r = check_kw4(s) }
 }
 
+// 1 while the lexer reads the main of parser --test, whose names of tests
+// have a dot (test.NAME, === Test functions ===).
+let g_lex_dots: i64 = 0
+
 fn lex_ident(c: i64) (r: i64)
 {
     let start: i64 = 0
     mut start = g_pos
     while is_alpha(c) == 1 { mut c = next_ch() }
-    while is_ident_char(c) == 1 { mut c = next_ch() }
+    while is_ident_char(c) == 1 || c == '.' && g_lex_dots == 1 { mut c = next_ch() }
     let len: i64 = 0
     mut len = g_pos - start
     let s: i64 = 0

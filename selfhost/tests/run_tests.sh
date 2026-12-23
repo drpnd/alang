@@ -5426,6 +5426,121 @@ contract_error no_bool 'fn f(x: i64) (r: i64) requires { mut r = x }' 'line 1: a
 contract_error requires_result 'fn f(x: i64) (r: i64) requires r > 0 { mut r = x }' 'line 1: a requires sees the parameters of its function and the globals, not this name: r'
 contract_error ensures_local 'fn f(x: i64) (r: i64) ensures t > 0 { let t: i64 = 1 mut r = x }' 'line 1: an ensures sees the parameters and the results of its function, old(X) and the globals, not this name: t'
 
+# test fn NAME() { ... }: a test, left out of a build.  parser --test
+# prog.al runs the tests of prog.al, each in a process of its own, with
+# dfvm-as --run; with an output file it writes their DFVM assembly.
+# test_run NAME SOURCE OUTPUT STATUS: what parser --test prints, on both
+# streams, with FILE for the path of the source, and its status.
+echo ""
+echo "--- Tests: test fn and parser --test ---"
+test_run() {
+    local name="$1" want="$3" status="$4"
+    TOTAL=$((TOTAL + 1))
+    local al_file="$TMPDIR/${name}.al"
+    printf '%s\n' "$2" > "$al_file"
+    local rc=0 out
+    out=$(DFVM_AS="$DFVM_AS" within 20 "$COMPILER" --test "$al_file" 2>&1) || rc=$?
+    out="${out//$al_file/FILE}"
+    if [ "$rc" = "$status" ] && [ "$out" = "$want" ]; then
+        echo "PASS: $name"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: $name - status $rc, printed '$out'"
+        FAIL=$((FAIL + 1))
+    fi
+}
+test_run "test_fn_run" 'fn add(a: i64, b: i64) (r: i64) { a + b }
+fn main() { println(add(1, 2)) }
+test fn add() {
+    assert(add(1, 2) == 3)
+    assert(add(-1, 1) == 0)
+}
+test fn wrong() {
+    assert(add(2, 2) == 5)
+}
+test fn prints() {
+    println("from a test")
+}' 'test add ... ok
+FILE:8: assert does not hold
+test wrong ... FAILED (status 101)
+from a test
+test prints ... ok
+3 tests: 2 passed, 1 failed' 1
+test_run "test_fn_all_pass" 'fn half(n: i64) (r: Option<i64>) {
+    if n % 2 != 0 { return None }
+    Some(n / 2)
+}
+test fn even() { assert(unwrap_or(half(8), 0) == 4) }
+test fn odd() { assert(is_none(half(7))) }' 'test even ... ok
+test odd ... ok
+2 tests: 2 passed, 0 failed' 0
+test_run "test_fn_none" 'fn main() (r: i64) { mut r = 0 }' '0 tests: 0 passed, 0 failed' 0
+# a crash in a test ends that test only; the crash report names the
+# place and the calls
+TOTAL=$((TOTAL + 1))
+printf '%s\n' 'fn get(p: *i64) (r: i64) { *p }
+test fn crashes() {
+    let p: *i64 = 0
+    println(get(p))
+}
+test fn after() { assert(true) }' > "$TMPDIR/test_fn_crash.al"
+rc=0
+DFVM_AS="$DFVM_AS" within 20 "$COMPILER" --test "$TMPDIR/test_fn_crash.al" > "$TMPDIR/test_fn_crash.out" 2>&1 || rc=$?
+if [ "$rc" = 1 ] && grep -q "test_fn_crash.al:1: segmentation fault in get" "$TMPDIR/test_fn_crash.out" \
+    && grep -q "^test crashes ... FAILED (signal" "$TMPDIR/test_fn_crash.out" \
+    && grep -q "^test after ... ok" "$TMPDIR/test_fn_crash.out" \
+    && [ "$(tail -1 "$TMPDIR/test_fn_crash.out")" = "2 tests: 1 passed, 1 failed" ]; then
+    echo "PASS: test_fn_crash"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: test_fn_crash - status $rc, printed '$(cat "$TMPDIR/test_fn_crash.out")'"
+    FAIL=$((FAIL + 1))
+fi
+# the tests of an imported file are not run, and a build has none: its
+# test fns are read, and their types are not checked
+printf '%s\n' 'fn twice(x: i64) (r: i64) { x * 2 }
+test fn twice() { assert(twice(2) == 5) }' > "$TMPDIR/test_fn_lib.al"
+test_run "test_fn_import" 'import "test_fn_lib.al"
+test fn uses() { assert(twice(3) == 6) }' 'test uses ... ok
+1 test: 1 passed, 0 failed' 0
+compile_and_run "test_fn_left_out" 'fn main() (r: i64) { println(7) mut r = 0 }
+test fn wrong_types() { let s: string = 5 }' "7"
+# with an output file: the DFVM assembly of the tests
+TOTAL=$((TOTAL + 1))
+printf '%s\n' 'test fn one() { assert(1 + 1 == 2) }
+test fn two() { assert(2 + 2 == 5) }' > "$TMPDIR/test_fn_file.al"
+rc=0
+"$COMPILER" --test "$TMPDIR/test_fn_file.al" "$TMPDIR/test_fn_file.dfasm" > "$TMPDIR/test_fn_file.log" 2>&1 \
+    && "$DFVM_AS" "$TMPDIR/test_fn_file.dfasm" "$TMPDIR/test_fn_file" --exec $TARGET_FLAGS >> "$TMPDIR/test_fn_file.log" 2>&1 \
+    && { within 10 "$TMPDIR/test_fn_file" > "$TMPDIR/test_fn_file.out" 2>&1 || rc=$?; }
+if [ "$rc" = 1 ] && [ "$(tail -1 "$TMPDIR/test_fn_file.out")" = "2 tests: 1 passed, 1 failed" ]; then
+    echo "PASS: test_fn_output_file"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: test_fn_output_file - status $rc, printed '$(cat "$TMPDIR/test_fn_file.log" "$TMPDIR/test_fn_file.out" 2>/dev/null)'"
+    FAIL=$((FAIL + 1))
+fi
+compile_fails "test_fn_with_parameters" 'test fn bad(x: i64) { assert(x == 1) }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: a test fn takes nothing and gives nothing: test fn NAME() { ... }, which checks with assert: bad"
+compile_fails "test_fn_with_type_parameters" 'test fn bad<T>() { }
+fn main() (r: i64) { mut r = 0 }' \
+    "line 1: a test fn has no type parameters: bad"
+TOTAL=$((TOTAL + 1))
+printf '%s\n' 'test fn a() { }
+test fn a() { }' > "$TMPDIR/test_fn_twice.al"
+rc=0
+"$COMPILER" --test "$TMPDIR/test_fn_twice.al" > "$TMPDIR/test_fn_twice.log" 2>&1 || rc=$?
+"$COMPILER" --test --no-contract-check "$TMPDIR/test_fn_twice.al" >> "$TMPDIR/test_fn_twice.log" 2>&1 || rc=$((rc + $?))
+if [ "$rc" = 2 ] && grep -q "line 2: defined twice: test.a" "$TMPDIR/test_fn_twice.log" \
+    && grep -q "test runs the asserts of the tests, which --no-contract-check leaves out" "$TMPDIR/test_fn_twice.log"; then
+    echo "PASS: test_fn_errors_of_test"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: test_fn_errors_of_test - status $rc, printed '$(cat "$TMPDIR/test_fn_twice.log")'"
+    FAIL=$((FAIL + 1))
+fi
+
 # main takes the arguments of the program as a slice of strings, or none;
 # os_args() gives the same slice anywhere.  args_run NAME SOURCE OUTPUT
 # STATUS: the program, run as NAME one two, writes OUTPUT (its lines joined

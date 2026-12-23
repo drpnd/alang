@@ -2167,9 +2167,10 @@ fn vc_error(msg: string, name: string) (r: i64)
 // which the web does not have).
 
 // The program name with the arguments argv (addresses of strings, 0 at the
-// end), its standard output into the file out: the status it ends with,
-// 127 when it cannot be started, -1 when this system starts no processes.
-// A name without / is looked for in the folders of PATH.
+// end), its standard output into the file out (0: the compiler's own): the
+// status it ends with, 127 when it cannot be started, -1 when this system
+// starts no processes.  A name without / is looked for in the folders of
+// PATH.
 fn vc_run(name: string, argv: i64, out: string) (r: i64)
 {
     let pid: i64 = 0
@@ -2183,12 +2184,13 @@ fn vc_run(name: string, argv: i64, out: string) (r: i64)
     let slash: i64 = 0
     let i: i64 = 0
     mut r = 127
-    mut fd = __os_create(out, 420)
-    if fd >= 0 {
+    mut fd = 0 - 1
+    if out != 0 { mut fd = __os_create(out, 420) }
+    if fd >= 0 || out == 0 {
         mut pid = __os_fork()
         if pid == 0 {
             // the solver: its output into the file
-            mut e = __os_dup2(fd, 1)
+            if fd >= 0 { mut e = __os_dup2(fd, 1) }
             while __byte_load(name, i) != 0 {
                 if __byte_load(name, i) == '/' { mut slash = 1 }
                 mut i = i + 1
@@ -2221,7 +2223,7 @@ fn vc_run(name: string, argv: i64, out: string) (r: i64)
             }
             mut e = __os_exit(127)
         }
-        mut e = __os_close(fd)
+        if fd >= 0 { mut e = __os_close(fd) }
         if pid < 0 { mut r = 0 - 1 }
         if pid > 0 {
             mut a = malloc(16)

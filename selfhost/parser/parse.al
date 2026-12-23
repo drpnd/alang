@@ -2573,6 +2573,9 @@ fn parse_fn() (r: i64)
     let where0: i64 = 0
     let tok0: i64 = 0
     let gen: i64 = 0
+    let test: i64 = 0
+    mut test = g_test_fn
+    mut g_test_fn = 0
     mut tok0 = g_tok_idx
     mut where0 = where_now()
     mut was_coro = g_is_coro
@@ -2603,6 +2606,12 @@ fn parse_fn() (r: i64)
     if is_op('(') == 1 {
         mut rets = parse_params()
         mut r = unnamed_result(rets, where0)
+    }
+    // test fn NAME: the function test.NAME, in the program with --test
+    // only (=== Test functions ===)
+    if test == 1 {
+        if test_fn_keep(name, params, rets, where0) == 0 { mut gen = 2 } else { mut gen = 0 }
+        mut name = str_join("test.", name)
     }
     let saved_rets: i64 = 0
     mut saved_rets = g_cur_rets

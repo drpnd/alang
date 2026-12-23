@@ -1823,6 +1823,7 @@ fn builtin_warn(name: i64, line: i64) (r: i64)
         if path_has(path, "lib/") + path_has(path, "selfhost/") + path_has(path, "dfvm/") > 0 { mut low = 1 }
     }
     if my_str_eq(name, "__size_of") == 1 { mut low = 1 }
+    if g_prelude_on > 0 || g_test_runner == 1 { mut low = 1 }
     if low == 0 {
         mut g_bi_warned = 1
         mut r = warn_at(line, "a program does not call builtins itself, but the libraries and the names without __ (docs/guide/builtins.md, \"For programs\"); this one is", name)

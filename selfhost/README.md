@@ -45,6 +45,8 @@ The files in the order the compiler works:
 | `parse.al` | the parser of expressions, statements, functions, constants and globals |
 | `graphs.al` | `graph` blocks: nodes, edges, parts of the library, spawn |
 | `program.al` | imports, structs and enums, routes; the tables of variables, names, structs and enums; `do_parse` |
+| `prelude.al` | the prelude that every program has (`Option`, `Result` and their functions), read after the files of the program |
+| `testing.al` | `test fn`, and the program of `parser --test` that runs the tests |
 | `emit.al` | the DFVM output: the buffer of the text, the table of builtins (`bi_init`), one function for each form of instruction (`dfvm_ins...`) |
 | `check.al` | the pass "Names and types" (`ck_program`): what every name means and the type of every expression, before anything is written |
 | `emit_expr.al` | DFVM for expressions, calls, branches, slices, structs, enums and `match` |
@@ -57,7 +59,8 @@ The files in the order the compiler works:
 | `parser.al` | the command line and `main` |
 
 One run: `main` reads the options (`run_compiler`), `do_parse` lexes and
-parses the file and its imports into one syntax tree, `ck_program` finds
+parses the file and its imports, then the prelude (and with `--test` the
+main of the tests), into one syntax tree, `ck_program` finds
 names and types and reports the errors of the program, and `do_codegen`
 writes the DFVM assembly. The tree is a set of tables indexed by the number
 of a node (`g_ast_kind`, `g_ast_val`, `g_ast_a`, `g_ast_b`, `g_ast_c`);

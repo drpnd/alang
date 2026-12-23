@@ -3386,6 +3386,8 @@ fn gp_lower() (r: i64)
         }
         mut g = g + 1
     }
+    // parser --test writes a main of its own (=== Test functions ===)
+    if g_test_on == 1 { mut g_gp_main = 0 }
     if g_gp_main > 0 {
         if gp_function("main") != 0 {
             mut rec = g_gp_graph + (g_gp_main - 1) * 256
