@@ -432,7 +432,12 @@ in lower case (`hc_add`) and goes with its body (`hc_send(c, r, body)`);
 its answer is `hc_status(r)`, `hc_get(r, name)`, `hc_headers(r)` and
 `hc_body(r)` once `hc_done(r)`, or `hc_error(r)` (an error code of
 HTTP/2, -1 the connection ended first, -2 no connection); `hc_free(c, r)`
-gives it back.
+gives it back, and `hc_end(c)` the client. An answer that comes in
+pieces can be read while it comes: `hc_has_head(r)` says that the status
+and the headers are there, and `hc_body(r)` grows until `hc_done(r)`
+(server-sent events). `hc_cancel(c, r)` gives a
+request up (its stream is reset in HTTP/2; in HTTP/1.1 the connection
+closes).
 
 Many requests may wait at once: HTTP/2 sends them as streams on the
 connection, as many as the server allows, within its windows; HTTP/1.1

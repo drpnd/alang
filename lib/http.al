@@ -649,13 +649,17 @@ fn http_reason(status: i64) (r: string) {
     if status == 403 { mut r = "Forbidden" }
     if status == 404 { mut r = "Not Found" }
     if status == 405 { mut r = "Method Not Allowed" }
+    if status == 408 { mut r = "Request Timeout" }
+    if status == 409 { mut r = "Conflict" }
     if status == 411 { mut r = "Length Required" }
     if status == 413 { mut r = "Content Too Large" }
     if status == 429 { mut r = "Too Many Requests" }
     if status == 431 { mut r = "Request Header Fields Too Large" }
     if status == 500 { mut r = "Internal Server Error" }
     if status == 501 { mut r = "Not Implemented" }
+    if status == 502 { mut r = "Bad Gateway" }
     if status == 503 { mut r = "Service Unavailable" }
+    if status == 504 { mut r = "Gateway Timeout" }
     if status == 505 { mut r = "HTTP Version Not Supported" }
 }
 

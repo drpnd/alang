@@ -34,7 +34,8 @@ struct DnsConf {
     timeout: i64,       // milliseconds a try waits
     attempts: i64,      // tries for each server
     port: i64,          // the port of the servers: 53
-    hosts: [u8]         // the text of /etc/hosts (empty: none)
+    hosts: [u8],        // the text of /etc/hosts (empty: none)
+    own: bool           // that text is the configuration's own, and goes back with it
 }
 
 // The byte c in lower case.
@@ -134,13 +135,11 @@ fn dns_same(w: [u8], s: string) (r: bool) {
     }
 }
 
-// The text of the file at path (at most 1 MiB; empty when it cannot be
-// read), a new slice.
+// The text of the file at path (at most 1 MiB; empty, with no memory of
+// its own, when it cannot be read or has nothing), a new slice.
 fn dns_file(path: string) (r: [u8]) {
-    mut r = make([u8], 0)
     let fd: i64 = __os_open(path, 0)
     if fd >= 0 {
-        free(r)
         let b: [u8] = make([u8], 1 << 20)
         let n: i64 = 0
         let k: i64 = 1
@@ -149,9 +148,11 @@ fn dns_file(path: string) (r: [u8]) {
             if k > 0 { mut n = n + k }
         }
         let e: i64 = __os_close(fd)
-        mut r = make([u8], n)
-        for i in 0..n {
-            mut r[i] = b[i]
+        if n > 0 {
+            mut r = make([u8], n)
+            for i in 0..n {
+                mut r[i] = b[i]
+            }
         }
         free(b)
     }
@@ -160,32 +161,34 @@ fn dns_file(path: string) (r: [u8]) {
 // The names of a hosts file (text: "ADDRESS NAME ALIAS..." each line) for
 // the configuration c, looked at before the name servers.
 fn dns_hosts_text(c: *DnsConf, text: [u8]) (r: i64) {
+    if c.own && c.hosts.len > 0 { free(c.hosts) }
+    mut c.own = false
     mut c.hosts = text
     mut r = 0
 }
 
 // The configuration of the system: /etc/resolv.conf and /etc/hosts.
 fn dns_conf() (r: *DnsConf) {
-    let b: [u8] = make([u8], 0)
+    // the whole slice is given back, not the part of it that was read
+    let b: [u8] = make([u8], 65536)
+    let n: i64 = 0
     let fd: i64 = __os_open("/etc/resolv.conf", 0)
     if fd >= 0 {
-        free(b)
-        mut b = make([u8], 65536)
-        let n: i64 = 0
         let k: i64 = 1
         while k > 0 && n < b.len {
             mut k = __os_read(fd, b.ptr + n, b.len - n)
             if k > 0 { mut n = n + k }
         }
         let e: i64 = __os_close(fd)
-        mut b = b[0..n]
     }
-    mut r = dns_conf_text(b)
+    mut r = dns_conf_text(b[0..n])
     free(b)
     mut r.hosts = dns_file("/etc/hosts")
+    mut r.own = true
 }
 
 fn dns_conf_free(c: *DnsConf) {
+    if c.own && c.hosts.len > 0 { free(c.hosts) }
     free(c.servers)
     free(c)
 }

@@ -17,6 +17,11 @@
 //   }
 //   hc_status(r), hc_get(r, "apns-id"), hc_body(r), hc_error(r)
 //   hc_free(c, r)
+//   hc_end(c)                              // the client itself, at its end
+//
+// An answer may be read while it comes: hc_has_head(r) says that the
+// status and the headers are there, and hc_body(r) grows until hc_done(r)
+// (server-sent events, lib/sse.al).  hc_cancel(c, r) gives a request up.
 //
 // One Hc is one connection to one server at a time, which hc_step opens
 // when a request waits (the name through lib/dns.al, TLS with ALPN "h2"
@@ -111,7 +116,8 @@ struct Hc {
     blk: Buf,
     goaway: i64,        // the last stream of a GOAWAY, or -1
     pings: i64,         // PINGs of hc_ping answered
-    tmp: Buf
+    tmp: Buf,
+    auth: Buf           // the host as a request names it (hc_authority)
 }
 
 let g_hc_err: string = ""
@@ -215,7 +221,7 @@ fn hc_status(q: *HcReq) (r: i64) {
 
 // 0, an error code of HTTP/2 that the server gave (RST_STREAM), -1 the
 // connection ended before the answer, -2 no connection, -3 an answer that
-// is not HTTP.
+// is not HTTP, -4 the request was given up (hc_cancel).
 fn hc_error(q: *HcReq) (r: i64) {
     mut r = q.error
 }
@@ -286,6 +292,35 @@ fn hc_unlink(c: *Hc, q: *HcReq) (r: i64) {
         if c.last == q { mut c.last = prev }
         if c.cur == q { mut c.cur = 0 }
         mut q.next = 0
+    }
+}
+
+// true once the status and the headers of the answer are there; its body
+// (hc_body) may still grow until hc_done.  An answer that comes in pieces,
+// as server-sent events do, is read this way while it comes.
+fn hc_has_head(q: *HcReq) (r: bool) {
+    mut r = q.hdone == 1
+}
+
+// Give a request up before its answer is whole: it has failed then
+// (hc_error -4), and hc_free gives it back.  HTTP/2 resets its stream
+// (CANCEL) and the connection goes on; HTTP/1.1 closes the connection
+// when the request was sent on it (the next request opens a new one).
+fn hc_cancel(c: *Hc, q: *HcReq) (r: i64) {
+    mut r = 0
+    if q.state == 1 || q.state == 2 {
+        let h2: bool = c.proto == 2 && c.state >= 3
+        mut r = hc_fail(q, 0 - 4)
+        if h2 {
+            mut r = hc2_rst(c, q.id, 8)
+            mut c.open = c.open - 1
+            mut r = hc_flush(c)
+        } else {
+            mut r = hc_close(c)
+        }
+        mut r = 0
+    } else if q.state == 0 {
+        mut r = hc_fail(q, 0 - 4)
     }
 }
 
@@ -474,6 +509,20 @@ fn hc_close(c: *Hc) (r: i64) {
         mut p = p.next
     }
     mut r = hc_lost(c, true)
+}
+
+// The end of a client: its connection closes, and its memory goes back.
+// Its requests are given back before, each with hc_free; c must not be
+// used afterwards.
+fn hc_end(c: *Hc) {
+    let e: i64 = hc_close(c)
+    if c.dec != 0 { hpack_free(c.dec) }
+    mut e = buf_free(&c.inb)
+    mut e = buf_free(&c.out)
+    mut e = buf_free(&c.blk)
+    mut e = buf_free(&c.tmp)
+    mut e = buf_free(&c.auth)
+    free(c)
 }
 
 // The bytes to send go out, as far as the socket takes them.
@@ -991,7 +1040,7 @@ fn hc2_block(c: *Hc, q: *HcReq, b: *Buf) (r: i64) {
     } else {
         mut r = hpack_put(b, str_bytes(":scheme"), str_bytes("http"), false)
     }
-    mut r = hpack_put(b, str_bytes(":authority"), str_bytes(hc_authority(c)), false)
+    mut r = hpack_put(b, str_bytes(":authority"), hc_authority(c), false)
     mut r = hpack_put(b, str_bytes(":path"), str_bytes(q.path), false)
     let p: [u8] = buf_view(&q.head)
     let i: i64 = 0
@@ -1014,16 +1063,25 @@ fn hc2_block(c: *Hc, q: *HcReq, b: *Buf) (r: i64) {
         mut i = ve + 1
     }
     if !has_length && buf_len(&q.body) > 0 {
-        mut r = hpack_put(b, str_bytes("content-length"), str_bytes(str_of_int(buf_len(&q.body))), false)
+        let len: string = str_of_int(buf_len(&q.body))
+        mut r = hpack_put(b, str_bytes("content-length"), str_bytes(len), false)
+        str_free(len)
     }
 }
 
-// host, or host:port when the port is not that of the scheme.
-fn hc_authority(c: *Hc) (r: string) {
-    mut r = c.host
-    let std: i64 = 443
-    if c.cfg == 0 { mut std = 80 }
-    if c.port != std { mut r = str_cat(str_cat(c.host, ":"), str_of_int(c.port)) }
+// host, or host:port when the port is not that of the scheme: written
+// once into c.auth, for every request of the client.
+fn hc_authority(c: *Hc) (r: [u8]) {
+    if buf_len(&c.auth) == 0 {
+        let std: i64 = 443
+        if c.cfg == 0 { mut std = 80 }
+        let e: i64 = buf_str(&c.auth, c.host)
+        if c.port != std {
+            mut e = buf_byte(&c.auth, ':')
+            mut e = buf_num(&c.auth, c.port)
+        }
+    }
+    mut r = buf_view(&c.auth)
 }
 
 // Start the requests that wait, and send bodies as the windows allow.
@@ -1107,8 +1165,7 @@ fn hc1_send(c: *Hc) (r: i64) {
     mut e = buf_byte(b, 32)
     mut e = buf_bytes(b, q.path, str_len(q.path))
     mut e = buf_add(b, str_bytes(" HTTP/1.1\r\nhost: "))
-    let auth: string = hc_authority(c)
-    mut e = buf_bytes(b, auth, str_len(auth))
+    mut e = buf_add(b, hc_authority(c))
     mut e = buf_add(b, str_bytes("\r\n"))
     let p: [u8] = buf_view(&q.head)
     let i: i64 = 0
@@ -1133,8 +1190,7 @@ fn hc1_send(c: *Hc) (r: i64) {
     let m0: i64 = str_at(q.method, 0)
     if !has_length && (buf_len(&q.body) > 0 || m0 == 80) {
         mut e = buf_add(b, str_bytes("content-length: "))
-        let len: string = str_of_int(buf_len(&q.body))
-        mut e = buf_bytes(b, len, str_len(len))
+        mut e = buf_num(b, buf_len(&q.body))
         mut e = buf_add(b, str_bytes("\r\n"))
     }
     mut e = buf_add(b, str_bytes("\r\n"))
