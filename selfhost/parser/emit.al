@@ -552,6 +552,9 @@ fn bi_init() (r: i64)
     mut r = bi(BI_CLOCK_NS, "__clock_ns", 0, 0)
     mut r = bi(BI_SOCKET_PAIR, "__socket_pair", 4, 0)
     mut r = bi(BI_SOCKET_PEERNAME, "__socket_peername", 3, 0)
+    // a datagram to an address, and one with the address it came from
+    mut r = bi(BI_SOCKET_SENDTO, "__socket_sendto", 6, 0)
+    mut r = bi(BI_SOCKET_RECVFROM, "__socket_recvfrom", 6, 0)
     mut r = bi(BI_MEM_GROW, "__mem_grow", 1, 0)
     // 169 to 173, system calls by name as well: the time of day, random
     // bytes of the kernel, a file to the disk, the size of a file, what

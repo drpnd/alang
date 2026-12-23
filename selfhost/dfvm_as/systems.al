@@ -397,6 +397,12 @@ fn os_call(bid: i64) (r: i64)
     // socket_peername(fd, address, address of its 4-byte size):
     // getpeername
     if bid == BI_SOCKET_PEERNAME { mut r = oc_plain(SYS_GETPEERNAME, 3)  mut r = 1 }
+    // socket_sendto(fd, buffer, size, flags, address, bytes of it) and
+    // socket_recvfrom(fd, buffer, size, flags, address, address of its
+    // 4-byte size): sendto and recvfrom with the address of the other
+    // side, for sockets of datagrams
+    if bid == BI_SOCKET_SENDTO { mut r = oc_plain(SYS_SENDTO, 6)  mut r = 1 }
+    if bid == BI_SOCKET_RECVFROM { mut r = oc_plain(SYS_RECVFROM, 6)  mut r = 1 }
     if bid == BI_OS_TIME {
         // os_time(address): the time of day into the 16 bytes at the
         // address.  gettimeofday(address, 0, 0) on macOS, the

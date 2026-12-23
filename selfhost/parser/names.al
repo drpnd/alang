@@ -225,7 +225,7 @@ const INS_HALT = 255
 
 // The builtins of DFVM by their numbers (call_builtin; bi_init has the
 // name, the arguments and the type of each).  The next free number is
-// 181.
+// 183.
 const BI_PRINTLN_I64 = 1
 const BI_PRINT_I64 = 2
 const BI_UNKNOWN = 3
@@ -387,3 +387,5 @@ const BI_OS_FORK = 177
 const BI_OS_EXEC = 178
 const BI_OS_WAIT = 179
 const BI_OS_DUP2 = 180
+const BI_SOCKET_SENDTO = 181
+const BI_SOCKET_RECVFROM = 182

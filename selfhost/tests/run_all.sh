@@ -123,6 +123,14 @@ run_suite() {
     return "$status"
 }
 
+# Z3 for the proofs of contracts: where docs/guide/quickstart.md puts it,
+# when it is not on the PATH
+if [ -z "${ALANG_SMT:-}" ] && ! command -v z3 > /dev/null 2>&1; then
+    for z in "$HOME"/.cache/alang/z3/*/bin/z3; do
+        [ -x "$z" ] && export ALANG_SMT="$z"
+    done
+fi
+
 FAILED=""
 NEED_TOOLS=1
 if [ -n "${ALANG_COMPILER:-}" ] && [ -n "${DFVM_AS:-}" ]; then

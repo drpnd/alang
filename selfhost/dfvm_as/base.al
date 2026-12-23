@@ -1212,6 +1212,8 @@ fn builtin_id_os() (r: i64)
     if word_is("clock_ns") == 1 { mut r = BI_CLOCK_NS }
     if word_is("socket_pair") == 1 { mut r = BI_SOCKET_PAIR }
     if word_is("socket_peername") == 1 { mut r = BI_SOCKET_PEERNAME }
+    if word_is("socket_sendto") == 1 { mut r = BI_SOCKET_SENDTO }
+    if word_is("socket_recvfrom") == 1 { mut r = BI_SOCKET_RECVFROM }
     if word_is("mem_grow") == 1 { mut r = BI_MEM_GROW }
     if r < 0 { mut r = builtin_id_par() }
 }

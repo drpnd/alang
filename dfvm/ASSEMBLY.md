@@ -444,9 +444,10 @@ programs").
 | 172 | `os_truncate` | 173 | `os_rusage` | 174 | `time_ns` |
 | 175 | `random` | 176 | `mem_peak` | 177 | `os_fork` |
 | 178 | `os_exec` | 179 | `os_wait` | 180 | `os_dup2` |
+| 181 | `socket_sendto` | 182 | `socket_recvfrom` | | |
 
 `mem_grow` is for the web only (see "The web"). The number 79 is kept for
-one more system call by name; 169 to 173 and 177 to 180 are system calls
+one more system call by name; 169 to 173 and 177 to 182 are system calls
 by name too, and 174 to 176 builtins of the runtime made of them (see "System calls
 by name"). The
 builtins from 80 to 99, 140, 143, 144 and 168 are threads, atomic
@@ -687,6 +688,8 @@ one more column there.
 | `socket_getsockopt` | socket, level, option, address, address of the length | 0 | `getsockopt` |
 | `socket_pair` | family, kind, protocol, address of two 4-byte descriptors | 0 | `socketpair` |
 | `socket_peername` | socket, address, address of the 4-byte length (in: the room, out: the bytes written) | 0 | `getpeername`: the address of the other end of a connection |
+| `socket_sendto` | socket, address of the bytes, bytes, flags, socket address, its bytes | bytes sent | `sendto`: a datagram to that address |
+| `socket_recvfrom` | socket, address of the room, bytes, flags, socket address, address of its 4-byte length (in: the room, out: the bytes written) | bytes received | `recvfrom`: a datagram and the address it came from |
 | `os_poll` | descriptors, count, milliseconds | how many are ready | `poll`; `ppoll` on aarch64 Linux, with the time built on the stack |
 | `os_set_nonblock` | file | 0 | `fcntl` twice: read the flags, set them with `O_NONBLOCK` added |
 | `os_map_file` | file, bytes | the address of the file's first byte | `mmap` of the file from its start, for reading only (`PROT_READ`, `MAP_PRIVATE`) |

@@ -777,6 +777,8 @@ fn wa_os_builtin() (r: i64)
         if g_a == BI_OS_SET_NONBLOCK { mut want = 1 }
         if g_a == BI_SOCKET_PAIR { mut want = 4 }
         if g_a == BI_SOCKET_PEERNAME { mut want = 3 }
+        if g_a == BI_SOCKET_SENDTO { mut want = 6 }
+        if g_a == BI_SOCKET_RECVFROM { mut want = 6 }
         if g_a == BI_OS_FORK { mut want = 0 }
         if g_a == BI_OS_EXEC { mut want = 3 }
         if g_a == BI_OS_WAIT { mut want = 2 }

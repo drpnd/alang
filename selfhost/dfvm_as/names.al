@@ -417,3 +417,5 @@ const BI_OS_FORK = 177
 const BI_OS_EXEC = 178
 const BI_OS_WAIT = 179
 const BI_OS_DUP2 = 180
+const BI_SOCKET_SENDTO = 181
+const BI_SOCKET_RECVFROM = 182

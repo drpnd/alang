@@ -252,6 +252,7 @@ two
 | `__socket_setsockopt(s, level, opt, p, len)`, `__socket_getsockopt(s, level, opt, p, plen)` | 0 |
 | `__socket_pair(family, kind, protocol, p)` | 0; two 4-byte descriptors at `p` |
 | `__socket_peername(s, p, plen)` | 0; the address of the other end |
+| `__socket_sendto(s, p, n, flags, addr, len)`, `__socket_recvfrom(s, p, n, flags, addr, plen)` | bytes; a datagram to a socket address, and one with the address it came from (`lib/udp.al`) |
 | `__socket_inet()` | the first two bytes of an IPv4 socket address for this system |
 
 The numbers of families, kinds and options and the layout of addresses
