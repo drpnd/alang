@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notes, written in alang</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; min-height: 100vh; background: light-dark(#f8fafc, #0b1120);
+    color: light-dark(#0f172a, #e2e8f0); font: 16px/1.5 system-ui, sans-serif;
+  }
+  main { max-width: 560px; margin: 0 auto; padding: 32px 16px; }
+  h1 { margin: 0 0 16px; font-size: 28px; font-weight: 650; }
+  .new { display: flex; gap: 8px; }
+  input {
+    flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; font: inherit; color: inherit;
+    border: 1px solid light-dark(#cbd5e1, #334155); border-radius: 8px;
+    background: light-dark(#ffffff, #1e293b);
+  }
+  button {
+    min-height: 44px; padding: 0 16px; font: inherit; cursor: pointer; color: inherit;
+    border: 1px solid light-dark(#cbd5e1, #334155); border-radius: 8px;
+    background: light-dark(#ffffff, #1e293b);
+  }
+  button:hover { background: light-dark(#f1f5f9, #334155); }
+  .new button { color: #ffffff; background: #0369a1; border-color: #0369a1; }
+  .new button:hover { background: #075985; }
+  :focus-visible { outline: 2px solid #0284c7; outline-offset: 2px; }
+  ul { list-style: none; margin: 24px 0 0; padding: 0; }
+  li {
+    display: flex; gap: 12px; align-items: center; padding: 8px 0;
+    border-top: 1px solid light-dark(#e2e8f0, #1e293b);
+  }
+  li span { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+  p { margin: 16px 0 0; color: light-dark(#475569, #94a3b8); }
+</style>
+</head>
+<body>
+<main></main>
+<script type="module">
+  import { start } from "./page.js";
+  start("notes.wasm").catch((e) => {
+    document.querySelector("main").textContent = "The program did not start: " + e.message;
+  });
+</script>
+</body>
+</html>

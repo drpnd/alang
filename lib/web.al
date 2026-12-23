@@ -110,11 +110,27 @@ extern fn web_pixels(e: i64, rgba: [u8])
 extern fn web_load(name: string) (r: string)
 extern fn web_save(name: string, text: string) (r: bool)
 
+// The address of the page ("https://example.org/app/index.html?x=1"),
+// by which a program finds the server it came from; "" outside a browser.
+extern fn web_url() (r: string)
+
 // Read the address url and call f(status) when the answer is there: the
 // status of HTTP (200, 404, ...), or 0 without an answer.  web_answer is
 // its text, in that call only.
 extern fn web_fetch(url: string, f: i64)
 extern fn web_answer() (r: string)
+
+// A request with a method ("POST", "PUT", "DELETE", ...), header lines
+// ("Content-Type: application/json\nAuthorization: Bearer ..."; "" for
+// none) and a body (an empty slice for none), to a server that the page
+// may talk to (its own, or one that allows the page's origin).  f(status)
+// is called when the answer is there, as for web_fetch; in that call
+// web_answer is its text, web_answer_data its bytes (a new slice that
+// free gives back) and web_answer_header(name) one of its headers ("" when
+// it has none of that name).
+extern fn web_request(method: string, url: string, headers: string, body: [u8], f: i64)
+extern fn web_answer_data() (r: [u8])
+extern fn web_answer_header(name: string) (r: string)
 
 // Bytes that the browser keeps for this site under a name (in its
 // IndexedDB "alang"), as many as the browser allows.  Each call returns

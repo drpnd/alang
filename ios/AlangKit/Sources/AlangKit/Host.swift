@@ -107,6 +107,10 @@ enum AlangHost {
     static var nextTimer: Int64 = 1
     static let startTime = CACurrentMediaTime()
     static var given: UnsafeMutablePointer<CChar>?
+    static var answerText = ""
+    static var answerHeaders: HTTPURLResponse?
+    static var lent: UnsafeMutableRawPointer?  // the bytes of ios_answer_data or ios_message
+    static var lentCount = 0
 
     static func view(_ id: Int64) -> AlangView? {
         id == 0 ? root : views[id]
@@ -122,6 +126,24 @@ enum AlangHost {
         free(given)
         given = strdup(s)
         return UnsafePointer(given)
+    }
+
+    /// Runs work with bytes that the program may read during it
+    /// (ios_answer_data, ios_message).
+    static func lend(_ data: Data, _ work: () -> Void) {
+        let before = (lent, lentCount)
+        let p = UnsafeMutableRawPointer.allocate(byteCount: max(data.count, 1), alignment: 8)
+        data.copyBytes(to: p.assumingMemoryBound(to: UInt8.self), count: data.count)
+        lent = p
+        lentCount = data.count
+        work()
+        (lent, lentCount) = before
+        p.deallocate()
+    }
+
+    /// Runs work on the main thread: at once when this is it.
+    static func onMain(_ work: @escaping () -> Void) {
+        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
 
     static func now() -> Int64 {
@@ -470,6 +492,193 @@ public func ios_save(_ name: UnsafePointer<CChar>?, _ text: UnsafePointer<CChar>
 @_cdecl("ios_log")
 public func ios_log(_ text: UnsafePointer<CChar>?) {
     NSLog("%@", AlangHost.string(text))
+}
+
+// --- requests ---
+
+private func request(
+    _ method: String, _ url: String, _ headers: String, _ body: Data?, _ f: Int64
+) {
+    let answer: (Int64, Data, HTTPURLResponse?) -> Void = { status, data, response in
+        AlangHost.answerText = String(decoding: data, as: UTF8.self)
+        AlangHost.answerHeaders = response
+        AlangHost.lend(data) { ios_call(f, status) }
+        AlangHost.answerText = ""
+        AlangHost.answerHeaders = nil
+    }
+    guard let u = URL(string: url), u.scheme == "http" || u.scheme == "https" else {
+        DispatchQueue.main.async { answer(0, Data(), nil) }
+        return
+    }
+    var r = URLRequest(url: u)
+    r.httpMethod = method
+    for line in headers.split(separator: "\n") {
+        guard let colon = line.firstIndex(of: ":") else { continue }
+        let name = line[..<colon].trimmingCharacters(in: .whitespaces)
+        let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        if !name.isEmpty { r.setValue(value, forHTTPHeaderField: name) }
+    }
+    // GET and HEAD carry no body
+    if let body, !body.isEmpty, method != "GET", method != "HEAD" { r.httpBody = body }
+    URLSession.shared.dataTask(with: r) { data, response, _ in
+        let http = response as? HTTPURLResponse
+        DispatchQueue.main.async {
+            answer(Int64(http?.statusCode ?? 0), http == nil ? Data() : data ?? Data(), http)
+        }
+    }.resume()
+}
+
+@_cdecl("ios_fetch")
+public func ios_fetch(_ url: UnsafePointer<CChar>?, _ f: Int64) {
+    request("GET", AlangHost.string(url), "", nil, f)
+}
+
+@_cdecl("ios_request")
+public func ios_request(
+    _ method: UnsafePointer<CChar>?, _ url: UnsafePointer<CChar>?,
+    _ headers: UnsafePointer<CChar>?, _ body: UnsafePointer<UInt8>?, _ count: Int64, _ f: Int64
+) {
+    var data: Data?
+    if let body, count > 0 { data = Data(bytes: body, count: Int(count)) }
+    request(AlangHost.string(method), AlangHost.string(url), AlangHost.string(headers), data, f)
+}
+
+@_cdecl("ios_answer")
+public func ios_answer() -> UnsafePointer<CChar>? { AlangHost.give(AlangHost.answerText) }
+
+@_cdecl("ios_answer_data")
+public func ios_answer_data() -> alang_slice {
+    alang_slice(ptr: AlangHost.lent, len: Int64(AlangHost.lentCount))
+}
+
+@_cdecl("ios_answer_header")
+public func ios_answer_header(_ name: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    AlangHost.give(AlangHost.answerHeaders?.value(forHTTPHeaderField: AlangHost.string(name)) ?? "")
+}
+
+// --- WebSocket ---
+
+/// One connection of ios_ws.
+final class AlangSocket {
+    let number: Int64
+    let task: URLSessionWebSocketTask
+    let opened: Int64
+    let got: Int64
+    let closed: Int64
+    var open = false
+
+    init(number: Int64, task: URLSessionWebSocketTask, opened: Int64, got: Int64, closed: Int64) {
+        self.number = number
+        self.task = task
+        self.opened = opened
+        self.got = got
+        self.closed = closed
+    }
+}
+
+/// The connections of ios_ws: their session calls it on the main thread.
+final class AlangSockets: NSObject, URLSessionWebSocketDelegate {
+    static let shared = AlangSockets()
+    lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+    var sockets: [Int64: AlangSocket] = [:]
+    var numbers: [Int: Int64] = [:]  // by the identifier of the task
+    var next: Int64 = 1
+
+    func open(_ url: String, _ opened: Int64, _ got: Int64, _ closed: Int64) -> Int64 {
+        let n = next
+        next += 1
+        guard let u = URL(string: url), u.scheme == "ws" || u.scheme == "wss" else {
+            DispatchQueue.main.async { ios_call(closed, n) }
+            return n
+        }
+        let task = session.webSocketTask(with: u)
+        let s = AlangSocket(number: n, task: task, opened: opened, got: got, closed: closed)
+        sockets[n] = s
+        numbers[task.taskIdentifier] = n
+        receive(s)
+        task.resume()
+        return n
+    }
+
+    /// Takes the next message of s, and the one after it.
+    func receive(_ s: AlangSocket) {
+        s.task.receive { [weak self] result in
+            AlangHost.onMain {
+                guard let self, self.sockets[s.number] != nil else { return }
+                switch result {
+                case .success(let message):
+                    var data = Data()
+                    switch message {
+                    case .data(let d): data = d
+                    case .string(let t): data = Data(t.utf8)
+                    @unknown default: break
+                    }
+                    AlangHost.lend(data) { ios_call(s.got, s.number) }
+                    self.receive(s)
+                case .failure:
+                    self.end(s)
+                }
+            }
+        }
+    }
+
+    /// The connection is over: its closed handler runs, once.
+    func end(_ s: AlangSocket) {
+        guard sockets[s.number] != nil else { return }
+        sockets[s.number] = nil
+        numbers[s.task.taskIdentifier] = nil
+        s.open = false
+        ios_call(s.closed, s.number)
+    }
+
+    func socket(_ task: URLSessionTask) -> AlangSocket? {
+        numbers[task.taskIdentifier].flatMap { sockets[$0] }
+    }
+
+    func urlSession(
+        _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+        didOpenWithProtocol protocol: String?
+    ) {
+        guard let s = socket(webSocketTask) else { return }
+        s.open = true
+        ios_call(s.opened, s.number)
+    }
+
+    func urlSession(
+        _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+        didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?
+    ) {
+        if let s = socket(webSocketTask) { end(s) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let s = socket(task) { end(s) }
+    }
+}
+
+@_cdecl("ios_ws")
+public func ios_ws(_ url: UnsafePointer<CChar>?, _ opened: Int64, _ got: Int64, _ closed: Int64) -> Int64 {
+    AlangSockets.shared.open(AlangHost.string(url), opened, got, closed)
+}
+
+@_cdecl("ios_ws_send")
+public func ios_ws_send(_ ws: Int64, _ data: UnsafePointer<UInt8>?, _ count: Int64) -> Bool {
+    guard let s = AlangSockets.shared.sockets[ws], s.open else { return false }
+    let bytes = data.map { Data(bytes: $0, count: Int(max(count, 0))) } ?? Data()
+    s.task.send(.data(bytes)) { _ in }
+    return true
+}
+
+@_cdecl("ios_ws_close")
+public func ios_ws_close(_ ws: Int64) {
+    guard let s = AlangSockets.shared.sockets[ws] else { return }
+    s.open = false
+    s.task.cancel(with: .normalClosure, reason: nil)
+}
+
+@_cdecl("ios_message")
+public func ios_message() -> alang_slice {
+    alang_slice(ptr: AlangHost.lent, len: Int64(AlangHost.lentCount))
 }
 
 // --- names ---

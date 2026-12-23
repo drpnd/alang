@@ -71,6 +71,8 @@ jobs:
         run: .github/ci-step.sh "The graph of a program" selfhost/tests/run_graph_tests.sh
       - name: The libraries
         run: .github/ci-step.sh "The libraries" lib/tests/run.sh
+      - name: The servers and clients
+        run: .github/ci-step.sh "The servers and clients" examples/net/tests/run.sh
       - name: dfvmd
         run: .github/ci-step.sh "dfvmd" dfvm/daemon/tests/run.sh
       - name: The proofs
@@ -126,5 +128,7 @@ jobs:
           .github/ci-step.sh "The proofs of contracts" selfhost/tests/run_verify_tests.sh
       - name: The libraries
         run: .github/ci-step.sh "The libraries" lib/tests/run.sh
+      - name: The servers and clients
+        run: .github/ci-step.sh "The servers and clients" examples/net/tests/run.sh
       - name: dfvmd
         run: .github/ci-step.sh "dfvmd" dfvm/daemon/tests/run.sh

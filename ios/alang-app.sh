@@ -2,7 +2,7 @@
 # Build an iOS app for the simulator from a program of alang, without
 # Xcode's project files.
 #
-#   ios/alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] SOURCE.al OUT [SWIFT...]
+#   ios/alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local] SOURCE.al OUT [SWIFT...]
 #
 # OUT gets NAME.app (NAME: the name of SOURCE with a capital letter,
 # life.al -> Life; BUNDLE_ID: org.alang.NAME in small letters, with "-"
@@ -16,6 +16,11 @@
 #   xcrun simctl install booted OUT/NAME.app
 #   xcrun simctl launch booted BUNDLE_ID
 #
+# --local lets the app talk to servers of the local network without TLS
+# (http://192.168.1.5:8080, ws://name.local/...; NSAllowsLocalNetworking
+# in its Info.plist), as an app does whose server is on the developer's
+# machine.  Without it iOS allows https:// and wss:// only.
+#
 # The program is compiled in the current directory, or in DIR, where its
 # imports are found (ios/alang-object.sh).  For an iPhone or iPad build
 # with Xcode, which signs the app: ios/alang-xcode.py writes a project.
@@ -24,6 +29,7 @@ set -uo pipefail
 KIT="$(cd "$(dirname "$0")" && pwd)"
 NAME=""
 ID=""
+LOCAL=0
 ROOT_ARGS=()
 ARGS=()
 while [ $# -gt 0 ]; do
@@ -31,13 +37,14 @@ while [ $# -gt 0 ]; do
         --name) NAME="$2"; shift ;;
         --id) ID="$2"; shift ;;
         --root) ROOT_ARGS=(--root "$2"); shift ;;
+        --local) LOCAL=1 ;;
         -*) echo "alang-app.sh: unknown option $1" >&2; exit 2 ;;
         *) ARGS+=("$1") ;;
     esac
     shift
 done
 if [ ${#ARGS[@]} -lt 2 ]; then
-    echo "usage: alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] SOURCE.al OUT [SWIFT...]" >&2
+    echo "usage: alang-app.sh [--name NAME] [--id BUNDLE_ID] [--root DIR] [--local] SOURCE.al OUT [SWIFT...]" >&2
     exit 2
 fi
 fail() {
@@ -92,6 +99,10 @@ set_key MinimumOSVersion -string 18.0
 set_key UIDeviceFamily -json '[1, 2]'
 set_key UILaunchScreen -json '{}'
 set_key UISupportedInterfaceOrientations -json '["UIInterfaceOrientationPortrait"]'
+if [ $LOCAL = 1 ]; then
+    set_key NSAppTransportSecurity -json '{"NSAllowsLocalNetworking": true}'
+    set_key NSLocalNetworkUsageDescription -string "$NAME talks to a server on your network."
+fi
 
 codesign --force --sign - "$APP" 2> /dev/null || fail "codesign failed"
 echo "$APP ($ID)"

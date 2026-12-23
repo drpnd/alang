@@ -7,6 +7,7 @@
 //   test_event(...)    an event as a person would make it
 //   test_color(text)   a color as AlangColor reads it
 //   test_font(text)    a font as AlangFont reads it
+//   test_env(name)     a variable of the environment, "" for none
 
 import SwiftUI
 
@@ -80,4 +81,9 @@ public func test_color(_ text: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
 public func test_font(_ text: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
     let f = AlangFont(AlangHost.string(text))
     return AlangHost.give("\(number(Double(f.size))) \(f.bold ? "bold" : "regular") \(f.italic ? "italic" : "upright") \(f.design)")
+}
+
+@_cdecl("test_env")
+public func test_env(_ name: UnsafePointer<CChar>?) -> UnsafePointer<CChar>? {
+    AlangHost.give(ProcessInfo.processInfo.environment[AlangHost.string(name)] ?? "")
 }

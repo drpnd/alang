@@ -1826,8 +1826,8 @@ WebAssembly, so there is no processor option, and no `--object` and
 shows in its messages and its profiler. `web/alang.js` runs a module in a
 page (or in deno, or in anything else with the `WebAssembly` object of
 JavaScript) and `lib/web.al` with `web/page.js` gives a program the page:
-elements, events, timers, a canvas, storage and `fetch`.
-`examples/web/` has an app.
+elements, events, timers, a canvas, storage, requests and WebSockets.
+`examples/web/` has two apps.
 
 ### Functions of the host
 
@@ -1972,11 +1972,12 @@ in alang. Three scripts in `ios/` build apps:
 | Script | What it does |
 |---|---|
 | `ios/alang-object.sh [--target=...] [--root DIR] p.al p.o` | compiles and assembles a program for an app; in a Run Script phase of Xcode the target follows the platform being built (`PLATFORM_NAME`) |
-| `ios/alang-app.sh p.al OUT [SWIFT...]` | an app for the simulator without an Xcode project: the object file, AlangKit and `ios/app/AlangApp.swift` (or the Swift files given) linked by `swiftc` |
-| `ios/alang-xcode.py [--team TEAM] OUT p.al[:NAME[:BUNDLE_ID]]...` | an Xcode project with a target for each program: it compiles the program before the Swift sources, links it with the package AlangKit, and is signed by Xcode (automatic signing) for iPhones and iPads |
+| `ios/alang-app.sh [--local] p.al OUT [SWIFT...]` | an app for the simulator without an Xcode project: the object file, AlangKit and `ios/app/AlangApp.swift` (or the Swift files given) linked by `swiftc`; `--local`: the app may talk to servers of the local network without TLS |
+| `ios/alang-xcode.py [--team TEAM] OUT p.al[:NAME[:BUNDLE_ID[:local]]]...` | an Xcode project with a target for each program: it compiles the program before the Swift sources, links it with the package AlangKit, and is signed by Xcode (automatic signing) for iPhones and iPads |
 
-`examples/ios/` has two apps, Life and Gallery (every view of
-`lib/ios.al`), their project `Examples.xcodeproj` (which
+`examples/ios/` has three apps, Life, Gallery (every view of
+`lib/ios.al`) and Notes (requests and a WebSocket to the server
+`examples/net/notes_server.al`), their project `Examples.xcodeproj` (which
 `ios/alang-xcode.py` writes), and `build.sh`, which builds them for the
 simulator, with Xcode, or for the connected device.
 

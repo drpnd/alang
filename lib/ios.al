@@ -207,6 +207,47 @@ extern fn ios_log(text: string)
 // answer, so call it away from the main thread when it may take long.
 extern fn ios_resolve(name: string) (r: string)
 
+// --- requests ---
+//
+// As web_fetch and web_request of lib/web.al, with the networking of the
+// system (URLSession): it follows redirects, speaks HTTP/2 and HTTP/3
+// where the server does, and checks the certificates of https.  iOS lets
+// an app talk without TLS (http://, ws://) only to the local network, and
+// only when the app says so in its Info.plist (the option --local of
+// ios/alang-app.sh and ios/alang-xcode.py).
+
+// Read the address url and call f(status) on the main thread when the
+// answer is there: the status of HTTP (200, 404, ...), or 0 without an
+// answer.  ios_answer is its text, in that call only.
+extern fn ios_fetch(url: string, f: i64)
+extern fn ios_answer() (r: string)
+
+// A request with a method ("POST", "PUT", "DELETE", ...), header lines
+// ("Content-Type: application/json\nAuthorization: Bearer ..."; "" for
+// none) and a body (an empty slice for none).  f(status) is called as for
+// ios_fetch; in that call ios_answer is the text of the answer,
+// ios_answer_header(name) one of its headers ("" when it has none of
+// that name), and ios_answer_data its bytes.  These bytes are the
+// host's and stay for that call only: copy what is to stay (do not free
+// them).
+extern fn ios_request(method: string, url: string, headers: string, body: [u8], f: i64)
+extern fn ios_answer_data() (r: [u8])
+extern fn ios_answer_header(name: string) (r: string)
+
+// --- WebSocket ---
+
+// A connection of WebSocket to url ("wss://example.org/path"): its
+// number.  opened(ws) is called when it is open, got(ws) for every message
+// that comes (ios_message gives its bytes, the host's, in that call only;
+// a message of text comes as its bytes in UTF-8), and closed(ws) once at
+// the end, also when it could not open.  ios_ws_send sends the bytes as
+// one message: true, or false when the connection is not open.
+// ios_ws_close closes it; closed comes after that too.
+extern fn ios_ws(url: string, opened: i64, got: i64, closed: i64) (r: i64)
+extern fn ios_ws_send(ws: i64, data: [u8]) (r: bool)
+extern fn ios_ws_close(ws: i64)
+extern fn ios_message() (r: [u8])
+
 // --- the way back ---
 
 // AlangKit calls every handler through this function.

@@ -135,7 +135,9 @@ A page starts it with `web/page.js` and `web/alang.js` next to it:
 ```
 
 `bash examples/web/build.sh OUT` builds an app of some size, Conway's Game
-of Life; `python3 -m http.server -d OUT` serves it. `extern fn` and
+of Life; `python3 -m http.server -d OUT` serves it. `--app notes` builds
+a page that talks to a server written in alang too
+([examples/net](examples/net/README.md)), with requests and a WebSocket. `extern fn` and
 `export fn` connect a program with JavaScript of your own (see
 [SYNTAX.md](SYNTAX.md), "Functions of the host", and
 [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md), "The web").
@@ -171,7 +173,8 @@ The Xcode project compiles the program, links it with the package and
 is signed by Xcode with your team (a free Personal Team is enough for
 your own iPhone). `bash examples/ios/build.sh --app gallery` starts the
 example Gallery in the booted simulator (`--device`: on the connected
-iPhone). `extern fn` and `export fn` are functions of C there (see
+iPhone); `--app notes` is an app that talks to a server
+([examples/net](examples/net/README.md)). `extern fn` and `export fn` are functions of C there (see
 [dfvm/ASSEMBLY.md](dfvm/ASSEMBLY.md), "iOS", and
 [docs/guide/hosts.md](docs/guide/hosts.md#ios)).
 

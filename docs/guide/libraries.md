@@ -309,8 +309,9 @@ pings and ends of more than 125 bytes.
 
 [Concurrency](concurrency.md#waiting-for-sockets-and-pipes) has a whole
 HTTP server, checked like every sample here. Larger ones:
-`examples/llm/serve.al` (OpenAI's chat completions) and
-`dfvm/daemon/dfvmd.al`. For a server with many connections, start each
+`examples/net/notes_server.al` (a JSON API, files, and a WebSocket for
+every page and app that listens), `examples/llm/serve.al` (OpenAI's chat
+completions) and `dfvm/daemon/dfvmd.al`. For a server with many connections, start each
 connection's coroutine with `spawn(q, c)` of `lib/spawn.al` instead of
 `sched_spawn`, or the memory of finished coroutines stays.
 
@@ -994,7 +995,12 @@ elements of its page; `lib/ios.al` (with `ios/AlangKit`) gives a program
 for iOS the views of its screen. Both work the same way: an element is a
 number, a handler is a function or closure of one parameter, `main` sets
 up the screen and returns, and handlers run one at a time afterwards.
-[Web, iOS and C](hosts.md) has both, with checked samples.
+Both talk to servers the same way too: requests with a method, headers
+and a body (`web_request`, `ios_request`) and WebSockets (`web_ws`,
+`ios_ws`), with the answer in a handler. [Web, iOS and C](hosts.md) has
+both, with checked samples; `examples/web/notes.al` and
+`examples/ios/notes.al` are the same app for a page and for a phone, with
+the server `examples/net/notes_server.al`.
 
 ## Code in examples/
 
@@ -1006,7 +1012,8 @@ Not libraries, but code to copy from or import by path:
 | `examples/llm/` | a library for LLM inference: safetensors, a tokenizer of `tokenizer.json`, chat, an OpenAI-compatible server; `text.al` has helpers for text in slices and numbers in text (it needs the backend's `be_name`) |
 | `examples/zkp/` | zero-knowledge proofs on the Ed25519 group |
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
-| `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`) |
+| `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`; `notes.al` in both is an app that talks to a server) |
+| `examples/net/` | servers and clients: `udp_echo.al`, `quic_echo.al`, `smtp_mail.al` (each a server and a client), `http_get.al` (the HTTP client), and `notes_server.al`, an HTTP server with a JSON API, the files of a web app and a WebSocket that tells its page and its iOS app of every change ([its README](../../examples/net/README.md)) |
 | `examples/stdlib.al` | an old collection (`str_len`, `memcpy`, `itoa`, `bubble_sort`, ...) written for the C bootstrap: its names clash with others (`str_len` is also in `examples/llm/text.al`), and most are a few lines to write yourself; prefer `lib/` |
 
 ## What there is not

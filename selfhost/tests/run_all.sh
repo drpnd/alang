@@ -42,13 +42,14 @@ graph|the graph of a program, its viewer and editor|selfhost/tests/run_graph_tes
 verify|the proofs of contracts (needs Z3)|selfhost/tests/run_verify_tests.sh
 lib|the libraries in lib/|lib/tests/run.sh
 zkp|the zero-knowledge proofs of examples/zkp|examples/zkp/tests/run.sh
+net|the servers and clients of examples/net|examples/net/tests/run.sh
 guide|every program of the developer guide|python3 docs/guide/check_samples.py
 daemon|dfvmd, the daemon (slow)|dfvm/daemon/tests/run.sh
 ios|iOS: the simulator (macOS, slow)|selfhost/tests/run_ios_tests.sh
 gemma|the Gemma engines against their references|selfhost/tests/run_gemma_check.sh
 qemu|machine code for other processors under QEMU|selfhost/tests/run_qemu_tests.sh
 '
-DEFAULT="fixed-point language dfvm examples cross kernels vec web graph verify lib zkp guide daemon"
+DEFAULT="fixed-point language dfvm examples cross kernels vec web graph verify lib zkp net guide daemon"
 SLOW="daemon"
 EXTRA="ios gemma qemu"
 

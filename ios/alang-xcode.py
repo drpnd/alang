@@ -3,9 +3,14 @@
 
     ios/alang-xcode.py [--project NAME] [--root DIR] [--team TEAM] [--check] OUT APP...
 
-APP is SOURCE.al, SOURCE.al:NAME or SOURCE.al:NAME:BUNDLE_ID (NAME: the
-name of SOURCE with a capital letter, life.al -> Life; BUNDLE_ID:
-org.alang.NAME in small letters).  OUT gets NAME.xcodeproj (NAME of
+APP is SOURCE.al, SOURCE.al:NAME, SOURCE.al:NAME:BUNDLE_ID or
+SOURCE.al:NAME:BUNDLE_ID:local (NAME: the name of SOURCE with a capital
+letter, life.al -> Life; BUNDLE_ID: org.alang.NAME in small letters;
+either may be empty, notes.al:::local).  local lets the app talk to
+servers of the local network without TLS (http://192.168.1.5:8080,
+ws://name.local/...), as an app does whose server is on the developer's
+machine: its Info.plist gets ios/app/Local.plist and a line that iOS
+shows when it asks the user.  OUT gets NAME.xcodeproj (NAME of
 --project, or of the first app) with one app target for each APP and a
 shared scheme for each.  A target:
 
@@ -102,7 +107,8 @@ def project(name, out, root, team, apps):
     group_files = []
     product_files = []
     targets = []
-    for source, app, bundle in apps:
+    local_plist = path_from(out, os.path.join(ROOT, "ios", "app", "Local.plist"))
+    for source, app, bundle, local in apps:
         t = ident(name, app, "target")
         src_rel = path_from(out, source)
         al_ref = ident(name, app, "source")
@@ -178,6 +184,11 @@ def project(name, out, root, team, apps):
             "SWIFT_EMIT_LOC_STRINGS": "NO",
             "TARGETED_DEVICE_FAMILY": "1,2",
         }
+        if local:
+            # the keys of this file go into the Info.plist with those
+            # that Xcode makes
+            common["INFOPLIST_FILE"] = local_plist
+            common["INFOPLIST_KEY_NSLocalNetworkUsageDescription"] = f"{app} talks to a server on your network."
         for cid, cname in ((debug, "Debug"), (release, "Release")):
             add("XCBuildConfiguration", cid, cname,
                 "{\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n"
@@ -333,7 +344,9 @@ def main(argv):
             sys.exit(f"alang-xcode.py: an app name has letters, digits, - and _: {app}")
         bundle = parts[2] if len(parts) > 2 and parts[2] else "org.alang." + "".join(
             c if c.isalnum() or c in ".-" else "-" for c in app.lower())
-        apps.append((source, app, bundle))
+        if len(parts) > 3 and parts[3] not in ("", "local"):
+            sys.exit(f"alang-xcode.py: after the bundle ID comes local or nothing: {spec}")
+        apps.append((source, app, bundle, len(parts) > 3 and parts[3] == "local"))
     name = name or apps[0][1]
     text, targets = project(name, out, root, team, apps)
     proj_dir = os.path.join(out, name + ".xcodeproj")

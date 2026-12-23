@@ -1,7 +1,10 @@
 // A test of lib/ios.al and AlangKit (ios/AlangKit) in the iOS simulator.
 // The app checks what each function does to the views, the screens, the
 // canvas and the timers, prints a line for each check that fails and
-// "N of N checks passed", and ends with status 0 when all passed.
+// "N of N checks passed", and ends with status 0 when all passed.  When
+// the variable ALANG_TEST_SERVER of its environment is the address of the
+// server of lib/tests/net_serve.js ("http://127.0.0.1:18961"), it also
+// checks the requests and the WebSocket (the app then needs --local).
 // selfhost/tests/run_ios_tests.sh builds and runs it:
 //
 //   ios/alang-app.sh lib/tests/ios_test.al OUT ios/app/AlangApp.swift \
@@ -17,6 +20,7 @@ extern fn test_describe(v: i64) (r: string)
 extern fn test_event(v: i64, name: string, x: f64, y: f64, arg: i64)
 extern fn test_color(text: string) (r: string)
 extern fn test_font(text: string) (r: string)
+extern fn test_env(name: string) (r: string)
 
 let g_checks: i64 = 0
 let g_failed: i64 = 0
@@ -362,8 +366,117 @@ fn test_data()
     same("resolve no name", ios_resolve("no-such-name.invalid"), "")
 }
 
+// --- requests and WebSocket, with the server of net_serve.js ---
+
+let g_message: [u8]
+let g_echoes: i64 = 0
+
+fn test_requests(base: string)
+{
+    let none: [u8] = make([u8], 1)
+    mut g_waiting = g_waiting + 6
+    ios_request("POST", __str_cat(base, "/echo"), "X-Token: abc\nContent-Type: text/plain", str_bytes("hello, server"), |status| {
+        check("POST: the status", status == 201)
+        same("POST: the text", ios_answer(), "HELLO, SERVER")
+        same("POST: a header of the answer", ios_answer_header("x-got"), "POST abc text/plain")
+        same("POST: no such header", ios_answer_header("x-none"), "")
+        let d: [u8] = ios_answer_data()
+        check("POST: the bytes", d.len == 13 && d[0] == 'H' && d[12] == 'R')
+        done()
+    })
+    ios_request("GET", __str_cat(base, "/bytes"), "", none[0..0], |status| {
+        check("GET: the status", status == 200)
+        let d: [u8] = ios_answer_data()
+        let bad: i64 = 0
+        for i in 0..d.len {
+            if d[i] != i % 256 { mut bad = bad + 1 }
+        }
+        check("GET: 1000 bytes of every value", d.len == 1000 && bad == 0)
+        same("GET: its type", ios_answer_header("Content-Type"), "application/octet-stream")
+        done()
+    })
+    ios_request("DELETE", __str_cat(base, "/item/7"), "", none[0..0], |status| {
+        check("DELETE: the status", status == 204)
+        same("DELETE: no text", ios_answer(), "")
+        same("DELETE: what the server saw", ios_answer_header("x-got"), "DELETE /item/7")
+        done()
+    })
+    ios_request("PUT", __str_cat(base, "/missing"), "", str_bytes("x"), |status| {
+        check("a path that is not there", status == 404)
+        same("... and its text", ios_answer(), "no")
+        done()
+    })
+    // nothing listens at port 9 of this machine
+    ios_request("POST", "http://127.0.0.1:9/", "", str_bytes("x"), |status| {
+        check("no server: status 0", status == 0)
+        same("no server: no text", ios_answer(), "")
+        done()
+    })
+    ios_fetch(__str_cat(base, "/nothing/here"), |status| {
+        check("ios_fetch", status == 404)
+        same("ios_fetch: its text", ios_answer(), "no")
+        done()
+    })
+}
+
+fn ws_opened(ws: i64)
+{
+    check("send 1 byte", ios_ws_send(ws, g_message[0..1]))
+    check("send 300 bytes", ios_ws_send(ws, g_message[0..300]))
+    check("send 70000 bytes", ios_ws_send(ws, g_message))
+}
+
+fn ws_got(ws: i64)
+{
+    let m: [u8] = ios_message()
+    let want: i64 = 1
+    if g_echoes == 1 { mut want = 300 }
+    if g_echoes == 2 { mut want = 70000 }
+    check("the length of an echo", m.len == want)
+    let bad: i64 = 0
+    for i in 0..m.len {
+        if m[i] != g_message[i] { mut bad = bad + 1 }
+    }
+    check("the bytes of an echo", bad == 0)
+    mut g_echoes = g_echoes + 1
+    if g_echoes == 3 { ios_ws_close(ws) }
+}
+
+fn ws_closed(ws: i64)
+{
+    check("three echoes before the close", g_echoes == 3)
+    check("no send after the close", !ios_ws_send(ws, g_message[0..1]))
+    done()
+}
+
+fn test_ws(base: string)
+{
+    mut g_message = make([u8], 70000)
+    for i in 0..70000 {
+        mut g_message[i] = (i * 7 + i / 300) % 256
+    }
+    mut g_waiting = g_waiting + 2
+    // http://... is ws://... for a WebSocket
+    let url: string = __str_cat(__str_cat("ws", str_part(base, 4, str_len(base))), "/ws")
+    let ws: i64 = ios_ws(url, ws_opened, ws_got, ws_closed)
+    check("a WebSocket has a number", ws > 0)
+    // an address that is none closes at once
+    let none: i64 = ios_ws("not an address", |w| check("no open without an address", false), |w| check("no message", false), |w| {
+        check("closed without an address", true)
+        done()
+    })
+    check("... and has a number too", none > ws)
+}
+
 fn main() (r: i64)
 {
+    let server: string = test_env("ALANG_TEST_SERVER")
+    if str_len(server) > 0 {
+        test_requests(server)
+        test_ws(server)
+    } else {
+        println("note: no ALANG_TEST_SERVER, the requests and the WebSocket are left out")
+    }
     test_views()
     test_values()
     test_events()

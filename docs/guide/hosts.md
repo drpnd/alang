@@ -180,12 +180,14 @@ Checked for this guide in a browser: three clicks show 3.
 | `web_load(name)`, `web_save(name, text)` | text kept by the browser |
 | `web_keep(name, bytes, f)` (then `f(1)`), `web_kept(name, f)` (then `f(n)` and `web_data()` in `f`, -1 for none), `web_drop(name, f)` | bytes kept by the browser (IndexedDB), as many as it allows |
 | `web_persist(f)` | asks the browser not to throw the site's data away when space runs short; `f(1)` when it will |
-| `web_fetch(url, f)`, then `web_answer()` in `f` | a request; `f` runs when the answer is there |
+| `web_url()` | the address of the page, by which a program finds the server it came from |
+| `web_fetch(url, f)`, then `web_answer()` in `f` | a request; `f(status)` runs when the answer is there (0: none) |
+| `web_request(method, url, headers, body, f)`; in `f` also `web_answer_data()`, `web_answer_header(name)` | a request with a method (`"POST"`, `"DELETE"`), header lines (`"Content-Type: application/json\nX-Token: ..."`, `""` for none) and a body of bytes; the answer as text, as bytes and its headers |
 | `web_ws(url, opened, got, closed)`, `web_ws_send(ws, bytes)`, `web_ws_waiting(ws)`, `web_ws_close(ws)`; `web_message()` in `got` | a WebSocket (`wss://...`): messages of bytes both ways |
 | `sys_random(buf)`, `time_now_ns()` | random bytes of the browser, the time of day (`lib/sys.al`, `lib/time.al`, as everywhere) |
 
-`web_data()` and `web_message()` give a new slice each time; `free` gives
-it back. The handlers of `web_ws` get the number of the connection:
+`web_data()`, `web_message()` and `web_answer_data()` give a new slice
+each time; `free` gives it back. The handlers of `web_ws` get the number of the connection:
 
 <!-- check: web -->
 ```alang
@@ -217,8 +219,10 @@ fn main() (r: i64) {
 ```
 
 A handler that takes long holds up the page: cut long work into pieces
-with `web_after` or `web_frame`. `examples/web/` (the game of Life) is a
-whole app; `bash examples/web/build.sh OUT` builds it.
+with `web_after` or `web_frame`. `examples/web/` has whole apps:
+`bash examples/web/build.sh OUT` builds the game of Life, and `--app
+notes` a list of notes that the server `examples/net/notes_server.al`
+keeps and serves (`web_request`, `web_ws`, `web_url`).
 
 ## Your own JavaScript functions
 
@@ -354,7 +358,9 @@ xcrun simctl launch booted org.alang.counter
 `alang-app.sh` compiles the program in the current directory (where
 `lib/` is) with the tools of `~/.alang/env.sh` (or `ALANG_COMPILER` and
 `DFVM_AS`), and links it with `swiftc`, the sources of AlangKit and
-`AlangApp.swift` (or the Swift files given after `out`).
+`AlangApp.swift` (or the Swift files given after `out`). Its options:
+`--name NAME`, `--id BUNDLE_ID`, `--root DIR` (where the imports are
+found), and `--local` ([requests](#requests-and-websocket)).
 
 On an iPhone or iPad, with Xcode, which signs the app:
 
@@ -377,8 +383,8 @@ open Counter.xcodeproj
 - The first time on a device: turn on Developer Mode (Settings, Privacy
   & Security), and for a Personal Team trust the developer (Settings,
   General, VPN & Device Management).
-- `examples/ios/build.sh` builds the examples `life.al` and `gallery.al`
-  (`--app gallery`) these ways: in the simulator, with `--xcode`, and on
+- `examples/ios/build.sh` builds the examples `life.al`, `gallery.al`
+  and `notes.al` (`--app gallery`, `--app notes`) these ways: in the simulator, with `--xcode`, and on
   the connected device with `--device` (`IOS_TEAM`, `IOS_BUNDLE_ID`).
 
 ### Views, events and screens
@@ -419,6 +425,32 @@ open Counter.xcodeproj
   `ios_resolve(name)`: the addresses of a DNS name from the system's
   resolver, one line of text each, for an app (which has no
   `/etc/resolv.conf` for `lib/dns.al`).
+
+### Requests and WebSocket
+
+An app talks to servers as a page does, through the networking of the
+system (URLSession: redirects, HTTP/2 and HTTP/3 where the server speaks
+them, the certificates of https checked):
+
+| `lib/ios.al` | |
+|---|---|
+| `ios_fetch(url, f)`, then `ios_answer()` in `f` | a GET; `f(status)` runs on the main thread when the answer is there (0: none) |
+| `ios_request(method, url, headers, body, f)`; in `f` also `ios_answer_header(name)`, `ios_answer_data()` | a request with a method (`"POST"`, `"DELETE"`), header lines (`"Content-Type: application/json\nX-Token: ..."`, `""` for none) and a body of bytes; the answer as text, its headers, and its bytes |
+| `ios_ws(url, opened, got, closed)`, `ios_ws_send(ws, bytes)`, `ios_ws_close(ws)`; `ios_message()` in `got` | a WebSocket (`wss://...`): messages of bytes both ways |
+
+The bytes of `ios_answer_data()` and `ios_message()` are the host's and
+stay for that call only: copy what is to stay, and do not `free` them
+(on a page `web_answer_data()` and `web_message()` give a new slice
+instead).
+
+iOS lets an app talk without TLS (`http://`, `ws://`) only to the local
+network, and only when its Info.plist says so. For an app whose server
+runs on your machine while you write it, `ios/alang-app.sh --local` and
+an app `SOURCE.al:NAME:BUNDLE_ID:local` of `ios/alang-xcode.py` put that
+in (NSAllowsLocalNetworking, and the line iOS shows when it asks the
+user for the local network). In the simulator 127.0.0.1 is your Mac.
+`examples/ios/notes.al` is such an app, with the server
+`examples/net/notes_server.al`.
 
 ### Drawing
 

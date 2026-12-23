@@ -19,7 +19,9 @@ export class Page {
         this.target = null;             // and the element of its handler
         this.timers = new Map();        // number -> how to stop it
         this.nextTimer = 1;
-        this.answer = "";
+        this.answer = "";               // the text of the answer being handled,
+        this.answerBytes = null;        //   its bytes
+        this.answerHeaders = null;      //   and its headers
         this.sockets = new Map();       // number -> WebSocket
         this.nextSocket = 1;
         this.message = null;            // the bytes of the message being handled
@@ -51,6 +53,31 @@ export class Page {
 
     // Call the handler f of the program.
     call(f, x) { this.app.exports.web_call(f, x); }
+
+    // Ask for url (init as for fetch) and call f(status) with the answer:
+    // 0 when there is none.
+    request(url, init, f) {
+        let asked;
+        try {
+            asked = fetch(url, init);
+        } catch (error) {
+            asked = Promise.reject(error);
+        }
+        asked.then(async (r) => [r.status, new Uint8Array(await r.arrayBuffer()), r.headers])
+            .catch(() => [0, new Uint8Array(0), null])
+            .then(([status, bytes, headers]) => {
+                this.answer = new TextDecoder().decode(bytes);
+                this.answerBytes = bytes;
+                this.answerHeaders = headers;
+                try {
+                    this.call(f, status);
+                } finally {
+                    this.answer = "";
+                    this.answerBytes = null;
+                    this.answerHeaders = null;
+                }
+            });
+    }
 
     // A request to the object store "bytes" of the IndexedDB "alang":
     // work(store) makes it; the promise gives its result once the
@@ -218,15 +245,21 @@ export class Page {
                     return false;
                 }
             },
-            web_fetch: (url, f) => {
-                fetch(url).then(async (r) => [r.status, await r.text()]).catch(() => [0, ""])
-                    .then(([status, text]) => {
-                        page.answer = text;
-                        page.call(f, status);
-                        page.answer = "";
-                    });
+            web_url: () => (globalThis.location ? String(globalThis.location.href) : ""),
+            web_fetch: (url, f) => page.request(url, {}, f),
+            web_request: (method, url, headers, body, f) => {
+                const init = { method, headers: {} };
+                for (const line of headers.split("\n")) {
+                    const colon = line.indexOf(":");
+                    if (colon > 0) init.headers[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
+                }
+                // GET and HEAD carry no body (fetch refuses one)
+                if (body.length > 0 && method !== "GET" && method !== "HEAD") init.body = body.slice();
+                page.request(url, init, f);
             },
             web_answer: () => page.answer,
+            web_answer_data: () => page.answerBytes ?? new Uint8Array(0),
+            web_answer_header: (name) => (page.answerHeaders && page.answerHeaders.get(name)) ?? "",
 
             web_ws: (url, opened, got, closed) => {
                 const n = page.nextSocket++;

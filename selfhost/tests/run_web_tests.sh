@@ -322,8 +322,8 @@ for al_file in examples/*.al examples/web/*.al; do
     case "$name" in
         # the network
         http_server | tcp_*) continue ;;
-        # runs in a page only
-        life) continue ;;
+        # run in a page only
+        life | notes) continue ;;
     esac
     if compile_asm "$(example_source "$al_file" "$TMPDIR")" "$TMPDIR/$name.dfasm" "$TMPDIR/$name.log"; then
         same_test "$name" "$TMPDIR/$name.dfasm"

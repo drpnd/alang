@@ -5,7 +5,7 @@
 #   1. The calls between alang and C (c_host.al with c_host_test.c): with
 #      the C library on macOS (--object --libc), then in the simulator
 #      (--object --target=ios-simulator).
-#   2. The apps: the examples Life and Gallery build for the simulator
+#   2. The apps: the examples Life, Gallery and Notes build for the simulator
 #      (examples/ios/build.sh --no-run, which uses ios/alang-app.sh), and
 #      so does the Xcode project examples/ios/Examples.xcodeproj
 #      (xcodebuild), which is what ios/alang-xcode.py writes.  The test app
@@ -148,7 +148,7 @@ if [ -n "$SIM_SDK" ]; then
     echo "  iOS: the apps"
     echo "============================================"
     export ALANG_COMPILER DFVM_AS
-    for app in life gallery; do
+    for app in life gallery notes; do
         name="$(echo "${app:0:1}" | tr a-z A-Z)${app:1}"
         if bash "$ROOT/examples/ios/build.sh" --app $app --no-run "$TMPDIR/app" \
                 > "$TMPDIR/app.log" 2>&1 \
@@ -160,13 +160,14 @@ if [ -n "$SIM_SDK" ]; then
         fi
     done
     if python3 "$ROOT/ios/alang-xcode.py" --check --project Examples --root "$ROOT" \
-            "$ROOT/examples/ios" "$ROOT/examples/ios/life.al" "$ROOT/examples/ios/gallery.al"; then
+            "$ROOT/examples/ios" "$ROOT/examples/ios/life.al" "$ROOT/examples/ios/gallery.al" \
+            "$ROOT/examples/ios/notes.al:::local"; then
         pass "examples/ios: Examples.xcodeproj is what ios/alang-xcode.py writes"
     else
         fail "examples/ios: Examples.xcodeproj differs (examples/ios/build.sh --project)"
     fi
     if [ "${IOS_XCODE:-1}" != "0" ]; then
-        for name in Life Gallery; do
+        for name in Life Gallery Notes; do
             if xcodebuild -project "$ROOT/examples/ios/Examples.xcodeproj" -scheme $name \
                     -destination "generic/platform=iOS Simulator" \
                     -derivedDataPath "$TMPDIR/xcode" -quiet build \
@@ -193,13 +194,31 @@ if [ -n "$SIM_SDK" ]; then
 fi
 
 if [ -n "$DEVICE" ]; then
-    # the test app: its lines of FAIL and "N of N checks passed"
-    if "$ROOT/ios/alang-app.sh" --name AlangTest --id org.alang.test "$ROOT/lib/tests/ios_test.al" \
+    # the test app: its lines of FAIL and "N of N checks passed".  With
+    # deno its requests and its WebSocket go to the server of
+    # lib/tests/net_serve.js on this machine, which the simulator reaches
+    # at 127.0.0.1 (the app is built with --local for that)
+    if "$ROOT/ios/alang-app.sh" --name AlangTest --id org.alang.test --local "$ROOT/lib/tests/ios_test.al" \
             "$TMPDIR/app" "$ROOT/ios/app/AlangApp.swift" "$ROOT/lib/tests/ios_test.swift" \
             > "$TMPDIR/test.log" 2>&1 \
         && xcrun simctl install "$DEVICE" "$TMPDIR/app/AlangTest.app" >> "$TMPDIR/test.log" 2>&1; then
+        server_pid=""
+        if command -v deno > /dev/null; then
+            deno run -A "$ROOT/lib/tests/net_serve.js" 0 > "$TMPDIR/serve.out" 2> /dev/null &
+            server_pid=$!
+            for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+                grep -q listening "$TMPDIR/serve.out" 2> /dev/null && break
+                sleep 0.25
+            done
+            port="$(sed -n 's/^listening //p' "$TMPDIR/serve.out")"
+            [ -n "$port" ] && export SIMCTL_CHILD_ALANG_TEST_SERVER="http://127.0.0.1:$port"
+        else
+            echo "note: no deno - the requests and the WebSocket of lib/ios.al are left out"
+        fi
         run_limited 60 "$TMPDIR/test.out" \
             xcrun simctl launch --console-pty --terminate-running-process "$DEVICE" org.alang.test
+        unset SIMCTL_CHILD_ALANG_TEST_SERVER
+        [ -n "$server_pid" ] && kill "$server_pid" 2> /dev/null
         xcrun simctl uninstall "$DEVICE" org.alang.test > /dev/null 2>&1
         result="$(grep -E "checks passed" "$TMPDIR/test.out" | tr -d '\r')"
         n="${result%% of *}"

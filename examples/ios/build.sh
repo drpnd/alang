@@ -1,8 +1,8 @@
 #!/bin/bash
-# Build an example iOS app (life.al or gallery.al) and start it, in the
-# simulator or on an iPhone or iPad.
+# Build an example iOS app (life.al, gallery.al or notes.al) and start it,
+# in the simulator or on an iPhone or iPad.
 #
-#   bash examples/ios/build.sh [--app life|gallery] [OPTIONS] [OUT]
+#   bash examples/ios/build.sh [--app life|gallery|notes] [OPTIONS] [OUT]
 #
 # OUT (default /tmp/alang_ios) gets the app.  Without options the app is
 # built without Xcode's project (ios/alang-app.sh) for the simulator,
@@ -10,8 +10,11 @@
 # xcrun simctl knows) and started.
 #
 # Options:
-#   --app NAME  life (Conway's Game of Life, the default) or gallery (the
-#               controls of lib/ios.al, a to-do list and drawing)
+#   --app NAME  life (Conway's Game of Life, the default), gallery (the
+#               controls of lib/ios.al, a to-do list and drawing) or notes
+#               (the notes of the server examples/net/notes_server.al,
+#               which must run: notes_server 8080, or for a phone
+#               notes_server 8080 0.0.0.0)
 #   --no-run    build the app only
 #   --xcode     build with the Xcode project Examples.xcodeproj instead,
 #               for the simulator
@@ -47,7 +50,7 @@ while [ $# -gt 0 ]; do
         --device) MODE=device ;;
         --project)
             exec python3 "$ROOT/ios/alang-xcode.py" --project Examples --root "$ROOT" "$HERE" \
-                "$HERE/life.al" "$HERE/gallery.al" ;;
+                "$HERE/life.al" "$HERE/gallery.al" "$HERE/notes.al:::local" ;;
         -*) echo "build.sh: unknown option $1" >&2; exit 2 ;;
         *) OUT="$1" ;;
     esac
@@ -59,10 +62,13 @@ fail() {
     exit 1
 }
 
+# notes talks to a server of the local network without TLS
+LOCAL=()
 case "$APP" in
     life) NAME=Life ;;
     gallery) NAME=Gallery ;;
-    *) fail "--app is life or gallery" ;;
+    notes) NAME=Notes; LOCAL=(--local) ;;
+    *) fail "--app is life, gallery or notes" ;;
 esac
 mkdir -p "$OUT" || exit 1
 OUT="$(cd "$OUT" && pwd)"
@@ -114,7 +120,7 @@ EOF
 
 case "$MODE" in
     sim)
-        "$ROOT/ios/alang-app.sh" --name "$NAME" --root "$ROOT" "$HERE/$APP.al" "$OUT" > /dev/null \
+        "$ROOT/ios/alang-app.sh" --name "$NAME" --root "$ROOT" ${LOCAL[@]+"${LOCAL[@]}"} "$HERE/$APP.al" "$OUT" > /dev/null \
             || exit 1
         BUNDLE="$OUT/$NAME.app"
         ID="org.alang.$APP"

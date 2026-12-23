@@ -38,8 +38,9 @@
 # lib/graph.al; graph_spawn_check.py for spawn, a new coroutine or graph
 # for every value, and for the live view (--graph-live); group_check.py
 # for a host of a group), lib/http.al with a server of its own
-# (http_check.py), and with deno the WebSocket client of lib/web.al and
-# web/page.js (web_ws_test.al, web_ws_check.js).  The rest of lib/web.al
+# (http_check.py), and with deno the WebSocket client and the requests of
+# lib/web.al and web/page.js (web_ws_test.al, web_ws_check.js;
+# web_request_test.al, web_request_check.js).  The rest of lib/web.al
 # needs a browser: lib/tests/web_test.sh.
 # wrap_test.al is lib/os.al, lib/str.al, lib/time.al, lib/sys.al and the
 # names without __ of the builtins of channels and coroutines
@@ -194,16 +195,19 @@ print("waits_test: ok")' "$WORK/waits_test" || fails=$((fails + 1))
         python3 "$ROOT/lib/tests/http_check.py" "$WORK/http_test" "$PORT" || fails=$((fails + 1))
     fi
 done
-# the WebSocket client of lib/web.al and web/page.js, in deno
+# the WebSocket client and the requests of lib/web.al and web/page.js, in
+# deno
 if command -v deno > /dev/null; then
-    if (cd "$ROOT" && "$COMPILER" lib/tests/web_ws_test.al "$WORK/web_ws.dfasm") > "$WORK/web_ws.log" 2>&1 \
-        && "$DFVM_AS" "$WORK/web_ws.dfasm" "$WORK/web_ws.wasm" --exec --target=web >> "$WORK/web_ws.log" 2>&1; then
-        deno run -A "$ROOT/lib/tests/web_ws_check.js" "$WORK/web_ws.wasm" || fails=$((fails + 1))
-    else
-        cat "$WORK/web_ws.log"
-        echo "FAIL: lib/tests/web_ws_test.al does not build"
-        fails=$((fails + 1))
-    fi
+    for t in web_ws web_request; do
+        if (cd "$ROOT" && "$COMPILER" "lib/tests/${t}_test.al" "$WORK/$t.dfasm") > "$WORK/$t.log" 2>&1 \
+            && "$DFVM_AS" "$WORK/$t.dfasm" "$WORK/$t.wasm" --exec --target=web >> "$WORK/$t.log" 2>&1; then
+            deno run -A "$ROOT/lib/tests/${t}_check.js" "$WORK/$t.wasm" || fails=$((fails + 1))
+        else
+            cat "$WORK/$t.log"
+            echo "FAIL: lib/tests/${t}_test.al does not build"
+            fails=$((fails + 1))
+        fi
+    done
 fi
 if [ "$fails" = 0 ]; then
     echo "All library tests passed"

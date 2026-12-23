@@ -116,6 +116,9 @@ every push.
 - `lib/tests/run.sh` (libraries), `dfvm/daemon/tests/run.sh` (dfvmd)
 - `examples/zkp/tests/run.sh`: the zero-knowledge proofs of `examples/zkp`
   against a second implementation in Python
+- `examples/net/tests/run.sh`: the servers and clients of `examples/net`
+  (UDP, QUIC, mail, HTTP, the notes server with its WebSocket) against
+  each other
 - `docs/guide/check_samples.py`: every program of the developer guide
   (`docs/guide/`), the tests of its project template, and the links of its
   HTML pages (`make_html.py --check`); a change of the language, the builtins or `lib/` that
