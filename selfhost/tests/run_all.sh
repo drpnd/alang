@@ -7,7 +7,8 @@
 #   selfhost/tests/run_all.sh --quick      the same without the slow ones
 #                                          (dfvmd, about 13 minutes)
 #   selfhost/tests/run_all.sh --all        also those that need more than
-#                                          this repository: ios, gemma, qemu
+#                                          this repository: ios, gemma, llm,
+#                                          qemu
 #   selfhost/tests/run_all.sh NAME...      only the suites named
 #   selfhost/tests/run_all.sh --list       the names, and what each runs
 #
@@ -47,11 +48,12 @@ guide|every program of the developer guide|python3 docs/guide/check_samples.py
 daemon|dfvmd, the daemon (slow)|dfvm/daemon/tests/run.sh
 ios|iOS: the simulator (macOS, slow)|selfhost/tests/run_ios_tests.sh
 gemma|the Gemma engines against their references|selfhost/tests/run_gemma_check.sh
+llm|the LLM library against transformers and tokenizers (needs torch)|lib/llm/tests/run.sh
 qemu|machine code for other processors under QEMU|selfhost/tests/run_qemu_tests.sh
 '
 DEFAULT="fixed-point language dfvm examples cross kernels vec web graph verify lib zkp net guide daemon"
 SLOW="daemon"
-EXTRA="ios gemma qemu"
+EXTRA="ios gemma llm qemu"
 
 suite_field() {    # suite_field NAME N
     printf '%s\n' "$SUITES" | awk -F'|' -v n="$1" -v k="$2" '$1 == n { print $k }'

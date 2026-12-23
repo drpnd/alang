@@ -43,7 +43,8 @@ alang is a data flow programming language with a self-hosting compiler.
 
 Other directories: `lib/` (libraries in alang: buffers, JSON, sockets,
 datagrams, HTTP, WebSocket, mail, TLS, QUIC, encrypted connections,
-processes, graphs, the page of a web app, the screen of an iOS app), `dfvm/` (the DFVM format and the
+processes, graphs, the page of a web app, the screen of an iOS app, and
+`lib/llm/`, language models on the CPU), `dfvm/` (the DFVM format and the
 daemon `dfvmd` in `dfvm/daemon/`), `web/` (JavaScript for pages),
 `ios/AlangKit/` (Swift package), `examples/`, `tools/` (graphview, the
 viewer, editor and live view of the graph of a program), `docs/guide/` (the guide
@@ -117,6 +118,10 @@ every push.
   (needs deno); `run_ios_tests.sh` (macOS); `run_gemma_check.sh`;
   `run_qemu_tests.sh`
 - `lib/tests/run.sh` (libraries), `dfvm/daemon/tests/run.sh` (dfvmd)
+- `lib/llm/tests/run.sh`: the LLM library: its engine on a tiny model of
+  every family against Hugging Face's transformers, its tokenizers
+  against the `tokenizers` library, the turns of its chat (needs python3
+  with torch, transformers and tokenizers; `run_all.sh llm`)
 - `examples/zkp/tests/run.sh`: the zero-knowledge proofs of `examples/zkp`
   against a second implementation in Python
 - `examples/net/tests/run.sh`: the servers and clients of `examples/net`

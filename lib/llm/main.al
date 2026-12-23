@@ -8,7 +8,8 @@
 //           [--model-name NAME] [--read S] [--system TEXT] [--reply N] ...
 //   PROGRAM --tokenizer FILE --encode TEXTS | --decode
 //
-// MODEL is what the backend reads (be_start, backend.al).  Without --chat
+// MODEL is what the backend reads (be_start, backend.al): for the CPU
+// engine the folder of a model, or its safetensors file.  Without --chat
 // or --serve the program runs the prompt (the template's, tpl_prompt,
 // unless --prompt gives token numbers), then N - 1 more tokens one at a
 // time, the greedy ones; the last line of the output is the N tokens
@@ -188,7 +189,7 @@ fn main(args: [string]) (r: i64) {
         mut r = put_str(2, be_name())
         mut r = put_str(2, ": usage: ")
         mut r = put_str(2, be_name())
-        mut r = put_str(2, " MODEL.safetensors [--chat | --serve [--host H]... [--port P] [--allow NETS]... [--deny NETS]... [--api-key KEY] [--model-name NAME]] [--system TEXT] [--reply N] [--tokenizer FILE] [--tokens N] [--prompt T,T,...] [--batch B] [--max-pos P] [--trace]")
+        mut r = put_str(2, " MODEL [--chat | --serve [--host H]... [--port P] [--allow NETS]... [--deny NETS]... [--api-key KEY] [--model-name NAME]] [--system TEXT] [--reply N] [--tokenizer FILE] [--template NAME] [--tokens N] [--prompt T,T,...] [--batch B] [--max-pos P] [--trace]")
         mut r = fail_bare(be_usage())
     }
     if np == 0 {

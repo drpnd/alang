@@ -1,10 +1,13 @@
 # Gemma 4 on the CPU, in alang
 
-This directory runs Google's Gemma 4 E2B and E4B language models on the
-CPU with `gemma4_fast` (`fast/`), a program written in alang: every core,
-8-bit weights, the prompt in blocks, a chat with a tokenizer written in
-alang. The self-hosting compiler and the DFVM assembler build it alone
-(no C compiler, linker or library).
+This directory runs Google's Gemma 4 language models on the CPU with
+`gemma4_fast` (`fast/`), a program written in alang: every core, 8-bit
+weights, the prompt in blocks, a chat with a tokenizer written in alang.
+The self-hosting compiler and the DFVM assembler build it alone (no C
+compiler, linker or library). E2B and E4B have run here; 12B, 26B-A4B
+and 31B are read from their folders (with `config.json`) and are checked
+on small models of their shapes
+([`lib/llm`](../../lib/llm/README.md#the-models)).
 
 The two engines before it, which the C bootstrap built (the first one in
 alang with libm, the earliest ones with C and C++), went with the
@@ -12,20 +15,25 @@ bootstrap. They are at the tag `c-bootstrap`, in this directory and in
 `legacy/`.
 
 `gemma4_fast` is a program of the LLM library,
-[`../llm`](../llm/README.md), which has the command line, the tokenizer,
-the chat and the server; `fast/gemma4_fast.al` is its CPU backend. The
-same models run on Apple's GPU in [`../gemma4_mlx`](../gemma4_mlx/README.md),
-the library's other backend, so it takes the same command line.
+[`lib/llm`](../../lib/llm/README.md), which has the command line, the
+tokenizer, the chat and the server, and since the engine that began here
+was made general, the forward pass too: `fast/gemma4_fast.al` is the
+library's CPU engine with Gemma 4's turns. [`../llm`](../llm/README.md)
+is the same engine for every family of models it knows (GLM-5, Llama,
+Qwen and others). E2B and E4B also run on Apple's GPU in
+[`../gemma4_mlx`](../gemma4_mlx/README.md), the library's other backend,
+which takes the same command line.
 
 `fast/README.md` describes `gemma4_fast` in detail: how it is built,
 why it is fast, the tokenizer, the chat and its checks.
 
 ## Files
 
-- `fast/gemma4_fast.al`: the engine, the CPU backend of `../llm`;
-  `fast/build.sh` builds it. Its HTTP server (`--serve`) is
-  `../llm/serve.al`, with `lib/http.al` and `lib/json.al`;
-  `../llm/tests/serve_check.py` checks it.
+- `fast/gemma4_fast.al`: the program: the library's CPU engine
+  (`lib/llm/cpu.al`: `engine.al`, `attn.al`, `ffn.al`, `team.al`,
+  `gemma4.al`) and Gemma 4's turns; `fast/build.sh` builds it. Its HTTP
+  server (`--serve`) is `lib/llm/serve.al`, with `lib/http.al` and
+  `lib/json.al`; `lib/llm/tests/serve_check.py` checks it.
 - `fast/test_mock.sh`, `fast/test_chat.sh`, `fast/test_e2e.sh`: its
   tests (mock models against a numpy reference, the tokenizer and chat
   against Hugging Face's `tokenizers`, the real models).
@@ -135,7 +143,7 @@ P=2,$($G --tokenizer $T --encode /tmp/prompt.txt | tr ' ' ',')
 $G $M --prompt $P --tokens 32 | tail -1 | $G --tokenizer $T --decode
 ```
 
-Options (the full list is at the top of `fast/gemma4_fast.al`):
+Options (the full list is at the top of `lib/llm/engine.al` and `lib/llm/main.al`):
 
 | Option | Meaning |
 |---|---|

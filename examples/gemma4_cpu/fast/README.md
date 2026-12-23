@@ -1,11 +1,12 @@
 # gemma4_fast: Gemma 4 on every core of the CPU, in alang
 
-`gemma4_fast.al` runs Gemma 4 E2B and E4B from their `model.safetensors`
-files. It is built by the self-hosting compiler and the DFVM assembler
-alone (`--exec`: no C compiler, linker or library), and it computes the
-same forward pass as the first engine (`examples/gemma4_cpu/alang_forward.al`
-at the tag `c-bootstrap`, built by the C bootstrap and linked with
-libm), with the same first tokens. By default the matrices are 8-bit copies of the weights, made at
+`gemma4_fast` runs Gemma 4 E2B and E4B from their `model.safetensors`
+files, and every Gemma 4 model from its folder. It is built by the
+self-hosting compiler and the DFVM assembler alone (`--exec`: no C
+compiler, linker or library), and it computes the same forward pass as
+the first engine (`examples/gemma4_cpu/alang_forward.al` at the tag
+`c-bootstrap`, built by the C bootstrap and linked with libm), with the
+same first tokens. By default the matrices are 8-bit copies of the weights, made at
 the start ("8-bit weights" below); `--bf16` computes with the bf16
 weights of the file as they are.
 
@@ -18,18 +19,26 @@ The last line of the output is the tokens that follow the prompt; the
 size of the model, the time to start and the speed go to the standard
 error. Options: `--chat` and `--serve` (below), `--tokens N`, `--prompt T,T,...` (token numbers),
 `--bf16`, `--alang-kernels`, `--batch B`, `--workers W`, `--block-kib K`,
-`--max-pos P`, `--shared S`, `--trace` (see the top of `gemma4_fast.al`).
+`--max-pos P`, `--shared S`, `--trace` (see the top of `lib/llm/engine.al`
+and `lib/llm/main.al`).
 
-`gemma4_fast.al` is the CPU backend of a program of the LLM library,
-[`lib/llm`](../../llm/README.md): the file has Gemma 4's forward
-pass, its buffers, the workers and the 8-bit weights (`be_start`,
-`be_forward`, and the options `--bf16`, `--alang-kernels`, `--workers`,
-`--block-kib` and `--shared`); the library has `main` and the other
-options, the safetensors file, the tokenizer, the chat and the server,
-and `lib/llm/gemma4_turns.al` Gemma 4's turns.
-[`gemma4_mlx`](../../gemma4_mlx/README.md) is the same program with
-another backend, the forward pass on Apple's GPU (MLX): everything but
-the forward pass, options included, is the same code.
+`gemma4_fast.al` is a program of the LLM library,
+[`lib/llm`](../../../lib/llm/README.md), in a few lines: the library's
+CPU engine (`lib/llm/cpu.al`) with Gemma 4's turns
+(`lib/llm/gemma4_turns.al`). The engine was written here, for E2B and
+E4B, and what this page says of the forward pass, the workers, the 8-bit
+weights and the blocks of the prompt is how the library's engine works
+for every model: `engine.al` (`be_start`, `be_forward`, and the options
+`--bf16`, `--alang-kernels`, `--workers`, `--block-kib` and `--shared`),
+`team.al` (the matrices and the workers), `attn.al` and `ffn.al` (the
+steps of a layer) and `gemma4.al` (Gemma 4's layers from `config.json`,
+or from the shapes of an E2B or E4B file alone). The library also has
+`main` and the other options, the safetensors files, the tokenizer, the
+chat and the server. [`llm`](../../llm/README.md) is the same engine for
+the other families of models; [`gemma4_mlx`](../../gemma4_mlx/README.md)
+is the same program with another backend, the forward pass on Apple's
+GPU (MLX): everything but the forward pass, options included, is the
+same code.
 
 ## Chat
 

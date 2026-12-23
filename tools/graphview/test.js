@@ -82,8 +82,13 @@ for (const ent of Deno.readDirSync(dir)) {
     expect('job_run wakes team_worker', (edge(S, 'srv_model/job_run', 'team_worker/team_worker', 'spawn') || {}).lb == 'wake g_team');
     expect('srv_serve starts the thread srv_ticks, the clock of srv_clock',
         (edge(S, 'main/srv_serve', 'p:srv_ticks', 'spawn') || {}).lb == 'thread' && edge(S, 'main/srv_graph.graph', 'p:srv_clock', 'spawn'));
-    expect('shared globals: g_srv_conns, g_srv_slots and g_srv_waiting',
-        api.gvSharedGlobals(M).map(g => g.name).sort().join(' ') == 'g_srv_conns g_srv_slots g_srv_waiting');
+    // (of the server: g_srv_*; of the engine, between the thread that runs
+    // a job and the team's: the matrices, which the first writes before a
+    // job, and the scores and choices of an index of positions, which
+    // one writes and the other reads in turns)
+    expect('shared globals: g_srv_conns, g_srv_slots and g_srv_waiting, and the engine\'s g_mats, g_iscore, g_isel and g_iseln',
+        api.gvSharedGlobals(M).map(g => g.name).sort().join(' ')
+        == 'g_iscore g_isel g_iseln g_mats g_srv_conns g_srv_slots g_srv_waiting');
     // the graph: listeners, a connection for every one that comes, the model
     const g = G.graphs.find(x => x.name == 'srv_graph'), T = g && api.gvGraphScene(M, g);
     const card = t => T.nodes.find(n => n.t == t);

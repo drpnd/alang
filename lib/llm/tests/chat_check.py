@@ -4,10 +4,11 @@ against the tokenizers library.
 
     python3 lib/llm/tests/chat_check.py PROGRAM [PORT]
 
-For the families GLM, Qwen (ChatML) and Llama 3, PROGRAM (examples/llm)
-answers a few messages with --chat --trace on a tiny model of the family
-(hf_model.py) whose vocabulary is that of a small tokenizer
-(tokenizer_check.py --make).  Every token the chat runs must be the
+For the families GLM, Qwen (ChatML), Llama 3 and Gemma 4 12B, PROGRAM
+(examples/llm) answers a few messages with --chat --trace on a tiny model
+of the family (hf_model.py) whose vocabulary is that of a small tokenizer
+(tokenizer_check.py --make; for Gemma the one of
+examples/gemma4_cpu/fast/test_chat.py).  Every token the chat runs must be the
 tokenizers library's tokens of the family's chat template around the
 messages:
 
@@ -18,6 +19,10 @@ messages:
     Llama 3  <|begin_of_text|><|start_header_id|>system<|end_header_id|>\\n\\n
              {system}<|eot_id|><|start_header_id|>user<|end_header_id|>\\n\\n
              {message}<|eot_id|><|start_header_id|>assistant<|end_header_id|>\\n\\n...
+    Gemma 4 12B  <bos><|turn>system\\n{system}<turn|>\\n<|turn>user\\n{message}<turn|>\\n
+             <|turn>model\\n<|channel>thought\\n<channel|>{answer}<turn|>\\n...
+             (the empty channel of thoughts is the 12B's; test_chat.py has
+             the turns of E2B and E4B)
 
 /clear must start again, and the text written must be the library's text
 of the answer's tokens.  Then PROGRAM --serve answers a request for chat
@@ -36,16 +41,38 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 
 FAMILIES = {
     # name: (tokenizer style, preset of hf_model.py, the template's name)
     "GLM": ("glm", "glm5", "glm"),
     "Qwen": ("qwen", "qwen3", "chatml"),
     "Llama 3": ("llama3", "llama3", "llama3"),
+    "Gemma 4 12B": ("gemma", "gemma4-12b", "gemma4"),
 }
 
 
+def make_gemma_tokenizer(path):
+    """The small tokenizer in Gemma's form of test_chat.py, with the two
+    tokens of a channel."""
+    sys.path.insert(0, os.path.join(ROOT, "examples", "gemma4_cpu", "fast"))
+    import test_chat
+    test_chat.make_tokenizer(path)
+    j = json.load(open(path, encoding="utf-8"))
+    n = max(j["model"]["vocab"].values()) + 1
+    for k, t in enumerate(("<|channel>", "<channel|>")):
+        j["model"]["vocab"][t] = n + k
+        j["added_tokens"].append({"id": n + k, "content": t, "single_word": False, "lstrip": False,
+                                  "rstrip": False, "normalized": False, "special": True})
+    open(path, "w", encoding="utf-8").write(json.dumps(j, ensure_ascii=True))
+
+
 def first_turn(family, system, text):
+    if family == "Gemma 4 12B":
+        head = "<bos>"
+        if system:
+            head += "<|turn>system\n" + system + "<turn|>\n"
+        return head + "<|turn>user\n" + text + "<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"
     if family == "GLM":
         head = "[gMASK]<sop><|system|>Reasoning Effort: Max"
         if system:
@@ -64,6 +91,8 @@ def first_turn(family, system, text):
 
 
 def next_turn(family, text):
+    if family == "Gemma 4 12B":
+        return "<turn|>\n<|turn>user\n" + text + "<turn|>\n<|turn>model\n<|channel>thought\n<channel|>"
     if family == "GLM":
         return "<|user|>" + text + "<|assistant|><think>"
     if family == "Qwen":
@@ -188,7 +217,11 @@ def main():
     fails = 0
     for family, (style, preset, template) in FAMILIES.items():
         tok_path = os.path.join(work, style + ".json")
-        subprocess.run([sys.executable, os.path.join(HERE, "tokenizer_check.py"), "--make", style, tok_path], check=True)
+        if style == "gemma":
+            make_gemma_tokenizer(tok_path)
+        else:
+            subprocess.run([sys.executable, os.path.join(HERE, "tokenizer_check.py"), "--make", style, tok_path],
+                           check=True)
         tok = Tokenizer.from_file(tok_path)
         model = os.path.join(work, preset)
         made = subprocess.run([sys.executable, os.path.join(HERE, "hf_model.py"), preset, model,

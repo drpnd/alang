@@ -270,7 +270,7 @@ There is no AVX-512. On aarch64 the option changes nothing; `dot4` is
   and others written as kernel functions with the same bits, and
   `kmatmul_q8`/`kmatmul_bf16`, which multiply a matrix by several vectors
   at once. `examples/kernels_check.al` checks them against the builtins.
-- `examples/gemma4_cpu/fast/`: a language model on every core, built from
-  these pieces.
+- `lib/llm/` (`team.al`, `attn.al`): language models on every core,
+  built from these pieces ([libraries](libraries.md#language-models)).
 - `lib/secure.al`: ChaCha20 with `i32x8` (`^`, `rotl`).
 - `selfhost/tests/run_kernel_tests.sh`, `run_vec_tests.sh`: the tests.

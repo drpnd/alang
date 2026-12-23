@@ -45,6 +45,8 @@ that before you use one.
 | `lib/tls.al` | TLS 1.3 with post-quantum key exchange and certificates: the server side, for `http.al`, `ws.al` and any socket, and the client side | http, secure, mlkem, p256, mldsa, aes, sha512, x509 |
 | `lib/smtp.al` | mail over SMTP: a client that hands messages to a server, and the server side; plain, STARTTLS or TLS | tls, dns |
 | `lib/quic.al` | QUIC version 1: connections over UDP with the handshake of TLS 1.3 and many streams, the client side and the server side | udp, tls, dns |
+| `lib/kernels.al` | f32, bf16 and 8-bit vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) | |
+| `lib/llm/` | language models on the CPU: Gemma 4, GLM-5, GLM-4.5, DeepSeek, Llama, Mistral, Qwen from their safetensors files; tokenizers, a chat, an OpenAI-compatible server ([below](#language-models)) | kernels, json, http, net |
 | `lib/web.al` | the page of a web app (`--target=web`) | |
 | `lib/ios.al` | the screen of an iOS app (`--target=ios`): native controls, lists, screens, alerts, a canvas | |
 
@@ -68,6 +70,7 @@ Contents: [Files, strings, clocks and the system](#files-strings-clocks-and-the-
 [Hashes and encryption](#hashes-and-encryption) ·
 [Pairings and BBS](#pairings-and-bbs) ·
 [Zero-knowledge proofs](#zero-knowledge-proofs) ·
+[Language models](#language-models) ·
 [Pages and apps](#pages-and-apps) · [Code in examples/](#code-in-examples) ·
 [What there is not](#what-there-is-not)
 
@@ -1110,8 +1113,7 @@ Not libraries, but code to copy from or import by path:
 
 | Path | |
 |---|---|
-| `lib/kernels.al` | f32, bf16 and q8 vector kernels written as kernel functions (`kdot`, `kmatvec_q8`, `kmatmul_q8`, ...) ([kernels](kernels.md)) |
-| `lib/llm/` | a library for LLM inference: safetensors, a tokenizer of `tokenizer.json`, chat, an OpenAI-compatible server; `text.al` has helpers for text in slices and numbers in text (it needs the backend's `be_name`) |
+| `examples/llm/`, `examples/gemma4_cpu/`, `examples/gemma4_mlx/` | the programs of `lib/llm`: every family of models on the CPU, Gemma 4 alone, and Gemma 4 on Apple's GPU through a library in C++ ([language models](#language-models)) |
 | `examples/zkp/` | zero-knowledge proofs on the Ed25519 group |
 | `examples/graph/`, `examples/playground/` | a graph over daemons and a page; an editor that runs alang in the page |
 | `examples/web/`, `examples/ios/` | apps for the web and iOS (`examples/ios/gallery.al` shows every view of `lib/ios.al`; `notes.al` in both is an app that talks to a server) |
@@ -1242,6 +1244,67 @@ another transcript and changed ones, also as WebAssembly. A range proof
 of 64 bits takes 217 ms to make and 26 ms to check on ristretto255 (G1:
 567 ms and 83 ms) on an Apple M5 Max; on Linux, AMD EPYC 7B13, 528 ms and
 63 ms (G1: 1.3 s and 192 ms). Its proof is 672 bytes (G1: 928).
+
+## Language models
+
+`lib/llm/` runs a language model as Hugging Face publishes it (a folder
+with `config.json`, the safetensors file or files and `tokenizer.json`)
+on every core of the CPU. A program of it is three imports and a name:
+
+<!-- check: skip -->
+```alang
+import "lib/llm/llm.al"        // the command line, the tokenizer, the chat, the server
+import "lib/llm/cpu.al"        // the CPU engine for every family of models
+import "lib/llm/turns.al"      // the turns of the model whose tokenizer is read
+
+fn be_name() (r: string) {
+    mut r = "my_llm"
+}
+```
+
+(not checked here: the program reads a model, and its imports take the
+names `fail`, `put_str`, `trim` and other short ones, so it is a program
+of its own, not a part of another; `examples/llm/llm.al` is this file.)
+The library has `main`:
+
+```bash
+bash examples/llm/build.sh /tmp/llm
+/tmp/llm ~/models/gemma-4-12B-it --chat
+/tmp/llm ~/models/gemma-4-12B-it --serve --port 8080
+/tmp/llm ~/models/gemma-4-12B-it --prompt 2,818,5279 --tokens 20
+```
+
+| Family | `model_type` | Models |
+|---|---|---|
+| Gemma 4 | `gemma4`, `gemma4_unified` | E2B, E4B, 12B, 26B-A4B (experts), 31B |
+| GLM-5 | `glm_moe_dsa` | GLM-5, 5.2, 5.3: latent attention, sparse attention, experts; fp8 weights in 141 files |
+| DeepSeek | `deepseek_v3`, `deepseek_v32` | V3, V3.2 (from token numbers: their tokenizer is not there) |
+| GLM-4.5 | `glm4_moe` | GLM-4.5, 4.6, 4.7 |
+| Llama, Mistral | `llama`, `mistral` | Llama 2 and 3, SmolLM2, Mistral 7B (Llama 3 with its chat; the others from token numbers) |
+| Qwen | `qwen2`, `qwen3` | Qwen 2, 2.5, 3 |
+
+- The engine makes 8-bit copies of the matrices at the start (a byte a
+  weight; an expert's when a token first takes it) and multiplies them on
+  a team of threads; `--bf16` computes with the weights of the file. A
+  model needs about as many bytes of memory as its matrices have weights:
+  see the table in `examples/llm/README.md`.
+- The tokenizer reads `tokenizer.json` (BPE with byte fallback, as
+  Gemma's; byte-level, as GLM's, Qwen's and Llama 3's) and gives the ids
+  of the `tokenizers` library. The chat and the server write the turns of
+  the model: Gemma 4's, GLM's (with `<think>`), ChatML, Llama 3's.
+- `--serve` is OpenAI's `/v1/chat/completions` (streams, sampling, stop
+  strings, an access list, an API key), a graph of coroutines on
+  `lib/http.al`.
+- A program with a forward pass of its own (a GPU, another machine)
+  imports `llm.al` and a template and defines five functions (`be_start`,
+  `be_forward`, ...): `lib/llm/README.md`, "The backend";
+  `examples/gemma4_mlx` does it with a library in C++.
+- What is checked: the large models fit no development machine, so the
+  engine is compared with Hugging Face's transformers on tiny models of
+  every family's shape, to 1e-5 of every logit (`bash
+  lib/llm/tests/run.sh`, which needs python3 with torch and
+  transformers). Gemma 4 E2B and E4B have run as real models; the others
+  have not yet.
 
 ## What there is not
 

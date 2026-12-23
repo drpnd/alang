@@ -2,7 +2,7 @@
 
 `gemma4_mlx` runs Gemma 4 on the GPU of an Apple silicon Mac through
 [MLX](https://github.com/ml-explore/mlx). It is a program of the LLM
-library [`lib/llm`](../llm/README.md), as
+library [`lib/llm`](../../lib/llm/README.md), as
 [`gemma4_fast`](../gemma4_cpu/fast/README.md), the CPU engine written in
 alang, is: the two differ only in their backend, the forward pass. So
 it takes the same command line and does the same things: the tokens
@@ -98,7 +98,7 @@ each token from `lf` on (`g_bout`, and its logit in `g_btop` for
 `--trace`) and the logits after the last one (`g_logits`, which the
 sampling of `--serve` uses). `gemma4_mlx.al` reads the model with the
 bridge in `be_start` and runs each block with `gm_forward_rows`;
-`gemma4_fast.al` does both on the CPU. The tokenizer, the turns, the
+the library's CPU engine (`lib/llm/engine.al`) does both on the CPU. The tokenizer, the turns, the
 chat, the server and the sampling are the same code.
 
 **Calling C.** The compiler turns a call of a function it does not have

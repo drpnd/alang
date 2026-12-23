@@ -409,10 +409,28 @@ fn be_start(model: i64, lrows: i64, t0: i64) (r: i64) {
         mut fam = "Gemma 4"
     } else if cfg_family("glm_moe_dsa") == 1 || cfg_family("deepseek_v32") == 1 || cfg_family("deepseek_v3") == 1 {
         mut r = glm5_setup()
-        mut fam = "latent attention and experts"
+        mut fam = "GLM-5"
+        if cfg_family("deepseek_v32") == 1 {
+            mut fam = "DeepSeek-V3.2"
+        }
+        if cfg_family("deepseek_v3") == 1 {
+            mut fam = "DeepSeek-V3"
+        }
     } else if decoder_family() == 1 {
         mut r = decoder_setup()
-        mut fam = "decoder"
+        mut fam = "Llama"
+        if cfg_family("mistral") == 1 {
+            mut fam = "Mistral"
+        }
+        if cfg_family("qwen2") == 1 {
+            mut fam = "Qwen 2"
+        }
+        if cfg_family("qwen3") == 1 {
+            mut fam = "Qwen 3"
+        }
+        if cfg_family("glm4_moe") == 1 {
+            mut fam = "GLM-4.5"
+        }
     } else {
         mut r = fail("config.json names a model_type the engine does not know (gemma4, glm_moe_dsa, deepseek_v3, deepseek_v32, glm4_moe, llama, mistral, qwen2, qwen3)")
     }

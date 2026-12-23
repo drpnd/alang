@@ -1,5 +1,9 @@
-// The LLM library (lib/llm): everything but the backend and the
-// template.  See README.md and backend.al.
+// The LLM library (lib/llm): the command line, the safetensors files,
+// the tokenizer, the chat and the server: everything but the backend and
+// the template.  A program imports this file, a backend (cpu.al, the
+// library's CPU engine for every family of models it knows, or the
+// program's own be_* functions) and a template (turns.al, or
+// gemma4_turns.al for Gemma 4 alone).  See README.md and backend.al.
 
 import "lib/llm/text.al"
 import "lib/llm/vec.al"

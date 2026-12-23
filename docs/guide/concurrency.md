@@ -1371,5 +1371,5 @@ tools](debugging.md#seeing-the-graph-of-a-program)).
 | the same stages over several machines or pages | the same `graph` with `@HOST/` nodes and `dfvmd` |
 | a server with many connections | one scheduler, a coroutine per connection, `io_wait_read` / `io_wait_write`, `lib/http.al` |
 | a loop over a big array on every core | `par_for` with a closure or function |
-| long-lived workers with your own queue | a scheduler with workers and channels; the runtime's own threads are for the libraries (`examples/gemma4_cpu/fast` keeps a team of them, low-level) |
+| long-lived workers with your own queue | a scheduler with workers and channels; the runtime's own threads are for the libraries (`lib/llm/team.al` keeps a team of them, low-level) |
 | arithmetic on vectors | kernel functions ([kernels](kernels.md)) |
