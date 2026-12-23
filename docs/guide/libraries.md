@@ -1301,7 +1301,7 @@ bash examples/llm/build.sh /tmp/llm
   `examples/gemma4_mlx` does it with a library in C++.
 - What is checked: the large models fit no development machine, so the
   engine is compared with Hugging Face's transformers on tiny models of
-  every family's shape, to 1e-5 of every logit (`bash
+  every family's shape, to 2e-5 of every logit (`bash
   lib/llm/tests/run.sh`, which needs python3 with torch and
   transformers). Gemma 4 E2B and E4B have run as real models; the others
   have not yet.

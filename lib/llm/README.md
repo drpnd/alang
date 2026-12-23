@@ -41,7 +41,7 @@ shapes against Hugging Face's transformers: `tests/hf_model.py` makes a
 model of a family with random weights (hidden size 64, 4 to 10 layers,
 every feature of the family switched on), writes it as the checkpoints
 are written, and says what transformers computes with it. With `--bf16`
-the engine gives the same tokens and the same logits to 1e-5 at every
+the engine gives the same tokens and the same logits to 2e-5 at every
 position, for all 17 shapes, also from files in parts, f32, f16 and fp8
 files. The names and shapes of the tensors, the settings and the
 tokenizers of the real checkpoints (Gemma 4 12B, 26B-A4B and 31B, GLM-5.3)

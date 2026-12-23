@@ -647,6 +647,27 @@ fn json_f64(s: [u8], tape: [i64], n: i64) (r: f64) {
         if e10 > 400 {
             mut e10 = 400
         }
+        // first by a power of ten that a float holds exactly (up to
+        // 10^22), in one step: the nearest float to the number when its
+        // digits fit a float too (1e-06 is the float of 0.000001, not the
+        // one next to it); what is left of the exponent step by step
+        let p: f64 = 1.0
+        let k: i64 = 0
+        if e10 > 0 {
+            while k < e10 && k < 22 {
+                mut p = p * 10.0
+                mut k = k + 1
+            }
+            mut v = v * p
+            mut e10 = e10 - k
+        } else if e10 < 0 {
+            while k < 0 - e10 && k < 22 {
+                mut p = p * 10.0
+                mut k = k + 1
+            }
+            mut v = v / p
+            mut e10 = e10 + k
+        }
         while e10 > 0 {
             mut v = v * 10.0
             mut e10 = e10 - 1

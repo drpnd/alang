@@ -376,17 +376,13 @@ fn st_to_f32(dst: i64, src: i64, ty: i64, n: i64) (r: i64) {
     if ty == ST_BF16 {
         mut r = __vec_bf16_to_f32(dst, src, n)
     } else if ty == ST_F32 {
-        let i: i64 = 0
-        while i < n {
-            __mem_store_f32(dst + i * 4, __mem_load_f32(src + i * 4))
-            mut i = i + 1
-        }
+        mut r = __vec_scale_f32(dst, src, 1.0, n)
     } else if ty == ST_F16 {
         let d: [f32] = view([f32], dst, n)
         let s: [u16] = view([u16], src, n)
         let i: i64 = 0
         while i < n {
-            mut d[i] = f16_value(s[i])
+            mut d[i] = g_f16[s[i]]
             mut i = i + 1
         }
     } else if ty == ST_F8 {
@@ -450,10 +446,17 @@ fn f16_value(h: i64) (r: f64) {
 
 // The values of the 256 bytes of fp8 (E4M3: a sign, 4 bits of exponent
 // with 7 added, 3 bits of mantissa; no infinity; 0x7f and 0xff are NaN,
-// read as 0 here).
+// read as 0 here), and of the 65536 half floats.
 let g_fp8: [f32]
+let g_f16: [f32]
 
 fn fp8_table() (r: i64) {
+    mut g_f16 = make([f32], 65536)
+    let h: i64 = 0
+    while h < 65536 {
+        mut g_f16[h] = f16_value(h)
+        mut h = h + 1
+    }
     mut g_fp8 = make([f32], 256)
     let b: i64 = 0
     while b < 256 {
