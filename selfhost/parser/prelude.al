@@ -84,6 +84,7 @@ fn is_err<T, E>(x: Result<T, E>) (r: bool) {
 
 let g_prelude_on: i64 = 0   // 1 while the parser reads the prelude, 2
                             //   after an enum of it clashed
+let g_prelude_file: i64 = -1    // its number among the files
 
 // The declarations of the prelude go into the program, behind those of
 // its files, as import_file does with a file.
@@ -114,6 +115,7 @@ fn prelude_read() (r: i64)
     mut g_line = 1
     mut g_tok_start_line = 1
     mut saved_file = file_add("prelude")
+    mut g_prelude_file = g_cur_file
     mut g_tok_idx = g_tok_count
     mut r = lex()
     mut g_prelude_on = 1

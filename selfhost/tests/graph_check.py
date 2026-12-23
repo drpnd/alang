@@ -51,6 +51,12 @@ def form(path):
             fail(where, 'no "%s"' % k)
             return
     nfiles = len(g['files'])
+    # the prelude is a text of the compiler, in "texts" (FORMAT.md)
+    if 'prelude' not in g['files'] or 'prelude' not in g.get('texts', {}):
+        fail(where, 'no "prelude" in "files" and "texts"')
+    for t in g.get('texts', {}):
+        if t not in g['files']:
+            fail(where, 'the text %r is of no file' % t)
     names = set()
     nchan = len(g['channels'])
     for i, c in enumerate(g['channels']):
@@ -205,6 +211,10 @@ def places(g, where):
 
     def text(i):
         if i not in texts:
+            inner = g.get('texts', {}).get(g['files'][i])
+            if inner is not None:
+                texts[i] = inner.encode('utf-8')
+                return texts[i]
             try:
                 with open(g['files'][i], 'rb') as f:
                     texts[i] = f.read()

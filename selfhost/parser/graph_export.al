@@ -2794,6 +2794,22 @@ fn eg_build(path: i64) (r: i64)
         mut i = i + 1
     }
     mut r = eg_ch(']')
+    // the files that are texts of the compiler, not files on disk: the
+    // prelude, and the main of the tests with --test
+    mut r = eg_field("texts")
+    mut r = eg_ch('{')
+    if g_prelude_file >= 0 {
+        mut r = eg_str(__mem_load(g_files + g_prelude_file * 8))
+        mut r = eg_ch(':')
+        mut r = eg_str(prelude_text())
+    }
+    if g_test_file >= 0 {
+        mut r = eg_ch(',')
+        mut r = eg_str(__mem_load(g_files + g_test_file * 8))
+        mut r = eg_ch(':')
+        mut r = eg_str(test_runner_text())
+    }
+    mut r = eg_ch('}')
     mut r = eg_raw(",")
     mut r = eg_ch('\n')
     mut r = eg_str("functions")

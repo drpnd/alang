@@ -31,7 +31,7 @@ function open(path, gname) {
     const r = run(compiler, ['--emit-graph', path, out]);
     if (!r.ok) return {error: (r.out + r.err).replace(/[A-Z][A-Z ]* DONE/g, '\n').trim()};
     const G = JSON.parse(Deno.readTextFileSync(out)), D = {graph: G, sources: {}};
-    for (const f of G.files) D.sources[f] = Deno.readTextFileSync(f);
+    for (const f of G.files) D.sources[f] = (G.texts || {})[f] ?? Deno.readTextFileSync(f);
     const M = api.gvModel(G), g = gname ? G.graphs.find(x => x.name == gname) : G.graphs.find(x => x.main) || G.graphs[0];
     return {G, D, M, g, GD: g && api.gvEditDoc(D, M, g)};
 }

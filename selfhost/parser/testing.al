@@ -30,6 +30,7 @@ let g_test_names: i64 = 0   // the names of the tests of the file, in order
 let g_test_n: i64 = 0
 let g_test_status: i64 = 0  // the status of the run of the tests
 let g_test_self: string = 0 // the path of the compiler, args[0]
+let g_test_file: i64 = -1   // the number of the file "tests" among the files
 
 // test fn NAME() { ... }: 1 when the tokens are one, which parse_fn reads.
 fn parse_test_fn() (r: i64)
@@ -120,6 +121,7 @@ fn test_read_runner() (r: i64)
     mut g_line = 1
     mut g_tok_start_line = 1
     mut saved_file = file_add("tests")
+    mut g_test_file = g_cur_file
     mut g_tok_idx = g_tok_count
     mut g_lex_dots = 1
     mut r = lex()

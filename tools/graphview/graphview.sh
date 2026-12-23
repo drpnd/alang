@@ -63,8 +63,11 @@ import json, os, sys
 here, graph, layout, out = sys.argv[1:5]
 with open(graph, encoding='utf-8') as f:
     g = json.load(f)
-sources = {}
+# the prelude is a text of the compiler, not a file (FORMAT.md, "texts")
+sources = dict(g.get('texts', {}))
 for path in g.get('files', []):
+    if path in sources:
+        continue
     try:
         with open(path, encoding='utf-8', errors='replace') as f:
             sources[path] = f.read()

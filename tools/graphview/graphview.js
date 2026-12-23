@@ -1272,12 +1272,14 @@ const GV_TYPES = ['i64', 'i32', 'i16', 'i8', 'u64', 'u32', 'u16', 'u8', 'f64', '
 // name, a slice [T] or an address *T. The compiler says whether it is one.
 const gvIsType = t => /^(\[\s*)*(\*\s*)*[A-Za-z_]\w*(\s*\])*$/.test(String(t).trim());
 
-// The bytes of a source file of the bundle D.
+// The bytes of a source file of the bundle D; the prelude's are in the
+// graph (FORMAT.md, "texts").
 function gvBytes(D, path) {
     D.bytes = D.bytes || {};
     if (!D.bytes[path]) {
-        if (!D.sources || D.sources[path] == null) throw new Error('no source of ' + path);
-        D.bytes[path] = GV_ENC.encode(D.sources[path]);
+        const t = D.sources && D.sources[path] != null ? D.sources[path] : ((D.graph || {}).texts || {})[path];
+        if (t == null) throw new Error('no source of ' + path);
+        D.bytes[path] = GV_ENC.encode(t);
     }
     return D.bytes[path];
 }

@@ -65,6 +65,7 @@ class Program:
         self.sources = {}       # the files it was made from
         self.error = None       # the errors of the files as they are, if any
         self.files = [prog]
+        self.texts = {}         # the files that are texts of the compiler (the prelude)
         self.version = None     # of the files when the graph was made
         self.undo = []          # [{path: (before, after)}]
         self.redo = []
@@ -75,6 +76,8 @@ class Program:
     def stamp(self):
         h = hashlib.sha256()
         for p in self.files + [self.layout_path]:
+            if p in self.texts:
+                continue
             try:
                 st = os.stat(p)
                 h.update(('%s %d %d\n' % (p, st.st_size, st.st_mtime_ns)).encode())
@@ -117,6 +120,8 @@ class Program:
                         return os.path.join(tmp, 'abs') + os.path.abspath(p)
                     return os.path.normpath(os.path.join(cwd, p))
                 for p in self.files:
+                    if p in self.texts:
+                        continue    # the compiler has it in itself
                     if os.path.isabs(p) and p != self.prog and p in texts:
                         return None, 'cannot edit a file imported by an absolute path: ' + p
                     q = place(p)
@@ -161,6 +166,8 @@ class Program:
     def snapshot(self):
         out = {}
         for p in self.files:
+            if p in self.texts:
+                continue
             try:
                 out[p] = self.read(p)
             except OSError:
@@ -171,8 +178,11 @@ class Program:
         """The graph g, made from the files texts."""
         self.graph, self.error = g, None
         self.files = g.get('files') or [self.prog]
-        self.sources = {}
+        self.texts = g.get('texts') or {}
+        self.sources = dict(self.texts)
         for p in self.files:
+            if p in self.texts:
+                continue
             b = texts.get(p)
             if b is None:
                 try:
@@ -205,6 +215,8 @@ class Program:
         by = {}
         for x in edits:
             p = x.get('file')
+            if p in self.texts:
+                return 'the %s is in the compiler, not a file to edit' % p
             if p not in self.files:
                 return 'not a file of the program: %s' % p
             by.setdefault(p, []).append(x)

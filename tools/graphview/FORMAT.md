@@ -19,6 +19,7 @@ left out, unless it is a list (`[]`).
 {"alang_graph": 2,
  "program": "examples/graph/mandel.al",   the file given to the compiler
  "files": [PATH, ...],                     every file read, in order
+ "texts": {PATH: TEXT, ...},               those that are texts of the compiler
  "functions": [FUNCTION, ...],
  "globals": [GLOBAL, ...],
  "graphs": [GRAPH, ...],
@@ -29,6 +30,11 @@ left out, unless it is a list (`[]`).
 `file` anywhere is an index into `files`; `line` counts from 1. Paths are
 those the compiler opened: relative to the directory it ran in when the
 program was given so.
+
+`texts` has the text of each file of `files` that is no file on disk but
+a text in the compiler: `prelude`, which every program has (`SYNTAX.md`,
+"The prelude"), and `tests`, the main of `parser --test` ("Tests"). A
+reader takes their text from there; they are not edited.
 
 ## Functions
 
@@ -363,6 +369,8 @@ parentheses around inner operations (`(i < n) && (__mem_load(j + 16) ==
 
 Since the compiler that knows `spawn` a node may have `"spawn": 1`; a
 reader of version 2 that does not know it sees a coroutine or a graph.
+Since the prelude (compiler `5ff72d5`) `files` has `prelude`, whose text
+is in `texts`; a reader that does not know `texts` finds no such file.
 
 - **2**: `graphs` has every graph block of the program, not only the one
   that runs, which now has `"main": 1`. A graph has `params`, and no
