@@ -3132,6 +3132,30 @@ fn eg_checks() (r: i64)
         mut i = i + 1
     }
     mut r = eg_ch(']')
+    mut r = eg_ch('\n')
+    // whether each graph gives the same output in every run (rp_repeat)
+    mut r = eg_field("repeat")
+    mut r = eg_ch('[')
+    mut g_eg_first = 1
+    mut i = 0
+    while i < g_gp_graphs {
+        mut r = eg_item()
+        mut r = eg_raw("{")
+        mut r = eg_str("graph")
+        mut r = eg_ch(':')
+        mut r = eg_str(__mem_load(g_gp_graph + i * 256))
+        mut r = eg_field("repeatable")
+        if g_rp_res == 0 || __mem_load(g_rp_res + i * 24) == 1 {
+            mut r = eg_raw("true")
+        } else {
+            mut r = eg_raw("false")
+            mut r = eg_field_str("why", __mem_load(g_rp_res + i * 24 + 8))
+            if __mem_load(g_rp_res + i * 24 + 16) >= 0 { mut r = eg_field_num("node", __mem_load(g_rp_res + i * 24 + 16)) }
+        }
+        mut r = eg_ch('}')
+        mut i = i + 1
+    }
+    mut r = eg_ch(']')
     mut r = eg_raw("}}")
     mut r = eg_ch('\n')
 }

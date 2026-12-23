@@ -184,6 +184,52 @@ else
     tail -5 "$TMPDIR/log" | sed 's/^/    /'
 fi
 
+# Whether a graph gives the same output in every run: one that does, one
+# whose node reads the clock (in a function it calls), one with merge, one
+# whose edge has two writers, and one with a graph in it that does not.
+cat > "$TMPDIR/repeat.al" << 'EOF'
+coro count(n: i64) (r: stream<i64>) { for i in 0..n { yield i } }
+fn now() (r: i64) { mut r = __clock_ns() }
+fn stamp(v: i64) (r: i64) { mut r = v + now() % 2 }
+graph same(n: i64) { count(n) |> map(|v| v * 2) |> sink("stdout") }
+graph clock(n: i64) { count(n) |> stamp |> sink("stdout") }
+graph mix(n: i64) {
+    a = chan<i64>(4)
+    b = chan<i64>(4)
+    count(n) |> a
+    count(n) |> b
+    (a, b) |> merge |> sink("stdout")
+}
+graph two(n: i64) {
+    a = chan<i64>(4)
+    count(n) |> a
+    count(n) |> a
+    a |> sink("stdout")
+}
+graph inner(from: stream<i64>) (to: stream<i64>) { from |> map[2](|v| v) |> to }
+graph outer(n: i64) { count(n) |> inner |> sink("stdout") }
+fn main() { }
+EOF
+if "$COMPILER" --emit-graph "$TMPDIR/repeat.al" "$TMPDIR/repeat.json" > "$TMPDIR/log" 2>&1 \
+    && python3 - "$TMPDIR/repeat.json" << 'EOF'
+import json, sys
+g = {x['graph']: x for x in json.load(open(sys.argv[1]))['checks']['repeat']}
+got = {k: (v['repeatable'], v.get('why'), v.get('node')) for k, v in g.items()}
+want = {'same': (True, None, None),
+        'clock': (False, 'stamp uses __clock_ns, whose value depends on time or chance', 1),
+        'mix': (False, 'merge takes the values of its edges as they come', 2),
+        'two': (False, 'the edge a has several nodes that write it, whose values mix in any order', 1),
+        'inner': (False, 'map has copies, which take the values in any order', 0),
+        'outer': (False, 'the graph inner in it does not: map has copies, which take the values in any order', 1)}
+assert got == want, got
+EOF
+then
+    pass "the graph says whether it gives the same output in every run"
+else
+    fail "whether a graph repeats"
+    tail -5 "$TMPDIR/log" | sed 's/^/    /'
+fi
+
 # The viewer.
 if command -v deno > /dev/null 2>&1; then
     cp "$TMPDIR/all/dfvm_daemon_dfvmd.al.json" "$TMPDIR/all/selfhost_parser.al.json" \

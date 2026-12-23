@@ -9,7 +9,7 @@ const here = new URL('.', import.meta.url).pathname;
 const api = new Function(Deno.readTextFileSync(here + 'graphview.js') +
     '\nreturn {gvModel, gvProcessScene, gvFunctionScene, gvGraphScene, gvRouteScene,' +
     ' gvApply, gvBounds, gvRender, gvSharedGlobals, gvPorts, gvInLibGraph, gvSpawnPorts,' +
-    ' gvLiveOf, gvLiveApply, gvLiveText, gvColumns, gvWaitApply, gvProof, gvCheckCard};')();
+    ' gvLiveOf, gvLiveApply, gvLiveText, gvColumns, gvWaitApply, gvRepeatApply, gvProof, gvCheckCard};')();
 const dir = Deno.args[0];
 let fails = 0, checks = 0;
 const expect = (what, ok) => {
@@ -246,6 +246,19 @@ for (const ent of Deno.readDirSync(dir)) {
         && lbs.some(l => l.startsWith('b: i64 (1) first: [1]')), lbs.join(' / '));
     expect('graph_loop: delay(0) puts 0 into acc', lbs.some(l => l.startsWith('acc: i64 (1) first: [0]')), lbs.join(' / '));
     expect('graph_loop: scan is a part', S.nodes.some(n => n.t == 'scan' && n.tag == 'part'), S.nodes.map(n => n.t + ':' + n.tag).join(' '));
+}
+
+// Whether a graph repeats: the compiler says so, and why not; the viewer
+// marks the node that makes it so.
+{
+    const L = read('graph_loop.json'), Y = read('graph_spawn.json');
+    const lr = api.gvModel(L).repeat.get('main');
+    expect('graph_loop: the loop with first values repeats', lr && lr.repeatable === true, JSON.stringify(lr));
+    const g = Y.graphs.find(x => x.main), M = api.gvModel(Y), S = api.gvGraphScene(M, g), x = M.repeat.get(g.name);
+    expect('graph_spawn: spawn with copies does not repeat', x && x.repeatable === false && /copies/.test(x.why) && x.node >= 0, JSON.stringify(x));
+    api.gvRepeatApply(S, g, M);
+    const bad = S.nodes.find(n => n.gnode == x.node);
+    expect('graph_spawn: the viewer marks the node that does not repeat', bad && bad.lv && bad.lv.cls == 'repeat', bad && JSON.stringify(bad.lv));
 }
 
 // A long chain does not make one wide row: its columns wrap into bands.

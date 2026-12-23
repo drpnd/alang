@@ -201,6 +201,14 @@ def checks(g, where, names):
         if x.get('graph') not in graphs or x.get('waits') not in ('room', 'value') \
                 or not isinstance(x.get('node'), str) or not (x.get('edge') or x.get('from') or x.get('to')):
             fail(where, 'checks: wait %r' % x)
+    # whether each graph gives the same output in every run
+    if [x.get('graph') for x in c.get('repeat', [])] != [gr['name'] for gr in g['graphs']]:
+        fail(where, 'checks: repeat is not one for each graph')
+    for x in c.get('repeat', []):
+        gr = next((y for y in g['graphs'] if y['name'] == x.get('graph')), None)
+        if x.get('repeatable') not in (True, False) or (x['repeatable'] is False and not x.get('why')) \
+                or ('node' in x and not (gr and 0 <= x['node'] < len(gr['nodes']))):
+            fail(where, 'checks: repeat %r' % x)
 
 
 def places(g, where):

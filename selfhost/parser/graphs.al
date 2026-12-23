@@ -2241,6 +2241,8 @@ fn gp_after_types() (r: i64)
         mut g = g + 1
     }
     if g_compile_errors == 0 && g_gp_main > 0 { mut r = gp_far(g_gp_main - 1, 0) }
+    // globals that nodes share (=== Graphs that repeat ===)
+    if g_compile_errors == 0 { mut r = rp_program() }
     // a graph that may wait for ever (=== Graphs that wait for ever ===)
     if g_compile_errors == 0 { mut r = gw_program() }
     mut r = 0

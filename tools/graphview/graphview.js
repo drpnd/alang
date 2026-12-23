@@ -78,12 +78,14 @@ function gvModel(G) {
     // what the checks of the compiler found ("checks", FORMAT.md)
     const C = G.checks || {};
     M.checks = {contracts: C.contracts || [], claims: C.claims || [],
-        secrets: C.secrets || [], waits: C.waits || []};
+        secrets: C.secrets || [], waits: C.waits || [], repeat: C.repeat || []};
     for (const F of M.fn.values()) {
         F.contracts = M.checks.contracts.filter(c => c.function == F.name);
         F.claims = M.checks.claims.filter(c => c.function == F.name);
         F.secret = M.checks.secrets.find(c => c.function == F.name) || null;
     }
+    // whether a graph gives the same output in every run
+    M.repeat = new Map(M.checks.repeat.map(x => [x.graph, x]));
     M.waits = new Map();
     for (const w of M.checks.waits) {
         if (!M.waits.has(w.graph)) M.waits.set(w.graph, []);
@@ -166,6 +168,15 @@ function gvWaitApply(S, g, M) {
         if (W.some(x => (x.edge && c && x.edge == c.name) || (!x.edge && x.from == fn(f) && x.to == fn(t))))
             e.lv = {cls: 'wait', text: 'may wait'};
     }
+}
+
+// Marks the node of the scene S of graph g that makes the graph give
+// another output in another run (the compiler's "repeatable" and "bad").
+function gvRepeatApply(S, g, M) {
+    const x = g && M.repeat.get(g.name);
+    if (!x || x.repeatable !== false || x.node == null) return;
+    for (const n of S.nodes)
+        if (n.gnode == x.node && !n.lv) n.lv = {cls: 'repeat', text: 'not repeatable: ' + (x.why || '')};
 }
 
 // The functions that a function reaches by calls, itself included.
@@ -2214,6 +2225,7 @@ function gvStart() {
                 gh = `<p class="kd">graph${g.main ? ' · the graph of the program' : ''}</p><h3>${gvEsc(g.name)}</h3>` + where(g.file, g.line) + '<dl>' +
                     (ps.length ? row('parameters', gvEsc(ps.map(p => p.name + ': ' + p.type).join(', '))) : '') +
                     row('nodes', g.nodes.length) + row('edges', g.edges.length) +
+                    (M.repeat.has(g.name) ? row('repeatable', M.repeat.get(g.name).repeatable ? 'yes: the same output in every run' : 'no: ' + gvEsc(M.repeat.get(g.name).why || '')) : '') +
                     (F && F.callers.length ? row('run by', links(F.callers, fnLink)) : '') +
                     (ps.length && !(F && F.callers.length) || users.length ? row('a node of', links(users.map(u => u.name), graphLink)) : '') +
                     (M.waits.has(g.name) ? row('may wait for ever', M.waits.get(g.name).map(w => gvEsc(w.node + ' waits for ' + (w.waits == 'room' ? 'room in ' : 'a value of ')
@@ -2291,7 +2303,10 @@ function gvStart() {
         // what the program that runs does, on the view of a graph block
         gvLiveApply(S, RUN && RUN.live && S.id.startsWith('graph:') ? (M.G.graphs || []).find(x => 'graph:' + x.name == S.id) : null, RUN && RUN.live);
         // without a run: what the compiler found, a graph that may wait for ever
-        if (!(RUN && RUN.live) && S.id.startsWith('graph:')) gvWaitApply(S, M.graph.get(S.name), M);
+        if (!(RUN && RUN.live) && S.id.startsWith('graph:')) {
+            gvWaitApply(S, M.graph.get(S.name), M);
+            gvRepeatApply(S, M.graph.get(S.name), M);
+        }
         R = gvBounds(S);
         const r = gvRender(S, R, sel, picked);
         svg.innerHTML = r.svg;

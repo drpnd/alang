@@ -272,6 +272,8 @@ let g_err_place: i64 = 0        // the place of the last error (unexpected)
 let g_par_depth: i64 = 0        // the open ( and [ of the block being read
 let g_stmt_lead: i64 = 0        // - ( or [ that began a statement (check_used)
 let g_bi_warned: i64 = 0        // 1 after the warning of a direct __ call
+let g_rp_owner: i64 = 0         // the function or closure that ck_program
+                                //   looks at, for rp_note (repeat.al)
 let g_glob_strs: i64 = 0        // globals with a string literal as their
 let g_glob_nstr: i64 = 0        //   value: the global, the literal (16 bytes)
 let g_dfvm_stmt_line: i64 = 0   // the line of the statement being written

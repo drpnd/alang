@@ -4892,6 +4892,24 @@ PING_FIRST="${PING/FIRST/, first: [0]}"
 compile_warns "graph_waits_ping" "${PING_NONE/DELAY/a}" "the graph main may come to wait for ever" yes
 compile_warns "graph_waits_first" "${PING_FIRST/DELAY/a}" "wait for ever" no
 compile_warns "graph_waits_delay" "${PING_NONE/DELAY/delay(0) |> a}" "wait for ever" no
+# a global that nodes share: on one thread it is theirs, and nodes on
+# named hosts get a warning (a daemon runs each host in a process of its
+# own, a page on one thread)
+SHARED='let total: i64 = 0
+coro count(n: i64) (r: stream<i64>) { for i in 0..n { yield i } }
+fn bump(v: i64) (r: i64) {
+    mut total = total + v
+    mut r = v
+}
+fn look(v: i64) (r: i64) { mut r = v + total }'
+compile_warns "graph_shared_one_thread" "$SHARED
+graph main {
+    let w: i64 = graph_threads(1)
+    count(5) |> bump |> look |> sink(\"stdout\")
+}" "use this global" no
+compile_warns "graph_shared_hosts" "$SHARED
+graph main { count(5) |> @page/bump |> @page/look |> sink(\"stdout\") }" \
+    "warning: line 8: nodes of the graph main on named hosts share globals that one of them changes" yes
 compile_and_run "graph_first_values" 'coro count(n: i64) (r: stream<i64>) { for i in 0..n { yield i } }
 coro add(a: stream<i64>, acc: stream<i64>) (sum: stream<i64>, back: stream<i64>) {
     for v in a {

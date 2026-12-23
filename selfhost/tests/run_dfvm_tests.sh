@@ -2142,6 +2142,25 @@ dfvm_compile_error_test "dfvm_err_graph_scan_closure" \
 graph main { count(3) |> scan(|v| v, 0) |> sink(\"stdout\") }" \
     "error: line 3: the closure of scan takes two parameters, the value and what the calls before gave"
 
+# A global that two nodes use and one of them changes, or that the copies
+# of a node change: the nodes run on several threads at once.
+SHARED='let total: i64 = 0
+coro count(n: i64) (r: stream<i64>) { for i in 0..n { yield i } }
+fn bump(v: i64) (r: i64) {
+    mut total = total + v
+    mut r = v
+}
+fn look(v: i64) (r: i64) { mut r = v + total }
+coro note(from: stream<i64>) { for v in from { mut total = total + 1 } }'
+dfvm_compile_error_test "dfvm_err_graph_shared_global" \
+    "$SHARED
+graph main { count(5) |> bump |> look |> sink(\"stdout\") }" \
+    "error: line 9: two nodes of the graph main use this global and one of them changes it, or the copies of a node change it, but the nodes run on several threads at once (let w: i64 = graph_threads(1) runs them on one thread): total"
+dfvm_compile_error_test "dfvm_err_graph_shared_copies" \
+    "$SHARED
+graph main { count(5) |> note[2] }" \
+    "  note changes it, and its copies run at once"
+
 dfvm_compile_error_test "dfvm_err_graph_no_brace" \
     'import "lib/graph.al"
 coro from(to: chan<i64>, n: i64) { for i in 0..n { let e: i64 = __chan_send_b(to, i) } }

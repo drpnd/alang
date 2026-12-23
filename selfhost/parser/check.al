@@ -872,9 +872,11 @@ fn ck_ident(nd: i64) (r: i64)
         mut g = eg_mget(g_ck_globs, h)
         if g >= 0 {
             mut r = ck_glob_type(g)
+            mut s = rp_note(RP_READ, g)
         } else {
         mut g = eg_mget(g_ck_fns, h)
         if g >= 0 {
+            mut s = rp_note(RP_CALL, g)
             mut r = TY_FN
             if g > 0 {
                 if gn_of_fn(g) >= 0 {
@@ -1680,6 +1682,9 @@ fn ck_closure(nd: i64) (r: i64)
     mut g_ck_last = 0
     mut g_ck_put = 0
     mut g_ck_res = -1
+    let s_owner: i64 = 0
+    mut s_owner = g_rp_owner
+    mut g_rp_owner = nd
     mut r = ck_params(ast_field(nd, g_ast_a), line)
     mut s = g_sy_n
     mut g_ck_prets = 1
@@ -1698,6 +1703,7 @@ fn ck_closure(nd: i64) (r: i64)
         mut r = ck_set(extra, ty_of_value(ty_at(body)))
     }
     mut r = ck_close(base)
+    mut g_rp_owner = s_owner
     mut g_ck_frame = s_frame
     mut g_ck_block = s_block
     mut g_ck_slot0 = s_slot0
@@ -1775,7 +1781,10 @@ fn ck_public_name(nd: i64, name: i64, args: i64) (r: i64)
     if my_str_eq(name, "chan_send") == 1 { mut r = "__chan_send_b" + 0 }
     if my_str_eq(name, "chan_recv") == 1 { mut r = "__chan_recv_b" + 0 }
     if my_str_eq(name, "chan_try_send") == 1 { mut r = "__chan_send" + 0 }
-    if my_str_eq(name, "chan_try_recv") == 1 { mut r = "__chan_recv" + 0 }
+    if my_str_eq(name, "chan_try_recv") == 1 {
+        mut r = "__chan_recv" + 0
+        mut w = rp_note(RP_CHANCE, name)
+    }
     if my_str_eq(name, "chan_close") == 1 { mut r = "__chan_close" + 0 }
     if my_str_eq(name, "chan_free") == 1 { mut r = "__chan_free" + 0 }
     if my_str_eq(name, "chan_len") == 1 { mut r = "__chan_len" + 0 }
@@ -1917,6 +1926,7 @@ fn ck_call(nd: i64) (r: i64)
     }
     if done == 0 && f >= 0 {
         mut done = 1
+        mut g = rp_note(RP_CALL, f)
         if f > 0 {
             if gn_of_fn(f) >= 0 {
                 mut r = ck_gen_call(nd, f, args, name, line, want)
@@ -1968,6 +1978,7 @@ fn ck_call(nd: i64) (r: i64)
         mut r = ck_args(args, -1, name, line)
         mut r = TY_ANY
         if __byte_load(name, 0) == '_' && __byte_load(name, 1) == '_' {
+            mut r = rp_builtin(name)
             mut r = ck_builtin_args(name, args)
             mut r = ck_builtin(name, args)
         } else {
@@ -2883,6 +2894,7 @@ fn ck_let(nd: i64) (r: i64)
             mut g = eg_mget(g_ck_globs, str_hash(name))
             if g >= 0 {
                 mut t = ck_glob_type(g)
+                mut r = rp_note(RP_WRITE, g)
             } else if const_find(name) >= 0 {
                 mut r = error_at(line, "a constant cannot be changed (let declares a variable)", name)
             } else {
@@ -3247,6 +3259,7 @@ fn ck_func(nd: i64) (r: i64)
     if g_ck_kern == 1 { mut r = ck_host(nd, "a kernel") }
     mut g_ck_main = my_str_eq(ast_field(nd, g_ast_val), "main")
     if g_ck_main == 1 { mut r = ck_main(nd) }
+    mut g_rp_owner = nd
     if nd < g_ast_cap {
         if __byte_load(g_exp_node, nd) == 1 { mut r = ck_host(nd, "an export") }
     }
